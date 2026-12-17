@@ -21,6 +21,7 @@ var item_types: Array = []
 var armed := ""                # "enemy", "loot" or "remove": what the next map click does
 var loot: Array = []           # set by main: items lying in the shown scene [{id, name, x, z, y, ...}]
 var level := 0.0               # set by dm_mode: the level being edited
+var on_armed: Callable         # set by dm_mode: the next map click is about to place
 
 var _items_button: Button
 var _enemies_button: Button
@@ -78,7 +79,8 @@ func build(parent: Node) -> void:
 	_list = ItemList.new()
 	_list.custom_minimum_size = Vector2(320, 180)
 	_list.focus_mode = Control.FOCUS_NONE
-	_list.item_selected.connect(func(_i): armed = ""; _status.text = "")
+	_list.allow_reselect = true
+	_list.item_selected.connect(func(_i): _arm("loot" if kind == "items" else "enemy"))
 	box.add_child(_list)
 
 	# Items
@@ -103,9 +105,13 @@ func build(parent: Node) -> void:
 	_look.focus_mode = Control.FOCUS_NONE
 	for l in LOOKS:
 		_look.add_item("Looks like: " + str(Props.KINDS[l]["label"]) if Props.KINDS.has(l) else l)
+	_look.allow_reselect = true
+	_look.item_selected.connect(func(_i): _arm("loot"))
 	row.add_child(_look)
 	_button(row, "Lay in the scene", func(): _arm("loot"))
 	_button(_item_box, "Pick up a laid item (click it)", func():
+		if on_armed.is_valid():
+			on_armed.call()
 		armed = "remove"
 		_status.text = "Click an item lying in the scene to take it away.")
 	_label(_item_box, "NEW ITEM")
@@ -128,6 +134,8 @@ func build(parent: Node) -> void:
 	_model.focus_mode = Control.FOCUS_NONE
 	for id in Avatar.MODEL_CHOICES:
 		_model.add_item("Model: " + str(Avatar.MODEL_CHOICES[id][0]))
+	_model.allow_reselect = true
+	_model.item_selected.connect(func(_i): _arm("enemy"))
 	_enemy_box.add_child(_model)
 	_button(_enemy_box, "Place (then click the map)", func(): _arm("enemy"))
 	_enemy_box.visible = false
@@ -215,6 +223,8 @@ func _arm(what: String) -> void:
 	if picked().is_empty():
 		_status.text = "Pick one in the list first."
 		return
+	if on_armed.is_valid():
+		on_armed.call()
 	armed = what
 	_status.text = "Click the map to place '%s' (Esc stops)." % picked()["name"]
 
@@ -251,6 +261,7 @@ func show_status(text: String) -> void:
 
 
 func _give() -> void:
+	armed = ""  # giving it to a player, not laying it in the scene
 	refresh_players()
 	var e := picked()
 	if e.is_empty():

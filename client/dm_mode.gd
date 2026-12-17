@@ -507,6 +507,7 @@ func _build_ui() -> void:
 	box.add_child(play_box)
 	tool_row(play_box, [
 		["gm", "Select", "Select, move and command enemies (see Enemies). Esc always comes back here."]])
+	tool_buttons["gm"].pressed.connect(func(): _use_gm_tool("select"))
 	var prow := HFlowContainer.new()
 	play_box.add_child(prow)
 	for o in [["dm.enemies", "Enemies"], ["dm.content", "Foundry content"], ["dm.triggers", "Triggers"], ["dm.turns", "Turns"]]:
@@ -525,6 +526,7 @@ func _build_ui() -> void:
 	_label(effect_row, "Effect")
 	effect_list = OptionButton.new()
 	effect_list.focus_mode = Control.FOCUS_NONE
+	effect_list.allow_reselect = true
 	effect_list.tooltip_text = "Which effect the Effects tool places (R turns it)."
 	for k in Effects.SCENE_EFFECTS:
 		effect_list.add_item(str(k).capitalize())
@@ -1026,7 +1028,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_ESCAPE \
 			and tool != "select" and tool != "gm" and not get_viewport().gui_get_focus_owner() is LineEdit \
 			and not get_viewport().gui_get_focus_owner() is TextEdit:
-		_set_tool("select" if edit_mode else "gm")  # Esc: back to Select
+		if edit_mode:
+			_set_tool("select")  # Esc: back to Select
+		else:
+			_use_gm_tool("select")
 		get_viewport().set_input_as_handled()
 	elif edit_mode and event is InputEventKey and event.pressed and not event.echo \
 			and event.physical_keycode == KEY_R and not get_viewport().gui_get_focus_owner() is LineEdit:
@@ -1194,12 +1199,14 @@ func _build_enemy_ui() -> void:
 		b.button_group = group
 		b.focus_mode = Control.FOCUS_NONE
 		var id: String = t[0]
-		b.pressed.connect(func(): gm_tool = id)
+		b.pressed.connect(func(): _use_gm_tool(id))
 		tools.add_child(b)
 		gm_tool_buttons[id] = b
 	gm_tool_buttons["select"].button_pressed = true
 	kind_list = OptionButton.new()
 	kind_list.focus_mode = Control.FOCUS_NONE
+	kind_list.allow_reselect = true
+	kind_list.item_selected.connect(func(_i): _use_gm_tool("place"))
 	box.add_child(kind_list)
 
 	box.add_child(HSeparator.new())
@@ -1215,6 +1222,7 @@ func _build_enemy_ui() -> void:
 	_button(crow, "Attack...", func():
 		if _orderable().is_empty():
 			return
+		_use_gm_tool("select")
 		target_mode = true)
 	_button(crow, "Morale check", func():
 		if selected_id != "":
@@ -1274,11 +1282,25 @@ func _build_enemy_ui() -> void:
 	content = DmContent.new()
 	content.send = send
 	content.others = others
+	content.on_armed = func(): _use_gm_tool("select")
 	content.build(ui)
 	content.panel.visible = false
 	content._player.button_down.connect(content.refresh_players)
 	panels.register(content.panel, "dm.content", "Foundry content", content.panel.get_child(0).get_child(0))
 	panels.set_hint("dm.content", "Play mode")
+
+
+# What the next map click does in Play mode. Also brings clicks back to the
+# enemy code when a map-marking tool (trigger, checkpoint, spawn) was in use.
+func _use_gm_tool(id: String) -> void:
+	gm_tool = id
+	if gm_tool_buttons.has(id):
+		gm_tool_buttons[id].button_pressed = true
+	target_mode = false
+	if content != null:
+		content.armed = ""
+	if tool != "gm":
+		_set_tool("gm")
 
 
 func _kind_id() -> String:
@@ -1331,9 +1353,7 @@ func _gm_input(event: InputEvent) -> bool:
 			_on_delete()
 			return true
 		if event.physical_keycode == KEY_ESCAPE:
-			if content != null:
-				content.armed = ""
-			target_mode = false
+			_use_gm_tool("select")
 			_set_selection([])
 			return true
 		return false
@@ -2193,6 +2213,10 @@ func _build_art_ui() -> void:
 	tex_list.focus_mode = Control.FOCUS_NONE
 	tex_list.custom_minimum_size = Vector2(190, 0)
 	tex_list.tooltip_text = "The texture Wall texture paints (Build has its own texture for new building)."
+	tex_list.allow_reselect = true
+	tex_list.item_selected.connect(func(_i):
+		if builder != null and builder.sel.is_empty() and tool != "piece":
+			_set_tool("paint"))  # otherwise the pick is for the walls Select holds
 	row.add_child(tex_list)
 	_button(row, "From my computer...", func(): uploader.pick("texture")).tooltip_text = \
 		"Use a picture from this computer (.png, .jpg, .webp). It's saved in Foundry for everyone."
@@ -2219,6 +2243,7 @@ func _build_art_ui() -> void:
 	row.add_child(tex_tint)
 	floor_mode_list = OptionButton.new()
 	floor_mode_list.focus_mode = Control.FOCUS_NONE
+	floor_mode_list.allow_reselect = true
 	for t in ["Tile (squares)", "Fill a walled area", "Fill empty ground (drag a box)"]:
 		floor_mode_list.add_item(t)
 	floor_mode_list.tooltip_text = "Squares: lay floor squares with the brush.\nFill a walled area: click inside walls to floor all of it.\nFill empty ground: drag a box; ground (e.g. grass) goes only where there is no floor yet.\nRight click removes the top filled area under the mouse."
@@ -2229,6 +2254,7 @@ func _build_art_ui() -> void:
 	_label(row, "Paint reach")
 	scope_list = OptionButton.new()
 	scope_list.focus_mode = Control.FOCUS_NONE
+	scope_list.allow_reselect = true
 	for t in ["One square", "Whole wall", "Whole room", "Whole scene"]:
 		scope_list.add_item(t)
 	scope_list.tooltip_text = "How much one Paint click covers.\nOne square: the square of floor or metre of wall under the mouse (drag to paint more).\nWhole wall: that straight stretch of wall. Whole room: the floor, or every wall, inside the walls around the spot.\nWhole scene: every floor or every wall.\nHolding Ctrl paints the whole room."
@@ -2251,6 +2277,7 @@ func _build_art_ui() -> void:
 	box.add_child(row)
 	prop_list = OptionButton.new()
 	prop_list.focus_mode = Control.FOCUS_NONE
+	prop_list.allow_reselect = true
 	prop_list.custom_minimum_size = Vector2(150, 0)
 	for k in Props.KINDS:
 		prop_list.add_item(Props.label(k))

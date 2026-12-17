@@ -80,6 +80,7 @@ func build(owner_dm, parent: Node) -> void:
 	darkness.text = "Darkness"
 	darkness.tooltip_text = "Takes light away instead (a darkness torch or spell). Works in evenly lit scenes too."
 	darkness.focus_mode = Control.FOCUS_NONE
+	darkness.toggled.connect(func(_b): dm._set_tool("light"))
 	row.add_child(darkness)
 	row = _row(box, "Follows")
 	light_on = _line(row, "object or enemy name (empty = stands free)")
@@ -92,7 +93,10 @@ func build(owner_dm, parent: Node) -> void:
 	for s in Sounds.LOOPS:
 		sound.add_item(s.capitalize())
 	sound.add_item("File (path in Foundry)...")
-	sound.item_selected.connect(func(i: int): sound_file.visible = i == Sounds.LOOPS.size())
+	sound.allow_reselect = true
+	sound.item_selected.connect(func(i: int):
+		sound_file.visible = i == Sounds.LOOPS.size()
+		dm._set_tool("sound"))
 	row.add_child(sound)
 	sound_file = LineEdit.new()
 	sound_file.placeholder_text = "path in Foundry's data folder, e.g. sounds/river.ogg"

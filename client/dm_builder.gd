@@ -410,6 +410,7 @@ func _style() -> String:
 func _options(parent: Node, items: Array) -> OptionButton:
 	var o := OptionButton.new()
 	o.focus_mode = Control.FOCUS_NONE
+	o.allow_reselect = true
 	for t in items:
 		o.add_item(t)
 	parent.add_child(o)

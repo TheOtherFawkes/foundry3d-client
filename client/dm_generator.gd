@@ -66,6 +66,7 @@ func build(owner_dm, parent: Node) -> void:
 	_label(prow, "Preset")
 	_preset = OptionButton.new()
 	_preset.focus_mode = Control.FOCUS_NONE
+	_preset.allow_reselect = true
 	_preset.tooltip_text = "Built-in starting points, then your own saved presets."
 	_preset.item_selected.connect(func(i: int): _apply(_preset_settings(i)))
 	prow.add_child(_preset)
