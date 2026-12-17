@@ -37,6 +37,9 @@ func build(owner_dm, parent: Node) -> void:
 	box.add_theme_constant_override("separation", 4)
 	margin.add_child(box)
 
+	dm.tool_row(box, [
+		["light", "Light", "Click to place a light or a darkness (settings below). Right click removes the nearest."],
+		["sound", "Sound", "Click to place a looping sound that fades with distance and is muffled by walls. Right click removes."]])
 	_label(box, "SCENE LIGHTING")
 	lighting_on = CheckBox.new()
 	lighting_on.text = "Lighting on (off = evenly lit everywhere)"
@@ -103,7 +106,7 @@ func build(owner_dm, parent: Node) -> void:
 	volume = _spin(row, 0, 1, 0.05, 0.8, "0 to 1")
 	row = _row(box, "Follows")
 	sound_on = _line(row, "object or enemy name (empty = stands free)")
-	var tip := _label(box, "Left click places, right click removes the nearest one.\nName objects in Textures & objects to make lights and sounds follow them.")
+	var tip := _label(box, "Left click places, right click removes the nearest one.\nName objects in Clutter to make lights and sounds follow them.")
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tip.custom_minimum_size = Vector2(280, 0)
 	sync()

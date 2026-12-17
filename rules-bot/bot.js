@@ -533,7 +533,7 @@ function cleanScene(scene) {
     .map((v) => ({
       a: [coord(v.a[0]), coord(v.a[1])], b: [coord(v.b[0]), coord(v.b[1])],
       w: num(v.w) ? Math.max(0.5, Math.min(8, Math.round(v.w * 20) / 20)) : 1, y0: lvl(v.y0), y1: lvl(v.y1),
-      k: v.k === "stairs" ? "stairs" : "ramp", s: pal(v.s),
+      k: ["stairs", "spiral"].includes(v.k) ? v.k : "ramp", s: pal(v.s),
     }));
   const roofs = (Array.isArray(scene.roofs) ? scene.roofs : [])
     .filter((f) => Array.isArray(f) && num(f[0]) && num(f[1])).slice(0, 20000)
@@ -543,6 +543,8 @@ function cleanScene(scene) {
   const sky = skyIn.k === "image" && typeof skyIn.t === "string" && texId.test(skyIn.t) && skyIn.t.startsWith("file:") && !skyIn.t.includes("..")
     ? { k: "image", t: skyIn.t }
     : { k: SKIES.includes(skyIn.k) ? skyIn.k : "dark" };
+  // Time of day (hour 0-24); missing = the sky's own fixed light.
+  if (num(skyIn.h) && skyIn.h >= 0 && skyIn.h <= 24) sky.h = Math.round(skyIn.h * 4) / 4;
   // Lighting (off = evenly lit, as before). amb = the light where no lamp shines.
   const li = scene.lighting && typeof scene.lighting === "object" ? scene.lighting : {};
   const lighting = { on: li.on ? 1 : 0, amb: ["dark", "dim", "bright"].includes(li.amb) ? li.amb : "dark" };

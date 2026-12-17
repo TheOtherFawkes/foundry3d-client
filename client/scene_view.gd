@@ -92,7 +92,8 @@ var marks_visible := false     # the DM's marks on removed, phantom, invisible, 
 # "y" (metres; one grid square = one metre). Ramps and stairs join levels.
 var edit_level := 0.0          # the DM builds on this level (new things get this y)
 var levels_shown := INF        # the DM hides levels above this one to look inside
-var ramps: Array = []          # [{a, b: Vector2, w: width, y0, y1, k: "ramp"|"stairs", s: spec}]
+var ramps: Array = []          # [{a, b: Vector2, w: width, y0, y1, k: "ramp"|"stairs"|"spiral", s: spec}]
+const RAMP_KINDS := ["ramp", "stairs", "spiral"]  # spiral: a = centre, |b - a| = radius, one full turn from b's side
 var _seg_y: Array = []         # per collision segment: its base height
 var _build_y := 0.0            # the level being built (rebuild_rooms)
 var _cur_root: Node3D          # where the level being built puts its meshes
@@ -418,7 +419,7 @@ func load_data(data: Dictionary) -> void:
 				continue
 			add_ramp(Vector2(v["a"][0], v["a"][1]), Vector2(v["b"][0], v["b"][1]),
 					float(v["w"]) if _is_num(v.get("w")) else 1.5, _level(v.get("y0")), _level(v.get("y1")),
-					"stairs" if str(v.get("k")) == "stairs" else "ramp", spec_at.call([v.get("s", -1)], 0), false)
+					str(v.get("k")) if str(v.get("k")) in RAMP_KINDS else "ramp", spec_at.call([v.get("s", -1)], 0), false)
 	rebuild_rooms()
 	var sk = data.get("sky")
 	set_sky(sk if sk is Dictionary else {})
@@ -1206,7 +1207,7 @@ func add_ramp(a: Vector2, b: Vector2, w: float, y0: float, y1: float, kind := "r
 	if ramps.size() >= MAX_RAMPS or a.distance_to(b) < 0.5:
 		return false
 	ramps.append({"a": a, "b": b, "w": clampf(w, 0.5, 8.0), "y0": clampf(y0, 0.0, MAX_LEVEL),
-			"y1": clampf(y1, 0.0, MAX_LEVEL), "k": kind if kind in ["ramp", "stairs"] else "ramp", "s": spec})
+			"y1": clampf(y1, 0.0, MAX_LEVEL), "k": kind if kind in RAMP_KINDS else "ramp", "s": spec})
 	if rebuild:
 		request_rebuild()
 	return true
@@ -1232,6 +1233,11 @@ func remove_ramp(i: int) -> bool:
 static func _ramp_t(r: Dictionary, p: Vector2) -> float:
 	var a: Vector2 = r["a"]
 	var b: Vector2 = r["b"]
+	if r["k"] == "spiral":
+		# Around the centre a, counter-clockwise (seen from above) from b's side.
+		if p.distance_to(a) > a.distance_to(b) or p.distance_to(a) < 0.001:
+			return -1.0
+		return fposmod((p - a).angle() - (b - a).angle(), TAU) / TAU
 	var length := a.distance_to(b)
 	var dir := (b - a) / length
 	var t := (p - a).dot(dir) / length
@@ -1245,7 +1251,7 @@ static func _ramp_t(r: Dictionary, p: Vector2) -> float:
 static func _ramp_height(r: Dictionary, t: float) -> float:
 	var y0: float = r["y0"]
 	var y1: float = r["y1"]
-	if r["k"] == "stairs":
+	if r["k"] == "stairs" or r["k"] == "spiral":
 		var steps := maxi(1, ceili(absf(y1 - y0) / 0.25))
 		var k := clampi(floori(t * steps), 0, steps - 1)
 		# Going up, each tread is a step above the last; going down, the first is the top.
@@ -1263,6 +1269,10 @@ func _build_ramp(r: Dictionary) -> void:
 	var mat: Material = material_for(r["s"]) if not r["s"].is_empty() else wall_mat
 	var y0: float = r["y0"]
 	var y1: float = r["y1"]
+	if r["k"] == "spiral":
+		_build_spiral(r, mat)
+		_cur_root = _room_root
+		return
 	if r["k"] == "stairs":
 		# A block per step, from the ground up to its tread.
 		var steps := maxi(1, ceili(absf(y1 - y0) / 0.25))
@@ -1307,6 +1317,43 @@ func _build_ramp(r: Dictionary) -> void:
 	n.material_override = mat
 	_cur_root.add_child(n)
 	_cur_root = _room_root
+
+
+# Spiral stairs: one wedge per step around the centre, from the ground up to its tread.
+func _build_spiral(r: Dictionary, mat: Material) -> void:
+	var a: Vector2 = r["a"]
+	var rad: float = a.distance_to(r["b"])
+	var start: float = (r["b"] - a).angle()
+	var y0: float = r["y0"]
+	var y1: float = r["y1"]
+	var base := minf(y0, y1)
+	var steps := maxi(1, ceili(absf(y1 - y0) / 0.25))
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var p := func(ang: float, rr: float, y: float) -> Vector3:
+		return Vector3(a.x + cos(ang) * rr, y, a.y + sin(ang) * rr)
+	for k in steps:
+		var t0 := float(k) / steps
+		var t1 := float(k + 1) / steps
+		var top := _ramp_height(r, (t0 + t1) / 2.0)
+		var a0 := start + t0 * TAU
+		var a1 := start + t1 * TAU
+		var c0 := Vector3(a.x, base, a.y)
+		var c1 := Vector3(a.x, top, a.y)
+		var quads := [
+			[c1, p.call(a0, rad, top), p.call(a1, rad, top), c1],                                  # tread
+			[p.call(a0, rad, base), p.call(a1, rad, base), p.call(a1, rad, top), p.call(a0, rad, top)],  # outer
+			[c0, p.call(a0, rad, base), p.call(a0, rad, top), c1],                                 # riser
+			[c0, p.call(a1, rad, base), p.call(a1, rad, top), c1],                                 # back
+		]
+		for q in quads:
+			for idx in [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]:
+				st.add_vertex(q[idx])
+	st.generate_normals()
+	var n := MeshInstance3D.new()
+	n.mesh = st.commit()
+	n.material_override = mat
+	_cur_root.add_child(n)
 
 
 # ---------------- Height under a body ----------------
@@ -1811,7 +1858,15 @@ func set_sky(data: Dictionary) -> void:
 	elif k == "image":
 		sky = {"k": "dark"}
 		k = "dark"
+	var h = data.get("h")
+	if (h is float or h is int) and h >= 0.0 and h <= 24.0:
+		sky["h"] = snappedf(float(h), 0.25)
 	apply_sky()
+
+
+# How high the sun stands at the scene's time of day: 1 = noon, 0 = sunrise/sunset, -1 = midnight.
+func sun_height() -> float:
+	return sin((float(sky["h"]) - 6.0) / 12.0 * PI) if sky.has("h") else 1.0
 
 
 func apply_sky() -> void:
@@ -1834,8 +1889,16 @@ func _apply_sky_base() -> void:
 	}
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = looks[k][0]
+	var e := sun_height()
+	var timed: bool = sky.has("h") and k != "dark"
+	if timed:
+		# Time of day: night ambient and no sun below the horizon, full light at noon.
+		var lit := smoothstep(-0.25, 0.35, e)
+		env.ambient_light_color = looks["night"][0].lerp(looks[k][0] if k != "night" else looks["day"][0], lit)
 	if sun != null:
-		sun.light_energy = looks[k][1]
+		sun.light_energy = looks[k][1] if not timed else (1.0 if k != "overcast" else 0.5) * smoothstep(-0.05, 0.3, e)
+		sun.rotation_degrees = Vector3(-55, 30, 0) if not timed else \
+				Vector3(-clampf(e * 90.0, 8.0, 85.0), 30.0 - (float(sky["h"]) - 12.0) * 15.0, 0)
 	if k == "dark":
 		env.background_mode = Environment.BG_COLOR
 		env.background_color = Color(0.07, 0.07, 0.09)
@@ -1857,11 +1920,19 @@ func _apply_sky_base() -> void:
 			"night": [Color(0.01, 0.01, 0.04), Color(0.05, 0.06, 0.13), Color(0.02, 0.02, 0.03)],
 			"overcast": [Color(0.45, 0.47, 0.5), Color(0.62, 0.63, 0.65), Color(0.25, 0.25, 0.25)],
 		}
-		m.sky_top_color = colours[k][0]
-		m.sky_horizon_color = colours[k][1]
-		m.ground_horizon_color = colours[k][1].darkened(0.3)
-		m.ground_bottom_color = colours[k][2]
-		m.sun_angle_max = 0.0 if k == "night" or k == "overcast" else 30.0
+		var cols: Array = colours[k]
+		if timed and k != "overcast":
+			# Night, then dusk, then day colours as the sun climbs.
+			var a := smoothstep(-0.25, 0.05, e)
+			var b := smoothstep(0.05, 0.35, e)
+			cols = []
+			for i in 3:
+				cols.append((colours["night"][i] as Color).lerp(colours["dusk"][i], a).lerp(colours["day"][i], b))
+		m.sky_top_color = cols[0]
+		m.sky_horizon_color = cols[1]
+		m.ground_horizon_color = cols[1].darkened(0.3)
+		m.ground_bottom_color = cols[2]
+		m.sun_angle_max = 0.0 if k == "overcast" or (k == "night" and not timed) or (timed and e < 0.0) else 30.0
 		s.sky_material = m
 	env.sky = s
 	env.background_mode = Environment.BG_SKY

@@ -18,7 +18,7 @@ or to ask for generated dungeons. Humans can read it too.
 3. Files that worked move to `import/done/`. Files that failed move to
    `import/failed/` with a `.error.txt` next to them saying why.
 
-The GM then picks the scene in the Scene panel, loads it, and "Show to players".
+The GM then picks the scene in the Main panel, loads it, and presses "Activate current scene".
 
 Import file shapes:
 
@@ -62,12 +62,12 @@ All keys are optional. A minimal walkable room:
 | `grounds` | `[{"p": [[x,z],...], "h": [[[x,z],...]], "f": i, "y": level, "u": 0/1}]` | floor areas without walls (grass, paths, painted patches). `h` = holes. `u: 1` lies under room floors (outdoor ground), `u: 0` lies on top (paths, a painted part of a room). Later entries cover earlier ones. Max 1000 areas, 4000 points each. |
 | `doors` | `[[x, z]]` or `[x, z, kind, locked, "Name", y]` | a gap in the nearest room or line wall at that point. kind 0 open doorway, 1 door, 2 hidden door (looks like wall). locked 0/1. Name lets scripts OPEN/LOCK it. Max 400. |
 | `pieces` | `[{"a": [x,z], "b": [x,z], "t": type, "f": [6 palette indexes], "y": level, "lb": 0/1, "sb": 0/1}]` | change one wall edge (a to b must match a room/line edge). t: `wall`, `none` (opening), `window`, `glass`, `force` (force field), `phantom` (walk through), `invisible` (blocks, not seen). f: texture per face [front, back, top, bottom, start, end]. `lb`/`sb`: light/sound blocked 1 or passes 0 (missing = the type's default). |
-| `ramps` | `[{"a": [x,z], "b": [x,z], "w": width, "y0": low, "y1": high, "k": "stairs"/"ramp", "s": i}]` | climb from a (at y0) to b (at y1). |
+| `ramps` | `[{"a": [x,z], "b": [x,z], "w": width, "y0": low, "y1": high, "k": "stairs"/"spiral"/"ramp", "s": i}]` | climb from a (at y0) to b (at y1). Spiral: a = centre, b = a point on the outer edge where it starts; one full turn counter-clockwise (seen from above). |
 | `roofs` | `[[x, z, i]]` | roof squares over old grid floors (rooms use `"roof": 1`). |
 | `floors` / `walls` | `[[x, z, i]]` / `[[x, z, "x"/"z", i]]` | old one-square grid floors and walls. Prefer rooms. |
 | `props` | `[[kind, x, z, facing, size, i, group, seed, y, "Name"]]` | objects (list below). size 0.25-4. i = texture or -1. Name (optional) lets scripts MOVE/PATROL it and lights/sounds follow it. Max 3000. |
 | `effects` | `[[x, z, kind, facing]]` | `fire`, `smoke`, `waterfall`, `sparkles` on a square. |
-| `sky` | `{"k": "dark"/"day"/"dusk"/"night"/"overcast"}` | backdrop. |
+| `sky` | `{"k": "dark"/"day"/"dusk"/"night"/"overcast", "h": hour}` | backdrop. Optional `h` (0-24): the sun, sky colours and light follow that time of day (not for "dark"). |
 | `spawn` | `[x, z, y]` | where players start. Put it on a floor, away from walls. |
 | `lighting` | `{"on": 0/1, "amb": "dark"/"dim"/"bright"}` | `on: 0` = evenly lit (default). `on: 1` = only lights show the scene; `amb` is the light level where no light reaches. |
 | `lights` | `[{"x","z","y","b","d","c","neg","on"}]` | b bright radius, d dim radius (squares), c colour `"rrggbb"`, neg 1 = darkness (removes light, works even with lighting off), on = name of an object or enemy it follows. Height is 1.5 above y. Max 300. |

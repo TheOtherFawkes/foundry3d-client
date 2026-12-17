@@ -37,7 +37,7 @@ What works so far: players log into Foundry from the Godot client as their own p
 
 Scenes are saved in Foundry's data folder (`worlds/<your world>/foundry3d-scenes/`) and copied to `rules-bot/scenes/`. 
 
-To show a scene to the players, pick it under Saved scenes and press **Show picked scene to players**. Everyone in the game loads it at once, and players who join later get it too. If you change and re-save it, press Show again. Players keep a copy of each scene they've seen, so a failed download falls back to their last copy. Walls block players' movement; they slide along them.
+To show a scene to the players, press **Activate current scene** in the Main panel (or, in Play mode, **Show picked scene to players**). Everyone in the game loads it at once, and players who join later get it too. If you change and re-save it, press Show again. Players keep a copy of each scene they've seen, so a failed download falls back to their last copy. Walls block players' movement; they slide along them.
 
 Other players appear as small animated fantasy characters (picked from the character's name, so everyone sees the same one) that walk, walk backwards and stand idle as they move. The first time you open the project, Godot imports the models; that takes a few seconds. The models are free CC0 packs by Kay Lousberg (KayKit); see `client/models/CREDITS.md`. Built-in sounds are CC0 recordings from OpenGameArt.org (rubberduck, Kenney, PagDev, Tsorthan Grove, qubodup, StarNinjas); see `client/sounds/CREDITS.md`.
 
@@ -45,24 +45,25 @@ The bot gives each player the Mörk Borg character with their user's name (it cr
 
 ## Building with rooms (DM)
 
-The Scene panel groups the tools under **Draw the map** (Room, Wall, Door, Stairs, Roof, Floor squares), **Decorate** (Paint, Object, Effect), **Change** (Select & move, Wall style, Eraser) and **Game logic** (Trigger zone, Checkpoint). Hover any button for a tip. The **Tool options** panel shows only the settings of the tool in use.
+The DM screen has two layers. **Build mode** is the map; **Play mode** is the game on it (enemies, Foundry content, triggers, turns). Tab switches. Nothing of one layer shows in the other.
+
+The **Main** panel in Build mode holds **Select** (the default tool; Esc always comes back to it), the **Eraser**, Group / Ungroup / Delete, **Activate current scene** (saves it and shows it to the players), New / Save / Load scene, and buttons that bring up each builder panel: **Build**, **Textures**, **Clutter**, **Light & Sound**, **Generator**, **Skybox**, **Time**. Every panel can be shown at any time; none hides behind a tool.
 
 **Camera:** WASD moves (forward is where the camera faces; hold **Shift** to go faster), the wheel zooms, and dragging with the **middle** mouse button turns and tilts the view. In Play mode a **right drag** does the same; a right click without dragging still gives orders.
 
-- **Room:** pick Rectangle, Circle or Polygon, then left-drag (Polygon: click corners, Enter closes). Overlapping rooms merge into one; walls stay only on the outside. "Cut" removes area. Right click removes a room.
-- **Wall:** drag a straight wall (Shift: no snapping). **Door:** click a wall for a doorway. **Roof:** click a room, or brush over grid floors.
-- **Select & move:** click a room, one wall, a wall end or an object (Shift adds; drag empty ground to box-select). Drag moves, R turns, Delete removes, Ctrl+G (Group) locks pieces together, Ctrl+Shift+G (Ungroup) unlocks.
-- **Height, Roughness, Lumps:** for new walls and the selection. Bumpy rooms make caves.
-- **Sky:** pick one in the panel, or a picture from your textures. **Brush size** widens floor, erase, trigger and roof painting.
-- Objects include generated trees and bushes; tick **Scatter** to place many at once.
-- **Wall style** (Tool options): plain, arched doorways, timber frame, battlements or pillars, for new walls and the selection.
+- **Build** panel: tools **Room**, **Walls**, **Doors**, **Stairs**, **Roof**, **Floor**, and what new building gets: **Texture**, **Style**, **Segment size** (the snap grid), **Height**, **Roughness**, **Autoroof**. Room: Rectangle, Circle or Polygon, Add or Cut. Stairs: Straight (drag bottom to top), Spiral (drag from the centre outwards) or Ramp. Roof: Fill (click a room) or Tile (brush squares). Floor: Tile, fill a walled area, or fill empty ground. Also the build height, and Show roofs to me.
+- **Select:** click anything you built: a single wall segment (also on generated buildings), a room's floor, a wall end, an object, light, sound, door, stairs or effect (Shift adds; drag empty ground to box-select). Drag moves, R turns, Delete removes (a wall segment of a room becomes an opening), Ctrl+G groups.
+- **Textures** panel: **Wall texture** (paint tool, with Paint reach), **Wall style** (windows, glass, openings, invisible walls, face textures), and **Apply to what's picked with Select**.
+- **Clutter** panel: **Objects** (generated trees and bushes too; tick **Scatter** to place many) and **Effects**.
+- **Skybox:** the sky, or a picture from your textures. **Time:** tick "Follow the time of day" and set the hour; the sun, sky colours and light follow it.
 - **Undo:** Ctrl+Z undoes the last change to the map (up to 40 steps); Ctrl+Y or Ctrl+Shift+Z redoes.
-- **Four windows:** the DM's screen has four side windows. Window 1 (top left) is automatic: it shows the panel for what you're doing (the tool you pick; with Select, what you click: a trigger square, a light or sound, a wall, the ground). Pick what windows 2-4 show from the menu in their title bar; your choice is kept.
+- **Play mode** Main panel: Select (enemies), buttons for Enemies, Foundry content, Triggers and Turns. The **Triggers** panel has the Trigger zone, Checkpoint and Spawn point tools and a Save button.
+- **Four windows:** the DM's screen has four side windows. Window 1 (top left) is automatic: it shows the panel for what you're doing (the tool you pick, the Main panel button you press, what you click with Select). Pick what windows 2-4 show from the menu in their title bar; your choice is kept.
 - Restart the bot after updating.
 
 ## Map generator (DM)
 
-Press **Generate map...** in the Scene panel. Pick a **Kind**: a dungeon, a cave (organic chambers and winding tunnels), a town (houses of different sizes on grass, with paths between them) or **one building** (1-2 rooms; click the map to place it, R turns it, every click places another, right click or Esc stops). Pick a preset (Crypt, Castle keep, Cave, Cavern, Town, One building, Sprawl) or set the sliders: rooms, room size, size variation (0 = all the same size), room height, hallway length (0 = rooms join wall to wall, no hallways), hallway width, levels (joined by stairs), doors, clutter, round rooms and roughness, plus floor and wall textures, wall style (arched doorways and more), grass and path textures for towns, and the clutter style. **Generate** replaces the scene you're editing (**Undo** brings it back); **New layout** rolls a different one. Save your own settings with **Save preset**. Save the scene afterwards as usual.
+Press **Generator** in the Main panel (Build mode). Pick a **Kind**: a dungeon, a cave (organic chambers and winding tunnels), a town (houses of different sizes on grass, with paths between them) or **one building** (1-2 rooms; click the map to place it, R turns it, every click places another, right click or Esc stops). Pick a preset (Crypt, Castle keep, Cave, Cavern, Town, One building, Sprawl) or set the sliders: rooms, room size, size variation (0 = all the same size), room height, hallway length (0 = rooms join wall to wall, no hallways), hallway width, levels (joined by stairs), doors, clutter, round rooms and roughness, plus floor and wall textures, wall style (arched doorways and more), grass and path textures for towns, and the clutter style. **Generate** replaces the scene you're editing (**Undo** brings it back); **New layout** rolls a different one. Save your own settings with **Save preset**. Save the scene afterwards as usual.
 
 ## Spawn point and rejoining
 
@@ -76,7 +77,7 @@ Characters carry the light set on their Foundry token, and see the way their tok
 
 ## Moving objects and NPCs (DM)
 
-Name an object in **Textures & objects** (click it with the Object tool, type a name). Scripts move it, or an enemy by its name: `MOVE "Cart" TO 4 2`, `PATROL "Guard" 0 0, 8 0 PINGPONG WAIT 2`, `HALT "Guard"`. Put patrols in a trigger that starts with `WHEN scene STARTS`.
+Name an object in **Clutter** (click it with the Object tool, type a name). Scripts move it, or an enemy by its name: `MOVE "Cart" TO 4 2`, `PATROL "Guard" 0 0, 8 0 PINGPONG WAIT 2`, `HALT "Guard"`. Put patrols in a trigger that starts with `WHEN scene STARTS`.
 
 ## Maps from an AI
 
@@ -103,7 +104,7 @@ In Play mode the **Foundry content** panel lists the items and creatures in your
 
 ## Running enemies (DM)
 
-- Press **Play mode** in the Scene panel (or Tab). Show the scene to players and keep it loaded.
+- Press **Play mode** in the Main panel (or Tab). Show the scene to players and keep it loaded.
 - Click an enemy to select it (Shift+click adds more), or drag a box over several.
 - **Right click the ground**: they walk there, around walls and furniture. **Right click a player**: they go next to them and attack (the player rolls a Mörk Borg defence automatically).
 - The Enemies panel shows the selected enemy's stats, with **Attack...** (then click a player) and **Morale check**.
@@ -145,7 +146,7 @@ In Play mode the **Foundry content** panel lists the items and creatures in your
 
 ## Textures and objects (DM)
 
-- **Paint** tool: pick a texture in the "Textures & objects" panel (size, turn and tint too), then drag over floors, walls or objects. **Paint reach** sets how much one click covers: one square (a square of floor or a metre of wall), the whole wall, the whole room (everything inside the walls around the spot; hold Ctrl for this) or the whole scene. Right click copies the look of what you click. Tick "Use it for new floors and walls" to build with it directly.
+- **Wall texture** tool (Textures panel): pick a texture (size, turn and tint too), then drag over floors, walls or objects. **Paint reach** sets how much one click covers: one square (a square of floor or a metre of wall), the whole wall, the whole room (everything inside the walls around the spot; hold Ctrl for this) or the whole scene. Right click copies the look of what you click. New building takes the Build panel's own Texture.
 - **Floor tool** (Floor squares): **Squares** paints floor squares with the brush; **Fill a walled area** floors everything inside the walls you click in; **Fill empty ground** lays ground (e.g. grass) in a box you drag, only where there is no floor yet. Right click removes the filled area under the mouse.
 - **Object** tool: pick an object (tables, beds, barrels, doors, pillars, trees, rocks, plants and more) and click to place it. Drag to move, right click removes, **R** turns it, **Shift+wheel** resizes. Furniture, trees and rocks block walking.
 - **Your own textures and sounds:** press **From my computer...** next to the texture list (or **Sound from my computer...** in Light & sound) and pick a .png, .jpg or .webp picture (or an .ogg, .mp3 or .wav sound). The game saves it in Foundry (`foundry3d-textures` / `foundry3d-sounds`) and players download it automatically. Files already in those folders show up too.

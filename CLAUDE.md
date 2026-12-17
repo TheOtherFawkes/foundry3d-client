@@ -345,7 +345,7 @@ Folders: `client/` (Godot project), `rules-bot/` (Node + Playwright), `foundry-m
 - Tested in the cloud: KayKit Knight re-rigged (near identical to the original), Z-up STL with a base, a 1.1M-triangle STL (6 s), OBJ, VRM 1.0 sample (realistic proportions), all in the exported Linux build too. Not tested: real Avaturn and FBX files, Windows, the live upload through Foundry.
 - Gotcha: keeping the built scene alive after export crashed exported (release) builds on the next import; `rig_file` frees it.
 
-Not built yet: first-person DM view and side window, lights, more clothes and weapons beyond the KayKit sets.
+Not built yet: first-person DM view and side window, more clothes and weapons beyond the KayKit sets.
 
 ### Twentieth slice: clearer builder UI and orbit camera (owner ask, built 2026-12-14, awaiting the owner's test)
 
@@ -384,6 +384,15 @@ Not built yet: first-person DM view and side window, lights, more clothes and we
 ### Character height (owner ask, built 2026-12-17, awaiting the owner's test)
 
 - Every character has a height 1-100 (50 = normal, 1 = half, 100 = double; scale = 2^((h-50)/50), `Avatar.height_scale`), stored system-agnostically in actor flag `foundry3d.height` (default 50). Players: look key `height` (character editor slider; bot `setLook` writes the flag, `getLook` reads it). Enemies: `positions` entries carry `h`; DM enemy panel "Set height" sends `enemy-height {id, h}` (unlinked tokens, so per placed enemy). Multiplies the look's own Size.
+
+### Builder menu overhaul (owner spec, built 2026-12-17, awaiting the owner's test)
+
+- **Rules (owner):** build layer and play layer strictly apart; no menu locked behind another menu unless truly needed; no unrelated submenus; Select is the default tool and picks everything of its layer.
+- **Build mode panels** (all available in Build mode, none tied to a tool; window 1 follows the tool or Main button): **Main** (dm.builder: Select, Eraser, Group/Ungroup/Delete, Activate current scene = save + show, name, New/Save/Load scene, buttons that open the panels below), **Build** (dm.rooms: Room, Walls, Doors, Stairs, Roof, Floor tools; Texture, Style, Segment size = snap grid, Height, Roughness, Autoroof; room shape, stairs Straight/Spiral/Ramp, roof Fill/Tile, floor Tile/Fill, brush, build height, door options), **Textures** (dm.art: Wall texture = Paint tool, Wall style = piece tool and its controls, Apply to Select's pick), **Clutter** (dm.clutter: Objects, Effects), **Light & Sound** (dm.fx, with its two tools), **Generator** (dm.gen), **Skybox** (dm.sky), **Time** (dm.time).
+- **Play mode:** Main shows Select (enemies), buttons for Enemies, Foundry content, Triggers, Turns, and Show picked scene. Trigger zone, Checkpoint and Spawn point tools live in the Triggers panel (with a Save button); `dm_mode._play_marking()` routes the map to them.
+- **Select** (`dm_builder._pick`): line ends, lights, sounds, doors, then the wall segment under the mouse ray (`seg` = a `wall_parts` edge, works on generated buildings), lines, room edges, objects, effects, stairs, room floors. A dragged `seg` moves its line wall or the room edge it lies on (`_mover`); Delete makes a room's segment an opening.
+- **New:** spiral stairs (ramp `k: "spiral"`, a = centre); new building takes the Build panel's own texture (`dm.build_tex`, old "use for new" tick removed); scene `sky.h` = time of day (sun, sky colours, ambient; bot keeps it).
+- Untested in a real window: layout and look of the panels; spiral stairs and time of day visually. Smoke test (headless) passed.
 
 ## 14. Roadmap
 

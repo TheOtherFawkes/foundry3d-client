@@ -1,6 +1,6 @@
 extends RefCounted
-# The DM's "Map generator" panel (Build mode, "Generate map..." in the
-# Scene panel): sliders and choices for dungeon_gen.gd, built-in presets, the
+# The DM's "Generator" panel (Build mode, opened from the Main panel;
+# its own window): sliders and choices for dungeon_gen.gd, built-in presets, the
 # DM's own presets (saved in user://generator_presets.json), Generate and Undo.
 
 const Gen := preload("res://dungeon_gen.gd")
@@ -287,7 +287,7 @@ func _generate() -> void:
 	var msg := "Made %d %s" % [r["rooms"], {"cave": "chambers", "town": "houses"}.get(s["kind"], "rooms")]
 	if r["rooms"] < r["wanted"]:
 		msg += " (%d asked; no room for more with these sizes)" % r["wanted"]
-	_status.text = msg + ". Players start at the blue Spawn mark. Not saved yet: name it and Save in the Scene panel."
+	_status.text = msg + ". Players start at the blue Spawn mark. Not saved yet: name it and Save scene in the Main panel."
 	dm._status("Map generated (layout %d)." % int(_seed.value))
 
 
