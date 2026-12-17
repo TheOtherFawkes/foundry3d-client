@@ -1,0 +1,389 @@
+// Trigger scripts: the DM paints a zone on the scene and writes a short script
+// for it (by hand, or with the builder menus in the DM client). This file only
+// reads and checks scripts; bot.js runs them.
+//
+// One statement per line, keywords in any case, # starts a comment:
+//
+//   WHEN player ENTERS          who: player | enemy | anyone | "Name"; ENTERS, LEAVES or USES
+//                               (USES: a player presses E inside the zone, e.g. at a lever;
+//                               the trigger's name is shown as the hint "E: Name")
+//   ONCE                        optional: fire only the first time (ONCE EACH: once per character)
+//   TEST agility DR 12          a forced ability test for the player who triggered it
+//   IF failed                   conditions: passed, failed, turn-based, player, enemy,
+//     DAMAGE 1d6                            chance 30, named "Name"; IF NOT ... too
+//     SAY "Spikes!"
+//   ELSE
+//     SAY "You leap clear."
+//   END
+//
+// Actions: TURNS START | TURNS END | SOUND name-or-file | EFFECT kind [AT x z] [FOR seconds]
+//          SHOOT arrow|bullet|stone FROM x z | TEST ability [DR n] | DAMAGE dice | HEAL dice
+//          TELEPORT "checkpoint" | SAY "text" | WAIT seconds | STOP
+// World changes (doors by the name the DM gave them with the Door tool):
+//          OPEN "Door" | CLOSE "Door" | TOGGLE "Door" | LOCK "Door" | UNLOCK "Door"
+//          SPAWN enemy-type [COUNT n] [AT x z] [LEVEL y]   e.g. SPAWN warrior COUNT 3 AT 4 6
+//          PLACE object-kind [AT x z] [LEVEL y] [SIZE s]   an object appears (until the scene is shown again)
+//          GIVE "Item name" [COUNT n]                      to the player who set it off
+// More conditions: IF open "Door", IF locked "Door"
+// Scripted movement (objects the DM named with the Object tool, or enemies/NPCs by name):
+//          MOVE "Name" TO x z [SPEED s]                 walk there once (s squares a second, default 1.5)
+//          PATROL "Name" x z, x z[, x z ...] [SPEED s] [PINGPONG] [WAIT seconds]
+//                                                       walk the points over and over (PINGPONG: back and forth)
+//          HALT "Name"                                  stop it where it is
+// WHEN scene STARTS runs when the DM shows the scene (needs no painted zone):
+// the place to start patrols.
+
+const ABILITIES = ["strength", "agility", "presence", "toughness"];
+const SCENE_EFFECTS = ["fire", "smoke", "waterfall", "sparkles"];
+const BURSTS = ["blood", "dust"];
+const PROJECTILES = ["arrow", "bullet", "stone"];
+const BUILTIN_SOUNDS = ["bell", "chime", "thud", "alarm", "whoosh", "click"];
+const MAX_LINES = 200;
+const MAX_SCRIPT = 6000;
+const MAX_TRIGGERS = 100;
+const MAX_CELLS = 2000;
+const MAX_CHECKPOINTS = 100;
+
+// Splits a line into words, keeping "quoted text" as one word.
+function words(line) {
+  const out = [];
+  const re = /"([^"]*)"|(\S+)/g;
+  let m;
+  while ((m = re.exec(line))) out.push(m[1] !== undefined ? { text: m[1], quoted: true } : { text: m[2], quoted: false });
+  return out;
+}
+
+function num(text, min, max, what) {
+  const n = Number(text);
+  if (text === undefined || !Number.isFinite(n)) throw new Error(`${what} must be a number.`);
+  if (n < min || n > max) throw new Error(`${what} must be between ${min} and ${max}.`);
+  return n;
+}
+
+function dice(text) {
+  const t = String(text || "").replace(/\s+/g, "");
+  if (!/^(\d{0,2}d\d{1,3}|\d{1,3})([+-](\d{0,2}d\d{1,3}|\d{1,3}))*$/i.test(t) || t.length > 24) {
+    throw new Error("Give dice like 1d6, 2d4+1 or 3.");
+  }
+  return t.toLowerCase();
+}
+
+function soundName(text) {
+  const t = String(text || "").trim();
+  if (BUILTIN_SOUNDS.includes(t.toLowerCase())) return t.toLowerCase();
+  // A sound file in Foundry's data folder, e.g. worlds/myworld/sounds/door.ogg
+  if (/^[\w\-./ ]{1,200}\.(ogg|mp3|wav)$/i.test(t) && !t.includes("..") && !t.startsWith("/")) return t;
+  throw new Error(`Unknown sound '${t}'. Built in: ${BUILTIN_SOUNDS.join(", ")}; or a .ogg/.mp3/.wav path in Foundry's data folder.`);
+}
+
+function parseCondition(w) {
+  let i = 0;
+  let not = false;
+  if (w[i] && !w[i].quoted && w[i].text.toLowerCase() === "not") {
+    not = true;
+    i++;
+  }
+  const k = (w[i]?.text || "").toLowerCase();
+  let cond;
+  if (["passed", "failed", "turn-based", "player", "enemy"].includes(k)) cond = { kind: k };
+  else if (k === "chance") cond = { kind: "chance", percent: num(w[i + 1]?.text, 0, 100, "The chance") };
+  else if (k === "open" || k === "locked") {
+    if (!w[i + 1]) throw new Error(`Write IF ${k} "Door name".`);
+    cond = { kind: k, door: w[i + 1].text };
+  } else if (k === "named") {
+    if (!w[i + 1]) throw new Error('Write IF named "Name".');
+    cond = { kind: "named", name: w[i + 1].text };
+  } else throw new Error("Unknown condition '" + (w[i]?.text || "") + "'. Use passed, failed, turn-based, player, enemy, chance N, named \"Name\", open \"Door\" or locked \"Door\".");
+  return { ...cond, not };
+}
+
+function parseAction(op, w) {
+  const a = (i) => w[i]?.text;
+  const low = (i) => (w[i]?.text || "").toLowerCase();
+  switch (op) {
+    case "turns": {
+      if (low(1) === "start") return { op: "turns-start" };
+      if (low(1) === "end") return { op: "turns-end" };
+      throw new Error("Write TURNS START or TURNS END.");
+    }
+    case "sound":
+      if (!w[1]) throw new Error("Write SOUND and a sound name.");
+      return { op: "sound", sound: soundName(w.slice(1).map((x) => x.text).join(" ")) };
+    case "effect": {
+      const kind = low(1);
+      if (!SCENE_EFFECTS.includes(kind) && !BURSTS.includes(kind)) {
+        throw new Error(`Unknown effect '${a(1) || ""}'. Use ${SCENE_EFFECTS.concat(BURSTS).join(", ")}.`);
+      }
+      const out = { op: "effect", kind, at: null, seconds: 5 };
+      for (let i = 2; i < w.length; ) {
+        if (low(i) === "at") {
+          out.at = { x: num(a(i + 1), -10000, 10000, "X"), z: num(a(i + 2), -10000, 10000, "Z") };
+          i += 3;
+        } else if (low(i) === "for") {
+          out.seconds = num(a(i + 1), 0.5, 600, "The time");
+          i += 2;
+        } else throw new Error(`Write EFFECT ${kind} [AT x z] [FOR seconds].`);
+      }
+      return out;
+    }
+    case "shoot": {
+      const kind = low(1);
+      if (!PROJECTILES.includes(kind)) throw new Error("Write SHOOT arrow, bullet or stone FROM x z.");
+      if (low(2) !== "from") throw new Error(`Write SHOOT ${kind} FROM x z.`);
+      return { op: "shoot", kind, from: { x: num(a(3), -10000, 10000, "X"), z: num(a(4), -10000, 10000, "Z") } };
+    }
+    case "test": {
+      const ability = ABILITIES.find((x) => x.startsWith(low(1)) && low(1).length >= 3);
+      if (!ability) throw new Error("Write TEST and an ability: strength, agility, presence or toughness.");
+      let dr = 12;
+      if (w[2]) {
+        if (low(2) !== "dr") throw new Error(`Write TEST ${ability} DR 12.`);
+        dr = num(a(3), 1, 30, "The DR");
+      }
+      return { op: "test", ability, dr };
+    }
+    case "damage":
+    case "heal":
+      return { op, dice: dice(w.slice(1).map((x) => x.text).join("")) };
+    case "teleport":
+      if (!w[1]) throw new Error('Write TELEPORT "checkpoint name".');
+      return { op: "teleport", checkpoint: w.slice(1).map((x) => x.text).join(" ") };
+    case "say": {
+      const text = w.slice(1).map((x) => x.text).join(" ").trim();
+      if (!text) throw new Error('Write SAY "some text".');
+      return { op: "say", text: text.slice(0, 300) };
+    }
+    case "open":
+    case "close":
+    case "toggle":
+    case "lock":
+    case "unlock": {
+      const door = w.slice(1).map((x) => x.text).join(" ").trim();
+      if (!door) throw new Error(`Write ${op.toUpperCase()} "Door name".`);
+      return { op: "door-" + op, door: door.slice(0, 40) };
+    }
+    case "spawn":
+    case "place": {
+      const kind = low(1);
+      if (!/^[a-z][a-z_-]{0,39}$/.test(kind)) throw new Error(op === "spawn" ? "Write SPAWN and an enemy type, e.g. SPAWN warrior." : "Write PLACE and an object, e.g. PLACE chest AT 3 4.");
+      const out = { op, kind, at: null, y: null };
+      if (op === "spawn") out.count = 1;
+      else out.size = 1;
+      for (let i = 2; i < w.length; ) {
+        const k2 = low(i);
+        if (k2 === "at") {
+          out.at = { x: num(a(i + 1), -2000, 2000, "X"), z: num(a(i + 2), -2000, 2000, "Z") };
+          i += 3;
+        } else if (k2 === "level") {
+          out.y = num(a(i + 1), 0, 40, "The level");
+          i += 2;
+        } else if (k2 === "count" && op === "spawn") {
+          out.count = Math.round(num(a(i + 1), 1, 20, "The count"));
+          i += 2;
+        } else if (k2 === "size" && op === "place") {
+          out.size = num(a(i + 1), 0.25, 4, "The size");
+          i += 2;
+        } else throw new Error(op === "spawn" ? "Write SPAWN type [COUNT n] [AT x z] [LEVEL y]." : "Write PLACE object [AT x z] [LEVEL y] [SIZE s].");
+      }
+      return out;
+    }
+    case "move": {
+      // MOVE "Name" TO x z [SPEED s]
+      if (!w[1] || !w[1].quoted || low(2) !== "to") throw new Error('Write MOVE "Name" TO x z [SPEED s].');
+      const out = { op, name: w[1].text.slice(0, 40), points: [[num(a(3), -2000, 2000, "X"), num(a(4), -2000, 2000, "Z")]], speed: 1.5 };
+      if (low(5) === "speed") out.speed = num(a(6), 0.1, 10, "The speed");
+      else if (w.length > 5) throw new Error('Write MOVE "Name" TO x z [SPEED s].');
+      return out;
+    }
+    case "patrol": {
+      // PATROL "Name" x z, x z, ... [SPEED s] [PINGPONG] [WAIT s]
+      if (!w[1] || !w[1].quoted) throw new Error('Write PATROL "Name" x z, x z [SPEED s] [PINGPONG] [WAIT s].');
+      const out = { op, name: w[1].text.slice(0, 40), points: [], speed: 1.5, pingpong: false, wait: 0 };
+      const nums = [];
+      let i = 2;
+      for (; i < w.length; i++) {
+        const t = w[i].text.replace(/,/g, " ").trim();
+        if (!t) continue;
+        if (/^[a-z]/i.test(t)) break;
+        for (const part of t.split(/\s+/)) nums.push(num(part, -2000, 2000, "A point"));
+      }
+      if (nums.length < 4 || nums.length % 2) throw new Error("PATROL needs at least two points, each as x z.");
+      for (let k = 0; k < nums.length && out.points.length < 30; k += 2) out.points.push([nums[k], nums[k + 1]]);
+      while (i < w.length) {
+        const k2 = low(i);
+        if (k2 === "speed") { out.speed = num(a(i + 1), 0.1, 10, "The speed"); i += 2; }
+        else if (k2 === "pingpong") { out.pingpong = true; i += 1; }
+        else if (k2 === "wait") { out.wait = num(a(i + 1), 0, 600, "The wait"); i += 2; }
+        else throw new Error('Write PATROL "Name" x z, x z [SPEED s] [PINGPONG] [WAIT s].');
+      }
+      return out;
+    }
+    case "halt": {
+      if (!w[1] || !w[1].quoted || w.length > 2) throw new Error('Write HALT "Name".');
+      return { op, name: w[1].text.slice(0, 40) };
+    }
+    case "give": {
+      const parts = w.slice(1);
+      let count = 1;
+      const ci = parts.findIndex((x) => !x.quoted && x.text.toLowerCase() === "count");
+      if (ci >= 0) {
+        count = Math.round(num(parts[ci + 1]?.text, 1, 99, "The count"));
+        parts.splice(ci, 2);
+      }
+      const name = parts.map((x) => x.text).join(" ").trim();
+      if (!name) throw new Error('Write GIVE "Item name" [COUNT n].');
+      return { op: "give", name: name.slice(0, 60), count };
+    }
+    case "wait":
+      return { op: "wait", seconds: num(a(1), 0, 60, "The wait") };
+    case "stop":
+      return { op: "stop" };
+    default:
+      throw new Error("Unknown command '" + (a(0) || "") + "'.");
+  }
+}
+
+// Returns { who, on, once, onceEach, body } or throws "Line N: ...".
+function parseScript(text) {
+  const src = String(text || "");
+  if (src.length > MAX_SCRIPT) throw new Error("The script is too long.");
+  const lines = src.split(/\r?\n/);
+  if (lines.length > MAX_LINES) throw new Error("The script has too many lines.");
+  const root = { body: [] };
+  const stack = [{ list: root.body, node: null }];
+  let when = null;
+  let once = false;
+  let onceEach = false;
+  lines.forEach((raw, idx) => {
+    const line = raw.replace(/#.*$/, "").trim();
+    if (!line) return;
+    const at = (e) => new Error(`Line ${idx + 1}: ${e.message}`);
+    try {
+      const w = words(line);
+      const op = w[0].text.toLowerCase();
+      const top = stack[stack.length - 1];
+      if (op === "when") {
+        if (when) throw new Error("Only one WHEN per trigger.");
+        if (stack.length > 1) throw new Error("WHEN can't go inside IF.");
+        if (!w[1] || !w[2]) throw new Error("Write WHEN player ENTERS (or enemy, anyone, \"Name\"; ENTERS, LEAVES or USES), or WHEN scene STARTS.");
+        if (!w[1].quoted && w[1].text.toLowerCase() === "scene") {
+          if (w[2].text.toLowerCase() !== "starts" || w.length > 3) throw new Error("Write WHEN scene STARTS.");
+          when = { who: { kind: "scene" }, on: "starts" };
+          return;
+        }
+        const whoWord = w[1];
+        const whoLow = whoWord.text.toLowerCase();
+        const who = whoWord.quoted ? { name: whoWord.text } : ["player", "enemy", "anyone"].includes(whoLow) ? { kind: whoLow } : null;
+        if (!who) throw new Error('WHEN who? Use player, enemy, anyone or a "Name" in quotes.');
+        const on = w[2].text.toLowerCase();
+        if (on !== "enters" && on !== "leaves" && on !== "uses") throw new Error("Use ENTERS, LEAVES or USES.");
+        if (on === "uses" && who.kind === "enemy") throw new Error("Only players use things: WHEN player USES.");
+        if (w.length > 3) throw new Error("Too many words after WHEN.");
+        when = { who, on };
+      } else if (op === "once") {
+        if (stack.length > 1) throw new Error("ONCE can't go inside IF.");
+        if (w[1] && w[1].text.toLowerCase() === "each") onceEach = true;
+        else if (w[1]) throw new Error("Write ONCE or ONCE EACH.");
+        else once = true;
+      } else if (op === "if") {
+        const node = { op: "if", cond: parseCondition(w.slice(1)), then: [], else: null, line: idx + 1 };
+        top.list.push(node);
+        stack.push({ list: node.then, node });
+      } else if (op === "else") {
+        if (!top.node) throw new Error("ELSE without IF.");
+        if (top.node.else) throw new Error("Only one ELSE per IF.");
+        top.node.else = [];
+        top.list = top.node.else;
+      } else if (op === "end") {
+        if (!top.node) throw new Error("END without IF.");
+        stack.pop();
+      } else {
+        top.list.push({ ...parseAction(op, w), line: idx + 1 });
+      }
+    } catch (e) {
+      throw at(e);
+    }
+  });
+  if (stack.length > 1) throw new Error(`Line ${stack[stack.length - 1].node.line}: this IF has no END.`);
+  if (!when) throw new Error('Start the script with a WHEN line, e.g. WHEN player ENTERS.');
+  return { who: when.who, on: when.on, once, onceEach, body: root.body };
+}
+
+// Checks the logic part of a scene (triggers and checkpoints) from the DM client.
+// Returns { logic, errors }: logic keeps only well-formed parts; errors names
+// each trigger whose script doesn't read.
+// `known` (optional) = { enemies: [type ids], objects: [kinds] } to flag unknown names.
+function cleanLogic(logic, known) {
+  const src = logic && typeof logic === "object" ? logic : {};
+  const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+  const errors = [];
+  const checkpoints = [];
+  const seenNames = new Set();
+  for (const c of (Array.isArray(src.checkpoints) ? src.checkpoints : []).slice(0, MAX_CHECKPOINTS)) {
+    if (!c || typeof c !== "object" || !isNum(c.x) || !isNum(c.z)) continue;
+    const name = String(c.name || "").trim().slice(0, 40);
+    if (!name || seenNames.has(name.toLowerCase())) continue;
+    seenNames.add(name.toLowerCase());
+    const y = isNum(c.y) ? Math.max(0, Math.min(40, Math.round(c.y * 20) / 20)) : 0;
+    checkpoints.push(y > 0 ? { name, x: Math.round(c.x), z: Math.round(c.z), y } : { name, x: Math.round(c.x), z: Math.round(c.z) });
+  }
+  const triggers = [];
+  const seenIds = new Set();
+  for (const t of (Array.isArray(src.triggers) ? src.triggers : []).slice(0, MAX_TRIGGERS)) {
+    if (!t || typeof t !== "object") continue;
+    const id = String(t.id || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+    if (!id || seenIds.has(id)) continue;
+    seenIds.add(id);
+    const name = String(t.name || id).trim().slice(0, 40) || id;
+    const cells = (Array.isArray(t.cells) ? t.cells : [])
+      .filter((c) => Array.isArray(c) && isNum(c[0]) && isNum(c[1]) && Math.abs(c[0]) <= 2000 && Math.abs(c[1]) <= 2000)
+      .slice(0, MAX_CELLS)
+      .map((c) => [Math.round(c[0]), Math.round(c[1])]);
+    const script = String(t.script || "").slice(0, MAX_SCRIPT);
+    try {
+      const p = parseScript(script);
+      for (const name2 of teleportTargets(p.body)) {
+        if (!seenNames.has(name2.toLowerCase())) throw new Error(`no checkpoint named "${name2}".`);
+      }
+      for (const st of allSteps(p.body)) {
+        if (st.op === "spawn" && known && known.enemies && !resolveKind(st.kind, known.enemies)) {
+          throw new Error(`line ${st.line}: no enemy type '${st.kind}'. Known: ${known.enemies.join(", ")}.`);
+        }
+        if (st.op === "place" && known && known.objects && !known.objects.includes(st.kind)) {
+          throw new Error(`line ${st.line}: no object '${st.kind}'.`);
+        }
+      }
+    } catch (e) {
+      errors.push(`Trigger '${name}': ${e.message}`);
+    }
+    triggers.push({ id, name, cells, script });
+  }
+  return { logic: { triggers, checkpoints }, errors };
+}
+
+function allSteps(list) {
+  const out = [];
+  for (const s of list) {
+    if (s.op === "if") out.push(...allSteps(s.then), ...allSteps(s.else || []));
+    else out.push(s);
+  }
+  return out;
+}
+
+// "warrior" finds "skeleton-warrior"; an exact id always wins.
+function resolveKind(kind, ids) {
+  if (ids.includes(kind)) return kind;
+  const hits = ids.filter((id) => id.endsWith("-" + kind) || id.startsWith(kind + "-"));
+  return hits.length === 1 ? hits[0] : null;
+}
+
+function teleportTargets(list) {
+  const out = [];
+  for (const s of list) {
+    if (s.op === "teleport") out.push(s.checkpoint);
+    if (s.op === "if") out.push(...teleportTargets(s.then), ...teleportTargets(s.else || []));
+  }
+  return out;
+}
+
+module.exports = { parseScript, cleanLogic, resolveKind, BUILTIN_SOUNDS, SCENE_EFFECTS, BURSTS };

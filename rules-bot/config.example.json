@@ -1,0 +1,14 @@
+{
+  "foundryUrl": "http://localhost:30000",
+  "botUser": "RulesBot",
+  "botPassword": "",
+  "syncSceneName": "3D Sync Grid",
+  "showBrowser": false,
+  "turnMoveSquares": 6,
+  "lightRules": {
+    "targetUnseen": 2,
+    "attackerUnseen": -2,
+    "attackerInDark": 0,
+    "targetInDark": 0
+  }
+}

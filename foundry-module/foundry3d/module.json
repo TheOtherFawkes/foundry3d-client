@@ -1,0 +1,22 @@
+{
+  "id": "foundry3d",
+  "title": "3D Foundry Module bridge",
+  "description": "Lets the 3D Foundry Module's Godot clients and rules bot exchange messages through Foundry's own connection, so no extra ports are needed. Does nothing on its own.",
+  "version": "0.2.0",
+  "compatibility": {
+    "minimum": "13",
+    "verified": "14"
+  },
+  "authors": [
+    {
+      "name": "TheOtherFawkes",
+      "url": "https://github.com/TheOtherFawkes"
+    }
+  ],
+  "socket": true,
+  "url": "https://github.com/TheOtherFawkes/foundry3d",
+  "manifest": "https://github.com/TheOtherFawkes/foundry3d/releases/latest/download/module.json",
+  "download": "https://github.com/TheOtherFawkes/foundry3d/releases/download/v0.2.0/module.zip",
+  "readme": "https://github.com/TheOtherFawkes/foundry3d/blob/main/README.md",
+  "bugs": "https://github.com/TheOtherFawkes/foundry3d/issues"
+}

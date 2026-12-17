@@ -1,0 +1,173 @@
+# LLM.md: building scenes for 3D Foundry with an AI
+
+This file is for an AI assistant (Claude, Gemini, ChatGPT...) asked to make maps,
+e.g. "Build me three maps, 40 by 30 squares, a flooded crypt, a bandit camp and
+a wizard's tower". It explains everything needed to write scene files by hand
+or to ask for generated dungeons. Humans can read it too.
+
+## How a file gets into the game
+
+1. Write one JSON file per scene into `rules-bot/import/` (next to the game,
+   on the GM's computer; create the folder if missing).
+2. When the GM's client next lists scenes (entering Build mode or saving), the
+   rules bot reads every `*.json` there:
+   - a **full scene** (format below) is saved to Foundry under its name, with
+     its triggers;
+   - a **generate request** `{"name": "...", "generate": {...}}` is passed to
+     the GM's client, which runs the dungeon generator and saves the result.
+3. Files that worked move to `import/done/`. Files that failed move to
+   `import/failed/` with a `.error.txt` next to them saying why.
+
+The GM then picks the scene in the Scene panel, loads it, and "Show to players".
+
+Import file shapes:
+
+```json
+{"name": "flooded-crypt", "scene": { ...scene data... }, "logic": { ...triggers... }}
+{"name": "flooded-crypt", "floors": [...], "rooms": [...] }          // scene data directly, no logic
+{"name": "goblin-warren", "generate": {"rooms": 14, "theme": "cave", "seed": 42}}
+```
+
+Names: letters, digits, `-` and `_` (others are replaced). An existing scene
+with the same name is overwritten.
+
+## Coordinates and units
+
+- One grid square = 1 unit = Foundry's grid size. x goes east, z goes south
+  (Foundry's y), y is height (levels).
+- Square centres are on whole numbers: the square (3, 4) covers x 2.5-3.5,
+  z 3.5-4.5. Room corners and walls may use any decimals (0.01 precision).
+- The map is centred on 0,0: Foundry's scene centre. Keep maps within about
+  -100..100.
+- Levels: y in metres, ~3 per floor (room height + 0.5). Everything has an
+  optional `y`; missing = 0 (ground).
+- Angles (`facing`, `rot`) are radians; 0 faces -z (north).
+
+## Scene data
+
+All keys are optional. A minimal walkable room:
+
+```json
+{"format": 1,
+ "rooms": [{"p": [[-5,-4],[5,-4],[5,4],[-5,4]], "h": 3}],
+ "spawn": [0, 0, 0]}
+```
+
+| key | shape | meaning |
+|---|---|---|
+| `format` | 1 | always 1 |
+| `textures` | `[{"t": id, "s": scale, "r": turns, "c": "rrggbb"}]` | palette; others refer to an entry by index `i` (-1 or missing = plain). Max 64. |
+| `rooms` | `[{"p": [[x,z],...], "cut": 0/1, "roof": 0/1, "f": i, "w": i, "r": i, "h": height, "b": [bump 0-1, bump size], "g": group, "y": level, "st": style}]` | polygon rooms with floor and walls. Overlapping rooms on the same level merge; only the merged outline gets walls. `cut: 1` removes floor (holes, courtyards). `f/w/r` = floor/wall/roof texture. `h` 0.5-8. `b` makes cave-like bumpy walls (0.3-0.7 is good for caves). `st` wall style: `plain` (default), `arch` (arched doorways), `framed` (timber frame), `battlement`, `pillars`. Max 400. |
+| `lines` | `[{"a": [x,z], "b": [x,z], "h": height, "w": i, "bump": [..], "g": group, "y": level, "st": style}]` | free straight walls at any angle (inner walls, fences of stone). Where a line lies on a room edge or an earlier line, only one wall is built. Max 2000. |
+| `grounds` | `[{"p": [[x,z],...], "h": [[[x,z],...]], "f": i, "y": level, "u": 0/1}]` | floor areas without walls (grass, paths, painted patches). `h` = holes. `u: 1` lies under room floors (outdoor ground), `u: 0` lies on top (paths, a painted part of a room). Later entries cover earlier ones. Max 1000 areas, 4000 points each. |
+| `doors` | `[[x, z]]` or `[x, z, kind, locked, "Name", y]` | a gap in the nearest room or line wall at that point. kind 0 open doorway, 1 door, 2 hidden door (looks like wall). locked 0/1. Name lets scripts OPEN/LOCK it. Max 400. |
+| `pieces` | `[{"a": [x,z], "b": [x,z], "t": type, "f": [6 palette indexes], "y": level, "lb": 0/1, "sb": 0/1}]` | change one wall edge (a to b must match a room/line edge). t: `wall`, `none` (opening), `window`, `glass`, `force` (force field), `phantom` (walk through), `invisible` (blocks, not seen). f: texture per face [front, back, top, bottom, start, end]. `lb`/`sb`: light/sound blocked 1 or passes 0 (missing = the type's default). |
+| `ramps` | `[{"a": [x,z], "b": [x,z], "w": width, "y0": low, "y1": high, "k": "stairs"/"ramp", "s": i}]` | climb from a (at y0) to b (at y1). |
+| `roofs` | `[[x, z, i]]` | roof squares over old grid floors (rooms use `"roof": 1`). |
+| `floors` / `walls` | `[[x, z, i]]` / `[[x, z, "x"/"z", i]]` | old one-square grid floors and walls. Prefer rooms. |
+| `props` | `[[kind, x, z, facing, size, i, group, seed, y, "Name"]]` | objects (list below). size 0.25-4. i = texture or -1. Name (optional) lets scripts MOVE/PATROL it and lights/sounds follow it. Max 3000. |
+| `effects` | `[[x, z, kind, facing]]` | `fire`, `smoke`, `waterfall`, `sparkles` on a square. |
+| `sky` | `{"k": "dark"/"day"/"dusk"/"night"/"overcast"}` | backdrop. |
+| `spawn` | `[x, z, y]` | where players start. Put it on a floor, away from walls. |
+| `lighting` | `{"on": 0/1, "amb": "dark"/"dim"/"bright"}` | `on: 0` = evenly lit (default). `on: 1` = only lights show the scene; `amb` is the light level where no light reaches. |
+| `lights` | `[{"x","z","y","b","d","c","neg","on"}]` | b bright radius, d dim radius (squares), c colour `"rrggbb"`, neg 1 = darkness (removes light, works even with lighting off), on = name of an object or enemy it follows. Height is 1.5 above y. Max 300. |
+| `sounds` | `[{"x","z","y","s","r","v","on"}]` | s = `fire`, `wind`, `drip`, `water`, `hum`, `crowd` or a sound file path in Foundry's data folder (`.ogg/.mp3/.wav`). r = heard up to r squares (fades with distance), v volume 0-1, on = follows that name. Walls muffle it. Max 100. |
+
+Texture ids: stone bricks flagstones cobble tiles marble plaster rock moss
+planks wood bark dirt mud grass sand leaves straw cloth metal water. Custom
+images: `"file:<path in Foundry Data/foundry3d-textures>"`.
+
+Object kinds: table chair stool bench bed chest barrel crate bookshelf cupboard
+door doorway pillar statue altar coffin gravestone well fence brazier torch
+candles lantern campfire rug rock boulder tree pine dead_tree tree_gen bush_gen
+bush mushrooms grass flowers fern. `brazier`, `torch`, `candles`, `lantern` and
+`campfire` give light by themselves. `tree_gen`/`bush_gen` are random plants
+(their `seed` picks the shape).
+
+Tips: build each area as rooms (rectangles or many-point circles); overlap a
+hallway rectangle into two rooms to join them; add `doors` where rooms meet a
+line wall. For outdoor maps use a big `grounds` area (`"u": 1`, grass) plus path
+areas on top (`"u": 0`), `sky: day`, and many props; houses are rooms with
+`"roof": 1` standing on the grass. Keep the whole file under 400 KB.
+
+## Dungeon generator settings
+
+`generate` takes any of these (missing = default; values are clamped):
+
+| key | default | range | meaning |
+|---|---|---|---|
+| kind | rooms | rooms, cave, town, building | dungeon; organic cave (chambers and winding tunnels; hall_len 0 = chambers melt together); town (houses on grass with paths: hall_len = space between houses, hall_w = path width); one building of 1-2 rooms (the DM places it by hand) |
+| rooms | 10 | 1-60 | rooms in all (over all levels); hallways don't count. Caves: chambers; towns: houses |
+| size | 6 | 3-20 | average room width/depth in squares |
+| vary | 0.3 | 0-1 | 0 all the same size, 1 wildly different |
+| height | 3 | 1.5-8 | wall height |
+| hall_len | 4 | 0-20 | hallway length; 0 = rooms join wall to wall (sprawl) |
+| hall_w | 2 | 1-5 | hallway width (1.5+ for doors) |
+| levels | 1 | 1-4 | stacked floors joined by stairs |
+| doors | 0.5 | 0-1 | chance an entrance has a door |
+| clutter | 0.4 | 0-1 | furniture and debris |
+| round | 0 | 0-1 | share of round rooms |
+| rough | 0 | 0-1 | bumpy cave walls |
+| roofs | true | | ceilings |
+| floor / wall | stone | texture id | |
+| ground / path | grass / dirt | texture id | towns only |
+| style | plain | plain, arch, framed, battlement, pillars | wall style |
+| theme | castle | crypt, castle, cave, ruin, storage, village | which clutter |
+| seed | random | number | same settings + seed = same dungeon |
+
+Presets in the GM's panel: Crypt, Castle keep, Cave, Cavern (no tunnels),
+Town, One building, Sprawl (no hallways).
+Generated scenes are evenly lit; add lights by hand-writing a scene if needed.
+
+## Triggers and scripts (`logic`)
+
+```json
+"logic": {
+  "triggers": [{"id": 1, "name": "Spike trap", "cells": [[3,4],[4,4]], "script": "WHEN player ENTERS\nTEST agility DR 12\nIF failed\n  DAMAGE 1d6\nEND"}],
+  "checkpoints": [{"name": "Gate", "x": 0, "z": 0}]
+}
+```
+
+`cells` are the squares of the zone (a `WHEN scene STARTS` trigger may have
+none). One statement per line, keywords in any case, `#` comment:
+
+- `WHEN player|enemy|anyone|"Name" ENTERS|LEAVES|USES` (USES = player presses E
+  in the zone), or `WHEN scene STARTS` (runs when the GM shows the scene).
+- `ONCE` / `ONCE EACH` - fire once / once per character.
+- `IF cond` ... `ELSE` ... `END`; conditions: passed, failed, turn-based,
+  player, enemy, `chance 30`, `named "Name"`, `open "Door"`, `locked "Door"`,
+  `NOT ...`.
+- Actions: `TURNS START|END`, `SOUND name-or-file`, `EFFECT kind [AT x z] [FOR s]`,
+  `SHOOT arrow|bullet|stone FROM x z`, `TEST ability [DR n]`, `DAMAGE dice`,
+  `HEAL dice`, `TELEPORT "checkpoint"`, `SAY "text"`, `WAIT seconds`, `STOP`,
+  `OPEN|CLOSE|TOGGLE|LOCK|UNLOCK "Door"`, `SPAWN enemy-type [COUNT n] [AT x z] [LEVEL y]`,
+  `PLACE object-kind [AT x z] [LEVEL y] [SIZE s]`, `GIVE "Item" [COUNT n]`.
+- Movement (named objects, or enemies/NPCs by name):
+  `MOVE "Name" TO x z [SPEED s]`,
+  `PATROL "Name" x z, x z, ... [SPEED s] [PINGPONG] [WAIT s]` (max 30 points),
+  `HALT "Name"`. Speed in squares a second (default 1.5).
+
+Example: a guard walks the hall and a cart rolls along when the scene opens.
+
+```
+WHEN scene STARTS
+PATROL "Guard" 0 0, 8 0, 8 6 SPEED 1 WAIT 2
+PATROL "Cart" -4 2, 4 2 PINGPONG SPEED 0.5
+```
+
+Ability names and dice follow the game system in use (Mörk Borg now:
+strength, agility, presence, toughness).
+
+## Light, vision and the rules
+
+- Light levels: 0 dark, 1 dim, 2 bright. Walls block light by type (see
+  `pieces`); darkness sources win over light.
+- Vision comes from each Foundry token (sight mode and range, detection modes):
+  darkvision sees in the dark within its range but without colour, so light
+  sources still matter.
+- Every attack and test is sent with the light at attacker and target and
+  whether each sees the other. The rules bot adds DR changes from
+  `config.json` `"lightRules"` (defaults: target unseen +2, attacker unseen -2,
+  in darkness 0) and calls the Foundry hook `foundry3d.lightCheck(kind, info)`,
+  where any module can change `info.drMod`. The info is saved on the chat
+  message as `flags.foundry3d.light`.

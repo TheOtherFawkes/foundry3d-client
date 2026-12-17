@@ -1,0 +1,518 @@
+extends Node
+# Textures for floors, walls and objects.
+#
+# Built-in textures are made in code (no files), the same on every computer.
+# Custom textures are image files (.png, .jpg, .webp) the host puts in Foundry's
+# data folder, under foundry3d-textures/. Their id is "file:<file name>"; every
+# client downloads them from the Foundry server the first time they're used.
+#
+# A texture "spec" says how a surface looks: {"t": id, "s": scale, "r": quarter
+# turns 0-3, "c": tint "rrggbb"}. Scale = how many squares one copy of the
+# image covers.
+
+signal texture_loaded(id: String)
+
+const SIZE := 256
+const FOLDER := "foundry3d-textures"
+const MAX_SIDE := 1024          # bigger custom images are shrunk to this
+
+# id -> label, in list order.
+const BUILT_IN := {
+	"stone": "Stone", "bricks": "Bricks", "flagstones": "Flagstones", "cobble": "Cobblestones",
+	"tiles": "Tiles", "marble": "Marble", "plaster": "Plaster", "rock": "Rough rock",
+	"moss": "Mossy stone", "planks": "Wood planks", "wood": "Wood", "bark": "Bark",
+	"dirt": "Dirt", "mud": "Mud", "grass": "Grass", "sand": "Sand", "leaves": "Leaves",
+	"straw": "Straw", "cloth": "Cloth", "metal": "Metal", "water": "Still water",
+}
+# Images with see-through parts, used by plants (not offered for painting).
+const SPRITES := ["_grass", "_flowers", "_fern"]
+
+var base_url := ""             # set by main: the Foundry server
+var session := ""              # set by main: our Foundry session cookie
+var loading := {}              # file id -> true while downloading
+var failed := {}               # file id -> true when it couldn't be loaded
+
+static var _cache := {}        # "id|turns" -> Texture2D
+static var _images := {}       # id -> Image (unturned)
+
+
+static func is_valid_id(id) -> bool:
+	if not id is String:
+		return false
+	if BUILT_IN.has(id) or SPRITES.has(id):
+		return true
+	return id.begins_with("file:") and is_valid_file(id.substr(5))
+
+
+static func is_valid_file(name: String) -> bool:
+	var re := RegEx.create_from_string("^[\\w .()-]{1,80}\\.(png|jpg|jpeg|webp)$")
+	return re.search(name.to_lower()) != null and not name.contains("..")
+
+
+static func label(id: String) -> String:
+	if BUILT_IN.has(id):
+		return BUILT_IN[id]
+	if id.begins_with("file:"):
+		return id.substr(5).get_basename()
+	return id
+
+
+# Cleans a spec from a scene file; returns {} for "no texture".
+static func clean_spec(spec) -> Dictionary:
+	if not spec is Dictionary or not is_valid_id(spec.get("t")):
+		return {}
+	var out := {"t": spec["t"], "s": 1.0, "r": 0, "c": "ffffff"}
+	var s = spec.get("s")
+	if s is float or s is int:
+		out["s"] = snappedf(clampf(float(s), 0.1, 16.0), 0.01)
+	var r = spec.get("r")
+	if r is float or r is int:
+		out["r"] = posmod(int(r), 4)
+	var c = spec.get("c")
+	if c is String and c.length() == 6 and c.is_valid_html_color():
+		out["c"] = c.to_lower()
+	return out
+
+
+static func spec_key(spec: Dictionary) -> String:
+	if spec.is_empty():
+		return ""
+	return "%s|%s|%d|%s" % [spec["t"], spec["s"], spec["r"], spec["c"]]
+
+
+# The texture for an id, turned by quarter turns. Built-in ones are made now;
+# a file starts downloading and null comes back (texture_loaded fires later).
+func get_texture(id: String, turns := 0) -> Texture2D:
+	var key := "%s|%d" % [id, turns]
+	if _cache.has(key):
+		return _cache[key]
+	var img: Image = _images.get(id)
+	if img == null:
+		if id.begins_with("file:"):
+			_download(id)
+			return null
+		img = make_image(id)
+		if img == null:
+			return null
+		_images[id] = img
+	var turned := img
+	if turns != 0:
+		turned = img.duplicate()
+		for i in turns:
+			turned.rotate_90(CLOCKWISE)
+	if not turned.has_mipmaps():
+		turned = turned.duplicate()
+		turned.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(turned)
+	_cache[key] = tex
+	return tex
+
+
+func _download(id: String) -> void:
+	if loading.has(id) or failed.has(id) or base_url == "":
+		return
+	var file := id.substr(5)
+	if not is_valid_file(file):
+		failed[id] = true
+		return
+	loading[id] = true
+	var http := HTTPRequest.new()
+	add_child(http)
+	http.request_completed.connect(func(result, code, _h, body: PackedByteArray):
+		http.queue_free()
+		loading.erase(id)
+		var img: Image = null
+		if result == HTTPRequest.RESULT_SUCCESS and code == 200:
+			img = Image.new()
+			var ext := file.get_extension().to_lower()
+			var err := ERR_FILE_UNRECOGNIZED
+			if ext == "png":
+				err = img.load_png_from_buffer(body)
+			elif ext == "jpg" or ext == "jpeg":
+				err = img.load_jpg_from_buffer(body)
+			elif ext == "webp":
+				err = img.load_webp_from_buffer(body)
+			if err != OK or img.is_empty():
+				img = null
+		if img == null:
+			failed[id] = true
+			push_warning("Could not load texture %s (error %d)" % [file, code])
+			return
+		var side := maxi(img.get_width(), img.get_height())
+		if side > MAX_SIDE:
+			var k := float(MAX_SIDE) / side
+			img.resize(maxi(1, int(img.get_width() * k)), maxi(1, int(img.get_height() * k)))
+		img.convert(Image.FORMAT_RGBA8)
+		_images[id] = img
+		texture_loaded.emit(id))
+	var url := base_url + "/" + FOLDER + "/" + file.uri_encode()
+	if http.request(url, PackedStringArray(["Cookie: session=" + session])) != OK:
+		http.queue_free()
+		loading.erase(id)
+		failed[id] = true
+
+
+# A small square picture of a texture, for lists.
+func icon(id: String) -> Texture2D:
+	var key := "%s|icon" % id
+	if _cache.has(key):
+		return _cache[key]
+	if not _images.has(id):
+		if get_texture(id) == null:
+			return null
+	var img: Image = (_images[id] as Image).duplicate()
+	if img.has_mipmaps():
+		img.clear_mipmaps()
+	img.resize(24, 24)
+	var tex := ImageTexture.create_from_image(img)
+	_cache[key] = tex
+	return tex
+
+
+# ---------------- Built-in textures (made in code) ----------------
+
+static func make_image(id: String) -> Image:
+	match id:
+		"stone": return _stone(Color(0.5, 0.49, 0.47), 11, 0.03)
+		"rock": return _rock()
+		"moss": return _moss()
+		"bricks": return _bricks()
+		"flagstones": return _cells(0.012, Color(0.48, 0.46, 0.42), 0.18, 3, 21)
+		"cobble": return _cells(0.03, Color(0.45, 0.43, 0.4), 0.22, 3, 22)
+		"tiles": return _tiles()
+		"marble": return _marble()
+		"plaster": return _stone(Color(0.8, 0.76, 0.68), 12, 0.012, 0.12)
+		"planks": return _planks()
+		"wood": return _grain(Color(0.5, 0.33, 0.18), 31, false)
+		"bark": return _grain(Color(0.3, 0.22, 0.15), 32, true)
+		"dirt": return _speckled(Color(0.38, 0.27, 0.18), 41, 0.25)
+		"mud": return _speckled(Color(0.28, 0.21, 0.14), 42, 0.15)
+		"grass": return _grass()
+		"sand": return _speckled(Color(0.82, 0.72, 0.52), 43, 0.12)
+		"leaves": return _leaves()
+		"straw": return _straw()
+		"cloth": return _cloth()
+		"metal": return _metal()
+		"water": return _water()
+		"_grass": return _sprite_grass(false)
+		"_flowers": return _sprite_grass(true)
+		"_fern": return _sprite_fern()
+	return null
+
+
+static func _noise(seed: int, freq: float, octaves := 4, type := FastNoiseLite.TYPE_SIMPLEX_SMOOTH) -> Image:
+	var n := FastNoiseLite.new()
+	n.seed = seed
+	n.noise_type = type
+	n.frequency = freq
+	n.fractal_octaves = octaves
+	n.fractal_type = FastNoiseLite.FRACTAL_FBM if octaves > 1 else FastNoiseLite.FRACTAL_NONE
+	return n.get_seamless_image(SIZE, SIZE, false, false, 0.1, true)
+
+
+static func _cell_noise(seed: int, freq: float, ret: int) -> Image:
+	var n := FastNoiseLite.new()
+	n.seed = seed
+	n.noise_type = FastNoiseLite.TYPE_CELLULAR
+	n.frequency = freq
+	n.fractal_type = FastNoiseLite.FRACTAL_NONE
+	n.cellular_distance_function = FastNoiseLite.DISTANCE_EUCLIDEAN
+	n.cellular_return_type = ret
+	n.cellular_jitter = 0.9
+	return n.get_seamless_image(SIZE, SIZE, false, false, 0.1, true)
+
+
+static func _v(img: Image, x: int, y: int) -> float:
+	return img.get_pixel(posmod(x, SIZE), posmod(y, SIZE)).r
+
+
+static func _hash(a: int, b: int, seed: int) -> float:
+	var v := sin(a * 12.9898 + b * 78.233 + seed * 37.719) * 43758.5453
+	return v - floorf(v)
+
+
+static func _new_image() -> Image:
+	return Image.create(SIZE, SIZE, false, Image.FORMAT_RGB8)
+
+
+static func _shade(c: Color, k: float) -> Color:
+	return Color(clampf(c.r * k, 0, 1), clampf(c.g * k, 0, 1), clampf(c.b * k, 0, 1))
+
+
+static func _stone(base: Color, seed: int, freq: float, contrast := 0.35) -> Image:
+	var img := _new_image()
+	var a := _noise(seed, freq, 5)
+	var b := _noise(seed + 100, freq * 6.0, 2)
+	for y in SIZE:
+		for x in SIZE:
+			var k := 1.0 + (a.get_pixel(x, y).r - 0.5) * contrast * 2.0 + (b.get_pixel(x, y).r - 0.5) * contrast * 0.6
+			img.set_pixel(x, y, _shade(base, k))
+	return img
+
+
+static func _rock() -> Image:
+	var img := _stone(Color(0.42, 0.4, 0.38), 13, 0.02, 0.45)
+	var cracks := _cell_noise(14, 0.02, FastNoiseLite.RETURN_DISTANCE2_SUB)
+	for y in SIZE:
+		for x in SIZE:
+			if cracks.get_pixel(x, y).r < 0.06:
+				img.set_pixel(x, y, _shade(img.get_pixel(x, y), 0.55))
+	return img
+
+
+static func _moss() -> Image:
+	var img := _stone(Color(0.46, 0.45, 0.42), 15, 0.025, 0.3)
+	var m := _noise(16, 0.015, 4)
+	var fine := _noise(17, 0.12, 2)
+	var green := Color(0.25, 0.36, 0.14)
+	for y in SIZE:
+		for x in SIZE:
+			var k := smoothstep(0.5, 0.62, m.get_pixel(x, y).r + (fine.get_pixel(x, y).r - 0.5) * 0.2)
+			if k > 0.0:
+				img.set_pixel(x, y, img.get_pixel(x, y).lerp(_shade(green, 0.8 + fine.get_pixel(x, y).r * 0.4), k))
+	return img
+
+
+static func _bricks() -> Image:
+	var img := _new_image()
+	var a := _noise(18, 0.08, 3)
+	var rows := 8
+	var cols := 4
+	var bh := SIZE / rows
+	var bw := SIZE / cols
+	var mortar := Color(0.62, 0.6, 0.55)
+	for y in SIZE:
+		var row := y / bh
+		var off := (bw / 2) * (row % 2)
+		for x in SIZE:
+			var xx := posmod(x + off, SIZE)
+			var col := xx / bw
+			var n := a.get_pixel(x, y).r
+			if y % bh < 3 or xx % bw < 3:
+				img.set_pixel(x, y, _shade(mortar, 0.85 + n * 0.3))
+			else:
+				var h := _hash(col, row, 18)
+				var base := Color(0.55, 0.27, 0.2).lerp(Color(0.45, 0.33, 0.27), h)
+				img.set_pixel(x, y, _shade(base, 0.8 + n * 0.4))
+	return img
+
+
+# Irregular stones with dark gaps between them (flagstones, cobbles).
+static func _cells(freq: float, base: Color, spread: float, gap_px: int, seed: int) -> Image:
+	var img := _new_image()
+	var edge := _cell_noise(seed, freq, FastNoiseLite.RETURN_DISTANCE2_SUB)
+	var val := _cell_noise(seed, freq, FastNoiseLite.RETURN_CELL_VALUE)
+	var a := _noise(seed + 1, 0.06, 3)
+	var gap := Color(0.22, 0.2, 0.18)
+	var limit := 0.02 * gap_px
+	for y in SIZE:
+		for x in SIZE:
+			var e := edge.get_pixel(x, y).r
+			var n := a.get_pixel(x, y).r
+			if e < limit:
+				img.set_pixel(x, y, _shade(gap, 0.8 + n * 0.4))
+			else:
+				var k := 1.0 + (val.get_pixel(x, y).r - 0.5) * spread * 2.0 + (n - 0.5) * 0.25
+				k *= lerpf(0.85, 1.0, clampf((e - limit) * 12.0, 0.0, 1.0))  # darker near the gap
+				img.set_pixel(x, y, _shade(base, k))
+	return img
+
+
+static func _tiles() -> Image:
+	var img := _new_image()
+	var a := _noise(19, 0.05, 3)
+	var t := SIZE / 4
+	for y in SIZE:
+		for x in SIZE:
+			var n := a.get_pixel(x, y).r
+			if x % t < 3 or y % t < 3:
+				img.set_pixel(x, y, _shade(Color(0.3, 0.28, 0.26), 0.9 + n * 0.2))
+			else:
+				var h := _hash(x / t, y / t, 19)
+				img.set_pixel(x, y, _shade(Color(0.66, 0.6, 0.52), 0.9 + h * 0.15 + (n - 0.5) * 0.1))
+	return img
+
+
+static func _marble() -> Image:
+	var img := _new_image()
+	var a := _noise(20, 0.01, 5)
+	var b := _noise(21, 0.04, 3)
+	for y in SIZE:
+		for x in SIZE:
+			var t := float(x + y) / SIZE * TAU * 2.0 + a.get_pixel(x, y).r * 10.0
+			var vein := pow(1.0 - absf(sin(t)), 8.0)
+			var k := 0.95 - vein * 0.35 + (b.get_pixel(x, y).r - 0.5) * 0.08
+			img.set_pixel(x, y, _shade(Color(0.88, 0.87, 0.84), k))
+	return img
+
+
+static func _planks() -> Image:
+	var img := _new_image()
+	var grain := _noise(22, 0.02, 3)
+	var fine := _noise(23, 0.15, 2)
+	var boards := 4
+	var w := SIZE / boards
+	for x in SIZE:
+		var board := x / w
+		var joint := int(_hash(board, 0, 22) * SIZE)
+		var tone := 0.85 + _hash(board, 1, 22) * 0.25
+		for y in SIZE:
+			var g := _v(grain, x * 6, y)  # stretched: grain runs along the board
+			var k := tone * (0.8 + g * 0.35) * (0.92 + fine.get_pixel(x, y).r * 0.12)
+			if x % w < 2 or absi(y - joint) < 2:
+				k *= 0.45
+			img.set_pixel(x, y, _shade(Color(0.52, 0.35, 0.2), k))
+	return img
+
+
+static func _grain(base: Color, seed: int, rough: bool) -> Image:
+	var img := _new_image()
+	var grain := _noise(seed, 0.02, 3)
+	var fine := _noise(seed + 1, 0.2, 2)
+	for y in SIZE:
+		for x in SIZE:
+			var g := _v(grain, x * 8, y)
+			var k := 0.75 + g * 0.45
+			if rough:
+				k *= 0.7 + 0.6 * pow(_v(fine, x * 3, y), 2.0)
+			else:
+				k *= 0.94 + fine.get_pixel(x, y).r * 0.1
+			img.set_pixel(x, y, _shade(base, k))
+	return img
+
+
+static func _speckled(base: Color, seed: int, contrast: float) -> Image:
+	var img := _stone(base, seed, 0.02, contrast)
+	var fine := _noise(seed + 50, 0.5, 1, FastNoiseLite.TYPE_VALUE)
+	for y in SIZE:
+		for x in SIZE:
+			var f := fine.get_pixel(x, y).r
+			if f > 0.8 or f < 0.15:
+				img.set_pixel(x, y, _shade(img.get_pixel(x, y), 1.25 if f > 0.8 else 0.7))
+	return img
+
+
+static func _grass() -> Image:
+	var img := _stone(Color(0.3, 0.45, 0.18), 44, 0.02, 0.2)
+	for i in 2600:
+		var x := int(_hash(i, 1, 44) * SIZE)
+		var y := int(_hash(i, 2, 44) * SIZE)
+		var len := 3 + int(_hash(i, 3, 44) * 6)
+		var c := Color(0.22, 0.38, 0.12).lerp(Color(0.48, 0.6, 0.26), _hash(i, 4, 44))
+		var lean := _hash(i, 5, 44) - 0.5
+		for j in len:
+			img.set_pixel(posmod(x + int(lean * j), SIZE), posmod(y - j, SIZE), c)
+	return img
+
+
+static func _leaves() -> Image:
+	var img := _stone(Color(0.17, 0.3, 0.12), 45, 0.04, 0.2)
+	for i in 900:
+		var cx := int(_hash(i, 1, 45) * SIZE)
+		var cy := int(_hash(i, 2, 45) * SIZE)
+		var r := 3 + int(_hash(i, 3, 45) * 4)
+		var c := Color(0.16, 0.32, 0.1).lerp(Color(0.35, 0.5, 0.18), _hash(i, 4, 45))
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if dx * dx * 2 + dy * dy <= r * r:
+					img.set_pixel(posmod(cx + dx, SIZE), posmod(cy + dy, SIZE), c)
+	return img
+
+
+static func _straw() -> Image:
+	var img := _new_image()
+	var a := _noise(46, 0.03, 3)
+	for y in SIZE:
+		for x in SIZE:
+			var s := _v(a, x * 10, y)
+			img.set_pixel(x, y, _shade(Color(0.78, 0.65, 0.35), 0.65 + s * 0.5))
+	return img
+
+
+static func _cloth() -> Image:
+	var img := _new_image()
+	var a := _noise(47, 0.03, 3)
+	for y in SIZE:
+		for x in SIZE:
+			var weave := 0.9 + 0.1 * (1.0 if ((x / 2) + (y / 2)) % 2 == 0 else -1.0)
+			img.set_pixel(x, y, _shade(Color(0.62, 0.2, 0.18), weave * (0.85 + a.get_pixel(x, y).r * 0.25)))
+	return img
+
+
+static func _metal() -> Image:
+	var img := _new_image()
+	var a := _noise(48, 0.02, 3)
+	var b := _noise(49, 0.1, 2)
+	for y in SIZE:
+		for x in SIZE:
+			var k := 0.85 + _v(b, x * 6, y) * 0.15 + (a.get_pixel(x, y).r - 0.5) * 0.12
+			img.set_pixel(x, y, _shade(Color(0.55, 0.56, 0.58), k))
+	return img
+
+
+static func _water() -> Image:
+	var img := _new_image()
+	var a := _noise(50, 0.02, 4)
+	var b := _noise(51, 0.06, 2)
+	for y in SIZE:
+		for x in SIZE:
+			var k := a.get_pixel(x, y).r * 0.6 + b.get_pixel(x, y).r * 0.4
+			var c := Color(0.1, 0.22, 0.3).lerp(Color(0.25, 0.42, 0.5), k)
+			if absf(b.get_pixel(x, y).r - 0.62) < 0.012:
+				c = c.lightened(0.25)
+			img.set_pixel(x, y, c)
+	return img
+
+
+# Tufts for plants: blades (and flowers) on a see-through background.
+static func _sprite_grass(flowers: bool) -> Image:
+	var img := Image.create(SIZE, SIZE, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var seed := 60 if flowers else 61
+	for i in 70:
+		var x0 := 20.0 + _hash(i, 1, seed) * (SIZE - 40)
+		var h := SIZE * (0.4 + _hash(i, 2, seed) * 0.55)
+		var lean := (_hash(i, 3, seed) - 0.5) * 60.0
+		var c := Color(0.2, 0.36, 0.1).lerp(Color(0.5, 0.62, 0.25), _hash(i, 4, seed))
+		var steps := int(h)
+		for j in steps:
+			var t := float(j) / steps
+			var x := x0 + lean * t * t
+			var w := 3.0 * (1.0 - t) + 0.6
+			for dx in range(int(-w), int(w) + 1):
+				var px := int(x) + dx
+				if px >= 0 and px < SIZE:
+					img.set_pixel(px, SIZE - 1 - j, c)
+		if flowers and i % 4 == 0:
+			var fc: Color = [Color(0.9, 0.85, 0.3), Color(0.85, 0.35, 0.5), Color(0.95, 0.95, 0.95), Color(0.5, 0.45, 0.9)][i % 16 / 4]
+			var fx := int(x0 + lean)
+			var fy := SIZE - 1 - steps
+			for dy in range(-6, 7):
+				for dx in range(-6, 7):
+					if dx * dx + dy * dy <= 30 and fx + dx >= 0 and fx + dx < SIZE and fy + dy >= 0 and fy + dy < SIZE:
+						img.set_pixel(fx + dx, fy + dy, fc if dx * dx + dy * dy > 4 else Color(0.95, 0.8, 0.2))
+	return img
+
+
+static func _sprite_fern() -> Image:
+	var img := Image.create(SIZE, SIZE, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	for f in 7:
+		var ang := lerpf(-1.1, 1.1, f / 6.0)
+		var length := SIZE * (0.7 - absf(ang) * 0.2)
+		var c := Color(0.18, 0.38, 0.12).lerp(Color(0.3, 0.5, 0.2), _hash(f, 1, 62))
+		var base := Vector2(SIZE / 2.0, SIZE - 1)
+		var dir := Vector2(sin(ang), -cos(ang))
+		var steps := int(length)
+		for j in steps:
+			var t := float(j) / steps
+			var p := base + dir * j + Vector2(dir.y, -dir.x) * (t * t * 25.0 * signf(ang + 0.001))
+			var leaf := 18.0 * sin(t * PI) * (1.0 - t * 0.5)
+			var side := Vector2(-dir.y, dir.x)
+			for s in range(int(-leaf), int(leaf) + 1):
+				if (abs(s) + j) % 5 == 0:
+					continue  # small gaps between leaflets
+				var q := p + side * s
+				if q.x >= 0 and q.x < SIZE and q.y >= 0 and q.y < SIZE:
+					img.set_pixel(int(q.x), int(q.y), c)
+	return img

@@ -1,0 +1,2906 @@
+extends Node3D
+# DM layer: bird's-eye view, GM mode and scene edit mode, a simple scene builder
+# (floors and walls on the grid), saving/loading scenes through the rules bot, and
+# showing a saved scene to the players. The bot stores scenes in Foundry's data
+# folder, so no extra ports are needed. The scene itself lives in scene_view.gd.
+# In GM mode the DM places, moves, duplicates, generates and removes enemies, sets
+# their HP and can undo players' attacks (panel on the right).
+# In scene edit mode the DM also paints trigger zones, writes their scripts (see
+# rules-bot/triggers.js) and places checkpoints; these are saved with the scene
+# but kept where players can't read them, and only the DM sees them on the map.
+
+const PAN_SPEED := 12.0        # squares per second at the default zoom
+const ZOOM_DEFAULT := 16.0
+const ZOOM_MIN := 4.0
+const ZOOM_MAX := 60.0
+const FAST_PAN := 3.0          # Shift+WASD speed multiplier
+const CAM_PITCH_DEFAULT := 1.28  # radians above the ground (about 73 degrees, the old fixed view)
+const CAM_PITCH_MIN := 0.15    # nearly level with the ground
+const CAM_PITCH_MAX := 1.55    # straight down
+const BRUSH_TOOLS := ["floor", "erase", "roof", "trigger", "object"]
+const ORBIT_SPEED := 0.008     # radians per pixel dragged
+# Build mode tools: [heading, [[id, button text, tooltip], ...]].
+const TOOL_GROUPS := [
+	["Draw the map", [
+		["room", "Room", "Drag to draw a room with floor and walls. Overlapping rooms merge into one. Shape and roof options are in Tool options."],
+		["line", "Wall", "Drag a straight free-standing wall (Shift: no snapping)."],
+		["door", "Door", "Click a wall to put a doorway, door or hidden door in it."],
+		["ramp", "Stairs", "Drag from bottom to top to build stairs or a ramp to another level."],
+		["roof", "Roof", "Click inside a room to put a roof on or off; drag over floor squares for roof squares."],
+		["floor", "Floor squares", "Paint single floor squares on the grid (Brush size sets how many)."]]],
+	["Decorate", [
+		["paint", "Paint", "Paint the texture picked in Textures & objects onto a floor or wall. Right click copies a texture; Ctrl paints a whole room's walls."],
+		["object", "Object", "Place furniture, trees and other objects. Drag to move, R turns, Shift+wheel resizes."],
+		["effect", "Effect", "Place fire, smoke, waterfalls and other effects. R turns."],
+		["light", "Light", "Place a light or a darkness. Settings and the scene's lighting switch are in Light & sound. Right click removes."],
+		["sound", "Sound", "Place a looping sound that fades with distance and is muffled by walls. Right click removes."]]],
+	["Change", [
+		["select", "Select & move", "Pick rooms, walls, wall ends or objects to move, turn (R), group (Ctrl+G) or delete."],
+		["piece", "Wall style", "Turn one side of a wall into a window, glass, invisible wall and more, or texture its faces."],
+		["erase", "Eraser", "Removes effects, objects, grid walls, roofs and floor squares under the mouse. Every tool also removes its own kind with a right click."]]],
+	["Game logic (players don't see these)", [
+		["trigger", "Trigger zone", "Paint an area that runs a script when players enter, leave or use it."],
+		["checkpoint", "Checkpoint", "Click to place a named fast-travel spot. Scripts can TELEPORT players there, and a player who rejoins starts at the last one they reached."],
+		["spawn", "Spawn point", "Click where players start in this scene (right click removes it). Players who rejoin go back to where they last stood instead."]]],
+]
+const SceneView := preload("res://scene_view.gd")
+const Effects := preload("res://effects.gd")
+const Textures := preload("res://textures.gd")
+const Props := preload("res://props.gd")
+const Pathfind := preload("res://pathfind.gd")
+const DmBuilder := preload("res://dm_builder.gd")
+const DmContent := preload("res://dm_content.gd")
+const DmGenerator := preload("res://dm_generator.gd")
+const DmFx := preload("res://dm_fx.gd")
+const Areas := preload("res://areas.gd")
+const AssetUpload := preload("res://asset_upload.gd")
+
+var send: Callable             # set by main: sends a message to the rules bot
+var panels                     # set by main: the UI panel manager (ui_panels.gd)
+var enemies: Dictionary        # set by main: token id -> {node, name, kind, target, rot, hp, max_hp, dead}
+var others: Dictionary         # set by main: the players, user id -> {node, ...}
+var camera: Camera3D           # set by main: the shared camera
+var view: SceneView            # set by main: the shared 3D scene
+
+var active := false
+var edit_mode := true          # true = scene edit mode, false = GM mode
+var tool := "floor"            # "floor", "wall", "effect", "erase", "paint", "object", "trigger" or "checkpoint"
+var effect_list: OptionButton  # which effect the Effect tool places
+var effect_rot := 0.0          # facing for new effects (R turns it)
+var effect_placed := false     # one effect per click, not a trail while dragging
+var effect_bar: BoxMesh        # preview for the Effect tool
+var focus := Vector3.ZERO
+var zoom := ZOOM_DEFAULT
+var painting := 0              # 0 = not painting, 1 = placing (left), 2 = erasing (right)
+
+var preview: MeshInstance3D
+var preview_mat: StandardMaterial3D
+
+var ui: CanvasLayer
+var panel: PanelContainer
+var tool_heads: Array = []     # group headings above the tool buttons
+var effect_row: HBoxContainer  # shown with the Effect tool
+var brush_row: HBoxContainer   # shown with the brush tools
+var orbit_button := 0          # mouse button turning the camera (0 = none)
+var orbit_from := Vector2.ZERO # where that drag began
+var orbit_moved := false       # false = still a click
+var cam_yaw := 0.0             # camera turn around the focus (0 = looking north)
+var cam_pitch := CAM_PITCH_DEFAULT  # camera height angle above the ground
+var tool_buttons := {}
+var name_edit: LineEdit
+var scene_list: OptionButton
+var status_label: Label
+
+# GM mode: enemies
+var gm_tool := "select"        # "select" (click/drag enemies) or "place"
+var gm_tool_buttons := {}
+var selected_id := ""          # the first selected enemy (its sheet shows)
+var selection: Array = []      # every selected enemy id (box or Shift+click)
+var rings: Array = []          # one ring per selected enemy
+var box_start = null           # screen point where a selection box began
+var box_rect: ColorRect
+var target_mode := false       # "Attack..." pressed: the next click picks a player
+var sheet_label: Label         # the selected enemy's stats
+var sheet_cache := {}          # enemy id -> stats from the rules bot
+var keys_label: Label
+var turn_enemy := ""           # in turn-based mode: the enemy whose turn it is
+var mode_buttons := {}
+var dragging := false
+var drag_cell := Vector2i.ZERO
+var place_rot := 0.0           # facing for newly placed enemies (R turns it)
+var loaded_scene := ""         # the scene in the DM's view (loaded or saved here)
+var shown_scene := ""          # the scene players see (from the rules bot)
+var enemy_panel: PanelContainer
+var kind_list: OptionButton
+var content                    # the Foundry content browser (dm_content.gd)
+var kinds: Array = []          # [{id, name}] from the rules bot
+var sel_label: Label
+var hp_spin: SpinBox
+var count_spin: SpinBox
+var remove_all_button: Button
+var remove_all_armed := 0.0
+var log_list: ItemList
+var ring: MeshInstance3D       # marks the selected enemy
+
+# Triggers and checkpoints (the scene's "logic"; saved with it)
+const TRIGGER_TEMPLATES := [
+	"WHEN player ENTERS", "WHEN enemy ENTERS", "WHEN anyone ENTERS", "WHEN player LEAVES",
+	"WHEN \"Name\" ENTERS", "WHEN player USES", "ONCE", "ONCE EACH",
+	"IF failed", "IF passed", "IF chance 50", "IF turn-based", "IF NOT turn-based",
+	"IF player", "IF enemy", "ELSE", "END",
+	"TEST agility DR 12", "DAMAGE 1d6", "HEAL 1d4", "SAY \"Something stirs.\"",
+	"SOUND bell", "EFFECT fire FOR 5", "EFFECT smoke FOR 10", "EFFECT blood",
+	"SHOOT arrow FROM x z", "TELEPORT \"checkpoint\"", "TURNS START", "TURNS END",
+	"WAIT 1", "STOP",
+	"OPEN \"Door\"", "CLOSE \"Door\"", "TOGGLE \"Door\"", "LOCK \"Door\"", "UNLOCK \"Door\"",
+	"IF open \"Door\"", "IF locked \"Door\"",
+	"SPAWN warrior COUNT 2 AT x z", "PLACE chest AT x z", "GIVE \"Torch\"",
+]
+var triggers: Array = []       # [{id, name, cells: {"x,z": true}, script}]
+var checkpoints: Array = []    # [{name, x, z}]
+var trig_index := -1           # the trigger being edited
+var logic_root: Node3D         # markers for zones and checkpoints (DM only)
+var zone_mesh: PlaneMesh
+var zone_mat: StandardMaterial3D
+var zone_mat_sel: StandardMaterial3D
+var trigger_panel: PanelContainer
+var trig_list: OptionButton
+var trig_name: LineEdit
+var trig_script: TextEdit
+var template_list: OptionButton
+var template_line: LineEdit
+var trig_result: Label
+var cp_name: LineEdit
+var cp_label: Label
+var checkpoint_placed := false
+
+# Turn-based mode
+var turn_on := false
+
+# Textures and objects (step 9)
+var art_panel: PanelContainer
+var tex_list: OptionButton     # item metadata = texture id, "" = plain
+var tex_scale: SpinBox
+var tex_turns := 0
+var tex_turn_button: Button
+var tex_tint: ColorPickerButton
+var tex_new: CheckBox          # also use the texture for new floors and walls
+var icon_queue: Array = []     # [item index, texture id] still to get a picture
+var prop_list: OptionButton    # item metadata = object kind
+var prop_size: SpinBox
+var prop_rot := 0.0            # facing for new objects (R turns it)
+var prop_drag := -1            # the object being dragged
+var prop_drag_off := Vector3.ZERO
+var prop_preview: Node3D
+var prop_preview_kind := ""
+var art_label: Label
+var floor_mode_list: OptionButton  # Floor tool: squares, fill a walled area, fill empty ground
+var scope_list: OptionButton   # Paint reach: one square, whole wall, whole room, whole scene
+var box_from = null            # "Fill empty ground": where the drag began (Vector3)
+var box_mesh: MeshInstance3D   # its outline
+var drag_cells := {}           # Paint "one square": the 0.25 cells painted this drag
+var drag_grounds := 0          # ...and how many ground areas that drag added (at the end of the list)
+var drag_squares := {}         # squares already painted this drag
+var undo_stack: Array = []     # [{scene, logic}] before each edit, newest last
+var redo_stack: Array = []
+var undo_pending = null        # snapshot taken when an edit began (dropped if nothing changed)
+var stamp = null               # a generated building waiting to be placed (scene data)
+var stamp_turns := 0           # quarter turns for it
+var stamp_node: MeshInstance3D # its outline under the mouse
+var turn_label: Label
+var turn_button: Button
+var generator                  # dm_generator.gd: the Map generator panel
+var fx_panel                   # dm_fx.gd: the Light & sound panel
+var prop_name: LineEdit        # name of the last placed or picked object (scripts and lights use it)
+var prop_named := -1           # which object prop_name edits
+var gen_open := false          # the DM opened it (shows in Build mode)
+var builder                    # dm_builder.gd: Room, Line wall, Door, Roof, Select tools, sky
+var brush_spin: SpinBox        # brush size in squares
+var scatter_check: CheckBox    # Object tool scatters plants and things at random
+var scatter_last := Vector3(INF, 0, INF)
+var link                       # set by main: foundry_link (paces file uploads)
+var uploader                   # asset_upload.gd: textures and sounds from this computer
+var pending_texture := ""      # a texture just uploaded: pick it once the list has it
+
+
+func _ready() -> void:
+	preview_mat = StandardMaterial3D.new()
+	preview_mat.albedo_color = Color(0.3, 0.8, 1.0, 0.45)
+	preview_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	preview_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	preview = MeshInstance3D.new()
+	preview.material_override = preview_mat
+	preview.visible = false
+	add_child(preview)
+
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.38
+	torus.outer_radius = 0.46
+	ring = MeshInstance3D.new()
+	ring.mesh = torus
+	ring.material_override = preview_mat
+	ring.visible = false
+	add_child(ring)
+
+	logic_root = Node3D.new()
+	add_child(logic_root)
+	zone_mesh = PlaneMesh.new()
+	zone_mesh.size = Vector2(0.92, 0.92)
+	zone_mat = _flat_mat(Color(0.7, 0.3, 1.0, 0.25))
+	zone_mat_sel = _flat_mat(Color(1.0, 0.55, 0.1, 0.45))
+
+	uploader = AssetUpload.new()
+	uploader.send = func(m): send.call(m)
+	uploader.link = link
+	uploader.status.connect(_status)
+	uploader.saved.connect(_on_asset_saved)
+	add_child(uploader)
+	_build_ui()
+	_build_enemy_ui()
+	_build_trigger_ui()
+	_build_art_ui()
+	builder = DmBuilder.new()
+	add_child(builder)
+	builder.setup(self, view)
+	generator = DmGenerator.new()
+	generator.build(self, ui)
+	generator.panel.visible = false
+	panels.register(generator.panel, "dm.gen", "Map generator", generator.panel.get_child(0).get_child(0))
+	panels.set_hint("dm.gen", "Build mode: press \"Generate map...\" in the Scene panel")
+	fx_panel = DmFx.new()
+	fx_panel.build(self, ui)
+	fx_panel.panel.visible = false
+	panels.register(fx_panel.panel, "dm.fx", "Light & sound", fx_panel.panel.get_child(0).get_child(0))
+	panels.set_hint("dm.fx", "Build mode: Light or Sound tool")
+	_tool_panels()
+	ui.visible = false
+
+
+# ---------------- Called by main ----------------
+
+func activate(dm_name: String) -> void:
+	active = true
+	ui.visible = true
+	focus = Vector3.ZERO
+	zoom = ZOOM_DEFAULT
+	cam_yaw = 0.0
+	cam_pitch = CAM_PITCH_DEFAULT
+	painting = 0
+	_set_edit_mode(true)
+	_set_tool(tool)  # shows that tool's help and panels
+	_update_camera()
+	_status("Logged in as DM: " + dm_name)
+	if content != null:
+		content.refresh()  # fill the content browser's item list once
+	logic_root.visible = true
+	view.show_roofs(builder.show_roofs.button_pressed)  # the DM looks in from above
+	view.show_marks(true)  # removed, phantom, invisible walls and so on
+	send.call({"type": "scene-list"})
+	send.call({"type": "enemy-types"})
+	send.call({"type": "texture-list"})
+
+
+func deactivate() -> void:
+	active = false
+	ui.visible = false
+	painting = 0
+	preview.visible = false
+	ring.visible = false
+	selected_id = ""
+	selection = []
+	for r in rings:
+		(r as Node3D).visible = false
+	dragging = false
+	box_start = null
+	log_list.clear()
+	logic_root.visible = false
+	view.show_roofs(true)
+	view.show_marks(false)
+	builder.cancel()
+	prop_drag = -1
+	if prop_preview != null:
+		prop_preview.visible = false
+
+
+func on_message(msg: Dictionary) -> void:
+	match str(msg.get("type", "")):
+		"scene-list":
+			var was := scene_list.get_item_text(scene_list.selected) if scene_list.selected >= 0 else loaded_scene
+			scene_list.clear()
+			for n in msg.get("scenes", []):
+				scene_list.add_item(str(n))
+				if str(n) == was:
+					scene_list.select(scene_list.item_count - 1)
+			if scene_list.item_count == 0:
+				scene_list.add_item("(no saved scenes)")
+				scene_list.disabled = true
+			else:
+				scene_list.disabled = false
+		"scene-saved":
+			var saved := str(msg.get("name", ""))
+			name_edit.text = saved
+			loaded_scene = saved
+			var errs = msg.get("errors", [])
+			if errs is Array and not errs.is_empty():
+				_status("Saved scene '%s', but %d trigger(s) won't run until fixed (see Triggers)." % [saved, errs.size()])
+				trig_result.text = "\n".join(PackedStringArray(errs))
+			else:
+				_status("Saved scene '" + saved + "'.")
+			send.call({"type": "scene-list"})
+		"scene":
+			var data = msg.get("scene")
+			if not data is Dictionary:
+				_status("That scene file is damaged.")
+				return
+			var loaded := str(msg.get("name", ""))
+			view.load_data(data)
+			_set_logic(msg.get("logic", {}))
+			name_edit.text = loaded
+			loaded_scene = loaded
+			builder.clear_selection()
+			builder.sync_sky()
+			fx_panel.sync()
+			view.show_roofs(builder.show_roofs.button_pressed)
+			sync_loot()
+			_status("Loaded scene '%s' (%d floors, %d walls, %d rooms)." % [loaded, view.floors.size(), view.walls.size(), view.rooms.size()])
+		"generate-request":
+			_generate_requests(msg.get("list", []))
+		"orders-done":
+			var notes = msg.get("notes", [])
+			if notes is Array and not notes.is_empty():
+				var idx := log_list.add_item(" ".join(PackedStringArray(notes)))
+				log_list.set_item_metadata(idx, "")
+				while log_list.item_count > 12:
+					log_list.remove_item(0)
+				log_list.ensure_current_is_visible()
+		"enemy-sheet":
+			var sh = msg.get("sheet")
+			if sh is Dictionary:
+				sheet_cache[str(sh.get("id", ""))] = sh
+				_show_sheet()
+		"enemy-attack-result":
+			var line2 := "%s > %s: %s" % [msg.get("attackerName", "?"), msg.get("targetName", "?"),
+				("hit %d, HP %d" % [int(msg.get("damage", 0)), int(msg.get("hp", 0))]) if bool(msg.get("hit", false)) else "defended"]
+			var idx2 := log_list.add_item(line2)
+			log_list.set_item_metadata(idx2, str(msg.get("attackId", "")))
+			while log_list.item_count > 12:
+				log_list.remove_item(0)
+			log_list.ensure_current_is_visible()
+		"asset-saved":
+			uploader.on_saved(msg)
+		"texture-list":
+			_fill_textures(msg.get("textures", []))
+			if generator != null:
+				generator.refresh_textures()
+		"scene-shown":
+			shown_scene = str(msg.get("name", ""))
+			sync_loot()
+			_status("Players now see scene '" + str(msg.get("name", "")) + "'.")
+		"turn-state":
+			turn_on = bool(msg.get("active", false))
+			var tc = msg.get("current", {})
+			turn_enemy = str(tc.get("id", "")) if turn_on and tc is Dictionary and str(tc.get("kind", "")) == "enemy" else ""
+			turn_button.text = ("End" if turn_on else "Start") + " turn-based (T)"
+			if turn_on:
+				var cur = msg.get("current", {})
+				var who := str(cur.get("name", "?")) if cur is Dictionary else "?"
+				var kind := str(cur.get("kind", "")) if cur is Dictionary else ""
+				turn_label.text = "Round %d: %s's turn%s\nOrder: %s" % [int(msg.get("round", 1)), who,
+					"\n(enemy: move it, then Next turn)" if kind == "enemy" else "",
+					", ".join(PackedStringArray(msg.get("order", [])))]
+			else:
+				turn_label.text = "Turn-based mode: off"
+		"logic-checked":
+			var errs = msg.get("errors", [])
+			trig_result.text = "Script OK." if not errs is Array or errs.is_empty() \
+				else "\n".join(PackedStringArray(errs))
+		"content-list", "content-created", "content-result":
+			if content != null:
+				content.on_message(msg)
+		"enemy-types":
+			kinds = []
+			kind_list.clear()
+			for k in msg.get("types", []):
+				if k is Dictionary:
+					kinds.append({"id": str(k.get("id", "")), "name": str(k.get("name", ""))})
+					kind_list.add_item(str(k.get("name", "")))
+			kind_list.add_item("(random kind, for Generate)")
+		"attack-result":
+			var hit := bool(msg.get("hit", false))
+			var line := "%s > %s: %s" % [msg.get("attackerName", "?"), msg.get("targetName", "?"),
+				("hit %d, HP %d" % [int(msg.get("damage", 0)), int(msg.get("hp", 0))]) if hit else "miss"]
+			var idx := log_list.add_item(line)
+			log_list.set_item_metadata(idx, str(msg.get("attackId", "")))
+			while log_list.item_count > 12:
+				log_list.remove_item(0)
+			log_list.ensure_current_is_visible()
+		"attack-undone":
+			var aid := str(msg.get("attackId", ""))
+			for i in log_list.item_count:
+				if str(log_list.get_item_metadata(i)) == aid:
+					log_list.set_item_text(i, log_list.get_item_text(i) + "  (undone)")
+					log_list.set_item_metadata(i, "")
+
+
+func show_error(text: String) -> void:
+	_status(text)
+	if content != null and content.panel.visible:
+		content.show_status(text)
+	if turn_label.text.ends_with("..."):  # a start/end that failed
+		turn_label.text = "Turn-based mode: " + ("on" if turn_on else "off")
+
+
+# ---------------- UI ----------------
+
+func _build_ui() -> void:
+	ui = CanvasLayer.new()
+	add_child(ui)
+	panel = PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP  # clicks on the panel don't paint
+	panel.position = Vector2(12, 12)
+	ui.add_child(panel)
+	var margin := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 12)
+	panel.add_child(margin)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	margin.add_child(box)
+
+	var mrow := HBoxContainer.new()
+	box.add_child(mrow)
+	var mgroup := ButtonGroup.new()
+	for m in [[true, "Build mode", "Draw and decorate the map. Players don't see changes until you Save and Show it. (Tab switches)"],
+			[false, "Play mode", "Run the game: place, move and attack with enemies, use Foundry content. (Tab switches)"]]:
+		var mb := Button.new()
+		mb.text = m[1]
+		mb.tooltip_text = m[2]
+		mb.toggle_mode = true
+		mb.button_group = mgroup
+		mb.focus_mode = Control.FOCUS_NONE
+		mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var on: bool = m[0]
+		mb.pressed.connect(func(): _set_edit_mode(on))
+		mrow.add_child(mb)
+		mode_buttons[on] = mb
+
+	# Tools in four groups. Every tool also removes its own kind with a right click.
+	var group := ButtonGroup.new()
+	for g in TOOL_GROUPS:
+		var head := _label(box, g[0])
+		head.add_theme_font_size_override("font_size", 12)
+		head.modulate = Color(0.75, 0.8, 0.9)
+		tool_heads.append(head)
+		var tools := HFlowContainer.new()
+		box.add_child(tools)
+		for t in g[1]:
+			var b := Button.new()
+			b.text = t[1]
+			b.tooltip_text = t[2]
+			b.toggle_mode = true
+			b.button_group = group
+			b.focus_mode = Control.FOCUS_NONE
+			var id: String = t[0]
+			b.pressed.connect(func(): _set_tool(id))
+			tools.add_child(b)
+			tool_buttons[id] = b
+	tool_buttons["room"].button_pressed = true
+	tool = "room"
+	effect_row = HBoxContainer.new()
+	box.add_child(effect_row)
+	_label(effect_row, "Effect")
+	effect_list = OptionButton.new()
+	effect_list.focus_mode = Control.FOCUS_NONE
+	effect_list.tooltip_text = "Which effect the Effect tool places (R turns it)."
+	for k in Effects.SCENE_EFFECTS:
+		effect_list.add_item(str(k).capitalize())
+	effect_list.item_selected.connect(func(_i): _set_tool("effect"))
+	effect_row.add_child(effect_list)
+	brush_row = HBoxContainer.new()
+	box.add_child(brush_row)
+	_label(brush_row, "Brush size")
+	brush_spin = SpinBox.new()
+	brush_spin.min_value = 1
+	brush_spin.max_value = 9
+	brush_spin.value = 1
+	brush_spin.tooltip_text = "How many squares across the brush paints (Floor squares, Eraser, Roof, Trigger zone); the area for scattering objects."
+	brush_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	brush_row.add_child(brush_spin)
+
+	box.add_child(HSeparator.new())
+	_label(box, "Save this scene as")
+	name_edit = LineEdit.new()
+	name_edit.tooltip_text = "Saving under an existing name replaces that scene."
+	name_edit.placeholder_text = "e.g. tavern"
+	name_edit.custom_minimum_size = Vector2(220, 0)
+	name_edit.text_submitted.connect(func(_t):
+		get_viewport().gui_release_focus()  # give WASD and Tab back to the map
+		_on_save())
+	box.add_child(name_edit)
+	_button(box, "Save", _on_save).tooltip_text = "Save the scene into your Foundry world (Enter in the name box does the same)."
+	box.add_child(HSeparator.new())
+	_label(box, "Saved scenes")
+	scene_list = OptionButton.new()
+	scene_list.focus_mode = Control.FOCUS_NONE
+	box.add_child(scene_list)
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	_button(row, "Open", _on_load).tooltip_text = "Open the picked scene for editing (unsaved changes are lost)."
+	_button(row, "New (empty)", _on_new).tooltip_text = "Start an empty scene (unsaved changes are lost)."
+	_button(box, "Generate map...", func():
+		gen_open = not gen_open
+		_tool_panels()).tooltip_text = "Open or close the Map generator: dungeons, caves or towns from sliders and presets."
+	_button(box, "Show picked scene to players", _on_show).tooltip_text = "Players switch to the saved scene picked above. Save first to show your latest changes."
+	status_label = _label(box, "")
+	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status_label.custom_minimum_size = Vector2(220, 0)
+	panels.register(panel, "dm.builder", "Scene", box)
+
+	# Turn-based mode (bottom left)
+	box = _small_panel(Control.PRESET_BOTTOM_LEFT)
+	turn_label = _label(box, "Turn-based mode: off")
+	var trow := HBoxContainer.new()
+	box.add_child(trow)
+	turn_button = _button(trow, "Start turn-based (T)", _on_turn_toggle)
+	turn_button.tooltip_text = "Everyone acts in Foundry's combat order, with limited movement per turn. T toggles."
+	_button(trow, "Next turn (N)", _on_turn_next).tooltip_text = "End the current turn and pass to the next in order."
+	panels.register(box.get_parent().get_parent(), "dm.turns", "Turns", box)
+
+	# Keys (bottom right)
+	box = _small_panel(Control.PRESET_CENTER_BOTTOM)
+	keys_label = _label(box, "")
+	panels.register(box.get_parent().get_parent(), "dm.keys", "Keys", box)
+
+
+func _small_panel(corner: int) -> VBoxContainer:
+	var p := PanelContainer.new()
+	p.mouse_filter = Control.MOUSE_FILTER_STOP
+	p.set_anchors_and_offsets_preset(corner, Control.PRESET_MODE_MINSIZE, 12)
+	p.grow_horizontal = Control.GROW_DIRECTION_BOTH if corner == Control.PRESET_CENTER_BOTTOM else Control.GROW_DIRECTION_END
+	p.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	ui.add_child(p)
+	var margin := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 10)
+	p.add_child(margin)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 5)
+	margin.add_child(box)
+	return box
+
+
+func _label(parent: Node, text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	parent.add_child(l)
+	return l
+
+
+func _button(parent: Node, text: String, action: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(action)
+	parent.add_child(b)
+	return b
+
+
+func _status(text: String) -> void:
+	status_label.text = text
+
+
+func _set_tool(id: String) -> void:
+	tool = id
+	if builder != null:
+		builder.cancel()
+		builder.set_help(id)
+	tool_buttons[id].button_pressed = true
+	if effect_row != null:
+		effect_row.visible = id == "effect"
+		brush_row.visible = id in BRUSH_TOOLS
+	_tool_panels()
+	_update_preview(get_viewport().get_mouse_position())
+
+
+# The Triggers panel shows with its tools, the Textures panel with floors, walls,
+# Paint and Object; they share the top right corner.
+func _tool_panels() -> void:
+	if trigger_panel != null:
+		panels.set_wanted("dm.triggers", edit_mode and tool in ["trigger", "checkpoint"])
+	if art_panel != null:
+		panels.set_wanted("dm.art", edit_mode and tool in ["floor", "wall", "paint", "object", "room", "line", "roof", "piece", "ramp"])
+	if builder != null:
+		panels.set_wanted("dm.rooms", edit_mode and tool in DmBuilder.TOOLS)
+	if generator != null:
+		panels.set_wanted("dm.gen", edit_mode and gen_open)
+	if fx_panel != null:
+		panels.set_wanted("dm.fx", edit_mode and tool in ["light", "sound"])
+
+
+func _set_edit_mode(on: bool) -> void:
+	edit_mode = on
+	painting = 0
+	orbit_button = 0
+	if mode_buttons.has(on):
+		mode_buttons[on].button_pressed = true
+	if keys_label != null:
+		var cam := "WASD/arrows: move camera (Shift: faster)   Wheel: zoom\n"
+		keys_label.text = ("Tab: Play mode   F1: show/hide panels\n" + cam
+			+ "Middle drag: turn and tilt the camera\n"
+			+ "Left click/drag: use the tool   Right click: remove\n"
+			+ "R: turn the next effect or object\nHover a button to see what it does") if on else \
+			("Tab: Build mode   F1: show/hide panels\n" + cam
+			+ "Right drag (or middle drag): turn and tilt the camera\n"
+			+ "Click an enemy: select (Shift: add)   Drag on the ground: box select\n"
+			+ "Right click the ground: move there   Right click a player: attack\n"
+			+ "Drag an enemy: put it somewhere   R: turn   Delete: remove   Esc: deselect")
+	# The tool buttons only matter in Build mode.
+	for b in tool_buttons.values():
+		(b as Button).get_parent().visible = on
+	for h in tool_heads:
+		(h as Control).visible = on
+	if effect_row != null:
+		effect_row.visible = on and tool == "effect"
+		brush_row.visible = on and tool in BRUSH_TOOLS
+	if on and active:
+		send.call({"type": "scene-list"})  # keep the lists fresh (replaces the Refresh buttons)
+		send.call({"type": "texture-list"})
+	if not on:
+		preview.visible = false
+	if enemy_panel != null:
+		panels.set_wanted("dm.enemies", not on)
+	if content != null:
+		panels.set_wanted("dm.content", not on)
+		content.armed = ""
+	_tool_panels()
+	prop_drag = -1
+	dragging = false
+	box_start = null
+	target_mode = false
+	if box_rect != null:
+		box_rect.visible = false
+	if on:
+		ring.visible = false
+		for r in rings:
+			(r as Node3D).visible = false
+
+
+# The rules bot found {name, generate} files in its import folder (an AI or a
+# person wrote them; see LLM.md): generate each and save it, without touching
+# the scene being edited.
+func _generate_requests(list) -> void:
+	if not list is Array:
+		return
+	var made := []
+	for r in list.slice(0, 20):
+		if not r is Dictionary or not r.get("settings") is Dictionary or str(r.get("name", "")) == "":
+			continue
+		var opts := DmGenerator.Gen.clean(r["settings"])
+		var sd = r["settings"].get("seed")
+		opts["seed"] = int(sd) if sd is float or sd is int else randi() % 100000
+		var data: Dictionary = DmGenerator.Gen.generate(opts)["scene"]
+		send.call({"type": "scene-save", "name": str(r["name"]), "scene": data, "logic": {}})
+		made.append(str(r["name"]))
+	if not made.is_empty():
+		_status("Generated from the import folder: " + ", ".join(PackedStringArray(made)))
+
+
+func _on_save() -> void:
+	var n := name_edit.text.strip_edges()
+	if n == "":
+		_status("Type a scene name first.")
+		return
+	var data := view.to_data()
+	_status("Saving ..." if data["textures"].size() < SceneView.MAX_PALETTE else \
+		"Saving ... Note: a scene keeps at most %d texture looks (texture + size + turn + tint); the rest are saved plain." % SceneView.MAX_PALETTE)
+	send.call({"type": "scene-save", "name": n, "scene": data, "logic": _logic_data()})
+
+
+func _on_load() -> void:
+	if scene_list.disabled or scene_list.selected < 0:
+		_status("No saved scene selected.")
+		return
+	var n := scene_list.get_item_text(scene_list.selected)
+	_status("Loading '" + n + "' ...")
+	send.call({"type": "scene-load", "name": n})
+
+
+func _on_show() -> void:
+	if scene_list.disabled or scene_list.selected < 0:
+		_status("Save the scene first, then pick it in the list.")
+		return
+	var n := scene_list.get_item_text(scene_list.selected)
+	_status("Showing '" + n + "' to players ...")
+	send.call({"type": "scene-show", "name": n})
+
+
+func _on_new() -> void:
+	builder.clear_selection()
+	view.clear()
+	builder.sync_sky()
+	fx_panel.sync()
+	_set_logic({})
+	_redraw_logic()
+	loaded_scene = ""
+	name_edit.text = ""
+	_status("Started a new, empty scene.")
+
+
+# ---------------- Picking ----------------
+
+# Where the mouse points on the ground (y = 0), or null.
+# Room, Door and Roof tools (dm_builder.gd). True if the event was theirs.
+func _builder_input(event: InputEvent) -> bool:
+	if event is InputEventKey and event.pressed and not event.echo:
+		# Only keys that can change the scene get an undo copy (not WASD panning).
+		var edits: bool = event.physical_keycode in [KEY_DELETE, KEY_BACKSPACE, KEY_ENTER, KEY_KP_ENTER, KEY_R, KEY_G] \
+				or event.ctrl_pressed or event.meta_pressed
+		if edits:
+			undo_mark()
+		var used: bool = builder.key(tool, event.physical_keycode, event.ctrl_pressed or event.meta_pressed)
+		if edits:
+			undo_commit()
+		return used
+	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		var p = _ground_point(event.position)
+		if p == null:
+			return true
+		if event.pressed:
+			undo_mark()
+			if tool == "select" and event.button_index == MOUSE_BUTTON_LEFT:
+				_click_context(event.position, p)
+			builder.press(tool, p, event.button_index == MOUSE_BUTTON_RIGHT)
+			undo_commit(true)  # a room drawn by clicks finishes later, on another click
+		else:
+			builder.release(tool, p)
+			undo_commit()
+		return true
+	if event is InputEventMouseMotion:
+		var p = _ground_point(event.position)
+		if p != null:
+			builder.motion(tool, p)
+		return false  # the camera and others still see the motion
+	return false
+
+
+# The squares a brush of the chosen size covers around c.
+func _brush_cells(c: Vector2i) -> Array:
+	var n := int(brush_spin.value) if brush_spin != null else 1
+	var lo := -(n - 1) / 2
+	var out: Array = []
+	for dz in range(lo, lo + n):
+		for dx in range(lo, lo + n):
+			out.append(c + Vector2i(dx, dz))
+	return out
+
+
+func _ground_point(screen: Vector2):
+	var from := camera.project_ray_origin(screen)
+	var dir := camera.project_ray_normal(screen)
+	# The DM works on one level at a time (Tool options panel): clicks land on it.
+	return Plane(Vector3.UP, view.edit_level).intersects_ray(from, dir)
+
+
+func _cell_of(p: Vector3) -> Vector2i:
+	return Vector2i(roundi(p.x), roundi(p.z))
+
+
+# The grid edge nearest to a point: {x, z, axis}. axis "x" = wall runs along X.
+func _edge_of(p: Vector3) -> Dictionary:
+	var c := _cell_of(p)
+	var fx := p.x - c.x
+	var fz := p.z - c.y
+	if absf(fx) > absf(fz):
+		return {"x": c.x + (0.5 if fx >= 0.0 else -0.5), "z": float(c.y), "axis": "z"}
+	return {"x": float(c.x), "z": c.y + (0.5 if fz >= 0.0 else -0.5), "axis": "x"}
+
+
+func _apply(screen: Vector2, erase: bool) -> void:
+	var p = _ground_point(screen)
+	if p == null:
+		return
+	var c := _cell_of(p)
+	var e := _edge_of(p)
+	if tool == "trigger":
+		for bc in _brush_cells(c):
+			_paint_zone(bc, not erase)
+		return
+	if tool == "spawn":
+		view.spawn = null if erase else Vector3(snappedf(p.x, 0.05), view.edit_level, snappedf(p.z, 0.05))
+		_redraw_logic()
+		_status("Spawn point removed." if erase else "Spawn point set. Save the scene to keep it.")
+		return
+	if tool == "checkpoint":
+		if not checkpoint_placed:
+			checkpoint_placed = true
+			_place_checkpoint(c, not erase)
+		return
+	if tool == "paint":
+		_paint(screen, p, erase)
+		return
+	if tool == "floor" and _floor_mode() > 0:
+		if effect_placed:
+			return  # once per click
+		effect_placed = true
+		var g2 := Vector2(p.x, p.z)
+		if erase:
+			if view.remove_ground(view.ground_index_at(g2, view.edit_level)):
+				_status("Removed the filled area under the mouse.")
+		elif _floor_mode() == 1:
+			var res := view.fill_area(g2, view.edit_level, false)
+			if res["open"] or res["shapes"].is_empty():
+				_status("That spot isn't closed in by walls (or the area is too big to fill). Nothing filled.")
+			else:
+				view.add_grounds(res["shapes"], _spec(), view.edit_level, false)
+				_status("Filled the walled area.")
+		else:
+			box_from = p
+		return
+	if tool == "object":
+		_object_click(p, erase)
+		return
+	if tool == "light" or tool == "sound":
+		if not effect_placed:
+			effect_placed = true  # one per click
+			_status(fx_panel.place(Vector3(p.x, view.edit_level, p.z), tool, erase))
+		return
+	if erase or tool == "erase":
+		# Right-drag erases what the tool places; the Erase tool takes an effect
+		# first, then the wall on the nearest edge, otherwise the floor.
+		if tool == "floor":
+			for bc in _brush_cells(c):
+				view.remove_floor(bc.x, bc.y)
+		elif tool == "effect":
+			view.remove_effect(c.x, c.y, Effects.SCENE_EFFECTS[maxi(effect_list.selected, 0)])
+		elif tool == "wall":
+			view.remove_wall(e["x"], e["z"], e["axis"])
+		elif not _erase_top_effect(c) and not view.remove_prop(view.prop_at(p)) \
+				and not view.remove_wall(e["x"], e["z"], e["axis"]) and not view.remove_roof(c.x, c.y):
+			for bc in _brush_cells(c):
+				view.remove_roof(bc.x, bc.y)
+				view.remove_floor(bc.x, bc.y)
+	elif tool == "effect":
+		if not effect_placed:
+			effect_placed = true
+			view.add_effect(c.x, c.y, Effects.SCENE_EFFECTS[maxi(effect_list.selected, 0)], effect_rot)
+	elif tool == "floor":
+		var spec := _new_spec()
+		for bc in _brush_cells(c):
+			view.add_floor(bc.x, bc.y, spec)
+	elif tool == "wall":
+		view.add_wall(e["x"], e["z"], e["axis"], _new_spec())
+
+
+func _update_preview(screen: Vector2) -> void:
+	if prop_preview != null:
+		prop_preview.visible = false
+	if not active or not edit_mode or tool in ["erase", "paint", "light", "sound"] or tool in DmBuilder.TOOLS:
+		preview.visible = false
+		return
+	var p = _ground_point(screen)
+	if p == null:
+		preview.visible = false
+		return
+	if tool == "floor" and _floor_mode() > 0:
+		preview.visible = false
+		if _floor_mode() == 2 and box_from != null:
+			_show_box(Vector2(box_from.x, box_from.z), Vector2(p.x, p.z))
+		return
+	if tool == "object":
+		preview.visible = false
+		if prop_drag < 0 and view.prop_at(p) < 0:
+			_show_prop_preview(_snap(p))
+		return
+	if tool == "floor" or tool == "trigger" or tool == "checkpoint":
+		var c := _cell_of(p)
+		preview.mesh = view.floor_mesh
+		preview.position = Vector3(c.x, SceneView.FLOOR_THICK, c.y)
+		preview.rotation.y = 0.0
+	elif tool == "effect":
+		# A low bar on the square's back edge shows which way the effect faces
+		# (a waterfall's water falls along that edge).
+		var c := _cell_of(p)
+		if effect_bar == null:
+			effect_bar = BoxMesh.new()
+			effect_bar.size = Vector3(0.9, 0.3, 0.15)
+		preview.mesh = effect_bar
+		preview.rotation.y = effect_rot
+		preview.position = Vector3(c.x, 0.15, c.y) + Vector3(0, 0, -0.4).rotated(Vector3.UP, effect_rot)
+	else:
+		preview.rotation.y = 0.0
+		var e := _edge_of(p)
+		preview.mesh = view.wall_mesh_x if e["axis"] == "x" else view.wall_mesh_z
+		preview.position = Vector3(e["x"], SceneView.WALL_HEIGHT / 2.0, e["z"])
+	preview.visible = true
+
+
+# ---------------- Input ----------------
+
+# Tab switches modes even when a box or button has keyboard focus: Godot would
+# otherwise use Tab to move focus between controls, so the switch silently did
+# nothing (the owner saw the enemy panel "not appear" until a restart).
+func _input(event: InputEvent) -> void:
+	if not active or not event is InputEventKey or not event.pressed or event.echo \
+			or event.physical_keycode != KEY_TAB:
+		return
+	if get_viewport().gui_get_focus_owner() is TextEdit:
+		return  # typing a trigger script
+	get_viewport().gui_release_focus()
+	_set_edit_mode(not edit_mode)
+	get_viewport().set_input_as_handled()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not active:
+		return
+	if event is InputEventMouseButton and event.pressed:
+		get_viewport().gui_release_focus()  # clicking the map leaves the name box
+	if _orbit_input(event):
+		get_viewport().set_input_as_handled()
+		return
+	if edit_mode and _undo_input(event):
+		get_viewport().set_input_as_handled()
+		return
+	if edit_mode and stamp != null and _stamp_input(event):
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and event.pressed and not event.echo \
+			and (event.physical_keycode == KEY_T or event.physical_keycode == KEY_N) \
+			and not get_viewport().gui_get_focus_owner() is LineEdit:
+		if event.physical_keycode == KEY_T:
+			_on_turn_toggle()
+		else:
+			_on_turn_next()
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.pressed and edit_mode and tool == "object" and event.shift_pressed \
+			and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]:
+		# (macOS turns Shift+wheel into sideways scrolling)
+		_resize_object(1.1 if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_LEFT] else 1.0 / 1.1)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.pressed \
+			and (event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN):
+		zoom *= 0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1
+		zoom = clampf(zoom, ZOOM_MIN, ZOOM_MAX)
+		_update_camera()
+		_update_preview(event.position)
+	elif edit_mode and tool in DmBuilder.TOOLS and not get_viewport().gui_get_focus_owner() is LineEdit \
+			and _builder_input(event):
+		get_viewport().set_input_as_handled()
+	elif edit_mode and event is InputEventKey and event.pressed and not event.echo \
+			and event.physical_keycode == KEY_R and not get_viewport().gui_get_focus_owner() is LineEdit:
+		if tool == "object":
+			_turn_object()
+			get_viewport().set_input_as_handled()
+			return
+		# Turn new effects, and the effect under the mouse if there is one.
+		effect_rot = wrapf(effect_rot - PI / 2.0, -PI, PI)
+		var p = _ground_point(get_viewport().get_mouse_position())
+		if p != null:
+			var c := _cell_of(p)
+			# The selected kind if it's on that square, else the first one there.
+			var key := SceneView.effect_key(c.x, c.y, Effects.SCENE_EFFECTS[maxi(effect_list.selected, 0)])
+			if not view.effects.has(key) and not view.effects_at(c.x, c.y).is_empty():
+				key = view.effects_at(c.x, c.y)[0]
+			if view.effects.has(key):
+				# Turn that effect from its own facing; new ones follow it.
+				effect_rot = wrapf(float(view.effects[key]["rot"]) - PI / 2.0, -PI, PI)
+				view.add_effect(c.x, c.y, view.effects[key]["kind"], effect_rot)
+		_update_preview(get_viewport().get_mouse_position())
+		get_viewport().set_input_as_handled()
+	elif not edit_mode and _gm_input(event):
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and edit_mode:
+		if event.button_index == MOUSE_BUTTON_LEFT or event.button_index == MOUSE_BUTTON_RIGHT:
+			if event.pressed:
+				painting = 1 if event.button_index == MOUSE_BUTTON_LEFT else 2
+				effect_placed = false
+				checkpoint_placed = false
+				drag_cells = {}
+				drag_grounds = 0
+				drag_squares = {}
+				undo_mark()
+				_apply(event.position, painting == 2)
+			else:
+				_end_drag(event.position)
+	elif event is InputEventMouseMotion:
+		_update_preview(event.position)
+		if painting != 0 and edit_mode:
+			# A button released over the panel never reaches us; check it's still held.
+			var held := MOUSE_BUTTON_LEFT if painting == 1 else MOUSE_BUTTON_RIGHT
+			if Input.is_mouse_button_pressed(held):
+				_apply(event.position, painting == 2)
+			else:
+				_end_drag(event.position)
+
+
+func _process(delta: float) -> void:
+	if not active:
+		return
+	if not icon_queue.is_empty():
+		# Texture pictures for the list, one per frame so opening doesn't stall.
+		var item: Array = icon_queue.pop_front()
+		if item[0] < tex_list.item_count and tex_list.get_item_metadata(item[0]) == item[1]:
+			var ic := view.tex.icon(item[1])
+			if ic != null:
+				tex_list.set_item_icon(item[0], ic)
+	# Don't pan while the DM is typing (a scene name, a script).
+	var f := get_viewport().gui_get_focus_owner()
+	if f is LineEdit or f is TextEdit:
+		return
+	var dir := Vector3.ZERO
+	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):
+		dir.z -= 1
+	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN):
+		dir.z += 1
+	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):
+		dir.x -= 1
+	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):
+		dir.x += 1
+	if dir != Vector3.ZERO:
+		# Forward is where the camera faces; Shift moves faster.
+		var speed := PAN_SPEED * (FAST_PAN if Input.is_physical_key_pressed(KEY_SHIFT) else 1.0)
+		focus += dir.normalized().rotated(Vector3.UP, cam_yaw) * speed * (zoom / ZOOM_DEFAULT) * delta
+		_update_camera()
+		_update_preview(get_viewport().get_mouse_position())
+	_update_gm(delta)
+
+
+func _update_camera() -> void:
+	# Orbits the focus point: cam_yaw turns around it, cam_pitch tilts (the
+	# default is the old bird's-eye view, tilted slightly so walls read as walls).
+	var dist := zoom * 1.044
+	var flat := cos(cam_pitch) * dist
+	camera.position = focus + Vector3(sin(cam_yaw) * flat, sin(cam_pitch) * dist, cos(cam_yaw) * flat)
+	if cam_pitch > 1.5:
+		camera.look_at(focus, Vector3(-sin(cam_yaw), 0, -cos(cam_yaw)))  # straight down: keep "up" forward
+	else:
+		camera.look_at(focus, Vector3.UP)
+
+
+# Right drag (Play mode) or middle drag (any mode) turns and tilts the camera.
+# A right click that doesn't move still gives orders in Play mode.
+# Returns true when it used the event.
+func _orbit_input(event: InputEvent) -> bool:
+	if event is InputEventMouseButton and (event.button_index == MOUSE_BUTTON_MIDDLE \
+			or (event.button_index == MOUSE_BUTTON_RIGHT and not edit_mode)):
+		if event.pressed:
+			if orbit_button != 0:
+				return true
+			orbit_button = event.button_index
+			orbit_from = event.position
+			orbit_moved = false
+			return true
+		if event.button_index != orbit_button:
+			return false
+		orbit_button = 0
+		if not orbit_moved and event.button_index == MOUSE_BUTTON_RIGHT:
+			_gm_right_click(event.position)
+		return true
+	if event is InputEventMouseMotion and orbit_button != 0:
+		if not Input.is_mouse_button_pressed(orbit_button):
+			orbit_button = 0  # released over a panel, where we never saw it
+			return false
+		if not orbit_moved and event.position.distance_to(orbit_from) < 5.0:
+			return true
+		orbit_moved = true
+		cam_yaw = wrapf(cam_yaw - event.relative.x * ORBIT_SPEED, -PI, PI)
+		cam_pitch = clampf(cam_pitch + event.relative.y * ORBIT_SPEED, CAM_PITCH_MIN, CAM_PITCH_MAX)
+		_update_camera()
+		_update_preview(event.position)
+		return true
+	return false
+
+
+# ---------------- GM mode: enemies ----------------
+
+# A right click in Play mode: attack the player there, else move the selection.
+func _gm_right_click(screen: Vector2) -> void:
+	var p = _ground_point(screen)
+	if p != null and gm_tool == "select":
+		target_mode = false
+		var uid := _player_near(p)
+		if uid != "":
+			_order_attack(uid)
+		else:
+			_order_move(_cell_of(p))
+
+
+func _build_enemy_ui() -> void:
+	enemy_panel = PanelContainer.new()
+	enemy_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	enemy_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
+	enemy_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	ui.add_child(enemy_panel)
+	var margin := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 10)
+	enemy_panel.add_child(margin)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 5)
+	margin.add_child(box)
+
+	_label(box, "ENEMIES")
+	var tools := HBoxContainer.new()
+	box.add_child(tools)
+	var group := ButtonGroup.new()
+	for t in [["select", "Select / drag"], ["place", "Place"]]:
+		var b := Button.new()
+		b.text = t[1]
+		b.toggle_mode = true
+		b.button_group = group
+		b.focus_mode = Control.FOCUS_NONE
+		var id: String = t[0]
+		b.pressed.connect(func(): gm_tool = id)
+		tools.add_child(b)
+		gm_tool_buttons[id] = b
+	gm_tool_buttons["select"].button_pressed = true
+	kind_list = OptionButton.new()
+	kind_list.focus_mode = Control.FOCUS_NONE
+	box.add_child(kind_list)
+
+	box.add_child(HSeparator.new())
+	sel_label = _label(box, "Nothing selected")
+	sel_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sel_label.custom_minimum_size = Vector2(300, 0)
+	sheet_label = _label(box, "")
+	sheet_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sheet_label.custom_minimum_size = Vector2(300, 0)
+	sheet_label.add_theme_font_size_override("font_size", 13)
+	var crow := HBoxContainer.new()
+	box.add_child(crow)
+	_button(crow, "Attack...", func():
+		if _orderable().is_empty():
+			return
+		target_mode = true)
+	_button(crow, "Morale check", func():
+		if selected_id != "":
+			send.call({"type": "enemy-morale", "id": selected_id}))
+	_button(crow, "Deselect", func(): _set_selection([]))
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	_button(row, "Duplicate", _on_duplicate)
+	_button(row, "Delete", _on_delete)
+	row = HBoxContainer.new()
+	box.add_child(row)
+	hp_spin = SpinBox.new()
+	hp_spin.min_value = 0
+	hp_spin.max_value = 999
+	hp_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	row.add_child(hp_spin)
+	_button(row, "Set HP", _on_set_hp)
+
+	box.add_child(HSeparator.new())
+	row = HBoxContainer.new()
+	box.add_child(row)
+	count_spin = SpinBox.new()
+	count_spin.min_value = 1
+	count_spin.max_value = 20
+	count_spin.value = 4
+	count_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	row.add_child(count_spin)
+	_button(row, "Generate", _on_generate)
+	remove_all_button = _button(box, "Remove all enemies", _on_remove_all)
+
+	box.add_child(HSeparator.new())
+	_label(box, "Attacks (pick one to undo)")
+	log_list = ItemList.new()
+	log_list.custom_minimum_size = Vector2(300, 150)
+	log_list.focus_mode = Control.FOCUS_NONE
+	box.add_child(log_list)
+	_button(box, "Undo selected attack", _on_undo_attack)
+	enemy_panel.visible = false
+	box_rect = ColorRect.new()
+	box_rect.color = Color(0.3, 0.8, 1.0, 0.2)
+	box_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box_rect.visible = false
+	ui.add_child(box_rect)
+	panels.register(enemy_panel, "dm.enemies", "Enemies", box)
+	panels.set_hint("dm.enemies", "Play mode")
+	# The content browser: items and creatures from Foundry.
+	content = DmContent.new()
+	content.send = send
+	content.others = others
+	content.build(ui)
+	content.panel.visible = false
+	content._player.button_down.connect(content.refresh_players)
+	panels.register(content.panel, "dm.content", "Foundry content", content.panel.get_child(0).get_child(0))
+	panels.set_hint("dm.content", "Play mode")
+
+
+func _kind_id() -> String:
+	var i := kind_list.selected
+	if kinds.is_empty():
+		return ""
+	if i < 0 or i >= kinds.size():
+		return kinds[randi() % kinds.size()]["id"]  # the "random" entry
+	return kinds[i]["id"]
+
+
+# Items lying in the shown scene are drawn only while the DM edits that same scene.
+func sync_loot() -> void:
+	if content != null:
+		view.set_loot(content.loot if shown_scene != "" and loaded_scene == shown_scene else [])
+
+
+func _gm_status(text: String) -> void:
+	sel_label.text = text
+
+
+# Enemies belong to the scene the players see, so the DM edits them only while
+# that same scene is in the DM's view.
+func _can_edit_enemies() -> bool:
+	if shown_scene == "":
+		_gm_status("Show a scene to the players first.")
+		return false
+	if loaded_scene != shown_scene:
+		_gm_status("Load '%s' (the scene players see) to edit its enemies." % shown_scene)
+		return false
+	return true
+
+
+# Mouse and keys on the map in GM mode, like a strategy game. Returns true if used.
+func _gm_input(event: InputEvent) -> bool:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if get_viewport().gui_get_focus_owner() is LineEdit:
+			return false
+		if event.physical_keycode == KEY_R:
+			if not _can_edit_enemies():
+				return true
+			place_rot = wrapf(place_rot - PI / 2.0, -PI, PI)
+			if selected_id != "" and enemies.has(selected_id):
+				var en: Dictionary = enemies[selected_id]
+				var t: Vector3 = en["target"]
+				_send_move(selected_id, Vector2i(roundi(t.x), roundi(t.z)),
+					wrapf(float(en["rot"]) - PI / 2.0, -PI, PI))
+			return true
+		if event.physical_keycode == KEY_DELETE:
+			_on_delete()
+			return true
+		if event.physical_keycode == KEY_ESCAPE:
+			if content != null:
+				content.armed = ""
+			target_mode = false
+			_set_selection([])
+			return true
+		return false
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+		return true  # handled by _orbit_input (a click gives orders on release)
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		var p = _ground_point(event.position)
+		if event.pressed:
+			if p == null:
+				return true
+			if content != null and content.armed != "":
+				if not _can_edit_enemies():
+					return true
+				content.level = view.edit_level
+				var cm: Dictionary = content.place_message(p, place_rot)
+				if not cm.is_empty():
+					send.call(cm)
+				return true
+			if gm_tool == "place":
+				if not _can_edit_enemies():
+					return true
+				var kind := _kind_id()
+				if kind == "":
+					_gm_status("No enemy kinds yet (is the rules bot up to date?).")
+					return true
+				var c := _cell_of(p)
+				send.call({"type": "enemy-place", "enemies": [
+					{"type": kind, "x": c.x, "z": c.y, "rot": place_rot, "y": view.edit_level}]})
+				return true
+			if target_mode:
+				target_mode = false
+				var uid := _player_near(p)
+				if uid != "":
+					_order_attack(uid)
+				else:
+					_gm_status("No player there. Press Attack again and click a player.")
+				return true
+			var hit := _enemy_near(p)
+			if hit == "":
+				box_start = event.position  # a selection box (or a click on nothing)
+				return true
+			if event.shift_pressed:
+				var sel := selection.duplicate()
+				if sel.has(hit):
+					sel.erase(hit)
+				else:
+					sel.append(hit)
+				_set_selection(sel)
+				return true
+			if selected_id != hit or selection.size() > 1:
+				_set_selection([hit])  # a plain click picks just that one
+			dragging = loaded_scene == shown_scene
+			if dragging:
+				drag_cell = _cell_of(p)
+			return true
+		elif box_start != null:
+			_finish_box(event.position, event.shift_pressed)
+			return true
+		elif dragging:
+			dragging = false
+			preview.visible = false
+			if p != null and enemies.has(selected_id):
+				var c := _cell_of(p)
+				var t: Vector3 = enemies[selected_id]["target"]
+				if c != Vector2i(roundi(t.x), roundi(t.z)):
+					_send_move(selected_id, c, float(enemies[selected_id]["rot"]), view.edit_level)
+			return true
+	if event is InputEventMouseMotion and box_start != null:
+		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			_finish_box(event.position, Input.is_key_pressed(KEY_SHIFT))
+			return true
+		var r := Rect2(box_start, Vector2.ZERO).expand(event.position)
+		box_rect.position = r.position
+		box_rect.size = r.size
+		box_rect.visible = r.size.length() > 6.0
+		return true
+	if event is InputEventMouseMotion and dragging:
+		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			dragging = false  # released over the panel, where we never saw it
+			preview.visible = false
+			return true
+		var p = _ground_point(event.position)
+		if p != null:
+			drag_cell = _cell_of(p)
+			var cyl := CylinderMesh.new()
+			cyl.top_radius = 0.3
+			cyl.bottom_radius = 0.3
+			cyl.height = 1.0
+			if not preview.mesh is CylinderMesh:
+				preview.mesh = cyl
+			preview.position = Vector3(drag_cell.x, 0.5, drag_cell.y)
+			preview.visible = true
+		return true
+	return false
+
+
+# The selection box was let go: select the enemies inside it.
+func _finish_box(end: Vector2, add: bool) -> void:
+	var r := Rect2(box_start, Vector2.ZERO).expand(end)
+	box_start = null
+	box_rect.visible = false
+	if r.size.length() <= 6.0:
+		if not add:
+			_set_selection([])  # a click on empty ground
+		return
+	var sel: Array = selection.duplicate() if add else []
+	for id in enemies:
+		var pos: Vector3 = (enemies[id]["node"] as Node3D).position + Vector3(0, 0.5, 0)
+		if camera.is_position_behind(pos):
+			continue
+		if r.has_point(camera.unproject_position(pos)) and not sel.has(id) and not enemies[id]["dead"]:
+			sel.append(id)
+	_set_selection(sel)
+
+
+func _set_selection(ids: Array) -> void:
+	selection = ids.filter(func(i): return enemies.has(i))
+	_select(selection[0] if not selection.is_empty() else "")
+
+
+func _player_near(p: Vector3) -> String:
+	var best := ""
+	var best_d := 0.7
+	for id in others:
+		var q: Vector3 = (others[id]["node"] as Node3D).position
+		var d := Vector2(p.x - q.x, p.z - q.z).length()
+		if d < best_d:
+			best_d = d
+			best = id
+	return best
+
+
+func _enemy_cell(id: String) -> Vector2i:
+	var t: Vector3 = enemies[id]["target"]
+	return Vector2i(roundi(t.x), roundi(t.z))
+
+
+# Squares players stand on (enemies don't walk into them or stop there).
+func _player_cells() -> Dictionary:
+	var out := {}
+	for id in others:
+		var q: Vector3 = (others[id]["node"] as Node3D).position
+		out[Vector2i(roundi(q.x), roundi(q.z))] = true
+	return out
+
+
+# Right click on the ground: every selected enemy walks there, keeping their
+# places in the group, around walls and solid objects.
+func _order_move(goal: Vector2i) -> void:
+	var ids := _orderable()
+	if ids.is_empty():
+		return
+	var pf := Pathfind.new(view, _ids_level(ids))
+	for c in _player_cells():
+		pf.blocked[c] = true
+	var centre := Vector2.ZERO
+	for id in ids:
+		centre += Vector2(_enemy_cell(id))
+	centre /= ids.size()
+	# Who isn't moving keeps their square.
+	var taken := {}
+	for id in enemies:
+		if not ids.has(id):
+			taken[_enemy_cell(id)] = true
+	ids.sort_custom(func(a, b): return Vector2(_enemy_cell(a)).distance_to(Vector2(goal)) \
+		< Vector2(_enemy_cell(b)).distance_to(Vector2(goal)))
+	var orders := []
+	for id in ids:
+		var from := _enemy_cell(id)
+		var want := goal
+		if ids.size() > 1:
+			var off := Vector2(from) - centre
+			want = goal + Vector2i(roundi(clampf(off.x, -3, 3)), roundi(clampf(off.y, -3, 3)))
+		var dest = pf.free_near(want, taken)
+		if dest == null:
+			taken[from] = true  # stays put
+			continue
+		taken[dest] = true
+		orders.append({"id": id, "path": _cells_to_list(pf.find_path(from, dest))})
+	_send_orders(orders, "Moving %d enem%s ..." % [orders.size(), "y" if orders.size() == 1 else "ies"])
+
+
+# Right click on a player (or Attack... then a click): the selected enemies go
+# next to them and attack.
+func _order_attack(uid: String) -> void:
+	var ids := _orderable()
+	if ids.is_empty():
+		return
+	var q: Vector3 = (others[uid]["node"] as Node3D).position
+	var target := Vector2i(roundi(q.x), roundi(q.z))
+	var pf := Pathfind.new(view, _ids_level(ids))
+	for c in _player_cells():
+		pf.blocked[c] = true
+	var taken := {}
+	for id in enemies:
+		if not ids.has(id):
+			taken[_enemy_cell(id)] = true
+	var orders := []
+	for id in ids:
+		var from := _enemy_cell(id)
+		if Vector2(from).distance_to(Vector2(q.x, q.z)) <= 1.5:
+			taken[from] = true
+			orders.append({"id": id, "path": [], "attack": uid, "light": _light_pair(enemies[id]["node"].position, q)})
+			continue
+		# The free square next to the player that is closest to this enemy.
+		var best = null
+		var best_d := INF
+		for dz in [-1, 0, 1]:
+			for dx in [-1, 0, 1]:
+				var c := target + Vector2i(dx, dz)
+				if (dx == 0 and dz == 0) or taken.has(c) or not pf.can_step(target, c):
+					continue
+				var d := Vector2(c).distance_to(Vector2(from))
+				if d < best_d:
+					best_d = d
+					best = c
+		if best == null:
+			taken[from] = true  # stays put
+			continue
+		taken[best] = true
+		var at_c: Vector2i = best
+		var at := Vector3(at_c.x, (enemies[id]["node"] as Node3D).position.y, at_c.y)
+		orders.append({"id": id, "path": _cells_to_list(pf.find_path(from, best)), "attack": uid, "light": _light_pair(at, q)})
+	_send_orders(orders, "Attacking %s ..." % str(others[uid].get("name", "the player")))
+
+
+# The level (height) the ordered enemies stand on; paths stay on it.
+func _ids_level(ids: Array) -> float:
+	for id in ids:
+		if enemies.has(id):
+			# On a ramp between levels: plan on the nearest level below (or the ground).
+			var y := (enemies[id]["node"] as Node3D).position.y
+			var best := 0.0
+			for sh in view.shapes:
+				var ly: float = sh["y"]
+				if ly <= y + 0.05 and ly > best:
+					best = ly
+			return best
+	return 0.0
+
+
+func _orderable() -> Array:
+	if not _can_edit_enemies():
+		return []
+	var ids := selection.filter(func(i): return enemies.has(i) and not enemies[i]["dead"])
+	if ids.is_empty():
+		_gm_status("Select enemies first (click one, or drag a box).")
+	elif turn_on:
+		# Turn-based: only the enemy whose turn it is acts.
+		if not ids.has(turn_enemy):
+			var idx := log_list.add_item("Turn-based: only the enemy whose turn it is can act.")
+			log_list.set_item_metadata(idx, "")
+			return []
+		ids = [turn_enemy]
+	return ids
+
+
+# Light where the enemy attacks from and where the player stands (see main.light_pair).
+func _light_pair(a: Vector3, b: Vector3) -> Dictionary:
+	return {"a": view.fx.light_at(a), "b": view.fx.light_at(b), "los": not view.blocks_line(a, b),
+		"dist": snappedf(Vector2(a.x, a.z).distance_to(Vector2(b.x, b.z)), 0.01)}
+
+
+func _cells_to_list(cells: Array) -> Array:
+	var out := []
+	for c in cells:
+		out.append([c.x, c.y])
+	return out
+
+
+func _send_orders(orders: Array, text: String) -> void:
+	if orders.is_empty():
+		_gm_status("No free squares there.")
+		return
+	send.call({"type": "enemy-orders", "orders": orders})
+	_gm_status(text)
+
+
+# y < 0 keeps the enemy on the level it stands on (turning it); dragging puts it on the edited level.
+func _send_move(id: String, cell: Vector2i, rot: float, y := -1.0) -> void:
+	if y < 0.0:
+		y = snappedf((enemies[id]["node"] as Node3D).position.y, 0.05) if enemies.has(id) else view.edit_level
+	send.call({"type": "enemy-move", "id": id, "x": cell.x, "z": cell.y, "rot": rot, "y": y})
+
+
+func _enemy_near(p: Vector3) -> String:
+	var best := ""
+	var best_d := 0.6
+	for id in enemies:
+		var d := Vector2(p.x, p.z).distance_to(Vector2(
+			(enemies[id]["node"] as Node3D).position.x, (enemies[id]["node"] as Node3D).position.z))
+		if d < best_d:
+			best_d = d
+			best = id
+	return best
+
+
+func _select(id: String) -> void:
+	selected_id = id
+	if id != "" and not selection.has(id):
+		selection = [id]
+	if id == "":
+		selection = []
+		_gm_status("Nothing selected")
+		_show_sheet()
+		return
+	var en: Dictionary = enemies[id]
+	hp_spin.value = int(en["hp"])
+	_show_sheet()
+	send.call({"type": "enemy-sheet", "id": id})
+
+
+func _update_gm(delta: float) -> void:
+	if remove_all_armed > 0.0:
+		remove_all_armed -= delta
+		if remove_all_armed <= 0.0:
+			remove_all_button.text = "Remove all enemies"
+	if edit_mode:
+		return
+	if selection.any(func(i): return not enemies.has(i)):
+		_set_selection(selection)  # some were removed, or gone with the scene
+	ring.visible = false
+	while rings.size() < selection.size():
+		var r := MeshInstance3D.new()
+		r.mesh = ring.mesh
+		r.material_override = preview_mat
+		add_child(r)
+		rings.append(r)
+	for i in rings.size():
+		var r: MeshInstance3D = rings[i]
+		r.visible = i < selection.size()
+		if r.visible:
+			r.position = (enemies[selection[i]]["node"] as Node3D).position + Vector3(0, 0.03, 0)
+	if selected_id == "":
+		return
+	var en: Dictionary = enemies[selected_id]
+	_gm_status(("%d selected   " % selection.size() if selection.size() > 1 else "") + "%s   %d/%d HP%s%s" % [
+		en["name"], int(en["hp"]), int(en["max_hp"]), "   (dead)" if en["dead"] else "",
+		"\nClick a player to attack (Esc cancels)" if target_mode else ""])
+
+
+# Cells nobody stands on: enemies and players both count.
+func _taken_cells() -> Dictionary:
+	var taken := {}
+	for id in enemies:
+		var t: Vector3 = enemies[id]["target"]
+		taken[Vector2i(roundi(t.x), roundi(t.z))] = true
+	for id in others:
+		var q: Vector3 = (others[id]["node"] as Node3D).position
+		taken[Vector2i(roundi(q.x), roundi(q.z))] = true
+	return taken
+
+
+func _on_duplicate() -> void:
+	if not _can_edit_enemies():
+		return
+	if selected_id == "" or not enemies.has(selected_id):
+		_gm_status("Select an enemy first.")
+		return
+	var en: Dictionary = enemies[selected_id]
+	var t: Vector3 = en["target"]
+	var c := Vector2i(roundi(t.x), roundi(t.z))
+	var taken := _taken_cells()
+	# The nearest free square around it (a floor square, if the scene has floors).
+	for r in range(1, 4):
+		for dz in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var n := c + Vector2i(dx, dz)
+				var ey: float = snappedf((en["node"] as Node3D).position.y, 0.05)
+				if taken.has(n) or not view.has_floor(Vector2(n.x, n.y), ey):
+					continue
+				send.call({"type": "enemy-place", "enemies": [
+					{"type": en["kind"], "model": en.get("model", ""), "x": n.x, "z": n.y, "rot": en["rot"], "y": ey}]})
+				return
+	_gm_status("No free square next to it.")
+
+
+func _on_delete() -> void:
+	if selected_id == "":
+		_gm_status("Select an enemy first.")
+		return
+	send.call({"type": "enemy-delete", "ids": selection.duplicate() if not selection.is_empty() else [selected_id]})
+	_set_selection([])
+
+
+func _on_set_hp() -> void:
+	get_viewport().gui_release_focus()
+	if selected_id == "":
+		_gm_status("Select an enemy first.")
+		return
+	send.call({"type": "enemy-hp", "id": selected_id, "hp": int(hp_spin.value)})
+
+
+# Scatter enemies over free floor squares of the scene (or around the view
+# centre if the scene has no floors yet).
+func _on_generate() -> void:
+	get_viewport().gui_release_focus()
+	if not _can_edit_enemies():
+		return
+	if kinds.is_empty():
+		_gm_status("No enemy kinds yet (is the rules bot up to date?).")
+		return
+	var taken := _taken_cells()
+	var free: Array = []
+	var lv := view.edit_level
+	if view.floors.is_empty() and view.shapes.is_empty() and lv < 0.01:
+		var c := _cell_of(focus)
+		for dz in range(-6, 7):
+			for dx in range(-6, 7):
+				free.append(c + Vector2i(dx, dz))
+	else:
+		if lv < 0.01:
+			for f in view.floors.values():
+				free.append(Vector2i(int(f["x"]), int(f["z"])))
+		# Squares inside rooms of this level (their centre on the floor, clear of the walls).
+		for sh in view.shapes_at(lv):
+			var r := Rect2(sh["outer"][0], Vector2.ZERO)
+			for q in sh["outer"]:
+				r = r.expand(q)
+			for z in range(ceili(r.position.y), floori(r.end.y) + 1):
+				for x in range(ceili(r.position.x), floori(r.end.x) + 1):
+					if view.has_floor(Vector2(x, z), lv) and view.wall_clearance(Vector2(x, z), lv) > 0.3:
+						free.append(Vector2i(x, z))
+	free = free.filter(func(c): return not taken.has(c))
+	free.shuffle()
+	var n := mini(int(count_spin.value), free.size())
+	if n == 0:
+		_gm_status("No free squares left.")
+		return
+	var list := []
+	for i in n:
+		var c: Vector2i = free[i]
+		list.append({"type": _kind_id(), "x": c.x, "z": c.y, "rot": randf_range(-PI, PI), "y": lv})
+	send.call({"type": "enemy-place", "enemies": list})
+	_gm_status("Placing %d enemies ..." % n)
+
+
+func _on_remove_all() -> void:
+	if remove_all_armed <= 0.0:
+		remove_all_armed = 3.0
+		remove_all_button.text = "Click again to remove all"
+		return
+	remove_all_armed = 0.0
+	remove_all_button.text = "Remove all enemies"
+	if not _can_edit_enemies():
+		return
+	send.call({"type": "enemy-delete"})
+	_set_selection([])
+
+
+func _on_undo_attack() -> void:
+	var sel := log_list.get_selected_items()
+	if sel.is_empty() or str(log_list.get_item_metadata(sel[0])) == "":
+		_gm_status("Pick an attack in the list first.")
+		return
+	send.call({"type": "attack-undo", "attackId": str(log_list.get_item_metadata(sel[0]))})
+
+
+# ---------------- Turn-based mode ----------------
+
+func _on_turn_toggle() -> void:
+	turn_label.text = "Ending turn-based mode ..." if turn_on else "Starting turn-based mode ..."
+	send.call({"type": "turn-stop" if turn_on else "turn-start"})
+
+
+func _on_turn_next() -> void:
+	if not turn_on:
+		_status("Turn-based mode is off (T starts it).")
+		return
+	send.call({"type": "turn-next"})
+
+
+# The Erase tool takes the last effect placed on a square (they stack).
+func _erase_top_effect(c: Vector2i) -> bool:
+	var keys := view.effects_at(c.x, c.y)
+	if keys.is_empty():
+		return false
+	return view.remove_effect(c.x, c.y, str(view.effects[keys[-1]]["kind"]))
+
+
+# ---------------- Triggers and checkpoints (scene edit mode) ----------------
+
+func _flat_mat(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.no_depth_test = false
+	return m
+
+
+func _build_trigger_ui() -> void:
+	trigger_panel = PanelContainer.new()
+	trigger_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	trigger_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
+	trigger_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	ui.add_child(trigger_panel)
+	var margin := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 10)
+	trigger_panel.add_child(margin)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 5)
+	margin.add_child(box)
+
+	_label(box, "TRIGGERS (the Trigger zone tool paints where it works)")
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	trig_list = OptionButton.new()
+	trig_list.focus_mode = Control.FOCUS_NONE
+	trig_list.custom_minimum_size = Vector2(170, 0)
+	trig_list.item_selected.connect(func(i: int): _select_trigger(i))
+	row.add_child(trig_list)
+	_button(row, "New", _on_new_trigger)
+	_button(row, "Delete", _on_delete_trigger)
+	row = HBoxContainer.new()
+	box.add_child(row)
+	_label(row, "Name")
+	trig_name = LineEdit.new()
+	trig_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	trig_name.text_changed.connect(func(t: String):
+		if trig_index >= 0:
+			triggers[trig_index]["name"] = t.strip_edges()
+			trig_list.set_item_text(trig_index, _trigger_title(trig_index))
+			_redraw_logic())
+	row.add_child(trig_name)
+	_label(box, "Script (type here, or add lines below)")
+	trig_script = TextEdit.new()
+	trig_script.custom_minimum_size = Vector2(360, 170)
+	trig_script.text_changed.connect(func():
+		if trig_index >= 0:
+			triggers[trig_index]["script"] = trig_script.text)
+	box.add_child(trig_script)
+	row = HBoxContainer.new()
+	box.add_child(row)
+	_label(row, "Add")
+	template_list = OptionButton.new()
+	template_list.focus_mode = Control.FOCUS_NONE
+	for t in TRIGGER_TEMPLATES:
+		template_list.add_item(t)
+	template_list.item_selected.connect(func(i: int): template_line.text = _template_text(i))
+	row.add_child(template_list)
+	row = HBoxContainer.new()
+	box.add_child(row)
+	template_line = LineEdit.new()
+	template_line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	template_line.text = _template_text(0)
+	template_line.text_submitted.connect(func(_t): _on_add_line())
+	row.add_child(template_line)
+	_button(row, "Add line", _on_add_line)
+	row = HBoxContainer.new()
+	box.add_child(row)
+	_button(row, "Check script", _on_check_script)
+	trig_result = _label(box, "")
+	trig_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	trig_result.custom_minimum_size = Vector2(360, 0)
+
+	box.add_child(HSeparator.new())
+	_label(box, "CHECKPOINTS (Checkpoint tool: click to place,\nright-click to remove; TELEPORT goes there)")
+	row = HBoxContainer.new()
+	box.add_child(row)
+	_label(row, "Next name")
+	cp_name = LineEdit.new()
+	cp_name.placeholder_text = "e.g. Start"
+	cp_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(cp_name)
+	cp_label = _label(box, "")
+	cp_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cp_label.custom_minimum_size = Vector2(360, 0)
+	_label(box, "Saved with the scene (Save). Hidden from players' screens;\na USES trigger's name is their hint (\"E: Pull the lever\").")
+	trigger_panel.visible = false
+	panels.register(trigger_panel, "dm.triggers", "Triggers", box)
+	panels.set_hint("dm.triggers", "Build mode: Trigger zone or Checkpoint tool")
+	_refresh_trigger_ui()
+
+
+# The builder's line, with real names filled in where it can.
+func _template_text(i: int) -> String:
+	var t: String = TRIGGER_TEMPLATES[i]
+	if t.begins_with("TELEPORT") and not checkpoints.is_empty():
+		return "TELEPORT \"%s\"" % checkpoints[0]["name"]
+	if t.contains("\"Door\""):
+		for info in view.door_info:
+			if info["name"] != "" and info["k"] != "gap":
+				return t.replace("\"Door\"", "\"%s\"" % info["name"])
+	if t.contains("AT x z") and trig_index >= 0 and not triggers[trig_index]["cells"].is_empty():
+		var c2: String = triggers[trig_index]["cells"].keys()[0]
+		var xz2 := c2.split(",")
+		return t.replace("AT x z", "AT %s %s" % [xz2[0], xz2[1]])
+	if t.begins_with("SHOOT") and trig_index >= 0 and not triggers[trig_index]["cells"].is_empty():
+		var c: String = triggers[trig_index]["cells"].keys()[0]
+		var xz := c.split(",")
+		return "SHOOT arrow FROM %d %s" % [int(xz[0]) + 4, xz[1]]
+	return t
+
+
+# Puts the builder's line after the line the cursor is on, indented to fit.
+# An IF also gets its END, with the cursor in between.
+func _on_add_line() -> void:
+	if trig_index < 0:
+		_on_new_trigger()
+	var text := template_line.text.strip_edges()
+	if text == "":
+		return
+	var lines := trig_script.text.split("\n")
+	var at := clampi(trig_script.get_caret_line(), 0, lines.size() - 1)
+	if trig_script.text.strip_edges() == "":
+		lines = PackedStringArray()
+		at = -1
+	var indent := ""
+	if at >= 0:
+		var cur: String = lines[at]
+		indent = cur.substr(0, cur.length() - cur.strip_edges(true, false).length())
+		var head := cur.strip_edges().to_upper()
+		if head.begins_with("IF ") or head == "ELSE":
+			indent += "  "
+	var up := text.to_upper()
+	if (up == "ELSE" or up == "END") and indent.length() >= 2:
+		indent = indent.substr(2)
+	var new_lines := PackedStringArray([indent + text])
+	if up.begins_with("IF "):
+		new_lines.append(indent + "END")
+	for k in new_lines.size():
+		lines.insert(at + 1 + k, new_lines[k])
+	trig_script.text = "\n".join(lines)
+	triggers[trig_index]["script"] = trig_script.text
+	trig_script.set_caret_line(at + 1)
+	trig_script.set_caret_column(trig_script.get_line(at + 1).length())
+
+
+func _on_check_script() -> void:
+	if trig_index < 0:
+		trig_result.text = "No trigger selected."
+		return
+	trig_result.text = "Checking ..."
+	send.call({"type": "logic-check", "name": triggers[trig_index]["name"],
+		"script": trig_script.text, "checkpoints": checkpoints})
+
+
+func _on_new_trigger() -> void:
+	var n := triggers.size() + 1
+	triggers.append({
+		"id": "t%d%d" % [Time.get_unix_time_from_system(), randi() % 100000],
+		"name": "Trigger %d" % n, "cells": {},
+		"script": "WHEN player ENTERS\nSAY \"Something stirs.\"\n",
+	})
+	trig_index = triggers.size() - 1
+	_set_tool("trigger")
+	_refresh_trigger_ui()
+	trig_result.text = "Paint the zone with the Trigger tool, then write the script."
+
+
+func _on_delete_trigger() -> void:
+	if trig_index < 0:
+		return
+	triggers.remove_at(trig_index)
+	trig_index = mini(trig_index, triggers.size() - 1)
+	_refresh_trigger_ui()
+
+
+func _select_trigger(i: int) -> void:
+	trig_index = i
+	_refresh_trigger_ui()
+
+
+func _trigger_title(i: int) -> String:
+	var t: Dictionary = triggers[i]
+	return "%s (%d sq)" % [t["name"] if t["name"] != "" else "?", t["cells"].size()]
+
+
+func _refresh_trigger_ui() -> void:
+	trig_list.clear()
+	for i in triggers.size():
+		trig_list.add_item(_trigger_title(i))
+	var has := trig_index >= 0 and trig_index < triggers.size()
+	if has:
+		trig_list.select(trig_index)
+		trig_name.text = triggers[trig_index]["name"]
+		trig_script.text = triggers[trig_index]["script"]
+	else:
+		trig_index = -1
+		trig_name.text = ""
+		trig_script.text = ""
+	trig_name.editable = has
+	trig_script.editable = has
+	var names := PackedStringArray()
+	for c in checkpoints:
+		names.append("%s (%d, %d)" % [c["name"], c["x"], c["z"]])
+	cp_label.text = "Checkpoints: " + (", ".join(names) if not names.is_empty() else "none")
+	_redraw_logic()
+
+
+func _paint_zone(c: Vector2i, add: bool) -> void:
+	if trig_index < 0:
+		if not add:
+			return
+		_on_new_trigger()
+	var cells: Dictionary = triggers[trig_index]["cells"]
+	var key := "%d,%d" % [c.x, c.y]
+	if add == cells.has(key):
+		return
+	if add:
+		cells[key] = true
+	else:
+		cells.erase(key)
+	trig_list.set_item_text(trig_index, _trigger_title(trig_index))
+	_redraw_logic()
+
+
+func _place_checkpoint(c: Vector2i, add: bool) -> void:
+	for i in checkpoints.size():
+		if checkpoints[i]["x"] == c.x and checkpoints[i]["z"] == c.y:
+			if not add:
+				checkpoints.remove_at(i)
+				_refresh_trigger_ui()
+			return
+	if not add:
+		return
+	var n := cp_name.text.strip_edges()
+	if n == "":
+		n = "Checkpoint %d" % (checkpoints.size() + 1)
+	# Same name again: the checkpoint moves here.
+	for i in checkpoints.size():
+		if str(checkpoints[i]["name"]).to_lower() == n.to_lower():
+			checkpoints.remove_at(i)
+			break
+	checkpoints.append({"name": n, "x": c.x, "z": c.y, "y": view.edit_level})
+	cp_name.text = ""
+	_refresh_trigger_ui()
+
+
+func _redraw_logic() -> void:
+	for ch in logic_root.get_children():
+		ch.queue_free()
+	for i in triggers.size():
+		var t: Dictionary = triggers[i]
+		var first := true
+		for key in t["cells"]:
+			var xz: PackedStringArray = str(key).split(",")
+			var m := MeshInstance3D.new()
+			m.mesh = zone_mesh
+			m.material_override = zone_mat_sel if i == trig_index else zone_mat
+			m.position = Vector3(int(xz[0]), 0.07, int(xz[1]))
+			logic_root.add_child(m)
+			if first:
+				first = false
+				logic_root.add_child(_tag(t["name"], m.position + Vector3(0, 0.3, 0), Color(1, 0.8, 0.5)))
+	for c in checkpoints:
+		var m := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.18
+		cyl.bottom_radius = 0.3
+		cyl.height = 0.12
+		m.mesh = cyl
+		m.material_override = _flat_mat(Color(0.2, 0.9, 0.4, 0.8))
+		m.position = Vector3(c["x"], 0.08, c["z"])
+		logic_root.add_child(m)
+		logic_root.add_child(_tag("@ " + str(c["name"]), m.position + Vector3(0, 0.4, 0), Color(0.6, 1, 0.7)))
+	if view.spawn != null:
+		var m := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.25
+		cyl.bottom_radius = 0.4
+		cyl.height = 0.15
+		m.mesh = cyl
+		m.material_override = _flat_mat(Color(0.3, 0.6, 1.0, 0.85))
+		m.position = view.spawn + Vector3(0, 0.09, 0)
+		logic_root.add_child(m)
+		logic_root.add_child(_tag("Spawn", m.position + Vector3(0, 0.45, 0), Color(0.6, 0.8, 1)))
+
+
+func _tag(text: String, pos: Vector3, color: Color) -> Label3D:
+	var l := Label3D.new()
+	l.text = text
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.no_depth_test = true
+	l.modulate = color
+	l.pixel_size = 0.012
+	l.outline_size = 6
+	l.position = pos
+	return l
+
+
+func _logic_data() -> Dictionary:
+	var ts := []
+	for t in triggers:
+		var cells := []
+		for key in t["cells"]:
+			var xz: PackedStringArray = str(key).split(",")
+			cells.append([int(xz[0]), int(xz[1])])
+		ts.append({"id": t["id"], "name": t["name"], "cells": cells, "script": t["script"]})
+	return {"triggers": ts, "checkpoints": checkpoints.duplicate(true)}
+
+
+func _set_logic(data) -> void:
+	triggers = []
+	checkpoints = []
+	if data is Dictionary:
+		for t in data.get("triggers", []):
+			if not t is Dictionary:
+				continue
+			var cells := {}
+			for c in t.get("cells", []):
+				if c is Array and c.size() >= 2:
+					cells["%d,%d" % [int(c[0]), int(c[1])]] = true
+			triggers.append({"id": str(t.get("id", "")), "name": str(t.get("name", "")),
+				"cells": cells, "script": str(t.get("script", ""))})
+		for c in data.get("checkpoints", []):
+			if c is Dictionary:
+				checkpoints.append({"name": str(c.get("name", "")), "x": int(c.get("x", 0)), "z": int(c.get("z", 0)),
+						"y": clampf(float(c.get("y", 0.0)), 0.0, 40.0) if (c.get("y") is float or c.get("y") is int) else 0.0})
+	trig_index = 0 if not triggers.is_empty() else -1
+	trig_result.text = ""
+	_refresh_trigger_ui()
+
+
+# ---------------- Textures and objects (scene edit mode) ----------------
+
+func _build_art_ui() -> void:
+	art_panel = PanelContainer.new()
+	art_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	art_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
+	art_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	ui.add_child(art_panel)
+	var margin := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 10)
+	art_panel.add_child(margin)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 5)
+	margin.add_child(box)
+
+	_label(box, "TEXTURE (used by Paint, and by new rooms if ticked below)")
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	tex_list = OptionButton.new()
+	tex_list.focus_mode = Control.FOCUS_NONE
+	tex_list.custom_minimum_size = Vector2(190, 0)
+	tex_list.item_selected.connect(func(_i): _set_tool("paint"))
+	row.add_child(tex_list)
+	_button(row, "From my computer...", func(): uploader.pick("texture")).tooltip_text = \
+		"Use a picture from this computer (.png, .jpg, .webp). It's saved in Foundry for everyone."
+	row = HBoxContainer.new()
+	box.add_child(row)
+	_label(row, "Scale")
+	tex_scale = SpinBox.new()
+	tex_scale.min_value = 0.25
+	tex_scale.max_value = 16.0
+	tex_scale.step = 0.25
+	tex_scale.value = 1.0
+	tex_scale.tooltip_text = "How many squares one copy of the picture covers"
+	tex_scale.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	row.add_child(tex_scale)
+	tex_turn_button = _button(row, "Rotate 0°", func():
+		tex_turns = (tex_turns + 1) % 4
+		tex_turn_button.text = "Rotate %d°" % (tex_turns * 90))
+	tex_turn_button.tooltip_text = "Turn the picture a quarter each click."
+	tex_tint = ColorPickerButton.new()
+	tex_tint.color = Color.WHITE
+	tex_tint.edit_alpha = false
+	tex_tint.custom_minimum_size = Vector2(40, 0)
+	tex_tint.tooltip_text = "Tint (white = the picture's own colours)"
+	row.add_child(tex_tint)
+	tex_new = CheckBox.new()
+	tex_new.text = "Use for new rooms, walls and floors"
+	tex_new.tooltip_text = "Off: new rooms, walls and floors get the plain look."
+	tex_new.focus_mode = Control.FOCUS_NONE
+	box.add_child(tex_new)
+	row = HBoxContainer.new()
+	box.add_child(row)
+	_label(row, "Floor tool")
+	floor_mode_list = OptionButton.new()
+	floor_mode_list.focus_mode = Control.FOCUS_NONE
+	for t in ["Squares (brush)", "Fill a walled area", "Fill empty ground (drag a box)"]:
+		floor_mode_list.add_item(t)
+	floor_mode_list.tooltip_text = "Squares: lay floor squares with the brush.\nFill a walled area: click inside walls to floor all of it.\nFill empty ground: drag a box; ground (e.g. grass) goes only where there is no floor yet.\nRight click removes the top filled area under the mouse."
+	floor_mode_list.item_selected.connect(func(_i): _set_tool("floor"))
+	row.add_child(floor_mode_list)
+	row = HBoxContainer.new()
+	box.add_child(row)
+	_label(row, "Paint reach")
+	scope_list = OptionButton.new()
+	scope_list.focus_mode = Control.FOCUS_NONE
+	for t in ["One square", "Whole wall", "Whole room", "Whole scene"]:
+		scope_list.add_item(t)
+	scope_list.tooltip_text = "How much one Paint click covers.\nOne square: the square of floor or metre of wall under the mouse (drag to paint more).\nWhole wall: that straight stretch of wall. Whole room: the floor, or every wall, inside the walls around the spot.\nWhole scene: every floor or every wall.\nHolding Ctrl paints the whole room."
+	scope_list.item_selected.connect(func(_i): _set_tool("paint"))
+	row.add_child(scope_list)
+
+	box.add_child(HSeparator.new())
+	_label(box, "OBJECT (placed by the Object tool)")
+	row = HBoxContainer.new()
+	box.add_child(row)
+	prop_list = OptionButton.new()
+	prop_list.focus_mode = Control.FOCUS_NONE
+	prop_list.custom_minimum_size = Vector2(150, 0)
+	for k in Props.KINDS:
+		prop_list.add_item(Props.label(k))
+		prop_list.set_item_metadata(prop_list.item_count - 1, k)
+	prop_list.item_selected.connect(func(_i): _set_tool("object"))
+	row.add_child(prop_list)
+	_label(row, "Size")
+	prop_size = SpinBox.new()
+	prop_size.min_value = 0.25
+	prop_size.max_value = 4.0
+	prop_size.step = 0.05
+	prop_size.value = 1.0
+	prop_size.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	prop_size.tooltip_text = "Size of the next object (Shift+wheel resizes one under the mouse)."
+	row.add_child(prop_size)
+	row = HBoxContainer.new()
+	box.add_child(row)
+	_label(row, "Name")
+	prop_name = LineEdit.new()
+	prop_name.placeholder_text = "click an object, then name it"
+	prop_name.max_length = 40
+	prop_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	prop_name.tooltip_text = "The last placed or clicked object. Scripts move it by this name (MOVE, PATROL),\nand lights and sounds can follow it."
+	prop_name.text_changed.connect(func(t: String):
+		if view.props.has(prop_named):
+			view.props[prop_named]["name"] = t.strip_edges().left(40))
+	row.add_child(prop_name)
+	scatter_check = CheckBox.new()
+	scatter_check.text = "Scatter randomly while dragging"
+	scatter_check.tooltip_text = "Drag to strew many objects at random; Brush size sets the area."
+	scatter_check.focus_mode = Control.FOCUS_NONE
+	box.add_child(scatter_check)
+	art_label = _label(box, "")
+	art_label.custom_minimum_size = Vector2(260, 0)
+	art_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_fill_textures([])
+	view.tex.texture_loaded.connect(func(id: String):
+		for i in tex_list.item_count:
+			if tex_list.get_item_metadata(i) == id:
+				tex_list.set_item_icon(i, view.tex.icon(id)))
+	panels.register(art_panel, "dm.art", "Textures & objects", box)
+	panels.set_hint("dm.art", "Build mode: Room, Wall, Floor squares, Paint, Object, Roof, Wall style or Stairs tool")
+	_tool_panels()
+
+
+# Built-in textures, then the host's image files from Foundry.
+func _fill_textures(files) -> void:
+	var keep = tex_list.get_item_metadata(tex_list.selected) if tex_list.selected >= 0 else "stone"
+	tex_list.clear()
+	icon_queue.clear()
+	tex_list.add_item("(plain, no texture)")
+	tex_list.set_item_metadata(0, "")
+	var ids: Array = Textures.BUILT_IN.keys()
+	var custom := 0
+	if files is Array:
+		for f in files:
+			if f is String and Textures.is_valid_file(f):
+				ids.append("file:" + f)
+				custom += 1
+	for id in ids:
+		tex_list.add_item(Textures.label(id) + ("  (your file)" if id.begins_with("file:") else ""))
+		var i := tex_list.item_count - 1
+		tex_list.set_item_metadata(i, id)
+		if not id.begins_with("file:"):
+			icon_queue.append([i, id])  # files get theirs once they're downloaded for use
+		if id == keep or id == pending_texture:
+			tex_list.select(i)
+	if tex_list.selected < 0:
+		tex_list.select(0 if keep == "" else 1)
+	if pending_texture != "":
+		for i in tex_list.item_count:
+			if tex_list.get_item_metadata(i) == pending_texture:
+				tex_list.select(i)
+				pending_texture = ""
+				break
+	view.tex.failed.clear()  # a new list retries files that failed before
+	if builder != null:
+		builder.set_sky_pictures(ids.filter(func(i): return str(i).begins_with("file:")))
+	art_label.text = ("%d of your own textures found." % custom) if custom > 0 else \
+		"Your own textures: put .png/.jpg/.webp files in Foundry's data folder under foundry3d-textures; they appear each time you enter Build mode."
+
+
+func _spec() -> Dictionary:
+	var id = tex_list.get_item_metadata(tex_list.selected) if tex_list.selected >= 0 else ""
+	if not id is String or id == "":
+		return {}
+	return {"t": id, "s": snappedf(tex_scale.value, 0.01), "r": tex_turns, "c": tex_tint.color.to_html(false)}
+
+
+func _new_spec() -> Dictionary:
+	return _spec() if tex_new.button_pressed else {}
+
+
+# Paints the object, wall or floor under the mouse; right click copies its texture.
+# How far one click reaches is the Paint reach setting (Ctrl = whole room).
+func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
+	var target := _paint_target(screen, ground)
+	if target.is_empty():
+		return
+	if pick:
+		if painting == 2 and effect_placed:
+			return
+		effect_placed = true  # one pick per click
+		_use_spec(target["spec"])
+		return
+	var spec := _spec()
+	var same := Textures.spec_key(target["spec"]) == Textures.spec_key(spec)
+	var scope := _scope()
+	var y := view.edit_level
+	match target["kind"]:
+		"prop":
+			if not same:
+				view.paint_prop(target["id"], spec)
+		"wall":
+			view.paint_wall(target["x"], target["z"], target["axis"], spec)
+		"floor":
+			if scope == 3:
+				if not effect_placed:
+					effect_placed = true
+					view.paint_all_floors(spec)
+			else:
+				view.paint_floor(target["x"], target["z"], spec)
+		"room-wall", "line-wall":
+			if scope == 0:
+				if not same:
+					var wp: Dictionary = view.wall_parts[target["part"]]
+					var a: Vector2 = wp["a"]
+					var b: Vector2 = wp["b"]
+					var length := a.distance_to(b)
+					var pt := Vector2(target["point"].x, target["point"].z)
+					var t := clampf((pt - a).dot((b - a) / maxf(length, 0.001)), 0.0, length)
+					var t0 := floorf(t)
+					var t1 := t0 + 1.0
+					if t0 < 0.3:
+						t0 = 0.0
+					if t1 > length - 0.3:
+						t1 = length
+					if t1 - t0 >= length - 0.01:
+						view.paint_part_face(target["part"], target["face"], spec)
+					else:
+						view.paint_part_face(target["part"], target["face"], spec, t0, t1)
+				return
+			if effect_placed:
+				return  # the bigger reaches paint once per click
+			effect_placed = true
+			if scope == 1:
+				view.set_piece_face([target["edge"]], target["face"], spec)
+			elif scope == 3:
+				view.paint_all_walls(spec)
+				_status("Painted every wall.")
+			else:
+				# Whole room: every wall facing into the walled area on the
+				# clicked side of this wall.
+				var wp: Dictionary = view.wall_parts[target["part"]]
+				var side: Vector2 = wp["front"]
+				if target["face"] == 1:
+					side = -side
+				elif target["face"] != 0:
+					var d := camera.project_ray_normal(screen)
+					side = Vector2(-d.x, -d.z).normalized()
+				var q := Vector2(target["point"].x, target["point"].z) + side * 0.4
+				var res := view.fill_cells(q, y, false)
+				if res["open"] or res["cells"].is_empty():
+					var list: Array = view.rooms if target["kind"] == "room-wall" else view.lines
+					list[target["room"]]["w"] = spec
+					view.request_rebuild()
+					_status("No walled room on that side: painted the walls of that drawn room instead.")
+				else:
+					view.paint_walls_around(res["cells"], res["g"], y, spec)
+					_status("Painted the walls of that room.")
+		"area-floor":
+			var g := Vector2(ground.x, ground.z)
+			if scope == 0:
+				var c := _cell_of(ground)
+				if drag_squares.has(c):
+					return
+				drag_squares[c] = true
+				var box := Rect2i(roundi((c.x - 0.5) / 0.25), roundi((c.y - 0.5) / 0.25), 4, 4)
+				var cells := Areas.shape_mask(view.floor_shapes_at(y), 0.25, box)
+				if cells.is_empty():
+					return
+				drag_cells.merge(cells)
+				# One area for the whole drag: take back what this drag added, then lay it again.
+				if drag_grounds > 0:
+					view.grounds = view.grounds.slice(0, view.grounds.size() - drag_grounds)
+				drag_grounds = view.add_grounds(Areas.trace(drag_cells, 0.25), spec, y, false)
+				return
+			if effect_placed:
+				return
+			effect_placed = true
+			if scope == 3:
+				view.paint_all_floors(spec)
+				_status("Painted every floor.")
+				return
+			var res := view.fill_area(g, y, true)
+			if not res["open"] and not res["shapes"].is_empty():
+				view.add_grounds(res["shapes"], spec, y, false)
+				_status("Painted the floor of that room.")
+				return
+			# Not walled in (a town's grass, an open cave): the area or room drawn there.
+			var gi := view.ground_index_at(g, y)
+			if gi >= 0:
+				view.grounds[gi]["f"] = spec
+				view.request_rebuild()
+				_status("Not walled in: painted that whole ground area.")
+			else:
+				var ri := view.room_at(g)
+				if ri >= 0:
+					view.set_room(ri, "f", spec)
+					_status("Not walled in: painted that whole drawn room.")
+
+
+func _scope() -> int:
+	if Input.is_key_pressed(KEY_CTRL):
+		return 2
+	return maxi(scope_list.selected, 0) if scope_list != null else 0
+
+
+func _floor_mode() -> int:
+	return maxi(floor_mode_list.selected, 0) if floor_mode_list != null else 0
+
+
+# What the Paint tool would hit: an object, else the wall the mouse ray meets
+# first, else the floor square. {} if nothing.
+func _paint_target(screen: Vector2, ground: Vector3) -> Dictionary:
+	var id := view.prop_at(ground)
+	if id >= 0:
+		return {"kind": "prop", "id": id, "spec": view.props[id]["spec"]}
+	var from := camera.project_ray_origin(screen)
+	var dir := camera.project_ray_normal(screen)
+	var best = null
+	var best_d := INF
+	var half_long := (1.0 + SceneView.WALL_THICK) / 2.0
+	var half_thin := SceneView.WALL_THICK / 2.0
+	for w in view.walls.values():
+		var h := Vector3(half_long if w["axis"] == "x" else half_thin, SceneView.WALL_HEIGHT / 2.0,
+				half_thin if w["axis"] == "x" else half_long)
+		var centre := Vector3(w["x"], SceneView.WALL_HEIGHT / 2.0, w["z"])
+		var hit = AABB(centre - h, h * 2.0).intersects_ray(from, dir)
+		if hit != null and from.distance_to(hit) < best_d:
+			best_d = from.distance_to(hit)
+			best = w
+	if best != null and best_d <= from.distance_to(ground) + 0.01:
+		return {"kind": "wall", "x": best["x"], "z": best["z"], "axis": best["axis"], "spec": best["spec"]}
+	# Room walls (the ray's first hit), then grid floors, then room floors.
+	var g := Vector2(ground.x, ground.z)
+	var seg_hit := view.room_wall_hit(from, dir)
+	if not seg_hit.is_empty() and from.distance_to(seg_hit["point"]) <= from.distance_to(ground) + 0.01 \
+			and (best == null or from.distance_to(seg_hit["point"]) < best_d):
+		var owner: Array = seg_hit["owner"]
+		var list: Array = view.rooms if owner[0] == "room" else view.lines
+		var part: Dictionary = view.wall_parts[seg_hit["part"]]
+		var spec: Dictionary = list[owner[1]]["w"]
+		var pi := view.piece_for(part["edge"])
+		if pi >= 0 and not view.pieces[pi]["f"][seg_hit["face"]].is_empty():
+			spec = view.pieces[pi]["f"][seg_hit["face"]]
+		return {"kind": owner[0] + "-wall", "room": owner[1], "spec": spec, "edge": part["edge"], "face": seg_hit["face"],
+				"part": seg_hit["part"], "point": seg_hit["point"]}
+	var c := _cell_of(ground)
+	var f = view.floors.get(SceneView.floor_key(c.x, c.y))
+	if f != null:
+		return {"kind": "floor", "x": c.x, "z": c.y, "spec": f["spec"]}
+	var fs = view.floor_spec_at(g, view.edit_level)
+	if fs != null:
+		return {"kind": "area-floor", "spec": fs}
+	return {}
+
+
+# Sets the texture controls to a spec (the Paint tool's right click).
+func _use_spec(spec: Dictionary) -> void:
+	var id: String = spec.get("t", "")
+	for i in tex_list.item_count:
+		if tex_list.get_item_metadata(i) == id:
+			tex_list.select(i)
+	if id == "":
+		return
+	tex_scale.value = float(spec.get("s", 1.0))
+	tex_turns = int(spec.get("r", 0))
+	tex_turn_button.text = "Rotate %d°" % (tex_turns * 90)
+	tex_tint.color = Color.html(spec.get("c", "ffffff"))
+
+
+func _snap(p: Vector3) -> Vector3:
+	return Vector3(snappedf(p.x, 0.25), 0, snappedf(p.z, 0.25))
+
+
+func _prop_kind() -> String:
+	return str(prop_list.get_item_metadata(maxi(prop_list.selected, 0)))
+
+
+# Left click: drag the object under the mouse, or place a new one. Right: remove.
+func _object_click(p: Vector3, erase: bool) -> void:
+	if erase:
+		view.remove_prop(view.prop_at(p))
+		return
+	if prop_drag >= 0:
+		if view.props.has(prop_drag):
+			var to := _snap(p + prop_drag_off)
+			view.move_prop(prop_drag, to.x, to.z)
+		return
+	if scatter_check != null and scatter_check.button_pressed:
+		_scatter(p)
+		return
+	if effect_placed:
+		return
+	effect_placed = true  # one object per click
+	var id := view.prop_at(p)
+	if id >= 0:
+		prop_drag = id
+		_name_prop(id)
+		prop_drag_off = Vector3(view.props[id]["x"], 0, view.props[id]["z"]) - p
+		return
+	var at := _snap(p)
+	var nid := view.add_prop(_prop_kind(), at.x, at.z, prop_rot, prop_size.value)
+	if nid < 0:
+		_status("Too many objects in this scene.")
+	else:
+		_name_prop(nid)
+	_update_preview(get_viewport().get_mouse_position())
+
+
+func _name_prop(id: int) -> void:
+	prop_named = id
+	if prop_name != null:
+		prop_name.text = str(view.props[id].get("name", "")) if view.props.has(id) else ""
+
+
+# Scatter: drops objects of the chosen kind at random around the mouse (the
+# brush size sets the area), keeping a little room between them. Generated
+# trees and bushes each get their own shape.
+func _scatter(p: Vector3) -> void:
+	if p.distance_to(scatter_last) < 0.8 and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and painting == 1 and effect_placed:
+		return
+	effect_placed = true
+	scatter_last = p
+	var r := maxf(1.0, brush_spin.value / 2.0)
+	var tries := int(brush_spin.value) + 1
+	var gap := 0.9 * prop_size.value
+	for t in tries:
+		var q := p + Vector3(randf_range(-r, r), 0, randf_range(-r, r))
+		var crowded := false
+		for o in view.props.values():
+			if Vector2(o["x"] - q.x, o["z"] - q.z).length() < gap:
+				crowded = true
+				break
+		if crowded or view.wall_clearance(Vector2(q.x, q.z)) < 0.4:
+			continue
+		var size := prop_size.value * randf_range(0.8, 1.25)
+		if view.add_prop(_prop_kind(), snappedf(q.x, 0.05), snappedf(q.z, 0.05), randf_range(-PI, PI), size, {}, 0, randi() & 0x7fffffff) < 0:
+			_status("Too many objects in this scene.")
+			return
+
+
+func _hovered_prop() -> int:
+	var p = _ground_point(get_viewport().get_mouse_position())
+	return view.prop_at(p) if p != null else -1
+
+
+# R: turns the object under the mouse by 45°, or the next one placed.
+func _turn_object() -> void:
+	var id := _hovered_prop()
+	if id >= 0:
+		view.turn_prop(id, float(view.props[id]["rot"]) - PI / 4.0)
+		prop_rot = view.props[id]["rot"]
+	else:
+		prop_rot = wrapf(prop_rot - PI / 4.0, -PI, PI)
+	_update_preview(get_viewport().get_mouse_position())
+
+
+func _resize_object(k: float) -> void:
+	var id := _hovered_prop()
+	if id >= 0:
+		view.size_prop(id, float(view.props[id]["size"]) * k)
+	else:
+		prop_size.value = prop_size.value * k
+	_update_preview(get_viewport().get_mouse_position())
+
+
+# A see-through copy of the next object, where it would go.
+func _show_prop_preview(at: Vector3) -> void:
+	var kind := _prop_kind()
+	if prop_preview == null or prop_preview_kind != kind:
+		if prop_preview != null:
+			prop_preview.queue_free()
+		prop_preview = Props.build(kind, {}, func(_spec, _local): return preview_mat)
+		prop_preview_kind = kind
+		add_child(prop_preview)
+	prop_preview.position = at
+	prop_preview.rotation.y = prop_rot
+	prop_preview.scale = Vector3.ONE * prop_size.value
+	prop_preview.visible = true
+
+
+# The selected enemy's Mörk Borg stats (from the rules bot).
+func _show_sheet() -> void:
+	if sheet_label == null:
+		return
+	var sh = sheet_cache.get(selected_id)
+	if selected_id == "" or not sh is Dictionary:
+		sheet_label.text = "" if selected_id == "" else "Loading stats ..."
+		return
+	var lines := []
+	if str(sh.get("armor", "")) != "":
+		lines.append("Armour: " + str(sh["armor"]))
+	if str(sh.get("attack", "")) != "":
+		lines.append("Attack: " + str(sh["attack"]))
+	lines.append("Morale: " + str(sh.get("morale", "?")))
+	if str(sh.get("special", "")) != "":
+		lines.append("Special: " + str(sh["special"]))
+	lines.append("Right click: move.  Right click a player: attack.")
+	sheet_label.text = "\n".join(PackedStringArray(lines))
+
+
+# ---------------- Drags, undo, placing a generated building ----------------
+
+# A mouse button let go (or found released): ends painting, an object drag, or
+# a "Fill empty ground" box.
+func _end_drag(screen: Vector2) -> void:
+	if painting != 0 and tool == "floor" and _floor_mode() == 2 and box_from != null:
+		var p = _ground_point(screen)
+		if p != null:
+			var r := Rect2(Vector2(box_from.x, box_from.z), Vector2.ZERO).expand(Vector2(p.x, p.z))
+			r.position = r.position.floor()
+			r.end = r.end.ceil()
+			if r.size.x >= 1.0 and r.size.y >= 1.0:
+				var shapes := view.empty_area(r, view.edit_level)
+				if shapes.is_empty():
+					_status("No empty ground in that box (or it's too big).")
+				else:
+					view.add_grounds(shapes, _spec(), view.edit_level, true)
+					_status("Laid ground where there was no floor.")
+	box_from = null
+	if box_mesh != null:
+		box_mesh.visible = false
+	painting = 0
+	prop_drag = -1
+	undo_commit()
+
+
+# Undo: the whole scene and its triggers are copied before each edit (mouse
+# press, builder key, Generate) and kept only if the edit changed something.
+const UNDO_MAX := 40
+
+
+func _snapshot() -> Dictionary:
+	return {"scene": view.to_data(), "logic": _logic_data()}
+
+
+var undo_pending_json := ""
+var undo_last = null           # the scene as of the last recorded step
+var undo_last_json := ""
+
+
+# Changes made since the last recorded step without a snapshot of their own
+# (panel sliders, the Light & sound panel, trigger edits, R turns) become a
+# step of their own, so Ctrl+Z never throws them away with the next one.
+func _record_unrecorded(cur_json: String) -> void:
+	if undo_last != null and cur_json != undo_last_json:
+		undo_stack.append(undo_last)
+		if undo_stack.size() > UNDO_MAX:
+			undo_stack.pop_front()
+		redo_stack.clear()
+
+
+func undo_mark() -> void:
+	if undo_pending == null:
+		var cur := _snapshot()
+		var j := JSON.stringify(cur)
+		_record_unrecorded(j)
+		undo_pending = cur
+		undo_pending_json = j
+		undo_last = cur
+		undo_last_json = j
+
+
+# Keeps the snapshot taken by undo_mark if the scene changed since. keep_open:
+# leave it pending when nothing changed yet (the edit may finish later).
+func undo_commit(keep_open := false) -> void:
+	if undo_pending == null:
+		return
+	var before: Dictionary = undo_pending
+	var cur := _snapshot()
+	var j := JSON.stringify(cur)
+	if j == undo_pending_json:
+		if not keep_open:
+			undo_pending = null
+		return
+	undo_pending = null
+	undo_last = cur
+	undo_last_json = j
+	undo_stack.append(before)
+	if undo_stack.size() > UNDO_MAX:
+		undo_stack.pop_front()
+	redo_stack.clear()
+
+
+func _undo_input(event: InputEvent) -> bool:
+	if not (event is InputEventKey and event.pressed and (event.ctrl_pressed or event.meta_pressed)):
+		return false
+	if get_viewport().gui_get_focus_owner() is LineEdit or get_viewport().gui_get_focus_owner() is TextEdit:
+		return false  # the text box's own undo
+	var redo: bool = event.physical_keycode == KEY_Y or (event.physical_keycode == KEY_Z and event.shift_pressed)
+	if event.physical_keycode != KEY_Z and not redo:
+		return false
+	var from: Array = redo_stack if redo else undo_stack
+	var to: Array = undo_stack if redo else redo_stack
+	if redo and from.is_empty():
+		_status("Nothing to redo.")
+		return true
+	undo_pending = null
+	builder.cancel()
+	var cur := _snapshot()
+	var cur_json := JSON.stringify(cur)
+	if not redo:
+		_record_unrecorded(cur_json)
+	elif undo_last != null and cur_json != undo_last_json:
+		redo_stack.clear()  # changed since the undo: redoing would throw that away
+		_status("Nothing to redo (the scene changed since).")
+		return true
+	if from.is_empty():
+		_status("Nothing to undo.")
+		return true
+	to.append(cur)
+	var snap: Dictionary = from.pop_back()
+	var level := view.edit_level
+	builder.clear_selection()
+	view.load_data(snap["scene"])
+	view.edit_level = level
+	_set_logic(snap["logic"])
+	builder.sync_sky()
+	fx_panel.sync()
+	_redraw_logic()
+	undo_last = _snapshot()
+	undo_last_json = JSON.stringify(undo_last)
+	_status(("Redone. " if redo else "Undone. ") + "%d more step%s to undo." % [undo_stack.size(), "" if undo_stack.size() == 1 else "s"])
+	return true
+
+
+# The generator made one building: it follows the mouse until clicked down.
+func start_stamp(data: Dictionary) -> void:
+	stamp = data
+	if not edit_mode:
+		_set_edit_mode(true)
+	_show_stamp(get_viewport().get_mouse_position())
+	_status("Click where the building goes. R turns it; right click or Esc stops placing.")
+
+
+func _stamp_input(event: InputEvent) -> bool:
+	if event is InputEventMouseMotion:
+		_show_stamp(event.position)
+		return false
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.physical_keycode == KEY_R:
+			stamp_turns = (stamp_turns + 1) % 4
+			_show_stamp(get_viewport().get_mouse_position())
+			return true
+		if event.physical_keycode == KEY_ESCAPE:
+			_stop_stamp()
+			return true
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_RIGHT:
+			_stop_stamp()
+			return true
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			var p = _ground_point(event.position)
+			if p != null:
+				undo_mark()
+				_place_stamp(Vector2(snappedf(p.x, 0.5), snappedf(p.z, 0.5)))
+				undo_commit()
+			return true
+	return false
+
+
+func _stop_stamp() -> void:
+	stamp = null
+	if stamp_node != null:
+		stamp_node.visible = false
+	_status("Stopped placing buildings.")
+
+
+func _stamp_pt(q, at: Vector2) -> Vector2:
+	return Vector2(float(q[0]), float(q[1])).rotated(stamp_turns * PI / 2.0) + at
+
+
+# Outline of the building's rooms and inner walls where it would go.
+func _show_stamp(screen: Vector2) -> void:
+	var p = _ground_point(screen)
+	if stamp == null or p == null:
+		return
+	if stamp_node == null:
+		stamp_node = MeshInstance3D.new()
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = Color(0.3, 1.0, 0.5)
+		m.no_depth_test = true
+		stamp_node.material_override = m
+		view.add_child(stamp_node)
+	var at := Vector2(snappedf(p.x, 0.5), snappedf(p.z, 0.5))
+	var im := ImmediateMesh.new()
+	im.surface_begin(Mesh.PRIMITIVE_LINES)
+	var y := view.edit_level + 0.05
+	for r in stamp["rooms"]:
+		var pts: Array = r["p"]
+		for i in pts.size():
+			var a := _stamp_pt(pts[i], at)
+			var b := _stamp_pt(pts[(i + 1) % pts.size()], at)
+			im.surface_add_vertex(Vector3(a.x, y, a.y))
+			im.surface_add_vertex(Vector3(b.x, y, b.y))
+	for l in stamp["lines"]:
+		var a := _stamp_pt(l["a"], at)
+		var b := _stamp_pt(l["b"], at)
+		im.surface_add_vertex(Vector3(a.x, y, a.y))
+		im.surface_add_vertex(Vector3(b.x, y, b.y))
+	im.surface_end()
+	stamp_node.mesh = im
+	stamp_node.visible = true
+
+
+# Adds the building to the scene: its own lock group, on the level being edited.
+func _place_stamp(at: Vector2) -> void:
+	var data := view.to_data()
+	var base: int = data["textures"].size()
+	data["textures"].append_array(stamp["textures"])
+	var group := 0
+	for r in data["rooms"]:
+		group = maxi(group, int(r["g"]))
+	for l in data["lines"]:
+		group = maxi(group, int(l["g"]))
+	for o in data["props"]:
+		group = maxi(group, int(o[6]))
+	group += 1
+	var y := view.edit_level
+	var idx := func(v) -> int: return int(v) + base if (v is int or v is float) and int(v) >= 0 else -1
+	var turn := stamp_turns * PI / 2.0
+	for r in stamp["rooms"]:
+		var nr: Dictionary = r.duplicate(true)
+		var pts := []
+		for q in r["p"]:
+			var v := _stamp_pt(q, at)
+			pts.append([v.x, v.y])
+		nr["p"] = pts
+		for k in ["f", "w", "r"]:
+			nr[k] = idx.call(r.get(k, -1))
+		nr["g"] = group
+		nr["y"] = y
+		data["rooms"].append(nr)
+	for l in stamp["lines"]:
+		var nl: Dictionary = l.duplicate(true)
+		var a := _stamp_pt(l["a"], at)
+		var b := _stamp_pt(l["b"], at)
+		nl["a"] = [a.x, a.y]
+		nl["b"] = [b.x, b.y]
+		nl["w"] = idx.call(l.get("w", -1))
+		nl["g"] = group
+		nl["y"] = y
+		data["lines"].append(nl)
+	for d in stamp["doors"]:
+		var nd: Array = (d as Array).duplicate()
+		var v := _stamp_pt(d, at)
+		nd[0] = v.x
+		nd[1] = v.y
+		while nd.size() < 6:
+			nd.append([0, 0, "", 0.0][nd.size() - 2])
+		nd[5] = y
+		data["doors"].append(nd)
+	for o in stamp["props"]:
+		var no: Array = (o as Array).duplicate()
+		var v := _stamp_pt([o[1], o[2]], at)
+		no[1] = v.x
+		no[2] = v.y
+		no[3] = wrapf(float(o[3]) - turn, -PI, PI)  # the plan's turn, as a facing
+		no[5] = idx.call(o[5])
+		no[6] = group
+		while no.size() < 9:
+			no.append(-1 if no.size() == 7 else y)
+		no[8] = y
+		data["props"].append(no)
+	builder.clear_selection()
+	view.load_data(data)
+	view.edit_level = y
+	builder.sync_sky()
+	fx_panel.sync()
+	_redraw_logic()
+	_status("Building placed (locked together: Select moves it as one). Click again for another; right click or Esc stops.")
+
+
+# The "Fill empty ground" box while it's dragged (whole squares).
+func _show_box(a: Vector2, b: Vector2) -> void:
+	var r := Rect2(a, Vector2.ZERO).expand(b)
+	r.position = r.position.floor()
+	r.end = r.end.ceil()
+	if box_mesh == null:
+		box_mesh = MeshInstance3D.new()
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = Color(1.0, 0.85, 0.3)
+		m.no_depth_test = true
+		box_mesh.material_override = m
+		view.add_child(box_mesh)
+	var im := ImmediateMesh.new()
+	im.surface_begin(Mesh.PRIMITIVE_LINES)
+	var y := view.edit_level + 0.05
+	var c := [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
+	for i in 4:
+		im.surface_add_vertex(Vector3(c[i].x, y, c[i].y))
+		im.surface_add_vertex(Vector3(c[(i + 1) % 4].x, y, c[(i + 1) % 4].y))
+	im.surface_end()
+	box_mesh.mesh = im
+	box_mesh.visible = true
+
+
+# Select tool click: the automatic window (window 1) shows the panel for what
+# was clicked: a trigger square -> that trigger, a light or sound -> Light &
+# sound, a wall -> Tool options, the ground -> Textures & objects.
+func _click_context(screen: Vector2, p: Vector3) -> void:
+	var c := _cell_of(p)
+	var key := "%d,%d" % [c.x, c.y]
+	for i in triggers.size():
+		if triggers[i]["cells"].has(key):
+			_select_trigger(i)
+			panels.set_wanted("dm.triggers", true)
+			panels.context("dm.triggers")
+			return
+	for list in [view.lights, view.sounds]:
+		for e in list:
+			if absf(float(e["y"]) - p.y) <= 1.0 and Vector2(e["x"], e["z"]).distance_to(Vector2(p.x, p.z)) < 1.0:
+				panels.set_wanted("dm.fx", true)
+				panels.context("dm.fx")
+				return
+	var from := camera.project_ray_origin(screen)
+	var hit := view.room_wall_hit(from, camera.project_ray_normal(screen))
+	if not hit.is_empty() and from.distance_to(hit["point"]) <= from.distance_to(p) + 0.01:
+		panels.context("dm.rooms")
+		return
+	panels.set_wanted("dm.art", true)
+	panels.context("dm.art")
+
+
+# A file from this computer is now in Foundry.
+func _on_asset_saved(kind: String, file_name: String, path: String) -> void:
+	if kind == "texture":
+		pending_texture = "file:" + file_name
+		send.call({"type": "texture-list"})  # the list comes back with it; then it's picked
+		_set_tool("paint")
+		_status("Saved %s in Foundry. It's picked in Textures & objects." % file_name)
+	else:
+		fx_panel.use_sound_file(path)
+		_status("Saved %s in Foundry. The Sound tool places it now." % file_name)

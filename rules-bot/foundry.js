@@ -1,0 +1,1483 @@
+// Functions that run INSIDE the bot's Foundry browser tab (via page.evaluate).
+// Each one must be self-contained: it can only use Foundry's globals
+// (game, Actor, Scene, Roll, ChatMessage...) and its single argument.
+
+// Godot works in grid squares: 1 Godot unit = 1 Foundry grid square.
+// Godot (0, 0) is the centre of the sync scene. Godot X -> Foundry x, Godot Z -> Foundry y.
+
+const ABILITIES = ["strength", "agility", "presence", "toughness"];
+
+// The player's Foundry user picks the character: same name, created if missing.
+async function joinCharacter({ userId, sceneName }) {
+  // Vision and carried light, from Foundry's standard token data (any system):
+  // sight.visionMode/range and detection modes; light bright/dim. In squares.
+  const visionOf = (tk, sc) => {
+    const per = Number(sc?.grid?.distance) || 1;
+    const sight = tk?.sight || {};
+    const mode = String(sight.visionMode || "basic");
+    const range = Number(sight.range) > 0 ? Number(sight.range) / per : 0;
+    let senses = 0;
+    const dm = tk?.detectionModes;
+    const list = Array.isArray(dm) ? dm : dm && typeof dm === "object" ? Object.entries(dm).map(([id, v]) => ({ id, ...v })) : [];
+    for (const d of list) {
+      if (d && d.enabled !== false && ["seeAll", "senseAll", "feelTremor", "blindsight"].includes(d.id)) {
+        senses = Math.max(senses, Number(d.range) > 0 ? Number(d.range) / per : 0);
+      }
+    }
+    return {
+      mode: ["darkvision", "monochromatic"].includes(mode) ? "darkvision" : mode === "lightAmplification" ? "amp" : "basic",
+      range: Math.round(range * 100) / 100,
+      senses: Math.round(senses * 100) / 100,
+    };
+  };
+  const lightOf = (tk, sc) => {
+    const per = Number(sc?.grid?.distance) || 1;
+    const l = tk?.light || {};
+    const b = Math.max(0, Number(l.bright) || 0) / per;
+    const d = Math.max(0, Number(l.dim) || 0) / per;
+    if (b <= 0 && d <= 0) return null;
+    const c = typeof l.color === "string" && /^#[0-9a-f]{6}$/i.test(l.color) ? l.color.slice(1).toLowerCase() : (l.color?.css || "").replace("#", "") || "ffcc88";
+    return [Math.round(b * 100) / 100, Math.round(Math.max(b, d) * 100) / 100, /^[0-9a-f]{6}$/i.test(c) ? c : "ffcc88", Number(l.negative ? 1 : 0) || (Number(l.luminosity) < 0 ? 1 : 0)];
+  };
+  const user = game.users.get(userId);
+  if (!user) throw new Error("Unknown Foundry user.");
+  const clean = String(user.name || "").trim();
+  if (!clean) throw new Error("Your Foundry user has no name.");
+  const lower = clean.toLowerCase();
+
+  // Name matching ignores capitals: "Mike" and "mike" are the same character.
+  let actor = game.actors.find(
+    (a) => a.type === "character" && a.name.toLowerCase() === lower
+  );
+  if (!actor) actor = await Actor.create({ name: clean, type: "character" });
+
+  // A blank scene that only holds tokens for position sync.
+  let scene = game.scenes.find((s) => s.name === sceneName);
+  if (!scene) {
+    scene = await Scene.create({
+      name: sceneName,
+      width: 10000,
+      height: 10000,
+      padding: 0,
+      grid: { size: 100 },
+    });
+  }
+  const size = scene.grid.size;
+  // Centre of the scene's map area (canvas coordinates include padding).
+  const d = scene.dimensions;
+  const originX = d.sceneX + d.sceneWidth / 2;
+  const originY = d.sceneY + d.sceneHeight / 2;
+
+  let token = scene.tokens.find((t) => (t.name || "").toLowerCase() === lower);
+  if (!token) {
+    const td = await actor.getTokenDocument({
+      x: Math.round(originX - size / 2),
+      y: Math.round(originY - size / 2),
+      name: actor.name,
+      actorLink: true,
+      hidden: false,
+    });
+    [token] = await scene.createEmbeddedDocuments("Token", [td.toObject()]);
+  } else {
+    const changes = { hidden: false };
+    if (token.actorId !== actor.id) {
+      changes.actorId = actor.id;
+      changes.actorLink = true;
+    }
+    await token.update(changes);
+  }
+
+  const abilities = {};
+  for (const key of ["strength", "agility", "presence", "toughness"]) {
+    abilities[key] = Number(actor.system?.abilities?.[key]?.value ?? 0);
+  }
+
+  // Token x/y is its top-left corner; Godot uses the token's centre.
+  const half = (token.width * size) / 2;
+  return {
+    actorId: actor.id,
+    sceneId: scene.id,
+    tokenId: token.id,
+    character: {
+      name: actor.name,
+      weapon: (() => {
+        const ws = actor.items.filter((i) => i.type === "weapon");
+        const w = ws.find((i) => i.system?.equipped) || ws[0];
+        return { name: w ? w.name : "Fists", ranged: w?.system?.weaponType === "ranged" };
+      })(),
+      hp: Number(actor.system?.hp?.value ?? 0),
+      maxHp: Number(actor.system?.hp?.max ?? 0),
+      abilities,
+    },
+    position: {
+      x: (token.x + half - originX) / size,
+      z: (token.y + half - originY) / size,
+    },
+    spot: token.getFlag("foundry3d", "spot") || null, // exact last spot (moveToken)
+    vision: visionOf(token, scene),
+    light: lightOf(token, scene),
+    checkpoint: actor.getFlag("foundry3d", "checkpoint") || null, // last checkpoint reached
+  };
+}
+
+// One token's vision (darkvision etc.), from Foundry's standard token data.
+async function tokenVision({ sceneId, tokenId }) {
+  // Vision and carried light, from Foundry's standard token data (any system):
+  // sight.visionMode/range and detection modes; light bright/dim. In squares.
+  const visionOf = (tk, sc) => {
+    const per = Number(sc?.grid?.distance) || 1;
+    const sight = tk?.sight || {};
+    const mode = String(sight.visionMode || "basic");
+    const range = Number(sight.range) > 0 ? Number(sight.range) / per : 0;
+    let senses = 0;
+    const dm = tk?.detectionModes;
+    const list = Array.isArray(dm) ? dm : dm && typeof dm === "object" ? Object.entries(dm).map(([id, v]) => ({ id, ...v })) : [];
+    for (const d of list) {
+      if (d && d.enabled !== false && ["seeAll", "senseAll", "feelTremor", "blindsight"].includes(d.id)) {
+        senses = Math.max(senses, Number(d.range) > 0 ? Number(d.range) / per : 0);
+      }
+    }
+    return {
+      mode: ["darkvision", "monochromatic"].includes(mode) ? "darkvision" : mode === "lightAmplification" ? "amp" : "basic",
+      range: Math.round(range * 100) / 100,
+      senses: Math.round(senses * 100) / 100,
+    };
+  };
+  const lightOf = (tk, sc) => {
+    const per = Number(sc?.grid?.distance) || 1;
+    const l = tk?.light || {};
+    const b = Math.max(0, Number(l.bright) || 0) / per;
+    const d = Math.max(0, Number(l.dim) || 0) / per;
+    if (b <= 0 && d <= 0) return null;
+    const c = typeof l.color === "string" && /^#[0-9a-f]{6}$/i.test(l.color) ? l.color.slice(1).toLowerCase() : (l.color?.css || "").replace("#", "") || "ffcc88";
+    return [Math.round(b * 100) / 100, Math.round(Math.max(b, d) * 100) / 100, /^[0-9a-f]{6}$/i.test(c) ? c : "ffcc88", Number(l.negative ? 1 : 0) || (Number(l.luminosity) < 0 ? 1 : 0)];
+  };
+  const scene = game.scenes.get(sceneId);
+  const t = scene?.tokens.get(tokenId);
+  return t ? visionOf(t, scene) : { mode: "basic", range: 0, senses: 0 };
+}
+
+// The last checkpoint a character reached: {x, z, y, scene, name}.
+async function setCheckpoint({ actorId, cp }) {
+  const actor = game.actors.get(actorId);
+  if (actor) await actor.update({ "flags.foundry3d.checkpoint": cp });
+}
+
+// y = height in grid squares (levels, ramps): Foundry keeps it as the token's
+// elevation, in the scene's distance units.
+// With scene (the shown 3D scene's name), the exact spot is also kept in the
+// token flag foundry3d.spot, so a rejoin lands precisely where the client last
+// stood (inside the walls), whatever Foundry does with the token's x/y.
+async function moveToken({ sceneId, tokenId, x, z, y, scene: sceneName }) {
+  const scene = game.scenes.get(sceneId);
+  const token = scene?.tokens.get(tokenId);
+  if (!token) throw new Error("Your token no longer exists in Foundry.");
+  const size = scene.grid.size;
+  const half = (token.width * size) / 2;
+  const d = scene.dimensions;
+  const update = {
+    x: Math.round(d.sceneX + d.sceneWidth / 2 + x * size - half),
+    y: Math.round(d.sceneY + d.sceneHeight / 2 + z * size - half),
+  };
+  if (Number.isFinite(y)) update.elevation = Math.round(y * (scene.grid.distance || 1) * 100) / 100;
+  if (typeof sceneName === "string" && sceneName) {
+    const r2 = (v) => Math.round(v * 100) / 100;
+    update["flags.foundry3d.spot"] = { x: r2(x), z: r2(z), y: Number.isFinite(y) ? r2(y) : 0, scene: sceneName };
+  }
+  await token.update(update);
+}
+
+// Where each joined player's token is, in Godot grid units.
+async function getPositions({ sceneId, tokens, sceneTag }) {
+  const lightOf = (tk, sc) => {
+    const per = Number(sc?.grid?.distance) || 1;
+    const l = tk?.light || {};
+    const b = Math.max(0, Number(l.bright) || 0) / per;
+    const d = Math.max(0, Number(l.dim) || 0) / per;
+    if (b <= 0 && d <= 0) return null;
+    const raw = typeof l.color === "string" ? l.color : l.color?.css || "";
+    const c = raw.replace("#", "").toLowerCase();
+    return [Math.round(b * 100) / 100, Math.round(Math.max(b, d) * 100) / 100, /^[0-9a-f]{6}$/.test(c) ? c : "ffcc88", l.negative || Number(l.luminosity) < 0 ? 1 : 0];
+  };
+  const scene = game.scenes.get(sceneId);
+  if (!scene) return { players: [], enemies: [] };
+  const size = scene.grid.size;
+  const d = scene.dimensions;
+  const originX = d.sceneX + d.sceneWidth / 2;
+  const originY = d.sceneY + d.sceneHeight / 2;
+  const out = [];
+  for (const { userId, tokenId } of tokens) {
+    const t = scene.tokens.get(tokenId);
+    if (!t || t.hidden) continue;
+    const half = (t.width * size) / 2;
+    out.push({
+      userId,
+      name: t.name,
+      x: (t.x + half - originX) / size,
+      z: (t.y + half - originY) / size,
+      y: (Number(t.elevation) || 0) / (scene.grid.distance || 1),
+      lt: lightOf(t, scene),
+    });
+  }
+  // Enemies of the 3D scene the players see.
+  const enemies = [];
+  for (const t of scene.tokens) {
+    const f = t.flags?.foundry3d;
+    if (!f?.enemy || t.hidden || (f.scene || "") !== sceneTag) continue;
+    const eh = (t.width * size) / 2;
+    const hp = Number(t.actor?.system?.hp?.value ?? 0);
+    enemies.push({
+      id: t.id,
+      name: t.name,
+      type: f.type,
+      x: (t.x + eh - originX) / size,
+      z: (t.y + eh - originY) / size,
+      y: (Number(t.elevation) || 0) / (scene.grid.distance || 1),
+      rot: Number(f.rot) || 0,
+      model: typeof f.model === "string" ? f.model : "",
+      hp,
+      maxHp: Number(t.actor?.system?.hp?.max ?? 0),
+      dead: hp <= 0,
+      lt: lightOf(t, scene),
+    });
+  }
+  return { players: out, enemies };
+}
+
+async function hideToken({ sceneId, tokenId }) {
+  const token = game.scenes.get(sceneId)?.tokens.get(tokenId);
+  if (token) await token.update({ hidden: true });
+}
+
+async function rollAbility({ actorId, ability, light }) {
+  if (light && typeof light === "object") {
+    try { Hooks.callAll("foundry3d.lightCheck", "abilityTest", light); } catch (e) { console.warn("foundry3d.lightCheck hook failed", e); }
+  }
+  const allowed = ["strength", "agility", "presence", "toughness"];
+  if (!allowed.includes(ability)) throw new Error("Unknown ability: " + ability);
+  const actor = game.actors.get(actorId);
+  if (!actor) throw new Error("Character not found in Foundry.");
+
+  // Use the Mörk Borg system's own ability test when it is there.
+  const fnName = "test" + ability[0].toUpperCase() + ability.slice(1);
+  const startedAt = Date.now();
+
+  if (typeof game.exporter?.[fnName] === "function") {
+    await game.exporter[fnName](actor);
+    // The system posts its result as a chat message; read the roll back from it.
+    const msg = game.messages.contents
+      .filter(
+        (m) =>
+          m.author?.id === game.user.id &&
+          m.speaker?.actor === actor.id &&
+          m.timestamp >= startedAt - 1000 &&
+          m.rolls?.length
+      )
+      .pop();
+    const roll = msg?.rolls?.[0];
+    if (msg && light) await msg.setFlag("foundry3d", "light", light).catch(() => {});
+    return {
+      ability,
+      total: roll ? roll.total : null,
+      formula: roll ? roll.formula : "1d20 + " + ability,
+      usedSystem: true,
+    };
+  }
+
+  // Fallback: same formula the system uses, posted to chat.
+  const roll = new Roll(`1d20+@abilities.${ability}.value`, actor.getRollData());
+  await roll.evaluate();
+  await roll.toMessage({
+    speaker: ChatMessage.getSpeaker({ actor }),
+    flavor: "Test " + ability,
+    flags: light ? { foundry3d: { light } } : {},
+  });
+  return { ability, total: roll.total, formula: roll.formula, usedSystem: false };
+}
+
+// Who a Foundry user is: Gamemaster users get the DM layer.
+async function userInfo({ userId }) {
+  const user = game.users.get(userId);
+  if (!user) throw new Error("Unknown Foundry user.");
+  // Full Gamemasters only (role 4), matching the client's "(DM)" mark; Assistant GMs keep playing.
+  return { name: user.name, isGM: user.role >= CONST.USER_ROLES.GAMEMASTER };
+}
+
+// Scenes live in this world's folder in Foundry's data folder, which the Foundry
+// server also serves for download at its own address.
+async function listScenes() {
+  const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+  const dir = `worlds/${game.world.id}/foundry3d-scenes`;
+  try {
+    const r = await FP.browse("data", dir);
+    return (r?.files || [])
+      .map((f) => decodeURIComponent(String(f).split("/").pop()))
+      .filter((n) => n.toLowerCase().endsWith(".json"))
+      .map((n) => n.slice(0, -5))
+      .filter((n) => /^[A-Za-z0-9_-]{1,60}$/.test(n)) // only names the bot can load back
+      .sort((a, b) => a.localeCompare(b));
+  } catch {
+    return []; // folder not made yet: no scenes saved
+  }
+}
+
+// Custom textures: image files the host puts in Foundry's data folder under
+// foundry3d-textures/ (by hand, or with Foundry's own file browser, Upload).
+async function listTextures() {
+  const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+  try {
+    const r = await FP.browse("data", "foundry3d-textures");
+    return (r?.files || [])
+      .map((f) => decodeURIComponent(String(f).split("/").pop()))
+      .filter((n) => /^[\w .()-]{1,80}\.(png|jpe?g|webp)$/i.test(n) && !n.includes(".."))
+      .sort((a, b) => a.localeCompare(b))
+      .slice(0, 500);
+  } catch {
+    return []; // no folder yet
+  }
+}
+
+// Imported character models: rigged GLB files in Foundry's data folder under
+// foundry3d-models/<id>.glb (shared by all worlds; the id is the file's hash, so
+// the same file is never stored twice).
+async function saveModel({ id, base64 }) {
+  if (!/^[0-9a-f]{16}$/.test(id)) throw new Error("Bad model id.");
+  const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+  const dir = "foundry3d-models";
+  try {
+    const r = await FP.browse("data", dir);
+    if ((r?.files || []).some((f) => String(f).endsWith("/" + id + ".glb"))) return true; // already there
+  } catch {
+    await FP.createDirectory("data", dir).catch(() => {});
+  }
+  const bin = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const file = new File([bin], id + ".glb", { type: "model/gltf-binary" });
+  const r = await FP.upload("data", dir, file, {}, { notify: false });
+  if (!r?.path) throw new Error("Foundry refused to save the model" + (r?.message ? ": " + r.message : "."));
+  return true;
+}
+
+// Pictures and sounds the DM picked on their own computer (asset-chunk in
+// bot.js): saved in foundry3d-textures/ or foundry3d-sounds/, served to everyone.
+async function saveAsset({ folder, name, base64, mime }) {
+  if (!["foundry3d-textures", "foundry3d-sounds"].includes(folder)) throw new Error("Bad folder.");
+  if (!/^[\w .()-]{1,80}\.(png|jpe?g|webp|ogg|mp3|wav)$/i.test(name) || name.includes("..")) throw new Error("Bad file name.");
+  const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+  try {
+    await FP.browse("data", folder);
+  } catch {
+    await FP.createDirectory("data", folder).catch(() => {});
+  }
+  const bin = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const file = new File([bin], name, { type: mime });
+  const r = await FP.upload("data", folder, file, {}, { notify: false });
+  if (!r?.path) throw new Error("Foundry refused to save the file" + (r?.message ? ": " + r.message : "."));
+  return folder + "/" + name;
+}
+
+async function saveScene({ fileName, json }) {
+  const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+  const dir = `worlds/${game.world.id}/foundry3d-scenes`;
+  await FP.createDirectory("data", dir).catch(() => {}); // fails harmlessly if it exists
+  const file = new File([json], fileName + ".json", { type: "application/json" });
+  const r = await FP.upload("data", dir, file, {}, { notify: false });
+  if (!r?.path) {
+    throw new Error("Foundry refused to save the scene" + (r?.message ? ": " + r.message : "."));
+  }
+  return true;
+}
+
+async function loadScene({ fileName }) {
+  const route = foundry.utils.getRoute(`worlds/${game.world.id}/foundry3d-scenes/${fileName}.json`);
+  const res = await fetch(route + "?t=" + Date.now(), { cache: "no-store" });
+  if (!res.ok) throw new Error("Scene '" + fileName + "' was not found in Foundry.");
+  return await res.json();
+}
+
+// Where Foundry serves a scene file, relative to its address (no leading slash).
+async function scenePath({ fileName }) {
+  return `worlds/${game.world.id}/foundry3d-scenes/${fileName}.json`;
+}
+
+// ---------- Sync scene ----------
+
+// The blank scene that holds every token (players and enemies), created if missing.
+async function syncScene({ sceneName }) {
+  let scene = game.scenes.find((s) => s.name === sceneName);
+  if (!scene) {
+    scene = await Scene.create({
+      name: sceneName,
+      width: 10000,
+      height: 10000,
+      padding: 0,
+      grid: { size: 100 },
+    });
+  }
+  return scene.id;
+}
+
+// ---------- Enemies ----------
+// Each enemy kind is one Mörk Borg "creature" actor (in the "3D Enemies" folder,
+// created from the bot's defaults if missing; edit it in Foundry to change the
+// stats of new enemies). Every placed enemy is an unlinked token of that actor on
+// the sync scene, so each has its own HP. Token flags: foundry3d.enemy = true,
+// .type (kind id), .scene (the 3D scene it belongs to) and .rot (facing).
+
+async function enemyPlace({ sceneId, list, types }) {
+  const scene = game.scenes.get(sceneId);
+  if (!scene) throw new Error("The sync scene is missing in Foundry.");
+  const size = scene.grid.size;
+  const d = scene.dimensions;
+  const originX = d.sceneX + d.sceneWidth / 2;
+  const originY = d.sceneY + d.sceneHeight / 2;
+
+  let folder = game.folders.find((f) => f.type === "Actor" && f.name === "3D Enemies");
+  if (!folder) folder = await Folder.create({ name: "3D Enemies", type: "Actor" });
+
+  // Highest number used so far for each kind, so names stay unique.
+  const used = {};
+  for (const t of scene.tokens) {
+    const f = t.flags?.foundry3d;
+    if (!f?.enemy) continue;
+    const m = /(\d+)$/.exec(t.name || "");
+    if (m) used[f.type] = Math.max(used[f.type] || 0, Number(m[1]));
+  }
+
+  const docs = [];
+  for (const e of list) {
+    // "actor:<id>": a creature the DM pulled from the Foundry content browser.
+    const ref = /^actor:([A-Za-z0-9]{16})$/.exec(e.type);
+    const def = types[e.type];
+    if (!def && !ref) throw new Error("Unknown enemy kind: " + e.type);
+    let actor = ref
+      ? game.actors.get(ref[1])
+      : game.actors.find((a) => a.type === "creature" && a.getFlag("foundry3d", "enemyType") === e.type);
+    if (ref && !actor) throw new Error("That creature is no longer in Foundry.");
+    if (ref && (actor.type === "character" || !Number.isFinite(Number(actor.system?.hp?.max)))) {
+      throw new Error(`${actor.name} can't be an enemy (a player character, or it has no HP).`);
+    }
+    if (!actor) {
+      actor = await Actor.create({
+        name: def.name,
+        type: "creature",
+        folder: folder.id,
+        flags: { foundry3d: { enemyType: e.type } },
+        system: {
+          hp: { value: def.hp, max: def.hp },
+          armor: def.armor,
+          attack: def.attack,
+          morale: def.morale,
+        },
+      });
+    }
+    used[e.type] = (used[e.type] || 0) + 1;
+    const td = await actor.getTokenDocument({
+      name: actor.name + " " + used[e.type],
+      actorLink: false,
+      hidden: false,
+      flags: { foundry3d: { enemy: true, type: e.type, scene: e.scene, rot: e.rot, model: e.model || "" } },
+    });
+    const obj = td.toObject();
+    // Token x/y is its top-left corner; centre it on the square (big tokens too).
+    const half = ((obj.width || 1) * size) / 2;
+    obj.x = Math.round(originX + e.x * size - half);
+    obj.y = Math.round(originY + e.z * size - half);
+    if (Number.isFinite(e.y)) obj.elevation = Math.round(e.y * (scene.grid.distance || 1) * 100) / 100;
+    docs.push(obj);
+  }
+  const created = await scene.createEmbeddedDocuments("Token", docs);
+  return created.map((t) => t.id);
+}
+
+async function enemyMove({ sceneId, id, x, z, rot, y }) {
+  const scene = game.scenes.get(sceneId);
+  const t = scene?.tokens.get(id);
+  if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
+  const size = scene.grid.size;
+  const half = (t.width * size) / 2;
+  const d = scene.dimensions;
+  await t.update({
+    x: Math.round(d.sceneX + d.sceneWidth / 2 + x * size - half),
+    y: Math.round(d.sceneY + d.sceneHeight / 2 + z * size - half),
+    "flags.foundry3d.rot": rot,
+    ...(Number.isFinite(y) ? { elevation: Math.round(y * (scene.grid.distance || 1) * 100) / 100 } : {}),
+  });
+}
+
+async function enemyDelete({ sceneId, ids, sceneTag }) {
+  const scene = game.scenes.get(sceneId);
+  if (!scene) return 0;
+  // ids = null: every enemy of the given 3D scene.
+  const del = scene.tokens
+    .filter((t) => t.flags?.foundry3d?.enemy)
+    .filter((t) => (ids ? ids.includes(t.id) : (t.flags.foundry3d.scene || "") === sceneTag))
+    .map((t) => t.id);
+  if (del.length) await scene.deleteEmbeddedDocuments("Token", del);
+  return del.length;
+}
+
+// Add (or with a negative delta, take) HP, never above the maximum or below 0.
+async function enemyAdjustHp({ sceneId, id, delta }) {
+  const scene = game.scenes.get(sceneId);
+  const t = scene?.tokens.get(id);
+  if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
+  const max = Number(t.actor?.system?.hp?.max ?? 0);
+  const hp = Number(t.actor?.system?.hp?.value ?? 0);
+  const value = Math.max(0, Math.min(hp + Number(delta), Math.max(max, hp)));
+  await t.actor.update({ "system.hp.value": value });
+  return { id, hp: value, maxHp: max, dead: value <= 0 };
+}
+
+// An enemy attacks a player. Mörk Borg: the player defends, d20 + Agility
+// against DR 12 (+ their armour's defence modifier). A failed defence takes the
+// creature's attack die (its "attack" text, such as "Claws d6"), less the armour's
+// die; a 1 doubles the damage, a 20 always defends.
+async function enemyAttack({ sceneId, enemyId, actorId, facing, light }) {
+  // Light: the bot worked out who is lit and who sees whom (from the 3D scene).
+  // Modules and macros may read or change it (e.g. info.drMod) in this hook;
+  // it is also kept on the chat message as flags.foundry3d.light.
+  if (light && typeof light === "object") {
+    try { Hooks.callAll("foundry3d.lightCheck", "enemyAttack", light); } catch (e) { console.warn("foundry3d.lightCheck hook failed", e); }
+  }
+  const lightMod = light && Number.isFinite(Number(light.drMod)) ? Math.max(-10, Math.min(10, Math.round(Number(light.drMod)))) : 0;
+  const lightNote = light && light.note ? `<p><i>${String(light.note).replace(/[<>&]/g, "")}</i></p>` : "";
+
+  const scene = game.scenes.get(sceneId);
+  const t = scene?.tokens.get(enemyId);
+  if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
+  const actor = game.actors.get(actorId);
+  if (!actor) throw new Error("Character not found in Foundry.");
+  const hpBefore = Number(actor.system?.hp?.value ?? 0);
+  const armor = actor.items.find((i) => i.type === "armor" && i.system?.equipped);
+  const tiers = CONFIG.MB?.armorTiers || {};
+  const maxTier = Number(armor?.system?.tier?.max ?? 0);
+  const tier = Number(armor?.system?.tier?.value ?? 0);
+  const dr = 12 + Number(tiers[maxTier]?.defenseModifier || 0) + lightMod;
+  const defend = new Roll("d20+@abilities.agility.value", actor.getRollData());
+  await defend.evaluate();
+  const d20 = defend.terms[0].results[0].result;
+  const fumble = d20 === 1;
+  const crit = d20 === 20;
+  const hit = fumble || (!crit && defend.total < dr);
+  const attackText = String(t.actor?.system?.attack || "");
+  const die = /(\d*d\d+(?:\s*[+-]\s*\d+)?)/i.exec(attackText)?.[1]?.replace(/\s/g, "") || "d4";
+  let damageRoll = null, armorRoll = null, damage = 0;
+  if (hit) {
+    damageRoll = new Roll(fumble ? `(${die}) * 2` : die);
+    await damageRoll.evaluate();
+    damage = Math.max(damageRoll.total, 0);
+    const reduce = String(tiers[tier]?.damageReductionDie || "0").trim();
+    if (/^\d*d[1-9]\d*$/i.test(reduce)) {
+      armorRoll = new Roll(/^d/i.test(reduce) ? "1" + reduce : reduce);
+      await armorRoll.evaluate();
+      damage = Math.max(damage - armorRoll.total, 0);
+    }
+  }
+  const hp = hpBefore - damage; // Mörk Borg lets HP go below 0
+  if (damage > 0) await actor.update({ "system.hp.value": hp });
+  if (Number.isFinite(facing)) await t.update({ "flags.foundry3d.rot": facing });
+  const outcome = !hit ? (crit ? "Critical defence!" : "Defended") : fumble ? "Fumble! Double damage" : "Hit";
+  const lines = [
+    `<p><b>${t.name}</b> attacks <b>${actor.name}</b>${attackText ? " (" + attackText + ")" : ""} (3D client)</p>`,
+    `<p>Defence: ${defend.total} vs DR ${dr}: ${outcome}</p>`,
+    hit ? `<p>Damage ${damageRoll.total}${armorRoll ? " − armour " + armorRoll.total : ""} = <b>${damage}</b></p>` : "",
+  ];
+  await ChatMessage.create({ content: lines.join("") + lightNote, rolls: [defend, damageRoll, armorRoll].filter(Boolean),
+    flags: light ? { foundry3d: { light } } : {} });
+  return {
+    attackerName: t.name, targetName: actor.name, attack: attackText, hit, crit, fumble, damage,
+    defend: defend.total, dr, hp, hpBefore, maxHp: Number(actor.system?.hp?.max ?? 0), dead: hp <= 0,
+  };
+}
+
+async function actorAdjustHp({ actorId, delta }) {
+  const actor = game.actors.get(actorId);
+  if (!actor) throw new Error("Character not found in Foundry.");
+  const hp = Number(actor.system?.hp?.value ?? 0);
+  const max = Number(actor.system?.hp?.max ?? hp);
+  await actor.update({ "system.hp.value": Math.min(hp + Number(delta), Math.max(max, hp)) });
+}
+
+// What the DM's enemy panel shows: the creature's Mörk Borg stats.
+async function enemySheet({ sceneId, id }) {
+  const t = game.scenes.get(sceneId)?.tokens.get(id);
+  if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
+  const sys = t.actor?.system || {};
+  const strip = (h) => String(h || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 400);
+  return {
+    id, name: t.name, hp: Number(sys.hp?.value ?? 0), maxHp: Number(sys.hp?.max ?? 0),
+    armor: String(sys.armor || ""), attack: String(sys.attack || ""), morale: String(sys.morale ?? ""),
+    special: strip(sys.special), description: strip(sys.description),
+    moveSquares: Number(t.actor?.getFlag("foundry3d", "moveSquares")) || null,
+  };
+}
+
+// Mörk Borg morale: 2d6 above the creature's morale and it flees or surrenders.
+async function enemyMorale({ sceneId, id }) {
+  const t = game.scenes.get(sceneId)?.tokens.get(id);
+  if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
+  const morale = Number(t.actor?.system?.morale);
+  if (!Number.isFinite(morale)) return { text: `${t.name} has no morale number in Foundry.`, breaks: false };
+  const roll = new Roll("2d6");
+  await roll.evaluate();
+  const breaks = roll.total > morale;
+  const text = `${t.name} morale: ${roll.total} vs ${morale}: ` + (breaks ? "it flees or surrenders!" : "it keeps fighting.");
+  await ChatMessage.create({ content: `<p>${text}</p>`, rolls: [roll], whisper: game.users.filter((u) => u.isGM).map((u) => u.id) });
+  return { text, breaks };
+}
+
+async function enemySetHp({ sceneId, id, hp }) {
+  const scene = game.scenes.get(sceneId);
+  const t = scene?.tokens.get(id);
+  if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
+  const max = Number(t.actor?.system?.hp?.max ?? hp);
+  const value = Math.max(0, Math.min(Math.round(hp), 999));
+  await t.actor.update({ "system.hp.value": value });
+  return { id, hp: value, maxHp: max, dead: value <= 0 };
+}
+
+// ---------- Attacks ----------
+
+// A player attacks an enemy, by Mörk Borg's rules as the system's own automated
+// attack does them: d20 + Strength (melee) or Presence (ranged) against DR 12;
+// natural 1 (or the weapon's fumble number) misses, 20 (or its crit number) hits
+// for double damage; the target's armor die is subtracted from the damage.
+// The rolls go to Foundry's chat with the system's own attack card when possible.
+async function attack({ sceneId, actorId, targetId, dr, facing, light }) {
+  // Light: the bot worked out who is lit and who sees whom (from the 3D scene).
+  // Modules and macros may read or change it (e.g. info.drMod) in this hook;
+  // it is also kept on the chat message as flags.foundry3d.light.
+  if (light && typeof light === "object") {
+    try { Hooks.callAll("foundry3d.lightCheck", "attack", light); } catch (e) { console.warn("foundry3d.lightCheck hook failed", e); }
+  }
+  const lightMod = light && Number.isFinite(Number(light.drMod)) ? Math.max(-10, Math.min(10, Math.round(Number(light.drMod)))) : 0;
+  const lightNote = light && light.note ? `<p><i>${String(light.note).replace(/[<>&]/g, "")}</i></p>` : "";
+  dr = dr + lightMod;
+  const actor = game.actors.get(actorId);
+  if (!actor) throw new Error("Character not found in Foundry.");
+  const scene = game.scenes.get(sceneId);
+  const target = scene?.tokens.get(targetId);
+  if (!target || !target.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
+  const hpBefore = Number(target.actor?.system?.hp?.value ?? 0);
+  if (hpBefore <= 0) throw new Error(target.name + " is already dead.");
+
+  // The weapon they fight with: the equipped one, else the first they carry.
+  const weapons = actor.items.filter((i) => i.type === "weapon");
+  const weapon = weapons.find((w) => w.system?.equipped) || weapons[0] || null;
+  const ranged = weapon?.system?.weaponType === "ranged";
+  const ability = ranged ? "presence" : "strength";
+  // Unarmed: d2. Only plain dice such as "d6" or "2d4+1" are rolled.
+  let damageDie = String(weapon?.system?.damageDie || "1d2").replace(/\s/g, "");
+  if (!/^\d{0,2}d(2|3|4|6|8|10|12|20)([+-]\d{1,2})?$/i.test(damageDie)) damageDie = "1d4";
+  const attackRoll = new Roll(`d20+@abilities.${ability}.value`, actor.getRollData());
+  await attackRoll.evaluate();
+  const d20 = attackRoll.terms[0].results[0].result;
+  const fumble = d20 <= Number(weapon?.system?.fumbleOn ?? 1);
+  const crit = d20 >= Number(weapon?.system?.critOn ?? 20);
+  const hit = !fumble && (crit || attackRoll.total >= dr);
+
+  let damageRoll = null;
+  let armorRoll = null;
+  let damage = 0;
+  if (hit) {
+    damageRoll = new Roll(crit ? `(${damageDie}) * 2` : damageDie);
+    await damageRoll.evaluate();
+    damage = damageRoll.total;
+    // Creature armor is free text such as "-d2" or "d4": use its die.
+    const m = /d(\d+)/i.exec(String(target.actor?.system?.armor || ""));
+    if (m) {
+      armorRoll = new Roll("1d" + m[1]);
+      await armorRoll.evaluate();
+      damage = Math.max(damage - armorRoll.total, 0);
+    }
+  }
+  const hp = Math.max(hpBefore - damage, 0);
+  if (damage > 0) await target.actor.update({ "system.hp.value": hp });
+  if (Number.isFinite(facing)) await target.update({ "flags.foundry3d.rot": facing });
+
+  const outcome = hit ? (crit ? "Critical hit!" : "Hit") : fumble ? "Fumble!" : "Miss";
+  const rolls = [attackRoll, damageRoll, armorRoll].filter(Boolean);
+  const versus = `<p><b>${actor.name}</b> attacks <b>${target.name}</b>` +
+    ` with ${weapon ? weapon.name : "bare hands"} (3D client)</p>`;
+  let content = null;
+  try {
+    const i18n = (k) => game.i18n.localize(k);
+    content = await foundry.applications.handlebars.renderTemplate(
+      "systems/morkborg/templates/chat/attack-roll-card.hbs",
+      {
+        actor,
+        attackDR: dr,
+        attackFormula: `1d20 + ${i18n(ranged ? "MB.AbilityPresenceAbbrev" : "MB.AbilityStrengthAbbrev")}`,
+        attackRoll,
+        attackOutcome: hit ? i18n(crit ? "MB.AttackCritText" : "MB.Hit") : i18n(fumble ? "MB.AttackFumbleText" : "MB.Miss"),
+        damageRoll,
+        items: weapon ? [weapon] : [],
+        takeDamage: hit ? `${i18n("MB.Inflict")} ${damage} ${i18n("MB.Damage")}` : null,
+        targetArmorRoll: armorRoll,
+        weaponTypeKey: ranged ? "MB.WeaponTypeRanged" : "MB.WeaponTypeMelee",
+      }
+    );
+  } catch {
+    content = null; // not the Mörk Borg system, or its card changed: plain text instead
+  }
+  if (!content) {
+    content = `<p>Attack ${attackRoll.total} vs DR ${dr}: <b>${outcome}</b>` +
+      (hit ? `<br>Damage ${damage}` + (armorRoll ? ` (armor -${armorRoll.total})` : "") : "") + "</p>";
+  }
+  await ChatMessage.create({
+    content: versus + content + `<p>${target.name}: ${hp} HP left${hp <= 0 ? " (dead)" : ""}</p>` + lightNote,
+    rolls,
+    speaker: ChatMessage.getSpeaker({ actor }),
+    flags: light ? { foundry3d: { light } } : {},
+  });
+
+  return {
+    targetId,
+    targetName: target.name,
+    weapon: weapon ? weapon.name : "Fists",
+    ranged,
+    total: attackRoll.total,
+    dr,
+    hit,
+    crit,
+    fumble,
+    damage,
+    hpBefore,
+    hp,
+    maxHp: Number(target.actor?.system?.hp?.max ?? 0),
+    dead: hp <= 0,
+  };
+}
+
+// ---------- Turn-based mode (Foundry's combat tracker keeps the order) ----------
+
+// Start a combat on the sync scene with these tokens, roll initiative with the
+// system's own formula (Mörk Borg: 1d6 + Agility) and begin round 1.
+async function combatStart({ sceneId, tokenIds }) {
+  const scene = game.scenes.get(sceneId);
+  if (!scene) throw new Error("The sync scene is missing in Foundry.");
+  const tokens = tokenIds.map((id) => scene.tokens.get(id)).filter(Boolean);
+  if (tokens.length === 0) throw new Error("Nobody to take turns: no players or enemies here.");
+  const combat = await Combat.create({ scene: scene.id, active: true });
+  await combat.createEmbeddedDocuments(
+    "Combatant",
+    tokens.map((t) => ({ tokenId: t.id, sceneId: scene.id, actorId: t.actorId, hidden: false }))
+  );
+  await combat.rollAll();
+  await combat.startCombat();
+  return combat.id;
+}
+
+// Whose turn it is, and the order, as plain data.
+async function combatState({ combatId }) {
+  const combat = game.combats.get(combatId);
+  if (!combat) return null;
+  const c = combat.combatant;
+  return {
+    round: combat.round,
+    turn: combat.turn,
+    current: c ? { tokenId: c.tokenId, name: c.token?.name || c.name } : null,
+    order: combat.turns.map((t) => ({ tokenId: t.tokenId, name: t.token?.name || t.name })),
+  };
+}
+
+async function combatNext({ combatId }) {
+  const combat = game.combats.get(combatId);
+  if (!combat) throw new Error("Turn-based mode has ended in Foundry.");
+  await combat.nextTurn();
+}
+
+// Add a token (a player who joined mid-fight) at the end of the order.
+async function combatAdd({ combatId, sceneId, tokenId }) {
+  const combat = game.combats.get(combatId);
+  const t = game.scenes.get(sceneId)?.tokens.get(tokenId);
+  if (!combat || !t || combat.combatants.find((c) => c.tokenId === tokenId)) return;
+  const [cb] = await combat.createEmbeddedDocuments("Combatant", [
+    { tokenId, sceneId, actorId: t.actorId, hidden: false },
+  ]);
+  if (cb) await combat.rollInitiative([cb.id]);
+}
+
+async function combatEnd({ combatId }) {
+  const combat = game.combats.get(combatId);
+  if (combat) await combat.delete(); // delete, not endCombat(): that asks in a dialog
+}
+
+// A copy of a character's data (HP and so on) and items, taken when their
+// turn starts, so "reset turn" can put everything back.
+async function actorSnapshot({ actorId }) {
+  const actor = game.actors.get(actorId);
+  if (!actor) throw new Error("Character not found in Foundry.");
+  const data = actor.toObject();
+  return { system: data.system, items: data.items };
+}
+
+async function actorRestore({ actorId, snap }) {
+  const actor = game.actors.get(actorId);
+  if (!actor) throw new Error("Character not found in Foundry.");
+  const keep = new Set(snap.items.map((i) => i._id));
+  const gone = actor.items.filter((i) => !keep.has(i.id)).map((i) => i.id);
+  if (gone.length) await actor.deleteEmbeddedDocuments("Item", gone);
+  const missing = snap.items.filter((i) => !actor.items.get(i._id));
+  if (missing.length) await actor.createEmbeddedDocuments("Item", missing, { keepId: true });
+  // Items still there get their old name and data back (quantities, equipped...).
+  const present = snap.items
+    .filter((i) => !missing.includes(i))
+    .map((i) => ({ _id: i._id, name: i.name, system: i.system }));
+  if (present.length) await actor.updateEmbeddedDocuments("Item", present);
+  await actor.update({ system: snap.system });
+  return { hp: Number(actor.system?.hp?.value ?? 0), maxHp: Number(actor.system?.hp?.max ?? 0) };
+}
+
+// Where one token stands, in Godot grid units.
+async function tokenPosition({ sceneId, tokenId }) {
+  const scene = game.scenes.get(sceneId);
+  const t = scene?.tokens.get(tokenId);
+  if (!t) return null;
+  const size = scene.grid.size;
+  const d = scene.dimensions;
+  const half = (t.width * size) / 2;
+  return {
+    x: (t.x + half - (d.sceneX + d.sceneWidth / 2)) / size,
+    z: (t.y + half - (d.sceneY + d.sceneHeight / 2)) / size,
+    y: (Number(t.elevation) || 0) / (scene.grid.distance || 1),
+  };
+}
+
+// ---------- Character sheet ----------
+
+// Everything the in-game sheet shows, as plain data.
+async function sheetData({ actorId }) {
+  const actor = game.actors.get(actorId);
+  if (!actor) throw new Error("Character not found in Foundry.");
+  const sys = actor.system || {};
+  const num = (v) => Number(v ?? 0) || 0;
+  const strip = (html) =>
+    String(html || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, 700);
+  const items = actor.items.contents;
+  const cls = items.find((i) => i.type === "class");
+  const abilities = {};
+  for (const k of ["strength", "agility", "presence", "toughness"]) abilities[k] = num(sys.abilities?.[k]?.value);
+  return {
+    name: actor.name,
+    className: cls ? cls.name : "",
+    classText: cls ? strip(cls.system?.description) : "",
+    hp: { value: num(sys.hp?.value), max: num(sys.hp?.max) },
+    omens: { value: num(sys.omens?.value), max: num(sys.omens?.max) },
+    powers: { value: num(sys.powerUses?.value), max: num(sys.powerUses?.max) },
+    silver: num(sys.silver),
+    abilities,
+    encumbered: typeof actor.isEncumbered === "function" ? !!actor.isEncumbered() : false,
+    weapons: items.filter((i) => i.type === "weapon").map((i) => ({
+      id: i.id,
+      name: i.name,
+      damage: String(i.system?.damageDie || ""),
+      ranged: i.system?.weaponType === "ranged",
+      equipped: !!i.system?.equipped,
+    })),
+    armor: items.filter((i) => i.type === "armor" || i.type === "shield").map((i) => ({
+      id: i.id,
+      name: i.name,
+      kind: i.type,
+      tier: i.type === "armor" ? num(i.system?.tier?.value) : null,
+      maxTier: i.type === "armor" ? num(i.system?.tier?.max) : null,
+      equipped: !!i.system?.equipped,
+    })),
+    scrolls: items.filter((i) => i.type === "scroll").map((i) => ({
+      id: i.id,
+      name: i.name,
+      scrollType: String(i.system?.scrollType || ""),
+      text: strip(i.system?.description).slice(0, 300),
+    })),
+    feats: items.filter((i) => i.type === "feat").map((i) => ({
+      id: i.id,
+      name: i.name,
+      rollLabel: String(i.system?.rollLabel || ""),
+      text: strip(i.system?.description).slice(0, 300),
+    })),
+    gear: items.filter((i) => ["misc", "ammo", "container"].includes(i.type)).map((i) => ({
+      id: i.id,
+      name: i.name,
+      kind: i.type,
+      qty: num(i.system?.quantity ?? 1),
+    })),
+  };
+}
+
+// A sheet button. Uses the Mörk Borg system's own code where it has it (loaded
+// from the system's files, which Foundry already has in the page).
+async function sheetAction({ actorId, action }) {
+  const actor = game.actors.get(actorId);
+  if (!actor) throw new Error("Character not found in Foundry.");
+  const kind = String(action?.kind || "");
+  const item = action?.itemId ? actor.items.get(String(action.itemId)) : null;
+  if (action?.itemId && !item) throw new Error("That item is no longer on your sheet.");
+  const say = (text) =>
+    ChatMessage.create({ content: `<p>${text}</p>`, speaker: ChatMessage.getSpeaker({ actor }) });
+  const systemModule = async (path) => {
+    try {
+      return await import(foundry.utils.getRoute(`systems/morkborg/module/${path}`));
+    } catch {
+      return null;
+    }
+  };
+  // Dice So Nice animations can stall in the headless bot page: switch them off for this call.
+  const dice3d = game.dice3d;
+  if (dice3d) game.dice3d = undefined;
+  try {
+  switch (kind) {
+    case "equip": {
+      if (!["weapon", "armor", "shield"].includes(item?.type)) throw new Error("That can't be equipped.");
+      const on = !item.system?.equipped;
+      if (on) {
+        // One weapon in hand (it's what attacks use), one armor, one shield.
+        const others = actor.items.filter((i) => i.type === item.type && i.id !== item.id && i.system?.equipped);
+        if (others.length) {
+          await actor.updateEmbeddedDocuments("Item", others.map((i) => ({ _id: i.id, "system.equipped": false })));
+        }
+      }
+      await item.update({ "system.equipped": on });
+      return { text: (on ? "Equipped " : "Put away ") + item.name + "." };
+    }
+    case "use": {
+      if (!["misc", "ammo"].includes(item?.type)) throw new Error("That can't be used.");
+      const qty = Number(item.system?.quantity ?? 1);
+      if (qty <= 1) await item.delete();
+      else await item.update({ "system.quantity": qty - 1 });
+      await say(`${actor.name} uses ${item.name}.`);
+      return { text: "Used " + item.name + (qty > 1 ? ` (${qty - 1} left).` : " (none left).") };
+    }
+    case "power": {
+      if (Number(actor.system?.powerUses?.value ?? 0) < 1) throw new Error("No powers left today.");
+      if (item) await say(`${actor.name} reads ${item.name}.`);
+      const m = await systemModule("actor/powers.js");
+      if (m?.wieldPower) {
+        await m.wieldPower(actor);
+      } else {
+        const roll = new Roll("d20+@abilities.presence.value", actor.getRollData());
+        await roll.evaluate();
+        await roll.toMessage({ speaker: ChatMessage.getSpeaker({ actor }), flavor: "Wield a power (DR 12)" });
+        await actor.update({ "system.powerUses.value": Math.max(0, actor.system.powerUses.value - 1) });
+      }
+      return { text: "Wielded a power: see the roll in chat." };
+    }
+    case "omen": {
+      const v = Number(actor.system?.omens?.value ?? 0);
+      if (v < 1) throw new Error("No Omens left.");
+      await actor.update({ "system.omens.value": v - 1 });
+      await say(`${actor.name} spends an Omen.`);
+      return { text: "Spent an Omen." };
+    }
+    case "new-day": {
+      // Omens and power uses for the day, rolled the system's way.
+      const om = await systemModule("actor/omens.js");
+      const pw = await systemModule("actor/powers.js");
+      if (om?.rollOmens) await om.rollOmens(actor);
+      if (pw?.rollPowersPerDay) await pw.rollPowersPerDay(actor);
+      if (!om?.rollOmens && !pw?.rollPowersPerDay) throw new Error("This game system can't roll that here.");
+      return { text: "Rolled Omens and powers for the day." };
+    }
+    case "feat": {
+      if (item?.type !== "feat") throw new Error("Pick an ability.");
+      const m = await systemModule("actor/feats.js");
+      const runs = !!(item.system?.rollFormula || item.system?.rollMacro);
+      if (m?.useFeat && item.system?.rollLabel && runs) await m.useFeat(actor, item.id);
+      else await say(`${actor.name}: ${item.name}`);
+      return { text: (runs ? "Used " : "Shown in chat: ") + item.name + "." };
+    }
+    case "hp": {
+      const d = Math.sign(Number(action.delta) || 0);
+      const max = Number(actor.system?.hp?.max ?? 0);
+      const v = Math.max(0, Math.min(Number(actor.system?.hp?.value ?? 0) + d, Math.max(max, 0)));
+      await actor.update({ "system.hp.value": v });
+      return { text: `HP ${v}/${max}.` };
+    }
+    default:
+      throw new Error("Unknown sheet button: " + kind);
+  }
+  } finally {
+    if (dice3d) game.dice3d = dice3d;
+  }
+}
+
+// ---------- Character looks ----------
+// How a player's 3D character looks (parts, colours, size) is kept on their
+// actor as JSON text in flags.foundry3d.look; client/character_parts.gd reads it.
+
+async function getLook({ actorId }) {
+  const actor = game.actors.get(actorId);
+  try {
+    const look = JSON.parse(actor?.getFlag("foundry3d", "look") || "null");
+    return look && typeof look === "object" ? look : null;
+  } catch {
+    return null;
+  }
+}
+
+async function setLook({ actorId, look }) {
+  const actor = game.actors.get(actorId);
+  if (!actor) throw new Error("Character not found in Foundry.");
+  await actor.update({ "flags.foundry3d.look": JSON.stringify(look) });
+  return true;
+}
+
+// ---------- Macros ----------
+// A character's macros live on its actor (flag foundry3d.macros, JSON text).
+async function getMacros({ actorId }) {
+  const actor = game.actors.get(actorId);
+  try {
+    const list = JSON.parse(actor?.getFlag("foundry3d", "macros") || "[]");
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+async function setMacros({ actorId, macros }) {
+  const actor = game.actors.get(actorId);
+  if (!actor) throw new Error("Character not found in Foundry.");
+  await actor.update({ "flags.foundry3d.macros": JSON.stringify(macros) });
+  return true;
+}
+
+async function actorAbilities({ actorId }) {
+  const a = game.actors.get(actorId)?.system?.abilities || {};
+  const out = {};
+  for (const k of ["strength", "agility", "presence", "toughness"]) out[k] = Number(a[k]?.value) || 0;
+  return out;
+}
+
+// The macro's result in chat: only its text, with the rolls folded underneath.
+async function macroChat({ actorId, title, lines, details }) {
+  const actor = game.actors.get(actorId);
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const content =
+    `<p><b>${esc(title)}</b></p>` + lines.map((l) => `<p>${esc(l)}</p>`).join("") +
+    (details.length ? `<details><summary>Rolls</summary>${details.map((d) => `<div>${esc(d)}</div>`).join("")}</details>` : "");
+  await ChatMessage.create({ content, speaker: actor ? ChatMessage.getSpeaker({ actor }) : undefined });
+}
+
+// ---------- Sheet import ----------
+// Writes an imported sheet (PDF or JSON, already checked by the bot) onto a
+// player's own character. The name is never changed: players are matched to
+// their character by it. Items named like ones in the Mörk Borg compendiums
+// are copied from there (full rules text); others are made plain.
+async function importApply({ actorId, data, items }) {
+  const actor = game.actors.get(actorId);
+  if (!actor) throw new Error("Character not found in Foundry.");
+  const index = new Map();
+  for (const pack of game.packs) {
+    if (pack.documentName !== "Item") continue;
+    if (pack.metadata.packageName !== game.system.id && pack.metadata.system !== game.system.id) continue;
+    try {
+      for (const e of await pack.getIndex({ fields: ["type"] })) {
+        const k = `${e.type}:${String(e.name).toLowerCase()}`;
+        if (!index.has(k)) index.set(k, [pack, e._id]);
+      }
+    } catch {
+      // a pack that can't be read is skipped
+    }
+  }
+  const fromPack = async (type, name) => {
+    const hit = index.get(`${type}:${name.toLowerCase()}`);
+    if (!hit) return null;
+    const doc = await hit[0].getDocument(hit[1]);
+    if (!doc) return null;
+    const o = doc.toObject();
+    delete o._id;
+    return o;
+  };
+  const dieOf = (t) => {
+    const m = /(\d{0,2})d(2|3|4|6|8|10|12|20)\s*$/i.exec(t);
+    return m ? [t.slice(0, m.index).trim() || t, `${m[1] || "1"}d${m[2]}`] : [t, ""];
+  };
+  const qtyOf = (t) => { const m = /^(.*?)\s*x(\d{1,3})$/i.exec(t); return m ? [m[1], +m[2]] : [t, 1]; };
+
+  let made = [];
+  if (items) {
+    // Items from a Foundry file (already cut down to safe fields by the bot):
+    // the compendium's own item when one has that name, keeping the file's
+    // count and equipped state.
+    for (const i of items) {
+      const o = (await fromPack(i.type, i.name)) || { name: i.name, type: i.type, system: {} };
+      o.system = { ...(o.system || {}), ...i.system };
+      if (i.img) o.img = i.img;
+      made.push(o);
+    }
+  } else if (data.replaceItems) {
+    if (data.class) made.push((await fromPack("class", data.class)) || { name: data.class, type: "class" });
+    for (const w of data.weapons) {
+      const [name, d] = dieOf(w);
+      const o = (await fromPack("weapon", name)) || { name, type: "weapon", system: { damageDie: d || "1d4", weaponType: /bow|sling|crossbow|gun|musket|slunga/i.test(name) ? "ranged" : "melee" } };
+      if (d) o.system = { ...(o.system || {}), damageDie: d };
+      o.system = { ...(o.system || {}), equipped: true };
+      made.push(o);
+    }
+    if (data.armor) {
+      const dr = { 1: "d2", 2: "d4", 3: "d6" }[data.armorTier] || "d2";
+      const o = (await fromPack("armor", data.armor)) || { name: data.armor, type: "armor", system: {} };
+      const tier = data.armorTier || Number(o.system?.tier?.max) || 1;
+      o.system = { ...(o.system || {}), equipped: true, damageReductionDie: o.system?.damageReductionDie || dr, tier: { min: 0, max: tier, value: tier } };
+      made.push(o);
+    }
+    for (const sc of data.scrolls) {
+      const name = sc.replace(/^(unclean|sacred)\s+scroll\s*:\s*/i, "");
+      made.push((await fromPack("scroll", name)) || { name, type: "scroll", system: { scrollType: /sacred/i.test(sc) ? "sacred" : "unclean" } });
+    }
+    for (const e of data.equipment) {
+      if (/^\(feat\)\s*/i.test(e)) {
+        const name = e.replace(/^\(feat\)\s*/i, "");
+        made.push((await fromPack("feat", name)) || { name, type: "feat" });
+        continue;
+      }
+      const [name, q] = qtyOf(e);
+      const o = (await fromPack("misc", name)) || (await fromPack("container", name)) || { name, type: "misc", system: {} };
+      o.system = { ...(o.system || {}), quantity: q };
+      made.push(o);
+    }
+  }
+  if (items || data.replaceItems) {
+    // New items first, so a failure never leaves the character with none.
+    const old = actor.items.map((i) => i.id);
+    if (made.length) await actor.createEmbeddedDocuments("Item", made);
+    if (old.length) await actor.deleteEmbeddedDocuments("Item", old);
+  }
+  const sys = {};
+  for (const k of ["strength", "agility", "presence", "toughness"]) {
+    if (data.abilities[k] !== null) sys[`system.abilities.${k}.value`] = data.abilities[k];
+  }
+  if (data.hpMax !== null) sys["system.hp.max"] = data.hpMax;
+  if (data.hp !== null) sys["system.hp.value"] = data.hp;
+  if (data.omens !== null) { sys["system.omens.value"] = data.omens; sys["system.omens.max"] = data.omens; }
+  if (data.powers !== null) { sys["system.powerUses.value"] = data.powers; sys["system.powerUses.max"] = data.powers; }
+  if (data.silver !== null) sys["system.silver"] = data.silver;
+  if (data.miseries !== null) sys["system.miseries.value"] = data.miseries;
+  if (data.description) {
+    const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+    sys["system.description"] = data.description.split(/\n\s*\n/).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("");
+  }
+  await actor.update(sys);
+  return { items: made.length };
+}
+
+// ---------- Triggers ----------
+// A scene's triggers and checkpoints are kept in a journal entry only GMs can
+// see (flags.foundry3d.logicFor = scene file name), so players can't read them.
+
+async function saveLogic({ fileName, logic }) {
+  let entry = game.journal.find((j) => j.getFlag("foundry3d", "logicFor") === fileName);
+  if (!entry) {
+    entry = await JournalEntry.create({
+      name: "3D triggers: " + fileName,
+      ownership: { default: 0 },
+      flags: { foundry3d: { logicFor: fileName } },
+    });
+  }
+  // Kept as JSON text, so an update replaces it whole instead of merging.
+  await entry.update({ "flags.foundry3d.logic": JSON.stringify(logic) });
+  return true;
+}
+
+async function loadLogic({ fileName }) {
+  const entry = game.journal.find((j) => j.getFlag("foundry3d", "logicFor") === fileName);
+  try {
+    const logic = JSON.parse(entry?.getFlag("foundry3d", "logic") || "null");
+    if (logic && typeof logic === "object") return logic;
+  } catch {
+    // damaged: start empty
+  }
+  return { triggers: [], checkpoints: [] };
+}
+
+// A forced ability test from a trigger: d20 + ability against a DR, posted to chat.
+async function triggerTest({ actorId, ability, dr, label }) {
+  const actor = game.actors.get(actorId);
+  if (!actor) throw new Error("Character not found in Foundry.");
+  const mod = Number(actor.system?.abilities?.[ability]?.value ?? 0);
+  const roll = await new Roll("1d20 + @mod", { mod }).evaluate();
+  const passed = roll.total >= dr;
+  const name = ability[0].toUpperCase() + ability.slice(1);
+  await roll.toMessage({
+    speaker: ChatMessage.getSpeaker({ actor }),
+    flavor: `${label}: test ${name} (DR ${dr}): ${passed ? "passed" : "failed"}`,
+  });
+  return { ability, total: roll.total, formula: roll.formula, dr, passed };
+}
+
+// Rolls dice from a trigger and takes (sign -1) or gives (sign 1) that much HP:
+// a player's actor (actorId) or an enemy token (sceneId + tokenId).
+async function triggerHp({ actorId, sceneId, tokenId, dice, sign, label }) {
+  let actor = null;
+  if (actorId) actor = game.actors.get(actorId);
+  else {
+    const t = game.scenes.get(sceneId)?.tokens.get(tokenId);
+    if (t?.flags?.foundry3d?.enemy) actor = t.actor;
+  }
+  if (!actor) throw new Error("The target is gone.");
+  const roll = await new Roll(dice).evaluate();
+  const amount = Math.max(0, Math.round(roll.total));
+  const max = Number(actor.system?.hp?.max ?? 0);
+  const hp = Number(actor.system?.hp?.value ?? 0);
+  const value = Math.max(0, Math.min(hp + sign * amount, Math.max(max, hp)));
+  await actor.update({ "system.hp.value": value });
+  await roll.toMessage({
+    speaker: ChatMessage.getSpeaker({ actor }),
+    flavor: `${label}: ${actor.name} ${sign < 0 ? "takes" : "regains"} ${amount} HP (now ${value}/${max}).`,
+  });
+  return { amount, hp: value, maxHp: max, dead: value <= 0 };
+}
+
+// GIVE "Item" from a trigger: the world's own item with that name, else one from
+// the game system's compendiums, else a plain item. Same-named carried items
+// that count (quantity) are stacked.
+async function giveItem({ actorId, name, count, label, ref }) {
+  const actor = game.actors.get(actorId);
+  if (!actor) throw new Error("Character not found in Foundry.");
+  const low = String(name || "").toLowerCase();
+  let o = null;
+  if (ref) {
+    // An exact item from the content browser: { src: "world" | pack id, id }.
+    const doc = ref.src === "world" ? game.items.get(ref.id) : await game.packs.get(ref.src)?.getDocument(ref.id);
+    if (!doc || doc.documentName !== "Item") throw new Error("That item is no longer in Foundry.");
+    o = doc.toObject();
+  }
+  const own = o ? null : game.items.find((i) => i.name.toLowerCase() === low);
+  if (own) o = own.toObject();
+  if (!o && !ref) {
+    for (const pack of game.packs) {
+      if (pack.documentName !== "Item") continue;
+      try {
+        const hit = (await pack.getIndex()).find((e) => String(e.name).toLowerCase() === low);
+        if (!hit) continue;
+        const doc = await pack.getDocument(hit._id);
+        if (doc) {
+          o = doc.toObject();
+          break;
+        }
+      } catch {
+        // a pack that can't be read is skipped
+      }
+    }
+  }
+  const types = (globalThis.Item?.TYPES || Object.keys(game.documentTypes?.Item || {})).filter((t) => t !== "base");
+  const plain = ["misc", "item", "loot", "equipment", "gear"].find((t) => types.includes(t)) || types[0];
+  if (!o && !plain) throw new Error("This game system has no item type to give.");
+  if (!o) o = { name, type: plain, system: {} };
+  delete o._id;
+  const n = Math.max(1, Math.min(99, Math.round(Number(count) || 1)));
+  const counts = o.system && typeof o.system.quantity === "number";
+  const have = counts ? actor.items.find((i) => i.name === o.name && i.type === o.type && typeof i.system?.quantity === "number") : null;
+  if (have) {
+    await have.update({ "system.quantity": have.system.quantity + n });
+  } else if (counts) {
+    o.system.quantity = n;
+    await actor.createEmbeddedDocuments("Item", [o]);
+  } else {
+    await actor.createEmbeddedDocuments("Item", Array.from({ length: n }, () => foundry.utils.deepClone(o)));
+  }
+  await ChatMessage.create({
+    speaker: ChatMessage.getSpeaker({ actor }),
+    content: `<p>${label}: ${actor.name} gets ${n > 1 ? n + " x " : ""}${o.name}.</p>`.replace(/<(?!\/?p>)/g, "&lt;"),
+  });
+  return { name: o.name };
+}
+
+// ---------- Content browser ----------
+// The game system's items and creatures, for the DM in the 3D client: the
+// world's own documents and every compendium's. Another backend (no Foundry)
+// would offer the same five calls: listContent, contentEnemy, giveItem,
+// createItem and saveLoot/loadLoot.
+
+async function listContent({ kind, query, source, limit }) {
+  const docName = kind === "enemies" ? "Actor" : "Item";
+  const q = String(query || "").toLowerCase().trim();
+  // Only actors that can fight: in Mörk Borg creatures and followers (containers and
+  // misery trackers have no HP); in other systems anything but player characters.
+  const skipActor = (t) => (game.system.id === "morkborg" ? !["creature", "follower"].includes(t) : t === "character");
+  const out = [];
+  let total = 0;
+  const add = (src, id, name, type) => {
+    if (docName === "Actor" && skipActor(type)) return;
+    if (q && !String(name).toLowerCase().includes(q)) return;
+    total++;
+    out.push({ src, id, name: String(name).slice(0, 60), type: String(type || "").slice(0, 30) });
+  };
+  if (source !== "packs") {
+    for (const d of docName === "Actor" ? game.actors : game.items) add("world", d.id, d.name, d.type);
+  }
+  const packs = {};
+  if (source !== "world") {
+    for (const pack of game.packs) {
+      if (pack.documentName !== docName) continue;
+      try {
+        for (const e of await pack.getIndex({ fields: ["type"] })) add(pack.collection, e._id, e.name, e.type);
+        packs[pack.collection] = String(pack.metadata.label || pack.collection).slice(0, 40);
+      } catch {
+        // a pack that can't be read is skipped
+      }
+    }
+  }
+  out.sort((a, b) => a.name.localeCompare(b.name));
+  const max = Math.max(1, Math.min(200, Number(limit) || 150));
+  const used = new Set(out.slice(0, max).map((e) => e.src));
+  const types = (globalThis.Item?.TYPES || Object.keys(game.documentTypes?.Item || {})).filter((t) => t !== "base");
+  return {
+    kind, list: out.slice(0, max), total,
+    packs: Object.fromEntries(Object.entries(packs).filter(([k]) => used.has(k))),
+    itemTypes: kind === "items" ? types.slice(0, 40) : [],
+  };
+}
+
+// A creature for placing: a world actor as it is, or a compendium one imported
+// once into the "3D Enemies" folder (found again by its source). Returns its id.
+async function contentEnemy({ src, id }) {
+  if (src === "world") {
+    const a = game.actors.get(id);
+    if (!a) throw new Error("That creature is no longer in Foundry.");
+    if (a.type === "character" || !Number.isFinite(Number(a.system?.hp?.max))) {
+      throw new Error(`${a.name} can't be an enemy (a player character, or it has no HP).`);
+    }
+    return { id: a.id, name: a.name };
+  }
+  const pack = game.packs.get(src);
+  if (!pack || pack.documentName !== "Actor") throw new Error("That compendium is gone.");
+  const source = `Compendium.${pack.collection}.Actor.${id}`;
+  const had = game.actors.find((a) => a.getFlag("foundry3d", "sourceId") === source);
+  if (had) return { id: had.id, name: had.name };
+  const doc = await pack.getDocument(id);
+  if (!doc) throw new Error("That creature is not in the compendium any more.");
+  if (doc.type === "character" || !Number.isFinite(Number(doc.system?.hp?.max))) {
+    throw new Error(`${doc.name} can't be an enemy (a player character, or it has no HP).`);
+  }
+  let folder = game.folders.find((f) => f.type === "Actor" && f.name === "3D Enemies");
+  if (!folder) folder = await Folder.create({ name: "3D Enemies", type: "Actor" });
+  const o = game.actors.fromCompendium(doc); // drops id, folder, sort and ownership; keeps its source
+  o.folder = folder.id;
+  o.flags = { ...(o.flags || {}), foundry3d: { ...(o.flags?.foundry3d || {}), sourceId: source } };
+  const a = await Actor.create(o);
+  return { id: a.id, name: a.name };
+}
+
+// A new world item made by the DM in the 3D client (folder "3D Items").
+async function createItem({ name, type, description }) {
+  const types = (globalThis.Item?.TYPES || Object.keys(game.documentTypes?.Item || {})).filter((t) => t !== "base");
+  if (!types.includes(type)) throw new Error("Unknown item type: " + type);
+  let folder = game.folders.find((f) => f.type === "Item" && f.name === "3D Items");
+  if (!folder) folder = await Folder.create({ name: "3D Items", type: "Item" });
+  const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const data = { name, type, folder: folder.id };
+  if (description) data.system = { description: description.split(/\n\s*\n/).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("") };
+  let item;
+  try {
+    item = await Item.create(data);
+  } catch {
+    delete data.system; // a system without a description field
+    item = await Item.create(data);
+  }
+  return { src: "world", id: item.id, name: item.name, type: item.type };
+}
+
+// Items lying in a 3D scene (the DM's "Place in world"), kept with the scene's triggers.
+async function saveLoot({ fileName, loot }) {
+  let entry = game.journal.find((j) => j.getFlag("foundry3d", "logicFor") === fileName);
+  if (!entry) {
+    entry = await JournalEntry.create({
+      name: "3D triggers: " + fileName,
+      ownership: { default: 0 },
+      flags: { foundry3d: { logicFor: fileName } },
+    });
+  }
+  await entry.update({ "flags.foundry3d.loot": JSON.stringify(loot) });
+  return true;
+}
+
+async function loadLoot({ fileName }) {
+  const entry = game.journal.find((j) => j.getFlag("foundry3d", "logicFor") === fileName);
+  try {
+    const loot = JSON.parse(entry?.getFlag("foundry3d", "loot") || "[]");
+    if (Array.isArray(loot)) return loot;
+  } catch {
+    // damaged: none
+  }
+  return [];
+}
+
+async function checkSession() {
+  return {
+    ready: !!game.ready,
+    isGM: !!game.user?.isGM,
+    systemId: game.system?.id,
+    world: game.world?.title,
+    moduleActive: !!game.modules.get("foundry3d")?.active,
+    noCanvas: (() => {
+      try {
+        return !!game.settings.get("core", "noCanvas");
+      } catch {
+        return true; // setting not there in this Foundry version: skip it
+      }
+    })(),
+  };
+}
+
+async function disableCanvas() {
+  // The bot never needs to draw the map; skipping it saves a lot of CPU.
+  await game.settings.set("core", "noCanvas", true);
+}
+
+module.exports = {
+  saveAsset,
+  importApply,
+  syncScene,
+  enemyPlace,
+  enemyMove,
+  enemyDelete,
+  enemySetHp,
+  enemyAdjustHp,
+  attack,
+  combatStart,
+  combatState,
+  combatNext,
+  combatAdd,
+  combatEnd,
+  actorSnapshot,
+  actorRestore,
+  tokenPosition,
+  sheetData,
+  sheetAction,
+  saveLogic,
+  getLook,
+  setLook,
+  loadLogic,
+  triggerTest,
+  triggerHp,
+  giveItem,
+  listContent,
+  contentEnemy,
+  createItem,
+  saveLoot,
+  loadLoot,
+  ABILITIES,
+  joinCharacter,
+  moveToken,
+  setCheckpoint,
+  tokenVision,
+  getPositions,
+  hideToken,
+  rollAbility,
+  checkSession,
+  disableCanvas,
+  userInfo,
+  listScenes,
+  listTextures,
+  getMacros,
+  setMacros,
+  actorAbilities,
+  macroChat,
+  enemyAttack,
+  actorAdjustHp,
+  enemySheet,
+  enemyMorale,
+  saveScene,
+  loadScene,
+  scenePath,
+};

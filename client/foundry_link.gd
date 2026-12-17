@@ -1,0 +1,291 @@
+extends Node
+# Logs into a Foundry server without a browser, the way Foundry's own join page
+# does, then keeps Foundry's Socket.IO connection open to exchange messages with
+# the rules bot (through the "foundry3d" module). No extra ports are needed.
+#
+# Steps: GET /join (session cookie) -> socket asks "getJoinData" (user list)
+#        -> POST /join (log in) -> new socket with the logged-in session.
+#
+# This speaks Foundry's unofficial connection protocol, so a Foundry update can
+# break it. The places most likely to change are marked "FOUNDRY PROTOCOL".
+
+signal users_received(users: Array)   # [{id, name, active, gm}]
+signal logged_in(user_id: String)
+signal module_message(data: Dictionary)
+signal failed(message: String)
+signal disconnected
+
+const MODULE_EVENT := "module.foundry3d"
+const GAMEMASTER_ROLE := 4
+
+var base_url := ""
+var session := ""
+var user_id := ""
+
+var _ws: WebSocketPeer = null
+var _mode := ""          # "users" while reading the user list, "game" once logged in
+var _was_open := false
+var _next_ack := 1
+var _acks := {}          # ack id -> Callable
+
+
+# ---------------- Public ----------------
+
+func fetch_users(url_text: String) -> void:
+	close()
+	base_url = _normalize(url_text)
+	session = ""
+	user_id = ""
+	var http := _new_http()
+	http.max_redirects = 0
+	http.request_completed.connect(func(result, code, headers, _body):
+		http.queue_free()
+		if result != HTTPRequest.RESULT_SUCCESS:
+			failed.emit("Could not reach " + base_url + ". Check the address.")
+			return
+		if code >= 300 and code < 400:
+			failed.emit("No game world is running on that Foundry server. Launch the world first.")
+			return
+		if code != 200:
+			failed.emit("That address answered with error %d. Is it a Foundry server?" % code)
+			return
+		session = _session_from(headers)
+		if session == "":
+			failed.emit("That address didn't behave like a Foundry server (no session).")
+			return
+		_open_socket("users"))
+	if http.request(base_url + "/join") != OK:
+		failed.emit("Could not start connecting to " + base_url + ".")
+
+
+# `id` may be empty when Foundry didn't send a user list and the player typed a name.
+func login(id: String, user_name: String, password: String) -> void:
+	close()
+	# FOUNDRY PROTOCOL: the join form's fields. v14 posts username + userId;
+	# older builds used userid. All are sent so every build finds the user.
+	var fields := {"action": "join", "username": user_name, "password": password}
+	if id != "":
+		fields["userId"] = id
+		fields["userid"] = id
+	var body := JSON.stringify(fields)
+	var headers := PackedStringArray([
+		"Content-Type: application/json",
+		"Accept: application/json",
+		"Cookie: session=" + session,
+		"Origin: " + base_url,
+	])
+	var http := _new_http()
+	http.request_completed.connect(func(result, code, resp_headers, resp_body):
+		http.queue_free()
+		if result != HTTPRequest.RESULT_SUCCESS:
+			failed.emit("Lost contact with the Foundry server while logging in.")
+			return
+		var data = JSON.parse_string(resp_body.get_string_from_utf8())
+		var ok: bool = code == 200 and data is Dictionary and str(data.get("status", "")) == "success"
+		if not ok:
+			var msg := "Login failed. Check the password."
+			if data is Dictionary and data.has("message"):
+				msg = "Login failed: " + str(data["message"])
+			failed.emit(msg)
+			return
+		# Foundry 14.371+ gives a new session cookie on login; older builds keep the old one.
+		var fresh := _session_from(resp_headers)
+		if fresh != "":
+			session = fresh
+		_open_socket("game"))
+	if http.request(base_url + "/join", headers, HTTPClient.METHOD_POST, body) != OK:
+		failed.emit("Could not send the login.")
+
+
+func send_module(data: Dictionary) -> void:
+	_emit(MODULE_EVENT, [data])
+
+
+# Bytes still waiting to go out (big uploads are sent a piece at a time).
+func outbound_buffered() -> int:
+	return _ws.get_current_outbound_buffered_amount() if _ws != null else 0
+
+
+func close() -> void:
+	if _ws != null:
+		_ws.close()
+	_ws = null
+	_mode = ""
+	_was_open = false
+	_acks.clear()
+
+
+# ---------------- Socket.IO over WebSocket ----------------
+
+func _open_socket(mode: String) -> void:
+	_mode = mode
+	_was_open = false
+	_ws = WebSocketPeer.new()
+	# FOUNDRY PROTOCOL: v14 reads the session from the cookie, v13 from the query.
+	_ws.handshake_headers = PackedStringArray([
+		"Cookie: session=" + session,
+		"Origin: " + base_url,
+	])
+	var ws_url := base_url.replace("https://", "wss://").replace("http://", "ws://")
+	ws_url += "/socket.io/?EIO=4&transport=websocket&session=" + session.uri_encode()
+	if _ws.connect_to_url(ws_url) != OK:
+		_ws = null
+		failed.emit("Could not open Foundry's connection.")
+
+
+func _process(_delta: float) -> void:
+	if _ws == null:
+		return
+	_ws.poll()
+	var state := _ws.get_ready_state()
+	if state == WebSocketPeer.STATE_OPEN:
+		_was_open = true
+		while _ws != null and _ws.get_available_packet_count() > 0:
+			_on_packet(_ws.get_packet().get_string_from_utf8())
+	elif state == WebSocketPeer.STATE_CLOSED:
+		var mode := _mode
+		var had_opened := _was_open
+		_ws = null
+		_mode = ""
+		if mode == "game" and had_opened:
+			disconnected.emit()
+		elif mode == "users" and had_opened:
+			failed.emit("Foundry closed the connection before sending its user list.")
+		elif not had_opened:
+			failed.emit("Foundry refused the connection.")
+
+
+func _on_packet(text: String) -> void:
+	if text.begins_with("0"):          # Engine.IO open -> join the default namespace
+		_ws.send_text("40")
+	elif text == "2":                  # Engine.IO ping -> pong
+		_ws.send_text("3")
+	elif text.begins_with("40"):       # namespace joined
+		if _mode == "users":
+			# FOUNDRY PROTOCOL: the join page asks for its user list like this.
+			_emit("getJoinData", [], func(args: Array): _on_join_data(args))
+			# If Foundry never answers, let the player type their name instead.
+			var ws_now := _ws
+			get_tree().create_timer(8.0).timeout.connect(func():
+				if _ws == ws_now and _mode == "users":
+					close()
+					users_received.emit([]))
+	elif text.begins_with("44"):       # connect error
+		failed.emit("Foundry refused the connection: " + text.substr(2))
+	elif text.begins_with("42"):       # event from the server
+		var arr = _parse_array(text.substr(2))
+		if arr is Array and arr.size() > 0:
+			_on_event(str(arr[0]), arr.slice(1))
+	elif text.begins_with("43"):       # answer to one of our requests
+		var rest := text.substr(2)
+		var digits := ""
+		while rest.length() > 0 and rest[0] >= "0" and rest[0] <= "9":
+			digits += rest[0]
+			rest = rest.substr(1)
+		var args = JSON.parse_string(rest)
+		var id := int(digits)
+		if _acks.has(id):
+			var cb: Callable = _acks[id]
+			_acks.erase(id)
+			cb.call(args if args is Array else [])
+
+
+func _on_event(event_name: String, args: Array) -> void:
+	if event_name == "session" and _mode == "game":
+		# FOUNDRY PROTOCOL: a logged-in socket is told its user id here.
+		var info = args[0] if args.size() > 0 else null
+		var id := ""
+		if info is Dictionary and info.get("userId") != null:
+			id = str(info["userId"])
+		if id == "":
+			failed.emit("Foundry didn't accept the login on the connection. Try again.")
+			close()
+			return
+		user_id = id
+		logged_in.emit(user_id)
+	elif event_name == MODULE_EVENT and args.size() > 0 and args[0] is Dictionary:
+		module_message.emit(args[0])
+
+
+func _on_join_data(args: Array) -> void:
+	var data = args[0] if args.size() > 0 else null
+	close()
+	if not data is Dictionary:
+		failed.emit("Foundry didn't send its user list.")
+		return
+	var active_ids := []
+	for a in data.get("activeUsers", []):
+		active_ids.append(str(a))
+	var users := []
+	for u in data.get("users", []):
+		if not u is Dictionary:
+			continue
+		# Gamemaster users get the DM layer instead of a character. The rules bot is
+		# one too; it shows as "already logged in".
+		var gm := int(u.get("role", 0)) >= GAMEMASTER_ROLE
+		var id := str(u.get("_id", u.get("id", "")))
+		if id == "":
+			continue
+		users.append({
+			"id": id,
+			"name": str(u.get("name", "?")),
+			"active": active_ids.has(id) or bool(u.get("active", false)),
+			"gm": gm,
+		})
+	users_received.emit(users)
+
+
+func _emit(event_name: String, args: Array, on_answer = null) -> void:
+	if _ws == null or _ws.get_ready_state() != WebSocketPeer.STATE_OPEN:
+		return
+	var payload := [event_name]
+	payload.append_array(args)
+	var prefix := "42"
+	if on_answer is Callable:
+		var id := _next_ack
+		_next_ack += 1
+		_acks[id] = on_answer
+		prefix += str(id)
+	_ws.send_text(prefix + JSON.stringify(payload))
+
+
+# ---------------- Helpers ----------------
+
+func _parse_array(text: String):
+	# Skip an ack id if the server asks for one (digits before the JSON array).
+	var i := 0
+	while i < text.length() and text[i] >= "0" and text[i] <= "9":
+		i += 1
+	return JSON.parse_string(text.substr(i))
+
+
+func _session_from(headers: PackedStringArray) -> String:
+	for h in headers:
+		if not h.to_lower().begins_with("set-cookie:"):
+			continue
+		for part in h.substr(11).split(";"):
+			var p := part.strip_edges()
+			if p.begins_with("session="):
+				return p.substr(8)
+	return ""
+
+
+func _new_http() -> HTTPRequest:
+	var http := HTTPRequest.new()
+	add_child(http)
+	return http
+
+
+# "foundry.example.com" -> "http://foundry.example.com"; drops "/join", "/game" and trailing slashes.
+func _normalize(text: String) -> String:
+	var t := text.strip_edges()
+	if t == "":
+		t = "http://localhost:30000"
+	if not (t.begins_with("http://") or t.begins_with("https://")):
+		t = "http://" + t
+	for suffix in ["/join", "/game"]:
+		if t.ends_with(suffix):
+			t = t.substr(0, t.length() - suffix.length())
+	while t.ends_with("/"):
+		t = t.substr(0, t.length() - 1)
+	return t

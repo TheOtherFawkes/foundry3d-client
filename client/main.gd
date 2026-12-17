@@ -1,0 +1,2061 @@
+extends Node3D
+# Player client: log into Foundry as your pre-made user, see your token and the
+# other players on a grid, move, and roll through the rules bot.
+#
+# The login only says who you are. The rules bot (a GM in Foundry) does the rest:
+# it places and moves tokens and makes the rolls. All messages go through
+# Foundry's own connection, so no extra ports are needed.
+#
+# 1 Godot unit = 1 Foundry grid square. Godot X/Z map to Foundry x/y.
+
+const FoundryLink := preload("res://foundry_link.gd")
+const DmMode := preload("res://dm_mode.gd")
+const SceneView := preload("res://scene_view.gd")
+const Avatar := preload("res://avatar.gd")
+const Effects := preload("res://effects.gd")
+const Sheet := preload("res://sheet.gd")
+const UiPanels := preload("res://ui_panels.gd")
+const Sounds := preload("res://sounds.gd")
+const LookEditor := preload("res://look_editor.gd")
+const MacroEditor := preload("res://macro_editor.gd")
+const SheetImport := preload("res://sheet_import.gd")
+const CustomModels := preload("res://custom_models.gd")
+const Parts := preload("res://character_parts.gd")
+const BotRunner := preload("res://bot_runner.gd")
+const LAUNCH_FILE := "user://launch.cfg"  # last URL, GM/bot user names and passwords per server
+
+const MOVE_SPEED := 4.0        # grid squares per second
+const TURN_SPEED := 2.2        # radians per second (left/right arrows)
+const MOUSE_SENS := 0.0025     # radians per pixel of mouse movement (mouse-look)
+const PITCH_LIMIT := 1.4       # how far up or down the player can look
+const EYE_HEIGHT := 0.85       # first-person camera height, in grid squares
+const BODY_RADIUS := 0.25      # how close to a wall a character can get, in grid squares
+const FALL_SPEED := 7.0        # metres per second, off a ledge
+const SEND_INTERVAL := 0.2     # send our recorded path to the bot 5 times a second
+const SAMPLE_INTERVAL := 0.1   # record our position 10 times a second
+const PLAYBACK_DELAY := 0.25   # extra buffer before replaying another player's path
+const CATCH_UP_SAMPLES := 6    # replay faster when more than this many samples are queued
+const MAX_QUEUED_SAMPLES := 40 # drop the oldest samples beyond this (about 4 s)
+const BOT_TIMEOUT := 60.0      # seconds to wait for the rules bot to answer a join
+const JOIN_RESEND := 6.0       # ask again this often while waiting (a busy bot can miss the first ask)
+const ABILITIES := ["strength", "agility", "presence", "toughness"]
+const MELEE_REACH := 1.6       # grid squares, centre to centre (next square, diagonals too)
+const RANGED_REACH := 30.0
+const ENEMY_SPEED := 4.0       # how fast enemies glide to where the DM put them
+const ATTACK_COOLDOWN := 1.0   # seconds between a player's attacks
+
+const GRID_SHADER := """
+shader_type spatial;
+render_mode unshaded;
+varying vec3 world_pos;
+void vertex() {
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+void fragment() {
+	vec2 d = abs(fract(world_pos.xz) - 0.5) / fwidth(world_pos.xz);  // lines on square edges (x.5)
+	float line = 1.0 - min(min(d.x, d.y), 1.0);
+	ALBEDO = mix(vec3(0.16, 0.16, 0.18), vec3(0.5, 0.5, 0.55), line);
+}
+"""
+
+var link: Node
+var sheet: Sheet               # character sheet (C) and hotbar (1-0)
+var panels: UiPanels           # movable, hideable UI panels (F1 lists them)
+var sounds: Sounds             # sounds that triggers play
+var say_label: Label           # big text from triggers (SAY)
+var use_spots := {}            # "x,z" square -> hint text, from WHEN player USES triggers
+var world_props := []          # objects scripts placed in the shown scene (PLACE)
+var loot := []                 # items the DM laid in the shown scene: [{id, name, count, x, z, y, look}]
+var _last_use_ms := 0
+var use_label: Label           # "E: open the door" when something usable is near
+var macro_editor               # M: the player's macros (macro_editor.gd)
+var sheet_import               # "Import sheet..." on the sheet (sheet_import.gd)
+var models                     # imported, auto-rigged character models (custom_models.gd)
+var world_environment: Environment  # the sky lives here (scene_view.set_sky)
+var sun_light: DirectionalLight3D
+var say_timer := 0.0
+
+# Character looks (character_parts.gd): saved on the actor in Foundry, sent to all.
+var looks := {}                # user id -> look (or {} for "not chosen yet")
+var my_look := {}              # our own saved look ({} = the default from our name)
+var look_editor: LookEditor    # V opens it
+var preview: Avatar            # our character, shown while the editor is open
+var preview_yaw := 0.0
+var preview_pending = null     # the newest look to show (applied a few times a second)
+var preview_timer := 0.0
+var look_saving := false
+var dm: Node3D                 # DM layer, active when a Gamemaster user logs in
+var view: SceneView            # the 3D scene (floors and walls), shared by players and DM
+var scene_request: HTTPRequest # the scene download in progress, if any
+var scene_label: Label
+var is_dm := false
+var joined := false
+var start_check := false       # check our start spot once the scene has loaded
+var start_fallbacks: Array = [] # from "joined": last checkpoint, spawn point
+var waiting_for_bot := -1.0    # counts down while waiting for "joined"; -1 = not waiting
+var join_resend := 0.0         # counts down to asking the rules bot again
+var send_timer := 0.0
+var last_sent := Vector2(INF, INF)
+var last_sent_yaw := INF
+var last_sent_y := 0.0
+var sample_timer := 0.0
+var path_buffer: Array = []    # our positions recorded since the last send, [[x, z, facing], ...]
+var users: Array = []          # from Foundry's user list
+
+var token: Node3D              # our own character
+var token_label: Label3D
+var camera: Camera3D
+var others := {}               # user id -> {node, from, to, yaw_from, yaw_to, t, queue, hold, last_path}
+var enemies := {}              # token id -> {node, name, kind, target, rot, hp, max_hp, dead}
+var weapon := {"name": "Fists", "ranged": false}  # what we attack with (from the rules bot)
+var attack_wait := 0.0         # > 0 while an attack is on its way or cooling down
+
+# Turn-based mode (the rules bot runs it through Foundry's combat tracker)
+var turn_active := false
+var my_turn := false
+var turn_id := -1
+var turn_allowance := 0.0      # squares we may move this turn
+var turn_used := 0.0           # squares moved so far this turn
+var turn_attacked := false     # one attack per turn
+var turn_waiting := false      # sent "end turn" or "reset turn": hold still until the bot answers
+var turn_label: Label
+var move_ring: MeshInstance3D  # shows how far we can still move
+var ring_mesh: TorusMesh
+
+var start_panel: PanelContainer   # first screen: Join as GM / Join as Player
+var join_role := "player"         # "gm" or "player", picked on the first screen
+var bot: BotRunner                # starts the rules bot for "Join as GM"
+var gm_panel: PanelContainer      # GM login: bot user + your GM user
+var gm_bot_pick: OptionButton
+var gm_bot_password: LineEdit
+var gm_user_pick: OptionButton
+var gm_password: LineEdit
+var gm_status: Label
+var gm_users: Array = []          # the Gamemaster users from Foundry
+var gm_target := {}               # the GM user we log in once the bot is up
+var launch := ConfigFile.new()
+var quality_pick: OptionButton   # launch screen: graphics quality (F2 cycles in game)
+var connect_panel: PanelContainer
+var url_edit: LineEdit
+var connect_status: Label
+var user_panel: PanelContainer
+var user_list: ItemList
+var name_label: Label
+var name_edit: LineEdit
+var password_edit: LineEdit
+var user_status: Label
+var hud: Control               # holds the in-game panels
+var look_mode := true          # mouse-look: the mouse turns the view (Tab frees it for the UI)
+var look_pitch := 0.0          # looking up (+) or down (-); the camera's own, not synced
+var crosshair: Label           # centre mark while mouse-look is on
+var info_label: Label
+var roll_label: Label
+
+
+func _ready() -> void:
+	link = FoundryLink.new()
+	add_child(link)
+	link.users_received.connect(_on_users_received)
+	link.logged_in.connect(_on_logged_in)
+	link.module_message.connect(_on_module_message)
+	link.failed.connect(_on_failed)
+	link.disconnected.connect(_on_disconnected)
+	panels = UiPanels.new()
+	add_child(panels)
+	sounds = Sounds.new()
+	add_child(sounds)
+	_build_world()
+	_build_ui()
+	view = SceneView.new()
+	view.env = world_environment
+	view.sun = sun_light
+	add_child(view)
+	view.fx.sounds = sounds
+	dm = DmMode.new()
+	dm.view = view
+	dm.camera = camera
+	dm.send = _send
+	dm.panels = panels
+	dm.link = link
+	sheet = Sheet.new()
+	sheet.run_action = _run_action
+	sheet.panels = panels
+	add_child(sheet)
+	macro_editor = MacroEditor.new()
+	macro_editor.send = _send
+	add_child(macro_editor)
+	sheet_import = SheetImport.new()
+	sheet_import.send = _send
+	sheet_import.link = link
+	sheet_import.on_status = sheet.set_status
+	add_child(sheet_import)
+	sheet.open_import = sheet_import.open_file
+	models = CustomModels.new()
+	models.send = _send
+	models.link = link
+	add_child(models)
+	look_editor = LookEditor.new()
+	look_editor.panels = panels
+	look_editor.models = models
+	add_child(look_editor)
+	models.import_done.connect(look_editor.on_import_done)
+	models.upload_status.connect(look_editor.set_status)
+	look_editor.changed.connect(func(l: Dictionary): preview_pending = l)
+	look_editor.saved.connect(func(l: Dictionary):
+		look_saving = true
+		var model := str(l.get("model", ""))
+		if model == "":
+			_send({"type": "look-set", "look": l})
+		else:
+			# Everyone downloads the model from Foundry, so it goes there first.
+			models.upload(model, func(): _send({"type": "look-set", "look": l})))
+	look_editor.cancelled.connect(_close_look_editor)
+	dm.enemies = enemies
+	dm.others = others
+	add_child(dm)
+	bot = BotRunner.new()
+	add_child(bot)
+	bot.status.connect(func(t: String): gm_status.text = t)
+	bot.ready_to_join.connect(_on_bot_ready)
+	bot.failed.connect(_on_bot_failed)
+	launch.load(LAUNCH_FILE)
+	url_edit.text = str(launch.get_value("last", "url", ""))
+	_set_quality(int(launch.get_value("graphics", "quality", 1)), false)
+	_show_only(start_panel)
+
+
+# ---------------- 3D world ----------------
+
+func _build_world() -> void:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.07, 0.07, 0.09)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.6, 0.6, 0.6)
+	var world_env := WorldEnvironment.new()
+	world_env.environment = env
+	add_child(world_env)
+	world_environment = env
+
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-55, 30, 0)
+	add_child(sun)
+	sun_light = sun
+
+	var floor_mesh := PlaneMesh.new()
+	floor_mesh.size = Vector2(100, 100)
+	var grid_mat := ShaderMaterial.new()
+	var shader := Shader.new()
+	shader.code = GRID_SHADER
+	grid_mat.shader = shader
+	var floor_node := MeshInstance3D.new()
+	floor_node.mesh = floor_mesh
+	floor_node.material_override = grid_mat
+	add_child(floor_node)
+
+	token = _make_avatar(Color(0.85, 0.75, 0.1))  # Mörk Borg yellow
+	token_label = token.get_node("Label")
+	token.visible = false
+	add_child(token)
+
+	camera = Camera3D.new()
+	add_child(camera)
+	_update_camera()
+
+
+func _make_avatar(color: Color) -> Node3D:
+	var avatar := Node3D.new()
+	var body := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.35
+	cyl.bottom_radius = 0.35
+	cyl.height = 1.0
+	body.mesh = cyl
+	body.position.y = 0.5
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	body.material_override = mat
+	avatar.add_child(body)
+	var label := Label3D.new()
+	label.name = "Label"
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.position.y = 1.4
+	label.font_size = 48
+	avatar.add_child(label)
+	return avatar
+
+
+# Players see the world in first person from their character's eyes.
+# token.rotation.y is the way the character faces (0 = towards -Z, "north").
+func _nums(d: Dictionary, keys: Array) -> bool:
+	for k in keys:
+		if not (d.get(k) is float or d.get(k) is int):
+			return false
+	return true
+
+
+func _set_quality(q: int, save: bool) -> void:
+	q = clampi(q, 0, 2)
+	view.fx.quality = q
+	view.fx.dirty = true
+	view.fx.apply_env()
+	if quality_pick != null:
+		quality_pick.select(q)
+	if save:
+		launch.set_value("graphics", "quality", q)
+		launch.save(LAUNCH_FILE)
+
+
+func _update_camera() -> void:
+	camera.position = token.position + Vector3(0, EYE_HEIGHT, 0)
+	camera.rotation = Vector3(look_pitch, token.rotation.y, 0)
+	if view != null:
+		view.fx.set_eyes(camera.position)
+
+
+# ---------------- UI ----------------
+
+func _build_ui() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+
+	# First screen: GM or player
+	var box := _make_panel(layer, true)
+	start_panel = _panel_of(box)
+	_add_label(box, "3D Foundry")
+	_add_button(box, "Join as GM", func(): _pick_role("gm"))
+	_add_button(box, "Join as Player", func(): _pick_role("player"))
+	var qrow := HBoxContainer.new()
+	box.add_child(qrow)
+	var ql := Label.new()
+	ql.text = "Graphics"
+	qrow.add_child(ql)
+	quality_pick = OptionButton.new()
+	for q in ["Low (weak PCs)", "Medium", "High"]:
+		quality_pick.add_item(q)
+	quality_pick.tooltip_text = "How many lights shine and cast shadows at once. F2 changes it in the game."
+	quality_pick.item_selected.connect(func(i): _set_quality(i, true))
+	qrow.add_child(quality_pick)
+
+	# Connect screen
+	box = _make_panel(layer, true)
+	connect_panel = _panel_of(box)
+	_add_label(box, "Foundry server URL")
+	url_edit = LineEdit.new()
+	url_edit.placeholder_text = "http://localhost:30000"
+	url_edit.custom_minimum_size = Vector2(360, 0)
+	url_edit.text_submitted.connect(func(_t): _on_connect_pressed())
+	box.add_child(url_edit)
+	_add_button(box, "Connect", _on_connect_pressed)
+	_add_button(box, "Back", func(): _show_only(start_panel))
+	connect_status = _add_label(box, "")
+
+	# GM screen: the rules bot's user and your own GM user. Filled in from Foundry's
+	# Gamemaster users; skipped next time once both passwords are remembered.
+	box = _make_panel(layer, true)
+	gm_panel = _panel_of(box)
+	_add_label(box, "Rules bot user (a second Gamemaster user)")
+	gm_bot_pick = OptionButton.new()
+	box.add_child(gm_bot_pick)
+	gm_bot_password = LineEdit.new()
+	gm_bot_password.secret = true
+	gm_bot_password.placeholder_text = "Bot password (empty if none)"
+	box.add_child(gm_bot_password)
+	_add_label(box, "Your GM user")
+	gm_user_pick = OptionButton.new()
+	box.add_child(gm_user_pick)
+	gm_password = LineEdit.new()
+	gm_password.secret = true
+	gm_password.placeholder_text = "Your password (empty if none)"
+	gm_password.text_submitted.connect(func(_t): _on_gm_join_pressed())
+	box.add_child(gm_password)
+	_add_label(box, "Passwords are remembered on this computer.")
+	_add_button(box, "Start bot and join", _on_gm_join_pressed)
+	_add_button(box, "Back", _on_back_pressed)
+	gm_status = _add_label(box, "")
+	gm_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	gm_status.custom_minimum_size = Vector2(360, 0)
+
+	# User screen: pick your pre-made Foundry user
+	box = _make_panel(layer, true)
+	user_panel = _panel_of(box)
+	_add_label(box, "Pick your Foundry user")
+	user_list = ItemList.new()
+	user_list.custom_minimum_size = Vector2(360, 200)
+	user_list.item_activated.connect(func(_i): _on_join_pressed())
+	box.add_child(user_list)
+	# Shown only if Foundry doesn't send its user list: type the name instead.
+	name_label = _add_label(box, "Your Foundry user name")
+	name_edit = LineEdit.new()
+	name_edit.text_submitted.connect(func(_t): _on_join_pressed())
+	box.add_child(name_edit)
+	_add_label(box, "Password (leave empty if it has none)")
+	password_edit = LineEdit.new()
+	password_edit.secret = true
+	password_edit.text_submitted.connect(func(_t): _on_join_pressed())
+	box.add_child(password_edit)
+	_add_button(box, "Join", _on_join_pressed)
+	_add_button(box, "Back", _on_back_pressed)
+	user_status = _add_label(box, "")
+
+	# In-game HUD: three panels the player can move or hide (F1).
+	hud = Control.new()
+	hud.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(hud)
+	box = _make_panel(hud, false)
+	info_label = _add_label(box, "")
+	for ability in ABILITIES:
+		var b := _add_button(box, "Test " + ability.capitalize(), func(): _roll(ability))
+		b.focus_mode = Control.FOCUS_NONE  # keep arrow keys for movement
+	panels.register(_panel_of(box), "player.character", "Character", box)
+	box = _make_panel(hud, false)
+	var msg_panel := _panel_of(box)
+	msg_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
+	msg_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	box.custom_minimum_size = Vector2(240, 0)
+	roll_label = _add_label(box, "")
+	roll_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	roll_label.custom_minimum_size = Vector2(240, 0)
+	scene_label = _add_label(box, "")
+	turn_label = _add_label(box, "")
+	panels.register(msg_panel, "player.messages", "Messages", box)
+	box = _make_panel(hud, false)
+	var keys_panel := _panel_of(box)
+	keys_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE, 12)
+	keys_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_add_label(box, "Mouse: look around   W/S: forward/back   A/D: step sideways\nTab: free the mouse for buttons (Tab again to look)\nClick an enemy to attack (aim with the centre mark)\nC: character sheet   1-0: hotbar\nM: macros   V: change your look\nF1: show, hide or reset panels")
+	panels.register(keys_panel, "player.keys", "Keys", box)
+	crosshair = Label.new()
+	crosshair.text = "+"
+	crosshair.add_theme_font_size_override("font_size", 22)
+	crosshair.add_theme_color_override("font_color", Color(1, 1, 1, 0.8))
+	crosshair.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	crosshair.add_theme_constant_override("outline_size", 4)
+	crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	crosshair.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	crosshair.grow_vertical = Control.GROW_DIRECTION_BOTH
+	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	crosshair.visible = false
+	hud.add_child(crosshair)
+
+	# Big messages from triggers (SAY), top centre.
+	say_label = Label.new()
+	say_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 90)
+	say_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	say_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	say_label.add_theme_font_size_override("font_size", 28)
+	say_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	say_label.add_theme_constant_override("outline_size", 8)
+	say_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	say_label.visible = false
+	layer.add_child(say_label)
+	use_label = Label.new()
+	use_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
+	use_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	use_label.position.y += 60
+	use_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	use_label.add_theme_font_size_override("font_size", 18)
+	use_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	use_label.add_theme_constant_override("outline_size", 6)
+	use_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	use_label.visible = false
+	hud.add_child(use_label)
+
+
+func _make_panel(parent: Node, centered: bool) -> VBoxContainer:
+	var panel := PanelContainer.new()
+	if centered:
+		panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
+		panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	else:
+		panel.position = Vector2(12, 12)
+	parent.add_child(panel)
+	var margin := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 12)
+	panel.add_child(margin)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	margin.add_child(box)
+	return box
+
+
+func _add_label(parent: Node, text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	parent.add_child(l)
+	return l
+
+
+func _add_button(parent: Node, text: String, action: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.pressed.connect(action)
+	parent.add_child(b)
+	return b
+
+
+func _show_only(panel: Control) -> void:
+	for p in [start_panel, connect_panel, gm_panel, user_panel, hud]:
+		p.visible = (p == panel)
+
+
+# Panels sit inside a MarginContainer; this returns the PanelContainer.
+func _panel_of(box: VBoxContainer) -> PanelContainer:
+	return box.get_parent().get_parent()
+
+
+# ---------------- Buttons ----------------
+
+func _pick_role(role: String) -> void:
+	join_role = role
+	connect_status.text = ""
+	_show_only(connect_panel)
+	url_edit.grab_focus()
+
+
+func _on_connect_pressed() -> void:
+	launch.set_value("last", "url", url_edit.text.strip_edges())
+	launch.save(LAUNCH_FILE)
+	connect_status.text = "Connecting ..."
+	link.fetch_users(url_edit.text)
+
+
+func _on_back_pressed() -> void:
+	link.close()
+	connect_status.text = ""
+	_show_only(connect_panel)
+
+
+func _on_join_pressed() -> void:
+	if users.is_empty():
+		var typed := name_edit.text.strip_edges()
+		if typed == "":
+			user_status.text = "Type your Foundry user name first."
+			return
+		user_status.text = "Logging in as " + typed + " ..."
+		link.login("", typed, password_edit.text)
+		return
+	var sel := user_list.get_selected_items()
+	if sel.is_empty():
+		user_status.text = "Select your user first."
+		return
+	var u: Dictionary = users[int(user_list.get_item_metadata(sel[0]))]
+	if u["active"]:
+		user_status.text = str(u["name"]) + " is already logged in somewhere else."
+		return
+	user_status.text = "Logging in as " + str(u["name"]) + " ..."
+	link.login(str(u["id"]), str(u["name"]), password_edit.text)
+
+
+# ---------------- Join as GM ----------------
+
+func _launch_section() -> String:
+	return "server " + url_edit.text.strip_edges().trim_suffix("/")
+
+
+func _show_gm_login(list: Array) -> void:
+	gm_users = list.filter(func(u): return u.get("gm", false))
+	connect_status.text = ""
+	if gm_users.size() < 2:
+		connect_status.text = "Join as GM needs two Gamemaster users in Foundry: yours and one for the rules bot (e.g. RulesBot)."
+		_show_only(connect_panel)
+		return
+	var sec := _launch_section()
+	var saved_bot := str(launch.get_value(sec, "bot_user", ""))
+	var saved_gm := str(launch.get_value(sec, "gm_user", ""))
+	# The bot: the remembered one, else a GM user with "bot" in its name, else the first.
+	var bot_i := -1
+	for i in gm_users.size():
+		var n := str(gm_users[i]["name"])
+		if n == saved_bot or (bot_i < 0 and saved_bot == "" and n.to_lower().contains("bot")):
+			bot_i = i
+	bot_i = maxi(bot_i, 0)
+	# You: the remembered one, else the first other GM user.
+	var gm_i := -1
+	for i in gm_users.size():
+		if i != bot_i and (gm_i < 0 or str(gm_users[i]["name"]) == saved_gm):
+			gm_i = i
+	gm_bot_pick.clear()
+	gm_user_pick.clear()
+	for u in gm_users:
+		var label := str(u["name"]) + ("   (already logged in)" if u["active"] else "")
+		gm_bot_pick.add_item(label)
+		gm_user_pick.add_item(label)
+	gm_bot_pick.select(bot_i)
+	gm_user_pick.select(gm_i)
+	var has_saved := launch.has_section_key(sec, "bot_password") and launch.has_section_key(sec, "gm_password")
+	gm_bot_password.text = str(launch.get_value(sec, "bot_password", ""))
+	gm_password.text = str(launch.get_value(sec, "gm_password", ""))
+	gm_status.text = ""
+	_show_only(gm_panel)
+	# Seen this server before with the same users: go straight in.
+	if has_saved and str(gm_users[bot_i]["name"]) == saved_bot and str(gm_users[gm_i]["name"]) == saved_gm:
+		_on_gm_join_pressed()
+
+
+func _on_gm_join_pressed() -> void:
+	var b: Dictionary = gm_users[gm_bot_pick.selected]
+	var me: Dictionary = gm_users[gm_user_pick.selected]
+	if b == me:
+		gm_status.text = "The bot and you need different users."
+		return
+	if me["active"]:
+		gm_status.text = str(me["name"]) + " is already logged in somewhere else."
+		return
+	var sec := _launch_section()
+	launch.set_value(sec, "bot_user", b["name"])
+	launch.set_value(sec, "bot_password", gm_bot_password.text)
+	launch.set_value(sec, "gm_user", me["name"])
+	launch.set_value(sec, "gm_password", gm_password.text)
+	launch.save(LAUNCH_FILE)
+	gm_target = me
+	if b["active"] or bot.running():
+		# The bot is already in Foundry (started earlier, or by hand).
+		_on_bot_ready()
+	else:
+		bot.start(link.base_url, str(b["name"]), gm_bot_password.text)
+
+
+func _on_bot_ready() -> void:
+	if gm_target.is_empty():
+		return
+	gm_status.text = "Rules bot is in. Logging in as " + str(gm_target["name"]) + " ..."
+	user_status.text = ""
+	link.login(str(gm_target["id"]), str(gm_target["name"]), gm_password.text)
+	gm_target = {}
+
+
+func _on_bot_failed(message: String) -> void:
+	gm_target = {}
+	if hud.visible:
+		roll_label.text = message
+	else:
+		gm_status.text = message
+		_show_only(gm_panel)
+
+
+# ---------------- Foundry link ----------------
+
+func _on_users_received(list: Array) -> void:
+	if join_role == "gm":
+		_show_gm_login(list)
+		return
+	# Players only see player users (the DM and the rules bot are Gamemasters).
+	list = list.filter(func(u): return not u.get("gm", false))
+	users = list
+	user_list.clear()
+	for i in users.size():
+		var u: Dictionary = users[i]
+		var label := str(u["name"])
+		if u["active"]:
+			label += "   (already logged in)"
+		var idx := user_list.add_item(label)
+		user_list.set_item_metadata(idx, i)
+	var has_list := users.size() > 0
+	user_list.visible = has_list
+	name_label.visible = not has_list
+	name_edit.visible = not has_list
+	name_edit.text = ""
+	user_status.text = ""
+	password_edit.text = ""
+	connect_status.text = ""
+	_show_only(user_panel)
+
+
+func _on_logged_in(_user_id: String) -> void:
+	view.tex.base_url = link.base_url  # custom textures come from this Foundry server
+	view.tex.session = link.session
+	models.base_url = link.base_url  # imported character models too
+	models.session = link.session
+	user_status.text = "Logged in. Waiting for the rules bot ..."
+	waiting_for_bot = BOT_TIMEOUT
+	join_resend = JOIN_RESEND
+	_send({"type": "join"})
+
+
+func _on_failed(message: String) -> void:
+	waiting_for_bot = -1.0
+	if gm_panel.visible:
+		gm_status.text = message
+	elif user_panel.visible:
+		user_status.text = message
+	elif hud.visible:
+		roll_label.text = message
+	else:
+		connect_status.text = message
+		_show_only(connect_panel)
+
+
+func _on_disconnected() -> void:
+	_leave_game("Lost connection to Foundry.")
+
+
+func _leave_game(message: String) -> void:
+	joined = false
+	is_dm = false
+	dm.deactivate()
+	view.clear()
+	scene_label.text = ""
+	if scene_request != null:
+		scene_request.cancel_request()
+		scene_request.queue_free()
+		scene_request = null
+	waiting_for_bot = -1.0
+	token.visible = false
+	for id in others.keys():
+		others[id]["node"].queue_free()
+	others.clear()
+	for id in enemies.keys():
+		enemies[id]["node"].queue_free()
+	enemies.clear()
+	attack_wait = 0.0
+	_on_turn_state({"active": false})
+	sheet.stop()
+	_close_look_editor()
+	looks.clear()
+	my_look = {}
+	look_saving = false
+	say_label.visible = false
+	say_timer = 0.0
+	link.close()
+	connect_status.text = message
+	_show_only(connect_panel)
+
+
+# Messages to the bot carry our Foundry user id so it knows who is asking.
+func _send(data: Dictionary) -> void:
+	data["to"] = "bot"
+	data["from"] = link.user_id
+	link.send_module(data)
+
+
+func _on_module_message(msg: Dictionary) -> void:
+	var to := str(msg.get("to", ""))
+	if to != link.user_id and to != "all":
+		return
+	match str(msg.get("type", "")):
+		"joined":
+			if joined:
+				return  # an answer to a repeated ask: we are in already
+			waiting_for_bot = -1.0
+			if str(msg.get("role", "")) == "dm":
+				# A Gamemaster user: no character or token, just the DM layer.
+				is_dm = true
+				joined = true
+				token.visible = false
+				_show_only(null)
+				panels.role = "dm"
+				view.fx.dm = true
+				view.fx.show_marks = true
+				view.fx.apply_env()
+				dm.activate(str(msg.get("name", "")))
+				return
+			var c: Dictionary = msg.get("character", {})
+			var pos: Dictionary = msg.get("position", {})
+			var a: Dictionary = c.get("abilities", {})
+			info_label.text = "%s   HP %d/%d\nSTR %+d  AGI %+d  PRE %+d  TOU %+d" % [
+				c.get("name", "?"), int(c.get("hp", 0)), int(c.get("maxHp", 0)),
+				int(a.get("strength", 0)), int(a.get("agility", 0)),
+				int(a.get("presence", 0)), int(a.get("toughness", 0))]
+			token_label.text = str(c.get("name", ""))
+			var w = c.get("weapon")
+			if w is Dictionary:
+				weapon = {"name": str(w.get("name", "Fists")), "ranged": bool(w.get("ranged", false))}
+			token.position = Vector3(float(pos.get("x", 0.0)), float(pos.get("y", 0.0)), float(pos.get("z", 0.0)))
+			token.rotation.y = 0.0
+			var fb = msg.get("fallbacks", [])
+			start_fallbacks = fb if fb is Array else []
+			view.fx.dm = false
+			view.fx.show_marks = false
+			view.fx.set_vision(msg.get("vision"))
+			view.fx.set_carried("me", token, msg.get("light"))
+			start_check = true
+			# First person: our own body would block the camera, so it stays hidden.
+			token.visible = false
+			last_sent = Vector2(token.position.x, token.position.z)
+			last_sent_yaw = 0.0
+			panels.role = "player"
+			sheet.start(_hotbar_path(str(c.get("name", ""))))
+			_send({"type": "sheet-get"})
+			send_timer = 0.0
+			sample_timer = 0.0
+			path_buffer.clear()
+			roll_label.text = ""
+			joined = true
+			_update_camera()
+			_show_only(hud)
+		"positions":
+			if joined:
+				_update_others(msg.get("players", []))
+				var e_list = msg.get("enemies", [])
+				_update_enemies(e_list if e_list is Array else [])
+				if is_dm:
+					dm.shown_scene = str(msg.get("scene", ""))
+		"attack-result":
+			if joined:
+				_on_attack_result(msg)
+		"attack-undone":
+			if is_dm:
+				dm.on_message(msg)
+		"path":
+			if joined:
+				_queue_path(str(msg.get("userId", "")), msg.get("points", []))
+		"scene-list", "scene", "scene-saved", "scene-shown", "logic-checked":
+			if is_dm:
+				dm.on_message(msg)
+		"prop-move":
+			# A script moves a named object (players only: the DM edits their own copy).
+			if joined and not is_dm and _nums(msg, ["x", "z", "rot", "dur"]):
+				view.glide_prop(str(msg.get("name", "")), float(msg["x"]), float(msg["z"]), float(msg["rot"]), float(msg["dur"]))
+		"prop-moves":
+			if joined and not is_dm and msg.get("list") is Array:
+				for m in (msg["list"] as Array).slice(0, 300):
+					if m is Array and m.size() >= 4 and (m[1] is float or m[1] is int) and (m[2] is float or m[2] is int) and (m[3] is float or m[3] is int):
+						view.glide_prop(str(m[0]), float(m[1]), float(m[2]), float(m[3]), 0.05)
+		"generate-request":
+			if is_dm:
+				dm.on_message(msg)
+		"load-scene":
+			# The DM keeps editing their own copy; players load what the DM shows.
+			if joined and not is_dm:
+				_fetch_scene(msg)
+		"roll":
+			if is_dm:
+				return
+			var total = msg.get("total")
+			var result := "see Foundry chat" if total == null else str(int(total))
+			roll_label.text = "Test %s: %s\n(%s)" % [
+				str(msg.get("ability", "")).capitalize(), result, msg.get("formula", "")]
+		"sheet":
+			if joined and not is_dm and msg.get("sheet") is Dictionary:
+				_on_sheet(msg["sheet"])
+		"sheet-result":
+			if joined and not is_dm:
+				roll_label.text = str(msg.get("text", ""))
+				sheet.set_status(str(msg.get("text", "")))
+		"turn-state":
+			_on_turn_state(msg)
+		"turn-reset":
+			if joined and not is_dm:
+				_on_turn_reset(msg)
+		"teleport":
+			if joined:
+				_on_teleport(msg)
+		"enemy-types", "enemy-sheet", "orders-done", "content-list", "content-created", "content-result",\
+				"texture-list", "asset-saved":
+			if is_dm:
+				dm.on_message(msg)
+		"macro-list", "macro-checked":
+			if joined and not is_dm:
+				macro_editor.on_message(msg)
+		"import-preview", "import-done":
+			if joined and not is_dm:
+				sheet_import.on_message(msg)
+		"macro-result":
+			if joined:
+				var who := "You" if str(msg.get("userId", "")) == link.user_id else str(msg.get("name", "?"))
+				var lines = msg.get("lines", [])
+				roll_label.text = "%s (%s):\n%s" % [who, msg.get("macro", ""),
+					"\n".join(PackedStringArray(lines if lines is Array else []))]
+		"enemy-path":
+			# The DM ordered an enemy somewhere: it walks this way (its final
+			# square comes with the next "positions").
+			var en = enemies.get(str(msg.get("id", "")))
+			var pts = msg.get("points", [])
+			if en is Dictionary and pts is Array:
+				var path: Array = []
+				for q in pts.slice(0, 300):
+					if q is Array and q.size() >= 2 and (q[0] is float or q[0] is int) and (q[1] is float or q[1] is int):
+						path.append(Vector3(float(q[0]), 0, float(q[1])))
+				en["path"] = path
+		"enemy-attack-result":
+			if joined:
+				_on_enemy_attack(msg)
+		"look":
+			if joined:
+				_set_look(str(msg.get("userId", "")), msg.get("look"))
+		"model-saved":
+			models.on_saved(str(msg.get("id", "")))
+		"looks":
+			if joined:
+				for e in msg.get("list", []):
+					if e is Dictionary:
+						_set_look(str(e.get("userId", "")), e.get("look"))
+		"trigger-sound":
+			if joined:
+				sounds.base_url = link.base_url
+				sounds.session = link.session
+				sounds.play(str(msg.get("sound", "")))
+		"trigger-effect":
+			if joined:
+				_trigger_effect(msg)
+		"trigger-shoot":
+			if joined:
+				var src := Vector3(float(msg.get("fromX", 0.0)), 0.9, float(msg.get("fromZ", 0.0)))
+				var dst := Vector3(float(msg.get("x", 0.0)), 0.9, float(msg.get("z", 0.0)))
+				var kind := str(msg.get("kind", "arrow"))
+				Effects.shoot(self, src, dst, kind if kind in ["arrow", "bullet", "stone"] else "arrow", true,
+					func(): Effects.burst(self, dst, "dust"))
+		"trigger-hp":
+			if joined:
+				var amount := int(msg.get("amount", 0))
+				var at := Vector3(float(msg.get("x", 0.0)), 1.6, float(msg.get("z", 0.0)))
+				_float_text(at, ("%+d" % amount), Color(0.4, 1, 0.4) if amount > 0 else Color(1, 0.3, 0.3))
+				if str(msg.get("userId", "")) == link.user_id and not is_dm:
+					roll_label.text = "%s %d HP (now %d/%d)" % ["Healed" if amount > 0 else "Lost",
+						absi(amount), int(msg.get("hp", 0)), int(msg.get("maxHp", 0))]
+		"door-state":
+			view.set_door_open(str(msg.get("key", "")), bool(msg.get("open", false)))
+		"door-states":
+			var open_keys = msg.get("open", [])
+			for k in view.door_open.keys():
+				if not (open_keys is Array and k in open_keys):
+					view.set_door_open(k, false, false)
+			if open_keys is Array:
+				for k in open_keys:
+					view.set_door_open(str(k), true, false)
+		"use-spots":
+			use_spots.clear()
+			var spots = msg.get("spots", [])
+			var names = msg.get("names", [])
+			if spots is Array and names is Array:
+				for v in spots:
+					if v is Array and v.size() >= 3 and (v[0] is float or v[0] is int) and (v[1] is float or v[1] is int) \
+							and (v[2] is float or v[2] is int) and int(v[2]) >= 0 and int(v[2]) < names.size():
+						use_spots["%d,%d" % [int(v[0]), int(v[1])]] = str(names[int(v[2])]).left(40)
+		"loot":
+			loot = []
+			var items = msg.get("items", [])
+			if items is Array:
+				for l in items:
+					var num := func(k): return l.get(k) is float or l.get(k) is int
+					if l is Dictionary and num.call("x") and num.call("z") and (not l.has("y") or num.call("y")):
+						var c = l.get("count", 1)
+						loot.append({"id": str(l.get("id", "")), "name": str(l.get("name", "Item")).left(60),
+								"count": clampi(int(c), 1, 99) if (c is int or c is float) else 1,
+								"x": float(l["x"]), "z": float(l["z"]), "y": float(l.get("y", 0.0)), "look": str(l.get("look", "chest"))})
+			if is_dm:
+				if dm.content != null:
+					dm.content.loot = loot
+					dm.sync_loot()
+			else:
+				view.set_loot(loot)
+		"world-props":
+			# The DM edits their own copy of a scene, so only players show these.
+			world_props = msg.get("props", []) if msg.get("props") is Array else []
+			if not is_dm:
+				view.set_world_props(world_props)
+		"world-prop":
+			if msg.get("prop") is Array:
+				world_props.append(msg["prop"])
+				if not is_dm:
+					view.add_world_prop(msg["prop"])
+		"door-locked":
+			if joined and not is_dm:
+				roll_label.text = "It's locked."
+				sounds.play("click")
+		"trigger-say":
+			if joined:
+				say_label.text = str(msg.get("text", ""))
+				say_label.visible = true
+				say_timer = 5.0
+		"error":
+			waiting_for_bot = -1.0
+			attack_wait = minf(attack_wait, ATTACK_COOLDOWN)
+			turn_waiting = false
+			var text := "Error: " + str(msg.get("message", "unknown"))
+			if is_dm:
+				dm.show_error(text)
+				dm.uploader.on_error()
+			elif joined:
+				roll_label.text = text
+				sheet.set_status(text)
+				sheet_import.on_error(text)
+				models.on_error()
+				macro_editor.on_error()
+				if look_saving:
+					look_saving = false
+					look_editor.set_status(text)
+			else:
+				user_status.text = text
+
+
+# Other players replay the path their client recorded (10 samples a second),
+# relayed by the rules bot about once a second. Each sample takes 0.1 s to play,
+# with a short buffer so they glide instead of stopping and starting. Our own
+# character is never moved from Foundry: it moves instantly on our screen.
+#
+# The once-a-second "positions" message only adds and removes players, and
+# corrects anyone who moved without a path (for example a token moved in Foundry).
+func _update_others(players: Array) -> void:
+	var seen := {}
+	var now := Time.get_ticks_msec() / 1000.0
+	for p in players:
+		if not p is Dictionary:
+			continue
+		var id := str(p.get("userId", ""))
+		if id == "" or id == link.user_id:
+			continue
+		seen[id] = true
+		var target := Vector3(float(p.get("x", 0.0)), float(p.get("y", 0.0)), float(p.get("z", 0.0)))
+		var plt = p.get("lt")
+		if not others.has(id):
+			var node := Avatar.new()
+			var char_name := str(p.get("name", ""))
+			node.setup_look(looks.get(id, {}), char_name)
+			node.position = target
+			add_child(node)
+			others[id] = {"node": node, "name": char_name, "from": target, "to": target,
+				"yaw_from": NAN, "yaw_to": NAN, "t": 1.0,
+				"queue": [], "hold": 0.0, "last_path": -INF}
+		else:
+			var o: Dictionary = others[id]
+			# Only correct an idle character that hasn't sent a path for a while,
+			# so Foundry's slightly older position can't pull a walker backwards.
+			var idle: bool = (o["queue"] as Array).is_empty() and float(o["t"]) >= 1.0
+			if idle and now - float(o["last_path"]) > 2.5 \
+					and (o["node"] as Node3D).position.distance_to(target) > 0.05:
+				o["from"] = (o["node"] as Node3D).position
+				o["to"] = target
+				o["t"] = 0.0
+				o["yaw_from"] = NAN  # face the way the correction slides them
+				o["yaw_to"] = NAN
+		view.fx.set_carried("p:" + id, others[id]["node"], plt)
+	for id in others.keys():
+		if not seen.has(id):
+			view.fx.set_carried("p:" + id, null, null)
+			(others[id]["node"] as Node3D).queue_free()
+			others.erase(id)
+
+
+# A recorded path from another player: add its samples to their replay queue.
+func _queue_path(id: String, points) -> void:
+	if not others.has(id) or not points is Array:
+		return
+	var o: Dictionary = others[id]
+	var queue: Array = o["queue"]
+	if queue.is_empty() and float(o["t"]) >= 1.0:
+		o["hold"] = PLAYBACK_DELAY  # was standing still: buffer a little first
+	for p in points:
+		if p is Array and p.size() >= 2:
+			# Third number = which way they face (older rules bots don't pass it on).
+			var yaw: float = float(p[2]) if p.size() >= 3 and (p[2] is float or p[2] is int) else NAN
+			# Fourth = height (levels, ramps).
+			var py: float = float(p[3]) if p.size() >= 4 and (p[3] is float or p[3] is int) else 0.0
+			queue.append([Vector3(float(p[0]), py, float(p[1])), yaw])
+	while queue.size() > MAX_QUEUED_SAMPLES:
+		queue.pop_front()
+	o["last_path"] = Time.get_ticks_msec() / 1000.0
+
+
+# Move one other player along their queue: 0.1 s per sample, faster if behind.
+# Their walk animation follows how fast the replay actually moves them.
+func _play_other(o: Dictionary, delta: float) -> void:
+	var node: Node3D = o["node"]
+	var queue: Array = o["queue"]
+	var before := node.position
+	if float(o["hold"]) > 0.0:
+		o["hold"] = float(o["hold"]) - delta
+	else:
+		var speed := 1.5 if queue.size() > CATCH_UP_SAMPLES else 1.0
+		var t := float(o["t"])
+		if t < 1.0 or not queue.is_empty():
+			t += delta * speed / SAMPLE_INTERVAL
+			while t >= 1.0 and not queue.is_empty():
+				t -= 1.0
+				var sample: Array = queue.pop_front()
+				o["from"] = o["to"]
+				o["to"] = sample[0]
+				o["yaw_from"] = o["yaw_to"]
+				o["yaw_to"] = sample[1]
+			if t >= 1.0:
+				t = 1.0
+			o["t"] = t
+			var from_pos: Vector3 = o["from"]
+			var to_pos: Vector3 = o["to"]
+			node.position = from_pos.lerp(to_pos, t)
+			var yaw_from := float(o["yaw_from"])
+			var yaw_to := float(o["yaw_to"])
+			if not is_nan(yaw_to):
+				node.rotation.y = yaw_to if is_nan(yaw_from) else lerp_angle(yaw_from, yaw_to, t)
+	var moved := node.position - before
+	var ground_speed := moved.length() / maxf(delta, 0.0001)
+	var backwards := false
+	if ground_speed > 0.05:
+		var dir := moved.normalized()
+		if is_nan(float(o["yaw_to"])):
+			# No facing in the path: face the way they walk.
+			node.rotation.y = lerp_angle(node.rotation.y, atan2(-dir.x, -dir.z), clampf(delta * 10.0, 0.0, 1.0))
+		else:
+			var forward := Vector3(0, 0, -1).rotated(Vector3.UP, node.rotation.y)
+			backwards = forward.dot(dir) < -0.3
+	node.set_motion(ground_speed, backwards, delta)
+
+
+# ---------------- Every frame ----------------
+
+func _process(delta: float) -> void:
+	if waiting_for_bot >= 0.0:
+		waiting_for_bot -= delta
+		if waiting_for_bot < 0.0:
+			_leave_game("The rules bot didn't answer within a minute. Is it running, and is the foundry3d module enabled? (Try joining again.)")
+			return
+		join_resend -= delta
+		if join_resend <= 0.0:
+			# The bot may still be starting up, or missed the first ask: ask again
+			# (it ignores repeats while one is on its way).
+			join_resend = JOIN_RESEND
+			user_status.text = "Logged in. Still waiting for the rules bot ..."
+			_send({"type": "join"})
+
+	_update_use_hint()
+	if say_timer > 0.0:
+		say_timer -= delta
+		if say_timer <= 0.0:
+			say_label.visible = false
+	for id in others:
+		_play_other(others[id], delta)
+	for id in enemies:
+		_move_enemy(enemies[id], delta)
+	if attack_wait > 0.0:
+		attack_wait -= delta
+
+	_update_mouse_capture()
+	if not joined or is_dm:
+		return  # the DM layer moves its own camera
+
+	if look_editor.is_open():
+		_update_preview(delta)
+		return  # no walking while dressing up
+	var typing := get_viewport().gui_get_focus_owner()
+	if typing is TextEdit or typing is LineEdit:
+		# Writing a macro: W, A, S, D are letters. Nothing to record meanwhile.
+		sample_timer = 0.0
+		send_timer = 0.0
+		return
+
+	# Own character moves instantly on screen: the mouse (or the left/right
+	# arrows) turns, W/S walk forward/back, A/D step sideways.
+	var turn := 0.0
+	if Input.is_physical_key_pressed(KEY_LEFT):
+		turn += 1.0
+	if Input.is_physical_key_pressed(KEY_RIGHT):
+		turn -= 1.0
+	var strafe := 0.0
+	if Input.is_physical_key_pressed(KEY_A):
+		strafe -= 1.0
+	if Input.is_physical_key_pressed(KEY_D):
+		strafe += 1.0
+	var walk := 0.0
+	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):
+		walk += 1.0
+	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN):
+		walk -= 1.0
+	# Turn-based: no walking on others' turns (looking around is fine), and on
+	# ours only as far as the allowance reaches.
+	var remaining := INF
+	if turn_active:
+		remaining = maxf(turn_allowance - turn_used, 0.0) if my_turn and not turn_waiting else 0.0
+	if turn != 0.0 or walk != 0.0 or strafe != 0.0:
+		token.rotation.y = wrapf(token.rotation.y + turn * TURN_SPEED * delta, -PI, PI)
+		var forward := Vector3(0, 0, -1).rotated(Vector3.UP, token.rotation.y)
+		var right := Vector3(1, 0, 0).rotated(Vector3.UP, token.rotation.y)
+		var motion := (forward * walk + right * strafe).limit_length(1.0) * MOVE_SPEED * delta
+		if motion.length() > remaining:
+			motion = motion.normalized() * remaining
+		if motion != Vector3.ZERO:
+			# Walls in the scene stop us; we slide along them.
+			var before := token.position
+			token.position = view.slide_move(token.position, motion, BODY_RADIUS)
+			if turn_active:
+				turn_used += Vector2(before.x, before.z).distance_to(Vector2(token.position.x, token.position.z))
+	# Feet on the ground: floors of levels, ramps and stairs (or falling).
+	var gy := _follow_ground(Vector2(token.position.x, token.position.z), token.position.y, delta)
+	if gy != token.position.y or turn != 0.0 or walk != 0.0 or strafe != 0.0:
+		token.position.y = gy
+		_update_camera()
+	_update_move_ring()
+
+	# Record where we are 10 times a second; send the recording once a second,
+	# only if we moved. Other players replay it, so they see our exact path.
+	sample_timer += delta
+	while sample_timer >= SAMPLE_INTERVAL:
+		sample_timer -= SAMPLE_INTERVAL
+		path_buffer.append([snappedf(token.position.x, 0.01), snappedf(token.position.z, 0.01),
+			snappedf(token.rotation.y, 0.01), snappedf(token.position.y, 0.01)])
+	send_timer += delta
+	if send_timer >= SEND_INTERVAL:
+		_send_path(false)
+
+
+# Send what we recorded since the last send, if we moved or turned.
+# now = true also sends right away (before ending or resetting a turn).
+func _send_path(now: bool) -> void:
+	send_timer = 0.0
+	if path_buffer.size() > 30:
+		path_buffer = path_buffer.slice(path_buffer.size() - 30)
+	if now or path_buffer.is_empty():
+		path_buffer.append([snappedf(token.position.x, 0.01), snappedf(token.position.z, 0.01),
+			snappedf(token.rotation.y, 0.01), snappedf(token.position.y, 0.01)])
+	var pos := Vector2(token.position.x, token.position.z)
+	# Turning on the spot counts too, so others see which way we face.
+	var moved := pos.distance_to(last_sent) > 0.01 \
+			or absf(angle_difference(token.rotation.y, last_sent_yaw)) > 0.02 \
+			or absf(token.position.y - last_sent_y) > 0.05  # falling or landing on the spot
+	for p in path_buffer:
+		if Vector2(p[0], p[1]).distance_to(last_sent) > 0.01:
+			moved = true
+			break
+	if moved:
+		last_sent = pos
+		last_sent_yaw = token.rotation.y
+		last_sent_y = token.position.y
+		# x/z is the final position (what Foundry stores); path is the replay.
+		_send({"type": "move", "x": pos.x, "z": pos.y, "y": snappedf(token.position.y, 0.01), "path": path_buffer.duplicate()})
+	path_buffer.clear()
+
+
+# ---------------- Scene delivery ----------------
+
+# The rules bot names a scene file in Foundry's data folder; Foundry serves it at
+# its own address, so we download it with plain HTTP and keep a local copy.
+# If the download fails, the last local copy of that scene is used.
+func _fetch_scene(msg: Dictionary) -> void:
+	var scene_name := str(msg.get("name", ""))
+	var rel := str(msg.get("path", ""))
+	var version := str(msg.get("version", ""))
+	if scene_name == "" or not scene_name.is_valid_filename() \
+			or rel == "" or rel.begins_with("/") or rel.contains("..") or rel.contains("://"):
+		scene_label.text = "The rules bot sent a bad scene name."
+		return
+	# A newer scene replaces any download still running.
+	if scene_request != null:
+		scene_request.cancel_request()
+		scene_request.queue_free()
+		scene_request = null
+	var cached = _read_cached_scene(scene_name)
+	if cached is Dictionary and str(cached.get("version", "")) == version \
+			and cached.get("scene") is Dictionary:
+		_show_scene(scene_name, cached["scene"])
+		return
+	scene_label.text = "Downloading scene '" + scene_name + "' ..."
+	var http := HTTPRequest.new()
+	scene_request = http
+	add_child(http)
+	http.request_completed.connect(func(result, code, _headers, body):
+		http.queue_free()
+		if scene_request != http:
+			return  # a newer scene was asked for, or we left the game
+		scene_request = null
+		var data = null
+		if result == HTTPRequest.RESULT_SUCCESS and code == 200:
+			data = JSON.parse_string(body.get_string_from_utf8())
+		if data is Dictionary:
+			_write_cached_scene(scene_name, version, data)
+			_show_scene(scene_name, data)
+		elif cached is Dictionary and cached.get("scene") is Dictionary:
+			_show_scene(scene_name, cached["scene"])
+			scene_label.text += "\n(couldn't download; using your saved copy)"
+		else:
+			scene_label.text = "Couldn't download scene '%s' (error %d)." % [scene_name, code])
+	var url: String = link.base_url + "/" + rel + "?v=" + version.uri_encode()
+	if http.request(url, PackedStringArray(["Cookie: session=" + link.session])) != OK:
+		http.queue_free()
+		scene_request = null
+		scene_label.text = "Couldn't start downloading the scene."
+
+
+func _show_scene(scene_name: String, data: Dictionary) -> void:
+	view.load_data(data)
+	view.set_world_props(world_props)
+	if not is_dm:
+		view.set_loot(loot)
+	scene_label.text = "Scene: " + scene_name
+	if start_check and joined and not is_dm:
+		_check_start()
+
+
+# Just joined: make sure we stand inside the level. The bot sends the exact spot
+# we last stood on (checked against walls every step); if the scene changed
+# since and it's now in a wall or off the floor, use the last checkpoint we
+# reached, else the scene's spawn point.
+func _check_start() -> void:
+	start_check = false
+	var cands: Array = [_landing({"x": token.position.x, "z": token.position.z, "y": token.position.y})]
+	for f in start_fallbacks:
+		if f is Dictionary:
+			cands.append(_landing(f))
+	for c in cands:
+		if view.can_stand(c, BODY_RADIUS):
+			if not c.is_equal_approx(token.position):
+				token.position = c
+				last_sent = Vector2(c.x, c.z)
+				path_buffer.clear()
+				_send({"type": "move", "x": c.x, "z": c.z, "y": snappedf(c.y, 0.01), "path": []})
+				_update_camera()
+			return
+
+
+# Local copies live in Godot's user folder, one folder per Foundry server.
+func _cache_path(scene_name: String) -> String:
+	var server: String = str(link.base_url).get_slice("://", 1)
+	var safe := ""
+	for ch in server:
+		safe += ch if (ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z") or (ch >= "0" and ch <= "9") else "_"
+	return "user://scenes/%s/%s.json" % [safe, scene_name]
+
+
+func _read_cached_scene(scene_name: String):
+	var f := FileAccess.open(_cache_path(scene_name), FileAccess.READ)
+	if f == null:
+		return null
+	return JSON.parse_string(f.get_as_text())
+
+
+func _write_cached_scene(scene_name: String, version: String, data: Dictionary) -> void:
+	var p := _cache_path(scene_name)
+	DirAccess.make_dir_recursive_absolute(p.get_base_dir())
+	var f := FileAccess.open(p, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify({"version": version, "scene": data}))
+
+
+# ---------------- Enemies ----------------
+
+# The DM places enemies; the rules bot keeps them as tokens in Foundry and sends
+# them with "positions" once a second (and right after the DM changes them).
+func _update_enemies(list: Array) -> void:
+	var seen := {}
+	for e in list:
+		if not e is Dictionary:
+			continue
+		var id := str(e.get("id", ""))
+		if id == "":
+			continue
+		seen[id] = true
+		var target := Vector3(float(e.get("x", 0.0)), 0, float(e.get("z", 0.0)))
+		var elev := float(e.get("y", 0.0))
+		var dead := bool(e.get("dead", false))
+		var en: Dictionary
+		if not enemies.has(id):
+			var node := Avatar.new()
+			node.setup(Avatar.model_for_enemy(str(e.get("type", "")), str(e.get("model", ""))), "")
+			node.position = target + Vector3(0, elev, 0)
+			node.rotation.y = float(e.get("rot", 0.0))
+			add_child(node)
+			node.set_dead(dead, true)
+			en = {"node": node, "kind": str(e.get("type", "")), "model": str(e.get("model", ""))}
+			enemies[id] = en
+		else:
+			en = enemies[id]
+			# A killing blow still on its way plays the death itself when it lands.
+			if not dead or int(en.get("pending", 0)) == 0:
+				(en["node"] as Node3D).set_dead(dead, false)
+		# Moved to another level (the DM, a script): jump there instead of following the ground.
+		if absf(float(en.get("elev", elev)) - elev) > 0.05:
+			var en_node: Node3D = en["node"]
+			en_node.position.y = view.ground_at(Vector2(en_node.position.x, en_node.position.z), elev)
+		en["elev"] = elev
+		en["name"] = str(e.get("name", ""))
+		var path: Array = en.get("path", [])
+		if not path.is_empty() and (path[-1] as Vector3).distance_to(target) > 0.05:
+			en["path"] = []  # moved some other way since (dragged, teleported)
+		en["target"] = target
+		en["rot"] = float(e.get("rot", 0.0))
+		en["hp"] = int(e.get("hp", 0))
+		en["max_hp"] = int(e.get("maxHp", 0))
+		en["dead"] = dead
+		_label_enemy(en)
+		view.fx.set_carried("e:" + id, en["node"], e.get("lt"))
+	for id in enemies.keys():
+		if not seen.has(id):
+			view.fx.set_carried("e:" + id, null, null)
+			(enemies[id]["node"] as Node3D).queue_free()
+			enemies.erase(id)
+
+
+# Players see only the name; the DM also sees HP.
+func _label_enemy(en: Dictionary) -> void:
+	var label: Label3D = en["node"].label
+	label.text = str(en["name"])
+	if is_dm:
+		label.text += "\n%d/%d HP" % [int(en["hp"]), int(en["max_hp"])]
+	label.modulate = Color(0.6, 0.6, 0.6) if en["dead"] else Color(1, 0.75, 0.7)
+
+
+# Enemies glide to where the rules bot says they are, then face their facing.
+func _move_enemy(en: Dictionary, delta: float) -> void:
+	var node: Node3D = en["node"]
+	# Paths and targets are on the map (x, z); the height follows the ground.
+	var keep_y := node.position.y
+	node.position.y = 0.0
+	var to: Vector3 = en["target"]
+	var path: Array = en.get("path", [])
+	if not path.is_empty() and not en["dead"]:
+		# Walk the ordered path square by square, then on to the target.
+		if node.position.distance_to(path[0]) < 0.05:
+			path.pop_front()
+		if not path.is_empty():
+			to = path[0]
+	var offset := to - node.position
+	var dist := offset.length()
+	var speed := 0.0
+	if dist > 0.01 and not en["dead"]:
+		var step := minf(dist, ENEMY_SPEED * delta)
+		node.position += offset / dist * step
+		speed = step / maxf(delta, 0.0001)
+		node.rotation.y = lerp_angle(node.rotation.y, atan2(-offset.x, -offset.z), clampf(delta * 10.0, 0.0, 1.0))
+	else:
+		node.position = to if dist <= 0.01 or en["dead"] else node.position
+		node.rotation.y = lerp_angle(node.rotation.y, float(en["rot"]), clampf(delta * 8.0, 0.0, 1.0))
+	node.position.y = _follow_ground(Vector2(node.position.x, node.position.z), keep_y, delta)
+	node.set_motion(speed, false, delta)
+
+
+# The height a body at y stands at next: up steps and ramps at once, down
+# (off an edge) falling.
+func _follow_ground(p: Vector2, y: float, delta: float) -> float:
+	var g := view.ground_at(p, y)
+	if g >= y:
+		return g
+	return maxf(g, y - FALL_SPEED * delta)
+
+
+# ---------------- Attacks ----------------
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F2:
+		_set_quality((view.fx.quality + 1) % 3, true)
+		roll_label.text = "Graphics: " + ["low", "medium", "high"][view.fx.quality]
+		get_viewport().set_input_as_handled()
+		return
+	if not joined or is_dm:
+		return
+	if not look_editor.is_open() and _look_input(event):
+		get_viewport().set_input_as_handled()
+		return
+	if look_editor.is_open():
+		if event is InputEventKey and event.pressed and not event.echo \
+				and (event.physical_keycode == KEY_V or event.physical_keycode == KEY_ESCAPE):
+			_close_look_editor()
+			get_viewport().set_input_as_handled()
+		elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+			preview_yaw += event.relative.x * 0.01  # drag to turn the character
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.physical_keycode == KEY_V:
+			_open_look_editor()
+			get_viewport().set_input_as_handled()
+			return
+		if event.physical_keycode == KEY_M:
+			macro_editor.toggle()
+			get_viewport().set_input_as_handled()
+			return
+		if event.physical_keycode == KEY_ESCAPE and sheet_import.is_open():
+			sheet_import.close()
+			get_viewport().set_input_as_handled()
+			return
+		if event.physical_keycode == KEY_ESCAPE and macro_editor.is_open():
+			macro_editor.close()
+			get_viewport().set_input_as_handled()
+			return
+		if event.physical_keycode == KEY_C:
+			sheet.toggle()
+			if sheet.is_open():
+				_send({"type": "sheet-get"})  # always show it fresh
+			get_viewport().set_input_as_handled()
+			return
+		if event.physical_keycode == KEY_ESCAPE and sheet.is_open():
+			sheet.close()
+			get_viewport().set_input_as_handled()
+			return
+		if sheet.handle_key(event.physical_keycode):
+			get_viewport().set_input_as_handled()
+			return
+		if event.physical_keycode == KEY_E:
+			_use_nearby()
+			get_viewport().set_input_as_handled()
+			return
+	if event is InputEventKey and event.pressed and not event.echo and turn_active and my_turn:
+		if turn_waiting:
+			return
+		if event.physical_keycode == KEY_ENTER or event.physical_keycode == KEY_KP_ENTER:
+			# Our last steps go first, so they count before the turn moves on.
+			_send_path(true)
+			turn_waiting = true
+			_send({"type": "turn-end"})
+			get_viewport().set_input_as_handled()
+			return
+		if event.physical_keycode == KEY_BACKSPACE:
+			roll_label.text = "Resetting your turn ..."
+			_send_path(true)
+			turn_waiting = true
+			_send({"type": "turn-reset"})
+			get_viewport().set_input_as_handled()
+			return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		# With mouse-look on, aim with the centre of the screen.
+		var at: Vector2 = get_viewport().get_visible_rect().size / 2.0 \
+				if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else event.position
+		var id := _enemy_at(at)
+		if id != "":
+			_try_attack(id)
+			get_viewport().set_input_as_handled()
+
+
+# E: open or close the nearest door (the rules bot says if it's locked).
+func _use_nearby() -> void:
+	var p := Vector2(token.position.x, token.position.z)
+	var di := view.usable_door_near(p, 1.6, token.position.y)
+	if di >= 0:
+		_send({"type": "door-use", "key": view.door_key(di)})
+	elif _loot_near() >= 0:
+		_send({"type": "loot-take", "id": str(loot[_loot_near()].get("id", ""))})
+	elif _use_spot_here() != "" and Time.get_ticks_msec() - _last_use_ms > 700:
+		_last_use_ms = Time.get_ticks_msec()
+		_send({"type": "use"})
+
+
+# The laid item (index in `loot`) within reach on our level, or -1.
+func _loot_near() -> int:
+	var best := -1
+	var best_d := 1.6
+	var p := Vector2(token.position.x, token.position.z)
+	for i in loot.size():
+		var l = loot[i]
+		if not (l is Dictionary) or absf(float(l.get("y", 0.0)) - token.position.y) > 1.0:
+			continue
+		var d := Vector2(float(l.get("x", 0.0)), float(l.get("z", 0.0))).distance_to(p)
+		if d < best_d:
+			best_d = d
+			best = i
+	return best
+
+
+# The hint of the USES trigger on the square the player stands on, or "".
+func _use_spot_here() -> String:
+	return use_spots.get("%d,%d" % [roundi(token.position.x), roundi(token.position.z)], "")
+
+
+func _update_use_hint() -> void:
+	if use_label == null:
+		return
+	var text := ""
+	if joined and not is_dm and hud.visible:
+		var di := view.usable_door_near(Vector2(token.position.x, token.position.z), 1.6, token.position.y)
+		if di >= 0:
+			var key := view.door_key(di)
+			# A shut hidden door looks like a wall: no hint gives it away.
+			if view.door_info[di]["k"] != "hidden" or view.door_open.has(key):
+				text = "E: " + ("close" if view.door_open.has(key) else "open") + " the door"
+		var li := _loot_near() if text == "" else -1
+		if li >= 0:
+			var n := int(loot[li].get("count", 1))
+			text = "E: take " + str(loot[li].get("name", "it")).left(40) + (" (x%d)" % n if n > 1 else "")
+		if text == "" and _use_spot_here() != "":
+			text = "E: " + _use_spot_here()
+	use_label.text = text
+	use_label.visible = text != ""
+
+
+# The living or dead enemy under the mouse, or "". Each enemy is treated as an
+# upright box on screen, from its feet to the top of its head.
+func _enemy_at(screen: Vector2) -> String:
+	var best := ""
+	var best_depth := INF
+	for id in enemies:
+		var node: Node3D = enemies[id]["node"]
+		var feet := node.position
+		var head := node.position + Vector3(0, 1.0, 0)
+		if camera.is_position_behind(feet) or camera.is_position_behind(head):
+			continue
+		var a := camera.unproject_position(feet)
+		var b := camera.unproject_position(head)
+		var half_w := absf(a.y - b.y) * 0.35
+		if screen.y > a.y or screen.y < b.y or absf(screen.x - a.x) > half_w:
+			continue
+		var depth := camera.global_position.distance_to(feet)
+		if depth < best_depth:
+			best_depth = depth
+			best = id
+	return best
+
+
+func _try_attack(id: String) -> void:
+	var en: Dictionary = enemies[id]
+	if en["dead"]:
+		roll_label.text = str(en["name"]) + " is already dead."
+		return
+	if turn_active and not my_turn:
+		roll_label.text = "Wait for your turn."
+		return
+	if turn_active and turn_attacked:
+		roll_label.text = "You already attacked this turn. Enter ends your turn."
+		return
+	if attack_wait > 0.0:
+		return
+	var me := token.position
+	var them: Vector3 = (en["node"] as Node3D).position
+	var reach := RANGED_REACH if weapon["ranged"] else MELEE_REACH
+	if Vector2(me.x, me.z).distance_to(Vector2(them.x, them.z)) > reach:
+		roll_label.text = "Too far away. Get closer to attack with your %s." % weapon["name"]
+		return
+	if view.blocks_line(me, them):
+		roll_label.text = "A wall is in the way."
+		return
+	attack_wait = 5.0  # until the result arrives (or an error)
+	roll_label.text = "Attacking %s ..." % en["name"]
+	# The enemy turns to face us.
+	_send({"type": "attack", "targetId": id, "facing": atan2(-(me.x - them.x), -(me.z - them.z)),
+		"light": light_pair(me, them)})
+
+
+# Light where the attacker and target stand (0 dark, 1 dim, 2 bright) and whether
+# a wall is between them; the rules bot adds Foundry vision and its light rules.
+func light_pair(a: Vector3, b: Vector3) -> Dictionary:
+	return {"a": view.fx.light_at(a), "b": view.fx.light_at(b),
+		"los": not view.blocks_line(a, b), "dist": snappedf(Vector2(a.x, a.z).distance_to(Vector2(b.x, b.z)), 0.01)}
+
+
+func _on_attack_result(msg: Dictionary) -> void:
+	var target_id := str(msg.get("targetId", ""))
+	var attacker_id := str(msg.get("attackerId", ""))
+	var hit := bool(msg.get("hit", false))
+	var dead := bool(msg.get("dead", false))
+	var damage := int(msg.get("damage", 0))
+	var ranged := bool(msg.get("ranged", false))
+	var en = enemies.get(target_id)
+	var attacker_pos = null      # where the attacker stands
+	var launch = null            # where a projectile starts
+	var windup := 0.3            # time for the attack animation to swing or shoot
+	if attacker_id == link.user_id:
+		attacker_pos = token.position
+		# First person: from just below and right of our eyes.
+		launch = camera.global_position + camera.global_transform.basis * Vector3(0.15, -0.2, -0.3)
+		windup = 0.05
+		attack_wait = ATTACK_COOLDOWN
+		if turn_active and my_turn:
+			turn_attacked = true
+			_update_turn_label()
+		var outcome := "Miss"
+		if bool(msg.get("fumble", false)):
+			outcome = "Fumble! Miss"
+		elif hit:
+			outcome = ("Critical hit! " if bool(msg.get("crit", false)) else "Hit! ") + "%d damage" % damage
+		roll_label.text = "Attack %s with %s: %d vs DR %d\n%s%s" % [
+			msg.get("targetName", "?"), msg.get("weapon", "?"), int(msg.get("total", 0)),
+			int(msg.get("dr", 12)), outcome, ("\n%s is dead!" % msg.get("targetName", "")) if dead else ""]
+	elif others.has(attacker_id):
+		var o: Dictionary = others[attacker_id]
+		var node: Node3D = o["node"]
+		attacker_pos = node.position
+		launch = node.position + Vector3(0, 0.6, 0) + Vector3(0, 0, -0.25).rotated(Vector3.UP, node.rotation.y)
+		if en is Dictionary:
+			var d: Vector3 = (en["node"] as Node3D).position - node.position
+			node.rotation.y = atan2(-d.x, -d.z)
+			launch = node.position + Vector3(0, 0.6, 0) + Vector3(d.x, 0, d.z).normalized() * 0.25
+		node.play_action("1H_Ranged_Shoot" if ranged else "1H_Melee_Attack_Chop")
+	if is_dm:
+		dm.on_message(msg)
+	if not en is Dictionary:
+		return
+	# The new HP and facing count at once; the enemy reacts when the blow lands.
+	var enode: Node3D = en["node"]
+	if attacker_pos is Vector3:
+		var d2: Vector3 = attacker_pos - enode.position
+		en["rot"] = atan2(-d2.x, -d2.z)
+	en["hp"] = int(msg.get("hp", en["hp"]))
+	en["dead"] = dead
+	_label_enemy(en)
+	en["pending"] = int(en.get("pending", 0)) + 1
+	var react := func():
+		en["pending"] = maxi(int(en.get("pending", 0)) - 1, 0)
+		if not is_instance_valid(enode):
+			return
+		var chest := enode.position + Vector3(0, 0.55, 0)
+		if dead:
+			enode.set_dead(true, false)
+		elif hit and damage > 0:
+			enode.play_action("Hit_A")
+		else:
+			enode.play_action("Block")
+		Effects.burst(self, chest, "blood" if hit and damage > 0 else "dust")
+		var text := "Miss"
+		if hit:
+			text = ("CRIT -%d" if bool(msg.get("crit", false)) else "-%d") % damage
+		_float_text(enode.position + Vector3(0, 1.4, 0), text,
+			Color(1, 0.3, 0.25) if hit and damage > 0 else Color(0.85, 0.85, 0.85))
+	await get_tree().create_timer(windup).timeout
+	if not is_instance_valid(enode):
+		en["pending"] = maxi(int(en.get("pending", 0)) - 1, 0)
+		return
+	if ranged and launch is Vector3:
+		Effects.shoot(self, launch, enode.position + Vector3(0, 0.55, 0),
+			Effects.projectile_for(str(msg.get("weapon", ""))), hit, react)
+	else:
+		react.call()
+
+
+# An enemy attacked a player (the DM's order). The player defended or got hurt.
+func _on_enemy_attack(msg: Dictionary) -> void:
+	if is_dm:
+		dm.on_message(msg)
+	var en = enemies.get(str(msg.get("enemyId", "")))
+	var uid := str(msg.get("targetUserId", ""))
+	var target_pos = null
+	var target_node: Node3D = null
+	if uid == link.user_id:
+		target_pos = token.position
+	elif others.has(uid):
+		target_node = others[uid]["node"]
+		target_pos = target_node.position
+	var hit := bool(msg.get("hit", false))
+	var damage := int(msg.get("damage", 0))
+	if en is Dictionary and target_pos is Vector3:
+		var enode: Node3D = en["node"]
+		var d: Vector3 = target_pos - enode.position
+		en["rot"] = atan2(-d.x, -d.z)
+		enode.play_action("1H_Melee_Attack_Chop")
+	if uid == link.user_id:
+		var outcome := "you defend" if not hit else "you take %d damage (HP %d)" % [damage, int(msg.get("hp", 0))]
+		if bool(msg.get("crit", false)):
+			outcome = "critical defence!"
+		elif bool(msg.get("fumble", false)):
+			outcome = "fumble! You take %d damage (HP %d)" % [damage, int(msg.get("hp", 0))]
+		roll_label.text = "%s attacks you!\nDefence %d vs DR %d: %s" % [
+			msg.get("attackerName", "?"), int(msg.get("defend", 0)), int(msg.get("dr", 12)), outcome]
+	await get_tree().create_timer(0.3).timeout
+	if not target_pos is Vector3:
+		return
+	if target_node != null and is_instance_valid(target_node):
+		target_pos = target_node.position
+		target_node.play_action("Hit_A" if hit and damage > 0 else "Block")
+	Effects.burst(self, target_pos + Vector3(0, 0.55, 0), "blood" if hit and damage > 0 else "dust")
+	if uid != link.user_id:
+		_float_text(target_pos + Vector3(0, 1.4, 0), ("-%d" % damage) if hit else "Defended",
+			Color(1, 0.3, 0.25) if hit and damage > 0 else Color(0.85, 0.85, 0.85))
+
+
+# A number that rises and fades above a character.
+# ---------------- Character looks ----------------
+
+# A look arrived from the rules bot (null = that player hasn't made one).
+func _set_look(id: String, look) -> void:
+	if id == "":
+		return
+	var l: Dictionary = look if look is Dictionary else {}
+	looks[id] = l
+	if id == link.user_id:
+		my_look = l
+		if look_saving:
+			look_saving = false
+			_close_look_editor()
+			roll_label.text = "Look saved: everyone sees it now."
+	elif others.has(id):
+		var node: Avatar = others[id]["node"]
+		node.apply_look(l if not l.is_empty() else Avatar.default_look(node.label.text))
+
+
+func _open_look_editor() -> void:
+	if look_editor.is_open():
+		return
+	sheet.close()
+	var l: Dictionary = my_look if not my_look.is_empty() else Avatar.default_look(token_label.text)
+	look_editor.open(l)
+	hud.visible = false  # the editor takes the left side; the HUD comes back after
+	preview = Avatar.new()
+	add_child(preview)
+	preview.setup_look(l, "")
+	preview.position = token.position
+	preview_yaw = 0.0
+	preview_pending = null
+	_update_preview(0.0)
+
+
+func _close_look_editor() -> void:
+	look_editor.close()
+	look_saving = false
+	if joined and not is_dm:
+		hud.visible = true
+	if preview != null:
+		preview.queue_free()
+		preview = null
+	_update_camera()
+
+
+# The camera stands in front of the character, which faces it; the editor's
+# panel is on the left, so the character sits right of centre.
+func _update_preview(delta: float) -> void:
+	if preview == null:
+		return
+	preview_timer -= delta
+	if preview_pending != null and preview_timer <= 0.0:
+		preview.apply_look(preview_pending)
+		preview_pending = null
+		preview_timer = 0.12
+	var facing := token.rotation.y
+	var forward := Vector3(0, 0, -1).rotated(Vector3.UP, facing)
+	var right := forward.cross(Vector3.UP)
+	preview.position = token.position
+	preview.rotation.y = facing + preview_yaw
+	preview.set_motion(0.0, false, delta)
+	# The Face tab moves in close to the face.
+	var close := look_editor.face_view
+	var sz := float(look_editor.look.get("size", 1.0)) if close else 1.0
+	var side := 0.22 if close else 0.55
+	var focus := token.position + Vector3(0, 0.78 * sz if close else 0.45, 0) - right * side
+	camera.position = token.position + forward * (1.1 * sz if close else 2.4) + Vector3(0, (0.84 * sz) if close else 0.75, 0) - right * side
+	camera.look_at(focus, Vector3.UP)
+
+
+# A trigger's EFFECT: a scene effect (fire, smoke, ...) for some seconds, or a
+# one-off burst (blood, dust).
+func _trigger_effect(msg: Dictionary) -> void:
+	var kind := str(msg.get("kind", ""))
+	var pos := Vector3(float(msg.get("x", 0.0)), 0, float(msg.get("z", 0.0)))
+	if kind == "blood" or kind == "dust":
+		Effects.burst(self, pos + Vector3(0, 0.9, 0), kind)
+	elif Effects.SCENE_EFFECTS.has(kind):
+		var n := Effects.make_scene_effect(kind)
+		n.position = pos
+		add_child(n)
+		get_tree().create_timer(clampf(float(msg.get("seconds", 5.0)), 0.5, 600.0)).timeout.connect(n.queue_free)
+
+
+func _float_text(pos: Vector3, text: String, color: Color) -> void:
+	var l := Label3D.new()
+	l.text = text
+	l.modulate = color
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.no_depth_test = true
+	l.font_size = 64
+	l.outline_size = 12
+	l.position = pos
+	add_child(l)
+	var tw := l.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(l, "position:y", pos.y + 0.8, 1.2)
+	tw.tween_property(l, "modulate:a", 0.0, 1.2).set_delay(0.4)
+	tw.chain().tween_callback(l.queue_free)
+
+
+# ---------------- Turn-based mode ----------------
+
+func _roll(ability: String) -> void:
+	if turn_active and not my_turn:
+		roll_label.text = "Wait for your turn."
+		return
+	_send({"type": "roll", "ability": ability, "light": {"a": view.fx.light_at(token.position)}})
+
+
+func _on_turn_state(msg: Dictionary) -> void:
+	turn_active = bool(msg.get("active", false))
+	var cur = msg.get("current", {})
+	if not cur is Dictionary:
+		cur = {}
+	var was_mine := my_turn
+	my_turn = turn_active and not is_dm and str(cur.get("userId", "")) == link.user_id and link.user_id != ""
+	var new_id := int(msg.get("turnId", -1))
+	if my_turn and (new_id != turn_id or not was_mine):
+		turn_used = 0.0  # a fresh turn
+	if new_id != turn_id or not turn_active:
+		turn_waiting = false
+	turn_id = new_id
+	turn_allowance = float(msg.get("allowance", 0.0))
+	turn_attacked = bool(msg.get("attacked", false)) if my_turn else false
+	if is_dm:
+		dm.on_message(msg)
+	if turn_active:
+		_turn_text = "TURN-BASED   Round %d\n%s" % [int(msg.get("round", 1)),
+			"YOUR TURN" if my_turn else "%s's turn" % str(cur.get("name", "?"))]
+	_update_turn_label()
+
+
+var _turn_text := ""
+
+
+func _update_turn_label() -> void:
+	if turn_label == null:
+		return
+	if not turn_active:
+		turn_label.text = ""
+		return
+	var t := _turn_text
+	if my_turn:
+		t += "   %.1f squares left%s\nEnter: end turn   Backspace: reset turn" % [
+			maxf(turn_allowance - turn_used, 0.0), "   (attacked)" if turn_attacked else ""]
+	turn_label.text = t
+
+
+# Our turn was reset: back to where it started (the bot undid the rest).
+func _on_turn_reset(msg: Dictionary) -> void:
+	turn_waiting = false
+	token.position = _landing(msg)
+	turn_used = 0.0
+	turn_attacked = false
+	path_buffer.clear()
+	last_sent = Vector2(token.position.x, token.position.z)
+	_update_camera()
+	roll_label.text = "Turn reset."
+	_update_turn_label()
+
+
+# Where a jump lands: the height it names, or the ground there.
+func _landing(msg: Dictionary) -> Vector3:
+	var x := float(msg.get("x", 0.0))
+	var z := float(msg.get("z", 0.0))
+	var y = msg.get("y")
+	# Land on the highest floor at or just above that level (ground level when none is given).
+	var from_y := float(y) if (y is float or y is int) else 0.0
+	return Vector3(x, view.ground_at(Vector2(x, z), from_y), z)
+
+
+# Someone jumped (a reset turn): snap them there instead of walking.
+func _on_teleport(msg: Dictionary) -> void:
+	var id := str(msg.get("userId", ""))
+	if id == link.user_id and not is_dm:
+		# A trigger moved us (a reset turn sends turn-reset as well).
+		token.position = _landing(msg)
+		path_buffer.clear()
+		last_sent = Vector2(token.position.x, token.position.z)
+		_update_camera()
+		return
+	if not others.has(id):
+		return
+	var o: Dictionary = others[id]
+	var p := _landing(msg)
+	(o["queue"] as Array).clear()
+	o["from"] = p
+	o["to"] = p
+	o["t"] = 1.0
+	o["hold"] = 0.0
+	(o["node"] as Node3D).position = p
+
+
+func _update_move_ring() -> void:
+	var left := turn_allowance - turn_used
+	var show := turn_active and my_turn and left > 0.02
+	if move_ring == null:
+		if not show:
+			return
+		ring_mesh = TorusMesh.new()
+		ring_mesh.rings = 48
+		ring_mesh.ring_segments = 6
+		move_ring = MeshInstance3D.new()
+		move_ring.mesh = ring_mesh
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = Color(0.95, 0.8, 0.2, 0.8)
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		move_ring.material_override = m
+		add_child(move_ring)
+	move_ring.visible = show
+	if not show:
+		_update_turn_label()
+		return
+	# The ring marks how far we can still go; it shrinks as we walk.
+	if absf(ring_mesh.outer_radius - left) > 0.01:
+		ring_mesh.outer_radius = left
+		ring_mesh.inner_radius = maxf(left - 0.06, 0.005)
+		_update_turn_label()
+	move_ring.position = token.position + Vector3(0, 0.04, 0)
+
+
+# ---------------- Character sheet ----------------
+
+# A sheet or hotbar button. Ability tests go the usual way; the rest go to the
+# rules bot as sheet actions.
+func _run_action(action: Dictionary) -> void:
+	if turn_active and not my_turn:
+		roll_label.text = "Wait for your turn."
+		sheet.set_status("Wait for your turn.")
+		return
+	if str(action.get("kind", "")) == "test":
+		_roll(str(action.get("ability", "")))
+		return
+	if str(action.get("kind", "")) == "macro":
+		roll_label.text = "..."
+		_send({"type": "macro-run", "id": str(action.get("id", ""))})
+		return
+	sheet.set_status("...")
+	_send({"type": "sheet-action", "action": action})
+
+
+func _on_sheet(data: Dictionary) -> void:
+	sheet.show_data(data)
+	# Keep the HUD and our attack weapon in step with the sheet.
+	var hp: Dictionary = data.get("hp", {})
+	var a: Dictionary = data.get("abilities", {})
+	info_label.text = "%s   HP %d/%d\nSTR %+d  AGI %+d  PRE %+d  TOU %+d" % [
+		data.get("name", "?"), int(hp.get("value", 0)), int(hp.get("max", 0)),
+		int(a.get("strength", 0)), int(a.get("agility", 0)),
+		int(a.get("presence", 0)), int(a.get("toughness", 0))]
+	weapon = {"name": "Fists", "ranged": false}
+	var weapons: Array = data.get("weapons", [])
+	for w in weapons:
+		if w.get("equipped"):
+			weapon = {"name": str(w.get("name", "")), "ranged": bool(w.get("ranged", false))}
+			break
+	if weapon["name"] == "Fists" and not weapons.is_empty():
+		var w0: Dictionary = weapons[0]  # the bot uses the first weapon when none is equipped
+		weapon = {"name": str(w0.get("name", "")), "ranged": bool(w0.get("ranged", false))}
+
+
+# Each character's hotbar is kept on this PC, per Foundry server.
+func _hotbar_path(character: String) -> String:
+	var safe := ""
+	for ch in character.to_lower():
+		safe += ch if (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9") else "_"
+	return _cache_path("x").get_base_dir().replace("user://scenes/", "user://hotbar/") + "/" + safe + ".json"
+
+
+
+# ---------------- Mouse-look ----------------
+
+# Tab switches mouse-look on and off. Caught here, before the buttons: Godot
+# would otherwise spend Tab on moving keyboard focus between controls.
+func _input(event: InputEvent) -> void:
+	if not joined or is_dm or look_editor.is_open() or not event is InputEventKey or not event.pressed \
+			or event.echo or event.physical_keycode != KEY_TAB:
+		return
+	var f := get_viewport().gui_get_focus_owner()
+	if f is LineEdit or f is TextEdit:
+		return  # typing (a macro can hold a Tab)
+	get_viewport().gui_release_focus()
+	look_mode = not look_mode
+	roll_label.text = "Mouse-look on (Tab frees the mouse)." if look_mode else "Mouse free for buttons (Tab to look around again)."
+	get_viewport().set_input_as_handled()
+
+
+# Tab switches mouse-look on and off; while it's on, moving the mouse turns
+# the character and tilts the view. True if the event was used.
+func _look_input(event: InputEvent) -> bool:
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_ESCAPE \
+			and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		look_mode = false  # Esc with nothing open frees the mouse, as in most games
+		return true
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		token.rotation.y = wrapf(token.rotation.y - event.relative.x * MOUSE_SENS, -PI, PI)
+		look_pitch = clampf(look_pitch - event.relative.y * MOUSE_SENS, -PITCH_LIMIT, PITCH_LIMIT)
+		_update_camera()
+		return true
+	return false
+
+
+# The mouse is captured only while playing with mouse-look on and nothing
+# needs it: no window open, no typing, the panel menu shut.
+func _update_mouse_capture() -> void:
+	var want: bool = joined and not is_dm and look_mode and not look_editor.is_open() and not sheet.is_open() \
+			and not macro_editor.is_open() and not sheet_import.is_open() and not panels.menu.visible \
+			and get_window().has_focus()
+	var f := get_viewport().gui_get_focus_owner()
+	if f is LineEdit or f is TextEdit:
+		want = false
+	var mode := Input.MOUSE_MODE_CAPTURED if want else Input.MOUSE_MODE_VISIBLE
+	if Input.mouse_mode != mode:
+		Input.mouse_mode = mode
+	if crosshair != null:
+		crosshair.visible = want

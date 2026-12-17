@@ -1,0 +1,410 @@
+# 3D Foundry Module: developer brief
+
+This brief is for building the module. It assumes no other context: read it in full before writing any code. Anything marked **proposed** or listed under "Open questions" is not decided yet. Ask, don't assume.
+
+The project lives in the owner's local folder, and Claude works on the files there.
+
+A separate file, `scene-guide.md`, ships with the module so end users' Claude can build and debug scenes. When a decision here changes something users see, update that guide too, and keep this brief's personal working notes out of it.
+
+## 1. What this is
+
+A turn-based 3D game with a live human DM: the missing link between tabletop RPGs and modern videogames. Players see only a 3D game. Most rolls are automated through clicks; anything beyond that goes through a character sheet on a hotkey.
+
+Foundry VTT runs in the background for rules, character data, macros and position sync. All maps, gameplay, triggers and scene building happen in the 3D game.
+
+The module is shared with others. Foundry and the engine are not distributed with it. Only the person hosting Foundry needs a Foundry license.
+
+## 2. Decisions
+
+| Topic | Decision |
+|---|---|
+| Engine | Godot 4 (currently 4.8 stable; the Linux build is in `Godot/`), Compatibility renderer (OpenGL), for low-end PCs |
+| First test system | Mörk Borg |
+| Hardware target | Must run on a "potato". Players run only the 3D client, never Foundry. |
+| Platforms | Everything (clients and rules bot) must work on both Windows and Linux. |
+| Scene scale | Simple scenes; no sprawling multi-level complexes |
+| Shared game state | Foundry, through the rules bot |
+| Networking | No special setup: once a Foundry server works normally, the module connects to it with no extra ports, firewall rules or Foundry settings. Player traffic goes through Foundry's own address and port (its built-in socket messaging, relayed by a module), never a separate bot port. Installing the module is fine. |
+| Player accounts | One Foundry user per player, pre-created by the DM in Foundry the normal way (Foundry allows one connection per user). Players pick theirs when joining. The login only identifies the player and their character and token; the rules bot does everything else. |
+| Client connection | Godot logs into Foundry without a browser and talks over Foundry's own socket connection (Socket.IO), exchanging module messages with the rules bot. Accepted risk: Foundry's login step and message format can change between versions. |
+
+## 3. Architecture
+
+| Part | Where it runs | Role |
+|---|---|---|
+| Player client | Each player's PC (Godot) | The only thing players run. 3D view, movement, clicks, character sheet on a hotkey. |
+| DM client | DM's PC (Godot) | Bird's-eye view for scene control, first person on demand; the inactive view shows in a resizable side window. GM mode, scene edit mode, scene builder, triggers, scripts. |
+| Foundry server | Host | Rules (the game system's own automation), character data, macros, tokens on a blank grid for position sync, saved scene files. |
+| Rules bot | Host, beside Foundry | A separate GM user logged into Foundry by a headless browser. Does everything for the players: places their tokens, moves them, makes every roll, runs macros, relays positions, tells clients which scene to load. |
+
+The rules bot is a headless browser on the host, logged into Foundry as its GM user, with the module running inside that session. Clients and the bot exchange messages through Foundry's module socket channel. The bot has no server or port of its own.
+
+### Why the rules bot carries everything
+
+Game-system rolls and macros are JavaScript that only runs inside a full Foundry session, and that needs a browser, which is too heavy for low-end PCs. Players' clients only log in and exchange messages; the bot's session does the actual work.
+
+## 4. Core flows
+
+### Joining a game
+
+1. Player pastes the Foundry server URL into the client.
+2. The client shows Foundry's user list (the same list its login page shows). The player picks their pre-created user and enters its password, if it has one; the client logs into Foundry as that user without a browser.
+3. The rules bot links that user to the Mörk Borg character with the same name, creating it if missing, and places a token with exactly that name in the sync scene, or reuses the existing one. All scripts and movement for that player go through that character and token only.
+
+- Name matching ignores capitals, so "Mike" and "mike" are the same character.
+- Disconnected characters are hidden in the 3D scene. Reconnecting shows the user list again.
+
+### One attack
+
+1. Player clicks a target in 3D.
+2. Rules bot calls the game system's attack roll.
+3. Foundry rolls by the system's rules.
+4. DM sees it and can override.
+5. 3D client animates the result.
+
+### Position sync
+
+- Foundry holds a token for each character on a large blank grid: no art, walls, lights or textures.
+- Each client records its own character's position and facing 10 times a second and sends that path to the rules bot 5 times a second (every 0.2 s). The bot passes the path straight on to all clients and writes the latest point to the matching token at most once a second.
+- Once a second, the bot also sends every token's position to the clients; this adds and removes characters and corrects anyone who moved without a path.
+- Other characters replay the recorded path (0.1 s per sample, after a 0.25 s buffer, sped up 1.5x if more than 6 samples are queued), so they move exactly as the player did, roughly 0.3–0.5 s behind.
+- A player's own character moves instantly on their screen.
+- Foundry stores 2D grid coordinates plus elevation; convert to and from Godot's 3D coordinates.
+- Don't write per-frame movement into Foundry: each update is a database write.
+
+### Scene delivery
+
+- Scenes are saved on the host's PC and in Foundry's data folder, which the Foundry server serves for download at its URL.
+- The rules bot tells every client which scene to load. Each client downloads the scene file and its textures and keeps a local copy.
+
+## 5. Player modes
+
+- **Free explore:** players move as they wish; triggers are active.
+- **Turn-based:** movement and actions are locked until it is that character's turn. A trigger can start turn-based mode.
+
+## 6. DM modes
+
+| Layer | GM mode | Scene edit mode |
+|---|---|---|
+| Characters | Selectable | Not selectable |
+| Items | Selectable | Moves with locked element |
+| Lights | Selectable | Moves with locked element |
+| Walls | Locked | Movable |
+| Floors | Locked | Movable |
+| Ceilings | Locked | Movable |
+| Background | Not selectable | Selectable |
+
+- **Auto-lock:** a placed item or light locks to the scene element it is dropped on, unless the option is off. Moving the element moves everything locked to it.
+- **Manual lock:** the DM can pick which scene element any placeable locks to.
+- **Auto-orient:** a placeable rotates to fit its surface (a table placed on a ceiling stands with its feet on the ceiling).
+
+### Scene builder (scene edit mode)
+
+- Drag and drop walls, ceilings and floors. Edges snap.
+- Click two edges, one after the other, to snap them together with no dragging. Drag-to-snap alone is considered too finicky.
+- After placing: rotate, scale, offset position, mirror, and the other standard adjustments.
+- Auto-scale button: fits a wall to one dimension of the floor it sits on.
+- **Shape rooms (owner's vision, 2026-12-12):** click-drag to draw rooms of any shape (circles, not just grid squares). Overlapping rooms merge: inner walls vanish and only the combined outer outline keeps walls (e.g. two overlapping circles become one room). Needed so generated caves look good. Plan: add polygon rooms to the scene JSON (new format version, grid tiles still load), union them with Godot `Geometry2D.merge_polygons`, build floor meshes by triangulating and turn the outline into wall segments; collision (`slide_move`) and line of sight already work on wall segments.
+
+### Procedural generation
+
+Pick the allowed textures and items, click the button, and the scene builds itself: interiors (buildings, caves) and exteriors (open areas with trees). Build it into Godot with standard techniques: room splitting and connection for buildings, noise-carved shapes for caves, even scatter for exteriors. donjon has no API; its CC0 rebuild, donjuan, can serve as reference.
+
+## 7. Triggers
+
+A zone placed by the DM. When a specific entity, or one of a chosen selection of entities, enters, an automated event fires: play a sound, start turn-based mode, or another action. Triggers live in the 3D scene, not in Foundry.
+
+**Step 6 spec (owner, 2026-12-12; built in the tenth slice):**
+- First actions: start turn order, play a sound, play an animation/effect, force an ability check, and more later. Checkpoints (auto-teleport) are part of this step.
+- Simple If/Then script builder from menus (if X enters / condition, then actions), plus an option to type scripts by hand.
+
+## 8. Character sheets
+
+- Every sheet is shown in one standard layout inside the game, opened with a hotkey.
+- **Sheet translator:** imports Foundry character data or PDFs, including PDFs from online character generators, into the standard layout. Scanned sheets are not supported.
+- Fields (HP and so on) are guessed automatically; the user can reassign any field by hand.
+- Each finished mapping is saved as a template. A new PDF whose structure exactly matches a saved template reuses its mapping; otherwise the closest template is the starting guess.
+- Fillable PDFs have named form fields; generator PDFs have real text with positions. Both can be matched.
+
+## 9. Hotkeys and scripts
+
+- Built in-game by picking steps from menus, with no coding needed.
+- A code editor is available for those who want it.
+- Saved and run on Foundry as macros, through the rules bot.
+
+## 10. Art and objects
+
+- **Starter textures:** from free packs, credited. Bundled assets must allow redistribution; CC0 sources such as Poly Haven and ambientCG are preferred.
+- **Getting more:** links only to sites with a public API, so the client downloads and imports directly with HTTP requests and Godot's runtime image loading. Otherwise, simple instructions for where to drop texture files by hand.
+- **Texture tools:** apply by drag and drop or pick from a list; adjust orientation, scale, hue and more.
+- **Object style:** furniture is low-poly shapes textured on each face (a table is about five boxes); Godot's built-in box and cylinder shapes work. Foliage and small clutter use crossed flat images. No single-face sprites for furniture: they break in the bird's-eye view.
+
+## 11. Tooling
+
+- Godot project files (scripts and scenes) are plain text and can be edited directly.
+- A community Godot MCP server lets Claude run the project and read its errors: `claude mcp add godot -- npx @coding-solo/godot-mcp`.
+
+## 12. Working with the owner
+
+- He is not a programmer and can't verify code himself. One agent writes and self-checks; a fresh, zero-context agent reviews for bugs.
+- Keep builds minimal and step by step, against observed behaviour. Don't solve problems before they exist.
+- Feedback and change requests are queued for the next build. Don't produce a new build until told to go, and never a whole build for one minor fix.
+
+## 13. Suggested first build (proposed)
+
+The smallest end-to-end slice:
+
+1. One Godot client logs into Foundry by server URL and pre-created user.
+2. Imports one Mörk Borg character.
+3. Shows its token on a grid.
+4. Moves it.
+5. Makes one roll through Foundry.
+
+Everything else comes after this works.
+
+### Current build: second slice (built and working)
+
+Folders: `client/` (Godot project), `rules-bot/` (Node + Playwright), `foundry-module/foundry3d/` (bridge module), `Godot/` (engine binary). The game works; don't change code without being asked.
+
+- **Bridge module** (`foundry3d` v0.2.0, Foundry v13 minimum, v14 verified): only `module.json` with `"socket": true`, so Foundry relays the `module.foundry3d` socket event. No scripts. Published from github.com/TheOtherFawkes/foundry3d; `release.yml` (local copy) builds `module.zip` on each GitHub release.
+- **Client** (`client/main.gd`, `client/foundry_link.gd`, built entirely in code; `main.tscn` is just a root node): URL screen, then Foundry's user list via the `getJoinData` socket call (Gamemaster users hidden, logged-in users marked). If no list arrives within 8 s, the player types their user name. Login is POST `/join`, then a logged-in Socket.IO socket. Protocol-sensitive spots are marked "FOUNDRY PROTOCOL". Waits 15 s for the bot's `joined` reply. HUD shows name, HP and the four abilities, with Test buttons for Strength, Agility, Presence and Toughness. WASD or arrows move at 4 squares/s; own position recorded 10 times a second and sent as a path (now every 0.2 s, see sixth slice), only if it changed.
+- **Rules bot** (`bot.js`, `foundry.js`): Playwright Chromium with a persistent profile in `.browser-profile/`; handles both join-form styles (text box or dropdown). Requires a GM user, the module enabled, and warns if the system isn't `morkborg`. Turns on Foundry's `noCanvas` setting for its own browser to save CPU. Joins run one at a time; each player's messages are queued in order. Ability tests use the Mörk Borg system's own `game.exporter.test<Ability>` and read the total back from chat, falling back to `1d20+ability`. Relays each `move` path to all clients at once, writes only the final point to Foundry, and every second broadcasts joined players' token positions. Disconnects hide the token.
+- **Messages** (all on `module.foundry3d`, tagged `to`/`from` with Foundry user ids or `"bot"`/`"all"`): client sends `join`, `move {x,z,path:[[x,z],...]}`, `roll {ability}`; bot sends `joined {character, position}`, `positions {players}`, `path {userId, points}`, `roll {ability,total,formula}`, `error {message}`.
+- **Coordinates:** 1 Godot unit = 1 grid square; Godot (0,0) = centre of the sync scene (10000x10000, grid 100); Godot X/Z = Foundry x/y, using the token's centre. Elevation isn't used yet.
+- **Config** (`rules-bot/config.json`, gitignored): `foundryUrl`, `botUser`, `botPassword`, plus optional `syncSceneName` (default "3D Sync Grid") and `showBrowser` (default false).
+
+### Third slice: GM layer (built and working, but needs rework)
+
+- **DM login:** the same client. Users with Foundry's Gamemaster role (role 4; Assistant GMs still play) show as "(DM)" in the user list. The bot answers their `join` with `joined {role:"dm", name}` and gives no character or token. The DM needs their own Gamemaster user besides the bot (one connection per user), so not the one they use in Foundry's browser at the same time.
+- **Owner's verdict (2026-12-12):** the basic building works but is "janky and unusable". Keep it for now; improving the builder is queued as future work (ask the owner what feels worst before reworking it).
+- **DM layer** (`client/dm_mode.gd`, created by `main.gd`; the floors and walls themselves are in `client/scene_view.gd`, shared with players): bird's-eye camera (WASD/arrows pan, wheel zoom), Tab toggles GM mode and scene edit mode. GM mode only views (players' tokens show as for players). Scene edit mode: tools Floor, Wall, Erase; left drag paints, right drag erases; a see-through preview shows where a piece goes. Floors fill grid squares (centred on whole Godot units); walls sit on grid edges, 2 squares high, so they snap by construction. No free transforms, ceilings, textures or items yet.
+- **Scene files:** JSON `{"format":1,"floors":[[x,z],...],"walls":[[x,z,"x"|"z"],...]}`; axis "x" = wall runs along X. Saved by the bot with Foundry's FilePicker into `Data/worlds/<world>/foundry3d-scenes/<name>.json` (Foundry serves it at `<url>/worlds/<world>/foundry3d-scenes/<name>.json`, ready for scene delivery) and copied to `rules-bot/scenes/`. Names: letters, numbers, `-`, `_`; spaces become `-`.
+- **New messages:** DM sends `scene-list`, `scene-save {name, scene}`, `scene-load {name}`; bot sends `scene-list {scenes}`, `scene-saved {name}`, `scene {name, scene}`. Bot rejects these from non-DMs.
+- **Known gap (accepted for now):** the bot trusts the `from` id in messages, so a modified client could pose as the DM. Fixing it needs the bridge module to stamp the real sender.
+
+### Fourth slice: scene delivery (built and working)
+
+- DM picks a saved scene and presses "Show selected scene to players": `scene-show {name}`. The bot checks the file exists in Foundry, remembers it as the current scene in `rules-bot/current-scene.json` (`{name, path, version}`, survives restarts), sends `load-scene {name, path, version}` to all, and `scene-shown {name}` to the DM. Players who join later get `load-scene` right after `joined`.
+- Players download `<foundry url>/<path>?v=<version>` with plain HTTP (Foundry serves its data folder; session cookie sent anyway) and keep a copy in Godot's `user://scenes/<server>/<name>.json`. The same version loads from the copy without downloading; if a download fails, the last copy of that scene is used. The DM ignores `load-scene` so it never overwrites their editing. Re-saving a scene doesn't update players until the DM presses Show again.
+- **First person for players** (owner's request): players join straight into first person at eye height 0.85; A/D (or left/right) turn, W/S (or up/down) walk forward/back at 4 squares/s. Own body is hidden. Facing isn't synced to others yet. Basic on purpose; to be enhanced later.
+- Not yet: walls don't block movement, no textures (so nothing besides the JSON to download).
+
+### Fifth slice: walls, models, animations (roadmap step 1, built and working)
+
+- **Wall collision** (`client/scene_view.gd` `slide_move`): the player's own movement stops at walls and slides along them. Body radius 0.25 squares; motion is split into steps of at most 0.1 so a slow frame can't pass through a wall; a body already inside a wall can move out but not deeper. Done in plain code against the wall list, no physics engine. Only players' own movement checks it; others replay already-checked paths. The DM camera ignores walls.
+- **Models** (`client/models/`, credits in `client/models/CREDITS.md`): KayKit Adventurers (Knight, Barbarian, Mage, Rogue, Rogue_Hooded) in `characters/`, KayKit Skeletons (Minion, Warrior, Mage, Rogue) in `enemies/` for step 2. All CC0, low-poly, one small texture each, 75–95 built-in animations (attacks, hits, death too). Loaded with `load()` after the Godot editor imports them; if not imported, a plain cylinder shows instead.
+- **Avatars** (`client/avatar.gd`): other players get a model picked by a hash of the lower-case character name (same on every client), scaled 0.45 (about 1 square tall), extra weapons hidden (one loadout per model). `set_motion(speed, backwards, delta)` blends Idle / Walking_A / Walking_Backwards; walk speed scales with how fast the replay moves them. Own body is still hidden (first person).
+- **Facing sync:** path samples are now `[x, z, facing]` (radians, 0 = towards -Z); the bot passes the optional third number on. Turning on the spot also sends a path. If samples lack facing (older bot), avatars face the way they walk.
+
+### Sixth slice: enemies, attacks, less lag (roadmap step 2, built and working)
+
+- **Less lag:** clients send their path every 0.2 s; others replay it after a 0.25 s buffer (about 0.3–0.5 s behind). The bot relays paths at once but writes each player's token to Foundry at most once a second (`pendingMoves`, flushed by the 1 s tick; a disconnect writes the last one before hiding the token).
+- **Enemy kinds** (`ENEMY_TYPES` in `rules-bot/bot.js`): skeleton-minion, -warrior, -rogue, -mage. Each becomes one Mörk Borg `creature` actor (folder "3D Enemies", flag `foundry3d.enemyType`), created with default stats the first time it's used; the DM changes stats by editing that actor in Foundry (affects enemies placed afterwards). The client maps kind id to model in `avatar.gd` `ENEMY_MODELS`.
+- **Enemies** are unlinked tokens of those actors on the sync scene (own HP each), flags `foundry3d.{enemy, type, scene, rot}`. `scene` = the shown 3D scene's name when placed; only the shown scene's enemies are broadcast, and the bot refuses placing before a scene is shown. `positions` now also carries `enemies [{id,name,type,x,z,rot,hp,maxHp,dead}]` and `scene` (shown name); the bot also broadcasts right after any enemy change.
+- **DM (GM mode, right panel, `dm_mode.gd`):** Select/drag (moves to the square under the mouse), Place (kind list), R turns 90°, Delete key, Duplicate (nearest free floor square), Generate N (random free floor squares, or around the view centre without floors; kind or random), Remove all (click twice), Set HP, attack log with Undo. Editing is allowed only while the DM's loaded scene is the shown one. Selected enemy has a ring. The DM sees enemy HP on labels; players see names only.
+- **Attacks:** player left-clicks an enemy (screen-space box from feet to head). Client checks: alive, reach (melee 1.6 squares centre to centre, ranged 30), no wall on the line (`scene_view.gd` `blocks_line`), 1 s cooldown. Sends `attack {targetId, facing}`. The bot (`foundry.js` `attack`) follows the Mörk Borg system's automated attack: d20 + STR (melee) or PRE (ranged) vs DR 12; weapon's `fumbleOn`/`critOn` (default 1/20), crit doubles damage; weapon = equipped, else first weapon, else fists d2; damage minus the creature's armor die (parsed from its free-text `armor`, e.g. "-d2"). Applies damage, turns the enemy to face the attacker, posts the system's own attack card to chat (plain text if the template fails) with "X attacks Y" and HP left.
+- **Results:** `attack-result {attackId, attackerId, attackerName, targetId, targetName, weapon, ranged, total, dr, hit, crit, fumble, damage, hpBefore, hp, maxHp, dead}` to all. Clients: attacker plays 1H_Melee_Attack_Chop / 1H_Ranged_Shoot, enemy plays Hit_A, Block (miss) or Death_A (stays down), floating "-N"/"CRIT -N"/"Miss". The attacker's HUD shows roll vs DR and outcome.
+- **DM override:** `attack-undo {attackId}` gives back the HP that attack took (capped at max; later hits stay), notes it in chat, sends `attack-undone`. `enemy-hp {id,hp}` sets HP directly. Bot keeps the last 50 attacks.
+- **Other new messages:** DM sends `enemy-types`, `enemy-place {enemies:[{type,x,z,rot}]}` (≤50), `enemy-move {id,x,z,rot}`, `enemy-delete {ids}` (no ids = all of the shown scene); bot answers `enemy-types {types:[{id,name}]}`. Player `joined.character.weapon {name, ranged}`.
+- Not yet: enemies don't move or attack on their own, no player damage, enemies don't block movement.
+
+### Seventh slice: effect animations (roadmap step 3, built and working)
+
+- **`client/effects.gd`** (static helpers, everything procedural, no image files; light for potato PCs: CPUParticles3D with 10–28 particles, unshaded, no lights). On the Compatibility renderer, billboard particles not yet born draw as a dark disc, so looping effects use `preprocess = lifetime` and bursts `explosiveness = 1.0`.
+- **Projectiles:** ranged attacks fly an arrow (default), bullet (weapon name has gun/pistol/musket/arquebus/handgonne/firearm/blunderbuss/rifle) or sling stone (name has "sling") at 18 squares/s with a slight arc (bullets straight). A miss flies past to one side. Own attacks launch from just below the camera; other players' after their 0.3 s shoot animation.
+- **Timing:** `_on_attack_result` is a coroutine: the enemy's reaction (Hit_A / Block / Death_A, blood or dust burst, floating number) waits for the windup (0.3 s others, 0.05 s own) and, for ranged, the projectile's arrival. HP, facing and labels update at once. `en["pending"]` counts reactions in flight so a `positions` message can't start the death before the killing blow lands.
+- **Scene effects** (`effects.gd` `SCENE_EFFECTS`: fire, smoke, waterfall, sparkles): scene files gain `"effects":[[x,z,kind,facing],...]`, one per square (placing replaces). Waterfall = 0.9×2 sheet with a scrolling water shader on the square's back edge (-Z before turning), pool and spray. Bot `cleanScene` keeps known kinds only (`SCENE_EFFECTS` in bot.js; keep both lists in step). Old scenes load unchanged.
+- **DM edit mode:** Effect tool + kind list; one effect per click (no trail when dragging); R turns new effects 90° (and the one under the mouse, from its own facing); the preview shows a bar on the back edge. Right-drag with the Effect tool erases effects; the Erase tool takes an effect first, then a wall, then the floor.
+
+### Eighth slice: turn-based mode (roadmap step 4, built and working)
+
+- **Start/end:** the DM presses **T** (or the button under the scene list) to start or end it, **N** for next turn (also ends enemies' turns). Bot entry point `startTurnMode(reason)` in `bot.js`, for triggers later (step 6). Ending = DM's T (the owner hasn't said otherwise).
+- **Order:** a Foundry Combat on the sync scene with all joined players' tokens and the shown scene's living enemies; `rollAll` uses the system's initiative (Mörk Borg: 1d6 + Agility); `startCombat`. `combat.delete()` ends it (`endCombat()` would ask in a dialog). Players joining and enemies placed mid-fight are added to the order. `beginTurn` skips dead enemies and players who left; a player who disconnects on their turn passes it on.
+- **A player's turn:** the bot snapshots their actor (`toObject()` system + items), their token position (after writing pending moves) and the shown enemies' HP. Allowance = actor flag `foundry3d.moveSquares` if set, else `turnMoveSquares` in config.json (default 6; Mörk Borg has no speed stat). One attack per turn (bot-enforced). Moves, rolls and attacks from anyone else are refused (moves from the player whose turn just ended still count for 1.5 s, so their last steps aren't lost).
+- **Client:** off-turn no walking (turning to look is fine), no attacks or Test rolls. On-turn a flat ring of radius = squares left follows the player and shrinks as they walk; at 0 it disappears and walking stops. Enter = end turn, Backspace = reset turn; both send the buffered path first and freeze movement until the bot answers.
+- **Reset turn:** bot restores the actor snapshot (deletes items gained, recreates items used up, puts back names/data of the rest, then system data such as HP), restores HP of enemies changed during the turn, moves the token back, drops that turn's attacks from the DM's undo list, notes it in chat; sends `teleport {userId,x,z}` to all and `turn-reset {x,z}` to the player.
+- **Messages:** DM `turn-start`, `turn-stop`, `turn-next`; player `turn-end`, `turn-reset`; bot `turn-state {active, turnId, round, current{kind:"player"|"enemy", userId|id, name}, order[names], allowance, attacked}` (to all on every change, and to each client on join).
+- Not yet: enemies don't act on their own (the DM drags them on their turn), no player damage from enemies yet, so nothing for reset to restore there except HP changed by other means.
+
+### Ninth slice: character sheet and hotbar (roadmap step 5, built, awaiting the owner's test)
+
+- **Sheet:** `client/sheet.gd` (CanvasLayer). **C** opens/closes it (and asks the bot for a fresh copy), **Esc** closes. Standard Mörk Borg layout: left = name, class, HP (−1/+1), Omens (Spend), Powers (Wield), Silver (New day), abilities (Test), class text; right = weapons (Equip/Put away), armor (Wear/Take off), scrolls (Read = wield a power), feats (their roll label), equipment (Use; not containers).
+- **Hotbar:** 10 slots at the bottom; drag any sheet button onto a slot (Godot `set_drag_forwarding`), drag between slots to swap, right-click clears; keys 1–0 press them. Saved per server and character at `user://hotbar/<server>/<name>.json`.
+- **Bot:** `sheet-get` → `sheet {data}`; `sheet-action {action}` → runs `sheetAction` in Foundry, then sends the fresh `sheet` and `sheet-result {text}` (or `error`). Tests still go through the normal roll path. Off-turn in turn mode every sheet action is refused (client and bot).
+- **Foundry side (`foundry.js`):** `sheetData` reads the actor; `sheetAction` kinds equip (one per type), use (misc/ammo only: quantity −1, delete at 1; containers refused because deleting one deletes its contents), power (system `wieldPower`), omen, new-day (system `rollOmens` + `rollPowersPerDay`), feat (system `useFeat` when it has a formula or macro, else a chat note), hp ±1. System functions come by dynamic `import()` of `systems/morkborg/module/...`. Dice So Nice is switched off during the call so its animation can't stall the headless page.
+- The attack weapon is the equipped weapon, else the first one.
+
+### Tenth slice: triggers, stacked effects, movable UI (roadmap step 6 + two owner asks, built, awaiting the owner's test)
+
+- **Triggers:** DM edit mode Trigger tool paints a zone (squares) for the selected trigger; Checkpoint tool places named spots. Triggers panel: list/New/Delete, name, script TextEdit, "Add" template list + editable line + Add line (inserts after the cursor line, indents, IF gets its END), Check script (`logic-check` → `logic-checked {errors}`). Only the DM sees zones (orange/purple squares) and checkpoints (green discs).
+- **Storage:** `scene-save` carries `logic {triggers:[{id,name,cells,script}], checkpoints:[{name,x,z}]}`; the bot keeps it in a JournalEntry flag `foundry3d.logic` (JSON text, ownership none, `flags.foundry3d.logicFor = scene`), not in the scene file players download. `scene` (load) returns it. Scripts with errors still save; the reply lists them and those triggers stay off. Not cheat-proof: module socket messages reach every client.
+- **Script language:** `rules-bot/triggers.js` (header documents it): `WHEN player|enemy|anyone|"Name" ENTERS|LEAVES`, `ONCE`/`ONCE EACH`, `IF [NOT] passed|failed|turn-based|player|enemy|chance N|named "X"` / `ELSE` / `END`, actions `TURNS START|END`, `SOUND name|path.ogg`, `EFFECT kind [AT x z] [FOR s]` (fire smoke waterfall sparkles blood dust), `SHOOT arrow|bullet|stone FROM x z`, `TEST ability [DR n]`, `DAMAGE dice`, `HEAL dice`, `TELEPORT "checkpoint"`, `SAY "text"`, `WAIT s`, `STOP`.
+- **Runtime (bot.js "Triggers"):** `setLogic` on scene-show/startup/re-save of the shown scene (re-save keeps sprung ONCE traps). `zoneUpdate` on every recorded step of a player's path, on DM enemy moves; joins, placements, teleports and turn resets update silently. Scripts run detached; one failing line is logged and skipped. TEST uses `F.triggerTest` (d20 + ability vs DR, own chat card); enemies can't TEST (neither IF passed nor failed). DAMAGE/HEAL via `F.triggerHp`. TELEPORT moves the token and sends `teleport` (client now handles its own); moves for 0.6 s after are ignored. Reset turn also undoes trap damage taken that turn (owner's reset spec), but a ONCE trap stays sprung.
+- **Client messages:** `trigger-sound {sound}` (client/sounds.gd: built-in bell chime thud alarm whoosh click, plus loops fire wind drip water hum crowd; other names are files downloaded from Foundry). Built-ins are now recorded CC0 files in `client/sounds/` (`<name>.ogg`, `<name>_loop.ogg`; credits in `client/sounds/CREDITS.md`); no audio is made in code, `trigger-effect {kind,x,z,seconds}`, `trigger-shoot`, `trigger-hp {userId,id,x,z,amount,hp,maxHp}` (floating number), `trigger-say {text}` (big text, 5 s).
+- **Stacked effects:** `scene_view.effects` keyed `x,z,kind`; same kind replaces, others stack. Effect tool right-drag removes the selected kind; Erase takes the last one placed.
+- **Movable UI:** client/ui_panels.gd. Every panel has a ":: Title" grip (drag) and "–" (hide). F1 lists the current role's panels (tick to show), Show all / Hide all / Reset layout. Saved in `user://ui/layout.json`. Owners use `set_wanted` (e.g. DM enemy panel only in GM mode). Player HUD = Character, Messages, Keys panels + hotbar; DM = Scene, Turns, Keys, Enemies, Triggers.
+
+### Eleventh slice: character editor (roadmap step 8, built, awaiting the owner's test)
+
+- **Owner's goal (2026-12-12):** in the end every part of a character is editable by the player (features, clothes, weapons, everything), because the module will later serve D&D and Pf2e too. The look format and part library are built to grow to that; this slice is the first, small version.
+- **Parts:** `client/character_parts.gd`. All KayKit models share one 41-bone skeleton (same order), so parts mix freely. Every .glb in `models/characters` and `models/enemies` is read at first use (`ResourceLoader.list_directory`, works in exports): skinned slots head/body/arms/legs found by mesh name endings, attached slots hat/back/right/left by the bone they hang on. Part id = `<model>/<slot or mesh>`; a part shared by two models gets both ids (the second is an alias, listed once). A new model on the same skeleton dropped in those folders adds its parts with no code. Build = Knight.glb (rig + animations) with its meshes removed and the chosen ones added (skin + `skeleton = ".."`, or under a BoneAttachment3D). Missing head/body falls back to the Knight's, so nobody is invisible.
+- **Look format:** `{"v":1, "parts":{slot:id}, "tint":{slot:"rrggbb"}, "size":0.75–1.3, "width":0.8–1.25}`. Unknown ids are skipped. Add slots/keys later without breaking old looks. Stored as JSON text in actor flag `foundry3d.look`.
+- **Editor:** `client/look_editor.gd`, **V** opens/closes (Esc too). Presets (the 9 models), per slot a part list + colour picker + reset, Size, Build, Random, Save, Cancel. While open: HUD hidden, no walking, camera in front of a preview of the player's character (drag to turn), preview refreshed ≤ 8×/s. Hands are looks only; attacks still use the sheet's weapon.
+- **Bot:** `cleanLook`; on join it reads the look, sends `look {userId, look}` to all and `looks {list}` to the newcomer (and to DMs). `look-set {look}` saves (once per 2 s per player) and broadcasts. Players without a look get a preset picked from their name, as before.
+- Known: the Build slider scales the whole model, so held items and hats stretch with it.
+- **Feature editor (added same day, owner asked for real face/body editing, chose to keep the chunky low-poly style):** editor has tabs Parts, Face, Body.
+  - Body: `SHAPES` in character_parts.gd (head, chest, hips, arms, hands, legs, feet). `apply_shape` sets bone pose scales with inverse scale on the child bone (hips/spine, chest/head, upperarm/hand, upperleg/foot); KayKit animations have no scale tracks, so the scales survive playback (checked). `leg_lift` raises the model for longer legs.
+  - Face: `client/face_builder.gd` builds a head in code (deformed sphere skull, eyes, brows, nose, mouth, ears, hair, beard, horns, tusks), hung on the head bone when head part = `custom/head`. 18 sliders, 5 colours, style lists (`STYLES`). Choosing the custom face removes Helmet hats.
+  - Look format adds `"shape":{key:number}` (only non-1 values) and `"face":{...}` (`FaceBuilder.clean` clamps everything). Bot `cleanLook` keeps short keys with numbers ±5 or short strings.
+
+### Twelfth slice: textures and low-poly objects (roadmap step 9, built 2026-12-13, awaiting the owner's test)
+
+- **Textures:** `client/textures.gd`. 21 built-in textures made in code at 256 px (FastNoiseLite seamless images; stone, bricks, flagstones, cobble, tiles, marble, plaster, rock, moss, planks, wood, bark, dirt, mud, grass, sand, leaves, straw, cloth, metal, water) plus 3 see-through plant pictures (`_grass`, `_flowers`, `_fern`). Same on every computer, nothing to download, ~40 ms each, made on first use. Custom textures: .png/.jpg/.webp in Foundry's data folder `foundry3d-textures/` (host drops them there or uses Foundry's file browser Upload); id `file:<name>`, downloaded over HTTP with the session cookie, shrunk to ≤1024 px. Bot `texture-list` (DM only) lists them (`listTextures` in foundry.js).
+- **Spec:** `{"t": id, "s": squares per picture copy, "r": quarter turns, "c": tint rrggbb}`. Materials use triplanar UVs: world-space for floors and walls (neighbours join up), local for objects. A file texture fills in its materials when it arrives.
+- **Objects:** `client/props.gd`, 31 kinds (table, chair, stool, bench, bed, chest, barrel, crate, bookshelf, cupboard, door, doorway, pillar, statue, altar, coffin, gravestone, well, fence, brazier, rug, rock, boulder, tree, pine, dead tree, bush, mushrooms, grass, flowers, fern) from boxes, 8-sided cylinders and few-faced spheres; plants are three crossed pictures. Each has a paintable look "a" and a fixed look "b". `solid` = half extents of the box that blocks walking (turned and scaled with the object; in `scene_view._wall_gap`).
+- **Scene format (still format 1, old files load):** `"textures"` palette (≤64 looks), floor `[x,z,i]`, wall `[x,z,axis,i]`, `"props": [[kind,x,z,facing,size,i]]` (≤3000, free positions, i = -1 for the object's own look). Bot `cleanScene` keeps and checks them.
+- **DM tools:** Paint (left drag paints the object, else the wall the mouse ray meets, else the floor; right click copies a look) and Object (click places, snapped to ¼ square; drag moves; right click removes; R turns 45°; Shift+wheel resizes 0.25–4). Erase takes an object before walls and floors. "Textures & objects" panel: texture list with pictures, size, turn, tint, "use it for new floors and walls", object list and size. The Triggers panel now shows only with the Trigger/Checkpoint tools, the Textures panel with Floor/Wall/Paint/Object (same corner).
+- Not yet: hue shift (tint only), Poly Haven/ambientCG download browser, drag and drop from the list, ceilings, lights.
+
+### Thirteenth slice: RTS-style enemy control (built 2026-12-13, awaiting the owner's test)
+
+- Owner's report: "the enemy controller disappeared". It only showed in GM mode (Tab), which wasn't obvious. Now the Scene panel has **Build scene** / **Run game (enemies)** buttons and the Keys panel changes with the mode.
+- Owner's ask: mimic a standard RTS: select, send somewhere, pick targets and commands from its sheet, primitive pathfinding that stops at the turn distance.
+- **DM (Run game mode):** click selects (Shift adds), drag on the ground draws a selection box, right click the ground = move order (group keeps its formation, up to 3 squares spread), right click a player = go next to them and attack, Esc deselects, Delete removes the selection, dragging an enemy still just puts it somewhere (DM override, ignores turn distance). Enemy panel shows the selected creature's Mörk Borg stats (armour, attack, morale, special) and Attack... / Morale check / Deselect.
+- **Bug found (owner, 2026-12-13):** the enemy panel sometimes "didn't appear" until a restart. Cause: with a text box or spin box focused, Godot used Tab to move keyboard focus, so the mode never switched. Fixed: dm_mode `_input` takes Tab before the UI (except in the trigger script editor). Reproduced and fix checked in a test. Second likely path: the F1 menu listed Enemies in Build mode, where ticking it can't show it (the panel is mode-bound); the menu now says where such panels show (`ui_panels.set_hint`).
+- **Pathfinding:** `client/pathfind.gd`, A* on squares, 8 directions, no wall crossing (walls sit on edges), no corner cutting, solid objects block squares, players' squares avoided, unreachable goal = closest reachable square. Runs on the DM's client.
+- **Bot:** `enemy-orders {orders:[{id, path:[[x,z]...], attack?: userId}]}` checks the path is neighbouring squares, in turn-based mode only the current enemy acts and its path is cut at its allowance (actor flag foundry3d.moveSquares or turnMoveSquares; diagonal = 1.41), broadcasts `enemy-path` (clients walk it), moves the token, runs triggers per square, then attacks if the player's square touches its own. `enemy-sheet`, `enemy-morale` (2d6 vs morale, whispered to GMs). Replies `orders-done {notes}`.
+- **Enemy attack (Mörk Borg):** the player defends d20+Agility vs DR 12 (+ armour tier's defence modifier); fail = creature attack die from its "attack" text (default d4) minus the armour die; 1 doubles damage, 20 always defends. `enemy-attack-result` to all; the DM's attack list can undo it (HP back, sheet refreshed).
+
+### Fourteenth slice: macros and sheet import (roadmap steps 10 + 11, built 2026-12-13, awaiting the owner's test)
+
+- **Macros (M):** `client/macro_editor.gd` edits them; `rules-bot/macros.js` parses and runs them; stored on the actor as JSON in flag `foundry3d.macros` (max 40, 24 000 characters together, 4000 each). Language, one statement per line: `ROLL name dice` (`d6`, `{count}d6+2`, `d20+presence`), `TEST name ability [DR n]` (gives passed/failed, plus `name_roll`), `PICK name from 1-3 "a" 4-6 "b"`, `SET name "text {var}"`, `IF a <= 3 AND b passed` / `ELSE` / `END` (NOT, OR too), `SAY "text {var}"`, `#` notes. Only the SAY lines show (chat card, rolls folded under "Rolls", and the player's roll text). Owner's spec example (summon spell) is the built-in Example. Drag "Drag to hotbar" onto a slot (action kind `macro`). Bot: `macro-list`, `macro-check`, `macro-save` (1/s), `macro-run` (1/s, turn-locked). Limits: 60 rolls, 50 dice per term, 300 characters per value, 2000 characters of SAY.
+- **Sheet import:** "Import sheet..." on the character sheet (C). `client/sheet_import.gd` sends the file in 40 KB base64 pieces (Godot clients read at most 64 KB per message, and every client sees each piece), paced by `foundry_link.outbound_buffered()`. `rules-bot/sheet_import.js` reads: fillable PDFs by form field meaning (official MB sheet: name, class, hp_current/max, weapon_1/2, armor_name, armor_d2/4/6, equipment_1..15, powers_1..4, omens, silver, abilities, misery_1..6); flat PDFs from their text, column-aware, English + Swedish labels (Scvmbirther, the owner's samples); Foundry actor JSON exports; Alchemy RPG JSON exports. PDFs are read in a worker thread with a 15 s limit (pdfjs-dist, installed by `npm install`). The player reviews every field (guessed ones marked ?) and presses Apply. Bot: `import-chunk` → `import-preview`; `import-apply` (snapshot, then `importApply` in foundry.js: compendium items by name when they exist, new items made before old ones are removed, name never changed); `import-undo` works for 2 minutes and not across turn-based mode. Foundry-file items keep only checked fields (count, equipped, dice, tier), never the file's HTML or picture URLs. D&D-looking sheets get a warning (only Mörk Borg is mapped).
+- **Fixes from review:** macro values capped (exponential SET), notes `#` allowed inside quotes, dice for attacks limited to plain dice, typing in a text box no longer piles up movement points.
+- **Open for the owner:** import lets players set their own stats outside turn-based mode (no DM approval step).
+
+### Fifteenth slice: scene builder rework (roadmap step 7, built 2026-12-13, awaiting the owner's test)
+
+- **Shape rooms:** `client/rooms.gd` (static geometry). Rooms are polygons (rectangle, circle of 28 sides, free polygon up to 64 points, snapped to 0.01) drawn in order; "Cut" rooms subtract. `Rooms.merge` unions overlapping or touching rooms with `Geometry2D` into shapes `{outer, holes}`; walls run only along the merged outline (`wall_segments`), so internal walls vanish. Islands inside holes survive; self-intersecting or tiny shapes are refused. `triangulate` bridges holes, checks the area, and falls back to a grid-cell method.
+- **Other builder parts** (`client/dm_builder.gd`, tools row 3: Room, Line wall, Door, Roof, Select; panel "Rooms & sky"): straight line walls (snap; Shift free), doorways cut into room or line walls (1 m, follow moved walls, pruned when their wall goes), roofs (per room, or grid squares with the brush; hidden for the DM in edit mode), skies (dark/day/dusk/night/overcast `ProceduralSkyMaterial`, or a Foundry texture picture as panorama; also sets ambient and sun). Select: rooms, single edges of a room, line walls, wall ends, objects; Shift adds, box select, drag moves, R turns, Delete, Ctrl+G locks into a group (picking one picks all), Ctrl+Shift+G unlocks. Height (0.5–8) and bump (amount, size) apply to new walls and to the selection.
+- **Bumpy surfaces:** `client/bumpy.gd`. `FastNoiseLite` seeded from scene data, so every client builds identical bumps. Walls bulge only away from the floor (free-standing line walls thicken both ways); corner normals are blended to avoid seams; floors get a flat under-floor so cracks never show. Mesh sizes are capped (wall grid 160×32, surface 30 000 points). The same code makes generated plants: objects `tree_gen` and `bush_gen` (seeded per object). Object tool "Scatter" places random objects of the chosen kind, avoiding walls.
+- **Brush size** (1–9 squares) for floor, erase, trigger and roof painting.
+- **Collision and paths:** room wall segments sit in a spatial hash (2 m cells) used by `slide_move`, `blocks_line`, `wall_clearance`; `pathfind.gd` treats room floors as walkable. Outdoors (no grid floors) is open land except cut rooms and holes.
+- **Scene JSON keys added:** `rooms` [{p, cut, roof, f, w, r, h, b:[amt,size], g}], `lines` [{a, b, h, w, bump, g}], `doors`, `roofs` (grid), `sky` {k, file?}; props gain group and seed ([kind,x,z,rot,size,tex,g,seed]; seed -1 = from position). Bot `cleanScene` whitelists all of it (restart the bot).
+- **Fixed from review:** stale selection after delete/load, islands in holes, hole bridging, adjacent rooms merging, rebuild once per frame, mesh caps, bump direction, snapping, open land outdoors, doors following walls, spatial hash, self-intersection, sky reset on New.
+- **Builder update 2:** see the seventeenth slice.
+
+### Sixteenth slice: docked UI (owner ask, built 2026-12-13, awaiting the owner's test)
+
+- `client/ui_panels.gd` now docks panels: opaque docks left and right (always), top and bottom (F1 switches; off by default). Registered panels are reparented into a dock's VBox/HBox (in a CanvasLayer at layer 0, under the game's windows) or float in their owner's parent. Defaults: player Character + Keys left, Messages right; DM Scene, Turns, Keys left, Enemies, Rooms & sky, Textures & objects, Triggers right; hotbar floats. Row panels (hotbar) go only top, bottom or floating; the sheet and character editor never dock.
+- Drag: the panel lifts only after the mouse moves 5 px (a click changes nothing); drop on a dock or within 60 px of an edge docks it at the drop spot (order saved per dock), elsewhere it floats. Docked panels still follow their owner's visibility (`_shown` of the original parent: the HUD, the DM's CanvasLayer).
+- A window Theme makes every PanelContainer opaque. Layout file `user://ui/layout.json` is now `{v:2, panels:{id:{dock,x,y,hidden}}, order:{dock:[ids]}, top, bottom}`; v1 files keep only "hidden"; bad values are ignored.
+- Fresh review found 6 problems (click undocked a lone panel, same-frame click, panel left invisible after undocking, hotbar in a side dock, bad layout values, drag stuck after releasing outside the window); all fixed.
+
+### Seventeenth slice: builder update 2 (owner asks, built 2026-12-13, awaiting the owner's test)
+
+- **Wall pieces** (DM tool "Wall piece"): click edges of rooms or line walls (Shift adds) to set a type: wall, none (removed), window (sill 0–0.9, lintel 1.9+, sees through), glass and force (transparent, block), phantom (seen, walk-through), invisible (blocks, no mesh); and a texture per face (Front, Back, Top, Bottom, Start, End; Paint tool paints the clicked face, Ctrl paints the whole room/line). Scene JSON `pieces` [{a, b, t, f:[6 palette indices], y}]; a piece covers a whole edge. Pieces whose wall moved away are pruned with doors.
+- **Doors:** `doors` entries `[x, z]` (doorway) or `[x, z, kind 0 gap|1 door|2 hidden, locked 0/1, "name", level]`. Real doors sit fully on one edge, moved clear of corners (`_door_spot`). Leaf on a hinge (tween), collision while shut; hidden doors use the wall's material and show no "E" hint. Door key everywhere = `"x,z,level"` (two decimals). Bot holds open state (`door-use`, `door-state`, `door-states`); players must stand within 2.5 of the door on its level; locked refuses players ("door-locked"), not the DM.
+- **Levels and height:** rooms, lines, doors, pieces, props (index 8), checkpoints carry `y` (0–40, step 0.05). DM "Level (height)" + "Hide higher". `ramps` [{a, b, w, y0, y1, k: ramp|stairs, s}] (tool "Ramp/stairs"; the upper room needs an opening at the top). `ground_at`, collision, sight, pathfinding and props are level-aware; step up 0.45, fall 7/s. Player path points are [x, z, yaw, y]; Foundry token elevation = y × grid distance. Enemies keep the level the DM put them on (a level change snaps them there).
+- **World-changing scripts** (`rules-bot/triggers.js`, runtime in bot.js): `WHEN player USES` (E inside the zone; the trigger's name is the hint; bot message `use-spots` {names, spots:[[x,z,nameIndex]]}, max 2000 spots; per-player 0.7 s cooldown, one run at a time per trigger). Actions OPEN/CLOSE/TOGGLE/LOCK/UNLOCK "Door" (by door name; script lock changes last until the scene is re-shown or re-saved), SPAWN type [COUNT n] [AT x z] [LEVEL y] (short names like `warrior`; max 200 per shown scene), PLACE object [AT x z] [LEVEL y] [SIZE s] (runtime objects, messages `world-props`/`world-prop`, max 300, not saved, players only), GIVE "Item" [COUNT n] (`foundry.js giveItem`: world item, then any Item compendium, else a plain item; stacks quantities). Conditions IF open/locked "Door". Checkpoints keep the level they were placed on.
+- `bot.js PROP_KINDS` mirrors `client/props.gd` KINDS: keep them in step when adding objects.
+- Fresh review found 15 problems (USES fired on leaving, stacked doors shared keys, use-spots over 64 KB, no server throttle, corner doors not blocking, hidden-door hint, door-use from afar, enemy levels, falling not sent, teleport levels, lintel on old doorways, lock re-save, orphan pieces, marks/picks on hidden levels, small robustness items); all fixed.
+- Limits: world objects are not shown to the DM (the DM edits their own copy); USES zones are 2D (usable from any level above them).
+
+### Eighteenth slice: Foundry content browser (owner ask, built 2026-12-13, awaiting the owner's test)
+
+- DM panel "Foundry content" (`client/dm_content.gd`, Run mode, right dock): Items / Creatures tabs, name search, source (All, World, Compendiums), up to 150 results (trimmed to stay under 50 KB).
+- **Creatures:** pick one plus a 3D model (`avatar.gd MODEL_CHOICES`: 4 skeletons, 5 adventurers), press Place, click the map (Esc stops). Compendium creatures are imported once into the world folder "3D Enemies" (`flags.foundry3d.sourceId`, via `fromCompendium`); tokens get type `"actor:<id>"` and `flags.foundry3d.model`; positions carry `model`. Only actors with numeric `system.hp.max` (Mörk Borg: creature, follower) can be enemies. Duplicate keeps kind and model.
+- **Items:** Give (count, to a joined player), "Lay in the scene" (looks like a small chest, crate, barrel...; players press E within 2 squares to take it; stored as `flags.foundry3d.loot` on the scene's GM-only trigger journal; max 200, names 40), "Pick up a laid item" (DM removes one), "New item" (world Item in folder "3D Items", type from the system's `Item.TYPES`).
+- Messages: `content-list`, `item-create` → `content-created`, `item-give` → `content-result`, `loot-place`, `loot-remove`, `loot-take`, broadcast `loot` {items}; `enemy-place` entries may carry `ref` {src: "world" | compendium collection, id} and `model`. All DM-only except `loot-take` (turn rules apply; a reset turn puts picked-up loot back).
+- **Swappable backend:** the bot touches Foundry content only through `foundry.js` listContent, contentEnemy, createItem, giveItem, saveLoot/loadLoot (plus enemyPlace); a no-Foundry mode replaces these.
+- The DM sees laid items only while editing the shown scene; script objects and laid items are never saved into scene files nor picked by the builder.
+- Fresh review found 11 problems (loot duplication on slow Foundry, malformed loot crashing the hint, reset-turn losing loot, DM view showing loot in the wrong scene, HP-less actors as enemies, message size, import races, stale player list, panel status on errors); fixed. Known gap (as before): the bot trusts the message's `from`, and replies to the DM are readable by a modified client.
+
+### Exports (2026-12-13)
+
+- `client/export_presets.cfg`: presets "Windows" and "Linux", x86_64, pck embedded, `modify_resources=false` (no rcedit needed). Export from the command line: `godot --headless --export-release "Windows" ../build/windows/Foundry3D.exe` (needs 4.8 export templates). Exported pack tested: part library (`list_directory`) and custom heads work. The Windows exe is not tested on Windows yet. `PLAYER-HOWTO.md` is the friend's guide.
+
+### Launch screen (owner ask, built 2026-12-13, awaiting the owner's test)
+
+- First screen: Join as GM / Join as Player, then the URL. Players see only non-Gamemaster users. GM: `main.gd` `_show_gm_login` picks the bot user (remembered, else name containing "bot") and the owner's GM user from Foundry's Gamemaster users; names + passwords per server in `user://launch.cfg`; auto-joins once both are saved.
+- `client/bot_runner.gd` starts the bot: finds `rules-bot/` (next to the exe, one up, or beside `client/` in the editor) and Node (`node/` folder next to the exe or in rules-bot, else PATH); first run does `npm install` + `playwright install chromium`; runs `node bot.js` via `OS.execute_with_pipe` (non-blocking), logs to `user://rules-bot.log`, treats "Logged into world" as ready, then logs the GM in. Bot user already active = skip the launch.
+- `bot.js`: `FOUNDRY3D_URL/BOT_USER/BOT_PASSWORD` env vars override config.json (now optional); `FOUNDRY3D_CHILD` makes it exit when its stdin pipe closes (game closed or crashed).
+- Builds ship `rules-bot/` with platform `node_modules` (`npm ci --os=win32|linux --cpu=x64`) and portable Node 26 LTS in `node/` (`node/node.exe` on Windows, `node/bin/node` on Linux) next to the exe, so the GM installs nothing. Chromium: `playwright install chromium` runs (non-fatal) before every bot start; downloads once per computer.
+
+### Nineteenth slice: auto-rigging imported models (owner ask, built 2026-12-13, awaiting the owner's test)
+
+- **Goal (owner):** players bring their own humanoid models (owner sources .glb from Avaturn; HeroForge has no usable export) and they use the KayKit animations. Predictable poses (T/A) are an accepted requirement.
+- `client/auto_rig.gd` (plain GDScript, runs in a Thread): load GLB/GLTF/VRM (GLTFDocument, from a buffer), FBX (FBXDocument), OBJ+MTL and STL (own parsers); skinned meshes are CPU-skinned into their rest pose. Prepare: up axis (auto = Z if clearly taller), scale to KayKit height (Knight body top, 2.31), base cut (`_guess_base`: bottom layers much deeper than knee level), vertex-clustering simplification over 40k triangles (UV seams kept), facing (feet stick out ahead of the shins), textures to 512 px.
+- **Landmarks** from a 256-row front silhouette: crotch (centre column), leg x (runs at knee height), arms traced from the hand tips in until the run gets body-tall (`ROWS*0.17`, so sleeves don't stop it), arm line fitted through the thin part. The same code runs once on the KayKit Knight (`kaykit()`), and every KayKit joint is moved to the matching place: vertical piecewise map through ground/crotch/shoulder/top, legs scaled by leg spacing, arm chain rotated onto the model's arm line with elbow/wrist fractions blended from KayKit's chibi values to human ones by arm length. Bone orientations stay KayKit's (only the arm chain turns), so the animations' rotations fit.
+- **Weights:** nearest bone segment divided by that bone's thickness, side-restricted, blended with neighbouring bones (`BLEND`); arms own everything past the armpit plane near the arm line (wider at the shoulder for sleeves, wide at the hand for fingers), with a blend band at the armpit; big heads never go to the arms.
+- **Output:** a GLB (skeleton with KayKit bone names + one skinned mesh). glTF renames `upperarm.l` to `upperarm_l` and turns unweighted bones into nodes; `load_rigged` maps both back. A hand-rigged GLB with KayKit bone names also loads. `dress_rig` puts it on a Knight rig instance: rests from the file, mesh + named-bind skin, and a copy of the animation library without position keys except root and hips (hips scaled to the new hip height), cached per ratio.
+- `client/custom_models.gd`: id = first 16 hex of the GLB's SHA-256; cache `user://models/<id>.glb`; download from `<foundry>/foundry3d-models/<id>.glb` (checked against the id); `model-chunk` upload (30 KB pieces, paced) before `look-set`; avatars in group `avatars` rebuild when a model arrives (`refresh_model`).
+- Look format adds `"model": "<id>"` (character_parts `clean`, bot `cleanLook`); with it, head/body/arms/legs parts are skipped, hat/back/hand items stay, tint.body tints the model. Character editor: Import 3D model..., Redo with Up/Turn/Base choices, Use parts; files can be dropped on the window.
+- Bot: `model-chunk` → hash check → `foundry.js saveModel` (FilePicker upload to `foundry3d-models/`, shared by all worlds; glb is an allowed Foundry upload type) → `model-saved {id}`. Max 8 MB.
+- Tested in the cloud: KayKit Knight re-rigged (near identical to the original), Z-up STL with a base, a 1.1M-triangle STL (6 s), OBJ, VRM 1.0 sample (realistic proportions), all in the exported Linux build too. Not tested: real Avaturn and FBX files, Windows, the live upload through Foundry.
+- Gotcha: keeping the built scene alive after export crashed exported (release) builds on the next import; `rig_file` frees it.
+
+Not built yet: first-person DM view and side window, lights, more clothes and weapons beyond the KayKit sets.
+
+### Twentieth slice: clearer builder UI and orbit camera (owner ask, built 2026-12-14, awaiting the owner's test)
+
+- `dm_mode.gd` Scene panel: modes renamed **Build mode / Play mode** (was Build scene / Run game (enemies)); tools in grouped rows from `TOOL_GROUPS` (Draw the map: Room, Wall (= old Line wall), Door, Stairs, Roof, Floor squares; Decorate: Paint, Object, Effect; Change: Select & move, Wall style (= Wall piece), Eraser; Game logic: Trigger zone, Checkpoint), each with a tooltip. Tool rows hide in Play mode; the effect list and Brush size show only with their tools. Default tool is Room. Internal tool ids unchanged.
+- Removed: the grid **Wall** tool (Line wall replaces it; old grid walls still load and the Eraser removes them), the mode heading label (duplicated the mode buttons), both **Refresh** buttons (scene and texture lists now reload on entering Build mode; the picked scene stays picked).
+- `dm_builder.gd` panel "Rooms & sky" renamed **Tool options**, in sections LEVEL / NEW ROOM (Room tool only) / WALLS (Room, Wall, Select) / Group-Ungroup-Delete (Select only) / VIEW; labels renamed (Build at height, Hide what's above, Add room / Cut a hole, Roughness, Lumps, Door type, Rises by, wall type "Removed" -> "Opening (no wall)"), tooltips on all.
+- Camera orbits the focus: `cam_yaw`, `cam_pitch` (0.15-1.55 rad, default 1.28 = old view). Middle drag in any mode, right drag in Play mode (`_orbit_input`; a right click under 5 px still orders, now on release via `_gm_right_click`). WASD moves relative to the camera's facing; Shift = 3x speed.
+
+### Twenty-first slice: dungeon generator, spawn point, exact rejoin (owner ask, built 2026-12-14, awaiting the owner's test)
+
+- `client/dungeon_gen.gd` (static, seeded): rectangles grown from a start room; hallway rect + room per step, or rooms side by side when hallway length is 0. Touching rects merge (rooms.gd), so every shared edge gets a line wall: linked pairs get a door/doorway in it (hallway mouths stay open unless the door roll hits), unlinked contacts a solid wall; corner-only contacts are refused. Round rooms: circles, hallways reach into them, no doors. Levels: gap = height + 0.5; stairs in each lower level's first room (no roof) climb to the edge of the next level's first room, which gets a doorway there; the stair well is blocked for the upper level. Clutter by theme from props.gd kinds. Writes `spawn`. PARAMS/PRESETS/THEMES at the top.
+- `client/dm_generator.gd`: panel "Dungeon generator" (id dm.gen, opened by "Generate dungeon..." in Build mode), sliders, textures (built-in + host files), clutter style, roofs, layout number (seed), Generate replaces the edited scene (keeps sky and triggers), Undo. Own presets in `user://generator_presets.json`.
+- Spawn point: scene JSON `spawn` [x, z, level] (bot `cleanScene` keeps it); DM tool "Spawn point" (blue mark). Showing a different scene teleports all joined players to its spawn.
+- Rejoin: bot `moveToken` with `scene` also writes token flag `foundry3d.spot` {x, z, y, scene} = the client's exact last position (client checks walls every step). Join start = spot (same shown scene) > actor flag `foundry3d.checkpoint` (last checkpoint reached: walked within 1 square or TELEPORTed) > scene spawn > token position. The bot sends `fallbacks`; the client (`main.gd _check_start`, `scene_view.can_stand`) uses the first that is on a floor and clear of walls once the scene has loaded.
+
+### Twenty-second slice: light, vision, sound, scripted movement, LLM.md (owner ask, built 2026-12-14, awaiting the owner's test)
+
+- Scene JSON adds `lighting` {on, amb}, `lights` [{x,z,y,b,d,c,neg,on}], `sounds` [{x,z,y,s,r,v,on}], prop name at index 9, piece `lb`/`sb` (light/sound blocked). Full format in `LLM.md` (kept for AIs; update it with any format change).
+- `client/scene_fx.gd` (child of SceneView): OmniLights (negative = darkness), AudioStreamPlayer3D loops (`sounds.gd` LOOPS/fetch_loop), DM marks, grey post shader for darkvision/amp, ambient by `amb`; `light_at(p)` 0-2 uses `scene_view.light_blocked` (LIGHT_PASS/SOUND_PASS by wall type, piece overrides). Quality 0-2 caps lights on/shadows (`user://launch.cfg` [graphics], F2). Carried lights from token `light` (`lt` in positions).
+- Vision: foundry.js `visionOf`/`lightOf`/`tokenVision` read token sight + detection modes (system-agnostic; Mörk Borg sets only sight on/off). Clients send `light` {a, b, los, dist} with attacks/rolls/enemy orders; bot `lightInfo` + `LIGHT_RULES` (config `lightRules`) -> drMod; Foundry hook `foundry3d.lightCheck(kind, info)` may change it; stored as chat flag `foundry3d.light`.
+- DM: Light/Sound tools + `client/dm_fx.gd` panel (dm.fx), object Name field, Wall style Light/Sound dropdowns.
+- Scripts: `WHEN scene STARTS`, `MOVE/PATROL/HALT` (bot movers; props glide via `prop-move`, late joiners get `prop-moves`; enemies via enemyMove + `enemy-path`). Movers stop on setLogic/new scene.
+- Import folder `rules-bot/import/*.json` (runImports on scene-list): full scenes saved; `{name, generate}` sent to the DM client as `generate-request`, which generates and saves without touching the edited scene. done/ and failed/ subfolders.
+
+### Twenty-third slice: builder bundle and player mouse-look (owner asks, built 2026-12-14, awaiting the owner's test)
+
+- Joins: bot `gotoWithRetry` (4 tries, 60 s), startup retried 3 times, repeat joins ignored while one runs; client waits 60 s and re-sends join every 6 s.
+- `client/areas.gd`: floor areas on a 0.25 grid: `shape_mask`, `flood` (walls/door gaps/grid walls as barriers), `trace` (cells -> {outer, holes}), `partition` (later layers win). Used by scene_view grounds, fills and paint scopes.
+- Scene JSON `grounds` [{p, h, f, y, u}] (u 1 = under room floors) and room/line `st` wall style (`SceneView.WALL_STYLES`). Room floors reach under bumpy walls (no gaps). Line walls skip spans that lie on room edges or earlier lines (no double walls/flicker); box walls extend only into real corners. Door lintels/arches are wall_parts (clickable).
+- `dungeon_gen.gd` kinds: rooms, cave (noise blobs + winding tunnels, ramps between levels), town (houses, AStarGrid2D paths branching to the square, grass/path grounds), building (one house via `_add_house`, placed by the DM: `dm_mode.start_stamp`, R turns, each click places a copy as its own lock group). Stair halls are double height with walls up to the next floor, which has the well cut.
+- DM: Floor tool modes (squares / fill a walled area / fill empty ground box: `empty_area`, u=1); Paint reach (one square = 1 m of wall or a square of floor, merged into one ground per drag; whole wall; whole room = `fill_area`/`paint_walls_around`, falling back to the drawn room or ground area when not walled in; whole scene; Ctrl = room). Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z): whole-scene+logic snapshots (40) taken at map mouse presses, builder keys, Generate, stamps; unrecorded panel changes become their own step.
+- `ui_panels.gd`: the DM has exactly four side windows (slots; window 1 automatic = most recently wanted/`context()` panel not in another window; 2-4 picked from their title menus; saved as `slots` in layout.json). Select-tool clicks point window 1 at triggers, Light & sound, Tool options or Textures & objects.
+- Player mouse-look (`main.gd`): captured mouse turns/tilts (pitch is camera-only), A/D strafe, arrows still turn, Tab (in `_input`) or Esc frees the mouse; freed automatically while the sheet, macro editor, import, look editor or F1 menu is open or a text box has focus. Clicks aim with the screen centre.
+- Local files: `client/asset_upload.gd` (FileDialog, 30 KB `asset-chunk` messages) -> bot (`ASSET_TYPES` magic-byte checks, 10 MB) -> foundry.js `saveAsset` into `foundry3d-textures/` or `foundry3d-sounds/`; reply `asset-saved`. Fixed: main.gd never routed `texture-list` to the DM layer, so host texture files never listed.
+
+## 14. Roadmap
+
+Build order (set 2026-12-12; one step per build):
+
+1. Walls block movement; small 3D model library (characters, enemies); movement animations. *(fifth slice)*
+2. Enemy placement + duplication/generation; click-to-attack. *(sixth slice, plus less movement lag)*
+3. Effect animations (arrows, bullets, waterfalls). *(seventh slice)*
+4. Turn-based mode. *(eighth slice)*
+5. Character sheet on hotkey. *(ninth slice, with a drag-and-drop hotbar)*
+6. Triggers + checkpoints (auto-teleport). *(tenth slice)*
+7. Scene builder usability *(fifteenth slice: shape rooms, line walls, doorways, roofs, skies, select/lock, bumpy caves, generated plants)*
+8. Simple character editor (faces, clothes, weapons). *(eleventh slice; long-term: everything editable, for D&D/Pf2e too)*
+9. Textures and low-poly objects. *(twelfth slice)*
+10. Hotkeys/scripts as macros *(fourteenth slice)*
+11. Sheet translator (PDF import) *(fourteenth slice; also Foundry and Alchemy JSON)*
+12. Procedural generation
+
+**Turn-based spec (owner, 2026-12-12):** started by triggers or a DM hotkey. Movement per turn = the character's speed, shown as a radius ring that shrinks as they move; when spent it disappears and movement halts. A player hotkey resets the whole turn: back to the start position, and undoes every action that turn (damage dealt and received, items or potions taken, and so on). Ending is not stated yet; assume a DM hotkey ends it unless the owner says otherwise.
+
+**Fixed in the tenth slice:** effects now stack on a square; UI panels can be moved and hidden (owner asks, 2026-12-12).
+
+**No fog of war** (owner decided: first person makes it pointless).
+
+## 15. Open questions
+
+- What ends turn-based mode? (Built: the DM's T key. Triggers could end it too, later.)
+- Where the manual texture folder lives (the user guide refers to it).

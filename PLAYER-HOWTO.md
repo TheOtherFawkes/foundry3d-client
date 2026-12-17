@@ -1,0 +1,12 @@
+# Playing on Windows (for friends)
+
+1. Unzip `Foundry3D-windows.zip` anywhere and double-click `Foundry3D.exe`.
+   Windows may say "Windows protected your PC": click **More info**, then **Run anyway**. (The game isn't signed, that's all.)
+2. Press **Join as Player**, paste the Foundry address your host sent you (like `http://12.34.56.78:30000`) and press **Connect**.
+3. Pick your user, type its password if it has one, and press **Join**.
+
+Keys: mouse looks around, W/S walk, A/D step sideways, Tab frees the mouse for buttons, C character sheet, V change your look, F1 panels, 1–0 hotbar.
+
+If it can't connect, open the same address in your web browser. If the browser can't reach Foundry either, the host needs to make Foundry reachable from the internet, the same as for normal Foundry play.
+
+On Linux: unpack `Foundry3D-linux.tar.xz` and run `Foundry3D.x86_64`.

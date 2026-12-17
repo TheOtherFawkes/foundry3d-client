@@ -1,0 +1,23 @@
+# Engine binary and builds (too big for Git; shared as releases instead)
+/Godot/
+/Test Builds/
+/build/
+*.zip
+*.tar.xz
+*.exe
+*.pck
+
+# Godot editor cache
+.godot/
+
+# Rules bot: installed packages, browser profile, local settings and data
+node_modules/
+.browser-profile/
+rules-bot/config.json
+rules-bot/scenes/
+rules-bot/current-scene.json
+rules-bot/import/
+*.log
+
+# Claude's local working files
+.cc-writes/

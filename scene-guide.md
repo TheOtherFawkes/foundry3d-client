@@ -1,0 +1,112 @@
+# 3D Foundry Module: guide for Claude
+
+This file ships with the module. Give it to Claude, together with your scene or project files, and Claude can help you build, edit and debug scenes without any other context.
+
+## What the module is
+
+A turn-based 3D game layer for tabletop RPGs, run by a live DM. Players see only the 3D game. Most rolls are automated through clicks; anything beyond that goes through the character sheet on a hotkey. Foundry VTT runs in the background for rules, characters, scripts and keeping players in sync.
+
+It is built with Godot to run on low-end PCs, with simple scenes rather than sprawling multi-level complexes.
+
+## How the parts fit together
+
+| Part | What it does |
+|---|---|
+| Player client | Each player's only program: the 3D view, movement, clicks, and the character sheet on a hotkey. |
+| DM client | Bird's-eye view for running the scene, first person on demand. The inactive view shows in a resizable side window. |
+| Foundry server | Rules, character data, scripts, saved scenes, and a token for each character on a blank grid to keep positions in sync. Maps and gameplay are never stored there. |
+| Rules bot | A separate GM user, logged into Foundry by a headless browser on the host. It places and moves every token, makes every roll, runs scripts, relays positions, and tells clients which scene to load. |
+
+Only the person hosting Foundry needs a Foundry license. Game-system content belongs to its publishers and follows their terms.
+
+## Joining a game
+
+1. Paste the Foundry server URL into the client. No extra ports or settings are needed beyond a working Foundry server.
+2. Pick your Foundry user from the list and enter its password, if it has one. Each player needs their own Foundry user, which the DM creates in Foundry as usual.
+3. The rules bot links you to the character with your user's name (creating it if needed) and places its token. Your login only identifies you; the rules bot does everything else.
+
+Disconnected characters are hidden in the 3D scene. Reconnecting shows the user list again.
+
+## What happens on an attack
+
+1. A player clicks a target in 3D.
+2. The rules bot calls the game system's attack roll.
+3. Foundry rolls by the system's rules.
+4. The DM sees the result and can override it.
+5. The 3D client animates the result.
+
+## Movement and scenes
+
+- Positions are sent once a second. Other characters appear one second behind, moving smoothly. Your own character moves instantly.
+- Scenes are saved on the host's PC and in Foundry. When the DM loads a scene, every client downloads it and its textures automatically.
+
+## Player modes
+
+- **Free explore:** players move as they wish. Triggers are active.
+- **Turn-based:** movement and actions are locked until it is that character's turn. A trigger can start turn-based mode.
+
+## DM modes
+
+| Layer | GM mode | Scene edit mode |
+|---|---|---|
+| Characters | Selectable | Not selectable |
+| Items | Selectable | Moves with locked element |
+| Lights | Selectable | Moves with locked element |
+| Walls | Locked | Movable |
+| Floors | Locked | Movable |
+| Ceilings | Locked | Movable |
+| Background | Not selectable | Selectable |
+
+### Locking and orientation
+
+- **Auto-lock:** a placed item or light locks to the scene element it is dropped on, unless auto-lock is turned off. Moving that element moves everything locked to it.
+- **Manual lock:** you can choose which scene element any placeable locks to.
+- **Auto-orient:** a placeable rotates to fit its surface. A table placed on a ceiling stands with its feet on the ceiling.
+
+## Building scenes (scene edit mode)
+
+What works today: log in as a Gamemaster user (marked "(DM)") to get the bird's-eye view. Tab switches GM mode and scene edit mode. Paint floor squares and walls on grid lines (left-drag paints, right-drag erases), then save the scene by name. Pick a saved scene and press "Show selected scene to players": every player downloads it from the Foundry server and keeps a local copy. Scenes are stored in Foundry's data folder under `worlds/<world>/foundry3d-scenes/` as JSON files listing floors (`[x, z]`) and walls (`[x, z, axis]`, where axis `x` means the wall runs along X). The rest of this section is planned.
+
+- Drag and drop walls, ceilings and floors. Edges snap.
+- Click two edges, one after the other, to snap them together without dragging.
+- After placing anything: rotate, scale, offset position, mirror, and the other standard adjustments.
+- Auto-scale button: fits a wall to one dimension of the floor it sits on.
+
+### Procedural generation
+
+Pick the textures and items allowed, click the button, and the scene builds itself. It handles interiors (buildings, caves) and exteriors (open areas with trees).
+
+## Triggers
+
+A trigger is a zone the DM places in the scene. When a specific entity, or one of a chosen selection of entities, enters the zone, an automated event fires: a sound, the start of turn-based mode, or another action. Triggers live in the 3D scene, not in Foundry.
+
+## Character sheets
+
+- Every character uses one standard sheet layout, opened with a hotkey.
+- The sheet translator imports Foundry characters or PDFs, including PDFs from online character generators. Scanned sheets aren't supported.
+- It guesses what each field is (HP and so on). Reassign any field it gets wrong.
+- Each finished mapping is saved. A PDF with exactly the same structure reuses it; anything else starts from the closest saved mapping.
+
+## Hotkeys and scripts
+
+- Build them in-game by picking steps from menus. No coding needed.
+- A code editor is there if you want it.
+- Scripts are saved and run on Foundry.
+
+## Textures and objects
+
+- The module ships with starter textures from free packs, credited.
+- More can be added from the linked sites, which the module downloads and imports directly, or by placing texture files in the module's texture folder by hand.
+- Apply a texture by drag and drop or by picking it from a list, then adjust orientation, scale, hue and more.
+- Furniture is built from simple low-poly shapes with a texture on each face (a table is about five boxes). Foliage and small clutter use crossed flat images.
+
+## Debugging checklist
+
+- **Can't join:** check the server URL, and that Foundry and the rules bot are both running.
+- **Rolls or scripts don't run:** check that the rules bot is logged in as its GM user.
+- **A character is missing:** that player may be disconnected; their character is hidden until they reconnect.
+- **Other characters lag:** a one-second delay is expected. Longer means the connection to the host is slow.
+- **An item didn't move with a wall or floor:** check what it is locked to, and whether auto-lock was off when it was placed.
+- **Something can't be selected:** check which DM mode you're in against the table above.
+- **A player can't move:** check whether turn-based mode is active and whose turn it is.
+- **A sheet field shows the wrong value:** reassign the field in the sheet translator; the fix is saved for that sheet type.

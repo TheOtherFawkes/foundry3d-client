@@ -1,0 +1,18 @@
+{
+  "name": "rules-bot",
+  "version": "1.0.0",
+  "description": "Rules bot for the 3D Foundry module",
+  "main": "bot.js",
+  "scripts": {
+    "start": "node bot.js",
+    "install-browser": "playwright install chromium"
+  },
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "pdfjs-dist": "^6.5.438",
+    "playwright": "^1.66.0"
+  },
+  "private": true
+}

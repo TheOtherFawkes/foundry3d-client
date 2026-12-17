@@ -1,0 +1,2924 @@
+extends Node3D
+# The 3D scene everyone sees: floor tiles and walls on the grid.
+# The DM layer edits it; players get it from the rules bot (scene delivery).
+#
+# Grid squares are centred on whole Godot units (same as the grid shader), so a
+# floor tile sits on (x, z) and a wall sits on the edge between two squares.
+# Scene file: {"format":1, "floors":[[x,z],...], "walls":[[x,z,"x"|"z"],...],
+#              "effects":[[x,z,kind,facing],...]}
+# where axis "x" means the wall runs along X. Effects (fire, smoke, waterfall,
+# sparkles) sit on a square; facing turns them (a waterfall's back is at -Z).
+# Textures and objects (step 9) add, all optional so older files still load:
+#   "textures": [{"t":id, "s":scale, "r":turns, "c":"rrggbb"}, ...]  (a palette)
+#   a floor [x,z,i] or wall [x,z,axis,i] uses palette entry i (none = plain);
+#   "props": [[kind, x, z, facing, size, i], ...]  objects from props.gd,
+#   anywhere (not on the grid), i = palette entry or -1 for their own look.
+# Shape rooms, roofs and sky (step 7), also optional:
+#   "rooms": [{"p": [[x,z],...], "cut": 0|1, "roof": 0|1, "f": i, "w": i, "r": i,
+#              "h": wall height, "b": [bumpiness 0-1, bump size], "g": group}, ...]
+#            drawn in order; overlapping rooms merge and only the merged
+#            outline gets walls (rooms.gd). cut = takes floor away. f/w/r =
+#            floor, wall and roof textures (palette entries, -1 = plain).
+#   "lines": [{"a": [x,z], "b": [x,z], "h": height, "w": i, "bump": [..], "g": group}, ...]
+#            straight walls at any angle
+#   "doors": [[x,z], ...]   gaps in room and line walls; [x,z,kind,locked,"name"]
+#                           kind 0 = open doorway, 1 = door, 2 = hidden door
+#   props gain [.., i, group, seed]: locked groups, and the shape of generated plants
+#   "roofs": [[x,z,i], ...] roof squares over grid floors
+#   "sky":   {"k": "dark"|"day"|"dusk"|"night"|"overcast"|"image", "t": "file:..."}
+
+const SceneFx := preload("res://scene_fx.gd")
+const WALL_HEIGHT := 2.0
+const WALL_THICK := 0.1
+const FLOOR_THICK := 0.05
+const SCENE_FORMAT := 1
+const Effects := preload("res://effects.gd")
+const Textures := preload("res://textures.gd")
+const Props := preload("res://props.gd")
+const Rooms := preload("res://rooms.gd")
+const Bumpy := preload("res://bumpy.gd")
+const Areas := preload("res://areas.gd")
+const MAX_LINES := 2000
+const MAX_ROOMS := 400
+const MAX_DOORS := 400
+const SKIES := ["dark", "day", "dusk", "night", "overcast", "image"]
+const MAX_PROPS := 3000
+const MAX_PALETTE := 64
+const MAX_GROUNDS := 1000
+const MAX_GROUND_POINTS := 4000  # per ground area (outline and holes together)
+# Wall styles (rooms and line walls, key "st"): extra shapes on plain walls.
+const WALL_STYLES := {"plain": "Plain", "arch": "Arched doorways", "framed": "Timber frame",
+		"battlement": "Battlements", "pillars": "Pillars"}
+
+var floors := {}               # "x,z" -> {node, x, z, spec}
+var walls := {}                # "x,z,axis" -> {node, x, z, axis, spec}
+var props := {}                # id -> {node, kind, x, z, rot, size, spec}
+var next_prop := 1
+var tex: Textures              # textures (main sets its server and cookie)
+var _mats := {}                # spec key (+ "|local") -> material
+var _waiting := {}             # file texture id -> [[material, turns]] until it downloads
+var effects := {}              # "x,z,kind" -> {node, x, z, kind, rot}
+var rooms: Array = []          # [{pts: PackedVector2Array, cut, roof, f, w, r}] (specs)
+var doors: Array = []          # [Vector2] gaps in room and line walls
+var door_info: Array = []      # per door: {k: "gap"|"door"|"hidden", lock: bool, name: String}
+var door_open := {}            # door key -> true while open (runtime, from the rules bot)
+var _door_nodes := {}          # door key -> hinge Node3D (turns when the door opens)
+var _seg_door: Array = []      # per collision segment: the door key it belongs to, or ""
+const DOOR_KINDS := {"gap": "Open doorway", "door": "Door", "hidden": "Hidden door (looks like wall)"}
+var lines: Array = []          # [{a, b: Vector2, h, w: spec, b2: bump, g}] straight walls
+var roofs := {}                # "x,z" -> {node, x, z, spec}: roof squares over the grid
+var sky := {"k": "dark"}
+var lighting := {"on": 0, "amb": "dark"}  # scene lighting (scene_fx.gd); off = evenly lit
+var lights: Array = []         # [{x, z, y, b, d, c, neg, on}] light and darkness sources
+var sounds: Array = []         # [{x, z, y, s, r, v, on}] sound sources
+var fx                         # scene_fx.gd: draws lights and plays sounds
+var spawn = null               # Vector3 where players start (DM Spawn point tool), or null
+# Ground areas: floor without walls (grass outside, paths, painted patches).
+# [{outer: PackedVector2Array, holes: [..], f: spec, y: level, u: under}]
+# u = true: plain ground, only shows where no room floor is ("Fill empty
+# ground", a town's grass). u = false: laid over floors too (the Fill tool,
+# painted squares and areas, paths); later ones cover earlier ones.
+var grounds: Array = []
+var _door_gaps: Array = []     # [[a, b, y]] doorway openings (the Fill tool treats them as closed)
+var _corner_dirs := {}         # "x,z@y" -> [directions of walls ending there] (box walls stretch only into corners)
+var _door_claimed := {}        # door index -> true once a wall edge built it (two walls on one spot share it)
+var shapes: Array = []         # merged rooms (rooms.gd), rebuilt on every change
+var segments: Array = []       # solid room walls (they stop walking) as [[Vector2, Vector2], ...]
+var _seg_sight: Array = []     # per segment: also blocks attacks and sight (windows don't)
+var pieces: Array = []         # wall pieces: [{a, b, t: type, f: [6 specs]}] (whole edges of rooms or line walls)
+var wall_parts: Array = []     # every wall drawn (or marked for the DM): {a, b, y, h, owner, edge, piece, t, front}
+var marks_visible := false     # the DM's marks on removed, phantom, invisible, glass walls
+# Levels (height): rooms, line walls, doors, pieces and objects stand at a height
+# "y" (metres; one grid square = one metre). Ramps and stairs join levels.
+var edit_level := 0.0          # the DM builds on this level (new things get this y)
+var levels_shown := INF        # the DM hides levels above this one to look inside
+var ramps: Array = []          # [{a, b: Vector2, w: width, y0, y1, k: "ramp"|"stairs", s: spec}]
+var _seg_y: Array = []         # per collision segment: its base height
+var _build_y := 0.0            # the level being built (rebuild_rooms)
+var _cur_root: Node3D          # where the level being built puts its meshes
+const STEP_UP := 0.45          # how high a step a body climbs without a ramp
+const BODY_HEIGHT := 1.7
+const MAX_RAMPS := 400
+const MAX_LEVEL := 40.0
+const WALL_TYPES := {"wall": "Wall", "none": "Opening (no wall)", "window": "Window", "glass": "Glass",
+		"force": "Force field", "phantom": "Phantom (walk through)", "invisible": "Invisible (blocks)"}
+const FACES := ["Front", "Back", "Top", "Bottom", "Start", "End"]  # front = the floor side
+const MAX_PIECES := 2000
+var _seg_boxes: Array = []     # per segment: [centre, half length, dir] for collision
+var _seg_height: Array = []    # per segment: wall height
+var _seg_room: Array = []      # per segment: ["room", i] (merged shape's first room) or ["line", i]
+var _room_root: Node3D         # floors, walls and roofs of the rooms
+var roofs_visible := true      # the DM hides roofs to see inside
+var env: Environment           # set by main: for the sky
+var sun: DirectionalLight3D    # set by main
+var roof_mesh: BoxMesh
+
+var floor_mesh: BoxMesh
+var wall_mesh_x: BoxMesh       # runs along X (sits on a north/south edge)
+var wall_mesh_z: BoxMesh       # runs along Z (sits on an east/west edge)
+var floor_mat: StandardMaterial3D
+var wall_mat: StandardMaterial3D
+
+
+func _init() -> void:
+	floor_mesh = BoxMesh.new()
+	floor_mesh.size = Vector3(1, FLOOR_THICK, 1)
+	wall_mesh_x = BoxMesh.new()
+	wall_mesh_x.size = Vector3(1 + WALL_THICK, WALL_HEIGHT, WALL_THICK)
+	wall_mesh_z = BoxMesh.new()
+	wall_mesh_z.size = Vector3(WALL_THICK, WALL_HEIGHT, 1 + WALL_THICK)
+	floor_mat = StandardMaterial3D.new()
+	floor_mat.albedo_color = Color(0.45, 0.38, 0.3)
+	wall_mat = StandardMaterial3D.new()
+	wall_mat.albedo_color = Color(0.62, 0.6, 0.56)
+	roof_mesh = BoxMesh.new()
+	roof_mesh.size = Vector3(1, FLOOR_THICK, 1)
+	_room_root = Node3D.new()
+	add_child(_room_root)
+	_cur_root = _room_root
+	tex = Textures.new()
+	add_child(tex)
+	tex.texture_loaded.connect(_on_texture_loaded)
+	fx = SceneFx.new()
+	fx.view = self
+	add_child(fx)
+
+
+func clear() -> void:
+	spawn = null
+	lighting = {"on": 0, "amb": "dark"}
+	lights = []
+	sounds = []
+	if fx != null:
+		fx.dirty = true
+	for f in floors.values():
+		(f["node"] as Node).queue_free()
+	for w in walls.values():
+		(w["node"] as Node).queue_free()
+	for e in effects.values():
+		(e["node"] as Node).queue_free()
+	for o in props.values():
+		(o["node"] as Node).queue_free()
+	for r in roofs.values():
+		(r["node"] as Node).queue_free()
+	roofs.clear()
+	rooms.clear()
+	grounds.clear()
+	doors.clear()
+	door_info.clear()
+	lines.clear()
+	pieces.clear()
+	ramps.clear()
+	rebuild_rooms()
+	set_sky({})
+	floors.clear()
+	walls.clear()
+	effects.clear()
+	props.clear()
+	if _mats.size() > 200:
+		_mats.clear()
+		_waiting.clear()
+
+
+func to_data() -> Dictionary:
+	var palette := []
+	var index := {}  # spec key -> palette index
+	var pal := func(spec: Dictionary) -> int:
+		if spec.is_empty():
+			return -1
+		var k := Textures.spec_key(spec)
+		if not index.has(k):
+			if palette.size() >= MAX_PALETTE:
+				return -1
+			index[k] = palette.size()
+			palette.append(spec)
+		return index[k]
+	var f := []
+	for v in floors.values():
+		var i: int = pal.call(v["spec"])
+		f.append([v["x"], v["z"]] if i < 0 else [v["x"], v["z"], i])
+	var w := []
+	for v in walls.values():
+		var i: int = pal.call(v["spec"])
+		w.append([v["x"], v["z"], v["axis"]] if i < 0 else [v["x"], v["z"], v["axis"], i])
+	var e := []
+	for v in effects.values():
+		e.append([v["x"], v["z"], v["kind"], snappedf(v["rot"], 0.01)])
+	var o := []
+	for v in props.values():
+		if v.has("world"):
+			continue  # placed by a script or laid loot while the scene is shown: not part of the scene
+		var oa := [v["kind"], snappedf(v["x"], 0.01), snappedf(v["z"], 0.01), snappedf(v["rot"], 0.01),
+				snappedf(v["size"], 0.01), pal.call(v["spec"]), v["g"], v["seed"], snappedf(v["y"], 0.05)]
+		if str(v.get("name", "")) != "":
+			oa.append(v["name"])
+		o.append(oa)
+	var rm := []
+	for r in rooms:
+		var pts := []
+		for q in r["pts"]:
+			pts.append([snappedf(q.x, 0.01), snappedf(q.y, 0.01)])
+		rm.append({"p": pts, "cut": 1 if r["cut"] else 0, "roof": 1 if r["roof"] else 0,
+				"f": pal.call(r["f"]), "w": pal.call(r["w"]), "r": pal.call(r["r"]),
+				"h": snappedf(r["h"], 0.05), "b": [snappedf(r["b"][0], 0.01), snappedf(r["b"][1], 0.01)], "g": r["g"],
+				"y": snappedf(r["y"], 0.05)})
+		if str(r.get("st", "plain")) != "plain":
+			rm[-1]["st"] = r["st"]
+	var ln := []
+	for l in lines:
+		ln.append({"a": [snappedf(l["a"].x, 0.01), snappedf(l["a"].y, 0.01)], "b": [snappedf(l["b"].x, 0.01), snappedf(l["b"].y, 0.01)],
+				"h": snappedf(l["h"], 0.05), "w": pal.call(l["w"]), "bump": [snappedf(l["b2"][0], 0.01), snappedf(l["b2"][1], 0.01)], "g": l["g"],
+				"y": snappedf(l["y"], 0.05)})
+		if str(l.get("st", "plain")) != "plain":
+			ln[-1]["st"] = l["st"]
+	var d := []
+	for i in doors.size():
+		var q: Vector2 = doors[i]
+		var di: Dictionary = door_info[i]
+		if di["k"] == "gap" and not di["lock"] and di["name"] == "" and di["y"] == 0.0:
+			d.append([snappedf(q.x, 0.01), snappedf(q.y, 0.01)])
+		else:
+			d.append([snappedf(q.x, 0.01), snappedf(q.y, 0.01), ["gap", "door", "hidden"].find(di["k"]), 1 if di["lock"] else 0, di["name"],
+					snappedf(di["y"], 0.05)])
+	var pc := []
+	for v in pieces:
+		var faces := []
+		for fs in v["f"]:
+			faces.append(pal.call(fs))
+		pc.append({"a": [snappedf(v["a"].x, 0.01), snappedf(v["a"].y, 0.01)], "b": [snappedf(v["b"].x, 0.01), snappedf(v["b"].y, 0.01)],
+				"t": v["t"], "f": faces, "y": snappedf(v["y"], 0.05)})
+		for k in ["lb", "sb"]:
+			if v.has(k):
+				pc[-1][k] = v[k]
+	var rp := []
+	for v in ramps:
+		rp.append({"a": [snappedf(v["a"].x, 0.01), snappedf(v["a"].y, 0.01)], "b": [snappedf(v["b"].x, 0.01), snappedf(v["b"].y, 0.01)],
+				"w": snappedf(v["w"], 0.05), "y0": snappedf(v["y0"], 0.05), "y1": snappedf(v["y1"], 0.05), "k": v["k"], "s": pal.call(v["s"])})
+	var rf := []
+	for v in roofs.values():
+		var i: int = pal.call(v["spec"])
+		rf.append([v["x"], v["z"]] if i < 0 else [v["x"], v["z"], i])
+	var out := {"format": SCENE_FORMAT, "floors": f, "walls": w, "effects": e, "props": o, "textures": palette,
+			"rooms": rm, "lines": ln, "doors": d, "roofs": rf, "sky": sky.duplicate(), "pieces": pc, "ramps": rp}
+	var gr := []
+	for v in grounds:
+		var holes := []
+		for h in v["holes"]:
+			holes.append(_pts_out(h))
+		var ge := {"p": _pts_out(v["outer"]), "f": pal.call(v["f"]), "y": snappedf(v["y"], 0.05), "u": 1 if v["u"] else 0}
+		if not holes.is_empty():
+			ge["h"] = holes
+		gr.append(ge)
+	if not gr.is_empty():
+		out["grounds"] = gr
+	out["lighting"] = lighting.duplicate()
+	out["lights"] = lights.duplicate(true)
+	out["sounds"] = sounds.duplicate(true)
+	if spawn != null:
+		out["spawn"] = [snappedf(spawn.x, 0.01), snappedf(spawn.z, 0.01), snappedf(spawn.y, 0.05)]
+	return out
+
+
+static func _pts_out(p: PackedVector2Array) -> Array:
+	var out := []
+	for q in p:
+		out.append([snappedf(q.x, 0.01), snappedf(q.y, 0.01)])
+	return out
+
+
+func _pts_in(list) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	if list is Array:
+		for q in list:
+			if q is Array and q.size() >= 2 and _is_num(q[0]) and _is_num(q[1]):
+				pts.append(Vector2(clampf(q[0], -2000, 2000), clampf(q[1], -2000, 2000)))
+	return pts
+
+
+static func _style(v) -> String:
+	return str(v) if WALL_STYLES.has(str(v)) else "plain"
+
+
+# Replaces the scene with `data`, skipping anything malformed.
+func load_data(data: Dictionary) -> void:
+	clear()
+	var palette := []
+	var p_list = data.get("textures", [])
+	if p_list is Array:
+		for spec in p_list.slice(0, MAX_PALETTE):
+			palette.append(Textures.clean_spec(spec))
+	var spec_at := func(list: Array, i: int) -> Dictionary:
+		if list.size() > i and _is_num(list[i]) and roundi(list[i]) >= 0 and roundi(list[i]) < palette.size():
+			return palette[roundi(list[i])]
+		return {}
+	var f_list = data.get("floors", [])
+	var w_list = data.get("walls", [])
+	if f_list is Array:
+		for f in f_list:
+			if f is Array and f.size() >= 2 and _is_num(f[0]) and _is_num(f[1]):
+				add_floor(roundi(float(f[0])), roundi(float(f[1])), spec_at.call(f, 2))
+	if w_list is Array:
+		for w in w_list:
+			if w is Array and w.size() >= 3 and _is_num(w[0]) and _is_num(w[1]) \
+					and (str(w[2]) == "x" or str(w[2]) == "z"):
+				add_wall(snappedf(float(w[0]), 0.5), snappedf(float(w[1]), 0.5), str(w[2]), spec_at.call(w, 3))
+	var o_list = data.get("props", [])
+	if o_list is Array:
+		for o in o_list:
+			if o is Array and o.size() >= 3 and Props.KINDS.has(str(o[0])) and _is_num(o[1]) and _is_num(o[2]):
+				var rot := float(o[3]) if o.size() >= 4 and _is_num(o[3]) else 0.0
+				var size := float(o[4]) if o.size() >= 5 and _is_num(o[4]) else 1.0
+				var group := maxi(0, int(o[6])) if o.size() >= 7 and _is_num(o[6]) else 0
+				var seed := clampi(int(o[7]), 0, 0x7fffffff) if o.size() >= 8 and _is_num(o[7]) and o[7] >= 0 else -1
+				var oy := _level(o[8]) if o.size() >= 9 else 0.0
+				var pid := add_prop(str(o[0]), float(o[1]), float(o[2]), rot, size, spec_at.call(o, 5), group, seed, oy)
+				if pid >= 0 and o.size() >= 10 and o[9] is String:
+					props[pid]["name"] = str(o[9]).strip_edges().left(40)
+	var r_list = data.get("roofs", [])
+	if r_list is Array:
+		for r in r_list:
+			if r is Array and r.size() >= 2 and _is_num(r[0]) and _is_num(r[1]):
+				add_roof(roundi(float(r[0])), roundi(float(r[1])), spec_at.call(r, 2))
+	var rm_list = data.get("rooms", [])
+	if rm_list is Array:
+		for r in rm_list.slice(0, MAX_ROOMS):
+			if not r is Dictionary or not r.get("p") is Array:
+				continue
+			var pts := PackedVector2Array()
+			for q in r["p"].slice(0, Rooms.MAX_POINTS):
+				if q is Array and q.size() >= 2 and _is_num(q[0]) and _is_num(q[1]):
+					pts.append(Vector2(clampf(q[0], -2000, 2000), clampf(q[1], -2000, 2000)))
+			if pts.size() < 3 or Geometry2D.triangulate_polygon(pts).is_empty():
+				continue
+			rooms.append({"pts": pts, "cut": _flag(r.get("cut")), "roof": _flag(r.get("roof")),
+					"f": spec_at.call([r.get("f", -1)], 0), "w": spec_at.call([r.get("w", -1)], 0),
+					"r": spec_at.call([r.get("r", -1)], 0),
+					"h": clampf(float(r["h"]), 0.5, 8.0) if _is_num(r.get("h")) else WALL_HEIGHT,
+					"b": _clean_bump(r.get("b")), "g": maxi(0, int(r["g"])) if _is_num(r.get("g")) else 0,
+					"y": _level(r.get("y")), "st": _style(r.get("st"))})
+	var l_list = data.get("lines", [])
+	if l_list is Array:
+		for l in l_list.slice(0, MAX_LINES):
+			if not l is Dictionary or not _pt_ok(l.get("a")) or not _pt_ok(l.get("b")):
+				continue
+			var a := Vector2(l["a"][0], l["a"][1])
+			var b := Vector2(l["b"][0], l["b"][1])
+			if a.distance_to(b) < 0.25:
+				continue
+			lines.append({"a": a, "b": b, "h": clampf(float(l["h"]), 0.5, 8.0) if _is_num(l.get("h")) else WALL_HEIGHT,
+					"w": spec_at.call([l.get("w", -1)], 0), "b2": _clean_bump(l.get("bump")),
+					"g": maxi(0, int(l["g"])) if _is_num(l.get("g")) else 0, "y": _level(l.get("y")), "st": _style(l.get("st"))})
+	var d_list = data.get("doors", [])
+	if d_list is Array:
+		for q in d_list.slice(0, MAX_DOORS):
+			if q is Array and q.size() >= 2 and _is_num(q[0]) and _is_num(q[1]):
+				doors.append(Vector2(q[0], q[1]))
+				var k: String = ["gap", "door", "hidden"][clampi(int(q[2]), 0, 2)] if q.size() >= 3 and _is_num(q[2]) else "gap"
+				var nm := str(q[4]).strip_edges().left(40) if q.size() >= 5 and q[4] is String else ""
+				door_info.append({"k": k, "lock": q.size() >= 4 and _flag(q[3]), "name": nm,
+						"y": _level(q[5]) if q.size() >= 6 else 0.0})
+	var pc_list = data.get("pieces", [])
+	if pc_list is Array:
+		for v in pc_list.slice(0, MAX_PIECES):
+			if not v is Dictionary or not _pt_ok(v.get("a")) or not _pt_ok(v.get("b")) or not WALL_TYPES.has(str(v.get("t"))):
+				continue
+			var faces := []
+			var fl = v.get("f", [])
+			for i in 6:
+				faces.append(spec_at.call(fl, i) if fl is Array else {})
+			pieces.append({"a": Vector2(v["a"][0], v["a"][1]), "b": Vector2(v["b"][0], v["b"][1]), "t": str(v["t"]), "f": faces,
+					"y": _level(v.get("y"))})
+			for k in ["lb", "sb"]:
+				if _is_num(v.get(k)):
+					pieces[-1][k] = 1 if int(v[k]) == 1 else 0
+	var g_list = data.get("grounds", [])
+	if g_list is Array:
+		for v in g_list.slice(0, MAX_GROUNDS):
+			if not v is Dictionary:
+				continue
+			var outer := _pts_in(v.get("p"))
+			var holes := []
+			var count := outer.size()
+			if v.get("h") is Array:
+				for h in v["h"]:
+					var hp := _pts_in(h)
+					count += hp.size()
+					if hp.size() >= 3:
+						holes.append(hp)
+			if outer.size() < 3 or count > MAX_GROUND_POINTS or Rooms.area(outer) < 0.01:
+				continue
+			if Geometry2D.is_polygon_clockwise(outer):
+				outer.reverse()
+			grounds.append({"outer": outer, "holes": holes, "f": spec_at.call([v.get("f", -1)], 0), "y": _level(v.get("y")),
+					"u": _flag(v.get("u")) or (_is_num(v.get("u")) and int(v["u"]) == 1)})
+	var rp_list = data.get("ramps", [])
+	if rp_list is Array:
+		for v in rp_list.slice(0, MAX_RAMPS):
+			if not v is Dictionary or not _pt_ok(v.get("a")) or not _pt_ok(v.get("b")):
+				continue
+			add_ramp(Vector2(v["a"][0], v["a"][1]), Vector2(v["b"][0], v["b"][1]),
+					float(v["w"]) if _is_num(v.get("w")) else 1.5, _level(v.get("y0")), _level(v.get("y1")),
+					"stairs" if str(v.get("k")) == "stairs" else "ramp", spec_at.call([v.get("s", -1)], 0), false)
+	rebuild_rooms()
+	var sk = data.get("sky")
+	set_sky(sk if sk is Dictionary else {})
+	var sp = data.get("spawn")
+	if sp is Array and sp.size() >= 2 and _is_num(sp[0]) and _is_num(sp[1]):
+		spawn = Vector3(float(sp[0]), clampf(float(sp[2]), 0.0, MAX_LEVEL) if sp.size() >= 3 and _is_num(sp[2]) else 0.0, float(sp[1]))
+	var li = data.get("lighting")
+	if li is Dictionary:
+		lighting = {"on": 1 if li.get("on") else 0, "amb": str(li.get("amb", "dark")) if str(li.get("amb", "")) in ["dark", "dim", "bright"] else "dark"}
+	var lt_list = data.get("lights", [])
+	if lt_list is Array:
+		for l in lt_list.slice(0, 300):
+			if l is Dictionary and _is_num(l.get("x")) and _is_num(l.get("z")):
+				add_light(Vector3(float(l["x"]), _level(l.get("y")), float(l["z"])), float(l.get("b", 2.0)) if _is_num(l.get("b")) else 2.0,
+						float(l.get("d", 4.0)) if _is_num(l.get("d")) else 4.0, str(l.get("c", "ffcc88")), 1 if l.get("neg") else 0, str(l.get("on", "")))
+	var s_list = data.get("sounds", [])
+	if s_list is Array:
+		for v in s_list.slice(0, 100):
+			if v is Dictionary and _is_num(v.get("x")) and _is_num(v.get("z")) and v.get("s") is String:
+				add_sound(Vector3(float(v["x"]), _level(v.get("y")), float(v["z"])), str(v["s"]),
+						float(v["r"]) if _is_num(v.get("r")) else 8.0, float(v["v"]) if _is_num(v.get("v")) else 0.8, str(v.get("on", "")))
+	var e_list = data.get("effects", [])
+	if e_list is Array:
+		for e in e_list:
+			if e is Array and e.size() >= 3 and _is_num(e[0]) and _is_num(e[1]) \
+					and Effects.SCENE_EFFECTS.has(str(e[2])):
+				var rot := float(e[3]) if e.size() >= 4 and _is_num(e[3]) else 0.0
+				add_effect(roundi(float(e[0])), roundi(float(e[1])), str(e[2]), rot)
+
+
+func _level(v) -> float:
+	return clampf(snappedf(float(v), 0.05), 0.0, MAX_LEVEL) if _is_num(v) else 0.0
+
+
+func _is_num(v) -> bool:
+	return v is float or v is int
+
+
+func _pt_ok(q) -> bool:
+	return q is Array and q.size() >= 2 and _is_num(q[0]) and _is_num(q[1]) \
+		and absf(q[0]) <= 2000 and absf(q[1]) <= 2000
+
+
+func _flag(v) -> bool:
+	return (v is bool and v) or (_is_num(v) and v != 0)
+
+
+static func floor_key(x: int, z: int) -> String:
+	return "%d,%d" % [x, z]
+
+
+static func wall_key(x: float, z: float, axis: String) -> String:
+	return "%.1f,%.1f,%s" % [x, z, axis]
+
+
+func add_floor(x: int, z: int, spec := {}) -> void:
+	var key := floor_key(x, z)
+	if floors.has(key):
+		return
+	var n := MeshInstance3D.new()
+	n.mesh = floor_mesh
+	n.material_override = material_for(spec) if not spec.is_empty() else floor_mat
+	n.position = Vector3(x, FLOOR_THICK / 2.0, z)
+	add_child(n)
+	floors[key] = {"node": n, "x": x, "z": z, "spec": spec}
+
+
+func add_wall(x: float, z: float, axis: String, spec := {}) -> void:
+	var key := wall_key(x, z, axis)
+	if walls.has(key):
+		return
+	var n := MeshInstance3D.new()
+	n.mesh = wall_mesh_x if axis == "x" else wall_mesh_z
+	n.material_override = material_for(spec) if not spec.is_empty() else wall_mat
+	n.position = Vector3(x, WALL_HEIGHT / 2.0, z)
+	add_child(n)
+	walls[key] = {"node": n, "x": x, "z": z, "axis": axis, "spec": spec}
+
+
+# Paints a floor or wall ({} = plain). Returns false if nothing is there.
+func paint_floor(x: int, z: int, spec: Dictionary) -> bool:
+	var f = floors.get(floor_key(x, z))
+	if f == null:
+		return false
+	f["spec"] = spec
+	(f["node"] as MeshInstance3D).material_override = material_for(spec) if not spec.is_empty() else floor_mat
+	return true
+
+
+func paint_wall(x: float, z: float, axis: String, spec: Dictionary) -> bool:
+	var w = walls.get(wall_key(x, z, axis))
+	if w == null:
+		return false
+	w["spec"] = spec
+	(w["node"] as MeshInstance3D).material_override = material_for(spec) if not spec.is_empty() else wall_mat
+	return true
+
+
+# ---------------- Shape rooms, doors, roofs ----------------
+
+func add_room(pts: PackedVector2Array, cut: bool, roof: bool, f := {}, w := {}, r := {},
+		h := WALL_HEIGHT, bump := [0.0, 1.0], st := "plain") -> bool:
+	var clean := PackedVector2Array()
+	for q in pts.slice(0, Rooms.MAX_POINTS):
+		clean.append(Rooms.snap(q))
+	pts = clean
+	if rooms.size() >= MAX_ROOMS or pts.size() < 3 or Rooms.area(pts) < 0.05 \
+			or Geometry2D.triangulate_polygon(pts).is_empty():
+		return false  # too small, too many, or its edges cross
+	rooms.append({"pts": pts, "cut": cut, "roof": roof, "f": f, "w": w, "r": r,
+			"h": clampf(h, 0.5, 8.0), "b": _clean_bump(bump), "g": 0, "y": edit_level, "st": _style(st)})
+	rebuild_rooms()
+	return true
+
+
+# The top room (latest drawn) whose shape holds the point, or -1.
+static func _clean_bump(v) -> Array:
+	if v is Array and v.size() >= 2 and (v[0] is float or v[0] is int) and (v[1] is float or v[1] is int):
+		return [clampf(float(v[0]), 0.0, 1.0), clampf(float(v[1]), 0.2, 6.0)]
+	return [0.0, 1.0]
+
+
+func add_line(a: Vector2, b: Vector2, h := WALL_HEIGHT, w := {}, bump := [0.0, 1.0], st := "plain") -> bool:
+	a = Rooms.snap(a)
+	b = Rooms.snap(b)
+	if lines.size() >= MAX_LINES or a.distance_to(b) < 0.25:
+		return false
+	lines.append({"a": a, "b": b, "h": clampf(h, 0.5, 8.0), "w": w, "b2": _clean_bump(bump), "g": 0, "y": edit_level, "st": _style(st)})
+	rebuild_rooms()
+	return true
+
+
+# The line wall nearest to p within reach, or -1.
+func line_at(p: Vector2, reach := 0.3) -> int:
+	var best := -1
+	var best_d := reach
+	for i in lines.size():
+		if absf(float(lines[i]["y"]) - edit_level) > 0.01:
+			continue  # another level
+		var d := Geometry2D.get_closest_point_to_segment(p, lines[i]["a"], lines[i]["b"]).distance_to(p)
+		if d < best_d:
+			best_d = d
+			best = i
+	return best
+
+
+func remove_line(i: int) -> bool:
+	if i < 0 or i >= lines.size():
+		return false
+	lines.remove_at(i)
+	rebuild_rooms()
+	return true
+
+
+# ---------------- Wall pieces ----------------
+
+# The piece covering exactly this edge, or -1.
+func piece_for(edge: Array) -> int:
+	var ey: float = edge[2] if edge.size() > 2 else edit_level
+	for i in pieces.size():
+		var pc: Dictionary = pieces[i]
+		if absf(float(pc["y"]) - ey) > 0.01:
+			continue
+		if (pc["a"].distance_to(edge[0]) < 0.03 and pc["b"].distance_to(edge[1]) < 0.03) \
+				or (pc["a"].distance_to(edge[1]) < 0.03 and pc["b"].distance_to(edge[0]) < 0.03):
+			return i
+	return -1
+
+
+# The piece for an edge, made if needed (a plain wall until changed).
+func ensure_piece(edge: Array) -> int:
+	var i := piece_for(edge)
+	if i >= 0 or pieces.size() >= MAX_PIECES:
+		return i
+	pieces.append({"a": edge[0], "b": edge[1], "t": "wall", "f": [{}, {}, {}, {}, {}, {}],
+			"y": edge[2] if edge.size() > 2 else edit_level})
+	return pieces.size() - 1
+
+
+# Sets a piece's type ("wall", "none", "window", ...) on edges; rebuilds once.
+func set_piece_type(edges: Array, t: String) -> void:
+	if not WALL_TYPES.has(t):
+		return
+	for e in edges:
+		var i := ensure_piece(e)
+		if i >= 0:
+			pieces[i]["t"] = t
+	_drop_plain_pieces()
+	request_rebuild()
+
+
+# Sets one face's texture (FACES index, or -1 = all six) on edges.
+func set_piece_face(edges: Array, face: int, spec: Dictionary) -> void:
+	for e in edges:
+		var i := ensure_piece(e)
+		if i < 0:
+			continue
+		for f in 6:
+			if face < 0 or f == face:
+				pieces[i]["f"][f] = spec
+	_drop_plain_pieces()
+	request_rebuild()
+
+
+func reset_pieces(edges: Array) -> void:
+	for e in edges:
+		var i := piece_for(e)
+		if i >= 0:
+			pieces.remove_at(i)
+	request_rebuild()
+
+
+# Pieces that change nothing are forgotten (keeps scene files small).
+func _drop_plain_pieces() -> void:
+	pieces = pieces.filter(func(pc): return pc["t"] != "wall" or pc.has("lb") or pc.has("sb") or pc["f"].any(func(f): return not f.is_empty()))
+
+
+# Light ("lb") or sound ("sb") on edges: -1 = as the wall type says, 0 = passes, 1 = blocked.
+func set_piece_pass(edges: Array, key: String, v: int) -> void:
+	for e in edges:
+		var i := ensure_piece(e) if v >= 0 else piece_for(e)
+		if i < 0:
+			continue
+		if v < 0:
+			pieces[i].erase(key)
+		else:
+			pieces[i][key] = 1 if v == 1 else 0
+	_drop_plain_pieces()
+	if fx != null:
+		fx.dirty = true
+
+
+# The drawn wall part nearest to p (within reach) on the map, or -1.
+func part_at(p: Vector2, reach := 0.35) -> int:
+	var best := -1
+	var best_d := reach
+	for i in wall_parts.size():
+		var wp: Dictionary = wall_parts[i]
+		if absf(float(wp["y"]) - edit_level) > 0.01:
+			continue
+		var d := Geometry2D.get_closest_point_to_segment(p, wp["a"], wp["b"]).distance_to(p)
+		if d < best_d:
+			best_d = d
+			best = i
+	return best
+
+
+func room_at(p: Vector2) -> int:
+	for i in range(rooms.size() - 1, -1, -1):
+		if absf(float(rooms[i]["y"]) - edit_level) < 0.01 and Geometry2D.is_point_in_polygon(p, rooms[i]["pts"]):
+			return i
+	return -1
+
+
+func remove_room(i: int) -> bool:
+	if i < 0 or i >= rooms.size():
+		return false
+	rooms.remove_at(i)
+	rebuild_rooms()
+	return true
+
+
+func set_room(i: int, key: String, value) -> void:
+	if i >= 0 and i < rooms.size():
+		rooms[i][key] = value
+		rebuild_rooms()
+
+
+# A door on the room wall nearest to p (within reach). Returns false if none.
+# kind: "gap" (open doorway), "door" or "hidden" (looks like the wall).
+func add_door(p: Vector2, kind := "gap", locked := false, door_name := "") -> bool:
+	if doors.size() >= MAX_DOORS:
+		return false
+	var q = Rooms.nearest_edge_point(shapes_at(edit_level), p, 0.8)
+	var li := line_at(p, 0.8)
+	if li >= 0:
+		var lq := Geometry2D.get_closest_point_to_segment(p, lines[li]["a"], lines[li]["b"])
+		if q == null or lq.distance_to(p) < (q as Vector2).distance_to(p):
+			q = lq
+	if q == null:
+		return false
+	# Snap to the grid's half squares when that point is still on the wall,
+	# so doorways line up with squares (and pathfinding uses them).
+	var sq := Vector2(snappedf(q.x, 0.5), snappedf(q.y, 0.5))
+	if sq.distance_to(q) < 0.3:
+		q = sq
+	q = Rooms.snap(q)
+	if kind != "gap":
+		q = _door_spot(q, edit_level)
+		if q == null:
+			return false  # the wall is too short for a door leaf
+	for i in doors.size():
+		if doors[i].distance_to(q) < 0.5 and absf(float(door_info[i]["y"]) - edit_level) < 0.01:
+			return false
+	doors.append(q)
+	door_info.append({"k": kind if DOOR_KINDS.has(kind) else "gap", "lock": locked, "name": door_name.strip_edges().left(40),
+			"y": edit_level})
+	rebuild_rooms()
+	return true
+
+
+# "x,z,level" with two decimals; + 0.0 turns -0 into 0, as the bot writes it.
+static func door_key_of(q: Vector2, y := 0.0) -> String:
+	return "%.2f,%.2f,%.2f" % [q.x + 0.0, q.y + 0.0, y + 0.0]
+
+
+func door_key(i: int) -> String:
+	return door_key_of(doors[i], float(door_info[i]["y"]))
+
+
+# A real door's leaf needs its whole width on one straight edge: a point near a
+# corner moves along its edge to fit, or null when the edge is too short.
+func _door_spot(q: Vector2, y: float):
+	var edges: Array = []
+	for sh in shapes_at(y):
+		var rings: Array = [sh["outer"]]
+		rings.append_array(sh["holes"])
+		for ring in rings:
+			for i in ring.size():
+				edges.append([ring[i], ring[(i + 1) % ring.size()]])
+	for l in lines:
+		if absf(float(l["y"]) - y) < 0.01:
+			edges.append([l["a"], l["b"]])
+	var best = null
+	var best_d := 0.36
+	for e in edges:
+		var a: Vector2 = e[0]
+		var b: Vector2 = e[1]
+		var length := a.distance_to(b)
+		if length < 0.01:
+			continue
+		var dir := (b - a) / length
+		var t := (q - a).dot(dir)
+		var off := absf((q - a).cross(dir))
+		if off >= best_d or t < -0.01 or t > length + 0.01:
+			continue
+		if length < Rooms.DOOR_WIDTH + 0.02:
+			continue
+		var half := Rooms.DOOR_WIDTH / 2.0 + 0.01
+		best = a + dir * clampf(t, half, length - half)
+		best_d = off
+	return best
+
+
+# The door within reach of p, or -1.
+func door_at(p: Vector2, reach := 0.8) -> int:
+	var best := -1
+	var best_d := reach
+	for i in doors.size():
+		if absf(float(door_info[i]["y"]) - edit_level) > 0.01:
+			continue
+		var d: float = (doors[i] as Vector2).distance_to(p)
+		if d < best_d:
+			best_d = d
+			best = i
+	return best
+
+
+# The door with this name (any case), or -1.
+func door_named(door_name: String) -> int:
+	for i in doors.size():
+		if str(door_info[i]["name"]).to_lower() == door_name.to_lower():
+			return i
+	return -1
+
+
+func set_door(i: int, key: String, value) -> void:
+	if i < 0 or i >= doors.size():
+		return
+	if key == "k" and value != "gap":
+		var q = _door_spot(doors[i], float(door_info[i]["y"]))
+		if q == null:
+			return  # too short a wall for a door leaf: it stays a doorway
+		doors[i] = q
+	door_info[i][key] = value
+	request_rebuild()
+
+
+# Opens or closes a door (everyone's copy, from the rules bot). Turns the
+# door on its hinge; open doors stop blocking.
+func set_door_open(key: String, open: bool, animate := true) -> void:
+	if open:
+		door_open[key] = true
+	else:
+		door_open.erase(key)
+	var hinge = _door_nodes.get(key)
+	if hinge == null or not is_instance_valid(hinge):
+		return
+	var target: float = hinge.get_meta("closed") + (hinge.get_meta("swing") if open else 0.0)
+	if animate and is_inside_tree():
+		var tw := create_tween()
+		tw.tween_property(hinge, "rotation:y", target, 0.6).set_trans(Tween.TRANS_SINE)
+	else:
+		hinge.rotation.y = target
+
+
+# Doors no longer on any wall (after rooms move or go) are dropped.
+func prune_doors() -> void:
+	var keep: Array = []
+	var keep_info: Array = []
+	for i in doors.size():
+		var d: Vector2 = doors[i]
+		var dy: float = door_info[i]["y"]
+		var near = Rooms.nearest_edge_point(shapes_at(dy), d, 0.4)
+		if near == null and not lines.any(func(l): return absf(float(l["y"]) - dy) < 0.01 \
+				and Geometry2D.get_closest_point_to_segment(d, l["a"], l["b"]).distance_to(d) < 0.4):
+			continue
+		keep.append(d)
+		keep_info.append(door_info[i])
+	var kept_pieces := pieces.filter(_piece_on_a_wall)
+	if keep.size() != doors.size() or kept_pieces.size() != pieces.size():
+		doors = keep
+		door_info = keep_info
+		pieces = kept_pieces  # pieces whose wall moved away or went would restyle a later wall there
+		rebuild_rooms()
+
+
+# True when some room edge or line wall on the piece's level runs along it.
+func _piece_on_a_wall(pc: Dictionary) -> bool:
+	var y: float = pc["y"]
+	var edges: Array = []
+	for sh in shapes_at(y):
+		var rings: Array = [sh["outer"]]
+		rings.append_array(sh["holes"])
+		for ring in rings:
+			for i in ring.size():
+				edges.append([ring[i], ring[(i + 1) % ring.size()]])
+	for l in lines:
+		if absf(float(l["y"]) - y) < 0.01:
+			edges.append([l["a"], l["b"]])
+	var pa: Vector2 = pc["a"]
+	var pb: Vector2 = pc["b"]
+	for e in edges:
+		var a: Vector2 = e[0]
+		var length := a.distance_to(e[1])
+		if length < 0.02:
+			continue
+		var dir: Vector2 = (e[1] - a) / length
+		if absf((pa - a).cross(dir)) > 0.03 or absf((pb - a).cross(dir)) > 0.03:
+			continue
+		var t0 := clampf(minf((pa - a).dot(dir), (pb - a).dot(dir)), 0.0, length)
+		var t1 := clampf(maxf((pa - a).dot(dir), (pb - a).dot(dir)), 0.0, length)
+		if t1 - t0 > 0.02:
+			return true
+	return false
+
+
+func remove_door(p: Vector2) -> bool:
+	for i in doors.size():
+		if doors[i].distance_to(p) < 0.8 and absf(float(door_info[i]["y"]) - edit_level) < 0.01:
+			doors.remove_at(i)
+			door_info.remove_at(i)
+			rebuild_rooms()
+			return true
+	return false
+
+
+func add_roof(x: int, z: int, spec := {}) -> void:
+	var key := floor_key(x, z)
+	if roofs.has(key):
+		return
+	var n := MeshInstance3D.new()
+	n.mesh = roof_mesh
+	n.material_override = material_for(spec) if not spec.is_empty() else wall_mat
+	n.position = Vector3(x, WALL_HEIGHT + FLOOR_THICK / 2.0, z)
+	n.visible = roofs_visible
+	add_child(n)
+	roofs[key] = {"node": n, "x": x, "z": z, "spec": spec}
+
+
+func remove_roof(x: int, z: int) -> bool:
+	return _remove(roofs, floor_key(x, z))
+
+
+func show_roofs(on: bool) -> void:
+	roofs_visible = on
+	for r in roofs.values():
+		(r["node"] as Node3D).visible = on
+	for n in _room_root.find_children("*", "MeshInstance3D", true, false):
+		if n.has_meta("roof"):
+			n.visible = on
+
+
+# True when the ground at p has a floor (grid square or room). A scene with
+# no floors at all counts as open ground everywhere.
+# Without grid floors the ground outside rooms is open land (rooms only add
+# walls), except where a "cut" room took the floor away.
+func has_floor(p: Vector2, y := 0.0) -> bool:
+	if y > 0.01:
+		return Rooms.inside(shapes_at(y), p) or ground_index_at(p, y) >= 0  # upper levels: only their floors
+	if floors.has(floor_key(roundi(p.x), roundi(p.y))):
+		return true
+	if Rooms.inside(shapes_at(0.0), p) or ground_index_at(p, 0.0) >= 0:
+		return true
+	if not floors.is_empty():
+		return false
+	for r in rooms:
+		if r["cut"] and float(r["y"]) < 0.01 and Geometry2D.is_point_in_polygon(p, r["pts"]):
+			return false
+	for s in shapes_at(0.0):
+		for h in s["holes"]:
+			if Geometry2D.is_point_in_polygon(p, h) and Geometry2D.is_point_in_polygon(p, s["outer"]):
+				return false
+	return true
+
+
+# True when a body can stand at p (x, ground height, z): a floor under it and
+# no wall through it. Used to check where a rejoining player lands.
+func can_stand(p: Vector3, radius: float) -> bool:
+	var q := Vector2(p.x, p.z)
+	return has_floor(q, p.y) and wall_clearance(q, p.y) >= radius * 0.9
+
+
+# Distance from p to the nearest room wall (INF if there are none).
+# (Only walls within about two squares count; further ones give INF.)
+func wall_clearance(p: Vector2, y := 0.0) -> float:
+	var best := INF
+	for i in _segs_near(Rect2(p - Vector2(2, 2), Vector2(4, 4))):
+		if _seg_open(i) or not _seg_meets(i, y):
+			continue
+		var sg: Array = segments[i]
+		best = minf(best, Geometry2D.get_closest_point_to_segment(p, sg[0], sg[1]).distance_to(p))
+	return best
+
+
+# True when a room wall crosses the straight line from a to b.
+func room_wall_between(a: Vector2, b: Vector2, y := 0.0) -> bool:
+	var r := Rect2(a, Vector2.ZERO).expand(b)
+	for i in _segs_near(r):
+		if _seg_open(i) or not _seg_meets(i, y):
+			continue
+		var sg: Array = segments[i]
+		if Geometry2D.segment_intersects_segment(a, b, sg[0], sg[1]) != null:
+			return true
+	return false
+
+
+const HASH_CELL := 2.0
+var _seg_hash := {}            # Vector2i cell -> [segment indices]
+
+
+func _hash_segment(i: int) -> void:
+	var a: Vector2 = segments[i][0]
+	var b: Vector2 = segments[i][1]
+	var lo := Vector2i(floori(minf(a.x, b.x) / HASH_CELL), floori(minf(a.y, b.y) / HASH_CELL))
+	var hi := Vector2i(floori(maxf(a.x, b.x) / HASH_CELL), floori(maxf(a.y, b.y) / HASH_CELL))
+	for y in range(lo.y, hi.y + 1):
+		for x in range(lo.x, hi.x + 1):
+			var c := Vector2i(x, y)
+			if not _seg_hash.has(c):
+				_seg_hash[c] = []
+			_seg_hash[c].append(i)
+
+
+# Segment indices whose cells touch the rectangle (each once).
+func _segs_near(r: Rect2) -> Array:
+	var lo := Vector2i(floori(r.position.x / HASH_CELL), floori(r.position.y / HASH_CELL))
+	var hi := Vector2i(floori(r.end.x / HASH_CELL), floori(r.end.y / HASH_CELL))
+	if (hi.x - lo.x + 1) * (hi.y - lo.y + 1) > 400:
+		return range(segments.size())
+	var seen := {}
+	for y in range(lo.y, hi.y + 1):
+		for x in range(lo.x, hi.x + 1):
+			for i in _seg_hash.get(Vector2i(x, y), []):
+				seen[i] = true
+	return seen.keys()
+
+
+# The merged shape whose floor holds p, or -1.
+func shape_at(p: Vector2) -> int:
+	for i in shapes.size():
+		if Rooms.inside([shapes[i]], p):
+			return i
+	return -1
+
+
+# The room wall a ray meets first: {point, room} (room = the shape's first
+# room, whose wall texture it uses), or {}.
+# part = index in wall_parts; face = FACES index of the side that was hit.
+func room_wall_hit(from: Vector3, dir: Vector3) -> Dictionary:
+	var best := {}
+	var best_d := INF
+	for i in wall_parts.size():
+		var wp: Dictionary = wall_parts[i]
+		if wp["t"] == "none" or float(wp["y"]) > levels_shown + 0.01:
+			continue  # removed, or on a level the DM has hidden
+		var a: Vector2 = wp["a"]
+		var b: Vector2 = wp["b"]
+		var length := a.distance_to(b)
+		var d2 := (b - a) / length
+		var mid := (a + b) / 2.0
+		var y0: float = float(wp.get("y0", 0.0))
+		var h: float = float(wp["h"]) - y0
+		var cy: float = float(wp["y"]) + y0 + h / 2.0
+		# The wall as a box turned along its segment: test in its own frame
+		# (bumpy walls bulge, so their box is as thick as the bumps).
+		var basis := Basis(Vector3.UP, -atan2(d2.y, d2.x))
+		var local_from := basis.inverse() * (from - Vector3(mid.x, cy, mid.y))
+		var local_dir := basis.inverse() * dir
+		var half := Vector3(length / 2.0 + WALL_THICK / 2.0, h / 2.0, WALL_THICK / 2.0 + float(wp.get("amp", 0.0)))
+		var hit = AABB(-half, half * 2.0).intersects_ray(local_from, local_dir)
+		if hit != null:
+			var world: Vector3 = basis * hit + Vector3(mid.x, cy, mid.y)
+			var d := from.distance_to(world)
+			if d < best_d:
+				best_d = d
+				var lh: Vector3 = hit
+				var face := 0
+				var ex := absf(absf(lh.x) - half.x)
+				var ey := absf(absf(lh.y) - half.y)
+				var ez := absf(absf(lh.z) - half.z)
+				if ez <= ex and ez <= ey:
+					# local +z is the left of a->b; front is the floor side
+					var plus_front: bool = (wp["front"] as Vector2).dot(Vector2(-d2.y, d2.x)) > 0.0
+					face = 0 if (lh.z > 0.0) == plus_front else 1
+				elif ey <= ex:
+					face = 2 if lh.y > 0.0 else 3
+				else:
+					face = 4 if lh.x < 0.0 else 5
+				best = {"point": world, "owner": wp["owner"], "part": i, "face": face}
+	return best
+
+
+# Rebuild once at the end of this frame (drags call this many times).
+var _rebuild_queued := false
+
+
+func request_rebuild() -> void:
+	if not _rebuild_queued:
+		_rebuild_queued = true
+		call_deferred("_queued_rebuild")
+
+
+func _queued_rebuild() -> void:
+	_rebuild_queued = false
+	rebuild_rooms()
+
+
+# Rebuilds every room mesh from `rooms` and `doors`. Each level (height) merges
+# its own rooms; its meshes go under their own node, so the DM can hide levels.
+func rebuild_rooms() -> void:
+	_span_edges = {}
+	for n in _room_root.get_children():
+		_room_root.remove_child(n)
+		n.queue_free()
+	_level_roots = {}
+	shapes = []
+	var ys := {}
+	for r in rooms:
+		ys[float(r["y"])] = true
+	var level_list := ys.keys()
+	level_list.sort()
+	for y in level_list:
+		var sub: Array = []
+		var index: Array = []
+		for i in rooms.size():
+			if absf(float(rooms[i]["y"]) - y) < 0.01:
+				sub.append(rooms[i])
+				index.append(i)
+		for sh in Rooms.merge(sub):
+			sh["room"] = index[sh["room"]]
+			sh["y"] = y
+			shapes.append(sh)
+	# Real doors (also from older files) sit wholly on one edge, clear of corners.
+	for di in doors.size():
+		if door_info[di]["k"] != "gap":
+			var q = _door_spot(doors[di], float(door_info[di]["y"]))
+			if q != null:
+				doors[di] = q
+	segments = []
+	_seg_sight = []
+	_seg_y = []
+	_seg_boxes = []
+	_seg_height = []
+	_seg_room = []
+	_seg_hash = {}
+	_seg_door = []
+	wall_parts = []
+	_door_nodes = {}
+	_door_builds = []
+	_door_gaps = []
+	_door_claimed = {}
+	_collect_corners()
+	for s in shapes:
+		_build_y = s["y"]
+		_cur_root = _level_root(_build_y)
+		var room: Dictionary = rooms[s["room"]]
+		var bump: Array = room["b"]
+		var seed := Bumpy.seed_of(room["pts"][0])
+		_build_shape_floor(s, room, bump, seed)
+		var corner_normals := _corner_normals(s)
+		var rings: Array = [s["outer"]]
+		rings.append_array(s["holes"])
+		for ring in rings:
+			for i in ring.size():
+				_build_edge(ring[i], ring[(i + 1) % ring.size()], room["w"], float(room["h"]), ["room", s["room"]],
+						bump, seed, corner_normals, s)
+	# Straight walls drawn on their own. Where one runs along a room's wall or
+	# an earlier line wall, only one wall is built there (two in one spot flicker).
+	for li in lines.size():
+		var ln: Dictionary = lines[li]
+		_build_y = ln["y"]
+		_cur_root = _level_root(_build_y)
+		var keep := _line_spans(li)
+		if keep.is_empty():
+			continue
+		_build_edge(ln["a"], ln["b"], ln["w"], float(ln["h"]), ["line", li], ln["b2"], Bumpy.seed_of(ln["a"]), {}, {}, keep)
+	_build_grounds()
+	# Roofs cover the rooms marked "roof" (merged per level, cuts included).
+	for y in level_list:
+		var roofed: Array = []
+		for r in rooms:
+			if absf(float(r["y"]) - y) < 0.01 and (r["roof"] or r["cut"]):
+				roofed.append(r)
+		if not roofed.any(func(r): return r["roof"]):
+			continue
+		_build_y = y
+		_cur_root = _level_root(y)
+		for s in Rooms.merge(roofed):
+			var room: Dictionary = roofed[s["room"]]
+			var mi := MeshInstance3D.new()
+			var tris := Rooms.triangulate(s)
+			var bump: Array = room["b"]
+			var top: float = float(room["h"])
+			if float(bump[0]) > 0.0:
+				mi.mesh = Bumpy.surface(tris, top, float(bump[0]), float(bump[1]), Bumpy.seed_of(room["pts"][0]), true, true)
+				var over := MeshInstance3D.new()
+				# Bumpy walls bulge outwards: the flat roof reaches over them.
+				over.mesh = _flat_mesh(Rooms.triangulate(_grown(s, float(bump[0]) + WALL_THICK)), top + 0.01, true, true)
+				over.material_override = material_for(room["r"]) if not room["r"].is_empty() else wall_mat
+				over.set_meta("roof", true)
+				over.visible = roofs_visible
+				over.position.y = y
+				_cur_root.add_child(over)
+			else:
+				mi.mesh = _flat_mesh(tris, top, true, true)
+			mi.material_override = material_for(room["r"]) if not room["r"].is_empty() else wall_mat
+			mi.set_meta("roof", true)
+			mi.visible = roofs_visible
+			mi.position.y = y
+			_cur_root.add_child(mi)
+	for db in _door_builds:
+		_build_door(db)
+	for ri in ramps.size():
+		_build_ramp(ramps[ri])
+	_build_y = 0.0
+	_cur_root = _room_root
+	_add_marks()
+	show_levels(levels_shown)
+
+
+var _level_roots := {}         # level y -> Node3D holding that level's meshes
+
+
+func _level_root(y: float) -> Node3D:
+	var key := snappedf(y, 0.05)
+	if not _level_roots.has(key):
+		var n := Node3D.new()
+		n.set_meta("lvl", key)
+		_room_root.add_child(n)
+		_level_roots[key] = n
+	return _level_roots[key]
+
+
+# The DM looks inside: levels above `top` (and objects on them) are hidden.
+func show_levels(top: float) -> void:
+	levels_shown = top
+	for y in _level_roots:
+		(_level_roots[y] as Node3D).visible = float(y) <= top + 0.01
+	for o in props.values():
+		(o["node"] as Node3D).visible = float(o["y"]) <= top + 0.01
+
+
+# Merged shapes on one level.
+func shapes_at(y: float) -> Array:
+	return shapes.filter(func(sh): return absf(float(sh["y"]) - y) < 0.01)
+
+
+# ---------------- Ramps and stairs ----------------
+
+# A ramp (or stairs) from a (at height y0) to b (at y1), w wide.
+func add_ramp(a: Vector2, b: Vector2, w: float, y0: float, y1: float, kind := "ramp", spec := {}, rebuild := true) -> bool:
+	a = Rooms.snap(a)
+	b = Rooms.snap(b)
+	if ramps.size() >= MAX_RAMPS or a.distance_to(b) < 0.5:
+		return false
+	ramps.append({"a": a, "b": b, "w": clampf(w, 0.5, 8.0), "y0": clampf(y0, 0.0, MAX_LEVEL),
+			"y1": clampf(y1, 0.0, MAX_LEVEL), "k": kind if kind in ["ramp", "stairs"] else "ramp", "s": spec})
+	if rebuild:
+		request_rebuild()
+	return true
+
+
+# The ramp whose footprint holds p, nearest to p (map), or -1.
+func ramp_at(p: Vector2) -> int:
+	for i in range(ramps.size() - 1, -1, -1):
+		if _ramp_t(ramps[i], p) >= 0.0:
+			return i
+	return -1
+
+
+func remove_ramp(i: int) -> bool:
+	if i < 0 or i >= ramps.size():
+		return false
+	ramps.remove_at(i)
+	request_rebuild()
+	return true
+
+
+# How far along ramp r the point p is (0 at a, 1 at b), or -1 if it isn't on it.
+static func _ramp_t(r: Dictionary, p: Vector2) -> float:
+	var a: Vector2 = r["a"]
+	var b: Vector2 = r["b"]
+	var length := a.distance_to(b)
+	var dir := (b - a) / length
+	var t := (p - a).dot(dir) / length
+	var off := absf((p - a).cross(dir))
+	if t < 0.0 or t > 1.0 or off > float(r["w"]) / 2.0:
+		return -1.0
+	return t
+
+
+# The surface height of ramp r at p (stairs: the step there).
+static func _ramp_height(r: Dictionary, t: float) -> float:
+	var y0: float = r["y0"]
+	var y1: float = r["y1"]
+	if r["k"] == "stairs":
+		var steps := maxi(1, ceili(absf(y1 - y0) / 0.25))
+		var k := clampi(floori(t * steps), 0, steps - 1)
+		# Going up, each tread is a step above the last; going down, the first is the top.
+		return y0 + (y1 - y0) * (float(k + 1) if y1 > y0 else float(k)) / steps
+	return lerpf(y0, y1, t)
+
+
+func _build_ramp(r: Dictionary) -> void:
+	_cur_root = _level_root(minf(r["y0"], r["y1"]))
+	var a: Vector2 = r["a"]
+	var b: Vector2 = r["b"]
+	var length := a.distance_to(b)
+	var dir := (b - a) / length
+	var side := Vector2(-dir.y, dir.x) * float(r["w"]) / 2.0
+	var mat: Material = material_for(r["s"]) if not r["s"].is_empty() else wall_mat
+	var y0: float = r["y0"]
+	var y1: float = r["y1"]
+	if r["k"] == "stairs":
+		# A block per step, from the ground up to its tread.
+		var steps := maxi(1, ceili(absf(y1 - y0) / 0.25))
+		var base := minf(y0, y1)
+		for k in steps:
+			var t0 := float(k) / steps
+			var t1 := float(k + 1) / steps
+			var top := _ramp_height(r, (t0 + t1) / 2.0)
+			var n := MeshInstance3D.new()
+			var box := BoxMesh.new()
+			box.size = Vector3(length / steps, maxf(top - base, 0.05), float(r["w"]))
+			n.mesh = box
+			n.material_override = mat
+			var c := a + dir * length * (t0 + t1) / 2.0
+			n.position = Vector3(c.x, base + (top - base) / 2.0, c.y)
+			n.rotation.y = -atan2(dir.y, dir.x)
+			_cur_root.add_child(n)
+		_cur_root = _room_root
+		return
+	# A ramp: the sloped top, two sides and the high end, as one mesh.
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var base := minf(y0, y1)
+	var p := func(q: Vector2, y: float) -> Vector3: return Vector3(q.x, y, q.y)
+	var al := a + side
+	var ar := a - side
+	var bl := b + side
+	var br := b - side
+	var quads := [
+		[p.call(al, y0), p.call(bl, y1), p.call(br, y1), p.call(ar, y0)],          # top
+		[p.call(al, base), p.call(bl, base), p.call(bl, y1), p.call(al, y0)],      # left side
+		[p.call(ar, y0), p.call(br, y1), p.call(br, base), p.call(ar, base)],      # right side
+		[p.call(bl, base), p.call(br, base), p.call(br, y1), p.call(bl, y1)],      # b end
+		[p.call(ar, base), p.call(al, base), p.call(al, y0), p.call(ar, y0)],      # a end
+	]
+	for q in quads:
+		for idx in [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]:  # both sides: no winding worries
+			st.add_vertex(q[idx])
+	st.generate_normals()
+	var n := MeshInstance3D.new()
+	n.mesh = st.commit()
+	n.material_override = mat
+	_cur_root.add_child(n)
+	_cur_root = _room_root
+
+
+# ---------------- Height under a body ----------------
+
+# The ground height at p for a body whose feet are at from_y: the highest floor,
+# ramp or stair at or below from_y + STEP_UP (so bodies climb ramps and small
+# steps, and fall off edges). The open ground is 0.
+func ground_at(p: Vector2, from_y: float) -> float:
+	var best := 0.0
+	var reach := from_y + STEP_UP
+	for sh in shapes:
+		var y: float = sh["y"]
+		if y > best and y <= reach and Rooms.inside([sh], p):
+			best = y
+	for g in grounds:
+		var y: float = g["y"]
+		if y > best and y <= reach and Rooms.inside([g], p):
+			best = y
+	for r in ramps:
+		var t := _ramp_t(r, p)
+		if t >= 0.0:
+			var h := _ramp_height(r, t)
+			if h > best and h <= reach:
+				best = h
+	return best
+
+
+# True when a ramp or stair at p rises above what a body at from_y can step up.
+func _ramp_blocks(p: Vector2, from_y: float) -> bool:
+	for r in ramps:
+		var t := _ramp_t(r, p)
+		if t >= 0.0:
+			var h := _ramp_height(r, t)
+			if h > from_y + STEP_UP and minf(r["y0"], r["y1"]) < from_y + BODY_HEIGHT:
+				return true
+	return false
+
+
+# owner = ["room", index] or ["line", index]; bump = [amount, size].
+static func _pt_key(p: Vector2) -> String:
+	return "%.2f,%.2f" % [p.x, p.y]
+
+
+# For every corner of a shape's outline and holes: the average of the two
+# walls' facings there (bumpy walls push along it).
+func _corner_normals(s: Dictionary) -> Dictionary:
+	var out := {}
+	var rings: Array = [s["outer"]]
+	rings.append_array(s["holes"])
+	for ring in rings:
+		var n: int = ring.size()
+		for i in n:
+			var prev: Vector2 = ring[(i - 1 + n) % n]
+			var here: Vector2 = ring[i]
+			var next: Vector2 = ring[(i + 1) % n]
+			var d1 := (here - prev).normalized()
+			var d2 := (next - here).normalized()
+			var avg := (Vector2(-d1.y, d1.x) + Vector2(-d2.y, d2.x)).normalized()
+			out[_pt_key(here)] = avg
+	return out
+
+
+# One edge of a room outline or a line wall: cut by doorways, split where wall
+# pieces change it, then built part by part.
+func _build_edge(ea: Vector2, eb: Vector2, spec: Dictionary, height: float, owner: Array, bump: Array, seed: int,
+		corner_normals: Dictionary, shape: Dictionary, keep := []) -> void:
+	var cut: Array = []
+	var level_doors: Array = []
+	for di in doors.size():
+		if absf(float(door_info[di]["y"]) - _build_y) < 0.01:
+			level_doors.append(doors[di])
+	Rooms._door_cut(ea, eb, level_doors, cut)
+	var length := ea.distance_to(eb)
+	if not keep.is_empty() and length > 0.01:
+		# Only the stretches no other wall covers (keep = [[t0, t1], ...] along ea->eb).
+		var d0 := (eb - ea) / length
+		var clipped: Array = []
+		for seg in cut:
+			var s0: float = ((seg[0] as Vector2) - ea).dot(d0)
+			var s1: float = ((seg[1] as Vector2) - ea).dot(d0)
+			for k in keep:
+				var t0 := maxf(s0, float(k[0]))
+				var t1 := minf(s1, float(k[1]))
+				if t1 - t0 > 0.02:
+					clipped.append([ea + d0 * t0, ea + d0 * t1])
+		cut = clipped
+	if length > 0.01:
+		var dir := (eb - ea) / length
+		var side := Vector2(-dir.y, dir.x)
+		var mid := (ea + eb) / 2.0
+		var front := side
+		if owner[0] == "room" and not shape.is_empty() and not Rooms.inside([shape], mid + side * 0.15):
+			front = -side
+		for di in doors.size():
+			if absf(float(door_info[di]["y"]) - _build_y) > 0.01:
+				continue
+			var dv: Vector2 = doors[di]
+			var t := (dv - ea).dot(dir)
+			if absf((dv - ea).cross(dir)) < 0.35 and t > 0.0 and t < length:
+				if _door_claimed.has(di):
+					continue  # another wall in the same spot built it already
+				_door_claimed[di] = true
+				_door_gaps.append([ea + dir * clampf(t - Rooms.DOOR_WIDTH / 2.0, 0.0, length),
+						ea + dir * clampf(t + Rooms.DOOR_WIDTH / 2.0, 0.0, length), _build_y])
+				var pi := piece_for([ea, eb, _build_y])
+				var fspec: Dictionary = spec
+				if pi >= 0 and not pieces[pi]["f"][0].is_empty():
+					fspec = pieces[pi]["f"][0]
+				_door_builds.append({"i": di, "a": ea + dir * clampf(t - Rooms.DOOR_WIDTH / 2.0, 0.0, length),
+						"b": ea + dir * clampf(t + Rooms.DOOR_WIDTH / 2.0, 0.0, length), "h": height,
+						"front": front, "spec": fspec, "owner": owner, "y": _build_y, "edge": [ea, eb, _build_y],
+						"st": _owner_style(owner)})
+	for seg in cut:
+		for part in _split_by_pieces(seg[0], seg[1]):
+			_add_segment(part[0], part[1], spec, height, owner, bump, seed,
+					corner_normals.get(_pt_key(part[0]), Vector2.ZERO), corner_normals.get(_pt_key(part[1]), Vector2.ZERO),
+					[ea, eb, _build_y], part[2], shape)
+
+
+# [[a, b, piece index or -1], ...] along a..b; a later piece wins where two overlap.
+func _split_by_pieces(a: Vector2, b: Vector2) -> Array:
+	var length := a.distance_to(b)
+	if pieces.is_empty() or length < 0.02:
+		return [[a, b, -1]]
+	var dir := (b - a) / length
+	var spans: Array = []  # [t0, t1, index]
+	for i in pieces.size():
+		var pc: Dictionary = pieces[i]
+		if absf(float(pc["y"]) - _build_y) > 0.01:
+			continue
+		var pa: Vector2 = pc["a"]
+		var pb: Vector2 = pc["b"]
+		if absf((pa - a).cross(dir)) > 0.03 or absf((pb - a).cross(dir)) > 0.03:
+			continue
+		var t0 := clampf(minf((pa - a).dot(dir), (pb - a).dot(dir)), 0.0, length)
+		var t1 := clampf(maxf((pa - a).dot(dir), (pb - a).dot(dir)), 0.0, length)
+		if t1 - t0 > 0.02:
+			spans.append([t0, t1, i])
+	if spans.is_empty():
+		return [[a, b, -1]]
+	var cuts := [0.0, length]
+	for sp in spans:
+		cuts.append(sp[0])
+		cuts.append(sp[1])
+	cuts.sort()
+	var out: Array = []
+	for k in cuts.size() - 1:
+		var t0: float = cuts[k]
+		var t1: float = cuts[k + 1]
+		if t1 - t0 < 0.02:
+			continue
+		var tm := (t0 + t1) / 2.0
+		var idx := -1
+		for sp in spans:
+			if tm > sp[0] and tm < sp[1]:
+				idx = sp[2]
+		if not out.is_empty() and out[-1][2] == idx and (out[-1][1] as Vector2).distance_to(a + dir * t0) < 0.001:
+			out[-1][1] = a + dir * t1
+		else:
+			out.append([a + dir * t0, a + dir * t1, idx])
+	return out
+
+
+func _add_segment(a: Vector2, b: Vector2, spec: Dictionary, height: float, owner: Array, bump: Array, seed: int,
+		na := Vector2.ZERO, nb := Vector2.ZERO, edge := [], piece := -1, shape := {}) -> void:
+	var length := a.distance_to(b)
+	if length < 0.02:
+		return
+	var t: String = pieces[piece]["t"] if piece >= 0 else "wall"
+	var mid := (a + b) / 2.0
+	var dir := (b - a) / length
+	var side := Vector2(-dir.y, dir.x)
+	# Front = the floor side for room walls, the left (of a -> b) for line walls.
+	var front := side
+	if owner[0] == "room" and not shape.is_empty() and not Rooms.inside([shape], mid + side * 0.15):
+		front = -side
+	var bumpy: bool = float(bump[0]) > 0.0 and t != "glass" and t != "force" and t != "window"
+	wall_parts.append({"a": a, "b": b, "y": _build_y, "h": height, "owner": owner,
+			"edge": edge if not edge.is_empty() else [a, b, _build_y], "piece": piece, "t": t, "front": front,
+			"y0": 0.0, "amp": float(bump[0]) if bumpy else 0.0})
+	if t == "none":
+		return
+	if t != "phantom":
+		_add_collision(a, b, height, owner, t != "window", "")
+	if t == "invisible":
+		return
+	var faces: Array = []
+	for f in 6:
+		var fs: Dictionary = pieces[piece]["f"][f] if piece >= 0 else {}
+		faces.append(fs if not fs.is_empty() else spec)
+	var mats: Array = []
+	if t == "glass" or t == "force":
+		var m := _special_mat(t, faces[0])
+		mats = [m, m, m, m, m, m]
+	else:
+		for fs in faces:
+			mats.append(material_for(fs) if not fs.is_empty() else wall_mat)
+	var plus_front := front.dot(side) > 0.0
+	# Box walls stretch half a thickness past an end only where another wall
+	# meets it at an angle (filling the corner); where a wall carries straight
+	# on, or at a doorway, they stop flush, so no two faces overlap and flicker.
+	var ext0 := _corner_at(a, dir)
+	var ext1 := _corner_at(b, -dir)
+	if t == "window":
+		# A sill, a lintel and two thin posts around the opening.
+		var sill := minf(0.9, height)
+		var top := minf(1.9, height)
+		_box_part(a, dir, 0.0, length, 0.0, sill, mats, plus_front, ext0, ext1)
+		if height - top > 0.02:
+			_box_part(a, dir, 0.0, length, top, height, mats, plus_front, ext0, ext1)
+		var post := minf(0.12, length / 3.0)
+		_box_part(a, dir, 0.0, post, sill, top, mats, plus_front, ext0, false)
+		_box_part(a, dir, length - post, length, sill, top, mats, plus_front, false, ext1)
+		return
+	if float(bump[0]) > 0.0 and t != "glass" and t != "force":
+		var n := MeshInstance3D.new()
+		# Bumps grow away from the floor (the back); free-standing walls both ways.
+		var free_standing: bool = owner[0] == "line"
+		var away := side if free_standing else -front
+		if na == Vector2.ZERO or na.dot(away) < 0.0:
+			na = -na if na != Vector2.ZERO else away
+		if nb == Vector2.ZERO or nb.dot(away) < 0.0:
+			nb = -nb if nb != Vector2.ZERO else away
+		n.mesh = Bumpy.wall(a, b, height, WALL_THICK, float(bump[0]), float(bump[1]), seed, na, nb, free_standing)
+		n.position.y = _build_y
+		# Surface 0 is pushed along `away`, surface 1 the other way.
+		var s0_front := away.dot(front) > 0.0
+		n.set_surface_override_material(0, mats[0] if s0_front else mats[1])
+		n.set_surface_override_material(1, mats[1] if s0_front else mats[0])
+		_cur_root.add_child(n)
+		return
+	_box_part(a, dir, 0.0, length, 0.0, height, mats, plus_front, ext0, ext1)
+	if t == "wall":
+		_decorate(a, dir, length, height, _owner_style(owner), plus_front)
+
+
+# A wall that stops walking (and, with `sight`, attacks and seeing through).
+func _add_collision(a: Vector2, b: Vector2, height: float, owner: Array, sight: bool, door_key: String) -> void:
+	var length := a.distance_to(b)
+	if length < 0.02:
+		return
+	segments.append([a, b])
+	_seg_sight.append(sight)
+	_seg_door.append(door_key)
+	_seg_y.append(_build_y)
+	_hash_segment(segments.size() - 1)
+	_seg_height.append(height)
+	_seg_room.append(owner)
+	_seg_boxes.append([(a + b) / 2.0, length / 2.0, (b - a) / length])
+
+
+# True when segment i stands in the way of a body whose feet are at height y.
+func _seg_meets(i: int, y: float) -> bool:
+	var base: float = _seg_y[i]
+	return y < base + float(_seg_height[i]) - 0.05 and y + BODY_HEIGHT > base + 0.05
+
+
+# True when segment i is a door that stands open.
+func _seg_open(i: int) -> bool:
+	return _seg_door[i] != "" and door_open.has(_seg_door[i])
+
+
+var _door_builds: Array = []   # doors found while building walls: {i, a, b, h, front, spec, owner}
+
+
+# A door in its gap: a lintel above a normal door or doorway, a leaf on a hinge
+# (doors and hidden doors), and a collision segment while it is shut.
+func _build_door(db: Dictionary) -> void:
+	_build_y = db["y"]
+	_cur_root = _level_root(_build_y)
+	var di: int = db["i"]
+	var info: Dictionary = door_info[di]
+	var a: Vector2 = db["a"]
+	var b: Vector2 = db["b"]
+	var width := a.distance_to(b)
+	if width < 0.05:
+		return
+	var dir := (b - a) / width
+	var h: float = db["h"]
+	var wall_m: Material = material_for(db["spec"]) if not db["spec"].is_empty() else wall_mat
+	var leaf_h := h if info["k"] == "hidden" else minf(2.0, h)
+	var arch: bool = str(db.get("st", "plain")) == "arch" and info["k"] != "hidden"
+	if arch:
+		# Arched doorways: a round top. A door keeps its square leaf below it.
+		var rx := width / 2.0
+		var spring := leaf_h if info["k"] == "door" else maxf(minf(h, 2.4) - rx, 0.0)
+		var ry := minf(rx, h - spring)
+		if ry > 0.08 and spring > 0.5:
+			_arch_part(a, dir, width, spring, h, rx, ry, wall_m)
+			_lintel_part(db, spring)
+		elif info["k"] == "door" and h > leaf_h + 0.05:
+			arch = false
+	if not arch and info["k"] == "door" and h > leaf_h + 0.05:
+		var lm := [wall_m, wall_m, wall_m, wall_m, wall_m, wall_m]
+		_box_part(a, dir, 0.0, width, leaf_h, h, lm, true, false, false)
+		_lintel_part(db, leaf_h)
+	if info["k"] == "gap":
+		return
+	var key := door_key(di)
+	_add_collision(a, b, leaf_h, db["owner"], true, key)
+	var hinge := Node3D.new()
+	hinge.position = Vector3(a.x, _build_y, a.y)
+	var closed := -atan2(dir.y, dir.x)
+	hinge.rotation.y = closed
+	var side := Vector2(-dir.y, dir.x)
+	# Swings into the room (towards the front): local +z is `side`.
+	hinge.set_meta("closed", closed)
+	hinge.set_meta("swing", -PI / 2.0 if (db["front"] as Vector2).dot(side) > 0.0 else PI / 2.0)
+	var leaf := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(width - 0.04, leaf_h - 0.02, WALL_THICK * (1.0 if info["k"] == "hidden" else 0.6))
+	leaf.mesh = box
+	leaf.position = Vector3(width / 2.0, leaf_h / 2.0, 0.0)
+	leaf.material_override = wall_m if info["k"] == "hidden" else _door_mat()
+	hinge.add_child(leaf)
+	_cur_root.add_child(hinge)
+	_door_nodes[key] = hinge
+	if door_open.has(key):
+		hinge.rotation.y = closed + float(hinge.get_meta("swing"))
+
+
+func _door_mat() -> Material:
+	if not _mats.has("special|door"):
+		var m := material_for({"t": "planks", "s": 0.5, "r": 1, "c": "b08860"}, true)
+		_mats["special|door"] = m
+	return _mats["special|door"]
+
+
+# The door (index) nearest to p within reach that can be opened, or -1.
+func usable_door_near(p: Vector2, reach := 1.6, y := 0.0) -> int:
+	var best := -1
+	var best_d := reach
+	for i in doors.size():
+		if door_info[i]["k"] == "gap" or absf(float(door_info[i]["y"]) - y) > 1.0:
+			continue
+		var d: float = (doors[i] as Vector2).distance_to(p)
+		if d < best_d:
+			best_d = d
+			best = i
+	return best
+
+
+# A wall box from t0 to t1 along a->dir, y0 to y1 high, one material per face
+# (FACES order). Ends reach half a wall thickness further so corners close.
+func _box_part(a: Vector2, dir: Vector2, t0: float, t1: float, y0: float, y1: float, mats: Array, plus_front: bool,
+		ext0 := true, ext1 := true) -> void:
+	t0 -= WALL_THICK / 2.0 if ext0 else 0.0
+	t1 += WALL_THICK / 2.0 if ext1 else 0.0
+	var length := t1 - t0
+	var h := y1 - y0
+	if length < 0.01 or h < 0.01:
+		return
+	var n := MeshInstance3D.new()
+	var lx := length / 2.0
+	var hy := h / 2.0
+	var hz := WALL_THICK / 2.0
+	var same := mats.all(func(m): return m == mats[0])
+	if same:
+		var box := BoxMesh.new()
+		box.size = Vector3(lx * 2.0, h, hz * 2.0)
+		n.mesh = box
+		n.material_override = mats[0]
+	else:
+		var mesh := ArrayMesh.new()
+		# [normal, face index]: +z is the left of a->b.
+		var sides := [[Vector3(0, 0, 1), 0 if plus_front else 1], [Vector3(0, 0, -1), 1 if plus_front else 0],
+				[Vector3.UP, 2], [Vector3.DOWN, 3], [Vector3(-1, 0, 0), 4], [Vector3(1, 0, 0), 5]]
+		for sd in sides:
+			var nv: Vector3 = sd[0]
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			st.set_normal(nv)
+			var ext := Vector3(lx, hy, hz)
+			# Two axes across the face, ordered so the face is clockwise from outside.
+			var u: Vector3
+			var v: Vector3
+			if absf(nv.x) > 0.5:
+				u = Vector3(0, 0, 1)
+				v = Vector3(0, 1, 0)
+			elif absf(nv.y) > 0.5:
+				u = Vector3(1, 0, 0)
+				v = Vector3(0, 0, 1)
+			else:
+				u = Vector3(1, 0, 0)
+				v = Vector3(0, 1, 0)
+			if u.cross(v).dot(nv) > 0.0:
+				var tmp := u
+				u = v
+				v = tmp
+			var c := nv * ext
+			var du := u * ext
+			var dv := v * ext
+			var q := [c - du - dv, c + du - dv, c + du + dv, c - du + dv]
+			for idx in [0, 1, 2, 0, 2, 3]:
+				st.add_vertex(q[idx])
+			st.commit(mesh)
+			mesh.surface_set_material(mesh.get_surface_count() - 1, mats[sd[1]])
+		n.mesh = mesh
+	var centre := a + dir * ((t0 + t1) / 2.0)
+	n.position = Vector3(centre.x, _build_y + y0 + hy, centre.y)
+	n.rotation.y = -atan2(dir.y, dir.x)
+	_cur_root.add_child(n)
+
+
+func _special_mat(t: String, tint_spec: Dictionary) -> Material:
+	var key := "special|" + t + "|" + str(tint_spec.get("c", ""))
+	if _mats.has(key):
+		return _mats[key]
+	var m := StandardMaterial3D.new()
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var tint := Color.html(str(tint_spec.get("c", "ffffff"))) if tint_spec.has("c") else Color.WHITE
+	if t == "glass":
+		m.albedo_color = Color(0.7, 0.85, 0.95, 0.22) * Color(tint.r, tint.g, tint.b, 1.0)
+		m.roughness = 0.05
+		m.metallic = 0.4
+	else:
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = Color(0.35, 0.85, 1.0, 0.33) * Color(tint.r, tint.g, tint.b, 1.0)
+		m.emission_enabled = true
+		m.emission = Color(0.3, 0.8, 1.0)
+	_mats[key] = m
+	return m
+
+
+# The DM's marks: removed walls red, phantom purple, invisible white, windows
+# yellow, glass and force fields cyan (players never see them).
+func _add_marks() -> void:
+	var colors := {"none": Color(1, 0.25, 0.2), "phantom": Color(0.75, 0.4, 1), "invisible": Color(1, 1, 1),
+			"window": Color(1, 0.85, 0.3), "glass": Color(0.4, 0.9, 1), "force": Color(0.4, 0.9, 1)}
+	var by_level := {}  # level -> [[color, a, b, y], ...]; each level's marks hide with it
+	for db in _door_builds:
+		var info: Dictionary = door_info[db["i"]]
+		if info["k"] == "gap" and not info["lock"]:
+			continue
+		var c := Color(1, 0.2, 0.2) if info["lock"] else Color(1, 0.4, 0.9)
+		var ly: float = db["y"]
+		for y in [0.1, 0.5, 1.0, 1.5]:
+			by_level.get_or_add(snappedf(ly, 0.05), []).append([c, db["a"], db["b"], ly + y])
+	for wp in wall_parts:
+		if not colors.has(wp["t"]):
+			continue
+		var ly: float = wp["y"]
+		for y in [ly + 0.06, ly + float(wp["h"]) + 0.03]:
+			by_level.get_or_add(snappedf(ly, 0.05), []).append([colors[wp["t"]], wp["a"], wp["b"], y])
+	for lv in by_level:
+		var im := ImmediateMesh.new()
+		im.surface_begin(Mesh.PRIMITIVE_LINES)
+		for v in by_level[lv]:
+			im.surface_set_color(v[0])
+			im.surface_add_vertex(Vector3(v[1].x, v[3], v[1].y))
+			im.surface_add_vertex(Vector3(v[2].x, v[3], v[2].y))
+		im.surface_end()
+		var n := MeshInstance3D.new()
+		n.mesh = im
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.vertex_color_use_as_albedo = true
+		m.no_depth_test = true
+		n.material_override = m
+		n.set_meta("dm_mark", true)
+		n.visible = marks_visible
+		_level_root(lv).add_child(n)
+
+
+func show_marks(on: bool) -> void:
+	marks_visible = on
+	for n in _room_root.find_children("*", "MeshInstance3D", true, false):
+		if n.has_meta("dm_mark"):
+			n.visible = on
+
+
+# A flat mesh from triangles at height y; up = faces up; both = both sides.
+func _flat_mesh(tris: PackedVector2Array, y: float, up: bool, both: bool) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for side in ([true, false] if both else [up]):
+		st.set_normal(Vector3.UP if side else Vector3.DOWN)
+		for t in range(0, tris.size() - 2, 3):
+			var a := tris[t]
+			var b := tris[t + 1]
+			var c := tris[t + 2]
+			# Counter-clockwise on the x/z map faces down in 3D (z points south).
+			var face_up := (b - a).cross(c - a) < 0.0
+			var order := [a, c, b] if face_up == side else [a, b, c]  # Godot: clockwise = front
+			for q in order:
+				st.set_uv(q)
+				st.add_vertex(Vector3(q.x, y, q.y))
+	return st.commit()
+
+
+# ---------------- Sky ----------------
+
+func set_sky(data: Dictionary) -> void:
+	var k := str(data.get("k", "dark"))
+	if not SKIES.has(k):
+		k = "dark"
+	sky = {"k": k}
+	var t := str(data.get("t", ""))
+	if k == "image" and t.begins_with("file:"):
+		sky["t"] = t
+	elif k == "image":
+		sky = {"k": "dark"}
+		k = "dark"
+	apply_sky()
+
+
+func apply_sky() -> void:
+	_apply_sky_base()
+	if fx != null:
+		fx.adjust_env()
+
+
+func _apply_sky_base() -> void:
+	if env == null:
+		return
+	var k: String = sky["k"]
+	var looks := {
+		"dark": [Color(0.6, 0.6, 0.6), 1.0],
+		"day": [Color(0.7, 0.7, 0.72), 1.0],
+		"dusk": [Color(0.55, 0.45, 0.45), 0.6],
+		"night": [Color(0.22, 0.24, 0.32), 0.15],
+		"overcast": [Color(0.6, 0.62, 0.65), 0.5],
+		"image": [Color(0.6, 0.6, 0.6), 0.9],
+	}
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = looks[k][0]
+	if sun != null:
+		sun.light_energy = looks[k][1]
+	if k == "dark":
+		env.background_mode = Environment.BG_COLOR
+		env.background_color = Color(0.07, 0.07, 0.09)
+		return
+	var s := Sky.new()
+	if k == "image":
+		var m := PanoramaSkyMaterial.new()
+		var tx := tex.get_texture(sky["t"], 0)
+		if tx != null:
+			m.panorama = tx
+		else:
+			_sky_waiting = sky["t"]
+		s.sky_material = m
+	else:
+		var m := ProceduralSkyMaterial.new()
+		var colours := {
+			"day": [Color(0.22, 0.42, 0.78), Color(0.66, 0.76, 0.9), Color(0.3, 0.27, 0.22)],
+			"dusk": [Color(0.16, 0.12, 0.32), Color(0.95, 0.5, 0.3), Color(0.18, 0.12, 0.12)],
+			"night": [Color(0.01, 0.01, 0.04), Color(0.05, 0.06, 0.13), Color(0.02, 0.02, 0.03)],
+			"overcast": [Color(0.45, 0.47, 0.5), Color(0.62, 0.63, 0.65), Color(0.25, 0.25, 0.25)],
+		}
+		m.sky_top_color = colours[k][0]
+		m.sky_horizon_color = colours[k][1]
+		m.ground_horizon_color = colours[k][1].darkened(0.3)
+		m.ground_bottom_color = colours[k][2]
+		m.sun_angle_max = 0.0 if k == "night" or k == "overcast" else 30.0
+		s.sky_material = m
+	env.sky = s
+	env.background_mode = Environment.BG_SKY
+
+
+var _sky_waiting := ""
+
+
+# ---------------- Objects ----------------
+
+func add_prop(kind: String, x: float, z: float, rot: float, size: float, spec := {}, group := 0, seed := -1, y := -1.0) -> int:
+	if not Props.KINDS.has(kind) or props.size() >= MAX_PROPS:
+		return -1
+	if Props.is_sprite_kind(kind):
+		spec = {}  # plants keep their own picture
+	var id := next_prop
+	next_prop += 1
+	var o := {"node": null, "kind": kind, "x": x, "z": z, "rot": wrapf(rot, -PI, PI),
+			"size": clampf(size, 0.25, 4.0), "spec": spec, "g": maxi(group, 0),
+			"seed": seed if seed >= 0 else Bumpy.seed_of(Vector2(x, z)) & 0x7fffffff,
+			"y": clampf(y, 0.0, MAX_LEVEL) if y >= 0.0 else edit_level}
+	props[id] = o
+	_build_prop(o)
+	if fx != null and Props.light_of(kind).size() > 0:
+		fx.dirty = true
+	return id
+
+
+# Objects that trigger scripts placed (PLACE): [kind, x, z, facing, size, -1, 0, -1, y].
+# They replace the previous set and are never saved with the scene.
+func set_world_props(list: Array) -> void:
+	for id in props.keys():
+		if props[id].get("world", "") == "script":
+			remove_prop(id)
+	for v in list:
+		add_world_prop(v)
+
+
+# Items the DM laid in the shown scene: [{id, name, count, x, z, y, look}], drawn
+# small with the object they look like (a chest by default). Never saved.
+func set_loot(list: Array) -> void:
+	for id in props.keys():
+		if props[id].get("world", "") == "loot":
+			remove_prop(id)
+	for v in list:
+		if not (v is Dictionary) or not (v.get("x") is float or v.get("x") is int) or not (v.get("z") is float or v.get("z") is int):
+			continue
+		var look := str(v.get("look", "chest"))
+		var y = v.get("y", 0.0)
+		var id := add_prop(look if Props.KINDS.has(look) else "chest", float(v["x"]), float(v["z"]), 0.0, 0.6, {}, 0, -1,
+				clampf(float(y), 0.0, MAX_LEVEL) if (y is float or y is int) else 0.0)
+		if id >= 0:
+			props[id]["world"] = "loot"
+
+
+func add_world_prop(v) -> void:
+	if not (v is Array) or v.size() < 5 or not (v[0] is String):
+		return
+	for i in [1, 2, 3, 4]:
+		if not (v[i] is float or v[i] is int):
+			return
+	if v.size() > 8 and not (v[8] is float or v[8] is int):
+		return
+	var id := add_prop(v[0], float(v[1]), float(v[2]), float(v[3]), float(v[4]), {}, 0, -1,
+			float(v[8]) if v.size() > 8 else 0.0)
+	if id >= 0:
+		props[id]["world"] = "script"
+
+
+func _build_prop(o: Dictionary) -> void:
+	if o["node"] != null:
+		(o["node"] as Node).queue_free()
+	var n := Props.build(o["kind"], o["spec"], material_for, int(o["seed"]))
+	n.position = Vector3(o["x"], o["y"], o["z"])
+	n.visible = float(o["y"]) <= levels_shown + 0.01
+	n.rotation.y = o["rot"]
+	n.scale = Vector3.ONE * float(o["size"])
+	add_child(n)
+	o["node"] = n
+
+
+func move_prop(id: int, x: float, z: float) -> void:
+	if props.has(id):
+		props[id]["x"] = x
+		props[id]["z"] = z
+		(props[id]["node"] as Node3D).position = Vector3(x, props[id]["y"], z)
+
+
+func turn_prop(id: int, rot: float) -> void:
+	if props.has(id):
+		props[id]["rot"] = wrapf(rot, -PI, PI)
+		(props[id]["node"] as Node3D).rotation.y = props[id]["rot"]
+
+
+func size_prop(id: int, size: float) -> void:
+	if props.has(id):
+		props[id]["size"] = clampf(size, 0.25, 4.0)
+		(props[id]["node"] as Node3D).scale = Vector3.ONE * float(props[id]["size"])
+
+
+func paint_prop(id: int, spec: Dictionary) -> void:
+	if props.has(id) and not Props.is_sprite_kind(props[id]["kind"]):
+		props[id]["spec"] = spec
+		_build_prop(props[id])
+
+
+func remove_prop(id: int) -> bool:
+	if fx != null and props.has(id) and Props.light_of(props[id]["kind"]).size() > 0:
+		fx.dirty = true
+	return _remove(props, id)
+
+
+# The object with this name (case ignored), or -1.
+func prop_by_name(n: String) -> int:
+	var low := n.to_lower()
+	if low == "":
+		return -1
+	for id in props:
+		if str(props[id].get("name", "")).to_lower() == low:
+			return id
+	return -1
+
+
+# Scripted movement: the named object glides to (x, z) in dur seconds.
+func glide_prop(n: String, x: float, z: float, rot: float, dur: float) -> void:
+	var id := prop_by_name(n)
+	if id < 0:
+		return
+	var o: Dictionary = props[id]
+	var from := Vector2(o["x"], o["z"])
+	var node: Node3D = o["node"]
+	if o.has("tween") and is_instance_valid(o["tween"]):
+		(o["tween"] as Tween).kill()
+	var tw := create_tween()
+	o["tween"] = tw
+	turn_prop(id, rot + PI)  # objects face -Z; turn the front along the way
+	tw.tween_method(func(t: float):
+		if props.has(id):
+			var q := from.lerp(Vector2(x, z), t)
+			move_prop(id, q.x, q.y), 0.0, 1.0, maxf(0.05, dur))
+	if node == null:
+		tw.kill()
+
+
+# ---------------- Light and sound sources ----------------
+
+const MAX_LIGHTS := 300
+const MAX_SOUNDS := 100
+# Which wall types let light / sound through, unless a piece says otherwise (lb / sb).
+const LIGHT_PASS := {"wall": false, "none": true, "window": true, "glass": true, "force": true, "phantom": false, "invisible": true}
+const SOUND_PASS := {"wall": false, "none": true, "window": true, "glass": false, "force": true, "phantom": true, "invisible": true}
+
+
+func add_light(at: Vector3, b: float, d: float, c: String, neg: int, on := "") -> int:
+	if lights.size() >= MAX_LIGHTS:
+		return -1
+	b = clampf(b, 0.0, 60.0)
+	var l := {"x": snappedf(at.x, 0.01), "z": snappedf(at.z, 0.01), "y": snappedf(at.y, 0.05), "b": snappedf(b, 0.05),
+		"d": snappedf(clampf(d, b, 60.0), 0.05), "c": c.to_lower() if c.is_valid_html_color() and c.length() == 6 else "ffcc88", "neg": 1 if neg == 1 else 0}
+	if on.strip_edges() != "":
+		l["on"] = on.strip_edges().left(40)
+	lights.append(l)
+	if fx != null:
+		fx.dirty = true
+	return lights.size() - 1
+
+
+func add_sound(at: Vector3, s: String, r: float, v: float, on := "") -> int:
+	if sounds.size() >= MAX_SOUNDS or s == "":
+		return -1
+	var e := {"x": snappedf(at.x, 0.01), "z": snappedf(at.z, 0.01), "y": snappedf(at.y, 0.05), "s": s,
+		"r": snappedf(clampf(r, 1.0, 100.0), 0.05), "v": snappedf(clampf(v, 0.0, 1.0), 0.01)}
+	if on.strip_edges() != "":
+		e["on"] = on.strip_edges().left(40)
+	sounds.append(e)
+	if fx != null:
+		fx.dirty = true
+	return sounds.size() - 1
+
+
+# Removes the light or sound nearest p (within 1.5 squares, on this level). True if one went.
+func remove_fx_near(p: Vector3, list_name: String) -> bool:
+	var list: Array = lights if list_name == "lights" else sounds
+	var best := -1
+	var best_d := 1.5
+	for i in list.size():
+		var e: Dictionary = list[i]
+		if absf(float(e["y"]) - p.y) > 1.0:
+			continue
+		var d := Vector2(e["x"], e["z"]).distance_to(Vector2(p.x, p.z))
+		if d < best_d:
+			best_d = d
+			best = i
+	if best < 0:
+		return false
+	list.remove_at(best)
+	if fx != null:
+		fx.dirty = true
+	return true
+
+
+# True when a wall that stops light (kind "l") or sound ("s") stands between a
+# and b: room and line walls by their wall type (or the piece's own setting),
+# shut doors, old grid walls.
+func light_blocked(a: Vector3, b: Vector3, kind: String) -> bool:
+	var a2 := Vector2(a.x, a.z)
+	var b2 := Vector2(b.x, b.z)
+	var hy := minf(a.y, b.y) + 0.1
+	var pass_table: Dictionary = LIGHT_PASS if kind == "l" else SOUND_PASS
+	var key := "lb" if kind == "l" else "sb"
+	for wp in wall_parts:
+		var y0: float = wp["y"]
+		if hy < y0 + float(wp.get("y0", 0.0)) or hy > y0 + float(wp["h"]):
+			continue
+		var t: String = wp["t"]
+		var passes: bool = pass_table.get(t, false)
+		var pi: int = wp["piece"]
+		if pi >= 0 and pi < pieces.size() and pieces[pi].has(key):
+			passes = int(pieces[pi][key]) == 0
+		if passes:
+			continue
+		if Geometry2D.segment_intersects_segment(a2, b2, wp["a"], wp["b"]) != null:
+			return true
+	for i in segments.size():
+		if _seg_door[i] != "" and not _seg_open(i) and _seg_meets(i, hy - 0.05) \
+				and Geometry2D.segment_intersects_segment(a2, b2, segments[i][0], segments[i][1]) != null:
+			return true
+	if not walls.is_empty() and hy < WALL_HEIGHT and blocks_line(Vector3(a.x, 0.0, a.z), Vector3(b.x, 0.0, b.z)):
+		return true
+	return false
+
+
+# The object under a ground point (the closest one whose footprint holds it), or -1.
+func prop_at(p: Vector3) -> int:
+	var best := -1
+	var best_d := INF
+	for id in props:
+		var o: Dictionary = props[id]
+		if absf(float(o["y"]) - edit_level) > 0.01 or o.has("world"):
+			continue  # another level, or not part of the scene (script objects, laid items)
+		var local := Vector3(p.x - o["x"], 0, p.z - o["z"]).rotated(Vector3.UP, -float(o["rot"]))
+		var half := _footprint(o)
+		if absf(local.x) <= half.x and absf(local.z) <= half.y:
+			var d := Vector2(local.x, local.z).length()
+			if d < best_d:
+				best_d = d
+				best = id
+	return best
+
+
+# Half width and depth of an object on the ground (at least a small square).
+func _footprint(o: Dictionary) -> Vector2:
+	var solid: Array = Props.KINDS[o["kind"]]["solid"]
+	var h := Vector2(solid[0], solid[1]) if solid.size() == 2 else Vector2(0.3, 0.3)
+	return Vector2(maxf(h.x, 0.2), maxf(h.y, 0.2)) * float(o["size"])
+
+
+# ---------------- Materials ----------------
+
+# The material for a texture spec. Floors and walls use world-placed textures,
+# so neighbouring squares join up; objects (local) carry theirs as they move.
+func material_for(spec: Dictionary, local := false) -> Material:
+	var key := Textures.spec_key(spec) + ("|local" if local else "")
+	if _mats.has(key):
+		return _mats[key]
+	var m := StandardMaterial3D.new()
+	m.roughness = 0.92
+	m.albedo_color = Color.html(spec.get("c", "ffffff"))
+	var id: String = spec.get("t", "")
+	var turns := int(spec.get("r", 0))
+	if Textures.SPRITES.has(id):
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		m.alpha_scissor_threshold = 0.5
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	else:
+		var s := maxf(float(spec.get("s", 1.0)), 0.1)
+		m.uv1_triplanar = true
+		m.uv1_world_triplanar = not local
+		m.uv1_scale = Vector3.ONE / s
+	var t := tex.get_texture(id, turns) if id != "" else null
+	if t != null:
+		m.albedo_texture = t
+	elif id.begins_with("file:"):
+		if not _waiting.has(id):
+			_waiting[id] = []
+		_waiting[id].append([m, turns])
+	_mats[key] = m
+	return m
+
+
+func _on_texture_loaded(id: String) -> void:
+	if id == _sky_waiting:
+		_sky_waiting = ""
+		apply_sky()
+	for pair in _waiting.get(id, []):
+		(pair[0] as StandardMaterial3D).albedo_texture = tex.get_texture(id, pair[1])
+	_waiting.erase(id)
+
+
+static func effect_key(x: int, z: int, kind: String) -> String:
+	return "%d,%d,%s" % [x, z, kind]
+
+
+# Different effects stack on a square; placing the same kind again replaces it.
+func add_effect(x: int, z: int, kind: String, rot: float) -> void:
+	remove_effect(x, z, kind)
+	var n := Effects.make_scene_effect(kind)
+	n.position = Vector3(x, 0, z)
+	n.rotation.y = rot
+	add_child(n)
+	effects[effect_key(x, z, kind)] = {"node": n, "x": x, "z": z, "kind": kind, "rot": rot}
+
+
+# Removes that kind from the square, or every effect there if kind is "".
+func remove_effect(x: int, z: int, kind := "") -> bool:
+	if kind != "":
+		return _remove(effects, effect_key(x, z, kind))
+	var any := false
+	for key in effects_at(x, z):
+		any = _remove(effects, key) or any
+	return any
+
+
+# Keys of the effects on a square, in the order they were placed.
+func effects_at(x: int, z: int) -> Array:
+	var out := []
+	for key in effects:
+		if effects[key]["x"] == x and effects[key]["z"] == z:
+			out.append(key)
+	return out
+
+
+func remove_floor(x: int, z: int) -> bool:
+	return _remove(floors, floor_key(x, z))
+
+
+func remove_wall(x: float, z: float, axis: String) -> bool:
+	return _remove(walls, wall_key(x, z, axis))
+
+
+func _remove(dict: Dictionary, key) -> bool:
+	if not dict.has(key):
+		return false
+	(dict[key]["node"] as Node).queue_free()
+	dict.erase(key)
+	return true
+
+
+# ---------------- Collision ----------------
+
+# Moves a body of the given radius by `motion` on the ground, stopping at walls
+# and sliding along them. Steps are short so a slow frame can't skip through a
+# thin wall. A body already touching a wall (say, a scene loaded on top of it)
+# may still move, as long as it doesn't go deeper.
+func slide_move(pos: Vector3, motion: Vector3, radius: float) -> Vector3:
+	if walls.is_empty() and props.is_empty() and _seg_boxes.is_empty() and ramps.is_empty():
+		return pos + motion
+	var steps := maxi(1, ceili(motion.length() / 0.1))
+	var step := motion / steps
+	var p := pos
+	for i in steps:
+		var try_x := p + Vector3(step.x, 0, 0)
+		if _can_stand(p, try_x, radius):
+			p = try_x
+		var try_z := p + Vector3(0, 0, step.z)
+		if _can_stand(p, try_z, radius):
+			p = try_z
+	return p
+
+
+func _can_stand(from: Vector3, to: Vector3, radius: float) -> bool:
+	if not ramps.is_empty() and _ramp_blocks(Vector2(to.x, to.z), from.y):
+		return false
+	var gap := _wall_gap(to, radius)
+	return gap >= 0.0 or gap > _wall_gap(from, radius)
+
+
+# Distance from the body's edge to the nearest wall; negative means overlapping.
+func _wall_gap(p: Vector3, radius: float) -> float:
+	var best := INF
+	var half_long := (1.0 + WALL_THICK) / 2.0
+	var half_thin := WALL_THICK / 2.0
+	for w in walls.values():
+		if p.y >= WALL_HEIGHT - 0.05:
+			break  # grid walls stand on the ground level only
+		var hx := half_long if w["axis"] == "x" else half_thin
+		var hz := half_thin if w["axis"] == "x" else half_long
+		var ox := absf(p.x - float(w["x"])) - hx   # > 0: outside on this axis
+		var oz := absf(p.z - float(w["z"])) - hz
+		if ox > radius + 1.0 or oz > radius + 1.0:
+			continue
+		var dx := maxf(ox, 0.0)
+		var dz := maxf(oz, 0.0)
+		# Signed distance to the wall box: negative (how deep) when inside it.
+		var d := sqrt(dx * dx + dz * dz) + minf(maxf(ox, oz), 0.0)
+		best = minf(best, d - radius)
+	# Room walls: boxes along their segment.
+	for si in _segs_near(Rect2(Vector2(p.x, p.z) - Vector2.ONE * (radius + 1.5), Vector2.ONE * (radius + 1.5) * 2.0)):
+		if _seg_open(si) or not _seg_meets(si, p.y):
+			continue
+		var sb: Array = _seg_boxes[si]
+		var rel := Vector2(p.x, p.z) - (sb[0] as Vector2)
+		var dir: Vector2 = sb[2]
+		var ox := absf(rel.dot(dir)) - (float(sb[1]) + half_thin)
+		var oz := absf(rel.cross(dir)) - half_thin
+		if ox > radius + 1.0 or oz > radius + 1.0:
+			continue
+		var sdx := maxf(ox, 0.0)
+		var sdz := maxf(oz, 0.0)
+		best = minf(best, sqrt(sdx * sdx + sdz * sdz) + minf(maxf(ox, oz), 0.0) - radius)
+	# Solid objects (tables, barrels, trees) are boxes turned with the object.
+	for o in props.values():
+		var solid: Array = Props.KINDS[o["kind"]]["solid"]
+		if solid.size() != 2 or absf(float(o["y"]) - p.y) > 1.2:
+			continue
+		var ddx := p.x - float(o["x"])
+		var ddz := p.z - float(o["z"])
+		var reach := Vector2(solid[0], solid[1]).length() * float(o["size"]) + radius
+		if absf(ddx) > reach or absf(ddz) > reach:
+			continue
+		var local := Vector3(ddx, 0, ddz).rotated(Vector3.UP, -float(o["rot"]))
+		var ox := absf(local.x) - float(solid[0]) * float(o["size"])
+		var oz := absf(local.z) - float(solid[1]) * float(o["size"])
+		var dx := maxf(ox, 0.0)
+		var dz := maxf(oz, 0.0)
+		best = minf(best, sqrt(dx * dx + dz * dz) + minf(maxf(ox, oz), 0.0) - radius)
+	return best
+
+
+# True when a wall stands between two points on the ground (for attacks).
+func blocks_line(a: Vector3, b: Vector3) -> bool:
+	var a2 := Vector2(a.x, a.z)
+	var b2 := Vector2(b.x, b.z)
+	var ly := minf(a.y, b.y)
+	for i in segments.size():
+		if _seg_sight[i] and not _seg_open(i) and _seg_meets(i, ly) and Geometry2D.segment_intersects_segment(a2, b2, segments[i][0], segments[i][1]) != null:
+			return true
+	var half_long := (1.0 + WALL_THICK) / 2.0
+	var half_thin := WALL_THICK / 2.0
+	var steps := maxi(1, ceili(Vector2(b.x - a.x, b.z - a.z).length() / 0.04))
+	for w in walls.values():
+		var hx := half_long if w["axis"] == "x" else half_thin
+		var hz := half_thin if w["axis"] == "x" else half_long
+		var wx := float(w["x"])
+		var wz := float(w["z"])
+		# Skip walls nowhere near the line's bounding box.
+		if wx + hx < minf(a.x, b.x) or wx - hx > maxf(a.x, b.x) \
+				or wz + hz < minf(a.z, b.z) or wz - hz > maxf(a.z, b.z):
+			continue
+		for i in range(1, steps):
+			var p := a.lerp(b, float(i) / steps)
+			if absf(p.x - wx) <= hx and absf(p.z - wz) <= hz:
+				return true
+	return false
+
+
+# ---------------- Floors, grounds, wall ends, wall styles ----------------
+
+# Every room edge and line wall end, per level: which way the walls leave it
+# (box walls only stretch into a corner where another wall leaves at an angle).
+func _collect_corners() -> void:
+	_corner_dirs = {}
+	for sh in shapes:
+		var rings: Array = [sh["outer"]]
+		rings.append_array(sh["holes"])
+		for ring in rings:
+			for i in ring.size():
+				_corner_edge(ring[i], ring[(i + 1) % ring.size()], sh["y"])
+	for l in lines:
+		_corner_edge(l["a"], l["b"], l["y"])
+
+
+func _corner_edge(a: Vector2, b: Vector2, y: float) -> void:
+	if a.distance_to(b) < 0.02:
+		return
+	var d := (b - a).normalized()
+	_corner_dirs.get_or_add(_corner_key(a, y), []).append(d)
+	_corner_dirs.get_or_add(_corner_key(b, y), []).append(-d)
+
+
+static func _corner_key(p: Vector2, y: float) -> String:
+	return "%.1f,%.1f@%.2f" % [p.x, p.y, y]
+
+
+# True when some wall leaves point p at an angle to `out` (the direction this
+# wall leaves p in).
+func _corner_at(p: Vector2, out: Vector2) -> bool:
+	var same := 0
+	for k in [_corner_key(p, _build_y)]:
+		for d in _corner_dirs.get(k, []):
+			var dv: Vector2 = d
+			if absf(dv.cross(out)) > 0.2:
+				return true  # a wall at an angle
+			if dv.dot(out) > 0.9:
+				same += 1  # this wall itself, or a second one the same way
+	if same >= 2:
+		return true
+	# Points close to a rounding edge: look at the neighbours too.
+	for k in [_corner_key(p + Vector2(0.04, 0.04), _build_y), _corner_key(p - Vector2(0.04, 0.04), _build_y)]:
+		for d in _corner_dirs.get(k, []):
+			var dv: Vector2 = d
+			if absf(dv.cross(out)) > 0.2:
+				return true
+	return false
+
+
+func _owner_style(owner: Array) -> String:
+	var list: Array = rooms if owner[0] == "room" else lines
+	if owner[1] < 0 or owner[1] >= list.size():
+		return "plain"
+	return str(list[owner[1]].get("st", "plain"))
+
+
+# Stretches of line wall li that no room wall or earlier line wall covers:
+# [[t0, t1], ...] along a->b (all of it if nothing covers it; [] if all covered).
+var _span_edges := {}          # level -> room edges [a, b, box], reset each rebuild
+
+
+func _line_spans(li: int) -> Array:
+	var ln: Dictionary = lines[li]
+	var a: Vector2 = ln["a"]
+	var b: Vector2 = ln["b"]
+	var length := a.distance_to(b)
+	var dir := (b - a) / maxf(length, 0.001)
+	var covered: Array = []
+	# Room edges on this level, listed once per rebuild (big scenes have many).
+	var key := "%.2f" % float(ln["y"])
+	if not _span_edges.has(key):
+		var list: Array = []
+		for sh in shapes_at(ln["y"]):
+			var rings: Array = [sh["outer"]]
+			rings.append_array(sh["holes"])
+			for ring in rings:
+				for i in ring.size():
+					var e0: Vector2 = ring[i]
+					var e1: Vector2 = ring[(i + 1) % ring.size()]
+					list.append([e0, e1, Rect2(e0, Vector2.ZERO).expand(e1).grow(0.05)])
+		_span_edges[key] = list
+	var edges: Array = (_span_edges[key] as Array).duplicate()
+	for lj in li:
+		if absf(float(lines[lj]["y"]) - float(ln["y"])) < 0.01:
+			var e0: Vector2 = lines[lj]["a"]
+			var e1: Vector2 = lines[lj]["b"]
+			edges.append([e0, e1, Rect2(e0, Vector2.ZERO).expand(e1).grow(0.05)])
+	var box := Rect2(a, Vector2.ZERO).expand(b)
+	for e in edges:
+		if not (e[2] as Rect2).intersects(box, true):
+			continue
+		var p: Vector2 = e[0]
+		var q: Vector2 = e[1]
+		if absf((p - a).cross(dir)) > 0.03 or absf((q - a).cross(dir)) > 0.03:
+			continue
+		var t0 := clampf(minf((p - a).dot(dir), (q - a).dot(dir)), 0.0, length)
+		var t1 := clampf(maxf((p - a).dot(dir), (q - a).dot(dir)), 0.0, length)
+		if t1 - t0 > 0.02:
+			covered.append([t0, t1])
+	if covered.is_empty():
+		return [[0.0, length]]
+	covered.sort_custom(func(x, y): return x[0] < y[0])
+	var keep: Array = []
+	var at := 0.0
+	for c in covered:
+		if c[0] > at + 0.05:
+			keep.append([at, c[0]])
+		at = maxf(at, c[1])
+	if at < length - 0.05:
+		keep.append([at, length])
+	return keep
+
+
+# A shape grown outwards by e (its holes shrunk): bumpy walls bulge away
+# from the floor, so the floor under them and the roof over them reach out.
+func _grown(s: Dictionary, e: float) -> Dictionary:
+	var outer: PackedVector2Array = s["outer"]
+	var best := PackedVector2Array()
+	for piece in Geometry2D.offset_polygon(outer, e, Geometry2D.JOIN_ROUND):
+		if not Geometry2D.is_polygon_clockwise(piece) and Rooms.area(piece) > Rooms.area(best):
+			best = piece
+	if best.size() < 3:
+		best = outer
+	var holes: Array = []
+	for h in s["holes"]:
+		var hc: PackedVector2Array = Rooms._ccw(h)
+		for piece in Geometry2D.offset_polygon(hc, -e, Geometry2D.JOIN_ROUND):
+			if not Geometry2D.is_polygon_clockwise(piece) and Rooms.area(piece) > 0.01:
+				holes.append(piece)
+	return {"outer": best, "holes": holes}
+
+
+# One merged shape's floor. Rooms drawn later over earlier ones, and floor
+# areas laid over it (grounds with u = false), show their own texture there.
+func _build_shape_floor(s: Dictionary, room: Dictionary, bump: Array, seed: int) -> void:
+	var y: float = _build_y
+	var upper := y > 0.01  # an upper floor is a ceiling seen from below
+	var tris := Rooms.triangulate(s)
+	var bb := Areas.bbox(s["outer"])
+	var default_key := Textures.spec_key(room["f"])
+	var specs := {default_key: room["f"]}
+	var layers: Array = []
+	var mixed := false
+	for r in rooms:
+		if r["cut"] or absf(float(r["y"]) - y) > 0.01:
+			continue
+		var rb := Areas.bbox(r["pts"])
+		if not rb.intersects(bb):
+			continue
+		var k := Textures.spec_key(r["f"])
+		specs[k] = r["f"]
+		mixed = mixed or k != default_key
+		layers.append({"outer": Rooms._ccw(r["pts"]), "holes": [], "key": k, "bb": rb})
+	for g in grounds:
+		if g["u"] or absf(float(g["y"]) - y) > 0.01:
+			continue
+		var gb := Areas.bbox(g["outer"])
+		if not gb.intersects(bb):
+			continue
+		var k := Textures.spec_key(g["f"])
+		specs[k] = g["f"]
+		mixed = true
+		layers.append({"outer": g["outer"], "holes": g["holes"], "key": k, "bb": gb})
+	var parts: Dictionary = Areas.partition(tris, layers, default_key) if mixed else {default_key: tris}
+	var amp := float(bump[0])
+	var dm: Material = material_for(room["f"]) if not room["f"].is_empty() else floor_mat
+	if amp > 0.0 or parts.size() > 1:
+		# A flat floor just below fills hairline cracks (between bumps, or
+		# between textures); under bumpy walls it reaches out to their far side.
+		var under := MeshInstance3D.new()
+		var ut := Rooms.triangulate(_grown(s, amp + WALL_THICK / 2.0)) if amp > 0.0 else tris
+		under.mesh = _flat_mesh(ut, FLOOR_THICK / 2.0 - 0.01, true, upper)
+		under.material_override = dm
+		under.position.y = y
+		_cur_root.add_child(under)
+	for k in parts:
+		var mi := MeshInstance3D.new()
+		if amp > 0.0:
+			mi.mesh = Bumpy.surface(parts[k], FLOOR_THICK / 2.0, amp * 0.3, float(bump[1]), seed, false, false)
+		else:
+			mi.mesh = _flat_mesh(parts[k], FLOOR_THICK / 2.0, true, upper)
+		var spec: Dictionary = specs.get(k, {})
+		mi.material_override = material_for(spec) if not spec.is_empty() else floor_mat
+		mi.position.y = y
+		_cur_root.add_child(mi)
+
+
+# Ground areas outside the rooms: each drawn where no room floor (and no
+# later ground of its kind) covers it. Under-grounds sit lowest.
+func _build_grounds() -> void:
+	for gi in grounds.size():
+		var g: Dictionary = grounds[gi]
+		var y: float = g["y"]
+		var bb := Areas.bbox(g["outer"])
+		var layers: Array = []
+		for sh in shapes_at(y):
+			var sb := Areas.bbox(sh["outer"])
+			if sb.intersects(bb):
+				layers.append({"outer": sh["outer"], "holes": sh["holes"], "key": "x", "bb": sb})
+		for gj in range(gi + 1, grounds.size()):
+			var o: Dictionary = grounds[gj]
+			if o["u"] != g["u"] or absf(float(o["y"]) - y) > 0.01:
+				continue
+			var ob := Areas.bbox(o["outer"])
+			if ob.intersects(bb):
+				layers.append({"outer": o["outer"], "holes": o["holes"], "key": "x", "bb": ob})
+		var tris := Rooms.triangulate(g)
+		var keep: PackedVector2Array = Areas.partition(tris, layers, "keep").get("keep", PackedVector2Array()) if not layers.is_empty() else tris
+		if keep.is_empty():
+			continue
+		_build_y = y
+		_cur_root = _level_root(y)
+		var mi := MeshInstance3D.new()
+		mi.mesh = _flat_mesh(keep, 0.004 if g["u"] else 0.012, true, y > 0.01)
+		mi.material_override = material_for(g["f"]) if not g["f"].is_empty() else floor_mat
+		mi.position.y = y
+		_cur_root.add_child(mi)
+
+
+# The top ground area holding p on level y, or -1.
+func ground_index_at(p: Vector2, y: float) -> int:
+	for i in range(grounds.size() - 1, -1, -1):
+		var g: Dictionary = grounds[i]
+		if absf(float(g["y"]) - y) < 0.01 and Rooms.inside([g], p):
+			return i
+	return -1
+
+
+# Adds ground areas ([{outer, holes}]) with a texture. Older laid-over areas
+# wholly inside a new one are dropped (painting over a patch replaces it).
+func add_grounds(list: Array, spec: Dictionary, y: float, under: bool) -> int:
+	var added := 0
+	for sh in list:
+		if grounds.size() >= MAX_GROUNDS:
+			break
+		var outer: PackedVector2Array = sh["outer"]
+		var count := outer.size()
+		for h in sh["holes"]:
+			count += (h as PackedVector2Array).size()
+		if outer.size() < 3 or count > MAX_GROUND_POINTS:
+			continue
+		if not under:
+			var a := Rooms.area(outer)
+			grounds = grounds.filter(func(g): return g["u"] or absf(float(g["y"]) - y) > 0.01 \
+					or not _covers(sh, g, a))
+		grounds.append({"outer": outer, "holes": sh["holes"], "f": spec, "y": y, "u": under})
+		added += 1
+	request_rebuild()
+	return added
+
+
+# True when area `big` (no holes counted) wholly covers ground g.
+func _covers(big: Dictionary, g: Dictionary, big_area: float) -> bool:
+	if not Areas.bbox(big["outer"]).encloses(Areas.bbox(g["outer"])):
+		return false
+	var inter := 0.0
+	for piece in Geometry2D.intersect_polygons(big["outer"], g["outer"]):
+		if not Geometry2D.is_polygon_clockwise(piece):
+			inter += Rooms.area(piece)
+	for h in big["holes"]:
+		for piece in Geometry2D.intersect_polygons(Rooms._ccw(h), g["outer"]):
+			if not Geometry2D.is_polygon_clockwise(piece):
+				inter -= Rooms.area(piece)
+	return inter >= Rooms.area(g["outer"]) - 0.02 and big_area > 0.0
+
+
+func remove_ground(i: int) -> bool:
+	if i < 0 or i >= grounds.size():
+		return false
+	grounds.remove_at(i)
+	request_rebuild()
+	return true
+
+
+# Walls, doorways and old grid walls on a level, as [[a, b], ...]: what the Fill
+# tool can't cross. Openings made with Wall style "Opening" let it through.
+func barriers_at(y: float) -> Array:
+	var out: Array = []
+	for wp in wall_parts:
+		if wp["t"] != "none" and absf(float(wp["y"]) - y) < 0.01 and float(wp.get("y0", 0.0)) < 0.01:
+			out.append([wp["a"], wp["b"]])
+	for dg in _door_gaps:
+		if absf(float(dg[2]) - y) < 0.01:
+			out.append([dg[0], dg[1]])
+	if y < 0.01:
+		for w in walls.values():
+			var c := Vector2(w["x"], w["z"])
+			var half := Vector2(0.5, 0) if w["axis"] == "x" else Vector2(0, 0.5)
+			out.append([c - half, c + half])
+	return out
+
+
+# Floors on a level as shapes (rooms, ground areas, grid squares).
+func floor_shapes_at(y: float) -> Array:
+	var out: Array = shapes_at(y).duplicate()
+	for g in grounds:
+		if absf(float(g["y"]) - y) < 0.01:
+			out.append(g)
+	if y < 0.01:
+		for f in floors.values():
+			var c := Vector2(f["x"], f["z"])
+			out.append({"outer": Rooms.rect(c - Vector2(0.5, 0.5), c + Vector2(0.5, 0.5)), "holes": []})
+	return out
+
+
+# The cells (0.25 squares) of the area around p closed in by walls:
+# {cells, g, open}. on_floor: only where there is floor already.
+func fill_cells(p: Vector2, y: float, on_floor: bool) -> Dictionary:
+	var g := 0.25
+	var allowed := {}
+	if on_floor:
+		var box := Rect2i(floori(p.x / g) - 400, floori(p.y / g) - 400, 800, 800)
+		allowed = Areas.shape_mask(floor_shapes_at(y), g, box)
+	var res: Dictionary = Areas.flood(p, barriers_at(y), g, allowed)
+	res["g"] = g
+	return res
+
+
+# One grid square's floor (where there is floor), as shapes, for painting it.
+func square_area(c: Vector2i, y: float) -> Array:
+	var g := 0.25
+	var box := Rect2i(roundi((c.x - 0.5) / g), roundi((c.y - 0.5) / g), 4, 4)
+	var cells := Areas.shape_mask(floor_shapes_at(y), g, box)
+	if cells.is_empty():
+		return []
+	return Areas.trace(cells, g)
+
+
+# The texture showing on the floor at p (top laid-over area, else the room's).
+func floor_spec_at(p: Vector2, y: float):
+	for i in range(grounds.size() - 1, -1, -1):
+		var gr: Dictionary = grounds[i]
+		if not gr["u"] and absf(float(gr["y"]) - y) < 0.01 and Rooms.inside([gr], p):
+			return gr["f"]
+	for i in range(rooms.size() - 1, -1, -1):
+		var r: Dictionary = rooms[i]
+		if not r["cut"] and absf(float(r["y"]) - y) < 0.01 and Geometry2D.is_point_in_polygon(p, r["pts"]):
+			return r["f"] if Rooms.inside(shapes_at(y), p) else null
+	var gi := ground_index_at(p, y)
+	return grounds[gi]["f"] if gi >= 0 else null
+
+
+# Paints one face of a drawn wall part (FACES index), keeping the rest of what
+# a wall piece there says (its type, other faces, light and sound).
+func paint_part_face(part: int, face: int, spec: Dictionary, t0 := -1.0, t1 := -1.0) -> void:
+	if part < 0 or part >= wall_parts.size():
+		return
+	var wp: Dictionary = wall_parts[part]
+	var a: Vector2 = wp["a"]
+	var b: Vector2 = wp["b"]
+	if t0 >= 0.0:
+		var dir := (b - a).normalized()
+		var p0 := a + dir * t0
+		var p1 := a + dir * t1
+		a = p0
+		b = p1
+	var y: float = wp["y"]
+	var i := piece_for([a, b, y])
+	if i < 0:
+		if pieces.size() >= MAX_PIECES:
+			return
+		var base: int = wp["piece"]
+		var np := {"a": a, "b": b, "t": wp["t"], "f": [{}, {}, {}, {}, {}, {}], "y": y}
+		if base >= 0 and base < pieces.size():
+			np["f"] = (pieces[base]["f"] as Array).duplicate()
+			for k in ["lb", "sb"]:
+				if pieces[base].has(k):
+					np[k] = pieces[base][k]
+		elif wp.get("lintel", false):
+			return  # a door top: paint its wall instead
+		pieces.append(np)
+		i = pieces.size() - 1
+	for f in 6:
+		if face < 0 or f == face:
+			pieces[i]["f"][f] = spec
+	_drop_plain_pieces()
+	request_rebuild()
+
+
+# Paints the face of every wall around an area of cells (fill_cells) that
+# faces into it.
+func paint_walls_around(cells: Dictionary, g: float, y: float, spec: Dictionary) -> int:
+	var jobs: Array = []
+	for i in wall_parts.size():
+		var wp: Dictionary = wall_parts[i]
+		if absf(float(wp["y"]) - y) > 0.01 or wp["t"] == "none" or wp.get("lintel", false):
+			continue
+		var a: Vector2 = wp["a"]
+		var b: Vector2 = wp["b"]
+		var length := a.distance_to(b)
+		var dir := (b - a) / maxf(length, 0.001)
+		var side := Vector2(-dir.y, dir.x)
+		for sgn in [1.0, -1.0]:
+			var hits := false
+			var t := 0.12
+			while t < length and not hits:
+				var q: Vector2 = a + dir * t + side * sgn * 0.2
+				hits = cells.has(Vector2i(floori(q.x / g), floori(q.y / g)))
+				t += 0.25
+			if hits:
+				var face := 0 if (side * sgn).dot(wp["front"]) > 0.0 else 1
+				jobs.append([i, face])
+	for j in jobs:
+		paint_part_face(j[0], j[1], spec)
+	return jobs.size()
+
+
+# Every floor (rooms, ground areas, grid squares) or every wall gets one look.
+func paint_all_floors(spec: Dictionary) -> void:
+	for r in rooms:
+		r["f"] = spec
+	for gr in grounds:
+		gr["f"] = spec
+	for k in floors.keys():
+		paint_floor(floors[k]["x"], floors[k]["z"], spec)
+	request_rebuild()
+
+
+func paint_all_walls(spec: Dictionary) -> void:
+	for r in rooms:
+		r["w"] = spec
+	for l in lines:
+		l["w"] = spec
+	for pc in pieces:
+		pc["f"] = [{}, {}, {}, {}, {}, {}]
+	_drop_plain_pieces()
+	for k in walls.keys():
+		paint_wall(walls[k]["x"], walls[k]["z"], walls[k]["axis"], spec)
+	request_rebuild()
+
+
+# The area around p closed in by walls (doorways count as closed), as shapes.
+# on_floor: only where there is floor already (painting). Returns
+# {shapes: [{outer, holes}], open: true if it isn't closed in}.
+func fill_area(p: Vector2, y: float, on_floor: bool) -> Dictionary:
+	var g := 0.25
+	var allowed := {}
+	if on_floor:
+		var box := Rect2i(floori(p.x / g) - 400, floori(p.y / g) - 400, 800, 800)
+		allowed = Areas.shape_mask(floor_shapes_at(y), g, box)
+	var res: Dictionary = Areas.flood(p, barriers_at(y), g, allowed)
+	if res["open"] or res["cells"].is_empty():
+		return {"shapes": [], "open": res["open"]}
+	return {"shapes": Areas.trace(res["cells"], g), "open": false}
+
+
+# The parts of a box with no floor yet (rooms and ground areas keep theirs),
+# reaching a little under the room floors so no gap shows at their edges.
+func empty_area(r: Rect2, y: float) -> Array:
+	var g := 0.25 if r.get_area() <= 2500.0 else 0.5
+	var box := Rect2i(floori(r.position.x / g), floori(r.position.y / g),
+			maxi(1, ceili(r.end.x / g) - floori(r.position.x / g)), maxi(1, ceili(r.end.y / g) - floori(r.position.y / g)))
+	if box.get_area() > Areas.MAX_CELLS * 4:
+		return []
+	var rooms_mask := Areas.shape_mask(shapes_at(y), g, box.grow(1))
+	var others: Array = []
+	for gr in grounds:
+		if absf(float(gr["y"]) - y) < 0.01:
+			others.append(gr)
+	var ground_mask := Areas.shape_mask(others, g, box)
+	var cells := {}
+	for j in range(box.position.y, box.end.y):
+		for i in range(box.position.x, box.end.x):
+			var c := Vector2i(i, j)
+			if ground_mask.has(c):
+				continue
+			if rooms_mask.has(c):
+				# Inside a room: only its edge squares, tucked under its floor.
+				var edge := false
+				for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					if not rooms_mask.has(c + d):
+						edge = true
+				if not edge:
+					continue
+			cells[c] = true
+	if cells.is_empty():
+		return []
+	return Areas.trace(cells, g)
+
+
+# Door- and arch-tops count as wall when clicked (Paint, Wall style).
+func _lintel_part(db: Dictionary, y0: float) -> void:
+	var a: Vector2 = db["a"]
+	var b: Vector2 = db["b"]
+	wall_parts.append({"a": a, "b": b, "y": db["y"], "h": db["h"], "owner": db["owner"],
+			"edge": db.get("edge", [a, b, db["y"]]), "piece": -1, "t": "wall", "front": db["front"],
+			"y0": y0, "amp": 0.0, "lintel": true})
+
+
+# A wall's top over an arched doorway: from `spring` up to the wall top, with
+# a half-round (rx wide, ry tall) cut out underneath.
+func _arch_part(a: Vector2, dir: Vector2, width: float, spring: float, h: float, rx: float, ry: float, m: Material) -> void:
+	var side := Vector2(-dir.y, dir.x)
+	var half := WALL_THICK / 2.0
+	var steps := 12
+	var prof := PackedVector2Array()  # (t along the door, height)
+	for k in steps + 1:
+		var th := PI - PI * k / steps
+		prof.append(Vector2(width / 2.0 + rx * cos(th), spring + ry * sin(th)))
+	prof.append(Vector2(width, h))
+	prof.append(Vector2(0.0, h))
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var w3 := func(q: Vector2, off: float) -> Vector3:
+		var g: Vector2 = a + dir * q.x + side * off
+		return Vector3(g.x, _build_y + q.y, g.y)
+	var idx := Geometry2D.triangulate_polygon(prof)
+	for sgn: float in [1.0, -1.0]:
+		var n := Vector3(side.x, 0, side.y) * sgn
+		for i in range(0, idx.size() - 2, 3):
+			_st_tri(st, w3.call(prof[idx[i]], half * sgn), w3.call(prof[idx[i + 1]], half * sgn), w3.call(prof[idx[i + 2]], half * sgn), n)
+	# The underside of the arch and the top.
+	for k in steps:
+		var p0: Vector2 = prof[k]
+		var p1: Vector2 = prof[k + 1]
+		var mid := (p0 + p1) / 2.0
+		var c := Vector2(width / 2.0, spring)
+		var inward := (c - mid).normalized()
+		var n := Vector3(dir.x * inward.x, inward.y, dir.y * inward.x)
+		_st_quad(st, w3.call(p0, half), w3.call(p1, half), w3.call(p1, -half), w3.call(p0, -half), n)
+	_st_quad(st, w3.call(Vector2(0, h), half), w3.call(Vector2(width, h), half), w3.call(Vector2(width, h), -half),
+			w3.call(Vector2(0, h), -half), Vector3.UP)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = m
+	_cur_root.add_child(mi)
+
+
+# One triangle facing n (Godot draws clockwise faces: the order is fixed here).
+static func _st_tri(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, n: Vector3) -> void:
+	if (p1 - p0).cross(p2 - p0).dot(n) > 0.0:
+		var t := p1
+		p1 = p2
+		p2 = t
+	st.set_normal(n)
+	for v in [p0, p1, p2]:
+		st.set_uv(Vector2(v.x + v.z, v.y))
+		st.add_vertex(v)
+
+
+static func _st_quad(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, n: Vector3) -> void:
+	_st_tri(st, p0, p1, p2, n)
+	_st_tri(st, p0, p2, p3, n)
+
+
+# A box (centre, half sizes along dir / up / side) into a SurfaceTool.
+static func _st_box(st: SurfaceTool, c: Vector3, hx: float, hy: float, hz: float, dir: Vector2) -> void:
+	var ux := Vector3(dir.x, 0, dir.y) * hx
+	var uy := Vector3(0, hy, 0)
+	var uz := Vector3(-dir.y, 0, dir.x) * hz
+	var faces := [[ux, uy, uz], [-ux, uy, uz], [uy, ux, uz], [-uy, ux, uz], [uz, ux, uy], [-uz, ux, uy]]
+	for f in faces:
+		var n: Vector3 = f[0]
+		var u: Vector3 = f[1]
+		var v: Vector3 = f[2]
+		var o: Vector3 = c + n
+		_st_quad(st, o - u - v, o + u - v, o + u + v, o - u + v, n.normalized())
+
+
+var _wood_spec := {"t": "wood", "s": 0.5, "r": 1, "c": "6e4a2c"}
+
+
+# Extra shapes on a plain wall, by its style.
+func _decorate(a: Vector2, dir: Vector2, length: float, height: float, style: String, plus_front: bool) -> void:
+	if style == "plain" or style == "arch" or length < 0.3:
+		return
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var side := Vector2(-dir.y, dir.x) * (1.0 if plus_front else -1.0)  # towards the front (floor side)
+	var at := func(t: float, y: float, out: float) -> Vector3:
+		var g: Vector2 = a + dir * t + side * out
+		return Vector3(g.x, _build_y + y, g.y)
+	var mat: Material = wall_mat
+	match style:
+		"framed":
+			# Timber posts and beams standing a little proud of both faces.
+			mat = material_for(_wood_spec, false)
+			var n := maxi(1, roundi(length / 1.6))
+			var hz := WALL_THICK / 2.0 + 0.03
+			for k in n + 1:
+				var t := clampf(length * k / n, 0.07, length - 0.07)
+				_st_box(st, at.call(t, height / 2.0, 0.0), 0.07, height / 2.0, hz, dir)
+			for yb in [0.08, height - 0.08] + ([1.2] if height > 2.2 else []):
+				_st_box(st, at.call(length / 2.0, yb, 0.0), length / 2.0, 0.08, hz - 0.005, dir)
+		"battlement":
+			# Merlons along the top.
+			var n := maxi(1, floori(length / 1.0))
+			var step := length / n
+			for k in n:
+				_st_box(st, at.call(step * (k + 0.5), height + 0.2, 0.0), minf(0.25, step / 2.0 - 0.02), 0.2, WALL_THICK / 2.0 + 0.02, dir)
+		"pillars":
+			# Pilasters on the front every few metres, and a plinth along the foot.
+			var n := maxi(1, roundi(length / 3.0))
+			for k in n + 1:
+				var t := clampf(length * k / n, 0.15, length - 0.15)
+				_st_box(st, at.call(t, height / 2.0, WALL_THICK / 2.0 + 0.05), 0.15, height / 2.0, 0.05, dir)
+			_st_box(st, at.call(length / 2.0, 0.12, 0.0), length / 2.0, 0.12, WALL_THICK / 2.0 + 0.03, dir)
+		_:
+			return
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	_cur_root.add_child(mi)

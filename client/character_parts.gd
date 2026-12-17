@@ -1,0 +1,373 @@
+extends RefCounted
+# The character parts library and the builder for custom characters.
+#
+# Every model in models/characters and models/enemies shares one skeleton (the
+# KayKit "Rig_Medium": same 41 bones in the same order), so any head, body,
+# arms or legs can go on any character, and hats, capes and hand-held items
+# hang on bones. The library is made by reading the models' part names, so a
+# new model on that skeleton, dropped into one of those folders, adds its parts
+# without code changes.
+#
+# A character's look is a small dictionary, saved in Foundry and sent to every
+# player:
+#   {"v": 1,
+#    "parts": {slot: part id or ""},     slots: SLOTS below
+#    "tint":  {slot: "rrggbb"},           multiplies that part's colours
+#    "size":  1.0,                        overall scale (0.75 - 1.3)
+#    "width": 1.0,                        stockier or slimmer (0.8 - 1.25)
+#    "shape": {key: 1.0},                 body proportions, SHAPES below (bone scales)
+#    "face": {...}}                       the custom head's settings (face_builder.gd)
+# A part id is "<model file>/<part>", e.g. "Mage/head" or "Knight/1H_Sword".
+# Unknown ids (a part from a pack this computer lacks) are simply left off.
+# New slots and keys can be added later; old looks keep working.
+
+const FaceBuilder := preload("res://face_builder.gd")
+const CustomModels := preload("res://custom_models.gd")
+const AutoRig := preload("res://auto_rig.gd")
+const BODY_SLOTS := ["head", "body", "arms", "legs"]   # replaced by an imported model
+const CUSTOM_HEAD := "custom/head"   # the head made in code (face_builder.gd)
+const MODEL_DIRS := ["res://models/characters", "res://models/enemies"]
+const RIG_MODEL := "res://models/characters/Knight.glb"   # skeleton + animations
+const SLOTS := ["head", "body", "arms", "legs", "hat", "back", "right", "left"]
+const SLOT_NAMES := {
+	"head": "Head / face", "body": "Body / clothes", "arms": "Arms", "legs": "Legs",
+	"hat": "Hat / helmet", "back": "Cape", "right": "Right hand", "left": "Left hand",
+}
+# Body slots are skinned meshes found by name ending; a slot can take several
+# meshes from one model (a skeleton's head is skull + eyes + jaw).
+const SKINNED := {
+	"head": ["_Head", "_Head_Hooded", "_Skull", "_Eyes", "_Jaw"],
+	"body": ["_Body", "_Cloak"],
+	"arms": ["_ArmLeft", "_ArmRight"],
+	"legs": ["_LegLeft", "_LegRight"],
+}
+# Attached slots: the bone a part hangs on.
+const BONE_SLOTS := {"head": "hat", "chest": "back", "handslot.r": "right", "handslot.l": "left"}
+const SLOT_BONES := {"hat": "head", "back": "chest", "right": "handslot.r", "left": "handslot.l"}
+# What each ready-made character holds (the packs come with every weapon at once).
+const PRESET_HANDS := {
+	"Knight": ["1H_Sword", "Round_Shield"],
+	"Barbarian": ["2H_Axe", ""],
+	"Mage": ["2H_Staff", ""],
+	"Rogue": ["Knife", "Knife_Offhand"],
+	"Rogue_Hooded": ["1H_Crossbow", "Knife_Offhand"],
+	"Skeleton_Warrior": ["1H_Sword", "Badge_Shield"],
+	"Skeleton_Mage": ["1H_Wand", "Spellbook"],
+	"Skeleton_Rogue": ["Knife", "Knife_Offhand"],
+	"Skeleton_Minion": ["1H_Axe", ""],
+}
+# Body proportions: each is a bone scale, 1.0 = as made. [name, min, max]
+const SHAPES := {
+	"head": ["Head size", 0.7, 1.5],
+	"chest": ["Shoulders / chest", 0.75, 1.35],
+	"hips": ["Hips", 0.75, 1.35],
+	"arms": ["Arm length", 0.75, 1.3],
+	"hands": ["Hand size", 0.7, 1.5],
+	"legs": ["Leg length", 0.7, 1.35],
+	"feet": ["Foot size", 0.7, 1.5],
+}
+const MIN_SIZE := 0.75
+const MAX_SIZE := 1.3
+const MIN_WIDTH := 0.8
+const MAX_WIDTH := 1.25
+
+# part id -> {slot, label, model, meshes: [{mesh, skin, transform}]}
+static var parts := {}
+static var presets := {}       # model name -> look
+static var preset_order: Array = []
+static var _loaded := false
+static var _tinted := {}       # "material id|colour" -> material, shared
+
+
+static func ensure_loaded() -> void:
+	if _loaded:
+		return
+	_loaded = true
+	parts[CUSTOM_HEAD] = {"slot": "head", "label": "Custom face (Face tab)", "model": "custom", "key": "custom", "meshes": []}
+	var seen_meshes := {}      # skip parts two models share (Rogue and Rogue_Hooded)
+	for dir in MODEL_DIRS:
+		# list_directory also works in exported games (where files are remapped).
+		for f in ResourceLoader.list_directory(dir):
+			if not str(f).ends_with(".glb"):
+				continue
+			_index_model(dir + "/" + str(f), seen_meshes)
+
+
+static func _index_model(path: String, seen_meshes: Dictionary) -> void:
+	var packed = load(path)
+	if not packed is PackedScene:
+		return
+	var root: Node = packed.instantiate()
+	var model := path.get_file().get_basename()
+	var look := {"v": 1, "parts": {}, "tint": {}, "size": 1.0, "width": 1.0}
+	var groups := {}           # slot -> [mesh entries] for skinned slots
+	for m in root.find_children("*", "MeshInstance3D", true, false):
+		var mi: MeshInstance3D = m
+		var parent := mi.get_parent()
+		if parent is BoneAttachment3D:
+			var slot: String = BONE_SLOTS.get(str(parent.bone_name), "")
+			if slot == "":
+				continue
+			var id: String = model + "/" + str(mi.name)
+			var entry := {"slot": slot, "label": str(mi.name).replace("_", " "), "model": model, "key": str(mi.name),
+				"meshes": [{"mesh": mi.mesh, "skin": null, "transform": mi.transform}]}
+			if not seen_meshes.has(str(mi.name)):
+				seen_meshes[str(mi.name)] = id
+			else:
+				entry["alias"] = true  # same part as another model's: works, but listed once
+			parts[id] = entry
+			var hands: Array = PRESET_HANDS.get(model, [])
+			if slot == "hat" or slot == "back" or (slot == "right" and hands.size() > 0 and hands[0] == str(mi.name)) \
+					or (slot == "left" and hands.size() > 1 and hands[1] == str(mi.name)):
+				look["parts"][slot] = seen_meshes[str(mi.name)]
+		else:
+			for slot in SKINNED:
+				for ending in SKINNED[slot]:
+					if str(mi.name).ends_with(ending):
+						if not groups.has(slot):
+							groups[slot] = []
+						groups[slot].append({"mesh": mi.mesh, "skin": mi.skin, "transform": Transform3D.IDENTITY,
+							"name": str(mi.name)})
+	for slot in groups:
+		var names := []
+		for e in groups[slot]:
+			names.append(e["name"])
+		names.sort()
+		var key := ",".join(PackedStringArray(names))
+		var id: String = model + "/" + slot
+		var entry := {"slot": slot, "label": model.replace("_", " ") + " " + slot, "model": model, "key": key,
+			"meshes": groups[slot]}
+		if seen_meshes.has(key):
+			entry["alias"] = true
+		else:
+			seen_meshes[key] = id
+		parts[id] = entry
+		look["parts"][slot] = id
+	# Hands from another model's set (a skeleton holding a sword): look them up later.
+	var hands: Array = PRESET_HANDS.get(model, [])
+	look["_hands"] = hands
+	root.free()
+	if look["parts"].has("body"):
+		presets[model] = look
+		preset_order.append(model)
+
+
+static func preset_order_loaded() -> Array:
+	ensure_loaded()
+	return preset_order
+
+
+# A ready-made look: one of the models as it comes, with its usual weapons.
+static func preset(model: String) -> Dictionary:
+	ensure_loaded()
+	if not presets.has(model):
+		model = preset_order[0] if not preset_order.is_empty() else ""
+	if model == "":
+		return {}
+	var look: Dictionary = presets[model].duplicate(true)
+	var hands: Array = look.get("_hands", [])
+	look.erase("_hands")
+	for i in hands.size():
+		var slot := "right" if i == 0 else "left"
+		if look["parts"].has(slot):
+			continue
+		look["parts"][slot] = find_part(slot, str(hands[i]))
+	return clean(look)  # adds the keys a preset doesn't set (shape, face)
+
+
+# The part id for a mesh name in a slot, from whichever model has it.
+static func find_part(slot: String, mesh_name: String) -> String:
+	if mesh_name == "":
+		return ""
+	for id in parts:
+		if parts[id]["slot"] == slot and str(id).get_slice("/", 1) == mesh_name:
+			return id
+	return ""
+
+
+# The listed id for a part (another model's id for the same part maps to it).
+static func canonical(id: String) -> String:
+	ensure_loaded()
+	if not parts.has(id) or not parts[id].has("alias"):
+		return id
+	for other in parts:
+		if not parts[other].has("alias") and parts[other]["slot"] == parts[id]["slot"] \
+				and parts[other]["key"] == parts[id]["key"]:
+			return other
+	return id
+
+
+static func parts_for(slot: String) -> Array:
+	ensure_loaded()
+	var out := []
+	for id in parts:
+		if parts[id]["slot"] == slot and not parts[id].has("alias"):
+			out.append(id)
+	out.sort()
+	return out
+
+
+# Makes a look safe to use: known keys, numbers in range, colours as hex.
+static func clean(look) -> Dictionary:
+	var out := {"v": 1, "parts": {}, "tint": {}, "size": 1.0, "width": 1.0, "shape": {}, "face": FaceBuilder.defaults()}
+	if not look is Dictionary:
+		return out
+	var p = look.get("parts", {})
+	var t = look.get("tint", {})
+	for slot in SLOTS:
+		out["parts"][slot] = str(p.get(slot, "")) if p is Dictionary else ""
+		var c = t.get(slot, "") if t is Dictionary else ""
+		if c is String and c.is_valid_html_color() and c.length() == 6:
+			out["tint"][slot] = c.to_lower()
+	var sh = look.get("shape", {})
+	out["shape"] = {}
+	for k in SHAPES:
+		var v = sh.get(k) if sh is Dictionary else null
+		if _is_num(v) and absf(float(v) - 1.0) > 0.005:
+			out["shape"][k] = snappedf(clampf(float(v), SHAPES[k][1], SHAPES[k][2]), 0.01)
+	out["face"] = FaceBuilder.clean(look.get("face", {}))
+	var model := str(look.get("model", ""))
+	if CustomModels.is_valid_id(model):
+		out["model"] = model
+	out["size"] = clampf(float(look.get("size", 1.0)) if _is_num(look.get("size")) else 1.0, MIN_SIZE, MAX_SIZE)
+	out["width"] = clampf(float(look.get("width", 1.0)) if _is_num(look.get("width")) else 1.0, MIN_WIDTH, MAX_WIDTH)
+	return out
+
+
+static func _is_num(v) -> bool:
+	return v is float or v is int
+
+
+# Builds the character's model (skeleton, animations and parts). Returns null if
+# the rig model can't be loaded. The caller scales and turns it.
+static func build(look: Dictionary) -> Node3D:
+	ensure_loaded()
+	var packed = load(RIG_MODEL)
+	if not packed is PackedScene:
+		return null
+	var root: Node3D = packed.instantiate()
+	var skels := root.find_children("*", "Skeleton3D", true, false)
+	if skels.is_empty():
+		return root
+	var skel: Skeleton3D = skels[0]
+	# Take off everything the rig model wears; keep its bone attachments.
+	for m in root.find_children("*", "MeshInstance3D", true, false):
+		m.get_parent().remove_child(m)
+		m.free()
+	var p: Dictionary = look.get("parts", {})
+	var tints: Dictionary = look.get("tint", {})
+	# An imported model (auto-rigged) takes the place of head, body, arms and legs.
+	# Until it has downloaded, the character shows with the parts instead.
+	var custom := CustomModels.get_rigged(str(look.get("model", "")))
+	if not custom.is_empty():
+		AutoRig.dress_rig(root, custom)
+		if tints.has("body"):
+			var mi: MeshInstance3D = skel.get_node("CustomBody")
+			var tint := Color.html(str(tints["body"]))
+			for s in mi.mesh.get_surface_count():
+				mi.set_surface_override_material(s, _tinted_surface(mi.mesh, s, tint))
+	for slot in SLOTS:
+		if not custom.is_empty() and BODY_SLOTS.has(slot):
+			continue
+		var id: String = str(p.get(slot, ""))
+		if (id == "" or not parts.has(id)) and (slot == "head" or slot == "body"):
+			id = "Knight/" + slot  # nobody walks around invisible
+		if id == "" or not parts.has(id) or parts[id]["slot"] != slot:
+			continue
+		var tint := Color.WHITE
+		if tints.has(slot):
+			tint = Color.html(str(tints[slot]))
+		if id == CUSTOM_HEAD:
+			_attachment(skel, "head").add_child(FaceBuilder.build(look.get("face", {})))
+			continue
+		var holder: Node3D = skel
+		if SLOT_BONES.has(slot):
+			holder = _attachment(skel, SLOT_BONES[slot])
+		for e in parts[id]["meshes"]:
+			var mi := MeshInstance3D.new()
+			mi.mesh = e["mesh"]
+			if e["skin"] != null:
+				mi.skin = e["skin"]
+				mi.skeleton = NodePath("..")
+			mi.transform = e["transform"]
+			if tint != Color.WHITE:
+				mi.material_override = _tinted_material(e["mesh"], tint)
+			holder.add_child(mi)
+	return root
+
+
+# Body proportions as bone scales. A scaled bone scales everything below it, so
+# the next bone down gets the opposite scale where only one part should change
+# (longer arms, same hands). The animations never key scale, so this stays.
+static func apply_shape(root: Node, shape: Dictionary) -> void:
+	var skels := root.find_children("*", "Skeleton3D", true, false)
+	if skels.is_empty():
+		return
+	var sk: Skeleton3D = skels[0]
+	var g := func(k: String) -> float: return float(shape.get(k, 1.0))
+	var chest: float = g.call("chest")
+	var hips: float = g.call("hips")
+	var arms: float = g.call("arms")
+	var legs: float = g.call("legs")
+	_scale_bone(sk, "hips", Vector3(hips, 1.0, hips))
+	_scale_bone(sk, "spine", Vector3(1.0 / hips, 1.0, 1.0 / hips))
+	_scale_bone(sk, "chest", Vector3(chest, 1.0, chest))
+	_scale_bone(sk, "head", Vector3(1.0 / chest, 1.0, 1.0 / chest) * float(g.call("head")))
+	for side in ["l", "r"]:
+		_scale_bone(sk, "upperarm." + side, Vector3(1.0 / chest, 1.0, 1.0 / chest) * arms)
+		_scale_bone(sk, "hand." + side, Vector3.ONE * float(g.call("hands")) / arms)
+		_scale_bone(sk, "upperleg." + side, Vector3(1.0 / hips, 1.0, 1.0 / hips) * legs)
+		_scale_bone(sk, "foot." + side, Vector3.ONE * float(g.call("feet")) / legs)
+
+
+static func _scale_bone(sk: Skeleton3D, bone: String, sc: Vector3) -> void:
+	var i := sk.find_bone(bone)
+	if i >= 0:
+		sk.set_bone_pose_scale(i, sc)
+
+
+# How far longer legs lift the body so the feet stay on the ground (model units).
+static func leg_lift(root: Node, shape: Dictionary) -> float:
+	var legs := float(shape.get("legs", 1.0))
+	if absf(legs - 1.0) < 0.001:
+		return 0.0
+	var skels := root.find_children("*", "Skeleton3D", true, false)
+	if skels.is_empty():
+		return 0.0
+	var sk: Skeleton3D = skels[0]
+	var up := sk.find_bone("upperleg.l")
+	var foot := sk.find_bone("foot.l")
+	if up < 0 or foot < 0:
+		return 0.0
+	var length := sk.get_bone_global_rest(up).origin.y - sk.get_bone_global_rest(foot).origin.y
+	return (legs - 1.0) * length
+
+
+static func _attachment(skel: Skeleton3D, bone: String) -> BoneAttachment3D:
+	for c in skel.get_children():
+		if c is BoneAttachment3D and c.bone_name == bone:
+			return c
+	var a := BoneAttachment3D.new()
+	a.bone_name = bone
+	skel.add_child(a)
+	return a
+
+
+static func _tinted_surface(mesh: Mesh, surface: int, tint: Color) -> Material:
+	var base := mesh.surface_get_material(surface)
+	var m: StandardMaterial3D = (base.duplicate() if base is StandardMaterial3D else StandardMaterial3D.new())
+	m.albedo_color = m.albedo_color * tint
+	return m
+
+
+static func _tinted_material(mesh: Mesh, tint: Color) -> Material:
+	var base := mesh.surface_get_material(0) if mesh.get_surface_count() > 0 else null
+	var key := "%d|%s" % [base.get_instance_id() if base else 0, tint.to_html(false)]
+	if _tinted.has(key):
+		return _tinted[key]
+	if _tinted.size() > 300:
+		_tinted.clear()  # dragging a colour picker makes many; old ones go with their models
+	var m: StandardMaterial3D = (base.duplicate() if base is StandardMaterial3D else StandardMaterial3D.new())
+	m.albedo_color = m.albedo_color * tint
+	_tinted[key] = m
+	return m
