@@ -54,7 +54,9 @@ var role := "":                # set by main: "player" or "dm"; the F1 list show
 		_role_changed()
 
 const SLOT_ROLES := ["dm"]     # roles that get the four windows
-const SLOT_DEFAULTS := {"dm": ["", "dm.builder", "dm.rooms", "dm.enemies"]}  # [0] = automatic
+const SLOT_DEFAULTS := {"dm.build": ["", "dm.builder", "dm.rooms", "dm.art"],
+		"dm.play": ["", "dm.builder", "dm.enemies", "dm.content"]}  # [0] = automatic
+var mode := ""                 # "build" or "play", set by the DM layer
 var slots := {}                # role -> [ "", id, id, id ] (window 1 is automatic)
 var slot_frames: Array = []    # per window: {pick: OptionButton, auto: Label, holder: VBoxContainer, note: Label}
 var slot_cols := {}            # "left"/"right" -> PanelContainer
@@ -741,7 +743,7 @@ func _load() -> void:
 		if d.get("slots") is Dictionary:
 			for r in d["slots"]:
 				var list = d["slots"][r]
-				if r in SLOT_ROLES and list is Array and list.size() == 4:
+				if str(r).get_slice(".", 0) in SLOT_ROLES and list is Array and list.size() == 4:
 					slots[str(r)] = list.map(func(x): return str(x) if x is String else "")
 	else:
 		# The old layout (free positions only): keep what was hidden, dock the rest.
@@ -849,9 +851,17 @@ func _role_changed() -> void:
 
 
 func _slot_list() -> Array:
-	if not slots.has(role):
-		slots[role] = (SLOT_DEFAULTS.get(role, ["", "", "", ""]) as Array).duplicate()
-	return slots[role]
+	var key := role + ("." + mode if mode != "" else "")
+	if not slots.has(key):
+		slots[key] = (SLOT_DEFAULTS.get(key, ["", "", "", ""]) as Array).duplicate()
+	return slots[key]
+
+
+func set_mode(m: String) -> void:
+	if mode == m:
+		return
+	mode = m
+	_layout_slots()
 
 
 func _on_slot_pick(i: int, n: int) -> void:
@@ -884,6 +894,9 @@ func _layout_slots() -> void:
 		return
 	var list := _slot_list()
 	var ids: Array = ["", list[1], list[2], list[3]]
+	for k in range(1, 4):
+		if panels.has(ids[k]) and not panels[ids[k]]["wanted"]:
+			ids[k] = ""  # belongs to the other mode
 	for id in recent:
 		if panels.has(id) and _slotted(id) and panels[id]["wanted"] and not panels[id]["hidden"] and not id in ids:
 			ids[0] = id
@@ -891,7 +904,7 @@ func _layout_slots() -> void:
 	slot_ids = ids
 	var options: Array = []
 	for id in panels:
-		if _slotted(id):
+		if _slotted(id) and panels[id]["wanted"]:
 			options.append(id)
 	for n in 4:
 		var f: Dictionary = slot_frames[n]
@@ -921,7 +934,7 @@ func _layout_slots() -> void:
 		elif not panels[id]["wanted"]:
 			note.text = "%s shows in %s." % [panels[id]["title"], panels[id].get("hint", "another mode or tool")]
 		note.visible = note.text != ""
-	for id in options:
+	for id in panels.keys().filter(_slotted):
 		var panel: Control = panels[id]["panel"]
 		var n: int = ids.find(id)
 		if n >= 0:

@@ -132,13 +132,7 @@ func _build_panel() -> void:
 		["roof", "Roof", "Fill: click inside a room to put its roof on or off. Tile: drag over floor squares."],
 		["floor", "Floor", "Tile: paint floor squares. Fill: click inside walls, or drag a box of ground over empty land."]])
 	_head(box, "FOR WHAT YOU BUILD NEXT (with Select: the picked walls)")
-	var row := _row(box, "Texture")
-	dm.build_tex = OptionButton.new()
-	dm.build_tex.focus_mode = Control.FOCUS_NONE
-	dm.build_tex.custom_minimum_size = Vector2(170, 0)
-	dm.build_tex.tooltip_text = "The texture new rooms, walls, floors, roofs and stairs get. Repaint later in Textures."
-	row.add_child(dm.build_tex)
-	row = _row(box, "Style")
+	var row := _row(box, "Style")
 	style_list = OptionButton.new()
 	style_list.focus_mode = Control.FOCUS_NONE
 	style_list.tooltip_text = "Plain walls, or simple designs: arched doorways, timber frame, battlements on top, pillars.\nApplies to new rooms and walls, and to the picked ones (Select). Bumpy walls stay plain."
@@ -276,7 +270,7 @@ func _build_wall_style() -> void:
 	piece_box = VBoxContainer.new()
 	dm.art_box.add_child(piece_box)
 	piece_box.add_child(HSeparator.new())
-	_head(piece_box, "WALL STYLE (click walls with the Wall style tool, or pick them with Select)")
+	_head(piece_box, "WALL STYLE (pick walls with Select)")
 	var prow := _row(piece_box, "Make the wall")
 	piece_type = OptionButton.new()
 	piece_type.focus_mode = Control.FOCUS_NONE
@@ -574,7 +568,7 @@ func press(tool: String, p: Vector3, right: bool) -> void:
 			if roof_mode.selected == 0 and ri >= 0:
 				view.rooms[ri]["roof"] = not view.rooms[ri]["roof"]
 				if view.rooms[ri]["r"].is_empty() and view.rooms[ri]["roof"]:
-					view.rooms[ri]["r"] = dm._new_spec()
+					view.rooms[ri]["r"] = dm._new_spec("wall")
 				view.rebuild_rooms()
 				dm._status("Roof " + ("on." if view.rooms[ri]["roof"] else "off."))
 				return
@@ -608,7 +602,7 @@ func release(tool: String, p: Vector3) -> void:
 	roofing = 0
 	if tool == "line" and line_from != null:
 		var to: Vector2 = _snap(p) if not Input.is_key_pressed(KEY_SHIFT) else Vector2(p.x, p.z)
-		if view.add_line(line_from, to, height_spin.value, dm._new_spec(), _bump(), _style()):
+		if view.add_line(line_from, to, height_spin.value, dm._new_spec("wall"), _bump(), _style()):
 			dm._status("Wall added.")
 		line_from = null
 		outline.visible = false
@@ -620,7 +614,7 @@ func release(tool: String, p: Vector3) -> void:
 		var to := _snap(p)
 		var lv := view.edit_level
 		if view.add_ramp(ramp_from, to, ramp_width.value, lv, clampf(lv + ramp_climb.value, 0.0, SceneView.MAX_LEVEL),
-				["stairs", "spiral", "ramp"][clampi(ramp_kind.selected, 0, 2)], dm._new_spec()):
+				["stairs", "spiral", "ramp"][clampi(ramp_kind.selected, 0, 2)], dm._new_spec("floor")):
 			dm._status("%s added." % ramp_kind.get_item_text(ramp_kind.selected))
 		ramp_from = null
 		outline.visible = false
@@ -678,8 +672,9 @@ func _drag_shape(a: Vector2, b: Vector2) -> PackedVector2Array:
 
 func _finish(pts: PackedVector2Array) -> void:
 	var cut := op_list.selected == 1
-	var spec: Dictionary = dm._new_spec()
-	if not view.add_room(pts, cut, roof_check.button_pressed and not cut, spec, spec, spec, height_spin.value, _bump(), _style()):
+	var spec: Dictionary = dm._new_spec("wall")
+	var floor_spec: Dictionary = dm._new_spec("floor")
+	if not view.add_room(pts, cut, roof_check.button_pressed and not cut, floor_spec, spec, spec, height_spin.value, _bump(), _style()):
 		dm._status("That room is too small (or there are too many rooms).")
 	else:
 		dm._status("Room cut out." if cut else "Room added (%d rooms)." % view.rooms.size())
@@ -691,7 +686,7 @@ func _roof_cell(centre: Vector2i) -> void:
 		if roofing == 2:
 			view.remove_roof(c.x, c.y)
 		elif view.floors.has(SceneView.floor_key(c.x, c.y)):
-			view.add_roof(c.x, c.y, dm._new_spec())
+			view.add_roof(c.x, c.y, dm._new_spec("wall"))
 
 
 # Thin bars along the outline being drawn (plus a line to the mouse).
@@ -1205,9 +1200,9 @@ static func _same_edge(x: Array, y: Array) -> bool:
 
 func _paint_piece(face: int) -> void:
 	if _style_edges().is_empty():
-		dm._status("Pick a wall first (Wall style tool, or Select).")
+		dm._status("Pick a wall with Select first.")
 		return
-	view.set_piece_face(_style_edges(), face, dm._spec())
+	view.set_piece_face(_style_edges(), face, dm._spec("wall"))
 
 
 # The wall segments the Wall style controls change: the Wall style tool's pick,

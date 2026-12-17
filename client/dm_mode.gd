@@ -49,6 +49,13 @@ var edit_mode := true          # true = scene edit mode, false = GM mode
 var tool := "select"           # the tool in use (Build mode tools, or PLAY_TOOLS in Play mode)
 var build_tool := "select"     # the Build mode tool, kept while in Play mode
 var tool_group := ButtonGroup.new()
+var cursor := "select"         # Build mode cursor: "select", "build" or "paint"
+var build_item := "room"       # what the Build cursor places
+var cursor_bar: PanelContainer
+var cursor_buttons := {}
+const TEX_SLOTS := ["wall", "floor", "object"]
+var tex_slots := {}            # slot -> {list, scale, turns, turn, tint}
+var pending_slot := "wall"     # which slot an uploaded texture goes to
 var build_box: VBoxContainer   # Main panel: the build layer part
 var play_box: VBoxContainer    # Main panel: the play layer part
 var build_tex: OptionButton    # Build panel: texture for new rooms, walls, floors
@@ -257,7 +264,7 @@ func activate(dm_name: String) -> void:
 	cam_pitch = CAM_PITCH_DEFAULT
 	painting = 0
 	_set_edit_mode(true)
-	_set_tool(tool)  # shows that tool's help and panels
+	_use_tool(tool)  # shows that tool's help and panels
 	_update_camera()
 	_status("Logged in as DM: " + dm_name)
 	if content != null:
@@ -459,9 +466,7 @@ func _build_ui() -> void:
 	build_box = VBoxContainer.new()
 	build_box.add_theme_constant_override("separation", 6)
 	box.add_child(build_box)
-	tool_row(build_box, [
-		["select", "Select", "Pick anything you built (wall segments, rooms, objects, lights, sounds, doors, stairs, effects) to move (drag), turn (R), group (Ctrl+G) or delete. Esc always comes back here."],
-		["erase", "Eraser", "Removes effects, objects, grid walls, roofs and floor squares under the mouse. Every tool also removes its own kind with a right click."]])
+	_build_cursor_bar()
 	var srow := HBoxContainer.new()
 	build_box.add_child(srow)
 	_button(srow, "Group", func(): builder.lock_selection()).tooltip_text = "Lock the picked things together: picking one picks all (Ctrl+G)."
@@ -638,10 +643,57 @@ func _status(text: String) -> void:
 	status_label.text = text
 
 
+# Something was picked. Only Select and Paint change the cursor here;
+# picking a thing to build just remembers it.
 func _set_tool(id: String) -> void:
+	if id in PLAY_TOOLS:
+		_use_tool(id)
+	elif id in ["select", "paint"]:
+		_set_cursor(id)
+	else:
+		build_item = id
+		if cursor == "build":
+			_use_tool(id)
+			return
+		if tool_buttons.has(id):
+			tool_buttons[id].button_pressed = true
+		if builder != null:
+			builder.door_box.visible = id == "door" or (tool == "select" and builder.door_sel >= 0)
+		if TOOL_PANEL.has(id):
+			panels.context(TOOL_PANEL[id])
+
+
+func _set_cursor(c: String) -> void:
+	cursor = c
+	if cursor_buttons.has(c):
+		cursor_buttons[c].button_pressed = true
+	_use_tool(build_item if c == "build" else c)
+	if tool_buttons.has(build_item):
+		tool_buttons[build_item].button_pressed = true
+
+
+func _build_cursor_bar() -> void:
+	cursor_bar = PanelContainer.new()
+	cursor_bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	cursor_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 8)
+	cursor_bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	ui.add_child(cursor_bar)
+	var row := HBoxContainer.new()
+	cursor_bar.add_child(row)
+	var group := ButtonGroup.new()
+	for c in [["select", "Select", "Pick, move, turn, group and delete. Esc comes back here."],
+			["build", "Build", "Place the last thing you picked in a side panel. Right click removes."],
+			["paint", "Paint", "Paint walls, floors and objects with their textures. Right click copies."]]:
+		var b := _button(row, c[1], _set_cursor.bind(c[0]))
+		b.tooltip_text = c[2]
+		b.toggle_mode = true
+		b.button_group = group
+		cursor_buttons[c[0]] = b
+	cursor_buttons[cursor].button_pressed = true
+
+
+func _use_tool(id: String) -> void:
 	tool = id
-	if edit_mode:
-		build_tool = id
 	if builder != null:
 		builder.cancel()
 		builder.set_help(id)
@@ -658,6 +710,7 @@ func _set_tool(id: String) -> void:
 # Every panel of the layer in use is available (nothing hides behind a tool);
 # the Main panel shows in both layers.
 func _tool_panels() -> void:
+	panels.set_mode("build" if edit_mode else "play")
 	for id in ["dm.rooms", "dm.art", "dm.clutter", "dm.fx", "dm.gen", "dm.sky", "dm.time"]:
 		panels.set_wanted(id, edit_mode)
 	for id in ["dm.enemies", "dm.content", "dm.triggers", "dm.turns"]:
@@ -692,8 +745,13 @@ func _set_edit_mode(on: bool) -> void:
 		play_box.visible = not on
 	if brush_play != null and builder != null:
 		brush_row.reparent(builder.brush_holder if on else brush_play, false)
+	if cursor_bar != null:
+		cursor_bar.visible = on
 	if tool_buttons.has("gm"):
-		_set_tool(build_tool if on else "gm")
+		if on:
+			_set_cursor(cursor)
+		else:
+			_use_tool("gm")
 	if on and active:
 		send.call({"type": "scene-list"})  # keep the lists fresh (replaces the Refresh buttons)
 		send.call({"type": "texture-list"})
@@ -890,7 +948,7 @@ func _apply(screen: Vector2, erase: bool) -> void:
 			if res["open"] or res["shapes"].is_empty():
 				_status("That spot isn't closed in by walls (or the area is too big to fill). Nothing filled.")
 			else:
-				view.add_grounds(res["shapes"], _new_spec(), view.edit_level, false)
+				view.add_grounds(res["shapes"], _new_spec("floor"), view.edit_level, false)
 				_status("Filled the walled area.")
 		else:
 			box_from = p
@@ -923,11 +981,11 @@ func _apply(screen: Vector2, erase: bool) -> void:
 			effect_placed = true
 			view.add_effect(c.x, c.y, Effects.SCENE_EFFECTS[maxi(effect_list.selected, 0)], effect_rot)
 	elif tool == "floor":
-		var spec := _new_spec()
+		var spec := _new_spec("floor")
 		for bc in _brush_cells(c):
 			view.add_floor(bc.x, bc.y, spec)
 	elif tool == "wall":
-		view.add_wall(e["x"], e["z"], e["axis"], _new_spec())
+		view.add_wall(e["x"], e["z"], e["axis"], _new_spec("wall"))
 
 
 func _update_preview(screen: Vector2) -> void:
@@ -1086,12 +1144,7 @@ func _process(delta: float) -> void:
 	if not icon_queue.is_empty():
 		# Texture pictures for the list, one per frame so opening doesn't stall.
 		var item: Array = icon_queue.pop_front()
-		if item[0] < tex_list.item_count and tex_list.get_item_metadata(item[0]) == item[1]:
-			var ic := view.tex.icon(item[1])
-			if ic != null:
-				tex_list.set_item_icon(item[0], ic)
-				if build_tex != null and item[0] < build_tex.item_count:
-					build_tex.set_item_icon(item[0], ic)
+		_set_tex_icon(item[0], item[1])
 	# Don't pan while the DM is typing (a scene name, a script).
 	var f := get_viewport().gui_get_focus_owner()
 	if f is LineEdit or f is TextEdit:
@@ -2204,43 +2257,10 @@ func _build_art_ui() -> void:
 	margin.add_child(box)
 	art_box = box
 
-	tool_row(box, [
-		["paint", "Wall texture", "Paint the texture below onto walls, floors and objects (Paint reach sets how much). Right click copies a texture."],
-		["piece", "Wall style", "Click walls to make them windows, glass, openings, invisible walls and more, or texture single faces (settings below)."]])
+	for slot in TEX_SLOTS:
+		_add_tex_slot(box, slot)
 	var row := HBoxContainer.new()
 	box.add_child(row)
-	tex_list = OptionButton.new()
-	tex_list.focus_mode = Control.FOCUS_NONE
-	tex_list.custom_minimum_size = Vector2(190, 0)
-	tex_list.tooltip_text = "The texture Wall texture paints (Build has its own texture for new building)."
-	tex_list.allow_reselect = true
-	tex_list.item_selected.connect(func(_i):
-		if builder != null and builder.sel.is_empty() and tool != "piece":
-			_set_tool("paint"))  # otherwise the pick is for the walls Select holds
-	row.add_child(tex_list)
-	_button(row, "From my computer...", func(): uploader.pick("texture")).tooltip_text = \
-		"Use a picture from this computer (.png, .jpg, .webp). It's saved in Foundry for everyone."
-	row = HBoxContainer.new()
-	box.add_child(row)
-	_label(row, "Scale")
-	tex_scale = SpinBox.new()
-	tex_scale.min_value = 0.25
-	tex_scale.max_value = 16.0
-	tex_scale.step = 0.25
-	tex_scale.value = 1.0
-	tex_scale.tooltip_text = "How many squares one copy of the picture covers"
-	tex_scale.get_line_edit().focus_mode = Control.FOCUS_CLICK
-	row.add_child(tex_scale)
-	tex_turn_button = _button(row, "Rotate 0°", func():
-		tex_turns = (tex_turns + 1) % 4
-		tex_turn_button.text = "Rotate %d°" % (tex_turns * 90))
-	tex_turn_button.tooltip_text = "Turn the picture a quarter each click."
-	tex_tint = ColorPickerButton.new()
-	tex_tint.color = Color.WHITE
-	tex_tint.edit_alpha = false
-	tex_tint.custom_minimum_size = Vector2(40, 0)
-	tex_tint.tooltip_text = "Tint (white = the picture's own colours)"
-	row.add_child(tex_tint)
 	floor_mode_list = OptionButton.new()
 	floor_mode_list.focus_mode = Control.FOCUS_NONE
 	floor_mode_list.allow_reselect = true
@@ -2258,7 +2278,7 @@ func _build_art_ui() -> void:
 	for t in ["One square", "Whole wall", "Whole room", "Whole scene"]:
 		scope_list.add_item(t)
 	scope_list.tooltip_text = "How much one Paint click covers.\nOne square: the square of floor or metre of wall under the mouse (drag to paint more).\nWhole wall: that straight stretch of wall. Whole room: the floor, or every wall, inside the walls around the spot.\nWhole scene: every floor or every wall.\nHolding Ctrl paints the whole room."
-	scope_list.item_selected.connect(func(_i): _set_tool("paint"))
+
 	row.add_child(scope_list)
 	_button(box, "Apply to what's picked with Select", _paint_selection).tooltip_text = \
 		"Wall segments get the texture on both sides, rooms on their floor, objects all over."
@@ -2315,9 +2335,7 @@ func _build_art_ui() -> void:
 	view.tex.texture_loaded.connect(func(id: String):
 		for i in tex_list.item_count:
 			if tex_list.get_item_metadata(i) == id:
-				tex_list.set_item_icon(i, view.tex.icon(id))
-				if build_tex != null and i < build_tex.item_count:
-					build_tex.set_item_icon(i, view.tex.icon(id)))
+				_set_tex_icon(i, id))
 	panels.register(art_panel, "dm.art", "Textures", art_box)
 	panels.set_hint("dm.art", "Build mode")
 	_tool_panels()
@@ -2325,11 +2343,6 @@ func _build_art_ui() -> void:
 
 # Built-in textures, then the host's image files from Foundry.
 func _fill_textures(files) -> void:
-	var keep = tex_list.get_item_metadata(tex_list.selected) if tex_list.selected >= 0 else "stone"
-	tex_list.clear()
-	icon_queue.clear()
-	tex_list.add_item("(plain, no texture)")
-	tex_list.set_item_metadata(0, "")
 	var ids: Array = Textures.BUILT_IN.keys()
 	var custom := 0
 	if files is Array:
@@ -2337,32 +2350,28 @@ func _fill_textures(files) -> void:
 			if f is String and Textures.is_valid_file(f):
 				ids.append("file:" + f)
 				custom += 1
-	for id in ids:
-		tex_list.add_item(Textures.label(id) + ("  (your file)" if id.begins_with("file:") else ""))
-		var i := tex_list.item_count - 1
-		tex_list.set_item_metadata(i, id)
-		if not id.begins_with("file:"):
-			icon_queue.append([i, id])  # files get theirs once they're downloaded for use
-		if id == keep or id == pending_texture:
-			tex_list.select(i)
-	if tex_list.selected < 0:
-		tex_list.select(0 if keep == "" else 1)
-	if pending_texture != "":
-		for i in tex_list.item_count:
-			if tex_list.get_item_metadata(i) == pending_texture:
-				tex_list.select(i)
-				pending_texture = ""
-				break
-	if build_tex != null:
-		var keep_b = build_tex.get_item_metadata(build_tex.selected) if build_tex.selected >= 0 else ""
-		build_tex.clear()
-		for i in tex_list.item_count:
-			build_tex.add_item(tex_list.get_item_text(i))
-			build_tex.set_item_metadata(i, tex_list.get_item_metadata(i))
-			if tex_list.get_item_metadata(i) == keep_b:
-				build_tex.select(i)
-		if build_tex.selected < 0:
-			build_tex.select(0)
+	icon_queue.clear()
+	for slot in TEX_SLOTS:
+		var list: OptionButton = tex_slots[slot]["list"]
+		var keep = list.get_item_metadata(list.selected) if list.selected >= 0 \
+				else ("" if slot == "object" else "stone")
+		if pending_texture in ids and slot == pending_slot:
+			keep = pending_texture
+		list.clear()
+		list.add_item("(original look)" if slot == "object" else "(plain, no texture)")
+		list.set_item_metadata(0, "")
+		for id in ids:
+			list.add_item(Textures.label(id) + ("  (your file)" if id.begins_with("file:") else ""))
+			var i := list.item_count - 1
+			list.set_item_metadata(i, id)
+			if slot == "wall" and not id.begins_with("file:"):
+				icon_queue.append([i, id])
+			if id == keep:
+				list.select(i)
+		if list.selected < 0:
+			list.select(0)
+	if pending_texture in ids:
+		pending_texture = ""
 	view.tex.failed.clear()  # a new list retries files that failed before
 	if builder != null:
 		builder.set_sky_pictures(ids.filter(func(i): return str(i).begins_with("file:")))
@@ -2370,38 +2379,91 @@ func _fill_textures(files) -> void:
 		"Your own textures: put .png/.jpg/.webp files in Foundry's data folder under foundry3d-textures; they appear each time you enter Build mode."
 
 
-func _spec() -> Dictionary:
-	var id = tex_list.get_item_metadata(tex_list.selected) if tex_list.selected >= 0 else ""
+func _spec(slot: String) -> Dictionary:
+	var s: Dictionary = tex_slots[slot]
+	var list: OptionButton = s["list"]
+	var id = list.get_item_metadata(list.selected) if list.selected >= 0 else ""
 	if not id is String or id == "":
 		return {}
-	return {"t": id, "s": snappedf(tex_scale.value, 0.01), "r": tex_turns, "c": tex_tint.color.to_html(false)}
+	return {"t": id, "s": snappedf(s["scale"].value, 0.01), "r": s["turns"], "c": s["tint"].color.to_html(false)}
+
+
+func _add_tex_slot(box: VBoxContainer, slot: String) -> void:
+	_label(box, slot.to_upper() + " TEXTURE")
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	var list := OptionButton.new()
+	list.focus_mode = Control.FOCUS_NONE
+	list.allow_reselect = true
+	list.custom_minimum_size = Vector2(190, 0)
+	row.add_child(list)
+	_button(row, "From my computer...", func():
+		pending_slot = slot
+		uploader.pick("texture"))
+	row = HBoxContainer.new()
+	box.add_child(row)
+	_label(row, "Scale")
+	var sc := SpinBox.new()
+	sc.min_value = 0.25
+	sc.max_value = 16.0
+	sc.step = 0.25
+	sc.value = 1.0
+	sc.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	row.add_child(sc)
+	var s := {"list": list, "scale": sc, "turns": 0}
+	s["turn"] = _button(row, "Rotate 0°", func():
+		s["turns"] = (s["turns"] + 1) % 4
+		s["turn"].text = "Rotate %d°" % (s["turns"] * 90))
+	var tint := ColorPickerButton.new()
+	tint.color = Color.WHITE
+	tint.edit_alpha = false
+	tint.custom_minimum_size = Vector2(40, 0)
+	row.add_child(tint)
+	s["tint"] = tint
+	tex_slots[slot] = s
+	if slot == "wall":
+		tex_list = list  # the map generator reads this one
+
+
+func _set_tex_icon(i: int, id: String) -> void:
+	var ic := view.tex.icon(id)
+	if ic == null:
+		return
+	for slot in TEX_SLOTS:
+		var list: OptionButton = tex_slots[slot]["list"]
+		if i < list.item_count and list.get_item_metadata(i) == id:
+			list.set_item_icon(i, ic)
+
+
+func _slot_of(kind: String) -> String:
+	if kind == "prop":
+		return "object"
+	return "floor" if kind in ["floor", "area-floor"] else "wall"
 
 
 # The look of new rooms, walls, floors, roofs and stairs: the Build panel's texture.
-func _new_spec() -> Dictionary:
-	var id = build_tex.get_item_metadata(build_tex.selected) if build_tex != null and build_tex.selected >= 0 else ""
-	if not id is String or id == "":
-		return {}
-	return {"t": id, "s": 1.0, "r": 0, "c": "ffffff"}
+func _new_spec(slot: String) -> Dictionary:
+	return _spec(slot)
 
 
 # Textures panel: paint what Select picked.
 func _paint_selection() -> void:
 	builder._validate()
-	var spec := _spec()
 	var n := 0
 	undo_mark()
 	for r in builder.sel:
 		match r["t"]:
 			"seg":
-				view.set_piece_face([r["edge"]], -1, spec)
-			"room", "edge":
-				view.set_room(r["i"], "f" if r["t"] == "room" else "w", spec)
+				view.set_piece_face([r["edge"]], -1, _spec("wall"))
+			"room":
+				view.set_room(r["i"], "f", _spec("floor"))
+			"edge":
+				view.set_room(r["i"], "w", _spec("wall"))
 			"line", "end":
-				view.lines[r["i"]]["w"] = spec
+				view.lines[r["i"]]["w"] = _spec("wall")
 				view.request_rebuild()
 			"prop":
-				view.paint_prop(r["i"], spec)
+				view.paint_prop(r["i"], _spec("object"))
 			_:
 				continue
 		n += 1
@@ -2419,9 +2481,9 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 		if painting == 2 and effect_placed:
 			return
 		effect_placed = true  # one pick per click
-		_use_spec(target["spec"])
+		_use_spec(target["spec"], _slot_of(target["kind"]))
 		return
-	var spec := _spec()
+	var spec := _spec(_slot_of(target["kind"]))
 	var same := Textures.spec_key(target["spec"]) == Textures.spec_key(spec)
 	var scope := _scope()
 	var y := view.edit_level
@@ -2585,17 +2647,19 @@ func _paint_target(screen: Vector2, ground: Vector3) -> Dictionary:
 
 
 # Sets the texture controls to a spec (the Paint tool's right click).
-func _use_spec(spec: Dictionary) -> void:
+func _use_spec(spec: Dictionary, slot: String) -> void:
+	var s: Dictionary = tex_slots[slot]
+	var list: OptionButton = s["list"]
 	var id: String = spec.get("t", "")
-	for i in tex_list.item_count:
-		if tex_list.get_item_metadata(i) == id:
-			tex_list.select(i)
+	for i in list.item_count:
+		if list.get_item_metadata(i) == id:
+			list.select(i)
 	if id == "":
 		return
-	tex_scale.value = float(spec.get("s", 1.0))
-	tex_turns = int(spec.get("r", 0))
-	tex_turn_button.text = "Rotate %d°" % (tex_turns * 90)
-	tex_tint.color = Color.html(spec.get("c", "ffffff"))
+	s["scale"].value = float(spec.get("s", 1.0))
+	s["turns"] = int(spec.get("r", 0))
+	s["turn"].text = "Rotate %d°" % (s["turns"] * 90)
+	s["tint"].color = Color.html(spec.get("c", "ffffff"))
 
 
 func _snap(p: Vector3) -> Vector3:
@@ -2629,7 +2693,7 @@ func _object_click(p: Vector3, erase: bool) -> void:
 		prop_drag_off = Vector3(view.props[id]["x"], 0, view.props[id]["z"]) - p
 		return
 	var at := _snap(p)
-	var nid := view.add_prop(_prop_kind(), at.x, at.z, prop_rot, prop_size.value)
+	var nid := view.add_prop(_prop_kind(), at.x, at.z, prop_rot, prop_size.value, _spec("object"))
 	if nid < 0:
 		_status("Too many objects in this scene.")
 	else:
@@ -2664,7 +2728,7 @@ func _scatter(p: Vector3) -> void:
 		if crowded or view.wall_clearance(Vector2(q.x, q.z)) < 0.4:
 			continue
 		var size := prop_size.value * randf_range(0.8, 1.25)
-		if view.add_prop(_prop_kind(), snappedf(q.x, 0.05), snappedf(q.z, 0.05), randf_range(-PI, PI), size, {}, 0, randi() & 0x7fffffff) < 0:
+		if view.add_prop(_prop_kind(), snappedf(q.x, 0.05), snappedf(q.z, 0.05), randf_range(-PI, PI), size, _spec("object"), 0, randi() & 0x7fffffff) < 0:
 			_status("Too many objects in this scene.")
 			return
 
@@ -2745,7 +2809,7 @@ func _end_drag(screen: Vector2) -> void:
 				if shapes.is_empty():
 					_status("No empty ground in that box (or it's too big).")
 				else:
-					view.add_grounds(shapes, _new_spec(), view.edit_level, true)
+					view.add_grounds(shapes, _new_spec("floor"), view.edit_level, true)
 					_status("Laid ground where there was no floor.")
 	box_from = null
 	if box_mesh != null:
@@ -3032,7 +3096,6 @@ func _on_asset_saved(kind: String, file_name: String, path: String) -> void:
 	if kind == "texture":
 		pending_texture = "file:" + file_name
 		send.call({"type": "texture-list"})  # the list comes back with it; then it's picked
-		_set_tool("paint")
 		_status("Saved %s in Foundry. It's picked in Textures." % file_name)
 	else:
 		fx_panel.use_sound_file(path)
