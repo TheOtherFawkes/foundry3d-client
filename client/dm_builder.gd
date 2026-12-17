@@ -666,9 +666,7 @@ func cancel() -> void:
 	box_from = null
 	if dm != null and dm.box_rect != null:
 		dm.box_rect.visible = false
-	outline.visible = false
-	if marks != null:
-		clear_selection()
+	outline.visible = false  # the Select pick stays (Textures can paint it)
 
 
 func _drag_shape(a: Vector2, b: Vector2) -> PackedVector2Array:
@@ -970,8 +968,8 @@ func _take_snapshot() -> void:
 			if not r.is_empty() and _door_on(r, d):
 				move_snap["doors"][di] = [d, r]
 				break
-	for r0 in sel:
-		var r := _mover(r0)
+	move_snap["movers"] = sel.map(_mover)  # worked out once: a moved wall no longer matches its old edge
+	for r in move_snap["movers"]:
 		if r.is_empty():
 			continue
 		match r["t"]:
@@ -1015,8 +1013,7 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2) -> void:
 	var tf := func(q: Vector2) -> Vector2:
 		return Rooms.snap((q - pivot).rotated(turn) + pivot + d if turn != 0.0 else q + d)
 	var changed := false
-	for r0 in sel:
-		var r := _mover(r0)
+	for r in move_snap.get("movers", []):
 		if r.is_empty():
 			continue
 		match r["t"]:

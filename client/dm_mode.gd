@@ -231,6 +231,7 @@ func _ready() -> void:
 	builder = DmBuilder.new()
 	add_child(builder)
 	builder.setup(self, view)
+	_fill_textures([])  # fills the Build panel's texture list too
 	generator = DmGenerator.new()
 	generator.build(self, ui)
 	generator.panel.visible = false
@@ -286,6 +287,7 @@ func deactivate() -> void:
 	view.show_roofs(true)
 	view.show_marks(false)
 	builder.cancel()
+	builder.clear_selection()
 	prop_drag = -1
 	if prop_preview != null:
 		prop_preview.visible = false
@@ -1022,7 +1024,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			and _builder_input(event):
 		get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_ESCAPE \
-			and tool != "select" and tool != "gm" and not get_viewport().gui_get_focus_owner() is LineEdit:
+			and tool != "select" and tool != "gm" and not get_viewport().gui_get_focus_owner() is LineEdit \
+			and not get_viewport().gui_get_focus_owner() is TextEdit:
 		_set_tool("select" if edit_mode else "gm")  # Esc: back to Select
 		get_viewport().set_input_as_handled()
 	elif edit_mode and event is InputEventKey and event.pressed and not event.echo \
@@ -2357,6 +2360,7 @@ func _new_spec() -> Dictionary:
 
 # Textures panel: paint what Select picked.
 func _paint_selection() -> void:
+	builder._validate()
 	var spec := _spec()
 	var n := 0
 	undo_mark()
