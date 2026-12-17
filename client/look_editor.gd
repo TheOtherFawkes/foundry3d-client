@@ -23,6 +23,7 @@ var part_lists := {}               # slot -> OptionButton (item metadata = part 
 var color_buttons := {}            # slot -> ColorPickerButton
 var size_slider: HSlider
 var width_slider: HSlider
+var height_slider: HSlider
 var shape_sliders := {}            # body proportion -> HSlider
 var face_controls := {}            # face key -> OptionButton, HSlider or ColorPickerButton
 var tabs: TabContainer
@@ -110,6 +111,12 @@ func _ready() -> void:
 	box = _tab_page("Body")
 	size_slider = _slider(box, "Size", Parts.MIN_SIZE, Parts.MAX_SIZE, func(v: float): _set_num("size", v))
 	width_slider = _slider(box, "Build (slim - stocky)", Parts.MIN_WIDTH, Parts.MAX_WIDTH, func(v: float): _set_num("width", v))
+	height_slider = _slider(box, "Height (50 = normal)", 1, 100, func(v: float):
+		if not _updating:
+			look["height"] = int(v)
+			changed.emit(look.duplicate(true)))
+	height_slider.step = 1
+	height_slider.tooltip_text = "1 = half size, 50 = normal, 100 = double size. Everyone sees it."
 	for k in Parts.SHAPES:
 		var key: String = k
 		shape_sliders[k] = _slider(box, Parts.SHAPES[k][0], Parts.SHAPES[k][1], Parts.SHAPES[k][2],
@@ -302,7 +309,9 @@ func _set_num(key: String, v: float) -> void:
 func _randomize() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
+	var keep_height = look.get("height", 50)
 	look = Parts.clean({})
+	look["height"] = keep_height
 	for slot in Parts.SLOTS:
 		var ids: Array = Parts.parts_for(slot)
 		var optional: bool = slot in ["hat", "back", "left"]
@@ -424,6 +433,7 @@ func _fill() -> void:
 		(color_buttons[slot] as ColorPickerButton).color = Color.html(t) if str(t) != "" else Color.WHITE
 	size_slider.value = float(look["size"])
 	width_slider.value = float(look["width"])
+	height_slider.value = float(look.get("height", 50))
 	for k in shape_sliders:
 		(shape_sliders[k] as HSlider).value = float(look["shape"].get(k, 1.0))
 	var f: Dictionary = look["face"]

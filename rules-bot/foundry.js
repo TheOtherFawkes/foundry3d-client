@@ -238,6 +238,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       hp,
       maxHp: Number(t.actor?.system?.hp?.max ?? 0),
       dead: hp <= 0,
+      h: Number(t.actor?.getFlag("foundry3d", "height")) || 50,
       lt: lightOf(t, scene),
     });
   }
@@ -636,6 +637,15 @@ async function enemySetHp({ sceneId, id, hp }) {
   return { id, hp: value, maxHp: max, dead: value <= 0 };
 }
 
+// Height 1-100 (50 = normal) for one enemy token: an unlinked token keeps it in its own
+// actor data, so each placed enemy can differ. System-agnostic flag foundry3d.height.
+async function enemySetHeight({ sceneId, id, h }) {
+  const t = game.scenes.get(sceneId)?.tokens.get(id);
+  if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
+  await t.actor.update({ "flags.foundry3d.height": Math.round(Math.min(100, Math.max(1, h))) });
+  return true;
+}
+
 // ---------- Attacks ----------
 
 // A player attacks an enemy, by Mörk Borg's rules as the system's own automated
@@ -1008,7 +1018,10 @@ async function getLook({ actorId }) {
   const actor = game.actors.get(actorId);
   try {
     const look = JSON.parse(actor?.getFlag("foundry3d", "look") || "null");
-    return look && typeof look === "object" ? look : null;
+    if (!look || typeof look !== "object") return null;
+    const h = Number(actor.getFlag("foundry3d", "height"));
+    if (Number.isFinite(h)) look.height = h;
+    return look;
   } catch {
     return null;
   }
@@ -1017,7 +1030,7 @@ async function getLook({ actorId }) {
 async function setLook({ actorId, look }) {
   const actor = game.actors.get(actorId);
   if (!actor) throw new Error("Character not found in Foundry.");
-  await actor.update({ "flags.foundry3d.look": JSON.stringify(look) });
+  await actor.update({ "flags.foundry3d.look": JSON.stringify(look), "flags.foundry3d.height": Number(look.height) || 50 });
   return true;
 }
 
@@ -1446,6 +1459,7 @@ module.exports = {
   sheetAction,
   saveLogic,
   getLook,
+  enemySetHeight,
   setLook,
   loadLogic,
   triggerTest,

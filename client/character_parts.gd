@@ -14,6 +14,8 @@ extends RefCounted
 #    "parts": {slot: part id or ""},     slots: SLOTS below
 #    "tint":  {slot: "rrggbb"},           multiplies that part's colours
 #    "size":  1.0,                        overall scale (0.75 - 1.3)
+#    "height": 50,                        1-100, 50 = normal, 1 = half, 100 = double (Avatar.height_scale);
+#                                         stored by the bot in actor flag foundry3d.height
 #    "width": 1.0,                        stockier or slimmer (0.8 - 1.25)
 #    "shape": {key: 1.0},                 body proportions, SHAPES below (bone scales)
 #    "face": {...}}                       the custom head's settings (face_builder.gd)
@@ -231,6 +233,7 @@ static func clean(look) -> Dictionary:
 		out["model"] = model
 	out["size"] = clampf(float(look.get("size", 1.0)) if _is_num(look.get("size")) else 1.0, MIN_SIZE, MAX_SIZE)
 	out["width"] = clampf(float(look.get("width", 1.0)) if _is_num(look.get("width")) else 1.0, MIN_WIDTH, MAX_WIDTH)
+	out["height"] = roundi(clampf(float(look.get("height", 50)), 1, 100)) if _is_num(look.get("height")) else 50
 	return out
 
 

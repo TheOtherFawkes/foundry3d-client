@@ -80,13 +80,13 @@ func apply_look(look: Dictionary) -> void:
 			_fallback()
 		return
 	var w: float = clean["width"]
-	m.scale = Vector3(w, 1.0, w) * MODEL_SCALE * float(clean["size"])
+	m.scale = Vector3(w, 1.0, w) * MODEL_SCALE * float(clean["size"]) * height_scale(clean["height"])
 	Parts.apply_shape(m, clean["shape"])
 	m.position.y = Parts.leg_lift(m, clean["shape"]) * m.scale.y
 	m.rotation.y = PI
 	_use_model(m)
 	if label != null:
-		label.position.y = 1.25 * float(clean["size"])
+		label.position.y = 1.25 * float(clean["size"]) * height_scale(clean["height"])
 
 
 # Models the DM can give an enemy (content browser): id -> [label, path].
@@ -108,6 +108,12 @@ static func model_for_enemy(kind: String, model := "") -> String:
 	if MODEL_CHOICES.has(model):
 		return MODEL_CHOICES[model][1]
 	return ENEMY_MODELS.get(kind, ENEMY_MODELS["skeleton-minion"])
+
+
+# Character height, 1-100 (actor flag foundry3d.height): 50 = normal, 1 = half, 100 = double.
+static func height_scale(h) -> float:
+	var v := 50.0 if not (h is float or h is int) else clampf(float(h), 1.0, 100.0)
+	return pow(2.0, (v - 50.0) / 50.0)
 
 
 func setup(model_path: String, text: String) -> void:

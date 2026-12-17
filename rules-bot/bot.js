@@ -425,6 +425,8 @@ function cleanLook(look) {
   if (typeof look.model === "string" && /^[0-9a-f]{16}$/.test(look.model)) out.model = look.model;
   out.size = Math.round(clamp(look.size, 0.75, 1.3) * 100) / 100;
   out.width = Math.round(clamp(look.width, 0.8, 1.25) * 100) / 100;
+  // Height 1-100 (50 = normal); also kept in actor flag foundry3d.height (foundry.js setLook).
+  out.height = Number.isFinite(Number(look.height)) ? Math.round(Math.min(100, Math.max(1, Number(look.height)))) : 50;
   return out;
 }
 
@@ -1274,6 +1276,14 @@ async function handle(from, msg) {
         const hp = Number(msg.hp);
         if (!Number.isFinite(hp)) throw new Error("Give a number of HP.");
         await foundry(F.enemySetHp, { sceneId: syncSceneId, id: String(msg.id || ""), hp });
+        await broadcastPositions();
+        break;
+      }
+      case "enemy-height": {
+        requireDm(from);
+        const h = Number(msg.h);
+        if (!Number.isFinite(h)) throw new Error("Give a height from 1 to 100.");
+        await foundry(F.enemySetHeight, { sceneId: syncSceneId, id: String(msg.id || ""), h });
         await broadcastPositions();
         break;
       }

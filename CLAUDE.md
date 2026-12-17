@@ -381,6 +381,10 @@ Not built yet: first-person DM view and side window, lights, more clothes and we
 - Player mouse-look (`main.gd`): captured mouse turns/tilts (pitch is camera-only), A/D strafe, arrows still turn, Tab (in `_input`) or Esc frees the mouse; freed automatically while the sheet, macro editor, import, look editor or F1 menu is open or a text box has focus. Clicks aim with the screen centre.
 - Local files: `client/asset_upload.gd` (FileDialog, 30 KB `asset-chunk` messages) -> bot (`ASSET_TYPES` magic-byte checks, 10 MB) -> foundry.js `saveAsset` into `foundry3d-textures/` or `foundry3d-sounds/`; reply `asset-saved`. Fixed: main.gd never routed `texture-list` to the DM layer, so host texture files never listed.
 
+### Character height (owner ask, built 2026-12-17, awaiting the owner's test)
+
+- Every character has a height 1-100 (50 = normal, 1 = half, 100 = double; scale = 2^((h-50)/50), `Avatar.height_scale`), stored system-agnostically in actor flag `foundry3d.height` (default 50). Players: look key `height` (character editor slider; bot `setLook` writes the flag, `getLook` reads it). Enemies: `positions` entries carry `h`; DM enemy panel "Set height" sends `enemy-height {id, h}` (unlinked tokens, so per placed enemy). Multiplies the look's own Size.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

@@ -116,6 +116,7 @@ var content                    # the Foundry content browser (dm_content.gd)
 var kinds: Array = []          # [{id, name}] from the rules bot
 var sel_label: Label
 var hp_spin: SpinBox
+var height_spin: SpinBox
 var count_spin: SpinBox
 var remove_all_button: Button
 var remove_all_armed := 0.0
@@ -1169,6 +1170,16 @@ func _build_enemy_ui() -> void:
 	hp_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
 	row.add_child(hp_spin)
 	_button(row, "Set HP", _on_set_hp)
+	row = HBoxContainer.new()
+	box.add_child(row)
+	height_spin = SpinBox.new()
+	height_spin.min_value = 1
+	height_spin.max_value = 100
+	height_spin.value = 50
+	height_spin.tooltip_text = "Height 1-100: 50 = normal, 1 = half, 100 = double."
+	height_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	row.add_child(height_spin)
+	_button(row, "Set height", _on_set_height)
 
 	box.add_child(HSeparator.new())
 	row = HBoxContainer.new()
@@ -1569,6 +1580,7 @@ func _select(id: String) -> void:
 		return
 	var en: Dictionary = enemies[id]
 	hp_spin.value = int(en["hp"])
+	height_spin.value = int(en.get("height", 50))
 	_show_sheet()
 	send.call({"type": "enemy-sheet", "id": id})
 
@@ -1652,6 +1664,15 @@ func _on_set_hp() -> void:
 		_gm_status("Select an enemy first.")
 		return
 	send.call({"type": "enemy-hp", "id": selected_id, "hp": int(hp_spin.value)})
+
+
+func _on_set_height() -> void:
+	get_viewport().gui_release_focus()
+	if selected_id == "":
+		_gm_status("Select an enemy first.")
+		return
+	for id in (selection if not selection.is_empty() else [selected_id]):
+		send.call({"type": "enemy-height", "id": id, "h": int(height_spin.value)})
 
 
 # Scatter enemies over free floor squares of the scene (or around the view

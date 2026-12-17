@@ -1367,6 +1367,8 @@ func _update_enemies(list: Array) -> void:
 		en["rot"] = float(e.get("rot", 0.0))
 		en["hp"] = int(e.get("hp", 0))
 		en["max_hp"] = int(e.get("maxHp", 0))
+		en["height"] = int(e.get("h", 50))
+		(en["node"] as Node3D).scale = Vector3.ONE * Avatar.height_scale(en["height"])
 		en["dead"] = dead
 		_label_enemy(en)
 		view.fx.set_carried("e:" + id, en["node"], e.get("lt"))
