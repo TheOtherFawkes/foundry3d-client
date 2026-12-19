@@ -29,6 +29,7 @@ const SceneView := preload("res://scene_view.gd")
 const Effects := preload("res://effects.gd")
 const Textures := preload("res://textures.gd")
 const Props := preload("res://props.gd")
+const Models := preload("res://models.gd")
 const Pathfind := preload("res://pathfind.gd")
 const DmBuilder := preload("res://dm_builder.gd")
 const DmContent := preload("res://dm_content.gd")
@@ -164,7 +165,11 @@ var tex_tint: ColorPickerButton
 var icon_queue: Array = []     # [item index, texture id] still to get a picture
 var tex_search: LineEdit       # Textures panel: filters the three texture lists
 var tex_files: Array = []      # the host's Foundry texture files, for refilling the lists
-var prop_list: OptionButton    # item metadata = object kind
+var prop_list: Tree            # Clutter list: built-in objects, then models by pack (item metadata = kind)
+var prop_search: LineEdit      # filters prop_list
+var prop_kind := "table"       # the kind the Objects tool places
+var prop_block: CheckBox       # Blocks movement: the next object, and the last placed or clicked one
+var _prop_filling := false     # prop_list is being refilled (a selection there isn't a pick)
 var prop_size: SpinBox
 var prop_rot := 0.0            # facing for new objects (R turns it)
 var prop_drag := -1            # the object being dragged
@@ -2299,18 +2304,20 @@ func _build_art_ui() -> void:
 		["object", "Objects", "Place furniture, trees and other objects. Drag to move, R turns, Shift+wheel resizes."],
 		["effect", "Effects", "Place fire, smoke, waterfalls and other effects. R turns."]])
 	effect_row.reparent(box, false)
+	prop_search = LineEdit.new()
+	prop_search.placeholder_text = "Search objects (name or pack)"
+	prop_search.text_changed.connect(func(_t): _fill_prop_tree())
+	box.add_child(prop_search)
+	prop_list = Tree.new()
+	prop_list.hide_root = true
+	prop_list.focus_mode = Control.FOCUS_NONE
+	prop_list.custom_minimum_size = Vector2(260, 240)
+	prop_list.tooltip_text = "The object the Objects tool places."
+	prop_list.item_selected.connect(_on_prop_picked)
+	box.add_child(prop_list)
+	_fill_prop_tree()
 	row = HBoxContainer.new()
 	box.add_child(row)
-	prop_list = OptionButton.new()
-	prop_list.focus_mode = Control.FOCUS_NONE
-	prop_list.allow_reselect = true
-	prop_list.custom_minimum_size = Vector2(150, 0)
-	for k in Props.KINDS:
-		prop_list.add_item(Props.label(k))
-		prop_list.set_item_metadata(prop_list.item_count - 1, k)
-	prop_list.item_selected.connect(func(_i): _set_tool("object"))
-	prop_list.tooltip_text = "The object the Objects tool places."
-	row.add_child(prop_list)
 	_label(row, "Size")
 	prop_size = SpinBox.new()
 	prop_size.min_value = 0.25
@@ -2337,6 +2344,15 @@ func _build_art_ui() -> void:
 	scatter_check.tooltip_text = "Drag to strew many objects at random; Brush size sets the area."
 	scatter_check.focus_mode = Control.FOCUS_NONE
 	box.add_child(scatter_check)
+	prop_block = CheckBox.new()
+	prop_block.text = "Blocks movement"
+	prop_block.tooltip_text = "Whether the next object, and the last placed or clicked one, stops walking."
+	prop_block.focus_mode = Control.FOCUS_NONE
+	prop_block.button_pressed = view.default_block(prop_kind)
+	prop_block.toggled.connect(func(on: bool):
+		if view.props.has(prop_named):
+			view.set_prop_block(prop_named, on))
+	box.add_child(prop_block)
 	_fill_textures([])
 	view.tex.texture_loaded.connect(func(id: String):
 		for i in tex_list.item_count:
@@ -2682,7 +2698,53 @@ func _snap(p: Vector3) -> Vector3:
 
 
 func _prop_kind() -> String:
-	return str(prop_list.get_item_metadata(maxi(prop_list.selected, 0)))
+	return prop_kind
+
+
+# A pick in the Clutter list: the Objects tool places that next.
+func _on_prop_picked() -> void:
+	var it := prop_list.get_selected()
+	if _prop_filling or it == null:
+		return
+	prop_kind = str(it.get_metadata(0))
+	if prop_block != null:
+		prop_block.set_pressed_no_signal(view.default_block(prop_kind))
+	_set_tool("object")
+
+
+# The Clutter list: built-in objects, then the asset library's models by pack
+# (the search box filters by name or pack).
+func _fill_prop_tree() -> void:
+	_prop_filling = true
+	prop_list.clear()
+	var root := prop_list.create_item()
+	var q := prop_search.text.strip_edges().to_lower()
+	var groups := {}
+	var add := func(group: String, label: String, kind: String) -> void:
+		if q != "" and not label.to_lower().contains(q) and not group.to_lower().contains(q):
+			return
+		if not groups.has(group):
+			var g := prop_list.create_item(root)
+			g.set_text(0, group)
+			g.set_selectable(0, false)
+			g.collapsed = q == "" and group != "Built-in objects"
+			groups[group] = g
+		var it := prop_list.create_item(groups[group])
+		it.set_text(0, label)
+		it.set_metadata(0, kind)
+		if kind == prop_kind:
+			it.select(0)
+	for k in Props.KINDS:
+		add.call("Built-in objects", Props.label(k), k)
+	for m in Models.list():
+		add.call(str(m["source"]) + (" (external)" if m["external"] else ""), str(m["name"]), str(m["kind"]))
+	_prop_filling = false
+
+
+# The Blocks movement tick for a new object: -1 when it is what the kind does anyway.
+func _block_choice() -> int:
+	var on := prop_block.button_pressed
+	return -1 if on == view.default_block(_prop_kind()) else int(on)
 
 
 # Left click: drag the object under the mouse, or place a new one. Right: remove.
@@ -2708,7 +2770,7 @@ func _object_click(p: Vector3, erase: bool) -> void:
 		prop_drag_off = Vector3(view.props[id]["x"], 0, view.props[id]["z"]) - p
 		return
 	var at := _snap(p)
-	var nid := view.add_prop(_prop_kind(), at.x, at.z, prop_rot, prop_size.value, _spec("object"))
+	var nid := view.add_prop(_prop_kind(), at.x, at.z, prop_rot, prop_size.value, _spec("object"), 0, -1, -1.0, _block_choice())
 	if nid < 0:
 		_status("Too many objects in this scene.")
 	else:
@@ -2720,6 +2782,8 @@ func _name_prop(id: int) -> void:
 	prop_named = id
 	if prop_name != null:
 		prop_name.text = str(view.props[id].get("name", "")) if view.props.has(id) else ""
+	if prop_block != null and view.props.has(id):
+		prop_block.set_pressed_no_signal(view.blocks(id))
 
 
 # Scatter: drops objects of the chosen kind at random around the mouse (the
@@ -2743,7 +2807,7 @@ func _scatter(p: Vector3) -> void:
 		if crowded or view.wall_clearance(Vector2(q.x, q.z)) < 0.4:
 			continue
 		var size := prop_size.value * randf_range(0.8, 1.25)
-		if view.add_prop(_prop_kind(), snappedf(q.x, 0.05), snappedf(q.z, 0.05), randf_range(-PI, PI), size, _spec("object"), 0, randi() & 0x7fffffff) < 0:
+		if view.add_prop(_prop_kind(), snappedf(q.x, 0.05), snappedf(q.z, 0.05), randf_range(-PI, PI), size, _spec("object"), 0, randi() & 0x7fffffff, -1.0, _block_choice()) < 0:
 			_status("Too many objects in this scene.")
 			return
 
@@ -2779,7 +2843,12 @@ func _show_prop_preview(at: Vector3) -> void:
 	if prop_preview == null or prop_preview_kind != kind:
 		if prop_preview != null:
 			prop_preview.queue_free()
-		prop_preview = Props.build(kind, {}, func(_spec, _local): return preview_mat)
+		if Models.is_kind(kind):
+			prop_preview = Models.instance(kind)
+			for mi in prop_preview.find_children("*", "MeshInstance3D", true, false):
+				(mi as MeshInstance3D).material_override = preview_mat
+		else:
+			prop_preview = Props.build(kind, {}, func(_spec, _local): return preview_mat)
 		prop_preview_kind = kind
 		add_child(prop_preview)
 	prop_preview.position = at

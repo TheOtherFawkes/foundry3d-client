@@ -20,7 +20,7 @@ func _init(v: SceneView, at_level := 0.0) -> void:
 	view = v
 	level = at_level
 	for o in view.props.values():
-		var solid: Array = Props.KINDS[o["kind"]]["solid"]
+		var solid: Array = view.solid_of(o)
 		if solid.size() != 2 or absf(float(o["y"]) - level) > 1.0:
 			continue
 		var hx := float(solid[0]) * float(o["size"])

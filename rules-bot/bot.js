@@ -469,15 +469,19 @@ function cleanScene(scene) {
   // Objects anywhere on the map: [kind, x, z, facing, size, texture or -1].
   // Level heights (builder update 2): 0 = ground, up to 40 squares up.
   const lvl = (v) => (num(v) ? Math.max(0, Math.min(40, Math.round(v * 20) / 20)) : 0);
+  // A model from the asset library (client/models.gd): "asset:<library>/<path>".
+  const assetKind = (k) => /^asset:(bundled|external)\/[A-Za-z0-9_.\/-]{1,200}\.(gltf|glb|obj|fbx)$/i.test(k) && !k.includes("..");
   const props = (Array.isArray(scene.props) ? scene.props : [])
-    .filter((o) => Array.isArray(o) && typeof o[0] === "string" && /^[a-z_]{1,24}$/.test(o[0]) && num(o[1]) && num(o[2]))
+    .filter((o) => Array.isArray(o) && typeof o[0] === "string" && (/^[a-z_]{1,24}$/.test(o[0]) || assetKind(o[0])) && num(o[1]) && num(o[2]))
     .slice(0, 3000)
     .map((o) => {
       const out = [o[0], r2(o[1]), r2(o[2]), num(o[3]) ? r2(o[3]) : 0, num(o[4]) ? Math.min(4, Math.max(0.25, r2(o[4]))) : 1, pal(o[5]),
         group(o[6]), num(o[7]) && o[7] >= 0 ? Math.min(2147483647, Math.round(o[7])) : -1];
       const name = typeof o[9] === "string" ? o[9].replace(/[\u0000-\u001f"]/g, "").trim().slice(0, 40) : "";
-      if (lvl(o[8]) > 0 || name) out.push(lvl(o[8]));
-      if (name) out.push(name); // a name scripts use (MOVE, PATROL) and lights/sounds attach to
+      const blk = o[10] === 0 || o[10] === 1 ? o[10] : -1; // the DM's "Blocks movement" (missing = the kind's own)
+      if (lvl(o[8]) > 0 || name || blk >= 0) out.push(lvl(o[8]));
+      if (name || blk >= 0) out.push(name); // a name scripts use (MOVE, PATROL) and lights/sounds attach to
+      if (blk >= 0) out.push(blk);
       return out;
     });
   // Shape rooms (step 7): polygons drawn in order; they merge in the clients.
@@ -486,8 +490,8 @@ function cleanScene(scene) {
   const bump = (v) => (Array.isArray(v) && num(v[0]) && num(v[1]) ? [Math.max(0, Math.min(1, r2(v[0]))), Math.max(0.2, Math.min(6, r2(v[1])))] : [0, 1]);
   const pt = (q) => Array.isArray(q) && num(q[0]) && num(q[1]);
   // Wall styles (client scene_view.gd WALL_STYLES); "plain" is left out.
-  const WALL_STYLES = ["arch", "framed", "battlement", "pillars"];
-  const style = (o, v) => (WALL_STYLES.includes(v) ? { ...o, st: v } : o);
+  const WALL_STYLES = ["arch", "framed", "battlement", "pillars", "kit_plaster", "kit_plaster_arch", "kit_brick", "kit_brick_arch"];
+  const style = (o, v) => (WALL_STYLES.includes(v) || (typeof v === "string" && /^kit:[a-z0-9.]{1,80}$/.test(v)) ? { ...o, st: v } : o);
   const lines = (Array.isArray(scene.lines) ? scene.lines : [])
     .filter((l) => l && typeof l === "object" && pt(l.a) && pt(l.b))
     .slice(0, 2000)
@@ -511,6 +515,9 @@ function cleanScene(scene) {
       const lock = q[3] ? 1 : 0;
       const name = typeof q[4] === "string" ? q[4].replace(/[\u0000-\u001f]/g, "").trim().slice(0, 40) : "";
       const y = lvl(q[5]);
+      // A kit door's own look (client models.gd door_style): "shape.frame.leaf".
+      const kd = typeof q[6] === "string" && /^[a-z0-9]{1,12}\.[a-z0-9]{1,12}\.[a-z0-9]{1,12}$/.test(q[6]) ? q[6] : "";
+      if (kd) return [coord(q[0]), coord(q[1]), kind, lock, name, y, kd];
       return kind === 0 && !lock && !name && !y ? [coord(q[0]), coord(q[1])] : [coord(q[0]), coord(q[1]), kind, lock, name, y];
     });
   // Wall pieces: a whole edge of a room or line wall with its own type and face textures.

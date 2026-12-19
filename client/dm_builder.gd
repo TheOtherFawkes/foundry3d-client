@@ -29,6 +29,7 @@ extends Node
 
 const SceneView := preload("res://scene_view.gd")
 const Rooms := preload("res://rooms.gd")
+const Models := preload("res://models.gd")
 const TOOLS := ["room", "door", "roof", "line", "select", "piece", "ramp"]
 
 var dm                          # dm_mode.gd (camera, view, panels, specs)
@@ -50,6 +51,8 @@ var height_spin: SpinBox
 var bump_slider: HSlider
 var bump_size: HSlider
 var style_list: OptionButton    # wall style (item metadata = style id)
+var kit_check: CheckBox         # build walls from the wall kit (off = plain / rough rock)
+var kit_opts := {}              # kit option key (models.gd KIT_OPTIONS) -> OptionButton
 var line_from = null            # Vector2 where a line wall drag began
 
 # Selection (Select tool). Each entry: {"t": "room"|"edge"|"line"|"end"|"prop", "i": index
@@ -132,15 +135,34 @@ func _build_panel() -> void:
 		["roof", "Roof", "Fill: click inside a room to put its roof on or off. Tile: drag over floor squares."],
 		["floor", "Floor", "Tile: paint floor squares. Fill: click inside walls, or drag a box of ground over empty land."]])
 	_head(box, "FOR WHAT YOU BUILD NEXT (with Select: the picked walls)")
-	var row := _row(box, "Style")
-	style_list = OptionButton.new()
-	style_list.focus_mode = Control.FOCUS_NONE
-	style_list.tooltip_text = "Plain walls, or simple designs: arched doorways, timber frame, battlements on top, pillars.\nApplies to new rooms and walls, and to the picked ones (Select). Bumpy walls stay plain."
-	for k in SceneView.WALL_STYLES:
-		style_list.add_item(SceneView.WALL_STYLES[k])
-		style_list.set_item_metadata(style_list.item_count - 1, k)
-	style_list.item_selected.connect(func(_i): _apply_look())
-	row.add_child(style_list)
+	var row := _row(box, "")
+	kit_check = CheckBox.new()
+	kit_check.text = "Build walls from the wall kit"
+	kit_check.button_pressed = true
+	kit_check.focus_mode = Control.FOCUS_NONE
+	kit_check.tooltip_text = "On: new rooms and walls (and the picked ones, with Select) are built from the kit set below; kit walls ignore Roughness.\nOff: plain walls, or rough rock with Roughness (caves)."
+	kit_check.toggled.connect(func(_on): _apply_look())
+	row.add_child(kit_check)
+	var kgrid := GridContainer.new()
+	kgrid.columns = 2
+	box.add_child(kgrid)
+	for opt in Models.KIT_OPTIONS:
+		if (opt[2] as Array).size() < 2:
+			continue  # nothing to choose (the beams are always there)
+		_text(kgrid, opt[1])
+		var o := OptionButton.new()
+		o.focus_mode = Control.FOCUS_NONE
+		for v in opt[2]:
+			o.add_item(Models.KIT_LABELS.get(v, v))
+			o.set_item_metadata(o.item_count - 1, v)
+		o.item_selected.connect(func(_i):
+			_kit_grey()
+			if door_sel >= 0:
+				_door_changed()  # the picked door takes the door options
+			_apply_look())
+		kgrid.add_child(o)
+		kit_opts[opt[0]] = o
+	_kit_grey()
 	row = _row(box, "Segment size")
 	seg_list = _options(row, ["0.25 m", "0.5 m", "1 m", "2 m"])
 	seg_list.select(1)
@@ -239,7 +261,7 @@ func _build_panel() -> void:
 	box.add_child(help)
 	dm.panels.register(panel, "dm.rooms", "Build", box)
 	dm.panels.set_hint("dm.rooms", "Build mode")
-	_build_wall_style()
+	_build_wall_style(box)
 	_build_sky_time()
 
 
@@ -266,12 +288,16 @@ func _row(parent: Node, t: String) -> HBoxContainer:
 
 
 # Wall style controls (types, light/sound, face textures): in the Textures panel.
-func _build_wall_style() -> void:
+func _build_wall_style(build_box: VBoxContainer) -> void:
 	piece_box = VBoxContainer.new()
 	dm.art_box.add_child(piece_box)
 	piece_box.add_child(HSeparator.new())
-	_head(piece_box, "WALL STYLE (pick walls with Select)")
-	var prow := _row(piece_box, "Make the wall")
+	_head(piece_box, "PAINT WALL FACES (pick walls with Select)")
+	var type_box := VBoxContainer.new()  # wall types are building, so they sit in the Build panel
+	build_box.add_child(type_box)
+	type_box.add_child(HSeparator.new())
+	_head(type_box, "WALL TYPE (pick walls with Select or Wall piece)")
+	var prow := _row(type_box, "Make the wall")
 	piece_type = OptionButton.new()
 	piece_type.focus_mode = Control.FOCUS_NONE
 	for t in SceneView.WALL_TYPES:
@@ -283,7 +309,7 @@ func _build_wall_style() -> void:
 			view.set_piece_type(edges, str(piece_type.get_item_metadata(i))))
 	prow.add_child(piece_type)
 	for k in [["lb", "Light"], ["sb", "Sound"]]:
-		var passrow := _row(piece_box, k[1])
+		var passrow := _row(type_box, k[1])
 		var o := OptionButton.new()
 		o.focus_mode = Control.FOCUS_NONE
 		for t in ["as the wall type says", "passes through", "is blocked"]:
@@ -398,7 +424,24 @@ func _bump() -> Array:
 
 
 func _style() -> String:
-	return str(style_list.get_item_metadata(maxi(style_list.selected, 0)))
+	if not kit_check.button_pressed:
+		return "plain"
+	var vals := {}
+	for k in kit_opts:
+		var o: OptionButton = kit_opts[k]
+		vals[k] = str(o.get_item_metadata(maxi(o.selected, 0)))
+	return Models.kit_code(vals)
+
+
+# Options that don't apply to the picked wall face are greyed out (they're ignored).
+func _kit_grey() -> void:
+	var face: OptionButton = kit_opts["face"]
+	var plaster := str(face.get_item_metadata(maxi(face.selected, 0))) == "plaster"
+	(kit_opts["base"] as OptionButton).disabled = not plaster
+	var door: OptionButton = kit_opts["door"]
+	for i in door.item_count:
+		if str(door.get_item_metadata(i)) == "inset":
+			door.set_item_disabled(i, not plaster)
 
 
 func _options(parent: Node, items: Array) -> OptionButton:
@@ -539,7 +582,7 @@ func press(tool: String, p: Vector3, right: bool) -> void:
 			else:
 				ramp_from = q
 		"door":
-			var g := Vector2(p.x, p.z)
+			var g := _wall_point(p)
 			if right:
 				view.remove_door(g)
 				door_sel = -1
@@ -549,7 +592,7 @@ func press(tool: String, p: Vector3, right: bool) -> void:
 				door_sel = near
 				_sync_door()
 				return
-			if view.add_door(g, str(door_kind.get_item_metadata(door_kind.selected)), door_lock.button_pressed, door_name.text):
+			if view.add_door(g, str(door_kind.get_item_metadata(door_kind.selected)), door_lock.button_pressed, door_name.text, _door_kit()):
 				door_sel = view.doors.size() - 1
 				door_name.text = ""
 				_sync_door()
@@ -794,6 +837,17 @@ func _pick(p: Vector3) -> Variant:
 	if ri >= 0:
 		return {"t": "room", "i": ri}
 	return null
+
+
+# Where the mouse points on the map: the wall the mouse ray meets first, else the
+# ground (a click high up on a wall picks that wall, not the floor behind it).
+func _wall_point(p: Vector3) -> Vector2:
+	var screen: Vector2 = dm.get_viewport().get_mouse_position()
+	var from: Vector3 = dm.camera.project_ray_origin(screen)
+	var hit := view.room_wall_hit(from, dm.camera.project_ray_normal(screen))
+	if not hit.is_empty() and from.distance_to(hit["point"]) <= from.distance_to(p) + 0.01:
+		return Vector2(hit["point"].x, hit["point"].z)
+	return Vector2(p.x, p.z)
 
 
 # The room edge a wall segment lies on (so dragging it reshapes that room), or {}.
@@ -1131,17 +1185,28 @@ func _centre() -> Vector3:
 # ---------------- Doors ----------------
 
 # The picked door takes the panel's kind, lock and name.
+# The kit door options as a door keeps them: "shape.frame.leaf".
+func _door_kit() -> String:
+	var parts := PackedStringArray()
+	for key in ["door", "frame", "leaf"]:
+		var o: OptionButton = kit_opts[key]
+		parts.append(str(o.get_item_metadata(maxi(o.selected, 0))))
+	return ".".join(parts)
+
+
 func _door_changed() -> void:
 	if _syncing or door_sel < 0 or door_sel >= view.doors.size():
 		return
 	var info: Dictionary = view.door_info[door_sel]
 	var k := str(door_kind.get_item_metadata(door_kind.selected))
 	var nm := door_name.text.strip_edges().left(40)
-	if info["k"] == k and info["lock"] == door_lock.button_pressed and info["name"] == nm:
+	var kd := _door_kit()
+	if info["k"] == k and info["lock"] == door_lock.button_pressed and info["name"] == nm and str(info.get("kd", "")) == kd:
 		return
 	info["k"] = k
 	info["lock"] = door_lock.button_pressed
 	info["name"] = nm
+	info["kd"] = kd
 	view.request_rebuild()
 	dm._status("Door changed.")
 
@@ -1156,6 +1221,13 @@ func _sync_door() -> void:
 			door_kind.select(k)
 	door_lock.button_pressed = info["lock"]
 	door_name.text = info["name"]
+	var kd := str(info.get("kd", "")).split(".")
+	if kd.size() == 3:
+		for pair in [["door", kd[0]], ["frame", kd[1]], ["leaf", kd[2]]]:
+			var o: OptionButton = kit_opts[pair[0]]
+			for i in o.item_count:
+				if str(o.get_item_metadata(i)) == pair[1]:
+					o.select(i)
 	_syncing = false
 	var q: Vector2 = view.doors[door_sel]
 	var im := ImmediateMesh.new()
@@ -1377,9 +1449,16 @@ func _sync_controls() -> void:
 			var b: Array = item["b"] if item.has("pts") else item["b2"]
 			bump_slider.value = b[0]
 			bump_size.value = b[1]
-			for k in style_list.item_count:
-				if str(style_list.get_item_metadata(k)) == str(item.get("st", "plain")):
-					style_list.select(k)
+			var kv := Models.kit_values(str(item.get("st", "plain")))
+			kit_check.button_pressed = not kv.is_empty()
+			for key in kv:
+				if not kit_opts.has(key):
+					continue
+				var o: OptionButton = kit_opts[key]
+				for k in o.item_count:
+					if str(o.get_item_metadata(k)) == kv[key]:
+						o.select(k)
+			_kit_grey()
 			_syncing = false
 			return
 

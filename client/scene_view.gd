@@ -24,6 +24,8 @@ extends Node3D
 #   "doors": [[x,z], ...]   gaps in room and line walls; [x,z,kind,locked,"name"]
 #                           kind 0 = open doorway, 1 = door, 2 = hidden door
 #   props gain [.., i, group, seed]: locked groups, and the shape of generated plants
+#   props kind "asset:<library>/<path>": a model from the asset library (models.gd)
+#   props [.., y, name, block]: block 1 / 0 = stops walking or not (missing = the kind's own)
 #   "roofs": [[x,z,i], ...] roof squares over grid floors
 #   "sky":   {"k": "dark"|"day"|"dusk"|"night"|"overcast"|"image", "t": "file:..."}
 
@@ -35,6 +37,7 @@ const SCENE_FORMAT := 1
 const Effects := preload("res://effects.gd")
 const Textures := preload("res://textures.gd")
 const Props := preload("res://props.gd")
+const Models := preload("res://models.gd")
 const Rooms := preload("res://rooms.gd")
 const Bumpy := preload("res://bumpy.gd")
 const Areas := preload("res://areas.gd")
@@ -47,8 +50,12 @@ const MAX_PALETTE := 64
 const MAX_GROUNDS := 1000
 const MAX_GROUND_POINTS := 4000  # per ground area (outline and holes together)
 # Wall styles (rooms and line walls, key "st"): extra shapes on plain walls.
-const WALL_STYLES := {"plain": "Plain", "arch": "Arched doorways", "framed": "Timber frame",
-		"battlement": "Battlements", "pillars": "Pillars"}
+const WALL_STYLES := {"plain": "No kit (plain walls)", "arch": "Arched doorways", "framed": "Timber frame",
+		"battlement": "Battlements", "pillars": "Pillars", "kit_plaster": "Village plaster kit",
+		"kit_plaster_arch": "Village plaster kit (arched)", "kit_brick": "Village brick kit",
+		"kit_brick_arch": "Village brick kit (arched)"}
+# What the Build panel offers (the others still load from older scenes). Kits: models.gd KITS.
+const OFFERED_STYLES := ["kit_plaster", "kit_plaster_arch", "kit_brick", "kit_brick_arch", "plain"]
 
 var floors := {}               # "x,z" -> {node, x, z, spec}
 var walls := {}                # "x,z,axis" -> {node, x, z, axis, spec}
@@ -82,6 +89,8 @@ var grounds: Array = []
 var _door_gaps: Array = []     # [[a, b, y]] doorway openings (the Fill tool treats them as closed)
 var _corner_dirs := {}         # "x,z@y" -> [directions of walls ending there] (box walls stretch only into corners)
 var _door_claimed := {}        # door index -> true once a wall edge built it (two walls on one spot share it)
+var _kit_door_ends: Array = [] # [[point, level]]: wall ends at a door gap (a kit door piece reaches past them)
+var _kit_posts := {}           # corner key -> true: kit corner posts built this rebuild
 var shapes: Array = []         # merged rooms (rooms.gd), rebuilt on every change
 var segments: Array = []       # solid room walls (they stop walking) as [[Vector2, Vector2], ...]
 var _seg_sight: Array = []     # per segment: also blocks attacks and sight (windows don't)
@@ -211,8 +220,11 @@ func to_data() -> Dictionary:
 			continue  # placed by a script or laid loot while the scene is shown: not part of the scene
 		var oa := [v["kind"], snappedf(v["x"], 0.01), snappedf(v["z"], 0.01), snappedf(v["rot"], 0.01),
 				snappedf(v["size"], 0.01), pal.call(v["spec"]), v["g"], v["seed"], snappedf(v["y"], 0.05)]
-		if str(v.get("name", "")) != "":
-			oa.append(v["name"])
+		var blk := int(v.get("b", -1))
+		if str(v.get("name", "")) != "" or blk >= 0:
+			oa.append(str(v.get("name", "")))
+		if blk >= 0:
+			oa.append(blk)
 		o.append(oa)
 	var rm := []
 	for r in rooms:
@@ -236,11 +248,13 @@ func to_data() -> Dictionary:
 	for i in doors.size():
 		var q: Vector2 = doors[i]
 		var di: Dictionary = door_info[i]
-		if di["k"] == "gap" and not di["lock"] and di["name"] == "" and di["y"] == 0.0:
+		if di["k"] == "gap" and not di["lock"] and di["name"] == "" and di["y"] == 0.0 and str(di.get("kd", "")) == "":
 			d.append([snappedf(q.x, 0.01), snappedf(q.y, 0.01)])
 		else:
 			d.append([snappedf(q.x, 0.01), snappedf(q.y, 0.01), ["gap", "door", "hidden"].find(di["k"]), 1 if di["lock"] else 0, di["name"],
 					snappedf(di["y"], 0.05)])
+			if str(di.get("kd", "")) != "":
+				d[-1].append(di["kd"])
 	var pc := []
 	for v in pieces:
 		var faces := []
@@ -297,7 +311,7 @@ func _pts_in(list) -> PackedVector2Array:
 
 
 static func _style(v) -> String:
-	return str(v) if WALL_STYLES.has(str(v)) else "plain"
+	return str(v) if WALL_STYLES.has(str(v)) or Models.is_kit(str(v)) else "plain"
 
 
 # Replaces the scene with `data`, skipping anything malformed.
@@ -326,13 +340,14 @@ func load_data(data: Dictionary) -> void:
 	var o_list = data.get("props", [])
 	if o_list is Array:
 		for o in o_list:
-			if o is Array and o.size() >= 3 and Props.KINDS.has(str(o[0])) and _is_num(o[1]) and _is_num(o[2]):
+			if o is Array and o.size() >= 3 and (Props.KINDS.has(str(o[0])) or Models.is_kind(str(o[0]))) and _is_num(o[1]) and _is_num(o[2]):
 				var rot := float(o[3]) if o.size() >= 4 and _is_num(o[3]) else 0.0
 				var size := float(o[4]) if o.size() >= 5 and _is_num(o[4]) else 1.0
 				var group := maxi(0, int(o[6])) if o.size() >= 7 and _is_num(o[6]) else 0
 				var seed := clampi(int(o[7]), 0, 0x7fffffff) if o.size() >= 8 and _is_num(o[7]) and o[7] >= 0 else -1
 				var oy := _level(o[8]) if o.size() >= 9 else 0.0
-				var pid := add_prop(str(o[0]), float(o[1]), float(o[2]), rot, size, spec_at.call(o, 5), group, seed, oy)
+				var blk := int(o[10]) if o.size() >= 11 and _is_num(o[10]) and int(o[10]) in [0, 1] else -1
+				var pid := add_prop(str(o[0]), float(o[1]), float(o[2]), rot, size, spec_at.call(o, 5), group, seed, oy, blk)
 				if pid >= 0 and o.size() >= 10 and o[9] is String:
 					props[pid]["name"] = str(o[9]).strip_edges().left(40)
 	var r_list = data.get("roofs", [])
@@ -377,7 +392,8 @@ func load_data(data: Dictionary) -> void:
 				var k: String = ["gap", "door", "hidden"][clampi(int(q[2]), 0, 2)] if q.size() >= 3 and _is_num(q[2]) else "gap"
 				var nm := str(q[4]).strip_edges().left(40) if q.size() >= 5 and q[4] is String else ""
 				door_info.append({"k": k, "lock": q.size() >= 4 and _flag(q[3]), "name": nm,
-						"y": _level(q[5]) if q.size() >= 6 else 0.0})
+						"y": _level(q[5]) if q.size() >= 6 else 0.0,
+						"kd": str(q[6]) if q.size() >= 7 and q[6] is String and str(q[6]).length() <= 40 else ""})
 	var pc_list = data.get("pieces", [])
 	if pc_list is Array:
 		for v in pc_list.slice(0, MAX_PIECES):
@@ -690,7 +706,7 @@ func set_room(i: int, key: String, value) -> void:
 
 # A door on the room wall nearest to p (within reach). Returns false if none.
 # kind: "gap" (open doorway), "door" or "hidden" (looks like the wall).
-func add_door(p: Vector2, kind := "gap", locked := false, door_name := "") -> bool:
+func add_door(p: Vector2, kind := "gap", locked := false, door_name := "", door_kit := "") -> bool:
 	if doors.size() >= MAX_DOORS:
 		return false
 	var q = Rooms.nearest_edge_point(shapes_at(edit_level), p, 0.8)
@@ -716,7 +732,7 @@ func add_door(p: Vector2, kind := "gap", locked := false, door_name := "") -> bo
 			return false
 	doors.append(q)
 	door_info.append({"k": kind if DOOR_KINDS.has(kind) else "gap", "lock": locked, "name": door_name.strip_edges().left(40),
-			"y": edit_level})
+			"y": edit_level, "kd": door_kit})
 	rebuild_rooms()
 	return true
 
@@ -1102,6 +1118,8 @@ func rebuild_rooms() -> void:
 	_door_builds = []
 	_door_gaps = []
 	_door_claimed = {}
+	_kit_door_ends = []
+	_kit_posts = {}
 	_collect_corners()
 	for s in shapes:
 		_build_y = s["y"]
@@ -1447,6 +1465,10 @@ func _build_edge(ea: Vector2, eb: Vector2, spec: Dictionary, height: float, owne
 		var front := side
 		if owner[0] == "room" and not shape.is_empty() and not Rooms.inside([shape], mid + side * 0.15):
 			front = -side
+		if Models.is_kit(_owner_style(owner)):
+			_kit_post(ea, height, _owner_style(owner), dir, -front)
+			if owner[0] == "line":
+				_kit_post(eb, height, _owner_style(owner), -dir, -front)
 		for di in doors.size():
 			if absf(float(door_info[di]["y"]) - _build_y) > 0.01:
 				continue
@@ -1458,6 +1480,9 @@ func _build_edge(ea: Vector2, eb: Vector2, spec: Dictionary, height: float, owne
 				_door_claimed[di] = true
 				_door_gaps.append([ea + dir * clampf(t - Rooms.DOOR_WIDTH / 2.0, 0.0, length),
 						ea + dir * clampf(t + Rooms.DOOR_WIDTH / 2.0, 0.0, length), _build_y])
+				if door_info[di]["k"] != "hidden":
+					_kit_door_ends.append([ea + dir * (t - Rooms.DOOR_WIDTH / 2.0), _build_y])
+					_kit_door_ends.append([ea + dir * (t + Rooms.DOOR_WIDTH / 2.0), _build_y])
 				var pi := piece_for([ea, eb, _build_y])
 				var fspec: Dictionary = spec
 				if pi >= 0 and not pieces[pi]["f"][0].is_empty():
@@ -1540,6 +1565,9 @@ func _add_segment(a: Vector2, b: Vector2, spec: Dictionary, height: float, owner
 		_add_collision(a, b, height, owner, t != "window", "")
 	if t == "invisible":
 		return
+	var kit_style := _owner_style(owner)
+	if Models.is_kit(kit_style) and t in ["wall", "phantom", "window"] and _kit_run(a, b, height, kit_style, t == "window", front):
+		return
 	var faces: Array = []
 	for f in 6:
 		var fs: Dictionary = pieces[piece]["f"][f] if piece >= 0 else {}
@@ -1605,6 +1633,167 @@ func _add_collision(a: Vector2, b: Vector2, height: float, owner: Array, sight: 
 	_seg_boxes.append([(a + b) / 2.0, length / 2.0, (b - a) / length])
 
 
+# ---------------- Kit walls (models.gd KITS) ----------------
+
+# Kit wall pieces along a..b: as many as fit with the least stretch, stacked in
+# rows to the wall's height. An end at a door gap is left to the door piece,
+# which reaches past the gap. False if the kit isn't on this computer.
+func _kit_run(a: Vector2, b: Vector2, height: float, style: String, window: bool, front: Vector2) -> bool:
+	if not Models.kit_ready(style):
+		return false
+	var length := a.distance_to(b)
+	var dir := (b - a) / length
+	var over := Rooms.DOOR_WIDTH * (Models.KIT_W_M / Models.KIT_OPENING - 1.0) / 2.0
+	var t0 := over if _kit_door_end(a) else 0.0
+	var t1 := length - (over if _kit_door_end(b) else 0.0)
+	if t1 - t0 < 0.02:
+		return true  # all of it is under the door pieces
+	var kit := Models.kit_spec(style)
+	var count := Models.fit_count(t1 - t0, Models.KIT_W)
+	var sx := (t1 - t0) / (count * Models.KIT_W)
+	var rows := Models.fit_count(height, Models.KIT_H)
+	var sy := height / (rows * Models.KIT_H)
+	var middle := int(count / 2.0)  # a window wall has one window, in its middle piece
+	var lumber: String = kit["lumber"]
+	for i in count:
+		var c := a + dir * (t0 + (i + 0.5) * Models.KIT_W * sx)
+		for r in rows:
+			var y0 := r * Models.KIT_H * sy
+			var lower := r == 0 and window and i == middle
+			_kit_add(kit["window"] if lower else kit["wall"], c, dir, -front, y0, sx, sy, true, kit["swap"], kit["hide"])
+			if r > 0 and kit["joint"]:
+				_kit_add("Wall_BottomCover", c, dir, -front, y0, sx, 1.0)
+			if lower:
+				if kit["win"] != "":
+					_kit_add(kit["win"], c, dir, -front, 0.0, sx, sy)
+				var shutter := _kit_shutter(kit, c)
+				if shutter != "":
+					_kit_add(shutter, c, dir, -front, 0.0, sx, sy)
+			else:
+				# Support lumber: St Andrew's crosses (both diagonals), or braces turning each piece.
+				if lumber == "cross" or (lumber == "braces" and i % 2 == 0):
+					_kit_place(Models.lumber("diag_l"), c, dir, -front, y0, sx, sy)
+				if lumber == "cross" or (lumber == "braces" and i % 2 == 1):
+					_kit_place(Models.lumber("diag_r"), c, dir, -front, y0, sx, sy)
+			if lumber != "none":
+				# Posts between the pieces, and at both ends of the run.
+				_kit_place(Models.lumber("post"), a + dir * (t0 + i * Models.KIT_W * sx), dir, -front, y0, 1.0, sy)
+				if i == count - 1:
+					_kit_place(Models.lumber("post"), a + dir * t1, dir, -front, y0, 1.0, sy)
+	return true
+
+
+# The shutter piece for a window at c ("" = none); "mixed" opens about half of them.
+func _kit_shutter(kit: Dictionary, c: Vector2) -> String:
+	match str(kit["shutters"]):
+		"open":
+			return kit["shut_open"]
+		"closed":
+			return kit["shut_closed"]
+		"mixed":
+			return kit["shut_open"] if posmod(roundi(c.x * 3.0) + roundi(c.y * 7.0), 2) == 0 else kit["shut_closed"]
+	return ""
+
+
+func _kit_door_end(p: Vector2) -> bool:
+	for e in _kit_door_ends:
+		if absf(float(e[1]) - _build_y) < 0.01 and (e[0] as Vector2).distance_to(p) < 0.02:
+			return true
+	return false
+
+
+# One kit piece: its middle at c on the wall line, its outside (+z) towards `out`,
+# y0 above the level, stretched sx along the wall and sy up. core: shift it so
+# the wall's middle (not its outside face) is on the line.
+func _kit_add(piece: String, c: Vector2, dir: Vector2, out: Vector2, y0: float, sx: float, sy: float, core := true, swap := {}, hide := []) -> bool:
+	return _kit_place(Models.kit_piece(piece, swap, hide), c, dir, out, y0, sx, sy, core)
+
+
+# Puts a kit piece (or a part cut from one) in place, as _kit_add says. False for null.
+func _kit_place(n: Node3D, c: Vector2, dir: Vector2, out: Vector2, y0: float, sx: float, sy: float, core := true) -> bool:
+	if n == null:
+		return false
+	var xa := dir if Vector2(-dir.y, dir.x).dot(out) > 0.0 else -dir  # x cross up = out: never a mirror image
+	var k := Models.UNIT
+	var o3 := Vector3(out.x, 0, out.y)
+	n.transform = Transform3D(Basis(Vector3(xa.x, 0, xa.y) * k * sx, Vector3.UP * k * sy, o3 * k),
+			Vector3(c.x, _build_y + y0, c.y) + (o3 * Models.KIT_CORE * k if core else Vector3.ZERO))
+	_cur_root.add_child(n)
+	return true
+
+
+# The kit's corner piece where kit walls meet at an angle (one per spot). leave:
+# the way the wall leaves p, out: its outside. The piece is turned so its -x,+z
+# quarter is the notch between the two walls' outsides.
+func _kit_post(p: Vector2, height: float, style: String, leave: Vector2, out: Vector2) -> void:
+	var piece: String = Models.kit_spec(style).get("corner", "")
+	var key := _corner_key(p, _build_y)
+	if piece == "" or _kit_posts.has(key) or not _corner_at(p, leave):
+		return
+	_kit_posts[key] = true
+	var z := out if leave.dot(Vector2(out.y, -out.x)) > 0.0 else -leave
+	var x := Vector2(z.y, -z.x)
+	var rows := Models.fit_count(height, Models.KIT_H)
+	var sy := height / (rows * Models.KIT_H)
+	for r in rows:
+		_kit_add(piece, p, x, z, r * Models.KIT_H * sy, 1.0, sy, false)
+
+
+# A door in a kit wall: the door piece (stretched so its opening is the gap) and
+# its frame, rows of wall above; a door's leaf hangs on the hinge, and a hidden
+# door is a stretch of kit wall that swings. False if the kit isn't here.
+func _kit_door(db: Dictionary, info: Dictionary, a: Vector2, b: Vector2, dir: Vector2, width: float, h: float) -> bool:
+	var style := Models.door_style(str(db["st"]), str(info.get("kd", "")))  # the wall's kit, the door's own door
+	if not Models.kit_ready(style):
+		return false
+	var kit := Models.kit_spec(style)
+	var out: Vector2 = -(db["front"] as Vector2)
+	var rows := Models.fit_count(h, Models.KIT_H)
+	var sy := h / (rows * Models.KIT_H)
+	var k := Models.UNIT
+	if info["k"] != "hidden":
+		var mid := (a + b) / 2.0
+		var dx := width / (Models.KIT_OPENING * k)
+		_kit_add(kit["door"], mid, dir, out, 0.0, dx, sy, true, kit["swap"], kit["hide"])
+		if kit["frame"] != "":
+			_kit_add(kit["frame"], mid, dir, out, 0.0, dx, sy)
+		for r in range(1, rows):
+			_kit_add(kit["wall"], mid, dir, out, r * Models.KIT_H * sy, dx, sy, true, kit["swap"], kit["hide"])
+			if kit["joint"]:
+				_kit_add("Wall_BottomCover", mid, dir, out, r * Models.KIT_H * sy, dx, 1.0)
+		if info["k"] == "gap":
+			return true
+	var key := door_key(db["i"])
+	var leaf_h := h if info["k"] == "hidden" else minf(2.0, h)
+	_add_collision(a, b, leaf_h, db["owner"], true, key)
+	var hinge := Node3D.new()
+	hinge.position = Vector3(a.x, _build_y, a.y)
+	var closed := -atan2(dir.y, dir.x)
+	hinge.rotation.y = closed
+	var side := Vector2(-dir.y, dir.x)
+	hinge.set_meta("closed", closed)
+	hinge.set_meta("swing", -PI / 2.0 if (db["front"] as Vector2).dot(side) > 0.0 else PI / 2.0)
+	if info["k"] == "hidden":
+		var sgn := 1.0 if out.dot(side) > 0.0 else -1.0  # the hinge's +z is `side`
+		var hx := width / Models.KIT_W
+		for r in rows:
+			var piece := Models.kit_piece(kit["wall"], kit["swap"], kit["hide"])
+			piece.transform = Transform3D(Basis(Vector3(sgn, 0, 0) * k * hx, Vector3.UP * k * sy, Vector3(0, 0, sgn) * k),
+					Vector3(width / 2.0, r * Models.KIT_H * sy, sgn * Models.KIT_CORE * k))
+			hinge.add_child(piece)
+	else:
+		var lx := width / (Models.KIT_OPENING * k)
+		var leaf := Models.kit_piece(kit["leaf"])
+		leaf.transform = Transform3D(Basis(Vector3.RIGHT * k * lx, Vector3.UP * k * sy, Vector3.BACK * k),
+				Vector3((width - Models.KIT_LEAF_W * k * lx) / 2.0 + Models.KIT_LEAF_X * k * lx, 0.0, 0.0))
+		hinge.add_child(leaf)
+	_cur_root.add_child(hinge)
+	_door_nodes[key] = hinge
+	if door_open.has(key):
+		hinge.rotation.y = closed + float(hinge.get_meta("swing"))
+	return true
+
+
 # True when segment i stands in the way of a body whose feet are at height y.
 func _seg_meets(i: int, y: float) -> bool:
 	var base: float = _seg_y[i]
@@ -1633,6 +1822,8 @@ func _build_door(db: Dictionary) -> void:
 		return
 	var dir := (b - a) / width
 	var h: float = db["h"]
+	if Models.is_kit(str(db.get("st", ""))) and _kit_door(db, info, a, b, dir, width, h):
+		return
 	var wall_m: Material = material_for(db["spec"]) if not db["spec"].is_empty() else wall_mat
 	var leaf_h := h if info["k"] == "hidden" else minf(2.0, h)
 	var arch: bool = str(db.get("st", "plain")) == "arch" and info["k"] != "hidden"
@@ -1943,17 +2134,17 @@ var _sky_waiting := ""
 
 # ---------------- Objects ----------------
 
-func add_prop(kind: String, x: float, z: float, rot: float, size: float, spec := {}, group := 0, seed := -1, y := -1.0) -> int:
-	if not Props.KINDS.has(kind) or props.size() >= MAX_PROPS:
+func add_prop(kind: String, x: float, z: float, rot: float, size: float, spec := {}, group := 0, seed := -1, y := -1.0, block := -1) -> int:
+	if not (Props.KINDS.has(kind) or Models.is_kind(kind)) or props.size() >= MAX_PROPS:
 		return -1
-	if Props.is_sprite_kind(kind):
-		spec = {}  # plants keep their own picture
+	if Props.is_sprite_kind(kind) or Models.is_kind(kind):
+		spec = {}  # plants and models keep their own look
 	var id := next_prop
 	next_prop += 1
 	var o := {"node": null, "kind": kind, "x": x, "z": z, "rot": wrapf(rot, -PI, PI),
 			"size": clampf(size, 0.25, 4.0), "spec": spec, "g": maxi(group, 0),
 			"seed": seed if seed >= 0 else Bumpy.seed_of(Vector2(x, z)) & 0x7fffffff,
-			"y": clampf(y, 0.0, MAX_LEVEL) if y >= 0.0 else edit_level}
+			"y": clampf(y, 0.0, MAX_LEVEL) if y >= 0.0 else edit_level, "b": block if block == 0 or block == 1 else -1}
 	props[id] = o
 	_build_prop(o)
 	if fx != null and Props.light_of(kind).size() > 0:
@@ -2005,7 +2196,7 @@ func add_world_prop(v) -> void:
 func _build_prop(o: Dictionary) -> void:
 	if o["node"] != null:
 		(o["node"] as Node).queue_free()
-	var n := Props.build(o["kind"], o["spec"], material_for, int(o["seed"]))
+	var n := Models.instance(o["kind"]) if Models.is_kind(o["kind"]) else Props.build(o["kind"], o["spec"], material_for, int(o["seed"]))
 	n.position = Vector3(o["x"], o["y"], o["z"])
 	n.visible = float(o["y"]) <= levels_shown + 0.01
 	n.rotation.y = o["rot"]
@@ -2034,7 +2225,7 @@ func size_prop(id: int, size: float) -> void:
 
 
 func paint_prop(id: int, spec: Dictionary) -> void:
-	if props.has(id) and not Props.is_sprite_kind(props[id]["kind"]):
+	if props.has(id) and not Props.is_sprite_kind(props[id]["kind"]) and not Models.is_kind(props[id]["kind"]):
 		props[id]["spec"] = spec
 		_build_prop(props[id])
 
@@ -2185,9 +2376,39 @@ func prop_at(p: Vector3) -> int:
 
 # Half width and depth of an object on the ground (at least a small square).
 func _footprint(o: Dictionary) -> Vector2:
-	var solid: Array = Props.KINDS[o["kind"]]["solid"]
+	var solid := _own_solid(o)
 	var h := Vector2(solid[0], solid[1]) if solid.size() == 2 else Vector2(0.3, 0.3)
 	return Vector2(maxf(h.x, 0.2), maxf(h.y, 0.2)) * float(o["size"])
+
+
+# An object's own box [half width, half depth] ([] = none): props.gd, or a model's size.
+func _own_solid(o: Dictionary) -> Array:
+	if Models.is_kind(o["kind"]):
+		return Models.footprint(o["kind"])
+	return Props.KINDS[o["kind"]]["solid"]
+
+
+# The box that stops walking, or []: the object's own unless the DM set it ("b": 1 / 0).
+func solid_of(o: Dictionary) -> Array:
+	var b := int(o.get("b", -1))
+	if b == 0:
+		return []
+	var s := _own_solid(o)
+	return s if s.size() == 2 or b != 1 else [0.3, 0.3]
+
+
+# Whether a kind stops walking when the DM hasn't said: models do, props.gd as listed.
+func default_block(kind: String) -> bool:
+	return Models.is_kind(kind) or (Props.KINDS.has(kind) and (Props.KINDS[kind]["solid"] as Array).size() == 2)
+
+
+func blocks(id: int) -> bool:
+	return props.has(id) and solid_of(props[id]).size() == 2
+
+
+func set_prop_block(id: int, on: bool) -> void:
+	if props.has(id):
+		props[id]["b"] = -1 if on == default_block(props[id]["kind"]) else int(on)
 
 
 # ---------------- Materials ----------------
@@ -2345,7 +2566,7 @@ func _wall_gap(p: Vector3, radius: float) -> float:
 		best = minf(best, sqrt(sdx * sdx + sdz * sdz) + minf(maxf(ox, oz), 0.0) - radius)
 	# Solid objects (tables, barrels, trees) are boxes turned with the object.
 	for o in props.values():
-		var solid: Array = Props.KINDS[o["kind"]]["solid"]
+		var solid: Array = solid_of(o)
 		if solid.size() != 2 or absf(float(o["y"]) - p.y) > 1.2:
 			continue
 		var ddx := p.x - float(o["x"])
