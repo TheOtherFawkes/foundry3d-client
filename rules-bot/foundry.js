@@ -250,13 +250,14 @@ async function hideToken({ sceneId, tokenId }) {
   if (token) await token.update({ hidden: true });
 }
 
-async function rollAbility({ actorId, ability, light }) {
+async function rollAbility({ actorId, sceneId, tokenId, ability, light }) {
   if (light && typeof light === "object") {
     try { Hooks.callAll("foundry3d.lightCheck", "abilityTest", light); } catch (e) { console.warn("foundry3d.lightCheck hook failed", e); }
   }
   const allowed = ["strength", "agility", "presence", "toughness"];
   if (!allowed.includes(ability)) throw new Error("Unknown ability: " + ability);
-  const actor = game.actors.get(actorId);
+  // A possessed enemy is an unlinked token: its own copy of the actor.
+  const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
   if (!actor) throw new Error("Character not found in Foundry.");
 
   // Use the Mörk Borg system's own ability test when it is there.
@@ -506,6 +507,42 @@ async function enemyMove({ sceneId, id, x, z, rot, y }) {
     "flags.foundry3d.rot": rot,
     ...(Number.isFinite(y) ? { elevation: Math.round(y * (scene.grid.distance || 1) * 100) / 100 } : {}),
   });
+}
+
+async function possessInfo({ sceneId, tokenId }) {
+  // "Play as": a token the GM takes over. Its own actor (an unlinked enemy has
+  // its own copy), with the same character fields a joining player gets.
+  const lightOf = (tk, sc) => {
+    const per = Number(sc?.grid?.distance) || 1;
+    const l = tk?.light || {};
+    const b = Math.max(0, Number(l.bright) || 0) / per;
+    const d = Math.max(0, Number(l.dim) || 0) / per;
+    if (b <= 0 && d <= 0) return null;
+    const raw = typeof l.color === "string" ? l.color : l.color?.css || "";
+    const c = raw.replace("#", "").toLowerCase();
+    return [Math.round(b * 100) / 100, Math.round(Math.max(b, d) * 100) / 100, /^[0-9a-f]{6}$/.test(c) ? c : "ffcc88", l.negative || Number(l.luminosity) < 0 ? 1 : 0];
+  };
+  const scene = game.scenes.get(sceneId);
+  const t = scene?.tokens.get(tokenId);
+  const actor = t?.actor;
+  if (!actor) throw new Error("That token no longer exists.");
+  const abilities = {};
+  for (const key of ["strength", "agility", "presence", "toughness"]) {
+    abilities[key] = Number(actor.system?.abilities?.[key]?.value ?? 0);
+  }
+  const ws = actor.items.filter((i) => i.type === "weapon");
+  const w = ws.find((i) => i.system?.equipped) || ws[0];
+  return {
+    actorId: t.actorId,
+    character: {
+      name: t.name,
+      weapon: { name: w ? w.name : "Fists", ranged: w?.system?.weaponType === "ranged" },
+      hp: Number(actor.system?.hp?.value ?? 0),
+      maxHp: Number(actor.system?.hp?.max ?? 0),
+      abilities,
+    },
+    light: lightOf(t, scene),
+  };
 }
 
 async function enemyDelete({ sceneId, ids, sceneTag }) {
@@ -860,8 +897,9 @@ async function tokenPosition({ sceneId, tokenId }) {
 // ---------- Character sheet ----------
 
 // Everything the in-game sheet shows, as plain data.
-async function sheetData({ actorId }) {
-  const actor = game.actors.get(actorId);
+async function sheetData({ actorId, sceneId, tokenId }) {
+  // A possessed enemy is an unlinked token: its own copy of the actor.
+  const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
   if (!actor) throw new Error("Character not found in Foundry.");
   const sys = actor.system || {};
   const num = (v) => Number(v ?? 0) || 0;
@@ -919,8 +957,9 @@ async function sheetData({ actorId }) {
 
 // A sheet button. Uses the Mörk Borg system's own code where it has it (loaded
 // from the system's files, which Foundry already has in the page).
-async function sheetAction({ actorId, action }) {
-  const actor = game.actors.get(actorId);
+async function sheetAction({ actorId, sceneId, tokenId, action }) {
+  // A possessed enemy is an unlinked token: its own copy of the actor.
+  const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
   if (!actor) throw new Error("Character not found in Foundry.");
   const kind = String(action?.kind || "");
   const item = action?.itemId ? actor.items.get(String(action.itemId)) : null;
@@ -1039,8 +1078,8 @@ async function setLook({ actorId, look }) {
 
 // ---------- Macros ----------
 // A character's macros live on its actor (flag foundry3d.macros, JSON text).
-async function getMacros({ actorId }) {
-  const actor = game.actors.get(actorId);
+async function getMacros({ actorId, sceneId, tokenId }) {
+  const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
   try {
     const list = JSON.parse(actor?.getFlag("foundry3d", "macros") || "[]");
     return Array.isArray(list) ? list : [];
@@ -1049,23 +1088,24 @@ async function getMacros({ actorId }) {
   }
 }
 
-async function setMacros({ actorId, macros }) {
-  const actor = game.actors.get(actorId);
+async function setMacros({ actorId, sceneId, tokenId, macros }) {
+  const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
   if (!actor) throw new Error("Character not found in Foundry.");
   await actor.update({ "flags.foundry3d.macros": JSON.stringify(macros) });
   return true;
 }
 
-async function actorAbilities({ actorId }) {
-  const a = game.actors.get(actorId)?.system?.abilities || {};
+async function actorAbilities({ actorId, sceneId, tokenId }) {
+  const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
+  const a = actor?.system?.abilities || {};
   const out = {};
   for (const k of ["strength", "agility", "presence", "toughness"]) out[k] = Number(a[k]?.value) || 0;
   return out;
 }
 
 // The macro's result in chat: only its text, with the rolls folded underneath.
-async function macroChat({ actorId, title, lines, details }) {
-  const actor = game.actors.get(actorId);
+async function macroChat({ actorId, sceneId, tokenId, title, lines, details }) {
+  const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const content =
     `<p><b>${esc(title)}</b></p>` + lines.map((l) => `<p>${esc(l)}</p>`).join("") +
@@ -1464,6 +1504,7 @@ module.exports = {
   syncScene,
   enemyPlace,
   enemyMove,
+  possessInfo,
   enemyDelete,
   deleteScene,
   enemySetHp,

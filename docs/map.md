@@ -14,7 +14,8 @@ Where each part of the game's UI is built. The rules for the GM menus are in
 
 - `client/main.gd`: the launch screens (server, role, user), the player's own
   panels (Character, Messages, Keys), mouse-look and the player's hotkeys.
-  Creates the DM layer for a GM.
+  Creates the DM layer for a GM. Play as: the GM plays a token in first person
+  with the player screen (Return to GM button, F4).
 - `client/sheet.gd`: the character sheet (C) and the hotbar.
 - `client/sheet_import.gd`: the Import sheet window (PDF or JSON).
 - `client/macro_editor.gd`: the macro editor (M).
@@ -24,8 +25,9 @@ Where each part of the game's UI is built. The rules for the GM menus are in
 
 - `client/dm_mode.gd`: the DM layer. Top bar (Scene / Play, Select / Place /
   Paint, File menu, scene name, saved scenes), Main panel, Paint panel,
-  Objects panel, Enemies, Triggers, Turns and Keys panels; the GM hotkeys and
-  the scene's undo stack.
+  Objects panel, Enemies (with Play as), Triggers, Turns and Keys panels; the
+  GM hotkeys and the scene's undo stack. suspend()/resume() keep the GM view
+  as it was while the GM plays a character.
 - `client/dm_builder.gd`: the Structure panel (Room, Walls, Doors / Windows,
   Stairs, Roof, Floor, Terrain and their settings, wall type), the wall faces
   section of the Paint panel, and the World panel (skybox, time of day).

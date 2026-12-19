@@ -90,6 +90,12 @@ var scene_request: HTTPRequest # the scene download in progress, if any
 var scene_label: Label
 var is_dm := false
 var joined := false
+var possessing := false        # "Play as": the GM plays a token in first person (is_dm stays true)
+var possess_id := ""           # the token played
+var possess_enemy := false     # true: an enemy token; false: a joined player's character
+var possess_owner := ""        # that character's player (user id), "" for an enemy
+var gm_return_button: Button   # player HUD: back to the GM view (also F4)
+var warn_dialog: AcceptDialog  # "the player controls this character too" (dismissible)
 var start_check := false       # check our start spot once the scene has loaded
 var start_fallbacks: Array = [] # from "joined": last checkpoint, spawn point
 var waiting_for_bot := -1.0    # counts down while waiting for "joined"; -1 = not waiting
@@ -408,6 +414,9 @@ func _build_ui() -> void:
 	for ability in ABILITIES:
 		var b := _add_button(box, "Test " + ability.capitalize(), func(): _roll(ability))
 		b.focus_mode = Control.FOCUS_NONE  # keep arrow keys for movement
+	gm_return_button = _add_button(box, "Return to GM (F4)", _return_to_gm)
+	gm_return_button.focus_mode = Control.FOCUS_NONE
+	gm_return_button.visible = false  # only while the GM plays a character
 	panels.register(_panel_of(box), "player.character", "Character", box)
 	box = _make_panel(hud, false)
 	var msg_panel := _panel_of(box)
@@ -424,7 +433,7 @@ func _build_ui() -> void:
 	var keys_panel := _panel_of(box)
 	keys_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE, 12)
 	keys_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_add_label(box, "Mouse: look around   W/S: forward/back   A/D: step sideways\nTab: free the mouse for buttons (Tab again to look)\nClick an enemy to attack (aim with the centre mark)\nC: character sheet   1-0: hotbar\nM: macros   V: change your look\nF1: show, hide or reset panels")
+	_add_label(box, "Mouse: look around   W/S: forward/back   A/D: step sideways\nTab: free the mouse for buttons (Tab again to look)\nClick an enemy to attack (aim with the centre mark)\nC: character sheet   1-0: hotbar\nM: macros   V: change your look\nF1: show, hide or reset panels\nF4: back to the GM view (when the GM plays a character)")
 	panels.register(keys_panel, "player.keys", "Keys", box)
 	crosshair = Label.new()
 	crosshair.text = "+"
@@ -696,6 +705,11 @@ func _on_disconnected() -> void:
 func _leave_game(message: String) -> void:
 	joined = false
 	is_dm = false
+	possessing = false
+	possess_id = ""
+	possess_enemy = false
+	possess_owner = ""
+	gm_return_button.visible = false
 	dm.deactivate()
 	view.clear()
 	scene_label.text = ""
@@ -723,6 +737,122 @@ func _leave_game(message: String) -> void:
 	link.close()
 	connect_status.text = message
 	_show_only(connect_panel)
+
+
+# The player's own screen: character panel, sheet and hotbar, first-person camera.
+# Used when a player joins, and when the GM plays a token ("Play as").
+func _setup_player(c: Dictionary, pos: Dictionary, hotbar: String, light) -> void:
+	var a: Dictionary = c.get("abilities", {})
+	info_label.text = "%s   HP %d/%d\nSTR %+d  AGI %+d  PRE %+d  TOU %+d" % [
+		c.get("name", "?"), int(c.get("hp", 0)), int(c.get("maxHp", 0)),
+		int(a.get("strength", 0)), int(a.get("agility", 0)),
+		int(a.get("presence", 0)), int(a.get("toughness", 0))]
+	token_label.text = str(c.get("name", ""))
+	var w = c.get("weapon")
+	if w is Dictionary:
+		weapon = {"name": str(w.get("name", "Fists")), "ranged": bool(w.get("ranged", false))}
+	token.position = Vector3(float(pos.get("x", 0.0)), float(pos.get("y", 0.0)), float(pos.get("z", 0.0)))
+	token.rotation.y = 0.0
+	view.fx.set_carried("me", token, light)
+	# First person: our own body would block the camera, so it stays hidden.
+	token.visible = false
+	last_sent = Vector2(token.position.x, token.position.z)
+	last_sent_yaw = 0.0
+	panels.role = "player"
+	sheet.start(hotbar)
+	_send({"type": "sheet-get"})
+	send_timer = 0.0
+	sample_timer = 0.0
+	path_buffer.clear()
+	roll_label.text = ""
+	joined = true
+	_update_camera()
+	_show_only(hud)
+
+
+# True while this screen plays a character: a player, or the GM during Play as.
+func _playing() -> bool:
+	return not is_dm or possessing
+
+
+# "Play as": the GM plays a token in first person. The DM layer waits, untouched,
+# until the GM comes back (Return to GM or F4). is_dm stays true.
+func _start_possession(msg: Dictionary) -> void:
+	possessing = true
+	possess_id = str(msg.get("tokenId", ""))
+	possess_enemy = bool(msg.get("enemy", false))
+	possess_owner = str(msg.get("ownerId", ""))
+	dm.suspend()
+	look_mode = true
+	look_pitch = 0.0
+	turn_used = 0.0
+	turn_attacked = false
+	turn_waiting = false
+	attack_wait = 0.0
+	var c: Dictionary = msg["character"] if msg.get("character") is Dictionary else {}
+	var pos: Dictionary = msg["position"] if msg.get("position") is Dictionary else {}
+	_setup_player(c, pos, _hotbar_path(str(msg.get("hotbar", ""))), msg.get("light"))
+	token.rotation.y = float(msg.get("rot", 0.0))
+	last_sent_yaw = token.rotation.y
+	last_sent_y = token.position.y
+	_update_camera()
+	gm_return_button.visible = true
+	roll_label.text = "Playing as %s. Return to GM (F4) goes back." % str(c.get("name", "?"))
+	if warn_dialog != null and is_instance_valid(warn_dialog):
+		warn_dialog.queue_free()
+	warn_dialog = null
+	var warn := str(msg.get("warning", ""))
+	if warn != "":
+		warn_dialog = AcceptDialog.new()
+		warn_dialog.title = "Play as"
+		warn_dialog.dialog_text = warn
+		hud.add_child(warn_dialog)
+		warn_dialog.popup_centered()
+
+
+func _warning_open() -> bool:
+	return warn_dialog != null and is_instance_valid(warn_dialog) and warn_dialog.visible
+
+
+# Return to GM button or F4: our last steps go first, then the bot lets go.
+func _return_to_gm() -> void:
+	if not possessing:
+		return
+	_send_path(true)
+	_send({"type": "unpossess"})
+	_end_possession("")
+
+
+# Back to the GM view: camera, mode, tool and selection as the GM left them.
+func _end_possession(reason: String) -> void:
+	possessing = false
+	if enemies.has(possess_id):
+		(enemies[possess_id]["node"] as Node3D).visible = true
+	if others.has(possess_owner):
+		(others[possess_owner]["node"] as Node3D).visible = true
+	possess_id = ""
+	possess_enemy = false
+	possess_owner = ""
+	if warn_dialog != null and is_instance_valid(warn_dialog):
+		warn_dialog.queue_free()
+	warn_dialog = null
+	sheet.stop()
+	macro_editor.close()
+	view.fx.set_carried("me", null, null)
+	token.visible = false
+	my_turn = false
+	turn_waiting = false
+	if move_ring != null:
+		move_ring.visible = false
+	_update_turn_label()
+	path_buffer.clear()
+	gm_return_button.visible = false
+	look_pitch = 0.0
+	panels.role = "dm"
+	_show_only(null)
+	dm.resume()
+	if reason != "":
+		dm.show_error(reason)
 
 
 # Messages to the bot carry our Foundry user id so it knows who is asking.
@@ -753,40 +883,20 @@ func _on_module_message(msg: Dictionary) -> void:
 				view.fx.apply_env()
 				dm.activate(str(msg.get("name", "")))
 				return
-			var c: Dictionary = msg.get("character", {})
-			var pos: Dictionary = msg.get("position", {})
-			var a: Dictionary = c.get("abilities", {})
-			info_label.text = "%s   HP %d/%d\nSTR %+d  AGI %+d  PRE %+d  TOU %+d" % [
-				c.get("name", "?"), int(c.get("hp", 0)), int(c.get("maxHp", 0)),
-				int(a.get("strength", 0)), int(a.get("agility", 0)),
-				int(a.get("presence", 0)), int(a.get("toughness", 0))]
-			token_label.text = str(c.get("name", ""))
-			var w = c.get("weapon")
-			if w is Dictionary:
-				weapon = {"name": str(w.get("name", "Fists")), "ranged": bool(w.get("ranged", false))}
-			token.position = Vector3(float(pos.get("x", 0.0)), float(pos.get("y", 0.0)), float(pos.get("z", 0.0)))
-			token.rotation.y = 0.0
 			var fb = msg.get("fallbacks", [])
 			start_fallbacks = fb if fb is Array else []
 			view.fx.dm = false
 			view.fx.show_marks = false
 			view.fx.set_vision(msg.get("vision"))
-			view.fx.set_carried("me", token, msg.get("light"))
 			start_check = true
-			# First person: our own body would block the camera, so it stays hidden.
-			token.visible = false
-			last_sent = Vector2(token.position.x, token.position.z)
-			last_sent_yaw = 0.0
-			panels.role = "player"
-			sheet.start(_hotbar_path(str(c.get("name", ""))))
-			_send({"type": "sheet-get"})
-			send_timer = 0.0
-			sample_timer = 0.0
-			path_buffer.clear()
-			roll_label.text = ""
-			joined = true
-			_update_camera()
-			_show_only(hud)
+			var c: Dictionary = msg.get("character", {})
+			_setup_player(c, msg.get("position", {}), _hotbar_path(str(c.get("name", ""))), msg.get("light"))
+		"possessed":
+			if is_dm and joined and not possessing:
+				_start_possession(msg)
+		"unpossessed":
+			if possessing:
+				_end_possession(str(msg.get("reason", "")))
 		"positions":
 			if joined:
 				_update_others(msg.get("players", []))
@@ -823,23 +933,23 @@ func _on_module_message(msg: Dictionary) -> void:
 			if joined and not is_dm:
 				_fetch_scene(msg)
 		"roll":
-			if is_dm:
+			if not _playing():
 				return
 			var total = msg.get("total")
 			var result := "see Foundry chat" if total == null else str(int(total))
 			roll_label.text = "Test %s: %s\n(%s)" % [
 				str(msg.get("ability", "")).capitalize(), result, msg.get("formula", "")]
 		"sheet":
-			if joined and not is_dm and msg.get("sheet") is Dictionary:
+			if joined and _playing() and msg.get("sheet") is Dictionary:
 				_on_sheet(msg["sheet"])
 		"sheet-result":
-			if joined and not is_dm:
+			if joined and _playing():
 				roll_label.text = str(msg.get("text", ""))
 				sheet.set_status(str(msg.get("text", "")))
 		"turn-state":
 			_on_turn_state(msg)
 		"turn-reset":
-			if joined and not is_dm:
+			if joined and _playing():
 				_on_turn_reset(msg)
 		"teleport":
 			if joined:
@@ -849,7 +959,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			if is_dm:
 				dm.on_message(msg)
 		"macro-list", "macro-checked":
-			if joined and not is_dm:
+			if joined and _playing():
 				macro_editor.on_message(msg)
 		"import-preview", "import-done":
 			if joined and not is_dm:
@@ -954,7 +1064,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				if not is_dm:
 					view.add_world_prop(msg["prop"])
 		"door-locked":
-			if joined and not is_dm:
+			if joined and _playing():
 				roll_label.text = "It's locked."
 				sounds.play("click")
 		"trigger-say":
@@ -970,7 +1080,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			if is_dm:
 				dm.show_error(text)
 				dm.uploader.on_error()
-			elif joined:
+			if joined and _playing():
 				roll_label.text = text
 				sheet.set_status(text)
 				sheet_import.on_error(text)
@@ -979,7 +1089,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				if look_saving:
 					look_saving = false
 					look_editor.set_status(text)
-			else:
+			elif not joined:
 				user_status.text = text
 
 
@@ -1123,8 +1233,14 @@ func _process(delta: float) -> void:
 	if attack_wait > 0.0:
 		attack_wait -= delta
 
+	if possessing:
+		# The body we play would block our own view: hidden on this screen only.
+		if enemies.has(possess_id):
+			(enemies[possess_id]["node"] as Node3D).visible = false
+		if others.has(possess_owner):
+			(others[possess_owner]["node"] as Node3D).visible = false
 	_update_mouse_capture()
-	if not joined or is_dm:
+	if not joined or not _playing():
 		return  # the DM layer moves its own camera
 
 	if look_editor.is_open():
@@ -1436,7 +1552,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		roll_label.text = "Graphics: " + ["low", "medium", "high"][view.fx.quality]
 		get_viewport().set_input_as_handled()
 		return
-	if not joined or is_dm:
+	if possessing and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F4 \
+			and not _typing_in_field():
+		_return_to_gm()
+		get_viewport().set_input_as_handled()
+		return
+	if not joined or not _playing():
 		return
 	if not look_editor.is_open() and _look_input(event):
 		get_viewport().set_input_as_handled()
@@ -1450,7 +1571,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			preview_yaw += event.relative.x * 0.01  # drag to turn the character
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.physical_keycode == KEY_V:
+		if event.physical_keycode == KEY_V and not possessing:
 			_open_look_editor()
 			get_viewport().set_input_as_handled()
 			return
@@ -1508,6 +1629,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		# With mouse-look on, aim with the centre of the screen.
 		var at: Vector2 = get_viewport().get_visible_rect().size / 2.0 \
 				if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else event.position
+		if possessing and possess_enemy:
+			# An enemy the GM plays attacks players, the enemy way.
+			var uid := _player_at(at)
+			if uid != "":
+				_try_attack_player(uid)
+				get_viewport().set_input_as_handled()
+			return
 		var id := _enemy_at(at)
 		if id != "":
 			_try_attack(id)
@@ -1552,7 +1680,7 @@ func _update_use_hint() -> void:
 	if use_label == null:
 		return
 	var text := ""
-	if joined and not is_dm and hud.visible:
+	if joined and _playing() and hud.visible:
 		var di := view.usable_door_near(Vector2(token.position.x, token.position.z), 1.6, token.position.y)
 		if di >= 0:
 			var key := view.door_key(di)
@@ -1575,6 +1703,8 @@ func _enemy_at(screen: Vector2) -> String:
 	var best := ""
 	var best_depth := INF
 	for id in enemies:
+		if possessing and id == possess_id:
+			continue  # the enemy we play
 		var node: Node3D = enemies[id]["node"]
 		var feet := node.position
 		var head := node.position + Vector3(0, 1.0, 0)
@@ -1590,6 +1720,54 @@ func _enemy_at(screen: Vector2) -> String:
 			best_depth = depth
 			best = id
 	return best
+
+
+# The other player under the mouse, or "" (same box test as _enemy_at).
+func _player_at(screen: Vector2) -> String:
+	var best := ""
+	var best_depth := INF
+	for id in others:
+		if possessing and id == possess_owner:
+			continue
+		var node: Node3D = others[id]["node"]
+		var feet := node.position
+		var head := node.position + Vector3(0, 1.0, 0)
+		if camera.is_position_behind(feet) or camera.is_position_behind(head):
+			continue
+		var a := camera.unproject_position(feet)
+		var b := camera.unproject_position(head)
+		var half_w := absf(a.y - b.y) * 0.35
+		if screen.y > a.y or screen.y < b.y or absf(screen.x - a.x) > half_w:
+			continue
+		var depth := camera.global_position.distance_to(feet)
+		if depth < best_depth:
+			best_depth = depth
+			best = id
+	return best
+
+
+# Play as an enemy: attack a player next to us (the bot runs the enemy attack; they defend).
+func _try_attack_player(uid: String) -> void:
+	if turn_active and not my_turn:
+		roll_label.text = "Wait for your turn."
+		return
+	if turn_active and turn_attacked:
+		roll_label.text = "You already attacked this turn. Enter ends your turn."
+		return
+	if attack_wait > 0.0:
+		return
+	var me := token.position
+	var them: Vector3 = (others[uid]["node"] as Node3D).position
+	var who := str(others[uid].get("name", "them"))
+	if Vector2(me.x, me.z).distance_to(Vector2(them.x, them.z)) > MELEE_REACH:
+		roll_label.text = "Too far away. Get next to %s to attack." % who
+		return
+	if view.blocks_line(me, them):
+		roll_label.text = "A wall is in the way."
+		return
+	attack_wait = 5.0  # until the result arrives (or an error)
+	roll_label.text = "Attacking %s ..." % who
+	_send({"type": "attack", "targetUserId": uid, "light": light_pair(me, them)})
 
 
 func _try_attack(id: String) -> void:
@@ -1639,7 +1817,8 @@ func _on_attack_result(msg: Dictionary) -> void:
 	var attacker_pos = null      # where the attacker stands
 	var launch = null            # where a projectile starts
 	var windup := 0.3            # time for the attack animation to swing or shoot
-	if attacker_id == link.user_id:
+	# Ours: our own character, or the character the GM plays (Play as).
+	if attacker_id == link.user_id or (possessing and not possess_enemy and attacker_id == possess_owner):
 		attacker_pos = token.position
 		# First person: from just below and right of our eyes.
 		launch = camera.global_position + camera.global_transform.basis * Vector3(0.15, -0.2, -0.3)
@@ -1711,6 +1890,14 @@ func _on_attack_result(msg: Dictionary) -> void:
 func _on_enemy_attack(msg: Dictionary) -> void:
 	if is_dm:
 		dm.on_message(msg)
+	if possessing and str(msg.get("enemyId", "")) == possess_id:
+		# Our own attack, as the enemy the GM plays.
+		attack_wait = ATTACK_COOLDOWN
+		if turn_active and my_turn:
+			turn_attacked = true
+			_update_turn_label()
+		roll_label.text = "Attack %s: %s" % [msg.get("targetName", "?"),
+			("hit, %d damage (HP %d)" % [int(msg.get("damage", 0)), int(msg.get("hp", 0))]) if bool(msg.get("hit", false)) else "they defend"]
 	var en = enemies.get(str(msg.get("enemyId", "")))
 	var uid := str(msg.get("targetUserId", ""))
 	var target_pos = null
@@ -1865,7 +2052,7 @@ func _on_turn_state(msg: Dictionary) -> void:
 	if not cur is Dictionary:
 		cur = {}
 	var was_mine := my_turn
-	my_turn = turn_active and not is_dm and str(cur.get("userId", "")) == link.user_id and link.user_id != ""
+	my_turn = turn_active and _is_current(cur)
 	var new_id := int(msg.get("turnId", -1))
 	if my_turn and (new_id != turn_id or not was_mine):
 		turn_used = 0.0  # a fresh turn
@@ -1883,6 +2070,15 @@ func _on_turn_state(msg: Dictionary) -> void:
 
 
 var _turn_text := ""
+
+
+# Whether the turn named in turn-state is ours: our character, or the token the GM plays.
+func _is_current(cur: Dictionary) -> bool:
+	if possessing:
+		if possess_enemy:
+			return str(cur.get("kind", "")) == "enemy" and str(cur.get("id", "")) == possess_id
+		return str(cur.get("kind", "")) == "player" and str(cur.get("userId", "")) == possess_owner
+	return not is_dm and link.user_id != "" and str(cur.get("userId", "")) == link.user_id
 
 
 func _update_turn_label() -> void:
@@ -1924,7 +2120,7 @@ func _landing(msg: Dictionary) -> Vector3:
 # Someone jumped (a reset turn): snap them there instead of walking.
 func _on_teleport(msg: Dictionary) -> void:
 	var id := str(msg.get("userId", ""))
-	if id == link.user_id and not is_dm:
+	if (id == link.user_id and not is_dm) or (possessing and not possess_enemy and id == possess_owner):
 		# A trigger moved us (a reset turn sends turn-reset as well).
 		token.position = _landing(msg)
 		path_buffer.clear()
@@ -2026,7 +2222,7 @@ func _hotbar_path(character: String) -> String:
 # Tab switches mouse-look on and off. Caught here, before the buttons: Godot
 # would otherwise spend Tab on moving keyboard focus between controls.
 func _input(event: InputEvent) -> void:
-	if not joined or is_dm or look_editor.is_open() or not event is InputEventKey or not event.pressed \
+	if not joined or not _playing() or look_editor.is_open() or not event is InputEventKey or not event.pressed \
 			or event.echo or event.physical_keycode != KEY_TAB:
 		return
 	if _typing_in_field():
@@ -2062,7 +2258,7 @@ func _look_input(event: InputEvent) -> bool:
 # The mouse is captured only while playing with mouse-look on and nothing
 # needs it: no window open, no typing, the panel menu shut.
 func _update_mouse_capture() -> void:
-	var want: bool = joined and not is_dm and look_mode and not look_editor.is_open() and not sheet.is_open() \
+	var want: bool = joined and _playing() and look_mode and not look_editor.is_open() and not sheet.is_open() and not _warning_open() \
 			and not macro_editor.is_open() and not sheet_import.is_open() and not panels.menu.visible \
 			and get_window().has_focus()
 	var f := get_viewport().gui_get_focus_owner()

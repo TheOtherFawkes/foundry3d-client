@@ -216,6 +216,9 @@ function send(data) {
 // ---------- Players ----------
 
 const sessions = new Map(); // Foundry user id -> { actorId, sceneId, tokenId, character }
+// "Play as": GM user id -> the token they play, shaped like a session plus
+// { enemy, ownerId } (ownerId = the joined player whose character it is, else null).
+const possessed = new Map();
 let syncSceneId = null; // the blank Foundry scene that holds every token
 
 // Enemy kinds the DM can place. Each becomes a Mörk Borg creature actor in Foundry
@@ -825,7 +828,7 @@ async function handle(from, msg) {
         break;
       }
       case "move": {
-        const s = sessions.get(from);
+        const s = actingSession(from);
         if (!s) throw new Error("Join first.");
         const x = Number(msg.x), z = Number(msg.z);
         if (!Number.isFinite(x) || !Number.isFinite(z)) throw new Error("Bad position.");
@@ -842,27 +845,36 @@ async function handle(from, msg) {
           // faces and their height (levels, ramps).
           .map((p) => (Number.isFinite(p[3]) ? [p[0], p[1], Number.isFinite(p[2]) ? p[2] : 0, Math.max(0, Math.min(40, p[3]))]
             : Number.isFinite(p[2]) ? p.slice(0, 3) : p.slice(0, 2)).map((n) => Math.round(n * 100) / 100));
-        if (points.length > 0) send({ to: "all", type: "path", userId: from, points });
+        if (points.length > 0) {
+          // A possessed enemy walks the enemy way; a character the player way.
+          if (s.enemy) send({ to: "all", type: "enemy-path", id: s.tokenId, points: points.map((p) => [p[0], p[1]]) });
+          else send({ to: "all", type: "path", userId: s.ownerId || from, points });
+        }
         const y = Number.isFinite(Number(msg.y)) ? Math.max(0, Math.min(40, Number(msg.y))) : undefined;
+        const last = points.length > 0 ? points[points.length - 1] : null;
+        if (last && last.length >= 3) s.rot = last[2]; // which way a possessed enemy faces
         pendingMoves.set(from, { x, z, y });
         s.at = { x, z, y }; // last known spot, for USES triggers and SPAWN/PLACE at the player
-        reachCheckpoint(s, checkpointAt(x, z, y));
+        const owner = s.ownerId ? sessions.get(s.ownerId) : null;
+        if (owner) owner.at = s.at; // the GM walks a joined player's character
+        if (!s.enemy) reachCheckpoint(owner || s, checkpointAt(x, z, y));
         // Every recorded step counts, so a quick dash can't skip over a trigger.
-        const who = { kind: "player", userId: from, name: s.character.name };
+        const who = whoOf(from, s);
+        const key = actorKey(from, s);
         // A trigger that teleports them stops the rest of this batch counting.
         const jumped = teleportedAt.get(from);
         for (const p of points.concat([[x, z]])) {
           if (teleportedAt.get(from) !== jumped) break;
-          zoneUpdate(playerKey(from), p[0], p[1], who);
+          zoneUpdate(key, p[0], p[1], who);
         }
         break;
       }
       case "roll": {
-        const s = sessions.get(from);
+        const s = actingSession(from);
         if (!s) throw new Error("Join first.");
         if (!mayAct(from)) throw new Error("Wait for your turn.");
         const lt = msg.light && typeof msg.light === "object" ? lightInfo({ a: msg.light.a, b: msg.light.a, los: true, dist: 0 }, s.vision, s.vision) : null;
-        const r = await foundry(F.rollAbility, { actorId: s.actorId, ability: String(msg.ability),
+        const r = await foundry(F.rollAbility, { ...actorRef(s), ability: String(msg.ability),
           light: lt ? { lighting: lt.lighting, self: { light: lt.attacker.light } } : null });
         send({ to: from, type: "roll", ...r });
         break;
@@ -944,6 +956,7 @@ async function handle(from, msg) {
         await loadLoot();
         send(lootMessage("all"));
         if (sceneChanged && shownSpawn) await sendAllToSpawn();
+        if (sceneChanged) for (const gm of [...possessed.keys()]) endPossession(gm, "The players were shown another scene.");
         send({ to: from, type: "scene-shown", name: fileName });
         break;
       }
@@ -952,11 +965,12 @@ async function handle(from, msg) {
         const key = String(msg.key || "").slice(0, 30);
         const d = shownDoors.get(key);
         if (!d || d.kind === 0) throw new Error("There is no door there.");
-        const isDm = dms.has(from);
-        if (!isDm && !sessions.has(from)) break;
+        // A GM playing a character opens doors by that character's rules.
+        const isDm = dms.has(from) && !possessed.has(from);
+        if (!isDm && !actingSession(from)) break;
         if (!isDm) {
           // Players must stand near the door (and on its level).
-          const s = sessions.get(from);
+          const s = actingSession(from);
           const at = s.at || s.position;
           if (!at || Math.hypot(at.x - d.x, at.z - d.z) > 2.5 || Math.abs((at.y || 0) - d.y) > 1.5) break;
         }
@@ -969,9 +983,9 @@ async function handle(from, msg) {
       }
       case "use": {
         // A player pressed E inside a zone that has a WHEN ... USES trigger.
-        const s = sessions.get(from);
+        const s = actingSession(from);
         if (!s) throw new Error("Join first.");
-        const inside = zoneState.get(playerKey(from));
+        const inside = zoneState.get(actorKey(from, s));
         if (!inside) break;
         const at = s.at || s.position || null;
         if (!at) break;
@@ -980,13 +994,13 @@ async function handle(from, msg) {
         // One use per player every 0.7 s, and never while the same trigger still runs for them.
         if (Date.now() - (s.lastUse || 0) < 700) break;
         s.lastUse = Date.now();
-        const who = { kind: "player", userId: from, name: s.character.name };
+        const who = whoOf(from, s);
         for (const t of logic.triggers) {
           if (t.program.on !== "uses" || !inside.has(t.id)) continue;
           const runKey = t.id + "|" + from;
           if (usesRunning.has(runKey)) continue;
           usesRunning.add(runKey);
-          fireTrigger(t, playerKey(from), { ...who }, x, z)
+          fireTrigger(t, actorKey(from, s), { ...who }, x, z)
             .catch((e) => console.error(`Trigger '${t.name}' failed: ${e.message}`))
             .finally(() => usesRunning.delete(runKey));
         }
@@ -1015,8 +1029,19 @@ async function handle(from, msg) {
         break;
       }
       case "attack": {
-        const s = sessions.get(from);
+        const s = actingSession(from);
         if (!s) throw new Error("Join first.");
+        if (s.enemy) {
+          // A possessed enemy attacks a player the enemy way (the player defends).
+          if (!mayAct(from)) throw new Error("Wait for your turn.");
+          const notes = [];
+          const at = s.at || { x: 0, z: 0 };
+          await enemyAttack(s.tokenId, s.character.name, { x: Math.round(at.x), z: Math.round(at.z) },
+            String(msg.targetUserId || ""), notes, msg.light);
+          if (notes.length) send({ to: from, type: "error", message: notes.join(" ") });
+          await broadcastPositions();
+          break;
+        }
         const targetId = String(msg.targetId || "");
         const facing = Number(msg.facing);
         if (!mayAct(from)) throw new Error("Wait for your turn.");
@@ -1040,11 +1065,11 @@ async function handle(from, msg) {
         const attackId = String(nextAttackId++);
         attackLog.set(attackId, {
           targetId, damage: r.hpBefore - r.hp, attacker: s.character.name, targetName: r.targetName,
-          userId: from, turnId: turn ? turn.turnId : null,
+          userId: s.ownerId || from, // whose character attacked (Play as: its player) turnId: turn ? turn.turnId : null,
         });
         if (attackLog.size > 50) attackLog.delete(attackLog.keys().next().value);
         console.log(`${s.character.name} attacks ${r.targetName}: ${r.hit ? "hit for " + r.damage : "miss"}`);
-        send({ to: "all", type: "attack-result", attackId, attackerId: from, attackerName: s.character.name, ...r });
+        send({ to: "all", type: "attack-result", attackId, attackerId: s.ownerId || from, attackerName: s.character.name, ...r });
         break;
       }
       case "look-set": {
@@ -1065,14 +1090,14 @@ async function handle(from, msg) {
         break;
       }
       case "sheet-get": {
-        const s = sessions.get(from);
+        const s = actingSession(from);
         if (!s) throw new Error("Join first.");
-        send({ to: from, type: "sheet", sheet: await foundry(F.sheetData, { actorId: s.actorId }) });
+        send({ to: from, type: "sheet", sheet: await foundry(F.sheetData, actorRef(s)) });
         break;
       }
       case "sheet-action": {
         // A button on the character sheet (or the hotbar). Locked off-turn.
-        const s = sessions.get(from);
+        const s = actingSession(from);
         if (!s) throw new Error("Join first.");
         if (!mayAct(from)) throw new Error("Wait for your turn.");
         const a = msg.action && typeof msg.action === "object" ? msg.action : {};
@@ -1083,10 +1108,10 @@ async function handle(from, msg) {
         };
         let result;
         try {
-          result = await foundry(F.sheetAction, { actorId: s.actorId, action });
+          result = await foundry(F.sheetAction, { ...actorRef(s), action });
         } finally {
           // The sheet changes either way (or shows why not): send it fresh.
-          const sheet = await foundry(F.sheetData, { actorId: s.actorId }).catch(() => null);
+          const sheet = await foundry(F.sheetData, actorRef(s)).catch(() => null);
           if (sheet) send({ to: from, type: "sheet", sheet });
         }
         send({ to: from, type: "sheet-result", text: result.text });
@@ -1109,16 +1134,25 @@ async function handle(from, msg) {
         break;
       }
       case "turn-end": {
-        // A player ends their own turn.
-        if (!turn || !turn.player || turn.player.userId !== from) throw new Error("It isn't your turn.");
-        await nextTurn(from);
+        // A player ends their own turn (or the GM the turn of what they play).
+        const p = possessed.get(from);
+        if (p && p.enemy) {
+          if (!turn || !turn.enemy || turn.enemy.id !== p.tokenId) throw new Error("It isn't your turn.");
+          await nextTurn(null, p.tokenId);
+          break;
+        }
+        const uid = p ? p.ownerId : from;
+        if (!turn || !turn.player || turn.player.userId !== uid) throw new Error("It isn't your turn.");
+        await nextTurn(uid);
         break;
       }
       case "turn-reset": {
-        const s = sessions.get(from);
+        const s = actingSession(from);
         if (!s) throw new Error("Join first.");
+        if (s.enemy) throw new Error("An enemy's turn can't be reset.");
+        const uid = s.ownerId || from; // whose character it is
         const start = await withTurnLock(async () => {
-          if (!turn || !turn.player || turn.player.userId !== from) throw new Error("It isn't your turn.");
+          if (!turn || !turn.player || turn.player.userId !== uid) throw new Error("It isn't your turn.");
           const p = turn.player;
           // Their character: HP, items, everything as at the start of the turn.
           await foundry(F.actorRestore, { actorId: s.actorId, snap: p.snap });
@@ -1131,6 +1165,7 @@ async function handle(from, msg) {
           }
           // Back to where they stood.
           pendingMoves.delete(from);
+          pendingMoves.delete(uid);
           await foundry(F.moveToken, { scene: shownName(), sceneId: s.sceneId, tokenId: s.tokenId, x: p.start.x, z: p.start.z, y: p.start.y });
           p.attacked = false;
           // Items picked up this turn go back on the floor (the restore took them away again).
@@ -1145,7 +1180,7 @@ async function handle(from, msg) {
           if (back) await lootChanged();
           // Attacks of this turn are undone already: the DM can't undo them again.
           for (const [id, a] of [...attackLog]) {
-            if (a.userId === from && a.turnId === turn.turnId) attackLog.delete(id);
+            if (a.userId === uid && a.turnId === turn.turnId) attackLog.delete(id);
           }
           await foundry(
             ({ text }) => ChatMessage.create({ content: `<p>${text}</p>` }),
@@ -1153,15 +1188,64 @@ async function handle(from, msg) {
           );
           return p.start;
         });
-        zoneUpdate(playerKey(from), start.x, start.z, null);
+        zoneUpdate(playerKey(uid), start.x, start.z, null);
         teleportedAt.set(from, Date.now());
-        send({ to: "all", type: "teleport", userId: from, x: start.x, z: start.z, y: start.y || 0 });
+        teleportedAt.set(uid, Date.now());
+        send({ to: "all", type: "teleport", userId: uid, x: start.x, z: start.z, y: start.y || 0 });
         send({ to: from, type: "turn-reset", x: start.x, z: start.z, y: start.y || 0 });
         broadcastTurn();
         await broadcastPositions();
         break;
       }
 
+      case "possess": {
+        // "Play as": the GM takes over one token of the shown scene (an enemy or
+        // a joined player's character) and plays it by the usual rules.
+        requireDm(from);
+        if (!currentScene) throw new Error("Show a scene to the players first.");
+        // A player character is picked by its player (the GM client knows them by user id).
+        const byUser = sessions.get(String(msg.userId || ""));
+        const tokenId = byUser ? byUser.tokenId : String(msg.tokenId || "");
+        await flushMoves(); // a token played until now keeps its last steps
+        possessed.delete(from);
+        const [ownerId, owner] = sessionByToken(tokenId);
+        let p;
+        if (owner) {
+          p = {
+            actorId: owner.actorId, sceneId: owner.sceneId, tokenId, character: owner.character,
+            enemy: false, ownerId, at: owner.at || owner.position, vision: owner.vision, light: owner.light || null,
+            look: owner.look || null, model: "", kind: "",
+          };
+        } else {
+          const e = (await shownEnemies()).find((en) => en.id === tokenId);
+          if (!e) throw new Error("That character isn't in the scene the players see.");
+          if (e.dead) throw new Error(e.name + " is dead.");
+          const info = await foundry(F.possessInfo, { sceneId: syncSceneId, tokenId });
+          p = {
+            actorId: info.actorId, sceneId: syncSceneId, tokenId, character: info.character,
+            enemy: true, ownerId: null, at: { x: e.x, z: e.z, y: e.y }, rot: Number(e.rot) || 0,
+            vision: (await foundry(F.tokenVision, { sceneId: syncSceneId, tokenId }).catch(() => null)) || { mode: "basic", range: 0, senses: 0 },
+            light: info.light, look: null, model: e.model || "", kind: e.type || "",
+          };
+        }
+        possessed.set(from, p);
+        console.log("DM plays as " + p.character.name);
+        send({
+          to: from, type: "possessed", tokenId, enemy: p.enemy, ownerId: p.ownerId || "",
+          character: p.character, position: p.at || { x: 0, z: 0, y: 0 }, rot: p.rot || 0,
+          vision: p.vision, light: p.light, look: p.look, model: p.model, kind: p.kind,
+          hotbar: "actor_" + p.actorId,
+          warning: owner ? `${p.character.name}'s player is in the game too: both of you control this character.` : "",
+        });
+        send(turnStateMessage(from));
+        break;
+      }
+      case "unpossess": {
+        requireDm(from);
+        await flushMoves(); // the last steps land before the GM lets go
+        endPossession(from, "");
+        break;
+      }
       case "enemy-types": {
         requireDm(from);
         send({
@@ -1260,8 +1344,9 @@ async function handle(from, msg) {
       }
       case "loot-take": {
         // A player presses E next to an item lying in the scene.
-        const s = sessions.get(from);
+        const s = actingSession(from);
         if (!s) throw new Error("Join first.");
+        if (s.enemy) throw new Error("Enemies don't pick up items.");
         const i = sceneLoot.findIndex((l) => l.id === String(msg.id));
         if (i < 0) break; // someone was quicker
         const l = sceneLoot[i];
@@ -1273,7 +1358,7 @@ async function handle(from, msg) {
         // otherwise hand it out and leave it lying too).
         sceneLoot.splice(i, 1);
         await lootChanged();
-        if (turn && turn.player && turn.player.userId === from) turn.player.lootTaken.push({ l, scene: currentScene ? currentScene.name : "" });
+        if (turn && turn.player && turn.player.userId === (s.ownerId || from)) turn.player.lootTaken.push({ l, scene: currentScene ? currentScene.name : "" });
         await giveTo(from, s, l.ref, l.count, "Picked up");
         break;
       }
@@ -1299,6 +1384,9 @@ async function handle(from, msg) {
           ids,
           sceneTag: currentScene ? currentScene.name : "",
         });
+        for (const [gm, p] of [...possessed]) {
+          if (p.enemy && (!ids || ids.includes(p.tokenId))) endPossession(gm, "That enemy was removed.");
+        }
         await broadcastPositions();
         break;
       }
@@ -1319,9 +1407,9 @@ async function handle(from, msg) {
         break;
       }
       case "macro-list": {
-        const s = sessions.get(from);
+        const s = actingSession(from);
         if (!s) throw new Error("Join first.");
-        const macros = Mac.cleanMacros(await foundry(F.getMacros, { actorId: s.actorId }));
+        const macros = Mac.cleanMacros(await foundry(F.getMacros, actorRef(s)));
         send({ to: from, type: "macro-list", macros, example: Mac.EXAMPLE });
         break;
       }
@@ -1332,11 +1420,11 @@ async function handle(from, msg) {
       }
       case "macro-save": {
         // Saves one macro (new or changed) or, with delete, removes it.
-        const s = sessions.get(from);
+        const s = actingSession(from);
         if (!s) throw new Error("Join first.");
         if (Date.now() - (s.macroSavedAt || 0) < 1000) throw new Error("Wait a moment before saving again.");
         s.macroSavedAt = Date.now();
-        let macros = Mac.cleanMacros(await foundry(F.getMacros, { actorId: s.actorId }));
+        let macros = Mac.cleanMacros(await foundry(F.getMacros, actorRef(s)));
         const m = Mac.cleanMacros([msg.macro])[0];
         if (!m) throw new Error("A macro needs a name.");
         const errors = msg.delete ? [] : Mac.parseMacro(m.script).errors;
@@ -1350,24 +1438,24 @@ async function handle(from, msg) {
             throw new Error(`All your macros together can be at most ${Mac.MAX_TOTAL} characters.`);
           }
         }
-        await foundry(F.setMacros, { actorId: s.actorId, macros });
+        await foundry(F.setMacros, { ...actorRef(s), macros });
         send({ to: from, type: "macro-list", macros, example: Mac.EXAMPLE, saved: msg.delete ? "" : m.id, deleted: !!msg.delete, errors });
         break;
       }
       case "macro-run": {
-        const s = sessions.get(from);
+        const s = actingSession(from);
         if (!s) throw new Error("Join first.");
         if (!mayAct(from)) throw new Error("Wait for your turn.");
         if (Date.now() - (s.macroRanAt || 0) < 1000) throw new Error("Wait a moment before the next macro.");
         s.macroRanAt = Date.now();
-        const macros = Mac.cleanMacros(await foundry(F.getMacros, { actorId: s.actorId }));
+        const macros = Mac.cleanMacros(await foundry(F.getMacros, actorRef(s)));
         const m = macros.find((x) => x.id === String(msg.id || ""));
         if (!m) throw new Error("That macro no longer exists.");
         const p = Mac.parseMacro(m.script);
         if (!p.ok) throw new Error(`Macro "${m.name}" has errors: ${p.errors[0]}`);
-        const abilities = await foundry(F.actorAbilities, { actorId: s.actorId });
+        const abilities = await foundry(F.actorAbilities, actorRef(s));
         const r = Mac.runMacro(p.prog, abilities);
-        await foundry(F.macroChat, { actorId: s.actorId, title: `${s.character.name}: ${m.name}`, lines: r.lines, details: r.details });
+        await foundry(F.macroChat, { ...actorRef(s), title: `${s.character.name}: ${m.name}`, lines: r.lines, details: r.details });
         send({ to: "all", type: "macro-result", userId: from, name: s.character.name, macro: m.name, lines: r.lines });
         break;
       }
@@ -1608,6 +1696,34 @@ function sessionByToken(tokenId) {
   return [null, null];
 }
 
+// "Play as": what a user acts as. The GM's possessed token, else their own character.
+function actingSession(userId) {
+  return possessed.get(userId) || sessions.get(userId);
+}
+
+// The actor for Foundry calls. A possessed enemy is an unlinked token: its own copy.
+function actorRef(s) {
+  return s.enemy ? { actorId: s.actorId, sceneId: s.sceneId, tokenId: s.tokenId } : { actorId: s.actorId };
+}
+
+// Trigger zones: a possessed enemy stands in them as that enemy, a possessed
+// character as its own player.
+function actorKey(userId, s) {
+  return s.enemy ? enemyKey(s.tokenId) : playerKey(s.ownerId || userId);
+}
+
+function whoOf(userId, s) {
+  return s.enemy ? { kind: "enemy", id: s.tokenId, name: null }
+    : { kind: "player", userId: s.ownerId || userId, name: s.character.name };
+}
+
+// The GM stops playing a token (asked, or it went away); their client goes back to the GM view.
+function endPossession(gm, reason) {
+  possessed.delete(gm);
+  pendingMoves.delete(gm);
+  send({ to: gm, type: "unpossessed", reason });
+}
+
 function shownEnemies() {
   return foundry(F.getPositions, {
     sceneId: syncSceneId,
@@ -1822,10 +1938,11 @@ async function stopTurnMode() {
 
 // Move on to the next turn. With `userId`, only if it is still that player's
 // turn (checked inside the lock), so a late "end turn" can't skip the next one.
-async function nextTurn(userId) {
+async function nextTurn(userId, enemyId) {
   return withTurnLock(async () => {
     if (!turn) throw new Error("Turn-based mode is off.");
     if (userId != null && !(turn.player && turn.player.userId === userId)) return;
+    if (enemyId != null && !(turn.enemy && turn.enemy.id === enemyId)) return;
     // Nobody may act while the turn changes. The player whose turn ends still
     // gets their last movement (already on its way) stored for a moment.
     if (turn.player) moveGrace = { userId: turn.player.userId, until: Date.now() + 1500 };
@@ -1839,13 +1956,18 @@ async function nextTurn(userId) {
 
 // Is it this player's turn (or is turn-based mode off)?
 function mayAct(userId) {
-  return !turn || !!(turn.player && turn.player.userId === userId);
+  if (!turn) return true;
+  // The GM playing a token acts on that token's turn: an enemy's, or its player's.
+  const p = possessed.get(userId);
+  if (p) return p.enemy ? !!(turn.enemy && turn.enemy.id === p.tokenId) : !!(turn.player && turn.player.userId === p.ownerId);
+  return !!(turn.player && turn.player.userId === userId);
 }
 
 // Movement also counts briefly after a player's turn ended (see nextTurn).
 let moveGrace = null;
 function mayMove(userId) {
-  return mayAct(userId) || !!(moveGrace && moveGrace.userId === userId && Date.now() < moveGrace.until);
+  const uid = possessed.get(userId)?.ownerId || userId;
+  return mayAct(userId) || !!(moveGrace && moveGrace.userId === uid && Date.now() < moveGrace.until);
 }
 
 // ---------- Triggers ----------
@@ -2315,6 +2437,11 @@ async function sendAllToSpawn() {
 function onUserConnection(userId, connected) {
   if (connected) return;
   if (dms.delete(userId)) queues.delete(userId);
+  possessed.delete(userId);
+  // A GM playing this player's character goes back to the GM view.
+  for (const [gm, p] of [...possessed]) {
+    if (p.ownerId === userId) endPossession(gm, "That character's player left the game.");
+  }
   const s = sessions.get(userId);
   if (!s) return;
   sessions.delete(userId);
@@ -2366,10 +2493,11 @@ async function broadcastPositions() {
 async function flushMoves() {
   for (const [userId, pos] of [...pendingMoves.entries()]) {
     pendingMoves.delete(userId);
-    const s = sessions.get(userId);
+    const s = actingSession(userId);
     if (!s) continue;
     try {
-      await foundry(F.moveToken, { scene: shownName(), sceneId: s.sceneId, tokenId: s.tokenId, x: pos.x, z: pos.z, y: pos.y });
+      if (s.enemy) await foundry(F.enemyMove, { sceneId: s.sceneId, id: s.tokenId, x: pos.x, z: pos.z, rot: Number(s.rot) || 0, y: pos.y });
+      else await foundry(F.moveToken, { scene: shownName(), sceneId: s.sceneId, tokenId: s.tokenId, x: pos.x, z: pos.z, y: pos.y });
     } catch (e) {
       send({ to: userId, type: "error", message: e.message });
     }

@@ -56,7 +56,7 @@ Each panel is named after the thing it works on.
 
 | Panel | Contents |
 |---|---|
-| Enemies | Enemies |
+| Enemies | Enemies; Play as (the selected enemy, or a player character clicked on the map) |
 | Content | Foundry content |
 | Triggers | Triggers, checkpoints, spawns |
 | Turns | Turn order |
@@ -111,6 +111,8 @@ Each panel is named after the thing it works on.
   1. Close the top open window (look editor, character sheet, macro editor,
      sheet import).
   2. Release the captured mouse.
+- F4, only while the GM plays a character (Play as): back to the GM view.
+  The same as the Return to GM button in the Character panel.
 
 ## 7. Undo
 

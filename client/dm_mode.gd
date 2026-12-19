@@ -94,6 +94,7 @@ var status_label: Label
 var gm_tool := "select"        # "select" (click/drag enemies) or "place"
 var gm_tool_buttons := {}
 var selected_id := ""          # the first selected enemy (its sheet shows)
+var selected_player := ""      # a player character clicked on the map (for Play as); "" = none
 var selection: Array = []      # every selected enemy id (box or Shift+click)
 var rings: Array = []          # one ring per selected enemy
 var box_start = null           # screen point where a selection box began
@@ -310,6 +311,40 @@ func deactivate() -> void:
 	prop_drag = -1
 	if prop_preview != null:
 		prop_preview.visible = false
+
+
+# "Play as": the GM plays a token in first person. The DM layer stops and hides,
+# but keeps its camera, mode, tool, selection and attack log for the way back.
+func suspend() -> void:
+	active = false
+	ui.visible = false
+	painting = 0
+	orbit_button = 0
+	preview.visible = false
+	ring.visible = false
+	for r in rings:
+		(r as Node3D).visible = false
+	dragging = false
+	box_start = null
+	box_rect.visible = false
+	logic_root.visible = false
+	view.show_roofs(true)
+	view.show_marks(false)
+	builder.cancel()
+	prop_drag = -1
+	if prop_preview != null:
+		prop_preview.visible = false
+
+
+# Back from Play as: everything as the GM left it.
+func resume() -> void:
+	active = true
+	ui.visible = true
+	logic_root.visible = true
+	view.show_roofs(builder.show_roofs.button_pressed)
+	view.show_marks(true)
+	_tool_panels()
+	_update_camera()
 
 
 func on_message(msg: Dictionary) -> void:
@@ -794,6 +829,7 @@ func _set_edit_mode(on: bool) -> void:
 			("Tab: Scene mode   F1: show/hide panels\n" + cam
 			+ "Right drag (or middle drag): turn and tilt the camera\n"
 			+ "Click an enemy: select (Shift: add)   Drag on the ground: box select\n"
+			+ "Click a player: pick (for Play as)   F4: back to the GM view\n"
 			+ "Right click the ground: move there   Right click a player: attack\n"
 			+ "Drag an enemy: put it somewhere   R: turn   Delete / Backspace: remove\n"
 			+ "T: turn-based on/off   N: next turn\n"
@@ -1396,6 +1432,9 @@ func _build_enemy_ui() -> void:
 		if selected_id != "":
 			send.call({"type": "enemy-morale", "id": selected_id}))
 	_button(crow, "Deselect", func(): _set_selection([]))
+	var prow := HBoxContainer.new()
+	box.add_child(prow)
+	_button(prow, "Play as", _on_play_as).tooltip_text = "Play the selected enemy, or the player character you clicked, in first person. Return to GM (F4) comes back."
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	_button(row, "Duplicate", _on_duplicate)
@@ -1502,6 +1541,23 @@ func _can_edit_enemies() -> bool:
 	return true
 
 
+# Play as: the GM plays one enemy or one joined player's character in first person
+# (main.gd takes over when the rules bot answers "possessed").
+func _on_play_as() -> void:
+	if not _can_edit_enemies():
+		return
+	if selected_player != "":
+		if not others.has(selected_player):
+			_gm_status("That player has left.")
+			return
+		send.call({"type": "possess", "userId": selected_player})
+		return
+	if selection.size() != 1 or selected_id == "":
+		_gm_status("Select one enemy, or click one player character, to play as.")
+		return
+	send.call({"type": "possess", "tokenId": selected_id})
+
+
 # Mouse and keys on the map in GM mode, like a strategy game. Returns true if used.
 func _gm_input(event: InputEvent) -> bool:
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -1529,7 +1585,7 @@ func _gm_input(event: InputEvent) -> bool:
 				content.armed = ""
 			elif gm_tool != "select":
 				_use_gm_tool("select")
-			elif not selection.is_empty():
+			elif not selection.is_empty() or selected_player != "":
 				_set_selection([])
 			elif panels.menu.visible:
 				panels.menu.visible = false
@@ -1573,6 +1629,13 @@ func _gm_input(event: InputEvent) -> bool:
 				return true
 			var hit := _enemy_near(p)
 			if hit == "":
+				var pid := _player_near(p)
+				if pid != "" and not event.shift_pressed:
+					# A player character: picked alone (for Play as).
+					_set_selection([])
+					selected_player = pid
+					_gm_status("Player: %s   (Play as plays this character)" % str(others[pid].get("name", "?")))
+					return true
 				box_start = event.position  # a selection box (or a click on nothing)
 				return true
 			if event.shift_pressed:
@@ -1832,6 +1895,7 @@ func _enemy_near(p: Vector3) -> String:
 
 
 func _select(id: String) -> void:
+	selected_player = ""  # an enemy pick (or none) replaces a picked player
 	selected_id = id
 	if id != "" and not selection.has(id):
 		selection = [id]
