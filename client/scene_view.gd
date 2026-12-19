@@ -1750,7 +1750,9 @@ func _kit_run(a: Vector2, b: Vector2, height: float, style: String, window: bool
 		for r in rows:
 			var y0 := r * Models.KIT_H * sy
 			var lower := r == 0 and ((window and i == middle) or placed.has(i))
-			_kit_add(wk["window"] if lower else kit["wall"], c, dir, -front, y0, sx, sy, true, kit["swap"], kit["hide"])
+			var up := r > 0  # rows above the first: no base strip
+			_kit_add(wk["window"] if lower else kit["wall"], c, dir, -front, y0, sx, sy, true,
+					kit["upper_swap"] if up else kit["swap"], kit["upper_hide"] if up else kit["hide"])
 			if r > 0 and kit["joint"]:
 				_kit_add("Wall_BottomCover", c, dir, -front, y0, sx, 1.0)
 			if lower:
@@ -1851,7 +1853,7 @@ func _kit_door(db: Dictionary, info: Dictionary, a: Vector2, b: Vector2, dir: Ve
 		if kit["frame"] != "":
 			_kit_add(kit["frame"], mid, dir, out, 0.0, dx, sy)
 		for r in range(1, rows):
-			_kit_add(kit["wall"], mid, dir, out, r * Models.KIT_H * sy, dx, sy, true, kit["swap"], kit["hide"])
+			_kit_add(kit["wall"], mid, dir, out, r * Models.KIT_H * sy, dx, sy, true, kit["upper_swap"], kit["upper_hide"])
 			if kit["joint"]:
 				_kit_add("Wall_BottomCover", mid, dir, out, r * Models.KIT_H * sy, dx, 1.0)
 		if info["k"] == "gap":
@@ -1870,7 +1872,7 @@ func _kit_door(db: Dictionary, info: Dictionary, a: Vector2, b: Vector2, dir: Ve
 		var sgn := 1.0 if out.dot(side) > 0.0 else -1.0  # the hinge's +z is `side`
 		var hx := width / Models.KIT_W
 		for r in rows:
-			var piece := Models.kit_piece(kit["wall"], kit["swap"], kit["hide"])
+			var piece := Models.kit_piece(kit["wall"], kit["upper_swap"] if r > 0 else kit["swap"], kit["upper_hide"] if r > 0 else kit["hide"])
 			piece.transform = Transform3D(Basis(Vector3(sgn, 0, 0) * k * hx, Vector3.UP * k * sy, Vector3(0, 0, sgn) * k),
 					Vector3(width / 2.0, r * Models.KIT_H * sy, sgn * Models.KIT_CORE * k))
 			hinge.add_child(piece)

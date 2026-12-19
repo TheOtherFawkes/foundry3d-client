@@ -197,6 +197,12 @@ static func footprint(kind: String) -> Array:
 	return info["half"] if not info.is_empty() else [0.3, 0.3]
 
 
+# The model's height at size 1 (squares), or 0 when it can't be read.
+static func height(kind: String) -> float:
+	var info := _load(kind)
+	return float(info.get("height", 0.0))
+
+
 # True for a wall style drawn with kit pieces.
 static func is_kit(style: String) -> bool:
 	return not kit_values(style).is_empty()
@@ -245,6 +251,10 @@ static func kit_spec(style: String) -> Dictionary:
 		if v["face"] != "uneven":
 			s["swap"] = {"MI_UnevenBrick": "MI_Brick" if v["face"] == "brick" else "MI_RedBrick"}
 		s["wall"] = "Wall_UnevenBrick_Straight"
+	# Rows above the first: a plaster wall shows its base strip (MI_Brick, the
+	# bottom of the outside face) only on the bottom row, so upper rows hide it.
+	s["upper_swap"] = {} if plaster else s["swap"]
+	s["upper_hide"] = ((s["hide"] as Array) + ["MI_Brick", "MI_RockTrim"]) if plaster else s["hide"]
 	var shape := "Flat" if v["door"] == "flat" else "Round"
 	s["door"] = fam + ("Door_Flat" if v["door"] == "flat" else ("Door_RoundInset" if v["door"] == "inset" and plaster else "Door_Round"))
 	s["frame"] = "" if v["frame"] == "none" else "DoorFrame_%s_%s" % [shape, "WoodDark" if v["frame"] == "wood" else "Brick"]
@@ -507,7 +517,8 @@ static func _load(kind: String) -> Dictionary:
 				fit = want / longest * UNIT
 			var c := box.get_center()
 			info = {"scene": root, "fit": fit, "offset": -Vector3(c.x, box.position.y, c.z) * fit,
-					"half": [maxf(box.size.x * fit / 2.0, 0.05), maxf(box.size.z * fit / 2.0, 0.05)]}
+					"half": [maxf(box.size.x * fit / 2.0, 0.05), maxf(box.size.z * fit / 2.0, 0.05)],
+					"height": box.size.y * fit}
 		else:
 			root.free()
 	if info.is_empty():

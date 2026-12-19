@@ -4,6 +4,8 @@ extends RefCounted
 # DM's own presets (saved in user://generator_presets.json), Generate and Undo.
 
 const Gen := preload("res://dungeon_gen.gd")
+const AR := preload("res://asset_roles.gd")
+const Models := preload("res://models.gd")
 const Textures := preload("res://textures.gd")
 const SceneView := preload("res://scene_view.gd")
 const PRESET_FILE := "user://generator_presets.json"
@@ -22,8 +24,7 @@ const ROWS := [
 	["round", "Round rooms", "Share of rooms that are round (100% with roughness makes caves).", "%"],
 	["rough", "Roughness", "Bumpy, cave-like walls and floors.", "%"],
 ]
-const THEME_NAMES := {"crypt": "Crypt (coffins, graves)", "castle": "Castle (furniture)", "cave": "Cave (rocks, mushrooms)",
-	"ruin": "Ruin (pillars, rubble)", "storage": "Storage (barrels, crates)", "village": "Village (homes)"}
+# Theme names and labels come from asset_roles.gd (built-in plus the DM's own).
 const KIND_NAMES := {"rooms": "Dungeon (rooms and hallways)", "cave": "Cave (chambers and tunnels)", "town": "Town (houses, grass, paths)", "building": "One building (place it by hand)"}
 
 var dm                          # dm_mode.gd
@@ -126,14 +127,18 @@ func build(owner_dm, parent: Node) -> void:
 	_label(trow, "Walls")
 	_wall = _options(trow, "Wall texture (also stairs and roofs).")
 	_label(trow, "Clutter style")
-	_theme = _options(trow, "What kind of objects the clutter is.")
-	for k in Gen.THEMES:
-		_theme.add_item(THEME_NAMES.get(k, k))
-		_theme.set_item_metadata(_theme.item_count - 1, k)
+	_theme = _options(trow, "What fills the rooms and the town around them. Picking one sets the textures to its own (change them after if you like).")
+	_fill_themes()
+	_theme.item_selected.connect(func(_i): _theme_textures())
 	_label(trow, "Wall style")
-	_style = _options(trow, "Extra shapes on the walls: arched doorways, timber frames, battlements, pillars.")
+	_style = _options(trow, "Theme's walls: each house picks a kit wall style from the theme.\nOr one style for everything: plain shapes or a village kit.")
+	_style.add_item("Theme's walls (kit models)")
+	_style.set_item_metadata(0, "theme")
 	for k in Gen.STYLES:
 		_style.add_item(SceneView.WALL_STYLES[k])
+		_style.set_item_metadata(_style.item_count - 1, k)
+	for k in Models.OLD_KITS:
+		_style.add_item(SceneView.WALL_STYLES.get(k, k))
 		_style.set_item_metadata(_style.item_count - 1, k)
 	_town_rows.append(_label(trow, "Grass"))
 	_ground = _options(trow, "The ground between the houses.")
@@ -193,6 +198,30 @@ func _options(parent: Node, tip: String) -> OptionButton:
 	o.custom_minimum_size = Vector2(170, 0)
 	parent.add_child(o)
 	return o
+
+
+# The theme list: built-in themes, then the DM's own (keeps the pick).
+func _fill_themes() -> void:
+	var keep := _pick(_theme)
+	_theme.clear()
+	for k in AR.theme_names():
+		var label := str(AR.theme(k)["label"])
+		_theme.add_item(label if label != "" else str(k))
+		_theme.set_item_metadata(_theme.item_count - 1, k)
+	if keep != "":
+		_select(_theme, keep)
+
+
+# The picked theme's textures into the texture choices (ones not in the list are left).
+func _theme_textures() -> void:
+	var th := AR.theme(_pick(_theme))
+	if not (th["walls"] as Array).is_empty():
+		_select(_style, "theme")
+	var tex: Dictionary = th["textures"]
+	_select(_floor, str(tex.get("floor", "")))
+	_select(_wall, str(tex.get("wall", "")))
+	_select(_ground, str(tex.get("ground", "")))
+	_select(_path, str(tex.get("path", "")))
 
 
 # Built-in textures plus the host's own (from the Textures & objects list).

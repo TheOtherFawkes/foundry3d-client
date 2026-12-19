@@ -23,6 +23,9 @@ extends RefCounted
 
 const Rooms := preload("res://rooms.gd")
 const Areas := preload("res://areas.gd")
+const AR := preload("res://asset_roles.gd")
+const Models := preload("res://models.gd")
+const Props := preload("res://props.gd")
 
 const PARAMS := {
 	# key: [default, min, max, step]
@@ -41,16 +44,8 @@ const PARAMS := {
 const KINDS := ["rooms", "cave", "town", "building"]
 const STYLES := ["plain", "arch", "framed", "battlement", "pillars"]
 
-const THEMES := {
-	"crypt": ["coffin", "coffin", "gravestone", "pillar", "altar", "brazier", "rock", "statue"],
-	"castle": ["table", "chair", "chair", "bench", "bookshelf", "barrel", "crate", "chest", "rug", "brazier", "cupboard", "bed", "statue", "pillar"],
-	"cave": ["rock", "rock", "boulder", "boulder", "mushrooms", "mushrooms", "dead_tree", "brazier"],
-	"ruin": ["pillar", "pillar", "statue", "rock", "boulder", "crate", "barrel", "altar", "mushrooms"],
-	"storage": ["barrel", "barrel", "crate", "crate", "chest", "cupboard", "table"],
-	"village": ["table", "chair", "chair", "bed", "chest", "cupboard", "barrel", "crate", "bookshelf", "rug", "candles", "stool"],
-}
-# What grows and stands outside in a town (by chance, weighted by repeats).
-const TOWN_OUTSIDE := ["tree_gen", "tree_gen", "pine", "bush_gen", "bush_gen", "bush", "flowers", "grass", "grass", "rock", "fern"]
+# Themes (what goes inside, outside, by houses, on the square; textures and
+# numbers) are data in asset_roles.gd, built-in plus the DM's own.
 
 const PRESETS := {
 	"Crypt": {"rooms": 10, "size": 5.0, "vary": 0.3, "height": 2.5, "hall_len": 5.0, "hall_w": 1.5, "levels": 1,
@@ -67,10 +62,10 @@ const PRESETS := {
 		"floor": "mud", "wall": "rock", "theme": "cave"},
 	"Town": {"kind": "town", "rooms": 12, "size": 7.0, "vary": 0.5, "height": 3.0, "hall_len": 5.0, "hall_w": 2.0, "levels": 1,
 		"clutter": 0.5, "round": 0.0, "rough": 0.0, "doors": 0.9, "roofs": true,
-		"floor": "planks", "wall": "plaster", "theme": "village", "style": "framed", "ground": "grass", "path": "dirt"},
+		"floor": "planks", "wall": "plaster", "theme": "village", "style": "theme", "ground": "grass", "path": "dirt"},
 	"One building": {"kind": "building", "rooms": 2, "size": 5.0, "vary": 0.4, "height": 3.0, "hall_len": 5.0, "hall_w": 2.0, "levels": 1,
 		"clutter": 0.5, "round": 0.0, "rough": 0.0, "doors": 0.9, "roofs": true,
-		"floor": "planks", "wall": "plaster", "theme": "village", "style": "framed"},
+		"floor": "planks", "wall": "plaster", "theme": "village", "style": "theme"},
 	"Sprawl (no hallways)": {"rooms": 16, "size": 6.0, "vary": 0.5, "height": 3.0, "hall_len": 0.0, "hall_w": 2.0, "levels": 1,
 		"clutter": 0.5, "round": 0.0, "rough": 0.0, "doors": 0.5, "roofs": true,
 		"floor": "planks", "wall": "plaster", "theme": "storage"},
@@ -92,9 +87,10 @@ static func clean(o: Dictionary) -> Dictionary:
 	out["roofs"] = bool(o.get("roofs", true))
 	out["floor"] = str(o.get("floor", "stone"))
 	out["wall"] = str(o.get("wall", "stone"))
-	out["theme"] = str(o.get("theme", "castle")) if THEMES.has(str(o.get("theme", ""))) else "castle"
+	out["theme"] = str(o.get("theme", "castle")) if AR.has_theme(str(o.get("theme", ""))) else "castle"
 	out["kind"] = str(o.get("kind", "rooms")) if str(o.get("kind", "")) in KINDS else "rooms"
-	out["style"] = str(o.get("style", "plain")) if str(o.get("style", "")) in STYLES else "plain"
+	var st := str(o.get("style", "plain"))
+	out["style"] = st if (st in STYLES or st == "theme" or Models.is_kit(st)) else "plain"
 	out["ground"] = str(o.get("ground", "grass"))
 	out["path"] = str(o.get("path", "dirt"))
 	out["seed"] = int(o.get("seed", 1)) if (o.get("seed") is int or o.get("seed") is float) else 1
@@ -104,6 +100,12 @@ static func clean(o: Dictionary) -> Dictionary:
 # Returns {"scene": scene data, "rooms": rooms made, "wanted": rooms asked for}.
 static func generate(opts: Dictionary) -> Dictionary:
 	var o := clean(opts)
+	# "theme": houses pick their own walls from the theme; anything else uses one for all.
+	if o["style"] == "theme" and not (o["kind"] in ["town", "building"]):
+		var wr := RandomNumberGenerator.new()
+		wr.seed = o["seed"]
+		var ws := AR.pick(AR.theme(o["theme"])["walls"], wr)
+		o["style"] = ws if ws != "" else "plain"
 	if o["kind"] == "cave":
 		return _gen_cave(o)
 	if o["kind"] == "town":
@@ -396,13 +398,15 @@ static func _emit_level(scene: Dictionary, o: Dictionary, rng: RandomNumberGener
 				scene["doors"].append([m.x, m.y, 1 if door else 0, 0, "", y])
 				door_spots.append(m)
 	# Clutter in rooms (not hallways), kept off doorways and the stairs.
-	var kinds: Array = THEMES[o["theme"]]
+	var th := AR.theme(o["theme"])
+	var fill: Array = th["inside"]
+	var rsz := AR.span(th, "room_size")
 	for i in rects.size():
 		var e: Dictionary = rects[i]
 		if e["hall"]:
 			continue
 		var r: Rect2 = e["r"]
-		var n := mini(14, int(round(r.get_area() * float(o["clutter"]) * 0.06)))
+		var n := mini(int(AR.num(th, "room_most")), int(round(r.get_area() * float(o["clutter"]) * AR.num(th, "room_density"))))
 		for k in n:
 			var spot := Vector2(rng.randf_range(r.position.x + 1.0, r.end.x - 1.0), rng.randf_range(r.position.y + 1.0, r.end.y - 1.0))
 			if r.size.x < 2.5 or r.size.y < 2.5:
@@ -419,9 +423,11 @@ static func _emit_level(scene: Dictionary, o: Dictionary, rng: RandomNumberGener
 					near_door = true
 			if near_door:
 				continue
-			var kind: String = kinds[rng.randi_range(0, kinds.size() - 1)]
+			var kind := AR.pick(fill, rng)
+			if kind == "":
+				break
 			var rot := snappedf(rng.randi_range(0, 3) * PI / 2.0, 0.01)
-			var size := snappedf(rng.randf_range(0.8, 1.2), 0.05)
+			var size := snappedf(rng.randf_range(rsz.x, rsz.y), 0.05)
 			var prop := [kind, snappedf(spot.x, 0.01), snappedf(spot.y, 0.01), rot, size, -1, 0, -1]
 			if y > 0.0:
 				prop.append(y)
@@ -525,18 +531,23 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 			scene["rooms"].append({"p": _arr(Rooms.rect(well.position, well.end)), "cut": 1, "roof": 0, "f": -1, "w": -1, "r": -1,
 				"h": h, "b": [0, 1], "g": 0, "y": y})
 		# Clutter inside chambers, away from their walls (and the slope).
-		var kinds: Array = THEMES[o["theme"]]
+		var th := AR.theme(o["theme"])
+		var fill: Array = th["inside"]
+		var csz := AR.span(th, "cave_size")
 		for i in chambers.size():
 			var ch: Dictionary = chambers[i]
-			var n := mini(12, int(round(PI * ch["r"] * ch["r"] * float(o["clutter"]) * 0.05)))
+			var n := mini(int(AR.num(th, "cave_most")), int(round(PI * ch["r"] * ch["r"] * float(o["clutter"]) * AR.num(th, "cave_density"))))
 			for k in n:
 				var spot: Vector2 = ch["c"] + Vector2(rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * ch["r"] * 0.8
 				if not Geometry2D.is_point_in_polygon(spot, ch["pts"]) or _edge_dist(spot, ch["pts"]) < 1.0:
 					continue
 				if i == 0 and (stairs_up or (lv > 0 and well.has_area())) and absf(spot.y - ch["c"].y) < 2.0:
 					continue  # the slope runs across the middle
-				var prop := [kinds[rng.randi_range(0, kinds.size() - 1)], snappedf(spot.x, 0.01), snappedf(spot.y, 0.01),
-					snappedf(rng.randf() * TAU, 0.01), snappedf(rng.randf_range(0.7, 1.3), 0.05), -1, 0, -1]
+				var kind := AR.pick(fill, rng)
+				if kind == "":
+					break
+				var prop := [kind, snappedf(spot.x, 0.01), snappedf(spot.y, 0.01),
+					snappedf(rng.randf() * TAU, 0.01), snappedf(rng.randf_range(csz.x, csz.y), 0.05), -1, 0, -1]
 				if y > 0.0:
 					prop.append(y)
 				scene["props"].append(prop)
@@ -730,93 +741,362 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 	for band in paths:
 		scene["grounds"].append({"p": _arr(band), "f": 3, "y": 0.0, "u": 0})
 	scene["grounds"].append({"p": _arr(Rooms.circle(Vector2.ZERO, Vector2(plaza_r, 0))), "f": 3, "y": 0.0, "u": 0})
-	# Houses: rooms with roofs, a door, big ones split in two inside.
-	var kinds: Array = THEMES[o["theme"]]
+	# Houses: sized first, then split into as many rooms as fit; yards around them.
+	var th := AR.theme(o["theme"])
+	var rects: Array = []
+	for hs in houses:
+		rects.append(hs["r"])
 	for hs in houses:
 		var r: Rect2 = hs["r"]
-		_add_house(scene, o, rng, r, hs["door"], kinds, r.size.x >= 7.0 or r.size.y >= 7.0)
-	# The square: a well, and plants and rocks on the grass (not on paths or by houses).
-	scene["props"].append(["well", 0.0, 0.0, 0.0, 1.0, -1, 0, -1])
-	var count := int(bounds.get_area() * float(o["clutter"]) * 0.025)
-	for k in mini(count, 600):
+		_add_house(scene, o, rng, r, hs["door"], th, 0)  # 0: rooms from its floor area
+		_house_outside(scene, o, rng, th, r, hs["door"], paths, rects, plaza_r)
+	# The square: its middle piece (a well) and stalls around it, off the paths.
+	var mid := AR.pick(th["center"], rng)
+	if mid != "":
+		scene["props"].append([mid, 0.0, 0.0, 0.0, 1.0, -1, 0, -1])
+	var spawn := Vector2(0.0, snappedf(plaza_r - 1.0, 0.05))
+	var psz := AR.span(th, "plaza_size")
+	var stalls := int(AR.num(th, "plaza_items"))
+	for k in stalls:
+		for attempt in 8:
+			var ang := TAU * (float(k) + rng.randf()) / float(stalls)
+			var spot := Vector2(cos(ang), sin(ang)) * plaza_r * 0.7
+			if spot.distance_to(spawn) < 1.5 or _on_path(spot, paths, 1.0):
+				continue
+			var kind := AR.pick(th["plaza"], rng)
+			if kind != "":
+				scene["props"].append([kind, snappedf(spot.x, 0.01), snappedf(spot.y, 0.01), snappedf(atan2(-spot.x, -spot.y), 0.01),
+					snappedf(rng.randf_range(psz.x, psz.y), 0.05), -1, 0, rng.randi_range(0, 99999)])
+			break
+	# Plants and rocks on the grass (not on paths, in yards or by houses).
+	var osz := AR.span(th, "outside_size")
+	var keep := maxf(1.5, AR.num(th, "fence_gap"))
+	var count := int(bounds.get_area() * float(o["clutter"]) * AR.num(th, "outside_density"))
+	for k in mini(count, int(AR.num(th, "outside_most"))):
 		var spot := Vector2(rng.randf_range(bounds.position.x + 1.0, bounds.end.x - 1.0), rng.randf_range(bounds.position.y + 1.0, bounds.end.y - 1.0))
 		if spot.length() < plaza_r + 1.0:
 			continue
-		var clear := true
-		for hs in houses:
-			if (hs["r"] as Rect2).grow(1.5).has_point(spot):
-				clear = false
-				break
-		if clear:
-			for band in paths:
-				if Geometry2D.is_point_in_polygon(spot, band) or _edge_dist(spot, band) < 0.8:
-					clear = false
-					break
-		if not clear:
+		if _in_any(spot, rects, keep) or _on_path(spot, paths, 0.8):
 			continue
-		var kind: String = TOWN_OUTSIDE[rng.randi_range(0, TOWN_OUTSIDE.size() - 1)]
+		var kind := AR.pick(th["outside"], rng)
+		if kind == "":
+			break
 		scene["props"].append([kind, snappedf(spot.x, 0.01), snappedf(spot.y, 0.01), snappedf(rng.randf() * TAU, 0.01),
-			snappedf(rng.randf_range(0.7, 1.4), 0.05), -1, 0, rng.randi_range(0, 99999)])
+			snappedf(rng.randf_range(osz.x, osz.y), 0.05), -1, 0, rng.randi_range(0, 99999)])
 	scene["spawn"] = [0.0, snappedf(plaza_r - 1.0, 0.05), 0.0]
 	return {"scene": scene, "rooms": houses.size(), "wanted": want}
 
 
-# One house: a roofed room with a door at dp, split in two by an inner wall
-# with a doorway when `split`, and furniture.
+# One house inside r: an outline with corners cut away (_house_shape), its door
+# at dp, wings parted by walls with doorways, each wing split into rooms no
+# narrower than the theme's room_min. want = rooms wanted (fewer when they don't
+# fit; 0 = from the floor area). Then furniture. Returns the rooms made.
 static func _add_house(scene: Dictionary, o: Dictionary, rng: RandomNumberGenerator, r: Rect2, dp: Vector2,
-		kinds: Array, split: bool) -> void:
+		th: Dictionary, want: int) -> int:
 	var h: float = o["height"]
-	var room := {"p": _arr(Rooms.rect(r.position, r.end)), "cut": 0, "roof": 1 if o["roofs"] else 0,
+	# This house's walls: its own pick from the theme, or the one style chosen.
+	var st: String = o["style"]
+	if st == "theme":
+		st = AR.pick(th["walls"], rng)
+		if st == "":
+			st = "plain"
+	var shape := _house_shape(r, dp, th, rng)
+	var room := {"p": _arr(shape["poly"]), "cut": 0, "roof": 1 if o["roofs"] else 0,
 		"f": 0, "w": 1, "r": 1, "h": h, "b": [0, 1], "g": 0, "y": 0.0}
-	if o["style"] != "plain":
-		room["st"] = o["style"]
+	if st != "plain":
+		room["st"] = st
 	scene["rooms"].append(room)
 	var door_kind := 1 if rng.randf() < float(o["doors"]) else 0
 	scene["doors"].append([dp.x, dp.y, door_kind, 0, "", 0.0])
-	var inner_door := Vector2.INF
-	if split:
-		# A wall across the long side, with a doorway; a few tries to keep it
-		# clear of the front door.
-		var along_x := r.size.x >= r.size.y
-		for attempt in 6:
-			var cut := snappedf(r.position.x + r.size.x * rng.randf_range(0.35, 0.65), 0.5) if along_x \
-				else snappedf(r.position.y + r.size.y * rng.randf_range(0.35, 0.65), 0.5)
-			var a := Vector2(cut, r.position.y) if along_x else Vector2(r.position.x, cut)
-			var b := Vector2(cut, r.end.y) if along_x else Vector2(r.end.x, cut)
-			if a.distance_to(dp) > 1.2 and b.distance_to(dp) > 1.2 and (a.x != dp.x if along_x else a.y != dp.y):
-				var line := {"a": [a.x, a.y], "b": [b.x, b.y], "h": h, "w": 1, "bump": [0, 1], "g": 0, "y": 0.0}
-				if o["style"] != "plain":
-					line["st"] = o["style"]
-				scene["lines"].append(line)
-				inner_door = (a + b) / 2.0
-				scene["doors"].append([inner_door.x, inner_door.y, 1 if rng.randf() < 0.5 else 0, 0, "", 0.0])
-				break
-	# Furniture, away from the walls and doorways.
-	var n := mini(10, int(round(r.get_area() * float(o["clutter"]) * 0.08)))
+	var doors: Array = [dp]
+	var wings: Array = shape["wings"]
+	var area := 0.0
+	for wg in wings:
+		area += (wg as Rect2).get_area()
+	if want < 1:
+		var hr := maxf(0.5, AR.num(th, "house_room"))
+		want = maxi(1, roundi(area / (hr * hr)))
+	var walls: Array = []
+	var pieces: Array = []
+	if want >= wings.size():
+		# A wall between neighbouring wings, with a doorway (left open if it would end at the front door).
+		for i in range(1, wings.size()):
+			var wa: Rect2 = wings[i - 1]
+			var wb: Rect2 = wings[i]
+			var a := Vector2(wb.position.x, maxf(wa.position.y, wb.position.y))
+			var b := Vector2(wb.position.x, minf(wa.end.y, wb.end.y))
+			if a.distance_to(dp) <= 1.2 or b.distance_to(dp) <= 1.2:
+				continue
+			var m := (a + b) / 2.0
+			walls.append([a, b, m])
+			doors.append(m)
+		for wg in wings:
+			var part := _split(wg, maxi(1, roundi(float(want) * (wg as Rect2).get_area() / area)), AR.num(th, "room_min"), doors, rng)
+			walls.append_array(part["walls"])
+			pieces.append_array(part["pieces"])
+	else:
+		pieces = wings.duplicate()  # fewer rooms wanted than wings: open plan
+	for wall in walls:
+		var a: Vector2 = wall[0]
+		var b: Vector2 = wall[1]
+		var m: Vector2 = wall[2]
+		var line := {"a": [a.x, a.y], "b": [b.x, b.y], "h": h, "w": 1, "bump": [0, 1], "g": 0, "y": 0.0}
+		if st != "plain":
+			line["st"] = st
+		scene["lines"].append(line)
+		scene["doors"].append([m.x, m.y, 1 if rng.randf() < 0.5 else 0, 0, "", 0.0])
+	# Furniture: inside a room (off the inner walls), away from doorways.
+	var sz := AR.span(th, "inside_size")
+	var n := mini(int(AR.num(th, "inside_most")), int(round(r.get_area() * float(o["clutter"]) * AR.num(th, "inside_density"))))
 	for k in n:
 		var spot := Vector2(rng.randf_range(r.position.x + 0.8, r.end.x - 0.8), rng.randf_range(r.position.y + 0.8, r.end.y - 0.8))
-		if spot.distance_to(dp) < 1.5 or (inner_door != Vector2.INF and spot.distance_to(inner_door) < 1.3):
+		if not _in_any(spot, pieces, -0.6) or spot.distance_to(dp) < 1.5:
 			continue
-		scene["props"].append([kinds[rng.randi_range(0, kinds.size() - 1)], snappedf(spot.x, 0.01), snappedf(spot.y, 0.01),
-			snappedf(rng.randi_range(0, 3) * PI / 2.0, 0.01), snappedf(rng.randf_range(0.85, 1.1), 0.05), -1, 0, -1])
+		var near := false
+		for i in range(1, doors.size()):
+			if spot.distance_to(doors[i]) < 1.3:
+				near = true
+				break
+		if near:
+			continue
+		var kind := AR.pick(th["inside"], rng)
+		if kind == "":
+			break
+		scene["props"].append([kind, snappedf(spot.x, 0.01), snappedf(spot.y, 0.01),
+			snappedf(rng.randi_range(0, 3) * PI / 2.0, 0.01), snappedf(rng.randf_range(sz.x, sz.y), 0.05), -1, 0, -1])
+	return pieces.size()
 
 
-# A single house (1 or 2 rooms) centred on 0,0, door on the +z side.
+# A house's outline inside r: r with up to notch_most corners cut away (L, T, U,
+# stepped), every arm at least room_min across, the door at dp never cut.
+# {poly: the outline, wings: [Rect2] left to right (slabs between the cuts'
+# edges, merged where their depth matches)}.
+static func _house_shape(r: Rect2, dp: Vector2, th: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
+	var room_min := AR.num(th, "room_min")
+	var depth := AR.span(th, "notch_depth")
+	var notches: Array = []  # {left, top, nx, nz, r}
+	for k in int(AR.num(th, "notch_most")):
+		if rng.randf() >= AR.num(th, "notch_chance"):
+			continue
+		var corner := rng.randi_range(0, 3)  # 0 (x0,z0), 1 (x1,z0), 2 (x1,z1), 3 (x0,z1)
+		var left := corner == 0 or corner == 3
+		var top := corner < 2
+		var nx := snappedf(r.size.x * rng.randf_range(depth.x, depth.y), 0.5)
+		var nz := snappedf(r.size.y * rng.randf_range(depth.x, depth.y), 0.5)
+		var ok := r.size.x >= room_min * 2.0 and r.size.y - room_min >= 1.0
+		for n in notches:
+			if n["left"] == left:
+				nx = n["nx"]  # same side: same width (a T or U, not a thin step)
+		nx = clampf(nx, room_min, r.size.x - room_min)
+		nz = clampf(nz, 1.0, r.size.y - room_min)
+		var nr := Rect2(r.position.x if left else r.end.x - nx, r.position.y if top else r.end.y - nz, nx, nz)
+		if nr.grow(1.0).has_point(dp):
+			ok = false
+		for n in notches:
+			if n["left"] == left and n["top"] == top:
+				ok = false
+			elif n["left"] == left:
+				if absf(float(n["nx"]) - nx) > EPS or float(n["nz"]) + nz > r.size.y - room_min:
+					ok = false
+			elif float(n["nx"]) + nx > r.size.x - room_min:
+				ok = false
+		if ok:
+			notches.append({"left": left, "top": top, "nx": nx, "nz": nz, "r": nr})
+	var poly := Rooms.rect(r.position, r.end)
+	var kept: Array = []
+	for n in notches:
+		var nr: Rect2 = n["r"]
+		var cut := Geometry2D.clip_polygons(poly, Rooms.rect(nr.position, nr.end))
+		if cut.size() == 1:
+			poly = cut[0]
+			kept.append(n)
+	var xs: Array = [r.position.x, r.end.x]
+	for n in kept:
+		xs.append(r.position.x + float(n["nx"]) if n["left"] else r.end.x - float(n["nx"]))
+	xs.sort()
+	var wings: Array = []
+	for i in range(xs.size() - 1):
+		var xa: float = xs[i]
+		var xb: float = xs[i + 1]
+		if xb - xa < EPS:
+			continue
+		var z0 := r.position.y
+		var z1 := r.end.y
+		var mid := (xa + xb) / 2.0
+		for n in kept:
+			var nr: Rect2 = n["r"]
+			if mid > nr.position.x and mid < nr.end.x:
+				if n["top"]:
+					z0 = maxf(z0, nr.end.y)
+				else:
+					z1 = minf(z1, nr.position.y)
+		var wg := Rect2(xa, z0, xb - xa, z1 - z0)
+		var last: Rect2 = wings[-1] if not wings.is_empty() else Rect2()
+		if not wings.is_empty() and absf(last.position.y - z0) < EPS and absf(last.end.y - z1) < EPS:
+			wings[-1] = last.merge(wg)
+		else:
+			wings.append(wg)
+	return {"poly": poly, "wings": wings}
+
+
+# Splits r into up to `want` pieces, biggest first, across its long side; no
+# piece narrower than room_min, no wall ending at a door (doors grows with the
+# new doorways). {walls: [[a, b, doorway]], pieces: [Rect2]}.
+static func _split(r: Rect2, want: int, room_min: float, doors: Array, rng: RandomNumberGenerator) -> Dictionary:
+	var pieces: Array = [r]
+	var walls: Array = []
+	var tries := 0
+	while pieces.size() < want and tries < want * 8:
+		tries += 1
+		var bi := -1
+		for i in pieces.size():
+			var pc: Rect2 = pieces[i]
+			if maxf(pc.size.x, pc.size.y) >= room_min * 2.0 and (bi < 0 or pc.get_area() > (pieces[bi] as Rect2).get_area()):
+				bi = i
+		if bi < 0:
+			break  # nothing left wide enough for two rooms
+		var p: Rect2 = pieces[bi]
+		var along_x := p.size.x >= p.size.y
+		var start := p.position.x if along_x else p.position.y
+		var long := p.size.x if along_x else p.size.y
+		var cut := clampf(snappedf(start + long * rng.randf_range(0.35, 0.65), 0.5), start + room_min, start + long - room_min)
+		var a := Vector2(cut, p.position.y) if along_x else Vector2(p.position.x, cut)
+		var b := Vector2(cut, p.end.y) if along_x else Vector2(p.end.x, cut)
+		var ok := true
+		for dd in doors:
+			if a.distance_to(dd) <= 1.2 or b.distance_to(dd) <= 1.2:
+				ok = false
+				break
+		if not ok:
+			continue
+		var door := (a + b) / 2.0
+		walls.append([a, b, door])
+		doors.append(door)
+		if along_x:
+			pieces[bi] = Rect2(p.position, Vector2(cut - p.position.x, p.size.y))
+			pieces.append(Rect2(Vector2(cut, p.position.y), Vector2(p.end.x - cut, p.size.y)))
+		else:
+			pieces[bi] = Rect2(p.position, Vector2(p.size.x, cut - p.position.y))
+			pieces.append(Rect2(Vector2(p.position.x, cut), Vector2(p.size.x, p.end.y - cut)))
+	return {"walls": walls, "pieces": pieces}
+
+
+# Around one house: maybe a fence round its yard (open at the door), things by
+# its walls, lights by its door. Kept off paths and other houses; plaza_r 0 =
+# no square to keep clear.
+static func _house_outside(scene: Dictionary, o: Dictionary, rng: RandomNumberGenerator, th: Dictionary, r: Rect2, dp: Vector2,
+		paths: Array, others: Array, plaza_r: float) -> void:
+	var out := _outward(r, dp)
+	var gap := AR.num(th, "fence_gap")
+	if rng.randf() < AR.num(th, "fence_chance") * float(o["clutter"]):
+		_fence(scene, rng, th, r.grow(gap), dp + out * gap, paths, others, plaza_r)
+	var ysz := AR.span(th, "yard_size")
+	for k in roundi(AR.num(th, "yard_items") * float(o["clutter"])):
+		var d := rng.randf_range(0.6, maxf(0.7, gap - 0.4))
+		var t := rng.randf()
+		var spot: Vector2
+		match rng.randi_range(0, 3):
+			0:
+				spot = Vector2(lerpf(r.position.x, r.end.x, t), r.position.y - d)
+			1:
+				spot = Vector2(r.end.x + d, lerpf(r.position.y, r.end.y, t))
+			2:
+				spot = Vector2(lerpf(r.position.x, r.end.x, t), r.end.y + d)
+			_:
+				spot = Vector2(r.position.x - d, lerpf(r.position.y, r.end.y, t))
+		if spot.distance_to(dp) < 1.6 or _on_path(spot, paths, 0.5) or _in_any(spot, others, 0.3):
+			continue
+		var kind := AR.pick(th["yard"], rng)
+		if kind == "":
+			break
+		scene["props"].append([kind, snappedf(spot.x, 0.01), snappedf(spot.y, 0.01), snappedf(rng.randi_range(0, 3) * PI / 2.0, 0.01),
+			snappedf(rng.randf_range(ysz.x, ysz.y), 0.05), -1, 0, rng.randi_range(0, 99999)])
+	# Lights by the door, alternating sides.
+	var along := Vector2(-out.y, out.x)
+	for k in int(AR.num(th, "house_lights")):
+		var spot := dp + out * 0.5 + along * (1.2 + 0.7 * floorf(k / 2.0)) * (1.0 if k % 2 == 0 else -1.0)
+		var kind := AR.pick(th["lights"], rng)
+		if kind == "":
+			break
+		scene["props"].append([kind, snappedf(spot.x, 0.01), snappedf(spot.y, 0.01), 0.0, 1.0, -1, 0, -1])
+
+
+# Fence pieces along the four sides of f, leaving a gap at `gate`.
+static func _fence(scene: Dictionary, rng: RandomNumberGenerator, th: Dictionary, f: Rect2, gate: Vector2,
+		paths: Array, others: Array, plaza_r: float) -> void:
+	var kind := AR.pick(th["fence"], rng)
+	if kind == "":
+		return
+	var half := _half(kind)
+	var plen := maxf(maxf(half.x, half.y) * 2.0, 0.2)
+	var turn := PI / 2.0 if half.y > half.x else 0.0  # the piece's length runs along z
+	var corners := [f.position, Vector2(f.end.x, f.position.y), f.end, Vector2(f.position.x, f.end.y)]
+	for s in 4:
+		var a: Vector2 = corners[s]
+		var b: Vector2 = corners[(s + 1) % 4]
+		var n := maxi(1, ceili(a.distance_to(b) / plen))
+		var rot := turn + (0.0 if absf(b.y - a.y) < EPS else PI / 2.0)
+		for k in n:
+			var c := a.lerp(b, (float(k) + 0.5) / float(n))
+			if c.distance_to(gate) < 1.0 + plen / 2.0 or _on_path(c, paths, 0.5) or _in_any(c, others, 0.3):
+				continue
+			if plaza_r > 0.0 and c.length() < plaza_r + 0.5:
+				continue
+			scene["props"].append([kind, snappedf(c.x, 0.01), snappedf(c.y, 0.01), snappedf(rot, 0.01), 1.0, -1, 0, -1])
+
+
+# Half width and depth of a kind on the ground at size 1.
+static func _half(kind: String) -> Vector2:
+	if Models.is_kind(kind):
+		var h: Array = Models.footprint(kind)
+		return Vector2(h[0], h[1])
+	if Props.KINDS.has(kind) and (Props.KINDS[kind]["solid"] as Array).size() == 2:
+		var s: Array = Props.KINDS[kind]["solid"]
+		return Vector2(s[0], s[1])
+	return Vector2(0.5, 0.1)
+
+
+# The way out of r through its door at dp (on r's edge).
+static func _outward(r: Rect2, dp: Vector2) -> Vector2:
+	if absf(dp.x - r.position.x) < EPS:
+		return Vector2(-1, 0)
+	if absf(dp.x - r.end.x) < EPS:
+		return Vector2(1, 0)
+	if absf(dp.y - r.position.y) < EPS:
+		return Vector2(0, -1)
+	return Vector2(0, 1)
+
+
+static func _on_path(p: Vector2, paths: Array, margin: float) -> bool:
+	for band in paths:
+		if Geometry2D.is_point_in_polygon(p, band) or _edge_dist(p, band) < margin:
+			return true
+	return false
+
+
+static func _in_any(p: Vector2, rects: Array, margin: float) -> bool:
+	for q in rects:
+		if (q as Rect2).grow(margin).has_point(p):
+			return true
+	return false
+
+
+# A single house centred on 0,0, door on the +z side: as many rooms (setting)
+# as fit its size, with its yard and lights.
 static func _gen_building(o: Dictionary) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = o["seed"]
 	var scene := _empty_scene(o)
-	var two: bool = int(o["rooms"]) >= 2
+	var th := AR.theme(o["theme"])
 	var w := maxf(_side(o, rng), 3.0)
 	var d := maxf(_side(o, rng), 3.0)
-	if two and maxf(w, d) < 6.0:
-		w = 6.0  # room for two rooms and a doorway between them
 	w = snappedf(w, 1.0)
 	d = snappedf(d, 1.0)
 	var r := Rect2(-w / 2.0, -d / 2.0, w, d)
-	var dx := snappedf(rng.randf_range(r.position.x + 1.0, r.end.x - 1.0), 0.5)
-	_add_house(scene, o, rng, r, Vector2(dx, r.end.y), THEMES[o["theme"]], two)
-	return {"scene": scene, "rooms": 2 if scene["lines"].size() > 0 else 1, "wanted": 2 if two else 1}
+	var dp := Vector2(snappedf(rng.randf_range(r.position.x + 1.0, r.end.x - 1.0), 0.5), r.end.y)
+	var made := _add_house(scene, o, rng, r, dp, th, int(o["rooms"]))
+	_house_outside(scene, o, rng, th, r, dp, [], [r], 0.0)
+	return {"scene": scene, "rooms": made, "wanted": int(o["rooms"])}
 
 
 static func _rect_hits_circle(r: Rect2, c: Vector2, rad: float) -> bool:
