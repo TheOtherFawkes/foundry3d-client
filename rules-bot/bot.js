@@ -398,14 +398,24 @@ function sceneFileName(name) {
 // part ids, colours as hex, numbers in range. Unknown part ids are fine: a client
 // without that pack just leaves the part off.
 const LOOK_SLOTS = ["head", "body", "arms", "legs", "hat", "back", "right", "left"];
+// Modular characters (client/modular_chars.gd): slots of a look that has a "base".
+const MODULAR_SLOTS = ["head", "body", "arms", "legs", "feet", "headwear", "hair", "beard", "brows", "right", "left"];
+const LOOK_ID = /^[\w .-]{1,40}\/[\w .-]{1,60}$/;
 function cleanLook(look) {
   if (!look || typeof look !== "object") return null;
   const out = { v: 1, parts: {}, tint: {}, size: 1, width: 1 };
   const parts = look.parts && typeof look.parts === "object" ? look.parts : {};
   const tint = look.tint && typeof look.tint === "object" ? look.tint : {};
-  for (const slot of LOOK_SLOTS) {
+  const modular = typeof look.base === "string" && LOOK_ID.test(look.base);
+  if (modular) {
+    out.base = look.base;
+    out.extras = (Array.isArray(look.extras) ? look.extras : []).filter((e) => typeof e === "string" && LOOK_ID.test(e)).slice(0, 12);
+  }
+  for (const slot of modular ? MODULAR_SLOTS : LOOK_SLOTS) {
     const id = String(parts[slot] || "");
-    out.parts[slot] = /^[\w .-]{1,40}\/[\w .-]{1,60}$/.test(id) ? id : "";
+    out.parts[slot] = LOOK_ID.test(id) ? id : "";
+  }
+  for (const slot of modular ? [...MODULAR_SLOTS, "skin", "extras"] : LOOK_SLOTS) {
     const c = String(tint[slot] || "").toLowerCase();
     if (/^[0-9a-f]{6}$/.test(c)) out.tint[slot] = c;
   }

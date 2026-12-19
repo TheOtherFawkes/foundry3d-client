@@ -9,6 +9,7 @@ extends CanvasLayer
 # attacks still comes from the character sheet.
 
 const Parts := preload("res://character_parts.gd")
+const Modular := preload("res://modular_chars.gd")
 const Face := preload("res://face_builder.gd")
 const AutoRigRef := preload("res://auto_rig.gd")
 
@@ -20,6 +21,12 @@ var panels                         # set by main: the UI panel manager, may be n
 var panel: PanelContainer
 var look: Dictionary = {}
 var part_lists := {}               # slot -> OptionButton (item metadata = part id)
+var base_list: OptionButton        # Classic (KayKit) or a modular base (item metadata = base id)
+var preset_grid: GridContainer      # "Start from" buttons for the chosen kind
+var slot_box: VBoxContainer         # the part rows (rebuilt when the kind changes)
+var extras_box: VBoxContainer       # modular add-ons, one tick box each
+var extra_checks := {}              # part id -> CheckBox
+var _rows_for := "-"                # the base the rows were built for
 var color_buttons := {}            # slot -> ColorPickerButton
 var size_slider: HSlider
 var width_slider: HSlider
@@ -69,42 +76,34 @@ func _ready() -> void:
 	outer.add_child(tabs)
 	box = _tab_page("Parts")
 
+	var kind_row := HBoxContainer.new()
+	box.add_child(kind_row)
+	_label(kind_row, "Body").custom_minimum_size = Vector2(110, 0)
+	base_list = OptionButton.new()
+	base_list.focus_mode = Control.FOCUS_NONE
+	base_list.custom_minimum_size = Vector2(250, 0)
+	base_list.fit_to_longest_item = false
+	base_list.tooltip_text = "Classic = the small KayKit figures. The others come from the character packs in the asset library."
+	base_list.add_item("Classic (KayKit)")
+	base_list.set_item_metadata(0, "")
+	for id in Modular.base_list():
+		var b: Dictionary = Modular.bases[id]
+		base_list.add_item(str(b["label"]) + (" (local pack)" if b["external"] else ""))
+		base_list.set_item_metadata(base_list.item_count - 1, id)
+	base_list.item_selected.connect(func(i: int): _use_base(str(base_list.get_item_metadata(i))))
+	kind_row.add_child(base_list)
 	_label(box, "Start from")
-	var grid := GridContainer.new()
-	grid.columns = 3
-	box.add_child(grid)
-	for model in Parts.preset_order_loaded():
-		_button(grid, str(model).replace("_", " "), func(): _use_preset(model))
+	preset_grid = GridContainer.new()
+	preset_grid.columns = 3
+	box.add_child(preset_grid)
 
 	_build_import(box)
 	box.add_child(HSeparator.new())
-	for slot in Parts.SLOTS:
-		var row := HBoxContainer.new()
-		box.add_child(row)
-		var l := _label(row, Parts.SLOT_NAMES[slot])
-		l.custom_minimum_size = Vector2(110, 0)
-		var list := OptionButton.new()
-		list.focus_mode = Control.FOCUS_NONE
-		list.custom_minimum_size = Vector2(210, 0)
-		list.fit_to_longest_item = false
-		list.add_item("(none)")
-		list.set_item_metadata(0, "")
-		for id in Parts.parts_for(slot):
-			list.add_item(Parts.parts[id]["label"])
-			list.set_item_metadata(list.item_count - 1, id)
-		list.item_selected.connect(func(i: int): _set_part(slot, str(list.get_item_metadata(i))))
-		row.add_child(list)
-		part_lists[slot] = list
-		var cb := ColorPickerButton.new()
-		cb.custom_minimum_size = Vector2(36, 0)
-		cb.focus_mode = Control.FOCUS_NONE
-		cb.edit_alpha = false
-		cb.tooltip_text = "Colour (white = as made)"
-		cb.color_changed.connect(func(c: Color): _set_tint(slot, c))
-		row.add_child(cb)
-		color_buttons[slot] = cb
-		var reset := _button(row, "x", func(): _set_tint(slot, Color.WHITE, true))
-		reset.tooltip_text = "Original colours"
+	slot_box = VBoxContainer.new()
+	slot_box.add_theme_constant_override("separation", 5)
+	box.add_child(slot_box)
+	extras_box = VBoxContainer.new()
+	box.add_child(extras_box)
 
 	_build_face_tab(_tab_page("Face"))
 
@@ -162,8 +161,131 @@ func set_status(text: String) -> void:
 
 
 func _use_preset(model: String) -> void:
-	look = Parts.preset(model)   # (an imported model is dropped too)
+	look = _keep_body(Parts.preset(model))   # (an imported model is dropped too)
 	_fill()
+	changed.emit(look.duplicate(true))
+
+
+# A modular outfit (preset id, "" = the body as it comes) on the chosen body.
+func _use_outfit(preset_id: String) -> void:
+	look = _keep_body(Parts.clean(Modular.base_look(str(look.get("base", "")), preset_id)))
+	_fill()
+	changed.emit(look.duplicate(true))
+
+
+# Another body: classic ("") or a modular base, in the first of its outfits.
+func _use_base(base_id: String) -> void:
+	if _updating or base_id == str(look.get("base", "")):
+		return
+	if base_id == "":
+		look = _keep_body(Parts.preset(""))
+	else:
+		var outfits := Modular.presets_for(base_id)
+		look = _keep_body(Parts.clean(Modular.base_look(base_id, outfits[0] if not outfits.is_empty() else "")))
+	_fill()
+	changed.emit(look.duplicate(true))
+
+
+# Size, build, height and proportions stay when the parts change.
+func _keep_body(new_look: Dictionary) -> Dictionary:
+	for k in ["size", "width", "height", "shape"]:
+		if look.has(k):
+			new_look[k] = look[k]
+	return new_look
+
+
+# The part rows, extras and outfit buttons for the current body.
+func _build_rows() -> void:
+	var base_id := str(look.get("base", ""))
+	if base_id == _rows_for:
+		return
+	_rows_for = base_id
+	for c in slot_box.get_children() + extras_box.get_children() + preset_grid.get_children():
+		c.queue_free()
+	part_lists.clear()
+	color_buttons.clear()
+	extra_checks.clear()
+	var modular := base_id != ""
+	if modular:
+		_button(preset_grid, "Body only", func(): _use_outfit(""))
+		for pid in Modular.presets_for(base_id):
+			var id: String = pid
+			_button(preset_grid, str(Modular.presets[id]["label"]), func(): _use_outfit(id))
+	else:
+		for model in Parts.preset_order_loaded():
+			var m: String = model
+			_button(preset_grid, m.replace("_", " "), func(): _use_preset(m))
+	var slots: Array = Modular.SLOTS if modular else Parts.SLOTS
+	if modular:
+		_slot_row("skin", "Skin", [])
+	for slot in slots:
+		var ids: Array
+		if slot in Modular.HAND_SLOTS or not modular:
+			ids = Parts.parts_for(slot)
+		else:
+			ids = Modular.parts_for(base_id, slot)
+		if modular and ids.is_empty():
+			continue  # this body's packs have nothing for it
+		_slot_row(slot, Modular.SLOT_NAMES[slot] if modular else Parts.SLOT_NAMES[slot], ids)
+	if modular:
+		var extras := Modular.parts_for(base_id, "extra")
+		if not extras.is_empty():
+			extras_box.add_child(HSeparator.new())
+			_label(extras_box, "Extras (add-ons: belts, bracers, packs ...)")
+			for id in extras:
+				var pid: String = id
+				var cb := CheckBox.new()
+				cb.text = str(Modular.parts[pid]["label"])
+				cb.focus_mode = Control.FOCUS_NONE
+				cb.toggled.connect(func(on: bool): _set_extra(pid, on))
+				extras_box.add_child(cb)
+				extra_checks[pid] = cb
+	tabs.set_tab_disabled(1, modular)
+	if modular and tabs.current_tab == 1:
+		tabs.current_tab = 0
+
+
+# One part row: label, part list (none for "skin"), colour, reset.
+func _slot_row(slot: String, title: String, ids: Array) -> void:
+	var row := HBoxContainer.new()
+	slot_box.add_child(row)
+	var l := _label(row, title)
+	l.custom_minimum_size = Vector2(110, 0)
+	if slot != "skin":
+		var list := OptionButton.new()
+		list.focus_mode = Control.FOCUS_NONE
+		list.custom_minimum_size = Vector2(210, 0)
+		list.fit_to_longest_item = false
+		list.add_item("(none)")
+		list.set_item_metadata(0, "")
+		var modular := look.has("base") and not slot in Modular.HAND_SLOTS
+		for id in ids:
+			list.add_item(str(Modular.parts[id]["label"]) if modular else str(Parts.parts[id]["label"]))
+			list.set_item_metadata(list.item_count - 1, id)
+		list.item_selected.connect(func(i: int): _set_part(slot, str(list.get_item_metadata(i))))
+		row.add_child(list)
+		part_lists[slot] = list
+	var cb := ColorPickerButton.new()
+	cb.custom_minimum_size = Vector2(36, 0)
+	cb.focus_mode = Control.FOCUS_NONE
+	cb.edit_alpha = false
+	cb.tooltip_text = "Colour (white = as made)"
+	cb.color_changed.connect(func(c: Color): _set_tint(slot, c))
+	row.add_child(cb)
+	color_buttons[slot] = cb
+	var reset := _button(row, "x", func(): _set_tint(slot, Color.WHITE, true))
+	reset.tooltip_text = "Original colours"
+
+
+func _set_extra(id: String, on: bool) -> void:
+	if _updating:
+		return
+	var ex: Array = look.get("extras", [])
+	if on and not ex.has(id) and ex.size() < Modular.MAX_EXTRAS:
+		ex.append(id)
+	elif not on:
+		ex.erase(id)
+	look["extras"] = ex
 	changed.emit(look.duplicate(true))
 
 
@@ -310,6 +432,10 @@ func _randomize() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
 	var keep_height = look.get("height", 50)
+	var base_id := str(look.get("base", ""))
+	if base_id != "":
+		_random_modular(rng, base_id)
+		return
 	look = Parts.clean({})
 	look["height"] = keep_height
 	for slot in Parts.SLOTS:
@@ -329,6 +455,26 @@ func _randomize() -> void:
 	if look["parts"]["head"] == Parts.CUSTOM_HEAD:
 		_random_face()  # also fills the controls and shows it
 		return
+	_fill()
+	changed.emit(look.duplicate(true))
+
+
+# Random clothes, hair and colours for a modular body; the body stays.
+func _random_modular(rng: RandomNumberGenerator, base_id: String) -> void:
+	var outfits := Modular.presets_for(base_id)
+	look = _keep_body(Parts.clean(Modular.base_look(base_id, outfits[rng.randi() % outfits.size()] if not outfits.is_empty() else "")))
+	for slot in Modular.SLOTS:
+		var ids: Array = Parts.parts_for(slot) if slot in Modular.HAND_SLOTS else Modular.parts_for(base_id, slot)
+		if not slot in Modular.HAND_SLOTS:
+			ids = ids.filter(func(id): return not Modular.parts[id]["external"])  # local-only packs: others may lack them
+		if ids.is_empty() or rng.randf() < 0.5:
+			continue
+		var optional: bool = slot in ["headwear", "beard", "left"]
+		look["parts"][slot] = "" if optional and rng.randf() < 0.5 else ids[rng.randi() % ids.size()]
+		if rng.randf() < 0.25 and not slot in Modular.HAND_SLOTS:
+			look["tint"][slot] = Color.from_hsv(rng.randf(), 0.45, 1.0).to_html(false)
+	if rng.randf() < 0.3:
+		look["tint"]["skin"] = Color.from_hsv(rng.randf_range(0.02, 0.1), rng.randf_range(0.1, 0.5), rng.randf_range(0.7, 1.0)).to_html(false)
 	_fill()
 	changed.emit(look.duplicate(true))
 
@@ -376,6 +522,16 @@ func _build_import(box: VBoxContainer) -> void:
 			_start_import(files[0]))
 
 
+# An imported model goes on the classic rig: keep the model, the hand items and
+# the colours; the modular parts don't apply.
+func _classic_with(l: Dictionary) -> Dictionary:
+	var out := Parts.preset("")
+	out["model"] = l["model"]
+	for slot in Modular.HAND_SLOTS:
+		out["parts"][slot] = str(l["parts"].get(slot, ""))
+	return out
+
+
 func _choice(parent: Node, items: Array) -> OptionButton:
 	var o := OptionButton.new()
 	o.focus_mode = Control.FOCUS_NONE
@@ -403,6 +559,8 @@ func on_import_done(r: Dictionary) -> void:
 		import_info.text = "Couldn't use that model: " + str(r.get("error", "unknown error"))
 		return
 	look["model"] = r["id"]
+	if look.has("base"):
+		look = _keep_body(Parts.clean(_classic_with(look)))
 	var info: Dictionary = r.get("info", {})
 	var lines := ["%s: %d triangles, %.1f MB to share." % [info.get("file", "Model"), info.get("triangles", 0), info.get("bytes", 0) / 1048576.0]]
 	lines.append("Stood up on %s, turned %s, base cut %d%%." % [str(info.get("up", "y")).to_upper(), str(info.get("turn", 0)), int(round(float(info.get("base", 0.0)) * 100.0))])
@@ -417,20 +575,32 @@ func on_import_done(r: Dictionary) -> void:
 # Shows the look in the controls.
 func _fill() -> void:
 	_updating = true
+	_build_rows()
+	var base_id := str(look.get("base", ""))
+	base_list.select(0)
+	for i in base_list.item_count:
+		if str(base_list.get_item_metadata(i)) == base_id:
+			base_list.select(i)
 	var has_model := str(look.get("model", "")) != ""
 	if import_clear != null:
 		import_clear.disabled = not has_model
 		import_redo.disabled = _import_path == ""
-	for slot in Parts.SLOTS:
+	for slot in part_lists:
 		var list: OptionButton = part_lists[slot]
-		list.disabled = has_model and Parts.BODY_SLOTS.has(slot)
-		var want := Parts.canonical(str(look["parts"].get(slot, "")))
+		list.disabled = has_model and Parts.BODY_SLOTS.has(slot) and base_id == ""
+		var want := str(look["parts"].get(slot, ""))
+		if base_id == "" or slot in Modular.HAND_SLOTS:
+			want = Parts.canonical(want)
 		list.select(0)
 		for i in list.item_count:
 			if str(list.get_item_metadata(i)) == want:
 				list.select(i)
+	for slot in color_buttons:
 		var t = look["tint"].get(slot, "")
 		(color_buttons[slot] as ColorPickerButton).color = Color.html(t) if str(t) != "" else Color.WHITE
+	var ex: Array = look.get("extras", [])
+	for id in extra_checks:
+		(extra_checks[id] as CheckBox).button_pressed = ex.has(id)
 	size_slider.value = float(look["size"])
 	width_slider.value = float(look["width"])
 	height_slider.value = float(look.get("height", 50))

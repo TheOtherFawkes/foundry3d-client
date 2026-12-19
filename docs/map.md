@@ -19,7 +19,7 @@ Where each part of the game's UI is built. The rules for the GM menus are in
 - `client/sheet.gd`: the character sheet (C) and the hotbar.
 - `client/sheet_import.gd`: the Import sheet window (PDF or JSON).
 - `client/macro_editor.gd`: the macro editor (M).
-- `client/look_editor.gd`: the character editor (V).
+- `client/look_editor.gd`: the character editor (V). Parts tab: Body (Classic KayKit or a modular base from `client/modular_chars.gd`), Start from (outfits), one row per slot, Extras tick boxes.
 
 ## GM
 

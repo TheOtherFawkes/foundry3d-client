@@ -47,6 +47,25 @@ const NEIGHBOURS := {
 	"upperleg.r": ["hips", "lowerleg.r"], "lowerleg.r": ["upperleg.r", "foot.r"], "foot.r": ["lowerleg.r", "toes.r"], "toes.r": ["foot.r"],
 }
 
+# Bone names of other rigs (Unreal/Quaternius "upperarm_l", Mixamo "mixamorig:LeftArm",
+# Blender "upper_arm.L", VRM "J_Bip_L_UpperArm") -> the KayKit role. role_of() strips
+# prefixes and the side, then looks the rest up here.
+const ROLE_WORDS := {
+	"hips": "hips", "pelvis": "hips", "hip": "hips",
+	"spine": "spine", "spine01": "spine", "abdomen": "spine",
+	"chest": "chest", "upperchest": "chest", "spine03": "chest", "spine2": "chest",
+	"neck": "neck", "neck01": "neck", "head": "head",
+	"shoulder": "shoulder", "clavicle": "shoulder",
+	"upperarm": "upperarm", "arm": "upperarm",
+	"lowerarm": "lowerarm", "forearm": "lowerarm", "elbow": "lowerarm",
+	"wrist": "wrist", "hand": "hand",
+	"upperleg": "upperleg", "thigh": "upperleg", "upleg": "upperleg",
+	"lowerleg": "lowerleg", "calf": "lowerleg", "shin": "lowerleg", "leg": "lowerleg", "knee": "lowerleg",
+	"foot": "foot", "ankle": "foot",
+	"toes": "toes", "toe": "toes", "toebase": "toes", "ball": "toes",
+}
+const ROLE_PREFIXES := ["mixamorig:", "mixamorig_", "mixamorig", "def-", "def_", "orgs-", "bip01_", "bip01 ", "bip001 ", "j_bip_", "c_"]
+
 static var _kaykit := {}          # landmarks + rest pose of the KayKit Knight (made once)
 static var _anim_libs := {}       # "library|hips ratio" -> retargeted AnimationLibrary
 
@@ -68,7 +87,7 @@ static func rig_file(path: String, options := {}) -> Dictionary:
 	if src.has("error"):
 		return {"ok": false, "error": src["error"]}
 	var surfaces: Array = src["surfaces"]
-	var info := {"triangles_in": _count_tris(surfaces), "file": path.get_file()}
+	var info := {"triangles_in": _count_tris(surfaces), "file": path.get_file(), "_joints": src["joints"]}
 	var prep := _prepare(surfaces, opts, info)
 	if prep.has("error"):
 		return {"ok": false, "error": prep["error"]}
@@ -79,6 +98,10 @@ static func rig_file(path: String, options := {}) -> Dictionary:
 	var lm := landmarks(surfaces)
 	info["warnings"] = lm["warnings"]
 	var joints := fit_joints(kk, lm)
+	var named: Dictionary = info["_joints"]
+	info.erase("_joints")
+	if _use_named_joints(joints, named):
+		info["warnings"].append("Used the model's own skeleton for the joints (%d bones recognised)." % named.size())
 	_skin(surfaces, joints, lm)
 	var scene := build_scene(surfaces, joints)
 	var glb := export_glb(scene)
@@ -157,6 +180,49 @@ static func load_rigged(bytes: PackedByteArray) -> Dictionary:
 	return out
 
 
+# The KayKit role of a bone of any common rig ("hips", "upperarm.l", "hand.r",
+# "foot.l" ...), or "" when the name means nothing known.
+static func role_of(bone: String) -> String:
+	var n := bone.to_lower().strip_edges()
+	for pre in ROLE_PREFIXES:
+		if n.begins_with(pre):
+			n = n.substr(pre.length())
+	n = n.replace(" ", "_")
+	var side := ""
+	for s in ["l", "r"]:
+		var word := "left" if s == "l" else "right"
+		for end in ["." + s, "_" + s, "-" + s, "." + word, "_" + word]:
+			if side == "" and n.length() > end.length() and n.ends_with(end):
+				side = s
+				n = n.substr(0, n.length() - end.length())
+		for pre in [word, s + "_", s + "."]:
+			if side == "" and n.length() > pre.length() and n.begins_with(pre):
+				side = s
+				n = n.substr(pre.length())
+	n = n.replace("_", "").replace(".", "").replace("-", "")
+	var role: String = ROLE_WORDS.get(n, "")
+	if role == "":
+		return ""
+	var sided := not (role in ["hips", "spine", "chest", "neck", "head"])
+	if sided != (side != ""):
+		return ""
+	return role + ("." + side if sided else "")
+
+
+# The bone of a skeleton that plays a KayKit role: the KayKit name itself, else
+# the first bone whose role_of matches (a hand falls back to the wrist). -1 if none.
+static func find_role(sk: Skeleton3D, role: String) -> int:
+	var i := sk.find_bone(role)
+	if i >= 0:
+		return i
+	for b in sk.get_bone_count():
+		if role_of(sk.get_bone_name(b)) == role:
+			return b
+	if role.begins_with("hand."):
+		return find_role(sk, "wrist." + role.get_slice(".", 1))
+	return -1
+
+
 # glTF turns "upperarm.l" into "upperarm_l"; Blender users may write either.
 static func _bone_name(n: String) -> String:
 	if n.length() > 2 and (n.ends_with("_l") or n.ends_with("_r")):
@@ -211,6 +277,7 @@ static func load_surfaces(path: String) -> Dictionary:
 	if size > MAX_FILE_BYTES:
 		return {"error": "That file is too big (64 MB at most)."}
 	var surfaces := []
+	var joints := {}
 	match ext:
 		"stl":
 			surfaces = _load_stl(FileAccess.get_file_as_bytes(path))
@@ -236,15 +303,15 @@ static func load_surfaces(path: String) -> Dictionary:
 			var root = doc.generate_scene(state)
 			if root == null:
 				return {"error": "The file holds no scene."}
-			surfaces = _collect_scene(root)
+			surfaces = _collect_scene(root, joints)
 			root.free()
 	if surfaces.is_empty():
 		return {"error": "No meshes found in the file."}
-	return {"surfaces": surfaces}
+	return {"surfaces": surfaces, "joints": joints}
 
 
 # Every mesh of a scene in its rest pose, in the scene root's space.
-static func _collect_scene(root: Node) -> Array:
+static func _collect_scene(root: Node, joints := {}) -> Array:
 	var out := []
 	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
 		if mi.mesh == null or not mi.visible:
@@ -256,6 +323,12 @@ static func _collect_scene(root: Node) -> Array:
 		var skin_mats := []
 		if sk != null:
 			var sk_xf := _global(sk, root)
+			if joints.is_empty():
+				# The model's own skeleton: where its joints are, by KayKit role.
+				for b in sk.get_bone_count():
+					var role := role_of(sk.get_bone_name(b))
+					if role != "" and not joints.has(role):
+						joints[role] = (sk_xf * sk.get_bone_global_rest(b)).origin
 			for b in mi.skin.get_bind_count():
 				var bone := mi.skin.get_bind_bone(b)
 				var bn := str(mi.skin.get_bind_name(b))
@@ -483,7 +556,10 @@ static func _bounds(surfaces: Array) -> AABB:
 	return box
 
 
-static func _transform_all(surfaces: Array, t: Transform3D) -> void:
+static func _transform_all(surfaces: Array, t: Transform3D, info := {}) -> void:
+	var named: Dictionary = info.get("_joints", {})
+	for k in named:
+		named[k] = t * (named[k] as Vector3)
 	for s in surfaces:
 		var pos: PackedVector3Array = s["pos"]
 		var nrm: PackedVector3Array = s["nrm"]
@@ -506,14 +582,14 @@ static func _prepare(surfaces: Array, opts: Dictionary, info: Dictionary) -> Dic
 		up = "z" if box.size.z > box.size.y * 1.15 else "y"
 	info["up"] = up
 	if up == "z":
-		_transform_all(surfaces, Transform3D(Basis(Vector3.RIGHT, -PI / 2.0), Vector3.ZERO))
+		_transform_all(surfaces, Transform3D(Basis(Vector3.RIGHT, -PI / 2.0), Vector3.ZERO), info)
 		box = _bounds(surfaces)
 	# Drop to the ground, centre, scale to KayKit height.
 	var kk := kaykit()
 	var target: float = kk.get("top", 2.0) if not kk.is_empty() else 2.0
 	var s := target / maxf(box.size.y, 0.0001)
 	var c := box.get_center()
-	_transform_all(surfaces, Transform3D(Basis.from_scale(Vector3.ONE * s), Vector3(-c.x * s, -box.position.y * s, -c.z * s)))
+	_transform_all(surfaces, Transform3D(Basis.from_scale(Vector3.ONE * s), Vector3(-c.x * s, -box.position.y * s, -c.z * s)), info)
 	# A miniature's base: wide flat layers at the bottom.
 	var base := float(opts["base"])
 	if base < 0.0:
@@ -526,7 +602,7 @@ static func _prepare(surfaces: Array, opts: Dictionary, info: Dictionary) -> Dic
 			return {"error": "Nothing is left after cutting the base."}
 		s = target / box.size.y
 		c = box.get_center()
-		_transform_all(surfaces, Transform3D(Basis.from_scale(Vector3.ONE * s), Vector3(-c.x * s, -box.position.y * s, -c.z * s)))
+		_transform_all(surfaces, Transform3D(Basis.from_scale(Vector3.ONE * s), Vector3(-c.x * s, -box.position.y * s, -c.z * s)), info)
 	# Simplify dense meshes (3D-print files have millions of triangles).
 	if _count_tris(surfaces) > MAX_TRIANGLES:
 		surfaces = _simplify(surfaces, MAX_TRIANGLES)
@@ -542,10 +618,10 @@ static func _prepare(surfaces: Array, opts: Dictionary, info: Dictionary) -> Dic
 		deg = int(turn)
 	info["turn"] = deg
 	if deg != 0:
-		_transform_all(surfaces, Transform3D(Basis(Vector3.UP, deg_to_rad(deg)), Vector3.ZERO))
+		_transform_all(surfaces, Transform3D(Basis(Vector3.UP, deg_to_rad(deg)), Vector3.ZERO), info)
 	box = _bounds(surfaces)
 	c = box.get_center()
-	_transform_all(surfaces, Transform3D(Basis.IDENTITY, Vector3(-c.x, 0.0, 0.0)))
+	_transform_all(surfaces, Transform3D(Basis.IDENTITY, Vector3(-c.x, 0.0, 0.0)), info)
 	_shrink_textures(surfaces)
 	return {"surfaces": surfaces}
 
@@ -1120,6 +1196,49 @@ static func fit_joints(kk: Dictionary, lm: Dictionary) -> Dictionary:
 		var toes: Vector3 = out["toes." + key].origin
 		out["@toe." + key] = Transform3D(Basis.IDENTITY, Vector3(toes.x, toes.y, maxf(lm["toe_" + key], toes.z + 0.02)))
 	return out
+
+
+# The model came with its own skeleton (Mixamo, Unreal, Blender, VRM names):
+# put the KayKit joints where its joints are, by name. Bones it doesn't name keep
+# the silhouette's guess (fit_joints); the arm chain turns to the new arm line and
+# the wrist and hand slot ride along with the hand. False if too few are known.
+static func _use_named_joints(joints: Dictionary, named: Dictionary) -> bool:
+	for need in ["hips", "head", "upperarm.l", "upperarm.r", "hand.l", "hand.r", "upperleg.l", "upperleg.r", "foot.l", "foot.r"]:
+		if not named.has(need) and not (need.begins_with("hand.") and named.has("wrist." + need.get_slice(".", 1))):
+			return false
+	for side in ["l", "r"]:
+		var hand: Vector3 = named.get("hand." + side, named.get("wrist." + side, Vector3.ZERO))
+		var up_new: Vector3 = named["upperarm." + side]
+		var up_fit: Vector3 = (joints["upperarm." + side] as Transform3D).origin
+		var hand_fit: Vector3 = (joints["hand." + side] as Transform3D).origin
+		var d_fit := hand_fit - up_fit
+		var d_new := hand - up_new
+		if d_fit.length() < 0.0001 or d_new.length() < 0.0001:
+			continue
+		var q := Quaternion(d_fit.normalized(), d_new.normalized())
+		var stretch := d_new.length() / d_fit.length()
+		for bn in joints:
+			var b := str(bn)
+			if not b.ends_with("." + side) or b.begins_with("handIK") or not (b.begins_with("upperarm") \
+					or b.begins_with("lowerarm") or b.begins_with("wrist") or b.begins_with("hand")):
+				continue
+			var t: Transform3D = joints[b]
+			var rel := t.origin - up_fit
+			var p := up_new + q * rel * stretch
+			if b.begins_with("handslot") or b.begins_with("wrist"):
+				p = hand + q * (t.origin - hand_fit) * stretch   # same spot relative to the hand
+			joints[b] = Transform3D(Basis(q) * t.basis, p)
+		if named.has("lowerarm." + side):
+			var t2: Transform3D = joints["lowerarm." + side]
+			joints["lowerarm." + side] = Transform3D(t2.basis, named["lowerarm." + side])
+		var th: Transform3D = joints["hand." + side]
+		joints["hand." + side] = Transform3D(th.basis, hand)
+	for role in ["hips", "spine", "chest", "head", "upperleg.l", "upperleg.r", "lowerleg.l", "lowerleg.r",
+			"foot.l", "foot.r", "toes.l", "toes.r"]:
+		if named.has(role) and joints.has(role):
+			var t: Transform3D = joints[role]
+			joints[role] = Transform3D(t.basis, named[role])
+	return true
 
 
 static func _piecewise(y: float, from: Array, to: Array) -> float:

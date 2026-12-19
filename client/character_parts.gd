@@ -18,7 +18,10 @@ extends RefCounted
 #                                         stored by the bot in actor flag foundry3d.height
 #    "width": 1.0,                        stockier or slimmer (0.8 - 1.25)
 #    "shape": {key: 1.0},                 body proportions, SHAPES below (bone scales)
-#    "face": {...}}                       the custom head's settings (face_builder.gd)
+#    "face": {...},                       the custom head's settings (face_builder.gd)
+#    "base": "<pack>/<name>",             a modular character (modular_chars.gd): parts then use
+#                                         its slots (Modular.SLOTS) and ids, plus
+#    "extras": [part ids]}                its add-ons (bracers, belts, backpacks ...)
 # A part id is "<model file>/<part>", e.g. "Mage/head" or "Knight/1H_Sword".
 # Unknown ids (a part from a pack this computer lacks) are simply left off.
 # New slots and keys can be added later; old looks keep working.
@@ -26,6 +29,7 @@ extends RefCounted
 const FaceBuilder := preload("res://face_builder.gd")
 const CustomModels := preload("res://custom_models.gd")
 const AutoRig := preload("res://auto_rig.gd")
+const Modular := preload("res://modular_chars.gd")
 const BODY_SLOTS := ["head", "body", "arms", "legs"]   # replaced by an imported model
 const CUSTOM_HEAD := "custom/head"   # the head made in code (face_builder.gd)
 const MODEL_DIRS := ["res://models/characters", "res://models/enemies"]
@@ -79,6 +83,7 @@ static var presets := {}       # model name -> look
 static var preset_order: Array = []
 static var _loaded := false
 static var _tinted := {}       # "material id|colour" -> material, shared
+static var _ID := RegEx.create_from_string("^[\\w .-]{1,40}/[\\w .-]{1,60}$")   # a part or base id (as the bot keeps them)
 
 
 static func ensure_loaded() -> void:
@@ -216,8 +221,20 @@ static func clean(look) -> Dictionary:
 		return out
 	var p = look.get("parts", {})
 	var t = look.get("tint", {})
-	for slot in SLOTS:
-		out["parts"][slot] = str(p.get(slot, "")) if p is Dictionary else ""
+	var base = look.get("base", "")
+	var slots := SLOTS
+	if base is String and _ID.search(base) != null:
+		out["base"] = base
+		slots = Modular.SLOTS + ["skin", "extras"]
+		out["extras"] = []
+		var ex = look.get("extras", [])
+		if ex is Array:
+			for e in ex:
+				if e is String and _ID.search(e) != null and not out["extras"].has(e) and out["extras"].size() < Modular.MAX_EXTRAS:
+					out["extras"].append(e)
+	for slot in slots:
+		if not slot in ["skin", "extras"]:
+			out["parts"][slot] = str(p.get(slot, "")) if p is Dictionary else ""
 		var c = t.get(slot, "") if t is Dictionary else ""
 		if c is String and c.is_valid_html_color() and c.length() == 6:
 			out["tint"][slot] = c.to_lower()
@@ -245,6 +262,23 @@ static func _is_num(v) -> bool:
 # the rig model can't be loaded. The caller scales and turns it.
 static func build(look: Dictionary) -> Node3D:
 	ensure_loaded()
+	var p: Dictionary = look.get("parts", {})
+	var custom_id := str(look.get("model", ""))
+	if look.has("base") and (custom_id == "" or CustomModels.get_rigged(custom_id).is_empty()):
+		if Modular.has_base(str(look["base"])):
+			var hands := {}
+			for slot in Modular.HAND_SLOTS:
+				var id := str(p.get(slot, ""))
+				if parts.has(id) and parts[id]["slot"] == slot:
+					hands[slot] = parts[id]["meshes"]
+			var m := Modular.build(look, hands)
+			if m != null:
+				return m
+		# A base this computer doesn't have: a classic character instead.
+		var fallback := preset(preset_order[absi(str(look["base"]).hash()) % preset_order.size()] if not preset_order.is_empty() else "")
+		fallback["tint"] = {}
+		look = fallback
+		p = look.get("parts", {})
 	var packed = load(RIG_MODEL)
 	if not packed is PackedScene:
 		return null
@@ -257,7 +291,6 @@ static func build(look: Dictionary) -> Node3D:
 	for m in root.find_children("*", "MeshInstance3D", true, false):
 		m.get_parent().remove_child(m)
 		m.free()
-	var p: Dictionary = look.get("parts", {})
 	var tints: Dictionary = look.get("tint", {})
 	# An imported model (auto-rigged) takes the place of head, body, arms and legs.
 	# Until it has downloaded, the character shows with the parts instead.
@@ -324,7 +357,7 @@ static func apply_shape(root: Node, shape: Dictionary) -> void:
 
 
 static func _scale_bone(sk: Skeleton3D, bone: String, sc: Vector3) -> void:
-	var i := sk.find_bone(bone)
+	var i := AutoRig.find_role(sk, bone)   # KayKit names, or the same bone of another rig
 	if i >= 0:
 		sk.set_bone_pose_scale(i, sc)
 
@@ -338,12 +371,12 @@ static func leg_lift(root: Node, shape: Dictionary) -> float:
 	if skels.is_empty():
 		return 0.0
 	var sk: Skeleton3D = skels[0]
-	var up := sk.find_bone("upperleg.l")
-	var foot := sk.find_bone("foot.l")
+	var up := AutoRig.find_role(sk, "upperleg.l")
+	var foot := AutoRig.find_role(sk, "foot.l")
 	if up < 0 or foot < 0:
 		return 0.0
 	var length := sk.get_bone_global_rest(up).origin.y - sk.get_bone_global_rest(foot).origin.y
-	return (legs - 1.0) * length
+	return (legs - 1.0) * length * AutoRig._global(sk, root).basis.get_scale().y
 
 
 static func _attachment(skel: Skeleton3D, bone: String) -> BoneAttachment3D:

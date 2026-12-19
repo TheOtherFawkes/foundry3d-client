@@ -406,6 +406,18 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - **Hotkeys:** `_typing_in_field()` (dm_mode, main) blocks every hotkey while a LineEdit, TextEdit or SpinBox has focus, Tab included; T/N in Play only; R turns the selection (Select) or the next object/effect (Place); Delete and Backspace delete in both modes; Esc goes one step at a time: cancel, back to Select, deselect, close F1 (Play: attack target, armed content, Place tool, selection, F1). Player Esc closes sheet import, macro editor, sheet, F1, then frees the mouse.
 - **Undo:** `dm_mode.undo_step(redo)` is the one undo stack; Ctrl+Z / Ctrl+Y and the Generator's Undo button call it.
 
+### Modular characters (owner ask, built 2026-12-19, awaiting the owner's test)
+
+- `client/modular_chars.gd` reads the asset libraries' `characters/*/` and `animations/*/` folders at run time (only each glTF's JSON header; cached in `user://modular_headers.json`). Files are grouped by skin bone names; humanoid groups only (`AutoRig.role_of`). No file names in code: any pack laid out the same way adds options, missing packs just mean fewer.
+- **Bases:** a file with a mesh named "...Eyes" (Universal Base Characters Superhero Male/Female; Fantasy Races Elf/Orc from assets-external, local only) gives the skeleton rests; animations come from the group's file with most animations (Universal Animation Library), with position keys dropped except root and scaled hips. Groups without such a file (Ultimate Modular Men/Women) get one base per pack using the pack's own animations; their parts mix only within the pack.
+- **Parts:** every other skinned mesh; slot from name words (head, body, arms, legs, feet, headwear, hair, beard, brows); a slot word followed by more words or no slot word = an extra (bracers, belts, pauldrons, backpack). Male/Female in names (men/women in pack names) keeps clothes on the matching body. Files with several parts = outfits ("Start from").
+- Outfits are made on a slimmer body than Superhero: `_fitted` pushes base-body points that have clothing above them in by 2 cm (per base mesh + clothing set, ~130 ms, cached).
+- Game animation names map to the packs' (`ANIMS`: Idle -> Idle_Loop, Walking_A -> Jog_Fwd_Loop, attacks -> Sword_Attack / Pistol_Shoot ...). Bodies are real size (1.8 m = 1.2 squares).
+- **Look format:** `"base": "<pack>/<file>"` (or `"<pack>/all"`), parts use `Modular.SLOTS`, `"extras": [ids]` (max 12), tints per slot plus `skin`/`extras`. No base = classic KayKit as before; a base this computer lacks shows a classic preset. Bot `cleanLook` keeps both forms. Default look for players without one = a modular base + outfit picked from their name (classic if no library).
+- **Hands:** KayKit hand items go on the role-mapped hand bone (`hand_r`, `Wrist.R`, ...) at the KayKit hand slot's offset, turned by the forearm direction (`_hold`). Classic and auto-rigged characters keep `handslot.*` (checked: at the hands in rest and Idle; the shoulder report was not reproduced).
+- **Auto-rig:** `role_of` maps Unreal, Mixamo, Blender `.L/.R`, VRM and KayKit bone names to KayKit roles; an imported model with its own skeleton gets its joints placed from it (`_use_named_joints`), the silhouette guess stays the fallback. `apply_shape`/`leg_lift` use roles, so body sliders work on every rig.
+- Known: first build of a base loads its files (~2 s once per session); the Face tab is only for classic characters.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

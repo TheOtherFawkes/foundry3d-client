@@ -57,8 +57,12 @@ static func model_for_name(character_name: String) -> String:
 	return CHARACTER_MODELS[absi(key.hash()) % CHARACTER_MODELS.size()]
 
 
-# Until a player makes their own look, they get a ready-made one from their name.
+# Until a player makes their own look, they get a ready-made one from their name:
+# a modular character when the asset library is here, else a classic KayKit one.
 static func default_look(character_name: String) -> Dictionary:
+	var modular := Parts.Modular.default_look(character_name)
+	if not modular.is_empty():
+		return Parts.clean(modular)
 	return Parts.preset(model_for_name(character_name).get_file().get_basename())
 
 
@@ -86,7 +90,8 @@ func apply_look(look: Dictionary) -> void:
 	m.rotation.y = PI
 	_use_model(m)
 	if label != null:
-		label.position.y = 1.25 * float(clean["size"]) * height_scale(clean["height"])
+		var top := float(m.get_meta("top", 2.3)) * MODEL_SCALE + 0.2  # modular bodies are taller than KayKit ones
+		label.position.y = maxf(top, 1.25) * float(clean["size"]) * height_scale(clean["height"])
 
 
 # Models the DM can give an enemy (content browser): id -> [label, path].
