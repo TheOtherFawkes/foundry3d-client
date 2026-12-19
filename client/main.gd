@@ -937,7 +937,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			if joined and not is_dm:
 				char_creator.on_message(msg)
 				roll_label.text = str(msg.get("text", ""))
-		"npc-created":
+		"npc-created", "enemy-placed":
 			if is_dm:
 				dm.on_message(msg)
 		"possessed":

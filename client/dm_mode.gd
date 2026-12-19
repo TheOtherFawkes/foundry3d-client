@@ -35,6 +35,7 @@ const Models := preload("res://models.gd")
 const Pathfind := preload("res://pathfind.gd")
 const DmBuilder := preload("res://dm_builder.gd")
 const DmContent := preload("res://dm_content.gd")
+const DmNpc := preload("res://dm_npc.gd")
 const DmGenerator := preload("res://dm_generator.gd")
 const DmFx := preload("res://dm_fx.gd")
 const Areas := preload("res://areas.gd")
@@ -115,6 +116,8 @@ var shown_scene := ""          # the scene players see (from the rules bot)
 var enemy_panel: PanelContainer
 var kind_list: OptionButton
 var content                    # the Foundry content browser (dm_content.gd)
+var npc_dialog                 # "New NPC..." (dm_npc.gd)
+var npc_dress := ""            # a just-placed NPC to open in the character editor once it shows
 var kinds: Array = []          # [{id, name}] from the rules bot
 var sel_label: Label
 var hp_spin: SpinBox
@@ -445,9 +448,19 @@ func on_message(msg: Dictionary) -> void:
 			var errs = msg.get("errors", [])
 			trig_result.text = "Script OK." if not errs is Array or errs.is_empty() \
 				else "\n".join(PackedStringArray(errs))
-		"content-list", "content-created", "content-result", "char-options", "npc-created":
+		"content-list", "content-created", "content-result":
 			if content != null:
 				content.on_message(msg)
+		"char-options", "npc-created":
+			if npc_dialog != null:
+				npc_dialog.on_message(msg)
+				if str(msg.get("type", "")) == "npc-created" and not npc_dialog.armed.is_empty():
+					_gm_status("Click the map to place %s (Esc cancels)." % str(npc_dialog.armed.get("name", "")))
+					_open_panel("dm.enemies")
+		"enemy-placed":
+			var ids = msg.get("ids", [])
+			if npc_dress == "?" and ids is Array and not ids.is_empty():
+				npc_dress = str(ids[0])
 		"enemy-types":
 			kinds = []
 			kind_list.clear()
@@ -475,6 +488,10 @@ func on_message(msg: Dictionary) -> void:
 
 func show_error(text: String) -> void:
 	_status(text)
+	if npc_dialog != null:
+		npc_dialog.on_error(text)
+	if npc_dress == "?":
+		npc_dress = ""
 	if content != null and content.panel.visible:
 		content.show_status(text)
 	if turn_label.text.ends_with("..."):  # a start/end that failed
@@ -526,6 +543,7 @@ func _build_ui() -> void:
 	tool_buttons["gm"].pressed.connect(func(): _use_gm_tool("select"))
 	var prow := HFlowContainer.new()
 	play_box.add_child(prow)
+	_button(prow, "New NPC...", _open_npc_dialog).tooltip_text = "Make a friendly or neutral NPC: name, type, attitude, model; then click the map to place it and dress it."
 	for o in [["dm.enemies", "Enemies"], ["dm.content", "Content"], ["dm.triggers", "Triggers"], ["dm.turns", "Turns"]]:
 		var id: String = o[0]
 		_button(prow, o[1], func(): _open_panel(id)).tooltip_text = "Show the %s panel." % o[1]
@@ -1293,6 +1311,12 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if not active:
 		return
+	if npc_dress != "" and npc_dress != "?" and enemies.has(npc_dress):
+		# The NPC just placed has arrived: select it and open the character editor.
+		var id := npc_dress
+		npc_dress = ""
+		_select(id)
+		edit_look.call(id)
 	if not icon_queue.is_empty():
 		# Texture pictures for the list, one per frame so opening doesn't stall.
 		var item: Array = icon_queue.pop_front()
@@ -1395,6 +1419,7 @@ func _build_enemy_ui() -> void:
 	margin.add_child(box)
 
 	_label(box, "ENEMIES")
+	_button(box, "New NPC...", _open_npc_dialog).tooltip_text = "Make a friendly or neutral NPC: name, type, attitude, model; then click the map to place it and dress it."
 	var tools := HBoxContainer.new()
 	box.add_child(tools)
 	var group := ButtonGroup.new()
@@ -1501,6 +1526,19 @@ func _build_enemy_ui() -> void:
 	content._player.button_down.connect(content.refresh_players)
 	panels.register(content.panel, "dm.content", "Content", content.panel.get_child(0).get_child(0))
 	panels.set_hint("dm.content", "Play mode")
+	npc_dialog = DmNpc.new()
+	npc_dialog.send = send
+	npc_dialog.scene_state = func() -> Dictionary:
+		var n := name_edit.text.strip_edges()
+		return {"name": n, "shown": n != "" and shown_scene == n and loaded_scene == n}
+	npc_dialog.show_scene = _on_show_to_players
+	npc_dialog.build(ui)
+
+
+func _open_npc_dialog() -> void:
+	get_viewport().gui_release_focus()
+	_use_gm_tool("select")
+	npc_dialog.open()
 
 
 # What the next map click does in Play mode. Also brings clicks back to the
@@ -1587,6 +1625,11 @@ func _gm_input(event: InputEvent) -> bool:
 			if target_mode:
 				target_mode = false
 				_gm_status("Attack cancelled.")
+			elif npc_dialog != null and npc_dialog.is_open():
+				npc_dialog.close()
+			elif npc_dialog != null and not npc_dialog.armed.is_empty():
+				npc_dialog.armed = {}
+				_gm_status("Placing cancelled. The NPC stays in Foundry (Content > Creatures).")
 			elif content != null and content.armed != "":
 				content.armed = ""
 			elif gm_tool != "select":
@@ -1605,6 +1648,15 @@ func _gm_input(event: InputEvent) -> bool:
 		var p = _ground_point(event.position)
 		if event.pressed:
 			if p == null:
+				return true
+			if npc_dialog != null and not npc_dialog.armed.is_empty():
+				if not _can_edit_enemies():
+					return true
+				var a: Dictionary = npc_dialog.armed
+				if a.get("dress", false):
+					npc_dress = "?"  # the bot answers enemy-placed with the new id
+				_gm_status("Placing %s ..." % str(a.get("name", "")))
+				send.call(npc_dialog.place_message(p, place_rot, view.edit_level))
 				return true
 			if content != null and content.armed != "":
 				if not _can_edit_enemies():

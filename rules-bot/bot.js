@@ -1382,7 +1382,8 @@ async function handle(from, msg) {
           e.type = "actor:" + resolved.get(k);
         }
         for (const e of list) delete e.ref;
-        await placeEnemies(list);
+        const ids = await placeEnemies(list);
+        send({ to: from, type: "enemy-placed", ids: ids.slice(0, 50) }); // the DM's New NPC opens the new one
         break;
       }
       case "content-list": {

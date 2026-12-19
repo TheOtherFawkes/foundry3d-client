@@ -36,6 +36,8 @@ Where each part of the game's UI is built. The rules for the GM menus are in
 - `client/dm_fx.gd`: the Light & Sound panel.
 - `client/dm_generator.gd`: the Generator panel.
 - `client/dm_content.gd`: the Content panel (the game system's items and
-  creatures from Foundry; New item; New NPC).
+  creatures from Foundry; New item).
+- `client/dm_npc.gd`: the New NPC dialog (Main in Play mode, and the Enemies
+  panel).
 - `client/asset_upload.gd`: the "From my computer..." uploads of pictures and
   sounds.
