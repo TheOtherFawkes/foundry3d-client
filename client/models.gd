@@ -313,6 +313,22 @@ static func _hidden_material() -> Material:
 	return _hidden
 
 
+# Kit options that belong to doors and windows (the Doors / Windows tool), not to walls.
+const DOOR_KEYS := ["door", "frame", "leaf"]
+const WINDOW_KEYS := ["window", "shutters"]
+
+
+# A wall's kit style with a window's own shape and shutters ("window.shutters") put in.
+static func window_style(style: String, ws: String) -> String:
+	var v := kit_values(style)
+	var p := ws.split(".")
+	if v.is_empty() or p.size() != 2:
+		return style
+	v["window"] = p[0]
+	v["shutters"] = p[1]
+	return kit_code(kit_values(kit_code(v)))  # unknown values fall back to the defaults
+
+
 # A wall's kit style with a door's own shape, frame and leaf ("shape.frame.leaf") put in.
 static func door_style(style: String, kd: String) -> String:
 	var v := kit_values(style)

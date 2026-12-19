@@ -532,6 +532,8 @@ function cleanScene(scene) {
       // Light / sound blocked (1) or passing (0); missing = the wall type's own default.
       ...(v.lb === 0 || v.lb === 1 ? { lb: v.lb } : {}),
       ...(v.sb === 0 || v.sb === 1 ? { sb: v.sb } : {}),
+      // A window's own kit style ("window.shutters").
+      ...(v.t === "window" && typeof v.ws === "string" && /^[a-z0-9]{1,16}\.[a-z0-9]{1,16}$/.test(v.ws) ? { ws: v.ws } : {}),
     }));
   // Ramps and stairs: from a (level y0) to b (level y1), w wide.
   const ramps = (Array.isArray(scene.ramps) ? scene.ramps : [])

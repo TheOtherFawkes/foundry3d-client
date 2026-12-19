@@ -265,6 +265,8 @@ func to_data() -> Dictionary:
 		for k in ["lb", "sb"]:
 			if v.has(k):
 				pc[-1][k] = v[k]
+		if str(v.get("ws", "")) != "":
+			pc[-1]["ws"] = v["ws"]
 	var rp := []
 	for v in ramps:
 		rp.append({"a": [snappedf(v["a"].x, 0.01), snappedf(v["a"].y, 0.01)], "b": [snappedf(v["b"].x, 0.01), snappedf(v["b"].y, 0.01)],
@@ -408,6 +410,8 @@ func load_data(data: Dictionary) -> void:
 			for k in ["lb", "sb"]:
 				if _is_num(v.get(k)):
 					pieces[-1][k] = 1 if int(v[k]) == 1 else 0
+			if v.get("ws") is String and str(v["ws"]).length() <= 40 and pieces[-1]["t"] == "window":
+				pieces[-1]["ws"] = str(v["ws"])
 	var g_list = data.get("grounds", [])
 	if g_list is Array:
 		for v in g_list.slice(0, MAX_GROUNDS):
@@ -623,7 +627,19 @@ func set_piece_type(edges: Array, t: String) -> void:
 		var i := ensure_piece(e)
 		if i >= 0:
 			pieces[i]["t"] = t
+			if t != "window":
+				pieces[i].erase("ws")
 	_drop_plain_pieces()
+	request_rebuild()
+
+
+# Makes edges windows with their own kit window style ("window.shutters"); rebuilds once.
+func set_piece_window(edges: Array, ws: String) -> void:
+	for e in edges:
+		var i := ensure_piece(e)
+		if i >= 0:
+			pieces[i]["t"] = "window"
+			pieces[i]["ws"] = ws.left(40)
 	request_rebuild()
 
 
@@ -1566,6 +1582,8 @@ func _add_segment(a: Vector2, b: Vector2, spec: Dictionary, height: float, owner
 	if t == "invisible":
 		return
 	var kit_style := _owner_style(owner)
+	if t == "window" and piece >= 0 and str(pieces[piece].get("ws", "")) != "":
+		kit_style = Models.window_style(kit_style, str(pieces[piece]["ws"]))  # the window's own style
 	if Models.is_kit(kit_style) and t in ["wall", "phantom", "window"] and _kit_run(a, b, height, kit_style, t == "window", front):
 		return
 	var faces: Array = []

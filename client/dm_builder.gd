@@ -52,7 +52,11 @@ var bump_slider: HSlider
 var bump_size: HSlider
 var style_list: OptionButton    # wall style (item metadata = style id)
 var kit_check: CheckBox         # build walls from the wall kit (off = plain / rough rock)
-var kit_opts := {}              # kit option key (models.gd KIT_OPTIONS) -> OptionButton
+var kit_opts := {}              # wall kit option key (models.gd KIT_OPTIONS) -> OptionButton
+var dw_opts := {}               # door and window kit option key (Models.DOOR_KEYS, WINDOW_KEYS) -> OptionButton
+var dw_place: OptionButton      # Doors / Windows tool: 0 = door, 1 = window
+var door_rows: VBoxContainer    # controls only doors use
+var window_rows: GridContainer  # controls only windows use
 var line_from = null            # Vector2 where a line wall drag began
 
 # Selection (Select tool). Each entry: {"t": "room"|"edge"|"line"|"end"|"prop", "i": index
@@ -130,7 +134,7 @@ func _build_panel() -> void:
 	dm.tool_row(box, [
 		["room", "Room", "Drag to draw a room with floor and walls. Overlapping rooms merge into one."],
 		["line", "Walls", "Drag a straight free-standing wall (Shift: no snapping)."],
-		["door", "Doors", "Click a wall to put a doorway, door or hidden door in it."],
+		["door", "Doors / Windows", "Pick Door or Window and a style, then click walls to place them."],
 		["ramp", "Stairs", "Drag from bottom to top for straight stairs or a ramp; for spiral stairs drag from the centre outwards."],
 		["roof", "Roof", "Fill: click inside a room to put its roof on or off. Tile: drag over floor squares."],
 		["floor", "Floor", "Tile: paint floor squares. Fill: click inside walls, or drag a box of ground over empty land."]])
@@ -149,6 +153,8 @@ func _build_panel() -> void:
 	for opt in Models.KIT_OPTIONS:
 		if (opt[2] as Array).size() < 2:
 			continue  # nothing to choose (the beams are always there)
+		if opt[0] in Models.DOOR_KEYS or opt[0] in Models.WINDOW_KEYS:
+			continue  # set in the Doors / Windows tool
 		_text(kgrid, opt[1])
 		var o := OptionButton.new()
 		o.focus_mode = Control.FOCUS_NONE
@@ -157,8 +163,6 @@ func _build_panel() -> void:
 			o.set_item_metadata(o.item_count - 1, v)
 		o.item_selected.connect(func(_i):
 			_kit_grey()
-			if door_sel >= 0:
-				_door_changed()  # the picked door takes the door options
 			_apply_look())
 		kgrid.add_child(o)
 		kit_opts[opt[0]] = o
@@ -215,8 +219,42 @@ func _build_panel() -> void:
 	door_box.visible = false
 	box.add_child(door_box)
 	door_box.add_child(HSeparator.new())
+	_head(door_box, "DOORS / WINDOWS (for what you place next)")
+	var prow := HBoxContainer.new()
+	door_box.add_child(prow)
+	_text(prow, "Place")
+	dw_place = _options(prow, ["Door", "Window"])
+	dw_place.tooltip_text = "Door: click a wall to put a doorway, door or hidden door in it.\nWindow: click a wall to make that wall section a window."
+	dw_place.item_selected.connect(func(_i):
+		dm._set_tool("door")
+		_dw_rows())
+	door_rows = VBoxContainer.new()
+	door_box.add_child(door_rows)
+	window_rows = GridContainer.new()
+	window_rows.columns = 2
+	door_box.add_child(window_rows)
+	var dgrid := GridContainer.new()
+	dgrid.columns = 2
+	door_rows.add_child(dgrid)
+	for opt in Models.KIT_OPTIONS:
+		var key: String = opt[0]
+		if not (key in Models.DOOR_KEYS or key in Models.WINDOW_KEYS):
+			continue
+		var grid: GridContainer = dgrid if key in Models.DOOR_KEYS else window_rows
+		_text(grid, opt[1])
+		var o := OptionButton.new()
+		o.focus_mode = Control.FOCUS_NONE
+		for v in opt[2]:
+			o.add_item(Models.KIT_LABELS.get(v, v))
+			o.set_item_metadata(o.item_count - 1, v)
+		o.tooltip_text = "Only for kit walls. Changes what you place next; with Select, the picked door."
+		o.item_selected.connect(func(_i):
+			if dm.tool == "select" and door_sel >= 0:
+				_door_changed())  # Select: restyle the picked door; the place tool never restyles
+		grid.add_child(o)
+		dw_opts[key] = o
 	var drow := HBoxContainer.new()
-	door_box.add_child(drow)
+	door_rows.add_child(drow)
 	_text(drow, "Door type")
 	door_kind = OptionButton.new()
 	door_kind.focus_mode = Control.FOCUS_NONE
@@ -225,6 +263,7 @@ func _build_panel() -> void:
 		door_kind.set_item_metadata(door_kind.item_count - 1, k)
 	door_kind.select(1)
 	door_kind.item_selected.connect(func(_i): _door_changed())
+	door_kind.tooltip_text = "With a door picked (click it), changes that door."
 	drow.add_child(door_kind)
 	door_lock = CheckBox.new()
 	door_lock.text = "Locked"
@@ -233,7 +272,7 @@ func _build_panel() -> void:
 	door_lock.toggled.connect(func(_on): _door_changed())
 	drow.add_child(door_lock)
 	var nrow := HBoxContainer.new()
-	door_box.add_child(nrow)
+	door_rows.add_child(nrow)
 	_text(nrow, "Name (used by scripts)")
 	door_name = LineEdit.new()
 	door_name.placeholder_text = "e.g. Gate"
@@ -244,7 +283,7 @@ func _build_panel() -> void:
 		door_name.release_focus())
 	door_name.focus_exited.connect(_door_changed)
 	nrow.add_child(door_name)
-	dm._button(door_box, "Open / close it now (for players)", func():
+	dm._button(door_rows, "Open / close the picked door now (for players)", func():
 		if door_sel >= 0 and door_sel < view.doors.size():
 			var key := view.door_key(door_sel)
 			dm.send.call({"type": "door-use", "key": key, "open": not view.door_open.has(key)}))
@@ -423,14 +462,27 @@ func _bump() -> Array:
 	return [bump_slider.value, bump_size.value]
 
 
-func _style() -> String:
+# The wall style from the panel. Door and window options aren't wall options:
+# they stay as `old` (a wall's current style) has them, else the defaults.
+func _style(old := "") -> String:
 	if not kit_check.button_pressed:
 		return "plain"
 	var vals := {}
+	var ov := Models.kit_values(old)
+	for k in Models.DOOR_KEYS + Models.WINDOW_KEYS:
+		if ov.has(k):
+			vals[k] = ov[k]
 	for k in kit_opts:
 		var o: OptionButton = kit_opts[k]
 		vals[k] = str(o.get_item_metadata(maxi(o.selected, 0)))
 	return Models.kit_code(vals)
+
+
+# Shows the door or the window controls, as Place says.
+func _dw_rows() -> void:
+	var win: bool = dw_place.selected == 1 and dm.tool == "door"
+	door_rows.visible = not win
+	window_rows.visible = win
 
 
 # Options that don't apply to the picked wall face are greyed out (they're ignored).
@@ -438,10 +490,6 @@ func _kit_grey() -> void:
 	var face: OptionButton = kit_opts["face"]
 	var plaster := str(face.get_item_metadata(maxi(face.selected, 0))) == "plaster"
 	(kit_opts["base"] as OptionButton).disabled = not plaster
-	var door: OptionButton = kit_opts["door"]
-	for i in door.item_count:
-		if str(door.get_item_metadata(i)) == "inset":
-			door.set_item_disabled(i, not plaster)
 
 
 func _options(parent: Node, items: Array) -> OptionButton:
@@ -489,8 +537,9 @@ func _on_sky(i: int) -> void:
 
 func set_help(tool: String) -> void:
 	door_box.visible = tool == "door" or (tool == "select" and door_sel >= 0)
-	if tool != "door":
+	if tool != "door" and tool != "select":
 		door_sel = -1
+	_dw_rows()
 	if tool != "piece":
 		clear_pieces()
 	match tool:
@@ -501,7 +550,7 @@ func set_help(tool: String) -> void:
 		"room":
 			help.text = "Left drag: draw a room (Polygon: click corners, click the first again or Enter to close). Overlapping rooms merge. Right click: remove a room."
 		"door":
-			help.text = "Left click a wall: a doorway, door or hidden door. Click an existing one to change its kind, lock or name. Right click: remove it."
+			help.text = "Door: left click a wall to place a doorway, door or hidden door in the style below. Click an existing door to change its type, lock or name. Window: left click a wall to make that section a window. Right click: remove the door or window. Style changes only affect what you place next (restyle a placed door with Select)."
 		"roof":
 			help.text = "Fill: click inside a room to switch its roof. Tile: drag over floor squares (right drag removes)."
 		"line":
@@ -582,10 +631,14 @@ func press(tool: String, p: Vector3, right: bool) -> void:
 			else:
 				ramp_from = q
 		"door":
+			if dw_place.selected == 1:
+				_place_window(p, right)
+				return
 			var g := _wall_point(p)
 			if right:
 				view.remove_door(g)
 				door_sel = -1
+				piece_marks.visible = false
 				return
 			var near := view.door_at(g, 0.6)
 			if near >= 0:
@@ -593,9 +646,10 @@ func press(tool: String, p: Vector3, right: bool) -> void:
 				_sync_door()
 				return
 			if view.add_door(g, str(door_kind.get_item_metadata(door_kind.selected)), door_lock.button_pressed, door_name.text, _door_kit()):
-				door_sel = view.doors.size() - 1
+				door_sel = -1  # placed, not picked: changing the options must not change it
 				door_name.text = ""
-				_sync_door()
+				piece_marks.visible = false
+				dm._status("Door placed.")
 			else:
 				dm._status("Click on a wall to put a door there.")
 		"roof":
@@ -1187,11 +1241,40 @@ func _centre() -> Vector3:
 # The picked door takes the panel's kind, lock and name.
 # The kit door options as a door keeps them: "shape.frame.leaf".
 func _door_kit() -> String:
+	return _dw_code(Models.DOOR_KEYS)
+
+
+# The kit window options as a window piece keeps them: "window.shutters".
+func _window_kit() -> String:
+	return _dw_code(Models.WINDOW_KEYS)
+
+
+func _dw_code(keys: Array) -> String:
 	var parts := PackedStringArray()
-	for key in ["door", "frame", "leaf"]:
-		var o: OptionButton = kit_opts[key]
+	for key in keys:
+		var o: OptionButton = dw_opts[key]
 		parts.append(str(o.get_item_metadata(maxi(o.selected, 0))))
 	return ".".join(parts)
+
+
+# Window mode of the Doors / Windows tool: the clicked wall section becomes a
+# window in the panel's window style (right click: a plain wall again).
+func _place_window(p: Vector3, right: bool) -> void:
+	var screen: Vector2 = dm.get_viewport().get_mouse_position()
+	var hit := view.room_wall_hit(dm.camera.project_ray_origin(screen), dm.camera.project_ray_normal(screen))
+	var i: int = hit["part"] if not hit.is_empty() else view.part_at(Vector2(p.x, p.z))
+	if i < 0:
+		dm._status("Click on a wall to put a window there.")
+		return
+	var edge: Array = view.wall_parts[i]["edge"]
+	if right:
+		var pi := view.piece_for(edge)
+		if pi >= 0 and view.pieces[pi]["t"] == "window":
+			view.set_piece_type([edge], "wall")
+			dm._status("Window removed.")
+		return
+	view.set_piece_window([edge], _window_kit())
+	dm._status("Window placed.")
 
 
 func _door_changed() -> void:
@@ -1200,7 +1283,8 @@ func _door_changed() -> void:
 	var info: Dictionary = view.door_info[door_sel]
 	var k := str(door_kind.get_item_metadata(door_kind.selected))
 	var nm := door_name.text.strip_edges().left(40)
-	var kd := _door_kit()
+	# Only Select restyles a placed door; the Doors / Windows tool changes type, lock and name.
+	var kd: String = _door_kit() if dm.tool == "select" else str(info.get("kd", ""))
 	if info["k"] == k and info["lock"] == door_lock.button_pressed and info["name"] == nm and str(info.get("kd", "")) == kd:
 		return
 	info["k"] = k
@@ -1222,9 +1306,9 @@ func _sync_door() -> void:
 	door_lock.button_pressed = info["lock"]
 	door_name.text = info["name"]
 	var kd := str(info.get("kd", "")).split(".")
-	if kd.size() == 3:
+	if kd.size() == 3 and dm.tool == "select":  # the place tool keeps the style chosen for new doors
 		for pair in [["door", kd[0]], ["frame", kd[1]], ["leaf", kd[2]]]:
-			var o: OptionButton = kit_opts[pair[0]]
+			var o: OptionButton = dw_opts[pair[0]]
 			for i in o.item_count:
 				if str(o.get_item_metadata(i)) == pair[1]:
 					o.select(i)
@@ -1475,11 +1559,11 @@ func _apply_look() -> void:
 		if r["t"] in ["room", "edge"] and r["i"] < view.rooms.size():
 			view.rooms[r["i"]]["h"] = height_spin.value
 			view.rooms[r["i"]]["b"] = _bump()
-			view.rooms[r["i"]]["st"] = _style()
+			view.rooms[r["i"]]["st"] = _style(str(view.rooms[r["i"]].get("st", "")))
 		elif r["t"] in ["line", "end"] and r["i"] < view.lines.size():
 			view.lines[r["i"]]["h"] = height_spin.value
 			view.lines[r["i"]]["b2"] = _bump()
-			view.lines[r["i"]]["st"] = _style()
+			view.lines[r["i"]]["st"] = _style(str(view.lines[r["i"]].get("st", "")))
 	view.request_rebuild()
 
 

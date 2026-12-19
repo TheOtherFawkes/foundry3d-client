@@ -421,3 +421,10 @@ Build order (set 2026-12-12; one step per build):
 
 - What ends turn-based mode? (Built: the DM's T key. Triggers could end it too, later.)
 - Where the manual texture folder lives (the user guide refers to it).
+
+### Doors / Windows tool (owner ask, built 2026-12-19, awaiting the owner's test)
+
+- Build panel tool "Doors / Windows" (`dm_builder.gd`, tool id still `door`): Place = Door or Window. Door shape, frame and leaf, window shape and shutters now live in this tool (`dw_opts`, `Models.DOOR_KEYS`/`WINDOW_KEYS`), not in the wall kit options; wall restyles keep a wall's own door/window values (`_style(old)`).
+- Style changes only affect what is placed next. A placed door isn't auto-picked; clicking a door with this tool picks it for type/lock/name only. Select + a picked door restyles it.
+- Window: click a wall section = piece `t: "window"` with its own `ws` ("window.shutters", `Models.window_style`); right click = plain wall again. Bot `cleanScene` keeps `ws`.
+- Kit brick faces get the sill beam (`Models.lumber("sill")`, cut from Wall_Plaster_Straight_Base) when Support lumber isn't None.
