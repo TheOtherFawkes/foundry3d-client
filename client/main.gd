@@ -19,6 +19,7 @@ const Sounds := preload("res://sounds.gd")
 const LookEditor := preload("res://look_editor.gd")
 const MacroEditor := preload("res://macro_editor.gd")
 const SheetImport := preload("res://sheet_import.gd")
+const CharCreator := preload("res://char_creator.gd")
 const CustomModels := preload("res://custom_models.gd")
 const Parts := preload("res://character_parts.gd")
 const BotRunner := preload("res://bot_runner.gd")
@@ -70,6 +71,8 @@ var _last_use_ms := 0
 var use_label: Label           # "E: open the door" when something usable is near
 var macro_editor               # M: the player's macros (macro_editor.gd)
 var sheet_import               # "Import sheet..." on the sheet (sheet_import.gd)
+var char_creator               # "Characters..." in the Character panel (char_creator.gd)
+var chars_button: Button
 var models                     # imported, auto-rigged character models (custom_models.gd)
 var world_environment: Environment  # the sky lives here (scene_view.set_sky)
 var sun_light: DirectionalLight3D
@@ -200,6 +203,9 @@ func _ready() -> void:
 	sheet_import.on_status = sheet.set_status
 	add_child(sheet_import)
 	sheet.open_import = sheet_import.open_file
+	char_creator = CharCreator.new()
+	char_creator.send = _send
+	add_child(char_creator)
 	models = CustomModels.new()
 	models.send = _send
 	models.link = link
@@ -427,6 +433,9 @@ func _build_ui() -> void:
 	for ability in ABILITIES:
 		var b := _add_button(box, "Test " + ability.capitalize(), func(): _roll(ability))
 		b.focus_mode = Control.FOCUS_NONE  # keep arrow keys for movement
+	chars_button = _add_button(box, "Characters...", func(): char_creator.toggle())
+	chars_button.focus_mode = Control.FOCUS_NONE
+	chars_button.tooltip_text = "Play another of your characters, or make a new one"
 	gm_return_button = _add_button(box, "Return to GM (F4)", _return_to_gm)
 	gm_return_button.focus_mode = Control.FOCUS_NONE
 	gm_return_button.visible = false  # only while the GM plays a character
@@ -813,6 +822,8 @@ func _start_possession(msg: Dictionary) -> void:
 	last_sent_y = token.position.y
 	_update_camera()
 	gm_return_button.visible = true
+	chars_button.visible = false  # the GM switches with Play as, not here
+	char_creator.close()
 	roll_label.text = "Playing as %s. Return to GM (F4) goes back." % str(c.get("name", "?"))
 	if warn_dialog != null and is_instance_valid(warn_dialog):
 		warn_dialog.queue_free()
@@ -863,6 +874,7 @@ func _end_possession(reason: String) -> void:
 	_update_turn_label()
 	path_buffer.clear()
 	gm_return_button.visible = false
+	chars_button.visible = true
 	look_pitch = 0.0
 	panels.role = "dm"
 	_show_only(null)
@@ -907,6 +919,27 @@ func _on_module_message(msg: Dictionary) -> void:
 			start_check = true
 			var c: Dictionary = msg.get("character", {})
 			_setup_player(c, msg.get("position", {}), _hotbar_path(str(c.get("name", ""))), msg.get("light"))
+		"character-changed":
+			# The player made or picked another character: play that one now.
+			if joined and not is_dm:
+				var fb2 = msg.get("fallbacks", [])
+				start_fallbacks = fb2 if fb2 is Array else []
+				view.fx.set_vision(msg.get("vision"))
+				start_check = true
+				var c2: Dictionary = msg.get("character", {})
+				_setup_player(c2, msg.get("position", {}), _hotbar_path(str(c2.get("name", ""))), msg.get("light"))
+		"char-options":
+			if is_dm:
+				dm.on_message(msg)
+			elif joined:
+				char_creator.on_message(msg)
+		"char-result":
+			if joined and not is_dm:
+				char_creator.on_message(msg)
+				roll_label.text = str(msg.get("text", ""))
+		"npc-created":
+			if is_dm:
+				dm.on_message(msg)
 		"possessed":
 			if is_dm and joined and not possessing:
 				_start_possession(msg)
@@ -1103,6 +1136,8 @@ func _on_module_message(msg: Dictionary) -> void:
 				roll_label.text = text
 				sheet.set_status(text)
 				sheet_import.on_error(text)
+				if not is_dm:
+					char_creator.on_error(text)
 				models.on_error()
 				macro_editor.on_error()
 				if look_saving:
@@ -1702,6 +1737,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if event.physical_keycode == KEY_M:
 			macro_editor.toggle()
+			get_viewport().set_input_as_handled()
+			return
+		if event.physical_keycode == KEY_ESCAPE and char_creator.is_open():
+			char_creator.close()
 			get_viewport().set_input_as_handled()
 			return
 		if event.physical_keycode == KEY_ESCAPE and sheet_import.is_open():
@@ -2390,6 +2429,7 @@ func _look_input(event: InputEvent) -> bool:
 func _update_mouse_capture() -> void:
 	var want: bool = joined and _playing() and look_mode and not look_editor.is_open() and not sheet.is_open() and not _warning_open() \
 			and not macro_editor.is_open() and not sheet_import.is_open() and not panels.menu.visible \
+			and not char_creator.is_open() \
 			and get_window().has_focus()
 	var f := get_viewport().gui_get_focus_owner()
 	if f is LineEdit or f is TextEdit:

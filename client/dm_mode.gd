@@ -445,7 +445,7 @@ func on_message(msg: Dictionary) -> void:
 			var errs = msg.get("errors", [])
 			trig_result.text = "Script OK." if not errs is Array or errs.is_empty() \
 				else "\n".join(PackedStringArray(errs))
-		"content-list", "content-created", "content-result":
+		"content-list", "content-created", "content-result", "char-options", "npc-created":
 			if content != null:
 				content.on_message(msg)
 		"enemy-types":

@@ -775,6 +775,91 @@ function onMessage(data) {
   queues.set(from, next);
 }
 
+// A player's character comes into the game: token placed and shown, start spot,
+// looks, scene and turn order. replyType: "joined" (first join) or
+// "character-changed" (they made or picked another character in the game).
+async function joinPlayer(from, replyType) {
+  const j = await lockedJoin(from);
+  const start = startSpot(j);
+  if (start.moved) {
+    await foundry(F.moveToken, { scene: shownName(), sceneId: j.sceneId, tokenId: j.tokenId, x: start.pos.x, z: start.pos.z, y: start.pos.y })
+      .catch((e) => console.warn("Could not move the token to its start: " + e.message));
+  }
+  j.position = start.pos;
+  j.at = start.pos;
+  j.checkpointName = start.checkpointName;
+  if (!j.vision) j.vision = { mode: "basic", range: 0, senses: 0 };
+  j.look = cleanLook(await foundry(F.getLook, { actorId: j.actorId }).catch(() => null));
+  sessions.set(from, j);
+  zoneUpdate(playerKey(from), j.position ? j.position.x : 0, j.position ? j.position.z : 0, null);
+  console.log("Player joined as " + j.character.name);
+  send({ to: from, type: replyType, character: j.character, position: j.position, fallbacks: start.fallbacks,
+    vision: j.vision || null, light: j.light || null });
+  send({ to: from, type: "prop-moves", list: propMoveList() });
+  // Everyone sees how the newcomer looks; the newcomer gets everyone else's looks.
+  send({ to: "all", type: "look", userId: from, look: j.look });
+  send({ to: from, type: "looks", list: [...sessions].filter(([id]) => id !== from).map(([userId, s]) => ({ userId, look: s.look || null })) });
+  if (currentScene) {
+    send(loadSceneMessage(from));
+    send(doorStatesMessage(from));
+    send({ to: from, type: "world-props", props: worldProps });
+    send(useSpotsMessage(from));
+    send(lootMessage(from));
+  }
+  if (turn) {
+    // Joining mid-fight: add them to the order.
+    await withTurnLock(async () => {
+      if (!turn) return;
+      await foundry(F.combatAdd, { combatId: turn.combatId, sceneId: j.sceneId, tokenId: j.tokenId });
+      const st = await foundry(F.combatState, { combatId: turn.combatId });
+      if (st) turn.order = st.order;
+    }).catch(() => {});
+    broadcastTurn();
+  } else {
+    send(turnStateMessage(from));
+  }
+}
+
+// Makes or picks a character for a player in the game: the old one leaves the
+// sync scene (token hidden, last steps written) and the new one joins.
+async function switchCharacter(from, change) {
+  if (turn) throw new Error("Characters can't be switched during turn-based mode.");
+  for (const p of possessed.values()) {
+    if (p.ownerId === from) throw new Error("The GM is playing your character right now.");
+  }
+  const result = await lockedChar(change);
+  const old = sessions.get(from);
+  if (old) {
+    await flushMoves();
+    sessions.delete(from);
+    zoneState.delete(playerKey(from));
+    teleportedAt.delete(from);
+    if (old.actorId !== result.id) await foundry(F.hideToken, { sceneId: old.sceneId, tokenId: old.tokenId }).catch(() => {});
+  }
+  await joinPlayer(from, "character-changed");
+  return result;
+}
+
+// Character changes run one at a time with joins, so they can't race each other.
+function lockedChar(fn) {
+  const run = joinLock.then(fn);
+  joinLock = run.catch(() => {});
+  return run;
+}
+
+// rules-bot/characters.json: how new characters are made per game system
+// (editable data; read on each use, so edits apply without a restart).
+function characterRules() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(__dirname, "characters.json"), "utf8"));
+  } catch (e) {
+    console.warn("characters.json could not be read: " + e.message);
+    return {};
+  }
+}
+
+const charMade = new Map(); // user id -> time of their last new character (1 per 10 s)
+
 async function handle(from, msg) {
   try {
     switch (msg.type) {
@@ -796,45 +881,7 @@ async function handle(from, msg) {
           send({ to: from, type: "prop-moves", list: propMoveList() });
           break;
         }
-        const j = await lockedJoin(from);
-        const start = startSpot(j);
-        if (start.moved) {
-          await foundry(F.moveToken, { scene: shownName(), sceneId: j.sceneId, tokenId: j.tokenId, x: start.pos.x, z: start.pos.z, y: start.pos.y })
-            .catch((e) => console.warn("Could not move the token to its start: " + e.message));
-        }
-        j.position = start.pos;
-        j.at = start.pos;
-        j.checkpointName = start.checkpointName;
-        if (!j.vision) j.vision = { mode: "basic", range: 0, senses: 0 };
-        j.look = cleanLook(await foundry(F.getLook, { actorId: j.actorId }).catch(() => null));
-        sessions.set(from, j);
-        zoneUpdate(playerKey(from), j.position ? j.position.x : 0, j.position ? j.position.z : 0, null);
-        console.log("Player joined as " + j.character.name);
-        send({ to: from, type: "joined", character: j.character, position: j.position, fallbacks: start.fallbacks,
-          vision: j.vision || null, light: j.light || null });
-        send({ to: from, type: "prop-moves", list: propMoveList() });
-        // Everyone sees how the newcomer looks; the newcomer gets everyone else's looks.
-        send({ to: "all", type: "look", userId: from, look: j.look });
-        send({ to: from, type: "looks", list: [...sessions].filter(([id]) => id !== from).map(([userId, s]) => ({ userId, look: s.look || null })) });
-        if (currentScene) {
-          send(loadSceneMessage(from));
-          send(doorStatesMessage(from));
-          send({ to: from, type: "world-props", props: worldProps });
-          send(useSpotsMessage(from));
-          send(lootMessage(from));
-        }
-        if (turn) {
-          // Joining mid-fight: add them to the order.
-          await withTurnLock(async () => {
-            if (!turn) return;
-            await foundry(F.combatAdd, { combatId: turn.combatId, sceneId: j.sceneId, tokenId: j.tokenId });
-            const st = await foundry(F.combatState, { combatId: turn.combatId });
-            if (st) turn.order = st.order;
-          }).catch(() => {});
-          broadcastTurn();
-        } else {
-          send(turnStateMessage(from));
-        }
+        await joinPlayer(from, "joined");
         break;
       }
       case "move": {
@@ -1254,6 +1301,49 @@ async function handle(from, msg) {
         requireDm(from);
         await flushMoves(); // the last steps land before the GM lets go
         endPossession(from, "");
+        break;
+      }
+      case "char-options": {
+        // The "Characters" window (players) or the Content panel's New NPC (GM).
+        const npc = !!msg.npc;
+        if (npc) requireDm(from);
+        const r = await foundry(F.charOptions, { userId: from, rules: characterRules(), npc });
+        send({ to: from, type: "char-options", ...r });
+        break;
+      }
+      case "char-new": {
+        if (dms.has(from)) throw new Error("The GM makes NPCs in the Content panel (Creatures).");
+        const last = charMade.get(from) || 0;
+        if (Date.now() - last < 10000) throw new Error("Wait a few seconds before making another character.");
+        charMade.set(from, Date.now());
+        const name = cleanText(msg.name, 60);
+        const r = await switchCharacter(from, () => foundry(F.charCreate, {
+          userId: from, name, type: String(msg.actorType || ""), choice: String(msg.choice || "").slice(0, 200),
+          rules: characterRules(), npc: false,
+        }));
+        console.log(`Player made a new character: ${r.name}`);
+        send({ to: from, type: "char-result", text: `You now play ${r.name}.${r.note ? " " + r.note : ""}` });
+        break;
+      }
+      case "char-select": {
+        if (dms.has(from)) throw new Error("The GM plays characters with Play as.");
+        const actorId = String(msg.actorId || "");
+        if (!/^[A-Za-z0-9]{16}$/.test(actorId)) throw new Error("Pick a character first.");
+        if (sessions.get(from)?.actorId === actorId) throw new Error("You already play that character.");
+        const r = await switchCharacter(from, () => foundry(F.charSelect, { userId: from, actorId }));
+        send({ to: from, type: "char-result", text: `You now play ${r.name}.` });
+        break;
+      }
+      case "npc-new": {
+        // A non-monster NPC (friendly or neutral) for the GM to place and dress.
+        requireDm(from);
+        const name = cleanText(msg.name, 60);
+        if (!name) throw new Error("Give the NPC a name.");
+        const r = await contentLocked(() => foundry(F.charCreate, {
+          userId: from, name, type: String(msg.actorType || ""), rules: characterRules(), npc: true,
+          attitude: msg.attitude === "neutral" ? "neutral" : "friendly",
+        }));
+        send({ to: from, type: "npc-created", item: { src: r.src, id: r.id, name: r.name, type: r.type } });
         break;
       }
       case "enemy-types": {

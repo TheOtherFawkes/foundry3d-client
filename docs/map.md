@@ -18,6 +18,8 @@ Where each part of the game's UI is built. The rules for the GM menus are in
   with the player screen (Return to GM button, F4).
 - `client/sheet.gd`: the character sheet (C) and the hotbar.
 - `client/sheet_import.gd`: the Import sheet window (PDF or JSON).
+- `client/char_creator.gd`: the Characters window (Characters... button in the
+  Character panel): play another of your characters or make a new one.
 - `client/macro_editor.gd`: the macro editor (M).
 - `client/look_editor.gd`: the character editor (V). Parts tab: Body (Classic KayKit or a modular base from `client/modular_chars.gd`), Start from (outfits), one row per slot, Extras tick boxes.
 
@@ -34,6 +36,6 @@ Where each part of the game's UI is built. The rules for the GM menus are in
 - `client/dm_fx.gd`: the Light & Sound panel.
 - `client/dm_generator.gd`: the Generator panel.
 - `client/dm_content.gd`: the Content panel (the game system's items and
-  creatures from Foundry).
+  creatures from Foundry; New item; New NPC).
 - `client/asset_upload.gd`: the "From my computer..." uploads of pictures and
   sounds.

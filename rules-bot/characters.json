@@ -1,0 +1,17 @@
+{
+  "_help": "How new characters are made in the 3D client, per Foundry game system (game.system.id). 'default' applies to every system; a system's own entry overrides it. playerType / npcType: the Foundry actor type picked by default for a player's new character / the GM's new NPC (any type the system has can still be chosen). builder (optional): the system's own character generator, loaded from the system's files: module = path under Foundry's address, choices = exported function listing the options (classes...) as a Map of groups or an array of documents, apply = exported function(actor, chosenDocument) that rolls the character onto the new actor. Leave builder out and characters start from the system's blank template.",
+  "default": {
+    "playerType": "character",
+    "npcType": "npc"
+  },
+  "morkborg": {
+    "playerType": "character",
+    "npcType": "follower",
+    "builder": {
+      "label": "Roll with Mörk Borg's scvm generator",
+      "module": "systems/morkborg/module/scvm/scvmfactory.js",
+      "choices": "findAllowedClasses",
+      "apply": "scvmifyActor"
+    }
+  }
+}

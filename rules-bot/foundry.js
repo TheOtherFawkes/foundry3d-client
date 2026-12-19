@@ -45,11 +45,15 @@ async function joinCharacter({ userId, sceneName }) {
   if (!clean) throw new Error("Your Foundry user has no name.");
   const lower = clean.toLowerCase();
 
-  // Name matching ignores capitals: "Mike" and "mike" are the same character.
-  let actor = game.actors.find(
-    (a) => a.type === "character" && a.name.toLowerCase() === lower
-  );
+  // Foundry's own "assigned character" wins (set when a player makes or picks a
+  // character in the 3D client, or by the GM in Foundry), if the user owns it.
+  // Else name matching, ignoring capitals: "Mike" and "mike" are the same character.
+  let actor = user.character && user.character.testUserPermission(user, "OWNER") ? user.character : null;
+  if (!actor) {
+    actor = game.actors.find((a) => a.type === "character" && a.name.toLowerCase() === lower);
+  }
   if (!actor) actor = await Actor.create({ name: clean, type: "character" });
+  const actorLower = actor.name.toLowerCase();
 
   // A blank scene that only holds tokens for position sync.
   let scene = game.scenes.find((s) => s.name === sceneName);
@@ -68,7 +72,9 @@ async function joinCharacter({ userId, sceneName }) {
   const originX = d.sceneX + d.sceneWidth / 2;
   const originY = d.sceneY + d.sceneHeight / 2;
 
-  let token = scene.tokens.find((t) => (t.name || "").toLowerCase() === lower);
+  let token =
+    scene.tokens.find((t) => t.actorLink && t.actorId === actor.id) ||
+    scene.tokens.find((t) => (t.name || "").toLowerCase() === actorLower && !t.flags?.foundry3d?.enemy);
   if (!token) {
     const td = await actor.getTokenDocument({
       x: Math.round(originX - size / 2),
@@ -80,6 +86,7 @@ async function joinCharacter({ userId, sceneName }) {
     [token] = await scene.createEmbeddedDocuments("Token", [td.toObject()]);
   } else {
     const changes = { hidden: false };
+    if (token.name !== actor.name) changes.name = actor.name;
     if (token.actorId !== actor.id) {
       changes.actorId = actor.id;
       changes.actorLink = true;
@@ -1534,12 +1541,122 @@ async function checkSession() {
   };
 }
 
+// ---------- Making characters in the 3D client ----------
+// rules = rules-bot/characters.json (editable data, per game system id). Nothing
+// here knows a game system: a system's own generator is used only when that file
+// names one for the system the world runs.
+
+// What a new character can be: the system's actor types, the default type, the
+// system's own generator (if any) with its choices, and the player's own characters.
+async function charOptions({ userId, rules, npc }) {
+  const user = game.users.get(userId);
+  if (!user) throw new Error("Unknown Foundry user.");
+  const sys = game.system.id;
+  const r = { ...(rules?.default || {}), ...(rules?.[sys] || {}) };
+  const types = (globalThis.Actor?.TYPES || Object.keys(game.documentTypes?.Actor || {})).filter((t) => t !== "base");
+  if (types.length === 0) throw new Error("This game system has no actor types.");
+  const playerType = types.includes(r.playerType) ? r.playerType : types.includes("character") ? "character" : types[0];
+  const npcType = types.includes(r.npcType) ? r.npcType : types.find((t) => t !== playerType) || playerType;
+  const label = (t) => {
+    const key = CONFIG.Actor?.typeLabels?.[t];
+    const l = key ? game.i18n.localize(key) : "";
+    return String(l || t).slice(0, 40);
+  };
+  let builder = null;
+  const b = r.builder;
+  if (!npc && b && typeof b.module === "string" && typeof b.choices === "string") {
+    try {
+      const mod = await import(foundry.utils.getRoute(b.module));
+      const res = await mod[b.choices]();
+      const choices = [];
+      const add = (d, group) => {
+        if (d && d.uuid && choices.length < 100) choices.push({ id: d.uuid, name: String(d.name || "?").slice(0, 60), group: String(group || "").slice(0, 40) });
+      };
+      if (res instanceof Map) for (const [g, ds] of res) for (const d of ds || []) add(d, g);
+      else if (Array.isArray(res)) for (const d of res) add(d, "");
+      if (choices.length > 0) builder = { label: String(b.label || "The system's generator").slice(0, 60), choices };
+    } catch (e) {
+      console.warn("foundry3d: the system's character generator could not be loaded: " + e.message);
+    }
+  }
+  const owned = npc ? [] : game.actors
+    .filter((a) => (a.testUserPermission(user, "OWNER") || (a.type === "character" && a.name.toLowerCase() === String(user.name).toLowerCase())) && !a.getFlag("foundry3d", "npc") && !a.getFlag("foundry3d", "enemyType") && !a.getFlag("foundry3d", "sourceId"))
+    .filter((a) => a.type === playerType || a.id === user.character?.id)
+    .slice(0, 60)
+    .map((a) => ({ id: a.id, name: String(a.name).slice(0, 60), type: a.type, current: a.id === user.character?.id }));
+  return {
+    npc: !!npc, system: sys, systemTitle: String(game.system.title || sys).slice(0, 60),
+    types: types.slice(0, 40).map((t) => ({ id: t, label: label(t) })),
+    defaultType: npc ? npcType : playerType, builder, owned,
+  };
+}
+
+// A new actor from the system's own template (Foundry fills in the system's
+// defaults), optionally rolled by the system's generator. A player's becomes
+// theirs (owner) and their assigned character; an NPC goes in folder "3D NPCs".
+async function charCreate({ userId, name, type, choice, rules, npc, attitude }) {
+  const user = game.users.get(userId);
+  if (!user) throw new Error("Unknown Foundry user.");
+  const types = (globalThis.Actor?.TYPES || Object.keys(game.documentTypes?.Actor || {})).filter((t) => t !== "base");
+  if (!types.includes(type)) throw new Error("This game system has no actor type " + type + ".");
+  const D = CONST.TOKEN_DISPOSITIONS;
+  const data = { name: name || (npc ? "New NPC" : user.name), type };
+  if (npc) {
+    let folder = game.folders.find((f) => f.type === "Actor" && f.name === "3D NPCs");
+    if (!folder) folder = await Folder.create({ name: "3D NPCs", type: "Actor" });
+    data.folder = folder.id;
+    data.flags = { foundry3d: { npc: true } };
+    data.prototypeToken = { disposition: attitude === "neutral" ? D.NEUTRAL : D.FRIENDLY };
+  } else {
+    data.ownership = { default: 0, [userId]: CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER };
+    data.prototypeToken = { actorLink: true, disposition: D.FRIENDLY };
+  }
+  const actor = await Actor.create(data);
+  let note = "";
+  const b = { ...(rules?.default || {}), ...(rules?.[game.system.id] || {}) }.builder;
+  if (choice && !npc && b && typeof b.module === "string" && typeof b.apply === "string") {
+    const dice3d = game.dice3d; // Dice So Nice can stall the headless page
+    if (dice3d) game.dice3d = undefined;
+    try {
+      const doc = await fromUuid(String(choice));
+      if (!doc) throw new Error("that choice is gone");
+      const mod = await import(foundry.utils.getRoute(b.module));
+      await mod[b.apply](actor, doc);
+      if (name && actor.name !== name) await actor.update({ name }); // the player's name wins over a rolled one
+    } catch (e) {
+      note = "The system's generator failed (" + e.message + "), so the character starts blank.";
+    } finally {
+      if (dice3d) game.dice3d = dice3d;
+    }
+  }
+  if (!npc) await user.update({ character: actor.id });
+  return { src: "world", id: actor.id, name: actor.name, type: actor.type, note };
+}
+
+// A player picks one of their own characters to play.
+async function charSelect({ userId, actorId }) {
+  const user = game.users.get(userId);
+  const actor = game.actors.get(actorId);
+  if (!user || !actor) throw new Error("That character is no longer in Foundry.");
+  // Their own, or the one named like their user (the old automatic match).
+  const named = actor.type === "character" && actor.name.toLowerCase() === String(user.name).toLowerCase();
+  if (!actor.testUserPermission(user, "OWNER") && !named) throw new Error("That character isn't yours.");
+  if (named && !actor.testUserPermission(user, "OWNER")) {
+    await actor.update({ [`ownership.${userId}`]: CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER });
+  }
+  await user.update({ character: actor.id });
+  return { id: actor.id, name: actor.name };
+}
+
 async function disableCanvas() {
   // The bot never needs to draw the map; skipping it saves a lot of CPU.
   await game.settings.set("core", "noCanvas", true);
 }
 
 module.exports = {
+  charOptions,
+  charCreate,
+  charSelect,
   saveAsset,
   importApply,
   syncScene,

@@ -39,6 +39,11 @@ var _model: OptionButton
 var _new_name: LineEdit
 var _new_type: OptionButton
 var _new_desc: TextEdit
+var _npc_name: LineEdit
+var _npc_type: OptionButton
+var _npc_attitude: OptionButton
+var npc_types: Array = []      # [{id, label}] from the bot's char-options
+var _note := ""                # shown after the next search result
 
 
 func build(parent: Node) -> void:
@@ -138,6 +143,23 @@ func build(parent: Node) -> void:
 	_model.item_selected.connect(func(_i): _arm("enemy"))
 	_enemy_box.add_child(_model)
 	_button(_enemy_box, "Place (then click the map)", func(): _arm("enemy"))
+	# A friendly or neutral NPC (shopkeeper, guard...): a new actor of the game
+	# system's own type, in Foundry folder "3D NPCs". Place it like any creature,
+	# then dress it with Body / outfit... in the Enemies panel.
+	_label(_enemy_box, "NEW NPC")
+	_npc_name = LineEdit.new()
+	_npc_name.placeholder_text = "Name"
+	_npc_name.max_length = 60
+	_enemy_box.add_child(_npc_name)
+	_npc_type = OptionButton.new()
+	_npc_type.focus_mode = Control.FOCUS_NONE
+	_enemy_box.add_child(_npc_type)
+	_npc_attitude = OptionButton.new()
+	_npc_attitude.focus_mode = Control.FOCUS_NONE
+	_npc_attitude.add_item("Attitude: Friendly")
+	_npc_attitude.add_item("Attitude: Neutral")
+	_enemy_box.add_child(_npc_attitude)
+	_button(_enemy_box, "Create in Foundry", _create_npc)
 	_enemy_box.visible = false
 
 	_status = _label(box, "")
@@ -150,6 +172,8 @@ func _set_kind(k: String) -> void:
 	armed = ""
 	_item_box.visible = k == "items"
 	_enemy_box.visible = k == "enemies"
+	if k == "enemies" and npc_types.is_empty() and send.is_valid():
+		send.call({"type": "char-options", "npc": true})
 	refresh()
 
 
@@ -193,6 +217,9 @@ func on_message(msg: Dictionary) -> void:
 			var tot = msg.get("total")
 			var total: int = int(tot) if (tot is int or tot is float) else results.size()
 			_status.text = "%d found%s." % [total, (", showing %d: search to narrow" % results.size()) if total > results.size() else ""]
+			if _note != "":
+				_status.text = _note + "\n" + _status.text
+				_note = ""
 			if kind == "items" and msg.get("itemTypes") is Array and not msg["itemTypes"].is_empty():
 				item_types = msg["itemTypes"]
 				_new_type.clear()
@@ -208,6 +235,26 @@ func on_message(msg: Dictionary) -> void:
 				refresh()
 		"content-result":
 			_status.text = str(msg.get("text", ""))
+		"char-options":
+			if not bool(msg.get("npc", false)):
+				return
+			npc_types = []
+			_npc_type.clear()
+			var want := str(msg.get("defaultType", ""))
+			for t in msg.get("types", []):
+				if t is Dictionary:
+					npc_types.append(t)
+					_npc_type.add_item("Type: " + str(t.get("label", t.get("id", ""))))
+					if str(t.get("id", "")) == want:
+						_npc_type.select(npc_types.size() - 1)
+		"npc-created":
+			var it = msg.get("item", {})
+			if it is Dictionary:
+				_npc_name.text = ""
+				_search.text = str(it.get("name", ""))
+				_source.select(1)  # World
+				refresh()
+				_note = "Made '%s' in Foundry (folder 3D NPCs). Pick it, pick a model, Place; then Body / outfit... in Enemies dresses it." % it.get("name", "")
 
 
 # The picked entry, or {}.
@@ -283,6 +330,20 @@ func _create() -> void:
 		_status.text = "Search items once, so Foundry can list the item types."
 		return
 	send.call({"type": "item-create", "name": n, "itemType": str(item_types[_new_type.selected]), "description": _new_desc.text})
+
+
+func _create_npc() -> void:
+	var n := _npc_name.text.strip_edges()
+	if n == "":
+		_status.text = "Give the NPC a name."
+		return
+	if _npc_type.selected < 0 or _npc_type.selected >= npc_types.size():
+		send.call({"type": "char-options", "npc": true})
+		_status.text = "Asking Foundry for its character types; press Create again."
+		return
+	send.call({"type": "npc-new", "name": n, "actorType": str(npc_types[_npc_type.selected].get("id", "")),
+			"attitude": "neutral" if _npc_attitude.selected == 1 else "friendly"})
+	_status.text = "Making the NPC in Foundry..."
 
 
 func _label(parent: Control, text: String) -> Label:
