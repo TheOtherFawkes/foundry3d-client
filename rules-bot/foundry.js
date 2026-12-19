@@ -311,11 +311,14 @@ async function listScenes() {
   const dir = `worlds/${game.world.id}/foundry3d-scenes`;
   try {
     const r = await FP.browse("data", dir);
+    // Scenes deleted with File > Delete scene are marked on their journal entry.
+    const gone = new Set(game.journal.filter((j) => j.getFlag("foundry3d", "deleted")).map((j) => j.getFlag("foundry3d", "logicFor")));
     return (r?.files || [])
       .map((f) => decodeURIComponent(String(f).split("/").pop()))
       .filter((n) => n.toLowerCase().endsWith(".json"))
       .map((n) => n.slice(0, -5))
       .filter((n) => /^[A-Za-z0-9_-]{1,60}$/.test(n)) // only names the bot can load back
+      .filter((n) => !gone.has(n))
       .sort((a, b) => a.localeCompare(b));
   } catch {
     return []; // folder not made yet: no scenes saved
@@ -1187,7 +1190,8 @@ async function saveLogic({ fileName, logic }) {
     });
   }
   // Kept as JSON text, so an update replaces it whole instead of merging.
-  await entry.update({ "flags.foundry3d.logic": JSON.stringify(logic) });
+  // Saving a deleted scene's name again brings it back.
+  await entry.update({ "flags.foundry3d.logic": JSON.stringify(logic), "flags.foundry3d.deleted": false });
   return true;
 }
 
@@ -1200,6 +1204,23 @@ async function loadLogic({ fileName }) {
     // damaged: start empty
   }
   return { triggers: [], checkpoints: [] };
+}
+
+// Foundry's file API (FilePicker) can list and upload files but not delete them,
+// so a deleted scene is marked on the journal entry that holds its triggers: it
+// leaves the scene list and its triggers are emptied. The file stays in the data
+// folder until the host removes it; saving under that name brings the scene back.
+async function deleteScene({ fileName }) {
+  let entry = game.journal.find((j) => j.getFlag("foundry3d", "logicFor") === fileName);
+  if (!entry) {
+    entry = await JournalEntry.create({
+      name: "3D triggers: " + fileName,
+      ownership: { default: 0 },
+      flags: { foundry3d: { logicFor: fileName } },
+    });
+  }
+  await entry.update({ "flags.foundry3d.deleted": true, "flags.foundry3d.logic": JSON.stringify({ triggers: [], checkpoints: [] }) });
+  return true;
 }
 
 // A forced ability test from a trigger: d20 + ability against a DR, posted to chat.
@@ -1444,6 +1465,7 @@ module.exports = {
   enemyPlace,
   enemyMove,
   enemyDelete,
+  deleteScene,
   enemySetHp,
   enemyAdjustHp,
   attack,

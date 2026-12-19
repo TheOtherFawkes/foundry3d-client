@@ -803,7 +803,7 @@ func _on_module_message(msg: Dictionary) -> void:
 		"path":
 			if joined:
 				_queue_path(str(msg.get("userId", "")), msg.get("points", []))
-		"scene-list", "scene", "scene-saved", "scene-shown", "logic-checked":
+		"scene-list", "scene", "scene-saved", "scene-deleted", "scene-shown", "logic-checked":
 			if is_dm:
 				dm.on_message(msg)
 		"prop-move":
@@ -1429,6 +1429,8 @@ func _follow_ground(p: Vector2, y: float, delta: float) -> float:
 # ---------------- Attacks ----------------
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and _typing_in_field():
+		return  # typing: no hotkeys
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F2:
 		_set_quality((view.fx.quality + 1) % 3, true)
 		roll_label.text = "Graphics: " + ["low", "medium", "high"][view.fx.quality]
@@ -1472,6 +1474,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if event.physical_keycode == KEY_ESCAPE and sheet.is_open():
 			sheet.close()
+			get_viewport().set_input_as_handled()
+			return
+		if event.physical_keycode == KEY_ESCAPE and panels.menu.visible:
+			panels.menu.visible = false
 			get_viewport().set_input_as_handled()
 			return
 		if sheet.handle_key(event.physical_keycode):
@@ -2023,13 +2029,19 @@ func _input(event: InputEvent) -> void:
 	if not joined or is_dm or look_editor.is_open() or not event is InputEventKey or not event.pressed \
 			or event.echo or event.physical_keycode != KEY_TAB:
 		return
-	var f := get_viewport().gui_get_focus_owner()
-	if f is LineEdit or f is TextEdit:
+	if _typing_in_field():
 		return  # typing (a macro can hold a Tab)
 	get_viewport().gui_release_focus()
 	look_mode = not look_mode
 	roll_label.text = "Mouse-look on (Tab frees the mouse)." if look_mode else "Mouse free for buttons (Tab to look around again)."
 	get_viewport().set_input_as_handled()
+
+
+# True while the keyboard is in a text field (a LineEdit, TextEdit or SpinBox):
+# then no hotkey fires.
+func _typing_in_field() -> bool:
+	var f := get_viewport().gui_get_focus_owner()
+	return f is LineEdit or f is TextEdit or f is SpinBox
 
 
 # Tab switches mouse-look on and off; while it's on, moving the mouse turns

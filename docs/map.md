@@ -1,0 +1,37 @@
+# UI map
+
+Where each part of the game's UI is built. The rules for the GM menus are in
+`docs/ui-rules.md`.
+
+## Shared
+
+- `client/ui_panels.gd`: the panel manager. Docks (left, right, optional top
+  and bottom), floating panels, the F1 menu, the saved layout
+  (`user://ui/layout.json`), and the GM's four side windows (window 1 follows
+  what the GM is doing, windows 2-4 are picked; the x closes a window).
+
+## Player
+
+- `client/main.gd`: the launch screens (server, role, user), the player's own
+  panels (Character, Messages, Keys), mouse-look and the player's hotkeys.
+  Creates the DM layer for a GM.
+- `client/sheet.gd`: the character sheet (C) and the hotbar.
+- `client/sheet_import.gd`: the Import sheet window (PDF or JSON).
+- `client/macro_editor.gd`: the macro editor (M).
+- `client/look_editor.gd`: the character editor (V).
+
+## GM
+
+- `client/dm_mode.gd`: the DM layer. Top bar (Scene / Play, Select / Place /
+  Paint, File menu, scene name, saved scenes), Main panel, Paint panel,
+  Objects panel, Enemies, Triggers, Turns and Keys panels; the GM hotkeys and
+  the scene's undo stack.
+- `client/dm_builder.gd`: the Structure panel (Room, Walls, Doors / Windows,
+  Stairs, Roof, Floor, Terrain and their settings, wall type), the wall faces
+  section of the Paint panel, and the World panel (skybox, time of day).
+- `client/dm_fx.gd`: the Light & Sound panel.
+- `client/dm_generator.gd`: the Generator panel.
+- `client/dm_content.gd`: the Content panel (the game system's items and
+  creatures from Foundry).
+- `client/asset_upload.gd`: the "From my computer..." uploads of pictures and
+  sounds.

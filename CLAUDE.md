@@ -394,6 +394,18 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - **New:** spiral stairs (ramp `k: "spiral"`, a = centre); new building takes the Build panel's own texture (`dm.build_tex`, old "use for new" tick removed); scene `sky.h` = time of day (sun, sky colours, ambient; bot keeps it).
 - Untested in a real window: layout and look of the panels; spiral stairs and time of day visually. Smoke test (headless) passed.
 
+### GM menu rulebook (owner spec, built 2026-12-19, awaiting the owner's test)
+
+- The GM UI follows `docs/ui-rules.md`; `docs/map.md` lists the UI files and what each builds. This replaces the panel list in "Builder menu overhaul" above.
+- **Names:** modes Scene / Play (mode ids "scene"/"play", slot keys dm.scene/dm.play); cursors Select / Place / Paint. Panel ids match titles: dm.main, dm.structure, dm.paint, dm.objects, dm.light_sound, dm.generator, dm.world (Skybox + Time merged), dm.enemies, dm.content, dm.triggers, dm.turns, dm.keys. Tool ids: walls, stairs, doors_windows, objects; scene data keeps "line", "ramp", "door" and the "object" texture slot. Old layout.json ids aren't translated: F1 > Reset layout once.
+- **Top bar** (`dm_mode._build_top_bar`): Scene/Play, the cursors (Scene only), File menu (New, Save, Load, Delete, Show to players), scene name, saved scene list. The only Save and Show; Enter in the name box only leaves it. Show to players = save the edited scene and show it.
+- **Delete scene:** `scene-delete {name}`; the bot's `F.deleteScene` sets `flags.foundry3d.deleted` on the scene's triggers journal entry (Foundry's FilePicker can't delete files), `listScenes` hides it, the local copy in rules-bot/scenes is removed, saving that name again clears the mark. The shown scene can't be deleted. Reply `scene-deleted {name}`.
+- **Settings built in their own panel:** floor mode (Structure), effect list (Objects), Brush size in Structure, Objects and Triggers (`_brush_row`, one shared value), wall type (Structure), wall faces (Paint). Nothing is reparented at runtime.
+- **Removed:** the piece (Wall piece), erase and grid wall tools; "Activate current scene", the second Save, "Save scene with its triggers", "Show picked scene to players".
+- **Window slots:** the x in a window's title closes it (window 1 reopens on the next tool or click); F1 lists the four windows with a picker for 2-4 (`ui_panels._set_slot`).
+- **Hotkeys:** `_typing_in_field()` (dm_mode, main) blocks every hotkey while a LineEdit, TextEdit or SpinBox has focus, Tab included; T/N in Play only; R turns the selection (Select) or the next object/effect (Place); Delete and Backspace delete in both modes; Esc goes one step at a time: cancel, back to Select, deselect, close F1 (Play: attack target, armed content, Place tool, selection, F1). Player Esc closes sheet import, macro editor, sheet, F1, then frees the mouse.
+- **Undo:** `dm_mode.undo_step(redo)` is the one undo stack; Ctrl+Z / Ctrl+Y and the Generator's Undo button call it.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

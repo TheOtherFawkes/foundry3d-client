@@ -1000,6 +1000,20 @@ async function handle(from, msg) {
         send({ to: from, type: "scene", name: fileName, scene, logic });
         break;
       }
+      case "scene-delete": {
+        requireDm(from);
+        const fileName = sceneFileName(msg.name);
+        if (shownName() === fileName) throw new Error("That scene is shown to the players. Show another scene before deleting it.");
+        await foundry(F.deleteScene, { fileName });
+        try {
+          fs.rmSync(path.join(localScenesDir, fileName + ".json"), { force: true });
+        } catch (e) {
+          console.warn("Deleted in Foundry, but the local copy stayed: " + e.message);
+        }
+        console.log("Scene deleted: " + fileName);
+        send({ to: from, type: "scene-deleted", name: fileName });
+        break;
+      }
       case "attack": {
         const s = sessions.get(from);
         if (!s) throw new Error("Join first.");

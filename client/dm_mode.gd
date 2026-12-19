@@ -1,13 +1,13 @@
 extends Node3D
-# DM layer: bird's-eye view, GM mode and scene edit mode, a simple scene builder
-# (floors and walls on the grid), saving/loading scenes through the rules bot, and
-# showing a saved scene to the players. The bot stores scenes in Foundry's data
-# folder, so no extra ports are needed. The scene itself lives in scene_view.gd.
-# In GM mode the DM places, moves, duplicates, generates and removes enemies, sets
-# their HP and can undo players' attacks (panel on the right).
-# In scene edit mode the DM also paints trigger zones, writes their scripts (see
-# rules-bot/triggers.js) and places checkpoints; these are saved with the scene
-# but kept where players can't read them, and only the DM sees them on the map.
+# DM layer: bird's-eye camera, the GM's top bar (Scene / Play, the cursors, the
+# File menu) and the panels of both modes. Scene mode edits the world (Structure,
+# Paint, Objects, Light & Sound, Generator, World; see dm_builder.gd, dm_fx.gd,
+# dm_generator.gd); Play mode runs the game (Enemies, Content, Triggers, Turns).
+# Scenes are saved, loaded, deleted and shown to players through the rules bot,
+# which keeps them in Foundry's data folder. The scene itself lives in
+# scene_view.gd. Triggers and checkpoints (scripts: rules-bot/triggers.js) are
+# saved with the scene but kept where players can't read them; only the DM sees
+# them on the map. The menus follow docs/ui-rules.md.
 
 const PAN_SPEED := 12.0        # squares per second at the default zoom
 const ZOOM_DEFAULT := 16.0
@@ -17,16 +17,16 @@ const FAST_PAN := 3.0          # Shift+WASD speed multiplier
 const CAM_PITCH_DEFAULT := 1.28  # radians above the ground (about 73 degrees, the old fixed view)
 const CAM_PITCH_MIN := 0.15    # nearly level with the ground
 const CAM_PITCH_MAX := 1.55    # straight down
-const BRUSH_TOOLS := ["floor", "erase", "roof", "trigger", "object"]
+const BRUSH_TOOLS := ["floor", "roof", "trigger", "objects"]
 const ORBIT_SPEED := 0.008     # radians per pixel dragged
 const TERRAIN_REDRAW := 0.15   # seconds between terrain redraws while shaping
 const TERRAIN_MARGIN_M := 15.0 # metres of new terrain around the scene
-# Tools of the build layer (Build mode) and the play layer (Play mode).
+# Tools of the scene layer (Scene mode) and the play layer (Play mode).
 const PLAY_TOOLS := ["gm", "trigger", "checkpoint", "spawn"]
 # Which panel each tool's settings are in (window 1 follows the tool picked).
-const TOOL_PANEL := {"room": "dm.rooms", "line": "dm.rooms", "door": "dm.rooms", "ramp": "dm.rooms", "roof": "dm.rooms",
-	"terrain": "dm.rooms", "floor": "dm.rooms", "paint": "dm.art", "piece": "dm.art", "object": "dm.clutter", "effect": "dm.clutter",
-	"light": "dm.fx", "sound": "dm.fx", "trigger": "dm.triggers", "checkpoint": "dm.triggers", "spawn": "dm.triggers"}
+const TOOL_PANEL := {"room": "dm.structure", "walls": "dm.structure", "doors_windows": "dm.structure", "stairs": "dm.structure", "roof": "dm.structure",
+	"terrain": "dm.structure", "floor": "dm.structure", "paint": "dm.paint", "objects": "dm.objects", "effect": "dm.objects",
+	"light": "dm.light_sound", "sound": "dm.light_sound", "trigger": "dm.triggers", "checkpoint": "dm.triggers", "spawn": "dm.triggers"}
 const SceneView := preload("res://scene_view.gd")
 const Effects := preload("res://effects.gd")
 const Textures := preload("res://textures.gd")
@@ -49,12 +49,12 @@ var view: SceneView            # set by main: the shared 3D scene
 
 var active := false
 var edit_mode := true          # true = scene edit mode, false = GM mode
-var tool := "select"           # the tool in use (Build mode tools, or PLAY_TOOLS in Play mode)
-var build_tool := "select"     # the Build mode tool, kept while in Play mode
+var tool := "select"           # the tool in use (Scene mode tools, or PLAY_TOOLS in Play mode)
+var build_tool := "select"     # the Scene mode tool, kept while in Play mode
 var tool_group := ButtonGroup.new()
-var cursor := "select"         # Build mode cursor: "select", "build" or "paint"
-var build_item := "room"       # what the Build cursor places
-var cursor_bar: PanelContainer
+var cursor := "select"         # Scene mode cursor: "select", "place" or "paint"
+var build_item := "room"       # what the Place cursor places
+var cursor_bar: HBoxContainer   # the Scene mode cursors, in the top bar
 var cursor_buttons := {}
 const TEX_SLOTS := ["wall", "floor", "object"]
 var tex_slots := {}            # slot -> {list, scale, turns, turn, tint}
@@ -78,7 +78,7 @@ var preview_mat: StandardMaterial3D
 var ui: CanvasLayer
 var panel: PanelContainer
 var effect_row: HBoxContainer  # shown with the Effect tool
-var brush_row: HBoxContainer   # shown with the brush tools
+var brush_spins: Array = []    # every panel's Brush size control; all show one shared size
 var orbit_button := 0          # mouse button turning the camera (0 = none)
 var orbit_from := Vector2.ZERO # where that drag began
 var orbit_moved := false       # false = still a click
@@ -87,6 +87,7 @@ var cam_pitch := CAM_PITCH_DEFAULT  # camera height angle above the ground
 var tool_buttons := {}
 var name_edit: LineEdit
 var scene_list: OptionButton
+var delete_dialog: ConfirmationDialog  # File > Delete scene asks here first
 var status_label: Label
 
 # GM mode: enemies
@@ -143,7 +144,7 @@ var zone_mesh: PlaneMesh
 var zone_mat: StandardMaterial3D
 var zone_mat_sel: StandardMaterial3D
 var trigger_panel: PanelContainer
-var brush_play: HBoxContainer  # Triggers panel: where the brush size shows in Play mode
+
 var trig_list: OptionButton
 var trig_name: LineEdit
 var trig_script: TextEdit
@@ -249,17 +250,17 @@ func _ready() -> void:
 	builder = DmBuilder.new()
 	add_child(builder)
 	builder.setup(self, view)
-	_fill_textures([])  # fills the Build panel's texture list too
+	_fill_textures([])  # fills the Structure panel's texture list too
 	generator = DmGenerator.new()
 	generator.build(self, ui)
 	generator.panel.visible = false
-	panels.register(generator.panel, "dm.gen", "Generator", generator.panel.get_child(0).get_child(0))
-	panels.set_hint("dm.gen", "Build mode")
+	panels.register(generator.panel, "dm.generator", "Generator", generator.panel.get_child(0).get_child(0))
+	panels.set_hint("dm.generator", "Scene mode")
 	fx_panel = DmFx.new()
 	fx_panel.build(self, ui)
 	fx_panel.panel.visible = false
-	panels.register(fx_panel.panel, "dm.fx", "Light & sound", fx_panel.panel.get_child(0).get_child(0))
-	panels.set_hint("dm.fx", "Build mode")
+	panels.register(fx_panel.panel, "dm.light_sound", "Light & Sound", fx_panel.panel.get_child(0).get_child(0))
+	panels.set_hint("dm.light_sound", "Scene mode")
 	_tool_panels()
 	ui.visible = false
 
@@ -325,6 +326,10 @@ func on_message(msg: Dictionary) -> void:
 				scene_list.disabled = true
 			else:
 				scene_list.disabled = false
+		"scene-deleted":
+			var gone := str(msg.get("name", ""))
+			_status("Deleted scene '" + gone + "'. The editor still shows it; File > Save scene would save it again.")
+			send.call({"type": "scene-list"})
 		"scene-saved":
 			var saved := str(msg.get("name", ""))
 			name_edit.text = saved
@@ -456,64 +461,22 @@ func _build_ui() -> void:
 	box.add_theme_constant_override("separation", 6)
 	margin.add_child(box)
 
-	var mrow := HBoxContainer.new()
-	box.add_child(mrow)
-	var mgroup := ButtonGroup.new()
-	for m in [[true, "Build mode", "Build the map: rooms, walls, textures, clutter, light, sky. Players don't see changes until you activate the scene. (Tab switches)"],
-			[false, "Play mode", "Run the game: enemies, Foundry content, triggers, turns. (Tab switches)"]]:
-		var mb := Button.new()
-		mb.text = m[1]
-		mb.tooltip_text = m[2]
-		mb.toggle_mode = true
-		mb.button_group = mgroup
-		mb.focus_mode = Control.FOCUS_NONE
-		mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var on: bool = m[0]
-		mb.pressed.connect(func(): _set_edit_mode(on))
-		mrow.add_child(mb)
-		mode_buttons[on] = mb
+	_build_top_bar()
 
-	# ---- Build layer ----
+	# ---- Scene layer ----
 	build_box = VBoxContainer.new()
 	build_box.add_theme_constant_override("separation", 6)
 	box.add_child(build_box)
-	_build_cursor_bar()
 	var srow := HBoxContainer.new()
 	build_box.add_child(srow)
 	_button(srow, "Group", func(): builder.lock_selection()).tooltip_text = "Lock the picked things together: picking one picks all (Ctrl+G)."
 	_button(srow, "Ungroup", func(): builder.unlock_selection()).tooltip_text = "Undo Group for the picked things (Ctrl+Shift+G)."
 	_button(srow, "Delete", func(): builder.delete_selection()).tooltip_text = "Delete the picked things (Delete key)."
 	build_box.add_child(HSeparator.new())
-	_button(build_box, "Activate current scene", _on_activate).tooltip_text = "Save the scene you're editing and show it to the players (they switch to it)."
-	var row := HBoxContainer.new()
-	build_box.add_child(row)
-	_label(row, "Name")
-	name_edit = LineEdit.new()
-	name_edit.tooltip_text = "Saving under an existing name replaces that scene."
-	name_edit.placeholder_text = "e.g. tavern"
-	name_edit.custom_minimum_size = Vector2(150, 0)
-	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	name_edit.text_submitted.connect(func(_t):
-		get_viewport().gui_release_focus()  # give WASD and Tab back to the map
-		_on_save())
-	row.add_child(name_edit)
-	row = HBoxContainer.new()
-	build_box.add_child(row)
-	_button(row, "New scene", _on_new).tooltip_text = "Start an empty scene (unsaved changes are lost)."
-	_button(row, "Save scene", _on_save).tooltip_text = "Save the scene into your Foundry world under the name above."
-	row = HBoxContainer.new()
-	build_box.add_child(row)
-	scene_list = OptionButton.new()
-	scene_list.focus_mode = Control.FOCUS_NONE
-	scene_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scene_list.tooltip_text = "Your saved scenes."
-	row.add_child(scene_list)
-	_button(row, "Load scene", _on_load).tooltip_text = "Open the picked scene for editing (unsaved changes are lost)."
-	build_box.add_child(HSeparator.new())
 	var open_row := HFlowContainer.new()
 	build_box.add_child(open_row)
-	for o in [["dm.rooms", "Build"], ["dm.art", "Textures"], ["dm.clutter", "Clutter"], ["dm.fx", "Light & Sound"],
-			["dm.gen", "Generator"], ["dm.sky", "Skybox"], ["dm.time", "Time"]]:
+	for o in [["dm.structure", "Structure"], ["dm.paint", "Paint"], ["dm.objects", "Objects"], ["dm.light_sound", "Light & Sound"],
+			["dm.generator", "Generator"], ["dm.world", "World"]]:
 		var id: String = o[0]
 		_button(open_row, o[1], func(): _open_panel(id)).tooltip_text = "Show the %s panel (in window 1, or wherever you put it)." % o[1]
 
@@ -526,38 +489,14 @@ func _build_ui() -> void:
 	tool_buttons["gm"].pressed.connect(func(): _use_gm_tool("select"))
 	var prow := HFlowContainer.new()
 	play_box.add_child(prow)
-	for o in [["dm.enemies", "Enemies"], ["dm.content", "Foundry content"], ["dm.triggers", "Triggers"], ["dm.turns", "Turns"]]:
+	for o in [["dm.enemies", "Enemies"], ["dm.content", "Content"], ["dm.triggers", "Triggers"], ["dm.turns", "Turns"]]:
 		var id: String = o[0]
 		_button(prow, o[1], func(): _open_panel(id)).tooltip_text = "Show the %s panel." % o[1]
-	_button(play_box, "Show picked scene to players", _on_show).tooltip_text = "Players switch to the saved scene picked in Build mode's list."
 
 	status_label = _label(box, "")
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status_label.custom_minimum_size = Vector2(220, 0)
-	panels.register(panel, "dm.builder", "Main", box)
-
-	# Tool settings that live in other panels (moved there when those are built).
-	effect_row = HBoxContainer.new()
-	box.add_child(effect_row)
-	_label(effect_row, "Effect")
-	effect_list = OptionButton.new()
-	effect_list.focus_mode = Control.FOCUS_NONE
-	effect_list.allow_reselect = true
-	effect_list.tooltip_text = "Which effect the Effects tool places (R turns it)."
-	for k in Effects.SCENE_EFFECTS:
-		effect_list.add_item(str(k).capitalize())
-	effect_list.item_selected.connect(func(_i): _set_tool("effect"))
-	effect_row.add_child(effect_list)
-	brush_row = HBoxContainer.new()
-	box.add_child(brush_row)
-	_label(brush_row, "Brush size")
-	brush_spin = SpinBox.new()
-	brush_spin.min_value = 1
-	brush_spin.max_value = 9
-	brush_spin.value = 1
-	brush_spin.tooltip_text = "How many squares across the brush paints (floor and roof tiles, Eraser, trigger zones); the area for scattering objects."
-	brush_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
-	brush_row.add_child(brush_spin)
+	panels.register(panel, "dm.main", "Main", box)
 
 	# Turn-based mode (bottom left)
 	box = _small_panel(Control.PRESET_BOTTOM_LEFT)
@@ -594,6 +533,28 @@ func tool_row(parent: Node, tools: Array) -> HFlowContainer:
 	return row
 
 
+# A Brush size row for a panel whose tools paint with the brush (Structure,
+# Objects, Triggers). Each panel has its own control; all show and set one size.
+func _brush_row(parent: Node) -> void:
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	_label(row, "Brush size")
+	var s := SpinBox.new()
+	s.min_value = 1
+	s.max_value = 9
+	s.value = brush_spin.value if brush_spin != null else 1
+	s.tooltip_text = "How many squares across the brush paints (floor and roof tiles, trigger zones); the area for scattering objects."
+	s.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	s.value_changed.connect(func(v: float):
+		for o in brush_spins:
+			if o != s:
+				(o as SpinBox).set_value_no_signal(v))
+	row.add_child(s)
+	brush_spins.append(s)
+	if brush_spin == null:
+		brush_spin = s  # the size the tools read
+
+
 # A plain panel with a title, registered with the panel manager; returns its box.
 func _small_panel_box(id: String, title: String) -> VBoxContainer:
 	var p := PanelContainer.new()
@@ -607,7 +568,7 @@ func _small_panel_box(id: String, title: String) -> VBoxContainer:
 	box.add_theme_constant_override("separation", 5)
 	margin.add_child(box)
 	panels.register(p, id, title, box)
-	panels.set_hint(id, "Build mode")
+	panels.set_hint(id, "Scene mode")
 	return box
 
 
@@ -663,13 +624,13 @@ func _set_tool(id: String) -> void:
 		_set_cursor(id)
 	else:
 		build_item = id
-		if cursor == "build":
+		if cursor == "place":
 			_use_tool(id)
 			return
 		if tool_buttons.has(id):
 			tool_buttons[id].button_pressed = true
 		if builder != null:
-			builder.door_box.visible = id == "door" or (tool == "select" and builder.door_sel >= 0)
+			builder.door_box.visible = id == "doors_windows" or (tool == "select" and builder.door_sel >= 0)
 		if TOOL_PANEL.has(id):
 			panels.context(TOOL_PANEL[id])
 
@@ -678,29 +639,111 @@ func _set_cursor(c: String) -> void:
 	cursor = c
 	if cursor_buttons.has(c):
 		cursor_buttons[c].button_pressed = true
-	_use_tool(build_item if c == "build" else c)
+	_use_tool(build_item if c == "place" else c)
 	if tool_buttons.has(build_item):
 		tool_buttons[build_item].button_pressed = true
 
 
-func _build_cursor_bar() -> void:
-	cursor_bar = PanelContainer.new()
-	cursor_bar.mouse_filter = Control.MOUSE_FILTER_STOP
-	cursor_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 8)
-	cursor_bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	ui.add_child(cursor_bar)
+# The GM's top bar, always on screen: Scene / Play, the Scene mode cursors,
+# the File menu, the scene's name and the saved scenes (Load opens the picked one).
+func _build_top_bar() -> void:
+	var bar := PanelContainer.new()
+	bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 8)
+	bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	ui.add_child(bar)
 	var row := HBoxContainer.new()
-	cursor_bar.add_child(row)
+	row.add_theme_constant_override("separation", 6)
+	bar.add_child(row)
+	var mgroup := ButtonGroup.new()
+	for m in [[true, "Scene", "Edit the world: structure, paint, objects, light and sound, generator, sky and time. Players don't see changes until you show the scene to them. (Tab switches)"],
+			[false, "Play", "Run the game: enemies, Foundry content, triggers, turns. (Tab switches)"]]:
+		var mb := Button.new()
+		mb.text = m[1]
+		mb.tooltip_text = m[2]
+		mb.toggle_mode = true
+		mb.button_group = mgroup
+		mb.focus_mode = Control.FOCUS_NONE
+		var on: bool = m[0]
+		mb.pressed.connect(func(): _set_edit_mode(on))
+		row.add_child(mb)
+		mode_buttons[on] = mb
+	cursor_bar = HBoxContainer.new()
+	row.add_child(cursor_bar)
+	cursor_bar.add_child(VSeparator.new())
 	var group := ButtonGroup.new()
 	for c in [["select", "Select", "Pick, move, turn, group and delete. Esc comes back here."],
-			["build", "Build", "Place the last thing you picked in a side panel. Right click removes."],
+			["place", "Place", "Place the last thing you picked in a side panel. Right click removes."],
 			["paint", "Paint", "Paint walls, floors and objects with their textures. Right click copies."]]:
-		var b := _button(row, c[1], _set_cursor.bind(c[0]))
+		var b := _button(cursor_bar, c[1], _set_cursor.bind(c[0]))
 		b.tooltip_text = c[2]
 		b.toggle_mode = true
 		b.button_group = group
 		cursor_buttons[c[0]] = b
 	cursor_buttons[cursor].button_pressed = true
+	row.add_child(VSeparator.new())
+	var file := MenuButton.new()
+	file.text = "File"
+	file.flat = false
+	file.focus_mode = Control.FOCUS_NONE
+	var pop := file.get_popup()
+	for it in [[0, "New scene", "Start an empty scene (unsaved changes are lost)."],
+			[1, "Save scene", "Save the scene, triggers included, into your Foundry world under the name beside this menu. Saving under an existing name replaces that scene."],
+			[2, "Load scene", "Open the scene picked in the list beside this menu (unsaved changes are lost)."],
+			[4, "Delete scene", "Delete the scene picked in the list beside this menu, with its triggers (asks first)."],
+			[3, "Show to players", "Save the scene you're editing and show it to the players (they switch to it)."]]:
+		if it[0] == 3:
+			pop.add_separator()
+		pop.add_item(it[1], it[0])
+		pop.set_item_tooltip(pop.item_count - 1, it[2])
+	pop.id_pressed.connect(_on_file_menu)
+	row.add_child(file)
+	_label(row, "Name")
+	name_edit = LineEdit.new()
+	name_edit.tooltip_text = "The scene's name. File > Save scene saves under it."
+	name_edit.placeholder_text = "e.g. tavern"
+	name_edit.custom_minimum_size = Vector2(150, 0)
+	name_edit.text_submitted.connect(func(_t): get_viewport().gui_release_focus())  # Enter gives WASD and Tab back to the map
+	row.add_child(name_edit)
+	scene_list = OptionButton.new()
+	scene_list.focus_mode = Control.FOCUS_NONE
+	scene_list.custom_minimum_size = Vector2(140, 0)
+	scene_list.tooltip_text = "Your saved scenes. File > Load scene opens the one picked here."
+	row.add_child(scene_list)
+
+
+# The File menu in the top bar.
+func _on_file_menu(id: int) -> void:
+	match id:
+		0:
+			_on_new()
+		1:
+			_on_save()
+		2:
+			_on_load()
+		3:
+			_on_show_to_players()
+		4:
+			_on_delete_scene()
+
+
+# File > Delete scene: deletes the scene picked in the saved scenes list, after asking.
+func _on_delete_scene() -> void:
+	if scene_list.disabled or scene_list.selected < 0:
+		_status("Pick the scene to delete in the saved scenes list first.")
+		return
+	var n := scene_list.get_item_text(scene_list.selected)
+	if delete_dialog == null:
+		delete_dialog = ConfirmationDialog.new()
+		delete_dialog.title = "Delete scene"
+		delete_dialog.ok_button_text = "Delete"
+		delete_dialog.confirmed.connect(func():
+			send.call({"type": "scene-delete", "name": str(delete_dialog.get_meta("scene"))})
+			_status("Deleting ..."))
+		ui.add_child(delete_dialog)
+	delete_dialog.set_meta("scene", n)
+	delete_dialog.dialog_text = "Delete the saved scene '%s' and its triggers? This can't be undone from here." % n
+	delete_dialog.popup_centered()
 
 
 func _use_tool(id: String) -> void:
@@ -721,8 +764,8 @@ func _use_tool(id: String) -> void:
 # Every panel of the layer in use is available (nothing hides behind a tool);
 # the Main panel shows in both layers.
 func _tool_panels() -> void:
-	panels.set_mode("build" if edit_mode else "play")
-	for id in ["dm.rooms", "dm.art", "dm.clutter", "dm.fx", "dm.gen", "dm.sky", "dm.time"]:
+	panels.set_mode("scene" if edit_mode else "play")
+	for id in ["dm.structure", "dm.paint", "dm.objects", "dm.light_sound", "dm.generator", "dm.world"]:
 		panels.set_wanted(id, edit_mode)
 	for id in ["dm.enemies", "dm.content", "dm.triggers", "dm.turns"]:
 		panels.set_wanted(id, not edit_mode)
@@ -744,18 +787,21 @@ func _set_edit_mode(on: bool) -> void:
 		keys_label.text = ("Tab: Play mode   F1: show/hide panels\n" + cam
 			+ "Middle drag: turn and tilt the camera\n"
 			+ "Left click/drag: use the tool   Right click: remove\n"
-			+ "Esc: back to Select   R: turn   Delete: remove the picked\nHover a button to see what it does") if on else \
-			("Tab: Build mode   F1: show/hide panels\n" + cam
+			+ "R: turn (Select: the picked things; Place: the next object or effect)\n"
+			+ "Delete / Backspace: remove the picked   Ctrl+Z / Ctrl+Y: undo / redo\n"
+			+ "Esc: cancel, then back to Select, then deselect, then close F1\n"
+			+ "Keys do nothing while you type in a box. Hover a button to see what it does") if on else \
+			("Tab: Scene mode   F1: show/hide panels\n" + cam
 			+ "Right drag (or middle drag): turn and tilt the camera\n"
 			+ "Click an enemy: select (Shift: add)   Drag on the ground: box select\n"
 			+ "Right click the ground: move there   Right click a player: attack\n"
-			+ "Drag an enemy: put it somewhere   R: turn   Delete: remove   Esc: deselect")
+			+ "Drag an enemy: put it somewhere   R: turn   Delete / Backspace: remove\n"
+			+ "T: turn-based on/off   N: next turn\n"
+			+ "Esc: cancel, then back to Select, then deselect, then close F1")
 	# The Main panel shows the layer in use; tools come back as they were.
 	if build_box != null:
 		build_box.visible = on
 		play_box.visible = not on
-	if brush_play != null and builder != null:
-		brush_row.reparent(builder.brush_holder if on else brush_play, false)
 	if cursor_bar != null:
 		cursor_bar.visible = on
 	if tool_buttons.has("gm"):
@@ -823,18 +869,9 @@ func _on_load() -> void:
 	send.call({"type": "scene-load", "name": n})
 
 
-func _on_show() -> void:
-	if scene_list.disabled or scene_list.selected < 0:
-		_status("Save the scene first, then pick it in the list.")
-		return
-	var n := scene_list.get_item_text(scene_list.selected)
-	_status("Showing '" + n + "' to players ...")
-	send.call({"type": "scene-show", "name": n})
-
-
 # Save the scene being edited, then show it to the players (the rules bot
 # handles one DM message after the other, so the save lands first).
-func _on_activate() -> void:
+func _on_show_to_players() -> void:
 	var n := name_edit.text.strip_edges()
 	if n == "":
 		_status("Type a name for the scene first.")
@@ -1015,7 +1052,7 @@ func _apply(screen: Vector2, erase: bool) -> void:
 		else:
 			box_from = p
 		return
-	if tool == "object":
+	if tool == "objects":
 		_object_click(p, erase)
 		return
 	if tool == "light" or tool == "sound":
@@ -1023,16 +1060,14 @@ func _apply(screen: Vector2, erase: bool) -> void:
 			effect_placed = true  # one per click
 			_status(fx_panel.place(Vector3(p.x, view.edit_level, p.z), tool, erase))
 		return
-	if erase or tool == "erase":
-		# Right-drag erases what the tool places; the Erase tool takes an effect
-		# first, then the wall on the nearest edge, otherwise the floor.
+	if erase:
+		# Right-drag erases what the tool places; otherwise it takes an effect
+		# first, then an object, the wall on the nearest edge, the roof or the floor.
 		if tool == "floor":
 			for bc in _brush_cells(c):
 				view.remove_floor(bc.x, bc.y)
 		elif tool == "effect":
 			view.remove_effect(c.x, c.y, Effects.SCENE_EFFECTS[maxi(effect_list.selected, 0)])
-		elif tool == "wall":
-			view.remove_wall(e["x"], e["z"], e["axis"])
 		elif not _erase_top_effect(c) and not view.remove_prop(view.prop_at(p)) \
 				and not view.remove_wall(e["x"], e["z"], e["axis"]) and not view.remove_roof(c.x, c.y):
 			for bc in _brush_cells(c):
@@ -1046,14 +1081,12 @@ func _apply(screen: Vector2, erase: bool) -> void:
 		var spec := _new_spec("floor")
 		for bc in _brush_cells(c):
 			view.add_floor(bc.x, bc.y, spec)
-	elif tool == "wall":
-		view.add_wall(e["x"], e["z"], e["axis"], _new_spec("wall"))
 
 
 func _update_preview(screen: Vector2) -> void:
 	if prop_preview != null:
 		prop_preview.visible = false
-	if not active or not (edit_mode or _play_marking()) or tool in ["erase", "paint", "light", "sound", "select", "terrain"] or tool in DmBuilder.TOOLS:
+	if not active or not (edit_mode or _play_marking()) or tool in ["paint", "light", "sound", "select", "terrain"] or tool in DmBuilder.TOOLS:
 		preview.visible = false
 		return
 	var p = _ground_point(screen)
@@ -1065,7 +1098,7 @@ func _update_preview(screen: Vector2) -> void:
 		if _floor_mode() == 2 and box_from != null:
 			_show_box(Vector2(box_from.x, box_from.z), Vector2(p.x, p.z))
 		return
-	if tool == "object":
+	if tool == "objects":
 		preview.visible = false
 		if prop_drag < 0 and view.prop_at(p) < 0:
 			_show_prop_preview(_snap(p))
@@ -1102,11 +1135,18 @@ func _input(event: InputEvent) -> void:
 	if not active or not event is InputEventKey or not event.pressed or event.echo \
 			or event.physical_keycode != KEY_TAB:
 		return
-	if get_viewport().gui_get_focus_owner() is TextEdit:
-		return  # typing a trigger script
+	if _typing_in_field():
+		return  # typing: Tab belongs to the text box
 	get_viewport().gui_release_focus()
 	_set_edit_mode(not edit_mode)
 	get_viewport().set_input_as_handled()
+
+
+# True while the keyboard is in a text field (a LineEdit, TextEdit or SpinBox):
+# then no GM hotkey fires.
+func _typing_in_field() -> bool:
+	var f := get_viewport().gui_get_focus_owner()
+	return f is LineEdit or f is TextEdit or f is SpinBox
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -1123,15 +1163,15 @@ func _unhandled_input(event: InputEvent) -> void:
 	if edit_mode and stamp != null and _stamp_input(event):
 		get_viewport().set_input_as_handled()
 		return
-	if event is InputEventKey and event.pressed and not event.echo \
+	if not edit_mode and event is InputEventKey and event.pressed and not event.echo \
 			and (event.physical_keycode == KEY_T or event.physical_keycode == KEY_N) \
-			and not get_viewport().gui_get_focus_owner() is LineEdit:
+			and not _typing_in_field():
 		if event.physical_keycode == KEY_T:
 			_on_turn_toggle()
 		else:
 			_on_turn_next()
 		get_viewport().set_input_as_handled()
-	elif event is InputEventMouseButton and event.pressed and edit_mode and tool == "object" and event.shift_pressed \
+	elif event is InputEventMouseButton and event.pressed and edit_mode and tool == "objects" and event.shift_pressed \
 			and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]:
 		# (macOS turns Shift+wheel into sideways scrolling)
 		_resize_object(1.1 if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_LEFT] else 1.0 / 1.1)
@@ -1142,20 +1182,32 @@ func _unhandled_input(event: InputEvent) -> void:
 		zoom = clampf(zoom, ZOOM_MIN, ZOOM_MAX)
 		_update_camera()
 		_update_preview(event.position)
-	elif edit_mode and tool in DmBuilder.TOOLS and not get_viewport().gui_get_focus_owner() is LineEdit \
+	elif edit_mode and tool in DmBuilder.TOOLS and not _typing_in_field() \
 			and _builder_input(event):
 		get_viewport().set_input_as_handled()
-	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_ESCAPE \
-			and tool != "select" and tool != "gm" and not get_viewport().gui_get_focus_owner() is LineEdit \
-			and not get_viewport().gui_get_focus_owner() is TextEdit:
-		if edit_mode:
-			_set_tool("select")  # Esc: back to Select
-		else:
-			_use_gm_tool("select")
-		get_viewport().set_input_as_handled()
 	elif edit_mode and event is InputEventKey and event.pressed and not event.echo \
-			and event.physical_keycode == KEY_R and not get_viewport().gui_get_focus_owner() is LineEdit:
-		if tool == "object":
+			and event.physical_keycode in [KEY_DELETE, KEY_BACKSPACE] and not _typing_in_field():
+		undo_mark()
+		builder.delete_selection()  # Select handles its own keys above; this covers every other Scene tool
+		undo_commit()
+		get_viewport().set_input_as_handled()
+	elif (edit_mode or _play_marking()) and event is InputEventKey and event.pressed and not event.echo \
+			and event.physical_keycode == KEY_ESCAPE and not _typing_in_field():
+		# Esc, one step at a time: (a tool cancels its own action above) back to
+		# Select, then (Select deselects above) close the F1 menu.
+		if edit_mode and tool != "select":
+			_set_tool("select")
+		elif not edit_mode:
+			_use_gm_tool("select")  # leaves the trigger, checkpoint or spawn tool
+		elif panels.menu.visible:
+			panels.menu.visible = false
+		else:
+			return
+		get_viewport().set_input_as_handled()
+	elif edit_mode and tool in ["objects", "effect"] and event is InputEventKey and event.pressed and not event.echo \
+			and event.physical_keycode == KEY_R and not _typing_in_field():
+		# Place cursor: R turns the next object or effect (Select turns the picked things above).
+		if tool == "objects":
 			_turn_object()
 			get_viewport().set_input_as_handled()
 			return
@@ -1209,9 +1261,8 @@ func _process(delta: float) -> void:
 		_set_tex_icon(item[0], item[1])
 	if edit_mode and tool == "terrain" and painting != 0:
 		_terrain_stroke(delta)
-	# Don't pan while the DM is typing (a scene name, a script).
-	var f := get_viewport().gui_get_focus_owner()
-	if f is LineEdit or f is TextEdit:
+	# Don't pan while the DM is typing (a scene name, a script, a number).
+	if _typing_in_field():
 		return
 	var dir := Vector3.ZERO
 	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):
@@ -1403,7 +1454,7 @@ func _build_enemy_ui() -> void:
 	content.build(ui)
 	content.panel.visible = false
 	content._player.button_down.connect(content.refresh_players)
-	panels.register(content.panel, "dm.content", "Foundry content", content.panel.get_child(0).get_child(0))
+	panels.register(content.panel, "dm.content", "Content", content.panel.get_child(0).get_child(0))
 	panels.set_hint("dm.content", "Play mode")
 
 
@@ -1454,7 +1505,7 @@ func _can_edit_enemies() -> bool:
 # Mouse and keys on the map in GM mode, like a strategy game. Returns true if used.
 func _gm_input(event: InputEvent) -> bool:
 	if event is InputEventKey and event.pressed and not event.echo:
-		if get_viewport().gui_get_focus_owner() is LineEdit:
+		if _typing_in_field():
 			return false
 		if event.physical_keycode == KEY_R:
 			if not _can_edit_enemies():
@@ -1466,12 +1517,24 @@ func _gm_input(event: InputEvent) -> bool:
 				_send_move(selected_id, Vector2i(roundi(t.x), roundi(t.z)),
 					wrapf(float(en["rot"]) - PI / 2.0, -PI, PI))
 			return true
-		if event.physical_keycode == KEY_DELETE:
+		if event.physical_keycode in [KEY_DELETE, KEY_BACKSPACE]:
 			_on_delete()
 			return true
 		if event.physical_keycode == KEY_ESCAPE:
-			_use_gm_tool("select")
-			_set_selection([])
+			# One step at a time: cancel, back to Select, deselect, close F1.
+			if target_mode:
+				target_mode = false
+				_gm_status("Attack cancelled.")
+			elif content != null and content.armed != "":
+				content.armed = ""
+			elif gm_tool != "select":
+				_use_gm_tool("select")
+			elif not selection.is_empty():
+				_set_selection([])
+			elif panels.menu.visible:
+				panels.menu.visible = false
+			else:
+				return false
 			return true
 		return false
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
@@ -1953,7 +2016,7 @@ func _on_turn_next() -> void:
 	send.call({"type": "turn-next"})
 
 
-# The Erase tool takes the last effect placed on a square (they stack).
+# Right-drag takes the last effect placed on a square (they stack).
 func _erase_top_effect(c: Vector2i) -> bool:
 	var keys := view.effects_at(c.x, c.y)
 	if keys.is_empty():
@@ -1990,8 +2053,7 @@ func _build_trigger_ui() -> void:
 		["trigger", "Trigger zone", "Paint where the picked trigger works (right drag removes; Brush size counts)."],
 		["checkpoint", "Checkpoint", "Click to place a named fast-travel spot; right click removes. Scripts can TELEPORT players there."],
 		["spawn", "Spawn point", "Click where players start in this scene (right click removes it)."]])
-	brush_play = HBoxContainer.new()
-	box.add_child(brush_play)
+	_brush_row(box)
 	_label(box, "TRIGGERS")
 	var row := HBoxContainer.new()
 	box.add_child(row)
@@ -2057,7 +2119,6 @@ func _build_trigger_ui() -> void:
 	cp_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	cp_label.custom_minimum_size = Vector2(360, 0)
 	_label(box, "Hidden from players' screens; a USES trigger's name is their hint (\"E: Pull the lever\").")
-	_button(box, "Save scene with its triggers", _on_save).tooltip_text = "Saves the scene you're editing (its name is in Build mode's Main panel), triggers included."
 	trigger_panel.visible = false
 	panels.register(trigger_panel, "dm.triggers", "Triggers", box)
 	panels.set_hint("dm.triggers", "Play mode")
@@ -2329,16 +2390,6 @@ func _build_art_ui() -> void:
 		_add_tex_slot(box, slot)
 	var row := HBoxContainer.new()
 	box.add_child(row)
-	floor_mode_list = OptionButton.new()
-	floor_mode_list.focus_mode = Control.FOCUS_NONE
-	floor_mode_list.allow_reselect = true
-	for t in ["Tile (squares)", "Fill a walled area", "Fill empty ground (drag a box)"]:
-		floor_mode_list.add_item(t)
-	floor_mode_list.tooltip_text = "Squares: lay floor squares with the brush.\nFill a walled area: click inside walls to floor all of it.\nFill empty ground: drag a box; ground (e.g. grass) goes only where there is no floor yet.\nRight click removes the top filled area under the mouse."
-	floor_mode_list.item_selected.connect(func(_i): _set_tool("floor"))
-	row.add_child(floor_mode_list)  # moved into the Build panel
-	row = HBoxContainer.new()
-	box.add_child(row)
 	_label(row, "Paint reach")
 	scope_list = OptionButton.new()
 	scope_list.focus_mode = Control.FOCUS_NONE
@@ -2354,13 +2405,23 @@ func _build_art_ui() -> void:
 	art_label.custom_minimum_size = Vector2(260, 0)
 	art_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
-	# Clutter panel: objects and effects.
-	box = _small_panel_box("dm.clutter", "Clutter")
+	# Objects panel: objects and effects.
+	box = _small_panel_box("dm.objects", "Objects")
 	clutter_box = box
 	tool_row(box, [
-		["object", "Objects", "Place furniture, trees and other objects. Drag to move, R turns, Shift+wheel resizes."],
+		["objects", "Objects", "Place furniture, trees and other objects. Drag to move, R turns, Shift+wheel resizes."],
 		["effect", "Effects", "Place fire, smoke, waterfalls and other effects. R turns."]])
-	effect_row.reparent(box, false)
+	effect_row = HBoxContainer.new()
+	box.add_child(effect_row)
+	_label(effect_row, "Effect")
+	effect_list = OptionButton.new()
+	effect_list.focus_mode = Control.FOCUS_NONE
+	effect_list.allow_reselect = true
+	effect_list.tooltip_text = "Which effect the Effects tool places (R turns it)."
+	for k in Effects.SCENE_EFFECTS:
+		effect_list.add_item(str(k).capitalize())
+	effect_list.item_selected.connect(func(_i): _set_tool("effect"))
+	effect_row.add_child(effect_list)
 	prop_search = LineEdit.new()
 	prop_search.placeholder_text = "Search objects (name or pack)"
 	prop_search.text_changed.connect(func(_t): _fill_prop_tree())
@@ -2401,6 +2462,7 @@ func _build_art_ui() -> void:
 	scatter_check.tooltip_text = "Drag to strew many objects at random; Brush size sets the area."
 	scatter_check.focus_mode = Control.FOCUS_NONE
 	box.add_child(scatter_check)
+	_brush_row(box)
 	prop_block = CheckBox.new()
 	prop_block.text = "Blocks movement"
 	prop_block.tooltip_text = "Whether the next object, and the last placed or clicked one, stops walking."
@@ -2415,8 +2477,8 @@ func _build_art_ui() -> void:
 		for i in tex_list.item_count:
 			if tex_list.get_item_metadata(i) == id:
 				_set_tex_icon(i, id))
-	panels.register(art_panel, "dm.art", "Textures", art_box)
-	panels.set_hint("dm.art", "Build mode")
+	panels.register(art_panel, "dm.paint", "Paint", art_box)
+	panels.set_hint("dm.paint", "Scene mode")
 	_tool_panels()
 
 
@@ -2458,7 +2520,7 @@ func _fill_textures(files) -> void:
 	if builder != null:
 		builder.set_sky_pictures(ids.filter(func(i): return str(i).begins_with("file:") and not str(i).contains("/")))
 	art_label.text = ("%d of your own textures found." % custom) if custom > 0 else \
-		"Your own textures: put .png/.jpg/.webp files in Foundry's data folder under foundry3d-textures; they appear each time you enter Build mode."
+		"Your own textures: put .png/.jpg/.webp files in Foundry's data folder under foundry3d-textures; they appear each time you enter Scene mode."
 
 
 # True if a texture matches the Textures panel's search (name, category or pack).
@@ -2766,7 +2828,7 @@ func _on_prop_picked() -> void:
 	prop_kind = str(it.get_metadata(0))
 	if prop_block != null:
 		prop_block.set_pressed_no_signal(view.default_block(prop_kind))
-	_set_tool("object")
+	_set_tool("objects")
 
 
 # The Clutter list: built-in objects, then the asset library's models by pack
@@ -3023,16 +3085,23 @@ func undo_commit(keep_open := false) -> void:
 func _undo_input(event: InputEvent) -> bool:
 	if not (event is InputEventKey and event.pressed and (event.ctrl_pressed or event.meta_pressed)):
 		return false
-	if get_viewport().gui_get_focus_owner() is LineEdit or get_viewport().gui_get_focus_owner() is TextEdit:
+	if _typing_in_field():
 		return false  # the text box's own undo
 	var redo: bool = event.physical_keycode == KEY_Y or (event.physical_keycode == KEY_Z and event.shift_pressed)
 	if event.physical_keycode != KEY_Z and not redo:
 		return false
+	undo_step(redo)
+	return true
+
+
+# One step back (or forward: redo) on the scene's undo stack. Ctrl+Z / Ctrl+Y
+# and every panel's Undo button come here, so there is only one stack.
+func undo_step(redo: bool) -> void:
 	var from: Array = redo_stack if redo else undo_stack
 	var to: Array = undo_stack if redo else redo_stack
 	if redo and from.is_empty():
 		_status("Nothing to redo.")
-		return true
+		return
 	undo_pending = null
 	builder.cancel()
 	var cur := _snapshot()
@@ -3042,10 +3111,10 @@ func _undo_input(event: InputEvent) -> bool:
 	elif undo_last != null and cur_json != undo_last_json:
 		redo_stack.clear()  # changed since the undo: redoing would throw that away
 		_status("Nothing to redo (the scene changed since).")
-		return true
+		return
 	if from.is_empty():
 		_status("Nothing to undo.")
-		return true
+		return
 	to.append(cur)
 	var snap: Dictionary = from.pop_back()
 	var level := view.edit_level
@@ -3059,7 +3128,6 @@ func _undo_input(event: InputEvent) -> bool:
 	undo_last = _snapshot()
 	undo_last_json = JSON.stringify(undo_last)
 	_status(("Redone. " if redo else "Undone. ") + "%d more step%s to undo." % [undo_stack.size(), "" if undo_stack.size() == 1 else "s"])
-	return true
 
 
 # The generator made one building: it follows the mouse until clicked down.
@@ -3075,7 +3143,7 @@ func _stamp_input(event: InputEvent) -> bool:
 	if event is InputEventMouseMotion:
 		_show_stamp(event.position)
 		return false
-	if event is InputEventKey and event.pressed and not event.echo:
+	if event is InputEventKey and event.pressed and not event.echo and not _typing_in_field():
 		if event.physical_keycode == KEY_R:
 			stamp_turns = (stamp_turns + 1) % 4
 			_show_stamp(get_viewport().get_mouse_position())

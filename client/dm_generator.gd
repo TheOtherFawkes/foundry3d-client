@@ -1,5 +1,5 @@
 extends RefCounted
-# The DM's "Generator" panel (Build mode, opened from the Main panel;
+# The DM's "Generator" panel (Scene mode, opened from the Main panel;
 # its own window): sliders and choices for dungeon_gen.gd, built-in presets, the
 # DM's own presets (saved in user://generator_presets.json), Generate and Undo.
 
@@ -176,8 +176,7 @@ func build(owner_dm, parent: Node) -> void:
 	g.tooltip_text = "Replace the scene you are editing with a new dungeon (Undo brings it back)."
 	g.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_undo_button = dm._button(grow, "Undo", _undo)
-	_undo_button.tooltip_text = "Bring back the scene from before the last Generate."
-	_undo_button.disabled = true
+	_undo_button.tooltip_text = "Undo the last change to the scene, the same as Ctrl+Z (right after Generate: back to the scene before it)."
 	_status = _label(box, "Generate replaces the scene you are editing. Save it afterwards to keep it.")
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.custom_minimum_size = Vector2(300, 0)
@@ -333,32 +332,21 @@ func _generate() -> void:
 		return
 	data["sky"] = dm.view.sky.duplicate()
 	dm.undo_mark()
-	_before = dm.view.to_data()
 	dm.builder.clear_selection()
 	dm.view.load_data(data)
 	dm.builder.sync_sky()
 	dm.fx_panel.sync()
 	dm._redraw_logic()
 	dm.undo_commit()
-	_undo_button.disabled = false
 	var msg := "Made %d %s" % [r["rooms"], {"cave": "chambers", "town": "houses"}.get(s["kind"], "rooms")]
 	if r["rooms"] < r["wanted"]:
 		msg += " (%d asked; no room for more with these sizes)" % r["wanted"]
-	_status.text = msg + ". Players start at the blue Spawn mark. Not saved yet: name it and Save scene in the Main panel."
+	_status.text = msg + ". Players start at the blue Spawn mark. Not saved yet: name it and use File > Save scene."
 	dm._status("Map generated (layout %d)." % int(_seed.value))
 
 
 func _undo() -> void:
-	if _before == null:
-		return
-	dm.builder.clear_selection()
-	dm.view.load_data(_before)
-	dm.builder.sync_sky()
-	dm.fx_panel.sync()
-	dm._redraw_logic()
-	_before = null
-	_undo_button.disabled = true
-	_status.text = "Back to the scene from before Generate."
+	dm.undo_step(false)  # the scene's one undo stack, the same as Ctrl+Z
 
 
 # ---------------- Presets ----------------

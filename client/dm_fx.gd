@@ -1,5 +1,5 @@
 extends RefCounted
-# The DM's "Light & sound" panel (Build mode, Light and Sound tools): the scene's
+# The DM's "Light & Sound" panel (Scene mode, Light and Sound tools): the scene's
 # lighting switch and base light, a darkness preview, and the settings for the
 # next light or sound the tools place. scene_fx.gd draws them; scene_view.gd
 # keeps them in the scene data.

@@ -1,36 +1,35 @@
 extends Node
-# Scene builder tools for shape rooms (roadmap step 7), used by dm_mode.gd:
+# Scene builder tools (Structure panel), used by dm_mode.gd:
 #   Room:  drag a rectangle or circle, or click the corners of a polygon
 #          (click the first corner again, or Enter, to close it; Esc cancels).
-#          Overlapping rooms merge into one; "Cut" rooms take floor away.
+#          Overlapping rooms merge into one; "Cut a hole" takes floor away.
 #          Right click a room removes it; Ctrl+Z removes the last room.
-#   Door:  click a room wall to put a doorway, door or hidden door there (the
-#          kind, lock and name in the panel); click one to pick and change it;
-#          right click removes it. "Open / close" works on the shown scene.
-#   Roof:  drag over grid floor squares to roof them (right drag removes);
-#          click inside a room to switch its roof on or off.
-#   Line:  drag a straight wall at any angle; right click removes one.
-#   Select: click a room (inside it), one of its walls, a line wall (or its
+#   Walls: drag a straight wall at any angle; right click removes one.
+#   Doors / Windows: click a room wall to put a doorway, door or hidden door
+#          there (kind, lock and name in the panel), or a window in a kit wall;
+#          click a door to pick and change it; right click removes it.
+#          "Open / close" works on the shown scene.
+#   Stairs: drag from the low end: straight stairs, spiral stairs or a ramp
+#          (kind, width and rise in the panel) from this level up (or down);
+#          right click removes one.
+#   Roof:  click inside a room to switch its roof on or off (Fill), or drag
+#          over floor squares to roof them (Tile; right drag removes).
+#   Select: click a room (inside it), one of its walls, a free wall (or its
 #          end), or an object; Shift adds; drag on empty ground draws a box.
 #          Drag the selection to move it (a room wall drags that side of its
 #          room). R turns it, Delete removes it, Ctrl+G locks it together
-#          (picking one then picks all), Ctrl+Shift+G unlocks.
-#   Wall piece: click a wall (Shift adds) to pick that whole edge of its room
-#          or line wall; then set its type (removed, window, glass, force field,
-#          phantom, invisible) or texture each of its six faces. Delete
-#          removes the piece's wall; right click or Esc clears the pick.
-#   Ramp:  drag from the low end: a ramp or stairs (kind, width and climb in the
-#          panel) from this level up (or down) by "Climb"; right click removes one.
-# Level: everything is built on the level (height) set at the top of the panel;
-# "Hide higher levels" lets the DM look inside. Players walk up ramps and stairs.
-# Wall height and bumpiness in the panel apply to new rooms and lines, and to
-# whatever is selected.
-# The Rooms panel also holds the scene's sky and the DM's "show roofs" switch.
+#          (picking one then picks all), Ctrl+Shift+G unlocks. Picked wall
+#          segments get their type in Structure (Wall type) and their faces
+#          painted in the Paint panel.
+# Level: everything is built on the level (height) set in the panel; "Hide
+# higher levels" lets the DM look inside. Players walk up ramps and stairs.
+# Wall height and bumpiness in the panel apply to new rooms and walls, and to
+# whatever is selected. The World panel (skybox, time) is built here too.
 
 const SceneView := preload("res://scene_view.gd")
 const Rooms := preload("res://rooms.gd")
 const Models := preload("res://models.gd")
-const TOOLS := ["room", "door", "roof", "line", "select", "piece", "ramp"]
+const TOOLS := ["room", "doors_windows", "roof", "walls", "select", "stairs"]
 
 var dm                          # dm_mode.gd (camera, view, panels, specs)
 var view: SceneView
@@ -68,8 +67,7 @@ var move_snap: Dictionary = {}  # copies of what moves, taken when the drag star
 var box_from = null             # screen point where a selection box began
 var marks: MeshInstance3D       # outlines of the selection
 var _syncing := false           # filling the controls from the selection
-var piece_sel: Array = []       # Wall piece tool: picked edges [[a, b], ...]
-var piece_box: VBoxContainer    # its controls (shown with the tool)
+var piece_box: VBoxContainer    # Paint panel: paint the faces of walls picked with Select
 var piece_type: OptionButton    # item metadata = wall type id
 var pass_opts := {}             # "lb"/"sb" -> OptionButton: light / sound through this wall piece
 var piece_marks: MeshInstance3D
@@ -86,7 +84,7 @@ var ramp_climb: SpinBox
 var ramp_from = null            # Vector2 where a ramp drag began
 var terrain_radius: SpinBox     # Terrain tool: brush radius (metres)
 var terrain_strength: SpinBox   # Terrain tool: metres per second while held
-var brush_holder: VBoxContainer  # where the brush size sits in Build mode
+
 var seg_list: OptionButton      # Segment size: the snap grid for drawing
 var roof_mode: OptionButton     # Roof tool: fill (whole room) or tile (squares)
 var time_check: CheckBox        # Time panel: follow the time of day
@@ -135,9 +133,9 @@ func _build_panel() -> void:
 	margin.add_child(box)
 	dm.tool_row(box, [
 		["room", "Room", "Drag to draw a room with floor and walls. Overlapping rooms merge into one."],
-		["line", "Walls", "Drag a straight free-standing wall (Shift: no snapping)."],
-		["door", "Doors / Windows", "Pick Door or Window and a style, then click walls to place them."],
-		["ramp", "Stairs", "Drag from bottom to top for straight stairs or a ramp; for spiral stairs drag from the centre outwards."],
+		["walls", "Walls", "Drag a straight free-standing wall (Shift: no snapping)."],
+		["doors_windows", "Doors / Windows", "Pick Door or Window and a style, then click walls to place them."],
+		["stairs", "Stairs", "Drag from bottom to top for straight stairs or a ramp; for spiral stairs drag from the centre outwards."],
 		["roof", "Roof", "Fill: click inside a room to put its roof on or off. Tile: drag over floor squares."],
 		["floor", "Floor", "Tile: paint floor squares. Fill: click inside walls, or drag a box of ground over empty land."],
 		["terrain", "Terrain", "Hold left to raise the ground, right to lower it (level 0)."]])
@@ -201,7 +199,7 @@ func _build_panel() -> void:
 	op_list.item_selected.connect(func(_i): dm._set_tool("room"))
 	row = _row(box, "Stairs")
 	ramp_kind = _options(row, ["Straight", "Spiral", "Ramp"])
-	ramp_kind.item_selected.connect(func(_i): dm._set_tool("ramp"))
+	ramp_kind.item_selected.connect(func(_i): dm._set_tool("stairs"))
 	_text(row, "Width")
 	ramp_width = _spin(row, 0.5, 8.0, 0.5, 1.5)
 	ramp_width.tooltip_text = "Width of straight stairs and ramps, in metres (spiral stairs: as wide as you drag)."
@@ -213,7 +211,14 @@ func _build_panel() -> void:
 	roof_mode.tooltip_text = "Fill: click inside a room to switch its roof on or off.\nTile: drag over floor squares to roof them (Brush size counts)."
 	roof_mode.item_selected.connect(func(_i): dm._set_tool("roof"))
 	row = _row(box, "Floor")
-	dm.floor_mode_list.reparent(row, false)
+	dm.floor_mode_list = OptionButton.new()
+	dm.floor_mode_list.focus_mode = Control.FOCUS_NONE
+	dm.floor_mode_list.allow_reselect = true
+	for t in ["Tile (squares)", "Fill a walled area", "Fill empty ground (drag a box)"]:
+		dm.floor_mode_list.add_item(t)
+	dm.floor_mode_list.tooltip_text = "Squares: lay floor squares with the brush.\nFill a walled area: click inside walls to floor all of it.\nFill empty ground: drag a box; ground (e.g. grass) goes only where there is no floor yet.\nRight click removes the top filled area under the mouse."
+	dm.floor_mode_list.item_selected.connect(func(_i): dm._set_tool("floor"))
+	row.add_child(dm.floor_mode_list)
 	row = _row(box, "Terrain")
 	_text(row, "Radius (m)")
 	terrain_radius = _spin(row, 0.5, 30.0, 0.5, 3.0)
@@ -221,9 +226,7 @@ func _build_panel() -> void:
 	_text(row, "Strength (m/s)")
 	terrain_strength = _spin(row, 0.05, 5.0, 0.05, 0.5)
 	terrain_strength.tooltip_text = "How fast the ground rises or sinks in the brush's middle while held, in metres per second."
-	brush_holder = VBoxContainer.new()
-	box.add_child(brush_holder)
-	dm.brush_row.reparent(brush_holder, false)
+	dm._brush_row(box)
 	lev_row(box)
 	door_box = VBoxContainer.new()
 	door_box.visible = false
@@ -236,7 +239,7 @@ func _build_panel() -> void:
 	dw_place = _options(prow, ["Door", "Window"])
 	dw_place.tooltip_text = "Door: click a wall to put a doorway, door or hidden door in it.\nWindow: click a wall to make that wall section a window."
 	dw_place.item_selected.connect(func(_i):
-		dm._set_tool("door")
+		dm._set_tool("doors_windows")
 		_dw_rows())
 	door_rows = VBoxContainer.new()
 	door_box.add_child(door_rows)
@@ -308,8 +311,8 @@ func _build_panel() -> void:
 	help.custom_minimum_size = Vector2(260, 0)
 	help.modulate = Color(0.8, 0.85, 0.9)
 	box.add_child(help)
-	dm.panels.register(panel, "dm.rooms", "Build", box)
-	dm.panels.set_hint("dm.rooms", "Build mode")
+	dm.panels.register(panel, "dm.structure", "Structure", box)
+	dm.panels.set_hint("dm.structure", "Scene mode")
 	_build_wall_style(box)
 	_build_sky_time()
 
@@ -342,10 +345,10 @@ func _build_wall_style(build_box: VBoxContainer) -> void:
 	dm.art_box.add_child(piece_box)
 	piece_box.add_child(HSeparator.new())
 	_head(piece_box, "PAINT WALL FACES (pick walls with Select)")
-	var type_box := VBoxContainer.new()  # wall types are building, so they sit in the Build panel
+	var type_box := VBoxContainer.new()  # wall types are structure, so they sit in the Structure panel
 	build_box.add_child(type_box)
 	type_box.add_child(HSeparator.new())
-	_head(type_box, "WALL TYPE (pick walls with Select or Wall piece)")
+	_head(type_box, "WALL TYPE (pick walls with Select)")
 	var prow := _row(type_box, "Make the wall")
 	piece_type = OptionButton.new()
 	piece_type.focus_mode = Control.FOCUS_NONE
@@ -382,9 +385,9 @@ func _build_wall_style(build_box: VBoxContainer) -> void:
 		_sync_piece())
 
 
-# The Skybox and Time panels.
+# The World panel: skybox and time of day.
 func _build_sky_time() -> void:
-	var box: VBoxContainer = dm._small_panel_box("dm.sky", "Skybox")
+	var box: VBoxContainer = dm._small_panel_box("dm.world", "World")
 	var srow := _row(box, "Sky")
 	sky_list = OptionButton.new()
 	sky_list.focus_mode = Control.FOCUS_NONE
@@ -394,7 +397,6 @@ func _build_sky_time() -> void:
 		sky_list.set_item_metadata(sky_list.item_count - 1, k[0])
 	sky_list.item_selected.connect(_on_sky)
 	srow.add_child(sky_list)
-	box = dm._small_panel_box("dm.time", "Time")
 	time_check = CheckBox.new()
 	time_check.text = "Follow the time of day"
 	time_check.tooltip_text = "On: the sun, sky colours and light follow the hour below (not for the dark indoor sky).\nOff: the sky keeps its own fixed light."
@@ -430,7 +432,6 @@ func _spin(parent: Node, lo: float, hi: float, step: float, v: float) -> SpinBox
 # Build on another level: clicks land at that height; higher levels can hide.
 func _set_level() -> void:
 	cancel()
-	clear_pieces()
 	door_sel = -1
 	view.edit_level = level_spin.value
 	view.show_levels(level_spin.value if hide_above.button_pressed else INF)
@@ -490,7 +491,7 @@ func _style(old := "") -> String:
 
 # Shows the door or the window controls, as Place says.
 func _dw_rows() -> void:
-	var win: bool = dw_place.selected == 1 and dm.tool == "door"
+	var win: bool = dw_place.selected == 1 and dm.tool == "doors_windows"
 	door_rows.visible = not win
 	window_rows.visible = win
 
@@ -546,24 +547,20 @@ func _on_sky(i: int) -> void:
 
 
 func set_help(tool: String) -> void:
-	door_box.visible = tool == "door" or (tool == "select" and door_sel >= 0)
-	if tool != "door" and tool != "select":
+	door_box.visible = tool == "doors_windows" or (tool == "select" and door_sel >= 0)
+	if tool != "doors_windows" and tool != "select":
 		door_sel = -1
 	_dw_rows()
-	if tool != "piece":
-		clear_pieces()
 	match tool:
-		"ramp":
-			help.text = "Straight stairs or ramp: drag from the bottom end to the top end. Spiral: drag from the centre outwards. They rise by \"Stairs rise by\" from the build height (open the wall at the top with a door or Wall style > Opening). Right click: remove one."
-		"piece":
-			help.text = "Click a wall: pick that side of its room or wall (Shift adds more). Then set its type or paint its faces in Textures. Delete: open the wall there. Esc or right click: drop the pick."
+		"stairs":
+			help.text = "Straight stairs or ramp: drag from the bottom end to the top end. Spiral: drag from the centre outwards. They rise by \"Stairs rise by\" from the build height (open the wall at the top with a door or Wall type > Opening). Right click: remove one."
 		"room":
 			help.text = "Left drag: draw a room (Polygon: click corners, click the first again or Enter to close). Overlapping rooms merge. Right click: remove a room."
-		"door":
+		"doors_windows":
 			help.text = "Door: left click a wall to place a doorway, door or hidden door in the style below. Click an existing door to change its type, lock or name. Window: left click a kit wall section to put a window in it (one per section). Right click: remove the door or window. Style changes only affect what you place next (restyle a placed door with Select)."
 		"roof":
 			help.text = "Fill: click inside a room to switch its roof. Tile: drag over floor squares (right drag removes)."
-		"line":
+		"walls":
 			help.text = "Left drag: a straight wall (Shift: no snapping). Right click: remove a wall."
 		"floor":
 			help.text = "Tile: paint floor squares (right drag removes). Fill a walled area: click inside walls. Fill empty ground: drag a box."
@@ -623,7 +620,7 @@ func press(tool: String, p: Vector3, right: bool) -> void:
 				_show_outline(poly, q, false)
 			else:
 				drag_from = q
-		"line":
+		"walls":
 			if right:
 				if view.remove_line(view.line_at(Vector2(p.x, p.z), 0.5)):
 					view.prune_doors()
@@ -631,18 +628,13 @@ func press(tool: String, p: Vector3, right: bool) -> void:
 				line_from = q if not Input.is_key_pressed(KEY_SHIFT) else Vector2(p.x, p.z)
 		"select":
 			_select_press(p, right)
-		"piece":
-			if right:
-				clear_pieces()
-			else:
-				_pick_piece(p)
-		"ramp":
+		"stairs":
 			if right:
 				if view.remove_ramp(view.ramp_at(Vector2(p.x, p.z))):
 					dm._status("Ramp removed.")
 			else:
 				ramp_from = q
-		"door":
+		"doors_windows":
 			if dw_place.selected == 1:
 				_place_window(p, right)
 				return
@@ -698,18 +690,18 @@ func motion(tool: String, p: Vector3) -> void:
 			_roof_cell(dm._cell_of(p))
 		else:
 			roofing = 0
-	elif tool == "line" and line_from != null:
+	elif tool == "walls" and line_from != null:
 		var to: Vector2 = q if not Input.is_key_pressed(KEY_SHIFT) else Vector2(p.x, p.z)
 		_show_outline(PackedVector2Array([line_from]), to, false)
 	elif tool == "select":
 		_select_motion(p)
-	elif tool == "ramp" and ramp_from != null:
+	elif tool == "stairs" and ramp_from != null:
 		_show_outline(PackedVector2Array([ramp_from]), q, false)
 
 
 func release(tool: String, p: Vector3) -> void:
 	roofing = 0
-	if tool == "line" and line_from != null:
+	if tool == "walls" and line_from != null:
 		var to: Vector2 = _snap(p) if not Input.is_key_pressed(KEY_SHIFT) else Vector2(p.x, p.z)
 		if view.add_line(line_from, to, height_spin.value, dm._new_spec("wall"), _bump(), _style()):
 			dm._status("Wall added.")
@@ -719,7 +711,7 @@ func release(tool: String, p: Vector3) -> void:
 	if tool == "select":
 		_select_release(p)
 		return
-	if tool == "ramp" and ramp_from != null:
+	if tool == "stairs" and ramp_from != null:
 		var to := _snap(p)
 		var lv := view.edit_level
 		if view.add_ramp(ramp_from, to, ramp_width.value, lv, clampf(lv + ramp_climb.value, 0.0, SceneView.MAX_LEVEL),
@@ -740,15 +732,6 @@ func release(tool: String, p: Vector3) -> void:
 func key(tool: String, keycode: int, ctrl: bool) -> bool:
 	if tool == "select":
 		return _select_key(keycode, ctrl)
-	if tool == "piece":
-		if keycode in [KEY_DELETE, KEY_BACKSPACE] and not piece_sel.is_empty():
-			view.set_piece_type(piece_sel, "none")
-			_sync_piece()
-			return true
-		if keycode == KEY_ESCAPE:
-			clear_pieces()
-			return true
-		return false
 	if tool != "room":
 		return false
 	if keycode == KEY_ENTER or keycode == KEY_KP_ENTER:
@@ -1003,13 +986,13 @@ func _select_press(p: Vector3, right: bool) -> void:
 		_sync_door()
 	match hit["t"]:
 		"light", "sound":
-			dm.panels.context("dm.fx")
+			dm.panels.context("dm.light_sound")
 		"seg", "prop":
-			dm.panels.context("dm.art")
+			dm.panels.context("dm.paint")
 		"effect":
-			dm.panels.context("dm.clutter")
+			dm.panels.context("dm.objects")
 		_:
-			dm.panels.context("dm.rooms")
+			dm.panels.context("dm.structure")
 
 
 # A wall of a room (or end of a line) that is already selected as a whole.
@@ -1195,6 +1178,8 @@ func _select_key(keycode: int, ctrl: bool) -> bool:
 			delete_selection()
 			return true
 		KEY_ESCAPE:
+			if sel.is_empty():
+				return false  # nothing picked: Esc goes on to its next step
 			clear_selection()
 			return true
 		KEY_R:
@@ -1332,29 +1317,6 @@ func _sync_door() -> void:
 
 # ---------------- Wall pieces ----------------
 
-func _pick_piece(p: Vector3) -> void:
-	var screen: Vector2 = dm.get_viewport().get_mouse_position()
-	var hit := view.room_wall_hit(dm.camera.project_ray_origin(screen), dm.camera.project_ray_normal(screen))
-	var i: int = hit["part"] if not hit.is_empty() else view.part_at(Vector2(p.x, p.z))
-	if i < 0:
-		if not Input.is_key_pressed(KEY_SHIFT):
-			clear_pieces()
-		return
-	var edge: Array = view.wall_parts[i]["edge"]
-	var found := -1
-	for k in piece_sel.size():
-		if _same_edge(piece_sel[k], edge):
-			found = k
-	if Input.is_key_pressed(KEY_SHIFT):
-		if found >= 0:
-			piece_sel.remove_at(found)
-		else:
-			piece_sel.append(edge)
-	else:
-		piece_sel = [edge]
-	_sync_piece()
-
-
 static func _same_edge(x: Array, y: Array) -> bool:
 	return ((x[0] as Vector2).distance_to(y[0]) < 0.03 and (x[1] as Vector2).distance_to(y[1]) < 0.03) \
 			or ((x[0] as Vector2).distance_to(y[1]) < 0.03 and (x[1] as Vector2).distance_to(y[0]) < 0.03)
@@ -1367,19 +1329,13 @@ func _paint_piece(face: int) -> void:
 	view.set_piece_face(_style_edges(), face, dm._spec("wall"))
 
 
-# The wall segments the Wall style controls change: the Wall style tool's pick,
-# and wall segments picked with Select.
+# The wall segments the Wall type and wall face controls change: those picked with Select.
 func _style_edges() -> Array:
-	var out: Array = piece_sel.duplicate()
+	var out: Array = []
 	for r in sel:
 		if r["t"] == "seg":
 			out.append(r["edge"])
 	return out
-
-
-func clear_pieces() -> void:
-	piece_sel.clear()
-	_sync_piece()
 
 
 # Shows the picked edges and their type in the controls.
@@ -1402,15 +1358,7 @@ func _sync_piece() -> void:
 			v = int(view.pieces[pi][key])
 		(pass_opts[key] as OptionButton).select(v + 1)
 	_syncing = false
-	var im := ImmediateMesh.new()
-	im.surface_begin(Mesh.PRIMITIVE_LINES)
-	for e in piece_sel:
-		for y in [0.1, 1.0, 2.0]:
-			im.surface_add_vertex(Vector3(e[0].x, y, e[0].y))
-			im.surface_add_vertex(Vector3(e[1].x, y, e[1].y))
-	im.surface_end()
-	piece_marks.mesh = im
-	piece_marks.visible = true
+	piece_marks.visible = false  # Select's own marks show the picked walls
 
 
 func clear_selection() -> void:

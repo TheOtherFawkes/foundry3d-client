@@ -1,5 +1,5 @@
 extends RefCounted
-# The DM's content browser ("Foundry content" panel): the game system's items
+# The DM's content browser ("Content" panel, Play mode): the game system's items
 # and creatures, from the world and every compendium, without leaving Godot.
 #
 # Items: give one to a player, lay it in the shown scene (players take it with
