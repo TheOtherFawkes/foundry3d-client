@@ -41,6 +41,7 @@ const Models := preload("res://models.gd")
 const Rooms := preload("res://rooms.gd")
 const Bumpy := preload("res://bumpy.gd")
 const Areas := preload("res://areas.gd")
+const Terrain := preload("res://terrain.gd")
 const MAX_LINES := 2000
 const MAX_ROOMS := 400
 const MAX_DOORS := 400
@@ -86,6 +87,8 @@ var spawn = null               # Vector3 where players start (DM Spawn point too
 # ground", a town's grass). u = false: laid over floors too (the Fill tool,
 # painted squares and areas, paths); later ones cover earlier ones.
 var grounds: Array = []
+var terrain: Terrain = null    # heights under storey 0 (terrain.gd), or null: flat
+var _terrain_nodes: Array = [] # terrain meshes, draped grounds, foundations (redrawn while shaping)
 var _door_gaps: Array = []     # [[a, b, y]] doorway openings (the Fill tool treats them as closed)
 var _corner_dirs := {}         # "x,z@y" -> [directions of walls ending there] (box walls stretch only into corners)
 var _door_claimed := {}        # door index -> true once a wall edge built it (two walls on one spot share it)
@@ -176,6 +179,7 @@ func clear() -> void:
 	roofs.clear()
 	rooms.clear()
 	grounds.clear()
+	terrain = null
 	doors.clear()
 	door_info.clear()
 	lines.clear()
@@ -222,7 +226,7 @@ func to_data() -> Dictionary:
 		if v.has("world"):
 			continue  # placed by a script or laid loot while the scene is shown: not part of the scene
 		var oa := [v["kind"], snappedf(v["x"], 0.01), snappedf(v["z"], 0.01), snappedf(v["rot"], 0.01),
-				snappedf(v["size"], 0.01), pal.call(v["spec"]), v["g"], v["seed"], snappedf(v["y"], 0.05)]
+				snappedf(v["size"], 0.01), pal.call(v["spec"]), v["g"], v["seed"], -1.0 if v.get("t", false) else snappedf(v["y"], 0.05)]
 		var blk := int(v.get("b", -1))
 		if str(v.get("name", "")) != "" or blk >= 0:
 			oa.append(str(v.get("name", "")))
@@ -274,6 +278,8 @@ func to_data() -> Dictionary:
 	for v in ramps:
 		rp.append({"a": [snappedf(v["a"].x, 0.01), snappedf(v["a"].y, 0.01)], "b": [snappedf(v["b"].x, 0.01), snappedf(v["b"].y, 0.01)],
 				"w": snappedf(v["w"], 0.05), "y0": snappedf(v["y0"], 0.05), "y1": snappedf(v["y1"], 0.05), "k": v["k"], "s": pal.call(v["s"])})
+		if v.get("h", false):
+			rp[-1]["h"] = 1  # walkable only (a model shows the steps)
 	var rf := []
 	for v in roofs.values():
 		var i: int = pal.call(v["spec"])
@@ -296,6 +302,8 @@ func to_data() -> Dictionary:
 		gr.append(ge)
 	if not gr.is_empty():
 		out["grounds"] = gr
+	if terrain != null:
+		out["terrain"] = terrain.to_data()
 	out["lighting"] = lighting.duplicate()
 	out["lights"] = lights.duplicate(true)
 	out["sounds"] = sounds.duplicate(true)
@@ -355,9 +363,13 @@ func load_data(data: Dictionary) -> void:
 				var size := float(o[4]) if o.size() >= 5 and _is_num(o[4]) else 1.0
 				var group := maxi(0, int(o[6])) if o.size() >= 7 and _is_num(o[6]) else 0
 				var seed := clampi(int(o[7]), 0, 0x7fffffff) if o.size() >= 8 and _is_num(o[7]) and o[7] >= 0 else -1
-				var oy := _level(o[8]) if o.size() >= 9 else 0.0
+				# No height (or -1): it sits on the ground (the terrain, or a building's floor there).
+				var follow: bool = o.size() < 9 or (_is_num(o[8]) and float(o[8]) < 0.0)
+				var oy := 0.0 if follow else _level(o[8])
 				var blk := int(o[10]) if o.size() >= 11 and _is_num(o[10]) and int(o[10]) in [0, 1] else -1
 				var pid := add_prop(str(o[0]), float(o[1]), float(o[2]), rot, size, spec_at.call(o, 5), group, seed, oy, blk)
+				if pid >= 0 and follow:
+					props[pid]["t"] = true
 				if pid >= 0 and o.size() >= 10 and o[9] is String:
 					props[pid]["name"] = str(o[9]).strip_edges().left(40)
 	var r_list = data.get("roofs", [])
@@ -450,9 +462,16 @@ func load_data(data: Dictionary) -> void:
 		for v in rp_list.slice(0, MAX_RAMPS):
 			if not v is Dictionary or not _pt_ok(v.get("a")) or not _pt_ok(v.get("b")):
 				continue
-			add_ramp(Vector2(v["a"][0], v["a"][1]), Vector2(v["b"][0], v["b"][1]),
+			if add_ramp(Vector2(v["a"][0], v["a"][1]), Vector2(v["b"][0], v["b"][1]),
 					float(v["w"]) if _is_num(v.get("w")) else 1.5, _level(v.get("y0")), _level(v.get("y1")),
-					str(v.get("k")) if str(v.get("k")) in RAMP_KINDS else "ramp", spec_at.call([v.get("s", -1)], 0), false)
+					str(v.get("k")) if str(v.get("k")) in RAMP_KINDS else "ramp", spec_at.call([v.get("s", -1)], 0), false) \
+					and ((v.get("h") is bool and v["h"]) or (_is_num(v.get("h")) and int(v["h"]) == 1)):
+				ramps[-1]["h"] = true
+	var tr = data.get("terrain")
+	if tr is Dictionary:
+		var t := Terrain.new()
+		if t.load_dict(tr):
+			terrain = t
 	rebuild_rooms()
 	var sk = data.get("sky")
 	set_sky(sk if sk is Dictionary else {})
@@ -999,6 +1018,8 @@ func show_roofs(on: bool) -> void:
 # Without grid floors the ground outside rooms is open land (rooms only add
 # walls), except where a "cut" room took the floor away.
 func has_floor(p: Vector2, y := 0.0) -> bool:
+	if _on_terrain(y) and terrain.contains(p):
+		return true  # the terrain is ground everywhere it reaches
 	if y > 0.01:
 		return Rooms.inside(shapes_at(y), p) or ground_index_at(p, y) >= 0  # upper levels: only their floors
 	if floors.has(floor_key(roundi(p.x), roundi(p.y))):
@@ -1095,7 +1116,7 @@ func room_wall_hit(from: Vector3, dir: Vector3) -> Dictionary:
 	var best_d := INF
 	for i in wall_parts.size():
 		var wp: Dictionary = wall_parts[i]
-		if wp["t"] == "none" or float(wp["y"]) > levels_shown + 0.01:
+		if wp["t"] == "none" or not _shown(float(wp["y"])):
 			continue  # removed, or on a level the DM has hidden
 		var a: Vector2 = wp["a"]
 		var b: Vector2 = wp["b"]
@@ -1157,6 +1178,7 @@ func rebuild_rooms() -> void:
 		_room_root.remove_child(n)
 		n.queue_free()
 	_level_roots = {}
+	_terrain_nodes = []
 	shapes = []
 	var ys := {}
 	for r in rooms:
@@ -1203,6 +1225,7 @@ func rebuild_rooms() -> void:
 		var bump: Array = room["b"]
 		var seed := Bumpy.seed_of(room["pts"][0])
 		_build_shape_floor(s, room, bump, seed)
+		_build_foundation(s, room)
 		var corner_normals := _corner_normals(s)
 		var rings: Array = [s["outer"]]
 		rings.append_array(s["holes"])
@@ -1221,6 +1244,7 @@ func rebuild_rooms() -> void:
 			continue
 		_build_edge(ln["a"], ln["b"], ln["w"], float(ln["h"]), ["line", li], ln["b2"], Bumpy.seed_of(ln["a"]), {}, {}, keep)
 	_build_grounds()
+	_build_terrain()
 	# Roofs cover the rooms marked "roof" (merged per level, cuts included).
 	for y in level_list:
 		var roofed: Array = []
@@ -1261,6 +1285,7 @@ func rebuild_rooms() -> void:
 	_build_y = 0.0
 	_cur_root = _room_root
 	_add_marks()
+	_settle_props()
 	show_levels(levels_shown)
 
 
@@ -1281,9 +1306,15 @@ func _level_root(y: float) -> Node3D:
 func show_levels(top: float) -> void:
 	levels_shown = top
 	for y in _level_roots:
-		(_level_roots[y] as Node3D).visible = float(y) <= top + 0.01
+		(_level_roots[y] as Node3D).visible = _shown(float(y))
 	for o in props.values():
-		(o["node"] as Node3D).visible = float(o["y"]) <= top + 0.01
+		(o["node"] as Node3D).visible = _shown(float(o["y"]))
+
+
+# Shown under the DM's "hide above": levels up to the one shown, and everything
+# standing on the terrain (ground-storey houses on hills sit above level 0).
+func _shown(y: float) -> bool:
+	return y <= levels_shown + 0.01 or (levels_shown >= -0.01 and _on_terrain(y))
 
 
 # Merged shapes on one level.
@@ -1353,6 +1384,8 @@ static func _ramp_height(r: Dictionary, t: float) -> float:
 
 
 func _build_ramp(r: Dictionary) -> void:
+	if r.get("h", false):
+		return  # walkable only: a model shows the steps
 	_cur_root = _level_root(minf(r["y0"], r["y1"]))
 	var a: Vector2 = r["a"]
 	var b: Vector2 = r["b"]
@@ -1457,12 +1490,19 @@ func _build_spiral(r: Dictionary, mat: Material) -> void:
 func ground_at(p: Vector2, from_y: float) -> float:
 	var best := 0.0
 	var reach := from_y + STEP_UP
+	# The terrain is solid ground: always under the feet however steep the climb,
+	# except inside buildings standing on it (cut away there).
+	var on_t := terrain != null and terrain.contains(p)
+	if on_t and not Rooms.inside(_terrain_shapes(), p):
+		best = terrain.height_at(p.x, p.y)
 	for sh in shapes:
 		var y: float = sh["y"]
 		if y > best and y <= reach and Rooms.inside([sh], p):
 			best = y
 	for g in grounds:
 		var y: float = g["y"]
+		if on_t and y < 0.01:
+			continue  # storey-0 ground lies on the terrain (counted above)
 		if y > best and y <= reach and Rooms.inside([g], p):
 			best = y
 	for r in ramps:
@@ -1472,6 +1512,111 @@ func ground_at(p: Vector2, from_y: float) -> float:
 			if h > best and h <= reach:
 				best = h
 	return best
+
+
+# ---------------- Terrain (terrain.gd) ----------------
+
+# True when level y is the ground storey standing on the terrain.
+func _on_terrain(y: float) -> bool:
+	return terrain != null and y >= minf(terrain.bottom, 0.0) - 0.01 and y <= terrain.top + 0.01
+
+
+# Merged shapes standing on the terrain (it is cut away inside them).
+func _terrain_shapes() -> Array:
+	return shapes.filter(func(sh): return _on_terrain(float(sh["y"])))
+
+
+# Where something on storey 0 stands at p: a building's floor there, else the terrain (0 without one).
+func terrain_y(p: Vector2) -> float:
+	if terrain == null:
+		return 0.0
+	for sh in _terrain_shapes():
+		if Rooms.inside([sh], p):
+			return float(sh["y"])
+	return terrain.height_at(p.x, p.y) if terrain.contains(p) else 0.0
+
+
+func _build_terrain() -> void:
+	if terrain == null:
+		return
+	var layers: Array = []
+	for sh in _terrain_shapes():
+		layers.append({"outer": sh["outer"], "holes": sh["holes"], "key": "x", "bb": Areas.bbox(sh["outer"])})
+	var root := _level_root(0.0)
+	var mi := MeshInstance3D.new()
+	mi.mesh = terrain.build_mesh(layers)
+	mi.material_override = floor_mat
+	root.add_child(mi)
+	var body := terrain.collision_body()
+	root.add_child(body)
+	_terrain_nodes.append_array([mi, body])
+
+
+# A building on the terrain: its outline carried down below the lowest ground under it.
+func _build_foundation(s: Dictionary, room: Dictionary) -> void:
+	var y: float = s["y"]
+	if not _on_terrain(y):
+		return
+	var span: Vector2 = terrain.range_in(Areas.bbox(s["outer"]))
+	var bottom := minf(span.x, y) - 0.2
+	var mi := MeshInstance3D.new()
+	mi.mesh = Terrain.skirt(s["outer"], WALL_THICK / 2.0, y + FLOOR_THICK / 2.0, bottom)
+	mi.material_override = material_for(room["w"]) if not room["w"].is_empty() else wall_mat
+	_cur_root.add_child(mi)
+	_terrain_nodes.append(mi)
+
+
+# Objects without their own height sit on the ground again (rooms or terrain changed).
+func _settle_props() -> void:
+	for o in props.values():
+		if o.get("t", false) and o["node"] != null:
+			o["y"] = terrain_y(Vector2(o["x"], o["z"]))
+			(o["node"] as Node3D).position.y = o["y"]
+
+
+# A flat terrain under the whole scene (everything built, and `around`) plus
+# `margin` squares, made the first time the DM shapes the ground.
+func ensure_terrain(around: Vector2, margin: float) -> void:
+	if terrain != null:
+		return
+	var r := Rect2(around, Vector2.ZERO)
+	for rm in rooms:
+		for q in rm["pts"]:
+			r = r.expand(q)
+	for g in grounds:
+		for q in g["outer"]:
+			r = r.expand(q)
+	for l in lines:
+		r = r.expand(l["a"]).expand(l["b"])
+	for f in floors.values():
+		r = r.expand(Vector2(f["x"], f["z"]))
+	for o in props.values():
+		r = r.expand(Vector2(o["x"], o["z"]))
+	r = r.grow(margin)
+	r.position = r.position.floor()
+	r.end = r.end.ceil()
+	terrain = Terrain.new()
+	terrain.setup(r, 1.0)
+	rebuild_rooms()  # storey-0 grounds now lie on it
+
+
+# Redraws only what follows the terrain (its mesh, draped grounds, foundations,
+# objects on the ground): fast enough to run while the DM shapes it.
+func rebuild_terrain() -> void:
+	for n in _terrain_nodes:
+		if is_instance_valid(n):
+			(n as Node).get_parent().remove_child(n)
+			(n as Node).queue_free()
+	_terrain_nodes = []
+	_build_terrain()
+	for s in _terrain_shapes():
+		_cur_root = _level_root(float(s["y"]))
+		_build_foundation(s, rooms[s["room"]])
+	_build_grounds(true)
+	_build_y = 0.0
+	_cur_root = _room_root
+	_settle_props()
+	show_levels(levels_shown)
 
 
 # True when a ramp or stair at p rises above what a body at from_y can step up.
@@ -2240,6 +2385,9 @@ func add_prop(kind: String, x: float, z: float, rot: float, size: float, spec :=
 			"size": clampf(size, 0.25, 4.0), "spec": spec, "g": maxi(group, 0),
 			"seed": seed if seed >= 0 else Bumpy.seed_of(Vector2(x, z)) & 0x7fffffff,
 			"y": clampf(y, 0.0, MAX_LEVEL) if y >= 0.0 else edit_level, "b": block if block == 0 or block == 1 else -1}
+	if y < 0.0 and edit_level < 0.01:
+		o["t"] = true  # no height given on the ground storey: sits on the ground
+		o["y"] = terrain_y(Vector2(x, z))
 	props[id] = o
 	_build_prop(o)
 	if fx != null and Props.light_of(kind).size() > 0:
@@ -2293,7 +2441,7 @@ func _build_prop(o: Dictionary) -> void:
 		(o["node"] as Node).queue_free()
 	var n := Models.instance(o["kind"]) if Models.is_kind(o["kind"]) else Props.build(o["kind"], o["spec"], material_for, int(o["seed"]))
 	n.position = Vector3(o["x"], o["y"], o["z"])
-	n.visible = float(o["y"]) <= levels_shown + 0.01
+	n.visible = _shown(float(o["y"]))
 	n.rotation.y = o["rot"]
 	n.scale = Vector3.ONE * float(o["size"])
 	add_child(n)
@@ -2304,6 +2452,8 @@ func move_prop(id: int, x: float, z: float) -> void:
 	if props.has(id):
 		props[id]["x"] = x
 		props[id]["z"] = z
+		if props[id].get("t", false):
+			props[id]["y"] = terrain_y(Vector2(x, z))
 		(props[id]["node"] as Node3D).position = Vector3(x, props[id]["y"], z)
 
 
@@ -2457,7 +2607,7 @@ func prop_at(p: Vector3) -> int:
 	var best_d := INF
 	for id in props:
 		var o: Dictionary = props[id]
-		if absf(float(o["y"]) - edit_level) > 0.01 or o.has("world"):
+		if absf((0.0 if o.get("t", false) else float(o["y"])) - edit_level) > 0.01 or o.has("world"):
 			continue  # another level, or not part of the scene (script objects, laid items)
 		var local := Vector3(p.x - o["x"], 0, p.z - o["z"]).rotated(Vector3.UP, -float(o["rot"]))
 		var half := _footprint(o)
@@ -2895,13 +3045,16 @@ func _build_shape_floor(s: Dictionary, room: Dictionary, bump: Array, seed: int)
 
 # Ground areas outside the rooms: each drawn where no room floor (and no
 # later ground of its kind) covers it. Under-grounds sit lowest.
-func _build_grounds() -> void:
+func _build_grounds(only_drape := false) -> void:
 	for gi in grounds.size():
 		var g: Dictionary = grounds[gi]
 		var y: float = g["y"]
 		var bb := Areas.bbox(g["outer"])
 		var layers: Array = []
-		for sh in shapes_at(y):
+		var drape := terrain != null and y < 0.01  # storey-0 ground lies on the terrain
+		if only_drape and not drape:
+			continue
+		for sh in (_terrain_shapes() if drape else shapes_at(y)):
 			var sb := Areas.bbox(sh["outer"])
 			if sb.intersects(bb):
 				layers.append({"outer": sh["outer"], "holes": sh["holes"], "key": "x", "bb": sb})
@@ -2919,10 +3072,12 @@ func _build_grounds() -> void:
 		_build_y = y
 		_cur_root = _level_root(y)
 		var mi := MeshInstance3D.new()
-		mi.mesh = _flat_mesh(keep, 0.004 if g["u"] else 0.012, true, y > 0.01)
+		mi.mesh = terrain.drape(keep, 0.004 if g["u"] else 0.012) if drape else _flat_mesh(keep, 0.004 if g["u"] else 0.012, true, y > 0.01)
 		mi.material_override = material_for(g["f"]) if not g["f"].is_empty() else floor_mat
 		mi.position.y = y
 		_cur_root.add_child(mi)
+		if drape:
+			_terrain_nodes.append(mi)
 
 
 # The top ground area holding p on level y, or -1.

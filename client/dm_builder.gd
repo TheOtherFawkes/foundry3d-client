@@ -84,6 +84,8 @@ var ramp_kind: OptionButton
 var ramp_width: SpinBox
 var ramp_climb: SpinBox
 var ramp_from = null            # Vector2 where a ramp drag began
+var terrain_radius: SpinBox     # Terrain tool: brush radius (metres)
+var terrain_strength: SpinBox   # Terrain tool: metres per second while held
 var brush_holder: VBoxContainer  # where the brush size sits in Build mode
 var seg_list: OptionButton      # Segment size: the snap grid for drawing
 var roof_mode: OptionButton     # Roof tool: fill (whole room) or tile (squares)
@@ -137,7 +139,8 @@ func _build_panel() -> void:
 		["door", "Doors / Windows", "Pick Door or Window and a style, then click walls to place them."],
 		["ramp", "Stairs", "Drag from bottom to top for straight stairs or a ramp; for spiral stairs drag from the centre outwards."],
 		["roof", "Roof", "Fill: click inside a room to put its roof on or off. Tile: drag over floor squares."],
-		["floor", "Floor", "Tile: paint floor squares. Fill: click inside walls, or drag a box of ground over empty land."]])
+		["floor", "Floor", "Tile: paint floor squares. Fill: click inside walls, or drag a box of ground over empty land."],
+		["terrain", "Terrain", "Hold left to raise the ground, right to lower it (level 0)."]])
 	_head(box, "FOR WHAT YOU BUILD NEXT (with Select: the picked walls)")
 	var row := _row(box, "")
 	kit_check = CheckBox.new()
@@ -211,6 +214,13 @@ func _build_panel() -> void:
 	roof_mode.item_selected.connect(func(_i): dm._set_tool("roof"))
 	row = _row(box, "Floor")
 	dm.floor_mode_list.reparent(row, false)
+	row = _row(box, "Terrain")
+	_text(row, "Radius (m)")
+	terrain_radius = _spin(row, 0.5, 30.0, 0.5, 3.0)
+	terrain_radius.tooltip_text = "How far the Terrain brush reaches from the mouse, in metres."
+	_text(row, "Strength (m/s)")
+	terrain_strength = _spin(row, 0.05, 5.0, 0.05, 0.5)
+	terrain_strength.tooltip_text = "How fast the ground rises or sinks in the brush's middle while held, in metres per second."
 	brush_holder = VBoxContainer.new()
 	box.add_child(brush_holder)
 	dm.brush_row.reparent(brush_holder, false)
@@ -557,6 +567,8 @@ func set_help(tool: String) -> void:
 			help.text = "Left drag: a straight wall (Shift: no snapping). Right click: remove a wall."
 		"floor":
 			help.text = "Tile: paint floor squares (right drag removes). Fill a walled area: click inside walls. Fill empty ground: drag a box."
+		"terrain":
+			help.text = "Hold left: raise the ground under the brush. Hold right: lower it. Works on level 0; the first stroke makes terrain under the whole scene. Ctrl+Z undoes a stroke."
 		"select":
 			help.text = "Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs or effect (Shift adds). Drag on empty ground: box. Drag: move. R: turn. Delete. Ctrl+G: group."
 		_:

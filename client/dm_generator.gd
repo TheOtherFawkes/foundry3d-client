@@ -40,6 +40,8 @@ var _kind: OptionButton
 var _style: OptionButton
 var _ground: OptionButton
 var _path: OptionButton
+var _hills: SpinBox
+var _hill_size: SpinBox
 var _town_rows: Array = []      # controls shown only for towns
 var _roofs: CheckBox
 var _seed: SpinBox
@@ -146,6 +148,8 @@ func build(owner_dm, parent: Node) -> void:
 	_town_rows.append(_label(trow, "Paths"))
 	_path = _options(trow, "The paths and the village square.")
 	_town_rows.append(_path)
+	_hills = _metres(trow, "Hills (m)", "hills", "Height of the hills: metres from the lowest ground to the highest (0 = flat).")
+	_hill_size = _metres(trow, "Hill size (m)", "hill_size", "About how wide one hill is, in metres.")
 	_roofs = CheckBox.new()
 	_roofs.text = "Roofs on rooms"
 	_roofs.button_pressed = true
@@ -189,6 +193,25 @@ func _label(parent: Node, t: String) -> Label:
 	l.text = t
 	parent.add_child(l)
 	return l
+
+
+# A typed number in metres for a town setting (Gen.PARAMS: default, min, max, step).
+func _metres(parent: Node, text: String, key: String, tip: String) -> SpinBox:
+	var l := _label(parent, text)
+	l.tooltip_text = tip
+	l.mouse_filter = Control.MOUSE_FILTER_PASS
+	var p: Array = Gen.PARAMS[key]
+	var s := SpinBox.new()
+	s.min_value = p[1]
+	s.max_value = p[2]
+	s.step = p[3]
+	s.value = p[0]
+	s.tooltip_text = tip
+	s.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	parent.add_child(s)
+	_town_rows.append(l)
+	_town_rows.append(s)
+	return s
 
 
 func _options(parent: Node, tip: String) -> OptionButton:
@@ -270,6 +293,8 @@ func settings() -> Dictionary:
 	out["style"] = _pick(_style)
 	out["ground"] = _pick(_ground)
 	out["path"] = _pick(_path)
+	out["hills"] = _hills.value
+	out["hill_size"] = _hill_size.value
 	return Gen.clean(out)
 
 
@@ -285,6 +310,8 @@ func _apply(s: Dictionary) -> void:
 	_select(_style, c["style"])
 	_select(_ground, c["ground"])
 	_select(_path, c["path"])
+	_hills.value = c["hills"]
+	_hill_size.value = c["hill_size"]
 	_show_kind()
 
 

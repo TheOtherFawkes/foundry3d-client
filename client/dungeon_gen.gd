@@ -26,6 +26,7 @@ const Areas := preload("res://areas.gd")
 const AR := preload("res://asset_roles.gd")
 const Models := preload("res://models.gd")
 const Props := preload("res://props.gd")
+const Terrain := preload("res://terrain.gd")
 
 const PARAMS := {
 	# key: [default, min, max, step]
@@ -40,6 +41,8 @@ const PARAMS := {
 	"round": [0.0, 0.0, 1.0, 0.05],
 	"rough": [0.0, 0.0, 1.0, 0.05],
 	"doors": [0.5, 0.0, 1.0, 0.05],
+	"hills": [0.1, 0.0, 3.0, 0.05],       # town: metres from the lowest ground to the highest
+	"hill_size": [20.0, 4.0, 200.0, 1.0], # town: metres across one hill
 }
 const KINDS := ["rooms", "cave", "town", "building"]
 const STYLES := ["plain", "arch", "framed", "battlement", "pillars"]
@@ -73,6 +76,12 @@ const PRESETS := {
 
 const DIRS := [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]
 const EPS := 0.01
+const TERRAIN_CELL := 1.0       # town hills: squares between height samples
+const PLAZA_FALLOFF := 2.0      # squares over which the flattened square blends into the hills
+const STAIR_RISE := 0.25        # squares per step (as scene_view draws stairs)
+const STAIR_RUN := 0.3          # squares of tread per step
+const STAIR_MIN_M := 0.45       # metres: a door higher than this above the ground gets steps
+const WALL_FACE := 0.06         # squares from a door's line to its wall's outer face
 
 
 # Fills in missing or bad settings with defaults and clamps the rest.
@@ -696,6 +705,17 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 	bounds.position = bounds.position.snapped(Vector2(1, 1))
 	bounds.size = bounds.size.snapped(Vector2(1, 1))
 	scene["grounds"] = [{"p": _arr(Rooms.rect(bounds.position, bounds.end)), "f": 2, "y": 0.0, "u": 1}]
+	# Hills (terrain.gd) under the grass: seeded from the layout number without
+	# drawing from rng, so the same number keeps its houses and paths. Square flattened.
+	var ter: Terrain = null
+	var plaza_y := 0.0
+	if float(o["hills"]) > 0.004:
+		ter = Terrain.new()
+		ter.setup(bounds, TERRAIN_CELL)
+		ter.fill_noise(int(o["seed"]) * 7919 + 101, float(o["hills"]) / Models.SQUARE, float(o["hill_size"]) / Models.SQUARE)
+		plaza_y = snappedf(ter.height_at(0.0, 0.0), 0.05)
+		ter.flatten(Rect2(-plaza_r, -plaza_r, plaza_r * 2.0, plaza_r * 2.0), plaza_y, PLAZA_FALLOFF)
+		scene["terrain"] = ter.to_data()
 	# Paths: from every door to the square, around the houses (grid search).
 	var grid := AStarGrid2D.new()
 	grid.region = Rect2i(Vector2i(bounds.position), Vector2i(bounds.size) + Vector2i.ONE)
@@ -748,7 +768,16 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 		rects.append(hs["r"])
 	for hs in houses:
 		var r: Rect2 = hs["r"]
-		_add_house(scene, o, rng, r, hs["door"], th, 0)  # 0: rooms from its floor area
+		# On hills: the floor halfway between the lowest and highest ground under the
+		# house (foundations below, the terrain cut away inside); stairs at a high door.
+		var base := 0.0
+		if ter != null:
+			var span: Vector2 = ter.range_in(r)
+			# Never below the ground in front of the door (rounded up, never down).
+			var floor_y := maxf((span.x + span.y) / 2.0, _door_ground(ter, r, hs["door"]))
+			base = snappedf(ceilf(floor_y / 0.05 - 0.001) * 0.05, 0.01)
+			_door_stairs(scene, ter, r, hs["door"], base)
+		_add_house(scene, o, rng, r, hs["door"], th, 0, base)  # 0: rooms from its floor area
 		_house_outside(scene, o, rng, th, r, hs["door"], paths, rects, plaza_r)
 	# The square: its middle piece (a well) and stalls around it, off the paths.
 	var mid := AR.pick(th["center"], rng)
@@ -783,7 +812,7 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 			break
 		scene["props"].append([kind, snappedf(spot.x, 0.01), snappedf(spot.y, 0.01), snappedf(rng.randf() * TAU, 0.01),
 			snappedf(rng.randf_range(osz.x, osz.y), 0.05), -1, 0, rng.randi_range(0, 99999)])
-	scene["spawn"] = [0.0, snappedf(plaza_r - 1.0, 0.05), 0.0]
+	scene["spawn"] = [0.0, snappedf(plaza_r - 1.0, 0.05), plaza_y]
 	return {"scene": scene, "rooms": houses.size(), "wanted": want}
 
 
@@ -792,7 +821,7 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 # narrower than the theme's room_min. want = rooms wanted (fewer when they don't
 # fit; 0 = from the floor area). Then furniture. Returns the rooms made.
 static func _add_house(scene: Dictionary, o: Dictionary, rng: RandomNumberGenerator, r: Rect2, dp: Vector2,
-		th: Dictionary, want: int) -> int:
+		th: Dictionary, want: int, base := 0.0) -> int:
 	var h: float = o["height"]
 	# This house's walls: its own pick from the theme, or the one style chosen.
 	var st: String = o["style"]
@@ -802,12 +831,12 @@ static func _add_house(scene: Dictionary, o: Dictionary, rng: RandomNumberGenera
 			st = "plain"
 	var shape := _house_shape(r, dp, th, rng)
 	var room := {"p": _arr(shape["poly"]), "cut": 0, "roof": 1 if o["roofs"] else 0,
-		"f": 0, "w": 1, "r": 1, "h": h, "b": [0, 1], "g": 0, "y": 0.0}
+		"f": 0, "w": 1, "r": 1, "h": h, "b": [0, 1], "g": 0, "y": base}
 	if st != "plain":
 		room["st"] = st
 	scene["rooms"].append(room)
 	var door_kind := 1 if rng.randf() < float(o["doors"]) else 0
-	scene["doors"].append([dp.x, dp.y, door_kind, 0, "", 0.0])
+	scene["doors"].append([dp.x, dp.y, door_kind, 0, "", base])
 	var doors: Array = [dp]
 	var wings: Array = shape["wings"]
 	var area := 0.0
@@ -840,11 +869,11 @@ static func _add_house(scene: Dictionary, o: Dictionary, rng: RandomNumberGenera
 		var a: Vector2 = wall[0]
 		var b: Vector2 = wall[1]
 		var m: Vector2 = wall[2]
-		var line := {"a": [a.x, a.y], "b": [b.x, b.y], "h": h, "w": 1, "bump": [0, 1], "g": 0, "y": 0.0}
+		var line := {"a": [a.x, a.y], "b": [b.x, b.y], "h": h, "w": 1, "bump": [0, 1], "g": 0, "y": base}
 		if st != "plain":
 			line["st"] = st
 		scene["lines"].append(line)
-		scene["doors"].append([m.x, m.y, 1 if rng.randf() < 0.5 else 0, 0, "", 0.0])
+		scene["doors"].append([m.x, m.y, 1 if rng.randf() < 0.5 else 0, 0, "", base])
 	# Furniture: inside a room (off the inner walls), away from doorways.
 	var sz := AR.span(th, "inside_size")
 	var n := mini(int(AR.num(th, "inside_most")), int(round(r.get_area() * float(o["clutter"]) * AR.num(th, "inside_density"))))
@@ -1065,6 +1094,51 @@ static func _outward(r: Rect2, dp: Vector2) -> Vector2:
 	if absf(dp.y - r.position.y) < EPS:
 		return Vector2(0, -1)
 	return Vector2(0, 1)
+
+
+# The highest ground across a doorway, from just outside it to a square out.
+static func _door_ground(ter: Terrain, r: Rect2, dp: Vector2) -> float:
+	var out := _outward(r, dp)
+	var along := Vector2(-out.y, out.x)
+	var top := -INF
+	for d in [0.1, 0.5, 1.0]:
+		for k in 5:
+			var q: Vector2 = dp + out * float(d) + along * Rooms.DOOR_WIDTH * (k / 4.0 - 0.5)
+			top = maxf(top, ter.height_at(q.x, q.y))
+	return top
+
+
+static func _pt(p: Vector2) -> Array:
+	return [snappedf(p.x, 0.01), snappedf(p.y, 0.01)]
+
+
+# Steps up to a door whose floor stands more than STAIR_MIN_M above the ground
+# outside: the kit's straight stairs facing out, scaled so their top meets the
+# floor (at least door-wide, the rest sunk into the ground), not blocking, with
+# an undrawn ramp over them that bodies walk on. Drawn stairs without the kit.
+static func _door_stairs(scene: Dictionary, ter: Terrain, r: Rect2, dp: Vector2, base: float) -> void:
+	var out := _outward(r, dp)
+	var low := ter.height_at(dp.x + out.x * 0.5, dp.y + out.y * 0.5)
+	if base - low <= STAIR_MIN_M / Models.SQUARE:
+		return
+	var kind: String = Models.KIT_DIR + "Stairs_Exterior_Straight.gltf"
+	var mh := Models.height(kind)
+	var half: Array = Models.footprint(kind)
+	if mh <= 0.0:
+		var run := maxf(1.0, ceilf((base - low) / STAIR_RISE) * STAIR_RUN)
+		var foot := dp + out * run
+		scene["ramps"].append({"a": _pt(foot), "b": _pt(dp + out * WALL_FACE), "w": Rooms.DOOR_WIDTH,
+			"y0": snappedf(minf(low, ter.height_at(foot.x, foot.y)), 0.05), "y1": base, "k": "stairs", "s": 1})
+		return
+	# The model climbs towards its -z: turned so that faces the door.
+	var want := maxf((base - low) / mh, Rooms.DOOR_WIDTH / (2.0 * float(half[0])))
+	var y := maxf(0.0, floorf((base - mh * want) / 0.05) * 0.05)
+	var s := clampf(snappedf((base - y) / mh, 0.01), 0.25, 4.0)
+	var depth := 2.0 * float(half[1]) * s
+	var c := dp + out * (WALL_FACE + depth / 2.0)
+	scene["props"].append([kind, snappedf(c.x, 0.01), snappedf(c.y, 0.01), snappedf(atan2(out.x, out.y), 0.01), s, -1, 0, -1, y, "", 0])
+	scene["ramps"].append({"a": _pt(dp + out * (WALL_FACE + depth)), "b": _pt(dp + out * WALL_FACE),
+		"w": snappedf(2.0 * float(half[0]) * s, 0.05), "y0": y, "y1": base, "k": "ramp", "s": 1, "h": 1})
 
 
 static func _on_path(p: Vector2, paths: Array, margin: float) -> bool:

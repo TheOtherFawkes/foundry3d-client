@@ -19,11 +19,13 @@ const CAM_PITCH_MIN := 0.15    # nearly level with the ground
 const CAM_PITCH_MAX := 1.55    # straight down
 const BRUSH_TOOLS := ["floor", "erase", "roof", "trigger", "object"]
 const ORBIT_SPEED := 0.008     # radians per pixel dragged
+const TERRAIN_REDRAW := 0.15   # seconds between terrain redraws while shaping
+const TERRAIN_MARGIN_M := 15.0 # metres of new terrain around the scene
 # Tools of the build layer (Build mode) and the play layer (Play mode).
 const PLAY_TOOLS := ["gm", "trigger", "checkpoint", "spawn"]
 # Which panel each tool's settings are in (window 1 follows the tool picked).
 const TOOL_PANEL := {"room": "dm.rooms", "line": "dm.rooms", "door": "dm.rooms", "ramp": "dm.rooms", "roof": "dm.rooms",
-	"floor": "dm.rooms", "paint": "dm.art", "piece": "dm.art", "object": "dm.clutter", "effect": "dm.clutter",
+	"terrain": "dm.rooms", "floor": "dm.rooms", "paint": "dm.art", "piece": "dm.art", "object": "dm.clutter", "effect": "dm.clutter",
 	"light": "dm.fx", "sound": "dm.fx", "trigger": "dm.triggers", "checkpoint": "dm.triggers", "spawn": "dm.triggers"}
 const SceneView := preload("res://scene_view.gd")
 const Effects := preload("res://effects.gd")
@@ -200,6 +202,8 @@ var builder                    # dm_builder.gd: Room, Line wall, Door, Roof, Sel
 var brush_spin: SpinBox        # brush size in squares
 var scatter_check: CheckBox    # Object tool scatters plants and things at random
 var scatter_last := Vector3(INF, 0, INF)
+var terrain_dirty := false     # the terrain changed since it was last redrawn
+var terrain_timer := 0.0       # until the next redraw while shaping
 var link                       # set by main: foundry_link (paces file uploads)
 var uploader                   # asset_upload.gd: textures and sounds from this computer
 var pending_texture := ""      # a texture just uploaded: pick it once the list has it
@@ -905,6 +909,55 @@ func _ground_point(screen: Vector2):
 	return Plane(Vector3.UP, view.edit_level).intersects_ray(from, dir)
 
 
+# Where the mouse ray meets the terrain (the build level's plane without one).
+func _terrain_point(screen: Vector2):
+	var t = view.terrain
+	if t == null:
+		return _ground_point(screen)
+	var from := camera.project_ray_origin(screen)
+	var dir := camera.project_ray_normal(screen)
+	var prev := from
+	for i in 2000:
+		var q := from + dir * 0.25 * (i + 1)
+		if q.y <= t.height_at(q.x, q.z):
+			var a := prev
+			var b := q
+			for k in 10:
+				var m := (a + b) / 2.0
+				if m.y <= t.height_at(m.x, m.z):
+					b = m
+				else:
+					a = m
+			return b
+		prev = q
+	return _ground_point(screen)
+
+
+# Terrain tool: shapes the ground every frame while a button is held.
+func _terrain_stroke(delta: float) -> void:
+	var held := MOUSE_BUTTON_LEFT if painting == 1 else MOUSE_BUTTON_RIGHT
+	if not Input.is_mouse_button_pressed(held):
+		_end_drag(get_viewport().get_mouse_position())
+		return
+	if view.edit_level > 0.01:
+		_status("The terrain lies on level 0: set the build level to 0 to shape it.")
+		return
+	var p = _terrain_point(get_viewport().get_mouse_position())
+	if p == null:
+		return
+	if view.terrain == null:
+		view.ensure_terrain(Vector2(p.x, p.z), TERRAIN_MARGIN_M / Models.SQUARE)
+		_status("Made terrain under the scene. Hold left to raise, right to lower.")
+	var amount: float = builder.terrain_strength.value / Models.SQUARE * delta * (1.0 if painting == 1 else -1.0)
+	if view.terrain.brush(Vector2(p.x, p.z), builder.terrain_radius.value / Models.SQUARE, amount):
+		terrain_dirty = true
+	terrain_timer -= delta
+	if terrain_dirty and terrain_timer <= 0.0:
+		view.rebuild_terrain()
+		terrain_dirty = false
+		terrain_timer = TERRAIN_REDRAW
+
+
 func _cell_of(p: Vector3) -> Vector2i:
 	return Vector2i(roundi(p.x), roundi(p.z))
 
@@ -920,6 +973,8 @@ func _edge_of(p: Vector3) -> Dictionary:
 
 
 func _apply(screen: Vector2, erase: bool) -> void:
+	if tool == "terrain":
+		return  # shaped in _process while the button is held (_terrain_stroke)
 	var p = _ground_point(screen)
 	if p == null:
 		return
@@ -998,7 +1053,7 @@ func _apply(screen: Vector2, erase: bool) -> void:
 func _update_preview(screen: Vector2) -> void:
 	if prop_preview != null:
 		prop_preview.visible = false
-	if not active or not (edit_mode or _play_marking()) or tool in ["erase", "paint", "light", "sound", "select"] or tool in DmBuilder.TOOLS:
+	if not active or not (edit_mode or _play_marking()) or tool in ["erase", "paint", "light", "sound", "select", "terrain"] or tool in DmBuilder.TOOLS:
 		preview.visible = false
 		return
 	var p = _ground_point(screen)
@@ -1152,6 +1207,8 @@ func _process(delta: float) -> void:
 		# Texture pictures for the list, one per frame so opening doesn't stall.
 		var item: Array = icon_queue.pop_front()
 		_set_tex_icon(item[0], item[1])
+	if edit_mode and tool == "terrain" and painting != 0:
+		_terrain_stroke(delta)
 	# Don't pan while the DM is typing (a scene name, a script).
 	var f := get_viewport().gui_get_focus_owner()
 	if f is LineEdit or f is TextEdit:
@@ -2882,6 +2939,9 @@ func _show_sheet() -> void:
 # A mouse button let go (or found released): ends painting, an object drag, or
 # a "Fill empty ground" box.
 func _end_drag(screen: Vector2) -> void:
+	if terrain_dirty:
+		view.rebuild_terrain()
+		terrain_dirty = false
 	if painting != 0 and tool == "floor" and _floor_mode() == 2 and box_from != null:
 		var p = _ground_point(screen)
 		if p != null:
