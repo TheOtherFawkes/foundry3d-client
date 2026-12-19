@@ -162,6 +162,8 @@ var tex_turns := 0
 var tex_turn_button: Button
 var tex_tint: ColorPickerButton
 var icon_queue: Array = []     # [item index, texture id] still to get a picture
+var tex_search: LineEdit       # Textures panel: filters the three texture lists
+var tex_files: Array = []      # the host's Foundry texture files, for refilling the lists
 var prop_list: OptionButton    # item metadata = object kind
 var prop_size: SpinBox
 var prop_rot := 0.0            # facing for new objects (R turns it)
@@ -2257,6 +2259,10 @@ func _build_art_ui() -> void:
 	margin.add_child(box)
 	art_box = box
 
+	tex_search = LineEdit.new()
+	tex_search.placeholder_text = "Search textures (name, category or pack)"
+	tex_search.text_changed.connect(func(_t): _fill_textures(tex_files))
+	box.add_child(tex_search)
 	for slot in TEX_SLOTS:
 		_add_tex_slot(box, slot)
 	var row := HBoxContainer.new()
@@ -2343,7 +2349,10 @@ func _build_art_ui() -> void:
 
 # Built-in textures, then the host's image files from Foundry.
 func _fill_textures(files) -> void:
+	if files is Array:
+		tex_files = files
 	var ids: Array = Textures.BUILT_IN.keys()
+	ids.append_array(Textures.library_ids())
 	var custom := 0
 	if files is Array:
 		for f in files:
@@ -2360,11 +2369,11 @@ func _fill_textures(files) -> void:
 		list.clear()
 		list.add_item("(original look)" if slot == "object" else "(plain, no texture)")
 		list.set_item_metadata(0, "")
-		for id in ids:
-			list.add_item(Textures.label(id) + ("  (your file)" if id.begins_with("file:") else ""))
+		for id in ids.filter(func(i): return i == keep or _tex_match(i)):
+			list.add_item(Textures.label(id) + ("  (your file)" if id.begins_with("file:") and not id.contains("/") else ""))
 			var i := list.item_count - 1
 			list.set_item_metadata(i, id)
-			if slot == "wall" and not id.begins_with("file:"):
+			if slot == "wall" and (not id.begins_with("file:") or id.contains("/")):
 				icon_queue.append([i, id])
 			if id == keep:
 				list.select(i)
@@ -2374,9 +2383,15 @@ func _fill_textures(files) -> void:
 		pending_texture = ""
 	view.tex.failed.clear()  # a new list retries files that failed before
 	if builder != null:
-		builder.set_sky_pictures(ids.filter(func(i): return str(i).begins_with("file:")))
+		builder.set_sky_pictures(ids.filter(func(i): return str(i).begins_with("file:") and not str(i).contains("/")))
 	art_label.text = ("%d of your own textures found." % custom) if custom > 0 else \
 		"Your own textures: put .png/.jpg/.webp files in Foundry's data folder under foundry3d-textures; they appear each time you enter Build mode."
+
+
+# True if a texture matches the Textures panel's search (name, category or pack).
+func _tex_match(id: String) -> bool:
+	var q := tex_search.text.strip_edges().to_lower() if tex_search != null else ""
+	return q == "" or Textures.label(id).to_lower().contains(q) or id.to_lower().contains(q)
 
 
 func _spec(slot: String) -> Dictionary:

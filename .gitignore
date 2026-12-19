@@ -2,6 +2,11 @@
 /Godot/
 /Test Builds/
 /build/
+/asset-zips*/
+/client/assets*/*
+!/client/assets*/CREDITS.md
+!/client/assets*/index.json
+!/client/assets*/.gdignore
 *.zip
 *.tar.xz
 *.exe

@@ -4,6 +4,7 @@
 #   ./build-linux.sh          export a fresh build (the previous one moves to "Test Builds/old-<date>/")
 #   ./build-linux.sh --pack   the same, plus Foundry3D-linux.tar.xz for sharing
 #   ./build-linux.sh --run    just start the game from the source files (no export, fast testing)
+#   ./build-linux.sh --player a player build: no asset library (players get what a scene uses from Foundry)
 #
 # Needs: the Godot 4.8 editor in Godot/ (or set GODOT=/path/to/godot) with its
 # export templates installed. Node and the rules bot's packages are taken from the
@@ -19,13 +20,14 @@ TIMEOUT=900   # seconds Godot may take for one step
 fail() { echo; echo "ERROR: $*" >&2; exit 1; }
 step() { echo; echo "== $*"; }
 
-PACK=0; RUN=0
+PACK=0; RUN=0; PLAYER=0
 for arg in "$@"; do
 	case "$arg" in
 		--pack) PACK=1 ;;
 		--run) RUN=1 ;;
-		-h|--help) sed -n '2,10p' "$0"; exit 0 ;;
-		*) fail "Unknown option '$arg'. Use --pack, --run or --help." ;;
+		--player) PLAYER=1 ;;
+		-h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+		*) fail "Unknown option '$arg'. Use --pack, --run, --player or --help." ;;
 	esac
 done
 
@@ -79,6 +81,15 @@ step "Copying the guides and credits"
 cp "$ROOT/client/sounds/CREDITS.md" "$ROOT/client/sounds/LICENSE-Kenney-InterfaceSounds.txt" \
 	"$ROOT/LLM.md" "$ROOT/PLAYER-HOWTO.md" "$BUILD/"
 
+if [ "$PLAYER" = 0 ]; then
+	step "Copying the asset library (GM build)"
+	for lib in assets assets-external; do
+		if [ -f "$ROOT/client/$lib/index.json" ]; then
+			cp -a "$ROOT/client/$lib" "$BUILD/" || fail "Copying client/$lib failed."
+		fi
+	done
+fi
+
 step "Copying the rules bot"
 cp "$ROOT"/rules-bot/*.js "$ROOT/rules-bot/package.json" "$ROOT/rules-bot/package-lock.json" \
 	"$ROOT/rules-bot/config.example.json" "$BUILD/rules-bot/"
@@ -120,7 +131,8 @@ if [ "$PACK" = 1 ]; then
 	( cd "$OUT_DIR" && tar cJf Foundry3D-linux.tar.xz \
 		--exclude=Foundry3D-linux/rules-bot/scenes/* --exclude=Foundry3D-linux/rules-bot/import/* \
 		--exclude=Foundry3D-linux/rules-bot/config.json --exclude=Foundry3D-linux/rules-bot/current-scene.json \
-		--exclude=Foundry3D-linux/rules-bot/.browser-profile Foundry3D-linux ) || fail "Packing failed."
+		--exclude=Foundry3D-linux/rules-bot/.browser-profile --exclude=Foundry3D-linux/assets-external \
+		Foundry3D-linux ) || fail "Packing failed."
 fi
 
 echo

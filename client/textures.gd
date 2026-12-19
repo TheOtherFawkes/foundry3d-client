@@ -15,6 +15,7 @@ signal texture_loaded(id: String)
 const SIZE := 256
 const FOLDER := "foundry3d-textures"
 const MAX_SIDE := 1024          # bigger custom images are shrunk to this
+const LIBRARIES := ["assets", "assets-external"]   # asset library folders (tools/import_assets.py)
 
 # id -> label, in list order.
 const BUILT_IN := {
@@ -34,6 +35,7 @@ var failed := {}               # file id -> true when it couldn't be loaded
 
 static var _cache := {}        # "id|turns" -> Texture2D
 static var _images := {}       # id -> Image (unturned)
+static var _library = null     # library texture id -> {"path", "category", "hidden"}, read once
 
 
 static func is_valid_id(id) -> bool:
@@ -45,7 +47,7 @@ static func is_valid_id(id) -> bool:
 
 
 static func is_valid_file(name: String) -> bool:
-	var re := RegEx.create_from_string("^[\\w .()-]{1,80}\\.(png|jpg|jpeg|webp)$")
+	var re := RegEx.create_from_string("^([a-z0-9-]{1,60}/)?[\\w .()-]{1,80}\\.(png|jpg|jpeg|webp)$")
 	return re.search(name.to_lower()) != null and not name.contains("..")
 
 
@@ -53,6 +55,9 @@ static func label(id: String) -> String:
 	if BUILT_IN.has(id):
 		return BUILT_IN[id]
 	if id.begins_with("file:"):
+		var entry: Dictionary = library().get(id, {})
+		if not entry.is_empty():
+			return "%s (%s)" % [id.get_file().get_basename(), entry["category"]]
 		return id.substr(5).get_basename()
 	return id
 
@@ -89,9 +94,12 @@ func get_texture(id: String, turns := 0) -> Texture2D:
 	var img: Image = _images.get(id)
 	if img == null:
 		if id.begins_with("file:"):
-			_download(id)
-			return null
-		img = make_image(id)
+			img = _load_library(id)
+			if img == null:
+				_download(id)
+				return null
+		else:
+			img = make_image(id)
 		if img == null:
 			return null
 		_images[id] = img
@@ -157,6 +165,14 @@ func icon(id: String) -> Texture2D:
 	var key := "%s|icon" % id
 	if _cache.has(key):
 		return _cache[key]
+	if not _images.has(id) and library().has(id):
+		var small := _load_library(id)  # library: icon from a shrunken copy, the full image isn't kept
+		if small == null:
+			return null
+		small.resize(24, 24)
+		var t := ImageTexture.create_from_image(small)
+		_cache[key] = t
+		return t
 	if not _images.has(id):
 		if get_texture(id) == null:
 			return null
@@ -167,6 +183,68 @@ func icon(id: String) -> Texture2D:
 	var tex := ImageTexture.create_from_image(img)
 	_cache[key] = tex
 	return tex
+
+
+# ---------------- Asset library (tools/import_assets.py) ----------------
+
+# The library folders: in the project when run from the editor, else next to the game.
+static func library_roots() -> Array:
+	var roots := []
+	for name in LIBRARIES:
+		if OS.has_feature("editor"):
+			roots.append(ProjectSettings.globalize_path("res://" + name))
+		else:
+			roots.append(OS.get_executable_path().get_base_dir().path_join(name))
+	return roots
+
+
+# Textures in the libraries' index.json files, read once: "file:<source>/<name>" -> entry.
+# Empty when no library is there (player release).
+static func library() -> Dictionary:
+	if _library != null:
+		return _library
+	_library = {}
+	for root in library_roots():
+		var path: String = root.path_join("index.json")
+		if not FileAccess.file_exists(path):
+			continue
+		var data = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if not data is Dictionary or not data.get("entries") is Array:
+			continue
+		for e in data["entries"]:
+			if not e is Dictionary or e.get("kind") != "texture":
+				continue
+			var id := "file:" + str(e.get("id", ""))
+			var rel := str(e.get("path", ""))
+			if _library.has(id) or not is_valid_file(id.substr(5)) or rel.contains(".."):
+				continue
+			_library[id] = {"path": root.path_join(rel), "category": str(e.get("category", "other")),
+					"hidden": e.get("hidden") == true}
+	return _library
+
+
+# Library textures to offer in lists (not hidden), sorted by category, then name.
+static func library_ids() -> Array:
+	var lib := library()
+	var ids: Array = lib.keys().filter(func(id): return not lib[id]["hidden"])
+	ids.sort_custom(func(a, b): return (lib[a]["category"] + "|" + a) < (lib[b]["category"] + "|" + b))
+	return ids
+
+
+# A library texture from disk, shrunk like downloaded ones; null if it isn't in the library.
+static func _load_library(id: String) -> Image:
+	var entry: Dictionary = library().get(id, {})
+	if entry.is_empty() or not FileAccess.file_exists(entry["path"]):
+		return null
+	var img := Image.load_from_file(entry["path"])
+	if img == null or img.is_empty():
+		return null
+	var side := maxi(img.get_width(), img.get_height())
+	if side > MAX_SIDE:
+		var k := float(MAX_SIDE) / side
+		img.resize(maxi(1, int(img.get_width() * k)), maxi(1, int(img.get_height() * k)))
+	img.convert(Image.FORMAT_RGBA8)
+	return img
 
 
 # ---------------- Built-in textures (made in code) ----------------
