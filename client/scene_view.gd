@@ -1675,6 +1675,9 @@ func _kit_run(a: Vector2, b: Vector2, height: float, style: String, window: bool
 					_kit_place(Models.lumber("diag_l"), c, dir, -front, y0, sx, sy)
 				if lumber == "cross" or (lumber == "braces" and i % 2 == 1):
 					_kit_place(Models.lumber("diag_r"), c, dir, -front, y0, sx, sy)
+				# Brick faces have no sill beam of their own: the posts rest on this one.
+				if lumber != "none" and kit.get("sill", false):
+					_kit_place(Models.lumber("sill"), c, dir, -front, y0, sx, sy)
 			if lumber != "none":
 				# Posts between the pieces, and at both ends of the run.
 				_kit_place(Models.lumber("post"), a + dir * (t0 + i * Models.KIT_W * sx), dir, -front, y0, 1.0, sy)

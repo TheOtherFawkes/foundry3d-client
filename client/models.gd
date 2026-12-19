@@ -53,8 +53,10 @@ const KIT_LABELS := {"plaster": "Plaster", "uneven": "Uneven brick", "brick": "B
 	"open": "Open", "closed": "Closed", "mixed": "Mixed (each window)",
 	"post": "Wood post", "widepost": "Wide wood post", "widestone": "Wide stone"}
 # Timber cut out of kit pieces (Models.lumber): the upright in the middle of
-# Wall_Plaster_Straight, and the diagonals of Wall_Plaster_Straight_L / _R.
-const LUMBER_SOURCES := {"post": "Wall_Plaster_Straight", "diag_l": "Wall_Plaster_Straight_L", "diag_r": "Wall_Plaster_Straight_R"}
+# Wall_Plaster_Straight, the diagonals of Wall_Plaster_Straight_L / _R, and the
+# low horizontal (sill) beam of Wall_Plaster_Straight_Base, which brick faces lack.
+const LUMBER_SOURCES := {"post": "Wall_Plaster_Straight", "diag_l": "Wall_Plaster_Straight_L",
+	"diag_r": "Wall_Plaster_Straight_R", "sill": "Wall_Plaster_Straight_Base"}
 # The wall styles of the first kit version, as option sets.
 const OLD_KITS := {
 	"kit_plaster": "kit:plaster.brick.frame.on.flat.wood.1.wideflat.none.post.on",
@@ -233,7 +235,8 @@ static func kit_spec(style: String) -> Dictionary:
 		return {}
 	var plaster: bool = v["face"] == "plaster"
 	var fam := "Wall_Plaster_" if plaster else "Wall_UnevenBrick_"
-	var s := {"swap": {}, "hide": [], "joint": v["joint"] == "on", "shutters": v["shutters"], "lumber": v["lumber"]}
+	var s := {"swap": {}, "hide": [], "joint": v["joint"] == "on", "shutters": v["shutters"], "lumber": v["lumber"],
+			"sill": not plaster}  # brick pieces have only the top beam: lay the sill beam over them
 	if plaster:
 		var base: String = {"plaster": "MI_Plaster", "brick": "MI_Brick", "stone": "MI_RockTrim", "uneven": "MI_UnevenBrick"}[v["base"]]
 		s["swap"] = {"MI_Brick": base, "MI_RockTrim": base}
@@ -325,15 +328,16 @@ static func door_style(style: String, kd: String) -> String:
 # A new copy of a timber part (LUMBER_SOURCES), in its piece's own place, or null.
 static func lumber(which: String) -> Node3D:
 	if not _lumber.has(which):
-		_lumber[which] = _wood_part(str(LUMBER_SOURCES.get(which, "")), which == "post")
+		_lumber[which] = _wood_part(str(LUMBER_SOURCES.get(which, "")), which)
 	var t: Node3D = _lumber[which]
 	return (t.duplicate() as Node3D) if t != null else null
 
 
-# The MI_WoodTrim part of a piece that is an upright (tall and narrow) or a
-# diagonal (tall and wide), as a mesh of its own. Parts are triangles that share
-# corners; beams (low and wide) are neither.
-static func _wood_part(piece: String, upright: bool) -> Node3D:
+# The MI_WoodTrim part of a piece that is an upright ("post": tall and narrow),
+# a diagonal (tall and wide) or the sill beam ("sill": low and wide, below the
+# top beam, on the outside face), as a mesh of its own. Parts are triangles that
+# share corners.
+static func _wood_part(piece: String, which: String) -> Node3D:
 	var root := _raw(KIT_DIR + piece + ".gltf")
 	if root == null:
 		return null
@@ -373,7 +377,11 @@ static func _wood_part(piece: String, upright: bool) -> Node3D:
 				for t in groups[key]:
 					for k in 3:
 						box = box.expand(pos[idx[t + k]])
-				var fits: bool = box.size.y > 1.5 and (box.size.x < 0.3 if upright else box.size.x > 1.5)
+				var fits: bool
+				if which == "sill":
+					fits = box.size.x > 1.5 and box.size.y < 0.5 and box.end.y < 1.5 and box.position.z > -0.1
+				else:
+					fits = box.size.y > 1.5 and (box.size.x < 0.3 if which == "post" else box.size.x > 1.5)
 				if not fits:
 					continue
 				var st := SurfaceTool.new()
