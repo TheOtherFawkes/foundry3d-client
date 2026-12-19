@@ -417,6 +417,7 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - **Hands:** KayKit hand items go on the role-mapped hand bone (`hand_r`, `Wrist.R`, ...) at the KayKit hand slot's offset, turned by the forearm direction (`_hold`). Classic and auto-rigged characters keep `handslot.*` (checked: at the hands in rest and Idle; the shoulder report was not reproduced).
 - **Auto-rig:** `role_of` maps Unreal, Mixamo, Blender `.L/.R`, VRM and KayKit bone names to KayKit roles; an imported model with its own skeleton gets its joints placed from it (`_use_named_joints`), the silhouette guess stays the fallback. `apply_shape`/`leg_lift` use roles, so body sliders work on every rig.
 - Known: first build of a base loads its files (~2 s once per session); the Face tab is only for classic characters.
+- **NPC looks (owner ask, 2026-12-19):** creatures keep the model they were placed with by default. Enemies panel "Body / outfit..." opens the same character editor on the selected creature (changes show on it live; Esc/Cancel puts it back), Save sends `enemy-look {id, look}`; "Back to model" sends look null. The bot keeps it as JSON in token flag `foundry3d.look` (per placed token); `positions` enemies carry `lk` (a short key of it); clients send `enemy-looks-get {ids}` for keys they lack and get `enemy-looks {list:[{id, lk, look}]}`. Duplicate copies the look (`enemy-place` entries may carry `look`).
 
 ## 14. Roadmap
 

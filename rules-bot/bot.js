@@ -1273,6 +1273,7 @@ async function handle(from, msg) {
             type: String(e?.type || ""),
             ref: cleanRef(e?.ref),
             model: cleanModel(e?.model),
+            look: e?.look && cleanLook(e.look) ? JSON.stringify(cleanLook(e.look)) : "",
             x: Math.round(Number(e?.x) * 100) / 100,
             z: Math.round(Number(e?.z) * 100) / 100,
             rot: Math.round((Number(e?.rot) || 0) * 100) / 100,
@@ -1406,6 +1407,30 @@ async function handle(from, msg) {
         if (!Number.isFinite(hp)) throw new Error("Give a number of HP.");
         await foundry(F.enemySetHp, { sceneId: syncSceneId, id: String(msg.id || ""), hp });
         await broadcastPositions();
+        break;
+      }
+      case "enemy-look": {
+        // The GM dresses an NPC / enemy in the character editor (null = back to its model).
+        requireDm(from);
+        const look = msg.look ? cleanLook(msg.look) : null;
+        if (msg.look && !look) throw new Error("That look is damaged.");
+        await foundry(F.enemySetLook, { sceneId: syncSceneId, id: String(msg.id || ""), look });
+        await broadcastPositions();
+        break;
+      }
+      case "enemy-looks-get": {
+        // A client saw a look key (positions "lk") it doesn't have yet.
+        if (!sessions.has(from) && !dms.has(from)) throw new Error("Join first.");
+        const ids = (Array.isArray(msg.ids) ? msg.ids : []).map(String).filter((id) => /^[A-Za-z0-9]{1,32}$/.test(id)).slice(0, 40);
+        if (ids.length === 0) break;
+        const list = (await foundry(F.enemyLooks, { sceneId: syncSceneId, ids }))
+          .map((e) => {
+            const look = e.look ? cleanLook(e.look) : null;
+            return { id: e.id, lk: look ? e.lk : "", look }; // a damaged flag = no look (no re-asking)
+          });
+        const out = { to: from, type: "enemy-looks", list };
+        while (out.list.length > 1 && Buffer.byteLength(JSON.stringify(out)) > MAX_MESSAGE) out.list = out.list.slice(0, Math.ceil(out.list.length / 2));
+        send(out); // the client asks again for any left out
         break;
       }
       case "enemy-height": {

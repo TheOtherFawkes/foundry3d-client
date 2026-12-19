@@ -219,6 +219,12 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       lt: lightOf(t, scene),
     });
   }
+  const lookKey = (text) => {
+    if (typeof text !== "string" || text === "") return "";
+    let h = 5381;
+    for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
+    return h.toString(36) + text.length.toString(36);
+  };
   // Enemies of the 3D scene the players see.
   const enemies = [];
   for (const t of scene.tokens) {
@@ -235,6 +241,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       y: (Number(t.elevation) || 0) / (scene.grid.distance || 1),
       rot: Number(f.rot) || 0,
       model: typeof f.model === "string" ? f.model : "",
+      lk: lookKey(f.look),
       hp,
       maxHp: Number(t.actor?.system?.hp?.max ?? 0),
       dead: hp <= 0,
@@ -480,7 +487,7 @@ async function enemyPlace({ sceneId, list, types }) {
       name: actor.name + " " + used[e.type],
       actorLink: false,
       hidden: false,
-      flags: { foundry3d: { enemy: true, type: e.type, scene: e.scene, rot: e.rot, model: e.model || "" } },
+      flags: { foundry3d: { enemy: true, type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "" } },
     });
     const obj = td.toObject();
     // Token x/y is its top-left corner; centre it on the square (big tokens too).
@@ -679,6 +686,40 @@ async function enemySetHp({ sceneId, id, hp }) {
 
 // Height 1-100 (50 = normal) for one enemy token: an unlinked token keeps it in its own
 // actor data, so each placed enemy can differ. System-agnostic flag foundry3d.height.
+// An NPC's / enemy's own character look (client/character_parts.gd format, JSON
+// text in token flag foundry3d.look; "" = its model as chosen when placed).
+// Positions carry only a short key of it (lk); clients ask for the look itself.
+// (Each function runs inside the Foundry page, so the key helper is repeated in both.)
+
+async function enemySetLook({ sceneId, id, look }) {
+  const t = game.scenes.get(sceneId)?.tokens.get(id);
+  if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
+  await t.update({ "flags.foundry3d.look": look ? JSON.stringify(look) : "" });
+  return true;
+}
+
+async function enemyLooks({ sceneId, ids }) {
+  const lookKey = (text) => {
+    if (typeof text !== "string" || text === "") return "";
+    let h = 5381;
+    for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
+    return h.toString(36) + text.length.toString(36);
+  };
+  const scene = game.scenes.get(sceneId);
+  const out = [];
+  for (const id of ids) {
+    const text = scene?.tokens.get(id)?.flags?.foundry3d?.look;
+    let look = null;
+    try {
+      look = typeof text === "string" && text ? JSON.parse(text) : null;
+    } catch (e) {
+      look = null;
+    }
+    out.push({ id, lk: lookKey(text), look });
+  }
+  return out;
+}
+
 async function enemySetHeight({ sceneId, id, h }) {
   const t = game.scenes.get(sceneId)?.tokens.get(id);
   if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
@@ -1523,6 +1564,8 @@ module.exports = {
   saveLogic,
   getLook,
   enemySetHeight,
+  enemySetLook,
+  enemyLooks,
   setLook,
   loadLogic,
   triggerTest,

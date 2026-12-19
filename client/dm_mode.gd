@@ -44,6 +44,8 @@ var send: Callable             # set by main: sends a message to the rules bot
 var panels                     # set by main: the UI panel manager (ui_panels.gd)
 var enemies: Dictionary        # set by main: token id -> {node, name, kind, target, rot, hp, max_hp, dead}
 var others: Dictionary         # set by main: the players, user id -> {node, ...}
+var enemy_looks: Dictionary    # set by main: enemy id -> {lk, look} (own looks given in the character editor)
+var edit_look: Callable        # set by main: opens the character editor on an NPC / enemy (its id)
 var camera: Camera3D           # set by main: the shared camera
 var view: SceneView            # set by main: the shared 3D scene
 
@@ -1457,6 +1459,10 @@ func _build_enemy_ui() -> void:
 	height_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
 	row.add_child(height_spin)
 	_button(row, "Set height", _on_set_height)
+	row = HBoxContainer.new()
+	box.add_child(row)
+	_button(row, "Body / outfit...", _on_edit_look).tooltip_text = "Dress the selected creature (a friendly NPC, say) in the character editor: body, outfit, colours, items. Saved on it for everyone."
+	_button(row, "Back to model", _on_reset_look).tooltip_text = "Drop its own look: it shows the model it was placed with again."
 
 	box.add_child(HSeparator.new())
 	row = HBoxContainer.new()
@@ -1970,8 +1976,10 @@ func _on_duplicate() -> void:
 				var ey: float = snappedf((en["node"] as Node3D).position.y, 0.05)
 				if taken.has(n) or not view.has_floor(Vector2(n.x, n.y), ey):
 					continue
-				send.call({"type": "enemy-place", "enemies": [
-					{"type": en["kind"], "model": en.get("model", ""), "x": n.x, "z": n.y, "rot": en["rot"], "y": ey}]})
+				var copy := {"type": en["kind"], "model": en.get("model", ""), "x": n.x, "z": n.y, "rot": en["rot"], "y": ey}
+				if str(en.get("lk", "")) != "" and enemy_looks.has(selected_id):
+					copy["look"] = enemy_looks[selected_id]["look"]  # a dressed NPC keeps its clothes
+				send.call({"type": "enemy-place", "enemies": [copy]})
 				return
 	_gm_status("No free square next to it.")
 
@@ -1990,6 +1998,27 @@ func _on_set_hp() -> void:
 		_gm_status("Select an enemy first.")
 		return
 	send.call({"type": "enemy-hp", "id": selected_id, "hp": int(hp_spin.value)})
+
+
+func _on_edit_look() -> void:
+	get_viewport().gui_release_focus()
+	if not _can_edit_enemies():
+		return
+	if selection.size() > 1 or selected_id == "" or not enemies.has(selected_id):
+		_gm_status("Select one creature to dress.")
+		return
+	edit_look.call(selected_id)
+
+
+func _on_reset_look() -> void:
+	get_viewport().gui_release_focus()
+	if not _can_edit_enemies():
+		return
+	if selected_id == "":
+		_gm_status("Select a creature first.")
+		return
+	for id in (selection if not selection.is_empty() else [selected_id]):
+		send.call({"type": "enemy-look", "id": id, "look": null})
 
 
 func _on_set_height() -> void:

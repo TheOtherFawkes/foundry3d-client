@@ -84,6 +84,10 @@ var preview_yaw := 0.0
 var preview_pending = null     # the newest look to show (applied a few times a second)
 var preview_timer := 0.0
 var look_saving := false
+var enemy_looks := {}          # NPC / enemy id -> {lk, look}: own looks the GM gave them (bot "enemy-looks")
+var look_requests := {}        # enemy ids whose look key we saw but don't have yet
+var look_request_timer := 0.0
+var npc_edit_id := ""          # the GM is dressing this NPC / enemy in the character editor
 var dm: Node3D                 # DM layer, active when a Gamemaster user logs in
 var view: SceneView            # the 3D scene (floors and walls), shared by players and DM
 var scene_request: HTTPRequest # the scene download in progress, if any
@@ -208,6 +212,9 @@ func _ready() -> void:
 	models.upload_status.connect(look_editor.set_status)
 	look_editor.changed.connect(func(l: Dictionary): preview_pending = l)
 	look_editor.saved.connect(func(l: Dictionary):
+		if npc_edit_id != "":
+			_save_npc_look(l)
+			return
 		look_saving = true
 		var model := str(l.get("model", ""))
 		if model == "":
@@ -215,8 +222,14 @@ func _ready() -> void:
 		else:
 			# Everyone downloads the model from Foundry, so it goes there first.
 			models.upload(model, func(): _send({"type": "look-set", "look": l})))
-	look_editor.cancelled.connect(_close_look_editor)
+	look_editor.cancelled.connect(func():
+		if npc_edit_id != "":
+			_close_npc_edit()
+		else:
+			_close_look_editor())
 	dm.enemies = enemies
+	dm.enemy_looks = enemy_looks
+	dm.edit_look = _edit_npc_look
 	dm.others = others
 	add_child(dm)
 	bot = BotRunner.new()
@@ -725,6 +738,9 @@ func _leave_game(message: String) -> void:
 	for id in enemies.keys():
 		enemies[id]["node"].queue_free()
 	enemies.clear()
+	enemy_looks.clear()
+	look_requests.clear()
+	npc_edit_id = ""
 	attack_wait = 0.0
 	_on_turn_state({"active": false})
 	sheet.stop()
@@ -989,6 +1005,9 @@ func _on_module_message(msg: Dictionary) -> void:
 				_set_look(str(msg.get("userId", "")), msg.get("look"))
 		"model-saved":
 			models.on_saved(str(msg.get("id", "")))
+		"enemy-looks":
+			if joined:
+				_on_enemy_looks(msg.get("list", []))
 		"looks":
 			if joined:
 				for e in msg.get("list", []):
@@ -1208,6 +1227,7 @@ func _play_other(o: Dictionary, delta: float) -> void:
 # ---------------- Every frame ----------------
 
 func _process(delta: float) -> void:
+	_update_npc_looks(delta)
 	if waiting_for_bot >= 0.0:
 		waiting_for_bot -= delta
 		if waiting_for_bot < 0.0:
@@ -1483,6 +1503,17 @@ func _update_enemies(list: Array) -> void:
 		en["rot"] = float(e.get("rot", 0.0))
 		en["hp"] = int(e.get("hp", 0))
 		en["max_hp"] = int(e.get("maxHp", 0))
+		var lk := str(e.get("lk", ""))
+		if lk != str(en.get("lk", "")) and id != npc_edit_id:
+			if lk == "":
+				(en["node"] as Avatar).use_fixed_model(Avatar.model_for_enemy(en["kind"], en["model"]))
+				en["lk"] = ""
+			elif enemy_looks.has(id) and enemy_looks[id]["lk"] == lk:
+				(en["node"] as Avatar).apply_look(enemy_looks[id]["look"])
+				en["lk"] = lk
+			else:
+				look_requests[id] = true
+				en["want_lk"] = lk
 		en["height"] = int(e.get("h", 50))
 		(en["node"] as Node3D).scale = Vector3.ONE * Avatar.height_scale(en["height"])
 		en["dead"] = dead
@@ -1490,9 +1521,103 @@ func _update_enemies(list: Array) -> void:
 		view.fx.set_carried("e:" + id, en["node"], e.get("lt"))
 	for id in enemies.keys():
 		if not seen.has(id):
+			if id == npc_edit_id:
+				_close_npc_edit()
+			enemy_looks.erase(id)
 			view.fx.set_carried("e:" + id, null, null)
 			(enemies[id]["node"] as Node3D).queue_free()
 			enemies.erase(id)
+
+
+# ---------------- NPC / enemy looks ----------------
+
+# Asks the bot for looks we saw a new key for (positions "lk"), twice a second at
+# most; while the GM edits an NPC, shows their changes on it a few times a second.
+func _update_npc_looks(delta: float) -> void:
+	look_request_timer -= delta
+	if not look_requests.is_empty() and look_request_timer <= 0.0 and joined:
+		look_request_timer = 0.5
+		var ids: Array = look_requests.keys().slice(0, 10)
+		for id in ids:
+			look_requests.erase(id)
+		_send({"type": "enemy-looks-get", "ids": ids})
+	if npc_edit_id != "" and enemies.has(npc_edit_id):
+		preview_timer -= delta
+		if preview_pending != null and preview_timer <= 0.0:
+			(enemies[npc_edit_id]["node"] as Avatar).apply_look(preview_pending)
+			preview_pending = null
+			preview_timer = 0.12
+
+
+func _on_enemy_looks(list) -> void:
+	if not list is Array:
+		return
+	for e in list:
+		if not e is Dictionary:
+			continue
+		var id := str(e.get("id", ""))
+		var look = e.get("look")
+		var lk := str(e.get("lk", ""))
+		if look is Dictionary and lk != "":
+			enemy_looks[id] = {"lk": lk, "look": look}
+		else:
+			enemy_looks.erase(id)
+			lk = ""
+		if enemies.has(id) and id != npc_edit_id:
+			var en: Dictionary = enemies[id]
+			if look is Dictionary and lk != "":
+				(en["node"] as Avatar).apply_look(look)
+				en["lk"] = lk
+			else:
+				# No usable look (a damaged flag): show its model, and don't ask again for that key.
+				(en["node"] as Avatar).use_fixed_model(Avatar.model_for_enemy(en["kind"], en["model"]))
+				en["lk"] = str(en.get("want_lk", ""))
+				enemy_looks.erase(id)
+
+
+# The GM dresses an NPC / enemy (Enemies panel "Body / outfit..."): the same
+# character editor; the changes show on the NPC itself. look = {} edits its own
+# look, or one picked from its name when it has none.
+func _edit_npc_look(id: String) -> void:
+	if not is_dm or possessing or not enemies.has(id) or look_editor.is_open():
+		return
+	npc_edit_id = id
+	var en: Dictionary = enemies[id]
+	var l: Dictionary = enemy_looks[id]["look"] if str(en.get("lk", "")) != "" and enemy_looks.has(id) else Avatar.default_look(str(en.get("name", "")))
+	preview_pending = l
+	preview_timer = 0.0
+	look_editor.open(l)
+	look_editor.set_status("Dressing %s. Save keeps it on this NPC for everyone." % str(en.get("name", "")))
+
+
+func _save_npc_look(l: Dictionary) -> void:
+	var id := npc_edit_id
+	var model := str(l.get("model", ""))
+	if model == "":
+		_send({"type": "enemy-look", "id": id, "look": l})
+	else:
+		models.upload(model, func(): _send({"type": "enemy-look", "id": id, "look": l}))
+	look_editor.close()
+	npc_edit_id = ""
+	preview_pending = null
+	if enemies.has(id):
+		enemies[id]["lk"] = "(saving)"  # the next positions bring the new key; then it is fetched
+		enemy_looks[id] = {"lk": "(saving)", "look": l}  # meanwhile reopening or Duplicate use the new look
+
+
+# Closes the editor without saving: the NPC looks as before.
+func _close_npc_edit() -> void:
+	var id := npc_edit_id
+	npc_edit_id = ""
+	preview_pending = null
+	look_editor.close()
+	if enemies.has(id):
+		var en: Dictionary = enemies[id]
+		if str(en.get("lk", "")) != "" and enemy_looks.has(id):
+			(en["node"] as Avatar).apply_look(enemy_looks[id]["look"])
+		else:
+			(en["node"] as Avatar).use_fixed_model(Avatar.model_for_enemy(en["kind"], en["model"]))
+			en["lk"] = ""
 
 
 # Players see only the name; the DM also sees HP.
@@ -2222,6 +2347,11 @@ func _hotbar_path(character: String) -> String:
 # Tab switches mouse-look on and off. Caught here, before the buttons: Godot
 # would otherwise spend Tab on moving keyboard focus between controls.
 func _input(event: InputEvent) -> void:
+	if npc_edit_id != "" and event is InputEventKey and event.pressed and not event.echo \
+			and event.physical_keycode == KEY_ESCAPE:
+		_close_npc_edit()  # the GM was dressing an NPC: Esc closes without saving
+		get_viewport().set_input_as_handled()
+		return
 	if not joined or not _playing() or look_editor.is_open() or not event is InputEventKey or not event.pressed \
 			or event.echo or event.physical_keycode != KEY_TAB:
 		return

@@ -122,6 +122,13 @@ static func height_scale(h) -> float:
 
 
 func setup(model_path: String, text: String) -> void:
+	use_fixed_model(model_path)
+	_add_label(text)
+
+
+# One of the ready-made models (an enemy's, or an NPC put back to it), not a look.
+func use_fixed_model(model_path: String) -> void:
+	last_look = null
 	var packed = load(model_path)
 	if packed is PackedScene:
 		var m: Node3D = packed.instantiate()
@@ -133,7 +140,8 @@ func setup(model_path: String, text: String) -> void:
 		# Not imported yet (open the project in the Godot editor once): plain cylinder.
 		push_warning("Couldn't load model " + model_path)
 		_fallback()
-	_add_label(text)
+	if label != null:
+		label.position.y = 1.25
 
 
 func _use_model(m: Node3D) -> void:
@@ -161,6 +169,9 @@ func _use_model(m: Node3D) -> void:
 
 
 func _fallback() -> void:
+	if model != null:
+		model.queue_free()
+	anim = null
 	var body := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 0.3
