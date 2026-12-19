@@ -4,6 +4,18 @@ These rules decide where every GM control lives, what it is called, and how
 keys behave. Any change to the GM menus must follow them. Rule 6 also covers
 the player screen.
 
+## 0. Start from the standards audit
+
+- Every new feature, and every change to an existing one, starts from
+  `docs/standards-audit.md`: read the section for that element, follow its
+  Convention and Target, and respect the approved decisions (D1-D7) at its end.
+- If a feature has no section there yet, first write down the convention of the
+  reference tools (Foundry, Baldur's Gate 3, The Sims 4, NWN toolset, Unity...)
+  for it in the audit, then build to it.
+- Where a rule below still describes today's layout and the audit's Target
+  differs, the Target is where the work is heading; the jobs J1-J16 in the
+  audit move the code there step by step.
+
 ## 1. One name per thing
 
 - Every control, panel and tool has exactly one name. The visible label and
@@ -18,9 +30,10 @@ the player screen.
 ## 2. Two modes, each with its own content
 
 - **Scene mode** holds the world: structure, textures, objects, light and
-  sound, the generator, sky and time.
+  sound, the generator, sky and time, and the authored markers saved with the
+  scene: triggers, checkpoints and spawns (decision D2).
 - **Play mode** holds what happens in the world: characters, enemies, Foundry
-  content, triggers, checkpoints, spawns and turns.
+  content and turns.
 - Only two panels appear in both modes: **Main** and **Keys**. Everything else
   belongs to exactly one mode and is hidden in the other.
 
@@ -51,6 +64,7 @@ Each panel is named after the thing it works on.
 | Light & Sound | Lights and sounds |
 | Generator | The scene generator |
 | World | Skybox and time of day |
+| Triggers | Triggers, checkpoints, spawns (moved from Play mode, D2) |
 
 **Play mode panels**
 
@@ -58,7 +72,6 @@ Each panel is named after the thing it works on.
 |---|---|
 | Enemies | Enemies; Play as (the selected enemy, or a player character clicked on the map) |
 | Content | Foundry content |
-| Triggers | Triggers, checkpoints, spawns |
 | Turns | Turn order |
 
 **Both modes**
@@ -70,14 +83,19 @@ Each panel is named after the thing it works on.
 
 ## 5. Tools open their own panel
 
-- Picking a tool opens that tool's panel in window 1 of the GM window slots.
+- Picking a tool activates it at once (Place is implied; Select is just another
+  tool) and opens that tool's settings in window 1 of the GM window slots
+  (later: the Inspector, audit §1.5).
 - A setting lives in the panel of the tool that uses it. It is placed there
   when the UI is built and is never moved to another panel while the game runs.
 - A setting that tools in several panels share (Brush size: Structure, Objects,
   Triggers) gets its own control in each of those panels; all of them show and
   set one shared value.
 - Every panel shown in a window slot can be closed.
-- F1 for the GM lists which panels can be put in each window slot.
+- F1 is Help: it shows the keys overlay for the current mode, for GM and
+  player (decision D1).
+- Panel management (which panels go in which dock or window slot, reset
+  layout, show light/sound icons) lives in the View menu, not on F1.
 
 ## 6. Hotkeys
 
@@ -105,27 +123,108 @@ Each panel is named after the thing it works on.
 
   If none applies, Esc does nothing.
 
+- The right mouse button never moves the camera, in either mode (decision
+  D3). Middle-drag orbits in both modes.
+- Camera keys are ignored while Ctrl is held, so Ctrl+S/D/A work.
+
 **Player:**
 
+- The mouse is captured on entering the world (decision D4). Holding Alt frees
+  it while held; Tab as a toggle is an option in Settings.
 - Esc does the first of these that applies, then stops:
   1. Close the top open window (look editor, character sheet, macro editor,
      sheet import).
-  2. Release the captured mouse.
+  2. Open the Game menu, which frees the cursor.
 - F4, only while the GM plays a character (Play as): back to the GM view.
   The same as the Return to GM button in the Character panel.
 
 ## 7. Undo
 
-- In Scene mode, Ctrl+Z (undo) and Ctrl+Y (redo) are the only undo and redo
-  keys.
+- In Scene mode, Ctrl+Z (undo) and Ctrl+Y or Ctrl+Shift+Z (redo) are the only
+  undo and redo keys.
 - Every Undo button in a Scene panel calls the same undo stack as Ctrl+Z. No
   panel keeps its own separate undo.
-- This rulebook sets no rule for undo in Play mode yet.
+- Every undo step carries an action label ("Undo Move 3 objects").
+- There is no undo in Play mode for now (decision D6). Ctrl+Z and Ctrl+Y do
+  nothing there, and the Undo/Redo menu items are disabled with a tooltip:
+  "No undo in Play mode".
+
+## 8. Hotkey table
+
+The target key map, from `docs/standards-audit.md` §2 with decisions D1-D7
+applied. New keys use exactly these meanings; a key not listed here needs a
+row added before it is used. All keys become named, rebindable actions in one
+registry (audit job J1); Alt actions must be rebindable because some Linux
+window managers take Alt.
+
+**Global**
+
+| Key | Action |
+|---|---|
+| F1 | Help / keys overlay |
+| Esc | GM: cancel, then Select, then deselect, then close popup. Player: close window, then Game menu |
+| Ctrl+Z / Ctrl+Y, Ctrl+Shift+Z | Undo / Redo (Scene mode only; disabled in Play mode, D6) |
+| F2 | Cycle graphics quality (also in Settings) |
+
+**GM, both modes**
+
+| Key | Action |
+|---|---|
+| Tab | Scene / Play |
+| WASD / arrows, Shift | Pan, fast pan (ignored while Ctrl is held) |
+| Q / E | Rotate camera 45° |
+| Middle-drag | Orbit (right button never moves the camera, D3) |
+| Wheel | Zoom toward cursor |
+| F / Home | Frame selection / reset view |
+| Del / Backspace | Delete selection |
+| R / Shift+R | Rotate +90° / -90° (same direction everywhere) |
+| Ctrl+A, Ctrl+D, Ctrl+C, Ctrl+V | Select all, duplicate, copy, paste at cursor |
+| Ctrl+G / Ctrl+Shift+G | Group / Ungroup |
+| Ctrl+F | Focus Library search |
+| Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S | New / Open / Save / Save as |
+
+**GM, Scene mode only**
+
+| Key | Action |
+|---|---|
+| 1 / 2 / 3 | Select / Place / Paint |
+| Left click / drag | Use tool; ground-drag moves the selection, a height handle raises it (D7) |
+| Right click | Remove (Place), copy texture (Paint), deselect (Select) |
+| Alt (hold) | No snapping |
+| Alt+click (Paint) | Fill whole wall |
+| PgUp / PgDn | Build level up / down |
+| Shift+PgUp / Shift+PgDn | Move selection one level |
+| Shift+wheel / Ctrl+wheel | Resize object / rotate 15° |
+| Enter | Finish polygon |
+
+**GM, Play mode only**
+
+| Key | Action |
+|---|---|
+| Right click | Move to ground / attack player (click only, no drag) |
+| T / N | Turn-based on/off / Next turn |
+| F4 | Return from Play as |
+
+**Player**
+
+| Key | Action |
+|---|---|
+| WASD; arrows | Move; arrows mirror WASD (setting: arrows turn) |
+| Mouse | Look (captured by default, D4) |
+| Alt (hold) / Tab | Free cursor while held / toggle (Tab is a Settings option) |
+| Left click | Attack at crosshair |
+| E | Use / take |
+| 1-0 | Hotbar |
+| C / V / M | Sheet / Appearance / Macros |
+| Enter / Shift+Backspace | End turn / Reset turn |
+| F4 | Return to GM (Play as) |
 
 ## How to add a new control
 
-1. **Mode:** decide whether it belongs to Scene or Play. Only Main and Keys
-   are in both modes.
+0. **Standards:** read the element's section in `docs/standards-audit.md`
+   and build to its Convention and Target (rule 0).
+1. **Mode:** decide whether it belongs to Scene or Play (rule 2). Only Main
+   and Keys are in both modes.
 2. **Panel:** find the panel whose noun it works on (rule 4). If it is a
    setting for a tool, it goes in that tool's panel (rule 5).
 3. **Name:** give it one label and an id that says the same thing. Check that
@@ -133,11 +232,12 @@ Each panel is named after the thing it works on.
 4. **Placement:** create it in the owning panel's build code. Never move it to
    another panel at runtime.
 5. **Tool:** if it is a tool, picking it must open its panel in window 1.
-6. **Hotkey:** if it has one, make sure the key has no other meaning in that
-   mode. Check the mode, and check that no text field has focus. Add it to the
-   hotkey help.
-7. **Undo:** if it changes the scene, push the change onto the shared undo
-   stack. An Undo button must call that same stack.
+6. **Hotkey:** if it has one, it must match the hotkey table (rule 8), or get
+   a new row there first. Check the mode, and check that no text field has
+   focus. Add it to the hotkey help.
+7. **Undo:** if it changes the scene, push the change, with an action label,
+   onto the shared undo stack. An Undo button must call that same stack. Play
+   mode has no undo (D6).
 8. **No duplicates:** do not add another Save or Show-to-players action. Those
    live only in the File menu.
 9. **No hard-coding:** nothing specific to one game system, and no generated

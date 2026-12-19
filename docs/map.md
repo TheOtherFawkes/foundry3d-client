@@ -1,7 +1,9 @@
 # UI map
 
 Where each part of the game's UI is built. The rules for the GM menus are in
-`docs/ui-rules.md`.
+`docs/ui-rules.md`. The target for every element (conventions, layout, keys,
+build jobs J1-J16) is in `docs/standards-audit.md`; start every new feature
+there. "Target" notes below say where a job moves a part.
 
 ## Shared
 
@@ -9,13 +11,22 @@ Where each part of the game's UI is built. The rules for the GM menus are in
   and bottom), floating panels, the F1 menu, the saved layout
   (`user://ui/layout.json`), and the GM's four side windows (window 1 follows
   what the GM is doing, windows 2-4 are picked; the x closes a window).
+  Target: panel management moves to the View menu and F1 becomes Help (D1);
+  tool palette, Inspector and Library replace the window slots (J7).
+- Target, new `client/input_actions.gd` (J1): the one registry of named,
+  rebindable actions; drives the Keys panel, the F1 Help overlay, tooltips
+  and Settings > Controls.
+- Target, new `client/settings.gd` (J2): Settings screen (Graphics, Audio,
+  Controls with rebinding, Interface) and the player's Game menu (Esc).
 
 ## Player
 
 - `client/main.gd`: the launch screens (server, role, user), the player's own
   panels (Character, Messages, Keys), mouse-look and the player's hotkeys.
   Creates the DM layer for a GM. Play as: the GM plays a token in first person
-  with the player screen (Return to GM button, F4).
+  with the player screen (Return to GM button, F4). Target: one Connect /
+  Sign in flow where the role comes from the Foundry account (D5, J12); mouse
+  captured on entering the world, Esc opens the Game menu (D4, J14).
 - `client/sheet.gd`: the character sheet (C) and the hotbar.
 - `client/sheet_import.gd`: the Import sheet window (PDF or JSON).
 - `client/char_creator.gd`: the Characters window (Characters... button in the
@@ -29,15 +40,21 @@ Where each part of the game's UI is built. The rules for the GM menus are in
   Paint, File menu, scene name, saved scenes), Main panel, Paint panel,
   Objects panel, Enemies (with Play as), Triggers, Turns and Keys panels; the
   GM hotkeys and the scene's undo stack. suspend()/resume() keep the GM view
-  as it was while the GM plays a character.
+  as it was while the GM plays a character. Target: Triggers panel,
+  checkpoints and spawns move to Scene mode (D2, J15); right button never
+  moves the camera (D3, J3); no undo in Play mode (D6); File/Edit/View/Help
+  menus and the editing/shown status chip (J6); Main panel removed (J7).
 - `client/dm_builder.gd`: the Structure panel (Room, Walls, Doors / Windows,
   Stairs, Roof, Floor, Terrain and their settings, wall type), the wall faces
   section of the Paint panel, and the World panel (skybox, time of day).
+  Target: selection moves with ground-drag plus a height handle, no full
+  gizmo (D7, J5).
 - `client/dm_fx.gd`: the Light & Sound panel.
 - `client/dm_generator.gd`: the Generator panel.
 - `client/dm_content.gd`: the Content panel (the game system's items and
   creatures from Foundry; New item).
 - `client/dm_npc.gd`: the New NPC dialog (Main in Play mode, and the Enemies
-  panel).
+  panel). Target: Enemies, New NPC and Content > Creatures merge into one
+  Creatures library with a "New creature..." button (J8).
 - `client/asset_upload.gd`: the "From my computer..." uploads of pictures and
   sounds.
