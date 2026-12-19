@@ -5,7 +5,7 @@
 2. Press **Join as Player**, paste the Foundry address your host sent you (like `http://12.34.56.78:30000`) and press **Connect**.
 3. Pick your user, type its password if it has one, and press **Join**.
 
-Keys: mouse looks around, W/S walk, A/D step sideways, Tab frees the mouse for buttons, C character sheet, V change your look, F1 panels, 1–0 hotbar.
+Keys: mouse looks around, W/S walk, A/D step sideways, Tab frees the mouse for buttons, C character sheet, V change your look, 1–0 hotbar, E use, Enter end turn, Shift+Backspace reset turn. F1 shows every key; the Panels button shows, hides or moves panels.
 
 If it can't connect, open the same address in your web browser. If the browser can't reach Foundry either, the host needs to make Foundry reachable from the internet, the same as for normal Foundry play.
 

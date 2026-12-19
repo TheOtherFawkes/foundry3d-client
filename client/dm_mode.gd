@@ -40,6 +40,7 @@ const DmGenerator := preload("res://dm_generator.gd")
 const DmFx := preload("res://dm_fx.gd")
 const Areas := preload("res://areas.gd")
 const AssetUpload := preload("res://asset_upload.gd")
+const InputActions := preload("res://input_actions.gd")
 
 var send: Callable             # set by main: sends a message to the rules bot
 var panels                     # set by main: the UI panel manager (ui_panels.gd)
@@ -434,7 +435,7 @@ func on_message(msg: Dictionary) -> void:
 			turn_on = bool(msg.get("active", false))
 			var tc = msg.get("current", {})
 			turn_enemy = str(tc.get("id", "")) if turn_on and tc is Dictionary and str(tc.get("kind", "")) == "enemy" else ""
-			turn_button.text = ("End" if turn_on else "Start") + " turn-based (T)"
+			turn_button.text = ("End" if turn_on else "Start") + " turn-based (%s)" % InputActions.key_text("turn_toggle")
 			if turn_on:
 				var cur = msg.get("current", {})
 				var who := str(cur.get("name", "?")) if cur is Dictionary else "?"
@@ -558,9 +559,9 @@ func _build_ui() -> void:
 	turn_label = _label(box, "Turn-based mode: off")
 	var trow := HBoxContainer.new()
 	box.add_child(trow)
-	turn_button = _button(trow, "Start turn-based (T)", _on_turn_toggle)
-	turn_button.tooltip_text = "Everyone acts in Foundry's combat order, with limited movement per turn. T toggles."
-	_button(trow, "Next turn (N)", _on_turn_next).tooltip_text = "End the current turn and pass to the next in order."
+	turn_button = _button(trow, "Start turn-based (%s)" % InputActions.key_text("turn_toggle"), _on_turn_toggle)
+	turn_button.tooltip_text = "Everyone acts in Foundry's combat order, with limited movement per turn. %s toggles." % InputActions.key_text("turn_toggle")
+	_button(trow, "Next turn (%s)" % InputActions.key_text("turn_next"), _on_turn_next).tooltip_text = "End the current turn and pass to the next in order."
 	panels.register(box.get_parent().get_parent(), "dm.turns", "Turns", box)
 	panels.set_hint("dm.turns", "Play mode")
 
@@ -711,8 +712,9 @@ func _build_top_bar() -> void:
 	row.add_theme_constant_override("separation", 6)
 	bar.add_child(row)
 	var mgroup := ButtonGroup.new()
-	for m in [[true, "Scene", "Edit the world: structure, paint, objects, light and sound, generator, sky and time. Players don't see changes until you show the scene to them. (Tab switches)"],
-			[false, "Play", "Run the game: enemies, Foundry content, triggers, turns. (Tab switches)"]]:
+	var switch_key := InputActions.key_text("mode_switch")
+	for m in [[true, "Scene", "Edit the world: structure, paint, objects, light and sound, generator, sky and time. Players don't see changes until you show the scene to them. (%s switches)" % switch_key],
+			[false, "Play", "Run the game: enemies, Foundry content, triggers, turns. (%s switches)" % switch_key]]:
 		var mb := Button.new()
 		mb.text = m[1]
 		mb.tooltip_text = m[2]
@@ -753,6 +755,8 @@ func _build_top_bar() -> void:
 		pop.set_item_tooltip(pop.item_count - 1, it[2])
 	pop.id_pressed.connect(_on_file_menu)
 	row.add_child(file)
+	var panels_button := _button(row, "Panels", func(): panels.toggle_menu())
+	panels_button.tooltip_text = "Show, hide or move the panels, or reset the layout (moves to the View menu later)"
 	_label(row, "Name")
 	name_edit = LineEdit.new()
 	name_edit.tooltip_text = "The scene's name. File > Save scene saves under it."
@@ -838,22 +842,7 @@ func _set_edit_mode(on: bool) -> void:
 	if mode_buttons.has(on):
 		mode_buttons[on].button_pressed = true
 	if keys_label != null:
-		var cam := "WASD/arrows: move camera (Shift: faster)   Wheel: zoom\n"
-		keys_label.text = ("Tab: Play mode   F1: show/hide panels\n" + cam
-			+ "Middle drag: turn and tilt the camera\n"
-			+ "Left click/drag: use the tool   Right click: remove\n"
-			+ "R: turn (Select: the picked things; Place: the next object or effect)\n"
-			+ "Delete / Backspace: remove the picked   Ctrl+Z / Ctrl+Y: undo / redo\n"
-			+ "Esc: cancel, then back to Select, then deselect, then close F1\n"
-			+ "Keys do nothing while you type in a box. Hover a button to see what it does") if on else \
-			("Tab: Scene mode   F1: show/hide panels\n" + cam
-			+ "Right drag (or middle drag): turn and tilt the camera\n"
-			+ "Click an enemy: select (Shift: add)   Drag on the ground: box select\n"
-			+ "Click a player: pick (for Play as)   F4: back to the GM view\n"
-			+ "Right click the ground: move there   Right click a player: attack\n"
-			+ "Drag an enemy: put it somewhere   R: turn   Delete / Backspace: remove\n"
-			+ "T: turn-based on/off   N: next turn\n"
-			+ "Esc: cancel, then back to Select, then deselect, then close F1")
+		keys_label.text = InputActions.help_text("gm_scene" if on else "gm_play")  # from the action registry (F1 shows the same)
 	# The Main panel shows the layer in use; tools come back as they were.
 	if build_box != null:
 		build_box.visible = on
@@ -956,11 +945,13 @@ func _on_new() -> void:
 func _builder_input(event: InputEvent) -> bool:
 	if event is InputEventKey and event.pressed and not event.echo:
 		# Only keys that can change the scene get an undo copy (not WASD panning).
-		var edits: bool = event.physical_keycode in [KEY_DELETE, KEY_BACKSPACE, KEY_ENTER, KEY_KP_ENTER, KEY_R, KEY_G] \
-				or event.ctrl_pressed or event.meta_pressed
+		var edits := false
+		for a in ["delete", "finish_shape", "rotate", "group", "ungroup"]:
+			if event.is_action_pressed(a):
+				edits = true
 		if edits:
 			undo_mark()
-		var used: bool = builder.key(tool, event.physical_keycode, event.ctrl_pressed or event.meta_pressed)
+		var used: bool = builder.key(tool, event)
 		if edits:
 			undo_commit()
 		return used
@@ -1188,21 +1179,16 @@ func _update_preview(screen: Vector2) -> void:
 # otherwise use Tab to move focus between controls, so the switch silently did
 # nothing (the owner saw the enemy panel "not appear" until a restart).
 func _input(event: InputEvent) -> void:
-	if not active or not event is InputEventKey or not event.pressed or event.echo \
-			or event.physical_keycode != KEY_TAB:
+	if not active or not event.is_action_pressed("mode_switch"):
 		return
-	if _typing_in_field():
+	if InputActions.is_typing(self):
 		return  # typing: Tab belongs to the text box
 	get_viewport().gui_release_focus()
 	_set_edit_mode(not edit_mode)
 	get_viewport().set_input_as_handled()
 
 
-# True while the keyboard is in a text field (a LineEdit, TextEdit or SpinBox):
-# then no GM hotkey fires.
-func _typing_in_field() -> bool:
-	var f := get_viewport().gui_get_focus_owner()
-	return f is LineEdit or f is TextEdit or f is SpinBox
+# The typing guard (no GM hotkey while a text field has focus) is InputActions.is_typing().
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -1219,10 +1205,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if edit_mode and stamp != null and _stamp_input(event):
 		get_viewport().set_input_as_handled()
 		return
-	if not edit_mode and event is InputEventKey and event.pressed and not event.echo \
-			and (event.physical_keycode == KEY_T or event.physical_keycode == KEY_N) \
-			and not _typing_in_field():
-		if event.physical_keycode == KEY_T:
+	if not edit_mode and (event.is_action_pressed("turn_toggle") or event.is_action_pressed("turn_next")) \
+			and not InputActions.is_typing(self):
+		if event.is_action_pressed("turn_toggle"):
 			_on_turn_toggle()
 		else:
 			_on_turn_next()
@@ -1238,19 +1223,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		zoom = clampf(zoom, ZOOM_MIN, ZOOM_MAX)
 		_update_camera()
 		_update_preview(event.position)
-	elif edit_mode and tool in DmBuilder.TOOLS and not _typing_in_field() \
+	elif edit_mode and tool in DmBuilder.TOOLS and not InputActions.is_typing(self) \
 			and _builder_input(event):
 		get_viewport().set_input_as_handled()
-	elif edit_mode and event is InputEventKey and event.pressed and not event.echo \
-			and event.physical_keycode in [KEY_DELETE, KEY_BACKSPACE] and not _typing_in_field():
+	elif edit_mode and event.is_action_pressed("delete") and not InputActions.is_typing(self):
 		undo_mark()
 		builder.delete_selection()  # Select handles its own keys above; this covers every other Scene tool
 		undo_commit()
 		get_viewport().set_input_as_handled()
-	elif (edit_mode or _play_marking()) and event is InputEventKey and event.pressed and not event.echo \
-			and event.physical_keycode == KEY_ESCAPE and not _typing_in_field():
+	elif (edit_mode or _play_marking()) and event.is_action_pressed("cancel") and not InputActions.is_typing(self):
 		# Esc, one step at a time: (a tool cancels its own action above) back to
-		# Select, then (Select deselects above) close the F1 menu.
+		# Select, then (Select deselects above) close the panel menu.
 		if edit_mode and tool != "select":
 			_set_tool("select")
 		elif not edit_mode:
@@ -1260,8 +1243,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			return
 		get_viewport().set_input_as_handled()
-	elif edit_mode and tool in ["objects", "effect"] and event is InputEventKey and event.pressed and not event.echo \
-			and event.physical_keycode == KEY_R and not _typing_in_field():
+	elif edit_mode and tool in ["objects", "effect"] and event.is_action_pressed("rotate") and not InputActions.is_typing(self):
 		# Place cursor: R turns the next object or effect (Select turns the picked things above).
 		if tool == "objects":
 			_turn_object()
@@ -1324,20 +1306,20 @@ func _process(delta: float) -> void:
 	if edit_mode and tool == "terrain" and painting != 0:
 		_terrain_stroke(delta)
 	# Don't pan while the DM is typing (a scene name, a script, a number).
-	if _typing_in_field():
+	if InputActions.is_typing(self):
 		return
 	var dir := Vector3.ZERO
-	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):
+	if Input.is_action_pressed("pan_forward"):
 		dir.z -= 1
-	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN):
+	if Input.is_action_pressed("pan_back"):
 		dir.z += 1
-	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):
+	if Input.is_action_pressed("pan_left"):
 		dir.x -= 1
-	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):
+	if Input.is_action_pressed("pan_right"):
 		dir.x += 1
 	if dir != Vector3.ZERO:
-		# Forward is where the camera faces; Shift moves faster.
-		var speed := PAN_SPEED * (FAST_PAN if Input.is_physical_key_pressed(KEY_SHIFT) else 1.0)
+		# Forward is where the camera faces; the fast-pan key (Shift) moves faster.
+		var speed := PAN_SPEED * (FAST_PAN if Input.is_action_pressed("pan_fast") else 1.0)
 		focus += dir.normalized().rotated(Vector3.UP, cam_yaw) * speed * (zoom / ZOOM_DEFAULT) * delta
 		_update_camera()
 		_update_preview(get_viewport().get_mouse_position())
@@ -1461,7 +1443,7 @@ func _build_enemy_ui() -> void:
 	_button(crow, "Deselect", func(): _set_selection([]))
 	var prow := HBoxContainer.new()
 	box.add_child(prow)
-	_button(prow, "Play as", _on_play_as).tooltip_text = "Play the selected enemy, or the player character you clicked, in first person. Return to GM (F4) comes back."
+	_button(prow, "Play as", _on_play_as).tooltip_text = "Play the selected enemy, or the player character you clicked, in first person, in the scene the players see. Return to GM (%s) comes back." % InputActions.key_text("return_gm")
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	_button(row, "Duplicate", _on_duplicate)
@@ -1569,6 +1551,18 @@ func sync_loot() -> void:
 		view.set_loot(content.loot if shown_scene != "" and loaded_scene == shown_scene else [])
 
 
+# Back from Play as: the GM's own copy of the scene, exactly as it was left
+# (the same steps as an undo restoring a snapshot).
+func restore_view(data: Dictionary, level: float) -> void:
+	builder.clear_selection()
+	view.load_data(data)
+	view.edit_level = level
+	builder.sync_sky()
+	fx_panel.sync()
+	_redraw_logic()
+	sync_loot()
+
+
 func _gm_status(text: String) -> void:
 	sel_label.text = text
 
@@ -1605,9 +1599,9 @@ func _on_play_as() -> void:
 # Mouse and keys on the map in GM mode, like a strategy game. Returns true if used.
 func _gm_input(event: InputEvent) -> bool:
 	if event is InputEventKey and event.pressed and not event.echo:
-		if _typing_in_field():
+		if InputActions.is_typing(self):
 			return false
-		if event.physical_keycode == KEY_R:
+		if event.is_action_pressed("rotate"):
 			if not _can_edit_enemies():
 				return true
 			place_rot = wrapf(place_rot - PI / 2.0, -PI, PI)
@@ -1617,11 +1611,11 @@ func _gm_input(event: InputEvent) -> bool:
 				_send_move(selected_id, Vector2i(roundi(t.x), roundi(t.z)),
 					wrapf(float(en["rot"]) - PI / 2.0, -PI, PI))
 			return true
-		if event.physical_keycode in [KEY_DELETE, KEY_BACKSPACE]:
+		if event.is_action_pressed("delete"):
 			_on_delete()
 			return true
-		if event.physical_keycode == KEY_ESCAPE:
-			# One step at a time: cancel, back to Select, deselect, close F1.
+		if event.is_action_pressed("cancel"):
+			# One step at a time: cancel, back to Select, deselect, close the panel menu.
 			if target_mode:
 				target_mode = false
 				_gm_status("Attack cancelled.")
@@ -1688,7 +1682,7 @@ func _gm_input(event: InputEvent) -> bool:
 			var hit := _enemy_near(p)
 			if hit == "":
 				var pid := _player_near(p)
-				if pid != "" and not event.shift_pressed:
+				if pid != "" and not Input.is_action_pressed("select_add"):
 					# A player character: picked alone (for Play as).
 					_set_selection([])
 					selected_player = pid
@@ -1696,7 +1690,7 @@ func _gm_input(event: InputEvent) -> bool:
 					return true
 				box_start = event.position  # a selection box (or a click on nothing)
 				return true
-			if event.shift_pressed:
+			if Input.is_action_pressed("select_add"):
 				var sel := selection.duplicate()
 				if sel.has(hit):
 					sel.erase(hit)
@@ -1711,7 +1705,7 @@ func _gm_input(event: InputEvent) -> bool:
 				drag_cell = _cell_of(p)
 			return true
 		elif box_start != null:
-			_finish_box(event.position, event.shift_pressed)
+			_finish_box(event.position, Input.is_action_pressed("select_add"))
 			return true
 		elif dragging:
 			dragging = false
@@ -1724,7 +1718,7 @@ func _gm_input(event: InputEvent) -> bool:
 			return true
 	if event is InputEventMouseMotion and box_start != null:
 		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-			_finish_box(event.position, Input.is_key_pressed(KEY_SHIFT))
+			_finish_box(event.position, Input.is_action_pressed("select_add"))
 			return true
 		var r := Rect2(box_start, Vector2.ZERO).expand(event.position)
 		box_rect.position = r.position
@@ -2886,7 +2880,7 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 
 
 func _scope() -> int:
-	if Input.is_key_pressed(KEY_CTRL):
+	if Input.is_action_pressed("paint_room"):
 		return 2
 	return maxi(scope_list.selected, 0) if scope_list != null else 0
 
@@ -3228,13 +3222,12 @@ func undo_commit(keep_open := false) -> void:
 
 
 func _undo_input(event: InputEvent) -> bool:
-	if not (event is InputEventKey and event.pressed and (event.ctrl_pressed or event.meta_pressed)):
+	# Redo is checked first: Ctrl+Shift+Z also matches Ctrl+Z. Held keys repeat, as before.
+	var redo := event.is_action_pressed("redo", true)
+	if not redo and not event.is_action_pressed("undo", true):
 		return false
-	if _typing_in_field():
+	if InputActions.is_typing(self):
 		return false  # the text box's own undo
-	var redo: bool = event.physical_keycode == KEY_Y or (event.physical_keycode == KEY_Z and event.shift_pressed)
-	if event.physical_keycode != KEY_Z and not redo:
-		return false
 	undo_step(redo)
 	return true
 
@@ -3288,12 +3281,12 @@ func _stamp_input(event: InputEvent) -> bool:
 	if event is InputEventMouseMotion:
 		_show_stamp(event.position)
 		return false
-	if event is InputEventKey and event.pressed and not event.echo and not _typing_in_field():
-		if event.physical_keycode == KEY_R:
+	if event is InputEventKey and not InputActions.is_typing(self):
+		if event.is_action_pressed("rotate"):
 			stamp_turns = (stamp_turns + 1) % 4
 			_show_stamp(get_viewport().get_mouse_position())
 			return true
-		if event.physical_keycode == KEY_ESCAPE:
+		if event.is_action_pressed("cancel"):
 			_stop_stamp()
 			return true
 	if event is InputEventMouseButton and event.pressed:

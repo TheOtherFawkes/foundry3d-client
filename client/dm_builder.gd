@@ -625,7 +625,7 @@ func press(tool: String, p: Vector3, right: bool) -> void:
 				if view.remove_line(view.line_at(Vector2(p.x, p.z), 0.5)):
 					view.prune_doors()
 			else:
-				line_from = q if not Input.is_key_pressed(KEY_SHIFT) else Vector2(p.x, p.z)
+				line_from = q if not Input.is_action_pressed("no_snap") else Vector2(p.x, p.z)
 		"select":
 			_select_press(p, right)
 		"stairs":
@@ -691,7 +691,7 @@ func motion(tool: String, p: Vector3) -> void:
 		else:
 			roofing = 0
 	elif tool == "walls" and line_from != null:
-		var to: Vector2 = q if not Input.is_key_pressed(KEY_SHIFT) else Vector2(p.x, p.z)
+		var to: Vector2 = q if not Input.is_action_pressed("no_snap") else Vector2(p.x, p.z)
 		_show_outline(PackedVector2Array([line_from]), to, false)
 	elif tool == "select":
 		_select_motion(p)
@@ -702,7 +702,7 @@ func motion(tool: String, p: Vector3) -> void:
 func release(tool: String, p: Vector3) -> void:
 	roofing = 0
 	if tool == "walls" and line_from != null:
-		var to: Vector2 = _snap(p) if not Input.is_key_pressed(KEY_SHIFT) else Vector2(p.x, p.z)
+		var to: Vector2 = _snap(p) if not Input.is_action_pressed("no_snap") else Vector2(p.x, p.z)
 		if view.add_line(line_from, to, height_spin.value, dm._new_spec("wall"), _bump(), _style()):
 			dm._status("Wall added.")
 		line_from = null
@@ -728,17 +728,17 @@ func release(tool: String, p: Vector3) -> void:
 			_finish(shape)
 
 
-# Enter closes a polygon, Esc cancels.
-func key(tool: String, keycode: int, ctrl: bool) -> bool:
+# Enter (finish_shape) closes a polygon, Esc (cancel) cancels.
+func key(tool: String, event: InputEvent) -> bool:
 	if tool == "select":
-		return _select_key(keycode, ctrl)
+		return _select_key(event)
 	if tool != "room":
 		return false
-	if keycode == KEY_ENTER or keycode == KEY_KP_ENTER:
+	if event.is_action_pressed("finish_shape"):
 		if poly.size() >= 3:
 			_finish(poly)
 		return true
-	if keycode == KEY_ESCAPE and (poly.size() > 0 or drag_from != null):
+	if event.is_action_pressed("cancel") and (poly.size() > 0 or drag_from != null):
 		cancel()
 		return true
 	return false  # Ctrl+Z is the general undo (dm_mode.gd)
@@ -957,7 +957,7 @@ func _select_press(p: Vector3, right: bool) -> void:
 		clear_selection()
 		return
 	var found: Variant = _pick(p)
-	var shift := Input.is_key_pressed(KEY_SHIFT)
+	var shift := Input.is_action_pressed("select_add")
 	if found == null:
 		if not shift:
 			clear_selection()
@@ -1172,30 +1172,29 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2) -> void:
 	_show_marks()
 
 
-func _select_key(keycode: int, ctrl: bool) -> bool:
-	match keycode:
-		KEY_DELETE, KEY_BACKSPACE:
-			delete_selection()
-			return true
-		KEY_ESCAPE:
-			if sel.is_empty():
-				return false  # nothing picked: Esc goes on to its next step
-			clear_selection()
-			return true
-		KEY_R:
-			if sel.is_empty():
-				return false
-			_take_snapshot()
-			_move_by(Vector2.ZERO, PI / 2.0, _snap(_centre()))
-			_take_snapshot()
-			return true
-		KEY_G:
-			if ctrl:
-				if Input.is_key_pressed(KEY_SHIFT):
-					unlock_selection()
-				else:
-					lock_selection()
-				return true
+func _select_key(event: InputEvent) -> bool:
+	if event.is_action_pressed("delete"):
+		delete_selection()
+		return true
+	if event.is_action_pressed("cancel"):
+		if sel.is_empty():
+			return false  # nothing picked: Esc goes on to its next step
+		clear_selection()
+		return true
+	if event.is_action_pressed("rotate"):
+		if sel.is_empty():
+			return false
+		_take_snapshot()
+		_move_by(Vector2.ZERO, PI / 2.0, _snap(_centre()))
+		_take_snapshot()
+		return true
+	# Ungroup first: Ctrl+Shift+G also matches Ctrl+G.
+	if event.is_action_pressed("ungroup"):
+		unlock_selection()
+		return true
+	if event.is_action_pressed("group"):
+		lock_selection()
+		return true
 	return false
 
 

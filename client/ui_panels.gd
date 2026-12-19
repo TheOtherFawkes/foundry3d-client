@@ -21,6 +21,7 @@ extends CanvasLayer
 # the DM picks in their title menu. Saved per role in the layout file ("slots").
 
 const SAVE_PATH := "user://ui/layout.json"
+const InputActions := preload("res://input_actions.gd")
 const GRIP_COLOR := Color(0.8, 0.8, 0.85)
 const PANEL_COLOR := Color(0.13, 0.13, 0.15)
 const DOCK_COLOR := Color(0.07, 0.07, 0.08)
@@ -44,6 +45,9 @@ var zones := {}                # side -> ColorRect shown while dragging
 var dock_layer: CanvasLayer
 var menu: PanelContainer
 var menu_list: GridContainer
+var help: PanelContainer        # the F1 Help overlay (keys for the current mode)
+var help_label: Label
+var help_mode: Callable        # set by main: returns "player", "gm_scene" or "gm_play"
 var drag_id := ""
 var drag_offset := Vector2.ZERO
 var drag_from := Vector2.ZERO  # where the grip was pressed
@@ -154,7 +158,7 @@ func _build_menu() -> void:
 	box.add_theme_constant_override("separation", 8)
 	menu.add_child(box)
 	var title := Label.new()
-	title.text = "UI PANELS (F1)\nTick to show; pick where each one goes. You can also drag a panel by\nits title to a screen edge (dock) or anywhere else (floating)."
+	title.text = "PANELS\nTick to show; pick where each one goes. You can also drag a panel by\nits title to a screen edge (dock) or anywhere else (floating)."
 	box.add_child(title)
 	var docks_row := HBoxContainer.new()
 	box.add_child(docks_row)
@@ -198,7 +202,7 @@ func register(panel: Control, id: String, title: String, grip_parent: Container,
 	grip.add_theme_font_size_override("font_size", 13)
 	grip.tooltip_text = ("Drag to move" if id in NO_DOCK else
 			"Drag to move: to a screen edge to dock it, anywhere else to float") \
-			+ ("; – hides it (F1 brings it back)" if hideable else "")
+			+ ("; – hides it (the Panels button brings it back)" if hideable else "")
 	grip.gui_input.connect(_on_grip_input.bind(id))
 	if grip_parent is VBoxContainer:
 		var row := HBoxContainer.new()
@@ -209,14 +213,14 @@ func register(panel: Control, id: String, title: String, grip_parent: Container,
 			var x := _button(row, "–", func(): _set_hidden(id, true))
 			x.flat = true
 			x.add_theme_font_size_override("font_size", 12)
-			x.tooltip_text = "Hide (F1 brings it back)"
+			x.tooltip_text = "Hide (the Panels button brings it back)"
 		grip_parent.add_child(row)
 		grip_parent.move_child(row, 0)
 		grip_node = row
 	else:
 		grip.text = "::"
 		grip.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		grip.tooltip_text = title + ": drag to move" + (" (F1 to hide)" if hideable else "")
+		grip.tooltip_text = title + ": drag to move" + (" (Panels to hide)" if hideable else "")
 		grip_parent.add_child(grip)
 		grip_parent.move_child(grip, 0)
 	var dock := "float"
@@ -284,6 +288,38 @@ func toggle_menu() -> void:
 	menu.visible = not menu.visible
 	if menu.visible:
 		_rebuild_menu()
+
+
+# F1: the keys of the current mode, from the action registry (input_actions.gd).
+func toggle_help() -> void:
+	if help == null:
+		_build_help()
+	help.visible = not help.visible
+	if help.visible:
+		var m: String = help_mode.call() if help_mode.is_valid() else "player"
+		help_label.text = "KEYS  (%s or %s closes this)\n\n%s" % [InputActions.key_text("help"),
+				InputActions.key_text("cancel"), InputActions.help_text(m)]
+
+
+func help_open() -> bool:
+	return help != null and help.visible
+
+
+func _build_help() -> void:
+	help = PanelContainer.new()
+	help.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
+	help.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	help.grow_vertical = Control.GROW_DIRECTION_BOTH
+	help.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.1, 0.1, 0.12, 0.95)
+	bg.set_corner_radius_all(4)
+	bg.set_content_margin_all(16)
+	help.add_theme_stylebox_override("panel", bg)
+	add_child(help)
+	help_label = Label.new()
+	help.add_child(help_label)
+	help.visible = false
 
 
 func set_dock_enabled(side: String, on: bool) -> void:
@@ -443,10 +479,11 @@ func _process(_delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F1 \
-			and not (get_viewport().gui_get_focus_owner() is LineEdit or get_viewport().gui_get_focus_owner() is TextEdit \
-			or get_viewport().gui_get_focus_owner() is SpinBox):
-		toggle_menu()
+	if event.is_action_pressed("help") and not InputActions.is_typing(self):
+		toggle_help()
+		get_viewport().set_input_as_handled()
+	elif help_open() and event.is_action_pressed("cancel") and not InputActions.is_typing(self):
+		help.visible = false
 		get_viewport().set_input_as_handled()
 	elif drag_id != "" and event is InputEventMouseMotion:
 		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):

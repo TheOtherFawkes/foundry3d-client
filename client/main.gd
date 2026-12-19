@@ -23,6 +23,7 @@ const CharCreator := preload("res://char_creator.gd")
 const CustomModels := preload("res://custom_models.gd")
 const Parts := preload("res://character_parts.gd")
 const BotRunner := preload("res://bot_runner.gd")
+const InputActions := preload("res://input_actions.gd")
 const LAUNCH_FILE := "user://launch.cfg"  # last URL, GM/bot user names and passwords per server
 
 const MOVE_SPEED := 4.0        # grid squares per second
@@ -101,6 +102,8 @@ var possessing := false        # "Play as": the GM plays a token in first person
 var possess_id := ""           # the token played
 var possess_enemy := false     # true: an enemy token; false: a joined player's character
 var possess_owner := ""        # that character's player (user id), "" for an enemy
+var gm_scene_copy = null       # Play as: the GM's working copy of the scene, restored on return
+var gm_scene_level := 0.0      # and the level the GM was building on
 var gm_return_button: Button   # player HUD: back to the GM view (also F4)
 var warn_dialog: AcceptDialog  # "the player controls this character too" (dismissible)
 var start_check := false       # check our start spot once the scene has loaded
@@ -166,6 +169,7 @@ var roll_label: Label
 
 
 func _ready() -> void:
+	InputActions.setup()  # named key actions first: every panel and hotkey uses them
 	link = FoundryLink.new()
 	add_child(link)
 	link.users_received.connect(_on_users_received)
@@ -190,6 +194,7 @@ func _ready() -> void:
 	dm.send = _send
 	dm.panels = panels
 	dm.link = link
+	panels.help_mode = _help_mode
 	sheet = Sheet.new()
 	sheet.run_action = _run_action
 	sheet.panels = panels
@@ -436,7 +441,10 @@ func _build_ui() -> void:
 	chars_button = _add_button(box, "Characters...", func(): char_creator.toggle())
 	chars_button.focus_mode = Control.FOCUS_NONE
 	chars_button.tooltip_text = "Play another of your characters, or make a new one"
-	gm_return_button = _add_button(box, "Return to GM (F4)", _return_to_gm)
+	var panels_button := _add_button(box, "Panels", func(): panels.toggle_menu())
+	panels_button.focus_mode = Control.FOCUS_NONE
+	panels_button.tooltip_text = "Show, hide or move the panels, or reset the layout"
+	gm_return_button = _add_button(box, "Return to GM (%s)" % InputActions.key_text("return_gm"), _return_to_gm)
 	gm_return_button.focus_mode = Control.FOCUS_NONE
 	gm_return_button.visible = false  # only while the GM plays a character
 	panels.register(_panel_of(box), "player.character", "Character", box)
@@ -455,7 +463,7 @@ func _build_ui() -> void:
 	var keys_panel := _panel_of(box)
 	keys_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE, 12)
 	keys_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_add_label(box, "Mouse: look around   W/S: forward/back   A/D: step sideways\nTab: free the mouse for buttons (Tab again to look)\nClick an enemy to attack (aim with the centre mark)\nC: character sheet   1-0: hotbar\nM: macros   V: change your look\nF1: show, hide or reset panels\nF4: back to the GM view (when the GM plays a character)")
+	_add_label(box, InputActions.help_text("player"))  # from the action registry (F1 shows the same)
 	panels.register(keys_panel, "player.keys", "Keys", box)
 	crosshair = Label.new()
 	crosshair.text = "+"
@@ -800,6 +808,13 @@ func _playing() -> bool:
 	return not is_dm or possessing
 
 
+# Which keys the F1 Help overlay lists: the player's, or the GM's for the mode in use.
+func _help_mode() -> String:
+	if _playing():
+		return "player"
+	return "gm_scene" if dm.edit_mode else "gm_play"
+
+
 # "Play as": the GM plays a token in first person. The DM layer waits, untouched,
 # until the GM comes back (Return to GM or F4). is_dm stays true.
 func _start_possession(msg: Dictionary) -> void:
@@ -808,6 +823,12 @@ func _start_possession(msg: Dictionary) -> void:
 	possess_enemy = bool(msg.get("enemy", false))
 	possess_owner = str(msg.get("ownerId", ""))
 	dm.suspend()
+	# Play as plays in the scene the players see, as the rules bot has it (doors,
+	# walls, loot), not the GM's working copy; Return to GM restores that copy.
+	gm_scene_copy = view.to_data()
+	gm_scene_level = view.edit_level
+	if str(msg.get("scene", "")) != "":
+		_fetch_scene({"name": msg.get("scene", ""), "path": msg.get("scenePath", ""), "version": msg.get("sceneVersion", "")})
 	look_mode = true
 	look_pitch = 0.0
 	turn_used = 0.0
@@ -824,7 +845,7 @@ func _start_possession(msg: Dictionary) -> void:
 	gm_return_button.visible = true
 	chars_button.visible = false  # the GM switches with Play as, not here
 	char_creator.close()
-	roll_label.text = "Playing as %s. Return to GM (F4) goes back." % str(c.get("name", "?"))
+	roll_label.text = "Playing as %s. Return to GM (%s) goes back." % [str(c.get("name", "?")), InputActions.key_text("return_gm")]
 	if warn_dialog != null and is_instance_valid(warn_dialog):
 		warn_dialog.queue_free()
 	warn_dialog = null
@@ -878,6 +899,14 @@ func _end_possession(reason: String) -> void:
 	look_pitch = 0.0
 	panels.role = "dm"
 	_show_only(null)
+	# The GM's own copy of the scene comes back exactly as it was left.
+	if scene_request != null:
+		scene_request.cancel_request()
+		scene_request.queue_free()
+		scene_request = null
+	if gm_scene_copy is Dictionary:
+		dm.restore_view(gm_scene_copy, gm_scene_level)
+	gm_scene_copy = null
 	dm.resume()
 	if reason != "":
 		dm.show_error(reason)
@@ -967,10 +996,10 @@ func _on_module_message(msg: Dictionary) -> void:
 				dm.on_message(msg)
 		"prop-move":
 			# A script moves a named object (players only: the DM edits their own copy).
-			if joined and not is_dm and _nums(msg, ["x", "z", "rot", "dur"]):
+			if joined and (not is_dm or possessing) and _nums(msg, ["x", "z", "rot", "dur"]):
 				view.glide_prop(str(msg.get("name", "")), float(msg["x"]), float(msg["z"]), float(msg["rot"]), float(msg["dur"]))
 		"prop-moves":
-			if joined and not is_dm and msg.get("list") is Array:
+			if joined and (not is_dm or possessing) and msg.get("list") is Array:
 				for m in (msg["list"] as Array).slice(0, 300):
 					if m is Array and m.size() >= 4 and (m[1] is float or m[1] is int) and (m[2] is float or m[2] is int) and (m[3] is float or m[3] is int):
 						view.glide_prop(str(m[0]), float(m[1]), float(m[2]), float(m[3]), 0.05)
@@ -1099,21 +1128,21 @@ func _on_module_message(msg: Dictionary) -> void:
 						loot.append({"id": str(l.get("id", "")), "name": str(l.get("name", "Item")).left(60),
 								"count": clampi(int(c), 1, 99) if (c is int or c is float) else 1,
 								"x": float(l["x"]), "z": float(l["z"]), "y": float(l.get("y", 0.0)), "look": str(l.get("look", "chest"))})
-			if is_dm:
-				if dm.content != null:
-					dm.content.loot = loot
-					dm.sync_loot()
-			else:
-				view.set_loot(loot)
+			if is_dm and dm.content != null:
+				dm.content.loot = loot
+			if possessing or not is_dm:
+				view.set_loot(loot)  # Play as shows the players' scene
+			elif dm.content != null:
+				dm.sync_loot()
 		"world-props":
 			# The DM edits their own copy of a scene, so only players show these.
 			world_props = msg.get("props", []) if msg.get("props") is Array else []
-			if not is_dm:
+			if not is_dm or possessing:
 				view.set_world_props(world_props)
 		"world-prop":
 			if msg.get("prop") is Array:
 				world_props.append(msg["prop"])
-				if not is_dm:
+				if not is_dm or possessing:
 					view.add_world_prop(msg["prop"])
 		"door-locked":
 			if joined and _playing():
@@ -1301,8 +1330,7 @@ func _process(delta: float) -> void:
 	if look_editor.is_open():
 		_update_preview(delta)
 		return  # no walking while dressing up
-	var typing := get_viewport().gui_get_focus_owner()
-	if typing is TextEdit or typing is LineEdit:
+	if InputActions.is_typing(self):
 		# Writing a macro: W, A, S, D are letters. Nothing to record meanwhile.
 		sample_timer = 0.0
 		send_timer = 0.0
@@ -1311,19 +1339,19 @@ func _process(delta: float) -> void:
 	# Own character moves instantly on screen: the mouse (or the left/right
 	# arrows) turns, W/S walk forward/back, A/D step sideways.
 	var turn := 0.0
-	if Input.is_physical_key_pressed(KEY_LEFT):
+	if Input.is_action_pressed("turn_left"):
 		turn += 1.0
-	if Input.is_physical_key_pressed(KEY_RIGHT):
+	if Input.is_action_pressed("turn_right"):
 		turn -= 1.0
 	var strafe := 0.0
-	if Input.is_physical_key_pressed(KEY_A):
+	if Input.is_action_pressed("strafe_left"):
 		strafe -= 1.0
-	if Input.is_physical_key_pressed(KEY_D):
+	if Input.is_action_pressed("strafe_right"):
 		strafe += 1.0
 	var walk := 0.0
-	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):
+	if Input.is_action_pressed("move_forward"):
 		walk += 1.0
-	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN):
+	if Input.is_action_pressed("move_back"):
 		walk -= 1.0
 	# Turn-based: no walking on others' turns (looking around is fine), and on
 	# ours only as far as the allowance reaches.
@@ -1442,8 +1470,12 @@ func _fetch_scene(msg: Dictionary) -> void:
 func _show_scene(scene_name: String, data: Dictionary) -> void:
 	view.load_data(data)
 	view.set_world_props(world_props)
-	if not is_dm:
+	if not is_dm or possessing:
 		view.set_loot(loot)
+	if possessing:
+		# Doors already open in the shown scene (the rules bot's door states) stay open.
+		for k in view.door_open.keys():
+			view.set_door_open(k, true, false)
 	scene_label.text = "Scene: " + scene_name
 	if start_check and joined and not is_dm:
 		_check_start()
@@ -1705,15 +1737,14 @@ func _follow_ground(p: Vector2, y: float, delta: float) -> float:
 # ---------------- Attacks ----------------
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and _typing_in_field():
+	if event is InputEventKey and InputActions.is_typing(self):
 		return  # typing: no hotkeys
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F2:
+	if event.is_action_pressed("quality"):
 		_set_quality((view.fx.quality + 1) % 3, true)
 		roll_label.text = "Graphics: " + ["low", "medium", "high"][view.fx.quality]
 		get_viewport().set_input_as_handled()
 		return
-	if possessing and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F4 \
-			and not _typing_in_field():
+	if possessing and event.is_action_pressed("return_gm"):
 		_return_to_gm()
 		get_viewport().set_input_as_handled()
 		return
@@ -1723,66 +1754,65 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if look_editor.is_open():
-		if event is InputEventKey and event.pressed and not event.echo \
-				and (event.physical_keycode == KEY_V or event.physical_keycode == KEY_ESCAPE):
+		if event.is_action_pressed("look") or event.is_action_pressed("cancel"):
 			_close_look_editor()
 			get_viewport().set_input_as_handled()
 		elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
 			preview_yaw += event.relative.x * 0.01  # drag to turn the character
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.physical_keycode == KEY_V and not possessing:
+		if event.is_action_pressed("look") and not possessing:
 			_open_look_editor()
 			get_viewport().set_input_as_handled()
 			return
-		if event.physical_keycode == KEY_M:
+		if event.is_action_pressed("macros"):
 			macro_editor.toggle()
 			get_viewport().set_input_as_handled()
 			return
-		if event.physical_keycode == KEY_ESCAPE and char_creator.is_open():
+		if event.is_action_pressed("cancel") and char_creator.is_open():
 			char_creator.close()
 			get_viewport().set_input_as_handled()
 			return
-		if event.physical_keycode == KEY_ESCAPE and sheet_import.is_open():
+		if event.is_action_pressed("cancel") and sheet_import.is_open():
 			sheet_import.close()
 			get_viewport().set_input_as_handled()
 			return
-		if event.physical_keycode == KEY_ESCAPE and macro_editor.is_open():
+		if event.is_action_pressed("cancel") and macro_editor.is_open():
 			macro_editor.close()
 			get_viewport().set_input_as_handled()
 			return
-		if event.physical_keycode == KEY_C:
+		if event.is_action_pressed("sheet"):
 			sheet.toggle()
 			if sheet.is_open():
 				_send({"type": "sheet-get"})  # always show it fresh
 			get_viewport().set_input_as_handled()
 			return
-		if event.physical_keycode == KEY_ESCAPE and sheet.is_open():
+		if event.is_action_pressed("cancel") and sheet.is_open():
 			sheet.close()
 			get_viewport().set_input_as_handled()
 			return
-		if event.physical_keycode == KEY_ESCAPE and panels.menu.visible:
+		if event.is_action_pressed("cancel") and panels.menu.visible:
 			panels.menu.visible = false
 			get_viewport().set_input_as_handled()
 			return
-		if sheet.handle_key(event.physical_keycode):
+		if sheet.handle_event(event):
 			get_viewport().set_input_as_handled()
 			return
-		if event.physical_keycode == KEY_E:
+		if event.is_action_pressed("use"):
 			_use_nearby()
 			get_viewport().set_input_as_handled()
 			return
 	if event is InputEventKey and event.pressed and not event.echo and turn_active and my_turn:
 		if turn_waiting:
 			return
-		if event.physical_keycode == KEY_ENTER or event.physical_keycode == KEY_KP_ENTER:
+		if event.is_action_pressed("end_turn"):
 			# Our last steps go first, so they count before the turn moves on.
 			_send_path(true)
 			turn_waiting = true
 			_send({"type": "turn-end"})
 			get_viewport().set_input_as_handled()
 			return
-		if event.physical_keycode == KEY_BACKSPACE:
+		if event.is_action_pressed("reset_turn"):
 			roll_label.text = "Resetting your turn ..."
 			_send_path(true)
 			turn_waiting = true
@@ -2386,15 +2416,13 @@ func _hotbar_path(character: String) -> String:
 # Tab switches mouse-look on and off. Caught here, before the buttons: Godot
 # would otherwise spend Tab on moving keyboard focus between controls.
 func _input(event: InputEvent) -> void:
-	if npc_edit_id != "" and event is InputEventKey and event.pressed and not event.echo \
-			and event.physical_keycode == KEY_ESCAPE:
+	if npc_edit_id != "" and event.is_action_pressed("cancel"):
 		_close_npc_edit()  # the GM was dressing an NPC: Esc closes without saving
 		get_viewport().set_input_as_handled()
 		return
-	if not joined or not _playing() or look_editor.is_open() or not event is InputEventKey or not event.pressed \
-			or event.echo or event.physical_keycode != KEY_TAB:
+	if not joined or not _playing() or look_editor.is_open() or not event.is_action_pressed("free_mouse"):
 		return
-	if _typing_in_field():
+	if InputActions.is_typing(self):
 		return  # typing (a macro can hold a Tab)
 	get_viewport().gui_release_focus()
 	look_mode = not look_mode
@@ -2402,18 +2430,13 @@ func _input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
-# True while the keyboard is in a text field (a LineEdit, TextEdit or SpinBox):
-# then no hotkey fires.
-func _typing_in_field() -> bool:
-	var f := get_viewport().gui_get_focus_owner()
-	return f is LineEdit or f is TextEdit or f is SpinBox
+# The typing guard (no hotkey while a text field has focus) is InputActions.is_typing().
 
 
 # Tab switches mouse-look on and off; while it's on, moving the mouse turns
 # the character and tilts the view. True if the event was used.
 func _look_input(event: InputEvent) -> bool:
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_ESCAPE \
-			and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if event.is_action_pressed("cancel") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		look_mode = false  # Esc with nothing open frees the mouse, as in most games
 		return true
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -2431,8 +2454,7 @@ func _update_mouse_capture() -> void:
 			and not macro_editor.is_open() and not sheet_import.is_open() and not panels.menu.visible \
 			and not char_creator.is_open() \
 			and get_window().has_focus()
-	var f := get_viewport().gui_get_focus_owner()
-	if f is LineEdit or f is TextEdit:
+	if InputActions.is_typing(self):
 		want = false
 	var mode := Input.MOUSE_MODE_CAPTURED if want else Input.MOUSE_MODE_VISIBLE
 	if Input.mouse_mode != mode:

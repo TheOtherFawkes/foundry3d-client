@@ -11,7 +11,6 @@ extends CanvasLayer
 # right-click a slot to empty it. The hotbar is saved per character.
 
 const SLOTS := 10
-const SLOT_KEYS := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_0]
 const ABILITIES := ["strength", "agility", "presence", "toughness"]
 
 var run_action: Callable       # set by main: does an action {kind, ...}
@@ -120,13 +119,14 @@ func _show_hotbar(on: bool) -> void:
 		hotbar.visible = on
 
 
-# Keys 1-0 press hotbar slots. Returns true if the key was one of them.
-func handle_key(keycode: int) -> bool:
-	var i := SLOT_KEYS.find(keycode)
-	if i < 0:
-		return false
-	_press_slot(i)
-	return true
+# Keys 1-0 (actions hotbar_1 ... hotbar_9, hotbar_0) press hotbar slots.
+# Returns true if the event was one of them.
+func handle_event(event: InputEvent) -> bool:
+	for i in SLOTS:
+		if event.is_action_pressed("hotbar_%d" % ((i + 1) % 10)):
+			_press_slot(i)
+			return true
+	return false
 
 
 # ---------------- Sheet ----------------

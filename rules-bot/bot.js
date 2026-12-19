@@ -1292,6 +1292,8 @@ async function handle(from, msg) {
           character: p.character, position: p.at || { x: 0, z: 0, y: 0 }, rot: p.rot || 0,
           vision: p.vision, light: p.light, look: p.look, model: p.model, kind: p.kind,
           hotbar: "actor_" + p.actorId,
+          // The scene the players see: the GM's client shows it while playing (not the GM's working copy).
+          scene: currentScene.name, scenePath: currentScene.path, sceneVersion: currentScene.version,
           warning: owner ? `${p.character.name}'s player is in the game too: both of you control this character.` : "",
         });
         send(turnStateMessage(from));
