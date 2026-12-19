@@ -426,5 +426,5 @@ Build order (set 2026-12-12; one step per build):
 
 - Build panel tool "Doors / Windows" (`dm_builder.gd`, tool id still `door`): Place = Door or Window. Door shape, frame and leaf, window shape and shutters now live in this tool (`dw_opts`, `Models.DOOR_KEYS`/`WINDOW_KEYS`), not in the wall kit options; wall restyles keep a wall's own door/window values (`_style(old)`).
 - Style changes only affect what is placed next. A placed door isn't auto-picked; clicking a door with this tool picks it for type/lock/name only. Select + a picked door restyles it.
-- Window: click a wall section = piece `t: "window"` with its own `ws` ("window.shutters", `Models.window_style`); right click = plain wall again. Bot `cleanScene` keeps `ws`.
+- Window: click a kit wall = a window in that kit section (scene `windows` [[x, z, level, "window.shutters"]], snapped to the section middle by `scene_view.add_window`; `_kit_run` swaps that section's lower piece for the window style's piece). Right click removes. Bot `cleanScene` keeps `windows`. Pieces may also carry `ws` (whole-edge window style via Wall style).
 - Kit brick faces get the sill beam (`Models.lumber("sill")`, cut from Wall_Plaster_Straight_Base) when Support lumber isn't None.

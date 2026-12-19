@@ -94,6 +94,7 @@ var _kit_posts := {}           # corner key -> true: kit corner posts built this
 var shapes: Array = []         # merged rooms (rooms.gd), rebuilt on every change
 var segments: Array = []       # solid room walls (they stop walking) as [[Vector2, Vector2], ...]
 var _seg_sight: Array = []     # per segment: also blocks attacks and sight (windows don't)
+var windows: Array = []        # kit windows: [{p: Vector2, y: level, ws: "window.shutters"}], one per kit wall section
 var pieces: Array = []         # wall pieces: [{a, b, t: type, f: [6 specs]}] (whole edges of rooms or line walls)
 var wall_parts: Array = []     # every wall drawn (or marked for the DM): {a, b, y, h, owner, edge, piece, t, front}
 var marks_visible := false     # the DM's marks on removed, phantom, invisible, glass walls
@@ -114,6 +115,7 @@ const WALL_TYPES := {"wall": "Wall", "none": "Opening (no wall)", "window": "Win
 		"force": "Force field", "phantom": "Phantom (walk through)", "invisible": "Invisible (blocks)"}
 const FACES := ["Front", "Back", "Top", "Bottom", "Start", "End"]  # front = the floor side
 const MAX_PIECES := 2000
+const MAX_WINDOWS := 2000
 var _seg_boxes: Array = []     # per segment: [centre, half length, dir] for collision
 var _seg_height: Array = []    # per segment: wall height
 var _seg_room: Array = []      # per segment: ["room", i] (merged shape's first room) or ["line", i]
@@ -178,6 +180,7 @@ func clear() -> void:
 	door_info.clear()
 	lines.clear()
 	pieces.clear()
+	windows.clear()
 	ramps.clear()
 	rebuild_rooms()
 	set_sky({})
@@ -277,6 +280,11 @@ func to_data() -> Dictionary:
 		rf.append([v["x"], v["z"]] if i < 0 else [v["x"], v["z"], i])
 	var out := {"format": SCENE_FORMAT, "floors": f, "walls": w, "effects": e, "props": o, "textures": palette,
 			"rooms": rm, "lines": ln, "doors": d, "roofs": rf, "sky": sky.duplicate(), "pieces": pc, "ramps": rp}
+	if not windows.is_empty():
+		var wn := []
+		for v in windows:
+			wn.append([snappedf(v["p"].x, 0.01), snappedf(v["p"].y, 0.01), snappedf(v["y"], 0.05), v["ws"]])
+		out["windows"] = wn
 	var gr := []
 	for v in grounds:
 		var holes := []
@@ -396,6 +404,11 @@ func load_data(data: Dictionary) -> void:
 				door_info.append({"k": k, "lock": q.size() >= 4 and _flag(q[3]), "name": nm,
 						"y": _level(q[5]) if q.size() >= 6 else 0.0,
 						"kd": str(q[6]) if q.size() >= 7 and q[6] is String and str(q[6]).length() <= 40 else ""})
+	var win_list = data.get("windows", [])
+	if win_list is Array:
+		for v in win_list.slice(0, MAX_WINDOWS):
+			if v is Array and v.size() >= 4 and _is_num(v[0]) and _is_num(v[1]) and v[3] is String and str(v[3]).length() <= 40:
+				windows.append({"p": Vector2(v[0], v[1]), "y": _level(v[2]), "ws": str(v[3])})
 	var pc_list = data.get("pieces", [])
 	if pc_list is Array:
 		for v in pc_list.slice(0, MAX_PIECES):
@@ -631,6 +644,52 @@ func set_piece_type(edges: Array, t: String) -> void:
 				pieces[i].erase("ws")
 	_drop_plain_pieces()
 	request_rebuild()
+
+
+# A window in the kit wall section at p (on the edit level), replacing one
+# already in that section. False if there's no kit wall there.
+func add_window(p: Vector2, ws: String) -> bool:
+	var i := part_at(p, 0.6)
+	if i < 0 or windows.size() >= MAX_WINDOWS:
+		return false
+	var wp: Dictionary = wall_parts[i]
+	if not Models.is_kit(_owner_style(wp["owner"])):
+		return false
+	var a: Vector2 = wp["a"]
+	var b: Vector2 = wp["b"]
+	var q := Geometry2D.get_closest_point_to_segment(p, a, b)
+	# Snap to the middle of the kit section it falls in, so one section holds one window.
+	var c := _kit_section_mid(a, b, q)
+	remove_window(c, Models.KIT_W_M * 0.45)
+	windows.append({"p": c, "y": edit_level, "ws": ws.left(40)})
+	request_rebuild()
+	return true
+
+
+func remove_window(p: Vector2, reach := 0.8) -> bool:
+	for i in windows.size():
+		if absf(float(windows[i]["y"]) - edit_level) < 0.01 and (windows[i]["p"] as Vector2).distance_to(p) < reach:
+			windows.remove_at(i)
+			request_rebuild()
+			return true
+	return false
+
+
+# The middle of the kit wall section of a..b that q lies in (as _kit_run lays them out).
+func _kit_section_mid(a: Vector2, b: Vector2, q: Vector2) -> Vector2:
+	var length := a.distance_to(b)
+	if length < 0.02:
+		return q
+	var dir := (b - a) / length
+	var over := Rooms.DOOR_WIDTH * (Models.KIT_W_M / Models.KIT_OPENING - 1.0) / 2.0
+	var t0 := over if _kit_door_end(a) else 0.0
+	var t1 := length - (over if _kit_door_end(b) else 0.0)
+	if t1 - t0 < 0.02:
+		return q
+	var count := Models.fit_count(t1 - t0, Models.KIT_W)
+	var w := (t1 - t0) / count
+	var i := clampi(int(floor(((q - a).dot(dir) - t0) / w)), 0, count - 1)
+	return a + dir * (t0 + (i + 0.5) * w)
 
 
 # Makes edges windows with their own kit window style ("window.shutters"); rebuilds once.
@@ -1673,18 +1732,31 @@ func _kit_run(a: Vector2, b: Vector2, height: float, style: String, window: bool
 	var sy := height / (rows * Models.KIT_H)
 	var middle := int(count / 2.0)  # a window wall has one window, in its middle piece
 	var lumber: String = kit["lumber"]
+	var side := Vector2(-dir.y, dir.x)
+	var placed := {}  # section -> its window's kit spec (windows placed with the Doors / Windows tool)
+	for wv in windows:
+		if absf(float(wv["y"]) - _build_y) > 0.01:
+			continue
+		var rel: Vector2 = (wv["p"] as Vector2) - a
+		var t := rel.dot(dir)
+		if absf(rel.dot(side)) > 0.3 or t < t0 or t >= t1:
+			continue
+		var ws := Models.window_style(style, str(wv["ws"]))
+		if Models.kit_ready(ws):
+			placed[clampi(int(floor((t - t0) / (Models.KIT_W * sx))), 0, count - 1)] = Models.kit_spec(ws)
 	for i in count:
 		var c := a + dir * (t0 + (i + 0.5) * Models.KIT_W * sx)
+		var wk: Dictionary = placed.get(i, kit)
 		for r in rows:
 			var y0 := r * Models.KIT_H * sy
-			var lower := r == 0 and window and i == middle
-			_kit_add(kit["window"] if lower else kit["wall"], c, dir, -front, y0, sx, sy, true, kit["swap"], kit["hide"])
+			var lower := r == 0 and ((window and i == middle) or placed.has(i))
+			_kit_add(wk["window"] if lower else kit["wall"], c, dir, -front, y0, sx, sy, true, kit["swap"], kit["hide"])
 			if r > 0 and kit["joint"]:
 				_kit_add("Wall_BottomCover", c, dir, -front, y0, sx, 1.0)
 			if lower:
-				if kit["win"] != "":
-					_kit_add(kit["win"], c, dir, -front, 0.0, sx, sy)
-				var shutter := _kit_shutter(kit, c)
+				if wk["win"] != "":
+					_kit_add(wk["win"], c, dir, -front, 0.0, sx, sy)
+				var shutter := _kit_shutter(wk, c)
 				if shutter != "":
 					_kit_add(shutter, c, dir, -front, 0.0, sx, sy)
 			else:

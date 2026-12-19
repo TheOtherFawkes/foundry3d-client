@@ -600,6 +600,12 @@ function cleanScene(scene) {
   const sp = scene.spawn;
   const spawn = pt(sp) ? [coord(sp[0]), coord(sp[1]), lvl(sp[2])] : null;
   const out = { format: 1, floors, walls, effects, props, textures, rooms, lines, doors, roofs, sky, pieces, ramps, lighting, lights, sounds };
+  // Kit windows placed one per wall section: [x, z, level, "window.shutters"].
+  const windows = (Array.isArray(scene.windows) ? scene.windows : [])
+    .filter((v) => Array.isArray(v) && v.length >= 4 && num(v[0]) && num(v[1]) && typeof v[3] === "string" && /^[a-z0-9]{1,16}\.[a-z0-9]{1,16}$/.test(v[3]))
+    .slice(0, 2000)
+    .map((v) => [coord(v[0]), coord(v[1]), lvl(v[2]), v[3]]);
+  if (windows.length) out.windows = windows;
   if (spawn) out.spawn = spawn;
   if (grounds.length) out.grounds = grounds;
   return out;

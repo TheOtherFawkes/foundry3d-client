@@ -550,7 +550,7 @@ func set_help(tool: String) -> void:
 		"room":
 			help.text = "Left drag: draw a room (Polygon: click corners, click the first again or Enter to close). Overlapping rooms merge. Right click: remove a room."
 		"door":
-			help.text = "Door: left click a wall to place a doorway, door or hidden door in the style below. Click an existing door to change its type, lock or name. Window: left click a wall to make that section a window. Right click: remove the door or window. Style changes only affect what you place next (restyle a placed door with Select)."
+			help.text = "Door: left click a wall to place a doorway, door or hidden door in the style below. Click an existing door to change its type, lock or name. Window: left click a kit wall section to put a window in it (one per section). Right click: remove the door or window. Style changes only affect what you place next (restyle a placed door with Select)."
 		"roof":
 			help.text = "Fill: click inside a room to switch its roof. Tile: drag over floor squares (right drag removes)."
 		"line":
@@ -1257,24 +1257,18 @@ func _dw_code(keys: Array) -> String:
 	return ".".join(parts)
 
 
-# Window mode of the Doors / Windows tool: the clicked wall section becomes a
-# window in the panel's window style (right click: a plain wall again).
+# Window mode of the Doors / Windows tool: a window in the clicked kit wall
+# section, in the panel's window style (right click removes it).
 func _place_window(p: Vector3, right: bool) -> void:
-	var screen: Vector2 = dm.get_viewport().get_mouse_position()
-	var hit := view.room_wall_hit(dm.camera.project_ray_origin(screen), dm.camera.project_ray_normal(screen))
-	var i: int = hit["part"] if not hit.is_empty() else view.part_at(Vector2(p.x, p.z))
-	if i < 0:
-		dm._status("Click on a wall to put a window there.")
-		return
-	var edge: Array = view.wall_parts[i]["edge"]
+	var g := _wall_point(p)
 	if right:
-		var pi := view.piece_for(edge)
-		if pi >= 0 and view.pieces[pi]["t"] == "window":
-			view.set_piece_type([edge], "wall")
+		if view.remove_window(g, 1.2):
 			dm._status("Window removed.")
 		return
-	view.set_piece_window([edge], _window_kit())
-	dm._status("Window placed.")
+	if view.add_window(g, _window_kit()):
+		dm._status("Window placed.")
+	else:
+		dm._status("Click on a kit wall (Build walls from the wall kit) to put a window there.")
 
 
 func _door_changed() -> void:
