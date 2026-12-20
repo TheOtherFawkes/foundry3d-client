@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# Builds the game for Linux or Windows into "Test Builds/".
+#
+#   ./build.sh linux             GM build: the game, the asset library, the rules bot and Node
+#   ./build.sh windows           the same for Windows
+#   ./build.sh linux --player    player build: the game only (players get every asset from Foundry)
+#   ./build.sh windows --pack    any of the above, plus a file to share (.tar.xz on Linux, .zip on Windows)
+#
+# Folders: Foundry3D-<platform> (GM) and Foundry3D-<platform>-player. The previous
+# build moves to "Test Builds/old-<date>/" (never deleted).
+#
+# Needs: the Godot 4.8 editor in Godot/ (or GODOT=/path/to/godot) with its export
+# templates. Node and the bot's packages come from the previous build of the same
+# platform; if there is none: Linux uses this computer's node and npm, Windows
+# needs a portable Node (node.exe) in "Test Builds/node-windows/" or the old
+# Foundry3D-windows.zip.
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OUT_DIR="$ROOT/Test Builds"
+TIMEOUT=900   # seconds Godot may take for one step
+
+fail() { echo; echo "ERROR: $*" >&2; exit 1; }
+step() { echo; echo "== $*"; }
+
+PLATFORM=""; PACK=0; PLAYER=0
+for arg in "$@"; do
+	case "$arg" in
+		linux|windows) PLATFORM="$arg" ;;
+		--pack) PACK=1 ;;
+		--player) PLAYER=1 ;;
+		-h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+		*) fail "Unknown option '$arg'. Use linux or windows, --player, --pack or --help." ;;
+	esac
+done
+[ -n "$PLATFORM" ] || fail "Say which platform: ./build.sh linux or ./build.sh windows"
+
+if [ "$PLATFORM" = linux ]; then
+	PRESET="Linux"; EXE="Foundry3D.x86_64"; NODE_BIN="node/bin/node"; NPM_OS="linux"
+else
+	PRESET="Windows"; EXE="Foundry3D.exe"; NODE_BIN="node/node.exe"; NPM_OS="win32"
+fi
+NAME="Foundry3D-$PLATFORM"
+[ "$PLAYER" = 1 ] && NAME="$NAME-player"
+BUILD="$OUT_DIR/$NAME"
+if [ "$PLATFORM" = linux ]; then ARCHIVE="$OUT_DIR/$NAME.tar.xz"; else ARCHIVE="$OUT_DIR/$NAME.zip"; fi
+
+# Find Godot.
+if [ -z "${GODOT:-}" ]; then
+	GODOT="$(ls "$ROOT"/Godot/Godot_v4*_linux.x86_64 2>/dev/null | sort | tail -n 1 || true)"
+fi
+[ -n "$GODOT" ] && [ -x "$GODOT" ] || fail "Godot not found. Put the Godot 4.8 Linux editor in $ROOT/Godot/ or run with GODOT=/path/to/godot."
+TEMPLATES="$HOME/.local/share/godot/export_templates"
+ls "$TEMPLATES" 2>/dev/null | grep -q . || fail "No Godot export templates in $TEMPLATES. Install them from the Godot editor: Editor > Manage Export Templates > Download and Install."
+
+mkdir -p "$OUT_DIR"
+
+# Move the previous build aside (never deleted).
+OLD=""
+PREV=""
+if [ -d "$BUILD" ]; then
+	when="$(date -r "$BUILD/$EXE" +%F 2>/dev/null || date -r "$BUILD" +%F)"
+	OLD="$OUT_DIR/old-$when"
+	[ -e "$OLD/$NAME" ] && OLD="$OUT_DIR/old-$when-$(date +%H%M%S)"
+	step "Moving the previous build to ${OLD#$ROOT/}"
+	mkdir -p "$OLD"
+	mv "$BUILD" "$OLD/"
+	PREV="$OLD/$NAME"
+fi
+if [ -f "$ARCHIVE" ]; then
+	mkdir -p "${OLD:=$OUT_DIR/old-$(date +%F-%H%M%S)}"
+	mv "$ARCHIVE" "$OLD/"
+fi
+mkdir -p "$BUILD"
+
+step "Importing the project (Godot)"
+( cd "$ROOT/client" && timeout "$TIMEOUT" "$GODOT" --headless --import ) > "$OUT_DIR/godot-import.log" 2>&1 \
+	|| fail "Godot import failed or timed out. Details: $OUT_DIR/godot-import.log"
+
+step "Exporting the game for $PRESET (Godot)"
+( cd "$ROOT/client" && timeout "$TIMEOUT" "$GODOT" --headless --export-release "$PRESET" "$BUILD/$EXE" ) > "$OUT_DIR/godot-export.log" 2>&1 \
+	|| fail "Godot export failed or timed out. Details: $OUT_DIR/godot-export.log"
+[ -s "$BUILD/$EXE" ] || fail "Godot finished but made no game file. Details: $OUT_DIR/godot-export.log"
+if grep -qiE "^ERROR|SCRIPT ERROR|Parse Error" "$OUT_DIR/godot-export.log"; then
+	echo "Warning: Godot reported errors during export (the build may still work):"
+	grep -iE "^ERROR|SCRIPT ERROR|Parse Error" "$OUT_DIR/godot-export.log" | head -n 10
+fi
+rm -f "$OUT_DIR/godot-import.log" "$OUT_DIR/godot-export.log"
+
+step "Copying the guides and credits"
+cp "$ROOT/client/sounds/CREDITS.md" "$ROOT/client/sounds/LICENSE-Kenney-InterfaceSounds.txt" "$ROOT/PLAYER-HOWTO.md" "$BUILD/"
+
+if [ "$PLAYER" = 0 ]; then
+	cp "$ROOT/LLM.md" "$ROOT/scene-guide.md" "$BUILD/"
+
+	step "Copying the asset library (the rules bot shares it with players through Foundry)"
+	for lib in assets assets-external; do
+		if [ -f "$ROOT/client/$lib/index.json" ]; then
+			cp -a "$ROOT/client/$lib" "$BUILD/" || fail "Copying client/$lib failed."
+		fi
+	done
+
+	step "Copying the rules bot"
+	mkdir -p "$BUILD/rules-bot"
+	cp "$ROOT"/rules-bot/*.js "$ROOT/rules-bot/package.json" "$ROOT/rules-bot/package-lock.json" \
+		"$ROOT/rules-bot/config.example.json" "$BUILD/rules-bot/"
+	[ -f "$ROOT/rules-bot/characters.json" ] && cp "$ROOT/rules-bot/characters.json" "$BUILD/rules-bot/"
+	[ -f "$ROOT/rules-bot/.gitignore" ] && cp "$ROOT/rules-bot/.gitignore" "$BUILD/rules-bot/"
+
+	# Where an older build of this platform keeps Node and the bot's packages.
+	SRC=""
+	if [ -n "$PREV" ] && [ -e "$PREV/$NODE_BIN" ]; then
+		SRC="$PREV"
+	else
+		for d in $(ls -dt "$OUT_DIR"/old-*/"Foundry3D-$PLATFORM" 2>/dev/null); do
+			if [ -e "$d/$NODE_BIN" ]; then SRC="$d"; break; fi
+		done
+	fi
+	if [ -z "$SRC" ] && [ "$PLATFORM" = windows ] && [ -f "$OUT_DIR/old-windows-zip/Foundry3D-windows/node/node.exe" ]; then
+		SRC="$OUT_DIR/old-windows-zip/Foundry3D-windows"
+	fi
+	if [ -n "$SRC" ]; then
+		cp -a "$SRC/node" "$BUILD/"
+	elif [ "$PLATFORM" = linux ] && command -v node >/dev/null; then
+		echo "No Node in an older build; using this computer's node ($(node --version))."
+		mkdir -p "$BUILD/node/bin"; cp "$(command -v node)" "$BUILD/node/bin/node"
+	elif [ "$PLATFORM" = windows ] && [ -f "$OUT_DIR/node-windows/node.exe" ]; then
+		mkdir -p "$BUILD/node"; cp "$OUT_DIR/node-windows/node.exe" "$BUILD/node/"
+	else
+		fail "No Node for $PLATFORM found. Put a portable Node in $BUILD/node/ (see the top of this script)."
+	fi
+	if [ -n "$SRC" ] && [ -d "$SRC/rules-bot/node_modules" ] \
+		&& cmp -s "$SRC/rules-bot/package-lock.json" "$ROOT/rules-bot/package-lock.json"; then
+		cp -a "$SRC/rules-bot/node_modules" "$BUILD/rules-bot/"
+	else
+		echo "Installing the bot's packages for $PLATFORM (the package list changed or there was no older build)..."
+		NPM_CLI="$(dirname "$(readlink -f "$(command -v npm)")")/npm-cli.js"
+		( cd "$BUILD/rules-bot" && node "$NPM_CLI" ci --omit=dev --os="$NPM_OS" --cpu=x64 ) \
+			|| fail "npm ci failed. Is npm installed and is the internet reachable?"
+	fi
+
+	# Keep the host's own bot data (scenes, settings) from the previous build.
+	if [ -n "$PREV" ]; then
+		for f in scenes import config.json current-scene.json library-uploaded.json library-catalog-cache.json; do
+			[ -e "$PREV/rules-bot/$f" ] && cp -a "$PREV/rules-bot/$f" "$BUILD/rules-bot/"
+		done
+	fi
+	mkdir -p "$BUILD/rules-bot/scenes" "$BUILD/rules-bot/import"
+
+	step "Checking the bot files"
+	for f in "$BUILD"/rules-bot/*.js; do
+		node --check "$f" || fail "Bot file has an error: $f"
+	done
+fi
+
+if [ "$PACK" = 1 ]; then
+	step "Packing $(basename "$ARCHIVE") (takes a few minutes)"
+	# Never shared: the host's own bot data and the local-only external library.
+	EXCLUDES=("$NAME/rules-bot/scenes/*" "$NAME/rules-bot/import/*" "$NAME/rules-bot/config.json"
+		"$NAME/rules-bot/current-scene.json" "$NAME/rules-bot/library-uploaded.json"
+		"$NAME/rules-bot/library-catalog-cache.json" "$NAME/rules-bot/.browser-profile/*" "$NAME/assets-external/*")
+	if [ "$PLATFORM" = linux ]; then
+		args=(); for e in "${EXCLUDES[@]}"; do args+=("--exclude=$e"); done
+		( cd "$OUT_DIR" && XZ_OPT="-T0 -6" tar cJf "$ARCHIVE" "${args[@]}" "$NAME" ) || fail "Packing failed."
+	else
+		args=(); for e in "${EXCLUDES[@]}"; do args+=(-x "$e"); done
+		( cd "$OUT_DIR" && zip -qr -9 "$ARCHIVE" "$NAME" "${args[@]}" ) || fail "Packing failed."
+	fi
+fi
+
+echo
+echo "Done: $BUILD"
+[ "$PACK" = 1 ] && echo "Shareable file: $ARCHIVE"
+[ -n "$OLD" ] && echo "Previous build: $OLD"
+exit 0

@@ -16,6 +16,7 @@ const SIZE := 256
 const FOLDER := "foundry3d-textures"
 const MAX_SIDE := 1024          # bigger custom images are shrunk to this
 const LIBRARIES := ["assets", "assets-external"]   # asset library folders (tools/import_assets.py)
+const AssetCache := preload("res://asset_cache.gd")
 
 # id -> label, in list order.
 const BUILT_IN := {
@@ -96,7 +97,10 @@ func get_texture(id: String, turns := 0) -> Texture2D:
 		if id.begins_with("file:"):
 			img = _load_library(id)
 			if img == null:
-				_download(id)
+				if library().has(id):
+					_fetch_library(id)  # a library texture this computer doesn't have yet
+				else:
+					_download(id)
 				return null
 		else:
 			img = make_image(id)
@@ -160,6 +164,20 @@ func _download(id: String) -> void:
 		failed[id] = true
 
 
+# A library texture missing here: the asset cache downloads it from Foundry.
+func _fetch_library(id: String) -> void:
+	var ac = AssetCache.instance
+	if ac == null or loading.has(id):
+		return
+	loading[id] = true
+	var file := str(library()[id]["path"])
+	if not ac.ensure([str(library()[id]["key"])], func():
+			loading.erase(id)
+			if FileAccess.file_exists(file):
+				texture_loaded.emit(id)):
+		loading.erase(id)
+
+
 # A small square picture of a texture, for lists.
 func icon(id: String) -> Texture2D:
 	var key := "%s|icon" % id
@@ -187,15 +205,42 @@ func icon(id: String) -> Texture2D:
 
 # ---------------- Asset library (tools/import_assets.py) ----------------
 
-# The library folders: in the project when run from the editor, else next to the game.
+# The library folders: in the project when run from the editor, else next to the
+# game. A copy without the library (players) uses its download cache instead
+# (asset_cache.gd): the same layout, holding only files that were needed.
+static var cache_base := "user://library/local"
+static var _roots = null
+static var _real := []
+
+
 static func library_roots() -> Array:
-	var roots := []
+	if _roots != null:
+		return _roots
+	_roots = []
+	_real = []
 	for name in LIBRARIES:
-		if OS.has_feature("editor"):
-			roots.append(ProjectSettings.globalize_path("res://" + name))
+		var real: String = ProjectSettings.globalize_path("res://" + name) if OS.has_feature("editor") \
+				else OS.get_executable_path().get_base_dir().path_join(name)
+		if FileAccess.file_exists(real.path_join("index.json")):
+			_roots.append(real)
+			_real.append(true)
 		else:
-			roots.append(OS.get_executable_path().get_base_dir().path_join(name))
-	return roots
+			_roots.append(ProjectSettings.globalize_path(cache_base.path_join(name)))
+			_real.append(false)
+	return _roots
+
+
+# True when library i (LIBRARIES) is the download cache, not a real library.
+static func is_cache_root(i: int) -> bool:
+	library_roots()
+	return i >= 0 and i < _real.size() and not _real[i]
+
+
+# A new download cache (another Foundry server): library lists are read again.
+static func set_cache_base(base: String) -> void:
+	cache_base = base
+	_roots = null
+	_library = null
 
 
 # Textures in the libraries' index.json files, read once: "file:<source>/<name>" -> entry.
@@ -218,7 +263,8 @@ static func library() -> Dictionary:
 			var rel := str(e.get("path", ""))
 			if _library.has(id) or not is_valid_file(id.substr(5)) or rel.contains(".."):
 				continue
-			_library[id] = {"path": root.path_join(rel), "category": str(e.get("category", "other")),
+			_library[id] = {"path": root.path_join(rel), "key": str(LIBRARIES[library_roots().find(root)]) + "/" + rel,
+					"category": str(e.get("category", "other")),
 					"hidden": e.get("hidden") == true}
 	return _library
 

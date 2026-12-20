@@ -30,6 +30,7 @@ const FaceBuilder := preload("res://face_builder.gd")
 const CustomModels := preload("res://custom_models.gd")
 const AutoRig := preload("res://auto_rig.gd")
 const Modular := preload("res://modular_chars.gd")
+const AssetCache := preload("res://asset_cache.gd")
 const BODY_SLOTS := ["head", "body", "arms", "legs"]   # replaced by an imported model
 const CUSTOM_HEAD := "custom/head"   # the head made in code (face_builder.gd)
 const MODEL_DIRS := ["res://models/characters", "res://models/enemies"]
@@ -265,7 +266,15 @@ static func build(look: Dictionary) -> Node3D:
 	var p: Dictionary = look.get("parts", {})
 	var custom_id := str(look.get("model", ""))
 	if look.has("base") and (custom_id == "" or CustomModels.get_rigged(custom_id).is_empty()):
-		if Modular.has_base(str(look["base"])):
+		# Its files not downloaded yet (no library here): a stand-in until they are.
+		var ac = AssetCache.instance
+		var waiting := false
+		if ac != null and Modular.has_base(str(look["base"])):
+			var need: Array = ac.missing(ac.look_files(look))
+			if not need.is_empty():
+				ac.ensure(need, ac.refresh_avatars)
+				waiting = true
+		if Modular.has_base(str(look["base"])) and not waiting:
 			var hands := {}
 			for slot in Modular.HAND_SLOTS:
 				var id := str(p.get(slot, ""))

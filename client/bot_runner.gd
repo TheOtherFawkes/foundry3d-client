@@ -15,6 +15,7 @@ signal status(text: String)   # a line worth showing the GM
 signal ready_to_join          # the bot is logged into Foundry
 signal failed(message: String)
 
+const Textures := preload("res://textures.gd")
 const READY_TEXT := "Logged into world"
 
 var bot_dir := ""
@@ -52,6 +53,12 @@ func start(url: String, bot_user: String, bot_password: String) -> void:
 	OS.set_environment("FOUNDRY3D_BOT_USER", bot_user)
 	OS.set_environment("FOUNDRY3D_BOT_PASSWORD", bot_password)
 	OS.set_environment("FOUNDRY3D_CHILD", "1")
+	# The asset library this game has, which the bot shares with players (rules-bot/library.js).
+	var roots := Textures.library_roots()
+	for i in roots.size():
+		if not Textures.is_cache_root(i):
+			OS.set_environment("FOUNDRY3D_LIBRARY", (roots[i] as String).get_base_dir())
+			break
 	_steps.clear()
 	if not DirAccess.dir_exists_absolute(bot_dir.path_join("node_modules/playwright")):
 		_steps.append(["Installing the rules bot (first start, takes a minute) ...", _npm_program(), _npm_args(["install", "--no-audit", "--no-fund"])])

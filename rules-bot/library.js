@@ -1,0 +1,275 @@
+// Asset library delivery.
+//
+// The GM's copy of the game has the asset library (client/assets and
+// client/assets-external, made by tools/import_assets.py); players' copies don't.
+// Players download only the files a scene or a character look uses, from
+// Foundry's own data folder, so no extra port or setting is needed:
+//
+//   <Foundry data>/foundry3d-library/<lib>/<path as in that library's index.json>
+//   <Foundry data>/foundry3d-library/<lib>/index.json    (the library's list)
+//   <Foundry data>/foundry3d-library/modular.json        (character file headers)
+//
+// One folder for all worlds. Clients ask for missing files with "asset-need"; the
+// bot uploads them from the library next to it (only files the index lists),
+// skipping files that are there already.
+//
+// Foundry only takes some file types (no .bin): a .gltf's own buffer files are
+// written into it (base64 data URIs) before upload, so a .gltf on the server
+// needs only its pictures.
+
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+
+const FOLDER = "foundry3d-library";
+const LIBS = ["assets", "assets-external"];
+const MIME = {
+  gltf: "model/gltf+json", glb: "model/gltf-binary", obj: "model/obj", mtl: "model/mtl", fbx: "application/octet-stream",
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", json: "application/json",
+};
+const recordPath = path.join(__dirname, "library-uploaded.json");
+const catalogCachePath = path.join(__dirname, "library-catalog-cache.json");
+
+// The library folders next to the bot: in a game build rules-bot/ sits beside
+// assets/; in the source folder beside client/. FOUNDRY3D_LIBRARY (set by the
+// game when it starts the bot) names the folder that holds them.
+function findRoots() {
+  const roots = {};
+  for (const lib of LIBS) {
+    const cands = [];
+    if (process.env.FOUNDRY3D_LIBRARY) cands.push(path.join(process.env.FOUNDRY3D_LIBRARY, lib));
+    cands.push(path.join(__dirname, "..", lib), path.join(__dirname, "..", "client", lib));
+    const hit = cands.find((d) => fs.existsSync(path.join(d, "index.json")));
+    if (hit) roots[lib] = hit;
+  }
+  return roots;
+}
+
+function stamp(file) {
+  try {
+    const st = fs.statSync(file);
+    return st.size + "|" + Math.round(st.mtimeMs);
+  } catch {
+    return "";
+  }
+}
+
+class Library {
+  // upload(dirs, dir, name, base64, mime): saves one file in Foundry (foundry.js uploadLibraryFile).
+  constructor(baseUrl, upload) {
+    this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.upload = upload;
+    this.roots = findRoots();
+    this.allowed = new Map(); // "lib/rel" -> file on this computer
+    this.dirsMade = new Set();
+    this.confirmed = new Set(); // keys seen on the server this run
+    this.queue = Promise.resolve();
+    let rec = {};
+    try { rec = JSON.parse(fs.readFileSync(recordPath, "utf8")); } catch {}
+    this.record = rec && typeof rec === "object" ? rec : {};
+    if (!this.record[this.baseUrl]) this.record[this.baseUrl] = {};
+    for (const lib of Object.keys(this.roots)) {
+      const root = this.roots[lib];
+      let index;
+      try { index = JSON.parse(fs.readFileSync(path.join(root, "index.json"), "utf8")); } catch { continue; }
+      this.allowed.set(lib + "/index.json", path.join(root, "index.json"));
+      for (const e of index.entries || []) {
+        for (const rel of [e.path, ...(e.files || [])]) {
+          if (typeof rel !== "string" || rel.includes("..") || !/^[A-Za-z0-9_./-]{1,250}$/.test(rel)) continue;
+          this.allowed.set(lib + "/" + rel, path.join(root, rel));
+        }
+      }
+    }
+  }
+
+  available() {
+    return Object.keys(this.roots).length > 0;
+  }
+
+  // Every character / animation file's header (what client/modular_chars.gd
+  // reads), in the order the game reads folders: players without the library
+  // build the same characters from this.
+  catalog() {
+    let cache = {};
+    try { cache = JSON.parse(fs.readFileSync(catalogCachePath, "utf8")) || {}; } catch {}
+    const out = [];
+    const keep = {};
+    for (const lib of LIBS) {
+      const root = this.roots[lib];
+      if (!root) continue;
+      for (const sub of ["characters", "animations"]) {
+        const dir = path.join(root, sub);
+        if (!fs.existsSync(dir)) continue;
+        for (const pack of listDirs(dir)) {
+          for (const file of modelFiles(path.join(dir, pack), 1)) {
+            const rel = path.relative(root, file).split(path.sep).join("/");
+            const key = lib + "/" + rel;
+            const st = stamp(file);
+            let h = cache[key] && cache[key].stamp === st ? cache[key].h : null;
+            if (!h) h = header(file);
+            keep[key] = { stamp: st, h };
+            if (h) out.push({ lib, rel, pack, joints: h.joints, meshes: h.meshes, anims: h.anims });
+          }
+        }
+      }
+    }
+    try { fs.writeFileSync(catalogCachePath, JSON.stringify(keep)); } catch {}
+    return { v: 1, files: out };
+  }
+
+  // Bytes to upload for a library file (a .gltf with its buffers written in).
+  bytesFor(key) {
+    const file = this.allowed.get(key);
+    const buf = fs.readFileSync(file);
+    if (!file.toLowerCase().endsWith(".gltf")) return buf;
+    const j = JSON.parse(buf.toString("utf8"));
+    for (const b of j.buffers || []) {
+      if (!b.uri || String(b.uri).startsWith("data:")) continue;
+      const rel = decodeURIComponent(String(b.uri));
+      if (rel.includes("..")) throw new Error("bad buffer path in " + key);
+      const data = fs.readFileSync(path.join(path.dirname(file), rel));
+      b.uri = "data:application/octet-stream;base64," + data.toString("base64");
+    }
+    return Buffer.from(JSON.stringify(j), "utf8");
+  }
+
+  async onServer(key) {
+    try {
+      const r = await fetch(this.baseUrl + "/" + FOLDER + "/" + key.split("/").map(encodeURIComponent).join("/"), { method: "HEAD" });
+      return r.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  saveRecord() {
+    try { fs.writeFileSync(recordPath, JSON.stringify(this.record)); } catch {}
+  }
+
+  async put(key, buffer) {
+    const parts = (FOLDER + "/" + key).split("/");
+    const name = parts.pop();
+    const dirs = [];
+    for (let i = 1; i <= parts.length; i++) {
+      const d = parts.slice(0, i).join("/");
+      if (!this.dirsMade.has(d)) dirs.push(d);
+    }
+    const ext = name.split(".").pop().toLowerCase();
+    await this.upload({ dirs, dir: parts.join("/"), name, base64: buffer.toString("base64"), mime: MIME[ext] || "application/octet-stream" });
+    for (const d of dirs) this.dirsMade.add(d);
+  }
+
+  // Makes sure these files ("lib/rel") are on the server. Returns {ok, missing}.
+  // Jobs run one at a time.
+  ensure(keys) {
+    const run = this.queue.then(() => this._ensure(keys));
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  async _ensure(keys) {
+    const rec = this.record[this.baseUrl];
+    let ok = 0;
+    const missing = [];
+    let uploaded = 0;
+    for (const key of [...new Set(keys)]) {
+      if (typeof key !== "string") continue;
+      if (key.endsWith(".bin")) { ok++; continue; } // written into its .gltf
+      if (key === "modular.json") { await this.syncCatalog(); ok++; continue; }
+      const file = this.allowed.get(key);
+      if (!file || !fs.existsSync(file)) { missing.push(key); continue; }
+      const st = stamp(file);
+      if (this.confirmed.has(key) && rec[key] === st) { ok++; continue; }
+      if (rec[key] === st && (await this.onServer(key))) { this.confirmed.add(key); ok++; continue; }
+      if (!rec[key] && (await this.onServer(key))) { rec[key] = st; this.confirmed.add(key); ok++; continue; }
+      try {
+        await this.put(key, this.bytesFor(key));
+        rec[key] = st;
+        this.confirmed.add(key);
+        ok++;
+        uploaded++;
+        if (uploaded % 20 === 0) this.saveRecord();
+      } catch (e) {
+        console.error("Could not upload library file " + key + ": " + e.message);
+        missing.push(key);
+      }
+    }
+    if (uploaded) {
+      this.saveRecord();
+      console.log(`Library: uploaded ${uploaded} file(s) to Foundry (${FOLDER}/).`);
+    }
+    for (const m of missing) console.warn("Library: not available for players: " + m);
+    return { ok, missing };
+  }
+
+  async syncCatalog() {
+    const text = JSON.stringify(this.catalog());
+    const hash = crypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
+    const rec = this.record[this.baseUrl];
+    if (rec["modular.json"] === hash && (this.confirmed.has("modular.json") || (await this.onServer("modular.json")))) {
+      this.confirmed.add("modular.json");
+      return;
+    }
+    await this.put("modular.json", Buffer.from(text, "utf8"));
+    rec["modular.json"] = hash;
+    this.confirmed.add("modular.json");
+    this.saveRecord();
+  }
+
+  // At start: the libraries' lists and the character catalog.
+  syncIndexes() {
+    return this.ensure([...Object.keys(this.roots).map((lib) => lib + "/index.json"), "modular.json"]);
+  }
+}
+
+function listDirs(dir) {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort(cmp);
+  } catch {
+    return [];
+  }
+}
+
+function cmp(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// Like modular_chars.gd _model_files: the pack's .gltf/.glb files; subfolders
+// only when the pack folder has none of its own.
+function modelFiles(dir, depth) {
+  let out = [];
+  let names = [];
+  try { names = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const f of names.filter((d) => d.isFile()).map((d) => d.name).sort(cmp)) {
+    if (/\.(gltf|glb)$/i.test(f)) out.push(path.join(dir, f));
+  }
+  if (depth > 0 && out.length === 0) {
+    for (const d of listDirs(dir)) out = out.concat(modelFiles(path.join(dir, d), depth - 1));
+  }
+  return out;
+}
+
+// Like modular_chars.gd _header: skin bone names (sorted), skinned mesh names,
+// animation count; null when the file has no skin.
+function header(file) {
+  try {
+    const buf = fs.readFileSync(file);
+    let j;
+    if (file.toLowerCase().endsWith(".glb")) {
+      if (buf.length < 20 || buf.toString("latin1", 0, 4) !== "glTF") return null;
+      const n = buf.readUInt32LE(12);
+      j = JSON.parse(buf.toString("utf8", 20, 20 + n));
+    } else {
+      j = JSON.parse(buf.toString("utf8"));
+    }
+    if (!Array.isArray(j.skins) || j.skins.length === 0) return null;
+    const nodes = j.nodes || [];
+    const joints = (j.skins[0].joints || []).filter((i) => i >= 0 && i < nodes.length).map((i) => String(nodes[i].name || "")).sort(cmp);
+    const meshes = nodes.filter((n) => n && n.mesh !== undefined && n.skin !== undefined && n.name).map((n) => String(n.name));
+    return { joints, meshes, anims: Array.isArray(j.animations) ? j.animations.length : 0 };
+  } catch {
+    return null;
+  }
+}
+
+module.exports = { Library, FOLDER };

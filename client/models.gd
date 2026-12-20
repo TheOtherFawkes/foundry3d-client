@@ -136,6 +136,60 @@ static func file_path(kind: String) -> String:
 	return (roots[i] as String).path_join(rest.substr(lib.length() + 1))
 
 
+# The asset cache key ("<library folder>/<path>", asset_cache.gd) of a model kind, or "".
+static func kind_key(kind: String) -> String:
+	if not is_kind(kind):
+		return ""
+	var rest := kind.substr(PREFIX.length())
+	var lib := rest.get_slice("/", 0)
+	return str(LIBS[lib]) + "/" + rest.substr(lib.length() + 1)
+
+
+# Every kit piece any kit style can use (model kinds), for downloading them.
+static func kit_kinds() -> Array:
+	var names := {"Wall_BottomCover": true}
+	for n in LUMBER_SOURCES.values() + KIT_MATERIAL_SOURCES.values():
+		names[n] = true
+	var opts := {}
+	for o in KIT_OPTIONS:
+		opts[o[0]] = o[2]
+	for face in opts["face"]:
+		for door in opts["door"]:
+			for frame in opts["frame"]:
+				for window in opts["window"]:
+					for i in maxi(opts["leaf"].size(), opts["corner"].size()):
+						var v := {"face": face, "door": door, "frame": frame, "window": window,
+							"leaf": opts["leaf"][i % opts["leaf"].size()], "corner": opts["corner"][i % opts["corner"].size()]}
+						var s := kit_spec(kit_code(v))
+						for key in ["wall", "door", "frame", "leaf", "window", "win", "shut_open", "shut_closed", "corner"]:
+							if str(s.get(key, "")) != "":
+								names[str(s[key])] = true
+	var out := []
+	for n in names:
+		out.append(KIT_DIR + str(n) + ".gltf")
+	return out
+
+
+# Forgets models that couldn't be read (they may have been downloaded since).
+static func forget_missing() -> void:
+	for k in _cache.keys():
+		if (_cache[k] as Dictionary).is_empty():
+			_cache.erase(k)
+	for k in _raws.keys():
+		if _raws[k] == null:
+			_raws.erase(k)
+	for k in _kit_ok.keys():
+		if not _kit_ok[k]:
+			_kit_ok.erase(k)
+	for k in _kit_mats.keys():
+		if _kit_mats[k] == null:
+			_kit_mats.erase(k)
+	for k in _lumber.keys():
+		if _lumber[k] == null:
+			_lumber.erase(k)
+	_list = null
+
+
 # Every clutter model in the libraries' index.json files (not hidden ones, not
 # character pieces: a file name a character model of the same pack also has),
 # sorted by pack, then name. Read once.
@@ -177,9 +231,13 @@ static func instance(kind: String) -> Node3D:
 	var root := Node3D.new()
 	var info := _load(kind)
 	if info.is_empty():
+		# Missing file (not downloaded, or not on the server): a plain purple box.
 		var box := MeshInstance3D.new()
 		var mesh := BoxMesh.new()
 		mesh.size = Vector3(0.6, 0.6, 0.6)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(0.55, 0.3, 0.75)
+		mesh.material = mat
 		box.mesh = mesh
 		box.position.y = 0.3
 		root.add_child(box)

@@ -21,6 +21,7 @@ const MacroEditor := preload("res://macro_editor.gd")
 const SheetImport := preload("res://sheet_import.gd")
 const CharCreator := preload("res://char_creator.gd")
 const CustomModels := preload("res://custom_models.gd")
+const AssetCache := preload("res://asset_cache.gd")
 const Parts := preload("res://character_parts.gd")
 const BotRunner := preload("res://bot_runner.gd")
 const InputActions := preload("res://input_actions.gd")
@@ -76,6 +77,8 @@ var sheet_import               # "Import sheet..." on the sheet (sheet_import.gd
 var char_creator               # "Characters..." in the Character panel (char_creator.gd)
 var chars_button: Button
 var models                     # imported, auto-rigged character models (custom_models.gd)
+var assets                     # asset library files from Foundry (asset_cache.gd)
+var scene_wait := ""           # the scene waiting for its library files, if any
 var world_environment: Environment  # the sky lives here (scene_view.set_sky)
 var sun_light: DirectionalLight3D
 var say_timer := 0.0
@@ -218,6 +221,12 @@ func _ready() -> void:
 	char_creator = CharCreator.new()
 	char_creator.send = _send
 	add_child(char_creator)
+	assets = AssetCache.new()
+	assets.send = _send
+	add_child(assets)
+	assets.progress.connect(func(n: int):
+		if scene_wait != "" and n > 0:
+			scene_label.text = "Downloading the scene's files from Foundry (%d left) ..." % n)
 	models = CustomModels.new()
 	models.send = _send
 	models.link = link
@@ -752,6 +761,7 @@ func _on_logged_in(_user_id: String) -> void:
 	view.tex.session = link.session
 	models.base_url = link.base_url  # imported character models too
 	models.session = link.session
+	assets.setup(link.base_url, link.session)  # library lists; files come when a scene or look needs them
 	user_status.text = "Logged in. Waiting for the rules bot ..."
 	waiting_for_bot = BOT_TIMEOUT
 	join_resend = JOIN_RESEND
@@ -1110,6 +1120,8 @@ func _on_module_message(msg: Dictionary) -> void:
 				_set_look(str(msg.get("userId", "")), msg.get("look"))
 		"model-saved":
 			models.on_saved(str(msg.get("id", "")))
+		"asset-ready":
+			assets.on_ready(msg)
 		"enemy-looks":
 			if joined:
 				_on_enemy_looks(msg.get("list", []))
@@ -1515,7 +1527,24 @@ func _fetch_scene(msg: Dictionary) -> void:
 		scene_label.text = "Couldn't start downloading the scene."
 
 
+# Without the asset library here, the scene's library files (objects, wall kits,
+# textures) download first; anything the server can't give shows as a placeholder.
 func _show_scene(scene_name: String, data: Dictionary) -> void:
+	var token := "%s|%d" % [scene_name, Time.get_ticks_msec()]
+	scene_wait = token
+	scene_label.text = "Getting the scene's files ..."
+	assets.when_ready(func():
+		if scene_wait != token:
+			return
+		var go := func():
+			if scene_wait == token:
+				scene_wait = ""
+				_show_scene_now(scene_name, data)
+		if not assets.ensure(assets.scene_files(data), go):
+			go.call())
+
+
+func _show_scene_now(scene_name: String, data: Dictionary) -> void:
 	view.load_data(data)
 	view.set_world_props(world_props)
 	if not is_dm or possessing:
@@ -1675,6 +1704,8 @@ func _on_enemy_looks(list) -> void:
 		var lk := str(e.get("lk", ""))
 		if look is Dictionary and lk != "":
 			enemy_looks[id] = {"lk": lk, "look": look}
+			if is_dm:
+				assets.push(assets.look_files(look))
 		else:
 			enemy_looks.erase(id)
 			lk = ""
@@ -2189,6 +2220,8 @@ func _set_look(id: String, look) -> void:
 		return
 	var l: Dictionary = look if look is Dictionary else {}
 	looks[id] = l
+	if is_dm:
+		assets.push(assets.look_files(l))  # players without the library download its files
 	if id == link.user_id:
 		my_look = l
 		if look_saving:

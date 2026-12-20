@@ -394,6 +394,19 @@ async function saveAsset({ folder, name, base64, mime }) {
   return folder + "/" + name;
 }
 
+// One asset library file (library.js) into the shared folder foundry3d-library/
+// (all worlds). dirs: folders to make first (each level, outermost first).
+async function uploadLibraryFile({ dirs, dir, name, base64, mime }) {
+  if (!dir.startsWith("foundry3d-library") || dir.includes("..") || name.includes("/") || name.includes("..")) throw new Error("Bad path.");
+  const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+  for (const d of dirs) await FP.createDirectory("data", d).catch(() => {}); // fails harmlessly if it exists
+  const bin = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const file = new File([bin], name, { type: mime });
+  const r = await FP.upload("data", dir, file, {}, { notify: false });
+  if (!r?.path) throw new Error("Foundry refused the file" + (r?.message ? ": " + r.message : "."));
+  return r.path;
+}
+
 async function saveScene({ fileName, json }) {
   const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
   const dir = `worlds/${game.world.id}/foundry3d-scenes`;
@@ -1654,6 +1667,7 @@ async function disableCanvas() {
 }
 
 module.exports = {
+  uploadLibraryFile,
   charOptions,
   charCreate,
   charSelect,

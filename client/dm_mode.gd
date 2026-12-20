@@ -9,6 +9,7 @@ extends Node3D
 # saved with the scene but kept where players can't read them; only the DM sees
 # them on the map. The menus follow docs/ui-rules.md.
 
+const AssetCache := preload("res://asset_cache.gd")
 const PAN_SPEED := 12.0        # squares per second at the default zoom
 const ZOOM_DEFAULT := 16.0
 const ZOOM_MIN := 4.0
@@ -1450,9 +1451,18 @@ func _generate_requests(list) -> void:
 		opts["seed"] = int(sd) if sd is float or sd is int else randi() % 100000
 		var data: Dictionary = DmGenerator.Gen.generate(opts)["scene"]
 		send.call({"type": "scene-save", "name": str(r["name"]), "scene": data, "logic": {}})
+		_push_assets(data)
 		made.append(str(r["name"]))
 	if not made.is_empty():
 		_status("Generated from the import folder: " + ", ".join(PackedStringArray(made)))
+
+
+# The rules bot puts the asset library files this scene uses into Foundry now
+# (asset_cache.gd), so players without the library can download them.
+func _push_assets(data: Dictionary) -> void:
+	var ac = AssetCache.instance
+	if ac != null:
+		ac.push(ac.scene_files(data))
 
 
 # File > Save: under the scene's name; a scene that was never saved asks for one.
@@ -1472,6 +1482,7 @@ func _save_named(n: String, then_show := false) -> void:
 	_status("Saving ..." if data["textures"].size() < SceneView.MAX_PALETTE else \
 		"Saving ... Note: a scene keeps at most %d texture looks (texture + size + turn + tint); the rest are saved plain." % SceneView.MAX_PALETTE)
 	send.call({"type": "scene-save", "name": n, "scene": data, "logic": _logic_data()})
+	_push_assets(data)
 	if then_show:
 		_status("Saving and showing '" + n + "' to players ...")
 		send.call({"type": "scene-show", "name": n})

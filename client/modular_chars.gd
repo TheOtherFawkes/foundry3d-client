@@ -106,6 +106,8 @@ static func scan() -> void:
 		cache = {"v": 1, "files": {}}
 	var seen := {}
 	for ri in roots.size():
+		if Textures.is_cache_root(ri):
+			continue  # no library here: the Foundry server's list (CATALOG) below
 		for sub in ["characters", "animations"]:
 			var dir: String = (roots[ri] as String).path_join(sub)
 			if not DirAccess.dir_exists_absolute(dir):
@@ -134,6 +136,20 @@ static func scan() -> void:
 	if out != null:
 		out.store_string(JSON.stringify(cache))
 		out.close()
+	# Libraries this computer doesn't have: the headers the rules bot shared
+	# (asset_cache.gd downloads it, the files themselves come when needed).
+	var cat = JSON.parse_string(FileAccess.get_file_as_string(catalog_path())) if FileAccess.file_exists(catalog_path()) else null
+	if cat is Dictionary and cat.get("files") is Array:
+		for e in cat["files"]:
+			if not e is Dictionary:
+				continue
+			var ri := Textures.LIBRARIES.find(str(e.get("lib", "")))
+			var rel := str(e.get("rel", ""))
+			if ri < 0 or not Textures.is_cache_root(ri) or rel.contains("..") or not e.get("joints") is Array \
+					or not e.get("meshes") is Array or not (e.get("anims") is float or e.get("anims") is int):
+				continue
+			files.append({"path": (roots[ri] as String).path_join(rel), "pack": str(e.get("pack", "")), "external": ri > 0,
+				"joints": e["joints"], "meshes": e["meshes"], "anims": int(e["anims"])})
 	var families := {}             # key -> [file infos]
 	for f in files:
 		var key := ",".join(PackedStringArray(f["joints"]))
@@ -375,6 +391,56 @@ static func _pack_label(pack: String) -> String:
 			continue
 		words.append(w.capitalize())
 	return " ".join(PackedStringArray(words))
+
+
+# Where the downloaded character list lives (asset_cache.gd).
+static func catalog_path() -> String:
+	return Textures.cache_base.path_join("modular.json")
+
+
+# Reads the library again (another server, or its list just arrived).
+static func reset() -> void:
+	_scanned = false
+	bases.clear()
+	parts.clear()
+	presets.clear()
+	forget_missing()
+
+
+# Forgets files that couldn't be read (they may have been downloaded since).
+static func forget_missing() -> void:
+	for k in _scenes.keys():
+		if _scenes[k] == null:
+			_scenes.erase(k)
+	for k in _meshes.keys():
+		if (_meshes[k] as Dictionary).is_empty():
+			_meshes.erase(k)
+
+
+# The files (full paths) a look with a base needs: body, animations, parts.
+static func look_files(look: Dictionary) -> Array:
+	scan()
+	var base_id := str(look.get("base", ""))
+	var b: Dictionary = bases.get(base_id, {})
+	if b.is_empty():
+		return []
+	var out := {b["file"]: true, b["anim"]: true}
+	var ids := []
+	var p = look.get("parts", {})
+	if p is Dictionary:
+		ids.append_array(p.values())
+	var ex = look.get("extras", [])
+	if ex is Array:
+		ids.append_array(ex)
+	if b["virtual"]:
+		for slot in ["head", "body", "legs"]:
+			var list := parts_for(base_id, slot)
+			if not list.is_empty():
+				ids.append(list[0])
+	for id in ids:
+		if parts.has(str(id)):
+			out[parts[str(id)]["file"]] = true
+	return out.keys()
 
 
 # ---------------------------------------------------------------- lists for the editor

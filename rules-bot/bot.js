@@ -10,6 +10,7 @@ const F = require("./foundry.js");
 const T = require("./triggers.js");
 const Mac = require("./macros.js");
 const Imp = require("./sheet_import.js");
+const { Library } = require("./library.js");
 
 const MODULE_EVENT = "module.foundry3d";
 const configPath = path.join(__dirname, "config.json");
@@ -204,6 +205,23 @@ async function foundry(fn, arg) {
     clearTimeout(timer);
   }
 }
+
+// Uploads can take a while (big model files): their own, longer time limit.
+async function foundryLong(fn, arg, ms) {
+  if (!page) throw new Error("The rules bot is not connected to Foundry.");
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Foundry did not answer in time.")), ms);
+  });
+  try {
+    return await Promise.race([page.evaluate(fn, arg), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// The asset library players download from (library.js).
+const library = new Library(config.foundryUrl, (arg) => foundryLong(F.uploadLibraryFile, arg, 300000));
 
 // Send a message to the clients through Foundry. `to` is a user id, or "all".
 function send(data) {
@@ -1587,6 +1605,23 @@ async function handle(from, msg) {
         send({ to: "all", type: "macro-result", userId: from, name: s.character.name, macro: m.name, lines: r.lines });
         break;
       }
+      case "asset-need": {
+        // A client lacks asset library files (a scene's objects, textures, wall
+        // kits, a character's body): upload them to Foundry if they aren't there.
+        // Runs on its own, so this client's moves don't wait for the uploads.
+        if (!sessions.has(from) && !dms.has(from)) throw new Error("Join first.");
+        const req = String(msg.req || "").slice(0, 40);
+        const files = (Array.isArray(msg.files) ? msg.files : []).slice(0, 400).map(String).filter((k) => k.length < 300);
+        if (!library.available()) {
+          send({ to: from, type: "asset-ready", req, ok: 0, missing: files.slice(0, 50), missingCount: files.length,
+            note: "The rules bot has no asset library next to it (start it from the GM's game folder)." });
+          break;
+        }
+        library.ensure(files)
+          .then((r) => send({ to: from, type: "asset-ready", req, ok: r.ok, missing: r.missing.slice(0, 50), missingCount: r.missing.length }))
+          .catch((e) => send({ to: from, type: "asset-ready", req, ok: 0, missing: [], missingCount: files.length, note: e.message }));
+        break;
+      }
       case "model-chunk": {
         // An imported character model (rigged GLB) arrives in 30 KB pieces; it is
         // saved in Foundry's data folder (foundry3d-models/<id>.glb), where every
@@ -2671,6 +2706,13 @@ let worldName = "";
       currentScene = null;
     }
     await loadShownLogic();
+    // The asset library's lists, for players without the library (library.js).
+    if (library.available()) {
+      await library.syncIndexes().catch((e) => console.error("Could not share the asset library list: " + e.message));
+    } else {
+      console.warn("No asset library next to the rules bot: players will see placeholders for library objects.");
+    }
+    // Only now can players join    await loadShownLogic();
     // Only now can players join (the game waits for this line before the GM logs in).
     console.log("Logged into world '" + worldName + "' as " + config.botUser + ". Waiting for players.");
   } catch (e) {

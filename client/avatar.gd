@@ -51,6 +51,12 @@ func refresh_model(id: String) -> void:
 		apply_look(last_look)
 
 
+# Library files arrived (asset_cache.gd): rebuild a modular look shown with a stand-in.
+func refresh_assets() -> void:
+	if last_look is Dictionary and last_look.has("base"):
+		apply_look(last_look)
+
+
 # Every player gets the same model on every screen: picked from their name.
 static func model_for_name(character_name: String) -> String:
 	var key := character_name.strip_edges().to_lower()

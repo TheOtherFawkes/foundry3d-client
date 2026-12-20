@@ -19,6 +19,10 @@ It is built with Godot to run on low-end PCs, with simple scenes rather than spr
 
 Only the person hosting Foundry needs a Foundry license. Game-system content belongs to its publishers and follows their terms.
 
+## Where models and textures come from
+
+The asset library (library objects, wall kits, library textures, modular characters) ships only with the GM's copy of the game. When the GM saves or shows a scene, the rules bot copies the library files it uses into Foundry's data folder, `foundry3d-library/` (one folder shared by all worlds). Players' copies download just the files the shown scene and the characters on screen use, keep them in their own cache, and load them from there next time. A file Foundry can't give shows as a plain purple box (objects), a plain wall (wall kits) or a stand-in character until it arrives, and the player's log names it. The first visit to a scene can download a lot (library textures are large); later visits use the cache.
+
 ## Joining a game
 
 1. Paste the Foundry server URL into the client. No extra ports or settings are needed beyond a working Foundry server.

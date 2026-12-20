@@ -26,3 +26,5 @@ rules-bot/import/
 
 # Claude's local working files
 .cc-writes/
+rules-bot/library-uploaded.json
+rules-bot/library-catalog-cache.json
