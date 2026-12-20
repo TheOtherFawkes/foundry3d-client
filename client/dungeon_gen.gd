@@ -44,6 +44,10 @@ const PARAMS := {
 	"hills": [0.1, 0.0, 3.0, 0.05],       # town: metres from the lowest ground to the highest
 	"hill_size": [20.0, 4.0, 200.0, 1.0], # town: metres across one hill
 }
+# Settings with no upper limit (the DM types any number; PARAMS max is only
+# where the arrows stop). Shares stay 0-1; levels stay within the scene's
+# 40-square height limit.
+const OPEN_MAX := ["rooms", "size", "height", "hall_len", "hall_w", "hills", "hill_size"]
 const KINDS := ["rooms", "cave", "town", "building"]
 const STYLES := ["plain", "arch", "framed", "battlement", "pillars"]
 
@@ -91,7 +95,8 @@ static func clean(o: Dictionary) -> Dictionary:
 		var d: Array = PARAMS[k]
 		var v = o.get(k, d[0])
 		v = float(v) if (v is float or v is int) else float(d[0])
-		v = clampf(snappedf(v, d[3]), d[1], d[2])
+		v = snappedf(v, d[3])
+		v = maxf(v, d[1]) if k in OPEN_MAX else clampf(v, d[1], d[2])
 		out[k] = int(v) if d[0] is int else v
 	out["roofs"] = bool(o.get("roofs", true))
 	out["floor"] = str(o.get("floor", "stone"))

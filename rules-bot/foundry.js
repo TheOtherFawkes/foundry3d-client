@@ -251,7 +251,8 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       lk: lookKey(f.look),
       hp,
       maxHp: Number(t.actor?.system?.hp?.max ?? 0),
-      dead: hp <= 0,
+      // Actors without HP in this system (or with none set) never count as dead.
+      dead: Number(t.actor?.system?.hp?.max ?? 0) > 0 && hp <= 0,
       h: Number(t.actor?.getFlag("foundry3d", "height")) || 50,
       lt: lightOf(t, scene),
     });
@@ -485,9 +486,6 @@ async function enemyPlace({ sceneId, list, types }) {
       ? game.actors.get(ref[1])
       : game.actors.find((a) => a.type === "creature" && a.getFlag("foundry3d", "enemyType") === e.type);
     if (ref && !actor) throw new Error("That creature is no longer in Foundry.");
-    if (ref && (actor.type === "character" || !Number.isFinite(Number(actor.system?.hp?.max)))) {
-      throw new Error(`${actor.name} can't be an enemy (a player character, or it has no HP).`);
-    }
     if (!actor) {
       actor = await Actor.create({
         name: def.name,
@@ -509,6 +507,11 @@ async function enemyPlace({ sceneId, list, types }) {
       hidden: false,
       flags: { foundry3d: { enemy: true, type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "" } },
     });
+    // Attitude the GM picked (else the actor's own token setting). Any actor may
+    // be placed, a player's character too: the token is an unlinked copy.
+    const D = CONST.TOKEN_DISPOSITIONS;
+    const disp = { enemy: D.HOSTILE, neutral: D.NEUTRAL, friendly: D.FRIENDLY }[e.attitude];
+    if (disp !== undefined) td.updateSource({ disposition: disp });
     const obj = td.toObject();
     // Token x/y is its top-left corner; centre it on the square (big tokens too).
     const half = ((obj.width || 1) * size) / 2;
@@ -1469,9 +1472,6 @@ async function contentEnemy({ src, id }) {
   if (src === "world") {
     const a = game.actors.get(id);
     if (!a) throw new Error("That creature is no longer in Foundry.");
-    if (a.type === "character" || !Number.isFinite(Number(a.system?.hp?.max))) {
-      throw new Error(`${a.name} can't be an enemy (a player character, or it has no HP).`);
-    }
     return { id: a.id, name: a.name };
   }
   const pack = game.packs.get(src);
@@ -1481,9 +1481,6 @@ async function contentEnemy({ src, id }) {
   if (had) return { id: had.id, name: had.name };
   const doc = await pack.getDocument(id);
   if (!doc) throw new Error("That creature is not in the compendium any more.");
-  if (doc.type === "character" || !Number.isFinite(Number(doc.system?.hp?.max))) {
-    throw new Error(`${doc.name} can't be an enemy (a player character, or it has no HP).`);
-  }
   let folder = game.folders.find((f) => f.type === "Actor" && f.name === "3D Enemies");
   if (!folder) folder = await Folder.create({ name: "3D Enemies", type: "Actor" });
   const o = game.actors.fromCompendium(doc); // drops id, folder, sort and ownership; keeps its source
@@ -1619,7 +1616,7 @@ async function charCreate({ userId, name, type, choice, rules, npc, attitude }) 
     if (!folder) folder = await Folder.create({ name: "3D NPCs", type: "Actor" });
     data.folder = folder.id;
     data.flags = { foundry3d: { npc: true } };
-    data.prototypeToken = { disposition: attitude === "neutral" ? D.NEUTRAL : D.FRIENDLY };
+    data.prototypeToken = { disposition: attitude === "enemy" ? D.HOSTILE : attitude === "neutral" ? D.NEUTRAL : D.FRIENDLY };
   } else {
     data.ownership = { default: 0, [userId]: CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER };
     data.prototypeToken = { actorLink: true, disposition: D.FRIENDLY };

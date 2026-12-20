@@ -29,7 +29,7 @@ const KIND_NAMES := {"rooms": "Dungeon (rooms and hallways)", "cave": "Cave (cha
 
 var dm                          # dm_mode.gd
 var panel: PanelContainer
-var _sliders := {}              # key -> HSlider
+var _sliders := {}              # key -> HSlider (shares) or SpinBox (numbers)
 var _values := {}               # key -> Label showing the value
 var _preset: OptionButton
 var _preset_name: LineEdit
@@ -104,20 +104,28 @@ func build(owner_dm, parent: Node) -> void:
 		var l := _label(grid, row[1])
 		l.tooltip_text = row[2]
 		l.mouse_filter = Control.MOUSE_FILTER_PASS
-		var s := HSlider.new()
+		var pct: bool = row[3] == "%"
+		# Shares (%) are sliders 0-100 %; every other number is typed, with no
+		# upper limit (Gen.OPEN_MAX; p[2] only sets how far the arrows go).
+		var s: Range
+		if pct:
+			s = HSlider.new()
+			s.focus_mode = Control.FOCUS_NONE
+		else:
+			s = SpinBox.new()
+			(s as SpinBox).get_line_edit().focus_mode = Control.FOCUS_CLICK
 		s.min_value = p[1]
 		s.max_value = p[2]
+		s.allow_greater = key in Gen.OPEN_MAX
 		s.step = p[3]
 		s.value = p[0]
 		s.custom_minimum_size = Vector2(150, 0)
-		s.focus_mode = Control.FOCUS_NONE
 		s.tooltip_text = row[2]
 		grid.add_child(s)
 		var v := _label(grid, "")
 		v.custom_minimum_size = Vector2(44, 0)
 		_sliders[key] = s
 		_values[key] = v
-		var pct: bool = row[3] == "%"
 		s.value_changed.connect(func(val: float): v.text = ("%d%%" % roundi(val * 100.0)) if pct else (str(int(val)) if p[0] is int else "%.1f" % val))
 		s.value_changed.emit(s.value)
 
@@ -203,6 +211,7 @@ func _metres(parent: Node, text: String, key: String, tip: String) -> SpinBox:
 	var s := SpinBox.new()
 	s.min_value = p[1]
 	s.max_value = p[2]
+	s.allow_greater = key in Gen.OPEN_MAX
 	s.step = p[3]
 	s.value = p[0]
 	s.tooltip_text = tip
@@ -283,7 +292,7 @@ func _select(o: OptionButton, id: String) -> void:
 func settings() -> Dictionary:
 	var out := {}
 	for k in _sliders:
-		out[k] = (_sliders[k] as HSlider).value
+		out[k] = (_sliders[k] as Range).value
 	out["floor"] = _pick(_floor)
 	out["wall"] = _pick(_wall)
 	out["theme"] = _pick(_theme)
@@ -300,7 +309,7 @@ func settings() -> Dictionary:
 func _apply(s: Dictionary) -> void:
 	var c := Gen.clean(s)
 	for k in _sliders:
-		(_sliders[k] as HSlider).value = c[k]
+		(_sliders[k] as Range).value = c[k]
 	_select(_floor, c["floor"])
 	_select(_wall, c["wall"])
 	_select(_theme, c["theme"])

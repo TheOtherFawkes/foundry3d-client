@@ -52,6 +52,7 @@ func build(parent: Node) -> void:
 	_attitude = _option(box)
 	_attitude.add_item("Attitude: Friendly")
 	_attitude.add_item("Attitude: Neutral")
+	_attitude.add_item("Attitude: Enemy")
 	_model = _option(box)
 	for id in Avatar.MODEL_CHOICES:
 		_model.add_item("Model: " + str(Avatar.MODEL_CHOICES[id][0]))
@@ -170,7 +171,7 @@ func _on_create() -> void:
 	_waiting = true
 	_status.text = "Making %s in Foundry..." % n
 	send.call({"type": "npc-new", "name": n, "actorType": str(_types[_type.selected].get("id", "")),
-			"attitude": "neutral" if _attitude.selected == 1 else "friendly"})
+			"attitude": ["friendly", "neutral", "enemy"][clampi(_attitude.selected, 0, 2)]})
 
 
 func _option(parent: Node) -> OptionButton:

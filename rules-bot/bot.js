@@ -1361,7 +1361,7 @@ async function handle(from, msg) {
         if (!name) throw new Error("Give the NPC a name.");
         const r = await contentLocked(() => foundry(F.charCreate, {
           userId: from, name, type: String(msg.actorType || ""), rules: characterRules(), npc: true,
-          attitude: msg.attitude === "neutral" ? "neutral" : "friendly",
+          attitude: ["neutral", "enemy"].includes(msg.attitude) ? msg.attitude : "friendly",
         }));
         send({ to: from, type: "npc-created", item: { src: r.src, id: r.id, name: r.name, type: r.type } });
         break;
@@ -1383,6 +1383,7 @@ async function handle(from, msg) {
             type: String(e?.type || ""),
             ref: cleanRef(e?.ref),
             model: cleanModel(e?.model),
+            attitude: ["enemy", "neutral", "friendly"].includes(e?.attitude) ? e.attitude : "",
             look: e?.look && cleanLook(e.look) ? JSON.stringify(cleanLook(e.look)) : "",
             x: Math.round(Number(e?.x) * 100) / 100,
             z: Math.round(Number(e?.z) * 100) / 100,

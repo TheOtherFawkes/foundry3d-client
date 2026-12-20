@@ -36,6 +36,7 @@ var _player_ids: Array = []
 var _count: SpinBox
 var _look: OptionButton
 var _model: OptionButton
+var _attitude: OptionButton
 var _new_name: LineEdit
 var _new_type: OptionButton
 var _new_desc: TextEdit
@@ -137,6 +138,12 @@ func build(parent: Node) -> void:
 	_model.allow_reselect = true
 	_model.item_selected.connect(func(_i): _arm("enemy"))
 	_enemy_box.add_child(_model)
+	_attitude = OptionButton.new()
+	_attitude.focus_mode = Control.FOCUS_NONE
+	for a in ["Enemy", "Neutral", "Friendly"]:
+		_attitude.add_item("Attitude: " + a)
+	_attitude.tooltip_text = "How the placed creature stands towards the players (its token's disposition in Foundry)."
+	_enemy_box.add_child(_attitude)
 	_button(_enemy_box, "Place (then click the map)", func(): _arm("enemy"))
 	_enemy_box.visible = false
 
@@ -249,7 +256,7 @@ func place_message(p: Vector3, rot: float) -> Dictionary:
 	var ref := {"src": e["src"], "id": e["id"]}
 	if armed == "enemy":
 		var model: String = Avatar.MODEL_CHOICES.keys()[maxi(_model.selected, 0)]
-		return {"type": "enemy-place", "enemies": [{"ref": ref, "model": model, "x": roundi(p.x), "z": roundi(p.z), "rot": rot, "y": level}]}
+		return {"type": "enemy-place", "enemies": [{"ref": ref, "model": model, "attitude": ["enemy", "neutral", "friendly"][clampi(_attitude.selected, 0, 2)], "x": roundi(p.x), "z": roundi(p.z), "rot": rot, "y": level}]}
 	armed = ""  # an item is laid once; press again for another
 	_status.text = "Laid '%s' in the scene." % e["name"]
 	return {"type": "loot-place", "ref": ref, "name": e["name"], "count": int(_count.value),
