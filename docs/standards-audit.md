@@ -730,13 +730,16 @@ F1 Help overlay: keys for the current mode, generated from the action registry.
 
 Each job can be built and tested on its own. Files marked ⚠ weren't inspected.
 
+An instance assigned a job (J#) builds that job only and stops there. It never starts, or partly builds, a later job, even when it looks small or related; it lists such ideas in its report instead.
+
 #	Job	Depends on	Files
 J0	Write the decided rule changes (Appendix B) into the rulebook	none	docs/ui-rules.md, docs/map.md
 J1	Action registry: named actions for all keys, typing guard in one place, Keys panel and F1 generated from it	J0	client/project.godot, new client/input_actions.gd, main.gd, dm_mode.gd, dm_builder.gd, ui_panels.gd, sheet.gd
 J2	Done. Settings screen and Game menu (Esc); rebinding saved to a file; sensitivity, invert, FOV, volumes; shortcuts match the user's key labels	J1	client/settings.gd, input_actions.gd, main.gd, dm_mode.gd, sounds.gd, scene_fx.gd
 J3	Done. GM camera standard (§1.2): middle-drag orbit only, right button never moves the camera, zoom toward the cursor, Q/E 45° turns, F frame selection, Home reset view, GM camera settings	J1	dm_mode.gd, dm_builder.gd (sel_rect), input_actions.gd, settings.gd, main.gd
 J4	Done. Tool activation fix (picking a tool switches to Place and starts it) and 1/2/3 cursors; levels on PgUp/PgDn (one storey: wall height + 0.5 m); Alt (hold) for no snapping of room corners, walls, stairs, objects and moves	J1	dm_mode.gd (_set_tool, _set_cursor, _scene_keys, _prop_snap), dm_builder.gd (_snap, _select_motion, step_level), input_actions.gd
-J5	Selection set: duplicate, copy/paste, select all, Shift+R, frame, consistent rotation direction	J1, J3	dm_builder.gd (_select_*, _move_by, _select_key), dm_mode.gd (_gm_input, undo), scene_view.gd
+J5	Done. Selection set: Ctrl+A (this build level; Play: the enemies on it), Ctrl+C / Ctrl+V (session clipboard, paste at the mouse on the build level), Ctrl+D (one square toward the screen's bottom right; Play: the Duplicate button), R / Shift+R 90° everywhere (Place too), Ctrl+wheel 15° (objects, lights, sounds), F frames doors and effects, R in Select turns around the selection's middle	J1, J3	dm_builder.gd (select_all, copy_selection, paste_at, duplicate_selection, turn_picked, _gather, _paste_data, _centre, sel_rect), dm_mode.gd (_scene_keys, _wheel_turn, _turn_object, _gm_input), input_actions.gd
+J5b	Height handle for the selection (D7) and Shift+PgUp / Shift+PgDn to move the selection one level	J5	dm_builder.gd (_select_*, _move_by, _show_marks), dm_mode.gd (_scene_keys), input_actions.gd
 J6	File/Edit/View/Help menus, Open dialog, unsaved-changes prompt, undo labels, editing/shown status chip and banner	J1	dm_mode.gd (_build_top_bar, _on_*, undo), ui_panels.gd
 J7	Panel layout: tool palette, Inspector, Library slot, status hints; remove Main panel	J4, J6	ui_panels.gd (DEFAULTS, SLOT_DEFAULTS, menu), dm_mode.gd (_build_ui), dm_builder.gd, dm_fx.gd, dm_generator.gd
 J8	Merge creatures into one library + Inspector + context menu	J7	dm_mode.gd (_build_enemy_ui, _open_npc_dialog), dm_npc.gd, dm_content.gd, main.gd (_edit_npc_look)
@@ -752,13 +755,14 @@ Appendix A: items still to verify (⚠)
 Volume controls in sounds.gd: checked in J2 (there were none; J2 added the Effects and Ambient buses).
 What right-click on a hotbar slot does (sheet.gd:295).
 What Ctrl changes in paint reach (dm_mode.gd:2888).
-Rotation direction of _turn_object (dm_mode.gd:3085).
+Rotation direction of _turn_object: checked in J5. Every turn (Select, Place objects and effects, enemies, the building stamp) lowers the facing angle, and Shift+R is the exact opposite. The on-screen direction (clockwise seen from above) was not checked in game.
+Why F, with an object picked (or a click meant for a door, which opened the Paint panel), frames a far point: open after J5. sel_rect() handles objects and wall stretches; check whether the pick was part of a locked group (a generated building), which F frames as a whole.
 Whether Light & Sound edits the selected light or sound.
 Whether players receive the turn order.
 Whether the bot can report a user's Foundry role.
 Whether HP is shown on the HUD.
 What the four game-system hits in dm_builder.gd are.
-Whether builder._centre() returns the real centre (check in J5): its grow lambda assigns to the captured locals r and first (dm_builder.gd:1206-1211), and GDScript lambdas capture locals by value, so R in Select may turn the selection around (0, 0). J3's sel_rect() doesn't use that lambda.
+Whether builder._centre() returns the real centre: checked in J5. It didn't: the grow lambda's copies of r and first were lost (GDScript lambdas copy locals), so R in Select swung the selection around (0, 0) and far away (seen in game). _centre() now uses sel_rect().
 Appendix B: decisions needed before any code
 D1. F1 becomes Help, and panel management moves to View ▾. This changes ui-rules rule 5.
 D2. Triggers, checkpoints and spawns move to Scene mode. This changes rule 2.
@@ -777,3 +781,16 @@ D4. Yes. The player mouse is captured by default; Esc opens the Game menu; Tab b
 D5. Yes. The role comes from the Foundry account (if the bot can report it).
 D6. No undo in Play mode for now: Ctrl+Z and Ctrl+Y are disabled there, with a tooltip saying so.
 D7. Ground-drag plus a height handle only; no full move gizmo.
+
+J5 decisions (approved 2026-12-20)
+
+Ctrl+A selects everything on the current build level only (Roll20 selects all per layer).
+The clipboard lasts the session, inside the game only; New and Open keep it. No system clipboard, no saving.
+Play mode: Ctrl+D runs the existing Duplicate, Shift+R turns enemies the other way, Ctrl+A selects the enemies on the level. Copying creatures waits for J8.
+R turns 90° everywhere, Place included; Ctrl+wheel turns 15° (Place: the object; Select: objects, lights and sounds only).
+The height handle (D7) and Shift+PgUp/PgDn move to job J5b.
+Ctrl+D puts the copy one square toward the screen's bottom right and selects it; the clipboard is untouched.
+Ctrl+V puts the copy's middle at the mouse, snapped like a move, on the build level, keeping its height differences.
+Copies include the doors, windows and wall paints on copied walls; lone doors and wall parts are left out with a status line.
+Copies get new groups and numbered names ("Chest" becomes "Chest 2").
+No Ctrl+X (not in the hotkey table).

@@ -579,7 +579,7 @@ func set_help(tool: String) -> void:
 		"terrain":
 			help.text = _KeyText.fmt("Hold left: raise the ground under the brush. Hold right: lower it. Works on level 0; the first stroke makes terrain under the whole scene. {undo} undoes a stroke.")
 		"select":
-			help.text = _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs or effect ({select_add} adds). Drag on empty ground: box. Drag: move (hold {no_snap}: no snapping). {rotate}: turn. {delete}: delete. {group}: group.")
+			help.text = _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs or effect ({select_add} adds). Drag on empty ground: box. Drag: move (hold {no_snap}: no snapping). {rotate} / {rotate_back}: turn 90° either way; Ctrl+wheel: turn picked objects, lights and sounds 15°. {delete}: delete. {group}: group. {select_all}: everything on this level. {copy} / {paste}: copy, paste at the mouse. {duplicate}: duplicate.")
 		_:
 			help.text = ""
 
@@ -1198,10 +1198,11 @@ func _select_key(event: InputEvent) -> bool:
 		clear_selection()
 		return true
 	if event.is_action_pressed("rotate"):
+		# Shift+R (rotate_back) also matches rotate: it turns the other way.
 		if sel.is_empty():
 			return false
 		_take_snapshot()
-		_move_by(Vector2.ZERO, PI / 2.0, _snap(_centre()))
+		_move_by(Vector2.ZERO, -PI / 2.0 if event.is_action_pressed("rotate_back") else PI / 2.0, _snap(_centre()))
 		_take_snapshot()
 		return true
 	# Ungroup first: Ctrl+Shift+G also matches Ctrl+G.
@@ -1239,6 +1240,10 @@ func sel_rect() -> Rect2:
 			"seg":
 				pts.append(x["edge"][0])
 				pts.append(x["edge"][1])
+			"door":
+				pts.append(view.doors[x["i"]])
+			"effect":
+				pts.append(Vector2(view.effects[x["i"]]["x"], view.effects[x["i"]]["z"]))
 	if pts.is_empty():
 		return Rect2()
 	var r := Rect2(pts[0], Vector2.ZERO)
@@ -1248,37 +1253,355 @@ func sel_rect() -> Rect2:
 
 
 func _centre() -> Vector3:
-	_validate()
-	var r := Rect2()
-	var first := true
-	var grow := func(q: Vector2) -> void:
-		if first:
-			r = Rect2(q, Vector2.ZERO)
-			first = false
-		else:
-			r = r.expand(q)
-	for x in sel:
-		match x["t"]:
-			"room", "edge":
-				for q in view.rooms[x["i"]]["pts"]:
-					grow.call(q)
-			"line", "end":
-				grow.call(view.lines[x["i"]]["a"])
-				grow.call(view.lines[x["i"]]["b"])
-			"prop":
-				grow.call(Vector2(view.props[x["i"]]["x"], view.props[x["i"]]["z"]))
-			"light":
-				grow.call(Vector2(view.lights[x["i"]]["x"], view.lights[x["i"]]["z"]))
-			"sound":
-				grow.call(Vector2(view.sounds[x["i"]]["x"], view.sounds[x["i"]]["z"]))
-			"ramp":
-				grow.call(view.ramps[x["i"]]["a"])
-				grow.call(view.ramps[x["i"]]["b"])
-			"seg":
-				grow.call(x["edge"][0])
-				grow.call(x["edge"][1])
-	var c := r.get_center()
+	# The middle of the selection's ground rectangle (sel_rect, which F also uses).
+	# The old version grew a Rect2 inside a lambda, but GDScript lambdas copy
+	# local variables, so it always returned (0, 0) and R swung things away.
+	var c := sel_rect().get_center()
 	return Vector3(c.x, 0, c.y)
+
+
+# ---------------- Selection set (job J5) ----------------
+
+# Ctrl+C / Ctrl+V: what was copied, kept for the whole session (New and Open
+# don't clear it), inside the game only. {} = nothing copied yet.
+static var clipboard := {}
+
+
+# Ctrl+A: everything on the build level, as box select picks it (not script
+# objects or laid items; doors go with their walls). Leaves the tool on Select.
+func select_all() -> void:
+	if dm.tool != "select":
+		dm._set_tool("select")
+	var lv := view.edit_level
+	var on := func(y) -> bool: return absf(float(y) - lv) < 0.01
+	sel.clear()
+	for i in view.rooms.size():
+		if on.call(view.rooms[i]["y"]):
+			sel.append({"t": "room", "i": i})
+	for i in view.lines.size():
+		if on.call(view.lines[i]["y"]):
+			sel.append({"t": "line", "i": i})
+	for id in view.props:
+		var o: Dictionary = view.props[id]
+		if not o.has("world") and on.call(0.0 if o.get("t", false) else o["y"]):
+			sel.append({"t": "prop", "i": id})
+	for i in view.lights.size():
+		if on.call(view.lights[i]["y"]):
+			sel.append({"t": "light", "i": i})
+	for i in view.sounds.size():
+		if on.call(view.sounds[i]["y"]):
+			sel.append({"t": "sound", "i": i})
+	for i in view.ramps.size():
+		if on.call(view.ramps[i]["y0"]):
+			sel.append({"t": "ramp", "i": i})
+	if lv < 0.01:
+		for key in view.effects:
+			sel.append({"t": "effect", "i": key})
+	_show_marks()
+	_sync_controls()
+	dm._status("%d selected on this level." % sel.size())
+
+
+# Ctrl+C: the selection goes to the clipboard.
+func copy_selection() -> void:
+	var data := _gather()
+	if data.is_empty():
+		dm._status("Select whole rooms, walls, objects, lights, sounds, stairs or effects to copy.")
+		return
+	clipboard = data
+	dm._status(("Copied %d." % (sel.size() - int(data["skipped"]))) + _skip_note(int(data["skipped"])))
+
+
+# Ctrl+V: the copy's middle lands on p (snapped like a move; Alt: exact), on the
+# build level, keeping its own height differences. The copy becomes the selection.
+func paste_at(p: Vector3) -> void:
+	if clipboard.is_empty():
+		dm._status("Nothing copied yet (%s copies the selection)." % _KeyText.key_text("copy"))
+		return
+	if dm.tool != "select":
+		dm._set_tool("select")
+	var c: Vector2 = clipboard["centre"]
+	var d := _grid_step(Vector2(p.x, p.z) - c, clipboard)
+	var skipped := _paste_data(clipboard, d, view.edit_level - float(clipboard["base"]))
+	dm._status(("Pasted %d." % sel.size()) + _skip_note(skipped))
+
+
+# Ctrl+D: a copy d away (one square toward the screen's bottom right), on the
+# same levels. The clipboard is left alone. The copy becomes the selection.
+func duplicate_selection(d: Vector2) -> void:
+	var data := _gather()
+	if data.is_empty():
+		dm._status("Select whole rooms, walls, objects, lights, sounds, stairs or effects to duplicate.")
+		return
+	if dm.tool != "select":
+		dm._set_tool("select")
+	var skipped := int(data["skipped"]) + _paste_data(data, d, 0.0)
+	dm._status(("Duplicated %d." % sel.size()) + _skip_note(skipped))
+
+
+# Ctrl+wheel in Select: turns the picked objects, lights and sounds by `turn`
+# around the selection's middle. Rooms, walls and stairs turn only by 90° (R).
+func turn_picked(turn: float) -> void:
+	_validate()
+	if sel.is_empty():
+		return
+	if not sel.all(func(x): return x["t"] in ["prop", "light", "sound"]):
+		dm._status("Ctrl+wheel turns objects, lights and sounds; %s / %s turn everything 90°." % [_KeyText.key_text("rotate"), _KeyText.key_text("rotate_back")])
+		return
+	var c := _centre()
+	_take_snapshot()
+	_move_by(Vector2.ZERO, turn, Vector2(c.x, c.z))
+	_take_snapshot()
+
+
+func _skip_note(k: int) -> String:
+	if k <= 0:
+		return ""
+	return " %d left out: lone doors and parts of walls only go with their whole room or wall, effects only on level 0, or the scene is full." % k
+
+
+# A paste offset on the move grid (0.25 for objects only, else 0.5); Alt: exact.
+func _grid_step(d: Vector2, data: Dictionary) -> Vector2:
+	if Input.is_action_pressed("no_snap"):
+		return d
+	var only_props: bool = data["rooms"].is_empty() and data["lines"].is_empty() and data["ramps"].is_empty()
+	var step := 0.25 if only_props else 0.5
+	return Vector2(snappedf(d.x, step), snappedf(d.y, step))
+
+
+# The selection as data to paste: whole rooms and walls with the doors, windows
+# and wall pieces on them, stairs, objects, lights, sounds, effects. A lone door,
+# one wall of a room, a wall end or a wall stretch is counted in "skipped".
+# "centre": the middle of it all; "base": its lowest level. {} if nothing to copy.
+func _gather() -> Dictionary:
+	_validate()
+	var data := {"rooms": [], "lines": [], "props": [], "lights": [], "sounds": [], "ramps": [],
+			"effects": [], "doors": [], "windows": [], "pieces": [], "skipped": 0}
+	var walls: Array = []  # [a, b, y] of every copied wall, for what sits on them
+	var pts: Array = []
+	var levels: Array = []
+	for r in sel:
+		match r["t"]:
+			"room":
+				var rm: Dictionary = view.rooms[r["i"]]
+				data["rooms"].append(rm.duplicate(true))
+				var rp: PackedVector2Array = rm["pts"]
+				for e in rp.size():
+					walls.append([rp[e], rp[(e + 1) % rp.size()], float(rm["y"])])
+					pts.append(rp[e])
+				levels.append(float(rm["y"]))
+			"line":
+				var l: Dictionary = view.lines[r["i"]]
+				data["lines"].append(l.duplicate(true))
+				walls.append([l["a"], l["b"], float(l["y"])])
+				pts.append(l["a"])
+				pts.append(l["b"])
+				levels.append(float(l["y"]))
+			"prop":
+				var o: Dictionary = view.props[r["i"]].duplicate(true)
+				o.erase("node")
+				data["props"].append(o)
+				pts.append(Vector2(o["x"], o["z"]))
+				levels.append(0.0 if o.get("t", false) else float(o["y"]))
+			"light":
+				var lt: Dictionary = view.lights[r["i"]]
+				data["lights"].append(lt.duplicate(true))
+				pts.append(Vector2(lt["x"], lt["z"]))
+				levels.append(float(lt["y"]))
+			"sound":
+				var sd: Dictionary = view.sounds[r["i"]]
+				data["sounds"].append(sd.duplicate(true))
+				pts.append(Vector2(sd["x"], sd["z"]))
+				levels.append(float(sd["y"]))
+			"ramp":
+				var rmp: Dictionary = view.ramps[r["i"]]
+				data["ramps"].append(rmp.duplicate(true))
+				pts.append(rmp["a"])
+				pts.append(rmp["b"])
+				levels.append(float(rmp["y0"]))
+			"effect":
+				var fx: Dictionary = view.effects[r["i"]]
+				data["effects"].append({"x": fx["x"], "z": fx["z"], "kind": fx["kind"], "rot": fx["rot"]})
+				pts.append(Vector2(fx["x"], fx["z"]))
+				levels.append(0.0)
+			_:
+				data["skipped"] += 1
+	if pts.is_empty():
+		return {}
+	var on_wall := func(q: Vector2, y: float) -> bool:
+		for w in walls:
+			if absf(float(w[2]) - y) < 0.01 and Geometry2D.get_closest_point_to_segment(q, w[0], w[1]).distance_to(q) < 0.35:
+				return true
+		return false
+	for i in view.doors.size():
+		if on_wall.call(view.doors[i], float(view.door_info[i]["y"])):
+			data["doors"].append([view.doors[i], view.door_info[i].duplicate(true)])
+	for v in view.windows:
+		if on_wall.call(v["p"], float(v["y"])):
+			data["windows"].append(v.duplicate(true))
+	for v in view.pieces:
+		for w in walls:
+			if absf(float(w[2]) - float(v["y"])) < 0.01 \
+					and Geometry2D.get_closest_point_to_segment(v["a"], w[0], w[1]).distance_to(v["a"]) < 0.05 \
+					and Geometry2D.get_closest_point_to_segment(v["b"], w[0], w[1]).distance_to(v["b"]) < 0.05:
+				data["pieces"].append(v.duplicate(true))
+				break
+	var box := Rect2(pts[0], Vector2.ZERO)
+	for q in pts:
+		box = box.expand(q)
+	data["centre"] = box.get_center()
+	data["base"] = float(levels.min())
+	return data
+
+
+# Adds a copy of `data` moved by d and raised by `shift`, with new group numbers
+# and numbered names, and selects it. Returns how many things didn't fit.
+func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
+	var gmap := {}
+	var names := {}  # old object name (lower case) -> the copy's name
+	var skipped := 0
+	var new_sel: Array = []
+	var lv := func(y) -> float: return clampf(float(y) + shift, 0.0, SceneView.MAX_LEVEL)
+	var move := func(q: Vector2) -> Vector2: return Rooms.snap(q + d)
+	for rm in data["rooms"]:
+		if view.rooms.size() >= SceneView.MAX_ROOMS:
+			skipped += 1
+			continue
+		var nr: Dictionary = rm.duplicate(true)
+		var pts := PackedVector2Array()
+		for q in rm["pts"]:
+			pts.append(move.call(q))
+		nr["pts"] = pts
+		nr["y"] = lv.call(rm["y"])
+		nr["g"] = _new_group(int(rm["g"]), gmap)
+		view.rooms.append(nr)
+		new_sel.append({"t": "room", "i": view.rooms.size() - 1})
+	for l in data["lines"]:
+		if view.lines.size() >= SceneView.MAX_LINES:
+			skipped += 1
+			continue
+		var nl: Dictionary = l.duplicate(true)
+		nl["a"] = move.call(l["a"])
+		nl["b"] = move.call(l["b"])
+		nl["y"] = lv.call(l["y"])
+		nl["g"] = _new_group(int(l["g"]), gmap)
+		view.lines.append(nl)
+		new_sel.append({"t": "line", "i": view.lines.size() - 1})
+	for dr in data["doors"]:
+		if view.doors.size() >= SceneView.MAX_DOORS:
+			break
+		var info: Dictionary = (dr[1] as Dictionary).duplicate(true)
+		info["y"] = lv.call(info["y"])
+		if str(info["name"]) != "":
+			info["name"] = _numbered(str(info["name"]), func(s): return view.door_named(s) >= 0)
+		view.doors.append(move.call(dr[0]))
+		view.door_info.append(info)
+	for v in data["windows"]:
+		if view.windows.size() >= SceneView.MAX_WINDOWS:
+			break
+		var nw: Dictionary = v.duplicate(true)
+		nw["p"] = move.call(v["p"])
+		nw["y"] = lv.call(v["y"])
+		view.windows.append(nw)
+	for v in data["pieces"]:
+		if view.pieces.size() >= SceneView.MAX_PIECES:
+			break
+		var np: Dictionary = v.duplicate(true)
+		np["a"] = move.call(v["a"])
+		np["b"] = move.call(v["b"])
+		np["y"] = lv.call(v["y"])
+		view.pieces.append(np)
+	for v in data["ramps"]:
+		var spec: Dictionary = (v["s"] as Dictionary).duplicate(true)
+		if not view.add_ramp(move.call(v["a"]), move.call(v["b"]), float(v["w"]), lv.call(v["y0"]), lv.call(v["y1"]), str(v["k"]), spec, false):
+			skipped += 1
+			continue
+		if v.get("h", false):
+			view.ramps[-1]["h"] = true
+		new_sel.append({"t": "ramp", "i": view.ramps.size() - 1})
+	for o in data["props"]:
+		var oy: float = (0.0 if o.get("t", false) else float(o["y"])) + shift
+		var at: Vector2 = move.call(Vector2(o["x"], o["z"]))
+		var pid := view.add_prop(str(o["kind"]), at.x, at.y, float(o["rot"]), float(o["size"]), (o["spec"] as Dictionary).duplicate(true),
+				_new_group(int(o["g"]), gmap), int(o["seed"]), clampf(oy, 0.0, SceneView.MAX_LEVEL), int(o.get("b", -1)))
+		if pid < 0:
+			skipped += 1
+			continue
+		if o.get("t", false) and oy < 0.01:
+			view.props[pid]["t"] = true  # sits on the ground, as the original does
+			view.move_prop(pid, at.x, at.y)
+		var n := str(o.get("name", ""))
+		if n != "":
+			var nn := _numbered(n, func(s): return view.prop_by_name(s) >= 0)
+			view.props[pid]["name"] = nn
+			names[n.to_lower()] = nn
+		new_sel.append({"t": "prop", "i": pid})
+	for l in data["lights"]:
+		var on := str(l.get("on", ""))
+		if names.has(on.to_lower()):
+			on = names[on.to_lower()]  # a light that follows a copied object follows the copy
+		var at: Vector2 = move.call(Vector2(l["x"], l["z"]))
+		var li := view.add_light(Vector3(at.x, lv.call(l["y"]), at.y), float(l.get("b", 2.0)), float(l.get("d", 4.0)),
+				str(l.get("c", "ffcc88")), int(l.get("neg", 0)), on)
+		if li < 0:
+			skipped += 1
+			continue
+		new_sel.append({"t": "light", "i": li})
+	for s in data["sounds"]:
+		var on := str(s.get("on", ""))
+		if names.has(on.to_lower()):
+			on = names[on.to_lower()]
+		var at: Vector2 = move.call(Vector2(s["x"], s["z"]))
+		var si := view.add_sound(Vector3(at.x, lv.call(s["y"]), at.y), str(s["s"]), float(s.get("r", 8.0)), float(s.get("v", 0.8)), on)
+		if si < 0:
+			skipped += 1
+			continue
+		new_sel.append({"t": "sound", "i": si})
+	for fx in data["effects"]:
+		if absf(shift) > 0.01:
+			skipped += 1  # effects live on level 0 only
+			continue
+		var ex := roundi(float(fx["x"]) + d.x)
+		var ez := roundi(float(fx["z"]) + d.y)
+		view.add_effect(ex, ez, str(fx["kind"]), float(fx["rot"]))
+		new_sel.append({"t": "effect", "i": SceneView.effect_key(ex, ez, str(fx["kind"]))})
+	if view.fx != null:
+		view.fx.dirty = true
+	view.rebuild_rooms()
+	view.prune_doors()
+	sel = new_sel
+	moving = false
+	door_sel = -1
+	_show_marks()
+	_sync_controls()
+	return skipped
+
+
+# The copy's group for an original group g (0 = none): each original group gets
+# one new number, so picking a copy never picks the originals.
+func _new_group(g: int, gmap: Dictionary) -> int:
+	if g <= 0:
+		return 0
+	if not gmap.has(g):
+		gmap[g] = int(gmap.get(-1, _next_group()))
+		gmap[-1] = int(gmap[g]) + 1
+	return int(gmap[g])
+
+
+# "Chest" -> "Chest 2", "Chest 2" -> "Chest 3" (the next number not taken);
+# taken(name) says whether a name is in use. Scripts never see two of a name.
+func _numbered(n: String, taken: Callable) -> String:
+	var base := n
+	var k := 2
+	var parts := n.rsplit(" ", true, 1)
+	if parts.size() == 2 and parts[1].is_valid_int():
+		base = parts[0]
+		k = int(parts[1]) + 1
+	var out := "%s %d" % [base.left(34), k]
+	while taken.call(out):
+		k += 1
+		out = "%s %d" % [base.left(34), k]
+	return out
 
 
 # ---------------- Doors ----------------

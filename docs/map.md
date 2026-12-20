@@ -57,8 +57,10 @@ there. "Target" notes below say where a job moves a part.
 - `client/dm_builder.gd`: the Structure panel (Room, Walls, Doors / Windows,
   Stairs, Roof, Floor, Terrain and their settings, wall type), the wall faces
   section of the Paint panel, and the World panel (skybox, time of day).
-  Target: selection moves with ground-drag plus a height handle, no full
-  gizmo (D7, J5).
+  J5: the Select tool's selection set (Ctrl+A, Ctrl+C / Ctrl+V with a
+  session clipboard, Ctrl+D, R / Shift+R 90°, Ctrl+wheel 15°). Target:
+  selection moves with ground-drag plus a height handle, no full gizmo
+  (D7, J5b).
 - `client/dm_fx.gd`: the Light & Sound panel.
 - `client/dm_generator.gd`: the Generator panel.
 - `client/dm_content.gd`: the Content panel (the game system's items and

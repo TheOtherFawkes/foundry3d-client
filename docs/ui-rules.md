@@ -120,7 +120,14 @@ Each panel is named after the thing it works on.
 - Tab never fires while a text field has focus.
 - T and N work in Play mode only.
 - R in Select: rotate the selection. R in Place: rotate the next item to be
-  placed.
+  placed. Both turn 90°; Shift+R turns the other way. Ctrl+wheel turns 15°
+  (Place: the object under the mouse or the next one; Select: picked objects,
+  lights and sounds; rooms, walls and stairs turn only with R).
+- Ctrl+A selects everything on the build level. Ctrl+C copies the selection to
+  a clipboard kept for the session; Ctrl+V pastes it at the mouse on the build
+  level; Ctrl+D duplicates it one square toward the screen's bottom right. All
+  three leave the tool on Select with the copy picked. Doors, windows and wall
+  paints go with their whole walls; copies get new groups and numbered names.
 - Delete and Backspace both delete the selection, in both modes.
 - Esc does the first of these that applies, then stops:
   1. Cancel the current action (for example a room outline being drawn, or a
@@ -186,7 +193,7 @@ window managers take Alt.
 | F / Home | Frame selection / reset view |
 | Del / Backspace | Delete selection |
 | R / Shift+R | Rotate +90° / -90° (same direction everywhere) |
-| Ctrl+A, Ctrl+D, Ctrl+C, Ctrl+V | Select all, duplicate, copy, paste at cursor |
+| Ctrl+A, Ctrl+D, Ctrl+C, Ctrl+V | Select all on the build level, duplicate (one square toward the screen's bottom right), copy, paste at the mouse on the build level (session clipboard). Play mode: Ctrl+A selects the enemies on this level, Ctrl+D duplicates the selected enemy; Ctrl+C / Ctrl+V are Scene mode only until J8 |
 | Ctrl+G / Ctrl+Shift+G | Group / Ungroup |
 | Ctrl+F | Focus Library search |
 | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S | New / Open / Save / Save as |

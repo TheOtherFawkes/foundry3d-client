@@ -148,6 +148,7 @@ A zone placed by the DM. When a specific entity, or one of a chosen selection of
 
 - He is not a programmer and can't verify code himself. One agent writes and self-checks; a fresh, zero-context agent reviews for bugs.
 - Keep builds minimal and step by step, against observed behaviour. Don't solve problems before they exist.
+- An instance given a job number (J# from `docs/standards-audit.md`) builds that job only and never goes beyond it: no later job, not even part of one. Ideas for later jobs go in its report.
 - Feedback and change requests are queued for the next build. Don't produce a new build until told to go, and never a whole build for one minor fix.
 
 ## 13. Suggested first build (proposed)

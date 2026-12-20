@@ -328,7 +328,7 @@ func _generate() -> void:
 	if s["kind"] == "building":
 		# Not a whole map: the DM clicks where it goes in the scene being built.
 		dm.start_stamp(data)
-		_status.text = "Made a building with %d room%s. Click the map to place it (%s turns it, right click or %s stops). Generate again or change the layout number for another." % [r["rooms"], "" if r["rooms"] == 1 else "s", preload("res://input_actions.gd").key_text("rotate"), preload("res://input_actions.gd").key_text("cancel")]
+		_status.text = "Made a building with %d room%s. Click the map to place it (%s / %s turn it, right click or %s stops). Generate again or change the layout number for another." % [r["rooms"], "" if r["rooms"] == 1 else "s", preload("res://input_actions.gd").key_text("rotate"), preload("res://input_actions.gd").key_text("rotate_back"), preload("res://input_actions.gd").key_text("cancel")]
 		return
 	data["sky"] = dm.view.sky.duplicate()
 	dm.undo_mark()

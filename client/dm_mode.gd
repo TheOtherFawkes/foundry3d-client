@@ -744,12 +744,54 @@ func _set_cursor(c: String) -> void:
 	_use_tool(build_item if c == "place" else c)
 
 
+# Ctrl+wheel (Scene mode): turns 15°. Objects tool: the object under the mouse
+# or the next one; Select: the picked objects, lights and sounds. dir 1 (wheel
+# up) turns the same way as R. One undo step per notch.
+func _wheel_turn(dir: int) -> void:
+	if InputActions.is_typing(self):
+		return
+	undo_mark()
+	if tool == "objects":
+		_turn_object(dir, PI / 12.0)
+	elif tool == "select":
+		builder.turn_picked(dir * PI / 12.0)
+	undo_commit()
+
+
+# One square toward the bottom right of the screen at the camera's turn, on the
+# world grid: Ctrl+D puts the copy there, so it is always in view.
+func _screen_down_right() -> Vector2:
+	var v := Vector3(1, 0, 1).rotated(Vector3.UP, cam_yaw)
+	return Vector2(roundf(v.x), roundf(v.z))
+
+
 # Scene mode keys (ui-rules rule 8): 1 / 2 / 3 pick the Select, Place or Paint
-# cursor; PgUp / PgDn build one storey up or down. The caller checks the mode
-# and the typing guard.
+# cursor; PgUp / PgDn build one storey up or down; Ctrl+A / Ctrl+C / Ctrl+V /
+# Ctrl+D are the selection set (job J5; they leave the tool on Select). The
+# caller checks the mode and the typing guard.
 func _scene_keys(event: InputEvent) -> bool:
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return false
+	if event.is_action_pressed("select_all"):
+		builder.select_all()
+		return true
+	if event.is_action_pressed("copy"):
+		builder.copy_selection()
+		return true
+	if event.is_action_pressed("paste"):
+		var p = _ground_point(get_viewport().get_mouse_position())
+		if p == null:
+			_status("Point at the map where the copy should go.")
+			return true
+		undo_mark()
+		builder.paste_at(p)
+		undo_commit()
+		return true
+	if event.is_action_pressed("duplicate"):
+		undo_mark()
+		builder.duplicate_selection(_screen_down_right())
+		undo_commit()
+		return true
 	for c in ["select", "place", "paint"]:
 		if event.is_action_pressed("cursor_" + c):
 			_set_cursor(c)
@@ -1289,6 +1331,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		# (macOS turns Shift+wheel into sideways scrolling)
 		_resize_object(1.1 if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_LEFT] else 1.0 / 1.1)
 		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.pressed and edit_mode and (event.ctrl_pressed or event.meta_pressed) \
+			and (event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN):
+		# Ctrl+wheel turns 15° in Scene mode (wheel up: the same way as R).
+		_wheel_turn(1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1)
+		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.pressed \
 			and (event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN):
 		_zoom_at(event.position, 0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1)
@@ -1317,12 +1364,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif edit_mode and tool in ["objects", "effect"] and event.is_action_pressed("rotate") and not InputActions.is_typing(self):
 		# Place cursor: R turns the next object or effect (Select turns the picked things above).
+		# Shift+R (rotate_back) also matches rotate: it turns the other way.
+		var step := -PI / 2.0 if event.is_action_pressed("rotate_back") else PI / 2.0
 		if tool == "objects":
-			_turn_object()
+			_turn_object(-1 if step < 0.0 else 1)
 			get_viewport().set_input_as_handled()
 			return
 		# Turn new effects, and the effect under the mouse if there is one.
-		effect_rot = wrapf(effect_rot - PI / 2.0, -PI, PI)
+		effect_rot = wrapf(effect_rot - step, -PI, PI)
 		var p = _ground_point(get_viewport().get_mouse_position())
 		if p != null:
 			var c := _cell_of(p)
@@ -1332,7 +1381,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				key = view.effects_at(c.x, c.y)[0]
 			if view.effects.has(key):
 				# Turn that effect from its own facing; new ones follow it.
-				effect_rot = wrapf(float(view.effects[key]["rot"]) - PI / 2.0, -PI, PI)
+				effect_rot = wrapf(float(view.effects[key]["rot"]) - step, -PI, PI)
 				view.add_effect(c.x, c.y, view.effects[key]["kind"], effect_rot)
 		_update_preview(get_viewport().get_mouse_position())
 		get_viewport().set_input_as_handled()
@@ -1826,15 +1875,29 @@ func _gm_input(event: InputEvent) -> bool:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if InputActions.is_typing(self):
 			return false
+		if event.is_action_pressed("select_all"):
+			# Ctrl+A in Play mode: every living enemy on this level.
+			var ids: Array = []
+			for id in enemies:
+				if not enemies[id]["dead"] and absf(_ids_level([id]) - view.edit_level) < 0.01:
+					ids.append(id)
+			_set_selection(ids)
+			_gm_status("%d enemies selected on this level." % ids.size())
+			return true
+		if event.is_action_pressed("duplicate"):
+			_on_duplicate()  # the Duplicate button: the selected enemy, next to it
+			return true
 		if event.is_action_pressed("rotate"):
 			if not _can_edit_enemies():
 				return true
-			place_rot = wrapf(place_rot - PI / 2.0, -PI, PI)
+			# Shift+R (rotate_back) also matches rotate: it turns the other way.
+			var step := -PI / 2.0 if event.is_action_pressed("rotate_back") else PI / 2.0
+			place_rot = wrapf(place_rot - step, -PI, PI)
 			if selected_id != "" and enemies.has(selected_id):
 				var en: Dictionary = enemies[selected_id]
 				var t: Vector3 = en["target"]
 				_send_move(selected_id, Vector2i(roundi(t.x), roundi(t.z)),
-					wrapf(float(en["rot"]) - PI / 2.0, -PI, PI))
+					wrapf(float(en["rot"]) - step, -PI, PI))
 			return true
 		if event.is_action_pressed("delete"):
 			_on_delete()
@@ -3315,14 +3378,16 @@ func _hovered_prop() -> int:
 	return view.prop_at(p) if p != null else -1
 
 
-# R: turns the object under the mouse by 45°, or the next one placed.
-func _turn_object() -> void:
+# R: turns the object under the mouse by 90°, or the next one placed; Ctrl+wheel
+# by 15° (angle). dir -1 (Shift+R, wheel down): the other way.
+func _turn_object(dir := 1, angle := PI / 2.0) -> void:
+	var step := dir * angle
 	var id := _hovered_prop()
 	if id >= 0:
-		view.turn_prop(id, float(view.props[id]["rot"]) - PI / 4.0)
+		view.turn_prop(id, float(view.props[id]["rot"]) - step)
 		prop_rot = view.props[id]["rot"]
 	else:
-		prop_rot = wrapf(prop_rot - PI / 4.0, -PI, PI)
+		prop_rot = wrapf(prop_rot - step, -PI, PI)
 	_update_preview(get_viewport().get_mouse_position())
 
 
@@ -3514,7 +3579,7 @@ func start_stamp(data: Dictionary) -> void:
 	if not edit_mode:
 		_set_edit_mode(true)
 	_show_stamp(get_viewport().get_mouse_position())
-	_status("Click where the building goes. %s turns it; right click or %s stops placing." % [InputActions.key_text("rotate"), InputActions.key_text("cancel")])
+	_status("Click where the building goes. %s / %s turn it; right click or %s stops placing." % [InputActions.key_text("rotate"), InputActions.key_text("rotate_back"), InputActions.key_text("cancel")])
 
 
 func _stamp_input(event: InputEvent) -> bool:
@@ -3523,7 +3588,8 @@ func _stamp_input(event: InputEvent) -> bool:
 		return false
 	if event is InputEventKey and not InputActions.is_typing(self):
 		if event.is_action_pressed("rotate"):
-			stamp_turns = (stamp_turns + 1) % 4
+			# Shift+R (rotate_back) also matches rotate: a quarter turn the other way.
+			stamp_turns = (stamp_turns + (3 if event.is_action_pressed("rotate_back") else 1)) % 4
 			_show_stamp(get_viewport().get_mouse_position())
 			return true
 		if event.is_action_pressed("cancel"):
