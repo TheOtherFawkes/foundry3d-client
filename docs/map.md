@@ -45,10 +45,12 @@ there. "Target" notes below say where a job moves a part.
 - `client/dm_mode.gd`: the DM layer. Top bar (Scene / Play, Select / Place /
   Paint, File menu, scene name, saved scenes), Main panel, Paint panel,
   Objects panel, Enemies (with Play as), Triggers, Turns and Keys panels; the
-  GM hotkeys and the scene's undo stack. suspend()/resume() keep the GM view
-  as it was while the GM plays a character. Target: Triggers panel,
-  checkpoints and spawns move to Scene mode (D2, J15); right button never
-  moves the camera (D3, J3); no undo in Play mode (D6); File/Edit/View/Help
+  GM hotkeys and the scene's undo stack, and the GM camera (J3: middle-drag
+  orbit, zoom toward the cursor, Q/E turns, F frame selection, Home reset
+  view; the right button never moves it, D3). suspend()/resume() keep the GM
+  view as it was while the GM plays a character. Target: Triggers panel,
+  checkpoints and spawns move to Scene mode (D2, J15); no undo in Play mode
+  (D6); File/Edit/View/Help
   menus and the editing/shown status chip (J6); Main panel removed (J7).
 - `client/dm_builder.gd`: the Structure panel (Room, Walls, Doors / Windows,
   Stairs, Roof, Floor, Terrain and their settings, wall type), the wall faces

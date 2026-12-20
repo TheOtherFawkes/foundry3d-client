@@ -1199,6 +1199,39 @@ func _select_key(event: InputEvent) -> bool:
 	return false
 
 
+# The ground rectangle around everything picked (dm_mode.gd frames it with F).
+# Rect2() when nothing is picked.
+func sel_rect() -> Rect2:
+	_validate()
+	var pts: Array = []
+	for x in sel:
+		match x["t"]:
+			"room", "edge":
+				for q in view.rooms[x["i"]]["pts"]:
+					pts.append(q)
+			"line", "end":
+				pts.append(view.lines[x["i"]]["a"])
+				pts.append(view.lines[x["i"]]["b"])
+			"prop":
+				pts.append(Vector2(view.props[x["i"]]["x"], view.props[x["i"]]["z"]))
+			"light":
+				pts.append(Vector2(view.lights[x["i"]]["x"], view.lights[x["i"]]["z"]))
+			"sound":
+				pts.append(Vector2(view.sounds[x["i"]]["x"], view.sounds[x["i"]]["z"]))
+			"ramp":
+				pts.append(view.ramps[x["i"]]["a"])
+				pts.append(view.ramps[x["i"]]["b"])
+			"seg":
+				pts.append(x["edge"][0])
+				pts.append(x["edge"][1])
+	if pts.is_empty():
+		return Rect2()
+	var r := Rect2(pts[0], Vector2.ZERO)
+	for q in pts:
+		r = r.expand(q)
+	return r
+
+
 func _centre() -> Vector3:
 	_validate()
 	var r := Rect2()

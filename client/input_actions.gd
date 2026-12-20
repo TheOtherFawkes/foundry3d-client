@@ -53,6 +53,10 @@ const ACTIONS := [
 	{"id": "pan_left", "mode": "gm", "pos": true, "keys": [[KEY_A, 0], [KEY_LEFT, 0]], "group": "pan", "name": "camera left"},
 	{"id": "pan_right", "mode": "gm", "pos": true, "keys": [[KEY_D, 0], [KEY_RIGHT, 0]], "group": "pan", "name": "camera right"},
 	{"id": "pan_fast", "mode": "gm", "keys": [[KEY_SHIFT, 0]], "label": "(hold) move the camera faster"},
+	{"id": "cam_turn_left", "mode": "gm", "pos": true, "keys": [[KEY_Q, 0]], "group": "cam_turn", "label": "turn the camera 45°", "name": "turn camera left"},
+	{"id": "cam_turn_right", "mode": "gm", "pos": true, "keys": [[KEY_E, 0]], "group": "cam_turn", "name": "turn camera right"},
+	{"id": "frame_selection", "mode": "gm", "keys": [[KEY_F, 0]], "label": "frame the selection"},
+	{"id": "view_reset", "mode": "gm", "keys": [[KEY_HOME, 0]], "label": "reset the view (angle and zoom)"},
 	{"id": "select_add", "mode": "gm", "keys": [[KEY_SHIFT, 0]], "label": "(hold) a click adds to the selection"},
 	{"id": "delete", "mode": "gm", "keys": [[KEY_DELETE, 0], [KEY_BACKSPACE, 0]], "label": "remove the selection"},
 	{"id": "rotate", "mode": "gm", "keys": [[KEY_R, 0]], "label": "turn",
@@ -96,9 +100,9 @@ const ACTIONS := [
 # Mouse buttons: shown in the help, not rebindable (as in Foundry).
 const MOUSE := {
 	"gm_scene": ["Left click / drag: use the tool   Right click: remove",
-		"Middle drag: turn and tilt the camera   Wheel: zoom",
+		"Middle drag: turn and tilt the camera   Wheel: zoom toward the mouse",
 		"Shift+wheel: resize the object (Objects)"],
-	"gm_play": ["Right drag (or middle drag): turn and tilt the camera   Wheel: zoom",
+	"gm_play": ["Middle drag: turn and tilt the camera   Wheel: zoom toward the mouse",
 		"Click an enemy: select   Drag on the ground: box select",
 		"Click a player: pick (for Play as)   Drag an enemy: put it somewhere",
 		"Right click the ground: move there   Right click a player: attack"],

@@ -198,6 +198,7 @@ func _ready() -> void:
 	dm.panels = panels
 	dm.link = link
 	dm.open_settings = func(): settings.open()
+	dm.setting = func(k: String): return settings.value(k)  # the GM camera reads its Settings values
 	panels.help_mode = _help_mode
 	sheet = Sheet.new()
 	sheet.run_action = _run_action

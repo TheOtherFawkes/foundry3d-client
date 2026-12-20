@@ -48,10 +48,11 @@ Priority. P2.
 
 Current.
 
-Pan: WASD/arrows, relative to the camera's turn. Shift pans 3× faster, and pan speed scales with zoom (dm_mode.gd:1330-1342).
-Zoom: mouse wheel between 4 and 60, around the screen centre (1235-1239).
-Orbit: middle-drag in Scene mode; right-drag or middle-drag in Play mode (1362-1387, Keys text 841-856). Pitch is limited to 0.15–1.55 rad.
-Missing: frame-selection, reset-view and keyboard-rotate keys.
+Built in J3 (dm_mode.gd: _orbit_input, _zoom_at, _camera_keys, _frame_selection, _reset_view, _glide_step; settings.gd; dm_builder.gd sel_rect):
+Pan: WASD/arrows, relative to the camera's turn. Shift pans 3× faster; pan speed scales with zoom and with Settings > Controls "GM camera pan speed". Ignored while Ctrl is held or a text field has focus.
+Zoom: mouse wheel between 4 and 60, toward the ground point under the cursor (toward the screen centre over the sky or far out on the horizon).
+Orbit: middle-drag in both modes, with "GM camera turn speed" and "GM camera: invert up/down". Pitch is limited to 0.15–1.55 rad. The right button never moves the camera; in Play mode a right click (moved under 5 px) gives orders on release and a right drag does nothing.
+Q / E turn the view to the next 45° mark in a 0.2 s glide. F frames the selection (Scene: the picked things; Play: the selected enemies, else the clicked player) so it fills about half the view, in a 0.25 s glide; with nothing selected a status line says so. Home glides back to the default angle and zoom and keeps the focus point.
 
 Convention.
 
@@ -733,7 +734,7 @@ Each job can be built and tested on its own. Files marked ⚠ weren't inspected.
 J0	Write the decided rule changes (Appendix B) into the rulebook	none	docs/ui-rules.md, docs/map.md
 J1	Action registry: named actions for all keys, typing guard in one place, Keys panel and F1 generated from it	J0	client/project.godot, new client/input_actions.gd, main.gd, dm_mode.gd, dm_builder.gd, ui_panels.gd, sheet.gd
 J2	Done. Settings screen and Game menu (Esc); rebinding saved to a file; sensitivity, invert, FOV, volumes; shortcuts match the user's key labels	J1	client/settings.gd, input_actions.gd, main.gd, dm_mode.gd, sounds.gd, scene_fx.gd
-J3	GM camera standard (§1.2)	J1	dm_mode.gd (_orbit_input, _update_camera, _process, _unhandled_input)
+J3	Done. GM camera standard (§1.2): middle-drag orbit only, right button never moves the camera, zoom toward the cursor, Q/E 45° turns, F frame selection, Home reset view, GM camera settings	J1	dm_mode.gd, dm_builder.gd (sel_rect), input_actions.gd, settings.gd, main.gd
 J4	Tool activation fix and 1/2/3 cursors; levels on PgUp/PgDn; Alt for no snapping	J1	dm_mode.gd (_set_tool, _set_cursor, _use_tool), dm_builder.gd
 J5	Selection set: duplicate, copy/paste, select all, Shift+R, frame, consistent rotation direction	J1, J3	dm_builder.gd (_select_*, _move_by, _select_key), dm_mode.gd (_gm_input, undo), scene_view.gd
 J6	File/Edit/View/Help menus, Open dialog, unsaved-changes prompt, undo labels, editing/shown status chip and banner	J1	dm_mode.gd (_build_top_bar, _on_*, undo), ui_panels.gd
@@ -757,6 +758,7 @@ Whether players receive the turn order.
 Whether the bot can report a user's Foundry role.
 Whether HP is shown on the HUD.
 What the four game-system hits in dm_builder.gd are.
+Whether builder._centre() returns the real centre (check in J5): its grow lambda assigns to the captured locals r and first (dm_builder.gd:1206-1211), and GDScript lambdas capture locals by value, so R in Select may turn the selection around (0, 0). J3's sel_rect() doesn't use that lambda.
 Appendix B: decisions needed before any code
 D1. F1 becomes Help, and panel management moves to View ▾. This changes ui-rules rule 5.
 D2. Triggers, checkpoints and spawns move to Scene mode. This changes rule 2.

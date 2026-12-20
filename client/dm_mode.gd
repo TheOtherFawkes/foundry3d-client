@@ -19,6 +19,11 @@ const CAM_PITCH_MIN := 0.15    # nearly level with the ground
 const CAM_PITCH_MAX := 1.55    # straight down
 const BRUSH_TOOLS := ["floor", "roof", "trigger", "objects"]
 const ORBIT_SPEED := 0.008     # radians per pixel dragged
+const CAM_DIST_PER_ZOOM := 1.044  # camera distance from the focus per unit of zoom
+const CAM_TURN_STEP := PI / 4.0  # Q / E turn the camera 45 degrees
+const CAM_GLIDE_TIME := 0.2    # seconds a Q / E turn takes
+const FRAME_GLIDE_TIME := 0.25 # seconds F (frame) and Home (reset view) take
+const CLICK_SLOP := 5.0        # pixels a right click may move and still give orders
 const TERRAIN_REDRAW := 0.15   # seconds between terrain redraws while shaping
 const TERRAIN_MARGIN_M := 15.0 # metres of new terrain around the scene
 # Tools of the scene layer (Scene mode) and the play layer (Play mode).
@@ -51,6 +56,7 @@ var edit_look: Callable        # set by main: opens the character editor on an N
 var camera: Camera3D           # set by main: the shared camera
 var view: SceneView            # set by main: the shared 3D scene
 var open_settings: Callable    # set by main: opens the Settings screen (settings.gd)
+var setting: Callable          # set by main: reads one Settings value (settings.gd), e.g. "gm_pan_speed"
 
 var active := false
 var edit_mode := true          # true = scene edit mode, false = GM mode
@@ -89,6 +95,8 @@ var orbit_from := Vector2.ZERO # where that drag began
 var orbit_moved := false       # false = still a click
 var cam_yaw := 0.0             # camera turn around the focus (0 = looking north)
 var cam_pitch := CAM_PITCH_DEFAULT  # camera height angle above the ground
+var cam_glide := {}            # Q / E / F / Home: the glide in progress {yaw0, yaw1, pitch0, pitch1, focus0, focus1, zoom0, zoom1, t, d}; {} = none
+var rmb_from = null            # Play mode: where a right click began (orders on release if it didn't move)
 var tool_buttons := {}
 var name_edit: LineEdit
 var scene_list: OptionButton
@@ -317,6 +325,7 @@ func activate(dm_name: String) -> void:
 	zoom = ZOOM_DEFAULT
 	cam_yaw = 0.0
 	cam_pitch = CAM_PITCH_DEFAULT
+	cam_glide = {}
 	painting = 0
 	_set_edit_mode(true)
 	_use_tool(tool)  # shows that tool's help and panels
@@ -362,6 +371,8 @@ func suspend() -> void:
 	ui.visible = false
 	painting = 0
 	orbit_button = 0
+	rmb_from = null
+	_stop_glide()
 	preview.visible = false
 	ring.visible = false
 	for r in rings:
@@ -1235,6 +1246,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _orbit_input(event):
 		get_viewport().set_input_as_handled()
 		return
+	if _camera_keys(event):
+		get_viewport().set_input_as_handled()
+		return
 	if (edit_mode or _play_marking()) and _undo_input(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -1255,9 +1269,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.pressed \
 			and (event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN):
-		zoom *= 0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1
-		zoom = clampf(zoom, ZOOM_MIN, ZOOM_MAX)
-		_update_camera()
+		_zoom_at(event.position, 0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1)
 		_update_preview(event.position)
 	elif edit_mode and tool in DmBuilder.TOOLS and not InputActions.is_typing(self) \
 			and _builder_input(event):
@@ -1341,7 +1353,9 @@ func _process(delta: float) -> void:
 		_set_tex_icon(item[0], item[1])
 	if edit_mode and tool == "terrain" and painting != 0:
 		_terrain_stroke(delta)
-	# Don't pan while the DM is typing (a scene name, a script, a number).
+	_glide_step(delta)
+	# Don't pan while the DM is typing (a scene name, a script, a number), nor
+	# while Ctrl is held (Ctrl+S, Ctrl+D and Ctrl+A are shortcuts, not panning).
 	if InputActions.is_typing(self):
 		return
 	var dir := Vector3.ZERO
@@ -1353,9 +1367,10 @@ func _process(delta: float) -> void:
 		dir.x -= 1
 	if Input.is_action_pressed("pan_right"):
 		dir.x += 1
-	if dir != Vector3.ZERO:
+	if dir != Vector3.ZERO and not _ctrl_held():
 		# Forward is where the camera faces; the fast-pan key (Shift) moves faster.
-		var speed := PAN_SPEED * (FAST_PAN if Input.is_action_pressed("pan_fast") else 1.0)
+		_stop_glide()  # panning takes over from a Q / E / F / Home glide
+		var speed := PAN_SPEED * (FAST_PAN if Input.is_action_pressed("pan_fast") else 1.0) * float(_setting("gm_pan_speed", 1.0))
 		focus += dir.normalized().rotated(Vector3.UP, cam_yaw) * speed * (zoom / ZOOM_DEFAULT) * delta
 		_update_camera()
 		_update_preview(get_viewport().get_mouse_position())
@@ -1365,7 +1380,7 @@ func _process(delta: float) -> void:
 func _update_camera() -> void:
 	# Orbits the focus point: cam_yaw turns around it, cam_pitch tilts (the
 	# default is the old bird's-eye view, tilted slightly so walls read as walls).
-	var dist := zoom * 1.044
+	var dist := zoom * CAM_DIST_PER_ZOOM
 	var flat := cos(cam_pitch) * dist
 	camera.position = focus + Vector3(sin(cam_yaw) * flat, sin(cam_pitch) * dist, cos(cam_yaw) * flat)
 	if cam_pitch > 1.5:
@@ -1374,12 +1389,11 @@ func _update_camera() -> void:
 		camera.look_at(focus, Vector3.UP)
 
 
-# Right drag (Play mode) or middle drag (any mode) turns and tilts the camera.
-# A right click that doesn't move still gives orders in Play mode.
+# Middle drag turns and tilts the camera, in both modes. The right button never
+# moves the camera (docs/ui-rules.md rule 6, decision D3).
 # Returns true when it used the event.
 func _orbit_input(event: InputEvent) -> bool:
-	if event is InputEventMouseButton and (event.button_index == MOUSE_BUTTON_MIDDLE \
-			or (event.button_index == MOUSE_BUTTON_RIGHT and not edit_mode and not _play_marking())):
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE:
 		if event.pressed:
 			if orbit_button != 0:
 				return true
@@ -1390,8 +1404,6 @@ func _orbit_input(event: InputEvent) -> bool:
 		if event.button_index != orbit_button:
 			return false
 		orbit_button = 0
-		if not orbit_moved and event.button_index == MOUSE_BUTTON_RIGHT:
-			_gm_right_click(event.position)
 		return true
 	if event is InputEventMouseMotion and orbit_button != 0:
 		if not Input.is_mouse_button_pressed(orbit_button):
@@ -1400,12 +1412,165 @@ func _orbit_input(event: InputEvent) -> bool:
 		if not orbit_moved and event.position.distance_to(orbit_from) < 5.0:
 			return true
 		orbit_moved = true
-		cam_yaw = wrapf(cam_yaw - event.relative.x * ORBIT_SPEED, -PI, PI)
-		cam_pitch = clampf(cam_pitch + event.relative.y * ORBIT_SPEED, CAM_PITCH_MIN, CAM_PITCH_MAX)
+		_stop_glide()
+		var speed := ORBIT_SPEED * float(_setting("gm_orbit_speed", 1.0))
+		var dy: float = -event.relative.y if bool(_setting("gm_invert_orbit", false)) else event.relative.y
+		cam_yaw = wrapf(cam_yaw - event.relative.x * speed, -PI, PI)
+		cam_pitch = clampf(cam_pitch + dy * speed, CAM_PITCH_MIN, CAM_PITCH_MAX)
 		_update_camera()
 		_update_preview(event.position)
 		return true
 	return false
+
+
+# ---------------- GM camera: keys, zoom, glides (job J3) ----------------
+
+# A Settings value (settings.gd), or the fallback before main has set `setting`.
+func _setting(key: String, fallback):
+	if setting.is_valid():
+		return setting.call(key)
+	return fallback
+
+
+# Ctrl (Cmd on macOS) held: camera keys stay quiet so Ctrl+S, Ctrl+D, Ctrl+A work.
+func _ctrl_held() -> bool:
+	return Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_META)
+
+
+# Wheel zoom toward the cursor: the ground point under the mouse stays under it
+# (focus and camera scale about that point). Over the sky, or a point far out
+# on the horizon, it zooms toward the screen centre as before.
+func _zoom_at(screen: Vector2, factor: float) -> void:
+	_stop_glide()
+	var to := clampf(zoom * factor, ZOOM_MIN, ZOOM_MAX)
+	var k := to / zoom
+	var p = _ground_point(screen)
+	if p != null and (p - focus).length() < ZOOM_MAX * 3.0:
+		var keep_y := focus.y
+		focus = p + (focus - p) * k
+		focus.y = keep_y
+	zoom = to
+	_update_camera()
+
+
+# Q / E turn, F frames the selection, Home resets the view. Both modes; not
+# while typing or while Ctrl is held. Returns true when it used the event.
+func _camera_keys(event: InputEvent) -> bool:
+	var k := event as InputEventKey
+	if k == null or not k.pressed or k.echo:
+		return false
+	if InputActions.is_typing(self) or _ctrl_held():
+		return false
+	if k.is_action_pressed("cam_turn_left"):
+		_turn_camera(1)
+	elif k.is_action_pressed("cam_turn_right"):
+		_turn_camera(-1)
+	elif k.is_action_pressed("frame_selection"):
+		_frame_selection()
+	elif k.is_action_pressed("view_reset"):
+		_reset_view()
+	else:
+		return false
+	return true
+
+
+# dir +1 (Q): the view turns left; -1 (E): right. It turns to the next 45 degree
+# mark, so after a free middle-drag turn the view lines up with the grid again.
+# A second press during a turn adds to where that turn is heading.
+func _turn_camera(dir: int) -> void:
+	var gliding := not cam_glide.is_empty()
+	var base: float = float(cam_glide["yaw1"]) if gliding else cam_yaw
+	var steps := base / CAM_TURN_STEP
+	var target: float
+	if dir > 0:
+		target = (floorf(steps + 0.001) + 1.0) * CAM_TURN_STEP
+	else:
+		target = (ceilf(steps - 0.001) - 1.0) * CAM_TURN_STEP
+	var to_pitch: float = float(cam_glide["pitch1"]) if gliding else cam_pitch
+	var to_focus: Vector3 = cam_glide["focus1"] if gliding else focus
+	var to_zoom: float = float(cam_glide["zoom1"]) if gliding else zoom
+	_glide_to(target, to_pitch, to_focus, to_zoom, CAM_GLIDE_TIME)
+
+
+# F: centre on the selection and zoom so it fills about half the view.
+# Scene mode: the things picked with Select. Play mode: the selected enemies,
+# else the player character clicked on the map. Nothing selected: a status line.
+func _frame_selection() -> void:
+	var box = _selection_box()
+	if box == null:
+		var msg := "Nothing is selected, so %s has nothing to frame." % InputActions.key_text("frame_selection")
+		if edit_mode:
+			_status(msg)
+		else:
+			_gm_status(msg)
+		return
+	var b: AABB = box
+	var size := maxf(maxf(b.size.x, b.size.z), 2.0)  # a single object still gets room around it
+	# Godot's field of view is vertical by default: at this distance the
+	# selection takes about half the view's height.
+	var dist := size / tan(deg_to_rad(camera.fov) * 0.5)
+	var gliding := not cam_glide.is_empty()
+	var yaw: float = float(cam_glide["yaw1"]) if gliding else cam_yaw
+	var pitch: float = float(cam_glide["pitch1"]) if gliding else cam_pitch
+	_glide_to(yaw, pitch, b.get_center(), clampf(dist / CAM_DIST_PER_ZOOM, ZOOM_MIN, ZOOM_MAX), FRAME_GLIDE_TIME)
+
+
+# The box around what F frames, or null when nothing is selected.
+func _selection_box():
+	if edit_mode:
+		if builder.sel.is_empty():
+			return null
+		var r: Rect2 = builder.sel_rect()
+		return AABB(Vector3(r.position.x, focus.y, r.position.y), Vector3(r.size.x, 0.0, r.size.y))
+	var nodes: Array = []
+	for id in selection:
+		if enemies.has(id):
+			nodes.append(enemies[id]["node"])
+	if nodes.is_empty() and selected_player != "" and others.has(selected_player):
+		nodes.append(others[selected_player]["node"])
+	if nodes.is_empty():
+		return null
+	var box := AABB((nodes[0] as Node3D).global_position, Vector3.ZERO)
+	for n in nodes:
+		box = box.expand((n as Node3D).global_position)
+	return box
+
+
+# Home: the default angle and zoom; the focus point stays where it is.
+func _reset_view() -> void:
+	var yaw := cam_yaw - wrapf(cam_yaw, -PI, PI)  # the nearest full turn: the short way round to "north"
+	_glide_to(yaw, CAM_PITCH_DEFAULT, focus, ZOOM_DEFAULT, FRAME_GLIDE_TIME)
+
+
+func _glide_to(yaw: float, pitch: float, to_focus: Vector3, to_zoom: float, time: float) -> void:
+	cam_glide = {"yaw0": cam_yaw, "yaw1": yaw, "pitch0": cam_pitch, "pitch1": pitch,
+		"focus0": focus, "focus1": to_focus, "zoom0": zoom, "zoom1": to_zoom, "t": 0.0, "d": time}
+
+
+# One frame of the glide in progress (called from _process).
+func _glide_step(delta: float) -> void:
+	if cam_glide.is_empty():
+		return
+	var g := cam_glide
+	g["t"] = minf(float(g["t"]) + delta, float(g["d"]))
+	var k := float(g["t"]) / float(g["d"])
+	k = k * k * (3.0 - 2.0 * k)  # eases in and out
+	var f0: Vector3 = g["focus0"]
+	var f1: Vector3 = g["focus1"]
+	cam_yaw = lerpf(float(g["yaw0"]), float(g["yaw1"]), k)
+	cam_pitch = lerpf(float(g["pitch0"]), float(g["pitch1"]), k)
+	focus = f0.lerp(f1, k)
+	zoom = lerpf(float(g["zoom0"]), float(g["zoom1"]), k)
+	if float(g["t"]) >= float(g["d"]):
+		_stop_glide()
+	_update_camera()
+	_update_preview(get_viewport().get_mouse_position())
+
+
+# Ends a glide where it is (panning, a middle drag or the wheel take over).
+func _stop_glide() -> void:
+	cam_glide = {}
+	cam_yaw = wrapf(cam_yaw, -PI, PI)
 
 
 # ---------------- GM mode: enemies ----------------
@@ -1673,7 +1838,15 @@ func _gm_input(event: InputEvent) -> bool:
 			return true
 		return false
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
-		return true  # handled by _orbit_input (a click gives orders on release)
+		# A right click gives orders on release; a right drag does nothing (the
+		# right button never moves the camera, decision D3).
+		if event.pressed:
+			rmb_from = event.position
+		elif rmb_from != null:
+			if event.position.distance_to(rmb_from) < CLICK_SLOP:
+				_gm_right_click(event.position)
+			rmb_from = null
+		return true
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		var p = _ground_point(event.position)
 		if event.pressed:

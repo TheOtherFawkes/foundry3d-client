@@ -19,6 +19,9 @@ extends CanvasLayer
 #   fov         first-person field of view in degrees (main.gd; the GM view keeps its own)
 #   mouse_sens  mouse-look speed, times the normal speed (main.gd)
 #   invert_y    true: moving the mouse up looks down (main.gd)
+#   gm_pan_speed     GM camera: movement-key pan speed, times the normal speed (dm_mode.gd)
+#   gm_orbit_speed   GM camera: middle-drag turn speed, times the normal speed (dm_mode.gd)
+#   gm_invert_orbit  true: dragging up tilts the GM camera the other way (dm_mode.gd)
 #   ui_scale    size of all text and panels, 1.0 = normal (applied here)
 #   vol_master, vol_effects, vol_ambient   0-100 %: the master bus, trigger
 #               sounds and the scene's looping sounds (applied here; buses: sounds.gd)
@@ -32,13 +35,15 @@ const QUALITY_NAMES := ["Low (weak PCs)", "Medium", "High"]
 const UI_SCALES := [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
 const FOV_RANGE := [50.0, 110.0]
 const SENS_RANGE := [0.25, 3.0]
+const GM_SPEED_RANGE := [0.25, 3.0]
 # The settings each tab's "Reset this tab" puts back, in tab order.
 const TAB_KEYS := [["quality", "fullscreen", "fov"], ["vol_master", "vol_effects", "vol_ambient"],
-	["mouse_sens", "invert_y"], ["ui_scale"]]
+	["mouse_sens", "invert_y", "gm_pan_speed", "gm_orbit_speed", "gm_invert_orbit"], ["ui_scale"]]
 
 # "fov" is set by setup() from the camera's own field of view.
 var defaults := {"quality": 1, "fullscreen": false, "fov": 0.0, "mouse_sens": 1.0, "invert_y": false, "ui_scale": 1.0,
-	"vol_master": 100.0, "vol_effects": 100.0, "vol_ambient": 100.0}
+	"vol_master": 100.0, "vol_effects": 100.0, "vol_ambient": 100.0,
+	"gm_pan_speed": 1.0, "gm_orbit_speed": 1.0, "gm_invert_orbit": false}
 var values := {}
 var _dirty := false            # changed since the file was last written
 var _root: ColorRect           # dims the game behind the window and takes its clicks
@@ -183,6 +188,8 @@ func _clean(k: String, v) -> Variant:
 			return clampf(float(v), _fov_min(), _fov_max())
 		"mouse_sens":
 			return clampf(float(v), SENS_RANGE[0], SENS_RANGE[1])
+		"gm_pan_speed", "gm_orbit_speed":
+			return clampf(float(v), GM_SPEED_RANGE[0], GM_SPEED_RANGE[1])
 		"vol_master", "vol_effects", "vol_ambient":
 			return clampf(float(v), 0.0, 100.0)
 		"ui_scale":
@@ -288,6 +295,11 @@ func _build() -> void:
 	_slider(c, "mouse_sens", "Mouse sensitivity", SENS_RANGE[0], SENS_RANGE[1], 0.05, "×%.2f",
 		"How fast the mouse turns your view in first person.")
 	_check(c, "invert_y", "Invert mouse up/down", "Moving the mouse up looks down.")
+	_slider(c, "gm_pan_speed", "GM camera pan speed", GM_SPEED_RANGE[0], GM_SPEED_RANGE[1], 0.05, "×%.2f",
+		"How fast the movement keys move the GM's camera.")
+	_slider(c, "gm_orbit_speed", "GM camera turn speed", GM_SPEED_RANGE[0], GM_SPEED_RANGE[1], 0.05, "×%.2f",
+		"How fast a middle drag turns and tilts the GM's camera.")
+	_check(c, "gm_invert_orbit", "GM camera: invert up/down", "Dragging up with the middle button tilts the GM's camera the other way.")
 	_build_keys(c.get_parent())
 
 	var i := _tab("Interface")
