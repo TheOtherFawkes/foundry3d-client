@@ -9,7 +9,10 @@ extends RefCounted
 # and the F1 Help overlay from the same list, so they follow any rebinding.
 #
 # Modes: "global" (everyone), "gm" (GM, both modes), "gm_scene", "gm_play",
-# "player". Keys are physical keys (their place on the keyboard, as before J1).
+# "player". Most keys match the label the user sees in their keyboard layout
+# (Ctrl+Z is the key labelled Z on QWERTY, QWERTZ and AZERTY alike). Actions
+# marked "pos" match by the key's place instead (WASD, arrows, hotbar digits, E),
+# and their names in every key list are the user's own labels for those places.
 # Mouse buttons are listed in MOUSE for the help text only; they can't be rebound.
 #
 # user://keys.cfg (Settings > Controls writes it, job J2), section [keys], one
@@ -19,28 +22,36 @@ extends RefCounted
 #   undo=["Ctrl+Z"]
 #   redo=["Ctrl+Y", "Ctrl+Shift+Z"]
 # "Ctrl" means Cmd on macOS. A key that can't be read is skipped with a warning;
-# an action with no readable keys keeps its defaults.
+# an action whose keys can't be read keeps its defaults, and an empty list []
+# means the player cleared every key of that action. For "pos" actions the key
+# name is the key's place on a US QWERTY keyboard, whatever it is labelled.
+# Settings > Controls writes only the actions whose keys differ from the defaults.
 
 const KEYS_FILE := "user://keys.cfg"
 const M_SHIFT := 1
 const M_CTRL := 2
 const M_ALT := 4
+# Headings of the key list in Settings > Controls, one per mode.
+const MODE_NAMES := {"global": "Everyone", "gm": "GM, both modes", "gm_scene": "GM, Scene mode",
+	"gm_play": "GM, Play mode", "player": "Player (and the GM in Play as)"}
 
 # "group": rows with the same group show as one line (keys joined, first row's
 # label). "span": that line shows only the first and last key ("1-0").
-# "labels": a different label per mode.
+# "labels": a different label per mode. "pos": true matches the key by its
+# place on the keyboard; without it, by the label in the user's layout.
+# "name": the action's own name in Settings > Controls (else its label).
 const ACTIONS := [
 	{"id": "help", "mode": "global", "keys": [[KEY_F1, 0]], "label": "help: the keys for this mode"},
 	{"id": "cancel", "mode": "global", "keys": [[KEY_ESCAPE, 0]], "label": "cancel or close, one step at a time",
 		"labels": {"gm_scene": "cancel, then back to Select, then deselect, then close a menu",
 			"gm_play": "cancel, then back to Select, then deselect, then close a menu",
-			"player": "close the top window, else free the mouse"}},
+			"player": "close the top window, else the Game menu"}},
 	{"id": "quality", "mode": "global", "keys": [[KEY_F2, 0]], "label": "graphics quality (low, medium, high)"},
 	{"id": "mode_switch", "mode": "gm", "keys": [[KEY_TAB, 0]], "label": "Scene / Play mode"},
-	{"id": "pan_forward", "mode": "gm", "keys": [[KEY_W, 0], [KEY_UP, 0]], "group": "pan", "label": "move the camera"},
-	{"id": "pan_back", "mode": "gm", "keys": [[KEY_S, 0], [KEY_DOWN, 0]], "group": "pan"},
-	{"id": "pan_left", "mode": "gm", "keys": [[KEY_A, 0], [KEY_LEFT, 0]], "group": "pan"},
-	{"id": "pan_right", "mode": "gm", "keys": [[KEY_D, 0], [KEY_RIGHT, 0]], "group": "pan"},
+	{"id": "pan_forward", "mode": "gm", "pos": true, "keys": [[KEY_W, 0], [KEY_UP, 0]], "group": "pan", "label": "move the camera", "name": "camera forward"},
+	{"id": "pan_back", "mode": "gm", "pos": true, "keys": [[KEY_S, 0], [KEY_DOWN, 0]], "group": "pan", "name": "camera back"},
+	{"id": "pan_left", "mode": "gm", "pos": true, "keys": [[KEY_A, 0], [KEY_LEFT, 0]], "group": "pan", "name": "camera left"},
+	{"id": "pan_right", "mode": "gm", "pos": true, "keys": [[KEY_D, 0], [KEY_RIGHT, 0]], "group": "pan", "name": "camera right"},
 	{"id": "pan_fast", "mode": "gm", "keys": [[KEY_SHIFT, 0]], "label": "(hold) move the camera faster"},
 	{"id": "select_add", "mode": "gm", "keys": [[KEY_SHIFT, 0]], "label": "(hold) a click adds to the selection"},
 	{"id": "delete", "mode": "gm", "keys": [[KEY_DELETE, 0], [KEY_BACKSPACE, 0]], "label": "remove the selection"},
@@ -56,27 +67,27 @@ const ACTIONS := [
 	{"id": "paint_room", "mode": "gm_scene", "keys": [[KEY_CTRL, 0]], "label": "(hold) Paint the whole room"},
 	{"id": "turn_toggle", "mode": "gm_play", "keys": [[KEY_T, 0]], "label": "turn-based on/off"},
 	{"id": "turn_next", "mode": "gm_play", "keys": [[KEY_N, 0]], "label": "next turn"},
-	{"id": "move_forward", "mode": "player", "keys": [[KEY_W, 0], [KEY_UP, 0]], "group": "walk", "label": "walk forward / back"},
-	{"id": "move_back", "mode": "player", "keys": [[KEY_S, 0], [KEY_DOWN, 0]], "group": "walk"},
-	{"id": "strafe_left", "mode": "player", "keys": [[KEY_A, 0]], "group": "strafe", "label": "step sideways"},
-	{"id": "strafe_right", "mode": "player", "keys": [[KEY_D, 0]], "group": "strafe"},
-	{"id": "turn_left", "mode": "player", "keys": [[KEY_LEFT, 0]], "group": "turn", "label": "turn"},
-	{"id": "turn_right", "mode": "player", "keys": [[KEY_RIGHT, 0]], "group": "turn"},
+	{"id": "move_forward", "mode": "player", "pos": true, "keys": [[KEY_W, 0], [KEY_UP, 0]], "group": "walk", "label": "walk forward / back", "name": "walk forward"},
+	{"id": "move_back", "mode": "player", "pos": true, "keys": [[KEY_S, 0], [KEY_DOWN, 0]], "group": "walk", "name": "walk back"},
+	{"id": "strafe_left", "mode": "player", "pos": true, "keys": [[KEY_A, 0]], "group": "strafe", "label": "step sideways", "name": "step left"},
+	{"id": "strafe_right", "mode": "player", "pos": true, "keys": [[KEY_D, 0]], "group": "strafe", "name": "step right"},
+	{"id": "turn_left", "mode": "player", "pos": true, "keys": [[KEY_LEFT, 0]], "group": "turn", "label": "turn", "name": "turn left"},
+	{"id": "turn_right", "mode": "player", "pos": true, "keys": [[KEY_RIGHT, 0]], "group": "turn", "name": "turn right"},
 	{"id": "free_mouse", "mode": "player", "keys": [[KEY_TAB, 0]], "label": "free the mouse for buttons (again: look around)"},
 	{"id": "sheet", "mode": "player", "keys": [[KEY_C, 0]], "label": "character sheet"},
 	{"id": "look", "mode": "player", "keys": [[KEY_V, 0]], "label": "change your look"},
 	{"id": "macros", "mode": "player", "keys": [[KEY_M, 0]], "label": "macros"},
-	{"id": "use", "mode": "player", "keys": [[KEY_E, 0]], "label": "use or open what is near"},
-	{"id": "hotbar_1", "mode": "player", "keys": [[KEY_1, 0]], "group": "hotbar", "span": true, "label": "hotbar"},
-	{"id": "hotbar_2", "mode": "player", "keys": [[KEY_2, 0]], "group": "hotbar"},
-	{"id": "hotbar_3", "mode": "player", "keys": [[KEY_3, 0]], "group": "hotbar"},
-	{"id": "hotbar_4", "mode": "player", "keys": [[KEY_4, 0]], "group": "hotbar"},
-	{"id": "hotbar_5", "mode": "player", "keys": [[KEY_5, 0]], "group": "hotbar"},
-	{"id": "hotbar_6", "mode": "player", "keys": [[KEY_6, 0]], "group": "hotbar"},
-	{"id": "hotbar_7", "mode": "player", "keys": [[KEY_7, 0]], "group": "hotbar"},
-	{"id": "hotbar_8", "mode": "player", "keys": [[KEY_8, 0]], "group": "hotbar"},
-	{"id": "hotbar_9", "mode": "player", "keys": [[KEY_9, 0]], "group": "hotbar"},
-	{"id": "hotbar_0", "mode": "player", "keys": [[KEY_0, 0]], "group": "hotbar"},
+	{"id": "use", "mode": "player", "pos": true, "keys": [[KEY_E, 0]], "label": "use or open what is near"},
+	{"id": "hotbar_1", "mode": "player", "pos": true, "keys": [[KEY_1, 0]], "group": "hotbar", "span": true, "label": "hotbar", "name": "hotbar slot 1"},
+	{"id": "hotbar_2", "mode": "player", "pos": true, "keys": [[KEY_2, 0]], "group": "hotbar", "name": "hotbar slot 2"},
+	{"id": "hotbar_3", "mode": "player", "pos": true, "keys": [[KEY_3, 0]], "group": "hotbar", "name": "hotbar slot 3"},
+	{"id": "hotbar_4", "mode": "player", "pos": true, "keys": [[KEY_4, 0]], "group": "hotbar", "name": "hotbar slot 4"},
+	{"id": "hotbar_5", "mode": "player", "pos": true, "keys": [[KEY_5, 0]], "group": "hotbar", "name": "hotbar slot 5"},
+	{"id": "hotbar_6", "mode": "player", "pos": true, "keys": [[KEY_6, 0]], "group": "hotbar", "name": "hotbar slot 6"},
+	{"id": "hotbar_7", "mode": "player", "pos": true, "keys": [[KEY_7, 0]], "group": "hotbar", "name": "hotbar slot 7"},
+	{"id": "hotbar_8", "mode": "player", "pos": true, "keys": [[KEY_8, 0]], "group": "hotbar", "name": "hotbar slot 8"},
+	{"id": "hotbar_9", "mode": "player", "pos": true, "keys": [[KEY_9, 0]], "group": "hotbar", "name": "hotbar slot 9"},
+	{"id": "hotbar_0", "mode": "player", "pos": true, "keys": [[KEY_0, 0]], "group": "hotbar", "name": "hotbar slot 10"},
 	{"id": "end_turn", "mode": "player", "keys": [[KEY_ENTER, 0], [KEY_KP_ENTER, 0]], "label": "end your turn"},
 	{"id": "reset_turn", "mode": "player", "keys": [[KEY_BACKSPACE, M_SHIFT]], "label": "reset your turn"},
 	{"id": "return_gm", "mode": "player", "keys": [[KEY_F4, 0]], "label": "back to the GM view (when the GM plays a character)"},
@@ -96,6 +107,11 @@ const MOUSE := {
 }
 
 static var _done := false
+static var _listeners: Array = []   # Callables run by notify_changed()
+static var _layout_ms := 0          # poll_layout(): when the layout was last checked
+static var _layout_sig := ""        # poll_layout(): the position keys' labels then
+static var modal_open := false      # a window that takes every key is open (Settings)
+static var _bound: Array = []       # [object, property, template] kept up to date by notify_changed()
 
 
 # Registers every action in the InputMap: the player's keys from keys.cfg where
@@ -119,18 +135,21 @@ static func setup() -> void:
 						push_warning("keys.cfg: can't read key '%s' for %s" % [str(s), id])
 					else:
 						own.append(k)
-			if not own.is_empty():
-				keys = own
+			if not own.is_empty() or (v is Array and (v as Array).is_empty()):
+				keys = own  # [] in the file: the player cleared every key of this action
 		if InputMap.has_action(id):
 			InputMap.erase_action(id)
 		InputMap.add_action(id)
 		for k in keys:
-			InputMap.action_add_event(id, _event(int(k[0]), int(k[1])))
+			InputMap.action_add_event(id, _event(int(k[0]), int(k[1]), bool(a.get("pos", false))))
 
 
 # The single typing guard: true while a text field (LineEdit, TextEdit, SpinBox
-# or the line edit inside a SpinBox) has keyboard focus. Then no hotkey fires.
+# or the line edit inside a SpinBox) has keyboard focus, or while a window that
+# takes every key is open (modal_open: Settings). Then no hotkey fires.
 static func is_typing(from: Node) -> bool:
+	if modal_open:
+		return true
 	var vp := from.get_viewport()
 	if vp == null:
 		return false
@@ -186,9 +205,12 @@ static func _label(a: Dictionary, mode: String) -> String:
 	return str(labels.get(mode, a.get("label", a["id"])))
 
 
-static func _event(pk: int, mods: int) -> InputEventKey:
+static func _event(k: int, mods: int, pos: bool) -> InputEventKey:
 	var e := InputEventKey.new()
-	e.physical_keycode = pk as Key
+	if pos:
+		e.physical_keycode = k as Key  # its place on the keyboard (WASD, digits)
+	else:
+		e.keycode = k as Key  # the key labelled so in the user's layout (Ctrl+Z on QWERTZ too)
 	e.shift_pressed = (mods & M_SHIFT) != 0
 	e.alt_pressed = (mods & M_ALT) != 0
 	if (mods & M_CTRL) != 0:
@@ -206,7 +228,229 @@ static func _key_name(e: InputEventKey) -> String:
 		parts.append("Shift")
 	if e.alt_pressed:
 		parts.append("Alt")
-	parts.append(OS.get_keycode_string(e.physical_keycode))
+	parts.append(_key_label(e))
+	return "+".join(parts)
+
+
+# A label key by its own name; a position key by the label it has in the user's
+# keyboard layout (AZERTY: "Z" for the place of W).
+static func _key_label(e: InputEventKey) -> String:
+	if e.physical_keycode == KEY_NONE:
+		return OS.get_keycode_string(e.keycode)
+	var s := ""
+	var lab := DisplayServer.keyboard_get_label_from_physical(e.physical_keycode)
+	if lab != KEY_NONE:
+		s = OS.get_keycode_string(lab)
+	if s == "":
+		s = OS.get_keycode_string(e.physical_keycode)
+	return s.to_upper() if s.length() == 1 else s
+
+
+# Owners of texts that name keys (Keys panels, buttons, tooltips) register here;
+# notify_changed() runs them after a rebinding or a keyboard layout change.
+static func on_changed(cb: Callable) -> void:
+	_listeners.append(cb)
+
+
+static func notify_changed() -> void:
+	for b in _bound:
+		if is_instance_valid(b[0]):
+			(b[0] as Object).set(b[1], fmt(b[2]))
+	for cb in _listeners:
+		if (cb as Callable).is_valid():
+			(cb as Callable).call()
+
+
+# A text with "{action id}" placeholders, each replaced by that action's keys as
+# the user sees them: fmt("Undo ({undo})") -> "Undo (Ctrl+Z)". Texts that name a
+# key are built this way, never typed in (docs/ui-rules.md rule 6).
+static func fmt(template: String) -> String:
+	var s := template
+	for a in ACTIONS:
+		var tag := "{" + str(a["id"]) + "}"
+		if s.contains(tag):
+			s = s.replace(tag, key_text(a["id"]))
+	return s
+
+
+# Sets object.property to fmt(template) now and again after every rebinding or
+# keyboard layout change (for labels, titles and tooltips built once).
+static func bind_text(obj: Object, prop: String, template: String) -> void:
+	obj.set(prop, fmt(template))
+	_bound.append([obj, prop, template])
+
+
+# Called every frame by main. Once a second it reads the labels of the position
+# keys; if the keyboard layout changed them, every key text is redrawn.
+static func poll_layout() -> void:
+	var now := Time.get_ticks_msec()
+	if now - _layout_ms < 1000:
+		return
+	_layout_ms = now
+	var sig := PackedStringArray()
+	for a in ACTIONS:
+		if a.get("pos", false):
+			for k in a["keys"]:
+				sig.append(str(DisplayServer.keyboard_get_label_from_physical(int(k[0]) as Key)))
+	var s := ",".join(sig)
+	if _layout_sig != "" and s != _layout_sig:
+		notify_changed()
+	_layout_sig = s
+
+
+# ---------------- Rebinding (Settings > Controls) ----------------
+
+# Every action id, in the order of ACTIONS (grouped by mode).
+static func action_ids() -> Array:
+	var out := []
+	for a in ACTIONS:
+		out.append(a["id"])
+	return out
+
+
+static func _find(id: String) -> Dictionary:
+	for a in ACTIONS:
+		if a["id"] == id:
+			return a
+	return {}
+
+
+static func mode_of(id: String) -> String:
+	return str(_find(id).get("mode", ""))
+
+
+static func is_pos(id: String) -> bool:
+	return bool(_find(id).get("pos", false))
+
+
+# The action's name in the key list: its "name", else its label, capitalised.
+static func display_name(id: String) -> String:
+	var a := _find(id)
+	var s := str(a.get("name", a.get("label", id)))
+	return s.left(1).to_upper() + s.substr(1)
+
+
+static func default_keys(id: String) -> Array:
+	return (_find(id).get("keys", []) as Array).duplicate(true)
+
+
+# The action's keys now, as [[key, modifiers], ...] (key: place for "pos" actions).
+static func keys_of(id: String) -> Array:
+	var out := []
+	if not InputMap.has_action(id):
+		return out
+	var pos := is_pos(id)
+	for e in InputMap.action_get_events(id):
+		if e is InputEventKey:
+			var k: int = e.physical_keycode if pos else e.keycode
+			var m := 0
+			if e.shift_pressed:
+				m |= M_SHIFT
+			if e.alt_pressed:
+				m |= M_ALT
+			if e.ctrl_pressed or e.meta_pressed or e.command_or_control_autoremap:
+				m |= M_CTRL
+			out.append([k, m])
+	return out
+
+
+# One key as the user sees it, e.g. "Ctrl+Z" or, for a "pos" key, its own label.
+static func key_name(k: int, mods: int, pos: bool) -> String:
+	return _key_name(_event(k, mods, pos))
+
+
+# Gives an action new keys: into the InputMap, saved to keys.cfg, every key text redrawn.
+static func set_keys(id: String, keys: Array) -> void:
+	if _find(id).is_empty():
+		return
+	_apply_keys(id, keys)
+	_save()
+	notify_changed()
+
+
+# Every action back to its default keys.
+static func reset_all() -> void:
+	for a in ACTIONS:
+		_apply_keys(a["id"], a["keys"])
+	_save()
+	notify_changed()
+
+
+static func _apply_keys(id: String, keys: Array) -> void:
+	if InputMap.has_action(id):
+		InputMap.erase_action(id)
+	InputMap.add_action(id)
+	var pos := is_pos(id)
+	for k in keys:
+		InputMap.action_add_event(id, _event(int(k[0]), int(k[1]), pos))
+
+
+# Names of the other actions that share one of this action's keys while both
+# can fire (overlapping modes). Hold keys on their own (Shift, Ctrl, Alt) are
+# meant to be shared, so they don't count. Warn only, as in Foundry.
+static func conflicts(id: String) -> PackedStringArray:
+	var out := PackedStringArray()
+	var mine := _logical(id)
+	if mine.is_empty():
+		return out
+	var m := mode_of(id)
+	for a in ACTIONS:
+		var other: String = a["id"]
+		if other == id or not _modes_overlap(m, str(a["mode"])):
+			continue
+		var theirs := _logical(other)
+		for key in mine:
+			if theirs.has(key) and not [KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META].has(int(mine[key])):
+				out.append(display_name(other))
+				break
+	return out
+
+
+# The action's keys as "key:modifiers" -> key, with "pos" keys turned into the
+# key they are in the user's layout, so both kinds compare.
+static func _logical(id: String) -> Dictionary:
+	var out := {}
+	var pos := is_pos(id)
+	for k in keys_of(id):
+		var c := int(k[0])
+		if pos:
+			c = int(DisplayServer.keyboard_get_keycode_from_physical(c as Key))
+		out["%d:%d" % [c, int(k[1])]] = c
+	return out
+
+
+static func _modes_overlap(a: String, b: String) -> bool:
+	if a == b or a == "global" or b == "global":
+		return true
+	return (a == "gm" and b.begins_with("gm")) or (b == "gm" and a.begins_with("gm"))
+
+
+# Writes keys.cfg: only the actions whose keys differ from the defaults.
+static func _save() -> void:
+	var cfg := ConfigFile.new()
+	for a in ACTIONS:
+		var id: String = a["id"]
+		var now := keys_of(id)
+		if now == a["keys"]:
+			continue
+		var list := []
+		for k in now:
+			list.append(_key_string(int(k[0]), int(k[1])))
+		cfg.set_value("keys", id, list)
+	if cfg.save(KEYS_FILE) != OK:
+		push_warning("Could not save " + KEYS_FILE)
+
+
+# [KEY_G, M_CTRL | M_SHIFT] -> "Ctrl+Shift+G" (the format _parse reads).
+static func _key_string(k: int, mods: int) -> String:
+	var parts := PackedStringArray()
+	if mods & M_CTRL:
+		parts.append("Ctrl")
+	if mods & M_SHIFT:
+		parts.append("Shift")
+	if mods & M_ALT:
+		parts.append("Alt")
+	parts.append(OS.get_keycode_string(k as Key))
 	return "+".join(parts)
 
 

@@ -226,7 +226,7 @@ func _arm(what: String) -> void:
 	if on_armed.is_valid():
 		on_armed.call()
 	armed = what
-	_status.text = "Click the map to place '%s' (Esc stops)." % picked()["name"]
+	_status.text = "Click the map to place '%s' (%s stops)." % [picked()["name"], preload("res://input_actions.gd").key_text("cancel")]
 
 
 # The map click while armed: the message to send, or {} (dm_mode sends it).

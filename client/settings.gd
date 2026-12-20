@@ -1,0 +1,683 @@
+extends CanvasLayer
+# The Settings screen (job J2, docs/standards-audit.md; docs/ui-rules.md): tabs
+# Graphics, Controls and Interface. The values are saved on this computer in
+# user://settings.cfg, section [settings]; the keys themselves are saved in
+# user://keys.cfg (input_actions.gd). A change takes effect at once; the file is
+# written when the window closes (or the game quits). While the window is open
+# no hotkey fires (InputActions.modal_open, checked by is_typing) and Esc closes it.
+# Controls also lists every key action: click a key to change it, right-click to
+# clear it (input_actions.gd saves keys.cfg and redraws every key text).
+#
+# The Game menu (player, and the GM in Play as; docs/ui-rules.md rule 6): Esc
+# with nothing else open. Resume, Settings, Keys, Return to GM (Play as only),
+# Leave game (asks first). It frees the mouse while open; Esc means Resume, and
+# Esc in Settings opened from it goes back to it. main.gd sets the menu_* Callables.
+#
+# Owners read values with value(key) and hear about changes through changed(key):
+#   quality     0 low, 1 medium, 2 high (main.gd: lights and shadows; F2 cycles)
+#   fullscreen  true: fullscreen, false: a window (applied here)
+#   fov         first-person field of view in degrees (main.gd; the GM view keeps its own)
+#   mouse_sens  mouse-look speed, times the normal speed (main.gd)
+#   invert_y    true: moving the mouse up looks down (main.gd)
+#   ui_scale    size of all text and panels, 1.0 = normal (applied here)
+#   vol_master, vol_effects, vol_ambient   0-100 %: the master bus, trigger
+#               sounds and the scene's looping sounds (applied here; buses: sounds.gd)
+
+signal changed(key: String)
+
+const InputActions := preload("res://input_actions.gd")
+const Sounds := preload("res://sounds.gd")
+const FILE := "user://settings.cfg"
+const QUALITY_NAMES := ["Low (weak PCs)", "Medium", "High"]
+const UI_SCALES := [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+const FOV_RANGE := [50.0, 110.0]
+const SENS_RANGE := [0.25, 3.0]
+# The settings each tab's "Reset this tab" puts back, in tab order.
+const TAB_KEYS := [["quality", "fullscreen", "fov"], ["vol_master", "vol_effects", "vol_ambient"],
+	["mouse_sens", "invert_y"], ["ui_scale"]]
+
+# "fov" is set by setup() from the camera's own field of view.
+var defaults := {"quality": 1, "fullscreen": false, "fov": 0.0, "mouse_sens": 1.0, "invert_y": false, "ui_scale": 1.0,
+	"vol_master": 100.0, "vol_effects": 100.0, "vol_ambient": 100.0}
+var values := {}
+var _dirty := false            # changed since the file was last written
+var _root: ColorRect           # dims the game behind the window and takes its clicks
+var _tabs: TabContainer
+var _widgets := {}             # key -> [control, value label or null, label format]
+var _key_box: GridContainer    # Controls: the key list
+var _filter: LineEdit          # Controls: search box over the key list
+var _rows := {}                # action id -> {cells, slots: [Button, Button], warn: Label, mode}
+var _headings := {}            # mode -> the heading row's cells
+var _capture := {}             # waiting for a key: {id, slot}; {} = not waiting
+var _pending_mod: InputEventKey  # a modifier pressed while waiting (bound alone if released alone)
+var _reset_button: Button
+var _reset_armed := 0          # Controls: "Reset this tab" was clicked once; a second click before this time resets
+var _settings_panel: PanelContainer
+var _menu_panel: PanelContainer  # the Game menu
+var _menu_main: VBoxContainer  # its buttons
+var _menu_confirm: VBoxContainer  # "Leave the game?"
+var _keys_button: Button
+var _return_button: Button
+var _from_menu := false        # Settings was opened from the Game menu: closing goes back there
+var menu_keys: Callable        # set by main: shows the F1 Help overlay
+var menu_return_gm: Callable   # set by main: back to the GM view (Play as)
+var menu_leave: Callable       # set by main: leaves the game
+var menu_can_return: Callable  # set by main: true while the GM plays a character
+
+
+# Called by main before add_child: the camera's own field of view (the default
+# for fov) and the quality picked on the launch screen before this file existed.
+func setup(fov_default: float, old_quality) -> void:
+	defaults["fov"] = fov_default
+	values = defaults.duplicate()
+	if old_quality is int or old_quality is float:
+		values["quality"] = clampi(int(old_quality), 0, 2)
+	var cfg := ConfigFile.new()
+	if FileAccess.file_exists(FILE) and cfg.load(FILE) == OK:
+		for k in defaults:
+			if cfg.has_section_key("settings", k):
+				values[k] = _clean(k, cfg.get_value("settings", k))
+
+
+func _ready() -> void:
+	layer = 30  # above the panels (20) and the game's windows (15, 16)
+	_build()
+	_apply("fullscreen")
+	_apply("ui_scale")
+	for k in ["vol_master", "vol_effects", "vol_ambient"]:
+		_apply(k)
+	InputActions.on_changed(_refresh_keys_list)
+
+
+func value(key: String) -> Variant:
+	return values.get(key, defaults.get(key))
+
+
+# Changes one setting: takes effect at once and tells the owners (changed).
+func set_value(key: String, v) -> void:
+	if not defaults.has(key):
+		return
+	v = _clean(key, v)
+	if values.get(key) == v:
+		return
+	values[key] = v
+	_dirty = true
+	_apply(key)
+	_show(key)
+	changed.emit(key)
+
+
+func save() -> void:
+	var cfg := ConfigFile.new()
+	for k in values:
+		cfg.set_value("settings", k, values[k])
+	if cfg.save(FILE) == OK:
+		_dirty = false
+	else:
+		push_warning("Could not save " + FILE)
+
+
+func open() -> void:
+	get_viewport().gui_release_focus()
+	for k in values:
+		_show(k)
+	_refresh_keys_list()
+	_from_menu = false
+	_menu_panel.visible = false
+	_settings_panel.visible = true
+	_root.visible = true
+	InputActions.modal_open = true
+
+
+# Closes Settings: back to the Game menu if it was opened from there.
+func close() -> void:
+	_capture = {}
+	_pending_mod = null
+	_settings_panel.visible = false
+	if _dirty:
+		save()
+	if _from_menu:
+		_from_menu = false
+		_menu_panel.visible = true
+		return
+	_root.visible = false
+	InputActions.modal_open = false
+
+
+func is_open() -> bool:
+	return _root != null and _root.visible
+
+
+func _input(event: InputEvent) -> void:
+	if not is_open():
+		return
+	if not _capture.is_empty():
+		# Waiting for a new key: every key goes to the binding, a click elsewhere stops it.
+		if event is InputEventKey:
+			_capture_key(event as InputEventKey)
+			get_viewport().set_input_as_handled()
+		elif event is InputEventMouseButton and event.pressed:
+			_stop_capture()
+		return
+	if event.is_action_pressed("cancel"):
+		_on_cancel()
+		get_viewport().set_input_as_handled()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and _dirty:
+		save()
+
+
+# A value from the file or a control, made safe: right type, inside its range.
+func _clean(k: String, v) -> Variant:
+	var d = defaults[k]
+	if d is bool:
+		return v if v is bool else d
+	if not (v is int or v is float):
+		return d
+	match k:
+		"quality":
+			return clampi(int(v), 0, 2)
+		"fov":
+			return clampf(float(v), _fov_min(), _fov_max())
+		"mouse_sens":
+			return clampf(float(v), SENS_RANGE[0], SENS_RANGE[1])
+		"vol_master", "vol_effects", "vol_ambient":
+			return clampf(float(v), 0.0, 100.0)
+		"ui_scale":
+			var best: float = UI_SCALES[0]
+			for s in UI_SCALES:
+				if absf(float(s) - float(v)) < absf(best - float(v)):
+					best = s
+			return best
+	return v
+
+
+func _fov_min() -> float:
+	return minf(FOV_RANGE[0], float(defaults["fov"]))
+
+
+func _fov_max() -> float:
+	return maxf(FOV_RANGE[1], float(defaults["fov"]))
+
+
+# Settings that belong to the window itself; the rest are applied by their owners.
+func _apply(key: String) -> void:
+	if not is_inside_tree():
+		return
+	match key:
+		"fullscreen":
+			var full: bool = values["fullscreen"]
+			var is_full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+			if full != is_full:
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if full else DisplayServer.WINDOW_MODE_WINDOWED)
+		"ui_scale":
+			get_tree().root.content_scale_factor = float(values["ui_scale"])
+		"vol_master", "vol_effects", "vol_ambient":
+			var bus := 0  # the master bus is always the first
+			if key == "vol_effects":
+				bus = AudioServer.get_bus_index(Sounds.BUS_EFFECTS)
+			elif key == "vol_ambient":
+				bus = AudioServer.get_bus_index(Sounds.BUS_AMBIENT)
+			if bus >= 0:
+				var lin := float(values[key]) / 100.0
+				AudioServer.set_bus_mute(bus, lin <= 0.0)
+				AudioServer.set_bus_volume_db(bus, linear_to_db(maxf(lin, 0.0001)))
+
+
+# Controls also puts every key back, so it asks for a second click first.
+func _reset_tab() -> void:
+	var t := _tabs.current_tab
+	var controls: bool = TAB_KEYS[t].has("mouse_sens")
+	if controls and Time.get_ticks_msec() > _reset_armed:
+		_reset_armed = Time.get_ticks_msec() + 3000
+		_reset_button.text = "Click again: all keys too"
+		get_tree().create_timer(3.0).timeout.connect(func(): _reset_button.text = "Reset this tab")
+		return
+	_reset_armed = 0
+	_reset_button.text = "Reset this tab"
+	for k in TAB_KEYS[t]:
+		set_value(k, defaults[k])
+	if controls:
+		InputActions.reset_all()
+
+
+# ---------------- The window ----------------
+
+func _build() -> void:
+	_root = ColorRect.new()
+	_root.color = Color(0, 0, 0, 0.45)
+	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_root.mouse_filter = Control.MOUSE_FILTER_STOP  # the map and panels behind get no clicks
+	_root.visible = false
+	add_child(_root)
+	_settings_panel = PanelContainer.new()
+	_settings_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
+	_settings_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_settings_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_root.add_child(_settings_panel)
+	var margin := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 14)
+	_settings_panel.add_child(margin)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	margin.add_child(box)
+	var title := Label.new()
+	title.text = "Settings"
+	title.add_theme_font_size_override("font_size", 20)
+	box.add_child(title)
+	_tabs = TabContainer.new()
+	_tabs.custom_minimum_size = Vector2(640, 460)
+	box.add_child(_tabs)
+
+	var g := _tab("Graphics")
+	_option(g, "quality", "Quality", QUALITY_NAMES,
+		"How many lights shine and cast shadows at once. %s cycles it in the game." % InputActions.key_text("quality"))
+	_check(g, "fullscreen", "Fullscreen", "Fill the whole screen, or play in a window.")
+	_slider(g, "fov", "Field of view", _fov_min(), _fov_max(), 1.0, "%d°",
+		"How wide you see in first person. The GM's view from above doesn't change.")
+
+	var a := _tab("Audio")
+	_slider(a, "vol_master", "Master volume", 0.0, 100.0, 5.0, "%d%%", "Everything you hear.")
+	_slider(a, "vol_effects", "Effects", 0.0, 100.0, 5.0, "%d%%", "Sounds that triggers play: bells, doors, alarms.")
+	_slider(a, "vol_ambient", "Ambient", 0.0, 100.0, 5.0, "%d%%", "The scene's looping sounds: fire, wind, water.")
+
+	var c := _tab("Controls")
+	_slider(c, "mouse_sens", "Mouse sensitivity", SENS_RANGE[0], SENS_RANGE[1], 0.05, "×%.2f",
+		"How fast the mouse turns your view in first person.")
+	_check(c, "invert_y", "Invert mouse up/down", "Moving the mouse up looks down.")
+	_build_keys(c.get_parent())
+
+	var i := _tab("Interface")
+	var names := []
+	for s in UI_SCALES:
+		names.append("%d%%" % roundi(float(s) * 100.0))
+	_option(i, "ui_scale", "UI scale", names, "The size of all text, buttons and panels.")
+
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	_reset_button = Button.new()
+	_reset_button.text = "Reset this tab"
+	_reset_button.tooltip_text = "Put the settings on this tab back to their defaults (on Controls: every key too)."
+	_reset_button.pressed.connect(_reset_tab)
+	row.add_child(_reset_button)
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(gap)
+	var done := Button.new()
+	done.text = "Close"
+	done.tooltip_text = "Close the settings (%s). They are saved on this computer." % InputActions.key_text("cancel")
+	done.pressed.connect(close)
+	row.add_child(done)
+	_build_menu()
+
+
+func _tab(title: String) -> GridContainer:
+	var m := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		m.add_theme_constant_override("margin_" + side, 10)
+	_tabs.add_child(m)
+	_tabs.set_tab_title(_tabs.get_tab_count() - 1, title)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	m.add_child(vb)
+	var g := GridContainer.new()
+	g.columns = 3
+	g.add_theme_constant_override("h_separation", 12)
+	g.add_theme_constant_override("v_separation", 10)
+	vb.add_child(g)
+	return g
+
+
+func _row_label(g: GridContainer, text: String, tip: String) -> void:
+	var l := Label.new()
+	l.text = text
+	l.tooltip_text = tip
+	l.mouse_filter = Control.MOUSE_FILTER_PASS
+	g.add_child(l)
+
+
+func _option(g: GridContainer, key: String, text: String, items: Array, tip: String) -> void:
+	_row_label(g, text, tip)
+	var o := OptionButton.new()
+	for it in items:
+		o.add_item(str(it))
+	o.tooltip_text = tip
+	o.item_selected.connect(func(idx: int): set_value(key, UI_SCALES[idx] if key == "ui_scale" else idx))
+	g.add_child(o)
+	g.add_child(Control.new())  # nothing in the value column
+	_widgets[key] = [o, null, ""]
+
+
+func _check(g: GridContainer, key: String, text: String, tip: String) -> void:
+	_row_label(g, text, tip)
+	var b := CheckBox.new()
+	b.tooltip_text = tip
+	b.toggled.connect(func(on: bool): set_value(key, on))
+	g.add_child(b)
+	g.add_child(Control.new())
+	_widgets[key] = [b, null, ""]
+
+
+func _slider(g: GridContainer, key: String, text: String, lo: float, hi: float, step: float, fmt: String, tip: String) -> void:
+	_row_label(g, text, tip)
+	var s := HSlider.new()
+	s.min_value = lo
+	s.max_value = hi
+	s.step = step
+	s.custom_minimum_size = Vector2(220, 0)
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	s.tooltip_text = tip
+	s.value_changed.connect(func(v: float): set_value(key, v))
+	g.add_child(s)
+	var l := Label.new()
+	l.custom_minimum_size = Vector2(56, 0)
+	g.add_child(l)
+	_widgets[key] = [s, l, fmt]
+
+
+# Shows a setting's value in its control without firing the control's signal.
+func _show(key: String) -> void:
+	if not _widgets.has(key):
+		return
+	var wdg = _widgets[key][0]
+	var v = values[key]
+	if wdg is OptionButton:
+		(wdg as OptionButton).select(UI_SCALES.find(v) if key == "ui_scale" else int(v))
+	elif wdg is CheckBox:
+		(wdg as CheckBox).set_pressed_no_signal(bool(v))
+	elif wdg is HSlider:
+		(wdg as HSlider).set_value_no_signal(float(v))
+		(_widgets[key][1] as Label).text = str(_widgets[key][2]) % v
+
+
+# ---------------- Game menu ----------------
+
+# Esc in Settings or the Game menu: one step back.
+func _on_cancel() -> void:
+	if _settings_panel.visible:
+		close()
+	elif _menu_confirm.visible:
+		_menu_confirm.visible = false
+		_menu_main.visible = true
+	else:
+		close_menu()
+
+
+# Opens the Game menu (main.gd: Esc with nothing else open).
+func open_menu() -> void:
+	get_viewport().gui_release_focus()
+	_from_menu = false
+	_settings_panel.visible = false
+	_menu_main.visible = true
+	_menu_confirm.visible = false
+	_keys_button.text = "Keys (%s)" % InputActions.key_text("help")
+	_return_button.text = "Return to GM (%s)" % InputActions.key_text("return_gm")
+	_return_button.visible = menu_can_return.is_valid() and bool(menu_can_return.call())
+	_menu_panel.visible = true
+	_root.visible = true
+	InputActions.modal_open = true
+
+
+func close_menu() -> void:
+	_menu_panel.visible = false
+	_root.visible = false
+	InputActions.modal_open = false
+	if _dirty:
+		save()
+
+
+func _open_settings_from_menu() -> void:
+	open()
+	_from_menu = true
+
+
+func _build_menu() -> void:
+	_menu_panel = PanelContainer.new()
+	_menu_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
+	_menu_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_menu_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_menu_panel.visible = false
+	_root.add_child(_menu_panel)
+	var margin := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 16)
+	_menu_panel.add_child(margin)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	margin.add_child(box)
+	var title := Label.new()
+	title.text = "Game menu"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 20)
+	box.add_child(title)
+	_menu_main = VBoxContainer.new()
+	_menu_main.add_theme_constant_override("separation", 8)
+	box.add_child(_menu_main)
+	_menu_button(_menu_main, "Resume", close_menu).tooltip_text = "Back to the game (%s)." % InputActions.key_text("cancel")
+	_menu_button(_menu_main, "Settings", _open_settings_from_menu).tooltip_text = "Graphics, controls and interface, saved on this computer."
+	_keys_button = _menu_button(_menu_main, "Keys", func():
+		close_menu()
+		if menu_keys.is_valid():
+			menu_keys.call())
+	_keys_button.tooltip_text = "The keys for playing."
+	_return_button = _menu_button(_menu_main, "Return to GM", func():
+		close_menu()
+		if menu_return_gm.is_valid():
+			menu_return_gm.call())
+	_return_button.tooltip_text = "Stop playing this character and go back to the GM view."
+	_menu_button(_menu_main, "Leave game", func():
+		_menu_main.visible = false
+		_menu_confirm.visible = true).tooltip_text = "Log out and go back to the start screen (asks first)."
+	_menu_confirm = VBoxContainer.new()
+	_menu_confirm.add_theme_constant_override("separation", 8)
+	_menu_confirm.visible = false
+	box.add_child(_menu_confirm)
+	var q := Label.new()
+	q.text = "Leave the game?\nYou can join again from the start screen."
+	q.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_menu_confirm.add_child(q)
+	_menu_button(_menu_confirm, "Leave", func():
+		close_menu()
+		if menu_leave.is_valid():
+			menu_leave.call())
+	_menu_button(_menu_confirm, "Stay", func():
+		_menu_confirm.visible = false
+		_menu_main.visible = true)
+
+
+func _menu_button(parent: Control, text: String, cb: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(240, 0)
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(cb)
+	parent.add_child(b)
+	return b
+
+
+# ---------------- Keys (Controls tab) ----------------
+
+# The key list: a heading per mode, then one row per action: name, two key
+# slots, back to the defaults, and a warning when the key is also used elsewhere.
+func _build_keys(parent: VBoxContainer) -> void:
+	parent.add_child(HSeparator.new())
+	var top := HBoxContainer.new()
+	parent.add_child(top)
+	var t := Label.new()
+	t.text = "Keys"
+	top.add_child(t)
+	_filter = LineEdit.new()
+	_filter.placeholder_text = "Search actions or keys"
+	_filter.clear_button_enabled = true
+	_filter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_filter.text_changed.connect(func(_s: String): _refresh_keys_list())
+	top.add_child(_filter)
+	var note := Label.new()
+	note.text = "Click a key to change it (Esc cancels), right-click it to clear it. ⚠: another action uses the same key at the same time (hover to see which). Mouse buttons can't be changed."
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size = Vector2(580, 0)
+	note.add_theme_color_override("font_color", Color(0.7, 0.7, 0.75))
+	parent.add_child(note)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size = Vector2(0, 220)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	parent.add_child(scroll)
+	_key_box = GridContainer.new()
+	_key_box.columns = 5
+	_key_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_key_box.add_theme_constant_override("h_separation", 8)
+	scroll.add_child(_key_box)
+	var last := ""
+	for id in InputActions.action_ids():
+		var mode := InputActions.mode_of(id)
+		if mode != last:
+			last = mode
+			var h := Label.new()
+			h.text = str(InputActions.MODE_NAMES.get(mode, mode))
+			h.add_theme_color_override("font_color", Color(0.95, 0.8, 0.4))
+			_key_box.add_child(h)
+			var cells: Array = [h]
+			for j in 4:
+				var empty := Control.new()
+				_key_box.add_child(empty)
+				cells.append(empty)
+			_headings[mode] = cells
+		var nl := Label.new()
+		nl.text = InputActions.display_name(id)
+		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_key_box.add_child(nl)
+		var slots := []
+		for i in 2:
+			var b := Button.new()
+			b.custom_minimum_size = Vector2(120, 0)
+			b.focus_mode = Control.FOCUS_NONE
+			b.tooltip_text = "Click, then press the new key (Esc cancels). Right-click: no key here."
+			b.pressed.connect(_start_capture.bind(id, i))
+			b.gui_input.connect(_on_slot_input.bind(id, i))
+			_key_box.add_child(b)
+			slots.append(b)
+		var rb := Button.new()
+		rb.text = "↺"
+		rb.focus_mode = Control.FOCUS_NONE
+		rb.tooltip_text = "Put this action's default keys back."
+		rb.pressed.connect(func(): InputActions.set_keys(id, InputActions.default_keys(id)))
+		_key_box.add_child(rb)
+		var wl := Label.new()
+		wl.custom_minimum_size = Vector2(20, 0)
+		wl.mouse_filter = Control.MOUSE_FILTER_PASS
+		_key_box.add_child(wl)
+		_rows[id] = {"cells": [nl, slots[0], slots[1], rb, wl], "slots": slots, "warn": wl, "mode": mode}
+
+
+# Shows every action's keys now, the clash warnings, and only the rows that
+# match the search box.
+func _refresh_keys_list() -> void:
+	if _widgets.has("quality"):
+		(_widgets["quality"][0] as Control).tooltip_text = "How many lights shine and cast shadows at once. %s cycles it in the game." % InputActions.key_text("quality")
+	if _key_box == null:
+		return
+	var f := _filter.text.strip_edges().to_lower()
+	var shown := {}
+	for id in _rows:
+		var r: Dictionary = _rows[id]
+		var keys := InputActions.keys_of(id)
+		var texts := PackedStringArray()
+		for i in 2:
+			var t := "—"
+			if i < keys.size():
+				t = InputActions.key_name(int(keys[i][0]), int(keys[i][1]), InputActions.is_pos(id))
+			if str(_capture.get("id", "")) == id and int(_capture.get("slot", -1)) == i:
+				t = "Press a key…"
+			(r["slots"][i] as Button).text = t
+			texts.append(t)
+		var c := InputActions.conflicts(id)
+		var wl: Label = r["warn"]
+		wl.text = "⚠" if not c.is_empty() else ""
+		wl.tooltip_text = ("Also used by: " + ", ".join(c)) if not c.is_empty() else ""
+		var nm := InputActions.display_name(id).to_lower()
+		var vis := f == "" or nm.contains(f) or " ".join(texts).to_lower().contains(f)
+		for cell in r["cells"]:
+			(cell as Control).visible = vis
+		if vis:
+			shown[r["mode"]] = true
+	for m in _headings:
+		for cell in _headings[m]:
+			(cell as Control).visible = shown.has(m)
+
+
+func _start_capture(id: String, slot: int) -> void:
+	_capture = {"id": id, "slot": slot}
+	_pending_mod = null
+	_refresh_keys_list()
+
+
+func _stop_capture() -> void:
+	_capture = {}
+	_pending_mod = null
+	_refresh_keys_list()
+
+
+# Right-click on a key slot: that slot has no key any more.
+func _on_slot_input(ev: InputEvent, id: String, slot: int) -> void:
+	if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_RIGHT:
+		var keys := InputActions.keys_of(id)
+		if slot < keys.size():
+			keys.remove_at(slot)
+			InputActions.set_keys(id, keys)
+
+
+# While waiting: Esc cancels; a key (with any Ctrl, Shift, Alt held) is bound;
+# a modifier pressed and released on its own is bound alone (hold keys).
+func _capture_key(e: InputEventKey) -> void:
+	if e.echo:
+		return
+	var k := e.keycode
+	if e.pressed:
+		if k == KEY_ESCAPE:
+			_stop_capture()
+			return
+		if [KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META].has(k):
+			_pending_mod = e
+			return
+		var m := 0
+		if e.shift_pressed:
+			m |= InputActions.M_SHIFT
+		if e.alt_pressed:
+			m |= InputActions.M_ALT
+		if e.ctrl_pressed or e.meta_pressed:
+			m |= InputActions.M_CTRL
+		_bind(e, m)
+	elif _pending_mod != null and k == _pending_mod.keycode:
+		_bind(_pending_mod, 0)
+
+
+# Puts the pressed key into the waiting slot: the key's place for "pos"
+# actions, its label otherwise. The same key in the other slot is dropped.
+func _bind(e: InputEventKey, mods: int) -> void:
+	var id: String = _capture["id"]
+	var slot: int = _capture["slot"]
+	var pos := InputActions.is_pos(id)
+	var k: int = e.physical_keycode if pos else e.keycode
+	_capture = {}
+	_pending_mod = null
+	if k == KEY_NONE:
+		_refresh_keys_list()
+		return
+	var keys := InputActions.keys_of(id)
+	var new_key := [k, mods]
+	var i := keys.size() - 1
+	while i >= 0:
+		if i != slot and keys[i] == new_key:
+			keys.remove_at(i)
+			if i < slot:
+				slot -= 1
+		i -= 1
+	if slot < keys.size():
+		keys[slot] = new_key
+	else:
+		keys.append(new_key)
+	InputActions.set_keys(id, keys)

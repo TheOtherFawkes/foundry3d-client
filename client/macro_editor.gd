@@ -48,7 +48,7 @@ func _ready() -> void:
 	box.add_theme_constant_override("separation", 6)
 	margin.add_child(box)
 	var title := Label.new()
-	title.text = "MACROS   (M or Esc closes)"
+	preload("res://input_actions.gd").bind_text(title, "text", "MACROS   ({macros} or {cancel} closes)")
 	box.add_child(title)
 
 	var cols := HBoxContainer.new()

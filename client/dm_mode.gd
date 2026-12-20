@@ -50,6 +50,7 @@ var enemy_looks: Dictionary    # set by main: enemy id -> {lk, look} (own looks 
 var edit_look: Callable        # set by main: opens the character editor on an NPC / enemy (its id)
 var camera: Camera3D           # set by main: the shared camera
 var view: SceneView            # set by main: the shared 3D scene
+var open_settings: Callable    # set by main: opens the Settings screen (settings.gd)
 
 var active := false
 var edit_mode := true          # true = scene edit mode, false = GM mode
@@ -270,6 +271,41 @@ func _ready() -> void:
 	panels.set_hint("dm.light_sound", "Scene mode")
 	_tool_panels()
 	ui.visible = false
+	InputActions.on_changed(_refresh_keys)
+
+
+# Key names in the GM's texts follow rebinding and the keyboard layout
+# (input_actions.gd on_changed): the Keys panel, the mode tooltips, the turn button.
+func _refresh_keys() -> void:
+	if keys_label != null:
+		keys_label.text = InputActions.help_text("gm_scene" if edit_mode else "gm_play")
+	for on in mode_buttons:
+		(mode_buttons[on] as Button).tooltip_text = _mode_tip(on)
+	if turn_button != null:
+		turn_button.text = ("End" if turn_on else "Start") + " turn-based (%s)" % InputActions.key_text("turn_toggle")
+		turn_button.tooltip_text = "Everyone acts in Foundry's combat order, with limited movement per turn. %s toggles." % InputActions.key_text("turn_toggle")
+
+
+# The tooltip of the Scene (scene = true) or Play mode button.
+func _mode_tip(scene: bool) -> String:
+	var k := InputActions.key_text("mode_switch")
+	if scene:
+		return "Edit the world: structure, paint, objects, light and sound, generator, sky and time. Players don't see changes until you show the scene to them. (%s switches)" % k
+	return "Run the game: enemies, Foundry content, triggers, turns. (%s switches)" % k
+
+
+# A button's text: fmt with the key of action id, now and after any key change.
+func _keys_text(b: Button, fmt: String, id: String) -> Button:
+	b.text = fmt % InputActions.key_text(id)
+	InputActions.on_changed(func(): b.text = fmt % InputActions.key_text(id))
+	return b
+
+
+# A button's tooltip: fmt with the key of action id, now and after any key change.
+func _keys_tip(b: Button, fmt: String, id: String) -> Button:
+	b.tooltip_text = fmt % InputActions.key_text(id)
+	InputActions.on_changed(func(): b.tooltip_text = fmt % InputActions.key_text(id))
+	return b
 
 
 # ---------------- Called by main ----------------
@@ -456,7 +492,7 @@ func on_message(msg: Dictionary) -> void:
 			if npc_dialog != null:
 				npc_dialog.on_message(msg)
 				if str(msg.get("type", "")) == "npc-created" and not npc_dialog.armed.is_empty():
-					_gm_status("Click the map to place %s (Esc cancels)." % str(npc_dialog.armed.get("name", "")))
+					_gm_status("Click the map to place %s (%s cancels)." % [str(npc_dialog.armed.get("name", "")), InputActions.key_text("cancel")])
 					_open_panel("dm.enemies")
 		"enemy-placed":
 			var ids = msg.get("ids", [])
@@ -524,9 +560,9 @@ func _build_ui() -> void:
 	box.add_child(build_box)
 	var srow := HBoxContainer.new()
 	build_box.add_child(srow)
-	_button(srow, "Group", func(): builder.lock_selection()).tooltip_text = "Lock the picked things together: picking one picks all (Ctrl+G)."
-	_button(srow, "Ungroup", func(): builder.unlock_selection()).tooltip_text = "Undo Group for the picked things (Ctrl+Shift+G)."
-	_button(srow, "Delete", func(): builder.delete_selection()).tooltip_text = "Delete the picked things (Delete key)."
+	InputActions.bind_text(_button(srow, "Group", func(): builder.lock_selection()), "tooltip_text", "Lock the picked things together: picking one picks all ({group}).")
+	InputActions.bind_text(_button(srow, "Ungroup", func(): builder.unlock_selection()), "tooltip_text", "Undo Group for the picked things ({ungroup}).")
+	InputActions.bind_text(_button(srow, "Delete", func(): builder.delete_selection()), "tooltip_text", "Delete the picked things ({delete}).")
 	build_box.add_child(HSeparator.new())
 	var open_row := HFlowContainer.new()
 	build_box.add_child(open_row)
@@ -540,7 +576,7 @@ func _build_ui() -> void:
 	play_box.add_theme_constant_override("separation", 6)
 	box.add_child(play_box)
 	tool_row(play_box, [
-		["gm", "Select", "Select, move and command enemies (see Enemies). Esc always comes back here."]])
+		["gm", "Select", "Select, move and command enemies (see Enemies). " + InputActions.key_text("cancel") + " always comes back here."]])
 	tool_buttons["gm"].pressed.connect(func(): _use_gm_tool("select"))
 	var prow := HFlowContainer.new()
 	play_box.add_child(prow)
@@ -561,7 +597,7 @@ func _build_ui() -> void:
 	box.add_child(trow)
 	turn_button = _button(trow, "Start turn-based (%s)" % InputActions.key_text("turn_toggle"), _on_turn_toggle)
 	turn_button.tooltip_text = "Everyone acts in Foundry's combat order, with limited movement per turn. %s toggles." % InputActions.key_text("turn_toggle")
-	_button(trow, "Next turn (%s)" % InputActions.key_text("turn_next"), _on_turn_next).tooltip_text = "End the current turn and pass to the next in order."
+	_keys_text(_button(trow, "", _on_turn_next), "Next turn (%s)", "turn_next").tooltip_text = "End the current turn and pass to the next in order."
 	panels.register(box.get_parent().get_parent(), "dm.turns", "Turns", box)
 	panels.set_hint("dm.turns", "Play mode")
 
@@ -712,12 +748,10 @@ func _build_top_bar() -> void:
 	row.add_theme_constant_override("separation", 6)
 	bar.add_child(row)
 	var mgroup := ButtonGroup.new()
-	var switch_key := InputActions.key_text("mode_switch")
-	for m in [[true, "Scene", "Edit the world: structure, paint, objects, light and sound, generator, sky and time. Players don't see changes until you show the scene to them. (%s switches)" % switch_key],
-			[false, "Play", "Run the game: enemies, Foundry content, triggers, turns. (%s switches)" % switch_key]]:
+	for m in [[true, "Scene"], [false, "Play"]]:
 		var mb := Button.new()
 		mb.text = m[1]
-		mb.tooltip_text = m[2]
+		mb.tooltip_text = _mode_tip(m[0])
 		mb.toggle_mode = true
 		mb.button_group = mgroup
 		mb.focus_mode = Control.FOCUS_NONE
@@ -729,11 +763,11 @@ func _build_top_bar() -> void:
 	row.add_child(cursor_bar)
 	cursor_bar.add_child(VSeparator.new())
 	var group := ButtonGroup.new()
-	for c in [["select", "Select", "Pick, move, turn, group and delete. Esc comes back here."],
+	for c in [["select", "Select", "Pick, move, turn, group and delete. {cancel} comes back here."],
 			["place", "Place", "Place the last thing you picked in a side panel. Right click removes."],
 			["paint", "Paint", "Paint walls, floors and objects with their textures. Right click copies."]]:
 		var b := _button(cursor_bar, c[1], _set_cursor.bind(c[0]))
-		b.tooltip_text = c[2]
+		InputActions.bind_text(b, "tooltip_text", c[2])
 		b.toggle_mode = true
 		b.button_group = group
 		cursor_buttons[c[0]] = b
@@ -757,6 +791,8 @@ func _build_top_bar() -> void:
 	row.add_child(file)
 	var panels_button := _button(row, "Panels", func(): panels.toggle_menu())
 	panels_button.tooltip_text = "Show, hide or move the panels, or reset the layout (moves to the View menu later)"
+	var settings_button := _button(row, "Settings", func(): open_settings.call())
+	settings_button.tooltip_text = "Graphics, controls and interface, saved on this computer (moves to a menu later)."
 	_label(row, "Name")
 	name_edit = LineEdit.new()
 	name_edit.tooltip_text = "The scene's name. File > Save scene saves under it."
@@ -1443,7 +1479,7 @@ func _build_enemy_ui() -> void:
 	_button(crow, "Deselect", func(): _set_selection([]))
 	var prow := HBoxContainer.new()
 	box.add_child(prow)
-	_button(prow, "Play as", _on_play_as).tooltip_text = "Play the selected enemy, or the player character you clicked, in first person, in the scene the players see. Return to GM (%s) comes back." % InputActions.key_text("return_gm")
+	_keys_tip(_button(prow, "Play as", _on_play_as), "Play the selected enemy, or the player character you clicked, in first person, in the scene the players see. Return to GM (%s) comes back.", "return_gm")
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	_button(row, "Duplicate", _on_duplicate)
@@ -1989,7 +2025,7 @@ func _update_gm(delta: float) -> void:
 	var en: Dictionary = enemies[selected_id]
 	_gm_status(("%d selected   " % selection.size() if selection.size() > 1 else "") + "%s   %d/%d HP%s%s" % [
 		en["name"], int(en["hp"]), int(en["max_hp"]), "   (dead)" if en["dead"] else "",
-		"\nClick a player to attack (Esc cancels)" if target_mode else ""])
+		("\nClick a player to attack (%s cancels)" % InputActions.key_text("cancel")) if target_mode else ""])
 
 
 # Cells nobody stands on: enemies and players both count.
@@ -2257,7 +2293,7 @@ func _build_trigger_ui() -> void:
 	cp_label = _label(box, "")
 	cp_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	cp_label.custom_minimum_size = Vector2(360, 0)
-	_label(box, "Hidden from players' screens; a USES trigger's name is their hint (\"E: Pull the lever\").")
+	_label(box, "Hidden from players' screens; a USES trigger's name is their hint (\"" + InputActions.key_text("use") + ": Pull the lever\").")
 	trigger_panel.visible = false
 	panels.register(trigger_panel, "dm.triggers", "Triggers", box)
 	panels.set_hint("dm.triggers", "Play mode")
@@ -2535,7 +2571,7 @@ func _build_art_ui() -> void:
 	scope_list.allow_reselect = true
 	for t in ["One square", "Whole wall", "Whole room", "Whole scene"]:
 		scope_list.add_item(t)
-	scope_list.tooltip_text = "How much one Paint click covers.\nOne square: the square of floor or metre of wall under the mouse (drag to paint more).\nWhole wall: that straight stretch of wall. Whole room: the floor, or every wall, inside the walls around the spot.\nWhole scene: every floor or every wall.\nHolding Ctrl paints the whole room."
+	InputActions.bind_text(scope_list, "tooltip_text", "How much one Paint click covers.\nOne square: the square of floor or metre of wall under the mouse (drag to paint more).\nWhole wall: that straight stretch of wall. Whole room: the floor, or every wall, inside the walls around the spot.\nWhole scene: every floor or every wall.\nHolding {paint_room} paints the whole room.")
 
 	row.add_child(scope_list)
 	_button(box, "Apply to what's picked with Select", _paint_selection).tooltip_text = \
@@ -2548,7 +2584,7 @@ func _build_art_ui() -> void:
 	box = _small_panel_box("dm.objects", "Objects")
 	clutter_box = box
 	tool_row(box, [
-		["objects", "Objects", "Place furniture, trees and other objects. Drag to move, R turns, Shift+wheel resizes."],
+		["objects", "Objects", "Place furniture, trees and other objects. Drag to move, " + InputActions.key_text("rotate") + " turns, Shift+wheel resizes."],
 		["effect", "Effects", "Place fire, smoke, waterfalls and other effects. R turns."]])
 	effect_row = HBoxContainer.new()
 	box.add_child(effect_row)
@@ -3274,7 +3310,7 @@ func start_stamp(data: Dictionary) -> void:
 	if not edit_mode:
 		_set_edit_mode(true)
 	_show_stamp(get_viewport().get_mouse_position())
-	_status("Click where the building goes. R turns it; right click or Esc stops placing.")
+	_status("Click where the building goes. %s turns it; right click or %s stops placing." % [InputActions.key_text("rotate"), InputActions.key_text("cancel")])
 
 
 func _stamp_input(event: InputEvent) -> bool:
@@ -3413,7 +3449,7 @@ func _place_stamp(at: Vector2) -> void:
 	builder.sync_sky()
 	fx_panel.sync()
 	_redraw_logic()
-	_status("Building placed (locked together: Select moves it as one). Click again for another; right click or Esc stops.")
+	_status("Building placed (locked together: Select moves it as one). Click again for another; right click or %s stops." % InputActions.key_text("cancel"))
 
 
 # The "Fill empty ground" box while it's dragged (whole squares).

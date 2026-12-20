@@ -586,9 +586,14 @@ Priority. P2.
 
 Current.
 
-Graphics quality on the launch screen; F2 cycles it in game. It is saved in launch.cfg (main.gd:322-331, 1710-1713).
+Built in J2 (client/settings.gd, saved in user://settings.cfg; keys in user://keys.cfg):
+Graphics: quality (also on the launch screen; F2 cycles it), fullscreen, first-person FOV (the GM view keeps its own).
+Audio: master, effects (trigger sounds) and ambient (scene loops); sounds.gd makes the Effects and Ambient buses.
+Controls: mouse sensitivity, invert Y, key rebinding (two keys per action, search, clash warnings, reset per action and for the tab).
+Interface: UI scale.
+Changes apply at once and are saved when the window closes. Opened from the launch screen, the GM top bar (until J6's menus) and the Game menu.
+Still open: arrow keys turn or strafe and mouse-look toggle or hold (J14); interface sound volume, key hints, reset layout.
 The UI layout is saved.
-⚠ No other settings appear in the files scanned (sounds.gd wasn't scanned).
 
 Convention.
 
@@ -607,13 +612,15 @@ Interface: UI scale, key hints, reset layout.
 
 Changes apply immediately and are saved.
 
+Game menu (built in J2). Convention: in most PC games Esc with nothing open opens a pause menu with Resume, Settings, controls help and Quit, and Esc again resumes; Foundry's Esc closes the top window first. Built: Esc closes the top window first, then opens the Game menu: Resume, Settings, Keys (F1), Return to GM (Play as only), Leave game (asks first). It frees the mouse; Esc inside it means Resume; Settings opened from it returns to it. Characters joins it in J13.
+
 Priority. P1.
 
 1.24 Hotkey infrastructure and help
 
 Current.
 
-Every key is a physical_keycode, and project.godot has no input actions.
+Since J1/J2 every key is a named action in client/input_actions.gd. Shortcuts match the key's label in the user's layout (keycode), so Ctrl+Z is the key labelled Z on QWERTZ and AZERTY too; movement, hotbar and E match by place (physical_keycode) and are shown with the user's labels (DisplayServer.keyboard_get_label_from_physical). The Godot editor team gives the same advice: logical keys for shortcuts, physical keys only where the place matters (WASD). Every key text is built from the registry and redraws after a rebinding or a keyboard layout change.
 Help is the Keys panel text (dm_mode.gd:841-856) and tooltips.
 The typing guard follows rule 6 (main.gd:2407-2409, dm_mode.gd:1203-1205).
 
@@ -725,7 +732,7 @@ Each job can be built and tested on its own. Files marked ⚠ weren't inspected.
 #	Job	Depends on	Files
 J0	Write the decided rule changes (Appendix B) into the rulebook	none	docs/ui-rules.md, docs/map.md
 J1	Action registry: named actions for all keys, typing guard in one place, Keys panel and F1 generated from it	J0	client/project.godot, new client/input_actions.gd, main.gd, dm_mode.gd, dm_builder.gd, ui_panels.gd, sheet.gd
-J2	Settings screen and Game menu (Esc); rebinding saved to a file; sensitivity, invert, FOV, volumes	J1	new client/settings.gd, main.gd, sounds.gd ⚠, scene_fx.gd ⚠
+J2	Done. Settings screen and Game menu (Esc); rebinding saved to a file; sensitivity, invert, FOV, volumes; shortcuts match the user's key labels	J1	client/settings.gd, input_actions.gd, main.gd, dm_mode.gd, sounds.gd, scene_fx.gd
 J3	GM camera standard (§1.2)	J1	dm_mode.gd (_orbit_input, _update_camera, _process, _unhandled_input)
 J4	Tool activation fix and 1/2/3 cursors; levels on PgUp/PgDn; Alt for no snapping	J1	dm_mode.gd (_set_tool, _set_cursor, _use_tool), dm_builder.gd
 J5	Selection set: duplicate, copy/paste, select all, Shift+R, frame, consistent rotation direction	J1, J3	dm_builder.gd (_select_*, _move_by, _select_key), dm_mode.gd (_gm_input, undo), scene_view.gd
@@ -741,7 +748,7 @@ J14	Player controls and HUD layout	J2, J11	main.gd (_process, _input, _look_inpu
 J15	Triggers as objects with a row editor (decision D2)	J7	dm_mode.gd (triggers), areas.gd ⚠, rules-bot/triggers.js
 J16	System adapter: sheet, import, abilities, stats card, templates	J8	sheet.gd, sheet_import.gd, main.gd, macro_editor.gd, dm_mode.gd, dm_builder.gd, rules-bot/*.js
 Appendix A: items still to verify (⚠)
-Volume controls in sounds.gd.
+Volume controls in sounds.gd: checked in J2 (there were none; J2 added the Effects and Ambient buses).
 What right-click on a hotbar slot does (sheet.gd:295).
 What Ctrl changes in paint reach (dm_mode.gd:2888).
 Rotation direction of _turn_object (dm_mode.gd:3085).

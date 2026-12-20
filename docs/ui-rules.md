@@ -105,6 +105,14 @@ Each panel is named after the thing it works on.
   cursors, each cursor's meaning is written down (see R below).
 - No hotkey fires while the focus is in a text field: a LineEdit, a TextEdit, a
   SpinBox, or the line edit inside a SpinBox.
+- Shortcuts match the key by the label the user sees in their keyboard layout:
+  Ctrl+Z is the key labelled Z on QWERTY, QWERTZ and AZERTY. Keys chosen for
+  their place (WASD, arrows, the hotbar digits, E) match by place. Every key
+  list (Keys panels, F1 Help, tooltips) shows the user's own labels.
+- Any text that names a key (help, tooltips, window titles, status lines) is
+  built from the action registry (`InputActions.fmt`, `bind_text` or
+  `key_text` in `client/input_actions.gd`), never typed in, so it follows
+  rebinding (Settings > Controls) and the keyboard layout.
 
 **GM:**
 
@@ -132,8 +140,8 @@ Each panel is named after the thing it works on.
 - The mouse is captured on entering the world (decision D4). Holding Alt frees
   it while held; Tab as a toggle is an option in Settings.
 - Esc does the first of these that applies, then stops:
-  1. Close the top open window (look editor, character sheet, macro editor,
-     sheet import).
+  1. Close the top open window (look editor, Characters, character sheet,
+     macro editor, sheet import).
   2. Open the Game menu, which frees the cursor.
 - F4, only while the GM plays a character (Play as): back to the GM view.
   The same as the Return to GM button in the Character panel.

@@ -68,7 +68,7 @@ func _ready() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 5)
 	margin.add_child(box)
-	_label(box, "YOUR LOOK   (V or Esc closes; drag the view to turn)")
+	_label(box, preload("res://input_actions.gd").fmt("YOUR LOOK   ({look} or {cancel} closes; drag the view to turn)"))
 	var outer := box
 	tabs = TabContainer.new()
 	tabs.custom_minimum_size = Vector2(420, 520)

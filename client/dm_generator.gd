@@ -176,7 +176,7 @@ func build(owner_dm, parent: Node) -> void:
 	g.tooltip_text = "Replace the scene you are editing with a new dungeon (Undo brings it back)."
 	g.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_undo_button = dm._button(grow, "Undo", _undo)
-	_undo_button.tooltip_text = "Undo the last change to the scene, the same as Ctrl+Z (right after Generate: back to the scene before it)."
+	preload("res://input_actions.gd").bind_text(_undo_button, "tooltip_text", "Undo the last change to the scene, the same as {undo} (right after Generate: back to the scene before it).")
 	_status = _label(box, "Generate replaces the scene you are editing. Save it afterwards to keep it.")
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.custom_minimum_size = Vector2(300, 0)
@@ -328,7 +328,7 @@ func _generate() -> void:
 	if s["kind"] == "building":
 		# Not a whole map: the DM clicks where it goes in the scene being built.
 		dm.start_stamp(data)
-		_status.text = "Made a building with %d room%s. Click the map to place it (R turns it, right click or Esc stops). Generate again or change the layout number for another." % [r["rooms"], "" if r["rooms"] == 1 else "s"]
+		_status.text = "Made a building with %d room%s. Click the map to place it (%s turns it, right click or %s stops). Generate again or change the layout number for another." % [r["rooms"], "" if r["rooms"] == 1 else "s", preload("res://input_actions.gd").key_text("rotate"), preload("res://input_actions.gd").key_text("cancel")]
 		return
 	data["sky"] = dm.view.sky.duplicate()
 	dm.undo_mark()

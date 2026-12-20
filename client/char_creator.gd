@@ -40,7 +40,7 @@ func _ready() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	margin.add_child(box)
-	_label(box, "CHARACTERS   (Esc closes)")
+	_label(box, preload("res://input_actions.gd").fmt("CHARACTERS   ({cancel} closes)"))
 
 	_label(box, "Your characters")
 	owned_list = ItemList.new()

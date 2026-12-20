@@ -13,11 +13,17 @@ there. "Target" notes below say where a job moves a part.
   what the GM is doing, windows 2-4 are picked; the x closes a window).
   Target: panel management moves to the View menu and F1 becomes Help (D1);
   tool palette, Inspector and Library replace the window slots (J7).
-- Target, new `client/input_actions.gd` (J1): the one registry of named,
-  rebindable actions; drives the Keys panel, the F1 Help overlay, tooltips
-  and Settings > Controls.
-- Target, new `client/settings.gd` (J2): Settings screen (Graphics, Audio,
-  Controls with rebinding, Interface) and the player's Game menu (Esc).
+- `client/input_actions.gd` (J1, J2): the one registry of named, rebindable
+  actions and the typing guard. Shortcuts match the key's label in the
+  user's layout; movement, hotbar and E match by place and show the user's
+  labels. Keys saved in `user://keys.cfg`. Drives the Keys panels, the F1
+  Help overlay, tooltips and window titles (`fmt`, `bind_text`) and
+  Settings > Controls.
+- `client/settings.gd` (J2): the Settings screen (Graphics, Audio, Controls
+  with rebinding, Interface; saved in `user://settings.cfg`), opened from
+  the launch screen, the GM top bar and the Game menu; and the Game menu
+  (Esc) for the player and the GM in Play as. `client/sounds.gd` makes the
+  Effects and Ambient audio buses its volumes set.
 
 ## Player
 

@@ -39,6 +39,7 @@ var op_list: OptionButton       # add / cut
 var roof_check: CheckBox
 var show_roofs: CheckBox
 var sky_list: OptionButton      # item metadata = sky id or "file:..." picture
+const _KeyText := preload("res://input_actions.gd")  # key names in help texts (fmt)
 var help: Label
 
 var drag_from = null            # Vector2 where a rectangle/circle drag began
@@ -133,7 +134,7 @@ func _build_panel() -> void:
 	margin.add_child(box)
 	dm.tool_row(box, [
 		["room", "Room", "Drag to draw a room with floor and walls. Overlapping rooms merge into one."],
-		["walls", "Walls", "Drag a straight free-standing wall (Shift: no snapping)."],
+		["walls", "Walls", _KeyText.fmt("Drag a straight free-standing wall ({no_snap}: no snapping).")],
 		["doors_windows", "Doors / Windows", "Pick Door or Window and a style, then click walls to place them."],
 		["stairs", "Stairs", "Drag from bottom to top for straight stairs or a ramp; for spiral stairs drag from the centre outwards."],
 		["roof", "Roof", "Fill: click inside a room to put its roof on or off. Tile: drag over floor squares."],
@@ -190,7 +191,7 @@ func _build_panel() -> void:
 	_head(box, "TOOL SETTINGS")
 	row = _row(box, "Room")
 	shape_list = _options(row, ["Rectangle", "Circle", "Polygon"])
-	shape_list.tooltip_text = "Polygon: click each corner, then click the first corner again or press Enter."
+	_KeyText.bind_text(shape_list, "tooltip_text", "Polygon: click each corner, then click the first corner again or press {finish_shape}.")
 	shape_list.item_selected.connect(func(_i):
 		dm._set_tool("room")
 		cancel())
@@ -555,19 +556,19 @@ func set_help(tool: String) -> void:
 		"stairs":
 			help.text = "Straight stairs or ramp: drag from the bottom end to the top end. Spiral: drag from the centre outwards. They rise by \"Stairs rise by\" from the build height (open the wall at the top with a door or Wall type > Opening). Right click: remove one."
 		"room":
-			help.text = "Left drag: draw a room (Polygon: click corners, click the first again or Enter to close). Overlapping rooms merge. Right click: remove a room."
+			help.text = _KeyText.fmt("Left drag: draw a room (Polygon: click corners, click the first again or {finish_shape} to close). Overlapping rooms merge. Right click: remove a room.")
 		"doors_windows":
 			help.text = "Door: left click a wall to place a doorway, door or hidden door in the style below. Click an existing door to change its type, lock or name. Window: left click a kit wall section to put a window in it (one per section). Right click: remove the door or window. Style changes only affect what you place next (restyle a placed door with Select)."
 		"roof":
 			help.text = "Fill: click inside a room to switch its roof. Tile: drag over floor squares (right drag removes)."
 		"walls":
-			help.text = "Left drag: a straight wall (Shift: no snapping). Right click: remove a wall."
+			help.text = _KeyText.fmt("Left drag: a straight wall ({no_snap}: no snapping). Right click: remove a wall.")
 		"floor":
 			help.text = "Tile: paint floor squares (right drag removes). Fill a walled area: click inside walls. Fill empty ground: drag a box."
 		"terrain":
-			help.text = "Hold left: raise the ground under the brush. Hold right: lower it. Works on level 0; the first stroke makes terrain under the whole scene. Ctrl+Z undoes a stroke."
+			help.text = _KeyText.fmt("Hold left: raise the ground under the brush. Hold right: lower it. Works on level 0; the first stroke makes terrain under the whole scene. {undo} undoes a stroke.")
 		"select":
-			help.text = "Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs or effect (Shift adds). Drag on empty ground: box. Drag: move. R: turn. Delete. Ctrl+G: group."
+			help.text = _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs or effect ({select_add} adds). Drag on empty ground: box. Drag: move. {rotate}: turn. {delete}: delete. {group}: group.")
 		_:
 			help.text = ""
 

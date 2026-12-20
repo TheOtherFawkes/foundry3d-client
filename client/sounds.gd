@@ -7,11 +7,24 @@ extends Node
 const BUILT_IN := ["bell", "chime", "thud", "alarm", "whoosh", "click"]
 # Looping background sounds for the scene's sound sources (scene_fx.gd): res://sounds/<name>_loop.ogg.
 const LOOPS := ["fire", "wind", "drip", "water", "hum", "crowd"]
+# Audio buses (Settings > Audio sets their volumes): trigger sounds and the
+# scene's looping sounds. Made in _ready, both feed into the master bus.
+const BUS_EFFECTS := "Effects"
+const BUS_AMBIENT := "Ambient"
 
 var base_url := ""             # set by main: the Foundry server
 var session := ""              # set by main: our Foundry session cookie
 var cache := {}                # name -> AudioStream
 var loading := {}              # file path -> true while downloading
+
+
+func _ready() -> void:
+	for b in [BUS_EFFECTS, BUS_AMBIENT]:
+		if AudioServer.get_bus_index(b) < 0:
+			AudioServer.add_bus()
+			var i := AudioServer.get_bus_count() - 1
+			AudioServer.set_bus_name(i, b)
+			AudioServer.set_bus_send(i, AudioServer.get_bus_name(0))  # the master bus
 
 
 func play(sound: String) -> void:
@@ -52,6 +65,7 @@ func fetch_loop(sound: String, cb: Callable) -> void:
 func _play_stream(s: AudioStream) -> void:
 	var p := AudioStreamPlayer.new()
 	p.stream = s
+	p.bus = BUS_EFFECTS
 	add_child(p)
 	p.finished.connect(p.queue_free)
 	p.play()

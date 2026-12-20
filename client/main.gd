@@ -24,6 +24,7 @@ const CustomModels := preload("res://custom_models.gd")
 const Parts := preload("res://character_parts.gd")
 const BotRunner := preload("res://bot_runner.gd")
 const InputActions := preload("res://input_actions.gd")
+const Settings := preload("res://settings.gd")
 const LAUNCH_FILE := "user://launch.cfg"  # last URL, GM/bot user names and passwords per server
 
 const MOVE_SPEED := 4.0        # grid squares per second
@@ -150,6 +151,8 @@ var gm_status: Label
 var gm_users: Array = []          # the Gamemaster users from Foundry
 var gm_target := {}               # the GM user we log in once the bot is up
 var launch := ConfigFile.new()
+var settings: Settings         # the Settings screen and its saved values (settings.gd)
+var gm_fov := 0.0              # the camera's own field of view: the GM view keeps it
 var quality_pick: OptionButton   # launch screen: graphics quality (F2 cycles in game)
 var connect_panel: PanelContainer
 var url_edit: LineEdit
@@ -194,6 +197,7 @@ func _ready() -> void:
 	dm.send = _send
 	dm.panels = panels
 	dm.link = link
+	dm.open_settings = func(): settings.open()
 	panels.help_mode = _help_mode
 	sheet = Sheet.new()
 	sheet.run_action = _run_action
@@ -250,7 +254,16 @@ func _ready() -> void:
 	bot.failed.connect(_on_bot_failed)
 	launch.load(LAUNCH_FILE)
 	url_edit.text = str(launch.get_value("last", "url", ""))
-	_set_quality(int(launch.get_value("graphics", "quality", 1)), false)
+	gm_fov = camera.fov
+	settings = Settings.new()
+	settings.setup(camera.fov, launch.get_value("graphics", "quality", 1))  # quality: as picked before Settings existed
+	settings.changed.connect(_on_setting_changed)
+	settings.menu_keys = func(): panels.toggle_help()
+	settings.menu_return_gm = _return_to_gm
+	settings.menu_leave = func(): _leave_game("You left the game.")
+	settings.menu_can_return = func(): return possessing
+	add_child(settings)
+	_set_quality(int(settings.value("quality")), false)
 	_show_only(start_panel)
 
 
@@ -331,9 +344,16 @@ func _set_quality(q: int, save: bool) -> void:
 	view.fx.apply_env()
 	if quality_pick != null:
 		quality_pick.select(q)
-	if save:
-		launch.set_value("graphics", "quality", q)
-		launch.save(LAUNCH_FILE)
+	if save and settings != null:
+		settings.set_value("quality", q)
+		settings.save()
+
+
+# A setting changed in the Settings screen (settings.gd). FOV, mouse speed and
+# invert are read where they are used.
+func _on_setting_changed(key: String) -> void:
+	if key == "quality":
+		_set_quality(int(settings.value("quality")), false)
 
 
 func _update_camera() -> void:
@@ -363,9 +383,10 @@ func _build_ui() -> void:
 	quality_pick = OptionButton.new()
 	for q in ["Low (weak PCs)", "Medium", "High"]:
 		quality_pick.add_item(q)
-	quality_pick.tooltip_text = "How many lights shine and cast shadows at once. F2 changes it in the game."
+	InputActions.bind_text(quality_pick, "tooltip_text", "How many lights shine and cast shadows at once. {quality} changes it in the game.")
 	quality_pick.item_selected.connect(func(i): _set_quality(i, true))
 	qrow.add_child(quality_pick)
+	_add_button(box, "Settings", func(): settings.open()).tooltip_text = "Graphics, controls and interface, saved on this computer."
 
 	# Connect screen
 	box = _make_panel(layer, true)
@@ -463,7 +484,10 @@ func _build_ui() -> void:
 	var keys_panel := _panel_of(box)
 	keys_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE, 12)
 	keys_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_add_label(box, InputActions.help_text("player"))  # from the action registry (F1 shows the same)
+	var player_keys := _add_label(box, InputActions.help_text("player"))  # from the action registry (F1 shows the same)
+	InputActions.on_changed(func():  # a key rebound or the keyboard layout changed
+		player_keys.text = InputActions.help_text("player")
+		gm_return_button.text = "Return to GM (%s)" % InputActions.key_text("return_gm"))
 	panels.register(keys_panel, "player.keys", "Keys", box)
 	crosshair = Label.new()
 	crosshair.text = "+"
@@ -1291,6 +1315,7 @@ func _play_other(o: Dictionary, delta: float) -> void:
 # ---------------- Every frame ----------------
 
 func _process(delta: float) -> void:
+	InputActions.poll_layout()  # keyboard layout changed: key lists show the new labels
 	_update_npc_looks(delta)
 	if waiting_for_bot >= 0.0:
 		waiting_for_bot -= delta
@@ -1324,6 +1349,10 @@ func _process(delta: float) -> void:
 		if others.has(possess_owner):
 			(others[possess_owner]["node"] as Node3D).visible = false
 	_update_mouse_capture()
+	# First person uses the Settings field of view; the GM view keeps the camera's own.
+	var want_fov: float = float(settings.value("fov")) if joined and _playing() else gm_fov
+	if camera.fov != want_fov:
+		camera.fov = want_fov
 	if not joined or not _playing():
 		return  # the DM layer moves its own camera
 
@@ -1795,6 +1824,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			panels.menu.visible = false
 			get_viewport().set_input_as_handled()
 			return
+		if event.is_action_pressed("cancel"):
+			settings.open_menu()  # nothing else to close: the Game menu (frees the mouse)
+			get_viewport().set_input_as_handled()
+			return
 		if sheet.handle_event(event):
 			get_viewport().set_input_as_handled()
 			return
@@ -1880,13 +1913,13 @@ func _update_use_hint() -> void:
 			var key := view.door_key(di)
 			# A shut hidden door looks like a wall: no hint gives it away.
 			if view.door_info[di]["k"] != "hidden" or view.door_open.has(key):
-				text = "E: " + ("close" if view.door_open.has(key) else "open") + " the door"
+				text = InputActions.key_text("use") + ": " + ("close" if view.door_open.has(key) else "open") + " the door"
 		var li := _loot_near() if text == "" else -1
 		if li >= 0:
 			var n := int(loot[li].get("count", 1))
-			text = "E: take " + str(loot[li].get("name", "it")).left(40) + (" (x%d)" % n if n > 1 else "")
+			text = InputActions.key_text("use") + ": take " + str(loot[li].get("name", "it")).left(40) + (" (x%d)" % n if n > 1 else "")
 		if text == "" and _use_spot_here() != "":
-			text = "E: " + _use_spot_here()
+			text = InputActions.key_text("use") + ": " + _use_spot_here()
 	use_label.text = text
 	use_label.visible = text != ""
 
@@ -1946,7 +1979,7 @@ func _try_attack_player(uid: String) -> void:
 		roll_label.text = "Wait for your turn."
 		return
 	if turn_active and turn_attacked:
-		roll_label.text = "You already attacked this turn. Enter ends your turn."
+		roll_label.text = "You already attacked this turn. %s ends your turn." % InputActions.key_text("end_turn")
 		return
 	if attack_wait > 0.0:
 		return
@@ -1973,7 +2006,7 @@ func _try_attack(id: String) -> void:
 		roll_label.text = "Wait for your turn."
 		return
 	if turn_active and turn_attacked:
-		roll_label.text = "You already attacked this turn. Enter ends your turn."
+		roll_label.text = "You already attacked this turn. %s ends your turn." % InputActions.key_text("end_turn")
 		return
 	if attack_wait > 0.0:
 		return
@@ -2283,7 +2316,7 @@ func _update_turn_label() -> void:
 		return
 	var t := _turn_text
 	if my_turn:
-		t += "   %.1f squares left%s\nEnter: end turn   Backspace: reset turn" % [
+		t += ("   %.1f squares left%s\n" + InputActions.key_text("end_turn").replace("%", "%%") + ": end turn   " + InputActions.key_text("reset_turn").replace("%", "%%") + ": reset turn") % [
 			maxf(turn_allowance - turn_used, 0.0), "   (attacked)" if turn_attacked else ""]
 	turn_label.text = t
 
@@ -2426,7 +2459,7 @@ func _input(event: InputEvent) -> void:
 		return  # typing (a macro can hold a Tab)
 	get_viewport().gui_release_focus()
 	look_mode = not look_mode
-	roll_label.text = "Mouse-look on (Tab frees the mouse)." if look_mode else "Mouse free for buttons (Tab to look around again)."
+	roll_label.text = ("Mouse-look on (%s frees the mouse)." if look_mode else "Mouse free for buttons (%s to look around again).") % InputActions.key_text("free_mouse")
 	get_viewport().set_input_as_handled()
 
 
@@ -2436,12 +2469,11 @@ func _input(event: InputEvent) -> void:
 # Tab switches mouse-look on and off; while it's on, moving the mouse turns
 # the character and tilts the view. True if the event was used.
 func _look_input(event: InputEvent) -> bool:
-	if event.is_action_pressed("cancel") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		look_mode = false  # Esc with nothing open frees the mouse, as in most games
-		return true
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		token.rotation.y = wrapf(token.rotation.y - event.relative.x * MOUSE_SENS, -PI, PI)
-		look_pitch = clampf(look_pitch - event.relative.y * MOUSE_SENS, -PITCH_LIMIT, PITCH_LIMIT)
+		var sens: float = MOUSE_SENS * float(settings.value("mouse_sens"))
+		var dy: float = -event.relative.y if bool(settings.value("invert_y")) else event.relative.y
+		token.rotation.y = wrapf(token.rotation.y - event.relative.x * sens, -PI, PI)
+		look_pitch = clampf(look_pitch - dy * sens, -PITCH_LIMIT, PITCH_LIMIT)
 		_update_camera()
 		return true
 	return false

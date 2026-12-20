@@ -147,6 +147,7 @@ func _add_player(s: Dictionary) -> void:
 	p.unit_size = maxf(1.0, float(s["r"]) / 4.0)
 	p.volume_db = linear_to_db(maxf(0.01, float(s["v"])))
 	p.attenuation_filter_cutoff_hz = 20500.0
+	p.bus = Sounds.BUS_AMBIENT  # Settings > Audio > Ambient
 	add_child(p)
 	var entry := {"node": p, "r": s["r"], "v": s["v"], "name": str(s.get("on", "")).to_lower(), "pos": p.position, "muffled": false}
 	_players.append(entry)

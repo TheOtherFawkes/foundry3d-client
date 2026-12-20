@@ -43,7 +43,7 @@ func _ready() -> void:
 	var top := HBoxContainer.new()
 	outer.add_child(top)
 	var title := Label.new()
-	title.text = "CHARACTER SHEET   (C or Esc closes; drag any button to the hotbar)"
+	preload("res://input_actions.gd").bind_text(title, "text", "CHARACTER SHEET   ({sheet} or {cancel} closes; drag any button to the hotbar)")
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(title)
 	var imp := Button.new()

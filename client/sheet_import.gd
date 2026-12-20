@@ -63,7 +63,7 @@ func _ready() -> void:
 	box.add_theme_constant_override("separation", 6)
 	margin.add_child(box)
 	var title := Label.new()
-	title.text = "IMPORT A SHEET   (check it, fix it, then Apply; Esc closes)"
+	preload("res://input_actions.gd").bind_text(title, "text", "IMPORT A SHEET   (check it, fix it, then Apply; {cancel} closes)")
 	box.add_child(title)
 	status = Label.new()
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
