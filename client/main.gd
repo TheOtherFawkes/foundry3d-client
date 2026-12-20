@@ -173,6 +173,7 @@ var roll_label: Label
 
 func _ready() -> void:
 	InputActions.setup()  # named key actions first: every panel and hotkey uses them
+	get_tree().set_auto_accept_quit(false)  # closing the window asks first when the GM has unsaved changes (_notification)
 	link = FoundryLink.new()
 	add_child(link)
 	link.users_received.connect(_on_users_received)
@@ -199,6 +200,7 @@ func _ready() -> void:
 	dm.link = link
 	dm.open_settings = func(): settings.open()
 	dm.setting = func(k: String): return settings.value(k)  # the GM camera reads its Settings values
+	dm.set_setting = func(k: String, v): settings.set_value(k, v)  # the View menu's tick items
 	panels.help_mode = _help_mode
 	sheet = Sheet.new()
 	sheet.run_action = _run_action
@@ -261,11 +263,24 @@ func _ready() -> void:
 	settings.changed.connect(_on_setting_changed)
 	settings.menu_keys = func(): panels.toggle_help()
 	settings.menu_return_gm = _return_to_gm
-	settings.menu_leave = func(): _leave_game("You left the game.")
+	settings.menu_leave = func():
+		if is_dm:
+			dm.ask_save(func(): _leave_game("You left the game."))  # unsaved scene changes ask first
+		else:
+			_leave_game("You left the game.")
 	settings.menu_can_return = func(): return possessing
 	add_child(settings)
 	_set_quality(int(settings.value("quality")), false)
 	_show_only(start_panel)
+
+
+# Closing the window: a GM with unsaved scene changes gets Save / Don't save / Cancel first.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if is_dm and joined:
+			dm.ask_save(func(): get_tree().quit())
+		else:
+			get_tree().quit()
 
 
 # ---------------- 3D world ----------------
@@ -355,6 +370,9 @@ func _set_quality(q: int, save: bool) -> void:
 func _on_setting_changed(key: String) -> void:
 	if key == "quality":
 		_set_quality(int(settings.value("quality")), false)
+	elif key == "show_fx_icons" and is_dm:
+		view.fx.show_marks = bool(settings.value("show_fx_icons"))
+		view.fx.dirty = true  # scene_fx redraws its markers next frame
 
 
 func _update_camera() -> void:
@@ -961,7 +979,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				_show_only(null)
 				panels.role = "dm"
 				view.fx.dm = true
-				view.fx.show_marks = true
+				view.fx.show_marks = bool(settings.value("show_fx_icons"))  # View > Show light/sound icons
 				view.fx.apply_env()
 				dm.activate(str(msg.get("name", "")))
 				return
@@ -2485,7 +2503,7 @@ func _look_input(event: InputEvent) -> bool:
 func _update_mouse_capture() -> void:
 	var want: bool = joined and _playing() and look_mode and not look_editor.is_open() and not sheet.is_open() and not _warning_open() \
 			and not macro_editor.is_open() and not sheet_import.is_open() and not panels.menu.visible \
-			and not char_creator.is_open() \
+			and not char_creator.is_open() and not dm.prompt_open() \
 			and get_window().has_focus()
 	if InputActions.is_typing(self):
 		want = false

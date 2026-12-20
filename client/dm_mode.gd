@@ -32,6 +32,14 @@ const PLAY_TOOLS := ["gm", "trigger", "checkpoint", "spawn"]
 const TOOL_PANEL := {"room": "dm.structure", "walls": "dm.structure", "doors_windows": "dm.structure", "stairs": "dm.structure", "roof": "dm.structure",
 	"terrain": "dm.structure", "floor": "dm.structure", "paint": "dm.paint", "objects": "dm.objects", "effect": "dm.objects",
 	"light": "dm.light_sound", "sound": "dm.light_sound", "trigger": "dm.triggers", "checkpoint": "dm.triggers", "spawn": "dm.triggers"}
+# The File menu: [id, label, key action ("" = none), tooltip]. Labels show the key from the registry.
+const FILE_ITEMS := [
+	[0, "New", "scene_new", "Start an empty scene (unsaved changes are lost)."],
+	[1, "Open...", "scene_open", "Open a saved scene, or delete one (asks first)."],
+	[2, "Save", "scene_save", "Save the scene, triggers included, into your Foundry world. A scene that was never saved asks for a name first."],
+	[3, "Save as...", "scene_save_as", "Save the scene under a new name (asks before replacing a saved scene)."],
+	[4, "Show to players", "", "Save the scene you're editing and show it to the players (they switch to it). A scene that was never saved asks for a name first."],
+]
 const SceneView := preload("res://scene_view.gd")
 const Effects := preload("res://effects.gd")
 const Textures := preload("res://textures.gd")
@@ -57,6 +65,7 @@ var camera: Camera3D           # set by main: the shared camera
 var view: SceneView            # set by main: the shared 3D scene
 var open_settings: Callable    # set by main: opens the Settings screen (settings.gd)
 var setting: Callable          # set by main: reads one Settings value (settings.gd), e.g. "gm_pan_speed"
+var set_setting: Callable      # set by main: changes one Settings value (saved), e.g. "show_fx_icons"
 
 var active := false
 var edit_mode := true          # true = scene edit mode, false = GM mode
@@ -99,9 +108,28 @@ var cam_pitch := CAM_PITCH_DEFAULT  # camera height angle above the ground
 var cam_glide := {}            # Q / E / F / Home: the glide in progress {yaw0, yaw1, pitch0, pitch1, focus0, focus1, zoom0, zoom1, t, d}; {} = none
 var rmb_from = null            # Play mode: where a right click began (orders on release if it didn't move)
 var tool_buttons := {}
-var name_edit: LineEdit
-var scene_list: OptionButton
-var delete_dialog: ConfirmationDialog  # File > Delete scene asks here first
+var file_menu: MenuButton       # the top bar's File menu
+var title_label: Label          # the top bar's title: the scene being edited ("Untitled" until saved)
+var scene_names: Array = []     # the saved scenes, from the rules bot's scene list
+var open_dialog: ConfirmationDialog  # File > Open...: the saved scenes, search, Open and Delete
+var open_search: LineEdit
+var open_list: ItemList
+var open_note: Label
+var save_dialog: ConfirmationDialog  # File > Save as...: asks for the name
+var save_edit: LineEdit
+var replace_dialog: ConfirmationDialog  # Save as onto a saved scene's name asks here first
+var save_then_show := false     # Show to players on a never-saved scene: show it once named
+var delete_dialog: ConfirmationDialog  # the Open dialog's Delete asks here first
+var saved_json := ""            # the scene as last saved, opened or started; changes compare to it
+var unsaved := false            # changes since then: the title shows "*"
+var dirty_timer := 0.0          # until the next unsaved check
+const DIRTY_CHECK := 1.0        # seconds between unsaved checks
+var save_pending := ""          # the scene being saved, until the rules bot answers
+var save_pending_json := ""     # the scene as it was sent
+var after_save := Callable()    # runs once that save succeeds (the prompt's Save)
+var save_prompt: ConfirmationDialog  # Save / Don't save / Cancel before changes are thrown away
+var prompt_action := Callable() # what the prompt guards (New, Open, closing the window, Leave game)
+var base_title := ""            # the window's own title, put back when the GM layer stops
 var status_label: Label
 
 # GM mode: enemies
@@ -281,6 +309,7 @@ func _ready() -> void:
 	_tool_panels()
 	ui.visible = false
 	InputActions.on_changed(_refresh_keys)
+	_watch_panels()
 
 
 # Key names in the GM's texts follow rebinding and the keyboard layout
@@ -340,6 +369,10 @@ func activate(dm_name: String) -> void:
 	send.call({"type": "scene-list"})
 	send.call({"type": "enemy-types"})
 	send.call({"type": "texture-list"})
+	if base_title == "":
+		base_title = get_window().title
+	loaded_scene = ""  # each session starts on an empty, unnamed scene
+	_mark_saved()
 
 
 func deactivate() -> void:
@@ -363,6 +396,11 @@ func deactivate() -> void:
 	prop_drag = -1
 	if prop_preview != null:
 		prop_preview.visible = false
+	save_pending = ""
+	after_save = Callable()
+	unsaved = false
+	if base_title != "":
+		get_window().title = base_title
 
 
 # "Play as": the GM plays a token in first person. The DM layer stops and hides,
@@ -404,25 +442,27 @@ func resume() -> void:
 func on_message(msg: Dictionary) -> void:
 	match str(msg.get("type", "")):
 		"scene-list":
-			var was := scene_list.get_item_text(scene_list.selected) if scene_list.selected >= 0 else loaded_scene
-			scene_list.clear()
+			scene_names = []
 			for n in msg.get("scenes", []):
-				scene_list.add_item(str(n))
-				if str(n) == was:
-					scene_list.select(scene_list.item_count - 1)
-			if scene_list.item_count == 0:
-				scene_list.add_item("(no saved scenes)")
-				scene_list.disabled = true
-			else:
-				scene_list.disabled = false
+				scene_names.append(str(n))
+			if open_dialog != null and open_dialog.visible:
+				_fill_open_list()
 		"scene-deleted":
 			var gone := str(msg.get("name", ""))
-			_status("Deleted scene '" + gone + "'. The editor still shows it; File > Save scene would save it again.")
+			_status("Deleted scene '" + gone + "'. The editor still shows it; File > Save would save it again.")
 			send.call({"type": "scene-list"})
 		"scene-saved":
 			var saved := str(msg.get("name", ""))
-			name_edit.text = saved
-			loaded_scene = saved
+			if save_pending != "" and saved == save_pending:
+				# Our save landed: the scene as sent is the saved state now.
+				save_pending = ""
+				loaded_scene = saved
+				_mark_saved(save_pending_json)
+				_check_unsaved()  # edits made while it was saving stay unsaved
+				if after_save.is_valid():
+					var next := after_save
+					after_save = Callable()
+					next.call()
 			var errs = msg.get("errors", [])
 			if errs is Array and not errs.is_empty():
 				_status("Saved scene '%s', but %d trigger(s) won't run until fixed (see Triggers)." % [saved, errs.size()])
@@ -438,8 +478,8 @@ func on_message(msg: Dictionary) -> void:
 			var loaded := str(msg.get("name", ""))
 			view.load_data(data)
 			_set_logic(msg.get("logic", {}))
-			name_edit.text = loaded
 			loaded_scene = loaded
+			_mark_saved()  # the opened scene is the saved state
 			builder.clear_selection()
 			builder.sync_sky()
 			fx_panel.sync()
@@ -536,6 +576,11 @@ func on_message(msg: Dictionary) -> void:
 
 
 func show_error(text: String) -> void:
+	if save_pending != "":
+		# The save failed: stop, keep the changes and the "*", and don't run what waited for it.
+		save_pending = ""
+		after_save = Callable()
+		text += " Nothing was saved; your changes are kept."
 	_status(text)
 	if npc_dialog != null:
 		npc_dialog.on_error(text)
@@ -750,7 +795,7 @@ func _set_cursor(c: String) -> void:
 func _wheel_turn(dir: int) -> void:
 	if InputActions.is_typing(self):
 		return
-	undo_mark()
+	undo_mark("Turn")
 	if tool == "objects":
 		_turn_object(dir, PI / 12.0)
 	elif tool == "select":
@@ -783,12 +828,12 @@ func _scene_keys(event: InputEvent) -> bool:
 		if p == null:
 			_status("Point at the map where the copy should go.")
 			return true
-		undo_mark()
+		undo_mark("Paste")
 		builder.paste_at(p)
 		undo_commit()
 		return true
 	if event.is_action_pressed("duplicate"):
-		undo_mark()
+		undo_mark("Duplicate")
 		builder.duplicate_selection(_screen_down_right())
 		undo_commit()
 		return true
@@ -806,7 +851,7 @@ func _scene_keys(event: InputEvent) -> bool:
 
 
 # The GM's top bar, always on screen: Scene / Play, the Scene mode cursors,
-# the File menu, the scene's name and the saved scenes (Load opens the picked one).
+# the File menu and the title (the scene being edited).
 func _build_top_bar() -> void:
 	var bar := PanelContainer.new()
 	bar.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -848,38 +893,28 @@ func _build_top_bar() -> void:
 	no_tool_button.focus_mode = Control.FOCUS_NONE
 	cursor_bar.add_child(no_tool_button)
 	row.add_child(VSeparator.new())
-	var file := MenuButton.new()
-	file.text = "File"
-	file.flat = false
-	file.focus_mode = Control.FOCUS_NONE
-	var pop := file.get_popup()
-	for it in [[0, "New scene", "Start an empty scene (unsaved changes are lost)."],
-			[1, "Save scene", "Save the scene, triggers included, into your Foundry world under the name beside this menu. Saving under an existing name replaces that scene."],
-			[2, "Load scene", "Open the scene picked in the list beside this menu (unsaved changes are lost)."],
-			[4, "Delete scene", "Delete the scene picked in the list beside this menu, with its triggers (asks first)."],
-			[3, "Show to players", "Save the scene you're editing and show it to the players (they switch to it)."]]:
-		if it[0] == 3:
+	file_menu = MenuButton.new()
+	file_menu.text = "File"
+	file_menu.flat = false
+	file_menu.focus_mode = Control.FOCUS_NONE
+	var pop := file_menu.get_popup()
+	for it in FILE_ITEMS:
+		if it[0] == 4:
 			pop.add_separator()
 		pop.add_item(it[1], it[0])
-		pop.set_item_tooltip(pop.item_count - 1, it[2])
+		pop.set_item_tooltip(pop.item_count - 1, it[3])
 	pop.id_pressed.connect(_on_file_menu)
-	row.add_child(file)
-	var panels_button := _button(row, "Panels", func(): panels.toggle_menu())
-	panels_button.tooltip_text = "Show, hide or move the panels, or reset the layout (moves to the View menu later)"
-	var settings_button := _button(row, "Settings", func(): open_settings.call())
-	settings_button.tooltip_text = "Graphics, controls and interface, saved on this computer (moves to a menu later)."
-	_label(row, "Name")
-	name_edit = LineEdit.new()
-	name_edit.tooltip_text = "The scene's name. File > Save scene saves under it."
-	name_edit.placeholder_text = "e.g. tavern"
-	name_edit.custom_minimum_size = Vector2(150, 0)
-	name_edit.text_submitted.connect(func(_t): get_viewport().gui_release_focus())  # Enter gives WASD and Tab back to the map
-	row.add_child(name_edit)
-	scene_list = OptionButton.new()
-	scene_list.focus_mode = Control.FOCUS_NONE
-	scene_list.custom_minimum_size = Vector2(140, 0)
-	scene_list.tooltip_text = "Your saved scenes. File > Load scene opens the one picked here."
-	row.add_child(scene_list)
+	row.add_child(file_menu)
+	_file_texts()
+	InputActions.on_changed(_file_texts)  # key names follow rebinding and the keyboard layout
+	file_menu.switch_on_hover = true  # moving along the bar opens the next menu, as desktop menu bars do
+	edit_menu = _make_menu(row, "Edit", EDIT_ITEMS, _on_edit_menu)
+	edit_menu.about_to_popup.connect(_edit_states)
+	view_menu = _make_menu(row, "View", VIEW_ITEMS, _on_view_menu)
+	view_menu.about_to_popup.connect(_view_states)
+	help_menu = _make_menu(row, "Help", HELP_ITEMS, _on_help_menu)
+	title_label = _label(row, "Untitled")
+	title_label.tooltip_text = "The scene you are editing (Untitled until you save it)."
 
 
 # The File menu in the top bar.
@@ -888,21 +923,322 @@ func _on_file_menu(id: int) -> void:
 		0:
 			_on_new()
 		1:
-			_on_save()
+			_on_open()
 		2:
-			_on_load()
+			_on_save()
 		3:
-			_on_show_to_players()
+			_on_save_as()
 		4:
-			_on_delete_scene()
+			_on_show_to_players()
 
 
-# File > Delete scene: deletes the scene picked in the saved scenes list, after asking.
-func _on_delete_scene() -> void:
-	if scene_list.disabled or scene_list.selected < 0:
-		_status("Pick the scene to delete in the saved scenes list first.")
+# The File menu's labels with their keys, from the action registry.
+func _file_texts() -> void:
+	if file_menu == null:
 		return
-	var n := scene_list.get_item_text(scene_list.selected)
+	var pop := file_menu.get_popup()
+	for it in FILE_ITEMS:
+		var i := pop.get_item_index(it[0])
+		pop.set_item_text(i, it[1] if it[2] == "" else "%s (%s)" % [it[1], InputActions.key_text(it[2])])
+
+
+# A top bar menu built from items (see EDIT_ITEMS); labels show their keys.
+func _make_menu(row: Node, title: String, items: Array, handler: Callable) -> MenuButton:
+	var m := MenuButton.new()
+	m.text = title
+	m.flat = false
+	m.focus_mode = Control.FOCUS_NONE
+	m.switch_on_hover = true
+	var pop := m.get_popup()
+	for it in items:
+		if int(it[0]) < 0:
+			pop.add_separator()
+			continue
+		if it.size() > 4 and it[4] == "check":
+			pop.add_check_item(it[1], it[0])
+		else:
+			pop.add_item(it[1], it[0])
+		pop.set_item_tooltip(pop.item_count - 1, it[3])
+	pop.id_pressed.connect(handler)
+	row.add_child(m)
+	_menu_texts(m, items)
+	InputActions.on_changed(func(): _menu_texts(m, items))  # key names follow rebinding and the layout
+	return m
+
+
+func _menu_texts(m: MenuButton, items: Array) -> void:
+	for it in items:
+		if int(it[0]) >= 0:
+			_menu_item(m.get_popup(), it[0], it[1], it[2])
+
+
+# One item's text: its label and, if it has one, its key from the registry.
+func _menu_item(pop: PopupMenu, id: int, text: String, action: String) -> void:
+	pop.set_item_text(pop.get_item_index(id), text if action == "" else "%s (%s)" % [text, InputActions.key_text(action)])
+
+
+# Edit menu, just before it opens: Undo / Redo name their step; what the mode
+# can't do is greyed out (Play mode has no undo, D6; copy, paste and groups are Scene only).
+func _edit_states() -> void:
+	var pop := edit_menu.get_popup()
+	var undo_name := ""
+	var can_undo := false
+	if edit_mode:
+		if undo_last != null and JSON.stringify(_snapshot()) != undo_last_json:
+			can_undo = true
+			undo_name = _unrecorded_label()  # changes not yet a step of their own
+		elif not undo_stack.is_empty():
+			can_undo = true
+			undo_name = str(undo_stack.back().get("label", ""))
+	var redo_name := str(redo_stack.back().get("label", "")) if not redo_stack.is_empty() else ""
+	_menu_item(pop, 0, "Undo" + (" " + undo_name if undo_name != "" else ""), "undo")
+	_menu_item(pop, 1, "Redo" + (" " + redo_name if redo_name != "" else ""), "redo")
+	pop.set_item_disabled(pop.get_item_index(0), not can_undo)
+	pop.set_item_disabled(pop.get_item_index(1), not edit_mode or redo_stack.is_empty())
+	for id in [0, 1]:
+		pop.set_item_tooltip(pop.get_item_index(id), EDIT_ITEMS[id][3] if edit_mode else "No undo in Play mode")
+	for id in [2, 3, 7, 8]:
+		pop.set_item_disabled(pop.get_item_index(id), not edit_mode)
+
+
+func _on_edit_menu(id: int) -> void:
+	match id:
+		0:
+			undo_step(false)
+		1:
+			undo_step(true)
+		2:
+			builder.copy_selection()
+		3:
+			undo_mark("Paste")
+			builder.paste_at(focus)  # a menu paste goes to the middle of the view (Inkscape, GIMP)
+			undo_commit()
+		4:
+			if edit_mode:
+				undo_mark("Duplicate")
+				builder.duplicate_selection(_screen_down_right())
+				undo_commit()
+			else:
+				_on_duplicate()
+		5:
+			if edit_mode:
+				undo_mark("Delete")
+				builder.delete_selection()
+				undo_commit()
+			else:
+				_on_delete()
+		6:
+			if edit_mode:
+				builder.select_all()
+			else:
+				# The same as the select_all key in Play mode (the enemies on this level).
+				var evs := InputMap.action_get_events("select_all")
+				if not evs.is_empty() and evs[0] is InputEventKey:
+					var ev := (evs[0] as InputEventKey).duplicate() as InputEventKey
+					ev.pressed = true
+					_gm_input(ev)
+		7:
+			undo_mark("Group")
+			builder.lock_selection()
+			undo_commit()
+		8:
+			undo_mark("Ungroup")
+			builder.unlock_selection()
+			undo_commit()
+		9:
+			open_settings.call()
+
+
+# View menu, just before it opens: the tick items show the current state.
+func _view_states() -> void:
+	var pop := view_menu.get_popup()
+	pop.set_item_checked(pop.get_item_index(1), bool(panels.dock_on["top"]))
+	pop.set_item_checked(pop.get_item_index(2), bool(panels.dock_on["bottom"]))
+	pop.set_item_checked(pop.get_item_index(4), bool(_setting("show_fx_icons", true)))
+
+
+func _on_view_menu(id: int) -> void:
+	match id:
+		0:
+			panels.toggle_menu()
+		1:
+			panels.set_dock_enabled("top", not bool(panels.dock_on["top"]))
+		2:
+			panels.set_dock_enabled("bottom", not bool(panels.dock_on["bottom"]))
+		3:
+			panels.reset_layout()
+		4:
+			if set_setting.is_valid():
+				set_setting.call("show_fx_icons", not bool(_setting("show_fx_icons", true)))
+
+
+func _on_help_menu(_id: int) -> void:
+	panels.toggle_help()
+
+
+# Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S, in both modes. Save as is checked
+# first: Ctrl+Shift+S also matches Ctrl+S. True if the event was one of them.
+func _file_keys(event: InputEvent) -> bool:
+	if not (event is InputEventKey and event.pressed and not event.echo) or InputActions.is_typing(self):
+		return false
+	if event.is_action_pressed("scene_save_as"):
+		_on_save_as()
+	elif event.is_action_pressed("scene_save"):
+		_on_save()
+	elif event.is_action_pressed("scene_open"):
+		_on_open()
+	elif event.is_action_pressed("scene_new"):
+		_on_new()
+	else:
+		return false
+	return true
+
+
+# The scene being edited, in the top bar.
+func _update_title() -> void:
+	var t := ("*" if unsaved else "") + (loaded_scene if loaded_scene != "" else "Untitled")
+	if title_label != null:
+		title_label.text = t
+	if active and base_title != "":
+		get_window().title = t + " - " + base_title
+
+
+# The scene now is the saved state (json: as sent to the rules bot; "" = as it is now).
+func _mark_saved(json := "") -> void:
+	saved_json = json if json != "" else JSON.stringify(_snapshot())
+	unsaved = false
+	_update_title()
+
+
+# Compares the scene with the saved state. While the GM plays a character the
+# view shows the players' scene, so the last answer is kept.
+func _check_unsaved() -> void:
+	if not active:
+		return
+	var j := JSON.stringify(_snapshot())
+	if undo_pending == null and j == undo_last_json:
+		changed_controls.clear()  # those controls changed nothing in the scene (brush size...): they name no step
+	var now := j != saved_json
+	if now != unsaved:
+		unsaved = now
+		_update_title()
+
+
+func has_unsaved() -> bool:
+	_check_unsaved()
+	return unsaved
+
+
+func prompt_open() -> bool:
+	return save_prompt != null and save_prompt.visible
+
+
+# Runs action now, or after Save / Don't save / Cancel when the scene has unsaved
+# changes. Save that fails stops it (show_error). While the GM plays a character
+# the view holds the players' scene, so Save is unavailable there.
+func ask_save(action: Callable) -> void:
+	if not has_unsaved():
+		action.call()
+		return
+	prompt_action = action
+	if save_prompt == null:
+		save_prompt = ConfirmationDialog.new()
+		save_prompt.title = "Unsaved changes"
+		save_prompt.ok_button_text = "Save"
+		save_prompt.add_button("Don't save", false, "dont_save")
+		save_prompt.confirmed.connect(_on_prompt_save)
+		save_prompt.custom_action.connect(func(a: StringName):
+			if str(a) == "dont_save":
+				var next := prompt_action
+				prompt_action = Callable()
+				save_prompt.visible = false
+				next.call())
+		save_prompt.canceled.connect(func(): prompt_action = Callable())
+		add_child(save_prompt)  # not under the GM panels: it also shows while playing a character
+	var n := loaded_scene if loaded_scene != "" else "Untitled"
+	save_prompt.dialog_text = "Do you want to save the changes to '%s'?" % n
+	if not active:
+		save_prompt.dialog_text += "\nYou are playing a character: go back to the GM view (%s) to save them." % InputActions.key_text("return_gm")
+	save_prompt.get_ok_button().disabled = not active
+	save_prompt.popup_centered()
+
+
+func _on_prompt_save() -> void:
+	after_save = prompt_action
+	prompt_action = Callable()
+	if loaded_scene == "":
+		_on_save_as()
+	else:
+		_save_named(loaded_scene)
+
+
+# File > Open...: the saved scenes with a search box and a badge on the one shown
+# to players; Open loads the picked one, Delete... deletes it (asks first).
+func _on_open() -> void:
+	get_viewport().gui_release_focus()
+	if open_dialog == null:
+		open_dialog = ConfirmationDialog.new()
+		open_dialog.title = "Open scene"
+		open_dialog.ok_button_text = "Open"
+		var box := VBoxContainer.new()
+		open_dialog.add_child(box)
+		open_search = LineEdit.new()
+		open_search.placeholder_text = "Search"
+		open_search.text_changed.connect(func(_t): _fill_open_list())
+		box.add_child(open_search)
+		open_list = ItemList.new()
+		open_list.custom_minimum_size = Vector2(320, 260)
+		box.add_child(open_list)
+		_button(box, "Delete...", _on_open_delete).tooltip_text = "Delete the picked scene and its triggers (asks first). The scene shown to players can't be deleted."
+		open_note = _label(box, "")
+		open_dialog.confirmed.connect(_on_open_confirmed)
+		ui.add_child(open_dialog)
+	open_search.text = ""
+	_fill_open_list()
+	send.call({"type": "scene-list"})  # fresh names; the list refills when they arrive
+	open_dialog.popup_centered()
+
+
+func _fill_open_list() -> void:
+	open_list.clear()
+	var f := open_search.text.strip_edges().to_lower()
+	for n in scene_names:
+		if f != "" and not str(n).to_lower().contains(f):
+			continue
+		var i := open_list.add_item(str(n) + ("   (shown to players)" if n == shown_scene else ""))
+		open_list.set_item_metadata(i, n)
+	if scene_names.is_empty():
+		open_note.text = "No saved scenes yet."
+	elif open_list.item_count == 0:
+		open_note.text = "No scene matches the search."
+	else:
+		open_note.text = ""
+
+
+# The scene picked in the Open dialog, or "".
+func _picked_scene() -> String:
+	var sel := open_list.get_selected_items()
+	return "" if sel.is_empty() else str(open_list.get_item_metadata(sel[0]))
+
+
+func _on_open_confirmed() -> void:
+	var n := _picked_scene()
+	if n == "":
+		_status("Pick a scene in File > Open... first.")
+		return
+	ask_save(func():
+		_status("Loading '" + n + "' ...")
+		send.call({"type": "scene-load", "name": n}))
+
+
+func _on_open_delete() -> void:
+	var n := _picked_scene()
+	if n == "":
+		open_note.text = "Pick the scene to delete first."
+		return
+	if n == shown_scene:
+		open_note.text = "That scene is shown to the players. Show another scene before deleting it."
+		return
 	if delete_dialog == null:
 		delete_dialog = ConfirmationDialog.new()
 		delete_dialog.title = "Delete scene"
@@ -910,10 +1246,53 @@ func _on_delete_scene() -> void:
 		delete_dialog.confirmed.connect(func():
 			send.call({"type": "scene-delete", "name": str(delete_dialog.get_meta("scene"))})
 			_status("Deleting ..."))
-		ui.add_child(delete_dialog)
+		open_dialog.add_child(delete_dialog)  # opens over the Open dialog
 	delete_dialog.set_meta("scene", n)
 	delete_dialog.dialog_text = "Delete the saved scene '%s' and its triggers? This can't be undone from here." % n
 	delete_dialog.popup_centered()
+
+
+# File > Save as...: asks for the name; a saved scene's name asks before
+# replacing it. then_show: Show to players once it is saved.
+func _on_save_as(then_show := false) -> void:
+	get_viewport().gui_release_focus()
+	save_then_show = then_show
+	if save_dialog == null:
+		save_dialog = ConfirmationDialog.new()
+		save_dialog.title = "Save as"
+		save_dialog.ok_button_text = "Save"
+		var box := VBoxContainer.new()
+		save_dialog.add_child(box)
+		_label(box, "Scene name")
+		save_edit = LineEdit.new()
+		save_edit.placeholder_text = "e.g. tavern"
+		save_edit.custom_minimum_size = Vector2(260, 0)
+		box.add_child(save_edit)
+		save_dialog.confirmed.connect(_on_save_as_confirmed)
+		save_dialog.canceled.connect(func(): after_save = Callable())  # cancelled: nothing waits for a save
+		ui.add_child(save_dialog)
+		replace_dialog = ConfirmationDialog.new()
+		replace_dialog.title = "Save as"
+		replace_dialog.ok_button_text = "Replace"
+		replace_dialog.confirmed.connect(func(): _save_named(str(replace_dialog.get_meta("scene")), save_then_show))
+		replace_dialog.canceled.connect(func(): after_save = Callable())
+		ui.add_child(replace_dialog)
+	save_edit.text = loaded_scene
+	save_dialog.popup_centered()
+
+
+func _on_save_as_confirmed() -> void:
+	var n := save_edit.text.strip_edges()
+	if n == "":
+		_status("Type a name for the scene (File > Save as...).")
+		after_save = Callable()
+		return
+	if n != loaded_scene and scene_names.has(n):
+		replace_dialog.set_meta("scene", n)
+		replace_dialog.dialog_text = "'%s' already exists. Do you want to replace it?" % n
+		replace_dialog.popup_centered()
+		return
+	_save_named(n, save_then_show)
 
 
 func _use_tool(id: String) -> void:
@@ -1005,39 +1384,43 @@ func _generate_requests(list) -> void:
 		_status("Generated from the import folder: " + ", ".join(PackedStringArray(made)))
 
 
+# File > Save: under the scene's name; a scene that was never saved asks for one.
 func _on_save() -> void:
-	var n := name_edit.text.strip_edges()
-	if n == "":
-		_status("Type a scene name first.")
+	if loaded_scene == "":
+		_on_save_as()
 		return
+	_save_named(loaded_scene)
+
+
+# Sends the scene to the rules bot under name n. then_show: show it to the players
+# next (the rules bot handles one DM message after the other, so the save lands first).
+func _save_named(n: String, then_show := false) -> void:
 	var data := view.to_data()
+	save_pending = n
+	save_pending_json = JSON.stringify({"scene": data, "logic": _logic_data()})  # the same form as _snapshot()
 	_status("Saving ..." if data["textures"].size() < SceneView.MAX_PALETTE else \
 		"Saving ... Note: a scene keeps at most %d texture looks (texture + size + turn + tint); the rest are saved plain." % SceneView.MAX_PALETTE)
 	send.call({"type": "scene-save", "name": n, "scene": data, "logic": _logic_data()})
+	if then_show:
+		_status("Saving and showing '" + n + "' to players ...")
+		send.call({"type": "scene-show", "name": n})
 
 
-func _on_load() -> void:
-	if scene_list.disabled or scene_list.selected < 0:
-		_status("No saved scene selected.")
-		return
-	var n := scene_list.get_item_text(scene_list.selected)
-	_status("Loading '" + n + "' ...")
-	send.call({"type": "scene-load", "name": n})
-
-
-# Save the scene being edited, then show it to the players (the rules bot
-# handles one DM message after the other, so the save lands first).
+# File > Show to players: save the scene being edited, then show it (a scene
+# that was never saved asks for its name first).
 func _on_show_to_players() -> void:
-	var n := name_edit.text.strip_edges()
-	if n == "":
-		_status("Type a name for the scene first.")
+	if loaded_scene == "":
+		_on_save_as(true)
 		return
-	_on_save()
-	_status("Saving and showing '" + n + "' to players ...")
-	send.call({"type": "scene-show", "name": n})
+	_save_named(loaded_scene, true)
 
 
+# File > New: asks Save / Don't save / Cancel first when there are unsaved changes.
 func _on_new() -> void:
+	ask_save(_new_scene)
+
+
+func _new_scene() -> void:
 	builder.clear_selection()
 	view.clear()
 	builder.sync_sky()
@@ -1045,7 +1428,7 @@ func _on_new() -> void:
 	_set_logic({})
 	_redraw_logic()
 	loaded_scene = ""
-	name_edit.text = ""
+	_mark_saved()
 	_status("Started a new, empty scene.")
 
 
@@ -1056,14 +1439,14 @@ func _on_new() -> void:
 func _builder_input(event: InputEvent) -> bool:
 	if event is InputEventKey and event.pressed and not event.echo:
 		# Only keys that can change the scene get an undo copy (not WASD panning).
-		var edits := false
+		var edits := ""
 		for a in ["delete", "finish_shape", "rotate", "group", "ungroup"]:
-			if event.is_action_pressed(a):
-				edits = true
-		if edits:
-			undo_mark()
+			if edits == "" and event.is_action_pressed(a):
+				edits = {"delete": "Delete", "finish_shape": "Close room outline", "rotate": "Turn", "group": "Group", "ungroup": "Ungroup"}[a]
+		if edits != "":
+			undo_mark(edits)
 		var used: bool = builder.key(tool, event)
-		if edits:
+		if edits != "":
 			undo_commit()
 		return used
 	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
@@ -1071,7 +1454,7 @@ func _builder_input(event: InputEvent) -> bool:
 		if p == null:
 			return true
 		if event.pressed:
-			undo_mark()
+			undo_mark(_edit_label(event.button_index == MOUSE_BUTTON_RIGHT))
 			builder.press(tool, p, event.button_index == MOUSE_BUTTON_RIGHT)
 			undo_commit(true)  # a room drawn by clicks finishes later, on another click
 		else:
@@ -1313,6 +1696,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _camera_keys(event):
 		get_viewport().set_input_as_handled()
 		return
+	if _file_keys(event):
+		get_viewport().set_input_as_handled()
+		return
 	if (edit_mode or _play_marking()) and _undo_input(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -1346,7 +1732,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			and _builder_input(event):
 		get_viewport().set_input_as_handled()
 	elif edit_mode and event.is_action_pressed("delete") and not InputActions.is_typing(self):
-		undo_mark()
+		undo_mark("Delete")
 		builder.delete_selection()  # Select handles its own keys above; this covers every other Scene tool
 		undo_commit()
 		get_viewport().set_input_as_handled()
@@ -1396,7 +1782,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				drag_cells = {}
 				drag_grounds = 0
 				drag_squares = {}
-				undo_mark()
+				undo_mark(_edit_label(painting == 2))
 				_apply(event.position, painting == 2)
 			else:
 				_end_drag(event.position)
@@ -1414,6 +1800,10 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if not active:
 		return
+	dirty_timer -= delta
+	if dirty_timer <= 0.0:
+		dirty_timer = DIRTY_CHECK
+		_check_unsaved()
 	if npc_dress != "" and npc_dress != "?" and enemies.has(npc_dress):
 		# The NPC just placed has arrived: select it and open the character editor.
 		var id := npc_dress
@@ -1785,8 +2175,8 @@ func _build_enemy_ui() -> void:
 	npc_dialog = DmNpc.new()
 	npc_dialog.send = send
 	npc_dialog.scene_state = func() -> Dictionary:
-		var n := name_edit.text.strip_edges()
-		return {"name": n, "shown": n != "" and shown_scene == n and loaded_scene == n}
+		var n := loaded_scene
+		return {"name": n, "shown": n != "" and shown_scene == n}
 	npc_dialog.show_scene = _on_show_to_players
 	npc_dialog.build(ui)
 
@@ -3035,7 +3425,7 @@ func _new_spec(slot: String) -> Dictionary:
 func _paint_selection() -> void:
 	builder._validate()
 	var n := 0
-	undo_mark()
+	undo_mark("Paint picked things")
 	for r in builder.sel:
 		match r["t"]:
 			"seg":
@@ -3479,6 +3869,38 @@ func _snapshot() -> Dictionary:
 
 
 var undo_pending_json := ""
+var undo_pending_label := ""    # the name of the step undo_mark began ("Undo Move")
+var changed_controls := {}      # panel controls changed since the last recorded step (they name it)
+var edit_menu: MenuButton
+var view_menu: MenuButton
+var help_menu: MenuButton
+# Menus: [id, label, key action ("" = none), tooltip, "check" for a tick item]; [-1] = separator.
+const EDIT_ITEMS := [
+	[0, "Undo", "undo", "Undo the last change to the scene."],
+	[1, "Redo", "redo", "Redo the change you undid."],
+	[-1],
+	[2, "Copy", "copy", "Copy the selection (kept while the game runs)."],
+	[3, "Paste", "paste", "Paste the copy in the middle of the view, on the build level."],
+	[4, "Duplicate", "duplicate", "Copy the selection one square toward the screen's bottom right (Play mode: the selected enemy)."],
+	[5, "Delete", "delete", "Delete the selection."],
+	[6, "Select all", "select_all", "Select everything on the build level (Play mode: the enemies on it)."],
+	[-1],
+	[7, "Group", "group", "Lock the picked things together: picking one picks all."],
+	[8, "Ungroup", "ungroup", "Undo Group for the picked things."],
+	[-1],
+	[9, "Settings...", "", "Graphics, audio, controls and interface, saved on this computer."],
+]
+const VIEW_ITEMS := [
+	[0, "Panels...", "", "Show, hide or move the panels, and pick what the side windows show."],
+	[1, "Top dock", "", "A dock along the top of the screen for panels.", "check"],
+	[2, "Bottom dock", "", "A dock along the bottom of the screen for panels.", "check"],
+	[3, "Reset layout", "", "Put every panel back where it started."],
+	[-1],
+	[4, "Show light/sound icons", "", "Markers on free lights and sounds, for you only (players never see them). Saved in Settings.", "check"],
+]
+const HELP_ITEMS := [
+	[0, "Keys", "help", "The keys for the mode you are in."],
+]
 var undo_last = null           # the scene as of the last recorded step
 var undo_last_json := ""
 
@@ -3488,19 +3910,121 @@ var undo_last_json := ""
 # step of their own, so Ctrl+Z never throws them away with the next one.
 func _record_unrecorded(cur_json: String) -> void:
 	if undo_last != null and cur_json != undo_last_json:
-		undo_stack.append(undo_last)
+		var entry: Dictionary = undo_last.duplicate()
+		entry["label"] = _unrecorded_label()
+		undo_stack.append(entry)
 		if undo_stack.size() > UNDO_MAX:
 			undo_stack.pop_front()
 		redo_stack.clear()
+	changed_controls.clear()
 
 
-func undo_mark() -> void:
+# The name of a step made from changes without a step of their own (decision D):
+# one control: "Change <its label>"; several in one panel: "Change <panel> settings";
+# several panels: "Change N settings"; no control: "Change scene".
+func _unrecorded_label() -> String:
+	var list: Array = changed_controls.keys().filter(func(c): return is_instance_valid(c))
+	if list.is_empty():
+		return "Change scene"
+	if list.size() == 1:
+		var l := _control_label(list[0])
+		if l != "":
+			return "Change " + l
+		var t := _panel_title(list[0])
+		return ("Change %s setting" % t) if t != "" else "Change scene"
+	var titles := {}
+	for c in list:
+		titles[_panel_title(c)] = true
+	if titles.size() == 1 and not titles.has(""):
+		return "Change %s settings" % str(titles.keys()[0])
+	return "Change %d settings" % list.size()
+
+
+# A control's own name: a tick box's text, else the label in front of it, else its tooltip.
+func _control_label(c: Control) -> String:
+	if c is CheckBox and (c as CheckBox).text.strip_edges() != "":
+		return _short_label((c as CheckBox).text)
+	var p := c.get_parent()
+	if p != null:
+		var best := ""
+		for s in p.get_children():
+			if s == c:
+				break
+			if s is Label and (s as Label).text.strip_edges() != "":
+				best = (s as Label).text
+		if best != "":
+			return _short_label(best)
+	if c.tooltip_text.strip_edges() != "":
+		return _short_label(c.tooltip_text)
+	return ""
+
+
+# The first phrase of a label or tooltip ("Wall height for new rooms; ..." -> "Wall height").
+func _short_label(t: String) -> String:
+	var s := t
+	for cut in ["\n", ";", ":", "(", ". "]:
+		var i := s.find(cut)
+		if i > 0:
+			s = s.substr(0, i)
+	return s.strip_edges().trim_suffix(".")
+
+
+# The title of the GM panel a control is in, or "".
+func _panel_title(c: Node) -> String:
+	var n: Node = c
+	while n != null:
+		for id in panels.panels:
+			if panels.panels[id]["panel"] == n:
+				return str(panels.panels[id]["title"])
+		n = n.get_parent()
+	return ""
+
+
+# Listens to every control in the GM panels, so a change made there can name its undo step.
+func _watch_panels() -> void:
+	for id in panels.panels:
+		if str(id).begins_with("dm."):
+			_watch(panels.panels[id]["panel"])
+
+
+func _watch(n: Node) -> void:
+	for c in n.get_children():
+		if c is SpinBox or c is HSlider:
+			c.value_changed.connect(func(_v): changed_controls[c] = true)
+		elif c is CheckBox:
+			c.toggled.connect(func(_on): changed_controls[c] = true)
+		elif c is OptionButton:
+			c.item_selected.connect(func(_i): changed_controls[c] = true)
+		elif c is ColorPickerButton:
+			c.color_changed.connect(func(_col): changed_controls[c] = true)
+		elif c is LineEdit:
+			c.text_changed.connect(func(_t): changed_controls[c] = true)
+		elif c is TextEdit:
+			c.text_changed.connect(func(): changed_controls[c] = true)
+		else:
+			_watch(c)
+
+
+# The name of a mouse edit with the current tool (right: the right button).
+func _edit_label(right: bool) -> String:
+	if tool == "select":
+		return "Move"
+	if tool == "paint":
+		return "Paint"
+	if tool == "terrain":
+		return "Shape Terrain"
+	var n := str(tool_buttons[tool].text) if tool_buttons.has(tool) else tool.capitalize()
+	return ("Remove " if right else "Place ") + n
+
+
+func undo_mark(label := "Change scene") -> void:
 	if undo_pending == null:
 		var cur := _snapshot()
 		var j := JSON.stringify(cur)
 		_record_unrecorded(j)
 		undo_pending = cur
 		undo_pending_json = j
+		undo_pending_label = label
 		undo_last = cur
 		undo_last_json = j
 
@@ -3520,6 +4044,7 @@ func undo_commit(keep_open := false) -> void:
 	undo_pending = null
 	undo_last = cur
 	undo_last_json = j
+	before["label"] = undo_pending_label  # Edit > "Undo <label>"
 	undo_stack.append(before)
 	if undo_stack.size() > UNDO_MAX:
 		undo_stack.pop_front()
@@ -3558,8 +4083,9 @@ func undo_step(redo: bool) -> void:
 	if from.is_empty():
 		_status("Nothing to undo.")
 		return
-	to.append(cur)
 	var snap: Dictionary = from.pop_back()
+	cur["label"] = snap.get("label", "Change scene")  # the step keeps its name on the other stack
+	to.append(cur)
 	var level := view.edit_level
 	builder.clear_selection()
 	view.load_data(snap["scene"])
@@ -3570,7 +4096,7 @@ func undo_step(redo: bool) -> void:
 	_redraw_logic()
 	undo_last = _snapshot()
 	undo_last_json = JSON.stringify(undo_last)
-	_status(("Redone. " if redo else "Undone. ") + "%d more step%s to undo." % [undo_stack.size(), "" if undo_stack.size() == 1 else "s"])
+	_status(("Redone: " if redo else "Undone: ") + str(snap.get("label", "Change scene")) + ". %d more step%s to undo." % [undo_stack.size(), "" if undo_stack.size() == 1 else "s"])
 
 
 # The generator made one building: it follows the mouse until clicked down.
@@ -3602,7 +4128,7 @@ func _stamp_input(event: InputEvent) -> bool:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			var p = _ground_point(event.position)
 			if p != null:
-				undo_mark()
+				undo_mark("Place building")
 				_place_stamp(Vector2(snappedf(p.x, 0.5), snappedf(p.z, 0.5)))
 				undo_commit()
 			return true

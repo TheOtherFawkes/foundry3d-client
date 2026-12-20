@@ -43,8 +43,13 @@ The top bar is always visible to the GM. It contains:
 
 - The **mode switch**: Scene / Play.
 - In Scene mode only, the **cursors**: Select / Place / Paint.
-- The **File menu**: New scene, Save scene, Load scene, Delete scene, Show to
-  players. Delete scene asks first and refuses the scene shown to players.
+- The **File menu**: New (Ctrl+N), Open... (Ctrl+O), Save (Ctrl+S), Save as...
+  (Ctrl+Shift+S), Show to players. Open... lists the saved scenes with a
+  search and a badge on the scene shown to players; its Delete button asks
+  first and refuses the scene shown to players (deleting happens only there).
+  Save, and Show to players, on a scene that was never saved ask for a name
+  first (Save as...). Save as... asks before replacing a saved scene.
+- The **title**: the scene being edited, "Untitled" until it is saved.
 
 There is exactly one Save action and exactly one Show-to-players action in the
 whole UI, and both are in the File menu. No other control saves or shows the

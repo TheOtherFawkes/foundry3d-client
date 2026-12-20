@@ -164,7 +164,7 @@ func _on_create() -> void:
 	var st: Dictionary = scene_state.call() if scene_state.is_valid() else {}
 	if not bool(st.get("shown", false)):
 		if str(st.get("name", "")) == "":
-			_status.text = "Name the scene in the top bar first."
+			_status.text = "Save the scene first (File > Save as...)."
 			return
 		show_scene.call()  # the bot saves and shows it before it makes the NPC
 	_waiting = true

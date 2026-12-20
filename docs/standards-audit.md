@@ -125,9 +125,9 @@ There is no Save As and no prompt about unsaved changes.
 
 Target.
 
-File ▾: New (Ctrl+N), Open… (Ctrl+O), Save (Ctrl+S), Save as… (Ctrl+Shift+S), Delete…, separator, Show to players. These are still the only Save and Show actions, so rule 3 holds.
+File ▾: New (Ctrl+N), Open… (Ctrl+O), Save (Ctrl+S), Save as… (Ctrl+Shift+S), separator, Show to players. These are still the only Save and Show actions, so rule 3 holds. Deleting happens only in the Open dialog (Foundry deletes from its directory list, not a menu).
 Open… is a dialog: a scene list with search, a badge on the shown scene, and Open/Delete buttons.
-The scene name appears as the title with "•" when there are unsaved changes. New, Open and leaving the game prompt Save / Don't save / Cancel.
+The scene name appears as the title with "*" when there are unsaved changes (Godot, VS Code and window-title convention). New, Open and leaving the game prompt Save / Don't save / Cancel.
 Add Edit ▾ (Undo/Redo with labels, Copy, Paste, Duplicate, Delete, Select all, Group), View ▾ (panels, docks, reset layout, show lights/sounds icons) and Help ▾ (Keys F1).
 
 Priority. P2.
@@ -794,3 +794,13 @@ Ctrl+V puts the copy's middle at the mouse, snapped like a move, on the build le
 Copies include the doors, windows and wall paints on copied walls; lone doors and wall parts are left out with a status line.
 Copies get new groups and numbered names ("Chest" becomes "Chest 2").
 No Ctrl+X (not in the hotkey table).
+
+J6 decisions (approved 2026-12-20)
+
+The title is the scene name, "Untitled" until saved (Apple HIG); the Name field and saved-scenes dropdown are removed. Save on a never-saved scene opens Save as… (Microsoft common dialogs). Save as… onto a saved name asks "already exists. Do you want to replace it?".
+No File > Delete…; deleting is only via the Open dialog's Delete button, with a confirm.
+Unsaved marker: "*" before the title. Save / Don't save / Cancel on New, Open, the banner's Go to, closing the window, and Leave game (Apple HIG: close, quit, log out). If that save fails: stop, show the error, keep the changes and the mark, don't run the action (VS Code).
+Settings… goes under Edit (Blender, Unity). Unavailable menu items are greyed out, not hidden (Microsoft, KDE, GNOME). Ungroup sits next to Group (Inkscape). Paste from the menu pastes at the centre of the view (Inkscape, GIMP).
+Undo labels: "Undo <action>" (Unity). Changes caught without their own step are named from the changed control's label or tooltip ("Change Wall height"); several in one panel: "Change <panel> settings"; across panels: "Change N settings"; no control: "Change scene".
+Chip with nothing shown: "Players see: no scene" (the bot sends no scene then). Play-mode banner with nothing shown uses the bot's text "Show a scene to the players first."
+View > Show light/sound icons drives the existing scene_fx.show_marks markers, saved in settings.cfg (settings are saved), default on.
