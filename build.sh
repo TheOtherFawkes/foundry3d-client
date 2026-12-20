@@ -113,8 +113,8 @@ if [ "$PLAYER" = 0 ]; then
 	if [ -n "$PREV" ] && [ -e "$PREV/$NODE_BIN" ]; then
 		SRC="$PREV"
 	else
-		for d in $(ls -dt "$OUT_DIR"/old-*/"Foundry3D-$PLATFORM" 2>/dev/null); do
-			if [ -e "$d/$NODE_BIN" ]; then SRC="$d"; break; fi
+		for d in "$OUT_DIR"/old-*/"Foundry3D-$PLATFORM"; do   # (oldest first: the last match is the newest)
+			if [ -e "$d/$NODE_BIN" ]; then SRC="$d"; fi
 		done
 	fi
 	if [ -z "$SRC" ] && [ "$PLATFORM" = windows ] && [ -f "$OUT_DIR/old-windows-zip/Foundry3D-windows/node/node.exe" ]; then

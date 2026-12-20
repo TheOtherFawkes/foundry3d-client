@@ -1609,7 +1609,8 @@ async function handle(from, msg) {
         // A client lacks asset library files (a scene's objects, textures, wall
         // kits, a character's body): upload them to Foundry if they aren't there.
         // Runs on its own, so this client's moves don't wait for the uploads.
-        if (!sessions.has(from) && !dms.has(from)) throw new Error("Join first.");
+        // (Also before the join is answered: clients fetch the library lists at login.
+        // Only files the library's index lists are ever uploaded.)
         const req = String(msg.req || "").slice(0, 40);
         const files = (Array.isArray(msg.files) ? msg.files : []).slice(0, 400).map(String).filter((k) => k.length < 300);
         if (!library.available()) {
@@ -2712,7 +2713,6 @@ let worldName = "";
     } else {
       console.warn("No asset library next to the rules bot: players will see placeholders for library objects.");
     }
-    // Only now can players join    await loadShownLogic();
     // Only now can players join (the game waits for this line before the GM logs in).
     console.log("Logged into world '" + worldName + "' as " + config.botUser + ". Waiting for players.");
   } catch (e) {

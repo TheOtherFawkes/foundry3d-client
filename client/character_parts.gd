@@ -272,7 +272,7 @@ static func build(look: Dictionary) -> Node3D:
 		if ac != null and Modular.has_base(str(look["base"])):
 			var need: Array = ac.missing(ac.look_files(look))
 			if not need.is_empty():
-				ac.ensure(need, ac.refresh_avatars)
+				ac.want_look(need)
 				waiting = true
 		if Modular.has_base(str(look["base"])) and not waiting:
 			var hands := {}

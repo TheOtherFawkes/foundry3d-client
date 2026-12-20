@@ -98,7 +98,9 @@ func get_texture(id: String, turns := 0) -> Texture2D:
 			img = _load_library(id)
 			if img == null:
 				if library().has(id):
-					_fetch_library(id)  # a library texture this computer doesn't have yet
+					# A library texture this computer doesn't have yet (never into a real library).
+					if is_cache_root(LIBRARIES.find(str(library()[id]["key"]).get_slice("/", 0))):
+						_fetch_library(id)
 				else:
 					_download(id)
 				return null

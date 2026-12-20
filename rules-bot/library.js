@@ -178,7 +178,8 @@ class Library {
       if (key === "modular.json") { await this.syncCatalog(); ok++; continue; }
       const file = this.allowed.get(key);
       if (!file || !fs.existsSync(file)) { missing.push(key); continue; }
-      const st = stamp(file);
+      // (a .gltf changes on the server when its own .bin changes too)
+      const st = stamp(file) + (file.toLowerCase().endsWith(".gltf") ? "|" + stamp(file.slice(0, -5) + ".bin") : "");
       if (this.confirmed.has(key) && rec[key] === st) { ok++; continue; }
       if (rec[key] === st && (await this.onServer(key))) { this.confirmed.add(key); ok++; continue; }
       if (!rec[key] && (await this.onServer(key))) { rec[key] = st; this.confirmed.add(key); ok++; continue; }

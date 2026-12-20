@@ -1540,7 +1540,9 @@ func _show_scene(scene_name: String, data: Dictionary) -> void:
 			if scene_wait == token:
 				scene_wait = ""
 				_show_scene_now(scene_name, data)
-		if not assets.ensure(assets.scene_files(data), go):
+		if assets.ensure(assets.scene_files(data), go):
+			start_check = true  # we walked on in the old scene meanwhile: land properly in this one
+		else:
 			go.call())
 
 

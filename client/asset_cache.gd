@@ -39,6 +39,8 @@ var _failed := {}                   # key -> true: missing even after asking the
 var _jobs: Array = []               # {keys, cb, req, asked, replies, deadline}
 var _index := {}                    # library folder -> {path: [files it needs]}
 var _next_req := 1
+var _look_wait := {}                # keys a character look is waiting for
+var _refresh_queued := false
 var _pushed := {}                   # keys the GM already sent to the bot this session
 var _tick := 0.0
 
@@ -61,6 +63,15 @@ func setup(url: String, sess: String) -> void:
 		safe += ch if (ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z") or (ch >= "0" and ch <= "9") else "_"
 	Textures.set_cache_base("user://library/" + (safe if safe != "" else "local"))
 	_reset_lists()
+	for k in _active:
+		(_active[k] as HTTPRequest).cancel_request()
+		(_active[k] as HTTPRequest).queue_free()
+	_active.clear()
+	_queue.clear()
+	_jobs.clear()
+	_absent.clear()
+	_ready_cbs.clear()
+	_look_wait.clear()
 	_failed.clear()
 	_pushed.clear()
 	ready_now = false
@@ -279,10 +290,13 @@ func _check_jobs() -> void:
 			continue
 		if not absent.is_empty() and job["asked"] and job["replies"] > 0 and Time.get_ticks_msec() / 1000.0 < job["deadline"]:
 			continue  # the bot is still uploading
+		# Only what the bot answered for is missing for good; after a timeout (the bot
+		# busy with other uploads) the next request tries again.
+		var answered: bool = job["replies"] == -1 or not job["asked"]
 		for k in absent:
-			if not _failed.has(k):
+			if answered and not _failed.has(k):
 				_failed[k] = true
-				push_warning("Asset missing on the Foundry server (shown as a placeholder): " + str(k))
+			push_warning("Asset missing on the Foundry server (shown as a placeholder): " + str(k))
 		finished.append(job)
 	for job in finished:
 		_jobs.erase(job)
@@ -327,8 +341,30 @@ func _process(delta: float) -> void:
 			_check_jobs()  # a wait for the bot ran out
 
 
-# Characters shown with a stand-in get their real look once its files are here.
+# A character look's files (character_parts.gd): downloaded once, however often
+# the stand-in is rebuilt meanwhile; characters refresh when they arrive.
+func want_look(need: Array) -> void:
+	var fresh: Array = need.filter(func(k): return not _look_wait.has(k))
+	if fresh.is_empty():
+		return
+	for k in fresh:
+		_look_wait[k] = true
+	ensure(fresh, func():
+		for k in fresh:
+			_look_wait.erase(k)
+		refresh_avatars())
+
+
+# Characters shown with a stand-in get their real look once its files are here
+# (once per frame, however many downloads finish together).
 func refresh_avatars() -> void:
+	if not _refresh_queued:
+		_refresh_queued = true
+		_refresh_now.call_deferred()
+
+
+func _refresh_now() -> void:
+	_refresh_queued = false
 	if not is_inside_tree():
 		return
 	for n in get_tree().get_nodes_in_group("avatars"):
