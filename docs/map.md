@@ -70,3 +70,6 @@ there. "Target" notes below say where a job moves a part.
   Creatures library with a "New creature..." button (J8).
 - `client/asset_upload.gd`: the "From my computer..." uploads of pictures and
   sounds.
+- `client/scene_upload.gd`: File > Save sends the scene to the rules bot in
+  30 KB pieces (Godot sends at most 64 KB per message); the DM layer shows its
+  progress, the success, or a Save failed / Show failed dialog with Retry.

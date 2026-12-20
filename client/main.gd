@@ -1044,7 +1044,7 @@ func _on_module_message(msg: Dictionary) -> void:
 		"path":
 			if joined:
 				_queue_path(str(msg.get("userId", "")), msg.get("points", []))
-		"scene-list", "scene", "scene-saved", "scene-deleted", "scene-shown", "logic-checked":
+		"scene-list", "scene", "scene-saved", "scene-received", "scene-deleted", "scene-shown", "logic-checked":
 			if is_dm:
 				dm.on_message(msg)
 		"prop-move":

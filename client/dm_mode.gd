@@ -54,6 +54,7 @@ const DmGenerator := preload("res://dm_generator.gd")
 const DmFx := preload("res://dm_fx.gd")
 const Areas := preload("res://areas.gd")
 const AssetUpload := preload("res://asset_upload.gd")
+const SceneUpload := preload("res://scene_upload.gd")
 const InputActions := preload("res://input_actions.gd")
 
 var send: Callable             # set by main: sends a message to the rules bot
@@ -127,6 +128,15 @@ var dirty_timer := 0.0          # until the next unsaved check
 const DIRTY_CHECK := 1.0        # seconds between unsaved checks
 var save_pending := ""          # the scene being saved, until the rules bot answers
 var save_pending_json := ""     # the scene as it was sent
+var save_upload_id := ""        # its upload (scene_upload.gd); the bot's answers carry it
+var scene_uploader              # scene_upload.gd: scenes go to the rules bot in pieces
+var show_after_save := false    # File > Show to players: show once the save is confirmed
+var show_pending := ""          # the scene asked to be shown, until the rules bot answers
+var show_wait := 0.0            # seconds left for that answer
+const SHOW_WAIT := 60.0
+var save_retry: Array = ["", false]  # the last save's name and whether it was also shown (the dialog's Retry)
+var save_note := ""             # said along with the save's progress
+var save_fail_dialog: ConfirmationDialog  # a save or show failed: the reason, Retry and Close
 var after_save := Callable()    # runs once that save succeeds (the prompt's Save)
 var save_prompt: ConfirmationDialog  # Save / Don't save / Cancel before changes are thrown away
 var prompt_action := Callable() # what the prompt guards (New, Open, closing the window, Leave game)
@@ -297,6 +307,12 @@ func _ready() -> void:
 	uploader.status.connect(_status)
 	uploader.saved.connect(_on_asset_saved)
 	add_child(uploader)
+	scene_uploader = SceneUpload.new()
+	scene_uploader.send = func(m): send.call(m)
+	scene_uploader.link = link
+	scene_uploader.progress.connect(_on_scene_upload_progress)
+	scene_uploader.failed.connect(_on_scene_upload_failed)
+	add_child(scene_uploader)
 	_build_ui()
 	_build_enemy_ui()
 	_build_trigger_ui()
@@ -460,14 +476,27 @@ func on_message(msg: Dictionary) -> void:
 			var gone := str(msg.get("name", ""))
 			_status("Deleted scene '" + gone + "'. The editor still shows it; File > Save would save it again.")
 			send.call({"type": "scene-list"})
+		"scene-received":
+			scene_uploader.on_received(str(msg.get("uploadId", "")))
 		"scene-saved":
 			var saved := str(msg.get("name", ""))
-			if save_pending != "" and saved == save_pending:
+			var up_id := str(msg.get("uploadId", ""))
+			scene_uploader.on_saved(up_id)
+			var showing := false
+			if save_pending != "" and (saved == save_pending or (up_id != "" and up_id == save_upload_id)):
 				# Our save landed: the scene as sent is the saved state now.
 				save_pending = ""
+				save_upload_id = ""
 				loaded_scene = saved
 				_mark_saved(save_pending_json)
 				_check_unsaved()  # edits made while it was saving stay unsaved
+				if show_after_save:
+					# Show to players only once the save is confirmed.
+					show_after_save = false
+					showing = true
+					show_pending = saved
+					show_wait = SHOW_WAIT
+					send.call({"type": "scene-show", "name": saved})
 				if after_save.is_valid():
 					var next := after_save
 					after_save = Callable()
@@ -477,7 +506,7 @@ func on_message(msg: Dictionary) -> void:
 				_status("Saved scene '%s', but %d trigger(s) won't run until fixed (see Triggers)." % [saved, errs.size()])
 				trig_result.text = "\n".join(PackedStringArray(errs))
 			else:
-				_status("Saved scene '" + saved + "'.")
+				_status("Saved scene '" + saved + "'." + (" Showing it to the players ..." if showing else ""))
 			send.call({"type": "scene-list"})
 		"scene":
 			var data = msg.get("scene")
@@ -526,6 +555,7 @@ func on_message(msg: Dictionary) -> void:
 				generator.refresh_textures()
 		"scene-shown":
 			shown_scene = str(msg.get("name", ""))
+			show_pending = ""
 			_update_chip()
 			sync_loot()
 			_status("Players now see scene '" + str(msg.get("name", "")) + "'.")
@@ -587,11 +617,15 @@ func on_message(msg: Dictionary) -> void:
 
 func show_error(text: String) -> void:
 	if save_pending != "":
-		# The save failed: stop, keep the changes and the "*", and don't run what waited for it.
-		save_pending = ""
-		after_save = Callable()
-		text += " Nothing was saved; your changes are kept."
-	_status(text)
+		# The save failed: stop, keep the changes and the "*", don't run what waited for it, and say why in a dialog.
+		scene_uploader.cancel_all()
+		_save_failed(save_pending, text)
+	elif show_pending != "":
+		var n := show_pending
+		show_pending = ""
+		_fail_dialog("Show failed", "Couldn't show scene '%s' to the players. %s" % [n, text])
+	else:
+		_status(text)
 	if npc_dialog != null:
 		npc_dialog.on_error(text)
 	if npc_dress == "?":
@@ -1450,7 +1484,10 @@ func _generate_requests(list) -> void:
 		var sd = r["settings"].get("seed")
 		opts["seed"] = int(sd) if sd is float or sd is int else randi() % 100000
 		var data: Dictionary = DmGenerator.Gen.generate(opts)["scene"]
-		send.call({"type": "scene-save", "name": str(r["name"]), "scene": data, "logic": {}})
+		# In pieces, like File > Save (scene_upload.gd).
+		if scene_uploader.save(str(r["name"]), JSON.stringify({"scene": data, "logic": {}})) == "":
+			_status("Generated scene '%s' is too big to save (%d MB at most)." % [str(r["name"]), SceneUpload.MAX_BYTES / 1048576])
+			continue
 		_push_assets(data)
 		made.append(str(r["name"]))
 	if not made.is_empty():
@@ -1473,19 +1510,61 @@ func _on_save() -> void:
 	_save_named(loaded_scene)
 
 
-# Sends the scene to the rules bot under name n. then_show: show it to the players
-# next (the rules bot handles one DM message after the other, so the save lands first).
+# Sends the scene to the rules bot under name n, in pieces (scene_upload.gd): one
+# message bigger than 64 KB never left this computer. then_show: show it to the
+# players once the bot confirms the save ("scene-saved").
 func _save_named(n: String, then_show := false) -> void:
 	var data := view.to_data()
 	save_pending = n
 	save_pending_json = JSON.stringify({"scene": data, "logic": _logic_data()})  # the same form as _snapshot()
-	_status("Saving ..." if data["textures"].size() < SceneView.MAX_PALETTE else \
-		"Saving ... Note: a scene keeps at most %d texture looks (texture + size + turn + tint); the rest are saved plain." % SceneView.MAX_PALETTE)
-	send.call({"type": "scene-save", "name": n, "scene": data, "logic": _logic_data()})
+	save_retry = [n, then_show]
+	show_after_save = then_show
+	save_note = "" if data["textures"].size() < SceneView.MAX_PALETTE else \
+		"  Note: a scene keeps at most %d texture looks (texture + size + turn + tint); the rest are saved plain." % SceneView.MAX_PALETTE
+	save_upload_id = scene_uploader.save(n, save_pending_json)
+	if save_upload_id == "":
+		_save_failed(n, "It is too big to save (%d MB at most)." % (SceneUpload.MAX_BYTES / 1048576))
+		return
+	_status(("Saving '%s', then showing it to the players ..." if then_show else "Saving '%s' ...") % n + save_note)
 	_push_assets(data)
-	if then_show:
-		_status("Saving and showing '" + n + "' to players ...")
-		send.call({"type": "scene-show", "name": n})
+
+
+# The save's pieces are going out (scene_upload.gd).
+func _on_scene_upload_progress(n: String, pct: int) -> void:
+	var text := ("Saving '%s' in Foundry ..." % n) if pct >= 100 else ("Saving '%s' ... %d%%" % [n, pct])
+	_status(text + (save_note if n == save_pending else ""))
+
+
+# The pieces couldn't go out, or the rules bot didn't answer in time.
+func _on_scene_upload_failed(n: String, why: String) -> void:
+	if n == save_pending:
+		_save_failed(n, why)
+	else:
+		_status("Couldn't save scene '%s'. %s" % [n, why])
+
+
+# A save failed: nothing waits for it any more, the changes and the "*" stay.
+func _save_failed(n: String, reason: String) -> void:
+	save_pending = ""
+	save_upload_id = ""
+	show_after_save = false
+	after_save = Callable()
+	_fail_dialog("Save failed", "Couldn't save scene '%s'. %s\nYour changes are kept (the title still shows *)." % [n, reason])
+
+
+# Says why a save or show failed. Retry runs the same File > Save (and Show to
+# players, if that was asked) again; Close just closes.
+func _fail_dialog(title: String, text: String) -> void:
+	_status(text.replace("\n", " "))
+	if save_fail_dialog == null:
+		save_fail_dialog = ConfirmationDialog.new()
+		save_fail_dialog.ok_button_text = "Retry"
+		save_fail_dialog.cancel_button_text = "Close"
+		save_fail_dialog.confirmed.connect(func(): _save_named(str(save_retry[0]), bool(save_retry[1])))
+		ui.add_child(save_fail_dialog)
+	save_fail_dialog.title = title
+	save_fail_dialog.dialog_text = text
+	save_fail_dialog.popup_centered()
 
 
 # File > Show to players: save the scene being edited, then show it (a scene
@@ -1882,6 +1961,12 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if not active:
 		return
+	if show_pending != "":
+		show_wait -= delta
+		if show_wait <= 0.0:
+			var n := show_pending
+			show_pending = ""
+			_fail_dialog("Show failed", "Couldn't show scene '%s' to the players. The rules bot didn't answer; check that it is running and connected to Foundry." % n)
 	dirty_timer -= delta
 	if dirty_timer <= 0.0:
 		dirty_timer = DIRTY_CHECK

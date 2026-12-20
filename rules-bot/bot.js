@@ -307,7 +307,7 @@ const dms = new Map(); // Foundry user id -> { name } for Gamemaster users using
 // Scenes are saved in Foundry's data folder (worlds/<world>/foundry3d-scenes/) and
 // copied to rules-bot/scenes/ on the host.
 const localScenesDir = path.join(__dirname, "scenes");
-const MAX_SCENE_BYTES = 2 * 1024 * 1024;
+const MAX_SCENE_BYTES = 256 * 1024 * 1024; // a safety limit only (client/scene_upload.gd MAX_BYTES)
 const MAX_MODEL_BYTES = 8 * 1024 * 1024; // imported character models (client/custom_models.gd MAX_BYTES)
 const MAX_ASSET_BYTES = 10 * 1024 * 1024; // the DM's own textures and sounds (client/asset_upload.gd MAX_BYTES)
 // What each kind of file must start with (a renamed file of another kind is refused).
@@ -971,11 +971,12 @@ async function handle(from, msg) {
         requireDm(from);
         const fileName = sceneFileName(msg.name);
         const json = JSON.stringify(cleanScene(msg.scene));
-        if (json.length > MAX_SCENE_BYTES) throw new Error("That scene is too big to save.");
+        if (json.length > MAX_SCENE_BYTES) throw new Error(`That scene is too big to save (${MAX_SCENE_BYTES / 1048576} MB at most).`);
         // Triggers and checkpoints are stored apart from the scene, where players can't read them.
         const { logic, errors } = T.cleanLogic(msg.logic, knownKinds());
         if (JSON.stringify(logic).length > MAX_SCENE_BYTES) throw new Error("That scene's triggers are too big to save.");
-        await foundry(F.saveScene, { fileName, json });
+        // A big scene takes a while to store: the longer time limit that uploads use.
+        await foundryLong(F.saveScene, { fileName, json }, 300000);
         await foundry(F.saveLogic, { fileName, logic });
         try {
           fs.mkdirSync(localScenesDir, { recursive: true });
@@ -993,7 +994,7 @@ async function handle(from, msg) {
           setShownDoors(JSON.parse(json)); // open doors stay open where they still exist
         }
         console.log("Scene saved: " + fileName);
-        send({ to: from, type: "scene-saved", name: fileName, errors });
+        send({ to: from, type: "scene-saved", name: fileName, errors, uploadId: String(msg.uploadId || "") });
         break;
       }
       case "logic-check": {
@@ -1654,6 +1655,36 @@ async function handle(from, msg) {
         await foundry(F.saveModel, { id, base64: buffer.toString("base64") });
         console.log(`${s.character.name} shared an imported model (${id}, ${Math.round(buffer.length / 1024)} KB)`);
         send({ to: from, type: "model-saved", id });
+        break;
+      }
+      case "scene-chunk": {
+        // File > Save sends the scene in 30 KB pieces (client/scene_upload.gd): Godot
+        // sends at most 64 KB per message, so a big scene sent in one message never
+        // arrived. Put together, it is saved exactly like "scene-save".
+        requireDm(from);
+        const s = dms.get(from); // the DM's own entry holds the upload in progress
+        const total = Math.round(Number(msg.total));
+        const index = Math.round(Number(msg.index));
+        const id = String(msg.uploadId || "");
+        const tooBig = `That scene is too big to save (${MAX_SCENE_BYTES / 1048576} MB at most).`;
+        if (!(total >= 1 && total <= Math.ceil(MAX_SCENE_BYTES / 30000) && index >= 0 && index < total)) throw new Error(tooBig);
+        if (index === 0) s.sceneUpload = { id, name: String(msg.name || ""), total, parts: [], bytes: 0 };
+        const up = s.sceneUpload;
+        if (!up || up.id !== id || up.total !== total || index !== up.parts.length) {
+          s.sceneUpload = null;
+          throw new Error("Part of the scene got lost on the way. Try saving again.");
+        }
+        const part = Buffer.from(String(msg.data || ""), "base64");
+        up.bytes += part.length;
+        if (up.bytes > MAX_SCENE_BYTES) { s.sceneUpload = null; throw new Error(tooBig); }
+        up.parts.push(part);
+        if (up.parts.length < up.total) break;
+        s.sceneUpload = null;
+        let data = null;
+        try { data = JSON.parse(Buffer.concat(up.parts).toString("utf8")); } catch { data = null; }
+        if (!data || typeof data !== "object") throw new Error("The scene arrived damaged. Try saving again.");
+        send({ to: from, type: "scene-received", uploadId: id, name: up.name });
+        await handle(from, { type: "scene-save", name: up.name, scene: data.scene, logic: data.logic, uploadId: id });
         break;
       }
       case "asset-chunk": {

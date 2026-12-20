@@ -68,7 +68,9 @@ The top bar is always visible to the GM. It contains:
 
 There is exactly one Save action and exactly one Show-to-players action in the
 whole UI, and both are in the File menu. The chip's Show and the banner's Show
-this scene are shortcuts that run that same File > Show to players. No other
+this scene are shortcuts that run that same File > Show to players, and the
+Retry button of the Save failed / Show failed dialog runs the action that
+failed again. No other
 control saves or shows the scene: no panel button, and not pressing Enter in a
 name field.
 
