@@ -196,13 +196,11 @@ func _build_menu() -> void:
 func register(panel: Control, id: String, title: String, grip_parent: Container, hideable := true) -> void:
 	var grip := Label.new()
 	var grip_node: Control = grip  # what hides in the four windows (the title row)
+	var hide_button: Button = null
 	grip.mouse_filter = Control.MOUSE_FILTER_STOP
 	grip.mouse_default_cursor_shape = Control.CURSOR_MOVE
 	grip.add_theme_color_override("font_color", GRIP_COLOR)
 	grip.add_theme_font_size_override("font_size", 13)
-	grip.tooltip_text = ("Drag to move" if id in NO_DOCK else
-			"Drag to move: to a screen edge to dock it, anywhere else to float") \
-			+ ("; – hides it (the Panels button brings it back)" if hideable else "")
 	grip.gui_input.connect(_on_grip_input.bind(id))
 	if grip_parent is VBoxContainer:
 		var row := HBoxContainer.new()
@@ -210,17 +208,15 @@ func register(panel: Control, id: String, title: String, grip_parent: Container,
 		grip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(grip)
 		if hideable:
-			var x := _button(row, "–", func(): _set_hidden(id, true))
-			x.flat = true
-			x.add_theme_font_size_override("font_size", 12)
-			x.tooltip_text = "Hide (the Panels button brings it back)"
+			hide_button = _button(row, "–", func(): _set_hidden(id, true))
+			hide_button.flat = true
+			hide_button.add_theme_font_size_override("font_size", 12)
 		grip_parent.add_child(row)
 		grip_parent.move_child(row, 0)
 		grip_node = row
 	else:
 		grip.text = "::"
 		grip.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		grip.tooltip_text = title + ": drag to move" + (" (Panels to hide)" if hideable else "")
 		grip_parent.add_child(grip)
 		grip_parent.move_child(grip, 0)
 	var dock := "float"
@@ -232,9 +228,10 @@ func register(panel: Control, id: String, title: String, grip_parent: Container,
 		"hidden": false, "start": _layout_of(panel), "parent": panel.get_parent(),
 		"default": dock, "dock": dock,
 		"flat": not grip_parent is VBoxContainer,  # a row (the hotbar): top, bottom or floating
-		"grip": grip_node,
+		"grip": grip_node, "grip_label": grip, "hide_button": hide_button,
 	}
 	panels[id] = p
+	_grip_tips(id)
 	var s = saved.get(id)
 	if s is Dictionary:
 		p["hidden"] = hideable and _flag(s.get("hidden"))
@@ -914,6 +911,8 @@ func _make_slots() -> void:
 
 
 func _role_changed() -> void:
+	for id in panels:
+		_grip_tips(id)
 	if slot_frames.is_empty():
 		return  # not ready yet; _ready's docks come first
 	for id in panels:
@@ -922,6 +921,30 @@ func _role_changed() -> void:
 			g.visible = not _slotted(id)
 		_apply_dock(id)
 	_layout_slots()
+
+
+# Where a hidden panel comes back from, for the tooltips: the GM has View > Panels...
+# in the top bar, the player the Panels button.
+func _panels_place() -> String:
+	return "View > Panels..." if role == "dm" else "the Panels button"
+
+
+# The grip's and hide button's tooltips, which name _panels_place (redone when the role changes).
+func _grip_tips(id: String) -> void:
+	var p: Dictionary = panels[id]
+	var grip = p.get("grip_label")
+	if not (grip is Label and is_instance_valid(grip)):
+		return
+	var hideable: bool = p["hideable"]
+	if p["flat"]:
+		(grip as Label).tooltip_text = str(p["title"]) + ": drag to move" + ((" (%s hides it)" % _panels_place()) if hideable else "")
+	else:
+		(grip as Label).tooltip_text = ("Drag to move" if id in NO_DOCK else
+				"Drag to move: to a screen edge to dock it, anywhere else to float") \
+				+ (("; – hides it (%s brings it back)" % _panels_place()) if hideable else "")
+	var x = p.get("hide_button")
+	if x is Button and is_instance_valid(x):
+		(x as Button).tooltip_text = "Hide (%s brings it back)" % _panels_place()
 
 
 func _slot_list() -> Array:

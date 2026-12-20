@@ -104,6 +104,8 @@ Decision D2 (Appendix B): whether triggers, checkpoints and spawns belong in Sce
 
 Priority. P1 for the banner and chip. P2 for D2.
 
+Built in J6 (dm_mode.gd _update_chip, _go_to_shown): the chip sits in the top bar after the title, amber with a Show button when the edited and shown scenes differ; the banner sits under the top bar in Play mode. The shown scene comes from the rules bot's scene-shown and once-a-second positions messages.
+
 1.4 Top bar and File menu
 
 Current.
@@ -131,6 +133,8 @@ The scene name appears as the title with "*" when there are unsaved changes (God
 Add Edit ▾ (Undo/Redo with labels, Copy, Paste, Duplicate, Delete, Select all, Group), View ▾ (panels, docks, reset layout, show lights/sounds icons) and Help ▾ (Keys F1).
 
 Priority. P2.
+
+Built in J6 (dm_mode.gd _build_top_bar, _on_open, _on_save_as, ask_save, _edit_states, _unrecorded_label; main.gd _notification; settings.gd show_fx_icons). The Name field, saved-scenes dropdown and the Panels and Settings buttons left the top bar (Settings is under Edit, Panels under View). The Open dialog also opens on double-click; Enter in Save as saves. Panel tooltips name View > Panels... for the GM and the Panels button for players (ui_panels.gd _grip_tips).
 
 1.5 Panels, docks, window slots, Main panel
 

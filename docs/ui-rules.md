@@ -49,11 +49,28 @@ The top bar is always visible to the GM. It contains:
   first and refuses the scene shown to players (deleting happens only there).
   Save, and Show to players, on a scene that was never saved ask for a name
   first (Save as...). Save as... asks before replacing a saved scene.
-- The **title**: the scene being edited, "Untitled" until it is saved.
+- The **Edit menu**: Undo / Redo (named after the step, e.g. "Undo Move"),
+  Copy, Paste (at the middle of the view), Duplicate, Delete, Select all,
+  Group, Ungroup, Settings... Play mode greys out Undo, Redo, Copy, Paste,
+  Group and Ungroup.
+- The **View menu**: Panels..., Top dock, Bottom dock, Reset layout, Show
+  light/sound icons.
+- The **Help menu**: Keys (F1).
+- The **title**: the scene being edited, "*" in front with unsaved changes,
+  "Untitled" until it is saved. New, Open, the banner's Go to, closing the
+  window and Leave game ask Save / Don't save / Cancel first.
+- The **status chip**: "Editing: tavern  •  Players see: crypt" ("no scene"
+  when nothing is shown). Amber with a **Show** button when the two differ.
+- In Play mode on a scene the players aren't on, a **banner** under the bar:
+  "Players are on crypt. Creatures here are read-only." with **Show this
+  scene** and **Go to crypt** (nothing shown: "Show a scene to the players
+  first.").
 
 There is exactly one Save action and exactly one Show-to-players action in the
-whole UI, and both are in the File menu. No other control saves or shows the
-scene: no panel button, and not pressing Enter in a name field.
+whole UI, and both are in the File menu. The chip's Show and the banner's Show
+this scene are shortcuts that run that same File > Show to players. No other
+control saves or shows the scene: no panel button, and not pressing Enter in a
+name field.
 
 ## 4. Panels, grouped by noun
 

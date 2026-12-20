@@ -43,7 +43,7 @@ there. "Target" notes below say where a job moves a part.
 ## GM
 
 - `client/dm_mode.gd`: the DM layer. Top bar (Scene / Play, Select / Place /
-  Paint, File menu with the Open and Save as dialogs, the scene title), Main panel, Paint panel,
+  Paint, File / Edit / View / Help menus with the Open and Save as dialogs, the scene title with its unsaved "*", the editing / players-see chip and the Play-mode banner), Main panel, Paint panel,
   Objects panel, Enemies (with Play as), Triggers, Turns and Keys panels; the
   GM hotkeys and the scene's undo stack, and the GM camera (J3: middle-drag
   orbit, zoom toward the cursor, Q/E turns, F frame selection, Home reset

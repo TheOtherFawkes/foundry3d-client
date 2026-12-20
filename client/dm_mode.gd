@@ -130,6 +130,14 @@ var after_save := Callable()    # runs once that save succeeds (the prompt's Sav
 var save_prompt: ConfirmationDialog  # Save / Don't save / Cancel before changes are thrown away
 var prompt_action := Callable() # what the prompt guards (New, Open, closing the window, Leave game)
 var base_title := ""            # the window's own title, put back when the GM layer stops
+var chip_label: Label           # top bar: "Editing: tavern • Players see: crypt" (amber when they differ)
+var chip_show: Button           # top bar: shows the edited scene to the players in one click
+var banner: HBoxContainer       # Play mode, on a scene the players aren't on: says so, with Show / Go to
+var banner_label: Label
+var banner_show: Button
+var banner_go: Button
+var chip_state := ""            # what the chip and banner last showed (redrawn only when it changes)
+const CHIP_AMBER := Color(1.0, 0.72, 0.2)
 var status_label: Label
 
 # GM mode: enemies
@@ -517,6 +525,7 @@ func on_message(msg: Dictionary) -> void:
 				generator.refresh_textures()
 		"scene-shown":
 			shown_scene = str(msg.get("name", ""))
+			_update_chip()
 			sync_loot()
 			_status("Players now see scene '" + str(msg.get("name", "")) + "'.")
 		"turn-state":
@@ -858,9 +867,11 @@ func _build_top_bar() -> void:
 	bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 8)
 	bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	ui.add_child(bar)
+	var rows := VBoxContainer.new()
+	bar.add_child(rows)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
-	bar.add_child(row)
+	rows.add_child(row)
 	var mgroup := ButtonGroup.new()
 	for m in [[true, "Scene"], [false, "Play"]]:
 		var mb := Button.new()
@@ -915,6 +926,24 @@ func _build_top_bar() -> void:
 	help_menu = _make_menu(row, "Help", HELP_ITEMS, _on_help_menu)
 	title_label = _label(row, "Untitled")
 	title_label.tooltip_text = "The scene you are editing (Untitled until you save it)."
+	row.add_child(VSeparator.new())
+	chip_label = _label(row, "")
+	chip_label.mouse_filter = Control.MOUSE_FILTER_STOP  # for its tooltip
+	chip_label.tooltip_text = "The scene you are editing and the scene the players see. Amber: they differ."
+	chip_show = _button(row, "Show", _on_show_to_players)
+	chip_show.tooltip_text = "Save the scene you're editing and show it to the players (the same as File > Show to players)."
+	# Play mode on a scene the players aren't on (docs/standards-audit.md 1.3).
+	banner = HBoxContainer.new()
+	banner.add_theme_constant_override("separation", 6)
+	banner.visible = false
+	rows.add_child(banner)
+	banner_label = _label(banner, "")
+	banner_label.add_theme_color_override("font_color", CHIP_AMBER)
+	banner_show = _button(banner, "Show this scene", _on_show_to_players)
+	banner_show.tooltip_text = "Save the scene you're editing and show it to the players."
+	banner_go = _button(banner, "Go to", _go_to_shown)
+	banner_go.tooltip_text = "Open the scene the players are on (asks first if you have unsaved changes)."
+	_update_chip()
 
 
 # The File menu in the top bar.
@@ -1101,6 +1130,45 @@ func _update_title() -> void:
 		title_label.text = t
 	if active and base_title != "":
 		get_window().title = t + " - " + base_title
+	_update_chip()
+
+
+# The status chip and the Play-mode banner: which scene is edited, which one the
+# players see. Amber with a Show button when they differ.
+func _update_chip() -> void:
+	if chip_label == null:
+		return
+	var edited := loaded_scene if loaded_scene != "" else "Untitled"
+	var state := "%s|%s|%s|%s" % [loaded_scene, shown_scene, unsaved, edit_mode]
+	if state == chip_state:
+		return
+	chip_state = state
+	var same := loaded_scene != "" and loaded_scene == shown_scene
+	chip_label.text = "Editing: %s%s  •  Players see: %s" % ["*" if unsaved else "", edited,
+			shown_scene if shown_scene != "" else "no scene"]
+	if same:
+		chip_label.remove_theme_color_override("font_color")
+	else:
+		chip_label.add_theme_color_override("font_color", CHIP_AMBER)
+	chip_show.visible = not same
+	banner.visible = not edit_mode and not same
+	if shown_scene == "":
+		banner_label.text = "Show a scene to the players first."
+		banner_go.visible = false
+	else:
+		banner_label.text = "Players are on %s. Creatures here are read-only." % shown_scene
+		banner_go.text = "Go to " + shown_scene
+		banner_go.visible = true
+
+
+# The banner's Go to: open the scene the players are on (Save / Don't save / Cancel first).
+func _go_to_shown() -> void:
+	var n := shown_scene
+	if n == "":
+		return
+	ask_save(func():
+		_status("Loading '" + n + "' ...")
+		send.call({"type": "scene-load", "name": n}))
 
 
 # The scene now is the saved state (json: as sent to the rules bot; "" = as it is now).
@@ -1188,6 +1256,7 @@ func _on_open() -> void:
 		box.add_child(open_search)
 		open_list = ItemList.new()
 		open_list.custom_minimum_size = Vector2(320, 260)
+		open_list.item_activated.connect(func(_i): open_dialog.hide(); _on_open_confirmed())  # double-click opens
 		box.add_child(open_list)
 		_button(box, "Delete...", _on_open_delete).tooltip_text = "Delete the picked scene and its triggers (asks first). The scene shown to players can't be deleted."
 		open_note = _label(box, "")
@@ -1268,6 +1337,7 @@ func _on_save_as(then_show := false) -> void:
 		save_edit.placeholder_text = "e.g. tavern"
 		save_edit.custom_minimum_size = Vector2(260, 0)
 		box.add_child(save_edit)
+		save_dialog.register_text_enter(save_edit)  # Enter saves
 		save_dialog.confirmed.connect(_on_save_as_confirmed)
 		save_dialog.canceled.connect(func(): after_save = Callable())  # cancelled: nothing waits for a save
 		ui.add_child(save_dialog)
@@ -1327,6 +1397,7 @@ func _play_marking() -> bool:
 
 func _set_edit_mode(on: bool) -> void:
 	edit_mode = on
+	_update_chip()  # the banner shows in Play mode only
 	painting = 0
 	orbit_button = 0
 	if mode_buttons.has(on):
@@ -1804,6 +1875,7 @@ func _process(delta: float) -> void:
 	if dirty_timer <= 0.0:
 		dirty_timer = DIRTY_CHECK
 		_check_unsaved()
+		_update_chip()  # shown_scene also arrives with the rules bot's positions
 	if npc_dress != "" and npc_dress != "?" and enemies.has(npc_dress):
 		# The NPC just placed has arrived: select it and open the character editor.
 		var id := npc_dress
