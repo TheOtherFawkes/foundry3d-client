@@ -172,7 +172,7 @@ func _build_panel() -> void:
 	row = _row(box, "Segment size")
 	seg_list = _options(row, ["0.25 m", "0.5 m", "1 m", "2 m"])
 	seg_list.select(1)
-	seg_list.tooltip_text = "The grid that room corners, wall ends and stairs snap to."
+	_KeyText.bind_text(seg_list, "tooltip_text", "The grid that room corners, wall ends and stairs snap to (hold {no_snap}: no snapping).")
 	row = _row(box, "Height (m)")
 	height_spin = _spin(row, 0.5, 8.0, 0.25, SceneView.WALL_HEIGHT)
 	height_spin.tooltip_text = "Wall height for new rooms and walls; with Select, changes the picked ones."
@@ -321,7 +321,7 @@ func _build_panel() -> void:
 func lev_row(box: VBoxContainer) -> void:
 	var lrow := _row(box, "Build at height (m)")
 	level_spin = _spin(lrow, 0.0, SceneView.MAX_LEVEL, 0.5, 0.0)
-	level_spin.tooltip_text = "The floor height you build on. Use 3 or more for an upper storey; connect levels with Stairs."
+	_KeyText.bind_text(level_spin, "tooltip_text", "The floor height you build on. {level_up} / {level_down}: one storey (wall height + 0.5 m) up or down; connect levels with Stairs.")
 	level_spin.value_changed.connect(func(_v): _set_level())
 	hide_above = CheckBox.new()
 	hide_above.text = "Hide what's above"
@@ -443,6 +443,17 @@ func _set_level() -> void:
 	dm._status("Building on level %.1f m." % level_spin.value)
 
 
+# PgUp / PgDn (dm_mode._scene_keys): one storey up (dir 1) or down (-1). A
+# storey is the wall height plus 0.5 m, the gap the generator leaves between
+# levels; the level box rounds it to its 0.5 m marks.
+func step_level(dir: int) -> void:
+	var to := clampf(level_spin.value + dir * (height_spin.value + 0.5), 0.0, SceneView.MAX_LEVEL)
+	if is_equal_approx(to, level_spin.value):
+		dm._status("Already on the %s level." % ("highest" if dir > 0 else "lowest"))
+		return
+	level_spin.value = to
+
+
 func _head(parent: Node, t: String) -> void:
 	var l := Label.new()
 	l.text = t
@@ -554,9 +565,9 @@ func set_help(tool: String) -> void:
 	_dw_rows()
 	match tool:
 		"stairs":
-			help.text = "Straight stairs or ramp: drag from the bottom end to the top end. Spiral: drag from the centre outwards. They rise by \"Stairs rise by\" from the build height (open the wall at the top with a door or Wall type > Opening). Right click: remove one."
+			help.text = _KeyText.fmt("Straight stairs or ramp: drag from the bottom end to the top end. Spiral: drag from the centre outwards. They rise by \"Stairs rise by\" from the build height (open the wall at the top with a door or Wall type > Opening). Hold {no_snap}: no snapping. Right click: remove one.")
 		"room":
-			help.text = _KeyText.fmt("Left drag: draw a room (Polygon: click corners, click the first again or {finish_shape} to close). Overlapping rooms merge. Right click: remove a room.")
+			help.text = _KeyText.fmt("Left drag: draw a room (Polygon: click corners, click the first again or {finish_shape} to close). Overlapping rooms merge. Hold {no_snap}: no snapping. Right click: remove a room.")
 		"doors_windows":
 			help.text = "Door: left click a wall to place a doorway, door or hidden door in the style below. Click an existing door to change its type, lock or name. Window: left click a kit wall section to put a window in it (one per section). Right click: remove the door or window. Style changes only affect what you place next (restyle a placed door with Select)."
 		"roof":
@@ -568,7 +579,7 @@ func set_help(tool: String) -> void:
 		"terrain":
 			help.text = _KeyText.fmt("Hold left: raise the ground under the brush. Hold right: lower it. Works on level 0; the first stroke makes terrain under the whole scene. {undo} undoes a stroke.")
 		"select":
-			help.text = _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs or effect ({select_add} adds). Drag on empty ground: box. Drag: move. {rotate}: turn. {delete}: delete. {group}: group.")
+			help.text = _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs or effect ({select_add} adds). Drag on empty ground: box. Drag: move (hold {no_snap}: no snapping). {rotate}: turn. {delete}: delete. {group}: group.")
 		_:
 			help.text = ""
 
@@ -593,7 +604,10 @@ func _on_time_label() -> void:
 # ---------------- Input from dm_mode ----------------
 
 func _snap(p: Vector3) -> Vector2:
-	# Rooms snap to the Segment size grid (0.5 = the grid's edges and centres).
+	# Rooms snap to the Segment size grid (0.5 = the grid's edges and centres);
+	# holding no_snap (Alt) keeps the exact point.
+	if Input.is_action_pressed("no_snap"):
+		return Rooms.snap(Vector2(p.x, p.z))
 	var st: float = SEG_STEPS[clampi(seg_list.selected, 0, 3)] if seg_list != null else 0.5
 	return Vector2(snappedf(p.x, st), snappedf(p.z, st))
 
@@ -626,7 +640,7 @@ func press(tool: String, p: Vector3, right: bool) -> void:
 				if view.remove_line(view.line_at(Vector2(p.x, p.z), 0.5)):
 					view.prune_doors()
 			else:
-				line_from = q if not Input.is_action_pressed("no_snap") else Vector2(p.x, p.z)
+				line_from = q
 		"select":
 			_select_press(p, right)
 		"stairs":
@@ -692,7 +706,7 @@ func motion(tool: String, p: Vector3) -> void:
 		else:
 			roofing = 0
 	elif tool == "walls" and line_from != null:
-		var to: Vector2 = q if not Input.is_action_pressed("no_snap") else Vector2(p.x, p.z)
+		var to: Vector2 = q
 		_show_outline(PackedVector2Array([line_from]), to, false)
 	elif tool == "select":
 		_select_motion(p)
@@ -703,7 +717,7 @@ func motion(tool: String, p: Vector3) -> void:
 func release(tool: String, p: Vector3) -> void:
 	roofing = 0
 	if tool == "walls" and line_from != null:
-		var to: Vector2 = _snap(p) if not Input.is_action_pressed("no_snap") else Vector2(p.x, p.z)
+		var to: Vector2 = _snap(p)
 		if view.add_line(line_from, to, height_spin.value, dm._new_spec("wall"), _bump(), _style()):
 			dm._status("Wall added.")
 		line_from = null
@@ -1015,7 +1029,8 @@ func _select_motion(p: Vector3) -> void:
 	var only_props := sel.all(func(x): return x["t"] == "prop")
 	var step := 0.25 if only_props else 0.5
 	var d := Vector2(p.x, p.z) - move_from
-	d = Vector2(snappedf(d.x, step), snappedf(d.y, step))
+	if not Input.is_action_pressed("no_snap"):
+		d = Vector2(snappedf(d.x, step), snappedf(d.y, step))  # no_snap (Alt) held: exact
 	_move_by(d, 0.0, Vector2.ZERO)
 
 

@@ -67,6 +67,7 @@ var cursor := "select"         # Scene mode cursor: "select", "place" or "paint"
 var build_item := "room"       # what the Place cursor places
 var cursor_bar: HBoxContainer   # the Scene mode cursors, in the top bar
 var cursor_buttons := {}
+var no_tool_button: Button      # hidden member of tool_group: pressed while the cursor is Select or Paint
 const TEX_SLOTS := ["wall", "floor", "object"]
 var tex_slots := {}            # slot -> {list, scale, turns, turn, tint}
 var pending_slot := "wall"     # which slot an uploaded texture goes to
@@ -726,25 +727,40 @@ func _set_tool(id: String) -> void:
 	elif id in ["select", "paint"]:
 		_set_cursor(id)
 	else:
+		# Picking a tool activates it at once: Place is implied (ui-rules rule 5, job J4).
 		build_item = id
-		if cursor == "place":
-			_use_tool(id)
+		if not edit_mode:
+			cursor = "place"  # Play mode: the tool is ready when Scene mode comes back
 			return
-		if tool_buttons.has(id):
-			tool_buttons[id].button_pressed = true
-		if builder != null:
-			builder.door_box.visible = id == "doors_windows" or (tool == "select" and builder.door_sel >= 0)
-		if TOOL_PANEL.has(id):
-			panels.context(TOOL_PANEL[id])
+		_set_cursor("place")
 
 
 func _set_cursor(c: String) -> void:
 	cursor = c
 	if cursor_buttons.has(c):
 		cursor_buttons[c].button_pressed = true
+	if c != "place" and no_tool_button != null:
+		no_tool_button.button_pressed = true  # no tool button looks active under Select or Paint
 	_use_tool(build_item if c == "place" else c)
-	if tool_buttons.has(build_item):
-		tool_buttons[build_item].button_pressed = true
+
+
+# Scene mode keys (ui-rules rule 8): 1 / 2 / 3 pick the Select, Place or Paint
+# cursor; PgUp / PgDn build one storey up or down. The caller checks the mode
+# and the typing guard.
+func _scene_keys(event: InputEvent) -> bool:
+	if not (event is InputEventKey and event.pressed and not event.echo):
+		return false
+	for c in ["select", "place", "paint"]:
+		if event.is_action_pressed("cursor_" + c):
+			_set_cursor(c)
+			return true
+	if event.is_action_pressed("level_up"):
+		builder.step_level(1)
+		return true
+	if event.is_action_pressed("level_down"):
+		builder.step_level(-1)
+		return true
+	return false
 
 
 # The GM's top bar, always on screen: Scene / Play, the Scene mode cursors,
@@ -774,15 +790,21 @@ func _build_top_bar() -> void:
 	row.add_child(cursor_bar)
 	cursor_bar.add_child(VSeparator.new())
 	var group := ButtonGroup.new()
-	for c in [["select", "Select", "Pick, move, turn, group and delete. {cancel} comes back here."],
-			["place", "Place", "Place the last thing you picked in a side panel. Right click removes."],
-			["paint", "Paint", "Paint walls, floors and objects with their textures. Right click copies."]]:
+	for c in [["select", "Select", "Select ({cursor_select}): pick, move, turn, group and delete. {cancel} comes back here."],
+			["place", "Place", "Place ({cursor_place}): use the last tool you picked in a side panel (picking a tool switches here). Right click removes."],
+			["paint", "Paint", "Paint ({cursor_paint}): paint walls, floors and objects with their textures. Right click copies."]]:
 		var b := _button(cursor_bar, c[1], _set_cursor.bind(c[0]))
 		InputActions.bind_text(b, "tooltip_text", c[2])
 		b.toggle_mode = true
 		b.button_group = group
 		cursor_buttons[c[0]] = b
 	cursor_buttons[cursor].button_pressed = true
+	no_tool_button = Button.new()
+	no_tool_button.toggle_mode = true
+	no_tool_button.button_group = tool_group
+	no_tool_button.visible = false
+	no_tool_button.focus_mode = Control.FOCUS_NONE
+	cursor_bar.add_child(no_tool_button)
 	row.add_child(VSeparator.new())
 	var file := MenuButton.new()
 	file.text = "File"
@@ -1195,7 +1217,7 @@ func _update_preview(screen: Vector2) -> void:
 	if tool == "objects":
 		preview.visible = false
 		if prop_drag < 0 and view.prop_at(p) < 0:
-			_show_prop_preview(_snap(p))
+			_show_prop_preview(_prop_snap(p))
 		return
 	if tool == "floor" or tool == "trigger" or tool == "checkpoint":
 		var c := _cell_of(p)
@@ -1271,6 +1293,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			and (event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN):
 		_zoom_at(event.position, 0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1)
 		_update_preview(event.position)
+	elif edit_mode and stamp == null and not InputActions.is_typing(self) and _scene_keys(event):
+		get_viewport().set_input_as_handled()
 	elif edit_mode and tool in DmBuilder.TOOLS and not InputActions.is_typing(self) \
 			and _builder_input(event):
 		get_viewport().set_input_as_handled()
@@ -2757,7 +2781,7 @@ func _build_art_ui() -> void:
 	box = _small_panel_box("dm.objects", "Objects")
 	clutter_box = box
 	tool_row(box, [
-		["objects", "Objects", "Place furniture, trees and other objects. Drag to move, " + InputActions.key_text("rotate") + " turns, Shift+wheel resizes."],
+		["objects", "Objects", InputActions.fmt("Place furniture, trees and other objects. Drag to move, {rotate} turns, Shift+wheel resizes, hold {no_snap} for no snapping.")],
 		["effect", "Effects", "Place fire, smoke, waterfalls and other effects. R turns."]])
 	effect_row = HBoxContainer.new()
 	box.add_child(effect_row)
@@ -3164,6 +3188,13 @@ func _snap(p: Vector3) -> Vector3:
 	return Vector3(snappedf(p.x, 0.25), 0, snappedf(p.z, 0.25))
 
 
+# Objects: the 0.25 grid, or where the mouse is while no_snap (Alt) is held.
+func _prop_snap(p: Vector3) -> Vector3:
+	if Input.is_action_pressed("no_snap"):
+		return Vector3(snappedf(p.x, 0.01), 0, snappedf(p.z, 0.01))
+	return _snap(p)
+
+
 func _prop_kind() -> String:
 	return prop_kind
 
@@ -3221,7 +3252,7 @@ func _object_click(p: Vector3, erase: bool) -> void:
 		return
 	if prop_drag >= 0:
 		if view.props.has(prop_drag):
-			var to := _snap(p + prop_drag_off)
+			var to := _prop_snap(p + prop_drag_off)
 			view.move_prop(prop_drag, to.x, to.z)
 		return
 	if scatter_check != null and scatter_check.button_pressed:
@@ -3236,7 +3267,7 @@ func _object_click(p: Vector3, erase: bool) -> void:
 		_name_prop(id)
 		prop_drag_off = Vector3(view.props[id]["x"], 0, view.props[id]["z"]) - p
 		return
-	var at := _snap(p)
+	var at := _prop_snap(p)
 	var nid := view.add_prop(_prop_kind(), at.x, at.z, prop_rot, prop_size.value, _spec("object"), 0, -1, -1.0, _block_choice())
 	if nid < 0:
 		_status("Too many objects in this scene.")

@@ -47,7 +47,9 @@ there. "Target" notes below say where a job moves a part.
   Objects panel, Enemies (with Play as), Triggers, Turns and Keys panels; the
   GM hotkeys and the scene's undo stack, and the GM camera (J3: middle-drag
   orbit, zoom toward the cursor, Q/E turns, F frame selection, Home reset
-  view; the right button never moves it, D3). suspend()/resume() keep the GM
+  view; the right button never moves it, D3), and the J4 Scene keys (picking a
+  tool switches to Place; 1/2/3 cursors; PgUp/PgDn one storey; Alt no
+  snapping). suspend()/resume() keep the GM
   view as it was while the GM plays a character. Target: Triggers panel,
   checkpoints and spawns move to Scene mode (D2, J15); no undo in Play mode
   (D6); File/Edit/View/Help

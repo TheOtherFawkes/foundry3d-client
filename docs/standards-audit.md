@@ -179,7 +179,7 @@ Click picks; Shift toggles; dragging on empty space draws a selection box.
 Dragging the selection moves it, snapped to 0.5 (0.25 for props). R turns it 90°.
 Del/Backspace delete. Esc deselects. Ctrl+G groups and Ctrl+Shift+G ungroups. Right-click clears the selection.
 There is no gizmo, no height move, no duplicate/copy/paste and no free placement.
-Shift also means "no snapping" for Walls (628, 694).
+Since J4, holding Alt (was Shift on Walls) turns snapping off for room corners, walls, stairs, objects and moves.
 
 Current, Play mode (dm_mode.gd:1606-1751): click, Shift and box select; drag to move; R; Del.
 
@@ -235,7 +235,7 @@ Floor: Tile, Fill walled area, or Fill empty ground.
 Terrain: hold left to raise and right to lower; level 0 only.
 Levels: "Build at height (m)" plus "Hide what's above".
 Wall type: Wall, Opening, Window, Glass, Force field, Phantom or Invisible.
-Verified P1: tool activation (Top finding 1).
+Built in J4: picking a tool (its button, or a panel list that picks it) switches the cursor to Place and starts the tool; 1/2/3 pick Select/Place/Paint; PgUp/PgDn build one storey (wall height + 0.5 m) up or down; holding Alt turns snapping off for room corners, walls, stairs, objects and moves (dm_mode.gd _set_tool, _scene_keys, _prop_snap; dm_builder.gd _snap, step_level).
 
 Convention.
 
@@ -735,7 +735,7 @@ J0	Write the decided rule changes (Appendix B) into the rulebook	none	docs/ui-ru
 J1	Action registry: named actions for all keys, typing guard in one place, Keys panel and F1 generated from it	J0	client/project.godot, new client/input_actions.gd, main.gd, dm_mode.gd, dm_builder.gd, ui_panels.gd, sheet.gd
 J2	Done. Settings screen and Game menu (Esc); rebinding saved to a file; sensitivity, invert, FOV, volumes; shortcuts match the user's key labels	J1	client/settings.gd, input_actions.gd, main.gd, dm_mode.gd, sounds.gd, scene_fx.gd
 J3	Done. GM camera standard (§1.2): middle-drag orbit only, right button never moves the camera, zoom toward the cursor, Q/E 45° turns, F frame selection, Home reset view, GM camera settings	J1	dm_mode.gd, dm_builder.gd (sel_rect), input_actions.gd, settings.gd, main.gd
-J4	Tool activation fix and 1/2/3 cursors; levels on PgUp/PgDn; Alt for no snapping	J1	dm_mode.gd (_set_tool, _set_cursor, _use_tool), dm_builder.gd
+J4	Done. Tool activation fix (picking a tool switches to Place and starts it) and 1/2/3 cursors; levels on PgUp/PgDn (one storey: wall height + 0.5 m); Alt (hold) for no snapping of room corners, walls, stairs, objects and moves	J1	dm_mode.gd (_set_tool, _set_cursor, _scene_keys, _prop_snap), dm_builder.gd (_snap, _select_motion, step_level), input_actions.gd
 J5	Selection set: duplicate, copy/paste, select all, Shift+R, frame, consistent rotation direction	J1, J3	dm_builder.gd (_select_*, _move_by, _select_key), dm_mode.gd (_gm_input, undo), scene_view.gd
 J6	File/Edit/View/Help menus, Open dialog, unsaved-changes prompt, undo labels, editing/shown status chip and banner	J1	dm_mode.gd (_build_top_bar, _on_*, undo), ui_panels.gd
 J7	Panel layout: tool palette, Inspector, Library slot, status hints; remove Main panel	J4, J6	ui_panels.gd (DEFAULTS, SLOT_DEFAULTS, menu), dm_mode.gd (_build_ui), dm_builder.gd, dm_fx.gd, dm_generator.gd
