@@ -67,7 +67,7 @@ const ROLE_WORDS := {
 const ROLE_PREFIXES := ["mixamorig:", "mixamorig_", "mixamorig", "def-", "def_", "orgs-", "bip01_", "bip01 ", "bip001 ", "j_bip_", "c_"]
 
 static var _kaykit := {}          # landmarks + rest pose of the KayKit Knight (made once)
-static var _anim_libs := {}       # "library|hips ratio" -> retargeted AnimationLibrary
+const RetargetHips := preload("res://retarget_hips.gd")   # scales the hips' movement after retargeting
 
 
 # ---------------------------------------------------------------- public
@@ -230,19 +230,15 @@ static func _bone_name(n: String) -> String:
 	return n
 
 
-# Puts a rigged model (from load_rigged) on a KayKit rig instance: fits the bones,
-# adds the mesh, and gives the AnimationPlayer animations that keep the new
-# proportions. rig_root = an instance of Knight.glb with its meshes removed.
-static func dress_rig(rig_root: Node3D, rigged: Dictionary) -> void:
+# Puts a rigged model (from load_rigged) on a KayKit rig instance: the rig keeps
+# playing the KayKit animations, and a copy of its skeleton with the model's bone
+# rests follows it (retarget) and carries the mesh. rig_root = an instance of
+# Knight.glb with its meshes removed. Returns the skeleton that carries the mesh
+# (hats and hand items go on it).
+static func dress_rig(rig_root: Node3D, rigged: Dictionary) -> Skeleton3D:
 	var sk: Skeleton3D = rig_root.find_children("*", "Skeleton3D", true, false)[0]
 	var rests: Dictionary = rigged["rests"]
-	var old_hips_y := sk.get_bone_global_rest(sk.find_bone("hips")).origin.y
-	for bn in rests:
-		var i := sk.find_bone(bn)
-		if i >= 0:
-			sk.set_bone_rest(i, rests[bn])
-	sk.reset_bone_poses()
-	var new_hips_y := sk.get_bone_global_rest(sk.find_bone("hips")).origin.y
+	var body := retarget(sk, rests)
 	var skin := Skin.new()
 	for bn in rigged["bind_order"]:
 		skin.add_named_bind(bn, rigged["binds"][bn])
@@ -250,11 +246,9 @@ static func dress_rig(rig_root: Node3D, rigged: Dictionary) -> void:
 	mi.name = "CustomBody"
 	mi.mesh = rigged["mesh"]
 	mi.skin = skin
-	sk.add_child(mi)
+	body.add_child(mi)
 	mi.skeleton = NodePath("..")
-	var players := rig_root.find_children("*", "AnimationPlayer", true, false)
-	if not players.is_empty():
-		_retarget_animations(players[0], new_hips_y / maxf(old_hips_y, 0.001))
+	return body
 
 
 # File extension check for the file dialog and drag-and-drop.
@@ -1444,33 +1438,50 @@ static func export_glb(scene: Node3D) -> PackedByteArray:
 	return doc.generate_buffer(state)
 
 
-# The KayKit animations move the hips up and down and set the shoulders' and hips'
-# offsets. Keep the new body's offsets (drop those position keys) and scale the
-# hips' movement to the new hip height.
-static func _retarget_animations(ap: AnimationPlayer, hips_ratio: float) -> void:
-	var lib_names := ap.get_animation_library_list()
-	for ln in lib_names:
-		var key := "%s|%.3f" % [ln, hips_ratio]
-		if _anim_libs.has(key):
-			ap.remove_animation_library(ln)
-			ap.add_animation_library(ln, _anim_libs[key])
-			continue
-		var lib := ap.get_animation_library(ln)
-		var copy := AnimationLibrary.new()
-		for an in lib.get_animation_list():
-			var a: Animation = lib.get_animation(an).duplicate(true)
-			for t in range(a.get_track_count() - 1, -1, -1):
-				if a.track_get_type(t) != Animation.TYPE_POSITION_3D:
-					continue
-				var bone := str(a.track_get_path(t).get_concatenated_subnames())
-				if bone == "hips":
-					for kx in a.track_get_key_count(t):
-						a.track_set_key_value(t, kx, a.track_get_key_value(t, kx) * hips_ratio)
-				elif bone != "root":
-					a.remove_track(t)
-			copy.add_animation(an, a)
-		if _anim_libs.size() > 20:
-			_anim_libs.clear()
-		_anim_libs[key] = copy
-		ap.remove_animation_library(ln)
-		ap.add_animation_library(ln, copy)
+# The animated skeleton `src` keeps its own rests and plays the animations. A copy
+# with this body's rests (bone name -> local rest) follows it through a
+# RetargetModifier3D: rotations, and moves away from the rest, so the body keeps
+# its own proportions. The hips' movement is scaled to its hip height
+# (retarget_hips.gd, after the modifier). Meshes go on the copy, which is returned.
+static func retarget(src: Skeleton3D, rests: Dictionary) -> Skeleton3D:
+	var body: Skeleton3D = src.duplicate()
+	for c in body.get_children():
+		body.remove_child(c)
+		c.free()
+	body.name = "Body"
+	for bn in rests:
+		var i := body.find_bone(str(bn))
+		if i >= 0:
+			body.set_bone_rest(i, rests[bn])
+	body.reset_bone_poses()
+	var prof := SkeletonProfile.new()
+	prof.bone_size = src.get_bone_count()
+	for i in src.get_bone_count():
+		prof.set_bone_name(i, src.get_bone_name(i))
+		var p := src.get_bone_parent(i)
+		if p >= 0:
+			prof.set_bone_parent(i, src.get_bone_name(p))
+	var mod := RetargetModifier3D.new()
+	mod.profile = prof
+	mod.enable = RetargetModifier3D.TRANSFORM_FLAG_POSITION | RetargetModifier3D.TRANSFORM_FLAG_ROTATION
+	mod.use_global_pose = false
+	src.add_child(mod)
+	mod.add_child(body)
+	var hb := find_role(body, "hips")
+	var hs := find_role(src, "hips")
+	if hb >= 0 and hs >= 0:
+		var hm := RetargetHips.new()
+		hm.body = body
+		hm.bone = body.get_bone_name(hb)
+		hm.ratio = body.get_bone_global_rest(hb).origin.y / maxf(src.get_bone_global_rest(hs).origin.y, 0.001)
+		src.add_child(hm)   # after the modifier: runs once the pose is copied
+	return body
+
+
+# The skeleton that carries the meshes: the retargeted copy when there is one.
+static func body_skeleton(root: Node) -> Skeleton3D:
+	var skels := root.find_children("*", "Skeleton3D", true, false)
+	for s in skels:
+		if s.get_parent() is RetargetModifier3D:
+			return s
+	return skels[0] if not skels.is_empty() else null

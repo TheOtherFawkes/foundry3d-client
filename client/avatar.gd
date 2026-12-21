@@ -152,10 +152,9 @@ func eye_point() -> Vector3:
 	if model == null:
 		return global_position + Vector3(0, 0.85, 0)
 	var top := model.to_global(Vector3(0, float(model.get_meta("top", 2.3)), 0))
-	var skels := model.find_children("*", "Skeleton3D", true, false)
-	if skels.is_empty():
+	var sk := Parts.AutoRig.body_skeleton(model)
+	if sk == null:
 		return Vector3(global_position.x, lerpf(global_position.y, top.y, 0.9), global_position.z)
-	var sk: Skeleton3D = skels[0]
 	var i := Parts.AutoRig.find_role(sk, "head")
 	if i < 0:
 		return Vector3(global_position.x, lerpf(global_position.y, top.y, 0.9), global_position.z)

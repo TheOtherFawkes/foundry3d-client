@@ -10,8 +10,8 @@ extends RefCounted
 #    Quaternius "Universal" family that is the Universal Animation Library).
 #  - A base is a file of the family with a mesh named "...Eyes" (a whole body:
 #    Universal Base Characters, Fantasy Races). Its skeleton gives the bone rests;
-#    the animations keep only the root and hip positions, so every body keeps its
-#    own proportions.
+#    it follows the animation file's skeleton through a RetargetModifier3D
+#    (AutoRig.retarget), so every body keeps its own proportions.
 #  - A family without such a file (Ultimate Modular Men / Women: complete
 #    characters on their own rig) gets one base per pack, and parts mix within
 #    that pack, using the pack's own animations.
@@ -89,7 +89,7 @@ static var _scenes := {}           # file path -> generated scene (kept, never i
 static var _fits := {}             # "file|mesh|clothing ids" -> fitted body mesh (_fitted)
 static var _mats := {}             # "material|tint|grow" -> material, shared
 static var _meshes := {}           # part id or "file|mesh" -> {mesh, skin} or {}
-static var _libs := {}             # "anim file|ratio" -> {library name: AnimationLibrary}
+static var _libs := {}             # anim file -> {library name: AnimationLibrary}
 static var _kaykit_hands := {}     # "l"/"r" -> {hand: Transform3D, fore: Vector3, slot: Transform3D}
 
 
@@ -562,18 +562,14 @@ static func build(look: Dictionary, hand_items: Dictionary) -> Node3D:
 	for a in inner.find_children("*", "BoneAttachment3D", true, false):
 		a.get_parent().remove_child(a)
 		a.free()
-	var ratio := 0.0               # 0 = the animations' own skeleton: use them as they are
 	if b["anim"] != b["file"]:
-		var src := _skeleton(body_src)
-		var hips := AutoRig.find_role(sk, "hips")
-		var old_y := sk.get_bone_global_rest(hips).origin.y if hips >= 0 else 1.0
-		for i in src.get_bone_count():
-			var j := sk.find_bone(src.get_bone_name(i))
-			if j >= 0:
-				sk.set_bone_rest(j, src.get_bone_rest(i))
-		sk.reset_bone_poses()
-		ratio = (sk.get_bone_global_rest(hips).origin.y if hips >= 0 else 1.0) / maxf(old_y, 0.001)
-	_use_animations(inner, sk, b["anim"], ratio)
+		# This body's rests on a copy that follows the animated skeleton (AutoRig.retarget).
+		var rests := {}
+		var body_sk := _skeleton(body_src)
+		for i in body_sk.get_bone_count():
+			rests[body_sk.get_bone_name(i)] = body_sk.get_bone_rest(i)
+		sk = AutoRig.retarget(sk, rests)
+	_use_animations(inner, b["anim"])
 	var tints: Dictionary = look.get("tint", {})
 	var top := 0.0
 	var p: Dictionary = (look.get("parts", {}) as Dictionary).duplicate()
@@ -830,40 +826,21 @@ static func _entry(file: String, mesh_name: String) -> Dictionary:
 	return _meshes[key]
 
 
-# The animations for this skeleton under the names the game plays. With another
-# body's bones (ratio > 0) only the root's and hips' positions stay (the hips'
-# height scaled), so the body keeps its own proportions.
-static func _use_animations(inner: Node, sk: Skeleton3D, anim_file: String, ratio: float) -> void:
+# The animations under the names the game plays. They stay as they are: another
+# body follows the animated skeleton (AutoRig.retarget) and keeps its proportions.
+static func _use_animations(inner: Node, anim_file: String) -> void:
 	var list := inner.find_children("*", "AnimationPlayer", true, false)
 	if list.is_empty():
 		return
 	var ap: AnimationPlayer = list[0]
-	var key := "%s|%.3f" % [anim_file, ratio]
+	var key := anim_file
 	if not _libs.has(key):
-		var keep := {}
-		for i in sk.get_bone_count():
-			if sk.get_bone_parent(i) < 0:
-				keep[sk.get_bone_name(i)] = true
-		var hips := AutoRig.find_role(sk, "hips")
-		var hips_name := sk.get_bone_name(hips) if hips >= 0 else ""
 		var made := {}
 		for ln in ap.get_animation_library_list():
 			var lib := ap.get_animation_library(ln)
 			var copy := AnimationLibrary.new()
 			for an in lib.get_animation_list():
-				var a: Animation = lib.get_animation(an)
-				if ratio > 0.0:
-					a = a.duplicate(true)
-					for t in range(a.get_track_count() - 1, -1, -1):
-						if a.track_get_type(t) != Animation.TYPE_POSITION_3D:
-							continue
-						var bone := str(a.track_get_path(t).get_concatenated_subnames())
-						if bone == hips_name:
-							for k in a.track_get_key_count(t):
-								a.track_set_key_value(t, k, a.track_get_key_value(t, k) * ratio)
-						elif not keep.has(bone):
-							a.remove_track(t)
-				copy.add_animation(an, a)
+				copy.add_animation(an, lib.get_animation(an))
 			made[ln] = copy
 		# The game's names, on the library that has the animations.
 		for ln in made:

@@ -306,7 +306,7 @@ static func build(look: Dictionary) -> Node3D:
 	# Until it has downloaded, the character shows with the parts instead.
 	var custom := CustomModels.get_rigged(str(look.get("model", "")))
 	if not custom.is_empty():
-		AutoRig.dress_rig(root, custom)
+		skel = AutoRig.dress_rig(root, custom)
 		if tints.has("body"):
 			var mi: MeshInstance3D = skel.get_node("CustomBody")
 			var tint := Color.html(str(tints["body"]))
@@ -346,10 +346,9 @@ static func build(look: Dictionary) -> Node3D:
 # the next bone down gets the opposite scale where only one part should change
 # (longer arms, same hands). The animations never key scale, so this stays.
 static func apply_shape(root: Node, shape: Dictionary) -> void:
-	var skels := root.find_children("*", "Skeleton3D", true, false)
-	if skels.is_empty():
+	var sk := AutoRig.body_skeleton(root)
+	if sk == null:
 		return
-	var sk: Skeleton3D = skels[0]
 	var g := func(k: String) -> float: return float(shape.get(k, 1.0))
 	var chest: float = g.call("chest")
 	var hips: float = g.call("hips")
@@ -377,10 +376,9 @@ static func leg_lift(root: Node, shape: Dictionary) -> float:
 	var legs := float(shape.get("legs", 1.0))
 	if absf(legs - 1.0) < 0.001:
 		return 0.0
-	var skels := root.find_children("*", "Skeleton3D", true, false)
-	if skels.is_empty():
+	var sk := AutoRig.body_skeleton(root)
+	if sk == null:
 		return 0.0
-	var sk: Skeleton3D = skels[0]
 	var up := AutoRig.find_role(sk, "upperleg.l")
 	var foot := AutoRig.find_role(sk, "foot.l")
 	if up < 0 or foot < 0:
