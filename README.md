@@ -21,7 +21,7 @@ What works so far: players log into Foundry from the Godot client as their own p
 ## Playing
 
 1. Start the game (a build, or Godot 4.8: Import `client/project.godot`, Play).
-2. **GM:** press **Join as GM**, paste the Foundry URL, Connect. The game finds the bot user and your GM user, starts the rules bot itself and logs you in. The first time, check the two users and type their passwords; they are remembered on this computer (`launch.cfg` in Godot's user folder) and later joins go straight in. The bot stops when you close the game. Its output is in `rules-bot.log` in the same user folder. If you already run the bot by hand (`npm start` with a `config.json`), the game just uses it.
+2. **GM:** press **Join as GM**, paste the Foundry URL, Connect. The game finds the bot user and your GM user, starts the rules bot itself and logs you in. The first time, check the two users and type their passwords; they are remembered on this computer (`launch.cfg` in Godot's user folder) and later joins go straight in. The bot stops when you close the game. Its output is in `rules-bot.log` in the same user folder. Updates to the game or the bot take effect the next time you start the game; there is nothing to restart by hand. (Developers only: a bot already started by hand with `npm start` and a `config.json` is used as is.)
 3. **Player:** press **Join as Player**, paste the URL, Connect, pick your user (only player users are listed), type its password if it has one, and Join.
 4. The rules bot must sit in a `rules-bot` folder next to the game (the builds include it) or beside `client/` when run from Godot.
 5. Click the Test buttons to roll Strength, Agility, Presence or Toughness.
@@ -59,7 +59,6 @@ The **Main** panel in Build mode holds **Select** (the default tool; Esc always 
 - **Undo:** Ctrl+Z undoes the last change to the map (up to 40 steps); Ctrl+Y or Ctrl+Shift+Z redoes.
 - **Play mode** Main panel: Select (enemies), buttons for Enemies, Foundry content, Triggers and Turns. The **Triggers** panel has the Trigger zone, Checkpoint and Spawn point tools and a Save button.
 - **Four windows:** the DM's screen has four side windows. Window 1 (top left) is automatic: it shows the panel for what you're doing (the tool you pick, the Main panel button you press, what you click with Select). Pick what windows 2-4 show from the menu in their title bar; your choice is kept.
-- Restart the bot after updating.
 
 ## Map generator (DM)
 
@@ -67,7 +66,7 @@ Press **Generator** in the Main panel (Build mode). Pick a **Kind**: a dungeon, 
 
 ## Spawn point and rejoining
 
-Use the **Spawn point** tool (Game logic) to click where players start; save the scene. Showing a different scene sends everyone to its spawn point. A player who rejoins starts exactly where they last stood (the game keeps that exact spot, not Foundry's token position). If that spot is no longer inside the level (the scene was changed), they go to the last checkpoint they reached, else to the spawn point. Restart the bot after updating.
+Use the **Spawn point** tool (Game logic) to click where players start; save the scene. Showing a different scene sends everyone to its spawn point. A player who rejoins starts exactly where they last stood (the game keeps that exact spot, not Foundry's token position). If that spot is no longer inside the level (the scene was changed), they go to the last checkpoint they reached, else to the spawn point.
 
 ## Light, darkness and sound (DM)
 
@@ -81,7 +80,7 @@ Name an object in **Clutter** (click it with the Object tool, type a name). Scri
 
 ## Maps from an AI
 
-**LLM.md** explains the scene format, the generator and scripts for any AI. Drop the JSON files it writes into `rules-bot/import/`; they're saved next time you enter Build mode. Restart the bot after updating.
+**LLM.md** explains the scene format, the generator and scripts for any AI. Drop the JSON files it writes into `rules-bot/import/`; they're saved next time you enter Build mode.
 
 ## Doors, wall pieces and levels (DM)
 
@@ -100,7 +99,6 @@ In Play mode the **Foundry content** panel lists the items and creatures in your
 - **DM:** press **Tab** for Play mode. The **Enemies** panel on the right only works while you have the scene the players see loaded (Load it, then Show it). Pick a kind and choose **Place**, then click squares. With **Select / drag** you click an enemy to select it and drag it to move it. **R** turns it, and **Delete** removes it. **Duplicate** puts a copy next to it. **Generate** scatters the chosen number over free floor squares. **Set HP** changes its health, and **Remove all enemies** needs two clicks. The attack list lets you **Undo** a player's attack, which gives back the HP it took.
 - Each enemy kind is a Mörk Borg creature in Foundry's "3D Enemies" folder. Edit it there to change the stats of enemies you place afterwards.
 - **Players:** click an enemy to attack it with your equipped weapon (melee: stand next to it; ranged: any distance in sight). Foundry rolls it by Mörk Borg's rules and posts it in chat. Bows and crossbows shoot arrows, guns shoot bullets and slings throw stones; misses fly past. The enemy bleeds, blocks or falls when the blow lands, and dead enemies stay down.
-- Restart the bot after updating: these features need the new `rules-bot` files.
 
 ## Running enemies (DM)
 
@@ -150,7 +148,6 @@ In Play mode the **Foundry content** panel lists the items and creatures in your
 - **Floor tool** (Floor squares): **Squares** paints floor squares with the brush; **Fill a walled area** floors everything inside the walls you click in; **Fill empty ground** lays ground (e.g. grass) in a box you drag, only where there is no floor yet. Right click removes the filled area under the mouse.
 - **Object** tool: pick an object (tables, beds, barrels, doors, pillars, trees, rocks, plants and more) and click to place it. Drag to move, right click removes, **R** turns it, **Shift+wheel** resizes. Furniture, trees and rocks block walking.
 - **Your own textures and sounds:** press **From my computer...** next to the texture list (or **Sound from my computer...** in Light & sound) and pick a .png, .jpg or .webp picture (or an .ogg, .mp3 or .wav sound). The game saves it in Foundry (`foundry3d-textures` / `foundry3d-sounds`) and players download it automatically. Files already in those folders show up too.
-- Restart the bot after updating, so saved scenes keep textures and objects.
 
 ## Your character's look
 
@@ -168,7 +165,7 @@ Press **V**, then on the Parts tab **Import 3D model...** (or drop the file on t
 - Arms held against the body or a long robe make the guess worse; the editor says so.
 - Very detailed models are simplified to about 40,000 triangles and textures shrunk to 512 pixels, so the shared file stays under 8 MB.
 - The hat, back and hand items still work; the Body colour tints the whole model.
-- **Save** sends the model to Foundry (data folder `foundry3d-models/`), and every other player downloads it once. Restart the rules bot after updating.
+- **Save** sends the model to Foundry (data folder `foundry3d-models/`), and every other player downloads it once.
 
 ## Moving and hiding panels
 
@@ -179,7 +176,7 @@ Press **V**, then on the Parts tab **Import 3D model...** (or drop the file on t
 ## If something goes wrong
 
 - **"No game world is running"**: launch the world in Foundry.
-- **"The rules bot didn't answer"**: start the bot, and check that the foundry3d module is enabled in the world.
+- **"The rules bot didn't answer"**: check `rules-bot.log`, and check that the foundry3d module is enabled in the world.
 - **The bot stops at startup**: read its message. Usual causes: wrong name or password in `config.json`, the bot user isn't a Gamemaster, it's already logged in elsewhere, or the foundry3d module isn't enabled.
 - **"Foundry refused to save the scene"**: the bot's Gamemaster user needs Foundry's file upload permission (Gamemasters have it by default).
 - **A user shows "(already logged in)"**: that user is logged in somewhere else, for example in a browser. Log it out there first.
