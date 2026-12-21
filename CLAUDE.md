@@ -151,6 +151,7 @@ A zone placed by the DM. When a specific entity, or one of a chosen selection of
 - Keep builds minimal and step by step, against observed behaviour. Don't solve problems before they exist.
 - An instance given a job number (J# from `docs/standards-audit.md`) builds that job only and never goes beyond it: no later job, not even part of one. Ideas for later jobs go in its report.
 - Feedback and change requests are queued for the next build. Don't produce a new build until told to go, and never a whole build for one minor fix.
+- **Always check for prebuilt tools first** (owner, 2026-12-21): before building any system from scratch, check Godot's built-in classes, the Godot Asset Library, npm and GitHub for an openly licensed tool that does it (MIT, Apache-2.0, BSD or CC0; Godot 4.8, Compatibility renderer, Windows + Linux, no extra ports). Propose it with its licence and link; build our own only when nothing fits, and say why. `docs/reuse-audit.md` lists what was already checked.
 
 ## 13. Suggested first build (proposed)
 
