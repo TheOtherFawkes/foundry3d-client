@@ -160,6 +160,8 @@ func _init() -> void:
 
 
 func clear() -> void:
+	_load_gen += 1
+	_end_load()
 	spawn = null
 	lighting = {"on": 0, "amb": "dark"}
 	lights = []
@@ -192,9 +194,10 @@ func clear() -> void:
 	walls.clear()
 	effects.clear()
 	props.clear()
-	if _mats.size() > 200:
-		_mats.clear()
-		_waiting.clear()
+	# A new scene builds its own materials: the old ones (and the textures only
+	# they used) are let go.
+	_mats.clear()
+	_waiting.clear()
 
 
 func to_data() -> Dictionary:
@@ -333,8 +336,16 @@ static func _style(v) -> String:
 
 
 # Replaces the scene with `data`, skipping anything malformed.
-func load_data(data: Dictionary) -> void:
+func load_data(data: Dictionary) -> bool:
 	clear()
+	var lg := _load_gen
+	scene_loading = true
+	_slice_start = Time.get_ticks_usec()
+	_load_done = 0
+	_load_total = 1
+	for k in ["floors", "walls", "props", "roofs", "effects"]:
+		if data.get(k) is Array:
+			_load_total += data[k].size()
 	var palette := []
 	var p_list = data.get("textures", [])
 	if p_list is Array:
@@ -350,11 +361,17 @@ func load_data(data: Dictionary) -> void:
 		for f in f_list:
 			if f is Array and f.size() >= 2 and _is_num(f[0]) and _is_num(f[1]):
 				add_floor(roundi(float(f[0])), roundi(float(f[1])), spec_at.call(f, 2))
+			await _slice()
+			if lg != _load_gen:
+				return false
 	if w_list is Array:
 		for w in w_list:
 			if w is Array and w.size() >= 3 and _is_num(w[0]) and _is_num(w[1]) \
 					and (str(w[2]) == "x" or str(w[2]) == "z"):
 				add_wall(snappedf(float(w[0]), 0.5), snappedf(float(w[1]), 0.5), str(w[2]), spec_at.call(w, 3))
+			await _slice()
+			if lg != _load_gen:
+				return false
 	var o_list = data.get("props", [])
 	if o_list is Array:
 		for o in o_list:
@@ -372,11 +389,17 @@ func load_data(data: Dictionary) -> void:
 					props[pid]["t"] = true
 				if pid >= 0 and o.size() >= 10 and o[9] is String:
 					props[pid]["name"] = str(o[9]).strip_edges().left(40)
+			await _slice()
+			if lg != _load_gen:
+				return false
 	var r_list = data.get("roofs", [])
 	if r_list is Array:
 		for r in r_list:
 			if r is Array and r.size() >= 2 and _is_num(r[0]) and _is_num(r[1]):
 				add_roof(roundi(float(r[0])), roundi(float(r[1])), spec_at.call(r, 2))
+			await _slice()
+			if lg != _load_gen:
+				return false
 	var rm_list = data.get("rooms", [])
 	if rm_list is Array:
 		for r in rm_list.slice(0, MAX_ROOMS):
@@ -472,7 +495,9 @@ func load_data(data: Dictionary) -> void:
 		var t := Terrain.new()
 		if t.load_dict(tr):
 			terrain = t
-	rebuild_rooms()
+	await rebuild_rooms(true)
+	if lg != _load_gen:
+		return false
 	var sk = data.get("sky")
 	set_sky(sk if sk is Dictionary else {})
 	var sp = data.get("spawn")
@@ -500,6 +525,27 @@ func load_data(data: Dictionary) -> void:
 					and Effects.SCENE_EFFECTS.has(str(e[2])):
 				var rot := float(e[3]) if e.size() >= 4 and _is_num(e[3]) else 0.0
 				add_effect(roundi(float(e[0])), roundi(float(e[1])), str(e[2]), rot)
+			await _slice()
+			if lg != _load_gen:
+				return false
+	_release_unused_models()
+	_end_load()
+	return true
+
+
+# A scene was loaded: cached models it doesn't use are freed (models.gd), and
+# with them the shared textures nothing else uses.
+func _release_unused_models() -> void:
+	var keep := {}
+	for o in props.values():
+		if Models.is_kind(str(o["kind"])):
+			keep[str(o["kind"])] = true
+	var kits := false
+	for list in [rooms, lines]:
+		for r in list:
+			if Models.is_kit(str(r.get("st", ""))):
+				kits = true
+	Models.release_unused(keep, kits)
 
 
 func _level(v) -> float:
@@ -1157,6 +1203,46 @@ func room_wall_hit(from: Vector3, dir: Vector3) -> Dictionary:
 
 # Rebuild once at the end of this frame (drags call this many times).
 var _rebuild_queued := false
+const BUILD_BUDGET_MS := 4       # a scene load builds this long per frame, then waits a frame
+var scene_loading := false       # true while a scene load is still building (main stops walking meanwhile)
+var _load_gen := 0               # every load_data / clear() gets a new number: an older load stops
+var _build_gen := 0              # every rebuild_rooms gets a new number: an older sliced one stops
+var _slice_start := 0            # usec when this frame's share of building began
+var _load_total := 1             # items the load builds (for the percent)
+var _load_done := 0
+var _load_label: CanvasLayer = null
+
+
+# One item of a scene load is built: once BUILD_BUDGET_MS is used up, wait a frame.
+func _slice() -> void:
+	_load_done += 1
+	if Time.get_ticks_usec() - _slice_start < BUILD_BUDGET_MS * 1000:
+		return
+	_show_load_progress()
+	await get_tree().process_frame
+	_slice_start = Time.get_ticks_usec()
+
+
+func _show_load_progress() -> void:
+	if _load_label == null:
+		_load_label = CanvasLayer.new()
+		_load_label.layer = 100
+		var l := Label.new()
+		l.set_anchors_preset(Control.PRESET_FULL_RECT)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		l.add_theme_constant_override("outline_size", 6)
+		_load_label.add_child(l)
+		add_child(_load_label)
+	(_load_label.get_child(0) as Label).text = "Loading scene ... %d%%" % mini(99, int(100.0 * _load_done / maxi(_load_total, 1)))
+
+
+func _end_load() -> void:
+	scene_loading = false
+	if _load_label != null:
+		_load_label.queue_free()
+		_load_label = null
 
 
 func request_rebuild() -> void:
@@ -1172,7 +1258,9 @@ func _queued_rebuild() -> void:
 
 # Rebuilds every room mesh from `rooms` and `doors`. Each level (height) merges
 # its own rooms; its meshes go under their own node, so the DM can hide levels.
-func rebuild_rooms() -> void:
+func rebuild_rooms(sliced := false) -> void:
+	_build_gen += 1
+	var gen := _build_gen
 	_span_edges = {}
 	for n in _room_root.get_children():
 		_room_root.remove_child(n)
@@ -1218,6 +1306,8 @@ func rebuild_rooms() -> void:
 	_kit_door_ends = []
 	_kit_posts = {}
 	_collect_corners()
+	if sliced:
+		_load_total += shapes.size() + lines.size() + level_list.size() + ramps.size()
 	for s in shapes:
 		_build_y = s["y"]
 		_cur_root = _level_root(_build_y)
@@ -1233,6 +1323,10 @@ func rebuild_rooms() -> void:
 			for i in ring.size():
 				_build_edge(ring[i], ring[(i + 1) % ring.size()], room["w"], float(room["h"]), ["room", s["room"]],
 						bump, seed, corner_normals, s)
+		if sliced:
+			await _slice()
+			if gen != _build_gen:
+				return
 	# Straight walls drawn on their own. Where one runs along a room's wall or
 	# an earlier line wall, only one wall is built there (two in one spot flicker).
 	for li in lines.size():
@@ -1243,6 +1337,10 @@ func rebuild_rooms() -> void:
 		if keep.is_empty():
 			continue
 		_build_edge(ln["a"], ln["b"], ln["w"], float(ln["h"]), ["line", li], ln["b2"], Bumpy.seed_of(ln["a"]), {}, {}, keep)
+		if sliced:
+			await _slice()
+			if gen != _build_gen:
+				return
 	_build_grounds()
 	_build_terrain()
 	# Roofs cover the rooms marked "roof" (merged per level, cuts included).
@@ -1278,10 +1376,24 @@ func rebuild_rooms() -> void:
 			mi.visible = roofs_visible
 			mi.position.y = y
 			_cur_root.add_child(mi)
+		if sliced:
+			await _slice()
+			if gen != _build_gen:
+				return
+	if sliced:
+		_load_total += _door_builds.size()
 	for db in _door_builds:
 		_build_door(db)
+		if sliced:
+			await _slice()
+			if gen != _build_gen:
+				return
 	for ri in ramps.size():
 		_build_ramp(ramps[ri])
+		if sliced:
+			await _slice()
+			if gen != _build_gen:
+				return
 	_build_y = 0.0
 	_cur_root = _room_root
 	_add_marks()

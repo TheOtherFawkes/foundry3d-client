@@ -514,7 +514,8 @@ func on_message(msg: Dictionary) -> void:
 				_status("That scene file is damaged.")
 				return
 			var loaded := str(msg.get("name", ""))
-			view.load_data(data)
+			if not await view.load_data(data):
+				return
 			_set_logic(msg.get("logic", {}))
 			loaded_scene = loaded
 			_mark_saved()  # the opened scene is the saved state
@@ -2387,7 +2388,8 @@ func sync_loot() -> void:
 # (the same steps as an undo restoring a snapshot).
 func restore_view(data: Dictionary, level: float) -> void:
 	builder.clear_selection()
-	view.load_data(data)
+	if not await view.load_data(data):
+		return
 	view.edit_level = level
 	builder.sync_sky()
 	fx_panel.sync()
@@ -4256,7 +4258,8 @@ func undo_step(redo: bool) -> void:
 	to.append(cur)
 	var level := view.edit_level
 	builder.clear_selection()
-	view.load_data(snap["scene"])
+	if not await view.load_data(snap["scene"]):
+		return
 	view.edit_level = level
 	_set_logic(snap["logic"])
 	builder.sync_sky()
@@ -4297,8 +4300,7 @@ func _stamp_input(event: InputEvent) -> bool:
 			var p = _ground_point(event.position)
 			if p != null:
 				undo_mark("Place building")
-				_place_stamp(Vector2(snappedf(p.x, 0.5), snappedf(p.z, 0.5)))
-				undo_commit()
+				_place_stamp(Vector2(snappedf(p.x, 0.5), snappedf(p.z, 0.5)))  # commits the undo step once built
 			return true
 	return false
 
@@ -4408,12 +4410,14 @@ func _place_stamp(at: Vector2) -> void:
 		no[8] = y
 		data["props"].append(no)
 	builder.clear_selection()
-	view.load_data(data)
+	if not await view.load_data(data):
+		return
 	view.edit_level = y
 	builder.sync_sky()
 	fx_panel.sync()
 	_redraw_logic()
 	_status("Building placed (locked together: Select moves it as one). Click again for another; right click or %s stops." % InputActions.key_text("cancel"))
+	undo_commit()
 
 
 # The "Fill empty ground" box while it's dragged (whole squares).

@@ -112,6 +112,12 @@ static var _specs := {}         # style -> the pieces and materials it uses (kit
 static var _kit_mats := {}      # material name -> Material from the kit, or null
 static var _hidden: StandardMaterial3D
 static var _lumber := {}        # "post" / "diag_l" / "diag_r" -> the timber part as its own node, or null
+# Model textures: each image file is loaded once and shared by every model that
+# uses it (a kit's 2048 x 2048 trim sheet was loaded once per piece before). The
+# longest side follows Graphics quality (main.gd sets it: 512 / 1024 / 2048).
+# Held weakly: a texture is freed as soon as no model uses it any more.
+static var texture_side := 1024
+static var _shared := {}        # "image file@side" -> WeakRef to the shared texture
 
 
 # True for a well-formed model kind ("asset:<library>/<path>").
@@ -188,6 +194,85 @@ static func forget_missing() -> void:
 		if _lumber[k] == null:
 			_lumber.erase(k)
 	_list = null
+
+
+# A scene was loaded (scene_view.gd): cached models of kinds it doesn't use are
+# freed, and the kit pieces too when it has no kit walls. Their shared textures
+# go with them (held weakly), so VRAM drops when a big map is followed by a small one.
+static func release_unused(keep: Dictionary, kits_used: bool) -> void:
+	for k in _cache.keys():
+		if keep.has(k):
+			continue
+		var info: Dictionary = _cache[k]
+		if not info.is_empty() and info["scene"] is Node:
+			(info["scene"] as Node).free()
+		_cache.erase(k)
+	if kits_used:
+		return
+	for k in _raws:
+		if _raws[k] is Node:
+			(_raws[k] as Node).free()
+	_raws.clear()
+	for k in _lumber:
+		if _lumber[k] is Node:
+			(_lumber[k] as Node).free()
+	_lumber.clear()
+	_kit_mats.clear()
+	_kit_ok.clear()
+
+
+# The one texture of an image file at the current size, with mipmaps; null if it can't be read.
+static func shared_texture(path: String) -> Texture2D:
+	var key := "%s@%d" % [path, texture_side]
+	var held = _shared[key].get_ref() if _shared.has(key) else null
+	if held != null:
+		return held
+	var img := Image.load_from_file(path)
+	if img == null or img.is_empty():
+		return null
+	if img.is_compressed():
+		img.decompress()
+	var side := maxi(img.get_width(), img.get_height())
+	if side > texture_side:
+		var k := float(texture_side) / side
+		img.resize(maxi(1, int(img.get_width() * k)), maxi(1, int(img.get_height() * k)), Image.INTERPOLATE_LANCZOS)
+	if not img.has_mipmaps():
+		img.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(img)
+	_shared[key] = weakref(tex)
+	return tex
+
+
+# Every texture of a loaded file's materials (images inside the file too) made at
+# most the current size, with mipmaps. Shared textures (shared_texture) already are.
+static func limit_textures(state: GLTFState) -> void:
+	var done := {}  # texture -> its limited copy (one image can fill several slots)
+	for wr in _shared.values():
+		var s = wr.get_ref()
+		if s != null:
+			done[s] = s
+	for m in state.get_materials():
+		if not m is BaseMaterial3D:
+			continue
+		for slot in BaseMaterial3D.TEXTURE_MAX:
+			var t: Texture2D = (m as BaseMaterial3D).get_texture(slot)
+			if t == null:
+				continue
+			if not done.has(t):
+				done[t] = t
+				var img := t.get_image()
+				if img != null and not img.is_empty():
+					if img.is_compressed():
+						img.decompress()
+					var side := maxi(img.get_width(), img.get_height())
+					if side > texture_side or not img.has_mipmaps():
+						if side > texture_side:
+							var k := float(texture_side) / side
+							img.resize(maxi(1, int(img.get_width() * k)), maxi(1, int(img.get_height() * k)), Image.INTERPOLATE_LANCZOS)
+						if not img.has_mipmaps():
+							img.generate_mipmaps()
+						done[t] = ImageTexture.create_from_image(img)
+			(m as BaseMaterial3D).set_texture(slot, done[t])
 
 
 # Every clutter model in the libraries' index.json files (not hidden ones, not
@@ -589,22 +674,102 @@ static func _read(path: String) -> Node3D:
 	var ext := path.get_extension().to_lower()
 	if ext == "obj":
 		return _obj_scene(path)
-	var doc: GLTFDocument
-	var state: GLTFState
-	if ext == "fbx":
-		doc = FBXDocument.new()
-		state = FBXState.new()
-	else:
+	var doc: GLTFDocument = null
+	var state: GLTFState = null
+	if ext == "gltf":
+		# Its image files load once and are shared with every other model (_append_shared).
 		doc = GLTFDocument.new()
 		state = GLTFState.new()
-	if doc.append_from_file(path, state) != OK:
-		return null
+		if not _append_shared(doc, state, path):
+			doc = null
+	if doc == null:
+		# .glb / .fbx (images inside the file), or a .gltf that can't share: its own copies.
+		if ext == "fbx":
+			doc = FBXDocument.new()
+			state = FBXState.new()
+		else:
+			doc = GLTFDocument.new()
+			state = GLTFState.new()
+		if doc.append_from_file(path, state) != OK:
+			return null
 	var root = doc.generate_scene(state)
 	if root is Node3D:
 		return root
 	if root != null:
 		root.free()
 	return null
+
+
+# Reads a .gltf whose images are files next to it without decoding them: each
+# image is swapped for a tiny placeholder (a different one each, so none are
+# merged), then every material's placeholder textures are replaced by the shared
+# texture of that image file (shared_texture). False when the file can't be
+# handled this way (no image files, or a load error; a missing image file only
+# leaves its slots empty): the caller then loads it the plain way.
+static func _append_shared(doc: GLTFDocument, state: GLTFState, path: String) -> bool:
+	var j = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not j is Dictionary or not j.get("images") is Array:
+		return false
+	var images: Array = j["images"]
+	var files: Array = []
+	var missing := {}  # image index -> true: its file isn't there, so its slots stay empty
+	for i in images.size():
+		var img = images[i]
+		var uri := str(img.get("uri", "")) if img is Dictionary else ""
+		var file := "" if uri == "" or uri.begins_with("data:") else path.get_base_dir().path_join(uri.uri_decode())
+		if file != "" and not FileAccess.file_exists(file):
+			push_warning("Missing image " + file + " in " + path)
+			missing[i] = true
+		files.append(file)
+		if file != "":
+			img["uri"] = _placeholder(i)
+			img["mimeType"] = "image/png"  # the placeholder is a PNG: a declared "image/jpeg" made Godot decode it as JPEG
+	if not files.any(func(f): return f != ""):
+		return false
+	# Its binary buffers go into the data itself (as the server's copies already
+	# are): parsed from a buffer, Godot looked for them one folder too high
+	# ("Binary file not found: .../clutter/X.bin" for .../clutter/<pack>/X.bin).
+	if j.get("buffers") is Array:
+		for b in j["buffers"]:
+			var buri := str(b.get("uri", "")) if b is Dictionary else ""
+			if buri == "" or buri.begins_with("data:"):
+				continue
+			var bin := path.get_base_dir().path_join(buri.uri_decode())
+			if not FileAccess.file_exists(bin):
+				return false
+			b["uri"] = "data:application/octet-stream;base64," + Marshalls.raw_to_base64(FileAccess.get_file_as_bytes(bin))
+	# Images inside the data (our placeholders) stay in memory: no files are written.
+	state.set("handle_binary_image", 3)
+	state.set("handle_binary_image_mode", 3)
+	if doc.append_from_buffer(JSON.stringify(j, "", false, true).to_utf8_buffer(), path.get_base_dir(), state) != OK:
+		return false
+	var loaded := state.get_images()
+	var swap := {}
+	for i in files.size():
+		if files[i] == "":
+			continue
+		if missing.has(i):
+			if i < loaded.size() and loaded[i] != null:
+				swap[loaded[i]] = null
+			continue
+		var shared := shared_texture(files[i])
+		if shared == null or i >= loaded.size() or loaded[i] == null:
+			return false
+		swap[loaded[i]] = shared
+	for m in state.get_materials():
+		if m is BaseMaterial3D:
+			for slot in BaseMaterial3D.TEXTURE_MAX:
+				var t: Texture2D = (m as BaseMaterial3D).get_texture(slot)
+				if t != null and swap.has(t):
+					(m as BaseMaterial3D).set_texture(slot, swap[t])
+	return true
+
+
+# A 1 x 1 PNG as a data URI, its colour made from i so every image of a file differs.
+static func _placeholder(i: int) -> String:
+	var img := Image.create_empty(1, 1, false, Image.FORMAT_RGBA8)
+	img.set_pixel(0, 0, Color8(i % 256, (i / 256) % 256, 128, 255))
+	return "data:image/png;base64," + Marshalls.raw_to_base64(img.save_png_to_buffer())
 
 
 # An .obj (and its .mtl colours) as one mesh, read with auto_rig.gd's reader.

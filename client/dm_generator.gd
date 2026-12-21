@@ -342,7 +342,8 @@ func _generate() -> void:
 	data["sky"] = dm.view.sky.duplicate()
 	dm.undo_mark("Generate map")
 	dm.builder.clear_selection()
-	dm.view.load_data(data)
+	if not await dm.view.load_data(data):
+		return
 	dm.builder.sync_sky()
 	dm.fx_panel.sync()
 	dm._redraw_logic()

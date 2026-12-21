@@ -34,7 +34,7 @@ var session := ""              # set by main: our Foundry session cookie
 var loading := {}              # file id -> true while downloading
 var failed := {}               # file id -> true when it couldn't be loaded
 
-static var _cache := {}        # "id|turns" -> Texture2D
+static var _cache := {}        # "id|turns" / "id|icon" -> WeakRef to the Texture2D (freed once nothing shows it)
 static var _images := {}       # id -> Image (unturned)
 static var _library = null     # library texture id -> {"path", "category", "hidden"}, read once
 
@@ -90,8 +90,9 @@ static func spec_key(spec: Dictionary) -> String:
 # a file starts downloading and null comes back (texture_loaded fires later).
 func get_texture(id: String, turns := 0) -> Texture2D:
 	var key := "%s|%d" % [id, turns]
-	if _cache.has(key):
-		return _cache[key]
+	var held = _cache[key].get_ref() if _cache.has(key) else null
+	if held != null:
+		return held
 	var img: Image = _images.get(id)
 	if img == null:
 		if id.begins_with("file:"):
@@ -118,7 +119,7 @@ func get_texture(id: String, turns := 0) -> Texture2D:
 		turned = turned.duplicate()
 		turned.generate_mipmaps()
 	var tex := ImageTexture.create_from_image(turned)
-	_cache[key] = tex
+	_cache[key] = weakref(tex)
 	return tex
 
 
@@ -129,14 +130,20 @@ func _download(id: String) -> void:
 	if not is_valid_file(file):
 		failed[id] = true
 		return
+	var ac = AssetCache.instance
+	if ac == null:
+		failed[id] = true
+		return
 	loading[id] = true
-	var http := HTTPRequest.new()
-	add_child(http)
-	http.request_completed.connect(func(result, code, _h, body: PackedByteArray):
-		http.queue_free()
+	var key := "files/" + FOLDER + "/" + file
+	var use := func():
 		loading.erase(id)
+		var local: String = ac.local_path(key)
+		var body := PackedByteArray()
+		if local != "" and FileAccess.file_exists(local):
+			body = FileAccess.get_file_as_bytes(local)
 		var img: Image = null
-		if result == HTTPRequest.RESULT_SUCCESS and code == 200:
+		if not body.is_empty():
 			img = Image.new()
 			var ext := file.get_extension().to_lower()
 			var err := ERR_FILE_UNRECOGNIZED
@@ -150,7 +157,7 @@ func _download(id: String) -> void:
 				img = null
 		if img == null:
 			failed[id] = true
-			push_warning("Could not load texture %s (error %d)" % [file, code])
+			push_warning("Could not load texture %s" % file)
 			return
 		var side := maxi(img.get_width(), img.get_height())
 		if side > MAX_SIDE:
@@ -158,12 +165,9 @@ func _download(id: String) -> void:
 			img.resize(maxi(1, int(img.get_width() * k)), maxi(1, int(img.get_height() * k)))
 		img.convert(Image.FORMAT_RGBA8)
 		_images[id] = img
-		texture_loaded.emit(id))
-	var url := base_url + "/" + FOLDER + "/" + file.uri_encode()
-	if http.request(url, PackedStringArray(["Cookie: session=" + session])) != OK:
-		http.queue_free()
-		loading.erase(id)
-		failed[id] = true
+		texture_loaded.emit(id)
+	if not ac.ensure([key], use):
+		use.call()
 
 
 # A library texture missing here: the asset cache downloads it from Foundry.
@@ -183,15 +187,16 @@ func _fetch_library(id: String) -> void:
 # A small square picture of a texture, for lists.
 func icon(id: String) -> Texture2D:
 	var key := "%s|icon" % id
-	if _cache.has(key):
-		return _cache[key]
+	var held = _cache[key].get_ref() if _cache.has(key) else null
+	if held != null:
+		return held
 	if not _images.has(id) and library().has(id):
 		var small := _load_library(id)  # library: icon from a shrunken copy, the full image isn't kept
 		if small == null:
 			return null
 		small.resize(24, 24)
 		var t := ImageTexture.create_from_image(small)
-		_cache[key] = t
+		_cache[key] = weakref(t)
 		return t
 	if not _images.has(id):
 		if get_texture(id) == null:
@@ -201,7 +206,7 @@ func icon(id: String) -> Texture2D:
 		img.clear_mipmaps()
 	img.resize(24, 24)
 	var tex := ImageTexture.create_from_image(img)
-	_cache[key] = tex
+	_cache[key] = weakref(tex)
 	return tex
 
 

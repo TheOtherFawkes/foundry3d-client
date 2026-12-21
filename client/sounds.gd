@@ -11,6 +11,7 @@ const LOOPS := ["fire", "wind", "drip", "water", "hum", "crowd"]
 # scene's looping sounds. Made in _ready, both feed into the master bus.
 const BUS_EFFECTS := "Effects"
 const BUS_AMBIENT := "Ambient"
+const AssetCache := preload("res://asset_cache.gd")
 
 var base_url := ""             # set by main: the Foundry server
 var session := ""              # set by main: our Foundry session cookie
@@ -77,14 +78,19 @@ func _download(path: String, on_ready := Callable()) -> void:
 	var ext := path.get_extension().to_lower()
 	if not ext in ["ogg", "mp3", "wav"]:
 		return
+	var ac = AssetCache.instance
+	if ac == null:
+		return
 	loading[path] = true
-	var http := HTTPRequest.new()
-	add_child(http)
-	http.request_completed.connect(func(result, code, _headers, body: PackedByteArray):
-		http.queue_free()
+	var key := "files/" + path
+	var use := func():
 		loading.erase(path)
-		if result != HTTPRequest.RESULT_SUCCESS or code != 200:
-			push_warning("Could not download sound %s (error %d)" % [path, code])
+		var local: String = ac.local_path(key)
+		var body := PackedByteArray()
+		if local != "" and FileAccess.file_exists(local):
+			body = FileAccess.get_file_as_bytes(local)
+		if body.is_empty():
+			push_warning("Could not download sound %s" % path)
 			return
 		var s: AudioStream = null
 		match ext:
@@ -101,11 +107,9 @@ func _download(path: String, on_ready := Callable()) -> void:
 			if on_ready.is_valid():
 				on_ready.call(s)
 			else:
-				_play_stream(s))
-	var url := base_url + "/" + path.uri_encode().replace("%2F", "/")
-	if http.request(url, PackedStringArray(["Cookie: session=" + session])) != OK:
-		http.queue_free()
-		loading.erase(path)
+				_play_stream(s)
+	if not ac.ensure([key], use):
+		use.call()
 
 
 # ---------------- Built-in sounds ----------------

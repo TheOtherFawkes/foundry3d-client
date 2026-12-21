@@ -14,7 +14,7 @@ extends CanvasLayer
 # Esc in Settings opened from it goes back to it. main.gd sets the menu_* Callables.
 #
 # Owners read values with value(key) and hear about changes through changed(key):
-#   quality     0 low, 1 medium, 2 high (main.gd: lights and shadows; F2 cycles)
+#   quality     0 low, 1 medium, 2 high (main.gd: lights and shadows, model texture size 512 / 1024 / 2048; F2 cycles)
 #   fullscreen  true: fullscreen, false: a window (applied here)
 #   fov         first-person field of view in degrees (main.gd; the GM view keeps its own)
 #   mouse_sens  mouse-look speed, times the normal speed (main.gd)
@@ -282,7 +282,7 @@ func _build() -> void:
 
 	var g := _tab("Graphics")
 	_option(g, "quality", "Quality", QUALITY_NAMES,
-		"How many lights shine and cast shadows at once. %s cycles it in the game." % InputActions.key_text("quality"))
+		"How many lights shine and cast shadows at once, and how sharp model textures are (low 512, medium 1024, high 2048 pixels; from the next scene). %s cycles it in the game." % InputActions.key_text("quality"))
 	_check(g, "fullscreen", "Fullscreen", "Fill the whole screen, or play in a window.")
 	_slider(g, "fov", "Field of view", _fov_min(), _fov_max(), 1.0, "%d°",
 		"How wide you see in first person. The GM's view from above doesn't change.")
@@ -591,7 +591,7 @@ func _build_keys(parent: VBoxContainer) -> void:
 # match the search box.
 func _refresh_keys_list() -> void:
 	if _widgets.has("quality"):
-		(_widgets["quality"][0] as Control).tooltip_text = "How many lights shine and cast shadows at once. %s cycles it in the game." % InputActions.key_text("quality")
+		(_widgets["quality"][0] as Control).tooltip_text = "How many lights shine and cast shadows at once, and how sharp model textures are (low 512, medium 1024, high 2048 pixels; from the next scene). %s cycles it in the game." % InputActions.key_text("quality")
 	if _key_box == null:
 		return
 	var f := _filter.text.strip_edges().to_lower()

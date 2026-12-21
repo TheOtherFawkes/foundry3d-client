@@ -28,6 +28,7 @@ extends RefCounted
 # shown as a classic character (character_parts.gd).
 
 const Textures := preload("res://textures.gd")
+const Models := preload("res://models.gd")
 const AutoRig := preload("res://auto_rig.gd")
 const KAYKIT := "res://models/characters/Knight.glb"
 const SLOTS := ["head", "body", "arms", "legs", "feet", "headwear", "hair", "beard", "brows", "right", "left"]
@@ -746,7 +747,15 @@ static func _scene(path: String) -> Node3D:
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
 	var root = null
-	if doc.append_from_file(path, state) == OK:
+	# Image files load once at the Graphics quality size, shared with every model (models.gd);
+	# images inside the file are limited the same way. Kept in _scenes: a file loads once.
+	var ok := path.get_extension().to_lower() == "gltf" and Models._append_shared(doc, state, path)
+	if not ok:
+		doc = GLTFDocument.new()
+		state = GLTFState.new()
+		ok = doc.append_from_file(path, state) == OK
+	if ok:
+		Models.limit_textures(state)
 		root = doc.generate_scene(state)
 	if root != null and not root is Node3D:
 		root.free()
