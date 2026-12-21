@@ -45,6 +45,39 @@ function findRoots() {
   return roots;
 }
 
+// Pictures go to players shrunk to at most PICTURE_SIDE px a side, in the same
+// format and name, so every .gltf and textures.gd read them unchanged (sharp).
+// The GM's own library stays full size. Without sharp they go as they are.
+const PICTURE_SIDE = 1024;
+const PICTURE_TAG = "|s" + PICTURE_SIDE; // in the upload stamp: a new size uploads again
+const PICTURE = /\.(png|jpe?g)$/i;
+let sharpLib; // undefined = not tried yet, null = couldn't load
+
+function loadSharp() {
+  if (sharpLib === undefined) {
+    try {
+      sharpLib = require("sharp");
+    } catch (e) {
+      sharpLib = null;
+      console.warn("Library: sharp could not load, pictures go to players at full size: " + e.message);
+    }
+  }
+  return sharpLib;
+}
+
+async function shrinkPicture(buf, file) {
+  const sharp = loadSharp();
+  if (!sharp) return buf;
+  try {
+    const img = sharp(buf).resize({ width: PICTURE_SIDE, height: PICTURE_SIDE, fit: "inside", withoutEnlargement: true });
+    const out = await (/\.png$/i.test(file) ? img.png({ compressionLevel: 9, palette: false }) : img.jpeg({ quality: 85 })).toBuffer();
+    return out.length < buf.length ? out : buf;
+  } catch (e) {
+    console.warn("Library: could not shrink " + file + ", sending it at full size: " + e.message);
+    return buf;
+  }
+}
+
 function stamp(file) {
   try {
     const st = fs.statSync(file);
@@ -117,10 +150,11 @@ class Library {
     return { v: 1, files: out };
   }
 
-  // Bytes to upload for a library file (a .gltf with its buffers written in).
-  bytesFor(key) {
+  // Bytes to upload for a library file (a .gltf with its buffers written in; pictures shrunk).
+  async bytesFor(key) {
     const file = this.allowed.get(key);
     const buf = fs.readFileSync(file);
+    if (PICTURE.test(file)) return shrinkPicture(buf, file);
     if (!file.toLowerCase().endsWith(".gltf")) return buf;
     const j = JSON.parse(buf.toString("utf8"));
     for (const b of j.buffers || []) {
@@ -179,12 +213,12 @@ class Library {
       const file = this.allowed.get(key);
       if (!file || !fs.existsSync(file)) { missing.push(key); continue; }
       // (a .gltf changes on the server when its own .bin changes too)
-      const st = stamp(file) + (file.toLowerCase().endsWith(".gltf") ? "|" + stamp(file.slice(0, -5) + ".bin") : "");
+      const st = stamp(file) + (file.toLowerCase().endsWith(".gltf") ? "|" + stamp(file.slice(0, -5) + ".bin") : "") + (PICTURE.test(file) && loadSharp() ? PICTURE_TAG : "");
       if (this.confirmed.has(key) && rec[key] === st) { ok++; continue; }
       if (rec[key] === st && (await this.onServer(key))) { this.confirmed.add(key); ok++; continue; }
       if (!rec[key] && (await this.onServer(key))) { rec[key] = st; this.confirmed.add(key); ok++; continue; }
       try {
-        await this.put(key, this.bytesFor(key));
+        await this.put(key, await this.bytesFor(key));
         rec[key] = st;
         this.confirmed.add(key);
         ok++;
