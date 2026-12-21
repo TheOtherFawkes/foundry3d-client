@@ -1426,6 +1426,20 @@ func _gather() -> Dictionary:
 				levels.append(0.0)
 			_:
 				data["skipped"] += 1
+	# Attached objects are copied with what they hang on (and their own, and so on).
+	var have := {}
+	for o in data["props"]:
+		have[int(o.get("u", 0))] = true
+	var k := 0
+	while k < data["props"].size():
+		for cid in view.children_of(view.prop_by_uid(int(data["props"][k].get("u", 0)))):
+			var cu := int(view.props[cid].get("u", 0))
+			if not have.has(cu):
+				have[cu] = true
+				var c: Dictionary = view.props[cid].duplicate(true)
+				c.erase("node")
+				data["props"].append(c)
+		k += 1
 	if pts.is_empty():
 		return {}
 	var on_wall := func(q: Vector2, y: float) -> bool:
@@ -1519,6 +1533,7 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 		if v.get("h", false):
 			view.ramps[-1]["h"] = true
 		new_sel.append({"t": "ramp", "i": view.ramps.size() - 1})
+	var umap := {}  # copied object's persistent id -> its copy
 	for o in data["props"]:
 		var oy: float = (0.0 if o.get("t", false) else float(o["y"])) + shift
 		var at: Vector2 = move.call(Vector2(o["x"], o["z"]))
@@ -1530,12 +1545,24 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 		if o.get("t", false) and oy < 0.01:
 			view.props[pid]["t"] = true  # sits on the ground, as the original does
 			view.move_prop(pid, at.x, at.y)
+		view.set_prop_h(pid, float(o.get("h", 0.0)))
+		view.set_prop_tilt(pid, float(o.get("rx", 0.0)), float(o.get("rz", 0.0)))
+		umap[int(o.get("u", 0))] = pid
 		var n := str(o.get("name", ""))
 		if n != "":
 			var nn := _numbered(n, func(s): return view.prop_by_name(s) >= 0)
 			view.props[pid]["name"] = nn
 			names[n.to_lower()] = nn
 		new_sel.append({"t": "prop", "i": pid})
+	# Copies hang on the copy of their parent, or on the original when it wasn't copied.
+	for o in data["props"]:
+		var np = umap.get(int(o.get("u", 0)))
+		var pu := int(o.get("p", 0))
+		if np == null or pu == 0:
+			continue
+		var to: int = umap[pu] if umap.has(pu) else view.prop_by_uid(pu)
+		if to >= 0:
+			view.attach_prop(np, to)
 	for l in data["lights"]:
 		var on := str(l.get("on", ""))
 		if names.has(on.to_lower()):
@@ -1814,6 +1841,35 @@ func _next_group() -> int:
 	for o in view.props.values():
 		g = maxi(g, int(o["g"]))
 	return g + 1
+
+
+# Attaches the picked objects to the one picked last: they then move, turn,
+# resize, copy and delete with it.
+func attach_selection() -> void:
+	_validate()
+	var ids: Array = []
+	for r in sel:
+		if r["t"] == "prop":
+			ids.append(r["i"])
+	if ids.size() < 2:
+		dm._status("Pick the objects to attach, then Shift+click the object to attach them to, last.")
+		return
+	var to: int = ids.back()
+	var n := 0
+	for id in ids.slice(0, ids.size() - 1):
+		if view.attach_prop(id, to):
+			n += 1
+	dm._status("Attached %d to the last picked object." % n + ("" if n == ids.size() - 1 else " Some would have hung on themselves and were left."))
+
+
+func detach_selection() -> void:
+	_validate()
+	var n := 0
+	for r in sel:
+		if r["t"] == "prop" and view.props.has(r["i"]) and int(view.props[r["i"]].get("p", 0)) != 0:
+			view.detach_prop(r["i"])
+			n += 1
+	dm._status("Detached %d." % n if n > 0 else "None of the picked objects is attached to anything.")
 
 
 func lock_selection() -> void:

@@ -224,6 +224,10 @@ func to_data() -> Dictionary:
 	var e := []
 	for v in effects.values():
 		e.append([v["x"], v["z"], v["kind"], snappedf(v["rot"], 0.01)])
+	var parents := {}  # persistent ids that something is attached to
+	for v in props.values():
+		if int(v.get("p", 0)) != 0:
+			parents[int(v["p"])] = true
 	var o := []
 	for v in props.values():
 		if v.has("world"):
@@ -231,10 +235,24 @@ func to_data() -> Dictionary:
 		var oa := [v["kind"], snappedf(v["x"], 0.01), snappedf(v["z"], 0.01), snappedf(v["rot"], 0.01),
 				snappedf(v["size"], 0.01), pal.call(v["spec"]), v["g"], v["seed"], -1.0 if v.get("t", false) else snappedf(v["y"], 0.05)]
 		var blk := int(v.get("b", -1))
-		if str(v.get("name", "")) != "" or blk >= 0:
+		var hh := snappedf(float(v.get("h", 0.0)), 0.01)  # above its floor
+		var tx := snappedf(float(v.get("rx", 0.0)), 0.001)  # tilt (on walls, ceilings)
+		var tz := snappedf(float(v.get("rz", 0.0)), 0.001)
+		var tilt := tx != 0.0 or tz != 0.0
+		var pu := int(v.get("p", 0))
+		var link := pu != 0 or parents.has(int(v.get("u", 0)))  # attached, or something is attached to it
+		if str(v.get("name", "")) != "" or blk >= 0 or hh != 0.0 or tilt or link:
 			oa.append(str(v.get("name", "")))
-		if blk >= 0:
+		if blk >= 0 or hh != 0.0 or tilt or link:
 			oa.append(blk)
+		if hh != 0.0 or tilt or link:
+			oa.append(hh)
+		if tilt or link:
+			oa.append(tx)
+			oa.append(tz)
+		if link:
+			oa.append(int(v["u"]))
+			oa.append(pu)
 		o.append(oa)
 	var rm := []
 	for r in rooms:
@@ -387,11 +405,21 @@ func load_data(data: Dictionary) -> bool:
 				var pid := add_prop(str(o[0]), float(o[1]), float(o[2]), rot, size, spec_at.call(o, 5), group, seed, oy, blk)
 				if pid >= 0 and follow:
 					props[pid]["t"] = true
+				if pid >= 0 and o.size() >= 12 and _is_num(o[11]):
+					set_prop_h(pid, float(o[11]))
+				if pid >= 0 and o.size() >= 14 and _is_num(o[12]) and _is_num(o[13]):
+					set_prop_tilt(pid, float(o[12]), float(o[13]))
+				if pid >= 0 and o.size() >= 16 and _is_num(o[14]) and int(o[14]) > 0:
+					props[pid]["u"] = int(o[14])
+					next_uid = maxi(next_uid, int(o[14]) + 1)
+					if _is_num(o[15]) and int(o[15]) > 0:
+						props[pid]["p"] = int(o[15])
 				if pid >= 0 and o.size() >= 10 and o[9] is String:
 					props[pid]["name"] = str(o[9]).strip_edges().left(40)
 			await _slice()
 			if lg != _load_gen:
 				return false
+	relink_props()  # attached objects find their parents
 	var r_list = data.get("roofs", [])
 	if r_list is Array:
 		for r in r_list:
@@ -1683,7 +1711,10 @@ func _settle_props() -> void:
 	for o in props.values():
 		if o.get("t", false) and o["node"] != null:
 			o["y"] = terrain_y(Vector2(o["x"], o["z"]))
-			(o["node"] as Node3D).position.y = o["y"]
+			(o["node"] as Node3D).position.y = float(o["y"]) + float(o.get("h", 0.0))
+	for id in props:
+		if props[id].get("t", false) and props[id]["node"] != null:
+			_follow(id)  # what stands on them rises and falls with the ground
 
 
 # A flat terrain under the whole scene (everything built, and `around`) plus
@@ -2500,6 +2531,8 @@ func add_prop(kind: String, x: float, z: float, rot: float, size: float, spec :=
 	if y < 0.0 and edit_level < 0.01:
 		o["t"] = true  # no height given on the ground storey: sits on the ground
 		o["y"] = terrain_y(Vector2(x, z))
+	o["u"] = next_uid  # a persistent id (attached objects name their parent by it)
+	next_uid += 1
 	props[id] = o
 	_build_prop(o)
 	if fx != null and Props.light_of(kind).size() > 0:
@@ -2552,9 +2585,9 @@ func _build_prop(o: Dictionary) -> void:
 	if o["node"] != null:
 		(o["node"] as Node).queue_free()
 	var n := Models.instance(o["kind"]) if Models.is_kind(o["kind"]) else Props.build(o["kind"], o["spec"], material_for, int(o["seed"]))
-	n.position = Vector3(o["x"], o["y"], o["z"])
+	n.position = Vector3(o["x"], float(o["y"]) + float(o.get("h", 0.0)), o["z"])
 	n.visible = _shown(float(o["y"]))
-	n.rotation.y = o["rot"]
+	n.rotation = Vector3(float(o.get("rx", 0.0)), o["rot"], float(o.get("rz", 0.0)))
 	n.scale = Vector3.ONE * float(o["size"])
 	add_child(n)
 	o["node"] = n
@@ -2566,19 +2599,199 @@ func move_prop(id: int, x: float, z: float) -> void:
 		props[id]["z"] = z
 		if props[id].get("t", false):
 			props[id]["y"] = terrain_y(Vector2(x, z))
-		(props[id]["node"] as Node3D).position = Vector3(x, props[id]["y"], z)
+		(props[id]["node"] as Node3D).position = Vector3(x, float(props[id]["y"]) + float(props[id].get("h", 0.0)), z)
+		_rel_update(id)
+		_follow(id)
+
+
+# The object's height above its floor (0 = on it): Free place, or Lock to surface
+# on a wall, ceiling or object. Its level ("y") stays.
+func set_prop_h(id: int, h: float) -> void:
+	if props.has(id):
+		props[id]["h"] = clampf(h, -MAX_LEVEL, MAX_LEVEL)
+		(props[id]["node"] as Node3D).position.y = float(props[id]["y"]) + float(props[id]["h"])
+		_rel_update(id)
+		_follow(id)
+
+
+# The object's tilt (radians about X and Z; "rot" stays its turn): set when it is
+# placed against a wall or ceiling.
+func set_prop_tilt(id: int, rx: float, rz: float) -> void:
+	if props.has(id):
+		props[id]["rx"] = rx
+		props[id]["rz"] = rz
+		(props[id]["node"] as Node3D).rotation = Vector3(rx, float(props[id]["rot"]), rz)
+		_rel_update(id)
+		_follow(id)
+
+
+var next_uid := 1              # props: the next persistent id ("u")
+var _has_links := false        # some object is attached to another ("p")
+
+
+# The object with persistent id u, or -1.
+func prop_by_uid(u: int) -> int:
+	if u <= 0:
+		return -1
+	for id in props:
+		if int(props[id].get("u", 0)) == u:
+			return id
+	return -1
+
+
+# The objects attached directly to object id.
+func children_of(id: int) -> Array:
+	var out: Array = []
+	if not _has_links or not props.has(id):
+		return out
+	var u := int(props[id].get("u", 0))
+	for c in props:
+		if u > 0 and int(props[c].get("p", 0)) == u:
+			out.append(c)
+	return out
+
+
+# The object whose model holds node n (a mesh deep inside it), or -1.
+func prop_of_node(n) -> int:
+	var map := {}
+	for id in props:
+		if props[id]["node"] != null:
+			map[props[id]["node"]] = id
+	while n != null:
+		if map.has(n):
+			return map[n]
+		n = n.get_parent()
+	return -1
+
+
+# Attaches object id to object `to`, where it is now. False when it would hang
+# on itself (a loop) or either is missing.
+func attach_prop(id: int, to: int) -> bool:
+	if not props.has(id) or not props.has(to) or id == to:
+		return false
+	var a := to
+	while a >= 0:
+		if a == id:
+			return false
+		a = prop_by_uid(int(props[a].get("p", 0)))
+	props[id]["p"] = int(props[to]["u"])
+	props[id].erase("t")  # it follows its parent now, not the ground
+	_has_links = true
+	_rel_update(id)
+	return true
+
+
+func detach_prop(id: int) -> void:
+	if props.has(id):
+		props[id].erase("p")
+		props[id].erase("rel")
+
+
+# After a load or an undo: where every attached object sits on its parent.
+func relink_props() -> void:
+	for id in props:
+		if int(props[id].get("p", 0)) != 0:
+			_has_links = true
+	for id in props:
+		_rel_update(id)
+
+
+# Object id's place on its parent, kept while the parent moves.
+func _rel_update(id: int) -> void:
+	var o: Dictionary = props[id]
+	if int(o.get("p", 0)) == 0:
+		o.erase("rel")
+		return
+	var pid := prop_by_uid(int(o["p"]))
+	if pid < 0 or o["node"] == null or props[pid]["node"] == null:
+		o.erase("rel")
+		return
+	o["rel"] = (props[pid]["node"] as Node3D).transform.affine_inverse() * (o["node"] as Node3D).transform
+
+
+# Moves, turns and resizes what is attached to object id along with it (and
+# what is attached to that, and so on).
+func _follow(id: int) -> void:
+	if not _has_links or not props.has(id) or props[id]["node"] == null:
+		return
+	var xf := (props[id]["node"] as Node3D).transform
+	for c in children_of(id):
+		var o: Dictionary = props[c]
+		if not o.has("rel") or o["node"] == null:
+			continue
+		var t: Transform3D = xf * (o["rel"] as Transform3D)
+		var e := t.basis.orthonormalized().get_euler()
+		o["x"] = t.origin.x
+		o["z"] = t.origin.z
+		o["h"] = t.origin.y - float(o["y"])
+		o["rot"] = e.y
+		o["rx"] = e.x
+		o["rz"] = e.z
+		o["size"] = t.basis.get_scale().x
+		(o["node"] as Node3D).transform = t
+		_follow(c)
+
+
+var _tri_cache := {}           # mesh instance id -> [WeakRef(mesh), TriangleMesh] (surface_hit)
+
+
+# The nearest visible surface the ray from `from` along `dir` meets, as
+# {position, normal} in world space, or {}. Every drawn mesh counts (floors,
+# walls, roofs and their undersides, stairs, terrain, objects) except hidden ones,
+# DM marks and plant cut-outs. Used to place objects (Lock to surface).
+func surface_hit(from: Vector3, dir: Vector3) -> Dictionary:
+	var best := {}
+	var best_d := INF
+	for mi: MeshInstance3D in find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null or not mi.is_visible_in_tree() or mi.has_meta("dm_mark") or mi.has_meta("no_pick"):
+			continue
+		var xf := mi.global_transform
+		if (xf * mi.get_aabb()).intersects_ray(from, dir) == null:
+			continue
+		var tm := _tri_mesh(mi.mesh)
+		if tm == null:
+			continue
+		var inv := xf.affine_inverse()
+		var r := tm.intersect_ray(inv * from, inv.basis * dir)
+		if r.is_empty():
+			continue
+		var pos: Vector3 = xf * (r["position"] as Vector3)
+		var d := from.distance_to(pos)
+		if d < best_d:
+			best_d = d
+			best = {"position": pos, "normal": (xf.basis.inverse().transposed() * (r["normal"] as Vector3)).normalized(), "node": mi}
+	return best
+
+
+# A mesh's triangles for ray tests, built once per mesh and kept.
+func _tri_mesh(m: Mesh) -> TriangleMesh:
+	var id := m.get_instance_id()
+	var c = _tri_cache.get(id)
+	if c != null and (c[0] as WeakRef).get_ref() == m:
+		return c[1]
+	var tm := TriangleMesh.new()
+	if not tm.create_from_faces(m.get_faces()):
+		return null
+	if _tri_cache.size() > 4000:
+		_tri_cache.clear()
+	_tri_cache[id] = [weakref(m), tm]
+	return tm
 
 
 func turn_prop(id: int, rot: float) -> void:
 	if props.has(id):
 		props[id]["rot"] = wrapf(rot, -PI, PI)
 		(props[id]["node"] as Node3D).rotation.y = props[id]["rot"]
+		_rel_update(id)
+		_follow(id)
 
 
 func size_prop(id: int, size: float) -> void:
 	if props.has(id):
 		props[id]["size"] = clampf(size, 0.25, 4.0)
 		(props[id]["node"] as Node3D).scale = Vector3.ONE * float(props[id]["size"])
+		_rel_update(id)
+		_follow(id)
 
 
 func paint_prop(id: int, spec: Dictionary) -> void:
@@ -2588,6 +2801,8 @@ func paint_prop(id: int, spec: Dictionary) -> void:
 
 
 func remove_prop(id: int) -> bool:
+	for c in children_of(id):
+		remove_prop(c)  # what is attached goes with it
 	if fx != null and props.has(id) and Props.light_of(props[id]["kind"]).size() > 0:
 		fx.dirty = true
 	return _remove(props, id)

@@ -458,6 +458,8 @@ function cleanLook(look) {
   out.width = Math.round(clamp(look.width, 0.8, 1.25) * 100) / 100;
   // Height 1-100 (50 = normal); also kept in actor flag foundry3d.height (foundry.js setLook).
   out.height = Number.isFinite(Number(look.height)) ? Math.round(Math.min(100, Math.max(1, Number(look.height)))) : 50;
+  // Eye level tweak (client avatar.gd eye_point): -0.4 to 0.6, 0 = automatic.
+  out.eye = Number.isFinite(Number(look.eye)) ? Math.round(Math.min(0.6, Math.max(-0.4, Number(look.eye))) * 100) / 100 : 0;
   return out;
 }
 
@@ -510,9 +512,24 @@ function cleanScene(scene) {
         group(o[6]), num(o[7]) && o[7] >= 0 ? Math.min(2147483647, Math.round(o[7])) : -1];
       const name = typeof o[9] === "string" ? o[9].replace(/[\u0000-\u001f"]/g, "").trim().slice(0, 40) : "";
       const blk = o[10] === 0 || o[10] === 1 ? o[10] : -1; // the DM's "Blocks movement" (missing = the kind's own)
-      if (lvl(o[8]) > 0 || name || blk >= 0) out.push(lvl(o[8]));
-      if (name || blk >= 0) out.push(name); // a name scripts use (MOVE, PATROL) and lights/sounds attach to
-      if (blk >= 0) out.push(blk);
+      // Free place (client scene_view.gd "h"): height above the object's floor.
+      const hh = num(o[11]) ? Math.max(-40, Math.min(40, Math.round(o[11] * 20) / 20)) : 0;
+      // -1 = sits on the ground and follows the terrain; lvl() alone would make it 0.
+      const oy = num(o[8]) && o[8] < 0 ? -1 : lvl(o[8]);
+      // Tilt (client "rx", "rz", radians): objects placed against walls and ceilings.
+      const ang = (v) => (num(v) ? Math.max(-7, Math.min(7, Math.round(v * 1000) / 1000)) : 0);
+      const tx = ang(o[12]), tz = ang(o[13]);
+      const tilt = tx !== 0 || tz !== 0;
+      // Attachment (client "u" persistent id, "p" the parent's id): kept only for linked objects.
+      const uid = Number.isInteger(o[14]) && o[14] > 0 ? Math.min(2147483647, o[14]) : 0;
+      const par = Number.isInteger(o[15]) && o[15] > 0 ? Math.min(2147483647, o[15]) : 0;
+      const link = uid > 0;
+      if (oy !== 0 || name || blk >= 0 || hh || tilt || link) out.push(oy);
+      if (name || blk >= 0 || hh || tilt || link) out.push(name); // a name scripts use (MOVE, PATROL) and lights/sounds attach to
+      if (blk >= 0 || hh || tilt || link) out.push(blk);
+      if (hh || tilt || link) out.push(hh);
+      if (tilt || link) out.push(tx, tz);
+      if (link) out.push(uid, par);
       return out;
     });
   // Shape rooms (step 7): polygons drawn in order; they merge in the clients.
@@ -1174,20 +1191,30 @@ async function handle(from, msg) {
         break;
       }
       case "look-set": {
-        // A player saved their look in the character editor (any time, even off-turn).
-        const s = sessions.get(from);
+        // A player saved their look in the character editor (any time, even off-turn);
+        // the GM playing a token ("Play as") saves the look of the character played.
+        const pz = possessed.get(from);
+        if (pz && pz.enemy) {
+          const elook = cleanLook(msg.look);
+          if (!elook) throw new Error("That look is damaged.");
+          await foundry(F.enemySetLook, { sceneId: pz.sceneId, id: pz.tokenId, look: elook });
+          await broadcastPositions();
+          break;
+        }
+        const ownerId = pz ? pz.ownerId : from;
+        const s = sessions.get(ownerId);
         if (!s) throw new Error("Join first.");
         const look = cleanLook(msg.look);
         if (!look) throw new Error("That look is damaged.");
         if (Date.now() - (s.lookSavedAt || 0) < 2000) throw new Error("Wait a moment before saving again.");
         s.lookSavedAt = Date.now();
         if (JSON.stringify(look) === JSON.stringify(s.look)) {
-          send({ to: from, type: "look", userId: from, look }); // nothing changed: just confirm
+          send({ to: from, type: "look", userId: ownerId, look }); // nothing changed: just confirm
           break;
         }
         await foundry(F.setLook, { actorId: s.actorId, look });
         s.look = look;
-        send({ to: "all", type: "look", userId: from, look });
+        send({ to: "all", type: "look", userId: ownerId, look });
         break;
       }
       case "sheet-get": {
@@ -1829,6 +1856,7 @@ async function handle(from, msg) {
         });
         await broadcastPositions();
         if (turn) broadcastTurn();
+        if (notes.length) console.log("Enemy orders: " + notes.join(" "));
         send({ to: from, type: "orders-done", notes });
         break;
       }
@@ -2001,13 +2029,17 @@ function cleanPath(from, path) {
 async function runEnemyOrder(order, positions, notes) {
   const id = String(order.id || "");
   const e = positions.enemies.find((en) => en.id === id);
-  if (!e) return;
+  if (!e) { notes.push("That creature isn't in the shown scene."); return; }
   if (e.dead) { notes.push(e.name + " is dead."); return; }
   if (turn && !(turn.enemy && turn.enemy.id === id)) {
     notes.push("It isn't " + e.name + "'s turn.");
     return;
   }
   let path = cleanPath(e, order.path);
+  if (!path.length && !order.attack) {
+    notes.push(e.name + " got no usable path (it must start next to its square).");
+    return;
+  }
   let spent = 0;
   if (turn && turn.enemy) {
     // Pay for each step (diagonals cost more) until the turn's distance runs out.

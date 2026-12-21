@@ -207,6 +207,13 @@ const KINDS := {
 static var _meshes := {}       # shape + size -> Mesh (shared by all objects)
 
 
+# Which side of an object touches the surface it is placed on (Lock to surface):
+# "base" (the default), "back" (wall fixtures) or "top" (hanging things). A KINDS
+# entry may set "mount"; models from the asset library use "base".
+static func mount(kind: String) -> String:
+	return str(KINDS[kind].get("mount", "base")) if KINDS.has(kind) else "base"
+
+
 static func label(kind: String) -> String:
 	return KINDS[kind]["label"] if KINDS.has(kind) else kind
 
@@ -329,4 +336,5 @@ static func _cross(root: Node3D, size: Vector2, mat: Material) -> void:
 		mi.mesh = _meshes[key]
 		mi.material_override = mat
 		mi.rotation.y = i * PI / 3.0
+		mi.set_meta("no_pick", true)  # plant cut-outs are not surfaces to place on
 		root.add_child(mi)

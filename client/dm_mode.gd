@@ -178,6 +178,9 @@ var npc_dialog                 # "New NPC..." (dm_npc.gd)
 var npc_dress := ""            # a just-placed NPC to open in the character editor once it shows
 var kinds: Array = []          # [{id, name}] from the rules bot
 var sel_label: Label
+var gm_note := ""              # the latest message for the DM, shown under the selection info
+var gm_note_until := 0         # until this time (msec)
+const GM_NOTE_MS := 6000
 var hp_spin: SpinBox
 var height_spin: SpinBox
 var count_spin: SpinBox
@@ -243,6 +246,12 @@ var prop_drag := -1            # the object being dragged
 var prop_drag_off := Vector3.ZERO
 var prop_preview: Node3D
 var prop_preview_kind := ""
+var free_place := false        # Objects: Free place (G) instead of Lock to surface
+var free_h := 0.0              # Free place: height above the floor under the mouse ([ / ])
+var free_button: Button
+var mount_pick: OptionButton   # Objects: which side touches the surface (kind's own, base, back, top)
+var _bounds_cache := {}        # kind -> its unscaled mesh bounds (AABB)
+var ceil_lines: MeshInstance3D # faint outline of the hidden ceiling an object hangs from
 var art_label: Label
 var floor_mode_list: OptionButton  # Floor tool: squares, fill a walled area, fill empty ground
 var scope_list: OptionButton   # Paint reach: one square, whole wall, whole room, whole scene
@@ -264,6 +273,8 @@ var fx_panel                   # dm_fx.gd: the Light & sound panel
 var prop_name: LineEdit        # name of the last placed or picked object (scripts and lights use it)
 var prop_named := -1           # which object prop_name edits
 var builder                    # dm_builder.gd: Room, Line wall, Door, Roof, Select tools, sky
+var level_chip: Label          # top bar "Level n · +h m" (wired once the builder exists)
+var hide_above_button: Button  # top bar "Hide above", mirrors the Structure panel's tick
 var brush_spin: SpinBox        # brush size in squares
 var scatter_check: CheckBox    # Object tool scatters plants and things at random
 var scatter_last := Vector3(INF, 0, INF)
@@ -320,6 +331,7 @@ func _ready() -> void:
 	builder = DmBuilder.new()
 	add_child(builder)
 	builder.setup(self, view)
+	_wire_level_controls()
 	_fill_textures([])  # fills the Structure panel's texture list too
 	generator = DmGenerator.new()
 	generator.build(self, ui)
@@ -530,6 +542,7 @@ func on_message(msg: Dictionary) -> void:
 		"orders-done":
 			var notes = msg.get("notes", [])
 			if notes is Array and not notes.is_empty():
+				_gm_status(" ".join(PackedStringArray(notes)))  # where the DM is looking
 				var idx := log_list.add_item(" ".join(PackedStringArray(notes)))
 				log_list.set_item_metadata(idx, "")
 				while log_list.item_count > 12:
@@ -665,6 +678,8 @@ func _build_ui() -> void:
 	InputActions.bind_text(_button(srow, "Group", func(): builder.lock_selection()), "tooltip_text", "Lock the picked things together: picking one picks all ({group}).")
 	InputActions.bind_text(_button(srow, "Ungroup", func(): builder.unlock_selection()), "tooltip_text", "Undo Group for the picked things ({ungroup}).")
 	InputActions.bind_text(_button(srow, "Delete", func(): builder.delete_selection()), "tooltip_text", "Delete the picked things ({delete}).")
+	_button(srow, "Attach", _on_edit_menu.bind(10)).tooltip_text = "Attach the picked objects to the one picked last (Shift+click adds): they then move, turn, resize, copy and delete with it."
+	_button(srow, "Detach", _on_edit_menu.bind(11)).tooltip_text = "Detach the picked objects from what they are attached to."
 	build_box.add_child(HSeparator.new())
 	var open_row := HFlowContainer.new()
 	build_box.add_child(open_row)
@@ -695,6 +710,8 @@ func _build_ui() -> void:
 	# Turn-based mode (bottom left)
 	box = _small_panel(Control.PRESET_BOTTOM_LEFT)
 	turn_label = _label(box, "Turn-based mode: off")
+	turn_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	turn_label.custom_minimum_size = Vector2(220, 0)
 	var trow := HBoxContainer.new()
 	box.add_child(trow)
 	turn_button = _button(trow, "Start turn-based (%s)" % InputActions.key_text("turn_toggle"), _on_turn_toggle)
@@ -886,6 +903,14 @@ func _scene_keys(event: InputEvent) -> bool:
 		if event.is_action_pressed("cursor_" + c):
 			_set_cursor(c)
 			return true
+	if tool == "objects" and event.is_action_pressed("free_place", false, true):
+		_set_free_place(not free_place)
+		return true
+	if tool == "objects" and (event.is_action_pressed("place_up") or event.is_action_pressed("place_down")):
+		var step := 0.05 if Input.is_action_pressed("no_snap") else 0.25
+		free_h = clampf(free_h + (step if event.is_action_pressed("place_up") else -step), -SceneView.MAX_LEVEL, SceneView.MAX_LEVEL)
+		_set_free_place(true)  # raising or lowering means placing freely
+		return true
 	if event.is_action_pressed("level_up"):
 		builder.step_level(1)
 		return true
@@ -897,6 +922,18 @@ func _scene_keys(event: InputEvent) -> bool:
 
 # The GM's top bar, always on screen: Scene / Play, the Scene mode cursors,
 # the File menu and the title (the scene being edited).
+# The top bar is built before the builder: connect its level controls afterwards.
+func _wire_level_controls() -> void:
+	var lchip_text := func():
+		var storey: float = builder.height_spin.value + 0.5
+		level_chip.text = "Level %d · +%s m" % [roundi(builder.level_spin.value / storey), str(snappedf(builder.level_spin.value, 0.1))]
+	builder.level_spin.value_changed.connect(func(_v): lchip_text.call())
+	builder.height_spin.value_changed.connect(func(_v): lchip_text.call())
+	lchip_text.call()
+	hide_above_button.set_pressed_no_signal(builder.hide_above.button_pressed)
+	builder.hide_above.toggled.connect(func(on: bool): hide_above_button.set_pressed_no_signal(on))
+
+
 func _build_top_bar() -> void:
 	var bar := PanelContainer.new()
 	bar.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -939,6 +976,24 @@ func _build_top_bar() -> void:
 	no_tool_button.visible = false
 	no_tool_button.focus_mode = Control.FOCUS_NONE
 	cursor_bar.add_child(no_tool_button)
+	# Levels (docs/standards-audit.md 1.8): the arrows step one storey like
+	# PgDn / PgUp, the chip names the level, Hide above is the Structure panel's
+	# "Hide what's above" (both stay in step).
+	cursor_bar.add_child(VSeparator.new())
+	InputActions.bind_text(_button(cursor_bar, "▼", func(): builder.step_level(-1)), "tooltip_text", "One storey down ({level_down}).")
+	var lchip := _label(cursor_bar, "")
+	lchip.mouse_filter = Control.MOUSE_FILTER_STOP  # for its tooltip
+	lchip.tooltip_text = "The level you build on and look at. The exact height is in the Structure panel (Build at height)."
+	InputActions.bind_text(_button(cursor_bar, "▲", func(): builder.step_level(1)), "tooltip_text", "One storey up ({level_up}).")
+	level_chip = lchip
+	var above := Button.new()
+	above.text = "Hide above"
+	above.toggle_mode = true
+	above.focus_mode = Control.FOCUS_NONE
+	above.tooltip_text = "Hide everything built higher than this level, so you can see in (the same as Hide what's above in the Structure panel)."
+	above.toggled.connect(func(on: bool): builder.hide_above.button_pressed = on)
+	hide_above_button = above
+	cursor_bar.add_child(above)
 	row.add_child(VSeparator.new())
 	file_menu = MenuButton.new()
 	file_menu.text = "File"
@@ -1062,7 +1117,7 @@ func _edit_states() -> void:
 	pop.set_item_disabled(pop.get_item_index(1), not edit_mode or redo_stack.is_empty())
 	for id in [0, 1]:
 		pop.set_item_tooltip(pop.get_item_index(id), EDIT_ITEMS[id][3] if edit_mode else "No undo in Play mode")
-	for id in [2, 3, 7, 8]:
+	for id in [2, 3, 7, 8, 10, 11]:
 		pop.set_item_disabled(pop.get_item_index(id), not edit_mode)
 
 
@@ -1110,6 +1165,14 @@ func _on_edit_menu(id: int) -> void:
 			undo_mark("Ungroup")
 			builder.unlock_selection()
 			undo_commit()
+		10:
+			undo_mark("Attach")
+			builder.attach_selection()
+			undo_commit()
+		11:
+			undo_mark("Detach")
+			builder.detach_selection()
+			undo_commit()
 		9:
 			open_settings.call()
 
@@ -1144,7 +1207,7 @@ func _on_help_menu(_id: int) -> void:
 # Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S, in both modes. Save as is checked
 # first: Ctrl+Shift+S also matches Ctrl+S. True if the event was one of them.
 func _file_keys(event: InputEvent) -> bool:
-	if not (event is InputEventKey and event.pressed and not event.echo) or InputActions.is_typing(self):
+	if not (event is InputEventKey and event.pressed and not event.echo):
 		return false
 	if event.is_action_pressed("scene_save_as"):
 		_on_save_as()
@@ -1673,6 +1736,31 @@ func _terrain_point(screen: Vector2):
 	return _ground_point(screen)
 
 
+# Objects: where the mouse ray first meets what stands on the build level. On
+# the ground storey that is the terrain, or a building's floor standing on it
+# (terrain_y, the same rule add_prop uses); higher up, the build level's plane.
+func _surface_point(screen: Vector2):
+	if view.terrain == null or view.edit_level > 0.01:
+		return _ground_point(screen)
+	var from := camera.project_ray_origin(screen)
+	var dir := camera.project_ray_normal(screen)
+	var prev := from
+	for i in 2000:
+		var q := from + dir * 0.25 * (i + 1)
+		if q.y <= view.terrain_y(Vector2(q.x, q.z)):
+			var a := prev
+			var b := q
+			for k in 10:
+				var m := (a + b) / 2.0
+				if m.y <= view.terrain_y(Vector2(m.x, m.z)):
+					b = m
+				else:
+					a = m
+			return b
+		prev = q
+	return _ground_point(screen)
+
+
 # Terrain tool: shapes the ground every frame while a button is held.
 func _terrain_stroke(delta: float) -> void:
 	var held := MOUSE_BUTTON_LEFT if painting == 1 else MOUSE_BUTTON_RIGHT
@@ -1756,7 +1844,9 @@ func _apply(screen: Vector2, erase: bool) -> void:
 			box_from = p
 		return
 	if tool == "objects":
-		_object_click(p, erase)
+		var sp = _surface_point(screen)
+		if sp != null:
+			_object_click(sp, erase, screen)
 		return
 	if tool == "light" or tool == "sound":
 		if not effect_placed:
@@ -1789,6 +1879,8 @@ func _apply(screen: Vector2, erase: bool) -> void:
 func _update_preview(screen: Vector2) -> void:
 	if prop_preview != null:
 		prop_preview.visible = false
+	if ceil_lines != null:
+		ceil_lines.visible = false
 	if not active or not (edit_mode or _play_marking()) or tool in ["paint", "light", "sound", "select", "terrain"] or tool in DmBuilder.TOOLS:
 		preview.visible = false
 		return
@@ -1803,8 +1895,11 @@ func _update_preview(screen: Vector2) -> void:
 		return
 	if tool == "objects":
 		preview.visible = false
-		if prop_drag < 0 and view.prop_at(p) < 0:
-			_show_prop_preview(_prop_snap(p))
+		if prop_drag < 0:
+			var pl := _placement(screen)
+			if not pl.is_empty():
+				_show_prop_preview(pl)
+				_show_ceiling(pl.get("ceil"))
 		return
 	if tool == "floor" or tool == "trigger" or tool == "checkpoint":
 		var c := _cell_of(p)
@@ -1835,6 +1930,9 @@ func _update_preview(screen: Vector2) -> void:
 # otherwise use Tab to move focus between controls, so the switch silently did
 # nothing (the owner saw the enemy panel "not appear" until a restart).
 func _input(event: InputEvent) -> void:
+	if active and not InputActions.modal_open and _file_keys(event):
+		get_viewport().set_input_as_handled()  # Ctrl+N/O/S work while typing too
+		return
 	if not active or not event.is_action_pressed("mode_switch"):
 		return
 	if InputActions.is_typing(self):
@@ -1849,6 +1947,10 @@ func _input(event: InputEvent) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not active:
+		return
+	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT] \
+			and get_viewport().gui_get_hovered_control() != null:
+		get_viewport().set_input_as_handled()  # the wheel over a panel never zooms or turns the map
 		return
 	if event is InputEventMouseButton and event.pressed:
 		get_viewport().gui_release_focus()  # clicking the map leaves the name box
@@ -2397,7 +2499,11 @@ func restore_view(data: Dictionary, level: float) -> void:
 	sync_loot()
 
 
+# A message for the DM (Enemies panel). It stays under the selection info
+# for a few seconds, so the per-frame selection line doesn't wipe it.
 func _gm_status(text: String) -> void:
+	gm_note = text
+	gm_note_until = Time.get_ticks_msec() + GM_NOTE_MS
 	sel_label.text = text
 
 
@@ -2672,6 +2778,8 @@ func _order_move(goal: Vector2i) -> void:
 	ids.sort_custom(func(a, b): return Vector2(_enemy_cell(a)).distance_to(Vector2(goal)) \
 		< Vector2(_enemy_cell(b)).distance_to(Vector2(goal)))
 	var orders := []
+	var stuck := 0
+	var there := 0
 	for id in ids:
 		var from := _enemy_cell(id)
 		var want := goal
@@ -2682,9 +2790,25 @@ func _order_move(goal: Vector2i) -> void:
 		if dest == null:
 			taken[from] = true  # stays put
 			continue
+		if dest == from:
+			taken[from] = true  # already there
+			there += 1
+			continue
+		var path := pf.find_path(from, dest)
+		if path.is_empty():
+			taken[from] = true  # no step gets it closer: it stays put
+			stuck += 1
+			continue
 		taken[dest] = true
-		orders.append({"id": id, "path": _cells_to_list(pf.find_path(from, dest))})
-	_send_orders(orders, "Moving %d enem%s ..." % [orders.size(), "y" if orders.size() == 1 else "ies"])
+		orders.append({"id": id, "path": _cells_to_list(path)})
+	if orders.is_empty() and stuck > 0:
+		_gm_status("Can't find a way there (walls or objects in the way).")
+		return
+	if orders.is_empty() and there > 0:
+		_gm_status("Already there.")
+		return
+	_send_orders(orders, "Moving %d enem%s ...%s" % [orders.size(), "y" if orders.size() == 1 else "ies",
+		(" %d can't find a way there." % stuck) if stuck > 0 else ""])
 
 
 # Right click on a player (or Attack... then a click): the selected enemies go
@@ -2735,13 +2859,17 @@ func _order_attack(uid: String) -> void:
 func _ids_level(ids: Array) -> float:
 	for id in ids:
 		if enemies.has(id):
-			# On a ramp between levels: plan on the nearest level below (or the ground).
-			var y := (enemies[id]["node"] as Node3D).position.y
+			# The highest floor at or below the creature that is really under it
+			# (on a ramp: the level below), else the ground. A building floor
+			# elsewhere at that height doesn't count (terrain neither: it is level 0).
+			var pos := (enemies[id]["node"] as Node3D).position
+			var at := Vector2(pos.x, pos.z)
 			var best := 0.0
-			for sh in view.shapes:
-				var ly: float = sh["y"]
-				if ly <= y + 0.05 and ly > best:
-					best = ly
+			for list in [view.shapes, view.grounds]:
+				for sh in list:
+					var ly: float = sh["y"]
+					if ly <= pos.y + 0.05 and ly > best and (SceneView.Rooms.inside(view.shapes_at(ly), at) or view.ground_index_at(at, ly) >= 0):
+						best = ly
 			return best
 	return 0.0
 
@@ -2843,9 +2971,12 @@ func _update_gm(delta: float) -> void:
 	if selected_id == "":
 		return
 	var en: Dictionary = enemies[selected_id]
-	_gm_status(("%d selected   " % selection.size() if selection.size() > 1 else "") + "%s   %d/%d HP%s%s" % [
+	var info: String = ("%d selected   " % selection.size() if selection.size() > 1 else "") + "%s   %d/%d HP%s%s" % [
 		en["name"], int(en["hp"]), int(en["max_hp"]), "   (dead)" if en["dead"] else "",
-		("\nClick a player to attack (%s cancels)" % InputActions.key_text("cancel")) if target_mode else ""])
+		("\nClick a player to attack (%s cancels)" % InputActions.key_text("cancel")) if target_mode else ""]
+	if gm_note != "" and Time.get_ticks_msec() < gm_note_until:
+		info += "\n" + gm_note  # the latest message stays visible for a while
+	sel_label.text = info
 
 
 # Cells nobody stands on: enemies and players both count.
@@ -3096,7 +3227,7 @@ func _build_trigger_ui() -> void:
 	_button(row, "Add line", _on_add_line)
 	row = HBoxContainer.new()
 	box.add_child(row)
-	_button(row, "Check script", _on_check_script)
+	trig_script.set_meta("submit_button", _button(row, "Check script", _on_check_script))
 	trig_result = _label(box, "")
 	trig_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	trig_result.custom_minimum_size = Vector2(360, 0)
@@ -3404,7 +3535,7 @@ func _build_art_ui() -> void:
 	box = _small_panel_box("dm.objects", "Objects")
 	clutter_box = box
 	tool_row(box, [
-		["objects", "Objects", InputActions.fmt("Place furniture, trees and other objects. Drag to move, {rotate} turns, Shift+wheel resizes, hold {no_snap} for no snapping.")],
+		["objects", "Objects", InputActions.fmt("Place furniture, trees and other objects on whatever is under the mouse: floors, walls, ceilings, other objects. Select moves them; right click removes. {rotate} turns, Shift+wheel resizes, {free_place} places freely, hold {no_snap} for no snapping.")],
 		["effect", "Effects", "Place fire, smoke, waterfalls and other effects. R turns."]])
 	effect_row = HBoxContainer.new()
 	box.add_child(effect_row)
@@ -3440,11 +3571,25 @@ func _build_art_ui() -> void:
 	prop_size.get_line_edit().focus_mode = Control.FOCUS_CLICK
 	prop_size.tooltip_text = "Size of the next object (Shift+wheel resizes one under the mouse)."
 	row.add_child(prop_size)
+	free_button = Button.new()
+	free_button.text = "Free place"
+	free_button.toggle_mode = true
+	free_button.focus_mode = Control.FOCUS_NONE
+	InputActions.bind_text(free_button, "tooltip_text", "Off: new objects lock to the surface under the mouse. On: they float at a height you set ({place_down} / {place_up}). {free_place} switches.")
+	free_button.toggled.connect(_set_free_place)
+	row.add_child(free_button)
+	mount_pick = OptionButton.new()
+	mount_pick.focus_mode = Control.FOCUS_NONE
+	for t in ["Mount: kind's own", "Mount: base", "Mount: back", "Mount: top"]:
+		mount_pick.add_item(t)
+	mount_pick.tooltip_text = "Which side of the next object touches the surface under the mouse.\nBase: it stands (sticks out of a wall, hangs upside down from a ceiling).\nBack: it hangs on a wall facing out.\nTop: it hangs from a ceiling.\nKind's own: what the object kind says (base unless set)."
+	mount_pick.item_selected.connect(func(_i): _update_preview(get_viewport().get_mouse_position()))
+	row.add_child(mount_pick)
 	row = HBoxContainer.new()
 	box.add_child(row)
 	_label(row, "Name")
 	prop_name = LineEdit.new()
-	prop_name.placeholder_text = "click an object, then name it"
+	prop_name.placeholder_text = "name the last placed object"
 	prop_name.max_length = 40
 	prop_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	prop_name.tooltip_text = "The last placed or clicked object. Scripts move it by this name (MOVE, PATROL),\nand lights and sounds can follow it."
@@ -3818,6 +3963,150 @@ func _prop_snap(p: Vector3) -> Vector3:
 	return _snap(p)
 
 
+# Objects: Free place on (the height set with [ / ]) or off (Lock to surface).
+func _set_free_place(on: bool) -> void:
+	free_place = on
+	if free_button != null:
+		free_button.set_pressed_no_signal(on)
+	if on:
+		_status("Free place: %s m above the floor. %s / %s lower and raise it, %s locks to the surface again." % [str(snappedf(free_h, 0.05)),
+				InputActions.key_text("place_down"), InputActions.key_text("place_up"), InputActions.key_text("free_place")])
+	else:
+		_status("Lock to surface: new objects sit on what is under the mouse.")
+	_update_preview(get_viewport().get_mouse_position())
+
+
+# Where and how a new object goes for the mouse at `screen`, or {} over nothing:
+# {x, z, y (its level; -1 = as add_prop decides: on the ground storey it sits on
+# and follows the ground), h (height above that), rot, rx, rz}. Free place: upright
+# at the floor under the mouse plus free_h. Lock to surface: on whatever visible
+# surface is under the mouse, its mount side against it (base, back or top).
+func _placement(screen: Vector2) -> Dictionary:
+	var sp = _surface_point(screen)
+	if sp == null:
+		return {}
+	var at := _prop_snap(sp)
+	var flat := {"x": at.x, "z": at.z, "y": -1.0, "h": free_h if free_place else 0.0, "rot": prop_rot, "rx": 0.0, "rz": 0.0}
+	if free_place:
+		return flat
+	var from := camera.project_ray_origin(screen)
+	var dir := camera.project_ray_normal(screen)
+	var hit := view.surface_hit(from, dir)
+	var ceil = null  # the room whose hidden ceiling the object goes on
+	if view.levels_shown < INF:  # Hide above: the build level's own ceilings still take objects
+		if dir.y > 0.0:
+			# Seen from below (the camera inside the room): its ceiling, if nearer.
+			for sh in view.shapes_at(view.edit_level):
+				var cy := _ceiling_y(sh)
+				if from.y < cy:
+					var q := from + dir * ((cy - from.y) / dir.y)
+					if SceneView.Rooms.inside([sh], Vector2(q.x, q.z)) and (hit.is_empty() or from.distance_to(q) < from.distance_to(hit["position"])):
+						hit = {"position": q, "normal": Vector3.DOWN}
+						ceil = sh
+		elif _mount() == "top":
+			# Hanging things: from the ceiling above the floor spot pointed at.
+			ceil = _ceiling_shape(Vector2(sp.x, sp.z))
+			if ceil != null:
+				hit = {"position": Vector3(sp.x, _ceiling_y(ceil), sp.z), "normal": Vector3.DOWN}
+	if hit.is_empty():
+		return flat
+	var n: Vector3 = hit["normal"]
+	if ceil == null and n.dot(dir) > 0.0:
+		n = -n  # the side facing the camera
+	var p: Vector3 = hit["position"]
+	if not Input.is_action_pressed("no_snap"):
+		var s := p.snapped(Vector3(0.25, 0.25, 0.25))
+		p = s - n * n.dot(s - p)  # the grid point, kept on the surface
+	var mount := _mount()
+	if mount == "base" and n.y > 0.5 and view.edit_level < 0.01 and absf(p.y - view.terrain_y(Vector2(p.x, p.z))) < 0.06:
+		return {"x": p.x, "z": p.z, "y": -1.0, "h": 0.0, "rot": prop_rot, "rx": 0.0, "rz": 0.0}  # the ground: follows it, as before
+	var bb := _kind_bounds(_prop_kind())
+	var off: float = (bb.end.z if mount == "back" else (bb.end.y if mount == "top" else -bb.position.y)) * prop_size.value
+	var o := p + n * off  # the mount side touches the surface
+	var e := _mount_basis(n, mount).get_euler()
+	return {"x": o.x, "z": o.z, "y": view.edit_level, "h": o.y - view.edit_level, "rot": e.y, "rx": e.x, "rz": e.z, "ceil": ceil,
+			"on": view.prop_of_node(hit.get("node"))}
+
+
+# The room shape on the build level whose floor holds p, or null.
+func _ceiling_shape(p: Vector2):
+	for sh in view.shapes_at(view.edit_level):
+		if SceneView.Rooms.inside([sh], p):
+			return sh
+	return null
+
+
+# A room shape's own ceiling: its level plus its room's wall height.
+func _ceiling_y(sh: Dictionary) -> float:
+	return float(sh["y"]) + float(view.rooms[sh["room"]].get("h", SceneView.WALL_HEIGHT))
+
+
+# The faint outline of the hidden ceiling an object goes on (null hides it).
+func _show_ceiling(sh) -> void:
+	if ceil_lines == null:
+		ceil_lines = MeshInstance3D.new()
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(0.8, 0.9, 1.0, 0.35)
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		ceil_lines.material_override = m
+		add_child(ceil_lines)
+	if sh == null:
+		ceil_lines.visible = false
+		return
+	var y := _ceiling_y(sh)
+	var im := ImmediateMesh.new()
+	im.surface_begin(Mesh.PRIMITIVE_LINES)
+	var rings: Array = [sh["outer"]]
+	rings.append_array(sh["holes"])
+	for ring in rings:
+		for i in ring.size():
+			var a: Vector2 = ring[i]
+			var b: Vector2 = ring[(i + 1) % ring.size()]
+			im.surface_add_vertex(Vector3(a.x, y, a.y))
+			im.surface_add_vertex(Vector3(b.x, y, b.y))
+	im.surface_end()
+	ceil_lines.mesh = im
+	ceil_lines.visible = true
+
+
+# The mount side for the next object: the Mount choice, else the kind's own.
+func _mount() -> String:
+	var i := mount_pick.selected if mount_pick != null else 0
+	return Props.mount(_prop_kind()) if i <= 0 else ["base", "back", "top"][i - 1]
+
+
+# The turn of an object whose mount side lies on a surface facing n; R (prop_rot)
+# spins it about n. Base stays upright on floors and slopes up to 60°, top on
+# ceilings likewise.
+func _mount_basis(n: Vector3, mount: String) -> Basis:
+	var spin := Basis(Vector3.UP, prop_rot)
+	if mount == "back":
+		return _arc(Vector3.FORWARD, n) * Basis(Vector3.BACK, prop_rot)  # objects face -Z
+	if mount == "top":
+		return spin if n.y < -0.5 else _arc(Vector3.UP, -n) * spin
+	return spin if n.y > 0.5 else _arc(Vector3.UP, n) * spin
+
+
+# The shortest turn taking direction a to b (both of length 1).
+func _arc(a: Vector3, b: Vector3) -> Basis:
+	var d := a.dot(b)
+	if d > 0.9999:
+		return Basis()
+	if d < -0.9999:
+		return Basis(Vector3.RIGHT if absf(a.x) < 0.9 else Vector3.FORWARD, PI)
+	return Basis(Quaternion(a, b))
+
+
+# A kind's mesh bounds at size 1, so a placed object touches its surface.
+func _kind_bounds(kind: String) -> AABB:
+	if not _bounds_cache.has(kind):
+		var n := Models.instance(kind) if Models.is_kind(kind) else Props.build(kind, {}, func(_spec, _local): return preview_mat)
+		_bounds_cache[kind] = Models._bounds(n)
+		n.free()
+	return _bounds_cache[kind]
+
+
 func _prop_kind() -> String:
 	return prop_kind
 
@@ -3869,7 +4158,7 @@ func _block_choice() -> int:
 
 
 # Left click: drag the object under the mouse, or place a new one. Right: remove.
-func _object_click(p: Vector3, erase: bool) -> void:
+func _object_click(p: Vector3, erase: bool, screen: Vector2) -> void:
 	if erase:
 		view.remove_prop(view.prop_at(p))
 		return
@@ -3884,14 +4173,16 @@ func _object_click(p: Vector3, erase: bool) -> void:
 	if effect_placed:
 		return
 	effect_placed = true  # one object per click
-	var id := view.prop_at(p)
-	if id >= 0:
-		prop_drag = id
-		_name_prop(id)
-		prop_drag_off = Vector3(view.props[id]["x"], 0, view.props[id]["z"]) - p
+	# The Objects tool always places (on other objects too); Select moves.
+	var pl := _placement(screen)
+	if pl.is_empty():
 		return
-	var at := _prop_snap(p)
-	var nid := view.add_prop(_prop_kind(), at.x, at.z, prop_rot, prop_size.value, _spec("object"), 0, -1, -1.0, _block_choice())
+	var nid := view.add_prop(_prop_kind(), pl["x"], pl["z"], pl["rot"], prop_size.value, _spec("object"), 0, -1, pl["y"], _block_choice())
+	if nid >= 0:
+		view.set_prop_h(nid, pl["h"])
+		view.set_prop_tilt(nid, pl["rx"], pl["rz"])
+		if int(pl.get("on", -1)) >= 0:
+			view.attach_prop(nid, int(pl["on"]))  # placed on an object: attached to it
 	if nid < 0:
 		_status("Too many objects in this scene.")
 	else:
@@ -3934,7 +4225,7 @@ func _scatter(p: Vector3) -> void:
 
 
 func _hovered_prop() -> int:
-	var p = _ground_point(get_viewport().get_mouse_position())
+	var p = _surface_point(get_viewport().get_mouse_position())
 	return view.prop_at(p) if p != null else -1
 
 
@@ -3961,7 +4252,7 @@ func _resize_object(k: float) -> void:
 
 
 # A see-through copy of the next object, where it would go.
-func _show_prop_preview(at: Vector3) -> void:
+func _show_prop_preview(pl: Dictionary) -> void:
 	var kind := _prop_kind()
 	if prop_preview == null or prop_preview_kind != kind:
 		if prop_preview != null:
@@ -3974,8 +4265,11 @@ func _show_prop_preview(at: Vector3) -> void:
 			prop_preview = Props.build(kind, {}, func(_spec, _local): return preview_mat)
 		prop_preview_kind = kind
 		add_child(prop_preview)
-	prop_preview.position = at
-	prop_preview.rotation.y = prop_rot
+	# The same height add_prop() gives a new object placed without one: the
+	# terrain on the ground storey, else the build level.
+	var base: float = float(pl["y"]) if float(pl["y"]) >= 0.0 else (view.terrain_y(Vector2(pl["x"], pl["z"])) if view.edit_level < 0.01 else view.edit_level)
+	prop_preview.position = Vector3(pl["x"], base + float(pl["h"]), pl["z"])
+	prop_preview.rotation = Vector3(pl["rx"], pl["rot"], pl["rz"])
 	prop_preview.scale = Vector3.ONE * prop_size.value
 	prop_preview.visible = true
 
@@ -4057,6 +4351,8 @@ const EDIT_ITEMS := [
 	[-1],
 	[7, "Group", "group", "Lock the picked things together: picking one picks all."],
 	[8, "Ungroup", "ungroup", "Undo Group for the picked things."],
+	[10, "Attach", "", "Attach the picked objects to the one picked last: they then move, turn, resize, copy and delete with it."],
+	[11, "Detach", "", "Detach the picked objects from what they are attached to."],
 	[-1],
 	[9, "Settings...", "", "Graphics, audio, controls and interface, saved on this computer."],
 ]
