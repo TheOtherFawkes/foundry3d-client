@@ -316,7 +316,4 @@ func _apply_fx(it: Dictionary) -> void:
 	if absf(h - def) < 0.001:
 		e.erase("h")
 	else:
-		e["h"] = h < 0.001:
-		e.erase("h")
-	else:
 		e["h"] = h
