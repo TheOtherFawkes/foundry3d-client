@@ -252,6 +252,7 @@ static func clean(look) -> Dictionary:
 	out["size"] = clampf(float(look.get("size", 1.0)) if _is_num(look.get("size")) else 1.0, MIN_SIZE, MAX_SIZE)
 	out["width"] = clampf(float(look.get("width", 1.0)) if _is_num(look.get("width")) else 1.0, MIN_WIDTH, MAX_WIDTH)
 	out["height"] = roundi(clampf(float(look.get("height", 50)), 1, 100)) if _is_num(look.get("height")) else 50
+	out["eye"] = snappedf(clampf(float(look.get("eye", 0.0)), -0.4, 0.6), 0.01) if _is_num(look.get("eye")) else 0.0
 	return out
 
 

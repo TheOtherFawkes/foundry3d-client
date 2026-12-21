@@ -35,6 +35,10 @@ var shape_sliders := {}            # body proportion -> HSlider
 var face_controls := {}            # face key -> OptionButton, HSlider or ColorPickerButton
 var tabs: TabContainer
 var face_view := false             # the Face tab is open: main moves the camera closer
+var eye_view := false              # "View from my eyes" is ticked: main shows the eye level check
+var saved_look := {}               # the look as opened (Reset goes back to its body sliders)
+var eye_slider: HSlider
+var eye_check: CheckBox
 var status: Label
 var _updating := false             # filling the controls: don't report changes
 var models                         # set by main: custom_models.gd (imports, uploads)
@@ -72,7 +76,7 @@ func _ready() -> void:
 	var outer := box
 	tabs = TabContainer.new()
 	tabs.custom_minimum_size = Vector2(420, 520)
-	tabs.tab_changed.connect(func(i: int): face_view = (i == 1))
+	tabs.tab_changed.connect(_on_tab_changed)
 	outer.add_child(tabs)
 	box = _tab_page("Parts")
 
@@ -116,14 +120,21 @@ func _ready() -> void:
 			changed.emit(look.duplicate(true)))
 	height_slider.step = 1
 	height_slider.tooltip_text = "1 = half size, 50 = normal, 100 = double size. Everyone sees it."
+	eye_slider = _slider(box, "Eye level (0 = auto)", -0.4, 0.6, func(v: float): _set_num("eye", v))
+	eye_slider.tooltip_text = "Where your first-person view sits in your head. Tick the box below, then line up the middle of the screen with your eyes."
+	eye_check = CheckBox.new()
+	eye_check.text = "View from my eyes (eye level check)"
+	eye_check.focus_mode = Control.FOCUS_NONE
+	eye_check.toggled.connect(func(on: bool): eye_view = on)
+	box.add_child(eye_check)
 	for k in Parts.SHAPES:
 		var key: String = k
 		shape_sliders[k] = _slider(box, Parts.SHAPES[k][0], Parts.SHAPES[k][1], Parts.SHAPES[k][2],
 			func(v: float): _set_shape(key, v))
-	_button(box, "Reset proportions", func():
-		look["shape"] = {}
-		_fill()
-		changed.emit(look.duplicate(true)))
+	var body_row := HBoxContainer.new()
+	box.add_child(body_row)
+	_confirm_button(body_row, "Reset", "Click again: back to saved", func(): _body_from(saved_look)).tooltip_text = "All body sliders back to the saved look."
+	_confirm_button(body_row, "Default", "Click again: all to normal", func(): _body_from(Parts.clean({}))).tooltip_text = "All body sliders back to normal."
 
 	box = outer
 	var row := HBoxContainer.new()
@@ -147,13 +158,18 @@ func is_open() -> bool:
 
 func open(current: Dictionary) -> void:
 	look = Parts.clean(current)
+	saved_look = look.duplicate(true)
 	_fill()
 	status.text = "Hands here are just looks; attacks use your sheet's weapon."
 	panel.visible = true
+	if panels != null:
+		panels.set_wanted("player.look", true)  # else a drag (ui_panels _refresh) hides it again
 
 
 func close() -> void:
 	panel.visible = false
+	if panels != null:
+		panels.set_wanted("player.look", false)
 
 
 func set_status(text: String) -> void:
@@ -604,6 +620,7 @@ func _fill() -> void:
 	size_slider.value = float(look["size"])
 	width_slider.value = float(look["width"])
 	height_slider.value = float(look.get("height", 50))
+	eye_slider.value = float(look.get("eye", 0.0))
 	for k in shape_sliders:
 		(shape_sliders[k] as HSlider).value = float(look["shape"].get(k, 1.0))
 	var f: Dictionary = look["face"]
@@ -616,6 +633,43 @@ func _fill() -> void:
 		elif c is ColorPickerButton:
 			c.color = Color.html(f[k])
 	_updating = false
+
+
+# Another tab: the Face tab moves the camera in; the eye level check ends.
+func _on_tab_changed(i: int) -> void:
+	face_view = (i == 1)
+	if eye_check != null:
+		eye_check.button_pressed = false
+
+
+const BODY_KEYS := ["size", "width", "height", "eye", "shape"]
+
+# The Body tab's sliders (size, build, height, eye level, proportions) from another look.
+func _body_from(src: Dictionary) -> void:
+	for k in BODY_KEYS:
+		look[k] = src[k].duplicate(true) if src[k] is Dictionary else src[k]
+	_fill()
+	changed.emit(look.duplicate(true))
+
+
+# A button that acts on the second click; the first asks to confirm. Moving the
+# mouse away cancels.
+func _confirm_button(parent: Node, text: String, ask: String, action: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(_confirm_press.bind(b, text, ask, action))
+	b.mouse_exited.connect(func(): b.text = text)
+	parent.add_child(b)
+	return b
+
+
+func _confirm_press(b: Button, text: String, ask: String, action: Callable) -> void:
+	if b.text == text:
+		b.text = ask
+		return
+	b.text = text
+	action.call()
 
 
 func _slider(parent: Node, text: String, lo: float, hi: float, on_change: Callable) -> HSlider:

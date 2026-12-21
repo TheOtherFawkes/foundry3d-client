@@ -93,9 +93,14 @@ var my_look := {}              # our own saved look ({} = the default from our n
 var look_editor: LookEditor    # V opens it
 var preview: Avatar            # our character, shown while the editor is open
 var preview_yaw := 0.0
+var preview_zoom := 1.0        # mouse wheel in the character editor: camera distance factor
 var preview_pending = null     # the newest look to show (applied a few times a second)
 var preview_timer := 0.0
 var look_saving := false
+var my_body: Avatar            # our own body in first person: no head, no shadow (avatar.gd view_mode 1)
+var my_shadow: Avatar          # the same body, shadow only; the camera sits at its eyes
+var my_body_key := ""          # what the two show now (rebuilt when it changes)
+var my_body_last := Vector3.ZERO
 var enemy_looks := {}          # NPC / enemy id -> {lk, look}: own looks the GM gave them (bot "enemy-looks")
 var look_requests := {}        # enemy ids whose look key we saw but don't have yet
 var look_request_timer := 0.0
@@ -263,6 +268,9 @@ func _ready() -> void:
 			_save_npc_look(l)
 			return
 		look_saving = true
+		if possessing:
+			look_saving = false
+			call_deferred("_close_look_editor")  # Play as: no answer comes to us; the character changes for everyone
 		var model := str(l.get("model", ""))
 		if model == "":
 			_send({"type": "look-set", "look": l})
@@ -346,6 +354,15 @@ func _build_world() -> void:
 	token.visible = false
 	add_child(token)
 
+	my_body = Avatar.new()
+	my_body.view_mode = 1
+	my_body.visible = false
+	add_child(my_body)
+	my_shadow = Avatar.new()
+	my_shadow.view_mode = 2
+	my_shadow.visible = false
+	add_child(my_shadow)
+
 	camera = Camera3D.new()
 	add_child(camera)
 	_update_camera()
@@ -406,7 +423,13 @@ func _on_setting_changed(key: String) -> void:
 
 
 func _update_camera() -> void:
-	camera.position = token.position + Vector3(0, EYE_HEIGHT, 0)
+	var eye := token.position + Vector3(0, EYE_HEIGHT, 0)
+	if my_shadow != null and my_shadow.visible:
+		for b in [my_body, my_shadow]:
+			b.position = token.position
+			b.rotation.y = token.rotation.y
+		eye = my_shadow.eye_point()
+	camera.position = eye
 	camera.rotation = Vector3(look_pitch, token.rotation.y, 0)
 	if view != null:
 		view.fx.set_eyes(camera.position)
@@ -1380,6 +1403,49 @@ func _play_other(o: Dictionary, delta: float) -> void:
 	node.set_motion(ground_speed, backwards, delta)
 
 
+# Our own body in first person, for players and the GM's Play as alike: shown
+# while we play (the character editor shows its preview instead), built from our
+# look or the possessed character's, walking as we walk.
+func _update_my_body(delta: float) -> void:
+	var on := joined and _playing() and not look_editor.is_open()
+	var src: Avatar = null
+	var key := ""
+	if on:
+		if possessing:
+			if possess_enemy and enemies.has(possess_id):
+				src = enemies[possess_id]["node"]
+			elif not possess_enemy and others.has(possess_owner):
+				src = others[possess_owner]["node"]
+			if src == null or src.model == null:
+				on = false
+			else:
+				key = "o%d|%s" % [src.model.get_instance_id(), src.scale]
+		else:
+			key = "m%d|%s" % [hash(my_look), token_label.text]
+	if on and key != my_body_key:
+		my_body_key = key
+		for b in [my_body, my_shadow]:
+			b.scale = Vector3.ONE if src == null else src.scale
+			if src == null:
+				b.apply_look(my_look if not my_look.is_empty() else Avatar.default_look(token_label.text))
+			elif src.last_look is Dictionary:
+				b.apply_look(src.last_look)
+			else:
+				b.use_fixed_model(Avatar.model_for_enemy(str(enemies[possess_id]["kind"]), str(enemies[possess_id]["model"])))
+	my_body.visible = on
+	my_shadow.visible = on
+	if not on:
+		return
+	var moved := token.position - my_body_last
+	moved.y = 0.0
+	my_body_last = token.position
+	var speed := moved.length() / maxf(delta, 0.0001)
+	var backwards := speed > 0.05 and Vector3(0, 0, -1).rotated(Vector3.UP, token.rotation.y).dot(moved.normalized()) < -0.3
+	for b in [my_body, my_shadow]:
+		b.set_motion(speed, backwards, delta)
+	_update_camera()
+
+
 # ---------------- Every frame ----------------
 
 func _process(delta: float) -> void:
@@ -1421,6 +1487,7 @@ func _process(delta: float) -> void:
 	var want_fov: float = float(settings.value("fov")) if joined and _playing() else gm_fov
 	if camera.fov != want_fov:
 		camera.fov = want_fov
+	_update_my_body(delta)
 	if not joined or not _playing():
 		return  # the DM layer moves its own camera
 
@@ -1911,16 +1978,23 @@ func _follow_ground(p: Vector2, y: float, delta: float) -> float:
 
 # ---------------- Attacks ----------------
 
-func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and InputActions.is_typing(self):
-		return  # typing: no hotkeys
+# F2 (graphics quality) and F4 (back to the GM view). They also work while
+# typing (_input). True if the event was one of them.
+func _global_keys(event: InputEvent) -> bool:
 	if event.is_action_pressed("quality"):
 		_set_quality((view.fx.quality + 1) % 3, true)
 		roll_label.text = "Graphics: " + ["low", "medium", "high"][view.fx.quality]
-		get_viewport().set_input_as_handled()
-		return
+		return true
 	if possessing and event.is_action_pressed("return_gm"):
 		_return_to_gm()
+		return true
+	return false
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and InputActions.is_typing(self):
+		return  # typing: no hotkeys (F2 / F4 are handled in _input then)
+	if _global_keys(event):
 		get_viewport().set_input_as_handled()
 		return
 	if not joined or not _playing():
@@ -1934,9 +2008,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
 			preview_yaw += event.relative.x * 0.01  # drag to turn the character
+		elif event is InputEventMouseButton and event.pressed and (event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN):
+			preview_zoom = clampf(preview_zoom * (0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1), 0.3, 3.0)  # wheel: zoom
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.is_action_pressed("look") and not possessing:
+		if event.is_action_pressed("look"):
 			_open_look_editor()
 			get_viewport().set_input_as_handled()
 			return
@@ -2334,13 +2410,24 @@ func _open_look_editor() -> void:
 		return
 	sheet.close()
 	var l: Dictionary = my_look if not my_look.is_empty() else Avatar.default_look(token_label.text)
+	if possessing:
+		# Play as: the character we play, as everyone sees it.
+		var src: Avatar = null
+		if possess_enemy and enemies.has(possess_id):
+			src = enemies[possess_id]["node"]
+		elif not possess_enemy and others.has(possess_owner):
+			src = others[possess_owner]["node"]
+		l = src.last_look if src != null and src.last_look is Dictionary else Avatar.default_look(token_label.text)
 	look_editor.open(l)
 	hud.visible = false  # the editor takes the left side; the HUD comes back after
+	if preview != null:
+		preview.queue_free()  # never two previews: an old one would stay in the world
 	preview = Avatar.new()
 	add_child(preview)
 	preview.setup_look(l, "")
 	preview.position = token.position
 	preview_yaw = 0.0
+	preview_zoom = 1.0
 	preview_pending = null
 	_update_preview(0.0)
 
@@ -2348,7 +2435,7 @@ func _open_look_editor() -> void:
 func _close_look_editor() -> void:
 	look_editor.close()
 	look_saving = false
-	if joined and not is_dm:
+	if joined and _playing():
 		hud.visible = true
 	if preview != null:
 		preview.queue_free()
@@ -2372,12 +2459,20 @@ func _update_preview(delta: float) -> void:
 	preview.position = token.position
 	preview.rotation.y = facing + preview_yaw
 	preview.set_motion(0.0, false, delta)
+	if look_editor.eye_view:
+		# Eye level check: the preview stands a step ahead, facing us; the middle of
+		# the screen is our eye level, so line it up with the preview's eyes.
+		preview.position = token.position + forward * 1.4 - right * 0.35
+		preview.rotation.y = facing + PI
+		camera.position = Vector3(token.position.x, preview.eye_point().y, token.position.z)
+		camera.rotation = Vector3(0, facing, 0)
+		return
 	# The Face tab moves in close to the face.
 	var close := look_editor.face_view
 	var sz := float(look_editor.look.get("size", 1.0)) if close else 1.0
 	var side := 0.22 if close else 0.55
 	var focus := token.position + Vector3(0, 0.78 * sz if close else 0.45, 0) - right * side
-	camera.position = token.position + forward * (1.1 * sz if close else 2.4) + Vector3(0, (0.84 * sz) if close else 0.75, 0) - right * side
+	camera.position = token.position + forward * (1.1 * sz if close else 2.4) * preview_zoom + Vector3(0, (0.84 * sz) if close else 0.75, 0) - right * side
 	camera.look_at(focus, Vector3.UP)
 
 
@@ -2597,6 +2692,9 @@ func _hotbar_path(character: String) -> String:
 # Tab switches mouse-look on and off. Caught here, before the buttons: Godot
 # would otherwise spend Tab on moving keyboard focus between controls.
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and InputActions.is_typing(self) and not InputActions.modal_open and _global_keys(event):
+		get_viewport().set_input_as_handled()  # F2 / F4 work while typing too
+		return
 	if npc_edit_id != "" and event.is_action_pressed("cancel"):
 		_close_npc_edit()  # the GM was dressing an NPC: Esc closes without saving
 		get_viewport().set_input_as_handled()

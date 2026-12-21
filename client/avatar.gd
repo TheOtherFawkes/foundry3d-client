@@ -43,6 +43,8 @@ var current := ""
 var acting := false            # a one-off animation (attack, hit, block) is playing
 var dead := false
 var last_look = null           # the look shown (null = a fixed model, not a look)
+var view_mode := 0             # 0 = seen by all; 1 = our own body (no head, no shadow); 2 = its shadow only (main.gd)
+var eye_adj := 0.0             # look "eye": eye level tweak, added to EYE_FRACTION
 
 
 # An imported model finished downloading: rebuild if this look uses it.
@@ -84,6 +86,7 @@ func apply_look(look: Dictionary) -> void:
 	if not is_in_group("avatars"):
 		add_to_group("avatars")
 	var clean := Parts.clean(look)
+	eye_adj = float(clean.get("eye", 0.0))
 	var m := Parts.build(clean)
 	if m == null:
 		if model == null:
@@ -127,6 +130,39 @@ static func height_scale(h) -> float:
 	return pow(2.0, (v - 50.0) / 50.0)
 
 
+const EYE_FRACTION := 0.4      # the eyes: this far from the head bone up to the model's top
+
+# Our own body in first person (main.gd): 1 = no head and no shadow (the head
+# bone shrinks, hats, hair and faces on it too), 2 = only the whole body's shadow.
+func _apply_view_mode() -> void:
+	if view_mode == 0 or model == null:
+		return
+	for g in model.find_children("*", "GeometryInstance3D", true, false):
+		(g as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if view_mode == 1 else GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	if view_mode == 1:
+		for sk in model.find_children("*", "Skeleton3D", true, false):
+			var i := Parts.AutoRig.find_role(sk, "head")
+			if i >= 0:
+				(sk as Skeleton3D).set_bone_pose_scale(i, Vector3.ONE * 0.001)
+
+
+# Where this character's eyes are (world): above the head bone in its rest pose
+# (walking doesn't bob the view), EYE_FRACTION + eye_adj of the way to the top.
+func eye_point() -> Vector3:
+	if model == null:
+		return global_position + Vector3(0, 0.85, 0)
+	var top := model.to_global(Vector3(0, float(model.get_meta("top", 2.3)), 0))
+	var skels := model.find_children("*", "Skeleton3D", true, false)
+	if skels.is_empty():
+		return Vector3(global_position.x, lerpf(global_position.y, top.y, 0.9), global_position.z)
+	var sk: Skeleton3D = skels[0]
+	var i := Parts.AutoRig.find_role(sk, "head")
+	if i < 0:
+		return Vector3(global_position.x, lerpf(global_position.y, top.y, 0.9), global_position.z)
+	var head := sk.global_transform * sk.get_bone_global_rest(i).origin
+	return Vector3(head.x, lerpf(head.y, top.y, EYE_FRACTION + eye_adj), head.z)
+
+
 func setup(model_path: String, text: String) -> void:
 	use_fixed_model(model_path)
 	_add_label(text)
@@ -135,6 +171,7 @@ func setup(model_path: String, text: String) -> void:
 # One of the ready-made models (an enemy's, or an NPC put back to it), not a look.
 func use_fixed_model(model_path: String) -> void:
 	last_look = null
+	eye_adj = 0.0
 	var packed = load(model_path)
 	if packed is PackedScene:
 		var m: Node3D = packed.instantiate()
@@ -155,6 +192,7 @@ func _use_model(m: Node3D) -> void:
 		model.queue_free()
 	model = m
 	add_child(m)
+	_apply_view_mode()
 	anim = null
 	var players := m.find_children("*", "AnimationPlayer", true, false)
 	if not players.is_empty():
