@@ -639,6 +639,31 @@ function cleanScene(scene) {
   if (windows.length) out.windows = windows;
   if (spawn) out.spawn = spawn;
   if (grounds.length) out.grounds = grounds;
+  // Terrain: heights under storey 0, checked as the clients read it (client
+  // terrain.gd load_dict): {origin: [x, z], cell, w, h, heights: base64 of
+  // w * h little-endian 32-bit floats, x fastest}. MAX_SAMPLES 512 per side and
+  // MAX_HEIGHT 40 are terrain.gd's. A bad terrain is dropped, as the clients would.
+  const tr = scene.terrain;
+  if (tr && typeof tr === "object" && Array.isArray(tr.origin) && num(tr.origin[0]) && num(tr.origin[1])
+      && num(tr.cell) && num(tr.w) && num(tr.h) && typeof tr.heights === "string") {
+    const tw = Math.trunc(tr.w);
+    const th = Math.trunc(tr.h);
+    const raw = Buffer.from(tr.heights, "base64");
+    if (tw >= 2 && th >= 2 && tw <= 512 && th <= 512 && raw.length === tw * th * 4) {
+      const heights = Buffer.alloc(tw * th * 4);
+      for (let k = 0; k < tw * th; k++) {
+        const v = raw.readFloatLE(k * 4);
+        heights.writeFloatLE(Number.isFinite(v) ? Math.max(-40, Math.min(40, v)) : 0, k * 4);
+      }
+      out.terrain = {
+        origin: [coord(tr.origin[0]), coord(tr.origin[1])],
+        cell: Math.max(0.25, Math.min(10, tr.cell)),
+        w: tw,
+        h: th,
+        heights: heights.toString("base64"),
+      };
+    }
+  }
   return out;
 }
 
