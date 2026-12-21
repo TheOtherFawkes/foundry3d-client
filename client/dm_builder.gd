@@ -41,6 +41,9 @@ var show_roofs: CheckBox
 var sky_list: OptionButton      # item metadata = sky id or "file:..." picture
 const _KeyText := preload("res://input_actions.gd")  # key names in help texts (fmt)
 var help: Label
+var select_row: HBoxContainer   # Select: the gizmo's axes and Free place (shown with Select)
+var space_button: Button        # Select: gizmo on the object's own axes (on) or the world's (off)
+var free_button: Button         # Select: Free place, the same value as the Objects panel's
 
 var drag_from = null            # Vector2 where a rectangle/circle drag began
 var poly: PackedVector2Array    # polygon corners clicked so far
@@ -312,6 +315,25 @@ func _build_panel() -> void:
 	help.custom_minimum_size = Vector2(260, 0)
 	help.modulate = Color(0.8, 0.85, 0.9)
 	box.add_child(help)
+	select_row = HBoxContainer.new()
+	select_row.visible = false
+	box.add_child(select_row)
+	space_button = Button.new()
+	space_button.text = "Object axes"
+	space_button.toggle_mode = true
+	space_button.focus_mode = Control.FOCUS_NONE
+	_KeyText.bind_text(space_button, "tooltip_text", "On: the gizmo's arrows and rings follow the picked object's own turn. Off: the world's axes. With several things picked the gizmo always uses the world's. {gizmo_space} switches.")
+	space_button.toggled.connect(func(on: bool):
+		if dm.gizmo != null:
+			dm.gizmo.set_local(on))
+	select_row.add_child(space_button)
+	free_button = Button.new()
+	free_button.text = "Free place"
+	free_button.toggle_mode = true
+	free_button.focus_mode = Control.FOCUS_NONE
+	_KeyText.bind_text(free_button, "tooltip_text", "Off: objects moved with the gizmo re-stick to the surface toward them (a drag along an object's outward arrow lifts it free). On: they move freely. {free_place} switches; the same setting as in the Objects panel.")
+	free_button.toggled.connect(func(on: bool): dm._set_free_place(on))
+	select_row.add_child(free_button)
 	dm.panels.register(panel, "dm.structure", "Structure", box)
 	dm.panels.set_hint("dm.structure", "Scene mode")
 	_build_wall_style(box)
@@ -560,6 +582,8 @@ func _on_sky(i: int) -> void:
 
 func set_help(tool: String) -> void:
 	door_box.visible = tool == "doors_windows" or (tool == "select" and door_sel >= 0)
+	if select_row != null:
+		select_row.visible = tool == "select"
 	if tool != "doors_windows" and tool != "select":
 		door_sel = -1
 	_dw_rows()
@@ -579,7 +603,7 @@ func set_help(tool: String) -> void:
 		"terrain":
 			help.text = _KeyText.fmt("Hold left: raise the ground under the brush. Hold right: lower it. Works on level 0; the first stroke makes terrain under the whole scene. {undo} undoes a stroke.")
 		"select":
-			help.text = _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs or effect ({select_add} adds). Drag on empty ground: box. Drag: move (hold {no_snap}: no snapping). {rotate} / {rotate_back}: turn 90° either way; Ctrl+wheel: turn picked objects, lights and sounds 15°. {delete}: delete. {group}: group. {select_all}: everything on this level. {copy} / {paste}: copy, paste at the mouse. {duplicate}: duplicate.")
+			help.text = _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs or effect ({select_add} adds). Drag on empty ground: box. Drag: move (hold {no_snap}: no snapping). Picked objects, lights and sounds get a gizmo: its arrows and squares move them, its rings turn them, snapped (hold {no_snap}: free); {gizmo_space}: the object's own axes or the world's; {free_place}: Free place (off: moved objects re-stick to the surface toward them). {rotate} / {rotate_back}: turn 90° either way; Ctrl+wheel: turn picked objects, lights and sounds 15°. {delete}: delete. {group}: group. {select_all}: everything on this level. {copy} / {paste}: copy, paste at the mouse. {duplicate}: duplicate.")
 		_:
 			help.text = ""
 
@@ -1547,6 +1571,8 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 			view.move_prop(pid, at.x, at.y)
 		view.set_prop_h(pid, float(o.get("h", 0.0)))
 		view.set_prop_tilt(pid, float(o.get("rx", 0.0)), float(o.get("rz", 0.0)))
+		if o.has("m"):
+			view.props[pid]["m"] = o["m"]  # an overridden mount side goes with the copy
 		umap[int(o.get("u", 0))] = pid
 		var n := str(o.get("name", ""))
 		if n != "":
@@ -1573,6 +1599,8 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 		if li < 0:
 			skipped += 1
 			continue
+		if l.has("h"):
+			view.lights[li]["h"] = l["h"]  # its own height goes with the copy
 		new_sel.append({"t": "light", "i": li})
 	for s in data["sounds"]:
 		var on := str(s.get("on", ""))
@@ -1583,6 +1611,8 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 		if si < 0:
 			skipped += 1
 			continue
+		if s.has("h"):
+			view.sounds[si]["h"] = s["h"]
 		new_sel.append({"t": "sound", "i": si})
 	for fx in data["effects"]:
 		if absf(shift) > 0.01:

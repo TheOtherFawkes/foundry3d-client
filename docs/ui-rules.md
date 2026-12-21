@@ -150,7 +150,9 @@ Each panel is named after the thing it works on.
 
 - Every GM hotkey checks the current mode (Scene or Play) before acting.
 - Tab never fires while a text field has focus.
-- T and N work in Play mode only.
+- N works in Play mode only. T is Turn-based on/off in Play mode and, in
+  Scene mode (Select), switches the gizmo between the object's own axes and
+  the world's.
 - R in Select: rotate the selection. R in Place: rotate the next item to be
   placed. Both turn 90°; Shift+R turns the other way. Ctrl+wheel turns 15°
   (Place: the object under the mouse or the next one; Select: picked objects,
@@ -236,7 +238,7 @@ window managers take Alt.
 | Key | Action |
 |---|---|
 | 1 / 2 / 3 | Select / Place / Paint |
-| Left click / drag | Use tool; ground-drag moves the selection, a height handle raises it (D7) |
+| Left click / drag | Use tool; ground-drag moves the selection; Select: the gizmo's arrows and squares move picked objects, lights and sounds, its rings turn them (D7) |
 | Right click | Remove (Place), copy texture (Paint), deselect (Select) |
 | Alt (hold) | No snapping |
 | Alt+click (Paint) | Fill whole wall |
@@ -244,7 +246,8 @@ window managers take Alt.
 | Shift+PgUp / Shift+PgDn | Move selection one level |
 | Shift+wheel / Ctrl+wheel | Resize object / rotate 15° |
 | Enter | Finish polygon |
-| G | Objects: Free place on / off (else lock to the surface) |
+| G | Objects and Select: Free place on / off (else lock to the surface) |
+| T | Select: gizmo on the object's own axes / the world's |
 | [ / ] | Objects: lower / raise (Free place) |
 
 **GM, Play mode only**

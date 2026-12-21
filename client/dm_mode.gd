@@ -249,6 +249,7 @@ var prop_preview_kind := ""
 var free_place := false        # Objects: Free place (G) instead of Lock to surface
 var free_h := 0.0              # Free place: height above the floor under the mouse ([ / ])
 var free_button: Button
+var gizmo                      # dm_gizmo.gd: the Select tool's move / turn gizmo (null if its addon didn't load)
 var mount_pick: OptionButton   # Objects: which side touches the surface (kind's own, base, back, top)
 var _bounds_cache := {}        # kind -> its unscaled mesh bounds (AABB)
 var ceil_lines: MeshInstance3D # faint outline of the hidden ceiling an object hangs from
@@ -331,6 +332,15 @@ func _ready() -> void:
 	builder = DmBuilder.new()
 	add_child(builder)
 	builder.setup(self, view)
+	# The Select tool's gizmo (addons/gizmo3d, MIT), loaded at run time so a
+	# missing or broken addon leaves the rest of the GM layer working.
+	var gz = load("res://dm_gizmo.gd")
+	if gz is GDScript and gz.can_instantiate():
+		gizmo = gz.new()
+		gizmo.dm = self
+		add_child(gizmo)
+	else:
+		push_warning("dm_gizmo.gd could not be loaded: the Select tool has no gizmo.")
 	_wire_level_controls()
 	_fill_textures([])  # fills the Structure panel's texture list too
 	generator = DmGenerator.new()
@@ -903,8 +913,11 @@ func _scene_keys(event: InputEvent) -> bool:
 		if event.is_action_pressed("cursor_" + c):
 			_set_cursor(c)
 			return true
-	if tool == "objects" and event.is_action_pressed("free_place", false, true):
+	if tool in ["objects", "select"] and event.is_action_pressed("free_place", false, true):
 		_set_free_place(not free_place)
+		return true
+	if tool == "select" and gizmo != null and event.is_action_pressed("gizmo_space", false, true):
+		gizmo.set_local(not gizmo.use_local_space)
 		return true
 	if tool == "objects" and (event.is_action_pressed("place_up") or event.is_action_pressed("place_down")):
 		var step := 0.05 if Input.is_action_pressed("no_snap") else 0.25
@@ -3968,6 +3981,8 @@ func _set_free_place(on: bool) -> void:
 	free_place = on
 	if free_button != null:
 		free_button.set_pressed_no_signal(on)
+	if builder != null and builder.free_button != null:
+		builder.free_button.set_pressed_no_signal(on)
 	if on:
 		_status("Free place: %s m above the floor. %s / %s lower and raise it, %s locks to the surface again." % [str(snappedf(free_h, 0.05)),
 				InputActions.key_text("place_down"), InputActions.key_text("place_up"), InputActions.key_text("free_place")])
@@ -4179,6 +4194,8 @@ func _object_click(p: Vector3, erase: bool, screen: Vector2) -> void:
 		return
 	var nid := view.add_prop(_prop_kind(), pl["x"], pl["z"], pl["rot"], prop_size.value, _spec("object"), 0, -1, pl["y"], _block_choice())
 	if nid >= 0:
+		if _mount() != Props.mount(_prop_kind()):
+			view.props[nid]["m"] = _mount()  # the overridden mount side is kept (the gizmo re-sticks on it)
 		view.set_prop_h(nid, pl["h"])
 		view.set_prop_tilt(nid, pl["rx"], pl["rz"])
 		if int(pl.get("on", -1)) >= 0:

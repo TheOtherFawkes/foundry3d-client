@@ -241,18 +241,22 @@ func to_data() -> Dictionary:
 		var tilt := tx != 0.0 or tz != 0.0
 		var pu := int(v.get("p", 0))
 		var link := pu != 0 or parents.has(int(v.get("u", 0)))  # attached, or something is attached to it
-		if str(v.get("name", "")) != "" or blk >= 0 or hh != 0.0 or tilt or link:
+		var mnt := str(v.get("m", ""))  # an overridden mount side ("" = the kind's own, not saved)
+		var more := link or mnt != ""
+		if str(v.get("name", "")) != "" or blk >= 0 or hh != 0.0 or tilt or more:
 			oa.append(str(v.get("name", "")))
-		if blk >= 0 or hh != 0.0 or tilt or link:
+		if blk >= 0 or hh != 0.0 or tilt or more:
 			oa.append(blk)
-		if hh != 0.0 or tilt or link:
+		if hh != 0.0 or tilt or more:
 			oa.append(hh)
-		if tilt or link:
+		if tilt or more:
 			oa.append(tx)
 			oa.append(tz)
-		if link:
-			oa.append(int(v["u"]))
+		if more:
+			oa.append(int(v["u"]) if link else 0)
 			oa.append(pu)
+		if mnt != "":
+			oa.append(mnt)
 		o.append(oa)
 	var rm := []
 	for r in rooms:
@@ -414,6 +418,8 @@ func load_data(data: Dictionary) -> bool:
 					next_uid = maxi(next_uid, int(o[14]) + 1)
 					if _is_num(o[15]) and int(o[15]) > 0:
 						props[pid]["p"] = int(o[15])
+				if pid >= 0 and o.size() >= 17 and str(o[16]) in ["base", "back", "top"]:
+					props[pid]["m"] = str(o[16])  # an overridden mount side
 				if pid >= 0 and o.size() >= 10 and o[9] is String:
 					props[pid]["name"] = str(o[9]).strip_edges().left(40)
 			await _slice()
@@ -538,14 +544,18 @@ func load_data(data: Dictionary) -> bool:
 	if lt_list is Array:
 		for l in lt_list.slice(0, 300):
 			if l is Dictionary and _is_num(l.get("x")) and _is_num(l.get("z")):
-				add_light(Vector3(float(l["x"]), _level(l.get("y")), float(l["z"])), float(l.get("b", 2.0)) if _is_num(l.get("b")) else 2.0,
+				var light_idx := add_light(Vector3(float(l["x"]), _level(l.get("y")), float(l["z"])), float(l.get("b", 2.0)) if _is_num(l.get("b")) else 2.0,
 						float(l.get("d", 4.0)) if _is_num(l.get("d")) else 4.0, str(l.get("c", "ffcc88")), 1 if l.get("neg") else 0, str(l.get("on", "")))
+				if light_idx >= 0 and _is_num(l.get("h")):
+					lights[light_idx]["h"] = clampf(float(l["h"]), -MAX_LEVEL, MAX_LEVEL)  # its own height above its level
 	var s_list = data.get("sounds", [])
 	if s_list is Array:
 		for v in s_list.slice(0, 100):
 			if v is Dictionary and _is_num(v.get("x")) and _is_num(v.get("z")) and v.get("s") is String:
-				add_sound(Vector3(float(v["x"]), _level(v.get("y")), float(v["z"])), str(v["s"]),
+				var sound_idx := add_sound(Vector3(float(v["x"]), _level(v.get("y")), float(v["z"])), str(v["s"]),
 						float(v["r"]) if _is_num(v.get("r")) else 8.0, float(v["v"]) if _is_num(v.get("v")) else 0.8, str(v.get("on", "")))
+				if sound_idx >= 0 and _is_num(v.get("h")):
+					sounds[sound_idx]["h"] = clampf(float(v["h"]), -MAX_LEVEL, MAX_LEVEL)  # its own height above its level
 	var e_list = data.get("effects", [])
 	if e_list is Array:
 		for e in e_list:

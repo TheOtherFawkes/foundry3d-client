@@ -104,7 +104,7 @@ func rebuild() -> void:
 	dirty = false
 	_clear()
 	for l in view.lights:
-		_add_source(l["x"], l["z"], float(l["y"]) + 1.5, l["b"], l["d"], Color(str(l["c"])), l["neg"], -1, str(l.get("on", "")))
+		_add_source(l["x"], l["z"], float(l["y"]) + float(l.get("h", 1.5)), l["b"], l["d"], Color(str(l["c"])), l["neg"], -1, str(l.get("on", "")))
 		if show_marks:
 			_mark(Vector3(l["x"], float(l["y"]) + 0.3, l["z"]), "darkness" if l["neg"] else "light", Color(0.3, 0.3, 0.4) if l["neg"] else Color(1, 0.85, 0.4))
 	for id in view.props:
@@ -142,7 +142,7 @@ func _ground_y(prop: int, attach: String) -> float:
 
 func _add_player(s: Dictionary) -> void:
 	var p := AudioStreamPlayer3D.new()
-	p.position = Vector3(s["x"], float(s["y"]) + 1.0, s["z"])
+	p.position = Vector3(s["x"], float(s["y"]) + float(s.get("h", 1.0)), s["z"])
 	p.max_distance = float(s["r"])
 	p.unit_size = maxf(1.0, float(s["r"]) / 4.0)
 	p.volume_db = linear_to_db(maxf(0.01, float(s["v"])))

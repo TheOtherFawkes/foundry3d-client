@@ -79,7 +79,8 @@ const ACTIONS := [
 	{"id": "group", "mode": "gm_scene", "keys": [[KEY_G, M_CTRL]], "label": "lock the picked things together"},
 	{"id": "ungroup", "mode": "gm_scene", "keys": [[KEY_G, M_CTRL | M_SHIFT]], "label": "unlock them"},
 	{"id": "finish_shape", "mode": "gm_scene", "keys": [[KEY_ENTER, 0], [KEY_KP_ENTER, 0]], "label": "close the room outline"},
-	{"id": "free_place", "mode": "gm_scene", "keys": [[KEY_G, 0]], "label": "Objects: Free place on / off (else lock to the surface)"},
+	{"id": "free_place", "mode": "gm_scene", "keys": [[KEY_G, 0]], "label": "Objects and Select: Free place on / off (else lock to the surface)"},
+	{"id": "gizmo_space", "mode": "gm_scene", "keys": [[KEY_T, 0]], "label": "Select: gizmo on the object's own axes / the world's"},
 	{"id": "place_down", "mode": "gm_scene", "keys": [[KEY_BRACKETLEFT, 0]], "group": "place_h", "label": "Objects: lower / raise (Free place)", "name": "lower the object"},
 	{"id": "place_up", "mode": "gm_scene", "keys": [[KEY_BRACKETRIGHT, 0]], "group": "place_h", "name": "raise the object"},
 	{"id": "cursor_select", "mode": "gm_scene", "pos": true, "keys": [[KEY_1, 0]], "group": "cursor", "label": "Select / Place / Paint cursor", "name": "Select cursor"},
@@ -87,7 +88,7 @@ const ACTIONS := [
 	{"id": "cursor_paint", "mode": "gm_scene", "pos": true, "keys": [[KEY_3, 0]], "group": "cursor", "name": "Paint cursor"},
 	{"id": "level_up", "mode": "gm_scene", "keys": [[KEY_PAGEUP, 0]], "group": "level", "label": "build one storey up / down", "name": "build level up"},
 	{"id": "level_down", "mode": "gm_scene", "keys": [[KEY_PAGEDOWN, 0]], "group": "level", "name": "build level down"},
-	{"id": "no_snap", "mode": "gm_scene", "keys": [[KEY_ALT, 0]], "label": "(hold) no snapping (room corners, walls, stairs, objects, moving)"},
+	{"id": "no_snap", "mode": "gm_scene", "keys": [[KEY_ALT, 0]], "label": "(hold) no snapping (room corners, walls, stairs, objects, moving, the gizmo)"},
 	{"id": "paint_room", "mode": "gm_scene", "keys": [[KEY_CTRL, 0]], "label": "(hold) Paint the whole room"},
 	{"id": "turn_toggle", "mode": "gm_play", "keys": [[KEY_T, 0]], "label": "turn-based on/off"},
 	{"id": "turn_next", "mode": "gm_play", "keys": [[KEY_N, 0]], "label": "next turn"},
@@ -119,7 +120,7 @@ const ACTIONS := [
 
 # Mouse buttons: shown in the help, not rebindable (as in Foundry).
 const MOUSE := {
-	"gm_scene": ["Left click / drag: use the tool   Right click: remove",
+	"gm_scene": ["Left click / drag: use the tool (Select: the gizmo's arrows, squares and rings)   Right click: remove",
 		"Middle drag: turn and tilt the camera   Wheel: zoom toward the mouse",
 		"Shift+wheel: resize the object (Objects)   Ctrl+wheel: turn 15° (Objects; Select: picked objects, lights, sounds)"],
 	"gm_play": ["Middle drag: turn and tilt the camera   Wheel: zoom toward the mouse",

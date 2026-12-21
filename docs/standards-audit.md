@@ -201,7 +201,7 @@ Target.
 Keep click, Shift and box selection.
 Add: Ctrl+A select all, Ctrl+D duplicate (offset one cell, new copy selected), Ctrl+C / Ctrl+V (paste at cursor), Shift+R to rotate the other way (same direction everywhere), Ctrl+wheel to rotate 15°, hold Alt for no snapping (replacing Shift on Walls).
 Shift+PgUp/PgDn moves the selection one level.
-Gizmo: decision D7. My recommendation is a ground-drag plus height handle only, because WASD already pans and rules out W/E/R tool keys.
+Gizmo: decision D7 (changed 2026-12-21): a move / rotate gizmo in Select for objects, lights and sounds (Godot / Unity style: axis arrows, plane squares, rotation rings; no scale, Shift+wheel resizes). All handles show at once, so no W/E/R tool keys are needed; T switches object / world axes; snapping is on, Alt turns it off. Built on Gizmo3D (MIT, client/addons/gizmo3d). Walls and rooms keep the ground-drag.
 
 Priority. P2.
 

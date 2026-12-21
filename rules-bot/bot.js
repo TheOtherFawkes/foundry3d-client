@@ -523,13 +523,16 @@ function cleanScene(scene) {
       // Attachment (client "u" persistent id, "p" the parent's id): kept only for linked objects.
       const uid = Number.isInteger(o[14]) && o[14] > 0 ? Math.min(2147483647, o[14]) : 0;
       const par = Number.isInteger(o[15]) && o[15] > 0 ? Math.min(2147483647, o[15]) : 0;
-      const link = uid > 0;
+      // Mount side (client "m"): kept only when the DM overrode the kind's own.
+      const mnt = ["base", "back", "top"].includes(o[16]) ? o[16] : "";
+      const link = uid > 0 || mnt !== "";
       if (oy !== 0 || name || blk >= 0 || hh || tilt || link) out.push(oy);
       if (name || blk >= 0 || hh || tilt || link) out.push(name); // a name scripts use (MOVE, PATROL) and lights/sounds attach to
       if (blk >= 0 || hh || tilt || link) out.push(blk);
       if (hh || tilt || link) out.push(hh);
       if (tilt || link) out.push(tx, tz);
       if (link) out.push(uid, par);
+      if (mnt) out.push(mnt);
       return out;
     });
   // Shape rooms (step 7): polygons drawn in order; they merge in the clients.
@@ -614,6 +617,7 @@ function cleanScene(scene) {
       const b = num(l.b) ? Math.max(0, Math.min(60, r2(l.b))) : 2;
       const out = { x: coord(l.x), z: coord(l.z), y: lvl(l.y), b, d: num(l.d) ? Math.max(b, Math.min(60, r2(l.d))) : b * 2, c: colour(l.c), neg: l.neg ? 1 : 0 };
       if (attach(l.on)) out.on = attach(l.on);
+      if (num(l.h)) out.h = Math.max(-40, Math.min(40, Math.round(l.h * 20) / 20)); // own height above its level (default 1.5)
       return out;
     });
   // Sounds: built-in loop or a sound file in Foundry's data folder; r = how far it carries.
@@ -624,6 +628,7 @@ function cleanScene(scene) {
     .map((v) => {
       const out = { x: coord(v.x), z: coord(v.z), y: lvl(v.y), s: v.s, r: num(v.r) ? Math.max(1, Math.min(100, r2(v.r))) : 8, v: num(v.v) ? Math.max(0, Math.min(1, r2(v.v))) : 0.8 };
       if (attach(v.on)) out.on = attach(v.on);
+      if (num(v.h)) out.h = Math.max(-40, Math.min(40, Math.round(v.h * 20) / 20)); // own height above its level (default 1.0)
       return out;
     });
   // Ground areas (floor without walls): outline p, holes h, texture f, level y,
