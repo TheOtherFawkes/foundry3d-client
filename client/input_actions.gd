@@ -42,6 +42,7 @@ const MODE_NAMES := {"global": "Everyone", "gm": "GM, both modes", "gm_scene": "
 # "name": the action's own name in Settings > Controls (else its label).
 const ACTIONS := [
 	{"id": "help", "mode": "global", "keys": [[KEY_F1, 0]], "label": "help: the keys for this mode"},
+	{"id": "submit_text", "mode": "global", "keys": [[KEY_ENTER, M_CTRL], [KEY_KP_ENTER, M_CTRL]], "label": "in a box of several lines: its panel's main button (Enter adds a line)"},
 	{"id": "cancel", "mode": "global", "keys": [[KEY_ESCAPE, 0]], "label": "cancel or close, one step at a time",
 		"labels": {"gm_scene": "cancel, then back to Select, then deselect, then close a menu",
 			"gm_play": "cancel, then back to Select, then deselect, then close a menu",
@@ -78,6 +79,9 @@ const ACTIONS := [
 	{"id": "group", "mode": "gm_scene", "keys": [[KEY_G, M_CTRL]], "label": "lock the picked things together"},
 	{"id": "ungroup", "mode": "gm_scene", "keys": [[KEY_G, M_CTRL | M_SHIFT]], "label": "unlock them"},
 	{"id": "finish_shape", "mode": "gm_scene", "keys": [[KEY_ENTER, 0], [KEY_KP_ENTER, 0]], "label": "close the room outline"},
+	{"id": "free_place", "mode": "gm_scene", "keys": [[KEY_G, 0]], "label": "Objects: Free place on / off (else lock to the surface)"},
+	{"id": "place_down", "mode": "gm_scene", "keys": [[KEY_BRACKETLEFT, 0]], "group": "place_h", "label": "Objects: lower / raise (Free place)", "name": "lower the object"},
+	{"id": "place_up", "mode": "gm_scene", "keys": [[KEY_BRACKETRIGHT, 0]], "group": "place_h", "name": "raise the object"},
 	{"id": "cursor_select", "mode": "gm_scene", "pos": true, "keys": [[KEY_1, 0]], "group": "cursor", "label": "Select / Place / Paint cursor", "name": "Select cursor"},
 	{"id": "cursor_place", "mode": "gm_scene", "pos": true, "keys": [[KEY_2, 0]], "group": "cursor", "name": "Place cursor"},
 	{"id": "cursor_paint", "mode": "gm_scene", "pos": true, "keys": [[KEY_3, 0]], "group": "cursor", "name": "Paint cursor"},
@@ -173,8 +177,22 @@ static func is_typing(from: Node) -> bool:
 	var vp := from.get_viewport()
 	if vp == null:
 		return false
+	if _text_focused(vp):
+		return true
+	# A dialog (Save as, Open, ...) is a Window with its own focus: check every
+	# open window embedded in the main one as well.
+	return from.is_inside_tree() and _text_focused(from.get_tree().root)
+
+
+# True if a text field has focus in vp or in a visible window embedded in it.
+static func _text_focused(vp: Viewport) -> bool:
 	var f := vp.gui_get_focus_owner()
-	return f is LineEdit or f is TextEdit or f is SpinBox
+	if f is LineEdit or f is TextEdit or f is SpinBox:
+		return true
+	for w in vp.get_embedded_subwindows():
+		if w.visible and _text_focused(w):
+			return true
+	return false
 
 
 # The keys of one action as text, e.g. "Ctrl+Shift+G" or "Delete/Backspace".
@@ -211,7 +229,7 @@ static func help_text(mode: String) -> String:
 		out.append(keys + ": " + _label(a, mode))
 	for line in MOUSE.get(mode, []):
 		out.append(line)
-	out.append("Keys do nothing while you type in a box." + ("  Hover a button to see what it does." if mode.begins_with("gm") else ""))
+	out.append("Most keys do nothing while you type in a box." + ("  Hover a button to see what it does." if mode.begins_with("gm") else ""))
 	return "\n".join(out)
 
 

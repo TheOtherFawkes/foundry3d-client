@@ -126,13 +126,13 @@ func _make_dock(side: String) -> void:
 	if side in ["left", "right"]:
 		d.set_anchors_preset(Control.PRESET_LEFT_WIDE if side == "left" else Control.PRESET_RIGHT_WIDE)
 		d.grow_horizontal = Control.GROW_DIRECTION_END if side == "left" else Control.GROW_DIRECTION_BEGIN
-		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO  # wider than 25% of the screen: scrolls (_cap)
 		box = VBoxContainer.new()
 		box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	else:
 		d.set_anchors_preset(Control.PRESET_TOP_WIDE if side == "top" else Control.PRESET_BOTTOM_WIDE)
 		d.grow_vertical = Control.GROW_DIRECTION_END if side == "top" else Control.GROW_DIRECTION_BEGIN
-		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO  # taller than 60% of the screen: scrolls (_cap)
 		box = HBoxContainer.new()
 		box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 6)
@@ -445,6 +445,33 @@ func _id_of(c: Node) -> String:
 	return ""
 
 
+# Sizes a dock or a window column to fit what it holds, at most 25% of the
+# screen wide (left, right) or 60% high (top, bottom); the rest scrolls.
+func _cap(c: Control, side: String, contents: Array, vp: Vector2) -> void:
+	var edge: Vector2 = c.get_theme_stylebox("panel").get_minimum_size()
+	var need := 0.0
+	for b in contents:
+		var s := (b as Control).get_parent() as ScrollContainer
+		var m: Vector2 = (b as Control).get_combined_minimum_size()
+		if side in ["left", "right"]:
+			need = maxf(need, m.x + s.get_v_scroll_bar().get_combined_minimum_size().x)
+		else:
+			need = maxf(need, m.y + s.get_h_scroll_bar().get_combined_minimum_size().y)
+	match side:
+		"left":
+			c.offset_left = 0.0
+			c.offset_right = minf(need + edge.x, vp.x * 0.25)
+		"right":
+			c.offset_left = -minf(need + edge.x, vp.x * 0.25)
+			c.offset_right = 0.0
+		"top":
+			c.offset_top = 0.0
+			c.offset_bottom = minf(need + edge.y, vp.y * 0.6)
+		"bottom":
+			c.offset_top = -minf(need + edge.y, vp.y * 0.6)
+			c.offset_bottom = 0.0
+
+
 func _process(_delta: float) -> void:
 	# Docked panels follow their owner's screen; docks show only with something
 	# in them; side docks fit between top and bottom.
@@ -458,6 +485,9 @@ func _process(_delta: float) -> void:
 				any = true
 				break
 		docks[side].visible = any and dock_on[side]
+	var vp := get_viewport().get_visible_rect().size
+	for side in SIDES:
+		_cap(docks[side], side, [dock_box[side]], vp)
 	var top: float = docks["top"].size.y if docks["top"].visible else 0.0
 	var bottom: float = docks["bottom"].size.y if docks["bottom"].visible else 0.0
 	for side in ["left", "right"]:
@@ -471,12 +501,31 @@ func _process(_delta: float) -> void:
 				break
 		for side in slot_cols:
 			slot_cols[side].visible = owner_shown
+			var holders: Array = [slot_frames[0]["holder"], slot_frames[1]["holder"]] if side == "left" else [slot_frames[2]["holder"], slot_frames[3]["holder"]]
+			_cap(slot_cols[side], side, holders, vp)
 			slot_cols[side].offset_top = top
 			slot_cols[side].offset_bottom = -bottom
 
 
+# Ctrl+Enter in a box of several lines (a TextEdit) presses that panel's main
+# button, named by the box's "submit_button" meta. True if it used the key.
+func _submit_text(event: InputEvent) -> bool:
+	if not event.is_action_pressed("submit_text"):
+		return false
+	var f := get_viewport().gui_get_focus_owner()
+	if not (f is TextEdit and f.has_meta("submit_button")):
+		return false
+	var b = f.get_meta("submit_button")
+	if b is Button and b.is_visible_in_tree() and not b.disabled:
+		b.pressed.emit()
+	return true
+
+
 func _input(event: InputEvent) -> void:
-	if event.is_action_pressed("help") and not InputActions.is_typing(self):
+	if _submit_text(event):
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("help") and not InputActions.modal_open:
 		toggle_help()
 		get_viewport().set_input_as_handled()
 	elif help_open() and event.is_action_pressed("cancel") and not InputActions.is_typing(self):
@@ -894,7 +943,7 @@ func _make_slots() -> void:
 			x.flat = true
 			x.tooltip_text = "Close this window" + (" (it opens again for your next tool or click)." if n == 0 else " (pick a panel in its menu to fill it again).")
 			var scroll := ScrollContainer.new()
-			scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO  # wider than 25% of the screen: scrolls (_cap)
 			scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			frame.add_child(scroll)
 			var holder := VBoxContainer.new()

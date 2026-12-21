@@ -296,6 +296,7 @@ func _list_field(key: String, text: String, rows: int) -> void:
 	e.text = "\n".join(PackedStringArray(v)) if v is Array else str(v)
 	e.custom_minimum_size = Vector2(740, 24 * rows)
 	e.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	e.set_meta("submit_button", apply_button)
 	form.add_child(e)
 	fields[key] = e
 

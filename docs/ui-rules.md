@@ -43,6 +43,9 @@ The top bar is always visible to the GM. It contains:
 
 - The **mode switch**: Scene / Play.
 - In Scene mode only, the **cursors**: Select / Place / Paint.
+- In Scene mode only, the **level controls**: ▼ / ▲ (one storey down / up, the
+  same as PgDn / PgUp), a chip "Level n · +h m", and a **Hide above** toggle
+  that is the Structure panel's "Hide what's above".
 - The **File menu**: New (Ctrl+N), Open... (Ctrl+O), Save (Ctrl+S), Save as...
   (Ctrl+Shift+S), Show to players. Open... lists the saved scenes with a
   search and a badge on the scene shown to players; its Delete button asks
@@ -51,8 +54,8 @@ The top bar is always visible to the GM. It contains:
   first (Save as...). Save as... asks before replacing a saved scene.
 - The **Edit menu**: Undo / Redo (named after the step, e.g. "Undo Move"),
   Copy, Paste (at the middle of the view), Duplicate, Delete, Select all,
-  Group, Ungroup, Settings... Play mode greys out Undo, Redo, Copy, Paste,
-  Group and Ungroup.
+  Group, Ungroup, Attach, Detach, Settings... Play mode greys out Undo, Redo,
+  Copy, Paste, Group, Ungroup, Attach and Detach.
 - The **View menu**: Panels..., Top dock, Bottom dock, Reset layout, Show
   light/sound icons.
 - The **Help menu**: Keys (F1).
@@ -128,7 +131,12 @@ Each panel is named after the thing it works on.
 - A key has one meaning per mode. If a key does different things for different
   cursors, each cursor's meaning is written down (see R below).
 - No hotkey fires while the focus is in a text field: a LineEdit, a TextEdit, a
-  SpinBox, or the line edit inside a SpinBox.
+  SpinBox, or the line edit inside a SpinBox. Exceptions: New, Open, Save and
+  Save as (Ctrl+N/O/S/Shift+S), F1, F2 and F4 still work, and Ctrl+Enter presses
+  the main button of a box of several lines. The text keys (undo, redo, select
+  all, copy, paste, cut) stay with the text field.
+- The mouse wheel over a panel never zooms or turns the map, even when the
+  panel can't scroll further.
 - Shortcuts match the key by the label the user sees in their keyboard layout:
   Ctrl+Z is the key labelled Z on QWERTY, QWERTZ and AZERTY. Keys chosen for
   their place (WASD, arrows, the hotbar digits, E) match by place. Every key
@@ -204,6 +212,7 @@ window managers take Alt.
 | Esc | GM: cancel, then Select, then deselect, then close popup. Player: close window, then Game menu |
 | Ctrl+Z / Ctrl+Y, Ctrl+Shift+Z | Undo / Redo (Scene mode only; disabled in Play mode, D6) |
 | F2 | Cycle graphics quality (also in Settings) |
+| Ctrl+Enter | In a box of several lines: press its panel's main button (Enter adds a line) |
 
 **GM, both modes**
 
@@ -235,6 +244,8 @@ window managers take Alt.
 | Shift+PgUp / Shift+PgDn | Move selection one level |
 | Shift+wheel / Ctrl+wheel | Resize object / rotate 15° |
 | Enter | Finish polygon |
+| G | Objects: Free place on / off (else lock to the surface) |
+| [ / ] | Objects: lower / raise (Free place) |
 
 **GM, Play mode only**
 

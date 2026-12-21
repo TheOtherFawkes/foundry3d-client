@@ -83,7 +83,7 @@ func _ready() -> void:
 	row = HBoxContainer.new()
 	right.add_child(row)
 	_button(row, "Check", func(): send.call({"type": "macro-check", "script": script_edit.text}))
-	_button(row, "Save", _on_save)
+	script_edit.set_meta("submit_button", _button(row, "Save", _on_save))
 	_button(row, "Save and run", func(): _on_save(true))
 	drag_button = _button(row, "Drag to hotbar", func(): _set_status("Drag this button onto a hotbar slot (save first)."))
 	drag_button.set_drag_forwarding(func(_at: Vector2):

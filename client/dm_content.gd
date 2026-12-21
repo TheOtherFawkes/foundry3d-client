@@ -126,7 +126,7 @@ func build(parent: Node) -> void:
 	_new_desc.placeholder_text = "Description (optional)"
 	_new_desc.custom_minimum_size = Vector2(0, 60)
 	_item_box.add_child(_new_desc)
-	_button(_item_box, "Create in Foundry", _create)
+	_new_desc.set_meta("submit_button", _button(_item_box, "Create in Foundry", _create))
 
 	# Creatures
 	_enemy_box = VBoxContainer.new()
