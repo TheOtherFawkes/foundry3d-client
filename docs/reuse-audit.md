@@ -119,3 +119,51 @@ Rule for candidates: open licence that fits an MIT, moddable project (MIT, Apach
 5. Gizmo3D for J5b and UndoRedo for J6 (#7, #9): fold into those jobs.
 
 Sources: Godot docs (retargeting, NavigationServer, UndoRedo); Godot Asset Library pages for Gizmo3D (3392), Dockable Container (916), Terrain3D (5572), Gaea (3272), godot-vrm (2031, 5222), Socket.IO (3398); GitHub: chrisizeful/Gizmo3D, gilzoide/godot-dockable-container, TokisanGames/Terrain3D, msabaeian/godot-socketio, lovell/sharp, V-Sekai/godot-vrm; foundryvtt.com/packages/socketlib; foundryvtt.wiki sockets page.
+
+## Implementation briefs (owner approved picks 1-3, 2026-12-21)
+
+For the implementing instance. These briefs only find and check; no code was changed. Verified on this machine: the Godot 4.8 binary in `Godot/` has every class and method named below (ClassDB check), and npm reports sharp's version and licence. Order: pick 3, then pick 2, then pick 1. Pick 1 shares `dm_mode.gd` and `bot.js` with the Gizmo3D work, so start it only after that work is committed.
+
+### Pick 1: enemy pathfinding on Godot's navigation
+
+- **Tool:** built-in `NavigationServer2D`, one navigation map per level (Godot 4.8, MIT, nothing to install). Checked in 4.8: `NavigationPolygon`, `NavigationMeshSourceGeometryData2D.add_traversable_outline` / `add_obstruction_outline`, `NavigationServer2D.bake_from_source_geometry_data`, `region_set_navigation_polygon`, `map_get_path`.
+- **Files:** `client/pathfind.gd` (replace its insides, keep `find_path` / `free_near` names), `client/dm_mode.gd` `_order_move` and the attack order near line 2835, `rules-bot/bot.js` `cleanPath` and `runEnemyOrder` (from line 2015).
+- **Steps:**
+  1. Build the source geometry for one level from scene_view's data: room shapes and grounds (`shapes`, grid `floors`) as traversable outlines; room wall segments, line walls, grid walls and solid objects' boxes (`solid_of`) as obstruction outlines. Leave out door gaps and open doors. Treat closed doors as walls: the bot already refuses enemies through closed doors, and this keeps paths in step with that.
+  2. `NavigationPolygon.agent_radius = 0.3` (the old `BODY`). Bake once per level when the scene or a door state changes, and cache by a scene version. Map `cell_size` 0.05.
+  3. `map_get_path(map, start, goal, true)` returns free points. Keep a group's formation as today: offset the goal per enemy, then snap to the closest reachable point (`map_get_closest_point`).
+  4. Players' squares: add each joined player as a small obstruction (circle of 8 points, r 0.4) before baking the order's copy, or skip them and let the bot stop short (simpler; today's code avoids them).
+  5. Send the path as points with two decimals. In `bot.js`, replace the "neighbouring squares" check: each step at most 1.5 long, total length cut at the allowance (`moveSquares`; diagonal 1.41 rule becomes true length), and keep `MAX_ORDER_STEPS`. Turn the end point into the token position as today. `enemy-path` clients already walk point lists.
+  6. Stairs/ramps (later): link levels with `NavigationServer2D.link_create` at each ramp's ends, or move to `NavigationServer3D` with meshes. Not needed for the first version.
+- **Fixes:** enemies stuck in and around houses (no square centre fits through a 1 m doorway with 0.3 clearance from both jambs; kit walls aren't on square edges), and square-centre zig-zags.
+- **Risks:** baking a large town takes a few hundred ms, so do it once and not per click. A too-large agent radius closes narrow doorways (test a generated house). Bot trigger zones run "per square": walk the free path and fire `zoneUpdate` for every square it enters. Old clients sending squares still pass the new check, since squares are points 1 apart.
+- **Test:** a generated town, an enemy inside a house ordered outside and back; a cave; turn-based allowance cut; an attack order at a doorway.
+
+### Pick 2: animations through RetargetModifier3D
+
+- **Tool:** built-in `RetargetModifier3D` + `SkeletonProfileHumanoid` (Godot 4.8, MIT). Checked in 4.8: properties `profile`, `use_global_pose`, `enable` (position / rotation / scale flags), `copy_bone_skin_scale`. Docs: <https://docs.godotengine.org/en/4.5/tutorials/assets_pipeline/retargeting_3d_skeletons.html>.
+- **Files:** `client/auto_rig.gd` (`dress_rig` line 236, `_retarget_animations` line ~1450 and its `_anim_libs` cache), `client/modular_chars.gd` (`_use_animations` line 836), `client/avatar.gd` (where the AnimationPlayer is driven), `AutoRig.role_of` (kept: it feeds the bone map).
+- **Steps:**
+  1. Make a `SkeletonProfileHumanoid` and a name map from each skeleton's bones to its profile bone names, from `role_of` (KayKit, Mixamo, Unreal, Blender, VRM names are already mapped there). Rename nothing in the files; map by a `BoneMap`, or build a per-skeleton `SkeletonProfile` copy whose bone names are that skeleton's own names.
+  2. Per character: a hidden source skeleton (the KayKit Knight rig, or the pack's animation file's rig for modular bodies) carries the AnimationPlayer; add `RetargetModifier3D` as its child with the character's visible skeleton as the modifier's child. Enable rotation for all bones and position only for root and hips (today's rule).
+  3. Remove the animation-library copy per hip ratio (`_retarget_animations`, `_anim_libs`) and the position-key dropping in `modular_chars._use_animations`; the modifier handles different rests.
+  4. Keep `apply_shape`'s bone scales working: the docs say target poses after retargeting need a `SkeletonModifier3D` child on the target skeleton; move the shape scales there (or test that `copy_bone_skin_scale` off keeps them).
+  5. Hand items (`_hold`) stay on the visible skeleton's hand bone.
+- **Fixes:** stretched or sliding limbs from copied keys, the per-ratio cache, and lets any humanoid rig use either animation set.
+- **Risks:** feet sliding or floating with very different leg lengths (try `use_global_pose` both ways); one extra hidden skeleton per character (cheap, but measure with 10 characters on a low-end PC); `leg_lift` may become unneeded. Auto-rigging unrigged meshes (weights) is not replaced: no fitting open tool.
+- **Test:** KayKit classic, a Universal base with an outfit, an imported Avaturn GLB, an auto-rigged STL; Idle, walk, attack, death; body sliders.
+
+### Pick 3: smaller textures for players' downloads
+
+- **Tool:** **sharp 0.35.6** (Node, Apache-2.0, needs Node ≥ 20.9; prebuilt binaries for win32-x64 and linux-x64, which `npm ci --os=win32|linux --cpu=x64` in build.sh picks up). <https://github.com/lovell/sharp>. Add to `rules-bot/package.json` dependencies.
+- **What the library holds:** 156 PNG (485 MB) and 10 JPG in `client/assets`; 529 .gltf (135 MB) referring to them by file name; 2 .glb (15 MB, pictures inside; leave them).
+- **Files:** `rules-bot/library.js` only (`bytesFor`, and the stamp in `_ensure`), plus `package.json` / lock file.
+- **Steps:**
+  1. In `bytesFor(key)`: for .png / .jpg / .jpeg, `sharp(buf).resize({ width: 1024, height: 1024, fit: "inside", withoutEnlargement: true })` then the same format (`.png({ compressionLevel: 9, palette: false })` or `.jpeg({ quality: 85 })`). Keep the file name and format, so every .gltf and the clients' `textures.gd` read it unchanged. (WebP would be smaller still, but the .gltf files name `.png` files; switching means rewriting each .gltf's image `uri` and `mimeType`, which isn't worth it now.)
+  2. `bytesFor` becomes async (sharp is async); `_ensure` already awaits around it.
+  3. Add a version to the upload stamp for pictures (e.g. `stamp(file) + "|s1024"`), so files already uploaded at full size are sent again once, shrunk.
+  4. Keep the GM's own library untouched (the GM client reads full-size files locally).
+  5. Optional later: a "Texture size for players" setting (512 / 1024 / 2048) in config, passed in by `bot_runner.gd`.
+- **Fixes:** the ~150 MB first visit to a town (known, CLAUDE.md "Asset delivery"); normal maps and 4K pictures shrink 4-16x.
+- **Risks:** sharp's native binary must match the build's OS: check that a Windows build's `node_modules/@img/sharp-win32-x64` exists after `npm ci --os=win32`. If sharp fails to load, upload the original file and log once (never block a scene). Players see the GM's look at lower detail; 1024 suits the potato target.
+- **Test:** generate a town, show it to a player client without the library, compare download size before and after; confirm textures and normal maps still look right; a second show re-uploads nothing.
