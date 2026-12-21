@@ -16,6 +16,7 @@ extends Node
 
 signal arrived                      # files arrived: characters and lists refresh
 signal progress(left: int)          # files still to download
+signal failed_changed(count: int)   # files that couldn't be downloaded (the Retry button)
 
 const Textures := preload("res://textures.gd")
 const Models := preload("res://models.gd")
@@ -24,6 +25,9 @@ const FOLDER := "foundry3d-library"
 const PARALLEL := 4                 # downloads at a time
 const BATCH := 250                  # keys per asset-need message (Godot reads at most 64 KB a message)
 const ASK_WAIT := 240.0             # seconds to wait for the rules bot's uploads
+const TRIES := 5                    # tries per file before it counts as failed (network errors, 5xx, 429)
+const BACKOFF := [1.0, 2.0, 4.0, 8.0]  # seconds before each new try (plus up to 50% jitter)
+const STALL := 30.0                 # no bytes for this long: the download is cancelled and tried again
 
 static var instance: Node
 
@@ -43,6 +47,20 @@ var _look_wait := {}                # keys a character look is waiting for
 var _refresh_queued := false
 var _pushed := {}                   # keys the GM already sent to the bot this session
 var _tick := 0.0
+var server_dir := ""                # user://files/<server>: files from Foundry's data folder ("files/<path>" keys)
+var _batch := {}                    # keys asked for since downloads were last idle (Downloads panel)
+var _bytes_done := 0                # bytes of this batch's finished files
+var _speed := 0.0                   # bytes per second, smoothed
+var _speed_t := 0                   # msec of the last stats() sample
+var _speed_b := 0                   # bytes at that sample
+var _moved_at := 0                  # msec when bytes last arrived or a file finished
+var _done_seen := 0                 # files done at the last sample
+var _tries := {}                    # key -> failed tries so far
+var _retry_at := {}                 # key -> msec time its next try may start
+var _seen := {}                     # key -> [bytes, msec]: last progress of an active download
+var _errors := {}                   # key -> why: failed after every try (the Retry button)
+var _checked := {}                  # "files/" keys compared with the server this session
+var _head := {}                     # key -> true while a HEAD request checks a cached copy
 
 
 func _ready() -> void:
@@ -62,6 +80,10 @@ func setup(url: String, sess: String) -> void:
 	for ch in url.get_slice("://", 1):
 		safe += ch if (ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z") or (ch >= "0" and ch <= "9") else "_"
 	Textures.set_cache_base("user://library/" + (safe if safe != "" else "local"))
+	server_dir = "user://files/" + (safe if safe != "" else "local")
+	_batch.clear()
+	_bytes_done = 0
+	_speed = 0.0
 	_reset_lists()
 	for k in _active:
 		(_active[k] as HTTPRequest).cancel_request()
@@ -74,6 +96,13 @@ func setup(url: String, sess: String) -> void:
 	_look_wait.clear()
 	_failed.clear()
 	_pushed.clear()
+	_tries.clear()
+	_retry_at.clear()
+	_seen.clear()
+	_errors.clear()
+	_checked.clear()
+	_head.clear()
+	failed_changed.emit(0)
 	ready_now = false
 	var keys := []
 	for i in Textures.LIBRARIES.size():
@@ -116,6 +145,8 @@ func when_ready(cb: Callable) -> void:
 
 
 func local_path(key: String) -> String:
+	if key.begins_with("files/"):
+		return "" if server_dir == "" else ProjectSettings.globalize_path(server_dir.path_join(key.substr(6)))
 	if key == "modular.json":
 		return ProjectSettings.globalize_path(Modular.catalog_path())
 	var i := Textures.LIBRARIES.find(key.get_slice("/", 0))
@@ -199,7 +230,12 @@ func look_files(look) -> Array:
 # Keys whose files aren't on this computer (and weren't already found missing).
 func missing(keys: Array) -> Array:
 	return keys.filter(func(k): return not str(k).ends_with(".bin") and not _failed.has(k) \
-		and local_path(str(k)) != "" and not FileAccess.file_exists(local_path(str(k))))
+		and local_path(str(k)) != "" and (not FileAccess.file_exists(local_path(str(k))) or _stale(str(k))))
+
+
+# A file from Foundry's data folder ("files/...") not yet compared with the server this session.
+func _stale(key: String) -> bool:
+	return key.begins_with("files/") and not _checked.has(key)
 
 
 # ------------------------------------------------------------ downloading
@@ -212,8 +248,10 @@ func ensure(keys: Array, cb: Callable) -> bool:
 		return false
 	_jobs.append({"keys": need, "cb": cb, "req": "", "asked": false, "replies": 0, "deadline": 0.0})
 	for k in need:
+		_batch[k] = true
 		if not _active.has(k) and not _queue.has(k):
 			_queue.append(k)
+	_moved_at = Time.get_ticks_msec()
 	_pump()
 	return true
 
@@ -234,35 +272,137 @@ func left() -> int:
 	return _queue.size() + _active.size()
 
 
+# Download progress for the Downloads panel (main.gd), per batch: the files asked
+# for since nothing was last downloading. idle = seconds since data last arrived.
+func stats() -> Dictionary:
+	var now := Time.get_ticks_msec()
+	var busy := left() > 0 or not _jobs.is_empty()
+	if not busy:
+		_batch.clear()
+		_bytes_done = 0
+		_speed = 0.0
+		_speed_b = 0
+		_done_seen = 0
+	var pending := 0
+	var bot := 0
+	for k in _batch:
+		if _active.has(k) or _queue.has(k):
+			pending += 1
+		elif _absent.has(k) and not _failed.has(k) and not _jobs.is_empty():
+			pending += 1
+			bot += 1
+	var bytes := _bytes_done
+	for k in _active:
+		if not _head.has(k):
+			bytes += (_active[k] as HTTPRequest).get_downloaded_bytes()
+	if _speed_t > 0 and now > _speed_t:
+		var inst := maxf(0.0, float(bytes - _speed_b)) * 1000.0 / float(now - _speed_t)
+		_speed = lerpf(_speed, inst, 0.25)
+	var done := _batch.size() - pending
+	if bytes > _speed_b or done != _done_seen or not busy:
+		_moved_at = now
+	_done_seen = done
+	_speed_t = now
+	_speed_b = bytes
+	return {"busy": busy, "done": done, "total": _batch.size(), "bytes": bytes, "speed": _speed,
+		"idle": (now - _moved_at) / 1000.0, "active": _active.size() - _head.size(), "bot": bot, "failed": _errors.size()}
+
+
 func _pump() -> void:
-	while _active.size() < PARALLEL and not _queue.is_empty():
-		var key: String = _queue.pop_front()
+	var now := Time.get_ticks_msec()
+	var i := 0
+	while _active.size() < PARALLEL and i < _queue.size():
+		var key: String = _queue[i]
+		if int(_retry_at.get(key, 0)) > now:
+			i += 1
+			continue  # still waiting before its next try
+		_queue.remove_at(i)
 		var path := local_path(key)
-		if path == "" or FileAccess.file_exists(path):
+		var head := path != "" and FileAccess.file_exists(path) and _stale(key)
+		if path == "" or (FileAccess.file_exists(path) and not head):
 			continue
 		DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 		var http := HTTPRequest.new()
-		http.download_file = path + ".part"
-		http.timeout = 600.0
+		if not head:
+			http.download_file = path + ".part"
+		http.timeout = 0.0  # big files take long; _check_stalls cancels one that stops moving
 		add_child(http)
 		_active[key] = http
+		_seen[key] = [0, now]
+		if head:
+			_head[key] = true  # a cached copy: only ask whether it changed
 		http.request_completed.connect(_done.bind(key, http))
-		var url := base_url + "/" + FOLDER + "/" + "/".join(Array(key.split("/")).map(func(p): return str(p).uri_encode()))
-		if http.request(url, PackedStringArray(["Cookie: session=" + session])) != OK:
+		var rel := key.substr(6) if key.begins_with("files/") else FOLDER + "/" + key
+		var url := base_url + "/" + "/".join(Array(rel.split("/")).map(func(p): return str(p).uri_encode()))
+		if http.request(url, PackedStringArray(["Cookie: session=" + session]), HTTPClient.METHOD_HEAD if head else HTTPClient.METHOD_GET) != OK:
 			_done(HTTPRequest.RESULT_CANT_CONNECT, 0, PackedStringArray(), PackedByteArray(), key, http)
 	progress.emit(left())
 
 
-func _done(result: int, code: int, _h: PackedStringArray, _body: PackedByteArray, key: String, http: HTTPRequest) -> void:
+func _done(result: int, code: int, headers: PackedStringArray, _body: PackedByteArray, key: String, http: HTTPRequest) -> void:
+	if _active.get(key) != http:
+		return  # already handled (a stalled download that was cancelled)
 	_active.erase(key)
+	_seen.erase(key)
+	var expect := http.get_body_size()
+	var got_bytes := http.get_downloaded_bytes() if not _head.has(key) else 0
 	http.queue_free()
 	var path := local_path(key)
-	if result == HTTPRequest.RESULT_SUCCESS and code == 200 and FileAccess.file_exists(path + ".part"):
+	if _head.has(key):
+		_head.erase(key)
+		_checked[key] = true
+		if result == HTTPRequest.RESULT_SUCCESS and code == 200 and _meta(headers) != FileAccess.get_file_as_string(path + ".meta"):
+			DirAccess.remove_absolute(path)  # changed on the server: download it again
+			DirAccess.remove_absolute(path + ".meta")
+			_queue.append(key)
+		_check_jobs()
+		_pump()
+		return
+	var why := ""
+	if result != HTTPRequest.RESULT_SUCCESS:
+		why = "result %d" % result
+	elif code != 200:
+		why = "HTTP %d" % code
+	elif not FileAccess.file_exists(path + ".part"):
+		why = "no file written"
+	else:
+		var got := -1
+		var f := FileAccess.open(path + ".part", FileAccess.READ)
+		if f != null:
+			got = f.get_length()
+			f.close()
+		if expect >= 0 and _header(headers, "content-encoding") == "" and got != expect:
+			why = "size %d of %d bytes" % [got, expect]
+	if why == "":
 		DirAccess.rename_absolute(path + ".part", path)
 		_absent.erase(key)
+		_tries.erase(key)
+		_retry_at.erase(key)
+		_bytes_done += got_bytes
+		if key.begins_with("files/"):
+			_checked[key] = true
+			var m := FileAccess.open(path + ".meta", FileAccess.WRITE)
+			if m != null:
+				m.store_string(_meta(headers))
+				m.close()
 	else:
 		DirAccess.remove_absolute(path + ".part")
-		_absent[key] = true
+		var gone := code >= 400 and code < 500 and code != 408 and code != 429
+		if gone and not key.begins_with("files/"):
+			_absent[key] = true  # not on the server yet: the rules bot is asked for it (_check_jobs)
+		else:
+			var n: int = int(_tries.get(key, 0)) + 1
+			_tries[key] = n
+			if n < TRIES and not gone:
+				var wait: float = BACKOFF[mini(n - 1, BACKOFF.size() - 1)]
+				_retry_at[key] = Time.get_ticks_msec() + int(wait * randf_range(1.0, 1.5) * 1000.0)
+				_queue.append(key)
+				push_warning("Asset download try %d of %d failed (%s), trying again: %s" % [n, TRIES, why, key])
+			else:
+				_errors[key] = why
+				_failed[key] = true
+				push_warning("Asset download failed (%s, %d tries): %s" % [why, n, key])
+				failed_changed.emit(_errors.size())
 	_check_jobs()
 	_pump()
 
@@ -296,7 +436,10 @@ func _check_jobs() -> void:
 		for k in absent:
 			if answered and not _failed.has(k):
 				_failed[k] = true
+				_errors[k] = "missing on the server"
 			push_warning("Asset missing on the Foundry server (shown as a placeholder): " + str(k))
+		if answered and not absent.is_empty():
+			failed_changed.emit(_errors.size())
 		finished.append(job)
 	for job in finished:
 		_jobs.erase(job)
@@ -337,8 +480,50 @@ func _process(delta: float) -> void:
 	_tick += delta
 	if _tick >= 1.0:
 		_tick = 0.0
+		_check_stalls()
+		if not _queue.is_empty():
+			_pump()  # tries whose wait is over
 		if not _jobs.is_empty() and _active.is_empty() and _queue.is_empty():
 			_check_jobs()  # a wait for the bot ran out
+
+
+# Active downloads that got no new bytes for STALL seconds are cancelled and tried again.
+func _check_stalls() -> void:
+	var now := Time.get_ticks_msec()
+	for key in _active.keys():
+		var http: HTTPRequest = _active[key]
+		var b := http.get_downloaded_bytes()
+		var s: Array = _seen.get(key, [0, now])
+		if b != int(s[0]):
+			_seen[key] = [b, now]
+		elif now - int(s[1]) > STALL * 1000.0:
+			http.cancel_request()
+			_done(HTTPRequest.RESULT_TIMEOUT, 0, PackedStringArray(), PackedByteArray(), key, http)
+
+
+# The Retry button: files that failed get new tries (main.gd shows the scene again).
+func retry_failed() -> void:
+	for k in _errors:
+		_failed.erase(k)
+		_tries.erase(k)
+		_retry_at.erase(k)
+		_absent.erase(k)
+	_errors.clear()
+	failed_changed.emit(0)
+	refresh_avatars()
+
+
+# One response header's value ("" when absent).
+static func _header(headers: PackedStringArray, name: String) -> String:
+	for h in headers:
+		if h.to_lower().begins_with(name + ":"):
+			return h.substr(name.length() + 1).strip_edges()
+	return ""
+
+
+# What says a server file changed: its Last-Modified and ETag.
+static func _meta(headers: PackedStringArray) -> String:
+	return _header(headers, "last-modified") + "|" + _header(headers, "etag")
 
 
 # A character look's files (character_parts.gd): downloaded once, however often

@@ -19,6 +19,10 @@ there. "Target" notes below say where a job moves a part.
   labels. Keys saved in `user://keys.cfg`. Drives the Keys panels, the F1
   Help overlay, tooltips and window titles (`fmt`, `bind_text`) and
   Settings > Controls.
+- `client/debug_log.gd`: the built-in debug log. Every run writes
+  `user://debug/<date>_<time>/` (events.log, events.jsonl, errors-summary.txt,
+  perf.csv); the last 10 sessions are kept, 50 MB each at most. Engine errors
+  come in with their backtraces (Logger); scripts add events with DebugLog.event().
 - `client/settings.gd` (J2): the Settings screen (Graphics, Audio, Controls
   with rebinding, Interface; saved in `user://settings.cfg`), opened from
   the launch screen, the GM top bar and the Game menu; and the Game menu
@@ -28,7 +32,7 @@ there. "Target" notes below say where a job moves a part.
 ## Player
 
 - `client/main.gd`: the launch screens (server, role, user), the player's own
-  panels (Character, Messages, Keys), mouse-look and the player's hotkeys.
+  panels (Character, Messages, Downloads, Keys), mouse-look and the player's hotkeys.
   Creates the DM layer for a GM. Play as: the GM plays a token in first person
   with the player screen (Return to GM button, F4). Target: one Connect /
   Sign in flow where the role comes from the Foundry account (D5, J12); mouse

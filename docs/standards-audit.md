@@ -501,6 +501,7 @@ Convention.
 
 Accessibility guidelines say players should be reminded of the controls during play.
 Foundry's macro hotbar sits along the bottom of the window.
+Downloads: Foundry shows a loading bar while a scene loads or preloads; Steam shows download progress and speed and marks a paused download in another colour; web 3D loaders show "Loaded x of y assets" with a sign of activity so a large file doesn't look stalled.
 
 Target.
 
@@ -509,6 +510,7 @@ Bottom left: chat (Enter to type).
 Top centre: turn strip.
 Centre: crosshair and an interact prompt such as "E · Open door".
 Short pop-up notices for rolls.
+Top centre, while library files download: the Downloads panel (player.downloads) with files done / total, MB downloaded and speed; amber "Stalled – no data for N s" after 5 s without data; hidden when idle, kept while files failed (Retry). Each player sees only their own downloads.
 Panels can still be docked, but the default positions are fixed.
 
 Priority. P2.

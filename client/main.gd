@@ -22,10 +22,14 @@ const SheetImport := preload("res://sheet_import.gd")
 const CharCreator := preload("res://char_creator.gd")
 const CustomModels := preload("res://custom_models.gd")
 const AssetCache := preload("res://asset_cache.gd")
+const STALL_SHOWN := 5.0              # Downloads panel: seconds without data before it says Stalled
+const STALL_AMBER := Color(1.0, 0.72, 0.2)  # the GM status chip's amber (dm_mode.gd CHIP_AMBER)
+const ModelLoader := preload("res://models.gd")
 const Parts := preload("res://character_parts.gd")
 const BotRunner := preload("res://bot_runner.gd")
 const InputActions := preload("res://input_actions.gd")
 const Settings := preload("res://settings.gd")
+const DebugLog := preload("res://debug_log.gd")
 const LAUNCH_FILE := "user://launch.cfg"  # last URL, GM/bot user names and passwords per server
 
 const MOVE_SPEED := 4.0        # grid squares per second
@@ -100,6 +104,13 @@ var dm: Node3D                 # DM layer, active when a Gamemaster user logs in
 var view: SceneView            # the 3D scene (floors and walls), shared by players and DM
 var scene_request: HTTPRequest # the scene download in progress, if any
 var scene_label: Label
+var asset_retry                  # "Retry N failed files" button (asset_cache.gd); hidden while none failed
+var last_scene: Array = ["", {}]  # the scene last shown [name, data]: Retry shows it again
+var dl_bar: ProgressBar          # Downloads panel (_update_downloads): files done of total
+var dl_label: Label              # "37 / 120 files  ·  84.2 MB  ·  3.9 MB/s"
+var dl_state: Label              # Downloading / Stalled – no data for N s (amber) / waiting / failed
+var dl_busy_since := -1          # msec downloads began (0.5 s grace: no flash for one quick check)
+var dl_shown := false            # the Downloads panel is wanted
 var is_dm := false
 var joined := false
 var possessing := false        # "Play as": the GM plays a token in first person (is_dm stays true)
@@ -175,6 +186,7 @@ var roll_label: Label
 
 
 func _ready() -> void:
+	add_child(DebugLog.new())  # first: the debug log (user://debug/<session>/) catches everything after it
 	InputActions.setup()  # named key actions first: every panel and hotkey uses them
 	get_tree().set_auto_accept_quit(false)  # closing the window asks first when the GM has unsaved changes (_notification)
 	link = FoundryLink.new()
@@ -227,6 +239,14 @@ func _ready() -> void:
 	assets.progress.connect(func(n: int):
 		if scene_wait != "" and n > 0:
 			scene_label.text = "Downloading the scene's files from Foundry (%d left) ..." % n)
+	assets.failed_changed.connect(func(n: int):
+		asset_retry.text = "Retry %d failed file%s" % [n, "" if n == 1 else "s"]
+		asset_retry.visible = n > 0)
+	var dl_timer := Timer.new()
+	dl_timer.wait_time = 0.25
+	dl_timer.timeout.connect(_update_downloads)
+	add_child(dl_timer)
+	dl_timer.start()
 	models = CustomModels.new()
 	models.send = _send
 	models.link = link
@@ -365,6 +385,7 @@ func _nums(d: Dictionary, keys: Array) -> bool:
 func _set_quality(q: int, save: bool) -> void:
 	q = clampi(q, 0, 2)
 	view.fx.quality = q
+	ModelLoader.texture_side = [512, 1024, 2048][clampi(q, 0, 2)]  # model textures, from the next scene loaded
 	view.fx.dirty = true
 	view.fx.apply_env()
 	if quality_pick != null:
@@ -411,7 +432,7 @@ func _build_ui() -> void:
 	quality_pick = OptionButton.new()
 	for q in ["Low (weak PCs)", "Medium", "High"]:
 		quality_pick.add_item(q)
-	InputActions.bind_text(quality_pick, "tooltip_text", "How many lights shine and cast shadows at once. {quality} changes it in the game.")
+	InputActions.bind_text(quality_pick, "tooltip_text", "How many lights shine and cast shadows at once, and how sharp model textures are (low 512, medium 1024, high 2048 pixels; from the next scene). {quality} changes it in the game.")
 	quality_pick.item_selected.connect(func(i): _set_quality(i, true))
 	qrow.add_child(quality_pick)
 	_add_button(box, "Settings", func(): settings.open()).tooltip_text = "Graphics, controls and interface, saved on this computer."
@@ -508,6 +529,22 @@ func _build_ui() -> void:
 	scene_label = _add_label(box, "")
 	turn_label = _add_label(box, "")
 	panels.register(msg_panel, "player.messages", "Messages", box)
+	box = _make_panel(hud, false)
+	var dl_panel := _panel_of(box)
+	dl_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 12)
+	dl_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	box.custom_minimum_size = Vector2(320, 0)
+	dl_state = _add_label(box, "")
+	dl_bar = ProgressBar.new()
+	dl_bar.show_percentage = false
+	dl_bar.custom_minimum_size = Vector2(320, 10)
+	box.add_child(dl_bar)
+	dl_label = _add_label(box, "")
+	asset_retry = _add_button(box, "Retry", _retry_assets)
+	asset_retry.focus_mode = Control.FOCUS_NONE
+	asset_retry.visible = false
+	dl_panel.visible = false  # _update_downloads shows it while files download or failed
+	panels.register(dl_panel, "player.downloads", "Downloads", box, false)
 	box = _make_panel(hud, false)
 	var keys_panel := _panel_of(box)
 	keys_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE, 12)
@@ -1413,6 +1450,11 @@ func _process(delta: float) -> void:
 		walk += 1.0
 	if Input.is_action_pressed("move_back"):
 		walk -= 1.0
+	if view.scene_loading:
+		# The scene is still being built: no walking through walls not built yet.
+		turn = 0.0
+		strafe = 0.0
+		walk = 0.0
 	# Turn-based: no walking on others' turns (looking around is fine), and on
 	# ours only as far as the allowance reaches.
 	var remaining := INF
@@ -1432,7 +1474,7 @@ func _process(delta: float) -> void:
 			if turn_active:
 				turn_used += Vector2(before.x, before.z).distance_to(Vector2(token.position.x, token.position.z))
 	# Feet on the ground: floors of levels, ramps and stairs (or falling).
-	var gy := _follow_ground(Vector2(token.position.x, token.position.z), token.position.y, delta)
+	var gy := token.position.y if view.scene_loading else _follow_ground(Vector2(token.position.x, token.position.z), token.position.y, delta)
 	if gy != token.position.y or turn != 0.0 or walk != 0.0 or strafe != 0.0:
 		token.position.y = gy
 		_update_camera()
@@ -1530,6 +1572,7 @@ func _fetch_scene(msg: Dictionary) -> void:
 # Without the asset library here, the scene's library files (objects, wall kits,
 # textures) download first; anything the server can't give shows as a placeholder.
 func _show_scene(scene_name: String, data: Dictionary) -> void:
+	last_scene = [scene_name, data]
 	var token := "%s|%d" % [scene_name, Time.get_ticks_msec()]
 	scene_wait = token
 	scene_label.text = "Getting the scene's files ..."
@@ -1546,8 +1589,17 @@ func _show_scene(scene_name: String, data: Dictionary) -> void:
 			go.call())
 
 
+# Downloads panel Retry: failed files get new tries, and the last scene is shown again
+# so its missing pieces fill in.
+func _retry_assets() -> void:
+	assets.retry_failed()
+	if last_scene[0] != "":
+		_show_scene(last_scene[0], last_scene[1])
+
+
 func _show_scene_now(scene_name: String, data: Dictionary) -> void:
-	view.load_data(data)
+	if not await view.load_data(data):
+		return
 	view.set_world_props(world_props)
 	if not is_dm or possessing:
 		view.set_loot(loot)
@@ -1579,6 +1631,48 @@ func _check_start() -> void:
 				_send({"type": "move", "x": c.x, "z": c.z, "y": snappedf(c.y, 0.01), "path": []})
 				_update_camera()
 			return
+
+
+# The Downloads panel (asset_cache.gd stats): files done / total, MB and speed;
+# amber "Stalled" after STALL_SHOWN s without data. Shown while downloading (after
+# 0.5 s) or while files failed (Retry); hidden otherwise. Only this player's files.
+func _update_downloads() -> void:
+	var s: Dictionary = assets.stats()
+	var now := Time.get_ticks_msec()
+	if not s["busy"]:
+		dl_busy_since = -1
+	elif dl_busy_since < 0:
+		dl_busy_since = now
+	var show: bool = (dl_busy_since >= 0 and now - dl_busy_since >= 500) or int(s["failed"]) > 0
+	if show != dl_shown:
+		dl_shown = show
+		panels.set_wanted("player.downloads", show)
+	if not show:
+		return
+	var busy: bool = s["busy"]
+	var stalled: bool = busy and int(s["active"]) > 0 and float(s["idle"]) >= STALL_SHOWN
+	dl_bar.visible = busy
+	dl_label.visible = busy
+	dl_bar.max_value = maxi(int(s["total"]), 1)
+	dl_bar.value = int(s["done"])
+	dl_label.text = "%d / %d files  ·  %s  ·  %s/s" % [s["done"], s["total"], _dl_size(float(s["bytes"])), _dl_size(float(s["speed"]))]
+	if stalled:
+		dl_state.text = "Stalled – no data for %d s" % int(s["idle"])
+	elif busy and int(s["active"]) == 0 and int(s["bot"]) > 0:
+		dl_state.text = "Waiting for the rules bot to upload %d file%s ..." % [s["bot"], "" if int(s["bot"]) == 1 else "s"]
+	elif busy:
+		dl_state.text = "Downloading"
+	else:
+		dl_state.text = "%d file%s couldn't be downloaded." % [s["failed"], "" if int(s["failed"]) == 1 else "s"]
+	if stalled:
+		dl_state.add_theme_color_override("font_color", STALL_AMBER)
+	else:
+		dl_state.remove_theme_color_override("font_color")
+	dl_bar.modulate = STALL_AMBER if stalled else Color.WHITE
+
+
+static func _dl_size(b: float) -> String:
+	return "%.1f MB" % (b / 1048576.0) if b >= 1048576.0 else "%d KB" % int(b / 1024.0)
 
 
 # Local copies live in Godot's user folder, one folder per Foundry server.
