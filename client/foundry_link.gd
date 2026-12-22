@@ -27,6 +27,8 @@ var _mode := ""          # "users" while reading the user list, "game" once logg
 var _was_open := false
 var _next_ack := 1
 var _acks := {}          # ack id -> Callable
+var _last_in := ""       # type of the last message received and sent, for the log when the connection drops
+var _last_out := ""
 
 
 # ---------------- Public ----------------
@@ -98,6 +100,7 @@ func login(id: String, user_name: String, password: String) -> void:
 
 
 func send_module(data: Dictionary) -> void:
+	_last_out = str(data.get("type", ""))
 	_emit(MODULE_EVENT, [data])
 
 
@@ -120,7 +123,10 @@ func close() -> void:
 func _open_socket(mode: String) -> void:
 	_mode = mode
 	_was_open = false
+	_last_in = ""
+	_last_out = ""
 	_ws = WebSocketPeer.new()
+	_ws.inbound_buffer_size = 4 * 1024 * 1024  # the default (64 KB) drops the connection on a bigger message
 	# FOUNDRY PROTOCOL: v14 reads the session from the cookie, v13 from the query.
 	_ws.handshake_headers = PackedStringArray([
 		"Cookie: session=" + session,
@@ -145,6 +151,8 @@ func _process(_delta: float) -> void:
 	elif state == WebSocketPeer.STATE_CLOSED:
 		var mode := _mode
 		var had_opened := _was_open
+		print("Foundry connection closed: code %d, reason '%s', last message received '%s', last sent '%s'" % [
+				_ws.get_close_code(), _ws.get_close_reason(), _last_in, _last_out])
 		_ws = null
 		_mode = ""
 		if mode == "game" and had_opened:
@@ -191,6 +199,7 @@ func _on_packet(text: String) -> void:
 
 
 func _on_event(event_name: String, args: Array) -> void:
+	_last_in = event_name
 	if event_name == "session" and _mode == "game":
 		# FOUNDRY PROTOCOL: a logged-in socket is told its user id here.
 		var info = args[0] if args.size() > 0 else null
@@ -204,6 +213,7 @@ func _on_event(event_name: String, args: Array) -> void:
 		user_id = id
 		logged_in.emit(user_id)
 	elif event_name == MODULE_EVENT and args.size() > 0 and args[0] is Dictionary:
+		_last_in = str(args[0].get("type", ""))
 		module_message.emit(args[0])
 
 
