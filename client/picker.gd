@@ -839,8 +839,7 @@ func _wanted() -> bool:
 		return false
 	if dm.edit_mode:
 		return dm.tool == "select"
-	return dm.tool == "gm" and dm.gm_tool == "select" and (dm.npc_dialog == null or dm.npc_dialog.armed.is_empty()) \
-			and (dm.content == null or dm.content.armed == "")
+	return dm.tool == "gm" and dm.gm_tool == "select"
 
 
 static func _line_mesh(lines: PackedVector3Array) -> ImmediateMesh:

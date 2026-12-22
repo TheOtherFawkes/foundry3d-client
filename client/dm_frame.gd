@@ -1,0 +1,235 @@
+extends RefCounted
+# The fixed frame around the GM's map (docs/ui-rules.md):
+# - the tool strip on the left: every tool of the mode by name, one click away,
+#   then the windows that can be opened;
+# - the bottom line: messages on the left, everything that only changes the GM's
+#   own view on the right.
+# The top bar is in dm_mode.gd (_build_top_bar). The four windows between them are
+# ui_panels.gd's; `fit` tells it how much room the frame takes.
+
+const InputActions := preload("res://input_actions.gd")
+
+# Per mode: [heading, [[tool id, name, tooltip], ...]]. Play mode's ids are dm_mode.gd gm_tool.
+const TOOLS := {
+	"scene": [
+		["", [["select", "Select", "Pick, move, turn, group and delete what is in the scene ({cursor_select}). {cancel} always comes back here."]]],
+		["STRUCTURE", [
+			["room", "Room", "Drag to draw a room with floor and walls. Overlapping rooms merge into one."],
+			["walls", "Walls", "Drag a straight free-standing wall ({no_snap}: no snapping)."],
+			["doors_windows", "Doors / Windows", "Pick Door or Window and a style, then click walls to place them."],
+			["stairs", "Stairs", "Drag from bottom to top for straight stairs or a ramp; for spiral stairs drag from the centre outwards."],
+			["roof", "Roof", "Fill: click inside a room to put its roof on or off. Tile: drag over floor squares."],
+			["floor", "Floor", "Tile: paint floor squares. Fill: click inside walls, or drag a box of ground over empty land."],
+			["terrain", "Terrain", "Hold left to raise the ground, right to lower it (level 0)."]]],
+		["PAINT", [
+			["paint", "Surfaces", "Paint walls, floors, roofs and objects ({cursor_paint}): what you click gets the texture picked in the Library. Right click copies the texture under the mouse. Alt+click paints the whole wall, {paint_room}+click the whole room."],
+			["stickers", "Stickers", "Lay a picture from the Library on top of any surface: stains, signs, runes. It wraps around corners and bumps. Left click places, right click removes. {rotate} turns, Ctrl+wheel turns 15°, Shift+wheel resizes."]]],
+		["OBJECTS", [
+			["objects", "Objects", "Place furniture, trees and other objects from the Library on whatever is under the mouse: floors, walls, ceilings, other objects. Right click removes. {rotate} turns, Shift+wheel resizes, {free_place} places freely, hold {no_snap} for no snapping."],
+			["effect", "Effects", "Place fire, smoke, waterfalls and other effects. {rotate} turns."]]],
+		["LIGHT & SOUND", [
+			["light", "Light", "Click to place a light or a darkness. Right click removes the nearest."],
+			["sound", "Sound", "Click to place a looping sound that fades with distance and is muffled by walls. Right click removes."]]],
+		["MARKERS", [
+			["trigger", "Trigger zone", "Paint where the picked trigger works, and write what it does (right drag removes)."],
+			["checkpoint", "Checkpoint", "Click to place a named fast-travel spot; right click removes. Scripts can TELEPORT players there."],
+			["spawn", "Spawn point", "Click where players start in this scene (right click removes it)."]]]],
+	"play": [
+		["", [["select", "Select", "Select, move and command creatures. {cancel} always comes back here."]]],
+		["ADD", [
+			["place", "Creature", "Put creatures on the map: pick one in the Library, then click where it goes. {rotate} turns it."],
+			["item", "Item", "Lay an item in the scene, or give it to a player: pick one in the Library first."]]]],
+}
+# The windows of each mode: [panel id, name, tooltip].
+const WINDOWS := {
+	"scene": [
+		["dm.tool", "Tool settings", "The settings of the tool in use."],
+		["dm.library", "Library", "Textures, stickers and objects, with your tags."],
+		["dm.selection", "Selection", "What is picked: its settings and what you can do with it."],
+		["dm.world", "World", "Sky, time of day, scene lighting and fog."],
+		["dm.generator", "Generator", "Makes a dungeon, cave, town or building for you."],
+		["dm.music", "Music", "The music and ambience that start with this scene."],
+		["dm.keys", "Keys", "The keys for this mode."]],
+	"play": [
+		["dm.tool", "Tool settings", "The settings of the tool in use."],
+		["dm.library", "Library", "Creatures and items."],
+		["dm.selection", "Selection", "Who is picked: hit points, attacks, abilities, looks."],
+		["dm.combat", "Combat", "Turn-based mode, who is in the fight, and the attacks so far."],
+		["dm.music", "Music", "The music and ambience everybody hears now."],
+		["dm.keys", "Keys", "The keys for this mode."]],
+}
+const BAR := Color(0.09, 0.1, 0.12)
+const LIT := Color(0.2, 0.3, 0.42)
+const BLUE := Color(0.35, 0.65, 1.0)
+
+var dm                         # dm_mode.gd
+var strip: PanelContainer
+var line: PanelContainer
+var groups := {}               # mode -> VFlowContainer
+var windows := {}              # mode -> {panel id: Button}
+
+
+func build(owner_dm) -> void:
+	dm = owner_dm
+	_build_strip()
+	_build_line()
+	dm.panels.windows_changed.connect(_light_windows)
+
+
+static func box_style(col := BAR) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = col
+	sb.content_margin_left = 6
+	sb.content_margin_right = 6
+	sb.content_margin_top = 4
+	sb.content_margin_bottom = 4
+	return sb
+
+
+func _build_strip() -> void:
+	strip = PanelContainer.new()
+	strip.mouse_filter = Control.MOUSE_FILTER_STOP
+	strip.add_theme_stylebox_override("panel", box_style())
+	strip.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	dm.ui.add_child(strip)
+	for mode in TOOLS:
+		# Wraps into a second column on a low screen: every tool stays in sight.
+		var flow := VFlowContainer.new()
+		flow.add_theme_constant_override("v_separation", 5)
+		flow.add_theme_constant_override("h_separation", 6)
+		strip.add_child(flow)
+		groups[mode] = flow
+		var group: ButtonGroup = dm.tool_group if mode == "scene" else ButtonGroup.new()
+		var buttons: Dictionary = dm.tool_buttons if mode == "scene" else dm.gm_tool_buttons
+		for g in TOOLS[mode]:
+			var box := _group(flow, g[0])
+			for t in g[1]:
+				var b := _tool(box, t[1], t[2])
+				b.button_group = group
+				b.pressed.connect((dm._set_tool if mode == "scene" else dm._use_gm_tool).bind(t[0]))
+				buttons[t[0]] = b
+		var win := _group(flow, "WINDOWS")
+		windows[mode] = {}
+		for w in WINDOWS[mode]:
+			var b := _tool(win, w[1], w[2] + " Click to open or close it.")
+			var id: String = w[0]
+			b.pressed.connect(func():
+				if dm.panels.is_open(id):
+					dm.panels.close_window(id)
+				else:
+					dm.panels.open_window(id)
+				_light_windows())
+			windows[mode][id] = b
+
+
+func _group(flow: Node, title: String) -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 1)
+	flow.add_child(box)
+	if title != "":
+		var l := Label.new()
+		l.text = title
+		l.add_theme_font_size_override("font_size", 10)
+		l.modulate = Color(0.65, 0.7, 0.8)
+		box.add_child(l)
+	return box
+
+
+func _tool(box: Node, text: String, tip: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.toggle_mode = true
+	b.focus_mode = Control.FOCUS_NONE
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.custom_minimum_size = Vector2(118, 0)
+	b.add_theme_font_size_override("font_size", 14)
+	for state in ["normal", "hover", "pressed", "hover_pressed"]:
+		var on: bool = state.ends_with("pressed")
+		var sb := box_style(LIT if on else (Color(0.17, 0.19, 0.23) if state == "hover" else BAR))
+		sb.content_margin_top = 2
+		sb.content_margin_bottom = 2
+		sb.border_width_left = 3
+		sb.border_color = BLUE if on else sb.bg_color
+		b.add_theme_stylebox_override(state, sb)
+	InputActions.bind_text(b, "tooltip_text", tip)
+	box.add_child(b)
+	return b
+
+
+func _build_line() -> void:
+	line = PanelContainer.new()
+	line.mouse_filter = Control.MOUSE_FILTER_STOP
+	line.add_theme_stylebox_override("panel", box_style())
+	line.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	line.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	dm.ui.add_child(line)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 5)
+	line.add_child(row)
+	var msg := Label.new()
+	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	msg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	msg.add_theme_font_size_override("font_size", 14)
+	row.add_child(msg)
+	dm.status_label = msg
+	var head := Label.new()
+	head.text = "VIEW"
+	head.add_theme_font_size_override("font_size", 10)
+	head.modulate = Color(0.65, 0.7, 0.8)
+	row.add_child(head)
+	_small(InputActions, row, "▼", "One storey down ({level_down}).").pressed.connect(func(): dm.builder.step_level(-1))
+	dm.level_chip = Label.new()
+	dm.level_chip.add_theme_font_size_override("font_size", 14)
+	dm.level_chip.mouse_filter = Control.MOUSE_FILTER_STOP  # for its tooltip
+	dm.level_chip.tooltip_text = "The level you build on and look at. The number beside it is its exact height."
+	row.add_child(dm.level_chip)
+	_small(InputActions, row, "▲", "One storey up ({level_up}).").pressed.connect(func(): dm.builder.step_level(1))
+	var h := SpinBox.new()
+	h.suffix = "m"
+	h.max_value = dm.SceneView.MAX_LEVEL
+	h.step = 0.01
+	h.custom_arrow_step = 0.5
+	h.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	InputActions.bind_text(h, "tooltip_text", "The floor height you build on, in metres. {level_up} / {level_down}: one storey (wall height + 0.5 m) up or down.")
+	row.add_child(h)
+	dm.level_spin = h
+	dm.hide_above_button = _switch(row, "Hide above", "Hides everything built higher than this level, so you can see in.")
+	dm.roofs_button = _switch(row, "Roofs", "Shows roofs to you. Players always see them.")
+	dm.fog_button = _switch(row, "Fog", "Shows the scene's fog to you. Players always see it.")
+	dm.icons_button = _switch(row, "Icons", "Shows markers on free lights and sounds. Players never see them.")
+	dm.dark_button = _switch(row, "Players' light", "On: the light and darkness players get. Off: you see everything lit.")
+	dm.through_button = _switch(row, "Click through walls", "On: selection clicks go straight through floors, walls, roofs and terrain, and pick the thing behind them. Placing and painting still use surfaces.")
+
+
+func _small(keys, row: Node, text: String, tip: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", 13)
+	keys.bind_text(b, "tooltip_text", tip)
+	row.add_child(b)
+	return b
+
+
+func _switch(row: Node, text: String, tip: String) -> Button:
+	var b := _small(InputActions, row, text, tip)
+	b.toggle_mode = true
+	b.add_theme_color_override("font_pressed_color", BLUE)
+	b.add_theme_color_override("font_hover_pressed_color", BLUE)
+	return b
+
+
+# Which window buttons are lit: those whose window is open.
+func _light_windows() -> void:
+	for mode in windows:
+		for id in windows[mode]:
+			(windows[mode][id] as Button).set_pressed_no_signal(dm.panels.is_open(id))
+
+
+# Every frame: the strip fills the height between the bars; the windows stay clear of all three.
+func fit(top: Control) -> void:
+	for mode in groups:
+		groups[mode].visible = (mode == "scene") == dm.edit_mode
+	strip.offset_top = top.size.y
+	strip.offset_bottom = -line.size.y
+	dm.panels.margins = {"left": strip.size.x, "top": top.size.y, "bottom": line.size.y}

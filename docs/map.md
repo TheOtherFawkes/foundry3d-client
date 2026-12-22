@@ -8,11 +8,9 @@ there. "Target" notes below say where a job moves a part.
 ## Shared
 
 - `client/ui_panels.gd`: the panel manager. Docks (left, right, optional top
-  and bottom), floating panels, the F1 menu, the saved layout
-  (`user://ui/layout.json`), and the GM's four side windows (window 1 follows
-  what the GM is doing, windows 2-4 are picked; the x closes a window).
-  Target: panel management moves to the View menu and F1 becomes Help (D1);
-  tool palette, Inspector and Library replace the window slots (J7).
+  and bottom), floating panels, the saved layout (`user://ui/layout.json`; old
+  files are carried over), and the GM's four side windows, which only the GM
+  fills (the arrow in the title, the x, the strip's Windows list); a fifth floats.
 - `client/input_actions.gd` (J1, J2): the one registry of named, rebindable
   actions and the typing guard. Shortcuts match the key's label in the
   user's layout; movement, hotbar and E match by place and show the user's
@@ -51,53 +49,48 @@ there. "Target" notes below say where a job moves a part.
 
 ## GM
 
-- `client/dm_mode.gd`: the DM layer. Top bar (Scene / Play, Select / Place /
-  Paint, File / Edit / View / Help menus with the Open and Save as dialogs, the scene title with its unsaved "*", the editing / players-see chip and the Play-mode banner), Main panel, Paint panel,
-  Objects panel, Enemies (with Play as), Triggers, Turns and Keys panels; the
-  GM hotkeys and the scene's undo stack, and the GM camera (J3: middle-drag
-  orbit, zoom toward the cursor, Q/E turns, F frame selection, Home reset
-  view; the right button never moves it, D3), and the J4 Scene keys (picking a
-  tool switches to Place; 1/2/3 cursors; PgUp/PgDn one storey; Alt no
-  snapping). suspend()/resume() keep the GM
-  view as it was while the GM plays a character. Target: Triggers panel,
-  checkpoints and spawns move to Scene mode (D2, J15); no undo in Play mode
-  (D6); File/Edit/View/Help
-  menus and the editing/shown status chip (J6); Main panel removed (J7).
-- `client/dm_builder.gd`: the Structure panel (Room, Walls, Doors / Windows,
-  Stairs, Roof, Floor, Terrain and their settings, wall type), the wall faces
-  section of the Paint panel, and the World panel (skybox, time of day).
-  J5: the Select tool's selection set (Ctrl+A, Ctrl+C / Ctrl+V with a
-  session clipboard, Ctrl+D, R / Shift+R 90°, Ctrl+wheel 15°). Target:
-  selection moves with ground-drag plus a height handle, no full gizmo
-  (D7, J5b).
+- `client/dm_frame.gd`: the frame around the map: the tool strip (every tool and
+  window, in the tables TOOLS and WINDOWS) and the bottom line (messages, view switches).
+- `client/dm_mode.gd`: the DM layer. The top bar with its menus and dialogs; what
+  is in Tool settings (`tool_parts`, one part per tool), Library, Selection
+  (`_build_inspect_ui`, `_build_creature_box`, `_show_selection_parts`), Combat
+  and Keys; the GM hotkeys, the scene's undo stack and the GM camera.
+  suspend()/resume() keep the GM view as it was while the GM plays a character.
+- `client/dm_builder.gd`: the structure tools and their settings, what Selection
+  shows for several picked walls or wall sections and the one-side paint buttons, the World window
+  (sky, time of day, fog), and the Select tool's selection set (copy, paste,
+  duplicate, turn, group).
+- `client/wall_controls.gd`: wall type, its own settings and the height: once for
+  new walls (Tool settings), once for several picked walls (Selection).
 - `client/brush_marker.gd`: the blue marker of what a click or drag at the mouse
   changes, for every tool that covers an area.
 - `client/texture_look.gd`: one texture with its scale, rotation and tint: the
-  Paint panel's brush, and the window behind the New walls / New floors
-  (Structure) and Texture (Objects) buttons (`dm_mode.gd _open_look`).
-- `client/dm_stickers.gd`: the Sticker section of the Paint panel, the preview
+  Surfaces tool's brush, and the window behind the New walls, New floors and
+  Texture (Objects) buttons (`dm_mode.gd _open_look`).
+- `client/dm_stickers.gd`: the Stickers tool's settings, the preview
   under the mouse, and a sticker's fields in the Selection window.
   `client/stickers.gd` (GM and players) cuts and draws the stickers.
-- `client/dm_fx.gd`: the Light & Sound panel.
-- `client/sound_mixer.gd`: the Music & Ambience panel (Play) and the Scene Mix
-  panel (Scene), with the list of sounds in Foundry's playlists.
-- `client/dm_generator.gd`: the Generator panel.
+- `client/dm_fx.gd`: the Light and Sound tools' settings, and the scene's lighting
+  in the World window.
+- `client/sound_mixer.gd`: the Music window (Play: what everybody hears; Scene:
+  the scene's mix), with the list of sounds in Foundry's playlists.
+- `client/dm_generator.gd`: the Generator window.
 - `client/clutter_editor.gd`: the Clutter window ("Edit..." beside Clutter style
   in the Generator): the clutter lists, the clutter styles and what each puts
   where, how often and how many. `client/asset_roles.gd` holds them (shipped
   starting data plus the GM's own file) and picks from them.
-- `client/dm_content.gd`: the Content panel (the game system's items and
-  creatures from Foundry; New item).
-- `client/dm_npc.gd`: the New NPC dialog (Main in Play mode, and the Enemies
-  panel). Target: Enemies, New NPC and Content > Creatures merge into one
-  Creatures library with a "New creature..." button (J8).
-- `client/asset_browser.gd`: the texture list (Paint panel) and the object list
-  (Objects panel): search, by tag or by pack, ticks to combine tags, tagging
+- `client/dm_content.gd`: the Library in Play mode (creatures: the game's own
+  kinds and Foundry's; items; New item...) and the Creature and Item tools' settings.
+- `client/dm_npc.gd`: the "New creature..." dialog.
+- `client/asset_browser.gd`: the Library in Scene mode (textures and objects in
+  one list), and the list in the texture popup and the Clutter window: search, by tag or by pack, ticks to combine tags, tagging
   under the list and by dragging. `client/tag_editor.gd`: the "Edit tags..."
   window (tag tree, name, colour, keywords, items it has).
   `client/asset_tags.gd`: which item has which tag (keywords plus what was
   given or taken off by hand), saved on the GM's computer.
   `client/default_tags.gd`: the starting tag tree.
+- `client/tests/menu_check.gd`, run by `tools/check_menus.sh`: checks every GM
+  control against `client/tests/menu_list.txt` and the rules in `docs/ui-rules.md`.
 - `client/asset_upload.gd`: the "From my computer..." uploads of pictures and
   sounds.
 - `client/scene_upload.gd`: File > Save sends the scene to the rules bot in

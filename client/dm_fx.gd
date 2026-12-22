@@ -1,17 +1,15 @@
 extends RefCounted
-# The DM's "Light & Sound" panel (Scene mode, Light and Sound tools): the scene's
-# lighting switch and base light, a darkness preview, and the settings for the
-# next light or sound the tools place. scene_fx.gd draws them; scene_view.gd
+# The DM's Light and Sound tools (their settings are in the Tool settings window),
+# and the scene's own lighting (World window). scene_fx.gd draws them; scene_view.gd
 # keeps them in the scene data.
 
 const Sounds := preload("res://sounds.gd")
 
 var dm                          # dm_mode.gd
-var panel: PanelContainer
 var lighting_on: CheckBox
+var amb_row: Control
 var amb: HSlider                # base light, 0-100 %
 var amb_label: Label
-var preview: CheckBox
 var bright: SpinBox
 var dim: SpinBox
 var colour: ColorPickerButton
@@ -21,109 +19,88 @@ var sound: OptionButton
 var sound_file: LineEdit
 var radius: SpinBox
 var volume: SpinBox
-var sound_on: LineEdit
+var sound_on: OptionButton      # ... and the next sound
 var _syncing := false
 
 
-func build(owner_dm, parent: Node) -> void:
+func build_world(owner_dm, box: VBoxContainer) -> void:
 	dm = owner_dm
-	panel = PanelContainer.new()
-	panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	parent.add_child(panel)
-	var margin := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 10)
-	panel.add_child(margin)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 4)
-	margin.add_child(box)
-
-	dm.tool_row(box, [
-		["light", "Light", "Click to place a light or a darkness (settings below). Right click removes the nearest."],
-		["sound", "Sound", "Click to place a looping sound that fades with distance and is muffled by walls. Right click removes."]])
-	_label(box, "SCENE LIGHTING")
+	box.add_child(HSeparator.new())
 	lighting_on = CheckBox.new()
-	lighting_on.text = "Lighting on (off = evenly lit everywhere)"
-	lighting_on.tooltip_text = "On: only lights, glowing objects and the base light below show the scene.\nDarkness sources work either way."
+	lighting_on.text = "Lighting on"
+	lighting_on.tooltip_text = "On: only lights, glowing objects and the base light below show the scene.\nOff: evenly lit everywhere. Darkness sources work either way."
 	lighting_on.focus_mode = Control.FOCUS_NONE
 	lighting_on.toggled.connect(func(_b): _changed())
 	box.add_child(lighting_on)
-	var row := _row(box, "Base light")
+	amb_row = _row(box, "Base light")
 	amb = HSlider.new()
 	amb.focus_mode = Control.FOCUS_NONE
 	amb.max_value = 100
 	amb.step = 1
-	amb.custom_minimum_size = Vector2(160, 0)
+	amb.custom_minimum_size = Vector2(110, 0)
 	amb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	amb.tooltip_text = "How bright it is where no light reaches (only while lighting is on): 0 % is black, 100 % evenly lit."
+	amb.tooltip_text = "How bright it is where no light reaches: 0 % is black, 100 % evenly lit."
 	amb.value_changed.connect(func(_v): _changed())
-	row.add_child(amb)
-	amb_label = _label(row, "")
-	preview = CheckBox.new()
-	preview.text = "Preview what players see"
-	preview.tooltip_text = "Off: you see everything lit while building. On: the darkness players get."
-	preview.focus_mode = Control.FOCUS_NONE
-	preview.toggled.connect(func(b: bool):
-		dm.view.fx.preview_dark = b
-		dm.view.fx.apply_env())
-	box.add_child(preview)
+	amb_row.add_child(amb)
+	amb_label = _label(amb_row, "")
 
-	box.add_child(HSeparator.new())
-	_label(box, "NEXT LIGHT (Light tool)")
-	row = _row(box, "Bright")
-	bright = _spin(row, 0, 60, 0.5, 2, "Full brightness up to this many squares from the light.")
-	_label(row, "Dim")
-	dim = _spin(row, 0, 60, 0.5, 4, "From the bright radius on, the light fades evenly and is gone this many squares from it.")
-	row = _row(box, "Colour")
+
+func build_light(box: VBoxContainer) -> void:
+	bright = _spin(_row(box, "Bright"), 0, 60, 0.5, 2, "Full brightness up to this many squares from the light.")
+	dim = _spin(_row(box, "Dim"), 0, 60, 0.5, 4, "From the bright radius on, the light fades evenly and is gone this many squares from it.")
+	var row := _row(box, "Colour")
 	colour = ColorPickerButton.new()
 	colour.color = Color("ffcc88")
 	colour.edit_alpha = false
-	colour.custom_minimum_size = Vector2(40, 0)
+	colour.focus_mode = Control.FOCUS_NONE
+	colour.tooltip_text = "The colour of the next light."
+	colour.custom_minimum_size = Vector2(40, 24)
 	row.add_child(colour)
 	darkness = CheckBox.new()
 	darkness.text = "Darkness"
 	darkness.tooltip_text = "Takes light away instead (a darkness torch or spell). Works in evenly lit scenes too."
 	darkness.focus_mode = Control.FOCUS_NONE
-	darkness.toggled.connect(func(_b): dm._set_tool("light"))
 	row.add_child(darkness)
-	row = _row(box, "Follows")
-	light_on = OptionButton.new()
-	light_on.focus_mode = Control.FOCUS_NONE
-	light_on.custom_minimum_size = Vector2(200, 0)
-	light_on.tooltip_text = "The character or named object the next light moves with."
-	light_on.button_down.connect(_fill_follow)
-	row.add_child(light_on)
-	_fill_follow()
+	light_on = _follow_list(box, "light")
 
-	box.add_child(HSeparator.new())
-	_label(box, "NEXT SOUND (Sound tool)")
-	row = _row(box, "Sound")
+
+func build_sound(box: VBoxContainer) -> void:
+	var row := _row(box, "Sound")
 	sound = OptionButton.new()
 	sound.focus_mode = Control.FOCUS_NONE
+	sound.fit_to_longest_item = false
+	sound.clip_text = true
+	sound.custom_minimum_size = Vector2(150, 0)
+	sound.tooltip_text = "What the next sound plays, over and over."
 	for s in Sounds.LOOPS:
 		sound.add_item(s.capitalize())
-	sound.add_item("File (path in Foundry)...")
-	sound.allow_reselect = true
-	sound.item_selected.connect(func(i: int):
-		sound_file.visible = i == Sounds.LOOPS.size()
-		dm._set_tool("sound"))
+	sound.add_item("File in Foundry...")
+	sound.item_selected.connect(func(i: int): sound_file.visible = i == Sounds.LOOPS.size())
 	row.add_child(sound)
 	sound_file = LineEdit.new()
-	sound_file.placeholder_text = "path in Foundry's data folder, e.g. sounds/river.ogg"
+	sound_file.placeholder_text = "e.g. sounds/river.ogg"
+	sound_file.tooltip_text = "The file's path in Foundry's data folder."
 	sound_file.visible = false
 	box.add_child(sound_file)
 	dm._button(box, "Sound from my computer...", func(): dm.uploader.pick("sound")).tooltip_text = \
 		"Use a sound file from this computer (.ogg, .mp3, .wav). It's saved in Foundry for everyone."
-	row = _row(box, "Carries")
-	radius = _spin(row, 0.05, 100, 0.5, 8, "Heard up to this many squares away; walls muffle it.")
-	_label(row, "Volume")
-	volume = _spin(row, 0, 1, 0.05, 0.8, "1 = as loud as the recording; 2 is twice that.")
-	row = _row(box, "Follows")
-	sound_on = _line(row, "object or enemy name (empty = stands free)")
-	var tip := _label(box, "Left click places, right click removes the nearest one.\nName objects in Clutter to make lights and sounds follow them.")
-	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	tip.custom_minimum_size = Vector2(280, 0)
-	sync()
+	radius = _spin(_row(box, "Carries"), 0.05, 100, 0.5, 8, "Heard up to this many squares away; walls muffle it.")
+	volume = _spin(_row(box, "Volume"), 0, 1, 0.05, 0.8, "1 = as loud as the recording; 2 is twice that.")
+	sound_on = _follow_list(box, "sound")
+
+
+# The list of who or what the next light or sound follows, filled when it opens.
+func _follow_list(box: VBoxContainer, what: String) -> OptionButton:
+	var o := OptionButton.new()
+	o.focus_mode = Control.FOCUS_NONE
+	o.fit_to_longest_item = false
+	o.clip_text = true
+	o.custom_minimum_size = Vector2(150, 0)
+	o.tooltip_text = "The character or object the next %s moves with. Objects are listed once they have a name (Selection)." % what
+	o.button_down.connect(_fill_follow.bind(o))
+	_row(box, "Follows").add_child(o)
+	_fill_follow(o)
+	return o
 
 
 # Show the loaded scene's lighting settings.
@@ -132,6 +109,7 @@ func sync() -> void:
 	lighting_on.button_pressed = int(dm.view.lighting.get("on", 0)) == 1
 	amb.value = roundi(dm.view.fx.base_light(dm.view.lighting.get("amb", 0)) * 100.0)
 	amb_label.text = "%d %%" % int(amb.value)
+	amb_row.visible = lighting_on.button_pressed
 	_syncing = false
 
 
@@ -140,29 +118,30 @@ func _changed() -> void:
 		return
 	dm.view.lighting = {"on": 1 if lighting_on.button_pressed else 0, "amb": int(amb.value)}
 	amb_label.text = "%d %%" % int(amb.value)
+	amb_row.visible = lighting_on.button_pressed
 	dm.view.fx.dirty = true
 	dm.view.fx.apply_env()
 
 
-# Who a light can follow now: players, enemies and NPCs, named objects. Keeps the pick.
-func _fill_follow() -> void:
-	var keep := _follow_name()
-	light_on.clear()
-	light_on.add_item("Nothing (stands free)")
-	light_on.set_item_metadata(0, "")
+# Who a light or sound can follow now: players, creatures, named objects. Keeps the pick.
+func _fill_follow(o: OptionButton) -> void:
+	var keep := _follow_name(o)
+	o.clear()
+	o.add_item("Nothing (stands free)")
+	o.set_item_metadata(0, "")
 	for group in [[dm.others, "Player"], [dm.enemies, "Creature"], [dm.view.props, "Object"]]:
 		for id in group[0]:
 			var n := str(group[0][id].get("name", "")).strip_edges()
 			if n == "":
 				continue
-			light_on.add_item("%s: %s" % [group[1], n])
-			light_on.set_item_metadata(light_on.item_count - 1, n)
+			o.add_item("%s: %s" % [group[1], n])
+			o.set_item_metadata(o.item_count - 1, n)
 			if n == keep:
-				light_on.select(light_on.item_count - 1)
+				o.select(o.item_count - 1)
 
 
-func _follow_name() -> String:
-	return str(light_on.get_item_metadata(light_on.selected)) if light_on.selected >= 0 else ""
+func _follow_name(o: OptionButton) -> String:
+	return str(o.get_item_metadata(o.selected)) if o.selected >= 0 else ""
 
 
 func place(p: Vector3, tool: String, erase: bool) -> String:
@@ -170,12 +149,12 @@ func place(p: Vector3, tool: String, erase: bool) -> String:
 	if erase:
 		return "Removed." if dm.view.remove_fx_near(p, list) else "Nothing of that kind near there."
 	if tool == "light":
-		dm.view.add_light(p, bright.value, dim.value, colour.color.to_html(false), 1 if darkness.button_pressed else 0, _follow_name())
+		dm.view.add_light(p, bright.value, dim.value, colour.color.to_html(false), 1 if darkness.button_pressed else 0, _follow_name(light_on))
 		return "Darkness placed." if darkness.button_pressed else "Light placed."
 	var s: String = sound_file.text.strip_edges() if sound.selected == Sounds.LOOPS.size() else str(Sounds.LOOPS[maxi(sound.selected, 0)])
 	if s == "":
 		return "Type the sound file's path first."
-	dm.view.add_sound(p, s, radius.value, volume.value, sound_on.text)
+	dm.view.add_sound(p, s, radius.value, volume.value, _follow_name(sound_on))
 	return "Sound placed."
 
 
@@ -205,15 +184,6 @@ func _spin(parent: Node, lo: float, hi: float, step: float, v: float, tip: Strin
 	s.get_line_edit().focus_mode = Control.FOCUS_CLICK
 	parent.add_child(s)
 	return s
-
-
-func _line(parent: Node, hint: String) -> LineEdit:
-	var l := LineEdit.new()
-	l.placeholder_text = hint
-	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	l.custom_minimum_size = Vector2(200, 0)
-	parent.add_child(l)
-	return l
 
 
 # A sound file just saved in Foundry: the Sound tool places it next.

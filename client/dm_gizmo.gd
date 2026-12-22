@@ -65,7 +65,7 @@ func _process(delta: float) -> void:
 	super(delta)
 
 
-# T and the Select row's "Object axes": the object's own axes (one thing picked) or the world's.
+# T and the Select tool's "Object axes": the object's own axes (one thing picked) or the world's.
 func set_local(on: bool) -> void:
 	use_local_space = on
 	if dm.builder.space_button != null:

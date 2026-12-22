@@ -1,8 +1,8 @@
 extends Node
 # The GM's music and ambience. Two places, one set of controls:
-# - the "Music & Ambience" panel (Play mode): what everybody hears now. Changes
+# - the Music window in Play mode: what everybody hears now. Changes
 #   reach the players at once.
-# - the "Scene Mix" panel (Scene mode): the music and ambience
+# - the Music window in Scene mode: the music and ambience
 #   saved with the scene (scene_view.gd mix), which start when it is shown.
 # The sounds are those of Foundry's own playlists (rules-bot/music.js); a file
 # added here becomes a sound of the playlist "3D Music" or "3D Ambience" there.
@@ -47,7 +47,7 @@ func build(owner_dm, box: VBoxContainer) -> void:
 	box.add_child(row)
 	dm._button(row, "Stop all", func(): _do("stopAll")).tooltip_text = "Silence: stops the music and all ambience for everyone."
 	dm._button(row, "Play the scene's mix", _play_scene_mix).tooltip_text = \
-		"Back to the mix saved with the scene the players are on (made in Scene mode, Scene Mix)."
+		"Back to the mix saved with the scene the players are on (made in Scene mode, Music)."
 	box.add_child(HSeparator.new())
 	_pick_list(box, "Play", "Play it for everyone. A music track takes the place of the one playing; ambience adds up.",
 		func(e): _do("play", {"id": e["id"]}))
@@ -92,6 +92,7 @@ func _pick_list(box: VBoxContainer, action: String, tip: String, act: Callable) 
 	box.add_child(row)
 	var search := LineEdit.new()
 	search.placeholder_text = "Search"
+	search.tooltip_text = "Part of a sound's name."
 	search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	search.text_changed.connect(func(_t): _dirty = true)
 	row.add_child(search)
@@ -107,6 +108,7 @@ func _pick_list(box: VBoxContainer, action: String, tip: String, act: Callable) 
 	var list := ItemList.new()
 	list.custom_minimum_size = Vector2(240, 180)
 	list.focus_mode = Control.FOCUS_NONE
+	list.tooltip_text = "Click one, then use the buttons below."
 	list.item_selected.connect(func(_i): _show_pick())
 	list.item_activated.connect(func(_i): _with_pick(p, act))
 	box.add_child(list)

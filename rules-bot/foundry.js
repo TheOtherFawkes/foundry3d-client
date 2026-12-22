@@ -835,7 +835,7 @@ async function combatStart({ sceneId, tokenIds, initiative, ask }) {
   const scene = game.scenes.get(sceneId);
   if (!scene) throw new Error("The sync scene is missing in Foundry.");
   const tokens = tokenIds.map((id) => scene.tokens.get(id)).filter(Boolean);
-  if (tokens.length === 0) throw new Error("Nobody is in this fight: put somebody in with the Turns panel, or select creatures on the map first.");
+  if (tokens.length === 0) throw new Error("Nobody is in this fight: put somebody in with the Combat window, or select creatures on the map first.");
   // How this fight decides who goes when: "party" or "individual" (initiativeMode).
   const combat = await Combat.create({ scene: scene.id, active: true, flags: { foundry3d: { initiative } } });
   await combat.createEmbeddedDocuments(

@@ -1,5 +1,5 @@
 extends Node
-# The GM's Stickers tool (Paint panel, Scene mode): the settings of the next sticker,
+# The GM's Stickers tool (Tool settings, Scene mode): the settings of the next sticker,
 # its preview under the mouse, placing and removing; and what the other GM files need
 # for placed stickers: moving them over surfaces, copying, Selection fields.
 # stickers.gd cuts and draws them; scene_view.gd keeps them in the scene data.
@@ -38,7 +38,7 @@ func setup(owner_dm) -> void:
 			_shape())
 
 
-# ---------------- Paint panel ----------------
+# ---------------- Tool settings ----------------
 
 func build(box: VBoxContainer) -> void:
 	var head := HBoxContainer.new()
@@ -48,15 +48,11 @@ func build(box: VBoxContainer) -> void:
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	head.add_child(icon)
-	name_label = dm._label(head, "Click a picture in the list above.")
+	name_label = dm._label(head, "Pick a picture in the Library.")
 	name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var row := HFlowContainer.new()
-	box.add_child(row)
-	dm._button(row, "From my computer...", dm._upload_for.bind("sticker"))
-	dm._button(row, "Use for picked stickers", dm._paint_selection).tooltip_text = "Stickers picked with Select get this picture."
-	row = HFlowContainer.new()
 	box.add_child(row)
 	width = _spin(row, "Width", 1.0, 0.25, "In squares. Shift+wheel over the map resizes the next sticker.")
 	height = _spin(row, "Height", 1.0, 0.25, "In squares. A height that isn't the picture's own stretches it.")
@@ -88,7 +84,7 @@ func build(box: VBoxContainer) -> void:
 	tint = ColorPickerButton.new()
 	tint.color = Color.WHITE
 	tint.edit_alpha = false
-	tint.custom_minimum_size = Vector2(40, 0)
+	tint.custom_minimum_size = Vector2(40, 24)
 	tint.tooltip_text = "Colours the picture. White = unchanged."
 	row.add_child(tint)
 	over = CheckBox.new()
@@ -136,9 +132,7 @@ func use(id: String) -> void:
 	name_label.text = Textures.label(id)
 	icon.texture = dm._tex_icon(id)
 	_shape()
-	if dm.tool == "select" and dm.builder.sel.any(func(r): return r["t"] == "sticker"):
-		dm._status("\"Use for picked stickers\" gives them this picture, Stickers places a new one.")
-	elif dm.edit_mode and dm.tool != "stickers":
+	if dm.edit_mode and dm.tool != "stickers":
 		dm._set_tool("stickers")
 
 
@@ -218,7 +212,7 @@ func click(screen: Vector2, remove: bool) -> void:
 			dm._status("Sticker removed.")
 		return
 	if picture == "":
-		dm._status("Pick a picture in the Paint panel's list first.")
+		dm._status("Pick a picture in the Library first.")
 		return
 	var hit := surface(screen)
 	if hit.is_empty():
@@ -242,13 +236,12 @@ func size_next(k: float) -> void:
 
 
 # Paint > "Apply to what's picked": the next sticker's picture and colours.
-func paint_picked(i: int) -> bool:
-	if picture == "":
+func paint_picked(i: int, spec: Dictionary) -> bool:
+	if spec.is_empty():
 		return false
 	var s: Dictionary = view.stickers[i]
-	s["t"] = picture
-	s["c"] = tint.color.to_html(false)
-	s["a"] = solid.value / 100.0
+	s["t"] = spec["t"]
+	s["c"] = spec["c"]
 	fx.repaint(s)
 	return true
 
@@ -411,7 +404,7 @@ func fields(add: Callable, i: int) -> void:
 			"Trigger scripts show and hide it by this name: SHOW \"name\", HIDE \"name\". Several may share one.")
 	add.call("Shown at start", TYPE_BOOL, get_v.call("on", true), put_v.call("on", false), "Off: players see it only once a trigger script shows it. You see it faintly.")
 	add.call("Picture", TYPE_INT, func(): return maxi(0, ids.find(it.call().get("t", ""))), func(v): put_v.call("t", false).call(ids[clampi(int(v), 0, ids.size() - 1)]),
-			"Your own pictures: Paint panel > From my computer.", PROPERTY_HINT_ENUM, dm._inspect_enum(ids.map(func(id): return Textures.label(id))))
+			"Your own pictures: Library > From my computer.", PROPERTY_HINT_ENUM, dm._inspect_enum(ids.map(func(id): return Textures.label(id))))
 	for k in ["w", "h"]:
 		add.call("Width" if k == "w" else "Height", TYPE_FLOAT, func(): return snappedf(float(it.call().get(k, 1.0)) * fx.grown(it.call()), 0.001),
 				func(v): put_v.call(k, true).call(maxf(0.01, v) / fx.grown(it.call())), "In squares. Shift+wheel resizes both.")

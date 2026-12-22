@@ -1,7 +1,7 @@
 extends RefCounted
-# The DM's "Generator" panel (Scene mode, opened from the Main panel;
-# its own window): sliders and choices for dungeon_gen.gd, built-in presets, the
-# DM's own presets (saved in user://generator_presets.json), Generate and Undo.
+# The DM's "Generator" window (Scene mode): sliders and choices for dungeon_gen.gd, built-in presets, the
+# DM's own presets (saved in user://generator_presets.json) and Generate. Only the
+# settings that the picked kind of map uses show.
 
 const Gen := preload("res://dungeon_gen.gd")
 const AR := preload("res://asset_roles.gd")
@@ -13,12 +13,12 @@ const PRESET_FILE := "user://generator_presets.json"
 
 # key: [label, tooltip, shows as]
 const ROWS := [
-	["rooms", "Rooms", "How many rooms in all (spread over the levels). Hallways don't count.\nCave: chambers. Town: houses.", ""],
+	["rooms", "Rooms", "How many rooms in all (spread over the levels). Hallways don't count.", ""],
 	["size", "Room size", "Average room width and depth, in squares.", ""],
 	["vary", "Size variation", "0 = every room exactly the room size; high = some tiny, some huge.", "%"],
 	["height", "Room height", "Wall height, in squares. Levels stack this high (plus a floor).", ""],
-	["hall_len", "Hallway length", "Average hallway length in squares. 0 = no hallways: rooms join wall to wall in a sprawl.\nCave: tunnel length (0 = chambers melt together). Town: space between houses.", ""],
-	["hall_w", "Hallway width", "Hallway width in squares (doors need 1.5 or more).\nCave: tunnel width. Town: path width.", ""],
+	["hall_len", "Hallway length", "Average hallway length in squares. 0 = no hallways: rooms join wall to wall in a sprawl.\nCave: 0 = chambers melt together.", ""],
+	["hall_w", "Hallway width", "Hallway width in squares (doors need 1.5 or more).", ""],
 	["levels", "Levels", "Floors stacked above each other, joined by stairs.", ""],
 	["doors", "Doors", "Chance that a room's entrance gets a door instead of an open doorway.", "%"],
 	["clutter", "Clutter", "How much furniture and debris fills the rooms.", "%"],
@@ -26,6 +26,17 @@ const ROWS := [
 	["rough", "Roughness", "Bumpy, cave-like walls and floors.", "%"],
 ]
 # Clutter styles (themes) come from asset_roles.gd (shipped ones and the DM's own).
+# The settings each kind of map uses, and what they are called there. Floor, walls and clutter style: all.
+const USES := {
+	"rooms": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "levels", "doors", "clutter", "round", "rough", "roofs", "style"],
+	"cave": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "levels", "clutter", "rough", "roofs"],
+	"town": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "doors", "clutter", "roofs", "style", "ground", "path", "hills", "hill_size"],
+	"building": ["rooms", "size", "vary", "height", "doors", "clutter", "roofs", "style"],
+}
+const CALLED := {
+	"cave": {"rooms": "Chambers", "size": "Chamber size", "height": "Chamber height", "hall_len": "Tunnel length", "hall_w": "Tunnel width"},
+	"town": {"rooms": "Houses", "size": "House size", "height": "House height", "hall_len": "House spacing", "hall_w": "Path width"},
+}
 const KIND_NAMES := {"rooms": "Dungeon (rooms and hallways)", "cave": "Cave (chambers and tunnels)", "town": "Town (houses, grass, paths)", "building": "One building (place it by hand)"}
 
 var dm                          # dm_mode.gd
@@ -35,21 +46,19 @@ var _values := {}               # key -> Label showing the value
 var _preset: OptionButton
 var _gone := {}                 # shipped presets the DM deleted: name -> true
 var _preset_name: LineEdit
-var _floor: OptionButton
-var _wall: OptionButton
+var _floor: Button              # texture buttons: the picked id is their meta "id"
+var _wall: Button
 var _theme: OptionButton
 var _kind: OptionButton
 var _style: OptionButton
-var _ground: OptionButton
-var _path: OptionButton
+var _ground: Button
+var _path: Button
 var _hills: SpinBox
 var _hill_size: SpinBox
-var _town_rows: Array = []      # controls shown only for towns
+var _parts := {}                # setting -> its controls (shown when the kind uses it)
 var _roofs: CheckBox
 var _seed: SpinBox
 var _status: Label
-var _undo_button: Button
-var _before = null              # the scene before the last Generate
 var _clutter                    # clutter_editor.gd, made when first opened
 var _own := {}                  # name -> settings, the DM's saved presets
 
@@ -73,6 +82,9 @@ func build(owner_dm, parent: Node) -> void:
 	_preset = OptionButton.new()
 	_preset.focus_mode = Control.FOCUS_NONE
 	_preset.allow_reselect = true
+	_preset.fit_to_longest_item = false
+	_preset.clip_text = true
+	_preset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_preset.tooltip_text = "Built-in starting points, then your own saved presets."
 	_preset.item_selected.connect(func(i: int):
 		if str(_preset.get_item_metadata(i)) == "restore:":
@@ -82,10 +94,11 @@ func build(owner_dm, parent: Node) -> void:
 		else:
 			_apply(_preset_settings(i)))
 	prow.add_child(_preset)
-	var srow := HBoxContainer.new()
+	var srow := HFlowContainer.new()
 	box.add_child(srow)
 	_preset_name = LineEdit.new()
 	_preset_name.placeholder_text = "my preset name"
+	_preset_name.tooltip_text = "The name Save preset saves the settings under."
 	_preset_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_preset_name.text_submitted.connect(func(_t):
 		_save_preset()
@@ -127,23 +140,25 @@ func build(owner_dm, parent: Node) -> void:
 		s.allow_greater = key in Gen.OPEN_MAX
 		s.step = p[3]
 		s.value = p[0]
-		s.custom_minimum_size = Vector2(150, 0)
+		s.custom_minimum_size = Vector2(80, 0)
+		s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		s.tooltip_text = row[2]
 		grid.add_child(s)
 		var v := _label(grid, "")
 		v.custom_minimum_size = Vector2(44, 0)
 		_sliders[key] = s
 		_values[key] = v
-		s.value_changed.connect(func(val: float): v.text = ("%d%%" % roundi(val * 100.0)) if pct else (str(int(val)) if p[0] is int else "%.1f" % val))
+		_parts[key] = [l, s, v]
+		s.value_changed.connect(func(val: float): v.text = ("%d%%" % roundi(val * 100.0)) if pct else "")
 		s.value_changed.emit(s.value)
 
 	var trow := GridContainer.new()
 	trow.columns = 2
 	box.add_child(trow)
 	_label(trow, "Floor")
-	_floor = _options(trow, "Floor texture of every room and hallway.")
+	_floor = _texture(trow, "Floor", "Floor texture of every room and hallway.")
 	_label(trow, "Walls")
-	_wall = _options(trow, "Wall texture (also stairs and roofs).")
+	_wall = _texture(trow, "Walls", "Wall texture (also stairs and roofs).")
 	_label(trow, "Clutter style")
 	var crow := HBoxContainer.new()
 	trow.add_child(crow)
@@ -152,31 +167,33 @@ func build(owner_dm, parent: Node) -> void:
 	dm._button(crow, "Edit...", _edit_clutter).tooltip_text = "Choose what is in every clutter list, how often it comes up, and where each style puts it."
 	_fill_themes()
 	_theme.item_selected.connect(func(_i): _theme_textures())
-	_label(trow, "Wall style")
+	var style_label := _label(trow, "Wall style")
 	_style = _options(trow, "Theme's walls: each house picks a kit wall style from the theme.\nOr one style for everything: plain shapes or a village kit.")
 	_style.add_item("Theme's walls (kit models)")
 	_style.set_item_metadata(0, "theme")
+	_parts["style"] = [style_label, _style]
 	for k in Gen.STYLES:
 		_style.add_item(SceneView.WALL_STYLES[k])
 		_style.set_item_metadata(_style.item_count - 1, k)
 	for k in Models.OLD_KITS:
 		_style.add_item(SceneView.WALL_STYLES.get(k, k))
 		_style.set_item_metadata(_style.item_count - 1, k)
-	_town_rows.append(_label(trow, "Grass"))
-	_ground = _options(trow, "The ground between the houses.")
-	_town_rows.append(_ground)
-	_town_rows.append(_label(trow, "Paths"))
-	_path = _options(trow, "The paths and the village square.")
-	_town_rows.append(_path)
+	var ground_label := _label(trow, "Grass")
+	_ground = _texture(trow, "Grass", "The ground between the houses.")
+	_parts["ground"] = [ground_label, _ground]
+	var path_label := _label(trow, "Paths")
+	_path = _texture(trow, "Paths", "The paths and the village square.")
+	_parts["path"] = [path_label, _path]
 	_hills = _metres(trow, "Hills (m)", "hills", "Height of the hills: metres from the lowest ground to the highest (0 = flat).")
 	_hill_size = _metres(trow, "Hill size (m)", "hill_size", "About how wide one hill is, in metres.")
 	_roofs = CheckBox.new()
 	_roofs.text = "Roofs on rooms"
 	_roofs.button_pressed = true
 	_roofs.focus_mode = Control.FOCUS_NONE
-	_roofs.tooltip_text = "Players see roofs; you see them only with \"Show roofs to me\"."
+	_roofs.tooltip_text = "Players see roofs; you see them with Roofs on (bottom of the screen)."
 	box.add_child(_roofs)
-	var seed_row := HBoxContainer.new()
+	_parts["roofs"] = [_roofs]
+	var seed_row := HFlowContainer.new()
 	box.add_child(seed_row)
 	_label(seed_row, "Layout number")
 	_seed = SpinBox.new()
@@ -190,16 +207,10 @@ func build(owner_dm, parent: Node) -> void:
 		_seed.value = randi_range(1, 999999)
 		_generate()).tooltip_text = "Pick a random layout number and generate."
 	box.add_child(HSeparator.new())
-	var grow := HBoxContainer.new()
-	box.add_child(grow)
-	var g := dm._button(grow, "Generate", _generate) as Button
-	g.tooltip_text = "Replace the scene you are editing with a new dungeon (Undo brings it back)."
-	g.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_undo_button = dm._button(grow, "Undo", _undo)
-	preload("res://input_actions.gd").bind_text(_undo_button, "tooltip_text", "Undo the last change to the scene, the same as {undo} (right after Generate: back to the scene before it).")
-	_status = _label(box, "Generate replaces the scene you are editing. Save it afterwards to keep it.")
+	var g := dm._button(box, "Generate", _generate) as Button
+	preload("res://input_actions.gd").bind_text(g, "tooltip_text", "Makes the map with these settings. {undo} brings the old one back.")
+	_status = _label(box, "")
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status.custom_minimum_size = Vector2(300, 0)
 
 	refresh_textures()
 	_load_presets()
@@ -229,8 +240,7 @@ func _metres(parent: Node, text: String, key: String, tip: String) -> SpinBox:
 	s.tooltip_text = tip
 	s.get_line_edit().focus_mode = Control.FOCUS_CLICK
 	parent.add_child(s)
-	_town_rows.append(l)
-	_town_rows.append(s)
+	_parts[key] = [l, s]
 	return s
 
 
@@ -238,9 +248,25 @@ func _options(parent: Node, tip: String) -> OptionButton:
 	var o := OptionButton.new()
 	o.focus_mode = Control.FOCUS_NONE
 	o.tooltip_text = tip
-	o.custom_minimum_size = Vector2(170, 0)
+	o.fit_to_longest_item = false
+	o.clip_text = true
+	o.custom_minimum_size = Vector2(110, 0)
+	o.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	parent.add_child(o)
 	return o
+
+
+# A button that shows a texture and opens the texture list with tags to pick another.
+func _texture(parent: Node, title: String, tip: String) -> Button:
+	var b: Button = dm._button(parent, "", func(): pass)
+	b.pressed.connect(func(): dm.pick_texture(b, title, _pick(b), func(id: String): _select(b, id)))
+	b.tooltip_text = tip + " Click to pick."
+	b.clip_text = true
+	b.expand_icon = true
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.custom_minimum_size = Vector2(110, 28)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return b
 
 
 # The theme list: built-in themes, then the DM's own (keeps the pick).
@@ -278,36 +304,37 @@ func _theme_textures() -> void:
 	_select(_path, str(tex.get("path", "")))
 
 
-# Built-in textures plus the host's own (from the Textures & objects list).
+# The textures there are changed: what is picked stays, or starts at the usual ones.
 func refresh_textures() -> void:
-	var keep_f := _pick(_floor)
-	var keep_w := _pick(_wall)
-	var keep_g := _pick(_ground)
-	var keep_p := _pick(_path)
-	var ids: Array = Textures.BUILT_IN.keys()
-	for id in dm.tex_ids:
-		if not ids.has(id):
-			ids.append(id)
-	for o in [_floor, _wall, _ground, _path]:
-		(o as OptionButton).clear()
-		for id in ids:
-			o.add_item(Textures.BUILT_IN.get(id, str(id).trim_prefix("file:")))
-			o.set_item_metadata(o.item_count - 1, id)
-	_select(_floor, keep_f if keep_f != "" else "stone")
-	_select(_wall, keep_w if keep_w != "" else "stone")
-	_select(_ground, keep_g if keep_g != "" else "grass")
-	_select(_path, keep_p if keep_p != "" else "dirt")
+	for p in [[_floor, "stone"], [_wall, "stone"], [_ground, "grass"], [_path, "dirt"]]:
+		_select(p[0], _pick(p[0]) if _pick(p[0]) != "" else p[1])
 
 
-func _pick(o: OptionButton) -> String:
-	return str(o.get_item_metadata(o.selected)) if o != null and o.selected >= 0 else ""
+# The small picture of texture `id` is ready.
+func show_textures(id: String) -> void:
+	for b in [_floor, _wall, _ground, _path]:
+		if b != null and _pick(b) == id:
+			b.icon = dm._tex_icon(id)
 
 
-func _select(o: OptionButton, id: String) -> void:
-	for i in o.item_count:
-		if str(o.get_item_metadata(i)) == id:
-			o.select(i)
-			return
+func _pick(o: Button) -> String:
+	if o == null:
+		return ""
+	if o is OptionButton:
+		return str(o.get_item_metadata(o.selected)) if o.selected >= 0 else ""
+	return str(o.get_meta("id", ""))
+
+
+func _select(o: Button, id: String) -> void:
+	if o is OptionButton:
+		for i in o.item_count:
+			if str(o.get_item_metadata(i)) == id:
+				o.select(i)
+				return
+	elif Textures.BUILT_IN.has(id) or dm.tex_ids.has(id):
+		o.set_meta("id", id)
+		o.text = Textures.label(id)
+		o.icon = dm._tex_icon(id)
 
 
 func settings() -> Dictionary:
@@ -345,9 +372,13 @@ func _apply(s: Dictionary) -> void:
 
 
 func _show_kind() -> void:
-	var town := _pick(_kind) == "town"
-	for c in _town_rows:
-		(c as Control).visible = town
+	var k := _pick(_kind)
+	for key in _parts:
+		for c in _parts[key]:
+			(c as Control).visible = key in USES[k]
+	for row in ROWS:
+		(_parts[row[0]][0] as Label).text = CALLED.get(k, {}).get(row[0], row[1])
+	_status.text = "Generate makes the building; then click the map to place it." if k == "building" else "Generate replaces the scene you are editing (Edit > Undo brings it back)."
 
 
 func _generate() -> void:
@@ -378,10 +409,6 @@ func _generate() -> void:
 		msg += " (%d asked; no room for more with these sizes)" % r["wanted"]
 	_status.text = msg + ". Players start at the blue Spawn mark."
 	dm._status("Map generated (layout %d)." % int(_seed.value))
-
-
-func _undo() -> void:
-	dm.undo_step(false)  # the scene's one undo stack, the same as Ctrl+Z
 
 
 # ---------------- Presets ----------------

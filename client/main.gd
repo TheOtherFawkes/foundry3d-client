@@ -286,7 +286,7 @@ func _ready() -> void:
 	dm.mix_player = mix_player
 	dm.open_settings = func(): settings.open()
 	dm.setting = func(k: String): return settings.value(k)  # the GM camera reads its Settings values
-	dm.set_setting = func(k: String, v): settings.set_value(k, v)  # the View menu's tick items
+	dm.set_setting = func(k: String, v): settings.set_value(k, v)  # the bottom line's Fog and Icons
 	panels.help_mode = _help_mode
 	sheet = Sheet.new()
 	sheet.run_action = _run_action
@@ -2552,7 +2552,7 @@ func _on_enemy_looks(list) -> void:
 				enemy_looks.erase(id)
 
 
-# The GM dresses an NPC / enemy (Enemies panel "Body / outfit..."): the same
+# The GM dresses an NPC / enemy (Selection, "Body / outfit..."): the same
 # character editor; the changes show on the NPC itself. look = {} edits its own
 # look, or one picked from its name when it has none.
 func _edit_npc_look(id: String) -> void:

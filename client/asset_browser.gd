@@ -1,5 +1,5 @@
 extends VBoxContainer
-# The list of textures (Paint panel) or objects (Objects panel): search, group by
+# The list of textures, of objects, or of both (the Library): search, group by
 # tag or by pack, tick tags to combine them, and tag what is picked right under
 # the list. Items show under every tag they have (asset_tags.gd); a tag also
 # counts and shows the items of the tags inside it.
@@ -16,7 +16,9 @@ const TICK := 1
 signal picked(id: String)
 signal filtered                # the search, the ticks or the tags changed: shows() may differ
 
-var type := "object"           # "object" or "texture" (set before setup)
+var type := "object"           # "object", "texture" or "all": both, with buttons to show one kind (set in setup)
+var picked_type := "object"    # what `picked` just told of: "object" or "texture"
+var only := ""                 # type "all": show only this kind ("" = both)
 var icon_of: Callable          # (id) -> Texture2D or null; unset = a list without pictures
 var tags                       # the shared asset_tags.gd
 
@@ -31,7 +33,7 @@ var _chips: HFlowContainer
 var _open := {}                # group id -> true: opened by the GM
 var _ticks := {}               # tag id -> true: only items with every ticked tag show
 var _picked: Array = []        # item keys picked in the list
-var _current := ""             # id the panel works with (picked last)
+var _current := ""             # key of the item the panel works with (picked last)
 var _filling := false
 var _reading := false          # a selection change waits to be read
 var _pick_now := false         # ... and something was picked, not only let go
@@ -52,9 +54,22 @@ func setup(item_type: String, search_hint: String, height := 260.0) -> void:
 	tags = AssetTags.shared()
 	tags.changed.connect(_on_tags_changed)
 	add_theme_constant_override("separation", 4)
+	if type == "all":
+		var kinds := HFlowContainer.new()
+		add_child(kinds)
+		var group := ButtonGroup.new()
+		for k in [["All", "", "Textures and objects together."], ["Textures", "texture", "Only textures and stickers' pictures."], ["Objects", "object", "Only objects."]]:
+			var b := _button(kinds, k[0], func():
+				only = k[1]
+				_refilter())
+			b.toggle_mode = true
+			b.button_group = group
+			b.button_pressed = k[1] == ""
+			b.tooltip_text = k[2]
 	var row := HBoxContainer.new()
 	add_child(row)
 	_search = LineEdit.new()
+	_search.tooltip_text = "Looks in names, packs and tags."
 	_search.placeholder_text = search_hint
 	_search.clear_button_enabled = true
 	_search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -82,7 +97,9 @@ func setup(item_type: String, search_hint: String, height := 260.0) -> void:
 	_tree.focus_mode = Control.FOCUS_NONE
 	_tree.select_mode = Tree.SELECT_MULTI
 	_tree.allow_rmb_select = false
-	_tree.custom_minimum_size = Vector2(260, height)
+	_tree.tooltip_text = "Click one to use it."
+	_tree.custom_minimum_size = Vector2(200, height)
+	_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_tree.set_column_expand(NAME, true)
 	_tree.set_column_clip_content(NAME, true)
 	_tree.set_column_expand(TICK, false)
@@ -107,12 +124,19 @@ func setup(item_type: String, search_hint: String, height := 260.0) -> void:
 	_refilter()
 
 
+func _key(id: String, of := "") -> String:
+	return ("o:" if (of if of != "" else type) == "object" else "t:") + id
+
+
 # list: [{"id", "name", "label", "pack"}]. label: what the list shows.
-func set_items(list: Array) -> void:
-	_items.clear()
-	_order.clear()
+# of: "object" or "texture", for a list of both.
+func set_items(list: Array, of := "") -> void:
 	var reg := []
-	var pre := "o:" if type == "object" else "t:"
+	var pre := _key("", of)
+	for key in _items.keys():
+		if str(key).begins_with(pre):
+			_items.erase(key)
+	_order = _order.filter(func(key): return _items.has(key))
 	for it in list:
 		var key: String = pre + it["id"]
 		_items[key] = {"id": it["id"], "name": it["label"], "pack": it["pack"]}
@@ -120,16 +144,16 @@ func set_items(list: Array) -> void:
 		reg.append({"key": key, "name": it["name"], "label": it["label"], "pack": it["pack"]})
 	_order.sort_custom(func(a, b): return str(_items[a]["name"]).naturalnocasecmp_to(str(_items[b]["name"])) < 0)
 	_picked = _picked.filter(func(k): return _items.has(k))
-	tags.register(type, reg)
+	tags.register(of if of != "" else type, reg)
 	_refilter()
 
 
 # Marks the item the panel works with (picked somewhere else, or at the start).
-func set_current(id: String) -> void:
-	if id == _current:
+func set_current(id: String, of := "") -> void:
+	var key := _key(id, of)
+	if key == _current:
 		return
-	_current = id
-	var key := ("o:" if type == "object" else "t:") + id
+	_current = key
 	_picked = [key] if _items.has(key) else []
 	_fill()
 
@@ -140,8 +164,8 @@ func picked_ids() -> Array:
 
 
 # True when an item passes the search and the ticked tags.
-func shows(id: String) -> bool:
-	return _shown.has(("o:" if type == "object" else "t:") + id)
+func shows(id: String, of := "") -> bool:
+	return _shown.has(_key(id, of))
 
 
 func _button(parent: Control, text: String, cb: Callable) -> Button:
@@ -172,6 +196,8 @@ func _refilter() -> void:
 				by_tag.merge(tags.members(id))
 	_shown.clear()
 	for key in _order:
+		if only != "" and str(key).begins_with("o:") != (only == "object"):
+			continue
 		if q != "" and not by_tag.has(key) and not str(_items[key]["name"]).to_lower().contains(q) \
 				and not str(_items[key]["id"]).to_lower().contains(q) and not str(_items[key]["pack"]).to_lower().contains(q):
 			continue
@@ -245,7 +271,7 @@ func _tag_row(parent: TreeItem, id: String) -> void:
 	for key in all:
 		if _shown.has(key):
 			n += 1
-	var filtering: bool = _search.text.strip_edges() != "" or not _ticks.is_empty()
+	var filtering: bool = _search.text.strip_edges() != "" or not _ticks.is_empty() or only != ""
 	if n == 0 and not _ticks.has(id) and (filtering or not all.is_empty()):
 		return
 	var row := _group_row(parent, id, str(tags.tags[id]["name"]), n, tags.color(id))
@@ -303,7 +329,7 @@ func _fill_row(row: TreeItem) -> void:
 		it.set_metadata(NAME, {"key": key})
 		it.set_selectable(TICK, false)
 		it.set_tooltip_text(NAME, "%s\nPack: %s\nTags: %s" % [_items[key]["name"], _items[key]["pack"], _tag_text(key)])
-		if icon_of.is_valid():
+		if icon_of.is_valid() and (type != "all" or str(key).begins_with("t:")):
 			if _icons.has(_items[key]["id"]):
 				it.set_icon(NAME, _icons[_items[key]["id"]])
 			elif not _icons_left.has(key):
@@ -352,7 +378,7 @@ func _process(delta: float) -> void:
 
 # A picture that arrived later (a file from Foundry).
 func icon_ready(id: String) -> void:
-	var key := ("o:" if type == "object" else "t:") + id
+	var key := _key(id, "texture" if type == "all" else "")
 	if _items.has(key) and not _icons.has(id) and not _icons_left.has(key):
 		_icons_left.append(key)
 
@@ -376,7 +402,7 @@ func _on_multi_selected(item: TreeItem, column: int, on: bool) -> void:
 	if not m is Dictionary or not m.has("key"):
 		return
 	if on:
-		_current = str(_items[m["key"]]["id"])
+		_current = str(m["key"])
 		_pick_now = true
 	if not _reading:  # (Shift+click changes many rows at once: read them together)
 		_reading = true
@@ -396,7 +422,8 @@ func _read_selection() -> void:
 		it = _tree.get_next_selected(it)
 	_fill_chips()
 	if pick and not _picked.is_empty():
-		picked.emit(_current)
+		picked_type = "object" if _current.begins_with("o:") else "texture"
+		picked.emit(str(_items[_current]["id"]))
 
 
 func _on_ticked() -> void:

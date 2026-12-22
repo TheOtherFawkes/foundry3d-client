@@ -1,0 +1,280 @@
+extends Node
+# Checks the GM's menus against docs/ui-rules.md. Run it with tools/check_menus.sh.
+#
+# It starts the game as a GM without a server, goes through every tool and every
+# kind of selection, and writes down which controls show. It fails when
+# - a control shows that is not in tests/menu_list.txt, or one in the list is gone
+#   (after a wanted change: check_menus.sh --write, then read the difference),
+# - the same button shows in two places at once,
+# - a control has no tooltip,
+# - a window covers the top bar, the tool strip or the bottom line, or is wider than
+#   a quarter of the screen, or needs scrolling sideways,
+# - a game script reports an error (check_menus.sh looks for those).
+# With SHOTS=<folder> it saves a picture of every state.
+
+const LIST := "res://tests/menu_list.txt"
+const DmFrame := preload("res://dm_frame.gd")
+# The same word on two buttons that do different things, and why that is right.
+const TWICE := {
+	"Play": "the mode button; in Music each sound has its own play button",
+	"×": "every window and row has its own",
+	"▼": "every window's list of what to show",
+	"Objects": "the tool; in the Library, show only objects",
+	"Set for all": "one for hit points, one for height, each beside its number",
+	"In": "one for each character", "Out": "one for each character",
+}
+
+var m
+var dm
+var found := {}                # "where | control" -> {state: true}
+var problems: Array = []
+var shots := OS.get_environment("SHOTS")
+
+
+func _ready() -> void:
+	m = load("res://main.tscn").instantiate()
+	add_child(m)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--size="):  # (without a screen --resolution does nothing)
+			var xy := a.trim_prefix("--size=").split("x")
+			get_window().size = Vector2i(int(xy[0]), int(xy[1]))
+	await _wait(20)
+	_msg({"type": "joined", "role": "dm", "name": "GM"})
+	_msg({"type": "system", "can": ["attack", "abilities", "morale", "reaction", "partyInitiative", "misery"], "initiative": "party"})
+	_msg({"type": "enemy-types", "types": [{"id": "skeleton-minion", "name": "Skeleton Minion"}, {"id": "skeleton-warrior", "name": "Skeleton Warrior"}]})
+	await _wait(20)
+	dm = m.dm
+	var Gen = load("res://dungeon_gen.gd")
+	var o: Dictionary = Gen.clean({"rooms": 5, "clutter": 0.4, "roofs": false})
+	o["seed"] = 4
+	await dm.view.load_data(Gen.generate(o)["scene"])
+	dm.loaded_scene = "crypt"
+	dm.shown_scene = "crypt"
+	dm._mark_saved()
+	await _wait(30)
+	await _scene_tools()
+	await _scene_selections()
+	await _play()
+	await _windows()
+	_check_list()
+	for p in problems:
+		print("PROBLEM: ", p)
+	print("MENU CHECK: %d controls, %d problems" % [found.size(), problems.size()])
+	get_tree().quit(1 if not problems.is_empty() else 0)
+
+
+func _wait(n := 6) -> void:
+	for i in n:
+		await get_tree().process_frame
+
+
+func _msg(d: Dictionary) -> void:
+	d["to"] = "all"
+	d["from"] = "bot"
+	m._on_module_message(d)
+
+
+func _scene_tools() -> void:
+	for g in DmFrame.TOOLS["scene"]:
+		for t in g[1]:
+			dm._set_tool(t[0])
+			await _look("Scene, tool " + t[1])
+	dm._set_tool("objects")
+	dm.scatter_check.button_pressed = true
+	await _look("Scene, tool Objects with Scatter")
+	dm.scatter_check.button_pressed = false
+	for k in 3:
+		dm._set_tool("walls")
+		dm.builder.new_walls.use({"type": k})
+		dm.builder.new_walls.show_used()
+		await _look("Scene, tool Walls, type %d" % k)
+	dm.builder.new_walls.use({"type": 0})
+
+
+func _scene_selections() -> void:
+	dm._set_tool("select")
+	var view = dm.view
+	var props: Array = view.props.keys()
+	var edge: Array = view.wall_parts[0]["edge"] if view.wall_parts[0].has("edge") else []
+	var picks := {"object": [{"t": "prop", "i": props[0]}], "two objects": [{"t": "prop", "i": props[0]}, {"t": "prop", "i": props[1]}]}
+	if not view.rooms.is_empty():
+		picks["room"] = [{"t": "room", "i": 0}]
+	if not view.lines.is_empty():
+		picks["wall"] = [{"t": "line", "i": 0}]
+	if view.lines.size() > 1:
+		picks["two walls"] = [{"t": "line", "i": 0}, {"t": "line", "i": 1}]
+	if not edge.is_empty():
+		picks["wall section"] = [dm.builder._seg_entry(view.wall_parts[0])]
+	if not view.doors.is_empty():
+		picks["door"] = [{"t": "door", "i": 0}]
+	for what in picks:
+		dm.builder.show_pick(picks[what][0])
+		dm.builder.sel = picks[what]
+		dm.builder._sync_controls()
+		await _look("Scene, picked " + what)
+	dm.builder.clear_selection()
+
+
+func _play() -> void:
+	dm._set_edit_mode(false)
+	_msg({"type": "positions", "scene": "crypt", "players": [], "enemies": [
+		{"id": "a", "name": "Skeleton 1", "type": "skeleton-minion", "x": 0.0, "z": 0.0, "rot": 0.0, "hp": 4, "maxHp": 4, "dead": false},
+		{"id": "b", "name": "Skeleton 2", "type": "skeleton-warrior", "x": 1.0, "z": 0.0, "rot": 0.0, "hp": 6, "maxHp": 6, "dead": false}]})
+	await _wait(10)
+	for t in [["select", "Select"], ["place", "Creature"], ["item", "Item"]]:
+		dm._use_gm_tool(t[0])
+		await _look("Play, tool " + t[1])
+	dm._use_gm_tool("select")
+	dm._set_selection(["a"])
+	await _look("Play, picked creature")
+	dm._set_selection(["a", "b"])
+	await _look("Play, picked two creatures")
+	dm._set_selection([])
+	dm._set_edit_mode(true)
+
+
+# The windows that don't change with the tool: opened one by one, and every kind of map.
+func _windows() -> void:
+	for mode in DmFrame.WINDOWS:
+		dm._set_edit_mode(mode == "scene")
+		for w in DmFrame.WINDOWS[mode]:
+			m.panels.open_all(false)
+			m.panels.open_window(w[0])
+			await _look("%s, window %s" % [mode.capitalize(), w[1]])
+			if not m.panels.is_open(w[0]):
+				problems.append("%s: the window %s does not open" % [mode, w[1]])
+	dm._set_edit_mode(true)
+	m.panels.open_all(false)
+	m.panels.open_window("dm.generator")
+	for i in dm.generator._kind.item_count:
+		dm.generator._kind.select(i)
+		dm.generator._show_kind()
+		await _look("Generator, " + dm.generator._kind.get_item_text(i).get_slice(" (", 0))
+	dm.fx_panel.lighting_on.button_pressed = true
+	m.panels.open_window("dm.world")
+	await _look("World with lighting")
+	m.panels.reset_layout()
+
+
+# Writes down what shows now, and checks it.
+func _look(state: String) -> void:
+	await _wait(6)
+	var seen := {}
+	for p in [["Top bar", dm.top_bar], ["Tool strip", dm.frame.strip], ["Bottom line", dm.frame.line]]:
+		_walk(p[1], p[0], state, seen)
+	for id in m.panels.panels:
+		if str(id).begins_with("dm."):
+			_walk(m.panels.panels[id]["panel"], m.panels.panels[id]["title"], state, seen)
+	for text in seen:
+		if seen[text].size() > 1 and not TWICE.has(text):
+			problems.append("%s: \"%s\" shows %d times (%s)" % [state, text, seen[text].size(), ", ".join(seen[text])])
+	_fits(state)
+	if shots != "":
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(shots.path_join(state.replace(", ", "_").replace(" ", "-").replace("/", "") + ".png"))
+
+
+func _walk(n: Node, where: String, state: String, seen: Dictionary) -> void:
+	for c in n.get_children():
+		if not (c is Control) or not c.is_visible_in_tree():
+			continue
+		if c is ScrollBar or c.get_script() != null and str(c.get_script().resource_path).contains("addons"):
+			continue  # (the inspector's own fields differ per thing)
+		if c is BaseButton or c is Range or (c is LineEdit and not n is SpinBox) or c is TextEdit or c is ItemList or c is Tree:
+			var text: String = c.text if c is Button and not c is OptionButton else ""
+			var label := text
+			if label == "" or c.has_meta("id"):
+				label = _name_of(c)
+			var key := "%s | %s | %s" % [where, c.get_class(), label]
+			if not found.has(key):
+				found[key] = {}
+			found[key][state] = true
+			if (c as Control).tooltip_text == "" and not _inherited_tip(c):
+				var p := "no tooltip: " + key
+				if not p in problems:
+					problems.append(p)
+			if text != "" and not c.has_meta("id"):
+				if not seen.has(text):
+					seen[text] = []
+				seen[text].append(where)
+			if c is SpinBox:
+				continue
+		_walk(c, where, state, seen)
+
+
+# A control inside a row that has the tooltip.
+func _inherited_tip(c: Control) -> bool:
+	var p := c.get_parent()
+	return p is Control and p.tooltip_text != ""
+
+
+# What a control without a text of its own is called: the label before it, else its tooltip.
+func _name_of(c: Control) -> String:
+	var p := c.get_parent()
+	for i in range(c.get_index() - 1, -1, -1):
+		var b := p.get_child(i)
+		if b is Label and b.text != "" and b.visible:
+			return b.text
+		if b is BaseButton or b is Range or b is LineEdit:
+			break
+	return c.tooltip_text.get_slice("\n", 0).left(60)
+
+
+func _fits(state: String) -> void:
+	var size := get_viewport().get_visible_rect().size
+	var room := Rect2(dm.frame.strip.size.x, dm.top_bar.size.y, size.x, size.y - dm.top_bar.size.y - dm.frame.line.size.y).grow(1.0)
+	if dm.frame.strip.get_combined_minimum_size().y > dm.frame.strip.size.y + 1.0:
+		_once("the tool strip is cut off at %s" % size)
+	for bar in [dm.top_bar, dm.frame.line, dm.frame.strip]:
+		if bar.get_global_rect().end.x > size.x + 1.0 or bar.get_global_rect().end.y > size.y + 1.0:
+			_once("a bar reaches past the screen at %s" % size)
+	for id in m.panels.panels:
+		var p: Control = m.panels.panels[id]["panel"]
+		if not str(id).begins_with("dm.") or not p.is_visible_in_tree():
+			continue
+		var s := p.get_parent()
+		while s != null and not s is ScrollContainer:
+			s = s.get_parent()
+		if s == null:
+			continue
+		var r: Rect2 = s.get_global_rect()
+		if not room.encloses(r):
+			_once("%s: window %s %s is not between the bars %s" % [state, id, r, room])
+		if r.size.x > size.x * 0.25 + 1.0:
+			_once("%s: window %s is wider than a quarter of the screen (%d)" % [state, id, r.size.x])
+		if p.get_combined_minimum_size().x > r.size.x + 1.0:
+			_once("window %s needs scrolling sideways at %d wide (%d > %d; %s; because of %s)" % [id, size.x, p.get_combined_minimum_size().x, r.size.x, state, _widest(p)])
+
+
+# The innermost control that makes `c` as wide as it is.
+func _widest(c: Control) -> String:
+	for k in c.get_children():
+		if k is Control and k.visible and k.get_combined_minimum_size().x > c.get_combined_minimum_size().x - 24.0:
+			return _widest(k)
+	return "%s \"%s\" %s" % [c.get_class(), c.get("text") if "text" in c else c.name, c.get_combined_minimum_size()]
+
+
+func _once(text: String) -> void:
+	if not text in problems:
+		problems.append(text)
+
+
+# The list of every control, with where it is and when it shows.
+func _check_list() -> void:
+	var lines: Array = []
+	for key in found:
+		var on: Array = found[key].keys()
+		lines.append(key + (" | " + "; ".join(on) if on.size() < 12 else " | (often)"))
+	lines.sort()
+	if "--write" in OS.get_cmdline_user_args():
+		var f := FileAccess.open(LIST, FileAccess.WRITE)
+		f.store_string("\n".join(lines) + "\n")
+		print("Written: ", LIST)
+		return
+	var old := FileAccess.get_file_as_string(LIST).strip_edges().split("\n")
+	for l in lines:
+		if not l in old:
+			problems.append("not in menu_list.txt: " + l)
+	for l in old:
+		if not l in lines:
+			problems.append("in menu_list.txt but not found: " + l)

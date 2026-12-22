@@ -18,7 +18,7 @@ or to ask for generated dungeons. Humans can read it too.
 3. Files that worked move to `import/done/`. Files that failed move to
    `import/failed/` with a `.error.txt` next to them saying why.
 
-The GM then picks the scene in the Main panel, loads it, and presses "Activate current scene".
+The GM then opens the scene with File > Open and presses File > Show to players.
 
 Import file shapes:
 

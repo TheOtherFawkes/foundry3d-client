@@ -23,8 +23,8 @@ extends CanvasLayer
 #   gm_orbit_speed   GM camera: middle-drag turn speed, times the normal speed (dm_mode.gd)
 #   gm_invert_orbit  true: dragging up tilts the GM camera the other way (dm_mode.gd)
 #   ui_scale    size of all text and panels, 1.0 = normal (applied here)
-#   show_fx_icons  GM: markers on free lights and sounds (main.gd; also the GM's View menu)
-#   show_gm_fog    GM: the scene's fog in the view from above (scene_fog.gd; also the GM's View menu)
+#   show_fx_icons  GM: markers on free lights and sounds (main.gd; also on the GM's bottom line)
+#   show_gm_fog    GM: the scene's fog in the view from above (scene_fog.gd; also on the GM's bottom line)
 #   vol_master, vol_music, vol_ambient, vol_effects   0-100 %: the master bus, music,
 #               ambience (with the scene's placed sounds) and trigger sounds (applied here; buses: sounds.gd)
 
@@ -312,8 +312,8 @@ func _build() -> void:
 	for s in UI_SCALES:
 		names.append("%d%%" % roundi(float(s) * 100.0))
 	_option(i, "ui_scale", "UI scale", names, "The size of all text, buttons and panels.")
-	_check(i, "show_fx_icons", "Show light/sound icons", "GM: markers on free lights and sounds. Players never see them. Also in the GM's View menu.")
-	_check(i, "show_gm_fog", "Show fog to me (GM)", "GM: the scene's fog in your view from above. Players always see the fog. Also in the GM's View menu.")
+	_check(i, "show_fx_icons", "Show light/sound icons", "GM: markers on free lights and sounds. Players never see them. Also at the bottom of the GM's screen.")
+	_check(i, "show_gm_fog", "Show fog to me (GM)", "GM: the scene's fog in your view from above. Players always see the fog. Also at the bottom of the GM's screen.")
 
 	var row := HBoxContainer.new()
 	box.add_child(row)

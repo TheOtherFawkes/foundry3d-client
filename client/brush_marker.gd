@@ -150,7 +150,7 @@ func _process(_delta: float) -> void:
 	if dm == null:
 		return
 	var mouse := get_viewport().get_mouse_position()
-	if not dm.active or not (dm.edit_mode or dm._play_marking()) or dm.stamp != null or dm.orbit_button != 0 \
+	if not dm.active or not dm.edit_mode or dm.stamp != null or dm.orbit_button != 0 \
 			or get_viewport().gui_get_hovered_control() != null:
 		_key = []
 		_hide()

@@ -433,6 +433,15 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Tested (local HTTP server standing in for Foundry, no live Foundry): a generated town (174 files, ~150 MB incl. textures) and a modular body download into a library-less client and build; a left-out file gave 4 purple boxes and a log line. Not tested: real Foundry uploads (size limits, HEAD), Windows.
 - Known: library textures are big (2-4K PNG maps): a town's first visit is ~150 MB. Shrinking them is future work.
 
+### New GM menus (owner-approved picture `docs/menu-redesign.png`, built 2026-12-22, awaiting the owner's test)
+
+- **This replaces every earlier description of the GM's panels in this brief** (Main, Structure, Paint, Objects, Light & Sound, Triggers, Enemies, Content, Turns, Scene Mix, Music & Ambience, "window 1"). Rules: `docs/ui-rules.md`; which file builds what: `docs/map.md`; why each control moved: `docs/menu-redesign.md`.
+- Frame: top bar (`dm_mode._build_top_bar`), tool strip and bottom line (`dm_frame.gd`, tables TOOLS and WINDOWS). Windows: Tool settings, Library, Selection, World, Generator, Music, Combat, Keys. The GM alone fills the four places; nothing the GM clicks replaces a window; a fifth floats.
+- Where a control goes: next thing = Tool settings, existing thing = Selection, choice of what to place = Library, own view = bottom line, whole scene = World.
+- Triggers, checkpoints and spawn points are Scene mode tools (D2). Play mode's tools: Select, Creature, Item (`gm_tool` "select" / "place" / "item").
+- Old layout files are carried over (`ui_panels.gd` OLD_PANELS, `_new_slots`).
+- **`tools/check_menus.sh` before every commit that touches the GM's menus.** It fails on a control that is not in `client/tests/menu_list.txt`, shows twice or has no tooltip, on windows that cover the bars or are too wide, and on script errors. After a wanted change run it with `--write` and read the difference.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

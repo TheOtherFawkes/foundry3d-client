@@ -1,16 +1,15 @@
 extends Node
-# Scene builder tools (Structure panel), used by dm_mode.gd:
+# Scene builder tools, used by dm_mode.gd:
 #   Room:  drag a rectangle or circle, or click the corners of a polygon
 #          (click the first corner again, or Enter, to close it; Esc cancels).
 #          Overlapping rooms merge into one; "Cut a hole" takes floor away.
 #          Right click a room removes it; Ctrl+Z removes the last room.
 #   Walls: drag a straight wall at any angle; right click removes one.
 #   Doors / Windows: click a room wall to put a doorway, door or hidden door
-#          there (kind, lock and name in the panel), or a window in a kit wall;
-#          click a door to pick and change it; right click removes it.
-#          "Open / close" works on the shown scene.
+#          there (kind, lock and name in Tool settings), or a window in a kit wall;
+#          click a door to pick it (Selection changes it); right click removes it.
 #   Stairs: drag from the low end: straight stairs, spiral stairs or a ramp
-#          (kind, width and rise in the panel) from this level up (or down);
+#          (kind, width and rise in Tool settings) from this level up (or down);
 #          right click removes one.
 #   Roof:  click inside a room to switch its roof on or off (Fill), or drag
 #          over floor squares to roof them (Tile; right drag removes).
@@ -18,61 +17,44 @@ extends Node
 #          end), or an object; Shift adds; drag on empty ground draws a box.
 #          Drag the selection to move it (a room wall drags that side of its
 #          room). R turns it, Delete removes it, Ctrl+G locks it together
-#          (picking one then picks all), Ctrl+Shift+G unlocks. Picked wall
-#          segments get their type in Structure (Section type) and their faces
-#          painted in the Paint panel.
-# Level: everything is built on the level (height) set in the panel; "Hide
-# higher levels" lets the DM look inside. Players walk up ramps and stairs.
-# The panel shows only what the tool in use needs (_show_parts). Wall type,
-# height and roughness are for new rooms and walls (kept between games in
-# LOOK_FILE); with walls picked by Select they show and change those instead. The World panel (skybox, time, fog) is built here too.
+#          (picking one then picks all), Ctrl+Shift+G unlocks. What is
+#          picked is changed in the Selection window.
+# Level: everything is built on the level (height) set on the bottom line; "Hide
+# above" lets the DM look inside. Players walk up ramps and stairs.
+# Tool settings shows only what the tool in use needs (_show_parts). The wall
+# settings for new rooms and walls are kept between games in LOOK_FILE; picked
+# walls have their own in Selection. The World window (sky, time, fog) is built here too.
 
 const SceneView := preload("res://scene_view.gd")
 const Rooms := preload("res://rooms.gd")
 const Models := preload("res://models.gd")
+const WallControls := preload("res://wall_controls.gd")
 const TOOLS := ["room", "doors_windows", "roof", "walls", "select", "stairs"]
 
 var dm                          # dm_mode.gd (camera, view, panels, specs)
 var view: SceneView
-var panel: PanelContainer
 var shape_list: OptionButton    # rectangle / circle / polygon
 var op_list: OptionButton       # add / cut
 var roof_check: CheckBox
-var show_roofs: CheckBox
 var sky_list: OptionButton      # item metadata = sky id or "file:..." picture
 const _KeyText := preload("res://input_actions.gd")  # key names in help texts (fmt)
-var help: Label
 var space_button: Button        # Select: gizmo on the object's own axes (on) or the world's (off)
-var free_button: Button         # Select: Free place, the same value as the Objects panel's
 
 var drag_from = null            # Vector2 where a rectangle/circle drag began
 var poly: PackedVector2Array    # polygon corners clicked so far
 var outline: MeshInstance3D     # preview of the room being drawn
 var outline_mat: StandardMaterial3D
 var roofing := 0                # 1 = adding roof squares, 2 = removing (while dragging)
-var height_spin: SpinBox
 var parts := {}                 # section id -> VBoxContainer (_show_parts shows those the tool needs)
-var wall_type := PLAIN          # PLAIN, ROUGH or KIT
-var type_buttons: Array = []    # a Button for each
-var wall_head: Label
-var kit_grid: GridContainer
-var bump_row: HBoxContainer
-var bump_spin: SpinBox          # Roughness (ROUGH)
-var kit_bump_row: HBoxContainer
-var kit_bump_spin: SpinBox      # Floor roughness (KIT)
-var lump_row: HBoxContainer
-var bump_size: SpinBox
-var width_row: HBoxContainer
-var brush_box: VBoxContainer
-var level_row: HBoxContainer
-var place_row: HBoxContainer
+var new_walls: WallControls     # Tool settings: what new rooms and walls are made of
+var picked_walls: WallControls  # Selection: the same settings of several picked walls
+var picked_box: VBoxContainer   # Selection: what several picked walls and wall sections have in common
+var height_spin: SpinBox        # wall height for new walls (new_walls')
+var width_row: Control
+var place_row: Control
 var door_looks: GridContainer
 var kit_door_head: Label
-var door_use: Button
-var new_look := {}              # the wall settings for new walls, while the panel shows picked ones ({} = not)
-var last_tool := "select"       # the Structure tool whose settings show while a tool of another panel is in use
 var _shown: Array = []          # what _show_parts last showed
-var kit_opts := {}              # wall kit option key (models.gd KIT_OPTIONS) -> OptionButton
 var dw_opts := {}               # door and window kit option key (Models.DOOR_KEYS, WINDOW_KEYS) -> OptionButton
 var dw_place: OptionButton      # Doors / Windows tool: 0 = door, 1 = window
 var door_rows: VBoxContainer    # controls only doors use
@@ -82,7 +64,7 @@ var line_from = null            # Vector2 where a line wall drag began
 # Selection (Select tool). Each entry: {"t": "room"|"edge"|"line"|"end"|"prop", "i": index
 # or prop id, "e": edge index or line end 0/1}.
 var sel: Array = []
-var picked_last := {}           # the entry clicked last (of things locked together, window 1 shows this one)
+var picked_last := {}           # the entry clicked last (of things locked together, Selection shows this one)
 var moving := false
 var move_from := Vector2.ZERO
 var move_snap: Dictionary = {}  # copies of what moves, taken when the drag starts
@@ -91,13 +73,11 @@ var marks: MeshInstance3D       # outlines of the selection
 var _syncing := false           # filling the controls from the selection
 var piece_type: OptionButton    # item metadata = wall type id
 var pass_opts := {}             # "lb"/"sb" -> OptionButton: light / sound through this wall piece
-var piece_marks: MeshInstance3D
 var door_kind: OptionButton     # item metadata = kind id
 var door_lock: CheckBox
 var door_name: LineEdit
-var door_sel := -1              # the picked door (index in view.doors)
-var level_spin: SpinBox         # the level being built on (height in metres)
-var hide_above: Button          # the top bar's Hide above
+var level_spin: SpinBox         # the level being built on (height in metres; on the bottom line)
+var hide_above: Button          # the bottom line's Hide above
 var ramp_kind: OptionButton
 var ramp_width: SpinBox
 var ramp_climb: SpinBox
@@ -112,8 +92,6 @@ var time_slider: HSlider
 var time_label: Label
 var fog_ui := {}                # World panel: fog setting (scene_fog.gd DEFAULTS, "all", "lo", "hi") -> its control
 const LOOK_FILE := "user://new_walls.json"  # the last wall type, height and roughness for new walls
-enum { PLAIN, ROUGH, KIT }
-const DEFAULT_ROUGH := 0.35
 
 
 func setup(owner_dm, v: SceneView) -> void:
@@ -134,127 +112,39 @@ func setup(owner_dm, v: SceneView) -> void:
 	marks = MeshInstance3D.new()
 	marks.material_override = mark_mat
 	add_child(marks)
-	piece_marks = MeshInstance3D.new()
-	piece_marks.material_override = mark_mat
-	add_child(piece_marks)
 	_build_panel()
 
 
+# The settings of the structure tools and of Select, in the Tool settings window.
 func _build_panel() -> void:
-	panel = PanelContainer.new()
-	panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
-	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	dm.ui.add_child(panel)
-	var margin := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 10)
-	panel.add_child(margin)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 5)
-	margin.add_child(box)
-	dm.tool_row(box, [
-		["room", "Room", "Drag to draw a room with floor and walls. Overlapping rooms merge into one."],
-		["walls", "Walls", _KeyText.fmt("Drag a straight free-standing wall ({no_snap}: no snapping).")],
-		["doors_windows", "Doors / Windows", "Pick Door or Window and a style, then click walls to place them."],
-		["stairs", "Stairs", "Drag from bottom to top for straight stairs or a ramp; for spiral stairs drag from the centre outwards."],
-		["roof", "Roof", "Fill: click inside a room to put its roof on or off. Tile: drag over floor squares."],
-		["floor", "Floor", "Tile: paint floor squares. Fill: click inside walls, or drag a box of ground over empty land."],
-		["terrain", "Terrain", "Hold left to raise the ground, right to lower it (level 0)."]])
-	help = Label.new()
-	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	help.custom_minimum_size = Vector2(260, 0)
-	help.modulate = Color(0.8, 0.85, 0.9)
-	for id in ["room", "stairs", "roof", "floor", "terrain", "walls", "looks", "doors", "piece", "select", "grid"]:
-		var part := VBoxContainer.new()
-		part.add_theme_constant_override("separation", 5)
-		box.add_child(part)
-		parts[id] = part
+	var box: VBoxContainer = dm._part(dm.tool_box)
+	for id in ["room", "stairs", "roof", "floor", "terrain", "walls", "looks", "doors", "select", "grid"]:
+		parts[id] = dm._part(box)
 	_build_tool_parts()
-	_build_wall_part(parts["walls"])
+	_head(parts["walls"], "NEW ROOMS AND WALLS")
+	new_walls = WallControls.new()
+	parts["walls"].add_child(new_walls)
+	new_walls.setup(self)
+	new_walls.changed.connect(_look_changed)
+	height_spin = new_walls.height_spin
 	var row := _row(parts["looks"], "")
 	dm._look_button(row, "wall", "New walls")
 	row = _row(parts["looks"], "")
 	dm._look_button(row, "floor", "New floors")
 	_build_door_part(parts["doors"])
-	_build_wall_style(parts["piece"])
 	_build_select_part(parts["select"])
 	row = _row(parts["grid"], "Segment size")
 	seg_spin = _spin(row, 0.01, 2.0, 0.25, 0.5)
-	_KeyText.bind_text(seg_spin, "tooltip_text", "The grid that room corners, wall ends and stairs snap to, in squares (hold {no_snap}: no snapping).")
-	level_row = _row(box, "Build at height (m)")
-	level_spin = _spin(level_row, 0.0, SceneView.MAX_LEVEL, 0.5, 0.0)
-	_KeyText.bind_text(level_spin, "tooltip_text", "The floor height you build on. {level_up} / {level_down}: one storey (wall height + 0.5 m) up or down; connect levels with Stairs.")
+	_KeyText.bind_text(seg_spin, "tooltip_text", "The grid that room corners, wall ends, stairs and moved things snap to, in squares (hold {no_snap}: no snapping).")
+	level_spin = dm.level_spin  # on the bottom line
 	level_spin.value_changed.connect(func(_v): _set_level())
-	hide_above = dm.hide_above_button  # in the top bar
+	hide_above = dm.hide_above_button
 	hide_above.set_pressed_no_signal(true)
 	hide_above.toggled.connect(func(_on): _set_level())
-	box.add_child(help)
-	dm.panels.register(panel, "dm.structure", "Structure", box)
-	dm.panels.set_hint("dm.structure", "Scene mode")
+	_build_picked(dm.picked_walls_box)
 	_build_sky_time()
 	_load_look()
 	_show_parts()
-
-
-# What new rooms and walls are made of; with Select, what the picked ones are made of.
-func _build_wall_part(box: VBoxContainer) -> void:
-	wall_head = _head(box, "")
-	var row := HFlowContainer.new()
-	box.add_child(row)
-	var group := ButtonGroup.new()
-	for t in [["Plain", "Smooth, straight walls."], ["Rough (cave)", "Bumpy rock: walls, floor and roof."],
-			["Village kit", "Timber and plaster or brick, built from ready-made wall pieces."]]:
-		var b := Button.new()
-		b.text = t[0]
-		b.tooltip_text = t[1]
-		b.toggle_mode = true
-		b.button_group = group
-		b.focus_mode = Control.FOCUS_NONE
-		var n := type_buttons.size()
-		b.pressed.connect(func():
-			wall_type = n
-			if n == ROUGH and bump_spin.value <= 0.0:
-				bump_spin.set_value_no_signal(DEFAULT_ROUGH)
-			_look_changed("type"))
-		row.add_child(b)
-		type_buttons.append(b)
-	kit_grid = GridContainer.new()
-	kit_grid.columns = 2
-	box.add_child(kit_grid)
-	for opt in Models.KIT_OPTIONS:
-		if (opt[2] as Array).size() < 2:
-			continue  # nothing to choose (the beams are always there)
-		if opt[0] in Models.DOOR_KEYS or opt[0] in Models.WINDOW_KEYS:
-			continue  # set in the Doors / Windows tool
-		_text(kit_grid, opt[1])
-		var o := OptionButton.new()
-		o.focus_mode = Control.FOCUS_NONE
-		o.fit_to_longest_item = false  # long names don't widen the panel
-		o.clip_text = true
-		o.custom_minimum_size = Vector2(150, 0)
-		for v in opt[2]:
-			o.add_item(Models.KIT_LABELS.get(v, v))
-			o.set_item_metadata(o.item_count - 1, v)
-		var key: String = opt[0]
-		o.item_selected.connect(func(_i): _look_changed(key))
-		kit_grid.add_child(o)
-		kit_opts[key] = o
-	bump_row = _row(box, "Roughness")
-	bump_spin = _spin(bump_row, 0.0, 1.0, 0.05, 0.0)
-	bump_spin.value_changed.connect(func(_v): _look_changed("bump"))
-	bump_spin.tooltip_text = "How far the bumps stick out: 0 = smooth."
-	kit_bump_row = _row(box, "Floor roughness")
-	kit_bump_spin = _spin(kit_bump_row, 0.0, 1.0, 0.05, 0.0)
-	kit_bump_spin.value_changed.connect(func(_v): _look_changed("bump"))
-	kit_bump_spin.tooltip_text = "Makes the room's floor and ceiling bumpy; kit walls stay as they are. 0 = smooth."
-	lump_row = _row(box, "Lump size")
-	bump_size = _spin(lump_row, 0.01, 4.0, 0.05, 1.0)
-	bump_size.value_changed.connect(func(_v): _look_changed("bump"))
-	bump_size.tooltip_text = "Size of the bumps: small = gravelly, large = big rolling lumps."
-	height_spin = _spin(_row(box, "Wall height (m)"), 0.01, 8.0, 0.25, SceneView.WALL_HEIGHT)
-	height_spin.value_changed.connect(func(_v): _look_changed("h"))
 
 
 # The settings that only one tool uses.
@@ -270,10 +160,12 @@ func _build_tool_parts() -> void:
 	op_list.item_selected.connect(func(_i): dm._set_tool("room"))
 	roof_check = CheckBox.new()
 	roof_check.text = "Autoroof (new rooms get a roof)"
+	roof_check.tooltip_text = "Every room you draw gets a roof at once."
 	roof_check.focus_mode = Control.FOCUS_NONE
 	parts["room"].add_child(roof_check)
-	row = _row(parts["stairs"], "")
+	row = _row(parts["stairs"], "Kind")
 	ramp_kind = _options(row, ["Straight", "Spiral", "Ramp"])
+	ramp_kind.tooltip_text = "Straight or spiral stairs, or a smooth ramp."
 	ramp_kind.item_selected.connect(func(_i): dm._set_tool("stairs"))
 	width_row = _row(row, "Width")
 	ramp_width = _spin(width_row, 0.01, 8.0, 0.5, 1.5)
@@ -281,28 +173,19 @@ func _build_tool_parts() -> void:
 	row = _row(parts["stairs"], "Stairs rise by (m)")
 	ramp_climb = _spin(row, -SceneView.MAX_LEVEL, SceneView.MAX_LEVEL, 0.25, 3.0)
 	ramp_climb.tooltip_text = "How far up the stairs go from the build height (minus goes down)."
-	row = _row(parts["roof"], "")
+	row = _row(parts["roof"], "A click")
 	roof_mode = _options(row, ["Fill (whole room)", "Tile (squares)"])
 	roof_mode.tooltip_text = "Fill: click inside a room to switch its roof on or off.\nTile: drag over floor squares to roof them."
 	roof_mode.item_selected.connect(func(_i): dm._set_tool("roof"))
-	dm.floor_mode_list = _options(_row(parts["floor"], ""), ["Tile (squares)", "Fill a walled area", "Fill empty ground (drag a box)"])
+	dm.floor_mode_list = _options(_row(parts["floor"], "A click"), ["Tile (squares)", "Fill a walled area", "Fill empty ground (drag a box)"])
 	dm.floor_mode_list.tooltip_text = "Squares: lay floor squares with the brush.\nFill a walled area: click inside walls to floor all of it.\nFill empty ground: drag a box; ground (e.g. grass) goes only where there is no floor yet.\nRight click removes the top filled area under the mouse."
 	dm.floor_mode_list.item_selected.connect(func(_i): dm._set_tool("floor"))
-	brush_box = VBoxContainer.new()
-	parts["floor"].add_sibling(brush_box)
-	dm._brush_row(brush_box)
 	row = _row(parts["terrain"], "Radius (m)")
 	terrain_radius = _spin(row, 0.01, 30.0, 0.5, 3.0)
 	terrain_radius.tooltip_text = "How far the Terrain brush reaches from the mouse, in metres."
 	row = _row(parts["terrain"], "Strength (m/s)")
 	terrain_strength = _spin(row, 0.01, 5.0, 0.05, 0.5)
 	terrain_strength.tooltip_text = "How fast the ground rises or sinks in the brush's middle while held, in metres per second."
-	show_roofs = CheckBox.new()
-	show_roofs.text = "Show roofs to me"
-	show_roofs.tooltip_text = "Only changes your view. Players always see roofs."
-	show_roofs.focus_mode = Control.FOCUS_NONE
-	show_roofs.toggled.connect(func(on: bool): view.show_roofs(on))
-	brush_box.add_sibling(show_roofs)
 
 
 func _build_door_part(door_box: VBoxContainer) -> void:
@@ -327,21 +210,10 @@ func _build_door_part(door_box: VBoxContainer) -> void:
 			continue
 		var grid: GridContainer = dgrid if key in Models.DOOR_KEYS else window_rows
 		_text(grid, opt[1])
-		var o := OptionButton.new()
-		o.focus_mode = Control.FOCUS_NONE
-		o.fit_to_longest_item = false  # long names don't widen the panel
-		o.clip_text = true
-		o.custom_minimum_size = Vector2(150, 0)
-		for v in opt[2]:
-			o.add_item(Models.KIT_LABELS.get(v, v))
-			o.set_item_metadata(o.item_count - 1, v)
-		o.tooltip_text = "Changes what you place next; with Select, the picked door."
-		o.item_selected.connect(func(_i):
-			if dm.tool == "select" and door_sel >= 0:
-				_door_changed())  # Select: restyle the picked door; the place tool never restyles
-		grid.add_child(o)
+		var o := _kit_option(grid, opt)
+		o.tooltip_text = "Of what you place next. For a placed one: pick it and use Selection."
 		dw_opts[key] = o
-	var drow := HBoxContainer.new()
+	var drow := HFlowContainer.new()
 	door_rows.add_child(drow)
 	_text(drow, "Door type")
 	door_kind = OptionButton.new()
@@ -350,30 +222,37 @@ func _build_door_part(door_box: VBoxContainer) -> void:
 		door_kind.add_item(SceneView.DOOR_KINDS[k])
 		door_kind.set_item_metadata(door_kind.item_count - 1, k)
 	door_kind.select(1)
-	door_kind.item_selected.connect(func(_i): _door_changed())
-	door_kind.tooltip_text = "With a door picked (click it), changes that door."
+	door_kind.tooltip_text = "What the next door is."
 	drow.add_child(door_kind)
 	door_lock = CheckBox.new()
 	door_lock.text = "Locked"
 	door_lock.tooltip_text = "Players can't open it; you and trigger scripts can."
 	door_lock.focus_mode = Control.FOCUS_NONE
-	door_lock.toggled.connect(func(_on): _door_changed())
 	drow.add_child(door_lock)
 	var nrow := HBoxContainer.new()
 	door_rows.add_child(nrow)
-	_text(nrow, "Name (used by scripts)")
+	_text(nrow, "Name")
 	door_name = LineEdit.new()
 	door_name.placeholder_text = "e.g. Gate"
-	door_name.custom_minimum_size = Vector2(120, 0)
-	door_name.text_submitted.connect(func(_t):
-		_door_changed()
-		door_name.release_focus())
-	door_name.focus_exited.connect(_door_changed)
+	door_name.custom_minimum_size = Vector2(90, 0)
+	door_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	door_name.tooltip_text = "Trigger scripts find the next door by this name."
+	door_name.text_submitted.connect(func(_t): door_name.release_focus())
 	nrow.add_child(door_name)
-	door_use = dm._button(door_rows, "Open / close the picked door now (for players)", func():
-		if door_sel >= 0 and door_sel < view.doors.size():
-			var key := view.door_key(door_sel)
-			dm.send.call({"type": "door-use", "key": key, "open": not view.door_open.has(key)}))
+
+
+# A choice among a wall kit's pieces.
+func _kit_option(grid: Node, opt: Array) -> OptionButton:
+	var o := OptionButton.new()
+	o.focus_mode = Control.FOCUS_NONE
+	o.fit_to_longest_item = false  # long names don't widen the window
+	o.clip_text = true
+	o.custom_minimum_size = Vector2(130, 0)
+	for v in opt[2]:
+		o.add_item(Models.KIT_LABELS.get(v, v))
+		o.set_item_metadata(o.item_count - 1, v)
+	grid.add_child(o)
+	return o
 
 
 func _build_select_part(box: VBoxContainer) -> void:
@@ -388,32 +267,36 @@ func _build_select_part(box: VBoxContainer) -> void:
 		if dm.gizmo != null:
 			dm.gizmo.set_local(on))
 	select_row.add_child(space_button)
-	free_button = Button.new()
-	free_button.text = "Free place"
-	free_button.toggle_mode = true
-	free_button.focus_mode = Control.FOCUS_NONE
-	_KeyText.bind_text(free_button, "tooltip_text", "Off: objects moved with the gizmo re-stick to the surface toward them (a drag along an object's outward arrow lifts it free). On: they move freely. {free_place} switches; the same setting as in the Objects panel.")
-	free_button.toggled.connect(func(on: bool): dm._set_free_place(on))
-	select_row.add_child(free_button)
+	dm._free_button(select_row, "Off: objects moved with the gizmo re-stick to the surface toward them (a drag along an object's outward arrow lifts it free). On: they move freely. {free_place} switches; the Objects tool uses the same setting.")
 
 
-func _row(parent: Node, t: String) -> HBoxContainer:
-	var r := HBoxContainer.new()
+func _row(parent: Node, t: String) -> HFlowContainer:
+	var r := HFlowContainer.new()  # wraps when the window is narrow
 	parent.add_child(r)
 	if t != "":
 		_text(r, t)
 	return r
 
 
-# What picked wall sections are, light and sound (Structure panel), and the buttons that paint one face (Paint panel).
-func _build_wall_style(build_box: VBoxContainer) -> void:
-	var type_box := build_box
-	_head(type_box, "THE PICKED WALL SECTIONS")
+# Selection: the settings several picked walls and wall sections share (one alone
+# has its own fields there), and the buttons that paint one side of picked walls.
+func _build_picked(box: VBoxContainer) -> void:
+	picked_box = box
+	parts["picked_walls"] = dm._part(box)
+	_head(parts["picked_walls"], "ALL PICKED WALLS")
+	picked_walls = WallControls.new()
+	parts["picked_walls"].add_child(picked_walls)
+	picked_walls.setup(self)
+	picked_walls.changed.connect(_apply_look)
+	var type_box: VBoxContainer = dm._part(box)
+	parts["piece"] = type_box
+	_head(type_box, "ALL PICKED WALL SECTIONS")
 	var prow := _row(type_box, "Section type")
 	piece_type = OptionButton.new()
 	piece_type.focus_mode = Control.FOCUS_NONE
 	piece_type.fit_to_longest_item = false
-	piece_type.custom_minimum_size = Vector2(170, 0)
+	piece_type.custom_minimum_size = Vector2(150, 0)
+	piece_type.tooltip_text = "What the picked wall sections are: wall, opening, window, glass..."
 	for t in SceneView.WALL_TYPES:
 		piece_type.add_item(SceneView.WALL_TYPES[t])
 		piece_type.set_item_metadata(piece_type.item_count - 1, t)
@@ -426,9 +309,9 @@ func _build_wall_style(build_box: VBoxContainer) -> void:
 		var passrow := _row(type_box, k[1])
 		var o := OptionButton.new()
 		o.focus_mode = Control.FOCUS_NONE
-		for t in ["as its type", "passes through", "is blocked"]:
+		for t in ["As its type", "Passes", "Blocked"]:
 			o.add_item(t)
-		o.tooltip_text = "Default: windows, glass, openings and invisible walls let light through; phantom walls, openings,\nwindows, force fields and invisible walls let sound through."
+		o.tooltip_text = "As its type: windows, glass, openings and invisible walls let light through; phantom walls, openings,\nwindows, force fields and invisible walls let sound through."
 		var key: String = k[0]
 		o.item_selected.connect(func(i: int):
 			var edges := _style_edges()
@@ -436,11 +319,13 @@ func _build_wall_style(build_box: VBoxContainer) -> void:
 				view.set_piece_pass(edges, key, [-1, 0, 1][i]))
 		passrow.add_child(o)
 		pass_opts[key] = o
-	for f in SceneView.FACES.size():
-		dm._button(dm.face_row, SceneView.FACES[f], func(): _paint_piece(f)).tooltip_text = "Paints only the %s of the picked walls." % str(SceneView.FACES[f]).to_lower()
-	dm._button(dm.picked_row, "Back to plain wall", func():
+	for i in SceneView.FACES.size():
+		dm._button(dm.face_row, SceneView.FACES[i], func(): _paint_piece(i)).tooltip_text = "Puts the Surfaces texture on only the %s of the picked walls." % str(SceneView.FACES[i]).to_lower()
+	dm._button(dm.face_row, "Back to plain wall", func():
+		dm.undo_mark("Back to plain wall")
 		view.reset_pieces(_style_edges())
-		_sync_piece())
+		_sync_piece()
+		dm.undo_commit()).tooltip_text = "Takes the section type, light, sound and painted sides off the picked wall sections."
 
 
 # The World panel: skybox and time of day.
@@ -462,18 +347,21 @@ func _build_sky_time() -> void:
 	time_check.toggled.connect(func(_b): _on_time())
 	box.add_child(time_check)
 	var trow := _row(box, "Hour")
+	parts["hour"] = trow
 	time_slider = HSlider.new()
 	time_slider.min_value = 0.0
 	time_slider.max_value = 24.0
 	time_slider.step = 0.25
 	time_slider.value = 12.0
-	time_slider.custom_minimum_size = Vector2(160, 0)
+	time_slider.custom_minimum_size = Vector2(140, 0)
+	time_slider.tooltip_text = "The time of day in this scene."
 	time_slider.focus_mode = Control.FOCUS_NONE
 	time_slider.value_changed.connect(func(_v): _on_time())
 	trow.add_child(time_slider)
 	time_label = Label.new()
 	trow.add_child(time_label)
 	_on_time_label()
+	dm.world_light = dm._part(box)  # dm_fx.gd fills it
 	_fog_controls(box)
 
 
@@ -481,10 +369,12 @@ func _build_sky_time() -> void:
 func _fog_controls(box: VBoxContainer) -> void:
 	box.add_child(HSeparator.new())
 	_fog_check(box, "on", "Fog in this scene", "Distance fog and drifting mist, for everyone in this scene.")
+	box = dm._part(box)
+	parts["fog"] = box
 	var c := ColorPickerButton.new()
 	c.edit_alpha = false
 	c.focus_mode = Control.FOCUS_NONE
-	c.custom_minimum_size = Vector2(40, 0)
+	c.custom_minimum_size = Vector2(40, 24)
 	c.tooltip_text = "The colour of the fog in full light. In the dark it is dark too, except where a lamp lights the mist."
 	c.color_changed.connect(func(_c): _on_fog())
 	_row(box, "Fog colour").add_child(c)
@@ -497,8 +387,8 @@ func _fog_controls(box: VBoxContainer) -> void:
 	_fog_check(box, "in", "Mist indoors", "Mist inside rooms and under roof squares.")
 	_fog_check(box, "out", "Mist outdoors", "Mist everywhere outside rooms.")
 	_fog_check(box, "all", "Mist on every storey", "Off: only on floors between the two heights below.")
-	_fog_number(box, "lo", "Lowest floor (m)", 0.5, "Mist only on floors at this height or higher (see Build at height).")
-	_fog_number(box, "hi", "Highest floor (m)", 0.5, "Mist only on floors at this height or lower (see Build at height).")
+	_fog_number(box, "lo", "Lowest floor (m)", 0.5, "Mist only on floors at this height or higher (the height beside the level at the bottom of the screen).")
+	_fog_number(box, "hi", "Highest floor (m)", 0.5, "Mist only on floors at this height or lower (the height beside the level at the bottom of the screen).")
 	sync_fog()
 
 
@@ -539,8 +429,9 @@ func sync_fog() -> void:
 	_fog_storeys()
 
 
-# The two storey heights only count while "Mist on every storey" is off.
+# The settings show while the fog is on; the two storey heights while "Mist on every storey" is off.
 func _fog_storeys() -> void:
+	(parts["fog"] as Control).visible = fog_ui["on"].button_pressed
 	for k in ["lo", "hi"]:
 		(fog_ui[k].get_parent() as Control).visible = not fog_ui["all"].button_pressed
 
@@ -576,11 +467,9 @@ func _spin(parent: Node, lo: float, hi: float, step: float, v: float) -> SpinBox
 # Build on another level: clicks land at that height; higher levels can hide.
 func _set_level() -> void:
 	cancel()
-	door_sel = -1
 	view.edit_level = level_spin.value
 	view.show_levels(level_spin.value if hide_above.button_pressed else INF)
-	for n in [outline, piece_marks]:  # the selection's marks know their own heights
-		(n as Node3D).position.y = level_spin.value
+	outline.position.y = level_spin.value  # the selection's marks know their own heights
 	dm.focus.y = level_spin.value
 	dm._update_camera()
 	dm._status("Building on level %.1f m." % level_spin.value)
@@ -612,101 +501,63 @@ func _text(parent: Node, t: String) -> void:
 	parent.add_child(l)
 
 
-func _bump() -> Array:
-	return [[0.0, bump_spin.value, kit_bump_spin.value][wall_type], bump_size.value]
-
-
-# The wall style from the panel. Door and window options aren't wall options:
-# they stay as `old` (a wall's current style) has them, else the defaults.
-func _style(old := "") -> String:
-	if wall_type != KIT:
-		return old if old != "" and not Models.is_kit(old) else "plain"  # e.g. battlements stay
-	var vals := {}
-	var ov := Models.kit_values(old)
-	for k in Models.DOOR_KEYS + Models.WINDOW_KEYS:
-		if ov.has(k):
-			vals[k] = ov[k]
-	for k in kit_opts:
-		var o: OptionButton = kit_opts[k]
-		vals[k] = str(o.get_item_metadata(maxi(o.selected, 0)))
-	return Models.kit_code(vals)
+# The wall style new walls get.
+func _style() -> String:
+	return new_walls.style()
 
 
 func _process(_delta: float) -> void:
-	if panel != null:
+	if new_walls != null:
 		_show_parts()
 
 
 # Shows the settings the tool in use needs, and nothing else.
 func _show_parts() -> void:
-	var now := [last_tool, dm.tool, sel, door_sel, wall_type, op_list.selected, ramp_kind.selected, roof_mode.selected,
-			dm._floor_mode(), dw_place.selected, door_kind.selected, (kit_opts["face"] as OptionButton).selected, view._build_gen]
+	var now := [dm.tool, dm.edit_mode, sel, op_list.selected, ramp_kind.selected, roof_mode.selected, dm._floor_mode(), dw_place.selected,
+			door_kind.selected, dm.scatter_check.button_pressed, view._build_gen]
 	if now == _shown:
 		return
 	now[2] = sel.duplicate(true)
 	_shown = now
-	var t := last_tool
-	var wall := _picked_wall()
-	if wall.is_empty() and not new_look.is_empty():
-		_use_look(new_look)  # nothing picked any more: back to what new walls get
-		new_look = {}
+	var t: String = dm.tool if dm.edit_mode else ""
 	var adds: bool = t != "room" or op_list.selected == 0  # a hole has no walls or floor of its own
-	var picks: bool = t == "select" and not sel.is_empty()
 	parts["room"].visible = t == "room"
 	roof_check.visible = adds
 	parts["stairs"].visible = t == "stairs"
 	width_row.visible = ramp_kind.selected != 1
 	parts["roof"].visible = t == "roof"
 	parts["floor"].visible = t == "floor"
-	brush_box.visible = (t == "floor" and dm._floor_mode() == 0) or (t == "roof" and roof_mode.selected == 1)
-	show_roofs.visible = t in ["room", "roof", "select"]
+	dm.brush_row.visible = (t == "floor" and dm._floor_mode() == 0) or (t == "roof" and roof_mode.selected == 1) \
+			or (t == "objects" and dm.scatter_check.button_pressed) or t == "trigger"
 	parts["terrain"].visible = t == "terrain"
-	parts["walls"].visible = (t in ["room", "walls"] and adds) or (t == "select" and (not picks or not wall.is_empty()))
-	wall_head.text = "NEW ROOMS AND WALLS" if wall.is_empty() else "THE PICKED WALLS"
-	type_buttons[wall_type].button_pressed = true
-	kit_grid.visible = wall_type == KIT
-	var plaster := _picked_option("face") == "plaster"
-	(kit_opts["base"] as OptionButton).visible = plaster  # only plaster walls have one
-	kit_grid.get_child((kit_opts["base"] as OptionButton).get_index() - 1).visible = plaster
-	bump_row.visible = wall_type == ROUGH
-	kit_bump_row.visible = wall_type == KIT and t != "walls" and (wall.is_empty() or wall.has("pts"))
-	lump_row.visible = bump_row.visible or kit_bump_row.visible
-	for slot in dm.look_buttons:
-		if slot in ["wall", "floor"]:
-			var used: Array = ["room", "walls", "roof"] if slot == "wall" else ["room", "floor", "stairs"]
-			(dm.look_buttons[slot].get_parent() as Control).visible = (t in used and adds) or (t == "select" and not picks)
-	var picked_door: bool = door_sel >= 0 and door_sel < view.doors.size()
-	parts["doors"].visible = t == "doors_windows" or (t == "select" and picked_door)
-	place_row.visible = t == "doors_windows"
-	var win: bool = dw_place.selected == 1 and t == "doors_windows"
+	parts["walls"].visible = t in ["room", "walls"] and adds
+	new_walls.room = t == "room"
+	new_walls.show_used()
+	for slot in ["wall", "floor"]:
+		var used: Array = ["room", "walls", "roof"] if slot == "wall" else ["room", "floor", "stairs"]
+		(dm.look_buttons[slot].get_parent() as Control).visible = t in used and adds
+	parts["looks"].visible = t in ["room", "walls", "roof", "floor", "stairs"] and adds
+	parts["doors"].visible = t == "doors_windows"
+	var win: bool = dw_place.selected == 1
 	door_rows.visible = not win
 	door_lock.visible = str(door_kind.get_item_metadata(maxi(door_kind.selected, 0))) != "gap"
-	door_use.visible = picked_door and door_lock.visible
-	var kit_here := true  # a picked door: only when it stands in a kit wall
-	if t == "select" and picked_door:
-		kit_here = Models.is_kit(dm._inspect_style_at(view.doors[door_sel], float(view.door_info[door_sel]["y"])))
-	kit_door_head.visible = kit_here
-	door_looks.visible = kit_here and not win
+	door_looks.visible = not win
 	(dw_opts["leaf"] as OptionButton).visible = door_lock.visible
 	door_looks.get_child((dw_opts["leaf"] as OptionButton).get_index() - 1).visible = door_lock.visible
 	window_rows.visible = win
-	parts["piece"].visible = t == "select" and not _style_edges().is_empty()
 	parts["select"].visible = t == "select"
 	parts["grid"].visible = t in ["room", "walls", "stairs", "select"]
-	level_row.visible = t != "terrain"  # terrain is always on level 0
+	# Selection: one thing has its own fields; several walls share these.
+	var many: bool = dm.edit_mode and dm._inspect_one().is_empty()
+	parts["picked_walls"].visible = many and not _picked_wall().is_empty()
+	parts["piece"].visible = many and not _style_edges().is_empty()
+	dm.face_row.visible = dm.edit_mode and not _style_edges().is_empty()
 
 
-func _picked_option(key: String) -> String:
-	var o: OptionButton = kit_opts[key]
-	return str(o.get_item_metadata(maxi(o.selected, 0)))
-
-
-# ---------------- The wall settings: for new walls, or of the picked ones ----------------
+# ---------------- The wall settings ----------------
 
 # The room or free wall of the first wall Select has picked ({} = none).
 func _picked_wall() -> Dictionary:
-	if dm.tool != "select":
-		return {}
 	for r in sel:
 		var it := _wall_item(r)
 		if not it.is_empty():
@@ -724,46 +575,18 @@ func _wall_item(r: Dictionary) -> Dictionary:
 	return {}
 
 
-func _panel_look() -> Dictionary:
-	var kit := {}
-	for k in kit_opts:
-		kit[k] = _picked_option(k)
-	return {"type": wall_type, "h": height_spin.value, "rough": bump_spin.value, "floor": kit_bump_spin.value, "lump": bump_size.value, "kit": kit}
-
-
-# Fills the controls; keys left out keep what they show.
-func _use_look(look: Dictionary) -> void:
-	_syncing = true
-	wall_type = clampi(int(look.get("type", wall_type)), PLAIN, KIT)
-	for pair in [["h", height_spin], ["rough", bump_spin], ["floor", kit_bump_spin], ["lump", bump_size]]:
-		if look.has(pair[0]):
-			pair[1].value = float(look[pair[0]])
-	var kit: Dictionary = look.get("kit", {})
-	for key in kit_opts:
-		var o: OptionButton = kit_opts[key]
-		for k in o.item_count:
-			if str(o.get_item_metadata(k)) == str(kit.get(key, "")):
-				o.select(k)
-	_syncing = false
-
-
 func _load_look() -> void:
 	if FileAccess.file_exists(LOOK_FILE):
 		var d = JSON.parse_string(FileAccess.get_file_as_string(LOOK_FILE))
 		if d is Dictionary and (d.get("kit", {}) is Dictionary):
-			_use_look(d)
+			new_walls.use(d)
 
 
-# A wall setting was changed by hand: "type", "h", "bump" or a kit option's key.
-func _look_changed(what: String) -> void:
-	if _syncing:
-		return
-	if not _picked_wall().is_empty():
-		_apply_look(what)
-	else:
-		var f := FileAccess.open(LOOK_FILE, FileAccess.WRITE)
-		if f != null:
-			f.store_string(JSON.stringify(_panel_look()))
+# A setting for new walls was changed by hand: it is kept for next time.
+func _look_changed(_what: String) -> void:
+	var f := FileAccess.open(LOOK_FILE, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(new_walls.look()))
 
 
 func _options(parent: Node, items: Array) -> OptionButton:
@@ -810,32 +633,42 @@ func _on_sky(i: int) -> void:
 	view.set_sky(d)
 
 
-func set_help(tool: String) -> void:
-	if tool != "doors_windows" and tool != "select":
-		door_sel = -1
-	if tool in TOOLS or tool in ["floor", "terrain"]:
-		last_tool = tool
-	else:
-		tool = last_tool  # its settings stay in view
+# What a Scene tool does with the mouse and keys.
+func help_text(tool: String) -> String:
 	match tool:
 		"stairs":
-			help.text = _KeyText.fmt("Straight stairs or ramp: drag from the bottom end to the top end. Spiral: drag from the centre outwards. They rise by \"Stairs rise by\" from the build height (open the wall at the top with a door or Section type > Opening). Hold {no_snap}: no snapping. Right click: remove one.")
+			return _KeyText.fmt("Straight stairs or ramp: drag from the bottom end to the top end. Spiral: drag from the centre outwards. They rise by \"Stairs rise by\" from the build height (open the wall at the top with a door, or pick it and set Section type to Opening). Hold {no_snap}: no snapping. Right click: remove one.")
 		"room":
-			help.text = _KeyText.fmt("Left drag: draw a room (Polygon: click corners, click the first again or {finish_shape} to close). Overlapping rooms merge. Hold {no_snap}: no snapping. Right click: remove a room.")
+			return _KeyText.fmt("Left drag: draw a room (Polygon: click corners, click the first again or {finish_shape} to close). Overlapping rooms merge. Hold {no_snap}: no snapping. Right click: remove a room.")
 		"doors_windows":
-			help.text = "Door: left click a wall to place a doorway, door or hidden door in the style below. Click an existing door to change its type, lock or name. Window: left click a kit wall section to put a window in it (one per section). Right click: remove the door or window. Style changes only affect what you place next (restyle a placed door with Select)."
+			return "Door: left click a wall to place a doorway, door or hidden door in the style below. Click a door that is there to pick it: Selection has its type, lock, name and look. Window: left click a kit wall section to put a window in it (one per section). Right click: remove the door or window."
 		"roof":
-			help.text = "Fill: click inside a room to switch its roof. Tile: drag over floor squares (right drag removes)."
+			return "Fill: click inside a room to switch its roof. Tile: drag over floor squares (right drag removes)."
 		"walls":
-			help.text = _KeyText.fmt("Left drag: a straight wall ({no_snap}: no snapping). Right click: remove a wall.")
+			return _KeyText.fmt("Left drag: a straight wall ({no_snap}: no snapping). Right click: remove a wall.")
 		"floor":
-			help.text = "Tile: paint floor squares (right drag removes). Fill a walled area: click inside walls. Fill empty ground: drag a box."
+			return "Tile: paint floor squares (right drag removes). Fill a walled area: click inside walls. Fill empty ground: drag a box."
 		"terrain":
-			help.text = _KeyText.fmt("Hold left: raise the ground under the brush. Hold right: lower it. Works on level 0; the first stroke makes terrain under the whole scene. {undo} undoes a stroke.")
+			return _KeyText.fmt("Hold left: raise the ground under the brush. Hold right: lower it. Works on level 0; the first stroke makes terrain under the whole scene. {undo} undoes a stroke.")
 		"select":
-			help.text = _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs, sticker or effect ({select_add} adds). A sticker slides over whatever surface you drag it to; Shift+wheel resizes it. Drag on empty ground: box. Drag: move (hold {no_snap}: no snapping). Picked objects, lights and sounds get a gizmo: its arrows and squares move them, its rings turn them, snapped (hold {no_snap}: free); {gizmo_space}: the object's own axes or the world's; {free_place}: Free place (off: moved objects re-stick to the surface toward them). {rotate} / {rotate_back}: turn 90° either way; Ctrl+wheel: turn picked objects, lights and sounds 15°. {delete}: delete. {group}: group. {select_all}: everything on this level. {copy} / {paste}: copy, paste at the mouse. {duplicate}: duplicate.")
-		_:
-			help.text = ""
+			return _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs, sticker or effect ({select_add} adds). A sticker slides over whatever surface you drag it to; Shift+wheel resizes it. Drag on empty ground: box. Drag: move (hold {no_snap}: no snapping). Picked objects, lights and sounds get a gizmo: its arrows and squares move them, its rings turn them, snapped (hold {no_snap}: free); {gizmo_space}: the object's own axes or the world's; {free_place}: Free place (off: moved objects re-stick to the surface toward them). {rotate} / {rotate_back}: turn 90° either way; Ctrl+wheel: turn picked objects, lights and sounds 15°. {delete}: delete. {group}: group. {select_all}: everything on this level. {copy} / {paste}: copy, paste at the mouse. {duplicate}: duplicate.")
+		"paint":
+			return _KeyText.fmt("Pick a texture in the Library, then click or drag over walls, floors, roofs and objects. Right click copies the texture under the mouse. Alt+click paints the whole wall, {paint_room}+click the whole room.")
+		"stickers":
+			return _KeyText.fmt("Pick a picture in the Library, then click any surface; it wraps around corners and bumps. {rotate}: turn 90°, Ctrl+wheel: 15°, Shift+wheel: size. Right click: remove.")
+		"objects":
+			return _KeyText.fmt("Pick an object in the Library, then click a floor, wall, ceiling or other object. {rotate}: turn, Shift+wheel: size, hold {no_snap}: no snapping. Right click: remove. Select moves them.")
+		"effect":
+			return _KeyText.fmt("Left click: place it. {rotate}: turn. Right click: remove this kind.")
+		"light", "sound":
+			return "Left click: place one. Right click: remove the nearest one. Pick one with Select to change it in Selection."
+		"trigger":
+			return "Drag: paint the squares where the picked trigger works. Right drag: take squares away. Players never see them; a USES trigger's name is their hint (\"%s: Pull the lever\")." % _KeyText.key_text("use")
+		"checkpoint":
+			return "Left click: a named spot scripts can TELEPORT players to, and where they come back. The same name again moves it. Right click: remove."
+		"spawn":
+			return "Left click: where players start in this scene. Right click: remove it."
+	return ""
 
 
 func _on_time() -> void:
@@ -850,6 +683,7 @@ func _on_time() -> void:
 
 
 func _on_time_label() -> void:
+	(parts["hour"] as Control).visible = time_check.button_pressed
 	var h := int(time_slider.value) % 24
 	var m := int(round(fmod(time_slider.value, 1.0) * 60.0))
 	time_label.text = "%02d:%02d" % [h, m]
@@ -907,18 +741,14 @@ func press(tool: String, p: Vector3, right: bool) -> void:
 			var g := _wall_point(p)
 			if right:
 				view.remove_door(g)
-				door_sel = -1
-				piece_marks.visible = false
+				clear_selection()  # doors are numbered: the pick may be another one now
 				return
 			var near := view.door_at(g, 0.6)
 			if near >= 0:
-				door_sel = near
-				_sync_door()
+				show_pick({"t": "door", "i": near})  # its settings are in Selection
 				return
 			if view.add_door(g, str(door_kind.get_item_metadata(door_kind.selected)), door_lock.button_pressed, door_name.text, _door_kit()):
-				door_sel = -1  # placed, not picked: changing the options must not change it
 				door_name.text = ""
-				piece_marks.visible = false
 				dm._status("Door placed.")
 			else:
 				dm._status("Click on a wall to put a door there.")
@@ -969,7 +799,7 @@ func release(tool: String, p: Vector3) -> void:
 	roofing = 0
 	if tool == "walls" and line_from != null:
 		var to: Vector2 = _snap(p)
-		if view.add_line(line_from, to, height_spin.value, dm._new_spec("wall"), _bump(), _style()):
+		if view.add_line(line_from, to, height_spin.value, dm._new_spec("wall"), new_walls.bump(), _style()):
 			dm._status("Wall added.")
 		line_from = null
 		outline.visible = false
@@ -1032,7 +862,7 @@ func _finish(pts: PackedVector2Array) -> void:
 	var cut := op_list.selected == 1
 	var spec: Dictionary = dm._new_spec("wall")
 	var floor_spec: Dictionary = dm._new_spec("floor")
-	if not view.add_room(pts, cut, roof_check.button_pressed and not cut, floor_spec, spec, spec, height_spin.value, _bump(), _style()):
+	if not view.add_room(pts, cut, roof_check.button_pressed and not cut, floor_spec, spec, spec, height_spin.value, new_walls.bump(), _style()):
 		dm._status("That room is too small (or there are too many rooms).")
 	else:
 		dm._status("Room cut out." if cut else "Room added (%d rooms)." % view.rooms.size())
@@ -1148,18 +978,10 @@ func _outline_of(r: Dictionary) -> Array:
 
 
 # The ground area or floor square under p ({} = none), chosen by a click, not a drag.
-# The picked door and its controls (-1 = none).
-func _pick_door(i: int) -> void:
-	door_sel = i
-	if i >= 0:
-		_sync_door()
-
-
 # under: skip trigger zones, to reach what they cover.
 # Selects one entry the picker found, instead of what was selected ({} = nothing).
 func show_pick(r: Dictionary) -> void:
 	clear_selection()
-	_pick_door(int(r["i"]) if r.get("t", "") == "door" else -1)
 	if r.is_empty():
 		return
 	picked_last = r
@@ -1285,9 +1107,6 @@ func _select_press(p: Vector3, right: bool) -> void:
 	_show_marks()
 	_sync_controls()
 	_sync_piece()
-	door_sel = hit["i"] if hit["t"] == "door" else -1
-	if door_sel >= 0:
-		_sync_door()
 
 
 # A wall of a room (or end of a line) that is already selected as a whole.
@@ -1978,7 +1797,6 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 	skipped += data["loose"].size() - laid.size()
 	sel = new_sel
 	moving = false
-	door_sel = -1
 	_show_marks()
 	_sync_controls()
 	return skipped
@@ -2013,7 +1831,6 @@ func _numbered(n: String, taken: Callable) -> String:
 
 # ---------------- Doors ----------------
 
-# The picked door takes the panel's kind, lock and name.
 # The kit door options as a door keeps them: "shape.frame.leaf".
 func _door_kit() -> String:
 	return _dw_code(Models.DOOR_KEYS)
@@ -2043,54 +1860,7 @@ func _place_window(p: Vector3, right: bool) -> void:
 	if view.add_window(g, _window_kit()):
 		dm._status("Window placed.")
 	else:
-		dm._status("This puts windows in Village kit walls. For another wall: pick it with Select, then Section type > Window.")
-
-
-func _door_changed() -> void:
-	if _syncing or door_sel < 0 or door_sel >= view.doors.size():
-		return
-	var info: Dictionary = view.door_info[door_sel]
-	var k := str(door_kind.get_item_metadata(door_kind.selected))
-	var nm := door_name.text.strip_edges()
-	# Only Select restyles a placed door; the Doors / Windows tool changes type, lock and name.
-	var kd: String = _door_kit() if dm.tool == "select" else str(info.get("kd", ""))
-	if info["k"] == k and info["lock"] == door_lock.button_pressed and info["name"] == nm and str(info.get("kd", "")) == kd:
-		return
-	info["k"] = k
-	info["lock"] = door_lock.button_pressed
-	info["name"] = nm
-	info["kd"] = kd
-	view.request_rebuild()
-	dm._status("Door changed.")
-
-
-func _sync_door() -> void:
-	if door_sel < 0 or door_sel >= view.doors.size():
-		return
-	var info: Dictionary = view.door_info[door_sel]
-	_syncing = true
-	for k in door_kind.item_count:
-		if str(door_kind.get_item_metadata(k)) == info["k"]:
-			door_kind.select(k)
-	door_lock.button_pressed = info["lock"]
-	door_name.text = info["name"]
-	var kd := str(info.get("kd", "")).split(".")
-	if kd.size() == 3 and dm.tool == "select":  # the place tool keeps the style chosen for new doors
-		for pair in [["door", kd[0]], ["frame", kd[1]], ["leaf", kd[2]]]:
-			var o: OptionButton = dw_opts[pair[0]]
-			for i in o.item_count:
-				if str(o.get_item_metadata(i)) == pair[1]:
-					o.select(i)
-	_syncing = false
-	var q: Vector2 = view.doors[door_sel]
-	var im := ImmediateMesh.new()
-	im.surface_begin(Mesh.PRIMITIVE_LINES)
-	im.surface_add_vertex(Vector3(q.x, float(info["y"]) + 0.05 - piece_marks.position.y, q.y))
-	im.surface_add_vertex(Vector3(q.x, float(info["y"]) + 2.4 - piece_marks.position.y, q.y))
-	im.surface_end()
-	piece_marks.mesh = im
-	piece_marks.visible = true
-	dm._status("Door picked%s." % ((": " + info["name"]) if info["name"] != "" else ""))
+		dm._status("This puts windows in Village kit walls. For another wall: pick it with Select, then set Section type to Window in Selection.")
 
 
 # ---------------- Wall pieces ----------------
@@ -2104,7 +1874,9 @@ func _paint_piece(face: int) -> void:
 	if _style_edges().is_empty():
 		dm._status("Pick a wall with Select first.")
 		return
+	dm.undo_mark("Paint a wall side")
 	view.set_piece_face(_style_edges(), face, dm.paint_look.spec())
+	dm.undo_commit()
 
 
 # The wall segments the Section type and wall face controls change: those picked with Select.
@@ -2120,7 +1892,6 @@ func _style_edges() -> Array:
 func _sync_piece() -> void:
 	var edges := _style_edges()
 	if edges.is_empty():
-		piece_marks.visible = false
 		return
 	var t := "wall"
 	var pi := view.piece_for(edges[0])
@@ -2136,7 +1907,6 @@ func _sync_piece() -> void:
 			v = int(view.pieces[pi][key])
 		(pass_opts[key] as OptionButton).select(v + 1)
 	_syncing = false
-	piece_marks.visible = false  # Select's own marks show the picked walls
 
 
 func clear_selection() -> void:
@@ -2222,7 +1992,6 @@ func delete_selection() -> void:
 		view.fx.dirty = true
 	if not segs.is_empty():
 		view.set_piece_type(segs, "none")
-	door_sel = -1
 	view.rebuild_rooms()
 	view.prune_doors()
 	dm._status("Deleted %d." % sel.size())
@@ -2298,18 +2067,17 @@ func _set_group(g: int) -> void:
 				view.stickers[r["i"]]["g"] = g
 
 
-# The wall settings show the first picked wall's values.
+# Several walls picked: Selection's shared settings show the first one's values.
 func _sync_controls() -> void:
 	var item := _picked_wall()
 	if item.is_empty():
 		return
-	if new_look.is_empty():
-		new_look = _panel_look()
 	var b: Array = item["b"] if item.has("pts") else item["b2"]
 	var kv := Models.kit_values(str(item.get("st", "plain")))
-	var look := {"type": KIT if not kv.is_empty() else (ROUGH if float(b[0]) > 0.0 else PLAIN), "h": item["h"], "lump": b[1], "kit": kv}
+	var look := {"type": WallControls.KIT if not kv.is_empty() else (WallControls.ROUGH if float(b[0]) > 0.0 else WallControls.PLAIN), "h": item["h"], "lump": b[1], "kit": kv}
 	look["floor" if not kv.is_empty() else "rough"] = b[0]
-	_use_look(look)
+	picked_walls.room = item.has("pts")
+	picked_walls.use(look)
 
 
 # Changes that one setting of every picked wall; what else they have stays.
@@ -2323,17 +2091,17 @@ func _apply_look(what: String) -> void:
 		var bk := "b" if it.has("pts") else "b2"
 		match what:
 			"h":
-				it["h"] = height_spin.value
+				it["h"] = picked_walls.height_spin.value
 			"bump":
-				if Models.is_kit(st) == (wall_type == KIT):
-					it[bk] = _bump()
+				if Models.is_kit(st) == (picked_walls.wall_type == WallControls.KIT):
+					it[bk] = picked_walls.bump()
 			"type":
-				it["st"] = _style(st)
-				it[bk] = _bump()
+				it["st"] = picked_walls.style(st)
+				it[bk] = picked_walls.bump()
 			_:
 				var kit := Models.kit_values(st)
 				if not kit.is_empty():
-					kit[what] = _picked_option(what)
+					kit[what] = picked_walls.option(what)
 					it["st"] = Models.kit_code(kit)
 	view.request_rebuild()
 

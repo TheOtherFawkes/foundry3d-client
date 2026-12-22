@@ -37,7 +37,7 @@ Disconnected characters stay where they stand in the 3D scene, marked "(disconne
 2. An attacked player is asked to roll: first to dodge, then, if hit, for their armor. At exactly 0 HP they are asked for the Broken roll. With Omens left, each question also offers what an Omen can do there. There is no time limit.
 3. The dice are rolled in Foundry by the system's rules, and show up in its chat and on the screen of everyone in the scene.
 4. Everyone sees who the game waits for. The GM can call the attack off, or play a disconnected player's character (Play as) and answer for it.
-5. The 3D client animates the result. The DM can undo it in the Enemies panel.
+5. The 3D client animates the result. The DM can undo it in the Combat window.
 
 ## Movement and scenes
 
@@ -47,7 +47,7 @@ Disconnected characters stay where they stand in the 3D scene, marked "(disconne
 ## Player modes
 
 - **Free explore:** players move as they wish. Triggers are active.
-- **Turn-based:** for everyone in the fight, movement and actions are locked until it is that character's turn. The DM decides who is in it: the Turns panel has an In / Out button for everyone in the scene, before and during the fight. It starts with the players and the creatures selected on the map; creatures placed later stay out until the DM puts them in. The players roll the initiative (the first to press the button rolls for the group, or each for their own character). A trigger can start turn-based mode: `TURNS START` with only the players, `TURNS START WITH "Skeleton Minion" "Troll"` with those creatures too, `TURNS START WITH ALL` with every creature in the scene.
+- **Turn-based:** for everyone in the fight, movement and actions are locked until it is that character's turn. The DM decides who is in it: the Combat window has an In / Out button for everyone in the scene, before and during the fight. It starts with the players and the creatures selected on the map; creatures placed later stay out until the DM puts them in. The players roll the initiative (the first to press the button rolls for the group, or each for their own character). A trigger can start turn-based mode: `TURNS START` with only the players, `TURNS START WITH "Skeleton Minion" "Troll"` with those creatures too, `TURNS START WITH ALL` with every creature in the scene.
 - **Rolling for a player:** while a player is asked for a roll, the DM sees "Waiting for ..." with "Roll for them". It makes that roll and all that follow from it (dodge, armor and so on), spends nothing, and works for disconnected players too.
 
 ## DM modes
@@ -121,16 +121,16 @@ A trigger is a zone the DM places in the scene. When a specific entity, or one o
 - The module ships with starter textures from free packs, credited.
 - More can be added from the linked sites, which the module downloads and imports directly, or by placing texture files in the module's texture folder by hand.
 - The texture and object lists are organised with tags. An item can have several, tags can sit inside tags, and ticking tags combines them. Tags come from keywords (matched as whole words with the file and pack name) and from what the GM gives or takes off by hand.
-- **Paint:** Paint panel > Surfaces, pick a texture in the list, then click a wall, floor, roof or object: what you click gets it. Scale, rotation and tint are under the list; "One click paints" sets how far a click reaches. Right click copies the texture under the mouse. "No texture" takes one off.
-- "Paint it" puts the texture on what Select picked; the buttons under it paint one face of a picked wall.
-- **Wall type** (Structure panel, Room and Walls tools): Plain, Rough (cave) with Roughness and Lump size, or Village kit with its own choices. To change walls you already have, pick them with Select and choose another type there: that turns village walls into cave walls.
-- What new walls and floors come with is set in the Structure panel (New walls, New floors), new objects in the Objects panel (Texture).
+- **Paint:** pick a texture in the Library, then with the Surfaces tool click a wall, floor, roof or object: what you click gets it. Scale, rotation and tint are in Tool settings; "One click paints" sets how far a click reaches. Right click copies the texture under the mouse. "No texture" takes one off.
+- "Paint it" in the Selection window puts the texture on what Select picked; the buttons under it paint one side of a picked wall section.
+- **Wall type** (Room and Walls tools): Plain, Rough (cave) with Roughness and Lump size, or Village kit with its own choices. To change walls you already have, pick them with Select and choose another type in Selection: that turns village walls into cave walls.
+- What new walls and floors come with is set with the tools that make them (New walls, New floors), new objects with the Objects tool (Texture).
 - Furniture is built from simple low-poly shapes with a texture on each face (a table is about five boxes). Foliage and small clutter use crossed flat images.
 
 ### Stickers
 
 - A sticker is a picture on top of a surface: a stain, rune, sign or poster. It follows the surface's shape: round corners, over terrain, from the floor up the wall. See-through parts stay see-through.
-- **Place:** Paint panel > Stickers, pick a picture (the tag Stickers lists the ones made for it, "From my computer..." adds your own), then click a floor, wall, roof, terrain or object. The preview shows where it goes. R turns, Shift+wheel resizes, right click removes.
+- **Place:** the Stickers tool: pick a picture in the Library (the tag Stickers lists the ones made for it, "From my computer..." adds your own), then click a floor, wall, roof, terrain or object. The preview shows where it goes. R turns, Shift+wheel resizes, right click removes.
 - **Change:** Select picks a sticker like anything else. Its window has the picture, size, rotation, tint, opacity, name and the order where stickers overlap.
 - A sticker on an object goes with the object. One on terrain follows when the terrain is reshaped. When its wall or floor is deleted it goes too; undo brings both back.
 - **Shown at start** off: players see it only after a trigger script says `SHOW "Name"`. The GM sees it faintly in Scene mode.
@@ -143,6 +143,7 @@ A trigger is a zone the DM places in the scene. When a specific entity, or one o
 - **A character is missing:** the GM may have removed it while its player was disconnected; it comes back when they rejoin.
 - **Other characters lag:** a one-second delay is expected. Longer means the connection to the host is slow.
 - **An item didn't move with a wall or floor:** check what it is locked to, and whether auto-lock was off when it was placed.
+- **A window is gone:** its button is in the strip on the left (Windows). View > Reset layout puts all of them back.
 - **Something can't be selected:** check which DM mode you're in against the table above.
-- **A player can't move:** check whether turn-based mode is active, whose turn it is, and in the Turns panel whether the character is in the fight.
+- **A player can't move:** check whether turn-based mode is active, whose turn it is, and in the Combat window whether the character is in the fight.
 - **A sheet field shows the wrong value:** reassign the field in the sheet translator; the fix is saved for that sheet type.

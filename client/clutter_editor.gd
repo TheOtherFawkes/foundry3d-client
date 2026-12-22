@@ -726,7 +726,7 @@ func _fill_add_menu() -> void:
 	var menu := _add_list.get_popup()
 	menu.clear()
 	if _place() == "walls":
-		menu.add_item("The wall style set in the Structure panel")
+		menu.add_item("The wall style of the Room and Walls tools")
 		menu.set_item_metadata(0, dm.builder._style())
 		for k in SceneView.WALL_STYLES:
 			menu.add_item(SceneView.WALL_STYLES[k])

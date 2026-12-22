@@ -1,6 +1,6 @@
 extends VBoxContainer
 # One texture and how it lies: its picture and name, scale, quarter turns and tint.
-# The Paint panel's brush is one; the looks of new walls, floors and objects are
+# The Surfaces tool's brush is one; the looks of new walls, floors and objects are
 # picked in LookPicker below (dm_mode.gd _look_button).
 
 const Textures := preload("res://textures.gd")
@@ -19,7 +19,7 @@ var _turns := 0
 var _syncing := false
 
 
-# upload: what is told that a picture was asked for from this computer.
+# upload: what is told that a picture was asked for from this computer (none: no button for it, the Library has one).
 func setup(owner_dm, none: String, none_button: String, none_tip: String, upload: Callable) -> void:
 	dm = owner_dm
 	none_name = none
@@ -37,7 +37,8 @@ func setup(owner_dm, none: String, none_button: String, none_tip: String, upload
 	_name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row = HFlowContainer.new()
 	add_child(row)
-	dm._button(row, "From my computer...", upload).tooltip_text = \
+	if upload.is_valid():
+		dm._button(row, "From my computer...", upload).tooltip_text = \
 			"Copies a picture into Foundry's folder foundry3d-textures and picks it.\nFiles put in that folder by hand show in the list each time you enter Scene mode."
 	dm._button(row, none_button, func(): use("")).tooltip_text = none_tip
 	row = HFlowContainer.new()
@@ -57,10 +58,11 @@ func setup(owner_dm, none: String, none_button: String, none_tip: String, upload
 		_turns = (_turns + 1) % 4
 		_show()
 		_tell())
+	_turn.tooltip_text = "Turns the picture a quarter."
 	_tint = ColorPickerButton.new()
 	_tint.color = Color.WHITE
 	_tint.edit_alpha = false
-	_tint.custom_minimum_size = Vector2(40, 0)
+	_tint.custom_minimum_size = Vector2(40, 24)
 	_tint.tooltip_text = "Tint: colours the picture. White = unchanged."
 	_tint.color_changed.connect(func(_c): _tell())
 	row.add_child(_tint)

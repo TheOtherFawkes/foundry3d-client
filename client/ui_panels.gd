@@ -15,10 +15,12 @@ extends CanvasLayer
 # Big windows (the character sheet, the character editor) never dock. Every
 # PanelContainer in the game gets an opaque background from the window theme.
 #
-# The DM gets exactly four side windows instead (two left, two right). Window 1
-# always holds AUTO_PANEL: what the DM has selected. Windows 2-4 show what the
-# DM picks in their title menu; context() opens a panel in one of them. Saved per
-# role in the layout file ("slots").
+# The DM gets four side windows instead (two left, two right). The DM alone
+# decides what is in them: the arrow in a window's title, the x, or the tool
+# strip's window buttons (dm_frame.gd). Nothing else ever puts a panel in a
+# window or takes one out. A panel opened while all four are full floats: drag it
+# by its title. Saved per mode in the layout file ("slots", "floats"). Windows
+# without a panel take no room. `margins` is what the DM's bars cover.
 
 const SAVE_PATH := "user://ui/layout.json"
 const InputActions := preload("res://input_actions.gd")
@@ -31,8 +33,8 @@ const PLACES := ["left", "right", "top", "bottom", "float"]
 const PLACE_NAMES := {"left": "Left", "right": "Right", "top": "Top", "bottom": "Bottom", "float": "Floating"}
 const NO_DOCK := ["player.sheet", "player.look"]
 const DEFAULTS := {             # dock -> panels in their default order
-	"left": ["player.character", "player.keys", "dm.main", "dm.turns", "dm.keys"],
-	"right": ["player.messages", "dm.enemies", "dm.content", "dm.generator", "dm.light_sound", "dm.scene_mix", "dm.structure", "dm.paint", "dm.objects", "dm.world", "dm.triggers", "dm.music_ambience"],
+	"left": ["player.character", "player.keys"],
+	"right": ["player.messages"],
 }
 
 var panels := {}               # id -> {panel, title, hideable, wanted, hidden, start, parent, default, dock}
@@ -57,17 +59,28 @@ var role := "":                # set by main: "player" or "dm"; the F1 list show
 		role = v
 		_role_changed()
 
+signal windows_changed         # a DM window opened, closed or changed places
+
+const WINDOW_WIDTH := 316.0    # of a DM window column (up to 25% of the screen), so it doesn't jump as its content changes
 const SLOT_ROLES := ["dm"]     # roles that get the four windows
-const AUTO_PANEL := "dm.selection"  # the only panel window 1 shows (dm_mode.gd fills it)
-const SLOT_DEFAULTS := {"dm.scene": ["", "dm.main", "dm.structure", "dm.paint"],
-		"dm.play": ["", "dm.main", "dm.enemies", "dm.content"]}  # [0] = automatic
+const SLOT_DEFAULTS := {"dm.scene": ["dm.tool", "dm.library", "dm.selection", "dm.world"],
+		"dm.play": ["dm.tool", "dm.library", "dm.selection", "dm.combat"]}
+# Layout files from before the tool strip (v2): where each panel's controls are now
+# ("" = in the bars), and the windows those files start with.
+const OLD_PANELS := {"dm.main": "", "dm.structure": "dm.tool", "dm.paint": "dm.tool", "dm.objects": "dm.tool", "dm.light_sound": "dm.tool",
+		"dm.triggers": "dm.tool", "dm.enemies": "dm.tool", "dm.content": "dm.library", "dm.turns": "dm.combat",
+		"dm.scene_mix": "dm.music", "dm.music_ambience": "dm.music"}
+const OLD_DEFAULTS := {"dm.scene": ["", "dm.main", "dm.structure", "dm.paint"], "dm.play": ["", "dm.main", "dm.enemies", "dm.content"]}
 var mode := ""                 # "scene" or "play", set by the DM layer
-var slots := {}                # role -> [ "", id, id, id ] (window 1 is automatic)
-var slot_frames: Array = []    # per window: {pick: OptionButton, auto: Label, holder: VBoxContainer, note: Label}
+var margins := {"left": 0.0, "top": 0.0, "bottom": 0.0}  # what the DM's strip and bars cover (dm_frame.gd)
+var slots := {}                # "dm.scene" / "dm.play" -> [id, id, id, id] ("" = nothing)
+var floats := {}               # the same keys -> [{id, x, y}]: panels that float
+var slot_frames: Array = []    # per window: {frame, title: Label, pick: MenuButton, holder: VBoxContainer, scroll}
+var float_frames := {}         # id -> the same for a floating one
 var slot_cols := {}            # "left"/"right" -> PanelContainer
 var slot_ids: Array = ["", "", "", ""]  # what each window shows right now
-var recent: Array = []         # panels most recently wanted or pointed at, newest first
-var auto_off := false          # window 1 was closed; the next tool or click opens it again
+var window_theme: Theme
+var float_drag := ""           # the floating window being moved
 
 
 func _ready() -> void:
@@ -195,6 +208,7 @@ func _build_menu() -> void:
 # Adds a panel. `grip_parent` is the container the grip goes into, at the front
 # (a VBox gets a title row; an HBox gets a narrow handle).
 func register(panel: Control, id: String, title: String, grip_parent: Container, hideable := true) -> void:
+	hideable = hideable and not id.get_slice(".", 0) in SLOT_ROLES  # a DM window closes with its x instead
 	var grip := Label.new()
 	var grip_node: Control = grip  # what hides in the four windows (the title row)
 	var hide_button: Button = null
@@ -242,8 +256,6 @@ func register(panel: Control, id: String, title: String, grip_parent: Container,
 	_refresh(id)
 	if _slotted(id):
 		grip_node.visible = false
-		if p["wanted"]:
-			recent.push_back(id)
 		_layout_slots()
 
 
@@ -254,50 +266,14 @@ func set_hint(id: String, text: String) -> void:
 
 
 func set_wanted(id: String, on: bool) -> void:
-	if not panels.has(id):
+	if not panels.has(id) or panels[id]["wanted"] == on:
 		return
-	var was: bool = panels[id]["wanted"]
 	panels[id]["wanted"] = on
-	if on and not was:
-		_to_front(id)
 	if _slotted(id):
 		_layout_slots()
 	_refresh(id)
 	if menu.visible:
 		_rebuild_menu()
-
-
-# Opens a panel in one of windows 2-4 unless it is in one already: an empty
-# window first, else window 4 (3 when the Main panel is in 4).
-func context(id: String) -> void:
-	if not panels.has(id):
-		return
-	_to_front(id)
-	if not _slotted(id):
-		return
-	var list := _slot_list()
-	var n: int = list.find(id, 1)
-	if n > 0 and not panels[id]["hidden"]:
-		_layout_slots()
-		return
-	if n < 0:
-		n = list.find("", 1)
-	if n < 0:
-		n = 3 if list[3] != "dm.main" else 2
-	_set_slot(n, id)
-
-
-# Something was selected: window 1 opens again if it was closed.
-func open_auto() -> void:
-	if auto_off:
-		auto_off = false
-		_layout_slots()
-
-
-func _to_front(id: String) -> void:
-	recent.erase(id)
-	recent.push_front(id)
-	auto_off = false
 
 
 func toggle_menu() -> void:
@@ -376,6 +352,7 @@ func reset_layout() -> void:
 	saved = {}
 	order = {}
 	slots = {}
+	floats = {}
 	_layout_slots()
 	for id in panels:
 		var p: Dictionary = panels[id]
@@ -465,10 +442,11 @@ func _id_of(c: Node) -> String:
 
 
 # Sizes a dock or a window column to fit what it holds, at most 25% of the
-# screen wide (left, right) or 60% high (top, bottom); the rest scrolls.
-func _cap(c: Control, side: String, contents: Array, vp: Vector2) -> void:
+# screen wide (left, right) or 60% high (top, bottom); the rest scrolls. from:
+# how far from the left, top or bottom edge it starts. least: never narrower.
+func _cap(c: Control, side: String, contents: Array, vp: Vector2, from := 0.0, least := 0.0) -> void:
 	var edge: Vector2 = c.get_theme_stylebox("panel").get_minimum_size()
-	var need := 0.0
+	var need := least
 	for b in contents:
 		var s := (b as Control).get_parent() as ScrollContainer
 		var m: Vector2 = (b as Control).get_combined_minimum_size()
@@ -478,17 +456,17 @@ func _cap(c: Control, side: String, contents: Array, vp: Vector2) -> void:
 			need = maxf(need, m.y + s.get_h_scroll_bar().get_combined_minimum_size().y)
 	match side:
 		"left":
-			c.offset_left = 0.0
-			c.offset_right = minf(need + edge.x, vp.x * 0.25)
+			c.offset_left = from
+			c.offset_right = from + minf(need + edge.x, vp.x * 0.25)
 		"right":
 			c.offset_left = -minf(need + edge.x, vp.x * 0.25)
 			c.offset_right = 0.0
 		"top":
-			c.offset_top = 0.0
-			c.offset_bottom = minf(need + edge.y, vp.y * 0.6)
+			c.offset_top = from
+			c.offset_bottom = from + minf(need + edge.y, vp.y * 0.6)
 		"bottom":
-			c.offset_top = -minf(need + edge.y, vp.y * 0.6)
-			c.offset_bottom = 0.0
+			c.offset_top = -from - minf(need + edge.y, vp.y * 0.6)
+			c.offset_bottom = -from
 
 
 func _process(_delta: float) -> void:
@@ -505,25 +483,31 @@ func _process(_delta: float) -> void:
 				break
 		docks[side].visible = any and dock_on[side]
 	var vp := get_viewport().get_visible_rect().size
+	var dm_shown := _slots_on() and panels.keys().any(func(id): return _slotted(id) and _shown(panels[id]["parent"]))
+	var bars: Dictionary = margins if dm_shown else {"left": 0.0, "top": 0.0, "bottom": 0.0}
 	for side in SIDES:
-		_cap(docks[side], side, [dock_box[side]], vp)
-	var top: float = docks["top"].size.y if docks["top"].visible else 0.0
-	var bottom: float = docks["bottom"].size.y if docks["bottom"].visible else 0.0
+		_cap(docks[side], side, [dock_box[side]], vp, bars.get(side, 0.0))
+	var top: float = bars["top"] + (docks["top"].size.y if docks["top"].visible else 0.0)
+	var bottom: float = bars["bottom"] + (docks["bottom"].size.y if docks["bottom"].visible else 0.0)
 	for side in ["left", "right"]:
 		docks[side].offset_top = top
 		docks[side].offset_bottom = -bottom
-	if _slots_on() and not slot_cols.is_empty():
-		var owner_shown := false
-		for id in panels:
-			if _slotted(id) and _shown(panels[id]["parent"]):
-				owner_shown = true
-				break
-		for side in slot_cols:
-			slot_cols[side].visible = owner_shown
-			var holders: Array = [slot_frames[0]["holder"], slot_frames[1]["holder"]] if side == "left" else [slot_frames[2]["holder"], slot_frames[3]["holder"]]
-			_cap(slot_cols[side], side, holders, vp)
+	for side in slot_cols:
+		var two: Array = slot_frames.slice(0, 2) if side == "left" else slot_frames.slice(2, 4)
+		var used: Array = two.filter(func(f): return f["frame"].visible)
+		slot_cols[side].visible = dm_shown and not used.is_empty()
+		if slot_cols[side].visible:
+			_cap(slot_cols[side], side, used.map(func(f): return f["holder"]), vp, bars["left"] if side == "left" else 0.0, WINDOW_WIDTH)
 			slot_cols[side].offset_top = top
 			slot_cols[side].offset_bottom = -bottom
+	for id in float_frames:
+		var f: Dictionary = float_frames[id]
+		f["frame"].visible = dm_shown
+		var room := Vector2(vp.x * 0.25, (vp.y - top - bottom) * 0.7)
+		var need: Vector2 = f["holder"].get_combined_minimum_size() + Vector2(14, 4)
+		(f["scroll"] as ScrollContainer).custom_minimum_size = Vector2(minf(need.x, room.x), minf(need.y, room.y))
+		f["frame"].reset_size()
+		f["frame"].position = Vector2(clampf(f["at"].x, bars["left"], maxf(vp.x - f["frame"].size.x, bars["left"])), clampf(f["at"].y, top, maxf(vp.y - bottom - 40.0, top)))
 
 
 # Ctrl+Enter in a box of several lines (a TextEdit) presses that panel's main
@@ -550,6 +534,18 @@ func _input(event: InputEvent) -> void:
 	elif help_open() and event.is_action_pressed("cancel") and not InputActions.is_typing(self):
 		help.visible = false
 		get_viewport().set_input_as_handled()
+	elif float_drag != "" and float_frames.has(float_drag) and (event is InputEventMouseMotion or event is InputEventMouseButton):
+		if event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			float_frames[float_drag]["at"] = event.global_position + drag_offset
+		else:
+			var at: Vector2 = float_frames[float_drag]["frame"].position
+			float_frames[float_drag]["at"] = at
+			for e in _float_list():
+				if e["id"] == float_drag:
+					e["x"] = at.x
+					e["y"] = at.y
+			float_drag = ""
+			_save()
 	elif drag_id != "" and event is InputEventMouseMotion:
 		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			_end_drag(event.global_position)  # released outside the window
@@ -693,7 +689,7 @@ func _refresh(id: String) -> void:
 	var panel: Control = p["panel"]
 	var on: bool = p["wanted"] and not p["hidden"]
 	if _slotted(id):
-		on = on and id in slot_ids and _shown(p["parent"])
+		on = p["wanted"] and is_open(id) and _shown(p["parent"])
 	elif on and panel.get_parent() != p["parent"]:
 		on = _shown(p["parent"])  # docked: still follows its owner's screen (HUD, DM layer)
 	if panel.visible != on:
@@ -718,8 +714,6 @@ func _set_hidden(id: String, on: bool) -> void:
 	s["hidden"] = on
 	saved[id] = s
 	_refresh(id)
-	if _slotted(id):
-		_layout_slots()
 	_save()
 	if menu.visible:
 		_rebuild_menu.call_deferred()
@@ -735,7 +729,7 @@ func _rebuild_menu() -> void:
 		if not p["hideable"] or (role != "" and not str(id).begins_with(role + ".")) or _slotted(id):
 			continue
 		var c := CheckBox.new()
-		# Some panels belong to a mode or tool (the DM's Enemies panel shows only
+		# Some panels belong to a mode or tool (the DM's Combat window shows only
 		# in Run game mode): say so, or ticking them seems to do nothing.
 		c.text = p["title"] + ("" if p["wanted"] else "  (shows in %s)" % p.get("hint", "another mode or tool"))
 		c.button_pressed = not p["hidden"]
@@ -753,40 +747,7 @@ func _rebuild_menu() -> void:
 		o.selected = places.find(place_of(id))
 		o.item_selected.connect(func(i: int): set_place(id, places[i]))
 		menu_list.add_child(o)
-	if _slots_on():
-		var l := Label.new()
-		l.text = "YOUR FOUR SIDE WINDOWS (%s mode)\nWindow 1 (top left) shows what you have selected;\npick what windows 2-4 show here or in their title bar.\nThe x in a window's title closes it." % mode.capitalize()
-		menu_list.add_child(l)
-		menu_list.add_child(Control.new())
-		var w1 := Label.new()
-		w1.text = "Window 1"
-		menu_list.add_child(w1)
-		var a := Label.new()
-		a.text = "Automatic: " + (panels[slot_ids[0]]["title"] if panels.has(slot_ids[0]) else ("closed" if auto_off else "nothing yet"))
-		menu_list.add_child(a)
-		var list := _slot_list()
-		var choices: Array = panels.keys().filter(func(cid): return _slotted(cid) and cid != AUTO_PANEL)
-		for n in range(1, 4):
-			var wl := Label.new()
-			wl.text = "Window %d" % (n + 1)
-			menu_list.add_child(wl)
-			var o := OptionButton.new()
-			o.focus_mode = Control.FOCUS_NONE
-			o.add_item("(empty)")
-			o.set_item_metadata(0, "")
-			for cid in choices:
-				var p: Dictionary = panels[cid]
-				o.add_item(p["title"] + ("" if p["wanted"] else "  (shows in %s)" % p.get("hint", "another mode")))
-				o.set_item_metadata(o.item_count - 1, cid)
-				if cid == list[n]:
-					o.select(o.item_count - 1)
-			if list[n] == "":
-				o.select(0)
-			o.item_selected.connect(func(i: int):
-				_set_slot(n, str(o.get_item_metadata(i)))
-				_rebuild_menu.call_deferred())
-			menu_list.add_child(o)
-	elif menu_list.get_child_count() == 0:
+	if menu_list.get_child_count() == 0:
 		var l := Label.new()
 		l.text = "(nothing to hide here)"
 		menu_list.add_child(l)
@@ -850,7 +811,7 @@ func _save() -> void:
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f != null:
 		f.store_string(JSON.stringify({
-			"v": 2, "panels": saved, "order": order, "top": dock_on["top"], "bottom": dock_on["bottom"], "slots": slots,
+			"v": 3, "panels": saved, "order": order, "top": dock_on["top"], "bottom": dock_on["bottom"], "slots": slots, "floats": floats,
 		}))
 
 
@@ -864,7 +825,7 @@ func _load() -> void:
 	var d = j.data
 	if not d is Dictionary:
 		return
-	if _num(d.get("v")) and int(d["v"]) == 2:
+	if _num(d.get("v")) and int(d["v"]) >= 2:
 		if d.get("panels") is Dictionary:
 			for id in d["panels"]:
 				if d["panels"][id] is Dictionary:
@@ -879,12 +840,38 @@ func _load() -> void:
 			for r in d["slots"]:
 				var list = d["slots"][r]
 				if str(r).get_slice(".", 0) in SLOT_ROLES and list is Array and list.size() == 4:
-					slots[str(r)] = list.map(func(x): return str(x) if x is String else "")
+					list = list.map(func(x): return str(x) if x is String else "")
+					slots[str(r)] = _new_slots(str(r), list) if int(d["v"]) == 2 else list
+		if d.get("floats") is Dictionary:
+			for r in d["floats"]:
+				if str(r).get_slice(".", 0) in SLOT_ROLES and d["floats"][r] is Array:
+					floats[str(r)] = d["floats"][r].filter(func(e): return e is Dictionary and e.get("id") is String and _num(e.get("x")) and _num(e.get("y")))
 	else:
 		# The old layout (free positions only): keep what was hidden, dock the rest.
 		for id in d:
 			if d[id] is Dictionary:
 				saved[str(id)] = {"hidden": _flag(d[id].get("hidden"))}
+
+
+# The windows of a v2 layout file, whose panels are now parts of others: each
+# window keeps the panel its controls went to; one left without a panel gets what
+# is missing of the new start layout. A window the DM had emptied stays empty.
+func _new_slots(key: String, old: Array) -> Array:
+	if old == OLD_DEFAULTS.get(key):
+		return SLOT_DEFAULTS[key].duplicate()
+	var out: Array = ["dm.selection"]  # window 1 always showed the selection
+	var free: Array = []
+	for n in range(1, 4):
+		var id: String = OLD_PANELS.get(old[n], old[n])
+		if old[n] != "" and (id == "" or id in out):
+			free.append(n)
+			id = ""
+		out.append(id)
+	for n in free:
+		var missing: Array = SLOT_DEFAULTS.get(key, []).filter(func(id): return not id in out)
+		if not missing.is_empty():
+			out[n] = missing[0]
+	return out
 
 
 # Values from the layout file, which may hold anything.
@@ -903,7 +890,7 @@ func _slots_on() -> bool:
 	return role in SLOT_ROLES
 
 
-# Panels that live in the four windows: the role's side panels.
+# Panels that live in the four windows: the DM's windows.
 func _slotted(id: String) -> bool:
 	if not _slots_on() or not panels.has(id) or id in NO_DOCK or panels[id]["flat"]:
 		return false
@@ -928,54 +915,108 @@ func _make_slots() -> void:
 		var v := VBoxContainer.new()
 		v.add_theme_constant_override("separation", 6)
 		col.add_child(v)
+		col.theme = _window_theme()
 		dock_layer.add_child(col)
 		slot_cols[side] = col
 		for k in 2:
-			var frame := VBoxContainer.new()
-			frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			v.add_child(frame)
-			var head := HBoxContainer.new()
-			frame.add_child(head)
 			var n := slot_frames.size()
-			var num := Label.new()
-			num.text = "%d" % (n + 1)
-			num.add_theme_color_override("font_color", GRIP_COLOR)
-			head.add_child(num)
-			var f := {"pick": null, "auto": null}
-			if n == 0:
-				var l := Label.new()
-				l.add_theme_color_override("font_color", GRIP_COLOR)
-				l.tooltip_text = "This window shows what you have selected."
-				l.mouse_filter = Control.MOUSE_FILTER_STOP
-				l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				head.add_child(l)
-				f["auto"] = l
-			else:
-				var o := OptionButton.new()
-				o.focus_mode = Control.FOCUS_NONE
-				o.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				o.tooltip_text = "Pick what this window shows."
-				o.item_selected.connect(_on_slot_pick.bind(n))
-				head.add_child(o)
-				f["pick"] = o
-			var x := _button(head, "×", _on_slot_close.bind(n))
-			x.flat = true
-			x.tooltip_text = "Close this window" + (" (it opens again for your next tool or click)." if n == 0 else " (pick a panel in its menu to fill it again).")
-			var scroll := ScrollContainer.new()
-			scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO  # wider than 25% of the screen: scrolls (_cap)
-			scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			frame.add_child(scroll)
-			var holder := VBoxContainer.new()
-			holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			scroll.add_child(holder)
-			var note := Label.new()
-			note.custom_minimum_size = Vector2(220, 0)
-			note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			note.add_theme_color_override("font_color", Color(0.6, 0.6, 0.65))
-			holder.add_child(note)
-			f["holder"] = holder
-			f["note"] = note
+			var f := _make_frame(v)
+			f["frame"].size_flags_vertical = Control.SIZE_EXPAND_FILL
+			var pick := MenuButton.new()
+			pick.text = "▾"
+			pick.focus_mode = Control.FOCUS_NONE
+			pick.tooltip_text = "Pick what this window shows."
+			pick.about_to_popup.connect(_fill_pick.bind(pick, n))
+			pick.get_popup().index_pressed.connect(func(i: int): _set_slot(n, str(pick.get_popup().get_item_metadata(i))))
+			f["head"].add_child(pick)
+			_close_button(f["head"], func(): close_window(slot_ids[n]))
 			slot_frames.append(f)
+
+
+# The DM's windows: buttons that look like buttons, tick boxes that show.
+func _window_theme() -> Theme:
+	if window_theme != null:
+		return window_theme
+	window_theme = Theme.new()
+	for type in ["Button", "OptionButton", "MenuButton", "ColorPickerButton"]:
+		for s in [["normal", Color(0.2, 0.22, 0.26)], ["hover", Color(0.27, 0.3, 0.35)], ["pressed", Color(0.2, 0.38, 0.6)],
+				["hover_pressed", Color(0.24, 0.43, 0.66)], ["disabled", Color(0.15, 0.16, 0.18)]]:
+			var sb := StyleBoxFlat.new()
+			sb.bg_color = s[1]
+			sb.set_corner_radius_all(3)
+			sb.content_margin_left = 7
+			sb.content_margin_right = 7
+			sb.content_margin_top = 3
+			sb.content_margin_bottom = 3
+			window_theme.set_stylebox(s[0], type, sb)
+	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		for type in ["CheckBox", "CheckButton"]:
+			window_theme.set_stylebox(state, type, StyleBoxEmpty.new())
+	window_theme.set_color("checkbox_checked_color", "CheckBox", Color(0.45, 0.75, 1.0))
+	# Godot's own unticked box is nearly as dark as the window: draw one with a light edge.
+	for s in [["unchecked", Color(0.62, 0.66, 0.74)], ["unchecked_disabled", Color(0.36, 0.38, 0.43)]]:
+		var box := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+		box.fill_rect(Rect2i(1, 1, 14, 14), s[1])
+		box.fill_rect(Rect2i(2, 2, 12, 12), Color(0.09, 0.1, 0.12))
+		window_theme.set_icon(s[0], "CheckBox", ImageTexture.create_from_image(box))
+	window_theme.set_color("checkbox_unchecked_color", "CheckBox", Color.WHITE)
+	return window_theme
+
+
+# A window: a title row and the panel under it, which scrolls.
+func _make_frame(parent: Node) -> Dictionary:
+	var frame := VBoxContainer.new()
+	parent.add_child(frame)
+	var bar := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.17, 0.19, 0.22)
+	sb.content_margin_left = 8
+	bar.add_theme_stylebox_override("panel", sb)
+	frame.add_child(bar)
+	var head := HBoxContainer.new()
+	bar.add_child(head)
+	var title := Label.new()
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	title.custom_minimum_size = Vector2(60, 0)
+	head.add_child(title)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO  # wider than 25% of the screen: scrolls (_cap)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	frame.add_child(scroll)
+	var holder := VBoxContainer.new()
+	holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.add_child(holder)
+	return {"frame": frame, "head": head, "title": title, "scroll": scroll, "holder": holder}
+
+
+func _close_button(head: Node, action: Callable) -> void:
+	var x := _button(head, "×", action)
+	x.flat = true
+	x.tooltip_text = "Close this window (its button is in the tool strip on the left)."
+
+
+# A panel that floats: the same window in a box of its own, moved by its title.
+func _make_float(id: String, at: Vector2) -> Dictionary:
+	var box := PanelContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_STOP
+	box.theme = _window_theme()
+	dock_layer.add_child(box)
+	var f := _make_frame(box)
+	f["frame"] = box
+	f["at"] = at
+	var title: Label = f["title"]
+	title.mouse_filter = Control.MOUSE_FILTER_STOP
+	title.mouse_default_cursor_shape = Control.CURSOR_MOVE
+	title.tooltip_text = "Drag to move. The arrow in one of the four windows puts this one there."
+	title.gui_input.connect(func(event: InputEvent):
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			float_drag = id
+			drag_offset = box.position - event.global_position
+			box.move_to_front())
+	_close_button(f["head"], func(): close_window(id))
+	return f
 
 
 func _role_changed() -> void:
@@ -991,13 +1032,12 @@ func _role_changed() -> void:
 	_layout_slots()
 
 
-# Where a hidden panel comes back from, for the tooltips: the GM has View > Panels...
-# in the top bar, the player the Panels button.
+# Where a hidden panel comes back from, for the tooltips.
 func _panels_place() -> String:
-	return "View > Panels..." if role == "dm" else "the Panels button"
+	return "the Panels button"
 
 
-# The grip's and hide button's tooltips, which name _panels_place (redone when the role changes).
+# The grip's and hide button's tooltips, which name _panels_place.
 func _grip_tips(id: String) -> void:
 	var p: Dictionary = panels[id]
 	var grip = p.get("grip_label")
@@ -1015,11 +1055,19 @@ func _grip_tips(id: String) -> void:
 		(x as Button).tooltip_text = "Hide (%s brings it back)" % _panels_place()
 
 
+func _slot_key() -> String:
+	return role + ("." + mode if mode != "" else "")
+
+
 func _slot_list() -> Array:
-	var key := role + ("." + mode if mode != "" else "")
+	var key := _slot_key()
 	if not slots.has(key):
 		slots[key] = (SLOT_DEFAULTS.get(key, ["", "", "", ""]) as Array).duplicate()
 	return slots[key]
+
+
+func _float_list() -> Array:
+	return floats.get_or_add(_slot_key(), [])
 
 
 func set_mode(m: String) -> void:
@@ -1029,109 +1077,130 @@ func set_mode(m: String) -> void:
 	_layout_slots()
 
 
-func _on_slot_pick(i: int, n: int) -> void:
-	var o: OptionButton = slot_frames[n]["pick"]
-	_set_slot(n, str(o.get_item_metadata(i)))
+# A window's title, when it says more than the panel's name ("Tool: Room").
+func set_heading(id: String, text: String) -> void:
+	if not panels.has(id) or panels[id].get("heading", "") == text:
+		return
+	panels[id]["heading"] = text
+	for n in 4:
+		if slot_ids[n] == id:
+			slot_frames[n]["title"].text = text
+	if float_frames.has(id):
+		float_frames[id]["title"].text = text
 
 
-# Puts a panel ("" = none) in window n (1-3); a panel already in another window swaps.
-func _set_slot(n: int, id: String) -> void:
-	var list := _slot_list()
-	var old: String = list[n]
-	for k in range(1, 4):
-		if k != n and list[k] == id and id != "":
-			list[k] = old  # it was in another window: swap
-	list[n] = id
-	if panels.has(id) and panels[id]["hidden"]:
-		_set_hidden(id, false)
+func is_open(id: String) -> bool:
+	return id in slot_ids or float_frames.has(id)
+
+
+# The DM asked for this panel: the first of the four windows that is free shows
+# it, else it floats. Windows in use keep what they show.
+func open_window(id: String) -> void:
+	if not _slotted(id) or not panels[id]["wanted"]:
+		return
+	if float_frames.has(id):
+		float_frames[id]["frame"].move_to_front()
+		return
+	if is_open(id):
+		return
+	var n := slot_ids.find("")
+	if n >= 0:
+		_slot_list()[n] = id
+	else:
+		var vp := get_viewport().get_visible_rect().size
+		var k := float_frames.size() % 6
+		_float_list().append({"id": id, "x": vp.x * 0.4 + 30.0 * k, "y": vp.y * 0.2 + 30.0 * k})
 	_save()
 	_layout_slots()
 
 
-# The x in a window's title: window 1 stays empty until the next tool or click;
-# windows 2-4 stay empty until a panel is picked for them.
-func _on_slot_close(n: int) -> void:
-	if n == 0:
-		auto_off = true
-		_layout_slots()
-	else:
-		_set_slot(n, "")
-	if menu.visible:
-		_rebuild_menu.call_deferred()
+func close_window(id: String) -> void:
+	var list := _slot_list()
+	for n in 4:
+		if list[n] == id:
+			list[n] = ""
+	floats[_slot_key()] = _float_list().filter(func(e): return e["id"] != id)
+	_save()
+	_layout_slots()
 
 
-# Puts each window's panel in it and every other side panel away.
+# View > Open / Close all windows.
+func open_all(on: bool) -> void:
+	for id in panels.keys().filter(_slotted):
+		if on:
+			open_window(id)
+		else:
+			close_window(id)
+
+
+# A window's list, just before it opens.
+func _fill_pick(pick: MenuButton, n: int) -> void:
+	var pop := pick.get_popup()
+	pop.clear()
+	for id in panels:
+		if _slotted(id) and panels[id]["wanted"]:
+			pop.add_radio_check_item(panels[id]["title"])
+			pop.set_item_metadata(pop.item_count - 1, id)
+			pop.set_item_checked(pop.item_count - 1, slot_ids[n] == id)
+
+
+# Puts a panel in window n (0-3); one that is in another window swaps with it.
+func _set_slot(n: int, id: String) -> void:
+	var list := _slot_list()
+	var old: String = list[n]
+	for k in 4:
+		if k != n and list[k] == id:
+			list[k] = old
+	list[n] = id
+	floats[_slot_key()] = _float_list().filter(func(e): return e["id"] != id)
+	_save()
+	_layout_slots()
+
+
+# Puts each window's panel in it and every other panel of the DM's away.
 func _layout_slots() -> void:
 	if slot_frames.is_empty():
 		return
-	var on := _slots_on()
-	for side in slot_cols:
-		slot_cols[side].visible = false  # _process shows them with their owner's screen
-	if not on:
-		for id in panels:
-			if panels[id]["panel"].get_parent() is VBoxContainer and _in_slot_holder(panels[id]["panel"]):
-				_unslot(id)
-		slot_ids = ["", "", "", ""]
-		return
-	var list := _slot_list()
-	var ids: Array = ["", list[1], list[2], list[3]]
-	for k in range(1, 4):
-		if panels.has(ids[k]) and not panels[ids[k]]["wanted"]:
-			ids[k] = ""  # belongs to the other mode
-	if not auto_off and panels.has(AUTO_PANEL):
-		ids[0] = AUTO_PANEL
-	slot_ids = ids
-	var options: Array = []
-	for id in panels:
-		if _slotted(id) and panels[id]["wanted"] and id != AUTO_PANEL:
-			options.append(id)
+	var list: Array = _slot_list() if _slots_on() else ["", "", "", ""]
+	slot_ids = list.map(func(id): return id if panels.has(id) and panels[id]["wanted"] else "")
+	var loose := {}
+	for e in (_float_list() if _slots_on() else []):
+		if panels.has(e["id"]) and panels[e["id"]]["wanted"] and not e["id"] in slot_ids:
+			loose[e["id"]] = Vector2(e["x"], e["y"])
+	for id in loose:
+		if not float_frames.has(id):
+			float_frames[id] = _make_float(id, loose[id])
 	for n in 4:
-		var f: Dictionary = slot_frames[n]
-		var id: String = ids[n]
-		if n == 0:
-			(f["auto"] as Label).text = "closed" if auto_off else ""
-		else:
-			var o: OptionButton = f["pick"]
-			o.clear()
-			o.add_item("(empty)")
-			o.set_item_metadata(0, "")
-			for oid in options:
-				o.add_item(panels[oid]["title"])
-				o.set_item_metadata(o.item_count - 1, oid)
-				if oid == id:
-					o.select(o.item_count - 1)
-			if id == "":
-				o.select(0)
-		var note: Label = f["note"]
-		note.text = ""
-		if id == "":
-			note.text = "Select something to open this window again." if n == 0 else "Pick a panel above."
-		elif not panels.has(id):
-			note.text = "Not available."
-		elif panels[id]["hidden"]:
-			note.text = "%s is hidden: pick it again above to show it." % panels[id]["title"]
-		elif not panels[id]["wanted"]:
-			note.text = "%s shows in %s." % [panels[id]["title"], panels[id].get("hint", "another mode or tool")]
-		note.visible = note.text != ""
-	for id in panels.keys().filter(_slotted):
+		var id: String = slot_ids[n]
+		slot_frames[n]["frame"].visible = id != ""  # an empty window leaves its room to the others
+		slot_frames[n]["title"].text = _heading(id)
+	for id in panels:
 		var panel: Control = panels[id]["panel"]
-		var n: int = ids.find(id)
-		if n >= 0:
-			var holder: VBoxContainer = slot_frames[n]["holder"]
-			if panel.get_parent() != holder:
-				panel.reparent(holder, false)
+		var f = float_frames[id] if loose.has(id) else (slot_frames[slot_ids.find(id)] if id in slot_ids else null)
+		if f != null:
+			if loose.has(id):
+				f["title"].text = _heading(id)
+			if panel.get_parent() != f["holder"]:
+				panel.reparent(f["holder"], false)
 			panel.size_flags_horizontal = Control.SIZE_FILL
-			panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-		elif _in_slot_holder(panel):
+			panel.size_flags_vertical = Control.SIZE_EXPAND_FILL  # lists use the room there is
+		elif _in_window(panel):
 			_unslot(id)
+	for id in float_frames.keys():
+		if not loose.has(id):
+			float_frames[id]["frame"].queue_free()
+			float_frames.erase(id)
+	for id in panels.keys().filter(_slotted):
 		_refresh(id)
+	windows_changed.emit()
 
 
-func _in_slot_holder(c: Node) -> bool:
-	for f in slot_frames:
-		if c.get_parent() == f["holder"]:
-			return true
-	return false
+func _heading(id: String) -> String:
+	return str(panels[id].get("heading", panels[id]["title"])) if panels.has(id) else ""
+
+
+func _in_window(c: Node) -> bool:
+	return (slot_frames + float_frames.values()).any(func(f): return c.get_parent() == f["holder"])
 
 
 # Back to its owner, out of sight (or into its dock when windows are off).

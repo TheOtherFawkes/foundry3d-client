@@ -1,8 +1,10 @@
 extends Node3D
-# DM layer: bird's-eye camera, the GM's top bar (Scene / Play, the cursors, the
-# File menu) and the panels of both modes. Scene mode edits the world (Structure,
-# Paint, Objects, Light & Sound, Generator, World; see dm_builder.gd, dm_fx.gd,
-# dm_generator.gd); Play mode runs the game (Enemies, Content, Triggers, Turns).
+# DM layer: bird's-eye camera, the GM's top bar (Scene / Play and the menus), and
+# what is in the windows. dm_frame.gd draws the tool strip and the bottom line.
+# Each window has one job (docs/ui-rules.md): Tool settings = the tool in use,
+# Library = what it places or paints with, Selection = what is picked, then World,
+# Generator, Music, Combat and Keys. Scene mode edits the world (dm_builder.gd,
+# dm_stickers.gd, dm_fx.gd, dm_generator.gd); Play mode runs the game.
 # Scenes are saved, loaded, deleted and shown to players through the rules bot,
 # which keeps them in Foundry's data folder. The scene itself lives in
 # scene_view.gd. Triggers and checkpoints (scripts: rules-bot/triggers.js) are
@@ -27,12 +29,6 @@ const FRAME_GLIDE_TIME := 0.25 # seconds F (frame) and Home (reset view) take
 const CLICK_SLOP := 5.0        # pixels a right click may move and still give orders
 const TERRAIN_REDRAW := 0.15   # seconds between terrain redraws while shaping
 const TERRAIN_MARGIN_M := 15.0 # metres of new terrain around the scene
-# Tools of the scene layer (Scene mode) and the play layer (Play mode).
-const PLAY_TOOLS := ["gm", "trigger", "checkpoint", "spawn"]
-# Which panel each tool's settings are in (opened in one of windows 2-4).
-const TOOL_PANEL := {"room": "dm.structure", "walls": "dm.structure", "doors_windows": "dm.structure", "stairs": "dm.structure", "roof": "dm.structure",
-	"terrain": "dm.structure", "floor": "dm.structure", "paint": "dm.paint", "stickers": "dm.paint", "objects": "dm.objects", "effect": "dm.objects",
-	"light": "dm.light_sound", "sound": "dm.light_sound", "trigger": "dm.triggers", "checkpoint": "dm.triggers", "spawn": "dm.triggers"}
 # The File menu: [id, label, key action ("" = none), tooltip]. Labels show the key from the registry.
 const FILE_ITEMS := [
 	[0, "New", "scene_new", "Start a new, empty scene (asks for its name)."],
@@ -53,6 +49,7 @@ const Picker := preload("res://picker.gd")
 const DmContent := preload("res://dm_content.gd")
 const DmNpc := preload("res://dm_npc.gd")
 const AssetBrowser := preload("res://asset_browser.gd")
+const DmFrame := preload("res://dm_frame.gd")
 const DmGenerator := preload("res://dm_generator.gd")
 const DmFx := preload("res://dm_fx.gd")
 const BrushMarker := preload("res://brush_marker.gd")
@@ -79,14 +76,10 @@ var set_setting: Callable      # set by main: changes one Settings value (saved)
 
 var active := false
 var edit_mode := true          # true = scene edit mode, false = GM mode
-var tool := "select"           # the tool in use (Scene mode tools, or PLAY_TOOLS in Play mode)
+var tool := "select"           # the tool in use: a Scene tool (dm_frame.gd TOOLS), or "gm" in Play mode (then gm_tool says which)
 var build_tool := "select"     # the Scene mode tool, kept while in Play mode
 var tool_group := ButtonGroup.new()
-var cursor := "select"         # Scene mode cursor: "select", "place" or "paint"
-var build_item := "room"       # what the Place cursor places
-var cursor_bar: HBoxContainer   # the Scene mode cursors, in the top bar
-var cursor_buttons := {}
-var no_tool_button: Button      # hidden member of tool_group: pressed while the cursor is Select or Paint
+var build_item := "room"       # the placing tool used last (key 2)
 var looks := {"wall": {"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"},
 	"floor": {"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"}, "object": {}}  # what new things look like ({} = plain / own look)
 var look_buttons := {}         # the same keys -> the button that shows and changes it
@@ -95,15 +88,20 @@ var look_browser               # its list (asset_browser.gd)
 var look_title: Label
 var look_edit                  # its texture (texture_look.gd)
 var look_of := ""              # which of them it is open for
+var look_done := Callable()    # ... or who else asked for a texture (pick_texture)
 var marker                     # brush_marker.gd: what a click or drag at the mouse changes
-var paint_look                 # Paint panel: the texture a click paints (texture_look.gd)
+var paint_look                 # Surfaces: the texture a click paints (texture_look.gd)
 var pending_slot := "paint"    # what an uploaded texture is for: "paint", "sticker" or a key of looks
-var build_box: VBoxContainer   # Main panel: the build layer part
-var play_box: VBoxContainer    # Main panel: the play layer part
-var art_box: VBoxContainer     # Paint panel box
-var surface_box: VBoxContainer # Paint panel: the Surfaces tool's settings
-var sticker_box: VBoxContainer # Paint panel: the Stickers tool's settings
-var clutter_box: VBoxContainer # Clutter panel box
+var frame                      # dm_frame.gd: the tool strip and the bottom line
+var top_bar: PanelContainer
+var tool_box: VBoxContainer    # Tool settings: a part per tool, one shows
+var tool_parts := {}           # tool id ("play:<id>" in Play mode) -> its part
+var tool_help: Label
+var brush_row: HBoxContainer   # Tool settings: Brush size, for the tools that paint with a brush
+var library                    # Library, Scene mode: textures and objects with their tags (asset_browser.gd)
+var library_parts := {}        # true (Scene) / false (Play) -> its part
+var music_parts := {}          # the same for the Music window
+var world_light: VBoxContainer # World: where dm_fx.gd puts the scene's lighting
 var effect_list: OptionButton  # which effect the Effect tool places
 var effect_rot := 0.0          # facing for new effects (R turns it)
 var effect_placed := false     # one effect per click, not a trail while dragging
@@ -116,9 +114,6 @@ var preview: MeshInstance3D
 var preview_mat: StandardMaterial3D
 
 var ui: CanvasLayer
-var panel: PanelContainer
-var effect_row: HBoxContainer  # shown with the Effect tool
-var brush_spins: Array = []    # every panel's Brush size control; all show one shared size
 var orbit_button := 0          # mouse button turning the camera (0 = none)
 var orbit_from := Vector2.ZERO # where that drag began
 var orbit_moved := false       # false = still a click
@@ -172,18 +167,15 @@ var after_save := Callable()    # runs once that save succeeds (the prompt's Sav
 var save_prompt: ConfirmationDialog  # Save / Don't save / Cancel before changes are thrown away
 var prompt_action := Callable() # what the prompt guards (New, Open, closing the window, Leave game)
 var base_title := ""            # the window's own title, put back when the GM layer stops
-var chip_label: Label           # top bar: "Editing: tavern • Players see: crypt" (amber when they differ)
+var chip_label: Label           # top bar: "Players are on: crypt" (amber when that is another scene)
 var chip_show: Button           # top bar: shows the edited scene to the players in one click
-var banner: HBoxContainer       # Play mode, on a scene the players aren't on: says so, with Show / Go to
-var banner_label: Label
-var banner_show: Button
-var banner_go: Button
-var chip_state := ""            # what the chip and banner last showed (redrawn only when it changes)
+var chip_go: Button             # top bar: opens the scene the players are on
+var chip_state := ""            # what these last showed (redrawn only when it changes)
 const CHIP_AMBER := Color(1.0, 0.72, 0.2)
 var status_label: Label
 
 # GM mode: enemies
-var gm_tool := "select"        # "select" (click/drag enemies) or "place"
+var gm_tool := "select"        # Play mode's tool: "select", "place" (Creature) or "item"
 var gm_tool_buttons := {}
 var selected_id := ""          # the first selected enemy (its sheet shows)
 var selected_player := ""      # a player character clicked on the map (for Play as); "" = none
@@ -210,21 +202,14 @@ var drag_off := Vector2i.ZERO  # ... and its square, from the square under the m
 var place_rot := 0.0           # facing for newly placed enemies (R turns it)
 var loaded_scene := ""         # the scene in the DM's view (loaded or saved here)
 var shown_scene := ""          # the scene players see (from the rules bot)
-var enemy_panel: PanelContainer
-var kind_list: OptionButton
 var content                    # the Foundry content browser (dm_content.gd)
 var npc_dialog                 # "New NPC..." (dm_npc.gd)
 var npc_dress := ""            # a just-placed NPC to open in the character editor once it shows
-var kinds: Array = []          # [{id, name}] from the rules bot
-var sel_label: Label
-var gm_note := ""              # the latest message for the DM, shown under the selection info
-var gm_note_until := 0         # until this time (msec)
-const GM_NOTE_MS := 6000
+var sel_label: Label           # Selection: whose stats show, when several are picked
 var hp_spin: SpinBox
 var height_spin: SpinBox
 var count_spin: SpinBox
-var remove_all_button: Button
-var remove_all_armed := 0.0
+var remove_dialog: ConfirmationDialog  # Edit > Remove all enemies asks here first
 var log_list: ItemList
 var logs := {}                  # scene -> its attack list: [[text, attack id ("" = can't be undone)], ...]
 var log_scene := ""             # the scene whose list is shown
@@ -252,7 +237,6 @@ var logic_root: Node3D         # markers for zones and checkpoints (DM only)
 var zone_mesh: PlaneMesh
 var zone_mat: StandardMaterial3D
 var zone_mat_sel: StandardMaterial3D
-var trigger_panel: PanelContainer
 
 var trig_list: OptionButton
 var trig_name: LineEdit
@@ -269,23 +253,16 @@ var turn_on := false
 var turn_order: Array = []     # who is in the fight, in order: [{userId or id, name}]
 var turn_key := ""            # whose turn it is, as _fight_key gives it
 var fight_out := {}            # players left out of the next fight: user id -> true
-var fight_box: VBoxContainer   # the Turns panel's list: everyone here, In or Out
+var fight_box: VBoxContainer   # the Combat window's list: everyone here, In or Out
 var fight_buttons: Control     # Add / Take out selected, while a fight runs
 var fight_shown := ""          # what the list shows now (rebuilt when that changes)
 var turn_paused := false       # a fight here waits until players are back in this scene
 var turn_text := "Turn-based mode: off"
 
 # Textures and objects (step 9)
-var art_panel: PanelContainer
-var tex_scale: SpinBox
-var tex_turns := 0
-var tex_turn_button: Button
-var tex_tint: ColorPickerButton
 var tex_list: Array = []       # its items
-var tex_browser                # Paint panel: the texture list with tags (asset_browser.gd); a click picks the brush or the next sticker
 var tex_ids: Array = []        # every texture there is (built-in, library, the host's files)
 var tex_files: Array = []      # the host's Foundry texture files, for refilling the lists
-var prop_browser               # Objects panel: the object list with tags (asset_browser.gd)
 var prop_kind := "table"       # the kind the Objects tool places
 var prop_block: CheckBox       # Blocks movement: the next object, and the last placed or clicked one
 var prop_size: SpinBox
@@ -296,15 +273,16 @@ var prop_preview: Node3D
 var prop_preview_kind := ""
 var free_place := false        # Objects: Free place (G) instead of Lock to surface
 var free_h := 0.0              # Free place: height above the floor under the mouse ([ / ])
-var free_button: Button
+var free_buttons: Array = []   # the Free place switches (Select and Objects tools): one value
 var gizmo                      # dm_gizmo.gd: the Select tool's move / turn gizmo (null if its addon didn't load)
 var picker                     # picker.gd: what the mouse is on, for selection clicks and the outline before them
 var mount_pick: OptionButton   # Objects: which side touches the surface (kind's own, base, back, top)
 var _bounds_cache := {}        # kind -> its unscaled mesh bounds (AABB)
 var ceil_lines: MeshInstance3D # faint outline of the hidden ceiling an object hangs from
 var floor_mode_list: OptionButton  # Floor tool: squares, fill a walled area, fill empty ground
-var face_row: HFlowContainer   # Paint panel: buttons that paint one face of picked walls
-var picked_row: HFlowContainer # Paint panel: buttons that paint what Select picked
+var paint_row: HFlowContainer  # Selection: puts the Surfaces texture on what is picked
+var paint_button: Button
+var face_row: HFlowContainer   # Selection: ... on one side of picked walls
 var scope_list: OptionButton   # Paint reach: one square, whole wall, whole room, whole scene
 var box_from = null            # "Fill empty ground": where the drag began (Vector3)
 var box_mesh: MeshInstance3D   # its outline
@@ -323,11 +301,24 @@ var generator                  # dm_generator.gd: the Map generator panel
 var mixer: SoundMixer          # sound_mixer.gd: the Music & Ambience panel, and the Scene Mix panel
 var mix_player                 # set by main: plays the music and ambience everybody hears
 var fx_panel                   # dm_fx.gd: the Light & sound panel
-var prop_name: LineEdit        # name of the last placed or picked object (scripts and lights use it)
-var prop_named := -1           # which object prop_name edits
+var prop_named := -1           # the last placed or clicked object: Blocks movement counts for it too
 var builder                    # dm_builder.gd: Room, Line wall, Door, Roof, Select tools, sky
-var level_chip: Label          # top bar "Level n · +h m" (wired once the builder exists)
-var hide_above_button: Button  # top bar "Hide above" (dm_builder.gd hide_above)
+var level_chip: Label          # bottom line "Level n"
+var level_spin: SpinBox        # bottom line: its height in metres
+var hide_above_button: Button  # bottom line, and the other switches there: they only change the GM's own view
+var roofs_button: Button
+var fog_button: Button
+var icons_button: Button
+var dark_button: Button
+var through_button: Button
+var picked_walls_box: VBoxContainer  # Selection: what several picked walls share (dm_builder.gd)
+var thing_row: HFlowContainer  # Selection: what can be done with picked things
+var thing_buttons := {}        # Edit menu id -> its button there
+var door_button: Button
+var creature_box: VBoxContainer  # Selection: what can be done with picked creatures and characters
+var creature_play: VBoxContainer # ... the part for Play mode
+var creature_buttons := {}
+var many_box: VBoxContainer    # ... settings of several creatures at once
 var brush_spin: SpinBox        # brush size in squares
 var scatter_check: CheckBox    # Object tool scatters plants and things at random
 var scatter_last := Vector3(INF, 0, INF)
@@ -388,10 +379,14 @@ func _ready() -> void:
 	view.add_child(marker)
 	marker.setup(self)
 	_build_ui()
-	_build_inspect_ui()
-	_build_enemy_ui()
-	_build_trigger_ui()
 	_build_art_ui()
+	_build_play_ui()
+	_build_trigger_ui()
+	_build_inspect_ui()
+	brush_row = _build_brush_row()
+	tool_help = _label(tool_box, "")
+	tool_help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tool_help.modulate = Color(0.8, 0.85, 0.9)
 	picker = Picker.new()
 	picker.dm = self
 	add_child(picker)
@@ -408,26 +403,30 @@ func _ready() -> void:
 	else:
 		push_warning("dm_gizmo.gd could not be loaded: the Select tool has no gizmo.")
 	_wire_level_controls()
-	_fill_textures([])  # fills the Structure panel's texture list too
+	fx_panel = DmFx.new()
+	fx_panel.build_world(self, world_light)
+	fx_panel.build_light(tool_parts["light"])
+	fx_panel.build_sound(tool_parts["sound"])
+	fx_panel.sync()
+	_fill_textures([])
 	generator = DmGenerator.new()
 	generator.build(self, ui)
 	generator.panel.visible = false
 	panels.register(generator.panel, "dm.generator", "Generator", generator.panel.get_child(0).get_child(0))
-	panels.set_hint("dm.generator", "Scene mode")
 	mixer = SoundMixer.new()
 	mixer.live = mix_player
 	add_child(mixer)
-	mixer.build(self, _small_panel_box("dm.music_ambience", "Music & Ambience"))
-	panels.set_hint("dm.music_ambience", "Play mode")
-	mixer.build_scene(_small_panel_box("dm.scene_mix", "Scene Mix"))
+	var music := _small_panel_box("dm.music", "Music")
+	music_parts = {true: _part(music), false: _part(music)}
+	mixer.build(self, music_parts[false])
+	mixer.build_scene(music_parts[true])
 	mix_player.failed.connect(mixer.on_played.bind(false))
 	mix_player.started.connect(mixer.on_played.bind(true))
-	fx_panel = DmFx.new()
-	fx_panel.build(self, ui)
-	fx_panel.panel.visible = false
-	panels.register(fx_panel.panel, "dm.light_sound", "Light & Sound", fx_panel.panel.get_child(0).get_child(0))
-	panels.set_hint("dm.light_sound", "Scene mode")
+	for last in [brush_row, tool_help]:
+		tool_box.move_child(last, -1)  # under the tool's own settings
+	_wire_view_switches()
 	_tool_panels()
+	_show_tool_parts()
 	ui.visible = false
 	InputActions.on_changed(_refresh_keys)
 	_watch_panels()
@@ -438,6 +437,8 @@ func _ready() -> void:
 func _refresh_keys() -> void:
 	if keys_label != null:
 		keys_label.text = InputActions.help_text("gm_scene" if edit_mode else "gm_play")
+	if tool_help != null and builder != null:
+		_show_tool_parts()
 	for on in mode_buttons:
 		(mode_buttons[on] as Button).tooltip_text = _mode_tip(on)
 	if turn_button != null:
@@ -449,8 +450,8 @@ func _refresh_keys() -> void:
 func _mode_tip(scene: bool) -> String:
 	var k := InputActions.key_text("mode_switch")
 	if scene:
-		return "Edit the world: structure, paint, objects, light and sound, generator, sky and time. Changes save by themselves; players on this scene see them at once. (%s switches)" % k
-	return "Run the game: enemies, Foundry content, triggers, turns. (%s switches)" % k
+		return "Edit the world: structure, textures, objects, light and sound, triggers, sky and time. Changes save by themselves; players on this scene see them at once. (%s switches)" % k
+	return "Run the game: creatures, items, combat, music. (%s switches)" % k
 
 
 # A button's text: fmt with the key of action id, now and after any key change.
@@ -479,13 +480,13 @@ func activate(dm_name: String) -> void:
 	cam_glide = {}
 	painting = 0
 	_set_edit_mode(true)
-	_use_tool(tool)  # shows that tool's help and panels
 	_update_camera()
 	_status("Logged in as DM: " + dm_name)
+	_sync_view_switches()
 	if content != null:
 		content.refresh()  # fill the content browser's item list once
 	logic_root.visible = true
-	view.show_roofs(builder.show_roofs.button_pressed)  # the DM looks in from above
+	view.show_roofs(roofs_button.button_pressed)  # the DM looks in from above
 	view.show_marks(true)  # removed, phantom, invisible walls and so on
 	send.call({"type": "scene-list"})
 	send.call({"type": "enemy-types"})
@@ -559,9 +560,8 @@ func resume() -> void:
 	active = true
 	ui.visible = true
 	logic_root.visible = true
-	view.show_roofs(builder.show_roofs.button_pressed)
+	view.show_roofs(roofs_button.button_pressed)
 	view.show_marks(true)
-	_tool_panels()
 	_update_camera()
 
 
@@ -621,7 +621,7 @@ func on_message(msg: Dictionary) -> void:
 					next.call()
 			var errs = msg.get("errors", [])
 			if errs is Array and not errs.is_empty():
-				_status("Saved scene '%s', but %d trigger(s) won't run until fixed (see Triggers)." % [saved, errs.size()])
+				_status("Saved scene '%s', but %d trigger(s) won't run until fixed (Trigger zone tool)." % [saved, errs.size()])
 				trig_result.text = "\n".join(PackedStringArray(errs))
 			else:
 				_status("Saved scene '" + saved + "'." + (" Showing it to the players ..." if showing else ""))
@@ -642,7 +642,7 @@ func on_message(msg: Dictionary) -> void:
 			builder.sync_sky()
 			fx_panel.sync()
 			mixer.sync_scene()
-			view.show_roofs(builder.show_roofs.button_pressed)
+			view.show_roofs(roofs_button.button_pressed)
 			if content != null:
 				content.loot = []  # the last scene's; the rules bot sends this one's
 			sync_loot()
@@ -720,20 +720,18 @@ func on_message(msg: Dictionary) -> void:
 			if npc_dialog != null:
 				npc_dialog.on_message(msg)
 				if str(msg.get("type", "")) == "npc-created" and not npc_dialog.armed.is_empty():
+					_use_gm_tool("place")
 					_gm_status("Click the map to place %s (%s cancels)." % [str(npc_dialog.armed.get("name", "")), InputActions.key_text("cancel")])
-					_open_panel("dm.enemies")
 		"enemy-placed":
 			var ids = msg.get("ids", [])
 			if npc_dress == "?" and ids is Array and not ids.is_empty():
 				npc_dress = str(ids[0])
 		"enemy-types":
-			kinds = []
-			kind_list.clear()
+			var list := []
 			for k in msg.get("types", []):
 				if k is Dictionary:
-					kinds.append({"id": str(k.get("id", "")), "name": str(k.get("name", ""))})
-					kind_list.add_item(str(k.get("name", "")))
-			kind_list.add_item("(random kind, for Generate)")
+					list.append({"id": str(k.get("id", "")), "name": str(k.get("name", ""))})
+			content.set_kinds(list)
 		"attack-result":
 			var line := "%s > %s: %s" % [_side_name(msg.get("attacker")), _side_name(msg.get("target")),
 				("hit %d, HP %d" % [int(msg.get("damage", 0)), int(msg.get("hp", 0))]) if bool(msg.get("hit", false)) else "no hit"]
@@ -751,7 +749,6 @@ func on_message(msg: Dictionary) -> void:
 # A message that must not be missed, in Scene and Play mode alike.
 func show_note(text: String) -> void:
 	_status(text)
-	_gm_status(text)
 
 
 func show_error(text: String) -> void:
@@ -770,8 +767,6 @@ func show_error(text: String) -> void:
 		npc_dialog.on_error(text)
 	if npc_dress == "?":
 		npc_dress = ""
-	if content != null and content.panel.visible:
-		content.show_status(text)
 	if turn_label.text.ends_with("..."):  # a start/end that failed
 		turn_label.text = turn_text
 
@@ -781,69 +776,24 @@ func show_error(text: String) -> void:
 func _build_ui() -> void:
 	ui = CanvasLayer.new()
 	add_child(ui)
-	panel = PanelContainer.new()
-	panel.mouse_filter = Control.MOUSE_FILTER_STOP  # clicks on the panel don't paint
-	panel.position = Vector2(12, 12)
-	ui.add_child(panel)
-	var margin := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 12)
-	panel.add_child(margin)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 6)
-	margin.add_child(box)
-
 	_build_top_bar()
+	frame = DmFrame.new()
+	frame.build(self)
+	tool_box = _small_panel_box("dm.tool", "Tool settings")
 
-	# ---- Scene layer ----
-	build_box = VBoxContainer.new()
-	build_box.add_theme_constant_override("separation", 6)
-	box.add_child(build_box)
-	var srow := HBoxContainer.new()
-	build_box.add_child(srow)
-	InputActions.bind_text(_button(srow, "Group", func(): builder.lock_selection()), "tooltip_text", "Lock the picked things together: picking one picks all ({group}).")
-	InputActions.bind_text(_button(srow, "Ungroup", func(): builder.unlock_selection()), "tooltip_text", "Undo Group for the picked things ({ungroup}).")
-	InputActions.bind_text(_button(srow, "Delete", func(): builder.delete_selection()), "tooltip_text", "Delete the picked things ({delete}).")
-	_button(srow, "Attach", _on_edit_menu.bind(10)).tooltip_text = "Attach the picked objects to the one picked last (Shift+click adds): they then move, turn, resize, copy and delete with it."
-	_button(srow, "Detach", _on_edit_menu.bind(11)).tooltip_text = "Detach the picked objects from what they are attached to."
-	build_box.add_child(HSeparator.new())
-	var open_row := HFlowContainer.new()
-	build_box.add_child(open_row)
-	for o in [["dm.structure", "Structure"], ["dm.paint", "Paint"], ["dm.objects", "Objects"], ["dm.light_sound", "Light & Sound"],
-			["dm.scene_mix", "Scene Mix"], ["dm.generator", "Generator"], ["dm.world", "World"]]:
-		var id: String = o[0]
-		_button(open_row, o[1], func(): _open_panel(id)).tooltip_text = "Show the %s panel (in one of windows 2-4)." % o[1]
-
-	# ---- Play layer ----
-	play_box = VBoxContainer.new()
-	play_box.add_theme_constant_override("separation", 6)
-	box.add_child(play_box)
-	tool_row(play_box, [
-		["gm", "Select", "Select, move and command enemies (see Enemies). " + InputActions.key_text("cancel") + " always comes back here."]])
-	tool_buttons["gm"].pressed.connect(func(): _use_gm_tool("select"))
-	var prow := HFlowContainer.new()
-	play_box.add_child(prow)
-	_button(prow, "New NPC...", _open_npc_dialog).tooltip_text = "Make a friendly or neutral NPC: name, type, attitude, model; then click the map to place it and dress it."
-	for o in [["dm.enemies", "Enemies"], ["dm.content", "Content"], ["dm.triggers", "Triggers"], ["dm.turns", "Turns"], ["dm.music_ambience", "Music & Ambience"]]:
-		var id: String = o[0]
-		_button(prow, o[1], func(): _open_panel(id)).tooltip_text = "Show the %s panel." % o[1]
-
-	status_label = _label(box, "")
-	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status_label.custom_minimum_size = Vector2(220, 0)
-	panels.register(panel, "dm.main", "Main", box)
-
-	# Turn-based mode (bottom left)
-	box = _small_panel(Control.PRESET_BOTTOM_LEFT)
+	# Combat: turn-based mode, who is in it, and the attacks so far.
+	var box := _small_panel_box("dm.combat", "Combat")
 	turn_label = _label(box, "Turn-based mode: off")
 	turn_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	turn_label.custom_minimum_size = Vector2(220, 0)
-	var trow := HBoxContainer.new()
+	var trow := HFlowContainer.new()
 	box.add_child(trow)
 	turn_button = _button(trow, "Start turn-based (%s)" % InputActions.key_text("turn_toggle"), _on_turn_toggle)
 	turn_button.tooltip_text = "Everyone acts in Foundry's combat order, with limited movement per turn. %s toggles." % InputActions.key_text("turn_toggle")
 	_keys_text(_button(trow, "", _on_turn_next), "Next turn (%s)", "turn_next").tooltip_text = "End the current turn and pass to the next in order."
-	_label(box, "Who is in the fight (In / Out, any time)").tooltip_text = "Starts with the players and the creatures you have selected on the map."
+	var who := _label(box, "WHO IS IN THE FIGHT")
+	who.add_theme_font_size_override("font_size", 12)
+	who.mouse_filter = Control.MOUSE_FILTER_STOP
+	who.tooltip_text = "In or Out, any time. Starts with the players and the creatures you have selected on the map."
 	fight_box = VBoxContainer.new()
 	fight_box.add_theme_constant_override("separation", 0)
 	box.add_child(fight_box)
@@ -852,66 +802,67 @@ func _build_ui() -> void:
 	_button(fight_buttons, "Add selected", _on_fight_selected.bind(true)).tooltip_text = "Put everyone selected on the map in the fight."
 	_button(fight_buttons, "Take out selected", _on_fight_selected.bind(false)).tooltip_text = "Take everyone selected on the map out of the fight. They move and act freely again."
 	fight_buttons.visible = false
-	var rules_row := HBoxContainer.new()
+	var rules_row := HFlowContainer.new()
 	box.add_child(rules_row)
 	rule_buttons["partyInitiative"] = _button(rules_row, "Initiative: party d6", func():
 		send.call({"type": "initiative-mode", "mode": "party" if initiative == "individual" else "individual"}))
 	rule_buttons["partyInitiative"].tooltip_text = "Click to switch. Party d6: one roll each round for which side starts it; the first player to press the button makes it. Individual d20: every player rolls d20 + Agility for their own character once, when the fight starts. Counts from the next fight on."
 	rule_buttons["misery"] = _button(rules_row, "Misery check", func(): send.call({"type": "misery"}))
 	rule_buttons["misery"].tooltip_text = "Foundry's daily misery roll, kept on the world's misery tracker (its die is set there)."
-	panels.register(box.get_parent().get_parent(), "dm.turns", "Turns", box)
-	panels.set_hint("dm.turns", "Play mode")
+	box.add_child(HSeparator.new())
+	_label(box, "ATTACKS SO FAR").add_theme_font_size_override("font_size", 12)
+	log_list = ItemList.new()
+	log_list.custom_minimum_size = Vector2(200, 150)
+	log_list.focus_mode = Control.FOCUS_NONE
+	log_list.tooltip_text = "What happened in this scene, newest last."
+	box.add_child(log_list)
+	_button(box, "Undo the picked attack", _on_undo_attack).tooltip_text = "Pick an attack in the list; the hit points it took come back."
 
-	# Keys (bottom right)
-	box = _small_panel(Control.PRESET_CENTER_BOTTOM)
+	box = _small_panel_box("dm.keys", "Keys")
 	keys_label = _label(box, "")
-	panels.register(box.get_parent().get_parent(), "dm.keys", "Keys", box)
+	keys_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+	box_rect = ColorRect.new()
+	box_rect.color = Color(0.3, 0.8, 1.0, 0.2)
+	box_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box_rect.visible = false
+	ui.add_child(box_rect)
 
 
-# A row of tool buttons (all tools share one group: one tool at a time).
-func tool_row(parent: Node, tools: Array) -> HFlowContainer:
-	var row := HFlowContainer.new()
-	parent.add_child(row)
-	for t in tools:
-		var b := Button.new()
-		b.text = t[1]
-		b.tooltip_text = t[2]
-		b.toggle_mode = true
-		b.button_group = tool_group
-		b.focus_mode = Control.FOCUS_NONE
-		var id: String = t[0]
-		b.pressed.connect(func(): _set_tool(id))
-		row.add_child(b)
-		tool_buttons[id] = b
-	return row
+# The bottom line's switches, once the parts they work on exist.
+func _wire_view_switches() -> void:
+	roofs_button.toggled.connect(func(on: bool): view.show_roofs(on))
+	dark_button.toggled.connect(func(on: bool):
+		view.fx.preview_dark = on
+		view.fx.apply_env())
+	through_button.toggled.connect(func(on: bool): picker.ignore_surfaces = on)
+	for s in [[fog_button, "show_gm_fog"], [icons_button, "show_fx_icons"]]:
+		var key: String = s[1]
+		(s[0] as Button).toggled.connect(func(on: bool):
+			if set_setting.is_valid():
+				set_setting.call(key, on))
 
 
-# A Brush size row for a panel whose tools paint with the brush (Structure,
-# Objects, Triggers). Each panel has its own control; all show and set one size.
-func _brush_row(parent: Node) -> void:
+# Fog and Icons are Settings too: they follow what is set there.
+func _sync_view_switches() -> void:
+	fog_button.set_pressed_no_signal(bool(_setting("show_gm_fog", true)))
+	icons_button.set_pressed_no_signal(bool(_setting("show_fx_icons", true)))
+
+
+# How many squares the brush covers, for the tools that paint with it.
+func _build_brush_row() -> HBoxContainer:
 	var row := HBoxContainer.new()
-	parent.add_child(row)
+	tool_box.add_child(row)
 	_label(row, "Brush size")
-	var s := SpinBox.new()
-	s.min_value = 1
-	s.allow_greater = true
-	s.value = brush_spin.value if brush_spin != null else 1
-	s.tooltip_text = "How many squares across the brush paints (floor and roof tiles, trigger zones); the area for scattering objects."
-	s.get_line_edit().focus_mode = Control.FOCUS_CLICK
-	s.value_changed.connect(func(v: float):
-		for o in brush_spins:
-			if o != s:
-				(o as SpinBox).set_value_no_signal(v))
-	row.add_child(s)
-	brush_spins.append(s)
-	if brush_spin == null:
-		brush_spin = s  # the size the tools read
+	row.add_child(brush_spin)
+	return row
 
 
 # A plain panel with a title, registered with the panel manager; returns its box.
 func _small_panel_box(id: String, title: String) -> VBoxContainer:
 	var p := PanelContainer.new()
 	p.mouse_filter = Control.MOUSE_FILTER_STOP
+	p.visible = false
 	ui.add_child(p)
 	var margin := MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
@@ -921,22 +872,14 @@ func _small_panel_box(id: String, title: String) -> VBoxContainer:
 	box.add_theme_constant_override("separation", 5)
 	margin.add_child(box)
 	panels.register(p, id, title, box)
-	panels.set_hint(id, "Scene mode")
 	return box
 
 
-# A Main panel button: bring that panel up (window 1 shows it).
-func _open_panel(id: String) -> void:
-	panels.set_wanted(id, true)
-	panels.context(id)
+# ---------------- The Selection window ----------------
 
-
-# ---------------- Window 1: what is selected ----------------
-
-var inspect_name: Label
+var inspect_none: Label           # "Nothing is picked..."
 var inspect_type: Label
 var inspect_pos: Label
-var inspect_key := ""             # the selection window 1 last showed
 const INSPECTOR := "res://addons/object-inspector/scripts/inspector.gd"  # MIT, changed for this game
 const INSPECT_HELPER := "res://addons/object-inspector/scripts/property_helper.gd"
 var inspect_ui                    # the add-on's Inspector: fields for the one selected thing (null if it didn't load)
@@ -959,23 +902,12 @@ var inspect_style := ["", ""]     # the wall style last looked up, and for what 
 
 
 func _build_inspect_ui() -> void:
-	var p := PanelContainer.new()
-	p.mouse_filter = Control.MOUSE_FILTER_STOP
-	ui.add_child(p)
-	var margin := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 10)
-	p.add_child(margin)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 5)
-	margin.add_child(box)
-	inspect_name = _label(box, "Nothing selected")
-	inspect_name.add_theme_font_size_override("font_size", 18)
+	var box := _small_panel_box("dm.selection", "Selection")
+	inspect_none = _label(box, "Nothing is picked. Click something on the map with the Select tool.")
 	inspect_type = _label(box, "")
 	inspect_pos = _label(box, "")
-	for l in [inspect_name, inspect_type, inspect_pos]:
+	for l in [inspect_none, inspect_type, inspect_pos]:
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l.custom_minimum_size = Vector2(240, 0)
 	var script = load(INSPECTOR)
 	if script is GDScript and script.can_instantiate():
 		inspect_ui = script.new()
@@ -985,14 +917,103 @@ func _build_inspect_ui() -> void:
 		inspect_ui.visible = false
 		box.add_child(inspect_ui)
 	else:
-		push_warning("The object-inspector add-on could not be loaded: window 1 has no fields.")
+		push_warning("The object-inspector add-on could not be loaded: the Selection window has no fields.")
 	inspect_links = VBoxContainer.new()
 	inspect_links.visible = false
 	box.add_child(inspect_links)
-	panels.register(p, "dm.selection", "Selection", box, false)
+	picked_walls_box = _part(box)
+	door_button = _button(box, "Open / close it now", func():
+		var d := _picked_door()
+		if d >= 0:
+			var key := view.door_key(d)
+			send.call({"type": "door-use", "key": key, "open": not view.door_open.has(key)}))
+	door_button.tooltip_text = "Opens or closes this door for the players, when they are on this scene."
+	paint_row = HFlowContainer.new()
+	box.add_child(paint_row)
+	paint_button = _button(paint_row, "Paint it", _paint_selection)
+	paint_button.clip_text = true
+	paint_button.custom_minimum_size = Vector2(170, 0)
+	paint_button.tooltip_text = "Puts the texture of the Surfaces tool (pick one in the Library) on everything picked: walls on all their sides, rooms on their floor, objects all over; stickers get it as their picture."
+	paint_look.changed.connect(_show_paint_button)
+	_show_paint_button()
+	face_row = HFlowContainer.new()  # dm_builder.gd adds a button per side
+	box.add_child(face_row)
+	_label(face_row, "Only one side")
+	thing_row = HFlowContainer.new()
+	box.add_child(thing_row)
+	for it in [[4, "Duplicate"], [5, "Delete"], [7, "Group"], [8, "Ungroup"], [10, "Attach"], [11, "Detach"]]:
+		var b := _button(thing_row, it[1], _on_edit_menu.bind(it[0]))
+		for e in EDIT_ITEMS:
+			if e[0] == it[0]:
+				InputActions.bind_text(b, "tooltip_text", e[3] + (" ({%s})" % e[2] if e[2] != "" else ""))
+		thing_buttons[it[0]] = b
+	_build_creature_box(box)
 
 
-# Window 1's fields for selection entry r ({} = nothing, or several things).
+func _show_paint_button() -> void:
+	paint_button.text = "Paint it: " + (Textures.label(paint_look.id) if paint_look.id != "" else "no texture")
+
+
+# The one door that is picked, or -1.
+func _picked_door() -> int:
+	if edit_mode and builder.sel.size() == 1 and builder.sel[0]["t"] == "door":
+		var i := int(builder.sel[0]["i"])
+		if i < view.doors.size() and str(view.door_info[i]["k"]) != "gap":
+			return i
+	return -1
+
+
+# Shows what can be done with what is picked, and nothing else (every frame).
+func _show_selection_parts() -> void:
+	var things: Array = builder.sel if edit_mode else []
+	var ids := selection.filter(func(i): return enemies.has(i))
+	var who: bool = things.is_empty() and (not ids.is_empty() or others.has(selected_player))
+	inspect_none.visible = things.is_empty() and not who
+	thing_row.visible = not things.is_empty()
+	if thing_row.visible:
+		var props := 0
+		var hung := false
+		var grouped := false
+		var paints := false
+		for t in things:
+			if t["t"] == "prop" and view.props.has(t["i"]):
+				props += 1
+				hung = hung or int(view.props[t["i"]].get("p", 0)) != 0
+			grouped = grouped or builder._group_of(t) != 0
+			paints = paints or t["t"] in ["seg", "room", "edge", "line", "end", "prop", "sticker"]
+		thing_buttons[7].disabled = things.size() < 2
+		thing_buttons[8].disabled = not grouped
+		thing_buttons[10].disabled = props < 2
+		thing_buttons[11].disabled = not hung
+		paint_row.visible = paints
+	else:
+		paint_row.visible = false
+		face_row.visible = false
+		picked_walls_box.visible = false
+	if thing_row.visible:
+		picked_walls_box.visible = true  # dm_builder.gd shows its parts
+	door_button.visible = _picked_door() >= 0
+	creature_box.visible = who
+	if not who:
+		return
+	creature_play.visible = not edit_mode
+	many_box.visible = ids.size() > 1
+	sel_label.visible = ids.size() > 1
+	if ids.size() > 1 and enemies.has(selected_id):
+		var en: Dictionary = enemies[selected_id]
+		sel_label.text = "Stats and abilities of %s, %d/%d HP%s:" % [en["name"], int(en["hp"]), int(en["max_hp"]), " (dead)" if en["dead"] else ""]
+	var alive: bool = ids.any(func(i): return not enemies[i]["dead"])
+	attack_button.disabled = not alive
+	for rule in ["morale", "reaction"]:
+		rule_buttons[rule].disabled = ids.is_empty()
+	creature_buttons["play"].disabled = ids.size() > 1
+	creature_buttons["copy"].disabled = ids.is_empty()
+	creature_buttons["look"].disabled = ids.size() != 1
+	creature_buttons["model"].disabled = ids.is_empty()
+	creature_buttons["delete"].disabled = ids.is_empty() and not bool(others.get(selected_player, {}).get("away", false))
+
+
+# Selection's fields for entry r ({} = nothing, or several things).
 func _inspect_fill(r: Dictionary) -> void:
 	_inspect_settle_step(false)
 	if inspect_ui == null:
@@ -1010,7 +1031,7 @@ func _inspect_fill(r: Dictionary) -> void:
 	elif not r.is_empty():
 		made = _inspect_shape(r)
 		if r["t"] == "zone" and trig_index != int(r["i"]):
-			_select_trigger(int(r["i"]))  # the Triggers panel shows the same one
+			_select_trigger(int(r["i"]))  # the Trigger zone tool shows the same one
 	_inspect_show_links(int(r["i"]) if made.begins_with("prop:") else -1, str(r["i"]) if str(r.get("t", "")) == "char" else "",
 			int(r["i"]) if str(r.get("t", "")) == "sticker" else -1)
 	if made == inspect_made:
@@ -1033,6 +1054,8 @@ func _inspect_fill(r: Dictionary) -> void:
 		for c in h.get_controls():
 			if c is BaseButton:
 				c.focus_mode = Control.FOCUS_NONE
+			if c is OptionButton:
+				c.fit_to_longest_item = false  # long names don't widen the window
 			if c is TextEdit:
 				c.focus_mode = Control.FOCUS_CLICK
 				c.custom_minimum_size.y = 200
@@ -1063,7 +1086,7 @@ func _inspect_fill(r: Dictionary) -> void:
 			spin.value_changed.connect(func(_v): done.call_deferred())
 
 
-# The one thing window 1 shows: the only one selected or, when it is locked
+# The one thing Selection shows: the only one selected or, when it is locked
 # together with others (Group), the one that was clicked. {} = none.
 func _inspect_one() -> Dictionary:
 	if builder.sel.size() == 1:
@@ -1138,7 +1161,7 @@ func _inspect_object(id: int):
 		for k in ids.size():
 			titles.append("%s:%d" % [Textures.label(ids[k]).replace(",", " ").replace(":", " ") if k > 0 else "Original look", k])
 		add.call("Texture", TYPE_INT, "t", func(): return maxi(0, ids.find((o.call().get("spec", {}) as Dictionary).get("t", ""))),
-				"What its surface looks like. Your own pictures: Paint panel > From my computer.", PROPERTY_HINT_ENUM, ",".join(titles))
+				"What its surface looks like. Your own pictures: Library > From my computer.", PROPERTY_HINT_ENUM, ",".join(titles))
 		p.set_meta("textures", ids)
 		if now != "" or Props.KINDS.has(kind):  # an imported model's own look has no scale, turn or tint
 			add.call("Texture scale", TYPE_FLOAT, "s", func(): return float(spec.call().get("s", 1.0)), "How many metres one copy of the picture covers.")
@@ -1166,7 +1189,7 @@ func _inspect_object_spec(o: Dictionary) -> Dictionary:
 	return Props.default_spec(str(o["kind"]), "a") if Props.KINDS.has(str(o.get("kind", ""))) else {"t": "", "s": 1.0, "r": 0, "c": "ffffff"}
 
 
-# One field of object id changed in window 1.
+# One field of object id changed in Selection.
 func _inspect_object_set(id: int, key: String, v) -> void:
 	if not view.props.has(id):
 		return
@@ -1237,7 +1260,7 @@ func _inspect_rename(id: int, to: String) -> void:
 
 # An object's parent and children: click one to select it. id -1 = none.
 func _inspect_show_links(id: int, who := "", sticker := -1) -> void:
-	var key := who if sticker < 0 else "sticker:%d" % sticker  # a creature's id: buttons for its body and clothes
+	var key := who if sticker < 0 else "sticker:%d" % sticker
 	var parent := -1
 	var children: Array = []
 	if id >= 0:
@@ -1249,13 +1272,10 @@ func _inspect_show_links(id: int, who := "", sticker := -1) -> void:
 	if key == inspect_links_key:
 		return
 	inspect_links_key = key
-	inspect_links.visible = id >= 0 or who != "" or sticker >= 0
+	inspect_links.visible = id >= 0 or sticker >= 0
 	for c in inspect_links.get_children():
 		inspect_links.remove_child(c)
 		c.queue_free()
-	if who != "":
-		_button(inspect_links, "Body / outfit...", _on_edit_look).tooltip_text = "Dress it in the character editor: body, outfit, colours, items. Saved on it for everyone."
-		_button(inspect_links, "Back to model", _on_reset_look).tooltip_text = "Drop its own look: it shows the model it was placed with again."
 	if sticker >= 0:
 		stickers_ui.order_buttons(inspect_links, sticker)
 	if id < 0:
@@ -1413,7 +1433,7 @@ func _inspect_light(i: int):
 	return p
 
 
-# One field of light i changed in window 1.
+# One field of light i changed in Selection.
 func _inspect_light_set(i: int, key: String, v) -> void:
 	if i >= view.lights.size():
 		return
@@ -1469,7 +1489,7 @@ func _inspect_thing(r: Dictionary):
 	var add := func(title: String, type: int, getter: Callable, setter: Callable, tip: String, hint := PROPERTY_HINT_NONE, hint_text := "") -> void:
 		var change := func(v): _inspect_edit(title.to_lower(), "%s:%s:%s" % [r["t"], r["i"], title], func():
 			setter.call(v)
-			builder._sync_controls()  # the Structure panel's controls show the new values too
+			builder._sync_controls()  # (the settings several walls share)
 			builder._sync_piece()
 			builder._show_marks())
 		p.add_property(title, type, setter if r["t"] == "char" else change, getter, tip, hint, hint_text)
@@ -1564,7 +1584,7 @@ func _inspect_texture(add: Callable, title: String, none: String, get_spec: Call
 		spec[k] = v
 		set_spec.call(spec if spec["t"] != "" else {})
 	add.call(title, TYPE_INT, func(): return maxi(0, ids.find(get_spec.call().get("t", ""))), func(v): change.call("t", ids[clampi(int(v), 0, ids.size() - 1)]),
-			"Your own pictures: Paint panel > From my computer.", PROPERTY_HINT_ENUM, _inspect_enum(ids.map(func(id): return Textures.label(id) if id != "" else none)))
+			"Your own pictures: Library > From my computer.", PROPERTY_HINT_ENUM, _inspect_enum(ids.map(func(id): return Textures.label(id) if id != "" else none)))
 	if now == "":
 		return
 	add.call(title + " scale", TYPE_FLOAT, func(): return float(get_spec.call().get("s", 1.0)), func(v): change.call("s", maxf(0.01, snappedf(v, 0.01))),
@@ -1647,7 +1667,7 @@ func _inspect_room(add: Callable, i: int) -> void:
 		view.request_rebuild(), "Takes floor and walls away here instead of adding them.")
 	add.call("Roof", TYPE_BOOL, func(): return bool(it.call()["roof"]), func(v):
 		it.call()["roof"] = v
-		view.request_rebuild(), "Players see it; you only with \"Show roofs to me\" ticked.")
+		view.request_rebuild(), "Players see it; you only with Roofs on (bottom of the screen).")
 	for part in [["Floor texture", "f"], ["Roof texture", "r"]]:
 		if part[1] == "f" or it.call()["roof"]:
 			_inspect_texture(add, part[0], "Plain", func(): return it.call()[part[1]], func(spec):
@@ -1992,7 +2012,7 @@ func _inspect_floor(add: Callable, r: Dictionary) -> void:
 		if v:
 			view.add_roof(x, z)
 		else:
-			view.remove_roof(x, z), "Players see it; you only with \"Show roofs to me\" ticked.")
+			view.remove_roof(x, z), "Players see it; you only with Roofs on (bottom of the screen).")
 	if view.roofs.has(key):
 		_inspect_texture(add, "Roof texture", "Plain", func(): return view.roofs.get(key, {}).get("spec", {}), func(spec):
 			view.remove_roof(x, z)
@@ -2040,10 +2060,10 @@ func _inspect_logic(add: Callable, r: Dictionary) -> void:
 			for c in triggers[i]["cells"]:
 				cells["%d,%d" % [int(str(c).get_slice(",", 0)) + by.x, int(str(c).get_slice(",", 1)) + by.y]] = true
 			triggers[i]["cells"] = cells
-			_refresh_trigger_ui(), "The zone's first square: the whole zone moves. The Trigger tool paints its squares.")
+			_refresh_trigger_ui(), "The zone's first square: the whole zone moves. The Trigger zone tool paints its squares.")
 	add.call("Script", TYPE_STRING, func(): return str(triggers[i]["script"]), func(v):
 		triggers[i]["script"] = str(v)
-		_refresh_trigger_ui(), "What happens, line by line. The Triggers panel has examples and checks it.", PROPERTY_HINT_MULTILINE_TEXT)
+		_refresh_trigger_ui(), "What happens, line by line. The Trigger zone tool has examples and checks it.", PROPERTY_HINT_MULTILINE_TEXT)
 
 
 # A creature. Foundry keeps it, not the scene: each change goes there at once
@@ -2127,7 +2147,6 @@ func _inspect_settle_step(at_once: bool) -> void:
 # Runs every frame, so every way the selection can change (click, box, Shift,
 # select all, undo, paste, delete) and every move shows at once.
 func _inspect_refresh() -> void:
-	var key := ""
 	var info := {}
 	var one := {}
 	if edit_mode:
@@ -2135,36 +2154,29 @@ func _inspect_refresh() -> void:
 		if not builder.sel.is_empty():
 			if not selection.is_empty() or selected_player != "":
 				_set_selection([])  # Scene mode: things or a character, not both
-			key = str(builder.sel)
 			one = _inspect_one()
-			info = _inspect_info(one) if not one.is_empty() else {"name": "%d things selected" % builder.sel.size()}
+			info = _inspect_info(one) if not one.is_empty() else {"name": ("%d things" % builder.sel.size() if builder.sel.size() > 1 else "1 thing")}
 			if not one.is_empty() and builder.sel.size() > 1:
 				info["type"] = "%s, locked together with %d more" % [info.get("type", ""), builder.sel.size() - 1]
 	if info.is_empty():
 		var ids := selection.filter(func(i): return enemies.has(i))
 		if ids.size() > 1:
-			key = str(ids)
-			info = {"name": "%d characters selected" % ids.size()}
+			info = {"name": "%d characters" % ids.size()}
 		elif ids.size() == 1:
 			var en: Dictionary = enemies[ids[0]]
-			key = "enemy:" + str(ids[0])
 			info = {"name": str(en.get("name", "?")), "type": "Creature", "pos": (en["node"] as Node3D).global_position}
 			one = {"t": "char", "i": str(ids[0])}
 		elif selected_player != "" and others.has(selected_player):
 			var pl: Dictionary = others[selected_player]
-			key = "player:" + selected_player
 			info = {"name": str(pl.get("name", "?")), "type": "Player character", "pos": (pl["node"] as Node3D).global_position}
-	if key != inspect_key:
-		inspect_key = key
-		if key != "":
-			panels.open_auto()
-	inspect_name.text = str(info.get("name", "Nothing selected"))
+	panels.set_heading("dm.selection", "Selection" + (": " + str(info["name"]) if info.has("name") else ""))
 	inspect_type.text = "Type: " + str(info["type"]) if info.has("type") else ""
 	inspect_type.visible = inspect_type.text != ""
 	inspect_pos.text = "Position: X %.2f   Y %.2f   Z %.2f" % [info["pos"].x, info["pos"].y, info["pos"].z] if info.has("pos") else ""
 	if info.has("with"):
 		inspect_pos.text = "Moves with " + str(info["with"])
 	_inspect_fill(one)
+	_show_selection_parts()
 	inspect_pos.visible = inspect_pos.text != "" and (inspect_made == "" or info.has("with"))
 
 
@@ -2276,23 +2288,6 @@ func _show_pick(r: Dictionary) -> void:
 		_gm_status("Player: %s   (Play as plays this character)" % str(others[r["i"]].get("name", "?")))
 
 
-func _small_panel(corner: int) -> VBoxContainer:
-	var p := PanelContainer.new()
-	p.mouse_filter = Control.MOUSE_FILTER_STOP
-	p.set_anchors_and_offsets_preset(corner, Control.PRESET_MODE_MINSIZE, 12)
-	p.grow_horizontal = Control.GROW_DIRECTION_BOTH if corner == Control.PRESET_CENTER_BOTTOM else Control.GROW_DIRECTION_END
-	p.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	ui.add_child(p)
-	var margin := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 10)
-	p.add_child(margin)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 5)
-	margin.add_child(box)
-	return box
-
-
 func _label(parent: Node, text: String) -> Label:
 	var l := Label.new()
 	l.text = text
@@ -2313,29 +2308,12 @@ func _status(text: String) -> void:
 	status_label.text = text
 
 
-# Something was picked. Only Select and Paint change the cursor here;
-# picking a thing to build just remembers it.
+# A Scene tool was picked. In Play mode it is only remembered for later.
 func _set_tool(id: String) -> void:
-	if id in PLAY_TOOLS:
+	if edit_mode:
 		_use_tool(id)
-	elif id in ["select", "paint"]:
-		_set_cursor(id)
 	else:
-		# Picking a tool activates it at once: Place is implied (ui-rules rule 5, job J4).
-		build_item = id
-		if not edit_mode:
-			cursor = "place"  # Play mode: the tool is ready when Scene mode comes back
-			return
-		_set_cursor("place")
-
-
-func _set_cursor(c: String) -> void:
-	cursor = c
-	if cursor_buttons.has(c):
-		cursor_buttons[c].button_pressed = true
-	if c != "place" and no_tool_button != null:
-		no_tool_button.button_pressed = true  # no tool button looks active under Select or Paint
-	_use_tool(build_item if c == "place" else c)
+		build_tool = id
 
 
 # Ctrl+wheel (Scene mode): turns 15°. Objects tool: the object under the mouse
@@ -2361,8 +2339,8 @@ func _screen_down_right() -> Vector2:
 	return Vector2(roundf(v.x), roundf(v.z))
 
 
-# Scene mode keys (ui-rules rule 8): 1 / 2 / 3 pick the Select, Place or Paint
-# cursor; PgUp / PgDn build one storey up or down; Ctrl+A / Ctrl+C / Ctrl+V /
+# Scene mode keys (ui-rules rule 8): 1 / 2 / 3 pick Select, the last placing tool
+# or Surfaces; PgUp / PgDn build one storey up or down; Ctrl+A / Ctrl+C / Ctrl+V /
 # Ctrl+D are the selection set (job J5; they leave the tool on Select). The
 # caller checks the mode and the typing guard.
 func _scene_keys(event: InputEvent) -> bool:
@@ -2388,9 +2366,9 @@ func _scene_keys(event: InputEvent) -> bool:
 		builder.duplicate_selection(_screen_down_right())
 		undo_commit()
 		return true
-	for c in ["select", "place", "paint"]:
-		if event.is_action_pressed("cursor_" + c):
-			_set_cursor(c)
+	for k in [["cursor_select", "select"], ["cursor_place", build_item], ["cursor_paint", "paint"]]:
+		if event.is_action_pressed(k[0]):
+			_set_tool(k[1])
 			return true
 	if tool in ["objects", "select"] and event.is_action_pressed("free_place", false, true):
 		_set_free_place(not free_place)
@@ -2412,29 +2390,27 @@ func _scene_keys(event: InputEvent) -> bool:
 	return false
 
 
-# The GM's top bar, always on screen: Scene / Play, the Scene mode cursors,
-# the File menu and the title (the scene being edited).
-# The top bar is built before the builder: connect its level controls afterwards.
+# The bottom line is built before the builder: its level number follows afterwards.
 func _wire_level_controls() -> void:
 	var lchip_text := func():
 		var storey: float = builder.height_spin.value + 0.5
-		level_chip.text = "Level %d · +%s m" % [roundi(builder.level_spin.value / storey), str(snappedf(builder.level_spin.value, 0.1))]
+		level_chip.text = "Level %d" % roundi(builder.level_spin.value / storey)
 	builder.level_spin.value_changed.connect(func(_v): lchip_text.call())
 	builder.height_spin.value_changed.connect(func(_v): lchip_text.call())
 	lchip_text.call()
 
 
+# The GM's top bar, always on screen: Scene / Play, the menus, the scene being
+# edited, and where the players are.
 func _build_top_bar() -> void:
-	var bar := PanelContainer.new()
-	bar.mouse_filter = Control.MOUSE_FILTER_STOP
-	bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 8)
-	bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	ui.add_child(bar)
-	var rows := VBoxContainer.new()
-	bar.add_child(rows)
+	top_bar = PanelContainer.new()
+	top_bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	top_bar.add_theme_stylebox_override("panel", DmFrame.box_style())
+	top_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	ui.add_child(top_bar)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
-	rows.add_child(row)
+	top_bar.add_child(row)
 	var mgroup := ButtonGroup.new()
 	for m in [[true, "Scene"], [false, "Play"]]:
 		var mb := Button.new()
@@ -2443,59 +2419,21 @@ func _build_top_bar() -> void:
 		mb.toggle_mode = true
 		mb.button_group = mgroup
 		mb.focus_mode = Control.FOCUS_NONE
+		mb.custom_minimum_size = Vector2(64, 0)
+		var lit := DmFrame.box_style(CHIP_AMBER)
+		lit.set_corner_radius_all(3)
+		for state in ["pressed", "hover_pressed"]:
+			mb.add_theme_stylebox_override(state, lit)
+		for col in ["font_pressed_color", "font_hover_pressed_color"]:
+			mb.add_theme_color_override(col, Color(0.08, 0.08, 0.08))
 		var on: bool = m[0]
 		mb.pressed.connect(func(): _set_edit_mode(on))
 		row.add_child(mb)
 		mode_buttons[on] = mb
-	cursor_bar = HBoxContainer.new()
-	row.add_child(cursor_bar)
-	cursor_bar.add_child(VSeparator.new())
-	var group := ButtonGroup.new()
-	for c in [["select", "Select", "Select ({cursor_select}): pick, move, turn, group and delete. {cancel} comes back here."],
-			["place", "Place", "Place ({cursor_place}): use the last tool you picked in a side panel (picking a tool switches here). Right click removes."],
-			["paint", "Paint", "Paint ({cursor_paint}): paint walls, floors and objects with their textures. Right click copies."]]:
-		var b := _button(cursor_bar, c[1], _set_cursor.bind(c[0]))
-		InputActions.bind_text(b, "tooltip_text", c[2])
-		b.toggle_mode = true
-		b.button_group = group
-		cursor_buttons[c[0]] = b
-	cursor_buttons[cursor].button_pressed = true
-	no_tool_button = Button.new()
-	no_tool_button.toggle_mode = true
-	no_tool_button.button_group = tool_group
-	no_tool_button.visible = false
-	no_tool_button.focus_mode = Control.FOCUS_NONE
-	cursor_bar.add_child(no_tool_button)
-	# Levels (docs/standards-audit.md 1.8): the arrows step one storey like
-	# PgDn / PgUp, the chip names the level.
-	cursor_bar.add_child(VSeparator.new())
-	InputActions.bind_text(_button(cursor_bar, "▼", func(): builder.step_level(-1)), "tooltip_text", "One storey down ({level_down}).")
-	var lchip := _label(cursor_bar, "")
-	lchip.mouse_filter = Control.MOUSE_FILTER_STOP  # for its tooltip
-	lchip.tooltip_text = "The level you build on and look at. The exact height is in the Structure panel (Build at height)."
-	InputActions.bind_text(_button(cursor_bar, "▲", func(): builder.step_level(1)), "tooltip_text", "One storey up ({level_up}).")
-	level_chip = lchip
-	var above := Button.new()
-	above.text = "Hide above"
-	above.toggle_mode = true
-	above.focus_mode = Control.FOCUS_NONE
-	above.tooltip_text = "Hide everything built higher than this level, so you can see in."
-	hide_above_button = above
-	cursor_bar.add_child(above)
-	# Selection clicks only (picker.gd): placing, painting and terrain still use surfaces.
-	var through := Button.new()
-	through.text = "Ignore surfaces: off"
-	through.toggle_mode = true
-	through.focus_mode = Control.FOCUS_NONE
-	through.tooltip_text = "On: selection clicks go straight through floors, walls, roofs and terrain, and pick the thing behind them. Placing and painting still use surfaces."
-	through.toggled.connect(func(on: bool):
-		picker.ignore_surfaces = on
-		through.text = "Ignore surfaces: ON" if on else "Ignore surfaces: off"
-		through.self_modulate = CHIP_AMBER if on else Color.WHITE)
-	row.add_child(through)
 	row.add_child(VSeparator.new())
 	file_menu = MenuButton.new()
 	file_menu.text = "File"
+	file_menu.tooltip_text = "New, open, save, show to players."
 	file_menu.flat = false
 	file_menu.focus_mode = Control.FOCUS_NONE
 	var pop := file_menu.get_popup()
@@ -2510,29 +2448,30 @@ func _build_top_bar() -> void:
 	InputActions.on_changed(_file_texts)  # key names follow rebinding and the keyboard layout
 	file_menu.switch_on_hover = true  # moving along the bar opens the next menu, as desktop menu bars do
 	edit_menu = _make_menu(row, "Edit", EDIT_ITEMS, _on_edit_menu)
+	edit_menu.tooltip_text = "Undo, copy, group, delete, settings."
 	edit_menu.about_to_popup.connect(_edit_states)
 	view_menu = _make_menu(row, "View", VIEW_ITEMS, _on_view_menu)
+	view_menu.tooltip_text = "The windows and their places."
 	view_menu.about_to_popup.connect(_view_states)
 	help_menu = _make_menu(row, "Help", HELP_ITEMS, _on_help_menu)
-	title_label = _label(row, "Untitled")
-	title_label.tooltip_text = "The scene you are editing (Untitled until it has a name). * = the last change is still being saved."
+	help_menu.tooltip_text = "The keys."
 	row.add_child(VSeparator.new())
+	title_label = _label(row, "Untitled")
+	title_label.mouse_filter = Control.MOUSE_FILTER_STOP  # for its tooltip
+	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_label.clip_text = true
+	title_label.tooltip_text = "The scene you are editing (Untitled until it has a name). * = the last change is still being saved."
 	chip_label = _label(row, "")
 	chip_label.mouse_filter = Control.MOUSE_FILTER_STOP  # for its tooltip
-	chip_label.tooltip_text = "The scene you are editing and the scene the players see. Amber: they differ."
-	chip_show = _button(row, "Show", _on_show_to_players)
+	chip_label.tooltip_text = "The scene the players see. Amber: not the one you are on. Turn-based mode runs only where the players are."
+	chip_go = _button(row, "Go to players", _go_to_shown)
+	chip_go.tooltip_text = "Open the scene the players are on."
+	chip_show = _button(row, "Show to players", _on_show_to_players)
 	chip_show.tooltip_text = "Bring the players to the scene you are viewing (the same as File > Show to players)."
-	# Play mode on a scene the players aren't on (docs/standards-audit.md 1.3).
-	banner = HBoxContainer.new()
-	banner.add_theme_constant_override("separation", 6)
-	banner.visible = false
-	rows.add_child(banner)
-	banner_label = _label(banner, "")
-	banner_label.add_theme_color_override("font_color", CHIP_AMBER)
-	banner_show = _button(banner, "Show this scene", _on_show_to_players)
-	banner_show.tooltip_text = "Bring the players to the scene you are viewing."
-	banner_go = _button(row, "Go to players", _go_to_shown)  # in the top bar: both modes
-	banner_go.tooltip_text = "Open the scene the players are on."
+	for state in ["normal", "hover", "pressed"]:
+		var sb := DmFrame.box_style(Color(0.16, 0.42, 0.75) if state != "hover" else Color(0.22, 0.5, 0.85))
+		sb.set_corner_radius_all(3)
+		chip_show.add_theme_stylebox_override(state, sb)
 	_update_chip()
 
 
@@ -2616,6 +2555,7 @@ func _edit_states() -> void:
 	pop.set_item_disabled(pop.get_item_index(1), not edit_mode or redo_stack.is_empty())
 	for id in [0, 1]:
 		pop.set_item_tooltip(pop.get_item_index(id), EDIT_ITEMS[id][3] if edit_mode else "No undo in Play mode")
+	pop.set_item_disabled(pop.get_item_index(13), enemies.is_empty())
 	for id in [2, 3, 7, 8, 10, 11]:
 		pop.set_item_disabled(pop.get_item_index(id), not edit_mode)
 
@@ -2672,35 +2612,34 @@ func _on_edit_menu(id: int) -> void:
 			undo_mark("Detach")
 			builder.detach_selection()
 			undo_commit()
+		12:
+			builder.clear_selection()
+			_set_selection([])
+		13:
+			_on_remove_all()
 		9:
 			open_settings.call()
 
 
-# View menu, just before it opens: the tick items show the current state.
+# View menu, just before it opens: the dock ticks show the current state.
 func _view_states() -> void:
 	var pop := view_menu.get_popup()
 	pop.set_item_checked(pop.get_item_index(1), bool(panels.dock_on["top"]))
 	pop.set_item_checked(pop.get_item_index(2), bool(panels.dock_on["bottom"]))
-	pop.set_item_checked(pop.get_item_index(4), bool(_setting("show_fx_icons", true)))
-	pop.set_item_checked(pop.get_item_index(5), bool(_setting("show_gm_fog", true)))
 
 
 func _on_view_menu(id: int) -> void:
 	match id:
-		0:
-			panels.toggle_menu()
 		1:
 			panels.set_dock_enabled("top", not bool(panels.dock_on["top"]))
 		2:
 			panels.set_dock_enabled("bottom", not bool(panels.dock_on["bottom"]))
 		3:
 			panels.reset_layout()
-		4:
-			if set_setting.is_valid():
-				set_setting.call("show_fx_icons", not bool(_setting("show_fx_icons", true)))
-		5:
-			if set_setting.is_valid():
-				set_setting.call("show_gm_fog", not bool(_setting("show_gm_fog", true)))
+		6:
+			panels.open_all(true)
+		7:
+			panels.open_all(false)
 
 
 func _on_help_menu(_id: int) -> void:
@@ -2735,13 +2674,11 @@ func _update_title() -> void:
 	_update_chip()
 
 
-# The status chip and the Play-mode banner: which scene is edited, which one the
-# players see. Amber with a Show button when they differ.
+# Which scene the players see. Amber, with buttons, when it is another one.
 func _update_chip() -> void:
 	if chip_label == null:
 		return
-	var edited := loaded_scene if loaded_scene != "" else "Untitled"
-	var state := "%s|%s|%s|%s" % [loaded_scene, shown_scene, unsaved, edit_mode]
+	var state := "%s|%s" % [loaded_scene, shown_scene]
 	if state == chip_state:
 		return
 	chip_state = state
@@ -2749,23 +2686,17 @@ func _update_chip() -> void:
 		log_scene = loaded_scene
 		_show_log()
 	var same := loaded_scene != "" and loaded_scene == shown_scene
-	chip_label.text = "Viewing: %s%s  •  Players on: %s" % ["*" if unsaved else "", edited,
-			shown_scene if shown_scene != "" else "no scene"]
+	chip_label.text = "Players are on: " + ("this scene" if same else (shown_scene if shown_scene != "" else "no scene yet"))
 	if same:
 		chip_label.remove_theme_color_override("font_color")
 	else:
 		chip_label.add_theme_color_override("font_color", CHIP_AMBER)
 	chip_show.visible = not same
-	banner.visible = not edit_mode and not same
-	if shown_scene == "":
-		banner_label.text = "The players aren't on any scene yet."
-		banner_go.visible = false
-	else:
-		banner_label.text = "Players are on %s. Turn-based mode runs only there." % shown_scene
-		banner_go.visible = not same
+	chip_show.text = "Show %s to players" % (loaded_scene if loaded_scene != "" else "this scene")
+	chip_go.visible = not same and shown_scene != ""
 
 
-# The banner's Go to: open the scene the players are on (Save / Don't save / Cancel first).
+# Opens the scene the players are on (Save / Don't save / Cancel first).
 func _go_to_shown() -> void:
 	var n := shown_scene
 	if n == "":
@@ -3101,66 +3032,81 @@ func _save_as_named(n: String) -> void:
 
 func _use_tool(id: String) -> void:
 	tool = id
+	if edit_mode:
+		build_tool = id
+		if not id in ["select", "paint"]:
+			build_item = id
 	if builder != null:
 		builder.cancel()
-		builder.set_help(id)
 	if tool_buttons.has(id):
 		tool_buttons[id].button_pressed = true
 	painting = 0
 	effect_placed = false
-	if id in ["paint", "stickers"]:
-		_show_paint_tool(id == "stickers")
-	_tool_panels()
-	if TOOL_PANEL.has(id):
-		panels.context(TOOL_PANEL[id])  # window 1 shows that tool's settings
+	match id:
+		"paint":
+			library.set_current(paint_look.id, "texture")
+		"stickers":
+			library.set_current(stickers_ui.picture, "texture")
+		"objects":
+			library.set_current(prop_kind, "object")
+	_show_tool_parts()
 	_update_preview(get_viewport().get_mouse_position())
 
 
-# Every panel of the layer in use is available (nothing hides behind a tool);
-# the Main panel shows in both layers.
+# Tool settings shows the settings of the tool in use, and nothing else
+# (dm_builder.gd _show_parts does the same for the structure tools).
+func _show_tool_parts() -> void:
+	var now := tool if edit_mode else "play:" + gm_tool
+	for id in tool_parts:
+		(tool_parts[id] as Control).visible = id == now
+	if not edit_mode:
+		brush_row.visible = false
+	var b: Button = (tool_buttons.get(tool) if edit_mode else gm_tool_buttons.get(gm_tool))
+	panels.set_heading("dm.tool", "Tool: " + (b.text if b != null else tool))
+	tool_help.text = builder.help_text(tool) if edit_mode else {
+		"select": "Click a creature or player: pick it (Shift+click adds, drag on the ground: a box). Right click the ground: the picked creatures go there. Right click a player: they go there and attack. Drag a creature: put it somewhere. What you can do with it is in Selection.",
+		"place": InputActions.fmt("Pick a creature in the Library, then click where it goes. {rotate}: turn it. {cancel}: back to Select."),
+		"item": InputActions.fmt("Pick an item in the Library, then click where it lies. Players take it with {use}. {cancel}: back to Select."),
+	}.get(gm_tool, "")
+
+
+# The windows of the mode in use can be opened; the others can't.
 func _tool_panels() -> void:
 	panels.set_mode("scene" if edit_mode else "play")
-	for id in ["dm.structure", "dm.paint", "dm.objects", "dm.light_sound", "dm.scene_mix", "dm.generator", "dm.world"]:
-		panels.set_wanted(id, edit_mode)
-	for id in ["dm.enemies", "dm.content", "dm.triggers", "dm.turns", "dm.music_ambience"]:
-		panels.set_wanted(id, not edit_mode)
-
-
-# A play tool that marks the map (trigger zones, checkpoints, spawn) is in use.
-func _play_marking() -> bool:
-	return not edit_mode and tool in ["trigger", "checkpoint", "spawn"]
+	var here: Array = DmFrame.WINDOWS["scene" if edit_mode else "play"].map(func(w): return w[0])
+	for m in DmFrame.WINDOWS:
+		for w in DmFrame.WINDOWS[m]:
+			panels.set_wanted(w[0], w[0] in here)
+	for on in [true, false]:
+		if library_parts.has(on):
+			(library_parts[on] as Control).visible = on == edit_mode
+		if music_parts.has(on):
+			(music_parts[on] as Control).visible = on == edit_mode
 
 
 func _set_edit_mode(on: bool) -> void:
 	if on != edit_mode:
 		mixer.stop_listening()
 	edit_mode = on
-	_update_chip()  # the banner shows in Play mode only
 	painting = 0
 	orbit_button = 0
 	if mode_buttons.has(on):
 		mode_buttons[on].button_pressed = true
 	if keys_label != null:
 		keys_label.text = InputActions.help_text("gm_scene" if on else "gm_play")  # from the action registry (F1 shows the same)
-	# The Main panel shows the layer in use; tools come back as they were.
-	if build_box != null:
-		build_box.visible = on
-		play_box.visible = not on
-	if cursor_bar != null:
-		cursor_bar.visible = on
-	if tool_buttons.has("gm"):
-		if on:
-			_set_cursor(cursor)
-		else:
-			_use_tool("gm")
+	_tool_panels()
+	if on:
+		_use_tool(build_tool)  # tools come back as they were
+	else:
+		_use_tool("gm")
+		_use_gm_tool("select")
 	if on and active:
 		send.call({"type": "scene-list"})  # keep the lists fresh (replaces the Refresh buttons)
 		send.call({"type": "texture-list"})
 	if not on:
 		preview.visible = false
-	if content != null:
-		content.armed = ""
-	_tool_panels()
+	if npc_dialog != null:
+		npc_dialog.armed = {}
 	prop_drag = -1
 	dragging = false
 	box_start = null
@@ -3564,7 +3510,7 @@ func _update_preview(screen: Vector2) -> void:
 		prop_preview.visible = false
 	if ceil_lines != null:
 		ceil_lines.visible = false
-	if not active or not (edit_mode or _play_marking()) or tool in ["paint", "light", "sound", "select", "terrain", "stickers", "trigger", "checkpoint", "spawn"] or tool in DmBuilder.TOOLS:
+	if not active or not edit_mode or tool in ["paint", "light", "sound", "select", "terrain", "stickers", "trigger", "checkpoint", "spawn"] or tool in DmBuilder.TOOLS:
 		preview.visible = false
 		return
 	var p = _ground_point(screen)
@@ -3641,7 +3587,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _file_keys(event):
 		get_viewport().set_input_as_handled()
 		return
-	if (edit_mode or _play_marking()) and _undo_input(event):
+	if edit_mode and _undo_input(event):
 		get_viewport().set_input_as_handled()
 		return
 	if edit_mode and stamp != null and _stamp_input(event):
@@ -3687,20 +3633,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		builder.delete_selection()  # Select handles its own keys above; this covers every other Scene tool
 		undo_commit()
 		get_viewport().set_input_as_handled()
-	elif (edit_mode or _play_marking()) and event.is_action_pressed("cancel") and not InputActions.is_typing(self):
+	elif edit_mode and event.is_action_pressed("cancel") and not InputActions.is_typing(self):
 		# Esc, one step at a time: (a tool cancels its own action above) back to
-		# Select, then (Select deselects above) close the panel menu.
-		if edit_mode and tool != "select":
-			_set_tool("select")
-		elif not edit_mode:
-			_use_gm_tool("select")  # leaves the trigger, checkpoint or spawn tool
-		elif panels.menu.visible:
-			panels.menu.visible = false
-		else:
+		# Select, then Select deselects (above).
+		if tool == "select":
 			return
+		_set_tool("select")
 		get_viewport().set_input_as_handled()
 	elif edit_mode and tool in ["objects", "effect", "stickers"] and event.is_action_pressed("rotate") and not InputActions.is_typing(self):
-		# Place cursor: R turns the next object or effect (Select turns the picked things above).
+		# R turns the next object or effect (Select turns the picked things above).
 		# Shift+R (rotate_back) also matches rotate: it turns the other way.
 		var step := -PI / 2.0 if event.is_action_pressed("rotate_back") else PI / 2.0
 		if tool == "stickers":
@@ -3726,9 +3667,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				view.add_effect(c.x, c.y, view.effects[key]["kind"], effect_rot)
 		_update_preview(get_viewport().get_mouse_position())
 		get_viewport().set_input_as_handled()
-	elif not edit_mode and not _play_marking() and _gm_input(event):
+	elif not edit_mode and _gm_input(event):
 		get_viewport().set_input_as_handled()
-	elif event is InputEventMouseButton and (edit_mode or _play_marking()):
+	elif event is InputEventMouseButton and edit_mode:
 		if event.button_index == MOUSE_BUTTON_LEFT or event.button_index == MOUSE_BUTTON_RIGHT:
 			if event.pressed:
 				painting = 1 if event.button_index == MOUSE_BUTTON_LEFT else 2
@@ -3743,7 +3684,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_end_drag(event.position)
 	elif event is InputEventMouseMotion:
 		_update_preview(event.position)
-		if painting != 0 and (edit_mode or _play_marking()):
+		if painting != 0 and edit_mode:
 			# A button released over the panel never reaches us; check it's still held.
 			var held := MOUSE_BUTTON_LEFT if painting == 1 else MOUSE_BUTTON_RIGHT
 			if Input.is_mouse_button_pressed(held):
@@ -3755,6 +3696,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if not active:
 		return
+	frame.fit(top_bar)
 	_inspect_refresh()
 	if show_pending != "":
 		show_wait -= delta
@@ -3767,6 +3709,7 @@ func _process(delta: float) -> void:
 		dirty_timer = DIRTY_CHECK
 		_check_unsaved()
 		_live_push()
+		_sync_view_switches()
 		_update_chip()  # shown_scene also arrives with the rules bot's positions
 	if live_action.is_valid():
 		live_left -= delta
@@ -4043,136 +3986,32 @@ func set_initiative(mode: String) -> void:
 		rule_buttons["partyInitiative"].text = "Initiative: individual d20" if mode == "individual" else "Initiative: party d6"
 
 
-func _build_enemy_ui() -> void:
-	enemy_panel = PanelContainer.new()
-	enemy_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	enemy_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
-	enemy_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	ui.add_child(enemy_panel)
-	var margin := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 10)
-	enemy_panel.add_child(margin)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 5)
-	margin.add_child(box)
-
-	_label(box, "ENEMIES")
-	_button(box, "New NPC...", _open_npc_dialog).tooltip_text = "Make a friendly or neutral NPC: name, type, attitude, model; then click the map to place it and dress it."
-	var tools := HBoxContainer.new()
-	box.add_child(tools)
-	var group := ButtonGroup.new()
-	for t in [["select", "Select / drag"], ["place", "Place"]]:
-		var b := Button.new()
-		b.text = t[1]
-		b.toggle_mode = true
-		b.button_group = group
-		b.focus_mode = Control.FOCUS_NONE
-		var id: String = t[0]
-		b.pressed.connect(func(): _use_gm_tool(id))
-		tools.add_child(b)
-		gm_tool_buttons[id] = b
-	gm_tool_buttons["select"].button_pressed = true
-	kind_list = OptionButton.new()
-	kind_list.focus_mode = Control.FOCUS_NONE
-	kind_list.allow_reselect = true
-	kind_list.item_selected.connect(func(_i): _use_gm_tool("place"))
-	box.add_child(kind_list)
-
-	box.add_child(HSeparator.new())
-	sel_label = _label(box, "Nothing selected")
-	sel_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	sel_label.custom_minimum_size = Vector2(300, 0)
-	sheet_label = _label(box, "")
-	sheet_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	sheet_label.custom_minimum_size = Vector2(300, 0)
-	sheet_label.add_theme_font_size_override("font_size", 13)
-	var crow := HBoxContainer.new()
-	box.add_child(crow)
-	attack_button = _button(crow, "Attack...", func():
-		if _orderable().is_empty():
-			return
-		_use_gm_tool("select")
-		target_mode = true)
-	rule_buttons["morale"] = _button(crow, "Morale check", func():
-		if selected_id != "":
-			send.call({"type": "enemy-morale", "id": selected_id}))
-	rule_buttons["reaction"] = _button(crow, "Reaction", func():
-		if selected_id != "":
-			send.call({"type": "enemy-reaction", "id": selected_id}))
-	_button(crow, "Deselect", func(): _set_selection([]))
-	ability_box = HFlowContainer.new()
-	box.add_child(ability_box)
-	ability_use = _button(box, "Use now", func(): _use_ability(aiming.get("targets", [])))
-	ability_use.tooltip_text = "Use it on the targets picked with Shift + click, or on nobody."
-	ability_use.visible = false
-	var prow := HBoxContainer.new()
-	box.add_child(prow)
-	_keys_tip(_button(prow, "Play as", _on_play_as), "Play the selected enemy, or the player character you clicked, in first person, in this scene. Return to GM (%s) comes back.", "return_gm")
-	var row := HBoxContainer.new()
-	box.add_child(row)
-	_button(row, "Duplicate", _on_duplicate)
-	_button(row, "Delete", _on_delete).tooltip_text = "Remove the selected enemies, or the clicked character of a disconnected player (it comes back when they rejoin)."
-	row = HBoxContainer.new()
-	box.add_child(row)
-	hp_spin = SpinBox.new()
-	hp_spin.min_value = 0
-	hp_spin.allow_greater = true
-	hp_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
-	row.add_child(hp_spin)
-	_button(row, "Set HP", _on_set_hp)
-	row = HBoxContainer.new()
-	box.add_child(row)
-	height_spin = SpinBox.new()
-	height_spin.allow_lesser = true
-	height_spin.allow_greater = true
-	height_spin.value = 50
-	height_spin.tooltip_text = "Height 1-100: 50 = normal, 1 = half, 100 = double."
-	height_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
-	row.add_child(height_spin)
-	_button(row, "Set height", _on_set_height)
-	row = HBoxContainer.new()
-	box.add_child(row)
-	_button(row, "Body / outfit...", _on_edit_look).tooltip_text = "Dress the selected creature (a friendly NPC, say) in the character editor: body, outfit, colours, items. Saved on it for everyone."
-	_button(row, "Back to model", _on_reset_look).tooltip_text = "Drop its own look: it shows the model it was placed with again."
-
-	box.add_child(HSeparator.new())
-	row = HBoxContainer.new()
-	box.add_child(row)
+# Play mode's tools, its half of the Library, and the New creature window.
+func _build_play_ui() -> void:
+	content = DmContent.new()
+	content.send = send
+	content.others = others
+	content.on_status = _status
+	content.on_picked = _use_gm_tool
+	content.open_npc = _open_npc_dialog
+	content.build(library_parts[false])
+	tool_parts["play:select"] = _part(tool_box)
+	var part := _part(tool_box)
+	tool_parts["play:place"] = part
+	content.build_creature_tool(part)
+	var row := HFlowContainer.new()
+	part.add_child(row)
+	_label(row, "Many")
 	count_spin = SpinBox.new()
 	count_spin.min_value = 1
 	count_spin.allow_greater = true
 	count_spin.value = 4
+	count_spin.tooltip_text = "How many \"Place at random\" places."
 	count_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
 	row.add_child(count_spin)
-	_button(row, "Generate", _on_generate)
-	remove_all_button = _button(box, "Remove all enemies", _on_remove_all)
-
-	box.add_child(HSeparator.new())
-	_label(box, "Attacks (pick one to undo)")
-	log_list = ItemList.new()
-	log_list.custom_minimum_size = Vector2(300, 150)
-	log_list.focus_mode = Control.FOCUS_NONE
-	box.add_child(log_list)
-	_button(box, "Undo selected attack", _on_undo_attack)
-	enemy_panel.visible = false
-	box_rect = ColorRect.new()
-	box_rect.color = Color(0.3, 0.8, 1.0, 0.2)
-	box_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box_rect.visible = false
-	ui.add_child(box_rect)
-	panels.register(enemy_panel, "dm.enemies", "Enemies", box)
-	panels.set_hint("dm.enemies", "Play mode")
-	# The content browser: items and creatures from Foundry.
-	content = DmContent.new()
-	content.send = send
-	content.others = others
-	content.on_armed = func(): _use_gm_tool("select")
-	content.build(ui)
-	content.panel.visible = false
-	content._player.button_down.connect(content.refresh_players)
-	panels.register(content.panel, "dm.content", "Content", content.panel.get_child(0).get_child(0))
-	panels.set_hint("dm.content", "Play mode")
+	_button(row, "Place at random", _on_generate).tooltip_text = "Puts that many of them on random free squares of this level (without floors: around the middle of your view)."
+	tool_parts["play:item"] = _part(tool_box)
+	content.build_item_tool(tool_parts["play:item"])
 	npc_dialog = DmNpc.new()
 	npc_dialog.send = send
 	npc_dialog.scene_state = func() -> Dictionary:
@@ -4180,6 +4019,73 @@ func _build_enemy_ui() -> void:
 		return {"name": n, "shown": n != "" and shown_scene == n}
 	npc_dialog.show_scene = _on_show_to_players
 	npc_dialog.build(ui)
+
+
+# Selection: what can be done with picked creatures and characters. One creature's
+# own settings (name, hit points, height...) are fields above these.
+func _build_creature_box(box: VBoxContainer) -> void:
+	creature_box = _part(box)
+	many_box = _part(creature_box)
+	var row := HFlowContainer.new()
+	many_box.add_child(row)
+	_label(row, "Hit points")
+	hp_spin = SpinBox.new()
+	hp_spin.min_value = 0
+	hp_spin.allow_greater = true
+	hp_spin.tooltip_text = "0 = dead."
+	hp_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	row.add_child(hp_spin)
+	_button(row, "Set for all", _on_set_hp).tooltip_text = "Gives every picked creature these hit points."
+	row = HFlowContainer.new()
+	many_box.add_child(row)
+	_label(row, "Height")
+	height_spin = SpinBox.new()
+	height_spin.allow_lesser = true
+	height_spin.allow_greater = true
+	height_spin.value = 50
+	height_spin.tooltip_text = "50 = normal, 1 = half as tall, 100 = twice as tall."
+	height_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	row.add_child(height_spin)
+	_button(row, "Set for all", _on_set_height).tooltip_text = "Gives every picked creature this height."
+	creature_play = _part(creature_box)
+	sel_label = _label(creature_play, "")
+	sheet_label = _label(creature_play, "")
+	sheet_label.add_theme_font_size_override("font_size", 13)
+	for l in [sel_label, sheet_label]:
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	row = HFlowContainer.new()
+	creature_play.add_child(row)
+	attack_button = _button(row, "Attack...", func():
+		if _orderable().is_empty():
+			return
+		_use_gm_tool("select")
+		target_mode = true
+		_gm_status("Click a player to attack (%s cancels)." % InputActions.key_text("cancel")))
+	attack_button.tooltip_text = "Then click a player: the picked creatures go there and attack. The same as a right click on the player."
+	rule_buttons["morale"] = _button(row, "Morale check", func():
+		if selected_id != "":
+			send.call({"type": "enemy-morale", "id": selected_id}))
+	rule_buttons["morale"].tooltip_text = "Rolls whether the picked creature flees or gives up. Only you see it."
+	rule_buttons["reaction"] = _button(row, "Reaction", func():
+		if selected_id != "":
+			send.call({"type": "enemy-reaction", "id": selected_id}))
+	rule_buttons["reaction"].tooltip_text = "Rolls how the picked creature takes to the players."
+	ability_box = HFlowContainer.new()
+	creature_play.add_child(ability_box)
+	ability_use = _button(creature_play, "Use now", func(): _use_ability(aiming.get("targets", [])))
+	ability_use.tooltip_text = "Use it on the targets picked with Shift + click, or on nobody."
+	ability_use.visible = false
+	creature_buttons["play"] = _keys_tip(_button(creature_play, "Play as", _on_play_as), "Play the picked creature or player character in first person, in this scene. Return to GM (%s) comes back.", "return_gm")
+	row = HFlowContainer.new()
+	creature_box.add_child(row)
+	creature_buttons["look"] = _button(row, "Body / outfit...", _on_edit_look)
+	creature_buttons["look"].tooltip_text = "Dress it in the character editor: body, outfit, colours, items. Saved on it for everyone."
+	creature_buttons["model"] = _button(row, "Back to model", _on_reset_look)
+	creature_buttons["model"].tooltip_text = "Drop its own look: it shows the model it was placed with again."
+	creature_buttons["copy"] = _button(row, "Duplicate", _on_duplicate)
+	creature_buttons["copy"].tooltip_text = "Puts another one on the nearest free square."
+	creature_buttons["delete"] = _button(row, "Delete", _on_delete)
+	creature_buttons["delete"].tooltip_text = "Remove the picked creatures, or the picked character of a disconnected player (it comes back when they rejoin)."
 
 
 # ---------------- Abilities: pick one, then click whoever it is for ----------------
@@ -4321,27 +4227,19 @@ func _open_npc_dialog() -> void:
 	npc_dialog.open()
 
 
-# What the next map click does in Play mode. Also brings clicks back to the
-# enemy code when a map-marking tool (trigger, checkpoint, spawn) was in use.
+# What a map click does in Play mode: "select", "place" (Creature) or "item".
 func _use_gm_tool(id: String) -> void:
 	gm_tool = id
 	if gm_tool_buttons.has(id):
 		gm_tool_buttons[id].button_pressed = true
 	target_mode = false
 	_stop_aiming()
-	if content != null:
-		content.armed = ""
-	if tool != "gm":
-		_set_tool("gm")
-
-
-func _kind_id() -> String:
-	var i := kind_list.selected
-	if kinds.is_empty():
-		return ""
-	if i < 0 or i >= kinds.size():
-		return kinds[randi() % kinds.size()]["id"]  # the "random" entry
-	return kinds[i]["id"]
+	if npc_dialog != null and id != "place":
+		npc_dialog.armed = {}  # a new character that waits to be placed
+	if content != null and id != "select":
+		content.show_for(id)
+	if not edit_mode:
+		_show_tool_parts()
 
 
 # The items lying in the scene the DM views (one that was never saved has none).
@@ -4364,12 +4262,9 @@ func restore_view(data: Dictionary, level: float) -> void:
 	sync_loot()
 
 
-# A message for the DM (Enemies panel). It stays under the selection info
-# for a few seconds, so the per-frame selection line doesn't wipe it.
+# A message about creatures and items; it goes where every message goes.
 func _gm_status(text: String) -> void:
-	gm_note = text
-	gm_note_until = Time.get_ticks_msec() + GM_NOTE_MS
-	sel_label.text = text
+	_status(text)
 
 
 # Creatures and items belong to the scene the DM views, wherever the players are.
@@ -4478,16 +4373,12 @@ func _gm_input(event: InputEvent) -> bool:
 			elif npc_dialog != null and npc_dialog.is_open():
 				npc_dialog.close()
 			elif npc_dialog != null and not npc_dialog.armed.is_empty():
-				npc_dialog.armed = {}
-				_gm_status("Placing cancelled. The NPC stays in Foundry (Content > Creatures).")
-			elif content != null and content.armed != "":
-				content.armed = ""
+				_use_gm_tool("select")
+				_gm_status("Placing cancelled. The new creature stays in Foundry (Library > Creatures).")
 			elif gm_tool != "select":
 				_use_gm_tool("select")
 			elif not selection.is_empty() or selected_player != "":
 				_set_selection([])
-			elif panels.menu.visible:
-				panels.menu.visible = false
 			else:
 				return false
 			return true
@@ -4514,8 +4405,7 @@ func _gm_input(event: InputEvent) -> bool:
 				_show_pick(next)
 				return true
 		if event.pressed:
-			if p == null and (gm_tool != "select" or (npc_dialog != null and not npc_dialog.armed.is_empty()) \
-					or (content != null and content.armed != "")):
+			if p == null and gm_tool != "select":
 				return true
 			if npc_dialog != null and not npc_dialog.armed.is_empty():
 				if not _can_edit_enemies(true):
@@ -4525,25 +4415,28 @@ func _gm_input(event: InputEvent) -> bool:
 					npc_dress = "?"  # the bot answers enemy-placed with the new id
 				_gm_status("Placing %s ..." % str(a.get("name", "")))
 				_send_here(npc_dialog.place_message(p, place_rot, view.edit_level))
+				_use_gm_tool("select")
 				return true
-			if content != null and content.armed != "":
+			if gm_tool == "item":
 				if not _can_edit_enemies(true):
 					return true
 				content.level = view.edit_level
-				var cm: Dictionary = content.place_message(p, place_rot)
+				var cm: Dictionary = content.item_message(p)
 				if not cm.is_empty():
 					_send_here(cm)
 				return true
 			if gm_tool == "place":
 				if not _can_edit_enemies(true):
 					return true
-				var kind := _kind_id()
-				if kind == "":
-					_gm_status("No enemy kinds yet (is the rules bot up to date?).")
+				var one: Dictionary = content.creature()
+				if one.is_empty():
+					_gm_status("Pick a creature in the Library first.")
 					return true
 				var c := _cell_of(p)
-				_send_here({"type": "enemy-place", "enemies": [
-					{"type": kind, "x": c.x, "z": c.y, "rot": place_rot, "y": view.edit_level}]})
+				one.merge({"x": c.x, "z": c.y, "rot": place_rot, "y": view.edit_level})
+				if content.dress():
+					npc_dress = "?"  # the bot answers enemy-placed with the new id
+				_send_here({"type": "enemy-place", "npc": content.dress(), "enemies": [one]})
 				return true
 			if not aiming.is_empty():
 				_aim_click(event.position, Input.is_action_pressed("select_add"))
@@ -4892,7 +4785,6 @@ func _select(id: String) -> void:
 	if id == "":
 		selection = []
 		_ask_abilities()
-		_gm_status("Nothing selected")
 		_show_sheet()
 		return
 	var en: Dictionary = enemies[id]
@@ -4903,11 +4795,7 @@ func _select(id: String) -> void:
 	_ask_abilities()
 
 
-func _update_gm(delta: float) -> void:
-	if remove_all_armed > 0.0:
-		remove_all_armed -= delta
-		if remove_all_armed <= 0.0:
-			remove_all_button.text = "Remove all enemies"
+func _update_gm(_delta: float) -> void:
 	_update_reach()
 	if edit_mode:
 		return
@@ -4926,15 +4814,6 @@ func _update_gm(delta: float) -> void:
 		r.visible = i < selection.size()
 		if r.visible:
 			r.position = (enemies[selection[i]]["node"] as Node3D).position + Vector3(0, 0.03, 0)
-	if selected_id == "":
-		return
-	var en: Dictionary = enemies[selected_id]
-	var info: String = ("%d selected   " % selection.size() if selection.size() > 1 else "") + "%s   %d/%d HP%s%s" % [
-		en["name"], int(en["hp"]), int(en["max_hp"]), "   (dead)" if en["dead"] else "",
-		("\nClick a player to attack (%s cancels)" % InputActions.key_text("cancel")) if target_mode else ""]
-	if gm_note != "" and Time.get_ticks_msec() < gm_note_until:
-		info += "\n" + gm_note  # the latest message stays visible for a while
-	sel_label.text = info
 
 
 # Cells nobody stands on: enemies and players both count.
@@ -4995,10 +4874,8 @@ func _on_delete() -> void:
 
 func _on_set_hp() -> void:
 	get_viewport().gui_release_focus()
-	if selected_id == "":
-		_gm_status("Select an enemy first.")
-		return
-	send.call({"type": "enemy-hp", "id": selected_id, "hp": int(hp_spin.value)})
+	for id in selection:
+		send.call({"type": "enemy-hp", "id": id, "hp": int(hp_spin.value)})
 
 
 func _on_edit_look() -> void:
@@ -5037,8 +4914,8 @@ func _on_generate() -> void:
 	get_viewport().gui_release_focus()
 	if not _can_edit_enemies(true):
 		return
-	if kinds.is_empty():
-		_gm_status("No enemy kinds yet (is the rules bot up to date?).")
+	if content.creature().is_empty():
+		_gm_status("Pick a creature in the Library first.")
 		return
 	var taken := _taken_cells()
 	var free: Array = []
@@ -5070,22 +4947,27 @@ func _on_generate() -> void:
 	var list := []
 	for i in n:
 		var c: Vector2i = free[i]
-		list.append({"type": _kind_id(), "x": c.x, "z": c.y, "rot": randf_range(-PI, PI), "y": lv})
+		var one: Dictionary = content.creature()  # (a random kind is drawn anew each time)
+		one.merge({"x": c.x, "z": c.y, "rot": randf_range(-PI, PI), "y": lv})
+		list.append(one)
 	_send_here({"type": "enemy-place", "enemies": list})
-	_gm_status("Placing %d enemies ..." % n)
+	_gm_status("Placing %d creatures ..." % n)
 
 
+# Edit > Remove all enemies.
 func _on_remove_all() -> void:
-	if remove_all_armed <= 0.0:
-		remove_all_armed = 3.0
-		remove_all_button.text = "Click again to remove all"
-		return
-	remove_all_armed = 0.0
-	remove_all_button.text = "Remove all enemies"
 	if not _can_edit_enemies():
 		return
-	_send_here({"type": "enemy-delete"})
-	_set_selection([])
+	if remove_dialog == null:
+		remove_dialog = ConfirmationDialog.new()
+		remove_dialog.title = "Remove all enemies"
+		remove_dialog.ok_button_text = "Remove them"
+		remove_dialog.confirmed.connect(func():
+			_send_here({"type": "enemy-delete"})
+			_set_selection([]))
+		add_child(remove_dialog)
+	remove_dialog.dialog_text = "Take all %d creatures out of '%s'? This can't be undone." % [enemies.size(), loaded_scene]
+	remove_dialog.popup_centered()
 
 
 func _on_undo_attack() -> void:
@@ -5107,11 +4989,11 @@ func _on_turn_toggle() -> void:
 	var members: Array = others.keys().filter(func(u): return not fight_out.has(u)).map(func(u): return {"userId": u})
 	var picked := selection.filter(func(i): return enemies.has(i) and not enemies[i]["dead"])
 	if picked.is_empty():
-		_gm_status("No creature is selected, so only the players are in the fight. Put creatures in with the Turns panel.")
+		_gm_status("No creature is selected, so only the players are in the fight. Put creatures in with the Combat window.")
 	_send_here({"type": "turn-start", "members": members + picked.map(func(i): return {"id": i})})
 
 
-# ---- Who is in the fight (Turns panel) ----
+# ---- Who is in the fight (Combat window) ----
 
 # "p:<user id>" or "e:<token id>", for {userId} or {id}.
 func _fight_key(o: Dictionary) -> String:
@@ -5199,7 +5081,7 @@ func _on_turn_next() -> void:
 		_gm_status("This fight is paused until players are back in the scene.")
 		return
 	if not turn_on:
-		_status("Turn-based mode is off (T starts it).")
+		_status("Turn-based mode is off (%s starts it)." % InputActions.key_text("turn_toggle"))
 		return
 	_send_here({"type": "turn-next"})
 
@@ -5224,34 +5106,20 @@ func _flat_mat(c: Color) -> StandardMaterial3D:
 
 
 func _build_trigger_ui() -> void:
-	trigger_panel = PanelContainer.new()
-	trigger_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	trigger_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
-	trigger_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	ui.add_child(trigger_panel)
-	var margin := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 10)
-	trigger_panel.add_child(margin)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 5)
-	margin.add_child(box)
-
-	tool_row(box, [
-		["trigger", "Trigger zone", "Paint where the picked trigger works (right drag removes; Brush size counts)."],
-		["checkpoint", "Checkpoint", "Click to place a named fast-travel spot; right click removes. Scripts can TELEPORT players there."],
-		["spawn", "Spawn point", "Click where players start in this scene (right click removes it)."]])
-	_brush_row(box)
-	_label(box, "TRIGGERS")
+	var box := _part(tool_box)
+	tool_parts["trigger"] = box
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	trig_list = OptionButton.new()
 	trig_list.focus_mode = Control.FOCUS_NONE
-	trig_list.custom_minimum_size = Vector2(170, 0)
+	trig_list.fit_to_longest_item = false
+	trig_list.clip_text = true
+	trig_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	trig_list.tooltip_text = "The trigger you paint and write. Squares: how big its zone is."
 	trig_list.item_selected.connect(func(i: int): _select_trigger(i))
 	row.add_child(trig_list)
-	_button(row, "New", _on_new_trigger)
-	_button(row, "Delete", _on_delete_trigger)
+	_button(row, "New", _on_new_trigger).tooltip_text = "A new trigger, with a starting script."
+	_button(row, "Delete", _on_delete_trigger).tooltip_text = "Delete this trigger."
 	row = HBoxContainer.new()
 	box.add_child(row)
 	_label(row, "Name")
@@ -5263,9 +5131,11 @@ func _build_trigger_ui() -> void:
 			trig_list.set_item_text(trig_index, _trigger_title(trig_index))
 			_redraw_logic())
 	row.add_child(trig_name)
+	trig_name.tooltip_text = "The trigger's name. A USES trigger's name is the hint players see."
 	_label(box, "Script (type here, or add lines below)")
 	trig_script = TextEdit.new()
-	trig_script.custom_minimum_size = Vector2(360, 170)
+	trig_script.tooltip_text = "What happens, line by line."
+	trig_script.custom_minimum_size = Vector2(200, 170)
 	trig_script.text_changed.connect(func():
 		if trig_index >= 0:
 			triggers[trig_index]["script"] = trig_script.text)
@@ -5275,6 +5145,10 @@ func _build_trigger_ui() -> void:
 	_label(row, "Add")
 	template_list = OptionButton.new()
 	template_list.focus_mode = Control.FOCUS_NONE
+	template_list.fit_to_longest_item = false
+	template_list.clip_text = true
+	template_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	template_list.tooltip_text = "Every kind of line there is; it goes in the box below, where you can change it."
 	for t in TRIGGER_TEMPLATES:
 		template_list.add_item(t)
 	template_list.item_selected.connect(func(i: int): template_line.text = _template_text(i))
@@ -5284,32 +5158,30 @@ func _build_trigger_ui() -> void:
 	template_line = LineEdit.new()
 	template_line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	template_line.text = _template_text(0)
+	template_line.tooltip_text = "The line to add; change it first if you like."
 	template_line.text_submitted.connect(func(_t): _on_add_line())
 	row.add_child(template_line)
-	_button(row, "Add line", _on_add_line)
+	_button(row, "Add line", _on_add_line).tooltip_text = "Puts it under the line the cursor is on."
 	row = HBoxContainer.new()
 	box.add_child(row)
-	trig_script.set_meta("submit_button", _button(row, "Check script", _on_check_script))
+	var check := _button(row, "Check script", _on_check_script)
+	check.tooltip_text = "Looks for mistakes."
+	trig_script.set_meta("submit_button", check)
 	trig_result = _label(box, "")
 	trig_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	trig_result.custom_minimum_size = Vector2(360, 0)
 
-	box.add_child(HSeparator.new())
-	_label(box, "CHECKPOINTS (Checkpoint tool: click to place,\nright-click to remove; TELEPORT goes there)")
+	box = _part(tool_box)
+	tool_parts["checkpoint"] = box
 	row = HBoxContainer.new()
 	box.add_child(row)
 	_label(row, "Next name")
 	cp_name = LineEdit.new()
 	cp_name.placeholder_text = "e.g. Start"
+	cp_name.tooltip_text = "The name scripts use: TELEPORT \"Start\". Empty: it gets a number."
 	cp_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(cp_name)
 	cp_label = _label(box, "")
 	cp_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	cp_label.custom_minimum_size = Vector2(360, 0)
-	_label(box, "Hidden from players' screens; a USES trigger's name is their hint (\"" + InputActions.key_text("use") + ": Pull the lever\").")
-	trigger_panel.visible = false
-	panels.register(trigger_panel, "dm.triggers", "Triggers", box)
-	panels.set_hint("dm.triggers", "Play mode")
 	_refresh_trigger_ui()
 
 
@@ -5386,7 +5258,7 @@ func _on_new_trigger() -> void:
 	trig_index = triggers.size() - 1
 	_set_tool("trigger")
 	_refresh_trigger_ui()
-	trig_result.text = "Paint the zone with the Trigger tool, then write the script."
+	trig_result.text = "Drag over the map to paint its zone, then write the script."
 
 
 func _on_delete_trigger() -> void:
@@ -5556,83 +5428,59 @@ func _set_logic(data) -> void:
 # ---------------- Textures and objects (scene edit mode) ----------------
 
 func _build_art_ui() -> void:
-	art_panel = PanelContainer.new()
-	art_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	art_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
-	art_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	ui.add_child(art_panel)
-	var margin := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 10)
-	art_panel.add_child(margin)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 5)
-	margin.add_child(box)
-	art_box = box
+	brush_spin = SpinBox.new()  # the size the tools read; _build_brush_row puts it in the window
+	brush_spin.min_value = 1
+	brush_spin.allow_greater = true
+	brush_spin.tooltip_text = "How many squares across the brush paints; for scattered objects, the size of the area."
+	brush_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
 
-	tool_row(box, [
-		["paint", "Surfaces", InputActions.fmt("Paint walls, floors, roofs and objects: what you click gets the texture picked below. Right click copies the texture under the mouse. Alt+click paints the whole wall, {paint_room}+click the whole room.")],
-		["stickers", "Stickers", InputActions.fmt("Lay a picture on top of any surface: stains, signs, runes. Pick it in the list below; it wraps around corners and bumps. Left click places, right click removes. {rotate} turns, Ctrl+wheel turns 15°, Shift+wheel resizes.")]])
-	tex_browser = AssetBrowser.new()
-	tex_browser.icon_of = _tex_icon
-	box.add_child(tex_browser)
-	tex_browser.setup("texture", "Search textures (name, tag or pack)", 300.0)
-	tex_browser.picked.connect(_on_texture_picked)
-	surface_box = _part(box)
+	# Library, Scene mode: every texture and object.
+	var box := _small_panel_box("dm.library", "Library")
+	library_parts = {true: _part(box), false: _part(box)}
+	for p in library_parts.values():
+		p.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	library = AssetBrowser.new()
+	library.icon_of = _tex_icon
+	library_parts[true].add_child(library)
+	library.setup("all", "Search", 180.0)
+	library.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	library.picked.connect(func(id: String):
+		if library.picked_type == "object":
+			_on_prop_picked(id)
+		else:
+			_on_texture_picked(id))
+	_button(library_parts[true], "From my computer...", func(): _upload_for("sticker" if tool == "stickers" else "paint")).tooltip_text = \
+			"Copies a picture into Foundry's folder foundry3d-textures and picks it.\nFiles put in that folder by hand show in the list each time you enter Scene mode."
+
+	# Tool settings: Surfaces
+	var part := _part(tool_box)
+	tool_parts["paint"] = part
 	paint_look = TextureLook.new()
-	surface_box.add_child(paint_look)
+	part.add_child(paint_look)
 	paint_look.setup(self, "No texture: a click takes the texture off", "No texture",
-			"A click takes the texture off: walls and floors turn plain, objects get their own look back.", _upload_for.bind("paint"))
+			"A click takes the texture off: walls and floors turn plain, objects get their own look back.", Callable())
 	paint_look.use("stone")
 	var row: Container = HFlowContainer.new()
-	surface_box.add_child(row)
+	part.add_child(row)
 	_label(row, "One click paints")
 	scope_list = OptionButton.new()
 	scope_list.focus_mode = Control.FOCUS_NONE
-	scope_list.allow_reselect = true
 	for t in ["One square", "Whole wall", "Whole room", "Whole scene"]:
 		scope_list.add_item(t)
 	InputActions.bind_text(scope_list, "tooltip_text", "How much one Paint click covers.\nOne square: the square of floor or metre of wall under the mouse (drag to paint more).\nWhole wall: that straight stretch of wall. Whole room: the floor, or every wall, inside the walls around the spot.\nWhole scene: every floor or every wall.\nHolding {paint_room} paints the whole room.")
 	row.add_child(scope_list)
-	surface_box.add_child(HSeparator.new())
-	picked_row = HFlowContainer.new()
-	surface_box.add_child(picked_row)
-	_label(picked_row, "Picked with Select")
-	_button(picked_row, "Paint it", _paint_selection).tooltip_text = \
-		"Gives the texture to everything you picked with Select: walls on all their faces, rooms on their floor, objects all over."
-	face_row = HFlowContainer.new()  # dm_builder.gd adds a button per face
-	surface_box.add_child(face_row)
-	_label(face_row, "One wall face")
-	sticker_box = _part(box)
-	stickers_ui.build(sticker_box)
-	sticker_box.visible = false
-
-	# Objects panel: objects and effects.
-	box = _small_panel_box("dm.objects", "Objects")
-	clutter_box = box
-	tool_row(box, [
-		["objects", "Objects", InputActions.fmt("Place furniture, trees and other objects on whatever is under the mouse: floors, walls, ceilings, other objects. Select moves them; right click removes. {rotate} turns, Shift+wheel resizes, {free_place} places freely, hold {no_snap} for no snapping.")],
-		["effect", "Effects", "Place fire, smoke, waterfalls and other effects. R turns."]])
-	effect_row = HBoxContainer.new()
-	box.add_child(effect_row)
-	_label(effect_row, "Effect")
-	effect_list = OptionButton.new()
-	effect_list.focus_mode = Control.FOCUS_NONE
-	effect_list.allow_reselect = true
-	effect_list.tooltip_text = "Which effect the Effects tool places (R turns it)."
-	for k in Effects.SCENE_EFFECTS:
-		effect_list.add_item(str(k).capitalize())
-	effect_list.item_selected.connect(func(_i): _set_tool("effect"))
-	effect_row.add_child(effect_list)
-	prop_browser = AssetBrowser.new()
-	box.add_child(prop_browser)
-	prop_browser.setup("object", "Search objects (name, tag or pack)")
-	prop_browser.picked.connect(_on_prop_picked)
-	_fill_prop_list()
-	var size_row := HFlowContainer.new()  # wraps, so the list above keeps the panel's width
-	box.add_child(size_row)
-	_look_button(size_row, "object", "Texture")
-	_label(size_row, "Size")
+	# Stickers
+	tool_parts["stickers"] = _part(tool_box)
+	stickers_ui.build(tool_parts["stickers"])
+	# Objects
+	part = _part(tool_box)
+	tool_parts["objects"] = part
+	row = HBoxContainer.new()
+	part.add_child(row)
+	_look_button(row, "object", "Texture")
+	row = HFlowContainer.new()
+	part.add_child(row)
+	_label(row, "Size")
 	prop_size = SpinBox.new()
 	prop_size.min_value = 0.01
 	prop_size.allow_greater = true
@@ -5641,38 +5489,18 @@ func _build_art_ui() -> void:
 	prop_size.value = 1.0
 	prop_size.get_line_edit().focus_mode = Control.FOCUS_CLICK
 	prop_size.tooltip_text = "Size of the next object (Shift+wheel resizes one under the mouse)."
-	size_row.add_child(prop_size)
-	free_button = Button.new()
-	free_button.text = "Free place"
-	free_button.toggle_mode = true
-	free_button.focus_mode = Control.FOCUS_NONE
-	InputActions.bind_text(free_button, "tooltip_text", "Off: new objects lock to the surface under the mouse. On: they float at a height you set ({place_down} / {place_up}). {free_place} switches.")
-	free_button.toggled.connect(_set_free_place)
-	size_row.add_child(free_button)
+	row.add_child(prop_size)
+	_free_button(row, "Off: new objects lock to the surface under the mouse. On: they float at a height you set ({place_down} / {place_up}). {free_place} switches; the Select tool uses the same setting.")
+	row = HFlowContainer.new()
+	part.add_child(row)
+	_label(row, "Mount")
 	mount_pick = OptionButton.new()
 	mount_pick.focus_mode = Control.FOCUS_NONE
-	for t in ["Mount: kind's own", "Mount: base", "Mount: back", "Mount: top"]:
+	for t in ["Kind's own", "Base", "Back", "Top"]:
 		mount_pick.add_item(t)
 	mount_pick.tooltip_text = "Which side of the next object touches the surface under the mouse.\nBase: it stands (sticks out of a wall, hangs upside down from a ceiling).\nBack: it hangs on a wall facing out.\nTop: it hangs from a ceiling.\nKind's own: what the object kind says (base unless set)."
 	mount_pick.item_selected.connect(func(_i): _update_preview(get_viewport().get_mouse_position()))
-	size_row.add_child(mount_pick)
-	row = HBoxContainer.new()
-	box.add_child(row)
-	_label(row, "Name")
-	prop_name = LineEdit.new()
-	prop_name.placeholder_text = "name the last placed object"
-	prop_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	prop_name.tooltip_text = "The last placed or clicked object. Scripts move it by this name (MOVE, PATROL),\nand lights and sounds can follow it."
-	prop_name.text_changed.connect(func(t: String):
-		if view.props.has(prop_named):
-			view.props[prop_named]["name"] = t.strip_edges())
-	row.add_child(prop_name)
-	scatter_check = CheckBox.new()
-	scatter_check.text = "Scatter randomly while dragging"
-	scatter_check.tooltip_text = "Drag to strew many objects at random; Brush size sets the area."
-	scatter_check.focus_mode = Control.FOCUS_NONE
-	box.add_child(scatter_check)
-	_brush_row(box)
+	row.add_child(mount_pick)
 	prop_block = CheckBox.new()
 	prop_block.text = "Blocks movement"
 	prop_block.tooltip_text = "Whether the next object, and the last placed or clicked one, stops walking."
@@ -5681,13 +5509,43 @@ func _build_art_ui() -> void:
 	prop_block.toggled.connect(func(on: bool):
 		if view.props.has(prop_named):
 			view.set_prop_block(prop_named, on))
-	box.add_child(prop_block)
+	part.add_child(prop_block)
+	scatter_check = CheckBox.new()
+	scatter_check.text = "Scatter"
+	scatter_check.tooltip_text = "Drag to strew many objects at random; Brush size sets the area."
+	scatter_check.focus_mode = Control.FOCUS_NONE
+	part.add_child(scatter_check)
+	# Effects
+	part = _part(tool_box)
+	tool_parts["effect"] = part
+	row = HFlowContainer.new()
+	part.add_child(row)
+	_label(row, "Effect")
+	effect_list = OptionButton.new()
+	effect_list.focus_mode = Control.FOCUS_NONE
+	effect_list.tooltip_text = "Which effect a click places."
+	for k in Effects.SCENE_EFFECTS:
+		effect_list.add_item(str(k).capitalize())
+	row.add_child(effect_list)
+	# Light and Sound: dm_fx.gd fills them
+	tool_parts["light"] = _part(tool_box)
+	tool_parts["sound"] = _part(tool_box)
+	_fill_prop_list()
 	_fill_textures([])
 	view.tex.icon_loaded.connect(_on_tex_icon)
 	view.tex.texture_loaded.connect(_on_tex_icon)
-	panels.register(art_panel, "dm.paint", "Paint", art_box)
-	panels.set_hint("dm.paint", "Scene mode")
-	_tool_panels()
+
+
+# A Free place switch (Select and Objects tools): all show and set one value.
+func _free_button(parent: Node, tip: String) -> void:
+	var b := Button.new()
+	b.text = "Free place"
+	b.toggle_mode = true
+	b.focus_mode = Control.FOCUS_NONE
+	InputActions.bind_text(b, "tooltip_text", tip)
+	b.toggled.connect(_set_free_place)
+	parent.add_child(b)
+	free_buttons.append(b)
 
 
 # Built-in textures, then the host's image files from Foundry.
@@ -5705,7 +5563,7 @@ func _fill_textures(files) -> void:
 			list.append({"id": "file:" + f, "name": f.get_basename(), "label": f.get_basename(), "pack": "Your files"})
 	tex_ids = list.map(func(t): return t["id"])
 	tex_list = list
-	tex_browser.set_items(list)
+	library.set_items(list, "texture")
 	if look_browser != null:
 		look_browser.set_items(list)
 	view.tex.failed.clear()  # a new list retries files that failed before
@@ -5733,25 +5591,16 @@ func _part(box: Node) -> VBoxContainer:
 	return part
 
 
-# Paint panel: the settings of its Stickers or its Surfaces tool.
-func _show_paint_tool(stickers: bool) -> void:
-	if sticker_box == null or surface_box == null:
-		return
-	sticker_box.visible = stickers
-	surface_box.visible = not stickers
-	tex_browser.set_current(stickers_ui.picture if stickers else paint_look.id)
-
-
-# A click in the texture list: the next sticker's picture, or the texture to paint
+# A texture picked in the Library: the next sticker's picture, or the texture to paint
 # with. The tool follows, except while Select has something the texture can go on.
 func _on_texture_picked(id: String) -> void:
-	if sticker_box.visible:
+	if edit_mode and tool == "stickers":
 		stickers_ui.use(id)
 		return
 	paint_look.use(id)
 	if edit_mode and tool != "paint":
 		if tool == "select" and not builder.sel.is_empty():
-			_status("%s: \"Paint it\" puts it on what is picked, Surfaces paints with clicks." % Textures.label(id))
+			_status("%s: \"Paint it\" in Selection puts it on what is picked, Surfaces paints with clicks." % Textures.label(id))
 		else:
 			_set_tool("paint")
 
@@ -5771,6 +5620,7 @@ func _look_button(parent: Node, slot: String, title: String) -> void:
 	b.custom_minimum_size = Vector2(150, 32)
 	b.tooltip_text = {"wall": "The texture new rooms, walls and roofs get.", "floor": "The texture new floors, ground and stairs get.",
 			"object": "The texture new objects get. Original look: the one they come with."}[slot]
+	b.set_meta("id", slot)
 	look_buttons[slot] = b
 	_show_look(slot)
 
@@ -5790,7 +5640,29 @@ func _no_look(slot: String) -> String:
 
 # The window that picks a look: the same texture list, with its tags.
 func _open_look(slot: String) -> void:
+	_make_look_popup()
+	look_edit.visible = true
+	look_title.text = {"wall": "New walls", "floor": "New floors", "object": "New objects"}[slot]
+	look_edit.none_name = _no_look(slot)
+	look_edit.set_spec(looks[slot])
+	look_browser.set_current(look_edit.id)
+	look_of = slot
+	_popup_look(look_buttons[slot])
+
+
+# The same window for just a texture (the Generator): `done` gets the picked one's id.
+func pick_texture(from: Control, title: String, now: String, done: Callable) -> void:
+	_make_look_popup()
+	look_edit.visible = false
+	look_title.text = title
+	look_browser.set_current(now)
+	look_done = done
+	_popup_look(from)
+
+
+func _make_look_popup() -> void:
 	look_of = ""
+	look_done = Callable()
 	if look_popup == null:
 		look_popup = PopupPanel.new()
 		add_child(look_popup)
@@ -5811,17 +5683,19 @@ func _open_look(slot: String) -> void:
 		look_edit = TextureLook.new()
 		box.add_child(look_edit)
 		look_edit.setup(self, "", "No texture", "New things come without a texture; new objects in the look they come with.", func(): _upload_for(look_of))
-		look_browser.picked.connect(func(id: String): look_edit.use(id))
+		look_browser.picked.connect(func(id: String):
+			if look_done.is_valid():
+				look_done.call(id)
+			else:
+				look_edit.use(id))
 		look_edit.changed.connect(func():
 			if look_of != "":
 				looks[look_of] = look_edit.spec()
 				_show_look(look_of))
-	look_title.text = {"wall": "New walls", "floor": "New floors", "object": "New objects"}[slot]
-	look_edit.none_name = _no_look(slot)
-	look_edit.set_spec(looks[slot])
-	look_browser.set_current(look_edit.id)
-	look_of = slot
-	var b: Button = look_buttons[slot]
+
+
+# Opens it under the button that asked.
+func _popup_look(b: Control) -> void:
 	var size := Vector2i(look_popup.get_contents_minimum_size()) + Vector2i(40, 0)
 	var at := Vector2i(b.get_screen_position() + Vector2(0, b.size.y))
 	var room := Vector2i(get_viewport().get_visible_rect().size)
@@ -5839,8 +5713,10 @@ func _tex_icon(id: String) -> Texture2D:
 
 
 func _on_tex_icon(id: String) -> void:
-	tex_browser.icon_ready(id)
+	library.icon_ready(id)
 	stickers_ui.icon_ready(id)
+	if generator != null:
+		generator.show_textures(id)
 	paint_look.icon_ready(id)
 	if look_browser != null:
 		look_browser.icon_ready(id)
@@ -5855,7 +5731,7 @@ func _new_spec(slot: String) -> Dictionary:
 	return (looks[slot] as Dictionary).duplicate()
 
 
-# Paint panel: paints what Select picked.
+# Selection's "Paint it": the Surfaces texture on what Select picked.
 func _paint_selection() -> void:
 	builder._validate()
 	var n := 0
@@ -5875,13 +5751,13 @@ func _paint_selection() -> void:
 			"prop":
 				view.paint_prop(r["i"], spec.duplicate())
 			"sticker":
-				if not stickers_ui.paint_picked(int(r["i"])):
+				if not stickers_ui.paint_picked(int(r["i"]), spec):
 					continue
 			_:
 				continue
 		n += 1
 	undo_commit()
-	_status("Painted %d picked things." % n if n > 0 else ("Pick stickers with Select first, and a picture in the list." if sticker_box.visible else "Pick walls, rooms or objects with Select first."))
+	_status("Painted %d picked things." % n if n > 0 else "Pick walls, rooms, objects or stickers with Select first.")
 
 
 # Paints the object, wall or floor under the mouse; right click copies its texture.
@@ -5895,7 +5771,7 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 			return
 		effect_placed = true  # one pick per click
 		paint_look.set_spec(target["spec"])
-		tex_browser.set_current(paint_look.id)
+		library.set_current(paint_look.id, "texture")
 		return
 	var spec: Dictionary = paint_look.spec()
 	var same := Textures.spec_key(target["spec"]) == Textures.spec_key(spec)
@@ -6085,10 +5961,8 @@ func _prop_snap(p: Vector3) -> Vector3:
 # Objects: Free place on (the height set with [ / ]) or off (Lock to surface).
 func _set_free_place(on: bool) -> void:
 	free_place = on
-	if free_button != null:
-		free_button.set_pressed_no_signal(on)
-	if builder != null and builder.free_button != null:
-		builder.free_button.set_pressed_no_signal(on)
+	for b in free_buttons:
+		(b as Button).set_pressed_no_signal(on)
 	if on:
 		_status("Free place: %s m above the floor. %s / %s lower and raise it, %s locks to the surface again." % [str(snappedf(free_h, 0.05)),
 				InputActions.key_text("place_down"), InputActions.key_text("place_up"), InputActions.key_text("free_place")])
@@ -6248,8 +6122,7 @@ func _fill_prop_list() -> void:
 	for m in Models.list():
 		list.append({"id": m["kind"], "name": m["name"], "label": m["name"],
 				"pack": str(m["source"]) + (" (external)" if m["external"] else "")})
-	prop_browser.set_items(list)
-	prop_browser.set_current(prop_kind)
+	library.set_items(list, "object")
 
 
 # The Blocks movement tick for a new object: -1 when it is what the kind does anyway.
@@ -6295,8 +6168,6 @@ func _object_click(p: Vector3, erase: bool, screen: Vector2) -> void:
 
 func _name_prop(id: int) -> void:
 	prop_named = id
-	if prop_name != null:
-		prop_name.text = str(view.props[id].get("name", "")) if view.props.has(id) else ""
 	if prop_block != null and view.props.has(id):
 		prop_block.set_pressed_no_signal(view.blocks(id))
 
@@ -6464,22 +6335,24 @@ const EDIT_ITEMS := [
 	[4, "Duplicate", "duplicate", "Copy the selection one square toward the screen's bottom right (Play mode: the selected enemy)."],
 	[5, "Delete", "delete", "Delete the selection."],
 	[6, "Select all", "select_all", "Select everything on the build level (Play mode: the enemies on it)."],
+	[12, "Deselect", "", "Let go of everything that is picked."],
 	[-1],
 	[7, "Group", "group", "Lock the picked things together: picking one picks all."],
 	[8, "Ungroup", "ungroup", "Undo Group for the picked things."],
 	[10, "Attach", "", "Attach the picked objects to the one picked last: they then move, turn, resize, copy and delete with it."],
 	[11, "Detach", "", "Detach the picked objects from what they are attached to."],
 	[-1],
+	[13, "Remove all enemies...", "", "Take every creature out of this scene (asks first)."],
+	[-1],
 	[9, "Settings...", "", "Graphics, audio, controls and interface, saved on this computer."],
 ]
 const VIEW_ITEMS := [
-	[0, "Panels...", "", "Show, hide or move the panels, and pick what the side windows show."],
+	[6, "Open all windows", "", "Open every window of this mode; those beyond the four side windows float."],
+	[7, "Close all windows", "", "Close them all. The tool strip opens each one again."],
+	[3, "Reset layout", "", "Put every window back where it started."],
+	[-1],
 	[1, "Top dock", "", "A dock along the top of the screen for panels.", "check"],
 	[2, "Bottom dock", "", "A dock along the bottom of the screen for panels.", "check"],
-	[3, "Reset layout", "", "Put every panel back where it started."],
-	[-1],
-	[4, "Show light/sound icons", "", "Markers on free lights and sounds, for you only (players never see them). Saved in Settings.", "check"],
-	[5, "Show fog to me", "", "The scene's fog in your view from above. Only changes your view: players always see the fog. Saved in Settings.", "check"],
 ]
 const HELP_ITEMS := [
 	[0, "Keys", "help", "The keys for the mode you are in."],
@@ -6514,12 +6387,12 @@ func _unrecorded_label() -> String:
 		if l != "":
 			return "Change " + l
 		var t := _panel_title(list[0])
-		return ("Change %s setting" % t) if t != "" else "Change scene"
+		return ("Change %s" % t) if t != "" else "Change scene"
 	var titles := {}
 	for c in list:
 		titles[_panel_title(c)] = true
 	if titles.size() == 1 and not titles.has(""):
-		return "Change %s settings" % str(titles.keys()[0])
+		return "Change %s" % str(titles.keys()[0])
 	return "Change %d settings" % list.size()
 
 
@@ -6558,7 +6431,8 @@ func _panel_title(c: Node) -> String:
 	while n != null:
 		for id in panels.panels:
 			if panels.panels[id]["panel"] == n:
-				return str(panels.panels[id]["title"])
+				var t := str(panels.panels[id]["title"])
+				return t.to_lower() if t.ends_with("settings") else t + " settings"
 		n = n.get_parent()
 	return ""
 
@@ -6566,7 +6440,7 @@ func _panel_title(c: Node) -> String:
 # Listens to every control in the GM panels, so a change made there can name its undo step.
 func _watch_panels() -> void:
 	for id in panels.panels:
-		if str(id).begins_with("dm."):
+		if str(id).begins_with("dm.") and id != "dm.combat" and id != "dm.keys":
 			_watch(panels.panels[id]["panel"])
 
 
@@ -6686,7 +6560,7 @@ func undo_step(redo: bool) -> void:
 	view.edit_level = level
 	_set_logic(snap["logic"])
 	sync_loot()  # laid items aren't part of the snapshot
-	_inspect_again(keep)  # window 1 stays on the same thing
+	_inspect_again(keep)  # Selection stays on the same thing
 	builder.sync_sky()
 	fx_panel.sync()
 	mixer.sync_scene()

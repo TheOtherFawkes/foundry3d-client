@@ -1,5 +1,5 @@
 extends RefCounted
-# "New NPC..." (Play mode: Main and the Enemies panel). One dialog, the way VTTs
+# "New creature..." (Play mode, Library). One dialog, the way VTTs
 # and level editors do it (Foundry's Create Actor dialog, TaleSpire's pick-then-
 # click placing): name, type, attitude and model, then "Create and place". The
 # NPC is made in Foundry (folder "3D NPCs", the game system's own actor type),
@@ -42,7 +42,7 @@ func build(parent: Node) -> void:
 	box.add_theme_constant_override("separation", 6)
 	box.custom_minimum_size = Vector2(320, 0)
 	margin.add_child(box)
-	_label(box, "NEW NPC")
+	_label(box, "NEW CREATURE")
 	_name = LineEdit.new()
 	_name.placeholder_text = "Name (e.g. Bertha the baker)"
 	_name.max_length = 60
