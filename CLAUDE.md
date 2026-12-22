@@ -510,3 +510,14 @@ Build order (set 2026-12-12; one step per build):
 - **Importer** (`tools/import_assets.py`) reads .zip, .rar and .7z and names what it can't read. If a pack can't be read, that library is left as it was.
 - Rigged models from packs the character editor doesn't use (animals, monsters, a chest) are listed as objects and stand still.
 - Known: about 85 models that only came as .obj with no texture in their .mtl show plain white or grey. Stain pictures with see-through parts paint as solid pictures; laying them over a wall needs an overlay (not built).
+
+### Music and ambience (owner ask, built 2026-12-22, awaiting the owner's test)
+
+- Foundry's own playlists are the only state: what plays there plays in the game, whoever started it. `rules-bot/music.js`: `install()` runs in the bot's Foundry tab, watches the playlists and reports changes; `Music.run(what, arg)` = play, stop, stopAll, set, add, mix. Layer = Foundry's audio channel (music, or anything else = ambience). Files the GM adds go in the playlists "3D Music" / "3D Ambience" (flag `foundry3d.layer`).
+- The bot's tab makes no sound, so it also does the end of a sound that doesn't loop (Foundry's `_onSoundEnd`, 1.5 s late so an open GM browser comes first).
+- Messages: `mix {list:[{id, path, name, layer, v, loop, k, at}]}` to all on every change and to each client on join (k changes when a sound begins anew, at = seconds since then); GM `music-list`, `music-do {what, ...}`, `music-scene`; bot `music-list`, `music-changed {list, gone}`, `music-added {entry}`.
+- Client: `mix_player.gd` (one AudioStreamPlayer per sound; crossfades belong in its `_start` / `_stop`), `sound_mixer.gd` (panels Music & Ambience and Scene Mix), `sounds.gd open_stream` (cached through asset_cache; web addresses from playlists too, without our login). Buses Music, Ambient, Effects.
+- Scene JSON `mix` [{id, s, n, l, v, loop}]: missing = what plays goes on, [] = silence. Starts on every Show to players.
+- Uploads of pictures and sounds: 256 MB instead of 10 MB.
+- Later: crossfades, music from triggers.
+- Checked for reuse: Soundscape (MIT, a Foundry module, unmaintained), Audio Console (GPL-3.0), Godot Sound Manager (MIT; ambience can't start at a position, so late joiners would be out of step). None fits.

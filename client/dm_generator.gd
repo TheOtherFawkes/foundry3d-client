@@ -338,12 +338,15 @@ func _generate() -> void:
 		return
 	data["sky"] = dm.view.sky.duplicate()
 	data["fog"] = dm.view.fog.duplicate()
+	if dm.view.mix != null:
+		data["mix"] = dm.view.mix.duplicate(true)
 	dm.undo_mark("Generate map")
 	dm.builder.clear_selection()
 	if not await dm.view.load_data(data):
 		return
 	dm.builder.sync_sky()
 	dm.fx_panel.sync()
+	dm.mixer.sync_scene()
 	dm._redraw_logic()
 	dm.undo_commit()
 	var msg := "Made %d %s" % [r["rooms"], {"cave": "chambers", "town": "houses"}.get(s["kind"], "rooms")]

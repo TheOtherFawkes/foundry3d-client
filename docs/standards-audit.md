@@ -320,6 +320,7 @@ Convention. Foundry creates an ambient sound by clicking a point and dragging ou
 
 Target.
 
+Music and ambience (built 2026-12-22). Convention: Foundry plays playlists for everyone, each sound with its own volume and loop, in the Music or Environment channel; each user has a volume per channel; a scene can start a playlist. Mixer modules save several layers as a preset per scene. Ours: Music & Ambience (Play) is the live mixer over those same playlists, Scene Mix (Scene) the preset.
 Click-drag sets the radius for both lights and sounds.
 Double-click opens the light or sound in the Inspector.
 View ▾ gets "Show light/sound icons".
@@ -598,7 +599,7 @@ Current.
 
 Built in J2 (client/settings.gd, saved in user://settings.cfg; keys in user://keys.cfg):
 Graphics: quality (also on the launch screen; F2 cycles it), fullscreen, first-person FOV (the GM view keeps its own).
-Audio: master, effects (trigger sounds) and ambient (scene loops); sounds.gd makes the Effects and Ambient buses.
+Audio: master, music, ambience (with the placed sounds) and effects (trigger sounds); sounds.gd makes the buses.
 Controls: mouse sensitivity, invert Y, key rebinding (two keys per action, search, clash warnings, reset per action and for the tab).
 Interface: UI scale.
 Changes apply at once and are saved when the window closes. Opened from the launch screen, the GM top bar (until J6's menus) and the Game menu.

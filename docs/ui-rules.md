@@ -89,6 +89,7 @@ Each panel is named after the thing it works on.
 | Paint | The texture list with tags; all wall, floor and object textures; wall styles; wall faces; paint reach |
 | Objects | The object list with tags; clutter and effects (including the effect list) |
 | Light & Sound | Lights and sounds |
+| Scene Mix | The music and ambience saved with the scene, which start when it is shown; Listen (only the GM hears it) |
 | Generator | The scene generator |
 | World | Skybox, time of day and fog |
 | Triggers | Triggers, checkpoints, spawns (moved from Play mode, D2) |
@@ -100,6 +101,7 @@ Each panel is named after the thing it works on.
 | Enemies | Enemies; one button per attack and ability of the selected character or creature (then click its targets, Shift for several, Esc cancels); Play as (the selected enemy, or a player character clicked on the map); Delete (the selection, or a disconnected player's clicked character) |
 | Content | Foundry content |
 | Turns | Turn order |
+| Music & Ambience | What everybody hears now: play, stop, volume, loop; the sounds of Foundry's playlists; music or ambience from this computer |
 
 **Both modes**
 

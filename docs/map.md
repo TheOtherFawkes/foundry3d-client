@@ -27,7 +27,8 @@ there. "Target" notes below say where a job moves a part.
   with rebinding, Interface; saved in `user://settings.cfg`), opened from
   the launch screen, the GM top bar and the Game menu; and the Game menu
   (Esc) for the player and the GM in Play as. `client/sounds.gd` makes the
-  Effects and Ambient audio buses its volumes set.
+  Music, Ambience ("Ambient") and Effects audio buses its volumes set, and loads sound files.
+- `client/mix_player.gd`: plays the music and ambience everybody hears.
 
 ## Player
 
@@ -70,6 +71,8 @@ there. "Target" notes below say where a job moves a part.
   selection moves with ground-drag plus a height handle, no full gizmo
   (D7, J5b).
 - `client/dm_fx.gd`: the Light & Sound panel.
+- `client/sound_mixer.gd`: the Music & Ambience panel (Play) and the Scene Mix
+  panel (Scene), with the list of sounds in Foundry's playlists.
 - `client/dm_generator.gd`: the Generator panel.
 - `client/dm_content.gd`: the Content panel (the game system's items and
   creatures from Foundry; New item).

@@ -9,7 +9,7 @@ signal saved(kind: String, name: String, path: String)
 signal status(text: String)
 
 const CHUNK := 30000
-const MAX_BYTES := 10 * 1024 * 1024    # rules-bot/bot.js MAX_ASSET_BYTES
+const MAX_BYTES := 256 * 1024 * 1024    # rules-bot/bot.js MAX_ASSET_BYTES
 const KINDS := {
 	"texture": ["*.png, *.jpg, *.jpeg, *.webp ; Pictures"],
 	"sound": ["*.ogg, *.mp3, *.wav ; Sounds"],
@@ -17,6 +17,7 @@ const KINDS := {
 
 var send: Callable      # set by the DM layer: sends a message to the rules bot
 var link                # foundry_link (send-buffer pacing), may be null
+var purpose := ""       # what the picked file is for ("" = the panel's own tool; sound_mixer.gd sets its own)
 var _dialog: FileDialog
 var _kind := ""
 var _pieces: Array = []
@@ -30,11 +31,12 @@ func busy() -> bool:
 
 
 # Opens the file picker for a kind ("texture" or "sound").
-func pick(kind: String) -> void:
+func pick(kind: String, what_for := "") -> void:
 	if busy():
 		status.emit("Still sending the last file ...")
 		return
 	_kind = kind
+	purpose = what_for
 	if _dialog == null:
 		_dialog = FileDialog.new()
 		_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
@@ -74,7 +76,7 @@ func _on_file(file: String) -> void:
 		status.emit("Couldn't read that file.")
 		return
 	if bytes.size() > MAX_BYTES:
-		status.emit("That file is too big (10 MB at most).")
+		status.emit("That file is too big (256 MB at most).")
 		return
 	_name = clean_name(file)
 	_pieces.clear()

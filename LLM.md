@@ -73,6 +73,7 @@ All keys are optional. A minimal walkable room:
 | `lighting` | `{"on": 0/1, "amb": "dark"/"dim"/"bright"}` | `on: 0` = evenly lit (default). `on: 1` = only lights show the scene; `amb` is the light level where no light reaches. |
 | `lights` | `[{"x","z","y","b","d","c","neg","on"}]` | b bright radius, d dim radius (squares), c colour `"rrggbb"`, neg 1 = darkness (removes light, works even with lighting off), on = name of an object or enemy it follows. Height is 1.5 above y. Max 300. |
 | `sounds` | `[{"x","z","y","s","r","v","on"}]` | s = `fire`, `wind`, `drip`, `water`, `hum`, `crowd` or a sound file path in Foundry's data folder (`.ogg/.mp3/.wav`). r = heard up to r squares (fades with distance), v volume 0-1, on = follows that name. Walls muffle it. Max 100. |
+| `mix` | `[{"s","n","l","v","loop"}]` | the scene's own music and ambience, heard everywhere, started when the scene is shown in place of what plays. s = sound file path in Foundry's data folder (`.ogg/.mp3/.wav`), n = name, l = `music` (one) or `ambience` (any number), v = loudness 0-1, loop 0/1. Missing = what plays goes on; `[]` = silence. |
 
 Texture ids: stone bricks flagstones cobble tiles marble plaster rock moss
 planks wood bark dirt mud grass sand leaves straw cloth metal water. Custom

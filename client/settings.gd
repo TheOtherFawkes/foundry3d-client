@@ -25,8 +25,8 @@ extends CanvasLayer
 #   ui_scale    size of all text and panels, 1.0 = normal (applied here)
 #   show_fx_icons  GM: markers on free lights and sounds (main.gd; also the GM's View menu)
 #   show_gm_fog    GM: the scene's fog in the view from above (scene_fog.gd; also the GM's View menu)
-#   vol_master, vol_effects, vol_ambient   0-100 %: the master bus, trigger
-#               sounds and the scene's looping sounds (applied here; buses: sounds.gd)
+#   vol_master, vol_music, vol_ambient, vol_effects   0-100 %: the master bus, music,
+#               ambience (with the scene's placed sounds) and trigger sounds (applied here; buses: sounds.gd)
 
 signal changed(key: String)
 
@@ -39,12 +39,12 @@ const FOV_RANGE := [50.0, 110.0]
 const SENS_RANGE := [0.25, 3.0]
 const GM_SPEED_RANGE := [0.25, 3.0]
 # The settings each tab's "Reset this tab" puts back, in tab order.
-const TAB_KEYS := [["quality", "fullscreen", "fov"], ["vol_master", "vol_effects", "vol_ambient"],
+const TAB_KEYS := [["quality", "fullscreen", "fov"], ["vol_master", "vol_music", "vol_ambient", "vol_effects"],
 	["mouse_sens", "invert_y", "gm_pan_speed", "gm_orbit_speed", "gm_invert_orbit"], ["ui_scale", "show_fx_icons", "show_gm_fog"]]
 
 # "fov" is set by setup() from the camera's own field of view.
 var defaults := {"quality": 1, "fullscreen": false, "fov": 0.0, "mouse_sens": 1.0, "invert_y": false, "ui_scale": 1.0,
-	"vol_master": 100.0, "vol_effects": 100.0, "vol_ambient": 100.0,
+	"vol_master": 100.0, "vol_music": 100.0, "vol_ambient": 100.0, "vol_effects": 100.0,
 	"gm_pan_speed": 1.0, "gm_orbit_speed": 1.0, "gm_invert_orbit": false, "show_fx_icons": true, "show_gm_fog": true}
 var values := {}
 var _dirty := false            # changed since the file was last written
@@ -91,7 +91,7 @@ func _ready() -> void:
 	_build()
 	_apply("fullscreen")
 	_apply("ui_scale")
-	for k in ["vol_master", "vol_effects", "vol_ambient"]:
+	for k in ["vol_master", "vol_music", "vol_ambient", "vol_effects"]:
 		_apply(k)
 	InputActions.on_changed(_refresh_keys_list)
 
@@ -192,7 +192,7 @@ func _clean(k: String, v) -> Variant:
 			return clampf(float(v), SENS_RANGE[0], SENS_RANGE[1])
 		"gm_pan_speed", "gm_orbit_speed":
 			return clampf(float(v), GM_SPEED_RANGE[0], GM_SPEED_RANGE[1])
-		"vol_master", "vol_effects", "vol_ambient":
+		"vol_master", "vol_music", "vol_ambient", "vol_effects":
 			return clampf(float(v), 0.0, 100.0)
 		"ui_scale":
 			var best: float = UI_SCALES[0]
@@ -223,12 +223,14 @@ func _apply(key: String) -> void:
 				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if full else DisplayServer.WINDOW_MODE_WINDOWED)
 		"ui_scale":
 			get_tree().root.content_scale_factor = float(values["ui_scale"])
-		"vol_master", "vol_effects", "vol_ambient":
+		"vol_master", "vol_music", "vol_ambient", "vol_effects":
 			var bus := 0  # the master bus is always the first
 			if key == "vol_effects":
 				bus = AudioServer.get_bus_index(Sounds.BUS_EFFECTS)
 			elif key == "vol_ambient":
 				bus = AudioServer.get_bus_index(Sounds.BUS_AMBIENT)
+			elif key == "vol_music":
+				bus = AudioServer.get_bus_index(Sounds.BUS_MUSIC)
 			if bus >= 0:
 				var lin := float(values[key]) / 100.0
 				AudioServer.set_bus_mute(bus, lin <= 0.0)
@@ -290,8 +292,9 @@ func _build() -> void:
 
 	var a := _tab("Audio")
 	_slider(a, "vol_master", "Master volume", 0.0, 100.0, 5.0, "%d%%", "Everything you hear.")
+	_slider(a, "vol_music", "Music", 0.0, 100.0, 5.0, "%d%%", "The music the GM plays.")
+	_slider(a, "vol_ambient", "Ambience", 0.0, 100.0, 5.0, "%d%%", "Background sounds (wind, rain, a crowd) and the sounds placed in the scene.")
 	_slider(a, "vol_effects", "Effects", 0.0, 100.0, 5.0, "%d%%", "Sounds that triggers play: bells, doors, alarms.")
-	_slider(a, "vol_ambient", "Ambient", 0.0, 100.0, 5.0, "%d%%", "The scene's looping sounds: fire, wind, water.")
 
 	var c := _tab("Controls")
 	_slider(c, "mouse_sens", "Mouse sensitivity", SENS_RANGE[0], SENS_RANGE[1], 0.05, "×%.2f",

@@ -80,6 +80,16 @@ What works today: log in as a Gamemaster user (marked "(DM)") to get the bird's-
 
 Pick the textures and items allowed, click the button, and the scene builds itself. It handles interiors (buildings, caves) and exteriors (open areas with trees).
 
+## Music and ambience
+
+- The game plays what plays in Foundry's playlists, for everyone and everywhere in the scene, on top of the sounds placed in it. A sound in Foundry's Music channel is music; every other channel is ambience.
+- **Play mode, Music & Ambience:** start, stop, volume and loop, live. Starting a music track stops the other music; ambience adds up. "Music / Ambience from my computer..." saves a file in Foundry and puts it in the playlist "3D Music" or "3D Ambience".
+- **Scene mode, Scene Mix:** the scene's own mix. It is saved with the scene and takes the place of what plays when the scene is shown. A scene without its own mix lets the sound go on.
+- **Listen** plays a sound or the scene's mix for the GM only.
+- Everyone sets their own Music, Ambience and Effects volume in Settings > Audio.
+- The game plays .ogg (Vorbis), .mp3 and .wav. Foundry's other formats (flac, m4a, aac, opus, webm, midi) stay silent in the game and are marked in the list: convert them.
+- A GM who also has Foundry open in a browser hears everything twice; turn the volume down there.
+
 ## Triggers
 
 A trigger is a zone the DM places in the scene. When a specific entity, or one of a chosen selection of entities, enters the zone, an automated event fires: a sound, the start of turn-based mode, or another action. Triggers live in the 3D scene, not in Foundry.

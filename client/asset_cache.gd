@@ -147,6 +147,8 @@ func when_ready(cb: Callable) -> void:
 func local_path(key: String) -> String:
 	if key.begins_with("files/"):
 		return "" if server_dir == "" else ProjectSettings.globalize_path(server_dir.path_join(key.substr(6)))
+	if key.begins_with("web/"):  # a file on another site (music in a Foundry playlist)
+		return "" if server_dir == "" else ProjectSettings.globalize_path(server_dir.path_join("web/" + key.md5_text()))
 	if key == "modular.json":
 		return ProjectSettings.globalize_path(Modular.catalog_path())
 	var i := Textures.LIBRARIES.find(key.get_slice("/", 0))
@@ -334,7 +336,11 @@ func _pump() -> void:
 		http.request_completed.connect(_done.bind(key, http))
 		var rel := key.substr(6) if key.begins_with("files/") else FOLDER + "/" + key
 		var url := base_url + "/" + "/".join(Array(rel.split("/")).map(func(p): return str(p).uri_encode()))
-		if http.request(url, PackedStringArray(["Cookie: session=" + session]), HTTPClient.METHOD_HEAD if head else HTTPClient.METHOD_GET) != OK:
+		var send_headers := PackedStringArray(["Cookie: session=" + session])
+		if key.begins_with("web/"):
+			url = key.substr(4)
+			send_headers.clear()  # our Foundry login is nobody else's business
+		if http.request(url, send_headers, HTTPClient.METHOD_HEAD if head else HTTPClient.METHOD_GET) != OK:
 			_done(HTTPRequest.RESULT_CANT_CONNECT, 0, PackedStringArray(), PackedByteArray(), key, http)
 	progress.emit(left())
 
@@ -388,7 +394,7 @@ func _done(result: int, code: int, headers: PackedStringArray, _body: PackedByte
 	else:
 		DirAccess.remove_absolute(path + ".part")
 		var gone := code >= 400 and code < 500 and code != 408 and code != 429
-		if gone and not key.begins_with("files/"):
+		if gone and not key.begins_with("files/") and not key.begins_with("web/"):
 			_absent[key] = true  # not on the server yet: the rules bot is asked for it (_check_jobs)
 		else:
 			var n: int = int(_tries.get(key, 0)) + 1

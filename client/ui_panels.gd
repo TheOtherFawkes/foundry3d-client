@@ -32,7 +32,7 @@ const PLACE_NAMES := {"left": "Left", "right": "Right", "top": "Top", "bottom": 
 const NO_DOCK := ["player.sheet", "player.look"]
 const DEFAULTS := {             # dock -> panels in their default order
 	"left": ["player.character", "player.keys", "dm.main", "dm.turns", "dm.keys"],
-	"right": ["player.messages", "dm.enemies", "dm.content", "dm.generator", "dm.light_sound", "dm.structure", "dm.paint", "dm.objects", "dm.world", "dm.triggers"],
+	"right": ["player.messages", "dm.enemies", "dm.content", "dm.generator", "dm.light_sound", "dm.scene_mix", "dm.structure", "dm.paint", "dm.objects", "dm.world", "dm.triggers", "dm.music_ambience"],
 }
 
 var panels := {}               # id -> {panel, title, hideable, wanted, hidden, start, parent, default, dock}

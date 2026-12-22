@@ -83,6 +83,7 @@ var lighting := {"on": 0, "amb": "dark"}  # scene lighting (scene_fx.gd); off = 
 var lights: Array = []         # [{x, z, y, b, d, c, neg, on}] light and darkness sources
 var sounds: Array = []         # [{x, z, y, s, r, v, on}] sound sources
 var fog := {}                  # the scene's fog (scene_fog.gd DEFAULTS); {} = never set
+var mix = null                 # the scene's own music and ambience: [{id, s, n, l, v, loop}] (sound_mixer.gd), null = none
 var fx                         # scene_fx.gd: draws lights and plays sounds
 var spawn = null               # Vector3 where players start (DM Spawn point tool), or null
 # Ground areas: floor without walls (grass outside, paths, painted patches).
@@ -170,6 +171,7 @@ func clear() -> void:
 	lighting = {"on": 0, "amb": "dark"}
 	lights = []
 	sounds = []
+	mix = null
 	if fx != null:
 		fx.dirty = true
 	for f in floors.values():
@@ -339,6 +341,8 @@ func to_data() -> Dictionary:
 	out["sounds"] = sounds.duplicate(true)
 	if not fog.is_empty():
 		out["fog"] = fog.duplicate()
+	if mix != null:
+		out["mix"] = mix.duplicate(true)
 	if spawn != null:
 		out["spawn"] = [snappedf(spawn.x, 0.01), snappedf(spawn.z, 0.01), snappedf(spawn.y, 0.01)]
 	return out
@@ -522,6 +526,7 @@ func _load_fx(data: Dictionary) -> void:
 	var sk = data.get("sky")
 	set_sky(sk if sk is Dictionary else {})
 	set_fog(data.get("fog"))
+	_load_mix(data)
 	var sp = data.get("spawn")
 	if sp is Array and sp.size() >= 2 and _is_num(sp[0]) and _is_num(sp[1]):
 		spawn = Vector3(float(sp[0]), clampf(float(sp[2]), 0.0, MAX_LEVEL) if sp.size() >= 3 and _is_num(sp[2]) else 0.0, float(sp[1]))
@@ -550,6 +555,16 @@ func _load_fx(data: Dictionary) -> void:
 						float(v["r"]) if _is_num(v.get("r")) else 8.0, float(v["v"]) if _is_num(v.get("v")) else 0.8, str(v.get("on", "")))
 				if sound_idx >= 0 and _is_num(v.get("h")):
 					sounds[sound_idx]["h"] = clampf(float(v["h"]), -MAX_LEVEL, MAX_LEVEL)  # its own height above its level
+
+
+func _load_mix(data: Dictionary) -> void:
+	mix = null
+	if data.get("mix") is Array:
+		mix = []
+		for m in data["mix"]:
+			if m is Dictionary and str(m.get("s", "")) != "":
+				mix.append({"id": str(m.get("id", "")), "s": str(m["s"]), "n": str(m.get("n", "")), "l": "music" if str(m.get("l", "")) == "music" else "ambience",
+					"v": maxf(0.0, float(m["v"])) if _is_num(m.get("v")) else 0.35, "loop": 0 if m.has("loop") and not _flag(m["loop"]) else 1})
 
 
 func _load_rest(lg: int, data: Dictionary, spec_at: Callable) -> bool:
@@ -652,6 +667,7 @@ func apply_data(old: Dictionary, data: Dictionary) -> void:
 			if fx != null:
 				fx.dirty = true
 			break
+	_load_mix(data)
 	if JSON.stringify(old.get("fog")) != JSON.stringify(data.get("fog")):
 		set_fog(data.get("fog"))
 	_apply_props(old, data, was, now)

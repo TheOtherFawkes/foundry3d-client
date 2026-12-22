@@ -1,5 +1,6 @@
 extends Node
-# Sounds that triggers play. A few are built in: recorded, openly licensed files
+# Sounds that triggers play, and the loading of every other sound file (scene
+# sounds: scene_fx.gd; music and ambience: mix_player.gd). A few are built in: recorded, openly licensed files
 # in res://sounds/ (see sounds/CREDITS.md): bell, chime, thud, alarm, whoosh, click. Any other name is a sound file in Foundry's
 # data folder (.ogg, .mp3 or .wav), downloaded from the Foundry server the first
 # time and kept in memory.
@@ -7,10 +8,11 @@ extends Node
 const BUILT_IN := ["bell", "chime", "thud", "alarm", "whoosh", "click"]
 # Looping background sounds for the scene's sound sources (scene_fx.gd): res://sounds/<name>_loop.ogg.
 const LOOPS := ["fire", "wind", "drip", "water", "hum", "crowd"]
-# Audio buses (Settings > Audio sets their volumes): trigger sounds and the
-# scene's looping sounds. Made in _ready, both feed into the master bus.
+# Audio buses (Settings > Audio sets their volumes): trigger sounds, ambience and
+# music. Made in _ready, all feed into the master bus.
 const BUS_EFFECTS := "Effects"
-const BUS_AMBIENT := "Ambient"
+const BUS_AMBIENT := "Ambient"  # placed sounds and the ambience layer
+const BUS_MUSIC := "Music"
 const AssetCache := preload("res://asset_cache.gd")
 
 var base_url := ""             # set by main: the Foundry server
@@ -20,7 +22,7 @@ var loading := {}              # file path -> true while downloading
 
 
 func _ready() -> void:
-	for b in [BUS_EFFECTS, BUS_AMBIENT]:
+	for b in [BUS_EFFECTS, BUS_AMBIENT, BUS_MUSIC]:
 		if AudioServer.get_bus_index(b) < 0:
 			AudioServer.add_bus()
 			var i := AudioServer.get_bus_count() - 1
@@ -110,6 +112,64 @@ func _download(path: String, on_ready := Callable()) -> void:
 				_play_stream(s)
 	if not ac.ensure([key], use):
 		use.call()
+
+
+# A sound file for the music and ambience layers, by its path as Foundry's playlists
+# keep it: a file on the Foundry server or a web address. Read apart from the game's
+# own work, as music can be big, and not kept in memory. cb(stream) once; null when
+# it can't be had or played.
+func open_stream(path: String, cb: Callable) -> void:
+	var web := path.contains("://")
+	var clean := path if web else path.uri_decode().lstrip("/")
+	var ac = AssetCache.instance
+	if ac == null or not playable(path) or (not web and clean.contains("..")):
+		cb.call(null)
+		return
+	var key := ("web/" if web else "files/") + clean
+	var use := func():
+		var local: String = ac.local_path(key)
+		if local == "" or not FileAccess.file_exists(local):
+			cb.call(null)
+			return
+		WorkerThreadPool.add_task(func():
+			var s := read_stream(local, extension(path))
+			(func(): cb.call(s)).call_deferred())
+	if not ac.ensure([key], use):
+		use.call()
+
+
+static func extension(path: String) -> String:
+	return path.get_slice("?", 0).get_slice("#", 0).get_extension().to_lower()
+
+
+# Godot plays these; Foundry also knows aac, flac, m4a, mid, opus and webm.
+static func playable(path: String) -> bool:
+	return extension(path) in ["ogg", "mp3", "wav"]
+
+
+static func read_stream(file: String, ext: String) -> AudioStream:
+	var body := FileAccess.get_file_as_bytes(file)
+	if body.is_empty():
+		return null
+	match ext:
+		"ogg":
+			return AudioStreamOggVorbis.load_from_buffer(body)
+		"mp3":
+			var m := AudioStreamMP3.new()
+			m.data = body
+			return m if m.get_length() > 0.0 else null
+		"wav":
+			return AudioStreamWAV.load_from_buffer(body)
+	return null
+
+
+static func set_loop(s: AudioStream, on: bool) -> void:
+	if s is AudioStreamOggVorbis or s is AudioStreamMP3:
+		s.loop = on
+	elif s is AudioStreamWAV:
+		var w := s as AudioStreamWAV
+		w.loop_mode = AudioStreamWAV.LOOP_FORWARD if on else AudioStreamWAV.LOOP_DISABLED
+		w.loop_end = int(w.get_length() * w.mix_rate)
 
 
 # ---------------- Built-in sounds ----------------

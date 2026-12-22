@@ -12,6 +12,7 @@ const Mac = require("./macros.js");
 const Imp = require("./sheet_import.js");
 const { Library } = require("./library.js");
 const Systems = require("./systems.js");
+const { Music, cleanMix } = require("./music.js");
 
 const MODULE_EVENT = "module.foundry3d";
 const configPath = path.join(__dirname, "config.json");
@@ -166,6 +167,8 @@ async function startFoundry() {
     Hooks.on("userConnected", (user, connected) => window.__f3dUser(user.id, connected));
   }, MODULE_EVENT);
 
+  await music.start(page);
+
   worldName = s.world;
 
   page.on("close", () => {
@@ -226,6 +229,14 @@ async function foundryLong(fn, arg, ms) {
 
 // The asset library players download from (library.js).
 const library = new Library(config.foundryUrl, (arg) => foundryLong(F.uploadLibraryFile, arg, 300000));
+
+// Music and ambience, from Foundry's playlists (music.js): everyone hears the mix, GMs see the playlists.
+const mixMessage = (to) => ({ to, type: "mix", list: music.mix() });
+const music = new Music({
+  foundry,
+  onChange: (changed, gone) => { for (const id of dms.keys()) send({ to: id, type: "music-changed", list: changed, gone }); },
+  onMix: () => send(mixMessage("all")),
+});
 
 // Things that happen in a scene: each says which one, so a client looking at
 // another scene leaves it out (client/main.gd SCENE_ONLY).
@@ -311,7 +322,7 @@ const dms = new Map(); // Foundry user id -> { name } for Gamemaster users using
 const localScenesDir = path.join(__dirname, "scenes");
 const MAX_SCENE_BYTES = 256 * 1024 * 1024; // a safety limit only (client/scene_upload.gd MAX_BYTES)
 const MAX_MODEL_BYTES = 8 * 1024 * 1024; // imported character models (client/custom_models.gd MAX_BYTES)
-const MAX_ASSET_BYTES = 10 * 1024 * 1024; // the DM's own textures and sounds (client/asset_upload.gd MAX_BYTES)
+const MAX_ASSET_BYTES = 256 * 1024 * 1024; // a safety limit only: the DM's own textures and sounds (client/asset_upload.gd MAX_BYTES)
 // What each kind of file must start with (a renamed file of another kind is refused).
 const ASSET_TYPES = {
   png: { kind: "texture", mime: "image/png", ok: (b) => b.toString("latin1", 0, 4) === "\x89PNG" },
@@ -891,6 +902,7 @@ function cleanScene(scene) {
     .map((v) => [coord(v[0]), coord(v[1]), lvl(v[2]), v[3]]);
   if (windows.length) out.windows = windows;
   if (spawn) out.spawn = spawn;
+  if (Array.isArray(scene.mix)) out.mix = cleanMix(scene.mix); // its music and ambience (music.js); [] = silence
   if (grounds.length) out.grounds = grounds;
   // Fog (client scene_fog.gd DEFAULTS); missing = the scene never had any. lo / hi = storeys, missing = all.
   const fg = scene.fog;
@@ -1068,6 +1080,12 @@ function reachCheckpoint(s, c) {
   s.checkpointName = c.name;
   foundry(F.setCheckpoint, { actorId: s.actorId, cp: { x: c.x, z: c.z, y: c.y || 0, scene: s.scene, name: c.name } })
     .catch((e) => console.warn("Could not store the checkpoint: " + e.message));
+}
+
+// Plays a scene's own mix in place of what plays now.
+async function startMix(from, list) {
+  const failed = await music.run("mix", { list }).catch((e) => [e.message]);
+  if (failed.length) send({ to: from, type: "error", message: "Part of the scene's mix didn't start. " + failed.join(" ") });
 }
 
 function requireDm(from) {
@@ -1251,12 +1269,14 @@ async function handle(from, msg) {
           send({ to: from, type: "joined", role: "dm", name: info.name }); // what goes on in a scene comes with "scene-view"
           send({ to: from, type: "looks", list: [...sessions].map(([userId, s]) => ({ userId, look: s.look || null })) });
           send({ to: from, type: "turn-state", active: false });
+          send(mixMessage(from));
           flows.forget(from);
           flows.refresh();
           await sendEyes(from).catch((e) => console.warn("Could not read the eye heights: " + e.message));
           break;
         }
         await joinPlayer(from, "joined");
+        send(mixMessage(from));
         await sendEyes(from).catch((e) => console.warn("Could not read the eye heights: " + e.message));
         break;
       }
@@ -1408,7 +1428,29 @@ async function handle(from, msg) {
           }
         }
         send({ to: from, type: "scene-shown", name: fileName });
+        if (sc.scene.mix) await startMix(from, sc.scene.mix);
         if (resumed) await resumeFight(fileName);
+        break;
+      }
+      case "music-list": {
+        requireDm(from);
+        send({ to: from, type: "music-list", list: await music.run("list") });
+        break;
+      }
+      case "music-do": {
+        // The GM's mixer: {what: play | stop | stopAll | set | add, ...} (music.js).
+        requireDm(from);
+        if (!["play", "stop", "stopAll", "set", "add"].includes(msg.what)) break;
+        const e = await music.run(msg.what, msg);
+        if (msg.what === "add") send({ to: from, type: "music-added", entry: e, ask: msg.ask });
+        break;
+      }
+      case "music-scene": {
+        // Back to the mix saved with the scene that players are on.
+        requireDm(from);
+        const { scene } = await stateOf(shownName());
+        if (!scene || !scene.mix) throw new Error("The scene shown to the players has no mix of its own (Scene mode, Scene Mix).");
+        await startMix(from, scene.mix);
         break;
       }
       case "door-use": {
@@ -2299,7 +2341,7 @@ async function handle(from, msg) {
           throw new Error("That file can't be used (pictures: png, jpg, webp; sounds: ogg, mp3, wav).");
         const total = Math.round(Number(msg.total));
         const index = Math.round(Number(msg.index));
-        if (!(total >= 1 && total <= Math.ceil(MAX_ASSET_BYTES / 30000) && index >= 0 && index < total)) throw new Error("That file is too big (10 MB at most).");
+        if (!(total >= 1 && total <= Math.ceil(MAX_ASSET_BYTES / 30000) && index >= 0 && index < total)) throw new Error("That file is too big (256 MB at most).");
         if (index === 0) s.assetUpload = { id: String(msg.uploadId || ""), name, total, parts: [], bytes: 0 };
         const up = s.assetUpload;
         if (!up || up.id !== String(msg.uploadId || "") || up.name !== name || index !== up.parts.length) {
@@ -2308,14 +2350,14 @@ async function handle(from, msg) {
         }
         const part = Buffer.from(String(msg.data || ""), "base64");
         up.bytes += part.length;
-        if (up.bytes > MAX_ASSET_BYTES) { s.assetUpload = null; throw new Error("That file is too big (10 MB at most)."); }
+        if (up.bytes > MAX_ASSET_BYTES) { s.assetUpload = null; throw new Error("That file is too big (256 MB at most)."); }
         up.parts.push(part);
         if (up.parts.length < up.total) break;
         s.assetUpload = null;
         const buffer = Buffer.concat(up.parts);
         if (!type.ok(buffer)) throw new Error(`That file isn't really a .${ext} file.`);
         const folder = type.kind === "texture" ? "foundry3d-textures" : "foundry3d-sounds";
-        const where = await foundry(F.saveAsset, { folder, name, base64: buffer.toString("base64"), mime: type.mime });
+        const where = await foundryLong(F.saveAsset, { folder, name, base64: buffer.toString("base64"), mime: type.mime }, 300000);
         console.log(`The DM saved ${where} (${Math.round(buffer.length / 1024)} KB)`);
         send({ to: from, type: "asset-saved", kind: type.kind, name, path: where });
         break;

@@ -55,6 +55,7 @@ const DmNpc := preload("res://dm_npc.gd")
 const AssetBrowser := preload("res://asset_browser.gd")
 const DmGenerator := preload("res://dm_generator.gd")
 const DmFx := preload("res://dm_fx.gd")
+const SoundMixer := preload("res://sound_mixer.gd")
 const Areas := preload("res://areas.gd")
 const AssetUpload := preload("res://asset_upload.gd")
 const SceneUpload := preload("res://scene_upload.gd")
@@ -299,6 +300,8 @@ var stamp_node: MeshInstance3D # its outline under the mouse
 var turn_label: Label
 var turn_button: Button
 var generator                  # dm_generator.gd: the Map generator panel
+var mixer: SoundMixer          # sound_mixer.gd: the Music & Ambience panel, and the Scene Mix panel
+var mix_player                 # set by main: plays the music and ambience everybody hears
 var fx_panel                   # dm_fx.gd: the Light & sound panel
 var prop_name: LineEdit        # name of the last placed or picked object (scripts and lights use it)
 var prop_named := -1           # which object prop_name edits
@@ -345,7 +348,10 @@ func _ready() -> void:
 	uploader = AssetUpload.new()
 	uploader.send = func(m): send.call(m)
 	uploader.link = link
-	uploader.status.connect(_status)
+	uploader.status.connect(func(text: String):
+		_status(text)
+		if uploader.purpose != "":
+			mixer.show_status(text))  # its panel shows how the upload goes
 	uploader.saved.connect(_on_asset_saved)
 	add_child(uploader)
 	scene_uploader = SceneUpload.new()
@@ -381,6 +387,14 @@ func _ready() -> void:
 	generator.panel.visible = false
 	panels.register(generator.panel, "dm.generator", "Generator", generator.panel.get_child(0).get_child(0))
 	panels.set_hint("dm.generator", "Scene mode")
+	mixer = SoundMixer.new()
+	mixer.live = mix_player
+	add_child(mixer)
+	mixer.build(self, _small_panel_box("dm.music_ambience", "Music & Ambience"))
+	panels.set_hint("dm.music_ambience", "Play mode")
+	mixer.build_scene(_small_panel_box("dm.scene_mix", "Scene Mix"))
+	mix_player.failed.connect(mixer.on_played.bind(false))
+	mix_player.started.connect(mixer.on_played.bind(true))
 	fx_panel = DmFx.new()
 	fx_panel.build(self, ui)
 	fx_panel.panel.visible = false
@@ -449,6 +463,7 @@ func activate(dm_name: String) -> void:
 	send.call({"type": "scene-list"})
 	send.call({"type": "enemy-types"})
 	send.call({"type": "texture-list"})
+	send.call({"type": "music-list"})
 	if base_title == "":
 		base_title = get_window().title
 	loaded_scene = ""  # each session starts on an empty, unnamed scene
@@ -457,6 +472,7 @@ func activate(dm_name: String) -> void:
 
 func deactivate() -> void:
 	active = false
+	mixer.reset()
 	ui.visible = false
 	painting = 0
 	preview.visible = false
@@ -488,6 +504,7 @@ func deactivate() -> void:
 # "Play as": the GM plays a token in first person. The DM layer stops and hides,
 # but keeps its camera, mode, tool, selection and attack log for the way back.
 func suspend() -> void:
+	mixer.stop_listening()
 	active = false
 	ui.visible = false
 	painting = 0
@@ -597,6 +614,7 @@ func on_message(msg: Dictionary) -> void:
 			builder.clear_selection()
 			builder.sync_sky()
 			fx_panel.sync()
+			mixer.sync_scene()
 			view.show_roofs(builder.show_roofs.button_pressed)
 			if content != null:
 				content.loot = []  # the last scene's; the rules bot sends this one's
@@ -630,6 +648,8 @@ func on_message(msg: Dictionary) -> void:
 			for r in msg.get("list", []):
 				if r is Dictionary:
 					_log(str(msg.get("scene", loaded_scene)), str(r.get("text", "")).replace("\n", " "))
+		"music-list", "music-changed", "music-added":
+			mixer.on_message(msg)
 		"asset-saved":
 			uploader.on_saved(msg)
 		"texture-list":
@@ -716,6 +736,7 @@ func show_error(text: String) -> void:
 		_fail_dialog("Show failed", "Couldn't show scene '%s' to the players. %s" % [n, text])
 	else:
 		_status(text)
+	mixer.show_error(text)
 	if npc_dialog != null:
 		npc_dialog.on_error(text)
 	if npc_dress == "?":
@@ -760,7 +781,7 @@ func _build_ui() -> void:
 	var open_row := HFlowContainer.new()
 	build_box.add_child(open_row)
 	for o in [["dm.structure", "Structure"], ["dm.paint", "Paint"], ["dm.objects", "Objects"], ["dm.light_sound", "Light & Sound"],
-			["dm.generator", "Generator"], ["dm.world", "World"]]:
+			["dm.scene_mix", "Scene Mix"], ["dm.generator", "Generator"], ["dm.world", "World"]]:
 		var id: String = o[0]
 		_button(open_row, o[1], func(): _open_panel(id)).tooltip_text = "Show the %s panel (in one of windows 2-4)." % o[1]
 
@@ -774,7 +795,7 @@ func _build_ui() -> void:
 	var prow := HFlowContainer.new()
 	play_box.add_child(prow)
 	_button(prow, "New NPC...", _open_npc_dialog).tooltip_text = "Make a friendly or neutral NPC: name, type, attitude, model; then click the map to place it and dress it."
-	for o in [["dm.enemies", "Enemies"], ["dm.content", "Content"], ["dm.triggers", "Triggers"], ["dm.turns", "Turns"]]:
+	for o in [["dm.enemies", "Enemies"], ["dm.content", "Content"], ["dm.triggers", "Triggers"], ["dm.turns", "Turns"], ["dm.music_ambience", "Music & Ambience"]]:
 		var id: String = o[0]
 		_button(prow, o[1], func(): _open_panel(id)).tooltip_text = "Show the %s panel." % o[1]
 
@@ -3045,9 +3066,9 @@ func _use_tool(id: String) -> void:
 # the Main panel shows in both layers.
 func _tool_panels() -> void:
 	panels.set_mode("scene" if edit_mode else "play")
-	for id in ["dm.structure", "dm.paint", "dm.objects", "dm.light_sound", "dm.generator", "dm.world"]:
+	for id in ["dm.structure", "dm.paint", "dm.objects", "dm.light_sound", "dm.scene_mix", "dm.generator", "dm.world"]:
 		panels.set_wanted(id, edit_mode)
-	for id in ["dm.enemies", "dm.content", "dm.triggers", "dm.turns"]:
+	for id in ["dm.enemies", "dm.content", "dm.triggers", "dm.turns", "dm.music_ambience"]:
 		panels.set_wanted(id, not edit_mode)
 
 
@@ -3057,6 +3078,8 @@ func _play_marking() -> bool:
 
 
 func _set_edit_mode(on: bool) -> void:
+	if on != edit_mode:
+		mixer.stop_listening()
 	edit_mode = on
 	_update_chip()  # the banner shows in Play mode only
 	painting = 0
@@ -3227,6 +3250,7 @@ func _new_scene() -> void:
 	view.door_open.clear()
 	builder.sync_sky()
 	fx_panel.sync()
+	mixer.sync_scene()
 	_set_logic({})
 	_redraw_logic()
 	loaded_scene = ""
@@ -4263,6 +4287,7 @@ func restore_view(data: Dictionary, level: float) -> void:
 	view.edit_level = level
 	builder.sync_sky()
 	fx_panel.sync()
+	mixer.sync_scene()
 	_redraw_logic()
 	sync_loot()
 
@@ -6477,6 +6502,7 @@ func undo_step(redo: bool) -> void:
 	_inspect_again(keep)  # window 1 stays on the same thing
 	builder.sync_sky()
 	fx_panel.sync()
+	mixer.sync_scene()
 	_redraw_logic()
 	undo_last = _snapshot()
 	undo_last_json = JSON.stringify(undo_last)
@@ -6628,6 +6654,7 @@ func _place_stamp(at: Vector2) -> void:
 	view.edit_level = y
 	builder.sync_sky()
 	fx_panel.sync()
+	mixer.sync_scene()
 	_redraw_logic()
 	_status("Building placed (locked together: Select moves it as one). Click again for another; right click or %s stops." % InputActions.key_text("cancel"))
 	undo_commit()
@@ -6664,6 +6691,8 @@ func _on_asset_saved(kind: String, file_name: String, path: String) -> void:
 		pending_texture = "file:" + file_name
 		send.call({"type": "texture-list"})  # the list comes back with it; then it's picked
 		_status("Saved %s in Foundry. It's picked in Textures." % file_name)
+	elif uploader.purpose != "":
+		mixer.add_file(uploader.purpose, file_name, path)
 	else:
 		fx_panel.use_sound_file(path)
 		_status("Saved %s in Foundry. The Sound tool places it now." % file_name)

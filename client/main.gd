@@ -16,6 +16,7 @@ const Effects := preload("res://effects.gd")
 const Sheet := preload("res://sheet.gd")
 const UiPanels := preload("res://ui_panels.gd")
 const Sounds := preload("res://sounds.gd")
+const MixPlayer := preload("res://mix_player.gd")
 const LookEditor := preload("res://look_editor.gd")
 const MacroEditor := preload("res://macro_editor.gd")
 const SheetImport := preload("res://sheet_import.gd")
@@ -71,6 +72,7 @@ var link: Node
 var sheet: Sheet               # character sheet (C) and hotbar (1-0)
 var panels: UiPanels           # movable, hideable UI panels (F1 lists them)
 var sounds: Sounds             # sounds that triggers play
+var mix_player: MixPlayer      # music and ambience, the same for everyone
 var say_label: Label           # big text from triggers (SAY)
 var use_spots := {}            # "x,z" square -> hint text, from WHEN player USES triggers
 var world_props := []          # objects scripts placed in the shown scene (PLACE)
@@ -258,6 +260,9 @@ func _ready() -> void:
 	add_child(panels)
 	sounds = Sounds.new()
 	add_child(sounds)
+	mix_player = MixPlayer.new()
+	mix_player.sounds = sounds
+	add_child(mix_player)
 	_build_world()
 	_build_ui()
 	view = SceneView.new()
@@ -277,6 +282,7 @@ func _ready() -> void:
 	dm.send = _send
 	dm.panels = panels
 	dm.link = link
+	dm.mix_player = mix_player
 	dm.open_settings = func(): settings.open()
 	dm.setting = func(k: String): return settings.value(k)  # the GM camera reads its Settings values
 	dm.set_setting = func(k: String, v): settings.set_value(k, v)  # the View menu's tick items
@@ -909,6 +915,8 @@ func _on_users_received(list: Array) -> void:
 func _on_logged_in(_user_id: String) -> void:
 	view.tex.base_url = link.base_url  # custom textures come from this Foundry server
 	view.tex.session = link.session
+	sounds.base_url = link.base_url  # sound files too
+	sounds.session = link.session
 	models.base_url = link.base_url  # imported character models too
 	models.session = link.session
 	assets.setup(link.base_url, link.session)  # library lists; files come when a scene or look needs them
@@ -947,6 +955,7 @@ func _leave_game(message: String) -> void:
 	possess_owner = ""
 	gm_return_button.visible = false
 	dm.deactivate()
+	mix_player.set_list([])
 	roll_prompt.reset()
 	view.clear()
 	scene_label.text = ""
@@ -1321,7 +1330,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			if joined:
 				_on_teleport(msg)
 		"enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result",\
-				"texture-list", "asset-saved":
+				"texture-list", "asset-saved", "music-list", "music-changed", "music-added":
 			if is_dm:
 				dm.on_message(msg)
 		"macro-list", "macro-checked":
@@ -1373,10 +1382,12 @@ func _on_module_message(msg: Dictionary) -> void:
 				for e in msg.get("list", []):
 					if e is Dictionary:
 						_set_look(str(e.get("userId", "")), e.get("look"))
+		"mix":
+			# Music and ambience: all that plays now (rules-bot/music.js).
+			if joined and msg.get("list") is Array:
+				mix_player.set_list(msg["list"])
 		"trigger-sound":
 			if joined:
-				sounds.base_url = link.base_url
-				sounds.session = link.session
 				sounds.play(str(msg.get("sound", "")))
 		"trigger-effect":
 			if joined:
