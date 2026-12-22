@@ -553,3 +553,11 @@ Build order (set 2026-12-12; one step per build):
 - Nothing edited = the same map for the same layout number as before; keep the order of random draws in `pick` / `pick_wall`.
 - Shipped generator presets can be deleted and restored too.
 - Still fixed in code: which models give light (`LIGHTS` in asset_roles.gd).
+
+### Structure panel tidied (owner ask, built 2026-12-22, awaiting the owner's test)
+
+- One wall type choice: Plain, Rough (cave), Village kit (`dm_builder.gd wall_type`). It starts on Plain; the last choice for new walls is kept in `user://new_walls.json`. The kit used to be ticked by default and silently switched Roughness off.
+- `_show_parts` (every frame, only when something changed) shows the settings of the tool in use and nothing else. A new setting goes in the part (`parts[id]`) of the tool that needs it.
+- With walls picked by Select the same controls show and change those walls (`_sync_controls`, `_apply_look`): only the setting that was touched, on every picked wall. What new walls get is kept aside (`new_look`) and comes back when nothing is picked.
+- Hide above is only in the top bar. "Wall type" of a section (opening, window, glass...) is now "Section type", as in the Selection window.
+- Number fields: the arrows step inside a usual range, any number above it can be typed; the lowest is 0.01 where 0 can't work.

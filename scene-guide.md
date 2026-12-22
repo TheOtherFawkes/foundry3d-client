@@ -122,6 +122,7 @@ A trigger is a zone the DM places in the scene. When a specific entity, or one o
 - The texture and object lists are organised with tags. An item can have several, tags can sit inside tags, and ticking tags combines them. Tags come from keywords (matched as whole words with the file and pack name) and from what the GM gives or takes off by hand.
 - **Paint:** Paint panel > Surfaces, pick a texture in the list, then click a wall, floor, roof or object: what you click gets it. Scale, rotation and tint are under the list; "One click paints" sets how far a click reaches. Right click copies the texture under the mouse. "No texture" takes one off.
 - "Paint it" puts the texture on what Select picked; the buttons under it paint one face of a picked wall.
+- **Wall type** (Structure panel, Room and Walls tools): Plain, Rough (cave) with Roughness and Lump size, or Village kit with its own choices. To change walls you already have, pick them with Select and choose another type there: that turns village walls into cave walls.
 - What new walls and floors come with is set in the Structure panel (New walls, New floors), new objects in the Objects panel (Texture).
 - Furniture is built from simple low-poly shapes with a texture on each face (a table is about five boxes). Foliage and small clutter use crossed flat images.
 

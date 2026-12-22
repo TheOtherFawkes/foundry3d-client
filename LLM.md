@@ -71,8 +71,9 @@ All keys are optional. A minimal walkable room:
 | `sky` | `{"k": "dark"/"day"/"dusk"/"night"/"overcast", "h": hour}` | backdrop. Optional `h` (0-24): the sun, sky colours and light follow that time of day (not for "dark"). |
 | `spawn` | `[x, z, y]` | where players start. Put it on a floor, away from walls. |
 | `lighting` | `{"on": 0/1, "amb": "dark"/"dim"/"bright"}` | `on: 0` = evenly lit (default). `on: 1` = only lights show the scene; `amb` is the light level where no light reaches. |
-| `lights` | `[{"x","z","y","b","d","c","neg","on"}]` | b bright radius, d dim radius (squares), c colour `"rrggbb"`, neg 1 = darkness (removes light, works even with lighting off), on = name of an object or enemy it follows. Height is 1.5 above y. Max 300. |
-| `sounds` | `[{"x","z","y","s","r","v","on"}]` | s = `fire`, `wind`, `drip`, `water`, `hum`, `crowd` or a sound file path in Foundry's data folder (`.ogg/.mp3/.wav`). r = heard up to r squares (fades with distance), v volume 0-1, on = follows that name. Walls muffle it. Max 100. |
+| `lights` | `[{"x","z","y","b","d","c","neg","on"}]` | b bright radius, d dim radius (squares), c colour `"rrggbb"`, neg 1 = darkness (removes light, works even with lighting off), on = name of an object or enemy it follows. Height is 1.5 above y. |
+| `propLights` | `[[kind, bright, dim, "rrggbb", height, brightness %]]` | objects of this kind give this light in this scene, instead of their usual one or none. `[kind]` alone = they give none. |
+| `sounds` | `[{"x","z","y","s","r","v","on"}]` | s = `fire`, `wind`, `drip`, `water`, `hum`, `crowd` or a sound file path in Foundry's data folder (`.ogg/.mp3/.wav`). r = heard up to r squares (fades with distance), v volume 0-1, on = follows that name. Walls muffle it. |
 | `mix` | `[{"s","n","l","v","loop"}]` | the scene's own music and ambience, heard everywhere, started when the scene is shown in place of what plays. s = sound file path in Foundry's data folder (`.ogg/.mp3/.wav`), n = name, l = `music` (one) or `ambience` (any number), v = loudness 0-1, loop 0/1. Missing = what plays goes on; `[]` = silence. |
 | `stickers` | `[{"t","p","n","r","w","h", ...}]` | pictures lying on any surface, cut to its shape (round corners, over terrain, from floor to wall). t = texture id. p = `[x, y, z]` a point on the surface (y up), n = `[x, y, z]` the way the surface faces there (floor `[0,1,0]`), r = turn in radians, w / h = size in squares. Optional: c tint `rrggbb`, a = opacity 0-1, name (for SHOW / HIDE), off 1 = hidden until a script shows it, o 1 = also over the objects it touches, g group. u = the object it is on (p, n, w, h are then in that object's own space; leave it out when writing scenes by hand). Later ones lie on top. One with no surface within 0.35 of p isn't drawn. |
 
@@ -140,7 +141,8 @@ none). One statement per line, keywords in any case, `#` comment:
 - `IF cond` ... `ELSE` ... `END`; conditions: passed, failed, turn-based,
   player, enemy, `chance 30`, `named "Name"`, `open "Door"`, `locked "Door"`,
   `NOT ...`.
-- Actions: `TURNS START|END`, `SOUND name-or-file`, `EFFECT kind [AT x z] [FOR s]`,
+- Actions: `TURNS START` (only the players are in the fight; `TURNS START WITH ALL` or
+  `TURNS START WITH "Name" "Name"` adds creatures, also to a fight that is on), `TURNS END`, `SOUND name-or-file`, `EFFECT kind [AT x z] [FOR s]`,
   `SHOOT arrow|bullet|stone FROM x z`, `TEST ability [DR n]`, `DAMAGE dice`,
   `HEAL dice`, `TELEPORT "checkpoint"`, `SAY "text"`, `WAIT seconds`, `STOP`,
   `OPEN|CLOSE|TOGGLE|LOCK|UNLOCK "Door"`, `SHOW|HIDE "Sticker"` (every sticker with that name), `SPAWN enemy-type [COUNT n] [AT x z] [LEVEL y]`,

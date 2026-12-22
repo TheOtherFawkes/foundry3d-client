@@ -45,7 +45,7 @@ The top bar is always visible to the GM. It contains:
 - In Scene mode only, the **cursors**: Select / Place / Paint.
 - In Scene mode only, the **level controls**: ▼ / ▲ (one storey down / up, the
   same as PgDn / PgUp), a chip "Level n · +h m", and a **Hide above** toggle
-  that is the Structure panel's "Hide what's above".
+  (nowhere else).
 - The **File menu**: New (Ctrl+N), Open... (Ctrl+O), Save (Ctrl+S), Save as...
   (Ctrl+Shift+S), Show to players. Open... lists the saved scenes with a
   search and a badge on the scene shown to players; its Delete button asks
@@ -85,7 +85,7 @@ Each panel is named after the thing it works on.
 
 | Panel | Contents |
 |---|---|
-| Structure | Room, Walls, Doors/Windows, Stairs, Roof, Floor, Terrain and their settings (including floor mode and brush size); the looks of new walls and new floors; wall type; build height |
+| Structure | Room, Walls, Doors/Windows, Stairs, Roof, Floor, Terrain and their settings (including floor mode and brush size); the looks of new walls and new floors; one wall type choice (Plain, Rough, Village kit), for new walls or the picked ones; section type of picked walls; build height. Only the settings of the tool in use show |
 | Paint | One texture list with tags, and two tools: Surfaces (one texture for whatever is clicked: wall, floor, roof or object; paint reach; painting what Select picked, whole or one wall face) and Stickers (pictures on top of any surface). Only the settings of the tool in use show |
 | Objects | The object list with tags; the look of new objects; clutter and effects (including the effect list) |
 | Light & Sound | Lights and sounds |

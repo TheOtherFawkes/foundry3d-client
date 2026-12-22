@@ -11,7 +11,7 @@ static func noise(seed: int, size: float) -> FastNoiseLite:
 	var n := FastNoiseLite.new()
 	n.seed = seed
 	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	n.frequency = 1.0 / maxf(size, 0.1)
+	n.frequency = 1.0 / maxf(size, 0.01)
 	n.fractal_octaves = 2
 	return n
 

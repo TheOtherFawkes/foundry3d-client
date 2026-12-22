@@ -20,7 +20,9 @@ extends RefCounted
 #          entry: a role id, or "kind:<kind>" for one object ("asset:..." model or
 #          props.gd object); in "walls" a wall style. A slot left out: see theme().
 #   light: {"any": [...], "none": [...], "light": [bright, dim, "rrggbb"], "at": share of model height}
-# Lights: library models whose names match give light.
+#   "glow": {kind: light}: which objects give light, set by hand (see light_of()).
+# Without that, library models whose names match a light give it. What differs from
+# the shipped lights goes into the scene ("propLights"), so players see it too.
 
 const Models := preload("res://models.gd")
 const Props := preload("res://props.gd")
@@ -82,7 +84,7 @@ const ROLES := {
 	"statue": {"any": ["statue"], "none": [], "fallback": "statue"},
 }
 
-# Copied from the props.gd objects these models look like.
+# Starting data, copied from the props.gd objects these models look like.
 const LIGHTS := [
 	{"any": ["torch"], "none": [], "light": [2.0, 4.0, "ffa04a"], "at": 1.0},
 	{"any": ["candle"], "none": [], "light": [1.0, 2.5, "ffc070"], "at": 1.0},
@@ -405,28 +407,86 @@ static func _pick_entry(entries: Array, rng: RandomNumberGenerator, usable: Call
 	return str(can[-1][0])
 
 
-# [bright, dim, colour, height] for a library model whose name matches a
-# light, else []. Height is where the light sits, at size 1.
-static func light_for(kind: String) -> Array:
-	if _lit.has(kind):
-		return _lit[kind]
+# ---------------- Objects that give light ----------------
+# A light: [bright radius, dim radius, "rrggbb", height at size 1, brightness in
+# percent], or [] = the object gives none.
+
+# What an object gives on the GM's computer: set by hand, else as it came.
+static func light_of(kind: String) -> Array:
+	var g: Dictionary = _user_data()["glow"]
+	if g.has(kind):
+		return g[kind]
+	var l := _light_by_name(kind, _user["lights"])
+	return l if not l.is_empty() else shipped_light(kind)
+
+
+# Whether this computer's user set it (then it counts in every scene they open).
+static func has_own_light(kind: String) -> bool:
+	return _user_data()["glow"].has(kind) or not _light_by_name(kind, _user["lights"]).is_empty()
+
+
+# The same on every computer: props.gd "light", or a model's name (LIGHTS).
+static func shipped_light(kind: String) -> Array:
+	if Props.KINDS.has(kind):
+		return clean_glow(Props.KINDS[kind].get("light", []))
+	if not _lit.has(kind):
+		_lit[kind] = _light_by_name(kind, LIGHTS)
+	return _lit[kind]
+
+
+static func _light_by_name(kind: String, lights: Array) -> Array:
+	if lights.is_empty() or not Models.is_kind(kind):
+		return []
+	var low := kind.get_file().get_basename().to_lower()
+	for l in lights:
+		if _hit(low, l["any"]) and not _hit(low, l["none"]):
+			return clean_glow([l["light"][0], l["light"][1], l["light"][2], snappedf(Models.height(kind) * float(l.get("at", 1.0)), 0.01)])
+	return []
+
+
+# Every object that gives light.
+static func lit_kinds() -> Array:
+	var all := Props.KINDS.keys()
+	all.append_array(Models.list().map(func(m): return m["kind"]))
+	return all.filter(func(k): return not light_of(k).is_empty())
+
+
+# lights: {kind: light, [] = none}.
+static func set_lights(lights: Dictionary) -> void:
+	for k in lights:
+		_user_data()["glow"][k] = clean_glow(lights[k])
+	_save()
+
+
+# What players must be told, because it differs from what their game would do:
+# [[kind, bright, dim, colour, height, brightness], ...], [kind] = no light.
+# of: (kind) -> its light. Built-in objects always count: scripts may place them.
+static func lights_to_data(kinds: Array, of: Callable) -> Array:
+	var seen := {}
+	for k in Props.KINDS.keys() + kinds:
+		seen[k] = true
 	var out := []
-	if Models.is_kind(kind):
-		var low := kind.get_file().get_basename().to_lower()
-		for l in lights():
-			if _hit(low, l["any"]) and not _hit(low, l["none"]):
-				out = [float(l["light"][0]), float(l["light"][1]), str(l["light"][2]),
-					Models.height(kind) * float(l.get("at", 1.0))]
-				break
-	_lit[kind] = out
+	for k in seen:
+		var l: Array = of.call(k)
+		if l != shipped_light(k):
+			out.append([k] + l)
 	return out
 
 
-# The DM's lights first (they win), then the built-in ones.
-static func lights() -> Array:
-	var out: Array = (_user_data()["lights"] as Array).duplicate()
-	out.append_array(LIGHTS)
+# {kind: light} from scene data.
+static func lights_from_data(list) -> Dictionary:
+	var out := {}
+	for e in list if list is Array else []:
+		if e is Array and not e.is_empty() and e[0] is String and (e.size() == 1 or not clean_glow(e.slice(1)).is_empty()):
+			out[e[0]] = clean_glow(e.slice(1))
 	return out
+
+
+static func clean_glow(l) -> Array:
+	if not l is Array or l.size() < 4 or not (_num(l[0]) and _num(l[1]) and l[2] is String and _num(l[3])):
+		return []
+	var b := maxf(float(l[0]), 0.0)
+	return [b, maxf(float(l[1]), b), str(l[2]), float(l[3]), maxf(float(l[4]), 0.0) if l.size() > 4 and _num(l[4]) else 100.0]
 
 
 # ---------------- Changes (saved at once) ----------------
@@ -583,7 +643,7 @@ static func _save() -> void:
 static func _user_data() -> Dictionary:
 	if _user != null:
 		return _user
-	_user = {"roles": {}, "themes": {}, "lights": [], "gone": {"roles": [], "themes": []}}
+	_user = {"roles": {}, "themes": {}, "lights": [], "glow": {}, "gone": {"roles": [], "themes": []}}
 	if not FileAccess.file_exists(USER_FILE):
 		return _user
 	var d = JSON.parse_string(FileAccess.get_file_as_string(USER_FILE))
@@ -606,6 +666,9 @@ static func _user_data() -> Dictionary:
 			var c := clean_light(l)
 			if not c.is_empty():
 				_user["lights"].append(c)
+	if d.get("glow") is Dictionary:
+		for k in d["glow"]:
+			_user["glow"][str(k)] = clean_glow(d["glow"][k])
 	if d.get("gone") is Dictionary:
 		for what in _user["gone"]:
 			_user["gone"][what] = _strs(d["gone"].get(what))

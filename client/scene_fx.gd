@@ -11,8 +11,7 @@ extends Node3D
 #             sh 0 = objects cast no shadow in it, off 1 = switched off
 #   "sounds": [{x, z, y, s, r, v, on}]       s = built-in loop (sounds.gd LOOPS) or a
 #             file in Foundry's data folder, r = how far it carries, v = volume 0-1
-# Objects whose kind has a "light" (props.gd: torch, candles, lantern, brazier,
-# campfire) give light by themselves. Characters carry the light set on their
+# Some objects give light by themselves (scene_view.light_of). Characters carry the light set on their
 # Foundry token (token light bright/dim), passed in by main.gd.
 #
 # Light levels for the rules: light_at() = 0 dark, 1 dim, 2 bright, walls that
@@ -250,9 +249,9 @@ func rebuild() -> void:
 			_mark(Vector3(l["x"], float(l["y"]) + 0.3, l["z"]), ("darkness" if l["neg"] else "light") + ("" if lit else " (off)"), Color(0.3, 0.3, 0.4) if l["neg"] else Color(1, 0.85, 0.4))
 	for id in view.props:
 		var o: Dictionary = view.props[id]
-		var li := Props.light_of(o["kind"])
-		if li.size() == 4:
-			_add_source(Vector3(o["x"], float(o["y"]) + float(li[3]) * float(o["size"]), o["z"]), li[0], li[1], Color(str(li[2])), 0, id, "", float(li[3]))
+		var li: Array = view.light_of(o["kind"])
+		if not li.is_empty() and li[4] > 0.0:
+			_add_source(Vector3(o["x"], float(o["y"]) + float(li[3]) * float(o["size"]), o["z"]), li[0], li[1], Color(str(li[2])), 0, id, "", float(li[3]), li[4] / 100.0)
 	for s in view.sounds:
 		_add_player(s)
 		if show_marks:

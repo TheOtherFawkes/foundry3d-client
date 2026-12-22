@@ -170,14 +170,12 @@ func place(p: Vector3, tool: String, erase: bool) -> String:
 	if erase:
 		return "Removed." if dm.view.remove_fx_near(p, list) else "Nothing of that kind near there."
 	if tool == "light":
-		if dm.view.add_light(p, bright.value, dim.value, colour.color.to_html(false), 1 if darkness.button_pressed else 0, _follow_name()) < 0:
-			return "Too many lights in this scene."
+		dm.view.add_light(p, bright.value, dim.value, colour.color.to_html(false), 1 if darkness.button_pressed else 0, _follow_name())
 		return "Darkness placed." if darkness.button_pressed else "Light placed."
 	var s: String = sound_file.text.strip_edges() if sound.selected == Sounds.LOOPS.size() else str(Sounds.LOOPS[maxi(sound.selected, 0)])
 	if s == "":
 		return "Type the sound file's path first."
-	if dm.view.add_sound(p, s, radius.value, volume.value, sound_on.text) < 0:
-		return "Too many sounds in this scene."
+	dm.view.add_sound(p, s, radius.value, volume.value, sound_on.text)
 	return "Sound placed."
 
 

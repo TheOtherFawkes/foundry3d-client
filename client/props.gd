@@ -259,19 +259,6 @@ static func glow_material() -> StandardMaterial3D:
 	return _glow
 
 
-static var _roles = null       # asset_roles.gd, loaded on first use (no preload cycle)
-
-
-# [bright, dim, colour, height] when the object gives light, else []. Library
-# models give light by their names (asset_roles.gd lights).
-static func light_of(kind: String) -> Array:
-	if KINDS.has(kind):
-		return KINDS[kind].get("light", [])
-	if _roles == null:
-		_roles = load("res://asset_roles.gd")
-	return _roles.light_for(kind)
-
-
 static func default_spec(kind: String, slot: String) -> Dictionary:
 	return {"t": KINDS[kind][slot], "s": 0.5, "r": 0, "c": "ffffff"}
 

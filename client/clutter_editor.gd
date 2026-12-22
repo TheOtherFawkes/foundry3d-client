@@ -68,6 +68,13 @@ var _add_list: MenuButton
 var _numbers := {}             # param key -> [SpinBox] or [SpinBox, SpinBox]
 var _list_box: VBoxContainer
 var _tags_row: HFlowContainer
+var _glow_box: VBoxContainer   # the objects that give light
+var _glow: Tree
+var _kind := ""                # the object in the picture
+var _gives: CheckBox
+var _color: ColorPickerButton
+var _light_rows: Array = []    # the light's number rows
+var _light := {}               # place in a light (asset_roles.gd) -> its SpinBox
 var _any: LineEdit
 var _none: LineEdit
 var _items: Tree
@@ -97,6 +104,7 @@ func setup(owner_dm) -> void:
 	_build_side(left, "themes", "Clutter styles", "New style", "A style says which lists go where. The Generator uses the one you pick there.")
 	left.add_child(HSeparator.new())
 	_build_side(left, "roles", "Clutter lists", "New list", "A list is a set of objects; the Generator places a random one of them.\nDrag a list onto a place of a style to use it there.")
+	_button(left, "Objects that give light", func(): _show("glow", "")).tooltip_text = "Every object that gives light by itself, such as torches. Change its light on the right, under the picture."
 
 	var mid := VBoxContainer.new()
 	mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -119,6 +127,7 @@ func setup(owner_dm) -> void:
 	_reset.tooltip_text = "Back to how it came with the game."
 	_build_style(mid)
 	_build_list(mid)
+	_build_glow(mid)
 
 	var right := VBoxContainer.new()
 	right.custom_minimum_size = Vector2(320, 0)
@@ -135,8 +144,9 @@ func setup(owner_dm) -> void:
 	_shown_name.clip_text = true
 	var frame := SubViewportContainer.new()
 	frame.stretch = true
-	frame.custom_minimum_size = Vector2(0, 150)
+	frame.custom_minimum_size = Vector2(0, 120)
 	right.add_child(frame)
+	_build_light(right)
 	var port := SubViewport.new()
 	port.own_world_3d = true
 	port.transparent_bg = true
@@ -288,6 +298,65 @@ func _build_list(mid: Control) -> void:
 	_count.custom_minimum_size = Vector2(380, 0)  # (else its height is worked out for no width at all)
 
 
+# The middle for the objects that give light.
+func _build_glow(mid: Control) -> void:
+	_glow_box = VBoxContainer.new()
+	_glow_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	mid.add_child(_glow_box)
+	var l := _label(_glow_box, "Placed anywhere, these light up what is around them. Click one and change its light on the right; with several rows picked, all of them get it.")
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(380, 0)
+	_glow = _tree(_glow_box, "Object")
+	_glow.set_column_title(OFTEN, "Bright")
+	_glow.set_column_title(SHARE, "Dim")
+	_glow.set_drag_forwarding(Callable(), func(_at, d): return d is Dictionary and d.has("tag_items"),
+			func(_at, d): _add_kinds(d["tag_items"].map(func(k): return str(k).substr(2))))
+
+
+# Under the picture: the light of the object in it.
+func _build_light(right: Control) -> void:
+	var row := HBoxContainer.new()
+	right.add_child(row)
+	_gives = CheckBox.new()
+	_gives.text = "Gives light"
+	_gives.focus_mode = Control.FOCUS_NONE
+	_gives.disabled = true
+	_gives.tooltip_text = "Every object of this kind, in every scene."
+	_gives.toggled.connect(func(on: bool): _change_light(func(k: String, l: Array): return ([] if not on else (l if not l.is_empty() else _new_light(k)))))
+	row.add_child(_gives)
+	_color = ColorPickerButton.new()
+	_color.edit_alpha = false
+	_color.custom_minimum_size = Vector2(44, 0)
+	_color.tooltip_text = "The light's colour."
+	_color.popup_closed.connect(func(): _set_light(2, _color.color.to_html(false)))
+	row.add_child(_color)
+	_light_rows.append(_color)
+	_light_rows.append(_button(row, "Reset", func(): _change_light(func(k: String, _l): return AR.shipped_light(k))))
+	_light_rows[-1].tooltip_text = "The light it came with."
+	var grid := GridContainer.new()
+	grid.columns = 4
+	right.add_child(grid)
+	_light_rows.append(grid)
+	for f in [[0, "Bright", 0.5, "Full brightness up to this many squares from the light."],
+			[1, "Dim", 0.5, "From there the light fades, and is gone this many squares from it."],
+			[4, "Strength %", 10.0, "How strong the light is; 100 = normal."],
+			[3, "Height", 0.1, "Squares above the object's foot, at size 1."]]:
+		var i: int = f[0]
+		var l := _label(grid, f[1])
+		l.tooltip_text = f[3]
+		l.mouse_filter = Control.MOUSE_FILTER_PASS
+		var s := SpinBox.new()
+		s.max_value = MOST
+		s.allow_lesser = i == 3
+		s.step = 0.01
+		s.custom_arrow_step = f[2]
+		s.tooltip_text = f[3]
+		s.value_changed.connect(func(v: float): _set_light(i, v))
+		grid.add_child(s)
+		_light[i] = s
+	_show_light()
+
+
 func _parts_box(row: Control, key: String, tip: String) -> LineEdit:
 	var e := LineEdit.new()
 	e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -348,11 +417,7 @@ func open(theme: String) -> void:
 
 
 func _show(what: String, id: String) -> void:
-	for key in _numbers:
-		for box in _numbers[key]:
-			if box.get_line_edit().has_focus():
-				box.apply()
-	gui_release_focus()  # (a box still being typed in is for the one shown until now)
+	_finish_typing()  # (a box still being typed in is for the one shown until now)
 	_fresh = _what != what or _id != id
 	_what = what
 	_id = id
@@ -360,6 +425,13 @@ func _show(what: String, id: String) -> void:
 		_style = id
 	_fill()
 	_fresh = false
+
+
+func _finish_typing() -> void:
+	for box in _numbers.values().reduce(func(a, b): return a + b, []) + _light.values():
+		if box.get_line_edit().has_focus():
+			box.apply()
+	gui_release_focus()
 
 
 # After a change: the lists here and the Generator's.
@@ -390,7 +462,7 @@ func _fill_sides() -> void:
 			menu.add_item(str(AR._shipped(what)[id].get("label", str(id).capitalize())))
 			menu.set_item_metadata(menu.item_count - 1, id)
 		_back[what].visible = menu.item_count > 0
-	_reset.visible = AR.is_changed(_what, _id)
+	_reset.visible = _what != "glow" and AR.is_changed(_what, _id)
 
 
 func _sorted(what: String) -> Array:
@@ -401,6 +473,20 @@ func _sorted(what: String) -> Array:
 
 func _fill() -> void:
 	_filling = true
+	for c in _head.get_parent().get_children():
+		c.visible = c == _head or _what != "glow"
+	_glow_box.visible = _what == "glow"
+	if _what == "glow":
+		_id = ""
+		_style_box.visible = false
+		_list_box.visible = false
+		_head.get_parent().visible = true
+		_fill_sides()
+		_head.text = "Objects that give light"
+		_fill_glow()
+		_filling = false
+		_update_add()
+		return
 	if not (AR.role_names() if _what == "roles" else AR.theme_names()).has(_id):
 		var all := _sorted(_what)
 		_id = str(all[0]) if not all.is_empty() else ""
@@ -539,6 +625,31 @@ func _fill_list() -> void:
 	_count.text = "%d objects. Used by: %s" % [all.size(), ", ".join(PackedStringArray(used)) if not used.is_empty() else "no style yet (drag it onto a place of a style)"]
 
 
+func _fill_glow() -> void:
+	var picked := {}
+	var at := Vector2.ZERO if _fresh else _glow.get_scroll()
+	if not _fresh:
+		for it in _picked_rows(_glow):
+			picked[it.get_metadata(NAME)["kind"]] = true
+	_glow.clear()
+	var root := _glow.create_item()
+	for k in _by_name(AR.lit_kinds()):
+		var l := AR.light_of(k)
+		var it := _glow.create_item(root)
+		it.set_text(NAME, _kind_name(k))
+		it.set_metadata(NAME, {"kind": k})
+		it.set_custom_color(NAME, Color.from_string(l[2], Color.WHITE).lerp(Color.WHITE, 0.3))
+		it.set_tooltip_text(NAME, str(k))
+		it.set_text(OFTEN, str(snappedf(l[0], 0.01)).trim_suffix(".0"))
+		it.set_text(SHARE, str(snappedf(l[1], 0.01)).trim_suffix(".0"))
+		it.add_button(OUT, get_theme_icon("close", "TabBar"), 0, false, "It gives no light any more")
+		for c in [OFTEN, SHARE, OUT]:
+			it.set_selectable(c, false)
+		if picked.has(k):
+			it.select(NAME)
+	_keep_scroll(_glow, at)
+
+
 func _by_name(kinds: Array) -> Array:
 	var out := kinds.duplicate()
 	out.sort_custom(func(a, b): return _kind_name(a).naturalnocasecmp_to(_kind_name(b)) < 0)
@@ -597,7 +708,10 @@ func _place() -> String:
 # The add buttons say what they do now.
 func _update_add() -> void:
 	var slot := _place()
-	if _what == "roles":
+	if _what == "glow":
+		_add_picked.text = "Picked ones give light"
+		_add_picked.disabled = false
+	elif _what == "roles":
 		_add_picked.text = "Add picked to \"%s\"" % AR.label("roles", _id) if _id != "" else "Add picked"
 		_add_picked.disabled = _id == ""
 	else:
@@ -624,6 +738,13 @@ func _fill_add_menu() -> void:
 
 
 func _add_kinds(kinds: Array) -> void:
+	if _what == "glow" and not kinds.is_empty():
+		var lights := {}
+		for k in kinds:
+			lights[k] = AR.light_of(k) if not AR.light_of(k).is_empty() else _new_light(k)
+		_save_lights(lights)
+		_preview(kinds[-1])
+		return
 	if kinds.is_empty() or _id == "":
 		return
 	if _what == "roles":
@@ -658,6 +779,10 @@ func _add_tag(id: String) -> void:
 func _rows_for(tree: Tree, it: TreeItem) -> Array:
 	if not it.is_selected(NAME):
 		return [it]
+	return _picked_rows(tree)
+
+
+func _picked_rows(tree: Tree) -> Array:
 	var out := []
 	var at := tree.get_next_selected(null)
 	while at != null:
@@ -727,6 +852,12 @@ func _on_often(tree: Tree, it: TreeItem, w: float) -> void:
 
 func _on_out(it: TreeItem, _col: int, button: int, _mouse: int, tree: Tree) -> void:
 	var m: Dictionary = it.get_metadata(NAME)
+	if tree == _glow:
+		var lights := {}
+		for x in _rows_for(tree, it):
+			lights[x.get_metadata(NAME)["kind"]] = []
+		_save_lights.call_deferred(lights)
+		return
 	if tree == _items:
 		var kinds := _rows_for(tree, it).filter(func(x): return x.get_metadata(NAME).has("off") == m.has("off")).map(func(x): return x.get_metadata(NAME)["kind"])
 		if button == 1:
@@ -797,9 +928,96 @@ func _confirm(verb: String, text: String, cb: Callable) -> void:
 	_ask.popup_centered()
 
 
+# ---------------- Lights ----------------
+
+# A light for an object that had none: like a standing torch, at its top.
+func _new_light(kind: String) -> Array:
+	var l := AR.shipped_light(kind)
+	if not l.is_empty():
+		return l
+	var h := Models.height(kind) if Models.is_kind(kind) else 1.0
+	return [2.0, 4.0, "ffc070", snappedf(h, 0.01), 100.0]
+
+
+# i: the place in a light (asset_roles.gd).
+func _set_light(i: int, v) -> void:
+	_change_light(func(_k, l: Array):
+		if l.is_empty() or l[i] == v:
+			return l
+		l = l.duplicate()
+		l[i] = v
+		if i == 0:
+			l[1] = maxf(l[1], v)
+		elif i == 1:
+			l[0] = minf(l[0], v)
+		return l)
+
+
+# to: (kind, light now) -> its new light. For the object in the picture, or for
+# all picked rows when it is one of them.
+func _change_light(to: Callable) -> void:
+	if _filling or _kind == "":
+		return
+	var kinds := _picked_rows(_glow).map(func(it): return it.get_metadata(NAME)["kind"]) if _what == "glow" else []
+	if not kinds.has(_kind):
+		kinds = [_kind]
+	var lights := {}
+	for k in kinds:
+		var l: Array = to.call(k, AR.light_of(k))
+		if l != AR.light_of(k):
+			lights[k] = l
+	if not lights.is_empty():
+		_save_lights(lights)
+
+
+func _save_lights(lights: Dictionary) -> void:
+	AR.set_lights(lights)
+	if dm.view.fx != null:
+		dm.view.fx.dirty = true  # the scene being edited shows it at once
+	if dm.get("undo_last") is Dictionary and dm.undo_last.has("scene"):
+		# Not a step to undo: like the lists, it is not the scene's own.
+		var was: Dictionary = dm.undo_last.duplicate()
+		was["scene"] = was["scene"].duplicate()
+		var now: Dictionary = dm.view.to_data()
+		if now.has("propLights"):
+			was["scene"]["propLights"] = now["propLights"]
+		else:
+			was["scene"].erase("propLights")
+		dm.undo_last = was
+		dm.undo_last_json = JSON.stringify(was)
+	if _what == "glow":
+		_fill()
+	_show_light()
+	if AR.save_failed:
+		dm._status("The lights could not be saved on this computer.")
+
+
+# The boxes under the picture.
+func _show_light() -> void:
+	var l := AR.light_of(_kind) if _kind != "" else []
+	var was := _filling
+	_filling = true
+	_gives.disabled = _kind == ""
+	_gives.set_pressed_no_signal(not l.is_empty())
+	for c in _light_rows:
+		c.modulate.a = 0.0 if l.is_empty() else 1.0  # (kept in place, so nothing jumps)
+	_color.disabled = l.is_empty()
+	for i in _light:
+		_light[i].editable = not l.is_empty()
+		if not l.is_empty():
+			_light[i].set_value_no_signal(l[i])
+	if not l.is_empty():
+		_color.color = Color.from_string(l[2], Color.WHITE)
+	_filling = was
+
+
 # ---------------- The picture ----------------
 
 func _preview(kind: String) -> void:
+	if kind != _kind:
+		_finish_typing()  # (a number still being typed is for the one shown until now)
+	_kind = kind
+	_show_light()
 	for c in _stage.get_children():
 		c.queue_free()
 	_shown_name.text = _kind_name(kind)

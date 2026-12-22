@@ -116,7 +116,14 @@ static func clean(o: Dictionary) -> Dictionary:
 
 # Returns {"scene": scene data, "rooms": rooms made, "wanted": rooms asked for}.
 static func generate(opts: Dictionary) -> Dictionary:
-	var o := clean(opts)
+	var out := _generate(clean(opts))
+	var glow := AR.lights_to_data(out["scene"]["props"].map(func(p): return p[0]), AR.light_of)
+	if not glow.is_empty():
+		out["scene"]["propLights"] = glow  # objects the GM gave another light
+	return out
+
+
+static func _generate(o: Dictionary) -> Dictionary:
 	# "theme": houses pick their own walls from the theme; anything else uses one for all.
 	if o["style"] == "theme" and not (o["kind"] in ["town", "building"]):
 		var wr := RandomNumberGenerator.new()

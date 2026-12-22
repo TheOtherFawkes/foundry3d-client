@@ -321,7 +321,7 @@ var prop_name: LineEdit        # name of the last placed or picked object (scrip
 var prop_named := -1           # which object prop_name edits
 var builder                    # dm_builder.gd: Room, Line wall, Door, Roof, Select tools, sky
 var level_chip: Label          # top bar "Level n · +h m" (wired once the builder exists)
-var hide_above_button: Button  # top bar "Hide above", mirrors the Structure panel's tick
+var hide_above_button: Button  # top bar "Hide above" (dm_builder.gd hide_above)
 var brush_spin: SpinBox        # brush size in squares
 var scatter_check: CheckBox    # Object tool scatters plants and things at random
 var scatter_last := Vector3(INF, 0, INF)
@@ -1562,7 +1562,7 @@ func _inspect_texture(add: Callable, title: String, none: String, get_spec: Call
 func _inspect_looks(add: Callable, it: Callable, of: String) -> void:
 	var bk := "b" if it.call().has("pts") else "b2"
 	add.call("Wall height", TYPE_FLOAT, func(): return float(it.call()["h"]), func(v):
-		it.call()["h"] = maxf(0.05, snappedf(v, 0.01))
+		it.call()["h"] = maxf(0.01, snappedf(v, 0.01))
 		view.request_rebuild(), "In metres, of %s." % of)
 	var styles: Array = ["plain", "arch", "framed", "battlement", "pillars", "kit"]
 	add.call("Wall style", TYPE_INT, func():
@@ -1578,7 +1578,7 @@ func _inspect_looks(add: Callable, it: Callable, of: String) -> void:
 			it.call()[bk] = [maxf(0.0, snappedf(v, 0.01)), it.call()[bk][1]]
 			view.request_rebuild(), "0 = smooth; higher = bumpy, cave-like.")
 		add.call("Lump size", TYPE_FLOAT, func(): return float(it.call()[bk][1]), func(v):
-			it.call()[bk] = [it.call()[bk][0], maxf(0.2, snappedf(v, 0.01))]
+			it.call()[bk] = [it.call()[bk][0], maxf(0.01, snappedf(v, 0.01))]
 			view.request_rebuild(), "Size of the bumps: small = gravelly, large = big rolling lumps.")
 	for opt in Models.KIT_OPTIONS:
 		if vals.is_empty() or opt[2].size() < 2 or (opt[0] == "base" and vals["face"] != "plaster"):
@@ -2405,8 +2405,6 @@ func _wire_level_controls() -> void:
 	builder.level_spin.value_changed.connect(func(_v): lchip_text.call())
 	builder.height_spin.value_changed.connect(func(_v): lchip_text.call())
 	lchip_text.call()
-	hide_above_button.set_pressed_no_signal(builder.hide_above.button_pressed)
-	builder.hide_above.toggled.connect(func(on: bool): hide_above_button.set_pressed_no_signal(on))
 
 
 func _build_top_bar() -> void:
@@ -2452,8 +2450,7 @@ func _build_top_bar() -> void:
 	no_tool_button.focus_mode = Control.FOCUS_NONE
 	cursor_bar.add_child(no_tool_button)
 	# Levels (docs/standards-audit.md 1.8): the arrows step one storey like
-	# PgDn / PgUp, the chip names the level, Hide above is the Structure panel's
-	# "Hide what's above" (both stay in step).
+	# PgDn / PgUp, the chip names the level.
 	cursor_bar.add_child(VSeparator.new())
 	InputActions.bind_text(_button(cursor_bar, "▼", func(): builder.step_level(-1)), "tooltip_text", "One storey down ({level_down}).")
 	var lchip := _label(cursor_bar, "")
@@ -2465,8 +2462,7 @@ func _build_top_bar() -> void:
 	above.text = "Hide above"
 	above.toggle_mode = true
 	above.focus_mode = Control.FOCUS_NONE
-	above.tooltip_text = "Hide everything built higher than this level, so you can see in (the same as Hide what's above in the Structure panel)."
-	above.toggled.connect(func(on: bool): builder.hide_above.button_pressed = on)
+	above.tooltip_text = "Hide everything built higher than this level, so you can see in."
 	hide_above_button = above
 	cursor_bar.add_child(above)
 	# Selection clicks only (picker.gd): placing, painting and terrain still use surfaces.

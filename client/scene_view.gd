@@ -29,6 +29,8 @@ extends Node3D
 #   props [.., y, name, block]: block 1 / 0 = stops walking or not (missing = the kind's own)
 #   "roofs": [[x,z,i], ...] roof squares over grid floors
 #   "sky":   {"k": "dark"|"day"|"dusk"|"night"|"overcast"|"image", "t": "file:..."}
+#   "propLights": [[kind, bright, dim, "rrggbb", height, brightness %], ...] objects that give
+#           another light than usual; [kind] = none (asset_roles.gd)
 #   "fog":   distance fog and drifting mist (scene_fog.gd); missing = never had any
 
 const SceneFx := preload("res://scene_fx.gd")
@@ -41,6 +43,7 @@ const SCENE_FORMAT := 1
 const Effects := preload("res://effects.gd")
 const Textures := preload("res://textures.gd")
 const Props := preload("res://props.gd")
+const AR := preload("res://asset_roles.gd")
 const Models := preload("res://models.gd")
 const Rooms := preload("res://rooms.gd")
 const Bumpy := preload("res://bumpy.gd")
@@ -349,6 +352,9 @@ func to_data() -> Dictionary:
 	out["lighting"] = lighting.duplicate()
 	out["lights"] = lights.duplicate(true)
 	out["sounds"] = sounds.duplicate(true)
+	var glow := AR.lights_to_data(props.values().filter(func(v): return not v.has("world")).map(func(v): return v["kind"]), light_of)
+	if not glow.is_empty():
+		out["propLights"] = glow
 	if not stickers.is_empty():
 		out["stickers"] = stickers.map(Stickers.to_data)
 	if not fog.is_empty():
@@ -450,7 +456,7 @@ func _load_shapes(data: Dictionary, spec_at: Callable) -> void:
 			rooms.append({"pts": pts, "cut": _flag(r.get("cut")), "roof": _flag(r.get("roof")),
 					"f": spec_at.call([r.get("f", -1)], 0), "w": spec_at.call([r.get("w", -1)], 0),
 					"r": spec_at.call([r.get("r", -1)], 0),
-					"h": maxf(float(r["h"]), 0.05) if _is_num(r.get("h")) else WALL_HEIGHT,
+					"h": maxf(float(r["h"]), 0.01) if _is_num(r.get("h")) else WALL_HEIGHT,
 					"b": _clean_bump(r.get("b")), "g": maxi(0, int(r["g"])) if _is_num(r.get("g")) else 0,
 					"y": _level(r.get("y")), "st": _style(r.get("st"))})
 	var l_list = data.get("lines", [])
@@ -462,7 +468,7 @@ func _load_shapes(data: Dictionary, spec_at: Callable) -> void:
 			var b := Vector2(l["b"][0], l["b"][1])
 			if a.distance_to(b) < 0.05:
 				continue
-			lines.append({"a": a, "b": b, "h": maxf(float(l["h"]), 0.05) if _is_num(l.get("h")) else WALL_HEIGHT,
+			lines.append({"a": a, "b": b, "h": maxf(float(l["h"]), 0.01) if _is_num(l.get("h")) else WALL_HEIGHT,
 					"w": spec_at.call([l.get("w", -1)], 0), "b2": _clean_bump(l.get("bump")),
 					"g": maxi(0, int(l["g"])) if _is_num(l.get("g")) else 0, "y": _level(l.get("y")), "st": _style(l.get("st"))})
 	var d_list = data.get("doors", [])
@@ -535,6 +541,7 @@ func _load_shapes(data: Dictionary, spec_at: Callable) -> void:
 
 # Sky, spawn point, lighting, lights and sounds.
 func _load_fx(data: Dictionary) -> void:
+	prop_lights = AR.lights_from_data(data.get("propLights"))
 	var sk = data.get("sky")
 	set_sky(sk if sk is Dictionary else {})
 	set_fog(data.get("fog"))
@@ -686,7 +693,7 @@ func apply_data(old: Dictionary, data: Dictionary) -> void:
 			_load_shapes(data, now)
 			rebuild_rooms()
 			break
-	for part in ["sky", "spawn", "lighting", "lights", "sounds"]:
+	for part in ["sky", "spawn", "lighting", "lights", "sounds", "propLights"]:
 		if JSON.stringify(old.get(part)) != JSON.stringify(data.get(part)):
 			spawn = null
 			lighting = {"on": 0, "amb": "dark"}
@@ -929,7 +936,7 @@ func add_room(pts: PackedVector2Array, cut: bool, roof: bool, f := {}, w := {}, 
 			or Geometry2D.triangulate_polygon(pts).is_empty():
 		return false  # too small, too many, or its edges cross
 	rooms.append({"pts": pts, "cut": cut, "roof": roof, "f": f, "w": w, "r": r,
-			"h": maxf(h, 0.05), "b": _clean_bump(bump), "g": 0, "y": edit_level, "st": _style(st)})
+			"h": maxf(h, 0.01), "b": _clean_bump(bump), "g": 0, "y": edit_level, "st": _style(st)})
 	rebuild_rooms()
 	return true
 
@@ -937,7 +944,7 @@ func add_room(pts: PackedVector2Array, cut: bool, roof: bool, f := {}, w := {}, 
 # The top room (latest drawn) whose shape holds the point, or -1.
 static func _clean_bump(v) -> Array:
 	if v is Array and v.size() >= 2 and (v[0] is float or v[0] is int) and (v[1] is float or v[1] is int):
-		return [maxf(float(v[0]), 0.0), maxf(float(v[1]), 0.2)]
+		return [maxf(float(v[0]), 0.0), maxf(float(v[1]), 0.01)]
 	return [0.0, 1.0]
 
 
@@ -946,7 +953,7 @@ func add_line(a: Vector2, b: Vector2, h := WALL_HEIGHT, w := {}, bump := [0.0, 1
 	b = Rooms.snap(b)
 	if lines.size() >= MAX_LINES or a.distance_to(b) < 0.05:
 		return false
-	lines.append({"a": a, "b": b, "h": maxf(h, 0.05), "w": w, "b2": _clean_bump(bump), "g": 0, "y": edit_level, "st": _style(st)})
+	lines.append({"a": a, "b": b, "h": maxf(h, 0.01), "w": w, "b2": _clean_bump(bump), "g": 0, "y": edit_level, "st": _style(st)})
 	rebuild_rooms()
 	return true
 
@@ -1763,7 +1770,7 @@ func add_ramp(a: Vector2, b: Vector2, w: float, y0: float, y1: float, kind := "r
 	b = Rooms.snap(b)
 	if ramps.size() >= MAX_RAMPS or a.distance_to(b) < 0.05:
 		return false
-	ramps.append({"a": a, "b": b, "w": maxf(w, 0.05), "y0": clampf(y0, 0.0, MAX_LEVEL),
+	ramps.append({"a": a, "b": b, "w": maxf(w, 0.01), "y0": clampf(y0, 0.0, MAX_LEVEL),
 			"y1": clampf(y1, 0.0, MAX_LEVEL), "k": kind if kind in RAMP_KINDS else "ramp", "s": spec})
 	if rebuild:
 		request_rebuild()
@@ -2226,6 +2233,7 @@ func _add_segment(a: Vector2, b: Vector2, spec: Dictionary, height: float, owner
 	if t == "window" and piece >= 0 and str(pieces[piece].get("ws", "")) != "":
 		kit_style = Models.window_style(kit_style, str(pieces[piece]["ws"]))  # the window's own style
 	if Models.is_kit(kit_style) and t in ["wall", "phantom", "window"] and _kit_run(a, b, height, kit_style, t == "window", front):
+		wall_parts[-1]["amp"] = 0.0  # kit walls are flat, however rough the floor is
 		return
 	var faces: Array = []
 	for f in 6:
@@ -2835,7 +2843,7 @@ func add_prop(kind: String, x: float, z: float, rot: float, size: float, spec :=
 	next_uid += 1
 	props[id] = o
 	_build_prop(o)
-	if fx != null and Props.light_of(kind).size() > 0:
+	if fx != null and not light_of(kind).is_empty():
 		fx.dirty = true
 	return id
 
@@ -3118,7 +3126,7 @@ func remove_prop(id: int) -> bool:
 		on_it.reverse()
 		for i in on_it:
 			sticker_fx.remove(i)
-	if fx != null and props.has(id) and Props.light_of(props[id]["kind"]).size() > 0:
+	if fx != null and props.has(id) and not light_of(props[id]["kind"]).is_empty():
 		fx.dirty = true
 	return _remove(props, id)
 
@@ -3157,8 +3165,18 @@ func glide_prop(n: String, x: float, z: float, rot: float, dur: float) -> void:
 
 # ---------------- Light and sound sources ----------------
 
-const MAX_LIGHTS := 300
-const MAX_SOUNDS := 100
+# Which objects give light, where the scene says so ("propLights"): kind -> light.
+var prop_lights := {}
+
+
+# The light an object gives (asset_roles.gd), [] = none. The GM's own setting
+# counts for them in every scene; it reaches players through the scene.
+func light_of(kind: String) -> Array:
+	if fx != null and fx.dm and AR.has_own_light(kind):
+		return AR.light_of(kind)
+	return prop_lights[kind] if prop_lights.has(kind) else AR.shipped_light(kind)
+
+
 # Which wall types let light / sound through, unless a piece says otherwise (lb / sb).
 const LIGHT_PASS := {"wall": false, "none": true, "window": true, "glass": true, "force": true, "phantom": false, "invisible": true}
 const SOUND_PASS := {"wall": false, "none": true, "window": true, "glass": false, "force": true, "phantom": true, "invisible": true}
