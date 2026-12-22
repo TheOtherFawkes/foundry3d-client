@@ -864,6 +864,19 @@ function cleanScene(scene) {
   if (windows.length) out.windows = windows;
   if (spawn) out.spawn = spawn;
   if (grounds.length) out.grounds = grounds;
+  // Fog (client scene_fog.gd DEFAULTS); missing = the scene never had any. lo / hi = storeys, missing = all.
+  const fg = scene.fog;
+  if (fg && typeof fg === "object" && Object.keys(fg).length) {
+    const r4 = (v) => Math.round(v * 1e4) / 1e4;
+    const atLeast0 = (v, d) => (num(v) ? Math.max(0, r4(v)) : d);
+    out.fog = {
+      on: fg.on ? 1 : 0, c: typeof fg.c === "string" && /^[0-9a-f]{6}$/i.test(fg.c) ? fg.c.toLowerCase() : "c4ccd4",
+      dd: atLeast0(fg.dd, 0.03), md: atLeast0(fg.md, 0.6), h: atLeast0(fg.h, 1),
+      sp: num(fg.sp) ? r4(fg.sp) : 0.3, dir: num(fg.dir) ? r4(fg.dir) : 90,
+      in: fg.in === 0 ? 0 : 1, out: fg.out === 0 ? 0 : 1,
+      ...(num(fg.lo) ? { lo: r4(fg.lo) } : {}), ...(num(fg.hi) ? { hi: r4(fg.hi) } : {}),
+    };
+  }
   // Terrain: heights under storey 0, checked as the clients read it (client
   // terrain.gd load_dict): {origin: [x, z], cell, w, h, heights: base64 of
   // w * h little-endian 32-bit floats, x fastest}. MAX_SAMPLES 512 per side and

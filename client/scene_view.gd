@@ -28,8 +28,10 @@ extends Node3D
 #   props [.., y, name, block]: block 1 / 0 = stops walking or not (missing = the kind's own)
 #   "roofs": [[x,z,i], ...] roof squares over grid floors
 #   "sky":   {"k": "dark"|"day"|"dusk"|"night"|"overcast"|"image", "t": "file:..."}
+#   "fog":   distance fog and drifting mist (scene_fog.gd); missing = never had any
 
 const SceneFx := preload("res://scene_fx.gd")
+const SceneFog := preload("res://scene_fog.gd")
 const WALL_HEIGHT := 2.0
 const WALL_THICK := 0.1
 const FLOOR_THICK := 0.05
@@ -80,6 +82,7 @@ var sky := {"k": "dark"}
 var lighting := {"on": 0, "amb": "dark"}  # scene lighting (scene_fx.gd); off = evenly lit
 var lights: Array = []         # [{x, z, y, b, d, c, neg, on}] light and darkness sources
 var sounds: Array = []         # [{x, z, y, s, r, v, on}] sound sources
+var fog := {}                  # the scene's fog (scene_fog.gd DEFAULTS); {} = never set
 var fx                         # scene_fx.gd: draws lights and plays sounds
 var spawn = null               # Vector3 where players start (DM Spawn point tool), or null
 # Ground areas: floor without walls (grass outside, paths, painted patches).
@@ -191,6 +194,7 @@ func clear() -> void:
 	ramps.clear()
 	rebuild_rooms()
 	set_sky({})
+	set_fog({})
 	floors.clear()
 	walls.clear()
 	effects.clear()
@@ -333,6 +337,8 @@ func to_data() -> Dictionary:
 	out["lighting"] = lighting.duplicate()
 	out["lights"] = lights.duplicate(true)
 	out["sounds"] = sounds.duplicate(true)
+	if not fog.is_empty():
+		out["fog"] = fog.duplicate()
 	if spawn != null:
 		out["spawn"] = [snappedf(spawn.x, 0.01), snappedf(spawn.z, 0.01), snappedf(spawn.y, 0.01)]
 	return out
@@ -515,6 +521,7 @@ func _load_shapes(data: Dictionary, spec_at: Callable) -> void:
 func _load_fx(data: Dictionary) -> void:
 	var sk = data.get("sky")
 	set_sky(sk if sk is Dictionary else {})
+	set_fog(data.get("fog"))
 	var sp = data.get("spawn")
 	if sp is Array and sp.size() >= 2 and _is_num(sp[0]) and _is_num(sp[1]):
 		spawn = Vector3(float(sp[0]), clampf(float(sp[2]), 0.0, MAX_LEVEL) if sp.size() >= 3 and _is_num(sp[2]) else 0.0, float(sp[1]))
@@ -645,6 +652,8 @@ func apply_data(old: Dictionary, data: Dictionary) -> void:
 			if fx != null:
 				fx.dirty = true
 			break
+	if JSON.stringify(old.get("fog")) != JSON.stringify(data.get("fog")):
+		set_fog(data.get("fog"))
 	_apply_props(old, data, was, now)
 
 
@@ -2639,6 +2648,12 @@ func set_sky(data: Dictionary) -> void:
 
 
 # How high the sun stands at the scene's time of day: 1 = noon, 0 = sunrise/sunset, -1 = midnight.
+func set_fog(data) -> void:
+	fog = SceneFog.clean(data)
+	if fx != null:
+		fx.fog.refresh()
+
+
 func sun_height() -> float:
 	return sin((float(sky["h"]) - 6.0) / 12.0 * PI) if sky.has("h") else 1.0
 

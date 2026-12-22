@@ -2573,6 +2573,7 @@ func _view_states() -> void:
 	pop.set_item_checked(pop.get_item_index(1), bool(panels.dock_on["top"]))
 	pop.set_item_checked(pop.get_item_index(2), bool(panels.dock_on["bottom"]))
 	pop.set_item_checked(pop.get_item_index(4), bool(_setting("show_fx_icons", true)))
+	pop.set_item_checked(pop.get_item_index(5), bool(_setting("show_gm_fog", true)))
 
 
 func _on_view_menu(id: int) -> void:
@@ -2588,6 +2589,9 @@ func _on_view_menu(id: int) -> void:
 		4:
 			if set_setting.is_valid():
 				set_setting.call("show_fx_icons", not bool(_setting("show_fx_icons", true)))
+		5:
+			if set_setting.is_valid():
+				set_setting.call("show_gm_fog", not bool(_setting("show_gm_fog", true)))
 
 
 func _on_help_menu(_id: int) -> void:
@@ -6010,6 +6014,7 @@ const VIEW_ITEMS := [
 	[3, "Reset layout", "", "Put every panel back where it started."],
 	[-1],
 	[4, "Show light/sound icons", "", "Markers on free lights and sounds, for you only (players never see them). Saved in Settings.", "check"],
+	[5, "Show fog to me", "", "The scene's fog in your view from above. Only changes your view: players always see the fog. Saved in Settings.", "check"],
 ]
 const HELP_ITEMS := [
 	[0, "Keys", "help", "The keys for the mode you are in."],

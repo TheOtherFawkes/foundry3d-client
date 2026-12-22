@@ -24,7 +24,7 @@ extends Node
 # Level: everything is built on the level (height) set in the panel; "Hide
 # higher levels" lets the DM look inside. Players walk up ramps and stairs.
 # Wall height and bumpiness in the panel apply to new rooms and walls, and to
-# whatever is selected. The World panel (skybox, time) is built here too.
+# whatever is selected. The World panel (skybox, time, fog) is built here too.
 
 const SceneView := preload("res://scene_view.gd")
 const Rooms := preload("res://rooms.gd")
@@ -96,6 +96,7 @@ var roof_mode: OptionButton     # Roof tool: fill (whole room) or tile (squares)
 var time_check: CheckBox        # Time panel: follow the time of day
 var time_slider: HSlider
 var time_label: Label
+var fog_ui := {}                # World panel: fog setting (scene_fog.gd DEFAULTS, "all", "lo", "hi") -> its control
 const SEG_STEPS := [0.25, 0.5, 1.0, 2.0]
 
 
@@ -442,6 +443,90 @@ func _build_sky_time() -> void:
 	time_label = Label.new()
 	trow.add_child(time_label)
 	_on_time_label()
+	_fog_controls(box)
+
+
+# The World panel's fog settings (scene_fog.gd draws them).
+func _fog_controls(box: VBoxContainer) -> void:
+	box.add_child(HSeparator.new())
+	_fog_check(box, "on", "Fog in this scene", "Distance fog and drifting mist, for everyone in this scene.")
+	var c := ColorPickerButton.new()
+	c.edit_alpha = false
+	c.focus_mode = Control.FOCUS_NONE
+	c.custom_minimum_size = Vector2(40, 0)
+	c.tooltip_text = "The colour of the fog in full light. In the dark it is dark too, except where a lamp lights the mist."
+	c.color_changed.connect(func(_c): _on_fog())
+	_row(box, "Fog colour").add_child(c)
+	fog_ui["c"] = c
+	_fog_number(box, "dd", "Distance fog density", 0.005, "Hides what is far away. 0 = none, 0.03 = haze, 0.2 = thick. Lamps don't light this part.")
+	_fog_number(box, "md", "Mist density", 0.1, "The drifting mist above the floors. 0 = none, 0.6 = light, 3 = thick. Lamps light it.")
+	_fog_number(box, "h", "Mist height (m)", 0.1, "How far the mist reaches above the floor. It always stays below ceilings.")
+	_fog_number(box, "sp", "Drift speed (m/s)", 0.1, "How fast the mist moves. 0 = it stands still; below 0 = the other way.").allow_lesser = true
+	_fog_number(box, "dir", "Drift direction (°)", 15.0, "Where the mist drifts to: 0 = up on the map, 90 = right, 180 = down, 270 = left.").allow_lesser = true
+	_fog_check(box, "in", "Mist indoors", "Mist inside rooms and under roof squares.")
+	_fog_check(box, "out", "Mist outdoors", "Mist everywhere outside rooms.")
+	_fog_check(box, "all", "Mist on every storey", "Off: only on floors between the two heights below.")
+	_fog_number(box, "lo", "Lowest floor (m)", 0.5, "Mist only on floors at this height or higher (see Build at height).")
+	_fog_number(box, "hi", "Highest floor (m)", 0.5, "Mist only on floors at this height or lower (see Build at height).")
+	sync_fog()
+
+
+func _fog_check(box: VBoxContainer, key: String, text: String, tip: String) -> void:
+	var b := CheckBox.new()
+	b.text = text
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	b.toggled.connect(func(_on): _on_fog())
+	box.add_child(b)
+	fog_ui[key] = b
+
+
+func _fog_number(box: VBoxContainer, key: String, text: String, arrow: float, tip: String) -> SpinBox:
+	var s := _spin(_row(box, text), 0.0, 100.0, arrow, 0.0)
+	s.step = 0.0001
+	s.custom_arrow_step = arrow
+	s.tooltip_text = tip
+	s.value_changed.connect(func(_v): _on_fog())
+	fog_ui[key] = s
+	return s
+
+
+# Shows the loaded scene's fog settings.
+func sync_fog() -> void:
+	var f: Dictionary = SceneView.SceneFog.DEFAULTS.duplicate()
+	f.merge(view.fog, true)
+	_syncing = true
+	for k in ["on", "in", "out"]:
+		fog_ui[k].button_pressed = f[k] == 1
+	fog_ui["c"].color = Color(f["c"])
+	for k in ["dd", "md", "h", "sp", "dir"]:
+		fog_ui[k].value = f[k]
+	fog_ui["all"].button_pressed = not f.has("lo") and not f.has("hi")
+	fog_ui["lo"].value = f.get("lo", 0.0)
+	fog_ui["hi"].value = f.get("hi", f.get("lo", 0.0))
+	_syncing = false
+	_fog_storeys()
+
+
+# The two storey heights only count while "Mist on every storey" is off.
+func _fog_storeys() -> void:
+	for k in ["lo", "hi"]:
+		(fog_ui[k].get_parent() as Control).visible = not fog_ui["all"].button_pressed
+
+
+func _on_fog() -> void:
+	if _syncing:
+		return
+	var f := {"c": (fog_ui["c"].color as Color).to_html(false)}
+	for k in ["on", "in", "out"]:
+		f[k] = 1 if fog_ui[k].button_pressed else 0
+	for k in ["dd", "md", "h", "sp", "dir"]:
+		f[k] = fog_ui[k].value
+	if not fog_ui["all"].button_pressed:
+		f["lo"] = fog_ui["lo"].value
+		f["hi"] = fog_ui["hi"].value
+	_fog_storeys()
+	view.set_fog(f)
 
 
 func _spin(parent: Node, lo: float, hi: float, step: float, v: float) -> SpinBox:
@@ -564,6 +649,7 @@ func set_sky_pictures(files: Array) -> void:
 
 # Shows the loaded scene's sky in the list.
 func sync_sky() -> void:
+	sync_fog()
 	_syncing = true
 	time_check.button_pressed = view.sky.has("h")
 	time_slider.value = float(view.sky.get("h", 12.0))

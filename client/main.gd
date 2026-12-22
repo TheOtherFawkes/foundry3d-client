@@ -262,6 +262,8 @@ func _ready() -> void:
 	view.fx.own = token
 	view.fx.own_bodies = [my_body, my_shadow]
 	view.fx.grid = grid_floor
+	view.fx.fog.from_above = func(): return dm != null and dm.active
+	view.fx.fog.gm_shows = func(): return settings == null or bool(settings.value("show_gm_fog"))
 	dm = DmMode.new()
 	dm.view = view
 	dm.camera = camera

@@ -57,7 +57,7 @@ The top bar is always visible to the GM. It contains:
   Group, Ungroup, Attach, Detach, Settings... Play mode greys out Undo, Redo,
   Copy, Paste, Group, Ungroup, Attach and Detach.
 - The **View menu**: Panels..., Top dock, Bottom dock, Reset layout, Show
-  light/sound icons.
+  light/sound icons, Show fog to me.
 - The **Help menu**: Keys (F1).
 - The **title**: the scene being edited, "*" in front with unsaved changes,
   "Untitled" until it is saved. New, Open, the banner's Go to, closing the
@@ -90,7 +90,7 @@ Each panel is named after the thing it works on.
 | Objects | Clutter and effects (including the effect list) |
 | Light & Sound | Lights and sounds |
 | Generator | The scene generator |
-| World | Skybox and time of day |
+| World | Skybox, time of day and fog |
 | Triggers | Triggers, checkpoints, spawns (moved from Play mode, D2) |
 
 **Play mode panels**

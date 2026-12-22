@@ -27,6 +27,7 @@ extends Node3D
 
 const Props := preload("res://props.gd")
 const Sounds := preload("res://sounds.gd")
+const SceneFog := preload("res://scene_fog.gd")
 
 const BASE_WORDS := {"dark": 0.0, "dim": 0.27, "bright": 1.0}  # base light in older scenes (dim: as bright as it was)
 const BASE_DIM := 0.1              # rules: less base light than this counts as dark ...
@@ -79,6 +80,7 @@ void fragment() {
 
 var view                          # the SceneView
 var sounds: Sounds                # set by main: loads sound files from Foundry
+var fog := SceneFog.new()         # draws the scene's fog (scene_view.fog)
 var quality := 1
 var dm := false                   # the DM's client: sees in the dark unless previewing
 var preview_dark := false         # DM: show the darkness players see
@@ -108,6 +110,8 @@ var _t_pick := 0.0
 func _ready() -> void:
 	_marks = Node3D.new()
 	add_child(_marks)
+	fog.fx = self
+	add_child(fog)
 	_post_layer = CanvasLayer.new()
 	_post_layer.layer = -5   # over the 3D picture, under every panel
 	add_child(_post_layer)
@@ -338,6 +342,7 @@ func adjust_env() -> void:
 	mat.set_shader_parameter("gain", 1.6 if vision["mode"] != "basic" and not dm else 1.0)
 	_vision_light.visible = on and not dm and vision["mode"] == "darkvision" and float(vision["range"]) > 0.0
 	_vision_light.omni_range = maxf(0.5, float(vision["range"]))
+	fog.refresh()  # as bright as the scene now is
 
 
 func set_vision(v) -> void:
