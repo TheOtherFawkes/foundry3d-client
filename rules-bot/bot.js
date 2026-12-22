@@ -241,7 +241,7 @@ const music = new Music({
 // Things that happen in a scene: each says which one, so a client looking at
 // another scene leaves it out (client/main.gd SCENE_ONLY).
 const SCENE_EVENTS = new Set(["path", "enemy-path", "teleport", "attack-result", "hp-changed", "rolls", "waiting", "door-state", "door-states",
-  "use-spots", "loot", "world-props", "world-prop", "prop-move", "prop-moves",
+  "sticker-state", "sticker-states", "use-spots", "loot", "world-props", "world-prop", "prop-move", "prop-moves",
   "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]);
 
 // Send a message to the clients through Foundry. `to` is a user id, or "all".
@@ -352,6 +352,8 @@ function newState(name) {
   return {
     name, doors: new Map(), doorOpen: new Set(),
     lockChanged: new Map(), // door key -> locked, as scripts left it (until the scene is shown anew)
+    stickers: new Set(),    // names (lower case) of its stickers
+    stickerShown: new Map(), // sticker name (lower case) -> shown, as scripts left it (until the scene is shown anew)
     spawn: null,            // where players start: [x, z, level], or null
     lighting: false,        // the scene uses lighting (else everything counts as bright)
     props: [],              // its objects (names for MOVE / PATROL)
@@ -438,6 +440,13 @@ function changeScene(sc, raw) {
     const text = (list, low) => JSON.stringify((list || []).find((o) => typeof o[9] === "string" && o[9].toLowerCase() === low));
     for (const low of [...sc.propPos.keys()]) if (text(old.props, low) !== text(scene.props, low)) sc.propPos.delete(low);
   }
+  let unhidden = false;
+  if (patch.stickers) {
+    // "Shown at start" changed by the GM wins over what scripts did.
+    const off = (list) => new Map((list || []).filter((s) => s.name).map((s) => [s.name.toLowerCase(), !!s.off]));
+    const was = off(old.stickers);
+    for (const [name, o] of off(scene.stickers)) if (was.has(name) && was.get(name) !== o && sc.stickerShown.delete(name)) unhidden = true;
+  }
   applyScene(sc, scene);
   sc.scene = scene;
   const from = sc.version;
@@ -448,6 +457,7 @@ function changeScene(sc, raw) {
       // Foundry's socket takes 4 MB per message at the clients: more than that, and they fetch the scene again.
       const fits = JSON.stringify(patch).length < 3000000;
       send({ to: "all", type: "scene-patch", scene: sc.name, from, version: sc.version, patch: fits ? patch : null });
+      if (unhidden) send(stickerStatesMessage("all", sc));
     }
   }
   const logicText = JSON.stringify(logic);
@@ -563,6 +573,7 @@ function applyScene(sc, scene) {
   sc.spawn = scene && Array.isArray(scene.spawn) ? scene.spawn : null;
   sc.lighting = !!(scene && scene.lighting && scene.lighting.on);
   sc.props = scene && Array.isArray(scene.props) ? scene.props : [];
+  sc.stickers = new Set(((scene && scene.stickers) || []).filter((s) => s.name).map((s) => s.name.toLowerCase()));
   sc.doors = new Map();
   for (const d of (scene && scene.doors) || []) {
     const key = doorKey(d[0], d[1], d[5]);
@@ -591,6 +602,11 @@ function doorStatesMessage(to, sc) {
   return { to, type: "door-states", scene: sc.name, open: [...sc.doorOpen] };
 }
 
+// Stickers that scripts showed or hid, by name.
+function stickerStatesMessage(to, sc) {
+  return { to, type: "sticker-states", scene: sc.name, list: Object.fromEntries(sc.stickerShown) };
+}
+
 function setDoor(sc, key, open) {
   if (open) sc.doorOpen.add(key);
   else sc.doorOpen.delete(key);
@@ -600,6 +616,7 @@ function setDoor(sc, key, open) {
 // How things stand in a scene, for one who just came to look at it (or "all" on it).
 async function sendSceneState(to, sc) {
   send(doorStatesMessage(to, sc));
+  send(stickerStatesMessage(to, sc));
   send({ to, type: "world-props", scene: sc.name, props: sc.worldProps });
   send({ to, type: "prop-moves", scene: sc.name, list: propMoveList(sc) });
   send(useSpotsMessage(to, sc));
@@ -904,6 +921,27 @@ function cleanScene(scene) {
   if (spawn) out.spawn = spawn;
   if (Array.isArray(scene.mix)) out.mix = cleanMix(scene.mix); // its music and ambience (music.js); [] = silence
   if (grounds.length) out.grounds = grounds;
+  // Stickers, later ones on top (client stickers.gd): t picture, p where, n which way the surface
+  // faces, r turn, w / h size; left out when usual: c tint, a how solid, name, off (hidden at the
+  // start), o (also over objects), g group, u the object it is on (p, n, w, h in its own space).
+  const vec = (v, k) => (Array.isArray(v) && v.length === 3 && v.every(num) ? v.map((x) => Math.round(x * k) / k) : null);
+  const stickers = (Array.isArray(scene.stickers) ? scene.stickers : []).flatMap((s) => {
+    const p = s && vec(s.p, 1e3);
+    const n = s && vec(s.n, 1e4);
+    if (!p || !n || !n.some((x) => x !== 0) || typeof s.t !== "string" || !texId.test(s.t) || s.t.includes("..")) return [];
+    const size = (v) => (num(v) ? Math.max(0.001, Math.round(v * 1e3) / 1e3) : 1);
+    const v = { t: s.t, p, n, r: num(s.r) ? Math.round(s.r * 1e4) / 1e4 : 0, w: size(s.w), h: size(s.h) };
+    if (typeof s.c === "string" && /^[0-9a-f]{6}$/i.test(s.c) && s.c.toLowerCase() !== "ffffff") v.c = s.c.toLowerCase();
+    if (num(s.a) && s.a < 1) v.a = Math.max(0, r2(s.a));
+    const name = typeof s.name === "string" ? s.name.replace(/[\u0000-\u001f"]/g, "").trim() : "";
+    if (name) v.name = name;
+    if (s.off === 1) v.off = 1;
+    if (s.o === 1) v.o = 1;
+    if (group(s.g)) v.g = group(s.g);
+    if (group(s.u)) v.u = group(s.u);
+    return [v];
+  });
+  if (stickers.length) out.stickers = stickers;
   // Fog (client scene_fog.gd DEFAULTS); missing = the scene never had any. lo / hi = storeys, missing = all.
   const fg = scene.fog;
   if (fg && typeof fg === "object" && Object.keys(fg).length) {
@@ -1393,6 +1431,7 @@ async function handle(from, msg) {
         if (!resumed) {
           sc.doorOpen.clear(); // every door shut
           sc.lockChanged.clear();
+          sc.stickerShown.clear();
           sc.worldProps = [];
           sc.spawned = 0;
         }
@@ -3307,6 +3346,15 @@ async function runAction(a, ctx) {
           setDoor(sc, key, a.op === "door-open" ? true : a.op === "door-close" ? false : !sc.doorOpen.has(key));
         }
       }
+      break;
+    }
+    case "sticker-show":
+    case "sticker-hide": {
+      const name = a.name.toLowerCase();
+      if (!sc.stickers.has(name)) throw new Error(`no sticker named "${a.name}" (pick it with Select and name it).`);
+      const shown = a.op === "sticker-show";
+      sc.stickerShown.set(name, shown);
+      send({ to: "all", type: "sticker-state", scene: sc.name, name, shown });
       break;
     }
     case "spawn": {

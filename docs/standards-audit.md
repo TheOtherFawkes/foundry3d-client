@@ -814,3 +814,11 @@ Settings… goes under Edit (Blender, Unity). Unavailable menu items are greyed 
 Undo labels: "Undo <action>" (Unity). Changes caught without their own step are named from the changed control's label or tooltip ("Change Wall height"); several in one panel: "Change <panel> settings"; across panels: "Change N settings"; no control: "Change scene".
 Chip with nothing shown: "Players see: no scene" (the bot sends no scene then). Play-mode banner with nothing shown uses the bot's text "Show a scene to the players first."
 View > Show light/sound icons drives the existing scene_fx.show_marks markers, saved in settings.cfg (settings are saved), default on.
+
+
+Stickers (built 2026-12-22)
+
+A sticker is an ordinary thing in the scene: the same Select, move, copy, delete, group and undo as objects; no tool of its own for editing.
+The tool sits in the Paint panel's "A click sets" row, next to the surfaces, because it takes its picture from the same texture list.
+Order: To front / Forward / Backward / To back (the four commands of Figma, PowerPoint and Inkscape).
+Hidden at start shows faintly to the GM in Scene mode, as hidden doors and lights have marks there.

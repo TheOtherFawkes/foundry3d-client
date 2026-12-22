@@ -102,6 +102,8 @@ const TAGS := [
 	["s_water", "Water", "surfaces", "4a90c4", "water, lava, ice, -object"],
 	["s_overgrown", "Overgrown", "surfaces", "5d8a4a", "moss, mossy, overgrown, vine, -object"],
 
+	["stickers", "Stickers", "", "e58fb0", "sticker, stickers, decal, decals, stain, stains, splatter, splat, smear, rune, runes, sign, symbol, symbols, graffiti, poster, posters, footprint, footprints, handprint, handprints, -object"],
+
 	["horror", "Horror", "", "7a1f2b", "horror, -object"],
 	["h_stains", "Stains", "horror", "a02c34", "stain, stains"],
 	["h_blood", "Blood & flesh", "horror", "c0202a", "blood, bloody, flesh, gore"],

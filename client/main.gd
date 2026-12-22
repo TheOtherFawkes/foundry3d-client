@@ -159,9 +159,9 @@ const LOAD_STALL := 15.0           # seconds without progress: that try failed
 const LOAD_GIVE_UP := 60.0         # the same for steps whose files get their own tries (asset_cache.gd)
 const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatures
 # These need the finished scene: they wait and are handled when it is shown.
-const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "scene-patch"]
+const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch"]
 # These happen in one scene: left out while this screen shows another one (_other_scene).
-const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "rolls", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states",
+const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "rolls", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
 	"trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]
 var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
@@ -1417,6 +1417,11 @@ func _on_module_message(msg: Dictionary) -> void:
 			if open_keys is Array:
 				for k in open_keys:
 					view.set_door_open(str(k), true, false)
+		"sticker-state":
+			view.sticker_fx.states[str(msg.get("name", ""))] = bool(msg.get("shown", true))
+			view.sticker_fx.set_states(view.sticker_fx.states)
+		"sticker-states":
+			view.sticker_fx.set_states(msg["list"] if msg.get("list") is Dictionary else {})
 		"use-spots":
 			use_spots.clear()
 			var spots = msg.get("spots", [])
@@ -2195,6 +2200,7 @@ func _show_gm_scene(msg: Dictionary) -> void:
 	# The last scene's characters and open doors stay behind; the bot sends this one's.
 	_place_characters({})
 	view.door_open.clear()
+	view.sticker_fx.states = {}
 	viewed_sent = "?"  # tell the bot again, also when the same scene is opened: its items come back
 	await dm.on_message(msg)
 	_load_finish(id)

@@ -509,7 +509,7 @@ Build order (set 2026-12-12; one step per build):
 - `client/asset_browser.gd` is the list in the Paint and Objects panels; `client/tag_editor.gd` is the "Edit tags..." window. In a panel with the list, let rows wrap (HFlowContainer, autowrap): a wide row pushes the tick boxes out of the window.
 - **Importer** (`tools/import_assets.py`) reads .zip, .rar and .7z and names what it can't read. If a pack can't be read, that library is left as it was.
 - Rigged models from packs the character editor doesn't use (animals, monsters, a chest) are listed as objects and stand still.
-- Known: about 85 models that only came as .obj with no texture in their .mtl show plain white or grey. Stain pictures with see-through parts paint as solid pictures; laying them over a wall needs an overlay (not built).
+- Known: about 85 models that only came as .obj with no texture in their .mtl show plain white or grey. Pictures with see-through parts paint as solid pictures; use them as stickers.
 
 ### Music and ambience (owner ask, built 2026-12-22, awaiting the owner's test)
 
@@ -521,3 +521,13 @@ Build order (set 2026-12-12; one step per build):
 - Uploads of pictures and sounds: 256 MB instead of 10 MB.
 - Later: crossfades, music from triggers.
 - Checked for reuse: Soundscape (MIT, a Foundry module, unmaintained), Audio Console (GPL-3.0), Godot Sound Manager (MIT; ambience can't start at a position, so late joiners would be out of step). None fits.
+
+### Stickers (owner ask, built 2026-12-22, awaiting the owner's test)
+
+- Pictures on top of any surface (floors, walls, roofs, terrain, placed objects), wrapping over its polygons. `client/stickers.gd` (`view.sticker_fx`, GM and players) cuts the triangles under the picture out of the scene's meshes and unfolds them from the sticker's middle: round corners, from floor to wall. On a wall, everything within `LEDGE` of its face (door leaves, frames, windows) counts as one flat side. Drawn a hair towards the camera, so no flicker. Godot's Decal node was checked and doesn't fit (`docs/reuse-audit.md`).
+- Scene JSON `stickers` [{t, p, n, r, w, h, c, a, name, off, o, g, u}] (`LLM.md`); list order = drawing order. `u` = the object it is on: p, n, w, h are then in that object's space and it moves with it. Works through undo snapshots, `apply_data` and `scene-patch` like any other list.
+- When surfaces change, the stickers on them are cut again, a few milliseconds per frame. On terrain a sticker follows the height; moving a room or wall takes its stickers along; a sticker whose surface is gone is removed at the next undo step (`prune`), with a status line, and undo brings it back.
+- GM: `client/dm_stickers.gd` (Paint panel > "A click sets" > Sticker; live preview; fields and order buttons in the Selection window). Selection entry `{"t": "sticker", "i": index}` in `dm_builder.gd`; clicks go through `picker.gd`; the gizmo keeps stickers on a surface.
+- Scripts: `SHOW "Name"` / `HIDE "Name"`. The bot keeps `stickerShown` per scene until it is shown anew; messages `sticker-state {name, shown}`, `sticker-states {list}` (names in lower case). Changing "Shown at start" in the builder overrides what a script did.
+- Tags: starting tag "Stickers". New starting tags now also reach a GM who already has an own tag file (`had` in `asset_tags.json`).
+- Known: cutting over a bumpy wall or floor takes up to 0.2 s, so the preview there is less smooth.

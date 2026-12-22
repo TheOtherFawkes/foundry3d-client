@@ -697,7 +697,7 @@ func set_help(tool: String) -> void:
 		"terrain":
 			help.text = _KeyText.fmt("Hold left: raise the ground under the brush. Hold right: lower it. Works on level 0; the first stroke makes terrain under the whole scene. {undo} undoes a stroke.")
 		"select":
-			help.text = _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs or effect ({select_add} adds). Drag on empty ground: box. Drag: move (hold {no_snap}: no snapping). Picked objects, lights and sounds get a gizmo: its arrows and squares move them, its rings turn them, snapped (hold {no_snap}: free); {gizmo_space}: the object's own axes or the world's; {free_place}: Free place (off: moved objects re-stick to the surface toward them). {rotate} / {rotate_back}: turn 90° either way; Ctrl+wheel: turn picked objects, lights and sounds 15°. {delete}: delete. {group}: group. {select_all}: everything on this level. {copy} / {paste}: copy, paste at the mouse. {duplicate}: duplicate.")
+			help.text = _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs, sticker or effect ({select_add} adds). A sticker slides over whatever surface you drag it to; Shift+wheel resizes it. Drag on empty ground: box. Drag: move (hold {no_snap}: no snapping). Picked objects, lights and sounds get a gizmo: its arrows and squares move them, its rings turn them, snapped (hold {no_snap}: free); {gizmo_space}: the object's own axes or the world's; {free_place}: Free place (off: moved objects re-stick to the surface toward them). {rotate} / {rotate_back}: turn 90° either way; Ctrl+wheel: turn picked objects, lights and sounds 15°. {delete}: delete. {group}: group. {select_all}: everything on this level. {copy} / {paste}: copy, paste at the mouse. {duplicate}: duplicate.")
 		_:
 			help.text = ""
 
@@ -948,6 +948,7 @@ func _validate() -> void:
 		or (r["t"] == "ramp" and r["i"] < view.ramps.size()) \
 		or (r["t"] == "effect" and view.effects.has(r["i"])) \
 		or (r["t"] == "window" and r["i"] < view.windows.size()) \
+		or (r["t"] == "sticker" and r["i"] < view.stickers.size()) \
 		or (r["t"] == "ground" and r["i"] < view.grounds.size()) \
 		or (r["t"] == "floor" and view.floors.has(r["i"])) \
 		or (r["t"] == "zone" and r["i"] < dm.triggers.size()) \
@@ -1076,6 +1077,8 @@ func _group_of(r: Dictionary) -> int:
 			return int(view.lines[r["i"]]["g"])
 		"prop":
 			return int(view.props[r["i"]]["g"])
+		"sticker":
+			return int(view.stickers[r["i"]]["g"])
 	return 0
 
 
@@ -1095,6 +1098,24 @@ func _add_sel(r: Dictionary) -> void:
 	for id in view.props:
 		if int(view.props[id]["g"]) == g and not _has({"t": "prop", "i": id}):
 			sel.append({"t": "prop", "i": id})
+	for i in view.stickers.size():
+		if int(view.stickers[i]["g"]) == g and not _has({"t": "sticker", "i": i}):
+			sel.append({"t": "sticker", "i": i})
+
+
+# Only stickers are picked: they slide over the surfaces, turn on them and resize.
+func only_stickers() -> bool:
+	_validate()
+	return not sel.is_empty() and sel.all(func(r): return r["t"] == "sticker")
+
+
+func size_stickers(k: float) -> void:
+	for r in sel:
+		var s: Dictionary = view.stickers[r["i"]]
+		s["w"] = maxf(float(s["w"]) * k, 0.001)
+		s["h"] = maxf(float(s["h"]) * k, 0.001)
+		view.sticker_fx.redo(s)
+	_show_marks()
 
 
 func _select_press(p: Vector3, right: bool) -> void:
@@ -1123,6 +1144,9 @@ func _select_press(p: Vector3, right: bool) -> void:
 	moving = true
 	move_from = _snap(p)
 	_take_snapshot()
+	if only_stickers():
+		press_at = dm.get_viewport().get_mouse_position()
+		dm.stickers_ui.drag_begin(sel.map(func(r): return view.stickers[r["i"]]))
 	_show_marks()
 	_sync_controls()
 	_sync_piece()
@@ -1147,6 +1171,14 @@ func _select_motion(p: Vector3) -> void:
 		return
 	if not moving or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		moving = false
+		return
+	if only_stickers():
+		var mouse: Vector2 = dm.get_viewport().get_mouse_position()
+		if press_at != null and mouse.distance_to(press_at) < 4.0:
+			return
+		press_at = null
+		dm.stickers_ui.drag_to(mouse)
+		_show_marks()
 		return
 	var only_props := sel.all(func(x): return x["t"] == "prop")
 	var step := 0.25 if only_props else 0.5
@@ -1198,6 +1230,11 @@ func _select_release(_p: Vector3) -> void:
 	for i in view.ramps.size():
 		if on_screen.call(view.ramps[i]["a"]) and on_screen.call(view.ramps[i]["b"]):
 			_add_sel({"t": "ramp", "i": i})
+	for i in view.stickers.size():
+		var at: Vector3 = view.sticker_fx.world(view.stickers[i]).origin
+		if view.stickers[i].get("pieces", []).any(func(q): return is_instance_valid(q) and q.is_visible_in_tree()) \
+				and not dm.camera.is_position_behind(at) and r.has_point(dm.camera.unproject_position(at)):
+			_add_sel({"t": "sticker", "i": i})
 	_show_marks()
 	_sync_controls()
 	dm._status("%d selected." % sel.size())
@@ -1215,6 +1252,15 @@ func _take_snapshot() -> void:
 			if not r.is_empty() and _door_on(r, d):
 				move_snap["doors"][di] = [d, r]
 				break
+	# Stickers on them go along too; one on an object goes with that object.
+	move_snap["stickers"] = []
+	for r in sel.map(_mover):
+		if r.is_empty():
+			continue
+		var going: Array = [view.stickers[r["i"]]] if r["t"] == "sticker" else dm.stickers_ui.on_built(r)
+		for s in going:
+			if not move_snap["stickers"].any(func(x): return is_same(x[0], s)):
+				move_snap["stickers"].append([s, {"p": s["p"], "n": s["n"], "r": s["r"]}])
 	move_snap["movers"] = sel.map(_mover)  # worked out once: a moved wall no longer matches its old edge
 	for r in move_snap["movers"]:
 		if r.is_empty():
@@ -1315,6 +1361,15 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2) -> void:
 		if di < view.doors.size():
 			var entry: Array = move_snap["doors"][di]
 			view.doors[di] = tf.call(entry[0]) if entry[1]["t"] != "edge" else Rooms.snap(entry[0] + d)
+	var on_own := only_stickers()
+	for x in move_snap.get("stickers", []):
+		if on_own:
+			x[0]["r"] = wrapf(float(x[1]["r"]) - turn, -PI, PI)  # on its surface, clockwise as objects
+			view.sticker_fx.redo(x[0])
+		elif int(x[0]["u"]) == 0:
+			var spin := Basis(Vector3.UP, -turn)
+			var mid := Vector3(pivot.x, 0, pivot.y)
+			view.sticker_fx.carry(x[0], x[1], Transform3D(spin, mid + Vector3(d.x, 0, d.y) - spin * mid))
 	if changed:
 		view.request_rebuild()
 	_show_marks()
@@ -1376,6 +1431,9 @@ func sel_rect() -> Rect2:
 				pts.append(view.doors[x["i"]])
 			"effect":
 				pts.append(Vector2(view.effects[x["i"]]["x"], view.effects[x["i"]]["z"]))
+			"sticker":
+				var at: Vector3 = view.sticker_fx.world(view.stickers[x["i"]]).origin
+				pts.append(Vector2(at.x, at.z))
 			"window", "checkpoint", "spawn", "zone", "ground", "floor":
 				for s in _outline_of(x):
 					pts.append_array(s)
@@ -1400,6 +1458,8 @@ func _centre() -> Vector3:
 # Ctrl+C / Ctrl+V: what was copied, kept for the whole session (New and Open
 # don't clear it), inside the game only. {} = nothing copied yet.
 static var clipboard := {}
+var loose_at := Vector2.ZERO   # where on the screen copied stickers that are on nothing copied go
+var press_at = null            # a sticker drag starts once the mouse has moved a little from here
 
 
 # Ctrl+A: everything on the build level, as box select picks it (not script
@@ -1429,6 +1489,9 @@ func select_all() -> void:
 	for i in view.ramps.size():
 		if on.call(view.ramps[i]["y0"]):
 			sel.append({"t": "ramp", "i": i})
+	for i in view.stickers.size():
+		if on.call(view.sticker_fx.level(view.stickers[i])):
+			sel.append({"t": "sticker", "i": i})
 	if lv < 0.01:
 		for key in view.effects:
 			sel.append({"t": "effect", "i": key})
@@ -1457,6 +1520,7 @@ func paste_at(p: Vector3) -> void:
 		dm._set_tool("select")
 	var c: Vector2 = clipboard["centre"]
 	var d := _grid_step(Vector2(p.x, p.z) - c, clipboard)
+	loose_at = dm.get_viewport().get_mouse_position()
 	var skipped := _paste_data(clipboard, d, view.edit_level - float(clipboard["base"]))
 	dm._status(("Pasted %d." % sel.size()) + _skip_note(skipped))
 
@@ -1470,6 +1534,9 @@ func duplicate_selection(d: Vector2) -> void:
 		return
 	if dm.tool != "select":
 		dm._set_tool("select")
+	loose_at = Vector2(40, 40)  # stickers on their own: a bit to the bottom right on the screen
+	for x in data["loose"]:
+		loose_at += dm.camera.unproject_position(x[1]) / data["loose"].size()
 	var skipped := int(data["skipped"]) + _paste_data(data, d, 0.0)
 	dm._status(("Duplicated %d." % sel.size()) + _skip_note(skipped))
 
@@ -1480,8 +1547,8 @@ func turn_picked(turn: float) -> void:
 	_validate()
 	if sel.is_empty():
 		return
-	if not sel.all(func(x): return x["t"] in ["prop", "light", "sound"]):
-		dm._status("Ctrl+wheel turns objects, lights and sounds; %s / %s turn everything 90°." % [_KeyText.key_text("rotate"), _KeyText.key_text("rotate_back")])
+	if not sel.all(func(x): return x["t"] in ["prop", "light", "sound", "sticker"]):
+		dm._status("Ctrl+wheel turns objects, lights, sounds and stickers; %s / %s turn everything 90°." % [_KeyText.key_text("rotate"), _KeyText.key_text("rotate_back")])
 		return
 	var c := _centre()
 	_take_snapshot()
@@ -1511,7 +1578,7 @@ func _grid_step(d: Vector2, data: Dictionary) -> Vector2:
 func _gather() -> Dictionary:
 	_validate()
 	var data := {"rooms": [], "lines": [], "props": [], "lights": [], "sounds": [], "ramps": [],
-			"effects": [], "doors": [], "windows": [], "pieces": [], "skipped": 0}
+			"effects": [], "doors": [], "windows": [], "pieces": [], "stickers": [], "loose": [], "skipped": 0}
 	var walls: Array = []  # [a, b, y] of every copied wall, for what sits on them
 	var pts: Array = []
 	var levels: Array = []
@@ -1559,6 +1626,8 @@ func _gather() -> Dictionary:
 				data["effects"].append({"x": fx["x"], "z": fx["z"], "kind": fx["kind"], "rot": fx["rot"]})
 				pts.append(Vector2(fx["x"], fx["z"]))
 				levels.append(0.0)
+			"sticker":
+				pass  # below
 			_:
 				data["skipped"] += 1
 	# Attached objects are copied with what they hang on (and their own, and so on).
@@ -1575,6 +1644,22 @@ func _gather() -> Dictionary:
 				c.erase("node")
 				data["props"].append(c)
 		k += 1
+	# Stickers: those on a copied room, wall, stairs or object go with it; the others on their own.
+	var with_it: Array = []
+	for r in sel:
+		if r["t"] in ["room", "line", "ramp"]:
+			with_it.append_array(dm.stickers_ui.on_built(r))
+	for i in view.stickers.size():
+		var s: Dictionary = view.stickers[i]
+		if have.has(int(s["u"])) if int(s["u"]) > 0 else with_it.any(func(x): return is_same(x, s)):
+			data["stickers"].append(SceneView.Stickers.make(s))
+		elif _has({"t": "sticker", "i": i}):
+			data["loose"].append([SceneView.Stickers.make(s), view.sticker_fx.world(s).origin, view.sticker_fx.grown(s)])
+	if pts.is_empty() and not data["loose"].is_empty():
+		var at: Vector3 = data["loose"][0][1]
+		data["centre"] = Vector2(at.x, at.z)
+		data["base"] = view.edit_level
+		return data
 	if pts.is_empty():
 		return {}
 	var on_wall := func(q: Vector2, y: float) -> bool:
@@ -1742,6 +1827,21 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 		view.fx.dirty = true
 	view.rebuild_rooms()
 	view.prune_doors()
+	for s0 in data["stickers"]:
+		var s := SceneView.Stickers.make(s0)
+		if int(s["u"]) == 0:
+			s["p"] += Vector3(d.x, shift, d.y)
+		elif umap.has(int(s["u"])):
+			s["u"] = int(view.props[umap[int(s["u"])]]["u"])  # in the object's own space: only its owner changes
+		else:
+			continue
+		s["g"] = _new_group(int(s["g"]), gmap)
+		new_sel.append({"t": "sticker", "i": view.sticker_fx.add(s)})
+	var laid: Array = dm.stickers_ui.paste(data["loose"], loose_at)
+	for r in laid:
+		view.stickers[r["i"]]["g"] = _new_group(int(view.stickers[r["i"]]["g"]), gmap)
+	new_sel.append_array(laid)
+	skipped += data["loose"].size() - laid.size()
 	sel = new_sel
 	moving = false
 	door_sel = -1
@@ -1921,6 +2021,9 @@ func delete_selection() -> void:
 	var line_ids: Array = []
 	var gone := {"light": [], "sound": [], "door": [], "ramp": [], "window": [], "ground": [], "zone": [], "checkpoint": []}
 	var segs: Array = []
+	# First, as whole things: an object takes its own stickers with it, which moves the numbers.
+	for s in sel.filter(func(r): return r["t"] == "sticker").map(func(r): return view.stickers[r["i"]]):
+		view.sticker_fx.remove(dm.stickers_ui.index_of(s))
 	for r in sel:
 		match r["t"]:
 			"light", "sound", "door", "ramp", "window", "ground", "zone", "checkpoint":
@@ -2000,6 +2103,8 @@ func _next_group() -> int:
 		g = maxi(g, int(l["g"]))
 	for o in view.props.values():
 		g = maxi(g, int(o["g"]))
+	for s in view.stickers:
+		g = maxi(g, int(s["g"]))
 	return g + 1
 
 
@@ -2055,6 +2160,8 @@ func _set_group(g: int) -> void:
 				view.lines[r["i"]]["g"] = g
 			"prop":
 				view.props[r["i"]]["g"] = g
+			"sticker":
+				view.stickers[r["i"]]["g"] = g
 
 
 # The panel's height and bump controls show the first selected wall's values.

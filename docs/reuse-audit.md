@@ -168,3 +168,10 @@ For the implementing instance. These briefs only find and check; no code was cha
 - **Fixes:** the ~150 MB first visit to a town (known, CLAUDE.md "Asset delivery"); normal maps and 4K pictures shrink 4-16x.
 - **Risks:** sharp's native binary must match the build's OS: check that a Windows build's `node_modules/@img/sharp-win32-x64` exists after `npm ci --os=win32`. If sharp fails to load, upload the original file and log once (never block a scene). Players see the GM's look at lower detail; 1024 suits the potato target.
 - **Test:** generate a town, show it to a player client without the library, compare download size before and after; confirm textures and normal maps still look right; a second show re-uploads nothing.
+
+## Stickers (checked 2026-12-22)
+
+- **Godot's Decal node:** works in Compatibility since 4.8, but at most 8 decals per mesh surface and 64 per frame by default, and it projects along one axis, so a picture smears round a corner instead of wrapping. <https://godotengine.org/article/dev-snapshot-godot-4-8-dev-4/>, <https://github.com/godotengine/godot/pull/118070>
+- **Godot-Compatibility-Decal-Node** (antzGames, MIT): projects through the depth picture, unshaded, no wrapping.
+- **GodotProjectedDecals** (Miziziziz, MIT): unfinished. **KiriSplat** (MIT): Godot 3.2. **godot-scattershot:** doesn't cut to the surface.
+- None fits, so `client/stickers.gd` cuts the picture out of the surface's own triangles.

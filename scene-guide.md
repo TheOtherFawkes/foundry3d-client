@@ -94,6 +94,8 @@ Pick the textures and items allowed, click the button, and the scene builds itse
 
 A trigger is a zone the DM places in the scene. When a specific entity, or one of a chosen selection of entities, enters the zone, an automated event fires: a sound, the start of turn-based mode, or another action. Triggers live in the 3D scene, not in Foundry.
 
+`SHOW "Name"` and `HIDE "Name"` in a trigger's script make stickers with that name appear and vanish, such as a rune.
+
 ## Character sheets
 
 - Every character uses one standard sheet layout, opened with a hotkey.
@@ -114,6 +116,15 @@ A trigger is a zone the DM places in the scene. When a specific entity, or one o
 - The texture and object lists are organised with tags. An item can have several, tags can sit inside tags, and ticking tags combines them. Tags come from keywords (matched as whole words with the file and pack name) and from what the GM gives or takes off by hand.
 - Apply a texture by picking it from the list, then adjust orientation, scale, hue and more.
 - Furniture is built from simple low-poly shapes with a texture on each face (a table is about five boxes). Foliage and small clutter use crossed flat images.
+
+### Stickers
+
+- A sticker is a picture on top of a surface: a stain, rune, sign or poster. It follows the surface's shape: round corners, over terrain, from the floor up the wall. See-through parts stay see-through.
+- **Place:** Paint panel, "A click sets" > Sticker, pick a picture (the tag Stickers lists the ones made for it, "From my computer..." adds your own), then click a floor, wall, roof, terrain or object. The preview shows where it goes. R turns, Shift+wheel resizes, right click removes.
+- **Change:** Select picks a sticker like anything else. Its window has the picture, size, rotation, tint, opacity, name and the order where stickers overlap.
+- A sticker on an object goes with the object. One on terrain follows when the terrain is reshaped. When its wall or floor is deleted it goes too; undo brings both back.
+- **Shown at start** off: players see it only after a trigger script says `SHOW "Name"`. The GM sees it faintly in Scene mode.
+- A sticker doesn't show: check "Shown at start", and that it still lies on a surface.
 
 ## Debugging checklist
 

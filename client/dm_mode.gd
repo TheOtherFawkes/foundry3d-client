@@ -31,7 +31,7 @@ const TERRAIN_MARGIN_M := 15.0 # metres of new terrain around the scene
 const PLAY_TOOLS := ["gm", "trigger", "checkpoint", "spawn"]
 # Which panel each tool's settings are in (opened in one of windows 2-4).
 const TOOL_PANEL := {"room": "dm.structure", "walls": "dm.structure", "doors_windows": "dm.structure", "stairs": "dm.structure", "roof": "dm.structure",
-	"terrain": "dm.structure", "floor": "dm.structure", "paint": "dm.paint", "objects": "dm.objects", "effect": "dm.objects",
+	"terrain": "dm.structure", "floor": "dm.structure", "paint": "dm.paint", "stickers": "dm.paint", "objects": "dm.objects", "effect": "dm.objects",
 	"light": "dm.light_sound", "sound": "dm.light_sound", "trigger": "dm.triggers", "checkpoint": "dm.triggers", "spawn": "dm.triggers"}
 # The File menu: [id, label, key action ("" = none), tooltip]. Labels show the key from the registry.
 const FILE_ITEMS := [
@@ -55,6 +55,7 @@ const DmNpc := preload("res://dm_npc.gd")
 const AssetBrowser := preload("res://asset_browser.gd")
 const DmGenerator := preload("res://dm_generator.gd")
 const DmFx := preload("res://dm_fx.gd")
+const DmStickers := preload("res://dm_stickers.gd")
 const SoundMixer := preload("res://sound_mixer.gd")
 const Areas := preload("res://areas.gd")
 const AssetUpload := preload("res://asset_upload.gd")
@@ -230,6 +231,7 @@ const TRIGGER_TEMPLATES := [
 	"WAIT 1", "STOP",
 	"OPEN \"Door\"", "CLOSE \"Door\"", "TOGGLE \"Door\"", "LOCK \"Door\"", "UNLOCK \"Door\"",
 	"IF open \"Door\"", "IF locked \"Door\"",
+	"SHOW \"Sticker\"", "HIDE \"Sticker\"",
 	"SPAWN warrior COUNT 2 AT x z", "PLACE chest AT x z", "GIVE \"Torch\"",
 ]
 var triggers: Array = []       # [{id, name, cells: {"x,z": true}, script}]
@@ -314,6 +316,7 @@ var scatter_last := Vector3(INF, 0, INF)
 var terrain_dirty := false     # the terrain changed since it was last redrawn
 var terrain_timer := 0.0       # until the next redraw while shaping
 var link                       # set by main: foundry_link (paces file uploads)
+var stickers_ui                # dm_stickers.gd: the Stickers tool
 var uploader                   # asset_upload.gd: textures and sounds from this computer
 var pending_texture := ""      # a texture just uploaded: pick it once the list has it
 
@@ -360,6 +363,9 @@ func _ready() -> void:
 	scene_uploader.progress.connect(_on_scene_upload_progress)
 	scene_uploader.failed.connect(_on_scene_upload_failed)
 	add_child(scene_uploader)
+	stickers_ui = DmStickers.new()
+	add_child(stickers_ui)
+	stickers_ui.setup(self)
 	_build_ui()
 	_build_inspect_ui()
 	_build_enemy_ui()
@@ -973,7 +979,8 @@ func _inspect_fill(r: Dictionary) -> void:
 		made = _inspect_shape(r)
 		if r["t"] == "zone" and trig_index != int(r["i"]):
 			_select_trigger(int(r["i"]))  # the Triggers panel shows the same one
-	_inspect_show_links(int(r["i"]) if made.begins_with("prop:") else -1, str(r["i"]) if str(r.get("t", "")) == "char" else "")
+	_inspect_show_links(int(r["i"]) if made.begins_with("prop:") else -1, str(r["i"]) if str(r.get("t", "")) == "char" else "",
+			int(r["i"]) if str(r.get("t", "")) == "sticker" else -1)
 	if made == inspect_made:
 		if made != "":
 			inspect_ui.refresh()
@@ -1197,8 +1204,8 @@ func _inspect_rename(id: int, to: String) -> void:
 
 
 # An object's parent and children: click one to select it. id -1 = none.
-func _inspect_show_links(id: int, who := "") -> void:
-	var key := who  # a creature's id: buttons for its body and clothes
+func _inspect_show_links(id: int, who := "", sticker := -1) -> void:
+	var key := who if sticker < 0 else "sticker:%d" % sticker  # a creature's id: buttons for its body and clothes
 	var parent := -1
 	var children: Array = []
 	if id >= 0:
@@ -1210,13 +1217,15 @@ func _inspect_show_links(id: int, who := "") -> void:
 	if key == inspect_links_key:
 		return
 	inspect_links_key = key
-	inspect_links.visible = id >= 0 or who != ""
+	inspect_links.visible = id >= 0 or who != "" or sticker >= 0
 	for c in inspect_links.get_children():
 		inspect_links.remove_child(c)
 		c.queue_free()
 	if who != "":
 		_button(inspect_links, "Body / outfit...", _on_edit_look).tooltip_text = "Dress it in the character editor: body, outfit, colours, items. Saved on it for everyone."
 		_button(inspect_links, "Back to model", _on_reset_look).tooltip_text = "Drop its own look: it shows the model it was placed with again."
+	if sticker >= 0:
+		stickers_ui.order_buttons(inspect_links, sticker)
 	if id < 0:
 		return
 	inspect_links.add_child(HSeparator.new())
@@ -1286,13 +1295,19 @@ func _inspect_keep() -> Dictionary:
 	if r.is_empty():
 		return {}
 	var all := _inspect_all(r)
-	return {"r": r, "n": all.map(func(x): return str(x["i"])).find(str(r["i"])), "of": all.size()}
+	var k := {"r": r, "n": all.map(func(x): return str(x["i"])).find(str(r["i"])), "of": all.size()}
+	if r["t"] == "sticker":
+		k["same"] = JSON.stringify(DmStickers.Stickers.to_data(view.stickers[r["i"]]))
+	return k
 
 
 func _inspect_again(k: Dictionary) -> void:
 	if k.is_empty() or not builder.sel.is_empty():
 		return
 	var all := _inspect_all(k["r"])
+	for i in view.stickers.size() if k.has("same") else 0:
+		if JSON.stringify(DmStickers.Stickers.to_data(view.stickers[i])) == k["same"]:
+			k["n"] = i  # a step may have changed only their order
 	if all.size() == k["of"] and k["n"] >= 0:
 		builder.sel = [all[k["n"]]]
 		builder._show_marks()
@@ -1314,7 +1329,7 @@ func _inspect_all(r: Dictionary) -> Array:
 			list = [] if view.spawn == null else [0]
 		_:
 			var of := {"light": view.lights, "sound": view.sounds, "room": view.rooms, "edge": view.rooms, "line": view.lines, "end": view.lines, "door": view.doors,
-				"ramp": view.ramps, "window": view.windows, "ground": view.grounds, "zone": triggers, "checkpoint": checkpoints}
+				"ramp": view.ramps, "window": view.windows, "ground": view.grounds, "zone": triggers, "checkpoint": checkpoints, "sticker": view.stickers}
 			list = range((of.get(r["t"], []) as Array).size())
 	return list.map(func(i):
 		var x := r.duplicate()
@@ -1445,6 +1460,8 @@ func _inspect_thing(r: Dictionary):
 			_inspect_effect(add, str(r["i"]))
 		"floor", "ground":
 			_inspect_floor(add, r)
+		"sticker":
+			stickers_ui.fields(add, int(r["i"]))
 		_:
 			_inspect_logic(add, r)
 	return p
@@ -1481,6 +1498,8 @@ func _inspect_shape(r: Dictionary) -> String:
 			out.append_array([view.floors[r["i"]]["spec"].get("t", ""), roof.is_empty(), roof.get("spec", {}).get("t", "")])
 		"ground":
 			out.append(view.grounds[r["i"]]["f"].get("t", ""))
+		"sticker":
+			out.append(view.stickers[r["i"]]["t"])
 		"effect", "zone", "checkpoint", "spawn", "char":
 			pass
 		_:
@@ -2175,6 +2194,9 @@ func _inspect_info(r: Dictionary) -> Dictionary:
 		"effect":
 			var ef: Dictionary = view.effects[r["i"]]
 			return {"name": str(ef["kind"]).capitalize(), "type": "Effect", "pos": Vector3(float(ef["x"]), 0.0, float(ef["z"]))}
+		"sticker":
+			var st: Dictionary = view.stickers[r["i"]]
+			return {"name": st["name"] if st["name"] != "" else Textures.label(st["t"]), "type": "Sticker", "pos": view.sticker_fx.world(st).origin}
 		"window":
 			return {"name": "Window %d" % (int(r["i"]) + 1), "type": "Window"}
 		"floor":
@@ -2293,6 +2315,8 @@ func _wheel_turn(dir: int) -> void:
 	undo_mark("Turn")
 	if tool == "objects":
 		_turn_object(dir, PI / 12.0)
+	elif tool == "stickers":
+		stickers_ui.turn_next(dir * 15.0)
 	elif tool == "select":
 		builder.turn_picked(dir * PI / 12.0)
 	undo_commit()
@@ -3056,6 +3080,11 @@ func _use_tool(id: String) -> void:
 		tool_buttons[id].button_pressed = true
 	painting = 0
 	effect_placed = false
+	if stickers_ui.slot_button != null:
+		if id == "stickers":
+			stickers_ui.slot_button.button_pressed = true  # a click in the texture list picks its picture
+		elif id == "paint" and stickers_ui.slot_button.button_pressed:
+			tex_slot_buttons["wall"].button_pressed = true
 	_tool_panels()
 	if TOOL_PANEL.has(id):
 		panels.context(TOOL_PANEL[id])  # window 1 shows that tool's settings
@@ -3425,6 +3454,11 @@ func _edge_of(p: Vector3) -> Dictionary:
 func _apply(screen: Vector2, erase: bool) -> void:
 	if tool == "terrain":
 		return  # shaped in _process while the button is held (_terrain_stroke)
+	if tool == "stickers":
+		if not effect_placed:
+			effect_placed = true  # one per click
+			stickers_ui.click(screen, erase)
+		return
 	var p = _ground_point(screen)
 	if p == null:
 		return
@@ -3505,7 +3539,7 @@ func _update_preview(screen: Vector2) -> void:
 		prop_preview.visible = false
 	if ceil_lines != null:
 		ceil_lines.visible = false
-	if not active or not (edit_mode or _play_marking()) or tool in ["paint", "light", "sound", "select", "terrain"] or tool in DmBuilder.TOOLS:
+	if not active or not (edit_mode or _play_marking()) or tool in ["paint", "light", "sound", "select", "terrain", "stickers"] or tool in DmBuilder.TOOLS:
 		preview.visible = false
 		return
 	var p = _ground_point(screen)
@@ -3600,10 +3634,19 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			_on_turn_next()
 		get_viewport().set_input_as_handled()
-	elif event is InputEventMouseButton and event.pressed and edit_mode and tool == "objects" and event.shift_pressed \
+	elif event is InputEventMouseButton and event.pressed and edit_mode and event.shift_pressed \
+			and (tool in ["objects", "stickers"] or (tool == "select" and builder.only_stickers())) \
 			and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]:
 		# (macOS turns Shift+wheel into sideways scrolling)
-		_resize_object(1.1 if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_LEFT] else 1.0 / 1.1)
+		var grow := 1.1 if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_LEFT] else 1.0 / 1.1
+		if tool == "stickers":
+			stickers_ui.size_next(grow)
+		elif tool == "select":
+			undo_mark("Resize")
+			builder.size_stickers(grow)
+			undo_commit()
+		else:
+			_resize_object(grow)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.pressed and edit_mode and (event.ctrl_pressed or event.meta_pressed) \
 			and (event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN):
@@ -3636,10 +3679,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			return
 		get_viewport().set_input_as_handled()
-	elif edit_mode and tool in ["objects", "effect"] and event.is_action_pressed("rotate") and not InputActions.is_typing(self):
+	elif edit_mode and tool in ["objects", "effect", "stickers"] and event.is_action_pressed("rotate") and not InputActions.is_typing(self):
 		# Place cursor: R turns the next object or effect (Select turns the picked things above).
 		# Shift+R (rotate_back) also matches rotate: it turns the other way.
 		var step := -PI / 2.0 if event.is_action_pressed("rotate_back") else PI / 2.0
+		if tool == "stickers":
+			stickers_ui.turn_next(rad_to_deg(step))
+			get_viewport().set_input_as_handled()
+			return
 		if tool == "objects":
 			_turn_object(-1 if step < 0.0 else 1)
 			get_viewport().set_input_as_handled()
@@ -5407,6 +5454,7 @@ func _build_art_ui() -> void:
 	margin.add_child(box)
 	art_box = box
 
+	tool_row(box, [["stickers", "Stickers", InputActions.fmt("Lay a picture on top of any surface: stains, signs, runes. Pick it in the list below; it wraps around corners and bumps. Left click places, right click removes. {rotate} turns, Ctrl+wheel turns 15°, Shift+wheel resizes. (The Paint cursor changes the surface's own texture.)")]])
 	tex_browser = AssetBrowser.new()
 	tex_browser.icon_of = _tex_icon
 	box.add_child(tex_browser)
@@ -5427,6 +5475,15 @@ func _build_art_ui() -> void:
 		b.tooltip_text = "A click in the list above picks the %s texture." % slot
 		pick_row.add_child(b)
 		tex_slot_buttons[slot] = b
+	var sb := Button.new()
+	sb.text = "Sticker"
+	sb.toggle_mode = true
+	sb.button_group = pick_group
+	sb.focus_mode = Control.FOCUS_NONE
+	sb.tooltip_text = "A click in the list above picks the next sticker's picture and the Stickers tool."
+	pick_row.add_child(sb)
+	stickers_ui.slot_button = sb
+	stickers_ui.build(box)
 	for slot in TEX_SLOTS:
 		_add_tex_slot(box, slot)
 	var row := HBoxContainer.new()
@@ -5441,7 +5498,7 @@ func _build_art_ui() -> void:
 
 	row.add_child(scope_list)
 	_button(box, "Apply to what's picked with Select", _paint_selection).tooltip_text = \
-		"Wall segments get the texture on both sides, rooms on their floor, objects all over."
+		"Wall segments get the texture on both sides, rooms on their floor, objects all over, stickers get the Sticker picture."
 	art_label = _label(box, "")
 	art_label.custom_minimum_size = Vector2(260, 0)
 	art_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -5577,11 +5634,16 @@ func _fill_tex_lists() -> void:
 		if list.selected < 0:
 			list.select(0)
 	if pending_texture in tex_ids:
+		if pending_slot == "sticker":
+			stickers_ui.use(pending_texture)
 		pending_texture = ""
 
 
 # A click in the texture list: the texture of the slot that is switched on.
 func _on_texture_picked(id: String) -> void:
+	if stickers_ui.slot_button.button_pressed:
+		stickers_ui.use(id)
+		return
 	for slot in TEX_SLOTS:
 		if tex_slot_buttons[slot].button_pressed:
 			var list: OptionButton = tex_slots[slot]["list"]
@@ -5600,6 +5662,7 @@ func _tex_icon(id: String) -> Texture2D:
 
 func _on_tex_icon(id: String) -> void:
 	tex_browser.icon_ready(id)
+	stickers_ui.icon_ready(id)
 	_set_tex_icon(id)
 
 
@@ -5691,6 +5754,9 @@ func _paint_selection() -> void:
 				view.request_rebuild()
 			"prop":
 				view.paint_prop(r["i"], _spec("object"))
+			"sticker":
+				if not stickers_ui.paint_picked(int(r["i"])):
+					continue
 			_:
 				continue
 		n += 1
@@ -6249,6 +6315,7 @@ const UNDO_MAX := 40
 
 
 func _snapshot() -> Dictionary:
+	stickers_ui.prune()
 	return {"scene": view.to_data(), "logic": _logic_data()}
 
 

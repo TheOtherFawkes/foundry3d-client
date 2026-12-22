@@ -86,7 +86,7 @@ Each panel is named after the thing it works on.
 | Panel | Contents |
 |---|---|
 | Structure | Room, Walls, Doors/Windows, Stairs, Roof, Floor, Terrain and their settings (including floor mode and brush size); wall type; build height |
-| Paint | The texture list with tags; all wall, floor and object textures; wall styles; wall faces; paint reach |
+| Paint | The texture list with tags; all wall, floor and object textures; wall styles; wall faces; paint reach; stickers (pictures on top of any surface) |
 | Objects | The object list with tags; clutter and effects (including the effect list) |
 | Light & Sound | Lights and sounds |
 | Scene Mix | The music and ambience saved with the scene, which start when it is shown; Listen (only the GM hears it) |
@@ -246,7 +246,7 @@ window managers take Alt.
 | Alt+click (Paint) | Fill whole wall |
 | PgUp / PgDn | Build level up / down |
 | Shift+PgUp / Shift+PgDn | Move selection one level |
-| Shift+wheel / Ctrl+wheel | Resize object / rotate 15° |
+| Shift+wheel / Ctrl+wheel | Resize object or sticker / rotate 15° |
 | Enter | Finish polygon |
 | G | Objects and Select: Free place on / off (else lock to the surface) |
 | T | Select: gizmo on the object's own axes / the world's |

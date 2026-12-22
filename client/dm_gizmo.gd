@@ -23,7 +23,7 @@ const STICK_REACH := 1.5  # how far behind a moved object a surface may be to re
 var dm                       # dm_mode.gd (set before add_child)
 var view: SceneView
 var _holder: Node3D          # the stand-ins
-var _items: Array = []       # [{"t": "prop" | "light" | "sound", "i": id or index, "node": stand-in}]
+var _items: Array = []       # [{"t": "prop" | "light" | "sound" | "sticker", "i": id or index, "node": stand-in}]
 var _key := ""               # what the stand-ins were made for
 var _start := {}             # stand-in -> its transform when the drag began
 var _lift_of := {}           # stand-in -> this drag lifts it instead of re-sticking
@@ -88,6 +88,8 @@ func _sync() -> void:
 				want.append({"t": "prop", "i": int(r["i"])})
 			elif (r["t"] == "light" or r["t"] == "sound") and str(_fx(r).get("on", "")) == "":
 				want.append({"t": r["t"], "i": int(r["i"])})
+			elif r["t"] == "sticker" and not picked.has(view.prop_by_uid(int(view.stickers[r["i"]]["u"]))):
+				want.append({"t": "sticker", "i": int(r["i"])})
 	var key := str(want)
 	if key != _key:
 		_key = key
@@ -129,6 +131,10 @@ func _place(it: Dictionary) -> void:
 			return
 		var g: Transform3D = (view.props[it["i"]]["node"] as Node3D).global_transform
 		n.global_transform = Transform3D(g.basis.orthonormalized(), g.origin)
+	elif it["t"] == "sticker":
+		if int(it["i"]) < view.stickers.size():
+			var g: Transform3D = view.sticker_fx.world(view.stickers[it["i"]])
+			n.global_transform = Transform3D(g.basis.orthonormalized(), g.origin)
 	else:
 		var e := _fx(it)
 		var h := float(e.get("h", LIGHT_H if it["t"] == "light" else SOUND_H))
@@ -157,6 +163,14 @@ func _on_changed(m, _value) -> void:
 			continue
 		if it["t"] == "prop":
 			_apply_prop(it, m == TransformMode.ROTATE)
+		elif it["t"] == "sticker":
+			if int(it["i"]) < view.stickers.size():
+				var s: Dictionary = view.stickers[it["i"]]
+				if m == TransformMode.ROTATE:
+					view.sticker_fx.spin(s, n.global_transform.basis.x)  # turns on its surface only
+				else:
+					dm.stickers_ui.stick(s, n.global_transform)  # always on a surface
+				_place(it)
 		else:
 			_apply_fx(it)
 			fx_moved = true

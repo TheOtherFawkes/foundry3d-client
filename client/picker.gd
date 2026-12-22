@@ -128,6 +128,14 @@ func prop_at(screen: Vector2, direct := false) -> int:
 	return -1
 
 
+# The topmost sticker at a screen point, or -1.
+func sticker_at(screen: Vector2) -> int:
+	for e in _find(screen, false, false)["seen"]:
+		if e["r"]["t"] == "sticker":
+			return int(e["r"]["i"])
+	return -1
+
+
 # The player character a click hits, or "".
 func player_at(screen: Vector2) -> String:
 	for e in _find(screen, true, false)["seen"]:
@@ -175,6 +183,10 @@ func _find(screen: Vector2, play: bool, through: bool) -> Dictionary:
 		_find_meshes(screen, from, dir, found, rest)
 		_find_doors(from, dir, found)
 		_find_markers(screen, from, dir, found)
+		var near := 0.0
+		for h in view.sticker_fx.hits(from, dir):  # topmost first; just before what they lie on
+			near = maxf(near + 0.0001, from.distance_to(h[1]) - 0.03)
+			found.append({"r": {"t": "sticker", "i": h[0]}, "d": near, "gap": 0.0, "pos": h[1], "slack": 0.1})
 	var hit := {}
 	if not play:
 		hit = _surface(from, dir, FAR)
@@ -344,6 +356,8 @@ func _behind(from: Vector3, e: Dictionary) -> bool:
 func _find_meshes(screen: Vector2, from: Vector3, dir: Vector3, found: Array, rest: Dictionary) -> void:
 	var things := {}  # root -> [entry, meshes, particles?]
 	for n in _near_nodes(screen, from, dir):
+		if n.has_meta("sticker"):
+			continue  # stickers.gd finds these itself (hits)
 		var door := _leaf_door(n)
 		var root: Node = n
 		var r := {}
@@ -857,7 +871,7 @@ func _bounds(root: Node3D) -> AABB:
 	if root is MeshInstance3D:
 		list.append(root)
 	for mi: MeshInstance3D in list:
-		if mi.mesh == null:
+		if mi.mesh == null or mi.has_meta("sticker"):
 			continue
 		var b := (inv * mi.global_transform) * mi.get_aabb()
 		out = b if first else out.merge(b)
@@ -957,6 +971,8 @@ func outline(r: Dictionary) -> PackedVector3Array:
 				for k in 4:
 					out.append(c[k] + Vector3(0, 0.05, 0))
 					out.append(c[(k + 1) % 4] + Vector3(0, 0.05, 0))
+		"sticker":
+			out = view.sticker_fx.outline(view.stickers[r["i"]])
 		"effect":
 			var n: Node3D = view.effects[r["i"]]["node"]
 			post.call(n.global_position, 0.45, 1.0)

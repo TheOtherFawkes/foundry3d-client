@@ -17,7 +17,8 @@ extends RefCounted
 #
 # Kept on the GM's computer in FILE, so every world and server has the same tags:
 #   {"v": 1, "tags": [{"id", "name", "parent", "color", "words"}],
-#    "items": {"<item key>": {"add": [tag ids], "off": [tag ids]}}}
+#    "items": {"<item key>": {"add": [tag ids], "off": [tag ids]}},
+#    "had": [ids of the starting tags there were then]}  (newer ones are added on load)
 # Item keys: "o:<object kind>", "t:<texture id>". Until the first change the
 # tags are the starting ones (default_tags.gd). A library folder may bring
 # starting tags for its own files: tags.json {"items": {...}}, used for items the
@@ -365,6 +366,10 @@ func _load() -> void:
 					_add(str(t["id"]), str(t.get("name", "")), str(t.get("parent", "")), str(t.get("color", "")), str(t.get("words", "")))
 			for key in d["items"]:
 				items[str(key)] = _clean_item(d["items"][key])
+			for t in Defaults.TAGS:
+				# A starting tag that came with an update; those the GM deleted stay away.
+				if not tags.has(t[0]) and not (t[0] in d["had"] if d.get("had") is Array else t[0] != "stickers"):
+					_add(t[0], t[1], t[2], t[3], t[4])
 			_break_loops()
 			return
 		# Unreadable: kept under another name, never overwritten.
@@ -404,7 +409,8 @@ static func _clean_item(e) -> Dictionary:
 func _save() -> void:
 	var f := FileAccess.open(FILE + ".new", FileAccess.WRITE)
 	if f != null:
-		f.store_string(JSON.stringify({"v": 1, "tags": tags.values(), "items": items}, " "))
+		f.store_string(JSON.stringify({"v": 1, "tags": tags.values(), "items": items,
+				"had": Defaults.TAGS.map(func(t): return t[0])}, " "))
 		var ok := f.get_error() == OK
 		f.close()
 		if ok and DirAccess.rename_absolute(FILE + ".new", FILE) == OK:

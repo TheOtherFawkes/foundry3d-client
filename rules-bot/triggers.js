@@ -21,6 +21,7 @@
 //          TELEPORT "checkpoint" | SAY "text" | WAIT seconds | STOP
 // World changes (doors by the name the DM gave them with the Door tool):
 //          OPEN "Door" | CLOSE "Door" | TOGGLE "Door" | LOCK "Door" | UNLOCK "Door"
+//          SHOW "Sticker" | HIDE "Sticker"                 every sticker with that name (until the scene is shown again)
 //          SPAWN enemy-type [COUNT n] [AT x z] [LEVEL y]   e.g. SPAWN warrior COUNT 3 AT 4 6
 //          PLACE object-kind [AT x z] [LEVEL y] [SIZE s]   an object appears (until the scene is shown again)
 //          GIVE "Item name" [COUNT n]                      to the player who set it off
@@ -161,6 +162,12 @@ function parseAction(op, w) {
       const door = w.slice(1).map((x) => x.text).join(" ").trim();
       if (!door) throw new Error(`Write ${op.toUpperCase()} "Door name".`);
       return { op: "door-" + op, door };
+    }
+    case "show":
+    case "hide": {
+      const name = w.slice(1).map((x) => x.text).join(" ").trim();
+      if (!name) throw new Error(`Write ${op.toUpperCase()} "Sticker name".`);
+      return { op: "sticker-" + op, name };
     }
     case "spawn":
     case "place": {

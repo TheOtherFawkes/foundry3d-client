@@ -70,6 +70,9 @@ there. "Target" notes below say where a job moves a part.
   session clipboard, Ctrl+D, R / Shift+R 90°, Ctrl+wheel 15°). Target:
   selection moves with ground-drag plus a height handle, no full gizmo
   (D7, J5b).
+- `client/dm_stickers.gd`: the Sticker section of the Paint panel, the preview
+  under the mouse, and a sticker's fields in the Selection window.
+  `client/stickers.gd` (GM and players) cuts and draws the stickers.
 - `client/dm_fx.gd`: the Light & Sound panel.
 - `client/sound_mixer.gd`: the Music & Ambience panel (Play) and the Scene Mix
   panel (Scene), with the list of sounds in Foundry's playlists.

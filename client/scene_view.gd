@@ -13,6 +13,7 @@ extends Node3D
 #   a floor [x,z,i] or wall [x,z,axis,i] uses palette entry i (none = plain);
 #   "props": [[kind, x, z, facing, size, i], ...]  objects from props.gd,
 #   anywhere (not on the grid), i = palette entry or -1 for their own look.
+#   "stickers": [{t, p, n, r, w, h, ...}]  pictures on any surface, see stickers.gd.
 # Shape rooms, roofs and sky (step 7), also optional:
 #   "rooms": [{"p": [[x,z],...], "cut": 0|1, "roof": 0|1, "f": i, "w": i, "r": i,
 #              "h": wall height, "b": [bumpiness 0-1, bump size], "g": group}, ...]
@@ -32,6 +33,7 @@ extends Node3D
 
 const SceneFx := preload("res://scene_fx.gd")
 const SceneFog := preload("res://scene_fog.gd")
+const Stickers := preload("res://stickers.gd")
 const WALL_HEIGHT := 2.0
 const WALL_THICK := 0.1
 const FLOOR_THICK := 0.05
@@ -82,6 +84,8 @@ var sky := {"k": "dark"}
 var lighting := {"on": 0, "amb": "dark"}  # scene lighting (scene_fx.gd); off = evenly lit
 var lights: Array = []         # [{x, z, y, b, d, c, neg, on}] light and darkness sources
 var sounds: Array = []         # [{x, z, y, s, r, v, on}] sound sources
+var stickers: Array = []       # pictures lying on surfaces, later ones on top (stickers.gd)
+var sticker_fx                 # stickers.gd: cuts and draws them
 var fog := {}                  # the scene's fog (scene_fog.gd DEFAULTS); {} = never set
 var mix = null                 # the scene's own music and ambience: [{id, s, n, l, v, loop}] (sound_mixer.gd), null = none
 var fx                         # scene_fx.gd: draws lights and plays sounds
@@ -162,11 +166,15 @@ func _init() -> void:
 	fx = SceneFx.new()
 	fx.view = self
 	add_child(fx)
+	sticker_fx = Stickers.new()
+	sticker_fx.view = self
+	add_child(sticker_fx)
 
 
 func clear() -> void:
 	_load_gen += 1
 	_end_load()
+	sticker_fx.clear()
 	spawn = null
 	lighting = {"on": 0, "amb": "dark"}
 	lights = []
@@ -235,6 +243,8 @@ func to_data() -> Dictionary:
 	for v in props.values():
 		if int(v.get("p", 0)) != 0:
 			parents[int(v["p"])] = true
+	for s in stickers:
+		parents[int(s["u"])] = true  # the object a sticker is on keeps its number
 	var o := []
 	for v in props.values():
 		if v.has("world"):
@@ -339,6 +349,8 @@ func to_data() -> Dictionary:
 	out["lighting"] = lighting.duplicate()
 	out["lights"] = lights.duplicate(true)
 	out["sounds"] = sounds.duplicate(true)
+	if not stickers.is_empty():
+		out["stickers"] = stickers.map(Stickers.to_data)
 	if not fog.is_empty():
 		out["fog"] = fog.duplicate()
 	if mix != null:
@@ -595,9 +607,26 @@ func _load_rest(lg: int, data: Dictionary, spec_at: Callable) -> bool:
 			await _slice()
 			if lg != _load_gen:
 				return false
+	_load_stickers(data)
+	await get_tree().process_frame  # everything stands in its place
+	if lg != _load_gen:
+		return false
+	for s in stickers.duplicate():
+		sticker_fx.build(s)
+		await _slice()
+		if lg != _load_gen:
+			return false
+	sticker_fx.surfaces_changed = false
 	_release_unused_models()
 	_end_load()
 	return true
+
+
+func _load_stickers(data: Dictionary) -> void:
+	for d in data["stickers"] if data.get("stickers") is Array else []:
+		var s := Stickers.from_data(d)
+		if not s.is_empty():
+			sticker_fx.add(s)
 
 
 # Builds one object of the scene data; its id, or -1.
@@ -671,6 +700,26 @@ func apply_data(old: Dictionary, data: Dictionary) -> void:
 	if JSON.stringify(old.get("fog")) != JSON.stringify(data.get("fog")):
 		set_fog(data.get("fog"))
 	_apply_props(old, data, was, now)
+	if JSON.stringify(old.get("stickers")) != JSON.stringify(data.get("stickers")):
+		# Those that stay keep their meshes.
+		var have := {}
+		for s in stickers:
+			have.get_or_add(JSON.stringify(Stickers.to_data(s)), []).append(s)
+		stickers = []
+		for d in data["stickers"] if data.get("stickers") is Array else []:
+			var s := Stickers.from_data(d)
+			if s.is_empty():
+				continue
+			var same: Array = have.get(JSON.stringify(Stickers.to_data(s)), [])
+			if same.is_empty():
+				sticker_fx.add(s)
+			else:
+				stickers.append(same.pop_front())
+		for list in have.values():
+			for s in list:
+				sticker_fx._drop(s)
+		sticker_fx._ranks_ok = false
+	sticker_fx.check_hosts()
 
 
 # One part of the scene data as text, its texture numbers replaced by the textures.
@@ -833,6 +882,7 @@ func add_floor(x: int, z: int, spec := {}) -> void:
 	n.position = Vector3(x, FLOOR_THICK / 2.0, z)
 	add_child(n)
 	floors[key] = {"node": n, "x": x, "z": z, "spec": spec}
+	sticker_fx.surfaces_moved()
 
 
 func add_wall(x: float, z: float, axis: String, spec := {}) -> void:
@@ -845,6 +895,7 @@ func add_wall(x: float, z: float, axis: String, spec := {}) -> void:
 	n.position = Vector3(x, WALL_HEIGHT / 2.0, z)
 	add_child(n)
 	walls[key] = {"node": n, "x": x, "z": z, "axis": axis, "spec": spec}
+	sticker_fx.surfaces_moved()
 
 
 # Paints a floor or wall ({} = plain). Returns false if nothing is there.
@@ -1294,6 +1345,7 @@ func add_roof(x: int, z: int, spec := {}) -> void:
 	n.visible = roofs_visible
 	add_child(n)
 	roofs[key] = {"node": n, "x": x, "z": z, "spec": spec}
+	sticker_fx.surfaces_moved()
 
 
 func remove_roof(x: int, z: int) -> bool:
@@ -1307,6 +1359,7 @@ func show_roofs(on: bool) -> void:
 	for n in _room_root.find_children("*", "MeshInstance3D", true, false):
 		if n.has_meta("roof"):
 			n.visible = on
+	sticker_fx.levels_changed()
 
 
 # True when the ground at p has a floor (grid square or room). A scene with
@@ -1651,6 +1704,7 @@ func rebuild_rooms(sliced := false) -> void:
 	_cur_root = _room_root
 	_add_marks()
 	_settle_props()
+	sticker_fx.surfaces_moved()
 	show_levels(levels_shown)
 
 
@@ -1674,6 +1728,7 @@ func show_levels(top: float) -> void:
 		(_level_roots[y] as Node3D).visible = _shown(float(y))
 	for o in props.values():
 		(o["node"] as Node3D).visible = _shown(float(o["y"]))
+	sticker_fx.levels_changed()
 
 
 # Shown under the DM's "hide above": levels up to the one shown, and everything
@@ -1984,6 +2039,7 @@ func rebuild_terrain() -> void:
 	_build_y = 0.0
 	_cur_root = _room_root
 	_settle_props()
+	sticker_fx.surfaces_moved(true)
 	show_levels(levels_shown)
 
 
@@ -2827,6 +2883,8 @@ func _build_prop(o: Dictionary) -> void:
 	n.scale = Vector3.ONE * float(o["size"])
 	add_child(n)
 	o["node"] = n
+	sticker_fx.object_rebuilt(o)
+	sticker_fx.object_moved(props.find_key(o) if not stickers.is_empty() else -1)
 
 
 func move_prop(id: int, x: float, z: float) -> void:
@@ -2948,6 +3006,7 @@ func _rel_update(id: int) -> void:
 # Moves, turns and resizes what is attached to object id along with it (and
 # what is attached to that, and so on).
 func _follow(id: int) -> void:
+	sticker_fx.object_moved(id)
 	if not _has_links or not props.has(id) or props[id]["node"] == null:
 		return
 	var xf := (props[id]["node"] as Node3D).transform
@@ -3041,6 +3100,11 @@ func paint_prop(id: int, spec: Dictionary) -> void:
 func remove_prop(id: int) -> bool:
 	for c in children_of(id):
 		remove_prop(c)  # what is attached goes with it
+	if props.has(id):
+		var on_it: Array = sticker_fx.on_object(int(props[id].get("u", 0)))
+		on_it.reverse()
+		for i in on_it:
+			sticker_fx.remove(i)
 	if fx != null and props.has(id) and Props.light_of(props[id]["kind"]).size() > 0:
 		fx.dirty = true
 	return _remove(props, id)
@@ -3307,6 +3371,10 @@ func _remove(dict: Dictionary, key) -> bool:
 		return false
 	(dict[key]["node"] as Node).queue_free()
 	dict.erase(key)
+	if is_same(dict, props):
+		sticker_fx.object_moved(key)
+	elif not is_same(dict, effects):
+		sticker_fx.surfaces_moved()
 	return true
 
 
