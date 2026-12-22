@@ -724,13 +724,13 @@ async function enemyMorale({ sceneId, id }) {
   return { text, breaks };
 }
 
-async function enemySetHp({ sceneId, id, hp }) {
+async function enemySetHp({ sceneId, id, hp, max: most = null }) {
   const scene = game.scenes.get(sceneId);
   const t = scene?.tokens.get(id);
   if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
-  const max = Number(t.actor?.system?.hp?.max ?? hp);
-  const value = Math.max(0, Math.min(Math.round(hp), 999));
-  await t.actor.update({ "system.hp.value": value });
+  const max = most === null ? Number(t.actor?.system?.hp?.max ?? hp) : Math.max(0, Math.round(most));
+  const value = Math.max(0, Math.round(hp === null ? Number(t.actor?.system?.hp?.value ?? 0) : hp));
+  await t.actor.update({ "system.hp.value": value, ...(most === null ? {} : { "system.hp.max": max }) });
   return { id, hp: value, maxHp: max, dead: value <= 0 };
 }
 

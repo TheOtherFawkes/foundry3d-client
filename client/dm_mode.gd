@@ -29,7 +29,7 @@ const TERRAIN_REDRAW := 0.15   # seconds between terrain redraws while shaping
 const TERRAIN_MARGIN_M := 15.0 # metres of new terrain around the scene
 # Tools of the scene layer (Scene mode) and the play layer (Play mode).
 const PLAY_TOOLS := ["gm", "trigger", "checkpoint", "spawn"]
-# Which panel each tool's settings are in (window 1 follows the tool picked).
+# Which panel each tool's settings are in (opened in one of windows 2-4).
 const TOOL_PANEL := {"room": "dm.structure", "walls": "dm.structure", "doors_windows": "dm.structure", "stairs": "dm.structure", "roof": "dm.structure",
 	"terrain": "dm.structure", "floor": "dm.structure", "paint": "dm.paint", "objects": "dm.objects", "effect": "dm.objects",
 	"light": "dm.light_sound", "sound": "dm.light_sound", "trigger": "dm.triggers", "checkpoint": "dm.triggers", "spawn": "dm.triggers"}
@@ -344,6 +344,7 @@ func _ready() -> void:
 	scene_uploader.failed.connect(_on_scene_upload_failed)
 	add_child(scene_uploader)
 	_build_ui()
+	_build_inspect_ui()
 	_build_enemy_ui()
 	_build_trigger_ui()
 	_build_art_ui()
@@ -730,7 +731,7 @@ func _build_ui() -> void:
 	for o in [["dm.structure", "Structure"], ["dm.paint", "Paint"], ["dm.objects", "Objects"], ["dm.light_sound", "Light & Sound"],
 			["dm.generator", "Generator"], ["dm.world", "World"]]:
 		var id: String = o[0]
-		_button(open_row, o[1], func(): _open_panel(id)).tooltip_text = "Show the %s panel (in window 1, or wherever you put it)." % o[1]
+		_button(open_row, o[1], func(): _open_panel(id)).tooltip_text = "Show the %s panel (in one of windows 2-4)." % o[1]
 
 	# ---- Play layer ----
 	play_box = VBoxContainer.new()
@@ -831,6 +832,1335 @@ func _small_panel_box(id: String, title: String) -> VBoxContainer:
 func _open_panel(id: String) -> void:
 	panels.set_wanted(id, true)
 	panels.context(id)
+
+
+# ---------------- Window 1: what is selected ----------------
+
+var inspect_name: Label
+var inspect_type: Label
+var inspect_pos: Label
+var inspect_key := ""             # the selection window 1 last showed
+const INSPECTOR := "res://addons/object-inspector/scripts/inspector.gd"  # MIT, changed for this game
+const INSPECT_HELPER := "res://addons/object-inspector/scripts/property_helper.gd"
+var inspect_ui                    # the add-on's Inspector: fields for the one selected thing (null if it didn't load)
+var inspect_props                 # what it edits (a PropertyHelper: getters and setters on the scene's data)
+var inspect_made := ""            # what the fields were made for; "" = no fields
+var inspect_follow: Array = []    # names a light can be attached to; [0] = "" (nothing)
+var inspect_prop := ""            # the field changed last: quick changes of one field are one undo step
+var inspect_ms := 0               # when that was
+var inspect_step = null           # its undo step
+var inspect_settle := false       # it changed further since that step was recorded
+var inspect_links: VBoxContainer  # an object's parent and children, under the fields
+var inspect_links_key := ""       # what those rows were made for
+var inspect_attach := {}          # waiting for a click on an object: {"id", "as": "parent" or "child"}
+var inspect_side := 0             # a wall section's side whose texture shows: 0 = all, else SceneView.FACES
+var inspect_corner := 0           # a room's corner whose place shows
+var inspect_wait := {}            # creature id + field -> [value just sent, until when it shows instead of the old one]
+var inspect_wall_key := ""        # the wall entry last looked up (_inspect_wall_now)
+var inspect_wall_was := {}
+var inspect_style := ["", ""]     # the wall style last looked up, and for what (_inspect_style_at)
+
+
+func _build_inspect_ui() -> void:
+	var p := PanelContainer.new()
+	p.mouse_filter = Control.MOUSE_FILTER_STOP
+	ui.add_child(p)
+	var margin := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 10)
+	p.add_child(margin)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 5)
+	margin.add_child(box)
+	inspect_name = _label(box, "Nothing selected")
+	inspect_name.add_theme_font_size_override("font_size", 18)
+	inspect_type = _label(box, "")
+	inspect_pos = _label(box, "")
+	for l in [inspect_name, inspect_type, inspect_pos]:
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.custom_minimum_size = Vector2(240, 0)
+	var script = load(INSPECTOR)
+	if script is GDScript and script.can_instantiate():
+		inspect_ui = script.new()
+		inspect_ui.set_search_enabled(false)
+		inspect_ui.set_category_enabled(false)
+		inspect_ui.set_fit_content(true)
+		inspect_ui.visible = false
+		box.add_child(inspect_ui)
+	else:
+		push_warning("The object-inspector add-on could not be loaded: window 1 has no fields.")
+	inspect_links = VBoxContainer.new()
+	inspect_links.visible = false
+	box.add_child(inspect_links)
+	panels.register(p, "dm.selection", "Selection", box, false)
+
+
+# Window 1's fields for selection entry r ({} = nothing, or several things).
+func _inspect_fill(r: Dictionary) -> void:
+	_inspect_settle_step(false)
+	if inspect_ui == null:
+		return
+	var made := ""
+	if str(r.get("t", "")) == "light":
+		var on := str(view.lights[r["i"]].get("on", ""))
+		if not inspect_made.begins_with("light:%d:" % r["i"]) or Engine.get_process_frames() % 30 == 0:
+			inspect_follow = _inspect_follow_names(on)
+		made = "light:%d:%s:%s" % [r["i"], on != "", inspect_follow]
+	elif str(r.get("t", "")) == "prop":
+		var o: Dictionary = view.props[r["i"]]
+		var tex: String = (o["spec"] as Dictionary).get("t", "")
+		made = "prop:%d:%s:%s:%d:%s" % [r["i"], tex != "", int(o.get("p", 0)) != 0, tex_files.size(), tex if tex.begins_with("file:") else ""]
+	elif not r.is_empty():
+		made = _inspect_shape(r)
+		if r["t"] == "zone" and trig_index != int(r["i"]):
+			_select_trigger(int(r["i"]))  # the Triggers panel shows the same one
+	_inspect_show_links(int(r["i"]) if made.begins_with("prop:") else -1, str(r["i"]) if str(r.get("t", "")) == "char" else "")
+	if made == inspect_made:
+		if made != "":
+			inspect_ui.refresh()
+		return
+	inspect_made = made
+	inspect_ui.visible = made != ""
+	if made == "":
+		return
+	if r["t"] == "light":
+		inspect_props = _inspect_light(int(r["i"]))
+	elif r["t"] == "prop":
+		inspect_props = _inspect_object(int(r["i"]))
+	else:
+		inspect_props = _inspect_thing(r)
+	inspect_ui.set_object(inspect_props)
+	for h in inspect_ui.get_handlers():
+		(h as Control).add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+		for c in h.get_controls():
+			if c is BaseButton:
+				c.focus_mode = Control.FOCUS_NONE
+			if c is TextEdit:
+				c.focus_mode = Control.FOCUS_CLICK
+				c.custom_minimum_size.y = 200
+				(c as TextEdit).gui_input.connect(func(e: InputEvent):
+					if e.is_action_pressed("ui_cancel"):
+						c.release_focus()
+						c.accept_event())
+			if c is LineEdit:
+				c.focus_mode = Control.FOCUS_CLICK
+				(c as LineEdit).editing_toggled.connect(func(on: bool):
+					if not on:
+						c.release_focus.call_deferred())
+			if not c is SpinBox:
+				continue
+			var spin: SpinBox = c
+			if spin.get_parent() is BoxContainer:
+				(spin.get_parent() as BoxContainer).vertical = true  # X, Y, Z under each other
+			var edit := spin.get_line_edit()
+			edit.focus_mode = Control.FOCUS_CLICK
+			spin.custom_arrow_step = {"Rotation": 15.0, "Size": 0.1, "Volume": 0.1, "Roughness": 0.1, "Lump size": 0.1}.get(str(h.get_property()), 1.0 if spin.step >= 1.0 else 0.25)
+			# Done typing (Enter, Esc) or an arrow clicked: the keys, Ctrl+Z too, are the game's again.
+			var done := func():
+				if is_instance_valid(edit) and edit.has_focus():
+					edit.release_focus()
+			edit.editing_toggled.connect(func(on: bool):
+				if not on:
+					done.call_deferred())
+			spin.value_changed.connect(func(_v): done.call_deferred())
+
+
+# The one thing window 1 shows: the only one selected or, when it is locked
+# together with others (Group), the one that was clicked. {} = none.
+func _inspect_one() -> Dictionary:
+	if builder.sel.size() == 1:
+		var r := _inspect_wall_now(builder.sel[0])
+		if not r.is_empty() and not builder.moving:
+			builder.sel[0] = r
+		return r
+	if builder.sel.is_empty() or builder.picked_last.is_empty() or not builder._has(builder.picked_last):
+		return {}
+	var g: int = builder._group_of(builder.picked_last)
+	return _inspect_wall_now(builder.picked_last) if g > 0 and builder.sel.all(func(r): return builder._group_of(r) == g) else {}
+
+
+# A wall section's entry as that wall stands now: moving or joining walls changes
+# its ends, and the nearest section of the same wall takes over. {} = that wall is gone.
+func _inspect_wall_now(r: Dictionary) -> Dictionary:
+	if r["t"] != "seg":
+		return r
+	var key := "%s|%s|%d" % [r["i"], r["owner"], view._build_gen]
+	if key == inspect_wall_key:
+		return inspect_wall_was
+	inspect_wall_key = key
+	inspect_wall_was = {}
+	var mid: Vector2 = (r["edge"][0] + r["edge"][1]) / 2.0
+	var best := INF
+	for e in _inspect_sections(r["owner"]):
+		var d: float = mid.distance_to((e["edge"][0] + e["edge"][1]) / 2.0) + absf(float(e["edge"][2]) - float(r["edge"][2])) * 0.01
+		if e["i"] == r["i"]:
+			d = -1.0
+		if d < best:
+			best = d
+			inspect_wall_was = r if d < 0.0 else e
+	return inspect_wall_was
+
+
+# Selection entries for every section of a wall's owner, each once.
+func _inspect_sections(owner: Array) -> Array:
+	var out := {}
+	for wp in view.wall_parts:
+		if wp["owner"][0] == owner[0] and int(wp["owner"][1]) == int(owner[1]):
+			var e: Dictionary = builder._seg_entry(wp)
+			out[e["i"]] = e
+	return out.values()
+
+
+# Fields for object id.
+func _inspect_object(id: int):
+	var p = load(INSPECT_HELPER).new()
+	var kind := str(view.props[id]["kind"])
+	var o := func() -> Dictionary: return view.props.get(id, {})
+	var add := func(title: String, type: int, key: String, getter: Callable, tip: String, hint := PROPERTY_HINT_NONE, hint_text := "") -> void:
+		p.add_property(title, type, func(v): _inspect_object_set(id, key, v), getter, tip, hint, hint_text)
+	add.call("Name", TYPE_STRING, "name", func(): return str(o.call().get("name", "")), "Trigger scripts, lights and sounds find it by this name.")
+	add.call("Position", TYPE_VECTOR3, "pos", func(): return _inspect_object_pos(o.call()), "In metres; Y is the height.")
+	add.call("Rotation", TYPE_VECTOR3, "rot", func():
+		var d: Dictionary = o.call()
+		return Vector3(snappedf(rad_to_deg(float(d.get("rx", 0.0))), 0.01), snappedf(rad_to_deg(float(d.get("rot", 0.0))), 0.01),
+				snappedf(rad_to_deg(float(d.get("rz", 0.0))), 0.01)), "In degrees; Y turns it on the spot, X and Z tilt it.")
+	add.call("Size", TYPE_FLOAT, "size", func(): return snappedf(float(o.call().get("size", 1.0)), 0.001), "1 = its own size. No upper limit.")
+	if not Props.is_sprite_kind(kind):  # plants made of flat pictures have no surface to texture
+		var spec := func() -> Dictionary: return _inspect_object_spec(o.call())
+		var ids: Array = [""]
+		ids.append_array(Textures.BUILT_IN.keys())
+		ids.append_array(Textures.library_ids())
+		for f in tex_files:
+			if f is String and Textures.is_valid_file(f):
+				ids.append("file:" + f)
+		var now: String = (view.props[id]["spec"] as Dictionary).get("t", "")
+		if not now in ids:
+			ids.append(now)
+		var titles := PackedStringArray()
+		for k in ids.size():
+			titles.append("%s:%d" % [Textures.label(ids[k]).replace(",", " ").replace(":", " ") if k > 0 else "Original look", k])
+		add.call("Texture", TYPE_INT, "t", func(): return maxi(0, ids.find((o.call().get("spec", {}) as Dictionary).get("t", ""))),
+				"What its surface looks like. Your own pictures: Paint panel > From my computer.", PROPERTY_HINT_ENUM, ",".join(titles))
+		p.set_meta("textures", ids)
+		if now != "" or Props.KINDS.has(kind):  # an imported model's own look has no scale, turn or tint
+			add.call("Texture scale", TYPE_FLOAT, "s", func(): return float(spec.call().get("s", 1.0)), "How many metres one copy of the picture covers.")
+			add.call("Texture turn", TYPE_INT, "r", func(): return int(spec.call().get("r", 0)), "Turns the picture.", PROPERTY_HINT_ENUM, "0°:0,90°:1,180°:2,270°:3")
+			add.call("Tint", TYPE_COLOR, "c", func(): return Color.html(str(spec.call().get("c", "ffffff"))), "Colours the picture. White = unchanged.", PROPERTY_HINT_COLOR_NO_ALPHA)
+	add.call("Blocks movement", TYPE_BOOL, "b", func(): return view.blocks(id), "Whether it stops walking.")
+	if int(view.props[id].get("p", 0)) == 0 and (view.props[id].get("t", false) or float(view.props[id]["y"]) < 0.01):
+		add.call("Follows ground", TYPE_BOOL, "ground", func(): return bool(o.call().get("t", false)), "Rises and sinks with the terrain under it.")
+	add.call("Surface side", TYPE_INT, "m", func(): return maxi(0, ["", "base", "back", "top"].find(str(o.call().get("m", "")))),
+			"Which side sticks to a surface when you move it with the arrows.", PROPERTY_HINT_ENUM, "Kind's own:0,Base:1,Back:2,Top:3")
+	if kind.ends_with("_gen"):
+		add.call("Shape number", TYPE_INT, "seed", func(): return int(o.call().get("seed", 0)), "Every number grows a different plant.")
+	return p
+
+
+func _inspect_object_pos(o: Dictionary) -> Vector3:
+	return Vector3(snappedf(float(o.get("x", 0.0)), 0.01), snappedf(float(o.get("y", 0.0)) + float(o.get("h", 0.0)), 0.01), snappedf(float(o.get("z", 0.0)), 0.01))
+
+
+# Its texture settings, or those of its own look.
+func _inspect_object_spec(o: Dictionary) -> Dictionary:
+	var spec: Dictionary = o.get("spec", {})
+	if not spec.is_empty():
+		return spec.duplicate()
+	return Props.default_spec(str(o["kind"]), "a") if Props.KINDS.has(str(o.get("kind", ""))) else {"t": "", "s": 1.0, "r": 0, "c": "ffffff"}
+
+
+# One field of object id changed in window 1.
+func _inspect_object_set(id: int, key: String, v) -> void:
+	if not view.props.has(id):
+		return
+	var titles := {"name": "object name", "pos": "object position", "rot": "object rotation", "size": "object size", "t": "object texture",
+		"s": "texture scale", "r": "texture turn", "c": "object tint", "b": "object blocking", "ground": "object on ground", "m": "surface side", "seed": "plant shape"}
+	var ids: Array = inspect_props.get_meta("textures", [])
+	_inspect_edit(titles[key], "prop:%d:%s" % [id, key], func():
+		var o: Dictionary = view.props[id]
+		match key:
+			"name":
+				_inspect_rename(id, str(v).replace("\"", "").strip_edges())
+			"pos":
+				var was := _inspect_object_pos(o)
+				if v.x != was.x or v.z != was.z:
+					view.move_prop(id, snappedf(v.x, 0.01), snappedf(v.z, 0.01))
+				if v.y != was.y:
+					view.set_prop_h(id, snappedf(v.y - float(o["y"]), 0.01))
+			"rot":
+				view.turn_prop(id, deg_to_rad(v.y))
+				view.set_prop_tilt(id, wrapf(deg_to_rad(v.x), -PI, PI), wrapf(deg_to_rad(v.z), -PI, PI))
+			"size":
+				view.size_prop(id, v)
+			"t", "s", "r", "c":
+				var spec := _inspect_object_spec(o)
+				if key == "t":
+					spec["t"] = ids[int(v)] if int(v) < ids.size() else ""
+				elif key == "s":
+					spec["s"] = maxf(0.01, snappedf(v, 0.01))
+				elif key == "r":
+					spec["r"] = int(v)
+				else:
+					spec["c"] = (v as Color).to_html(false)
+				view.paint_prop(id, spec if spec["t"] != "" else {})
+			"b":
+				view.set_prop_block(id, v)
+			"ground":
+				var top: float = float(o["y"]) + float(o.get("h", 0.0))
+				if v:
+					o["t"] = true
+					o["y"] = view.terrain_y(Vector2(o["x"], o["z"]))
+				else:
+					o.erase("t")
+					o["y"] = 0.0
+				view.set_prop_h(id, top - float(o["y"]))
+			"m":
+				if int(v) > 0:
+					o["m"] = ["base", "back", "top"][int(v) - 1]
+				else:
+					o.erase("m")
+			"seed":
+				o["seed"] = clampi(int(v), 0, 0x7fffffff)  # what a scene file can hold
+				view._build_prop(o)
+		if view.fx != null and key == "name":
+			view.fx.dirty = true
+		builder._show_marks())
+
+
+# Lights and sounds attached to an object by its name keep following it.
+func _inspect_rename(id: int, to: String) -> void:
+	var was := str(view.props[id].get("name", "")).to_lower()
+	view.props[id]["name"] = to
+	if was == "" or to == "" or view.prop_by_name(was) >= 0:
+		return
+	for e in view.lights + view.sounds:
+		if str(e.get("on", "")).to_lower() == was:
+			e["on"] = to
+
+
+# An object's parent and children: click one to select it. id -1 = none.
+func _inspect_show_links(id: int, who := "") -> void:
+	var key := who  # a creature's id: buttons for its body and clothes
+	var parent := -1
+	var children: Array = []
+	if id >= 0:
+		parent = view.prop_by_uid(int(view.props[id].get("p", 0)))
+		children = view.children_of(id)
+		key = "%d|%d|%s|%s" % [id, parent, inspect_attach, ([parent] + children).map(func(i): return _inspect_title(i))]
+	elif not inspect_attach.is_empty():
+		inspect_attach = {}  # something else was selected
+	if key == inspect_links_key:
+		return
+	inspect_links_key = key
+	inspect_links.visible = id >= 0 or who != ""
+	for c in inspect_links.get_children():
+		inspect_links.remove_child(c)
+		c.queue_free()
+	if who != "":
+		_button(inspect_links, "Body / outfit...", _on_edit_look).tooltip_text = "Dress it in the character editor: body, outfit, colours, items. Saved on it for everyone."
+		_button(inspect_links, "Back to model", _on_reset_look).tooltip_text = "Drop its own look: it shows the model it was placed with again."
+	if id < 0:
+		return
+	inspect_links.add_child(HSeparator.new())
+	_label(inspect_links, "Parent")
+	if parent >= 0:
+		_inspect_link(parent, id)
+	else:
+		_label(inspect_links, "None")
+	_inspect_attach_button(id, "parent", "Set parent..." if parent < 0 else "Change parent...")
+	_label(inspect_links, "Children (%d)" % children.size())
+	for c in children:
+		_inspect_link(c, c)
+	_inspect_attach_button(id, "child", "Add child...")
+
+
+# A row for a linked object: its name selects it, the x detaches `loose` from its parent.
+func _inspect_link(to: int, loose: int) -> void:
+	var row := HBoxContainer.new()
+	inspect_links.add_child(row)
+	var b := _button(row, _inspect_title(to), func(): _inspect_select(to))
+	b.tooltip_text = "Select this object."
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.clip_text = true
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_button(row, "×", func():
+		_inspect_edit("object parent", "", func(): view.detach_prop(loose))).tooltip_text = "Detach. The objects stay where they are."
+
+
+func _inspect_attach_button(id: int, side: String, title: String) -> void:
+	var on: bool = inspect_attach.get("id", -1) == id and inspect_attach.get("as", "") == side
+	_button(inspect_links, "Click an object in the scene (cancel)" if on else title, func():
+		inspect_attach = {} if on else {"id": id, "as": side}
+		if not on and tool != "select":
+			_set_tool("select")).tooltip_text = "Then click the object in the scene."
+
+
+func _inspect_title(id: int) -> String:
+	return str(_inspect_info({"t": "prop", "i": id})["name"]) if view.props.has(id) else ""
+
+
+func _inspect_select(id: int) -> void:
+	if view.props.has(id):
+		builder.sel = [{"t": "prop", "i": id}]
+		builder.picked_last = builder.sel[0]
+		builder._show_marks()
+
+
+# "Set parent..." or "Add child..." was pressed and the scene clicked at p.
+func _inspect_attach_at(p: Vector3) -> void:
+	var id: int = inspect_attach["id"]
+	var to := view.prop_at(p)
+	if to < 0 or to == id or not view.props.has(id):
+		_status("Click another object, or press %s to stop." % InputActions.key_text("cancel"))
+		return
+	var child: int = id if inspect_attach["as"] == "parent" else to
+	var parent: int = to if child == id else id
+	inspect_attach = {}
+	_inspect_edit("object parent", "", func():
+		if not view.attach_prop(child, parent):
+			_status("That object already hangs on this one, so it can't also be its parent."))
+
+
+# The selected thing, to select it again after an undo rebuilt the scene: things
+# get new ids then, but keep their order.
+func _inspect_keep() -> Dictionary:
+	var r := _inspect_one()
+	if r.is_empty():
+		return {}
+	var all := _inspect_all(r)
+	return {"r": r, "n": all.map(func(x): return str(x["i"])).find(str(r["i"])), "of": all.size()}
+
+
+func _inspect_again(k: Dictionary) -> void:
+	if k.is_empty() or not builder.sel.is_empty():
+		return
+	var all := _inspect_all(k["r"])
+	if all.size() == k["of"] and k["n"] >= 0:
+		builder.sel = [all[k["n"]]]
+		builder._show_marks()
+
+
+# Selection entries for everything of r's kind, in the scene's order.
+func _inspect_all(r: Dictionary) -> Array:
+	var list: Array = []
+	match r["t"]:
+		"seg":
+			return _inspect_sections(r["owner"])
+		"prop":
+			list = view.props.keys().filter(func(i): return not view.props[i].has("world"))
+		"effect":
+			list = view.effects.keys()
+		"floor":
+			list = view.floors.keys()
+		"spawn":
+			list = [] if view.spawn == null else [0]
+		_:
+			var of := {"light": view.lights, "sound": view.sounds, "room": view.rooms, "edge": view.rooms, "line": view.lines, "end": view.lines, "door": view.doors,
+				"ramp": view.ramps, "window": view.windows, "ground": view.grounds, "zone": triggers, "checkpoint": checkpoints}
+			list = range((of.get(r["t"], []) as Array).size())
+	return list.map(func(i):
+		var x := r.duplicate()
+		x["i"] = i
+		return x)
+
+
+# Names a light can follow: characters and named objects. `now` stays in the list when nothing has that name.
+func _inspect_follow_names(now: String) -> Array:
+	var out: Array = [""]
+	var seen := {"": true}
+	for group in [others, enemies, view.props]:
+		for id in group:
+			var n := str(group[id].get("name", "")).strip_edges()
+			if not seen.has(n.to_lower()):
+				seen[n.to_lower()] = true
+				out.append(n)
+	if not seen.has(now.to_lower()):
+		out.append(now)
+	return out
+
+
+func _inspect_light(i: int):
+	var p = load(INSPECT_HELPER).new()
+	var names := inspect_follow.duplicate()
+	var l := func() -> Dictionary: return view.lights[i] if i < view.lights.size() else {}
+	var add := func(title: String, type: int, key: String, getter: Callable, tip: String, hint := PROPERTY_HINT_NONE, hint_text := "") -> void:
+		p.add_property(title, type, func(v): _inspect_light_set(i, key, v), getter, tip, hint, hint_text)
+	add.call("Switched on", TYPE_BOOL, "off", func(): return int(l.call().get("off", 0)) == 0, "Off: it gives no light, for players and for the rules.")
+	add.call("Brightness", TYPE_FLOAT, "e", func(): return float(l.call().get("e", 100.0)) / 100.0, "How strong the light is, with no upper limit. A new light has 1; 2 is twice as strong.")
+	add.call("Bright radius", TYPE_FLOAT, "b", func(): return float(l.call().get("b", 0.0)), "Full brightness up to this many squares from the light.")
+	add.call("Dim radius", TYPE_FLOAT, "d", func(): return float(l.call().get("d", 0.0)), "The light fades out and is gone this many squares from it.")
+	add.call("Colour", TYPE_COLOR, "c", func(): return Color(str(l.call().get("c", "ffcc88"))), "The light's colour.", PROPERTY_HINT_COLOR_NO_ALPHA)
+	add.call("Shadows", TYPE_BOOL, "sh", func(): return int(l.call().get("sh", 1)) == 1, "Objects and characters cast shadows in this light (how many lights do so at once depends on Graphics quality). Walls always block light.")
+	add.call("Darkness", TYPE_BOOL, "neg", func(): return int(l.call().get("neg", 0)) == 1, "Takes light away instead.")
+	var titles := PackedStringArray()
+	for k in names.size():
+		titles.append("%s:%d" % [str(names[k]).replace(",", " ").replace(":", " ") if k > 0 else "Nothing", k])
+	add.call("Attached to", TYPE_INT, "on", func():
+		var now := str(l.call().get("on", "")).to_lower()
+		for k in names.size():
+			if str(names[k]).to_lower() == now:
+				return k
+		return 0, "The character or named object it moves with.", PROPERTY_HINT_ENUM, ",".join(titles))
+	if str(l.call().get("on", "")) == "":
+		add.call("Position", TYPE_VECTOR3, "pos", func():
+			var e: Dictionary = l.call()
+			return Vector3(float(e.get("x", 0.0)), float(e.get("y", 0.0)) + float(e.get("h", 1.5)), float(e.get("z", 0.0))), "In metres; Y is the height.")
+	return p
+
+
+# One field of light i changed in window 1.
+func _inspect_light_set(i: int, key: String, v) -> void:
+	if i >= view.lights.size():
+		return
+	var titles := {"off": "light on / off", "e": "light brightness", "b": "light radius", "d": "light radius", "c": "light colour",
+		"sh": "light shadows", "neg": "light darkness", "on": "light attachment", "pos": "light position"}
+	_inspect_edit(titles[key], "light:%d:%s" % [i, key], func():
+		var l: Dictionary = view.lights[i]
+		match key:
+			"off":
+				if v:
+					l.erase("off")
+				else:
+					l["off"] = 1
+			"sh":
+				if v:
+					l.erase("sh")
+				else:
+					l["sh"] = 0
+			"e":
+				l["e"] = maxf(0.0, snappedf(v * 100.0, 0.01))  # stored as hundredths
+				if l["e"] == 100.0:
+					l.erase("e")  # a new light's brightness isn't stored
+			"b":
+				l["b"] = maxf(0.0, snappedf(v, 0.01))
+				l["d"] = maxf(float(l["d"]), l["b"])
+			"d":
+				l["d"] = maxf(0.0, snappedf(v, 0.01))
+				l["b"] = minf(float(l["b"]), l["d"])
+			"c":
+				l["c"] = (v as Color).to_html(false)
+			"neg":
+				l["neg"] = 1 if v else 0
+			"on":
+				if int(v) > 0 and int(v) < inspect_follow.size():
+					l["on"] = inspect_follow[int(v)]
+				else:
+					l.erase("on")
+			"pos":
+				l["x"] = snappedf(v.x, 0.01)
+				l["z"] = snappedf(v.z, 0.01)
+				l["h"] = snappedf(v.y - float(l["y"]), 0.01)
+				if absf(l["h"] - 1.5) < 0.001:
+					l.erase("h")  # scene_fx.gd's own height isn't stored
+		if view.fx != null:
+			view.fx.dirty = true
+		builder._show_marks())
+
+
+# Fields for everything else that can be placed: r is a selection entry, or
+# {"t": "char", "i": token id} for a creature.
+func _inspect_thing(r: Dictionary):
+	var p = load(INSPECT_HELPER).new()
+	var add := func(title: String, type: int, getter: Callable, setter: Callable, tip: String, hint := PROPERTY_HINT_NONE, hint_text := "") -> void:
+		var change := func(v): _inspect_edit(title.to_lower(), "%s:%s:%s" % [r["t"], r["i"], title], func():
+			setter.call(v)
+			builder._sync_controls()  # the Structure panel's controls show the new values too
+			builder._sync_piece()
+			builder._show_marks())
+		p.add_property(title, type, setter if r["t"] == "char" else change, getter, tip, hint, hint_text)
+	match r["t"]:
+		"char":
+			_inspect_char(add, str(r["i"]))
+		"room":
+			_inspect_room(add, int(r["i"]))
+		"seg", "edge", "line", "end":
+			_inspect_wall(add, r)
+		"window":
+			_inspect_window(add, int(r["i"]))
+		"door":
+			_inspect_door(add, int(r["i"]))
+		"ramp":
+			_inspect_ramp(add, int(r["i"]))
+		"sound":
+			_inspect_sound(add, int(r["i"]))
+		"effect":
+			_inspect_effect(add, str(r["i"]))
+		"floor", "ground":
+			_inspect_floor(add, r)
+		_:
+			_inspect_logic(add, r)
+	return p
+
+
+# What decides which fields a thing has: they are made again when this changes. "" = no fields.
+func _inspect_shape(r: Dictionary) -> String:
+	var out: Array = [r["t"], r["i"], r.get("e", ""), tex_files.size()]
+	match r["t"]:
+		"room":
+			var m: Dictionary = view.rooms[r["i"]]
+			out.append_array([m["st"], m["f"].get("t", ""), m["w"].get("t", ""), m["r"].get("t", ""), m["roof"], m["pts"].size()])
+		"seg", "edge", "line", "end":
+			var own := _inspect_owner(r)
+			if own.is_empty():
+				return ""
+			var e := _inspect_edge(r)
+			var k := view.piece_for(e)
+			out.append_array([e, own["st"], own["w"].get("t", ""), inspect_side, view.pieces[k]["t"] if k >= 0 else "",
+					view.pieces[k]["f"][maxi(inspect_side - 1, 0)].get("t", "") if k >= 0 else ""])
+		"window":
+			out.append(_inspect_style_at(view.windows[r["i"]]["p"], view.windows[r["i"]]["y"]))
+		"door":
+			out.append(_inspect_style_at(view.doors[r["i"]], view.door_info[r["i"]]["y"]))
+		"ramp":
+			out.append_array([view.ramps[r["i"]]["k"], view.ramps[r["i"]]["s"].get("t", "")])
+		"sound":
+			var on := str(view.sounds[r["i"]].get("on", ""))
+			if not inspect_made.begins_with(str(out).trim_suffix("]")) or Engine.get_process_frames() % 30 == 0:
+				inspect_follow = _inspect_follow_names(on)
+			out.append_array([on != "", inspect_follow, view.sounds[r["i"]]["s"]])
+		"floor":
+			var roof: Dictionary = view.roofs.get(r["i"], {})
+			out.append_array([view.floors[r["i"]]["spec"].get("t", ""), roof.is_empty(), roof.get("spec", {}).get("t", "")])
+		"ground":
+			out.append(view.grounds[r["i"]]["f"].get("t", ""))
+		"effect", "zone", "checkpoint", "spawn", "char":
+			pass
+		_:
+			return ""
+	return str(out)
+
+
+func _inspect_enum(labels: Array) -> String:
+	var out := PackedStringArray()
+	for k in labels.size():
+		out.append("%s:%d" % [str(labels[k]).replace(",", " ").replace(":", " "), k])
+	return ",".join(out)
+
+
+# A texture and, when there is one, its scale, turn and tint. get_spec gives its settings ({} = none), set_spec keeps them.
+func _inspect_texture(add: Callable, title: String, none: String, get_spec: Callable, set_spec: Callable) -> void:
+	var now: String = get_spec.call().get("t", "")
+	var ids: Array = [""]
+	ids.append_array(Textures.BUILT_IN.keys())
+	ids.append_array(Textures.library_ids())
+	for f in tex_files:
+		if f is String and Textures.is_valid_file(f):
+			ids.append("file:" + f)
+	if not now in ids:
+		ids.append(now)
+	var change := func(k: String, v) -> void:
+		var spec: Dictionary = get_spec.call().duplicate()
+		if spec.is_empty():
+			spec = {"t": "", "s": 1.0, "r": 0, "c": "ffffff"}
+		spec[k] = v
+		set_spec.call(spec if spec["t"] != "" else {})
+	add.call(title, TYPE_INT, func(): return maxi(0, ids.find(get_spec.call().get("t", ""))), func(v): change.call("t", ids[clampi(int(v), 0, ids.size() - 1)]),
+			"Your own pictures: Paint panel > From my computer.", PROPERTY_HINT_ENUM, _inspect_enum(ids.map(func(id): return Textures.label(id) if id != "" else none)))
+	if now == "":
+		return
+	add.call(title + " scale", TYPE_FLOAT, func(): return float(get_spec.call().get("s", 1.0)), func(v): change.call("s", maxf(0.01, snappedf(v, 0.01))),
+			"How many metres one copy of the picture covers.")
+	add.call(title + " turn", TYPE_INT, func(): return int(get_spec.call().get("r", 0)), func(v): change.call("r", int(v)),
+			"Turns the picture.", PROPERTY_HINT_ENUM, "0°:0,90°:1,180°:2,270°:3")
+	add.call(title + " tint", TYPE_COLOR, func(): return Color.html(str(get_spec.call().get("c", "ffffff"))), func(v): change.call("c", (v as Color).to_html(false)),
+			"Colours the picture. White = unchanged.", PROPERTY_HINT_COLOR_NO_ALPHA)
+
+
+# Height and look of the walls of a room or a free wall (`it` gives its data, `of` says whose in the tips).
+func _inspect_looks(add: Callable, it: Callable, of: String) -> void:
+	var bk := "b" if it.call().has("pts") else "b2"
+	add.call("Wall height", TYPE_FLOAT, func(): return float(it.call()["h"]), func(v):
+		it.call()["h"] = maxf(0.05, snappedf(v, 0.01))
+		view.request_rebuild(), "In metres, of %s." % of)
+	var styles: Array = ["plain", "arch", "framed", "battlement", "pillars", "kit"]
+	add.call("Wall style", TYPE_INT, func():
+		var st := str(it.call().get("st", "plain"))
+		return styles.find("kit") if Models.is_kit(st) else maxi(0, styles.find(st)), func(v):
+		var kit := Models.kit_values(str(it.call().get("st", "plain")))
+		it.call()["st"] = Models.kit_code(kit) if styles[int(v)] == "kit" else styles[int(v)]
+		view.request_rebuild(), "How %s look." % of.replace("this wall", "this wall's sides"), PROPERTY_HINT_ENUM,
+		_inspect_enum(styles.map(func(s): return SceneView.WALL_STYLES.get(s, "Wall kit"))))
+	var vals := Models.kit_values(str(it.call().get("st", "plain")))
+	if vals.is_empty():
+		add.call("Roughness", TYPE_FLOAT, func(): return float(it.call()[bk][0]), func(v):
+			it.call()[bk] = [maxf(0.0, snappedf(v, 0.01)), it.call()[bk][1]]
+			view.request_rebuild(), "0 = smooth; higher = bumpy, cave-like.")
+		add.call("Lump size", TYPE_FLOAT, func(): return float(it.call()[bk][1]), func(v):
+			it.call()[bk] = [it.call()[bk][0], maxf(0.2, snappedf(v, 0.01))]
+			view.request_rebuild(), "Size of the bumps: small = gravelly, large = big rolling lumps.")
+	for opt in Models.KIT_OPTIONS:
+		if vals.is_empty() or opt[2].size() < 2 or (opt[0] == "base" and vals["face"] != "plaster"):
+			continue  # nothing to choose, or not shown on this wall face
+		add.call("Kit " + str(opt[1]).to_lower(), TYPE_INT, func(): return maxi(0, opt[2].find(Models.kit_values(str(it.call()["st"])).get(opt[0], ""))), func(v):
+			var now := Models.kit_values(str(it.call()["st"]))
+			now[opt[0]] = opt[2][int(v)]
+			it.call()["st"] = Models.kit_code(now)
+			view.request_rebuild(), "Of %s." % of, PROPERTY_HINT_ENUM, _inspect_enum(opt[2].map(func(k): return Models.KIT_LABELS.get(k, k))))
+	_inspect_texture(add, "Wall texture", "Plain", func(): return it.call()["w"], func(spec):
+		it.call()["w"] = spec
+		view.request_rebuild())
+
+
+func _inspect_room(add: Callable, i: int) -> void:
+	var it := func() -> Dictionary: return view.rooms[i]
+	var box := func() -> Rect2:
+		var r := Rect2(it.call()["pts"][0], Vector2.ZERO)
+		for q in it.call()["pts"]:
+			r = r.expand(q)
+		return r
+	var pos := func() -> Vector3:
+		var c: Vector2 = box.call().get_center()
+		return Vector3(snappedf(c.x, 0.01), float(it.call()["y"]), snappedf(c.y, 0.01))
+	add.call("Position", TYPE_VECTOR3, pos, func(v):
+		var d: Vector3 = v - pos.call()
+		_inspect_reshape(it.call(), Transform2D(0.0, Vector2(d.x, d.z)) * (it.call()["pts"] as PackedVector2Array), v.y), "The middle of the room, in metres; Y is its floor's height. Its doors, windows and painted walls go with it.")
+	for axis in 2:
+		add.call(["Width", "Depth"][axis], TYPE_FLOAT, func(): return snappedf(box.call().size[axis], 0.01), func(v):
+			var r: Rect2 = box.call()
+			var k := Vector2.ONE
+			k[axis] = maxf(v, 0.05) / r.size[axis]
+			var to := PackedVector2Array()
+			for q in it.call()["pts"]:
+				to.append(r.get_center() + (q - r.get_center()) * k)
+			_inspect_reshape(it.call(), to, float(it.call()["y"])), "In metres, along %s." % ["X", "Z"][axis])
+	var count: int = it.call()["pts"].size()
+	var at := func() -> int: return clampi(inspect_corner, 0, it.call()["pts"].size() - 1)
+	add.call("Corner", TYPE_INT, at, func(v): inspect_corner = int(v), "Which corner the next two fields move.", PROPERTY_HINT_ENUM, _inspect_enum(range(1, count + 1)))
+	for axis in 2:
+		add.call(["Corner X", "Corner Z"][axis], TYPE_FLOAT, func(): return snappedf(it.call()["pts"][at.call()][axis], 0.01), func(v):
+			var to: PackedVector2Array = it.call()["pts"].duplicate()
+			var q := to[at.call()]
+			q[axis] = v
+			to[at.call()] = q
+			_inspect_reshape(it.call(), to, float(it.call()["y"])), "In metres.")
+	add.call("Cuts a hole", TYPE_BOOL, func(): return bool(it.call()["cut"]), func(v):
+		it.call()["cut"] = v
+		view.request_rebuild(), "Takes floor and walls away here instead of adding them.")
+	add.call("Roof", TYPE_BOOL, func(): return bool(it.call()["roof"]), func(v):
+		it.call()["roof"] = v
+		view.request_rebuild(), "Players see it; you only with \"Show roofs to me\" ticked.")
+	for part in [["Floor texture", "f"], ["Roof texture", "r"]]:
+		if part[1] == "f" or it.call()["roof"]:
+			_inspect_texture(add, part[0], "Plain", func(): return it.call()[part[1]], func(spec):
+				it.call()[part[1]] = spec
+				view.request_rebuild())
+	_inspect_looks(add, it, "all walls of this room")
+
+
+# The outline of a room (or both ends of a free wall) becomes `to`, at height y;
+# what sits on its walls (doors, windows, wall sections with their own look) goes along.
+func _inspect_reshape(item: Dictionary, to: PackedVector2Array, y: float) -> void:
+	var room := item.has("pts")
+	var old: PackedVector2Array = item["pts"] if room else PackedVector2Array([item["a"], item["b"]])
+	var was: float = item["y"]
+	for k in to.size():
+		to[k] = SceneView.Rooms.snap(to[k])
+	if room and (SceneView.Rooms.area(to) < 0.05 or Geometry2D.triangulate_polygon(to).is_empty()) or not room and to[0].distance_to(to[1]) < 0.05:
+		_status("That shape isn't possible: it has no size, or its sides cross.")
+		return
+	y = maxf(0.0, snappedf(y, 0.01))
+	var side := func(list: Array, reach: float) -> int:  # the wall all these points are on, or -1
+		for e in (old.size() if room else 1):
+			if list.all(func(q): return Geometry2D.get_closest_point_to_segment(q, old[e], old[(e + 1) % old.size()]).distance_to(q) < reach):
+				return e
+		return -1
+	var there := func(q: Vector2, e: int) -> Vector2:
+		var a := old[e]
+		var b := old[(e + 1) % old.size()]
+		return SceneView.Rooms.snap(to[e].lerp(to[(e + 1) % to.size()], clampf((q - a).dot(b - a) / (b - a).length_squared(), 0.0, 1.0)))
+	for k in view.doors.size():
+		var e: int = side.call([view.doors[k]], 0.35) if absf(float(view.door_info[k]["y"]) - was) < 0.01 else -1
+		if e >= 0:
+			view.doors[k] = there.call(view.doors[k], e)
+			view.door_info[k]["y"] = y
+	for w in view.windows:
+		var e: int = side.call([w["p"]], 0.35) if absf(float(w["y"]) - was) < 0.01 else -1
+		if e >= 0:
+			w["p"] = there.call(w["p"], e)
+			w["y"] = y
+	for pc in view.pieces:
+		var e: int = side.call([pc["a"], pc["b"]], 0.05) if absf(float(pc["y"]) - was) < 0.01 else -1
+		if e >= 0:
+			pc["a"] = there.call(pc["a"], e)
+			pc["b"] = there.call(pc["b"], e)
+			pc["y"] = y
+	if room:
+		item["pts"] = to
+	else:
+		item["a"] = to[0]
+		item["b"] = to[1]
+	item["y"] = y
+	view.rebuild_rooms()
+
+
+# The room or free wall a wall entry belongs to ({} = gone), and that wall as [end, end, height].
+func _inspect_owner(r: Dictionary) -> Dictionary:
+	var list: Array = view.lines if r["t"] in ["line", "end"] or (r["t"] == "seg" and r["owner"][0] == "line") else view.rooms
+	var i := int(r["owner"][1] if r["t"] == "seg" else r["i"])
+	return list[i] if i >= 0 and i < list.size() else {}
+
+
+func _inspect_edge(r: Dictionary) -> Array:
+	if r["t"] == "seg":
+		return r["edge"]
+	var own := _inspect_owner(r)
+	if r["t"] == "edge":
+		return [own["pts"][r["e"]], own["pts"][(int(r["e"]) + 1) % own["pts"].size()], own["y"]]
+	return [own["a"], own["b"], own["y"]]
+
+
+func _inspect_wall(add: Callable, r: Dictionary) -> void:
+	var edge := _inspect_edge(r)
+	var it := func() -> Dictionary: return _inspect_owner(r)
+	var piece := func() -> Dictionary:
+		var k := view.piece_for(edge)
+		return view.pieces[k] if k >= 0 else {}
+	var types := SceneView.WALL_TYPES.keys()
+	add.call("Section type", TYPE_INT, func(): return maxi(0, types.find(piece.call().get("t", "wall"))), func(v): view.set_piece_type([edge], types[int(v)]),
+			"What this wall section is.", PROPERTY_HINT_ENUM, _inspect_enum(SceneView.WALL_TYPES.values()))
+	var kit := Models.kit_values(str(it.call().get("st", "plain")))
+	if piece.call().get("t", "") == "window" and not kit.is_empty():
+		_inspect_look(add, ["window", "shutters"], "Section ", func():
+			var ws := str(piece.call().get("ws", ""))
+			return ws if ws != "" else "%s.%s" % [kit["window"], kit["shutters"]], func(ws): view.set_piece_window([edge], ws))
+	for key in ["lb", "sb"]:
+		add.call("Light" if key == "lb" else "Sound", TYPE_INT, func(): return int(piece.call().get(key, -1)) + 1, func(v): view.set_piece_pass([edge], key, int(v) - 1),
+				"Whether %s gets through this wall section." % ("light" if key == "lb" else "sound"), PROPERTY_HINT_ENUM, "As its type:0,Passes:1,Blocked:2")
+	add.call("Side", TYPE_INT, func(): return inspect_side, func(v): inspect_side = int(v), "Which side of this wall section the texture below is on.",
+			PROPERTY_HINT_ENUM, _inspect_enum(["All sides"] + SceneView.FACES))
+	_inspect_texture(add, "Side texture", "Same as the wall", func(): return piece.call().get("f", [{}, {}, {}, {}, {}, {}])[maxi(inspect_side - 1, 0)],
+			func(spec): view.set_piece_face([edge], inspect_side - 1, spec))
+	var wall: Dictionary = builder._mover(r)  # the free wall, or the side of the room, this is part of
+	if not wall.is_empty():
+		for k in 2:
+			var ends := func() -> PackedVector2Array: return it.call()["pts"] if it.call().has("pts") else PackedVector2Array([it.call()["a"], it.call()["b"]])
+			var n: int = (int(wall["e"]) + k) % ends.call().size() if wall["t"] == "edge" else k
+			add.call(["Start", "End"][k], TYPE_VECTOR3, func(): return Vector3(snappedf(ends.call()[n].x, 0.01), float(it.call()["y"]), snappedf(ends.call()[n].y, 0.01)), func(v):
+				var to: PackedVector2Array = ends.call().duplicate()
+				to[n] = Vector2(v.x, v.z)
+				if builder.sel.size() == 1:
+					builder.sel = [wall]  # the section's own ends change with it
+				_inspect_reshape(it.call(), to, v.y), "This end of the wall, in metres; Y is the height it stands at.")
+	_inspect_looks(add, it, "all walls of this room" if it.call().has("pts") else "this wall")
+
+
+# Kit pieces with their own look, kept as "value.value" in the order of `keys`.
+func _inspect_look(add: Callable, keys: Array, before: String, getter: Callable, setter: Callable) -> void:
+	for opt in Models.KIT_OPTIONS:
+		var n := keys.find(opt[0])
+		if n < 0:
+			continue
+		add.call(before + str(opt[1]).to_lower() if before != "" else str(opt[1]), TYPE_INT, func(): return maxi(0, opt[2].find(str(getter.call()).split(".")[n])), func(v):
+			var parts: PackedStringArray = str(getter.call()).split(".")
+			parts[n] = opt[2][int(v)]
+			setter.call(".".join(parts)), "Of this one only.", PROPERTY_HINT_ENUM, _inspect_enum(opt[2].map(func(k): return Models.KIT_LABELS.get(k, k))))
+
+
+# The nearest spot on a wall that stands at height y: {"p": spot, "st": that wall's style}, or {}.
+func _inspect_on_wall(q: Vector2, y: float) -> Dictionary:
+	var out := {}
+	var best := INF
+	for list in [view.lines, view.rooms]:
+		for w in list:
+			if absf(float(w["y"]) - y) > 0.01:
+				continue
+			var pts: PackedVector2Array = w["pts"] if w.has("pts") else PackedVector2Array([w["a"], w["b"]])
+			for e in (pts.size() if w.has("pts") else 1):
+				var c := Geometry2D.get_closest_point_to_segment(q, pts[e], pts[(e + 1) % pts.size()])
+				if c.distance_to(q) < best:
+					best = c.distance_to(q)
+					out = {"p": SceneView.Rooms.snap(c), "st": str(w.get("st", "plain"))}
+	return out
+
+
+func _inspect_style_at(q: Vector2, y: float) -> String:
+	var key := "%s|%s|%d" % [q, y, view._build_gen]
+	if inspect_style[0] != key:
+		inspect_style = [key, str(_inspect_on_wall(q, y).get("st", "plain"))]
+	return inspect_style[1]
+
+
+func _inspect_window(add: Callable, i: int) -> void:
+	_inspect_look(add, ["window", "shutters"], "", func(): return str(view.windows[i]["ws"]), func(ws):
+		view.windows[i]["ws"] = ws
+		view.request_rebuild())
+	add.call("Position", TYPE_VECTOR3, func():
+		var w: Dictionary = view.windows[i]
+		return Vector3(snappedf(w["p"].x, 0.01), float(w["y"]), snappedf(w["p"].y, 0.01)), func(v):
+		var spot := _inspect_on_wall(Vector2(v.x, v.z), v.y)
+		if not Models.is_kit(str(spot.get("st", ""))):
+			_status("There is no kit wall at that height to put the window in.")
+			return
+		view.windows[i]["p"] = spot["p"]
+		view.windows[i]["y"] = snappedf(v.y, 0.01)
+		view.rebuild_rooms(), "In metres. It goes to the nearest spot on a wall; Y is the height the wall stands at.")
+
+
+func _inspect_door(add: Callable, i: int) -> void:
+	var it := func() -> Dictionary: return view.door_info[i]
+	var done := func() -> void:
+		if builder.door_sel == i:
+			builder._sync_door()
+	add.call("Name", TYPE_STRING, func(): return str(it.call()["name"]), func(v):
+		it.call()["name"] = str(v).replace("\"", "").strip_edges()
+		done.call(), "Trigger scripts find it by this name.")
+	var kinds_of := SceneView.DOOR_KINDS.keys()
+	add.call("Type", TYPE_INT, func(): return maxi(0, kinds_of.find(it.call()["k"])), func(v):
+		view.set_door(i, "k", kinds_of[int(v)])
+		if it.call()["k"] != kinds_of[int(v)]:
+			_status("This wall is too short for a door: it stays an open doorway.")
+		done.call(), "What is in this doorway.", PROPERTY_HINT_ENUM, _inspect_enum(SceneView.DOOR_KINDS.values()))
+	add.call("Locked", TYPE_BOOL, func(): return bool(it.call()["lock"]), func(v):
+		it.call()["lock"] = v
+		view.request_rebuild()
+		done.call(), "Players can't open it; you and trigger scripts can.")
+	var kit := Models.kit_values(_inspect_style_at(view.doors[i], it.call()["y"]))
+	if not kit.is_empty():
+		_inspect_look(add, ["door", "frame", "leaf"], "", func():
+			var kd := str(it.call().get("kd", ""))
+			return kd if kd != "" else "%s.%s.%s" % [kit["door"], kit["frame"], kit["leaf"]], func(kd):
+			it.call()["kd"] = kd
+			view.request_rebuild()
+			done.call())
+	add.call("Position", TYPE_VECTOR3, func(): return Vector3(snappedf(view.doors[i].x, 0.01), float(it.call()["y"]), snappedf(view.doors[i].y, 0.01)), func(v):
+		var spot := _inspect_on_wall(Vector2(v.x, v.z), v.y)
+		var q = spot.get("p")
+		if q != null and it.call()["k"] != "gap":
+			q = view._door_spot(q, snappedf(v.y, 0.01))
+		if q == null:
+			_status("There is no wall at that height long enough for this door.")
+			return
+		view.doors[i] = q
+		it.call()["y"] = snappedf(v.y, 0.01)
+		view.rebuild_rooms()
+		done.call(), "In metres. It goes to the nearest spot on a wall; Y is the height the wall stands at.")
+
+
+func _inspect_ramp(add: Callable, i: int) -> void:
+	var it := func() -> Dictionary: return view.ramps[i]
+	var spiral: bool = it.call()["k"] == "spiral"
+	add.call("Type", TYPE_INT, func(): return maxi(0, SceneView.RAMP_KINDS.find(it.call()["k"])), func(v):
+		it.call()["k"] = SceneView.RAMP_KINDS[int(v)]
+		view.request_rebuild(), "Spiral stairs turn once around their centre.", PROPERTY_HINT_ENUM, _inspect_enum(["Ramp", "Straight stairs", "Spiral stairs"]))
+	var put := func(k: String, q: Vector2, y: float) -> void:
+		q = SceneView.Rooms.snap(q)
+		if q.distance_to(it.call()["b" if k == "a" else "a"]) < 0.05:
+			_status("Both ends can't be on the same spot.")
+			return
+		it.call()[k] = q
+		it.call()["y0" if k == "a" else "y1"] = maxf(0.0, snappedf(y, 0.01))
+		view.request_rebuild()
+	if spiral:
+		add.call("Centre", TYPE_VECTOR3, func(): return Vector3(it.call()["a"].x, it.call()["y0"], it.call()["a"].y), func(v):
+			it.call()["b"] = SceneView.Rooms.snap(it.call()["b"] + Vector2(v.x, v.z) - it.call()["a"])
+			it.call()["a"] = SceneView.Rooms.snap(Vector2(v.x, v.z))
+			it.call()["y0"] = maxf(0.0, snappedf(v.y, 0.01))
+			view.request_rebuild(), "In metres; Y is the height of the bottom.")
+		add.call("Top height", TYPE_FLOAT, func(): return float(it.call()["y1"]), func(v): put.call("b", it.call()["b"], v), "In metres.")
+		add.call("Radius", TYPE_FLOAT, func(): return snappedf(it.call()["a"].distance_to(it.call()["b"]), 0.01), func(v):
+			put.call("b", it.call()["a"] + (it.call()["b"] - it.call()["a"]).normalized() * maxf(v, 0.05), it.call()["y1"]), "In metres.")
+		add.call("Rotation", TYPE_FLOAT, func(): return snappedf(rad_to_deg((it.call()["b"] - it.call()["a"]).angle()), 0.1), func(v):
+			put.call("b", it.call()["a"] + Vector2.from_angle(deg_to_rad(v)) * it.call()["a"].distance_to(it.call()["b"]), it.call()["y1"]), "In degrees: the side where the steps begin.")
+	else:
+		for k in ["a", "b"]:
+			add.call("Start" if k == "a" else "End", TYPE_VECTOR3, func(): return Vector3(it.call()[k].x, it.call()["y0" if k == "a" else "y1"], it.call()[k].y),
+					func(v): put.call(k, Vector2(v.x, v.z), v.y), "In metres; Y is the height at this end.")
+		add.call("Width", TYPE_FLOAT, func(): return float(it.call()["w"]), func(v):
+			it.call()["w"] = maxf(0.05, snappedf(v, 0.01))
+			view.request_rebuild(), "In metres.")
+	add.call("Walkable only", TYPE_BOOL, func(): return bool(it.call().get("h", false)), func(v):
+		if v:
+			it.call()["h"] = true
+		else:
+			it.call().erase("h")
+		view.request_rebuild(), "Not drawn: for steps that an object already shows.")
+	_inspect_texture(add, "Texture", "Plain", func(): return it.call()["s"], func(spec):
+		it.call()["s"] = spec
+		view.request_rebuild())
+
+
+func _inspect_sound(add: Callable, i: int) -> void:
+	var it := func() -> Dictionary: return view.sounds[i]
+	var names := inspect_follow.duplicate()
+	var loops: Array = DmFx.Sounds.LOOPS.duplicate()
+	if not it.call()["s"] in loops:
+		loops.append(it.call()["s"])
+	var dirty := func() -> void:
+		if view.fx != null:
+			view.fx.dirty = true
+	add.call("Sound", TYPE_INT, func(): return maxi(0, loops.find(it.call()["s"])), func(v):
+		it.call()["s"] = loops[int(v)]
+		dirty.call(), "What it plays, over and over.", PROPERTY_HINT_ENUM, _inspect_enum(loops.map(func(s): return str(s).get_file().get_basename().capitalize())))
+	add.call("Sound file", TYPE_STRING, func(): return "" if it.call()["s"] in DmFx.Sounds.LOOPS else str(it.call()["s"]), func(v):
+		var path := str(v).strip_edges()
+		if path == "":
+			return
+		if not path.get_extension().to_lower() in ["ogg", "mp3", "wav"] or path.contains("..") or path.begins_with("/"):
+			_status("Give a sound file (.ogg, .mp3 or .wav) by its path in Foundry's data folder, e.g. sounds/river.ogg.")
+			return
+		it.call()["s"] = path
+		dirty.call(), "A sound file of your own: its path in Foundry's data folder, e.g. sounds/river.ogg.")
+	add.call("Volume", TYPE_FLOAT, func(): return float(it.call()["v"]), func(v):
+		it.call()["v"] = maxf(0.0, snappedf(v, 0.01))
+		dirty.call(), "1 = as loud as the recording; 2 is twice that. No upper limit.")
+	add.call("Carries", TYPE_FLOAT, func(): return float(it.call()["r"]), func(v):
+		it.call()["r"] = maxf(0.05, snappedf(v, 0.01))
+		dirty.call(), "Heard up to this many squares away; walls muffle it.")
+	add.call("Attached to", TYPE_INT, func():
+		var now := str(it.call().get("on", "")).to_lower()
+		return maxi(0, names.map(func(n): return str(n).to_lower()).find(now)), func(v):
+		if int(v) > 0:
+			it.call()["on"] = names[int(v)]
+		else:
+			it.call().erase("on")
+		dirty.call(), "The character or named object it moves with.", PROPERTY_HINT_ENUM, _inspect_enum(["Nothing"] + names.slice(1)))
+	if str(it.call().get("on", "")) == "":
+		add.call("Position", TYPE_VECTOR3, func(): return Vector3(it.call()["x"], float(it.call()["y"]) + float(it.call().get("h", 1.0)), it.call()["z"]), func(v):
+			it.call()["x"] = snappedf(v.x, 0.01)
+			it.call()["z"] = snappedf(v.z, 0.01)
+			it.call()["h"] = snappedf(v.y - float(it.call()["y"]), 0.01)
+			if absf(it.call()["h"] - 1.0) < 0.001:
+				it.call().erase("h")  # scene_fx.gd's own height isn't stored
+			dirty.call(), "In metres; Y is the height.")
+
+
+func _inspect_effect(add: Callable, key: String) -> void:
+	var at := [key]  # where it is now
+	var it := func() -> Dictionary: return view.effects[at[0]]
+	# Effects are kept by square and kind: a change of those is a new entry, in the same place of the list.
+	var put := func(x: int, z: int, kind: String, rot: float) -> void:
+		var to := SceneView.effect_key(x, z, kind)
+		var from: String = at[0]
+		if to != from and view.effects.has(to):
+			_status("That square already has this effect.")
+			return
+		var order := view.effects.keys()
+		view.remove_effect(it.call()["x"], it.call()["z"], it.call()["kind"])
+		view.add_effect(x, z, kind, rot)
+		var all := view.effects.duplicate()
+		view.effects.clear()
+		for k in order:
+			view.effects[to if k == from else k] = all[to if k == from else k]
+		at[0] = to
+		for r in builder.sel:
+			if r["t"] == "effect" and r["i"] == from:
+				r["i"] = to
+	add.call("Effect", TYPE_INT, func(): return maxi(0, Effects.SCENE_EFFECTS.find(it.call()["kind"])), func(v): put.call(it.call()["x"], it.call()["z"], Effects.SCENE_EFFECTS[int(v)], it.call()["rot"]),
+			"What it shows.", PROPERTY_HINT_ENUM, _inspect_enum(Effects.SCENE_EFFECTS.map(func(k): return str(k).capitalize())))
+	add.call("Square X", TYPE_INT, func(): return int(it.call()["x"]), func(v): put.call(int(v), it.call()["z"], it.call()["kind"], it.call()["rot"]), "Effects sit on whole squares.")
+	add.call("Square Z", TYPE_INT, func(): return int(it.call()["z"]), func(v): put.call(it.call()["x"], int(v), it.call()["kind"], it.call()["rot"]), "Effects sit on whole squares.")
+	add.call("Rotation", TYPE_FLOAT, func(): return snappedf(rad_to_deg(float(it.call()["rot"])), 0.01), func(v): put.call(it.call()["x"], it.call()["z"], it.call()["kind"], wrapf(deg_to_rad(v), -PI, PI)), "In degrees.")
+
+
+# A floor square (with its roof square), or a filled ground area.
+func _inspect_floor(add: Callable, r: Dictionary) -> void:
+	if r["t"] == "ground":
+		var it := func() -> Dictionary: return view.grounds[r["i"]]
+		_inspect_texture(add, "Texture", "Plain", func(): return it.call()["f"], func(spec):
+			it.call()["f"] = spec
+			view.request_rebuild())
+		var pos := func() -> Vector3:
+			var b := Rect2(it.call()["outer"][0], Vector2.ZERO)
+			for q in it.call()["outer"]:
+				b = b.expand(q)
+			return Vector3(snappedf(b.get_center().x, 0.01), float(it.call()["y"]), snappedf(b.get_center().y, 0.01))
+		add.call("Position", TYPE_VECTOR3, pos, func(v):
+			var d: Vector3 = v - pos.call()
+			var by := Transform2D(0.0, Vector2(d.x, d.z))
+			it.call()["outer"] = by * (it.call()["outer"] as PackedVector2Array)
+			it.call()["holes"] = it.call()["holes"].map(func(h): return by * (h as PackedVector2Array))
+			it.call()["y"] = maxf(0.0, snappedf(v.y, 0.01))
+			view.rebuild_rooms(), "The middle of the area, in metres; Y is its height.")
+		add.call("Under rooms", TYPE_BOOL, func(): return bool(it.call()["u"]), func(v):
+			it.call()["u"] = v
+			view.request_rebuild(), "On: only shows where no room has a floor (grass around houses). Off: lies over the floors too.")
+		return
+	var key := str(r["i"])
+	var x: int = view.floors[key]["x"]
+	var z: int = view.floors[key]["z"]
+	_inspect_texture(add, "Texture", "Plain", func(): return view.floors[key]["spec"], func(spec): view.paint_floor(x, z, spec))
+	add.call("Roof", TYPE_BOOL, func(): return view.roofs.has(key), func(v):
+		if v:
+			view.add_roof(x, z)
+		else:
+			view.remove_roof(x, z), "Players see it; you only with \"Show roofs to me\" ticked.")
+	if view.roofs.has(key):
+		_inspect_texture(add, "Roof texture", "Plain", func(): return view.roofs.get(key, {}).get("spec", {}), func(spec):
+			view.remove_roof(x, z)
+			view.add_roof(x, z, spec))
+
+
+# A trigger's zone, a checkpoint or the spawn point.
+func _inspect_logic(add: Callable, r: Dictionary) -> void:
+	if r["t"] == "spawn":
+		add.call("Position", TYPE_VECTOR3, func(): return view.spawn, func(v):
+			view.spawn = Vector3(snappedf(v.x, 0.01), maxf(0.0, snappedf(v.y, 0.01)), snappedf(v.z, 0.01))
+			_redraw_logic(), "Where players start, in metres; Y is the height.")
+		return
+	var i := int(r["i"])
+	if r["t"] == "checkpoint":
+		add.call("Name", TYPE_STRING, func(): return str(checkpoints[i]["name"]), func(v):
+			var n := str(v).replace("\"", "").strip_edges()
+			for k in checkpoints.size():
+				if n == "" or (k != i and str(checkpoints[k]["name"]).to_lower() == n.to_lower()):
+					_status("Checkpoints need a name of their own.")
+					return
+			checkpoints[i]["name"] = n
+			_refresh_trigger_ui(), "Trigger scripts find it by this name.")
+		for k in ["x", "z"]:
+			add.call("Square " + k.to_upper(), TYPE_INT, func(): return int(checkpoints[i][k]), func(v):
+				checkpoints[i][k] = int(v)
+				_refresh_trigger_ui(), "Checkpoints sit on whole squares.")
+		add.call("Height", TYPE_FLOAT, func(): return float(checkpoints[i]["y"]), func(v):
+			checkpoints[i]["y"] = maxf(0.0, snappedf(v, 0.01))
+			_refresh_trigger_ui(), "The height of the floor it is on, in metres.")
+		return
+	add.call("Name", TYPE_STRING, func(): return str(triggers[i]["name"]), func(v):
+		triggers[i]["name"] = str(v).strip_edges()
+		_refresh_trigger_ui(), "Only you see it.")
+	var first := func() -> Vector2i:  # the zone's lowest X and Z
+		var out := Vector2i(0x7fffffff, 0x7fffffff)
+		for c in triggers[i]["cells"]:
+			out = out.min(Vector2i(int(str(c).get_slice(",", 0)), int(str(c).get_slice(",", 1))))
+		return out
+	for axis in 2:
+		add.call(["Square X", "Square Z"][axis], TYPE_INT, func(): return first.call()[axis] if not triggers[i]["cells"].is_empty() else 0, func(v):
+			var by := Vector2i.ZERO
+			by[axis] = int(v) - first.call()[axis]
+			var cells := {}
+			for c in triggers[i]["cells"]:
+				cells["%d,%d" % [int(str(c).get_slice(",", 0)) + by.x, int(str(c).get_slice(",", 1)) + by.y]] = true
+			triggers[i]["cells"] = cells
+			_refresh_trigger_ui(), "The zone's first square: the whole zone moves. The Trigger tool paints its squares.")
+	add.call("Script", TYPE_STRING, func(): return str(triggers[i]["script"]), func(v):
+		triggers[i]["script"] = str(v)
+		_refresh_trigger_ui(), "What happens, line by line. The Triggers panel has examples and checks it.", PROPERTY_HINT_MULTILINE_TEXT)
+
+
+# A creature. Foundry keeps it, not the scene: each change goes there at once
+# (`back` is the message that undoes it), and the new value shows until the answer comes.
+func _inspect_char(add: Callable, id: String) -> void:
+	var it := func() -> Dictionary: return enemies.get(id, {})
+	var now := func(key: String, real):
+		var w: Array = inspect_wait.get(id + key, [])
+		return w[0] if not w.is_empty() and Time.get_ticks_msec() < w[1] else real
+	var tell := func(title: String, key: String, v, msg: Dictionary, back: Dictionary) -> void:
+		if not _can_edit_enemies():
+			_status("Save this scene first: its creatures belong to it.")
+			return
+		inspect_wait[id + key] = [v, Time.get_ticks_msec() + 2000]
+		msg["id"] = id
+		back["id"] = id
+		send.call(msg)
+		var last: Dictionary = undo_stack.back() if not undo_stack.is_empty() else {}
+		if last.get("char", "") == id + key and Time.get_ticks_msec() - inspect_ms < 800:
+			last["again"] = msg  # quick changes of one field are one step
+		else:
+			_inspect_settle_step(true)
+			undo_stack.append({"char": id + key, "back": back, "again": msg, "label": "Change " + title})
+			if undo_stack.size() > UNDO_MAX:
+				undo_stack.pop_front()
+			redo_stack.clear()
+		inspect_ms = Time.get_ticks_msec()
+	add.call("Name", TYPE_STRING, func(): return now.call("name", str(it.call().get("name", ""))), func(v):
+		var n := str(v).replace("\"", "").strip_edges()
+		if n != "":
+			tell.call("creature name", "name", n, {"type": "enemy-name", "name": n}, {"type": "enemy-name", "name": now.call("name", str(it.call()["name"]))}),
+			"Everyone sees it; scripts, lights and sounds find it by this name.")
+	add.call("Hit points", TYPE_INT, func(): return now.call("hp", int(it.call().get("hp", 0))), func(v):
+		tell.call("hit points", "hp", int(v), {"type": "enemy-hp", "hp": int(v)}, {"type": "enemy-hp", "hp": now.call("hp", int(it.call()["hp"]))}), "0 = dead.")
+	add.call("Most hit points", TYPE_INT, func(): return now.call("max", int(it.call().get("max_hp", 0))), func(v):
+		tell.call("most hit points", "max", int(v), {"type": "enemy-hp", "max": int(v)}, {"type": "enemy-hp", "max": now.call("max", int(it.call()["max_hp"]))}), "What healing stops at.")
+	var pos := func() -> Vector3:
+		if it.call().is_empty():
+			return Vector3.ZERO
+		var t: Vector3 = it.call()["target"]
+		return now.call("pos", Vector3(snappedf(t.x, 0.01), snappedf((it.call()["node"] as Node3D).position.y, 0.05), snappedf(t.z, 0.01)))
+	var turn := func() -> float: return now.call("rot", snappedf(rad_to_deg(float(it.call().get("rot", 0.0))), 0.01))
+	var move := func(v: Vector3, rot: float) -> Dictionary: return {"type": "enemy-move", "x": v.x, "z": v.z, "y": maxf(0.0, v.y), "rot": deg_to_rad(rot)}
+	add.call("Position", TYPE_VECTOR3, pos, func(v): tell.call("creature position", "pos", v, move.call(v, turn.call()), move.call(pos.call(), turn.call())), "In metres; Y is the height.")
+	add.call("Rotation", TYPE_FLOAT, turn, func(v): tell.call("creature rotation", "rot", v, move.call(pos.call(), wrapf(v, -180.0, 180.0)), move.call(pos.call(), turn.call())), "In degrees.")
+	add.call("Height", TYPE_INT, func(): return now.call("h", int(it.call().get("height", 50))), func(v):
+		tell.call("creature height", "h", int(v), {"type": "enemy-height", "h": int(v)}, {"type": "enemy-height", "h": now.call("h", int(it.call().get("height", 50)))}),
+		"50 = normal, 1 = half as tall, 100 = twice as tall.")
+
+
+# Runs `change` as an undo step. Quick changes of the same field (dragging in the
+# colour picker, holding an arrow) stay one step.
+func _inspect_edit(title: String, prop: String, change: Callable) -> void:
+	var now := Time.get_ticks_msec()
+	var same: bool = prop == inspect_prop and now - inspect_ms < (5000 if prop.ends_with(":Script") else 800) and undo_pending == null \
+			and not undo_stack.is_empty() and is_same(undo_stack.back(), inspect_step)
+	inspect_prop = prop
+	inspect_ms = now
+	if same:
+		change.call()
+		inspect_settle = true
+		return
+	undo_mark("Change " + title)
+	var before = undo_stack.back() if not undo_stack.is_empty() else null
+	change.call()
+	undo_commit()
+	var after = undo_stack.back() if not undo_stack.is_empty() else null
+	inspect_step = after if not is_same(before, after) else null
+
+
+# The undo history's idea of "now" catches up with quick changes once they stop, or at once.
+func _inspect_settle_step(at_once: bool) -> void:
+	if not inspect_settle or (not at_once and Time.get_ticks_msec() - inspect_ms < 300):
+		return
+	inspect_settle = false
+	if undo_pending == null and not undo_stack.is_empty() and is_same(undo_stack.back(), inspect_step):
+		undo_last = _snapshot()
+		undo_last_json = JSON.stringify(undo_last)
+
+
+# Runs every frame, so every way the selection can change (click, box, Shift,
+# select all, undo, paste, delete) and every move shows at once.
+func _inspect_refresh() -> void:
+	var key := ""
+	var info := {}
+	var one := {}
+	if edit_mode:
+		builder._validate()
+		if not builder.sel.is_empty():
+			if not selection.is_empty() or selected_player != "":
+				_set_selection([])  # Scene mode: things or a character, not both
+			key = str(builder.sel)
+			one = _inspect_one()
+			info = _inspect_info(one) if not one.is_empty() else {"name": "%d things selected" % builder.sel.size()}
+			if not one.is_empty() and builder.sel.size() > 1:
+				info["type"] = "%s, locked together with %d more" % [info.get("type", ""), builder.sel.size() - 1]
+	if info.is_empty():
+		var ids := selection.filter(func(i): return enemies.has(i))
+		if ids.size() > 1:
+			key = str(ids)
+			info = {"name": "%d characters selected" % ids.size()}
+		elif ids.size() == 1:
+			var en: Dictionary = enemies[ids[0]]
+			key = "enemy:" + str(ids[0])
+			info = {"name": str(en.get("name", "?")), "type": "Creature", "pos": (en["node"] as Node3D).global_position}
+			one = {"t": "char", "i": str(ids[0])}
+		elif selected_player != "" and others.has(selected_player):
+			var pl: Dictionary = others[selected_player]
+			key = "player:" + selected_player
+			info = {"name": str(pl.get("name", "?")), "type": "Player character", "pos": (pl["node"] as Node3D).global_position}
+	if key != inspect_key:
+		inspect_key = key
+		if key != "":
+			panels.open_auto()
+	inspect_name.text = str(info.get("name", "Nothing selected"))
+	inspect_type.text = "Type: " + str(info["type"]) if info.has("type") else ""
+	inspect_type.visible = inspect_type.text != ""
+	inspect_pos.text = "Position: X %.2f   Y %.2f   Z %.2f" % [info["pos"].x, info["pos"].y, info["pos"].z] if info.has("pos") else ""
+	if info.has("with"):
+		inspect_pos.text = "Moves with " + str(info["with"])
+	_inspect_fill(one)
+	inspect_pos.visible = inspect_pos.text != "" and (inspect_made == "" or info.has("with"))
+
+
+# Name, type and position of one entry of the builder's selection. Things
+# without a name of their own are numbered.
+func _inspect_info(r: Dictionary) -> Dictionary:
+	var at := func(q: Vector2, y) -> Vector3: return Vector3(q.x, float(y), q.y)
+	match r["t"]:
+		"light", "sound":
+			var e: Dictionary = (view.lights if r["t"] == "light" else view.sounds)[r["i"]]
+			var h := 0.0
+			if e.has("h"):
+				h = float(e["h"])
+			elif gizmo != null:
+				h = gizmo.LIGHT_H if r["t"] == "light" else gizmo.SOUND_H
+			var pos := Vector3(float(e["x"]), float(e["y"]) + h, float(e["z"]))
+			if r["t"] == "sound":
+				return {"name": str(e["s"]).get_file().get_basename().capitalize(), "type": "Sound", "pos": pos}
+			var kind := "Darkness" if int(e.get("neg", 0)) == 1 else "Light"
+			if str(e.get("on", "")) != "":
+				return {"name": "%s %d" % [kind, int(r["i"]) + 1], "type": kind, "with": e["on"]}
+			return {"name": "%s %d" % [kind, int(r["i"]) + 1], "type": kind, "pos": pos}
+		"prop":
+			var o: Dictionary = view.props[r["i"]]
+			var k := str(o["kind"])
+			var label := str(Props.KINDS[k].get("label", k)) if Props.KINDS.has(k) else k.get_file().get_basename().capitalize()
+			return {"name": str(o["name"]) if str(o.get("name", "")) != "" else label, "type": "Object (%s)" % label,
+				"pos": Vector3(float(o["x"]), float(o["y"]) + float(o.get("h", 0.0)), float(o["z"]))}
+		"seg":
+			var pi := view.piece_for(r["edge"])
+			var type := str(SceneView.WALL_TYPES.get(view.pieces[pi]["t"] if pi >= 0 else "wall", "Wall"))
+			var whose := "room" if r["owner"][0] == "room" else "free wall"
+			return {"name": "%s of %s %d" % [type, whose, int(r["owner"][1]) + 1], "type": "Wall section (%s)" % type,
+				"pos": at.call((r["edge"][0] + r["edge"][1]) / 2.0, r["edge"][2])}
+		"room", "edge":
+			var room: Dictionary = view.rooms[r["i"]]
+			var pts: PackedVector2Array = room["pts"]
+			var c := Vector2.ZERO
+			if r["t"] == "edge":
+				c = (pts[r["e"]] + pts[(int(r["e"]) + 1) % pts.size()]) / 2.0
+				return {"name": "Side of room %d" % (int(r["i"]) + 1), "type": "Room side", "pos": at.call(c, room["y"])}
+			for q in pts:
+				c += q / pts.size()
+			return {"name": "Room %d" % (int(r["i"]) + 1), "type": "Room (floor and walls)", "pos": at.call(c, room["y"])}
+		"line", "end":
+			var ln: Dictionary = view.lines[r["i"]]
+			if r["t"] == "end":
+				return {"name": "End of free wall %d" % (int(r["i"]) + 1), "type": "Wall end", "pos": at.call(ln["a" if r["e"] == 0 else "b"], ln["y"])}
+			return {"name": "Free wall %d" % (int(r["i"]) + 1), "type": "Free wall", "pos": at.call((ln["a"] + ln["b"]) / 2.0, ln["y"])}
+		"door":
+			var di: Dictionary = view.door_info[r["i"]]
+			return {"name": str(di["name"]) if str(di["name"]) != "" else "Door %d" % (int(r["i"]) + 1),
+				"type": str(SceneView.DOOR_KINDS.get(di["k"], di["k"])), "pos": at.call(view.doors[r["i"]], di["y"])}
+		"ramp":
+			var m: Dictionary = view.ramps[r["i"]]
+			var kind := str({"stairs": "Stairs", "spiral": "Spiral stairs"}.get(m["k"], "Ramp"))
+			return {"name": "%s %d" % [kind, int(r["i"]) + 1], "type": kind,
+				"pos": at.call(m["a"] if m["k"] == "spiral" else (m["a"] + m["b"]) / 2.0, m["y0"])}
+		"effect":
+			var ef: Dictionary = view.effects[r["i"]]
+			return {"name": str(ef["kind"]).capitalize(), "type": "Effect", "pos": Vector3(float(ef["x"]), 0.0, float(ef["z"]))}
+		"window":
+			return {"name": "Window %d" % (int(r["i"]) + 1), "type": "Window"}
+		"floor":
+			return {"name": "Floor square %s" % str(r["i"]).replace(",", ", "), "type": "Floor square"}
+		"ground":
+			return {"name": "Ground area %d" % (int(r["i"]) + 1), "type": "Floor without walls"}
+		"zone":
+			var n: int = triggers[r["i"]]["cells"].size()
+			return {"name": str(triggers[r["i"]]["name"]), "type": "Trigger (%d square%s)" % [n, "" if n == 1 else "s"]}
+		"checkpoint":
+			return {"name": str(checkpoints[r["i"]]["name"]), "type": "Checkpoint"}
+		"spawn":
+			return {"name": "Spawn point", "type": "Where players start"}
+	return {"name": str(r["t"]).capitalize()}
+
+
+# Scene mode, Select: a plain left click on a character picks it. Anything small
+# or in front of it (light, sound, door, wall) goes first. True if it used the click.
+func _pick_character(p: Vector3, right: bool) -> bool:
+	var who := ""
+	var player := false
+	if not right and not Input.is_action_pressed("select_add"):
+		var best := 0.5
+		for list in [enemies, others]:
+			for id in list:
+				var n: Node3D = list[id]["node"]
+				var q := n.global_position
+				var d := Vector2(p.x - q.x, p.z - q.z).length()
+				if n.is_visible_in_tree() and absf(q.y - p.y) <= 1.0 and d < best:
+					best = d
+					who = id
+					player = is_same(list, others)
+	if who != "":
+		var found = builder._pick(p)
+		if found != null and not found["t"] in ["prop", "effect", "ramp", "room", "zone", "checkpoint", "spawn"]:
+			who = ""
+	if who == "":
+		if not selection.is_empty() or selected_player != "":
+			_set_selection([])
+		return false
+	builder.clear_selection()
+	_set_selection([] if player else [who])
+	if player:
+		selected_player = who
+	return true
 
 
 func _small_panel(corner: int) -> VBoxContainer:
@@ -1857,6 +3187,13 @@ func _new_scene() -> void:
 # Room, Door and Roof tools (dm_builder.gd). True if the event was theirs.
 func _builder_input(event: InputEvent) -> bool:
 	if event is InputEventKey and event.pressed and not event.echo:
+		if tool == "select" and event.is_action_pressed("cancel") and not inspect_attach.is_empty():
+			inspect_attach = {}
+			return true
+		if tool == "select" and event.is_action_pressed("cancel") and builder.sel.is_empty() \
+				and (not selection.is_empty() or selected_player != ""):
+			_set_selection([])
+			return true
 		# Only keys that can change the scene get an undo copy (not WASD panning).
 		var edits := ""
 		for a in ["delete", "finish_shape", "rotate", "group", "ungroup"]:
@@ -1873,6 +3210,14 @@ func _builder_input(event: InputEvent) -> bool:
 		if p == null:
 			return true
 		if event.pressed:
+			if tool == "select" and not inspect_attach.is_empty():
+				if event.button_index == MOUSE_BUTTON_RIGHT:
+					inspect_attach = {}
+				else:
+					_inspect_attach_at(p)
+				return true
+			if tool == "select" and _pick_character(p, event.button_index == MOUSE_BUTTON_RIGHT):
+				return true
 			undo_mark(_edit_label(event.button_index == MOUSE_BUTTON_RIGHT))
 			builder.press(tool, p, event.button_index == MOUSE_BUTTON_RIGHT)
 			undo_commit(true)  # a room drawn by clicks finishes later, on another click
@@ -2258,6 +3603,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if not active:
 		return
+	_inspect_refresh()
 	if show_pending != "":
 		show_wait -= delta
 		if show_wait <= 0.0:
@@ -4735,6 +6081,7 @@ func _edit_label(right: bool) -> String:
 
 func undo_mark(label := "Change scene") -> void:
 	if undo_pending == null:
+		_inspect_settle_step(true)
 		var cur := _snapshot()
 		var j := JSON.stringify(cur)
 		_record_unrecorded(j)
@@ -4787,6 +6134,7 @@ func undo_step(redo: bool) -> void:
 	if redo and from.is_empty():
 		_status("Nothing to redo.")
 		return
+	_inspect_settle_step(true)
 	undo_pending = null
 	builder.cancel()
 	var cur := _snapshot()
@@ -4801,14 +6149,23 @@ func undo_step(redo: bool) -> void:
 		_status("Nothing to undo.")
 		return
 	var snap: Dictionary = from.pop_back()
+	if snap.has("char"):
+		send.call(snap["again"] if redo else snap["back"])  # a creature: Foundry keeps it, not the scene
+		inspect_wait.clear()
+		to.append(snap)
+		_status(("Redone: " if redo else "Undone: ") + str(snap["label"]) + ".")
+		return
 	cur["label"] = snap.get("label", "Change scene")  # the step keeps its name on the other stack
 	to.append(cur)
 	var level := view.edit_level
+	var keep := _inspect_keep()
 	builder.clear_selection()
 	if not await view.load_data(snap["scene"]):
 		return
 	view.edit_level = level
 	_set_logic(snap["logic"])
+	sync_loot()  # laid items aren't part of the snapshot
+	_inspect_again(keep)  # window 1 stays on the same thing
 	builder.sync_sky()
 	fx_panel.sync()
 	_redraw_logic()

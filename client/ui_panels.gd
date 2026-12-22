@@ -16,9 +16,9 @@ extends CanvasLayer
 # PanelContainer in the game gets an opaque background from the window theme.
 #
 # The DM gets exactly four side windows instead (two left, two right). Window 1
-# is automatic: it shows the panel for what the DM is doing (the tool picked,
-# the thing clicked: owners call set_wanted / context). Windows 2-4 show what
-# the DM picks in their title menu. Saved per role in the layout file ("slots").
+# always holds AUTO_PANEL: what the DM has selected. Windows 2-4 show what the
+# DM picks in their title menu; context() opens a panel in one of them. Saved per
+# role in the layout file ("slots").
 
 const SAVE_PATH := "user://ui/layout.json"
 const InputActions := preload("res://input_actions.gd")
@@ -58,6 +58,7 @@ var role := "":                # set by main: "player" or "dm"; the F1 list show
 		_role_changed()
 
 const SLOT_ROLES := ["dm"]     # roles that get the four windows
+const AUTO_PANEL := "dm.selection"  # the only panel window 1 shows (dm_mode.gd fills it)
 const SLOT_DEFAULTS := {"dm.scene": ["", "dm.main", "dm.structure", "dm.paint"],
 		"dm.play": ["", "dm.main", "dm.enemies", "dm.content"]}  # [0] = automatic
 var mode := ""                 # "scene" or "play", set by the DM layer
@@ -266,12 +267,30 @@ func set_wanted(id: String, on: bool) -> void:
 		_rebuild_menu()
 
 
-# Points the automatic window at a panel (the DM clicked something it edits).
+# Opens a panel in one of windows 2-4 unless it is in one already: an empty
+# window first, else window 4 (3 when the Main panel is in 4).
 func context(id: String) -> void:
 	if not panels.has(id):
 		return
 	_to_front(id)
-	if _slotted(id):
+	if not _slotted(id):
+		return
+	var list := _slot_list()
+	var n: int = list.find(id, 1)
+	if n > 0 and not panels[id]["hidden"]:
+		_layout_slots()
+		return
+	if n < 0:
+		n = list.find("", 1)
+	if n < 0:
+		n = 3 if list[3] != "dm.main" else 2
+	_set_slot(n, id)
+
+
+# Something was selected: window 1 opens again if it was closed.
+func open_auto() -> void:
+	if auto_off:
+		auto_off = false
 		_layout_slots()
 
 
@@ -736,7 +755,7 @@ func _rebuild_menu() -> void:
 		menu_list.add_child(o)
 	if _slots_on():
 		var l := Label.new()
-		l.text = "YOUR FOUR SIDE WINDOWS (%s mode)\nWindow 1 (top left) shows what you're working on;\npick what windows 2-4 show here or in their title bar.\nThe x in a window's title closes it." % mode.capitalize()
+		l.text = "YOUR FOUR SIDE WINDOWS (%s mode)\nWindow 1 (top left) shows what you have selected;\npick what windows 2-4 show here or in their title bar.\nThe x in a window's title closes it." % mode.capitalize()
 		menu_list.add_child(l)
 		menu_list.add_child(Control.new())
 		var w1 := Label.new()
@@ -746,7 +765,7 @@ func _rebuild_menu() -> void:
 		a.text = "Automatic: " + (panels[slot_ids[0]]["title"] if panels.has(slot_ids[0]) else ("closed" if auto_off else "nothing yet"))
 		menu_list.add_child(a)
 		var list := _slot_list()
-		var choices: Array = panels.keys().filter(_slotted)
+		var choices: Array = panels.keys().filter(func(cid): return _slotted(cid) and cid != AUTO_PANEL)
 		for n in range(1, 4):
 			var wl := Label.new()
 			wl.text = "Window %d" % (n + 1)
@@ -926,7 +945,7 @@ func _make_slots() -> void:
 			if n == 0:
 				var l := Label.new()
 				l.add_theme_color_override("font_color", GRIP_COLOR)
-				l.tooltip_text = "This window follows what you're doing: the tool you pick or what you click."
+				l.tooltip_text = "This window shows what you have selected."
 				l.mouse_filter = Control.MOUSE_FILTER_STOP
 				l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				head.add_child(l)
@@ -1059,21 +1078,18 @@ func _layout_slots() -> void:
 	for k in range(1, 4):
 		if panels.has(ids[k]) and not panels[ids[k]]["wanted"]:
 			ids[k] = ""  # belongs to the other mode
-	if not auto_off:
-		for id in recent:
-			if panels.has(id) and _slotted(id) and panels[id]["wanted"] and not panels[id]["hidden"] and not id in ids:
-				ids[0] = id
-				break
+	if not auto_off and panels.has(AUTO_PANEL):
+		ids[0] = AUTO_PANEL
 	slot_ids = ids
 	var options: Array = []
 	for id in panels:
-		if _slotted(id) and panels[id]["wanted"]:
+		if _slotted(id) and panels[id]["wanted"] and id != AUTO_PANEL:
 			options.append(id)
 	for n in 4:
 		var f: Dictionary = slot_frames[n]
 		var id: String = ids[n]
 		if n == 0:
-			(f["auto"] as Label).text = "Automatic: " + (panels[id]["title"] if id != "" else ("closed" if auto_off else "nothing yet"))
+			(f["auto"] as Label).text = "closed" if auto_off else ""
 		else:
 			var o: OptionButton = f["pick"]
 			o.clear()
@@ -1089,7 +1105,7 @@ func _layout_slots() -> void:
 		var note: Label = f["note"]
 		note.text = ""
 		if id == "":
-			note.text = "Shows the panel for what you're doing." if n == 0 else "Pick a panel above."
+			note.text = "Select something to open this window again." if n == 0 else "Pick a panel above."
 		elif not panels.has(id):
 			note.text = "Not available."
 		elif panels[id]["hidden"]:

@@ -1909,9 +1909,24 @@ async function handle(from, msg) {
       }
       case "enemy-hp": {
         requireDm(from);
-        const hp = Number(msg.hp);
-        if (!Number.isFinite(hp)) throw new Error("Give a number of HP.");
-        await foundry(F.enemySetHp, { sceneId: syncSceneId, id: String(msg.id || ""), hp });
+        // hp = the hit points now, max = the most it can have; either may be left out.
+        const hp = msg.hp === undefined ? null : Number(msg.hp);
+        const max = msg.max === undefined ? null : Number(msg.max);
+        if ((hp === null && max === null) || Number.isNaN(hp) || Number.isNaN(max)) throw new Error("Give a number of HP.");
+        await foundry(F.enemySetHp, { sceneId: syncSceneId, id: String(msg.id || ""), hp, max });
+        await broadcastPositions();
+        break;
+      }
+      case "enemy-name": {
+        // The GM renames one creature (its token) in the inspector.
+        requireDm(from);
+        const name = String(msg.name || "").replace(/[\u0000-\u001f"]/g, "").trim();
+        if (!name) throw new Error("Give a name.");
+        await foundry(async ({ sceneId, id, name }) => {
+          const t = game.scenes.get(sceneId)?.tokens.get(id);
+          if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
+          await t.update({ name });
+        }, { sceneId: syncSceneId, id: String(msg.id || ""), name });
         await broadcastPositions();
         break;
       }

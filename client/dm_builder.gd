@@ -65,6 +65,8 @@ var line_from = null            # Vector2 where a line wall drag began
 # Selection (Select tool). Each entry: {"t": "room"|"edge"|"line"|"end"|"prop", "i": index
 # or prop id, "e": edge index or line end 0/1}.
 var sel: Array = []
+var picked_last := {}           # the entry clicked last (of things locked together, window 1 shows this one)
+var pick_again := false         # the press was on the zone or room already selected: a click shows what lies under it
 var moving := false
 var move_from := Vector2.ZERO
 var move_snap: Dictionary = {}  # copies of what moves, taken when the drag starts
@@ -855,7 +857,13 @@ func _validate() -> void:
 		or (r["t"] == "sound" and r["i"] < view.sounds.size()) \
 		or (r["t"] == "door" and r["i"] < view.doors.size()) \
 		or (r["t"] == "ramp" and r["i"] < view.ramps.size()) \
-		or (r["t"] == "effect" and view.effects.has(r["i"])))
+		or (r["t"] == "effect" and view.effects.has(r["i"])) \
+		or (r["t"] == "window" and r["i"] < view.windows.size()) \
+		or (r["t"] == "ground" and r["i"] < view.grounds.size()) \
+		or (r["t"] == "floor" and view.floors.has(r["i"])) \
+		or (r["t"] == "zone" and r["i"] < dm.triggers.size()) \
+		or (r["t"] == "checkpoint" and r["i"] < dm.checkpoints.size()) \
+		or (r["t"] == "spawn" and view.spawn != null))
 	var whole := {}
 	for r in sel:
 		if r["t"] in ["room", "line"]:
@@ -877,7 +885,54 @@ func _has(r: Dictionary) -> bool:
 
 # What is under a ground point, most specific first: a line wall's end, a line
 # wall, a room's wall, an object, a room's inside.
-func _pick(p: Vector3) -> Variant:
+# The selection entry for a part of view.wall_parts: its whole wall section.
+func _seg_entry(wp: Dictionary) -> Dictionary:
+	var edge: Array = wp["edge"] if wp.has("edge") else [wp["a"], wp["b"], wp["y"]]
+	return {"t": "seg", "i": "%.2f,%.2f,%.2f,%.2f,%.2f" % [edge[0].x, edge[0].y, edge[1].x, edge[1].y, float(edge[2])],
+			"edge": edge, "owner": wp["owner"]}
+
+
+# Ground lines [[from, to], ...] around a window, checkpoint, spawn point, trigger zone or floor.
+func _outline_of(r: Dictionary) -> Array:
+	var out: Array = []
+	var ring := func(pts: Array) -> void:
+		for k in pts.size():
+			out.append([pts[k], pts[(k + 1) % pts.size()]])
+	var cells := {}
+	match r["t"]:
+		"window", "checkpoint", "spawn":
+			var c: Vector2 = view.windows[r["i"]]["p"] if r["t"] == "window" else (Vector2(view.spawn.x, view.spawn.z) if r["t"] == "spawn" \
+					else Vector2(dm.checkpoints[r["i"]]["x"], dm.checkpoints[r["i"]]["z"]))
+			ring.call(range(4).map(func(k): return c + Vector2(0.45, 0).rotated(k * PI / 2.0)))
+		"ground":
+			for part in [view.grounds[r["i"]]["outer"]] + view.grounds[r["i"]]["holes"]:
+				ring.call(Array(part))
+		"floor":
+			cells[r["i"]] = true
+		"zone":
+			cells = dm.triggers[r["i"]]["cells"]
+	for key in cells:  # squares: only the sides without a neighbour
+		var c := Vector2i(int(str(key).get_slice(",", 0)), int(str(key).get_slice(",", 1)))
+		for side in [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]:
+			if not cells.has("%d,%d" % [c.x + side.x, c.y + side.y]):
+				var m: Vector2 = Vector2(c) + Vector2(side) * 0.5
+				var along := Vector2(side.y, side.x) * 0.5
+				out.append([m - along, m + along])
+	return out
+
+
+# The ground area or floor square under p ({} = none), chosen by a click, not a drag.
+func _pick_ground(p: Vector3) -> Dictionary:
+	var c: Vector2i = dm._cell_of(p)
+	var gi := view.ground_index_at(Vector2(p.x, p.z), view.edit_level)
+	var key := SceneView.floor_key(c.x, c.y)
+	if view.edit_level < 0.01 and view.floors.has(key) and (gi < 0 or view.grounds[gi]["u"]):
+		return {"t": "floor", "i": key}
+	return {"t": "ground", "i": gi} if gi >= 0 else {}
+
+
+# under: skip trigger zones, to reach what they cover.
+func _pick(p: Vector3, under := false) -> Variant:
 	var g := Vector2(p.x, p.z)
 	for i in view.lines.size():
 		for k in 2:
@@ -890,6 +945,12 @@ func _pick(p: Vector3) -> Variant:
 			var e: Dictionary = list[i]
 			if absf(float(e["y"]) - p.y) <= 1.0 and Vector2(e["x"], e["z"]).distance_to(g) < 0.5:
 				return {"t": kind, "i": i}
+	for i in range(dm.checkpoints.size() - 1, -1, -1):
+		var cp: Dictionary = dm.checkpoints[i]
+		if absf(float(cp["y"]) - p.y) <= 1.0 and Vector2(cp["x"], cp["z"]).distance_to(g) < 0.45:
+			return {"t": "checkpoint", "i": i}
+	if view.spawn != null and absf(view.spawn.y - p.y) <= 1.0 and Vector2(view.spawn.x, view.spawn.z).distance_to(g) < 0.45:
+		return {"t": "spawn", "i": 0}
 	var di := view.door_at(g, 0.5)
 	if di >= 0:
 		return {"t": "door", "i": di}
@@ -899,9 +960,15 @@ func _pick(p: Vector3) -> Variant:
 	var hit := view.room_wall_hit(from, dm.camera.project_ray_normal(screen))
 	if not hit.is_empty() and from.distance_to(hit["point"]) <= from.distance_to(p) + 0.01:
 		var wp: Dictionary = view.wall_parts[hit["part"]]
-		var edge: Array = wp["edge"] if wp.has("edge") else [wp["a"], wp["b"], wp["y"]]
-		return {"t": "seg", "i": "%.2f,%.2f,%.2f,%.2f,%.2f" % [edge[0].x, edge[0].y, edge[1].x, edge[1].y, float(edge[2])],
-				"edge": edge, "owner": wp["owner"]}
+		for wi in view.windows.size():
+			if absf(float(view.windows[wi]["y"]) - float(wp["y"])) < 0.01 \
+					and (view.windows[wi]["p"] as Vector2).distance_to(Vector2(hit["point"].x, hit["point"].z)) < Models.KIT_W * 0.45:
+				return {"t": "window", "i": wi}
+		return _seg_entry(wp)
+	for wp in view.wall_parts:  # a wall section made an opening
+		if wp["t"] == "none" and int(wp.get("piece", -1)) >= 0 and absf(float(wp["y"]) - p.y) < 0.01 \
+				and Geometry2D.get_closest_point_to_segment(g, wp["a"], wp["b"]).distance_to(g) < 0.25:
+			return _seg_entry(wp)
 	var li := view.line_at(g, 0.25)
 	if li >= 0:
 		return {"t": "line", "i": li}
@@ -921,6 +988,9 @@ func _pick(p: Vector3) -> Variant:
 	var mi := view.ramp_at(g)
 	if mi >= 0:
 		return {"t": "ramp", "i": mi}
+	for i in range(dm.triggers.size() - 1, -1, -1):
+		if not under and p.y < 0.01 and dm.triggers[i]["cells"].has("%d,%d" % [c.x, c.y]):
+			return {"t": "zone", "i": i}
 	var ri := view.room_at(g)
 	if ri >= 0:
 		return {"t": "room", "i": ri}
@@ -1003,6 +1073,8 @@ func _select_press(p: Vector3, right: bool) -> void:
 		box_from = dm.get_viewport().get_mouse_position()
 		return
 	var hit: Dictionary = found
+	picked_last = hit
+	pick_again = not shift and sel.size() == 1 and hit["t"] in ["zone", "room"] and _has(hit)
 	if shift and _has(hit):
 		sel = sel.filter(func(x): return _key_of(x) != _key_of(hit))
 		_show_marks()
@@ -1023,15 +1095,6 @@ func _select_press(p: Vector3, right: bool) -> void:
 	door_box.visible = door_sel >= 0
 	if door_sel >= 0:
 		_sync_door()
-	match hit["t"]:
-		"light", "sound":
-			dm.panels.context("dm.light_sound")
-		"seg", "prop":
-			dm.panels.context("dm.paint")
-		"effect":
-			dm.panels.context("dm.objects")
-		_:
-			dm.panels.context("dm.structure")
 
 
 # A wall of a room (or end of a line) that is already selected as a whole.
@@ -1058,8 +1121,18 @@ func _select_motion(p: Vector3) -> void:
 	_move_by(d, 0.0, Vector2.ZERO)
 
 
-func _select_release(_p: Vector3) -> void:
+func _select_release(p: Vector3) -> void:
 	moving = false
+	if pick_again and _snap(p) == move_from:
+		# A second click on a trigger zone or room: what it covers, or the floor laid in it.
+		var next: Variant = _pick(p, true) if sel.size() == 1 and sel[0]["t"] == "zone" else null
+		if next == null:
+			next = _pick_ground(p)
+		if not next.is_empty():
+			sel.clear()
+			_add_sel(next)
+			_show_marks()
+	pick_again = false
 	if box_from == null:
 		return
 	var a: Vector2 = box_from
@@ -1068,6 +1141,9 @@ func _select_release(_p: Vector3) -> void:
 	dm.box_rect.visible = false
 	var r := Rect2(Vector2(minf(a.x, b.x), minf(a.y, b.y)), (a - b).abs())
 	if r.size.length() < 6.0:
+		var ground := _pick_ground(p)
+		if not ground.is_empty():
+			_add_sel(ground)
 		_show_marks()
 		return
 	var on_screen := func(q: Vector2) -> bool:
@@ -1268,6 +1344,9 @@ func sel_rect() -> Rect2:
 				pts.append(view.doors[x["i"]])
 			"effect":
 				pts.append(Vector2(view.effects[x["i"]]["x"], view.effects[x["i"]]["z"]))
+			"window", "checkpoint", "spawn", "zone", "ground", "floor":
+				for s in _outline_of(x):
+					pts.append_array(s)
 	if pts.is_empty():
 		return Rect2()
 	var r := Rect2(pts[0], Vector2.ZERO)
@@ -1571,6 +1650,8 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 			view.move_prop(pid, at.x, at.y)
 		view.set_prop_h(pid, float(o.get("h", 0.0)))
 		view.set_prop_tilt(pid, float(o.get("rx", 0.0)), float(o.get("rz", 0.0)))
+		if Models.is_kind(str(o["kind"])) and not o["spec"].is_empty():
+			view.paint_prop(pid, (o["spec"] as Dictionary).duplicate(true))  # add_prop() leaves models their own look
 		if o.has("m"):
 			view.props[pid]["m"] = o["m"]  # an overridden mount side goes with the copy
 		umap[int(o.get("u", 0))] = pid
@@ -1806,12 +1887,16 @@ func delete_selection() -> void:
 		return
 	var room_ids: Array = []
 	var line_ids: Array = []
-	var gone := {"light": [], "sound": [], "door": [], "ramp": []}
+	var gone := {"light": [], "sound": [], "door": [], "ramp": [], "window": [], "ground": [], "zone": [], "checkpoint": []}
 	var segs: Array = []
 	for r in sel:
 		match r["t"]:
-			"light", "sound", "door", "ramp":
+			"light", "sound", "door", "ramp", "window", "ground", "zone", "checkpoint":
 				gone[r["t"]].append(r["i"])
+			"floor":
+				view.remove_floor(int(view.floors[r["i"]]["x"]), int(view.floors[r["i"]]["z"]))
+			"spawn":
+				view.spawn = null
 			"effect":
 				var fx: Dictionary = view.effects[r["i"]]
 				view.remove_effect(int(fx["x"]), int(fx["z"]), str(fx["kind"]))
@@ -1854,6 +1939,16 @@ func delete_selection() -> void:
 					view.door_info.remove_at(i)
 				"ramp":
 					view.ramps.remove_at(i)
+				"window":
+					view.windows.remove_at(i)
+				"ground":
+					view.grounds.remove_at(i)
+				"zone":
+					dm.triggers.remove_at(i)
+				"checkpoint":
+					dm.checkpoints.remove_at(i)
+	if sel.any(func(r): return r["t"] in ["zone", "checkpoint", "spawn"]):
+		dm._refresh_trigger_ui()
 	if view.fx != null:
 		view.fx.dirty = true
 	if not segs.is_empty():
@@ -2029,6 +2124,10 @@ func _show_marks() -> void:
 					seg.call(c + Vector2(0.3, 0).rotated(k * PI / 2.0), c + Vector2(0.3, 0).rotated((k + 1) * PI / 2.0), 0.6)
 			"ramp":
 				seg.call(view.ramps[r["i"]]["a"], view.ramps[r["i"]]["b"], 0.3)
+			"window", "checkpoint", "spawn", "zone", "ground", "floor":
+				var lines := _outline_of(r)
+				for s in lines if not lines.is_empty() else [[Vector2.ZERO, Vector2.ZERO]]:  # a mesh can't be empty
+					seg.call(s[0], s[1], 0.6 if r["t"] == "window" else 0.12)
 	im.surface_end()
 	marks.mesh = im
 	marks.visible = true

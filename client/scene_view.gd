@@ -2785,6 +2785,11 @@ func _build_prop(o: Dictionary) -> void:
 	if o["node"] != null:
 		(o["node"] as Node).queue_free()
 	var n := Models.instance(o["kind"]) if Models.is_kind(o["kind"]) else Props.build(o["kind"], o["spec"], material_for, int(o["seed"]))
+	if Models.is_kind(o["kind"]) and not o["spec"].is_empty():
+		for mi: MeshInstance3D in n.find_children("*", "MeshInstance3D", true, false):
+			var spec: Dictionary = o["spec"].duplicate()  # the scale in the model's own units
+			spec["s"] = float(spec["s"]) / maxf(Models._local_xf(mi, n).basis.get_scale().x, 0.0001)
+			mi.material_override = material_for(spec, true)
 	n.position = Vector3(o["x"], float(o["y"]) + float(o.get("h", 0.0)), o["z"])
 	n.visible = _shown(float(o["y"]))
 	n.rotation = Vector3(float(o.get("rx", 0.0)), o["rot"], float(o.get("rz", 0.0)))
@@ -2995,7 +3000,7 @@ func size_prop(id: int, size: float) -> void:
 
 
 func paint_prop(id: int, spec: Dictionary) -> void:
-	if props.has(id) and not Props.is_sprite_kind(props[id]["kind"]) and not Models.is_kind(props[id]["kind"]):
+	if props.has(id) and not Props.is_sprite_kind(props[id]["kind"]):
 		props[id]["spec"] = spec
 		_build_prop(props[id])
 
