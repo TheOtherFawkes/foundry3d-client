@@ -35,11 +35,10 @@ const TOOL_PANEL := {"room": "dm.structure", "walls": "dm.structure", "doors_win
 	"light": "dm.light_sound", "sound": "dm.light_sound", "trigger": "dm.triggers", "checkpoint": "dm.triggers", "spawn": "dm.triggers"}
 # The File menu: [id, label, key action ("" = none), tooltip]. Labels show the key from the registry.
 const FILE_ITEMS := [
-	[0, "New", "scene_new", "Start an empty scene (unsaved changes are lost)."],
+	[0, "New", "scene_new", "Start a new, empty scene (asks for its name)."],
 	[1, "Open...", "scene_open", "Open a saved scene, or delete one (asks first)."],
-	[2, "Save", "scene_save", "Save the scene, triggers included, into your Foundry world. A scene that was never saved asks for a name first."],
-	[3, "Save as...", "scene_save_as", "Save the scene under a new name (asks before replacing a saved scene)."],
-	[4, "Show to players", "", "Save the scene you're editing and show it to the players (they switch to it). A scene that was never saved asks for a name first."],
+	[3, "Save as...", "scene_save_as", "Save the whole scene under a new name (asks before replacing a saved scene). Changes save by themselves."],
+	[4, "Show to players", "", "Bring the players to the scene you are viewing. A scene without a name asks for one first."],
 ]
 const SceneView := preload("res://scene_view.gd")
 const Effects := preload("res://effects.gd")
@@ -122,12 +121,26 @@ var save_dialog: ConfirmationDialog  # File > Save as...: asks for the name
 var save_edit: LineEdit
 var replace_dialog: ConfirmationDialog  # Save as onto a saved scene's name asks here first
 var save_then_show := false     # Show to players on a never-saved scene: show it once named
+var save_new := false           # the name asked for is a new, empty scene's
+# Changes save by themselves and players see them live (_live_push).
+var live_base := ""             # the last change the rules bot took over; "" = it needs the whole scene
+var live_data := {}             # the scene as it was then ({scene, logic}); the next change is sent as a difference
+var live_id := ""               # the change on its way to the rules bot, "" = none
+var live_sent := {}             # the scene as sent with it
+var live_sent_json := ""
+var live_unstored := ""         # the last change that isn't in Foundry yet
+var live_after := 0             # msec: no new try before this (after an error)
+var live_action := Callable()   # runs once everything is stored (Open, Leave game, closing the window, ...)
+var live_left := 0.0            # seconds it waits for that
+const LIVE_WAIT := 20.0
+var now_json := ""              # the scene at the last check for changes, as text
 var delete_dialog: ConfirmationDialog  # the Open dialog's Delete asks here first
 var saved_json := ""            # the scene as last saved, opened or started; changes compare to it
 var unsaved := false            # changes since then: the title shows "*"
 var dirty_timer := 0.0          # until the next unsaved check
 const DIRTY_CHECK := 1.0        # seconds between unsaved checks
 var save_pending := ""          # the scene being saved, until the rules bot answers
+var save_source := ""           # the scene it was when that save began (another name: Save as)
 var save_pending_json := ""     # the scene as it was sent
 var save_upload_id := ""        # its upload (scene_upload.gd); the bot's answers carry it
 var scene_uploader              # scene_upload.gd: scenes go to the rules bot in pieces
@@ -188,6 +201,8 @@ var count_spin: SpinBox
 var remove_all_button: Button
 var remove_all_armed := 0.0
 var log_list: ItemList
+var logs := {}                  # scene -> its attack list: [[text, attack id ("" = can't be undone)], ...]
+var log_scene := ""             # the scene whose list is shown
 var ring: MeshInstance3D       # marks the selected enemy
 
 # Triggers and checkpoints (the scene's "logic"; saved with it)
@@ -225,6 +240,8 @@ var checkpoint_placed := false
 
 # Turn-based mode
 var turn_on := false
+var turn_paused := false       # a fight here waits until players are back in this scene
+var turn_text := "Turn-based mode: off"
 
 # Textures and objects (step 9)
 var art_panel: PanelContainer
@@ -368,7 +385,7 @@ func _refresh_keys() -> void:
 	for on in mode_buttons:
 		(mode_buttons[on] as Button).tooltip_text = _mode_tip(on)
 	if turn_button != null:
-		turn_button.text = ("End" if turn_on else "Start") + " turn-based (%s)" % InputActions.key_text("turn_toggle")
+		turn_button.text = ("End" if turn_on or turn_paused else "Start") + " turn-based (%s)" % InputActions.key_text("turn_toggle")
 		turn_button.tooltip_text = "Everyone acts in Foundry's combat order, with limited movement per turn. %s toggles." % InputActions.key_text("turn_toggle")
 
 
@@ -376,7 +393,7 @@ func _refresh_keys() -> void:
 func _mode_tip(scene: bool) -> String:
 	var k := InputActions.key_text("mode_switch")
 	if scene:
-		return "Edit the world: structure, paint, objects, light and sound, generator, sky and time. Players don't see changes until you show the scene to them. (%s switches)" % k
+		return "Edit the world: structure, paint, objects, light and sound, generator, sky and time. Changes save by themselves; players on this scene see them at once. (%s switches)" % k
 	return "Run the game: enemies, Foundry content, triggers, turns. (%s switches)" % k
 
 
@@ -436,6 +453,7 @@ func deactivate() -> void:
 	dragging = false
 	box_start = null
 	log_list.clear()
+	logs.clear()
 	logic_root.visible = false
 	view.show_roofs(true)
 	view.show_marks(false)
@@ -446,6 +464,7 @@ func deactivate() -> void:
 		prop_preview.visible = false
 	save_pending = ""
 	after_save = Callable()
+	live_action = Callable()
 	unsaved = false
 	if base_title != "":
 		get_window().title = base_title
@@ -497,10 +516,24 @@ func on_message(msg: Dictionary) -> void:
 				_fill_open_list()
 		"scene-deleted":
 			var gone := str(msg.get("name", ""))
-			_status("Deleted scene '" + gone + "'. The editor still shows it; File > Save would save it again.")
+			_status("Deleted scene '" + gone + "'.")
+			if gone == loaded_scene:
+				# What is on screen stays, without a name: it must not save itself back.
+				loaded_scene = ""
+				_mark_saved(" ")
+				_check_unsaved()
+				_status("Deleted scene '" + gone + "'. The editor still shows it; File > Save as... keeps it under a name.")
 			send.call({"type": "scene-list"})
 		"scene-received":
 			scene_uploader.on_received(str(msg.get("uploadId", "")))
+		"scene-live":
+			_on_live(msg)
+		"scene-stored":
+			if str(msg.get("uploadId", "")) == live_unstored and live_unstored != "":
+				live_unstored = ""
+				if str(msg.get("error", "")) != "":
+					_live_failed(str(msg["error"]))
+			_live_done()
 		"scene-saved":
 			var saved := str(msg.get("name", ""))
 			var up_id := str(msg.get("uploadId", ""))
@@ -510,6 +543,9 @@ func on_message(msg: Dictionary) -> void:
 				# Our save landed: the scene as sent is the saved state now.
 				save_pending = ""
 				save_upload_id = ""
+				if save_source != saved:
+					# Save as: its creatures and items, which Foundry keeps, go along.
+					send.call({"type": "scene-copy", "source": save_source, "name": saved})
 				loaded_scene = saved
 				_mark_saved(save_pending_json)
 				_check_unsaved()  # edits made while it was saving stay unsaved
@@ -542,10 +578,13 @@ func on_message(msg: Dictionary) -> void:
 			_set_logic(msg.get("logic", {}))
 			loaded_scene = loaded
 			_mark_saved()  # the opened scene is the saved state
+			_undo_forget()
 			builder.clear_selection()
 			builder.sync_sky()
 			fx_panel.sync()
 			view.show_roofs(builder.show_roofs.button_pressed)
+			if content != null:
+				content.loot = []  # the last scene's; the rules bot sends this one's
 			sync_loot()
 			_status("Loaded scene '%s' (%d floors, %d walls, %d rooms)." % [loaded, view.floors.size(), view.walls.size(), view.rooms.size()])
 		"generate-request":
@@ -554,11 +593,7 @@ func on_message(msg: Dictionary) -> void:
 			var notes = msg.get("notes", [])
 			if notes is Array and not notes.is_empty():
 				_gm_status(" ".join(PackedStringArray(notes)))  # where the DM is looking
-				var idx := log_list.add_item(" ".join(PackedStringArray(notes)))
-				log_list.set_item_metadata(idx, "")
-				while log_list.item_count > 12:
-					log_list.remove_item(0)
-				log_list.ensure_current_is_visible()
+				_log(str(msg.get("scene", loaded_scene)), " ".join(PackedStringArray(notes)))
 		"enemy-sheet":
 			var sh = msg.get("sheet")
 			if sh is Dictionary:
@@ -567,11 +602,7 @@ func on_message(msg: Dictionary) -> void:
 		"enemy-attack-result":
 			var line2 := "%s > %s: %s" % [msg.get("attackerName", "?"), msg.get("targetName", "?"),
 				("hit %d, HP %d" % [int(msg.get("damage", 0)), int(msg.get("hp", 0))]) if bool(msg.get("hit", false)) else "defended"]
-			var idx2 := log_list.add_item(line2)
-			log_list.set_item_metadata(idx2, str(msg.get("attackId", "")))
-			while log_list.item_count > 12:
-				log_list.remove_item(0)
-			log_list.ensure_current_is_visible()
+			_log(str(msg.get("scene", loaded_scene)), line2, str(msg.get("attackId", "")))
 		"asset-saved":
 			uploader.on_saved(msg)
 		"texture-list":
@@ -586,18 +617,22 @@ func on_message(msg: Dictionary) -> void:
 			_status("Players now see scene '" + str(msg.get("name", "")) + "'.")
 		"turn-state":
 			turn_on = bool(msg.get("active", false))
+			turn_paused = bool(msg.get("paused", false))
 			var tc = msg.get("current", {})
 			turn_enemy = str(tc.get("id", "")) if turn_on and tc is Dictionary and str(tc.get("kind", "")) == "enemy" else ""
-			turn_button.text = ("End" if turn_on else "Start") + " turn-based (%s)" % InputActions.key_text("turn_toggle")
+			turn_button.text = ("End" if turn_on or turn_paused else "Start") + " turn-based (%s)" % InputActions.key_text("turn_toggle")
 			if turn_on:
 				var cur = msg.get("current", {})
 				var who := str(cur.get("name", "?")) if cur is Dictionary else "?"
 				var kind := str(cur.get("kind", "")) if cur is Dictionary else ""
-				turn_label.text = "Round %d: %s's turn%s\nOrder: %s" % [int(msg.get("round", 1)), who,
+				turn_text = "Round %d: %s's turn%s\nOrder: %s" % [int(msg.get("round", 1)), who,
 					"\n(enemy: move it, then Next turn)" if kind == "enemy" else "",
 					", ".join(PackedStringArray(msg.get("order", [])))]
+			elif turn_paused:
+				turn_text = "Fight paused in round %d. It goes on when players are back in this scene." % int(msg.get("round", 1))
 			else:
-				turn_label.text = "Turn-based mode: off"
+				turn_text = "Turn-based mode: off"
+			turn_label.text = turn_text
 		"logic-checked":
 			var errs = msg.get("errors", [])
 			trig_result.text = "Script OK." if not errs is Array or errs.is_empty() \
@@ -627,17 +662,15 @@ func on_message(msg: Dictionary) -> void:
 			var hit := bool(msg.get("hit", false))
 			var line := "%s > %s: %s" % [msg.get("attackerName", "?"), msg.get("targetName", "?"),
 				("hit %d, HP %d" % [int(msg.get("damage", 0)), int(msg.get("hp", 0))]) if hit else "miss"]
-			var idx := log_list.add_item(line)
-			log_list.set_item_metadata(idx, str(msg.get("attackId", "")))
-			while log_list.item_count > 12:
-				log_list.remove_item(0)
-			log_list.ensure_current_is_visible()
+			_log(str(msg.get("scene", loaded_scene)), line, str(msg.get("attackId", "")))
 		"attack-undone":
 			var aid := str(msg.get("attackId", ""))
-			for i in log_list.item_count:
-				if str(log_list.get_item_metadata(i)) == aid:
-					log_list.set_item_text(i, log_list.get_item_text(i) + "  (undone)")
-					log_list.set_item_metadata(i, "")
+			for list in logs.values():
+				for e in list:
+					if e[1] == aid and aid != "":
+						e[0] += "  (undone)"
+						e[1] = ""
+			_show_log()
 
 
 func show_error(text: String) -> void:
@@ -658,7 +691,7 @@ func show_error(text: String) -> void:
 	if content != null and content.panel.visible:
 		content.show_status(text)
 	if turn_label.text.ends_with("..."):  # a start/end that failed
-		turn_label.text = "Turn-based mode: " + ("on" if turn_on else "off")
+		turn_label.text = turn_text
 
 
 # ---------------- UI ----------------
@@ -1030,13 +1063,13 @@ func _build_top_bar() -> void:
 	view_menu.about_to_popup.connect(_view_states)
 	help_menu = _make_menu(row, "Help", HELP_ITEMS, _on_help_menu)
 	title_label = _label(row, "Untitled")
-	title_label.tooltip_text = "The scene you are editing (Untitled until you save it)."
+	title_label.tooltip_text = "The scene you are editing (Untitled until it has a name). * = the last change is still being saved."
 	row.add_child(VSeparator.new())
 	chip_label = _label(row, "")
 	chip_label.mouse_filter = Control.MOUSE_FILTER_STOP  # for its tooltip
 	chip_label.tooltip_text = "The scene you are editing and the scene the players see. Amber: they differ."
 	chip_show = _button(row, "Show", _on_show_to_players)
-	chip_show.tooltip_text = "Save the scene you're editing and show it to the players (the same as File > Show to players)."
+	chip_show.tooltip_text = "Bring the players to the scene you are viewing (the same as File > Show to players)."
 	# Play mode on a scene the players aren't on (docs/standards-audit.md 1.3).
 	banner = HBoxContainer.new()
 	banner.add_theme_constant_override("separation", 6)
@@ -1045,9 +1078,9 @@ func _build_top_bar() -> void:
 	banner_label = _label(banner, "")
 	banner_label.add_theme_color_override("font_color", CHIP_AMBER)
 	banner_show = _button(banner, "Show this scene", _on_show_to_players)
-	banner_show.tooltip_text = "Save the scene you're editing and show it to the players."
-	banner_go = _button(banner, "Go to", _go_to_shown)
-	banner_go.tooltip_text = "Open the scene the players are on (asks first if you have unsaved changes)."
+	banner_show.tooltip_text = "Bring the players to the scene you are viewing."
+	banner_go = _button(row, "Go to players", _go_to_shown)  # in the top bar: both modes
+	banner_go.tooltip_text = "Open the scene the players are on."
 	_update_chip()
 
 
@@ -1256,8 +1289,11 @@ func _update_chip() -> void:
 	if state == chip_state:
 		return
 	chip_state = state
+	if log_scene != loaded_scene:
+		log_scene = loaded_scene
+		_show_log()
 	var same := loaded_scene != "" and loaded_scene == shown_scene
-	chip_label.text = "Editing: %s%s  •  Players see: %s" % ["*" if unsaved else "", edited,
+	chip_label.text = "Viewing: %s%s  •  Players on: %s" % ["*" if unsaved else "", edited,
 			shown_scene if shown_scene != "" else "no scene"]
 	if same:
 		chip_label.remove_theme_color_override("font_color")
@@ -1266,12 +1302,11 @@ func _update_chip() -> void:
 	chip_show.visible = not same
 	banner.visible = not edit_mode and not same
 	if shown_scene == "":
-		banner_label.text = "Show a scene to the players first."
+		banner_label.text = "The players aren't on any scene yet."
 		banner_go.visible = false
 	else:
-		banner_label.text = "Players are on %s. Creatures here are read-only." % shown_scene
-		banner_go.text = "Go to " + shown_scene
-		banner_go.visible = true
+		banner_label.text = "Players are on %s. Turn-based mode runs only there." % shown_scene
+		banner_go.visible = not same
 
 
 # The banner's Go to: open the scene the players are on (Save / Don't save / Cancel first).
@@ -1288,6 +1323,9 @@ func _go_to_shown() -> void:
 func _mark_saved(json := "") -> void:
 	saved_json = json if json != "" else JSON.stringify(_snapshot())
 	unsaved = false
+	live_base = ""  # another scene, or another name: the first change sends all of it
+	live_id = ""
+	live_unstored = ""
 	_update_title()
 
 
@@ -1296,7 +1334,8 @@ func _mark_saved(json := "") -> void:
 func _check_unsaved() -> void:
 	if not active:
 		return
-	var j := JSON.stringify(_snapshot())
+	now_json = JSON.stringify(_snapshot())
+	var j := now_json
 	if undo_pending == null and j == undo_last_json:
 		changed_controls.clear()  # those controls changed nothing in the scene (brush size...): they name no step
 	var now := j != saved_json
@@ -1314,13 +1353,127 @@ func prompt_open() -> bool:
 	return save_prompt != null and save_prompt.visible
 
 
-# Runs action now, or after Save / Don't save / Cancel when the scene has unsaved
-# changes. Save that fails stops it (show_error). While the GM plays a character
-# the view holds the players' scene, so Save is unavailable there.
-func ask_save(action: Callable) -> void:
-	if not has_unsaved():
-		action.call()
+# Whether every change is stored in Foundry.
+func _all_stored() -> bool:
+	return not unsaved and live_id == "" and live_unstored == "" and save_pending == ""
+
+
+# Sends what changed since the last time to the rules bot, which stores it and shows
+# it to the players on this scene. Not during a drag or a paint stroke, and one at a
+# time: what changes meanwhile goes with the next.
+func _live_push() -> void:
+	if not active or loaded_scene == "" or not unsaved or live_id != "" or save_pending != "" or view.scene_loading \
+			or painting != 0 or Time.get_ticks_msec() < live_after \
+			or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		return
+	var now: Dictionary = JSON.parse_string(now_json)  # a copy: the view goes on changing its own
+	var body := {"live": true, "base": live_base}
+	if live_base == "":
+		body["scene"] = now["scene"]
+		body["logic"] = now["logic"]
+	else:
+		body["patch"] = {"scene": _scene_diff(live_data["scene"], now["scene"])}
+		if now["logic"] != live_data["logic"]:
+			body["patch"]["logic"] = now["logic"]
+	_push_assets(body)
+	live_sent = now
+	live_sent_json = now_json
+	live_id = scene_uploader.save(loaded_scene, JSON.stringify(body))
+	if live_id == "":
+		_live_failed("It is too big to save (%d MB at most)." % (SceneUpload.MAX_BYTES / 1048576))
+
+
+# What differs, key by key: a new value, a removed key, or the part of a list that
+# changed (rules-bot/bot.js applyPatch).
+func _scene_diff(a: Dictionary, b: Dictionary) -> Dictionary:
+	var out := {}
+	for k in b:
+		if not a.has(k):
+			out[k] = {"set": b[k]}
+		elif not (a[k] is Array and b[k] is Array):
+			if JSON.stringify(a[k]) != JSON.stringify(b[k]):
+				out[k] = {"set": b[k]}
+		else:
+			var x: Array = a[k]
+			var y: Array = b[k]
+			var least := mini(x.size(), y.size())
+			var at := 0
+			while at < least and x[at] == y[at]:
+				at += 1
+			var end := 0
+			while end < least - at and x[x.size() - 1 - end] == y[y.size() - 1 - end]:
+				end += 1
+			if at + end < maxi(x.size(), y.size()):
+				out[k] = {"at": at, "cut": x.size() - at - end, "add": y.slice(at, y.size() - end)}
+	for k in a:
+		if not b.has(k):
+			out[k] = {"del": 1}
+	return out
+
+
+# The rules bot took a change over (or needs the whole scene, or failed).
+func _on_live(msg: Dictionary) -> void:
+	var id := str(msg.get("uploadId", ""))
+	scene_uploader.on_saved(id)
+	if id != live_id or live_id == "":
+		return
+	live_id = ""
+	if str(msg.get("error", "")) != "":
+		_live_failed(str(msg["error"]))
+		return
+	if bool(msg.get("resend", false)):
+		live_base = ""
+		_live_push()
+		return
+	live_base = id
+	live_data = live_sent
+	saved_json = live_sent_json
+	live_unstored = id
+	if msg.get("errors") is Array:
+		trig_result.text = "\n".join(PackedStringArray(msg["errors"]))  # triggers that won't run until fixed
+	_check_unsaved()
+	_live_push()
+
+
+# A change couldn't be saved: the whole scene goes again in a few seconds.
+func _live_failed(why: String) -> void:
+	live_id = ""
+	live_base = ""
+	live_unstored = ""
+	saved_json = " "
+	unsaved = true
+	live_after = Time.get_ticks_msec() + 5000
+	_update_title()
+	_status("Couldn't save the last change: %s Trying again ..." % why)
+
+
+# Everything is stored: what waited for it goes on.
+func _live_done() -> void:
+	if live_action.is_valid() and _all_stored() and not has_unsaved():
+		var next := live_action
+		live_action = Callable()
+		next.call()
+
+
+# Runs action once every change is stored: at once, or in a moment. If that takes
+# too long, or the scene has no name yet, Save / Don't save / Cancel asks first.
+func ask_save(action: Callable) -> void:
+	if loaded_scene == "":
+		if has_unsaved():
+			_prompt_save(action)
+		else:
+			action.call()
+		return
+	_check_unsaved()
+	live_action = action
+	live_left = LIVE_WAIT
+	_live_push()
+	_live_done()
+
+
+# Save that fails stops the action (show_error). While the GM plays a character
+# the view holds the players' scene, so Save is unavailable there.
+func _prompt_save(action: Callable) -> void:
 	prompt_action = action
 	if save_prompt == null:
 		save_prompt = ConfirmationDialog.new()
@@ -1430,15 +1583,16 @@ func _on_open_delete() -> void:
 			_status("Deleting ..."))
 		open_dialog.add_child(delete_dialog)  # opens over the Open dialog
 	delete_dialog.set_meta("scene", n)
-	delete_dialog.dialog_text = "Delete the saved scene '%s' and its triggers? This can't be undone from here." % n
+	delete_dialog.dialog_text = "Delete the saved scene '%s' with its triggers, creatures and items? This can't be undone from here." % n
 	delete_dialog.popup_centered()
 
 
 # File > Save as...: asks for the name; a saved scene's name asks before
 # replacing it. then_show: Show to players once it is saved.
-func _on_save_as(then_show := false) -> void:
+func _on_save_as(then_show := false, new_scene := false) -> void:
 	get_viewport().gui_release_focus()
 	save_then_show = then_show
+	save_new = new_scene
 	if save_dialog == null:
 		save_dialog = ConfirmationDialog.new()
 		save_dialog.title = "Save as"
@@ -1457,24 +1611,35 @@ func _on_save_as(then_show := false) -> void:
 		replace_dialog = ConfirmationDialog.new()
 		replace_dialog.title = "Save as"
 		replace_dialog.ok_button_text = "Replace"
-		replace_dialog.confirmed.connect(func(): _save_named(str(replace_dialog.get_meta("scene")), save_then_show))
+		replace_dialog.confirmed.connect(func(): _save_as_named(str(replace_dialog.get_meta("scene"))))
 		replace_dialog.canceled.connect(func(): after_save = Callable())
 		ui.add_child(replace_dialog)
-	save_edit.text = loaded_scene
+	save_dialog.title = "New scene" if save_new else "Save as"
+	save_dialog.ok_button_text = "Create" if save_new else "Save"
+	save_edit.text = "" if save_new else loaded_scene
 	save_dialog.popup_centered()
 
 
 func _on_save_as_confirmed() -> void:
-	var n := save_edit.text.strip_edges()
+	# The name as the rules bot stores it (bot.js sceneFileName), so "my inn" asks before replacing "my-inn".
+	var n := "-".join(save_edit.text.strip_edges().split(" ", false))
+	n = RegEx.create_from_string("[^A-Za-z0-9_-]").sub(n, "", true).left(60)
 	if n == "":
 		_status("Type a name for the scene (File > Save as...).")
 		after_save = Callable()
 		return
-	if n != loaded_scene and scene_names.has(n):
+	if (save_new or n != loaded_scene) and scene_names.has(n):
 		replace_dialog.set_meta("scene", n)
 		replace_dialog.dialog_text = "'%s' already exists. Do you want to replace it?" % n
 		replace_dialog.popup_centered()
 		return
+	_save_as_named(n)
+
+
+func _save_as_named(n: String) -> void:
+	if save_new:
+		save_new = false
+		_new_scene()
 	_save_named(n, save_then_show)
 
 
@@ -1580,12 +1745,12 @@ func _push_assets(data: Dictionary) -> void:
 		ac.push(ac.scene_files(data))
 
 
-# File > Save: under the scene's name; a scene that was never saved asks for one.
+# Ctrl+S: changes save by themselves; a scene without a name asks for one.
 func _on_save() -> void:
 	if loaded_scene == "":
 		_on_save_as()
 		return
-	_save_named(loaded_scene)
+	ask_save(func(): _status("Everything is saved (changes save by themselves)."))
 
 
 # Sends the scene to the rules bot under name n, in pieces (scene_upload.gd): one
@@ -1594,6 +1759,7 @@ func _on_save() -> void:
 func _save_named(n: String, then_show := false) -> void:
 	var data := view.to_data()
 	save_pending = n
+	save_source = loaded_scene
 	save_pending_json = JSON.stringify({"scene": data, "logic": _logic_data()})  # the same form as _snapshot()
 	save_retry = [n, then_show]
 	show_after_save = then_show
@@ -1609,6 +1775,8 @@ func _save_named(n: String, then_show := false) -> void:
 
 # The save's pieces are going out (scene_upload.gd).
 func _on_scene_upload_progress(n: String, pct: int) -> void:
+	if live_id != "" and n == loaded_scene:
+		return  # changes save quietly
 	var text := ("Saving '%s' in Foundry ..." % n) if pct >= 100 else ("Saving '%s' ... %d%%" % [n, pct])
 	_status(text + (save_note if n == save_pending else ""))
 
@@ -1617,6 +1785,8 @@ func _on_scene_upload_progress(n: String, pct: int) -> void:
 func _on_scene_upload_failed(n: String, why: String) -> void:
 	if n == save_pending:
 		_save_failed(n, why)
+	elif live_id != "" and n == loaded_scene:
+		_live_failed(why)
 	else:
 		_status("Couldn't save scene '%s'. %s" % [n, why])
 
@@ -1627,6 +1797,8 @@ func _save_failed(n: String, reason: String) -> void:
 	save_upload_id = ""
 	show_after_save = false
 	after_save = Callable()
+	live_id = ""  # the uploads were stopped
+	live_base = ""
 	_fail_dialog("Save failed", "Couldn't save scene '%s'. %s\nYour changes are kept (the title still shows *)." % [n, reason])
 
 
@@ -1651,23 +1823,31 @@ func _on_show_to_players() -> void:
 	if loaded_scene == "":
 		_on_save_as(true)
 		return
-	_save_named(loaded_scene, true)
+	var n := loaded_scene
+	save_retry = [n, true]
+	ask_save(func():
+		show_pending = n
+		show_wait = SHOW_WAIT
+		_status("Showing '%s' to the players ..." % n)
+		send.call({"type": "scene-show", "name": n}))
 
 
 # File > New: asks Save / Don't save / Cancel first when there are unsaved changes.
 func _on_new() -> void:
-	ask_save(_new_scene)
+	ask_save(func(): _on_save_as(false, true))
 
 
 func _new_scene() -> void:
 	builder.clear_selection()
 	view.clear()
+	view.door_open.clear()
 	builder.sync_sky()
 	fx_panel.sync()
 	_set_logic({})
 	_redraw_logic()
 	loaded_scene = ""
 	_mark_saved()
+	_undo_forget()
 	_status("Started a new, empty scene.")
 
 
@@ -2088,7 +2268,16 @@ func _process(delta: float) -> void:
 	if dirty_timer <= 0.0:
 		dirty_timer = DIRTY_CHECK
 		_check_unsaved()
+		_live_push()
 		_update_chip()  # shown_scene also arrives with the rules bot's positions
+	if live_action.is_valid():
+		live_left -= delta
+		if live_left <= 0.0:
+			var waiting := live_action
+			live_action = Callable()
+			_prompt_save(waiting)
+		else:
+			_live_done()
 	if npc_dress != "" and npc_dress != "?" and enemies.has(npc_dress):
 		# The NPC just placed has arrived: select it and open the character editor.
 		var id := npc_dress
@@ -2392,7 +2581,7 @@ func _build_enemy_ui() -> void:
 	_button(crow, "Deselect", func(): _set_selection([]))
 	var prow := HBoxContainer.new()
 	box.add_child(prow)
-	_keys_tip(_button(prow, "Play as", _on_play_as), "Play the selected enemy, or the player character you clicked, in first person, in the scene the players see. Return to GM (%s) comes back.", "return_gm")
+	_keys_tip(_button(prow, "Play as", _on_play_as), "Play the selected enemy, or the player character you clicked, in first person, in this scene. Return to GM (%s) comes back.", "return_gm")
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	_button(row, "Duplicate", _on_duplicate)
@@ -2494,10 +2683,10 @@ func _kind_id() -> String:
 	return kinds[i]["id"]
 
 
-# Items lying in the shown scene are drawn only while the DM edits that same scene.
+# The items lying in the scene the DM views (one that was never saved has none).
 func sync_loot() -> void:
 	if content != null:
-		view.set_loot(content.loot if shown_scene != "" and loaded_scene == shown_scene else [])
+		view.set_loot(content.loot if loaded_scene != "" else [])
 
 
 # Back from Play as: the GM's own copy of the scene, exactly as it was left
@@ -2521,16 +2710,44 @@ func _gm_status(text: String) -> void:
 	sel_label.text = text
 
 
-# Enemies belong to the scene the players see, so the DM edits them only while
-# that same scene is in the DM's view.
-func _can_edit_enemies() -> bool:
-	if shown_scene == "":
-		_gm_status("Show a scene to the players first.")
-		return false
-	if loaded_scene != shown_scene:
-		_gm_status("Load '%s' (the scene players see) to edit its enemies." % shown_scene)
+# Creatures and items belong to the scene the DM views, wherever the players are.
+# Foundry keeps them under its name, so a scene that was never saved needs one first
+# (ask_name: ask for it now).
+func _can_edit_enemies(ask_name := false) -> bool:
+	if loaded_scene == "":
+		_gm_status("Give the scene a name first (File > Save as...): its creatures and items are kept with it.")
+		if ask_name:
+			_on_save_as()
 		return false
 	return true
+
+
+# A line for a scene's attack list (the last 12 are kept).
+func _log(scene: String, text: String, attack_id := "") -> void:
+	var list: Array = logs.get_or_add(scene, [])
+	list.append([text, attack_id])
+	if list.size() > 12:
+		list.pop_front()
+	if scene == loaded_scene:
+		_show_log()
+
+
+# The attack list of the scene the DM views.
+func _show_log() -> void:
+	var picked := log_list.get_selected_items()
+	var id := "" if picked.is_empty() else str(log_list.get_item_metadata(picked[0]))
+	log_list.clear()
+	for e in logs.get(loaded_scene, []):
+		var idx := log_list.add_item(e[0])
+		log_list.set_item_metadata(idx, e[1])
+		if id != "" and e[1] == id:
+			log_list.select(idx)
+
+
+# To the rules bot, about the scene the DM views.
+func _send_here(msg: Dictionary) -> void:
+	msg["scene"] = loaded_scene
+	send.call(msg)
 
 
 # Play as: the GM plays one enemy or one joined player's character in first person
@@ -2542,12 +2759,14 @@ func _on_play_as() -> void:
 		if not others.has(selected_player):
 			_gm_status("That player has left.")
 			return
-		send.call({"type": "possess", "userId": selected_player})
+		var who := selected_player
+		ask_save(func(): send.call({"type": "possess", "userId": who}))
 		return
 	if selection.size() != 1 or selected_id == "":
 		_gm_status("Select one enemy, or click one player character, to play as.")
 		return
-	send.call({"type": "possess", "tokenId": selected_id})
+	var token_id := selected_id
+	ask_save(func(): _send_here({"type": "possess", "tokenId": token_id}))
 
 
 # Mouse and keys on the map in GM mode, like a strategy game. Returns true if used.
@@ -2620,31 +2839,31 @@ func _gm_input(event: InputEvent) -> bool:
 			if p == null:
 				return true
 			if npc_dialog != null and not npc_dialog.armed.is_empty():
-				if not _can_edit_enemies():
+				if not _can_edit_enemies(true):
 					return true
 				var a: Dictionary = npc_dialog.armed
 				if a.get("dress", false):
 					npc_dress = "?"  # the bot answers enemy-placed with the new id
 				_gm_status("Placing %s ..." % str(a.get("name", "")))
-				send.call(npc_dialog.place_message(p, place_rot, view.edit_level))
+				_send_here(npc_dialog.place_message(p, place_rot, view.edit_level))
 				return true
 			if content != null and content.armed != "":
-				if not _can_edit_enemies():
+				if not _can_edit_enemies(true):
 					return true
 				content.level = view.edit_level
 				var cm: Dictionary = content.place_message(p, place_rot)
 				if not cm.is_empty():
-					send.call(cm)
+					_send_here(cm)
 				return true
 			if gm_tool == "place":
-				if not _can_edit_enemies():
+				if not _can_edit_enemies(true):
 					return true
 				var kind := _kind_id()
 				if kind == "":
 					_gm_status("No enemy kinds yet (is the rules bot up to date?).")
 					return true
 				var c := _cell_of(p)
-				send.call({"type": "enemy-place", "enemies": [
+				_send_here({"type": "enemy-place", "enemies": [
 					{"type": kind, "x": c.x, "z": c.y, "rot": place_rot, "y": view.edit_level}]})
 				return true
 			if target_mode:
@@ -2676,7 +2895,7 @@ func _gm_input(event: InputEvent) -> bool:
 				return true
 			if selected_id != hit or selection.size() > 1:
 				_set_selection([hit])  # a plain click picks just that one
-			dragging = loaded_scene == shown_scene
+			dragging = loaded_scene != ""
 			if dragging:
 				drag_cell = _cell_of(p)
 			return true
@@ -2897,8 +3116,7 @@ func _orderable() -> Array:
 	elif turn_on:
 		# Turn-based: only the enemy whose turn it is acts.
 		if not ids.has(turn_enemy):
-			var idx := log_list.add_item("Turn-based: only the enemy whose turn it is can act.")
-			log_list.set_item_metadata(idx, "")
+			_log(loaded_scene, "Turn-based: only the enemy whose turn it is can act.")
 			return []
 		ids = [turn_enemy]
 	return ids
@@ -2921,7 +3139,7 @@ func _send_orders(orders: Array, text: String) -> void:
 	if orders.is_empty():
 		_gm_status("No free squares there.")
 		return
-	send.call({"type": "enemy-orders", "orders": orders})
+	_send_here({"type": "enemy-orders", "orders": orders})
 	_gm_status(text)
 
 
@@ -3026,7 +3244,7 @@ func _on_duplicate() -> void:
 				var copy := {"type": en["kind"], "model": en.get("model", ""), "x": n.x, "z": n.y, "rot": en["rot"], "y": ey}
 				if str(en.get("lk", "")) != "" and enemy_looks.has(selected_id):
 					copy["look"] = enemy_looks[selected_id]["look"]  # a dressed NPC keeps its clothes
-				send.call({"type": "enemy-place", "enemies": [copy]})
+				_send_here({"type": "enemy-place", "enemies": [copy]})
 				return
 	_gm_status("No free square next to it.")
 
@@ -3081,7 +3299,7 @@ func _on_set_height() -> void:
 # centre if the scene has no floors yet).
 func _on_generate() -> void:
 	get_viewport().gui_release_focus()
-	if not _can_edit_enemies():
+	if not _can_edit_enemies(true):
 		return
 	if kinds.is_empty():
 		_gm_status("No enemy kinds yet (is the rules bot up to date?).")
@@ -3117,7 +3335,7 @@ func _on_generate() -> void:
 	for i in n:
 		var c: Vector2i = free[i]
 		list.append({"type": _kind_id(), "x": c.x, "z": c.y, "rot": randf_range(-PI, PI), "y": lv})
-	send.call({"type": "enemy-place", "enemies": list})
+	_send_here({"type": "enemy-place", "enemies": list})
 	_gm_status("Placing %d enemies ..." % n)
 
 
@@ -3130,7 +3348,7 @@ func _on_remove_all() -> void:
 	remove_all_button.text = "Remove all enemies"
 	if not _can_edit_enemies():
 		return
-	send.call({"type": "enemy-delete"})
+	_send_here({"type": "enemy-delete"})
 	_set_selection([])
 
 
@@ -3145,15 +3363,19 @@ func _on_undo_attack() -> void:
 # ---------------- Turn-based mode ----------------
 
 func _on_turn_toggle() -> void:
-	turn_label.text = "Ending turn-based mode ..." if turn_on else "Starting turn-based mode ..."
-	send.call({"type": "turn-stop" if turn_on else "turn-start"})
+	var on := turn_on or turn_paused
+	turn_label.text = "Ending turn-based mode ..." if on else "Starting turn-based mode ..."
+	_send_here({"type": "turn-stop" if on else "turn-start"})
 
 
 func _on_turn_next() -> void:
+	if turn_paused:
+		_gm_status("This fight is paused until players are back in the scene.")
+		return
 	if not turn_on:
 		_status("Turn-based mode is off (T starts it).")
 		return
-	send.call({"type": "turn-next"})
+	_send_here({"type": "turn-next"})
 
 
 # Right-drag takes the last effect placed on a square (they stack).
@@ -4351,6 +4573,15 @@ func _snapshot() -> Dictionary:
 	return {"scene": view.to_data(), "logic": _logic_data()}
 
 
+# Another scene is in the view: undo must not bring the last one back into it.
+func _undo_forget() -> void:
+	undo_stack.clear()
+	redo_stack.clear()
+	undo_pending = null
+	undo_last = _snapshot()
+	undo_last_json = JSON.stringify(undo_last)
+
+
 var undo_pending_json := ""
 var undo_pending_label := ""    # the name of the step undo_mark began ("Undo Move")
 var changed_controls := {}      # panel controls changed since the last recorded step (they name it)
@@ -4527,6 +4758,7 @@ func undo_commit(keep_open := false) -> void:
 			undo_pending = null
 		return
 	undo_pending = null
+	dirty_timer = 0.0  # saved, and seen by players, right away
 	undo_last = cur
 	undo_last_json = j
 	before["label"] = undo_pending_label  # Edit > "Undo <label>"

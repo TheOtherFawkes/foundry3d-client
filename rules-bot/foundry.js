@@ -563,6 +563,7 @@ async function enemyMove({ sceneId, id, x, z, rot, y }) {
     "flags.foundry3d.rot": rot,
     ...(Number.isFinite(y) ? { elevation: Math.round(y * (scene.grid.distance || 1) * 100) / 100 } : {}),
   });
+  return t.flags.foundry3d.scene || ""; // the 3D scene it belongs to
 }
 
 async function possessInfo({ sceneId, tokenId }) {

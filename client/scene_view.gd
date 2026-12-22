@@ -62,6 +62,7 @@ var floors := {}               # "x,z" -> {node, x, z, spec}
 var walls := {}                # "x,z,axis" -> {node, x, z, axis, spec}
 var props := {}                # id -> {node, kind, x, z, rot, size, spec}
 var next_prop := 1
+var prop_ids: Array = []       # the ids of the scene data's objects, in its order (-1 = not built): apply_data
 var tex: Textures              # textures (main sets its server and cookie)
 var _mats := {}                # spec key (+ "|local") -> material
 var _waiting := {}             # file texture id -> [[material, turns]] until it downloads
@@ -360,6 +361,7 @@ static func _style(v) -> String:
 # Replaces the scene with `data`, skipping anything malformed.
 func load_data(data: Dictionary) -> bool:
 	clear()
+	prop_ids = []
 	var lg := _load_gen
 	scene_loading = true
 	_slice_start = Time.get_ticks_usec()
@@ -368,15 +370,7 @@ func load_data(data: Dictionary) -> bool:
 	for k in ["floors", "walls", "props", "roofs", "effects"]:
 		if data.get(k) is Array:
 			_load_total += data[k].size()
-	var palette := []
-	var p_list = data.get("textures", [])
-	if p_list is Array:
-		for spec in p_list.slice(0, MAX_PALETTE):
-			palette.append(Textures.clean_spec(spec))
-	var spec_at := func(list: Array, i: int) -> Dictionary:
-		if list.size() > i and _is_num(list[i]) and roundi(list[i]) >= 0 and roundi(list[i]) < palette.size():
-			return palette[roundi(list[i])]
-		return {}
+	var spec_at := _spec_reader(data)
 	var f_list = data.get("floors", [])
 	var w_list = data.get("walls", [])
 	if f_list is Array:
@@ -402,6 +396,24 @@ func load_data(data: Dictionary) -> bool:
 			await _slice()
 			if lg != _load_gen:
 				return false
+	return await _load_rest(lg, data, spec_at)
+
+
+# Reads a texture number of this scene data as its spec ({} = plain).
+func _spec_reader(data: Dictionary) -> Callable:
+	var palette := []
+	var p_list = data.get("textures", [])
+	if p_list is Array:
+		for spec in p_list.slice(0, MAX_PALETTE):
+			palette.append(Textures.clean_spec(spec))
+	return func(list: Array, i: int) -> Dictionary:
+		if list.size() > i and _is_num(list[i]) and roundi(list[i]) >= 0 and roundi(list[i]) < palette.size():
+			return palette[roundi(list[i])]
+		return {}
+
+
+# Everything rebuild_rooms builds: rooms, lines, doors, windows, pieces, grounds, ramps, terrain.
+func _load_shapes(data: Dictionary, spec_at: Callable) -> void:
 	var rm_list = data.get("rooms", [])
 	if rm_list is Array:
 		for r in rm_list.slice(0, MAX_ROOMS):
@@ -497,9 +509,10 @@ func load_data(data: Dictionary) -> bool:
 		var t := Terrain.new()
 		if t.load_dict(tr):
 			terrain = t
-	await rebuild_rooms(true)
-	if lg != _load_gen:
-		return false
+
+
+# Sky, spawn point, lighting, lights and sounds.
+func _load_fx(data: Dictionary) -> void:
 	var sk = data.get("sky")
 	set_sky(sk if sk is Dictionary else {})
 	var sp = data.get("spawn")
@@ -530,34 +543,18 @@ func load_data(data: Dictionary) -> bool:
 						float(v["r"]) if _is_num(v.get("r")) else 8.0, float(v["v"]) if _is_num(v.get("v")) else 0.8, str(v.get("on", "")))
 				if sound_idx >= 0 and _is_num(v.get("h")):
 					sounds[sound_idx]["h"] = clampf(float(v["h"]), -MAX_LEVEL, MAX_LEVEL)  # its own height above its level
+
+
+func _load_rest(lg: int, data: Dictionary, spec_at: Callable) -> bool:
+	_load_shapes(data, spec_at)
+	await rebuild_rooms(true)
+	if lg != _load_gen:
+		return false
+	_load_fx(data)
 	var o_list = data.get("props", [])
 	if o_list is Array:
 		for o in o_list:
-			if o is Array and o.size() >= 3 and (Props.KINDS.has(str(o[0])) or Models.is_kind(str(o[0]))) and _is_num(o[1]) and _is_num(o[2]):
-				var rot := float(o[3]) if o.size() >= 4 and _is_num(o[3]) else 0.0
-				var size := float(o[4]) if o.size() >= 5 and _is_num(o[4]) else 1.0
-				var group := maxi(0, int(o[6])) if o.size() >= 7 and _is_num(o[6]) else 0
-				var seed := clampi(int(o[7]), 0, 0x7fffffff) if o.size() >= 8 and _is_num(o[7]) and o[7] >= 0 else -1
-				# No height (or -1): it sits on the ground (the terrain, or a building's floor there).
-				var follow: bool = o.size() < 9 or (_is_num(o[8]) and float(o[8]) < 0.0)
-				var oy := 0.0 if follow else _level(o[8])
-				var blk := int(o[10]) if o.size() >= 11 and _is_num(o[10]) and int(o[10]) in [0, 1] else -1
-				var pid := add_prop(str(o[0]), float(o[1]), float(o[2]), rot, size, spec_at.call(o, 5), group, seed, oy, blk)
-				if pid >= 0 and follow:
-					props[pid]["t"] = true
-				if pid >= 0 and o.size() >= 12 and _is_num(o[11]):
-					set_prop_h(pid, float(o[11]))
-				if pid >= 0 and o.size() >= 14 and _is_num(o[12]) and _is_num(o[13]):
-					set_prop_tilt(pid, float(o[12]), float(o[13]))
-				if pid >= 0 and o.size() >= 16 and _is_num(o[14]) and int(o[14]) > 0:
-					props[pid]["u"] = int(o[14])
-					next_uid = maxi(next_uid, int(o[14]) + 1)
-					if _is_num(o[15]) and int(o[15]) > 0:
-						props[pid]["p"] = int(o[15])
-				if pid >= 0 and o.size() >= 17 and str(o[16]) in ["base", "back", "top"]:
-					props[pid]["m"] = str(o[16])  # an overridden mount side
-				if pid >= 0 and o.size() >= 10 and o[9] is String:
-					props[pid]["name"] = str(o[9]).strip_edges().left(40)
+			prop_ids.append(_load_prop(o, spec_at))
 			await _slice()
 			if lg != _load_gen:
 				return false
@@ -579,6 +576,186 @@ func load_data(data: Dictionary) -> bool:
 	_release_unused_models()
 	_end_load()
 	return true
+
+
+# Builds one object of the scene data; its id, or -1.
+func _load_prop(o, spec_at: Callable) -> int:
+	if not (o is Array and o.size() >= 3 and (Props.KINDS.has(str(o[0])) or Models.is_kind(str(o[0]))) and _is_num(o[1]) and _is_num(o[2])):
+		return -1
+	var rot := float(o[3]) if o.size() >= 4 and _is_num(o[3]) else 0.0
+	var size := float(o[4]) if o.size() >= 5 and _is_num(o[4]) else 1.0
+	var group := maxi(0, int(o[6])) if o.size() >= 7 and _is_num(o[6]) else 0
+	var seed := clampi(int(o[7]), 0, 0x7fffffff) if o.size() >= 8 and _is_num(o[7]) and o[7] >= 0 else -1
+	# No height (or -1): it sits on the ground (the terrain, or a building's floor there).
+	var follow: bool = o.size() < 9 or (_is_num(o[8]) and float(o[8]) < 0.0)
+	var oy := 0.0 if follow else _level(o[8])
+	var blk := int(o[10]) if o.size() >= 11 and _is_num(o[10]) and int(o[10]) in [0, 1] else -1
+	var pid := add_prop(str(o[0]), float(o[1]), float(o[2]), rot, size, spec_at.call(o, 5), group, seed, oy, blk)
+	if pid >= 0 and follow:
+		props[pid]["t"] = true
+	if pid >= 0 and Models.is_kind(str(o[0])) and not spec_at.call(o, 5).is_empty():
+		paint_prop(pid, spec_at.call(o, 5))  # add_prop() leaves models their own look
+	if pid >= 0 and o.size() >= 12 and _is_num(o[11]):
+		set_prop_h(pid, float(o[11]))
+	if pid >= 0 and o.size() >= 14 and _is_num(o[12]) and _is_num(o[13]):
+		set_prop_tilt(pid, float(o[12]), float(o[13]))
+	if pid >= 0 and o.size() >= 16 and _is_num(o[14]) and int(o[14]) > 0:
+		props[pid]["u"] = int(o[14])
+		next_uid = maxi(next_uid, int(o[14]) + 1)
+		if _is_num(o[15]) and int(o[15]) > 0:
+			props[pid]["p"] = int(o[15])
+	if pid >= 0 and o.size() >= 17 and str(o[16]) in ["base", "back", "top"]:
+		props[pid]["m"] = str(o[16])  # an overridden mount side
+	if pid >= 0 and o.size() >= 10 and o[9] is String:
+		props[pid]["name"] = str(o[9]).strip_edges()
+	return pid
+
+
+const TEX_KEYS := {"rooms": ["f", "w", "r"], "lines": ["w"], "pieces": ["f"], "grounds": ["f"], "ramps": ["s"]}
+
+
+# The GM changed the scene that is shown: builds only what differs between the data
+# it was built from and the new data. Doors stay open, and objects that didn't change
+# stay where scripts moved them.
+func apply_data(old: Dictionary, data: Dictionary) -> void:
+	var was := _spec_reader(old)
+	var now := _spec_reader(data)
+	_apply_squares(old, data, was, now)
+	for part in ["rooms", "lines", "doors", "windows", "pieces", "grounds", "ramps", "terrain"]:
+		if _part_text(old, part, was) != _part_text(data, part, now):
+			rooms.clear()
+			grounds.clear()
+			terrain = null
+			doors.clear()
+			door_info.clear()
+			lines.clear()
+			pieces.clear()
+			windows.clear()
+			ramps.clear()
+			_load_shapes(data, now)
+			rebuild_rooms()
+			break
+	for part in ["sky", "spawn", "lighting", "lights", "sounds"]:
+		if JSON.stringify(old.get(part)) != JSON.stringify(data.get(part)):
+			spawn = null
+			lighting = {"on": 0, "amb": "dark"}
+			lights = []
+			sounds = []
+			_load_fx(data)
+			if fx != null:
+				fx.dirty = true
+			break
+	_apply_props(old, data, was, now)
+
+
+# One part of the scene data as text, its texture numbers replaced by the textures.
+func _part_text(data: Dictionary, part: String, spec_at: Callable) -> String:
+	var list = data.get(part)
+	if not list is Array or not TEX_KEYS.has(part):
+		return JSON.stringify(list)
+	var out := []
+	for v in list:
+		if v is Dictionary:
+			v = v.duplicate()
+			for k in TEX_KEYS[part]:
+				if v.get(k) is Array:
+					var specs := []
+					for i in v[k].size():
+						specs.append(spec_at.call(v[k], i))
+					v[k] = specs
+				elif v.has(k):
+					v[k] = spec_at.call([v[k]], 0)
+		out.append(v)
+	return JSON.stringify(out)
+
+
+# Floor squares, walls, roofs and effects on the grid.
+func _apply_squares(old: Dictionary, data: Dictionary, was: Callable, now: Callable) -> void:
+	for part in ["floors", "walls", "roofs", "effects"]:
+		var built: Dictionary = {"floors": floors, "walls": walls, "roofs": roofs, "effects": effects}[part]
+		var a := _squares(old, part, was)
+		var b := _squares(data, part, now)
+		for key in a:
+			if not b.has(key) or b[key]["look"] != a[key]["look"]:
+				_remove(built, key)
+		for key in b:
+			if a.has(key) and a[key]["look"] == b[key]["look"]:
+				continue
+			var v: Array = b[key]["v"]
+			match part:
+				"floors":
+					add_floor(int(v[0]), int(v[1]), now.call(v, 2))
+				"walls":
+					add_wall(float(v[0]), float(v[1]), str(v[2]), now.call(v, 3))
+				"roofs":
+					add_roof(int(v[0]), int(v[1]), now.call(v, 2))
+				"effects":
+					if Effects.SCENE_EFFECTS.has(str(v[2])):
+						add_effect(int(v[0]), int(v[1]), str(v[2]), float(v[3]) if v.size() >= 4 and _is_num(v[3]) else 0.0)
+
+
+# key as in floors / walls / roofs / effects -> {v: the entry, look: what it looks like}.
+func _squares(data: Dictionary, part: String, spec_at: Callable) -> Dictionary:
+	var out := {}
+	var list = data.get(part)
+	if not list is Array:
+		return out
+	for v in list:
+		if not (v is Array and v.size() >= 2 and _is_num(v[0]) and _is_num(v[1])):
+			continue
+		if part == "walls" and v.size() >= 3:
+			out[wall_key(float(v[0]), float(v[1]), str(v[2]))] = {"v": v, "look": Textures.spec_key(spec_at.call(v, 3))}
+		elif part == "effects" and v.size() >= 3:
+			out[effect_key(int(v[0]), int(v[1]), str(v[2]))] = {"v": v, "look": str(v.slice(3))}
+		elif part == "floors" or part == "roofs":
+			out[floor_key(int(v[0]), int(v[1]))] = {"v": v, "look": Textures.spec_key(spec_at.call(v, 2))}
+	return out
+
+
+func _apply_props(old: Dictionary, data: Dictionary, was: Callable, now: Callable) -> void:
+	var a := _prop_texts(old, was)
+	var b := _prop_texts(data, now)
+	if a == b:
+		return
+	var have := {}  # what an object is -> ids that show it already
+	for i in mini(a.size(), prop_ids.size()):
+		have.get_or_add(a[i], []).append(prop_ids[i])
+	var ids := []
+	for text in b:
+		var same: Array = have.get(text, [])
+		ids.append(same.pop_front() if not same.is_empty() else null)
+	for text in have:
+		for id in have[text]:
+			_remove(props, id)
+	for i in ids.size():
+		if ids[i] == null:
+			ids[i] = _load_prop(data["props"][i], now)
+	prop_ids = ids
+	# Only ids that came with the scene count; the ones we made up ourselves could be another object's.
+	var own := {}
+	for i in ids.size():
+		var o: Array = data["props"][i] if data["props"][i] is Array else []
+		if o.size() >= 15 and _is_num(o[14]) and int(o[14]) > 0:
+			own[ids[i]] = true
+	for id in props:
+		if not own.has(id):
+			props[id]["u"] = -1
+	relink_props()
+	_settle_props()
+	if fx != null:
+		fx.dirty = true
+
+
+func _prop_texts(data: Dictionary, spec_at: Callable) -> Array:
+	var out := []
+	var list = data.get("props")
+	if list is Array:
+		for o in list:
+			if o is Array and o.size() > 5:
+				o = o.duplicate()
+				o[5] = spec_at.call(o, 5)
+			out.append(JSON.stringify(o))
+	return out
 
 
 # A scene was loaded: cached models it doesn't use are freed (models.gd), and

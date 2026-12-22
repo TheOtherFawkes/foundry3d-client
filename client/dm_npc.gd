@@ -143,12 +143,9 @@ func place_message(p: Vector3, rot: float, level: float) -> Dictionary:
 
 func _update_button() -> void:
 	var st: Dictionary = scene_state.call() if scene_state.is_valid() else {}
-	if bool(st.get("shown", false)):
-		_create.text = "Create and place"
-	else:
-		_create.text = "Show scene, create and place"
-		_status.text = "NPCs live in the scene the players see. Creating one also saves '%s' and shows it to the players." % str(st.get("name", "")) \
-				if str(st.get("name", "")) != "" else "Name and save the scene first (top bar): NPCs live in the scene the players see."
+	_create.text = "Create and place"
+	if str(st.get("name", "")) == "":
+		_status.text = "Name and save the scene first (File > Save as...): NPCs belong to the scene you are viewing."
 
 
 func _on_create() -> void:
@@ -163,11 +160,9 @@ func _on_create() -> void:
 		send.call({"type": "char-options", "npc": true})
 		return
 	var st: Dictionary = scene_state.call() if scene_state.is_valid() else {}
-	if not bool(st.get("shown", false)):
-		if str(st.get("name", "")) == "":
-			_status.text = "Save the scene first (File > Save as...)."
-			return
-		show_scene.call()  # the bot saves and shows it before it makes the NPC
+	if str(st.get("name", "")) == "":
+		_status.text = "Save the scene first (File > Save as...)."
+		return
 	_waiting = true
 	_status.text = "Making %s in Foundry..." % n
 	send.call({"type": "npc-new", "name": n, "actorType": str(_types[_type.selected].get("id", "")),

@@ -223,9 +223,16 @@ async function foundryLong(fn, arg, ms) {
 // The asset library players download from (library.js).
 const library = new Library(config.foundryUrl, (arg) => foundryLong(F.uploadLibraryFile, arg, 300000));
 
+// Things that happen in a scene: each says which one, so a client looking at
+// another scene leaves it out (client/main.gd SCENE_ONLY).
+const SCENE_EVENTS = new Set(["path", "enemy-path", "teleport", "attack-result", "enemy-attack-result", "door-state", "door-states",
+  "use-spots", "loot", "world-props", "world-prop", "prop-move", "prop-moves",
+  "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]);
+
 // Send a message to the clients through Foundry. `to` is a user id, or "all".
 function send(data) {
   if (!page) return;
+  if (SCENE_EVENTS.has(data.type) && data.scene === undefined) data = { ...data, scene: shownName() };
   page
     .evaluate(([event, d]) => game.socket.emit(event, d), [MODULE_EVENT, data])
     .catch((e) => console.error("Could not send to clients: " + e.message));
@@ -276,9 +283,10 @@ const LIGHT_NAMES = ["dark", "dim", "bright"];
 // Who is lit and who sees whom. raw comes from the client that saw the scene:
 // {a: attacker's light 0-2, b: target's, los: no wall between, dist: squares}.
 // Vision is Foundry's (token sight / detection modes, see foundry.js visionOf).
-function lightInfo(raw, attackerVision, targetVision) {
+// lighting: whether their scene uses lighting.
+function lightInfo(raw, attackerVision, targetVision, lighting) {
   const r = raw && typeof raw === "object" ? raw : {};
-  const lvl = (v) => (shownLighting ? Math.max(0, Math.min(2, Math.round(Number(v)))) || 0 : 2);
+  const lvl = (v) => (lighting ? Math.max(0, Math.min(2, Math.round(Number(v)))) || 0 : 2);
   const a = lvl(r.a), b = lvl(r.b);
   const los = r.los !== false;
   const dist = Number.isFinite(Number(r.dist)) ? Math.max(0, Number(r.dist)) : 1;
@@ -301,7 +309,7 @@ function lightInfo(raw, attackerVision, targetVision) {
   if (a === 0) add("attackerInDark", "attacker in darkness");
   if (b === 0) add("targetInDark", "target in darkness");
   return {
-    lighting: shownLighting, los, distance: Math.round(dist * 100) / 100,
+    lighting, los, distance: Math.round(dist * 100) / 100,
     attacker: { light: LIGHT_NAMES[a], sees: aSees }, target: { light: LIGHT_NAMES[b], sees: bSees },
     drMod, note: notes.length ? "Light: " + notes.join(", ") : "",
   };
@@ -343,43 +351,239 @@ try {
   // no scene shown yet
 }
 
-// Doors of the shown scene: key "x,z" -> { kind, lock, name }; open ones in doorOpen.
-// The key matches the clients' (two decimals).
-let shownDoors = new Map();
-const doorOpen = new Set();
+// What goes on in one scene. Every scene that players are on, or a GM looks at, has
+// its own, so nothing that happens in one touches another.
+// doors: key -> { kind, lock, name, x, z, y }; the keys match the clients' (two decimals).
+function newState(name) {
+  return {
+    name, doors: new Map(), doorOpen: new Set(),
+    lockChanged: new Map(), // door key -> locked, as scripts left it (until the scene is shown anew)
+    spawn: null,            // where players start: [x, z, level], or null
+    lighting: false,        // the scene uses lighting (else everything counts as bright)
+    props: [],              // its objects (names for MOVE / PATROL)
+    worldProps: [],         // objects that scripts placed (PLACE), until it is shown anew
+    spawned: 0,             // enemies SPAWNed by scripts
+    logic: { triggers: [], checkpoints: new Map() }, // runtime form of its triggers and checkpoints
+    zones: new Map(),       // entity key -> Set of trigger ids it stands in
+    fired: new Set(),       // "triggerId" or "triggerId|entityKey" for ONCE / ONCE EACH
+    movers: new Map(),      // name (lower case) -> token object of the running loop
+    moverGen: 0,
+    propPos: new Map(),     // object name (lower case) -> [name, x, z, facing] after scripted moves
+    // Live editing: the scene as players have it, and what the GM's client last sent.
+    scene: null, version: 0, // cleaned scene; the version goes up with every change
+    cleanLogic: null, logicText: "",
+    raw: null, rawId: "",   // {scene, logic} as sent, and that upload's id (the next change builds on it)
+    dirty: false, logicDirty: false, saving: null, // still to be stored in Foundry
+  };
+}
+
+// Puts a scene file (and its triggers) into its state.
+function fillState(sc, file, clean) {
+  sc.scene = cleanScene(file);
+  const { version, ...rest } = file;
+  // -1: players have the file, and it isn't exactly this scene, so a change can't build on it (they fetch it again).
+  sc.version = Object.keys(diffScene(rest, sc.scene)).length ? -1 : Number(version) || 0;
+  sc.cleanLogic = clean;
+  sc.logicText = JSON.stringify(clean);
+  applyScene(sc, sc.scene);
+  setLogic(sc, clean);
+}
+
+// What differs between two scenes, key by key: a new value ({set}), a removed key
+// ({del}) or, for a list, the part that changed ({at, cut, add}).
+function diffScene(a, b) {
+  const patch = {};
+  for (const k of Object.keys(b)) {
+    if (!(k in a)) { patch[k] = { set: b[k] }; continue; }
+    if (!Array.isArray(a[k]) || !Array.isArray(b[k])) {
+      if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) patch[k] = { set: b[k] };
+      continue;
+    }
+    const x = a[k].map((v) => JSON.stringify(v)), y = b[k].map((v) => JSON.stringify(v));
+    let at = 0, end = 0;
+    const least = Math.min(x.length, y.length);
+    while (at < least && x[at] === y[at]) at++;
+    while (end < least - at && x[x.length - 1 - end] === y[y.length - 1 - end]) end++;
+    if (at + end < Math.max(x.length, y.length)) patch[k] = { at, cut: x.length - at - end, add: b[k].slice(at, y.length - end) };
+  }
+  for (const k of Object.keys(a)) if (!(k in b)) patch[k] = { del: 1 };
+  return patch;
+}
+
+function applyPatch(a, patch) {
+  const out = { ...a };
+  for (const [k, p] of Object.entries(patch || {})) {
+    if (p.set !== undefined) out[k] = p.set;
+    else if (p.del) delete out[k];
+    else {
+      const list = Array.isArray(out[k]) ? out[k] : [];
+      out[k] = list.slice(0, p.at).concat(p.add || [], list.slice(p.at + p.cut));
+    }
+  }
+  return out;
+}
+
+// The GM changed a scene: its state takes over what is new, and players on it get
+// just that ("scene-patch"). Open doors, sprung traps, running scripts and movers go
+// on. Returns the triggers' errors when those changed, else null. Not stored yet.
+function changeScene(sc, raw) {
+  const scene = cleanScene(raw.scene);
+  const { logic, errors } = T.cleanLogic(raw.logic, knownKinds());
+  const old = sc.scene || {};
+  const patch = diffScene(old, scene);
+  if (patch.doors) {
+    // A lock the GM changed wins over what scripts did.
+    const was = new Map((old.doors || []).map((d) => [doorKey(d[0], d[1], d[5]), !!d[3]]));
+    for (const d of scene.doors) {
+      const key = doorKey(d[0], d[1], d[5]);
+      if (was.has(key) && was.get(key) !== !!d[3]) sc.lockChanged.delete(key);
+    }
+  }
+  if (patch.props) {
+    // An object the GM changed stands where they put it, not where a script moved it.
+    const text = (list, low) => JSON.stringify((list || []).find((o) => typeof o[9] === "string" && o[9].toLowerCase() === low));
+    for (const low of [...sc.propPos.keys()]) if (text(old.props, low) !== text(scene.props, low)) sc.propPos.delete(low);
+  }
+  applyScene(sc, scene);
+  sc.scene = scene;
+  const from = sc.version;
+  if (Object.keys(patch).length) {
+    sc.version = Math.max(Date.now(), from + 1);
+    sc.dirty = true;
+    if ([...sessions.values(), ...possessed.values()].some((s) => s.scene === sc.name)) {
+      // Foundry's socket takes 4 MB per message at the clients: more than that, and they fetch the scene again.
+      const fits = JSON.stringify(patch).length < 3000000;
+      send({ to: "all", type: "scene-patch", scene: sc.name, from, version: sc.version, patch: fits ? patch : null });
+    }
+  }
+  const logicText = JSON.stringify(logic);
+  if (logicText === sc.logicText) return null;
+  sc.cleanLogic = logic;
+  sc.logicText = logicText;
+  setLogic(sc, logic, true);
+  sc.dirty = sc.logicDirty = true;
+  send(useSpotsMessage("all", sc));
+  return errors;
+}
+
+// Stores a changed scene in Foundry; its triggers apart, where players can't read them.
+async function storeScene(sc) {
+  const version = sc.version;
+  const fileName = sc.name;
+  const logic = sc.logicDirty ? sc.cleanLogic : null;
+  sc.dirty = sc.logicDirty = false;
+  try {
+    const json = JSON.stringify({ ...sc.scene, version });
+    if (json.length > MAX_SCENE_BYTES) throw new Error(`That scene is too big to save (${MAX_SCENE_BYTES / 1048576} MB at most).`);
+    // A big scene takes a while to store: the longer time limit that uploads use.
+    await foundryLong(F.saveScene, { fileName, json }, 300000);
+    if (logic) await foundry(F.saveLogic, { fileName, logic });
+    try {
+      fs.mkdirSync(localScenesDir, { recursive: true });
+      fs.writeFileSync(path.join(localScenesDir, fileName + ".json"), json);
+    } catch (e) {
+      console.warn("Saved in Foundry, but the local copy failed: " + e.message);
+    }
+  } catch (e) {
+    sc.dirty = true;
+    if (logic) sc.logicDirty = true;
+    throw e;
+  }
+  if (currentScene && currentScene.name === fileName) {
+    currentScene.version = String(version);
+    rememberCurrentScene();
+  }
+}
+
+// Waits until everything changed in this scene is stored.
+async function flushScene(name) {
+  const sc = states.get(name);
+  while (sc && (sc.saving || sc.dirty)) {
+    if (!sc.saving) sc.saving = storeScene(sc).finally(() => { sc.saving = null; });
+    await sc.saving;
+  }
+}
+
+// A change from the GM's client: a patch on what it sent last, or the whole scene.
+async function liveUpdate(from, name, id, data) {
+  const answer = (more) => send({ to: from, type: "scene-live", uploadId: id, ...more });
+  try {
+    const fileName = sceneFileName(name);
+    const sc = await stateOf(fileName);
+    if (data.patch && (!sc.raw || sc.rawId !== String(data.base))) return answer({ resend: true });
+    const raw = data.patch
+      ? { scene: applyPatch(sc.raw.scene, data.patch.scene), logic: data.patch.logic || sc.raw.logic }
+      : { scene: data.scene, logic: data.logic };
+    const errors = changeScene(sc, raw);
+    sc.raw = raw;
+    sc.rawId = id;
+    answer(errors ? { errors } : {});
+    const stored = (more) => send({ to: from, type: "scene-stored", name: fileName, uploadId: id, ...more });
+    flushScene(fileName).then(() => stored({}), (e) => stored({ error: e.message }));
+  } catch (e) {
+    console.error("Live change failed: " + e.message);
+    answer({ error: e.message });
+  }
+}
+const states = new Map(); // scene name -> its state
+const stateLoads = new Map(); // scene name -> Promise, while it is read from Foundry
+// The state as far as it is known here (an unknown scene has nothing going on).
+const stateNow = (name) => states.get(name) || newState(name);
+
+// The state of a saved scene, read from Foundry the first time.
+function stateOf(name) {
+  if (!name || states.has(name)) return Promise.resolve(stateNow(name));
+  if (!stateLoads.has(name)) {
+    stateLoads.set(name, (async () => {
+      const file = await foundry(F.loadScene, { fileName: name });
+      const clean = T.cleanLogic(await foundry(F.loadLogic, { fileName: name })).logic;
+      if (!states.has(name)) {
+        const sc = newState(name);
+        fillState(sc, file, clean);
+        states.set(name, sc);
+      }
+      return states.get(name);
+    })().finally(() => stateLoads.delete(name)));
+  }
+  return stateLoads.get(name);
+}
+
+// Whether players are on a scene: only there do triggers run.
+const isLive = (name) => !!name && (name === shownName() || [...sessions.values()].some((s) => s.scene === name));
+
+// Nobody plays there any more: its scripts and scripted movement stop.
+function restScene(sc) {
+  if (isLive(sc.name)) return;
+  stopMovers(sc);
+  sc.logic = { ...sc.logic }; // running scripts notice and stop (runBlock)
+}
 // "x,z,y" with two decimals, the level included so doors stacked on levels differ.
 const doorKey = (x, z, y) => (x + 0).toFixed(2) + "," + (z + 0).toFixed(2) + "," + ((y || 0) + 0).toFixed(2);
 
-const lockChanged = new Map(); // door key -> locked, as scripts left it (until another scene is shown)
-
-let shownSpawn = null; // the shown scene's spawn point [x, z, level], or null
 const shownName = () => (currentScene ? currentScene.name : "");
+// The scene a GM's message is about (the one they view); without one, the players' scene.
+const sceneOf = (msg) => (typeof msg.scene !== "string" ? shownName() : msg.scene ? sceneFileName(msg.scene) : "");
 
-let shownLighting = false; // the shown scene uses lighting (else everything counts as bright)
-let shownProps = [];        // the shown scene's objects (names for MOVE / PATROL)
-
-function setShownDoors(scene) {
-  shownSpawn = scene && Array.isArray(scene.spawn) ? scene.spawn : null;
-  shownLighting = !!(scene && scene.lighting && scene.lighting.on);
-  shownProps = scene && Array.isArray(scene.props) ? scene.props : [];
-  shownDoors = new Map();
+// The parts of a scene file its state needs. Open doors stay open where they still exist.
+function applyScene(sc, scene) {
+  sc.spawn = scene && Array.isArray(scene.spawn) ? scene.spawn : null;
+  sc.lighting = !!(scene && scene.lighting && scene.lighting.on);
+  sc.props = scene && Array.isArray(scene.props) ? scene.props : [];
+  sc.doors = new Map();
   for (const d of (scene && scene.doors) || []) {
     const key = doorKey(d[0], d[1], d[5]);
-    shownDoors.set(key, { kind: d[2] || 0, lock: lockChanged.has(key) ? lockChanged.get(key) : !!d[3], name: d[4] || "", x: d[0], z: d[1], y: d[5] || 0 });
+    sc.doors.set(key, { kind: d[2] || 0, lock: sc.lockChanged.has(key) ? sc.lockChanged.get(key) : !!d[3], name: d[4] || "", x: d[0], z: d[1], y: d[5] || 0 });
   }
-  for (const k of [...doorOpen]) if (!shownDoors.has(k)) doorOpen.delete(k);
+  for (const k of [...sc.doorOpen]) if (!sc.doors.has(k)) sc.doorOpen.delete(k);
 }
 
 // Every real door (not a doorway) with that name; doors may share a name (double doors).
-function doorsNamed(name) {
+function doorsNamed(sc, name) {
   const n = String(name || "").toLowerCase();
-  return [...shownDoors].filter(([, d]) => d.kind > 0 && d.name.toLowerCase() === n).map(([key, d]) => ({ key, d }));
+  return [...sc.doors].filter(([, d]) => d.kind > 0 && d.name.toLowerCase() === n).map(([key, d]) => ({ key, d }));
 }
 
-// Objects that scripts placed in the shown scene (PLACE): gone when another scene is shown.
-let worldProps = [];
-let spawnedCount = 0; // enemies SPAWNed by scripts in the shown scene
-const MAX_SPAWNED = 200;
+const MAX_SPAWNED = Infinity;
 const usesRunning = new Set(); // "triggerId|userId" while a USES trigger runs for that player
 const MAX_WORLD_PROPS = 300;
 // Object kinds the clients know (client/props.gd KINDS); keep in step when adding objects.
@@ -389,14 +593,24 @@ const PROP_KINDS = ["table", "chair", "stool", "bench", "bed", "chest", "barrel"
   "torch", "candles", "lantern", "campfire"];
 const knownKinds = () => ({ enemies: Object.keys(ENEMY_TYPES), objects: PROP_KINDS });
 
-function doorStatesMessage(to) {
-  return { to, type: "door-states", open: [...doorOpen] };
+function doorStatesMessage(to, sc) {
+  return { to, type: "door-states", scene: sc.name, open: [...sc.doorOpen] };
 }
 
-function setDoor(key, open) {
-  if (open) doorOpen.add(key);
-  else doorOpen.delete(key);
-  send({ to: "all", type: "door-state", key, open });
+function setDoor(sc, key, open) {
+  if (open) sc.doorOpen.add(key);
+  else sc.doorOpen.delete(key);
+  send({ to: "all", type: "door-state", scene: sc.name, key, open });
+}
+
+// How things stand in a scene, for one who just came to look at it (or "all" on it).
+async function sendSceneState(to, sc) {
+  send(doorStatesMessage(to, sc));
+  send({ to, type: "world-props", scene: sc.name, props: sc.worldProps });
+  send({ to, type: "prop-moves", scene: sc.name, list: propMoveList(sc) });
+  send(useSpotsMessage(to, sc));
+  send(lootMessage(to, sc.name, await lootOf(sc.name).catch(() => [])));
+  send(turnStateMessage(to, sc.name));
 }
 
 function loadSceneMessage(to) {
@@ -699,9 +913,10 @@ function cleanScene(scene) {
 // mid-fight they join the turn order.
 async function placeEnemies(list) {
   const newIds = (await contentLocked(() => foundry(F.enemyPlace, { sceneId: syncSceneId, list, types: ENEMY_TYPES }))) || [];
-  newIds.forEach((id, i) => list[i] && zoneUpdate(enemyKey(id), list[i].x, list[i].z, null));
-  if (turn) {
+  newIds.forEach((id, i) => list[i] && zoneUpdate(stateNow(list[i].scene), enemyKey(id), list[i].x, list[i].z, null));
+  if (list.length > 0 && fights.has(list[0].scene)) {
     await withTurnLock(async () => {
+      const turn = fights.get(list[0].scene);
       if (!turn) return;
       for (const tokenId of newIds) {
         await foundry(F.combatAdd, { combatId: turn.combatId, sceneId: syncSceneId, tokenId });
@@ -709,7 +924,7 @@ async function placeEnemies(list) {
       const st = await foundry(F.combatState, { combatId: turn.combatId });
       if (st) turn.order = st.order;
     }).catch((e) => console.warn("Could not add enemies to the turn order: " + e.message));
-    broadcastTurn();
+    broadcastTurn(list[0].scene);
   }
   await broadcastPositions();
   return newIds;
@@ -717,9 +932,9 @@ async function placeEnemies(list) {
 
 // ---------- Content browser helpers ----------
 const ACTOR_TYPE = /^actor:[A-Za-z0-9]{16}$/;
-const MAX_LOOT = 200;
+const MAX_LOOT = Infinity;
 const MAX_MESSAGE = 50000; // bytes; Godot reads at most 64 KB per message
-let sceneLoot = []; // items lying in the shown scene: {id, ref, name, count, x, z, y, look}
+// Items lying in a scene: {id, ref, name, count, x, z, y, look} (lootOf).
 let nextLootId = 1;
 
 // Imports and folder creation run one at a time (two GMs at once would duplicate them).
@@ -748,27 +963,44 @@ function cleanText(t, max, multiline) {
   return typeof t === "string" ? t.replace(re, "").trim().slice(0, max) : "";
 }
 
-function lootMessage(to) {
-  return { to, type: "loot", items: sceneLoot.map(({ id, name, count, x, z, y, look }) => ({ id, name, count, x, z, y, look })) };
+// shown: these lie in the players' scene (else in one that only a GM views).
+function lootMessage(to, scene, list) {
+  return { to, type: "loot", scene, shown: scene === shownName(),
+    items: list.map(({ id, name, count, x, z, y, look }) => ({ id, name, count, x, z, y, look })) };
 }
 
-async function lootChanged() {
-  send(lootMessage("all"));
-  if (currentScene) {
-    await foundry(F.saveLoot, { fileName: currentScene.name, loot: sceneLoot }).catch((e) => console.warn("Could not save the scene's items: " + e.message));
+// Every scene's items, read from Foundry once.
+const lootLists = new Map(); // scene name -> Promise of its list
+function lootOf(name) {
+  if (!lootLists.has(name)) {
+    const list = readLoot(name);
+    list.catch(() => lootLists.delete(name)); // not read: the next one asks again
+    lootLists.set(name, list);
   }
+  return lootLists.get(name);
 }
 
-async function loadLoot() {
-  sceneLoot = [];
-  if (!currentScene) return;
-  const raw = await foundry(F.loadLoot, { fileName: currentScene.name }).catch(() => []);
+async function lootChanged(name) {
+  if (!name) return;
+  const list = await lootOf(name);
+  if (isLive(name)) {
+    send(lootMessage("all", name, list));
+  } else {
+    for (const [gm, d] of dms) if (d.view === name) send(lootMessage(gm, name, list));
+  }
+  await foundry(F.saveLoot, { fileName: name, loot: list }).catch((e) => console.warn("Could not save the scene's items: " + e.message));
+}
+
+async function readLoot(fileName) {
+  const list = [];
+  const raw = await foundry(F.loadLoot, { fileName });
   for (const l of (Array.isArray(raw) ? raw : []).slice(0, MAX_LOOT)) {
     const ref = cleanRef(l && l.ref);
     if (!ref || !Number.isFinite(l.x) || !Number.isFinite(l.z)) continue;
-    sceneLoot.push({ id: String(nextLootId++), ref, name: cleanText(l.name, 40) || "Item", count: Math.max(1, Math.min(99, Math.round(Number(l.count) || 1))),
+    list.push({ id: String(nextLootId++), ref, name: cleanText(l.name, 40) || "Item", count: Math.max(1, Math.round(Number(l.count) || 1)),
       x: l.x, z: l.z, y: Number.isFinite(l.y) ? l.y : 0, look: PROP_KINDS.includes(l.look) ? l.look : "chest" });
   }
+  return list;
 }
 
 // Gives a player an item (content browser ref) and tells them.
@@ -785,13 +1017,13 @@ async function giveTo(userId, s, ref, count, label) {
 // checkpoint they reached, else the scene's spawn point, else their token.
 // fallbacks: the later choices, for the client to use if the spot turns out
 // to be inside a wall or off the floor once the scene has loaded.
-function startSpot(j) {
-  const name = shownName();
+function startSpot(j, sc) {
+  const name = sc.name;
   const mine = (p) => name && p && typeof p === "object" && p.scene === name && Number.isFinite(p.x) && Number.isFinite(p.z)
     ? { x: p.x, z: p.z, y: Number.isFinite(p.y) ? p.y : 0 } : null;
   const spot = mine(j.spot);
   const cp = mine(j.checkpoint);
-  const spawn = shownSpawn ? { x: shownSpawn[0], z: shownSpawn[1], y: shownSpawn[2] || 0 } : null;
+  const spawn = sc.spawn ? { x: sc.spawn[0], z: sc.spawn[1], y: sc.spawn[2] || 0 } : null;
   const order = [spot, cp, spawn].filter(Boolean);
   const checkpointName = cp && j.checkpoint ? String(j.checkpoint.name || "") : "";
   if (order.length === 0) return { pos: { ...j.position, y: 0 }, fallbacks: [], moved: false, checkpointName };
@@ -799,8 +1031,8 @@ function startSpot(j) {
 }
 
 // The checkpoint (fast-travel point) within a square of p, if any.
-function checkpointAt(x, z, y) {
-  for (const c of logic.checkpoints.values()) {
+function checkpointAt(sc, x, z, y) {
+  for (const c of sc.logic.checkpoints.values()) {
     if (Math.hypot(c.x - x, c.z - z) <= 1 && Math.abs((c.y || 0) - (y || 0)) < 1.5) return c;
   }
   return null;
@@ -810,7 +1042,7 @@ function checkpointAt(x, z, y) {
 function reachCheckpoint(s, c) {
   if (!c || s.checkpointName === c.name) return;
   s.checkpointName = c.name;
-  foundry(F.setCheckpoint, { actorId: s.actorId, cp: { x: c.x, z: c.z, y: c.y || 0, scene: shownName(), name: c.name } })
+  foundry(F.setCheckpoint, { actorId: s.actorId, cp: { x: c.x, z: c.z, y: c.y || 0, scene: s.scene, name: c.name } })
     .catch((e) => console.warn("Could not store the checkpoint: " + e.message));
 }
 
@@ -851,9 +1083,10 @@ function onMessage(data) {
 // "character-changed" (they made or picked another character in the game).
 async function joinPlayer(from, replyType) {
   const j = await lockedJoin(from);
-  const start = startSpot(j);
+  const sc = await stateOf(shownName()).catch(() => newState(shownName()));
+  const start = startSpot(j, sc);
   if (start.moved) {
-    await foundry(F.moveToken, { scene: shownName(), sceneId: j.sceneId, tokenId: j.tokenId, x: start.pos.x, z: start.pos.z, y: start.pos.y })
+    await foundry(F.moveToken, { scene: sc.name, sceneId: j.sceneId, tokenId: j.tokenId, x: start.pos.x, z: start.pos.z, y: start.pos.y })
       .catch((e) => console.warn("Could not move the token to its start: " + e.message));
   }
   j.position = start.pos;
@@ -861,40 +1094,39 @@ async function joinPlayer(from, replyType) {
   j.checkpointName = start.checkpointName;
   if (!j.vision) j.vision = { mode: "basic", range: 0, senses: 0 };
   j.look = cleanLook(await foundry(F.getLook, { actorId: j.actorId }).catch(() => null));
+  j.scene = shownName(); // the scene this player is on
   sessions.set(from, j);
-  zoneUpdate(playerKey(from), j.position ? j.position.x : 0, j.position ? j.position.z : 0, null);
+  zoneUpdate(stateNow(j.scene), playerKey(from), j.position ? j.position.x : 0, j.position ? j.position.z : 0, null);
   console.log("Player joined as " + j.character.name);
   send({ to: from, type: replyType, character: j.character, position: j.position, fallbacks: start.fallbacks,
     vision: j.vision || null, light: j.light || null });
-  send({ to: from, type: "prop-moves", list: propMoveList() });
   // Everyone sees how the newcomer looks; the newcomer gets everyone else's looks.
   send({ to: "all", type: "look", userId: from, look: j.look });
   send({ to: from, type: "looks", list: [...sessions].filter(([id]) => id !== from).map(([userId, s]) => ({ userId, look: s.look || null })) });
   if (currentScene) {
+    await flushScene(j.scene).catch(() => {}); // the file they fetch has the GM's latest changes
     send(loadSceneMessage(from));
-    send(doorStatesMessage(from));
-    send({ to: from, type: "world-props", props: worldProps });
-    send(useSpotsMessage(from));
-    send(lootMessage(from));
+    await sendSceneState(from, stateNow(j.scene));
   }
-  if (turn) {
+  if (turnIn(j.scene)) {
     // Joining mid-fight: add them to the order.
     await withTurnLock(async () => {
+      const turn = turnIn(j.scene);
       if (!turn) return;
       await foundry(F.combatAdd, { combatId: turn.combatId, sceneId: j.sceneId, tokenId: j.tokenId });
       const st = await foundry(F.combatState, { combatId: turn.combatId });
       if (st) turn.order = st.order;
     }).catch(() => {});
-    broadcastTurn();
+    broadcastTurn(j.scene);
   } else {
-    send(turnStateMessage(from));
+    send(turnStateMessage(from, j.scene));
   }
 }
 
 // Makes or picks a character for a player in the game: the old one leaves the
 // sync scene (token hidden, last steps written) and the new one joins.
 async function switchCharacter(from, change) {
-  if (turn) throw new Error("Characters can't be switched during turn-based mode.");
+  if (turnOf(from)) throw new Error("Characters can't be switched during turn-based mode.");
   for (const p of possessed.values()) {
     if (p.ownerId === from) throw new Error("The GM is playing your character right now.");
   }
@@ -903,7 +1135,7 @@ async function switchCharacter(from, change) {
   if (old) {
     await flushMoves();
     sessions.delete(from);
-    zoneState.delete(playerKey(from));
+    stateNow(old.scene).zones.delete(playerKey(from));
     teleportedAt.delete(from);
     if (old.actorId !== result.id) await foundry(F.hideToken, { sceneId: old.sceneId, tokenId: old.tokenId }).catch(() => {});
   }
@@ -940,16 +1172,9 @@ async function handle(from, msg) {
           // Gamemaster users get the DM layer: no character or token.
           dms.set(from, { name: info.name });
           console.log("DM joined: " + info.name);
-          send({ to: from, type: "joined", role: "dm", name: info.name });
-          if (currentScene) {
-            send(doorStatesMessage(from));
-            send({ to: from, type: "world-props", props: worldProps });
-            send(useSpotsMessage(from));
-            send(lootMessage(from));
-          }
+          send({ to: from, type: "joined", role: "dm", name: info.name }); // what goes on in a scene comes with "scene-view"
           send({ to: from, type: "looks", list: [...sessions].map(([userId, s]) => ({ userId, look: s.look || null })) });
-          send(turnStateMessage(from));
-          send({ to: from, type: "prop-moves", list: propMoveList() });
+          send({ to: from, type: "turn-state", active: false });
           break;
         }
         await joinPlayer(from, "joined");
@@ -960,6 +1185,8 @@ async function handle(from, msg) {
         if (!s) throw new Error("Join first.");
         const x = Number(msg.x), z = Number(msg.z);
         if (!Number.isFinite(x) || !Number.isFinite(z)) throw new Error("Bad position.");
+        if (typeof msg.scene === "string" && msg.scene !== s.scene) break; // a step from the scene they just left
+        const sc = stateNow(s.scene);
         if (!mayMove(from)) break; // not their turn: their character stays put
         if (teleportedAt.has(from) && Date.now() - teleportedAt.get(from) < 600) break; // steps from before a jump
         // The client records its path 10 times a second and sends it 5 times a second.
@@ -975,8 +1202,8 @@ async function handle(from, msg) {
             : Number.isFinite(p[2]) ? p.slice(0, 3) : p.slice(0, 2)).map((n) => Math.round(n * 100) / 100));
         if (points.length > 0) {
           // A possessed enemy walks the enemy way; a character the player way.
-          if (s.enemy) send({ to: "all", type: "enemy-path", id: s.tokenId, points: points.map((p) => [p[0], p[1]]) });
-          else send({ to: "all", type: "path", userId: s.ownerId || from, points });
+          if (s.enemy) send({ to: "all", type: "enemy-path", scene: sc.name, id: s.tokenId, points: points.map((p) => [p[0], p[1]]) });
+          else send({ to: "all", type: "path", scene: sc.name, userId: s.ownerId || from, points });
         }
         const y = Number.isFinite(Number(msg.y)) ? Math.max(0, Number(msg.y)) : undefined;
         const last = points.length > 0 ? points[points.length - 1] : null;
@@ -985,7 +1212,7 @@ async function handle(from, msg) {
         s.at = { x, z, y }; // last known spot, for USES triggers and SPAWN/PLACE at the player
         const owner = s.ownerId ? sessions.get(s.ownerId) : null;
         if (owner) owner.at = s.at; // the GM walks a joined player's character
-        if (!s.enemy) reachCheckpoint(owner || s, checkpointAt(x, z, y));
+        if (!s.enemy) reachCheckpoint(owner || s, checkpointAt(sc, x, z, y));
         // Every recorded step counts, so a quick dash can't skip over a trigger.
         const who = whoOf(from, s);
         const key = actorKey(from, s);
@@ -993,7 +1220,7 @@ async function handle(from, msg) {
         const jumped = teleportedAt.get(from);
         for (const p of points.concat([[x, z]])) {
           if (teleportedAt.get(from) !== jumped) break;
-          zoneUpdate(key, p[0], p[1], who);
+          zoneUpdate(sc, key, p[0], p[1], who);
         }
         break;
       }
@@ -1001,7 +1228,7 @@ async function handle(from, msg) {
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
         if (!mayAct(from)) throw new Error("Wait for your turn.");
-        const lt = msg.light && typeof msg.light === "object" ? lightInfo({ a: msg.light.a, b: msg.light.a, los: true, dist: 0 }, s.vision, s.vision) : null;
+        const lt = msg.light && typeof msg.light === "object" ? lightInfo({ a: msg.light.a, b: msg.light.a, los: true, dist: 0 }, s.vision, s.vision, stateNow(s.scene).lighting) : null;
         const r = await foundry(F.rollAbility, { ...actorRef(s), ability: String(msg.ability),
           light: lt ? { lighting: lt.lighting, self: { light: lt.attacker.light } } : null });
         send({ to: from, type: "roll", ...r });
@@ -1023,29 +1250,13 @@ async function handle(from, msg) {
       case "scene-save": {
         requireDm(from);
         const fileName = sceneFileName(msg.name);
-        const json = JSON.stringify(cleanScene(msg.scene));
-        if (json.length > MAX_SCENE_BYTES) throw new Error(`That scene is too big to save (${MAX_SCENE_BYTES / 1048576} MB at most).`);
-        // Triggers and checkpoints are stored apart from the scene, where players can't read them.
-        const { logic, errors } = T.cleanLogic(msg.logic, knownKinds());
-        if (JSON.stringify(logic).length > MAX_SCENE_BYTES) throw new Error("That scene's triggers are too big to save.");
-        // A big scene takes a while to store: the longer time limit that uploads use.
-        await foundryLong(F.saveScene, { fileName, json }, 300000);
-        await foundry(F.saveLogic, { fileName, logic });
-        try {
-          fs.mkdirSync(localScenesDir, { recursive: true });
-          fs.writeFileSync(path.join(localScenesDir, fileName + ".json"), json);
-        } catch (e) {
-          console.warn("Saved in Foundry, but the local copy failed: " + e.message);
-        }
-        // Re-saving the shown scene gives it a new version, so players who join
-        // later never mix up the old and new layout under one version.
-        if (currentScene && currentScene.name === fileName) {
-          currentScene.version = String(Date.now());
-          rememberCurrentScene();
-          setLogic(logic);
-          lockChanged.clear(); // the DM's saved locks win over what scripts did
-          setShownDoors(JSON.parse(json)); // open doors stay open where they still exist
-        }
+        // Under a new name (New, Save as) or in place of a saved scene.
+        const sc = states.get(fileName) || newState(fileName);
+        const errors = changeScene(sc, { scene: msg.scene, logic: msg.logic }) || [];
+        states.set(fileName, sc);
+        sc.raw = null;
+        sc.dirty = sc.logicDirty = true;
+        await flushScene(fileName);
         console.log("Scene saved: " + fileName);
         send({ to: from, type: "scene-saved", name: fileName, errors, uploadId: String(msg.uploadId || "") });
         break;
@@ -1064,39 +1275,67 @@ async function handle(from, msg) {
         requireDm(from);
         const fileName = sceneFileName(msg.name);
         // Make sure Foundry really has the file before telling players to fetch it.
-        const shownScene = cleanScene(await foundry(F.loadScene, { fileName }));
-        doorOpen.clear(); // a newly shown scene starts with every door shut
-        lockChanged.clear();
-        worldProps = [];
-        spawnedCount = 0;
-        setShownDoors(shownScene);
+        await flushScene(fileName);
+        const file = await foundry(F.loadScene, { fileName });
         const logic = T.cleanLogic(await foundry(F.loadLogic, { fileName })).logic;
         const scenePath = await foundry(F.scenePath, { fileName });
         const worldId = await foundry(() => game.world.id);
         const sceneChanged = shownName() !== fileName;
-        if (sceneChanged) propPos.clear();
-        currentScene = { name: fileName, path: scenePath, version: String(Date.now()), worldId };
+        // A newly shown scene starts afresh; shown again, sprung ONCE traps stay sprung.
+        // The players come back to a paused fight: everything there is as they left it.
+        const resumed = sceneChanged ? fights.get(fileName) : null;
+        const sc = sceneChanged && !resumed ? newState(fileName) : stateNow(fileName);
+        if (!resumed) {
+          sc.doorOpen.clear(); // every door shut
+          sc.lockChanged.clear();
+          sc.worldProps = [];
+          sc.spawned = 0;
+        }
+        fillState(sc, file, logic);
+        if (states.has(fileName) && states.get(fileName) !== sc) stopMovers(states.get(fileName));
+        states.set(fileName, sc);
+        const left = new Set([shownName(), ...[...sessions.values()].map((s) => s.scene)]);
+        if (resumed) holdTurn(resumed); // until resumeFight
+        currentScene = { name: fileName, path: scenePath, version: String(sc.version || Date.now()), worldId };
         rememberCurrentScene();
-        setLogic(logic);
+        for (const [userId, s] of sessions) {
+          if (s.scene !== fileName) {
+            stateNow(s.scene).zones.delete(playerKey(userId));
+            fights.get(s.scene)?.spots.set(userId, s.at || s.position); // where they stand when they come back
+          }
+          s.scene = fileName; // everyone goes there
+        }
+        for (const name of left) {
+          if (states.has(name)) restScene(states.get(name));
+          if (fights.has(name) && !turnIn(name)) {
+            holdTurn(fights.get(name)); // nobody left to fight: it waits for them
+            broadcastTurn(name);
+          }
+        }
         console.log("Showing scene to players: " + fileName);
         send(loadSceneMessage("all"));
-        send(doorStatesMessage("all"));
-        send({ to: "all", type: "world-props", props: worldProps });
-        await loadLoot();
-        send(lootMessage("all"));
-        if (sceneChanged && shownSpawn) await sendAllToSpawn();
-        if (sceneChanged) for (const gm of [...possessed.keys()]) endPossession(gm, "The players were shown another scene.");
+        await sendSceneState("all", sc);
+        if (!resumed) runStarts(sc);
+        if (sceneChanged) await sendAllToSpawn(sc, resumed ? resumed.spots : new Map());
+        if (sceneChanged) {
+          for (const [gm, p] of [...possessed]) {
+            if (p.ownerId || left.has(p.scene)) endPossession(gm, "The players were shown another scene.");
+          }
+        }
         send({ to: from, type: "scene-shown", name: fileName });
+        if (resumed) await resumeFight(fileName);
         break;
       }
       case "door-use": {
         // A player (or the DM) opens or closes a door; locked ones only for the DM.
-        const key = String(msg.key || "").slice(0, 30);
-        const d = shownDoors.get(key);
-        if (!d || d.kind === 0) throw new Error("There is no door there.");
+        const key = String(msg.key || "").slice(0, 100);
         // A GM playing a character opens doors by that character's rules.
         const isDm = dms.has(from) && !possessed.has(from);
         if (!isDm && !actingSession(from)) break;
+        if (!isDm && typeof msg.scene === "string" && msg.scene !== actingSession(from).scene) break; // the scene they just left
+        const sc = isDm ? await stateOf(sceneOf(msg)) : stateNow(actingSession(from).scene);
+        const d = sc.doors.get(key);
+        if (!d || d.kind === 0) throw new Error("There is no door there.");
         if (!isDm) {
           // Players must stand near the door (and on its level).
           const s = actingSession(from);
@@ -1107,14 +1346,16 @@ async function handle(from, msg) {
           send({ to: from, type: "door-locked", key });
           break;
         }
-        setDoor(key, typeof msg.open === "boolean" ? msg.open : !doorOpen.has(key));
+        setDoor(sc, key, typeof msg.open === "boolean" ? msg.open : !sc.doorOpen.has(key));
         break;
       }
       case "use": {
         // A player pressed E inside a zone that has a WHEN ... USES trigger.
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
-        const inside = zoneState.get(actorKey(from, s));
+        if (typeof msg.scene === "string" && msg.scene !== s.scene) break;
+        const sc = stateNow(s.scene);
+        const inside = sc.zones.get(actorKey(from, s));
         if (!inside) break;
         const at = s.at || s.position || null;
         if (!at) break;
@@ -1124,30 +1365,85 @@ async function handle(from, msg) {
         if (Date.now() - (s.lastUse || 0) < 700) break;
         s.lastUse = Date.now();
         const who = whoOf(from, s);
-        for (const t of logic.triggers) {
+        for (const t of sc.logic.triggers) {
           if (t.program.on !== "uses" || !inside.has(t.id)) continue;
           const runKey = t.id + "|" + from;
           if (usesRunning.has(runKey)) continue;
           usesRunning.add(runKey);
-          fireTrigger(t, actorKey(from, s), { ...who }, x, z)
+          fireTrigger(sc, t, actorKey(from, s), { ...who }, x, z)
             .catch((e) => console.error(`Trigger '${t.name}' failed: ${e.message}`))
             .finally(() => usesRunning.delete(runKey));
         }
         break;
       }
+      case "scene-again": {
+        // A player missed a change: the whole scene once more.
+        const s = actingSession(from);
+        if (!s || !currentScene || s.scene !== shownName()) break;
+        await flushScene(s.scene);
+        send(loadSceneMessage(from));
+        await sendSceneState(from, stateNow(s.scene));
+        break;
+      }
       case "scene-load": {
         requireDm(from);
         const fileName = sceneFileName(msg.name);
+        await flushScene(fileName);
         const scene = cleanScene(await foundry(F.loadScene, { fileName }));
         const logic = T.cleanLogic(await foundry(F.loadLogic, { fileName })).logic;
         send({ to: from, type: "scene", name: fileName, scene, logic });
+        break;
+      }
+      case "scene-view": {
+        // The scene a GM looks at: how it stands now goes to them, wherever the players are.
+        requireDm(from);
+        const name = sceneOf(msg);
+        dms.get(from).view = name;
+        await broadcastPositions();
+        if (name) await sendSceneState(from, await stateOf(name));
+        else send({ to: from, type: "turn-state", active: false });
+        break;
+      }
+      case "scene-copy": {
+        // Save as: the scene's creatures and items go along to the new name, in
+        // place of what a replaced scene had. source "" = it was never saved.
+        requireDm(from);
+        const name = sceneFileName(msg.name);
+        const source = msg.source ? sceneFileName(msg.source) : "";
+        if (source === name) break;
+        await foundry(async ({ sceneId, source, name }) => {
+          const scene = game.scenes.get(sceneId);
+          if (!scene) throw new Error("The sync scene is missing in Foundry.");
+          const of = (tag) => scene.tokens.filter((t) => t.flags?.foundry3d?.enemy && (t.flags.foundry3d.scene || "") === tag);
+          const old = of(name).map((t) => t.id);
+          const copies = (source ? of(source) : []).map((t) => {
+            const o = t.toObject();
+            delete o._id;
+            o.flags.foundry3d.scene = name;
+            return o;
+          });
+          if (old.length) await scene.deleteEmbeddedDocuments("Token", old);
+          if (copies.length) await scene.createEmbeddedDocuments("Token", copies);
+        }, { sceneId: syncSceneId, source, name });
+        const items = source ? await lootOf(source) : [];
+        const list = await lootOf(name);
+        list.splice(0, list.length, ...items.map((l) => ({ ...l, id: String(nextLootId++) })));
+        await lootChanged(name);
+        await broadcastPositions();
         break;
       }
       case "scene-delete": {
         requireDm(from);
         const fileName = sceneFileName(msg.name);
         if (shownName() === fileName) throw new Error("That scene is shown to the players. Show another scene before deleting it.");
+        await flushScene(fileName).catch(() => {}); // nothing may store it again afterwards
+        await stopTurnMode(fileName); // a paused fight goes with it
         await foundry(F.deleteScene, { fileName });
+        // Its creatures and items go with it.
+        await foundry(F.enemyDelete, { sceneId: syncSceneId, ids: null, sceneTag: fileName });
+        states.delete(fileName);
+        (await lootOf(fileName)).length = 0;
+        await lootChanged(fileName);
         try {
           fs.rmSync(path.join(localScenesDir, fileName + ".json"), { force: true });
         } catch (e) {
@@ -1165,7 +1461,7 @@ async function handle(from, msg) {
           if (!mayAct(from)) throw new Error("Wait for your turn.");
           const notes = [];
           const at = s.at || { x: 0, z: 0 };
-          await enemyAttack(s.tokenId, s.character.name, { x: Math.round(at.x), z: Math.round(at.z) },
+          await enemyAttack(stateNow(s.scene), s.tokenId, s.character.name, { x: Math.round(at.x), z: Math.round(at.z) },
             String(msg.targetUserId || ""), notes, msg.light);
           if (notes.length) send({ to: from, type: "error", message: notes.join(" ") });
           await broadcastPositions();
@@ -1174,6 +1470,7 @@ async function handle(from, msg) {
         const targetId = String(msg.targetId || "");
         const facing = Number(msg.facing);
         if (!mayAct(from)) throw new Error("Wait for your turn.");
+        const turn = turnIn(s.scene);
         const turnPlayer = turn ? turn.player : null;
         if (turnPlayer && turnPlayer.attacked) throw new Error("You already attacked this turn.");
         if (turnPlayer) turnPlayer.attacked = true; // set first, so a second click can't slip in
@@ -1185,7 +1482,7 @@ async function handle(from, msg) {
             targetId,
             dr: ATTACK_DR,
             facing: Number.isFinite(facing) ? Math.round(facing * 100) / 100 : null,
-            light: lightInfo(msg.light, s.vision, await foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: targetId }).catch(() => null)),
+            light: lightInfo(msg.light, s.vision, await foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: targetId }).catch(() => null), stateNow(s.scene).lighting),
           });
         } catch (e) {
           if (turnPlayer) turnPlayer.attacked = false; // no roll was made: keep the attack
@@ -1194,11 +1491,12 @@ async function handle(from, msg) {
         const attackId = String(nextAttackId++);
         attackLog.set(attackId, {
           targetId, damage: r.hpBefore - r.hp, attacker: s.character.name, targetName: r.targetName,
-          userId: s.ownerId || from, // whose character attacked (Play as: its player) turnId: turn ? turn.turnId : null,
+          userId: s.ownerId || from, // whose character attacked (Play as: its player)
+          turnId: turn ? turn.turnId : null,
         });
         if (attackLog.size > 50) attackLog.delete(attackLog.keys().next().value);
         console.log(`${s.character.name} attacks ${r.targetName}: ${r.hit ? "hit for " + r.damage : "miss"}`);
-        send({ to: "all", type: "attack-result", attackId, attackerId: s.ownerId || from, attackerName: s.character.name, ...r });
+        send({ to: "all", type: "attack-result", scene: s.scene, attackId, attackerId: s.ownerId || from, attackerName: s.character.name, ...r });
         break;
       }
       case "torch": {
@@ -1269,31 +1567,32 @@ async function handle(from, msg) {
       }
       case "turn-start": {
         requireDm(from);
-        await startTurnMode("DM");
+        await startTurnMode(sceneOf(msg), "DM");
         break;
       }
       case "turn-stop": {
         requireDm(from);
-        await stopTurnMode();
+        await stopTurnMode(sceneOf(msg));
         break;
       }
       case "turn-next": {
         // The DM moves on at any time (also ends enemies' turns).
         requireDm(from);
-        await nextTurn(null);
+        await nextTurn(sceneOf(msg), null);
         break;
       }
       case "turn-end": {
         // A player ends their own turn (or the GM the turn of what they play).
         const p = possessed.get(from);
+        const turn = turnOf(from);
         if (p && p.enemy) {
           if (!turn || !turn.enemy || turn.enemy.id !== p.tokenId) throw new Error("It isn't your turn.");
-          await nextTurn(null, p.tokenId);
+          await nextTurn(turn.scene, null, p.tokenId);
           break;
         }
         const uid = p ? p.ownerId : from;
         if (!turn || !turn.player || turn.player.userId !== uid) throw new Error("It isn't your turn.");
-        await nextTurn(uid);
+        await nextTurn(turn.scene, uid);
         break;
       }
       case "turn-reset": {
@@ -1302,12 +1601,13 @@ async function handle(from, msg) {
         if (s.enemy) throw new Error("An enemy's turn can't be reset.");
         const uid = s.ownerId || from; // whose character it is
         const start = await withTurnLock(async () => {
+          const turn = turnIn(s.scene);
           if (!turn || !turn.player || turn.player.userId !== uid) throw new Error("It isn't your turn.");
           const p = turn.player;
           // Their character: HP, items, everything as at the start of the turn.
           await foundry(F.actorRestore, { actorId: s.actorId, snap: p.snap });
           // Enemies whose HP changed this turn get it back.
-          const r = await foundry(F.getPositions, { sceneId: syncSceneId, tokens: [], sceneTag: currentScene ? currentScene.name : "" });
+          const r = await foundry(F.getPositions, { sceneId: syncSceneId, tokens: [], sceneTag: s.scene });
           for (const e of r.enemies) {
             if (e.id in p.enemyHp && e.hp !== p.enemyHp[e.id]) {
               await foundry(F.enemySetHp, { sceneId: syncSceneId, id: e.id, hp: p.enemyHp[e.id] });
@@ -1316,18 +1616,19 @@ async function handle(from, msg) {
           // Back to where they stood.
           pendingMoves.delete(from);
           pendingMoves.delete(uid);
-          await foundry(F.moveToken, { scene: shownName(), sceneId: s.sceneId, tokenId: s.tokenId, x: p.start.x, z: p.start.z, y: p.start.y });
+          await foundry(F.moveToken, { scene: s.scene, sceneId: s.sceneId, tokenId: s.tokenId, x: p.start.x, z: p.start.z, y: p.start.y });
           p.attacked = false;
           // Items picked up this turn go back on the floor (the restore took them away again).
-          let back = false;
+          const back = new Set();
           for (const { l, scene } of p.lootTaken || []) {
-            if (currentScene && scene === currentScene.name && sceneLoot.length < MAX_LOOT) {
-              sceneLoot.push(l);
-              back = true;
+            const items = await lootOf(scene);
+            if (items.length < MAX_LOOT) {
+              items.push(l);
+              back.add(scene);
             }
           }
           p.lootTaken = [];
-          if (back) await lootChanged();
+          for (const scene of back) await lootChanged(scene);
           // Attacks of this turn are undone already: the DM can't undo them again.
           for (const [id, a] of [...attackLog]) {
             if (a.userId === uid && a.turnId === turn.turnId) attackLog.delete(id);
@@ -1338,41 +1639,47 @@ async function handle(from, msg) {
           );
           return p.start;
         });
-        zoneUpdate(playerKey(uid), start.x, start.z, null);
+        s.at = start;
+        if (sessions.has(uid)) sessions.get(uid).at = start;
+        zoneUpdate(stateNow(s.scene), playerKey(uid), start.x, start.z, null);
         teleportedAt.set(from, Date.now());
         teleportedAt.set(uid, Date.now());
-        send({ to: "all", type: "teleport", userId: uid, x: start.x, z: start.z, y: start.y || 0 });
+        send({ to: "all", type: "teleport", scene: s.scene, userId: uid, x: start.x, z: start.z, y: start.y || 0 });
         send({ to: from, type: "turn-reset", x: start.x, z: start.z, y: start.y || 0 });
-        broadcastTurn();
+        broadcastTurn(s.scene);
         await broadcastPositions();
         break;
       }
 
       case "possess": {
-        // "Play as": the GM takes over one token of the shown scene (an enemy or
+        // "Play as": the GM takes over one token of the scene they view (an enemy or
         // a joined player's character) and plays it by the usual rules.
         requireDm(from);
-        if (!currentScene) throw new Error("Show a scene to the players first.");
         // A player character is picked by its player (the GM client knows them by user id).
         const byUser = sessions.get(String(msg.userId || ""));
         const tokenId = byUser ? byUser.tokenId : String(msg.tokenId || "");
+        const fileName = byUser ? byUser.scene : sceneOf(msg);
+        if (!fileName) throw new Error("Give the scene a name first.");
         await flushMoves(); // a token played until now keeps its last steps
+        await flushScene(fileName).catch(() => {}); // the GM fetches the scene as players have it
+        const sc = await stateOf(fileName);
+        const scenePath = await foundry(F.scenePath, { fileName });
         possessed.delete(from);
         const [ownerId, owner] = sessionByToken(tokenId);
         let p;
         if (owner) {
           p = {
-            actorId: owner.actorId, sceneId: owner.sceneId, tokenId, character: owner.character,
+            actorId: owner.actorId, sceneId: owner.sceneId, scene: owner.scene, tokenId, character: owner.character,
             enemy: false, ownerId, at: owner.at || owner.position, vision: owner.vision, light: owner.light || null,
             look: owner.look || null, model: "", kind: "",
           };
         } else {
-          const e = (await shownEnemies()).find((en) => en.id === tokenId);
-          if (!e) throw new Error("That character isn't in the scene the players see.");
+          const e = (await shownEnemies(fileName)).find((en) => en.id === tokenId);
+          if (!e) throw new Error("That character isn't in this scene.");
           if (e.dead) throw new Error(e.name + " is dead.");
           const info = await foundry(F.possessInfo, { sceneId: syncSceneId, tokenId });
           p = {
-            actorId: info.actorId, sceneId: syncSceneId, tokenId, character: info.character,
+            actorId: info.actorId, sceneId: syncSceneId, scene: fileName, tokenId, character: info.character,
             enemy: true, ownerId: null, at: { x: e.x, z: e.z, y: e.y }, rot: Number(e.rot) || 0,
             vision: (await foundry(F.tokenVision, { sceneId: syncSceneId, tokenId }).catch(() => null)) || { mode: "basic", range: 0, senses: 0 },
             light: info.light, look: null, model: e.model || "", kind: e.type || "",
@@ -1385,11 +1692,11 @@ async function handle(from, msg) {
           character: p.character, position: p.at || { x: 0, z: 0, y: 0 }, rot: p.rot || 0,
           vision: p.vision, light: p.light, look: p.look, model: p.model, kind: p.kind,
           hotbar: "actor_" + p.actorId,
-          // The scene the players see: the GM's client shows it while playing (not the GM's working copy).
-          scene: currentScene.name, scenePath: currentScene.path, sceneVersion: currentScene.version,
+          // The scene as players get it: the GM's client shows it while playing (not the GM's working copy).
+          scene: fileName, scenePath, sceneVersion: String(sc.version || Date.now()),
           warning: owner ? `${p.character.name}'s player is in the game too: both of you control this character.` : "",
         });
-        send(turnStateMessage(from));
+        await sendSceneState(from, sc);
         break;
       }
       case "unpossess": {
@@ -1452,6 +1759,7 @@ async function handle(from, msg) {
       }
       case "enemy-place": {
         requireDm(from);
+        const sceneName = sceneOf(msg);
         const list = (Array.isArray(msg.enemies) ? msg.enemies : [])
           .map((e) => ({
             type: String(e?.type || ""),
@@ -1462,11 +1770,11 @@ async function handle(from, msg) {
             x: Math.round(Number(e?.x) * 100) / 100,
             z: Math.round(Number(e?.z) * 100) / 100,
             rot: Math.round((Number(e?.rot) || 0) * 100) / 100,
-            y: Math.max(0, Math.min(40, Math.round((Number(e?.y) || 0) * 100) / 100)),
-            scene: currentScene ? currentScene.name : "",
+            y: Math.max(0, Math.round((Number(e?.y) || 0) * 100) / 100),
+            scene: sceneName,
           }))
           .filter((e) => (ENEMY_TYPES[e.type] || ACTOR_TYPE.test(e.type) || e.ref) && Number.isFinite(e.x) && Number.isFinite(e.z));
-        if (!currentScene) throw new Error("Show a scene to the players first; enemies belong to the shown scene.");
+        if (!sceneName) throw new Error("Save the scene first: creatures belong to a saved scene.");
         if (list.length === 0) throw new Error("Nothing to place.");
         // Creatures from the content browser: a compendium one is copied into the world once.
         const resolved = new Map();
@@ -1513,29 +1821,33 @@ async function handle(from, msg) {
       }
       case "loot-place": {
         requireDm(from);
-        if (!currentScene) throw new Error("Show a scene to the players first; items lie in the shown scene.");
+        const sceneName = sceneOf(msg);
+        if (!sceneName) throw new Error("Save the scene first: items lie in a saved scene.");
         const ref = cleanRef(msg.ref);
         const x = Number(msg.x), z = Number(msg.z);
         if (!ref || !Number.isFinite(x) || !Number.isFinite(z)) throw new Error("Pick an item and a spot.");
-        if (sceneLoot.length >= MAX_LOOT || Buffer.byteLength(JSON.stringify(lootMessage("all"))) > MAX_MESSAGE - 400) {
-          throw new Error(`At most ${MAX_LOOT} items can lie in one scene.`);
+        const items = await lootOf(sceneName);
+        if (items.length >= MAX_LOOT || Buffer.byteLength(JSON.stringify(lootMessage("all", sceneName, items))) > MAX_MESSAGE - 400) {
+          throw new Error("No more items fit in the message that sends them to the players.");
         }
-        sceneLoot.push({
+        items.push({
           id: String(nextLootId++), ref, name: cleanText(msg.name, 40) || "Item",
           count: Math.max(1, Math.round(Number(msg.count) || 1)),
           x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100,
           y: Math.max(0, Math.round((Number(msg.y) || 0) * 100) / 100),
           look: PROP_KINDS.includes(msg.look) ? msg.look : "chest",
         });
-        await lootChanged();
+        await lootChanged(sceneName);
         break;
       }
       case "loot-remove": {
         requireDm(from);
-        const i = sceneLoot.findIndex((l) => l.id === String(msg.id));
+        const sceneName = sceneOf(msg);
+        const items = sceneName ? await lootOf(sceneName) : [];
+        const i = items.findIndex((l) => l.id === String(msg.id));
         if (i >= 0) {
-          sceneLoot.splice(i, 1);
-          await lootChanged();
+          items.splice(i, 1);
+          await lootChanged(sceneName);
         }
         break;
       }
@@ -1544,18 +1856,21 @@ async function handle(from, msg) {
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
         if (s.enemy) throw new Error("Enemies don't pick up items.");
-        const i = sceneLoot.findIndex((l) => l.id === String(msg.id));
+        if (typeof msg.scene === "string" && msg.scene !== s.scene) break;
+        const items = await lootOf(s.scene);
+        const i = items.findIndex((l) => l.id === String(msg.id));
         if (i < 0) break; // someone was quicker
-        const l = sceneLoot[i];
+        const l = items[i];
         const at = s.at || s.position;
         if (!at || Math.hypot(at.x - l.x, at.z - l.z) > 2.0 || Math.abs((at.y || 0) - l.y) > 1.5) break;
         if (!mayAct(from)) throw new Error("Wait for your turn.");
         // Off the floor before anything slow, so two players can't both take it.
         // Once the give has started it never goes back (a slow Foundry could
         // otherwise hand it out and leave it lying too).
-        sceneLoot.splice(i, 1);
-        await lootChanged();
-        if (turn && turn.player && turn.player.userId === (s.ownerId || from)) turn.player.lootTaken.push({ l, scene: currentScene ? currentScene.name : "" });
+        items.splice(i, 1);
+        await lootChanged(s.scene);
+        const turn = turnIn(s.scene);
+        if (turn && turn.player && turn.player.userId === (s.ownerId || from)) turn.player.lootTaken.push({ l, scene: s.scene });
         await giveTo(from, s, l.ref, l.count, "Picked up");
         break;
       }
@@ -1563,26 +1878,31 @@ async function handle(from, msg) {
         requireDm(from);
         const x = Number(msg.x), z = Number(msg.z), rot = Number(msg.rot) || 0;
         if (!Number.isFinite(x) || !Number.isFinite(z)) throw new Error("Bad position.");
-        const y = Number.isFinite(Number(msg.y)) ? Math.max(0, Math.min(40, Number(msg.y))) : undefined;
-        await foundry(F.enemyMove, { sceneId: syncSceneId, id: String(msg.id || ""), x, z, rot, y });
+        const y = Number.isFinite(Number(msg.y)) ? Math.max(0, Number(msg.y)) : undefined;
+        const its = await foundry(F.enemyMove, { sceneId: syncSceneId, id: String(msg.id || ""), x, z, rot, y });
         await broadcastPositions();
-        zoneUpdate(enemyKey(String(msg.id || "")), x, z, { kind: "enemy", id: String(msg.id || ""), name: null });
+        // Triggers run only in the scene the players are on.
+        zoneUpdate(stateNow(its), enemyKey(String(msg.id || "")), x, z, { kind: "enemy", id: String(msg.id || ""), name: null });
         break;
       }
       case "enemy-delete": {
         requireDm(from);
-        // ids missing: remove every enemy of the scene the players see.
+        // ids missing: remove every enemy of the scene the GM views.
         const ids = Array.isArray(msg.ids) ? msg.ids.map(String) : null;
-        for (const k of [...zoneState.keys()]) {
-          if (k.startsWith("e:") && (!ids || ids.includes(k.slice(2)))) zoneState.delete(k);
+        const sceneName = sceneOf(msg);
+        const gone = (id, name) => (ids ? ids.includes(id) : sceneName === name);
+        for (const sc of states.values()) {
+          for (const k of [...sc.zones.keys()]) {
+            if (k.startsWith("e:") && gone(k.slice(2), sc.name)) sc.zones.delete(k);
+          }
         }
         await foundry(F.enemyDelete, {
           sceneId: syncSceneId,
           ids,
-          sceneTag: currentScene ? currentScene.name : "",
+          sceneTag: sceneName,
         });
         for (const [gm, p] of [...possessed]) {
-          if (p.enemy && (!ids || ids.includes(p.tokenId))) endPossession(gm, "That enemy was removed.");
+          if (p.enemy && gone(p.tokenId, p.scene)) endPossession(gm, "That enemy was removed.");
         }
         await broadcastPositions();
         break;
@@ -1622,7 +1942,7 @@ async function handle(from, msg) {
       case "enemy-height": {
         requireDm(from);
         const h = Number(msg.h);
-        if (!Number.isFinite(h)) throw new Error("Give a height from 1 to 100.");
+        if (!Number.isFinite(h)) throw new Error("Give a number for the height.");
         await foundry(F.enemySetHeight, { sceneId: syncSceneId, id: String(msg.id || ""), h });
         await broadcastPositions();
         break;
@@ -1731,9 +2051,9 @@ async function handle(from, msg) {
         break;
       }
       case "scene-chunk": {
-        // File > Save sends the scene in 30 KB pieces (client/scene_upload.gd): Godot
+        // Changes and Save as send the scene in 30 KB pieces (client/scene_upload.gd): Godot
         // sends at most 64 KB per message, so a big scene sent in one message never
-        // arrived. Put together, it is saved exactly like "scene-save".
+        // arrived. Put together, it is a live change or a "scene-save".
         requireDm(from);
         const s = dms.get(from); // the DM's own entry holds the upload in progress
         const total = Math.round(Number(msg.total));
@@ -1757,6 +2077,10 @@ async function handle(from, msg) {
         try { data = JSON.parse(Buffer.concat(up.parts).toString("utf8")); } catch { data = null; }
         if (!data || typeof data !== "object") throw new Error("The scene arrived damaged. Try saving again.");
         send({ to: from, type: "scene-received", uploadId: id, name: up.name });
+        if (data.live) {
+          await liveUpdate(from, up.name, id, data);
+          break;
+        }
         await handle(from, { type: "scene-save", name: up.name, scene: data.scene, logic: data.logic, uploadId: id });
         break;
       }
@@ -1829,7 +2153,7 @@ async function handle(from, msg) {
       case "import-apply": {
         const s = sessions.get(from);
         if (!s) throw new Error("Join first.");
-        if (turn) throw new Error("Import a sheet outside turn-based mode.");
+        if (turnOf(from)) throw new Error("Import a sheet outside turn-based mode.");
         if (!s.importPreview) throw new Error("Open a sheet file first.");
         const data = Imp.cleanImport(msg.data);
         const items = data.replaceItems && msg.data?.exactItems !== false && Array.isArray(s.importPreview.items) ? s.importPreview.items : null;
@@ -1852,7 +2176,7 @@ async function handle(from, msg) {
       case "import-undo": {
         const s = sessions.get(from);
         if (!s) throw new Error("Join first.");
-        if (turn) throw new Error("Undo the import outside turn-based mode.");
+        if (turnOf(from)) throw new Error("Undo the import outside turn-based mode.");
         if (!s.importSnap || Date.now() > s.importSnap.until) {
           s.importSnap = null;
           throw new Error("There is no import to undo (undo works for 2 minutes after an import).");
@@ -1866,19 +2190,20 @@ async function handle(from, msg) {
       case "enemy-orders": {
         requireDm(from);
         const orders = Array.isArray(msg.orders) ? msg.orders.slice(0, 50) : [];
+        const sc = await stateOf(sceneOf(msg));
         const positions = await foundry(F.getPositions, {
-          sceneId: syncSceneId, tokens: [], sceneTag: currentScene ? currentScene.name : "",
+          sceneId: syncSceneId, tokens: [], sceneTag: sc.name,
         });
         const notes = [];
         await withTurnLock(async () => {
           for (const o of orders) {
-            if (o && typeof o === "object") await runEnemyOrder(o, positions, notes);
+            if (o && typeof o === "object") await runEnemyOrder(sc, o, positions, notes);
           }
         });
         await broadcastPositions();
-        if (turn) broadcastTurn();
+        if (turnIn(sc.name)) broadcastTurn(sc.name);
         if (notes.length) console.log("Enemy orders: " + notes.join(" "));
-        send({ to: from, type: "orders-done", notes });
+        send({ to: from, type: "orders-done", scene: sc.name, notes });
         break;
       }
       case "enemy-sheet": {
@@ -1932,7 +2257,11 @@ async function handle(from, msg) {
 // rest of the game is locked for them. "Reset turn" puts back their position,
 // their character (HP, items) and the HP of enemies changed during that turn.
 
-let turn = null; // { combatId, turnId, round, current, order, player }
+// Each scene has its own fight. It goes on while players are in the scene; when
+// they leave it waits (paused), and goes on when they are back (resumeFight).
+const fights = new Map(); // scene name -> { scene, combatId, turnId, round, current, order, player, enemy, spots }
+let lastTurnId = 0; // every turn of every fight gets its own number
+// spots: user id -> where they stood when they left a fight that waits
 // player: { userId, start: {x, z}, snap, enemyHp: {id: hp}, attacked, allowance }
 let turnLock = Promise.resolve();
 function withTurnLock(fn) {
@@ -1941,12 +2270,17 @@ function withTurnLock(fn) {
   return run;
 }
 
-function turnStateMessage(to) {
-  if (!turn || !turn.current) return { to, type: "turn-state", active: false };
+function turnStateMessage(to, name) {
+  const turn = turnIn(name);
+  if (!turn || !turn.current) {
+    const paused = !turn && fights.has(name);
+    return { to, type: "turn-state", scene: name, active: false, paused, round: paused ? fights.get(name).round : 0 };
+  }
   const p = turn.player;
   return {
     to,
     type: "turn-state",
+    scene: name,
     active: true,
     turnId: turn.turnId,
     round: turn.round,
@@ -1957,8 +2291,20 @@ function turnStateMessage(to) {
   };
 }
 
-function broadcastTurn() {
-  send(turnStateMessage("all"));
+// The fight going on in this scene (null: none, or it is paused).
+const turnIn = (name) => (isLive(name) && fights.get(name)) || null;
+// The fight that this user's character (or the token the GM plays) is in.
+const turnOf = (userId) => turnIn(actingSession(userId)?.scene || shownName());
+
+// Nobody's turn for now: nobody in this fight can act.
+function holdTurn(turn) {
+  turn.player = null;
+  turn.current = null;
+  turn.enemy = null;
+}
+
+function broadcastTurn(name) {
+  send(turnStateMessage("all", name));
 }
 
 function sessionByToken(tokenId) {
@@ -1994,11 +2340,11 @@ function endPossession(gm, reason) {
   send({ to: gm, type: "unpossessed", reason });
 }
 
-function shownEnemies() {
+function shownEnemies(name = shownName()) {
   return foundry(F.getPositions, {
     sceneId: syncSceneId,
     tokens: [],
-    sceneTag: currentScene ? currentScene.name : "",
+    sceneTag: name,
   }).then((r) => r.enemies);
 }
 
@@ -2047,10 +2393,11 @@ function cleanPath(from, path) {
   return out;
 }
 
-async function runEnemyOrder(order, positions, notes) {
+async function runEnemyOrder(sc, order, positions, notes) {
+  const turn = turnIn(sc.name);
   const id = String(order.id || "");
   const e = positions.enemies.find((en) => en.id === id);
-  if (!e) { notes.push("That creature isn't in the shown scene."); return; }
+  if (!e) { notes.push("That creature isn't in this scene."); return; }
   if (e.dead) { notes.push(e.name + " is dead."); return; }
   if (turn && !(turn.enemy && turn.enemy.id === id)) {
     notes.push("It isn't " + e.name + "'s turn.");
@@ -2089,15 +2436,17 @@ async function runEnemyOrder(order, positions, notes) {
       return;
     }
     if (turn && turn.enemy && spent) turn.enemy.moved += spent; // paid once the move worked
-    send({ to: "all", type: "enemy-path", id, points: path });
-    for (const [px, pz] of path) zoneUpdate(enemyKey(id), px, pz, { kind: "enemy", id, name: null });
+    send({ to: "all", type: "enemy-path", scene: sc.name, id, points: path });
+    for (const [px, pz] of path) zoneUpdate(sc, enemyKey(id), px, pz, { kind: "enemy", id, name: null });
   }
-  if (order.attack) await enemyAttack(id, e.name, { x, z }, String(order.attack), notes, order.light);
+  if (order.attack) await enemyAttack(sc, id, e.name, { x, z }, String(order.attack), notes, order.light);
 }
 
-async function enemyAttack(id, name, at, targetUserId, notes, rawLight) {
+async function enemyAttack(sc, id, name, at, targetUserId, notes, rawLight) {
+  const turn = turnIn(sc.name);
   const s = sessions.get(targetUserId);
   if (!s) { notes.push("That player has left."); return; }
+  if (s.scene !== sc.name) { notes.push(s.character.name + " is in another scene."); return; }
   if (turn && turn.enemy && turn.enemy.id === id && turn.enemy.attacked) {
     notes.push(name + " already attacked this turn.");
     return;
@@ -2115,7 +2464,7 @@ async function enemyAttack(id, name, at, targetUserId, notes, rawLight) {
   let r;
   try {
     // Light from the attacker's side; the player's defence gets the opposite change.
-    const info = lightInfo(rawLight, await foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: id }).catch(() => null), s.vision);
+    const info = lightInfo(rawLight, await foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: id }).catch(() => null), s.vision, sc.lighting);
     info.drMod = -info.drMod;
     r = await foundry(F.enemyAttack, { sceneId: syncSceneId, enemyId: id, actorId: s.actorId, facing, light: info });
   } catch (e) {
@@ -2130,34 +2479,34 @@ async function enemyAttack(id, name, at, targetUserId, notes, rawLight) {
   });
   if (attackLog.size > 50) attackLog.delete(attackLog.keys().next().value);
   console.log(`${r.attackerName} attacks ${r.targetName}: ${r.hit ? "hit for " + r.damage : "defended"}`);
-  send({ to: "all", type: "enemy-attack-result", attackId, enemyId: id, targetUserId, ...r });
+  send({ to: "all", type: "enemy-attack-result", scene: sc.name, attackId, enemyId: id, targetUserId, ...r });
   const sheet = await foundry(F.sheetData, { actorId: s.actorId }).catch(() => null);
   if (sheet) send({ to: targetUserId, type: "sheet", sheet });
 }
 
 // Read whose turn it is from Foundry and set it up. Skips dead enemies and
 // players who have left.
-async function beginTurn() {
+async function beginTurn(turn) {
   for (let guard = 0; guard < 100; guard++) {
     const st = await foundry(F.combatState, { combatId: turn.combatId });
     if (!st || !st.current) throw new Error("Turn-based mode has ended in Foundry.");
     turn.round = st.round;
     turn.order = st.order;
-    turn.turnId = (turn.turnId || 0) + 1;
+    turn.turnId = ++lastTurnId;
     const [userId, s] = sessionByToken(st.current.tokenId);
     let skip = false;
-    if (userId) {
+    if (userId && s.scene === turn.scene) {
       await flushMoves();
       const start = (await foundry(F.tokenPosition, { sceneId: s.sceneId, tokenId: s.tokenId })) || { x: 0, z: 0 };
       const snap = await foundry(F.actorSnapshot, { actorId: s.actorId });
       const enemyHp = {};
-      for (const e of await shownEnemies()) enemyHp[e.id] = e.hp;
+      for (const e of await shownEnemies(turn.scene)) enemyHp[e.id] = e.hp;
       turn.current = { kind: "player", userId, name: s.character.name };
       turn.enemy = null;
       turn.player = { userId, start, snap, enemyHp, attacked: false, lootTaken: [], allowance: await moveAllowance(s) };
     } else {
       turn.player = null;
-      const e = (await shownEnemies()).find((en) => en.id === st.current.tokenId);
+      const e = (await shownEnemies(turn.scene)).find((en) => en.id === st.current.tokenId);
       if (!e || e.dead) skip = true; // dead, removed, or a player who left
       else {
         turn.current = { kind: "enemy", id: e.id, name: e.name };
@@ -2166,7 +2515,7 @@ async function beginTurn() {
     }
     if (!skip) {
       console.log(`Round ${turn.round}: ${turn.current.name}'s turn.`);
-      broadcastTurn();
+      broadcastTurn(turn.scene);
       return;
     }
     await foundry(F.combatNext, { combatId: turn.combatId });
@@ -2175,61 +2524,77 @@ async function beginTurn() {
 }
 
 // After a failure mid-turn-change, end the mode cleanly instead of hanging.
-async function abortTurnMode(e) {
-  const combatId = turn && turn.combatId;
-  turn = null;
-  if (combatId) await foundry(F.combatEnd, { combatId }).catch(() => {});
-  broadcastTurn();
+async function abortTurnMode(turn, e) {
+  fights.delete(turn.scene);
+  await foundry(F.combatEnd, { combatId: turn.combatId }).catch(() => {});
+  broadcastTurn(turn.scene);
   throw e;
 }
 
 // The entry point for starting turn-based mode (DM hotkey now, triggers later).
-async function startTurnMode(reason) {
+async function startTurnMode(name, reason) {
   return withTurnLock(async () => {
-    if (turn) throw new Error("Turn-based mode is already on.");
+    if (fights.has(name)) throw new Error("Turn-based mode is already on.");
+    if (!isLive(name)) throw new Error("Turn-based mode starts only in a scene that players are on.");
     if (!syncSceneId) throw new Error("The rules bot isn't ready yet.");
     await flushMoves();
-    for (const s of sessions.values()) s.importSnap = null; // no undoing an import mid-fight
-    const tokenIds = [...sessions.values()].map((s) => s.tokenId)
-      .concat((await shownEnemies()).filter((e) => !e.dead).map((e) => e.id));
+    const here = [...sessions.values()].filter((s) => s.scene === name);
+    for (const s of here) s.importSnap = null; // no undoing an import mid-fight
+    const tokenIds = here.map((s) => s.tokenId)
+      .concat((await shownEnemies(name)).filter((e) => !e.dead).map((e) => e.id));
     const combatId = await foundry(F.combatStart, { sceneId: syncSceneId, tokenIds });
-    turn = { combatId, turnId: 0 };
-    console.log("Turn-based mode started (" + reason + ").");
-    await beginTurn().catch(abortTurnMode);
+    const turn = { scene: name, combatId, spots: new Map() };
+    fights.set(name, turn);
+    console.log("Turn-based mode started in " + name + " (" + reason + ").");
+    await beginTurn(turn).catch((e) => abortTurnMode(turn, e));
   });
 }
 
-async function stopTurnMode() {
+async function stopTurnMode(name) {
   return withTurnLock(async () => {
+    const turn = fights.get(name);
     if (!turn) return;
-    const { combatId } = turn;
-    turn = null;
-    await foundry(F.combatEnd, { combatId }).catch((e) => console.warn("Could not end the combat: " + e.message));
-    console.log("Turn-based mode ended.");
-    broadcastTurn();
+    fights.delete(name);
+    await foundry(F.combatEnd, { combatId: turn.combatId }).catch((e) => console.warn("Could not end the combat: " + e.message));
+    console.log("Turn-based mode ended in " + name + ".");
+    broadcastTurn(name);
+  });
+}
+
+// Players are back in a scene whose fight waited for them: same order and round,
+// newcomers at the end. The turn it stopped in starts over from how things are now.
+async function resumeFight(name) {
+  return withTurnLock(async () => {
+    const turn = turnIn(name);
+    if (!turn) return;
+    for (const s of sessions.values()) {
+      if (s.scene === name) await foundry(F.combatAdd, { combatId: turn.combatId, sceneId: s.sceneId, tokenId: s.tokenId }).catch(() => {});
+    }
+    console.log("Turn-based mode goes on in " + name + ".");
+    await beginTurn(turn).catch((e) => abortTurnMode(turn, e));
   });
 }
 
 // Move on to the next turn. With `userId`, only if it is still that player's
 // turn (checked inside the lock), so a late "end turn" can't skip the next one.
-async function nextTurn(userId, enemyId) {
+async function nextTurn(name, userId, enemyId) {
   return withTurnLock(async () => {
-    if (!turn) throw new Error("Turn-based mode is off.");
+    const turn = turnIn(name);
+    if (!turn) throw new Error(fights.has(name) ? "This fight is paused until players are back in the scene." : "Turn-based mode is off.");
     if (userId != null && !(turn.player && turn.player.userId === userId)) return;
     if (enemyId != null && !(turn.enemy && turn.enemy.id === enemyId)) return;
     // Nobody may act while the turn changes. The player whose turn ends still
     // gets their last movement (already on its way) stored for a moment.
     if (turn.player) moveGrace = { userId: turn.player.userId, until: Date.now() + 1500 };
-    turn.player = null;
-    turn.current = null;
-    turn.enemy = null;
-    await foundry(F.combatNext, { combatId: turn.combatId }).catch(abortTurnMode);
-    await beginTurn().catch(abortTurnMode);
+    holdTurn(turn);
+    await foundry(F.combatNext, { combatId: turn.combatId }).catch((e) => abortTurnMode(turn, e));
+    await beginTurn(turn).catch((e) => abortTurnMode(turn, e));
   });
 }
 
 // Is it this player's turn (or is turn-based mode off)?
 function mayAct(userId) {
+  const turn = turnOf(userId);
   if (!turn) return true;
   // The GM playing a token acts on that token's turn: an enemy's, or its player's.
   const p = possessed.get(userId);
@@ -2245,20 +2610,16 @@ function mayMove(userId) {
 }
 
 // ---------- Triggers ----------
-// The shown scene's trigger zones (painted squares) and checkpoints. The bot
+// Each scene's trigger zones (painted squares) and checkpoints. The bot
 // watches every player's steps and the enemies the DM moves; when someone walks
 // into (or out of) a zone, that trigger's script runs here. See triggers.js.
 
-let logic = { triggers: [], checkpoints: new Map() }; // runtime form of the shown scene's logic
-const zoneState = new Map(); // entity key -> Set of trigger ids it stands in
-const firedOnce = new Set(); // "triggerId" or "triggerId|entityKey" for ONCE / ONCE EACH
 const teleportedAt = new Map(); // user id -> time of the last jump (late steps are ignored)
 const playerKey = (userId) => "p:" + userId;
 const enemyKey = (id) => "e:" + id;
 
-let logicScene = null; // which scene the logic belongs to
-
-function setLogic(clean) {
+// live: the GM edits the scene that is being played; running scripts and movers go on.
+function setLogic(sc, clean, live = false) {
   const triggers = [];
   for (const t of clean.triggers || []) {
     let program;
@@ -2272,39 +2633,36 @@ function setLogic(clean) {
   }
   const checkpoints = new Map();
   for (const c of clean.checkpoints || []) checkpoints.set(c.name.toLowerCase(), { x: c.x, z: c.z, y: c.y || 0, name: c.name });
-  logic = { triggers, checkpoints };
-  stopMovers();
-  // WHEN scene STARTS: run once the rest of the scene (doors, objects) is set up.
-  const starts = triggers.filter((t) => t.program.on === "starts");
-  if (starts.length) {
-    const mine = logic;
-    setTimeout(() => {
-      if (logic !== mine) return;
-      for (const t of starts) fireTrigger(t, "scene", { kind: "scene", name: "scene" }, 0, 0).catch((e) => console.error(`Trigger '${t.name}' failed: ${e.message}`));
-    }, 300);
-  }
-  const name = currentScene ? currentScene.name : null;
-  if (name !== logicScene) {
-    // A new scene: everyone's "inside" state starts over, silently.
-    logicScene = name;
-    zoneState.clear();
-    firedOnce.clear();
+  if (live) {
+    Object.assign(sc.logic, { triggers, checkpoints });
   } else {
-    // The DM re-saved the shown scene: sprung ONCE traps stay sprung.
-    const ids = new Set(triggers.map((t) => t.id));
-    for (const k of [...firedOnce]) if (!ids.has(k.split("|")[0])) firedOnce.delete(k);
+    sc.logic = { triggers, checkpoints };
+    stopMovers(sc);
   }
-  if (triggers.length) console.log(`Triggers on: ${triggers.map((t) => t.name).join(", ")}`);
-  send(useSpotsMessage("all"));
+  // The DM re-saved the scene: sprung ONCE traps stay sprung.
+  const ids = new Set(triggers.map((t) => t.id));
+  for (const k of [...sc.fired]) if (!ids.has(k.split("|")[0])) sc.fired.delete(k);
+  if (triggers.length) console.log(`Triggers of ${sc.name}: ${triggers.map((t) => t.name).join(", ")}`);
+}
+
+// WHEN scene STARTS: run once the rest of the scene (doors, objects) is set up.
+function runStarts(sc) {
+  const starts = sc.logic.triggers.filter((t) => t.program.on === "starts");
+  if (!starts.length) return;
+  const mine = sc.logic;
+  setTimeout(() => {
+    if (sc.logic !== mine) return;
+    for (const t of starts) fireTrigger(sc, t, "scene", { kind: "scene", name: "scene" }, 0, 0).catch((e) => console.error(`Trigger '${t.name}' failed: ${e.message}`));
+  }, 300);
 }
 
 // Squares where a player can press E (WHEN ... USES triggers), with the hint text.
 // Names are listed once; each spot is [x, z, index into names]. At most 2000
 // spots (about 30 KB), so the message stays well under the clients' 64 KB limit.
-function useSpotsMessage(to) {
+function useSpotsMessage(to, sc) {
   const names = [];
   const spots = [];
-  for (const t of logic.triggers) {
+  for (const t of sc.logic.triggers) {
     if (t.program.on !== "uses") continue;
     names.push(t.name);
     for (const c of t.cells) {
@@ -2313,70 +2671,65 @@ function useSpotsMessage(to) {
       spots.push([x, z, names.length - 1]);
     }
   }
-  return { to, type: "use-spots", names, spots };
+  return { to, type: "use-spots", scene: sc.name, names, spots };
 }
 
 async function loadShownLogic() {
   if (!currentScene) return;
   try {
-    setLogic(T.cleanLogic(await foundry(F.loadLogic, { fileName: currentScene.name })).logic);
+    runStarts(await stateOf(currentScene.name));
   } catch (e) {
-    console.warn("Could not load the shown scene's triggers: " + e.message);
+    console.warn("Could not load the shown scene's doors and triggers: " + e.message);
   }
-  try {
-    setShownDoors(cleanScene(await foundry(F.loadScene, { fileName: currentScene.name })));
-  } catch (e) {
-    console.warn("Could not load the shown scene's doors: " + e.message);
-  }
-  await loadLoot();
 }
 
 // Someone stands at (x, z). `who` = { kind: "player"|"enemy", userId|id, name }, or
 // null to update silently (joining, being placed, jumping): no trigger fires.
-function zoneUpdate(key, x, z, who) {
+// Triggers run only in scenes players are on.
+function zoneUpdate(sc, key, x, z, who) {
   if (!Number.isFinite(x) || !Number.isFinite(z)) return;
   const cell = Math.round(x) + "," + Math.round(z);
-  const now = new Set(logic.triggers.filter((t) => t.cells.has(cell)).map((t) => t.id));
-  const before = zoneState.get(key);
-  zoneState.set(key, now);
-  if (!who || !before) return;
-  for (const t of logic.triggers) {
+  const now = new Set(sc.logic.triggers.filter((t) => t.cells.has(cell)).map((t) => t.id));
+  const before = sc.zones.get(key);
+  sc.zones.set(key, now);
+  if (!who || !before || !isLive(sc.name)) return;
+  for (const t of sc.logic.triggers) {
     const entered = now.has(t.id) && !before.has(t.id);
     const left = !now.has(t.id) && before.has(t.id);
     const fire = t.program.on === "enters" ? entered : t.program.on === "leaves" ? left : false; // USES fires on E only
     if (!fire) continue;
-    fireTrigger(t, key, who, x, z).catch((e) => console.error(`Trigger '${t.name}' failed: ${e.message}`));
+    fireTrigger(sc, t, key, who, x, z).catch((e) => console.error(`Trigger '${t.name}' failed: ${e.message}`));
   }
 }
 
-async function fireTrigger(t, key, who, x, z) {
+async function fireTrigger(sc, t, key, who, x, z) {
   const p = t.program;
   if ((p.who.kind === "scene") !== (who.kind === "scene")) return;
   if (p.who.kind === "player" && who.kind !== "player") return;
   if (p.who.kind === "enemy" && who.kind !== "enemy") return;
   if (who.kind === "enemy" && who.name == null) {
-    const e = (await shownEnemies()).find((en) => en.id === who.id);
+    const e = (await shownEnemies(sc.name)).find((en) => en.id === who.id);
     if (!e || e.dead) return; // the dead don't spring traps
     who.name = e.name;
   }
   if (p.who.name && p.who.name.toLowerCase() !== String(who.name || "").toLowerCase()) return;
   if (p.once) {
-    if (firedOnce.has(t.id)) return;
-    firedOnce.add(t.id);
+    if (sc.fired.has(t.id)) return;
+    sc.fired.add(t.id);
   }
   if (p.onceEach) {
-    if (firedOnce.has(t.id + "|" + key)) return;
-    firedOnce.add(t.id + "|" + key);
+    if (sc.fired.has(t.id + "|" + key)) return;
+    sc.fired.add(t.id + "|" + key);
   }
   console.log(`Trigger '${t.name}' fired by ${who.name}.`);
   const at = who.kind === "player" ? sessions.get(who.userId)?.at : null;
-  const ctx = { trigger: t, key, who, x, z, y: at && Number.isFinite(at.y) ? at.y : 0, test: null, stopped: false, logic };
+  const ctx = { sc, trigger: t, key, who, x, z, y: at && Number.isFinite(at.y) ? at.y : 0, test: null, stopped: false, logic: sc.logic };
   await runBlock(p.body, ctx);
 }
 
 async function runBlock(list, ctx) {
   for (const st of list) {
-    if (ctx.stopped || ctx.logic !== logic) return; // STOP, or the DM showed another scene
+    if (ctx.stopped || ctx.logic !== ctx.sc.logic) return; // STOP, or the players left the scene
     try {
       if (st.op === "if") {
         await runBlock(checkCondition(st.cond, ctx) ? st.then : st.else || [], ctx);
@@ -2395,13 +2748,13 @@ function checkCondition(c, ctx) {
   switch (c.kind) {
     case "passed": r = ctx.test === true; break;
     case "failed": r = ctx.test === false; break;
-    case "turn-based": r = !!turn; break;
+    case "turn-based": r = !!turnIn(ctx.sc.name); break;
     case "player": r = ctx.who.kind === "player"; break;
     case "enemy": r = ctx.who.kind === "enemy"; break;
     case "chance": r = Math.random() * 100 < c.percent; break;
     case "named": r = String(ctx.who.name || "").toLowerCase() === c.name.toLowerCase(); break;
-    case "open": r = doorsNamed(c.door).some(({ key }) => doorOpen.has(key)); break;
-    case "locked": r = doorsNamed(c.door).some(({ d }) => d.lock); break;
+    case "open": r = doorsNamed(ctx.sc, c.door).some(({ key }) => ctx.sc.doorOpen.has(key)); break;
+    case "locked": r = doorsNamed(ctx.sc, c.door).some(({ d }) => d.lock); break;
     default: r = false;
   }
   return c.not ? !r : r;
@@ -2422,29 +2775,30 @@ const escapeHtml = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", 
 
 async function runAction(a, ctx) {
   const who = ctx.who;
+  const sc = ctx.sc;
   const label = escapeHtml(ctx.trigger.name);
   switch (a.op) {
     case "turns-start":
-      if (!turn) await startTurnMode("trigger " + ctx.trigger.name).catch((e) => {
-        if (!turn) throw e; // "already on" from a race is fine
+      if (!fights.has(sc.name)) await startTurnMode(sc.name, "trigger " + ctx.trigger.name).catch((e) => {
+        if (!fights.has(sc.name)) throw e; // "already on" from a race is fine
       });
       break;
     case "turns-end":
-      await stopTurnMode();
+      await stopTurnMode(sc.name);
       break;
     case "sound": {
       const at = whereNow(ctx);
-      send({ to: "all", type: "trigger-sound", sound: a.sound, x: at.x, z: at.z });
+      send({ to: "all", type: "trigger-sound", scene: sc.name, sound: a.sound, x: at.x, z: at.z });
       break;
     }
     case "effect": {
       const at = a.at || whereNow(ctx);
-      send({ to: "all", type: "trigger-effect", kind: a.kind, x: at.x, z: at.z, seconds: a.seconds });
+      send({ to: "all", type: "trigger-effect", scene: sc.name, kind: a.kind, x: at.x, z: at.z, seconds: a.seconds });
       break;
     }
     case "shoot": {
       const at = whereNow(ctx);
-      send({ to: "all", type: "trigger-shoot", kind: a.kind, fromX: a.from.x, fromZ: a.from.z, x: at.x, z: at.z });
+      send({ to: "all", type: "trigger-shoot", scene: sc.name, kind: a.kind, fromX: a.from.x, fromZ: a.from.z, x: at.x, z: at.z });
       break;
     }
     case "test": {
@@ -2473,7 +2827,7 @@ async function runAction(a, ctx) {
         r = await foundry(F.triggerHp, { sceneId: syncSceneId, tokenId: who.id, dice: a.dice, sign, label });
       }
       const at = whereNow(ctx);
-      send({ to: "all", type: "trigger-hp", userId: who.userId || "", id: who.id || "", x: at.x, z: at.z, amount: sign * r.amount, hp: r.hp, maxHp: r.maxHp });
+      send({ to: "all", type: "trigger-hp", scene: sc.name, userId: who.userId || "", id: who.id || "", x: at.x, z: at.z, amount: sign * r.amount, hp: r.hp, maxHp: r.maxHp });
       await broadcastPositions();
       break;
     }
@@ -2487,13 +2841,13 @@ async function runAction(a, ctx) {
         teleportedAt.set(who.userId, Date.now());
         s.at = { x: c.x, z: c.z, y: c.y || 0 };
         reachCheckpoint(s, c);
-        zoneUpdate(ctx.key, c.x, c.z, null);
-        await foundry(F.moveToken, { scene: shownName(), sceneId: s.sceneId, tokenId: s.tokenId, x: c.x, z: c.z, y: c.y || 0 });
-        send({ to: "all", type: "teleport", userId: who.userId, x: c.x, z: c.z, y: c.y || 0 });
+        zoneUpdate(sc, ctx.key, c.x, c.z, null);
+        await foundry(F.moveToken, { scene: sc.name, sceneId: s.sceneId, tokenId: s.tokenId, x: c.x, z: c.z, y: c.y || 0 });
+        send({ to: "all", type: "teleport", scene: sc.name, userId: who.userId, x: c.x, z: c.z, y: c.y || 0 });
       } else {
-        const e = (await shownEnemies()).find((en) => en.id === who.id);
+        const e = (await shownEnemies(sc.name)).find((en) => en.id === who.id);
         if (!e) throw new Error("that enemy is gone.");
-        zoneUpdate(ctx.key, c.x, c.z, null);
+        zoneUpdate(sc, ctx.key, c.x, c.z, null);
         await foundry(F.enemyMove, { sceneId: syncSceneId, id: who.id, x: c.x, z: c.z, rot: e.rot || 0 });
         await broadcastPositions();
       }
@@ -2502,7 +2856,7 @@ async function runAction(a, ctx) {
       break;
     }
     case "say":
-      send({ to: "all", type: "trigger-say", text: a.text });
+      send({ to: "all", type: "trigger-say", scene: sc.name, text: a.text });
       await chat(`<b>${label}:</b> ${escapeHtml(a.text)}`);
       break;
     case "door-open":
@@ -2510,14 +2864,14 @@ async function runAction(a, ctx) {
     case "door-toggle":
     case "door-lock":
     case "door-unlock": {
-      const found = doorsNamed(a.door);
+      const found = doorsNamed(sc, a.door);
       if (!found.length) throw new Error(`no door named "${a.door}" (name it with the Door tool).`);
       for (const { key, d } of found) {
         if (a.op === "door-lock" || a.op === "door-unlock") {
           d.lock = a.op === "door-lock";
-          lockChanged.set(key, d.lock);
+          sc.lockChanged.set(key, d.lock);
         } else {
-          setDoor(key, a.op === "door-open" ? true : a.op === "door-close" ? false : !doorOpen.has(key));
+          setDoor(sc, key, a.op === "door-open" ? true : a.op === "door-close" ? false : !sc.doorOpen.has(key));
         }
       }
       break;
@@ -2525,30 +2879,29 @@ async function runAction(a, ctx) {
     case "spawn": {
       const type = T.resolveKind(a.kind, Object.keys(ENEMY_TYPES));
       if (!type) throw new Error(`no enemy type '${a.kind}'.`);
-      if (!currentScene) throw new Error("no scene is shown.");
       const at = a.at || whereNow(ctx);
       const y = a.y != null ? a.y : ctx.y || 0;
-      if (spawnedCount + a.count > MAX_SPAWNED) throw new Error(`scripts may spawn at most ${MAX_SPAWNED} enemies per shown scene.`);
-      spawnedCount += a.count;
+      if (sc.spawned + a.count > MAX_SPAWNED) throw new Error(`scripts may spawn at most ${MAX_SPAWNED} enemies per shown scene.`);
+      sc.spawned += a.count;
       const list = [];
       for (let i = 0; i < a.count; i++) {
         // The first on the spot, the rest in a ring around it.
         const ang = (i / Math.max(1, a.count - 1)) * Math.PI * 2;
         const r = i === 0 ? 0 : 1 + Math.floor((i - 1) / 8) * 0.8;
         list.push({ type, x: Math.round((at.x + Math.cos(ang) * r) * 100) / 100, z: Math.round((at.z + Math.sin(ang) * r) * 100) / 100,
-          rot: 0, y, scene: currentScene.name });
+          rot: 0, y, scene: sc.name });
       }
       await placeEnemies(list);
       break;
     }
     case "place": {
       if (!PROP_KINDS.includes(a.kind)) throw new Error(`no object '${a.kind}'.`);
-      if (worldProps.length >= MAX_WORLD_PROPS) throw new Error("too many placed objects in this scene.");
+      if (sc.worldProps.length >= MAX_WORLD_PROPS) throw new Error("too many placed objects in this scene.");
       const at = a.at || whereNow(ctx);
       const y = a.y != null ? a.y : ctx.y || 0;
       const o = [a.kind, Math.round(at.x * 100) / 100, Math.round(at.z * 100) / 100, 0, a.size, -1, 0, -1, y];
-      worldProps.push(o);
-      send({ to: "all", type: "world-prop", prop: o });
+      sc.worldProps.push(o);
+      send({ to: "all", type: "world-prop", scene: sc.name, prop: o });
       break;
     }
     case "give": {
@@ -2566,10 +2919,10 @@ async function runAction(a, ctx) {
       break;
     case "move":
     case "patrol":
-      await startMover(a);
+      await startMover(sc, a);
       break;
     case "halt":
-      movers.delete(a.name.toLowerCase());
+      sc.movers.delete(a.name.toLowerCase());
       break;
     case "stop":
       ctx.stopped = true;
@@ -2580,39 +2933,35 @@ async function runAction(a, ctx) {
 // ---------- Scripted movement (MOVE, PATROL, HALT) ----------
 // Named objects glide (clients animate "prop-move"); named enemies/NPCs walk
 // (their Foundry token moves, clients replay "enemy-path"). One mover per name.
-const movers = new Map();      // name (lower case) -> token object of the running loop
-const propPos = new Map();     // object name (lower case) -> [x, z, facing] after scripted moves
-let moverGen = 0;
-
-function stopMovers() {
-  moverGen++;
-  movers.clear();
+function stopMovers(sc) {
+  sc.moverGen++;
+  sc.movers.clear();
 }
 
-function propMoveList() {
-  return [...propPos].map(([, v]) => v);
+function propMoveList(sc) {
+  return [...sc.propPos].map(([, v]) => v);
 }
 
-async function findMovable(name) {
+async function findMovable(sc, name) {
   const low = name.toLowerCase();
-  const p = shownProps.find((o) => typeof o[9] === "string" && o[9].toLowerCase() === low);
+  const p = sc.props.find((o) => typeof o[9] === "string" && o[9].toLowerCase() === low);
   if (p) {
-    const at = propPos.get(low);
+    const at = sc.propPos.get(low);
     return { kind: "prop", name: p[9], x: at ? at[1] : p[1], z: at ? at[2] : p[2], rot: at ? at[3] : p[3] };
   }
-  const e = (await shownEnemies()).find((en) => !en.dead && String(en.name).toLowerCase() === low);
+  const e = (await shownEnemies(sc.name)).find((en) => !en.dead && String(en.name).toLowerCase() === low);
   if (e) return { kind: "enemy", id: e.id, name: e.name, x: e.x, z: e.z, rot: e.rot || 0 };
   return null;
 }
 
-async function startMover(a) {
-  const target = await findMovable(a.name);
+async function startMover(sc, a) {
+  const target = await findMovable(sc, a.name);
   if (!target) throw new Error(`nothing named "${a.name}" to move (name an object with the Object tool, or use an enemy's name).`);
   const key = a.name.toLowerCase();
   const me = {};
-  movers.set(key, me);
-  const gen = moverGen;
-  const alive = () => movers.get(key) === me && gen === moverGen;
+  sc.movers.set(key, me);
+  const gen = sc.moverGen;
+  const alive = () => sc.movers.get(key) === me && gen === sc.moverGen;
   const sleep = (sec) => new Promise((r) => setTimeout(r, Math.max(0, sec) * 1000));
   (async () => {
     let x = target.x, z = target.z, i = 0, dir = 1;
@@ -2622,11 +2971,11 @@ async function startMover(a) {
       const dur = Math.max(0.1, Math.hypot(tx - x, tz - z) / a.speed);
       const rot = Math.round(Math.atan2(-(tx - x), -(tz - z)) * 100) / 100;
       if (target.kind === "prop") {
-        propPos.set(key, [target.name, tx, tz, rot]);
-        send({ to: "all", type: "prop-move", name: target.name, x: tx, z: tz, rot, dur: Math.round(dur * 100) / 100 });
+        sc.propPos.set(key, [target.name, tx, tz, rot]);
+        send({ to: "all", type: "prop-move", scene: sc.name, name: target.name, x: tx, z: tz, rot, dur: Math.round(dur * 100) / 100 });
       } else {
         await foundry(F.enemyMove, { sceneId: syncSceneId, id: target.id, x: tx, z: tz, rot });
-        send({ to: "all", type: "enemy-path", id: target.id, points: [[tx, tz]] });
+        send({ to: "all", type: "enemy-path", scene: sc.name, id: target.id, points: [[tx, tz]] });
       }
       x = tx; z = tz;
       await sleep(dur);
@@ -2637,7 +2986,7 @@ async function startMover(a) {
         i += dir;
       } else i = (i + 1) % pts.length;
     }
-    if (movers.get(key) === me) movers.delete(key);
+    if (sc.movers.get(key) === me) sc.movers.delete(key);
   })().catch((e) => console.warn(`Moving "${a.name}" stopped: ${e.message}`));
 }
 
@@ -2676,6 +3025,7 @@ async function runImports() {
         const { logic, errors } = T.cleanLogic(raw.logic, knownKinds());
         await foundry(F.saveScene, { fileName, json });
         await foundry(F.saveLogic, { fileName, logic });
+        if (!isLive(fileName)) states.delete(fileName); // read anew when it is needed
         console.log("Import: saved scene " + fileName + (errors.length ? " (" + errors.join("; ") + ")" : ""));
       }
       move(f, "done");
@@ -2693,17 +3043,20 @@ async function runImports() {
   }
 }
 
-// A newly shown scene: every joined player starts at its spawn point.
-async function sendAllToSpawn() {
-  const [x, z, y] = shownSpawn;
+// A newly shown scene: every joined player starts at its spawn point, or where
+// they stood when they left the fight there (spots).
+async function sendAllToSpawn(sc, spots) {
   for (const [userId, s] of sessions) {
+    const at = spots.get(userId) || (sc.spawn ? { x: sc.spawn[0], z: sc.spawn[1], y: sc.spawn[2] } : null);
+    if (!at) continue;
+    const { x, z, y } = at;
     pendingMoves.delete(userId);
     teleportedAt.set(userId, Date.now());
     s.at = { x, z, y };
     s.checkpointName = "";
-    zoneState.delete(playerKey(userId));
-    await foundry(F.moveToken, { scene: shownName(), sceneId: s.sceneId, tokenId: s.tokenId, x, z, y }).catch(() => {});
-    send({ to: "all", type: "teleport", userId, x, z, y });
+    sc.zones.delete(playerKey(userId));
+    await foundry(F.moveToken, { scene: sc.name, sceneId: s.sceneId, tokenId: s.tokenId, x, z, y }).catch(() => {});
+    send({ to: "all", type: "teleport", scene: sc.name, userId, x, z, y });
   }
 }
 
@@ -2720,16 +3073,17 @@ function onUserConnection(userId, connected) {
   if (!s) return;
   sessions.delete(userId);
   queues.delete(userId);
-  zoneState.delete(playerKey(userId)); // rejoining where they stood doesn't fire anything
+  stateNow(s.scene).zones.delete(playerKey(userId)); // rejoining where they stood doesn't fire anything
   teleportedAt.delete(userId);
   const last = pendingMoves.get(userId);
   pendingMoves.delete(userId);
   console.log(s.character.name + " disconnected.");
+  const turn = turnIn(s.scene);
   if (turn && turn.player && turn.player.userId === userId) {
-    nextTurn(userId).catch((e) => console.error("Could not move on to the next turn: " + e.message));
+    nextTurn(s.scene, userId).catch((e) => console.error("Could not move on to the next turn: " + e.message));
   }
   // Store where they last stood (not yet written), then hide the token.
-  (last ? foundry(F.moveToken, { scene: shownName(), sceneId: s.sceneId, tokenId: s.tokenId, x: last.x, z: last.z, y: last.y }) : Promise.resolve())
+  (last ? foundry(F.moveToken, { scene: s.scene, sceneId: s.sceneId, tokenId: s.tokenId, x: last.x, z: last.z, y: last.y }) : Promise.resolve())
     .catch(() => {})
     .then(() => foundry(F.hideToken, { sceneId: s.sceneId, tokenId: s.tokenId }))
     .catch(() => {});
@@ -2743,19 +3097,16 @@ async function broadcastPositions() {
   if (sessions.size === 0 && dms.size === 0) return;
   broadcasting = true;
   try {
-    const list = [...sessions.entries()];
-    const r = await foundry(F.getPositions, {
-      sceneId: syncSceneId,
-      tokens: list.map(([userId, s]) => ({ userId, tokenId: s.tokenId })),
-      sceneTag: currentScene ? currentScene.name : "",
-    });
-    send({
-      to: "all",
-      type: "positions",
-      players: r.players,
-      enemies: r.enemies,
-      scene: currentScene ? currentScene.name : "",
-    });
+    // One list for each scene that players are on or a GM looks at.
+    const list = [...sessions.entries()].map(([userId, s]) => ({ userId, tokenId: s.tokenId, scene: s.scene }));
+    const views = [...dms.values()].map((d) => d.view).filter(Boolean);
+    for (const scene of new Set([shownName(), ...list.map((s) => s.scene), ...views])) {
+      const tokens = list.filter((s) => s.scene === scene);
+      const r = await foundry(F.getPositions, { sceneId: syncSceneId, tokens, sceneTag: scene });
+      const msg = { type: "positions", players: r.players, enemies: r.enemies, scene, playersScene: shownName() };
+      if (tokens.length || scene === shownName()) send({ to: "all", ...msg });
+      else for (const [gm, d] of dms) if (d.view === scene) send({ to: gm, ...msg });
+    }
   } catch (e) {
     console.error("Could not read token positions: " + e.message);
   } finally {
@@ -2771,7 +3122,7 @@ async function flushMoves() {
     if (!s) continue;
     try {
       if (s.enemy) await foundry(F.enemyMove, { sceneId: s.sceneId, id: s.tokenId, x: pos.x, z: pos.z, rot: Number(s.rot) || 0, y: pos.y });
-      else await foundry(F.moveToken, { scene: shownName(), sceneId: s.sceneId, tokenId: s.tokenId, x: pos.x, z: pos.z, y: pos.y });
+      else await foundry(F.moveToken, { scene: s.scene, sceneId: s.sceneId, tokenId: s.tokenId, x: pos.x, z: pos.z, y: pos.y });
     } catch (e) {
       send({ to: userId, type: "error", message: e.message });
     }

@@ -112,6 +112,10 @@ var scene_request: HTTPRequest # the scene download in progress, if any
 var scene_label: Label
 var asset_retry                  # "Retry N failed files" button (asset_cache.gd); hidden while none failed
 var last_scene: Array = ["", {}]  # the scene last shown [name, data]: Retry shows it again
+var view_data := {}               # the data the players' view was built from (live changes: _apply_live)
+var live_gen := 0                 # goes up with every load: changes waiting for files of an older one are dropped
+var live_wait := 0                # changes whose files are still downloading
+var again_ms := -100000           # when we last asked for the whole scene ("scene-again")
 var dl_bar: ProgressBar          # Downloads panel (_update_downloads): files done of total
 var dl_label: Label              # "37 / 120 files  ·  84.2 MB  ·  3.9 MB/s"
 var dl_state: Label              # Downloading / Stalled – no data for N s (amber) / waiting / failed
@@ -149,11 +153,16 @@ const LOAD_STALL := 15.0           # seconds without progress: that try failed
 const LOAD_GIVE_UP := 60.0         # the same for steps whose files get their own tries (asset_cache.gd)
 const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatures
 # These need the finished scene: they wait and are handled when it is shown.
-const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say"]
+const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "door-state", "door-states", "scene-patch"]
+# These happen in one scene: left out while this screen shows another one (_other_scene).
+const SCENE_ONLY := ["turn-state", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states",
+	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
+	"trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]
 var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
 var load_step := ""
 var load_id := 0                   # every load, and every new try, gets a new number: older ones stop
 var load_name := ""
+var viewed_sent := ""              # the scene the bot knows the GM views ("scene-view")
 var load_attempt := Callable()     # does the current step again
 var load_tries := 0                # automatic new tries of this step so far
 var load_until := 0                # msec when the next try starts
@@ -353,7 +362,7 @@ func _ready() -> void:
 	_show_only(start_panel)
 
 
-# Closing the window: a GM with unsaved scene changes gets Save / Don't save / Cancel first.
+# Closing the window waits until the GM's last changes are stored (dm_mode.gd ask_save).
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		if load_state == "run" and load_step == "build" and is_dm:
@@ -897,6 +906,7 @@ func _on_disconnected() -> void:
 
 func _leave_game(message: String) -> void:
 	_load_cancel()
+	load_name = ""
 	load_accept.clear()
 	joined = false
 	is_dm = false
@@ -988,7 +998,7 @@ func _start_possession(msg: Dictionary) -> void:
 	possess_enemy = bool(msg.get("enemy", false))
 	possess_owner = str(msg.get("ownerId", ""))
 	dm.suspend()
-	# Play as plays in the scene the players see, as the rules bot has it (doors,
+	# Play as plays in the scene the GM viewed, as players get it from the rules bot (doors,
 	# walls, loot), not the GM's working copy; Return to GM restores that copy.
 	gm_scene_copy = view.to_data()
 	gm_scene_level = view.edit_level
@@ -1079,8 +1089,24 @@ func _end_possession(reason: String) -> void:
 		dm.show_error(reason)
 
 
+# The scene on this screen: the one the GM views, or the one we play in.
+func _scene_here() -> String:
+	return load_name if _playing() else str(dm.loaded_scene)
+
+
+# Whether a message belongs to another scene than the one on this screen. A GM's
+# scene that was never saved has no name: nothing from the bot belongs to it.
+func _other_scene(msg: Dictionary) -> bool:
+	if not msg.has("scene"):
+		return false
+	var here := _scene_here()
+	return str(msg["scene"]) != here or (here == "" and not _playing())
+
+
 # Messages to the bot carry our Foundry user id so it knows who is asking.
 func _send(data: Dictionary) -> void:
+	if str(data.get("type", "")) in ["door-use", "move", "use", "loot-take"]:
+		data["scene"] = _scene_here()
 	data["to"] = "bot"
 	data["from"] = link.user_id
 	link.send_module(data)
@@ -1095,6 +1121,8 @@ func _on_module_message(msg: Dictionary) -> void:
 		if held.size() > 1000:
 			held.pop_front()
 		return
+	if str(msg.get("type", "")) in SCENE_ONLY and _other_scene(msg):
+		return
 	match str(msg.get("type", "")):
 		"joined":
 			if joined:
@@ -1104,6 +1132,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				# A Gamemaster user: no character or token, just the DM layer.
 				is_dm = true
 				joined = true
+				viewed_sent = ""
 				token.visible = false
 				_show_only(null)
 				panels.role = "dm"
@@ -1150,11 +1179,22 @@ func _on_module_message(msg: Dictionary) -> void:
 		"positions":
 			if joined:
 				if load_state != "":
-					held_positions = msg  # creatures come last, once the scene is complete
+					# Creatures come last, once the scene is complete: only those of the scene that loads.
+					if str(msg.get("scene", "")) == (load_name if load_name != "" else str(dm.loaded_scene)):
+						held_positions = msg
 				else:
 					_place_characters(msg)
 				if is_dm:
-					dm.shown_scene = str(msg.get("scene", ""))
+					dm.shown_scene = str(msg.get("playersScene", msg.get("scene", "")))
+					if dm.content != null and str(msg.get("scene", "")) == dm.shown_scene:
+						# Items can be given to every player, whatever scene the GM views.
+						var everyone := {}
+						var in_game = msg.get("players", [])
+						if in_game is Array:
+							for pl in in_game:
+								if pl is Dictionary:
+									everyone[str(pl.get("userId", ""))] = {"name": str(pl.get("name", "?"))}
+						dm.content.others = everyone
 		"attack-result":
 			if joined:
 				_on_attack_result(msg)
@@ -1164,7 +1204,10 @@ func _on_module_message(msg: Dictionary) -> void:
 		"path":
 			if joined:
 				_queue_path(str(msg.get("userId", "")), msg.get("points", []))
-		"scene-list", "scene-saved", "scene-received", "scene-deleted", "scene-shown", "logic-checked":
+		"scene-patch":
+			if joined and _playing():
+				_on_scene_patch(msg)
+		"scene-list", "scene-saved", "scene-received", "scene-deleted", "scene-shown", "logic-checked", "scene-live", "scene-stored":
 			if is_dm:
 				dm.on_message(msg)
 		"scene":
@@ -1185,7 +1228,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				dm.on_message(msg)
 		"load-scene":
 			# The DM keeps editing their own copy; players load what the DM shows.
-			if joined and not is_dm:
+			if joined and _playing() and (not is_dm or str(msg.get("name", "")) == load_name):
 				_fetch_scene(msg)
 		"roll":
 			if not _playing():
@@ -1297,22 +1340,25 @@ func _on_module_message(msg: Dictionary) -> void:
 							and (v[2] is float or v[2] is int) and int(v[2]) >= 0 and int(v[2]) < names.size():
 						use_spots["%d,%d" % [int(v[0]), int(v[1])]] = str(names[int(v[2])]).left(40)
 		"loot":
-			loot = []
+			var laid := []
 			var items = msg.get("items", [])
 			if items is Array:
 				for l in items:
 					var num := func(k): return l.get(k) is float or l.get(k) is int
 					if l is Dictionary and num.call("x") and num.call("z") and (not l.has("y") or num.call("y")):
 						var c = l.get("count", 1)
-						loot.append({"id": str(l.get("id", "")), "name": str(l.get("name", "Item")).left(60),
-								"count": clampi(int(c), 1, 99) if (c is int or c is float) else 1,
+						laid.append({"id": str(l.get("id", "")), "name": str(l.get("name", "Item")).left(60),
+								"count": maxi(int(c), 1) if (c is int or c is float) else 1,
 								"x": float(l["x"]), "z": float(l["z"]), "y": float(l.get("y", 0.0)), "look": str(l.get("look", "chest"))})
-			if is_dm and dm.content != null:
-				dm.content.loot = loot
-			if possessing or not is_dm:
-				view.set_loot(loot)  # Play as shows the players' scene
-			elif dm.content != null:
-				dm.sync_loot()
+			var loot_here := not _other_scene(msg)
+			if loot_here:
+				loot = laid
+			if is_dm and dm.content != null and str(msg.get("scene", "")) == str(dm.loaded_scene):
+				dm.content.loot = laid  # the scene the GM views
+				if not possessing:
+					dm.sync_loot()
+			if _playing() and loot_here:
+				view.set_loot(loot)
 		"world-props":
 			# The DM edits their own copy of a scene, so only players show these.
 			world_props = msg.get("props", []) if msg.get("props") is Array else []
@@ -1526,6 +1572,10 @@ func _update_my_body(delta: float) -> void:
 func _process(delta: float) -> void:
 	InputActions.poll_layout()  # keyboard layout changed: key lists show the new labels
 	_load_tick()
+	if is_dm and joined and str(dm.loaded_scene) != viewed_sent:
+		# The bot sends the creatures and items of the scene the GM views.
+		viewed_sent = str(dm.loaded_scene)
+		_send({"type": "scene-view", "scene": viewed_sent})
 	_update_npc_looks(delta)
 	if waiting_for_bot >= 0.0:
 		waiting_for_bot -= delta
@@ -1757,6 +1807,49 @@ func _retry_assets() -> void:
 		_show_scene(last_scene[0], last_scene[1])
 
 
+# The GM changed the scene we are in: the change goes into our data, and the view
+# follows without a loading screen, once any new files are here.
+func _on_scene_patch(msg: Dictionary) -> void:
+	var data: Dictionary = last_scene[1]
+	var have := int(data.get("version", 0))
+	if int(msg.get("version", 0)) <= have:
+		return  # our copy of the scene has it already
+	if str(last_scene[0]) != load_name or int(msg.get("from", 0)) != have or not msg.get("patch") is Dictionary:
+		if Time.get_ticks_msec() - again_ms > 5000:
+			again_ms = Time.get_ticks_msec()
+			_send({"type": "scene-again"})  # we missed one: the whole scene, please
+		return
+	var next := data.duplicate()
+	for k in msg["patch"]:
+		var p = msg["patch"][k]
+		if not p is Dictionary:
+			continue
+		if p.has("set"):
+			next[k] = p["set"]
+		elif p.has("del"):
+			next.erase(k)
+		else:
+			var list: Array = next[k] if next.get(k) is Array else []
+			var at := int(p.get("at", 0))
+			next[k] = list.slice(0, at) + (p["add"] if p.get("add") is Array else []) + list.slice(at + int(p.get("cut", 0)))
+	next["version"] = int(msg["version"])
+	last_scene = [last_scene[0], next]
+	var gen := live_gen
+	live_wait += 1
+	var done := func():
+		if gen == live_gen:
+			live_wait -= 1
+			if live_wait == 0:
+				_apply_live()
+	if not assets.ensure(assets.scene_files(msg["patch"]), done):
+		done.call()
+
+
+func _apply_live() -> void:
+	view.apply_data(view_data, last_scene[1])
+	view_data = last_scene[1]
+
+
 func _show_scene_now(scene_name: String, data: Dictionary) -> void:
 	load_tries = 0
 	load_attempt = _show_scene_now.bind(scene_name, data)
@@ -1764,6 +1857,7 @@ func _show_scene_now(scene_name: String, data: Dictionary) -> void:
 	var id := load_id
 	if not await view.load_data(data):
 		return
+	view_data = data
 	view.set_world_props(world_props)
 	if not is_dm or possessing:
 		view.set_loot(loot)
@@ -1831,6 +1925,8 @@ func _load_input(event: InputEvent) -> void:
 
 
 func _load_begin(scene_name: String) -> void:
+	live_gen += 1
+	live_wait = 0
 	load_id += 1
 	load_name = scene_name
 	load_tries = 0
@@ -1973,6 +2069,10 @@ func _show_gm_scene(msg: Dictionary) -> void:
 	load_attempt = _show_gm_scene.bind(msg)
 	_load_at("build", "Building the scene ...")
 	var id := load_id
+	# The last scene's characters and open doors stay behind; the bot sends this one's.
+	_place_characters({})
+	view.door_open.clear()
+	viewed_sent = "?"  # tell the bot again, also when the same scene is opened: its items come back
 	await dm.on_message(msg)
 	_load_finish(id)
 
@@ -2039,7 +2139,7 @@ func _load_finish(id: int) -> void:
 	load_tries = 0
 	_load_at("last", "Placing the characters ...")
 	# The players' scene: wait for a list made after the bot switched to it.
-	var fresh := not is_dm or possessing
+	var fresh: bool = _playing() or dm.loaded_scene != ""
 	while fresh and not _held_fits() and Time.get_ticks_msec() - load_moved < ACTORS_WAIT * 1000.0:
 		await get_tree().process_frame
 		if id != load_id:
@@ -2059,7 +2159,7 @@ func _load_finish(id: int) -> void:
 
 
 func _held_fits() -> bool:
-	return held_positions is Dictionary and (is_dm and not possessing or str(held_positions.get("scene", "")) == load_name)
+	return held_positions is Dictionary and not _other_scene(held_positions)
 
 
 func _place_held() -> void:
@@ -2068,7 +2168,14 @@ func _place_held() -> void:
 	held_positions = null
 
 
+# Only those of the scene on this screen. The bot sends each scene's own list; a
+# scene that was never saved has nobody.
 func _place_characters(msg: Dictionary) -> void:
+	if _other_scene(msg):
+		if _scene_here() == "":
+			_update_others([])
+			_update_enemies([])
+		return
 	_update_others(msg.get("players", []))
 	var e_list = msg.get("enemies", [])
 	_update_enemies(e_list if e_list is Array else [])
