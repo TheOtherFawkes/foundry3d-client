@@ -91,7 +91,7 @@ func build(parent: Node) -> void:
 	_item_box.add_child(row)
 	_count = SpinBox.new()
 	_count.min_value = 1
-	_count.max_value = 99
+	_count.allow_greater = true
 	_count.prefix = "x"
 	_count.get_line_edit().focus_mode = Control.FOCUS_CLICK
 	row.add_child(_count)

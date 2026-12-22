@@ -8,7 +8,7 @@ extends RefCounted
 
 const Areas := preload("res://areas.gd")
 const MAX_SAMPLES := 512        # per side
-const MAX_HEIGHT := 40.0        # as scene_view MAX_LEVEL
+const MAX_HEIGHT := 1000000000.0  # no limit, as scene_view MAX_LEVEL
 
 var origin := Vector2.ZERO      # the first sample (x, z)
 var cell := 1.0
@@ -48,7 +48,7 @@ func load_dict(d: Dictionary) -> bool:
 		return false
 	for k in hs.size():
 		hs[k] = clampf(hs[k], -MAX_HEIGHT, MAX_HEIGHT) if is_finite(hs[k]) else 0.0
-	origin = Vector2(clampf(float(o[0]), -2000.0, 2000.0), clampf(float(o[1]), -2000.0, 2000.0))
+	origin = Vector2(float(o[0]), float(o[1]))
 	cell = clampf(float(d["cell"]), 0.25, 10.0)
 	w = nw
 	h = nh

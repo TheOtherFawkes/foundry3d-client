@@ -38,11 +38,11 @@ const SCENE_EFFECTS = ["fire", "smoke", "waterfall", "sparkles"];
 const BURSTS = ["blood", "dust"];
 const PROJECTILES = ["arrow", "bullet", "stone"];
 const BUILTIN_SOUNDS = ["bell", "chime", "thud", "alarm", "whoosh", "click"];
-const MAX_LINES = 200;
-const MAX_SCRIPT = 6000;
-const MAX_TRIGGERS = 100;
-const MAX_CELLS = 2000;
-const MAX_CHECKPOINTS = 100;
+const MAX_LINES = Infinity;
+const MAX_SCRIPT = Infinity;
+const MAX_TRIGGERS = Infinity;
+const MAX_CELLS = Infinity;
+const MAX_CHECKPOINTS = Infinity;
 
 // Splits a line into words, keeping "quoted text" as one word.
 function words(line) {
@@ -62,7 +62,7 @@ function num(text, min, max, what) {
 
 function dice(text) {
   const t = String(text || "").replace(/\s+/g, "");
-  if (!/^(\d{0,2}d\d{1,3}|\d{1,3})([+-](\d{0,2}d\d{1,3}|\d{1,3}))*$/i.test(t) || t.length > 24) {
+  if (!/^(\d{0,3}d\d+|\d+)([+-](\d{0,3}d\d+|\d+))*$/i.test(t)) {
     throw new Error("Give dice like 1d6, 2d4+1 or 3.");
   }
   return t.toLowerCase();
@@ -117,10 +117,10 @@ function parseAction(op, w) {
       const out = { op: "effect", kind, at: null, seconds: 5 };
       for (let i = 2; i < w.length; ) {
         if (low(i) === "at") {
-          out.at = { x: num(a(i + 1), -10000, 10000, "X"), z: num(a(i + 2), -10000, 10000, "Z") };
+          out.at = { x: num(a(i + 1), -1e9, 1e9, "X"), z: num(a(i + 2), -1e9, 1e9, "Z") };
           i += 3;
         } else if (low(i) === "for") {
-          out.seconds = num(a(i + 1), 0.5, 600, "The time");
+          out.seconds = num(a(i + 1), 0.05, 1e9, "The time");
           i += 2;
         } else throw new Error(`Write EFFECT ${kind} [AT x z] [FOR seconds].`);
       }
@@ -130,7 +130,7 @@ function parseAction(op, w) {
       const kind = low(1);
       if (!PROJECTILES.includes(kind)) throw new Error("Write SHOOT arrow, bullet or stone FROM x z.");
       if (low(2) !== "from") throw new Error(`Write SHOOT ${kind} FROM x z.`);
-      return { op: "shoot", kind, from: { x: num(a(3), -10000, 10000, "X"), z: num(a(4), -10000, 10000, "Z") } };
+      return { op: "shoot", kind, from: { x: num(a(3), -1e9, 1e9, "X"), z: num(a(4), -1e9, 1e9, "Z") } };
     }
     case "test": {
       const ability = ABILITIES.find((x) => x.startsWith(low(1)) && low(1).length >= 3);
@@ -138,7 +138,7 @@ function parseAction(op, w) {
       let dr = 12;
       if (w[2]) {
         if (low(2) !== "dr") throw new Error(`Write TEST ${ability} DR 12.`);
-        dr = num(a(3), 1, 30, "The DR");
+        dr = num(a(3), -1e9, 1e9, "The DR");
       }
       return { op: "test", ability, dr };
     }
@@ -151,7 +151,7 @@ function parseAction(op, w) {
     case "say": {
       const text = w.slice(1).map((x) => x.text).join(" ").trim();
       if (!text) throw new Error('Write SAY "some text".');
-      return { op: "say", text: text.slice(0, 300) };
+      return { op: "say", text };
     }
     case "open":
     case "close":
@@ -160,7 +160,7 @@ function parseAction(op, w) {
     case "unlock": {
       const door = w.slice(1).map((x) => x.text).join(" ").trim();
       if (!door) throw new Error(`Write ${op.toUpperCase()} "Door name".`);
-      return { op: "door-" + op, door: door.slice(0, 40) };
+      return { op: "door-" + op, door };
     }
     case "spawn":
     case "place": {
@@ -172,16 +172,16 @@ function parseAction(op, w) {
       for (let i = 2; i < w.length; ) {
         const k2 = low(i);
         if (k2 === "at") {
-          out.at = { x: num(a(i + 1), -2000, 2000, "X"), z: num(a(i + 2), -2000, 2000, "Z") };
+          out.at = { x: num(a(i + 1), -1e9, 1e9, "X"), z: num(a(i + 2), -1e9, 1e9, "Z") };
           i += 3;
         } else if (k2 === "level") {
-          out.y = num(a(i + 1), 0, 40, "The level");
+          out.y = num(a(i + 1), 0, 1e9, "The level");
           i += 2;
         } else if (k2 === "count" && op === "spawn") {
-          out.count = Math.round(num(a(i + 1), 1, 20, "The count"));
+          out.count = Math.round(num(a(i + 1), 1, 1e9, "The count"));
           i += 2;
         } else if (k2 === "size" && op === "place") {
-          out.size = num(a(i + 1), 0.25, 4, "The size");
+          out.size = num(a(i + 1), 0.01, 1e9, "The size");
           i += 2;
         } else throw new Error(op === "spawn" ? "Write SPAWN type [COUNT n] [AT x z] [LEVEL y]." : "Write PLACE object [AT x z] [LEVEL y] [SIZE s].");
       }
@@ -190,52 +190,52 @@ function parseAction(op, w) {
     case "move": {
       // MOVE "Name" TO x z [SPEED s]
       if (!w[1] || !w[1].quoted || low(2) !== "to") throw new Error('Write MOVE "Name" TO x z [SPEED s].');
-      const out = { op, name: w[1].text.slice(0, 40), points: [[num(a(3), -2000, 2000, "X"), num(a(4), -2000, 2000, "Z")]], speed: 1.5 };
-      if (low(5) === "speed") out.speed = num(a(6), 0.1, 10, "The speed");
+      const out = { op, name: w[1].text, points: [[num(a(3), -1e9, 1e9, "X"), num(a(4), -1e9, 1e9, "Z")]], speed: 1.5 };
+      if (low(5) === "speed") out.speed = num(a(6), 0.01, 1000, "The speed");
       else if (w.length > 5) throw new Error('Write MOVE "Name" TO x z [SPEED s].');
       return out;
     }
     case "patrol": {
       // PATROL "Name" x z, x z, ... [SPEED s] [PINGPONG] [WAIT s]
       if (!w[1] || !w[1].quoted) throw new Error('Write PATROL "Name" x z, x z [SPEED s] [PINGPONG] [WAIT s].');
-      const out = { op, name: w[1].text.slice(0, 40), points: [], speed: 1.5, pingpong: false, wait: 0 };
+      const out = { op, name: w[1].text, points: [], speed: 1.5, pingpong: false, wait: 0 };
       const nums = [];
       let i = 2;
       for (; i < w.length; i++) {
         const t = w[i].text.replace(/,/g, " ").trim();
         if (!t) continue;
         if (/^[a-z]/i.test(t)) break;
-        for (const part of t.split(/\s+/)) nums.push(num(part, -2000, 2000, "A point"));
+        for (const part of t.split(/\s+/)) nums.push(num(part, -1e9, 1e9, "A point"));
       }
       if (nums.length < 4 || nums.length % 2) throw new Error("PATROL needs at least two points, each as x z.");
-      for (let k = 0; k < nums.length && out.points.length < 30; k += 2) out.points.push([nums[k], nums[k + 1]]);
+      for (let k = 0; k < nums.length; k += 2) out.points.push([nums[k], nums[k + 1]]);
       while (i < w.length) {
         const k2 = low(i);
-        if (k2 === "speed") { out.speed = num(a(i + 1), 0.1, 10, "The speed"); i += 2; }
+        if (k2 === "speed") { out.speed = num(a(i + 1), 0.01, 1000, "The speed"); i += 2; }
         else if (k2 === "pingpong") { out.pingpong = true; i += 1; }
-        else if (k2 === "wait") { out.wait = num(a(i + 1), 0, 600, "The wait"); i += 2; }
+        else if (k2 === "wait") { out.wait = num(a(i + 1), 0, 2147483, "The wait"); i += 2; }
         else throw new Error('Write PATROL "Name" x z, x z [SPEED s] [PINGPONG] [WAIT s].');
       }
       return out;
     }
     case "halt": {
       if (!w[1] || !w[1].quoted || w.length > 2) throw new Error('Write HALT "Name".');
-      return { op, name: w[1].text.slice(0, 40) };
+      return { op, name: w[1].text };
     }
     case "give": {
       const parts = w.slice(1);
       let count = 1;
       const ci = parts.findIndex((x) => !x.quoted && x.text.toLowerCase() === "count");
       if (ci >= 0) {
-        count = Math.round(num(parts[ci + 1]?.text, 1, 99, "The count"));
+        count = Math.round(num(parts[ci + 1]?.text, 1, 1e9, "The count"));
         parts.splice(ci, 2);
       }
       const name = parts.map((x) => x.text).join(" ").trim();
       if (!name) throw new Error('Write GIVE "Item name" [COUNT n].');
-      return { op: "give", name: name.slice(0, 60), count };
+      return { op: "give", name, count };
     }
     case "wait":
-      return { op: "wait", seconds: num(a(1), 0, 60, "The wait") };
+      return { op: "wait", seconds: num(a(1), 0, 2147483, "The wait") };
     case "stop":
       return { op: "stop" };
     default:
@@ -321,10 +321,10 @@ function cleanLogic(logic, known) {
   const seenNames = new Set();
   for (const c of (Array.isArray(src.checkpoints) ? src.checkpoints : []).slice(0, MAX_CHECKPOINTS)) {
     if (!c || typeof c !== "object" || !isNum(c.x) || !isNum(c.z)) continue;
-    const name = String(c.name || "").trim().slice(0, 40);
+    const name = String(c.name || "").trim();
     if (!name || seenNames.has(name.toLowerCase())) continue;
     seenNames.add(name.toLowerCase());
-    const y = isNum(c.y) ? Math.max(0, Math.min(40, Math.round(c.y * 20) / 20)) : 0;
+    const y = isNum(c.y) ? Math.max(0, Math.round(c.y * 100) / 100) : 0;
     checkpoints.push(y > 0 ? { name, x: Math.round(c.x), z: Math.round(c.z), y } : { name, x: Math.round(c.x), z: Math.round(c.z) });
   }
   const triggers = [];
@@ -334,9 +334,9 @@ function cleanLogic(logic, known) {
     const id = String(t.id || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
     if (!id || seenIds.has(id)) continue;
     seenIds.add(id);
-    const name = String(t.name || id).trim().slice(0, 40) || id;
+    const name = String(t.name || id).trim() || id;
     const cells = (Array.isArray(t.cells) ? t.cells : [])
-      .filter((c) => Array.isArray(c) && isNum(c[0]) && isNum(c[1]) && Math.abs(c[0]) <= 2000 && Math.abs(c[1]) <= 2000)
+      .filter((c) => Array.isArray(c) && isNum(c[0]) && isNum(c[1]))
       .slice(0, MAX_CELLS)
       .map((c) => [Math.round(c[0]), Math.round(c[1])]);
     const script = String(t.script || "").slice(0, MAX_SCRIPT);

@@ -39,7 +39,7 @@ const SLOT_NAMES := {
 }
 const HAND_SLOTS := ["right", "left"]          # hand items: character_parts.gd ids
 const ANY_BODY := ["hair", "beard", "brows"]   # fit any head, male or female
-const MAX_EXTRAS := 12
+const MAX_EXTRAS := 1000000000  # no limit
 const METRE := 1.0 / (1.5 * 0.45)  # KayKit units per metre: a square is 1.5 m (models.gd), avatars are scaled 0.45
 const GROW := 0.004                 # metres clothes are pushed out over a base body (against flicker)
 const CELL := 0.04                  # metres: grid for finding clothing near the body

@@ -77,7 +77,6 @@ func build(owner_dm, parent: Node) -> void:
 	box.add_child(srow)
 	_preset_name = LineEdit.new()
 	_preset_name.placeholder_text = "my preset name"
-	_preset_name.max_length = 40
 	_preset_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_preset_name.text_submitted.connect(func(_t):
 		_save_preset()
@@ -169,7 +168,7 @@ func build(owner_dm, parent: Node) -> void:
 	_label(seed_row, "Layout number")
 	_seed = SpinBox.new()
 	_seed.min_value = 1
-	_seed.max_value = 999999
+	_seed.max_value = 2147483647
 	_seed.value = 1
 	_seed.tooltip_text = "The same number and settings always make the same dungeon."
 	_seed.get_line_edit().focus_mode = Control.FOCUS_CLICK

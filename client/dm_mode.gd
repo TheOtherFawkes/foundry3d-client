@@ -763,7 +763,7 @@ func _brush_row(parent: Node) -> void:
 	_label(row, "Brush size")
 	var s := SpinBox.new()
 	s.min_value = 1
-	s.max_value = 9
+	s.allow_greater = true
 	s.value = brush_spin.value if brush_spin != null else 1
 	s.tooltip_text = "How many squares across the brush paints (floor and roof tiles, trigger zones); the area for scattering objects."
 	s.get_line_edit().focus_mode = Control.FOCUS_CLICK
@@ -2401,15 +2401,15 @@ func _build_enemy_ui() -> void:
 	box.add_child(row)
 	hp_spin = SpinBox.new()
 	hp_spin.min_value = 0
-	hp_spin.max_value = 999
+	hp_spin.allow_greater = true
 	hp_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
 	row.add_child(hp_spin)
 	_button(row, "Set HP", _on_set_hp)
 	row = HBoxContainer.new()
 	box.add_child(row)
 	height_spin = SpinBox.new()
-	height_spin.min_value = 1
-	height_spin.max_value = 100
+	height_spin.allow_lesser = true
+	height_spin.allow_greater = true
 	height_spin.value = 50
 	height_spin.tooltip_text = "Height 1-100: 50 = normal, 1 = half, 100 = double."
 	height_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
@@ -2425,7 +2425,7 @@ func _build_enemy_ui() -> void:
 	box.add_child(row)
 	count_spin = SpinBox.new()
 	count_spin.min_value = 1
-	count_spin.max_value = 20
+	count_spin.allow_greater = true
 	count_spin.value = 4
 	count_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
 	row.add_child(count_spin)
@@ -3499,7 +3499,7 @@ func _set_logic(data) -> void:
 		for c in data.get("checkpoints", []):
 			if c is Dictionary:
 				checkpoints.append({"name": str(c.get("name", "")), "x": int(c.get("x", 0)), "z": int(c.get("z", 0)),
-						"y": clampf(float(c.get("y", 0.0)), 0.0, 40.0) if (c.get("y") is float or c.get("y") is int) else 0.0})
+						"y": maxf(float(c.get("y", 0.0)), 0.0) if (c.get("y") is float or c.get("y") is int) else 0.0})
 	trig_index = 0 if not triggers.is_empty() else -1
 	trig_result.text = ""
 	_refresh_trigger_ui()
@@ -3578,9 +3578,10 @@ func _build_art_ui() -> void:
 	box.add_child(row)
 	_label(row, "Size")
 	prop_size = SpinBox.new()
-	prop_size.min_value = 0.25
-	prop_size.max_value = 4.0
-	prop_size.step = 0.05
+	prop_size.min_value = 0.01
+	prop_size.allow_greater = true
+	prop_size.step = 0.01
+	prop_size.custom_arrow_step = 0.05
 	prop_size.value = 1.0
 	prop_size.get_line_edit().focus_mode = Control.FOCUS_CLICK
 	prop_size.tooltip_text = "Size of the next object (Shift+wheel resizes one under the mouse)."
@@ -3604,12 +3605,11 @@ func _build_art_ui() -> void:
 	_label(row, "Name")
 	prop_name = LineEdit.new()
 	prop_name.placeholder_text = "name the last placed object"
-	prop_name.max_length = 40
 	prop_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	prop_name.tooltip_text = "The last placed or clicked object. Scripts move it by this name (MOVE, PATROL),\nand lights and sounds can follow it."
 	prop_name.text_changed.connect(func(t: String):
 		if view.props.has(prop_named):
-			view.props[prop_named]["name"] = t.strip_edges().left(40))
+			view.props[prop_named]["name"] = t.strip_edges())
 	row.add_child(prop_name)
 	scatter_check = CheckBox.new()
 	scatter_check.text = "Scatter randomly while dragging"
@@ -3708,9 +3708,10 @@ func _add_tex_slot(box: VBoxContainer, slot: String) -> void:
 	box.add_child(row)
 	_label(row, "Scale")
 	var sc := SpinBox.new()
-	sc.min_value = 0.25
-	sc.max_value = 16.0
-	sc.step = 0.25
+	sc.min_value = 0.01
+	sc.allow_greater = true
+	sc.step = 0.01
+	sc.custom_arrow_step = 0.25
 	sc.value = 1.0
 	sc.get_line_edit().focus_mode = Control.FOCUS_CLICK
 	row.add_child(sc)

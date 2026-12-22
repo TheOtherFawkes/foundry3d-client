@@ -438,7 +438,7 @@ function cleanLook(look) {
   const modular = typeof look.base === "string" && LOOK_ID.test(look.base);
   if (modular) {
     out.base = look.base;
-    out.extras = (Array.isArray(look.extras) ? look.extras : []).filter((e) => typeof e === "string" && LOOK_ID.test(e)).slice(0, 12);
+    out.extras = (Array.isArray(look.extras) ? look.extras : []).filter((e) => typeof e === "string" && LOOK_ID.test(e));
   }
   for (const slot of modular ? MODULAR_SLOTS : LOOK_SLOTS) {
     const id = String(parts[slot] || "");
@@ -456,7 +456,7 @@ function cleanLook(look) {
     if (!obj || typeof obj !== "object") return res;
     for (const [k, v] of Object.entries(obj).slice(0, max)) {
       if (!/^[a-z_]{1,20}$/.test(k)) continue;
-      if (typeof v === "number" && Number.isFinite(v)) res[k] = Math.round(Math.max(-5, Math.min(5, v)) * 100) / 100;
+      if (typeof v === "number" && Number.isFinite(v)) res[k] = Math.round(v * 100) / 100;
       else if (ok && typeof v === "string" && /^[a-z0-9_-]{1,20}$/.test(v)) res[k] = v;
     }
     return res;
@@ -465,12 +465,12 @@ function cleanLook(look) {
   out.face = small(look.face, 80, true);
   // An imported, auto-rigged model (client/custom_models.gd): file id = 16 hex digits.
   if (typeof look.model === "string" && /^[0-9a-f]{16}$/.test(look.model)) out.model = look.model;
-  out.size = Math.round(clamp(look.size, 0.75, 1.3) * 100) / 100;
-  out.width = Math.round(clamp(look.width, 0.8, 1.25) * 100) / 100;
+  out.size = Math.round(clamp(look.size, 0.01, Infinity) * 100) / 100;
+  out.width = Math.round(clamp(look.width, 0.01, Infinity) * 100) / 100;
   // Height 1-100 (50 = normal); also kept in actor flag foundry3d.height (foundry.js setLook).
-  out.height = Number.isFinite(Number(look.height)) ? Math.round(Math.min(100, Math.max(1, Number(look.height)))) : 50;
+  out.height = Number.isFinite(Number(look.height)) ? Math.round(Number(look.height)) : 50;
   // Eye level tweak (client avatar.gd eye_point): -0.4 to 0.6, 0 = automatic.
-  out.eye = Number.isFinite(Number(look.eye)) ? Math.round(Math.min(0.6, Math.max(-0.4, Number(look.eye))) * 100) / 100 : 0;
+  out.eye = Number.isFinite(Number(look.eye)) ? Math.round(Number(look.eye) * 100) / 100 : 0;
   return out;
 }
 
@@ -483,12 +483,13 @@ function cleanScene(scene) {
   const num = (v) => typeof v === "number" && Number.isFinite(v);
   const r2 = (v) => Math.round(v * 100) / 100;
   // Texture palette (step 9): [{t, s, r, c}]. Ids are checked again by the clients.
-  const texId = /^(file:[\w .()-]{1,80}\.(png|jpe?g|webp)|_?[a-z_]{1,20})$/i;
-  const textures = (Array.isArray(scene.textures) ? scene.textures : []).slice(0, 64).map((t) =>
+  // "file:<name>" in Foundry's folder or "file:<source>/<name>" from the asset library (client textures.gd).
+  const texId = /^(file:([a-z0-9-]{1,60}\/)?[\w .()-]{1,80}\.(png|jpe?g|webp)|_?[a-z_]{1,20})$/i;
+  const textures = (Array.isArray(scene.textures) ? scene.textures : []).map((t) =>
     t && typeof t === "object" && typeof t.t === "string" && texId.test(t.t) && !t.t.includes("..")
       ? {
           t: t.t,
-          s: num(t.s) ? Math.min(16, Math.max(0.1, r2(t.s))) : 1,
+          s: num(t.s) ? Math.max(0.01, r2(t.s)) : 1,
           r: num(t.r) ? ((Math.round(t.r) % 4) + 4) % 4 : 0,
           c: typeof t.c === "string" && /^[0-9a-f]{6}$/i.test(t.c) ? t.c.toLowerCase() : "ffffff",
         }
@@ -499,7 +500,7 @@ function cleanScene(scene) {
     return i >= 0 && i < textures.length ? i : -1;
   };
   const withTex = (arr, v) => (pal(v) >= 0 ? [...arr, pal(v)] : arr);
-  const group = (v) => (num(v) ? Math.max(0, Math.min(100000, Math.round(v))) : 0);
+  const group = (v) => (num(v) ? Math.max(0, Math.round(v)) : 0);
   const floors = (Array.isArray(scene.floors) ? scene.floors : [])
     .filter((f) => Array.isArray(f) && num(f[0]) && num(f[1]))
     .map((f) => withTex([Math.round(f[0]), Math.round(f[1])], f[2]));
@@ -509,26 +510,25 @@ function cleanScene(scene) {
   // Effects on squares: [x, z, kind, facing]. Unknown kinds are dropped.
   const effects = (Array.isArray(scene.effects) ? scene.effects : [])
     .filter((e) => Array.isArray(e) && num(e[0]) && num(e[1]) && SCENE_EFFECTS.includes(e[2]))
-    .map((e) => [Math.round(e[0]), Math.round(e[1]), e[2], num(e[3]) ? Math.round(e[3] * 100) / 100 : 0]);
+    .map((e) => [Math.round(e[0]), Math.round(e[1]), e[2], num(e[3]) ? Math.round(e[3] * 1e5) / 1e5 : 0]);
   // Objects anywhere on the map: [kind, x, z, facing, size, texture or -1].
-  // Level heights (builder update 2): 0 = ground, up to 40 squares up.
-  const lvl = (v) => (num(v) ? Math.max(0, Math.min(40, Math.round(v * 20) / 20)) : 0);
+  // Level heights (builder update 2): 0 = ground.
+  const lvl = (v) => (num(v) ? Math.max(0, r2(v)) : 0);
   // A model from the asset library (client/models.gd): "asset:<library>/<path>".
   const assetKind = (k) => /^asset:(bundled|external)\/[A-Za-z0-9_.\/-]{1,200}\.(gltf|glb|obj|fbx)$/i.test(k) && !k.includes("..");
   const props = (Array.isArray(scene.props) ? scene.props : [])
     .filter((o) => Array.isArray(o) && typeof o[0] === "string" && (/^[a-z_]{1,24}$/.test(o[0]) || assetKind(o[0])) && num(o[1]) && num(o[2]))
-    .slice(0, 3000)
     .map((o) => {
-      const out = [o[0], r2(o[1]), r2(o[2]), num(o[3]) ? r2(o[3]) : 0, num(o[4]) ? Math.min(4, Math.max(0.25, r2(o[4]))) : 1, pal(o[5]),
+      const out = [o[0], r2(o[1]), r2(o[2]), num(o[3]) ? Math.round(o[3] * 1e5) / 1e5 : 0, num(o[4]) ? Math.max(0.01, r2(o[4])) : 1, pal(o[5]),
         group(o[6]), num(o[7]) && o[7] >= 0 ? Math.min(2147483647, Math.round(o[7])) : -1];
-      const name = typeof o[9] === "string" ? o[9].replace(/[\u0000-\u001f"]/g, "").trim().slice(0, 40) : "";
+      const name = typeof o[9] === "string" ? o[9].replace(/[\u0000-\u001f"]/g, "").trim() : "";
       const blk = o[10] === 0 || o[10] === 1 ? o[10] : -1; // the DM's "Blocks movement" (missing = the kind's own)
       // Free place (client scene_view.gd "h"): height above the object's floor.
-      const hh = num(o[11]) ? Math.max(-40, Math.min(40, Math.round(o[11] * 20) / 20)) : 0;
+      const hh = num(o[11]) ? r2(o[11]) : 0;
       // -1 = sits on the ground and follows the terrain; lvl() alone would make it 0.
       const oy = num(o[8]) && o[8] < 0 ? -1 : lvl(o[8]);
       // Tilt (client "rx", "rz", radians): objects placed against walls and ceilings.
-      const ang = (v) => (num(v) ? Math.max(-7, Math.min(7, Math.round(v * 1000) / 1000)) : 0);
+      const ang = (v) => (num(v) ? Math.round(v * 1e5) / 1e5 : 0);
       const tx = ang(o[12]), tz = ang(o[13]);
       const tilt = tx !== 0 || tz !== 0;
       // Attachment (client "u" persistent id, "p" the parent's id): kept only for linked objects.
@@ -547,22 +547,20 @@ function cleanScene(scene) {
       return out;
     });
   // Shape rooms (step 7): polygons drawn in order; they merge in the clients.
-  const coord = (v) => Math.max(-2000, Math.min(2000, r2(v)));
-  const height = (v) => (num(v) ? Math.max(0.5, Math.min(8, r2(v))) : 2);
-  const bump = (v) => (Array.isArray(v) && num(v[0]) && num(v[1]) ? [Math.max(0, Math.min(1, r2(v[0]))), Math.max(0.2, Math.min(6, r2(v[1])))] : [0, 1]);
+  const coord = (v) => r2(v);
+  const height = (v) => (num(v) ? Math.max(0.05, r2(v)) : 2);
+  const bump = (v) => (Array.isArray(v) && num(v[0]) && num(v[1]) ? [Math.max(0, r2(v[0])), Math.max(0.2, r2(v[1]))] : [0, 1]);
   const pt = (q) => Array.isArray(q) && num(q[0]) && num(q[1]);
   // Wall styles (client scene_view.gd WALL_STYLES); "plain" is left out.
   const WALL_STYLES = ["arch", "framed", "battlement", "pillars", "kit_plaster", "kit_plaster_arch", "kit_brick", "kit_brick_arch"];
   const style = (o, v) => (WALL_STYLES.includes(v) || (typeof v === "string" && /^kit:[a-z0-9.]{1,80}$/.test(v)) ? { ...o, st: v } : o);
   const lines = (Array.isArray(scene.lines) ? scene.lines : [])
     .filter((l) => l && typeof l === "object" && pt(l.a) && pt(l.b))
-    .slice(0, 2000)
     .map((l) => style({ a: [coord(l.a[0]), coord(l.a[1])], b: [coord(l.b[0]), coord(l.b[1])], h: height(l.h), w: pal(l.w), bump: bump(l.bump), g: group(l.g), y: lvl(l.y) }, l.st));
   const rooms = (Array.isArray(scene.rooms) ? scene.rooms : [])
     .filter((r) => r && typeof r === "object" && Array.isArray(r.p))
-    .slice(0, 400)
     .map((r) => style({
-      p: r.p.filter((q) => Array.isArray(q) && num(q[0]) && num(q[1])).slice(0, 64).map((q) => [coord(q[0]), coord(q[1])]),
+      p: r.p.filter((q) => Array.isArray(q) && num(q[0]) && num(q[1])).map((q) => [coord(q[0]), coord(q[1])]),
       cut: r.cut ? 1 : 0,
       roof: r.roof ? 1 : 0,
       f: pal(r.f), w: pal(r.w), r: pal(r.r),
@@ -571,11 +569,11 @@ function cleanScene(scene) {
     .filter((r) => r.p.length >= 3);
   // Doors: [x, z] (an open doorway) or [x, z, kind 0-2, locked 0/1, "name", level].
   const doors = (Array.isArray(scene.doors) ? scene.doors : [])
-    .filter((q) => Array.isArray(q) && num(q[0]) && num(q[1])).slice(0, 400)
+    .filter((q) => Array.isArray(q) && num(q[0]) && num(q[1]))
     .map((q) => {
       const kind = num(q[2]) ? Math.max(0, Math.min(2, Math.round(q[2]))) : 0;
       const lock = q[3] ? 1 : 0;
-      const name = typeof q[4] === "string" ? q[4].replace(/[\u0000-\u001f]/g, "").trim().slice(0, 40) : "";
+      const name = typeof q[4] === "string" ? q[4].replace(/[\u0000-\u001f]/g, "").trim() : "";
       const y = lvl(q[5]);
       // A kit door's own look (client models.gd door_style): "shape.frame.leaf".
       const kd = typeof q[6] === "string" && /^[a-z0-9]{1,12}\.[a-z0-9]{1,12}\.[a-z0-9]{1,12}$/.test(q[6]) ? q[6] : "";
@@ -586,7 +584,6 @@ function cleanScene(scene) {
   const WALL_TYPES = ["wall", "none", "window", "glass", "force", "phantom", "invisible"];
   const pieces = (Array.isArray(scene.pieces) ? scene.pieces : [])
     .filter((v) => v && typeof v === "object" && pt(v.a) && pt(v.b) && WALL_TYPES.includes(v.t))
-    .slice(0, 2000)
     .map((v) => ({
       a: [coord(v.a[0]), coord(v.a[1])], b: [coord(v.b[0]), coord(v.b[1])], t: v.t,
       f: [0, 1, 2, 3, 4, 5].map((i) => (Array.isArray(v.f) ? pal(v.f[i]) : -1)),
@@ -600,14 +597,14 @@ function cleanScene(scene) {
   // Ramps and stairs: from a (level y0) to b (level y1), w wide.
   const ramps = (Array.isArray(scene.ramps) ? scene.ramps : [])
     .filter((v) => v && typeof v === "object" && pt(v.a) && pt(v.b))
-    .slice(0, 400)
     .map((v) => ({
       a: [coord(v.a[0]), coord(v.a[1])], b: [coord(v.b[0]), coord(v.b[1])],
-      w: num(v.w) ? Math.max(0.5, Math.min(8, Math.round(v.w * 20) / 20)) : 1, y0: lvl(v.y0), y1: lvl(v.y1),
+      w: num(v.w) ? Math.max(0.05, r2(v.w)) : 1, y0: lvl(v.y0), y1: lvl(v.y1),
       k: ["stairs", "spiral"].includes(v.k) ? v.k : "ramp", s: pal(v.s),
+      ...(v.h ? { h: 1 } : {}), // walkable only (a model shows the steps)
     }));
   const roofs = (Array.isArray(scene.roofs) ? scene.roofs : [])
-    .filter((f) => Array.isArray(f) && num(f[0]) && num(f[1])).slice(0, 20000)
+    .filter((f) => Array.isArray(f) && num(f[0]) && num(f[1]))
     .map((f) => withTex([Math.round(f[0]), Math.round(f[1])], f[2]));
   const skyIn = scene.sky && typeof scene.sky === "object" ? scene.sky : {};
   const SKIES = ["dark", "day", "dusk", "night", "overcast"];
@@ -625,7 +622,7 @@ function cleanScene(scene) {
   const colour = (v) => (typeof v === "string" && /^[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : "ffcc88");
   // Lights: bright and dim radius in squares; neg = darkness; on = an object's name (follows it).
   const lights = (Array.isArray(scene.lights) ? scene.lights : [])
-    .filter((l) => l && typeof l === "object" && num(l.x) && num(l.z)).slice(0, 300)
+    .filter((l) => l && typeof l === "object" && num(l.x) && num(l.z))
     .map((l) => {
       const b = num(l.b) ? Math.max(0, r2(l.b)) : 2;
       const out = { x: r2(l.x), z: r2(l.z), y: lvl(l.y), b, d: num(l.d) ? Math.max(b, r2(l.d)) : b * 2, c: colour(l.c), neg: l.neg ? 1 : 0 };
@@ -639,32 +636,26 @@ function cleanScene(scene) {
   // Sounds: built-in loop or a sound file in Foundry's data folder; r = how far it carries.
   const SOUND_LOOPS = ["fire", "wind", "drip", "water", "hum", "crowd"];
   const sounds = (Array.isArray(scene.sounds) ? scene.sounds : [])
-    .filter((v) => v && typeof v === "object" && num(v.x) && num(v.z) && typeof v.s === "string").slice(0, 100)
+    .filter((v) => v && typeof v === "object" && num(v.x) && num(v.z) && typeof v.s === "string")
     .filter((v) => SOUND_LOOPS.includes(v.s) || (/^[\w\-./ ]{1,200}\.(ogg|mp3|wav)$/i.test(v.s) && !v.s.includes("..") && !v.s.startsWith("/")))
     .map((v) => {
-      const out = { x: coord(v.x), z: coord(v.z), y: lvl(v.y), s: v.s, r: num(v.r) ? Math.max(1, Math.min(100, r2(v.r))) : 8, v: num(v.v) ? Math.max(0, Math.min(1, r2(v.v))) : 0.8 };
+      const out = { x: coord(v.x), z: coord(v.z), y: lvl(v.y), s: v.s, r: num(v.r) ? Math.max(0.05, r2(v.r)) : 8, v: num(v.v) ? Math.max(0, r2(v.v)) : 0.8 };
       if (attach(v.on)) out.on = attach(v.on);
-      if (num(v.h)) out.h = Math.max(-40, Math.min(40, Math.round(v.h * 20) / 20)); // own height above its level (default 1.0)
+      if (num(v.h)) out.h = r2(v.h); // own height above its level (default 1.0)
       return out;
     });
   // Ground areas (floor without walls): outline p, holes h, texture f, level y,
   // u = 1 under rooms only (grass), 0 laid over floors too (paths, painted patches).
-  const ring = (list) => (Array.isArray(list) ? list.filter(pt).slice(0, 4000).map((q) => [coord(q[0]), coord(q[1])]) : []);
-  let groundPoints = 0;
+  const ring = (list) => (Array.isArray(list) ? list.filter(pt).map((q) => [coord(q[0]), coord(q[1])]) : []);
   const grounds = (Array.isArray(scene.grounds) ? scene.grounds : [])
     .filter((v) => v && typeof v === "object" && Array.isArray(v.p))
-    .slice(0, 1000)
     .map((v) => {
       const out = { p: ring(v.p), f: pal(v.f), y: lvl(v.y), u: v.u ? 1 : 0 };
-      const holes = (Array.isArray(v.h) ? v.h : []).map(ring).filter((h) => h.length >= 3).slice(0, 200);
+      const holes = (Array.isArray(v.h) ? v.h : []).map(ring).filter((h) => h.length >= 3);
       if (holes.length) out.h = holes;
       return out;
     })
-    .filter((v) => {
-      const n = v.p.length + (v.h || []).reduce((a, h) => a + h.length, 0);
-      groundPoints += n;
-      return v.p.length >= 3 && n <= 4000 && groundPoints <= 60000;
-    });
+    .filter((v) => v.p.length >= 3);
   // Where players start (DM's Spawn point tool): [x, z, level].
   const sp = scene.spawn;
   const spawn = pt(sp) ? [coord(sp[0]), coord(sp[1]), lvl(sp[2])] : null;
@@ -672,7 +663,6 @@ function cleanScene(scene) {
   // Kit windows placed one per wall section: [x, z, level, "window.shutters"].
   const windows = (Array.isArray(scene.windows) ? scene.windows : [])
     .filter((v) => Array.isArray(v) && v.length >= 4 && num(v[0]) && num(v[1]) && typeof v[3] === "string" && /^[a-z0-9]{1,16}\.[a-z0-9]{1,16}$/.test(v[3]))
-    .slice(0, 2000)
     .map((v) => [coord(v[0]), coord(v[1]), lvl(v[2]), v[3]]);
   if (windows.length) out.windows = windows;
   if (spawn) out.spawn = spawn;
@@ -691,7 +681,7 @@ function cleanScene(scene) {
       const heights = Buffer.alloc(tw * th * 4);
       for (let k = 0; k < tw * th; k++) {
         const v = raw.readFloatLE(k * 4);
-        heights.writeFloatLE(Number.isFinite(v) ? Math.max(-40, Math.min(40, v)) : 0, k * 4);
+        heights.writeFloatLE(Number.isFinite(v) ? v : 0, k * 4);
       }
       out.terrain = {
         origin: [coord(tr.origin[0]), coord(tr.origin[1])],
@@ -981,14 +971,14 @@ async function handle(from, msg) {
           .filter((p) => p && Number.isFinite(p[0]) && Number.isFinite(p[1]))
           // [x, z] plus, when the client sends them, the way the character
           // faces and their height (levels, ramps).
-          .map((p) => (Number.isFinite(p[3]) ? [p[0], p[1], Number.isFinite(p[2]) ? p[2] : 0, Math.max(0, Math.min(40, p[3]))]
+          .map((p) => (Number.isFinite(p[3]) ? [p[0], p[1], Number.isFinite(p[2]) ? p[2] : 0, Math.max(0, p[3])]
             : Number.isFinite(p[2]) ? p.slice(0, 3) : p.slice(0, 2)).map((n) => Math.round(n * 100) / 100));
         if (points.length > 0) {
           // A possessed enemy walks the enemy way; a character the player way.
           if (s.enemy) send({ to: "all", type: "enemy-path", id: s.tokenId, points: points.map((p) => [p[0], p[1]]) });
           else send({ to: "all", type: "path", userId: s.ownerId || from, points });
         }
-        const y = Number.isFinite(Number(msg.y)) ? Math.max(0, Math.min(40, Number(msg.y))) : undefined;
+        const y = Number.isFinite(Number(msg.y)) ? Math.max(0, Number(msg.y)) : undefined;
         const last = points.length > 0 ? points[points.length - 1] : null;
         if (last && last.length >= 3) s.rot = last[2]; // which way a possessed enemy faces
         pendingMoves.set(from, { x, z, y });
@@ -1463,7 +1453,6 @@ async function handle(from, msg) {
       case "enemy-place": {
         requireDm(from);
         const list = (Array.isArray(msg.enemies) ? msg.enemies : [])
-          .slice(0, MAX_ENEMIES_PER_REQUEST)
           .map((e) => ({
             type: String(e?.type || ""),
             ref: cleanRef(e?.ref),
@@ -1517,7 +1506,7 @@ async function handle(from, msg) {
         if (!ref) throw new Error("Pick an item first.");
         const target = sessions.get(String(msg.userId || ""));
         if (!target) throw new Error("That player isn't in the game.");
-        const count = Math.max(1, Math.min(99, Math.round(Number(msg.count) || 1)));
+        const count = Math.max(1, Math.round(Number(msg.count) || 1));
         const r = await giveTo(String(msg.userId), target, ref, count, "Gift from the DM");
         send({ to: from, type: "content-result", text: `Gave ${count > 1 ? count + " x " : ""}${r.name} to ${target.character.name}.` });
         break;
@@ -1533,9 +1522,9 @@ async function handle(from, msg) {
         }
         sceneLoot.push({
           id: String(nextLootId++), ref, name: cleanText(msg.name, 40) || "Item",
-          count: Math.max(1, Math.min(99, Math.round(Number(msg.count) || 1))),
+          count: Math.max(1, Math.round(Number(msg.count) || 1)),
           x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100,
-          y: Math.max(0, Math.min(40, Math.round((Number(msg.y) || 0) * 20) / 20)),
+          y: Math.max(0, Math.round((Number(msg.y) || 0) * 100) / 100),
           look: PROP_KINDS.includes(msg.look) ? msg.look : "chest",
         });
         await lootChanged();

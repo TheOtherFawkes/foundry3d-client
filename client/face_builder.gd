@@ -83,7 +83,9 @@ static func clean(face) -> Dictionary:
 	for k in NUMBERS:
 		var v = face.get(k)
 		if v is float or v is int:
-			out[k] = snappedf(clampf(float(v), NUMBERS[k][1], NUMBERS[k][2]), 0.01)
+			# No limits, only no sizes of zero or less (min and max are the slider's ends).
+			var lo: float = NUMBERS[k][1]
+			out[k] = snappedf(float(v) if lo < 0.0 else maxf(float(v), minf(lo, 0.01)), 0.01)
 	for k in COLORS:
 		var c = face.get(k)
 		if c is String and c.length() == 6 and c.is_valid_html_color():

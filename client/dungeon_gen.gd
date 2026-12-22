@@ -45,9 +45,8 @@ const PARAMS := {
 	"hill_size": [20.0, 4.0, 200.0, 1.0], # town: metres across one hill
 }
 # Settings with no upper limit (the DM types any number; PARAMS max is only
-# where the arrows stop). Shares stay 0-1; levels stay within the scene's
-# 40-square height limit.
-const OPEN_MAX := ["rooms", "size", "height", "hall_len", "hall_w", "hills", "hill_size"]
+# where the arrows stop). Shares stay 0-1.
+const OPEN_MAX := ["rooms", "size", "height", "hall_len", "hall_w", "levels", "hills", "hill_size"]
 const KINDS := ["rooms", "cave", "town", "building"]
 const STYLES := ["plain", "arch", "framed", "battlement", "pillars"]
 
@@ -182,7 +181,7 @@ static func generate(opts: Dictionary) -> Dictionary:
 static func _side(o: Dictionary, rng: RandomNumberGenerator) -> float:
 	var s: float = o["size"]
 	var v: float = s * float(o["vary"])
-	return clampf(roundf(s + rng.randf_range(-v, v)), 2.0, 40.0)
+	return maxf(roundf(s + rng.randf_range(-v, v)), 2.0)
 
 
 # Places rooms (and hallways) on one level. Entries: {r: Rect2, round, hall}.

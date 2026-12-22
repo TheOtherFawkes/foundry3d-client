@@ -119,7 +119,7 @@ function parseMacro(script) {
           let dr = 12;
           if (ws[3]) {
             if (ws[3].text.toUpperCase() !== "DR" || !Number.isInteger(Number(ws[4]?.text))) throw new Error("Write the DR like: DR 12.");
-            dr = Math.max(1, Math.min(30, Number(ws[4].text)));
+            dr = Number(ws[4].text);
           }
           assigned.add(name);
           assigned.add(name + "_roll");

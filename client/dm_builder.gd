@@ -51,8 +51,8 @@ var outline: MeshInstance3D     # preview of the room being drawn
 var outline_mat: StandardMaterial3D
 var roofing := 0                # 1 = adding roof squares, 2 = removing (while dragging)
 var height_spin: SpinBox
-var bump_slider: HSlider
-var bump_size: HSlider
+var bump_slider: SpinBox
+var bump_size: SpinBox
 var style_list: OptionButton    # wall style (item metadata = style id)
 var kit_check: CheckBox         # build walls from the wall kit (off = plain / rough rock)
 var kit_opts := {}              # wall kit option key (models.gd KIT_OPTIONS) -> OptionButton
@@ -177,14 +177,16 @@ func _build_panel() -> void:
 	seg_list.select(1)
 	_KeyText.bind_text(seg_list, "tooltip_text", "The grid that room corners, wall ends and stairs snap to (hold {no_snap}: no snapping).")
 	row = _row(box, "Height (m)")
-	height_spin = _spin(row, 0.5, 8.0, 0.25, SceneView.WALL_HEIGHT)
+	height_spin = _spin(row, 0.05, 8.0, 0.25, SceneView.WALL_HEIGHT)
 	height_spin.tooltip_text = "Wall height for new rooms and walls; with Select, changes the picked ones."
 	height_spin.value_changed.connect(func(_v): _apply_look())
 	row = _row(box, "Roughness")
-	bump_slider = _slider(row, 0.0, 1.0, 0.0)
+	bump_slider = _spin(row, 0.0, 1.0, 0.05, 0.0)
+	bump_slider.value_changed.connect(func(_v): _apply_look())
 	bump_slider.tooltip_text = "0 = smooth walls and floor; higher = bumpy, cave-like."
 	_text(row, "Lumps")
-	bump_size = _slider(row, 0.2, 4.0, 1.0)
+	bump_size = _spin(row, 0.2, 4.0, 0.05, 1.0)
+	bump_size.value_changed.connect(func(_v): _apply_look())
 	bump_size.tooltip_text = "Size of the bumps: small = gravelly, large = big rolling lumps."
 	roof_check = CheckBox.new()
 	roof_check.text = "Autoroof (new rooms get a roof)"
@@ -205,7 +207,7 @@ func _build_panel() -> void:
 	ramp_kind = _options(row, ["Straight", "Spiral", "Ramp"])
 	ramp_kind.item_selected.connect(func(_i): dm._set_tool("stairs"))
 	_text(row, "Width")
-	ramp_width = _spin(row, 0.5, 8.0, 0.5, 1.5)
+	ramp_width = _spin(row, 0.05, 8.0, 0.5, 1.5)
 	ramp_width.tooltip_text = "Width of straight stairs and ramps, in metres (spiral stairs: as wide as you drag)."
 	row = _row(box, "Stairs rise by (m)")
 	ramp_climb = _spin(row, -SceneView.MAX_LEVEL, SceneView.MAX_LEVEL, 0.25, 3.0)
@@ -225,10 +227,10 @@ func _build_panel() -> void:
 	row.add_child(dm.floor_mode_list)
 	row = _row(box, "Terrain")
 	_text(row, "Radius (m)")
-	terrain_radius = _spin(row, 0.5, 30.0, 0.5, 3.0)
+	terrain_radius = _spin(row, 0.05, 30.0, 0.5, 3.0)
 	terrain_radius.tooltip_text = "How far the Terrain brush reaches from the mouse, in metres."
 	_text(row, "Strength (m/s)")
-	terrain_strength = _spin(row, 0.05, 5.0, 0.05, 0.5)
+	terrain_strength = _spin(row, 0.01, 5.0, 0.05, 0.5)
 	terrain_strength.tooltip_text = "How fast the ground rises or sinks in the brush's middle while held, in metres per second."
 	dm._brush_row(box)
 	lev_row(box)
@@ -294,7 +296,6 @@ func _build_panel() -> void:
 	door_name = LineEdit.new()
 	door_name.placeholder_text = "e.g. Gate"
 	door_name.custom_minimum_size = Vector2(120, 0)
-	door_name.max_length = 40
 	door_name.text_submitted.connect(func(_t):
 		_door_changed()
 		door_name.release_focus())
@@ -445,7 +446,9 @@ func _spin(parent: Node, lo: float, hi: float, step: float, v: float) -> SpinBox
 	var sp := SpinBox.new()
 	sp.min_value = lo
 	sp.max_value = hi
-	sp.step = step
+	sp.allow_greater = true  # any number can be typed
+	sp.step = 0.01
+	sp.custom_arrow_step = step
 	sp.value = v
 	sp.get_line_edit().focus_mode = Control.FOCUS_CLICK
 	parent.add_child(sp)
@@ -653,9 +656,6 @@ func press(tool: String, p: Vector3, right: bool) -> void:
 					return
 				if poly.is_empty() or q.distance_to(poly[poly.size() - 1]) > 0.1:
 					poly.append(q)
-				if poly.size() >= Rooms.MAX_POINTS:
-					_finish(poly)
-					return
 				_show_outline(poly, q, false)
 			else:
 				drag_from = q
@@ -1657,10 +1657,10 @@ func _numbered(n: String, taken: Callable) -> String:
 	if parts.size() == 2 and parts[1].is_valid_int():
 		base = parts[0]
 		k = int(parts[1]) + 1
-	var out := "%s %d" % [base.left(34), k]
+	var out := "%s %d" % [base, k]
 	while taken.call(out):
 		k += 1
-		out = "%s %d" % [base.left(34), k]
+		out = "%s %d" % [base, k]
 	return out
 
 
@@ -1704,7 +1704,7 @@ func _door_changed() -> void:
 		return
 	var info: Dictionary = view.door_info[door_sel]
 	var k := str(door_kind.get_item_metadata(door_kind.selected))
-	var nm := door_name.text.strip_edges().left(40)
+	var nm := door_name.text.strip_edges()
 	# Only Select restyles a placed door; the Doors / Windows tool changes type, lock and name.
 	var kd: String = _door_kit() if dm.tool == "select" else str(info.get("kd", ""))
 	if info["k"] == k and info["lock"] == door_lock.button_pressed and info["name"] == nm and str(info.get("kd", "")) == kd:

@@ -42,14 +42,14 @@ const Rooms := preload("res://rooms.gd")
 const Bumpy := preload("res://bumpy.gd")
 const Areas := preload("res://areas.gd")
 const Terrain := preload("res://terrain.gd")
-const MAX_LINES := 2000
-const MAX_ROOMS := 400
-const MAX_DOORS := 400
+const MAX_LINES := 1000000000  # these counts have no limit
+const MAX_ROOMS := 1000000000
+const MAX_DOORS := 1000000000
 const SKIES := ["dark", "day", "dusk", "night", "overcast", "image"]
-const MAX_PROPS := 3000
-const MAX_PALETTE := 64
-const MAX_GROUNDS := 1000
-const MAX_GROUND_POINTS := 4000  # per ground area (outline and holes together)
+const MAX_PROPS := 1000000000
+const MAX_PALETTE := 1000000000  # different textures (with scale, turn and tint) in one scene
+const MAX_GROUNDS := 1000000000
+const MAX_GROUND_POINTS := 1000000000  # per ground area (outline and holes together)
 # Wall styles (rooms and line walls, key "st"): extra shapes on plain walls.
 const WALL_STYLES := {"plain": "No kit (plain walls)", "arch": "Arched doorways", "framed": "Timber frame",
 		"battlement": "Battlements", "pillars": "Pillars", "kit_plaster": "Village plaster kit",
@@ -112,13 +112,13 @@ var _build_y := 0.0            # the level being built (rebuild_rooms)
 var _cur_root: Node3D          # where the level being built puts its meshes
 const STEP_UP := 0.45          # how high a step a body climbs without a ramp
 const BODY_HEIGHT := 1.7
-const MAX_RAMPS := 400
-const MAX_LEVEL := 40.0
+const MAX_RAMPS := 1000000000
+const MAX_LEVEL := 1000000000.0  # no limit
 const WALL_TYPES := {"wall": "Wall", "none": "Opening (no wall)", "window": "Window", "glass": "Glass",
 		"force": "Force field", "phantom": "Phantom (walk through)", "invisible": "Invisible (blocks)"}
 const FACES := ["Front", "Back", "Top", "Bottom", "Start", "End"]  # front = the floor side
-const MAX_PIECES := 2000
-const MAX_WINDOWS := 2000
+const MAX_PIECES := 1000000000
+const MAX_WINDOWS := 1000000000
 var _seg_boxes: Array = []     # per segment: [centre, half length, dir] for collision
 var _seg_height: Array = []    # per segment: wall height
 var _seg_room: Array = []      # per segment: ["room", i] (merged shape's first room) or ["line", i]
@@ -223,7 +223,7 @@ func to_data() -> Dictionary:
 		w.append([v["x"], v["z"], v["axis"]] if i < 0 else [v["x"], v["z"], v["axis"], i])
 	var e := []
 	for v in effects.values():
-		e.append([v["x"], v["z"], v["kind"], snappedf(v["rot"], 0.01)])
+		e.append([v["x"], v["z"], v["kind"], snappedf(v["rot"], 0.00001)])
 	var parents := {}  # persistent ids that something is attached to
 	for v in props.values():
 		if int(v.get("p", 0)) != 0:
@@ -232,12 +232,12 @@ func to_data() -> Dictionary:
 	for v in props.values():
 		if v.has("world"):
 			continue  # placed by a script or laid loot while the scene is shown: not part of the scene
-		var oa := [v["kind"], snappedf(v["x"], 0.01), snappedf(v["z"], 0.01), snappedf(v["rot"], 0.01),
-				snappedf(v["size"], 0.01), pal.call(v["spec"]), v["g"], v["seed"], -1.0 if v.get("t", false) else snappedf(v["y"], 0.05)]
+		var oa := [v["kind"], snappedf(v["x"], 0.01), snappedf(v["z"], 0.01), snappedf(v["rot"], 0.00001),
+				snappedf(v["size"], 0.01), pal.call(v["spec"]), v["g"], v["seed"], -1.0 if v.get("t", false) else snappedf(v["y"], 0.01)]
 		var blk := int(v.get("b", -1))
 		var hh := snappedf(float(v.get("h", 0.0)), 0.01)  # above its floor
-		var tx := snappedf(float(v.get("rx", 0.0)), 0.001)  # tilt (on walls, ceilings)
-		var tz := snappedf(float(v.get("rz", 0.0)), 0.001)
+		var tx := snappedf(float(v.get("rx", 0.0)), 0.00001)  # tilt (on walls, ceilings)
+		var tz := snappedf(float(v.get("rz", 0.0)), 0.00001)
 		var tilt := tx != 0.0 or tz != 0.0
 		var pu := int(v.get("p", 0))
 		var link := pu != 0 or parents.has(int(v.get("u", 0)))  # attached, or something is attached to it
@@ -265,15 +265,15 @@ func to_data() -> Dictionary:
 			pts.append([snappedf(q.x, 0.01), snappedf(q.y, 0.01)])
 		rm.append({"p": pts, "cut": 1 if r["cut"] else 0, "roof": 1 if r["roof"] else 0,
 				"f": pal.call(r["f"]), "w": pal.call(r["w"]), "r": pal.call(r["r"]),
-				"h": snappedf(r["h"], 0.05), "b": [snappedf(r["b"][0], 0.01), snappedf(r["b"][1], 0.01)], "g": r["g"],
-				"y": snappedf(r["y"], 0.05)})
+				"h": snappedf(r["h"], 0.01), "b": [snappedf(r["b"][0], 0.01), snappedf(r["b"][1], 0.01)], "g": r["g"],
+				"y": snappedf(r["y"], 0.01)})
 		if str(r.get("st", "plain")) != "plain":
 			rm[-1]["st"] = r["st"]
 	var ln := []
 	for l in lines:
 		ln.append({"a": [snappedf(l["a"].x, 0.01), snappedf(l["a"].y, 0.01)], "b": [snappedf(l["b"].x, 0.01), snappedf(l["b"].y, 0.01)],
-				"h": snappedf(l["h"], 0.05), "w": pal.call(l["w"]), "bump": [snappedf(l["b2"][0], 0.01), snappedf(l["b2"][1], 0.01)], "g": l["g"],
-				"y": snappedf(l["y"], 0.05)})
+				"h": snappedf(l["h"], 0.01), "w": pal.call(l["w"]), "bump": [snappedf(l["b2"][0], 0.01), snappedf(l["b2"][1], 0.01)], "g": l["g"],
+				"y": snappedf(l["y"], 0.01)})
 		if str(l.get("st", "plain")) != "plain":
 			ln[-1]["st"] = l["st"]
 	var d := []
@@ -284,7 +284,7 @@ func to_data() -> Dictionary:
 			d.append([snappedf(q.x, 0.01), snappedf(q.y, 0.01)])
 		else:
 			d.append([snappedf(q.x, 0.01), snappedf(q.y, 0.01), ["gap", "door", "hidden"].find(di["k"]), 1 if di["lock"] else 0, di["name"],
-					snappedf(di["y"], 0.05)])
+					snappedf(di["y"], 0.01)])
 			if str(di.get("kd", "")) != "":
 				d[-1].append(di["kd"])
 	var pc := []
@@ -293,7 +293,7 @@ func to_data() -> Dictionary:
 		for fs in v["f"]:
 			faces.append(pal.call(fs))
 		pc.append({"a": [snappedf(v["a"].x, 0.01), snappedf(v["a"].y, 0.01)], "b": [snappedf(v["b"].x, 0.01), snappedf(v["b"].y, 0.01)],
-				"t": v["t"], "f": faces, "y": snappedf(v["y"], 0.05)})
+				"t": v["t"], "f": faces, "y": snappedf(v["y"], 0.01)})
 		for k in ["lb", "sb"]:
 			if v.has(k):
 				pc[-1][k] = v[k]
@@ -302,7 +302,7 @@ func to_data() -> Dictionary:
 	var rp := []
 	for v in ramps:
 		rp.append({"a": [snappedf(v["a"].x, 0.01), snappedf(v["a"].y, 0.01)], "b": [snappedf(v["b"].x, 0.01), snappedf(v["b"].y, 0.01)],
-				"w": snappedf(v["w"], 0.05), "y0": snappedf(v["y0"], 0.05), "y1": snappedf(v["y1"], 0.05), "k": v["k"], "s": pal.call(v["s"])})
+				"w": snappedf(v["w"], 0.01), "y0": snappedf(v["y0"], 0.01), "y1": snappedf(v["y1"], 0.01), "k": v["k"], "s": pal.call(v["s"])})
 		if v.get("h", false):
 			rp[-1]["h"] = 1  # walkable only (a model shows the steps)
 	var rf := []
@@ -314,14 +314,14 @@ func to_data() -> Dictionary:
 	if not windows.is_empty():
 		var wn := []
 		for v in windows:
-			wn.append([snappedf(v["p"].x, 0.01), snappedf(v["p"].y, 0.01), snappedf(v["y"], 0.05), v["ws"]])
+			wn.append([snappedf(v["p"].x, 0.01), snappedf(v["p"].y, 0.01), snappedf(v["y"], 0.01), v["ws"]])
 		out["windows"] = wn
 	var gr := []
 	for v in grounds:
 		var holes := []
 		for h in v["holes"]:
 			holes.append(_pts_out(h))
-		var ge := {"p": _pts_out(v["outer"]), "f": pal.call(v["f"]), "y": snappedf(v["y"], 0.05), "u": 1 if v["u"] else 0}
+		var ge := {"p": _pts_out(v["outer"]), "f": pal.call(v["f"]), "y": snappedf(v["y"], 0.01), "u": 1 if v["u"] else 0}
 		if not holes.is_empty():
 			ge["h"] = holes
 		gr.append(ge)
@@ -333,7 +333,7 @@ func to_data() -> Dictionary:
 	out["lights"] = lights.duplicate(true)
 	out["sounds"] = sounds.duplicate(true)
 	if spawn != null:
-		out["spawn"] = [snappedf(spawn.x, 0.01), snappedf(spawn.z, 0.01), snappedf(spawn.y, 0.05)]
+		out["spawn"] = [snappedf(spawn.x, 0.01), snappedf(spawn.z, 0.01), snappedf(spawn.y, 0.01)]
 	return out
 
 
@@ -349,7 +349,7 @@ func _pts_in(list) -> PackedVector2Array:
 	if list is Array:
 		for q in list:
 			if q is Array and q.size() >= 2 and _is_num(q[0]) and _is_num(q[1]):
-				pts.append(Vector2(clampf(q[0], -2000, 2000), clampf(q[1], -2000, 2000)))
+				pts.append(Vector2(q[0], q[1]))
 	return pts
 
 
@@ -408,15 +408,15 @@ func load_data(data: Dictionary) -> bool:
 			if not r is Dictionary or not r.get("p") is Array:
 				continue
 			var pts := PackedVector2Array()
-			for q in r["p"].slice(0, Rooms.MAX_POINTS):
+			for q in r["p"]:
 				if q is Array and q.size() >= 2 and _is_num(q[0]) and _is_num(q[1]):
-					pts.append(Vector2(clampf(q[0], -2000, 2000), clampf(q[1], -2000, 2000)))
+					pts.append(Vector2(q[0], q[1]))
 			if pts.size() < 3 or Geometry2D.triangulate_polygon(pts).is_empty():
 				continue
 			rooms.append({"pts": pts, "cut": _flag(r.get("cut")), "roof": _flag(r.get("roof")),
 					"f": spec_at.call([r.get("f", -1)], 0), "w": spec_at.call([r.get("w", -1)], 0),
 					"r": spec_at.call([r.get("r", -1)], 0),
-					"h": clampf(float(r["h"]), 0.5, 8.0) if _is_num(r.get("h")) else WALL_HEIGHT,
+					"h": maxf(float(r["h"]), 0.05) if _is_num(r.get("h")) else WALL_HEIGHT,
 					"b": _clean_bump(r.get("b")), "g": maxi(0, int(r["g"])) if _is_num(r.get("g")) else 0,
 					"y": _level(r.get("y")), "st": _style(r.get("st"))})
 	var l_list = data.get("lines", [])
@@ -426,9 +426,9 @@ func load_data(data: Dictionary) -> bool:
 				continue
 			var a := Vector2(l["a"][0], l["a"][1])
 			var b := Vector2(l["b"][0], l["b"][1])
-			if a.distance_to(b) < 0.25:
+			if a.distance_to(b) < 0.05:
 				continue
-			lines.append({"a": a, "b": b, "h": clampf(float(l["h"]), 0.5, 8.0) if _is_num(l.get("h")) else WALL_HEIGHT,
+			lines.append({"a": a, "b": b, "h": maxf(float(l["h"]), 0.05) if _is_num(l.get("h")) else WALL_HEIGHT,
 					"w": spec_at.call([l.get("w", -1)], 0), "b2": _clean_bump(l.get("bump")),
 					"g": maxi(0, int(l["g"])) if _is_num(l.get("g")) else 0, "y": _level(l.get("y")), "st": _style(l.get("st"))})
 	var d_list = data.get("doors", [])
@@ -437,7 +437,7 @@ func load_data(data: Dictionary) -> bool:
 			if q is Array and q.size() >= 2 and _is_num(q[0]) and _is_num(q[1]):
 				doors.append(Vector2(q[0], q[1]))
 				var k: String = ["gap", "door", "hidden"][clampi(int(q[2]), 0, 2)] if q.size() >= 3 and _is_num(q[2]) else "gap"
-				var nm := str(q[4]).strip_edges().left(40) if q.size() >= 5 and q[4] is String else ""
+				var nm := str(q[4]).strip_edges() if q.size() >= 5 and q[4] is String else ""
 				door_info.append({"k": k, "lock": q.size() >= 4 and _flag(q[3]), "name": nm,
 						"y": _level(q[5]) if q.size() >= 6 else 0.0,
 						"kd": str(q[6]) if q.size() >= 7 and q[6] is String and str(q[6]).length() <= 40 else ""})
@@ -510,7 +510,7 @@ func load_data(data: Dictionary) -> bool:
 		lighting = {"on": 1 if li.get("on") else 0, "amb": roundi(SceneFx.base_light(li.get("amb")) * 100.0)}
 	var lt_list = data.get("lights", [])
 	if lt_list is Array:
-		for l in lt_list.slice(0, 300):
+		for l in lt_list:
 			if l is Dictionary and _is_num(l.get("x")) and _is_num(l.get("z")):
 				var light_idx := add_light(Vector3(float(l["x"]), _level(l.get("y")), float(l["z"])), float(l.get("b", 2.0)) if _is_num(l.get("b")) else 2.0,
 						float(l.get("d", 4.0)) if _is_num(l.get("d")) else 4.0, str(l.get("c", "ffcc88")), 1 if l.get("neg") else 0, str(l.get("on", "")))
@@ -524,7 +524,7 @@ func load_data(data: Dictionary) -> bool:
 					lights[light_idx]["off"] = 1  # switched off
 	var s_list = data.get("sounds", [])
 	if s_list is Array:
-		for v in s_list.slice(0, 100):
+		for v in s_list:
 			if v is Dictionary and _is_num(v.get("x")) and _is_num(v.get("z")) and v.get("s") is String:
 				var sound_idx := add_sound(Vector3(float(v["x"]), _level(v.get("y")), float(v["z"])), str(v["s"]),
 						float(v["r"]) if _is_num(v.get("r")) else 8.0, float(v["v"]) if _is_num(v.get("v")) else 0.8, str(v.get("on", "")))
@@ -597,7 +597,7 @@ func _release_unused_models() -> void:
 
 
 func _level(v) -> float:
-	return clampf(snappedf(float(v), 0.05), 0.0, MAX_LEVEL) if _is_num(v) else 0.0
+	return clampf(snappedf(float(v), 0.01), 0.0, MAX_LEVEL) if _is_num(v) else 0.0
 
 
 func _is_num(v) -> bool:
@@ -669,14 +669,14 @@ func paint_wall(x: float, z: float, axis: String, spec: Dictionary) -> bool:
 func add_room(pts: PackedVector2Array, cut: bool, roof: bool, f := {}, w := {}, r := {},
 		h := WALL_HEIGHT, bump := [0.0, 1.0], st := "plain") -> bool:
 	var clean := PackedVector2Array()
-	for q in pts.slice(0, Rooms.MAX_POINTS):
+	for q in pts:
 		clean.append(Rooms.snap(q))
 	pts = clean
 	if rooms.size() >= MAX_ROOMS or pts.size() < 3 or Rooms.area(pts) < 0.05 \
 			or Geometry2D.triangulate_polygon(pts).is_empty():
 		return false  # too small, too many, or its edges cross
 	rooms.append({"pts": pts, "cut": cut, "roof": roof, "f": f, "w": w, "r": r,
-			"h": clampf(h, 0.5, 8.0), "b": _clean_bump(bump), "g": 0, "y": edit_level, "st": _style(st)})
+			"h": maxf(h, 0.05), "b": _clean_bump(bump), "g": 0, "y": edit_level, "st": _style(st)})
 	rebuild_rooms()
 	return true
 
@@ -684,16 +684,16 @@ func add_room(pts: PackedVector2Array, cut: bool, roof: bool, f := {}, w := {}, 
 # The top room (latest drawn) whose shape holds the point, or -1.
 static func _clean_bump(v) -> Array:
 	if v is Array and v.size() >= 2 and (v[0] is float or v[0] is int) and (v[1] is float or v[1] is int):
-		return [clampf(float(v[0]), 0.0, 1.0), clampf(float(v[1]), 0.2, 6.0)]
+		return [maxf(float(v[0]), 0.0), maxf(float(v[1]), 0.2)]
 	return [0.0, 1.0]
 
 
 func add_line(a: Vector2, b: Vector2, h := WALL_HEIGHT, w := {}, bump := [0.0, 1.0], st := "plain") -> bool:
 	a = Rooms.snap(a)
 	b = Rooms.snap(b)
-	if lines.size() >= MAX_LINES or a.distance_to(b) < 0.25:
+	if lines.size() >= MAX_LINES or a.distance_to(b) < 0.05:
 		return false
-	lines.append({"a": a, "b": b, "h": clampf(h, 0.5, 8.0), "w": w, "b2": _clean_bump(bump), "g": 0, "y": edit_level, "st": _style(st)})
+	lines.append({"a": a, "b": b, "h": maxf(h, 0.05), "w": w, "b2": _clean_bump(bump), "g": 0, "y": edit_level, "st": _style(st)})
 	rebuild_rooms()
 	return true
 
@@ -919,7 +919,7 @@ func add_door(p: Vector2, kind := "gap", locked := false, door_name := "", door_
 		if doors[i].distance_to(q) < 0.5 and absf(float(door_info[i]["y"]) - edit_level) < 0.01:
 			return false
 	doors.append(q)
-	door_info.append({"k": kind if DOOR_KINDS.has(kind) else "gap", "lock": locked, "name": door_name.strip_edges().left(40),
+	door_info.append({"k": kind if DOOR_KINDS.has(kind) else "gap", "lock": locked, "name": door_name.strip_edges(),
 			"y": edit_level, "kd": door_kit})
 	rebuild_rooms()
 	return true
@@ -1491,9 +1491,9 @@ func shapes_at(y: float) -> Array:
 func add_ramp(a: Vector2, b: Vector2, w: float, y0: float, y1: float, kind := "ramp", spec := {}, rebuild := true) -> bool:
 	a = Rooms.snap(a)
 	b = Rooms.snap(b)
-	if ramps.size() >= MAX_RAMPS or a.distance_to(b) < 0.5:
+	if ramps.size() >= MAX_RAMPS or a.distance_to(b) < 0.05:
 		return false
-	ramps.append({"a": a, "b": b, "w": clampf(w, 0.5, 8.0), "y0": clampf(y0, 0.0, MAX_LEVEL),
+	ramps.append({"a": a, "b": b, "w": maxf(w, 0.05), "y0": clampf(y0, 0.0, MAX_LEVEL),
 			"y1": clampf(y1, 0.0, MAX_LEVEL), "k": kind if kind in RAMP_KINDS else "ramp", "s": spec})
 	if rebuild:
 		request_rebuild()
@@ -2548,7 +2548,7 @@ func add_prop(kind: String, x: float, z: float, rot: float, size: float, spec :=
 	var id := next_prop
 	next_prop += 1
 	var o := {"node": null, "kind": kind, "x": x, "z": z, "rot": wrapf(rot, -PI, PI),
-			"size": clampf(size, 0.25, 4.0), "spec": spec, "g": maxi(group, 0),
+			"size": maxf(size, 0.01), "spec": spec, "g": maxi(group, 0),
 			"seed": seed if seed >= 0 else Bumpy.seed_of(Vector2(x, z)) & 0x7fffffff,
 			"y": clampf(y, 0.0, MAX_LEVEL) if y >= 0.0 else edit_level, "b": block if block == 0 or block == 1 else -1}
 	if y < 0.0 and edit_level < 0.01:
@@ -2631,7 +2631,7 @@ func move_prop(id: int, x: float, z: float) -> void:
 # on a wall, ceiling or object. Its level ("y") stays.
 func set_prop_h(id: int, h: float) -> void:
 	if props.has(id):
-		props[id]["h"] = clampf(h, -MAX_LEVEL, MAX_LEVEL)
+		props[id]["h"] = h
 		(props[id]["node"] as Node3D).position.y = float(props[id]["y"]) + float(props[id]["h"])
 		_rel_update(id)
 		_follow(id)
@@ -2811,7 +2811,7 @@ func turn_prop(id: int, rot: float) -> void:
 
 func size_prop(id: int, size: float) -> void:
 	if props.has(id):
-		props[id]["size"] = clampf(size, 0.25, 4.0)
+		props[id]["size"] = maxf(size, 0.01)
 		(props[id]["node"] as Node3D).scale = Vector3.ONE * float(props[id]["size"])
 		_rel_update(id)
 		_follow(id)
@@ -2873,13 +2873,11 @@ const SOUND_PASS := {"wall": false, "none": true, "window": true, "glass": false
 
 
 func add_light(at: Vector3, b: float, d: float, c: String, neg: int, on := "") -> int:
-	if lights.size() >= MAX_LIGHTS:
-		return -1
-	b = clampf(b, 0.0, 60.0)
-	var l := {"x": snappedf(at.x, 0.01), "z": snappedf(at.z, 0.01), "y": snappedf(at.y, 0.05), "b": snappedf(b, 0.05),
-		"d": snappedf(clampf(d, b, 60.0), 0.05), "c": c.to_lower() if c.is_valid_html_color() and c.length() == 6 else "ffcc88", "neg": 1 if neg == 1 else 0}
+	b = maxf(b, 0.0)
+	var l := {"x": snappedf(at.x, 0.01), "z": snappedf(at.z, 0.01), "y": snappedf(at.y, 0.05), "b": snappedf(b, 0.01),
+		"d": snappedf(maxf(d, b), 0.01), "c": c.to_lower() if c.is_valid_html_color() and c.length() == 6 else "ffcc88", "neg": 1 if neg == 1 else 0}
 	if on.strip_edges() != "":
-		l["on"] = on.strip_edges().left(40)
+		l["on"] = on.strip_edges()
 	lights.append(l)
 	if fx != null:
 		fx.dirty = true
@@ -2887,12 +2885,12 @@ func add_light(at: Vector3, b: float, d: float, c: String, neg: int, on := "") -
 
 
 func add_sound(at: Vector3, s: String, r: float, v: float, on := "") -> int:
-	if sounds.size() >= MAX_SOUNDS or s == "":
+	if s == "":
 		return -1
 	var e := {"x": snappedf(at.x, 0.01), "z": snappedf(at.z, 0.01), "y": snappedf(at.y, 0.05), "s": s,
-		"r": snappedf(clampf(r, 1.0, 100.0), 0.05), "v": snappedf(clampf(v, 0.0, 1.0), 0.01)}
+		"r": maxf(snappedf(r, 0.01), 0.05), "v": maxf(snappedf(v, 0.01), 0.0)}
 	if on.strip_edges() != "":
-		e["on"] = on.strip_edges().left(40)
+		e["on"] = on.strip_edges()
 	sounds.append(e)
 	if fx != null:
 		fx.dirty = true
@@ -3024,7 +3022,7 @@ func material_for(spec: Dictionary, local := false) -> Material:
 		m.alpha_scissor_threshold = 0.5
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	else:
-		var s := maxf(float(spec.get("s", 1.0)), 0.1)
+		var s := maxf(float(spec.get("s", 1.0)), 0.0001)
 		m.uv1_triplanar = true
 		m.uv1_world_triplanar = not local
 		m.uv1_scale = Vector3.ONE / s

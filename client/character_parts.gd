@@ -244,15 +244,15 @@ static func clean(look) -> Dictionary:
 	for k in SHAPES:
 		var v = sh.get(k) if sh is Dictionary else null
 		if _is_num(v) and absf(float(v) - 1.0) > 0.005:
-			out["shape"][k] = snappedf(clampf(float(v), SHAPES[k][1], SHAPES[k][2]), 0.01)
+			out["shape"][k] = maxf(snappedf(float(v), 0.01), 0.01)
 	out["face"] = FaceBuilder.clean(look.get("face", {}))
 	var model := str(look.get("model", ""))
 	if CustomModels.is_valid_id(model):
 		out["model"] = model
-	out["size"] = clampf(float(look.get("size", 1.0)) if _is_num(look.get("size")) else 1.0, MIN_SIZE, MAX_SIZE)
-	out["width"] = clampf(float(look.get("width", 1.0)) if _is_num(look.get("width")) else 1.0, MIN_WIDTH, MAX_WIDTH)
-	out["height"] = roundi(clampf(float(look.get("height", 50)), 1, 100)) if _is_num(look.get("height")) else 50
-	out["eye"] = snappedf(clampf(float(look.get("eye", 0.0)), -0.4, 0.6), 0.01) if _is_num(look.get("eye")) else 0.0
+	out["size"] = maxf(float(look.get("size", 1.0)) if _is_num(look.get("size")) else 1.0, 0.01)
+	out["width"] = maxf(float(look.get("width", 1.0)) if _is_num(look.get("width")) else 1.0, 0.01)
+	out["height"] = roundi(float(look.get("height", 50))) if _is_num(look.get("height")) else 50
+	out["eye"] = snappedf(float(look.get("eye", 0.0)), 0.01) if _is_num(look.get("eye")) else 0.0
 	return out
 
 

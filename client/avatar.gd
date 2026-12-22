@@ -126,7 +126,7 @@ static func model_for_enemy(kind: String, model := "") -> String:
 
 # Character height, 1-100 (actor flag foundry3d.height): 50 = normal, 1 = half, 100 = double.
 static func height_scale(h) -> float:
-	var v := 50.0 if not (h is float or h is int) else clampf(float(h), 1.0, 100.0)
+	var v := 50.0 if not (h is float or h is int) else float(h)
 	return pow(2.0, (v - 50.0) / 50.0)
 
 

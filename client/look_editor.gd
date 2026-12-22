@@ -683,8 +683,17 @@ func _slider(parent: Node, text: String, lo: float, hi: float, on_change: Callab
 	s.step = 0.01
 	s.focus_mode = Control.FOCUS_NONE
 	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	s.allow_lesser = true
+	s.allow_greater = true
 	s.value_changed.connect(on_change)
 	row.add_child(s)
+	# Any number can be typed; the slider covers the usual range.
+	var box := SpinBox.new()
+	s.share(box)
+	var edit := box.get_line_edit()
+	edit.focus_mode = Control.FOCUS_CLICK
+	edit.text_submitted.connect(func(_t): edit.release_focus())
+	row.add_child(box)
 	return s
 
 

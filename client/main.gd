@@ -2939,7 +2939,7 @@ func _trigger_effect(msg: Dictionary) -> void:
 		var n := Effects.make_scene_effect(kind)
 		n.position = pos
 		add_child(n)
-		get_tree().create_timer(clampf(float(msg.get("seconds", 5.0)), 0.5, 600.0)).timeout.connect(n.queue_free)
+		get_tree().create_timer(maxf(float(msg.get("seconds", 5.0)), 0.05)).timeout.connect(n.queue_free)
 
 
 func _float_text(pos: Vector3, text: String, color: Color) -> void:

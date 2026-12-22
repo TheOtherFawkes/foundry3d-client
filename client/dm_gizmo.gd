@@ -295,7 +295,7 @@ func _apply_prop(it: Dictionary, rotating: bool) -> void:
 	var e := l.basis.get_euler()
 	o["x"] = l.origin.x
 	o["z"] = l.origin.z
-	o["h"] = _tidy(clampf(l.origin.y - float(o["y"]), -SceneView.MAX_LEVEL, SceneView.MAX_LEVEL))
+	o["h"] = _tidy(l.origin.y - float(o["y"]))
 	o["rot"] = wrapf(e.y, -PI, PI)
 	o["rx"] = _tidy(e.x)
 	o["rz"] = _tidy(e.z)
@@ -312,7 +312,9 @@ func _apply_fx(it: Dictionary) -> void:
 	var def := LIGHT_H if it["t"] == "light" else SOUND_H
 	e["x"] = snappedf(q.x, 0.01)
 	e["z"] = snappedf(q.z, 0.01)
-	var h := snappedf(clampf(q.y - float(e["y"]), -SceneView.MAX_LEVEL, SceneView.MAX_LEVEL), 0.05)
+	var h := snappedf(q.y - float(e["y"]), 0.01)
+	if it["t"] == "sound":
+		h = snappedf(h, 0.01)
 	if absf(h - def) < 0.001:
 		e.erase("h")
 	else:

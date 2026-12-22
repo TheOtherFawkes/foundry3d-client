@@ -70,7 +70,7 @@ static func clean_spec(spec) -> Dictionary:
 	var out := {"t": spec["t"], "s": 1.0, "r": 0, "c": "ffffff"}
 	var s = spec.get("s")
 	if s is float or s is int:
-		out["s"] = snappedf(clampf(float(s), 0.1, 16.0), 0.01)
+		out["s"] = maxf(snappedf(float(s), 0.01), 0.01)
 	var r = spec.get("r")
 	if r is float or r is int:
 		out["r"] = posmod(int(r), 4)

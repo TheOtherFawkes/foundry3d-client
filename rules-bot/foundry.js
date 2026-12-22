@@ -772,7 +772,7 @@ async function enemyLooks({ sceneId, ids }) {
 async function enemySetHeight({ sceneId, id, h }) {
   const t = game.scenes.get(sceneId)?.tokens.get(id);
   if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
-  await t.actor.update({ "flags.foundry3d.height": Math.round(Math.min(100, Math.max(1, h))) });
+  await t.actor.update({ "flags.foundry3d.height": Math.round(h) });
   return true;
 }
 
@@ -1428,7 +1428,7 @@ async function giveItem({ actorId, name, count, label, ref }) {
   if (!o && !plain) throw new Error("This game system has no item type to give.");
   if (!o) o = { name, type: plain, system: {} };
   delete o._id;
-  const n = Math.max(1, Math.min(99, Math.round(Number(count) || 1)));
+  const n = Math.max(1, Math.round(Number(count) || 1));
   const counts = o.system && typeof o.system.quantity === "number";
   const have = counts ? actor.items.find((i) => i.name === o.name && i.type === o.type && typeof i.system?.quantity === "number") : null;
   if (have) {
