@@ -47,7 +47,8 @@ Disconnected characters stay where they stand in the 3D scene, marked "(disconne
 ## Player modes
 
 - **Free explore:** players move as they wish. Triggers are active.
-- **Turn-based:** movement and actions are locked until it is that character's turn. A trigger can start turn-based mode.
+- **Turn-based:** for everyone in the fight, movement and actions are locked until it is that character's turn. The DM decides who is in it: the Turns panel has an In / Out button for everyone in the scene, before and during the fight. It starts with the players and the creatures selected on the map; creatures placed later stay out until the DM puts them in. The players roll the initiative (the first to press the button rolls for the group, or each for their own character). A trigger can start turn-based mode: `TURNS START` with only the players, `TURNS START WITH "Skeleton Minion" "Troll"` with those creatures too, `TURNS START WITH ALL` with every creature in the scene.
+- **Rolling for a player:** while a player is asked for a roll, the DM sees "Waiting for ..." with "Roll for them". It makes that roll and all that follow from it (dodge, armor and so on), spends nothing, and works for disconnected players too.
 
 ## DM modes
 
@@ -143,5 +144,5 @@ A trigger is a zone the DM places in the scene. When a specific entity, or one o
 - **Other characters lag:** a one-second delay is expected. Longer means the connection to the host is slow.
 - **An item didn't move with a wall or floor:** check what it is locked to, and whether auto-lock was off when it was placed.
 - **Something can't be selected:** check which DM mode you're in against the table above.
-- **A player can't move:** check whether turn-based mode is active and whose turn it is.
+- **A player can't move:** check whether turn-based mode is active, whose turn it is, and in the Turns panel whether the character is in the fight.
 - **A sheet field shows the wrong value:** reassign the field in the sheet translator; the fix is saved for that sheet type.

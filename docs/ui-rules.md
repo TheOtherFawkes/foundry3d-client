@@ -98,9 +98,9 @@ Each panel is named after the thing it works on.
 
 | Panel | Contents |
 |---|---|
-| Enemies | Enemies; one button per attack and ability of the selected character or creature (then click its targets, Shift for several, Esc cancels); Play as (the selected enemy, or a player character clicked on the map); Delete (the selection, or a disconnected player's clicked character) |
+| Enemies | Enemies; one button per attack and ability of the selected character or creature (then click its targets, Shift for several, Esc cancels; tests roll at once); Play as (the selected enemy, or a player character clicked on the map); Delete (the selection, or a disconnected player's clicked character) |
 | Content | Foundry content |
-| Turns | Turn order |
+| Turns | Start, end, next turn; everyone in the scene with an In / Out button (who is in the fight, in turn order), Add / Take out selected; how initiative is rolled |
 | Music & Ambience | What everybody hears now: play, stop, volume, loop; the sounds of Foundry's playlists; music or ambience from this computer |
 
 **Both modes**

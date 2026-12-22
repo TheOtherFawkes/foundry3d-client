@@ -829,11 +829,13 @@ async function hurt({ actorId, before, hp }) {
 
 // Start a combat on the sync scene with these tokens, roll initiative with the
 // system's own formula (Mörk Borg: 1d6 + Agility) and begin round 1.
-async function combatStart({ sceneId, tokenIds, initiative }) {
+// ask: the players' tokens, whose initiative is rolled when they say so (combatRoll).
+// Returns what is still to be rolled: "party" (combatPartyRoll) or "each" (combatRoll, then combatBegin).
+async function combatStart({ sceneId, tokenIds, initiative, ask }) {
   const scene = game.scenes.get(sceneId);
   if (!scene) throw new Error("The sync scene is missing in Foundry.");
   const tokens = tokenIds.map((id) => scene.tokens.get(id)).filter(Boolean);
-  if (tokens.length === 0) throw new Error("Nobody to take turns: no players or enemies here.");
+  if (tokens.length === 0) throw new Error("Nobody is in this fight: put somebody in with the Turns panel, or select creatures on the map first.");
   // How this fight decides who goes when: "party" or "individual" (initiativeMode).
   const combat = await Combat.create({ scene: scene.id, active: true, flags: { foundry3d: { initiative } } });
   await combat.createEmbeddedDocuments(
@@ -841,11 +843,39 @@ async function combatStart({ sceneId, tokenIds, initiative }) {
     tokens.map((t) => ({ tokenId: t.id, sceneId: scene.id, actorId: t.actorId, hidden: false }))
   );
   const rules = globalThis.foundry3dRules || {};
+  if (initiative === "party" && rules.partyInitiative) {
+    await combat.rollAll(); // the order within each side
+    await combat.startCombat();
+    return { combatId: combat.id, roll: "party" };
+  }
   const own = initiative === "individual" ? rules.individualInitiative?.() : null;
-  await combat.rollAll(own ? { formula: own } : {});
-  await combat.startCombat();
-  const roll = initiative === "party" && rules.partyInitiative ? await rules.partyInitiative({ combat }) : null;
-  return { combatId: combat.id, text: roll?.text || "" };
+  const npcs = combat.combatants.filter((c) => !ask.includes(c.tokenId)).map((c) => c.id);
+  if (npcs.length) await combat.rollInitiative(npcs, own ? { formula: own } : {});
+  return { combatId: combat.id, roll: "each" };
+}
+
+// The roll for which side starts this round.
+async function combatPartyRoll({ combatId }) {
+  const combat = game.combats.get(combatId);
+  if (!combat) throw new Error("Turn-based mode has ended in Foundry.");
+  return (await globalThis.foundry3dRules.partyInitiative({ combat }))?.text || "";
+}
+
+// One combatant's own initiative. Returns the number.
+async function combatRoll({ combatId, tokenId }) {
+  const combat = game.combats.get(combatId);
+  const c = combat?.combatants.find((o) => o.tokenId === tokenId);
+  if (!c) throw new Error("That character isn't in the fight any more.");
+  const own = combat.getFlag("foundry3d", "initiative") === "individual" ? globalThis.foundry3dRules?.individualInitiative?.() : null;
+  await combat.rollInitiative([c.id], own ? { formula: own } : {});
+  return combat.combatants.get(c.id)?.initiative ?? null;
+}
+
+// Everybody has rolled: the first turn.
+async function combatBegin({ combatId }) {
+  const combat = game.combats.get(combatId);
+  if (!combat) throw new Error("Turn-based mode has ended in Foundry.");
+  if (!combat.started) await combat.startCombat();
 }
 
 // The GM's choice for the next fights, kept on the bot's own Foundry user.
@@ -868,28 +898,52 @@ async function combatState({ combatId }) {
   };
 }
 
-// Returns { newRound, round, text }: text = the roll for who starts the new round.
+// Returns { newRound, round, ask }: ask = somebody has to roll for who starts the new round.
 async function combatNext({ combatId }) {
   const combat = game.combats.get(combatId);
   if (!combat) throw new Error("Turn-based mode has ended in Foundry.");
   const before = combat.round;
   await combat.nextTurn();
   const newRound = combat.round > before;
-  const rule = combat.getFlag("foundry3d", "initiative") === "party" ? globalThis.foundry3dRules?.partyInitiative : null;
-  const roll = newRound && rule ? await rule({ combat }) : null;
-  return { newRound, round: combat.round, text: roll?.text || "" };
+  const party = combat.getFlag("foundry3d", "initiative") === "party" && globalThis.foundry3dRules?.partyInitiative;
+  return { newRound, round: combat.round, ask: newRound && !!party };
 }
 
-// Add a token (a player who joined mid-fight) at the end of the order.
-async function combatAdd({ combatId, sceneId, tokenId }) {
+// Take tokens out of the fight. If one of them had the turn, the next one in the order has it now.
+// Returns { left, moved, newRound, round, ask } (moved: the turn passed on; the rest as combatNext).
+async function combatRemove({ combatId, tokenIds }) {
+  const combat = game.combats.get(combatId);
+  if (!combat) throw new Error("Turn-based mode has ended in Foundry.");
+  const gone = (c) => tokenIds.includes(c.tokenId);
+  const turns = [...combat.turns], at = combat.started ? combat.turn ?? 0 : -1;
+  const moved = at >= 0 && !!turns[at] && gone(turns[at]);
+  const later = turns.slice(Math.max(at, 0)).find((c) => !gone(c));
+  const next = later || turns.find((c) => !gone(c));
+  await combat.deleteEmbeddedDocuments("Combatant", turns.filter(gone).map((c) => c.id));
+  const newRound = moved && !later && !!next;
+  if (at >= 0 && next) {
+    const turn = newRound ? 0 : Math.max(combat.turns.findIndex((c) => c.id === next.id), 0);
+    if (newRound) await combat.update({ round: combat.round + 1, turn });
+    else if (combat.turn !== turn) await combat.update({ turn });
+  }
+  const party = combat.getFlag("foundry3d", "initiative") === "party" && globalThis.foundry3dRules?.partyInitiative;
+  return { left: combat.turns.length, moved, newRound, round: combat.round, ask: newRound && !!party };
+}
+
+// Add a token to a fight that has begun. ask: a player's, who rolls their own
+// initiative; true comes back if they have to (until then they are last).
+async function combatAdd({ combatId, sceneId, tokenId, ask }) {
   const combat = game.combats.get(combatId);
   const t = game.scenes.get(sceneId)?.tokens.get(tokenId);
-  if (!combat || !t || combat.combatants.find((c) => c.tokenId === tokenId)) return;
+  if (!combat || !t || combat.combatants.find((c) => c.tokenId === tokenId)) return false;
   const [cb] = await combat.createEmbeddedDocuments("Combatant", [
     { tokenId, sceneId, actorId: t.actorId, hidden: false },
   ]);
-  const own = combat.getFlag("foundry3d", "initiative") === "individual" ? globalThis.foundry3dRules?.individualInitiative?.() : null;
+  const mode = combat.getFlag("foundry3d", "initiative");
+  if (ask && !(mode === "party" && globalThis.foundry3dRules?.partyInitiative)) return true;
+  const own = mode === "individual" ? globalThis.foundry3dRules?.individualInitiative?.() : null;
   if (cb) await combat.rollInitiative([cb.id], own ? { formula: own } : {});
+  return false;
 }
 
 async function combatEnd({ combatId }) {
@@ -1676,9 +1730,13 @@ module.exports = {
   enemyRanges,
   hurt,
   combatStart,
+  combatPartyRoll,
+  combatRoll,
+  combatBegin,
   combatState,
   combatNext,
   combatAdd,
+  combatRemove,
   combatEnd,
   initiativeMode,
   actorSnapshot,

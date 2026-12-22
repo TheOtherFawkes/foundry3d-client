@@ -2,8 +2,8 @@ extends CanvasLayer
 # Rolls somebody has to make. The rules bot asks (message "prompt"), this shows
 # the question with its choices, and nothing is rolled until one is picked. It
 # waits as long as it takes, covers only a strip at the bottom, and the player can
-# go on looking around. Above it all: who the game waits for (the GM can call that
-# off), and the latest rolls of everyone in the scene. Nothing here knows a game
+# go on looking around. Above it all: who the game waits for (the GM can make
+# the rolls for them, or call it off), and the latest rolls of everyone in the scene. Nothing here knows a game
 # system: every text and choice comes from its rules (rules-bot/systems).
 
 const InputActions := preload("res://input_actions.gd")
@@ -19,7 +19,8 @@ var playing: Callable         # set by main: true while this screen plays a char
 
 var prompts: Array = []       # open questions, oldest first (usually one)
 var answered := {}            # "id step" of answers on their way: a second press does nothing
-var waiting: Array = []       # [{id, name, title, away}]
+var waiting: Array = []       # [{id, name, title, away, keep}] (keep: it can't be called off)
+var waiting_scene := ""
 var panel: PanelContainer
 var name_label: Label
 var title_label: Label
@@ -109,6 +110,7 @@ func on_message(msg: Dictionary) -> void:
 			_show()
 		"waiting":
 			waiting = msg["list"] if msg.get("list") is Array else []
+			waiting_scene = str(msg.get("scene", ""))
 			_show_waiting()
 		"rolls":
 			if msg.get("list") is Array:
@@ -193,15 +195,27 @@ func _show_waiting() -> void:
 		_outline(l)
 		l.text = "Waiting for %s%s" % [str(w.get("name", "?")), " (disconnected)" if bool(w.get("away", false)) else ""]
 		if is_gm.call():
-			if bool(w.get("away", false)):
-				l.text += ": Play as this character to answer"
-			var b := Button.new()
-			b.text = "Call off"
-			b.tooltip_text = "Ends this attack or roll. Nothing more is rolled for it."
-			b.focus_mode = Control.FOCUS_NONE
+			l.text += ": " + str(w.get("title", ""))
 			var id := int(w.get("id", 0))
-			b.pressed.connect(func(): send.call({"type": "flow-cancel", "id": id}))
-			row.add_child(b)
+			_gm_button(row, "Roll for them", "Makes this roll and all that follow from it (dodge, armor and so on), without spending anything. Everyone sees the results.",
+				{"type": "flow-roll", "id": id})
+			if not bool(w.get("keep", false)):
+				_gm_button(row, "Call off", "Ends this attack or roll. Nothing more is rolled for it.", {"type": "flow-cancel", "id": id})
+	if is_gm.call() and waiting.size() > 1:
+		var row := HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		wait_box.add_child(row)
+		_gm_button(row, "Roll for everyone", "Makes all the rolls that are waited for.", {"type": "flow-roll", "scene": waiting_scene})
+
+
+func _gm_button(row: Node, text: String, tip: String, msg: Dictionary) -> void:
+	var b := Button.new()
+	b.text = text
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(func(): send.call(msg))
+	row.add_child(b)
 
 
 func _feed(text: String, good: bool) -> void:

@@ -199,7 +199,8 @@ var attack_wait := 0.0         # > 0 while an attack is on its way or cooling do
 var can_attack := true         # the game system has attack rules (bot "system")
 
 # Turn-based mode (the rules bot runs it through Foundry's combat tracker)
-var turn_active := false
+var turn_msg := {}             # the latest turn-state
+var turn_active := false       # a fight is on and we are in it: we act only on our turn
 var my_turn := false
 var turn_id := -1
 var turn_allowance := 0.0      # squares we may move this turn
@@ -1110,6 +1111,7 @@ func _end_possession(reason: String) -> void:
 	view.fx.set_vision(null)
 	token.visible = false
 	my_turn = false
+	turn_active = false
 	turn_waiting = false
 	if move_ring != null:
 		move_ring.visible = false
@@ -3218,12 +3220,13 @@ func _roll(ability: String) -> void:
 
 
 func _on_turn_state(msg: Dictionary) -> void:
-	turn_active = bool(msg.get("active", false))
+	turn_msg = msg
+	turn_active = bool(msg.get("active", false)) and msg.get("order") is Array and msg["order"].any(func(o): return o is Dictionary and _is_us(o))
 	var cur = msg.get("current", {})
 	if not cur is Dictionary:
 		cur = {}
 	var was_mine := my_turn
-	my_turn = turn_active and _is_current(cur)
+	my_turn = turn_active and _is_us(cur)
 	var new_id := int(msg.get("turnId", -1))
 	if my_turn and (new_id != turn_id or not was_mine):
 		turn_used = float(msg.get("used", 0.0))  # a fresh turn, or one that another played so far
@@ -3234,28 +3237,30 @@ func _on_turn_state(msg: Dictionary) -> void:
 	turn_attacked = bool(msg.get("attacked", false)) if my_turn else false
 	if is_dm:
 		dm.on_message(msg)
-	if turn_active:
+	if bool(msg.get("active", false)):
 		_turn_text = "TURN-BASED   Round %d\n%s" % [int(msg.get("round", 1)),
-			"YOUR TURN" if my_turn else "%s's turn%s" % [str(cur.get("name", "?")), " (disconnected)" if bool(cur.get("away", false)) else ""]]
+			"Initiative is being rolled" if bool(msg.get("rolling", false)) else "YOUR TURN" if my_turn else "%s's turn%s" % [str(cur.get("name", "?")), " (disconnected)" if bool(cur.get("away", false)) else ""]]
+		if not turn_active:
+			_turn_text += "\nYou are not in this fight."
 	_update_turn_label()
 
 
 var _turn_text := ""
 
 
-# Whether the turn named in turn-state is ours: our character, or the token the GM plays.
-func _is_current(cur: Dictionary) -> bool:
+# Whether this one of turn-state ({userId} or {id}) is us: our character, or the token the GM plays.
+func _is_us(cur: Dictionary) -> bool:
 	if possessing:
 		if possess_enemy:
-			return str(cur.get("kind", "")) == "enemy" and str(cur.get("id", "")) == possess_id
-		return str(cur.get("kind", "")) == "player" and str(cur.get("userId", "")) == possess_owner
+			return str(cur.get("id", "")) == possess_id
+		return str(cur.get("userId", "")) == possess_owner
 	return not is_dm and link.user_id != "" and str(cur.get("userId", "")) == link.user_id
 
 
 func _update_turn_label() -> void:
 	if turn_label == null:
 		return
-	if not turn_active:
+	if not bool(turn_msg.get("active", false)):
 		turn_label.text = ""
 		return
 	var t := _turn_text

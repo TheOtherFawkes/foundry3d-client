@@ -266,6 +266,12 @@ var checkpoint_placed := false
 
 # Turn-based mode
 var turn_on := false
+var turn_order: Array = []     # who is in the fight, in order: [{userId or id, name}]
+var turn_key := ""            # whose turn it is, as _fight_key gives it
+var fight_out := {}            # players left out of the next fight: user id -> true
+var fight_box: VBoxContainer   # the Turns panel's list: everyone here, In or Out
+var fight_buttons: Control     # Add / Take out selected, while a fight runs
+var fight_shown := ""          # what the list shows now (rebuilt when that changes)
 var turn_paused := false       # a fight here waits until players are back in this scene
 var turn_text := "Turn-based mode: off"
 
@@ -693,14 +699,16 @@ func on_message(msg: Dictionary) -> void:
 				var cur = msg.get("current", {})
 				var who := str(cur.get("name", "?")) if cur is Dictionary else "?"
 				var kind := str(cur.get("kind", "")) if cur is Dictionary else ""
-				turn_text = "Round %d: %s's turn%s\nOrder: %s" % [int(msg.get("round", 1)), who,
-					"\n(enemy: move it, then Next turn)" if kind == "enemy" else ("\n(player disconnected: Play as, or Next turn)" if cur is Dictionary and bool(cur.get("away", false)) else ""),
-					", ".join(PackedStringArray(msg.get("order", [])))]
+				turn_text = "Round %d: %s" % [int(msg.get("round", 1)), "initiative is being rolled (Next turn rolls it for the players)"] if bool(msg.get("rolling", false)) else "Round %d: %s's turn%s" % [int(msg.get("round", 1)), who,
+					"\n(enemy: move it, then Next turn)" if kind == "enemy" else ("\n(player disconnected: Play as, or Next turn)" if cur is Dictionary and bool(cur.get("away", false)) else "")]
 			elif turn_paused:
 				turn_text = "Fight paused in round %d. It goes on when players are back in this scene." % int(msg.get("round", 1))
 			else:
 				turn_text = "Turn-based mode: off"
 			turn_label.text = turn_text
+			turn_order = msg["order"] if msg.get("order") is Array else []
+			turn_key = _fight_key(tc) if turn_on and tc is Dictionary else ""
+			_update_fight_list()
 		"logic-checked":
 			var errs = msg.get("errors", [])
 			trig_result.text = "Script OK." if not errs is Array or errs.is_empty() \
@@ -835,11 +843,20 @@ func _build_ui() -> void:
 	turn_button = _button(trow, "Start turn-based (%s)" % InputActions.key_text("turn_toggle"), _on_turn_toggle)
 	turn_button.tooltip_text = "Everyone acts in Foundry's combat order, with limited movement per turn. %s toggles." % InputActions.key_text("turn_toggle")
 	_keys_text(_button(trow, "", _on_turn_next), "Next turn (%s)", "turn_next").tooltip_text = "End the current turn and pass to the next in order."
+	_label(box, "Who is in the fight (In / Out, any time)").tooltip_text = "Starts with the players and the creatures you have selected on the map."
+	fight_box = VBoxContainer.new()
+	fight_box.add_theme_constant_override("separation", 0)
+	box.add_child(fight_box)
+	fight_buttons = HFlowContainer.new()
+	box.add_child(fight_buttons)
+	_button(fight_buttons, "Add selected", _on_fight_selected.bind(true)).tooltip_text = "Put everyone selected on the map in the fight."
+	_button(fight_buttons, "Take out selected", _on_fight_selected.bind(false)).tooltip_text = "Take everyone selected on the map out of the fight. They move and act freely again."
+	fight_buttons.visible = false
 	var rules_row := HBoxContainer.new()
 	box.add_child(rules_row)
 	rule_buttons["partyInitiative"] = _button(rules_row, "Initiative: party d6", func():
 		send.call({"type": "initiative-mode", "mode": "party" if initiative == "individual" else "individual"}))
-	rule_buttons["partyInitiative"].tooltip_text = "Click to switch. Party d6: one roll each round for which side starts it. Individual d20: everyone rolls d20 + Agility once, when the fight starts. Counts from the next fight on."
+	rule_buttons["partyInitiative"].tooltip_text = "Click to switch. Party d6: one roll each round for which side starts it; the first player to press the button makes it. Individual d20: every player rolls d20 + Agility for their own character once, when the fight starts. Counts from the next fight on."
 	rule_buttons["misery"] = _button(rules_row, "Misery check", func(): send.call({"type": "misery"}))
 	rule_buttons["misery"].tooltip_text = "Foundry's daily misery roll, kept on the world's misery tracker (its die is set there)."
 	panels.register(box.get_parent().get_parent(), "dm.turns", "Turns", box)
@@ -4190,6 +4207,11 @@ func _show_abilities(list: Array) -> void:
 	for a in list:
 		if not a is Dictionary:
 			continue
+		if bool(a.get("alone", false)):  # a test: for nobody else, so it is rolled at once
+			_button(ability_box, str(a.get("name", "")).left(40), func():
+				_stop_aiming()
+				_send_here({"type": "act", "by": _actor(), "ability": str(a.get("id", ""))})).tooltip_text = "Rolls it now. Everyone sees the result."
+			continue
 		var b := _button(ability_box, str(a.get("name", "")).left(40), func(): _aim(a))
 		b.tooltip_text = "%s\n%s\nThen click whoever it is for. Shift + click picks several." % [str(a.get("group", "")), str(a.get("hint", "")).left(400)]
 
@@ -4814,11 +4836,11 @@ func _orderable() -> Array:
 	if ids.is_empty():
 		_gm_status("Select enemies first (click one, or drag a box).")
 	elif turn_on:
-		# Turn-based: only the enemy whose turn it is acts.
-		if not ids.has(turn_enemy):
-			_log(loaded_scene, "Turn-based: only the enemy whose turn it is can act.")
-			return []
-		ids = [turn_enemy]
+		# Turn-based: of those in the fight, only the one whose turn it is acts.
+		var free := ids.filter(func(i): return i == turn_enemy or not _in_fight("e:" + i))
+		if free.is_empty():
+			_log(loaded_scene, "Turn-based: it isn't their turn.")
+		return free
 	return ids
 
 
@@ -4891,6 +4913,7 @@ func _update_gm(delta: float) -> void:
 		return
 	if selection.any(func(i): return not enemies.has(i)):
 		_set_selection(selection)  # some were removed, or gone with the scene
+	_update_fight_list()
 	ring.visible = false
 	while rings.size() < selection.size():
 		var r := MeshInstance3D.new()
@@ -5078,7 +5101,97 @@ func _on_undo_attack() -> void:
 func _on_turn_toggle() -> void:
 	var on := turn_on or turn_paused
 	turn_label.text = "Ending turn-based mode ..." if on else "Starting turn-based mode ..."
-	_send_here({"type": "turn-stop" if on else "turn-start"})
+	if on:
+		_send_here({"type": "turn-stop"})
+		return
+	var members: Array = others.keys().filter(func(u): return not fight_out.has(u)).map(func(u): return {"userId": u})
+	var picked := selection.filter(func(i): return enemies.has(i) and not enemies[i]["dead"])
+	if picked.is_empty():
+		_gm_status("No creature is selected, so only the players are in the fight. Put creatures in with the Turns panel.")
+	_send_here({"type": "turn-start", "members": members + picked.map(func(i): return {"id": i})})
+
+
+# ---- Who is in the fight (Turns panel) ----
+
+# "p:<user id>" or "e:<token id>", for {userId} or {id}.
+func _fight_key(o: Dictionary) -> String:
+	return "p:" + str(o["userId"]) if str(o.get("userId", "")) != "" else "e:" + str(o.get("id", ""))
+
+
+func _in_fight(key: String) -> bool:
+	return turn_order.any(func(o): return _fight_key(o) == key)
+
+
+# Everyone in the scene. While a fight runs: who is in it first, in turn order.
+# Before one: in are the players and the creatures selected on the map.
+func _update_fight_list() -> void:
+	if fight_box == null or not fight_box.is_visible_in_tree():
+		return
+	var running := turn_on or turn_paused
+	var rows := []  # [key, name, in, selected]
+	if running:
+		for o in turn_order:
+			var k := _fight_key(o)
+			if (others if k.begins_with("p:") else enemies).has(k.substr(2)):
+				rows.append([k, ("> " if k == turn_key else "") + str(o.get("name", "?")), true])
+	for uid in others:
+		if not running or not _in_fight("p:" + uid):
+			rows.append(["p:" + uid, str(others[uid].get("name", "?")), not running and not fight_out.has(uid)])
+	for id in enemies:
+		if not enemies[id]["dead"] and (not running or not _in_fight("e:" + id)):
+			rows.append(["e:" + id, str(enemies[id]["name"]), not running and selection.has(id)])
+	for r in rows:
+		var id: String = r[0].substr(2)
+		r.append(selection.has(id) or selected_player == id)
+	fight_buttons.visible = running
+	var now := str(rows)
+	if now == fight_shown:
+		return
+	fight_shown = now
+	for c in fight_box.get_children():
+		fight_box.remove_child(c)
+		c.queue_free()
+	for r in rows:
+		var key: String = r[0]
+		var row := HBoxContainer.new()
+		fight_box.add_child(row)
+		var b := _button(row, "In" if r[2] else "Out", _set_in_fight.bind([key], not r[2]))
+		b.toggle_mode = true
+		b.set_pressed_no_signal(r[2])
+		b.custom_minimum_size.x = 46
+		b.tooltip_text = "Click to take them out of the fight." if r[2] else "Click to put them in the fight."
+		var l := _label(row, r[1])
+		if r[3]:
+			l.modulate = Color(1, 0.9, 0.5)  # selected on the map
+
+
+func _set_in_fight(keys: Array, on: bool) -> void:
+	fight_shown = ""  # the buttons follow what really happened
+	if turn_on or turn_paused:
+		_send_here({"type": "turn-members", ("add" if on else "remove"): keys.map(func(k): return {("userId" if k.begins_with("p:") else "id"): k.substr(2)})})
+		return
+	for k in keys:
+		var id: String = k.substr(2)
+		if k.begins_with("e:"):
+			var sel := selection.duplicate()
+			sel.erase(id)
+			if on:
+				sel.append(id)
+			_set_selection(sel)
+		elif on:
+			fight_out.erase(id)
+		else:
+			fight_out[id] = true
+
+
+func _on_fight_selected(on: bool) -> void:
+	var keys := selection.map(func(i): return "e:" + i)
+	if selected_player != "":
+		keys.append("p:" + selected_player)
+	if keys.is_empty():
+		_gm_status("Select somebody on the map first.")
+		return
+	_set_in_fight(keys, on)
 
 
 func _on_turn_next() -> void:

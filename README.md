@@ -104,13 +104,13 @@ In Play mode the **Foundry content** panel lists the items and creatures in your
 
 - Press **Play mode** in the Main panel (or Tab). Show the scene to players and keep it loaded.
 - Click an enemy to select it (Shift+click adds more), or drag a box over several.
-- **Right click the ground**: they walk there, around walls and furniture. **Right click a player**: they go next to them and attack (the player rolls a Mörk Borg defence automatically).
+- **Right click the ground**: they walk there, around walls and furniture. **Right click a player**: they go next to them and attack (the player is asked to dodge; you can roll it for them with **Roll for them** at the top).
 - The Enemies panel shows the selected enemy's stats, with **Attack...** (then click a player) and **Morale check**.
-- In turn-based mode only the enemy whose turn it is moves, and it stops when its movement for the turn is used up.
+- In turn-based mode, of the enemies in the fight, only the one whose turn it is moves, and it stops when its movement for the turn is used up.
 
 ## Turn-based mode
 
-- **DM:** press **T** (or **Start turn-based** in the left panel) to start. Foundry rolls initiative (1d6 + Agility) for every player and every living enemy in the shown scene, and its combat tracker shows the order. **N** moves to the next turn; on an enemy's turn, drag the enemy, then press N. **T** again ends turn-based mode.
+- **DM:** press **T** (or **Start turn-based** in the left panel) to start. The players and the enemies you have selected are in the fight; the Turns panel shows everyone with an **In / Out** button, which works at any time. Everyone who is out moves and acts freely. The players get a button to roll initiative: the first to press it rolls for the group (party d6), or each rolls for their own character (individual d20). **Roll for them** at the top of your screen rolls it for them. **N** moves to the next turn; on an enemy's turn, drag the enemy, then press N. **T** again ends turn-based mode.
 - **Players:** you can only act on your turn. A yellow ring on the ground shows how far you can still walk (6 squares by default); it shrinks as you move, and you stop when it's gone. You can attack once. **Enter** ends your turn. **Backspace** resets it: you go back to where you started, and your attack, its damage and any HP or item changes are undone.
 - Movement per turn: set `turnMoveSquares` in `rules-bot/config.json`, or give one character its own number with the actor flag `foundry3d.moveSquares` in Foundry.
 

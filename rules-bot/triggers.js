@@ -16,7 +16,7 @@
 //     SAY "You leap clear."
 //   END
 //
-// Actions: TURNS START | TURNS END | SOUND name-or-file | EFFECT kind [AT x z] [FOR seconds]
+// Actions: TURNS START [WITH ALL | WITH "Creature" "Creature" ...] | TURNS END | SOUND name-or-file | EFFECT kind [AT x z] [FOR seconds]
 //          SHOOT arrow|bullet|stone FROM x z | TEST ability [DR n] | DAMAGE dice | HEAL dice
 //          TELEPORT "checkpoint" | SAY "text" | WAIT seconds | STOP
 // World changes (doors by the name the DM gave them with the Door tool):
@@ -103,7 +103,12 @@ function parseAction(op, w) {
   const low = (i) => (w[i]?.text || "").toLowerCase();
   switch (op) {
     case "turns": {
-      if (low(1) === "start") return { op: "turns-start" };
+      if (low(1) === "start") {
+        if (w.length === 2) return { op: "turns-start" };
+        if (low(2) !== "with" || w.length < 4) throw new Error('Write TURNS START, TURNS START WITH ALL or TURNS START WITH "Creature name".');
+        const names = w.slice(3).map((x) => x.text.replace(/,$/, "").toLowerCase()).filter(Boolean);
+        return { op: "turns-start", with: names.length === 1 && names[0] === "all" ? "all" : names };
+      }
       if (low(1) === "end") return { op: "turns-end" };
       throw new Error("Write TURNS START or TURNS END.");
     }

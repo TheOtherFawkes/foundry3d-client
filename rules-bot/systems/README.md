@@ -82,11 +82,14 @@ started) until the next question or the end. It returns:
     state     the changed state
     shows     [{ who: "attacker" | "target", text, good }], what everyone in the scene sees
     prompt    the next question, or null when it is over:
-              { who: "attacker" | "target", title, text, note, choices: [{ id, label, hint }] }
+              { who: "attacker" | "target", title, text, note, choices: [{ id, label, hint }], basic }
     result    once the attack is decided, else null: { weapon, ranged, total, dr, hit, crit,
               fumble, damage, outcome, hpBefore, hp, maxHp, dead }
     changes   hit points an ability changed: [{ target, amount, hp, maxHp, dead }]
     next      flows that follow, such as a Broken roll: [{ state, target }]
+
+`basic` is the id of the choice that is the plain roll: the GM's "Roll for them" button takes it
+without asking anybody. Left out, it is the first choice; `""` = somebody has to decide.
 
 `target` in `changes` and `next` is an index in `targets`, or -1 for whoever acted. Left
 out of `next` it means the attack's target.
@@ -97,6 +100,7 @@ yourself. `names.attacker` and `names.target` are the names to show.
 **abilities** lists everything a character or creature can do to somebody:
 `[{ id, name, hint, group, many }]`. `id` is the flow it starts, a colon and which one:
 `"attack:<itemId>"` or `"use:<itemId>"`. `many` = it may have several targets, or none.
+`"test:<ability>"` is an ability test; `alone` = it has no target and is rolled at once.
 
 **use** starts the flow of anything that isn't an attack (a scroll, a feat, an item). It
 returns the state like `attack`. `flow` gets the targets as `targets`:
@@ -144,8 +148,10 @@ and returns the text it posted in chat.
 
 The GM picks how a fight decides who goes when. **partyInitiative** rolls for which
 side starts a round, puts that side first in `combat` (Foundry's Combat) and
-returns `{ text }`: it runs when the fight starts and after every round.
-**individualInitiative** returns the dice formula each combatant rolls once instead
+returns `{ text }`: it runs when the fight starts and after every round, once a player (or
+the GM) pressed the button.
+**individualInitiative** returns the dice formula each combatant rolls once instead: players for
+themselves, creatures by themselves
 (for Mörk Borg `individualInitiative` in `data/rules.json`). Without
 partyInitiative there is no such choice: Foundry's own initiative is used.
 

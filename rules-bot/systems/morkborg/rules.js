@@ -496,7 +496,7 @@ module.exports = (data) => {
         if (s.text) x.say("attacker", s.text, true);
         return "end";
       }
-      return ask(x, "attacker", s.name, s.text, [...s.dice.map((d, i) => ({ id: "roll:" + i, label: `Roll ${d}` })), { id: "keep", label: "Done" }]);
+      return { ...ask(x, "attacker", s.name, s.text, [...s.dice.map((d, i) => ({ id: "roll:" + i, label: `Roll ${d}` })), { id: "keep", label: "Done" }]), basic: "" };
     },
     async effectRoll(x) {
       const { s, attacker } = x;
@@ -519,12 +519,12 @@ module.exports = (data) => {
       }
       if (c) return s.dice.length ? "effectAsk" : "end";
       const whom = x.targets.map((o) => o.name).join(", ") || "yourself";
-      return ask(x, "attacker", `${s.name}: ${s.amount}`, "", [
+      return { ...ask(x, "attacker", `${s.name}: ${s.amount}`, "", [
         { id: "damage", label: `${s.amount} ${t("MB.Damage")} to ${whom}` },
         { id: "heal", label: `Heal ${whom} by ${s.amount}` },
         { id: "keep", label: "Neither: it is only a number" },
         ...omenChoices(attacker, "after", [["reroll", "Roll it again"]]),
-      ]);
+      ]), basic: "" };
     },
 
     // Exactly 0 HP. The table and its text are the Foundry system's.
@@ -655,11 +655,12 @@ module.exports = (data) => {
       for (const i of items("feat")) list.push({ id: "use:" + i.id, name: i.name, hint: plainText(i.system?.description), group: "Abilities", many: true });
       for (const i of items("scroll")) list.push({ id: "use:" + i.id, name: i.name, hint: plainText(i.system?.description), group: "Powers", many: true });
       for (const i of items("misc")) list.push({ id: "use:" + i.id, name: i.name, hint: plainText(i.system?.description), group: "Items (uses one up)", many: true });
+      if (isCharacter(actor)) for (const k of CONFIG.MB.abilitySheetOrder) list.push({ id: "test:" + k, name: `${t("MB.Test")}: ${t("MB.Ability" + k[0].toUpperCase() + k.slice(1))}`, group: "Tests", alone: true });
       const special = plainText(actor.system?.special);
       if (special) list.push({ id: "use:special", name: "Special", hint: special, group: "Abilities", many: true });
       for (const a of list) {
         const [kind, id] = a.id.split(/:(.*)/);
-        a.range = kind === "attack" ? weaponRange(actor, weaponOf(actor, id)) : rangeOf(actor.items.get(id), "ability");
+        if (kind !== "test") a.range = kind === "attack" ? weaponRange(actor, weaponOf(actor, id)) : rangeOf(actor.items.get(id), "ability");
       }
       return list;
     },

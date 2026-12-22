@@ -989,23 +989,11 @@ function cleanScene(scene) {
   return out;
 }
 
-// Places enemies in the shown scene (DM's Place tool or a SPAWN script line);
-// mid-fight they join the turn order.
+// Places enemies in the shown scene (DM's Place tool or a SPAWN script line).
+// A fight goes on without them until the GM (or TURNS START WITH) puts them in.
 async function placeEnemies(list) {
   const newIds = (await contentLocked(() => foundry(F.enemyPlace, { sceneId: syncSceneId, list, types: ENEMY_TYPES }))) || [];
   newIds.forEach((id, i) => list[i] && zoneUpdate(stateNow(list[i].scene), enemyKey(id), list[i].x, list[i].z, null));
-  if (list.length > 0 && fights.has(list[0].scene)) {
-    await withTurnLock(async () => {
-      const turn = fights.get(list[0].scene);
-      if (!turn) return;
-      for (const tokenId of newIds) {
-        await foundry(F.combatAdd, { combatId: turn.combatId, sceneId: syncSceneId, tokenId });
-      }
-      const st = await foundry(F.combatState, { combatId: turn.combatId });
-      if (st) turn.order = st.order;
-    }).catch((e) => console.warn("Could not add enemies to the turn order: " + e.message));
-    broadcastTurn(list[0].scene);
-  }
   await broadcastPositions();
   return newIds;
 }
@@ -1210,14 +1198,11 @@ async function joinPlayer(from, replyType) {
     await sendSceneState(from, stateNow(j.scene));
   }
   if (turnIn(j.scene)) {
-    // Joining mid-fight: add them to the order.
+    // Joining mid-fight: they are in it, unless the GM took them out.
     await withTurnLock(async () => {
       const turn = turnIn(j.scene);
-      if (!turn) return;
-      await foundry(F.combatAdd, { combatId: turn.combatId, sceneId: j.sceneId, tokenId: j.tokenId });
-      const st = await foundry(F.combatState, { combatId: turn.combatId });
-      if (st) turn.order = st.order;
-    }).catch(() => {});
+      if (turn && !turn.out.has(j.tokenId)) await addFighters(turn, [j.tokenId]);
+    }).catch((e) => console.warn("Could not add a player to the fight: " + e.message));
     broadcastTurn(j.scene);
   } else {
     send(turnStateMessage(from, j.scene));
@@ -1475,6 +1460,7 @@ async function handle(from, msg) {
         send({ to: from, type: "scene-shown", name: fileName });
         if (sc.scene.mix) await startMix(from, sc.scene.mix);
         if (resumed) await resumeFight(fileName);
+        flows.refresh(); // who can be asked has changed with the scene
         break;
       }
       case "music-list": {
@@ -1639,7 +1625,7 @@ async function handle(from, msg) {
           break;
         }
         const target = await targetRef(s.scene, msg);
-        const turn = turnIn(s.scene);
+        const turn = turnOf(from);
         await startAttack({
           scene: s.scene, by: from, itemId: String(msg.itemId || ""), light: msg.light, target,
           attacker: refOf(from, s),
@@ -1666,7 +1652,11 @@ async function handle(from, msg) {
         const turn = turnIn(scene);
         const mine = turn && (attacker.userId ? turn.player?.userId === attacker.userId && turn.player : turn.enemy?.id === attacker.tokenId && turn.enemy);
         const targets = await targetRefs(scene, msg.targets);
-        if (kind === "use") {
+        if (kind === "test") {
+          const r = await foundry(F.rollAbility, { ...attacker, ability: itemId, light: null });
+          const text = String(r.text || `${itemId}: ${r.total}`).replace(/\n/g, ", ");
+          flows.tell({ refs: { target: attacker }, scene }, [{ who: "target", text: `${attacker.name}: ${text}`, good: true }]);
+        } else if (kind === "use") {
           await flows.begin({ kind, args: { itemId, sight: sights(msg) }, scene, by: from, refs: { attacker, targets }, extra: { turnId: turn?.turnId || null } });
         } else if (kind === "attack") {
           const lights = Array.isArray(msg.light) ? msg.light : [];
@@ -1683,6 +1673,13 @@ async function handle(from, msg) {
       }
       case "prompt-answer": {
         await flows.answer(from, Number(msg.id), Number(msg.step), String(msg.choice || ""));
+        break;
+      }
+      case "flow-roll": {
+        // The GM makes the rolls that somebody is waited for: one, or (without id) all of the scene.
+        requireDm(from);
+        const id = Number(msg.id) || 0;
+        for (const f of flows.list()) if (id ? f.id === id : f.scene === sceneOf(msg)) await flows.push(f.id, from);
         break;
       }
       case "flow-cancel": {
@@ -1793,7 +1790,14 @@ async function handle(from, msg) {
       }
       case "turn-start": {
         requireDm(from);
-        await startTurnMode(sceneOf(msg), "DM");
+        await startTurnMode(sceneOf(msg), "DM", await fightersOf(sceneOf(msg), msg.members));
+        break;
+      }
+      case "turn-members": {
+        // The GM puts characters in the fight or takes them out, also while it runs.
+        requireDm(from);
+        const scene = sceneOf(msg);
+        await changeFighters(scene, await fightersOf(scene, msg.add), await fightersOf(scene, msg.remove, true));
         break;
       }
       case "initiative-mode": {
@@ -1813,7 +1817,9 @@ async function handle(from, msg) {
       case "turn-next": {
         // The DM moves on at any time (also ends enemies' turns).
         requireDm(from);
-        await nextTurn(sceneOf(msg), null);
+        const rolling = turnIn(sceneOf(msg));
+        if (rolling?.roll) for (const f of [...rolling.asking]) await flows.push(f.id, from); // on past the initiative: the GM rolls it
+        else await nextTurn(sceneOf(msg), null);
         break;
       }
       case "turn-end": {
@@ -1971,7 +1977,8 @@ async function handle(from, msg) {
         stateNow(s.scene).zones.delete(playerKey(uid));
         await foundry(F.hideToken, { sceneId: s.sceneId, tokenId: s.tokenId });
         await broadcastPositions();
-        if (theirs) await nextTurn(s.scene, uid);
+        if (fights.has(s.scene)) await changeFighters(s.scene, [], [s.tokenId]);
+        else if (theirs) await nextTurn(s.scene, uid);
         break;
       }
       case "unpossess": {
@@ -2566,7 +2573,11 @@ async function handle(from, msg) {
 
 // Each scene has its own fight. It goes on while players are in the scene; when
 // they leave it waits (paused), and goes on when they are back (resumeFight).
-const fights = new Map(); // scene name -> { scene, combatId, turnId, round, current, order, player, enemy, spots }
+const fights = new Map(); // scene name -> { scene, combatId, turnId, round, current, order, player, enemy, spots, out, roll, asking }
+// Only the characters in the order are in the fight; everyone else in the scene is free.
+// out: tokens of players the GM took out: they don't come back in by joining again.
+// roll: initiative that has to be rolled before anyone's turn ("party" or "each"), else null;
+// asking: the open initiative rolls (flows).
 let lastTurnId = 0; // every turn of every fight gets its own number
 // spots: user id -> where they stood when they left a fight that waits
 // player: { userId, start: {x, z}, snap, enemyHp: {id: hp}, attacked, allowance }
@@ -2581,7 +2592,10 @@ function turnStateMessage(to, name) {
   const turn = turnIn(name);
   if (!turn || !turn.current) {
     const paused = !turn && fights.has(name);
-    return { to, type: "turn-state", scene: name, active: false, paused, round: paused ? fights.get(name).round : 0 };
+    if (turn?.roll) {
+      return { to, type: "turn-state", scene: name, active: true, rolling: true, turnId: turn.turnId || 0, round: turn.round || 1, current: {}, order: orderList(turn) };
+    }
+    return { to, type: "turn-state", scene: name, active: false, paused, round: paused ? fights.get(name).round : 0, order: paused ? orderList(fights.get(name)) : [] };
   }
   const p = turn.player;
   return {
@@ -2592,7 +2606,7 @@ function turnStateMessage(to, name) {
     turnId: turn.turnId,
     round: turn.round,
     current: p && sessions.get(p.userId)?.away ? { ...turn.current, away: true } : turn.current,
-    order: (turn.order || []).map((o) => o.name),
+    order: orderList(turn),
     allowance: p ? p.allowance : turn.enemy ? turn.enemy.allowance : 0,
     used: Math.min((p || turn.enemy)?.moved || 0, (p || turn.enemy)?.allowance || 0), // squares walked so far
     attacked: p ? p.attacked : turn.enemy ? turn.enemy.attacked : false,
@@ -2601,8 +2615,21 @@ function turnStateMessage(to, name) {
 
 // The fight going on in this scene (null: none, or it is paused).
 const turnIn = (name) => (isLive(name) && fights.get(name)) || null;
+// The fight this token is in (null: none, or it stands outside it).
+const turnFor = (scene, tokenId) => {
+  const turn = turnIn(scene);
+  return turn && turn.order.some((o) => o.tokenId === tokenId) ? turn : null;
+};
 // The fight that this user's character (or the token the GM plays) is in.
-const turnOf = (userId) => turnIn(actingSession(userId)?.scene || shownName());
+const turnOf = (userId) => {
+  const s = actingSession(userId);
+  return s ? turnFor(s.scene, s.tokenId) : turnIn(shownName());
+};
+// Who is in it, in order, as the clients know them: [{ userId or id, name }].
+const orderList = (turn) => turn.order.map((o) => {
+  const [userId] = sessionByToken(o.tokenId);
+  return { ...(userId ? { userId } : { id: o.tokenId }), name: o.name };
+});
 
 // Nobody's turn for now: nobody in this fight can act.
 function holdTurn(turn) {
@@ -2728,8 +2755,8 @@ function cleanPath(from, path) {
 }
 
 async function runEnemyOrder(sc, order, positions, notes) {
-  const turn = turnIn(sc.name);
   const id = String(order.id || "");
+  const turn = turnFor(sc.name, id); // one that isn't in the fight goes where it likes
   const e = positions.enemies.find((en) => en.id === id);
   if (!e) { notes.push("That creature isn't in this scene."); return; }
   if (e.dead) { notes.push(e.name + " is dead."); return; }
@@ -2860,6 +2887,7 @@ const flows = require("./flows.js")({
   onStep: onFlowStep,
   // Called off before anything was rolled: the attack isn't used up.
   onEnd: (flow, r) => {
+    if (flow.extra.fight) return void initiativeDone(flow);
     const t = flow.extra.turnPlayer;
     if (r || flow.rolled || !t) return;
     t.attacked = false;
@@ -2891,6 +2919,7 @@ async function startAttack({ scene, by, attacker, target, itemId, light, face, t
 
 // After every step: sheets change (Omens, ammo, HP), and an attack may be decided.
 async function onFlowStep(flow, r) {
+  if (flow.own) return; // initiative
   const { attacker, target } = flow.refs;
   const side = (ref) => ({ userId: ref.userId || "", id: ref.enemy ? ref.tokenId : "", name: ref.name });
   const log = (changes, targetName) => {
@@ -2942,7 +2971,11 @@ async function afterHurt(userId, before, hp) {
 // characters the GM removed; a disconnected player's turn waits for the GM.
 async function beginTurn(turn) {
   let rounds = 0;
-  for (let guard = 0; guard < 100; guard++) {
+  for (let guard = 0; guard < 2 * turn.order.length + 2; guard++) {
+    if (turn.roll && !(await initiativeReady(turn))) {
+      broadcastTurn(turn.scene);
+      return; // initiativeDone goes on from here
+    }
     const st = await foundry(F.combatState, { combatId: turn.combatId });
     if (!st || !st.current) throw new Error("Turn-based mode has ended in Foundry.");
     turn.round = st.round;
@@ -2983,8 +3016,142 @@ async function beginTurn(turn) {
 // On to the next in Foundry's order. True if that starts a new round.
 async function stepTurn(turn) {
   const r = await foundry(F.combatNext, { combatId: turn.combatId });
-  tellInitiative(turn, r.round, r.text);
+  turn.round = r.round;
+  if (r.ask) turn.roll = "party";
   return r.newRound;
+}
+
+// ---- Initiative: the players roll it (prompts, flows.js), or the GM for them.
+// "party": one roll, by whichever player answers first. "each": every player in
+// the fight for their own character; creatures were rolled for when it began.
+
+const fightingPlayers = (turn) => [...sessions].filter(([, s]) => s.scene === turn.scene && turn.order.some((o) => o.tokenId === s.tokenId));
+
+// True once everything is rolled. Otherwise the questions are out.
+async function initiativeReady(turn) {
+  if (turn.asking.size) return false;
+  const players = fightingPlayers(turn);
+  if (turn.roll === "party") {
+    const enemies = await shownEnemies(turn.scene);
+    if (!players.length && !turn.order.some((o) => enemies.some((e) => e.id === o.tokenId && !e.dead))) {
+      throw new Error("Nobody left who can take a turn.");
+    }
+    if (!players.length) {
+      await rollParty(turn);
+      return true;
+    }
+    await askInitiative(turn, {
+      key: "party:" + turn.scene, name: "the players", group: () => fightingPlayers(turn).map(([id]) => id),
+    }, "The first of you to press this rolls for everyone.", async (name) => `${name} rolls initiative. ${await rollParty(turn)}`);
+    return false;
+  }
+  for (const tokenId of turn.toRoll.splice(0)) await askOwnInitiative(turn, tokenId);
+  if (turn.asking.size) return false;
+  await foundry(F.combatBegin, { combatId: turn.combatId });
+  turn.roll = null;
+  return true;
+}
+
+async function rollParty(turn) {
+  const text = await foundry(F.combatPartyRoll, { combatId: turn.combatId });
+  turn.roll = null;
+  tellInitiative(turn, turn.round || 1, text);
+  return text.replace(/\n/g, ", ");
+}
+
+async function askOwnInitiative(turn, tokenId) {
+  const [userId, s] = sessionByToken(tokenId);
+  if (!s) return;
+  await askInitiative(turn, playerRef(userId), "", async () => {
+    const n = await foundry(F.combatRoll, { combatId: turn.combatId, tokenId });
+    await readOrder(turn);
+    broadcastTurn(turn.scene);
+    return `${s.character.name} rolls initiative: ${n}`;
+  });
+}
+
+// roll(name of who pressed it) makes the roll and returns what everyone reads.
+async function askInitiative(turn, ref, text, roll) {
+  const step = async ({ choice, from }) => {
+    const r = { state: { kind: "initiative" }, shows: [], prompt: null, result: null, changes: [], next: [] };
+    if (choice) r.shows.push({ who: "target", text: await roll(sessions.get(from)?.character.name || "The GM"), good: true });
+    else r.prompt = { who: "target", title: "Initiative", text, note: "", choices: [{ id: "roll", label: "Roll initiative" }] };
+    return r;
+  };
+  turn.asking.add(await flows.begin({ kind: "initiative", refs: { target: ref }, scene: turn.scene, own: step, keep: true, extra: { fight: turn } }));
+}
+
+// One of them is over: rolled, or the character was taken out. After the last one the fight goes on.
+function initiativeDone(flow) {
+  const turn = flow.extra.fight;
+  turn.asking.delete(flow);
+  withTurnLock(async () => {
+    if (fights.get(turn.scene) !== turn || turn.asking.size || turn.current || turnIn(turn.scene) !== turn) return;
+    await beginTurn(turn).catch((e) => abortTurnMode(turn, e));
+  }).catch((e) => {
+    console.error("The fight ended: " + e.message);
+    for (const gm of dms.keys()) send({ to: gm, type: "error", message: pageError(e) });
+  });
+}
+
+// ---- Who is in the fight.
+
+// Tokens of [{ userId } or { id }] that are in this scene. all: dead ones and leftovers too.
+async function fightersOf(scene, list, all = false) {
+  if (!Array.isArray(list)) return [];
+  const enemies = await shownEnemies(scene);
+  return [...new Set(list.map((o) => {
+    if (o?.userId) return sessions.get(String(o.userId))?.scene === scene ? sessions.get(String(o.userId)).tokenId : null;
+    const id = String(o?.id || "");
+    return all || enemies.some((e) => e.id === id && !e.dead) ? id : null;
+  }).filter(Boolean))];
+}
+
+async function readOrder(turn) {
+  const st = await foundry(F.combatState, { combatId: turn.combatId });
+  if (st) turn.order = st.order;
+}
+
+// Puts tokens in the order (inside the turn lock). Players roll their own initiative.
+async function addFighters(turn, tokenIds) {
+  const ask = [];
+  for (const tokenId of tokenIds) {
+    turn.out.delete(tokenId);
+    const mine = !!sessionByToken(tokenId)[0];
+    if (await foundry(F.combatAdd, { combatId: turn.combatId, sceneId: syncSceneId, tokenId, ask: mine })) ask.push(tokenId);
+  }
+  await readOrder(turn);
+  for (const tokenId of ask) await askOwnInitiative(turn, tokenId);
+}
+
+async function changeFighters(name, add, remove) {
+  return withTurnLock(async () => {
+    const turn = fights.get(name);
+    if (!turn) throw new Error("Turn-based mode is off.");
+    await addFighters(turn, add);
+    if (remove.length) {
+      for (const id of remove) if (sessionByToken(id)[0]) turn.out.add(id);
+      const r = await foundry(F.combatRemove, { combatId: turn.combatId, tokenIds: remove });
+      await readOrder(turn);
+      if (!r.left) {
+        await endFight(turn);
+        return;
+      }
+      if (r.moved) {
+        turn.round = r.round;
+        if (r.ask) turn.roll = "party";
+        holdTurn(turn);
+      }
+      // Initiative nobody needs any more: theirs, or the party's without players.
+      for (const f of [...turn.asking]) {
+        const ref = f.refs.target;
+        if (ref.group ? !ref.group().length : !turn.order.some((o) => o.tokenId === sessions.get(ref.userId)?.tokenId)) flows.cancel(f.id);
+      }
+      if (r.moved && turnIn(name)) await beginTurn(turn).catch((e) => abortTurnMode(turn, e));
+    }
+    broadcastTurn(name);
+    flows.refresh();
+  });
 }
 
 // The roll for which side starts a round, for everyone in the fight and the GMs.
@@ -3001,14 +3168,20 @@ function tellInitiative(turn, round, text) {
 
 // After a failure mid-turn-change, end the mode cleanly instead of hanging.
 async function abortTurnMode(turn, e) {
-  fights.delete(turn.scene);
-  await foundry(F.combatEnd, { combatId: turn.combatId }).catch(() => {});
-  broadcastTurn(turn.scene);
+  await endFight(turn);
   throw e;
 }
 
+async function endFight(turn) {
+  fights.delete(turn.scene);
+  for (const f of [...turn.asking]) flows.cancel(f.id);
+  await foundry(F.combatEnd, { combatId: turn.combatId }).catch((e) => console.warn("Could not end the combat: " + e.message));
+  broadcastTurn(turn.scene);
+}
+
 // The entry point for starting turn-based mode (DM hotkey now, triggers later).
-async function startTurnMode(name, reason) {
+// tokenIds: who is in it (fightersOf).
+async function startTurnMode(name, reason, tokenIds) {
   return withTurnLock(async () => {
     if (fights.has(name)) throw new Error("Turn-based mode is already on.");
     if (!isLive(name)) throw new Error("Turn-based mode starts only in a scene that players are on.");
@@ -3016,13 +3189,14 @@ async function startTurnMode(name, reason) {
     await flushMoves();
     const here = [...sessions.values()].filter((s) => s.scene === name);
     for (const s of here) s.importSnap = null; // no undoing an import mid-fight
-    const tokenIds = here.map((s) => s.tokenId)
-      .concat((await shownEnemies(name)).filter((e) => !e.dead).map((e) => e.id));
-    const { combatId, text } = await foundry(F.combatStart, { sceneId: syncSceneId, tokenIds, initiative });
-    const turn = { scene: name, combatId, spots: new Map() };
+    const ask = here.map((s) => s.tokenId).filter((id) => tokenIds.includes(id));
+    const { combatId, roll } = await foundry(F.combatStart, { sceneId: syncSceneId, tokenIds, initiative, ask });
+    const turn = { scene: name, combatId, spots: new Map(), order: [], round: 1, roll, toRoll: [...ask], asking: new Set(),
+      out: new Set(here.map((s) => s.tokenId).filter((id) => !ask.includes(id))) };
+    holdTurn(turn);
+    await readOrder(turn);
     fights.set(name, turn);
     console.log("Turn-based mode started in " + name + " (" + reason + ").");
-    tellInitiative(turn, 1, text);
     await beginTurn(turn).catch((e) => abortTurnMode(turn, e));
   });
 }
@@ -3031,10 +3205,8 @@ async function stopTurnMode(name) {
   return withTurnLock(async () => {
     const turn = fights.get(name);
     if (!turn) return;
-    fights.delete(name);
-    await foundry(F.combatEnd, { combatId: turn.combatId }).catch((e) => console.warn("Could not end the combat: " + e.message));
+    await endFight(turn);
     console.log("Turn-based mode ended in " + name + ".");
-    broadcastTurn(name);
   });
 }
 
@@ -3044,9 +3216,7 @@ async function resumeFight(name) {
   return withTurnLock(async () => {
     const turn = turnIn(name);
     if (!turn) return;
-    for (const s of sessions.values()) {
-      if (s.scene === name) await foundry(F.combatAdd, { combatId: turn.combatId, sceneId: s.sceneId, tokenId: s.tokenId }).catch(() => {});
-    }
+    await addFighters(turn, [...sessions.values()].filter((s) => s.scene === name && !turn.out.has(s.tokenId)).map((s) => s.tokenId));
     console.log("Turn-based mode goes on in " + name + ".");
     await beginTurn(turn).catch((e) => abortTurnMode(turn, e));
   });
@@ -3060,6 +3230,7 @@ async function nextTurn(name, userId, enemyId) {
     if (!turn) throw new Error(fights.has(name) ? "This fight is paused until players are back in the scene." : "Turn-based mode is off.");
     if (userId != null && !(turn.player && turn.player.userId === userId)) return;
     if (enemyId != null && !(turn.enemy && turn.enemy.id === enemyId)) return;
+    if (turn.roll) return; // initiative first
     // Nobody may act while the turn changes. The player whose turn ends still
     // gets their last movement (already on its way) stored for a moment.
     if (turn.player) moveGrace = { userId: turn.player.userId, until: Date.now() + 1500 };
@@ -3255,11 +3426,24 @@ async function runAction(a, ctx) {
   const sc = ctx.sc;
   const label = escapeHtml(ctx.trigger.name);
   switch (a.op) {
-    case "turns-start":
-      if (!fights.has(sc.name)) await startTurnMode(sc.name, "trigger " + ctx.trigger.name).catch((e) => {
-        if (!fights.has(sc.name)) throw e; // "already on" from a race is fine
-      });
+    case "turns-start": {
+      // The players, whoever set it off, and the creatures the script names
+      // ("Skeleton Minion" is every one of them, "Skeleton Minion 2" only that one).
+      const names = a.with || [];
+      const named = (name) => names.includes(name.toLowerCase()) || names.includes(name.toLowerCase().replace(/ \d+$/, ""));
+      const members = [...sessions].map(([userId]) => ({ userId })).concat((await shownEnemies(sc.name))
+        .filter((e) => names === "all" || named(String(e.name)) || (who.kind === "enemy" && who.id === e.id))
+        .map((e) => ({ id: e.id })));
+      const ids = await fightersOf(sc.name, members);
+      if (!fights.has(sc.name)) {
+        await startTurnMode(sc.name, "trigger " + ctx.trigger.name, ids).catch((e) => {
+          if (!fights.has(sc.name)) throw e; // "already on" from a race is fine
+        });
+      } else if (names.length) {
+        await changeFighters(sc.name, ids.filter((id) => !sessionByToken(id)[0]), []); // reinforcements
+      }
       break;
+    }
     case "turns-end":
       await stopTurnMode(sc.name);
       break;
