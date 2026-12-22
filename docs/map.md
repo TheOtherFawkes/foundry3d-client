@@ -33,6 +33,8 @@ there. "Target" notes below say where a job moves a part.
 
 - `client/main.gd`: the launch screens (server, role, user), the player's own
   panels (Character, Messages, Downloads, Keys), mouse-look and the player's hotkeys.
+  Also the black loading screen (progress, automatic retries, Retry / Continue):
+  creatures and items are placed only once the scene is complete.
   Creates the DM layer for a GM. Play as: the GM plays a token in first person
   with the player screen (Return to GM button, F4). Target: one Connect /
   Sign in flow where the role comes from the Foundry account (D5, J12); mouse

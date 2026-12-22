@@ -138,6 +138,40 @@ var sample_timer := 0.0
 var path_buffer: Array = []    # our positions recorded since the last send, [[x, z, facing], ...]
 var users: Array = []          # from Foundry's user list
 
+# The loading screen: black, over everything but the Game menu, from the moment a
+# scene starts loading until it is complete. Steps: "wait" (the bot sends the GM's
+# scene), "scene" (its file downloads), "files" (its models and textures), "build",
+# "finish" (textures only found while building), "last" (creatures and items).
+const LOAD_RETRIES := 3            # automatic new tries before the player is asked
+const LOAD_PAUSE := [1.0, 2.0, 4.0]  # seconds before each of them
+const LOAD_STALL := 15.0           # seconds without progress: that try failed
+const LOAD_GIVE_UP := 60.0         # the same for steps whose files get their own tries (asset_cache.gd)
+const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatures
+# These need the finished scene: they wait and are handled when it is shown.
+const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say"]
+var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
+var load_step := ""
+var load_id := 0                   # every load, and every new try, gets a new number: older ones stop
+var load_name := ""
+var load_attempt := Callable()     # does the current step again
+var load_tries := 0                # automatic new tries of this step so far
+var load_until := 0                # msec when the next try starts
+var load_moved := 0                # msec of the last progress
+var load_mark := 0                 # what progress is measured by (bytes, things built)
+var load_pct := 0.0
+var load_saved = null              # this scene's copy on this computer, if any
+var load_accept := {}              # files the player chose to go on without
+var load_quit := false             # the window was closed while the scene was being built
+var held: Array = []               # LOAD_HOLD messages that came meanwhile
+var held_positions = null          # the newest "positions" message
+var dl_stats := {}                 # the last assets.stats()
+var load_layer: CanvasLayer
+var load_title: Label
+var load_text: Label
+var load_bar: ProgressBar
+var load_buttons: HBoxContainer
+var load_skip: Button
+
 var token: Node3D              # our own character
 var token_label: Label3D
 var camera: Camera3D
@@ -284,6 +318,7 @@ func _ready() -> void:
 			_close_look_editor())
 	dm.enemies = enemies
 	dm.enemy_looks = enemy_looks
+	dm.open_scene = _open_scene
 	dm.edit_look = _edit_npc_look
 	dm.others = others
 	add_child(dm)
@@ -308,12 +343,16 @@ func _ready() -> void:
 	settings.menu_can_return = func(): return possessing
 	add_child(settings)
 	_set_quality(int(settings.value("quality")), false)
+	_build_load_screen()
 	_show_only(start_panel)
 
 
 # Closing the window: a GM with unsaved scene changes gets Save / Don't save / Cancel first.
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if load_state == "run" and load_step == "build" and is_dm:
+			load_quit = true  # a half-built scene must not be saved: ask once it is complete
+			return
 		if is_dm and joined:
 			dm.ask_save(func(): get_tree().quit())
 		else:
@@ -846,6 +885,8 @@ func _on_disconnected() -> void:
 
 
 func _leave_game(message: String) -> void:
+	_load_cancel()
+	load_accept.clear()
 	joined = false
 	is_dm = false
 	possessing = false
@@ -1017,8 +1058,10 @@ func _end_possession(reason: String) -> void:
 		scene_request.cancel_request()
 		scene_request.queue_free()
 		scene_request = null
+	scene_wait = ""  # the players' scene may still be waiting for its files
 	if gm_scene_copy is Dictionary:
-		dm.restore_view(gm_scene_copy, gm_scene_level)
+		_load_begin("")
+		_restore_gm_scene(gm_scene_copy, gm_scene_level)
 	gm_scene_copy = null
 	dm.resume()
 	if reason != "":
@@ -1035,6 +1078,11 @@ func _send(data: Dictionary) -> void:
 func _on_module_message(msg: Dictionary) -> void:
 	var to := str(msg.get("to", ""))
 	if to != link.user_id and to != "all":
+		return
+	if load_state != "" and str(msg.get("type", "")) in LOAD_HOLD:
+		held.append(msg)
+		if held.size() > 1000:
+			held.pop_front()
 		return
 	match str(msg.get("type", "")):
 		"joined":
@@ -1090,9 +1138,10 @@ func _on_module_message(msg: Dictionary) -> void:
 				_end_possession(str(msg.get("reason", "")))
 		"positions":
 			if joined:
-				_update_others(msg.get("players", []))
-				var e_list = msg.get("enemies", [])
-				_update_enemies(e_list if e_list is Array else [])
+				if load_state != "":
+					held_positions = msg  # creatures come last, once the scene is complete
+				else:
+					_place_characters(msg)
 				if is_dm:
 					dm.shown_scene = str(msg.get("scene", ""))
 		"attack-result":
@@ -1104,9 +1153,13 @@ func _on_module_message(msg: Dictionary) -> void:
 		"path":
 			if joined:
 				_queue_path(str(msg.get("userId", "")), msg.get("points", []))
-		"scene-list", "scene", "scene-saved", "scene-received", "scene-deleted", "scene-shown", "logic-checked":
+		"scene-list", "scene-saved", "scene-received", "scene-deleted", "scene-shown", "logic-checked":
 			if is_dm:
 				dm.on_message(msg)
+		"scene":
+			# Only the scene we asked for: a late second answer would undo the GM's work.
+			if is_dm and load_state != "" and load_step == "wait" and str(msg.get("name", "")) == load_name:
+				_show_gm_scene(msg)
 		"prop-move":
 			# A script moves a named object (players only: the DM edits their own copy).
 			if joined and (not is_dm or possessing) and _nums(msg, ["x", "z", "rot", "dur"]):
@@ -1272,6 +1325,8 @@ func _on_module_message(msg: Dictionary) -> void:
 			waiting_for_bot = -1.0
 			attack_wait = minf(attack_wait, ATTACK_COOLDOWN)
 			turn_waiting = false
+			if load_state == "run" and load_step == "wait":
+				_load_fail(str(msg.get("message", "unknown")))
 			var text := "Error: " + str(msg.get("message", "unknown"))
 			if is_dm:
 				dm.show_error(text)
@@ -1450,6 +1505,7 @@ func _update_my_body(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	InputActions.poll_layout()  # keyboard layout changed: key lists show the new labels
+	_load_tick()
 	_update_npc_looks(delta)
 	if waiting_for_bot >= 0.0:
 		waiting_for_bot -= delta
@@ -1471,8 +1527,9 @@ func _process(delta: float) -> void:
 			say_label.visible = false
 	for id in others:
 		_play_other(others[id], delta)
-	for id in enemies:
-		_move_enemy(enemies[id], delta)
+	if load_state == "" and not view.scene_loading:  # no floors to stand on yet: they would fall
+		for id in enemies:
+			_move_enemy(enemies[id], delta)
 	if attack_wait > 0.0:
 		attack_wait -= delta
 
@@ -1517,7 +1574,7 @@ func _process(delta: float) -> void:
 		walk += 1.0
 	if Input.is_action_pressed("move_back"):
 		walk -= 1.0
-	if view.scene_loading:
+	if view.scene_loading or load_state != "":
 		# The scene is still being built: no walking through walls not built yet.
 		turn = 0.0
 		strafe = 0.0
@@ -1541,7 +1598,7 @@ func _process(delta: float) -> void:
 			if turn_active:
 				turn_used += Vector2(before.x, before.z).distance_to(Vector2(token.position.x, token.position.z))
 	# Feet on the ground: floors of levels, ramps and stairs (or falling).
-	var gy := token.position.y if view.scene_loading else _follow_ground(Vector2(token.position.x, token.position.z), token.position.y, delta)
+	var gy := token.position.y if view.scene_loading or load_state != "" else _follow_ground(Vector2(token.position.x, token.position.z), token.position.y, delta)
 	if gy != token.position.y or turn != 0.0 or walk != 0.0 or strafe != 0.0:
 		token.position.y = gy
 		_update_camera()
@@ -1591,7 +1648,7 @@ func _send_path(now: bool) -> void:
 # The rules bot names a scene file in Foundry's data folder; Foundry serves it at
 # its own address, so we download it with plain HTTP and keep a local copy.
 # If the download fails, the last local copy of that scene is used.
-func _fetch_scene(msg: Dictionary) -> void:
+func _fetch_scene(msg: Dictionary, again := false) -> void:
 	var scene_name := str(msg.get("name", ""))
 	var rel := str(msg.get("path", ""))
 	var version := str(msg.get("version", ""))
@@ -1599,17 +1656,22 @@ func _fetch_scene(msg: Dictionary) -> void:
 			or rel == "" or rel.begins_with("/") or rel.contains("..") or rel.contains("://"):
 		scene_label.text = "The rules bot sent a bad scene name."
 		return
+	if not again:
+		_load_begin(scene_name)
+	load_attempt = _fetch_scene.bind(msg, true)
 	# A newer scene replaces any download still running.
 	if scene_request != null:
 		scene_request.cancel_request()
 		scene_request.queue_free()
 		scene_request = null
 	var cached = _read_cached_scene(scene_name)
+	load_saved = cached["scene"] if cached is Dictionary and cached.get("scene") is Dictionary else null
 	if cached is Dictionary and str(cached.get("version", "")) == version \
 			and cached.get("scene") is Dictionary:
 		_show_scene(scene_name, cached["scene"])
 		return
 	scene_label.text = "Downloading scene '" + scene_name + "' ..."
+	_load_at("scene", "Downloading the scene ...")
 	var http := HTTPRequest.new()
 	scene_request = http
 	add_child(http)
@@ -1623,17 +1685,17 @@ func _fetch_scene(msg: Dictionary) -> void:
 			data = JSON.parse_string(body.get_string_from_utf8())
 		if data is Dictionary:
 			_write_cached_scene(scene_name, version, data)
+			load_tries = 0
 			_show_scene(scene_name, data)
-		elif cached is Dictionary and cached.get("scene") is Dictionary:
-			_show_scene(scene_name, cached["scene"])
-			scene_label.text += "\n(couldn't download; using your saved copy)"
 		else:
-			scene_label.text = "Couldn't download scene '%s' (error %d)." % [scene_name, code])
+			scene_label.text = "Couldn't download scene '%s' (error %d)." % [scene_name, code]
+			_load_fail(scene_label.text))
 	var url: String = link.base_url + "/" + rel + "?v=" + version.uri_encode()
 	if http.request(url, PackedStringArray(["Cookie: session=" + link.session])) != OK:
 		http.queue_free()
 		scene_request = null
 		scene_label.text = "Couldn't start downloading the scene."
+		_load_fail(scene_label.text)
 
 
 # Without the asset library here, the scene's library files (objects, wall kits,
@@ -1643,14 +1705,23 @@ func _show_scene(scene_name: String, data: Dictionary) -> void:
 	var token := "%s|%d" % [scene_name, Time.get_ticks_msec()]
 	scene_wait = token
 	scene_label.text = "Getting the scene's files ..."
+	load_attempt = _show_scene_again.bind(scene_name, data)
+	_load_at("files", "Getting the scene's files ...")
 	assets.when_ready(func():
 		if scene_wait != token:
 			return
+		var files: Array = assets.scene_files(data).filter(func(k): return not load_accept.has(k))
 		var go := func():
-			if scene_wait == token:
-				scene_wait = ""
-				_show_scene_now(scene_name, data)
-		if assets.ensure(assets.scene_files(data), go):
+			if scene_wait != token:
+				return
+			var bad := _files_missing(files)
+			if not bad.is_empty():
+				# Files that had all their tries, or that the bot never answered for: ask at once.
+				_load_fail("%d of the scene's files couldn't be downloaded." % bad.size(), not bad.any(_gave_up))
+				return
+			scene_wait = ""
+			_show_scene_now(scene_name, data)
+		if assets.ensure(files, go):
 			start_check = true  # we walked on in the old scene meanwhile: land properly in this one
 		else:
 			go.call())
@@ -1660,11 +1731,17 @@ func _show_scene(scene_name: String, data: Dictionary) -> void:
 # so its missing pieces fill in.
 func _retry_assets() -> void:
 	assets.retry_failed()
+	load_accept.clear()
 	if last_scene[0] != "":
+		_load_begin(last_scene[0])
 		_show_scene(last_scene[0], last_scene[1])
 
 
 func _show_scene_now(scene_name: String, data: Dictionary) -> void:
+	load_tries = 0
+	load_attempt = _show_scene_now.bind(scene_name, data)
+	_load_at("build", "Building the scene ...")
+	var id := load_id
 	if not await view.load_data(data):
 		return
 	view.set_world_props(world_props)
@@ -1675,8 +1752,337 @@ func _show_scene_now(scene_name: String, data: Dictionary) -> void:
 		for k in view.door_open.keys():
 			view.set_door_open(k, true, false)
 	scene_label.text = "Scene: " + scene_name
+	_load_finish(id)
+
+
+# ---------------- Loading screen ----------------
+
+func _build_load_screen() -> void:
+	load_layer = LoadLayer.new()
+	load_layer.layer = 25  # over the panels (20), under Settings and the Game menu (30)
+	load_layer.on_input = _load_input
+	load_layer.visible = false
+	add_child(load_layer)  # after every other part: it gets the keys first
+	var back := ColorRect.new()
+	back.color = Color.BLACK
+	back.set_anchors_preset(Control.PRESET_FULL_RECT)
+	back.mouse_filter = Control.MOUSE_FILTER_STOP
+	load_layer.add_child(back)
+	var box := VBoxContainer.new()
+	box.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
+	box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	box.grow_vertical = Control.GROW_DIRECTION_BOTH
+	box.add_theme_constant_override("separation", 12)
+	back.add_child(box)
+	load_title = _add_label(box, "")
+	load_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	load_title.add_theme_font_size_override("font_size", 28)
+	load_bar = ProgressBar.new()
+	load_bar.custom_minimum_size = Vector2(420, 14)
+	load_bar.show_percentage = false
+	box.add_child(load_bar)
+	load_text = _add_label(box, "")
+	load_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	load_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	load_text.custom_minimum_size = Vector2(420, 72)
+	load_buttons = HBoxContainer.new()
+	load_buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_child(load_buttons)
+	_add_button(load_buttons, "Retry", func():
+		load_tries = 0
+		_load_try()).focus_mode = Control.FOCUS_NONE
+	load_skip = _add_button(load_buttons, "", _load_go_on)
+	load_skip.focus_mode = Control.FOCUS_NONE
+
+
+# Keys do nothing behind the loading screen; Esc still opens the Game menu.
+class LoadLayer extends CanvasLayer:
+	var on_input: Callable
+	func _input(event: InputEvent) -> void:
+		on_input.call(event)
+
+
+func _load_input(event: InputEvent) -> void:
+	if load_state == "" or settings.is_open() or not event is InputEventKey:
+		return
+	get_viewport().set_input_as_handled()
+	if event.is_action_pressed("cancel") and (_playing() or load_state == "failed"):
+		settings.open_menu()
+
+
+func _load_begin(scene_name: String) -> void:
+	load_id += 1
+	load_name = scene_name
+	load_tries = 0
+	load_saved = null
+	load_attempt = Callable()
+	held_positions = null
+	view.quiet_load = true
+	load_title.text = "Loading" if scene_name == "" else "Loading: " + scene_name
+	load_layer.visible = true
+	_load_at("", "")
+
+
+# The load goes on with this step.
+func _load_at(step: String, text: String) -> void:
+	load_state = "run"
+	load_step = step
+	load_moved = Time.get_ticks_msec()
+	load_mark = 0
+	load_pct = 0.0
+	load_bar.value = 0.0
+	load_bar.visible = true
+	load_buttons.visible = false
+	_load_say(text)
+
+
+func _load_say(text: String) -> void:
+	load_text.text = text + ("\nRetry %d of %d" % [load_tries, LOAD_RETRIES] if load_tries > 0 else "")
+
+
+# This try failed: a new one by itself (LOAD_RETRIES times), then the player is asked.
+func _load_fail(why: String, auto := true) -> void:
+	if load_state == "":
+		return
+	if auto and load_tries < LOAD_RETRIES:
+		load_until = Time.get_ticks_msec() + int(LOAD_PAUSE[mini(load_tries, LOAD_PAUSE.size() - 1)] * 1000.0)
+		load_tries += 1
+		load_state = "pause"
+		_load_say(why)
+		return
+	load_state = "failed"
+	load_text.text = why
+	load_bar.visible = false
+	load_buttons.visible = true
+	if load_step in ["files", "finish"]:
+		load_skip.text = "Continue with placeholders"
+	elif load_step == "scene" and load_saved is Dictionary:
+		load_skip.text = "Use your saved copy"
+	else:
+		load_skip.text = "Close"
+
+
+func _load_try() -> void:
+	load_id += 1
+	if load_attempt.is_valid():
+		load_attempt.call()
+	else:
+		_load_end()
+
+
+# The second button: go on without what failed.
+func _load_go_on() -> void:
+	load_tries = 0
+	if load_step == "files":
+		for k in _files_missing(assets.scene_files(last_scene[1])):
+			load_accept[k] = true
+		scene_wait = ""
+		_show_scene_now(last_scene[0], last_scene[1])
+	elif load_step == "finish":
+		for t in _textures_in(view.tex.loading) + _textures_in(view.tex.failed):
+			load_accept[t] = true
+		load_id += 1
+		_load_finish(load_id)
+	elif load_step == "scene" and load_saved is Dictionary:
+		_show_scene(load_name, load_saved)
+	else:
+		_load_end()
+
+
+# Every frame while something loads: progress on the screen, and stalls.
+func _load_tick() -> void:
+	var now := Time.get_ticks_msec()
+	if load_state == "pause" and now >= load_until:
+		_load_try()
+	if load_state != "run":
+		return
+	var mark := load_mark
+	var limit := LOAD_GIVE_UP
+	match load_step:
+		"wait":
+			limit = LOAD_STALL
+		"scene":
+			limit = LOAD_STALL
+			if scene_request != null:
+				mark = scene_request.get_downloaded_bytes()
+				var size := scene_request.get_body_size()
+				if size > 0:
+					load_pct = 100.0 * mark / size
+		"build":
+			mark = view._load_done
+			load_pct = maxf(load_pct, 100.0 * view._load_done / maxi(view._load_total, 1))
+		_:
+			mark = int(dl_stats.get("bytes", 0))
+			if load_step != "last" and int(dl_stats.get("active", 0)) == 0 and int(dl_stats.get("bot", 0)) > 0:
+				load_moved = now  # asset_cache.gd ends this wait itself (ASK_WAIT)
+				_load_say("Waiting for the rules bot to upload %d file%s ..." % [dl_stats["bot"], "" if int(dl_stats["bot"]) == 1 else "s"])
+			elif bool(dl_stats.get("busy", false)):
+				load_pct = 100.0 * int(dl_stats["done"]) / maxi(int(dl_stats["total"]), 1)
+				_load_say("Downloading: %d / %d files  ·  %s" % [dl_stats["done"], dl_stats["total"], _dl_size(float(dl_stats["bytes"]))])
+	load_bar.value = clampf(load_pct, 0.0, 100.0)
+	if mark > load_mark:
+		load_moved = now
+	load_mark = mark
+	if load_step == "last" or now - load_moved < limit * 1000.0:
+		return
+	if load_step == "scene" and scene_request != null:
+		scene_request.cancel_request()
+		scene_request.queue_free()
+		scene_request = null
+	_load_fail("The rules bot didn't answer." if load_step == "wait" else "Loading stalled: nothing arrived for %d seconds." % int(limit),
+		limit == LOAD_STALL)
+
+
+# The GM opens a saved scene (File > Open, Go to).
+func _open_scene(scene_name: String) -> void:
+	_load_begin(scene_name)
+	_ask_gm_scene()
+
+
+func _ask_gm_scene() -> void:
+	load_attempt = _ask_gm_scene
+	_load_at("wait", "Getting the scene from the rules bot ...")
+	_send({"type": "scene-load", "name": load_name})
+
+
+func _show_gm_scene(msg: Dictionary) -> void:
+	if not msg.get("scene") is Dictionary:
+		_load_fail("That scene file is damaged.")
+		return
+	load_tries = 0
+	load_attempt = _show_gm_scene.bind(msg)
+	_load_at("build", "Building the scene ...")
+	var id := load_id
+	await dm.on_message(msg)
+	_load_finish(id)
+
+
+# Back from Play as: the GM's own copy again.
+func _restore_gm_scene(data: Dictionary, level: float) -> void:
+	load_tries = 0
+	load_attempt = _restore_gm_scene.bind(data, level)
+	_load_at("build", "Building the scene ...")
+	var id := load_id
+	await dm.restore_view(data, level)
+	_load_finish(id)
+
+
+func _show_scene_again(scene_name: String, data: Dictionary) -> void:
+	assets.retry_failed()
+	_show_scene(scene_name, data)
+
+
+# The files of these keys that aren't here, without those the player goes on without.
+func _files_missing(keys: Array) -> Array:
+	return keys.filter(func(k): return not str(k).ends_with(".bin") and not load_accept.has(k) \
+		and assets.local_path(str(k)) != "" and not FileAccess.file_exists(assets.local_path(str(k))))
+
+
+func _gave_up(key: String) -> bool:
+	return not assets._failed.has(key) or int(assets._tries.get(key, 0)) >= AssetCache.TRIES
+
+
+# The shown scene's textures that are in this list (textures.gd loading / failed).
+func _textures_in(list: Dictionary) -> Array:
+	var ids: Array = view._waiting.keys()
+	var sky_id := str(view.sky.get("t", ""))
+	if sky_id != "" and sky_id == str(view._sky_waiting):
+		ids.append(sky_id)
+	return ids.filter(func(t): return list.has(t) and not load_accept.has(t))
+
+
+func _load_textures_again() -> void:
+	var id := load_id
+	var bad := _textures_in(view.tex.failed)
+	assets.retry_failed()
+	for t in bad:
+		view.tex.failed.erase(t)
+		view.tex.get_texture(t)
+	_load_finish(id)
+
+
+# The scene is built: its last textures, then the creatures and items, then it is shown.
+func _load_finish(id: int) -> void:
+	if id != load_id or load_state == "":
+		return
+	load_attempt = _load_textures_again
+	_load_at("finish", "Getting the textures ...")
+	while not _textures_in(view.tex.loading).is_empty():
+		await get_tree().process_frame
+		if id != load_id:
+			return
+	var bad := _textures_in(view.tex.failed)
+	if not bad.is_empty():
+		_load_fail("%d of the scene's textures couldn't be downloaded." % bad.size(),
+			not bad.any(func(t): return _gave_up("files/" + view.tex.FOLDER + "/" + str(t).substr(5))))
+		return
+	load_tries = 0
+	_load_at("last", "Placing the characters ...")
+	# The players' scene: wait for a list made after the bot switched to it.
+	var fresh := not is_dm or possessing
+	while fresh and not _held_fits() and Time.get_ticks_msec() - load_moved < ACTORS_WAIT * 1000.0:
+		await get_tree().process_frame
+		if id != load_id:
+			return
+	_place_held()
+	load_moved = Time.get_ticks_msec()
+	await get_tree().process_frame
+	while id == load_id and _looks_waiting() and Time.get_ticks_msec() - load_moved < LOAD_STALL * 1000.0:
+		await get_tree().process_frame
+	if id == load_id:
+		await get_tree().create_timer(0.15).timeout  # the lights settle (scene_fx.gd)
+	if id != load_id:
+		return
+	_load_end()
 	if start_check and joined and not is_dm:
 		_check_start()
+
+
+func _held_fits() -> bool:
+	return held_positions is Dictionary and (is_dm and not possessing or str(held_positions.get("scene", "")) == load_name)
+
+
+func _place_held() -> void:
+	if _held_fits():
+		_place_characters(held_positions)
+	held_positions = null
+
+
+func _place_characters(msg: Dictionary) -> void:
+	_update_others(msg.get("players", []))
+	var e_list = msg.get("enemies", [])
+	_update_enemies(e_list if e_list is Array else [])
+
+
+# Characters still waiting for their look or its files.
+func _looks_waiting() -> bool:
+	if not look_requests.is_empty() or not assets._look_wait.is_empty() or not models._loading.is_empty():
+		return true
+	return enemies.values().any(func(e): return e.has("want_lk") and (not e.has("lk") or (e["lk"] != "" and e["lk"] != e["want_lk"])))
+
+
+# Takes the loading screen away; what waited for the scene is handled now.
+func _load_end() -> void:
+	_place_held()
+	var list := held
+	_load_cancel()
+	for m in list:
+		_on_module_message(m)
+	if load_quit:
+		load_quit = false
+		_notification(NOTIFICATION_WM_CLOSE_REQUEST)
+
+
+func _load_cancel() -> void:
+	load_id += 1
+	load_state = ""
+	load_step = ""
+	load_attempt = Callable()
+	scene_wait = ""
+	held = []
+	held_positions = null
+	view.quiet_load = false
+	load_layer.visible = false
 
 
 # Just joined: make sure we stand inside the level. The bot sends the exact spot
@@ -1705,6 +2111,7 @@ func _check_start() -> void:
 # 0.5 s) or while files failed (Retry); hidden otherwise. Only this player's files.
 func _update_downloads() -> void:
 	var s: Dictionary = assets.stats()
+	dl_stats = s
 	var now := Time.get_ticks_msec()
 	if not s["busy"]:
 		dl_busy_since = -1
@@ -2728,7 +3135,7 @@ func _look_input(event: InputEvent) -> bool:
 # The mouse is captured only while playing with mouse-look on and nothing
 # needs it: no window open, no typing, the panel menu shut.
 func _update_mouse_capture() -> void:
-	var want: bool = joined and _playing() and look_mode and not look_editor.is_open() and not sheet.is_open() and not _warning_open() \
+	var want: bool = joined and _playing() and look_mode and load_state == "" and not look_editor.is_open() and not sheet.is_open() and not _warning_open() \
 			and not macro_editor.is_open() and not sheet_import.is_open() and not panels.menu.visible \
 			and not char_creator.is_open() and not dm.prompt_open() \
 			and get_window().has_focus()

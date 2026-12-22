@@ -25,9 +25,9 @@ const FOLDER := "foundry3d-library"
 const PARALLEL := 4                 # downloads at a time
 const BATCH := 250                  # keys per asset-need message (Godot reads at most 64 KB a message)
 const ASK_WAIT := 240.0             # seconds to wait for the rules bot's uploads
-const TRIES := 5                    # tries per file before it counts as failed (network errors, 5xx, 429)
+const TRIES := 4                    # tries per file before it counts as failed (network errors, 5xx, 429)
 const BACKOFF := [1.0, 2.0, 4.0, 8.0]  # seconds before each new try (plus up to 50% jitter)
-const STALL := 30.0                 # no bytes for this long: the download is cancelled and tried again
+const STALL := 15.0                 # no bytes for this long: the download is cancelled and tried again
 
 static var instance: Node
 

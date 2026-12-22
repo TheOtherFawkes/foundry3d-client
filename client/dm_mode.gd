@@ -63,6 +63,7 @@ var enemies: Dictionary        # set by main: token id -> {node, name, kind, tar
 var others: Dictionary         # set by main: the players, user id -> {node, ...}
 var enemy_looks: Dictionary    # set by main: enemy id -> {lk, look} (own looks given in the character editor)
 var edit_look: Callable        # set by main: opens the character editor on an NPC / enemy (its id)
+var open_scene: Callable       # set by main: opens a saved scene behind the loading screen
 var camera: Camera3D           # set by main: the shared camera
 var view: SceneView            # set by main: the shared 3D scene
 var open_settings: Callable    # set by main: opens the Settings screen (settings.gd)
@@ -1280,7 +1281,7 @@ func _go_to_shown() -> void:
 		return
 	ask_save(func():
 		_status("Loading '" + n + "' ...")
-		send.call({"type": "scene-load", "name": n}))
+		open_scene.call(n))
 
 
 # The scene now is the saved state (json: as sent to the rules bot; "" = as it is now).
@@ -1409,7 +1410,7 @@ func _on_open_confirmed() -> void:
 		return
 	ask_save(func():
 		_status("Loading '" + n + "' ...")
-		send.call({"type": "scene-load", "name": n}))
+		open_scene.call(n))
 
 
 func _on_open_delete() -> void:

@@ -394,38 +394,6 @@ func load_data(data: Dictionary) -> bool:
 			await _slice()
 			if lg != _load_gen:
 				return false
-	var o_list = data.get("props", [])
-	if o_list is Array:
-		for o in o_list:
-			if o is Array and o.size() >= 3 and (Props.KINDS.has(str(o[0])) or Models.is_kind(str(o[0]))) and _is_num(o[1]) and _is_num(o[2]):
-				var rot := float(o[3]) if o.size() >= 4 and _is_num(o[3]) else 0.0
-				var size := float(o[4]) if o.size() >= 5 and _is_num(o[4]) else 1.0
-				var group := maxi(0, int(o[6])) if o.size() >= 7 and _is_num(o[6]) else 0
-				var seed := clampi(int(o[7]), 0, 0x7fffffff) if o.size() >= 8 and _is_num(o[7]) and o[7] >= 0 else -1
-				# No height (or -1): it sits on the ground (the terrain, or a building's floor there).
-				var follow: bool = o.size() < 9 or (_is_num(o[8]) and float(o[8]) < 0.0)
-				var oy := 0.0 if follow else _level(o[8])
-				var blk := int(o[10]) if o.size() >= 11 and _is_num(o[10]) and int(o[10]) in [0, 1] else -1
-				var pid := add_prop(str(o[0]), float(o[1]), float(o[2]), rot, size, spec_at.call(o, 5), group, seed, oy, blk)
-				if pid >= 0 and follow:
-					props[pid]["t"] = true
-				if pid >= 0 and o.size() >= 12 and _is_num(o[11]):
-					set_prop_h(pid, float(o[11]))
-				if pid >= 0 and o.size() >= 14 and _is_num(o[12]) and _is_num(o[13]):
-					set_prop_tilt(pid, float(o[12]), float(o[13]))
-				if pid >= 0 and o.size() >= 16 and _is_num(o[14]) and int(o[14]) > 0:
-					props[pid]["u"] = int(o[14])
-					next_uid = maxi(next_uid, int(o[14]) + 1)
-					if _is_num(o[15]) and int(o[15]) > 0:
-						props[pid]["p"] = int(o[15])
-				if pid >= 0 and o.size() >= 17 and str(o[16]) in ["base", "back", "top"]:
-					props[pid]["m"] = str(o[16])  # an overridden mount side
-				if pid >= 0 and o.size() >= 10 and o[9] is String:
-					props[pid]["name"] = str(o[9]).strip_edges().left(40)
-			await _slice()
-			if lg != _load_gen:
-				return false
-	relink_props()  # attached objects find their parents
 	var r_list = data.get("roofs", [])
 	if r_list is Array:
 		for r in r_list:
@@ -556,6 +524,42 @@ func load_data(data: Dictionary) -> bool:
 						float(v["r"]) if _is_num(v.get("r")) else 8.0, float(v["v"]) if _is_num(v.get("v")) else 0.8, str(v.get("on", "")))
 				if sound_idx >= 0 and _is_num(v.get("h")):
 					sounds[sound_idx]["h"] = clampf(float(v["h"]), -MAX_LEVEL, MAX_LEVEL)  # its own height above its level
+	var o_list = data.get("props", [])
+	if o_list is Array:
+		for o in o_list:
+			if o is Array and o.size() >= 3 and (Props.KINDS.has(str(o[0])) or Models.is_kind(str(o[0]))) and _is_num(o[1]) and _is_num(o[2]):
+				var rot := float(o[3]) if o.size() >= 4 and _is_num(o[3]) else 0.0
+				var size := float(o[4]) if o.size() >= 5 and _is_num(o[4]) else 1.0
+				var group := maxi(0, int(o[6])) if o.size() >= 7 and _is_num(o[6]) else 0
+				var seed := clampi(int(o[7]), 0, 0x7fffffff) if o.size() >= 8 and _is_num(o[7]) and o[7] >= 0 else -1
+				# No height (or -1): it sits on the ground (the terrain, or a building's floor there).
+				var follow: bool = o.size() < 9 or (_is_num(o[8]) and float(o[8]) < 0.0)
+				var oy := 0.0 if follow else _level(o[8])
+				var blk := int(o[10]) if o.size() >= 11 and _is_num(o[10]) and int(o[10]) in [0, 1] else -1
+				var pid := add_prop(str(o[0]), float(o[1]), float(o[2]), rot, size, spec_at.call(o, 5), group, seed, oy, blk)
+				if pid >= 0 and follow:
+					props[pid]["t"] = true
+				if pid >= 0 and o.size() >= 12 and _is_num(o[11]):
+					set_prop_h(pid, float(o[11]))
+				if pid >= 0 and o.size() >= 14 and _is_num(o[12]) and _is_num(o[13]):
+					set_prop_tilt(pid, float(o[12]), float(o[13]))
+				if pid >= 0 and o.size() >= 16 and _is_num(o[14]) and int(o[14]) > 0:
+					props[pid]["u"] = int(o[14])
+					next_uid = maxi(next_uid, int(o[14]) + 1)
+					if _is_num(o[15]) and int(o[15]) > 0:
+						props[pid]["p"] = int(o[15])
+				if pid >= 0 and o.size() >= 17 and str(o[16]) in ["base", "back", "top"]:
+					props[pid]["m"] = str(o[16])  # an overridden mount side
+				if pid >= 0 and o.size() >= 10 and o[9] is String:
+					props[pid]["name"] = str(o[9]).strip_edges().left(40)
+			await _slice()
+			if lg != _load_gen:
+				return false
+	relink_props()  # attached objects find their parents
+	_settle_props()
+	show_levels(levels_shown)
+	if fx != null:
+		fx.dirty = true
 	var e_list = data.get("effects", [])
 	if e_list is Array:
 		for e in e_list:
@@ -1249,6 +1253,7 @@ var _slice_start := 0            # usec when this frame's share of building bega
 var _load_total := 1             # items the load builds (for the percent)
 var _load_done := 0
 var _load_label: CanvasLayer = null
+var quiet_load := false          # main.gd shows its own loading screen: no text here
 
 
 # One item of a scene load is built: once BUILD_BUDGET_MS is used up, wait a frame.
@@ -1262,6 +1267,8 @@ func _slice() -> void:
 
 
 func _show_load_progress() -> void:
+	if quiet_load:
+		return
 	if _load_label == null:
 		_load_label = CanvasLayer.new()
 		_load_label.layer = 100
