@@ -1720,6 +1720,8 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 			view.move_prop(pid, at.x, at.y)
 		view.set_prop_h(pid, float(o.get("h", 0.0)))
 		view.set_prop_tilt(pid, float(o.get("rx", 0.0)), float(o.get("rz", 0.0)))
+		if o.has("v"):
+			view.stretch_prop(pid, float(o["v"]))
 		if Models.is_kind(str(o["kind"])) and not o["spec"].is_empty():
 			view.paint_prop(pid, (o["spec"] as Dictionary).duplicate(true))  # add_prop() leaves models their own look
 		if o.has("m"):

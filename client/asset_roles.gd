@@ -32,8 +32,10 @@ const USER_FILE := "user://generator_themes.json"
 # Where things go: in dungeon rooms, houses, cave chambers (these two: the same as
 # "inside" until a theme has its own), scattered outside, by each house, around the
 # square, in the square's middle, lights on houses, fence pieces round yards.
+# drip: stalagmites, stalactites and columns in caves; what hangs by kind (props.gd
+# mount "top") goes on the ceiling, a column from floor to ceiling, the rest on the floor.
 # walls: wall styles for houses (kit codes "kit:..." from models.gd, or plain style names).
-const SLOTS := ["inside", "house", "cave", "outside", "yard", "plaza", "center", "lights", "fence", "walls"]
+const SLOTS := ["inside", "house", "cave", "outside", "yard", "plaza", "center", "lights", "fence", "walls", "drip"]
 const TEXTURE_KEYS := ["floor", "wall", "ground", "path"]
 
 const ROLES := {
@@ -80,6 +82,10 @@ const ROLES := {
 	"coffin": {"any": ["coffin"], "none": [], "fallback": "coffin"},
 	"gravestone": {"any": ["gravestone"], "none": [], "fallback": "gravestone"},
 	"pillar": {"any": [], "none": [], "fallback": "pillar"},
+	# Caves
+	"stalagmite": {"any": ["stalagmite"], "none": [], "fallback": "stalagmite_gen"},
+	"stalactite": {"any": ["stalactite"], "none": [], "fallback": "stalactite_gen"},
+	"cave_column": {"any": [], "none": [], "fallback": "column_gen"},
 	"altar": {"any": ["altar"], "none": [], "fallback": "altar"},
 	"statue": {"any": ["statue"], "none": [], "fallback": "statue"},
 }
@@ -115,6 +121,9 @@ const PARAMS := {
 	"cave_density": 0.05,      # cave chambers: objects per square, times clutter
 	"cave_most": 12,
 	"cave_size": [0.7, 1.3],
+	"drip_density": 0.8,       # stalagmites and the like in caves: per square, times clutter
+	"drip_size": [0.4, 1.6],
+	"drip_height": [0.8, 1.5], # stretched in height
 	"inside_size": [0.85, 1.1],
 	"outside_size": [0.7, 1.4],
 	"yard_size": [0.85, 1.1],
@@ -131,6 +140,7 @@ const DEFAULT_SLOTS := {
 	"lights": [["torch", 1], ["candles", 1], ["lantern", 1]],
 	"fence": [["fence", 1]],
 	"walls": [],
+	"drip": [["stalactite", 5], ["stalagmite", 4], ["cave_column", 1]],
 }
 
 const THEMES := {

@@ -97,18 +97,19 @@ static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
 # down = true for a ceiling (bumps hang down from y).
 static func surface(tris: PackedVector2Array, y: float, amp: float, size: float, seed: int, down: bool, both: bool) -> ArrayMesh:
 	var n := noise(seed + 101, size)
-	# Finer for small rooms, coarser for big ones (about 30000 points at most).
+	# Finer for small rooms, coarser for big ones.
 	var total := 0.0
 	for i in range(0, tris.size() - 2, 3):
 		total += absf((tris[i + 1] - tris[i]).cross(tris[i + 2] - tris[i])) / 2.0
-	var step := maxf(STEP, sqrt(total / 5000.0))
+	var step := maxf(STEP * 2.0, sqrt(total / 2800.0))
 	var fine := PackedVector2Array()
 	for i in range(0, tris.size() - 2, 3):
-		_split(tris[i], tris[i + 1], tris[i + 2], fine, 0, step)
+		_split(tris[i], tris[i + 1], tris[i + 2], fine, step)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var sides := [true, false] if both else [not down]
 	for up in sides:
+		st.set_smooth_group(0 if up else 1)  # each side is lit on its own
 		for i in range(0, fine.size() - 2, 3):
 			var pts: Array = []
 			for k in 3:
@@ -125,18 +126,27 @@ static func surface(tris: PackedVector2Array, y: float, amp: float, size: float,
 	return st.commit()
 
 
-static func _split(a: Vector2, b: Vector2, c: Vector2, out: PackedVector2Array, depth: int, step: float) -> void:
-	var longest := maxf(a.distance_to(b), maxf(b.distance_to(c), c.distance_to(a)))
-	if longest <= step * 2.0 or depth >= 6 or out.size() > 30000:
-		out.append_array([a, b, c])
-		return
-	var ab := (a + b) / 2.0
-	var bc := (b + c) / 2.0
-	var ca := (c + a) / 2.0
-	_split(a, ab, ca, out, depth + 1, step)
-	_split(ab, b, bc, out, depth + 1, step)
-	_split(ca, bc, c, out, depth + 1, step)
-	_split(ab, bc, ca, out, depth + 1, step)
+# Halves the longest edge until none is longer than step. Neighbours halve the edge
+# they share at the same points, so no cracks; long thin triangles come out fine too.
+static func _split(a: Vector2, b: Vector2, c: Vector2, out: PackedVector2Array, step: float) -> void:
+	var todo := [[a, b, c]]
+	var limit := step * step
+	while not todo.is_empty():
+		var t: Array = todo.pop_back()
+		var ab := (t[0] as Vector2).distance_squared_to(t[1])
+		var bc := (t[1] as Vector2).distance_squared_to(t[2])
+		var ca := (t[2] as Vector2).distance_squared_to(t[0])
+		var most := maxf(ab, maxf(bc, ca))
+		if most <= limit:
+			out.append_array(t)
+			continue
+		var k := 0 if most == ab else (1 if most == bc else 2)
+		var p: Vector2 = t[k]
+		var q: Vector2 = t[(k + 1) % 3]
+		var o: Vector2 = t[(k + 2) % 3]
+		var m := (p + q) / 2.0
+		todo.append([p, m, o])
+		todo.append([m, q, o])
 
 
 # A lumpy ball (leaves of a tree or a bush).
@@ -196,3 +206,118 @@ static func plant(kind: String, seed: int, bark: Material, leaves: Material) -> 
 			c.position = Vector3(rng.randf_range(-0.3, 0.3), r * 0.6, rng.randf_range(-0.3, 0.3))
 			root.add_child(c)
 	return root
+
+
+# How far a bumpy ceiling hangs below its own height at p (a room's bumps "b" and
+# the seed of its first corner; the same sum as surface() above).
+static func ceiling_drop(p: Vector2, amp: float, size: float, seed: int) -> float:
+	return (noise(seed + 101, size).get_noise_2d(p.x, p.y) + 1.0) / 2.0 * amp if amp > 0.0 else 0.0
+
+
+# ---------------- Stalagmites, stalactites, columns ----------------
+
+const STONE := {               # kind -> [height, usual radius] at size 1, in squares
+	"stalagmite_gen": [1.2, 0.26],
+	"stalactite_gen": [1.2, 0.2],
+	"column_gen": [3.0, 0.34]}
+const FOOT := 0.12             # how far a standing one reaches into the floor, at size 1
+const ROOT := 0.2              # how far a hanging one reaches up into its ceiling, at size 1
+
+static var _stones := {}       # kind + seed -> stone(): the same number shares one mesh
+
+
+# One dripstone: {mesh, half: Vector2 (its box on the ground, for walking), r: [radius
+# from foot (or root) to tip in even steps], tall}. The shape comes from `seed`.
+# Stalagmites and columns stand on y = 0, stalactites hang from it.
+static func stone(kind: String, seed: int) -> Dictionary:
+	var key := kind + str(seed)
+	if _stones.has(key):
+		return _stones[key]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed
+	var tall: float = STONE[kind][0]
+	var main: float = STONE[kind][1] * rng.randf_range(0.75, 1.35)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var half := Vector2.ZERO
+	var radii := PackedFloat32Array()
+	if kind == "column_gen":
+		var waist := rng.randf_range(0.35, 0.65)
+		var thin := rng.randf_range(0.4, 0.75)
+		radii = _spire(st, Vector2.ZERO, main, tall, rng, 18, 12, func(t: float) -> float:
+			var k := absf(t - waist) / maxf(waist, 1.0 - waist)
+			return thin + (1.0 - thin) * k * k + 0.6 * exp(-t * 11.0) + 0.45 * exp(-(1.0 - t) * 7.0), false, FOOT)
+		half = Vector2.ONE * main * 1.05
+		for i in rng.randi_range(0, 3):  # small ones round its foot and its head
+			var a := rng.randf() * TAU
+			var r := main * rng.randf_range(0.3, 0.55)
+			var at := Vector2(cos(a), sin(a)) * main * rng.randf_range(1.2, 1.7)
+			_cone(st, at, r, tall * rng.randf_range(0.12, 0.3), rng, rng.randf() < 0.5, tall)
+	else:
+		var up := kind == "stalagmite_gen"
+		radii = _cone(st, Vector2.ZERO, main, tall, rng, not up, 0.0)
+		half = Vector2.ONE * main * 0.95
+		for i in rng.randi_range(0, 3 if up else 4):
+			var a := rng.randf() * TAU
+			var r := main * rng.randf_range(0.35, 0.7)
+			var h := tall * rng.randf_range(0.2, 0.65)
+			var at := Vector2(cos(a), sin(a)) * (main * rng.randf_range(0.8, 1.2) + r * 0.4)
+			_cone(st, at, r, h, rng, not up, 0.0)
+			if h > tall * 0.4:
+				half = half.max(at.abs() + Vector2.ONE * r * 0.7)
+	st.index()
+	st.generate_normals()
+	var out := {"mesh": st.commit(), "half": half, "r": radii, "tall": tall}
+	_stones[key] = out
+	return out
+
+
+static func _cone(st: SurfaceTool, at: Vector2, r: float, h: float, rng: RandomNumberGenerator, hangs: bool, top: float) -> PackedFloat32Array:
+	var power := rng.randf_range(0.85, 1.35) if hangs else rng.randf_range(0.6, 1.0)
+	var flare := rng.randf_range(0.2, 0.5) if hangs else rng.randf_range(0.4, 0.9)
+	var soft := 5.0 if hangs else 9.0
+	return _spire(st, at, r, h, rng, 11 if h > 0.6 else 6, 10 if h > 0.6 else 7,
+			func(t: float) -> float: return pow(maxf(1.0 - t, 0.0), power) + flare * exp(-t * soft) * (1.0 - t), hangs, ROOT if hangs else FOOT, top)
+
+
+# One round spike of rings: leaning a little, with ledges and dents. shape(t) = its
+# width from foot (0) to tip (1). hangs: turned over, down from `top`.
+static func _spire(st: SurfaceTool, at: Vector2, r: float, h: float, rng: RandomNumberGenerator, rings: int, sides: int, shape: Callable,
+		hangs: bool, sink: float, top := 0.0) -> PackedFloat32Array:
+	var n := noise(rng.randi(), 1.0)
+	var bend := Vector2.from_angle(rng.randf() * TAU) * h * rng.randf_range(0.0, 0.1)
+	var both := top == 0.0 and is_zero_approx(float(shape.call(1.0))) == false  # a column: no tip
+	var radii := PackedFloat32Array()
+	var grid: Array = []
+	for i in rings + 2:
+		var t := maxf(0.0, (i - 1.0) / rings)
+		var y := -sink if i == 0 else h * t
+		var wide := r * float(shape.call(t))
+		if i > 0:
+			radii.append(wide)
+		wide *= 1.0 + 0.16 * n.get_noise_1d(t * h * 7.0 + 50.0)  # ledges
+		var mid := at + bend * (sin(t * PI) if both else t * t)
+		var ring := PackedVector3Array()
+		for s in sides:
+			var a := TAU * s / sides
+			var d := Vector2(cos(a), sin(a))
+			var k := 1.0 + 0.4 * n.get_noise_3d(d.x * 0.8, y * 1.1, d.y * 0.8)  # dents
+			var q := mid + d * wide * k
+			ring.append(Vector3(q.x, top - y if hangs else y, q.y))
+		grid.append(ring)
+	for i in grid.size() - 1:
+		for s in sides:
+			var z := (s + 1) % sides
+			var a: Vector3 = grid[i][s]
+			var b: Vector3 = grid[i][z]
+			var c: Vector3 = grid[i + 1][z]
+			var d: Vector3 = grid[i + 1][s]
+			for tri in [[a, c, b], [a, d, c]]:
+				if hangs:
+					tri.reverse()
+				if (tri[1] - tri[0]).cross(tri[2] - tri[0]).length_squared() < 1e-14:
+					continue  # the tip is one point
+				for v in tri:
+					st.set_smooth_group(0)
+					st.add_vertex(v)
+	return radii

@@ -1148,6 +1148,8 @@ func _inspect_object(id: int):
 		return Vector3(snappedf(rad_to_deg(float(d.get("rx", 0.0))), 0.01), snappedf(rad_to_deg(float(d.get("rot", 0.0))), 0.01),
 				snappedf(rad_to_deg(float(d.get("rz", 0.0))), 0.01)), "In degrees; Y turns it on the spot, X and Z tilt it.")
 	add.call("Size", TYPE_FLOAT, "size", func(): return snappedf(float(o.call().get("size", 1.0)), 0.001), "1 = its own size. No upper limit.")
+	add.call("Height", TYPE_FLOAT, "v", func(): return snappedf(_own_height(kind) * float(o.call().get("size", 1.0)) * float(o.call().get("v", 1.0)), 0.01),
+			"In metres. Makes it taller or flatter without making it wider. No upper limit.")
 	if not Props.is_sprite_kind(kind):  # plants made of flat pictures have no surface to texture
 		var spec := func() -> Dictionary: return _inspect_object_spec(o.call())
 		var ids: Array = [""]
@@ -1161,7 +1163,7 @@ func _inspect_object(id: int):
 			ids.append(now)
 		var titles := PackedStringArray()
 		for k in ids.size():
-			titles.append("%s:%d" % [Textures.label(ids[k]).replace(",", " ").replace(":", " ") if k > 0 else "Original look", k])
+			titles.append("%s:%d" % [Textures.label(ids[k]).replace(",", " ").replace(":", " ") if k > 0 else ("Same as the cave wall" if Props.is_stone(kind) else "Original look"), k])
 		add.call("Texture", TYPE_INT, "t", func(): return maxi(0, ids.find((o.call().get("spec", {}) as Dictionary).get("t", ""))),
 				"What its surface looks like. Your own pictures: Library > From my computer.", PROPERTY_HINT_ENUM, ",".join(titles))
 		p.set_meta("textures", ids)
@@ -1175,7 +1177,7 @@ func _inspect_object(id: int):
 	add.call("Surface side", TYPE_INT, "m", func(): return maxi(0, ["", "base", "back", "top"].find(str(o.call().get("m", "")))),
 			"Which side sticks to a surface when you move it with the arrows.", PROPERTY_HINT_ENUM, "Kind's own:0,Base:1,Back:2,Top:3")
 	if kind.ends_with("_gen"):
-		add.call("Shape number", TYPE_INT, "seed", func(): return int(o.call().get("seed", 0)), "Every number grows a different plant.")
+		add.call("Shape number", TYPE_INT, "seed", func(): return int(o.call().get("seed", 0)), "Every number makes a different shape.")
 	return p
 
 
@@ -1183,11 +1185,20 @@ func _inspect_object_pos(o: Dictionary) -> Vector3:
 	return Vector3(snappedf(float(o.get("x", 0.0)), 0.01), snappedf(float(o.get("y", 0.0)) + float(o.get("h", 0.0)), 0.01), snappedf(float(o.get("z", 0.0)), 0.01))
 
 
+# How high a kind is at size 1, in metres.
+func _own_height(kind: String) -> float:
+	if Props.is_stone(kind):
+		return SceneView.Bumpy.STONE[kind][0]
+	return maxf(_kind_bounds(kind).size.y, 0.001)
+
+
 # Its texture settings, or those of its own look.
 func _inspect_object_spec(o: Dictionary) -> Dictionary:
 	var spec: Dictionary = o.get("spec", {})
 	if not spec.is_empty():
 		return spec.duplicate()
+	if Props.is_stone(str(o.get("kind", ""))):
+		return view.stone_spec(o).duplicate()
 	return Props.default_spec(str(o["kind"]), "a") if Props.KINDS.has(str(o.get("kind", ""))) else {"t": "", "s": 1.0, "r": 0, "c": "ffffff"}
 
 
@@ -1196,7 +1207,7 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 	if not view.props.has(id):
 		return
 	var titles := {"name": "object name", "pos": "object position", "rot": "object rotation", "size": "object size", "t": "object texture",
-		"s": "texture scale", "r": "texture turn", "c": "object tint", "b": "object blocking", "ground": "object on ground", "m": "surface side", "seed": "plant shape"}
+		"s": "texture scale", "r": "texture turn", "c": "object tint", "b": "object blocking", "ground": "object on ground", "m": "surface side", "seed": "object shape", "v": "object height"}
 	var ids: Array = inspect_props.get_meta("textures", [])
 	_inspect_edit(titles[key], "prop:%d:%s" % [id, key], func():
 		var o: Dictionary = view.props[id]
@@ -1214,6 +1225,8 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 				view.set_prop_tilt(id, wrapf(deg_to_rad(v.x), -PI, PI), wrapf(deg_to_rad(v.z), -PI, PI))
 			"size":
 				view.size_prop(id, v)
+			"v":
+				view.stretch_prop(id, float(v) / (_own_height(str(o["kind"])) * float(o["size"])))
 			"t", "s", "r", "c":
 				var spec := _inspect_object_spec(o)
 				if key == "t":
@@ -3090,6 +3103,8 @@ func _set_edit_mode(on: bool) -> void:
 	if on != edit_mode:
 		mixer.stop_listening()
 	edit_mode = on
+	view.hide_hanging = not on
+	view._show_hanging()
 	painting = 0
 	orbit_button = 0
 	if mode_buttons.has(on):
@@ -6068,7 +6083,7 @@ func _placement(screen: Vector2) -> Dictionary:
 			# Hanging things: from the ceiling above the floor spot pointed at.
 			ceil = _ceiling_shape(Vector2(sp.x, sp.z))
 			if ceil != null:
-				hit = {"position": Vector3(sp.x, _ceiling_y(ceil), sp.z), "normal": Vector3.DOWN}
+				hit = {"position": Vector3(sp.x, _ceiling_y(ceil) - _bumps_down(Vector2(sp.x, sp.z)), sp.z), "normal": Vector3.DOWN}
 	if hit.is_empty():
 		return flat
 	var n: Vector3 = hit["normal"]
@@ -6079,14 +6094,36 @@ func _placement(screen: Vector2) -> Dictionary:
 		var s := p.snapped(Vector3(0.25, 0.25, 0.25))
 		p = s - n * n.dot(s - p)  # the grid point, kept on the surface
 	var mount := _mount()
+	if _prop_kind() == "column_gen" and n.y > 0.5:
+		# A cave column reaches the ceiling above it, where there is one.
+		var over = _ceiling_shape(Vector2(p.x, p.z))
+		if over != null and _ceiling_y(over) > p.y + 0.1:
+			return {"x": p.x, "z": p.z, "y": view.edit_level, "h": p.y - view.edit_level, "rot": prop_rot, "rx": 0.0, "rz": 0.0,
+					"v": (_ceiling_y(over) - p.y) / (_own_height("column_gen") * prop_size.value)}
 	if mount == "base" and n.y > 0.5 and view.edit_level < 0.01 and absf(p.y - view.terrain_y(Vector2(p.x, p.z))) < 0.06:
 		return {"x": p.x, "z": p.z, "y": -1.0, "h": 0.0, "rot": prop_rot, "rx": 0.0, "rz": 0.0}  # the ground: follows it, as before
-	var bb := _kind_bounds(_prop_kind())
-	var off: float = (bb.end.z if mount == "back" else (bb.end.y if mount == "top" else -bb.position.y)) * prop_size.value
+	var off := mount_offset(_prop_kind(), mount, prop_size.value, 1.0, p)
 	var o := p + n * off  # the mount side touches the surface
 	var e := _mount_basis(n, mount).get_euler()
 	return {"x": o.x, "z": o.z, "y": view.edit_level, "h": o.y - view.edit_level, "rot": e.y, "rx": e.x, "rz": e.z, "ceil": ceil,
 			"on": view.prop_of_node(hit.get("node"))}
+
+
+# How far an object's own middle lies from the surface at p its mount side touches.
+func mount_offset(kind: String, mount: String, size: float, stretch: float, p: Vector3) -> float:
+	var bb := _kind_bounds(kind)
+	if Props.is_stone(kind):
+		if mount == "top":
+			# Its root goes into the ceiling as deep as the bumps there leave room for.
+			return maxf(0.0, SceneView.Bumpy.ROOT * size * stretch - _bumps_down(Vector2(p.x, p.z)))
+		return 0.0  # its foot lies in the floor
+	return bb.end.z * size if mount == "back" else (bb.end.y if mount == "top" else -bb.position.y) * size * stretch
+
+
+# How far the bumps of the ceiling over p hang down there.
+func _bumps_down(p: Vector2) -> float:
+	var over := view.ceiling_over(p, view.edit_level)
+	return float(over[1]) if not over.is_empty() else 0.0
 
 
 # The room shape on the build level whose floor holds p, or null.
@@ -6223,6 +6260,8 @@ func _object_click(p: Vector3, erase: bool, screen: Vector2) -> void:
 			view.props[nid]["m"] = _mount()  # the overridden mount side is kept (the gizmo re-sticks on it)
 		view.set_prop_h(nid, pl["h"])
 		view.set_prop_tilt(nid, pl["rx"], pl["rz"])
+		if pl.has("v"):
+			view.stretch_prop(nid, pl["v"])
 		if int(pl.get("on", -1)) >= 0:
 			view.attach_prop(nid, int(pl["on"]))  # placed on an object: attached to it
 	if nid < 0:
@@ -6313,7 +6352,7 @@ func _show_prop_preview(pl: Dictionary) -> void:
 	var base: float = float(pl["y"]) if float(pl["y"]) >= 0.0 else (view.terrain_y(Vector2(pl["x"], pl["z"])) if view.edit_level < 0.01 else view.edit_level)
 	prop_preview.position = Vector3(pl["x"], base + float(pl["h"]), pl["z"])
 	prop_preview.rotation = Vector3(pl["rx"], pl["rot"], pl["rz"])
-	prop_preview.scale = Vector3.ONE * prop_size.value
+	prop_preview.scale = Vector3(1.0, float(pl.get("v", 1.0)), 1.0) * prop_size.value
 	prop_preview.visible = true
 
 

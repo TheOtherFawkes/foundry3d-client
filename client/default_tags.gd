@@ -63,7 +63,8 @@ const TAGS := [
 	["crops", "Crops", "nature", "d8c04a", "corn, wheat, pumpkin, hay"],
 	["mushrooms", "Mushrooms", "nature", "c78f6a", "mushroom, mushrooms, -sliced, -king, -monsters"],
 	["stumps", "Logs & stumps", "nature", "8a6238", "stump, wood log, branch, driftwood"],
-	["rocks", "Rocks", "nature", "8b8f8c", "rock, rocks, boulder, pebble, pebbles, -path, -texture"],
+	["rocks", "Rocks", "nature", "8b8f8c", "rock, rocks, boulder, stalagmite, stalactite, cave column, pebble, pebbles, -path, -texture"],
+	["caves", "Caves", "nature", "7a736b", "stalagmite, stalactite, cave column, boulder, -texture"],
 	["paths", "Path stones", "nature", "a5a190", "path, -texture"],
 
 	["season", "Season & climate", "", "6fb7d6", ""],
@@ -76,7 +77,7 @@ const TAGS := [
 	["animals", "Animals", "creatures", "c08552", "animal, animals, cow, horse, llama, pig, pug, sheep, zebra, frog, rat, snake, spider, wasp, cat, dog, chicken, bunny, fish, pigeon, wolf, bear, bird, birb, -food, -leg, -bone"],
 	["monsters", "Monsters", "creatures", "8c3b52", "monster, monsters, enemy, imp, goblin, demon, dragon, orc, troll, skeleton, zombie"],
 
-	["building", "Building parts", "", "b08968", "support, supports, balcony, prop brick, pillar, column"],
+	["building", "Building parts", "", "b08968", "support, supports, balcony, prop brick, pillar, column, -cave column"],
 	["walls", "Walls", "building", "c4a882", "wall, -lantern, -texture"],
 	["corners", "Corners & beams", "building", "a88b63", "corner, hole cover, roof log, support, supports, -texture"],
 	["floors", "Floors", "building", "9c8260", "floor, -texture"],

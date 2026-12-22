@@ -275,8 +275,7 @@ func _stick(id: int, g: Transform3D) -> Transform3D:
 	if snapping:
 		var sp := p.snapped(Vector3(translate_snap, translate_snap, translate_snap))
 		p = sp - nn * nn.dot(sp - p)  # the grid point, kept on the surface
-	var bb: AABB = dm._kind_bounds(str(o["kind"]))
-	var off: float = (bb.end.z if mount == "back" else (bb.end.y if mount == "top" else -bb.position.y)) * float(o["size"])
+	var off: float = dm.mount_offset(str(o["kind"]), mount, float(o["size"]), float(o.get("v", 1.0)), p)
 	return Transform3D((dm._arc(out, nn) * g.basis).orthonormalized(), p + nn * off)
 
 
@@ -313,7 +312,7 @@ func _apply_prop(it: Dictionary, rotating: bool) -> void:
 	o["rot"] = wrapf(e.y, -PI, PI)
 	o["rx"] = _tidy(e.x)
 	o["rz"] = _tidy(e.z)
-	(o["node"] as Node3D).transform = Transform3D(Basis.from_euler(Vector3(o["rx"], o["rot"], o["rz"])).scaled(Vector3.ONE * float(o["size"])),
+	(o["node"] as Node3D).transform = Transform3D(Basis.from_euler(Vector3(o["rx"], o["rot"], o["rz"])).scaled_local(view.prop_scale(o)),
 			Vector3(o["x"], float(o["y"]) + float(o["h"]), o["z"]))
 	view._rel_update(id)
 	view._follow(id)

@@ -20,7 +20,7 @@ const PLACES := {
 	"inside": "Dungeon rooms", "house": "Rooms in houses", "cave": "Cave chambers",
 	"outside": "Outside, on the grass", "yard": "Around each house", "plaza": "Around the town square",
 	"center": "Middle of the town square", "lights": "Lights by house doors", "fence": "Fences round houses",
-	"walls": "Walls of houses"}
+	"walls": "Walls of houses", "drip": "Caves: stalagmites, stalactites, columns"}
 # AR.PARAMS on screen: [heading or "", key, label, tooltip].
 const NUMBERS := [
 	["Dungeon rooms", "room_density", "Objects per square", "Times the Generator's Clutter."],
@@ -32,6 +32,9 @@ const NUMBERS := [
 	["Cave chambers", "cave_density", "Objects per square", "Times the Generator's Clutter."],
 	["", "cave_most", "At most in one chamber", ""],
 	["", "cave_size", "Size, from - to", ""],
+	["Stalagmites, stalactites, columns", "drip_density", "Objects per square", "In caves. Times the Generator's Clutter."],
+	["", "drip_size", "Size, from - to", "Each gets a random size between these, bigger ones in the middle of a group."],
+	["", "drip_height", "Height, from - to", "1 = as high as its size makes it, 2 = twice as high."],
 	["Outside, on the grass", "outside_density", "Objects per square", "Times the Generator's Clutter."],
 	["", "outside_most", "At most on the map", ""],
 	["", "outside_size", "Size, from - to", ""],

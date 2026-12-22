@@ -179,3 +179,8 @@ For the implementing instance. These briefs only find and check; no code was cha
 ## Several characters per player (checked 2026-12-23)
 
 - One web search found portrait and dialogue plugins for Godot, none for switching between the members of a party. Foundry's own ownership and assigned character do the bookkeeping; switching reuses our Play as. `client/party_bar.gd` is only the portraits.
+
+## Stalagmites and stalactites (checked 2026-12-23)
+
+- **3TD Cave Pack** (OpenGameArt, CC0 by its listing): .dae models with their own textures, so they would not match the cave they stand in. The others found were paid or without a clear licence. <https://opengameart.org/content/3td-cave-pack-pro-v10>
+- So `client/bumpy.gd stone()` grows them from the same noise as the cave walls (`FastNoiseLite`), skinned with the wall's texture.

@@ -212,6 +212,7 @@ func clear() -> void:
 	walls.clear()
 	effects.clear()
 	props.clear()
+	_stones.clear()
 	# A new scene builds its own materials: the old ones (and the textures only
 	# they used) are let go.
 	_mats.clear()
@@ -262,7 +263,8 @@ func to_data() -> Dictionary:
 		var pu := int(v.get("p", 0))
 		var link := pu != 0 or parents.has(int(v.get("u", 0)))  # attached, or something is attached to it
 		var mnt := str(v.get("m", ""))  # an overridden mount side ("" = the kind's own, not saved)
-		var more := link or mnt != ""
+		var tall := snappedf(float(v.get("v", 1.0)), 0.001)  # stretched in height
+		var more := link or mnt != "" or tall != 1.0
 		if str(v.get("name", "")) != "" or blk >= 0 or hh != 0.0 or tilt or more:
 			oa.append(str(v.get("name", "")))
 		if blk >= 0 or hh != 0.0 or tilt or more:
@@ -275,8 +277,10 @@ func to_data() -> Dictionary:
 		if more:
 			oa.append(int(v["u"]) if link else 0)
 			oa.append(pu)
-		if mnt != "":
+		if mnt != "" or tall != 1.0:
 			oa.append(mnt)
+		if tall != 1.0:
+			oa.append(tall)
 		o.append(oa)
 	var rm := []
 	for r in rooms:
@@ -664,6 +668,8 @@ func _load_prop(o, spec_at: Callable) -> int:
 			props[pid]["p"] = int(o[15])
 	if pid >= 0 and o.size() >= 17 and str(o[16]) in ["base", "back", "top"]:
 		props[pid]["m"] = str(o[16])  # an overridden mount side
+	if pid >= 0 and o.size() >= 18 and _is_num(o[17]) and float(o[17]) > 0.0:
+		stretch_prop(pid, float(o[17]))
 	if pid >= 0 and o.size() >= 10 and o[9] is String:
 		props[pid]["name"] = str(o[9]).strip_edges()
 	return pid
@@ -1366,6 +1372,7 @@ func show_roofs(on: bool) -> void:
 	for n in _room_root.find_children("*", "MeshInstance3D", true, false):
 		if n.has_meta("roof"):
 			n.visible = on
+	_show_hanging()
 	sticker_fx.levels_changed()
 
 
@@ -1592,6 +1599,7 @@ func rebuild_rooms(sliced := false) -> void:
 		_room_root.remove_child(n)
 		n.queue_free()
 	_level_roots = {}
+	_roof_shapes = []
 	_terrain_nodes = []
 	shapes = []
 	var ys := {}
@@ -1681,6 +1689,7 @@ func rebuild_rooms(sliced := false) -> void:
 		_cur_root = _level_root(y)
 		for s in Rooms.merge(roofed):
 			var room: Dictionary = roofed[s["room"]]
+			_roof_shapes.append([s, room])
 			var mi := MeshInstance3D.new()
 			var tris := Rooms.triangulate(s)
 			var bump: Array = room["b"]
@@ -1747,7 +1756,7 @@ func show_levels(top: float) -> void:
 	for y in _level_roots:
 		(_level_roots[y] as Node3D).visible = _shown(float(y))
 	for o in props.values():
-		(o["node"] as Node3D).visible = _shown(float(o["y"]))
+		(o["node"] as Node3D).visible = _prop_shown(o)
 	sticker_fx.levels_changed()
 
 
@@ -2015,6 +2024,8 @@ func _settle_props() -> void:
 	for id in props:
 		if props[id].get("t", false) and props[id]["node"] != null:
 			_follow(id)  # what stands on them rises and falls with the ground
+	for o in _stones.values():
+		_skin_stone(o)
 
 
 # A flat terrain under the whole scene (everything built, and `around`) plus
@@ -2842,6 +2853,8 @@ func add_prop(kind: String, x: float, z: float, rot: float, size: float, spec :=
 	o["u"] = next_uid  # a persistent id (attached objects name their parent by it)
 	next_uid += 1
 	props[id] = o
+	if Props.is_stone(kind):
+		_stones[id] = o
 	_build_prop(o)
 	if fx != null and not light_of(kind).is_empty():
 		fx.dirty = true
@@ -2892,16 +2905,17 @@ func add_world_prop(v) -> void:
 func _build_prop(o: Dictionary) -> void:
 	if o["node"] != null:
 		(o["node"] as Node).queue_free()
-	var n := Models.instance(o["kind"]) if Models.is_kind(o["kind"]) else Props.build(o["kind"], o["spec"], material_for, int(o["seed"]))
+	var stone := Props.is_stone(o["kind"])
+	var n := Models.instance(o["kind"]) if Models.is_kind(o["kind"]) else Props.build(o["kind"], stone_spec(o) if stone else o["spec"], material_for, int(o["seed"]))
 	if Models.is_kind(o["kind"]) and not o["spec"].is_empty():
 		for mi: MeshInstance3D in n.find_children("*", "MeshInstance3D", true, false):
 			var spec: Dictionary = o["spec"].duplicate()  # the scale in the model's own units
 			spec["s"] = float(spec["s"]) / maxf(Models._local_xf(mi, n).basis.get_scale().x, 0.0001)
 			mi.material_override = material_for(spec, true)
 	n.position = Vector3(o["x"], float(o["y"]) + float(o.get("h", 0.0)), o["z"])
-	n.visible = _shown(float(o["y"]))
+	n.visible = _prop_shown(o)
 	n.rotation = Vector3(float(o.get("rx", 0.0)), o["rot"], float(o.get("rz", 0.0)))
-	n.scale = Vector3.ONE * float(o["size"])
+	n.scale = prop_scale(o)
 	add_child(n)
 	o["node"] = n
 	sticker_fx.object_rebuilt(o)
@@ -2915,6 +2929,8 @@ func move_prop(id: int, x: float, z: float) -> void:
 		if props[id].get("t", false):
 			props[id]["y"] = terrain_y(Vector2(x, z))
 		(props[id]["node"] as Node3D).position = Vector3(x, float(props[id]["y"]) + float(props[id].get("h", 0.0)), z)
+		if _stones.has(id):
+			_skin_stone(props[id])
 		_rel_update(id)
 		_follow(id)
 
@@ -3044,7 +3060,7 @@ func _follow(id: int) -> void:
 		o["rx"] = e.x
 		o["rz"] = e.z
 		o["size"] = t.basis.get_scale().x
-		(o["node"] as Node3D).transform = t
+		(o["node"] as Node3D).transform = Transform3D(Basis.from_euler(e).scaled_local(prop_scale(o)), t.origin)
 		_follow(c)
 
 
@@ -3107,9 +3123,21 @@ func turn_prop(id: int, rot: float) -> void:
 func size_prop(id: int, size: float) -> void:
 	if props.has(id):
 		props[id]["size"] = maxf(size, 0.01)
-		(props[id]["node"] as Node3D).scale = Vector3.ONE * float(props[id]["size"])
+		(props[id]["node"] as Node3D).scale = prop_scale(props[id])
 		_rel_update(id)
 		_follow(id)
+
+
+# Taller or flatter than its own shape (1 = as it is), whatever its size.
+func stretch_prop(id: int, v: float) -> void:
+	if props.has(id):
+		props[id]["v"] = maxf(v, 0.001)
+		size_prop(id, float(props[id]["size"]))
+
+
+func prop_scale(o: Dictionary) -> Vector3:
+	var s := float(o["size"])
+	return Vector3(s, s * float(o.get("v", 1.0)), s)
 
 
 func paint_prop(id: int, spec: Dictionary) -> void:
@@ -3254,7 +3282,9 @@ func light_blocked(a: Vector3, b: Vector3, kind: String) -> bool:
 		if _seg_door[i] != "" and not _seg_open(i) and _seg_meets(i, hy - 0.05) \
 				and Geometry2D.segment_intersects_segment(a2, b2, segments[i][0], segments[i][1]) != null:
 			return true
-	if not walls.is_empty() and hy < WALL_HEIGHT and blocks_line(Vector3(a.x, 0.0, a.z), Vector3(b.x, 0.0, b.z)):
+	if kind == "l" and not _stones.is_empty() and _stone_between(a, b):
+		return true
+	if not walls.is_empty() and hy < WALL_HEIGHT and blocks_line(Vector3(a.x, 0.0, a.z), Vector3(b.x, 0.0, b.z), false):
 		return true
 	return false
 
@@ -3286,6 +3316,9 @@ func _footprint(o: Dictionary) -> Vector2:
 
 # An object's own box [half width, half depth] ([] = none): props.gd, or a model's size.
 func _own_solid(o: Dictionary) -> Array:
+	if Props.is_stone(o["kind"]):
+		# Hanging ones and those low enough to step over stop nobody.
+		return [] if Props.mount(o["kind"]) == "top" or stone_height(o) < STEP_UP else _stone_box(o)
 	if Models.is_kind(o["kind"]):
 		return Models.footprint(o["kind"])
 	return Props.KINDS[o["kind"]]["solid"]
@@ -3297,7 +3330,7 @@ func solid_of(o: Dictionary) -> Array:
 	if b == 0:
 		return []
 	var s := _own_solid(o)
-	return s if s.size() == 2 or b != 1 else [0.3, 0.3]
+	return s if s.size() == 2 or b != 1 else (_stone_box(o) if Props.is_stone(o["kind"]) else [0.3, 0.3])
 
 
 # Whether a kind stops walking when the DM hasn't said: models do, props.gd as listed.
@@ -3311,7 +3344,123 @@ func blocks(id: int) -> bool:
 
 func set_prop_block(id: int, on: bool) -> void:
 	if props.has(id):
-		props[id]["b"] = -1 if on == default_block(props[id]["kind"]) else int(on)
+		props[id]["b"] = -1 if on == (_own_solid(props[id]).size() == 2) else int(on)
+
+
+# ---------------- Stalagmites, stalactites, columns ----------------
+
+var _stones := {}              # id -> its entry in props, for the ones made of dripstone
+var _stone_walls := {}         # cell -> wall parts with a texture of their own near it
+var _stone_walls_gen := -1     # _build_gen they were collected for
+var hide_hanging := false      # the GM in Play mode with roofs off: stalactites go with the roofs
+const STONE_CELL := 4.0
+const STONE_SIGHT := 0.2       # half a width (squares) from which one hides what is behind it
+
+
+func stone_height(o: Dictionary) -> float:
+	return float(Bumpy.STONE[o["kind"]][0]) * float(o["size"]) * float(o.get("v", 1.0))
+
+
+func _stone_box(o: Dictionary) -> Array:
+	var h: Vector2 = Bumpy.stone(o["kind"], int(o["seed"]))["half"]
+	return [h.x, h.y]
+
+
+func _prop_shown(o: Dictionary) -> bool:
+	return _shown(float(o["y"])) and (roofs_visible or not hide_hanging or o["kind"] != "stalactite_gen")
+
+
+func _show_hanging() -> void:
+	for o in _stones.values():
+		(o["node"] as Node3D).visible = _prop_shown(o)
+
+
+# The look of a dripstone nobody gave one: that of the cave wall it belongs to, the
+# nearest wall's own if it was painted, else its room's. {} = plain walls.
+func stone_spec(o: Dictionary) -> Dictionary:
+	if not (o["spec"] as Dictionary).is_empty():
+		return o["spec"]
+	var p := Vector2(o["x"], o["z"])
+	var y := float(o["y"])
+	for sh in shapes:
+		if absf(float(sh["y"]) - y) < 0.3 and Rooms.inside([sh], p):
+			var own := _painted_wall(p, y)
+			if not own.is_empty():
+				return own
+			var w: Dictionary = rooms[sh["room"]]["w"]
+			return w if not w.is_empty() else Props.default_spec(o["kind"], "a")
+	return Props.default_spec(o["kind"], "a")
+
+
+func _painted_wall(p: Vector2, y: float) -> Dictionary:
+	if pieces.is_empty():
+		return {}
+	if _stone_walls_gen != _build_gen:
+		_stone_walls_gen = _build_gen
+		_stone_walls = {}
+		for wp in wall_parts:
+			var box := Rect2(wp["a"], Vector2.ZERO).expand(wp["b"]).grow(STONE_CELL)
+			for j in range(floori(box.position.y / STONE_CELL), floori(box.end.y / STONE_CELL) + 1):
+				for i in range(floori(box.position.x / STONE_CELL), floori(box.end.x / STONE_CELL) + 1):
+					_stone_walls.get_or_add(Vector2i(i, j), []).append(wp)
+	var best := INF
+	var wall := {}
+	for wp in _stone_walls.get(Vector2i(floori(p.x / STONE_CELL), floori(p.y / STONE_CELL)), []):
+		var d := Geometry2D.get_closest_point_to_segment(p, wp["a"], wp["b"]).distance_to(p)
+		if d < best and absf(float(wp["y"]) - y) < 0.3 and wp["t"] != "none":
+			best = d
+			wall = wp
+	if wall.is_empty() or int(wall["piece"]) < 0 or int(wall["piece"]) >= pieces.size():
+		return {}
+	var face := 0 if (p - (wall["a"] as Vector2)).dot(wall["front"]) > 0.0 else 1
+	return pieces[wall["piece"]]["f"][face]
+
+
+# The walls (or where it stands) changed: a dripstone without a look of its own follows.
+func _skin_stone(o: Dictionary) -> void:
+	if (o["spec"] as Dictionary).is_empty() and o["node"] != null:
+		((o["node"] as Node).get_child(0) as MeshInstance3D).material_override = material_for(stone_spec(o))
+
+
+var _roof_shapes: Array = []   # [[merged outline, its room], ...] of every ceiling built
+
+
+# The ceiling over p on level y: [its height, how far its bumps hang down there], or [] without one.
+func ceiling_over(p: Vector2, y: float) -> Array:
+	for e in _roof_shapes:
+		var room: Dictionary = e[1]
+		if absf(float(room["y"]) - y) < 0.01 and Rooms.inside([e[0]], p):
+			return [y + float(room["h"]), Bumpy.ceiling_drop(p, float(room["b"][0]), float(room["b"][1]), Bumpy.seed_of(room["pts"][0]))]
+	return []
+
+
+# True when a dripstone that is thick enough where the line passes it stands between a and b.
+func _stone_between(a: Vector3, b: Vector3) -> bool:
+	var a2 := Vector2(a.x, a.z)
+	var b2 := Vector2(b.x, b.z)
+	for o in _stones.values():
+		var size := float(o["size"])
+		var tall := stone_height(o)
+		var at := Vector2(o["x"], o["z"])
+		if Geometry2D.get_closest_point_to_segment(at, a2, b2).distance_to(at) > size + tall * (absf(float(o.get("rx", 0.0))) + absf(float(o.get("rz", 0.0)))):
+			continue
+		# Along its own axis: how wide is it where the line comes closest?
+		var inv := (o["node"] as Node3D).transform.affine_inverse()
+		var la := inv * a
+		var lb := inv * b
+		var flat := Vector2(lb.x - la.x, lb.z - la.z)
+		var k := clampf(-Vector2(la.x, la.z).dot(flat) / maxf(flat.length_squared(), 1e-9), 0.0, 1.0)
+		var q := la.lerp(lb, k)
+		var info := Bumpy.stone(o["kind"], int(o["seed"]))
+		var t := absf(q.y) / float(info["tall"])
+		if t > 1.0 or (q.y > 0.0) == (Props.mount(o["kind"]) == "top"):
+			continue
+		var r: PackedFloat32Array = info["r"]
+		var f := t * (r.size() - 1)
+		var wide := lerpf(r[int(f)], r[mini(int(f) + 1, r.size() - 1)], f - int(f))
+		if wide * size >= STONE_SIGHT and Vector2(q.x, q.z).length() < wide:
+			return true
+	return false
 
 
 # ---------------- Materials ----------------
@@ -3403,6 +3552,7 @@ func _remove(dict: Dictionary, key) -> bool:
 	(dict[key]["node"] as Node).queue_free()
 	dict.erase(key)
 	if is_same(dict, props):
+		_stones.erase(key)
 		sticker_fx.object_moved(key)
 	elif not is_same(dict, effects):
 		sticker_fx.surfaces_moved()
@@ -3472,7 +3622,7 @@ func _wall_gap(p: Vector3, radius: float) -> float:
 		var sdz := maxf(oz, 0.0)
 		best = minf(best, sqrt(sdx * sdx + sdz * sdz) + minf(maxf(ox, oz), 0.0) - radius)
 	# Solid objects (tables, barrels, trees) are boxes turned with the object.
-	for o in props.values():
+	for o in _props_near(p):
 		var solid: Array = solid_of(o)
 		if solid.size() != 2 or absf(float(o["y"]) - p.y) > 1.2:
 			continue
@@ -3490,11 +3640,34 @@ func _wall_gap(p: Vector3, radius: float) -> float:
 	return best
 
 
+var _near_frame := -1
+var _near_at := Vector3.INF
+var _near_props: Array = []
+
+
+# The solid objects within a square or so of p. Looked up anew every few frames and
+# after half a square: a step asks for them many times, and a cave has hundreds.
+func _props_near(p: Vector3) -> Array:
+	var now := Engine.get_process_frames()
+	if _near_frame >= 0 and now - _near_frame < 8 and _near_at.distance_squared_to(p) < 0.25:
+		return _near_props
+	_near_frame = now
+	_near_at = p
+	_near_props = []
+	for o in props.values():
+		if absf(p.x - o["x"]) > 6.0 and o["size"] <= 1.0 and not Models.is_kind(o["kind"]):
+			continue  # nothing built in is this wide
+		var solid: Array = solid_of(o)
+		if solid.size() == 2 and Vector2(p.x - o["x"], p.z - o["z"]).length() < Vector2(solid[0], solid[1]).length() * float(o["size"]) + 2.0:
+			_near_props.append(o)
+	return _near_props
+
+
 const EYE := 0.9  # sight goes from here above the feet of one to the same height on the other
 
-# True when a wall, a shut door or a storey's floor stands between two characters
+# True when a wall, a shut door, a thick stalagmite or a storey's floor stands between two characters
 # (a and b = where their feet are). Windows and walls lower than the line don't.
-func blocks_line(a: Vector3, b: Vector3) -> bool:
+func blocks_line(a: Vector3, b: Vector3, stones := true) -> bool:
 	var a2 := Vector2(a.x, a.z)
 	var b2 := Vector2(b.x, b.z)
 	var ya := a.y + EYE
@@ -3515,6 +3688,8 @@ func blocks_line(a: Vector3, b: Vector3) -> bool:
 			var fy := float(sh["y"])
 			if fy > minf(ya, yb) and fy < maxf(ya, yb) and Rooms.inside([sh], a2.lerp(b2, (fy - ya) / (yb - ya))):
 				return true
+	if stones and not _stones.is_empty() and _stone_between(Vector3(a.x, ya, a.z), Vector3(b.x, yb, b.z)):
+		return true
 	var half_long := (1.0 + WALL_THICK) / 2.0
 	var half_thin := WALL_THICK / 2.0
 	var steps := maxi(1, ceili(far / 0.04))

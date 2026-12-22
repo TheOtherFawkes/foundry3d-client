@@ -185,6 +185,10 @@ const KINDS := {
 	# Generated plants (bumpy.gd): every one has its own shape.
 	"tree_gen": {"label": "Tree (generated)", "a": "bark", "b": "leaves", "solid": [0.2, 0.2], "parts": []},
 	"bush_gen": {"label": "Bush (generated)", "a": "leaves", "b": "leaves", "solid": [], "parts": []},
+	# Dripstone (bumpy.gd stone()): every shape number its own; takes the texture of the wall beside it.
+	"stalagmite_gen": {"label": "Stalagmite", "a": "rock", "b": "rock", "solid": [0.26, 0.26], "parts": []},
+	"stalactite_gen": {"label": "Stalactite", "a": "rock", "b": "rock", "solid": [], "mount": "top", "parts": []},
+	"column_gen": {"label": "Cave column", "a": "rock", "b": "rock", "solid": [0.36, 0.36], "parts": []},
 	"bush": {"label": "Bush", "a": "leaves", "b": "leaves", "solid": [], "parts": [
 		["ball", Vector3(0.9, 0.7, 0.9), Vector3(0, 0.3, 0), "a"],
 		["ball", Vector3(0.6, 0.55, 0.6), Vector3(0.35, 0.25, 0.2), "a"],
@@ -214,6 +218,11 @@ static func mount(kind: String) -> String:
 	return str(KINDS[kind].get("mount", "base")) if KINDS.has(kind) else "base"
 
 
+# Stalagmites, stalactites and columns.
+static func is_stone(kind: String) -> bool:
+	return Bumpy.STONE.has(kind)
+
+
 static func label(kind: String) -> String:
 	return KINDS[kind]["label"] if KINDS.has(kind) else kind
 
@@ -225,6 +234,13 @@ static func build(kind: String, spec: Dictionary, mat_for: Callable, seed := 0) 
 	if not KINDS.has(kind):
 		return root
 	var info: Dictionary = KINDS[kind]
+	if is_stone(kind):
+		var mi := MeshInstance3D.new()
+		mi.mesh = Bumpy.stone(kind, seed)["mesh"]
+		# Placed like the walls' texture, not the objects': it runs on from wall to stone.
+		mi.material_override = mat_for.call(spec if not spec.is_empty() else default_spec(kind, "a"), false)
+		root.add_child(mi)
+		return root
 	var mat_a: Material = mat_for.call(spec if not spec.is_empty() else default_spec(kind, "a"), true)
 	var mat_b: Material = mat_for.call(default_spec(kind, "b"), true)
 	if kind.ends_with("_gen"):

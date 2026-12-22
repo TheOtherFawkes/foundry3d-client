@@ -76,6 +76,9 @@ there. "Target" notes below say where a job moves a part.
 - `client/sound_mixer.gd`: the Music window (Play: what everybody hears; Scene:
   the scene's mix), with the list of sounds in Foundry's playlists.
 - `client/dm_generator.gd`: the Generator window.
+- `client/bumpy.gd`: shapes from noise: cave walls, floors and ceilings, generated
+  plants, stalagmites, stalactites and columns (`stone()`; placed by `_drip` in
+  `dungeon_gen.gd`, their texture and sight in `scene_view.gd` "Stalagmites ...").
 - `client/clutter_editor.gd`: the Clutter window ("Edit..." beside Clutter style
   in the Generator): the clutter lists, the clutter styles and what each puts
   where, how often and how many. `client/asset_roles.gd` holds them (shipped

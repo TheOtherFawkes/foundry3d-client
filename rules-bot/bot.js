@@ -631,7 +631,7 @@ const MAX_WORLD_PROPS = 300;
 // Object kinds the clients know (client/props.gd KINDS); keep in step when adding objects.
 const PROP_KINDS = ["table", "chair", "stool", "bench", "bed", "chest", "barrel", "crate", "bookshelf", "cupboard", "door", "doorway",
   "pillar", "statue", "altar", "coffin", "gravestone", "well", "fence", "brazier", "rug", "rock", "boulder", "tree", "pine",
-  "dead_tree", "tree_gen", "bush_gen", "bush", "mushrooms", "grass", "flowers", "fern",
+  "dead_tree", "tree_gen", "bush_gen", "stalagmite_gen", "stalactite_gen", "column_gen", "bush", "mushrooms", "grass", "flowers", "fern",
   "torch", "candles", "lantern", "campfire"];
 const knownKinds = () => ({ enemies: Object.keys(ENEMY_TYPES), objects: PROP_KINDS });
 
@@ -826,14 +826,17 @@ function cleanScene(scene) {
       const par = Number.isInteger(o[15]) && o[15] > 0 ? Math.min(2147483647, o[15]) : 0;
       // Mount side (client "m"): kept only when the DM overrode the kind's own.
       const mnt = ["base", "back", "top"].includes(o[16]) ? o[16] : "";
-      const link = uid > 0 || mnt !== "";
+      // Stretched in height (client "v"), 1 = not.
+      const tall = num(o[17]) && o[17] > 0 ? Math.max(0.001, Math.round(o[17] * 1000) / 1000) : 1;
+      const link = uid > 0 || mnt !== "" || tall !== 1;
       if (oy !== 0 || name || blk >= 0 || hh || tilt || link) out.push(oy);
       if (name || blk >= 0 || hh || tilt || link) out.push(name); // a name scripts use (MOVE, PATROL) and lights/sounds attach to
       if (blk >= 0 || hh || tilt || link) out.push(blk);
       if (hh || tilt || link) out.push(hh);
       if (tilt || link) out.push(tx, tz);
       if (link) out.push(uid, par);
-      if (mnt) out.push(mnt);
+      if (mnt || tall !== 1) out.push(mnt);
+      if (tall !== 1) out.push(tall);
       return out;
     });
   // Shape rooms (step 7): polygons drawn in order; they merge in the clients.

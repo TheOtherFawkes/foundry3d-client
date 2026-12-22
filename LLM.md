@@ -66,7 +66,7 @@ All keys are optional. A minimal walkable room:
 | `ramps` | `[{"a": [x,z], "b": [x,z], "w": width, "y0": low, "y1": high, "k": "stairs"/"spiral"/"ramp", "s": i}]` | climb from a (at y0) to b (at y1). Spiral: a = centre, b = a point on the outer edge where it starts; one full turn counter-clockwise (seen from above). |
 | `roofs` | `[[x, z, i]]` | roof squares over old grid floors (rooms use `"roof": 1`). |
 | `floors` / `walls` | `[[x, z, i]]` / `[[x, z, "x"/"z", i]]` | old one-square grid floors and walls. Prefer rooms. |
-| `props` | `[[kind, x, z, facing, size, i, group, seed, y, "Name"]]` | objects (list below). size 0.25-4. i = texture or -1. Name (optional) lets scripts MOVE/PATROL it and lights/sounds follow it. Max 3000. |
+| `props` | `[[kind, x, z, facing, size, i, group, seed, y, "Name"]]` | objects (list below). size 0.25-4. i = texture or -1. Name (optional) lets scripts MOVE/PATROL it and lights/sounds follow it. Optional after the name: blocks (0/1, -1 = the kind's own), height above its floor, tilt x, tilt z, id, parent id, mount side, height stretch (1 = none). |
 | `effects` | `[[x, z, kind, facing]]` | `fire`, `smoke`, `waterfall`, `sparkles` on a square. |
 | `sky` | `{"k": "dark"/"day"/"dusk"/"night"/"overcast", "h": hour}` | backdrop. Optional `h` (0-24): the sun, sky colours and light follow that time of day (not for "dark"). |
 | `spawn` | `[x, z, y]` | where players start. Put it on a floor, away from walls. |
@@ -84,9 +84,14 @@ images: `"file:<path in Foundry Data/foundry3d-textures>"`.
 Object kinds: table chair stool bench bed chest barrel crate bookshelf cupboard
 door doorway pillar statue altar coffin gravestone well fence brazier torch
 candles lantern campfire rug rock boulder tree pine dead_tree tree_gen bush_gen
+stalagmite_gen stalactite_gen column_gen
 bush mushrooms grass flowers fern. `brazier`, `torch`, `candles`, `lantern` and
 `campfire` give light by themselves. `tree_gen`/`bush_gen` are random plants
 (their `seed` picks the shape).
+`stalagmite_gen` (1.2 high at size 1), `stalactite_gen` (hangs 1.2 down: give the
+ceiling's height as height above its floor) and `column_gen` (3 high) also take
+their shape from `seed`; with texture -1 they look like the cave wall beside them.
+Reuse few seeds when there are many. The cave generator places its own.
 
 Tips: build each area as rooms (rectangles or many-point circles); overlap a
 hallway rectangle into two rooms to join them; add `doors` where rooms meet a

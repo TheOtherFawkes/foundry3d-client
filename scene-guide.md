@@ -92,8 +92,16 @@ Pick the textures and items allowed, click the button, and the scene builds itse
 What it strews about is yours to decide: **Edit...** beside **Clutter style** in the Generator opens the Clutter window. Changes count at once, in every world.
 
 - **Clutter lists** are sets of objects. Fill a list with tags, with parts of file names, or by hand from "All objects" (pick, then Add; or drag). The x takes an object out, and it stays out. "How often" says how much each one comes up: 2 is twice as often as 1, 0 is never.
-- **Clutter styles** say which lists, or single objects, go where: dungeon rooms, houses, caves, outside, round houses, the town square, lights, fences, house walls. "Amounts and sizes" sets how many and how big.
+- **Clutter styles** say which lists, or single objects, go where: dungeon rooms, houses, caves, stalagmites and stalactites in caves, outside, round houses, the town square, lights, fences, house walls. "Amounts and sizes" sets how many and how big.
 - Lists and styles can be made, copied, renamed and deleted, also the ones that came with the game. "Restore deleted" and "Reset..." bring those back.
+
+### Stalagmites, stalactites and cave columns
+
+- The cave generator puts them in by itself. How many, how big and how high: **Edit...** beside Clutter style > the style > Amounts and sizes > "Stalagmites, stalactites, columns" (the number per square counts times the Generator's Clutter). Which ones: "What goes where" > "Caves: stalagmites, stalactites, columns".
+- By hand: search the Library for "stalagmite", "stalactite" or "cave column" and place it with Objects. A stalactite hangs from the ceiling over the spot you click; a column reaches from the floor to the ceiling.
+- They look like the cave wall beside them and change with it. Selection > Texture gives one its own; Size, Height and Rotation (X and Z lean it) are there too. "Shape number" is another shape.
+- Standing ones stop walking, light and sight when they are big enough; low ones are stepped over. Hanging ones stop nobody from walking. The generator keeps the ways between chambers, the slopes and the spawn point free.
+- In Play mode with Roofs off, hanging ones are hidden along with the ceiling.
 
 ## Music and ambience
 

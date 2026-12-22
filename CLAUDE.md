@@ -588,3 +588,13 @@ Build order (set 2026-12-12; one step per build):
 - With walls picked by Select the same controls show and change those walls (`_sync_controls`, `_apply_look`): only the setting that was touched, on every picked wall. What new walls get is kept aside (`new_look`) and comes back when nothing is picked.
 - Hide above is only in the top bar. "Wall type" of a section (opening, window, glass...) is now "Section type", as in the Selection window.
 - Number fields: the arrows step inside a usual range, any number above it can be typed; the lowest is 0.01 where 0 can't work.
+
+### Stalagmites, stalactites, cave columns (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- Kinds `stalagmite_gen`, `stalactite_gen` (mount "top"), `column_gen`: `bumpy.gd stone(kind, seed)` makes the mesh, its walking box and its radius along the height, cached per seed. The generator uses 40 seeds, so meshes are shared.
+- No own texture = `scene_view.stone_spec`: the nearest wall's paint, else the room's wall texture, in the wall's own world-placed material. They follow a repaint and a move.
+- Any object can be stretched in height: `v` (`stretch_prop`), scene JSON prop index 17, Selection > Height in metres.
+- Standing ones block walking from `STEP_UP` high; sight and light where they are at least 0.4 wide at the height of the line (`_stone_between`).
+- Generator: `dungeon_gen.gd _drip`, clutter place `drip`, numbers `drip_density`, `drip_size`, `drip_height`, own random numbers (the rest of a layout number's map stays the same). Ways between chambers (`lanes`), slopes, spawn and stair wells stay free.
+- Also fixed: bumpy ceilings and floors of big caves had flat patches (`_split` gave up early) and ceilings were lit wrongly (both sides shared normals).
+- `_wall_gap` looks at nearby objects only (`_props_near`), so hundreds of objects don't slow walking.

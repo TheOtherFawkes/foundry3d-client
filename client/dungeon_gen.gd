@@ -26,6 +26,7 @@ const Areas := preload("res://areas.gd")
 const AR := preload("res://asset_roles.gd")
 const Models := preload("res://models.gd")
 const Props := preload("res://props.gd")
+const Bumpy := preload("res://bumpy.gd")
 const Terrain := preload("res://terrain.gd")
 
 const PARAMS := {
@@ -490,6 +491,8 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 		var stairs_up := lv < levels - 1
 		var chambers: Array = []   # [{c, r, pts}]
 		var tunnels: Array = []    # [pts]
+		var lanes: Array = []      # lines walked from chamber to chamber: kept clear
+		var halls: Array = []      # [{path, w}] of the tunnels
 		if lv == 0:
 			var r0 := maxf(_side(o, rng) * 0.6, (ramp_len / 2.0 + 2.0) if stairs_up else 1.5)
 			chambers.append({"c": Vector2.ZERO, "r": r0, "pts": _blob(Vector2.ZERO, r0, rng, stairs_up)})
@@ -537,10 +540,12 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 			if not ok:
 				continue
 			chambers.append({"c": c, "r": r, "pts": _blob(c, r, rng, false)})
+			lanes.append(path if not path.is_empty() else PackedVector2Array([parent["c"], c]))
 			if not path.is_empty():
 				var band := _band(path, w / 2.0)
 				if band.size() >= 3:
 					tunnels.append(band)
+					halls.append({"path": path, "w": w, "pts": band})
 		made += chambers.size()
 		var bump := [snappedf(maxf(float(o["rough"]), 0.0), 0.05), 1.5]
 		for i in chambers.size():
@@ -578,6 +583,12 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 		if lv == 0:
 			var sp: Vector2 = chambers[0]["c"] + (Vector2(0, -2.0) if stairs_up else Vector2.ZERO)
 			scene["spawn"] = [snappedf(sp.x, 0.05), snappedf(sp.y, 0.05), 0.0]
+			lanes.append(PackedVector2Array([chambers[0]["c"], sp]))
+		# The slopes: the one up from here and the one that arrives here.
+		var slope := Rect2()
+		if stairs_up:
+			slope = Rect2(chambers[0]["c"], Vector2.ZERO).grow_individual(ramp_len / 2.0 + 1.5, 2.2, ramp_len / 2.0 + 1.5, 2.2)
+		_drip(o, scene, y, chambers, halls, lanes, [slope, well.grow_individual(1.0, 1.0, 2.8, 1.0) if well.has_area() and lv > 0 else Rect2()], stairs_up, lv)
 		if stairs_up:
 			var c0: Vector2 = chambers[0]["c"]
 			var a := c0 + Vector2(-ramp_len / 2.0, 0)
@@ -589,6 +600,111 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 			start_pts = chambers[0]["pts"]
 			well = Rect2(a.x - 0.3, a.y - 1.25, (b.x - 0.8) - (a.x - 0.3), 2.5)
 	return {"scene": scene, "rooms": made, "wanted": int(o["rooms"])}
+
+
+const LANE := 0.7                # squares kept free of stone on each side of a lane
+
+
+# Stalagmites, stalactites and columns in one level of a cave (the theme's "drip"
+# place). In groups, big ones in the middle. Standing ones never narrow the lanes
+# from chamber to chamber, the spawn point or the slopes. They use their own random
+# numbers, so the rest of the map stays the same whatever is set here.
+static func _drip(o: Dictionary, scene: Dictionary, y: float, chambers: Array, halls: Array, lanes: Array, keep: Array, open_first: bool, lv: int) -> void:
+	var th := AR.theme(o["theme"])
+	var fill: Array = th["drip"]
+	var often := float(o["clutter"]) * AR.num(th, "drip_density")
+	if fill.is_empty() or often <= 0.0:
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([o["seed"], "drip", lv])
+	var h: float = o["height"]
+	var amp := snappedf(maxf(float(o["rough"]), 0.0), 0.05)
+	# (the merged ceiling takes its bumps from its first room)
+	var roofed: Array = scene["rooms"].filter(func(r): return is_equal_approx(r["y"], y) and r["roof"] == 1)
+	var bumps := Bumpy.seed_of(Vector2(roofed[0]["p"][0][0], roofed[0]["p"][0][1])) if not roofed.is_empty() else 0
+	var taken: Array = []      # [spot, half width] of the clutter there is
+	for p in scene["props"]:
+		if absf((p[8] if p.size() > 8 else 0.0) - y) < 0.01:
+			taken.append([Vector2(p[1], p[2]), _half(p[0]).length() * p[4]])
+	var places: Array = []     # [outline, area, chamber or null, tunnel or null]
+	for i in chambers.size():
+		places.append([chambers[i]["pts"], Rooms.area(chambers[i]["pts"]), chambers[i], null, i == 0 and open_first])
+	for t in halls:
+		places.append([t["pts"], Rooms.area(t["pts"]), null, t, false])
+	var size := AR.span(th, "drip_size")
+	var high := AR.span(th, "drip_height")
+	for pl in places:
+		var left := int(round(float(pl[1]) * often))
+		var tries := left * 4
+		while left > 0 and tries > 0:
+			# A group: round a spot, more of them near the walls.
+			var mid := _drip_spot(pl, rng)
+			if _edge_dist(mid, pl[0]) > 1.4 and rng.randf() < 0.55:
+				mid = _drip_spot(pl, rng)
+			var wide := rng.randf_range(0.5, 1.4)
+			for k in rng.randi_range(2, 7):
+				tries -= 1
+				if left <= 0:
+					break
+				var off := Vector2.from_angle(rng.randf() * TAU) * wide * (sqrt(rng.randf()) if k > 0 else 0.0)
+				var spot := (mid + off).snapped(Vector2(0.01, 0.01))
+				var kind := AR.pick(fill, rng)
+				if kind == "":
+					return
+				var s := maxf(0.01, snappedf(lerpf(size.x, size.y, clampf(1.0 - off.length() / wide * 0.7, 0.0, 1.0) * sqrt(rng.randf())), 0.01))
+				var v := snappedf(rng.randf_range(high.x, high.y), 0.01)
+				var seed := rng.randi_range(0, 39)  # few shapes, many of each: their meshes are shared
+				var turn := snappedf(rng.randf_range(-PI, PI), 0.01)
+				var lean := Vector2(rng.randfn(0.0, 0.05), rng.randfn(0.0, 0.05))
+				if not Geometry2D.is_point_in_polygon(spot, pl[0]) or keep.any(func(r): return r.has_point(spot)):
+					continue
+				var hangs := Props.mount(kind) == "top"
+				var column := kind == "column_gen"
+				if (hangs or column) and (not o["roofs"] or pl[4]):
+					continue  # no ceiling there
+				var stone := Props.is_stone(kind)
+				var half := Bumpy.stone(kind, seed)["half"] as Vector2 if stone else _half(kind)
+				var tall: float = Bumpy.STONE[kind][0] * s * v if stone else 0.0
+				var up := 0.0
+				if hangs:
+					var root := Bumpy.ROOT * s * v if stone else 0.0
+					up = h - maxf(Bumpy.ceiling_drop(spot, amp, 1.5, bumps) - 0.05, root)
+					# Not through the floor, and over the way with room for a head.
+					var most := up - (1.5 if _lane_dist(spot, lanes) < LANE + half.length() * s else 0.1)
+					if stone and tall > most:
+						v = maxf(0.1, snappedf(v * most / tall, 0.01))
+				else:
+					if _lane_dist(spot, lanes) < LANE + half.length() * s:
+						continue
+					if taken.any(func(e): return e[0].distance_to(spot) < e[1] + half.length() * s):
+						continue
+					if column:
+						v = snappedf(h / ((Bumpy.STONE[kind][0] + (Bumpy.FOOT if y > 0.0 else 0.0)) * s), 0.001)
+						lean = Vector2.ZERO
+					elif stone and tall > h:
+						v = snappedf(v * h / tall, 0.01)
+					if stone and y > 0.0:
+						up = Bumpy.FOOT * s * v + 0.05  # its foot would show under this floor, from the level below
+				scene["props"].append([kind, spot.x, spot.y, turn, s, -1, 0, seed, y if y > 0.0 or hangs else -1.0, "", -1, snappedf(up, 0.01),
+						snappedf(lean.x, 0.001), snappedf(lean.y, 0.001), 0, 0, "", v])
+				left -= 1
+
+
+static func _drip_spot(pl: Array, rng: RandomNumberGenerator) -> Vector2:
+	if pl[3] != null:
+		var path: PackedVector2Array = pl[3]["path"]
+		var i := rng.randi_range(0, path.size() - 2)
+		var side := (path[i + 1] - path[i]).orthogonal().normalized()
+		return path[i].lerp(path[i + 1], rng.randf()) + side * rng.randf_range(-0.5, 0.5) * float(pl[3]["w"])
+	return pl[2]["c"] + Vector2.from_angle(rng.randf() * TAU) * float(pl[2]["r"]) * sqrt(rng.randf()) * 1.15
+
+
+static func _lane_dist(p: Vector2, lanes: Array) -> float:
+	var best := INF
+	for l in lanes:
+		for i in l.size() - 1:
+			best = minf(best, Geometry2D.get_closest_point_to_segment(p, l[i], l[i + 1]).distance_to(p))
+	return best
 
 
 # A noise-shaped blob around c (about r across half), at most 40 points.
