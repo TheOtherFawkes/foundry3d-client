@@ -1603,7 +1603,7 @@ func _update_my_body(delta: float) -> void:
 		var ek := Eyes.key_of(my_shadow.model)
 		if ek != "" and Eyes.of(my_shadow.model)["how"] == "none" and not Eyes.saved.has(ek):
 			roll_label.text = InputActions.fmt("This model's eyes could not be found: press {look} and click them once.")
-	my_body.visible = on and my_body.neck_bone >= 0  # no usable neck: only its shadow shows
+	my_body.visible = on
 	my_shadow.visible = on
 	if not on:
 		return

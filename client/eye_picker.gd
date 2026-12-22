@@ -138,7 +138,7 @@ func _on_input(event: InputEvent) -> void:
 			_pick(y)
 		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 			# Zoom towards the mouse.
-			var size: float = clampf(_cam.size * (0.85 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 0.85), _top * 0.05, _top * 3.0)
+			var size: float = maxf(_cam.size * (0.85 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 0.85), 0.001)  # above zero
 			_cam.position.y = y + (_cam.position.y - y) * size / _cam.size
 			_cam.size = size
 			_show()

@@ -222,9 +222,13 @@ func hang(eye: Vector3) -> void:
 
 
 func _hang() -> void:
-	if neck_bone < 0:
+	if model == null:
 		return
 	var e := Eyes.of(model)
+	if neck_bone < 0:
+		# No usable neck: the whole body, standing so that its eyes are at the camera.
+		position = hung_at - Vector3(0, eye_height(), 0) - transform.basis * (model.transform.basis * Vector3(e["at"].x, 0, e["at"].z))
+		return
 	var eye: Vector3 = model.transform * Vector3(e["at"].x, _eye_y(), e["at"].z)
 	var neck := neck_rest - eye
 	if e["how"] == "eyes" and neck.z < 0.0:

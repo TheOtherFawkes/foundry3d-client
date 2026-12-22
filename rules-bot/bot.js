@@ -671,7 +671,7 @@ function cleanLook(look) {
 
 // Eye heights clicked on 3D models (client/eyes.gd): model key -> height in the model's
 // own units. One list for all worlds, next to the imported models in Foundry's data folder.
-const EYE_KEY = /^(part|model|base|face):[\w ./-]{1,130}$/;
+const EYE_KEY = /^(part|model|base|face):/; // any name: it is only a key inside eyes.json, never a file path
 let eyeHeights = null; // Promise of the list, read once
 let eyeLock = Promise.resolve(); // changes are saved one at a time
 function eyesOf() {
@@ -683,8 +683,19 @@ function eyesOf() {
   return eyeHeights;
 }
 async function sendEyes(to) {
-  const list = Object.entries(await eyesOf());
-  for (let i = 0; i === 0 || i < list.length; i += 200) send({ to, type: "eyes", all: i === 0, list: Object.fromEntries(list.slice(i, i + 200)) });
+  // In parts: a client reads at most 64 KB per message.
+  const parts = [{}];
+  let size = 0;
+  for (const [k, y] of Object.entries(await eyesOf())) {
+    const n = Buffer.byteLength(JSON.stringify(k)) + 24;
+    if (size > 0 && size + n > 30000) {
+      parts.push({});
+      size = 0;
+    }
+    parts[parts.length - 1][k] = y;
+    size += n;
+  }
+  parts.forEach((list, i) => send({ to, type: "eyes", all: i === 0, list }));
 }
 
 // Effect kinds the client can draw (client/effects.gd SCENE_EFFECTS).
