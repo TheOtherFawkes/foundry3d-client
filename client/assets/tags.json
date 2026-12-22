@@ -1,0 +1,443 @@
+{
+ "items": {
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Brick_03-512x512.png": {
+   "add": [
+    "h_mould",
+    "s_overgrown"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Brick_04-512x512.png": {
+   "add": [
+    "h_mould",
+    "s_overgrown"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Brick_07-512x512.png": {
+   "add": [
+    "h_mould",
+    "s_overgrown",
+    "s_stone"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Brick_08-512x512.png": {
+   "add": [
+    "h_mould",
+    "s_overgrown",
+    "s_stone"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Brick_09-512x512.png": {
+   "add": [
+    "s_stone"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Brick_10-512x512.png": {
+   "add": [
+    "h_rust"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Brick_12-512x512.png": {
+   "add": [
+    "h_rust"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Brick_13-512x512.png": {
+   "add": [
+    "h_rust"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Floor_03-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Floor_04-512x512.png": {
+   "add": [
+    "s_cloth"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Floor_05-512x512.png": {
+   "add": [
+    "s_cloth"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Floor_06-512x512.png": {
+   "add": [
+    "h_grates",
+    "s_metal",
+    "stickers"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Floor_07-512x512.png": {
+   "add": [
+    "s_metal",
+    "h_rust"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Floor_08-512x512.png": {
+   "add": [
+    "s_metal",
+    "h_rust"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Floor_09-512x512.png": {
+   "add": [
+    "s_metal"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Floor_10-512x512.png": {
+   "add": [
+    "s_metal"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Metal_03-512x512.png": {
+   "add": [
+    "h_rust"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Metal_04-512x512.png": {
+   "add": [
+    "h_rust"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Metal_06-512x512.png": {
+   "add": [
+    "h_rust"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Metal_08-512x512.png": {
+   "add": [
+    "h_rust"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Metal_09-512x512.png": {
+   "add": [
+    "h_rust"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Metal_10-512x512.png": {
+   "add": [
+    "h_rust"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Metal_13-512x512.png": {
+   "add": [
+    "h_rust",
+    "h_peeling"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Metal_14-512x512.png": {
+   "add": [
+    "h_rust",
+    "h_peeling"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Metal_11-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Metal_12-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Misc_01-512x512.png": {
+   "add": [
+    "h_peeling"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Misc_02-512x512.png": {
+   "add": [
+    "h_peeling"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Misc_03-512x512.png": {
+   "add": [
+    "h_rust",
+    "h_peeling"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Misc_04-512x512.png": {
+   "add": [
+    "h_rust",
+    "s_metal"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Misc_06-512x512.png": {
+   "add": [
+    "s_ground",
+    "h_peeling"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Misc_07-512x512.png": {
+   "add": [
+    "h_grates",
+    "s_metal",
+    "stickers"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Misc_08-512x512.png": {
+   "add": [
+    "h_grates",
+    "s_metal",
+    "h_rust"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Misc_09-512x512.png": {
+   "add": [
+    "h_grates",
+    "s_metal"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Misc_10-512x512.png": {
+   "add": [
+    "h_grates",
+    "s_metal",
+    "h_rust"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Misc_11-512x512.png": {
+   "add": [
+    "h_grates",
+    "s_metal",
+    "h_rust"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Misc_14-512x512.png": {
+   "add": [
+    "h_grates",
+    "s_metal"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Misc_13-512x512.png": {
+   "add": [
+    "s_metal"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Misc_15-512x512.png": {
+   "add": [
+    "h_blood"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stain_01-512x512.png": {
+   "add": [
+    "h_blood"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stain_02-512x512.png": {
+   "add": [
+    "h_blood"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stain_03-512x512.png": {
+   "add": [
+    "h_blood"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stain_04-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stain_05-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stain_06-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stain_07-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stain_08-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stain_09-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stain_10-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stain_11-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stain_12-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stain_13-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stain_14-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stain_15-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stone_01-512x512.png": {
+   "add": [
+    "h_peeling"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stone_02-512x512.png": {
+   "add": [
+    "h_peeling"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stone_03-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stone_04-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stone_06-512x512.png": {
+   "add": [
+    "h_mould",
+    "h_peeling"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Stone_14-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Wall_02-512x512.png": {
+   "add": [
+    "h_peeling"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Wall_08-512x512.png": {
+   "add": [
+    "h_peeling"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Wall_07-512x512.png": {
+   "add": [
+    "s_metal",
+    "h_rust"
+   ],
+   "off": [
+    "s_plaster"
+   ]
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Wall_10-512x512.png": {
+   "add": [
+    "s_metal"
+   ],
+   "off": [
+    "s_plaster"
+   ]
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Wall_09-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Wall_12-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Wall_13-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  },
+  "t:file:sbs-horror-texture-pack-512x512/Horror_Wall_14-512x512.png": {
+   "add": [
+    "h_mould"
+   ],
+   "off": []
+  }
+ }
+}

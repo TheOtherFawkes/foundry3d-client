@@ -6,6 +6,7 @@
 /client/assets*/*
 !/client/assets/CREDITS.md
 !/client/assets/index.json
+!/client/assets/tags.json
 !/client/assets/.gdignore
 /client/assets-external/
 /import_report.txt

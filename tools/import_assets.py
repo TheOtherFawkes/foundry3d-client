@@ -53,6 +53,10 @@ LIBRARIES = [
 REPORT = REPO / "import_report.txt"
 UPLOAD_LIMIT = 10 * 1024 * 1024        # rules-bot/bot.js MAX_ASSET_BYTES
 PACK_EXT = (".zip", ".rar", ".7z")
+# Makers whose licence file has no "@name" or web address: source -> (author, link).
+KNOWN_MAKERS = {
+    "sbs-horror-texture-pack-512x512": ("Screaming Brain Studios", "https://screamingbrainstudios.itch.io/horror-texture-pack"),
+}
 USAGES = ["textures", "clutter", "characters", "animations", "sounds"]
 
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
@@ -404,6 +408,9 @@ def import_zip(lib: Library, file: Path, zp: Path) -> None:
             source = f"{source_name(zp)}-{k}"
             k += 1
         lib.sources.add(source)
+        maker, page = KNOWN_MAKERS.get(source, (None, None))
+        author = f"@{author}" if author else maker
+        link = page or link
         lib.credits.append({"source": source, "pack": pack, "author": author, "link": link,
                             "licence": lic, "licence_file": lic_file})
         counts = {"textures": 0, "clutter": 0, "characters": 0, "animations": 0, "sounds": 0}
@@ -536,7 +543,7 @@ def write_credits(lib: Library) -> None:
     for c in sorted(lib.credits, key=lambda c: c["source"]):
         lines += [f"## {c['source']}", "",
                   f"- Pack: {c['pack']}",
-                  f"- Author: {('@' + c['author']) if c['author'] else 'not stated'}",
+                  f"- Author: {c['author'] or 'not stated'}",
                   f"- Link: {c['link'] or 'not stated'}",
                   f"- Licence: {c['licence']}" + (f" ({c['licence_file']})" if c["licence_file"] else ""),
                   ""]

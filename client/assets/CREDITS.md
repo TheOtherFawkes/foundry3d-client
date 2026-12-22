@@ -44,6 +44,13 @@ Made by tools/import_assets.py from each pack's own licence file; rewritten on e
 - Link: https://quaternius.com
 - Licence: CC0-1.0 (Modular Character Outfits - Fantasy[Standard]/License_Standard.txt)
 
+## sbs-horror-texture-pack-512x512
+
+- Pack: SBS - Horror Texture Pack 512x512.rar
+- Author: Screaming Brain Studios
+- Link: https://screamingbrainstudios.itch.io/horror-texture-pack
+- Licence: CC0-1.0 (License.txt)
+
 ## stylized-nature-megakit
 
 - Pack: Stylized Nature MegaKit[Standard].zip
