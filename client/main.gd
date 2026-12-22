@@ -26,6 +26,7 @@ const STALL_SHOWN := 5.0              # Downloads panel: seconds without data be
 const STALL_AMBER := Color(1.0, 0.72, 0.2)  # the GM status chip's amber (dm_mode.gd CHIP_AMBER)
 const ModelLoader := preload("res://models.gd")
 const Parts := preload("res://character_parts.gd")
+const Eyes := preload("res://eyes.gd")
 const BotRunner := preload("res://bot_runner.gd")
 const InputActions := preload("res://input_actions.gd")
 const Settings := preload("res://settings.gd")
@@ -36,7 +37,7 @@ const MOVE_SPEED := 4.0        # grid squares per second
 const TURN_SPEED := 2.2        # radians per second (left/right arrows)
 const MOUSE_SENS := 0.0025     # radians per pixel of mouse movement (mouse-look)
 const PITCH_LIMIT := 1.4       # how far up or down the player can look
-const EYE_HEIGHT := 0.85       # first-person camera height, in grid squares
+const EYE_HEIGHT := 0.85       # first-person camera height, in grid squares, while there is no character model at all
 const BODY_RADIUS := 0.25      # how close to a wall a character can get, in grid squares
 const FALL_SPEED := 7.0        # metres per second, off a ledge
 const SEND_INTERVAL := 0.2     # send our recorded path to the bot 5 times a second
@@ -102,6 +103,8 @@ var my_body: Avatar            # our own body in first person: no head, no shado
 var my_shadow: Avatar          # the same body, shadow only; the camera sits at its eyes
 var my_body_key := ""          # what the two show now (rebuilt when it changes)
 var my_body_last := Vector3.ZERO
+var my_acts := 0               # Play as: one-off animations of the played character shown so far
+var cam_lag := 0.0             # a step up or a fall to the ground still to show: fades out, so the view glides
 var enemy_looks := {}          # NPC / enemy id -> {lk, look}: own looks the GM gave them (bot "enemy-looks")
 var look_requests := {}        # enemy ids whose look key we saw but don't have yet
 var look_request_timer := 0.0
@@ -329,6 +332,7 @@ func _ready() -> void:
 		else:
 			# Everyone downloads the model from Foundry, so it goes there first.
 			models.upload(model, func(): _send({"type": "look-set", "look": l})))
+	look_editor.eye_picked.connect(func(key: String, y): _send({"type": "eye-set", "key": key, "y": y}))
 	look_editor.cancelled.connect(func():
 		if npc_edit_id != "":
 			_close_npc_edit()
@@ -482,11 +486,13 @@ func _on_setting_changed(key: String) -> void:
 
 func _update_camera() -> void:
 	var eye := token.position + Vector3(0, EYE_HEIGHT, 0)
-	if my_shadow != null and my_shadow.visible:
-		for b in [my_body, my_shadow]:
-			b.position = token.position
-			b.rotation.y = token.rotation.y
-		eye = my_shadow.eye_point()
+	if my_shadow != null and my_shadow.model != null:
+		# The shadow stands on the ground; the body we see hangs from the camera.
+		my_shadow.position = token.position
+		my_shadow.rotation.y = token.rotation.y
+		eye = token.position + Vector3(0, my_shadow.eye_height() + cam_lag, 0)
+		my_body.rotation.y = token.rotation.y
+		my_body.hang(eye)
 	camera.position = eye
 	camera.rotation = Vector3(look_pitch, token.rotation.y, 0)
 	if view != null:
@@ -1309,6 +1315,17 @@ func _on_module_message(msg: Dictionary) -> void:
 		"look":
 			if joined:
 				_set_look(str(msg.get("userId", "")), msg.get("look"))
+		"eyes":
+			# Eye heights clicked on models (eyes.gd): all of them, or the changed ones.
+			if msg.get("all") == true:
+				Eyes.saved.clear()
+			if msg.get("list") is Dictionary:
+				for k in msg["list"]:
+					if msg["list"][k] is float or msg["list"][k] is int:
+						Eyes.saved[k] = float(msg["list"][k])
+					else:
+						Eyes.saved.erase(k)
+			my_body_key = ""  # our own body hangs from the new height
 		"model-saved":
 			models.on_saved(str(msg.get("id", "")))
 		"asset-ready":
@@ -1581,10 +1598,30 @@ func _update_my_body(delta: float) -> void:
 				b.apply_look(src.last_look)
 			else:
 				b.use_fixed_model(Avatar.model_for_enemy(str(enemies[possess_id]["kind"]), str(enemies[possess_id]["model"])))
-	my_body.visible = on
+		my_acts = src.acts if src != null else 0
+		cam_lag = 0.0
+		var ek := Eyes.key_of(my_shadow.model)
+		if ek != "" and Eyes.of(my_shadow.model)["how"] == "none" and not Eyes.saved.has(ek):
+			roll_label.text = InputActions.fmt("This model's eyes could not be found: press {look} and click them once.")
+	my_body.visible = on and my_body.neck_bone >= 0  # no usable neck: only its shadow shows
 	my_shadow.visible = on
 	if not on:
 		return
+	if src != null:
+		# Play as: the hidden character's attacks, hits and death show on our own body too.
+		if src.acts != my_acts:
+			my_acts = src.acts
+			if src.acting:
+				_play_mine(src.current)
+		if src.dead != my_shadow.dead:
+			var stood: float = my_shadow.eye_height()
+			my_body.set_dead(src.dead, false)
+			my_shadow.set_dead(src.dead, false)
+			cam_lag += stood - my_shadow.eye_height()
+	elif my_shadow.dead:
+		my_body.set_dead(false, true)
+		my_shadow.set_dead(false, true)
+	cam_lag *= exp(-10.0 * delta)
 	var moved := token.position - my_body_last
 	moved.y = 0.0
 	my_body_last = token.position
@@ -1593,6 +1630,12 @@ func _update_my_body(delta: float) -> void:
 	for b in [my_body, my_shadow]:
 		b.set_motion(speed, backwards, delta)
 	_update_camera()
+
+
+# A one-off animation (attack, hit) on our own body and its shadow.
+func _play_mine(anim_name: String) -> void:
+	for b in [my_body, my_shadow]:
+		b.play_action(anim_name)
 
 
 # ---------------- Every frame ----------------
@@ -1698,6 +1741,9 @@ func _process(delta: float) -> void:
 	# Feet on the ground: floors of levels, ramps and stairs (or falling).
 	var gy := token.position.y if view.scene_loading or load_state != "" else _follow_ground(Vector2(token.position.x, token.position.z), token.position.y, delta)
 	if gy != token.position.y or turn != 0.0 or walk != 0.0 or strafe != 0.0:
+		var up := gy - token.position.y
+		if up > MOVE_SPEED * delta * 1.5 + 0.01 and up < 1.0:
+			cam_lag -= up  # a step, not a slope: the view glides up
 		token.position.y = gy
 		_update_camera()
 	_update_move_ring()
@@ -2416,6 +2462,7 @@ func _update_npc_looks(delta: float) -> void:
 		preview_timer -= delta
 		if preview_pending != null and preview_timer <= 0.0:
 			(enemies[npc_edit_id]["node"] as Avatar).apply_look(preview_pending)
+			look_editor.show_eyes((enemies[npc_edit_id]["node"] as Avatar).model)
 			preview_pending = null
 			preview_timer = 0.12
 
@@ -2884,6 +2931,7 @@ func _on_attack_result(msg: Dictionary) -> void:
 		# First person: from just below and right of our eyes.
 		launch = camera.global_position + camera.global_transform.basis * Vector3(0.15, -0.2, -0.3)
 		windup = 0.05
+		_play_mine("1H_Ranged_Shoot" if ranged else "1H_Melee_Attack_Chop")
 		attack_wait = ATTACK_COOLDOWN
 		if turn_active and my_turn:
 			turn_attacked = true
@@ -2985,6 +3033,8 @@ func _on_enemy_attack(msg: Dictionary) -> void:
 	if target_node != null and is_instance_valid(target_node):
 		target_pos = target_node.position
 		target_node.play_action("Hit_A" if hit and damage > 0 else "Block")
+	elif uid == link.user_id and not is_dm:
+		_play_mine("Hit_A" if hit and damage > 0 else "Block")
 	Effects.burst(self, target_pos + Vector3(0, 0.55, 0), "blood" if hit and damage > 0 else "dust")
 	if uid != link.user_id:
 		_float_text(target_pos + Vector3(0, 1.4, 0), ("-%d" % damage) if hit else "Defended",
@@ -3033,6 +3083,7 @@ func _open_look_editor() -> void:
 	preview = Avatar.new()
 	add_child(preview)
 	preview.setup_look(l, "")
+	look_editor.show_eyes(preview.model)
 	preview.position = token.position
 	preview_yaw = 0.0
 	preview_zoom = 1.0
@@ -3059,6 +3110,7 @@ func _update_preview(delta: float) -> void:
 	preview_timer -= delta
 	if preview_pending != null and preview_timer <= 0.0:
 		preview.apply_look(preview_pending)
+		look_editor.show_eyes(preview.model)
 		preview_pending = null
 		preview_timer = 0.12
 	var facing := token.rotation.y
@@ -3067,14 +3119,6 @@ func _update_preview(delta: float) -> void:
 	preview.position = token.position
 	preview.rotation.y = facing + preview_yaw
 	preview.set_motion(0.0, false, delta)
-	if look_editor.eye_view:
-		# Eye level check: the preview stands a step ahead, facing us; the middle of
-		# the screen is our eye level, so line it up with the preview's eyes.
-		preview.position = token.position + forward * 1.4 - right * 0.35
-		preview.rotation.y = facing + PI
-		camera.position = Vector3(token.position.x, preview.eye_point().y, token.position.z)
-		camera.rotation = Vector3(0, facing, 0)
-		return
 	# The Face tab moves in close to the face.
 	var close := look_editor.face_view
 	var sz := float(look_editor.look.get("size", 1.0)) if close else 1.0

@@ -30,6 +30,7 @@ const KEEP_IN_HANDS := {
 }
 
 const Parts := preload("res://character_parts.gd")
+const Eyes := preload("res://eyes.gd")
 const MODEL_SCALE := 0.45      # the models are about 2.2 units tall; 1 grid square = ~1 m
 const WALK_ANIM_SPEED := 2.0   # squares per second at which the walk animation looks right
 const BLEND_TIME := 0.2
@@ -44,7 +45,13 @@ var acting := false            # a one-off animation (attack, hit, block) is pla
 var dead := false
 var last_look = null           # the look shown (null = a fixed model, not a look)
 var view_mode := 0             # 0 = seen by all; 1 = our own body (no head, no shadow); 2 = its shadow only (main.gd)
-var eye_adj := 0.0             # look "eye": eye level tweak, added to EYE_FRACTION
+var acts := 0                  # counts play_action calls (main.gd: the GM's own body plays them too)
+var head_size := 1.0           # look "shape" head: the head grows from its joint, the eyes with it
+var neck_bone := -1            # our own body: the bone held still below the camera; -1 = none usable
+var neck_at := Vector3.ZERO    # where the animation has that bone now (avatar space)
+var neck_rest := Vector3.ZERO  # and where the standing model has it
+var hung_at := Vector3.ZERO    # the camera our own body hangs from
+var neck_sk: Skeleton3D
 
 
 # An imported model finished downloading: rebuild if this look uses it.
@@ -86,7 +93,7 @@ func apply_look(look: Dictionary) -> void:
 	if not is_in_group("avatars"):
 		add_to_group("avatars")
 	var clean := Parts.clean(look)
-	eye_adj = float(clean.get("eye", 0.0))
+	head_size = float((clean["shape"] as Dictionary).get("head", 1.0))
 	var m := Parts.build(clean)
 	if m == null:
 		if model == null:
@@ -130,8 +137,6 @@ static func height_scale(h) -> float:
 	return pow(2.0, (v - 50.0) / 50.0)
 
 
-const EYE_FRACTION := 0.4      # the eyes: this far from the head bone up to the model's top
-
 # Our own body in first person (main.gd): 1 = no head and no shadow (the head
 # bone shrinks, hats, hair and faces on it too), 2 = only the whole body's shadow.
 func _apply_view_mode() -> void:
@@ -144,22 +149,111 @@ func _apply_view_mode() -> void:
 			var i := Parts.AutoRig.find_role(sk, "head")
 			if i >= 0:
 				(sk as Skeleton3D).set_bone_pose_scale(i, Vector3.ONE * 0.001)
+				if not sk.get_parent() is RetargetModifier3D:
+					# Some files' animations scale the head too and would bring it back.
+					var off := NoHead.new()
+					off.bone = i
+					sk.add_child(off)
+		_hold_neck()
 
 
-# Where this character's eyes are (world): above the head bone in its rest pose
-# (walking doesn't bob the view), EYE_FRACTION + eye_adj of the way to the top.
-func eye_point() -> Vector3:
+# Keeps the head shrunk after every animation step (our own body).
+class NoHead extends SkeletonModifier3D:
+	var bone := -1
+
+	func _process_modification_with_delta(_delta: float) -> void:
+		get_skeleton().set_bone_pose_scale(bone, Vector3.ONE * 0.001)
+
+
+# Our own body: finds the bone to hold still, hides what is worn on the head, and
+# takes the head off a model whose head bone doesn't hold it.
+func _hold_neck() -> void:
+	neck_bone = -1
+	neck_sk = Parts.AutoRig.body_skeleton(model)
+	if neck_sk == null:
+		return
+	for m in model.find_children("*", "MeshInstance3D", true, false):
+		var on_head: bool = Eyes.is_headgear(m)
+		var n: Node = m
+		while n != null and n != model:
+			if n is BoneAttachment3D and Parts.AutoRig.role_of(n.bone_name) == "head":
+				on_head = true
+			n = n.get_parent()
+		if on_head:
+			(m as MeshInstance3D).visible = false
+	var e := Eyes.of(model)
+	var eye := _eye_y()
+	var base := Parts.AutoRig._global(neck_sk, model)
+	if Parts.AutoRig.find_role(neck_sk, "head") < 0:
+		return
+	for role in ["neck", "head", "chest"]:
+		var i := Parts.AutoRig.find_role(neck_sk, role)
+		if i < 0:
+			continue
+		var at := base * neck_sk.get_bone_global_rest(i).origin
+		if at.y < eye - float(e["top"]) * 0.05:
+			neck_bone = i
+			neck_rest = model.transform * at
+			neck_at = neck_rest
+			break
+	if neck_bone < 0:
+		return
+	if e["how"] != "head" and Eyes.head_points(model, neck_sk) < Eyes.MIN_HEAD:
+		var cut := Eyes.neck_height(model, neck_sk, eye, float(e["top"]))
+		for m in model.find_children("*", "MeshInstance3D", true, false):
+			if m.skin != null and m.mesh != null:
+				m.mesh = Eyes.cut_above(m, model, neck_sk, cut)
+	neck_sk.skeleton_updated.connect(_on_neck_moved.bind(neck_sk))
+
+
+# The pose of this frame is done: the body moves so its neck stays where it is.
+func _on_neck_moved(sk: Skeleton3D) -> void:
+	if sk != neck_sk or neck_bone < 0:
+		return
+	neck_at = Parts.AutoRig._global(sk, self) * sk.get_bone_global_pose(neck_bone).origin
+	_hang()
+
+
+# Our own body hangs from the camera instead of standing on the ground: the neck
+# just below and behind it, whatever the animation does.
+func hang(eye: Vector3) -> void:
+	hung_at = eye
+	_hang()
+
+
+func _hang() -> void:
+	if neck_bone < 0:
+		return
+	var e := Eyes.of(model)
+	var eye: Vector3 = model.transform * Vector3(e["at"].x, _eye_y(), e["at"].z)
+	var neck := neck_rest - eye
+	if e["how"] == "eyes" and neck.z < 0.0:
+		neck.z = -neck.z  # a model that faces backwards: its neck still goes behind the camera
+	position = hung_at + transform.basis * (neck - neck_at)
+
+
+# The eyes' height in the model's own units: clicked by someone, else measured
+# (eyes.gd), on the standing model, so walking doesn't bob the view.
+func _eye_y() -> float:
+	var e := Eyes.of(model)
+	var y := float(Eyes.saved.get(Eyes.key_of(model), e["y"]))
+	var joint := float(e["head_y"])
+	return joint + (y - joint) * head_size if joint > 0.0 and y > joint else y
+
+
+# How high this character's eyes are above the ground it stands on, with its size,
+# height and leg length. Dead: just above the ground, one fixed height.
+func eye_height() -> float:
 	if model == null:
-		return global_position + Vector3(0, 0.85, 0)
-	var top := model.to_global(Vector3(0, float(model.get_meta("top", 2.3)), 0))
-	var sk := Parts.AutoRig.body_skeleton(model)
-	if sk == null:
-		return Vector3(global_position.x, lerpf(global_position.y, top.y, 0.9), global_position.z)
-	var i := Parts.AutoRig.find_role(sk, "head")
-	if i < 0:
-		return Vector3(global_position.x, lerpf(global_position.y, top.y, 0.9), global_position.z)
-	var head := sk.global_transform * sk.get_bone_global_rest(i).origin
-	return Vector3(head.x, lerpf(head.y, top.y, EYE_FRACTION + eye_adj), head.z)
+		return 0.85
+	if dead and _joint_height() > 0.0:
+		return maxf(_eye_y() * model.scale.y + model.position.y - _joint_height(), 0.05) * scale.y * 1.3
+	return (model.position.y + _eye_y() * model.scale.y) * scale.y
+
+
+# The head joint above the ground (the standing model), before the avatar's own scale.
+func _joint_height() -> float:
+	return model.position.y + float(Eyes.of(model)["head_y"]) * model.scale.y
 
 
 func setup(model_path: String, text: String) -> void:
@@ -170,13 +264,14 @@ func setup(model_path: String, text: String) -> void:
 # One of the ready-made models (an enemy's, or an NPC put back to it), not a look.
 func use_fixed_model(model_path: String) -> void:
 	last_look = null
-	eye_adj = 0.0
+	head_size = 1.0
 	var packed = load(model_path)
 	if packed is PackedScene:
 		var m: Node3D = packed.instantiate()
 		m.scale = Vector3.ONE * MODEL_SCALE
 		m.rotation.y = PI   # the models face +Z; our "forward" is -Z
 		_trim_hands(m, model_path.get_file().get_basename())
+		m.set_meta("eye_key", "part:" + Parts.canonical(model_path.get_file().get_basename() + "/head"))
 		_use_model(m)
 	else:
 		# Not imported yet (open the project in the Godot editor once): plain cylinder.
@@ -222,6 +317,7 @@ func _fallback() -> void:
 	cyl.height = 1.0
 	body.mesh = cyl
 	body.position.y = 0.5
+	body.set_meta("eyes", {"y": 0.35, "at": Vector3(0, 0.35, 0.1), "how": "head", "head_y": 0.0, "top": 0.5})
 	add_child(body)
 	model = body
 
@@ -268,6 +364,7 @@ func play_action(anim_name: String) -> void:
 	if anim == null or dead or not anim.has_animation(anim_name):
 		return
 	acting = true
+	acts += 1
 	current = anim_name
 	anim.speed_scale = 1.0
 	anim.play(anim_name, 0.1)

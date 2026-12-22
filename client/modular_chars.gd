@@ -615,6 +615,9 @@ static func build(look: Dictionary, hand_items: Dictionary) -> Node3D:
 	root.name = "Character"
 	root.add_child(inner)
 	root.set_meta("top", top * sk_scale * METRE if top > 0.0 else 1.8 * METRE)
+	# The model eye heights are saved for (eyes.gd): the head decides, else the body.
+	var head_id := str(p.get("head", ""))
+	root.set_meta("eye_key", "part:" + head_id if parts.has(head_id) else "base:" + base_id)
 	return root
 
 

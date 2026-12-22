@@ -12,10 +12,13 @@ const Parts := preload("res://character_parts.gd")
 const Modular := preload("res://modular_chars.gd")
 const Face := preload("res://face_builder.gd")
 const AutoRigRef := preload("res://auto_rig.gd")
+const EyePicker := preload("res://eye_picker.gd")
+const Eyes := preload("res://eyes.gd")
 
 signal changed(look: Dictionary)   # live preview
 signal saved(look: Dictionary)
 signal cancelled
+signal eye_picked(key: String, y)   # an eye height was clicked (null = automatic again): saved at once, for the model
 
 var panels                         # set by main: the UI panel manager, may be null
 var panel: PanelContainer
@@ -35,10 +38,10 @@ var shape_sliders := {}            # body proportion -> HSlider
 var face_controls := {}            # face key -> OptionButton, HSlider or ColorPickerButton
 var tabs: TabContainer
 var face_view := false             # the Face tab is open: main moves the camera closer
-var eye_view := false              # "View from my eyes" is ticked: main shows the eye level check
 var saved_look := {}               # the look as opened (Reset goes back to its body sliders)
-var eye_slider: HSlider
-var eye_check: CheckBox
+var eye_label: Label
+var eye_picker: EyePicker         # click the eyes on a front view
+var _eye_asked := {}               # models whose picker already opened by itself
 var status: Label
 var _updating := false             # filling the controls: don't report changes
 var models                         # set by main: custom_models.gd (imports, uploads)
@@ -120,13 +123,11 @@ func _ready() -> void:
 			changed.emit(look.duplicate(true)))
 	height_slider.step = 1
 	height_slider.tooltip_text = "1 = half size, 50 = normal, 100 = double size. Everyone sees it."
-	eye_slider = _slider(box, "Eye level (0 = auto)", -0.4, 0.6, func(v: float): _set_num("eye", v))
-	eye_slider.tooltip_text = "Where your first-person view sits in your head. Tick the box below, then line up the middle of the screen with your eyes."
-	eye_check = CheckBox.new()
-	eye_check.text = "View from my eyes (eye level check)"
-	eye_check.focus_mode = Control.FOCUS_NONE
-	eye_check.toggled.connect(func(on: bool): eye_view = on)
-	box.add_child(eye_check)
+	var eye_row := HBoxContainer.new()
+	box.add_child(eye_row)
+	_label(eye_row, "Eye height").custom_minimum_size = Vector2(160, 0)
+	_button(eye_row, "Set eye height...", func(): eye_picker.open(look)).tooltip_text = "Click the eyes on a front view. Saved with the model, for everyone who uses it."
+	eye_label = _label(eye_row, "")
 	for k in Parts.SHAPES:
 		var key: String = k
 		shape_sliders[k] = _slider(box, Parts.SHAPES[k][0], Parts.SHAPES[k][1], Parts.SHAPES[k][2],
@@ -147,6 +148,12 @@ func _ready() -> void:
 	status = _label(box, "Hands here are just looks; attacks use your sheet's weapon.")
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status.custom_minimum_size = Vector2(360, 0)
+	eye_picker = EyePicker.new()
+	eye_picker.position = Vector2(480, 12)
+	add_child(eye_picker)
+	eye_picker.picked.connect(func(k: String, y):
+		eye_picked.emit(k, y)
+		eye_label.text = "clicked" if y != null else "automatic")
 	panel.visible = false
 	if panels != null:
 		panels.register(panel, "player.look", "Character editor", box, false)
@@ -168,8 +175,25 @@ func open(current: Dictionary) -> void:
 
 func close() -> void:
 	panel.visible = false
+	eye_picker.close()
 	if panels != null:
 		panels.set_wanted("player.look", false)
+
+
+# The character as shown now: where its eye height comes from. Eyes that can't be
+# found ask for a click, once per model.
+func show_eyes(model: Node3D) -> void:
+	var key := Eyes.key_of(model)
+	if model == null or key == "":
+		eye_label.text = ""
+		return
+	var missing: bool = Eyes.of(model)["how"] == "none" and not Eyes.saved.has(key)
+	eye_label.text = "clicked" if Eyes.saved.has(key) else "not found: click them" if missing else "automatic"
+	if eye_picker.visible and eye_picker.key != key:
+		eye_picker.open(look)
+	elif missing and not _eye_asked.has(key):
+		_eye_asked[key] = true
+		eye_picker.open(look)
 
 
 func set_status(text: String) -> void:
@@ -620,7 +644,6 @@ func _fill() -> void:
 	size_slider.value = float(look["size"])
 	width_slider.value = float(look["width"])
 	height_slider.value = float(look.get("height", 50))
-	eye_slider.value = float(look.get("eye", 0.0))
 	for k in shape_sliders:
 		(shape_sliders[k] as HSlider).value = float(look["shape"].get(k, 1.0))
 	var f: Dictionary = look["face"]
@@ -635,16 +658,14 @@ func _fill() -> void:
 	_updating = false
 
 
-# Another tab: the Face tab moves the camera in; the eye level check ends.
+# Another tab: the Face tab moves the camera in.
 func _on_tab_changed(i: int) -> void:
 	face_view = (i == 1)
-	if eye_check != null:
-		eye_check.button_pressed = false
 
 
-const BODY_KEYS := ["size", "width", "height", "eye", "shape"]
+const BODY_KEYS := ["size", "width", "height", "shape"]
 
-# The Body tab's sliders (size, build, height, eye level, proportions) from another look.
+# The Body tab's sliders (size, build, height, proportions) from another look.
 func _body_from(src: Dictionary) -> void:
 	for k in BODY_KEYS:
 		look[k] = src[k].duplicate(true) if src[k] is Dictionary else src[k]

@@ -111,6 +111,7 @@ static func build(face_in: Dictionary) -> Node3D:
 	for side in [-1.0, 1.0]:
 		var p := _surface(r, side * ex, ey)
 		var eye := Node3D.new()
+		eye.name = "EyeR" if side < 0.0 else "EyeL"  # eyes.gd finds them by name
 		eye.position = p
 		eye.rotation.z = side * -0.35 * float(f["eye_tilt"])
 		root.add_child(eye)

@@ -666,9 +666,25 @@ function cleanLook(look) {
   out.width = Math.round(clamp(look.width, 0.01, Infinity) * 100) / 100;
   // Height 1-100 (50 = normal); also kept in actor flag foundry3d.height (foundry.js setLook).
   out.height = Number.isFinite(Number(look.height)) ? Math.round(Number(look.height)) : 50;
-  // Eye level tweak (client avatar.gd eye_point): -0.4 to 0.6, 0 = automatic.
-  out.eye = Number.isFinite(Number(look.eye)) ? Math.round(Number(look.eye) * 100) / 100 : 0;
   return out;
+}
+
+// Eye heights clicked on 3D models (client/eyes.gd): model key -> height in the model's
+// own units. One list for all worlds, next to the imported models in Foundry's data folder.
+const EYE_KEY = /^(part|model|base|face):[\w ./-]{1,130}$/;
+let eyeHeights = null; // Promise of the list, read once
+let eyeLock = Promise.resolve(); // changes are saved one at a time
+function eyesOf() {
+  if (!eyeHeights) {
+    const p = foundry(F.loadEyes).then((raw) => Object.fromEntries(Object.entries(raw || {}).filter(([k, y]) => EYE_KEY.test(k) && Number.isFinite(y))));
+    p.catch(() => { eyeHeights = null; }); // not read: the next one asks again
+    eyeHeights = p;
+  }
+  return eyeHeights;
+}
+async function sendEyes(to) {
+  const list = Object.entries(await eyesOf());
+  for (let i = 0; i === 0 || i < list.length; i += 200) send({ to, type: "eyes", all: i === 0, list: Object.fromEntries(list.slice(i, i + 200)) });
 }
 
 // Effect kinds the client can draw (client/effects.gd SCENE_EFFECTS).
@@ -1221,9 +1237,11 @@ async function handle(from, msg) {
           send({ to: from, type: "joined", role: "dm", name: info.name }); // what goes on in a scene comes with "scene-view"
           send({ to: from, type: "looks", list: [...sessions].map(([userId, s]) => ({ userId, look: s.look || null })) });
           send({ to: from, type: "turn-state", active: false });
+          await sendEyes(from).catch((e) => console.warn("Could not read the eye heights: " + e.message));
           break;
         }
         await joinPlayer(from, "joined");
+        await sendEyes(from).catch((e) => console.warn("Could not read the eye heights: " + e.message));
         break;
       }
       case "move": {
@@ -1589,6 +1607,24 @@ async function handle(from, msg) {
         await foundry(F.setLook, { actorId: s.actorId, look });
         s.look = look;
         send({ to: "all", type: "look", userId: ownerId, look });
+        break;
+      }
+      case "eye-set": {
+        // Someone clicked a model's eyes in the character editor (y null = automatic again).
+        if (!sessions.has(from) && !dms.has(from)) throw new Error("Join first.");
+        const key = String(msg.key || "");
+        const y = msg.y === null ? null : Number(msg.y);
+        if (!EYE_KEY.test(key) || (y !== null && !Number.isFinite(y))) throw new Error("That eye height is damaged.");
+        const run = eyeLock.then(async () => {
+          const all = { ...(await eyesOf()) };
+          if (y === null) delete all[key];
+          else all[key] = Math.round(y * 10000) / 10000;
+          await foundry(F.saveEyes, { eyes: all });
+          eyeHeights = Promise.resolve(all);
+          send({ to: "all", type: "eyes", all: false, list: { [key]: y === null ? null : all[key] } });
+        });
+        eyeLock = run.catch(() => {});
+        await run;
         break;
       }
       case "sheet-get": {

@@ -423,6 +423,37 @@ async function saveModel({ id, base64 }) {
   return true;
 }
 
+// Eye heights of 3D models ({model key: height}, bot.js eyesOf): foundry3d-models/eyes.json.
+async function loadEyes() {
+  const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+  try {
+    const r = await FP.browse("data", "foundry3d-models");
+    if (!(r?.files || []).some((f) => String(f).endsWith("/eyes.json"))) return {}; // none saved yet
+  } catch (e) {
+    // No folder yet, or Foundry didn't answer: then an empty list would wipe the saved one.
+    const root = await FP.browse("data", "");
+    if ((root?.dirs || []).some((d) => String(d).split("/").pop() === "foundry3d-models")) throw e;
+    return {};
+  }
+  const res = await fetch(foundry.utils.getRoute("foundry3d-models/eyes.json") + "?t=" + Date.now(), { cache: "no-store" });
+  if (!res.ok) throw new Error("The saved eye heights could not be read.");
+  return await res.json();
+}
+
+async function saveEyes({ eyes }) {
+  const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+  const dir = "foundry3d-models";
+  try {
+    await FP.browse("data", dir);
+  } catch {
+    await FP.createDirectory("data", dir).catch(() => {});
+  }
+  const file = new File([JSON.stringify(eyes)], "eyes.json", { type: "application/json" });
+  const r = await FP.upload("data", dir, file, {}, { notify: false });
+  if (!r?.path) throw new Error("Foundry refused to save the eye height" + (r?.message ? ": " + r.message : "."));
+  return true;
+}
+
 // Pictures and sounds the DM picked on their own computer (asset-chunk in
 // bot.js): saved in foundry3d-textures/ or foundry3d-sounds/, served to everyone.
 async function saveAsset({ folder, name, base64, mime }) {
@@ -1632,6 +1663,8 @@ async function disableCanvas() {
 
 module.exports = {
   uploadLibraryFile,
+  loadEyes,
+  saveEyes,
   charOptions,
   charCreate,
   charSelect,

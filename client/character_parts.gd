@@ -252,7 +252,6 @@ static func clean(look) -> Dictionary:
 	out["size"] = maxf(float(look.get("size", 1.0)) if _is_num(look.get("size")) else 1.0, 0.01)
 	out["width"] = maxf(float(look.get("width", 1.0)) if _is_num(look.get("width")) else 1.0, 0.01)
 	out["height"] = roundi(float(look.get("height", 50))) if _is_num(look.get("height")) else 50
-	out["eye"] = snappedf(float(look.get("eye", 0.0)), 0.01) if _is_num(look.get("eye")) else 0.0
 	return out
 
 
@@ -307,6 +306,7 @@ static func build(look: Dictionary) -> Node3D:
 	var custom := CustomModels.get_rigged(str(look.get("model", "")))
 	if not custom.is_empty():
 		skel = AutoRig.dress_rig(root, custom)
+		root.set_meta("eye_key", "model:" + str(look.get("model", "")))
 		if tints.has("body"):
 			var mi: MeshInstance3D = skel.get_node("CustomBody")
 			var tint := Color.html(str(tints["body"]))
@@ -323,6 +323,9 @@ static func build(look: Dictionary) -> Node3D:
 		var tint := Color.WHITE
 		if tints.has(slot):
 			tint = Color.html(str(tints[slot]))
+		if slot == "head":
+			# The model eye heights are saved for (eyes.gd). A face made in code has its own per setting.
+			root.set_meta("eye_key", "part:" + canonical(id) if id != CUSTOM_HEAD else "face:%s/%s" % [look.get("face", {}).get("eye_y", 0.0), look.get("face", {}).get("head_h", 1.0)])
 		if id == CUSTOM_HEAD:
 			_attachment(skel, "head").add_child(FaceBuilder.build(look.get("face", {})))
 			continue
@@ -332,6 +335,8 @@ static func build(look: Dictionary) -> Node3D:
 		for e in parts[id]["meshes"]:
 			var mi := MeshInstance3D.new()
 			mi.mesh = e["mesh"]
+			if e.has("name"):
+				mi.name = e["name"]  # eyes.gd finds eyes and hoods by name
 			if e["skin"] != null:
 				mi.skin = e["skin"]
 				mi.skeleton = NodePath("..")
