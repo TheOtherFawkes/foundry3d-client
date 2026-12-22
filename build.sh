@@ -106,6 +106,7 @@ if [ "$PLAYER" = 0 ]; then
 	cp "$ROOT"/rules-bot/*.js "$ROOT/rules-bot/package.json" "$ROOT/rules-bot/package-lock.json" \
 		"$ROOT/rules-bot/config.example.json" "$BUILD/rules-bot/"
 	[ -f "$ROOT/rules-bot/characters.json" ] && cp "$ROOT/rules-bot/characters.json" "$BUILD/rules-bot/"
+	cp -a "$ROOT/rules-bot/systems" "$BUILD/rules-bot/"
 	[ -f "$ROOT/rules-bot/.gitignore" ] && cp "$ROOT/rules-bot/.gitignore" "$BUILD/rules-bot/"
 
 	# Where an older build of this platform keeps Node and the bot's packages.
@@ -142,14 +143,18 @@ if [ "$PLAYER" = 0 ]; then
 
 	# Keep the host's own bot data (scenes, settings) from the previous build.
 	if [ -n "$PREV" ]; then
-		for f in scenes import config.json current-scene.json library-uploaded.json library-catalog-cache.json; do
+		for f in scenes import config.json current-scene.json library-uploaded.json library-catalog-cache.json systems-local; do
 			[ -e "$PREV/rules-bot/$f" ] && cp -a "$PREV/rules-bot/$f" "$BUILD/rules-bot/"
+		done
+		# Rules modules that were dropped into the previous build.
+		for d in "$PREV"/rules-bot/systems/*/; do
+			if [ -d "$d" ] && [ ! -e "$BUILD/rules-bot/systems/$(basename "$d")" ]; then cp -a "$d" "$BUILD/rules-bot/systems/"; fi
 		done
 	fi
 	mkdir -p "$BUILD/rules-bot/scenes" "$BUILD/rules-bot/import"
 
 	step "Checking the bot files"
-	for f in "$BUILD"/rules-bot/*.js; do
+	for f in "$BUILD"/rules-bot/*.js "$BUILD"/rules-bot/systems/*/*.js; do
 		node --check "$f" || fail "Bot file has an error: $f"
 	done
 fi
@@ -159,7 +164,7 @@ if [ "$PACK" = 1 ]; then
 	# Never shared: the host's own bot data and the local-only external library.
 	EXCLUDES=("$NAME/rules-bot/scenes/*" "$NAME/rules-bot/import/*" "$NAME/rules-bot/config.json"
 		"$NAME/rules-bot/current-scene.json" "$NAME/rules-bot/library-uploaded.json"
-		"$NAME/rules-bot/library-catalog-cache.json" "$NAME/rules-bot/.browser-profile/*" "$NAME/assets-external/*")
+		"$NAME/rules-bot/library-catalog-cache.json" "$NAME/rules-bot/systems-local/*" "$NAME/rules-bot/.browser-profile/*" "$NAME/assets-external/*")
 	if [ "$PLATFORM" = linux ]; then
 		args=(); for e in "${EXCLUDES[@]}"; do args+=("--exclude=$e"); done
 		( cd "$OUT_DIR" && XZ_OPT="-T0 -6" tar cJf "$ARCHIVE" "${args[@]}" "$NAME" ) || fail "Packing failed."

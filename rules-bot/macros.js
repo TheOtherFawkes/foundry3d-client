@@ -1,5 +1,5 @@
 // Macros: a player's own short scripts that chain dice rolls and print only
-// the outcome. They run in the rules bot; the result goes to Foundry's chat
+// the outcome. They run in the rules bot with Foundry's dice; the result goes to Foundry's chat
 // (with the rolls listed underneath, folded away) and to every player's screen.
 //
 // One statement per line, keywords in any case, # starts a comment:
@@ -19,8 +19,6 @@
 //   SAY "You read the foul psychopomp and summon ({count}) ({who}). ({ctl})"
 //
 // Abilities: strength, agility, presence, toughness (the character's scores).
-
-const crypto = require("crypto");
 
 const ABILITIES = ["strength", "agility", "presence", "toughness"];
 const MAX_LINES = 200;
@@ -194,10 +192,6 @@ function parseMacro(script) {
   return { ok: errors.length === 0, errors, prog: root };
 }
 
-function rollDie(sides) {
-  return sides < 1 ? 0 : crypto.randomInt(1, sides + 1);
-}
-
 function fill(text, vars) {
   return String(text).replace(/\{([a-z0-9_]+)\}/gi, (_, n) => {
     const v = vars[n.toLowerCase()];
@@ -206,7 +200,8 @@ function fill(text, vars) {
 }
 
 // Rolls a checked formula. Returns { total, shown } where shown lists the dice.
-function rollFormula(f, vars, abilities) {
+// dice(count, sides) rolls them and gives each die's result.
+async function rollFormula(f, vars, abilities, dice) {
   const filled = f.replace(/\{([a-z0-9_]+)\}/g, (_, n) => {
     const v = Number(vars[n]);
     return Number.isFinite(v) ? String(Math.max(0, Math.min(100, Math.round(v)))) : "0";
@@ -225,8 +220,7 @@ function rollFormula(f, vars, abilities) {
     if (d) {
       const n = Math.min(Number(d[1] || 1), 50);
       const sides = Number(d[2]);
-      const faces = [];
-      for (let k = 0; k < n; k++) faces.push(rollDie(sides));
+      const faces = n > 0 && sides > 0 ? await dice(n, sides) : [];
       v = faces.reduce((a, b) => a + b, 0);
       shown.push(n > 10 ? `${n}d${sides} [sum ${v}]` : `${n}d${sides} [${faces.join(", ")}]`);
     } else if (ABILITIES.includes(t)) {
@@ -261,8 +255,9 @@ function check(cond, vars) {
   return !!result;
 }
 
-// Runs a parsed macro. abilities = {strength: n, ...}. Returns { lines, details }.
-function runMacro(prog, abilities) {
+// Runs a parsed macro. abilities = {strength: n, ..., penalty: {strength: n, ...}},
+// dice as in rollFormula. Returns { lines, details }.
+async function runMacro(prog, abilities, dice) {
   const vars = Object.create(null);
   const lines = [];
   const details = [];
@@ -273,23 +268,24 @@ function runMacro(prog, abilities) {
     if (detailSize <= MAX_DETAILS) details.push(t);
     else if (details[details.length - 1] !== "...") details.push("...");
   };
-  const run = (list) => {
+  const run = async (list) => {
     for (const s of list) {
       switch (s.op) {
         case "roll": {
           if (++rolls > MAX_ROLLS) throw new Error("Too many rolls in one macro.");
-          const r = rollFormula(s.formula, vars, abilities);
+          const r = await rollFormula(s.formula, vars, abilities, dice);
           vars[s.name] = r.total;
           detail(`${s.name}: ${s.formula} = ${r.shown} → ${r.total}`);
           break;
         }
         case "test": {
           if (++rolls > MAX_ROLLS) throw new Error("Too many rolls in one macro.");
-          const d20 = rollDie(20);
+          const [d20] = await dice(1, 20);
+          const dr = s.dr + (Number(abilities.penalty?.[s.ability]) || 0); // armor, a heavy load
           const total = d20 + (Number(abilities[s.ability]) || 0);
-          vars[s.name] = total >= s.dr ? "passed" : "failed";
+          vars[s.name] = total >= dr ? "passed" : "failed";
           vars[s.name + "_roll"] = total;
-          detail(`${s.name}: d20 [${d20}] + ${s.ability} ${Number(abilities[s.ability]) || 0} = ${total} vs DR ${s.dr} → ${vars[s.name]}`);
+          detail(`${s.name}: d20 [${d20}] + ${s.ability} ${Number(abilities[s.ability]) || 0} = ${total} vs DR ${dr} → ${vars[s.name]}`);
           break;
         }
         case "pick": {
@@ -308,12 +304,12 @@ function runMacro(prog, abilities) {
           break;
         }
         case "if":
-          run(check(s.cond, vars) ? s.then : s.else);
+          await run(check(s.cond, vars) ? s.then : s.else);
           break;
       }
     }
   };
-  run(prog);
+  await run(prog);
   return { lines, details };
 }
 

@@ -11,6 +11,7 @@ const T = require("./triggers.js");
 const Mac = require("./macros.js");
 const Imp = require("./sheet_import.js");
 const { Library } = require("./library.js");
+const Systems = require("./systems.js");
 
 const MODULE_EVENT = "module.foundry3d";
 const configPath = path.join(__dirname, "config.json");
@@ -48,6 +49,8 @@ if (process.env.FOUNDRY3D_CHILD) {
 // ---------- Foundry side ----------
 
 let page = null;
+let gameSystem = { id: "", title: "", can: [] }; // the rules module in use; can = the rules it has
+let initiative = "party"; // or "individual": the GM's choice for the next fight
 
 async function startFoundry() {
   const { chromium } = require("playwright");
@@ -152,9 +155,10 @@ async function startFoundry() {
       "The 'foundry3d' module is not enabled in this world. Install it (see README) and enable it under Manage Modules."
     );
   }
-  if (s.systemId !== "morkborg") {
-    console.warn("Warning: this world uses '" + s.systemId + "', not Mörk Borg (morkborg).");
-  }
+  // The rules of the world's game system: systems/<system id>/ (systems.js).
+  gameSystem = await Systems.start(page, s.systemId, config.lightRules ? { rules: { light: config.lightRules } } : {});
+  await page.evaluate(F.installCards);
+  initiative = await page.evaluate(F.initiativeMode, {});
 
   // Listen for the clients' messages and for players connecting or leaving.
   await page.evaluate((event) => {
@@ -255,7 +259,6 @@ const ENEMY_TYPES = {
   "skeleton-rogue": { name: "Skeleton Rogue", hp: 6, armor: "", attack: "Dagger d4", morale: 12 },
   "skeleton-mage": { name: "Skeleton Mage", hp: 5, armor: "", attack: "Grave bolt d6", morale: 12 },
 };
-const ATTACK_DR = 12; // Mörk Borg's default difficulty for attacks
 
 // The torch players light and douse themselves: radii in grid squares. Editable data:
 // put "torch": {...} in config.json to change it. A light set on a token in Foundry
@@ -268,16 +271,6 @@ const TORCH = (() => {
   return { bright, dim: Math.max(bright, radius(t.dim, 4), 0.5), color: "#" + (/^[0-9a-f]{6}$/i.test(color) ? color : "ffa04a") };
 })();
 
-// Light rules: DR changes for attacks, by who can see whom. Editable data:
-// put "lightRules": {...} in config.json to change them (0 turns one off).
-// Modules can also change the result in Foundry's "foundry3d.lightCheck" hook.
-const LIGHT_RULES = {
-  targetUnseen: 2,    // the attacker can't see the target (it's dark there, no darkvision): harder
-  attackerUnseen: -2, // the target can't see the attacker: easier
-  attackerInDark: 0,  // the attacker stands in darkness
-  targetInDark: 0,    // the target stands in darkness
-  ...(config.lightRules && typeof config.lightRules === "object" ? config.lightRules : {}),
-};
 const LIGHT_NAMES = ["dark", "dim", "bright"];
 
 // Who is lit and who sees whom. raw comes from the client that saw the scene:
@@ -298,20 +291,10 @@ function lightInfo(raw, attackerVision, targetVision, lighting) {
   };
   const aSees = sees(attackerVision, b);
   const bSees = sees(targetVision, a);
-  let drMod = 0;
-  const notes = [];
-  const add = (key, text) => {
-    const m = Number(LIGHT_RULES[key]) || 0;
-    if (m) { drMod += m; notes.push(`${text} (DR ${m > 0 ? "+" : ""}${m})`); }
-  };
-  if (!aSees) add("targetUnseen", "can't see the target");
-  if (!bSees) add("attackerUnseen", "unseen by the target");
-  if (a === 0) add("attackerInDark", "attacker in darkness");
-  if (b === 0) add("targetInDark", "target in darkness");
   return {
     lighting, los, distance: Math.round(dist * 100) / 100,
     attacker: { light: LIGHT_NAMES[a], sees: aSees }, target: { light: LIGHT_NAMES[b], sees: bSees },
-    drMod, note: notes.length ? "Light: " + notes.join(", ") : "",
+    drMod: 0, note: "", // filled in by the game system's rules (their light())
   };
 }
 const MAX_ENEMIES_PER_REQUEST = 50;
@@ -1217,6 +1200,7 @@ async function handle(from, msg) {
     switch (msg.type) {
       case "join": {
         const info = await foundry(F.userInfo, { userId: from });
+        send({ to: from, type: "system", id: gameSystem.id, title: gameSystem.title, can: gameSystem.can, initiative });
         if (info.isGM) {
           // Gamemaster users get the DM layer: no character or token.
           dms.set(from, { name: info.name });
@@ -1534,7 +1518,7 @@ async function handle(from, msg) {
             sceneId: s.sceneId,
             actorId: s.actorId,
             targetId,
-            dr: ATTACK_DR,
+            itemId: String(msg.itemId || ""),
             facing: Number.isFinite(facing) ? Math.round(facing * 100) / 100 : null,
             light: lightInfo(msg.light, s.vision, await foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: targetId }).catch(() => null), stateNow(s.scene).lighting),
           });
@@ -1551,6 +1535,9 @@ async function handle(from, msg) {
         if (attackLog.size > 50) attackLog.delete(attackLog.keys().next().value);
         console.log(`${s.character.name} attacks ${r.targetName}: ${r.hit ? "hit for " + r.damage : "miss"}`);
         send({ to: "all", type: "attack-result", scene: s.scene, attackId, attackerId: s.ownerId || from, attackerName: s.character.name, ...r });
+        // Their sheet: the attack may have used up ammo.
+        const sheet = await foundry(F.sheetData, { actorId: s.actorId }).catch(() => null);
+        if (sheet) for (const to of new Set([from, s.ownerId || from])) send({ to, type: "sheet", sheet });
         break;
       }
       case "torch": {
@@ -1607,6 +1594,10 @@ async function handle(from, msg) {
           kind: String(a.kind || ""),
           itemId: a.itemId ? String(a.itemId) : null,
           delta: Number(a.delta) || 0,
+          ammoId: String(a.ammoId || ""),
+          length: String(a.length || ""), food: String(a.food || ""), infected: a.infected === true, // a rest
+          // Who it is aimed at: the enemy they clicked.
+          targetName: msg.targetId ? (await shownEnemies(s.scene)).find((en) => en.id === String(msg.targetId))?.name || "" : "",
         };
         let result;
         try {
@@ -1622,6 +1613,15 @@ async function handle(from, msg) {
       case "turn-start": {
         requireDm(from);
         await startTurnMode(sceneOf(msg), "DM");
+        break;
+      }
+      case "initiative-mode": {
+        // Counts from the next fight on.
+        requireDm(from);
+        initiative = await foundry(F.initiativeMode, { mode: msg.mode === "individual" ? "individual" : "party" });
+        for (const id of dms.keys()) {
+          send({ to: id, type: "system", id: gameSystem.id, title: gameSystem.title, can: gameSystem.can, initiative });
+        }
         break;
       }
       case "turn-stop": {
@@ -2088,7 +2088,7 @@ async function handle(from, msg) {
         const p = Mac.parseMacro(m.script);
         if (!p.ok) throw new Error(`Macro "${m.name}" has errors: ${p.errors[0]}`);
         const abilities = await foundry(F.actorAbilities, actorRef(s));
-        const r = Mac.runMacro(p.prog, abilities);
+        const r = await Mac.runMacro(p.prog, abilities, (count, sides) => foundry(F.rollDice, { count, sides }));
         await foundry(F.macroChat, { ...actorRef(s), title: `${s.character.name}: ${m.name}`, lines: r.lines, details: r.details });
         send({ to: "all", type: "macro-result", userId: from, name: s.character.name, macro: m.name, lines: r.lines });
         break;
@@ -2305,10 +2305,21 @@ async function handle(from, msg) {
         send({ to: from, type: "enemy-sheet", sheet });
         break;
       }
-      case "enemy-morale": {
+      case "enemy-morale":
+      case "enemy-reaction": {
         requireDm(from);
-        const r = await foundry(F.enemyMorale, { sceneId: syncSceneId, id: String(msg.id || "") });
-        send({ to: from, type: "orders-done", notes: [r.text] });
+        if (!msg.id) throw new Error("Select a creature first.");
+        const rule = msg.type === "enemy-morale" ? "morale" : "reaction";
+        const r = await foundry(F.runRule, { rule, sceneId: syncSceneId, id: String(msg.id) });
+        send({ to: from, type: "orders-done", notes: [r.text.replace(/\n/g, ", ")] });
+        break;
+      }
+      case "misery": {
+        // For the whole table: everyone sees it.
+        requireDm(from);
+        const r = await foundry(F.runRule, { rule: "misery" });
+        send({ to: "all", type: "macro-result", userId: from, name: "GM", macro: "Miseries", lines: r.text.split("\n") });
+        send({ to: from, type: "orders-done", notes: [r.text.replace(/\n/g, ", ")] });
         break;
       }
       case "attack-undo": {
@@ -2582,9 +2593,8 @@ async function enemyAttack(sc, id, name, at, targetUserId, notes, rawLight) {
   const facing = Math.round(Math.atan2(-(pos.x - at.x), -(pos.z - at.z)) * 100) / 100;
   let r;
   try {
-    // Light from the attacker's side; the player's defence gets the opposite change.
+    // Light from the attacker's side; the rules turn it round for the defender.
     const info = lightInfo(rawLight, await foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: id }).catch(() => null), s.vision, sc.lighting);
-    info.drMod = -info.drMod;
     r = await foundry(F.enemyAttack, { sceneId: syncSceneId, enemyId: id, actorId: s.actorId, facing, light: info });
   } catch (e) {
     if (mine) mine.attacked = false; // no roll was made
@@ -2606,6 +2616,7 @@ async function enemyAttack(sc, id, name, at, targetUserId, notes, rawLight) {
 // Read whose turn it is from Foundry and set it up. Skips dead enemies and
 // characters the GM removed; a disconnected player's turn waits for the GM.
 async function beginTurn(turn) {
+  let rounds = 0;
   for (let guard = 0; guard < 100; guard++) {
     const st = await foundry(F.combatState, { combatId: turn.combatId });
     if (!st || !st.current) throw new Error("Turn-based mode has ended in Foundry.");
@@ -2638,9 +2649,29 @@ async function beginTurn(turn) {
       if (turn.player && s.away) tellAwayTurn(userId, s);
       return;
     }
-    await foundry(F.combatNext, { combatId: turn.combatId });
+    // A whole round without anyone: stop, don't keep rolling for the next.
+    if ((await stepTurn(turn)) && ++rounds > 1) break;
   }
   throw new Error("Nobody left who can take a turn.");
+}
+
+// On to the next in Foundry's order. True if that starts a new round.
+async function stepTurn(turn) {
+  const r = await foundry(F.combatNext, { combatId: turn.combatId });
+  tellInitiative(turn, r.round, r.text);
+  return r.newRound;
+}
+
+// The roll for which side starts a round, for everyone in the fight and the GMs.
+function tellInitiative(turn, round, text) {
+  if (!text) return;
+  for (const [id, s] of sessions) {
+    if (s.scene !== turn.scene) continue;
+    send({ to: id, type: "macro-result", userId: "", name: "Round " + round, macro: "who starts", lines: text.split("\n") });
+  }
+  for (const id of dms.keys()) {
+    send({ to: id, type: "orders-done", scene: turn.scene, notes: [`Round ${round}: ${text.replace(/\n/g, ", ")}`] });
+  }
 }
 
 // After a failure mid-turn-change, end the mode cleanly instead of hanging.
@@ -2662,10 +2693,11 @@ async function startTurnMode(name, reason) {
     for (const s of here) s.importSnap = null; // no undoing an import mid-fight
     const tokenIds = here.map((s) => s.tokenId)
       .concat((await shownEnemies(name)).filter((e) => !e.dead).map((e) => e.id));
-    const combatId = await foundry(F.combatStart, { sceneId: syncSceneId, tokenIds });
+    const { combatId, text } = await foundry(F.combatStart, { sceneId: syncSceneId, tokenIds, initiative });
     const turn = { scene: name, combatId, spots: new Map() };
     fights.set(name, turn);
     console.log("Turn-based mode started in " + name + " (" + reason + ").");
+    tellInitiative(turn, 1, text);
     await beginTurn(turn).catch((e) => abortTurnMode(turn, e));
   });
 }
@@ -2707,7 +2739,7 @@ async function nextTurn(name, userId, enemyId) {
     // gets their last movement (already on its way) stored for a moment.
     if (turn.player) moveGrace = { userId: turn.player.userId, until: Date.now() + 1500 };
     holdTurn(turn);
-    await foundry(F.combatNext, { combatId: turn.combatId }).catch((e) => abortTurnMode(turn, e));
+    await stepTurn(turn).catch((e) => abortTurnMode(turn, e));
     await beginTurn(turn).catch((e) => abortTurnMode(turn, e));
   });
 }

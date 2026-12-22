@@ -129,7 +129,7 @@ const MOUSE := {
 		"Click a player: pick (for Play as)   Drag an enemy: put it somewhere",
 		"Right click the ground: move there   Right click a player: attack"],
 	"player": ["Mouse: look around",
-		"Click an enemy: attack (aim with the centre mark)"],
+		"Click an enemy: make it your target (aim with the centre mark), then use the sheet or hotbar"],
 }
 
 static var _done := false

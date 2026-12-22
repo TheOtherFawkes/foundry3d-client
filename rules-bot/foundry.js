@@ -292,40 +292,59 @@ async function hideToken({ sceneId, tokenId }) {
   if (token) await token.update({ hidden: true, "flags.foundry3d.player": null });
 }
 
+// Set up once in the page: foundry3dCards(actor, run) runs something of the game
+// system's and returns what it posted in Foundry's chat, as { text, messages }.
+async function installCards() {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const toText = (html) => {
+    const lines = String(html || "").replace(/\s+/g, " ").replace(/<\/(div|p|li|tr|h\d|header|table)>|<br\s*\/?>/gi, "\n");
+    const doc = new DOMParser().parseFromString(lines, "text/html");
+    return doc.body.textContent.split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
+  };
+  globalThis.foundry3dCards = async (actor, run) => {
+    const messages = [];
+    let started = 0;
+    const mine = (m) => {
+      const who = m.speaker?.actor; // none: a table the system drew from
+      return m.author?.id === game.user.id && !m.whisper?.length && (!who || !actor || who === actor.id);
+    };
+    const pre = Hooks.on("preCreateChatMessage", (m) => { if (mine(m)) started++; });
+    const hook = Hooks.on("createChatMessage", (m) => { if (mine(m)) messages.push(m); });
+    const dice3d = game.dice3d; // Dice So Nice can stall the bot's page: off for this
+    if (dice3d) game.dice3d = undefined;
+    try {
+      await run();
+      // The system doesn't wait for its own messages, so they can come a moment later.
+      for (let i = 0; i < 30 && messages.length < Math.max(started, 1); i++) await wait(50);
+      await wait(150);
+    } finally {
+      Hooks.off("preCreateChatMessage", pre);
+      Hooks.off("createChatMessage", hook);
+      if (dice3d) game.dice3d = dice3d;
+    }
+    return { text: messages.map((m) => toText(m.content)).filter(Boolean).join("\n").slice(0, 800), messages };
+  };
+}
+
 async function rollAbility({ actorId, sceneId, tokenId, ability, light }) {
   if (light && typeof light === "object") {
     try { Hooks.callAll("foundry3d.lightCheck", "abilityTest", light); } catch (e) { console.warn("foundry3d.lightCheck hook failed", e); }
   }
+  // Abilities the GM added in the system's settings are tested the system's way too.
+  const custom = game.settings.settings.has("morkborg.additionalAbilities") &&
+    String(game.settings.get("morkborg", "additionalAbilities") || "").split(",").map((n) => n.trim().toLowerCase()).filter(Boolean).includes(ability);
   const allowed = ["strength", "agility", "presence", "toughness"];
-  if (!allowed.includes(ability)) throw new Error("Unknown ability: " + ability);
+  if (!allowed.includes(ability) && !custom) throw new Error("Unknown ability: " + ability);
   // A possessed enemy is an unlinked token: its own copy of the actor.
   const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
   if (!actor) throw new Error("Character not found in Foundry.");
 
   // Use the Mörk Borg system's own ability test when it is there.
-  const fnName = "test" + ability[0].toUpperCase() + ability.slice(1);
-  const startedAt = Date.now();
-
+  const fnName = custom ? "testCustomAbility" : "test" + ability[0].toUpperCase() + ability.slice(1);
   if (typeof game.exporter?.[fnName] === "function") {
-    await game.exporter[fnName](actor);
-    // The system posts its result as a chat message; read the roll back from it.
-    const msg = game.messages.contents
-      .filter(
-        (m) =>
-          m.author?.id === game.user.id &&
-          m.speaker?.actor === actor.id &&
-          m.timestamp >= startedAt - 1000 &&
-          m.rolls?.length
-      )
-      .pop();
-    const roll = msg?.rolls?.[0];
-    if (msg && light) await msg.setFlag("foundry3d", "light", light).catch(() => {});
-    return {
-      ability,
-      total: roll ? roll.total : null,
-      formula: roll ? roll.formula : "1d20 + " + ability,
-      usedSystem: true,
-    };
+    const { text, messages } = await globalThis.foundry3dCards(actor, () => game.exporter[fnName](actor, ability));
+    if (messages[0] && light) await messages[0].setFlag("foundry3d", "light", light).catch(() => {});
+    return { ability, total: null, formula: "1d20 + " + ability, text, usedSystem: true };
   }
 
   // Fallback: same formula the system uses, posted to chat.
@@ -627,66 +646,24 @@ async function enemyAdjustHp({ sceneId, id, delta }) {
   return { id, hp: value, maxHp: max, dead: value <= 0 };
 }
 
-// An enemy attacks a player. Mörk Borg: the player defends, d20 + Agility
-// against DR 12 (+ their armour's defence modifier). A failed defence takes the
-// creature's attack die (its "attack" text, such as "Claws d6"), less the armour's
-// die; a 1 doubles the damage, a 20 always defends.
+// An enemy attacks a player: the game system's own rules (systems/<id>/rules.js) roll it.
 async function enemyAttack({ sceneId, enemyId, actorId, facing, light }) {
-  // Light: the bot worked out who is lit and who sees whom (from the 3D scene).
-  // Modules and macros may read or change it (e.g. info.drMod) in this hook;
-  // it is also kept on the chat message as flags.foundry3d.light.
-  if (light && typeof light === "object") {
-    try { Hooks.callAll("foundry3d.lightCheck", "enemyAttack", light); } catch (e) { console.warn("foundry3d.lightCheck hook failed", e); }
-  }
-  const lightMod = light && Number.isFinite(Number(light.drMod)) ? Math.max(-10, Math.min(10, Math.round(Number(light.drMod)))) : 0;
-  const lightNote = light && light.note ? `<p><i>${String(light.note).replace(/[<>&]/g, "")}</i></p>` : "";
-
-  const scene = game.scenes.get(sceneId);
-  const t = scene?.tokens.get(enemyId);
+  const rules = globalThis.foundry3dRules;
+  if (!rules?.defend) throw new Error("There are no attack rules for this game system.");
+  const t = game.scenes.get(sceneId)?.tokens.get(enemyId);
   if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
   const actor = game.actors.get(actorId);
   if (!actor) throw new Error("Character not found in Foundry.");
-  const hpBefore = Number(actor.system?.hp?.value ?? 0);
-  const armor = actor.items.find((i) => i.type === "armor" && i.system?.equipped);
-  const tiers = CONFIG.MB?.armorTiers || {};
-  const maxTier = Number(armor?.system?.tier?.max ?? 0);
-  const tier = Number(armor?.system?.tier?.value ?? 0);
-  const dr = 12 + Number(tiers[maxTier]?.defenseModifier || 0) + lightMod;
-  const defend = new Roll("d20+@abilities.agility.value", actor.getRollData());
-  await defend.evaluate();
-  const d20 = defend.terms[0].results[0].result;
-  const fumble = d20 === 1;
-  const crit = d20 === 20;
-  const hit = fumble || (!crit && defend.total < dr);
-  const attackText = String(t.actor?.system?.attack || "");
-  const die = /(\d*d\d+(?:\s*[+-]\s*\d+)?)/i.exec(attackText)?.[1]?.replace(/\s/g, "") || "d4";
-  let damageRoll = null, armorRoll = null, damage = 0;
-  if (hit) {
-    damageRoll = new Roll(fumble ? `(${die}) * 2` : die);
-    await damageRoll.evaluate();
-    damage = Math.max(damageRoll.total, 0);
-    const reduce = String(tiers[tier]?.damageReductionDie || "0").trim();
-    if (/^\d*d[1-9]\d*$/i.test(reduce)) {
-      armorRoll = new Roll(/^d/i.test(reduce) ? "1" + reduce : reduce);
-      await armorRoll.evaluate();
-      damage = Math.max(damage - armorRoll.total, 0);
-    }
+  // Light: the bot worked out who is lit and who sees whom (from the 3D scene), the
+  // rules what that changes. Foundry modules may read or change it in this hook;
+  // it is also kept on the chat message as flags.foundry3d.light.
+  if (light && typeof light === "object") {
+    rules.light?.(light, "enemyAttack");
+    try { Hooks.callAll("foundry3d.lightCheck", "enemyAttack", light); } catch (e) { console.warn("foundry3d.lightCheck hook failed", e); }
   }
-  const hp = hpBefore - damage; // Mörk Borg lets HP go below 0
-  if (damage > 0) await actor.update({ "system.hp.value": hp });
+  const r = await rules.defend({ actor, attacker: t.actor, attackerName: t.name, light });
   if (Number.isFinite(facing)) await t.update({ "flags.foundry3d.rot": facing });
-  const outcome = !hit ? (crit ? "Critical defence!" : "Defended") : fumble ? "Fumble! Double damage" : "Hit";
-  const lines = [
-    `<p><b>${t.name}</b> attacks <b>${actor.name}</b>${attackText ? " (" + attackText + ")" : ""} (3D client)</p>`,
-    `<p>Defence: ${defend.total} vs DR ${dr}: ${outcome}</p>`,
-    hit ? `<p>Damage ${damageRoll.total}${armorRoll ? " − armour " + armorRoll.total : ""} = <b>${damage}</b></p>` : "",
-  ];
-  await ChatMessage.create({ content: lines.join("") + lightNote, rolls: [defend, damageRoll, armorRoll].filter(Boolean),
-    flags: light ? { foundry3d: { light } } : {} });
-  return {
-    attackerName: t.name, targetName: actor.name, attack: attackText, hit, crit, fumble, damage,
-    defend: defend.total, dr, hp, hpBefore, maxHp: Number(actor.system?.hp?.max ?? 0), dead: hp <= 0,
-  };
+  return { attackerName: t.name, targetName: actor.name, ...r };
 }
 
 async function actorAdjustHp({ actorId, delta }) {
@@ -711,18 +688,18 @@ async function enemySheet({ sceneId, id }) {
   };
 }
 
-// Mörk Borg morale: 2d6 above the creature's morale and it flees or surrenders.
-async function enemyMorale({ sceneId, id }) {
-  const t = game.scenes.get(sceneId)?.tokens.get(id);
-  if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
-  const morale = Number(t.actor?.system?.morale);
-  if (!Number.isFinite(morale)) return { text: `${t.name} has no morale number in Foundry.`, breaks: false };
-  const roll = new Roll("2d6");
-  await roll.evaluate();
-  const breaks = roll.total > morale;
-  const text = `${t.name} morale: ${roll.total} vs ${morale}: ` + (breaks ? "it flees or surrenders!" : "it keeps fighting.");
-  await ChatMessage.create({ content: `<p>${text}</p>`, rolls: [roll], whisper: game.users.filter((u) => u.isGM).map((u) => u.id) });
-  return { text, breaks };
+// Runs one of the system's rules (systems/<id>/rules.js) for the GM: on a creature
+// (sceneId + id), on a fight (combatId), or on nothing in particular.
+async function runRule({ rule, sceneId, id, combatId }) {
+  const run = globalThis.foundry3dRules?.[rule];
+  if (!run) throw new Error("There is no such rule for this game system.");
+  let actor = null;
+  if (id) {
+    const t = game.scenes.get(sceneId)?.tokens.get(id);
+    if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
+    actor = t.actor;
+  }
+  return run({ actor, combat: combatId ? game.combats.get(combatId) : null });
 }
 
 async function enemySetHp({ sceneId, id, hp, max: most = null }) {
@@ -780,134 +757,51 @@ async function enemySetHeight({ sceneId, id, h }) {
 
 // ---------- Attacks ----------
 
-// A player attacks an enemy, by Mörk Borg's rules as the system's own automated
-// attack does them: d20 + Strength (melee) or Presence (ranged) against DR 12;
-// natural 1 (or the weapon's fumble number) misses, 20 (or its crit number) hits
-// for double damage; the target's armor die is subtracted from the damage.
-// The rolls go to Foundry's chat with the system's own attack card when possible.
-async function attack({ sceneId, actorId, targetId, dr, facing, light }) {
-  // Light: the bot worked out who is lit and who sees whom (from the 3D scene).
-  // Modules and macros may read or change it (e.g. info.drMod) in this hook;
-  // it is also kept on the chat message as flags.foundry3d.light.
-  if (light && typeof light === "object") {
-    try { Hooks.callAll("foundry3d.lightCheck", "attack", light); } catch (e) { console.warn("foundry3d.lightCheck hook failed", e); }
-  }
-  const lightMod = light && Number.isFinite(Number(light.drMod)) ? Math.max(-10, Math.min(10, Math.round(Number(light.drMod)))) : 0;
-  const lightNote = light && light.note ? `<p><i>${String(light.note).replace(/[<>&]/g, "")}</i></p>` : "";
-  dr = dr + lightMod;
+// A player attacks an enemy: the game system's own rules (systems/<id>/rules.js) roll it.
+async function attack({ sceneId, actorId, targetId, itemId, facing, light }) {
+  const rules = globalThis.foundry3dRules;
+  if (!rules?.attack) throw new Error("There are no attack rules for this game system.");
   const actor = game.actors.get(actorId);
   if (!actor) throw new Error("Character not found in Foundry.");
-  const scene = game.scenes.get(sceneId);
-  const target = scene?.tokens.get(targetId);
+  const target = game.scenes.get(sceneId)?.tokens.get(targetId);
   if (!target || !target.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
-  const hpBefore = Number(target.actor?.system?.hp?.value ?? 0);
-  if (hpBefore <= 0) throw new Error(target.name + " is already dead.");
-
-  // The weapon they fight with: the equipped one, else the first they carry.
-  const weapons = actor.items.filter((i) => i.type === "weapon");
-  const weapon = weapons.find((w) => w.system?.equipped) || weapons[0] || null;
-  const ranged = weapon?.system?.weaponType === "ranged";
-  const ability = ranged ? "presence" : "strength";
-  // Unarmed: d2. Only plain dice such as "d6" or "2d4+1" are rolled.
-  let damageDie = String(weapon?.system?.damageDie || "1d2").replace(/\s/g, "");
-  if (!/^\d{0,2}d(2|3|4|6|8|10|12|20)([+-]\d{1,2})?$/i.test(damageDie)) damageDie = "1d4";
-  const attackRoll = new Roll(`d20+@abilities.${ability}.value`, actor.getRollData());
-  await attackRoll.evaluate();
-  const d20 = attackRoll.terms[0].results[0].result;
-  const fumble = d20 <= Number(weapon?.system?.fumbleOn ?? 1);
-  const crit = d20 >= Number(weapon?.system?.critOn ?? 20);
-  const hit = !fumble && (crit || attackRoll.total >= dr);
-
-  let damageRoll = null;
-  let armorRoll = null;
-  let damage = 0;
-  if (hit) {
-    damageRoll = new Roll(crit ? `(${damageDie}) * 2` : damageDie);
-    await damageRoll.evaluate();
-    damage = damageRoll.total;
-    // Creature armor is free text such as "-d2" or "d4": use its die.
-    const m = /d(\d+)/i.exec(String(target.actor?.system?.armor || ""));
-    if (m) {
-      armorRoll = new Roll("1d" + m[1]);
-      await armorRoll.evaluate();
-      damage = Math.max(damage - armorRoll.total, 0);
-    }
+  if (light && typeof light === "object") { // see enemyAttack
+    rules.light?.(light, "attack");
+    try { Hooks.callAll("foundry3d.lightCheck", "attack", light); } catch (e) { console.warn("foundry3d.lightCheck hook failed", e); }
   }
-  const hp = Math.max(hpBefore - damage, 0);
-  if (damage > 0) await target.actor.update({ "system.hp.value": hp });
+  const r = await rules.attack({ actor, itemId, target: target.actor, targetName: target.name, light });
   if (Number.isFinite(facing)) await target.update({ "flags.foundry3d.rot": facing });
-
-  const outcome = hit ? (crit ? "Critical hit!" : "Hit") : fumble ? "Fumble!" : "Miss";
-  const rolls = [attackRoll, damageRoll, armorRoll].filter(Boolean);
-  const versus = `<p><b>${actor.name}</b> attacks <b>${target.name}</b>` +
-    ` with ${weapon ? weapon.name : "bare hands"} (3D client)</p>`;
-  let content = null;
-  try {
-    const i18n = (k) => game.i18n.localize(k);
-    content = await foundry.applications.handlebars.renderTemplate(
-      "systems/morkborg/templates/chat/attack-roll-card.hbs",
-      {
-        actor,
-        attackDR: dr,
-        attackFormula: `1d20 + ${i18n(ranged ? "MB.AbilityPresenceAbbrev" : "MB.AbilityStrengthAbbrev")}`,
-        attackRoll,
-        attackOutcome: hit ? i18n(crit ? "MB.AttackCritText" : "MB.Hit") : i18n(fumble ? "MB.AttackFumbleText" : "MB.Miss"),
-        damageRoll,
-        items: weapon ? [weapon] : [],
-        takeDamage: hit ? `${i18n("MB.Inflict")} ${damage} ${i18n("MB.Damage")}` : null,
-        targetArmorRoll: armorRoll,
-        weaponTypeKey: ranged ? "MB.WeaponTypeRanged" : "MB.WeaponTypeMelee",
-      }
-    );
-  } catch {
-    content = null; // not the Mörk Borg system, or its card changed: plain text instead
-  }
-  if (!content) {
-    content = `<p>Attack ${attackRoll.total} vs DR ${dr}: <b>${outcome}</b>` +
-      (hit ? `<br>Damage ${damage}` + (armorRoll ? ` (armor -${armorRoll.total})` : "") : "") + "</p>";
-  }
-  await ChatMessage.create({
-    content: versus + content + `<p>${target.name}: ${hp} HP left${hp <= 0 ? " (dead)" : ""}</p>` + lightNote,
-    rolls,
-    speaker: ChatMessage.getSpeaker({ actor }),
-    flags: light ? { foundry3d: { light } } : {},
-  });
-
-  return {
-    targetId,
-    targetName: target.name,
-    weapon: weapon ? weapon.name : "Fists",
-    ranged,
-    total: attackRoll.total,
-    dr,
-    hit,
-    crit,
-    fumble,
-    damage,
-    hpBefore,
-    hp,
-    maxHp: Number(target.actor?.system?.hp?.max ?? 0),
-    dead: hp <= 0,
-  };
+  return { targetId, targetName: target.name, ...r };
 }
 
 // ---------- Turn-based mode (Foundry's combat tracker keeps the order) ----------
 
 // Start a combat on the sync scene with these tokens, roll initiative with the
 // system's own formula (Mörk Borg: 1d6 + Agility) and begin round 1.
-async function combatStart({ sceneId, tokenIds }) {
+async function combatStart({ sceneId, tokenIds, initiative }) {
   const scene = game.scenes.get(sceneId);
   if (!scene) throw new Error("The sync scene is missing in Foundry.");
   const tokens = tokenIds.map((id) => scene.tokens.get(id)).filter(Boolean);
   if (tokens.length === 0) throw new Error("Nobody to take turns: no players or enemies here.");
-  const combat = await Combat.create({ scene: scene.id, active: true });
+  // How this fight decides who goes when: "party" or "individual" (initiativeMode).
+  const combat = await Combat.create({ scene: scene.id, active: true, flags: { foundry3d: { initiative } } });
   await combat.createEmbeddedDocuments(
     "Combatant",
     tokens.map((t) => ({ tokenId: t.id, sceneId: scene.id, actorId: t.actorId, hidden: false }))
   );
-  await combat.rollAll();
+  const rules = globalThis.foundry3dRules || {};
+  const own = initiative === "individual" ? rules.individualInitiative?.() : null;
+  await combat.rollAll(own ? { formula: own } : {});
   await combat.startCombat();
-  return combat.id;
+  const roll = initiative === "party" && rules.partyInitiative ? await rules.partyInitiative({ combat }) : null;
+  return { combatId: combat.id, text: roll?.text || "" };
+}
+
+// The GM's choice for the next fights, kept on the bot's own Foundry user.
+// mode: the new choice, or nothing to only read it.
+async function initiativeMode({ mode }) {
+  if (mode) await game.user.setFlag("foundry3d", "initiative", mode === "individual" ? "individual" : "party");
+  return game.user.getFlag("foundry3d", "initiative") === "individual" ? "individual" : "party";
 }
 
 // Whose turn it is, and the order, as plain data.
@@ -923,10 +817,16 @@ async function combatState({ combatId }) {
   };
 }
 
+// Returns { newRound, round, text }: text = the roll for who starts the new round.
 async function combatNext({ combatId }) {
   const combat = game.combats.get(combatId);
   if (!combat) throw new Error("Turn-based mode has ended in Foundry.");
+  const before = combat.round;
   await combat.nextTurn();
+  const newRound = combat.round > before;
+  const rule = combat.getFlag("foundry3d", "initiative") === "party" ? globalThis.foundry3dRules?.partyInitiative : null;
+  const roll = newRound && rule ? await rule({ combat }) : null;
+  return { newRound, round: combat.round, text: roll?.text || "" };
 }
 
 // Add a token (a player who joined mid-fight) at the end of the order.
@@ -937,7 +837,8 @@ async function combatAdd({ combatId, sceneId, tokenId }) {
   const [cb] = await combat.createEmbeddedDocuments("Combatant", [
     { tokenId, sceneId, actorId: t.actorId, hidden: false },
   ]);
-  if (cb) await combat.rollInitiative([cb.id]);
+  const own = combat.getFlag("foundry3d", "initiative") === "individual" ? globalThis.foundry3dRules?.individualInitiative?.() : null;
+  if (cb) await combat.rollInitiative([cb.id], own ? { formula: own } : {});
 }
 
 async function combatEnd({ combatId }) {
@@ -1001,6 +902,7 @@ async function sheetData({ actorId, sceneId, tokenId }) {
   const cls = items.find((i) => i.type === "class");
   const abilities = {};
   for (const k of ["strength", "agility", "presence", "toughness"]) abilities[k] = num(sys.abilities?.[k]?.value);
+  const setting = (key) => (game.settings.settings.has("morkborg." + key) ? game.settings.get("morkborg", key) : null);
   return {
     name: actor.name,
     className: cls ? cls.name : "",
@@ -1010,6 +912,10 @@ async function sheetData({ actorId, sceneId, tokenId }) {
     powers: { value: num(sys.powerUses?.value), max: num(sys.powerUses?.max) },
     silver: num(sys.silver),
     abilities,
+    // Abilities the GM added in the system's settings.
+    moreAbilities: String(setting("additionalAbilities") || "").split(",").map((n) => n.trim()).filter(Boolean).map((name) => ({
+      name, key: name.toLowerCase(), value: num(sys.abilities?.[name.toLowerCase()]?.value),
+    })),
     encumbered: typeof actor.isEncumbered === "function" ? !!actor.isEncumbered() : false,
     weapons: items.filter((i) => i.type === "weapon").map((i) => ({
       id: i.id,
@@ -1017,6 +923,8 @@ async function sheetData({ actorId, sceneId, tokenId }) {
       damage: String(i.system?.damageDie || ""),
       ranged: i.system?.weaponType === "ranged",
       equipped: !!i.system?.equipped,
+      usesAmmo: !!i.system?.usesAmmo && !!setting("trackAmmo"),
+      ammoId: String(i.system?.ammoId || ""),
     })),
     armor: items.filter((i) => i.type === "armor" || i.type === "shield").map((i) => ({
       id: i.id,
@@ -1056,6 +964,7 @@ async function sheetAction({ actorId, sceneId, tokenId, action }) {
   const kind = String(action?.kind || "");
   const item = action?.itemId ? actor.items.get(String(action.itemId)) : null;
   if (action?.itemId && !item) throw new Error("That item is no longer on your sheet.");
+  const at = action?.targetName ? " on " + action.targetName : "";
   const say = (text) =>
     ChatMessage.create({ content: `<p>${text}</p>`, speaker: ChatMessage.getSpeaker({ actor }) });
   const systemModule = async (path) => {
@@ -1093,10 +1002,11 @@ async function sheetAction({ actorId, sceneId, tokenId, action }) {
     }
     case "power": {
       if (Number(actor.system?.powerUses?.value ?? 0) < 1) throw new Error("No powers left today.");
-      if (item) await say(`${actor.name} reads ${item.name}.`);
+      if (item) await say(`${actor.name} reads ${item.name}${at}.`);
       const m = await systemModule("actor/powers.js");
       if (m?.wieldPower) {
-        await m.wieldPower(actor);
+        const card = await globalThis.foundry3dCards(actor, () => m.wieldPower(actor));
+        if (card.text) return { text: (item ? item.name + at + "\n" : "") + card.text };
       } else {
         const roll = new Roll("d20+@abilities.presence.value", actor.getRollData());
         await roll.evaluate();
@@ -1112,21 +1022,39 @@ async function sheetAction({ actorId, sceneId, tokenId, action }) {
       await say(`${actor.name} spends an Omen.`);
       return { text: "Spent an Omen." };
     }
-    case "new-day": {
-      // Omens and power uses for the day, rolled the system's way.
-      const om = await systemModule("actor/omens.js");
-      const pw = await systemModule("actor/powers.js");
-      if (om?.rollOmens) await om.rollOmens(actor);
-      if (pw?.rollPowersPerDay) await pw.rollPowersPerDay(actor);
-      if (!om?.rollOmens && !pw?.rollPowersPerDay) throw new Error("This game system can't roll that here.");
-      return { text: "Rolled Omens and powers for the day." };
+    case "new-day": // an older hotbar's button: a long rest with food
+    case "rest":
+    case "omens":
+    case "broken":
+    case "getBetter": {
+      const rule = globalThis.foundry3dRules?.[kind === "new-day" ? "rest" : kind];
+      if (!rule) throw new Error("There is no such rule for this game system.");
+      const how = kind === "new-day" ? { length: "long", food: "eat", infected: false } : action;
+      return await rule({ actor, length: how.length, food: how.food, infected: !!how.infected });
+    }
+    case "tier": {
+      if (item?.type !== "armor") throw new Error("Pick an armor.");
+      const max = Number(item.system?.tier?.max ?? 0);
+      const v = Math.max(0, Math.min(Number(item.system?.tier?.value ?? 0) + Math.sign(Number(action.delta) || 0), max));
+      await item.update({ "system.tier.value": v });
+      return { text: `${item.name}: tier ${v}/${max}.` };
+    }
+    case "ammo": {
+      if (item?.type !== "weapon") throw new Error("Pick a weapon.");
+      const ammo = action.ammoId ? actor.items.get(String(action.ammoId)) : null;
+      if (action.ammoId && ammo?.type !== "ammo") throw new Error("That ammo is no longer on your sheet.");
+      await item.update({ "system.ammoId": ammo ? ammo.id : "" });
+      return { text: `${item.name}: ${ammo ? "loaded with " + ammo.name : "no ammo picked"}.` };
     }
     case "feat": {
       if (item?.type !== "feat") throw new Error("Pick an ability.");
       const m = await systemModule("actor/feats.js");
       const runs = !!(item.system?.rollFormula || item.system?.rollMacro);
-      if (m?.useFeat && item.system?.rollLabel && runs) await m.useFeat(actor, item.id);
-      else await say(`${actor.name}: ${item.name}`);
+      if (m?.useFeat && item.system?.rollLabel && runs) {
+        if (at) await say(`${actor.name} uses ${item.name}${at}.`);
+        const card = await globalThis.foundry3dCards(actor, () => m.useFeat(actor, item.id));
+        if (card.text) return { text: item.name + at + "\n" + card.text };
+      } else await say(`${actor.name}: ${item.name}${at}`);
       return { text: (runs ? "Used " : "Shown in chat: ") + item.name + "." };
     }
     case "hp": {
@@ -1191,8 +1119,18 @@ async function actorAbilities({ actorId, sceneId, tokenId }) {
   const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
   const a = actor?.system?.abilities || {};
   const out = {};
-  for (const k of ["strength", "agility", "presence", "toughness"]) out[k] = Number(a[k]?.value) || 0;
+  out.penalty = {}; // what armor or a heavy load adds to the DR
+  for (const k of ["strength", "agility", "presence", "toughness"]) {
+    out[k] = Number(a[k]?.value) || 0;
+    out.penalty[k] = actor ? globalThis.foundry3dRules?.testPenalty?.({ actor, ability: k }) || 0 : 0;
+  }
   return out;
+}
+
+// Dice for a macro: the result of each die.
+async function rollDice({ count, sides }) {
+  const roll = await new Roll(`${count}d${sides}`).evaluate();
+  return roll.dice[0].results.map((r) => r.result);
 }
 
 // The macro's result in chat: only its text, with the rolls folded underneath.
@@ -1360,6 +1298,7 @@ async function triggerTest({ actorId, ability, dr, label }) {
   const actor = game.actors.get(actorId);
   if (!actor) throw new Error("Character not found in Foundry.");
   const mod = Number(actor.system?.abilities?.[ability]?.value ?? 0);
+  dr += globalThis.foundry3dRules?.testPenalty?.({ actor, ability }) || 0; // armor, a heavy load
   const roll = await new Roll("1d20 + @mod", { mod }).evaluate();
   const passed = roll.total >= dr;
   const name = ability[0].toUpperCase() + ability.slice(1);
@@ -1712,6 +1651,7 @@ module.exports = {
   combatNext,
   combatAdd,
   combatEnd,
+  initiativeMode,
   actorSnapshot,
   actorRestore,
   tokenPosition,
@@ -1741,6 +1681,7 @@ module.exports = {
   hideToken,
   toggleTorch,
   rollAbility,
+  installCards,
   checkSession,
   disableCanvas,
   userInfo,
@@ -1753,7 +1694,8 @@ module.exports = {
   enemyAttack,
   actorAdjustHp,
   enemySheet,
-  enemyMorale,
+  runRule,
+  rollDice,
   saveScene,
   loadScene,
   scenePath,

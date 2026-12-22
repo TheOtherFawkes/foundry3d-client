@@ -1,0 +1,13 @@
+{
+  "attackDR": 12,
+  "defendDR": 12,
+  "unarmedDie": "1d2",
+  "creatureAttackDie": "1d4",
+  "individualInitiative": "1d20 + @abilities.agility.value",
+  "light": {
+    "targetUnseen": 2,
+    "attackerUnseen": -2,
+    "attackerInDark": 0,
+    "targetInDark": 0
+  }
+}

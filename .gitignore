@@ -28,3 +28,4 @@ rules-bot/import/
 .cc-writes/
 rules-bot/library-uploaded.json
 rules-bot/library-catalog-cache.json
+rules-bot/systems-local/

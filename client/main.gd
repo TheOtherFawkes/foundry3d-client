@@ -188,8 +188,9 @@ var grid_floor: MeshInstance3D # the endless grid under every scene
 var camera: Camera3D
 var others := {}               # user id -> {node, from, to, yaw_from, yaw_to, t, queue, hold, last_path}
 var enemies := {}              # token id -> {node, name, kind, target, rot, hp, max_hp, dead}
-var weapon := {"name": "Fists", "ranged": false}  # what we attack with (from the rules bot)
+var my_target := ""           # the enemy we clicked: what the sheet's Attack buttons aim at
 var attack_wait := 0.0         # > 0 while an attack is on its way or cooling down
+var can_attack := true         # the game system has attack rules (bot "system")
 
 # Turn-based mode (the rules bot runs it through Foundry's combat tracker)
 var turn_active := false
@@ -956,9 +957,7 @@ func _setup_player(c: Dictionary, pos: Dictionary, hotbar: String, light) -> voi
 		int(a.get("strength", 0)), int(a.get("agility", 0)),
 		int(a.get("presence", 0)), int(a.get("toughness", 0))]
 	token_label.text = str(c.get("name", ""))
-	var w = c.get("weapon")
-	if w is Dictionary:
-		weapon = {"name": str(w.get("name", "Fists")), "ranged": bool(w.get("ranged", false))}
+	my_target = ""
 	token.position = Vector3(float(pos.get("x", 0.0)), float(pos.get("y", 0.0)), float(pos.get("z", 0.0)))
 	token.rotation.y = 0.0
 	view.fx.set_carried("me", token, light)
@@ -1208,6 +1207,13 @@ func _on_module_message(msg: Dictionary) -> void:
 								if pl is Dictionary:
 									everyone[str(pl.get("userId", ""))] = {"name": str(pl.get("name", "?"))}
 						dm.content.others = everyone
+		"system":
+			# Which rules the bot has for the world's game system.
+			var rule_names: Array = msg["can"] if msg.get("can") is Array else []
+			can_attack = rule_names.has("attack")
+			dm.set_rules(rule_names)
+			dm.set_initiative(str(msg.get("initiative", "party")))
+			sheet.rules = rule_names
 		"attack-result":
 			if joined:
 				_on_attack_result(msg)
@@ -1245,6 +1251,9 @@ func _on_module_message(msg: Dictionary) -> void:
 				_fetch_scene(msg)
 		"roll":
 			if not _playing():
+				return
+			if str(msg.get("text", "")) != "":
+				roll_label.text = str(msg["text"])  # Foundry's own result card
 				return
 			var total = msg.get("total")
 			var result := "see Foundry chat" if total == null else str(int(total))
@@ -2485,10 +2494,12 @@ func _close_npc_edit() -> void:
 # Players see only the name; the DM also sees HP.
 func _label_enemy(en: Dictionary) -> void:
 	var label: Label3D = en["node"].label
-	label.text = str(en["name"])
+	# Our target stands out by its label.
+	var mine := _playing() and is_same(en, enemies.get(my_target))
+	label.text = ("> %s <" if mine else "%s") % str(en["name"])
 	if is_dm:
 		label.text += "\n%d/%d HP" % [int(en["hp"]), int(en["max_hp"])]
-	label.modulate = Color(0.6, 0.6, 0.6) if en["dead"] else Color(1, 0.75, 0.7)
+	label.modulate = Color(0.6, 0.6, 0.6) if en["dead"] else Color(1, 0.9, 0.2) if mine else Color(1, 0.75, 0.7)
 
 
 # Enemies glide to where the rules bot says they are, then face their facing.
@@ -2644,7 +2655,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		var id := _enemy_at(at)
 		if id != "":
-			_try_attack(id)
+			_set_target(id)
 			get_viewport().set_input_as_handled()
 
 
@@ -2795,7 +2806,30 @@ func _try_attack_player(uid: String) -> void:
 	_send({"type": "attack", "targetUserId": uid, "light": light_pair(me, them)})
 
 
-func _try_attack(id: String) -> void:
+# A click on an enemy only picks it. Clicking it again lets it go.
+func _set_target(id: String) -> void:
+	my_target = "" if id == my_target else id
+	for en in enemies.values():
+		_label_enemy(en)
+	roll_label.text = "No target." if my_target == "" else "Target: %s" % str(enemies[id]["name"])
+
+
+# A weapon's Attack button on the sheet or the hotbar. item_id "" = fists.
+func _try_attack(item_id: String) -> void:
+	if possessing and possess_enemy:
+		roll_label.text = "Click a player to attack."
+		return
+	if not can_attack:
+		roll_label.text = "There are no attack rules for this game system."
+		return
+	if not enemies.has(my_target):
+		roll_label.text = "Click an enemy first: that is your target."
+		return
+	var id := my_target
+	var w := {"name": "Fists", "ranged": false}
+	for i in sheet.data.get("weapons", []):
+		if item_id != "" and str(i.get("id", "")) == item_id:
+			w = i
 	var en: Dictionary = enemies[id]
 	if en["dead"]:
 		roll_label.text = str(en["name"]) + " is already dead."
@@ -2810,9 +2844,9 @@ func _try_attack(id: String) -> void:
 		return
 	var me := token.position
 	var them: Vector3 = (en["node"] as Node3D).position
-	var reach := RANGED_REACH if weapon["ranged"] else MELEE_REACH
+	var reach := RANGED_REACH if bool(w.get("ranged", false)) else MELEE_REACH
 	if Vector2(me.x, me.z).distance_to(Vector2(them.x, them.z)) > reach:
-		roll_label.text = "Too far away. Get closer to attack with your %s." % weapon["name"]
+		roll_label.text = "Too far away. Get closer to attack with your %s." % str(w.get("name", "weapon"))
 		return
 	if view.blocks_line(me, them):
 		roll_label.text = "A wall is in the way."
@@ -2820,7 +2854,7 @@ func _try_attack(id: String) -> void:
 	attack_wait = 5.0  # until the result arrives (or an error)
 	roll_label.text = "Attacking %s ..." % en["name"]
 	# The enemy turns to face us.
-	_send({"type": "attack", "targetId": id, "facing": atan2(-(me.x - them.x), -(me.z - them.z)),
+	_send({"type": "attack", "targetId": id, "itemId": item_id, "facing": atan2(-(me.x - them.x), -(me.z - them.z)),
 		"light": light_pair(me, them)})
 
 
@@ -2852,11 +2886,9 @@ func _on_attack_result(msg: Dictionary) -> void:
 		if turn_active and my_turn:
 			turn_attacked = true
 			_update_turn_label()
-		var outcome := "Miss"
-		if bool(msg.get("fumble", false)):
-			outcome = "Fumble! Miss"
-		elif hit:
-			outcome = ("Critical hit! " if bool(msg.get("crit", false)) else "Hit! ") + "%d damage" % damage
+		var outcome := str(msg.get("outcome", "Hit" if hit else "Miss"))  # the game system's own words
+		if hit:
+			outcome += "\n%d damage" % damage
 		roll_label.text = "Attack %s with %s: %d vs DR %d\n%s%s" % [
 			msg.get("targetName", "?"), msg.get("weapon", "?"), int(msg.get("total", 0)),
 			int(msg.get("dr", 12)), outcome, ("\n%s is dead!" % msg.get("targetName", "")) if dead else ""]
@@ -2940,11 +2972,9 @@ func _on_enemy_attack(msg: Dictionary) -> void:
 		en["rot"] = atan2(-d.x, -d.z)
 		enode.play_action("1H_Melee_Attack_Chop")
 	if uid == link.user_id:
-		var outcome := "you defend" if not hit else "you take %d damage (HP %d)" % [damage, int(msg.get("hp", 0))]
-		if bool(msg.get("crit", false)):
-			outcome = "critical defence!"
-		elif bool(msg.get("fumble", false)):
-			outcome = "fumble! You take %d damage (HP %d)" % [damage, int(msg.get("hp", 0))]
+		var outcome := str(msg.get("outcome", "Hit" if hit else "Defended"))  # the game system's own words
+		if hit:
+			outcome += "\n%d damage (HP %d)" % [damage, int(msg.get("hp", 0))]
 		roll_label.text = "%s attacks you!\nDefence %d vs DR %d: %s" % [
 			msg.get("attackerName", "?"), int(msg.get("defend", 0)), int(msg.get("dr", 12)), outcome]
 	await get_tree().create_timer(0.3).timeout
@@ -3230,28 +3260,23 @@ func _run_action(action: Dictionary) -> void:
 		roll_label.text = "..."
 		_send({"type": "macro-run", "id": str(action.get("id", ""))})
 		return
+	if str(action.get("kind", "")) == "attack":
+		_try_attack(str(action.get("itemId", "")))
+		sheet.set_status(roll_label.text)
+		return
 	sheet.set_status("...")
-	_send({"type": "sheet-action", "action": action})
+	_send({"type": "sheet-action", "action": action, "targetId": my_target})
 
 
 func _on_sheet(data: Dictionary) -> void:
 	sheet.show_data(data)
-	# Keep the HUD and our attack weapon in step with the sheet.
+	# Keep the HUD in step with the sheet.
 	var hp: Dictionary = data.get("hp", {})
 	var a: Dictionary = data.get("abilities", {})
 	info_label.text = "%s   HP %d/%d\nSTR %+d  AGI %+d  PRE %+d  TOU %+d" % [
 		data.get("name", "?"), int(hp.get("value", 0)), int(hp.get("max", 0)),
 		int(a.get("strength", 0)), int(a.get("agility", 0)),
 		int(a.get("presence", 0)), int(a.get("toughness", 0))]
-	weapon = {"name": "Fists", "ranged": false}
-	var weapons: Array = data.get("weapons", [])
-	for w in weapons:
-		if w.get("equipped"):
-			weapon = {"name": str(w.get("name", "")), "ranged": bool(w.get("ranged", false))}
-			break
-	if weapon["name"] == "Fists" and not weapons.is_empty():
-		var w0: Dictionary = weapons[0]  # the bot uses the first weapon when none is equipped
-		weapon = {"name": str(w0.get("name", "")), "ranged": bool(w0.get("ranged", false))}
 
 
 # Each character's hotbar is kept on this PC, per Foundry server.

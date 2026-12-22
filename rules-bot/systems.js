@@ -1,0 +1,78 @@
+// Loads the rules of the Foundry world's game system. Each game system is one
+// folder, systems/<Foundry system id>/ (see systems/README.md). Nothing in this
+// file knows a game system.
+
+const fs = require("fs");
+const path = require("path");
+
+const INTERFACE = 1; // goes up when a rules module written for an older bot would no longer work
+const SHIPPED = path.join(__dirname, "systems");
+const LOCAL = path.join(__dirname, "systems-local"); // the GM's own numbers: updates never touch them
+
+const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+
+// b over a: objects are merged, everything else (numbers, texts, lists) is replaced.
+function merge(a, b) {
+  if (!isObject(a) || !isObject(b)) return b === undefined ? a : b;
+  const out = { ...a };
+  for (const k of Object.keys(b)) out[k] = merge(a[k], b[k]);
+  return out;
+}
+
+const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+
+// Every .json file of a folder: { file name without .json: its content }.
+function readData(dir) {
+  const out = {};
+  if (!fs.existsSync(dir)) return out;
+  for (const f of fs.readdirSync(dir).filter((n) => n.endsWith(".json"))) {
+    try {
+      out[f.slice(0, -5)] = readJson(path.join(dir, f));
+    } catch (e) {
+      throw new Error(`${path.join(dir, f)} could not be read: ${e.message}`);
+    }
+  }
+  return out;
+}
+
+// A system's folder as { id, title, data, source }, or null if there is none.
+// extra: more of the GM's own numbers, shaped like the data.
+function read(id, extra = {}) {
+  if (!/^[\w-]+$/.test(String(id || ""))) return null;
+  const dir = path.join(SHIPPED, id);
+  if (!fs.existsSync(path.join(dir, "manifest.json"))) return null;
+  const manifest = readJson(path.join(dir, "manifest.json"));
+  if (manifest.id !== id) throw new Error(`its manifest.json says "${manifest.id}", but the folder is called "${id}"`);
+  if (manifest.interface !== INTERFACE) throw new Error(`it is written for interface ${manifest.interface}, this bot has ${INTERFACE}`);
+  return {
+    id, title: String(manifest.title || id),
+    data: merge(merge(readData(path.join(dir, "data")), extra), readData(path.join(LOCAL, id))),
+    source: fs.readFileSync(path.join(dir, "rules.js"), "utf8"),
+  };
+}
+
+// Puts the rules into the bot's Foundry page, as globalThis.foundry3dRules.
+// Returns { id, title, can }: can = the names of the rules it has. Without a
+// folder for this system, or with a broken one, can is empty and the game runs on.
+async function start(page, id, extra) {
+  try {
+    const m = read(id, extra);
+    if (!m) {
+      console.warn(`No rules module for the game system '${id}': scenes and movement work, attacks are off.`);
+      return { id, title: "", can: [] };
+    }
+    const can = await page.evaluate(`(() => {
+const module = { exports: null };
+${m.source}
+;globalThis.foundry3dRules = module.exports(${JSON.stringify(m.data)});
+return Object.keys(globalThis.foundry3dRules);
+})()`);
+    console.log(`Rules module: ${m.title} (${can.join(", ")}).`);
+    return { id, title: m.title, can };
+  } catch (e) {
+    console.error(`The rules module for '${id}' could not be loaded, attacks are off: ${e.message}`);
+    return { id, title: "", can: [] };
+  }
+}
+
+module.exports = { start, read, merge };

@@ -25,6 +25,9 @@ var hotbar: HBoxContainer
 var slots: Array = []          # each null or {"action": {...}, "label": "..."}
 var slot_buttons: Array = []
 var data: Dictionary = {}
+var rules: Array = []          # set by main: which rules the bot has for the game system
+var rest_action := {"kind": "rest", "length": "short", "food": "eat", "infected": false}
+var better_dialog: ConfirmationDialog
 
 
 func _ready() -> void:
@@ -71,6 +74,11 @@ func _ready() -> void:
 	body.add_theme_constant_override("separation", 24)
 	scroll.add_child(body)
 	panel.visible = false
+	better_dialog = ConfirmationDialog.new()
+	better_dialog.title = "Get better"
+	better_dialog.dialog_text = "The GM decides when a character gets better. Roll it now?"
+	better_dialog.confirmed.connect(func(): run_action.call({"kind": "getBetter"}))
+	add_child(better_dialog)
 
 	_build_hotbar()
 	hotbar.visible = false
@@ -153,17 +161,40 @@ func show_data(sheet: Dictionary) -> void:
 	_label(row, "HP  %d / %d" % [int(hp.get("value", 0)), int(hp.get("max", 0))], 18).custom_minimum_size.x = 150
 	_action_button(row, "-1", {"kind": "hp", "delta": -1}, "HP -1")
 	_action_button(row, "+1", {"kind": "hp", "delta": 1}, "HP +1")
+	if rules.has("broken"):
+		_action_button(row, "Broken", {"kind": "broken"}, "Broken")
 	var om: Dictionary = sheet.get("omens", {})
 	row = _row(left)
 	_label(row, "Omens  %d / %d" % [int(om.get("value", 0)), int(om.get("max", 0))], 16).custom_minimum_size.x = 150
 	_action_button(row, "Spend", {"kind": "omen"}, "Spend Omen")
+	if rules.has("omens"):
+		_action_button(row, "Roll", {"kind": "omens"}, "Roll Omens")
 	var pw: Dictionary = sheet.get("powers", {})
 	row = _row(left)
 	_label(row, "Powers  %d / %d" % [int(pw.get("value", 0)), int(pw.get("max", 0))], 16).custom_minimum_size.x = 150
 	_action_button(row, "Wield", {"kind": "power"}, "Wield power")
 	row = _row(left)
 	_label(row, "Silver  %d" % int(sheet.get("silver", 0)), 16).custom_minimum_size.x = 150
-	_action_button(row, "New day", {"kind": "new-day"}, "New day")
+	if rules.has("getBetter"):
+		var better := Button.new()
+		better.text = "Get better..."
+		better.focus_mode = Control.FOCUS_NONE
+		better.pressed.connect(func(): better_dialog.popup_centered())
+		row.add_child(better)
+	if rules.has("rest"):
+		row = _row(left)
+		_choice(row, [["short", "Short rest"], ["long", "Long rest"]], str(rest_action["length"]),
+			func(v: String): rest_action["length"] = v)
+		_choice(row, [["eat", "Eat and drink"], ["donteat", "No food or drink"], ["starve", "Starving"]], str(rest_action["food"]),
+			func(v: String): rest_action["food"] = v)
+		row = _row(left)
+		var ill := CheckBox.new()
+		ill.text = "Infected"
+		ill.focus_mode = Control.FOCUS_NONE
+		ill.button_pressed = bool(rest_action["infected"])
+		ill.toggled.connect(func(on: bool): rest_action["infected"] = on)
+		row.add_child(ill)
+		_action_button(row, "Rest", rest_action, "Rest")
 	if bool(sheet.get("encumbered", false)):
 		_label(left, "Encumbered (Strength and Agility tests DR +2)", 14).modulate = Color(1, 0.5, 0.4)
 
@@ -174,6 +205,10 @@ func show_data(sheet: Dictionary) -> void:
 		row = _row(left)
 		_label(row, "%s  %+d" % [a.capitalize(), int(ab.get(a, 0))], 16).custom_minimum_size.x = 150
 		_action_button(row, "Test", {"kind": "test", "ability": a}, "Test " + a.substr(0, 3).to_upper())
+	for more in sheet.get("moreAbilities", []):
+		row = _row(left)
+		_label(row, "%s  %+d" % [more.get("name", "?"), int(more.get("value", 0))], 16).custom_minimum_size.x = 150
+		_action_button(row, "Test", {"kind": "test", "ability": str(more.get("key", ""))}, "Test " + str(more.get("name", "")))
 
 	if str(sheet.get("classText", "")) != "":
 		left.add_child(HSeparator.new())
@@ -181,14 +216,25 @@ func show_data(sheet: Dictionary) -> void:
 		ct.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		ct.custom_minimum_size.x = 320
 
-	_section(right, "WEAPONS (the one marked * is used when you attack)")
+	_section(right, "WEAPONS (click an enemy to target it, then Attack; * = equipped)")
 	for w in sheet.get("weapons", []):
 		row = _row(right)
 		_label(row, "%s%s   %s %s" % ["* " if w.get("equipped") else "", w.get("name", "?"),
 			w.get("damage", ""), "(ranged)" if w.get("ranged") else ""], 15).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if bool(w.get("usesAmmo", false)):
+			var ammo := [["", "No ammo"]]
+			for g in sheet.get("gear", []):
+				if str(g.get("kind", "")) == "ammo":
+					ammo.append([str(g.get("id", "")), "%s x%d" % [g.get("name", "?"), int(g.get("qty", 1))]])
+			var weapon_id := str(w.get("id", ""))
+			_choice(row, ammo, str(w.get("ammoId", "")),
+				func(v: String): run_action.call({"kind": "ammo", "itemId": weapon_id, "ammoId": v}))
+		_action_button(row, "Attack", {"kind": "attack", "itemId": str(w.get("id", ""))}, str(w.get("name", "")))
 		_action_button(row, "Put away" if w.get("equipped") else "Equip",
 			{"kind": "equip", "itemId": str(w.get("id", ""))}, "Equip " + str(w.get("name", "")))
-	_empty_note(right, sheet.get("weapons", []), "No weapons: you fight with your fists (d2).")
+	row = _row(right)
+	_label(row, "Fists", 15).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_action_button(row, "Attack", {"kind": "attack", "itemId": ""}, "Fists")
 
 	_section(right, "ARMOR AND SHIELDS")
 	for a in sheet.get("armor", []):
@@ -197,6 +243,9 @@ func show_data(sheet: Dictionary) -> void:
 		if a.get("tier") != null:
 			tier = "   tier %d/%d" % [int(a.get("tier", 0)), int(a.get("maxTier", 0))]
 		_label(row, "%s%s%s" % ["* " if a.get("equipped") else "", a.get("name", "?"), tier], 15).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if tier != "":
+			_action_button(row, "Tier -", {"kind": "tier", "itemId": str(a.get("id", "")), "delta": -1}, "Tier - " + str(a.get("name", "")))
+			_action_button(row, "Tier +", {"kind": "tier", "itemId": str(a.get("id", "")), "delta": 1}, "Tier + " + str(a.get("name", "")))
 		_action_button(row, "Take off" if a.get("equipped") else "Wear",
 			{"kind": "equip", "itemId": str(a.get("id", ""))}, "Wear " + str(a.get("name", "")))
 	_empty_note(right, sheet.get("armor", []), "None.")
@@ -254,6 +303,18 @@ func _label(parent: Node, text: String, size: int) -> Label:
 	l.add_theme_font_size_override("font_size", size)
 	parent.add_child(l)
 	return l
+
+
+# A drop-down of [value, text] pairs; picked is called with the chosen value.
+func _choice(parent: Node, options: Array, current: String, picked: Callable) -> void:
+	var o := OptionButton.new()
+	o.focus_mode = Control.FOCUS_NONE
+	for i in options.size():
+		o.add_item(options[i][1])
+		if options[i][0] == current:
+			o.select(i)
+	o.item_selected.connect(func(i: int): picked.call(options[i][0]))
+	parent.add_child(o)
 
 
 # A sheet button: click to do it, or drag it onto the hotbar.

@@ -9,11 +9,5 @@
     "bright": 2,
     "dim": 4,
     "color": "ffa04a"
-  },
-  "lightRules": {
-    "targetUnseen": 2,
-    "attackerUnseen": -2,
-    "attackerInDark": 0,
-    "targetInDark": 0
   }
 }

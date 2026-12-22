@@ -768,6 +768,13 @@ func _build_ui() -> void:
 	turn_button = _button(trow, "Start turn-based (%s)" % InputActions.key_text("turn_toggle"), _on_turn_toggle)
 	turn_button.tooltip_text = "Everyone acts in Foundry's combat order, with limited movement per turn. %s toggles." % InputActions.key_text("turn_toggle")
 	_keys_text(_button(trow, "", _on_turn_next), "Next turn (%s)", "turn_next").tooltip_text = "End the current turn and pass to the next in order."
+	var rules_row := HBoxContainer.new()
+	box.add_child(rules_row)
+	rule_buttons["partyInitiative"] = _button(rules_row, "Initiative: party d6", func():
+		send.call({"type": "initiative-mode", "mode": "party" if initiative == "individual" else "individual"}))
+	rule_buttons["partyInitiative"].tooltip_text = "Click to switch. Party d6: one roll each round for which side starts it. Individual d20: everyone rolls d20 + Agility once, when the fight starts. Counts from the next fight on."
+	rule_buttons["misery"] = _button(rules_row, "Misery check", func(): send.call({"type": "misery"}))
+	rule_buttons["misery"].tooltip_text = "Foundry's daily misery roll, kept on the world's misery tracker (its die is set there)."
 	panels.register(box.get_parent().get_parent(), "dm.turns", "Turns", box)
 	panels.set_hint("dm.turns", "Play mode")
 
@@ -3876,6 +3883,28 @@ func _gm_right_click(screen: Vector2) -> void:
 			_order_move(_cell_of(p))
 
 
+var attack_button: Button
+var rule_buttons := {}         # rule name -> its button, shown when the game system has that rule
+var initiative := "party"      # or "individual": how the next fight decides who goes when
+var can_defend := true         # the game system has rules for enemies' attacks (bot "system")
+
+
+# Which rules the bot has for the world's game system (from main).
+func set_rules(rule_names: Array) -> void:
+	can_defend = rule_names.has("defend")
+	if attack_button != null:
+		attack_button.visible = can_defend
+	for rule in rule_buttons:
+		rule_buttons[rule].visible = rule_names.has(rule)
+	_show_sheet()
+
+
+func set_initiative(mode: String) -> void:
+	initiative = mode
+	if rule_buttons.has("partyInitiative"):
+		rule_buttons["partyInitiative"].text = "Initiative: individual d20" if mode == "individual" else "Initiative: party d6"
+
+
 func _build_enemy_ui() -> void:
 	enemy_panel = PanelContainer.new()
 	enemy_panel.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -3922,14 +3951,17 @@ func _build_enemy_ui() -> void:
 	sheet_label.add_theme_font_size_override("font_size", 13)
 	var crow := HBoxContainer.new()
 	box.add_child(crow)
-	_button(crow, "Attack...", func():
+	attack_button = _button(crow, "Attack...", func():
 		if _orderable().is_empty():
 			return
 		_use_gm_tool("select")
 		target_mode = true)
-	_button(crow, "Morale check", func():
+	rule_buttons["morale"] = _button(crow, "Morale check", func():
 		if selected_id != "":
 			send.call({"type": "enemy-morale", "id": selected_id}))
+	rule_buttons["reaction"] = _button(crow, "Reaction", func():
+		if selected_id != "":
+			send.call({"type": "enemy-reaction", "id": selected_id}))
 	_button(crow, "Deselect", func(): _set_selection([]))
 	var prow := HBoxContainer.new()
 	box.add_child(prow)
@@ -4399,6 +4431,9 @@ func _order_move(goal: Vector2i) -> void:
 # Right click on a player (or Attack... then a click): the selected enemies go
 # next to them and attack.
 func _order_attack(uid: String) -> void:
+	if not can_defend:
+		_gm_status("There are no attack rules for this game system.")
+		return
 	var ids := _orderable()
 	if ids.is_empty():
 		return
@@ -5893,7 +5928,7 @@ func _show_sheet() -> void:
 	lines.append("Morale: " + str(sh.get("morale", "?")))
 	if str(sh.get("special", "")) != "":
 		lines.append("Special: " + str(sh["special"]))
-	lines.append("Right click: move.  Right click a player: attack.")
+	lines.append("Right click: move." + ("  Right click a player: attack." if can_defend else ""))
 	sheet_label.text = "\n".join(PackedStringArray(lines))
 
 
