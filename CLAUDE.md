@@ -552,7 +552,7 @@ Build order (set 2026-12-12; one step per build):
 - Places (SLOTS) now include `house` and `cave`, the same as `inside` until a style has its own. Entries: list id, or `kind:<kind>` for one object; `walls` holds wall styles (`pick_wall`).
 - Nothing edited = the same map for the same layout number as before; keep the order of random draws in `pick` / `pick_wall`.
 - Shipped generator presets can be deleted and restored too.
-- Still fixed in code: which models give light (`LIGHTS` in asset_roles.gd).
+- **Lights:** "Objects that give light" in the same window, set under the picture; saved as `glow` in the same file. `scene_view.light_of(kind)`: the GM's own setting, else the scene's `propLights`, else `shipped_light`. Only what differs from the shipped lights goes into the scene (`propLights`), which is how players get it. No limit on lights or sounds per scene; how many shine at once is each player's graphics quality (`scene_fx.gd` MAX_ON).
 
 ### Structure panel tidied (owner ask, built 2026-12-22, awaiting the owner's test)
 
