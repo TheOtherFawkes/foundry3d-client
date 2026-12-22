@@ -527,7 +527,13 @@ Build order (set 2026-12-12; one step per build):
 - Pictures on top of any surface (floors, walls, roofs, terrain, placed objects), wrapping over its polygons. `client/stickers.gd` (`view.sticker_fx`, GM and players) cuts the triangles under the picture out of the scene's meshes and unfolds them from the sticker's middle: round corners, from floor to wall. On a wall, everything within `LEDGE` of its face (door leaves, frames, windows) counts as one flat side. Drawn a hair towards the camera, so no flicker. Godot's Decal node was checked and doesn't fit (`docs/reuse-audit.md`).
 - Scene JSON `stickers` [{t, p, n, r, w, h, c, a, name, off, o, g, u}] (`LLM.md`); list order = drawing order. `u` = the object it is on: p, n, w, h are then in that object's space and it moves with it. Works through undo snapshots, `apply_data` and `scene-patch` like any other list.
 - When surfaces change, the stickers on them are cut again, a few milliseconds per frame. On terrain a sticker follows the height; moving a room or wall takes its stickers along; a sticker whose surface is gone is removed at the next undo step (`prune`), with a status line, and undo brings it back.
-- GM: `client/dm_stickers.gd` (Paint panel > "A click sets" > Sticker; live preview; fields and order buttons in the Selection window). Selection entry `{"t": "sticker", "i": index}` in `dm_builder.gd`; clicks go through `picker.gd`; the gizmo keeps stickers on a surface.
+- GM: `client/dm_stickers.gd` (Paint panel > Stickers; live preview; fields and order buttons in the Selection window). Selection entry `{"t": "sticker", "i": index}` in `dm_builder.gd`; clicks go through `picker.gd`; the gizmo keeps stickers on a surface.
 - Scripts: `SHOW "Name"` / `HIDE "Name"`. The bot keeps `stickerShown` per scene until it is shown anew; messages `sticker-state {name, shown}`, `sticker-states {list}` (names in lower case). Changing "Shown at start" in the builder overrides what a script did.
 - Tags: starting tag "Stickers". New starting tags now also reach a GM who already has an own tag file (`had` in `asset_tags.json`).
 - Known: cutting over a bumpy wall or floor takes up to 0.2 s, so the preview there is less smooth.
+
+### Paint panel tidied (owner ask, built 2026-12-22, awaiting the owner's test)
+
+- One texture list and one brush (`dm.paint_look`, `client/texture_look.gd`): what is clicked decides what is painted. No separate wall, floor and object textures in Paint any more. Two tools at the top, Surfaces and Stickers; only the settings of the one in use show.
+- What new things look like is `dm.looks` {wall, floor, object}, read with `_new_spec(slot)`. Set with the buttons New walls / New floors (Structure) and Texture (Objects), which open the same list in a window (`_look_button`, `_open_look`).
+- Uploads: `_upload_for(slot)`, slot = "paint", "sticker" or a key of `looks`.

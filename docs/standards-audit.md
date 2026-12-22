@@ -819,6 +819,12 @@ View > Show light/sound icons drives the existing scene_fx.show_marks markers, s
 Stickers (built 2026-12-22)
 
 A sticker is an ordinary thing in the scene: the same Select, move, copy, delete, group and undo as objects; no tool of its own for editing.
-The tool sits in the Paint panel's "A click sets" row, next to the surfaces, because it takes its picture from the same texture list.
+The tool sits in the Paint panel next to Surfaces, because it takes its picture from the same texture list.
 Order: To front / Forward / Backward / To back (the four commands of Figma, PowerPoint and Inkscape).
 Hidden at start shows faintly to the GM in Scene mode, as hidden doors and lights have marks there.
+
+Paint panel (built 2026-12-22)
+
+One brush texture instead of a wall, a floor and an object texture: what is clicked decides what is painted. The Sims 4 works like that: the eyedropper copies a pattern under the cursor, and the click puts it down.
+The textures new walls, floors and objects come with are settings of the tools that build them, so they sit in Structure and Objects (ui-rules, section 5). Their button opens the same texture list.
+A texture picked while Select has something picked keeps Select on, so "Paint it" can use it.

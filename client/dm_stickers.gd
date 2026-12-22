@@ -13,7 +13,6 @@ var dm                         # dm_mode.gd
 var view
 var fx                         # stickers.gd
 var picture := ""              # texture id of the next sticker
-var slot_button: Button        # Paint panel, "A click sets": Sticker
 var icon: TextureRect
 var name_label: Label
 var width: SpinBox
@@ -42,22 +41,22 @@ func setup(owner_dm) -> void:
 # ---------------- Paint panel ----------------
 
 func build(box: VBoxContainer) -> void:
-	var head := HFlowContainer.new()
+	var head := HBoxContainer.new()
 	box.add_child(head)
-	dm._label(head, "STICKER")
 	icon = TextureRect.new()
-	icon.custom_minimum_size = Vector2(40, 40)
+	icon.custom_minimum_size = Vector2(48, 48)
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	head.add_child(icon)
 	name_label = dm._label(head, "Click a picture in the list above.")
 	name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	name_label.custom_minimum_size = Vector2(150, 0)
+	name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	dm._button(head, "From my computer...", func():
-		dm.pending_slot = "sticker"
-		dm.uploader.pick("texture"))
 	var row := HFlowContainer.new()
+	box.add_child(row)
+	dm._button(row, "From my computer...", dm._upload_for.bind("sticker"))
+	dm._button(row, "Use for picked stickers", dm._paint_selection).tooltip_text = "Stickers picked with Select get this picture."
+	row = HFlowContainer.new()
 	box.add_child(row)
 	width = _spin(row, "Width", 1.0, 0.25, "In squares. Shift+wheel over the map resizes the next sticker.")
 	height = _spin(row, "Height", 1.0, 0.25, "In squares. A height that isn't the picture's own stretches it.")
@@ -81,7 +80,8 @@ func build(box: VBoxContainer) -> void:
 	turn = _spin(row, "Turn", 0.0, 15.0, "In degrees, clockwise.")
 	turn.min_value = -360
 	turn.max_value = 360
-	solid = _spin(row, "Opacity %", 100.0, 10.0, "100 = as solid as the picture is; less lets the surface show through.")
+	turn.value = 0
+	solid = _spin(row, "Opacity", 100.0, 10.0, "In percent. 100 = as solid as the picture is; less lets the surface show through.")
 	solid.min_value = 0
 	solid.max_value = 100
 	solid.allow_greater = false
@@ -136,7 +136,9 @@ func use(id: String) -> void:
 	name_label.text = Textures.label(id)
 	icon.texture = dm._tex_icon(id)
 	_shape()
-	if dm.edit_mode and dm.tool != "stickers":
+	if dm.tool == "select" and dm.builder.sel.any(func(r): return r["t"] == "sticker"):
+		dm._status("\"Use for picked stickers\" gives them this picture, Stickers places a new one.")
+	elif dm.edit_mode and dm.tool != "stickers":
 		dm._set_tool("stickers")
 
 

@@ -72,7 +72,6 @@ var move_snap: Dictionary = {}  # copies of what moves, taken when the drag star
 var box_from = null             # screen point where a selection box began
 var marks: MeshInstance3D       # outlines of the selection
 var _syncing := false           # filling the controls from the selection
-var piece_box: VBoxContainer    # Paint panel: paint the faces of walls picked with Select
 var piece_type: OptionButton    # item metadata = wall type id
 var pass_opts := {}             # "lb"/"sb" -> OptionButton: light / sound through this wall piece
 var piece_marks: MeshInstance3D
@@ -195,6 +194,10 @@ func _build_panel() -> void:
 	roof_check.tooltip_text = "Players see roofs; you only see them with \"Show roofs to me\" ticked."
 	roof_check.focus_mode = Control.FOCUS_NONE
 	box.add_child(roof_check)
+	row = _row(box, "")
+	dm._look_button(row, "wall", "New walls")
+	row = _row(box, "")
+	dm._look_button(row, "floor", "New floors")
 	_head(box, "TOOL SETTINGS")
 	row = _row(box, "Room")
 	shape_list = _options(row, ["Rectangle", "Circle", "Polygon"])
@@ -365,12 +368,8 @@ func _row(parent: Node, t: String) -> HBoxContainer:
 	return r
 
 
-# Wall style controls (types, light/sound, face textures): in the Textures panel.
+# Wall types, light and sound (Structure panel), and the buttons that paint one face (Paint panel).
 func _build_wall_style(build_box: VBoxContainer) -> void:
-	piece_box = VBoxContainer.new()
-	dm.art_box.add_child(piece_box)
-	piece_box.add_child(HSeparator.new())
-	_head(piece_box, "PAINT WALL FACES (pick walls with Select)")
 	var type_box := VBoxContainer.new()  # wall types are structure, so they sit in the Structure panel
 	build_box.add_child(type_box)
 	type_box.add_child(HSeparator.new())
@@ -400,17 +399,9 @@ func _build_wall_style(build_box: VBoxContainer) -> void:
 				view.set_piece_pass(edges, key, [-1, 0, 1][i]))
 		passrow.add_child(o)
 		pass_opts[key] = o
-	var hint := Label.new()  # wraps, so the texture list above fits the window
-	hint.text = "Paint one face of the picked walls with the texture above:"
-	hint.custom_minimum_size = Vector2(260, 0)
-	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	piece_box.add_child(hint)
-	var frow := HFlowContainer.new()
-	piece_box.add_child(frow)
 	for f in SceneView.FACES.size():
-		dm._button(frow, SceneView.FACES[f], func(): _paint_piece(f))
-	dm._button(frow, "All faces", func(): _paint_piece(-1))
-	dm._button(frow, "Back to plain wall", func():
+		dm._button(dm.face_row, SceneView.FACES[f], func(): _paint_piece(f)).tooltip_text = "Paints only the %s of the picked walls." % str(SceneView.FACES[f]).to_lower()
+	dm._button(dm.picked_row, "Back to plain wall", func():
 		view.reset_pieces(_style_edges())
 		_sync_piece())
 
@@ -1970,7 +1961,7 @@ func _paint_piece(face: int) -> void:
 	if _style_edges().is_empty():
 		dm._status("Pick a wall with Select first.")
 		return
-	view.set_piece_face(_style_edges(), face, dm._spec("wall"))
+	view.set_piece_face(_style_edges(), face, dm.paint_look.spec())
 
 
 # The wall segments the Wall type and wall face controls change: those picked with Select.
@@ -2009,7 +2000,7 @@ func clear_selection() -> void:
 	sel.clear()
 	moving = false
 	_show_marks()
-	if piece_box != null:
+	if piece_type != null:
 		_sync_piece()
 
 

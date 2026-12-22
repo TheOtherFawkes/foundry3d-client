@@ -58,6 +58,7 @@ const DmFx := preload("res://dm_fx.gd")
 const DmStickers := preload("res://dm_stickers.gd")
 const SoundMixer := preload("res://sound_mixer.gd")
 const Areas := preload("res://areas.gd")
+const TextureLook := preload("res://texture_look.gd")
 const AssetUpload := preload("res://asset_upload.gd")
 const SceneUpload := preload("res://scene_upload.gd")
 const InputActions := preload("res://input_actions.gd")
@@ -85,13 +86,21 @@ var build_item := "room"       # what the Place cursor places
 var cursor_bar: HBoxContainer   # the Scene mode cursors, in the top bar
 var cursor_buttons := {}
 var no_tool_button: Button      # hidden member of tool_group: pressed while the cursor is Select or Paint
-const TEX_SLOTS := ["wall", "floor", "object"]
-var tex_slots := {}            # slot -> {list, scale, turns, turn, tint}
-var pending_slot := "wall"     # which slot an uploaded texture goes to
+var looks := {"wall": {"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"},
+	"floor": {"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"}, "object": {}}  # what new things look like ({} = plain / own look)
+var look_buttons := {}         # the same keys -> the button that shows and changes it
+var look_popup: PopupPanel     # picks one of them (_open_look)
+var look_browser               # its list (asset_browser.gd)
+var look_title: Label
+var look_edit                  # its texture (texture_look.gd)
+var look_of := ""              # which of them it is open for
+var paint_look                 # Paint panel: the texture a click paints (texture_look.gd)
+var pending_slot := "paint"    # what an uploaded texture is for: "paint", "sticker" or a key of looks
 var build_box: VBoxContainer   # Main panel: the build layer part
 var play_box: VBoxContainer    # Main panel: the play layer part
-var build_tex: OptionButton    # Build panel: texture for new rooms, walls, floors
-var art_box: VBoxContainer     # Textures panel box
+var art_box: VBoxContainer     # Paint panel box
+var surface_box: VBoxContainer # Paint panel: the Surfaces tool's settings
+var sticker_box: VBoxContainer # Paint panel: the Stickers tool's settings
 var clutter_box: VBoxContainer # Clutter panel box
 var effect_list: OptionButton  # which effect the Effect tool places
 var effect_rot := 0.0          # facing for new effects (R turns it)
@@ -264,9 +273,9 @@ var tex_scale: SpinBox
 var tex_turns := 0
 var tex_turn_button: Button
 var tex_tint: ColorPickerButton
-var tex_browser                # Paint panel: the texture list with tags (asset_browser.gd); its search and ticks also filter the three slot lists
+var tex_list: Array = []       # its items
+var tex_browser                # Paint panel: the texture list with tags (asset_browser.gd); a click picks the brush or the next sticker
 var tex_ids: Array = []        # every texture there is (built-in, library, the host's files)
-var tex_slot_buttons := {}     # slot -> toggle button: which slot a click in the texture list sets
 var tex_files: Array = []      # the host's Foundry texture files, for refilling the lists
 var prop_browser               # Objects panel: the object list with tags (asset_browser.gd)
 var prop_kind := "table"       # the kind the Objects tool places
@@ -285,8 +294,9 @@ var picker                     # picker.gd: what the mouse is on, for selection 
 var mount_pick: OptionButton   # Objects: which side touches the surface (kind's own, base, back, top)
 var _bounds_cache := {}        # kind -> its unscaled mesh bounds (AABB)
 var ceil_lines: MeshInstance3D # faint outline of the hidden ceiling an object hangs from
-var art_label: Label
 var floor_mode_list: OptionButton  # Floor tool: squares, fill a walled area, fill empty ground
+var face_row: HFlowContainer   # Paint panel: buttons that paint one face of picked walls
+var picked_row: HFlowContainer # Paint panel: buttons that paint what Select picked
 var scope_list: OptionButton   # Paint reach: one square, whole wall, whole room, whole scene
 var box_from = null            # "Fill empty ground": where the drag began (Vector3)
 var box_mesh: MeshInstance3D   # its outline
@@ -3080,11 +3090,8 @@ func _use_tool(id: String) -> void:
 		tool_buttons[id].button_pressed = true
 	painting = 0
 	effect_placed = false
-	if stickers_ui.slot_button != null:
-		if id == "stickers":
-			stickers_ui.slot_button.button_pressed = true  # a click in the texture list picks its picture
-		elif id == "paint" and stickers_ui.slot_button.button_pressed:
-			tex_slot_buttons["wall"].button_pressed = true
+	if id in ["paint", "stickers"]:
+		_show_paint_tool(id == "stickers")
 	_tool_panels()
 	if TOOL_PANEL.has(id):
 		panels.context(TOOL_PANEL[id])  # window 1 shows that tool's settings
@@ -5454,54 +5461,42 @@ func _build_art_ui() -> void:
 	margin.add_child(box)
 	art_box = box
 
-	tool_row(box, [["stickers", "Stickers", InputActions.fmt("Lay a picture on top of any surface: stains, signs, runes. Pick it in the list below; it wraps around corners and bumps. Left click places, right click removes. {rotate} turns, Ctrl+wheel turns 15°, Shift+wheel resizes. (The Paint cursor changes the surface's own texture.)")]])
+	tool_row(box, [
+		["paint", "Surfaces", InputActions.fmt("Paint walls, floors, roofs and objects: what you click gets the texture picked below. Right click copies the texture under the mouse. Alt+click paints the whole wall, {paint_room}+click the whole room.")],
+		["stickers", "Stickers", InputActions.fmt("Lay a picture on top of any surface: stains, signs, runes. Pick it in the list below; it wraps around corners and bumps. Left click places, right click removes. {rotate} turns, Ctrl+wheel turns 15°, Shift+wheel resizes.")]])
 	tex_browser = AssetBrowser.new()
 	tex_browser.icon_of = _tex_icon
 	box.add_child(tex_browser)
-	tex_browser.setup("texture", "Search textures (name, tag or pack)", 220.0)
-	tex_browser.filtered.connect(_fill_tex_lists)
+	tex_browser.setup("texture", "Search textures (name, tag or pack)", 300.0)
 	tex_browser.picked.connect(_on_texture_picked)
-	var pick_row := HBoxContainer.new()
-	box.add_child(pick_row)
-	_label(pick_row, "A click sets")
-	var pick_group := ButtonGroup.new()
-	for slot in TEX_SLOTS:
-		var b := Button.new()
-		b.text = str(slot).capitalize()
-		b.toggle_mode = true
-		b.button_group = pick_group
-		b.focus_mode = Control.FOCUS_NONE
-		b.button_pressed = slot == "wall"
-		b.tooltip_text = "A click in the list above picks the %s texture." % slot
-		pick_row.add_child(b)
-		tex_slot_buttons[slot] = b
-	var sb := Button.new()
-	sb.text = "Sticker"
-	sb.toggle_mode = true
-	sb.button_group = pick_group
-	sb.focus_mode = Control.FOCUS_NONE
-	sb.tooltip_text = "A click in the list above picks the next sticker's picture and the Stickers tool."
-	pick_row.add_child(sb)
-	stickers_ui.slot_button = sb
-	stickers_ui.build(box)
-	for slot in TEX_SLOTS:
-		_add_tex_slot(box, slot)
-	var row := HBoxContainer.new()
-	box.add_child(row)
-	_label(row, "Paint reach")
+	surface_box = _part(box)
+	paint_look = TextureLook.new()
+	surface_box.add_child(paint_look)
+	paint_look.setup(self, "No texture: a click takes the texture off", "No texture",
+			"A click takes the texture off: walls and floors turn plain, objects get their own look back.", _upload_for.bind("paint"))
+	paint_look.use("stone")
+	var row: Container = HFlowContainer.new()
+	surface_box.add_child(row)
+	_label(row, "One click paints")
 	scope_list = OptionButton.new()
 	scope_list.focus_mode = Control.FOCUS_NONE
 	scope_list.allow_reselect = true
 	for t in ["One square", "Whole wall", "Whole room", "Whole scene"]:
 		scope_list.add_item(t)
 	InputActions.bind_text(scope_list, "tooltip_text", "How much one Paint click covers.\nOne square: the square of floor or metre of wall under the mouse (drag to paint more).\nWhole wall: that straight stretch of wall. Whole room: the floor, or every wall, inside the walls around the spot.\nWhole scene: every floor or every wall.\nHolding {paint_room} paints the whole room.")
-
 	row.add_child(scope_list)
-	_button(box, "Apply to what's picked with Select", _paint_selection).tooltip_text = \
-		"Wall segments get the texture on both sides, rooms on their floor, objects all over, stickers get the Sticker picture."
-	art_label = _label(box, "")
-	art_label.custom_minimum_size = Vector2(260, 0)
-	art_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	surface_box.add_child(HSeparator.new())
+	picked_row = HFlowContainer.new()
+	surface_box.add_child(picked_row)
+	_label(picked_row, "Picked with Select")
+	_button(picked_row, "Paint it", _paint_selection).tooltip_text = \
+		"Gives the texture to everything you picked with Select: walls on all their faces, rooms on their floor, objects all over."
+	face_row = HFlowContainer.new()  # dm_builder.gd adds a button per face
+	surface_box.add_child(face_row)
+	_label(face_row, "One wall face")
+	sticker_box = _part(box)
+	stickers_ui.build(sticker_box)
+	sticker_box.visible = false
 
 	# Objects panel: objects and effects.
 	box = _small_panel_box("dm.objects", "Objects")
@@ -5527,6 +5522,7 @@ func _build_art_ui() -> void:
 	_fill_prop_list()
 	var size_row := HFlowContainer.new()  # wraps, so the list above keeps the panel's width
 	box.add_child(size_row)
+	_look_button(size_row, "object", "Texture")
 	_label(size_row, "Size")
 	prop_size = SpinBox.new()
 	prop_size.min_value = 0.01
@@ -5595,61 +5591,134 @@ func _fill_textures(files) -> void:
 	for id: String in Textures.library_ids():
 		var stem := id.get_file().get_basename()
 		list.append({"id": id, "name": stem, "label": stem, "pack": id.substr(5).get_slice("/", 0)})
-	var custom := 0
 	for f in tex_files:
 		if f is String and Textures.is_valid_file(f):
 			list.append({"id": "file:" + f, "name": f.get_basename(), "label": f.get_basename(), "pack": "Your files"})
-			custom += 1
 	tex_ids = list.map(func(t): return t["id"])
-	tex_browser.set_items(list)  # its filtered signal fills the slot lists
+	tex_list = list
+	tex_browser.set_items(list)
+	if look_browser != null:
+		look_browser.set_items(list)
 	view.tex.failed.clear()  # a new list retries files that failed before
 	if builder != null:
 		builder.set_sky_pictures(tex_ids.filter(func(i): return str(i).begins_with("file:") and not str(i).contains("/")))
-	art_label.text = ("%d of your own textures found." % custom) if custom > 0 else \
-		"Your own textures: put .png/.jpg/.webp files in Foundry's data folder under foundry3d-textures; they appear each time you enter Scene mode."
-
-
-# The wall, floor and object lists: what the texture list above them shows.
-func _fill_tex_lists() -> void:
-	for slot in TEX_SLOTS:
-		if not tex_slots.has(slot):
-			return  # still being built
-		var list: OptionButton = tex_slots[slot]["list"]
-		var keep = list.get_item_metadata(list.selected) if list.selected >= 0 \
-				else ("" if slot == "object" else "stone")
-		if pending_texture in tex_ids and slot == pending_slot:
-			keep = pending_texture
-		list.clear()
-		list.add_item("(original look)" if slot == "object" else "(plain, no texture)")
-		list.set_item_metadata(0, "")
-		for id in tex_ids:
-			if id != keep and not tex_browser.shows(id):
-				continue
-			list.add_item(Textures.label(id) + ("  (your file)" if id.begins_with("file:") and not id.contains("/") else ""))
-			var i := list.item_count - 1
-			list.set_item_metadata(i, id)
-			list.set_item_icon(i, _tex_icon(id))
-			if id == keep:
-				list.select(i)
-		if list.selected < 0:
-			list.select(0)
-	if pending_texture in tex_ids:
-		if pending_slot == "sticker":
-			stickers_ui.use(pending_texture)
+	if pending_texture in tex_ids:  # just uploaded
+		match pending_slot:
+			"sticker":
+				stickers_ui.use(pending_texture)
+			"paint":
+				paint_look.use(pending_texture)
+			_:
+				looks[pending_slot] = {"t": pending_texture, "s": 1.0, "r": 0, "c": "ffffff"}
+				_show_look(pending_slot)
+				if look_of == pending_slot:
+					look_edit.set_spec(looks[pending_slot])
 		pending_texture = ""
 
 
-# A click in the texture list: the texture of the slot that is switched on.
+# A part of a panel that shows and hides as one.
+func _part(box: Node) -> VBoxContainer:
+	var part := VBoxContainer.new()
+	part.add_theme_constant_override("separation", 5)
+	box.add_child(part)
+	return part
+
+
+# Paint panel: the settings of its Stickers or its Surfaces tool.
+func _show_paint_tool(stickers: bool) -> void:
+	if sticker_box == null or surface_box == null:
+		return
+	sticker_box.visible = stickers
+	surface_box.visible = not stickers
+	tex_browser.set_current(stickers_ui.picture if stickers else paint_look.id)
+
+
+# A click in the texture list: the next sticker's picture, or the texture to paint
+# with. The tool follows, except while Select has something the texture can go on.
 func _on_texture_picked(id: String) -> void:
-	if stickers_ui.slot_button.button_pressed:
+	if sticker_box.visible:
 		stickers_ui.use(id)
 		return
-	for slot in TEX_SLOTS:
-		if tex_slot_buttons[slot].button_pressed:
-			var list: OptionButton = tex_slots[slot]["list"]
-			for i in list.item_count:
-				if list.get_item_metadata(i) == id:
-					list.select(i)
+	paint_look.use(id)
+	if edit_mode and tool != "paint":
+		if tool == "select" and not builder.sel.is_empty():
+			_status("%s: \"Paint it\" puts it on what is picked, Surfaces paints with clicks." % Textures.label(id))
+		else:
+			_set_tool("paint")
+
+
+func _upload_for(slot: String) -> void:
+	pending_slot = slot
+	uploader.pick("texture")
+
+
+# A button that shows what new walls, floors or objects look like; a click changes it.
+func _look_button(parent: Node, slot: String, title: String) -> void:
+	_label(parent, title)
+	var b := _button(parent, "", _open_look.bind(slot))
+	b.expand_icon = true
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.clip_text = true
+	b.custom_minimum_size = Vector2(150, 32)
+	b.tooltip_text = {"wall": "The texture new rooms, walls and roofs get.", "floor": "The texture new floors, ground and stairs get.",
+			"object": "The texture new objects get. Original look: the one they come with."}[slot]
+	look_buttons[slot] = b
+	_show_look(slot)
+
+
+func _show_look(slot: String) -> void:
+	var b: Button = look_buttons.get(slot)
+	if b == null:
+		return
+	var id := str(looks[slot].get("t", ""))
+	b.text = Textures.label(id) if id != "" else _no_look(slot)
+	b.icon = _tex_icon(id) if id != "" else null
+
+
+func _no_look(slot: String) -> String:
+	return "Original look" if slot == "object" else "Plain, no texture"
+
+
+# The window that picks a look: the same texture list, with its tags.
+func _open_look(slot: String) -> void:
+	look_of = ""
+	if look_popup == null:
+		look_popup = PopupPanel.new()
+		add_child(look_popup)
+		var back := StyleBoxFlat.new()
+		back.bg_color = Color(0.09, 0.09, 0.1)
+		back.border_color = Color(0.4, 0.42, 0.48)
+		back.set_border_width_all(1)
+		back.set_content_margin_all(10)
+		look_popup.add_theme_stylebox_override("panel", back)
+		var box := VBoxContainer.new()
+		look_popup.add_child(box)
+		look_title = _label(box, "")
+		look_browser = AssetBrowser.new()
+		look_browser.icon_of = _tex_icon
+		box.add_child(look_browser)
+		look_browser.setup("texture", "Search textures (name, tag or pack)", 260.0)
+		look_browser.set_items(tex_list)
+		look_edit = TextureLook.new()
+		box.add_child(look_edit)
+		look_edit.setup(self, "", "No texture", "New things come without a texture; new objects in the look they come with.", func(): _upload_for(look_of))
+		look_browser.picked.connect(func(id: String): look_edit.use(id))
+		look_edit.changed.connect(func():
+			if look_of != "":
+				looks[look_of] = look_edit.spec()
+				_show_look(look_of))
+	look_title.text = {"wall": "New walls", "floor": "New floors", "object": "New objects"}[slot]
+	look_edit.none_name = _no_look(slot)
+	look_edit.set_spec(looks[slot])
+	look_browser.set_current(look_edit.id)
+	look_of = slot
+	var b: Button = look_buttons[slot]
+	var size := Vector2i(look_popup.get_contents_minimum_size()) + Vector2i(40, 0)
+	var at := Vector2i(b.get_screen_position() + Vector2(0, b.size.y))
+	var room := Vector2i(get_viewport().get_visible_rect().size)
+	look_popup.popup(Rect2i(at.clamp(Vector2i.ZERO, (room - size).max(Vector2i.ZERO)), size))
+	await get_tree().process_frame  # its wrapped lines have their height now
+	look_popup.position = look_popup.position.clamp(Vector2i.ZERO, (room - look_popup.size).max(Vector2i.ZERO))
 
 
 # A texture's small picture, or null while it isn't ready (_on_tex_icon follows).
@@ -5663,97 +5732,39 @@ func _tex_icon(id: String) -> Texture2D:
 func _on_tex_icon(id: String) -> void:
 	tex_browser.icon_ready(id)
 	stickers_ui.icon_ready(id)
-	_set_tex_icon(id)
+	paint_look.icon_ready(id)
+	if look_browser != null:
+		look_browser.icon_ready(id)
+		look_edit.icon_ready(id)
+	for slot in look_buttons:
+		if looks[slot].get("t", "") == id:
+			_show_look(slot)
 
 
-func _spec(slot: String) -> Dictionary:
-	var s: Dictionary = tex_slots[slot]
-	var list: OptionButton = s["list"]
-	var id = list.get_item_metadata(list.selected) if list.selected >= 0 else ""
-	if not id is String or id == "":
-		return {}
-	return {"t": id, "s": snappedf(s["scale"].value, 0.01), "r": s["turns"], "c": s["tint"].color.to_html(false)}
-
-
-func _add_tex_slot(box: VBoxContainer, slot: String) -> void:
-	_label(box, slot.to_upper() + " TEXTURE")
-	var row := HFlowContainer.new()  # rows wrap, so the list above stays inside the window
-	box.add_child(row)
-	var list := OptionButton.new()
-	list.focus_mode = Control.FOCUS_NONE
-	list.allow_reselect = true
-	list.custom_minimum_size = Vector2(190, 0)
-	list.fit_to_longest_item = false
-	list.clip_text = true
-	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(list)
-	_button(row, "From my computer...", func():
-		pending_slot = slot
-		uploader.pick("texture"))
-	row = HFlowContainer.new()
-	box.add_child(row)
-	_label(row, "Scale")
-	var sc := SpinBox.new()
-	sc.min_value = 0.01
-	sc.allow_greater = true
-	sc.step = 0.01
-	sc.custom_arrow_step = 0.25
-	sc.value = 1.0
-	sc.get_line_edit().focus_mode = Control.FOCUS_CLICK
-	row.add_child(sc)
-	var s := {"list": list, "scale": sc, "turns": 0}
-	s["turn"] = _button(row, "Rotate 0°", func():
-		s["turns"] = (s["turns"] + 1) % 4
-		s["turn"].text = "Rotate %d°" % (s["turns"] * 90))
-	var tint := ColorPickerButton.new()
-	tint.color = Color.WHITE
-	tint.edit_alpha = false
-	tint.custom_minimum_size = Vector2(40, 0)
-	row.add_child(tint)
-	s["tint"] = tint
-	tex_slots[slot] = s
-
-
-func _set_tex_icon(id: String) -> void:
-	var ic := _tex_icon(id)
-	if ic == null:
-		return
-	for slot in TEX_SLOTS:
-		var list: OptionButton = tex_slots[slot]["list"]
-		for i in list.item_count:
-			if list.get_item_metadata(i) == id:
-				list.set_item_icon(i, ic)
-
-
-func _slot_of(kind: String) -> String:
-	if kind == "prop":
-		return "object"
-	return "floor" if kind in ["floor", "area-floor"] else "wall"
-
-
-# The look of new rooms, walls, floors, roofs and stairs: the Build panel's texture.
+# What new walls, floors or objects look like.
 func _new_spec(slot: String) -> Dictionary:
-	return _spec(slot)
+	return (looks[slot] as Dictionary).duplicate()
 
 
-# Textures panel: paint what Select picked.
+# Paint panel: paints what Select picked.
 func _paint_selection() -> void:
 	builder._validate()
 	var n := 0
+	var spec: Dictionary = paint_look.spec()
 	undo_mark("Paint picked things")
 	for r in builder.sel:
 		match r["t"]:
 			"seg":
-				view.set_piece_face([r["edge"]], -1, _spec("wall"))
+				view.set_piece_face([r["edge"]], -1, spec.duplicate())
 			"room":
-				view.set_room(r["i"], "f", _spec("floor"))
+				view.set_room(r["i"], "f", spec.duplicate())
 			"edge":
-				view.set_room(r["i"], "w", _spec("wall"))
+				view.set_room(r["i"], "w", spec.duplicate())
 			"line", "end":
-				view.lines[r["i"]]["w"] = _spec("wall")
+				view.lines[r["i"]]["w"] = spec.duplicate()
 				view.request_rebuild()
 			"prop":
-				view.paint_prop(r["i"], _spec("object"))
+				view.paint_prop(r["i"], spec.duplicate())
 			"sticker":
 				if not stickers_ui.paint_picked(int(r["i"])):
 					continue
@@ -5761,7 +5772,7 @@ func _paint_selection() -> void:
 				continue
 		n += 1
 	undo_commit()
-	_status("Painted %d picked things." % n if n > 0 else "Pick walls, rooms or objects with Select first.")
+	_status("Painted %d picked things." % n if n > 0 else ("Pick stickers with Select first, and a picture in the list." if sticker_box.visible else "Pick walls, rooms or objects with Select first."))
 
 
 # Paints the object, wall or floor under the mouse; right click copies its texture.
@@ -5774,9 +5785,10 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 		if painting == 2 and effect_placed:
 			return
 		effect_placed = true  # one pick per click
-		_use_spec(target["spec"], _slot_of(target["kind"]))
+		paint_look.set_spec(target["spec"])
+		tex_browser.set_current(paint_look.id)
 		return
-	var spec := _spec(_slot_of(target["kind"]))
+	var spec: Dictionary = paint_look.spec()
 	var same := Textures.spec_key(target["spec"]) == Textures.spec_key(spec)
 	var scope := _scope()
 	var y := view.edit_level
@@ -5937,22 +5949,6 @@ func _paint_target(screen: Vector2, ground: Vector3) -> Dictionary:
 	if fs != null:
 		return {"kind": "area-floor", "spec": fs}
 	return {}
-
-
-# Sets the texture controls to a spec (the Paint tool's right click).
-func _use_spec(spec: Dictionary, slot: String) -> void:
-	var s: Dictionary = tex_slots[slot]
-	var list: OptionButton = s["list"]
-	var id: String = spec.get("t", "")
-	for i in list.item_count:
-		if list.get_item_metadata(i) == id:
-			list.select(i)
-	if id == "":
-		return
-	s["scale"].value = float(spec.get("s", 1.0))
-	s["turns"] = int(spec.get("r", 0))
-	s["turn"].text = "Rotate %d°" % (s["turns"] * 90)
-	s["tint"].color = Color.html(spec.get("c", "ffffff"))
 
 
 func _snap(p: Vector3) -> Vector3:
@@ -6162,7 +6158,7 @@ func _object_click(p: Vector3, erase: bool, screen: Vector2) -> void:
 	var pl := _placement(screen)
 	if pl.is_empty():
 		return
-	var nid := view.add_prop(_prop_kind(), pl["x"], pl["z"], pl["rot"], prop_size.value, _spec("object"), 0, -1, pl["y"], _block_choice())
+	var nid := view.add_prop(_prop_kind(), pl["x"], pl["z"], pl["rot"], prop_size.value, _new_spec("object"), 0, -1, pl["y"], _block_choice())
 	if nid >= 0:
 		if _mount() != Props.mount(_prop_kind()):
 			view.props[nid]["m"] = _mount()  # the overridden mount side is kept (the gizmo re-sticks on it)
@@ -6206,7 +6202,7 @@ func _scatter(p: Vector3) -> void:
 		if crowded or view.wall_clearance(Vector2(q.x, q.z)) < 0.4:
 			continue
 		var size := prop_size.value * randf_range(0.8, 1.25)
-		if view.add_prop(_prop_kind(), snappedf(q.x, 0.05), snappedf(q.z, 0.05), randf_range(-PI, PI), size, _spec("object"), 0, randi() & 0x7fffffff, -1.0, _block_choice()) < 0:
+		if view.add_prop(_prop_kind(), snappedf(q.x, 0.05), snappedf(q.z, 0.05), randf_range(-PI, PI), size, _new_spec("object"), 0, randi() & 0x7fffffff, -1.0, _block_choice()) < 0:
 			_status("Too many objects in this scene.")
 			return
 
@@ -6757,7 +6753,7 @@ func _on_asset_saved(kind: String, file_name: String, path: String) -> void:
 	if kind == "texture":
 		pending_texture = "file:" + file_name
 		send.call({"type": "texture-list"})  # the list comes back with it; then it's picked
-		_status("Saved %s in Foundry. It's picked in Textures." % file_name)
+		_status("Saved %s in Foundry. It's picked now." % file_name)
 	elif uploader.purpose != "":
 		mixer.add_file(uploader.purpose, file_name, path)
 	else:

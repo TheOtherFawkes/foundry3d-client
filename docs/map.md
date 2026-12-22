@@ -70,6 +70,9 @@ there. "Target" notes below say where a job moves a part.
   session clipboard, Ctrl+D, R / Shift+R 90°, Ctrl+wheel 15°). Target:
   selection moves with ground-drag plus a height handle, no full gizmo
   (D7, J5b).
+- `client/texture_look.gd`: one texture with its scale, rotation and tint: the
+  Paint panel's brush, and the window behind the New walls / New floors
+  (Structure) and Texture (Objects) buttons (`dm_mode.gd _open_look`).
 - `client/dm_stickers.gd`: the Sticker section of the Paint panel, the preview
   under the mouse, and a sticker's fields in the Selection window.
   `client/stickers.gd` (GM and players) cuts and draws the stickers.

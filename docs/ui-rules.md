@@ -85,9 +85,9 @@ Each panel is named after the thing it works on.
 
 | Panel | Contents |
 |---|---|
-| Structure | Room, Walls, Doors/Windows, Stairs, Roof, Floor, Terrain and their settings (including floor mode and brush size); wall type; build height |
-| Paint | The texture list with tags; all wall, floor and object textures; wall styles; wall faces; paint reach; stickers (pictures on top of any surface) |
-| Objects | The object list with tags; clutter and effects (including the effect list) |
+| Structure | Room, Walls, Doors/Windows, Stairs, Roof, Floor, Terrain and their settings (including floor mode and brush size); the looks of new walls and new floors; wall type; build height |
+| Paint | One texture list with tags, and two tools: Surfaces (one texture for whatever is clicked: wall, floor, roof or object; paint reach; painting what Select picked, whole or one wall face) and Stickers (pictures on top of any surface). Only the settings of the tool in use show |
+| Objects | The object list with tags; the look of new objects; clutter and effects (including the effect list) |
 | Light & Sound | Lights and sounds |
 | Scene Mix | The music and ambience saved with the scene, which start when it is shown; Listen (only the GM hears it) |
 | Generator | The scene generator |
