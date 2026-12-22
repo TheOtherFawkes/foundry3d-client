@@ -55,6 +55,7 @@ const DmNpc := preload("res://dm_npc.gd")
 const AssetBrowser := preload("res://asset_browser.gd")
 const DmGenerator := preload("res://dm_generator.gd")
 const DmFx := preload("res://dm_fx.gd")
+const BrushMarker := preload("res://brush_marker.gd")
 const DmStickers := preload("res://dm_stickers.gd")
 const SoundMixer := preload("res://sound_mixer.gd")
 const Areas := preload("res://areas.gd")
@@ -94,6 +95,7 @@ var look_browser               # its list (asset_browser.gd)
 var look_title: Label
 var look_edit                  # its texture (texture_look.gd)
 var look_of := ""              # which of them it is open for
+var marker                     # brush_marker.gd: what a click or drag at the mouse changes
 var paint_look                 # Paint panel: the texture a click paints (texture_look.gd)
 var pending_slot := "paint"    # what an uploaded texture is for: "paint", "sticker" or a key of looks
 var build_box: VBoxContainer   # Main panel: the build layer part
@@ -376,6 +378,9 @@ func _ready() -> void:
 	stickers_ui = DmStickers.new()
 	add_child(stickers_ui)
 	stickers_ui.setup(self)
+	marker = BrushMarker.new()
+	view.add_child(marker)
+	marker.setup(self)
 	_build_ui()
 	_build_inspect_ui()
 	_build_enemy_ui()
@@ -3546,32 +3551,27 @@ func _update_preview(screen: Vector2) -> void:
 		prop_preview.visible = false
 	if ceil_lines != null:
 		ceil_lines.visible = false
-	if not active or not (edit_mode or _play_marking()) or tool in ["paint", "light", "sound", "select", "terrain", "stickers"] or tool in DmBuilder.TOOLS:
+	if not active or not (edit_mode or _play_marking()) or tool in ["paint", "light", "sound", "select", "terrain", "stickers", "trigger", "checkpoint", "spawn"] or tool in DmBuilder.TOOLS:
 		preview.visible = false
 		return
 	var p = _ground_point(screen)
 	if p == null:
 		preview.visible = false
 		return
-	if tool == "floor" and _floor_mode() > 0:
-		preview.visible = false
+	if tool == "floor":
+		preview.visible = false  # brush_marker.gd shows it
 		if _floor_mode() == 2 and box_from != null:
 			_show_box(Vector2(box_from.x, box_from.z), Vector2(p.x, p.z))
 		return
 	if tool == "objects":
 		preview.visible = false
-		if prop_drag < 0:
+		if prop_drag < 0 and not scatter_check.button_pressed:  # scattering: brush_marker.gd shows the area
 			var pl := _placement(screen)
 			if not pl.is_empty():
 				_show_prop_preview(pl)
 				_show_ceiling(pl.get("ceil"))
 		return
-	if tool == "floor" or tool == "trigger" or tool == "checkpoint":
-		var c := _cell_of(p)
-		preview.mesh = view.floor_mesh
-		preview.position = Vector3(c.x, SceneView.FLOOR_THICK, c.y)
-		preview.rotation.y = 0.0
-	elif tool == "effect":
+	if tool == "effect":
 		# A low bar on the square's back edge shows which way the effect faces
 		# (a waterfall's water falls along that edge).
 		var c := _cell_of(p)
@@ -5809,21 +5809,11 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 			if scope == 0:
 				if not same:
 					var wp: Dictionary = view.wall_parts[target["part"]]
-					var a: Vector2 = wp["a"]
-					var b: Vector2 = wp["b"]
-					var length := a.distance_to(b)
-					var pt := Vector2(target["point"].x, target["point"].z)
-					var t := clampf((pt - a).dot((b - a) / maxf(length, 0.001)), 0.0, length)
-					var t0 := floorf(t)
-					var t1 := t0 + 1.0
-					if t0 < 0.3:
-						t0 = 0.0
-					if t1 > length - 0.3:
-						t1 = length
-					if t1 - t0 >= length - 0.01:
+					var st := _wall_stretch(target)
+					if st.y - st.x >= (wp["a"] as Vector2).distance_to(wp["b"]) - 0.01:
 						view.paint_part_face(target["part"], target["face"], spec)
 					else:
-						view.paint_part_face(target["part"], target["face"], spec, t0, t1)
+						view.paint_part_face(target["part"], target["face"], spec, st.x, st.y)
 				return
 			if effect_placed:
 				return  # the bigger reaches paint once per click
@@ -5836,13 +5826,7 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 			else:
 				# Whole room: every wall facing into the walled area on the
 				# clicked side of this wall.
-				var wp: Dictionary = view.wall_parts[target["part"]]
-				var side: Vector2 = wp["front"]
-				if target["face"] == 1:
-					side = -side
-				elif target["face"] != 0:
-					var d := camera.project_ray_normal(screen)
-					side = Vector2(-d.x, -d.z).normalized()
+				var side := _wall_side(target, screen)
 				var q := Vector2(target["point"].x, target["point"].z) + side * 0.4
 				var res := view.fill_cells(q, y, false)
 				if res["open"] or res["cells"].is_empty():
@@ -5893,6 +5877,33 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 				if ri >= 0:
 					view.set_room(ri, "f", spec)
 					_status("Not walled in: painted that whole drawn room.")
+
+
+# Paint, One square: the metre of wall under the mouse, from x to y along it.
+func _wall_stretch(target: Dictionary) -> Vector2:
+	var wp: Dictionary = view.wall_parts[target["part"]]
+	var a: Vector2 = wp["a"]
+	var b: Vector2 = wp["b"]
+	var length := a.distance_to(b)
+	var pt := Vector2(target["point"].x, target["point"].z)
+	var t0 := floorf(clampf((pt - a).dot((b - a) / maxf(length, 0.001)), 0.0, length))
+	var t1 := t0 + 1.0
+	if t0 < 0.3:
+		t0 = 0.0
+	if t1 > length - 0.3:
+		t1 = length
+	return Vector2(t0, t1)
+
+
+# Paint, Whole room: which way the room lies from the wall that was hit.
+func _wall_side(target: Dictionary, screen: Vector2) -> Vector2:
+	var side: Vector2 = view.wall_parts[target["part"]]["front"]
+	if target["face"] == 1:
+		return -side
+	if target["face"] != 0:
+		var d := camera.project_ray_normal(screen)
+		return Vector2(-d.x, -d.z).normalized()
+	return side
 
 
 func _scope() -> int:
@@ -6184,12 +6195,16 @@ func _name_prop(id: int) -> void:
 # Scatter: drops objects of the chosen kind at random around the mouse (the
 # brush size sets the area), keeping a little room between them. Generated
 # trees and bushes each get their own shape.
+func _scatter_reach() -> float:
+	return maxf(1.0, brush_spin.value / 2.0)
+
+
 func _scatter(p: Vector3) -> void:
 	if p.distance_to(scatter_last) < 0.8 and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and painting == 1 and effect_placed:
 		return
 	effect_placed = true
 	scatter_last = p
-	var r := maxf(1.0, brush_spin.value / 2.0)
+	var r := _scatter_reach()
 	var tries := int(brush_spin.value) + 1
 	var gap := 0.9 * prop_size.value
 	for t in tries:

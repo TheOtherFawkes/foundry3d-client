@@ -70,6 +70,8 @@ there. "Target" notes below say where a job moves a part.
   session clipboard, Ctrl+D, R / Shift+R 90°, Ctrl+wheel 15°). Target:
   selection moves with ground-drag plus a height handle, no full gizmo
   (D7, J5b).
+- `client/brush_marker.gd`: the blue marker of what a click or drag at the mouse
+  changes, for every tool that covers an area.
 - `client/texture_look.gd`: one texture with its scale, rotation and tint: the
   Paint panel's brush, and the window behind the New walls / New floors
   (Structure) and Texture (Objects) buttons (`dm_mode.gd _open_look`).

@@ -537,3 +537,9 @@ Build order (set 2026-12-12; one step per build):
 - One texture list and one brush (`dm.paint_look`, `client/texture_look.gd`): what is clicked decides what is painted. No separate wall, floor and object textures in Paint any more. Two tools at the top, Surfaces and Stickers; only the settings of the one in use show.
 - What new things look like is `dm.looks` {wall, floor, object}, read with `_new_spec(slot)`. Set with the buttons New walls / New floors (Structure) and Texture (Objects), which open the same list in a window (`_look_button`, `_open_look`).
 - Uploads: `_upload_for(slot)`, slot = "paint", "sticker" or a key of `looks`.
+
+### Brush marker (owner ask, built 2026-12-22, awaiting the owner's test)
+
+- `client/brush_marker.gd` (`dm.marker`): the blue marker shows exactly what a click or drag at the mouse changes, for Paint (every reach), Floor, Roof, Terrain (round, fading like the brush), Scatter, Trigger zone, Checkpoint and Spawn point. `area(screen)` works out what; it must follow the tools (`dm_mode._apply`, `_paint`; shared: `_wall_stretch`, `_wall_side`, `_scatter_reach`, `scene_view.walls_around`), so change both together.
+- It is drawn by reading the depth picture: whatever the camera sees inside the area is tinted, so it lies on hills, lumps, beams and kit walls by itself. `_process` compares everything it depends on and redraws only when something changed.
+- `room_wall_hit` now knows where bumpy walls really are (away from the floor, no top), so clicks and markers on cave walls land on what is seen.

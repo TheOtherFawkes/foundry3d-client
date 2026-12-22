@@ -1476,30 +1476,43 @@ func room_wall_hit(from: Vector3, dir: Vector3) -> Dictionary:
 		var h: float = float(wp["h"]) - y0
 		var cy: float = float(wp["y"]) + y0 + h / 2.0
 		# The wall as a box turned along its segment: test in its own frame
-		# (bumpy walls bulge, so their box is as thick as the bumps).
+		# (a bumpy wall's box covers its bumps, bumpy.gd wall: away from the floor
+		# for a room's wall, both ways for a free-standing one).
+		var amp: float = wp.get("amp", 0.0)
+		var z_front := 1.0 if (wp["front"] as Vector2).dot(Vector2(-d2.y, d2.x)) > 0.0 else -1.0  # local +z is the left of a->b
+		var one_way: bool = amp > 0.0 and wp["owner"][0] == "room"
 		var basis := Basis(Vector3.UP, -atan2(d2.y, d2.x))
 		var local_from := basis.inverse() * (from - Vector3(mid.x, cy, mid.y))
 		var local_dir := basis.inverse() * dir
-		var half := Vector3(length / 2.0 + WALL_THICK / 2.0, h / 2.0, WALL_THICK / 2.0 + float(wp.get("amp", 0.0)))
+		var half := Vector3(length / 2.0 + WALL_THICK / 2.0, h / 2.0, WALL_THICK / 2.0 + amp * (0.75 if one_way else 0.4))
+		var shift := Vector3(0, 0, -z_front * amp * 0.75 if one_way else 0.0)
+		local_from -= shift
 		var hit = AABB(-half, half * 2.0).intersects_ray(local_from, local_dir)
 		if hit != null:
-			var world: Vector3 = basis * hit + Vector3(mid.x, cy, mid.y)
+			var world: Vector3 = basis * (hit + shift) + Vector3(mid.x, cy, mid.y)
 			var d := from.distance_to(world)
 			if d < best_d:
-				best_d = d
 				var lh: Vector3 = hit
 				var face := 0
 				var ex := absf(absf(lh.x) - half.x)
 				var ey := absf(absf(lh.y) - half.y)
 				var ez := absf(absf(lh.z) - half.z)
 				if ez <= ex and ez <= ey:
-					# local +z is the left of a->b; front is the floor side
-					var plus_front: bool = (wp["front"] as Vector2).dot(Vector2(-d2.y, d2.x)) > 0.0
-					face = 0 if (lh.z > 0.0) == plus_front else 1
+					face = 0 if lh.z * z_front > 0.0 else 1
 				elif ey <= ex:
 					face = 2 if lh.y > 0.0 else 3
 				else:
 					face = 4 if lh.x < 0.0 else 5
+				if amp > 0.0 and face == 2:
+					# A bumpy wall has no top: the line meets a side just below it, or passes over.
+					var depth := half.z - lh.z * z_front  # from the front of the box
+					if local_dir.z * z_front < 0.0 and depth < amp * (1.0 if one_way else 0.4):
+						face = 0
+					elif local_dir.z * z_front > 0.0 and half.z * 2.0 - depth < amp * (0.5 if one_way else 0.4):
+						face = 1
+					else:
+						continue
+				best_d = d
 				best = {"point": world, "owner": wp["owner"], "part": i, "face": face}
 	return best
 
@@ -3891,6 +3904,14 @@ func paint_part_face(part: int, face: int, spec: Dictionary, t0 := -1.0, t1 := -
 # Paints the face of every wall around an area of cells (fill_cells) that
 # faces into it.
 func paint_walls_around(cells: Dictionary, g: float, y: float, spec: Dictionary) -> int:
+	var jobs := walls_around(cells, g, y)
+	for j in jobs:
+		paint_part_face(j[0], j[1], spec)
+	return jobs.size()
+
+
+# Those faces: [[wall part, face], ...].
+func walls_around(cells: Dictionary, g: float, y: float) -> Array:
 	var jobs: Array = []
 	for i in wall_parts.size():
 		var wp: Dictionary = wall_parts[i]
@@ -3911,9 +3932,7 @@ func paint_walls_around(cells: Dictionary, g: float, y: float, spec: Dictionary)
 			if hits:
 				var face := 0 if (side * sgn).dot(wp["front"]) > 0.0 else 1
 				jobs.append([i, face])
-	for j in jobs:
-		paint_part_face(j[0], j[1], spec)
-	return jobs.size()
+	return jobs
 
 
 # Every floor (rooms, ground areas, grid squares) or every wall gets one look.
