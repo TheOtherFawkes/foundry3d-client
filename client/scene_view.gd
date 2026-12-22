@@ -2962,8 +2962,10 @@ var _tri_cache := {}           # mesh instance id -> [WeakRef(mesh), TriangleMes
 func surface_hit(from: Vector3, dir: Vector3) -> Dictionary:
 	var best := {}
 	var best_d := INF
-	for mi: MeshInstance3D in find_children("*", "MeshInstance3D", true, false):
-		if mi.mesh == null or not mi.is_visible_in_tree() or mi.has_meta("dm_mark") or mi.has_meta("no_pick"):
+	# The engine's culling finds the few meshes along the ray.
+	for id in RenderingServer.instances_cull_ray(from, from + dir * 4000.0, get_world_3d().scenario):
+		var mi := instance_from_id(id) as MeshInstance3D
+		if mi == null or not is_ancestor_of(mi) or mi.mesh == null or not mi.is_visible_in_tree() or mi.has_meta("dm_mark") or mi.has_meta("no_pick"):
 			continue
 		var xf := mi.global_transform
 		if (xf * mi.get_aabb()).intersects_ray(from, dir) == null:

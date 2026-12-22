@@ -47,6 +47,7 @@ const Props := preload("res://props.gd")
 const Models := preload("res://models.gd")
 const Pathfind := preload("res://pathfind.gd")
 const DmBuilder := preload("res://dm_builder.gd")
+const Picker := preload("res://picker.gd")
 const DmContent := preload("res://dm_content.gd")
 const DmNpc := preload("res://dm_npc.gd")
 const DmGenerator := preload("res://dm_generator.gd")
@@ -182,6 +183,8 @@ var turn_enemy := ""           # in turn-based mode: the enemy whose turn it is
 var mode_buttons := {}
 var dragging := false
 var drag_cell := Vector2i.ZERO
+var drag_from := Vector2.ZERO  # Play mode: where the mouse went down on the dragged creature
+var drag_off := Vector2i.ZERO  # ... and its square, from the square under the mouse there
 var place_rot := 0.0           # facing for newly placed enemies (R turns it)
 var loaded_scene := ""         # the scene in the DM's view (loaded or saved here)
 var shown_scene := ""          # the scene players see (from the rules bot)
@@ -268,6 +271,7 @@ var free_place := false        # Objects: Free place (G) instead of Lock to surf
 var free_h := 0.0              # Free place: height above the floor under the mouse ([ / ])
 var free_button: Button
 var gizmo                      # dm_gizmo.gd: the Select tool's move / turn gizmo (null if its addon didn't load)
+var picker                     # picker.gd: what the mouse is on, for selection clicks and the outline before them
 var mount_pick: OptionButton   # Objects: which side touches the surface (kind's own, base, back, top)
 var _bounds_cache := {}        # kind -> its unscaled mesh bounds (AABB)
 var ceil_lines: MeshInstance3D # faint outline of the hidden ceiling an object hangs from
@@ -348,6 +352,9 @@ func _ready() -> void:
 	_build_enemy_ui()
 	_build_trigger_ui()
 	_build_art_ui()
+	picker = Picker.new()
+	picker.dm = self
+	add_child(picker)
 	builder = DmBuilder.new()
 	add_child(builder)
 	builder.setup(self, view)
@@ -1219,9 +1226,9 @@ func _inspect_select(id: int) -> void:
 
 
 # "Set parent..." or "Add child..." was pressed and the scene clicked at p.
-func _inspect_attach_at(p: Vector3) -> void:
+func _inspect_attach_at() -> void:
 	var id: int = inspect_attach["id"]
-	var to := view.prop_at(p)
+	var to: int = picker.prop_at(get_viewport().get_mouse_position())
 	if to < 0 or to == id or not view.props.has(id):
 		_status("Click another object, or press %s to stop." % InputActions.key_text("cancel"))
 		return
@@ -2147,33 +2154,32 @@ func _inspect_info(r: Dictionary) -> Dictionary:
 
 # Scene mode, Select: a plain left click on a character picks it. Anything small
 # or in front of it (light, sound, door, wall) goes first. True if it used the click.
-func _pick_character(p: Vector3, right: bool) -> bool:
-	var who := ""
-	var player := false
-	if not right and not Input.is_action_pressed("select_add"):
-		var best := 0.5
-		for list in [enemies, others]:
-			for id in list:
-				var n: Node3D = list[id]["node"]
-				var q := n.global_position
-				var d := Vector2(p.x - q.x, p.z - q.z).length()
-				if n.is_visible_in_tree() and absf(q.y - p.y) <= 1.0 and d < best:
-					best = d
-					who = id
-					player = is_same(list, others)
-	if who != "":
-		var found = builder._pick(p)
-		if found != null and not found["t"] in ["prop", "effect", "ramp", "room", "zone", "checkpoint", "spawn"]:
-			who = ""
-	if who == "":
+func _pick_character(event: InputEventMouseButton) -> bool:
+	var r := {}
+	if event.button_index == MOUSE_BUTTON_LEFT:
+		r = picker.press(event.position, event.double_click, Input.is_action_pressed("select_add"), false)
+	else:
+		picker.forget()
+	if r.get("t", "") != "char":
 		if not selection.is_empty() or selected_player != "":
 			_set_selection([])
 		return false
-	builder.clear_selection()
-	_set_selection([] if player else [who])
-	if player:
-		selected_player = who
+	_show_pick(r)
 	return true
+
+
+# Selects what the picker found, instead of what was selected ({} = nothing).
+func _show_pick(r: Dictionary) -> void:
+	if r.get("t", "") != "char":
+		if not selection.is_empty() or selected_player != "":
+			_set_selection([])
+		builder.show_pick(r)
+		return
+	builder.clear_selection()
+	_set_selection([] if r["p"] else [r["i"]])
+	if r["p"]:
+		selected_player = r["i"]
+		_gm_status("Player: %s   (Play as plays this character)" % str(others[r["i"]].get("name", "?")))
 
 
 func _small_panel(corner: int) -> VBoxContainer:
@@ -2384,6 +2390,17 @@ func _build_top_bar() -> void:
 	above.toggled.connect(func(on: bool): builder.hide_above.button_pressed = on)
 	hide_above_button = above
 	cursor_bar.add_child(above)
+	# Selection clicks only (picker.gd): placing, painting and terrain still use surfaces.
+	var through := Button.new()
+	through.text = "Ignore surfaces: off"
+	through.toggle_mode = true
+	through.focus_mode = Control.FOCUS_NONE
+	through.tooltip_text = "On: selection clicks go straight through floors, walls, roofs and terrain, and pick the thing behind them. Placing and painting still use surfaces."
+	through.toggled.connect(func(on: bool):
+		picker.ignore_surfaces = on
+		through.text = "Ignore surfaces: ON" if on else "Ignore surfaces: off"
+		through.self_modulate = CHIP_AMBER if on else Color.WHITE)
+	row.add_child(through)
 	row.add_child(VSeparator.new())
 	file_menu = MenuButton.new()
 	file_menu.text = "File"
@@ -3224,19 +3241,24 @@ func _builder_input(event: InputEvent) -> bool:
 		return used
 	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
 		var p = _ground_point(event.position)
-		if p == null:
-			return true
+		var sky: bool = p == null  # above the horizon: things there can be selected, not dragged
+		if sky:
+			if tool != "select":
+				return true
+			p = focus
 		if event.pressed:
 			if tool == "select" and not inspect_attach.is_empty():
 				if event.button_index == MOUSE_BUTTON_RIGHT:
 					inspect_attach = {}
 				else:
-					_inspect_attach_at(p)
+					_inspect_attach_at()
 				return true
-			if tool == "select" and _pick_character(p, event.button_index == MOUSE_BUTTON_RIGHT):
+			if tool == "select" and _pick_character(event):
 				return true
 			undo_mark(_edit_label(event.button_index == MOUSE_BUTTON_RIGHT))
 			builder.press(tool, p, event.button_index == MOUSE_BUTTON_RIGHT)
+			if sky:
+				builder.moving = false
 			undo_commit(true)  # a room drawn by clicks finishes later, on another click
 		else:
 			builder.release(tool, p)
@@ -3379,7 +3401,9 @@ func _apply(screen: Vector2, erase: bool) -> void:
 			_place_checkpoint(c, not erase)
 		return
 	if tool == "paint":
-		_paint(screen, p, erase)
+		var on = _surface_point(screen)  # the ground itself, also on hills
+		if on != null:
+			_paint(screen, on, erase)
 		return
 	if tool == "floor" and _floor_mode() > 0:
 		if effect_placed:
@@ -3880,7 +3904,7 @@ func _gm_right_click(screen: Vector2) -> void:
 	var p = _ground_point(screen)
 	if p != null and gm_tool == "select":
 		target_mode = false
-		var uid := _player_near(p)
+		var uid: String = picker.player_at(screen)
 		if uid != "":
 			_order_attack(uid)
 		else:
@@ -4223,8 +4247,18 @@ func _gm_input(event: InputEvent) -> bool:
 		return true
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		var p = _ground_point(event.position)
+		if not event.pressed:
+			var next = picker.release(event.position, true)
+			if next != null:
+				box_start = null
+				box_rect.visible = false
+				dragging = false
+				preview.visible = false
+				_show_pick(next)
+				return true
 		if event.pressed:
-			if p == null:
+			if p == null and (gm_tool != "select" or (npc_dialog != null and not npc_dialog.armed.is_empty()) \
+					or (content != null and content.armed != "")):
 				return true
 			if npc_dialog != null and not npc_dialog.armed.is_empty():
 				if not _can_edit_enemies(true):
@@ -4256,15 +4290,16 @@ func _gm_input(event: InputEvent) -> bool:
 				return true
 			if target_mode:
 				target_mode = false
-				var uid := _player_near(p)
+				var uid: String = picker.player_at(event.position)
 				if uid != "":
 					_order_attack(uid)
 				else:
 					_gm_status("No player there. Press Attack again and click a player.")
 				return true
-			var hit := _enemy_near(p)
+			var on: Dictionary = picker.press(event.position, event.double_click, Input.is_action_pressed("select_add"), true)
+			var hit: String = "" if on.is_empty() or on["p"] else on["i"]
 			if hit == "":
-				var pid := _player_near(p)
+				var pid: String = "" if on.is_empty() else on["i"]
 				if pid != "" and not Input.is_action_pressed("select_add"):
 					# A player character: picked alone (for Play as).
 					_set_selection([])
@@ -4283,9 +4318,11 @@ func _gm_input(event: InputEvent) -> bool:
 				return true
 			if selected_id != hit or selection.size() > 1:
 				_set_selection([hit])  # a plain click picks just that one
-			dragging = loaded_scene != ""
+			dragging = loaded_scene != "" and p != null
 			if dragging:
-				drag_cell = _cell_of(p)
+				drag_cell = _enemy_cell(hit)
+				drag_from = event.position
+				drag_off = drag_cell - _cell_of(p)
 			return true
 		elif box_start != null:
 			_finish_box(event.position, Input.is_action_pressed("select_add"))
@@ -4293,8 +4330,8 @@ func _gm_input(event: InputEvent) -> bool:
 		elif dragging:
 			dragging = false
 			preview.visible = false
-			if p != null and enemies.has(selected_id):
-				var c := _cell_of(p)
+			if p != null and enemies.has(selected_id) and event.position.distance_to(drag_from) > CLICK_SLOP:
+				var c := _cell_of(p) + drag_off
 				var t: Vector3 = enemies[selected_id]["target"]
 				if c != Vector2i(roundi(t.x), roundi(t.z)):
 					_send_move(selected_id, c, float(enemies[selected_id]["rot"]), view.edit_level)
@@ -4315,7 +4352,7 @@ func _gm_input(event: InputEvent) -> bool:
 			return true
 		var p = _ground_point(event.position)
 		if p != null:
-			drag_cell = _cell_of(p)
+			drag_cell = _cell_of(p) + drag_off
 			var cyl := CylinderMesh.new()
 			cyl.top_radius = 0.3
 			cyl.bottom_radius = 0.3
@@ -5531,7 +5568,7 @@ func _floor_mode() -> int:
 # What the Paint tool would hit: an object, else the wall the mouse ray meets
 # first, else the floor square. {} if nothing.
 func _paint_target(screen: Vector2, ground: Vector3) -> Dictionary:
-	var id := view.prop_at(ground)
+	var id: int = picker.prop_at(screen, true)
 	if id >= 0:
 		return {"kind": "prop", "id": id, "spec": view.props[id]["spec"]}
 	var from := camera.project_ray_origin(screen)
@@ -5800,7 +5837,7 @@ func _block_choice() -> int:
 # Left click: drag the object under the mouse, or place a new one. Right: remove.
 func _object_click(p: Vector3, erase: bool, screen: Vector2) -> void:
 	if erase:
-		view.remove_prop(view.prop_at(p))
+		view.remove_prop(picker.prop_at(screen))
 		return
 	if prop_drag >= 0:
 		if view.props.has(prop_drag):
@@ -5867,8 +5904,7 @@ func _scatter(p: Vector3) -> void:
 
 
 func _hovered_prop() -> int:
-	var p = _surface_point(get_viewport().get_mouse_position())
-	return view.prop_at(p) if p != null else -1
+	return picker.prop_at(get_viewport().get_mouse_position())
 
 
 # R: turns the object under the mouse by 90°, or the next one placed; Ctrl+wheel

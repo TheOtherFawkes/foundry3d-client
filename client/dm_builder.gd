@@ -66,7 +66,6 @@ var line_from = null            # Vector2 where a line wall drag began
 # or prop id, "e": edge index or line end 0/1}.
 var sel: Array = []
 var picked_last := {}           # the entry clicked last (of things locked together, window 1 shows this one)
-var pick_again := false         # the press was on the zone or room already selected: a click shows what lies under it
 var moving := false
 var move_from := Vector2.ZERO
 var move_snap: Dictionary = {}  # copies of what moves, taken when the drag starts
@@ -548,7 +547,7 @@ func _set_level() -> void:
 	door_sel = -1
 	view.edit_level = level_spin.value
 	view.show_levels(level_spin.value if hide_above.button_pressed else INF)
-	for n in [outline, marks, piece_marks]:
+	for n in [outline, piece_marks]:  # the selection's marks know their own heights
 		(n as Node3D).position.y = level_spin.value
 	dm.focus.y = level_spin.value
 	dm._update_camera()
@@ -1008,79 +1007,26 @@ func _outline_of(r: Dictionary) -> Array:
 
 
 # The ground area or floor square under p ({} = none), chosen by a click, not a drag.
-func _pick_ground(p: Vector3) -> Dictionary:
-	var c: Vector2i = dm._cell_of(p)
-	var gi := view.ground_index_at(Vector2(p.x, p.z), view.edit_level)
-	var key := SceneView.floor_key(c.x, c.y)
-	if view.edit_level < 0.01 and view.floors.has(key) and (gi < 0 or view.grounds[gi]["u"]):
-		return {"t": "floor", "i": key}
-	return {"t": "ground", "i": gi} if gi >= 0 else {}
+# The picked door and its controls (-1 = none).
+func _pick_door(i: int) -> void:
+	door_sel = i
+	door_box.visible = i >= 0
+	if i >= 0:
+		_sync_door()
 
 
 # under: skip trigger zones, to reach what they cover.
-func _pick(p: Vector3, under := false) -> Variant:
-	var g := Vector2(p.x, p.z)
-	for i in view.lines.size():
-		for k in 2:
-			if (view.lines[i]["a" if k == 0 else "b"] as Vector2).distance_to(g) < 0.25:
-				return {"t": "end", "i": i, "e": k}
-	# Small things first: lights, sounds, doors.
-	for kind in ["light", "sound"]:
-		var list: Array = view.lights if kind == "light" else view.sounds
-		for i in range(list.size() - 1, -1, -1):
-			var e: Dictionary = list[i]
-			if absf(float(e["y"]) - p.y) <= 1.0 and Vector2(e["x"], e["z"]).distance_to(g) < 0.5:
-				return {"t": kind, "i": i}
-	for i in range(dm.checkpoints.size() - 1, -1, -1):
-		var cp: Dictionary = dm.checkpoints[i]
-		if absf(float(cp["y"]) - p.y) <= 1.0 and Vector2(cp["x"], cp["z"]).distance_to(g) < 0.45:
-			return {"t": "checkpoint", "i": i}
-	if view.spawn != null and absf(view.spawn.y - p.y) <= 1.0 and Vector2(view.spawn.x, view.spawn.z).distance_to(g) < 0.45:
-		return {"t": "spawn", "i": 0}
-	var di := view.door_at(g, 0.5)
-	if di >= 0:
-		return {"t": "door", "i": di}
-	# The wall segment under the mouse (what you see, also on generated buildings).
-	var screen: Vector2 = dm.get_viewport().get_mouse_position()
-	var from: Vector3 = dm.camera.project_ray_origin(screen)
-	var hit := view.room_wall_hit(from, dm.camera.project_ray_normal(screen))
-	if not hit.is_empty() and from.distance_to(hit["point"]) <= from.distance_to(p) + 0.01:
-		var wp: Dictionary = view.wall_parts[hit["part"]]
-		for wi in view.windows.size():
-			if absf(float(view.windows[wi]["y"]) - float(wp["y"])) < 0.01 \
-					and (view.windows[wi]["p"] as Vector2).distance_to(Vector2(hit["point"].x, hit["point"].z)) < Models.KIT_W * 0.45:
-				return {"t": "window", "i": wi}
-		return _seg_entry(wp)
-	for wp in view.wall_parts:  # a wall section made an opening
-		if wp["t"] == "none" and int(wp.get("piece", -1)) >= 0 and absf(float(wp["y"]) - p.y) < 0.01 \
-				and Geometry2D.get_closest_point_to_segment(g, wp["a"], wp["b"]).distance_to(g) < 0.25:
-			return _seg_entry(wp)
-	var li := view.line_at(g, 0.25)
-	if li >= 0:
-		return {"t": "line", "i": li}
-	for ri in range(view.rooms.size() - 1, -1, -1):
-		var pts: PackedVector2Array = view.rooms[ri]["pts"]
-		for e in pts.size():
-			var q := Geometry2D.get_closest_point_to_segment(g, pts[e], pts[(e + 1) % pts.size()])
-			if q.distance_to(g) < 0.25:
-				return {"t": "edge", "i": ri, "e": e}
-	var id := view.prop_at(p)
-	if id >= 0:
-		return {"t": "prop", "i": id}
-	var c: Vector2i = dm._cell_of(p)
-	var fx := view.effects_at(c.x, c.y)
-	if not fx.is_empty():
-		return {"t": "effect", "i": fx[fx.size() - 1]}
-	var mi := view.ramp_at(g)
-	if mi >= 0:
-		return {"t": "ramp", "i": mi}
-	for i in range(dm.triggers.size() - 1, -1, -1):
-		if not under and p.y < 0.01 and dm.triggers[i]["cells"].has("%d,%d" % [c.x, c.y]):
-			return {"t": "zone", "i": i}
-	var ri := view.room_at(g)
-	if ri >= 0:
-		return {"t": "room", "i": ri}
-	return null
+# Selects one entry the picker found, instead of what was selected ({} = nothing).
+func show_pick(r: Dictionary) -> void:
+	clear_selection()
+	_pick_door(int(r["i"]) if r.get("t", "") == "door" else -1)
+	if r.is_empty():
+		return
+	picked_last = r
+	_add_sel(r)
+	_show_marks()
+	_sync_controls()
+	_sync_piece()
 
 
 # Where the mouse points on the map: the wall the mouse ray meets first, else the
@@ -1151,16 +1097,15 @@ func _select_press(p: Vector3, right: bool) -> void:
 	if right:
 		clear_selection()
 		return
-	var found: Variant = _pick(p)
+	var found: Dictionary = dm.picker.pressed
 	var shift := Input.is_action_pressed("select_add")
-	if found == null:
+	if found.is_empty() or found["t"] in ["ground", "floor"]:  # a drag from here draws a selection box
 		if not shift:
 			clear_selection()
 		box_from = dm.get_viewport().get_mouse_position()
 		return
-	var hit: Dictionary = found
+	var hit := found
 	picked_last = hit
-	pick_again = not shift and sel.size() == 1 and hit["t"] in ["zone", "room"] and _has(hit)
 	if shift and _has(hit):
 		sel = sel.filter(func(x): return _key_of(x) != _key_of(hit))
 		_show_marks()
@@ -1207,18 +1152,14 @@ func _select_motion(p: Vector3) -> void:
 	_move_by(d, 0.0, Vector2.ZERO)
 
 
-func _select_release(p: Vector3) -> void:
+func _select_release(_p: Vector3) -> void:
 	moving = false
-	if pick_again and _snap(p) == move_from:
-		# A second click on a trigger zone or room: what it covers, or the floor laid in it.
-		var next: Variant = _pick(p, true) if sel.size() == 1 and sel[0]["t"] == "zone" else null
-		if next == null:
-			next = _pick_ground(p)
-		if not next.is_empty():
-			sel.clear()
-			_add_sel(next)
-			_show_marks()
-	pick_again = false
+	var next: Variant = dm.picker.release(dm.get_viewport().get_mouse_position(), false)
+	if next != null:  # a second click on the same spot: the next thing behind
+		box_from = null
+		dm.box_rect.visible = false
+		dm._show_pick(next)
+		return
 	if box_from == null:
 		return
 	var a: Vector2 = box_from
@@ -1227,8 +1168,9 @@ func _select_release(p: Vector3) -> void:
 	dm.box_rect.visible = false
 	var r := Rect2(Vector2(minf(a.x, b.x), minf(a.y, b.y)), (a - b).abs())
 	if r.size.length() < 6.0:
-		var ground := _pick_ground(p)
+		var ground: Dictionary = dm.picker.pressed
 		if not ground.is_empty():
+			picked_last = ground
 			_add_sel(ground)
 		_show_marks()
 		return
@@ -1905,8 +1847,8 @@ func _sync_door() -> void:
 	var q: Vector2 = view.doors[door_sel]
 	var im := ImmediateMesh.new()
 	im.surface_begin(Mesh.PRIMITIVE_LINES)
-	im.surface_add_vertex(Vector3(q.x, 0.05, q.y))
-	im.surface_add_vertex(Vector3(q.x, 2.4, q.y))
+	im.surface_add_vertex(Vector3(q.x, float(info["y"]) + 0.05 - piece_marks.position.y, q.y))
+	im.surface_add_vertex(Vector3(q.x, float(info["y"]) + 2.4 - piece_marks.position.y, q.y))
 	im.surface_end()
 	piece_marks.mesh = im
 	piece_marks.visible = true
@@ -2165,55 +2107,9 @@ func _apply_look() -> void:
 # Orange outlines around everything selected.
 func _show_marks() -> void:
 	_validate()
-	if sel.is_empty():
-		marks.visible = false
-		return
-	var im := ImmediateMesh.new()
-	im.surface_begin(Mesh.PRIMITIVE_LINES)
-	var seg := func(a: Vector2, b: Vector2, h: float) -> void:
-		for y in [0.08, h]:
-			im.surface_add_vertex(Vector3(a.x, y, a.y))
-			im.surface_add_vertex(Vector3(b.x, y, b.y))
+	var lines := PackedVector3Array()
 	for r in sel:
-		match r["t"]:
-			"room":
-				var pts: PackedVector2Array = view.rooms[r["i"]]["pts"]
-				for e in pts.size():
-					seg.call(pts[e], pts[(e + 1) % pts.size()], 0.1)
-			"edge":
-				var pts: PackedVector2Array = view.rooms[r["i"]]["pts"]
-				seg.call(pts[r["e"]], pts[(r["e"] + 1) % pts.size()], float(view.rooms[r["i"]]["h"]) + 0.05)
-			"line":
-				seg.call(view.lines[r["i"]]["a"], view.lines[r["i"]]["b"], float(view.lines[r["i"]]["h"]) + 0.05)
-			"end":
-				var q: Vector2 = view.lines[r["i"]]["a" if r["e"] == 0 else "b"]
-				for k in 4:
-					seg.call(q + Vector2(0.2, 0).rotated(k * PI / 2.0), q + Vector2(0.2, 0).rotated((k + 1) * PI / 2.0), 0.1)
-			"prop":
-				var o: Dictionary = view.props[r["i"]]
-				var c := Vector2(o["x"], o["z"])
-				for k in 4:
-					seg.call(c + Vector2(0.4, 0.4).rotated(k * PI / 2.0), c + Vector2(0.4, 0.4).rotated((k + 1) * PI / 2.0), 0.1)
-			"seg":
-				seg.call(r["edge"][0], r["edge"][1], 2.0)
-			"light", "sound", "door", "effect":
-				var c := Vector2.ZERO
-				if r["t"] == "light":
-					c = Vector2(view.lights[r["i"]]["x"], view.lights[r["i"]]["z"])
-				elif r["t"] == "sound":
-					c = Vector2(view.sounds[r["i"]]["x"], view.sounds[r["i"]]["z"])
-				elif r["t"] == "door":
-					c = view.doors[r["i"]]
-				else:
-					c = Vector2(view.effects[r["i"]]["x"], view.effects[r["i"]]["z"])
-				for k in 4:
-					seg.call(c + Vector2(0.3, 0).rotated(k * PI / 2.0), c + Vector2(0.3, 0).rotated((k + 1) * PI / 2.0), 0.6)
-			"ramp":
-				seg.call(view.ramps[r["i"]]["a"], view.ramps[r["i"]]["b"], 0.3)
-			"window", "checkpoint", "spawn", "zone", "ground", "floor":
-				var lines := _outline_of(r)
-				for s in lines if not lines.is_empty() else [[Vector2.ZERO, Vector2.ZERO]]:  # a mesh can't be empty
-					seg.call(s[0], s[1], 0.6 if r["t"] == "window" else 0.12)
-	im.surface_end()
-	marks.mesh = im
-	marks.visible = true
+		lines.append_array(dm.picker.outline(r))
+	marks.visible = not lines.is_empty()
+	if marks.visible:
+		marks.mesh = dm.picker._line_mesh(lines)
