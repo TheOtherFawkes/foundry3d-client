@@ -84,8 +84,9 @@ async function joinCharacter({ userId, sceneName }) {
       hidden: false,
     });
     [token] = await scene.createEmbeddedDocuments("Token", [td.toObject()]);
+    await token.update({ "flags.foundry3d.player": userId }); // whose it is, for the bot's next start
   } else {
-    const changes = { hidden: false };
+    const changes = { hidden: false, "flags.foundry3d.player": userId };
     if (token.name !== actor.name) changes.name = actor.name;
     if (token.actorId !== actor.id) {
       changes.actorId = actor.id;
@@ -175,7 +176,7 @@ async function setCheckpoint({ actorId, cp }) {
 // With scene (the shown 3D scene's name), the exact spot is also kept in the
 // token flag foundry3d.spot, so a rejoin lands precisely where the client last
 // stood (inside the walls), whatever Foundry does with the token's x/y.
-async function moveToken({ sceneId, tokenId, x, z, y, scene: sceneName }) {
+async function moveToken({ sceneId, tokenId, x, z, y, scene: sceneName, rot }) {
   const scene = game.scenes.get(sceneId);
   const token = scene?.tokens.get(tokenId);
   if (!token) throw new Error("Your token no longer exists in Foundry.");
@@ -189,7 +190,7 @@ async function moveToken({ sceneId, tokenId, x, z, y, scene: sceneName }) {
   if (Number.isFinite(y)) update.elevation = Math.round(y * (scene.grid.distance || 1) * 100) / 100;
   if (typeof sceneName === "string" && sceneName) {
     const r2 = (v) => Math.round(v * 100) / 100;
-    update["flags.foundry3d.spot"] = { x: r2(x), z: r2(z), y: Number.isFinite(y) ? r2(y) : 0, scene: sceneName };
+    update["flags.foundry3d.spot"] = { x: r2(x), z: r2(z), y: Number.isFinite(y) ? r2(y) : 0, scene: sceneName, ...(Number.isFinite(rot) ? { rot: r2(rot) } : {}) };
   }
   await token.update(update);
 }
@@ -288,7 +289,7 @@ async function toggleTorch({ sceneId, tokenId, torch }) {
 
 async function hideToken({ sceneId, tokenId }) {
   const token = game.scenes.get(sceneId)?.tokens.get(tokenId);
-  if (token) await token.update({ hidden: true });
+  if (token) await token.update({ hidden: true, "flags.foundry3d.player": null });
 }
 
 async function rollAbility({ actorId, sceneId, tokenId, ability, light }) {

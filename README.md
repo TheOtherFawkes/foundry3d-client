@@ -41,7 +41,7 @@ To show a scene to the players, press **Activate current scene** in the Main pan
 
 Other players appear as small animated fantasy characters (picked from the character's name, so everyone sees the same one) that walk, walk backwards and stand idle as they move. The first time you open the project, Godot imports the models; that takes a few seconds. The models are free CC0 packs by Kay Lousberg (KayKit); see `client/models/CREDITS.md`. Built-in sounds are CC0 recordings from OpenGameArt.org (rubberduck, Kenney, PagDev, Tsorthan Grove, qubodup, StarNinjas); see `client/sounds/CREDITS.md`.
 
-The bot gives each player the Mörk Borg character with their user's name (it creates one if missing) and a token on a blank scene called "3D Sync Grid" (created if missing). Rolls appear in Foundry's chat. When a player disconnects, their token is hidden until they rejoin.
+The bot gives each player the Mörk Borg character with their user's name (it creates one if missing) and a token on a blank scene called "3D Sync Grid" (created if missing). Rolls appear in Foundry's chat. When a player disconnects, their character stays in the scene, marked "(disconnected)", until they rejoin. The GM can click it and press **Play as** to play it, or **Delete** to remove it until then.
 
 ## Building with rooms (DM)
 

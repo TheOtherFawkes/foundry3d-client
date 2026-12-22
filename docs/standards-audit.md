@@ -397,6 +397,7 @@ Convention.
 
 In NWN, you press the Creatures button in the Blueprints window to see all creature blueprints, place one, then click it to edit it in a Property panel with tabs for Statistics, Feats and Skills.
 In Divinity: Original Sin 2's Game Master mode, the GM can possess a character or creature and move and fight with it.
+Disconnected players (built): the character stays in the scene and in the turn order, as a Foundry combatant is a token and not a connection; its turn waits for the GM, who can play it (Play as) as in Baldur's Gate 3, where a missing player's character can be given to someone else.
 
 Target.
 

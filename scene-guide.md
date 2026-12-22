@@ -29,7 +29,7 @@ The asset library (library objects, wall kits, library textures, modular charact
 2. Pick your Foundry user from the list and enter its password, if it has one. Each player needs their own Foundry user, which the DM creates in Foundry as usual.
 3. The rules bot links you to the character with your user's name (creating it if needed) and places its token. Your login only identifies you; the rules bot does everything else.
 
-Disconnected characters are hidden in the 3D scene. Reconnecting shows the user list again.
+Disconnected characters stay where they stand in the 3D scene, marked "(disconnected)"; the GM can play them (Play as) or remove them (Delete), and they survive a restart of the GM's game. Reconnecting shows the user list again.
 
 ## What happens on an attack
 
@@ -108,7 +108,7 @@ A trigger is a zone the DM places in the scene. When a specific entity, or one o
 
 - **Can't join:** check the server URL, and that Foundry and the rules bot are both running.
 - **Rolls or scripts don't run:** check that the rules bot is logged in as its GM user.
-- **A character is missing:** that player may be disconnected; their character is hidden until they reconnect.
+- **A character is missing:** the GM may have removed it while its player was disconnected; it comes back when they rejoin.
 - **Other characters lag:** a one-second delay is expected. Longer means the connection to the host is slow.
 - **An item didn't move with a wall or floor:** check what it is locked to, and whether auto-lock was off when it was placed.
 - **Something can't be selected:** check which DM mode you're in against the table above.

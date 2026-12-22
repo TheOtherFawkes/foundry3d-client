@@ -627,7 +627,7 @@ func on_message(msg: Dictionary) -> void:
 				var who := str(cur.get("name", "?")) if cur is Dictionary else "?"
 				var kind := str(cur.get("kind", "")) if cur is Dictionary else ""
 				turn_text = "Round %d: %s's turn%s\nOrder: %s" % [int(msg.get("round", 1)), who,
-					"\n(enemy: move it, then Next turn)" if kind == "enemy" else "",
+					"\n(enemy: move it, then Next turn)" if kind == "enemy" else ("\n(player disconnected: Play as, or Next turn)" if cur is Dictionary and bool(cur.get("away", false)) else ""),
 					", ".join(PackedStringArray(msg.get("order", [])))]
 			elif turn_paused:
 				turn_text = "Fight paused in round %d. It goes on when players are back in this scene." % int(msg.get("round", 1))
@@ -672,6 +672,12 @@ func on_message(msg: Dictionary) -> void:
 						e[0] += "  (undone)"
 						e[1] = ""
 			_show_log()
+
+
+# A message that must not be missed, in Scene and Play mode alike.
+func show_note(text: String) -> void:
+	_status(text)
+	_gm_status(text)
 
 
 func show_error(text: String) -> void:
@@ -3931,7 +3937,7 @@ func _build_enemy_ui() -> void:
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	_button(row, "Duplicate", _on_duplicate)
-	_button(row, "Delete", _on_delete)
+	_button(row, "Delete", _on_delete).tooltip_text = "Remove the selected enemies, or the clicked character of a disconnected player (it comes back when they rejoin)."
 	row = HBoxContainer.new()
 	box.add_child(row)
 	hp_spin = SpinBox.new()
@@ -4596,6 +4602,16 @@ func _on_duplicate() -> void:
 
 
 func _on_delete() -> void:
+	if selected_id == "" and others.has(selected_player):
+		var who := selected_player
+		var who_name := str(others[who].get("name", "?"))
+		if not bool(others[who].get("away", false)):
+			_gm_status("%s's player is connected: only a disconnected player's character can be removed." % who_name)
+			return
+		_set_selection([])
+		_gm_status("Removing %s. The character comes back when the player rejoins." % who_name)
+		send.call({"type": "player-remove", "userId": who})
+		return
 	if selected_id == "":
 		_gm_status("Select an enemy first.")
 		return

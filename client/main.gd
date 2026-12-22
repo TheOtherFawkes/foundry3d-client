@@ -153,7 +153,7 @@ const LOAD_STALL := 15.0           # seconds without progress: that try failed
 const LOAD_GIVE_UP := 60.0         # the same for steps whose files get their own tries (asset_cache.gd)
 const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatures
 # These need the finished scene: they wait and are handled when it is shown.
-const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "door-state", "door-states", "scene-patch"]
+const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "scene-patch"]
 # These happen in one scene: left out while this screen shows another one (_other_scene).
 const SCENE_ONLY := ["turn-state", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
@@ -1013,6 +1013,8 @@ func _start_possession(msg: Dictionary) -> void:
 	var c: Dictionary = msg["character"] if msg.get("character") is Dictionary else {}
 	var pos: Dictionary = msg["position"] if msg.get("position") is Dictionary else {}
 	_setup_player(c, pos, _hotbar_path(str(msg.get("hotbar", ""))), msg.get("light"))
+	view.fx.dm = false  # through its eyes: its darkness and its darkvision
+	view.fx.set_vision(msg.get("vision"))
 	token.rotation.y = float(msg.get("rot", 0.0))
 	last_sent_yaw = token.rotation.y
 	last_sent_y = token.position.y
@@ -1062,6 +1064,8 @@ func _end_possession(reason: String) -> void:
 	sheet.stop()
 	macro_editor.close()
 	view.fx.set_carried("me", null, null)
+	view.fx.dm = true
+	view.fx.set_vision(null)
 	token.visible = false
 	my_turn = false
 	turn_waiting = false
@@ -1149,6 +1153,9 @@ func _on_module_message(msg: Dictionary) -> void:
 			start_check = true
 			var c: Dictionary = msg.get("character", {})
 			_setup_player(c, msg.get("position", {}), _hotbar_path(str(c.get("name", ""))), msg.get("light"))
+			token.rotation.y = float(msg.get("rot", 0.0))  # as they stood when they left
+			last_sent_yaw = token.rotation.y
+			_update_camera()
 		"character-changed":
 			# The player made or picked another character: play that one now.
 			if joined and not is_dm:
@@ -1170,6 +1177,12 @@ func _on_module_message(msg: Dictionary) -> void:
 		"npc-created", "enemy-placed":
 			if is_dm:
 				dm.on_message(msg)
+		"away-notice":
+			# About a disconnected player's character: its turn has come, or its player is back.
+			if joined and _playing():
+				roll_label.text = str(msg.get("text", ""))
+			elif joined:
+				dm.show_note(str(msg.get("text", "")))
 		"possessed":
 			if is_dm and joined and not possessing:
 				_start_possession(msg)
@@ -1436,6 +1449,8 @@ func _update_others(players: Array) -> void:
 			var char_name := str(p.get("name", ""))
 			node.setup_look(looks.get(id, {}), char_name)
 			node.position = target
+			if p.get("rot") is float or p.get("rot") is int:
+				node.rotation.y = float(p["rot"])
 			add_child(node)
 			others[id] = {"node": node, "name": char_name, "from": target, "to": target,
 				"yaw_from": NAN, "yaw_to": NAN, "t": 1.0,
@@ -1452,6 +1467,8 @@ func _update_others(players: Array) -> void:
 				o["t"] = 0.0
 				o["yaw_from"] = NAN  # face the way the correction slides them
 				o["yaw_to"] = NAN
+		others[id]["away"] = bool(p.get("away", false))
+		(others[id]["node"] as Avatar).label.text = str(p.get("name", "")) + ("\n(disconnected)" if others[id]["away"] else "")
 		view.fx.set_carried("p:" + id, others[id]["node"], plt)
 	for id in others.keys():
 		if not seen.has(id):
@@ -2961,7 +2978,7 @@ func _set_look(id: String, look) -> void:
 			roll_label.text = "Look saved: everyone sees it now."
 	elif others.has(id):
 		var node: Avatar = others[id]["node"]
-		node.apply_look(l if not l.is_empty() else Avatar.default_look(node.label.text))
+		node.apply_look(l if not l.is_empty() else Avatar.default_look(str(others[id]["name"])))
 
 
 func _open_look_editor() -> void:
@@ -3084,7 +3101,7 @@ func _on_turn_state(msg: Dictionary) -> void:
 	my_turn = turn_active and _is_current(cur)
 	var new_id := int(msg.get("turnId", -1))
 	if my_turn and (new_id != turn_id or not was_mine):
-		turn_used = 0.0  # a fresh turn
+		turn_used = float(msg.get("used", 0.0))  # a fresh turn, or one that another played so far
 	if new_id != turn_id or not turn_active:
 		turn_waiting = false
 	turn_id = new_id
@@ -3094,7 +3111,7 @@ func _on_turn_state(msg: Dictionary) -> void:
 		dm.on_message(msg)
 	if turn_active:
 		_turn_text = "TURN-BASED   Round %d\n%s" % [int(msg.get("round", 1)),
-			"YOUR TURN" if my_turn else "%s's turn" % str(cur.get("name", "?"))]
+			"YOUR TURN" if my_turn else "%s's turn%s" % [str(cur.get("name", "?")), " (disconnected)" if bool(cur.get("away", false)) else ""]]
 	_update_turn_label()
 
 
