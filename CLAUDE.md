@@ -543,3 +543,13 @@ Build order (set 2026-12-12; one step per build):
 - `client/brush_marker.gd` (`dm.marker`): the blue marker shows exactly what a click or drag at the mouse changes, for Paint (every reach), Floor, Roof, Terrain (round, fading like the brush), Scatter, Trigger zone, Checkpoint and Spawn point. `area(screen)` works out what; it must follow the tools (`dm_mode._apply`, `_paint`; shared: `_wall_stretch`, `_wall_side`, `_scatter_reach`, `scene_view.walls_around`), so change both together.
 - It is drawn by reading the depth picture: whatever the camera sees inside the area is tinted, so it lies on hills, lumps, beams and kit walls by itself. `_process` compares everything it depends on and redraws only when something changed.
 - `room_wall_hit` now knows where bumpy walls really are (away from the floor, no top), so clicks and markers on cave walls land on what is seen.
+
+### Clutter lists and styles (owner ask, built 2026-12-22, awaiting the owner's test)
+
+- **Owner's rule:** nothing the generators place is fixed in code. `asset_roles.gd` ROLES and THEMES are only starting data; the GM edits everything in the Clutter window (`client/clutter_editor.gd`, "Edit..." beside Clutter style in the Generator). On screen a role is a "clutter list", a theme a "clutter style".
+- Saved at once in `user://generator_themes.json` (all worlds, on the GM's computer), laid over the shipped ones by id; ids never change, names are labels. `gone` = shipped ones the GM deleted (can be restored). The first change to a shipped one copies it whole, so updates to it no longer reach that GM until Reset.
+- A list = tags (live, `asset_tags.gd`) + name parts + objects by hand, minus `off` (taken out by hand, stays out); `w` = how often per object. A shipped list's `fallback` (used without the library) becomes an ordinary object at the first edit.
+- Places (SLOTS) now include `house` and `cave`, the same as `inside` until a style has its own. Entries: list id, or `kind:<kind>` for one object; `walls` holds wall styles (`pick_wall`).
+- Nothing edited = the same map for the same layout number as before; keep the order of random draws in `pick` / `pick_wall`.
+- Shipped generator presets can be deleted and restored too.
+- Still fixed in code: which models give light (`LIGHTS` in asset_roles.gd).

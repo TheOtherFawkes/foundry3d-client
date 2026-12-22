@@ -5,6 +5,7 @@ extends RefCounted
 
 const Gen := preload("res://dungeon_gen.gd")
 const AR := preload("res://asset_roles.gd")
+const ClutterEditor := preload("res://clutter_editor.gd")
 const Models := preload("res://models.gd")
 const Textures := preload("res://textures.gd")
 const SceneView := preload("res://scene_view.gd")
@@ -24,7 +25,7 @@ const ROWS := [
 	["round", "Round rooms", "Share of rooms that are round (100% with roughness makes caves).", "%"],
 	["rough", "Roughness", "Bumpy, cave-like walls and floors.", "%"],
 ]
-# Theme names and labels come from asset_roles.gd (built-in plus the DM's own).
+# Clutter styles (themes) come from asset_roles.gd (shipped ones and the DM's own).
 const KIND_NAMES := {"rooms": "Dungeon (rooms and hallways)", "cave": "Cave (chambers and tunnels)", "town": "Town (houses, grass, paths)", "building": "One building (place it by hand)"}
 
 var dm                          # dm_mode.gd
@@ -32,6 +33,7 @@ var panel: PanelContainer
 var _sliders := {}              # key -> HSlider (shares) or SpinBox (numbers)
 var _values := {}               # key -> Label showing the value
 var _preset: OptionButton
+var _gone := {}                 # shipped presets the DM deleted: name -> true
 var _preset_name: LineEdit
 var _floor: OptionButton
 var _wall: OptionButton
@@ -48,6 +50,7 @@ var _seed: SpinBox
 var _status: Label
 var _undo_button: Button
 var _before = null              # the scene before the last Generate
+var _clutter                    # clutter_editor.gd, made when first opened
 var _own := {}                  # name -> settings, the DM's saved presets
 
 
@@ -71,7 +74,13 @@ func build(owner_dm, parent: Node) -> void:
 	_preset.focus_mode = Control.FOCUS_NONE
 	_preset.allow_reselect = true
 	_preset.tooltip_text = "Built-in starting points, then your own saved presets."
-	_preset.item_selected.connect(func(i: int): _apply(_preset_settings(i)))
+	_preset.item_selected.connect(func(i: int):
+		if str(_preset.get_item_metadata(i)) == "restore:":
+			_gone.clear()
+			_store_presets()
+			_fill_presets("")
+		else:
+			_apply(_preset_settings(i)))
 	prow.add_child(_preset)
 	var srow := HBoxContainer.new()
 	box.add_child(srow)
@@ -83,7 +92,7 @@ func build(owner_dm, parent: Node) -> void:
 		_preset_name.release_focus())
 	srow.add_child(_preset_name)
 	dm._button(srow, "Save preset", _save_preset).tooltip_text = "Save the settings below under this name (same name replaces it)."
-	dm._button(srow, "Delete", _delete_preset).tooltip_text = "Delete the picked preset (only your own)."
+	dm._button(srow, "Delete", _delete_preset).tooltip_text = "Delete the picked preset. The ones that came with the game can be restored from the list."
 	box.add_child(HSeparator.new())
 	var krow := HBoxContainer.new()
 	box.add_child(krow)
@@ -136,7 +145,11 @@ func build(owner_dm, parent: Node) -> void:
 	_label(trow, "Walls")
 	_wall = _options(trow, "Wall texture (also stairs and roofs).")
 	_label(trow, "Clutter style")
-	_theme = _options(trow, "What fills the rooms and the town around them. Picking one sets the textures to its own (change them after if you like).")
+	var crow := HBoxContainer.new()
+	trow.add_child(crow)
+	_theme = _options(crow, "What fills the rooms and the town around them. Picking one sets the textures to its own (change them after if you like).")
+	_theme.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dm._button(crow, "Edit...", _edit_clutter).tooltip_text = "Choose what is in every clutter list, how often it comes up, and where each style puts it."
 	_fill_themes()
 	_theme.item_selected.connect(func(_i): _theme_textures())
 	_label(trow, "Wall style")
@@ -240,6 +253,17 @@ func _fill_themes() -> void:
 		_theme.set_item_metadata(_theme.item_count - 1, k)
 	if keep != "":
 		_select(_theme, keep)
+
+
+# The window with every clutter list and style, opened on the picked style.
+func _edit_clutter() -> void:
+	if _clutter == null:
+		_clutter = ClutterEditor.new()
+		_clutter.now_textures = func(): return {"floor": _pick(_floor), "wall": _pick(_wall), "ground": _pick(_ground), "path": _pick(_path)}
+		_clutter.changed.connect(_fill_themes)
+		panel.add_child(_clutter)
+		_clutter.setup(dm)
+	_clutter.open(_pick(_theme))
 
 
 # The picked theme's textures into the texture choices (ones not in the list are left).
@@ -372,6 +396,8 @@ func _preset_settings(i: int) -> Dictionary:
 func _fill_presets(pick: String) -> void:
 	_preset.clear()
 	for n in Gen.PRESETS:
+		if _gone.has(n):
+			continue
 		_preset.add_item(n)
 		_preset.set_item_metadata(_preset.item_count - 1, n)
 	var names := _own.keys()
@@ -379,6 +405,10 @@ func _fill_presets(pick: String) -> void:
 	for n in names:
 		_preset.add_item("Mine: " + str(n))
 		_preset.set_item_metadata(_preset.item_count - 1, "own:" + str(n))
+	if not _gone.is_empty():
+		_preset.add_item("(Restore deleted presets)")
+		_preset.set_item_metadata(_preset.item_count - 1, "restore:")
+	_preset.select(-1)
 	for i in _preset.item_count:
 		if str(_preset.get_item_metadata(i)) == pick:
 			_preset.select(i)
@@ -386,20 +416,27 @@ func _fill_presets(pick: String) -> void:
 
 func _load_presets() -> void:
 	_own = {}
+	_gone = {}
 	var f := FileAccess.open(PRESET_FILE, FileAccess.READ)
 	if f == null:
 		return
 	var d = JSON.parse_string(f.get_as_text())
 	if d is Dictionary:
 		for n in d:
-			if d[n] is Dictionary and str(n).length() <= 40:
+			if d[n] is Dictionary and not d[n].is_empty():
 				_own[str(n)] = Gen.clean(d[n])
+			elif d[n] is Dictionary:
+				_gone[str(n)] = true
 
 
 func _store_presets() -> void:
 	var f := FileAccess.open(PRESET_FILE, FileAccess.WRITE)
 	if f != null:
-		f.store_string(JSON.stringify(_own, "\t"))
+		var d := {}
+		for n in _gone:
+			d[n] = {}  # a shipped preset the DM deleted
+		d.merge(_own, true)
+		f.store_string(JSON.stringify(d, "\t"))
 
 
 func _save_preset() -> void:
@@ -417,10 +454,13 @@ func _save_preset() -> void:
 
 func _delete_preset() -> void:
 	var meta := str(_preset.get_item_metadata(_preset.selected)) if _preset.selected >= 0 else ""
-	if not meta.begins_with("own:"):
-		_status.text = "Built-in presets can't be deleted."
+	if meta == "" or meta == "restore:":
+		_status.text = "Pick a preset first."
 		return
-	_own.erase(meta.trim_prefix("own:"))
+	if meta.begins_with("own:"):
+		_own.erase(meta.trim_prefix("own:"))
+	else:
+		_gone[meta] = true
 	_store_presets()
-	_fill_presets(Gen.PRESETS.keys()[0])
+	_fill_presets("")
 	_status.text = "Preset deleted."

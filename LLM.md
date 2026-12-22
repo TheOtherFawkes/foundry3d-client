@@ -115,7 +115,7 @@ areas on top (`"u": 0`), `sky: day`, and many props; houses are rooms with
 | floor / wall | stone | texture id | |
 | ground / path | grass / dirt | texture id | towns only |
 | style | plain | plain, arch, framed, battlement, pillars | wall style |
-| theme | castle | crypt, castle, cave, ruin, storage, village | which clutter |
+| theme | castle | crypt, castle, cave, ruin, storage, village, or the name of a clutter style the GM made | which clutter |
 | seed | random | number | same settings + seed = same dungeon |
 
 Presets in the GM's panel: Crypt, Castle keep, Cave, Cavern (no tunnels),

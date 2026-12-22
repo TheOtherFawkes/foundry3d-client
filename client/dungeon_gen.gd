@@ -100,7 +100,11 @@ static func clean(o: Dictionary) -> Dictionary:
 	out["roofs"] = bool(o.get("roofs", true))
 	out["floor"] = str(o.get("floor", "stone"))
 	out["wall"] = str(o.get("wall", "stone"))
-	out["theme"] = str(o.get("theme", "castle")) if AR.has_theme(str(o.get("theme", ""))) else "castle"
+	# By id or by name; one the GM deleted gives way to another, or to no clutter at all.
+	var themes := AR.theme_names()
+	out["theme"] = AR.find_theme(str(o.get("theme", "castle")))
+	if out["theme"] == "" and not themes.is_empty():
+		out["theme"] = "castle" if themes.has("castle") else themes[0]
 	out["kind"] = str(o.get("kind", "rooms")) if str(o.get("kind", "")) in KINDS else "rooms"
 	var st := str(o.get("style", "plain"))
 	out["style"] = st if (st in STYLES or st == "theme" or Models.is_kit(st)) else "plain"
@@ -117,7 +121,7 @@ static func generate(opts: Dictionary) -> Dictionary:
 	if o["style"] == "theme" and not (o["kind"] in ["town", "building"]):
 		var wr := RandomNumberGenerator.new()
 		wr.seed = o["seed"]
-		var ws := AR.pick(AR.theme(o["theme"])["walls"], wr)
+		var ws := AR.pick_wall(AR.theme(o["theme"])["walls"], wr)
 		o["style"] = ws if ws != "" else "plain"
 	if o["kind"] == "cave":
 		return _gen_cave(o)
@@ -545,7 +549,7 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 				"h": h, "b": [0, 1], "g": 0, "y": y})
 		# Clutter inside chambers, away from their walls (and the slope).
 		var th := AR.theme(o["theme"])
-		var fill: Array = th["inside"]
+		var fill: Array = th["cave"]
 		var csz := AR.span(th, "cave_size")
 		for i in chambers.size():
 			var ch: Dictionary = chambers[i]
@@ -830,7 +834,7 @@ static func _add_house(scene: Dictionary, o: Dictionary, rng: RandomNumberGenera
 	# This house's walls: its own pick from the theme, or the one style chosen.
 	var st: String = o["style"]
 	if st == "theme":
-		st = AR.pick(th["walls"], rng)
+		st = AR.pick_wall(th["walls"], rng)
 		if st == "":
 			st = "plain"
 	var shape := _house_shape(r, dp, th, rng)
@@ -892,7 +896,7 @@ static func _add_house(scene: Dictionary, o: Dictionary, rng: RandomNumberGenera
 				break
 		if near:
 			continue
-		var kind := AR.pick(th["inside"], rng)
+		var kind := AR.pick(th["house"], rng)
 		if kind == "":
 			break
 		scene["props"].append([kind, snappedf(spot.x, 0.01), snappedf(spot.y, 0.01),

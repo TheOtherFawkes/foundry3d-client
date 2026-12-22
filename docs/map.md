@@ -82,6 +82,10 @@ there. "Target" notes below say where a job moves a part.
 - `client/sound_mixer.gd`: the Music & Ambience panel (Play) and the Scene Mix
   panel (Scene), with the list of sounds in Foundry's playlists.
 - `client/dm_generator.gd`: the Generator panel.
+- `client/clutter_editor.gd`: the Clutter window ("Edit..." beside Clutter style
+  in the Generator): the clutter lists, the clutter styles and what each puts
+  where, how often and how many. `client/asset_roles.gd` holds them (shipped
+  starting data plus the GM's own file) and picks from them.
 - `client/dm_content.gd`: the Content panel (the game system's items and
   creatures from Foundry; New item).
 - `client/dm_npc.gd`: the New NPC dialog (Main in Play mode, and the Enemies

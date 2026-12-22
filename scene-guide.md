@@ -80,6 +80,12 @@ What works today: log in as a Gamemaster user (marked "(DM)") to get the bird's-
 
 Pick the textures and items allowed, click the button, and the scene builds itself. It handles interiors (buildings, caves) and exteriors (open areas with trees).
 
+What it strews about is yours to decide: **Edit...** beside **Clutter style** in the Generator opens the Clutter window. Changes count at once, in every world.
+
+- **Clutter lists** are sets of objects. Fill a list with tags, with parts of file names, or by hand from "All objects" (pick, then Add; or drag). The x takes an object out, and it stays out. "How often" says how much each one comes up: 2 is twice as often as 1, 0 is never.
+- **Clutter styles** say which lists, or single objects, go where: dungeon rooms, houses, caves, outside, round houses, the town square, lights, fences, house walls. "Amounts and sizes" sets how many and how big.
+- Lists and styles can be made, copied, renamed and deleted, also the ones that came with the game. "Restore deleted" and "Reset..." bring those back.
+
 ## Music and ambience
 
 - The game plays what plays in Foundry's playlists, for everyone and everywhere in the scene, on top of the sounds placed in it. A sound in Foundry's Music channel is music; every other channel is ambience.

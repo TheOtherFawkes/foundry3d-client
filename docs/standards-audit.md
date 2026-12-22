@@ -342,6 +342,7 @@ Convention. Dungeon Alchemist lets you choose a theme per room and re-roll it wi
 Target.
 
 Keep the current design.
+Clutter sets are the GM's own data (built 2026-12-22: clutter_editor.gd). Convention: Unreal's foliage palette and Dungeondraft's Scatter tool let you put together the set of assets yourself, by picking several in the library, with a density per asset; sets are saved and reused.
 Ask for confirmation before replacing a scene with unsaved changes.
 Add "Generate into box" (P3).
 

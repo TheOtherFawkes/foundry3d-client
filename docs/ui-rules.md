@@ -90,7 +90,7 @@ Each panel is named after the thing it works on.
 | Objects | The object list with tags; the look of new objects; clutter and effects (including the effect list) |
 | Light & Sound | Lights and sounds |
 | Scene Mix | The music and ambience saved with the scene, which start when it is shown; Listen (only the GM hears it) |
-| Generator | The scene generator |
+| Generator | The scene generator; "Edit..." beside Clutter style opens the Clutter window (clutter lists, clutter styles) |
 | World | Skybox, time of day and fog |
 | Triggers | Triggers, checkpoints, spawns (moved from Play mode, D2) |
 

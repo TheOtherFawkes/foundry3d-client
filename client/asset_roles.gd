@@ -1,31 +1,37 @@
 extends RefCounted
-# What the map generator places, as data.
+# What the map generator places, as data the GM edits (clutter_editor.gd).
 #
-# A role ("tree", "barrel", ...) is every library model whose file name matches
-# its patterns, found at runtime in Models.list() (bundled and external alike,
-# so the DM's own imported assets count), plus its fixed kinds; when nothing
-# matches, its fallback (a props.gd kind). An unknown name is used as a kind
-# as it is ("asset:..." model or props.gd object).
-# A theme says which roles go where, with weights, and carries its textures
-# and numbers. Lights: library models whose names match give light.
+# A role = a "clutter list" on screen: the objects one of which is placed. It is
+# filled by tags (asset_tags.gd), by parts of file names, and by hand; objects
+# taken out by hand stay out. A theme = a "clutter style" on screen: which lists
+# (or single objects) go where and how often, with its textures and numbers.
 #
-# The DM's own roles, themes and lights live in USER_FILE, laid over the
-# built-in ones (same name replaces):
-#   {"roles": {name: role}, "themes": {name: theme}, "lights": [light, ...]}
-#   role:  {"any": [name parts], "none": [name parts], "sources": [packs; empty = all],
-#           "kinds": [kinds always in], "fallback": props kind or ""}
+# ROLES and THEMES below are only the starting data. Everything the GM changes
+# lives in USER_FILE (one for all worlds), laid over them (same id replaces):
+#   {"roles": {id: role}, "themes": {id: theme}, "lights": [light, ...],
+#    "gone": {"roles": [ids], "themes": [ids]}}   (shipped ones the GM deleted)
+#   role:  {"label": text, "tags": [tag ids], "any": [name parts], "none": [name parts],
+#           "sources": [packs; empty = all], "kinds": [kinds added by hand],
+#           "off": [kinds taken out by hand], "w": {kind: how often; 1 when missing},
+#           "fallback": kind used when nothing else is in it, or ""}
 #          Name parts match anywhere in the file name, case ignored.
 #   theme: {"label": text, "textures": {floor, wall, ground, path},
-#           <slot>: [[entry, weight], ...], "params": {name: number or [min, max]}}
+#           <slot>: [[entry, how often], ...], "params": {name: number or [min, max]}}
+#          entry: a role id, or "kind:<kind>" for one object ("asset:..." model or
+#          props.gd object); in "walls" a wall style. A slot left out: see theme().
 #   light: {"any": [...], "none": [...], "light": [bright, dim, "rrggbb"], "at": share of model height}
+# Lights: library models whose names match give light.
 
 const Models := preload("res://models.gd")
+const Props := preload("res://props.gd")
+const AssetTags := preload("res://asset_tags.gd")
 const USER_FILE := "user://generator_themes.json"
 
-# Where things go: inside rooms, scattered outside, by each house, around the
+# Where things go: in dungeon rooms, houses, cave chambers (these two: the same as
+# "inside" until a theme has its own), scattered outside, by each house, around the
 # square, in the square's middle, lights on houses, fence pieces round yards.
 # walls: wall styles for houses (kit codes "kit:..." from models.gd, or plain style names).
-const SLOTS := ["inside", "outside", "yard", "plaza", "center", "lights", "fence", "walls"]
+const SLOTS := ["inside", "house", "cave", "outside", "yard", "plaza", "center", "lights", "fence", "walls"]
 const TEXTURE_KEYS := ["floor", "wall", "ground", "path"]
 
 const ROLES := {
@@ -149,55 +155,109 @@ const THEMES := {
 }
 
 static var _user = null        # the DM's file, cleaned: {roles, themes, lights}
-static var _resolved := {}     # entry name -> [kinds]
+static var _resolved := {}     # entry name -> {"k": [kinds], "w": [how often each], "even": all the same}
+static var _items := {}        # role id -> everything in it
+static var _here := {}         # kinds in the libraries on this computer
+static var _listening := false # to changes of the tags
+static var save_failed := false
 static var _lit := {}          # model kind -> light ([] = none)
 
 
-# Forget everything read and resolved (after the DM edits themes or imports models).
-static func reload() -> void:
+# Forget everything read and resolved.
+static func reread() -> void:
 	_user = null
-	_resolved = {}
+	_here = {}
 	_lit = {}
+	forget_items()
+
+
+# Forget only which objects are in which list (the tags changed).
+static func forget_items() -> void:
+	_resolved = {}
+	_items = {}
 
 
 # ---------------- Lookups ----------------
 
 static func role(name: String) -> Dictionary:
-	var u: Dictionary = _user_data()["roles"]
-	if u.has(name):
-		return u[name]
-	return ROLES.get(name, {})
+	return entry("roles", name)
 
 
 static func role_names() -> Array:
-	var out: Array = ROLES.keys()
-	for n in _user_data()["roles"]:
-		if not out.has(n):
-			out.append(n)
-	return out
+	return _ids("roles")
 
 
 static func theme_names() -> Array:
-	var out: Array = THEMES.keys()
-	for n in _user_data()["themes"]:
-		if not out.has(n):
-			out.append(n)
-	return out
+	return _ids("themes")
+
+
+static func has_role(name: String) -> bool:
+	return not entry("roles", name).is_empty()
 
 
 static func has_theme(name: String) -> bool:
-	return THEMES.has(name) or _user_data()["themes"].has(name)
+	return not entry("themes", name).is_empty()
 
 
-# A theme with every slot, texture and number filled in (a copy).
+# The id of the theme with this id or label ("" = none).
+static func find_theme(text: String) -> String:
+	if has_theme(text):
+		return text
+	for id in theme_names():
+		if label("themes", id).to_lower() == text.strip_edges().to_lower():
+			return id
+	return ""
+
+
+# what: "roles" or "themes".
+static func label(what: String, id: String) -> String:
+	var t := str(entry(what, id).get("label", ""))
+	return t if t != "" else id.capitalize()
+
+
+static func is_shipped(what: String, id: String) -> bool:
+	return _shipped(what).has(id)
+
+
+# A shipped one the GM changed.
+static func is_changed(what: String, id: String) -> bool:
+	return is_shipped(what, id) and _user_data()[what].has(id)
+
+
+# Shipped ones the GM deleted.
+static func gone(what: String) -> Array:
+	return (_user_data()["gone"][what] as Array).filter(func(id): return is_shipped(what, id))
+
+
+static func _shipped(what: String) -> Dictionary:
+	return ROLES if what == "roles" else THEMES
+
+
+static func entry(what: String, id: String) -> Dictionary:
+	var u: Dictionary = _user_data()[what]
+	if u.has(id):
+		return u[id]
+	return {} if _user_data()["gone"][what].has(id) else _shipped(what).get(id, {})
+
+
+static func _ids(what: String) -> Array:
+	var out: Array = _shipped(what).keys()
+	for n in _user_data()[what]:
+		if not out.has(n):
+			out.append(n)
+	return out.filter(func(n): return not entry(what, n).is_empty())
+
+
+# A theme with every slot, texture and number filled in (a copy). Slots it leaves
+# out: "house" and "cave" are the same as "inside", the others DEFAULT_SLOTS.
+# An unknown theme places nothing.
 static func theme(name: String) -> Dictionary:
-	var u: Dictionary = _user_data()["themes"]
-	var t: Dictionary = u[name] if u.has(name) else THEMES.get(name, {})
+	var t := entry("themes", name)
 	var out := t.duplicate(true)
-	out["label"] = str(t.get("label", "")) if str(t.get("label", "")) != "" else name
+	out["label"] = label("themes", name)
 	for s in SLOTS:
 		if not out.get(s) is Array:
-			out[s] = (DEFAULT_SLOTS[s] as Array).duplicate(true)
+			out[s] = [] if t.is_empty() else (out["inside"] if s in ["house", "cave"] else DEFAULT_SLOTS[s] as Array).duplicate(true)
 	var tex := TEXTURES.duplicate()
 	tex.merge(t.get("textures", {}), true)
 	out["textures"] = tex
@@ -226,54 +286,123 @@ static func span(th: Dictionary, key: String) -> Vector2:
 	return Vector2.ONE
 
 
-# Every kind an entry stands for (role, "asset:..." kind or props kind), in
-# library order; [] when a role has no match and no fallback.
+# Every kind an entry can place; [] when there is none.
 static func resolve(name: String) -> Array:
+	return _choices(name)["k"]
+
+
+static func _choices(name: String) -> Dictionary:
 	if _resolved.has(name):
 		return _resolved[name]
-	var out := []
-	var r := role(name)
-	if Models.is_kind(name) or r.is_empty():
-		out = [name]
-	else:
-		var any: Array = r.get("any", [])
-		var none: Array = r.get("none", [])
-		var srcs: Array = r.get("sources", [])
-		if not any.is_empty():
-			for m in Models.list():
-				if not srcs.is_empty() and not srcs.has(str(m["source"])):
-					continue
-				var low := str(m["name"]).to_lower()
-				if _hit(low, any) and not _hit(low, none):
-					out.append(m["kind"])
-		for k in r.get("kinds", []):
-			if not out.has(k):
-				out.append(k)
-		if out.is_empty() and str(r.get("fallback", "")) != "":
-			out = [str(r["fallback"])]
+	var out := {"k": [], "w": [], "even": true}
+	var kinds := []
+	var weights := {}
+	if name.begins_with("kind:"):
+		kinds = [name.substr(5)]
+	elif has_role(name):
+		kinds = role_items(name)
+		weights = role(name).get("w", {})
+	elif not _user_data()["gone"]["roles"].has(name):
+		kinds = [name]  # a kind as it is
+	for k in kinds:
+		var w := float(weights.get(k, 1.0))
+		if w > 0.0 and is_here(k):
+			out["k"].append(k)
+			out["w"].append(w)
+			if w != out["w"][0]:
+				out["even"] = false
 	_resolved[name] = out
+	return out
+
+
+# True when a kind can be placed: a props.gd object or a model on this computer.
+static func is_here(kind: String) -> bool:
+	if Props.KINDS.has(kind):
+		return true
+	if _here.is_empty():
+		for m in Models.list():
+			_here[m["kind"]] = true
+	return _here.has(kind) or (Models.is_kind(kind) and FileAccess.file_exists(Models.file_path(kind)))
+
+
+# Everything in a list, in library order, also what is never picked (how often 0)
+# and what is not on this computer.
+static func role_items(name: String) -> Array:
+	if _items.has(name):
+		return _items[name]
+	var r := role(name)
+	var out := _matched(r)
+	for k in r.get("off", []):
+		out.erase(k)
+	for k in r.get("kinds", []):
+		if not out.has(k):
+			out.append(k)
+	if out.is_empty() and str(r.get("fallback", "")) != "":
+		out = [str(r["fallback"])]
+	_items[name] = out
+	return out
+
+
+# What a role's name parts and tags bring in.
+static func _matched(r: Dictionary) -> Array:
+	var any: Array = r.get("any", [])
+	var none: Array = r.get("none", [])
+	var srcs: Array = r.get("sources", [])
+	var tagged := {}
+	for id in r.get("tags", []):
+		if not _listening:
+			_listening = true
+			AssetTags.shared().changed.connect(forget_items)
+		tagged.merge(AssetTags.shared().members(id))
+	var out := []
+	if any.is_empty() and tagged.is_empty():
+		return out
+	for m in Models.list():
+		var hit := tagged.has("o:" + str(m["kind"]))
+		if not hit and not any.is_empty() and (srcs.is_empty() or srcs.has(str(m["source"]))):
+			var low := str(m["name"]).to_lower()
+			hit = _hit(low, any) and not _hit(low, none)
+		if hit:
+			out.append(m["kind"])
+	for k in Props.KINDS:
+		if tagged.has("o:" + str(k)):
+			out.append(k)
 	return out
 
 
 # One kind from weighted entries [[name, weight], ...], or "" when none can be
 # made. Same rng state = same pick.
 static func pick(entries: Array, rng: RandomNumberGenerator) -> String:
+	var e := _pick_entry(entries, rng, func(x): return not resolve(str(x[0])).is_empty())
+	if e == "":
+		return ""
+	var c := _choices(e)
+	if c["even"]:
+		return str(c["k"][rng.randi_range(0, c["k"].size() - 1)])
+	return str(c["k"][rng.rand_weighted(PackedFloat32Array(c["w"]))])
+
+
+# The same for wall styles, which are used as they are.
+static func pick_wall(entries: Array, rng: RandomNumberGenerator) -> String:
+	var out := _pick_entry(entries, rng, func(_x): return true)
+	if out != "":
+		rng.randi_range(0, 0)  # (keeps every older layout number's map as it was)
+	return out
+
+
+static func _pick_entry(entries: Array, rng: RandomNumberGenerator, usable: Callable) -> String:
+	var can := entries.filter(func(e): return _weight(e) > 0.0 and usable.call(e))
 	var total := 0.0
-	for e in entries:
-		if _weight(e) > 0.0 and not resolve(str(e[0])).is_empty():
-			total += _weight(e)
+	for e in can:
+		total += _weight(e)
 	if total <= 0.0:
 		return ""
 	var left := rng.randf() * total
-	var chosen: Array = []
-	for e in entries:
-		if _weight(e) <= 0.0 or resolve(str(e[0])).is_empty():
-			continue
-		chosen = resolve(str(e[0]))
+	for e in can:
 		left -= _weight(e)
 		if left <= 0.0:
-			break
-	return str(chosen[rng.randi_range(0, chosen.size() - 1)])
+			return str(e[0])
+	return str(can[-1][0])
 
 
 # [bright, dim, colour, height] for a library model whose name matches a
@@ -300,16 +429,169 @@ static func lights() -> Array:
 	return out
 
 
-# ---------------- The DM's file ----------------
+# ---------------- Changes (saved at once) ----------------
+
+# what: "roles" or "themes". Returns the new one's id.
+static func create(what: String, name: String) -> String:
+	var d := {"label": name}
+	if what == "themes":
+		for s in SLOTS:
+			d[s] = []  # empty, not the default things
+		return _add(what, clean_theme(d))
+	return _add(what, clean_role(d))
+
+
+static func copy(what: String, id: String) -> String:
+	var d := _editable(what, id).duplicate(true)
+	d["label"] = label(what, id) + " copy"
+	return _add(what, d)
+
+
+static func _add(what: String, d: Dictionary) -> String:
+	var id := ""
+	while id == "" or _user_data()[what].has(id):
+		id = ("list-%08x" if what == "roles" else "style-%08x") % (randi() & 0xffffffff)
+	_user[what][id] = d
+	_touch()
+	return id
+
+
+# A shipped one can be brought back (restore); one of the GM's own is gone for good.
+static func delete(what: String, id: String) -> void:
+	_user_data()[what].erase(id)
+	if is_shipped(what, id):
+		if not _user["gone"][what].has(id):
+			_user["gone"][what].append(id)
+	elif what == "roles":
+		for t in _user["themes"].values():
+			for s in SLOTS:
+				if t.get(s) is Array:
+					t[s] = t[s].filter(func(e): return e[0] != id)
+	_touch()
+
+
+# A shipped one as it came: undoes the GM's changes and deleting it.
+static func restore(what: String, id: String) -> void:
+	_user_data()[what].erase(id)
+	_user["gone"][what].erase(id)
+	_touch()
+
+
+static func rename(what: String, id: String, name: String) -> void:
+	_own(what, id)["label"] = name
+	_save()
+
+
+# key: "tags", "any" or "none".
+static func set_role(id: String, key: String, value: Array) -> void:
+	_own("roles", id)[key] = value.duplicate()
+	_touch()
+
+
+static func add_items(id: String, kinds: Array) -> void:
+	var r := _own("roles", id)
+	var by_rule := _matched(r)
+	for k in kinds:
+		r["off"].erase(k)
+		if not by_rule.has(k) and not r["kinds"].has(k):
+			r["kinds"].append(k)
+	_touch()
+
+
+# Taken out by hand: they stay out, whatever the tags and name parts say.
+static func remove_items(id: String, kinds: Array) -> void:
+	var r := _own("roles", id)
+	var by_rule := _matched(r)
+	for k in kinds:
+		r["kinds"].erase(k)
+		r["w"].erase(k)
+		if by_rule.has(k) and not r["off"].has(k):
+			r["off"].append(k)
+	_touch()
+
+
+static func set_often(id: String, kinds: Array, w: float) -> void:
+	var r := _own("roles", id)
+	for k in kinds:
+		if w == 1.0:
+			r["w"].erase(k)
+		else:
+			r["w"][k] = maxf(w, 0.0)
+	_touch()
+
+
+# entries null: "house" and "cave" follow "inside" again.
+static func set_slot(id: String, slot: String, entries) -> void:
+	if entries is Array:
+		_own("themes", id)[slot] = entries.duplicate(true)
+	else:
+		_own("themes", id).erase(slot)
+	_touch()
+
+
+static func set_param(id: String, key: String, value) -> void:
+	_own("themes", id)["params"][key] = value
+	_touch()
+
+
+static func set_textures(id: String, tex: Dictionary) -> void:
+	_own("themes", id)["textures"] = tex.duplicate()
+	_touch()
+
+
+# The GM's own version, made from the shipped one at the first change.
+static func _own(what: String, id: String) -> Dictionary:
+	if not _user_data()[what].has(id):
+		_user[what][id] = _editable(what, id)
+	elif what == "roles" and _user[what][id]["fallback"] != "":
+		_user[what][id] = _editable(what, id)
+	return _user[what][id]
+
+
+# A full copy to change. A list's fallback becomes an ordinary object of it when
+# it is in use, else it goes: an edited list holds exactly what it shows.
+static func _editable(what: String, id: String) -> Dictionary:
+	if what == "themes":
+		return clean_theme(entry(what, id))
+	var r := clean_role(entry(what, id))
+	if r["fallback"] != "" and role_items(id) == [r["fallback"]]:
+		r["kinds"] = [r["fallback"]]
+	r["fallback"] = ""
+	return r
+
+
+static func _touch() -> void:
+	forget_items()
+	_save()
+
+
+# Written beside the old file first, so a crash halfway never loses anything.
+static func _save() -> void:
+	var f := FileAccess.open(USER_FILE + ".new", FileAccess.WRITE)
+	save_failed = true
+	if f != null:
+		f.store_string(JSON.stringify(_user, " "))
+		var ok := f.get_error() == OK
+		f.close()
+		save_failed = not ok or DirAccess.rename_absolute(USER_FILE + ".new", USER_FILE) != OK
+	if save_failed:
+		push_warning("The clutter lists could not be saved to " + ProjectSettings.globalize_path(USER_FILE))
+
+
+# ---------------- The GM's file ----------------
 
 static func _user_data() -> Dictionary:
 	if _user != null:
 		return _user
-	_user = {"roles": {}, "themes": {}, "lights": []}
+	_user = {"roles": {}, "themes": {}, "lights": [], "gone": {"roles": [], "themes": []}}
 	if not FileAccess.file_exists(USER_FILE):
 		return _user
 	var d = JSON.parse_string(FileAccess.get_file_as_string(USER_FILE))
 	if not d is Dictionary:
+		# Unreadable: kept under another name, never overwritten.
+		var aside := USER_FILE.get_basename() + "-unreadable-%d.json" % int(Time.get_unix_time_from_system())
+		DirAccess.rename_absolute(USER_FILE, aside)
+		push_warning("%s could not be read (kept as %s); the shipped clutter lists are used." % [USER_FILE, aside])
 		return _user
 	if d.get("roles") is Dictionary:
 		for n in d["roles"]:
@@ -324,16 +606,26 @@ static func _user_data() -> Dictionary:
 			var c := clean_light(l)
 			if not c.is_empty():
 				_user["lights"].append(c)
+	if d.get("gone") is Dictionary:
+		for what in _user["gone"]:
+			_user["gone"][what] = _strs(d["gone"].get(what))
 	return _user
 
 
 static func clean_role(d: Dictionary) -> Dictionary:
-	return {"any": _strs(d.get("any")), "none": _strs(d.get("none")), "sources": _strs(d.get("sources")),
-		"kinds": _strs(d.get("kinds")), "fallback": str(d["fallback"]) if d.get("fallback") is String else ""}
+	var w := {}
+	if d.get("w") is Dictionary:
+		for k in d["w"]:
+			if _num(d["w"][k]) and float(d["w"][k]) >= 0.0:
+				w[str(k)] = float(d["w"][k])
+	return {"label": str(d.get("label", "")), "tags": _strs(d.get("tags")),
+		"any": _strs(d.get("any")), "none": _strs(d.get("none")), "sources": _strs(d.get("sources")),
+		"kinds": _strs(d.get("kinds")), "off": _strs(d.get("off")), "w": w,
+		"fallback": str(d["fallback"]) if d.get("fallback") is String else ""}
 
 
 static func clean_theme(d: Dictionary) -> Dictionary:
-	var out := {"label": str(d.get("label", "")).left(60)}
+	var out := {"label": str(d.get("label", ""))}
 	var tex := {}
 	if d.get("textures") is Dictionary:
 		for k in TEXTURE_KEYS:

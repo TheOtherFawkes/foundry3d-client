@@ -134,6 +134,11 @@ func set_current(id: String) -> void:
 	_fill()
 
 
+# The ids of everything picked in the list.
+func picked_ids() -> Array:
+	return _picked.map(func(k): return _items[k]["id"])
+
+
 # True when an item passes the search and the ticked tags.
 func shows(id: String) -> bool:
 	return _shown.has(("o:" if type == "object" else "t:") + id)
