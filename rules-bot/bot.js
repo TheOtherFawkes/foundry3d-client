@@ -1580,14 +1580,17 @@ async function handle(from, msg) {
         const mine = turn && (attacker.userId ? turn.player?.userId === attacker.userId && turn.player : turn.enemy?.id === attacker.tokenId && turn.enemy);
         const targets = await targetRefs(scene, msg.targets);
         if (kind === "use") {
-          await flows.begin({ kind, args: { itemId }, scene, by: from, refs: { attacker, targets }, extra: { turnId: turn?.turnId || null } });
+          await flows.begin({ kind, args: { itemId, sight: sights(msg) }, scene, by: from, refs: { attacker, targets }, extra: { turnId: turn?.turnId || null } });
         } else if (kind === "attack") {
           const lights = Array.isArray(msg.light) ? msg.light : [];
+          const notes = [];
           for (const [i, target] of targets.entries()) {
             // The GM decides how often: a used up attack doesn't stop them.
+            // One target out of reach doesn't stop the others.
             await startAttack({ scene, by: from, itemId, light: lights[i], attacker, target, face: await facing(scene, attacker, target),
-              turnPlayer: mine && !mine.attacked ? mine : null });
+              turnPlayer: mine && !mine.attacked ? mine : null }).catch((e) => notes.push(`${target.name}: ${pageError(e)}`));
           }
+          if (notes.length) throw new Error(notes.join(" "));
         } else throw new Error("Unknown ability.");
         break;
       }
@@ -1675,7 +1678,7 @@ async function handle(from, msg) {
         if (["power", "feat", "use"].includes(String(a.kind)) && gameSystem.can.includes("use")) {
           // A scroll, a feat or an item, on whoever they picked (or nobody).
           await flows.begin({
-            kind: "use", args: { itemId: String(a.itemId || "") }, scene: s.scene, by: from,
+            kind: "use", args: { itemId: String(a.itemId || ""), sight: sights(msg) }, scene: s.scene, by: from,
             refs: { attacker: refOf(from, s), targets: await targetRefs(s.scene, msg.targets) },
             extra: { turnId: turnIn(s.scene)?.turnId || null },
           });
@@ -2406,6 +2409,13 @@ async function handle(from, msg) {
         send({ to: from, type: "orders-done", scene: sc.name, notes });
         break;
       }
+      case "enemy-ranges": {
+        // How far the selected creatures can attack: their client finds them a spot.
+        requireDm(from);
+        const ids = (Array.isArray(msg.ids) ? msg.ids : []).map(String);
+        send({ to: from, type: "enemy-ranges", list: await foundry(F.enemyRanges, { sceneId: syncSceneId, ids }) });
+        break;
+      }
       case "enemy-sheet": {
         requireDm(from);
         const sheet = await foundry(F.enemySheet, { sceneId: syncSceneId, id: String(msg.id || "") });
@@ -2456,8 +2466,7 @@ async function handle(from, msg) {
     }
   } catch (e) {
     console.error("Error handling '" + msg.type + "': " + e.message);
-    // What Foundry's page threw comes with a prefix and a stack: only the sentence is for the screen.
-    send({ to: from, type: "error", message: e.message.replace(/^page\.evaluate: (\w*Error: )?/, "").split("\n    at ")[0] });
+    send({ to: from, type: "error", message: pageError(e) });
   }
 }
 
@@ -2646,6 +2655,7 @@ async function runEnemyOrder(sc, order, positions, notes) {
     notes.push(e.name + " got no usable path (it must start next to its square).");
     return;
   }
+  const wanted = path.length;
   let spent = 0;
   if (turn && turn.enemy) {
     // Pay for each step (diagonals cost more) until the turn's distance runs out.
@@ -2677,7 +2687,10 @@ async function runEnemyOrder(sc, order, positions, notes) {
     send({ to: "all", type: "enemy-path", scene: sc.name, id, points: path });
     for (const [px, pz] of path) zoneUpdate(sc, enemyKey(id), px, pz, { kind: "enemy", id, name: null });
   }
-  if (order.attack) await enemyAttack(sc, id, e.name, { x, z }, String(order.attack), notes, order.light);
+  if (order.attack && path.length < wanted) {
+    // Stopped short: what was measured for the end of the way doesn't hold here.
+    notes.push(e.name + " didn't get there, so no attack yet.");
+  } else if (order.attack) await enemyAttack(sc, id, e.name, { x, z }, String(order.attack), notes, order.light);
 }
 
 async function enemyAttack(sc, id, name, at, targetUserId, notes, rawLight, by) {
@@ -2691,11 +2704,7 @@ async function enemyAttack(sc, id, name, at, targetUserId, notes, rawLight, by) 
   }
   await flushMoves(); // the player's latest steps
   const pos = await foundry(F.tokenPosition, { sceneId: s.sceneId, tokenId: s.tokenId });
-  // Next to them: their square (rounded) touches the enemy's, diagonals too.
-  if (!pos || Math.max(Math.abs(Math.round(pos.x) - at.x), Math.abs(Math.round(pos.z) - at.z)) > 1) {
-    notes.push(name + " is too far away to attack " + s.character.name + ".");
-    return;
-  }
+  if (!pos) { notes.push("That player has left."); return; }
   try {
     await startAttack({
       scene: sc.name, by, itemId: "", light: rawLight, attacker: enemyRef(id, name), target: playerRef(targetUserId),
@@ -2703,7 +2712,7 @@ async function enemyAttack(sc, id, name, at, targetUserId, notes, rawLight, by) 
       face: [{ tokenId: id, rot: Math.round(Math.atan2(-(pos.x - at.x), -(pos.z - at.z)) * 100) / 100 }],
     });
   } catch (e) {
-    notes.push(name + " couldn't attack: " + e.message);
+    notes.push(name + " can't attack. " + pageError(e));
   }
 }
 
@@ -2737,6 +2746,13 @@ async function targetRefs(scene, list) {
   }
   return out;
 }
+
+// How far and how clear the way to each target is, as the client that saw the scene measured it.
+const sightOf = (raw) => ({ dist: Number.isFinite(raw?.dist) ? raw.dist : null, los: raw?.los !== false });
+const sights = (msg) => (Array.isArray(msg.light) ? msg.light : []).map(sightOf);
+
+// What Foundry's page threw comes with a prefix and a stack: only the sentence is for the screen.
+const pageError = (e) => String(e.message).replace(/^page\.evaluate: (\w*Error: )?/, "").split("\n    at ")[0];
 
 // The character or creature that this user acts as.
 const refOf = (userId, s) => (s.enemy ? enemyRef(s.tokenId, s.character.name) : playerRef(s.ownerId || userId));
@@ -2775,7 +2791,7 @@ async function startAttack({ scene, by, attacker, target, itemId, light, face, t
     const vision = async (ref) => (ref.userId ? sessions.get(ref.userId)?.vision
       : foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: ref.tokenId }).catch(() => null));
     await flows.begin({
-      kind: "attack", args: { itemId }, refs: { attacker, target }, scene, by, face,
+      kind: "attack", args: { itemId, sight: sightOf(light) }, refs: { attacker, target }, scene, by, face,
       light: lightInfo(light, await vision(attacker), await vision(target), stateNow(scene).lighting),
       extra: { turnPlayer, turnId: turnIn(scene)?.turnId || null },
     });

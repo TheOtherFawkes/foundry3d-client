@@ -806,6 +806,13 @@ async function flowStep({ kind, args, state, choice, attacker, target, targets, 
   return rules.flow({ state, choice: choice || null, attacker: a, target: t, targets: all, names });
 }
 
+// How far the own attack of these creatures reaches: [{ id, range }].
+async function enemyRanges({ sceneId, ids }) {
+  const tokens = game.scenes.get(sceneId)?.tokens;
+  return ids.map((id) => ({ id, actor: tokens?.get(id)?.actor })).filter((e) => e.actor)
+    .map(({ id, actor }) => ({ id, range: globalThis.foundry3dRules?.range?.({ actor, itemId: "" }) || null }));
+}
+
 // What a character or creature can do to somebody, from the game system's rules.
 async function abilities({ actorId, sceneId, tokenId, enemy }) {
   const actor = enemy ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
@@ -943,6 +950,8 @@ async function sheetData({ actorId, sceneId, tokenId }) {
   const strip = (html) =>
     String(html || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, 700);
   const items = actor.items.contents;
+  // How far each weapon reaches, from the game system's rules.
+  const rangeOf = (itemId) => globalThis.foundry3dRules?.range?.({ actor, itemId }) || null;
   const cls = items.find((i) => i.type === "class");
   const abilities = {};
   for (const k of ["strength", "agility", "presence", "toughness"]) abilities[k] = num(sys.abilities?.[k]?.value);
@@ -961,12 +970,14 @@ async function sheetData({ actorId, sceneId, tokenId }) {
       name, key: name.toLowerCase(), value: num(sys.abilities?.[name.toLowerCase()]?.value),
     })),
     encumbered: typeof actor.isEncumbered === "function" ? !!actor.isEncumbered() : false,
+    unarmedRange: rangeOf(""), // bare hands, or a creature's own attack
     weapons: items.filter((i) => i.type === "weapon").map((i) => ({
       id: i.id,
       name: i.name,
       damage: String(i.system?.damageDie || ""),
       ranged: i.system?.weaponType === "ranged",
       equipped: !!i.system?.equipped,
+      range: rangeOf(i.id),
       usesAmmo: !!i.system?.usesAmmo && !!setting("trackAmmo"),
       ammoId: String(i.system?.ammoId || ""),
     })),
@@ -1662,6 +1673,7 @@ module.exports = {
   enemyAdjustHp,
   flowStep,
   abilities,
+  enemyRanges,
   hurt,
   combatStart,
   combatState,

@@ -20,6 +20,7 @@ const LookEditor := preload("res://look_editor.gd")
 const MacroEditor := preload("res://macro_editor.gd")
 const SheetImport := preload("res://sheet_import.gd")
 const CharCreator := preload("res://char_creator.gd")
+const Reach := preload("res://reach.gd")
 const RollPrompt := preload("res://roll_prompt.gd")
 const CustomModels := preload("res://custom_models.gd")
 const AssetCache := preload("res://asset_cache.gd")
@@ -49,8 +50,6 @@ const MAX_QUEUED_SAMPLES := 40 # drop the oldest samples beyond this (about 4 s)
 const BOT_TIMEOUT := 60.0      # seconds to wait for the rules bot to answer a join
 const JOIN_RESEND := 6.0       # ask again this often while waiting (a busy bot can miss the first ask)
 const ABILITIES := ["strength", "agility", "presence", "toughness"]
-const MELEE_REACH := 1.6       # grid squares, centre to centre (next square, diagonals too)
-const RANGED_REACH := 30.0
 const ENEMY_SPEED := 4.0       # how fast enemies glide to where the DM put them
 const ATTACK_COOLDOWN := 1.0   # seconds between a player's attacks
 
@@ -236,6 +235,9 @@ var user_status: Label
 var hud: Control               # holds the in-game panels
 var look_mode := true          # mouse-look: the mouse turns the view (Tab frees it for the UI)
 var look_pitch := 0.0          # looking up (+) or down (-); the camera's own, not synced
+var reach_label: Label         # under it: how far whoever we aim at is, and whether our weapon reaches
+var reach_ring: MeshInstance3D # on the ground: how far our weapon reaches
+var reach_left := 0.0          # seconds until both are worked out again
 var crosshair: Label           # centre mark while mouse-look is on
 var info_label: Label
 var roll_label: Label
@@ -664,6 +666,19 @@ func _build_ui() -> void:
 	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	crosshair.visible = false
 	hud.add_child(crosshair)
+	reach_label = Label.new()
+	reach_label.add_theme_font_size_override("font_size", 15)
+	reach_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	reach_label.add_theme_constant_override("outline_size", 5)
+	reach_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	reach_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	reach_label.offset_top = 22
+	reach_label.offset_bottom = 22
+	reach_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	reach_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(reach_label)
+	reach_ring = Reach.make_ring()
+	add_child(reach_ring)
 
 	# Big messages from triggers (SAY), top centre.
 	say_label = Label.new()
@@ -951,6 +966,9 @@ func _leave_game(message: String) -> void:
 	look_requests.clear()
 	npc_edit_id = ""
 	attack_wait = 0.0
+	my_targets.clear()
+	reach_ring.visible = false
+	reach_label.visible = false
 	_on_turn_state({"active": false})
 	sheet.stop()
 	_close_look_editor()
@@ -1086,6 +1104,7 @@ func _end_possession(reason: String) -> void:
 	turn_waiting = false
 	if move_ring != null:
 		move_ring.visible = false
+	reach_ring.visible = false
 	_update_turn_label()
 	path_buffer.clear()
 	gm_return_button.visible = false
@@ -1301,7 +1320,7 @@ func _on_module_message(msg: Dictionary) -> void:
 		"teleport":
 			if joined:
 				_on_teleport(msg)
-		"enemy-types", "enemy-sheet", "orders-done", "content-list", "content-created", "content-result",\
+		"enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result",\
 				"texture-list", "asset-saved":
 			if is_dm:
 				dm.on_message(msg)
@@ -1765,6 +1784,7 @@ func _process(delta: float) -> void:
 		token.position.y = gy
 		_update_camera()
 	_update_move_ring()
+	_update_reach(delta)
 
 	# Record where we are 10 times a second; send the recording once a second,
 	# only if we moved. Other players replay it, so they see our exact path.
@@ -2908,13 +2928,6 @@ func _try_attack(item_id: String) -> void:
 		return
 	var me := token.position
 	var them: Vector3 = (entry["node"] as Node3D).position
-	var reach := RANGED_REACH if bool(w.get("ranged", false)) else MELEE_REACH
-	if Vector2(me.x, me.z).distance_to(Vector2(them.x, them.z)) > reach:
-		roll_label.text = "Too far away. Get closer to attack with your %s." % str(w.get("name", "weapon"))
-		return
-	if view.blocks_line(me, them):
-		roll_label.text = "A wall is in the way."
-		return
 	attack_wait = 5.0  # until the result arrives (or an error)
 	roll_label.text = "Attacking %s ..." % entry["name"]
 	var msg := {"type": "attack", "itemId": item_id, "light": light_pair(me, them)}
@@ -2926,7 +2939,7 @@ func _try_attack(item_id: String) -> void:
 # a wall is between them; the rules bot adds Foundry vision and its light rules.
 func light_pair(a: Vector3, b: Vector3) -> Dictionary:
 	return {"a": view.fx.light_at(a), "b": view.fx.light_at(b),
-		"los": not view.blocks_line(a, b), "dist": snappedf(Vector2(a.x, a.z).distance_to(Vector2(b.x, b.z)), 0.01)}
+		"los": not view.blocks_line(a, b), "dist": snappedf(a.distance_to(b), 0.01)}
 
 
 # A side of an attack ({userId, id, name}): is it the character this screen plays?
@@ -3280,6 +3293,40 @@ func _on_teleport(msg: Dictionary) -> void:
 	(o["node"] as Node3D).position = p
 
 
+# What we would attack with now, {name, range}: the weapon we hold, else bare hands
+# (or the attack of the creature the GM plays).
+func _held_weapon() -> Dictionary:
+	for w in sheet.data.get("weapons", []):
+		if bool(w.get("equipped", false)):
+			return w
+	return {"name": "" if possessing and possess_enemy else "Fists", "range": sheet.data.get("unarmedRange")}
+
+
+# The reach of our weapon on the ground, and the distance to whoever the mouse
+# (or the crosshair) is on, else to our target.
+func _update_reach(delta: float) -> void:
+	var w := _held_weapon()
+	Reach.size_ring(reach_ring, token.position, Reach.farthest(w.get("range")))
+	reach_left -= delta
+	if reach_left > 0.0:
+		return
+	reach_left = 0.1
+	var at: Vector2 = get_viewport().get_visible_rect().size / 2.0 \
+			if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else get_viewport().get_mouse_position()
+	var key := _char_at(at)
+	if key == "" and not my_targets.is_empty():
+		key = my_targets[0]
+	var entry = _target_entry(key) if key != "" else null
+	reach_label.visible = entry != null
+	if entry == null:
+		return
+	var them: Vector3 = (entry["node"] as Node3D).position
+	var dist := token.position.distance_to(them)
+	var verdict := Reach.judge(w.get("range"), dist, not view.blocks_line(token.position, them))
+	reach_label.text = Reach.line(str(entry["name"]), str(w.get("name", "")), dist, verdict)
+	reach_label.add_theme_color_override("font_color", Reach.color(verdict))
+
+
 func _update_move_ring() -> void:
 	var left := turn_allowance - turn_used
 	var show := turn_active and my_turn and left > 0.02
@@ -3330,7 +3377,9 @@ func _run_action(action: Dictionary) -> void:
 		sheet.set_status(roll_label.text)
 		return
 	sheet.set_status("...")
-	_send({"type": "sheet-action", "action": action, "targets": my_targets.map(target_of)})
+	my_targets = my_targets.filter(func(k): return _target_entry(k) != null)
+	_send({"type": "sheet-action", "action": action, "targets": my_targets.map(target_of),
+		"light": my_targets.map(func(k): return light_pair(token.position, (_target_entry(k)["node"] as Node3D).position))})
 
 
 func _on_sheet(data: Dictionary) -> void:

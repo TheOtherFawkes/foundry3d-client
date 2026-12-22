@@ -32,10 +32,11 @@ Updates never touch that folder. Changes count from the next start of the bot.
     module.exports = (data) => ({
       light(light, kind) { ... },
       lightKinds({ attacker, target }) { ... },
-      attack({ attacker, target, itemId, light }) { ... },
+      attack({ attacker, target, itemId, light, sight }) { ... },
       async flow({ state, choice, attacker, target, targets, names }) { ... },
+      range({ actor, itemId }) { ... },
       abilities({ actor }) { ... },
-      use({ attacker, itemId }) { ... },
+      use({ attacker, itemId, sight }) { ... },
       hurt({ actor, before, hp }) { ... },
       lowestHp({ actor }) { ... },
       testPenalty({ actor, ability }) { ... },
@@ -100,6 +101,29 @@ yourself. `names.attacker` and `names.target` are the names to show.
 **use** starts the flow of anything that isn't an attack (a scroll, a feat, an item). It
 returns the state like `attack`. `flow` gets the targets as `targets`:
 `[{ index, name, actor }]`.
+
+### Distances
+
+The game only measures: how many squares apart two characters are (height counts) and
+whether a wall, a shut door or a storey's floor stands between them. The module decides
+what that means.
+
+**range** says how far a weapon reaches (`itemId` "" = bare hands or a creature's own
+attack); each entry of `abilities` carries the same as `range`. null = no limit.
+
+    { sight: true, bands: [{ to: 2, label: "In reach" }], tooFar: "Too far", blocked: "Blocked" }
+
+The first band whose `to` (squares) is not less than the distance counts. `"ok": false`
+in a band means it can't be used there, `"dr"` changes the DR there. `sight` = needs a
+clear line. The players' screens draw the ring and show the words from this.
+
+**attack** and **use** get what was measured as `sight`: `{ dist, los }` (for `use` a list,
+one per target). They throw an Error with the reason to refuse; nothing is used up then.
+
+Mörk Borg's distances are in `data/ranges.json`: `melee`, `ranged`, `ability` (scrolls,
+feats, items: no limit), and `byName` for single weapons: `"Longspear": 3` (squares) or
+bands of its own. A flag `foundry3d.range` on the Foundry item goes before all of them.
+`rangedCreatureWords` are the words in a creature's attack that make it a ranged one.
 
 **hurt** is told when a player's character lost hit points in another way (a trap, the
 sheet). It returns null, `{ flow: state }` for a flow to start or `{ shows }`.

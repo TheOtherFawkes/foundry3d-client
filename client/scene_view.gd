@@ -3375,17 +3375,34 @@ func _wall_gap(p: Vector3, radius: float) -> float:
 	return best
 
 
-# True when a wall stands between two points on the ground (for attacks).
+const EYE := 0.9  # sight goes from here above the feet of one to the same height on the other
+
+# True when a wall, a shut door or a storey's floor stands between two characters
+# (a and b = where their feet are). Windows and walls lower than the line don't.
 func blocks_line(a: Vector3, b: Vector3) -> bool:
 	var a2 := Vector2(a.x, a.z)
 	var b2 := Vector2(b.x, b.z)
-	var ly := minf(a.y, b.y)
+	var ya := a.y + EYE
+	var yb := b.y + EYE
+	var far := a2.distance_to(b2)
 	for i in segments.size():
-		if _seg_sight[i] and not _seg_open(i) and _seg_meets(i, ly) and Geometry2D.segment_intersects_segment(a2, b2, segments[i][0], segments[i][1]) != null:
+		if not _seg_sight[i] or _seg_open(i):
+			continue
+		var hit = Geometry2D.segment_intersects_segment(a2, b2, segments[i][0], segments[i][1])
+		if hit == null:
+			continue
+		var y := lerpf(ya, yb, a2.distance_to(hit) / far if far > 0.0 else 0.0)
+		if y > float(_seg_y[i]) and y < float(_seg_y[i]) + float(_seg_height[i]):
 			return true
+	# A floor between two storeys, except where it has an opening.
+	for list in [shapes, grounds]:
+		for sh in list:
+			var fy := float(sh["y"])
+			if fy > minf(ya, yb) and fy < maxf(ya, yb) and Rooms.inside([sh], a2.lerp(b2, (fy - ya) / (yb - ya))):
+				return true
 	var half_long := (1.0 + WALL_THICK) / 2.0
 	var half_thin := WALL_THICK / 2.0
-	var steps := maxi(1, ceili(Vector2(b.x - a.x, b.z - a.z).length() / 0.04))
+	var steps := maxi(1, ceili(far / 0.04))
 	for w in walls.values():
 		var hx := half_long if w["axis"] == "x" else half_thin
 		var hz := half_thin if w["axis"] == "x" else half_long
@@ -3397,7 +3414,7 @@ func blocks_line(a: Vector3, b: Vector3) -> bool:
 			continue
 		for i in range(1, steps):
 			var p := a.lerp(b, float(i) / steps)
-			if absf(p.x - wx) <= hx and absf(p.z - wz) <= hz:
+			if absf(p.x - wx) <= hx and absf(p.z - wz) <= hz and p.y + EYE < WALL_HEIGHT:
 				return true
 	return false
 

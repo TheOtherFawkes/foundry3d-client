@@ -71,7 +71,8 @@ module.exports = (data) => {
     const own = !itemId || itemId[0] === "#";
     if (own && !isCharacter(actor)) {
       const text = creatureAttacks(actor)[Number(String(itemId || "#0").slice(1))] ?? "";
-      return { id: "", name: text, ranged: false, critOn: 20, fumbleOn: 1,
+      const words = data.ranges?.rangedCreatureWords || [];
+      return { id: "", name: text, ranged: text.toLowerCase().split(/[^\p{L}]+/u).some((w) => words.includes(w)), critOn: 20, fumbleOn: 1,
         die: DICE.exec(text)?.[0].replace(/\s/g, "") || data.rules.creatureAttackDie };
     }
     const item = own ? null : actor.items.get(itemId);
@@ -89,6 +90,34 @@ module.exports = (data) => {
   }
 
   const omensOf = (actor) => (isCharacter(actor) ? Number(actor.system?.omens?.value ?? 0) : 0);
+  // How far a weapon ("melee" / "ranged") or an ability ("ability") reaches, from data/ranges.json:
+  // the item's own flag foundry3d.range, else its name under byName, else its kind. null = no limit.
+  function rangeOf(item, kind) {
+    const all = data.ranges || {};
+    const base = all[kind] || {};
+    const own = item?.getFlag?.("foundry3d", "range")
+      ?? Object.entries(all.byName || {}).find(([name]) => name.toLowerCase() === String(item?.name || "").toLowerCase())?.[1];
+    const squares = Number(typeof own === "object" ? NaN : own ?? NaN);
+    const label = base.bands?.[0]?.label || all.ranged?.bands?.[0]?.label || "";
+    const r = Number.isFinite(squares) ? { sight: true, ...base, bands: [{ to: squares, label }] } : own && typeof own === "object" ? { ...base, ...own } : base;
+    return r.bands?.length || r.sight ? { ...(all.words || {}), ...r } : null;
+  }
+  // Is a target there? sight = { dist (squares), los (no wall or shut door between) }, as the client measured it.
+  function reach(range, sight) {
+    if (!range || !sight) return { ok: true };
+    if (range.sight && sight.los === false) return { ok: false, text: range.blocked };
+    if (!range.bands?.length || !Number.isFinite(sight.dist)) return { ok: true };
+    const band = range.bands.find((b) => sight.dist <= b.to);
+    return band ? { ok: band.ok !== false, text: band.label, dr: Number(band.dr) || 0 } : { ok: false, text: range.tooFar };
+  }
+  function mustReach(name, range, sight, who = "") {
+    const r = reach(range, sight);
+    if (r.ok) return r;
+    const far = Number.isFinite(sight.dist) ? ` (${Math.round(sight.dist * 10) / 10} squares)` : "";
+    throw new Error(`${name}${who ? " on " + who : ""}: ${r.text}${far}.`);
+  }
+  const weaponRange = (actor, w) => rangeOf(w.id ? actor.items.get(w.id) : { name: w.name }, w.ranged ? "ranged" : "melee");
+
   const uses = data.omens?.uses || {};
   // The choices for spending an Omen on `list` ([use id, what it does here]); none left = no choices.
   const omenChoices = (actor, when, list) => (omensOf(actor) < 1 ? [] : list
@@ -128,6 +157,7 @@ module.exports = (data) => {
   function test({ s }, actor, name, ability, base, mods, light) {
     if (drMod(light)) mods.push([light.note || "Light", drMod(light)]);
     const less = (s.easier[name] || 0) * Number(uses.easier?.dr ?? 4);
+    if (s.far?.dr && name !== "power") mods.push([s.far.text, s.far.dr]);
     if (less) mods.push([t("MB.Omens"), -less]);
     const dr = Math.max(1, mods.reduce((sum, m) => sum + m[1], Number(base)));
     const plain = !isCharacter(actor); // creatures have no abilities
@@ -606,10 +636,14 @@ module.exports = (data) => {
     ],
 
     // Somebody attacks somebody: the start of the flow "attack".
-    attack({ attacker, target, itemId, light }) {
+    attack({ attacker, target, itemId, light, sight }) {
       const w = weaponOf(attacker, itemId);
-      return { kind: "attack", at: hasHitRoll(attacker, target) ? "hitAsk" : "dodgeAsk", w, light: light || {}, easier: {}, soak: 0 };
+      const far = mustReach(w.name, weaponRange(attacker, w), sight);
+      return { kind: "attack", at: hasHitRoll(attacker, target) ? "hitAsk" : "dodgeAsk", w, light: light || {}, far, easier: {}, soak: 0 };
     },
+
+    // How far a weapon reaches ("" = bare hands or a creature's own attack).
+    range: ({ actor, itemId }) => weaponRange(actor, weaponOf(actor, itemId)),
 
     // Everything this character or creature can do to somebody: id = the flow it starts ("attack" or "use") : which one.
     abilities({ actor }) {
@@ -623,13 +657,19 @@ module.exports = (data) => {
       for (const i of items("misc")) list.push({ id: "use:" + i.id, name: i.name, hint: plainText(i.system?.description), group: "Items (uses one up)", many: true });
       const special = plainText(actor.system?.special);
       if (special) list.push({ id: "use:special", name: "Special", hint: special, group: "Abilities", many: true });
+      for (const a of list) {
+        const [kind, id] = a.id.split(/:(.*)/);
+        a.range = kind === "attack" ? weaponRange(actor, weaponOf(actor, id)) : rangeOf(actor.items.get(id), "ability");
+      }
       return list;
     },
 
     // Somebody uses an ability: the start of the flow "use". itemId "" = a power that is on no scroll.
-    use({ attacker, itemId }) {
+    // sight: one per target, in the same order.
+    use({ attacker, itemId, sight }) {
       const item = itemId && itemId !== "special" ? attacker.items.get(itemId) : null;
       if (itemId && itemId !== "special" && !["feat", "scroll", "misc", "ammo"].includes(item?.type)) throw new Error("That is no longer on the sheet.");
+      for (const one of sight || []) mustReach(item?.name || "This", rangeOf(item, "ability"), one, one.name);
       const text = plainText(itemId === "special" ? attacker.system?.special : item?.system?.description);
       return {
         kind: "use", at: "use", itemId: item ? itemId : "", power: !itemId || item?.type === "scroll", uses: ["misc", "ammo"].includes(item?.type),

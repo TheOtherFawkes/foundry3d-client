@@ -45,6 +45,8 @@ const Effects := preload("res://effects.gd")
 const Textures := preload("res://textures.gd")
 const Props := preload("res://props.gd")
 const Models := preload("res://models.gd")
+const Reach := preload("res://reach.gd")
+const STOP_EARLY := 3.0    # squares: a creature reaching farther attacks from where it first can, others go up close
 const Pathfind := preload("res://pathfind.gd")
 const DmBuilder := preload("res://dm_builder.gd")
 const Picker := preload("res://picker.gd")
@@ -179,6 +181,9 @@ var box_rect: ColorRect
 var target_mode := false       # "Attack..." pressed: the next click picks a player
 var sheet_label: Label         # the selected enemy's stats
 var aiming := {}               # an ability waiting for its targets: {by, ability, name, targets}; {} = none
+var enemy_ranges := {}         # enemy id -> how far its own attack reaches (reach.gd), from the rules bot
+var reach_ring: MeshInstance3D # how far the picked ability (else the selected creature's attack) reaches
+var reach_label: Label         # at the mouse while aiming: distance and whether it reaches
 var ability_box: HFlowContainer  # what the selected character can do, one button each
 var ability_use: Button        # uses the ability on the targets picked with Shift, or on nobody
 var sheet_cache := {}          # enemy id -> stats from the rules bot
@@ -609,6 +614,10 @@ func on_message(msg: Dictionary) -> void:
 			if sh is Dictionary:
 				sheet_cache[str(sh.get("id", ""))] = sh
 				_show_sheet()
+		"enemy-ranges":
+			for e in msg.get("list", []):
+				if e is Dictionary:
+					enemy_ranges[str(e.get("id", ""))] = e.get("range")
 		"abilities":
 			var who := {"userId": str(msg["userId"])} if str(msg.get("userId", "")) != "" else {"id": str(msg.get("id", ""))}
 			if who == _actor():
@@ -4116,7 +4125,7 @@ func _aim(a: Dictionary) -> void:
 	if by.is_empty():
 		return
 	_use_gm_tool("select")
-	aiming = {"by": by, "ability": str(a.get("id", "")), "name": str(a.get("name", "")), "targets": []}
+	aiming = {"by": by, "ability": str(a.get("id", "")), "name": str(a.get("name", "")), "range": a.get("range"), "targets": []}
 	ability_use.visible = bool(a.get("many", false))
 	_aim_status()
 
@@ -4174,6 +4183,40 @@ func _use_ability(targets: Array) -> void:
 		var names := ", ".join(PackedStringArray(targets.map(_side_name_of)))
 		_gm_status("%s: %s%s ..." % [_side_name_of(aiming["by"]), aiming["name"], "" if names == "" else " on " + names])
 	_stop_aiming()
+
+
+# The reach of what is picked: a ring around whoever does it, and at the mouse the
+# distance to the character there. Every frame in Play mode.
+func _update_reach() -> void:
+	if reach_ring == null:
+		reach_ring = Reach.make_ring()
+		add_child(reach_ring)
+		reach_label = Label.new()
+		reach_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		reach_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+		reach_label.add_theme_constant_override("outline_size", 5)
+		ui.add_child(reach_label)
+	reach_label.visible = false
+	var by: Dictionary = aiming["by"] if not aiming.is_empty() else ({"id": selected_id} if selected_id != "" else {})
+	var me := _node_of(by) if not by.is_empty() else null
+	if edit_mode or me == null:
+		reach_ring.visible = false
+		return
+	var reach = aiming["range"] if not aiming.is_empty() else enemy_ranges.get(selected_id)
+	Reach.size_ring(reach_ring, me.position, Reach.farthest(reach), 0.14)
+	if aiming.is_empty() and not target_mode:
+		return
+	var mouse := get_viewport().get_mouse_position()
+	var t: Dictionary = picker.char_at(mouse) if get_viewport().gui_get_hovered_control() == null else {}
+	var them := _node_of(t) if not t.is_empty() else null
+	if them == null:
+		return
+	var dist := me.position.distance_to(them.position)
+	var verdict := Reach.judge(reach, dist, not view.blocks_line(me.position, them.position))
+	reach_label.text = Reach.line(_side_name_of(t), str(aiming.get("name", "")), dist, verdict)
+	reach_label.add_theme_color_override("font_color", Reach.color(verdict))
+	reach_label.position = mouse + Vector2(18, 14)
+	reach_label.visible = true
 
 
 func _open_npc_dialog() -> void:
@@ -4507,6 +4550,8 @@ func _finish_box(end: Vector2, add: bool) -> void:
 
 func _set_selection(ids: Array) -> void:
 	selection = ids.filter(func(i): return enemies.has(i))
+	if not selection.is_empty() and rule_names.has("range"):
+		send.call({"type": "enemy-ranges", "ids": selection})
 	_select(selection[0] if not selection.is_empty() else "")
 
 
@@ -4590,8 +4635,16 @@ func _order_move(goal: Vector2i) -> void:
 		(" %d can't find a way there." % stuck) if stuck > 0 else ""])
 
 
-# Right click on a player (or Attack... then a click): the selected enemies go
-# next to them and attack.
+# Whether enemy id can attack somebody at q from a spot (how far: the rules' word).
+func _reaches(id: String, from: Vector3, q: Vector3) -> bool:
+	var reach = enemy_ranges.get(id)
+	if not reach is Dictionary:
+		reach = {"sight": true, "bands": [{"to": 2}]}  # nothing known: go up close
+	return Reach.judge(reach, from.distance_to(q), not view.blocks_line(from, q))["ok"]
+
+
+# Right click on a player (or Attack... then a click): the selected enemies attack
+# them, from where they stand if they reach that far, else they go there first.
 func _order_attack(uid: String) -> void:
 	if not can_defend:
 		_gm_status("There are no attack rules for this game system.")
@@ -4600,41 +4653,64 @@ func _order_attack(uid: String) -> void:
 	if ids.is_empty():
 		return
 	var q: Vector3 = (others[uid]["node"] as Node3D).position
+	var orders := []
+	var walk := []
+	for id in ids:
+		var here: Vector3 = (enemies[id]["node"] as Node3D).position
+		if _reaches(id, here, q):
+			orders.append({"id": id, "path": [], "attack": uid, "light": _light_pair(here, q)})
+		else:
+			walk.append(id)
+	var text := "Attacking %s ..." % str(others[uid].get("name", "the player"))
+	if walk.is_empty():
+		_send_orders(orders, text)
+		return
+	var pf := Pathfind.new(view, _ids_level(walk))
 	var target := Vector2i(roundi(q.x), roundi(q.z))
-	var pf := Pathfind.new(view, _ids_level(ids))
 	for c in _player_cells():
 		pf.blocked[c] = true
 	var taken := {}
 	for id in enemies:
-		if not ids.has(id):
+		if not walk.has(id):
 			taken[_enemy_cell(id)] = true
-	var orders := []
-	for id in ids:
+	var stuck := 0
+	for id in walk:
 		var from := _enemy_cell(id)
-		if Vector2(from).distance_to(Vector2(q.x, q.z)) <= 1.5:
-			taken[from] = true
-			orders.append({"id": id, "path": [], "attack": uid, "light": _light_pair(enemies[id]["node"].position, q)})
-			continue
 		# The free square next to the player that is closest to this enemy.
 		var best = null
 		var best_d := INF
 		for dz in [-1, 0, 1]:
 			for dx in [-1, 0, 1]:
 				var c := target + Vector2i(dx, dz)
-				if (dx == 0 and dz == 0) or taken.has(c) or not pf.can_step(target, c):
+				if (dx == 0 and dz == 0) or taken.has(c) or not pf.can_step(target, c) or not _reaches(id, Vector3(c.x, q.y, c.y), q):
 					continue
 				var d := Vector2(c).distance_to(Vector2(from))
 				if d < best_d:
 					best_d = d
 					best = c
-		if best == null:
+		var path: Array = _cells_to_list(pf.find_path(from, best)) if best != null else []
+		if path.is_empty():
 			taken[from] = true  # stays put
+			stuck += 1
 			continue
-		taken[best] = true
-		var at_c: Vector2i = best
-		var at := Vector3(at_c.x, (enemies[id]["node"] as Node3D).position.y, at_c.y)
-		orders.append({"id": id, "path": _cells_to_list(pf.find_path(from, best)), "attack": uid, "light": _light_pair(at, q)})
-	_send_orders(orders, "Attacking %s ..." % str(others[uid].get("name", "the player")))
+		# One that shoots stops as soon as it can.
+		if Reach.farthest(enemy_ranges.get(id)) > STOP_EARLY:
+			for i in path.size():
+				if _reaches(id, _path_at(path[i], q.y), q):
+					path = path.slice(0, i + 1)
+					break
+		var end := _path_at(path[-1], q.y)
+		taken[Vector2i(roundi(end.x), roundi(end.z))] = true
+		orders.append({"id": id, "path": path, "attack": uid, "light": _light_pair(end, q)})
+	if orders.is_empty():
+		_gm_status("Can't find a way there (walls or objects in the way).")
+		return
+	_send_orders(orders, text + ("" if stuck == 0 else " %d can't find a way there." % stuck))
+
+
+# A path point ([x, z] or [x, z, height]) as a place.
+func _path_at(p, y: float) -> Vector3:
+	return Vector3(p[0], float(p[2]) if p.size() > 2 else y, p[1])
 
 
 # The level (height) the ordered enemies stand on; paths stay on it.
@@ -4674,7 +4750,7 @@ func _orderable() -> Array:
 # Light where the enemy attacks from and where the player stands (see main.light_pair).
 func _light_pair(a: Vector3, b: Vector3) -> Dictionary:
 	return {"a": view.fx.light_at(a), "b": view.fx.light_at(b), "los": not view.blocks_line(a, b),
-		"dist": snappedf(Vector2(a.x, a.z).distance_to(Vector2(b.x, b.z)), 0.01)}
+		"dist": snappedf(a.distance_to(b), 0.01)}
 
 
 func _cells_to_list(cells: Array) -> Array:
@@ -4735,6 +4811,7 @@ func _update_gm(delta: float) -> void:
 		remove_all_armed -= delta
 		if remove_all_armed <= 0.0:
 			remove_all_button.text = "Remove all enemies"
+	_update_reach()
 	if edit_mode:
 		return
 	if selection.any(func(i): return not enemies.has(i)):

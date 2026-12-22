@@ -1,0 +1,11 @@
+{
+  "words": {
+    "tooFar": "Too far",
+    "blocked": "Blocked"
+  },
+  "melee": { "sight": true, "bands": [{ "to": 2, "label": "In reach" }] },
+  "ranged": { "sight": true, "bands": [{ "to": 30, "label": "In range" }] },
+  "ability": {},
+  "byName": {},
+  "rangedCreatureWords": ["bow", "bows", "longbow", "shortbow", "crossbow", "sling", "javelin", "javelins", "musket", "pistol", "gun", "throws", "spits"]
+}

@@ -33,7 +33,7 @@ Disconnected characters stay where they stand in the 3D scene, marked "(disconne
 
 ## What happens on an attack
 
-1. A player clicks a target and presses a weapon's Attack button, or the GM right-clicks a player with an enemy selected.
+1. A player clicks a target (any character, other players too) and presses a weapon's Attack button. The GM selects a character or creature, presses one of its attacks or abilities and clicks the target, or right-clicks a player. Walls, shut doors and too much distance stop an attack; it isn't used up then.
 2. An attacked player is asked to roll: first to dodge, then, if hit, for their armor. At exactly 0 HP they are asked for the Broken roll. With Omens left, each question also offers what an Omen can do there. There is no time limit.
 3. The dice are rolled in Foundry by the system's rules, and show up in its chat and on the screen of everyone in the scene.
 4. Everyone sees who the game waits for. The GM can call the attack off, or play a disconnected player's character (Play as) and answer for it.
