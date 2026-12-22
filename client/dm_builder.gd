@@ -400,7 +400,11 @@ func _build_wall_style(build_box: VBoxContainer) -> void:
 				view.set_piece_pass(edges, key, [-1, 0, 1][i]))
 		passrow.add_child(o)
 		pass_opts[key] = o
-	_text(piece_box, "Paint one face of the picked walls with the texture above:")
+	var hint := Label.new()  # wraps, so the texture list above fits the window
+	hint.text = "Paint one face of the picked walls with the texture above:"
+	hint.custom_minimum_size = Vector2(260, 0)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	piece_box.add_child(hint)
 	var frow := HFlowContainer.new()
 	piece_box.add_child(frow)
 	for f in SceneView.FACES.size():

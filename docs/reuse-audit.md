@@ -107,6 +107,7 @@ Rule for candidates: open licence that fits an MIT, moddable project (MIT, Apach
 | Character customisation | `character_parts.gd`, `look_editor.gd`, `face_builder.gd` | No open Godot equivalent found | Project-specific; assets are already CC0 packs |
 | VRM import | `auto_rig.gd` via GLTFDocument | godot-vrm (V-Sekai; MIT per listings, verify; maintained fork by AzPepoze) | Only needed for VRM materials and spring bones; low demand |
 | UI theming | Godot `Theme` | none needed | Built-in |
+| Tags for textures and objects | `asset_tags.gd`, `asset_browser.gd`, `tag_editor.gd` | Global Asset Manager (sn1ks0h, MIT) | Flat tags, no nesting or keywords, tied to its own editor scene |
 | PDF reading | `sheet_import.js` | pdf.js (`pdfjs-dist`, Apache-2.0) | Already a library |
 | Headless Foundry session | `bot.js` + Playwright (Apache-2.0) | Foundry REST/relay modules | Relay servers break the networking rule |
 

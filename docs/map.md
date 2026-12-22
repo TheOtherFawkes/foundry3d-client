@@ -74,6 +74,13 @@ there. "Target" notes below say where a job moves a part.
 - `client/dm_npc.gd`: the New NPC dialog (Main in Play mode, and the Enemies
   panel). Target: Enemies, New NPC and Content > Creatures merge into one
   Creatures library with a "New creature..." button (J8).
+- `client/asset_browser.gd`: the texture list (Paint panel) and the object list
+  (Objects panel): search, by tag or by pack, ticks to combine tags, tagging
+  under the list and by dragging. `client/tag_editor.gd`: the "Edit tags..."
+  window (tag tree, name, colour, keywords, items it has).
+  `client/asset_tags.gd`: which item has which tag (keywords plus what was
+  given or taken off by hand), saved on the GM's computer.
+  `client/default_tags.gd`: the starting tag tree.
 - `client/asset_upload.gd`: the "From my computer..." uploads of pictures and
   sounds.
 - `client/scene_upload.gd`: File > Save sends the scene to the rules bot in

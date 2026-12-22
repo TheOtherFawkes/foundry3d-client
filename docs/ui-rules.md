@@ -86,8 +86,8 @@ Each panel is named after the thing it works on.
 | Panel | Contents |
 |---|---|
 | Structure | Room, Walls, Doors/Windows, Stairs, Roof, Floor, Terrain and their settings (including floor mode and brush size); wall type; build height |
-| Paint | All wall, floor and object textures; wall styles; wall faces; paint reach |
-| Objects | Clutter and effects (including the effect list) |
+| Paint | The texture list with tags; all wall, floor and object textures; wall styles; wall faces; paint reach |
+| Objects | The object list with tags; clutter and effects (including the effect list) |
 | Light & Sound | Lights and sounds |
 | Generator | The scene generator |
 | World | Skybox, time of day and fog |

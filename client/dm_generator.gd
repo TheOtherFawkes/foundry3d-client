@@ -261,11 +261,9 @@ func refresh_textures() -> void:
 	var keep_g := _pick(_ground)
 	var keep_p := _pick(_path)
 	var ids: Array = Textures.BUILT_IN.keys()
-	if dm.tex_list != null:
-		for i in dm.tex_list.item_count:
-			var id = dm.tex_list.get_item_metadata(i)
-			if id is String and id.begins_with("file:") and not ids.has(id):
-				ids.append(id)
+	for id in dm.tex_ids:
+		if not ids.has(id):
+			ids.append(id)
 	for o in [_floor, _wall, _ground, _path]:
 		(o as OptionButton).clear()
 		for id in ids:

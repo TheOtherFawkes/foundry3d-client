@@ -50,6 +50,7 @@ const DmBuilder := preload("res://dm_builder.gd")
 const Picker := preload("res://picker.gd")
 const DmContent := preload("res://dm_content.gd")
 const DmNpc := preload("res://dm_npc.gd")
+const AssetBrowser := preload("res://asset_browser.gd")
 const DmGenerator := preload("res://dm_generator.gd")
 const DmFx := preload("res://dm_fx.gd")
 const Areas := preload("res://areas.gd")
@@ -248,19 +249,17 @@ var turn_text := "Turn-based mode: off"
 
 # Textures and objects (step 9)
 var art_panel: PanelContainer
-var tex_list: OptionButton     # item metadata = texture id, "" = plain
 var tex_scale: SpinBox
 var tex_turns := 0
 var tex_turn_button: Button
 var tex_tint: ColorPickerButton
-var icon_queue: Array = []     # [item index, texture id] still to get a picture
-var tex_search: LineEdit       # Textures panel: filters the three texture lists
+var tex_browser                # Paint panel: the texture list with tags (asset_browser.gd); its search and ticks also filter the three slot lists
+var tex_ids: Array = []        # every texture there is (built-in, library, the host's files)
+var tex_slot_buttons := {}     # slot -> toggle button: which slot a click in the texture list sets
 var tex_files: Array = []      # the host's Foundry texture files, for refilling the lists
-var prop_list: Tree            # Clutter list: built-in objects, then models by pack (item metadata = kind)
-var prop_search: LineEdit      # filters prop_list
+var prop_browser               # Objects panel: the object list with tags (asset_browser.gd)
 var prop_kind := "table"       # the kind the Objects tool places
 var prop_block: CheckBox       # Blocks movement: the next object, and the last placed or clicked one
-var _prop_filling := false     # prop_list is being refilled (a selection there isn't a pick)
 var prop_size: SpinBox
 var prop_rot := 0.0            # facing for new objects (R turns it)
 var prop_drag := -1            # the object being dragged
@@ -3671,10 +3670,6 @@ func _process(delta: float) -> void:
 		npc_dress = ""
 		_select(id)
 		edit_look.call(id)
-	if not icon_queue.is_empty():
-		# Texture pictures for the list, one per frame so opening doesn't stall.
-		var item: Array = icon_queue.pop_front()
-		_set_tex_icon(item[0], item[1])
 	if edit_mode and tool == "terrain" and painting != 0:
 		_terrain_stroke(delta)
 	_glide_step(delta)
@@ -5182,10 +5177,26 @@ func _build_art_ui() -> void:
 	margin.add_child(box)
 	art_box = box
 
-	tex_search = LineEdit.new()
-	tex_search.placeholder_text = "Search textures (name, category or pack)"
-	tex_search.text_changed.connect(func(_t): _fill_textures(tex_files))
-	box.add_child(tex_search)
+	tex_browser = AssetBrowser.new()
+	tex_browser.icon_of = _tex_icon
+	box.add_child(tex_browser)
+	tex_browser.setup("texture", "Search textures (name, tag or pack)", 220.0)
+	tex_browser.filtered.connect(_fill_tex_lists)
+	tex_browser.picked.connect(_on_texture_picked)
+	var pick_row := HBoxContainer.new()
+	box.add_child(pick_row)
+	_label(pick_row, "A click sets")
+	var pick_group := ButtonGroup.new()
+	for slot in TEX_SLOTS:
+		var b := Button.new()
+		b.text = str(slot).capitalize()
+		b.toggle_mode = true
+		b.button_group = pick_group
+		b.focus_mode = Control.FOCUS_NONE
+		b.button_pressed = slot == "wall"
+		b.tooltip_text = "A click in the list above picks the %s texture." % slot
+		pick_row.add_child(b)
+		tex_slot_buttons[slot] = b
 	for slot in TEX_SLOTS:
 		_add_tex_slot(box, slot)
 	var row := HBoxContainer.new()
@@ -5222,21 +5233,14 @@ func _build_art_ui() -> void:
 		effect_list.add_item(str(k).capitalize())
 	effect_list.item_selected.connect(func(_i): _set_tool("effect"))
 	effect_row.add_child(effect_list)
-	prop_search = LineEdit.new()
-	prop_search.placeholder_text = "Search objects (name or pack)"
-	prop_search.text_changed.connect(func(_t): _fill_prop_tree())
-	box.add_child(prop_search)
-	prop_list = Tree.new()
-	prop_list.hide_root = true
-	prop_list.focus_mode = Control.FOCUS_NONE
-	prop_list.custom_minimum_size = Vector2(260, 240)
-	prop_list.tooltip_text = "The object the Objects tool places."
-	prop_list.item_selected.connect(_on_prop_picked)
-	box.add_child(prop_list)
-	_fill_prop_tree()
-	row = HBoxContainer.new()
-	box.add_child(row)
-	_label(row, "Size")
+	prop_browser = AssetBrowser.new()
+	box.add_child(prop_browser)
+	prop_browser.setup("object", "Search objects (name, tag or pack)")
+	prop_browser.picked.connect(_on_prop_picked)
+	_fill_prop_list()
+	var size_row := HFlowContainer.new()  # wraps, so the list above keeps the panel's width
+	box.add_child(size_row)
+	_label(size_row, "Size")
 	prop_size = SpinBox.new()
 	prop_size.min_value = 0.01
 	prop_size.allow_greater = true
@@ -5245,21 +5249,21 @@ func _build_art_ui() -> void:
 	prop_size.value = 1.0
 	prop_size.get_line_edit().focus_mode = Control.FOCUS_CLICK
 	prop_size.tooltip_text = "Size of the next object (Shift+wheel resizes one under the mouse)."
-	row.add_child(prop_size)
+	size_row.add_child(prop_size)
 	free_button = Button.new()
 	free_button.text = "Free place"
 	free_button.toggle_mode = true
 	free_button.focus_mode = Control.FOCUS_NONE
 	InputActions.bind_text(free_button, "tooltip_text", "Off: new objects lock to the surface under the mouse. On: they float at a height you set ({place_down} / {place_up}). {free_place} switches.")
 	free_button.toggled.connect(_set_free_place)
-	row.add_child(free_button)
+	size_row.add_child(free_button)
 	mount_pick = OptionButton.new()
 	mount_pick.focus_mode = Control.FOCUS_NONE
 	for t in ["Mount: kind's own", "Mount: base", "Mount: back", "Mount: top"]:
 		mount_pick.add_item(t)
 	mount_pick.tooltip_text = "Which side of the next object touches the surface under the mouse.\nBase: it stands (sticks out of a wall, hangs upside down from a ceiling).\nBack: it hangs on a wall facing out.\nTop: it hangs from a ceiling.\nKind's own: what the object kind says (base unless set)."
 	mount_pick.item_selected.connect(func(_i): _update_preview(get_viewport().get_mouse_position()))
-	row.add_child(mount_pick)
+	size_row.add_child(mount_pick)
 	row = HBoxContainer.new()
 	box.add_child(row)
 	_label(row, "Name")
@@ -5287,10 +5291,8 @@ func _build_art_ui() -> void:
 			view.set_prop_block(prop_named, on))
 	box.add_child(prop_block)
 	_fill_textures([])
-	view.tex.texture_loaded.connect(func(id: String):
-		for i in tex_list.item_count:
-			if tex_list.get_item_metadata(i) == id:
-				_set_tex_icon(i, id))
+	view.tex.icon_loaded.connect(_on_tex_icon)
+	view.tex.texture_loaded.connect(_on_tex_icon)
 	panels.register(art_panel, "dm.paint", "Paint", art_box)
 	panels.set_hint("dm.paint", "Scene mode")
 	_tool_panels()
@@ -5300,47 +5302,75 @@ func _build_art_ui() -> void:
 func _fill_textures(files) -> void:
 	if files is Array:
 		tex_files = files
-	var ids: Array = Textures.BUILT_IN.keys()
-	ids.append_array(Textures.library_ids())
+	var list := []
+	for id in Textures.BUILT_IN:
+		list.append({"id": id, "name": id, "label": Textures.label(id), "pack": "Built-in textures"})
+	for id: String in Textures.library_ids():
+		var stem := id.get_file().get_basename()
+		list.append({"id": id, "name": stem, "label": stem, "pack": id.substr(5).get_slice("/", 0)})
 	var custom := 0
-	if files is Array:
-		for f in files:
-			if f is String and Textures.is_valid_file(f):
-				ids.append("file:" + f)
-				custom += 1
-	icon_queue.clear()
-	for slot in TEX_SLOTS:
-		var list: OptionButton = tex_slots[slot]["list"]
-		var keep = list.get_item_metadata(list.selected) if list.selected >= 0 \
-				else ("" if slot == "object" else "stone")
-		if pending_texture in ids and slot == pending_slot:
-			keep = pending_texture
-		list.clear()
-		list.add_item("(original look)" if slot == "object" else "(plain, no texture)")
-		list.set_item_metadata(0, "")
-		for id in ids.filter(func(i): return i == keep or _tex_match(i)):
-			list.add_item(Textures.label(id) + ("  (your file)" if id.begins_with("file:") and not id.contains("/") else ""))
-			var i := list.item_count - 1
-			list.set_item_metadata(i, id)
-			if slot == "wall" and (not id.begins_with("file:") or id.contains("/")):
-				icon_queue.append([i, id])
-			if id == keep:
-				list.select(i)
-		if list.selected < 0:
-			list.select(0)
-	if pending_texture in ids:
-		pending_texture = ""
+	for f in tex_files:
+		if f is String and Textures.is_valid_file(f):
+			list.append({"id": "file:" + f, "name": f.get_basename(), "label": f.get_basename(), "pack": "Your files"})
+			custom += 1
+	tex_ids = list.map(func(t): return t["id"])
+	tex_browser.set_items(list)  # its filtered signal fills the slot lists
 	view.tex.failed.clear()  # a new list retries files that failed before
 	if builder != null:
-		builder.set_sky_pictures(ids.filter(func(i): return str(i).begins_with("file:") and not str(i).contains("/")))
+		builder.set_sky_pictures(tex_ids.filter(func(i): return str(i).begins_with("file:") and not str(i).contains("/")))
 	art_label.text = ("%d of your own textures found." % custom) if custom > 0 else \
 		"Your own textures: put .png/.jpg/.webp files in Foundry's data folder under foundry3d-textures; they appear each time you enter Scene mode."
 
 
-# True if a texture matches the Textures panel's search (name, category or pack).
-func _tex_match(id: String) -> bool:
-	var q := tex_search.text.strip_edges().to_lower() if tex_search != null else ""
-	return q == "" or Textures.label(id).to_lower().contains(q) or id.to_lower().contains(q)
+# The wall, floor and object lists: what the texture list above them shows.
+func _fill_tex_lists() -> void:
+	for slot in TEX_SLOTS:
+		if not tex_slots.has(slot):
+			return  # still being built
+		var list: OptionButton = tex_slots[slot]["list"]
+		var keep = list.get_item_metadata(list.selected) if list.selected >= 0 \
+				else ("" if slot == "object" else "stone")
+		if pending_texture in tex_ids and slot == pending_slot:
+			keep = pending_texture
+		list.clear()
+		list.add_item("(original look)" if slot == "object" else "(plain, no texture)")
+		list.set_item_metadata(0, "")
+		for id in tex_ids:
+			if id != keep and not tex_browser.shows(id):
+				continue
+			list.add_item(Textures.label(id) + ("  (your file)" if id.begins_with("file:") and not id.contains("/") else ""))
+			var i := list.item_count - 1
+			list.set_item_metadata(i, id)
+			list.set_item_icon(i, _tex_icon(id))
+			if id == keep:
+				list.select(i)
+		if list.selected < 0:
+			list.select(0)
+	if pending_texture in tex_ids:
+		pending_texture = ""
+
+
+# A click in the texture list: the texture of the slot that is switched on.
+func _on_texture_picked(id: String) -> void:
+	for slot in TEX_SLOTS:
+		if tex_slot_buttons[slot].button_pressed:
+			var list: OptionButton = tex_slots[slot]["list"]
+			for i in list.item_count:
+				if list.get_item_metadata(i) == id:
+					list.select(i)
+
+
+# A texture's small picture, or null while it isn't ready (_on_tex_icon follows).
+# The host's own files are only fetched when they are used, not for the list.
+func _tex_icon(id: String) -> Texture2D:
+	if id.begins_with("file:") and not id.contains("/") and not view.tex.has_image(id):
+		return null
+	return view.tex.icon_later(id)
+
+
+func _on_tex_icon(id: String) -> void:
+	tex_browser.icon_ready(id)
+	_set_tex_icon(id)
 
 
 func _spec(slot: String) -> Dictionary:
@@ -5354,17 +5384,20 @@ func _spec(slot: String) -> Dictionary:
 
 func _add_tex_slot(box: VBoxContainer, slot: String) -> void:
 	_label(box, slot.to_upper() + " TEXTURE")
-	var row := HBoxContainer.new()
+	var row := HFlowContainer.new()  # rows wrap, so the list above stays inside the window
 	box.add_child(row)
 	var list := OptionButton.new()
 	list.focus_mode = Control.FOCUS_NONE
 	list.allow_reselect = true
 	list.custom_minimum_size = Vector2(190, 0)
+	list.fit_to_longest_item = false
+	list.clip_text = true
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(list)
 	_button(row, "From my computer...", func():
 		pending_slot = slot
 		uploader.pick("texture"))
-	row = HBoxContainer.new()
+	row = HFlowContainer.new()
 	box.add_child(row)
 	_label(row, "Scale")
 	var sc := SpinBox.new()
@@ -5386,18 +5419,17 @@ func _add_tex_slot(box: VBoxContainer, slot: String) -> void:
 	row.add_child(tint)
 	s["tint"] = tint
 	tex_slots[slot] = s
-	if slot == "wall":
-		tex_list = list  # the map generator reads this one
 
 
-func _set_tex_icon(i: int, id: String) -> void:
-	var ic := view.tex.icon(id)
+func _set_tex_icon(id: String) -> void:
+	var ic := _tex_icon(id)
 	if ic == null:
 		return
 	for slot in TEX_SLOTS:
 		var list: OptionButton = tex_slots[slot]["list"]
-		if i < list.item_count and list.get_item_metadata(i) == id:
-			list.set_item_icon(i, ic)
+		for i in list.item_count:
+			if list.get_item_metadata(i) == id:
+				list.set_item_icon(i, ic)
 
 
 func _slot_of(kind: String) -> String:
@@ -5788,44 +5820,24 @@ func _prop_kind() -> String:
 	return prop_kind
 
 
-# A pick in the Clutter list: the Objects tool places that next.
-func _on_prop_picked() -> void:
-	var it := prop_list.get_selected()
-	if _prop_filling or it == null:
-		return
-	prop_kind = str(it.get_metadata(0))
+# A pick in the object list: the Objects tool places that next.
+func _on_prop_picked(kind: String) -> void:
+	prop_kind = kind
 	if prop_block != null:
 		prop_block.set_pressed_no_signal(view.default_block(prop_kind))
 	_set_tool("objects")
 
 
-# The Clutter list: built-in objects, then the asset library's models by pack
-# (the search box filters by name or pack).
-func _fill_prop_tree() -> void:
-	_prop_filling = true
-	prop_list.clear()
-	var root := prop_list.create_item()
-	var q := prop_search.text.strip_edges().to_lower()
-	var groups := {}
-	var add := func(group: String, label: String, kind: String) -> void:
-		if q != "" and not label.to_lower().contains(q) and not group.to_lower().contains(q):
-			return
-		if not groups.has(group):
-			var g := prop_list.create_item(root)
-			g.set_text(0, group)
-			g.set_selectable(0, false)
-			g.collapsed = q == "" and group != "Built-in objects"
-			groups[group] = g
-		var it := prop_list.create_item(groups[group])
-		it.set_text(0, label)
-		it.set_metadata(0, kind)
-		if kind == prop_kind:
-			it.select(0)
+# The object list: built-in objects and the asset library's models.
+func _fill_prop_list() -> void:
+	var list := []
 	for k in Props.KINDS:
-		add.call("Built-in objects", Props.label(k), k)
+		list.append({"id": k, "name": k, "label": Props.label(k), "pack": "Built-in objects"})
 	for m in Models.list():
-		add.call(str(m["source"]) + (" (external)" if m["external"] else ""), str(m["name"]), str(m["kind"]))
-	_prop_filling = false
+		list.append({"id": m["kind"], "name": m["name"], "label": m["name"],
+				"pack": str(m["source"]) + (" (external)" if m["external"] else "")})
+	prop_browser.set_items(list)
+	prop_browser.set_current(prop_kind)
 
 
 # The Blocks movement tick for a new object: -1 when it is what the kind does anyway.

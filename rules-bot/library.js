@@ -39,6 +39,9 @@ function findRoots() {
     const cands = [];
     if (process.env.FOUNDRY3D_LIBRARY) cands.push(path.join(process.env.FOUNDRY3D_LIBRARY, lib));
     cands.push(path.join(__dirname, "..", lib), path.join(__dirname, "..", "client", lib));
+    // The external library is never copied into a build; a build inside the
+    // project folder ("Test Builds/<build>/rules-bot") uses the project's own.
+    if (lib === "assets-external") cands.push(path.join(__dirname, "..", "..", "..", "client", lib));
     const hit = cands.find((d) => fs.existsSync(path.join(d, "index.json")));
     if (hit) roots[lib] = hit;
   }

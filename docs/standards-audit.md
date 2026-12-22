@@ -280,6 +280,8 @@ Priority. P3.
 
 1.10 Object/clutter placement and asset browser
 
+Built 2026-12-22: both lists (objects, textures) now group by editable, nested tags, with search and combining (asset_browser.gd). Thumbnails for objects, recent items and favourites are still open.
+
 Current.
 
 The Objects panel has an Effects tool with an effect list, a search box, and a text-only tree grouped by source pack. "Built-in objects" is open; packs start collapsed (dm_mode.gd:2981-3005). The only set_item_icon call is for textures (2730).

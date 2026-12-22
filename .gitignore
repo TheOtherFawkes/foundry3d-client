@@ -4,9 +4,11 @@
 /build/
 /asset-zips*/
 /client/assets*/*
-!/client/assets*/CREDITS.md
-!/client/assets*/index.json
-!/client/assets*/.gdignore
+!/client/assets/CREDITS.md
+!/client/assets/index.json
+!/client/assets/.gdignore
+/client/assets-external/
+/import_report.txt
 *.zip
 *.tar.xz
 *.exe

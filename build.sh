@@ -95,11 +95,11 @@ if [ "$PLAYER" = 0 ]; then
 	cp "$ROOT/LLM.md" "$ROOT/scene-guide.md" "$BUILD/"
 
 	step "Copying the asset library (the rules bot shares it with players through Foundry)"
-	for lib in assets assets-external; do
-		if [ -f "$ROOT/client/$lib/index.json" ]; then
-			cp -a "$ROOT/client/$lib" "$BUILD/" || fail "Copying client/$lib failed."
-		fi
-	done
+	# client/assets-external is never copied into a build. A GM build used from
+	# "Test Builds/" finds it in the project folder (textures.gd, library.js).
+	if [ -f "$ROOT/client/assets/index.json" ]; then
+		cp -a "$ROOT/client/assets" "$BUILD/" || fail "Copying client/assets failed."
+	fi
 
 	step "Copying the rules bot"
 	mkdir -p "$BUILD/rules-bot"
@@ -161,7 +161,7 @@ fi
 
 if [ "$PACK" = 1 ]; then
 	step "Packing $(basename "$ARCHIVE") (takes a few minutes)"
-	# Never shared: the host's own bot data and the local-only external library.
+	# Never shared: the host's own bot data (and an external library put there by hand).
 	EXCLUDES=("$NAME/rules-bot/scenes/*" "$NAME/rules-bot/import/*" "$NAME/rules-bot/config.json"
 		"$NAME/rules-bot/current-scene.json" "$NAME/rules-bot/library-uploaded.json"
 		"$NAME/rules-bot/library-catalog-cache.json" "$NAME/rules-bot/systems-local/*" "$NAME/rules-bot/.browser-profile/*" "$NAME/assets-external/*")

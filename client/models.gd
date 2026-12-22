@@ -305,7 +305,19 @@ static func list() -> Array:
 			var kind: String = PREFIX + lib + "/" + rel
 			if not is_kind(kind) or char_files.has(src + "|" + rel.get_file().to_lower()):
 				continue
-			_list.append({"kind": kind, "name": rel.get_file().get_basename(), "source": src, "external": lib == "external"})
+			_list.append({"kind": kind, "name": rel.get_file().get_basename(), "source": src, "external": lib == "external", "figure": false})
+		# Models with a skeleton that the character editor can't use (animals,
+		# monsters, a chest with a lid): placed as objects, standing still.
+		var chars = load("res://modular_chars.gd")  # (preloading it here would be a loop: it preloads this file)
+		chars.scan()
+		for e in data["entries"]:
+			if not e is Dictionary or e.get("kind") != "model" or e.get("usage") != "characters" or e.get("hidden") == true:
+				continue
+			var rel := str(e.get("path", ""))
+			var src := str(e.get("source", ""))
+			var kind: String = PREFIX + lib + "/" + rel
+			if is_kind(kind) and not chars.people.has(src):
+				_list.append({"kind": kind, "name": rel.get_file().get_basename(), "source": src, "external": lib == "external", "figure": true})
 	_list.sort_custom(func(a, b): return (str(a["source"]) + "|" + str(a["name"]).to_lower()) < (str(b["source"]) + "|" + str(b["name"]).to_lower()))
 	return _list
 

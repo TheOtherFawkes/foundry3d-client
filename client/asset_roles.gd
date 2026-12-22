@@ -41,7 +41,7 @@ const ROLES := {
 	"pebble": {"any": ["pebble"], "none": [], "fallback": "rock"},
 	"boulder": {"any": [], "none": [], "fallback": "boulder"},
 	"stump": {"any": ["stump", "woodlog"], "none": ["snow"], "fallback": "dead_tree"},
-	"mushrooms": {"any": ["mushroom"], "none": ["sliced"], "fallback": "mushrooms"},
+	"mushrooms": {"any": ["mushroom"], "none": ["sliced", "king"], "fallback": "mushrooms"},
 	"fence": {"any": ["woodenfence"], "none": [], "fallback": "fence"},
 	# By houses and on the square
 	"barrel": {"any": ["barrel"], "none": ["holder"], "fallback": "barrel"},

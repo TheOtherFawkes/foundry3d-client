@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Asset importer: unpacks asset packs (zips) into the client's asset library.
+"""Asset importer: unpacks asset packs (.zip, .rar, .7z) into the client's asset library.
 
 Run it from anywhere:  python3 tools/import_assets.py
 Everything it reports goes to import_report.txt in the repo root.
 
-Zips are read from two folders, each filling its own library:
+Packs are read from two folders, each filling its own library (.rar and .7z are
+unpacked with what the computer has: libarchive, Windows' own tar, unrar, 7-Zip):
   asset-zips/           -> client/assets/           bundled: shipped with the GM release.
                                                     Only packs whose licence file says CC0.
   asset-zips-external/  -> client/assets-external/  external: never shipped, any licence.
@@ -21,17 +22,23 @@ Each library gets:
               and "hidden" can be edited by hand; the next run keeps them.
   CREDITS.md  from each pack's own licence file (rewritten every run).
   .gdignore   so the Godot editor doesn't import the library.
+The external library, its lists included, stays out of Git and of every build.
 
 Running again syncs to the zips present now: files from removed zips are
 deleted (only files an earlier run listed in index.json).
 """
 
+import ctypes
+import ctypes.util
 import hashlib
 import json
 import os
 import posixpath
 import re
+import shutil
 import struct
+import subprocess
+import tempfile
 import traceback
 import zipfile
 from pathlib import Path
@@ -45,6 +52,7 @@ LIBRARIES = [
 ]
 REPORT = REPO / "import_report.txt"
 UPLOAD_LIMIT = 10 * 1024 * 1024        # rules-bot/bot.js MAX_ASSET_BYTES
+PACK_EXT = (".zip", ".rar", ".7z")
 USAGES = ["textures", "clutter", "characters", "animations", "sounds"]
 
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
@@ -186,6 +194,7 @@ class Library:
         self.credits = []
         self.sources = set()
         self.written = 0
+        self.unread = 0         # packs that couldn't be opened this time
         self.unchanged = 0
         self.old_category = {}
         self.old_hidden = {}
@@ -281,12 +290,104 @@ def model_deps(zf, lookup, member: str, data: bytes, doc):
     return out
 
 
-def import_zip(lib: Library, zp: Path) -> None:
+def unpack_with_libarchive(pack: Path, out: Path) -> str:
+    """Unpacks with the system's libarchive (part of nearly every Linux desktop). "" when it worked."""
+    name = ctypes.util.find_library("archive")
+    if not name:
+        return "no libarchive here"
+    la = ctypes.CDLL(name)
+    for f in ("archive_read_new", "archive_error_string", "archive_entry_pathname_utf8", "archive_entry_pathname"):
+        getattr(la, f).restype = ctypes.c_char_p if f != "archive_read_new" else ctypes.c_void_p
+    la.archive_read_data.restype = ctypes.c_ssize_t
+    a = ctypes.c_void_p(la.archive_read_new())
+    try:
+        la.archive_read_support_filter_all(a)
+        la.archive_read_support_format_all(a)
+        if la.archive_read_open_filename(a, os.fsencode(pack), ctypes.c_size_t(1 << 16)) != 0:
+            return (la.archive_error_string(a) or b"can't open it").decode("utf-8", "replace")
+        entry = ctypes.c_void_p()
+        buf = ctypes.create_string_buffer(1 << 20)
+        while True:
+            r = la.archive_read_next_header(a, ctypes.byref(entry))
+            if r == 1:      # the end
+                return ""
+            if r < -20:     # worse than a warning
+                return (la.archive_error_string(a) or b"read error").decode("utf-8", "replace")
+            raw = la.archive_entry_pathname_utf8(entry) or la.archive_entry_pathname(entry) or b""
+            rel = raw.decode("utf-8", "replace").replace("\\", "/")
+            if not safe_rel(rel) or rel.endswith("/") or (la.archive_entry_filetype(entry) & 0o170000) != 0o100000:
+                continue    # folders, links, paths that lead outside
+            target = out / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with open(target, "wb") as f:
+                while True:
+                    n = la.archive_read_data(a, buf, ctypes.c_size_t(len(buf)))
+                    if n < 0:
+                        return (la.archive_error_string(a) or b"read error").decode("utf-8", "replace")
+                    if n == 0:
+                        break
+                    f.write(buf.raw[:n])
+    finally:
+        la.archive_read_free(a)
+
+
+def unpack_commands() -> list:
+    """Programs that may unpack a .rar or .7z here, best first."""
+    out = []
+    if os.name == "nt":
+        out.append(["tar", "-xf", "{pack}", "-C", "{out}"])   # Windows 10 and later: libarchive
+    out.append(["bsdtar", "-xf", "{pack}", "-C", "{out}"])
+    out.append(["unrar", "x", "-y", "-idq", "{pack}", "{out}/"])
+    for name in ("7z", "7zz", *(os.path.join(os.environ.get(v, ""), "7-Zip", "7z.exe")
+                                for v in ("ProgramFiles", "ProgramFiles(x86)"))):
+        out.append([name, "x", "-y", "-bd", "-o{out}", "{pack}"])
+    return [c for c in out if shutil.which(c[0])]
+
+
+def as_zip(pack: Path, tmp: Path, log):
+    """A .rar or .7z repacked as a zip in tmp (None if that failed); a .zip as it is."""
+    if pack.suffix.lower() == ".zip":
+        return pack
+    why = "nothing here can unpack it"
+    for k, cmd in enumerate([None, *unpack_commands()]):
+        out = tmp / f"files{k}"
+        out.mkdir()
+        if cmd is None:
+            why = unpack_with_libarchive(pack, out)
+        else:
+            r = subprocess.run([a.replace("{pack}", str(pack)).replace("{out}", str(out)) for a in cmd],
+                               capture_output=True, text=True, errors="replace")
+            why = "" if r.returncode == 0 else ((r.stderr or r.stdout).strip()[-300:] or f"{cmd[0]} failed")
+        if why == "":
+            break
+    else:
+        log(f"SKIPPED {pack.name}: unpacking failed ({why}). Install 7-Zip or unrar, or repack it as a .zip.")
+        return None
+    zp = tmp / "pack.zip"
+    with zipfile.ZipFile(zp, "w", zipfile.ZIP_STORED) as zf:
+        for f in sorted(out.rglob("*")):
+            if f.is_file() and not f.is_symlink():
+                zf.writestr(f.relative_to(out).as_posix(), f.read_bytes())
+    return zp
+
+
+def import_pack(lib: Library, pack: Path) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        zp = as_zip(pack, Path(tmp), lib.log)
+        if zp is not None:
+            import_zip(lib, zp, pack)
+        else:
+            lib.unread += 1
+
+
+def import_zip(lib: Library, file: Path, zp: Path) -> None:
+    """file: the zip to read; zp: the pack as the user has it (its name counts)."""
     log = lib.log
     try:
-        zf = zipfile.ZipFile(zp)
+        zf = zipfile.ZipFile(file)
     except (zipfile.BadZipFile, OSError) as e:
         log(f"SKIPPED {zp.name}: can't open it ({e}).")
+        lib.unread += 1
         return
     with zf:
         names = [n for n in zf.namelist() if safe_member(n)]
@@ -450,8 +551,14 @@ def sync_library(zips_dir: Path, root: Path, bundled: bool, log) -> None:
     log(f"===== {name}/ from {zips_dir.relative_to(REPO).as_posix()}/ =====")
     root.mkdir(parents=True, exist_ok=True)
     lib = Library(root, bundled, log)
-    for zp in sorted(zips_dir.glob("*.zip")):
-        import_zip(lib, zp)
+    for f in sorted(p for p in zips_dir.iterdir() if p.is_file() and not p.name.startswith(".")):
+        if f.suffix.lower() in PACK_EXT:
+            import_pack(lib, f)
+        else:
+            log(f"SKIPPED {f.name}: not a .zip, .rar or .7z.")
+    if lib.unread:
+        log(f"{name}/ left as it was: {lib.unread} pack(s) couldn't be read, and syncing would delete their files.")
+        return
     deleted = 0
     for rel in sorted(lib.old_files - set(lib.plan)):
         target = root / rel

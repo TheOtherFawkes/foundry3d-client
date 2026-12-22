@@ -18567,7 +18567,7 @@
    "height": 2048,
    "over_upload_limit": false,
    "category": "bricks",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "medieval-village-megakit/T_MetalOrnaments_BaseColor.png",
@@ -18599,7 +18599,7 @@
    "height": 2048,
    "over_upload_limit": false,
    "category": "other",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "medieval-village-megakit/T_RedBrick_BaseColor.png",
@@ -18615,7 +18615,7 @@
    "height": 2048,
    "over_upload_limit": false,
    "category": "bricks",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "medieval-village-megakit/T_RoundTiles_BaseColor.png",
@@ -18631,7 +18631,7 @@
    "height": 2048,
    "over_upload_limit": false,
    "category": "tile",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "medieval-village-megakit/T_UnevenBrick_BaseColor.png",
@@ -18647,7 +18647,7 @@
    "height": 2048,
    "over_upload_limit": false,
    "category": "bricks",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "medieval-village-megakit/T_VineLeaf.png",
@@ -18807,7 +18807,7 @@
    "height": 2048,
    "over_upload_limit": false,
    "category": "wood",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "stylized-nature-megakit/Bark_NormalTree.png",
@@ -18823,7 +18823,7 @@
    "height": 2048,
    "over_upload_limit": false,
    "category": "wood",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "stylized-nature-megakit/Bark_TwistedTree.png",
@@ -18839,7 +18839,7 @@
    "height": 2048,
    "over_upload_limit": false,
    "category": "wood",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "stylized-nature-megakit/Flowers.png",
@@ -19031,7 +19031,7 @@
    "height": 1024,
    "over_upload_limit": false,
    "category": "stone",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "stylized-nature-megakit/Rocks_Desert_Diffuse.png",
@@ -19047,7 +19047,7 @@
    "height": 2048,
    "over_upload_limit": false,
    "category": "stone",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "stylized-nature-megakit/Rocks_Diffuse.png",
@@ -19063,7 +19063,7 @@
    "height": 2048,
    "over_upload_limit": false,
    "category": "stone",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "textured-stylized-trees-may-2020/Bark_Dead.png",
@@ -19079,7 +19079,7 @@
    "height": 768,
    "over_upload_limit": false,
    "category": "wood",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "textured-stylized-trees-may-2020/Birch_Bark.png",
@@ -19095,7 +19095,7 @@
    "height": 768,
    "over_upload_limit": false,
    "category": "wood",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "textured-stylized-trees-may-2020/Birch_Bark_Dead.png",
@@ -19111,7 +19111,7 @@
    "height": 768,
    "over_upload_limit": false,
    "category": "wood",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "textured-stylized-trees-may-2020/Birch_Leaves_Green.png",
@@ -19335,7 +19335,7 @@
    "height": 768,
    "over_upload_limit": false,
    "category": "wood",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "textured-stylized-trees-may-2020/Tree_Leaves.png",
@@ -19383,7 +19383,7 @@
    "height": 2048,
    "over_upload_limit": true,
    "category": "wood",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "ultimate-stylized-nature-may-2022/BirchTree_Leaves.png",
@@ -19495,7 +19495,7 @@
    "height": 2048,
    "over_upload_limit": true,
    "category": "wood",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "ultimate-stylized-nature-may-2022/MapleTree_Leaves.png",
@@ -19559,7 +19559,7 @@
    "height": 2048,
    "over_upload_limit": true,
    "category": "wood",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "ultimate-stylized-nature-may-2022/PalmTree_Leaves.png",
@@ -19607,7 +19607,7 @@
    "height": 2048,
    "over_upload_limit": true,
    "category": "wood",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "ultimate-stylized-nature-may-2022/PineTree_Bark.jpg",
@@ -19639,7 +19639,7 @@
    "height": 2048,
    "over_upload_limit": true,
    "category": "wood",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "ultimate-stylized-nature-may-2022/PineTree_Leaves.png",
@@ -19687,7 +19687,7 @@
    "height": 2048,
    "over_upload_limit": false,
    "category": "stone",
-   "hidden": true
+   "hidden": false
   },
   {
    "id": "universal-base-characters/T_Eye_Brown.png",

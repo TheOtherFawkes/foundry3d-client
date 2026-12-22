@@ -11,6 +11,7 @@ extends Node
 # image covers.
 
 signal texture_loaded(id: String)
+signal icon_loaded(id: String)   # a library picture's icon is ready (icon_later)
 
 const SIZE := 256
 const FOLDER := "foundry3d-textures"
@@ -210,6 +211,53 @@ func icon(id: String) -> Texture2D:
 	return tex
 
 
+# icon() without the wait: a library picture (up to 4096 px) is read in the
+# background, one at a time; null until icon_loaded says it is there.
+var _icons_kept := {}          # id -> Texture2D
+var _icon_queue: Array = []    # ids still to read
+var _icon_task := -1
+
+func icon_later(id: String) -> Texture2D:
+	if _icons_kept.has(id):
+		return _icons_kept[id]
+	if not library().has(id) or _images.has(id):
+		var t := icon(id)
+		if t != null:
+			_icons_kept[id] = t
+		return t
+	if not _icon_queue.has(id):
+		_icon_queue.append(id)
+		_next_icon()
+	return null
+
+
+func has_image(id: String) -> bool:
+	return _images.has(id)
+
+
+func _next_icon() -> void:
+	if _icon_task >= 0 or _icon_queue.is_empty():
+		return
+	var id: String = _icon_queue[0]
+	_icon_task = WorkerThreadPool.add_task(func():
+		var img := _load_library(id)
+		if img != null:
+			img.resize(24, 24)
+		if not is_instance_valid(self):  # the game was closed meanwhile
+			return
+		_icon_read.call_deferred(id, img))
+
+
+func _icon_read(id: String, img: Image) -> void:
+	WorkerThreadPool.wait_for_task_completion(_icon_task)
+	_icon_task = -1
+	_icon_queue.erase(id)
+	if img != null:
+		_icons_kept[id] = ImageTexture.create_from_image(img)
+		icon_loaded.emit(id)
+	_next_icon()
+
+
 # ---------------- Asset library (tools/import_assets.py) ----------------
 
 # The library folders: in the project when run from the editor, else next to the
@@ -228,6 +276,8 @@ static func library_roots() -> Array:
 	for name in LIBRARIES:
 		var real: String = ProjectSettings.globalize_path("res://" + name) if OS.has_feature("editor") \
 				else OS.get_executable_path().get_base_dir().path_join(name)
+		if name == "assets-external" and not FileAccess.file_exists(real.path_join("index.json")):
+			real = _external_root(real)
 		if FileAccess.file_exists(real.path_join("index.json")):
 			_roots.append(real)
 			_real.append(true)
@@ -235,6 +285,15 @@ static func library_roots() -> Array:
 			_roots.append(ProjectSettings.globalize_path(cache_base.path_join(name)))
 			_real.append(false)
 	return _roots
+
+
+# The external library is never part of a build. A GM build (rules-bot/ next to
+# it) still inside the project folder ("Test Builds/<build>/") uses the project's.
+static func _external_root(real: String) -> String:
+	var here := real.get_base_dir()
+	if OS.has_feature("editor") or not DirAccess.dir_exists_absolute(here.path_join("rules-bot")):
+		return real
+	return here.get_base_dir().get_base_dir().path_join("client/assets-external")
 
 
 # True when library i (LIBRARIES) is the download cache, not a real library.

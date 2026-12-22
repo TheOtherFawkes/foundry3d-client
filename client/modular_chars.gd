@@ -95,6 +95,9 @@ static var _kaykit_hands := {}     # "l"/"r" -> {hand: Transform3D, fore: Vector
 
 # ---------------------------------------------------------------- the library
 
+static var people := {}         # packs the character editor uses; models with a skeleton from any other pack (animals, monsters, a chest) are in the Objects list instead
+
+
 static func scan() -> void:
 	if _scanned:
 		return
@@ -238,6 +241,8 @@ static func _add_family(fam: String, files: Array) -> void:
 			anim_file = f
 	if anim_file["anims"] == 0:
 		return  # nothing to move it with
+	for f in files:
+		people[f["pack"]] = true
 	var base_files := []
 	for f in files:
 		for m in f["meshes"]:

@@ -101,7 +101,8 @@ A trigger is a zone the DM places in the scene. When a specific entity, or one o
 
 - The module ships with starter textures from free packs, credited.
 - More can be added from the linked sites, which the module downloads and imports directly, or by placing texture files in the module's texture folder by hand.
-- Apply a texture by drag and drop or by picking it from a list, then adjust orientation, scale, hue and more.
+- The texture and object lists are organised with tags. An item can have several, tags can sit inside tags, and ticking tags combines them. Tags come from keywords (matched as whole words with the file and pack name) and from what the GM gives or takes off by hand.
+- Apply a texture by picking it from the list, then adjust orientation, scale, hue and more.
 - Furniture is built from simple low-poly shapes with a texture on each face (a table is about five boxes). Foliage and small clutter use crossed flat images.
 
 ## Debugging checklist
