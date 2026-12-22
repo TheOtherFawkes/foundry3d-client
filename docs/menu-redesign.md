@@ -43,7 +43,7 @@ Picture: `menu-redesign.png`. No function was removed. The rules are in `ui-rule
 | Triggers: list, name, script, checks | Name and script also in Selection | Tool settings of Trigger zone; Selection edits a picked one |
 | Enemies: kinds, New NPC (twice), Content > Creatures | Three ways to add a creature | One: Library, Creatures, with "New creature..." |
 | Enemies: Generate N | Kind hides at the end of a list | Creature tool: one by one, or a number at random |
-| Enemies: Attack, abilities, Use now, Morale, Reaction, Play as | Shown, or silent, without a pick | Selection, only with a creature or character picked |
+| Enemies: Attack, abilities, Use now, Morale, Reaction, Play as, Give to player | Shown, or silent, without a pick | Selection, only with a creature or character picked |
 | Enemies: HP, height, body, model | Also in Selection | Selection only |
 | Enemies: Deselect | Same as Esc | Edit menu |
 | Enemies: Remove all | Next to everyday buttons | Edit menu, still asks |

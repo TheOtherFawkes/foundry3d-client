@@ -33,7 +33,7 @@ const PLACES := ["left", "right", "top", "bottom", "float"]
 const PLACE_NAMES := {"left": "Left", "right": "Right", "top": "Top", "bottom": "Bottom", "float": "Floating"}
 const NO_DOCK := ["player.sheet", "player.look"]
 const DEFAULTS := {             # dock -> panels in their default order
-	"left": ["player.character", "player.keys"],
+	"left": ["player.party", "player.character", "player.keys"],
 	"right": ["player.messages"],
 }
 

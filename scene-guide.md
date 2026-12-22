@@ -31,6 +31,14 @@ The asset library (library objects, wall kits, library textures, modular charact
 
 Disconnected characters stay where they stand in the 3D scene, marked "(disconnected)"; the GM can play them (Play as) or remove them (Delete), and they survive a restart of the GM's game. Reconnecting shows the user list again.
 
+### Several characters for one player
+
+- The GM picks a character or creature in Play mode and opens **Give to player** in the Selection window. Ticked players can play it, besides their own; another click takes it back. This is Foundry's own ownership, so a character shared in Foundry works the same.
+- A player with two or more characters gets their portraits at the top left. A click, or X / Shift+X, puts them into that character; the view goes along. One that isn't in the scene yet comes in beside them.
+- The characters a player isn't in stand still. In a fight each has its own turn, movement and attacks. Rolls for any of them come to the player, whoever they are in. X goes straight to the one whose turn it is.
+- All of them come along when the GM shows another scene, and a player who rejoins is back in the one they played last.
+- The GM can take a further character out of the scene with Delete; it comes back when its player clicks its portrait.
+
 ## What happens on an attack
 
 1. A player clicks a target (any character, other players too) and presses a weapon's Attack button. The GM selects a character or creature, presses one of its attacks or abilities and clicks the target, or right-clicks a player. Walls, shut doors and too much distance stop an attack; it isn't used up then.

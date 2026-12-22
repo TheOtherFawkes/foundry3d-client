@@ -255,9 +255,14 @@ function send(data) {
 
 // ---------- Players ----------
 
-const sessions = new Map(); // Foundry user id -> { actorId, sceneId, tokenId, character }
-// "Play as": GM user id -> the token they play, shaped like a session plus
-// { enemy, ownerId } (ownerId = the joined player whose character it is, else null).
+// Every player character in the game: { actorId, sceneId, tokenId, character, ... }. The key is the
+// Foundry user id for the character a player joins with, and the actor id for every further one
+// (extra: true). Clients know characters by this key ("userId" in the messages).
+// players: ids of the Foundry users who own it (refreshParties).
+const sessions = new Map();
+// "Play as": user id -> the token they play instead of the character they joined with, shaped like
+// a session plus { enemy, ownerId } (ownerId = the key of that character in sessions, else null).
+// A GM plays anyone; a player their other characters and the creatures given to them.
 const possessed = new Map();
 let syncSceneId = null; // the blank Foundry scene that holds every token
 
@@ -315,6 +320,38 @@ let nextAttackId = 1;
 // Players send their path 5 times a second; their token in Foundry is written at
 // most once a second (each write is a database write).
 const pendingMoves = new Map(); // user id -> { x, z }
+
+const isHere = (userId) => !!sessions.get(userId) && !sessions.get(userId).extra && !sessions.get(userId).away;
+// The connected players a character (its key) belongs to: whoever joined with it, else its other owners.
+function playersOf(key) {
+  const s = sessions.get(key);
+  if (!s) return [];
+  if (isHere(key)) return [key];
+  return [...(s.players || [])].filter(isHere);
+}
+// None of its players are connected.
+const isAway = (key) => playersOf(key).length === 0;
+// The player (not a GM) who is in this character right now, or "".
+function playerIn(key, tokenId) {
+  for (const [u, p] of possessed) if (!dms.has(u) && (key ? p.ownerId === key : p.tokenId === tokenId)) return u;
+  return key && isHere(key) && !possessed.has(key) ? key : "";
+}
+// To everyone a character belongs to, and to whoever plays it.
+function sendTo(key, data) {
+  const to = new Set(playersOf(key));
+  for (const [u, p] of possessed) if (p.ownerId === key) to.add(u);
+  for (const u of to) send({ ...data, to: u });
+}
+// A character was put somewhere else: steps of whoever plays it that are still on their way don't count.
+function jumped(key, at) {
+  const playing = [...possessed].filter(([, p]) => p.ownerId === key);
+  for (const u of new Set([...(possessed.has(key) ? [] : [key]), ...playing.map(([id]) => id)])) {
+    pendingMoves.delete(u);
+    teleportedAt.set(u, Date.now());
+  }
+  for (const [, p] of playing) p.at = at;
+  if (sessions.has(key)) sessions.get(key).at = at;
+}
 const dms = new Map(); // Foundry user id -> { name } for Gamemaster users using the DM client
 
 // Scenes are saved in Foundry's data folder (worlds/<world>/foundry3d-scenes/) and
@@ -1071,12 +1108,11 @@ async function readLoot(fileName) {
   return list;
 }
 
-// Gives a player an item (content browser ref) and tells them.
+// Gives a character (its key) an item (content browser ref) and tells them.
 async function giveTo(userId, s, ref, count, label) {
   const r = await foundry(F.giveItem, { actorId: s.actorId, ref, count, label: escapeHtml(label) });
-  send({ to: userId, type: "trigger-say", text: `You got ${count > 1 ? count + " x " : ""}${r.name}.` });
-  const sheet = await foundry(F.sheetData, { actorId: s.actorId }).catch(() => null);
-  if (sheet) send({ to: userId, type: "sheet", sheet });
+  sendTo(userId, { type: "trigger-say", text: `${s.character.name} got ${count > 1 ? count + " x " : ""}${r.name}.` });
+  await sendSheets(userId);
   return r;
 }
 
@@ -1126,9 +1162,9 @@ function requireDm(from) {
 
 // Joins run one at a time, so two quick joins can't create the same character twice.
 let joinLock = Promise.resolve();
-function lockedJoin(userId) {
+function lockedJoin(userId, actorId = "") {
   const run = joinLock.then(() =>
-    foundry(F.joinCharacter, { userId, sceneName: config.syncSceneName })
+    foundry(F.joinCharacter, { userId, actorId, sceneName: config.syncSceneName })
   );
   joinLock = run.catch(() => {});
   return run;
@@ -1164,6 +1200,10 @@ function onMessage(data) {
 async function joinPlayer(from, replyType) {
   const j = await lockedJoin(from);
   const sc = await stateOf(shownName()).catch(() => newState(shownName()));
+  // They join with another character than before (changed in Foundry): the old one stays, as one more of theirs.
+  if (sessions.has(from) && sessions.get(from).actorId !== j.actorId) rekey(from, sessions.get(from).actorId);
+  // It was in the game already as somebody's further character.
+  if (sessions.has(j.actorId)) rekey(j.actorId, from);
   let played = giveBack(from);
   // Back after a disconnect: their character goes on from where it stands now.
   const prior = sessions.get(from);
@@ -1182,6 +1222,7 @@ async function joinPlayer(from, replyType) {
   if (!j.vision) j.vision = { mode: "basic", range: 0, senses: 0 };
   j.look = cleanLook(await foundry(F.getLook, { actorId: j.actorId }).catch(() => null));
   j.scene = shownName(); // the scene this player is on
+  j.players = new Set([from]);
   j.away = leftEarly.delete(from);
   sessions.set(from, j);
   if (giveBack(from)) played = true;
@@ -1197,19 +1238,252 @@ async function joinPlayer(from, replyType) {
     send(loadSceneMessage(from));
     await sendSceneState(from, stateNow(j.scene));
   }
-  if (turnIn(j.scene)) {
-    // Joining mid-fight: they are in it, unless the GM took them out.
-    await withTurnLock(async () => {
-      const turn = turnIn(j.scene);
-      if (turn && !turn.out.has(j.tokenId)) await addFighters(turn, [j.tokenId]);
-    }).catch((e) => console.warn("Could not add a player to the fight: " + e.message));
-    broadcastTurn(j.scene);
-  } else {
-    send(turnStateMessage(from, j.scene));
-  }
+  if (turnIn(j.scene)) await joinFight(j);
+  else send(turnStateMessage(from, j.scene));
   if (played) send({ to: from, type: "away-notice", text: "The GM played your character while you were away. You control it again." });
   flows.forget(from); // a question that waited for them comes (again)
   flows.refresh();
+}
+
+// Joining mid-fight: they are in it, unless the GM took them out.
+async function joinFight(j) {
+  if (!turnIn(j.scene)) return;
+  await withTurnLock(async () => {
+    const turn = turnIn(j.scene);
+    if (turn && !turn.out.has(j.tokenId)) await addFighters(turn, [j.tokenId]);
+  }).catch((e) => console.warn("Could not add a player to the fight: " + e.message));
+  broadcastTurn(j.scene);
+}
+
+// ---------- Several characters for one player ----------
+// Whose they are is Foundry's own ownership, so sharing a character there works the same as
+// "Give to player" here. The ones a player isn't in stand still where they are. (Following
+// their player comes later: a character nobody is in is one for which playerIn() is "".)
+
+let parties = new Map(); // user id -> [{ actorId, tokenId, enemy, name, type, dead }], all they own
+const partySent = new Map(); // user id -> what their client was last told, as text
+let sceneMovingUntil = 0; // the players are on their way to another scene: their creatures aren't there yet
+
+// Reads who owns what, tells the players, and ends what somebody may no longer play.
+async function refreshParties() {
+  if (!syncSceneId) return;
+  const raw = await foundry(F.parties, { sceneId: syncSceneId, sceneTag: shownName(), rules: characterRules() });
+  if (Date.now() < sceneMovingUntil) return;
+  parties = new Map(raw.map((u) => [u.userId, u.list]));
+  for (const [key, s] of sessions) {
+    s.players = new Set(raw.filter((u) => u.list.some((c) => !c.enemy && c.actorId === s.actorId)).map((u) => u.userId));
+    if (!s.extra) s.players.add(key);
+  }
+  for (const [u, p] of [...possessed]) {
+    if (dms.has(u) || p.since > Date.now() - 1000) continue;
+    const mine = (parties.get(u) || []).some((c) => (p.enemy ? c.tokenId === p.tokenId : !c.enemy && c.actorId === p.actorId));
+    if (!mine) endPossession(u, p.character.name + " is no longer yours.");
+  }
+  for (const userId of [...sessions.keys()]) if (isHere(userId)) tellParty(userId);
+}
+
+// A player's characters, the one they joined with first.
+function partyOf(userId) {
+  const me = sessions.get(userId);
+  const p = possessed.get(userId);
+  const all = parties.get(userId) || [];
+  const list = all.filter((c) => c.enemy || c.actorId !== me.actorId);
+  list.unshift({ actorId: me.actorId, tokenId: me.tokenId, enemy: false, name: me.character.name, type: "", dead: false,
+    ...all.find((c) => !c.enemy && c.actorId === me.actorId) });
+  return list.map((c) => {
+    const [key] = c.enemy ? [""] : [...sessions].find(([, s]) => s.actorId === c.actorId) || [""];
+    const by = playerIn(key, c.enemy ? c.tokenId : "");
+    return {
+      actorId: c.actorId, tokenId: c.enemy ? c.tokenId : "", userId: key, name: c.name, type: c.type, dead: c.dead,
+      here: c.enemy || !!key, // stands in the scene
+      current: p ? (p.enemy ? c.enemy && p.tokenId === c.tokenId : !c.enemy && p.actorId === c.actorId) : key === userId,
+      by: by && by !== userId ? sessions.get(by)?.character.name || "" : "", // another player is in it
+    };
+  });
+}
+
+function tellParty(userId) {
+  const list = partyOf(userId);
+  const text = JSON.stringify(list);
+  if (partySent.get(userId) === text) return;
+  partySent.set(userId, text);
+  send({ to: userId, type: "party", list });
+}
+
+// The same character under another key: a player joins with one that was a further one until now, or the other way round.
+function rekey(from, to) {
+  const s = sessions.get(from);
+  sessions.delete(from);
+  sessions.set(to, s);
+  s.extra = to === s.actorId;
+  s.away = false;
+  for (const p of possessed.values()) if (p.ownerId === from) p.ownerId = to;
+  if (pendingMoves.has(from) && !possessed.has(from)) {
+    pendingMoves.set(to, pendingMoves.get(from));
+    pendingMoves.delete(from);
+  }
+  for (const sc of states.values()) {
+    if (!sc.zones.has(playerKey(from))) continue;
+    sc.zones.set(playerKey(to), sc.zones.get(playerKey(from)));
+    sc.zones.delete(playerKey(from));
+  }
+  const fix = (ref) => {
+    if (ref?.userId !== from || ref.actorId !== s.actorId) return;
+    ref.userId = to;
+    ref.key = "p:" + to;
+  };
+  for (const f of flows.list()) for (const ref of [f.refs.attacker, f.refs.target, ...(f.refs.targets || [])]) fix(ref);
+  for (const a of attackLog.values()) {
+    for (const c of a.changes) fix(c.target);
+    if (a.userId === from) a.userId = to;
+  }
+  for (const turn of fights.values()) {
+    if (turn.player?.userId === from) turn.player.userId = turn.current.userId = to;
+    if (turn.spots.has(from)) {
+      turn.spots.set(to, turn.spots.get(from));
+      turn.spots.delete(from);
+    }
+  }
+  if (moveGrace?.userId === from) moveGrace.userId = to;
+  send({ to: "all", type: "look", userId: to, look: s.look || null });
+}
+
+// One more character of a player comes into the scene: where it last stood in it, else beside them (near).
+async function bringIn(userId, actorId, near = null) {
+  const j = await lockedJoin(userId, actorId);
+  const sc = stateNow(shownName());
+  const start = startSpot(j, sc);
+  const me = sessions.get(userId);
+  const at = (start.moved || !j.spot) && me ? near || me.at || me.position : start.pos;
+  j.rot = !start.moved && j.spot ? Number(j.spot.rot) || 0 : 0;
+  await foundry(F.moveToken, { scene: sc.name, sceneId: j.sceneId, tokenId: j.tokenId, x: at.x, z: at.z, y: at.y || 0 });
+  j.position = at;
+  j.at = at;
+  j.checkpointName = start.checkpointName;
+  if (!j.vision) j.vision = { mode: "basic", range: 0, senses: 0 };
+  j.look = cleanLook(await foundry(F.getLook, { actorId: j.actorId }).catch(() => null));
+  j.scene = sc.name;
+  j.extra = true;
+  j.away = false; // (isAway says it for these)
+  j.players = new Set([userId]);
+  sessions.set(actorId, j);
+  zoneUpdate(sc, playerKey(actorId), at.x, at.z, null);
+  send({ to: "all", type: "look", userId: actorId, look: j.look });
+  await joinFight(j);
+  await broadcastPositions();
+}
+
+// A character leaves the scene; Foundry keeps all its data.
+async function leaveScene(key, reason) {
+  await flushMoves();
+  const s = sessions.get(key);
+  for (const [u, p] of [...possessed]) if (p.ownerId === key) endPossession(u, reason);
+  const theirs = turnIn(s.scene)?.player?.userId === key;
+  sessions.delete(key);
+  for (const f of flows.list()) if ([f.refs.attacker, f.refs.target].some((r) => r?.userId === key)) flows.cancel(f.id);
+  pendingMoves.delete(key);
+  teleportedAt.delete(key);
+  stateNow(s.scene).zones.delete(playerKey(key));
+  await foundry(F.hideToken, { sceneId: s.sceneId, tokenId: s.tokenId });
+  await broadcastPositions();
+  if (fights.has(s.scene)) await changeFighters(s.scene, [], [s.tokenId]);
+  else if (theirs) await nextTurn(s.scene, key);
+}
+
+// What somebody plays when it is a player character of the game, shaped for `possessed`.
+const playedCharacter = (key, s) => ({
+  actorId: s.actorId, sceneId: s.sceneId, scene: s.scene, tokenId: s.tokenId, character: s.character,
+  enemy: false, ownerId: key, at: s.at || s.position, vision: s.vision, light: s.light || null,
+  look: s.look || null, rot: s.rot, model: "", kind: "",
+});
+
+// ... and when it is a creature.
+async function playedCreature(e, scene) {
+  const info = await foundry(F.possessInfo, { sceneId: syncSceneId, tokenId: e.id });
+  return {
+    actorId: info.actorId, sceneId: syncSceneId, scene, tokenId: e.id, character: info.character,
+    enemy: true, ownerId: null, at: { x: e.x, z: e.z, y: e.y }, rot: Number(e.rot) || 0,
+    vision: (await foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: e.id }).catch(() => null)) || { mode: "basic", range: 0, senses: 0 },
+    light: info.light, look: null, model: e.model || "", kind: e.type || "",
+  };
+}
+
+// A player goes into another of their characters: { tokenId } for a creature, else { actorId }.
+async function playCharacter(from, want, near = null) {
+  await flushMoves(); // the one they leave keeps its last steps
+  await refreshParties();
+  const me = sessions.get(from);
+  if (!me) throw new Error("Join first.");
+  const entry = partyOf(from).find((c) => (want.tokenId ? c.tokenId === want.tokenId : !c.tokenId && c.actorId === want.actorId));
+  if (!entry) throw new Error("That character isn't yours.");
+  const by = playerIn(entry.userId, entry.tokenId);
+  if (by && by !== from) {
+    // Whoever joined with a character gets it back; otherwise one player at a time.
+    if (entry.userId !== from) throw new Error(`${sessions.get(by)?.character.name || "Another player"}'s player is in ${entry.name} right now.`);
+    endPossession(by, entry.name + "'s player is here and controls the character again.");
+  }
+  if (entry.actorId === me.actorId && !entry.tokenId) {
+    possessed.delete(from);
+  } else {
+    let p;
+    if (entry.tokenId) {
+      const e = (await shownEnemies()).find((en) => en.id === entry.tokenId);
+      if (!e) throw new Error(entry.name + " isn't in this scene.");
+      p = await playedCreature(e, shownName());
+    } else {
+      if (!entry.userId) await bringIn(from, entry.actorId, near);
+      const key = entry.userId || entry.actorId;
+      p = playedCharacter(key, sessions.get(key));
+    }
+    p.since = Date.now();
+    possessed.set(from, p);
+  }
+  teleportedAt.delete(from);
+  foundry(F.setPlaying, { userId: from, id: entry.tokenId ? "t:" + entry.tokenId : entry.userId === from ? "" : entry.actorId })
+    .catch((e) => console.warn("Could not store who is played: " + e.message));
+  tellPlaying(from, "");
+  tellParty(from);
+  flows.refresh();
+  await broadcastPositions(); // the body they left is seen at once
+  return entry;
+}
+
+// Who a player is in now, for their client.
+function tellPlaying(userId, reason) {
+  const p = possessed.get(userId);
+  const s = p || sessions.get(userId);
+  if (!s) return;
+  send({
+    to: userId, type: "playing", main: !p, tokenId: p ? p.tokenId : "", enemy: !!p?.enemy, ownerId: p ? p.ownerId || "" : "",
+    character: s.character, position: s.at || s.position || { x: 0, z: 0, y: 0 }, rot: Number(s.rot) || 0,
+    vision: s.vision || null, light: s.light || null, hotbar: s.enemy ? "actor_" + s.actorId : s.character.name, reason,
+  });
+  send(turnStateMessage(userId, s.scene));
+}
+
+// Creatures of players go along to the scene the players are shown.
+async function moveCreatures(left, sc, spots) {
+  const list = await foundry(F.ownedCreatures, { sceneId: syncSceneId, scenes: [...left] });
+  for (const c of list) {
+    fights.get(c.scene)?.spots.set(enemyKey(c.id), { x: c.x, z: c.z, y: c.y });
+    if (states.has(c.scene)) states.get(c.scene).zones.delete(enemyKey(c.id));
+    const at = spots.get(enemyKey(c.id)) || (sc.spawn ? { x: sc.spawn[0], z: sc.spawn[1], y: sc.spawn[2] || 0 } : { x: c.x, z: c.z, y: c.y });
+    await foundry(F.enemyScene, { sceneId: syncSceneId, id: c.id, scene: sc.name });
+    await foundry(F.enemyMove, { sceneId: syncSceneId, id: c.id, x: at.x, z: at.z, rot: c.rot, y: at.y });
+    creatureJumped(sc, c.id, at);
+  }
+}
+
+// A creature was put somewhere else: whoever plays it goes with it.
+function creatureJumped(sc, id, at) {
+  for (const [u, p] of possessed) {
+    if (p.tokenId !== id) continue;
+    pendingMoves.delete(u);
+    teleportedAt.set(u, Date.now());
+    p.scene = sc.name;
+    p.at = at;
+    send({ to: u, type: "teleport", scene: sc.name, id, x: at.x, z: at.z, y: at.y || 0 });
+  }
 }
 
 const leftEarly = new Set(); // users who left while their join was still running
@@ -1229,10 +1503,11 @@ function giveBack(userId) {
 // marked as disconnected if their player isn't here (joinCharacter notes the player on the token).
 async function restorePlayers() {
   const list = await foundry(({ sceneId }) => {
-    const ids = new Set(game.scenes.get(sceneId).tokens.map((t) => t.flags?.foundry3d?.player).filter(Boolean));
-    return [...ids].map((id) => game.users.get(id))
+    const tokens = game.scenes.get(sceneId).tokens.filter((t) => t.flags?.foundry3d?.player);
+    return [...new Set(tokens.map((t) => t.flags.foundry3d.player))].map((id) => game.users.get(id))
       .filter((u) => u && u.role < CONST.USER_ROLES.GAMEMASTER)
-      .map((u) => ({ userId: u.id, active: !!u.active }));
+      .map((u) => ({ userId: u.id, active: !!u.active,
+        actors: tokens.filter((t) => t.flags.foundry3d.player === u.id && !t.hidden && t.actor).map((t) => t.actorId) }));
   }, { sceneId: syncSceneId });
   for (const { userId, active } of list) {
     if (sessions.has(userId) || joining.has(userId)) continue;
@@ -1243,26 +1518,14 @@ async function restorePlayers() {
       console.warn("Could not bring back a disconnected character: " + e.message);
     }
   }
-}
-
-// Makes or picks a character for a player in the game: the old one leaves the
-// sync scene (token hidden, last steps written) and the new one joins.
-async function switchCharacter(from, change) {
-  if (turnOf(from)) throw new Error("Characters can't be switched during turn-based mode.");
-  for (const p of possessed.values()) {
-    if (p.ownerId === from) throw new Error("The GM is playing your character right now.");
+  // Their further characters, once everyone has the one they join with.
+  for (const { userId, actors } of list) {
+    for (const actorId of actors) {
+      if ([...sessions.values()].some((s) => s.actorId === actorId)) continue;
+      await bringIn(userId, actorId).catch((e) => console.warn("Could not bring back a character: " + e.message));
+    }
   }
-  const result = await lockedChar(change);
-  const old = sessions.get(from);
-  if (old) {
-    await flushMoves();
-    sessions.delete(from);
-    stateNow(old.scene).zones.delete(playerKey(from));
-    teleportedAt.delete(from);
-    if (old.actorId !== result.id) await foundry(F.hideToken, { sceneId: old.sceneId, tokenId: old.tokenId }).catch(() => {});
-  }
-  await joinPlayer(from, "character-changed");
-  return result;
+  await refreshParties();
 }
 
 // Character changes run one at a time with joins, so they can't race each other.
@@ -1283,9 +1546,20 @@ function characterRules() {
   }
 }
 
+// The character a player imports a sheet onto: the one they are in.
+function sheetSession(from) {
+  const p = possessed.get(from);
+  if (p && p.enemy) throw new Error("A sheet can only be imported onto a player character.");
+  const s = sessions.get(p ? p.ownerId : from);
+  if (!s) throw new Error("Join first.");
+  return s;
+}
+
 const charMade = new Map(); // user id -> time of their last new character (1 per 10 s)
 
 async function handle(from, msg) {
+  // Sent for the character they were in a moment ago (as = its token, "" = the one they joined with).
+  if (typeof msg.as === "string" && msg.as !== (possessed.get(from)?.tokenId || "")) return;
   try {
     switch (msg.type) {
       case "join": {
@@ -1304,8 +1578,18 @@ async function handle(from, msg) {
           await sendEyes(from).catch((e) => console.warn("Could not read the eye heights: " + e.message));
           break;
         }
+        if (possessed.has(from)) {
+          await flushMoves();
+          possessed.delete(from); // their client starts from nothing
+        }
         await joinPlayer(from, "joined");
         send(mixMessage(from));
+        partySent.delete(from);
+        await refreshParties().catch((e) => console.warn("Could not read whose the characters are: " + e.message));
+        // On with the character they were in last.
+        const last = sessions.get(from)?.playing;
+        const mine = last && isHere(from) && partyOf(from).find((c) => (c.tokenId ? "t:" + c.tokenId : c.actorId) === last && !c.by && !c.current);
+        if (mine) await playCharacter(from, mine).catch((e) => console.warn("Could not go on with another character: " + e.message));
         await sendEyes(from).catch((e) => console.warn("Could not read the eye heights: " + e.message));
         break;
       }
@@ -1431,6 +1715,7 @@ async function handle(from, msg) {
         states.set(fileName, sc);
         const left = new Set([shownName(), ...[...sessions.values()].map((s) => s.scene)]);
         if (resumed) holdTurn(resumed); // until resumeFight
+        if (sceneChanged) sceneMovingUntil = Date.now() + 20000;
         currentScene = { name: fileName, path: scenePath, version: String(sc.version || Date.now()), worldId };
         rememberCurrentScene();
         for (const [userId, s] of sessions) {
@@ -1451,11 +1736,17 @@ async function handle(from, msg) {
         send(loadSceneMessage("all"));
         await sendSceneState("all", sc);
         if (!resumed) runStarts(sc);
-        if (sceneChanged) await sendAllToSpawn(sc, resumed ? resumed.spots : new Map());
         if (sceneChanged) {
-          for (const [gm, p] of [...possessed]) {
-            if (p.ownerId || left.has(p.scene)) endPossession(gm, "The players were shown another scene.");
+          for (const [u, p] of [...possessed]) {
+            if (!dms.has(u)) p.scene = fileName; // players stay in whoever they play
+            else if (p.ownerId || left.has(p.scene)) endPossession(u, "The players were shown another scene.");
           }
+          const spots = resumed ? resumed.spots : new Map();
+          await sendAllToSpawn(sc, spots);
+          left.delete(fileName);
+          await moveCreatures(left, sc, spots);
+          sceneMovingUntil = 0;
+          await refreshParties();
         }
         send({ to: from, type: "scene-shown", name: fileName });
         if (sc.scene.mix) await startMix(from, sc.scene.mix);
@@ -1895,11 +2186,8 @@ async function handle(from, msg) {
           );
           return p.start;
         });
-        s.at = start;
-        if (sessions.has(uid)) sessions.get(uid).at = start;
+        jumped(uid, start);
         zoneUpdate(stateNow(s.scene), playerKey(uid), start.x, start.z, null);
-        teleportedAt.set(from, Date.now());
-        teleportedAt.set(uid, Date.now());
         send({ to: "all", type: "teleport", scene: s.scene, userId: uid, x: start.x, z: start.z, y: start.y || 0 });
         send({ to: from, type: "turn-reset", x: start.x, z: start.z, y: start.y || 0 });
         broadcastTurn(s.scene);
@@ -1923,23 +2211,12 @@ async function handle(from, msg) {
         possessed.delete(from);
         const [ownerId, owner] = sessionByToken(tokenId);
         let p;
-        if (owner) {
-          p = {
-            actorId: owner.actorId, sceneId: owner.sceneId, scene: owner.scene, tokenId, character: owner.character,
-            enemy: false, ownerId, at: owner.at || owner.position, vision: owner.vision, light: owner.light || null,
-            look: owner.look || null, rot: owner.rot, model: "", kind: "",
-          };
-        } else {
+        if (owner) p = playedCharacter(ownerId, owner);
+        else {
           const e = (await shownEnemies(fileName)).find((en) => en.id === tokenId);
           if (!e) throw new Error("That character isn't in this scene.");
           if (e.dead) throw new Error(e.name + " is dead.");
-          const info = await foundry(F.possessInfo, { sceneId: syncSceneId, tokenId });
-          p = {
-            actorId: info.actorId, sceneId: syncSceneId, scene: fileName, tokenId, character: info.character,
-            enemy: true, ownerId: null, at: { x: e.x, z: e.z, y: e.y }, rot: Number(e.rot) || 0,
-            vision: (await foundry(F.tokenVision, { sceneId: syncSceneId, tokenId }).catch(() => null)) || { mode: "basic", range: 0, senses: 0 },
-            light: info.light, look: null, model: e.model || "", kind: e.type || "",
-          };
+          p = await playedCreature(e, fileName);
         }
         possessed.set(from, p);
         console.log("DM plays as " + p.character.name);
@@ -1950,7 +2227,7 @@ async function handle(from, msg) {
           hotbar: "actor_" + p.actorId,
           // The scene as players get it: the GM's client shows it while playing (not the GM's working copy).
           scene: fileName, scenePath, sceneVersion: String(sc.version || Date.now()),
-          warning: owner && !owner.away ? `${p.character.name}'s player is in the game too: both of you control this character.` : "",
+          warning: playerIn(ownerId, tokenId) ? `${p.character.name}'s player is in the game too: both of you control this character.` : "",
         });
         await sendSceneState(from, sc);
         flows.refresh(); // its questions come to the GM now
@@ -1961,24 +2238,52 @@ async function handle(from, msg) {
         // its data; it comes back when the player rejoins.
         requireDm(from);
         const uid = String(msg.userId || "");
-        await flushMoves();
         const s = sessions.get(uid);
         if (!s) throw new Error("That character isn't in the game.");
-        if (!s.away) throw new Error("That player is connected: only a disconnected player's character can be removed.");
-        for (const [gm, p] of [...possessed]) {
-          if (p.ownerId === uid) endPossession(gm, "That character was removed.");
+        if (!s.extra && !s.away) throw new Error("That player joined with this character and is connected: only a disconnected player's character, or a further one, can be removed.");
+        await leaveScene(uid, "That character was removed.");
+        await refreshParties();
+        break;
+      }
+      case "char-owners": {
+        // Selection, "Give to player": whose a character or creature is, and changing it (player, on).
+        // It is Foundry's own ownership of the actor.
+        requireDm(from);
+        const ref = await targetRef(sceneOf(msg), { targetUserId: msg.userId, targetId: msg.id });
+        const player = String(msg.player || "");
+        const key = ref.userId || "";
+        const r = await foundry(F.charOwners, { sceneId: syncSceneId, actorId: ref.enemy ? "" : ref.actorId, tokenId: ref.tokenId || "", userId: player, on: !!msg.on });
+        send({ to: from, type: "char-owners", userId: key, id: ref.enemy ? ref.tokenId : "", list: r.list });
+        if (!player) break;
+        const who = r.list.find((u) => u.id === player)?.name || "?";
+        const note = msg.on ? `${ref.name} now belongs to ${who} too.` : `${ref.name} no longer belongs to ${who}.`;
+        console.log(note);
+        send({ to: from, type: "away-notice", text: note });
+        const main = sessions.get(player);
+        if (!msg.on && main && !main.extra && !ref.enemy && main.actorId === ref.actorId) {
+          // The one they joined with: it stays where it is, and they go on with another of theirs.
+          await flushMoves();
+          const there = isHere(player);
+          rekey(player, main.actorId);
+          if (there) {
+            possessed.delete(player);
+            await joinPlayer(player, "character-changed");
+          }
         }
-        const turn = turnIn(s.scene);
-        const theirs = !!(turn && turn.player && turn.player.userId === uid);
-        sessions.delete(uid);
-        for (const f of flows.list()) if ([f.refs.attacker, f.refs.target].some((r) => r?.userId === uid)) flows.cancel(f.id);
-        pendingMoves.delete(uid);
-        teleportedAt.delete(uid);
-        stateNow(s.scene).zones.delete(playerKey(uid));
-        await foundry(F.hideToken, { sceneId: s.sceneId, tokenId: s.tokenId });
+        await refreshParties();
+        if (isHere(player)) send({ to: player, type: "away-notice", text: msg.on ? `${ref.name} is now yours to play.` : `${ref.name} is no longer yours.` });
         await broadcastPositions();
-        if (fights.has(s.scene)) await changeFighters(s.scene, [], [s.tokenId]);
-        else if (theirs) await nextTurn(s.scene, uid);
+        flows.refresh();
+        break;
+      }
+      case "char-play": {
+        // The player's bar (or the Characters window): go into another of their characters.
+        // near: a free spot beside them, for one that isn't in the scene yet.
+        if (dms.has(from)) throw new Error("The GM plays characters with Play as.");
+        const n = msg.near && typeof msg.near === "object" ? { x: Number(msg.near.x), z: Number(msg.near.z), y: Math.max(0, Number(msg.near.y) || 0) } : null;
+        const c = await playCharacter(from, { actorId: String(msg.actorId || ""), tokenId: String(msg.tokenId || "") },
+          n && Number.isFinite(n.x) && Number.isFinite(n.z) ? n : null);
+        send({ to: from, type: "char-result", text: `You now play ${c.name}.` });
         break;
       }
       case "unpossess": {
@@ -1992,6 +2297,10 @@ async function handle(from, msg) {
         const npc = !!msg.npc;
         if (npc) requireDm(from);
         const r = await foundry(F.charOptions, { userId: from, rules: characterRules(), npc });
+        if (!npc && isHere(from)) {
+          await refreshParties();
+          r.owned = partyOf(from);
+        }
         send({ to: from, type: "char-options", ...r });
         break;
       }
@@ -2001,21 +2310,24 @@ async function handle(from, msg) {
         if (Date.now() - last < 10000) throw new Error("Wait a few seconds before making another character.");
         charMade.set(from, Date.now());
         const name = cleanText(msg.name, 60);
-        const r = await switchCharacter(from, () => foundry(F.charCreate, {
+        if (!sessions.has(from)) throw new Error("Join first.");
+        // replace: the character they are in leaves the scene (Foundry keeps it); a creature always stays.
+        const old = possessed.get(from);
+        const replace = msg.replace !== false && !old?.enemy;
+        const r = await lockedChar(() => foundry(F.charCreate, {
           userId: from, name, type: String(msg.actorType || ""), choice: String(msg.choice || "").slice(0, 200),
-          rules: characterRules(), npc: false,
+          rules: characterRules(), npc: false, assign: replace && !old,
         }));
+        if (replace && !old) {
+          await leaveScene(from, "That character left.");
+          await joinPlayer(from, "character-changed");
+        } else {
+          await playCharacter(from, { actorId: r.id });
+          if (replace && sessions.get(old.ownerId)?.extra) await leaveScene(old.ownerId, "That character left.");
+        }
+        await refreshParties();
         console.log(`Player made a new character: ${r.name}`);
         send({ to: from, type: "char-result", text: `You now play ${r.name}.${r.note ? " " + r.note : ""}` });
-        break;
-      }
-      case "char-select": {
-        if (dms.has(from)) throw new Error("The GM plays characters with Play as.");
-        const actorId = String(msg.actorId || "");
-        if (!/^[A-Za-z0-9]{16}$/.test(actorId)) throw new Error("Pick a character first.");
-        if (sessions.get(from)?.actorId === actorId) throw new Error("You already play that character.");
-        const r = await switchCharacter(from, () => foundry(F.charSelect, { userId: from, actorId }));
-        send({ to: from, type: "char-result", text: `You now play ${r.name}.` });
         break;
       }
       case "npc-new": {
@@ -2153,7 +2465,7 @@ async function handle(from, msg) {
         await lootChanged(s.scene);
         const turn = turnIn(s.scene);
         if (turn && turn.player && turn.player.userId === (s.ownerId || from)) turn.player.lootTaken.push({ l, scene: s.scene });
-        await giveTo(from, s, l.ref, l.count, "Picked up");
+        await giveTo(s.ownerId || from, s, l.ref, l.count, "Picked up");
         break;
       }
       case "enemy-move": {
@@ -2417,8 +2729,7 @@ async function handle(from, msg) {
       case "import-chunk": {
         // A sheet file (PDF or JSON) arrives in pieces of 40 KB (every Foundry
         // client sees each piece, and Godot clients read at most 64 KB at once).
-        const s = sessions.get(from);
-        if (!s) throw new Error("Join first.");
+        const s = sheetSession(from);
         const kind = msg.kind === "json" ? "json" : "pdf";
         const total = Math.round(Number(msg.total));
         const index = Math.round(Number(msg.index));
@@ -2448,8 +2759,7 @@ async function handle(from, msg) {
         break;
       }
       case "import-apply": {
-        const s = sessions.get(from);
-        if (!s) throw new Error("Join first.");
+        const s = sheetSession(from);
         if (turnOf(from)) throw new Error("Import a sheet outside turn-based mode.");
         if (!s.importPreview) throw new Error("Open a sheet file first.");
         const data = Imp.cleanImport(msg.data);
@@ -2471,8 +2781,7 @@ async function handle(from, msg) {
         break;
       }
       case "import-undo": {
-        const s = sessions.get(from);
-        if (!s) throw new Error("Join first.");
+        const s = sheetSession(from);
         if (turnOf(from)) throw new Error("Undo the import outside turn-based mode.");
         if (!s.importSnap || Date.now() > s.importSnap.until) {
           s.importSnap = null;
@@ -2605,7 +2914,7 @@ function turnStateMessage(to, name) {
     active: true,
     turnId: turn.turnId,
     round: turn.round,
-    current: p && sessions.get(p.userId)?.away ? { ...turn.current, away: true } : turn.current,
+    current: p && isAway(p.userId) ? { ...turn.current, away: true } : turn.current,
     order: orderList(turn),
     allowance: p ? p.allowance : turn.enemy ? turn.enemy.allowance : 0,
     used: Math.min((p || turn.enemy)?.moved || 0, (p || turn.enemy)?.allowance || 0), // squares walked so far
@@ -2648,7 +2957,7 @@ function tellAwayTurn(userId, s) {
     if (possessed.get(gm)?.ownerId === userId) continue; // they play it already
     send({
       to: gm, type: "away-notice",
-      text: `It's ${s.character.name}'s turn in ${s.scene}, but the player is disconnected. Click the character and press Play as, or press Next turn.`,
+      text: `It's ${s.character.name}'s turn in ${s.scene}, but ${s.players?.size ? "the player is disconnected" : "it belongs to no player"}. Click the character and press Play as, or press Next turn.`,
     });
   }
 }
@@ -2697,7 +3006,8 @@ function whoOf(userId, s) {
 function endPossession(gm, reason) {
   possessed.delete(gm);
   pendingMoves.delete(gm);
-  send({ to: gm, type: "unpossessed", reason });
+  if (dms.has(gm)) send({ to: gm, type: "unpossessed", reason });
+  else tellPlaying(gm, reason); // a player goes back to the character they joined with
   flows.refresh();
 }
 
@@ -2882,7 +3192,7 @@ async function facing(scene, a, b) {
 }
 
 const flows = require("./flows.js")({
-  send, sessions, possessed, dms,
+  send, sessions, possessed, dms, playersOf,
   step: (arg) => foundry(F.flowStep, arg),
   onStep: onFlowStep,
   // Called off before anything was rolled: the attack isn't used up.
@@ -2948,12 +3258,12 @@ async function onFlowStep(flow, r) {
   for (const uid of new Set([attacker, target, ...(flow.refs.targets || [])].map((ref) => ref?.userId).filter(Boolean))) await sendSheets(uid);
 }
 
-// A character's sheet, fresh, to its player and to a GM who plays it.
+// A character's sheet, fresh, to whoever is in it.
 async function sendSheets(userId) {
   const s = sessions.get(userId);
   const sheet = s && (await foundry(F.sheetData, { actorId: s.actorId }).catch(() => null));
   if (!sheet) return;
-  if (!s.away) send({ to: userId, type: "sheet", sheet });
+  if (isHere(userId) && !possessed.has(userId)) send({ to: userId, type: "sheet", sheet });
   for (const [gm, p] of possessed) if (p.ownerId === userId) send({ to: gm, type: "sheet", sheet });
 }
 
@@ -3004,7 +3314,7 @@ async function beginTurn(turn) {
     if (!skip) {
       console.log(`Round ${turn.round}: ${turn.current.name}'s turn.`);
       broadcastTurn(turn.scene);
-      if (turn.player && s.away) tellAwayTurn(userId, s);
+      if (turn.player && isAway(userId)) tellAwayTurn(userId, s);
       return;
     }
     // A whole round without anyone: stop, don't keep rolling for the next.
@@ -3074,7 +3384,7 @@ async function askOwnInitiative(turn, tokenId) {
 async function askInitiative(turn, ref, text, roll) {
   const step = async ({ choice, from }) => {
     const r = { state: { kind: "initiative" }, shows: [], prompt: null, result: null, changes: [], next: [] };
-    if (choice) r.shows.push({ who: "target", text: await roll(sessions.get(from)?.character.name || "The GM"), good: true });
+    if (choice) r.shows.push({ who: "target", text: await roll((dms.has(from) ? null : actingSession(from))?.character.name || "The GM"), good: true });
     else r.prompt = { who: "target", title: "Initiative", text, note: "", choices: [{ id: "roll", label: "Roll initiative" }] };
     return r;
   };
@@ -3158,7 +3468,7 @@ async function changeFighters(name, add, remove) {
 function tellInitiative(turn, round, text) {
   if (!text) return;
   for (const [id, s] of sessions) {
-    if (s.scene !== turn.scene) continue;
+    if (s.scene !== turn.scene || s.extra) continue;
     send({ to: id, type: "macro-result", userId: "", name: "Round " + round, macro: "who starts", lines: text.split("\n") });
   }
   for (const id of dms.keys()) {
@@ -3471,7 +3781,7 @@ async function runAction(a, ctx) {
       if (!s) throw new Error("that player left.");
       const r = await foundry(F.triggerTest, { actorId: s.actorId, ability: a.ability, dr: a.dr, label });
       ctx.test = r.passed;
-      send({ to: who.userId, type: "roll", ability: a.ability, total: r.total, formula: `${r.formula} vs DR ${r.dr}: ${r.passed ? "passed" : "failed"}` });
+      sendTo(who.userId, { type: "roll", name: s.character.name, ability: a.ability, total: r.total, formula: `${r.formula} vs DR ${r.dr}: ${r.passed ? "passed" : "failed"}` });
       break;
     }
     case "damage":
@@ -3482,8 +3792,7 @@ async function runAction(a, ctx) {
         const s = sessions.get(who.userId);
         if (!s) throw new Error("that player left.");
         r = await foundry(F.triggerHp, { actorId: s.actorId, dice: a.dice, sign, label });
-        const sheet = await foundry(F.sheetData, { actorId: s.actorId }).catch(() => null);
-        if (sheet) send({ to: who.userId, type: "sheet", sheet });
+        await sendSheets(who.userId);
       } else {
         r = await foundry(F.triggerHp, { sceneId: syncSceneId, tokenId: who.id, dice: a.dice, sign, label });
       }
@@ -3499,9 +3808,7 @@ async function runAction(a, ctx) {
       if (who.kind === "player") {
         const s = sessions.get(who.userId);
         if (!s) throw new Error("that player left.");
-        pendingMoves.delete(who.userId);
-        teleportedAt.set(who.userId, Date.now());
-        s.at = { x: c.x, z: c.z, y: c.y || 0 };
+        jumped(who.userId, { x: c.x, z: c.z, y: c.y || 0 });
         reachCheckpoint(s, c);
         zoneUpdate(sc, ctx.key, c.x, c.z, null);
         await foundry(F.moveToken, { scene: sc.name, sceneId: s.sceneId, tokenId: s.tokenId, x: c.x, z: c.z, y: c.y || 0 });
@@ -3511,6 +3818,7 @@ async function runAction(a, ctx) {
         if (!e) throw new Error("that enemy is gone.");
         zoneUpdate(sc, ctx.key, c.x, c.z, null);
         await foundry(F.enemyMove, { sceneId: syncSceneId, id: who.id, x: c.x, z: c.z, rot: e.rot || 0 });
+        creatureJumped(sc, who.id, { x: c.x, z: c.z, y: c.y || 0 });
         await broadcastPositions();
       }
       ctx.x = c.x;
@@ -3580,9 +3888,8 @@ async function runAction(a, ctx) {
       const s = sessions.get(who.userId);
       if (!s) throw new Error("that player left.");
       const r = await foundry(F.giveItem, { actorId: s.actorId, name: a.name, count: a.count, label });
-      send({ to: who.userId, type: "trigger-say", text: `You got ${a.count > 1 ? a.count + " x " : ""}${r.name}.` });
-      const sheet = await foundry(F.sheetData, { actorId: s.actorId }).catch(() => null);
-      if (sheet) send({ to: who.userId, type: "sheet", sheet });
+      sendTo(who.userId, { type: "trigger-say", text: `${s.character.name} got ${a.count > 1 ? a.count + " x " : ""}${r.name}.` });
+      await sendSheets(who.userId);
       break;
     }
     case "wait":
@@ -3721,9 +4028,7 @@ async function sendAllToSpawn(sc, spots) {
     const at = spots.get(userId) || (sc.spawn ? { x: sc.spawn[0], z: sc.spawn[1], y: sc.spawn[2] } : null);
     if (!at) continue;
     const { x, z, y } = at;
-    pendingMoves.delete(userId);
-    teleportedAt.set(userId, Date.now());
-    s.at = { x, z, y };
+    jumped(userId, { x, z, y });
     s.checkpointName = "";
     sc.zones.delete(playerKey(userId));
     await foundry(F.moveToken, { scene: sc.name, sceneId: s.sceneId, tokenId: s.tokenId, x, z, y }).catch(() => {});
@@ -3740,8 +4045,13 @@ function onUserConnection(userId, connected) {
   if (playing && playing.ownerId && pendingMoves.has(userId)) {
     pendingMoves.set(playing.ownerId, pendingMoves.get(userId)); // a GM who left: the last steps still count
   }
+  const last = pendingMoves.get(userId);
+  if (playing && playing.enemy && last) {
+    foundry(F.enemyMove, { sceneId: playing.sceneId, id: playing.tokenId, x: last.x, z: last.z, rot: Number(playing.rot) || 0, y: last.y }).catch(() => {});
+  }
   if (playing) pendingMoves.delete(userId);
   possessed.delete(userId);
+  const before = new Map([...sessions.keys()].map((key) => [key, isAway(key)]));
   if (joining.has(userId)) leftEarly.add(userId);
   flows.forget(userId);
   const s = sessions.get(userId);
@@ -3751,10 +4061,10 @@ function onUserConnection(userId, connected) {
   queues.delete(userId);
   console.log(s.character.name + " disconnected.");
   broadcastPositions();
-  const turn = turnIn(s.scene);
-  if (turn && turn.player && turn.player.userId === userId) {
-    broadcastTurn(s.scene);
-    tellAwayTurn(userId, s);
+  for (const [key, c] of sessions) {
+    if (before.get(key) || !isAway(key) || turnIn(c.scene)?.player?.userId !== key) continue;
+    broadcastTurn(c.scene);
+    tellAwayTurn(key, c);
   }
 }
 
@@ -3772,7 +4082,10 @@ async function broadcastPositions() {
     for (const scene of new Set([shownName(), ...list.map((s) => s.scene), ...views])) {
       const tokens = list.filter((s) => s.scene === scene);
       const r = await foundry(F.getPositions, { sceneId: syncSceneId, tokens, sceneTag: scene });
-      const msg = { type: "positions", players: r.players.map((p) => ({ ...p, away: !!sessions.get(p.userId)?.away, rot: sessions.get(p.userId)?.rot })), enemies: r.enemies, scene, playersScene: shownName() };
+      const msg = { type: "positions", players: r.players.map((p) => {
+        const s = sessions.get(p.userId);
+        return { ...p, away: !!s && isAway(p.userId) && (!s.extra || s.players.size > 0), extra: !!s?.extra, rot: s?.rot };
+      }), enemies: r.enemies, scene, playersScene: shownName() };
       if (tokens.length || scene === shownName()) send({ to: "all", ...msg });
       else for (const [gm, d] of dms) if (d.view === scene) send({ to: gm, ...msg });
     }
@@ -3804,6 +4117,7 @@ setInterval(async () => {
   ticking = true;
   try {
     await flushMoves();
+    if ([...sessions.keys()].some(isHere)) await refreshParties().catch((e) => console.warn("Could not read whose the characters are: " + e.message));
     await broadcastPositions();
   } finally {
     ticking = false;

@@ -256,6 +256,7 @@ window managers take Alt.
 | E | Use / take |
 | 1-0 | Hotbar |
 | C / V / M | Sheet / Appearance / Macros |
+| X / Shift+X | Your next / previous character (in a fight: the one whose turn it is) |
 | Enter / Shift+Backspace | End turn / Reset turn |
 | F4 | Return to GM (Play as) |
 

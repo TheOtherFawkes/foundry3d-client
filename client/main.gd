@@ -129,10 +129,12 @@ var dl_busy_since := -1          # msec downloads began (0.5 s grace: no flash f
 var dl_shown := false            # the Downloads panel is wanted
 var is_dm := false
 var joined := false
-var possessing := false        # "Play as": the GM plays a token in first person (is_dm stays true)
+var possessing := false        # "Play as": the GM plays a token in first person (is_dm stays true), or a
+                               # player another of their characters than the one they joined with
 var possess_id := ""           # the token played
 var possess_enemy := false     # true: an enemy token; false: a joined player's character
-var possess_owner := ""        # that character's player (user id), "" for an enemy
+var possess_owner := ""        # that character's key in `others`, "" for an enemy
+var party                      # the player's own characters as portraits (party_bar.gd)
 var gm_scene_copy = null       # Play as: the GM's working copy of the scene, restored on return
 var gm_scene_level := 0.0      # and the level the GM was building on
 var gm_return_button: Button   # player HUD: back to the GM view (also F4)
@@ -161,6 +163,9 @@ const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatur
 # These need the finished scene: they wait and are handled when it is shown.
 const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch"]
 # These happen in one scene: left out while this screen shows another one (_other_scene).
+# Sent for the character we are in: they don't count for the next one after a switch.
+const FOR_BODY := ["move", "use", "door-use", "loot-take", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
+	"macro-list", "macro-save", "macro-run", "turn-end", "turn-reset", "import-apply", "import-undo"]
 const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "rolls", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
 	"trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]
@@ -303,6 +308,7 @@ func _ready() -> void:
 	sheet.open_import = sheet_import.open_file
 	char_creator = CharCreator.new()
 	char_creator.send = _send
+	char_creator.play = _go_into
 	add_child(char_creator)
 	roll_prompt = RollPrompt.new()
 	roll_prompt.send = _send
@@ -378,7 +384,7 @@ func _ready() -> void:
 			dm.ask_save(func(): _leave_game("You left the game."))  # unsaved scene changes ask first
 		else:
 			_leave_game("You left the game.")
-	settings.menu_can_return = func(): return possessing
+	settings.menu_can_return = func(): return possessing and is_dm
 	add_child(settings)
 	_set_quality(int(settings.value("quality")), false)
 	_build_load_screen()
@@ -613,7 +619,7 @@ func _build_ui() -> void:
 		b.focus_mode = Control.FOCUS_NONE  # keep arrow keys for movement
 	chars_button = _add_button(box, "Characters...", func(): char_creator.toggle())
 	chars_button.focus_mode = Control.FOCUS_NONE
-	chars_button.tooltip_text = "Play another of your characters, or make a new one"
+	chars_button.tooltip_text = "All your characters, and making a new one"
 	var torch_button := _add_button(box, "", _toggle_torch)
 	torch_button.focus_mode = Control.FOCUS_NONE
 	InputActions.bind_text(torch_button, "text", "Torch ({torch})")
@@ -625,6 +631,15 @@ func _build_ui() -> void:
 	gm_return_button.focus_mode = Control.FOCUS_NONE
 	gm_return_button.visible = false  # only while the GM plays a character
 	panels.register(_panel_of(box), "player.character", "Character", box)
+	box = _make_panel(hud, false)
+	party = preload("res://party_bar.gd").new()
+	party.pick = _go_into
+	party.body_of = func(e: Dictionary): return _body_of({"userId": e.get("userId", ""), "id": e.get("tokenId", "")})
+	party.look_of = func(e: Dictionary) -> Dictionary: return looks.get(str(e.get("userId", "")), {})
+	box.add_child(party)
+	var party_panel := _panel_of(box)
+	party_panel.visible = false  # until there are two (message "party")
+	panels.register(party_panel, "player.party", "Your characters", box)
 	box = _make_panel(hud, false)
 	var msg_panel := _panel_of(box)
 	msg_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
@@ -958,6 +973,9 @@ func _leave_game(message: String) -> void:
 	dm.deactivate()
 	mix_player.set_list([])
 	roll_prompt.reset()
+	party.waiting = false
+	party.show_list([])
+	panels.set_wanted("player.party", false)
 	view.clear()
 	scene_label.text = ""
 	if scene_request != null:
@@ -1082,9 +1100,74 @@ func _warning_open() -> bool:
 	return warn_dialog != null and is_instance_valid(warn_dialog) and warn_dialog.visible
 
 
+# A click on one of our portraits, or its key: the rules bot puts us in that
+# character (it answers "playing"). The one we leave stays where it is.
+func _go_into(e: Dictionary) -> void:
+	if e.is_empty() or bool(e.get("current", false)) or party.waiting or is_dm or load_state != "":
+		return
+	_send_path(true)
+	party.waiting = true
+	roll_label.text = "Switching to %s ..." % str(e.get("name", "?"))
+	var msg := {"type": "char-play", "actorId": str(e.get("actorId", "")), "tokenId": str(e.get("tokenId", ""))}
+	if not bool(e.get("here", true)):
+		var p := _spot_beside()
+		msg["near"] = {"x": p.x, "z": p.z, "y": p.y}
+	_send(msg)
+
+
+# A free spot next to us, for a character that comes into the scene.
+func _spot_beside() -> Vector3:
+	for i in 8:
+		var p := token.position + Vector3(0, 0, -1).rotated(Vector3.UP, token.rotation.y + PI / 2.0 + i * PI / 4.0)
+		p.y = view.ground_at(Vector2(p.x, p.z), token.position.y)
+		if absf(p.y - token.position.y) < 0.5 and view.can_stand(p, BODY_RADIUS) and not view.blocks_line(token.position, p):
+			return p
+	return token.position
+
+
+# We are in this one of our characters now: asked for, or because the one we
+# played went away (reason). main: the one we joined with.
+func _on_playing(msg: Dictionary) -> void:
+	party.waiting = false
+	if look_editor.is_open():
+		_close_look_editor()
+	macro_editor.close()
+	for side in [{"id": possess_id}, {"userId": possess_owner}]:
+		var body := _body_of(side)
+		if body != null:
+			body.visible = true  # the one we leave is seen again
+	possessing = not bool(msg.get("main", true))
+	possess_id = str(msg.get("tokenId", ""))
+	possess_enemy = bool(msg.get("enemy", false))
+	possess_owner = str(msg.get("ownerId", ""))
+	if not possessing and others.has(link.user_id):
+		view.fx.set_carried("p:" + link.user_id, null, null)
+		others[link.user_id]["node"].queue_free()
+		others.erase(link.user_id)
+	attack_wait = 0.0
+	turn_used = 0.0
+	turn_attacked = false
+	turn_waiting = false
+	my_turn = false
+	turn_active = false
+	look_pitch = 0.0
+	start_check = false
+	start_fallbacks = []
+	var c: Dictionary = msg["character"] if msg.get("character") is Dictionary else {}
+	_setup_player(c, msg["position"] if msg.get("position") is Dictionary else {}, _hotbar_path(str(msg.get("hotbar", ""))), msg.get("light"))
+	view.fx.set_vision(msg.get("vision"))
+	token.rotation.y = float(msg.get("rot", 0.0))
+	last_sent_yaw = token.rotation.y
+	last_sent_y = token.position.y
+	_label_targets()
+	_update_camera()
+	var why := str(msg.get("reason", ""))
+	roll_label.text = (why + "\n" if why != "" else "") + "You are %s now." % str(c.get("name", "?"))
+
+
 # Return to GM button or F4: our last steps go first, then the bot lets go.
 func _return_to_gm() -> void:
-	if not possessing:
+	if not possessing or not is_dm:
 		return
 	_send_path(true)
 	_send({"type": "unpossess"})
@@ -1156,6 +1239,8 @@ func _other_scene(msg: Dictionary) -> bool:
 func _send(data: Dictionary) -> void:
 	if str(data.get("type", "")) in ["door-use", "move", "use", "loot-take"]:
 		data["scene"] = _scene_here()
+	if joined and _playing() and str(data.get("type", "")) in FOR_BODY:
+		data["as"] = possess_id if possessing else ""
 	data["to"] = "bot"
 	data["from"] = link.user_id
 	link.send_module(data)
@@ -1204,12 +1289,10 @@ func _on_module_message(msg: Dictionary) -> void:
 		"character-changed":
 			# The player made or picked another character: play that one now.
 			if joined and not is_dm:
+				_on_playing(msg.merged({"main": true, "tokenId": "", "enemy": false, "ownerId": "", "hotbar": str((msg.get("character", {}) as Dictionary).get("name", ""))}, true))
 				var fb2 = msg.get("fallbacks", [])
 				start_fallbacks = fb2 if fb2 is Array else []
-				view.fx.set_vision(msg.get("vision"))
 				start_check = true
-				var c2: Dictionary = msg.get("character", {})
-				_setup_player(c2, msg.get("position", {}), _hotbar_path(str(c2.get("name", ""))), msg.get("light"))
 		"char-options":
 			if is_dm:
 				dm.on_message(msg)
@@ -1219,7 +1302,16 @@ func _on_module_message(msg: Dictionary) -> void:
 			if joined and not is_dm:
 				char_creator.on_message(msg)
 				roll_label.text = str(msg.get("text", ""))
-		"npc-created", "enemy-placed":
+		"party":
+			if joined and not is_dm and msg.get("list") is Array:
+				party.show_list(msg["list"])
+				party.set_turn(turn_msg["current"] if bool(turn_msg.get("active", false)) and turn_msg.get("current") is Dictionary else {})
+				panels.set_wanted("player.party", party.entries.size() > 1)
+				_on_turn_state(turn_msg)  # who is ours may have changed
+		"playing":
+			if joined and not is_dm:
+				_on_playing(msg)
+		"npc-created", "enemy-placed", "char-owners":
 			if is_dm:
 				dm.on_message(msg)
 		"away-notice":
@@ -1232,7 +1324,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			if is_dm and joined and not possessing:
 				_start_possession(msg)
 		"unpossessed":
-			if possessing:
+			if possessing and is_dm:
 				_end_possession(str(msg.get("reason", "")))
 		"positions":
 			if joined:
@@ -1314,8 +1406,8 @@ func _on_module_message(msg: Dictionary) -> void:
 				return
 			var total = msg.get("total")
 			var result := "see Foundry chat" if total == null else str(int(total))
-			roll_label.text = "Test %s: %s\n(%s)" % [
-				str(msg.get("ability", "")).capitalize(), result, msg.get("formula", "")]
+			var whose := str(msg.get("name", ""))  # a test for one of our characters that we aren't in
+			roll_label.text = "%sTest %s: %s\n(%s)" % ["" if whose in ["", token_label.text] else whose + ": ", str(msg.get("ability", "")).capitalize(), result, msg.get("formula", "")]
 		"sheet":
 			if joined and _playing() and msg.get("sheet") is Dictionary:
 				_on_sheet(msg["sheet"])
@@ -1406,7 +1498,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				var amount := int(msg.get("amount", 0))
 				var at := Vector3(float(msg.get("x", 0.0)), 1.6, float(msg.get("z", 0.0)))
 				_float_text(at, ("%+d" % amount), Color(0.4, 1, 0.4) if amount > 0 else Color(1, 0.3, 0.3))
-				if str(msg.get("userId", "")) == link.user_id and not is_dm:
+				if _is_me(msg):
 					roll_label.text = "%s %d HP (now %d/%d)" % ["Healed" if amount > 0 else "Lost",
 						absi(amount), int(msg.get("hp", 0)), int(msg.get("maxHp", 0))]
 		"door-state":
@@ -1483,6 +1575,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			waiting_for_bot = -1.0
 			attack_wait = minf(attack_wait, ATTACK_COOLDOWN)
 			turn_waiting = false
+			party.waiting = false
 			roll_prompt.on_error()
 			if load_state == "run" and load_step == "wait":
 				_load_fail(str(msg.get("message", "unknown")))
@@ -1521,8 +1614,8 @@ func _update_others(players: Array) -> void:
 		var id := str(p.get("userId", ""))
 		if id != "" and _playing() and id == (possess_owner if possessing else link.user_id):
 			view.fx.set_carried("me", token, p.get("lt"))  # our own light, also when it was set in Foundry
-		if id == "" or id == link.user_id:
-			continue
+		if id == "" or (id == link.user_id and not possessing):
+			continue  # (in another of our characters we see the one we joined with)
 		seen[id] = true
 		var target := Vector3(float(p.get("x", 0.0)), float(p.get("y", 0.0)), float(p.get("z", 0.0)))
 		var plt = p.get("lt")
@@ -1550,6 +1643,7 @@ func _update_others(players: Array) -> void:
 				o["yaw_from"] = NAN  # face the way the correction slides them
 				o["yaw_to"] = NAN
 		others[id]["away"] = bool(p.get("away", false))
+		others[id]["extra"] = bool(p.get("extra", false))
 		others[id]["name"] = str(p.get("name", ""))
 		_label_player(id)
 		view.fx.set_carried("p:" + id, others[id]["node"], plt)
@@ -1770,8 +1864,9 @@ func _process(delta: float) -> void:
 		walk += 1.0
 	if Input.is_action_pressed("move_back"):
 		walk -= 1.0
-	if view.scene_loading or load_state != "":
+	if view.scene_loading or load_state != "" or party.waiting:
 		# The scene is still being built: no walking through walls not built yet.
+		# (Or we are on our way into another of our characters.)
 		turn = 0.0
 		strafe = 0.0
 		walk = 0.0
@@ -1991,7 +2086,7 @@ func _show_scene_now(scene_name: String, data: Dictionary) -> void:
 	view.set_world_props(world_props)
 	if not is_dm or possessing:
 		view.set_loot(loot)
-	if possessing:
+	if possessing and is_dm:
 		# Doors already open in the shown scene (the rules bot's door states) stay open.
 		for k in view.door_open.keys():
 			view.set_door_open(k, true, false)
@@ -2664,7 +2759,7 @@ func _global_keys(event: InputEvent) -> bool:
 		_set_quality((view.fx.quality + 1) % 3, true)
 		roll_label.text = "Graphics: " + ["low", "medium", "high"][view.fx.quality]
 		return true
-	if possessing and event.is_action_pressed("return_gm"):
+	if possessing and is_dm and event.is_action_pressed("return_gm"):
 		_return_to_gm()
 		return true
 	return false
@@ -2735,6 +2830,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if sheet.handle_event(event):
 			get_viewport().set_input_as_handled()
 			return
+		for a in [["next_character", 1], ["previous_character", -1]]:
+			if not is_dm and event.is_action_pressed(a[0], false, true):
+				_go_into(party.next(a[1]))
+				get_viewport().set_input_as_handled()
+				return
 		if event.is_action_pressed("torch"):
 			_toggle_torch()
 			get_viewport().set_input_as_handled()
@@ -3103,15 +3203,15 @@ func _set_look(id: String, look) -> void:
 	looks[id] = l
 	if is_dm:
 		assets.push(assets.look_files(l))  # players without the library download its files
+	if others.has(id):
+		var node: Avatar = others[id]["node"]
+		node.apply_look(l if not l.is_empty() else Avatar.default_look(str(others[id]["name"])))
 	if id == link.user_id:
 		my_look = l
 		if look_saving:
 			look_saving = false
 			_close_look_editor()
 			roll_label.text = "Look saved: everyone sees it now."
-	elif others.has(id):
-		var node: Avatar = others[id]["node"]
-		node.apply_look(l if not l.is_empty() else Avatar.default_look(str(others[id]["name"])))
 
 
 func _open_look_editor() -> void:
@@ -3237,11 +3337,16 @@ func _on_turn_state(msg: Dictionary) -> void:
 	turn_attacked = bool(msg.get("attacked", false)) if my_turn else false
 	if is_dm:
 		dm.on_message(msg)
+	# With several characters it says which of ours is meant.
+	var several: bool = party.entries.size() > 1
+	var ours: Dictionary = party.find(cur) if bool(msg.get("active", false)) and not is_dm else {}
+	party.set_turn(cur if bool(msg.get("active", false)) else {})
 	if bool(msg.get("active", false)):
 		_turn_text = "TURN-BASED   Round %d\n%s" % [int(msg.get("round", 1)),
-			"Initiative is being rolled" if bool(msg.get("rolling", false)) else "YOUR TURN" if my_turn else "%s's turn%s" % [str(cur.get("name", "?")), " (disconnected)" if bool(cur.get("away", false)) else ""]]
+			"Initiative is being rolled" if bool(msg.get("rolling", false)) else ("YOUR TURN" + (": " + token_label.text if several else "")) if my_turn else
+			"YOUR %s'S TURN: %s plays them" % [str(ours.get("name", "?")).to_upper(), InputActions.key_text("next_character")] if not ours.is_empty() else "%s's turn%s" % [str(cur.get("name", "?")), " (disconnected)" if bool(cur.get("away", false)) else ""]]
 		if not turn_active:
-			_turn_text += "\nYou are not in this fight."
+			_turn_text += "\n%s not in this fight." % (token_label.text + " is" if several else "You are")
 	_update_turn_label()
 
 
@@ -3296,7 +3401,7 @@ func _landing(msg: Dictionary) -> Vector3:
 # Someone jumped (a reset turn): snap them there instead of walking.
 func _on_teleport(msg: Dictionary) -> void:
 	var id := str(msg.get("userId", ""))
-	if (id == link.user_id and not is_dm) or (possessing and not possess_enemy and id == possess_owner):
+	if _is_me(msg):
 		# A trigger moved us (a reset turn sends turn-reset as well).
 		token.position = _landing(msg)
 		path_buffer.clear()

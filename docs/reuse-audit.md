@@ -175,3 +175,7 @@ For the implementing instance. These briefs only find and check; no code was cha
 - **Godot-Compatibility-Decal-Node** (antzGames, MIT): projects through the depth picture, unshaded, no wrapping.
 - **GodotProjectedDecals** (Miziziziz, MIT): unfinished. **KiriSplat** (MIT): Godot 3.2. **godot-scattershot:** doesn't cut to the surface.
 - None fits, so `client/stickers.gd` cuts the picture out of the surface's own triangles.
+
+## Several characters per player (checked 2026-12-23)
+
+- One web search found portrait and dialogue plugins for Godot, none for switching between the members of a party. Foundry's own ownership and assigned character do the bookkeeping; switching reuses our Play as. `client/party_bar.gd` is only the portraits.

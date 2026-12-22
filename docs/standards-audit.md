@@ -829,3 +829,9 @@ Paint panel (built 2026-12-22)
 One brush texture instead of a wall, a floor and an object texture: what is clicked decides what is painted. The Sims 4 works like that: the eyedropper copies a pattern under the cursor, and the click puts it down.
 The textures new walls, floors and objects come with are settings of the tools that build them, so they sit in Structure and Objects (ui-rules, section 5). Their button opens the same texture list.
 A texture picked while Select has something picked keeps Select on, so "Paint it" can use it.
+
+Several characters per player (built 2026-12-23)
+
+Portraits of the party, a click or a key goes into that character and the view goes along: Baldur's Gate 3, Pillars of Eternity and Divinity all do this. In a fight each has its own turn.
+Whose a character is stays Foundry's own ownership, as every Foundry module does it; no second list.
+The view doesn't jump by itself when another of the player's characters has the turn, since that would take the mouse out of their hands; the turn line and the green name say so, and one key goes there.

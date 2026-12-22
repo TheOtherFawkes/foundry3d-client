@@ -1,13 +1,13 @@
 extends CanvasLayer
-# The player's "Characters" window (button in the Character panel): play one of
-# your own Foundry characters, or make a new one. A new character is a Foundry
-# actor made from the game system's own template, owned by you and set as your
-# Foundry "assigned character". If the rules bot's characters.json names the
+# The player's "Characters" window (button in the Character panel): all your own
+# characters (the same as the portraits, party_bar.gd), and making a new one. A new
+# character is a Foundry actor made from the game system's own template, owned by you. If the rules bot's characters.json names the
 # system's own character generator (Mörk Borg: the scvm generator), you can
 # roll the character with it instead of starting blank. Nothing here knows a
 # game system: the bot sends the types and choices (char-options).
 
 var send: Callable             # set by main: sends a message to the rules bot
+var play: Callable             # set by main: go into this one of your characters
 
 var panel: PanelContainer
 var status: Label
@@ -15,7 +15,8 @@ var owned_list: ItemList
 var name_edit: LineEdit
 var type_pick: OptionButton
 var gen_pick: OptionButton
-var owned: Array = []          # [{id, name, type, current}]
+var replace_check: CheckBox
+var owned: Array = []          # party_bar.gd entries
 var types: Array = []          # [{id, label}]
 var choices: Array = []        # [{id, name, group}]; gen_pick item 0 = blank
 var _busy := false
@@ -61,6 +62,12 @@ func _ready() -> void:
 	gen_pick = OptionButton.new()
 	gen_pick.focus_mode = Control.FOCUS_NONE
 	box.add_child(gen_pick)
+	replace_check = CheckBox.new()
+	replace_check.text = "The character I play now leaves the scene"
+	replace_check.tooltip_text = "On: the new character takes its place. The old one stays yours and comes back when you play it.\nOff: both are in the scene, and you switch between them."
+	replace_check.button_pressed = true
+	replace_check.focus_mode = Control.FOCUS_NONE
+	box.add_child(replace_check)
 	_button(box, "Create and play", _create)
 
 	status = _label(box, "")
@@ -138,7 +145,7 @@ func _fill(msg: Dictionary) -> void:
 	for a in msg.get("owned", []):
 		if a is Dictionary:
 			owned.append(a)
-			owned_list.add_item("%s  (%s)%s" % [a.get("name", "?"), a.get("type", ""), "  - playing" if a.get("current", false) else ""])
+			owned_list.add_item("%s  (%s)%s" % [a.get("name", "?"), a.get("type", ""), "  - playing" if a.get("current", false) else "" if a.get("here", false) else "  - not in the scene"])
 	types = []
 	type_pick.clear()
 	var want := str(msg.get("defaultType", ""))
@@ -168,16 +175,20 @@ func _play() -> void:
 	if sel.is_empty() or sel[0] >= owned.size():
 		status.text = "Pick one of your characters first."
 		return
+	if bool(owned[sel[0]].get("current", false)):
+		status.text = "You already play that character."
+		return
 	_busy = true
 	status.text = "Switching..."
-	send.call({"type": "char-select", "actorId": str(owned[sel[0]].get("id", ""))})
+	play.call(owned[sel[0]])
 
 
 func _create() -> void:
 	if type_pick.selected < 0 or type_pick.selected >= types.size():
 		status.text = "Wait for Foundry's list of character types."
 		return
-	var msg := {"type": "char-new", "name": name_edit.text.strip_edges(), "actorType": str(types[type_pick.selected].get("id", ""))}
+	var msg := {"type": "char-new", "name": name_edit.text.strip_edges(), "actorType": str(types[type_pick.selected].get("id", "")),
+		"replace": replace_check.button_pressed}
 	if gen_pick.selected >= 1 and gen_pick.selected - 1 < choices.size():
 		msg["choice"] = str(choices[gen_pick.selected - 1].get("id", ""))
 	_busy = true

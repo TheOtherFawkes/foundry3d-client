@@ -663,6 +663,8 @@ func on_message(msg: Dictionary) -> void:
 			for e in msg.get("list", []):
 				if e is Dictionary:
 					enemy_ranges[str(e.get("id", ""))] = e.get("range")
+		"char-owners":
+			_show_owners(msg)
 		"abilities":
 			var who := {"userId": str(msg["userId"])} if str(msg.get("userId", "")) != "" else {"id": str(msg.get("id", ""))}
 			if who == _actor():
@@ -1010,7 +1012,7 @@ func _show_selection_parts() -> void:
 	creature_buttons["copy"].disabled = ids.is_empty()
 	creature_buttons["look"].disabled = ids.size() != 1
 	creature_buttons["model"].disabled = ids.is_empty()
-	creature_buttons["delete"].disabled = ids.is_empty() and not bool(others.get(selected_player, {}).get("away", false))
+	creature_buttons["delete"].disabled = ids.is_empty() and not _can_remove(selected_player)
 
 
 # Selection's fields for entry r ({} = nothing, or several things).
@@ -4078,6 +4080,15 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	creature_buttons["play"] = _keys_tip(_button(creature_play, "Play as", _on_play_as), "Play the picked creature or player character in first person, in this scene. Return to GM (%s) comes back.", "return_gm")
 	row = HFlowContainer.new()
 	creature_box.add_child(row)
+	give_menu = MenuButton.new()
+	give_menu.text = "Give to player"
+	give_menu.flat = false
+	give_menu.focus_mode = Control.FOCUS_NONE
+	give_menu.tooltip_text = "Whose character this is. Ticked players can play it, besides their own; click again to take it back.\nIt is Foundry's own ownership: a character shared there is ticked here too."
+	give_menu.get_popup().hide_on_checkable_item_selection = false
+	give_menu.about_to_popup.connect(_ask_owners)
+	give_menu.get_popup().index_pressed.connect(_on_give)
+	row.add_child(give_menu)
 	creature_buttons["look"] = _button(row, "Body / outfit...", _on_edit_look)
 	creature_buttons["look"].tooltip_text = "Dress it in the character editor: body, outfit, colours, items. Saved on it for everyone."
 	creature_buttons["model"] = _button(row, "Back to model", _on_reset_look)
@@ -4085,7 +4096,57 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	creature_buttons["copy"] = _button(row, "Duplicate", _on_duplicate)
 	creature_buttons["copy"].tooltip_text = "Puts another one on the nearest free square."
 	creature_buttons["delete"] = _button(row, "Delete", _on_delete)
-	creature_buttons["delete"].tooltip_text = "Remove the picked creatures, or the picked character of a disconnected player (it comes back when they rejoin)."
+	creature_buttons["delete"].tooltip_text = "Remove the picked creatures, the picked character of a disconnected player (it comes back when they rejoin), or a player's further character (it comes back when they play it)."
+
+
+# ---------------- Give to player: whose a character or creature is ----------------
+
+var give_menu: MenuButton
+var owners: Array = []         # [{id, name, active, on}] of the picked one, from the rules bot
+
+
+# Whoever is picked, each as the rules bot takes it.
+func _picked_characters() -> Array:
+	if selected_player != "":
+		return [{"userId": selected_player}]
+	return selection.filter(func(i): return enemies.has(i)).map(func(i): return {"id": i})
+
+
+func _ask_owners() -> void:
+	owners = []
+	var pop := give_menu.get_popup()
+	pop.clear()
+	pop.add_item("Asking Foundry ...")
+	pop.set_item_disabled(0, true)
+	var who := _picked_characters()
+	if not who.is_empty():
+		_send_here({"type": "char-owners"}.merged(who[0]))
+
+
+func _show_owners(msg: Dictionary) -> void:
+	var who := _picked_characters()
+	if who.is_empty() or str(who[0].get("userId", "")) != str(msg.get("userId", "")) or str(who[0].get("id", "")) != str(msg.get("id", "")):
+		return
+	owners = msg["list"] if msg.get("list") is Array else []
+	var pop := give_menu.get_popup()
+	pop.clear()
+	for u in owners:
+		pop.add_check_item(str(u.get("name", "?")) + ("" if bool(u.get("active", false)) else "  (not here)"))
+		pop.set_item_checked(pop.item_count - 1, bool(u.get("on", false)))
+	if owners.is_empty():
+		pop.add_item("There are no player users in Foundry.")
+		pop.set_item_disabled(0, true)
+
+
+# Several picked: all of them go to that player, or back.
+func _on_give(i: int) -> void:
+	if i >= owners.size():
+		return
+	var on := not bool(owners[i].get("on", false))
+	owners[i]["on"] = on
+	give_menu.get_popup().set_item_checked(i, on)
+	for who in _picked_characters():
+		_send_here({"type": "char-owners", "player": str(owners[i].get("id", "")), "on": on}.merged(who))
 
 
 # ---------------- Abilities: pick one, then click whoever it is for ----------------
@@ -4854,15 +4915,20 @@ func _on_duplicate() -> void:
 	_gm_status("No free square next to it.")
 
 
+# A character somebody joined with stays while they are here; the others the GM can take out.
+func _can_remove(key: String) -> bool:
+	return others.has(key) and (bool(others[key].get("away", false)) or bool(others[key].get("extra", false)))
+
+
 func _on_delete() -> void:
 	if selected_id == "" and others.has(selected_player):
 		var who := selected_player
 		var who_name := str(others[who].get("name", "?"))
-		if not bool(others[who].get("away", false)):
-			_gm_status("%s's player is connected: only a disconnected player's character can be removed." % who_name)
+		if not _can_remove(who):
+			_gm_status("%s's player joined with this character and is connected: only a disconnected player's character, or a further one, can be removed." % who_name)
 			return
 		_set_selection([])
-		_gm_status("Removing %s. The character comes back when the player rejoins." % who_name)
+		_gm_status("Removing %s. The character comes back when the player plays it again." % who_name)
 		send.call({"type": "player-remove", "userId": who})
 		return
 	if selected_id == "":

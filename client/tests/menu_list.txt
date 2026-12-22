@@ -114,6 +114,7 @@ Selection | Button | Start | Scene, picked wall section
 Selection | Button | Top | Scene, picked wall section
 Selection | Button | Ungroup | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door
 Selection | Button | Village kit | Scene, picked two walls
+Selection | MenuButton | Give to player | Play, picked creature; Play, picked two creatures
 Selection | SpinBox | Height | Play, picked two creatures
 Selection | SpinBox | Hit points | Play, picked two creatures
 Selection | SpinBox | Wall height (m) | Scene, picked two walls

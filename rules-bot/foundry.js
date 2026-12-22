@@ -8,7 +8,8 @@
 const ABILITIES = ["strength", "agility", "presence", "toughness"];
 
 // The player's Foundry user picks the character: same name, created if missing.
-async function joinCharacter({ userId, sceneName }) {
+// actorId: this one of their characters instead (bot.js bringIn).
+async function joinCharacter({ userId, actorId = "", sceneName }) {
   // Vision and carried light, from Foundry's standard token data (any system):
   // sight.visionMode/range and detection modes; light bright/dim. In squares.
   const visionOf = (tk, sc) => {
@@ -48,9 +49,12 @@ async function joinCharacter({ userId, sceneName }) {
   // Foundry's own "assigned character" wins (set when a player makes or picks a
   // character in the 3D client, or by the GM in Foundry), if the user owns it.
   // Else name matching, ignoring capitals: "Mike" and "mike" are the same character.
-  let actor = user.character && user.character.testUserPermission(user, "OWNER") ? user.character : null;
+  // (Ownership 0: the GM took it back, so it isn't theirs whatever its name.) Else any they own.
+  let actor = actorId ? game.actors.get(actorId) : user.character && user.character.testUserPermission(user, "OWNER") ? user.character : null;
+  if (actorId && !actor) throw new Error("That character is no longer in Foundry.");
   if (!actor) {
-    actor = game.actors.find((a) => a.type === "character" && a.name.toLowerCase() === lower);
+    actor = game.actors.find((a) => a.type === "character" && a.name.toLowerCase() === lower && a.ownership?.[userId] !== 0)
+      || game.actors.find((a) => a.type === "character" && a.ownership?.[userId] === 3 && !a.getFlag("foundry3d", "npc"));
   }
   if (!actor) actor = await Actor.create({ name: clean, type: "character" });
   const actorLower = actor.name.toLowerCase();
@@ -74,7 +78,7 @@ async function joinCharacter({ userId, sceneName }) {
 
   let token =
     scene.tokens.find((t) => t.actorLink && t.actorId === actor.id) ||
-    scene.tokens.find((t) => (t.name || "").toLowerCase() === actorLower && !t.flags?.foundry3d?.enemy);
+    scene.tokens.find((t) => (t.name || "").toLowerCase() === actorLower && !t.flags?.foundry3d?.enemy && !(t.actorLink && t.actor)); // (not another character of the same name)
   if (!token) {
     const td = await actor.getTokenDocument({
       x: Math.round(originX - size / 2),
@@ -125,6 +129,7 @@ async function joinCharacter({ userId, sceneName }) {
     vision: visionOf(token, scene),
     light: lightOf(token, scene),
     checkpoint: actor.getFlag("foundry3d", "checkpoint") || null, // last checkpoint reached
+    playing: user.getFlag("foundry3d", "playing") || "", // the character they were in last (setPlaying)
   };
 }
 
@@ -1648,8 +1653,8 @@ async function charOptions({ userId, rules, npc }) {
 
 // A new actor from the system's own template (Foundry fills in the system's
 // defaults), optionally rolled by the system's generator. A player's becomes
-// theirs (owner) and their assigned character; an NPC goes in folder "3D NPCs".
-async function charCreate({ userId, name, type, choice, rules, npc, attitude }) {
+// theirs (owner) and, with assign, their assigned character; an NPC goes in folder "3D NPCs".
+async function charCreate({ userId, name, type, choice, rules, npc, attitude, assign }) {
   const user = game.users.get(userId);
   if (!user) throw new Error("Unknown Foundry user.");
   const types = (globalThis.Actor?.TYPES || Object.keys(game.documentTypes?.Actor || {})).filter((t) => t !== "base");
@@ -1684,23 +1689,71 @@ async function charCreate({ userId, name, type, choice, rules, npc, attitude }) 
       if (dice3d) game.dice3d = dice3d;
     }
   }
-  if (!npc) await user.update({ character: actor.id });
+  if (!npc && assign) await user.update({ character: actor.id });
   return { src: "world", id: actor.id, name: actor.name, type: actor.type, note };
 }
 
-// A player picks one of their own characters to play.
-async function charSelect({ userId, actorId }) {
-  const user = game.users.get(userId);
-  const actor = game.actors.get(actorId);
-  if (!user || !actor) throw new Error("That character is no longer in Foundry.");
-  // Their own, or the one named like their user (the old automatic match).
-  const named = actor.type === "character" && actor.name.toLowerCase() === String(user.name).toLowerCase();
-  if (!actor.testUserPermission(user, "OWNER") && !named) throw new Error("That character isn't yours.");
-  if (named && !actor.testUserPermission(user, "OWNER")) {
-    await actor.update({ [`ownership.${userId}`]: CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER });
+// Every player and what they own: characters of the world, and creatures in this 3D scene.
+// Foundry's own ownership decides, so what is shared there counts here. (A creature
+// needs the player's own entry: one that is open to everybody is nobody's.)
+async function parties({ sceneId, sceneTag, rules }) {
+  const r = { ...(rules?.default || {}), ...(rules?.[game.system.id] || {}) };
+  const own = (doc, user) => Number(doc?.ownership?.[user.id] ?? -1);
+  const dead = (a) => Number(a?.system?.hp?.max ?? 0) > 0 && Number(a?.system?.hp?.value ?? 0) <= 0;
+  const flag = (a, k) => a.getFlag("foundry3d", k);
+  const actors = game.actors.filter((a) => a.type === (r.playerType || "character") && !flag(a, "npc") && !flag(a, "enemyType") && !flag(a, "sourceId"));
+  const tokens = (game.scenes.get(sceneId)?.tokens || []).filter((t) => t.flags?.foundry3d?.enemy && !t.hidden && t.actor && (t.flags.foundry3d.scene || "") === sceneTag);
+  return game.users.filter((u) => u.role < CONST.USER_ROLES.GAMEMASTER).map((u) => ({
+    userId: u.id,
+    list: [
+      ...actors.filter((a) => (own(a, u) >= 0 ? own(a, u) : Number(a.ownership?.default ?? 0)) >= 3)
+        .map((a) => ({ actorId: a.id, tokenId: "", enemy: false, name: a.name, type: a.type, dead: dead(a) })),
+      ...tokens.filter((t) => own(t.actor, u) >= 3)
+        .map((t) => ({ actorId: t.actorId, tokenId: t.id, enemy: true, name: t.name, type: t.actor.type, dead: dead(t.actor) })),
+    ],
+  }));
+}
+
+// Whose a character (actorId) or a creature in the scene (tokenId: its own copy of the actor)
+// is: every player with { id, name, active, on }. With userId, first gives it to them or takes it back.
+async function charOwners({ sceneId, actorId, tokenId, userId, on }) {
+  const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
+  if (!actor) throw new Error("That character is no longer in Foundry.");
+  if (userId) {
+    if (!game.users.get(userId)) throw new Error("Unknown Foundry user.");
+    // The whole list: a creature's copy starts without one of its own.
+    await actor.update({ ownership: { ...actor.ownership, [userId]: on ? CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER : 0 } });
   }
-  await user.update({ character: actor.id });
-  return { id: actor.id, name: actor.name };
+  return {
+    list: game.users.filter((u) => u.role < CONST.USER_ROLES.GAMEMASTER)
+      .map((u) => ({ id: u.id, name: u.name, active: !!u.active, on: Number(actor.ownership?.[u.id] ?? actor.ownership?.default ?? 0) >= 3 })),
+  };
+}
+
+// The character a player was in last ("" = the one they join with), for their next join.
+async function setPlaying({ userId, id }) {
+  await game.users.get(userId)?.update({ "flags.foundry3d.playing": id });
+}
+
+// Creatures in these 3D scenes that belong to a player.
+async function ownedCreatures({ sceneId, scenes }) {
+  const scene = game.scenes.get(sceneId);
+  const size = scene.grid.size;
+  const d = scene.dimensions;
+  const players = game.users.filter((u) => u.role < CONST.USER_ROLES.GAMEMASTER);
+  return scene.tokens
+    .filter((t) => t.flags?.foundry3d?.enemy && !t.hidden && scenes.includes(t.flags.foundry3d.scene || "") && players.some((u) => t.actor?.ownership?.[u.id] === 3))
+    .map((t) => ({
+      id: t.id, scene: t.flags.foundry3d.scene || "", rot: Number(t.flags.foundry3d.rot) || 0,
+      x: (t.x + (t.width * size) / 2 - d.sceneX - d.sceneWidth / 2) / size,
+      z: (t.y + (t.width * size) / 2 - d.sceneY - d.sceneHeight / 2) / size,
+      y: (Number(t.elevation) || 0) / (scene.grid.distance || 1),
+    }));
+}
+
+// A creature goes to another 3D scene.
+async function enemyScene({ sceneId, id, scene }) {
+  await game.scenes.get(sceneId)?.tokens.get(id)?.update({ "flags.foundry3d.scene": scene });
 }
 
 async function disableCanvas() {
@@ -1714,7 +1767,11 @@ module.exports = {
   saveEyes,
   charOptions,
   charCreate,
-  charSelect,
+  parties,
+  charOwners,
+  setPlaying,
+  ownedCreatures,
+  enemyScene,
   saveAsset,
   importApply,
   syncScene,

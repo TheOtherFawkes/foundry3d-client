@@ -4,8 +4,8 @@
 // right people, waits as long as it takes, and the answer goes back to the rules.
 //
 // - One question at a time per character. Others wait in the order they began.
-// - A character's questions go to its player and to a GM who plays it (Play as);
-//   the first answer counts. A creature's go to whoever started it.
+// - A character's questions go to its player (whichever of their characters they are in)
+//   and to whoever plays it (Play as); the first answer counts. A creature's go to whoever started it.
 // - Everyone in the scene sees each roll ("rolls") and who is waited for ("waiting").
 //
 // - The GM can make somebody's rolls for them (push): every question whose answer is
@@ -14,7 +14,7 @@
 // refs: { attacker, target, targets: [] }, each { key, userId, actorId, sceneId, tokenId, enemy, name }.
 // A target can also be several players at once: { key, name, group: () => user ids }; the first answer counts.
 
-module.exports = ({ step, send, sessions, possessed, dms, onStep, onEnd }) => {
+module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onEnd }) => {
   const flows = new Map(); // id -> flow
   const asking = new Map(); // character key -> id of the flow that is asking it
   let nextId = 1;
@@ -26,8 +26,7 @@ module.exports = ({ step, send, sessions, possessed, dms, onStep, onEnd }) => {
     if (flow.push) out.add(flow.push);
     if (ref.userId || ref.group) {
       for (const userId of ref.group ? ref.group() : [ref.userId]) {
-        const s = sessions.get(userId);
-        if (s && !s.away) out.add(userId);
+        for (const u of playersOf(userId)) out.add(u); // also while they are in another of their characters
         for (const [gm, p] of possessed) if (p.ownerId === userId) out.add(gm);
       }
       if (ref === flow.refs.attacker && dms.has(flow.by)) out.add(flow.by); // the GM does this with their character

@@ -267,6 +267,7 @@ func setup(model_path: String, text: String) -> void:
 
 # One of the ready-made models (an enemy's, or an NPC put back to it), not a look.
 func use_fixed_model(model_path: String) -> void:
+	set_meta("model_path", model_path)  # (party_bar.gd shows the same one)
 	last_look = null
 	head_size = 1.0
 	var packed = load(model_path)
