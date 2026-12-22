@@ -801,8 +801,8 @@ function cleanScene(scene) {
     });
   // Shape rooms (step 7): polygons drawn in order; they merge in the clients.
   const coord = (v) => r2(v);
-  const height = (v) => (num(v) ? Math.max(0.05, r2(v)) : 2);
-  const bump = (v) => (Array.isArray(v) && num(v[0]) && num(v[1]) ? [Math.max(0, r2(v[0])), Math.max(0.2, r2(v[1]))] : [0, 1]);
+  const height = (v) => (num(v) ? Math.max(0.01, r2(v)) : 2);
+  const bump = (v) => (Array.isArray(v) && num(v[0]) && num(v[1]) ? [Math.max(0, r2(v[0])), Math.max(0.01, r2(v[1]))] : [0, 1]);
   const pt = (q) => Array.isArray(q) && num(q[0]) && num(q[1]);
   // Wall styles (client scene_view.gd WALL_STYLES); "plain" is left out.
   const WALL_STYLES = ["arch", "framed", "battlement", "pillars", "kit_plaster", "kit_plaster_arch", "kit_brick", "kit_brick_arch"];
@@ -852,7 +852,7 @@ function cleanScene(scene) {
     .filter((v) => v && typeof v === "object" && pt(v.a) && pt(v.b))
     .map((v) => ({
       a: [coord(v.a[0]), coord(v.a[1])], b: [coord(v.b[0]), coord(v.b[1])],
-      w: num(v.w) ? Math.max(0.05, r2(v.w)) : 1, y0: lvl(v.y0), y1: lvl(v.y1),
+      w: num(v.w) ? Math.max(0.01, r2(v.w)) : 1, y0: lvl(v.y0), y1: lvl(v.y1),
       k: ["stairs", "spiral"].includes(v.k) ? v.k : "ramp", s: pal(v.s),
       ...(v.h ? { h: 1 } : {}), // walkable only (a model shows the steps)
     }));
