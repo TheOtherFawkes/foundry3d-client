@@ -33,7 +33,9 @@ Updates never touch that folder. Changes count from the next start of the bot.
       light(light, kind) { ... },
       lightKinds({ attacker, target }) { ... },
       attack({ attacker, target, itemId, light }) { ... },
-      async flow({ state, choice, attacker, target, names }) { ... },
+      async flow({ state, choice, attacker, target, targets, names }) { ... },
+      abilities({ actor }) { ... },
+      use({ attacker, itemId }) { ... },
       hurt({ actor, before, hp }) { ... },
       lowestHp({ actor }) { ... },
       testPenalty({ actor, ability }) { ... },
@@ -82,10 +84,22 @@ started) until the next question or the end. It returns:
               { who: "attacker" | "target", title, text, note, choices: [{ id, label, hint }] }
     result    once the attack is decided, else null: { weapon, ranged, total, dr, hit, crit,
               fumble, damage, outcome, hpBefore, hp, maxHp, dead }
-    next      the state of a flow that follows for the target (Broken), or null
+    changes   hit points an ability changed: [{ target, amount, hp, maxHp, dead }]
+    next      flows that follow, such as a Broken roll: [{ state, target }]
+
+`target` in `changes` and `next` is an index in `targets`, or -1 for whoever acted. Left
+out of `next` it means the attack's target.
 
 `outcome` is the result in the system's own words. Post each roll in Foundry's chat
 yourself. `names.attacker` and `names.target` are the names to show.
+
+**abilities** lists everything a character or creature can do to somebody:
+`[{ id, name, hint, group, many }]`. `id` is the flow it starts, a colon and which one:
+`"attack:<itemId>"` or `"use:<itemId>"`. `many` = it may have several targets, or none.
+
+**use** starts the flow of anything that isn't an attack (a scroll, a feat, an item). It
+returns the state like `attack`. `flow` gets the targets as `targets`:
+`[{ index, name, actor }]`.
 
 **hurt** is told when a player's character lost hit points in another way (a trap, the
 sheet). It returns null, `{ flow: state }` for a flow to start or `{ shows }`.

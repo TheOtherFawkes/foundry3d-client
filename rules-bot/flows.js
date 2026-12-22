@@ -8,7 +8,7 @@
 //   the first answer counts. A creature's go to whoever started it.
 // - Everyone in the scene sees each roll ("rolls") and who is waited for ("waiting").
 //
-// refs: { attacker, target }, each { key, userId, actorId, sceneId, tokenId, enemy, name }.
+// refs: { attacker, target, targets: [] }, each { key, userId, actorId, sceneId, tokenId, enemy, name }.
 
 module.exports = ({ step, send, sessions, possessed, dms, onStep, onEnd }) => {
   const flows = new Map(); // id -> flow
@@ -22,6 +22,7 @@ module.exports = ({ step, send, sessions, possessed, dms, onStep, onEnd }) => {
     if (ref.userId) {
       const s = sessions.get(ref.userId);
       if (s && !s.away) out.add(ref.userId);
+      if (ref === flow.refs.attacker && dms.has(flow.by)) out.add(flow.by); // the GM does this with their character
       for (const [gm, p] of possessed) if (p.ownerId === ref.userId) out.add(gm);
     } else {
       if (flow.by && (dms.has(flow.by) || sessions.has(flow.by))) out.add(flow.by);
@@ -89,7 +90,7 @@ module.exports = ({ step, send, sessions, possessed, dms, onStep, onEnd }) => {
     let r;
     try {
       r = await step({ kind: flow.kind, args: flow.args, state: flow.state, choice, light: flow.light, face: flow.face,
-        attacker: flow.refs.attacker || null, target: flow.refs.target || null });
+        attacker: flow.refs.attacker || null, target: flow.refs.target || null, targets: flow.refs.targets || [] });
     } catch (e) {
       flow.busy = false;
       if (flow.state) flow.prompt = asked; // the question stands: the answer couldn't be carried out
@@ -102,19 +103,29 @@ module.exports = ({ step, send, sessions, possessed, dms, onStep, onEnd }) => {
     flow.state = r.state;
     if (r.shows.length) flow.rolled = true;
     tell(flow, r.shows);
-    if (flow.cancelled && !r.result) return void cancel(flow.id); // cancelled during the step
+    if (flow.cancelled && !r.result && !r.changes?.length) return void cancel(flow.id); // cancelled during the step
     flow.step++;
     flow.prompt = r.prompt;
     await onStep(flow, r);
+    if (r.prompt && r.next?.length) flow.later = (flow.later || []).concat(r.next); // what follows waits for the end
     if (!r.prompt) {
+      r.next = (flow.later || []).concat(r.next || []);
       flows.delete(flow.id);
       onEnd(flow, r);
-      if (r.next) begin({ kind: r.next.kind, state: r.next, refs: { target: flow.refs.target }, scene: flow.scene, by: flow.by, order: flow.order, after: flow.id })
-        .catch((e) => console.error("Could not go on after a roll: " + e.message));
-      else refresh();
+      follow(flow, r.next);
       return;
     }
     refresh();
+  }
+
+  // What comes after a flow, such as a Broken roll: [{ state, target }], target = which of its targets (-1: whoever acted).
+  function follow(flow, list) {
+    if (!list?.length) return refresh();
+    for (const n of list) {
+      const target = n.target === undefined ? flow.refs.target : n.target < 0 ? flow.refs.attacker : flow.refs.targets[n.target];
+      begin({ kind: n.state.kind, state: n.state, refs: { target }, scene: flow.scene, by: flow.by, order: flow.order, after: flow.id })
+        .catch((e) => console.error("Could not go on after a roll: " + e.message));
+    }
   }
 
   function tell(flow, shows) {
@@ -153,7 +164,7 @@ module.exports = ({ step, send, sessions, possessed, dms, onStep, onEnd }) => {
     flow.prompt = null;
     for (const u of [...flow.sentTo]) unsend(flow, u);
     onEnd(flow, null);
-    refresh();
+    follow(flow, flow.later);
     return flow;
   }
 

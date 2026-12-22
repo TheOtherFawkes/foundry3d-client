@@ -178,6 +178,9 @@ var box_start = null           # screen point where a selection box began
 var box_rect: ColorRect
 var target_mode := false       # "Attack..." pressed: the next click picks a player
 var sheet_label: Label         # the selected enemy's stats
+var aiming := {}               # an ability waiting for its targets: {by, ability, name, targets}; {} = none
+var ability_box: HFlowContainer  # what the selected character can do, one button each
+var ability_use: Button        # uses the ability on the targets picked with Shift, or on nobody
 var sheet_cache := {}          # enemy id -> stats from the rules bot
 var keys_label: Label
 var turn_enemy := ""           # in turn-based mode: the enemy whose turn it is
@@ -606,6 +609,14 @@ func on_message(msg: Dictionary) -> void:
 			if sh is Dictionary:
 				sheet_cache[str(sh.get("id", ""))] = sh
 				_show_sheet()
+		"abilities":
+			var who := {"userId": str(msg["userId"])} if str(msg.get("userId", "")) != "" else {"id": str(msg.get("id", ""))}
+			if who == _actor():
+				_show_abilities(msg.get("list", []))
+		"hp-changed":
+			for c in msg.get("list", []):
+				_log(str(msg.get("scene", loaded_scene)), "%s: %+d HP, HP %d" % [_side_name(c), int(c.get("amount", 0)), int(c.get("hp", 0))],
+					str(msg.get("attackId", "")))
 		"rolls":
 			for r in msg.get("list", []):
 				if r is Dictionary:
@@ -2177,6 +2188,7 @@ func _show_pick(r: Dictionary) -> void:
 	_set_selection([] if r["p"] else [r["i"]])
 	if r["p"]:
 		selected_player = r["i"]
+		_ask_abilities()
 		_gm_status("Player: %s   (Play as plays this character)" % str(others[r["i"]].get("name", "?")))
 
 
@@ -3067,6 +3079,7 @@ func _set_edit_mode(on: bool) -> void:
 	dragging = false
 	box_start = null
 	target_mode = false
+	_stop_aiming()
 	if box_rect != null:
 		box_rect.visible = false
 	if on:
@@ -3898,6 +3911,7 @@ func _gm_right_click(screen: Vector2) -> void:
 	var p = _ground_point(screen)
 	if p != null and gm_tool == "select":
 		target_mode = false
+		_stop_aiming()
 		var uid: String = picker.player_at(screen)
 		if uid != "":
 			_order_attack(uid)
@@ -3908,11 +3922,13 @@ func _gm_right_click(screen: Vector2) -> void:
 var attack_button: Button
 var rule_buttons := {}         # rule name -> its button, shown when the game system has that rule
 var initiative := "party"      # or "individual": how the next fight decides who goes when
+var rule_names: Array = []
 var can_defend := true         # the game system has rules for enemies' attacks (bot "system")
 
 
 # Which rules the bot has for the world's game system (from main).
-func set_rules(rule_names: Array) -> void:
+func set_rules(names: Array) -> void:
+	rule_names = names
 	can_defend = rule_names.has("attack")
 	if attack_button != null:
 		attack_button.visible = can_defend
@@ -3985,6 +4001,11 @@ func _build_enemy_ui() -> void:
 		if selected_id != "":
 			send.call({"type": "enemy-reaction", "id": selected_id}))
 	_button(crow, "Deselect", func(): _set_selection([]))
+	ability_box = HFlowContainer.new()
+	box.add_child(ability_box)
+	ability_use = _button(box, "Use now", func(): _use_ability(aiming.get("targets", [])))
+	ability_use.tooltip_text = "Use it on the targets picked with Shift + click, or on nobody."
+	ability_use.visible = false
 	var prow := HBoxContainer.new()
 	box.add_child(prow)
 	_keys_tip(_button(prow, "Play as", _on_play_as), "Play the selected enemy, or the player character you clicked, in first person, in this scene. Return to GM (%s) comes back.", "return_gm")
@@ -4061,6 +4082,100 @@ func _build_enemy_ui() -> void:
 	npc_dialog.build(ui)
 
 
+# ---------------- Abilities: pick one, then click whoever it is for ----------------
+
+# Whoever is selected, as the rules bot takes it: {"userId"}, {"id"} or {}.
+func _actor() -> Dictionary:
+	if selected_player != "":
+		return {"userId": selected_player}
+	return {"id": selected_id} if selected_id != "" and selection.size() == 1 else {}
+
+
+func _ask_abilities() -> void:
+	_stop_aiming()
+	_show_abilities([])
+	var who := _actor()
+	if not who.is_empty() and rule_names.has("abilities"):
+		_send_here({"type": "abilities-get"}.merged(who))
+
+
+func _show_abilities(list: Array) -> void:
+	if ability_box == null:
+		return
+	for c in ability_box.get_children():
+		c.queue_free()
+	for a in list:
+		if not a is Dictionary:
+			continue
+		var b := _button(ability_box, str(a.get("name", "")).left(40), func(): _aim(a))
+		b.tooltip_text = "%s\n%s\nThen click whoever it is for. Shift + click picks several." % [str(a.get("group", "")), str(a.get("hint", "")).left(400)]
+
+
+func _aim(a: Dictionary) -> void:
+	var by := _actor()
+	if by.is_empty():
+		return
+	_use_gm_tool("select")
+	aiming = {"by": by, "ability": str(a.get("id", "")), "name": str(a.get("name", "")), "targets": []}
+	ability_use.visible = bool(a.get("many", false))
+	_aim_status()
+
+
+func _aim_status() -> void:
+	var names: Array = aiming["targets"].map(_side_name_of)
+	_gm_status("%s: click whoever it is for (Shift + click for several, %s cancels).%s" % [aiming["name"], InputActions.key_text("cancel"),
+		"" if names.is_empty() else "\nTargets: " + ", ".join(PackedStringArray(names))])
+
+
+func _side_name_of(t: Dictionary) -> String:
+	var e = others.get(t["userId"]) if t.has("userId") else enemies.get(t["id"])
+	return str(e.get("name", "?")) if e is Dictionary else "?"
+
+
+func _node_of(t: Dictionary) -> Node3D:
+	var e = others.get(t["userId"]) if t.has("userId") else enemies.get(t["id"])
+	return e["node"] if e is Dictionary else null
+
+
+func _stop_aiming() -> void:
+	aiming = {}
+	if ability_use != null:
+		ability_use.visible = false
+
+
+# A click on the map while aiming.
+func _aim_click(screen: Vector2, add: bool) -> void:
+	var t: Dictionary = picker.char_at(screen)
+	if t.is_empty():
+		_gm_status("Nobody there. Click a character (%s cancels)." % InputActions.key_text("cancel"))
+		return
+	var targets: Array = aiming["targets"]
+	if add:
+		if targets.has(t):
+			targets.erase(t)
+		else:
+			targets.append(t)
+		ability_use.visible = true
+		_aim_status()
+		return
+	if not targets.has(t):
+		targets.append(t)
+	_use_ability(targets)
+
+
+func _use_ability(targets: Array) -> void:
+	if aiming.is_empty():
+		return
+	var me := _node_of(aiming["by"])
+	targets = targets.filter(func(t): return _node_of(t) != null)
+	if me != null:
+		_send_here({"type": "act", "by": aiming["by"], "ability": aiming["ability"], "targets": targets,
+			"light": targets.map(func(t): return _light_pair(me.position, _node_of(t).position))})
+		var names := ", ".join(PackedStringArray(targets.map(_side_name_of)))
+		_gm_status("%s: %s%s ..." % [_side_name_of(aiming["by"]), aiming["name"], "" if names == "" else " on " + names])
+	_stop_aiming()
+
+
 func _open_npc_dialog() -> void:
 	get_viewport().gui_release_focus()
 	_use_gm_tool("select")
@@ -4074,6 +4189,7 @@ func _use_gm_tool(id: String) -> void:
 	if gm_tool_buttons.has(id):
 		gm_tool_buttons[id].button_pressed = true
 	target_mode = false
+	_stop_aiming()
 	if content != null:
 		content.armed = ""
 	if tool != "gm":
@@ -4213,7 +4329,10 @@ func _gm_input(event: InputEvent) -> bool:
 			return true
 		if event.is_action_pressed("cancel"):
 			# One step at a time: cancel, back to Select, deselect, close the panel menu.
-			if target_mode:
+			if not aiming.is_empty():
+				_stop_aiming()
+				_gm_status("Cancelled.")
+			elif target_mode:
 				target_mode = false
 				_gm_status("Attack cancelled.")
 			elif npc_dialog != null and npc_dialog.is_open():
@@ -4286,6 +4405,9 @@ func _gm_input(event: InputEvent) -> bool:
 				_send_here({"type": "enemy-place", "enemies": [
 					{"type": kind, "x": c.x, "z": c.y, "rot": place_rot, "y": view.edit_level}]})
 				return true
+			if not aiming.is_empty():
+				_aim_click(event.position, Input.is_action_pressed("select_add"))
+				return true
 			if target_mode:
 				target_mode = false
 				var uid: String = picker.player_at(event.position)
@@ -4302,6 +4424,7 @@ func _gm_input(event: InputEvent) -> bool:
 					# A player character: picked alone (for Play as).
 					_set_selection([])
 					selected_player = pid
+					_ask_abilities()
 					_gm_status("Player: %s   (Play as plays this character)" % str(others[pid].get("name", "?")))
 					return true
 				box_start = event.position  # a selection box (or a click on nothing)
@@ -4595,6 +4718,7 @@ func _select(id: String) -> void:
 		selection = [id]
 	if id == "":
 		selection = []
+		_ask_abilities()
 		_gm_status("Nothing selected")
 		_show_sheet()
 		return
@@ -4603,6 +4727,7 @@ func _select(id: String) -> void:
 	height_spin.value = int(en.get("height", 50))
 	_show_sheet()
 	send.call({"type": "enemy-sheet", "id": id})
+	_ask_abilities()
 
 
 func _update_gm(delta: float) -> void:

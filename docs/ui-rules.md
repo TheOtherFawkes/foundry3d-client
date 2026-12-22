@@ -97,7 +97,7 @@ Each panel is named after the thing it works on.
 
 | Panel | Contents |
 |---|---|
-| Enemies | Enemies; Play as (the selected enemy, or a player character clicked on the map); Delete (the selection, or a disconnected player's clicked character) |
+| Enemies | Enemies; one button per attack and ability of the selected character or creature (then click its targets, Shift for several, Esc cancels); Play as (the selected enemy, or a player character clicked on the map); Delete (the selection, or a disconnected player's clicked character) |
 | Content | Foundry content |
 | Turns | Turn order |
 

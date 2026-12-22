@@ -3,6 +3,8 @@
   "defendDR": 12,
   "unarmedDie": "1d2",
   "creatureAttackDie": "1d4",
+  "powerDR": 12,
+  "powerFailDie": "1d2",
   "individualInitiative": "1d20 + @abilities.agility.value",
   "light": {
     "targetUnseen": 2,

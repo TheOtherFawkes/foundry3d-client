@@ -57,15 +57,25 @@ module.exports = (data) => {
   const signed = (n) => (n < 0 ? ` - ${-n}` : n > 0 ? ` + ${n}` : "");
   const evaluate = (formula, from = {}) => new Roll(formula, from).evaluate();
 
-  // What they attack with, as plain data. itemId "" = bare hands; a creature has only its attack text.
+  const DICE = /\d*d\d+(?:\s*[+-]\s*\d+)?/i;
+  const plainText = (html) => String(html || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+  // A creature's attack is free text such as "Bite d6 or claws d4": each part with its own die is an attack.
+  function creatureAttacks(actor) {
+    const text = plainText(actor.system?.attack);
+    const parts = text.split(/\s+or\s+|[,;/]/i).map((p) => p.trim()).filter((p) => DICE.test(p));
+    return parts.length > 1 ? parts : [text];
+  }
+
+  // What they attack with, as plain data. itemId "" = bare hands or a creature's own attack ("#1" its second one).
   function weaponOf(actor, itemId) {
-    if (!isCharacter(actor)) {
-      const text = String(actor.system?.attack || "");
+    const own = !itemId || itemId[0] === "#";
+    if (own && !isCharacter(actor)) {
+      const text = creatureAttacks(actor)[Number(String(itemId || "#0").slice(1))] ?? "";
       return { id: "", name: text, ranged: false, critOn: 20, fumbleOn: 1,
-        die: /\d*d\d+(?:\s*[+-]\s*\d+)?/i.exec(text)?.[0].replace(/\s/g, "") || data.rules.creatureAttackDie };
+        die: DICE.exec(text)?.[0].replace(/\s/g, "") || data.rules.creatureAttackDie };
     }
-    const item = itemId ? actor.items.get(itemId) : null;
-    if (itemId && item?.type !== "weapon") throw new Error("That weapon is no longer on the sheet.");
+    const item = own ? null : actor.items.get(itemId);
+    if (!own && item?.type !== "weapon") throw new Error("That weapon is no longer on the sheet.");
     if (!item) return { id: "", name: "Fists", ranged: false, die: data.rules.unarmedDie, critOn: 20, fumbleOn: 1 };
     const sys = item.getRollData();
     return { id: item.id, name: item.name, ranged: sys.weaponType === "ranged", die: String(sys.damageDie || data.rules.unarmedDie),
@@ -362,6 +372,131 @@ module.exports = (data) => {
         outcome: t(s.fumble ? "MB.DefendFumbleText" : s.crit ? "MB.AttackCritText" : s.dodge ? "MB.YouAreHit" : "MB.Hit") });
     },
 
+    // A power (scroll), a feat or a creature's special, on any number of targets or none.
+    async use(x) {
+      const { s, attacker } = x;
+      const item = s.itemId ? attacker.items.get(s.itemId) : null;
+      const at = x.targets.length ? " on " + x.targets.map((o) => o.name).join(", ") : "";
+      if (s.power && Number(attacker.system?.powerUses?.value ?? 0) < 1) throw new Error("No powers left today.");
+      await tell(`<b>${esc(x.names.attacker)}</b>: ${esc(s.name)}${esc(at)}`, null, attacker);
+      x.say("attacker", `${x.names.attacker}: ${s.name}${at}`, true);
+      if (s.uses) {
+        // One is used up; the last one leaves the sheet.
+        const left = Number(item?.system?.quantity ?? 1) - 1;
+        if (item && left > 0) await item.update({ "system.quantity": left });
+        else if (item) await item.delete();
+        x.say("attacker", left > 0 ? `${left} left` : "None left", true);
+        return s.dice.length ? "effectAsk" : "end";
+      }
+      if (s.power) {
+        await attacker.update({ "system.powerUses.value": Number(attacker.system.powerUses.value) - 1 });
+        return "powerRoll";
+      }
+      if (item?.system?.rollMacro) {
+        const m = await load("actor/feats.js");
+        const r = await alone(() => card(attacker, () => m.useFeat(attacker, item.id), ""));
+        if (r.text) x.say("attacker", r.text, true);
+        return "end";
+      }
+      if (item?.system?.rollFormula) {
+        s.die = String(item.system.rollFormula);
+        return "effectRoll";
+      }
+      return "effectAsk";
+    },
+
+    async powerRoll(x) {
+      const { s, attacker } = x;
+      const p = powerTest(x);
+      const roll = await evaluate(p.formula, attacker.getRollData());
+      const die = roll.terms[0].results[0].result;
+      s.powerTotal = roll.total;
+      const crit = die >= CONFIG.MB.wieldPowerCritOn;
+      const ok = crit || roll.total >= p.dr;
+      s.powerFumble = !ok && die <= CONFIG.MB.wieldPowerFumbleOn;
+      const word = t(crit ? "MB.CriticalSuccess" : ok ? "MB.Success" : s.powerFumble ? "MB.WieldAPowerFumble" : "MB.Failure");
+      await post(attacker, `${t("MB.WieldAPower")}: ${s.name}`, `${p.title} ${t("MB.Vs")} ${t("MB.DR")} ${p.dr}`, roll, [word], { drModifiers: p.cards });
+      x.say("attacker", `${x.names.attacker}: ${roll.total} against DR ${p.dr}. ${word}`, ok);
+      if (crit) await drawPower(x, "Crit");
+      return ok ? "effectAsk" : "powerFailed";
+    },
+    async powerFailed(x, c) {
+      const { s, attacker } = x;
+      if (c === "omen:reroll") {
+        await spend(x, "attacker", "reroll");
+        return "powerRoll";
+      }
+      if (c === "omen:easier") {
+        await spend(x, "attacker", "easier");
+        s.easier.power = (s.easier.power || 0) + 1;
+        if (s.powerTotal >= powerTest(x).dr) {
+          x.say("attacker", `${s.powerTotal} against DR ${powerTest(x).dr}. ${t("MB.Success")}`, true);
+          return "effectAsk";
+        }
+      } else if (c === "omen:calm") {
+        await spend(x, "attacker", "calm");
+        s.powerFumble = false;
+      }
+      const omens = c === "keep" ? [] : omenChoices(attacker, "after", [
+        ["reroll", "Roll again"], ["easier", drHint(s.powerTotal, powerTest(x).dr, "a success")],
+        ...(s.powerFumble ? [["calm", "An ordinary failure instead of a fumble"]] : []),
+      ]);
+      if (omens.length) {
+        return ask(x, "attacker", t(s.powerFumble ? "MB.WieldAPowerFumble" : "MB.Failure"), `${s.name}: ${s.powerTotal} against DR ${powerTest(x).dr}.`,
+          [{ id: "keep", label: "Leave it" }, ...omens]);
+      }
+      const roll = await evaluate(data.rules.powerFailDie);
+      const line = `${t("MB.Take")} ${roll.total} ${t("MB.Damage")}, ${t("MB.WieldAPowerDizzy")}`;
+      await post(attacker, t("MB.WieldAPower"), `${t("MB.Damage")}: ${data.rules.powerFailDie}`, roll, [line]);
+      x.say("attacker", `${x.names.attacker}: ${line}`, false);
+      if (s.powerFumble) await drawPower(x, "Fumble");
+      await change(x, -1, -roll.total);
+      return "end";
+    },
+
+    // Its text, and the dice in it to roll.
+    async effectAsk(x, c) {
+      const { s } = x;
+      if (c === "keep") return "end";
+      if (c?.startsWith("roll:")) {
+        s.die = s.dice[Number(c.slice(5))];
+        return "effectRoll";
+      }
+      if (!s.dice.length) {
+        if (s.text) x.say("attacker", s.text, true);
+        return "end";
+      }
+      return ask(x, "attacker", s.name, s.text, [...s.dice.map((d, i) => ({ id: "roll:" + i, label: `Roll ${d}` })), { id: "keep", label: "Done" }]);
+    },
+    async effectRoll(x) {
+      const { s, attacker } = x;
+      const roll = await evaluate(s.die, attacker.getRollData());
+      s.amount = Math.max(roll.total, 0);
+      await post(attacker, s.name, roll.formula, roll, []);
+      x.say("attacker", `${s.name}: ${roll.formula} = ${roll.total}`, true);
+      return "effectApply";
+    },
+    // The rules can't know from the text whether that number hurts or heals: they are asked.
+    async effectApply(x, c) {
+      const { s, attacker } = x;
+      if (c === "omen:reroll") {
+        await spend(x, "attacker", "reroll");
+        return "effectRoll";
+      }
+      if (c === "damage" || c === "heal") {
+        if (!x.targets.length) await change(x, -1, c === "heal" ? s.amount : -s.amount);
+        for (const o of x.targets) await change(x, o.index, c === "heal" ? s.amount : -s.amount);
+      }
+      if (c) return s.dice.length ? "effectAsk" : "end";
+      const whom = x.targets.map((o) => o.name).join(", ") || "yourself";
+      return ask(x, "attacker", `${s.name}: ${s.amount}`, "", [
+        { id: "damage", label: `${s.amount} ${t("MB.Damage")} to ${whom}` },
+        { id: "heal", label: `Heal ${whom} by ${s.amount}` },
+        { id: "keep", label: "Neither: it is only a number" },
+        ...omenChoices(attacker, "after", [["reroll", "Roll it again"]]),
+      ]);
+    },
+
     // Exactly 0 HP. The table and its text are the Foundry system's.
     async brokenAsk(x, c) {
       if (c === "roll") return "brokenRoll";
@@ -386,6 +521,29 @@ module.exports = (data) => {
       return ask(x, "target", t("MB.Broken"), x.s.text, [{ id: "keep", label: "Accept" }, ...omens]);
     },
   };
+
+  function powerTest(x) {
+    return test(x, x.attacker, "power", "presence", data.rules.powerDR, [], null);
+  }
+  // The system's own tables for a power's fumble or crit, where it has them.
+  async function drawPower(x, what) {
+    const pack = CONFIG.MB[`wieldPower${what}Pack`], table = CONFIG.MB[`wieldPower${what}Table`];
+    if (!pack || !table) return;
+    const m = await load("packutils.js");
+    const r = await alone(() => card(x.attacker, () => m.drawFromTable(pack, table, null, true), ""));
+    if (r.text) x.say("attacker", r.text, what === "Crit");
+  }
+  // Hit points by an ability: index of the target, -1 = whoever used it.
+  async function change(x, index, amount) {
+    const o = index < 0 ? { actor: x.attacker, name: x.names.attacker } : x.targets.find((i) => i.index === index);
+    const before = hpOf(o.actor);
+    const low = isCharacter(o.actor) ? -Infinity : 0;
+    const hp = amount < 0 ? Math.max(before.value + amount, Math.min(low, before.value)) : Math.max(before.value, Math.min(before.value + amount, before.max));
+    if (hp !== before.value) await o.actor.update({ "system.hp.value": hp });
+    x.out.changes.push({ target: index, amount: hp - before.value, hp, maxHp: before.max, dead: isCharacter(o.actor) ? hp < 0 : hp <= 0 });
+    x.say("attacker", `${o.name}: ${hp} HP`, amount > 0);
+    if (isCharacter(o.actor) && before.value > 0 && hp === 0) x.out.next.push({ target: index, state: { kind: "broken", at: "brokenAsk", easier: {} } });
+  }
 
   const hitGoes = (x) => (isCharacter(x.target) ? "dodgeAsk" : "damageAsk");
   const drHint = (total, dr, what) => (total >= dr - Number(uses.easier?.dr ?? 4) ? `Turns this into ${what}` : "Not enough on its own");
@@ -419,7 +577,7 @@ module.exports = (data) => {
     await tell(`<b>${esc(x.names.attacker)}</b> attacks <b>${esc(x.names.target)}</b>${s.w.name ? ` (${esc(s.w.name)})` : ""}. ` +
       `${esc(x.names.target)}: ${hp} HP left${dead ? " (dead)" : ""}.`, light, attacker);
     out.result = { weapon: s.w.name, ranged: s.w.ranged, ...r, hpBefore: before.value, hp, maxHp: before.max, dead };
-    if (r.damage > 0 && isCharacter(target) && before.value > 0 && hp === 0) out.next = { kind: "broken", at: "brokenAsk" };
+    if (r.damage > 0 && isCharacter(target) && before.value > 0 && hp === 0) out.next.push({ state: { kind: "broken", at: "brokenAsk", easier: {} } });
     return "end";
   }
 
@@ -453,10 +611,37 @@ module.exports = (data) => {
       return { kind: "attack", at: hasHitRoll(attacker, target) ? "hitAsk" : "dodgeAsk", w, light: light || {}, easier: {}, soak: 0 };
     },
 
+    // Everything this character or creature can do to somebody: id = the flow it starts ("attack" or "use") : which one.
+    abilities({ actor }) {
+      const list = [];
+      const items = (type) => actor.items.contents.filter((i) => i.type === type);
+      if (!isCharacter(actor)) creatureAttacks(actor).forEach((text, i) => list.push({ id: "attack:#" + i, name: text || t("MB.Attack"), group: "Attacks" }));
+      for (const i of items("weapon")) list.push({ id: "attack:" + i.id, name: i.name, hint: String(i.system?.damageDie || ""), group: "Attacks" });
+      if (isCharacter(actor)) list.push({ id: "attack:", name: "Fists", hint: data.rules.unarmedDie, group: "Attacks" });
+      for (const i of items("feat")) list.push({ id: "use:" + i.id, name: i.name, hint: plainText(i.system?.description), group: "Abilities", many: true });
+      for (const i of items("scroll")) list.push({ id: "use:" + i.id, name: i.name, hint: plainText(i.system?.description), group: "Powers", many: true });
+      for (const i of items("misc")) list.push({ id: "use:" + i.id, name: i.name, hint: plainText(i.system?.description), group: "Items (uses one up)", many: true });
+      const special = plainText(actor.system?.special);
+      if (special) list.push({ id: "use:special", name: "Special", hint: special, group: "Abilities", many: true });
+      return list;
+    },
+
+    // Somebody uses an ability: the start of the flow "use". itemId "" = a power that is on no scroll.
+    use({ attacker, itemId }) {
+      const item = itemId && itemId !== "special" ? attacker.items.get(itemId) : null;
+      if (itemId && itemId !== "special" && !["feat", "scroll", "misc", "ammo"].includes(item?.type)) throw new Error("That is no longer on the sheet.");
+      const text = plainText(itemId === "special" ? attacker.system?.special : item?.system?.description);
+      return {
+        kind: "use", at: "use", itemId: item ? itemId : "", power: !itemId || item?.type === "scroll", uses: ["misc", "ammo"].includes(item?.type),
+        name: item?.name || (itemId === "special" ? "Special" : t("MB.WieldAPower")), text, easier: {},
+        dice: [...new Set((text.match(new RegExp(DICE, "gi")) || []).map((d) => d.replace(/\s/g, "").toLowerCase()))],
+      };
+    },
+
     // Hit points went down some other way (a trap, the sheet). Returns what follows, or null.
     hurt({ actor, before, hp }) {
       if (!isCharacter(actor) || before <= 0 || hp > 0) return null;
-      if (hp === 0) return { flow: { kind: "broken", at: "brokenAsk" } };
+      if (hp === 0) return { flow: { kind: "broken", at: "brokenAsk", easier: {} } };
       return { shows: [{ who: "target", text: `${actor.name} is dead (${hp} HP).`, good: false }] };
     },
 
@@ -464,9 +649,9 @@ module.exports = (data) => {
     lowestHp: ({ actor }) => (isCharacter(actor) ? -Infinity : 0),
 
     // One step of a flow: on from the answer until the next question or the end.
-    async flow({ state, choice, attacker, target, names }) {
-      const out = { state, shows: [], prompt: null, result: null, next: null };
-      const x = { s: state, attacker, target, names, out, say: (who, text, good) => out.shows.push({ who, text, good }) };
+    async flow({ state, choice, attacker, target, targets, names }) {
+      const out = { state, shows: [], prompt: null, result: null, changes: [], next: [] };
+      const x = { s: state, attacker, target, targets: targets || [], names, out, say: (who, text, good) => out.shows.push({ who, text, good }) };
       for (let guard = 0; guard < 50; guard++) {
         const r = await nodes[state.at](x, choice);
         choice = null;

@@ -771,7 +771,7 @@ async function enemySetHeight({ sceneId, id, h }) {
 // One step of a flow of the game system's rules: its start (kind + args) or on from
 // an answer (state + choice). attacker / target: { actorId, sceneId, tokenId, enemy, name }.
 // face: [{ tokenId, rot }], creatures that turn to the other one.
-async function flowStep({ kind, args, state, choice, attacker, target, face, light }) {
+async function flowStep({ kind, args, state, choice, attacker, target, targets, face, light }) {
   const rules = globalThis.foundry3dRules;
   const actorOf = (r) => {
     if (!r) return null;
@@ -798,8 +798,18 @@ async function flowStep({ kind, args, state, choice, attacker, target, face, lig
       if (token && Number.isFinite(f.rot)) await token.update({ "flags.foundry3d.rot": f.rot });
     }
   }
+  // The targets of an ability; one that is gone meanwhile is left out.
+  const all = (targets || []).map((r, index) => {
+    try { return { index, name: r.name, actor: actorOf(r) }; } catch { return null; }
+  }).filter(Boolean);
   const names = { attacker: attacker?.name || a?.name || "", target: target?.name || t?.name || "" };
-  return rules.flow({ state, choice: choice || null, attacker: a, target: t, names });
+  return rules.flow({ state, choice: choice || null, attacker: a, target: t, targets: all, names });
+}
+
+// What a character or creature can do to somebody, from the game system's rules.
+async function abilities({ actorId, sceneId, tokenId, enemy }) {
+  const actor = enemy ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
+  return (actor && globalThis.foundry3dRules?.abilities?.({ actor })) || [];
 }
 
 // A character lost hit points outside a flow: what the rules make of it (or null).
@@ -998,16 +1008,8 @@ async function sheetAction({ actorId, sceneId, tokenId, action }) {
   const kind = String(action?.kind || "");
   const item = action?.itemId ? actor.items.get(String(action.itemId)) : null;
   if (action?.itemId && !item) throw new Error("That item is no longer on your sheet.");
-  const at = action?.targetName ? " on " + action.targetName : "";
   const say = (text) =>
     ChatMessage.create({ content: `<p>${text}</p>`, speaker: ChatMessage.getSpeaker({ actor }) });
-  const systemModule = async (path) => {
-    try {
-      return await import(foundry.utils.getRoute(`systems/morkborg/module/${path}`));
-    } catch {
-      return null;
-    }
-  };
   // Dice So Nice animations can stall in the headless bot page: switch them off for this call.
   const dice3d = game.dice3d;
   if (dice3d) game.dice3d = undefined;
@@ -1033,21 +1035,6 @@ async function sheetAction({ actorId, sceneId, tokenId, action }) {
       else await item.update({ "system.quantity": qty - 1 });
       await say(`${actor.name} uses ${item.name}.`);
       return { text: "Used " + item.name + (qty > 1 ? ` (${qty - 1} left).` : " (none left).") };
-    }
-    case "power": {
-      if (Number(actor.system?.powerUses?.value ?? 0) < 1) throw new Error("No powers left today.");
-      if (item) await say(`${actor.name} reads ${item.name}${at}.`);
-      const m = await systemModule("actor/powers.js");
-      if (m?.wieldPower) {
-        const card = await globalThis.foundry3dCards(actor, () => m.wieldPower(actor));
-        if (card.text) return { text: (item ? item.name + at + "\n" : "") + card.text };
-      } else {
-        const roll = new Roll("d20+@abilities.presence.value", actor.getRollData());
-        await roll.evaluate();
-        await roll.toMessage({ speaker: ChatMessage.getSpeaker({ actor }), flavor: "Wield a power (DR 12)" });
-        await actor.update({ "system.powerUses.value": Math.max(0, actor.system.powerUses.value - 1) });
-      }
-      return { text: "Wielded a power: see the roll in chat." };
     }
     case "omen": {
       const v = Number(actor.system?.omens?.value ?? 0);
@@ -1079,17 +1066,6 @@ async function sheetAction({ actorId, sceneId, tokenId, action }) {
       if (action.ammoId && ammo?.type !== "ammo") throw new Error("That ammo is no longer on your sheet.");
       await item.update({ "system.ammoId": ammo ? ammo.id : "" });
       return { text: `${item.name}: ${ammo ? "loaded with " + ammo.name : "no ammo picked"}.` };
-    }
-    case "feat": {
-      if (item?.type !== "feat") throw new Error("Pick an ability.");
-      const m = await systemModule("actor/feats.js");
-      const runs = !!(item.system?.rollFormula || item.system?.rollMacro);
-      if (m?.useFeat && item.system?.rollLabel && runs) {
-        if (at) await say(`${actor.name} uses ${item.name}${at}.`);
-        const card = await globalThis.foundry3dCards(actor, () => m.useFeat(actor, item.id));
-        if (card.text) return { text: item.name + at + "\n" + card.text };
-      } else await say(`${actor.name}: ${item.name}${at}`);
-      return { text: (runs ? "Used " : "Shown in chat: ") + item.name + "." };
     }
     case "hp": {
       const d = Math.sign(Number(action.delta) || 0);
@@ -1685,6 +1661,7 @@ module.exports = {
   enemySetHp,
   enemyAdjustHp,
   flowStep,
+  abilities,
   hurt,
   combatStart,
   combatState,

@@ -160,7 +160,7 @@ const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatur
 # These need the finished scene: they wait and are handled when it is shown.
 const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "scene-patch"]
 # These happen in one scene: left out while this screen shows another one (_other_scene).
-const SCENE_ONLY := ["turn-state", "attack-result", "rolls", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states",
+const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "rolls", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
 	"trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]
 var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
@@ -193,7 +193,7 @@ var grid_floor: MeshInstance3D # the endless grid under every scene
 var camera: Camera3D
 var others := {}               # user id -> {node, from, to, yaw_from, yaw_to, t, queue, hold, last_path}
 var enemies := {}              # token id -> {node, name, kind, target, rot, hp, max_hp, dead}
-var my_target := ""           # the enemy we clicked: what the sheet's Attack buttons aim at
+var my_targets: Array = []     # whom we clicked, "p:<user id>" or "e:<enemy id>": what the sheet's buttons aim at
 var attack_wait := 0.0         # > 0 while an attack is on its way or cooling down
 var can_attack := true         # the game system has attack rules (bot "system")
 
@@ -973,7 +973,7 @@ func _setup_player(c: Dictionary, pos: Dictionary, hotbar: String, light) -> voi
 		int(a.get("strength", 0)), int(a.get("agility", 0)),
 		int(a.get("presence", 0)), int(a.get("toughness", 0))]
 	token_label.text = str(c.get("name", ""))
-	my_target = ""
+	my_targets.clear()
 	token.position = Vector3(float(pos.get("x", 0.0)), float(pos.get("y", 0.0)), float(pos.get("z", 0.0)))
 	token.rotation.y = 0.0
 	view.fx.set_carried("me", token, light)
@@ -1233,6 +1233,12 @@ func _on_module_message(msg: Dictionary) -> void:
 		"attack-result":
 			if joined:
 				_on_attack_result(msg)
+		"hp-changed":
+			if joined:
+				_on_hp_changed(msg)
+		"abilities":
+			if is_dm:
+				dm.on_message(msg)
 		"prompt", "prompt-done", "waiting", "rolls":
 			if joined:
 				roll_prompt.on_message(msg)
@@ -1507,7 +1513,8 @@ func _update_others(players: Array) -> void:
 				o["yaw_from"] = NAN  # face the way the correction slides them
 				o["yaw_to"] = NAN
 		others[id]["away"] = bool(p.get("away", false))
-		(others[id]["node"] as Avatar).label.text = str(p.get("name", "")) + ("\n(disconnected)" if others[id]["away"] else "")
+		others[id]["name"] = str(p.get("name", ""))
+		_label_player(id)
 		view.fx.set_carried("p:" + id, others[id]["node"], plt)
 	for id in others.keys():
 		if not seen.has(id):
@@ -2555,11 +2562,20 @@ func _close_npc_edit() -> void:
 func _label_enemy(en: Dictionary) -> void:
 	var label: Label3D = en["node"].label
 	# Our target stands out by its label.
-	var mine := _playing() and is_same(en, enemies.get(my_target))
+	var key = enemies.find_key(en)
+	var mine: bool = _playing() and key != null and my_targets.has("e:" + str(key))
 	label.text = ("> %s <" if mine else "%s") % str(en["name"])
 	if is_dm:
 		label.text += "\n%d/%d HP" % [int(en["hp"]), int(en["max_hp"])]
 	label.modulate = Color(0.6, 0.6, 0.6) if en["dead"] else Color(1, 0.9, 0.2) if mine else Color(1, 0.75, 0.7)
+
+
+# Another player's character. As our target it has its own colour, so nobody hits a friend by mistake.
+func _label_player(id: String) -> void:
+	var label: Label3D = others[id]["node"].label
+	var mine := _playing() and my_targets.has("p:" + id)
+	label.text = ("> %s <" if mine else "%s") % str(others[id]["name"]) + ("\n(disconnected)" if bool(others[id].get("away", false)) else "")
+	label.modulate = Color(0.3, 0.9, 1.0) if mine else Color.WHITE
 
 
 # Enemies glide to where the rules bot says they are, then face their facing.
@@ -2709,16 +2725,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		# With mouse-look on, aim with the centre of the screen.
 		var at: Vector2 = get_viewport().get_visible_rect().size / 2.0 \
 				if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else event.position
-		if possessing and possess_enemy:
-			# An enemy the GM plays attacks players, the enemy way.
-			var uid := _player_at(at)
-			if uid != "":
-				_try_attack_player(uid)
-				get_viewport().set_input_as_handled()
-			return
-		var id := _enemy_at(at)
-		if id != "":
-			_set_target(id)
+		var key := _char_at(at)
+		if key != "":
+			if possessing and possess_enemy and key.begins_with("p:"):
+				# An enemy the GM plays attacks the player it clicks at once.
+				my_targets = [key]
+				_label_targets()
+				_try_attack("")
+			else:
+				_pick_target(key, event.shift_pressed)
 			get_viewport().set_input_as_handled()
 
 
@@ -2796,41 +2811,21 @@ func _update_use_hint() -> void:
 	use_label.visible = text != ""
 
 
-# The living or dead enemy under the mouse, or "". Each enemy is treated as an
-# upright box on screen, from its feet to the top of its head.
-func _enemy_at(screen: Vector2) -> String:
+# The character under the mouse as a target key ("p:<user id>" or "e:<enemy id>"), or "".
+# Each is treated as an upright box on screen, from its feet to the top of its head.
+func _char_at(screen: Vector2) -> String:
 	var best := ""
 	var best_depth := INF
+	var all := {}
 	for id in enemies:
-		if possessing and id == possess_id:
-			continue  # the enemy we play
-		var node: Node3D = enemies[id]["node"]
-		var feet := node.position
-		var head := node.position + Vector3(0, 1.0, 0)
-		if camera.is_position_behind(feet) or camera.is_position_behind(head):
-			continue
-		var a := camera.unproject_position(feet)
-		var b := camera.unproject_position(head)
-		var half_w := absf(a.y - b.y) * 0.35
-		if screen.y > a.y or screen.y < b.y or absf(screen.x - a.x) > half_w:
-			continue
-		var depth := camera.global_position.distance_to(feet)
-		if depth < best_depth:
-			best_depth = depth
-			best = id
-	return best
-
-
-# The other player under the mouse, or "" (same box test as _enemy_at).
-func _player_at(screen: Vector2) -> String:
-	var best := ""
-	var best_depth := INF
+		if not (possessing and id == possess_id):  # the enemy we play
+			all["e:" + id] = enemies[id]["node"]
 	for id in others:
-		if possessing and id == possess_owner:
-			continue
-		var node: Node3D = others[id]["node"]
-		var feet := node.position
-		var head := node.position + Vector3(0, 1.0, 0)
+		if not (possessing and id == possess_owner):
+			all["p:" + id] = others[id]["node"]
+	for key in all:
+		var feet: Vector3 = (all[key] as Node3D).position
+		var head := feet + Vector3(0, 1.0, 0)
 		if camera.is_position_behind(feet) or camera.is_position_behind(head):
 			continue
 		var a := camera.unproject_position(feet)
@@ -2841,62 +2836,68 @@ func _player_at(screen: Vector2) -> String:
 		var depth := camera.global_position.distance_to(feet)
 		if depth < best_depth:
 			best_depth = depth
-			best = id
+			best = key
 	return best
 
 
-# Play as an enemy: attack a player next to us (the bot runs the enemy attack; they defend).
-func _try_attack_player(uid: String) -> void:
-	if turn_active and not my_turn:
-		roll_label.text = "Wait for your turn."
-		return
-	if turn_active and turn_attacked:
-		roll_label.text = "You already attacked this turn. %s ends your turn." % InputActions.key_text("end_turn")
-		return
-	if attack_wait > 0.0:
-		return
-	var me := token.position
-	var them: Vector3 = (others[uid]["node"] as Node3D).position
-	var who := str(others[uid].get("name", "them"))
-	if Vector2(me.x, me.z).distance_to(Vector2(them.x, them.z)) > MELEE_REACH:
-		roll_label.text = "Too far away. Get next to %s to attack." % who
-		return
-	if view.blocks_line(me, them):
-		roll_label.text = "A wall is in the way."
-		return
-	attack_wait = 5.0  # until the result arrives (or an error)
-	roll_label.text = "Attacking %s ..." % who
-	_send({"type": "attack", "targetUserId": uid, "light": light_pair(me, them)})
+# A target key as the rules bot takes it.
+static func target_of(key: String) -> Dictionary:
+	return {"userId": key.substr(2)} if key.begins_with("p:") else {"id": key.substr(2)}
 
 
-# A click on an enemy only picks it. Clicking it again lets it go.
-func _set_target(id: String) -> void:
-	my_target = "" if id == my_target else id
+# The record of a target key in `others` or `enemies`, or null when it is gone.
+func _target_entry(key: String):
+	return (others if key.begins_with("p:") else enemies).get(key.substr(2))
+
+
+# A click on a character makes it our only target; a second click lets it go.
+# With Shift it is added to (or taken from) the others, for what works on several.
+func _pick_target(key: String, add: bool) -> void:
+	var had := my_targets.has(key)
+	if add:
+		if had:
+			my_targets.erase(key)
+		else:
+			my_targets.append(key)
+	else:
+		my_targets = [] if had and my_targets.size() == 1 else [key]
+	_label_targets()
+	var names := _target_names()
+	roll_label.text = "No target." if names == "" else "Target: " + names
+
+
+func _label_targets() -> void:
 	for en in enemies.values():
 		_label_enemy(en)
-	roll_label.text = "No target." if my_target == "" else "Target: %s" % str(enemies[id]["name"])
+	for id in others:
+		_label_player(id)
 
 
-# A weapon's Attack button on the sheet or the hotbar. item_id "" = fists.
+func _target_names() -> String:
+	var names := []
+	for key in my_targets:
+		var e = _target_entry(key)
+		if e != null:
+			names.append(str(e["name"]))
+	return ", ".join(PackedStringArray(names))
+
+
+# A weapon's Attack button on the sheet or the hotbar, on our (first) target.
+# item_id "" = fists, or the attack of the enemy the GM plays.
 func _try_attack(item_id: String) -> void:
-	if possessing and possess_enemy:
-		roll_label.text = "Click a player to attack."
-		return
 	if not can_attack:
 		roll_label.text = "There are no attack rules for this game system."
 		return
-	if not enemies.has(my_target):
-		roll_label.text = "Click an enemy first: that is your target."
+	my_targets = my_targets.filter(func(k): return _target_entry(k) != null)
+	if my_targets.is_empty():
+		roll_label.text = "Click a character first: that is your target."
 		return
-	var id := my_target
-	var w := {"name": "Fists", "ranged": false}
+	var key: String = my_targets[0]
+	var w := {"name": "attack" if possessing and possess_enemy else "Fists", "ranged": false}
 	for i in sheet.data.get("weapons", []):
 		if item_id != "" and str(i.get("id", "")) == item_id:
 			w = i
-	var en: Dictionary = enemies[id]
-	if en["dead"]:
-		roll_label.text = str(en["name"]) + " is already dead."
-		return
+	var entry: Dictionary = _target_entry(key)
 	if turn_active and not my_turn:
 		roll_label.text = "Wait for your turn."
 		return
@@ -2906,7 +2907,7 @@ func _try_attack(item_id: String) -> void:
 	if attack_wait > 0.0:
 		return
 	var me := token.position
-	var them: Vector3 = (en["node"] as Node3D).position
+	var them: Vector3 = (entry["node"] as Node3D).position
 	var reach := RANGED_REACH if bool(w.get("ranged", false)) else MELEE_REACH
 	if Vector2(me.x, me.z).distance_to(Vector2(them.x, them.z)) > reach:
 		roll_label.text = "Too far away. Get closer to attack with your %s." % str(w.get("name", "weapon"))
@@ -2915,10 +2916,10 @@ func _try_attack(item_id: String) -> void:
 		roll_label.text = "A wall is in the way."
 		return
 	attack_wait = 5.0  # until the result arrives (or an error)
-	roll_label.text = "Attacking %s ..." % en["name"]
-	# The enemy turns to face us.
-	_send({"type": "attack", "targetId": id, "itemId": item_id, "facing": atan2(-(me.x - them.x), -(me.z - them.z)),
-		"light": light_pair(me, them)})
+	roll_label.text = "Attacking %s ..." % entry["name"]
+	var msg := {"type": "attack", "itemId": item_id, "light": light_pair(me, them)}
+	msg["targetUserId" if key.begins_with("p:") else "targetId"] = key.substr(2)
+	_send(msg)
 
 
 # Light where the attacker and target stand (0 dark, 1 dim, 2 bright) and whether
@@ -3022,6 +3023,32 @@ func _on_attack_result(msg: Dictionary) -> void:
 			Effects.projectile_for(str(msg.get("weapon", ""))), hit, react)
 	else:
 		react.call()
+
+
+# An ability hurt or healed somebody, one or many.
+func _on_hp_changed(msg: Dictionary) -> void:
+	if is_dm:
+		dm.on_message(msg)
+	for c in msg.get("list", []):
+		if not c is Dictionary:
+			continue
+		var me := _is_me(c)
+		var node := _body_of(c)
+		var amount := int(c.get("amount", 0))
+		var en = enemies.get(str(c.get("id", "")))
+		if en is Dictionary:
+			en["hp"] = int(c.get("hp", 0))
+			en["dead"] = bool(c.get("dead", false))
+			_label_enemy(en)
+		if amount < 0 and en is Dictionary and en["dead"]:
+			node.set_dead(true, false)
+		elif amount < 0:
+			_act(node, me, "Hit_A")
+		if node != null or me:
+			var at: Vector3 = token.position if me else node.position
+			Effects.burst(self, at + Vector3(0, 0.55, 0), "blood" if amount < 0 else "sparkles")
+			if not me:
+				_float_text(at + Vector3(0, 1.4, 0), "%+d" % amount, Color(1, 0.3, 0.25) if amount < 0 else Color(0.4, 1, 0.4))
 
 
 # A one-off animation of somebody. A GM who plays them sees it through their body in
@@ -3303,7 +3330,7 @@ func _run_action(action: Dictionary) -> void:
 		sheet.set_status(roll_label.text)
 		return
 	sheet.set_status("...")
-	_send({"type": "sheet-action", "action": action, "targetId": my_target})
+	_send({"type": "sheet-action", "action": action, "targets": my_targets.map(target_of)})
 
 
 func _on_sheet(data: Dictionary) -> void:

@@ -486,6 +486,14 @@ Build order (set 2026-12-12; one step per build):
 - Messages: `prompt {id, step, name, title, text, note, choices}`, `prompt-done`, `prompt-answer {id, step, choice}`, `waiting {scene, list}`, `rolls {scene, list}`, GM `flow-cancel {id}` ("Call off"; before any roll the attack isn't used up). `attack-result` now has `attacker` / `target` {userId, id, name} for every attack; `enemy-attack-result` is gone.
 - Client: `client/roll_prompt.gd`; choices also on R F G H J K.
 
+### Combat rework, stage 2: targeting (owner ask, built 2026-12-22, awaiting the owner's test)
+
+- One way for everybody: any character or creature can be the target of any other, for attacks, scrolls, feats, items and a creature's special. Nothing is refused because of who it is.
+- Player: click = target (`main.gd my_targets`, "p:<userId>" / "e:<enemyId>"), Shift + click = more targets. A player as target has a blue name. The sheet's and hotbar's buttons use the targets; an attack takes the first.
+- GM: select one character or creature in Play mode; the Enemies panel shows a button for everything it can do (`ability_box`); press one, click the target (Shift for several, "Use now" for nobody). "Attack..." and right click (go there and attack) stay.
+- Scrolls, feats, items: the module's `use` flow. The module can't know whether dice in a text hurt or heal, so whoever uses it is asked: damage, heal or only a number. Powers roll Presence with Omens as choices.
+- Messages: `sheet-action` and `act {by, ability, targets, light}` carry `targets [{userId} or {id}]`; `abilities-get {userId or id}` -> `abilities {userId, id, list}`; `hp-changed {attackId, attacker, names, list:[{userId, id, name, amount, hp, maxHp, dead}]}` to all, undone with `attack-undo`. A turn reset also gives other players' HP back.
+
 ### Tags for textures and objects (owner ask, built 2026-12-22, awaiting the owner's test)
 
 - **Owner's rules:** tags like Dolibarr, not folders: an item shows under every tag it has, tags nest without limit, everything editable, no caps or fixed lists; files and pack folders never move; the same in all worlds.

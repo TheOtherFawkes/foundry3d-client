@@ -229,7 +229,7 @@ const library = new Library(config.foundryUrl, (arg) => foundryLong(F.uploadLibr
 
 // Things that happen in a scene: each says which one, so a client looking at
 // another scene leaves it out (client/main.gd SCENE_ONLY).
-const SCENE_EVENTS = new Set(["path", "enemy-path", "teleport", "attack-result", "rolls", "waiting", "door-state", "door-states",
+const SCENE_EVENTS = new Set(["path", "enemy-path", "teleport", "attack-result", "hp-changed", "rolls", "waiting", "door-state", "door-states",
   "use-spots", "loot", "world-props", "world-prop", "prop-move", "prop-moves",
   "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]);
 
@@ -298,7 +298,7 @@ function lightInfo(raw, attackerVision, targetVision, lighting) {
   };
 }
 const MAX_ENEMIES_PER_REQUEST = 50;
-const attackLog = new Map(); // attack id -> { target (ref), damage, attacker, targetName, userId, turnId, flowId }
+const attackLog = new Map(); // attack id -> { changes: [{ target (ref), damage }], attacker, targetName, userId, turnId, flowId }
 let nextAttackId = 1;
 
 // Players send their path 5 times a second; their token in Foundry is written at
@@ -1552,14 +1552,43 @@ async function handle(from, msg) {
           break;
         }
         const target = await targetRef(s.scene, msg);
-        const facing = Number(msg.facing);
         const turn = turnIn(s.scene);
         await startAttack({
           scene: s.scene, by: from, itemId: String(msg.itemId || ""), light: msg.light, target,
-          attacker: s.enemy ? enemyRef(s.tokenId, s.character.name) : playerRef(s.ownerId || from),
+          attacker: refOf(from, s),
           turnPlayer: turn ? turn.player || turn.enemy : null,
-          face: target.enemy && Number.isFinite(facing) ? [{ tokenId: target.tokenId, rot: Math.round(facing * 100) / 100 }] : [],
+          face: await facing(s.scene, refOf(from, s), target),
         });
+        break;
+      }
+      case "abilities-get": {
+        // What a character or creature the GM picked can do.
+        requireDm(from);
+        const ref = await targetRef(sceneOf(msg), { targetUserId: msg.userId, targetId: msg.id });
+        send({ to: from, type: "abilities", userId: ref.userId || "", id: ref.enemy ? ref.tokenId : "", list: await foundry(F.abilities, ref) });
+        break;
+      }
+      case "act": {
+        // The GM has a character or creature do something to whoever they clicked.
+        requireDm(from);
+        const scene = sceneOf(msg);
+        const by = msg.by && typeof msg.by === "object" ? msg.by : {};
+        const attacker = await targetRef(scene, { targetUserId: by.userId, targetId: by.id });
+        const [kind, ...rest] = String(msg.ability || "").split(":");
+        const itemId = rest.join(":");
+        const turn = turnIn(scene);
+        const mine = turn && (attacker.userId ? turn.player?.userId === attacker.userId && turn.player : turn.enemy?.id === attacker.tokenId && turn.enemy);
+        const targets = await targetRefs(scene, msg.targets);
+        if (kind === "use") {
+          await flows.begin({ kind, args: { itemId }, scene, by: from, refs: { attacker, targets }, extra: { turnId: turn?.turnId || null } });
+        } else if (kind === "attack") {
+          const lights = Array.isArray(msg.light) ? msg.light : [];
+          for (const [i, target] of targets.entries()) {
+            // The GM decides how often: a used up attack doesn't stop them.
+            await startAttack({ scene, by: from, itemId, light: lights[i], attacker, target, face: await facing(scene, attacker, target),
+              turnPlayer: mine && !mine.attacked ? mine : null });
+          }
+        } else throw new Error("Unknown ability.");
         break;
       }
       case "prompt-answer": {
@@ -1643,14 +1672,22 @@ async function handle(from, msg) {
         if (!s) throw new Error("Join first.");
         if (!mayAct(from)) throw new Error("Wait for your turn.");
         const a = msg.action && typeof msg.action === "object" ? msg.action : {};
+        if (["power", "feat", "use"].includes(String(a.kind)) && gameSystem.can.includes("use")) {
+          // A scroll, a feat or an item, on whoever they picked (or nobody).
+          await flows.begin({
+            kind: "use", args: { itemId: String(a.itemId || "") }, scene: s.scene, by: from,
+            refs: { attacker: refOf(from, s), targets: await targetRefs(s.scene, msg.targets) },
+            extra: { turnId: turnIn(s.scene)?.turnId || null },
+          });
+          send({ to: from, type: "sheet-result", text: "" });
+          break;
+        }
         const action = {
           kind: String(a.kind || ""),
           itemId: a.itemId ? String(a.itemId) : null,
           delta: Number(a.delta) || 0,
           ammoId: String(a.ammoId || ""),
           length: String(a.length || ""), food: String(a.food || ""), infected: a.infected === true, // a rest
-          // Who it is aimed at: the enemy they clicked.
-          targetName: msg.targetId ? (await shownEnemies(s.scene)).find((en) => en.id === String(msg.targetId))?.name || "" : "",
         };
         let result;
         try {
@@ -1738,10 +1775,23 @@ async function handle(from, msg) {
           }
           p.lootTaken = [];
           for (const scene of back) await lootChanged(scene);
-          for (const f of flows.list()) if (f.refs.attacker?.userId === uid && f.extra.turnId === turn.turnId) flows.cancel(f.id);
+          for (const f of flows.list()) {
+            if (f.refs.attacker?.userId === uid && f.extra.turnId === turn.turnId) {
+              f.later = null;
+              flows.cancel(f.id);
+            }
+          }
           // Attacks of this turn are undone already: the DM can't undo them again.
           for (const [id, a] of [...attackLog]) {
-            if (a.userId === uid && a.turnId === turn.turnId) attackLog.delete(id);
+            if (a.userId !== uid || a.turnId !== turn.turnId) continue;
+            attackLog.delete(id);
+            // Other players this turn hurt or healed.
+            for (const { target, damage } of a.changes) {
+              if (!target.userId || target.userId === uid) continue;
+              await foundry(F.actorAdjustHp, { actorId: target.actorId, delta: damage });
+              await sendSheets(target.userId);
+            }
+            for (const f of flows.list()) if (f.after === a.flowId) flows.cancel(f.id);
           }
           await foundry(
             ({ text }) => ChatMessage.create({ content: `<p>${text}</p>` }),
@@ -2386,14 +2436,16 @@ async function handle(from, msg) {
         const a = attackLog.get(String(msg.attackId || ""));
         if (!a) throw new Error("That attack is too old to undo.");
         for (const f of flows.list()) if (f.after === a.flowId) flows.cancel(f.id); // what followed from it, such as a Broken roll
-        if (a.target.userId) {
-          await foundry(F.actorAdjustHp, { actorId: a.target.actorId, delta: a.damage });
-          await sendSheets(a.target.userId);
-        } else await foundry(F.enemyAdjustHp, { sceneId: syncSceneId, id: a.target.tokenId, delta: a.damage });
+        for (const { target, damage } of a.changes) {
+          if (target.userId) {
+            await foundry(F.actorAdjustHp, { actorId: target.actorId, delta: damage });
+            await sendSheets(target.userId);
+          } else await foundry(F.enemyAdjustHp, { sceneId: syncSceneId, id: target.tokenId, delta: damage });
+        }
         attackLog.delete(String(msg.attackId));
         await foundry(
           ({ text }) => ChatMessage.create({ content: `<p>${text}</p>` }),
-          { text: `DM undid ${a.attacker}'s attack on ${a.targetName}.` }
+          { text: `DM undid what ${a.attacker} did to ${a.targetName}.` }
         );
         send({ to: "all", type: "attack-undone", attackId: String(msg.attackId) });
         await broadcastPositions();
@@ -2404,7 +2456,8 @@ async function handle(from, msg) {
     }
   } catch (e) {
     console.error("Error handling '" + msg.type + "': " + e.message);
-    send({ to: from, type: "error", message: e.message });
+    // What Foundry's page threw comes with a prefix and a stack: only the sentence is for the screen.
+    send({ to: from, type: "error", message: e.message.replace(/^page\.evaluate: (\w*Error: )?/, "").split("\n    at ")[0] });
   }
 }
 
@@ -2675,6 +2728,29 @@ async function targetRef(scene, msg) {
   return enemyRef(e.id, e.name);
 }
 
+// The targets of an ability, [{ userId } or { id }]; one that is no longer here is left out.
+async function targetRefs(scene, list) {
+  const out = [];
+  for (const o of Array.isArray(list) ? list : []) {
+    const ref = await targetRef(scene, { targetUserId: o?.userId, targetId: o?.id }).catch(() => null);
+    if (ref && !out.some((r) => r.key === ref.key)) out.push(ref);
+  }
+  return out;
+}
+
+// The character or creature that this user acts as.
+const refOf = (userId, s) => (s.enemy ? enemyRef(s.tokenId, s.character.name) : playerRef(s.ownerId || userId));
+
+// Creatures turn to whoever they fight: [{ tokenId, rot }].
+async function facing(scene, a, b) {
+  const enemies = await shownEnemies(scene);
+  const at = (ref) => (ref.userId ? sessions.get(ref.userId)?.at || sessions.get(ref.userId)?.position : enemies.find((e) => e.id === ref.tokenId));
+  const p = at(a), q = at(b);
+  if (!p || !q || Math.hypot(q.x - p.x, q.z - p.z) < 0.01) return [];
+  const rot = (x, z) => Math.round(Math.atan2(-x, -z) * 100) / 100;
+  return [[a, q.x - p.x, q.z - p.z], [b, p.x - q.x, p.z - q.z]].filter(([ref]) => ref.enemy).map(([ref, x, z]) => ({ tokenId: ref.tokenId, rot: rot(x, z) }));
+}
+
 const flows = require("./flows.js")({
   send, sessions, possessed, dms,
   step: (arg) => foundry(F.flowStep, arg),
@@ -2713,19 +2789,31 @@ async function startAttack({ scene, by, attacker, target, itemId, light, face, t
 // After every step: sheets change (Omens, ammo, HP), and an attack may be decided.
 async function onFlowStep(flow, r) {
   const { attacker, target } = flow.refs;
-  if (r.result) {
+  const side = (ref) => ({ userId: ref.userId || "", id: ref.enemy ? ref.tokenId : "", name: ref.name });
+  const log = (changes, targetName) => {
     const attackId = String(nextAttackId++);
     attackLog.set(attackId, {
-      target, damage: r.result.hpBefore - r.result.hp, attacker: attacker.name, targetName: target.name,
-      userId: attacker.userId || "", turnId: flow.extra.turnId, flowId: flow.id,
+      changes, attacker: attacker.name, targetName, userId: attacker.userId || "", turnId: flow.extra.turnId, flowId: flow.id,
     });
     if (attackLog.size > 50) attackLog.delete(attackLog.keys().next().value);
+    return attackId;
+  };
+  if (r.result) {
+    const attackId = log([{ target, damage: r.result.hpBefore - r.result.hp }], target.name);
     console.log(`${attacker.name} attacks ${target.name}: ${r.result.hit ? "hit for " + r.result.damage : "miss"}`);
-    const side = (ref) => ({ userId: ref.userId || "", id: ref.enemy ? ref.tokenId : "", name: ref.name });
     send({ to: "all", type: "attack-result", scene: flow.scene, attackId, attacker: side(attacker), target: side(target), ...r.result });
     broadcastPositions();
   }
-  for (const uid of new Set([attacker?.userId, target?.userId].filter(Boolean))) await sendSheets(uid);
+  if (r.changes?.length) {
+    // An ability changed hit points, one or many.
+    const list = r.changes.map((c) => ({ ...c, ref: c.target < 0 ? attacker : flow.refs.targets[c.target] }));
+    const names = list.map((c) => c.ref.name).join(", ");
+    const attackId = log(list.map((c) => ({ target: c.ref, damage: -c.amount })), names);
+    send({ to: "all", type: "hp-changed", scene: flow.scene, attackId, attacker: side(attacker), names,
+      list: list.map((c) => ({ ...side(c.ref), amount: c.amount, hp: c.hp, maxHp: c.maxHp, dead: c.dead })) });
+    broadcastPositions();
+  }
+  for (const uid of new Set([attacker, target, ...(flow.refs.targets || [])].map((ref) => ref?.userId).filter(Boolean))) await sendSheets(uid);
 }
 
 // A character's sheet, fresh, to its player and to a GM who plays it.

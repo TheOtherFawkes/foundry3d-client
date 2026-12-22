@@ -136,6 +136,13 @@ func player_at(screen: Vector2) -> String:
 	return ""
 
 
+# Any character there, as the rules bot takes a target: {"userId"} or {"id"}, or {}.
+func char_at(screen: Vector2) -> Dictionary:
+	for e in _find(screen, true, false)["seen"]:
+		return {"userId" if e["r"]["p"] else "id": str(e["r"]["i"])}
+	return {}
+
+
 # ---------------- The test ----------------
 
 # Everything a click at this point can pick, in the order repeated clicks pick it. {} = nothing.
