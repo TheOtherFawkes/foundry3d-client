@@ -260,6 +260,32 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
   return { players: out, enemies };
 }
 
+// Lights or douses the light on a token (Foundry's own token light settings).
+// torch: { bright, dim } in grid squares and color, for a token without a light of
+// its own. A light that isn't that torch is remembered in flag foundry3d.torch when
+// doused. Returns the light as the clients get it (see lightOf), or null.
+async function toggleTorch({ sceneId, tokenId, torch }) {
+  const scene = game.scenes.get(sceneId);
+  const t = scene?.tokens.get(tokenId);
+  if (!t) throw new Error("Your token no longer exists in Foundry.");
+  const per = Number(scene.grid.distance) || 1;
+  const plain = { bright: torch.bright * per, dim: torch.dim * per, color: torch.color };
+  const l = t.light || {};
+  const color = typeof l.color === "string" ? l.color : l.color?.css || "";
+  const now = { bright: Math.max(0, Number(l.bright) || 0), dim: Math.max(0, Number(l.dim) || 0), color: /^#[0-9a-f]{6}$/i.test(color) ? color : null };
+  if (now.bright > 0 || now.dim > 0) {
+    const same = now.bright === plain.bright && now.dim === plain.dim && String(now.color).toLowerCase() === plain.color.toLowerCase();
+    await t.update({ "light.bright": 0, "light.dim": 0, "flags.foundry3d.torch": same ? null : now });
+    return null;
+  }
+  const kept = t.getFlag("foundry3d", "torch");
+  const next = kept && (Number(kept.bright) > 0 || Number(kept.dim) > 0) ? kept : plain;
+  await t.update({ "light.bright": next.bright, "light.dim": next.dim, "light.color": next.color });
+  const r2 = (v) => Math.round((v / per) * 100) / 100;
+  const negative = t.light?.negative || Number(t.light?.luminosity) < 0 ? 1 : 0;
+  return [r2(next.bright), r2(Math.max(next.bright, next.dim)), String(next.color || "#ffcc88").slice(1).toLowerCase(), negative];
+}
+
 async function hideToken({ sceneId, tokenId }) {
   const token = game.scenes.get(sceneId)?.tokens.get(tokenId);
   if (token) await token.update({ hidden: true });
@@ -1711,6 +1737,7 @@ module.exports = {
   tokenVision,
   getPositions,
   hideToken,
+  toggleTorch,
   rollAbility,
   checkSession,
   disableCanvas,

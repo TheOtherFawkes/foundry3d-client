@@ -1601,6 +1601,9 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 			continue
 		if l.has("h"):
 			view.lights[li]["h"] = l["h"]  # its own height goes with the copy
+		for key in ["e", "sh", "off"]:
+			if l.has(key):
+				view.lights[li][key] = l[key]  # and its brightness, shadows and switch
 		new_sel.append({"t": "light", "i": li})
 	for s in data["sounds"]:
 		var on := str(s.get("on", ""))

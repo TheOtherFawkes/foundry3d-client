@@ -5,6 +5,11 @@
   "syncSceneName": "3D Sync Grid",
   "showBrowser": false,
   "turnMoveSquares": 6,
+  "torch": {
+    "bright": 2,
+    "dim": 4,
+    "color": "ffa04a"
+  },
   "lightRules": {
     "targetUnseen": 2,
     "attackerUnseen": -2,

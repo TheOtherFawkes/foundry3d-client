@@ -103,6 +103,7 @@ const ACTIONS := [
 	{"id": "look", "mode": "player", "keys": [[KEY_V, 0]], "label": "change your look"},
 	{"id": "macros", "mode": "player", "keys": [[KEY_M, 0]], "label": "macros"},
 	{"id": "use", "mode": "player", "pos": true, "keys": [[KEY_E, 0]], "label": "use or open what is near"},
+	{"id": "torch", "mode": "player", "keys": [[KEY_L, 0]], "label": "light or douse your torch"},
 	{"id": "hotbar_1", "mode": "player", "pos": true, "keys": [[KEY_1, 0]], "group": "hotbar", "span": true, "label": "hotbar", "name": "hotbar slot 1"},
 	{"id": "hotbar_2", "mode": "player", "pos": true, "keys": [[KEY_2, 0]], "group": "hotbar", "name": "hotbar slot 2"},
 	{"id": "hotbar_3", "mode": "player", "pos": true, "keys": [[KEY_3, 0]], "group": "hotbar", "name": "hotbar slot 3"},

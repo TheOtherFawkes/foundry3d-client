@@ -507,7 +507,7 @@ func load_data(data: Dictionary) -> bool:
 		spawn = Vector3(float(sp[0]), clampf(float(sp[2]), 0.0, MAX_LEVEL) if sp.size() >= 3 and _is_num(sp[2]) else 0.0, float(sp[1]))
 	var li = data.get("lighting")
 	if li is Dictionary:
-		lighting = {"on": 1 if li.get("on") else 0, "amb": str(li.get("amb", "dark")) if str(li.get("amb", "")) in ["dark", "dim", "bright"] else "dark"}
+		lighting = {"on": 1 if li.get("on") else 0, "amb": roundi(SceneFx.base_light(li.get("amb")) * 100.0)}
 	var lt_list = data.get("lights", [])
 	if lt_list is Array:
 		for l in lt_list.slice(0, 300):
@@ -515,7 +515,13 @@ func load_data(data: Dictionary) -> bool:
 				var light_idx := add_light(Vector3(float(l["x"]), _level(l.get("y")), float(l["z"])), float(l.get("b", 2.0)) if _is_num(l.get("b")) else 2.0,
 						float(l.get("d", 4.0)) if _is_num(l.get("d")) else 4.0, str(l.get("c", "ffcc88")), 1 if l.get("neg") else 0, str(l.get("on", "")))
 				if light_idx >= 0 and _is_num(l.get("h")):
-					lights[light_idx]["h"] = clampf(float(l["h"]), -MAX_LEVEL, MAX_LEVEL)  # its own height above its level
+					lights[light_idx]["h"] = float(l["h"])  # its own height above its level
+				if light_idx >= 0 and _is_num(l.get("e")):
+					lights[light_idx]["e"] = maxf(0.0, float(l["e"]))  # brightness in percent (missing = 100)
+				if light_idx >= 0 and _is_num(l.get("sh")) and int(l["sh"]) == 0:
+					lights[light_idx]["sh"] = 0  # objects cast no shadow in it
+				if light_idx >= 0 and _flag(l.get("off")):
+					lights[light_idx]["off"] = 1  # switched off
 	var s_list = data.get("sounds", [])
 	if s_list is Array:
 		for v in s_list.slice(0, 100):

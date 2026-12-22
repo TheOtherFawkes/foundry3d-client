@@ -9,13 +9,14 @@ const Sounds := preload("res://sounds.gd")
 var dm                          # dm_mode.gd
 var panel: PanelContainer
 var lighting_on: CheckBox
-var amb: OptionButton
+var amb: HSlider                # base light, 0-100 %
+var amb_label: Label
 var preview: CheckBox
 var bright: SpinBox
 var dim: SpinBox
 var colour: ColorPickerButton
 var darkness: CheckBox
-var light_on: LineEdit
+var light_on: OptionButton      # who or what the next light follows
 var sound: OptionButton
 var sound_file: LineEdit
 var radius: SpinBox
@@ -48,13 +49,16 @@ func build(owner_dm, parent: Node) -> void:
 	lighting_on.toggled.connect(func(_b): _changed())
 	box.add_child(lighting_on)
 	var row := _row(box, "Base light")
-	amb = OptionButton.new()
+	amb = HSlider.new()
 	amb.focus_mode = Control.FOCUS_NONE
-	for a in ["dark", "dim", "bright"]:
-		amb.add_item(a.capitalize())
-	amb.tooltip_text = "Light level where no light reaches (only while lighting is on)."
-	amb.item_selected.connect(func(_i): _changed())
+	amb.max_value = 100
+	amb.step = 1
+	amb.custom_minimum_size = Vector2(160, 0)
+	amb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	amb.tooltip_text = "How bright it is where no light reaches (only while lighting is on): 0 % is black, 100 % evenly lit."
+	amb.value_changed.connect(func(_v): _changed())
 	row.add_child(amb)
+	amb_label = _label(row, "")
 	preview = CheckBox.new()
 	preview.text = "Preview what players see"
 	preview.tooltip_text = "Off: you see everything lit while building. On: the darkness players get."
@@ -67,9 +71,9 @@ func build(owner_dm, parent: Node) -> void:
 	box.add_child(HSeparator.new())
 	_label(box, "NEXT LIGHT (Light tool)")
 	row = _row(box, "Bright")
-	bright = _spin(row, 0, 60, 0.5, 2, "Bright light reaches this many squares.")
+	bright = _spin(row, 0, 60, 0.5, 2, "Full brightness up to this many squares from the light.")
 	_label(row, "Dim")
-	dim = _spin(row, 0, 60, 0.5, 4, "Dim light reaches this many squares (past bright).")
+	dim = _spin(row, 0, 60, 0.5, 4, "From the bright radius on, the light fades evenly and is gone this many squares from it.")
 	row = _row(box, "Colour")
 	colour = ColorPickerButton.new()
 	colour.color = Color("ffcc88")
@@ -83,7 +87,13 @@ func build(owner_dm, parent: Node) -> void:
 	darkness.toggled.connect(func(_b): dm._set_tool("light"))
 	row.add_child(darkness)
 	row = _row(box, "Follows")
-	light_on = _line(row, "object or enemy name (empty = stands free)")
+	light_on = OptionButton.new()
+	light_on.focus_mode = Control.FOCUS_NONE
+	light_on.custom_minimum_size = Vector2(200, 0)
+	light_on.tooltip_text = "The character or named object the next light moves with."
+	light_on.button_down.connect(_fill_follow)
+	row.add_child(light_on)
+	_fill_follow()
 
 	box.add_child(HSeparator.new())
 	_label(box, "NEXT SOUND (Sound tool)")
@@ -105,9 +115,9 @@ func build(owner_dm, parent: Node) -> void:
 	dm._button(box, "Sound from my computer...", func(): dm.uploader.pick("sound")).tooltip_text = \
 		"Use a sound file from this computer (.ogg, .mp3, .wav). It's saved in Foundry for everyone."
 	row = _row(box, "Carries")
-	radius = _spin(row, 1, 100, 0.5, 8, "Heard up to this many squares away; walls muffle it.")
+	radius = _spin(row, 0.05, 100, 0.5, 8, "Heard up to this many squares away; walls muffle it.")
 	_label(row, "Volume")
-	volume = _spin(row, 0, 1, 0.05, 0.8, "0 to 1")
+	volume = _spin(row, 0, 1, 0.05, 0.8, "1 = as loud as the recording; 2 is twice that.")
 	row = _row(box, "Follows")
 	sound_on = _line(row, "object or enemy name (empty = stands free)")
 	var tip := _label(box, "Left click places, right click removes the nearest one.\nName objects in Clutter to make lights and sounds follow them.")
@@ -120,16 +130,39 @@ func build(owner_dm, parent: Node) -> void:
 func sync() -> void:
 	_syncing = true
 	lighting_on.button_pressed = int(dm.view.lighting.get("on", 0)) == 1
-	amb.select(["dark", "dim", "bright"].find(str(dm.view.lighting.get("amb", "dark"))))
+	amb.value = roundi(dm.view.fx.base_light(dm.view.lighting.get("amb", 0)) * 100.0)
+	amb_label.text = "%d %%" % int(amb.value)
 	_syncing = false
 
 
 func _changed() -> void:
 	if _syncing:
 		return
-	dm.view.lighting = {"on": 1 if lighting_on.button_pressed else 0, "amb": ["dark", "dim", "bright"][maxi(amb.selected, 0)]}
+	dm.view.lighting = {"on": 1 if lighting_on.button_pressed else 0, "amb": int(amb.value)}
+	amb_label.text = "%d %%" % int(amb.value)
 	dm.view.fx.dirty = true
 	dm.view.fx.apply_env()
+
+
+# Who a light can follow now: players, enemies and NPCs, named objects. Keeps the pick.
+func _fill_follow() -> void:
+	var keep := _follow_name()
+	light_on.clear()
+	light_on.add_item("Nothing (stands free)")
+	light_on.set_item_metadata(0, "")
+	for group in [[dm.others, "Player"], [dm.enemies, "Creature"], [dm.view.props, "Object"]]:
+		for id in group[0]:
+			var n := str(group[0][id].get("name", "")).strip_edges()
+			if n == "":
+				continue
+			light_on.add_item("%s: %s" % [group[1], n])
+			light_on.set_item_metadata(light_on.item_count - 1, n)
+			if n == keep:
+				light_on.select(light_on.item_count - 1)
+
+
+func _follow_name() -> String:
+	return str(light_on.get_item_metadata(light_on.selected)) if light_on.selected >= 0 else ""
 
 
 func place(p: Vector3, tool: String, erase: bool) -> String:
@@ -137,7 +170,7 @@ func place(p: Vector3, tool: String, erase: bool) -> String:
 	if erase:
 		return "Removed." if dm.view.remove_fx_near(p, list) else "Nothing of that kind near there."
 	if tool == "light":
-		if dm.view.add_light(p, bright.value, dim.value, colour.color.to_html(false), 1 if darkness.button_pressed else 0, light_on.text) < 0:
+		if dm.view.add_light(p, bright.value, dim.value, colour.color.to_html(false), 1 if darkness.button_pressed else 0, _follow_name()) < 0:
 			return "Too many lights in this scene."
 		return "Darkness placed." if darkness.button_pressed else "Light placed."
 	var s: String = sound_file.text.strip_edges() if sound.selected == Sounds.LOOPS.size() else str(Sounds.LOOPS[maxi(sound.selected, 0)])
@@ -166,7 +199,9 @@ func _spin(parent: Node, lo: float, hi: float, step: float, v: float, tip: Strin
 	var s := SpinBox.new()
 	s.min_value = lo
 	s.max_value = hi
-	s.step = step
+	s.allow_greater = true  # any number can be typed
+	s.step = 0.01
+	s.custom_arrow_step = step
 	s.value = v
 	s.tooltip_text = tip
 	s.get_line_edit().focus_mode = Control.FOCUS_CLICK
@@ -177,7 +212,6 @@ func _spin(parent: Node, lo: float, hi: float, step: float, v: float, tip: Strin
 func _line(parent: Node, hint: String) -> LineEdit:
 	var l := LineEdit.new()
 	l.placeholder_text = hint
-	l.max_length = 40
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l.custom_minimum_size = Vector2(200, 0)
 	parent.add_child(l)

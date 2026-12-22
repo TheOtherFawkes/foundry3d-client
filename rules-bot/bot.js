@@ -250,6 +250,17 @@ const ENEMY_TYPES = {
 };
 const ATTACK_DR = 12; // Mörk Borg's default difficulty for attacks
 
+// The torch players light and douse themselves: radii in grid squares. Editable data:
+// put "torch": {...} in config.json to change it. A light set on a token in Foundry
+// is that character's own torch: dousing remembers it, lighting brings it back.
+const TORCH = (() => {
+  const t = config.torch && typeof config.torch === "object" ? config.torch : {};
+  const radius = (v, or) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : or);
+  const bright = radius(t.bright, 2);
+  const color = String(t.color || "").replace("#", "");
+  return { bright, dim: Math.max(bright, radius(t.dim, 4), 0.5), color: "#" + (/^[0-9a-f]{6}$/i.test(color) ? color : "ffa04a") };
+})();
+
 // Light rules: DR changes for attacks, by who can see whom. Editable data:
 // put "lightRules": {...} in config.json to change them (0 turns one off).
 // Modules can also change the result in Foundry's "foundry3d.lightCheck" hook.
@@ -607,17 +618,22 @@ function cleanScene(scene) {
   if (num(skyIn.h) && skyIn.h >= 0 && skyIn.h <= 24) sky.h = Math.round(skyIn.h * 4) / 4;
   // Lighting (off = evenly lit, as before). amb = the light where no lamp shines.
   const li = scene.lighting && typeof scene.lighting === "object" ? scene.lighting : {};
-  const lighting = { on: li.on ? 1 : 0, amb: ["dark", "dim", "bright"].includes(li.amb) ? li.amb : "dark" };
-  const attach = (v) => (typeof v === "string" ? v.replace(/[\u0000-\u001f"]/g, "").trim().slice(0, 40) : "");
+  // In percent; older scenes have a word (client/scene_fx.gd BASE_WORDS).
+  const amb = num(li.amb) ? Math.max(0, Math.min(100, Math.round(li.amb))) : { dark: 0, dim: 27, bright: 100 }[li.amb] || 0;
+  const lighting = { on: li.on ? 1 : 0, amb };
+  const attach = (v) => (typeof v === "string" ? v.replace(/[\u0000-\u001f"]/g, "").trim() : "");
   const colour = (v) => (typeof v === "string" && /^[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : "ffcc88");
   // Lights: bright and dim radius in squares; neg = darkness; on = an object's name (follows it).
   const lights = (Array.isArray(scene.lights) ? scene.lights : [])
     .filter((l) => l && typeof l === "object" && num(l.x) && num(l.z)).slice(0, 300)
     .map((l) => {
-      const b = num(l.b) ? Math.max(0, Math.min(60, r2(l.b))) : 2;
-      const out = { x: coord(l.x), z: coord(l.z), y: lvl(l.y), b, d: num(l.d) ? Math.max(b, Math.min(60, r2(l.d))) : b * 2, c: colour(l.c), neg: l.neg ? 1 : 0 };
+      const b = num(l.b) ? Math.max(0, r2(l.b)) : 2;
+      const out = { x: r2(l.x), z: r2(l.z), y: lvl(l.y), b, d: num(l.d) ? Math.max(b, r2(l.d)) : b * 2, c: colour(l.c), neg: l.neg ? 1 : 0 };
       if (attach(l.on)) out.on = attach(l.on);
-      if (num(l.h)) out.h = Math.max(-40, Math.min(40, Math.round(l.h * 20) / 20)); // own height above its level (default 1.5)
+      if (num(l.h)) out.h = r2(l.h); // own height above its level (default 1.5)
+      if (num(l.e)) out.e = Math.max(0, r2(l.e)); // brightness in percent (default 100)
+      if (l.sh === 0) out.sh = 0; // objects cast no shadow in it
+      if (l.off) out.off = 1; // switched off
       return out;
     });
   // Sounds: built-in loop or a sound file in Foundry's data folder; r = how far it carries.
@@ -1193,6 +1209,17 @@ async function handle(from, msg) {
         if (attackLog.size > 50) attackLog.delete(attackLog.keys().next().value);
         console.log(`${s.character.name} attacks ${r.targetName}: ${r.hit ? "hit for " + r.damage : "miss"}`);
         send({ to: "all", type: "attack-result", attackId, attackerId: s.ownerId || from, attackerName: s.character.name, ...r });
+        break;
+      }
+      case "torch": {
+        // Lights or douses the torch of whoever they play (any time, even off-turn).
+        const s = actingSession(from);
+        if (!s) throw new Error("Join first.");
+        s.light = await foundry(F.toggleTorch, { sceneId: s.sceneId, tokenId: s.tokenId, torch: TORCH });
+        const owner = s.ownerId ? sessions.get(s.ownerId) : null;
+        if (owner) owner.light = s.light;
+        send({ to: from, type: "torch", light: s.light });
+        await broadcastPositions();
         break;
       }
       case "look-set": {

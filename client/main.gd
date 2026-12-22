@@ -75,6 +75,7 @@ var use_spots := {}            # "x,z" square -> hint text, from WHEN player USE
 var world_props := []          # objects scripts placed in the shown scene (PLACE)
 var loot := []                 # items the DM laid in the shown scene: [{id, name, count, x, z, y, look}]
 var _last_use_ms := 0
+var _last_torch_ms := 0
 var use_label: Label           # "E: open the door" when something usable is near
 var macro_editor               # M: the player's macros (macro_editor.gd)
 var sheet_import               # "Import sheet..." on the sheet (sheet_import.gd)
@@ -174,6 +175,7 @@ var load_skip: Button
 
 var token: Node3D              # our own character
 var token_label: Label3D
+var grid_floor: MeshInstance3D # the endless grid under every scene
 var camera: Camera3D
 var others := {}               # user id -> {node, from, to, yaw_from, yaw_to, t, queue, hold, last_path}
 var enemies := {}              # token id -> {node, name, kind, target, rot, hp, max_hp, dead}
@@ -246,6 +248,10 @@ func _ready() -> void:
 	view.sun = sun_light
 	add_child(view)
 	view.fx.sounds = sounds
+	view.fx.find_character = _find_character
+	view.fx.own = token
+	view.fx.own_bodies = [my_body, my_shadow]
+	view.fx.grid = grid_floor
 	dm = DmMode.new()
 	dm.view = view
 	dm.camera = camera
@@ -387,6 +393,7 @@ func _build_world() -> void:
 	floor_node.mesh = floor_mesh
 	floor_node.material_override = grid_mat
 	add_child(floor_node)
+	grid_floor = floor_node
 
 	token = _make_avatar(Color(0.85, 0.75, 0.1))  # Mörk Borg yellow
 	token_label = token.get_node("Label")
@@ -573,6 +580,10 @@ func _build_ui() -> void:
 	chars_button = _add_button(box, "Characters...", func(): char_creator.toggle())
 	chars_button.focus_mode = Control.FOCUS_NONE
 	chars_button.tooltip_text = "Play another of your characters, or make a new one"
+	var torch_button := _add_button(box, "", _toggle_torch)
+	torch_button.focus_mode = Control.FOCUS_NONE
+	InputActions.bind_text(torch_button, "text", "Torch ({torch})")
+	torch_button.tooltip_text = "Light or douse your torch. Everyone sees its light."
 	var panels_button := _add_button(box, "Panels", func(): panels.toggle_menu())
 	panels_button.focus_mode = Control.FOCUS_NONE
 	panels_button.tooltip_text = "Show, hide or move the panels, or reset the layout"
@@ -1312,6 +1323,13 @@ func _on_module_message(msg: Dictionary) -> void:
 				world_props.append(msg["prop"])
 				if not is_dm or possessing:
 					view.add_world_prop(msg["prop"])
+		"torch":
+			if joined and _playing():
+				var lt = msg.get("light")
+				view.fx.set_carried("me", token, lt)
+				roll_label.text = "You put out your light." if lt == null else "You light your torch."
+				if lt != null and not view.fx.lighting_on():
+					roll_label.text += " (This scene is evenly lit, so it doesn't show.)"
 		"door-locked":
 			if joined and _playing():
 				roll_label.text = "It's locked."
@@ -1360,6 +1378,8 @@ func _update_others(players: Array) -> void:
 		if not p is Dictionary:
 			continue
 		var id := str(p.get("userId", ""))
+		if id != "" and _playing() and id == (possess_owner if possessing else link.user_id):
+			view.fx.set_carried("me", token, p.get("lt"))  # our own light, also when it was set in Foundry
 		if id == "" or id == link.user_id:
 			continue
 		seen[id] = true
@@ -2233,6 +2253,8 @@ func _update_enemies(list: Array) -> void:
 		en["dead"] = dead
 		_label_enemy(en)
 		view.fx.set_carried("e:" + id, en["node"], e.get("lt"))
+		if possessing and id == possess_id:
+			view.fx.set_carried("me", token, e.get("lt"))
 	for id in enemies.keys():
 		if not seen.has(id):
 			if id == npc_edit_id:
@@ -2460,6 +2482,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if sheet.handle_event(event):
 			get_viewport().set_input_as_handled()
 			return
+		if event.is_action_pressed("torch"):
+			_toggle_torch()
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("use"):
 			_use_nearby()
 			get_viewport().set_input_as_handled()
@@ -2496,6 +2522,25 @@ func _unhandled_input(event: InputEvent) -> void:
 		if id != "":
 			_try_attack(id)
 			get_viewport().set_input_as_handled()
+
+
+# L or the Torch button: the rules bot changes the light on our token in Foundry.
+func _toggle_torch() -> void:
+	if not joined or not _playing() or Time.get_ticks_msec() - _last_torch_ms < 500:
+		return
+	_last_torch_ms = Time.get_ticks_msec()
+	_send({"type": "torch"})
+
+
+# The character with this name (lower case), for lights and sounds that follow it, or null.
+func _find_character(n: String) -> Node3D:
+	if _playing() and token_label.text.to_lower() == n:
+		return token
+	for list in [others, enemies]:
+		for id in list:
+			if str(list[id].get("name", "")).to_lower() == n:
+				return list[id]["node"]
+	return null
 
 
 # E: open or close the nearest door (the rules bot says if it's locked).
