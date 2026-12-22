@@ -476,6 +476,16 @@ Build order (set 2026-12-12; one step per build):
 - **GM NPCs** (redone after the owner found it unintuitive; follows the usual VTT/editor pattern: Foundry's Create Actor dialog, TaleSpire's pick-then-click placing, then an inspector): **New NPC...** button in Main (Play) and at the top of the Enemies panel opens one dialog (`client/dm_npc.gd`): name, type (default `npcType`), attitude Friendly/Neutral (= token disposition), model, "Open the character editor after placing". Create and place makes the actor (folder "3D NPCs", flag `foundry3d.npc`), the next map click places it (Esc cancels), the bot answers `enemy-placed {ids}` and the character editor opens on it. If the edited scene isn't the shown one, the button reads "Show scene, create and place" and saves + shows it first (NPCs still belong to the shown scene). Placing still needs numeric `system.hp.max` (existing enemy rule).
 - **Messages:** `char-options {npc?}` -> `char-options {npc, system, systemTitle, types:[{id,label}], defaultType, builder:{label, choices:[{id,name,group}]}|null, owned:[{id,name,type,current}]}`; player `char-new {name, actorType, choice?}`, `char-select {actorId}` -> `char-result {text}` + `character-changed`; DM `npc-new {name, actorType, attitude}` -> `npc-created {item}`; `enemy-place` -> `enemy-placed {ids}` to the DM.
 
+### Combat rework, stage 1: roll prompts (owner ask, built 2026-12-22, awaiting the owner's test)
+
+- Nothing is rolled for an attacked player any more: they are asked (dodge, then armor, Broken at exactly 0 HP), with Omens as further choices. No time limit. Several attacks queue, one question at a time per character.
+- `rules-bot/flows.js` (core, knows no game system) runs a flow of steps; the module's `attack` / `flow` / `hurt` (`systems/morkborg/rules.js`, `data/omens.json`) say what to ask and roll. Interface 2, see `systems/README.md`. The old way (catching the system's attack and defence dialogs) is gone, and so is the need for its hit automation setting.
+- Every attack is one path, whoever attacks whom: `startAttack` in bot.js. A character target dodges and rolls armor; a creature's armor is rolled for it. An attacking player's click is their attack roll; they are only asked when an Omen could change something.
+- Questions go to the character's player and to a GM playing it (Play as). They come back after a rejoin, and wait if nobody is there.
+- Characters can go below 0 HP (dead); exactly 0 is Broken. That counts for traps and the sheet too.
+- Messages: `prompt {id, step, name, title, text, note, choices}`, `prompt-done`, `prompt-answer {id, step, choice}`, `waiting {scene, list}`, `rolls {scene, list}`, GM `flow-cancel {id}` ("Call off"; before any roll the attack isn't used up). `attack-result` now has `attacker` / `target` {userId, id, name} for every attack; `enemy-attack-result` is gone.
+- Client: `client/roll_prompt.gd`; choices also on R F G H J K.
+
 ### Tags for textures and objects (owner ask, built 2026-12-22, awaiting the owner's test)
 
 - **Owner's rules:** tags like Dolibarr, not folders: an item shows under every tag it has, tags nest without limit, everything editable, no caps or fixed lists; files and pack folders never move; the same in all worlds.

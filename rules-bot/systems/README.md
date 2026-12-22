@@ -10,7 +10,7 @@ wherever it can. Everything players see is the 3D client's job.
 
 ## Files
 
-- `manifest.json`: `id` (same as the folder), `title`, `interface` (now 1).
+- `manifest.json`: `id` (same as the folder), `title`, `interface` (now 2).
 - `rules.js`: the rules. It runs inside the bot's Foundry page, so it can use
   Foundry's globals (`game`, `CONFIG`, `Roll`, `ChatMessage` ...), but not
   Node's `require`.
@@ -31,8 +31,11 @@ Updates never touch that folder. Changes count from the next start of the bot.
 
     module.exports = (data) => ({
       light(light, kind) { ... },
-      async attack({ actor, itemId, target, targetName, light }) { ... },
-      async defend({ actor, attacker, attackerName, light }) { ... },
+      lightKinds({ attacker, target }) { ... },
+      attack({ attacker, target, itemId, light }) { ... },
+      async flow({ state, choice, attacker, target, names }) { ... },
+      hurt({ actor, before, hp }) { ... },
+      lowestHp({ actor }) { ... },
       testPenalty({ actor, ability }) { ... },
       async rest({ actor, length, food, infected }) { ... },
       async omens({ actor }) { ... },
@@ -51,26 +54,45 @@ when something can't be done: the player sees that text.
 `actor`, `target` and `attacker` are Foundry Actor documents. The module writes
 the lost hit points to them itself.
 
-**light(light, kind)** is called before `attack` (kind `"attack"`) and `defend`
-(kind `"enemyAttack"`). `light` holds `attacker` and `target`, each
+**light(light, kind)** is called before an attack, once for every kind that
+`lightKinds` returns: `"attack"` (the attacker rolls to hit) and `"enemyAttack"` (the
+target rolls to defend). The results reach `attack` as `light[kind]`. `light` holds `attacker` and `target`, each
 `{ light: "dark" | "dim" | "bright", sees: true | false }`, and `distance` in
 squares. Set `light.drMod` (what it does to the difficulty of the roll) and
 `light.note` (a line for the chat). Foundry's `foundry3d.lightCheck` hook runs
 after it and may change both.
 
-**attack** is a player character attacking a creature with the weapon `itemId`
-("" = bare hands). Returns:
+### Flows: rolls that somebody is asked for
 
-    weapon (name), ranged, total, dr, hit, crit, fumble, damage, outcome,
-    hpBefore, hp, maxHp, dead
+An attack, and whatever follows from it, runs in steps. The module says what to ask
+whom; the bot (`flows.js`) puts the question to the right player, waits as long as it
+takes, and comes back with the answer. The player's screen is the same for every system.
 
-**defend** is a creature attacking a player character. Returns:
+**attack** starts one. Any character or creature can attack any other. It returns the
+flow's `state`: plain data (it is kept as JSON between the steps) with `kind: "attack"`
+and whatever the module wants to remember. `itemId` is the weapon ("" = bare hands or a
+creature's own attack).
 
-    attack (text), defend (the roll's total), dr, hit, crit, fumble, damage, outcome,
-    hpBefore, hp, maxHp, dead
+**flow** goes on from `state` (with `choice`, the id of the answer, unless it just
+started) until the next question or the end. It returns:
 
-`hit` means the creature hit. `crit` and `fumble` are the defender's. `outcome` is
-the result in the system's own words, for the player's screen.
+    state     the changed state
+    shows     [{ who: "attacker" | "target", text, good }], what everyone in the scene sees
+    prompt    the next question, or null when it is over:
+              { who: "attacker" | "target", title, text, note, choices: [{ id, label, hint }] }
+    result    once the attack is decided, else null: { weapon, ranged, total, dr, hit, crit,
+              fumble, damage, outcome, hpBefore, hp, maxHp, dead }
+    next      the state of a flow that follows for the target (Broken), or null
+
+`outcome` is the result in the system's own words. Post each roll in Foundry's chat
+yourself. `names.attacker` and `names.target` are the names to show.
+
+**hurt** is told when a player's character lost hit points in another way (a trap, the
+sheet). It returns null, `{ flow: state }` for a flow to start or `{ shows }`.
+**lowestHp** is how far hit points may go down (0 when left out).
+
+Mörk Borg's Omens are in `data/omens.json`: what each use is called, when it is offered
+(`"before"` and/or `"after"` the roll), its numbers, and `"on": false` to leave one out.
 
 **testPenalty** returns what is added to the difficulty of an ability test in a
 trigger or a macro (0 = nothing).

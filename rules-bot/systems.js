@@ -5,7 +5,7 @@
 const fs = require("fs");
 const path = require("path");
 
-const INTERFACE = 1; // goes up when a rules module written for an older bot would no longer work
+const INTERFACE = 2; // goes up when a rules module written for an older bot would no longer work
 const SHIPPED = path.join(__dirname, "systems");
 const LOCAL = path.join(__dirname, "systems-local"); // the GM's own numbers: updates never touch them
 

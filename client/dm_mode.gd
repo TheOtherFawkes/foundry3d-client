@@ -606,10 +606,10 @@ func on_message(msg: Dictionary) -> void:
 			if sh is Dictionary:
 				sheet_cache[str(sh.get("id", ""))] = sh
 				_show_sheet()
-		"enemy-attack-result":
-			var line2 := "%s > %s: %s" % [msg.get("attackerName", "?"), msg.get("targetName", "?"),
-				("hit %d, HP %d" % [int(msg.get("damage", 0)), int(msg.get("hp", 0))]) if bool(msg.get("hit", false)) else "defended"]
-			_log(str(msg.get("scene", loaded_scene)), line2, str(msg.get("attackId", "")))
+		"rolls":
+			for r in msg.get("list", []):
+				if r is Dictionary:
+					_log(str(msg.get("scene", loaded_scene)), str(r.get("text", "")).replace("\n", " "))
 		"asset-saved":
 			uploader.on_saved(msg)
 		"texture-list":
@@ -666,9 +666,8 @@ func on_message(msg: Dictionary) -> void:
 					kind_list.add_item(str(k.get("name", "")))
 			kind_list.add_item("(random kind, for Generate)")
 		"attack-result":
-			var hit := bool(msg.get("hit", false))
-			var line := "%s > %s: %s" % [msg.get("attackerName", "?"), msg.get("targetName", "?"),
-				("hit %d, HP %d" % [int(msg.get("damage", 0)), int(msg.get("hp", 0))]) if hit else "miss"]
+			var line := "%s > %s: %s" % [_side_name(msg.get("attacker")), _side_name(msg.get("target")),
+				("hit %d, HP %d" % [int(msg.get("damage", 0)), int(msg.get("hp", 0))]) if bool(msg.get("hit", false)) else "no hit"]
 			_log(str(msg.get("scene", loaded_scene)), line, str(msg.get("attackId", "")))
 		"attack-undone":
 			var aid := str(msg.get("attackId", ""))
@@ -3914,7 +3913,7 @@ var can_defend := true         # the game system has rules for enemies' attacks 
 
 # Which rules the bot has for the world's game system (from main).
 func set_rules(rule_names: Array) -> void:
-	can_defend = rule_names.has("defend")
+	can_defend = rule_names.has("attack")
 	if attack_button != null:
 		attack_button.visible = can_defend
 	for rule in rule_buttons:
@@ -4129,11 +4128,15 @@ func _can_edit_enemies(ask_name := false) -> bool:
 	return true
 
 
-# A line for a scene's attack list (the last 12 are kept).
+func _side_name(side) -> String:
+	return str(side.get("name", "?")) if side is Dictionary else "?"
+
+
+# A line for a scene's attack list (the last 40 are kept).
 func _log(scene: String, text: String, attack_id := "") -> void:
 	var list: Array = logs.get_or_add(scene, [])
 	list.append([text, attack_id])
-	if list.size() > 12:
+	if list.size() > 40:
 		list.pop_front()
 	if scene == loaded_scene:
 		_show_log()

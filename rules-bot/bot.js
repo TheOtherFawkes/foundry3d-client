@@ -229,7 +229,7 @@ const library = new Library(config.foundryUrl, (arg) => foundryLong(F.uploadLibr
 
 // Things that happen in a scene: each says which one, so a client looking at
 // another scene leaves it out (client/main.gd SCENE_ONLY).
-const SCENE_EVENTS = new Set(["path", "enemy-path", "teleport", "attack-result", "enemy-attack-result", "door-state", "door-states",
+const SCENE_EVENTS = new Set(["path", "enemy-path", "teleport", "attack-result", "rolls", "waiting", "door-state", "door-states",
   "use-spots", "loot", "world-props", "world-prop", "prop-move", "prop-moves",
   "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]);
 
@@ -298,7 +298,7 @@ function lightInfo(raw, attackerVision, targetVision, lighting) {
   };
 }
 const MAX_ENEMIES_PER_REQUEST = 50;
-const attackLog = new Map(); // attack id -> { targetId, hpBefore, attacker, targetName }
+const attackLog = new Map(); // attack id -> { target (ref), damage, attacker, targetName, userId, turnId, flowId }
 let nextAttackId = 1;
 
 // Players send their path 5 times a second; their token in Foundry is written at
@@ -594,6 +594,7 @@ async function sendSceneState(to, sc) {
   send(useSpotsMessage(to, sc));
   send(lootMessage(to, sc.name, await lootOf(sc.name).catch(() => [])));
   send(turnStateMessage(to, sc.name));
+  send(flows.waitingMessage(to, sc.name));
 }
 
 function loadSceneMessage(to) {
@@ -1160,6 +1161,8 @@ async function joinPlayer(from, replyType) {
     send(turnStateMessage(from, j.scene));
   }
   if (played) send({ to: from, type: "away-notice", text: "The GM played your character while you were away. You control it again." });
+  flows.forget(from); // a question that waited for them comes (again)
+  flows.refresh();
 }
 
 const leftEarly = new Set(); // users who left while their join was still running
@@ -1248,6 +1251,8 @@ async function handle(from, msg) {
           send({ to: from, type: "joined", role: "dm", name: info.name }); // what goes on in a scene comes with "scene-view"
           send({ to: from, type: "looks", list: [...sessions].map(([userId, s]) => ({ userId, look: s.look || null })) });
           send({ to: from, type: "turn-state", active: false });
+          flows.forget(from);
+          flows.refresh();
           await sendEyes(from).catch((e) => console.warn("Could not read the eye heights: " + e.message));
           break;
         }
@@ -1536,50 +1541,38 @@ async function handle(from, msg) {
       case "attack": {
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
-        if (s.enemy) {
-          // A possessed enemy attacks a player the enemy way (the player defends).
-          if (!mayAct(from)) throw new Error("Wait for your turn.");
+        if (!mayAct(from)) throw new Error("Wait for your turn.");
+        if (s.enemy && msg.targetUserId) {
+          // A possessed enemy attacks a player the enemy way.
           const notes = [];
           const at = s.at || { x: 0, z: 0 };
           await enemyAttack(stateNow(s.scene), s.tokenId, s.character.name, { x: Math.round(at.x), z: Math.round(at.z) },
-            String(msg.targetUserId || ""), notes, msg.light);
+            String(msg.targetUserId || ""), notes, msg.light, from);
           if (notes.length) send({ to: from, type: "error", message: notes.join(" ") });
-          await broadcastPositions();
           break;
         }
-        const targetId = String(msg.targetId || "");
+        const target = await targetRef(s.scene, msg);
         const facing = Number(msg.facing);
-        if (!mayAct(from)) throw new Error("Wait for your turn.");
         const turn = turnIn(s.scene);
-        const turnPlayer = turn ? turn.player : null;
-        if (turnPlayer && turnPlayer.attacked) throw new Error("You already attacked this turn.");
-        if (turnPlayer) turnPlayer.attacked = true; // set first, so a second click can't slip in
-        let r;
-        try {
-          r = await foundry(F.attack, {
-            sceneId: s.sceneId,
-            actorId: s.actorId,
-            targetId,
-            itemId: String(msg.itemId || ""),
-            facing: Number.isFinite(facing) ? Math.round(facing * 100) / 100 : null,
-            light: lightInfo(msg.light, s.vision, await foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: targetId }).catch(() => null), stateNow(s.scene).lighting),
-          });
-        } catch (e) {
-          if (turnPlayer) turnPlayer.attacked = false; // no roll was made: keep the attack
-          throw e;
-        }
-        const attackId = String(nextAttackId++);
-        attackLog.set(attackId, {
-          targetId, damage: r.hpBefore - r.hp, attacker: s.character.name, targetName: r.targetName,
-          userId: s.ownerId || from, // whose character attacked (Play as: its player)
-          turnId: turn ? turn.turnId : null,
+        await startAttack({
+          scene: s.scene, by: from, itemId: String(msg.itemId || ""), light: msg.light, target,
+          attacker: s.enemy ? enemyRef(s.tokenId, s.character.name) : playerRef(s.ownerId || from),
+          turnPlayer: turn ? turn.player || turn.enemy : null,
+          face: target.enemy && Number.isFinite(facing) ? [{ tokenId: target.tokenId, rot: Math.round(facing * 100) / 100 }] : [],
         });
-        if (attackLog.size > 50) attackLog.delete(attackLog.keys().next().value);
-        console.log(`${s.character.name} attacks ${r.targetName}: ${r.hit ? "hit for " + r.damage : "miss"}`);
-        send({ to: "all", type: "attack-result", scene: s.scene, attackId, attackerId: s.ownerId || from, attackerName: s.character.name, ...r });
-        // Their sheet: the attack may have used up ammo.
-        const sheet = await foundry(F.sheetData, { actorId: s.actorId }).catch(() => null);
-        if (sheet) for (const to of new Set([from, s.ownerId || from])) send({ to, type: "sheet", sheet });
+        break;
+      }
+      case "prompt-answer": {
+        await flows.answer(from, Number(msg.id), Number(msg.step), String(msg.choice || ""));
+        break;
+      }
+      case "flow-cancel": {
+        // The GM calls off an attack (or another roll) that waits for somebody.
+        requireDm(from);
+        const flow = flows.cancel(Number(msg.id));
+        if (!flow) break;
+        const who = (flow.refs.attacker || flow.refs.target).name;
+        flows.tell(flow, [{ who: "target", text: flow.refs.attacker ? `The GM called off ${who}'s attack.` : `The GM called off ${who}'s roll.`, good: true }]);
         break;
       }
       case "torch": {
@@ -1668,6 +1661,7 @@ async function handle(from, msg) {
           if (sheet) send({ to: from, type: "sheet", sheet });
         }
         send({ to: from, type: "sheet-result", text: result.text });
+        if (!s.enemy && Number.isFinite(result.hp)) await afterHurt(s.ownerId || from, result.before, result.hp);
         break;
       }
       case "turn-start": {
@@ -1744,6 +1738,7 @@ async function handle(from, msg) {
           }
           p.lootTaken = [];
           for (const scene of back) await lootChanged(scene);
+          for (const f of flows.list()) if (f.refs.attacker?.userId === uid && f.extra.turnId === turn.turnId) flows.cancel(f.id);
           // Attacks of this turn are undone already: the DM can't undo them again.
           for (const [id, a] of [...attackLog]) {
             if (a.userId === uid && a.turnId === turn.turnId) attackLog.delete(id);
@@ -1812,6 +1807,7 @@ async function handle(from, msg) {
           warning: owner && !owner.away ? `${p.character.name}'s player is in the game too: both of you control this character.` : "",
         });
         await sendSceneState(from, sc);
+        flows.refresh(); // its questions come to the GM now
         break;
       }
       case "player-remove": {
@@ -1829,6 +1825,7 @@ async function handle(from, msg) {
         const turn = turnIn(s.scene);
         const theirs = !!(turn && turn.player && turn.player.userId === uid);
         sessions.delete(uid);
+        for (const f of flows.list()) if ([f.refs.attacker, f.refs.target].some((r) => r?.userId === uid)) flows.cancel(f.id);
         pendingMoves.delete(uid);
         teleportedAt.delete(uid);
         stateNow(s.scene).zones.delete(playerKey(uid));
@@ -2388,14 +2385,11 @@ async function handle(from, msg) {
         requireDm(from);
         const a = attackLog.get(String(msg.attackId || ""));
         if (!a) throw new Error("That attack is too old to undo.");
-        if (a.kind === "player") {
-          await foundry(F.actorAdjustHp, { actorId: a.actorId, delta: a.damage });
-          for (const [uid, s] of sessions) {
-            if (s.actorId !== a.actorId) continue;
-            const sheet = await foundry(F.sheetData, { actorId: s.actorId }).catch(() => null);
-            if (sheet) send({ to: uid, type: "sheet", sheet });
-          }
-        } else await foundry(F.enemyAdjustHp, { sceneId: syncSceneId, id: a.targetId, delta: a.damage });
+        for (const f of flows.list()) if (f.after === a.flowId) flows.cancel(f.id); // what followed from it, such as a Broken roll
+        if (a.target.userId) {
+          await foundry(F.actorAdjustHp, { actorId: a.target.actorId, delta: a.damage });
+          await sendSheets(a.target.userId);
+        } else await foundry(F.enemyAdjustHp, { sceneId: syncSceneId, id: a.target.tokenId, delta: a.damage });
         attackLog.delete(String(msg.attackId));
         await foundry(
           ({ text }) => ChatMessage.create({ content: `<p>${text}</p>` }),
@@ -2528,6 +2522,7 @@ function endPossession(gm, reason) {
   possessed.delete(gm);
   pendingMoves.delete(gm);
   send({ to: gm, type: "unpossessed", reason });
+  flows.refresh();
 }
 
 function shownEnemies(name = shownName()) {
@@ -2632,7 +2627,7 @@ async function runEnemyOrder(sc, order, positions, notes) {
   if (order.attack) await enemyAttack(sc, id, e.name, { x, z }, String(order.attack), notes, order.light);
 }
 
-async function enemyAttack(sc, id, name, at, targetUserId, notes, rawLight) {
+async function enemyAttack(sc, id, name, at, targetUserId, notes, rawLight, by) {
   const turn = turnIn(sc.name);
   const s = sessions.get(targetUserId);
   if (!s) { notes.push("That player has left."); return; }
@@ -2648,29 +2643,108 @@ async function enemyAttack(sc, id, name, at, targetUserId, notes, rawLight) {
     notes.push(name + " is too far away to attack " + s.character.name + ".");
     return;
   }
-  const mine = turn && turn.enemy && turn.enemy.id === id ? turn.enemy : null;
-  if (mine) mine.attacked = true; // set first, so a second order can't slip in
-  const facing = Math.round(Math.atan2(-(pos.x - at.x), -(pos.z - at.z)) * 100) / 100;
-  let r;
   try {
-    // Light from the attacker's side; the rules turn it round for the defender.
-    const info = lightInfo(rawLight, await foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: id }).catch(() => null), s.vision, sc.lighting);
-    r = await foundry(F.enemyAttack, { sceneId: syncSceneId, enemyId: id, actorId: s.actorId, facing, light: info });
+    await startAttack({
+      scene: sc.name, by, itemId: "", light: rawLight, attacker: enemyRef(id, name), target: playerRef(targetUserId),
+      turnPlayer: turn && turn.enemy && turn.enemy.id === id ? turn.enemy : null,
+      face: [{ tokenId: id, rot: Math.round(Math.atan2(-(pos.x - at.x), -(pos.z - at.z)) * 100) / 100 }],
+    });
   } catch (e) {
-    if (mine) mine.attacked = false; // no roll was made
     notes.push(name + " couldn't attack: " + e.message);
-    return;
   }
-  const attackId = String(nextAttackId++);
-  attackLog.set(attackId, {
-    kind: "player", actorId: s.actorId, damage: r.hpBefore - r.hp, attacker: r.attackerName,
-    targetName: r.targetName, turnId: turn ? turn.turnId : null,
-  });
-  if (attackLog.size > 50) attackLog.delete(attackLog.keys().next().value);
-  console.log(`${r.attackerName} attacks ${r.targetName}: ${r.hit ? "hit for " + r.damage : "defended"}`);
-  send({ to: "all", type: "enemy-attack-result", scene: sc.name, attackId, enemyId: id, targetUserId, ...r });
-  const sheet = await foundry(F.sheetData, { actorId: s.actorId }).catch(() => null);
-  if (sheet) send({ to: targetUserId, type: "sheet", sheet });
+}
+
+// ---------- Attacks and other rolls in steps (flows.js) ----------
+
+const playerRef = (userId) => {
+  const s = sessions.get(userId);
+  if (!s) throw new Error("That player has left.");
+  return { key: "p:" + userId, userId, actorId: s.actorId, name: s.character.name };
+};
+const enemyRef = (tokenId, name) => ({ key: "e:" + tokenId, tokenId, sceneId: syncSceneId, enemy: true, name });
+
+// Whom a message is aimed at: a player's character (targetUserId) or a creature (targetId) of this scene.
+async function targetRef(scene, msg) {
+  if (msg.targetUserId) {
+    const ref = playerRef(String(msg.targetUserId));
+    if (sessions.get(ref.userId).scene !== scene) throw new Error(ref.name + " is in another scene.");
+    return ref;
+  }
+  const e = (await shownEnemies(scene)).find((en) => en.id === String(msg.targetId || ""));
+  if (!e) throw new Error("That character isn't in this scene.");
+  return enemyRef(e.id, e.name);
+}
+
+const flows = require("./flows.js")({
+  send, sessions, possessed, dms,
+  step: (arg) => foundry(F.flowStep, arg),
+  onStep: onFlowStep,
+  // Called off before anything was rolled: the attack isn't used up.
+  onEnd: (flow, r) => {
+    const t = flow.extra.turnPlayer;
+    if (r || flow.rolled || !t) return;
+    t.attacked = false;
+    broadcastTurn(flow.scene);
+  },
+});
+
+// Somebody attacks somebody. turnPlayer: whose turn it is in turn-based mode (one attack each turn).
+// Returns once the first question is out (or the attack is over); throws if it can't be made.
+async function startAttack({ scene, by, attacker, target, itemId, light, face, turnPlayer }) {
+  if (turnPlayer) {
+    if (turnPlayer.attacked) throw new Error(attacker.name + " already attacked this turn.");
+    turnPlayer.attacked = true; // set first, so a second click can't slip in
+  }
+  try {
+    const vision = async (ref) => (ref.userId ? sessions.get(ref.userId)?.vision
+      : foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: ref.tokenId }).catch(() => null));
+    await flows.begin({
+      kind: "attack", args: { itemId }, refs: { attacker, target }, scene, by, face,
+      light: lightInfo(light, await vision(attacker), await vision(target), stateNow(scene).lighting),
+      extra: { turnPlayer, turnId: turnIn(scene)?.turnId || null },
+    });
+  } catch (e) {
+    if (turnPlayer) turnPlayer.attacked = false; // no roll was made: keep the attack
+    throw e;
+  }
+  if (turnPlayer) broadcastTurn(scene);
+}
+
+// After every step: sheets change (Omens, ammo, HP), and an attack may be decided.
+async function onFlowStep(flow, r) {
+  const { attacker, target } = flow.refs;
+  if (r.result) {
+    const attackId = String(nextAttackId++);
+    attackLog.set(attackId, {
+      target, damage: r.result.hpBefore - r.result.hp, attacker: attacker.name, targetName: target.name,
+      userId: attacker.userId || "", turnId: flow.extra.turnId, flowId: flow.id,
+    });
+    if (attackLog.size > 50) attackLog.delete(attackLog.keys().next().value);
+    console.log(`${attacker.name} attacks ${target.name}: ${r.result.hit ? "hit for " + r.result.damage : "miss"}`);
+    const side = (ref) => ({ userId: ref.userId || "", id: ref.enemy ? ref.tokenId : "", name: ref.name });
+    send({ to: "all", type: "attack-result", scene: flow.scene, attackId, attacker: side(attacker), target: side(target), ...r.result });
+    broadcastPositions();
+  }
+  for (const uid of new Set([attacker?.userId, target?.userId].filter(Boolean))) await sendSheets(uid);
+}
+
+// A character's sheet, fresh, to its player and to a GM who plays it.
+async function sendSheets(userId) {
+  const s = sessions.get(userId);
+  const sheet = s && (await foundry(F.sheetData, { actorId: s.actorId }).catch(() => null));
+  if (!sheet) return;
+  if (!s.away) send({ to: userId, type: "sheet", sheet });
+  for (const [gm, p] of possessed) if (p.ownerId === userId) send({ to: gm, type: "sheet", sheet });
+}
+
+// A player's character lost HP some other way (a trap, the sheet): the rules may ask for a roll.
+async function afterHurt(userId, before, hp) {
+  const s = sessions.get(userId);
+  const r = s && hp < before ? await foundry(F.hurt, { actorId: s.actorId, before, hp }) : null;
+  if (!r) return;
+  const refs = { target: playerRef(userId) };
+  if (r.shows) flows.tell({ refs, scene: s.scene }, r.shows);
+  if (r.flow) await flows.begin({ kind: r.flow.kind, state: r.flow, refs, scene: s.scene });
 }
 
 // Read whose turn it is from Foundry and set it up. Skips dead enemies and
@@ -3040,6 +3114,7 @@ async function runAction(a, ctx) {
       }
       const at = whereNow(ctx);
       send({ to: "all", type: "trigger-hp", scene: sc.name, userId: who.userId || "", id: who.id || "", x: at.x, z: at.z, amount: sign * r.amount, hp: r.hp, maxHp: r.maxHp });
+      if (who.kind === "player") await afterHurt(who.userId, r.before, r.hp);
       await broadcastPositions();
       break;
     }
@@ -3284,10 +3359,12 @@ function onUserConnection(userId, connected) {
   if (playing) pendingMoves.delete(userId);
   possessed.delete(userId);
   if (joining.has(userId)) leftEarly.add(userId);
+  flows.forget(userId);
   const s = sessions.get(userId);
+  if (s) s.away = true;
+  flows.refresh();
   if (!s) return;
   queues.delete(userId);
-  s.away = true;
   console.log(s.character.name + " disconnected.");
   broadcastPositions();
   const turn = turnIn(s.scene);

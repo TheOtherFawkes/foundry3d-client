@@ -677,26 +677,6 @@ async function enemyAdjustHp({ sceneId, id, delta }) {
   return { id, hp: value, maxHp: max, dead: value <= 0 };
 }
 
-// An enemy attacks a player: the game system's own rules (systems/<id>/rules.js) roll it.
-async function enemyAttack({ sceneId, enemyId, actorId, facing, light }) {
-  const rules = globalThis.foundry3dRules;
-  if (!rules?.defend) throw new Error("There are no attack rules for this game system.");
-  const t = game.scenes.get(sceneId)?.tokens.get(enemyId);
-  if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
-  const actor = game.actors.get(actorId);
-  if (!actor) throw new Error("Character not found in Foundry.");
-  // Light: the bot worked out who is lit and who sees whom (from the 3D scene), the
-  // rules what that changes. Foundry modules may read or change it in this hook;
-  // it is also kept on the chat message as flags.foundry3d.light.
-  if (light && typeof light === "object") {
-    rules.light?.(light, "enemyAttack");
-    try { Hooks.callAll("foundry3d.lightCheck", "enemyAttack", light); } catch (e) { console.warn("foundry3d.lightCheck hook failed", e); }
-  }
-  const r = await rules.defend({ actor, attacker: t.actor, attackerName: t.name, light });
-  if (Number.isFinite(facing)) await t.update({ "flags.foundry3d.rot": facing });
-  return { attackerName: t.name, targetName: actor.name, ...r };
-}
-
 async function actorAdjustHp({ actorId, delta }) {
   const actor = game.actors.get(actorId);
   if (!actor) throw new Error("Character not found in Foundry.");
@@ -786,23 +766,46 @@ async function enemySetHeight({ sceneId, id, h }) {
   return true;
 }
 
-// ---------- Attacks ----------
+// ---------- Rolls in steps (systems/README.md, "Flows") ----------
 
-// A player attacks an enemy: the game system's own rules (systems/<id>/rules.js) roll it.
-async function attack({ sceneId, actorId, targetId, itemId, facing, light }) {
+// One step of a flow of the game system's rules: its start (kind + args) or on from
+// an answer (state + choice). attacker / target: { actorId, sceneId, tokenId, enemy, name }.
+// face: [{ tokenId, rot }], creatures that turn to the other one.
+async function flowStep({ kind, args, state, choice, attacker, target, face, light }) {
   const rules = globalThis.foundry3dRules;
-  if (!rules?.attack) throw new Error("There are no attack rules for this game system.");
-  const actor = game.actors.get(actorId);
-  if (!actor) throw new Error("Character not found in Foundry.");
-  const target = game.scenes.get(sceneId)?.tokens.get(targetId);
-  if (!target || !target.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
-  if (light && typeof light === "object") { // see enemyAttack
-    rules.light?.(light, "attack");
-    try { Hooks.callAll("foundry3d.lightCheck", "attack", light); } catch (e) { console.warn("foundry3d.lightCheck hook failed", e); }
+  const actorOf = (r) => {
+    if (!r) return null;
+    const token = r.enemy ? game.scenes.get(r.sceneId)?.tokens.get(r.tokenId) : null;
+    const actor = r.enemy ? (token?.flags?.foundry3d?.enemy ? token.actor : null) : game.actors.get(r.actorId);
+    if (!actor) throw new Error(`${r.name || "That character"} is no longer in Foundry.`);
+    return actor;
+  };
+  const a = actorOf(attacker), t = actorOf(target);
+  if (!state) {
+    if (typeof rules?.[kind] !== "function" || !rules.flow) throw new Error("There are no such rules for this game system.");
+    // Light: the bot worked out who is lit and who sees whom (from the 3D scene), the
+    // rules what that changes. Foundry modules may read or change it in this hook;
+    // it is also kept on the chat message as flags.foundry3d.light.
+    const lights = {};
+    for (const k of light ? rules.lightKinds?.({ attacker: a, target: t }) || [kind] : []) {
+      const info = lights[k] = foundry.utils.deepClone(light);
+      rules.light?.(info, k);
+      try { Hooks.callAll("foundry3d.lightCheck", k, info); } catch (e) { console.warn("foundry3d.lightCheck hook failed", e); }
+    }
+    state = rules[kind]({ ...args, attacker: a, target: t, light: lights });
+    for (const f of face || []) {
+      const token = game.scenes.get((attacker?.enemy ? attacker : target).sceneId)?.tokens.get(f.tokenId);
+      if (token && Number.isFinite(f.rot)) await token.update({ "flags.foundry3d.rot": f.rot });
+    }
   }
-  const r = await rules.attack({ actor, itemId, target: target.actor, targetName: target.name, light });
-  if (Number.isFinite(facing)) await target.update({ "flags.foundry3d.rot": facing });
-  return { targetId, targetName: target.name, ...r };
+  const names = { attacker: attacker?.name || a?.name || "", target: target?.name || t?.name || "" };
+  return rules.flow({ state, choice: choice || null, attacker: a, target: t, names });
+}
+
+// A character lost hit points outside a flow: what the rules make of it (or null).
+async function hurt({ actorId, before, hp }) {
+  const actor = game.actors.get(actorId);
+  return (actor && globalThis.foundry3dRules?.hurt?.({ actor, before, hp })) || null;
 }
 
 // ---------- Turn-based mode (Foundry's combat tracker keeps the order) ----------
@@ -1091,9 +1094,11 @@ async function sheetAction({ actorId, sceneId, tokenId, action }) {
     case "hp": {
       const d = Math.sign(Number(action.delta) || 0);
       const max = Number(actor.system?.hp?.max ?? 0);
-      const v = Math.max(0, Math.min(Number(actor.system?.hp?.value ?? 0) + d, Math.max(max, 0)));
+      const before = Number(actor.system?.hp?.value ?? 0);
+      const low = globalThis.foundry3dRules?.lowestHp?.({ actor }) ?? 0;
+      const v = Math.max(low, Math.min(before + d, Math.max(max, 0)));
       await actor.update({ "system.hp.value": v });
-      return { text: `HP ${v}/${max}.` };
+      return { text: `HP ${v}/${max}.`, before, hp: v };
     }
     default:
       throw new Error("Unknown sheet button: " + kind);
@@ -1354,13 +1359,14 @@ async function triggerHp({ actorId, sceneId, tokenId, dice, sign, label }) {
   const amount = Math.max(0, Math.round(roll.total));
   const max = Number(actor.system?.hp?.max ?? 0);
   const hp = Number(actor.system?.hp?.value ?? 0);
-  const value = Math.max(0, Math.min(hp + sign * amount, Math.max(max, hp)));
+  const low = globalThis.foundry3dRules?.lowestHp?.({ actor }) ?? 0;
+  const value = Math.max(low, Math.min(hp + sign * amount, Math.max(max, hp)));
   await actor.update({ "system.hp.value": value });
   await roll.toMessage({
     speaker: ChatMessage.getSpeaker({ actor }),
     flavor: `${label}: ${actor.name} ${sign < 0 ? "takes" : "regains"} ${amount} HP (now ${value}/${max}).`,
   });
-  return { amount, hp: value, maxHp: max, dead: value <= 0 };
+  return { amount, before: hp, hp: value, maxHp: max, dead: value <= 0 };
 }
 
 // GIVE "Item" from a trigger: the world's own item with that name, else one from
@@ -1678,7 +1684,8 @@ module.exports = {
   deleteScene,
   enemySetHp,
   enemyAdjustHp,
-  attack,
+  flowStep,
+  hurt,
   combatStart,
   combatState,
   combatNext,
@@ -1724,7 +1731,6 @@ module.exports = {
   setMacros,
   actorAbilities,
   macroChat,
-  enemyAttack,
   actorAdjustHp,
   enemySheet,
   runRule,

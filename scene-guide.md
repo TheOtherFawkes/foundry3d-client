@@ -33,11 +33,11 @@ Disconnected characters stay where they stand in the 3D scene, marked "(disconne
 
 ## What happens on an attack
 
-1. A player clicks a target in 3D.
-2. The rules bot calls the game system's attack roll.
-3. Foundry rolls by the system's rules.
-4. The DM sees the result and can override it.
-5. The 3D client animates the result.
+1. A player clicks a target and presses a weapon's Attack button, or the GM right-clicks a player with an enemy selected.
+2. An attacked player is asked to roll: first to dodge, then, if hit, for their armor. At exactly 0 HP they are asked for the Broken roll. With Omens left, each question also offers what an Omen can do there. There is no time limit.
+3. The dice are rolled in Foundry by the system's rules, and show up in its chat and on the screen of everyone in the scene.
+4. Everyone sees who the game waits for. The GM can call the attack off, or play a disconnected player's character (Play as) and answer for it.
+5. The 3D client animates the result. The DM can undo it in the Enemies panel.
 
 ## Movement and scenes
 

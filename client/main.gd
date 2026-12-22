@@ -20,6 +20,7 @@ const LookEditor := preload("res://look_editor.gd")
 const MacroEditor := preload("res://macro_editor.gd")
 const SheetImport := preload("res://sheet_import.gd")
 const CharCreator := preload("res://char_creator.gd")
+const RollPrompt := preload("res://roll_prompt.gd")
 const CustomModels := preload("res://custom_models.gd")
 const AssetCache := preload("res://asset_cache.gd")
 const STALL_SHOWN := 5.0              # Downloads panel: seconds without data before it says Stalled
@@ -82,6 +83,7 @@ var macro_editor               # M: the player's macros (macro_editor.gd)
 var sheet_import               # "Import sheet..." on the sheet (sheet_import.gd)
 var char_creator               # "Characters..." in the Character panel (char_creator.gd)
 var chars_button: Button
+var roll_prompt                # rolls the rules ask somebody for, and everyone's latest rolls (roll_prompt.gd)
 var models                     # imported, auto-rigged character models (custom_models.gd)
 var assets                     # asset library files from Foundry (asset_cache.gd)
 var scene_wait := ""           # the scene waiting for its library files, if any
@@ -158,7 +160,7 @@ const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatur
 # These need the finished scene: they wait and are handled when it is shown.
 const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "scene-patch"]
 # These happen in one scene: left out while this screen shows another one (_other_scene).
-const SCENE_ONLY := ["turn-state", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states",
+const SCENE_ONLY := ["turn-state", "attack-result", "rolls", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
 	"trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]
 var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
@@ -293,6 +295,11 @@ func _ready() -> void:
 	char_creator = CharCreator.new()
 	char_creator.send = _send
 	add_child(char_creator)
+	roll_prompt = RollPrompt.new()
+	roll_prompt.send = _send
+	roll_prompt.is_gm = func(): return is_dm
+	roll_prompt.playing = _playing
+	add_child(roll_prompt)
 	assets = AssetCache.new()
 	assets.send = _send
 	add_child(assets)
@@ -925,6 +932,7 @@ func _leave_game(message: String) -> void:
 	possess_owner = ""
 	gm_return_button.visible = false
 	dm.deactivate()
+	roll_prompt.reset()
 	view.clear()
 	scene_label.text = ""
 	if scene_request != null:
@@ -1225,6 +1233,11 @@ func _on_module_message(msg: Dictionary) -> void:
 		"attack-result":
 			if joined:
 				_on_attack_result(msg)
+		"prompt", "prompt-done", "waiting", "rolls":
+			if joined:
+				roll_prompt.on_message(msg)
+				if is_dm:
+					dm.on_message(msg)
 		"attack-undone":
 			if is_dm:
 				dm.on_message(msg)
@@ -1309,9 +1322,6 @@ func _on_module_message(msg: Dictionary) -> void:
 					if q is Array and q.size() >= 2 and (q[0] is float or q[0] is int) and (q[1] is float or q[1] is int):
 						path.append(Vector3(float(q[0]), 0, float(q[1])))
 				en["path"] = path
-		"enemy-attack-result":
-			if joined:
-				_on_enemy_attack(msg)
 		"look":
 			if joined:
 				_set_look(str(msg.get("userId", "")), msg.get("look"))
@@ -1430,6 +1440,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			waiting_for_bot = -1.0
 			attack_wait = minf(attack_wait, ATTACK_COOLDOWN)
 			turn_waiting = false
+			roll_prompt.on_error()
 			if load_state == "run" and load_step == "wait":
 				_load_fail(str(msg.get("message", "unknown")))
 			var text := "Error: " + str(msg.get("message", "unknown"))
@@ -2625,6 +2636,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			preview_zoom = clampf(preview_zoom * (0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1), 0.3, 3.0)  # wheel: zoom
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
+		if roll_prompt.handle_event(event):
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("look"):
 			_open_look_editor()
 			get_viewport().set_input_as_handled()
@@ -2914,131 +2928,109 @@ func light_pair(a: Vector3, b: Vector3) -> Dictionary:
 		"los": not view.blocks_line(a, b), "dist": snappedf(Vector2(a.x, a.z).distance_to(Vector2(b.x, b.z)), 0.01)}
 
 
+# A side of an attack ({userId, id, name}): is it the character this screen plays?
+func _is_me(side: Dictionary) -> bool:
+	if possessing:
+		return str(side.get("id", "")) == possess_id if possess_enemy else str(side.get("userId", "")) == possess_owner
+	return not is_dm and str(side.get("userId", "")) == link.user_id and link.user_id != ""
+
+
+# Its body in the scene, or null (our own one in first person has none there).
+func _body_of(side: Dictionary) -> Avatar:
+	if str(side.get("userId", "")) != "":
+		return others[side["userId"]]["node"] if others.has(side["userId"]) else null
+	var en = enemies.get(str(side.get("id", "")))
+	return en["node"] if en is Dictionary else null
+
+
+# An attack is decided, whoever attacked whom: swing or shoot, then the target reacts.
 func _on_attack_result(msg: Dictionary) -> void:
-	var target_id := str(msg.get("targetId", ""))
-	var attacker_id := str(msg.get("attackerId", ""))
+	if is_dm:
+		dm.on_message(msg)
+	var a: Dictionary = msg["attacker"] if msg.get("attacker") is Dictionary else {}
+	var t: Dictionary = msg["target"] if msg.get("target") is Dictionary else {}
+	var i_attack := _is_me(a)
+	var i_am_hit := _is_me(t)
+	var a_node := _body_of(a)
+	var t_node := _body_of(t)
 	var hit := bool(msg.get("hit", false))
 	var dead := bool(msg.get("dead", false))
 	var damage := int(msg.get("damage", 0))
 	var ranged := bool(msg.get("ranged", false))
-	var en = enemies.get(target_id)
-	var attacker_pos = null      # where the attacker stands
-	var launch = null            # where a projectile starts
+	var swing := "1H_Ranged_Shoot" if ranged else "1H_Melee_Attack_Chop"
+	var outcome := str(msg.get("outcome", "Hit" if hit else "Miss"))  # the game system's own words
+	if hit:
+		outcome += "\n%d damage" % damage
+	if i_attack:
+		attack_wait = ATTACK_COOLDOWN
+		roll_label.text = "Attack %s%s: %d vs DR %d\n%s%s" % [t.get("name", "?"),
+			" with " + str(msg["weapon"]) if str(msg.get("weapon", "")) != "" else "", int(msg.get("total", 0)),
+			int(msg.get("dr", 0)), outcome, ("\n%s is dead!" % t.get("name", "")) if dead else ""]
+	elif i_am_hit:
+		roll_label.text = "%s attacks you: %d vs DR %d\n%s%s" % [a.get("name", "?"), int(msg.get("total", 0)),
+			int(msg.get("dr", 0)), outcome, " (HP %d)" % int(msg.get("hp", 0)) if hit else ""]
+	var from = token.position if i_attack else a_node.position if a_node != null else null
+	var to = token.position if i_am_hit else t_node.position if t_node != null else null
 	var windup := 0.3            # time for the attack animation to swing or shoot
-	# Ours: our own character, or the character the GM plays (Play as).
-	if attacker_id == link.user_id or (possessing and not possess_enemy and attacker_id == possess_owner):
-		attacker_pos = token.position
+	var launch = null            # where a projectile starts
+	# Whoever stands in the scene faces the other one.
+	if from is Vector3 and to is Vector3 and from.distance_to(to) > 0.01:
+		var d: Vector3 = to - from
+		for pair in [[a, d], [t, -d]]:
+			var en = enemies.get(str(pair[0].get("id", "")))
+			if en is Dictionary:
+				en["rot"] = atan2(-pair[1].x, -pair[1].z)
+		if not i_attack and str(a.get("userId", "")) != "":
+			a_node.rotation.y = atan2(-d.x, -d.z)
+		launch = from + Vector3(0, 0.6, 0) + Vector3(d.x, 0, d.z).normalized() * 0.25
+	if i_attack:
 		# First person: from just below and right of our eyes.
 		launch = camera.global_position + camera.global_transform.basis * Vector3(0.15, -0.2, -0.3)
 		windup = 0.05
-		_play_mine("1H_Ranged_Shoot" if ranged else "1H_Melee_Attack_Chop")
-		attack_wait = ATTACK_COOLDOWN
-		if turn_active and my_turn:
-			turn_attacked = true
-			_update_turn_label()
-		var outcome := str(msg.get("outcome", "Hit" if hit else "Miss"))  # the game system's own words
-		if hit:
-			outcome += "\n%d damage" % damage
-		roll_label.text = "Attack %s with %s: %d vs DR %d\n%s%s" % [
-			msg.get("targetName", "?"), msg.get("weapon", "?"), int(msg.get("total", 0)),
-			int(msg.get("dr", 12)), outcome, ("\n%s is dead!" % msg.get("targetName", "")) if dead else ""]
-	elif others.has(attacker_id):
-		var o: Dictionary = others[attacker_id]
-		var node: Node3D = o["node"]
-		attacker_pos = node.position
-		launch = node.position + Vector3(0, 0.6, 0) + Vector3(0, 0, -0.25).rotated(Vector3.UP, node.rotation.y)
-		if en is Dictionary:
-			var d: Vector3 = (en["node"] as Node3D).position - node.position
-			node.rotation.y = atan2(-d.x, -d.z)
-			launch = node.position + Vector3(0, 0.6, 0) + Vector3(d.x, 0, d.z).normalized() * 0.25
-		node.play_action("1H_Ranged_Shoot" if ranged else "1H_Melee_Attack_Chop")
-	if is_dm:
-		dm.on_message(msg)
-	if not en is Dictionary:
-		return
-	# The new HP and facing count at once; the enemy reacts when the blow lands.
-	var enode: Node3D = en["node"]
-	if attacker_pos is Vector3:
-		var d2: Vector3 = attacker_pos - enode.position
-		en["rot"] = atan2(-d2.x, -d2.z)
-	en["hp"] = int(msg.get("hp", en["hp"]))
-	en["dead"] = dead
-	_label_enemy(en)
-	en["pending"] = int(en.get("pending", 0)) + 1
+	_act(a_node, i_attack, swing)
+	# The new HP counts at once; the target reacts when the blow lands.
+	var hurt_en = enemies.get(str(t.get("id", "")))
+	if hurt_en is Dictionary:
+		hurt_en["hp"] = int(msg.get("hp", hurt_en["hp"]))
+		hurt_en["dead"] = dead
+		_label_enemy(hurt_en)
+		hurt_en["pending"] = int(hurt_en.get("pending", 0)) + 1
 	var react := func():
-		en["pending"] = maxi(int(en.get("pending", 0)) - 1, 0)
-		if not is_instance_valid(enode):
+		if hurt_en is Dictionary:
+			hurt_en["pending"] = maxi(int(hurt_en.get("pending", 0)) - 1, 0)
+		var at = token.position if i_am_hit else to
+		if is_instance_valid(t_node):
+			at = t_node.position
+		if not at is Vector3:
 			return
-		var chest := enode.position + Vector3(0, 0.55, 0)
-		if dead:
-			enode.set_dead(true, false)
-		elif hit and damage > 0:
-			enode.play_action("Hit_A")
+		if hurt_en is Dictionary and dead:
+			if is_instance_valid(t_node):
+				t_node.set_dead(true, false)
 		else:
-			enode.play_action("Block")
-		Effects.burst(self, chest, "blood" if hit and damage > 0 else "dust")
-		var text := "Miss"
+			_act(t_node, i_am_hit, "Hit_A" if hit and damage > 0 else "Block")
+		Effects.burst(self, at + Vector3(0, 0.55, 0), "blood" if hit and damage > 0 else "dust")
+		if i_am_hit:
+			return
+		var text := "Miss" if str(t.get("userId", "")) == "" else "Defended"
 		if hit:
 			text = ("CRIT -%d" if bool(msg.get("crit", false)) else "-%d") % damage
-		_float_text(enode.position + Vector3(0, 1.4, 0), text,
+		_float_text(at + Vector3(0, 1.4, 0), text,
 			Color(1, 0.3, 0.25) if hit and damage > 0 else Color(0.85, 0.85, 0.85))
 	await get_tree().create_timer(windup).timeout
-	if not is_instance_valid(enode):
-		en["pending"] = maxi(int(en.get("pending", 0)) - 1, 0)
-		return
-	if ranged and launch is Vector3:
-		Effects.shoot(self, launch, enode.position + Vector3(0, 0.55, 0),
+	if ranged and launch is Vector3 and to is Vector3:
+		Effects.shoot(self, launch, to + Vector3(0, 0.55, 0),
 			Effects.projectile_for(str(msg.get("weapon", ""))), hit, react)
 	else:
 		react.call()
 
 
-# An enemy attacked a player (the DM's order). The player defended or got hurt.
-func _on_enemy_attack(msg: Dictionary) -> void:
-	if is_dm:
-		dm.on_message(msg)
-	if possessing and str(msg.get("enemyId", "")) == possess_id:
-		# Our own attack, as the enemy the GM plays.
-		attack_wait = ATTACK_COOLDOWN
-		if turn_active and my_turn:
-			turn_attacked = true
-			_update_turn_label()
-		roll_label.text = "Attack %s: %s" % [msg.get("targetName", "?"),
-			("hit, %d damage (HP %d)" % [int(msg.get("damage", 0)), int(msg.get("hp", 0))]) if bool(msg.get("hit", false)) else "they defend"]
-	var en = enemies.get(str(msg.get("enemyId", "")))
-	var uid := str(msg.get("targetUserId", ""))
-	var target_pos = null
-	var target_node: Node3D = null
-	if uid == link.user_id:
-		target_pos = token.position
-	elif others.has(uid):
-		target_node = others[uid]["node"]
-		target_pos = target_node.position
-	var hit := bool(msg.get("hit", false))
-	var damage := int(msg.get("damage", 0))
-	if en is Dictionary and target_pos is Vector3:
-		var enode: Node3D = en["node"]
-		var d: Vector3 = target_pos - enode.position
-		en["rot"] = atan2(-d.x, -d.z)
-		enode.play_action("1H_Melee_Attack_Chop")
-	if uid == link.user_id:
-		var outcome := str(msg.get("outcome", "Hit" if hit else "Defended"))  # the game system's own words
-		if hit:
-			outcome += "\n%d damage (HP %d)" % [damage, int(msg.get("hp", 0))]
-		roll_label.text = "%s attacks you!\nDefence %d vs DR %d: %s" % [
-			msg.get("attackerName", "?"), int(msg.get("defend", 0)), int(msg.get("dr", 12)), outcome]
-	await get_tree().create_timer(0.3).timeout
-	if not target_pos is Vector3:
-		return
-	if target_node != null and is_instance_valid(target_node):
-		target_pos = target_node.position
-		target_node.play_action("Hit_A" if hit and damage > 0 else "Block")
-	elif uid == link.user_id and not is_dm:
-		_play_mine("Hit_A" if hit and damage > 0 else "Block")
-	Effects.burst(self, target_pos + Vector3(0, 0.55, 0), "blood" if hit and damage > 0 else "dust")
-	if uid != link.user_id:
-		_float_text(target_pos + Vector3(0, 1.4, 0), ("-%d" % damage) if hit else "Defended",
-			Color(1, 0.3, 0.25) if hit and damage > 0 else Color(0.85, 0.85, 0.85))
+# A one-off animation of somebody. A GM who plays them sees it through their body in
+# the scene (_update_body copies it); a player's own body has no other.
+func _act(node, mine: bool, anim: String) -> void:
+	if is_instance_valid(node):
+		node.play_action(anim)
+	elif mine:
+		_play_mine(anim)
 
 
 # A number that rises and fades above a character.

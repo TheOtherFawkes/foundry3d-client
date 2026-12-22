@@ -44,6 +44,7 @@ there. "Target" notes below say where a job moves a part.
 - `client/char_creator.gd`: the Characters window (Characters... button in the
   Character panel): play another of your characters or make a new one.
 - `client/macro_editor.gd`: the macro editor (M).
+- `client/roll_prompt.gd`: the roll window (a roll the player is asked for, choices on R F G H J K), the "Waiting for ..." lines with the GM's Call off button, and everyone's latest rolls.
 - `client/look_editor.gd`: the character editor (V). Parts tab: Body (Classic KayKit or a modular base from `client/modular_chars.gd`), Start from (outfits), one row per slot, Extras tick boxes.
 
 ## GM

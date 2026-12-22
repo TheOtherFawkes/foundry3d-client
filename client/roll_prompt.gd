@@ -1,0 +1,223 @@
+extends CanvasLayer
+# Rolls somebody has to make. The rules bot asks (message "prompt"), this shows
+# the question with its choices, and nothing is rolled until one is picked. It
+# waits as long as it takes, covers only a strip at the bottom, and the player can
+# go on looking around. Above it all: who the game waits for (the GM can call that
+# off), and the latest rolls of everyone in the scene. Nothing here knows a game
+# system: every text and choice comes from its rules (rules-bot/systems).
+
+const InputActions := preload("res://input_actions.gd")
+const KEYS := ["prompt_1", "prompt_2", "prompt_3", "prompt_4", "prompt_5", "prompt_6"]
+const FEED_SECONDS := 9.0
+const FEED_LINES := 6
+const GOOD := Color(0.75, 1, 0.75)
+const BAD := Color(1, 0.72, 0.68)
+
+var send: Callable            # set by main: sends a message to the rules bot
+var is_gm: Callable           # set by main: true for a Gamemaster user
+var playing: Callable         # set by main: true while this screen plays a character
+
+var prompts: Array = []       # open questions, oldest first (usually one)
+var answered := {}            # "id step" of answers on their way: a second press does nothing
+var waiting: Array = []       # [{id, name, title, away}]
+var panel: PanelContainer
+var name_label: Label
+var title_label: Label
+var text_label: Label
+var note_label: Label
+var choice_box: VBoxContainer
+var wait_box: VBoxContainer
+var feed_box: VBoxContainer
+
+
+func _ready() -> void:
+	layer = 9  # over the game's own panels, under its windows
+	var top := VBoxContainer.new()
+	top.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 0)
+	top.offset_top = 64  # under the GM's top bar
+	top.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(top)
+	wait_box = VBoxContainer.new()
+	wait_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(wait_box)
+	feed_box = VBoxContainer.new()
+	feed_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	feed_box.add_theme_constant_override("separation", 0)
+	top.add_child(feed_box)
+
+	panel = PanelContainer.new()
+	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 0)
+	panel.offset_top = -96  # above the hotbar
+	panel.offset_bottom = -96
+	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.1, 0.1, 0.12, 0.93)
+	bg.border_color = Color(0.9, 0.75, 0.2)
+	bg.set_border_width_all(2)
+	bg.set_corner_radius_all(4)
+	bg.set_content_margin_all(12)
+	panel.add_theme_stylebox_override("panel", bg)
+	add_child(panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 5)
+	panel.add_child(box)
+	name_label = _label(box, 13, Color(0.8, 0.8, 0.85))
+	title_label = _label(box, 20, Color(1, 0.9, 0.5))
+	text_label = _label(box, 15, Color.WHITE)
+	text_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	text_label.custom_minimum_size = Vector2(380, 0)
+	choice_box = VBoxContainer.new()
+	box.add_child(choice_box)
+	note_label = _label(box, 13, Color(0.8, 0.8, 0.85))
+	panel.visible = false
+	InputActions.on_changed(_show)
+
+
+func _label(parent: Node, size: int, color: Color) -> Label:
+	var l := Label.new()
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(l)
+	return l
+
+
+# Left the game, or the scene.
+func reset(scene_only := false) -> void:
+	waiting = []
+	for c in feed_box.get_children():
+		c.queue_free()
+	if not scene_only:
+		prompts.clear()
+		answered.clear()
+	_show()
+	_show_waiting()
+
+
+func on_message(msg: Dictionary) -> void:
+	match str(msg.get("type", "")):
+		"prompt":
+			if not msg.get("choices") is Array:
+				return
+			prompts = prompts.filter(func(p): return int(p.get("id", 0)) != int(msg.get("id", 0)))
+			prompts.append(msg)
+			_show()
+		"prompt-done":
+			prompts = prompts.filter(func(p): return int(p.get("id", 0)) != int(msg.get("id", 0)) or int(p.get("step", 0)) > int(msg.get("step", 0)))
+			_show()
+		"waiting":
+			waiting = msg["list"] if msg.get("list") is Array else []
+			_show_waiting()
+		"rolls":
+			if msg.get("list") is Array:
+				for r in msg["list"]:
+					if r is Dictionary:
+						_feed(str(r.get("text", "")), bool(r.get("good", false)))
+
+
+# An answer the rules bot couldn't carry out: it may be tried again.
+func on_error() -> void:
+	answered.clear()
+	_show()
+
+
+func _open() -> Dictionary:
+	for p in prompts:
+		if not answered.has("%d %d" % [int(p.get("id", 0)), int(p.get("step", 0))]):
+			return p
+	return {}
+
+
+func _show() -> void:
+	var p := _open()
+	panel.visible = not p.is_empty()
+	for c in choice_box.get_children():
+		choice_box.remove_child(c)
+		c.queue_free()
+	if p.is_empty():
+		return
+	name_label.text = str(p.get("name", ""))
+	title_label.text = str(p.get("title", ""))
+	text_label.text = str(p.get("text", ""))
+	text_label.visible = text_label.text != ""
+	note_label.text = str(p.get("note", ""))
+	note_label.visible = note_label.text != ""
+	var i := 0
+	for c in p["choices"]:
+		if not c is Dictionary:
+			continue
+		var b := Button.new()
+		b.focus_mode = Control.FOCUS_NONE
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var hint := str(c.get("hint", "")) if c.get("hint") != null else ""
+		var key: String = InputActions.key_text(KEYS[i]) if i < KEYS.size() and playing.call() else ""
+		b.text = ("%s   " % key if key != "" else "") + str(c.get("label", "?")) + ("   (%s)" % hint if hint != "" else "")
+		b.pressed.connect(_pick.bind(int(p.get("id", 0)), int(p.get("step", 0)), str(c.get("id", ""))))
+		choice_box.add_child(b)
+		i += 1
+	panel.reset_size()
+
+
+func _pick(id: int, step: int, choice: String) -> void:
+	answered["%d %d" % [id, step]] = true
+	send.call({"type": "prompt-answer", "id": id, "step": step, "choice": choice})
+	_show()
+
+
+# The keys of the choices. True if the event was one of them.
+func handle_event(event: InputEvent) -> bool:
+	var p := _open()
+	if p.is_empty() or not event is InputEventKey or event.echo:
+		return false
+	for i in mini(KEYS.size(), choice_box.get_child_count()):
+		if event.is_action_pressed(KEYS[i], false, true):
+			(choice_box.get_child(i) as Button).pressed.emit()
+			return true
+	return false
+
+
+func _show_waiting() -> void:
+	for c in wait_box.get_children():
+		wait_box.remove_child(c)
+		c.queue_free()
+	for w in waiting:
+		if not w is Dictionary:
+			continue
+		var row := HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		wait_box.add_child(row)
+		var l := _label(row, 15, Color(1, 0.9, 0.5))
+		_outline(l)
+		l.text = "Waiting for %s%s" % [str(w.get("name", "?")), " (disconnected)" if bool(w.get("away", false)) else ""]
+		if is_gm.call():
+			if bool(w.get("away", false)):
+				l.text += ": Play as this character to answer"
+			var b := Button.new()
+			b.text = "Call off"
+			b.tooltip_text = "Ends this attack or roll. Nothing more is rolled for it."
+			b.focus_mode = Control.FOCUS_NONE
+			var id := int(w.get("id", 0))
+			b.pressed.connect(func(): send.call({"type": "flow-cancel", "id": id}))
+			row.add_child(b)
+
+
+func _feed(text: String, good: bool) -> void:
+	var l := _label(feed_box, 16, GOOD if good else BAD)
+	_outline(l)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.text = text
+	while feed_box.get_child_count() > FEED_LINES:
+		var old := feed_box.get_child(0)
+		feed_box.remove_child(old)
+		old.queue_free()
+	var tw := l.create_tween()
+	tw.tween_property(l, "modulate:a", 0.0, 1.0).set_delay(FEED_SECONDS)
+	tw.tween_callback(l.queue_free)
+
+
+func _outline(l: Label) -> void:
+	l.add_theme_color_override("font_outline_color", Color.BLACK)
+	l.add_theme_constant_override("outline_size", 6)

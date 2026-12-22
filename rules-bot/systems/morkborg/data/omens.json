@@ -1,0 +1,39 @@
+{
+  "uses": {
+    "reroll": {
+      "label": "Omen: reroll",
+      "when": [
+        "after"
+      ]
+    },
+    "easier": {
+      "label": "Omen: DR -4",
+      "when": [
+        "before",
+        "after"
+      ],
+      "dr": 4
+    },
+    "max": {
+      "label": "Omen: maximum damage",
+      "when": [
+        "before",
+        "after"
+      ]
+    },
+    "soak": {
+      "label": "Omen: take d6 less damage",
+      "when": [
+        "after"
+      ],
+      "die": "1d6"
+    },
+    "calm": {
+      "label": "Omen: no crit or fumble",
+      "when": [
+        "before",
+        "after"
+      ]
+    }
+  }
+}
