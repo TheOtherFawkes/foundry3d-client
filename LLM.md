@@ -148,6 +148,9 @@ none). One statement per line, keywords in any case, `#` comment:
   `NOT ...`.
 - Actions: `TURNS START` (only the players are in the fight; `TURNS START WITH ALL` or
   `TURNS START WITH "Name" "Name"` adds creatures, also to a fight that is on), `TURNS END`, `SOUND name-or-file`, `EFFECT kind [AT x z] [FOR s]`,
+  music and ambience for everyone: `MUSIC "Name" [FROM "Playlist"] [VOLUME 0-100] [FADE s]` (in place of the music that plays),
+  `AMBIENCE "Name" ...` (the same, but added to what plays), `MUSIC STOP [FADE s]`, `AMBIENCE STOP ["Name"] [FADE s]`,
+  `MIX SCENE [FADE s]` (the scene's own `mix`), `MIX STOP [FADE s]` (silence); Name = a sound in Foundry's playlists or a sound file path,
   `SHOOT arrow|bullet|stone FROM x z`, `TEST ability [DR n]`, `DAMAGE dice`,
   `HEAL dice`, `TELEPORT "checkpoint"`, `SAY "text"`, `WAIT seconds`, `STOP`,
   `OPEN|CLOSE|TOGGLE|LOCK|UNLOCK "Door"`, `SHOW|HIDE "Sticker"` (every sticker with that name), `SPAWN enemy-type [COUNT n] [AT x z] [LEVEL y]`,

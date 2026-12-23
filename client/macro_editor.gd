@@ -13,6 +13,9 @@ PICK name value rows       PICK who kind 1-3 "skeletons" 4-6 "zombies"
 SET name value             SET ctl "You dominate them."
 IF condition ... ELSE ... END   IF control passed   IF kind <= 3 AND hit >= 12
 SAY "text"                 SAY "You summon ({count}) ({who})."   {name} = a value
+MUSIC "name" [VOLUME 60] [FADE 5]   for everyone, from Foundry's playlists; or MUSIC STOP
+AMBIENCE "name" ...        the same, on top of what plays; or AMBIENCE STOP ["name"]
+MIX SCENE | MIX STOP       the scene's own mix | silence
 # starts a note"""
 
 var send: Callable             # set by main: sends a message to the rules bot

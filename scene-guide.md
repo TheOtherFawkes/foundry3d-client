@@ -106,8 +106,10 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 ## Music and ambience
 
 - The game plays what plays in Foundry's playlists, for everyone and everywhere in the scene, on top of the sounds placed in it. A sound in Foundry's Music channel is music; every other channel is ambience.
-- **Play mode, Music & Ambience:** start, stop, volume and loop, live. Starting a music track stops the other music; ambience adds up. "Music / Ambience from my computer..." saves a file in Foundry and puts it in the playlist "3D Music" or "3D Ambience".
-- **Scene mode, Scene Mix:** the scene's own mix. It is saved with the scene and takes the place of what plays when the scene is shown. A scene without its own mix lets the sound go on.
+- **Music window, Play mode:** start, stop, volume and loop, live. Starting a music track stops the other music; ambience adds up. "Music / Ambience from my computer..." saves a file in Foundry and puts it in the playlist "3D Music" or "3D Ambience".
+- **Music window, Scene mode:** the scene's own mix. It is saved with the scene and takes the place of what plays when the scene is shown. A scene without its own mix lets the sound go on.
+- **Fades:** starting, stopping and changing sounds fades, and music crossfades. "Usual fade" (Play mode) is the time for every sound; "Own fade" gives the picked sound its own. A fade duration set in Foundry on a sound or its playlist is used, the sound's before the playlist's. Ambience that plays once starts at once, unless it has a fade of its own.
+- **Triggers and macros** can do it too: `MUSIC "Battle" FADE 5`, `AMBIENCE "Rain" VOLUME 40`, `MUSIC STOP`, `AMBIENCE STOP "Rain"`, `MIX SCENE` (the scene's own mix), `MIX STOP` (silence).
 - **Listen** plays a sound or the scene's mix for the GM only.
 - Everyone sets their own Music, Ambience and Effects volume in Settings > Audio.
 - The game plays .ogg (Vorbis), .mp3 and .wav. Foundry's other formats (flac, m4a, aac, opus, webm, midi) stay silent in the game and are marked in the list: convert them.

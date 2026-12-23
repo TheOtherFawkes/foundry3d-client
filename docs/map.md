@@ -26,7 +26,7 @@ there. "Target" notes below say where a job moves a part.
   the launch screen, the GM top bar and the Game menu; and the Game menu
   (Esc) for the player and the GM in Play as. `client/sounds.gd` makes the
   Music, Ambience ("Ambient") and Effects audio buses its volumes set, and loads sound files.
-- `client/mix_player.gd`: plays the music and ambience everybody hears.
+- `client/mix_player.gd`: plays the music and ambience everybody hears, with its fades.
 
 ## Player
 
@@ -78,7 +78,7 @@ there. "Target" notes below say where a job moves a part.
 - `client/dark_volume.gd` (GM and players, made by `scene_fx.gd`): a darkness source:
   its shape, how it looks, the light it stops, and what it hides for the rules.
 - `client/sound_mixer.gd`: the Music window (Play: what everybody hears; Scene:
-  the scene's mix), with the list of sounds in Foundry's playlists.
+  the scene's mix, the fade times), with the list of sounds in Foundry's playlists.
 - `client/dm_generator.gd`: the Generator window.
 - `client/bumpy.gd`: shapes from noise: cave walls, floors and ceilings, generated
   plants, stalagmites, stalactites and columns (`stone()`; placed by `_drip` in

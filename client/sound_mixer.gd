@@ -31,6 +31,7 @@ var _listen_mix: Button
 var _asked := -10000            # msec of the last thing asked of the rules bot
 var _dirty := false             # the lists of sounds need filling
 var _syncing := false
+var _usual: SpinBox             # the fade time of sounds without their own
 
 
 # The panel in Play mode.
@@ -48,6 +49,14 @@ func build(owner_dm, box: VBoxContainer) -> void:
 	dm._button(row, "Stop all", func(): _do("stopAll")).tooltip_text = "Silence: stops the music and all ambience for everyone."
 	dm._button(row, "Play the scene's mix", _play_scene_mix).tooltip_text = \
 		"Back to the mix saved with the scene the players are on (made in Scene mode, Music)."
+	row = HFlowContainer.new()
+	box.add_child(row)
+	var l: Label = dm._label(row, "Usual fade (s)")
+	_usual = _seconds(row, "Seconds that sounds take to fade in when they start and out when they stop; music crossfades. 0 = they cut.\nFor every sound without a fade time of its own in Foundry (or in its playlist there).\nAmbience that plays only once starts at once.")
+	l.tooltip_text = _usual.tooltip_text
+	_usual.value_changed.connect(func(v: float):
+		if not _syncing:
+			_do("usual", {"v": v}))
 	box.add_child(HSeparator.new())
 	_pick_list(box, "Play", "Play it for everyone. A music track takes the place of the one playing; ambience adds up.",
 		func(e): _do("play", {"id": e["id"]}))
@@ -74,6 +83,18 @@ func build_scene(box: VBoxContainer) -> void:
 	_listen_mix.tooltip_text = "Only you hear it, in place of what the players hear."
 	_pick_list(box, "Add to the mix", "Add it to this scene's mix. A music track takes the place of the mix's music; ambience adds up.", _add_to_scene)
 	sync_scene()
+
+
+func _seconds(parent: Node, tip: String) -> SpinBox:
+	var s := SpinBox.new()
+	s.max_value = 10
+	s.allow_greater = true  # any number can be typed
+	s.step = 0.01
+	s.custom_arrow_step = 0.5
+	s.tooltip_text = tip
+	s.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	parent.add_child(s)
+	return s
 
 
 func _label(parent: Node, t: String) -> Label:
@@ -128,6 +149,20 @@ func _pick_list(box: VBoxContainer, action: String, tip: String, act: Callable) 
 	layer.tooltip_text = "The layer of the picked sound: it decides which volume setting of the players it follows.\nKept in Foundry as the sound's audio channel (Music or Environment)."
 	layer.item_selected.connect(func(i: int): _with_pick(p, func(e): _do("set", {"id": e["id"], "layer": "music" if i == 0 else "ambience"})))
 	buttons.add_child(layer)
+	var fade_row := HFlowContainer.new()
+	box.add_child(fade_row)
+	var own := CheckBox.new()
+	own.text = "Own fade (s)"
+	own.focus_mode = Control.FOCUS_NONE
+	own.tooltip_text = "On: the picked sound fades in and out in its own time, also into its end when it doesn't loop.\nOff: in the time of its playlist in Foundry, or else in the usual one (Play mode, Usual fade).\nKept in Foundry as the sound's fade duration."
+	fade_row.add_child(own)
+	var fade := _seconds(fade_row, "Seconds the picked sound takes to fade in and out. 0 = it cuts.")
+	own.toggled.connect(func(on: bool):
+		if not _syncing:
+			_with_pick(p, func(e): _do("set", {"id": e["id"], "fade": fade.value if on else null})))
+	fade.value_changed.connect(func(v: float):
+		if not _syncing:
+			_with_pick(p, func(e): _do("set", {"id": e["id"], "fade": v})))
 	var add := HFlowContainer.new()
 	box.add_child(add)
 	for l in [["music", "Music from my computer..."], ["ambience", "Ambience from my computer..."]]:
@@ -135,7 +170,7 @@ func _pick_list(box: VBoxContainer, action: String, tip: String, act: Callable) 
 		dm._button(add, l[1], func(): dm.uploader.pick("sound", kind)).tooltip_text = \
 			"A sound file from this computer (.ogg, .mp3, .wav). It's saved in Foundry, in the playlist \"3D %s\"." % kind.capitalize()
 	var status := _label(box, "")
-	p.merge({"list": list, "search": search, "filter": filter, "layer": layer, "listen": hear, "status": status})
+	p.merge({"list": list, "search": search, "filter": filter, "layer": layer, "own": own, "fade": fade, "listen": hear, "status": status})
 	_picks.append(p)
 	_dirty = true
 
@@ -164,8 +199,17 @@ func _why_not(path: String) -> String:
 func _show_pick() -> void:
 	for p in _picks:
 		var e := _picked(p)
+		_syncing = true
+		p["own"].disabled = e.is_empty()
+		p["own"].button_pressed = not e.is_empty() and e["f"] != null
+		p["fade"].editable = p["own"].button_pressed
 		if not e.is_empty():
 			(p["layer"] as OptionButton).select(0 if e["layer"] == "music" else 1)
+			for f in [e["f"], e["lf"], _usual.value]:
+				if f != null:
+					p["fade"].value = f
+					break
+		_syncing = false
 
 
 func _fill_picks() -> void:
@@ -214,6 +258,22 @@ func _fill_picks() -> void:
 # A file from this computer is in Foundry now (dm_mode _on_asset_saved).
 func add_file(layer: String, file_name: String, path: String) -> void:
 	_do("add", {"path": path, "name": file_name.get_basename(), "layer": layer})
+
+
+# How a script calls a sound: MUSIC "Tavern", with its playlist if the name alone
+# isn't enough.
+func script_name(e: Dictionary) -> String:
+	if e["name"].contains("\""):
+		return "\"%s\"" % e["path"]
+	var twins := entries.values().filter(func(o): return o["name"].nocasecmp_to(e["name"]) == 0 and o["layer"] == e["layer"])
+	return "\"%s\"" % e["name"] + (" FROM \"%s\"" % e["list"] if twins.size() > 1 and not e["list"].contains("\"") else "")
+
+
+# The sounds of a layer, by name.
+func of_layer(layer: String) -> Array:
+	var out := entries.values().filter(func(e): return e["layer"] == layer)
+	out.sort_custom(func(a, b): return (a["name"] + a["id"]).naturalnocasecmp_to(b["name"] + b["id"]) < 0)
+	return out
 
 
 # ---------------------------------------------------------------- rows
@@ -396,6 +456,10 @@ func _do(what: String, more := {}) -> void:
 
 
 func on_message(msg: Dictionary) -> void:
+	if msg.get("fade") is float or msg.get("fade") is int:
+		_syncing = true
+		_usual.value = msg["fade"]
+		_syncing = false
 	match str(msg.get("type", "")):
 		"music-list":
 			entries.clear()
@@ -419,7 +483,7 @@ func _take(list) -> void:
 		if e is Dictionary and str(e.get("id", "")) != "":
 			entries[str(e["id"])] = {"id": str(e["id"]), "path": str(e.get("path", "")), "name": str(e.get("name", "")), "list": str(e.get("list", "")),
 				"layer": "music" if str(e.get("layer", "")) == "music" else "ambience", "v": float(e.get("v", 0.0)),
-				"loop": bool(e.get("loop", false)), "playing": bool(e.get("playing", false))}
+				"loop": bool(e.get("loop", false)), "playing": bool(e.get("playing", false)), "f": e.get("f"), "lf": e.get("lf")}
 	_dirty = true
 	_fill_live()
 

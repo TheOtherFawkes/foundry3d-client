@@ -82,11 +82,14 @@ Music | Button | Play the scene's mix | Play, window Music
 Music | Button | Play | Play, window Music
 Music | Button | Stop all | Play, window Music
 Music | Button | Take over what plays now | Scene, window Music
+Music | CheckBox | Own fade (s) | Scene, window Music; Play, window Music
 Music | CheckBox | This scene has its own mix | Scene, window Music
 Music | ItemList | SOUNDS IN FOUNDRY'S PLAYLISTS | Scene, window Music; Play, window Music
 Music | LineEdit | Part of a sound's name. | Scene, window Music; Play, window Music
 Music | OptionButton | Show everything, one layer, or one playlist. | Scene, window Music; Play, window Music
 Music | OptionButton | The layer of the picked sound: it decides which volume setti | Scene, window Music; Play, window Music
+Music | SpinBox | Seconds the picked sound takes to fade in and out. 0 = it cu | Scene, window Music; Play, window Music
+Music | SpinBox | Usual fade (s) | Play, window Music
 Selection | Button | Add child... | Scene, picked object
 Selection | Button | Attach | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door
 Selection | Button | Attack... | Play, picked creature; Play, picked two creatures
@@ -118,14 +121,14 @@ Selection | MenuButton | Give to player | Play, picked creature; Play, picked tw
 Selection | SpinBox | Height | Play, picked two creatures
 Selection | SpinBox | Hit points | Play, picked two creatures
 Selection | SpinBox | Wall height (m) | Scene, picked two walls
-Tool settings | Button | Add line | Scene, tool Trigger zone
-Tool settings | Button | Check script | Scene, tool Trigger zone
-Tool settings | Button | Delete | Scene, tool Trigger zone
+Tool settings | Button | Add line | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
+Tool settings | Button | Check script | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
+Tool settings | Button | Delete | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | Button | Free place | Scene, tool Select; Scene, tool Objects; Scene, tool Objects with Scatter; Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door; Scene, window Tool settings
 Tool settings | Button | Give | Play, tool Item
 Tool settings | Button | New floors | Scene, tool Room; Scene, tool Stairs; Scene, tool Floor
 Tool settings | Button | New walls | Scene, tool Room; Scene, tool Walls; Scene, tool Roof; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
-Tool settings | Button | New | Scene, tool Trigger zone
+Tool settings | Button | New | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | Button | No texture | Scene, tool Surfaces
 Tool settings | Button | Object axes | Scene, tool Select; Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door; Scene, window Tool settings
 Tool settings | Button | Place at random | Play, tool Creature
@@ -146,11 +149,11 @@ Tool settings | CheckBox | Scatter | Scene, tool Objects; Scene, tool Objects wi
 Tool settings | ColorPickerButton | Colour | Scene, tool Light
 Tool settings | ColorPickerButton | Colours the picture. White = unchanged. | Scene, tool Stickers
 Tool settings | ColorPickerButton | Tint: colours the picture. White = unchanged. | Scene, tool Surfaces
-Tool settings | LineEdit | Name | Scene, tool Doors / Windows; Scene, tool Trigger zone
+Tool settings | LineEdit | Name | Scene, tool Doors / Windows; Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | LineEdit | Next name | Scene, tool Checkpoint
-Tool settings | LineEdit | The line to add; change it first if you like. | Scene, tool Trigger zone
+Tool settings | LineEdit | The line to add; change it first if you like. | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | OptionButton | A click | Scene, tool Roof; Scene, tool Floor; Play, tool Item
-Tool settings | OptionButton | Add | Scene, tool Trigger zone
+Tool settings | OptionButton | Add | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | OptionButton | Attitude | Play, tool Creature
 Tool settings | OptionButton | Base | Scene, tool Walls, type 2
 Tool settings | OptionButton | Corners | Scene, tool Walls, type 2
@@ -169,13 +172,14 @@ Tool settings | OptionButton | Mount | Scene, tool Objects; Scene, tool Objects 
 Tool settings | OptionButton | One click paints | Scene, tool Surfaces
 Tool settings | OptionButton | Place | Scene, tool Doors / Windows
 Tool settings | OptionButton | Polygon: click each corner, then click the first corner agai | Scene, tool Room
+Tool settings | OptionButton | Script (type here, or add lines below) | Scene, tool Trigger zone, a music line
 Tool settings | OptionButton | Sound | Scene, tool Sound
 Tool settings | OptionButton | Strip between rows | Scene, tool Walls, type 2
 Tool settings | OptionButton | Support lumber | Scene, tool Walls, type 2
-Tool settings | OptionButton | The trigger you paint and write. Squares: how big its zone i | Scene, tool Trigger zone
+Tool settings | OptionButton | The trigger you paint and write. Squares: how big its zone i | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | OptionButton | Wall face | Scene, tool Walls, type 2
 Tool settings | SpinBox | Bright | Scene, tool Light
-Tool settings | SpinBox | Brush size | Scene, tool Floor; Scene, tool Trigger zone; Scene, tool Objects with Scatter
+Tool settings | SpinBox | Brush size | Scene, tool Floor; Scene, tool Trigger zone; Scene, tool Trigger zone, a music line; Scene, tool Objects with Scatter
 Tool settings | SpinBox | Carries | Scene, tool Sound
 Tool settings | SpinBox | Count | Play, tool Item
 Tool settings | SpinBox | Dim | Scene, tool Light
@@ -195,7 +199,7 @@ Tool settings | SpinBox | Turn | Scene, tool Stickers
 Tool settings | SpinBox | Volume | Scene, tool Sound
 Tool settings | SpinBox | Wall height (m) | Scene, tool Room; Scene, tool Walls; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
 Tool settings | SpinBox | Width | Scene, tool Stairs; Scene, tool Stickers
-Tool settings | TextEdit | Script (type here, or add lines below) | Scene, tool Trigger zone
+Tool settings | TextEdit | Script (type here, or add lines below) | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool strip | Button | Checkpoint | (often)
 Tool strip | Button | Combat | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Tool settings; Play, window Library; Play, window Selection; Play, window Combat; Play, window Music; Play, window Keys
 Tool strip | Button | Creature | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Tool settings; Play, window Library; Play, window Selection; Play, window Combat; Play, window Music; Play, window Keys

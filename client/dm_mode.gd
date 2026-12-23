@@ -222,7 +222,11 @@ const TRIGGER_TEMPLATES := [
 	"IF failed", "IF passed", "IF chance 50", "IF turn-based", "IF NOT turn-based",
 	"IF player", "IF enemy", "ELSE", "END",
 	"TEST agility DR 12", "DAMAGE 1d6", "HEAL 1d4", "SAY \"Something stirs.\"",
-	"SOUND bell", "EFFECT fire FOR 5", "EFFECT smoke FOR 10", "EFFECT blood",
+	"SOUND bell",
+	"MUSIC \"Sound\"", "MUSIC \"Sound\" VOLUME 60 FADE 5", "MUSIC STOP",
+	"AMBIENCE \"Sound\"", "AMBIENCE \"Sound\" VOLUME 60 FADE 5", "AMBIENCE STOP \"Sound\"", "AMBIENCE STOP",
+	"MIX SCENE", "MIX STOP",
+	"EFFECT fire FOR 5", "EFFECT smoke FOR 10", "EFFECT blood",
 	"SHOOT arrow FROM x z", "TELEPORT \"checkpoint\"", "TURNS START", "TURNS END",
 	"WAIT 1", "STOP",
 	"OPEN \"Door\"", "CLOSE \"Door\"", "TOGGLE \"Door\"", "LOCK \"Door\"", "UNLOCK \"Door\"",
@@ -243,6 +247,7 @@ var trig_name: LineEdit
 var trig_script: TextEdit
 var template_list: OptionButton
 var template_line: LineEdit
+var template_sound: OptionButton  # the sounds a MUSIC or AMBIENCE line can name
 var trig_result: Label
 var cp_name: LineEdit
 var cp_label: Label
@@ -5366,7 +5371,7 @@ func _build_trigger_ui() -> void:
 	template_list.tooltip_text = "Every kind of line there is; it goes in the box below, where you can change it."
 	for t in TRIGGER_TEMPLATES:
 		template_list.add_item(t)
-	template_list.item_selected.connect(func(i: int): template_line.text = _template_text(i))
+	template_list.item_selected.connect(_on_template)
 	row.add_child(template_list)
 	row = HBoxContainer.new()
 	box.add_child(row)
@@ -5377,6 +5382,14 @@ func _build_trigger_ui() -> void:
 	template_line.text_submitted.connect(func(_t): _on_add_line())
 	row.add_child(template_line)
 	_button(row, "Add line", _on_add_line).tooltip_text = "Puts it under the line the cursor is on."
+	template_sound = OptionButton.new()
+	template_sound.focus_mode = Control.FOCUS_NONE
+	template_sound.fit_to_longest_item = false
+	template_sound.clip_text = true
+	template_sound.tooltip_text = "Which sound of Foundry's playlists. More of them: the Music window, or Foundry."
+	template_sound.visible = false
+	template_sound.item_selected.connect(func(_i): _on_template(template_list.selected))
+	box.add_child(template_sound)
 	row = HBoxContainer.new()
 	box.add_child(row)
 	var check := _button(row, "Check script", _on_check_script)
@@ -5400,6 +5413,24 @@ func _build_trigger_ui() -> void:
 	_refresh_trigger_ui()
 
 
+# A kind of line was picked, or the sound it is about.
+func _on_template(i: int) -> void:
+	var t: String = TRIGGER_TEMPLATES[i]
+	template_sound.visible = t.contains("\"Sound\"")
+	if template_sound.visible:
+		var was = template_sound.get_selected_metadata()
+		template_sound.clear()
+		for e in mixer.of_layer("music" if t.begins_with("MUSIC") else "ambience"):
+			template_sound.add_item("%s  (%s)" % [e["name"], e["list"]])
+			template_sound.set_item_metadata(template_sound.item_count - 1, e["id"])
+			if e["id"] == was:
+				template_sound.select(template_sound.item_count - 1)
+		template_sound.disabled = template_sound.item_count == 0
+		if template_sound.disabled:
+			template_sound.add_item("No sounds in Foundry's playlists yet.")
+	template_line.text = _template_text(i)
+
+
 # The builder's line, with real names filled in where it can.
 func _template_text(i: int) -> String:
 	var t: String = TRIGGER_TEMPLATES[i]
@@ -5409,6 +5440,8 @@ func _template_text(i: int) -> String:
 		for info in view.door_info:
 			if info["name"] != "" and info["k"] != "gap":
 				return t.replace("\"Door\"", "\"%s\"" % info["name"])
+	if t.contains("\"Sound\"") and mixer.entries.has(template_sound.get_selected_metadata()):
+		return t.replace("\"Sound\"", mixer.script_name(mixer.entries[template_sound.get_selected_metadata()]))
 	if t.contains("AT x z") and trig_index >= 0 and not triggers[trig_index]["cells"].is_empty():
 		var c2: String = triggers[trig_index]["cells"].keys()[0]
 		var xz2 := c2.split(",")

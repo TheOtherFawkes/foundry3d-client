@@ -231,11 +231,11 @@ async function foundryLong(fn, arg, ms) {
 const library = new Library(config.foundryUrl, (arg) => foundryLong(F.uploadLibraryFile, arg, 300000));
 
 // Music and ambience, from Foundry's playlists (music.js): everyone hears the mix, GMs see the playlists.
-const mixMessage = (to) => ({ to, type: "mix", list: music.mix() });
+const mixMessage = (to, fades) => ({ to, type: "mix", ...music.mix(fades) });
 const music = new Music({
   foundry,
-  onChange: (changed, gone) => { for (const id of dms.keys()) send({ to: id, type: "music-changed", list: changed, gone }); },
-  onMix: () => send(mixMessage("all")),
+  onChange: (changed, gone) => { for (const id of dms.keys()) send({ to: id, type: "music-changed", list: changed, gone, fade: music.usual }); },
+  onMix: (fades) => send(mixMessage("all", fades)),
 });
 
 // Things that happen in a scene: each says which one, so a client looking at
@@ -638,7 +638,7 @@ const PROP_KINDS = ["table", "chair", "stool", "bench", "bed", "chest", "barrel"
   "pillar", "statue", "altar", "coffin", "gravestone", "well", "fence", "brazier", "rug", "rock", "boulder", "tree", "pine",
   "dead_tree", "tree_gen", "bush_gen", "stalagmite_gen", "stalactite_gen", "column_gen", "bush", "mushrooms", "grass", "flowers", "fern",
   "torch", "candles", "lantern", "campfire"];
-const knownKinds = () => ({ enemies: Object.keys(ENEMY_TYPES), objects: PROP_KINDS });
+const knownKinds = () => ({ enemies: Object.keys(ENEMY_TYPES), objects: PROP_KINDS, sound: (a) => music.knows(a) });
 
 function doorStatesMessage(to, sc) {
   // locks: what scripts locked or unlocked, unlike the scene file says
@@ -1163,6 +1163,16 @@ function reachCheckpoint(s, c) {
 async function startMix(from, list) {
   const failed = await music.run("mix", { list }).catch((e) => [e.message]);
   if (failed.length) send({ to: from, type: "error", message: "Part of the scene's mix didn't start. " + failed.join(" ") });
+}
+
+// A MUSIC, AMBIENCE or MIX line of a trigger or macro in that scene.
+async function scriptMusic(a, sceneName) {
+  if (a.what === "silence") return music.run("mix", { list: [], fade: a.fade });
+  if (a.what !== "scene") return music.run("script", a);
+  const { scene } = sceneName ? await stateOf(sceneName) : {};
+  if (!scene || !scene.mix) throw new Error("This scene has no mix of its own (Scene mode, Music).");
+  const failed = await music.run("mix", { list: scene.mix, fade: a.fade });
+  if (failed.length) throw new Error("Part of the scene's mix didn't start. " + failed.join(" "));
 }
 
 function requireDm(from) {
@@ -1770,12 +1780,13 @@ async function handle(from, msg) {
       }
       case "music-list": {
         requireDm(from);
-        send({ to: from, type: "music-list", list: await music.run("list") });
+        send({ to: from, type: "music-list", list: await music.run("list"), fade: music.usual });
         break;
       }
       case "music-do": {
-        // The GM's mixer: {what: play | stop | stopAll | set | add, ...} (music.js).
+        // The GM's mixer: {what: play | stop | stopAll | set | add | usual, ...} (music.js).
         requireDm(from);
+        if (msg.what === "usual" && Number.isFinite(msg.v)) await music.setUsual(msg.v);
         if (!["play", "stop", "stopAll", "set", "add"].includes(msg.what)) break;
         const e = await music.run(msg.what, msg);
         if (msg.what === "add") send({ to: from, type: "music-added", entry: e, ask: msg.ask });
@@ -1785,7 +1796,7 @@ async function handle(from, msg) {
         // Back to the mix saved with the scene that players are on.
         requireDm(from);
         const { scene } = await stateOf(shownName());
-        if (!scene || !scene.mix) throw new Error("The scene shown to the players has no mix of its own (Scene mode, Scene Mix).");
+        if (!scene || !scene.mix) throw new Error("The scene shown to the players has no mix of its own (Scene mode, Music).");
         await startMix(from, scene.mix);
         break;
       }
@@ -2618,7 +2629,9 @@ async function handle(from, msg) {
         const p = Mac.parseMacro(m.script);
         if (!p.ok) throw new Error(`Macro "${m.name}" has errors: ${p.errors[0]}`);
         const abilities = await foundry(F.actorAbilities, actorRef(s));
-        const r = await Mac.runMacro(p.prog, abilities, (count, sides) => foundry(F.rollDice, { count, sides }));
+        const r = await Mac.runMacro(p.prog, abilities, (count, sides) => foundry(F.rollDice, { count, sides }),
+          (a) => scriptMusic(a, s.scene));
+        if (!r.lines.length && !r.details.length) break; // it only played something
         await foundry(F.macroChat, { ...actorRef(s), title: `${s.character.name}: ${m.name}`, lines: r.lines, details: r.details });
         send({ to: "all", type: "macro-result", userId: from, name: s.character.name, macro: m.name, lines: r.lines });
         break;
@@ -3843,6 +3856,9 @@ async function runAction(a, ctx) {
       send({ to: "all", type: "trigger-sound", scene: sc.name, sound: a.sound, x: at.x, z: at.z });
       break;
     }
+    case "music":
+      await scriptMusic(a, sc.name);
+      break;
     case "effect": {
       const at = a.at || whereNow(ctx);
       send({ to: "all", type: "trigger-effect", scene: sc.name, kind: a.kind, x: at.x, z: at.z, seconds: a.seconds });

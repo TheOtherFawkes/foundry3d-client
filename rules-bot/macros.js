@@ -17,8 +17,13 @@
 //   ELSE                                          joined with AND / OR, NOT in front
 //   END
 //   SAY "You read the foul psychopomp and summon ({count}) ({who}). ({ctl})"
+//   MUSIC "Battle" FADE 5            music and ambience for everyone, the same lines as in
+//   AMBIENCE STOP "Rain"             trigger scripts (music.js parseMusic); {names} work in the name
+//   MIX SCENE
 //
 // Abilities: strength, agility, presence, toughness (the character's scores).
+
+const { parseMusic, MUSIC_WORDS } = require("./music.js");
 
 const ABILITIES = ["strength", "agility", "presence", "toughness"];
 const MAX_LINES = 200;
@@ -101,6 +106,12 @@ function parseMacro(script) {
     const kw = ws[0].text.toUpperCase();
     const top = stack[stack.length - 1];
     try {
+      if (MUSIC_WORDS.includes(kw.toLowerCase())) {
+        const step = parseMusic(ws);
+        for (const m of (step.name || "").matchAll(/\{([a-z0-9_]+)\}/gi)) used.push([m[1].toLowerCase(), i]);
+        top.list.push({ ...step, line: i + 1 });
+        return;
+      }
       switch (kw) {
         case "ROLL": {
           const name = varName(ws[1], "ROLL");
@@ -176,7 +187,7 @@ function parseMacro(script) {
           break;
         }
         default:
-          throw new Error(`Unknown word "${ws[0].text}" (use ROLL, TEST, PICK, SET, IF, ELSE, END, SAY).`);
+          throw new Error(`Unknown word "${ws[0].text}" (use ROLL, TEST, PICK, SET, IF, ELSE, END, SAY, MUSIC, AMBIENCE, MIX).`);
       }
     } catch (e) {
       errors.push(`Line ${i + 1}: ${e.message}`);
@@ -186,8 +197,8 @@ function parseMacro(script) {
   for (const [name, i] of used) {
     if (!assigned.has(name)) errors.push(`Line ${i + 1}: "${name}" is never set (ROLL, TEST, PICK or SET it first).`);
   }
-  if (!errors.length && !root.some(function hasSay(s) { return s.op === "say" || (s.op === "if" && (s.then.some(hasSay) || s.else.some(hasSay))); })) {
-    errors.push("The macro never SAYs anything.");
+  if (!errors.length && !root.some(function hasSay(s) { return s.op === "say" || s.op === "music" || (s.op === "if" && (s.then.some(hasSay) || s.else.some(hasSay))); })) {
+    errors.push("The macro never SAYs or plays anything.");
   }
   return { ok: errors.length === 0, errors, prog: root };
 }
@@ -256,8 +267,8 @@ function check(cond, vars) {
 }
 
 // Runs a parsed macro. abilities = {strength: n, ..., penalty: {strength: n, ...}},
-// dice as in rollFormula. Returns { lines, details }.
-async function runMacro(prog, abilities, dice) {
+// dice as in rollFormula, music(step) does a MUSIC, AMBIENCE or MIX line. Returns { lines, details }.
+async function runMacro(prog, abilities, dice, music) {
   const vars = Object.create(null);
   const lines = [];
   const details = [];
@@ -303,6 +314,9 @@ async function runMacro(prog, abilities, dice) {
           lines.push(t);
           break;
         }
+        case "music":
+          await music(s.name ? { ...s, name: fill(s.name, vars) } : s);
+          break;
         case "if":
           await run(check(s.cond, vars) ? s.then : s.else);
           break;

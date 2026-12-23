@@ -79,6 +79,10 @@ func _scene_tools() -> void:
 		for t in g[1]:
 			dm._set_tool(t[0])
 			await _look("Scene, tool " + t[1])
+	dm._on_template(dm.TRIGGER_TEMPLATES.find("MUSIC \"Sound\""))
+	dm._set_tool("trigger")
+	await _look("Scene, tool Trigger zone, a music line")
+	dm._on_template(0)
 	dm._set_tool("light")
 	dm.fx_panel.darkness.button_pressed = true
 	await _look("Scene, tool Light with Darkness")

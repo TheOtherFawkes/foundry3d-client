@@ -25,6 +25,10 @@
 //          SPAWN enemy-type [COUNT n] [AT x z] [LEVEL y]   e.g. SPAWN warrior COUNT 3 AT 4 6
 //          PLACE object-kind [AT x z] [LEVEL y] [SIZE s]   an object appears (until the scene is shown again)
 //          GIVE "Item name" [COUNT n]                      to the player who set it off
+// Music and ambience, for everyone (music.js parseMusic has the details):
+//          MUSIC "Name" [FROM "Playlist"] [VOLUME n] [FADE s] | MUSIC STOP [FADE s]
+//          AMBIENCE "Name" [FROM "Playlist"] [VOLUME n] [FADE s] | AMBIENCE STOP ["Name"] [FADE s]
+//          MIX SCENE [FADE s] | MIX STOP [FADE s]          the scene's own mix | silence
 // More conditions: IF open "Door", IF locked "Door"
 // Scripted movement (objects the DM named with the Object tool, or enemies/NPCs by name):
 //          MOVE "Name" TO x z [SPEED s] [STRAIGHT]      walk there once (s squares a second, default 1.5)
@@ -35,6 +39,8 @@
 //          HALT "Name"                                  stop it where it is
 // WHEN scene STARTS runs when the DM shows the scene (needs no painted zone):
 // the place to start patrols.
+
+const { parseMusic, MUSIC_WORDS } = require("./music.js");
 
 const ABILITIES = ["strength", "agility", "presence", "toughness"];
 const SCENE_EFFECTS = ["fire", "smoke", "waterfall", "sparkles"];
@@ -103,6 +109,7 @@ function parseCondition(w) {
 function parseAction(op, w) {
   const a = (i) => w[i]?.text;
   const low = (i) => (w[i]?.text || "").toLowerCase();
+  if (MUSIC_WORDS.includes(op)) return parseMusic(w);
   switch (op) {
     case "turns": {
       if (low(1) === "start") {
@@ -275,7 +282,7 @@ function parseScript(text) {
   let once = false;
   let onceEach = false;
   lines.forEach((raw, idx) => {
-    const line = raw.replace(/#.*$/, "").trim();
+    const line = raw.replace(/^((?:[^"#]|"[^"]*")*)#.*$/, "$1").trim(); // a # inside quotes is no comment
     if (!line) return;
     const at = (e) => new Error(`Line ${idx + 1}: ${e.message}`);
     try {
@@ -332,7 +339,7 @@ function parseScript(text) {
 // Checks the logic part of a scene (triggers and checkpoints) from the DM client.
 // Returns { logic, errors }: logic keeps only well-formed parts; errors names
 // each trigger whose script doesn't read.
-// `known` (optional) = { enemies: [type ids], objects: [kinds] } to flag unknown names.
+// `known` (optional) = { enemies: [type ids], objects: [kinds], sound: (step) => is it there } to flag unknown names.
 function cleanLogic(logic, known) {
   const src = logic && typeof logic === "object" ? logic : {};
   const isNum = (v) => typeof v === "number" && Number.isFinite(v);
@@ -371,6 +378,9 @@ function cleanLogic(logic, known) {
         }
         if (st.op === "place" && known && known.objects && !known.objects.includes(st.kind)) {
           throw new Error(`line ${st.line}: no object '${st.kind}'.`);
+        }
+        if (st.op === "music" && st.name && known && known.sound && !known.sound(st)) {
+          throw new Error(`line ${st.line}: no sound named "${st.name}"${st.list ? ` in a playlist "${st.list}"` : ""} in Foundry's playlists.`);
         }
       }
     } catch (e) {
