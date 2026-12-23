@@ -4356,7 +4356,7 @@ func _on_act(i: int) -> void:
 	if who.is_empty():
 		return
 	var keep: bool = pop.is_item_checked(1)
-	_send_here({"type": "act", "who": who, "act": id, "keep": keep and id != "" and Avatar.Moves.MOVES[id].has("loop")})
+	_send_here({"type": "animate", "who": who, "act": id, "keep": keep and id != "" and Avatar.Moves.MOVES[id].has("loop")})
 
 
 # ---------------- Give to player: whose a character or creature is ----------------

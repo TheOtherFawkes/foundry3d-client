@@ -865,9 +865,10 @@ Build order (set 2026-12-12; one step per build):
 - `client/look_kind.gd` = 3D model / Flat picture / Object, one control for the character editor, the Creature tool and New creature. A new kind of look is an entry there. "Body" is only the name of a part now; the tab is Size & shape.
 - Look key `obj`: `asset:...`, a built-in object's kind, or `model:<id>` (a 3D file used as it is). With `turn`, `tip`, `lift`, `walk` (GAITS), `whole` (never its own animations). `client/object_figure.gd` builds it; how a kind was made to fit is kept in `user://creature_fits.json` and used for the next one (`look_for`). It has a box (`avatar.gd body_box`) instead of a body: clicks, outlines and portraits use that.
 - `client/whole_moves.gd`: a move is an entry in MOVES (curves over time) and its name in ACTS in `triggers.js`. `avatar.gd play_action(id)` plays the model's own animation if it has one (`clips`, `words`), else moves the whole body (`pivot`). `keep_action` = until told otherwise.
-- Messages: GM `act {scene, who:[{userId} or {id}], act, keep}` ("" = stop); bot `act {.., s}` to all, kept ones as `ac` in `positions`. Scripts `ACT` (`parseAct`), also in macros for one's own character.
+- Messages: GM `animate {scene, who:[{userId} or {id}], act, keep}` ("" = stop); bot `act {.., s}` to all, kept ones as `ac` in `positions`. Scripts `ACT` (`parseAct`), also in macros for one's own character.
 - Imported models may be 256 MB instead of 8, like other uploads.
-- Check: `godot --headless --path client res://tests/moves_check.tscn`.
+- Never name a new message to the bot like an existing one: its switch quietly takes the first (Animate was `act` too, and every use ended in "That character isn't in this scene").
+- Checks: `godot --headless --path client res://tests/moves_check.tscn`, and `node tools/check_animate.js` (every way to start a move, on the GM's and players' screens).
 
 ### Own pictures for flat characters (owner ask, built 2026-12-23, awaiting the owner's test)
 

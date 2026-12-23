@@ -1721,7 +1721,8 @@ func _update_others(players: Array, all := true) -> void:
 		if id != "" and _playing() and id == (possess_owner if possessing else link.user_id):
 			view.fx.set_carried("me", token, p.get("lt"))  # our own light, also when it was set in Foundry
 		if id != "" and id == link.user_id and not possessing:
-			my_shadow.keep_action(str(p.get("ac", "")))
+			for b in [my_body, my_shadow]:
+				b.keep_action(str(p.get("ac", "")))
 		if id == "" or (id == link.user_id and not possessing):
 			continue  # (in another of our characters we see the one we joined with)
 		seen[id] = true
@@ -3783,11 +3784,16 @@ func _on_act(msg: Dictionary) -> void:
 		if not w is Dictionary:
 			continue
 		var node := _body_of(w)
-		for a in [node] if node != null else [my_body, my_shadow] if _is_me(w) else []:
+		var bodies: Array = [] if node == null else [node]
+		if _is_me(w):
+			bodies += [my_body, my_shadow]
+		for a in bodies:
 			if str(msg.get("act", "")) == "":
 				a.stop_action()
 			else:
 				a.play_action(str(msg["act"]), float(msg.get("s", 0.0)))
+		if node != null and _is_me(w):
+			my_acts = node.acts  # ours has done it already (_update_body)
 
 
 # A number that rises and fades above a character.

@@ -3491,7 +3491,7 @@ async function handle(from, msg) {
         send({ to: from, type: "macro-list", macros, example: Mac.EXAMPLE, saved: msg.delete ? "" : m.id, deleted: !!msg.delete, errors });
         break;
       }
-      case "act": { // the GM's Animate menu
+      case "animate": { // the GM's Animate menu ("act" is an ability, above)
         requireDm(from);
         const move = String(msg.act || "");
         if (!/^[a-z]{0,20}$/.test(move)) throw new Error("There is no such animation.");
