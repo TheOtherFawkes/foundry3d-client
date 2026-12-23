@@ -134,6 +134,8 @@ A trigger is a zone the DM places in the scene. When a specific entity, or one o
 
 `SHOW "Name"` and `HIDE "Name"` in a trigger's script make stickers with that name appear and vanish, such as a rune.
 
+A `ONCE` trigger that has gone off stays used up, even when the same scene is shown again. **Reset this trigger** or **Reset all triggers** (Trigger zone tool's settings; in Play mode the World window) lets it go off again. Reset all also undoes what scripts did in the scene, but nothing about the players: their place, hit points and items stay.
+
 ## Character sheets
 
 - Every character uses one standard sheet layout, opened with a hotkey.

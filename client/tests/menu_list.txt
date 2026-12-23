@@ -136,6 +136,8 @@ Tool settings | Button | No texture | Scene, tool Surfaces
 Tool settings | Button | Object axes | Scene, tool Select; Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door; Scene, window Tool settings
 Tool settings | Button | Place at random | Play, tool Creature
 Tool settings | Button | Plain | Scene, tool Room; Scene, tool Walls; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
+Tool settings | Button | Reset all triggers | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
+Tool settings | Button | Reset this trigger | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | Button | Rotate 0° | Scene, tool Surfaces
 Tool settings | Button | Rough (cave) | Scene, tool Room; Scene, tool Walls; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
 Tool settings | Button | Sound from my computer... | Scene, tool Sound
@@ -236,13 +238,16 @@ Top bar | MenuButton | Edit | (often)
 Top bar | MenuButton | File | (often)
 Top bar | MenuButton | Help | (often)
 Top bar | MenuButton | View | (often)
-World | Button | Back to the scene's own | Play, World with other weather
+World | Button | Back to the scene's own | Play, World with other weather; Play, World with triggers
+World | Button | Reset all triggers | Play, World with triggers
+World | Button | Reset this trigger | Play, World with triggers
 World | CheckBox | Fog in this scene | (often)
 World | CheckBox | Follow the time of day | (often)
 World | CheckBox | Lighting on | (often)
 World | HSlider | Base light | World with lighting; World with rain
 World | OptionButton | Sky | (often)
+World | OptionButton | Triggers | Play, World with triggers
 World | OptionButton | Weather | (often)
-World | SpinBox | Strength (%) | World with rain; Play, World with other weather
-World | SpinBox | Wind (m/s) | World with rain; Play, World with other weather
-World | SpinBox | Wind direction (°) | World with rain; Play, World with other weather
+World | SpinBox | Strength (%) | World with rain; Play, World with other weather; Play, World with triggers
+World | SpinBox | Wind (m/s) | World with rain; Play, World with other weather; Play, World with triggers
+World | SpinBox | Wind direction (°) | World with rain; Play, World with other weather; Play, World with triggers

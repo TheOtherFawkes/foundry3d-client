@@ -94,6 +94,8 @@ there. "Target" notes below say where a job moves a part.
 - `client/bumpy.gd`: shapes from noise: cave walls, floors and ceilings, generated
   plants, stalagmites, stalactites and columns (`stone()`; placed by `_drip` in
   `dungeon_gen.gd`, their texture and sight in `scene_view.gd` "Stalagmites ...").
+- `client/trigger_reset.gd`: which triggers have gone off and the two reset buttons: in the
+  Trigger zone tool's settings, and in the World window in Play mode.
 - `client/clutter_editor.gd`: the Clutter window ("Edit..." beside Clutter style
   in the Generator): the clutter lists, the clutter styles and what each puts
   where, how often and how many. `client/asset_roles.gd` holds them (shipped

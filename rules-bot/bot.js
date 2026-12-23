@@ -404,6 +404,9 @@ function newState(name) {
     logic: { triggers: [], checkpoints: new Map() }, // runtime form of its triggers and checkpoints
     zones: new Map(),       // entity key -> Set of trigger ids it stands in
     fired: new Set(),       // "triggerId" or "triggerId|entityKey" for ONCE / ONCE EACH
+    ran: new Map(),         // trigger id -> { n: how often it went off, who: names (ONCE EACH) }, for the GM's list
+    movedFrom: new Map(),   // creature id -> where it stood before scripts moved it { x, z, y, rot }
+    musicBefore: null,      // what played before a script changed the music (Music "mix" list)
     movers: new Map(),      // name (lower case) -> token object of the running loop
     moverGen: 0,
     propPos: new Map(),     // object name (lower case) -> [name, x, z, facing] after scripted moves
@@ -700,6 +703,7 @@ async function sendSceneState(to, sc) {
   send(useSpotsMessage(to, sc));
   send(lootMessage(to, sc.name, await lootOf(sc.name).catch(() => [])));
   send(turnStateMessage(to, sc.name));
+  tellTriggers(sc);
   send(flows.waitingMessage(to, sc.name));
 }
 
@@ -1084,10 +1088,25 @@ function cleanScene(scene) {
 // Places enemies in the shown scene (DM's Place tool or a SPAWN script line).
 // A fight goes on without them until the GM (or TURNS START WITH) puts them in.
 async function placeEnemies(list) {
+  // (spawned: true marks those of a script, which Reset all triggers takes away again)
   const newIds = (await contentLocked(() => foundry(F.enemyPlace, { sceneId: syncSceneId, list, types: ENEMY_TYPES }))) || [];
   newIds.forEach((id, i) => list[i] && zoneUpdate(stateNow(list[i].scene), enemyKey(id), list[i].x, list[i].z, null));
   await broadcastPositions();
   return newIds;
+}
+
+// Takes creatures out of the game (ids null = all of that scene).
+async function removeEnemies(ids, sceneName) {
+  const gone = (id, name) => (ids ? ids.includes(id) : sceneName === name);
+  for (const sc of states.values()) {
+    for (const k of [...sc.zones.keys()]) {
+      if (k.startsWith("e:") && gone(k.slice(2), sc.name)) sc.zones.delete(k);
+    }
+  }
+  await foundry(F.enemyDelete, { sceneId: syncSceneId, ids, sceneTag: sceneName });
+  for (const [gm, p] of [...possessed]) {
+    if (p.enemy && gone(p.tokenId, p.scene)) endPossession(gm, "That enemy was removed.");
+  }
 }
 
 // ---------- Content browser helpers ----------
@@ -1840,6 +1859,26 @@ async function handle(from, msg) {
           triggers: [{ id: "check", name: String(msg.name || "trigger"), cells: [], script: String(msg.script || "") }],
         }, knownKinds());
         send({ to: from, type: "logic-checked", errors });
+        break;
+      }
+      case "triggers-reset": {
+        // The GM arms one trigger again (id), or puts everything scripts did in the scene back (resetTriggers).
+        requireDm(from);
+        const name = sceneOf(msg);
+        if (!name) throw new Error("Open or show a scene first.");
+        const sc = await stateOf(name);
+        let text;
+        if (msg.id) {
+          const t = sc.logic.triggers.find((o) => o.id === String(msg.id));
+          if (!t) throw new Error("That trigger isn't in this scene, or its script has a mistake.");
+          armTrigger(sc, t.id);
+          tellTriggers(sc);
+          text = `Trigger '${t.name}' is reset: it can go off again` + (t.program.on === "starts" ? " when the scene starts (Reset all triggers starts it now)." : ".");
+        } else {
+          text = await resetTriggers(sc);
+        }
+        console.log(`Triggers of ${name}: ${text}`);
+        send({ to: from, type: "triggers-reset", scene: name, text });
         break;
       }
       case "scene-show": {
@@ -2665,6 +2704,7 @@ async function handle(from, msg) {
         if (!Number.isFinite(x) || !Number.isFinite(z)) throw new Error("Bad position.");
         const y = Number.isFinite(Number(msg.y)) ? Math.max(0, Number(msg.y)) : undefined;
         const its = await foundry(F.enemyMove, { sceneId: syncSceneId, id: String(msg.id || ""), x, z, rot, y });
+        stateNow(its).movedFrom.delete(String(msg.id || "")); // the GM's own place for it counts now
         await broadcastPositions();
         // Triggers run only in the scene the players are on.
         zoneUpdate(stateNow(its), enemyKey(String(msg.id || "")), x, z, { kind: "enemy", id: String(msg.id || ""), name: null });
@@ -2675,20 +2715,7 @@ async function handle(from, msg) {
         // ids missing: remove every enemy of the scene the GM views.
         const ids = Array.isArray(msg.ids) ? msg.ids.map(String) : null;
         const sceneName = sceneOf(msg);
-        const gone = (id, name) => (ids ? ids.includes(id) : sceneName === name);
-        for (const sc of states.values()) {
-          for (const k of [...sc.zones.keys()]) {
-            if (k.startsWith("e:") && gone(k.slice(2), sc.name)) sc.zones.delete(k);
-          }
-        }
-        await foundry(F.enemyDelete, {
-          sceneId: syncSceneId,
-          ids,
-          sceneTag: sceneName,
-        });
-        for (const [gm, p] of [...possessed]) {
-          if (p.enemy && gone(p.tokenId, p.scene)) endPossession(gm, "That enemy was removed.");
-        }
+        await removeEnemies(ids, sceneName);
         await broadcastPositions();
         break;
       }
@@ -3124,15 +3151,16 @@ function turnStateMessage(to, name) {
   if (!turn || !turn.current) {
     const paused = !turn && fights.has(name);
     if (turn?.roll) {
-      return { to, type: "turn-state", scene: name, active: true, rolling: true, turnId: turn.turnId || 0, round: turn.round || 1, current: {}, order: orderList(turn) };
+      return { to, type: "turn-state", scene: name, trigger: turn.trigger, active: true, rolling: true, turnId: turn.turnId || 0, round: turn.round || 1, current: {}, order: orderList(turn) };
     }
-    return { to, type: "turn-state", scene: name, active: false, paused, round: paused ? fights.get(name).round : 0, order: paused ? orderList(fights.get(name)) : [] };
+    return { to, type: "turn-state", scene: name, trigger: paused ? fights.get(name).trigger : "", active: false, paused, round: paused ? fights.get(name).round : 0, order: paused ? orderList(fights.get(name)) : [] };
   }
   const p = turn.player;
   return {
     to,
     type: "turn-state",
     scene: name,
+    trigger: turn.trigger,
     active: true,
     turnId: turn.turnId,
     round: turn.round,
@@ -3390,6 +3418,7 @@ async function runEnemyOrders(sc, orders, positions, notes) {
     for (const p of walks) {
       if (gone.includes(p.id)) { notes.push(p.e.name + " no longer exists."); p.gone = true; continue; }
       if (p.turn && p.turn.enemy) p.turn.enemy.moved += p.spent; // paid once the move worked
+      sc.movedFrom.delete(p.id); // the GM's own place for it counts now
       walkEnemy(sc, p.id, p.from, p.path, ENEMY_WALK_SPEED);
       // Trigger zones go by square: count every square the way passes.
       let [zx, zz] = p.from;
@@ -3833,7 +3862,8 @@ async function endFight(turn) {
 
 // The entry point for starting turn-based mode (DM hotkey now, triggers later).
 // tokenIds: who is in it (fightersOf).
-async function startTurnMode(name, reason, tokenIds) {
+// trigger = the name of the trigger that starts it ("" = the GM does): resetting the triggers ends it again.
+async function startTurnMode(name, reason, tokenIds, trigger = "") {
   return withTurnLock(async () => {
     if (fights.has(name)) throw new Error("Turn-based mode is already on.");
     if (!isLive(name)) throw new Error("Turn-based mode starts only in a scene that players are on.");
@@ -3843,7 +3873,7 @@ async function startTurnMode(name, reason, tokenIds) {
     for (const s of here) s.importSnap = null; // no undoing an import mid-fight
     const ask = here.map((s) => s.tokenId).filter((id) => tokenIds.includes(id));
     const { combatId, roll } = await foundry(F.combatStart, { sceneId: syncSceneId, tokenIds, initiative, ask });
-    const turn = { scene: name, combatId, spots: new Map(), order: [], round: 1, roll, toRoll: [...ask], asking: new Set(),
+    const turn = { scene: name, trigger, combatId, spots: new Map(), order: [], round: 1, roll, toRoll: [...ask], asking: new Set(),
       out: new Set(here.map((s) => s.tokenId).filter((id) => !ask.includes(id))) };
     holdTurn(turn);
     await readOrder(turn);
@@ -3942,7 +3972,109 @@ function setLogic(sc, clean, live = false) {
   // The DM re-saved the scene: sprung ONCE traps stay sprung.
   const ids = new Set(triggers.map((t) => t.id));
   for (const k of [...sc.fired]) if (!ids.has(k.split("|")[0])) sc.fired.delete(k);
+  for (const id of [...sc.ran.keys()]) if (!ids.has(id)) sc.ran.delete(id);
+  tellTriggers(sc);
   if (triggers.length) console.log(`Triggers of ${sc.name}: ${triggers.map((t) => t.name).join(", ")}`);
+}
+
+// Which triggers went off, for the GMs who look at the scene. spent = it won't go off
+// again (ONCE), who = for whom it won't (ONCE EACH).
+function tellTriggers(sc) {
+  const ran = {};
+  for (const t of sc.logic.triggers) {
+    const r = sc.ran.get(t.id);
+    if (r) ran[t.id] = { n: r.n, spent: t.program.once && sc.fired.has(t.id), who: t.program.onceEach ? r.who : [] };
+  }
+  for (const [gm, d] of dms) if (d.view === sc.name) send({ to: gm, type: "trigger-state", scene: sc.name, ran });
+}
+
+function armTrigger(sc, id) {
+  sc.ran.delete(id);
+  for (const k of [...sc.fired]) if (k.split("|")[0] === id) sc.fired.delete(k);
+}
+
+// Reset all triggers: the scene is as it was when it was first shown. Players keep their
+// place, hit points and items; creatures the GM placed and items lying about stay too.
+// Whoever stands in a zone sets it off again by leaving it and coming back. Returns what
+// was reset, in words.
+async function resetTriggers(sc) {
+  const did = [];
+  const count = (n, one, many) => n && did.push(n === 1 ? "1 " + one : n + " " + many);
+  sc.logic = { ...sc.logic }; // running scripts notice and stop (runBlock)
+  stopMovers(sc);
+  for (const t of sc.logic.triggers) {
+    for (const k of [...usesRunning]) if (k.startsWith(t.id + "|")) usesRunning.delete(k);
+  }
+  count(sc.ran.size, "trigger armed again", "triggers armed again");
+  sc.ran.clear();
+  sc.fired.clear();
+
+  const fight = fights.get(sc.name);
+  if (fight && fight.trigger) {
+    await stopTurnMode(sc.name);
+    did.push("the fight ended");
+  }
+
+  // Doors, stickers, weather and objects.
+  count(new Set([...sc.doorOpen, ...sc.lockChanged.keys()]).size, "door", "doors");
+  sc.doorOpen.clear();
+  sc.lockChanged.clear();
+  applyScene(sc, sc.scene); // the locks as they are saved
+  count(sc.stickerShown.size, "sticker", "stickers");
+  sc.stickerShown.clear();
+  if (sc.weather) did.push("the weather");
+  sc.weather = null;
+  count(sc.worldProps.length + sc.propPos.size, "object", "objects");
+  sc.worldProps = [];
+  sc.spawned = 0;
+  // (clients turn the front of a gliding object along its way, half a turn from how the scene keeps it)
+  const home = [...sc.propPos.keys()].map((low) => sc.props.find((o) => typeof o[9] === "string" && o[9].toLowerCase() === low))
+    .filter(Boolean).map((o) => [o[9], o[1], o[2], (o[3] || 0) - Math.PI]);
+  sc.propPos.clear();
+  send(doorStatesMessage("all", sc));
+  send(stickerStatesMessage("all", sc));
+  send(weatherMessage("all", sc, 2));
+  send({ to: "all", type: "world-props", scene: sc.name, props: [] });
+  if (home.length) send({ to: "all", type: "prop-moves", scene: sc.name, list: home });
+
+  // Creatures: a script's own go, those that scripts moved go back. (contentLocked: after a SPAWN still being done.)
+  const spawned = await contentLocked(() => foundry(F.spawnedEnemies, { sceneId: syncSceneId, sceneTag: sc.name }));
+  if (spawned.length) {
+    if (fights.has(sc.name)) await changeFighters(sc.name, [], spawned);
+    await removeEnemies(spawned, sc.name);
+    count(spawned.length, "spawned creature removed", "spawned creatures removed");
+  }
+  const back = [];
+  for (const e of await shownEnemies(sc.name)) {
+    (doorTimers.get(e.id) || []).forEach(clearTimeout); // it opens no more doors on its way
+    if (!e.dead && sc.movedFrom.has(e.id)) back.push({ id: e.id, ...sc.movedFrom.get(e.id) });
+  }
+  sc.movedFrom.clear();
+  if (back.length) {
+    await foundry(F.enemiesMove, { sceneId: syncSceneId, list: back });
+    for (const c of back) {
+      creatureJumped(sc, c.id, c);
+      zoneUpdate(sc, enemyKey(c.id), c.x, c.z, null);
+    }
+    count(back.length, "creature back in place", "creatures back in place");
+  }
+
+  if (sc.musicBefore) {
+    const list = sc.scene?.mix || sc.musicBefore;
+    sc.musicBefore = null;
+    // (shown: the music of a fight that is still on goes on)
+    const failed = await music.run("mix", { list, shown: fights.has(sc.name) }).catch((e) => [e.message]);
+    did.push(failed.length ? "the music only in part (" + failed.join(" ") + ")" : "the music");
+  }
+  if (isLive(sc.name)) runStarts(sc);
+  tellTriggers(sc);
+  await broadcastPositions();
+  return "All triggers are reset" + (did.length ? ": " + did.join(", ") + "." : "; nothing had changed.");
+}
+
+// Where a creature stood before the first script moved it.
+function noteSpot(sc, e) {
+  if (!sc.movedFrom.has(e.id)) sc.movedFrom.set(e.id, { x: e.x, z: e.z, y: e.y || 0, rot: e.rot || 0 });
 }
 
 // WHEN scene STARTS: run once the rest of the scene (doors, objects) is set up.
@@ -4021,6 +4153,11 @@ async function fireTrigger(sc, t, key, who, x, z) {
     if (sc.fired.has(t.id + "|" + key)) return;
     sc.fired.add(t.id + "|" + key);
   }
+  const ran = sc.ran.get(t.id) || { n: 0, who: [] };
+  ran.n++;
+  if (p.onceEach) ran.who.push(who.name);
+  sc.ran.set(t.id, ran);
+  tellTriggers(sc);
   console.log(`Trigger '${t.name}' fired by ${who.name}.`);
   const at = who.kind === "player" ? sessions.get(who.userId)?.at : null;
   const ctx = { sc, trigger: t, key, who, x, z, y: at && Number.isFinite(at.y) ? at.y : 0, test: null, stopped: false, logic: sc.logic };
@@ -4098,7 +4235,7 @@ async function runAction(a, ctx) {
         .map((e) => ({ id: e.id })));
       const ids = await fightersOf(sc.name, members);
       if (!fights.has(sc.name)) {
-        await startTurnMode(sc.name, "trigger " + ctx.trigger.name, ids).catch((e) => {
+        await startTurnMode(sc.name, "trigger " + ctx.trigger.name, ids, ctx.trigger.name).catch((e) => {
           if (!fights.has(sc.name)) throw e; // "already on" from a race is fine
         });
       } else if (names.length) {
@@ -4115,6 +4252,9 @@ async function runAction(a, ctx) {
       break;
     }
     case "music":
+      if (!sc.musicBefore) {
+        sc.musicBefore = [...music.playing.values()].filter((e) => !e.c).map((e) => ({ id: e.id, s: e.path, n: e.name, l: e.layer, v: e.v, loop: e.loop }));
+      }
       await scriptMusic(a, sc.name);
       break;
     case "weather":
@@ -4176,6 +4316,7 @@ async function runAction(a, ctx) {
       } else {
         const e = (await shownEnemies(sc.name)).find((en) => en.id === who.id);
         if (!e) throw new Error("that enemy is gone.");
+        noteSpot(sc, e);
         zoneUpdate(sc, ctx.key, c.x, c.z, null);
         await foundry(F.enemyMove, { sceneId: syncSceneId, id: who.id, x: c.x, z: c.z, rot: e.rot || 0 });
         creatureJumped(sc, who.id, { x: c.x, z: c.z, y: c.y || 0 });
@@ -4229,7 +4370,7 @@ async function runAction(a, ctx) {
         const ang = (i / Math.max(1, a.count - 1)) * Math.PI * 2;
         const r = i === 0 ? 0 : 1 + Math.floor((i - 1) / 8) * 0.8;
         list.push({ type, x: Math.round((at.x + Math.cos(ang) * r) * 100) / 100, z: Math.round((at.z + Math.sin(ang) * r) * 100) / 100,
-          rot: 0, y, scene: sc.name });
+          rot: 0, y, scene: sc.name, spawned: true });
       }
       await placeEnemies(list);
       break;
@@ -4320,13 +4461,14 @@ async function findMovable(sc, name) {
     return { kind: "prop", name: p[9], x: at ? at[1] : p[1], z: at ? at[2] : p[2], rot: at ? at[3] : p[3] };
   }
   const e = (await shownEnemies(sc.name)).find((en) => !en.dead && String(en.name).toLowerCase() === low);
-  if (e) return { kind: "enemy", id: e.id, name: e.name, x: e.x, z: e.z, rot: e.rot || 0 };
+  if (e) return { kind: "enemy", id: e.id, name: e.name, x: e.x, z: e.z, y: e.y, rot: e.rot || 0 };
   return null;
 }
 
 async function startMover(sc, a) {
   const target = await findMovable(sc, a.name);
   if (!target) throw new Error(`nothing named "${a.name}" to move (name an object with the Object tool, or use an enemy's name).`);
+  if (target.kind === "enemy") noteSpot(sc, target);
   const key = a.name.toLowerCase();
   const me = {};
   sc.movers.set(key, me);
@@ -4520,8 +4662,10 @@ async function flushMoves() {
     const s = actingSession(userId);
     if (!s) continue;
     try {
-      if (s.enemy) await foundry(F.enemyMove, { sceneId: s.sceneId, id: s.tokenId, x: pos.x, z: pos.z, rot: Number(s.rot) || 0, y: pos.y });
-      else await foundry(F.moveToken, { scene: s.scene, sceneId: s.sceneId, tokenId: s.tokenId, x: pos.x, z: pos.z, y: pos.y, rot: s.rot });
+      if (s.enemy) {
+        await foundry(F.enemyMove, { sceneId: s.sceneId, id: s.tokenId, x: pos.x, z: pos.z, rot: Number(s.rot) || 0, y: pos.y });
+        stateNow(s.scene).movedFrom.delete(s.tokenId); // whoever plays it decides where it stands
+      } else await foundry(F.moveToken, { scene: s.scene, sceneId: s.sceneId, tokenId: s.tokenId, x: pos.x, z: pos.z, y: pos.y, rot: s.rot });
     } catch (e) {
       send({ to: userId, type: "error", message: e.message });
     }

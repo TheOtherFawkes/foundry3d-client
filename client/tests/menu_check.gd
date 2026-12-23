@@ -170,6 +170,10 @@ func _windows() -> void:
 	dm.builder.sync_weather()
 	m.panels.open_window("dm.world")
 	await _look("Play, World with other weather")
+	dm._set_logic({"triggers": [{"id": "t1", "name": "Trap", "cells": [[0, 0]], "script": "WHEN player ENTERS\nONCE\nSAY \"Hm\""}]})
+	_msg({"type": "trigger-state", "scene": "crypt", "ran": {"t1": {"n": 1, "spent": true, "who": []}}})
+	await _look("Play, World with triggers")
+	dm._set_logic(null)
 	dm._set_edit_mode(true)
 	m.panels.reset_layout()
 

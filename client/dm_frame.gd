@@ -55,7 +55,7 @@ const WINDOWS := {
 		["dm.library", "Library", "Creatures and items."],
 		["dm.selection", "Selection", "Who is picked: hit points, attacks, abilities, looks."],
 		["dm.combat", "Combat", "Turn-based mode, who is in the fight, and the attacks so far."],
-		["dm.world", "World", "The weather everybody has now."],
+		["dm.world", "World", "The weather everybody has now, and which triggers have gone off, with their reset."],
 		["dm.music", "Music", "The music and ambience everybody hears now."],
 		["dm.keys", "Keys", "The keys for this mode."]],
 }

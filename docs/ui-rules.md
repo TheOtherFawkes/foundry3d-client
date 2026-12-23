@@ -77,7 +77,7 @@ name field.
 | Tool settings | The settings of the tool in use, for what it makes next. Nothing of any other tool |
 | Library | Everything that can be placed or painted with. Scene: textures and objects in one list with tags. Play: creatures and items. Picking one switches to its tool |
 | Selection | The only place to change something that already exists: its fields, and buttons for what can be done with it. Only what fits the picked thing shows |
-| World | What belongs to the whole scene: sky, time of day, lighting, weather, fog. In Play mode: the weather everybody has now |
+| World | What belongs to the whole scene: sky, time of day, lighting, weather, fog. In Play mode: the weather everybody has now, and which triggers have gone off, with their reset |
 | Generator | Makes a map. Only the settings the picked kind of map uses |
 | Music | Scene: what starts with this scene. Play: what everybody hears now |
 | Combat | Turn-based mode, who is in the fight, the attacks so far with their undo |

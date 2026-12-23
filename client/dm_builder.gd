@@ -379,6 +379,7 @@ func _build_sky_time() -> void:
 	_on_time_label()
 	dm.world_light = dm._part(box)  # dm_fx.gd fills it
 	_weather_controls(all)
+	dm._trigger_reset_box(all, true)
 	box = dm._part(all)
 	parts["world_fog"] = box
 	_fog_controls(box)
@@ -419,6 +420,7 @@ func sync_weather() -> void:
 	for k in ["world", "world_fog", "weather_line"]:
 		(parts[k] as Control).visible = dm.edit_mode
 	weather_back.visible = not dm.edit_mode and view.weather_over != null
+	dm._show_trigger_state()
 	if not dm.edit_mode and not _weather_timer.is_stopped():
 		return  # what the GM is setting right now goes first
 	var w: Dictionary = view.weather if dm.edit_mode or view.weather_over == null else view.weather_over

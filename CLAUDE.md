@@ -652,6 +652,13 @@ Build order (set 2026-12-12; one step per build):
 - It is drawn by reading the depth picture: whatever the camera sees inside the area is tinted, so it lies on hills, lumps, beams and kit walls by itself. `_process` compares everything it depends on and redraws only when something changed.
 - `room_wall_hit` now knows where bumpy walls really are (away from the floor, no top), so clicks and markers on cave walls land on what is seen.
 
+### Reset triggers (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- `bot.js resetTriggers(sc)`: the scene as it was when first shown. Everything a script can change in a scene has to be put back there: a new script action that lasts needs its line in it. Not touched: players (place, HP, items), creatures the GM placed (only put back where a script moved them from, unless the GM has moved or played them since: `sc.movedFrom`), items lying about.
+- Script-made creatures have the token flag `foundry3d.spawned`, so they are found after a restart too. A fight a trigger started has `turn.trigger` and ends (the client asks first); one the GM started goes on. Whoever stands in a zone has to come in anew. `sc.musicBefore` = what played before the first script changed it; the scene's own mix wins.
+- `client/trigger_reset.gd`, twice: Trigger zone's Tool settings and World in Play mode.
+- Messages: GM `triggers-reset {scene, id?}` -> `triggers-reset {scene, text}`; bot `trigger-state {scene, ran: {id: {n, spent, who}}}` to GMs who view the scene; `turn-state` has `trigger`.
+
 ### Clutter lists and styles (owner ask, built 2026-12-22, awaiting the owner's test)
 
 - **Owner's rule:** nothing the generators place is fixed in code. `asset_roles.gd` ROLES and THEMES are only starting data; the GM edits everything in the Clutter window (`client/clutter_editor.gd`, "Edit..." beside Clutter style in the Generator). On screen a role is a "clutter list", a theme a "clutter style".

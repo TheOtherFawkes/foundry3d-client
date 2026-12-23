@@ -1346,7 +1346,7 @@ func _on_module_message(msg: Dictionary) -> void:
 		"scene-patch":
 			if joined and _playing():
 				_on_scene_patch(msg)
-		"scene-list", "scene-saved", "scene-received", "scene-deleted", "scene-shown", "logic-checked", "scene-live", "scene-stored":
+		"scene-list", "scene-saved", "scene-received", "scene-deleted", "scene-shown", "logic-checked", "scene-live", "scene-stored", "trigger-state", "triggers-reset":
 			if is_dm:
 				dm.on_message(msg)
 		"scene":

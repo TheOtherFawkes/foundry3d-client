@@ -631,7 +631,7 @@ async function enemyPlace({ sceneId, list, types }) {
       name: actor.name + " " + used[e.type],
       actorLink: false,
       hidden: false,
-      flags: { foundry3d: { enemy: true, type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "" } },
+      flags: { foundry3d: { enemy: true, type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "", ...(e.spawned ? { spawned: true } : {}) } },
     });
     // Attitude the GM picked (else the actor's own token setting). Any actor may
     // be placed, a player's character too: the token is an unlinked copy.
@@ -733,6 +733,13 @@ async function enemyDelete({ sceneId, ids, sceneTag }) {
     .map((t) => t.id);
   if (del.length) await scene.deleteEmbeddedDocuments("Token", del);
   return del.length;
+}
+
+// The creatures in a 3D scene that trigger scripts made (SPAWN).
+async function spawnedEnemies({ sceneId, sceneTag }) {
+  return game.scenes.get(sceneId).tokens
+    .filter((t) => t.flags?.foundry3d?.enemy && t.flags.foundry3d.spawned && (t.flags.foundry3d.scene || "") === sceneTag)
+    .map((t) => t.id);
 }
 
 // Add (or with a negative delta, take) HP, never above the maximum or below 0.
@@ -1984,6 +1991,7 @@ module.exports = {
   enemiesMove,
   possessInfo,
   enemyDelete,
+  spawnedEnemies,
   deleteScene,
   enemySetHp,
   enemyAdjustHp,

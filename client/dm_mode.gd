@@ -57,6 +57,7 @@ const DmStickers := preload("res://dm_stickers.gd")
 const SoundMixer := preload("res://sound_mixer.gd")
 const Areas := preload("res://areas.gd")
 const TextureLook := preload("res://texture_look.gd")
+const TriggerReset := preload("res://trigger_reset.gd")
 const AssetUpload := preload("res://asset_upload.gd")
 const SceneUpload := preload("res://scene_upload.gd")
 const InputActions := preload("res://input_actions.gd")
@@ -253,6 +254,9 @@ var template_list: OptionButton
 var template_line: LineEdit
 var template_sound: OptionButton  # the sounds a MUSIC or AMBIENCE line can name
 var trig_result: Label
+var trig_ran := {}             # trigger id -> {n, spent, who}: those that went off (from the rules bot)
+var trig_resets: Array = []    # trigger_reset.gd: in Tool settings, and in World in Play mode
+var turn_trigger := ""         # the trigger that started the fight in this scene, "" = none did
 var cp_name: LineEdit
 var cp_label: Label
 var checkpoint_placed := false
@@ -644,6 +648,7 @@ func on_message(msg: Dictionary) -> void:
 			var loaded := str(msg.get("name", ""))
 			if not await view.load_data(data):
 				return
+			trig_ran = {}  # the rules bot says what has gone off here
 			_set_logic(msg.get("logic", {}))
 			loaded_scene = loaded
 			_mark_saved()  # the opened scene is the saved state
@@ -701,8 +706,15 @@ func on_message(msg: Dictionary) -> void:
 			_update_chip()
 			sync_loot()
 			_status("Players now see scene '" + str(msg.get("name", "")) + "'.")
+		"trigger-state":
+			if str(msg.get("scene", "")) == loaded_scene:
+				trig_ran = msg["ran"] if msg.get("ran") is Dictionary else {}
+				_show_trigger_state()
+		"triggers-reset":
+			_status(str(msg.get("text", "")))
 		"turn-state":
 			turn_on = bool(msg.get("active", false))
+			turn_trigger = str(msg.get("trigger", ""))
 			turn_paused = bool(msg.get("paused", false))
 			var tc = msg.get("current", {})
 			turn_enemy = str(tc.get("id", "")) if turn_on and tc is Dictionary and str(tc.get("kind", "")) == "enemy" else ""
@@ -3304,6 +3316,7 @@ func _new_scene() -> void:
 	builder.sync_sky()
 	fx_panel.sync()
 	mixer.sync_scene()
+	trig_ran = {}
 	_set_logic({})
 	_redraw_logic()
 	loaded_scene = ""
@@ -5400,6 +5413,7 @@ func _build_trigger_ui() -> void:
 			_redraw_logic())
 	row.add_child(trig_name)
 	trig_name.tooltip_text = "The trigger's name. A USES trigger's name is the hint players see."
+	_trigger_reset_box(box, false)
 	_label(box, "Script (type here, or add lines below)")
 	trig_script = TextEdit.new()
 	trig_script.tooltip_text = "What happens, line by line."
@@ -5535,6 +5549,22 @@ func _on_add_line() -> void:
 	trig_script.set_caret_column(trig_script.get_line(at + 1).length())
 
 
+# with_list: for Play mode, where no other list of the triggers shows.
+func _trigger_reset_box(box: Node, with_list: bool) -> void:
+	var r := TriggerReset.new()
+	box.add_child(r)
+	r.setup(self, with_list)
+	trig_resets.append(r)
+
+
+# Names, zones and who set them off stay as they are in the text boxes: only the lists change.
+func _show_trigger_state() -> void:
+	for i in mini(trig_list.item_count, triggers.size()):
+		trig_list.set_item_text(i, _trigger_title(i))
+	for r in trig_resets:
+		r.refresh()
+
+
 func _on_check_script() -> void:
 	if trig_index < 0:
 		trig_result.text = "No trigger selected."
@@ -5572,7 +5602,7 @@ func _select_trigger(i: int) -> void:
 
 func _trigger_title(i: int) -> String:
 	var t: Dictionary = triggers[i]
-	return "%s (%d sq)" % [t["name"] if t["name"] != "" else "?", t["cells"].size()]
+	return "%s (%d sq)%s" % [t["name"] if t["name"] != "" else "?", t["cells"].size(), ", gone off" if trig_ran.has(t["id"]) else ""]
 
 
 func _refresh_trigger_ui() -> void:
@@ -5594,6 +5624,8 @@ func _refresh_trigger_ui() -> void:
 	for c in checkpoints:
 		names.append("%s (%d, %d)" % [c["name"], c["x"], c["z"]])
 	cp_label.text = "Checkpoints: " + (", ".join(names) if not names.is_empty() else "none")
+	for r in trig_resets:
+		r.refresh()
 	_redraw_logic()
 
 
