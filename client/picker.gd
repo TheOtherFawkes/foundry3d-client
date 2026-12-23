@@ -483,16 +483,18 @@ func _find_creatures(screen: Vector2, from: Vector3, found: Array) -> void:
 			if cam.unproject_position(at).distance_to(screen) > 4.0 * size * _px_per_m(at) + NEAR_PX:
 				continue  # nowhere near: no need to look at its pose
 			var ab := _body_of(n)
-			_post({"t": "char", "i": id, "p": is_same(list, dm.others)}, screen, from, ab[0], ab[1], 0.25 * maxf(ab[0].distance_to(ab[1]), 0.5), found)
+			_post({"t": "char", "i": id, "p": is_same(list, dm.others)}, screen, from, ab[0], ab[1], ab[2] if ab.size() > 2 else 0.25 * maxf(ab[0].distance_to(ab[1]), 0.5), found)
 
 
-# A creature's body as a line from its feet to its head, as it stands or lies now.
+# A creature's body as a line from its feet to its head, as it stands or lies now; a flat picture also has half its width.
 func _body_of(n: Node3D) -> Array:
 	var size := n.global_basis.get_scale().y
 	var a := n.global_position + Vector3(0, 0.1 * size, 0)
 	var model = n.get("model")
 	if not is_instance_valid(model):
 		return [a, a + Vector3(0, 0.8 * size, 0)]
+	if model is Avatar.Flat:
+		return model.line()
 	var sk: Skeleton3D = Avatar.Parts.AutoRig.body_skeleton(model)
 	var i: int = Avatar.Parts.AutoRig.find_role(sk, "head") if sk != null else -1
 	if i >= 0:

@@ -130,7 +130,7 @@ func build_creature_tool(box: VBoxContainer) -> void:
 	_model.fit_to_longest_item = false
 	_model.clip_text = true
 	_model.custom_minimum_size = Vector2(160, 0)
-	_model.tooltip_text = "The 3D model it gets. The usual one: a built-in kind's own; the first skeleton for the others."
+	_model.tooltip_text = "What it looks like: a 3D model, or the flat picture of its Foundry avatar. The usual one: a built-in kind's own; the first skeleton for the others."
 	_model.add_item("The usual one")
 	_model.set_item_metadata(0, "")
 	for id in Avatar.MODEL_CHOICES:

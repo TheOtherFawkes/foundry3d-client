@@ -252,8 +252,13 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       lt: lightOf(t, scene),
     });
   }
-  const lookKey = (text) => {
+  // (in getPositions and enemyLooks alike) Placed as a flat picture = a look of its own;
+  // the key of a flat one follows its avatar.
+  const lookKey = (t) => {
+    const f = t.flags.foundry3d;
+    let text = f.look || (f.model === "flat" ? '{"flat":1}' : "");
     if (typeof text !== "string" || text === "") return "";
+    if (text.includes('"flat":1')) text += t.actor?.img || "";
     let h = 5381;
     for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
     return h.toString(36) + text.length.toString(36);
@@ -274,7 +279,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       y: (Number(t.elevation) || 0) / (scene.grid.distance || 1),
       rot: Number(f.rot) || 0,
       model: typeof f.model === "string" ? f.model : "",
-      lk: lookKey(f.look),
+      lk: lookKey(t),
       hp,
       maxHp: Number(t.actor?.system?.hp?.max ?? 0),
       // Actors without HP in this system (or with none set) never count as dead.
@@ -802,8 +807,13 @@ async function enemySetLook({ sceneId, id, look }) {
 }
 
 async function enemyLooks({ sceneId, ids }) {
-  const lookKey = (text) => {
+  // (in getPositions and enemyLooks alike) Placed as a flat picture = a look of its own;
+  // the key of a flat one follows its avatar.
+  const lookKey = (t) => {
+    const f = t.flags.foundry3d;
+    let text = f.look || (f.model === "flat" ? '{"flat":1}' : "");
     if (typeof text !== "string" || text === "") return "";
+    if (text.includes('"flat":1')) text += t.actor?.img || "";
     let h = 5381;
     for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
     return h.toString(36) + text.length.toString(36);
@@ -811,14 +821,54 @@ async function enemyLooks({ sceneId, ids }) {
   const scene = game.scenes.get(sceneId);
   const out = [];
   for (const id of ids) {
-    const text = scene?.tokens.get(id)?.flags?.foundry3d?.look;
+    const t = scene?.tokens.get(id);
+    const f = t?.flags?.foundry3d;
+    const text = f?.look || (f?.model === "flat" ? '{"flat":1}' : "");
     let look = null;
     try {
       look = typeof text === "string" && text ? JSON.parse(text) : null;
     } catch (e) {
       look = null;
     }
-    out.push({ id, lk: lookKey(text), look });
+    out.push({ id, lk: f ? lookKey(t) : "", look });
+  }
+  return out;
+}
+
+// Where the avatar pictures of these actors are ({actorId}, or {sceneId, tokenId} for a
+// creature): a path in Foundry's data folder or a web address, for flat characters
+// (client/flat_figure.gd). The game reads PNG, JPG, WebP, BMP and SVG; anything else the
+// browser can show (GIF, AVIF, moving WebP) is copied to foundry3d-art/ as a PNG.
+async function artPaths({ list }) {
+  const known = (globalThis.f3dArt ??= new Map());
+  const usable = async (img) => {
+    const url = /^[a-z]+:/i.test(img) ? img : foundry.utils.getRoute(img);
+    const blob = await (await fetch(url)).blob();
+    const b = new Uint8Array(await blob.slice(0, 64).arrayBuffer());
+    const at = (i, text) => [...text].every((c, k) => b[i + k] === c.charCodeAt(0));
+    const moving = at(12, "VP8X") && (b[20] & 2) !== 0;
+    if (at(1, "PNG") || (b[0] === 0xff && b[1] === 0xd8) || (at(0, "RIFF") && !moving) || at(0, "BM") || /svg/.test(blob.type)) return img;
+    const pic = await createImageBitmap(blob);
+    const canvas = document.createElement("canvas");
+    canvas.width = pic.width;
+    canvas.height = pic.height;
+    canvas.getContext("2d").drawImage(pic, 0, 0);
+    const png = await new Promise((ok) => canvas.toBlob(ok, "image/png"));
+    let h = 5381;
+    for (let i = 0; i < img.length; i++) h = ((h * 33) ^ img.charCodeAt(i)) >>> 0;
+    const name = h.toString(36) + img.length.toString(36) + ".png";
+    const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+    await FP.createDirectory("data", "foundry3d-art").catch(() => {}); // fails harmlessly if it exists
+    const r = await FP.upload("data", "foundry3d-art", new File([png], name, { type: "image/png" }), {}, { notify: false });
+    return r?.path ? "foundry3d-art/" + name : img;
+  };
+  const out = [];
+  for (const { actorId, sceneId, tokenId } of list) {
+    const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
+    const img = typeof actor?.img === "string" ? actor.img : "";
+    // A picture that can't be read here (a web address that forbids it) goes to the game as it is.
+    if (img && !known.has(img)) known.set(img, await usable(img).catch(() => img));
+    out.push(known.get(img) || "");
   }
   return out;
 }
@@ -1892,6 +1942,7 @@ module.exports = {
   enemySetHeight,
   enemySetLook,
   enemyLooks,
+  artPaths,
   setLook,
   loadLogic,
   triggerTest,

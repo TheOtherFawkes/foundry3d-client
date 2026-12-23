@@ -38,6 +38,11 @@ static func of(model: Node3D) -> Dictionary:
 	return e
 
 
+# Known without measuring (flat_figure.gd).
+static func found(key: String, e: Dictionary) -> void:
+	_found[key] = e
+
+
 static func measure(model: Node3D) -> Dictionary:
 	var top := float(model.get_meta("top", 2.3))
 	var out := {"y": top * 0.93, "at": Vector3(0, top * 0.93, top * 0.05), "how": "none", "head_y": 0.0, "top": top}

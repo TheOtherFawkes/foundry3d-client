@@ -66,7 +66,7 @@ var panels                     # set by main: the UI panel manager (ui_panels.gd
 var enemies: Dictionary        # set by main: token id -> {node, name, kind, target, rot, hp, max_hp, dead}
 var others: Dictionary         # set by main: the players, user id -> {node, ...}
 var enemy_looks: Dictionary    # set by main: enemy id -> {lk, look} (own looks given in the character editor)
-var edit_look: Callable        # set by main: opens the character editor on an NPC / enemy (its id)
+var edit_look: Callable        # set by main: opens the character editor on NPCs / enemies (their ids)
 var open_scene: Callable       # set by main: opens a saved scene behind the loading screen
 var camera: Camera3D           # set by main: the shared camera
 var view: SceneView            # set by main: the shared 3D scene
@@ -1017,7 +1017,7 @@ func _show_selection_parts() -> void:
 		rule_buttons[rule].disabled = ids.is_empty()
 	creature_buttons["play"].disabled = ids.size() > 1
 	creature_buttons["copy"].disabled = ids.is_empty()
-	creature_buttons["look"].disabled = ids.size() != 1
+	creature_buttons["look"].disabled = ids.is_empty()
 	creature_buttons["model"].disabled = ids.is_empty()
 	creature_buttons["delete"].disabled = ids.is_empty() and not _can_remove(selected_player)
 
@@ -3754,7 +3754,7 @@ func _process(delta: float) -> void:
 		var id := npc_dress
 		npc_dress = ""
 		_select(id)
-		edit_look.call(id)
+		edit_look.call([id])
 	if edit_mode and tool == "terrain" and painting != 0:
 		_terrain_stroke(delta)
 	_glide_step(delta)
@@ -4118,7 +4118,7 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	give_menu.get_popup().index_pressed.connect(_on_give)
 	row.add_child(give_menu)
 	creature_buttons["look"] = _button(row, "Body / outfit...", _on_edit_look)
-	creature_buttons["look"].tooltip_text = "Dress it in the character editor: body, outfit, colours, items. Saved on it for everyone."
+	creature_buttons["look"].tooltip_text = "Dress the picked creatures in the character editor: a 3D body with outfit, colours and items, or the flat picture of their Foundry avatar. Saved on them for everyone."
 	creature_buttons["model"] = _button(row, "Back to model", _on_reset_look)
 	creature_buttons["model"].tooltip_text = "Drop its own look: it shows the model it was placed with again."
 	creature_buttons["copy"] = _button(row, "Duplicate", _on_duplicate)
@@ -5107,10 +5107,10 @@ func _on_edit_look() -> void:
 	get_viewport().gui_release_focus()
 	if not _can_edit_enemies():
 		return
-	if selection.size() > 1 or selected_id == "" or not enemies.has(selected_id):
-		_gm_status("Select one creature to dress.")
+	if selected_id == "" or not enemies.has(selected_id):
+		_gm_status("Select a creature to dress.")
 		return
-	edit_look.call(selected_id)
+	edit_look.call([selected_id] + selection.filter(func(i): return i != selected_id))
 
 
 func _on_reset_look() -> void:

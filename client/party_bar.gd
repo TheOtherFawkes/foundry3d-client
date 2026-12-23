@@ -192,6 +192,14 @@ func _draw_portrait(t: Dictionary, e: Dictionary) -> void:
 	# The avatar faces -Z; head and shoulders fill the picture.
 	# The classic figures have big heads, the realistic bodies and imported models small ones.
 	var realistic: bool = look is Dictionary and (look.has("base") or look.has("model"))
+	if t["avatar"].model is Avatar.Flat:
+		# The whole picture.
+		var tall: float = Avatar.Flat.TOP * t["avatar"].model.scale.y
+		var most: float = maxf(tall, tall * t["avatar"].model.aspect)
+		var mid := Vector3(0, tall / 2.0, 0)
+		t["camera"].look_at_from_position(mid + Vector3(0, 0, -most * 0.55 / tan(deg_to_rad(t["camera"].fov / 2.0))), mid)
+		t["port"].render_target_update_mode = SubViewport.UPDATE_ONCE
+		return
 	var at := Vector3(0, eyes * (0.97 if realistic else 0.94), 0)
 	t["camera"].look_at_from_position(at + Vector3(0.1, 0.04, -0.45 if realistic else -1.1) * eyes, at)
 	t["port"].render_target_update_mode = SubViewport.UPDATE_ONCE

@@ -161,6 +161,8 @@ In Play mode the **Library** lists creatures (the game's own kinds, your Foundry
 - **Face** tab: tick **Use a custom face**, then shape the head, eyes, nose, mouth, ears, hair, beard, horns and tusks with the lists and sliders, and pick skin, eye and hair colours. **Random face** makes a surprise.
 - **Body** tab: size, build, and the proportions of head, chest, hips, arms, hands, legs and feet. **Reset proportions** puts them back.
 - What your hands hold is only for looks: attacks use the weapon from your character sheet.
+- **A flat picture instead of a 3D model:** on the **Parts** tab pick **Body > Flat picture (Foundry avatar)**. Your character is then its avatar picture from Foundry, always facing whoever looks at it. Change the avatar in Foundry and it changes in the game. A picture with a see-through background (.png or .webp) looks best; any picture works. Your 3D parts are kept for when you switch back.
+- **GM:** pick one or several creatures in Play mode, then **Selection > Body / outfit...**, the same choice, **Save**. Each creature shows its own avatar. For new creatures, pick **Flat picture (its Foundry avatar)** as the model when placing them.
 
 ## Your own 3D model (auto-rigging)
 

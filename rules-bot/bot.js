@@ -768,6 +768,7 @@ function cleanLook(look) {
   out.face = small(look.face, 80, true);
   // An imported, auto-rigged model (client/custom_models.gd): file id = 16 hex digits.
   if (typeof look.model === "string" && /^[0-9a-f]{16}$/.test(look.model)) out.model = look.model;
+  if (look.flat) out.flat = 1; // one flat picture, its actor's avatar (client/flat_figure.gd)
   out.size = Math.round(clamp(look.size, 0.01, Infinity) * 100) / 100;
   out.width = Math.round(clamp(look.width, 0.01, Infinity) * 100) / 100;
   // Height 1-100 (50 = normal); also kept in actor flag foundry3d.height (foundry.js setLook).
@@ -775,9 +776,13 @@ function cleanLook(look) {
   return out;
 }
 
+// A character's look as the clients get it, with where its Foundry avatar is.
+const lookOf = (userId, s) => ({ userId, look: s.look || null, art: s.art || "" });
+const artOf = async (actorId) => (await foundry(F.artPaths, { list: [{ actorId }] }).catch(() => [""]))[0];
+
 // Eye heights clicked on 3D models (client/eyes.gd): model key -> height in the model's
 // own units. One list for all worlds, next to the imported models in Foundry's data folder.
-const EYE_KEY = /^(part|model|base|face):/; // any name: it is only a key inside eyes.json, never a file path
+const EYE_KEY = /^(part|model|base|face|flat):/; // any name: it is only a key inside eyes.json, never a file path
 let eyeHeights = null; // Promise of the list, read once
 let eyeLock = Promise.resolve(); // changes are saved one at a time
 function eyesOf() {
@@ -1281,6 +1286,7 @@ async function joinPlayer(from, replyType) {
   j.checkpointName = start.checkpointName;
   if (!j.vision) j.vision = { mode: "basic", range: 0, senses: 0, pierce: 0 };
   j.look = cleanLook(await foundry(F.getLook, { actorId: j.actorId }).catch(() => null));
+  j.art = await artOf(j.actorId);
   j.scene = shownName(); // the scene this player is on
   j.players = new Set([from]);
   j.away = leftEarly.delete(from);
@@ -1292,8 +1298,8 @@ async function joinPlayer(from, replyType) {
   send({ to: from, type: replyType, character: j.character, position: j.position, fallbacks: start.fallbacks,
     vision: j.vision || null, light: j.light || null, rot: j.rot });
   // Everyone sees how the newcomer looks; the newcomer gets everyone else's looks.
-  send({ to: "all", type: "look", userId: from, look: j.look });
-  send({ to: from, type: "looks", list: [...sessions].filter(([id]) => id !== from).map(([userId, s]) => ({ userId, look: s.look || null })) });
+  send({ to: "all", type: "look", ...lookOf(from, j) });
+  send({ to: from, type: "looks", list: [...sessions].filter(([id]) => id !== from).map(([userId, s]) => lookOf(userId, s)) });
   if (currentScene) {
     await flushScene(j.scene).catch(() => {}); // the file they fetch has the GM's latest changes
     send(loadSceneMessage(from));
@@ -1406,7 +1412,7 @@ function rekey(from, to) {
     }
   }
   if (moveGrace?.userId === from) moveGrace.userId = to;
-  send({ to: "all", type: "look", userId: to, look: s.look || null });
+  send({ to: "all", type: "look", ...lookOf(to, s) });
 }
 
 // One more character of a player comes into the scene: where it last stood in it, else beside them (near).
@@ -1423,13 +1429,14 @@ async function bringIn(userId, actorId, near = null) {
   j.checkpointName = start.checkpointName;
   if (!j.vision) j.vision = { mode: "basic", range: 0, senses: 0, pierce: 0 };
   j.look = cleanLook(await foundry(F.getLook, { actorId: j.actorId }).catch(() => null));
+  j.art = await artOf(j.actorId);
   j.scene = sc.name;
   j.extra = true;
   j.away = false; // (isAway says it for these)
   j.players = new Set([userId]);
   sessions.set(actorId, j);
   zoneUpdate(sc, playerKey(actorId), at.x, at.z, null);
-  send({ to: "all", type: "look", userId: actorId, look: j.look });
+  send({ to: "all", type: "look", ...lookOf(actorId, j) });
   await joinFight(j);
   await broadcastPositions();
 }
@@ -1655,7 +1662,7 @@ async function handle(from, msg) {
           dms.set(from, { name: info.name });
           console.log("DM joined: " + info.name);
           send({ to: from, type: "joined", role: "dm", name: info.name }); // what goes on in a scene comes with "scene-view"
-          send({ to: from, type: "looks", list: [...sessions].map(([userId, s]) => ({ userId, look: s.look || null })) });
+          send({ to: from, type: "looks", list: [...sessions].map(([userId, s]) => lookOf(userId, s)) });
           send({ to: from, type: "turn-state", active: false });
           send(mixMessage(from));
           flows.forget(from);
@@ -2107,12 +2114,12 @@ async function handle(from, msg) {
         if (Date.now() - (s.lookSavedAt || 0) < 2000) throw new Error("Wait a moment before saving again.");
         s.lookSavedAt = Date.now();
         if (JSON.stringify(look) === JSON.stringify(s.look)) {
-          send({ to: from, type: "look", userId: ownerId, look }); // nothing changed: just confirm
+          send({ to: from, type: "look", ...lookOf(ownerId, s) }); // nothing changed: just confirm
           break;
         }
         await foundry(F.setLook, { actorId: s.actorId, look });
         s.look = look;
-        send({ to: "all", type: "look", userId: ownerId, look });
+        send({ to: "all", type: "look", ...lookOf(ownerId, s) });
         break;
       }
       case "eye-set": {
@@ -2639,10 +2646,11 @@ async function handle(from, msg) {
         if (!sessions.has(from) && !dms.has(from)) throw new Error("Join first.");
         const ids = (Array.isArray(msg.ids) ? msg.ids : []).map(String).filter((id) => /^[A-Za-z0-9]{1,32}$/.test(id)).slice(0, 40);
         if (ids.length === 0) break;
+        const art = await foundry(F.artPaths, { list: ids.map((tokenId) => ({ sceneId: syncSceneId, tokenId })) }).catch(() => []);
         const list = (await foundry(F.enemyLooks, { sceneId: syncSceneId, ids }))
-          .map((e) => {
+          .map((e, i) => {
             const look = e.look ? cleanLook(e.look) : null;
-            return { id: e.id, lk: look ? e.lk : "", look }; // a damaged flag = no look (no re-asking)
+            return { id: e.id, lk: look ? e.lk : "", look, art: art[i] || "" }; // a damaged flag = no look (no re-asking)
           });
         const out = { to: from, type: "enemy-looks", list };
         while (out.list.length > 1 && Buffer.byteLength(JSON.stringify(out)) > MAX_MESSAGE) out.list = out.list.slice(0, Math.ceil(out.list.length / 2));
@@ -3449,6 +3457,13 @@ async function sendSheets(userId) {
 async function refreshSheets() {
   const changed = new Set(await foundry(F.changedActors));
   if (!changed.size) return;
+  for (const [key, s] of sessions) {
+    if (!changed.has(s.actorId)) continue;
+    const art = await artOf(s.actorId);
+    if (art === s.art || sessions.get(key) !== s) continue;
+    s.art = art; // a new avatar in Foundry
+    send({ to: "all", type: "look", ...lookOf(key, s) });
+  }
   for (const [key, s] of sessions) if (changed.has(s.actorId)) await sendSheets(key);
   for (const [from, p] of possessed) {
     if (!p.enemy || !changed.has(p.tokenId)) continue;

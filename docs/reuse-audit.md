@@ -214,3 +214,8 @@ For the implementing instance. These briefs only find and check; no code was cha
 - **GoHUD** (Godot Asset Store): a kit of finished HUD parts; its licence and whether a player can move the parts were not confirmed. <https://store.godotengine.org/asset/withcenter/gohud/>
 - **Comedot** (a whole game framework), **GodotX HealthBarX** (MIT, one bar), **Extra GUI Controls** (MIT, has a draggable node): none has pieces that a player moves, resizes and hides with the layout saved, nor content and look from outside. <https://github.com/InvadingOctopus/comedot> <https://godotengine.org/asset-library/asset/4809> <https://godotengine.org/asset-library/asset/1922>
 - So `client/hud.gd` is ours, made of Godot's own controls. Pictures: the Horror Texture Pack (CC0) already in the library, tinted. Fonts: MathJax Fraktur and Typewriter (OFL).
+
+## Flat pictures as characters (checked 2026-12-23)
+
+- **3D Canvas** (Foundry module, by theripper93): shows tokens as 2D standups, with an option to always face the camera. Same idea as here; it draws inside Foundry's browser, so nothing to reuse. <https://github.com/theripper93/canvas3dcompendium/wiki/Tokens>
+- **Godot's Sprite3D and billboard modes:** face the viewer, but don't lean back for the bird's eye or fall over. So `client/flat_figure.gd` turns one ordinary picture surface itself. <https://docs.godotengine.org/en/4.4/classes/class_spritebase3d.html>

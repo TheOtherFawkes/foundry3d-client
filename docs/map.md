@@ -51,7 +51,7 @@ there. "Target" notes below say where a job moves a part.
 - `client/reach.gd`: the reach ring on the ground and the "3.2 squares. Too far" line (player: under the crosshair; GM: at the mouse while aiming).
 - `client/roll_prompt.gd`: the roll window (a roll the player is asked for, choices on R F G H J K), the "Waiting for ..." lines with the GM's Roll for them and Call off buttons, and everyone's latest rolls.
 - `client/death_scene.gd`: the player's own screen while their character is down: the view from above, the reaper, the black YOU DIED screen and its buttons. `client/reaper_model.gd` builds the reaper.
-- `client/look_editor.gd`: the character editor (V). Parts tab: Body (Classic KayKit or a modular base from `client/modular_chars.gd`), Start from (outfits), one row per slot, Extras tick boxes.
+- `client/look_editor.gd`: the character editor (V). Parts tab: Body (Classic KayKit or a modular base from `client/modular_chars.gd`), Start from (outfits), one row per slot, Extras tick boxes. Body also has the flat picture (`client/flat_figure.gd`). The GM opens the same editor for one or several creatures (`main.gd npc_edit`).
 
 ## GM
 

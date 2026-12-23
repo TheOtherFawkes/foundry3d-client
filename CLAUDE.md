@@ -489,6 +489,14 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - **Skins:** `client/skins/<name>/skin.json` + pictures + fonts (`client/hud_skin.gd`), in every build. A theme doesn't pass a CanvasLayer: `main.gd _dress_ui` gives it to every player window, so add new ones there.
 - The bot sends a fresh sheet within a second when a played character changes in Foundry (`changedActors`, `refreshSheets`).
 
+### Flat pictures as characters (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** flat images in place of 3D models, no 8-direction sprites. One picture = the actor's avatar in Foundry (not the token art), always facing the viewer.
+- `client/flat_figure.gd` stands in for the model in `avatar.gd`; `character_parts.gd build` makes it. 1.2 squares tall before size and height. From above it leans back to the view; dead = tipped over; attack = a lunge, hit = a red flash. A picture that can't be used = the 3D look.
+- Look key `flat: 1`; the other keys stay for switching back. The bot sends the avatar's address as `art` beside a look; it is never saved, so a new avatar in Foundry shows by itself (`refreshSheets`; for creatures the key `lk` changes). GIF, AVIF and moving WebP are copied as PNG into `foundry3d-art/` (`foundry.js artPaths`), as Godot can't read them.
+- Chosen in the character editor (Parts > Body) and as a model when placing creatures ("flat" in `avatar.gd MODEL_CHOICES`). Body / outfit... now works on several picked creatures at once (`main.gd npc_edit`).
+- Held items aren't drawn on a picture; carried light works.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

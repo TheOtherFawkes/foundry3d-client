@@ -21,7 +21,9 @@ extends RefCounted
 #    "face": {...},                       the custom head's settings (face_builder.gd)
 #    "base": "<pack>/<name>",             a modular character (modular_chars.gd): parts then use
 #                                         its slots (Modular.SLOTS) and ids, plus
-#    "extras": [part ids]}                its add-ons (bracers, belts, backpacks ...)
+#    "extras": [part ids],                its add-ons (bracers, belts, backpacks ...)
+#    "flat": 1}                           one flat picture instead (flat_figure.gd): the avatar of its actor in
+#                                         Foundry. The rules bot sends where that is; here it goes in "art".
 # A part id is "<model file>/<part>", e.g. "Mage/head" or "Knight/1H_Sword".
 # Unknown ids (a part from a pack this computer lacks) are simply left off.
 # New slots and keys can be added later; old looks keep working.
@@ -31,6 +33,7 @@ const CustomModels := preload("res://custom_models.gd")
 const AutoRig := preload("res://auto_rig.gd")
 const Modular := preload("res://modular_chars.gd")
 const AssetCache := preload("res://asset_cache.gd")
+const Flat := preload("res://flat_figure.gd")
 const BODY_SLOTS := ["head", "body", "arms", "legs"]   # replaced by an imported model
 const CUSTOM_HEAD := "custom/head"   # the head made in code (face_builder.gd)
 const MODEL_DIRS := ["res://models/characters", "res://models/enemies"]
@@ -249,6 +252,10 @@ static func clean(look) -> Dictionary:
 	var model := str(look.get("model", ""))
 	if CustomModels.is_valid_id(model):
 		out["model"] = model
+	if look.get("flat"):
+		# One flat picture instead of the parts; art = where it is (from the rules bot).
+		out["flat"] = 1
+		out["art"] = str(look.get("art", ""))
 	out["size"] = maxf(float(look.get("size", 1.0)) if _is_num(look.get("size")) else 1.0, 0.01)
 	out["width"] = maxf(float(look.get("width", 1.0)) if _is_num(look.get("width")) else 1.0, 0.01)
 	out["height"] = roundi(float(look.get("height", 50))) if _is_num(look.get("height")) else 50
@@ -263,6 +270,13 @@ static func _is_num(v) -> bool:
 # the rig model can't be loaded. The caller scales and turns it.
 static func build(look: Dictionary) -> Node3D:
 	ensure_loaded()
+	if look.has("flat"):
+		match Flat.state(str(look.get("art", ""))):
+			Flat.READY: return Flat.build(str(look["art"]))
+			Flat.WAITING: return Flat.build("")
+		# No usable picture: the 3D character, so nobody is invisible.
+		if str(look.get("parts", {}).get("body", "")) == "" and not look.has("base"):
+			look = preset("")
 	var p: Dictionary = look.get("parts", {})
 	var custom_id := str(look.get("model", ""))
 	if look.has("base") and (custom_id == "" or CustomModels.get_rigged(custom_id).is_empty()):

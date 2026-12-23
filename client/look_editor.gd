@@ -24,7 +24,11 @@ var panels                         # set by main: the UI panel manager, may be n
 var panel: PanelContainer
 var look: Dictionary = {}
 var part_lists := {}               # slot -> OptionButton (item metadata = part id)
-var base_list: OptionButton        # Classic (KayKit) or a modular base (item metadata = base id)
+var base_list: OptionButton        # Classic (KayKit), a flat picture (FLAT) or a modular base (item metadata = base id)
+var parts_box: VBoxContainer       # everything of the Parts tab that a flat picture has no use for
+var flat_note: Label
+var random_button: Button
+var art := ""                      # the Foundry avatar of whom we dress ("" = not known yet)
 var preset_grid: GridContainer      # "Start from" buttons for the chosen kind
 var slot_box: VBoxContainer         # the part rows (rebuilt when the kind changes)
 var extras_box: VBoxContainer       # modular add-ons, one tick box each
@@ -54,6 +58,8 @@ var import_redo: Button
 var import_clear: Button
 var _import_path := ""
 
+const HANDS := "Hands here are just looks; attacks use your sheet's weapon."
+const FLAT := "flat"               # base_list: one flat picture
 const UP_CHOICES := ["auto", "y", "z"]
 const TURN_CHOICES := ["auto", 0, 90, 180, 270]
 const BASE_CHOICES := [-1.0, 0.0, 0.02, 0.04, 0.06, 0.08, 0.1, 0.12]
@@ -90,15 +96,24 @@ func _ready() -> void:
 	base_list.focus_mode = Control.FOCUS_NONE
 	base_list.custom_minimum_size = Vector2(250, 0)
 	base_list.fit_to_longest_item = false
-	base_list.tooltip_text = "Classic = the small KayKit figures. The others come from the character packs in the asset library."
+	base_list.tooltip_text = "Classic = the small KayKit figures. Flat picture = the avatar from Foundry, always facing whoever looks. The others come from the character packs in the asset library."
 	base_list.add_item("Classic (KayKit)")
 	base_list.set_item_metadata(0, "")
+	base_list.add_item("Flat picture (Foundry avatar)")
+	base_list.set_item_metadata(1, FLAT)
 	for id in Modular.base_list():
 		var b: Dictionary = Modular.bases[id]
 		base_list.add_item(str(b["label"]) + (" (local pack)" if b["external"] else ""))
 		base_list.set_item_metadata(base_list.item_count - 1, id)
 	base_list.item_selected.connect(func(i: int): _use_base(str(base_list.get_item_metadata(i))))
 	kind_row.add_child(base_list)
+	flat_note = _label(box, "The character's avatar in Foundry, always facing whoever looks at it. Change the avatar there and it changes here. A picture with a see-through background looks best.")
+	flat_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	flat_note.custom_minimum_size = Vector2(380, 0)
+	parts_box = VBoxContainer.new()
+	parts_box.add_theme_constant_override("separation", 5)
+	box.add_child(parts_box)
+	box = parts_box
 	_label(box, "Start from")
 	preset_grid = GridContainer.new()
 	preset_grid.columns = 3
@@ -140,12 +155,12 @@ func _ready() -> void:
 	box = outer
 	var row := HBoxContainer.new()
 	box.add_child(row)
-	_button(row, "Random", _randomize)
+	random_button = _button(row, "Random", _randomize)
 	_button(row, "Save", func():
 		status.text = "Saving ..."
 		saved.emit(look.duplicate(true)))
 	_button(row, "Cancel", func(): cancelled.emit())
-	status = _label(box, "Hands here are just looks; attacks use your sheet's weapon.")
+	status = _label(box, HANDS)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status.custom_minimum_size = Vector2(360, 0)
 	eye_picker = EyePicker.new()
@@ -163,11 +178,12 @@ func is_open() -> bool:
 	return panel.visible
 
 
-func open(current: Dictionary) -> void:
+func open(current: Dictionary, picture := "") -> void:
+	art = picture
 	look = Parts.clean(current)
 	saved_look = look.duplicate(true)
+	status.text = HANDS
 	_fill()
-	status.text = "Hands here are just looks; attacks use your sheet's weapon."
 	panel.visible = true
 	if panels != null:
 		panels.set_wanted("player.look", true)  # else a drag (ui_panels _refresh) hides it again
@@ -178,6 +194,14 @@ func close() -> void:
 	eye_picker.close()
 	if panels != null:
 		panels.set_wanted("player.look", false)
+
+
+# The Foundry avatar of whom we dress became known, or changed.
+func set_art(path: String) -> void:
+	art = path
+	if look.has("flat") and str(look.get("art", "")) != path:
+		look["art"] = path
+		changed.emit(look.duplicate(true))
 
 
 # The character as shown now: where its eye height comes from. Eyes that can't be
@@ -215,9 +239,15 @@ func _use_outfit(preset_id: String) -> void:
 
 # Another body: classic ("") or a modular base, in the first of its outfits.
 func _use_base(base_id: String) -> void:
-	if _updating or base_id == str(look.get("base", "")):
+	if _updating or base_id == (FLAT if look.has("flat") else str(look.get("base", ""))):
 		return
-	if base_id == "":
+	if base_id == FLAT:
+		look["flat"] = 1  # its parts stay in the look, for when it is a 3D model again
+		look["art"] = art
+	elif look.has("flat") and base_id == str(look.get("base", "")) and str(look["parts"].get("body", "")) != "":
+		look.erase("flat")
+		look.erase("art")
+	elif base_id == "":
 		look = _keep_body(Parts.preset(""))
 	else:
 		var outfits := Modular.presets_for(base_id)
@@ -280,9 +310,6 @@ func _build_rows() -> void:
 				cb.toggled.connect(func(on: bool): _set_extra(pid, on))
 				extras_box.add_child(cb)
 				extra_checks[pid] = cb
-	tabs.set_tab_disabled(1, modular)
-	if modular and tabs.current_tab == 1:
-		tabs.current_tab = 0
 
 
 # One part row: label, part list (none for "skin"), colour, reset.
@@ -599,6 +626,8 @@ func on_import_done(r: Dictionary) -> void:
 		import_info.text = "Couldn't use that model: " + str(r.get("error", "unknown error"))
 		return
 	look["model"] = r["id"]
+	look.erase("flat")
+	look.erase("art")
 	if look.has("base"):
 		look = _keep_body(Parts.clean(_classic_with(look)))
 	var info: Dictionary = r.get("info", {})
@@ -617,10 +646,19 @@ func _fill() -> void:
 	_updating = true
 	_build_rows()
 	var base_id := str(look.get("base", ""))
+	var is_flat := look.has("flat")
 	base_list.select(0)
 	for i in base_list.item_count:
-		if str(base_list.get_item_metadata(i)) == base_id:
+		if str(base_list.get_item_metadata(i)) == (FLAT if is_flat else base_id):
 			base_list.select(i)
+	parts_box.visible = not is_flat
+	flat_note.visible = is_flat
+	random_button.disabled = is_flat
+	if status.text == HANDS or status.text == "":
+		status.text = "" if is_flat else HANDS
+	tabs.set_tab_disabled(1, is_flat or base_id != "")
+	if tabs.is_tab_disabled(1) and tabs.current_tab == 1:
+		tabs.current_tab = 0
 	var has_model := str(look.get("model", "")) != ""
 	if import_clear != null:
 		import_clear.disabled = not has_model
@@ -646,6 +684,7 @@ func _fill() -> void:
 	height_slider.value = float(look.get("height", 50))
 	for k in shape_sliders:
 		(shape_sliders[k] as HSlider).value = float(look["shape"].get(k, 1.0))
+		(shape_sliders[k].get_parent() as Control).visible = not is_flat  # a picture has no arms to lengthen
 	var f: Dictionary = look["face"]
 	for k in face_controls:
 		var c = face_controls[k]

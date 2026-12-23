@@ -31,6 +31,7 @@ const KEEP_IN_HANDS := {
 
 const Parts := preload("res://character_parts.gd")
 const Eyes := preload("res://eyes.gd")
+const Flat := preload("res://flat_figure.gd")
 const MODEL_SCALE := 0.45      # the models are about 2.2 units tall; 1 grid square = ~1 m
 const WALK_ANIM_SPEED := 2.0   # squares per second at which the walk animation looks right
 const BLEND_TIME := 0.2
@@ -62,7 +63,7 @@ func refresh_model(id: String) -> void:
 
 # Library files arrived (asset_cache.gd): rebuild a modular look shown with a stand-in.
 func refresh_assets() -> void:
-	if last_look is Dictionary and last_look.has("base"):
+	if last_look is Dictionary and (last_look.has("base") or (last_look.has("flat") and not (model is Flat and model.art != ""))):
 		apply_look(last_look)
 
 
@@ -121,6 +122,7 @@ const MODEL_CHOICES := {
 	"mage": ["Mage", "res://models/characters/Mage.glb"],
 	"rogue": ["Rogue", "res://models/characters/Rogue.glb"],
 	"rogue-hooded": ["Hooded rogue", "res://models/characters/Rogue_Hooded.glb"],
+	"flat": ["Flat picture (its Foundry avatar)", "flat"],
 }
 
 
@@ -141,6 +143,9 @@ static func height_scale(h) -> float:
 # bone shrinks, hats, hair and faces on it too), 2 = only the whole body's shadow.
 func _apply_view_mode() -> void:
 	if view_mode == 0 or model == null:
+		return
+	if view_mode == 1 and model is Flat:
+		model.visible = false  # it would stand right in front of the camera
 		return
 	for g in model.find_children("*", "GeometryInstance3D", true, false):
 		(g as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if view_mode == 1 else GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
@@ -250,6 +255,8 @@ func _eye_y() -> float:
 func eye_height() -> float:
 	if model == null:
 		return 0.85
+	if dead and model is Flat:
+		return 0.2 * scale.y
 	if dead and _joint_height() > 0.0:
 		return maxf(_eye_y() * model.scale.y + model.position.y - _joint_height(), 0.05) * scale.y * 1.3
 	return (model.position.y + _eye_y() * model.scale.y) * scale.y
@@ -270,6 +277,12 @@ func use_fixed_model(model_path: String) -> void:
 	set_meta("model_path", model_path)  # (party_bar.gd shows the same one)
 	last_look = null
 	head_size = 1.0
+	if model_path == "flat":
+		# Its picture comes from the rules bot like a look (foundry.js lookText).
+		var f := Flat.build("")
+		f.scale = Vector3.ONE * MODEL_SCALE
+		_use_model(f)
+		return
 	var packed = load(model_path)
 	if packed is PackedScene:
 		var m: Node3D = packed.instantiate()
@@ -293,6 +306,11 @@ func _use_model(m: Node3D) -> void:
 	add_child(m)
 	_apply_view_mode()
 	anim = null
+	if m is Flat:
+		acting = false
+		m.rotation.y = PI
+		m.fall(dead, true)
+		return
 	var players := m.find_children("*", "AnimationPlayer", true, false)
 	if not players.is_empty():
 		anim = players[0]
@@ -347,6 +365,10 @@ func _trim_hands(model: Node, kind: String) -> void:
 # speed: squares per second over the ground; backwards: moving against facing.
 func set_motion(speed: float, backwards: bool, delta: float) -> void:
 	smoothed_speed = lerpf(smoothed_speed, speed, clampf(delta * 8.0, 0.0, 1.0))
+	if model is Flat:
+		model.walk(smoothed_speed, delta)
+		acting = model.acting()
+		return
 	if anim == null or dead or acting:
 		return
 	if smoothed_speed < MOVING_THRESHOLD:
@@ -366,6 +388,12 @@ func _play(anim_name: String) -> void:
 
 # A one-off animation such as an attack or a hit; walking resumes after it.
 func play_action(anim_name: String) -> void:
+	if model is Flat and not dead:
+		acting = true
+		acts += 1
+		current = anim_name
+		model.act(anim_name)
+		return
 	if anim == null or dead or not anim.has_animation(anim_name):
 		return
 	acting = true
@@ -382,6 +410,9 @@ func set_dead(on: bool, instant: bool) -> void:
 		return
 	dead = on
 	acting = false
+	if model is Flat:
+		model.fall(on, instant)
+		return
 	if anim == null:
 		rotation.z = PI / 2.0 if on else 0.0  # the plain cylinder just tips over
 		return
