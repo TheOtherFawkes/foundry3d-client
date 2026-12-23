@@ -96,7 +96,8 @@ there. "Target" notes below say where a job moves a part.
   Texture (Objects) buttons (`dm_mode.gd _open_look`).
 - `client/dm_stickers.gd`: the Stickers tool's settings, the preview
   under the mouse, and a sticker's fields in the Selection window.
-  `client/stickers.gd` (GM and players) cuts and draws the stickers.
+  `client/stickers.gd` (GM and players) keeps and draws the stickers;
+  `client/sticker_cut.gd` cuts them out of the surfaces, on other threads.
 - `client/dm_fx.gd`: the Light and Sound tools' settings, and the scene's lighting
   in the World window.
 - `client/scene_weather.gd` (GM and players, made by `scene_fx.gd`): rain and snow, their

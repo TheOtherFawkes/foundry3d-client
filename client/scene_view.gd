@@ -755,9 +755,8 @@ func _load_rest(lg: int, data: Dictionary, spec_at: Callable) -> bool:
 	await get_tree().process_frame  # everything stands in its place
 	if lg != _load_gen:
 		return false
-	for s in stickers.duplicate():
-		sticker_fx.build(s)
-		await _slice()
+	while not sticker_fx.work():
+		await get_tree().process_frame
 		if lg != _load_gen:
 			return false
 	sticker_fx.surfaces_changed = false
