@@ -1,5 +1,5 @@
 extends Node
-# The game's side of tools/check_creation.js: runs the whole game, passes its messages to the rules
+# The game's side of tools/stand_in.js (check_creation.js, check_music.js): runs the whole game, passes its messages to the rules
 # bot there and back, and does what it is told: press a button with the mouse, look something up.
 
 class Link extends "res://foundry_link.gd":
@@ -12,6 +12,7 @@ var m
 var tcp := StreamPeerTCP.new()
 var text := PackedByteArray()
 var args := {}
+var mouse_at := Vector2.ZERO
 
 
 func _ready() -> void:
@@ -61,6 +62,18 @@ func _do(o: Dictionary) -> void:
 		v = _see(o["see"])
 	elif o.has("press"):
 		v = await _press(o["press"])
+	elif o.has("do"):
+		_run("static func run(m):\n\t%s\n" % o["do"])
+	elif o.has("mouse"):
+		await _mouse(o["mouse"])
+	elif o.has("type"):
+		for ch in o["type"]:
+			for on in [true, false]:
+				var e := InputEventKey.new()
+				e.unicode = ch.unicode_at(0) if on else 0
+				e.pressed = on
+				get_viewport().push_input(e)
+		await _wait(2)
 	elif o.has("size"):
 		get_window().size = Vector2i(o["size"][0], o["size"][1])
 		await _wait(12)
@@ -87,11 +100,50 @@ func _wait(n: int) -> void:
 
 # Any line of GDScript about the game, m.
 func _see(code: String):
-	var s := GDScript.new()
-	s.source_code = "static func run(m):\n\t%s%s\n" % ["" if code.contains(".set_") or code.begins_with("m._") or code.contains(".toggle") or code.contains(".select(") or code.contains(".change(") or code.contains(".reset_") else "return ", code]
-	s.reload()
-	var v = s.run(m)
+	var v = _run("static func run(m):\n\t%s%s\n" % ["" if code.contains(".set_") or code.begins_with("m._") or code.contains(".toggle") or code.contains(".select(") or code.contains(".change(") or code.contains(".reset_") else "return ", code])
 	return [v.position.x, v.position.y, v.size.x, v.size.y] if v is Rect2 else v
+
+
+func _run(code: String):
+	var s := GDScript.new()
+	s.source_code = code
+	s.reload()
+	return s.run(m)
+
+
+# Points on the screen: pressed at the first, let go at the last. up = false: it stays down.
+func _mouse(o: Dictionary) -> void:
+	var points: Array = o["at"]
+	for i in points.size():
+		var steps := 1 if i == 0 else 6
+		var a := Vector2(points[maxi(i - 1, 0)][0], points[maxi(i - 1, 0)][1])
+		var b := Vector2(points[i][0], points[i][1])
+		for k in range(1, steps + 1):
+			_event(a.lerp(b, float(k) / steps), null, i > 0 or o.get("held", false), o)
+			await _wait(1)
+		if i == 0 and not o.get("held", false):
+			_event(b, true, true, o)
+			await _wait(2)
+	if o.get("up", true):
+		_event(Vector2(points[-1][0], points[-1][1]), false, false, o)
+	await _wait(3)
+
+
+func _event(at: Vector2, on, down: bool, o: Dictionary) -> void:
+	if DisplayServer.get_name() != "headless":
+		get_viewport().warp_mouse(at)  # what is dragged looks there
+	var e: InputEventMouse = InputEventMouseMotion.new() if on == null else InputEventMouseButton.new()
+	if on != null:
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = on
+	else:
+		e.relative = at - mouse_at
+	mouse_at = at
+	e.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+	e.ctrl_pressed = o.get("ctrl", false)
+	e.position = at
+	e.global_position = at
+	get_viewport().push_input(e, true)
 
 
 # With the mouse, so it also has to be on the screen with nothing over it.
@@ -101,6 +153,12 @@ func _press(label: String) -> String:
 			continue
 		if b.disabled:
 			return "it is off"
+		var s: Node = b.get_parent()
+		while s != null:
+			if s is ScrollContainer:
+				s.ensure_control_visible(b)
+				await _wait(3)
+			s = s.get_parent()
 		var at: Vector2 = b.get_global_transform_with_canvas() * (b.size / 2.0)
 		if not get_viewport().get_visible_rect().has_point(at):
 			return "it is off the screen"

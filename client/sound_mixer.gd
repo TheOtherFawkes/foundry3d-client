@@ -29,7 +29,7 @@ var files: Array = []           # paths of the sound files sent from this game, 
 var hushed := false             # Stop all: placed sounds and rain are silent too
 var _list := ""                 # the picked playlist's id, "" = all sounds
 var _tracks: Array = []         # the picked tracks' ids
-var _want_track := ""           # to be picked as soon as it is there
+var _want_list := ""            # a new playlist, to be picked as soon as it is there
 var _first := true              # no playlist was picked yet
 var _name_new := false          # the playlist that comes next was just made here: its name is typed first
 
@@ -401,7 +401,7 @@ func _toggle_list(id: String) -> void:
 		_say("%s is empty. Add files or tracks to it first." % l["name"])
 	else:
 		_say("")
-		_do("list-play", {"id": id, "from": _tracks if id == _list and l["way"] == "hand" else []})
+		_do("list-play", {"id": id, "with": _tracks if id == _list and l["way"] == "hand" else []})
 
 
 func _toggle_track(id: String) -> void:
@@ -629,8 +629,10 @@ func _drop_on_tracks(at: Vector2, data: Variant) -> void:
 	var ids: Array = data["tracks"]
 	var all: Array = _list_of(_list)["ids"]
 	var it := _track_tree.get_item_at_position(at)
-	var place := all.size()
-	if it != null:
+	var place := all.size()  # below the last one
+	if it == null and at.y < _track_tree.size.y / 2.0 and _track_tree.get_scroll().y <= 0.0 and all.size() > 1 and at.y < _track_tree.get_item_area_rect(_track_tree.get_root().get_child(0)).position.y + 4.0:
+		place = 0
+	elif it != null:
 		place = all.find(str(it.get_metadata(1))) + (1 if _track_tree.get_drop_section_at_position(at) > 0 else 0)
 	var now: Array = all.slice(0, place).filter(func(i): return not i in ids) + ids + all.slice(place).filter(func(i): return not i in ids)
 	if now == all:
@@ -720,7 +722,7 @@ func on_file(file: String, path: String, target: Dictionary) -> void:
 	var more := {"path": path, "name": file.get_file().get_basename()}
 	if target.has("layer"):
 		_do("add", more.merged({"layer": target["layer"], "ask": "line" if first else ""}))
-	elif _list_of(target["list"]).is_empty():
+	elif target["list"] == "" or (_list_of(target["list"]).is_empty() and target["list"] != _want_list):
 		target.get_or_add("wait", []).append(more)  # until its playlist is there
 		if target["wait"].size() == 1:
 			_new_for = target
@@ -1114,6 +1116,9 @@ func on_message(msg: Dictionary) -> void:
 		if _list == "" and _first and not lists.is_empty():
 			_list = lists[0]["id"]
 			_first = false
+	if _want_list != "" and not _list_of(_want_list).is_empty():
+		_pick_list(_want_list)
+		_want_list = ""
 	match str(msg.get("type", "")):
 		"hush":
 			hushed = bool(msg.get("on", false))
@@ -1128,13 +1133,12 @@ func on_message(msg: Dictionary) -> void:
 				entries.erase(str(id))
 			_take(msg.get("list", []))
 		"music-made":
-			_pick_list(str(msg.get("id", "")))
+			_want_list = str(msg.get("id", ""))  # picked as soon as it comes with the lists
 			if str(msg.get("ask", "")) == "files":
-				_new_for["list"] = _list
+				_new_for["list"] = _want_list
 				for m in _new_for.get("wait", []):
-					_do("add", m.merged({"list": _list}))
+					_do("add", m.merged({"list": _want_list}))
 				_new_for = {}
-			_dirty = true
 		"music-added":
 			_take([msg.get("entry")])
 			if str(msg.get("ask", "")) == "line" and msg.get("entry") is Dictionary:
@@ -1191,6 +1195,7 @@ func reset() -> void:
 	lists.clear()
 	files.clear()
 	_list = ""
+	_want_list = ""
 	_first = true
 	_tracks.clear()
 	_levels.clear()

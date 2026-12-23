@@ -441,9 +441,9 @@ function install() {
     stop: ({ id }) => write(new Map([[need(id), STOP]])),
     stopAll: () => write(new Map(sounds().filter((s) => s.playing).map((s) => [s, STOP])), 0.3),
     // Whole playlists.
-    "list-play": async ({ id, from = [] }) => {
+    "list-play": async ({ id, with: picked = [] }) => {
       const p = needList(id);
-      await write(await begin(p, from.map(find).filter((s) => s && s.parent === p)));
+      await write(await begin(p, picked.map(find).filter((s) => s && s.parent === p)));
     },
     "list-stop": ({ id }) => write(new Map(needList(id).sounds.contents.filter((s) => s.playing).map((s) => [s, STOP]))),
     "list-new": async ({ name, layer }) => {
