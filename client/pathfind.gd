@@ -16,7 +16,7 @@ extends RefCounted
 const SceneView := preload("res://scene_view.gd")
 const BODY := 0.22             # a creature's radius, a little under a player's: it fits wherever they do
 const CELL := 0.01             # navigation cell size: small, or edges in rough caves fall together and part the map
-const OPEN_RANGE := 60.0       # without floors: open ground this far around everything
+const OPEN_RANGE := 60.0       # the ground storey is open ground this far around everything
 const DOOR_OUT := 0.4          # a door's link ends this far to each side of the wall
 const STAIR_OUT := 0.6         # a stair's link starts this far beyond the foot and the top
 const LINK_REACH := 0.5        # how far a link's end may be from the walkable area
@@ -35,6 +35,7 @@ static var _sig := 0           # the outlines and links it was made from
 static var _baking := false
 static var _levels: Array = [] # level heights, in map order
 static var _gap := 100.0
+static var _land := Rect2()      # the ground storey's part of the map; beyond it is nothing but open land
 static var _storeys: Array = []  # [lowest, highest] floor heights walked as one level
 
 var view: SceneView
@@ -123,7 +124,7 @@ func _floor_y(p: Vector2, k: float) -> float:
 		var y := float(sh["y"])
 		if y > best and SceneView.Rooms.inside([sh], p) and _key(p, y) == k:
 			best = y
-	if k == 0.0 and view.terrain != null and view.terrain.contains(p) and not SceneView.Rooms.inside(view._terrain_shapes(), p):
+	if k == 0.0 and not SceneView.Rooms.inside(view._terrain_shapes(), p):
 		best = view.terrain.height_at(p.x, p.y)
 	if best == -INF:
 		best = k
@@ -167,9 +168,8 @@ func ready(tree: SceneTree) -> bool:
 
 # Changes whenever floors, walls, stairs, objects or the ground do.
 func _scene_state() -> int:
-	var parts: Array = [view.get_instance_id(), view._build_gen, view.floors.keys(), view.walls.keys()]
-	if view.terrain != null:
-		parts.append([view.terrain.origin, view.terrain.w, view.terrain.h, view.terrain.heights])
+	var parts: Array = [view.get_instance_id(), view._build_gen, view.walls.keys(),
+			view.terrain.origin, view.terrain.w, view.terrain.heights]
 	var list := PackedFloat32Array()
 	for id in view.props:
 		var o: Dictionary = view.props[id]
@@ -270,27 +270,13 @@ func _sources(list: Array) -> Array:
 		floors_of[i].append(sh["outer"])
 		for h in sh["holes"]:
 			holes[i].append([h, sh["outer"]])
-	var open_land := view.floors.is_empty()
-	if open_land:
-		# No grid floors: the ground storey is open land (scene_view.has_floor).
-		out[0][0].append(_ring(_open_land()))
-		if view.terrain == null:
-			for r in view.rooms:
-				if r["cut"] and float(r["y"]) < 0.01:
-					holes[0].append([r["pts"], null])
-		else:
-			holes[0] = []
-	else:
-		for f in view.floors.values():
-			var c := Vector2(f["x"], f["z"])
-			out[0][0].append(_box(c - Vector2(0.5, 0), c + Vector2(0.5, 0), 0.5, 0.0))
-		if view.terrain != null:
-			var t = view.terrain
-			var e: Vector2 = t.origin + Vector2(t.w - 1, t.h - 1) * t.cell
-			out[0][0].append(_ring(PackedVector2Array([t.origin, Vector2(e.x, t.origin.y), e, Vector2(t.origin.x, e.y)])))
-			holes[0] = []
+	# The ground storey is ground everywhere.
+	var land := _open_land()
+	_land = SceneView.Areas.bbox(land).grow(-1.0)
+	out[0][0].append(_ring(land))
+	holes[0] = []
 	for i in list.size():
-		if i > 0 or not open_land:
+		if i > 0:
 			for o in floors_of[i]:
 				out[i][0].append(_ring(o))
 		# A hole counts where no other floor lies in it.
@@ -319,6 +305,7 @@ func _sources(list: Array) -> Array:
 		var c := Vector2(float(w["x"]), float(w["z"]))
 		var d := Vector2(0.5, 0) if w["axis"] == "x" else Vector2(0, 0.5)
 		out[0][1].append(_box(c - d, c + d, half, half))
+	var flat: bool = view.terrain.top == view.terrain.bottom
 	# Solid objects: boxes turned with the object.
 	for o in view.props.values():
 		var solid: Array = view.solid_of(o)
@@ -330,7 +317,7 @@ func _sources(list: Array) -> Array:
 		var side := Vector2(cos(float(o["rot"])), -sin(float(o["rot"]))) * float(solid[0]) * float(o["size"])
 		var box := _box(at - side, at + side, float(solid[1]) * float(o["size"]), 0.0)
 		for j in list.size():
-			if list[j] == pk or absf(oy - float(list[j])) <= 1.2 and not view._on_terrain(oy):
+			if list[j] == pk or absf(oy - float(list[j])) <= 1.2 and (flat or not view._on_terrain(oy)):
 				out[j][1].append(box)
 	# Stairs and ramps to another level: only their links lead over them.
 	for r in view.ramps:
@@ -378,8 +365,7 @@ func _open_land() -> PackedVector2Array:
 		r = r.expand(Vector2(float(o["x"]), float(o["z"])))
 	for w in view.walls.values():
 		r = r.expand(Vector2(float(w["x"]), float(w["z"])))
-	if view.terrain != null:
-		r = r.expand(view.terrain.origin).expand(view.terrain.origin + Vector2(view.terrain.w, view.terrain.h) * view.terrain.cell)
+	r = r.merge(view.terrain.box())
 	r = r.grow(OPEN_RANGE)
 	var a := (r.position / 64.0).floor() * 64.0
 	var b := (r.end / 64.0).ceil() * 64.0
@@ -517,6 +503,18 @@ func _from_map(m: Vector2) -> Vector3:
 #            ends in front of that door
 # around: Vector2 -> level of those who stand still; they are walked round where there is room.
 func find(from: Vector3, to: Vector3, around := {}) -> Dictionary:
+	# Beyond the map a way goes straight, to or from the map's edge.
+	var last := to
+	var out := _beyond(from)
+	if _beyond(to):
+		var a := Vector2(from.x, from.z)
+		var b := Vector2(to.x, to.z)
+		if out and Geometry2D.intersect_polyline_with_polygon([a, b], SceneView.Rooms.rect(_land.position, _land.end)).is_empty():
+			return {"points": [to], "length": a.distance_to(b), "reached": true, "locked": ""}
+		to = _to_edge(to)
+	var first := from
+	if out:
+		from = _to_edge(from)
 	var goal := NavigationServer2D.map_get_closest_point(_map, _on_map(to, _level_at(to)))
 	var best := _best(from, goal, false)
 	if not best["reached"]:
@@ -527,12 +525,25 @@ func find(from: Vector3, to: Vector3, around := {}) -> Dictionary:
 			best["reached"] = false
 	if not around.is_empty():
 		_walk_round(best, from, around)
+	if out:
+		best["points"].push_front(from)
+	if best["reached"] and last != to:
+		best["points"].append(last)
 	best["length"] = 0.0
-	var at := from
+	var at := first
 	for p in best["points"]:
 		best["length"] += Vector2(p.x - at.x, p.z - at.z).length()
 		at = p
 	return best
+
+
+func _beyond(p: Vector3) -> bool:
+	return not _land.has_point(Vector2(p.x, p.z)) and _level_at(p) == 0.0
+
+
+func _to_edge(p: Vector3) -> Vector3:
+	var q := Vector2(p.x, p.z).clamp(_land.position, _land.end)
+	return _place(q, 0.0)
 
 
 func _best(from: Vector3, goal: Vector2, through_locked: bool) -> Dictionary:
@@ -686,7 +697,10 @@ static func _crowded(q: Vector2, others: Dictionary, k: float, reach: float) -> 
 func places(goal: Vector3, count: int, taken: Dictionary) -> Array:
 	var k := _level_at(goal)
 	var shift := _on_map(Vector2.ZERO, k)
-	var mg := NavigationServer2D.map_get_closest_point(_map, _on_map(goal, k))
+	var free := _beyond(goal)  # open land all round
+	var mg := _on_map(goal, k)
+	if not free:
+		mg = NavigationServer2D.map_get_closest_point(_map, mg)
 	var full := {}  # who is where, by squares of SPACE
 	for p in taken:
 		if taken[p] == k:
@@ -700,8 +714,10 @@ func places(goal: Vector3, count: int, taken: Dictionary) -> Array:
 		var n := 24 if ring == 1 else maxi(1, floori(TAU * ring))
 		for i in n:
 			var c := mg + Vector2.from_angle(TAU * i / n) * ring * RING
-			var q := NavigationServer2D.map_get_closest_point(_map, c)
-			if q.distance_to(c) > RING / 2.0 or (ring > 0 and not _near_by(mg, q)):
+			var q := c if free else NavigationServer2D.map_get_closest_point(_map, c)
+			if free:
+				pass
+			elif q.distance_to(c) > RING / 2.0 or (ring > 0 and not _near_by(mg, q)):
 				continue
 			found = true
 			if not _is_full(full, q - shift):

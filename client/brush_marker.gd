@@ -9,6 +9,7 @@ const SceneView := preload("res://scene_view.gd")
 const Models := preload("res://models.gd")
 const Areas := preload("res://areas.gd")
 const COLOR := Color(0.3, 0.8, 1.0, 0.4)
+const Regions := preload("res://regions.gd")
 const NEAR := 0.3              # floors: this far above or below the ground still counts as it
 const HEIGHTS := 40            # the ground's height is sampled at most this often per side
 
@@ -118,7 +119,6 @@ var _walls: MultiMeshInstance3D
 var _prop: Node3D = null       # the object marked
 var _overlay: StandardMaterial3D
 var _key: Array = []
-var _box: Array = []           # the last box of empty ground: [[box, level, gen], shapes]
 var _room := {}                # the last walled area worked out: {"gen", "y", "floor", "res"}
 
 
@@ -157,7 +157,7 @@ func _process(_delta: float) -> void:
 		return
 	var b = dm.builder
 	var key := [mouse, dm.camera.global_transform, dm.tool, dm.brush_spin.value, dm._scope(), dm._floor_mode(), dm.scatter_check.button_pressed,
-			b.terrain_radius.value, b.roof_mode.selected, view.edit_level, _gen(), view.terrain_rev, view.terrain != null]
+			dm.ground_tools.state(), b.roof_mode.selected, view.edit_level, _gen(), view.terrain_rev]
 	if key == _key and not (dm.tool == "terrain" and dm.painting != 0):
 		return
 	_key = key
@@ -166,7 +166,7 @@ func _process(_delta: float) -> void:
 
 # Changes whenever something is built or taken away.
 func _gen() -> Array:
-	return [view._build_gen, view.rooms.size(), view.grounds.size(), view.floors.size(), view.roofs.size(), view.props.size(), view.walls.size()]
+	return [view._build_gen, view.rooms.size(), view.ground_gen, view.roofs.size(), view.props.size(), view.walls.size()]
 
 
 # What a click at this spot of the screen changes:
@@ -179,8 +179,14 @@ func area(screen: Vector2) -> Dictionary:
 		var p = dm._terrain_point(screen)
 		if p == null or y > 0.01:
 			return {}
-		var cell: float = view.terrain.cell if view.terrain != null else 0.0
-		return _spot(Vector2(p.x, p.z), maxf(dm.builder.terrain_radius.value / Models.SQUARE, cell * 0.5), 0.0, 2)
+		var at := Vector2(p.x, p.z)
+		var mark: Dictionary = dm.ground_tools.terrain_mark(at)
+		if mark.has("rect"):
+			return {"floors": [{"rect": mark["rect"], "y": 0.0}]} if mark["rect"].has_area() else {}
+		if mark.is_empty():
+			return {}
+		var fades: bool = dm.ground_tools.terrain_list.selected in [dm.ground_tools.RAISE, dm.ground_tools.EQUALIZE]
+		return _spot(at, maxf(mark["r"], view.terrain.cell * 0.5), 0.0, 2 if fades else 1)
 	if dm.tool == "paint":
 		var on = dm._surface_point(screen)
 		return _paint_area(screen, on) if on != null else {}
@@ -189,7 +195,7 @@ func area(screen: Vector2) -> Dictionary:
 		if on == null or not dm.scatter_check.button_pressed:
 			return {}
 		return _spot(Vector2(on.x, on.z), dm._scatter_reach(), y, 0)
-	var p = dm._ground_point(screen)
+	var p = dm._surface_point(screen) if dm.tool == "floor" else dm._ground_point(screen)
 	if p == null:
 		return {}
 	var at := Vector2(p.x, p.z)
@@ -201,14 +207,9 @@ func area(screen: Vector2) -> Dictionary:
 			if dm._floor_mode() == 2:
 				if dm.box_from == null:
 					return {}
-				var r := Rect2(Vector2(dm.box_from.x, dm.box_from.z), Vector2.ZERO).expand(at)
-				r.position = r.position.floor()
-				r.end = r.end.ceil()
-				if _box.is_empty() or _box[0] != [r, y, _gen()]:
-					_box = [[r, y, _gen()], view.empty_area(r, y)]
-				return {"floors": [{"shapes": _box[1], "g": 0.25, "y": y}]}
-			if dm._floor_mode() == 0:
-				return _brush(dm._cell_of(p), 0.0)
+				var r: Rect2 = dm.ground_tools.box_of(Vector2(dm.box_from.x, dm.box_from.z), at)
+				return {"floors": [{"rect": r, "y": y}]} if r.has_area() else {}
+			return _ground_brush(at, y, false)
 		"trigger":
 			return _brush(dm._cell_of(p), y)  # a zone counts on every level
 		"checkpoint":
@@ -217,20 +218,33 @@ func area(screen: Vector2) -> Dictionary:
 			return _spot(at.snappedf(0.05), 0.4, y, 1)
 		"roof":
 			if dm.builder.roof_mode.selected == 1:
-				# Only floor squares get a roof.
-				var squares: Array = []
-				for c in dm._brush_cells(dm._cell_of(p)):
-					if view.floors.has(SceneView.floor_key(c.x, c.y)) or view.roofs.has(SceneView.floor_key(c.x, c.y)):
-						squares.append({"outer": SceneView.Rooms.rect(Vector2(c) - Vector2(0.5, 0.5), Vector2(c) + Vector2(0.5, 0.5)), "holes": []})
-				return {} if squares.is_empty() else {"floors": [{"shapes": squares, "g": 0.25, "y": 0.0}]}
+				return _brush(dm._cell_of(p), 0.0)
 			var i: int = view.room_at(at)
 			return {} if i < 0 else {"floors": [{"shapes": [{"outer": view.rooms[i]["pts"], "holes": []}], "g": 0.25, "y": y}]}
 	return {}
 
 
 func _brush(c: Vector2i, y: float) -> Dictionary:
-	var n: int = int(dm.brush_spin.value)
+	var n: int = maxi(1, roundi(dm.brush_spin.value))
 	return _cells_rect(c, -(n - 1) / 2, n, y)  # dm_mode.gd _brush_cells
+
+
+# The ground brush (dm_ground.gd); on upper levels Paint only paints floors that are there.
+func _ground_brush(at: Vector2, y: float, only_floors: bool) -> Dictionary:
+	var g = dm.ground_tools
+	var part: Array = g.spot(at)
+	var box: Rect2 = Regions.box(part)
+	if only_floors and y > 0.01:
+		var on: Array = []
+		for s in view.floor_shapes_at(y):
+			if Areas.bbox(s["outer"]).intersects(box):
+				on = Regions.add(on, [{"outer": s["outer"], "holes": s["holes"]}])
+		part = Regions.common(part, on)
+	elif g.shape_list.selected == 1:
+		return {"floors": [{"rect": box, "y": y}]}
+	elif not g.on_grid():
+		return _spot(at, box.size.x / 2.0, y, 1)
+	return {} if part.is_empty() else {"floors": [{"shapes": part, "g": 0.5 if g.on_grid() and y < 0.01 else clampf(box.size.x / 100.0, 0.005, 0.25), "y": y}]}
 
 
 func _cells_rect(c: Vector2i, lo: int, n: int, y: float) -> Dictionary:
@@ -270,17 +284,12 @@ func _paint_area(screen: Vector2, ground: Vector3) -> Dictionary:
 			var basis := Basis(Vector3.UP, 0.0 if target["axis"] == "x" else PI / 2.0)
 			return {"walls": [[Transform3D(basis.scaled_local(Vector3(long, SceneView.WALL_HEIGHT, SceneView.WALL_THICK) + Vector3.ONE * 0.06),
 					Vector3(target["x"], SceneView.WALL_HEIGHT / 2.0, target["z"])), false]]}
-		"floor":
-			return _all_floors() if scope == 3 else _cells_rect(Vector2i(target["x"], target["z"]), 0, 1, 0.0)
 		"area-floor":
 			if scope == 3:
 				return _all_floors()
 			var g := Vector2(ground.x, ground.z)
 			if scope == 0:
-				var c: Vector2i = dm._cell_of(ground)
-				var box := Rect2i(roundi((c.x - 0.5) / 0.25), roundi((c.y - 0.5) / 0.25), 4, 4)
-				var cells: Dictionary = Areas.shape_mask(view.floor_shapes_at(y), 0.25, box)
-				return {} if cells.is_empty() else {"floors": [{"cells": cells, "g": 0.25, "y": y}]}
+				return _ground_brush(g, y, true)
 			var res := _walled(g, y, true)
 			if not res["open"] and not res["cells"].is_empty():
 				return {"floors": [{"cells": res["cells"], "g": res["g"], "y": y}]}
@@ -358,8 +367,6 @@ func _all_floors() -> Dictionary:
 	var levels := {}
 	for r in view.rooms + view.grounds:
 		levels[snappedf(float(r["y"]), 0.01)] = true
-	if not view.floors.is_empty():
-		levels[0.0] = true
 	var out: Array = []
 	for y in levels:
 		if view._shown(y):
@@ -513,7 +520,7 @@ func _lay(mi: MeshInstance3D, f: Dictionary) -> void:
 	m.set_shader_parameter("look", int(f.get("look", 0)))
 	var low := y
 	var high := y
-	var hills: bool = view.terrain != null and y < 0.01
+	var hills: bool = y < 0.01 and not (view.terrain.top == 0.0 and view.terrain.bottom == 0.0 and view._terrain_shapes().all(func(sh): return absf(float(sh["y"])) < 0.01))
 	m.set_shader_parameter("hills", hills)
 	if hills:
 		var nx := clampi(ceili(rect.size.x / 0.25) + 1, 2, HEIGHTS)
@@ -524,7 +531,7 @@ func _lay(mi: MeshInstance3D, f: Dictionary) -> void:
 			for i in nx:
 				# Texel middles: the shader reads between them.
 				var at := rect.position + rect.size * Vector2((i + 0.5) / nx, (j + 0.5) / nz)
-				var h: float = view.terrain_y(at) if houses or not view.terrain.contains(at) else view.terrain.height_at(at.x, at.y)
+				var h: float = view.terrain_y(at) if houses else view.terrain.height_at(at.x, at.y)
 				low = minf(low, h)
 				high = maxf(high, h)
 				im.set_pixel(i, j, Color(h, 0, 0))

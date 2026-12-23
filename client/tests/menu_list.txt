@@ -161,6 +161,7 @@ Tool settings | CheckBox | Keep shape | Scene, tool Stickers
 Tool settings | CheckBox | Locked | Scene, tool Doors / Windows
 Tool settings | CheckBox | Scatter | Scene, tool Objects; Scene, tool Objects with Scatter
 Tool settings | CheckBox | Show roofs | Scene, tool Roof
+Tool settings | CheckBox | Snap to grid | Scene, tool Floor; Scene, tool Surfaces
 Tool settings | ColorPickerButton | Colour | Scene, tool Light
 Tool settings | ColorPickerButton | Colours the picture. White = unchanged. | Scene, tool Stickers
 Tool settings | ColorPickerButton | Tint: colours the picture. White = unchanged. | Scene, tool Surfaces
@@ -172,8 +173,10 @@ Tool settings | OptionButton | Add | Scene, tool Trigger zone; Scene, tool Trigg
 Tool settings | OptionButton | Attitude | Play, tool Creature
 Tool settings | OptionButton | Base | Scene, tool Walls, type 2
 Tool settings | OptionButton | Body | Scene, tool Stairs
+Tool settings | OptionButton | Brush | Scene, tool Floor; Scene, tool Surfaces
 Tool settings | OptionButton | Corners | Scene, tool Walls, type 2
 Tool settings | OptionButton | Cut a hole removes floor and walls where you draw (for pilla | Scene, tool Room
+Tool settings | OptionButton | Does | Scene, tool Floor; Scene, tool Terrain
 Tool settings | OptionButton | Door frame | Scene, tool Doors / Windows
 Tool settings | OptionButton | Door shape | Scene, tool Doors / Windows
 Tool settings | OptionButton | Door type | Scene, tool Doors / Windows
@@ -195,7 +198,7 @@ Tool settings | OptionButton | Support lumber | Scene, tool Walls, type 2
 Tool settings | OptionButton | The trigger you paint and write. Squares: how big its zone i | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | OptionButton | Wall face | Scene, tool Walls, type 2
 Tool settings | SpinBox | Bright | Scene, tool Light
-Tool settings | SpinBox | Brush size | Scene, tool Floor; Scene, tool Trigger zone; Scene, tool Trigger zone, a music line; Scene, tool Objects with Scatter
+Tool settings | SpinBox | Brush size | Scene, tool Floor; Scene, tool Surfaces; Scene, tool Trigger zone; Scene, tool Trigger zone, a music line; Scene, tool Objects with Scatter
 Tool settings | SpinBox | Carries | Scene, tool Sound
 Tool settings | SpinBox | Count | Play, tool Item
 Tool settings | SpinBox | Dim | Scene, tool Light
@@ -210,7 +213,7 @@ Tool settings | SpinBox | Scale | Scene, tool Surfaces
 Tool settings | SpinBox | Segment size | (often)
 Tool settings | SpinBox | Size | Scene, tool Objects; Scene, tool Objects with Scatter
 Tool settings | SpinBox | Stairs rise by (m) | Scene, tool Stairs
-Tool settings | SpinBox | Strength (m/s) | Scene, tool Terrain
+Tool settings | SpinBox | Strength | Scene, tool Terrain
 Tool settings | SpinBox | Turn | Scene, tool Stickers
 Tool settings | SpinBox | Volume | Scene, tool Sound
 Tool settings | SpinBox | Wall height (m) | Scene, tool Room; Scene, tool Walls; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
@@ -250,6 +253,7 @@ Top bar | MenuButton | File | (often)
 Top bar | MenuButton | Help | (often)
 Top bar | MenuButton | View | (often)
 World | Button | Back to the scene's own | Play, World with other weather; Play, World with triggers
+World | Button | Ground | (often)
 World | Button | Remove | Play, World with triggers
 World | Button | Reset all triggers | Play, World with triggers
 World | Button | Reset this trigger | Play, World with triggers

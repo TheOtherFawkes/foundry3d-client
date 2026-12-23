@@ -260,8 +260,6 @@ func _root_of(n: Node) -> Array:
 			_note(view.props[k], {"t": "prop", "i": k})
 		for k in view.effects:
 			_note(view.effects[k], {"t": "effect", "i": k})
-		for k in view.floors:
-			_note(view.floors[k], {"t": "floor", "i": k})
 		for k in view.walls:
 			_note(view.walls[k], {"t": "wall", "i": k})
 		for k in view.roofs:
@@ -280,7 +278,7 @@ func _note(o: Dictionary, r: Dictionary) -> void:
 func _still(r: Dictionary, n: Node) -> bool:
 	if r.is_empty():
 		return true
-	var from: Dictionary = {"prop": view.props, "effect": view.effects, "floor": view.floors, "wall": view.walls, "roof": view.roofs}[r["t"]]
+	var from: Dictionary = {"prop": view.props, "effect": view.effects, "wall": view.walls, "roof": view.roofs}[r["t"]]
 	return from.has(r["i"]) and from[r["i"]]["node"] == n
 
 
@@ -310,7 +308,7 @@ func _surface(from: Vector3, dir: Vector3, reach: float, solid := false) -> Dict
 		if not n is MeshInstance3D or n.has_meta("dm_mark"):
 			continue
 		var r: Dictionary = _root_of(n)[1]
-		if not r.get("t", "") in ["built", "floor", "wall", "roof"] or _leaf_door(n) != "":
+		if not r.get("t", "") in ["built", "wall", "roof"] or _leaf_door(n) != "":
 			continue
 		if solid and _see_through(n):
 			continue
@@ -787,10 +785,7 @@ func _surface_entries(from: Vector3, dir: Vector3, hit: Dictionary) -> Array:
 	if roof:
 		return out
 	var gi := view.ground_index_at(g, y)
-	var key := SceneView.floor_key(roundi(g.x), roundi(g.y))
-	if y < 0.01 and view.floors.has(key) and (gi < 0 or view.grounds[gi]["u"]):
-		out.append({"t": "floor", "i": key})
-	elif gi >= 0:
+	if gi >= 0:
 		out.append({"t": "ground", "i": gi})
 	return out
 
@@ -907,7 +902,7 @@ func outline(r: Dictionary) -> PackedVector3Array:
 		for s in list:
 			for q: Vector2 in s:
 				var lift := y
-				if y < 0.01 and view.terrain != null and view.terrain.contains(q):
+				if y < 0.01:
 					lift = maxf(y, view.terrain.height_at(q.x, q.y))
 				out.append(Vector3(q.x, lift + 0.08, q.y))
 	match r["t"]:
@@ -990,6 +985,4 @@ func outline(r: Dictionary) -> PackedVector3Array:
 					out.append(Vector3(q.x, view.spawn.y + 0.12, q.y))
 		"ground":
 			flat.call(dm.builder._outline_of(r), float(view.grounds[r["i"]]["y"]))
-		"floor":
-			flat.call(dm.builder._outline_of(r), 0.0)
 	return out

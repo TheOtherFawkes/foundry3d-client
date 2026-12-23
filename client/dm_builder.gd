@@ -12,7 +12,7 @@ extends Node
 #          (kind, width and rise in Tool settings) from this level up (or down);
 #          right click removes one.
 #   Roof:  click inside a room to switch its roof on or off (Fill), or drag
-#          over floor squares to roof them (Tile; right drag removes).
+#          over squares to roof them (Tile; right drag removes).
 #   Select: click a room (inside it), one of its walls, a free wall (or its
 #          end), or an object; Shift adds; drag on empty ground draws a box.
 #          Drag the selection to move it (a room wall drags that side of its
@@ -27,6 +27,7 @@ extends Node
 
 const SceneView := preload("res://scene_view.gd")
 const Rooms := preload("res://rooms.gd")
+const Regions := preload("res://regions.gd")
 const Models := preload("res://models.gd")
 const WallControls := preload("res://wall_controls.gd")
 const TOOLS := ["room", "doors_windows", "roof", "walls", "select", "stairs"]
@@ -86,8 +87,6 @@ var ramp_floats := [false, true, false]  # the body last chosen for each kind: f
 var ramp_width: SpinBox
 var ramp_climb: SpinBox
 var ramp_from = null            # Vector2 where a ramp drag began
-var terrain_radius: SpinBox     # Terrain tool: brush radius (metres)
-var terrain_strength: SpinBox   # Terrain tool: metres per second while held
 
 var seg_spin: SpinBox           # Segment size: the snap grid for drawing
 var roof_mode: OptionButton     # Roof tool: fill (whole room) or tile (squares)
@@ -196,11 +195,10 @@ func _build_tool_parts() -> void:
 	ramp_climb.tooltip_text = "How far up the stairs go from the build height (minus goes down)."
 	row = _row(parts["roof"], "A click")
 	roof_mode = _options(row, ["Fill (whole room)", "Tile (squares)"])
-	roof_mode.tooltip_text = "Fill: click inside a room to switch its roof on or off.\nTile: drag over floor squares to roof them."
+	roof_mode.tooltip_text = "Fill: click inside a room to switch its roof on or off.\nTile: drag over squares to roof them."
 	roof_mode.item_selected.connect(func(_i): dm._set_tool("roof"))
-	dm.floor_mode_list = _options(_row(parts["floor"], "A click"), ["Tile (squares)", "Fill a walled area", "Fill empty ground (drag a box)"])
-	dm.floor_mode_list.tooltip_text = "Squares: lay floor squares with the brush.\nFill a walled area: click inside walls to floor all of it.\nFill empty ground: drag a box; ground (e.g. grass) goes only where there is no floor yet.\nRight click removes the top filled area under the mouse."
-	dm.floor_mode_list.item_selected.connect(func(_i): dm._set_tool("floor"))
+	dm.ground_tools.build_floor(parts["floor"])
+	dm.ground_tools.build_terrain(parts["terrain"])
 	var roofs := CheckBox.new()
 	roofs.text = "Show roofs"
 	roofs.tooltip_text = dm.roofs_button.tooltip_text + " The same switch as Roofs at the bottom of the screen and in the View menu."
@@ -209,12 +207,6 @@ func _build_tool_parts() -> void:
 	roofs.toggled.connect(func(on: bool): dm.roofs_button.button_pressed = on)
 	dm.roofs_button.toggled.connect(func(on: bool): roofs.set_pressed_no_signal(on))
 	parts["roof"].add_child(roofs)
-	row = _row(parts["terrain"], "Radius (m)")
-	terrain_radius = _spin(row, 0.01, 30.0, 0.5, 3.0)
-	terrain_radius.tooltip_text = "How far the Terrain brush reaches from the mouse, in metres."
-	row = _row(parts["terrain"], "Strength (m/s)")
-	terrain_strength = _spin(row, 0.01, 5.0, 0.05, 0.5)
-	terrain_strength.tooltip_text = "How fast the ground rises or sinks in the brush's middle while held, in metres per second."
 
 
 func _build_door_part(door_box: VBoxContainer) -> void:
@@ -377,6 +369,7 @@ func _build_sky_time() -> void:
 		sky_list.set_item_metadata(sky_list.item_count - 1, k[0])
 	sky_list.item_selected.connect(_on_sky)
 	srow.add_child(sky_list)
+	dm._look_button(_row(box, ""), "world", "Ground")
 	time_check = CheckBox.new()
 	time_check.text = "Follow the time of day"
 	time_check.tooltip_text = "On: the sun, sky colours and light follow the hour below (not for the dark indoor sky).\nOff: the sky keeps its own fixed light."
@@ -703,7 +696,8 @@ func _process(_delta: float) -> void:
 # Shows the settings the tool in use needs, and nothing else.
 func _show_parts() -> void:
 	var now := [dm.tool, dm.edit_mode, sel, op_list.selected, ramp_kind.selected, roof_mode.selected, dm._floor_mode(), dw_place.selected,
-			door_kind.selected, dm.scatter_check.button_pressed, view._build_gen, new_walls.wall_type]
+			door_kind.selected, dm.scatter_check.button_pressed, view._build_gen, new_walls.wall_type,
+			dm.scope_list.selected, dm.ground_tools.state()]
 	if now == _shown:
 		return
 	now[2] = sel.duplicate(true)
@@ -716,7 +710,8 @@ func _show_parts() -> void:
 	width_row.visible = ramp_kind.selected != 1
 	parts["roof"].visible = t == "roof"
 	parts["floor"].visible = t == "floor"
-	dm.brush_row.visible = (t == "floor" and dm._floor_mode() == 0) or (t == "roof" and roof_mode.selected == 1) \
+	dm.ground_tools.show_parts(t, dm.scope_list.selected)
+	dm.brush_row.visible = (t == "floor" and dm._floor_mode() == 0) or (t == "paint" and dm.scope_list.selected == 0) or (t == "roof" and roof_mode.selected == 1) \
 			or (t == "objects" and dm.scatter_check.button_pressed) or t == "trigger"
 	parts["terrain"].visible = t == "terrain"
 	parts["walls"].visible = t in ["room", "walls"] and adds
@@ -805,6 +800,7 @@ func set_sky_pictures(files: Array) -> void:
 
 # Shows the loaded scene's sky in the list.
 func sync_sky() -> void:
+	dm.sync_world_look()
 	sync_fog()
 	sync_weather()
 	_syncing = true
@@ -838,13 +834,13 @@ func help_text(tool: String) -> String:
 		"doors_windows":
 			return "Door: left click a wall to place a doorway, door or hidden door in the style below. Click a door that is there to pick it: Selection has its type, lock, name and look. Window: left click a kit wall section to put a window in it (one per section). Right click: remove the door or window."
 		"roof":
-			return "Fill: click inside a room to switch its roof. Tile: drag over floor squares (right drag removes)."
+			return "Fill: click inside a room to switch its roof. Tile: drag over squares (right drag removes)."
 		"walls":
 			return _KeyText.fmt("Left drag: a straight wall ({no_snap}: no snapping). Right click: remove a wall.")
 		"floor":
-			return "Tile: paint floor squares (right drag removes). Fill a walled area: click inside walls. Fill empty ground: drag a box."
+			return "Lays ground: what you lay replaces the ground that was there, on open land, hills and floors alike. Does: Erase ground, or dragging with the right button, takes it away. What the world is made of everywhere else is Ground in World."
 		"terrain":
-			return _KeyText.fmt("Hold left: raise the ground under the brush. Hold right: lower it. Works on level 0; the first stroke makes terrain under the whole scene. {undo} undoes a stroke.")
+			return _KeyText.fmt("Shapes the ground anywhere on level 0. Raise / lower: hold left to raise, right to lower. Level: press where the height is right and drag over what should get it. Boxes change when you let go. {undo} undoes a stroke.")
 		"select":
 			return _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs, sticker or effect ({select_add} adds). A sticker slides over whatever surface you drag it to; Shift+wheel resizes it. Drag on empty ground: box. Drag: move (hold {no_snap}: no snapping). What is picked gets a gizmo: its arrows and squares move it, its rings turn it, snapped (hold {no_snap}: free). Doors and windows slide along their wall. {gizmo_space}: the thing's own axes or the world's; {free_place}: Free place (off: moved objects re-stick to the surface toward them). {rotate} / {rotate_back}: turn 90° either way; Ctrl+wheel: turn picked objects, lights and sounds 15°. {delete}: delete. {group}: group. {select_all}: everything on this level. {copy} / {paste}: copy, paste at the mouse. {duplicate}: duplicate.")
 		"paint":
@@ -1069,7 +1065,7 @@ func _roof_cell(centre: Vector2i) -> void:
 	for c in dm._brush_cells(centre):
 		if roofing == 2:
 			view.remove_roof(c.x, c.y)
-		elif view.floors.has(SceneView.floor_key(c.x, c.y)):
+		else:
 			view.add_roof(c.x, c.y, dm._new_spec("wall"))
 
 
@@ -1112,7 +1108,6 @@ func _validate() -> void:
 		or (r["t"] == "window" and r["i"] < view.windows.size()) \
 		or (r["t"] == "sticker" and r["i"] < view.stickers.size()) \
 		or (r["t"] == "ground" and r["i"] < view.grounds.size()) \
-		or (r["t"] == "floor" and view.floors.has(r["i"])) \
 		or (r["t"] == "zone" and r["i"] < dm.triggers.size()) \
 		or (r["t"] == "checkpoint" and r["i"] < dm.checkpoints.size()) \
 		or (r["t"] == "spawn" and view.spawn != null))
@@ -1162,8 +1157,6 @@ func _outline_of(r: Dictionary) -> Array:
 		"ground":
 			for part in [view.grounds[r["i"]]["outer"]] + view.grounds[r["i"]]["holes"]:
 				ring.call(Array(part))
-		"floor":
-			cells[r["i"]] = true
 		"zone":
 			cells = dm.triggers[r["i"]]["cells"]
 	for key in cells:  # squares: only the sides without a neighbour
@@ -1282,7 +1275,7 @@ func _select_press(p: Vector3, right: bool) -> void:
 		return
 	var found: Dictionary = dm.picker.pressed
 	var shift := Input.is_action_pressed("select_add")
-	if found.is_empty() or found["t"] in ["ground", "floor"]:  # a drag from here draws a selection box
+	if found.is_empty() or found["t"] in ["ground"]:  # a drag from here draws a selection box
 		if not shift:
 			clear_selection()
 		box_from = dm.get_viewport().get_mouse_position()
@@ -1401,7 +1394,7 @@ func _take_snapshot(only = null) -> void:
 	var list: Array = sel if only == null else only
 	last_move = []
 	move_snap = {"walls": {}, "props": {}, "fx": {}, "ramps": {}, "stickers": [], "movers": list.map(_mover),
-			"segs": [], "doors": [], "windows": [], "effects": [], "floors": [], "grounds": [], "marks": []}
+			"segs": [], "doors": [], "windows": [], "effects": [], "grounds": [], "marks": []}
 	# Stickers on them go along too; one on an object goes with that object.
 	for r in move_snap["movers"]:
 		if r.is_empty():
@@ -1459,12 +1452,14 @@ func _take_snapshot(only = null) -> void:
 			"effect":
 				var e: Dictionary = view.effects[r["i"]]
 				move_snap["effects"].append([r, str(r["i"]), Vector2(e["x"], e["z"]), float(e["rot"])])
-			"floor":
-				var f: Dictionary = view.floors[r["i"]]
-				move_snap["floors"].append([r, str(r["i"]), Vector2(f["x"], f["z"])])
 			"ground":
 				var g: Dictionary = view.grounds[r["i"]]
-				move_snap["grounds"].append([g, g["outer"], g["holes"], float(g["y"])])
+				move_snap["grounds"].append([g, r])
+			"room":  # what is painted on its floor
+				var it: Dictionary = view.rooms[r["i"]]
+				for g in view.grounds:
+					if not g["u"] and absf(float(g["y"]) - float(it["y"])) < 0.01 and Regions.less([g], Regions.grown([Regions.piece(it["pts"])], 0.05)).is_empty():
+						move_snap["grounds"].append([g, {}])
 			"checkpoint":
 				var c: Dictionary = dm.checkpoints[r["i"]]
 				move_snap["marks"].append(["checkpoint", c, Vector2(c["x"], c["z"]), float(c["y"])])
@@ -1549,7 +1544,7 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2, lift := 0.0) -> void:
 	for m in move_snap.get("ramps", {}).values():
 		lift = maxf(lift, -minf(m[2], m[3]))
 	for g in move_snap.get("grounds", []):
-		lift = maxf(lift, -float(g[3]))
+		lift = maxf(lift, -float(g[0]["y"]))
 	for m in move_snap.get("marks", []):
 		if m[0] != "zone":
 			lift = maxf(lift, -float(m[3]))
@@ -1590,11 +1585,7 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2, lift := 0.0) -> void:
 					view.turn_prop(r["i"], float(src[1]) - turn)
 	if turn == 0.0 and _slide_openings(d):
 		changed = true
-	for g in move_snap.get("grounds", []):
-		g[0]["outer"] = PackedVector2Array(Array(g[1]).map(tf))
-		g[0]["holes"] = (g[2] as Array).map(func(h): return PackedVector2Array(Array(h).map(tf)))
-		g[0]["y"] = up.call(g[3])
-		changed = true
+	_move_grounds(tf, up)
 	_move_squares(tf, turn)
 	_move_marks(tf, turn, pivot, d, up)
 	var on_own := only_stickers()
@@ -1609,6 +1600,34 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2, lift := 0.0) -> void:
 	if changed:
 		view.request_rebuild()
 	_show_marks()
+
+
+# Ground areas are laid anew where they are now, over what lies there. An entry is
+# [the ground as it was, the Select entry, the ground as it is now].
+func _move_grounds(tf: Callable, up: Callable) -> void:
+	var list: Array = move_snap.get("grounds", [])
+	if list.is_empty():
+		return
+	var box := Rect2()
+	for x in list:
+		var was: Dictionary = x[2] if x.size() > 2 else x[0]
+		var g := {"outer": PackedVector2Array(Array(x[0]["outer"]).map(tf)), "holes": (x[0]["holes"] as Array).map(func(h): return PackedVector2Array(Array(h).map(tf))),
+				"f": x[0]["f"], "y": up.call(float(x[0]["y"])), "u": x[0]["u"]}
+		for i in view.grounds.size():
+			if is_same(view.grounds[i], was):
+				view.grounds.remove_at(i)
+				break
+		view.grounds.append(g)
+		if x.size() > 2:
+			x[2] = g
+		else:
+			x.append(g)
+		var both: Rect2 = view.ground.box_of(was).merge(view.ground.box_of(g))
+		box = both if not box.has_area() else box.merge(both)
+	for x in list:
+		if not x[1].is_empty():
+			x[1]["i"] = range(view.grounds.size()).filter(func(i): return is_same(view.grounds[i], x[2]))[0]
+	view.ground_changed(box)
 
 
 # A room or line wall: all of it, or only some corners (by d); then what sits on it.
@@ -1690,48 +1709,39 @@ static func _square(q: Vector2) -> Vector2i:
 	return Vector2i(floori(q.x + 0.501), floori(q.y + 0.501))
 
 
-# Effects and floor squares sit on whole squares. A place that is taken by something that
-# doesn't move is skipped: they stay at the last free one, so nothing is lost on the way.
+# Effects sit on whole squares. A place that is taken by one that doesn't move is
+# skipped: they stay at the last free one, so nothing is lost on the way.
 func _move_squares(tf: Callable, turn: float) -> void:
-	for what in ["effects", "floors"]:
-		var list: Array = move_snap.get(what, [])
-		if list.is_empty():
-			continue
-		var all: Dictionary = view.effects if what == "effects" else view.floors
-		var to := {}    # key now -> [square, key then, the snapshot entry]
-		var goes := {}  # the keys then
-		for x in list:
-			var c := _square(tf.call(x[2]))
-			var key := SceneView.floor_key(c.x, c.y)
-			if what == "effects":
-				key = SceneView.effect_key(c.x, c.y, all[x[1]]["kind"])
-			to[x[1]] = [c, key, x]
-			goes[key] = true
-		if goes.size() < to.size() or goes.keys().any(func(k): return all.has(k) and not to.has(k)):
-			continue
-		for map in ([all] if what == "effects" else [all, view.roofs]):  # a square's roof goes along
-			if is_same(map, view.roofs) and goes.keys().any(func(k): return map.has(k) and not to.has(k)):
-				continue
-			var was: Dictionary = map.duplicate()
-			map.clear()
-			for k in was:  # the order stays
-				var e: Dictionary = was[k]
-				if to.has(k):
-					var c: Vector2i = to[k][0]
-					e["x"] = c.x
-					e["z"] = c.y
-					(e["node"] as Node3D).position.x = c.x
-					(e["node"] as Node3D).position.z = c.y
-					if what == "effects":
-						e["rot"] = wrapf(float(to[k][2][3]) - turn, -PI, PI)
-						(e["node"] as Node3D).rotation.y = e["rot"]
-				map[to[k][1] if to.has(k) else k] = e
-		for k in to:
-			var x: Array = to[k][2]
-			x[1] = to[k][1]
-			x[0]["i"] = x[1]
-		if what == "floors":
-			view.sticker_fx.surfaces_moved()
+	var list: Array = move_snap.get("effects", [])
+	if list.is_empty():
+		return
+	var all: Dictionary = view.effects
+	var to := {}    # key now -> [square, key then, the snapshot entry]
+	var goes := {}  # the keys then
+	for x in list:
+		var c := _square(tf.call(x[2]))
+		var key := SceneView.effect_key(c.x, c.y, all[x[1]]["kind"])
+		to[x[1]] = [c, key, x]
+		goes[key] = true
+	if goes.size() < to.size() or goes.keys().any(func(k): return all.has(k) and not to.has(k)):
+		return
+	var was: Dictionary = all.duplicate()
+	all.clear()
+	for k in was:  # the order stays
+		var e: Dictionary = was[k]
+		if to.has(k):
+			var c: Vector2i = to[k][0]
+			e["x"] = c.x
+			e["z"] = c.y
+			e["rot"] = wrapf(float(to[k][2][3]) - turn, -PI, PI)
+			(e["node"] as Node3D).position.x = c.x
+			(e["node"] as Node3D).position.z = c.y
+			(e["node"] as Node3D).rotation.y = e["rot"]
+		all[to[k][1] if to.has(k) else k] = e
+	for k in to:
+		var x: Array = to[k][2]
+		x[1] = to[k][1]
+		x[0]["i"] = x[1]
 
 
 # Checkpoints, the spawn point and trigger zones (whole squares; zones turn by 90° only).
@@ -1820,7 +1830,7 @@ func sel_rect() -> Rect2:
 			"sticker":
 				var at: Vector3 = view.sticker_fx.world(view.stickers[x["i"]]).origin
 				pts.append(Vector2(at.x, at.z))
-			"window", "checkpoint", "spawn", "zone", "ground", "floor":
+			"window", "checkpoint", "spawn", "zone", "ground":
 				for s in _outline_of(x):
 					pts.append_array(s)
 	if pts.is_empty():
@@ -2377,8 +2387,6 @@ func delete_selection() -> void:
 		match r["t"]:
 			"light", "sound", "door", "ramp", "window", "ground", "zone", "checkpoint":
 				gone[r["t"]].append(r["i"])
-			"floor":
-				view.remove_floor(int(view.floors[r["i"]]["x"]), int(view.floors[r["i"]]["z"]))
 			"spawn":
 				view.spawn = null
 			"effect":

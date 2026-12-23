@@ -840,14 +840,15 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 			door = Vector2(clampf(snappedf(c.x, 0.5), r.position.x + 1.0, r.end.x - 1.0), z)
 			outv = Vector2(0, signf(to_c.y))
 		houses.append({"r": r, "door": door, "out": door + outv * 1.0})
-	# The map: grass over everything (under the houses' floors).
+	# The map: the world's own ground is grass, as far as one can see.
 	var bounds := Rect2(-plaza_r, -plaza_r, plaza_r * 2.0, plaza_r * 2.0)
 	for hs in houses:
 		bounds = bounds.merge(hs["r"])
 	bounds = bounds.grow(6.0)
 	bounds.position = bounds.position.snapped(Vector2(1, 1))
 	bounds.size = bounds.size.snapped(Vector2(1, 1))
-	scene["grounds"] = [{"p": _arr(Rooms.rect(bounds.position, bounds.end)), "f": 2, "y": 0.0, "u": 1}]
+	scene["base"] = 2
+	scene["grounds"] = []
 	# Hills (terrain.gd) under the grass: seeded from the layout number without
 	# drawing from rng, so the same number keeps its houses and paths. Square flattened.
 	var ter: Terrain = null
@@ -858,6 +859,7 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 		ter.fill_noise(int(o["seed"]) * 7919 + 101, float(o["hills"]) / Models.SQUARE, float(o["hill_size"]) / Models.SQUARE)
 		plaza_y = snappedf(ter.height_at(0.0, 0.0), 0.05)
 		ter.flatten(Rect2(-plaza_r, -plaza_r, plaza_r * 2.0, plaza_r * 2.0), plaza_y, PLAZA_FALLOFF)
+		ter.run_out()
 		scene["terrain"] = ter.to_data()
 	# Paths: from every door to the square, around the houses (grid search).
 	var grid := AStarGrid2D.new()

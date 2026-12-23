@@ -516,7 +516,7 @@ func _pieces(tile: Rect2) -> Array:
 			var open := _minus_shapes([square], grounded)
 			for r in strips:
 				open = _minus(open, r)
-			_put(out, open, 0.0, INF, fx.view.terrain != null)
+			_put(out, open, 0.0, INF, not fx.view.terrain.flat_in(tile))
 		for b in _balconies:
 			if b["bb"].intersects(tile) and _storey_on(b["y"]):
 				_put(out, _minus_shapes(_inside([square], b), near.filter(func(s): return absf(s["y"] - b["y"]) < 0.01)), b["y"], INF, false)

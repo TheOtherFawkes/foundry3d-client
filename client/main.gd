@@ -60,20 +60,6 @@ const ABILITIES := ["strength", "agility", "presence", "toughness"]
 const ENEMY_SPEED := 4.0       # how fast enemies glide to where the DM put them
 const ATTACK_COOLDOWN := 1.0   # seconds between a player's attacks
 
-const GRID_SHADER := """
-shader_type spatial;
-render_mode unshaded;
-varying vec3 world_pos;
-void vertex() {
-	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-}
-void fragment() {
-	vec2 d = abs(fract(world_pos.xz) - 0.5) / fwidth(world_pos.xz);  // lines on square edges (x.5)
-	float line = 1.0 - min(min(d.x, d.y), 1.0);
-	ALBEDO = mix(vec3(0.16, 0.16, 0.18), vec3(0.5, 0.5, 0.55), line);
-}
-"""
-
 var link: Node
 var sheet: Sheet               # character sheet (C)
 var panels: UiPanels           # movable, hideable UI panels (F1 lists them)
@@ -205,7 +191,6 @@ var load_skip: Button
 
 var token: Node3D              # our own character
 var token_label: Label3D
-var grid_floor: MeshInstance3D # the endless grid under every scene
 var camera: Camera3D
 var others := {}               # user id -> {node, from, to, yaw_from, yaw_to, t, queue, hold, last_path}
 var enemies := {}              # token id -> {node, name, kind, target, rot, hp, max_hp, dead}
@@ -288,7 +273,6 @@ func _ready() -> void:
 	view.fx.find_character = _find_character
 	view.fx.own = token
 	view.fx.own_bodies = [my_body, my_shadow]
-	view.fx.grid = grid_floor
 	view.fx.fog.from_above = func(): return dm != null and dm.active
 	view.fx.fog.gm_shows = func(): return settings == null or bool(settings.value("show_gm_weather"))
 	view.fx.weather.from_above = view.fx.fog.from_above
@@ -452,18 +436,6 @@ func _build_world() -> void:
 	sun.rotation_degrees = Vector3(-55, 30, 0)
 	add_child(sun)
 	sun_light = sun
-
-	var floor_mesh := PlaneMesh.new()
-	floor_mesh.size = Vector2(100, 100)
-	var grid_mat := ShaderMaterial.new()
-	var shader := Shader.new()
-	shader.code = GRID_SHADER
-	grid_mat.shader = shader
-	var floor_node := MeshInstance3D.new()
-	floor_node.mesh = floor_mesh
-	floor_node.material_override = grid_mat
-	add_child(floor_node)
-	grid_floor = floor_node
 
 	token = _make_avatar(Color(0.85, 0.75, 0.1))  # Mörk Borg yellow
 	token_label = token.get_node("Label")

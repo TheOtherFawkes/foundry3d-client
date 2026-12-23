@@ -1,7 +1,8 @@
 extends Node
 # How long shaping the terrain takes, through the GM's real mouse path:
 #   godot --headless --path client res://tests/terrain_bench.tscn -- --scene=small|large|huge
-# Prints the milliseconds of frames while the button is held, on letting go, and of undo.
+# Prints the milliseconds of frames while the button is held, on letting go, and of undo;
+# then the same for painting the ground.
 
 var m
 var dm
@@ -25,12 +26,12 @@ func _ready() -> void:
 			"roofs": true, "theme": "village", "style": "theme", "doors": 0.9, "floor": "planks", "wall": "plaster"})
 	o["seed"] = 4
 	var data: Dictionary = Gen.generate(o)["scene"]
-	if which == "huge":  # the same town on the largest terrain there is
+	if which == "huge":  # the same town in hills 512 squares across
 		var t = load("res://terrain.gd").new()
 		t.setup(Rect2(-255, -255, 511, 511), 1.0)
 		t.fill_noise(5, 1.3, 13.0)
+		t.run_out()
 		data["terrain"] = t.to_data()
-		data["grounds"][0]["p"] = [[-255, -255], [256, -255], [256, 256], [-255, 256]]
 	var t0 := Time.get_ticks_msec()
 	await dm.view.load_data(data)
 	dm.loaded_scene = "hills"
@@ -41,10 +42,22 @@ func _ready() -> void:
 	var v = dm.view
 	print("SCENE %s: terrain %dx%d, %d rooms, %d grounds, %d objects, %d ramps; loaded in %d ms" % [which, v.terrain.w, v.terrain.h,
 			v.rooms.size(), v.grounds.size(), v.props.size(), v.ramps.size(), Time.get_ticks_msec() - t0])
-	dm._set_tool("terrain")
 	dm.focus = Vector3(12, 0, 6)
 	await _wait(30)
 	print("idle frame: ", await _frames(60))
+	for tool in ["terrain", "floor"]:
+		print(tool.to_upper())
+		dm._set_tool(tool)
+		dm.brush_spin.value = 1.5
+		await _stroke()
+	await _parts()
+	await _same_as_new()
+	await _player()
+	get_tree().quit()
+
+
+func _stroke() -> void:
+	var v = dm.view
 	_motion(Vector2(640, 360))
 	await _wait(3)
 	_button(true)
@@ -57,17 +70,13 @@ func _ready() -> void:
 	_button(false)
 	print("let go:     ", await _frames(5))
 	print("2 s after:  ", await _frames(120))
-	var before: String = v.terrain.to_data()["heights"].md5_text()
+	var before: String = JSON.stringify(v.to_data()).md5_text()
 	var u := Time.get_ticks_usec()
 	await dm.undo_step(false)
 	print("undo: %.0f ms" % ((Time.get_ticks_usec() - u) / 1000.0), "  after: ", await _frames(60))
 	u = Time.get_ticks_usec()
 	await dm.undo_step(true)
-	print("redo: %.0f ms" % ((Time.get_ticks_usec() - u) / 1000.0), "  same ground: ", v.terrain.to_data()["heights"].md5_text() == before)
-	await _parts()
-	await _same_as_new()
-	await _player()
-	get_tree().quit()
+	print("redo: %.0f ms" % ((Time.get_ticks_usec() - u) / 1000.0), "  same ground: ", JSON.stringify(v.to_data()).md5_text() == before)
 
 
 # Strokes with several brushes (one of them raises hills past the houses' floors), then
@@ -84,6 +93,17 @@ func _same_as_new() -> void:
 		v.rebuild_terrain()
 		worst = maxf(worst, (Time.get_ticks_usec() - t) / 1000.0)
 	print("150 random strokes: worst %.1f ms" % worst)
+	worst = 0.0
+	for i in 60:
+		var at := Vector2(rng.randf_range(-60, 60), rng.randf_range(-60, 60))
+		var area := [v.Regions.piece(v.Rooms.circle(at, at + Vector2(rng.randf_range(0.5, 6.0), 0)))]
+		var t := Time.get_ticks_usec()
+		if i % 5 == 4:
+			v.erase_ground(area, 0.0)
+		else:
+			v.lay_ground(area, {"t": ["dirt", "stone", "grass"][i % 3], "s": 1.0, "r": 0, "c": "ffffff"}, 0.0, i % 2 == 0)
+		worst = maxf(worst, (Time.get_ticks_usec() - t) / 1000.0)
+	print("60 random patches of ground: worst %.1f ms" % worst)
 	await _wait(5)
 	var a := _drawn()
 	v.rebuild_rooms()
@@ -116,27 +136,27 @@ func _player() -> void:
 	print("patch fits: ", v.Terrain.patched(old["terrain"], patch["terrain"]) == now["terrain"])
 	t = Time.get_ticks_usec()
 	v.apply_data(old, now)
-	print("player shows it in %.1f ms, same ground: %s" % [(Time.get_ticks_usec() - t) / 1000.0, v.to_data()["terrain"]["heights"] == now["terrain"]["heights"]])
+	print("player shows it in %.1f ms, same ground: %s" % [(Time.get_ticks_usec() - t) / 1000.0, v.to_data()["terrain"] == now["terrain"]])
 
 
-# What stands on the ground: every sheet's chunks, foundations, filled stairs, objects.
+# The ground, chunk by chunk, and what stands on it: foundations, filled stairs, objects.
 func _drawn() -> Dictionary:
 	var v = dm.view
 	var out := {}
-	for i in v._sheets.size():
-		var s = v._sheets[i]
-		for at in s.chunks:
-			var arr: Array = s.chunks[at].mi.mesh.surface_get_arrays(0)
-			var tris: Array = []
+	for at in v.sheet.chunks:
+		var mesh: Mesh = v.sheet.chunks[at].mi.mesh
+		for k in mesh.get_surface_count():
+			var arr: Array = mesh.surface_get_arrays(k)
 			var area := 0.0
 			var sum := Vector3.ZERO
 			var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
-			for k in range(0, idx.size(), 3):
-				var p: Array = [0, 1, 2].map(func(q): return arr[Mesh.ARRAY_VERTEX][idx[k + q]])
-				area += (p[1] - p[0]).cross(p[2] - p[0]).length()
+			for i in range(0, idx.size(), 3):
+				var p: Array = [0, 1, 2].map(func(q): return arr[Mesh.ARRAY_VERTEX][idx[i + q]])
+				var size: float = (p[1] - p[0]).cross(p[2] - p[0]).length()
+				area += size
 				for q in 3:
-					sum += p[q] + arr[Mesh.ARRAY_NORMAL][idx[k + q]] * 7.0
-			out["sheet %d %s" % [s.ground, at]] = [idx.size(), snappedf(area, 0.01), sum.snappedf(0.1)]
+					sum += (p[q] + arr[Mesh.ARRAY_NORMAL][idx[i + q]] * 7.0) * size
+			out["ground %s %s" % [at, mesh.surface_get_material(k).get_rid()]] = [snappedf(area, 0.02), sum.snappedf(0.5)]
 	for i in v._foundations:
 		out["foundation %d" % i] = v._foundations[i].mesh.get_aabb()
 	for i in v._filled_ramps:

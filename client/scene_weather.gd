@@ -748,7 +748,7 @@ func _structure(corner: Vector2) -> PackedFloat32Array:
 	var v = fx.view
 	var cells := PackedFloat32Array()
 	cells.resize(TILE * TILE)
-	if v.terrain != null:
+	if not v.terrain.flat_in(Rect2(corner, Vector2(TILE, TILE) * CELL)):
 		for z in TILE:
 			for x in TILE:
 				cells[z * TILE + x] = v.terrain.height_at(corner.x + (x + 0.5) * CELL, corner.y + (z + 0.5) * CELL)

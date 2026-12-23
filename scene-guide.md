@@ -174,6 +174,10 @@ A `ONCE` trigger that has gone off stays used up, even when the same scene is sh
 - "Paint it" in the Selection window puts the texture on what Select picked; the buttons under it paint one side of a picked wall section.
 - **Wall type** (Room and Walls tools): Plain, Rough (cave) with Roughness and Lump size, or Village kit with its own choices. To change walls you already have, pick them with Select and choose another type in Selection: that turns village walls into cave walls.
 - **Textures on village walls:** Face texture and Base texture, under the Village kit's choices, take any texture from the Library in place of the kit's own. The timber stays. Selection has the same for walls you already have, also for several at once. To change one stretch or one side only, paint it with Surfaces: a click on the face or on the base changes that part. The inside of a kit wall has no base.
+- **Ground:** the world is ground everywhere, grass at first; World > Ground changes what it is made of. The Floor tool lays other ground on it: with a round or square brush, as a box, or filling a walled area. Whatever is laid takes the place of what was there, and a room shows its own floor over the ground it stands on. Take the room away and the ground is back.
+- **Erase ground:** Floor tool, Does: Erase ground (or drag with the right button). The world's own ground shows again.
+- **Tiles or free:** "Snap to grid" lays whole squares; without it the brush goes anywhere. The round brush without snapping is the one for paths.
+- **Terrain:** works everywhere. Raise / lower: hold left or right. Level: press where the height is right and drag. Equalize smooths bumps. Lower to level and Raise to level bring an area to its lowest or highest point, as a box or with the brush.
 - What new walls and floors come with is set with the tools that make them (New walls, New floors), new objects with the Objects tool (Texture).
 - Furniture is built from simple low-poly shapes with a texture on each face (a table is about five boxes). Foliage and small clutter use crossed flat images.
 

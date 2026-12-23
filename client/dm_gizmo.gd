@@ -29,7 +29,7 @@ var dm                       # dm_mode.gd (set before add_child)
 var view: SceneView
 var _holder: Node3D          # the stand-ins
 var _items: Array = []       # [{"t": "prop" | "light" | "sound" | "sticker" | "built", "i": id or index, "node": stand-in}]
-const SQUARES := ["effect", "floor", "zone", "checkpoint"]   # sit on whole squares
+const SQUARES := ["effect", "zone", "checkpoint"]   # sit on whole squares
 const OPENINGS := ["door", "window"]
 var own_axes := false        # T: the picked thing's own axes, not the world's
 var _built_wait := 0         # frames until a big selection's place is worked out again
@@ -138,7 +138,7 @@ func _goes_along(r: Dictionary, built: Array) -> bool:
 func _allow(want: Array, built: Array) -> void:
 	var only := func(kinds: Array) -> bool: return built.size() == dm.builder.sel.size() and built.all(func(r): return r["t"] in kinds)
 	var flat := func(r: Dictionary) -> bool:  # stays on its level
-		return r["t"] in ["edge", "end", "effect", "floor", "zone"] + OPENINGS or (r["t"] == "seg" and r["owner"][0] == "room")
+		return r["t"] in ["edge", "end", "effect", "zone"] + OPENINGS or (r["t"] == "seg" and r["owner"][0] == "room")
 	var part := func(r: Dictionary) -> bool:  # doesn't turn by itself
 		return r["t"] in ["edge", "end"] + OPENINGS or (r["t"] == "seg" and r["owner"][0] == "room")
 	var alone: bool = want.size() == 1
@@ -212,8 +212,6 @@ func _built_place() -> Transform3D:
 			"ground":
 				pts = Array(view.grounds[r["i"]]["outer"])
 				y = view.grounds[r["i"]]["y"]
-			"floor":
-				pts = [Vector2(view.floors[r["i"]]["x"], view.floors[r["i"]]["z"])]
 			"zone":
 				for s in dm.builder._outline_of(r):
 					pts.append_array(s)

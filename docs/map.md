@@ -26,8 +26,11 @@ there. "Target" notes below say where a job moves a part.
   the launch screen, the GM top bar and the Game menu; and the Game menu
   (Esc) for the player and the GM in Play as. `client/sounds.gd` makes the
   Music, Ambience ("Ambient") and Effects audio buses its volumes set, and loads sound files.
-- `client/terrain_sheet.gd`: draws the terrain and the ground areas on it in chunks;
-  `client/terrain.gd` holds the heights, `scene_view.gd` "Terrain" ties both to the scene.
+- `client/terrain_sheet.gd`: draws the ground of the ground storey in chunks: the terrain,
+  what is laid on it and the world's own ground out to the horizon. `client/terrain.gd`
+  holds the heights, `scene_view.gd` "Terrain" ties both to the scene.
+- `client/ground.gd`: lays and erases ground, the one way for every tool;
+  `client/regions.gd`: adding, cutting and covering areas on the map.
 - `client/mix_player.gd`: plays the music and ambience everybody hears, with its fades.
 
 ## Player
@@ -81,6 +84,8 @@ there. "Target" notes below say where a job moves a part.
   new walls (Tool settings), once for several picked walls (Selection).
 - `client/brush_marker.gd`: the blue marker of what a click or drag at the mouse
   changes, for every tool that covers an area.
+- `client/dm_ground.gd`: the Floor and Terrain tools: their settings and strokes, and the
+  brush (shape, snapping) that Surfaces uses too.
 - `client/build_grid.gd`: the see-through grid at the height the GM builds on.
 - `client/texture_look.gd`: one texture with its scale, rotation and tint: the
   Surfaces tool's brush, and the window behind the New walls, New floors and
@@ -120,6 +125,9 @@ there. "Target" notes below say where a job moves a part.
   `client/default_tags.gd`: the starting tag tree.
 - `client/tests/menu_check.gd`, run by `tools/check_menus.sh`: checks every GM
   control against `client/tests/menu_list.txt` and the rules in `docs/ui-rules.md`.
+- `client/tests/ground_check.tscn`: drives the Floor, Room, Surfaces and Terrain tools with
+  the mouse and checks what lies where, undo, saving, players and older scenes.
+  `client/tests/terrain_bench.tscn`: how long shaping and painting take.
 - `client/asset_upload.gd`: the "From my computer..." uploads of pictures and
   sounds.
 - `client/scene_upload.gd`: File > Save sends the scene to the rules bot in

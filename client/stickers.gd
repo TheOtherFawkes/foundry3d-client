@@ -31,7 +31,7 @@ uniform vec4 tint : source_color = vec4(1.0);
 void vertex() {
 	vec3 v = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float d = max(length(v), 0.001);
-	v *= 1.0 - min(clamp(d * 0.0006, 0.001, 0.015), d * 0.5) / d;
+	v *= 1.0 - min(max(d * 0.0006, 0.001), d * 0.5) / d;  // (more than the ground areas: scene_view.gd ground_material)
 	POSITION = PROJECTION_MATRIX * vec4(v, 1.0);
 }
 void fragment() {
@@ -663,7 +663,7 @@ func _solid(id: String, uv: Vector2) -> bool:
 func _build_index() -> void:
 	_index_ok = true
 	_index = {"wide": []}
-	for list in [view.floors, view.walls, view.roofs]:
+	for list in [view.walls, view.roofs]:
 		for v in list.values():
 			_index_mesh(v["node"], 0.0, null, is_same(list, view.roofs))
 	for root in view._room_root.get_children():

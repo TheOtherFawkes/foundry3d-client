@@ -750,3 +750,15 @@ Build order (set 2026-12-12; one step per build):
 - Scene patches send only the changed box: `terrain: {part: [i, j, w, h], heights}` (`terrain.gd difference` / `patched`, the same in `bot.js`).
 - Nothing in the game uses physics, so the terrain has no collision body any more.
 - Timings, and a check that shaping gives exactly what building anew gives: `godot --headless --path client res://tests/terrain_bench.tscn -- --scene=small|large|huge`.
+
+### One ground layer (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- This replaces the floor squares, "Fill empty ground" and the terrain's fixed area of earlier slices. **Owner's words:** the world is by default filled with editable ground, no blank horizon; ground placed on ground replaces it; a house on ground shows its own floor.
+- Every spot of the ground storey shows one texture: the topmost area of `view.grounds` there, else the world's own `base`. All tools lay and erase through `client/ground.gd` (`lay`, `erase`); never add to `view.grounds` directly. Areas are added and cut with `client/regions.gd`.
+- `u` true = ground outside: it goes on under rooms and is hidden there, so taking the room away brings it back. `u` false = painted on a room's floor; `Ground.follow_rooms` (at the undo step) takes it along or away when rooms change.
+- `client/terrain_sheet.gd` draws all of it in one skin, so nothing lies on the same height twice. `ground_material` has a tiny `z_clip_scale` for the edges. It counts in steps of the depth picture, not metres: 0.9996 drew ground over house walls.
+- Terrain has no size: blocks of 32x32 samples are added where it is shaped, and only those that aren't flat are saved (scene JSON `terrain` {at, cell, blocks}, `base`; patches `{blocks: {"i,j": data or null}}`). Old scenes (`floors`, terrain in one sheet) are converted when loaded.
+- Tools: `client/dm_ground.gd` (`dm.ground_tools`). The brush settings are shared by Floor and Surfaces. Terrain: Raise / lower, Level, Equalize, Lower to level, Raise to level, with a brush or a box.
+- Creatures walk on the baked map around everything built, and straight across the open land beyond it (`pathfind.gd _beyond`). Stretching the map instead makes ways inexact (0.9 m off at 300 squares).
+- Check: `godot --headless --path client res://tests/ground_check.tscn`.
+- Next: masks (paint only on, or never on, chosen textures) and soft edges between textures.

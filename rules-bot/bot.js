@@ -509,36 +509,24 @@ function diffScene(a, b) {
   return patch;
 }
 
-// Terrain patches, as client/terrain.gd difference() and patched(): only the box of
-// samples that changed, {part: [first along x, along z, how many along x, along z], heights}.
+// Terrain patches, as client/terrain.gd difference() and patched(): only the blocks that
+// changed, {blocks: {"i,j": the new block, or null for one that is flat now}}.
 function terrainDifference(a, b) {
-  if (!a || !b || a.w !== b.w || a.h !== b.h || a.cell !== b.cell || JSON.stringify(a.origin) !== JSON.stringify(b.origin)) return null;
-  const x = Buffer.from(String(a.heights), "base64"), y = Buffer.from(String(b.heights), "base64");
-  const row = a.w * 4;
-  if (x.length !== row * a.h || y.length !== x.length) return null;
-  let i0 = a.w, i1 = -1, j0 = -1, j1 = -1;
-  for (let j = 0; j < a.h; j++) {
-    if (!x.compare(y, j * row, (j + 1) * row, j * row, (j + 1) * row)) continue;
-    if (j0 < 0) j0 = j;
-    j1 = j;
-    for (let i = 0; i < a.w; i++) {
-      if (x.readInt32LE(j * row + i * 4) === y.readInt32LE(j * row + i * 4)) continue;
-      i0 = Math.min(i0, i);
-      i1 = Math.max(i1, i);
-    }
-  }
-  if (j0 < 0 || (i1 - i0 + 1) * (j1 - j0 + 1) * 2 > a.w * a.h) return null;
-  const rows = [];
-  for (let j = j0; j <= j1; j++) rows.push(y.subarray(j * row + i0 * 4, j * row + (i1 + 1) * 4));
-  return { part: [i0, j0, i1 - i0 + 1, j1 - j0 + 1], heights: Buffer.concat(rows).toString("base64") };
+  if (!a?.blocks || !b?.blocks || a.cell !== b.cell || JSON.stringify(a.at) !== JSON.stringify(b.at)) return null;
+  const blocks = {};
+  for (const [k, v] of Object.entries(b.blocks)) if (a.blocks[k] !== v) blocks[k] = v;
+  for (const k of Object.keys(a.blocks)) if (!(k in b.blocks)) blocks[k] = null;
+  return { blocks };
 }
 
 function terrainPatched(a, p) {
-  const [i0, j0, w, h] = p.part;
-  const all = Buffer.from(a.heights, "base64"), part = Buffer.from(p.heights, "base64");
-  if (part.length !== w * h * 4 || i0 < 0 || j0 < 0 || i0 + w > a.w || j0 + h > a.h) throw new Error("A terrain change doesn't fit the terrain.");
-  for (let j = 0; j < h; j++) part.copy(all, ((j0 + j) * a.w + i0) * 4, j * w * 4, (j + 1) * w * 4);
-  return { ...a, heights: all.toString("base64") };
+  if (!a?.blocks) throw new Error("A terrain change doesn't fit the terrain.");
+  const blocks = { ...a.blocks };
+  for (const [k, v] of Object.entries(p.blocks)) {
+    if (v === null) delete blocks[k];
+    else blocks[k] = v;
+  }
+  return { ...a, blocks };
 }
 
 function applyPatch(a, patch) {
@@ -546,7 +534,7 @@ function applyPatch(a, patch) {
   for (const [k, p] of Object.entries(patch || {})) {
     if (p.set !== undefined) out[k] = p.set;
     else if (p.del) delete out[k];
-    else if (p.part) out[k] = terrainPatched(out[k], p);
+    else if (p.blocks) out[k] = terrainPatched(out[k], p);
     else {
       const list = Array.isArray(out[k]) ? out[k] : [];
       out[k] = list.slice(0, p.at).concat(p.add || [], list.slice(p.at + p.cut));
@@ -1091,9 +1079,10 @@ function cleanScene(scene) {
       if (num(v.h)) out.h = r2(v.h); // own height above its level (default 1.0)
       return out;
     });
-  // Ground areas (floor without walls): outline p, holes h, texture f, level y,
-  // u = 1 under rooms only (grass), 0 laid over floors too (paths, painted patches).
-  const ring = (list) => (Array.isArray(list) ? list.filter(pt).map((q) => [coord(q[0]), coord(q[1])]) : []);
+  // Ground areas (client ground.gd): outline p, holes h, texture f, level y,
+  // u = 1 rooms show their own floor over it, 0 it lies on their floors too.
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  const ring = (list) => (Array.isArray(list) ? list.filter(pt).map((q) => [r3(q[0]), r3(q[1])]) : []);
   const grounds = (Array.isArray(scene.grounds) ? scene.grounds : [])
     .filter((v) => v && typeof v === "object" && Array.isArray(v.p))
     .map((v) => {
@@ -1117,6 +1106,8 @@ function cleanScene(scene) {
   if (Array.isArray(scene.mix)) out.mix = cleanMix(scene.mix); // its music and ambience (music.js); [] = silence
   if (scene.combat && typeof scene.combat === "object") out.combat = cleanCombat(scene.combat); // its own combat music
   if (grounds.length) out.grounds = grounds;
+  // What the world is made of where nothing else lies; missing = grass, -1 = plain.
+  if (num(scene.base)) out.base = pal(scene.base);
   // Stickers, later ones on top (client stickers.gd): t picture, p where, n which way the surface
   // faces, r turn, w / h size; left out when usual: c tint, a how solid, name, off (hidden at the
   // start), o (also over objects), g group, u the object it is on (p, n, w, h in its own space).
@@ -1153,30 +1144,29 @@ function cleanScene(scene) {
   }
   // Rain or snow (client scene_weather.gd DEFAULTS); missing = the scene never had any.
   if (scene.weather && typeof scene.weather === "object" && Object.keys(scene.weather).length) out.weather = cleanWeather(scene.weather);
-  // Terrain: heights under storey 0, checked as the clients read it (client
-  // terrain.gd load_dict): {origin: [x, z], cell, w, h, heights: base64 of
-  // w * h little-endian 32-bit floats, x fastest}. MAX_SAMPLES 512 per side and
-  // MAX_HEIGHT 40 are terrain.gd's. A bad terrain is dropped, as the clients would.
+  // Terrain: the heights of the ground storey, checked as the clients read it (client
+  // terrain.gd): {cell, at: [x, z], blocks: {"i,j": base64 of 32 * 32 little-endian 32-bit
+  // floats, x fastest}}, or as older scenes have it, in one sheet: {origin: [x, z], cell,
+  // w, h, heights: base64 of w * h of them}. A bad one is dropped, as the clients would.
   const tr = scene.terrain;
-  if (tr && typeof tr === "object" && Array.isArray(tr.origin) && num(tr.origin[0]) && num(tr.origin[1])
-      && num(tr.cell) && num(tr.w) && num(tr.h) && typeof tr.heights === "string") {
-    const tw = Math.trunc(tr.w);
-    const th = Math.trunc(tr.h);
-    const raw = Buffer.from(tr.heights, "base64");
-    if (tw >= 2 && th >= 2 && tw <= 512 && th <= 512 && raw.length === tw * th * 4) {
-      const heights = Buffer.alloc(tw * th * 4);
-      for (let k = 0; k < tw * th; k++) {
-        const v = raw.readFloatLE(k * 4);
-        heights.writeFloatLE(Number.isFinite(v) ? v : 0, k * 4);
-      }
-      out.terrain = {
-        origin: [coord(tr.origin[0]), coord(tr.origin[1])],
-        cell: Math.max(0.25, Math.min(10, tr.cell)),
-        w: tw,
-        h: th,
-        heights: heights.toString("base64"),
-      };
+  const heights = (text, n) => {
+    const raw = typeof text === "string" ? Buffer.from(text, "base64") : Buffer.alloc(0);
+    if (raw.length !== n * 4) return null;
+    for (let k = 0; k < n; k++) if (!Number.isFinite(raw.readFloatLE(k * 4))) raw.writeFloatLE(0, k * 4);
+    return raw.toString("base64");
+  };
+  const cell = tr && num(tr.cell) ? Math.max(0.25, Math.min(10, tr.cell)) : 0;
+  if (cell && tr.blocks && typeof tr.blocks === "object" && pt(tr.at)) {
+    const blocks = {};
+    for (const [k, v] of Object.entries(tr.blocks)) {
+      const ok = /^-?\d{1,6},-?\d{1,6}$/.test(k) && heights(v, 1024);
+      if (ok) blocks[k] = ok;
     }
+    if (Object.keys(blocks).length) out.terrain = { at: [r2(tr.at[0]), r2(tr.at[1])], cell, blocks };
+  } else if (cell && pt(tr.origin) && num(tr.w) && num(tr.h)) {
+    const [w, h] = [Math.trunc(tr.w), Math.trunc(tr.h)];
+    const all = w >= 2 && h >= 2 && heights(tr.heights, w * h);
+    if (all) out.terrain = { origin: [r2(tr.origin[0]), r2(tr.origin[1])], cell, w, h, heights: all };
   }
   return out;
 }

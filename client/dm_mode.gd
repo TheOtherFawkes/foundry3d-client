@@ -28,7 +28,6 @@ const CAM_TURN_STEP := PI / 4.0  # Q / E turn the camera 45 degrees
 const CAM_GLIDE_TIME := 0.2    # seconds a Q / E turn takes
 const FRAME_GLIDE_TIME := 0.25 # seconds F (frame) and Home (reset view) take
 const CLICK_SLOP := 5.0        # pixels a right click may move and still give orders
-const TERRAIN_MARGIN_M := 15.0 # metres of new terrain around the scene
 # The File menu: [id, label, key action ("" = none), tooltip]. Labels show the key from the registry.
 const FILE_ITEMS := [
 	[0, "New", "scene_new", "Start a new, empty scene (asks for its name)."],
@@ -45,6 +44,7 @@ const Reach := preload("res://reach.gd")
 const STOP_EARLY := 3.0    # squares: a creature reaching farther attacks from where it first can, others go up close
 const Pathfind := preload("res://pathfind.gd")
 const DmBuilder := preload("res://dm_builder.gd")
+const DmGround := preload("res://dm_ground.gd")
 const Picker := preload("res://picker.gd")
 const DmContent := preload("res://dm_content.gd")
 const DmNpc := preload("res://dm_npc.gd")
@@ -83,7 +83,7 @@ var build_tool := "select"     # the Scene mode tool, kept while in Play mode
 var tool_group := ButtonGroup.new()
 var build_item := "room"       # the placing tool used last (key 2)
 var looks := {"wall": {"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"},
-	"floor": {"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"}, "object": {},  # what new things look like ({} = plain / own look)
+	"floor": {"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"}, "object": {}, "world": {},  # what new things look like ({} = plain / own look)
 	"new_face": {}, "new_base": {}, "picked_face": {}, "picked_base": {}}  # wall_controls.gd: textures on Village kit walls
 var look_buttons := {}         # the same keys -> the button that shows and changes it
 var look_popup: PopupPanel     # picks one of them (_open_look)
@@ -296,16 +296,14 @@ var picker                     # picker.gd: what the mouse is on, for selection 
 var mount_pick: OptionButton   # Objects: which side touches the surface (kind's own, base, back, top)
 var _bounds_cache := {}        # kind -> its unscaled mesh bounds (AABB)
 var ceil_lines: MeshInstance3D # faint outline of the hidden ceiling an object hangs from
-var floor_mode_list: OptionButton  # Floor tool: squares, fill a walled area, fill empty ground
+var floor_mode_list: OptionButton  # Floor tool: brush, fill a walled area, fill a box
+var ground_tools               # dm_ground.gd: the ground brush, erasing, shaping the terrain
 var paint_row: HFlowContainer  # Selection: puts the Surfaces texture on what is picked
 var paint_button: Button
 var face_row: HFlowContainer   # Selection: ... on one side of picked walls
 var scope_list: OptionButton   # Paint reach: one square, whole wall, whole room, whole scene
-var box_from = null            # "Fill empty ground": where the drag began (Vector3)
+var box_from = null            # Floor, "Fill a box": where the drag began (Vector3)
 var box_mesh: MeshInstance3D   # its outline
-var drag_cells := {}           # Paint "one square": the 0.25 cells painted this drag
-var drag_grounds := 0          # ...and how many ground areas that drag added (at the end of the list)
-var drag_squares := {}         # squares already painted this drag
 var undo_stack: Array = []     # [{scene, logic}] before each edit, newest last
 var redo_stack: Array = []
 var undo_pending = null        # snapshot taken when an edit began (dropped if nothing changed)
@@ -341,8 +339,6 @@ var many_box: VBoxContainer    # ... settings of several creatures at once
 var brush_spin: SpinBox        # brush size in squares
 var scatter_check: CheckBox    # Object tool scatters plants and things at random
 var scatter_last := Vector3(INF, 0, INF)
-var terrain_held := 0.0        # seconds of shaping since the last change
-var terrain_rest := 0.0        # until the next one: a very large brush leaves time for the rest
 var link                       # set by main: foundry_link (paces file uploads)
 var stickers_ui                # dm_stickers.gd: the Stickers tool
 var uploader                   # asset_upload.gd: textures and sounds from this computer
@@ -405,6 +401,9 @@ func _ready() -> void:
 	_build_play_ui()
 	_build_trigger_ui()
 	_build_inspect_ui()
+	ground_tools = DmGround.new()
+	ground_tools.setup(self)
+	_build_ground_rows()
 	brush_row = _build_brush_row()
 	tool_help = _label(tool_box, "")
 	tool_help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -414,6 +413,7 @@ func _ready() -> void:
 	add_child(picker)
 	builder = DmBuilder.new()
 	add_child(builder)
+	look_changed.connect(_on_world_look)
 	builder.setup(self, view)
 	# The Select tool's gizmo (addons/gizmo3d, MIT), loaded at run time so a
 	# missing or broken addon leaves the rest of the GM layer working.
@@ -444,7 +444,7 @@ func _ready() -> void:
 	mixer.build_scene(music_parts[true])
 	mix_player.failed.connect(mixer.on_played.bind(false))
 	mix_player.started.connect(mixer.on_played.bind(true))
-	for last in [brush_row, tool_help]:
+	for last in [ground_tools.shape_list.get_parent(), ground_tools.snap_check.get_parent(), brush_row, tool_help]:
 		tool_box.move_child(last, -1)  # under the tool's own settings
 	_wire_view_switches()
 	_tool_panels()
@@ -667,7 +667,7 @@ func on_message(msg: Dictionary) -> void:
 			if content != null:
 				content.loot = []  # the last scene's; the rules bot sends this one's
 			sync_loot()
-			_status("Loaded scene '%s' (%d floors, %d walls, %d rooms)." % [loaded, view.floors.size(), view.walls.size(), view.rooms.size()])
+			_status("Loaded scene '%s' (%d rooms, %d objects)." % [loaded, view.rooms.size(), view.props.size()])
 		"generate-request":
 			_generate_requests(msg.get("list", []))
 		"orders-done":
@@ -898,6 +898,14 @@ func _build_brush_row() -> HBoxContainer:
 	_label(row, "Brush size")
 	row.add_child(brush_spin)
 	return row
+
+
+# The ground brush's shape and Snap to grid, above Brush size.
+func _build_ground_rows() -> void:
+	for build in [ground_tools.build_brush, ground_tools.build_snap]:
+		var row := HBoxContainer.new()
+		tool_box.add_child(row)
+		build.call(row)
 
 
 # A plain panel with a title, registered with the panel manager; returns its box.
@@ -1430,8 +1438,6 @@ func _inspect_all(r: Dictionary) -> Array:
 			list = view.props.keys().filter(func(i): return not view.props[i].has("world"))
 		"effect":
 			list = view.effects.keys()
-		"floor":
-			list = view.floors.keys()
 		"spawn":
 			list = [] if view.spawn == null else [0]
 		_:
@@ -1569,8 +1575,8 @@ func _inspect_thing(r: Dictionary):
 			_inspect_sound(add, int(r["i"]))
 		"effect":
 			_inspect_effect(add, str(r["i"]))
-		"floor", "ground":
-			_inspect_floor(add, r)
+		"ground":
+			_inspect_ground(add, r)
 		"sticker":
 			stickers_ui.fields(add, int(r["i"]))
 		_:
@@ -1608,9 +1614,6 @@ func _inspect_shape(r: Dictionary) -> String:
 			if not inspect_made.begins_with(str(out).trim_suffix("]")) or Engine.get_process_frames() % 30 == 0:
 				inspect_follow = _inspect_follow_names(on)
 			out.append_array([on != "", inspect_follow, view.sounds[r["i"]]["s"]])
-		"floor":
-			var roof: Dictionary = view.roofs.get(r["i"], {})
-			out.append_array([view.floors[r["i"]]["spec"].get("t", ""), roof.is_empty(), roof.get("spec", {}).get("t", "")])
 		"ground":
 			out.append(view.grounds[r["i"]]["f"].get("t", ""))
 		"sticker":
@@ -2055,42 +2058,27 @@ func _inspect_effect(add: Callable, key: String) -> void:
 	add.call("Rotation", TYPE_FLOAT, func(): return snappedf(rad_to_deg(float(it.call()["rot"])), 0.01), func(v): put.call(it.call()["x"], it.call()["z"], it.call()["kind"], wrapf(deg_to_rad(v), -PI, PI)), "In degrees.")
 
 
-# A floor square (with its roof square), or a filled ground area.
-func _inspect_floor(add: Callable, r: Dictionary) -> void:
-	if r["t"] == "ground":
-		var it := func() -> Dictionary: return view.grounds[r["i"]]
-		_inspect_texture(add, "Texture", "Plain", func(): return it.call()["f"], func(spec):
-			it.call()["f"] = spec
-			view.request_rebuild())
-		var pos := func() -> Vector3:
-			var b := Rect2(it.call()["outer"][0], Vector2.ZERO)
-			for q in it.call()["outer"]:
-				b = b.expand(q)
-			return Vector3(snappedf(b.get_center().x, 0.01), float(it.call()["y"]), snappedf(b.get_center().y, 0.01))
-		add.call("Position", TYPE_VECTOR3, pos, func(v):
-			var d: Vector3 = v - pos.call()
-			var by := Transform2D(0.0, Vector2(d.x, d.z))
-			it.call()["outer"] = by * (it.call()["outer"] as PackedVector2Array)
-			it.call()["holes"] = it.call()["holes"].map(func(h): return by * (h as PackedVector2Array))
-			it.call()["y"] = maxf(0.0, snappedf(v.y, 0.01))
-			view.rebuild_rooms(), "The middle of the area, in metres; Y is its height.")
-		add.call("Under rooms", TYPE_BOOL, func(): return bool(it.call()["u"]), func(v):
-			it.call()["u"] = v
-			view.request_rebuild(), "On: only shows where no room has a floor (grass around houses). Off: lies over the floors too.")
-		return
-	var key := str(r["i"])
-	var x: int = view.floors[key]["x"]
-	var z: int = view.floors[key]["z"]
-	_inspect_texture(add, "Texture", "Plain", func(): return view.floors[key]["spec"], func(spec): view.paint_floor(x, z, spec))
-	add.call("Roof", TYPE_BOOL, func(): return view.roofs.has(key), func(v):
-		if v:
-			view.add_roof(x, z)
-		else:
-			view.remove_roof(x, z), "Players see it; you only with Roofs on (bottom of the screen).")
-	if view.roofs.has(key):
-		_inspect_texture(add, "Roof texture", "Plain", func(): return view.roofs.get(key, {}).get("spec", {}), func(spec):
-			view.remove_roof(x, z)
-			view.add_roof(x, z, spec))
+# An area of laid ground.
+func _inspect_ground(add: Callable, r: Dictionary) -> void:
+	var it := func() -> Dictionary: return view.grounds[r["i"]]
+	var put := func(outer, holes, spec, y, under) -> void:
+		var was := view.ground.box_of(it.call())
+		view.grounds[r["i"]] = {"outer": outer, "holes": holes, "f": spec, "y": y, "u": under}
+		view.ground_changed(was.merge(view.ground.box_of(it.call())))
+	_inspect_texture(add, "Texture", "Plain", func(): return it.call()["f"], func(spec):
+		var g: Dictionary = it.call()
+		put.call(g["outer"], g["holes"], spec, g["y"], g["u"]))
+	var pos := func() -> Vector3:
+		var c := view.ground.box_of(it.call()).get_center()
+		return Vector3(snappedf(c.x, 0.01), float(it.call()["y"]), snappedf(c.y, 0.01))
+	add.call("Position", TYPE_VECTOR3, pos, func(v):
+		var d: Vector3 = v - pos.call()
+		var by := Transform2D(0.0, Vector2(d.x, d.z))
+		var g: Dictionary = it.call()
+		put.call(by * (g["outer"] as PackedVector2Array), g["holes"].map(func(h): return by * (h as PackedVector2Array)), g["f"], maxf(0.0, snappedf(v.y, 0.01)), g["u"]), "The middle of the area, in metres; Y is its height.")
+	add.call("Under rooms", TYPE_BOOL, func(): return bool(it.call()["u"]), func(v):
+		var g: Dictionary = it.call()
+		put.call(g["outer"], g["holes"], g["f"], g["y"], v), "On: rooms show their own floors over it (grass around houses). Off: it lies on the floors too.")
 
 
 # A trigger's zone, a checkpoint or the spawn point.
@@ -2317,10 +2305,8 @@ func _inspect_info(r: Dictionary) -> Dictionary:
 			return {"name": st["name"] if st["name"] != "" else Textures.label(st["t"]), "type": "Sticker", "pos": view.sticker_fx.world(st).origin}
 		"window":
 			return {"name": "Window %d" % (int(r["i"]) + 1), "type": "Window"}
-		"floor":
-			return {"name": "Floor square %s" % str(r["i"]).replace(",", ", "), "type": "Floor square"}
 		"ground":
-			return {"name": "Ground area %d" % (int(r["i"]) + 1), "type": "Floor without walls"}
+			return {"name": "Ground area %d" % (int(r["i"]) + 1), "type": "Laid ground"}
 		"zone":
 			var n: int = triggers[r["i"]]["cells"].size()
 			return {"name": str(triggers[r["i"]]["name"]), "type": "Trigger (%d square%s)" % [n, "" if n == 1 else "s"]}
@@ -3413,7 +3399,7 @@ func _builder_input(event: InputEvent) -> bool:
 
 # The squares a brush of the chosen size covers around c.
 func _brush_cells(c: Vector2i) -> Array:
-	var n := int(brush_spin.value) if brush_spin != null else 1
+	var n := maxi(1, roundi(brush_spin.value)) if brush_spin != null else 1
 	var lo := -(n - 1) / 2
 	var out: Array = []
 	for dz in range(lo, lo + n):
@@ -3429,53 +3415,53 @@ func _ground_point(screen: Vector2):
 	return Plane(Vector3.UP, view.edit_level).intersects_ray(from, dir)
 
 
-# Where the mouse ray meets the terrain (the build level's plane without one).
+# Where the mouse ray meets the terrain.
 func _terrain_point(screen: Vector2):
 	var t = view.terrain
-	if t == null:
-		return _ground_point(screen)
-	var from := camera.project_ray_origin(screen)
-	var dir := camera.project_ray_normal(screen)
-	var prev := from
-	for i in 2000:
-		var q := from + dir * 0.25 * (i + 1)
-		if q.y <= t.height_at(q.x, q.z):
-			var a := prev
-			var b := q
-			for k in 10:
-				var m := (a + b) / 2.0
-				if m.y <= t.height_at(m.x, m.z):
-					b = m
-				else:
-					a = m
-			return b
-		prev = q
-	return _ground_point(screen)
+	return _ray_down(screen, t.height_at, t.bottom, t.top)
 
 
-# Objects: where the mouse ray first meets what stands on the build level. On
+# Objects and ground: where the mouse ray first meets what stands on the build level. On
 # the ground storey that is the terrain, or a building's floor standing on it
 # (terrain_y, the same rule add_prop uses); higher up, the build level's plane.
 func _surface_point(screen: Vector2):
-	if view.terrain == null or view.edit_level > 0.01:
+	if view.edit_level > 0.01:
 		return _ground_point(screen)
+	var low: float = view.terrain.bottom
+	var high: float = view.terrain.top
+	for sh in view._terrain_shapes():
+		low = minf(low, sh["y"])
+		high = maxf(high, sh["y"])
+	return _ray_down(screen, func(x: float, z: float) -> float: return view.terrain_y(Vector2(x, z)), low, high)
+
+
+# Where the mouse ray meets a surface that lies between heights low and high.
+func _ray_down(screen: Vector2, height: Callable, low: float, high: float):
 	var from := camera.project_ray_origin(screen)
 	var dir := camera.project_ray_normal(screen)
-	var prev := from
-	for i in 2000:
-		var q := from + dir * 0.25 * (i + 1)
-		if q.y <= view.terrain_y(Vector2(q.x, q.z)):
-			var a := prev
-			var b := q
-			for k in 10:
-				var m := (a + b) / 2.0
-				if m.y <= view.terrain_y(Vector2(m.x, m.z)):
-					b = m
+	if high - low < 0.0001:
+		return Plane(Vector3.UP, low).intersects_ray(from, dir)
+	var far := 0.0
+	if from.y > high:
+		if dir.y >= 0.0:
+			return null
+		far = (high - from.y) / dir.y
+	var prev := from + dir * far
+	for i in 4000:
+		far += maxf(0.25, far * 0.004)  # (what is far away shows small)
+		var q := from + dir * far
+		if q.y <= float(height.call(q.x, q.z)):
+			for k in 12:
+				var m := (prev + q) / 2.0
+				if m.y <= float(height.call(m.x, m.z)):
+					q = m
 				else:
-					a = m
-			return b
+					prev = m
+			return q
+		if dir.y >= 0.0 and q.y > high:
+			return null
 		prev = q
-	return _ground_point(screen)
+	return null
 
 
 # Terrain tool: shapes the ground every frame while a button is held.
@@ -3488,23 +3474,8 @@ func _terrain_stroke(delta: float) -> void:
 		_status("The terrain lies on level 0: set the build level to 0 to shape it.")
 		return
 	var p = _terrain_point(get_viewport().get_mouse_position())
-	if p == null:
-		return
-	if view.terrain == null:
-		view.ensure_terrain(Vector2(p.x, p.z), TERRAIN_MARGIN_M / Models.SQUARE)
-		_status("Made terrain under the scene. Hold left to raise, right to lower.")
-		return
-	terrain_held = minf(terrain_held + delta, 0.25)
-	terrain_rest -= delta
-	if terrain_rest > 0.0:
-		return
-	var start := Time.get_ticks_usec()
-	var amount: float = builder.terrain_strength.value / Models.SQUARE * terrain_held * (1.0 if painting == 1 else -1.0)
-	terrain_held = 0.0
-	if view.terrain.brush(Vector2(p.x, p.z), builder.terrain_radius.value / Models.SQUARE, amount):
-		view.rebuild_terrain()
-	var took := (Time.get_ticks_usec() - start) / 1000000.0
-	terrain_rest = took if took > 0.01 else 0.0
+	if p != null:
+		ground_tools.shape(_flat(p), painting == 2, delta)
 
 
 func _cell_of(p: Vector3) -> Vector2i:
@@ -3532,6 +3503,9 @@ func _apply(screen: Vector2, erase: bool) -> void:
 	var p = _ground_point(screen)
 	if p == null:
 		return
+	if tool == "floor":
+		_floor_at(screen, erase)
+		return
 	var c := _cell_of(p)
 	var e := _edge_of(p)
 	if tool == "trigger":
@@ -3553,24 +3527,6 @@ func _apply(screen: Vector2, erase: bool) -> void:
 		if on != null:
 			_paint(screen, on, erase)
 		return
-	if tool == "floor" and _floor_mode() > 0:
-		if effect_placed:
-			return  # once per click
-		effect_placed = true
-		var g2 := Vector2(p.x, p.z)
-		if erase:
-			if view.remove_ground(view.ground_index_at(g2, view.edit_level)):
-				_status("Removed the filled area under the mouse.")
-		elif _floor_mode() == 1:
-			var res := view.fill_area(g2, view.edit_level, false)
-			if res["open"] or res["shapes"].is_empty():
-				_status("That spot isn't closed in by walls (or the area is too big to fill). Nothing filled.")
-			else:
-				view.add_grounds(res["shapes"], _new_spec("floor"), view.edit_level, false)
-				_status("Filled the walled area.")
-		else:
-			box_from = p
-		return
 	if tool == "objects":
 		var sp = _surface_point(screen)
 		if sp != null:
@@ -3584,24 +3540,36 @@ func _apply(screen: Vector2, erase: bool) -> void:
 	if erase:
 		# Right-drag erases what the tool places; otherwise it takes an effect
 		# first, then an object, the wall on the nearest edge, the roof or the floor.
-		if tool == "floor":
-			for bc in _brush_cells(c):
-				view.remove_floor(bc.x, bc.y)
-		elif tool == "effect":
+		if tool == "effect":
 			view.remove_effect(c.x, c.y, Effects.SCENE_EFFECTS[maxi(effect_list.selected, 0)])
 		elif not _erase_top_effect(c) and not view.remove_prop(view.prop_at(p)) \
 				and not view.remove_wall(e["x"], e["z"], e["axis"]) and not view.remove_roof(c.x, c.y):
 			for bc in _brush_cells(c):
 				view.remove_roof(bc.x, bc.y)
-				view.remove_floor(bc.x, bc.y)
 	elif tool == "effect":
 		if not effect_placed:
 			effect_placed = true
 			view.add_effect(c.x, c.y, Effects.SCENE_EFFECTS[maxi(effect_list.selected, 0)], effect_rot)
-	elif tool == "floor":
-		var spec := _new_spec("floor")
-		for bc in _brush_cells(c):
-			view.add_floor(bc.x, bc.y, spec)
+
+
+# The Floor tool: the brush, or once per click a walled area or the start of a box.
+func _floor_at(screen: Vector2, right: bool) -> void:
+	var p = _surface_point(screen)
+	if p == null or (_floor_mode() > 0 and effect_placed):
+		return
+	effect_placed = true
+	match _floor_mode():
+		0:
+			ground_tools.stroke(_flat(p), _floor_spec(right), view.edit_level)
+		1:
+			ground_tools.fill(_flat(p), _floor_spec(right), view.edit_level)
+		2:
+			box_from = p
+
+
+# What the Floor tool lays (null = it erases).
+func _floor_spec(right: bool):
+	return null if ground_tools.erases(right) else _new_spec("floor")
 
 
 func _update_preview(screen: Vector2) -> void:
@@ -3619,7 +3587,9 @@ func _update_preview(screen: Vector2) -> void:
 	if tool == "floor":
 		preview.visible = false  # brush_marker.gd shows it
 		if _floor_mode() == 2 and box_from != null:
-			_show_box(Vector2(box_from.x, box_from.z), Vector2(p.x, p.z))
+			p = _surface_point(screen)
+			if p != null:
+				_show_box(_flat(box_from), _flat(p))
 		return
 	if tool == "objects":
 		preview.visible = false
@@ -3774,9 +3744,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				painting = 1 if event.button_index == MOUSE_BUTTON_LEFT else 2
 				effect_placed = false
 				checkpoint_placed = false
-				drag_cells = {}
-				drag_grounds = 0
-				drag_squares = {}
+				ground_tools.press()
 				undo_mark(_edit_label(painting == 2))
 				_apply(event.position, painting == 2)
 			else:
@@ -3804,7 +3772,7 @@ func _process(delta: float) -> void:
 			show_pending = ""
 			_fail_dialog("Show failed", "Couldn't show scene '%s' to the players. The rules bot didn't answer; check that it is running and connected to Foundry." % n)
 	dirty_timer -= delta
-	if dirty_timer <= 0.0 and not (painting != 0 and tool == "terrain"):  # (nothing is sent during a stroke)
+	if dirty_timer <= 0.0 and not (painting != 0 and tool in ["terrain", "floor", "paint"]):  # (nothing is sent during a stroke)
 		dirty_timer = DIRTY_CHECK
 		_check_unsaved()
 		_live_push()
@@ -4752,7 +4720,7 @@ func _floor_point(screen: Vector2):
 	for y in list:
 		var q: Vector3 = from + dir * ((float(y) - from.y) / dir.y)
 		var at := Vector2(q.x, q.z)
-		if y > from.y or (ground != null and q.y < ground.y - 0.01 and view.terrain != null):
+		if y > from.y or (ground != null and q.y < ground.y - 0.01):
 			continue
 		if SceneView.Rooms.inside(view.shapes_at(y), at) or view.ground_index_at(at, y) >= 0:
 			return q
@@ -5155,7 +5123,7 @@ func _on_duplicate() -> void:
 	var t: Vector3 = en["target"]
 	var c := Vector2i(roundi(t.x), roundi(t.z))
 	var taken := _taken_cells()
-	# The nearest free square around it (a floor square, if the scene has floors).
+	# The nearest free square around it.
 	for r in range(1, 4):
 		for dz in range(-r, r + 1):
 			for dx in range(-r, r + 1):
@@ -5230,8 +5198,8 @@ func _on_set_height() -> void:
 		send.call({"type": "enemy-height", "id": id, "h": int(height_spin.value)})
 
 
-# Scatter enemies over free floor squares of the scene (or around the view
-# centre if the scene has no floors yet).
+# Scatter enemies over the free floor squares of the scene's rooms (or around the view
+# centre if it has none).
 func _on_generate() -> void:
 	get_viewport().gui_release_focus()
 	if not _can_edit_enemies(true):
@@ -5242,15 +5210,12 @@ func _on_generate() -> void:
 	var taken := _taken_cells()
 	var free: Array = []
 	var lv := view.edit_level
-	if view.floors.is_empty() and view.shapes.is_empty() and lv < 0.01:
+	if view.shapes_at(lv).is_empty() and lv < 0.01:
 		var c := _cell_of(focus)
 		for dz in range(-6, 7):
 			for dx in range(-6, 7):
 				free.append(c + Vector2i(dx, dz))
 	else:
-		if lv < 0.01:
-			for f in view.floors.values():
-				free.append(Vector2i(int(f["x"]), int(f["z"])))
 		# Squares inside rooms of this level (their centre on the floor, clear of the walls).
 		for sh in view.shapes_at(lv):
 			var r := Rect2(sh["outer"][0], Vector2.ZERO)
@@ -5790,9 +5755,12 @@ func _set_logic(data) -> void:
 
 func _build_art_ui() -> void:
 	brush_spin = SpinBox.new()  # the size the tools read; _build_brush_row puts it in the window
-	brush_spin.min_value = 1
+	brush_spin.min_value = 0.01
+	brush_spin.step = 0.01
+	brush_spin.custom_arrow_step = 1.0
+	brush_spin.value = 1.0
 	brush_spin.allow_greater = true
-	brush_spin.tooltip_text = "How many squares across the brush paints; for scattered objects, the size of the area."
+	brush_spin.tooltip_text = "How many squares across the brush is; for scattered objects, the size of the area.\nWhole squares, except on the ground with Snap to grid off."
 	brush_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
 
 	# Library, Scene mode: every texture and object.
@@ -5826,9 +5794,9 @@ func _build_art_ui() -> void:
 	_label(row, "One click paints")
 	scope_list = OptionButton.new()
 	scope_list.focus_mode = Control.FOCUS_NONE
-	for t in ["One square", "Whole wall", "Whole room", "Whole scene"]:
+	for t in ["Brush", "Whole wall", "Whole room", "Whole scene"]:
 		scope_list.add_item(t)
-	InputActions.bind_text(scope_list, "tooltip_text", "How much one Paint click covers.\nOne square: the square of floor or metre of wall under the mouse (drag to paint more); of village walls one section's inside, outside or base.\nWhole wall: that straight stretch of wall. Whole room: the floor, or every wall, inside the walls around the spot.\nWhole scene: every floor or every wall.\nHolding {paint_room} paints the whole room.")
+	InputActions.bind_text(scope_list, "tooltip_text", "How much one Paint click covers.\nBrush: the ground under the brush, or the metre of wall under the mouse (drag to paint more); of village walls one section's inside, outside or base.\nWhole wall: that straight stretch of wall. Whole room: the floor, or every wall, inside the walls around the spot.\nWhole scene: every floor or every wall.\nHolding {paint_room} paints the whole room.")
 	row.add_child(scope_list)
 	# Stickers
 	tool_parts["stickers"] = _part(tool_box)
@@ -5983,6 +5951,7 @@ func _look_button(parent: Node, slot: String, title: String) -> void:
 	b.custom_minimum_size = Vector2(134, 32)
 	b.tooltip_text = {"wall": "The texture new rooms, walls and roofs get.", "floor": "The texture new floors, ground and stairs get.",
 			"object": "The texture new objects get. Original look: the one they come with.",
+			"world": "What the ground is made of everywhere, as far as you can see, where nothing else has been laid.",
 			"new_face": "The texture on both sides of new village walls, in place of the kit's own. The timber stays.\nOne side only: paint it with Surfaces.",
 			"new_base": "The texture on the base of new village walls, in place of the kit's own.",
 			"picked_face": "The texture on both sides of all picked village walls, in place of the kit's own. The timber stays.\nOne side only: pick wall sections and use Only one side, or paint it with Surfaces.",
@@ -6002,15 +5971,17 @@ func _show_look(slot: String) -> void:
 
 
 func _no_look(slot: String) -> String:
-	return {"object": "Original look", "wall": "Plain, no texture", "floor": "Plain, no texture"}.get(slot, "The kit's own")
+	return {"object": "Original look", "wall": "Plain, no texture", "floor": "Plain, no texture", "world": "Plain, no texture"}.get(slot, "The kit's own")
 
 
 # The window that picks a look: the same texture list, with its tags.
 func _open_look(slot: String) -> void:
 	_make_look_popup()
 	look_edit.visible = true
-	look_title.text = {"wall": "New walls", "floor": "New floors", "object": "New objects", "new_face": "Face of new village walls",
+	look_title.text = {"wall": "New walls", "floor": "New floors", "object": "New objects", "world": "The world's ground", "new_face": "Face of new village walls",
 			"new_base": "Base of new village walls", "picked_face": "Face of the picked village walls", "picked_base": "Base of the picked village walls"}[slot]
+	if slot == "world":
+		sync_world_look()
 	look_edit.none_name = _no_look(slot)
 	look_edit.set_spec(looks[slot])
 	look_browser.set_current(look_edit.id)
@@ -6095,6 +6066,19 @@ func _on_tex_icon(id: String) -> void:
 			_show_look(slot)
 
 
+# The World window's Ground shows what the scene has.
+func sync_world_look() -> void:
+	looks["world"] = view.base.duplicate()
+	_show_look("world")
+
+
+func _on_world_look(slot: String) -> void:
+	if slot == "world" and looks[slot] != view.base:
+		undo_mark("Change ground")
+		view.set_base(looks[slot].duplicate())
+		undo_commit()
+
+
 # What new walls, floors or objects look like.
 func _new_spec(slot: String) -> Dictionary:
 	return (looks[slot] as Dictionary).duplicate()
@@ -6159,19 +6143,14 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 	var same := Textures.spec_key(target["spec"]) == Textures.spec_key(spec)
 	var scope := _scope()
 	var y := view.edit_level
+	if target["kind"] != "area-floor":
+		ground_tools.lift()
 	match target["kind"]:
 		"prop":
 			if not same:
 				view.paint_prop(target["id"], spec)
 		"wall":
 			view.paint_wall(target["x"], target["z"], target["axis"], spec)
-		"floor":
-			if scope == 3:
-				if not effect_placed:
-					effect_placed = true
-					view.paint_all_floors(spec)
-			else:
-				view.paint_floor(target["x"], target["z"], spec)
 		"room-wall", "line-wall":
 			if scope == 0:
 				if not same:
@@ -6210,48 +6189,21 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 					view.paint_walls_around(res["cells"], res["g"], y, spec, target["kit"] == 2)
 					_status("Painted the walls of that room.")
 		"area-floor":
-			var g := Vector2(ground.x, ground.z)
 			if scope == 0:
-				var c := _cell_of(ground)
-				if drag_squares.has(c):
-					return
-				drag_squares[c] = true
-				var box := Rect2i(roundi((c.x - 0.5) / 0.25), roundi((c.y - 0.5) / 0.25), 4, 4)
-				var cells := Areas.shape_mask(view.floor_shapes_at(y), 0.25, box)
-				if cells.is_empty():
-					return
-				drag_cells.merge(cells)
-				# One area for the whole drag: take back what this drag added, then lay it again.
-				if drag_grounds > 0:
-					view.grounds = view.grounds.slice(0, view.grounds.size() - drag_grounds)
-				drag_grounds = view.add_grounds(Areas.trace(drag_cells, 0.25), spec, y, false)
+				ground_tools.stroke(_flat(ground), spec, y, true)
 				return
 			if effect_placed:
 				return
 			effect_placed = true
 			if scope == 3:
 				view.paint_all_floors(spec)
-				_status("Painted every floor.")
-				return
-			var res := view.fill_area(g, y, true)
-			if not res["open"] and not res["shapes"].is_empty():
-				view.add_grounds(res["shapes"], spec, y, false)
-				_status("Painted the floor of that room.")
-				return
-			# Not walled in (a town's grass, an open cave): the area or room drawn there.
-			var gi := view.ground_index_at(g, y)
-			if gi >= 0:
-				view.grounds[gi]["f"] = spec
-				view.request_rebuild()
-				_status("Not walled in: painted that whole ground area.")
+				sync_world_look()
+				_status("Painted every floor and all of the ground.")
 			else:
-				var ri := view.room_at(g)
-				if ri >= 0:
-					view.set_room(ri, "f", spec)
-					_status("Not walled in: painted that whole drawn room.")
+				ground_tools.paint_area(_flat(ground), spec, y)
 
 
-# Paint, One square: the metre of wall under the mouse, from x to y along it.
+# Paint, Brush: the metre of wall under the mouse, from x to y along it.
 func _wall_stretch(target: Dictionary) -> Vector2:
 	var wp: Dictionary = view.wall_parts[target["part"]]
 	var a: Vector2 = wp["a"]
@@ -6289,7 +6241,7 @@ func _floor_mode() -> int:
 
 
 # What the Paint tool would hit: an object, else the wall the mouse ray meets
-# first, else the floor square. {} if nothing.
+# first, else the floor or ground. {} if nothing.
 func _paint_target(screen: Vector2, ground: Vector3) -> Dictionary:
 	var id: int = picker.prop_at(screen, true)
 	if id >= 0:
@@ -6310,7 +6262,7 @@ func _paint_target(screen: Vector2, ground: Vector3) -> Dictionary:
 			best = w
 	if best != null and best_d <= from.distance_to(ground) + 0.01:
 		return {"kind": "wall", "x": best["x"], "z": best["z"], "axis": best["axis"], "spec": best["spec"]}
-	# Room walls (the ray's first hit), then grid floors, then room floors.
+	# Room walls (the ray's first hit), then floors and ground.
 	var g := Vector2(ground.x, ground.z)
 	var seg_hit := view.room_wall_hit(from, dir)
 	if not seg_hit.is_empty() and from.distance_to(seg_hit["point"]) <= from.distance_to(ground) + 0.01 \
@@ -6332,10 +6284,6 @@ func _paint_target(screen: Vector2, ground: Vector3) -> Dictionary:
 			spec = view.pieces[pi]["f"][seg_hit["face"]]
 		return {"kind": owner[0] + "-wall", "room": owner[1], "spec": spec, "edge": part["edge"], "face": seg_hit["face"],
 				"part": seg_hit["part"], "point": seg_hit["point"], "kit": -1}
-	var c := _cell_of(ground)
-	var f = view.floors.get(SceneView.floor_key(c.x, c.y))
-	if f != null:
-		return {"kind": "floor", "x": c.x, "z": c.y, "spec": f["spec"]}
 	var fs = view.floor_spec_at(g, view.edit_level)
 	if fs != null:
 		return {"kind": "area-floor", "spec": fs}
@@ -6699,23 +6647,18 @@ func _show_sheet() -> void:
 # ---------------- Drags, undo, placing a generated building ----------------
 
 # A mouse button let go (or found released): ends painting, an object drag, or
-# a "Fill empty ground" box.
+# a box of ground.
 func _end_drag(screen: Vector2) -> void:
-	terrain_held = 0.0
-	terrain_rest = 0.0
 	if painting != 0 and tool == "floor" and _floor_mode() == 2 and box_from != null:
-		var p = _ground_point(screen)
+		var p = _surface_point(screen)
 		if p != null:
-			var r := Rect2(Vector2(box_from.x, box_from.z), Vector2.ZERO).expand(Vector2(p.x, p.z))
-			r.position = r.position.floor()
-			r.end = r.end.ceil()
-			if r.size.x >= 1.0 and r.size.y >= 1.0:
-				var shapes := view.empty_area(r, view.edit_level)
-				if shapes.is_empty():
-					_status("No empty ground in that box (or it's too big).")
-				else:
-					view.add_grounds(shapes, _new_spec("floor"), view.edit_level, true)
-					_status("Laid ground where there was no floor.")
+			ground_tools.lay_box(ground_tools.box_of(_flat(box_from), _flat(p)), _floor_spec(painting == 2), view.edit_level)
+	elif painting != 0 and tool == "floor" and _floor_mode() == 0:
+		ground_tools.stroke_end(_floor_spec(painting == 2), view.edit_level)
+	elif painting == 1 and tool == "paint":
+		ground_tools.stroke_end(paint_look.spec(), view.edit_level)
+	elif painting != 0 and tool == "terrain":
+		ground_tools.shape_end()
 	box_from = null
 	if box_mesh != null:
 		box_mesh.visible = false
@@ -6744,6 +6687,8 @@ func _undo_forget() -> void:
 
 
 var undo_pending_json := ""
+var undo_floors: Array = []     # the rooms' floors and the grounds when undo_mark was called
+var undo_grounds: Array = []
 var undo_pending_label := ""    # the name of the step undo_mark began ("Undo Move")
 var changed_controls := {}      # panel controls changed since the last recorded step (they name it)
 var edit_menu: MenuButton
@@ -6895,6 +6840,8 @@ func _edit_label(right: bool) -> String:
 		return "Paint"
 	if tool == "terrain":
 		return "Shape Terrain"
+	if tool == "floor":
+		return "Erase Ground" if ground_tools.erases(right) else "Lay Ground"
 	var n := str(tool_buttons[tool].text) if tool_buttons.has(tool) else tool.capitalize()
 	return ("Remove " if right else "Place ") + n
 
@@ -6906,6 +6853,8 @@ func undo_mark(label := "Change scene") -> void:
 		var j := JSON.stringify(cur)
 		_record_unrecorded(j)
 		undo_pending = cur
+		undo_floors = view.merged_rooms() if not view.rooms.is_empty() else []
+		undo_grounds = view.grounds.duplicate()
 		undo_pending_json = j
 		undo_pending_label = label
 		undo_last = cur
@@ -6925,6 +6874,11 @@ func undo_commit(keep_open := false) -> void:
 			undo_pending = null
 		return
 	undo_pending = null
+	if before["scene"].get("rooms") != cur["scene"].get("rooms") and not view.grounds.is_empty() \
+			and view.ground.follow_rooms(undo_floors, view.merged_rooms(), undo_grounds):
+		view.request_rebuild()  # the floor of what was built last shows
+		cur = _snapshot()
+		j = JSON.stringify(cur)
 	dirty_timer = 0.0  # saved, and seen by players, right away
 	undo_last = cur
 	undo_last_json = j
@@ -6979,7 +6933,10 @@ func undo_step(redo: bool) -> void:
 	cur["label"] = snap.get("label", "Change scene")  # the step keeps its name on the other stack
 	to.append(cur)
 	if ground:
-		view.set_terrain(snap["scene"].get("terrain"))
+		if cur["scene"].get("terrain") != snap["scene"].get("terrain"):
+			view.set_terrain(snap["scene"].get("terrain"))
+		view.apply_grounds(cur["scene"], snap["scene"])
+		sync_world_look()
 		view.apply_stickers(cur["scene"], snap["scene"])
 		var now := _snapshot()
 		var now_text := JSON.stringify(now)
@@ -7003,14 +6960,14 @@ func undo_step(redo: bool) -> void:
 	_undo_done(redo, snap, after, JSON.stringify(after))
 
 
-# True when two snapshots differ in the terrain only, and in what rises and falls with
-# it (stickers, things attached to objects): then the rest of the scene can stay.
+# True when two snapshots differ in the ground only (what is laid, and the terrain with what
+# rises and falls with it: stickers, things attached to objects): then the rest of the scene can stay.
 func _only_ground(a: Dictionary, b: Dictionary) -> bool:
-	if a["logic"] != b["logic"] or a["scene"].get("terrain") == b["scene"].get("terrain"):
+	if a["logic"] != b["logic"]:
 		return false
 	for k in a["scene"].keys() + b["scene"].keys():
-		if k in ["terrain", "stickers"]:
-			continue
+		if k in ["terrain", "stickers", "grounds", "base", "textures"]:
+			continue  # (the textures of the ground come last: the others keep their numbers)
 		var x = a["scene"].get(k)
 		var y = b["scene"].get(k)
 		if k == "props" and x is Array and y is Array and x.size() == y.size():
@@ -7182,9 +7139,7 @@ func _place_stamp(at: Vector2) -> void:
 
 # The "Fill empty ground" box while it's dragged (whole squares).
 func _show_box(a: Vector2, b: Vector2) -> void:
-	var r := Rect2(a, Vector2.ZERO).expand(b)
-	r.position = r.position.floor()
-	r.end = r.end.ceil()
+	var r: Rect2 = ground_tools.box_of(a, b)
 	if box_mesh == null:
 		box_mesh = MeshInstance3D.new()
 		var m := StandardMaterial3D.new()

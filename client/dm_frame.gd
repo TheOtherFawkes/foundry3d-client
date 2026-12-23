@@ -18,9 +18,9 @@ const TOOLS := {
 			["walls", "Walls", "Drag a straight free-standing wall ({no_snap}: no snapping)."],
 			["doors_windows", "Doors / Windows", "Pick Door or Window and a style, then click walls to place them."],
 			["stairs", "Stairs", "Drag from bottom to top for straight stairs or a ramp; for spiral stairs drag from the centre outwards."],
-			["roof", "Roof", "Fill: click inside a room to put its roof on or off. Tile: drag over floor squares."],
-			["floor", "Floor", "Tile: paint floor squares. Fill: click inside walls, or drag a box of ground over empty land."],
-			["terrain", "Terrain", "Hold left to raise the ground, right to lower it (level 0)."]]],
+			["roof", "Roof", "Fill: click inside a room to put its roof on or off. Tile: drag over squares."],
+			["floor", "Floor", "Lay ground (grass, dirt, tiles, paths) with a brush, in a walled area or in a box, or erase it. What is laid replaces what was there."],
+			["terrain", "Terrain", "Shape the ground: raise, lower, level or smooth it, as far out as you like (level 0)."]]],
 		["PAINT", [
 			["paint", "Surfaces", "Paint walls, floors, roofs and objects ({cursor_paint}): what you click gets the texture picked in the Library. Right click copies the texture under the mouse. Alt+click paints the whole wall, {paint_room}+click the whole room."],
 			["stickers", "Stickers", "Lay a picture from the Library on top of any surface: stains, signs, runes. It wraps around corners and bumps. Left click places, right click removes. {rotate} turns, Ctrl+wheel turns 15°, Shift+wheel resizes."]]],

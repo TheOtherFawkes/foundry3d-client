@@ -1,20 +1,31 @@
 extends RefCounted
-# One surface lying on the terrain: the ground itself, or a ground area (grass, a path)
-# laid over it. Cut into chunks of CHUNK x CHUNK cells, each a mesh of its own.
+# The ground of the ground storey: one skin over the terrain, whatever it is painted
+# with. Every spot shows one texture: that of the topmost layer there (a ground area,
+# laid later = higher), else the world's own ground (`base`). Buildings standing on the
+# terrain are holes in it.
 #
-# Where its triangles are on the map doesn't depend on the heights, so that is worked out
-# once (_plan), when rooms or grounds change. Shaping the terrain then only moves the
-# points under the brush (refresh) and hands those few chunks to the graphics card.
+# It is cut into chunks of CHUNK x CHUNK cells (terrain.gd's blocks), each a mesh with one
+# surface per texture. Where its triangles are on the map doesn't depend on the heights,
+# so that is worked out once per chunk (build_chunk), when what lies there changes.
+# Shaping the terrain only moves the points under the brush (refresh). A chunk that is
+# flat needs no cells at all: its areas are cut into a few big triangles.
+#
+# The world's ground goes on beyond the chunks, flat to the horizon (_build_beyond).
 
 const Areas := preload("res://areas.gd")
+const Rooms := preload("res://rooms.gd")
+const Regions := preload("res://regions.gd")
 const CHUNK := 32
 const EDGE := 0.001             # cells: outlines this close to a cell's border don't cut the cell
+const HORIZON := 4000.0         # squares the ground reaches beyond the chunks
+const SEAM := 0.05
+const HOLE := 1                 # in a chunk's cells (as -HOLE): nothing there
+const CUT := 2                  # (as -CUT): an outline runs through
 
 
-class Chunk:
-	var at: Vector2i
-	var mi: MeshInstance3D = null
-	var points := PackedInt32Array()   # (CHUNK + 1)² samples -> its vertex, or -1
+# One texture in a chunk. Its first POINTS vertices are the samples (all of them, used or
+# not), then come those of the cells an outline cuts.
+class Part:
 	var cuts := {}                     # cell in the chunk -> [upper half, first vertex, count, ...] of its cut pieces
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
@@ -22,42 +33,89 @@ class Chunk:
 	var index := PackedInt32Array()
 
 
+class Chunk:
+	var at: Vector2i
+	var mi: MeshInstance3D = null
+	var parts := {}                    # texture (layer key, "" = the world's ground) -> Part
+	var level = null                   # made for flat ground at this height; null = follows the samples
+	var verts := PackedVector3Array()  # its samples, for parts that are made anew
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var cut := {}                      # cell an outline cuts -> [[key, upper half, triangles], ...]
+
+
+const POINTS := (CHUNK + 1) * (CHUNK + 1)
+static var _cells := PackedInt32Array()  # the six corners of every cell's two triangles
+
 var terrain                     # terrain.gd
 var root: Node3D                # where the meshes go
-var material: Material
-var lift := 0.0                 # above the ground
-var shape := {}                 # {outer, holes, bb}: the area it covers; {} = the whole terrain
-var layers: Array = []          # [{outer, holes, bb, key}]: cut away inside these
-var ground := -1                # which ground area (scene_view.grounds), -1 = the terrain itself
-var beyond: MeshInstance3D = null  # the ground area's part outside the terrain
-var chunks := {}                # Vector2i -> Chunk (only those with something in them)
+var base: Material              # the world's ground
+var over := {}                  # layer key -> material of the areas laid on it
+var layers: Array = []          # low to high: {area: [{outer, holes}] (one), bb, key}; key null = a hole (last)
+var chunks := {}                # block (Vector2i) -> Chunk (only those with something in them)
+var beyond: Array = []          # the ground out to the horizon
+var _near := {}                 # block -> the layers that touch it
+var _made := {}                 # blocks that show what _near says
+var _beyond_of := Rect2()       # how far the chunks reached when the ground around them was laid
 
 
-# Where its chunks are, for build_chunk: all of them, or those that touch the area r.
-func spots(r = null) -> Array:
-	var box := Rect2i(Vector2i.ZERO, Vector2i(ceili((terrain.w - 1.0) / CHUNK), ceili((terrain.h - 1.0) / CHUNK)))
-	for area in [r, shape.get("bb")]:
-		if area is Rect2:
-			var a := Vector2i(((area.position - terrain.origin) / (terrain.cell * CHUNK)).floor())
-			var b := Vector2i(((area.end - terrain.origin) / (terrain.cell * CHUNK)).floor())
-			box = box.intersection(Rect2i(a, b - a + Vector2i.ONE))
+# Other layers, or a terrain that has grown. Returns the blocks to make anew (build_chunk):
+# those where something differs. r: only there, however long the outlines that changed are.
+func set_layers(list: Array, r = null) -> Array:
+	var was := _near
+	layers = list
+	_near = {}
+	for l in layers:
+		for at in terrain.blocks_in((l["bb"] as Rect2).grow(0.01)):
+			_near.get_or_add(at, []).append(l)
 	var out: Array = []
-	for cj in range(box.position.y, box.end.y):
-		for ci in range(box.position.x, box.end.x):
-			out.append(Vector2i(ci, cj))
+	for at in spots():
+		if _made.has(at) and (r == null or _square(at).grow(0.01).intersects(r)) and not _alike(was.get(at, []), _near.get(at, [])):
+			_made.erase(at)
+		if not _made.has(at):
+			out.append(at)
 	return out
+
+
+static func _alike(a: Array, b: Array) -> bool:
+	if a.size() != b.size():
+		return false
+	for i in a.size():
+		if a[i]["key"] != b[i]["key"]:
+			return false
+		var p: Dictionary = a[i]["area"][0]
+		var q: Dictionary = b[i]["area"][0]
+		if not is_same(p, q) and (p["outer"] != q["outer"] or p["holes"] != q["holes"]):
+			return false
+	return true
+
+
+func spots() -> Array:
+	return terrain.blocks_in((terrain.box() as Rect2).grow(-0.01))
+
+
+func reach() -> Rect2:
+	return _beyond_of
 
 
 # The samples in d changed: the points on and beside them move. Returns how many meshes were made anew.
 func refresh(d: Rect2i) -> int:
 	var g := d.grow(1)  # the slope next to a changed sample changes too
 	var made := 0
-	for cj in range(maxi(0, floori((g.position.y - 1.0) / CHUNK)), floori((g.end.y - 1.0) / CHUNK) + 1):
-		for ci in range(maxi(0, floori((g.position.x - 1.0) / CHUNK)), floori((g.end.x - 1.0) / CHUNK) + 1):
+	var from: Vector2i = (g.position + terrain.first * CHUNK - Vector2i.ONE)
+	var to: Vector2i = (g.end + terrain.first * CHUNK - Vector2i.ONE)
+	for cj in range(floori(from.y / float(CHUNK)), floori(to.y / float(CHUNK)) + 1):
+		for ci in range(floori(from.x / float(CHUNK)), floori(to.x / float(CHUNK)) + 1):
 			var c: Chunk = chunks.get(Vector2i(ci, cj))
-			if c != null and _move(c, g):
+			if c == null:
+				continue
+			if c.level != null:
+				if terrain.level_of(c.at) == c.level:
+					continue
+				build_chunk(c.at)
+			elif _move(c, g):
 				_show(c)
-				made += 1
+			made += 1
 	return made
 
 
@@ -65,9 +123,12 @@ func free_nodes() -> void:
 	for c: Chunk in chunks.values():
 		_drop(c)
 	chunks.clear()
-	if is_instance_valid(beyond):
-		beyond.get_parent().remove_child(beyond)
-		beyond.queue_free()
+	_made = {}
+	for n in beyond:
+		n.get_parent().remove_child(n)
+		n.queue_free()
+	beyond = []
+	_beyond_of = Rect2()
 
 
 func _drop(c: Chunk) -> void:
@@ -76,12 +137,57 @@ func _drop(c: Chunk) -> void:
 		c.mi.queue_free()
 
 
-func build_chunk(at: Vector2i) -> void:
+# The world's ground around the chunks. Cheap to call: does nothing while they reach as far as before.
+func build_beyond() -> void:
+	var r: Rect2 = terrain.box()
+	if r == _beyond_of:
+		return
+	_beyond_of = r
+	var far := r.grow(HORIZON)
+	var sides := [Rect2(far.position, Vector2(far.size.x, r.position.y - far.position.y)),
+			Rect2(far.position.x, r.end.y, far.size.x, far.end.y - r.end.y),
+			Rect2(far.position.x, r.position.y, r.position.x - far.position.x, r.size.y),
+			Rect2(r.end.x, r.position.y, far.end.x - r.end.x, r.size.y)]
+	for i in 4:
+		if beyond.size() <= i:
+			var n := MeshInstance3D.new()
+			n.mesh = PlaneMesh.new()
+			n.material_override = base
+			n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			n.set_meta("terrain", true)
+			n.set_meta("beyond", true)
+			root.add_child(n)
+			beyond.append(n)
+		(beyond[i].mesh as PlaneMesh).size = sides[i].size
+		beyond[i].position = Vector3(sides[i].get_center().x, 0.0, sides[i].get_center().y)
+
+
+func set_base(m: Material) -> void:
+	if m == base:
+		return
+	base = m
+	for n in beyond:
+		n.material_override = m
+	for c: Chunk in chunks.values():
+		if c.parts.has(""):
+			_show(c)
+
+
+# r: what lies there changed only in r (and no height did).
+func build_chunk(at: Vector2i, r = null) -> void:
 	var c := Chunk.new()
 	c.at = at
-	_plan(c)
+	_made[at] = true
+	c.level = terrain.level_of(at)
+	if c.level != null:
+		_plan_flat(c)
+	else:
+		_plan(c, r)
+	for k in c.parts.keys():
+		if (c.parts[k] as Part).index.is_empty():
+			c.parts.erase(k)
 	var old: Chunk = chunks.get(at)
-	if c.index.is_empty():
+	if c.parts.is_empty():
 		if old != null:
 			_drop(old)
 			chunks.erase(at)
@@ -90,139 +196,257 @@ func build_chunk(at: Vector2i) -> void:
 		c.mi = old.mi
 	else:
 		c.mi = MeshInstance3D.new()
-		c.mi.material_override = material
 		c.mi.set_meta("terrain", true)
 		root.add_child(c.mi)
 	chunks[at] = c
-	_move(c, Rect2i(at * CHUNK, Vector2i(CHUNK + 1, CHUNK + 1)))
 	_show(c)
 
 
 func _show(c: Chunk) -> void:
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = c.verts
-	arrays[Mesh.ARRAY_NORMAL] = c.normals
-	arrays[Mesh.ARRAY_TEX_UV] = c.uvs
-	arrays[Mesh.ARRAY_INDEX] = c.index
 	var m := ArrayMesh.new()  # a new one: clicks and stickers keep triangles by mesh
-	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	for k in c.parts:
+		var p: Part = c.parts[k]
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = p.verts
+		arrays[Mesh.ARRAY_NORMAL] = p.normals
+		arrays[Mesh.ARRAY_TEX_UV] = p.uvs
+		arrays[Mesh.ARRAY_INDEX] = p.index
+		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		m.surface_set_material(m.get_surface_count() - 1, base if k == "" else over[k])
 	c.mi.mesh = m
 
 
 # Puts the points on the samples g, and the cut pieces beside them, at their heights.
 func _move(c: Chunk, g: Rect2i) -> bool:
 	var t = terrain
-	var verts := c.verts      # (shared with the chunk, not copies)
-	var normals := c.normals
-	var points := c.points
-	var from := c.at * CHUNK
-	var moved := false
-	for j in range(maxi(g.position.y - from.y, 0), mini(g.end.y - from.y, CHUNK + 1)):
-		for i in range(maxi(g.position.x - from.x, 0), mini(g.end.x - from.x, CHUNK + 1)):
-			var v := points[j * (CHUNK + 1) + i]
-			if v < 0:
-				continue
-			verts[v].y = t.heights[(from.y + j) * t.w + from.x + i] + lift
-			normals[v] = t.sample_normal(from.x + i, from.y + j)
-			moved = true
-	if not c.cuts.is_empty():
-		for j in range(maxi(g.position.y - 1 - from.y, 0), mini(g.end.y - from.y, CHUNK)):
-			for i in range(maxi(g.position.x - 1 - from.x, 0), mini(g.end.x - from.x, CHUNK)):
-				var list = c.cuts.get(j * CHUNK + i)
-				if list == null:
-					continue
-				moved = true
-				for k in range(0, list.size(), 3):
-					for v in range(list[k + 1], list[k + 1] + list[k + 2]):
-						var p := Vector2(verts[v].x, verts[v].z)
-						verts[v].y = t._surface(p, from.x + i, from.y + j, list[k] == 1) + lift
-						normals[v] = t.normal_at(p.x, p.y)
-	c.verts = verts
-	c.normals = normals
-	return moved
+	var from: Vector2i = (c.at - t.first) * CHUNK
+	var a := (g.position - from).max(Vector2i.ZERO)
+	var b := (g.end - from).min(Vector2i(CHUNK + 1, CHUNK + 1))
+	if a.x >= b.x or a.y >= b.y:
+		return false
+	for j in range(a.y, b.y):
+		for i in range(a.x, b.x):
+			var v := j * (CHUNK + 1) + i
+			c.verts[v].y = t.heights[(from.y + j) * t.w + from.x + i]
+			c.normals[v] = t.sample_normal(from.x + i, from.y + j)
+	for part: Part in c.parts.values():
+		var verts := part.verts      # (shared with the part, not copies)
+		var normals := part.normals
+		for j in range(a.y, b.y):
+			for v in range(j * (CHUNK + 1) + a.x, j * (CHUNK + 1) + b.x):
+				verts[v] = c.verts[v]
+				normals[v] = c.normals[v]
+		if not part.cuts.is_empty():
+			for j in range(maxi(a.y - 1, 0), mini(b.y, CHUNK)):
+				for i in range(maxi(a.x - 1, 0), mini(b.x, CHUNK)):
+					var list = part.cuts.get(j * CHUNK + i)
+					if list == null:
+						continue
+					for k in range(0, list.size(), 3):
+						for v in range(list[k + 1], list[k + 1] + list[k + 2]):
+							var p := Vector2(verts[v].x, verts[v].z)
+							verts[v].y = t._surface(p, from.x + i, from.y + j, list[k] == 1)
+							normals[v] = t.normal_at(p.x, p.y)
+		part.verts = verts
+		part.normals = normals
+	return true
 
 
 # ---------------- Which triangles there are ----------------
 
-func _plan(c: Chunk) -> void:
-	var t = terrain
-	var cell: float = t.cell
-	var from := c.at * CHUNK
-	var nx := mini(CHUNK, t.w - 1 - from.x)
-	var nz := mini(CHUNK, t.h - 1 - from.y)
-	var corner: Vector2 = t.origin + Vector2(from) * cell
-	var here := Rect2(corner, Vector2(nx, nz) * cell)
-	# Per cell: 0 = nothing, 1 = all of it, 2 = an outline runs through it.
-	var state := PackedByteArray()
+# What of `whole` each layer shows, the topmost first: key -> area; "" = what no layer covers.
+static func shares(whole: Array, stack: Array) -> Dictionary:
+	var out := {}
+	var rest := whole
+	for i in range(stack.size() - 1, -1, -1):
+		if rest.is_empty():
+			break
+		var l: Dictionary = stack[i]
+		if l["key"] != null:
+			var here := Regions.common(rest, l["area"])
+			if here.is_empty():
+				continue
+			out[l["key"]] = out.get(l["key"], []) + here
+		rest = Regions.less(rest, l["area"])
+	if not rest.is_empty():
+		out[""] = rest
+	return out
+
+
+# Along the edges of the areas the world's ground goes on under them, SEAM wide, so that
+# no gap a hair wide shows there. (The areas are drawn a hair nearer to the eye:
+# scene_view.gd ground_material.)
+static func with_seams(parts: Dictionary) -> Dictionary:
+	if parts.size() < 2:
+		return parts
+	var under: Array = parts.get("", [])
+	for k in parts:
+		if k != "":
+			under = Regions.add(under, Regions.less(parts[k], Regions.grown(parts[k], -SEAM)))
+	parts[""] = under
+	return parts
+
+
+func _square(at: Vector2i) -> Rect2:
+	return Rect2(terrain.origin + Vector2((at - terrain.first) * CHUNK) * terrain.cell, Vector2(CHUNK, CHUNK) * terrain.cell)
+
+
+# The layers near a chunk, cut down to what is in it (their outlines can be long).
+func _layers_here(at: Vector2i) -> Array:
+	var here := _square(at)
+	var out: Array = []
+	for l in _near.get(at, []):
+		if (l["bb"] as Rect2).intersects(here):
+			var room := here.grow(terrain.cell * 0.5)
+			var area: Array = l["area"]
+			if not room.encloses(l["bb"]):
+				area = Regions.common(area, [Regions.piece(Rooms.rect(room.position, room.end))])
+			if not area.is_empty():
+				out.append({"area": area, "bb": Regions.box(area), "key": l["key"]})
+	return out
+
+
+func _plan_flat(c: Chunk) -> void:
+	var here := _square(c.at).grow(0.004)  # (over the neighbours' edges: no hairline between them)
+	var parts := with_seams(shares([Regions.piece(Rooms.rect(here.position, here.end))], _layers_here(c.at)))
+	for k in parts:
+		var part := Part.new()
+		var tris := Regions.triangles(parts[k])
+		for p in tris:
+			part.verts.append(Vector3(p.x, c.level, p.y))
+		part.uvs = tris
+		part.normals.resize(tris.size())
+		part.normals.fill(Vector3.UP)
+		part.index = PackedInt32Array(range(tris.size()))
+		c.parts[k] = part
+
+
+func _plan(c: Chunk, r) -> void:
+	var cell: float = terrain.cell
+	var here := _square(c.at)
+	var near := _layers_here(c.at)
+	# Per cell: the layer it shows (index + 1, 0 = none), HOLE, or CUT.
+	var state := PackedInt32Array()
 	state.resize(CHUNK * CHUNK)
-	var near := layers.filter(func(l): return (l["bb"] as Rect2).intersects(here))
-	if shape.is_empty():
-		state.fill(1)
+	var holes := PackedInt32Array()  # the same, minding only the holes
+	holes.resize(CHUNK * CHUNK)
+	for i in near.size():
+		var hole: bool = near[i]["key"] == null
+		for s in near[i]["area"]:
+			_fill(state, s, -HOLE if hole else i + 1, here.position)
+			if hole:
+				_fill(holes, s, -HOLE, here.position)
+	for i in near.size():
+		for s in near[i]["area"]:
+			_mark_edges(state, s, here.position)
+			if near[i]["key"] == null:
+				_mark_edges(holes, s, here.position)
+	if _cells.is_empty():
+		for j in CHUNK:
+			for i in CHUNK:
+				var v := j * (CHUNK + 1) + i
+				_cells.append_array([v, v + 1, v + CHUNK + 2, v, v + CHUNK + 2, v + CHUNK + 1])  # the halves of terrain.gd _half_tri
+	var old: Chunk = chunks.get(c.at)
+	var known: bool = r != null and old != null and old.level == null
+	if known:
+		c.verts = old.verts
+		c.normals = old.normals
+		c.uvs = old.uvs
 	else:
-		_fill(state, shape, 1, corner, nx, nz)
-	for l in near:
-		_fill(state, l, 0, corner, nx, nz)
-	if not shape.is_empty():
-		_mark_edges(state, shape, corner, nx, nz)
-	for l in near:
-		_mark_edges(state, l, corner, nx, nz)
-	c.points.resize((CHUNK + 1) * (CHUNK + 1))
-	c.points.fill(-1)
-	for j in nz:
-		for i in nx:
-			var s := state[j * CHUNK + i]
-			if s == 1:
-				var a := _point(c, i, j, corner)
-				var b := _point(c, i + 1, j, corner)
-				var d := _point(c, i + 1, j + 1, corner)
-				var e := _point(c, i, j + 1, corner)
-				c.index.append_array([a, b, d, a, d, e])  # the halves of terrain.gd _half_tri
-			elif s == 2:
-				_cut(c, near, i, j, Rect2(corner + Vector2(i, j) * cell, Vector2(cell, cell)))
-	c.normals.resize(c.verts.size())
+		for j in CHUNK + 1:
+			for i in CHUNK + 1:
+				var q := here.position + Vector2(i, j) * cell
+				c.verts.append(Vector3(q.x, 0.0, q.y))
+				c.uvs.append(q)
+		c.normals.resize(POINTS)
+	for j in CHUNK:
+		var i := 0
+		while i < CHUNK:
+			var k := j * CHUNK + i
+			var s := state[k]
+			if s == -CUT:
+				if holes[k] == 0:  # the world's ground goes on under the areas that meet there: with_seams
+					_part(c, "").index.append_array(_cells.slice(k * 6, k * 6 + 6))
+				var box := Rect2(here.position + Vector2(i, j) * cell, Vector2(cell, cell))
+				if known and old.cut.has(k) and not box.grow(0.01).intersects(r):
+					c.cut[k] = old.cut[k]
+				else:
+					c.cut[k] = _cut(c, near, i, j, box, holes[k] == -CUT)
+				i += 1
+				continue
+			var n := 1  # as many cells of the row as are the same
+			while i + n < CHUNK and state[k + n] == s:
+				n += 1
+			if s != -HOLE:
+				_part(c, near[s - 1]["key"] if s > 0 else "").index.append_array(_cells.slice(k * 6, (k + n) * 6))
+			i += n
+	for k in c.cut:
+		for piece in c.cut[k]:
+			var part := _part(c, piece[0])
+			var tris: PackedVector2Array = piece[2]
+			var first := part.verts.size()
+			for p in tris:
+				part.index.append(part.verts.size())
+				part.verts.append(Vector3(p.x, 0.0, p.y))
+				part.normals.append(Vector3.UP)
+				part.uvs.append(p)
+			(part.cuts.get_or_add(k, []) as Array).append_array([piece[1], first, tris.size()])
+	if known:
+		_set_cuts(c)
+	else:
+		_move(c, Rect2i((c.at - terrain.first) * CHUNK, Vector2i(CHUNK + 1, CHUNK + 1)))
 
 
-func _point(c: Chunk, i: int, j: int, corner: Vector2) -> int:
-	var k := j * (CHUNK + 1) + i
-	if c.points[k] < 0:
-		c.points[k] = c.verts.size()
-		var p: Vector2 = corner + Vector2(i, j) * terrain.cell
-		c.verts.append(Vector3(p.x, 0.0, p.y))
-		c.uvs.append(p)
-	return c.points[k]
+# Only the cut cells' points to their heights.
+func _set_cuts(c: Chunk) -> void:
+	var from: Vector2i = (c.at - terrain.first) * CHUNK
+	for part: Part in c.parts.values():
+		for cell in part.cuts:
+			var list: Array = part.cuts[cell]
+			for k in range(0, list.size(), 3):
+				for v in range(list[k + 1], list[k + 1] + list[k + 2]):
+					var p := part.uvs[v]
+					part.verts[v].y = terrain._surface(p, from.x + cell % CHUNK, from.y + cell / CHUNK, list[k] == 1)
+					part.normals[v] = terrain.normal_at(p.x, p.y)
 
 
-# What is left of a cell an outline runs through, as triangles of their own.
-func _cut(c: Chunk, near: Array, i: int, j: int, box: Rect2) -> void:
-	var from := c.at * CHUNK
-	var hit: Array = []
-	if not shape.is_empty():
-		hit.append({"outer": shape["outer"], "holes": shape["holes"], "bb": shape["bb"], "key": "keep"})
-	for l in near:
-		if (l["bb"] as Rect2).intersects(box):
-			hit.append(l)
+func _part(c: Chunk, key: String) -> Part:
+	if not c.parts.has(key):
+		var p := Part.new()
+		p.verts = c.verts.duplicate()
+		p.normals = c.normals.duplicate()
+		p.uvs = c.uvs.duplicate()
+		c.parts[key] = p
+	return c.parts[key]
+
+
+# A cell an outline runs through: triangles of their own for each texture in it, as [key,
+# half, triangles]. holed: a hole's outline does too, so the world's ground under them is cut as well.
+func _cut(c: Chunk, near: Array, i: int, j: int, box: Rect2, holed: bool) -> Array:
+	var from: Vector2i = (c.at - terrain.first) * CHUNK
+	var hit := near.filter(func(l): return (l["bb"] as Rect2).intersects(box, true))
+	var out: Array = []
 	for half in 2:
 		var tri: PackedVector2Array = terrain._half_tri(from.x + i, from.y + j, half == 1)
-		var keep: PackedVector2Array = Areas.partition(tri, hit, "keep" if shape.is_empty() else "x").get("keep", PackedVector2Array())
-		var first := c.verts.size()
-		for k in range(0, keep.size() - 2, 3):
-			var turn := (keep[k + 1] - keep[k]).cross(keep[k + 2] - keep[k])
-			if absf(turn) < 1e-6:
-				continue
-			for q in ([0, 1, 2] if turn > 0.0 else [0, 2, 1]):  # Godot: clockwise from above = front
-				c.index.append(c.verts.size())
-				c.verts.append(Vector3(keep[k + q].x, 0.0, keep[k + q].y))
-				c.uvs.append(keep[k + q])
-		if c.verts.size() > first:
-			(c.cuts.get_or_add(j * CHUNK + i, []) as Array).append_array([half, first, c.verts.size() - first])
+		var whole := [Regions.piece(tri)]
+		var parts := shares(whole, hit)
+		if holed:
+			parts[""] = shares(whole, hit.filter(func(l): return l["key"] == null)).get("", [])
+		else:
+			parts.erase("")
+		for k in parts:
+			var tris := Regions.triangles(parts[k])
+			if not tris.is_empty():
+				out.append([k, half, tris])
+	return out
 
 
 # Sets the cells whose middle is inside s (even-odd, row by row, as areas.gd shape_mask).
-func _fill(state: PackedByteArray, s: Dictionary, value: int, corner: Vector2, nx: int, nz: int) -> void:
+func _fill(state: PackedInt32Array, s: Dictionary, value: int, corner: Vector2) -> void:
 	var cell: float = terrain.cell
-	var bb: Rect2 = s["bb"]
-	for j in range(maxi(0, floori((bb.position.y - corner.y) / cell) - 1), mini(nz, ceili((bb.end.y - corner.y) / cell) + 1)):
+	var bb := Areas.bbox(s["outer"])
+	for j in range(maxi(0, floori((bb.position.y - corner.y) / cell) - 1), mini(CHUNK, ceili((bb.end.y - corner.y) / cell) + 1)):
 		var zc := corner.y + (j + 0.5) * cell
 		var xs := PackedFloat32Array()
 		for ring: PackedVector2Array in [s["outer"]] + s["holes"]:
@@ -233,12 +457,12 @@ func _fill(state: PackedByteArray, s: Dictionary, value: int, corner: Vector2, n
 				a = b
 		xs.sort()
 		for k in range(0, xs.size() - 1, 2):
-			for i in range(maxi(0, ceili(xs[k])), mini(nx - 1, floori(xs[k + 1])) + 1):
+			for i in range(maxi(0, ceili(xs[k])), mini(CHUNK - 1, floori(xs[k + 1])) + 1):
 				state[j * CHUNK + i] = value
 
 
 # Marks the cells an outline of s runs through (along their border doesn't count).
-func _mark_edges(state: PackedByteArray, s: Dictionary, corner: Vector2, nx: int, nz: int) -> void:
+func _mark_edges(state: PackedInt32Array, s: Dictionary, corner: Vector2) -> void:
 	var cell: float = terrain.cell
 	for ring: PackedVector2Array in [s["outer"]] + s["holes"]:
 		var a := (ring[ring.size() - 1] - corner) / cell
@@ -247,14 +471,14 @@ func _mark_edges(state: PackedByteArray, s: Dictionary, corner: Vector2, nx: int
 			var lo := a if a.y <= b.y else b
 			var hi := b if a.y <= b.y else a
 			a = b
-			if hi.y < 0.0 or lo.y > nz or maxf(lo.x, hi.x) < 0.0 or minf(lo.x, hi.x) > nx:
+			if hi.y < 0.0 or lo.y > CHUNK or maxf(lo.x, hi.x) < 0.0 or minf(lo.x, hi.x) > CHUNK:
 				continue
-			for j in range(maxi(0, floori(lo.y + EDGE)), mini(nz - 1, floori(hi.y - EDGE)) + 1):
+			for j in range(maxi(0, floori(lo.y + EDGE)), mini(CHUNK - 1, floori(hi.y - EDGE)) + 1):
 				# The part of the edge in this row.
 				var x0 := lo.x
 				var x1 := hi.x
 				if hi.y - lo.y > EDGE:
 					x0 = lerpf(lo.x, hi.x, clampf((j - lo.y) / (hi.y - lo.y), 0.0, 1.0))
 					x1 = lerpf(lo.x, hi.x, clampf((j + 1 - lo.y) / (hi.y - lo.y), 0.0, 1.0))
-				for i in range(maxi(0, floori(minf(x0, x1) + EDGE)), mini(nx - 1, floori(maxf(x0, x1) - EDGE)) + 1):
-					state[j * CHUNK + i] = 2
+				for i in range(maxi(0, floori(minf(x0, x1) + EDGE)), mini(CHUNK - 1, floori(maxf(x0, x1) - EDGE)) + 1):
+					state[j * CHUNK + i] = -CUT

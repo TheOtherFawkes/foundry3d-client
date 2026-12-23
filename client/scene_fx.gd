@@ -93,7 +93,6 @@ var dirty := true                 # rebuild lights and sounds next frame
 var find_character: Callable      # set by main: a character's name (lower case) -> its node, or null
 var own: Node3D                   # set by main: our own character ...
 var own_bodies: Array = []        # ... and the bodies shown for it (one casts its shadow)
-var grid: Node3D                  # set by main: the grid under the scene (hidden in the dark)
 
 var _sources: Array = []          # {node: OmniLight3D (neg: DarkVolume), b, d, neg, prop: id or -1, name, pos, h, holder, person}
 var _players: Array = []          # {node: AudioStreamPlayer3D, r, v, prop, name, pos, muffled, holder}
@@ -346,8 +345,6 @@ func adjust_env() -> void:
 			env.tonemap_exposure = 1.8  # low-light vision: dim looks bright
 	elif on and sees_dark:
 		env.ambient_light_color = env.ambient_light_color * 0.75
-	if grid != null:
-		grid.visible = base >= 0.995  # it glows by itself: not in the dark
 	_post.visible = on and not sees_dark
 	var mat := _post.material as ShaderMaterial
 	mat.set_shader_parameter("gain", 1.6 if vision["mode"] != "basic" and not dm else 1.0)

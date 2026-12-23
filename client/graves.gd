@@ -69,7 +69,7 @@ func _process(delta: float) -> void:
 	if view.terrain_rev != _rev:
 		_rev = view.terrain_rev  # being shaped: they are placed again once it stays the same
 		return
-	var sig := hash([list, view.spawn, view._load_gen, view._build_gen, _rev, view.floors.size(), view.walls.size(),
+	var sig := hash([list, view.spawn, view._load_gen, view._build_gen, _rev, view.walls.size(),
 			view.props.size(), view.doors.size(), view.ramps.size()])
 	if sig != _sig:
 		_sig = sig
