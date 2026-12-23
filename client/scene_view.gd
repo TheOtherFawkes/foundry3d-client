@@ -54,6 +54,7 @@ const Rooms := preload("res://rooms.gd")
 const Bumpy := preload("res://bumpy.gd")
 const Areas := preload("res://areas.gd")
 const Terrain := preload("res://terrain.gd")
+const Stairs := preload("res://stairs.gd")
 const MAX_LINES := 1000000000  # these counts have no limit
 const MAX_ROOMS := 1000000000
 const MAX_DOORS := 1000000000
@@ -125,13 +126,14 @@ var marks_visible := false     # the DM's marks on removed, phantom, invisible, 
 # "y" (metres; one grid square = one metre). Ramps and stairs join levels.
 var edit_level := 0.0          # the DM builds on this level (new things get this y)
 var levels_shown := INF        # the DM hides levels above this one to look inside
-var ramps: Array = []          # [{a, b: Vector2, w: width, y0, y1, k: "ramp"|"stairs"|"spiral", s: spec}]
+var ramps: Array = []          # [{a, b: Vector2, w: width, y0, y1, k: "ramp"|"stairs"|"spiral", s: spec, fill: solid down to the floor, else floating (stairs.gd)}]
 const RAMP_KINDS := ["ramp", "stairs", "spiral"]  # spiral: a = centre, |b - a| = radius, one full turn from b's side
 var _seg_y: Array = []         # per collision segment: its base height
 var _build_y := 0.0            # the level being built (rebuild_rooms)
 var _cur_root: Node3D          # where the level being built puts its meshes
 const STEP_UP := 0.45          # how high a step a body climbs without a ramp
 const BODY_HEIGHT := 1.7
+const HEAD_ROOM := 1.3         # a body walks under floating stairs where they are this high above its feet
 const MAX_RAMPS := 1000000000
 const MAX_LEVEL := 1000000000.0  # no limit
 const WALL_TYPES := {"wall": "Wall", "none": "Opening (no wall)", "window": "Window", "glass": "Glass",
@@ -348,7 +350,8 @@ func to_data() -> Dictionary:
 	var rp := []
 	for v in ramps:
 		rp.append({"a": [snappedf(v["a"].x, 0.01), snappedf(v["a"].y, 0.01)], "b": [snappedf(v["b"].x, 0.01), snappedf(v["b"].y, 0.01)],
-				"w": snappedf(v["w"], 0.01), "y0": snappedf(v["y0"], 0.01), "y1": snappedf(v["y1"], 0.01), "k": v["k"], "s": pal.call(v["s"])})
+				"w": snappedf(v["w"], 0.01), "y0": snappedf(v["y0"], 0.01), "y1": snappedf(v["y1"], 0.01), "k": v["k"], "s": pal.call(v["s"]),
+				"fill": 1 if v["fill"] else 0})
 		if v.get("h", false):
 			rp[-1]["h"] = 1  # walkable only (a model shows the steps)
 	var rf := []
@@ -566,7 +569,8 @@ func _load_shapes(data: Dictionary, spec_at: Callable) -> void:
 				continue
 			if add_ramp(Vector2(v["a"][0], v["a"][1]), Vector2(v["b"][0], v["b"][1]),
 					float(v["w"]) if _is_num(v.get("w")) else 1.5, _level(v.get("y0")), _level(v.get("y1")),
-					str(v.get("k")) if str(v.get("k")) in RAMP_KINDS else "ramp", spec_at.call([v.get("s", -1)], 0), false) \
+					str(v.get("k")) if str(v.get("k")) in RAMP_KINDS else "ramp", spec_at.call([v.get("s", -1)], 0), false,
+					_flag(v["fill"]) if v.has("fill") else str(v.get("k")) != "spiral") \
 					and ((v.get("h") is bool and v["h"]) or (_is_num(v.get("h")) and int(v["h"]) == 1)):
 				ramps[-1]["h"] = true
 	var tr = data.get("terrain")
@@ -1944,7 +1948,7 @@ func rebuild_rooms(sliced := false) -> void:
 			if gen != _build_gen:
 				return
 	for ri in ramps.size():
-		_build_ramp(ramps[ri])
+		_build_ramp(ri)
 		if sliced:
 			await _slice()
 			if gen != _build_gen:
@@ -1994,13 +1998,13 @@ func shapes_at(y: float) -> Array:
 # ---------------- Ramps and stairs ----------------
 
 # A ramp (or stairs) from a (at height y0) to b (at y1), w wide.
-func add_ramp(a: Vector2, b: Vector2, w: float, y0: float, y1: float, kind := "ramp", spec := {}, rebuild := true) -> bool:
+func add_ramp(a: Vector2, b: Vector2, w: float, y0: float, y1: float, kind := "ramp", spec := {}, rebuild := true, fill := true) -> bool:
 	a = Rooms.snap(a)
 	b = Rooms.snap(b)
 	if ramps.size() >= MAX_RAMPS or a.distance_to(b) < 0.05:
 		return false
 	ramps.append({"a": a, "b": b, "w": maxf(w, 0.01), "y0": clampf(y0, 0.0, MAX_LEVEL),
-			"y1": clampf(y1, 0.0, MAX_LEVEL), "k": kind if kind in RAMP_KINDS else "ramp", "s": spec})
+			"y1": clampf(y1, 0.0, MAX_LEVEL), "k": kind if kind in RAMP_KINDS else "ramp", "s": spec, "fill": fill})
 	if rebuild:
 		request_rebuild()
 	return true
@@ -2045,110 +2049,59 @@ static func _ramp_height(r: Dictionary, t: float) -> float:
 	var y0: float = r["y0"]
 	var y1: float = r["y1"]
 	if r["k"] == "stairs" or r["k"] == "spiral":
-		var steps := maxi(1, ceili(absf(y1 - y0) / 0.25))
+		var steps := _ramp_steps(r)
 		var k := clampi(floori(t * steps), 0, steps - 1)
 		# Going up, each tread is a step above the last; going down, the first is the top.
 		return y0 + (y1 - y0) * (float(k + 1) if y1 > y0 else float(k)) / steps
 	return lerpf(y0, y1, t)
 
 
-func _build_ramp(r: Dictionary) -> void:
+# How high the underside of ramp r is there: a filled one has none (-INF).
+static func _ramp_under(r: Dictionary, t: float) -> float:
+	return -INF if r["fill"] else _ramp_height(r, t) - Stairs.UNDER
+
+
+static func _ramp_steps(r: Dictionary) -> int:
+	var run: float = (r["a"] as Vector2).distance_to(r["b"])
+	return Stairs.steps(absf(float(r["y1"]) - float(r["y0"])), run * TAU * 0.6 if r["k"] == "spiral" else run)
+
+
+func _build_ramp(i: int) -> void:
+	var r: Dictionary = ramps[i]
 	if r.get("h", false):
 		return  # walkable only: a model shows the steps
-	_cur_root = _level_root(minf(r["y0"], r["y1"]))
-	var a: Vector2 = r["a"]
-	var b: Vector2 = r["b"]
-	var length := a.distance_to(b)
-	var dir := (b - a) / length
-	var side := Vector2(-dir.y, dir.x) * float(r["w"]) / 2.0
-	var mat: Material = material_for(r["s"]) if not r["s"].is_empty() else wall_mat
-	var y0: float = r["y0"]
-	var y1: float = r["y1"]
-	if r["k"] == "spiral":
-		_build_spiral(r, mat)
-		_cur_root = _room_root
-		return
-	if r["k"] == "stairs":
-		# A block per step, from the ground up to its tread.
-		var steps := maxi(1, ceili(absf(y1 - y0) / 0.25))
-		var base := minf(y0, y1)
-		for k in steps:
-			var t0 := float(k) / steps
-			var t1 := float(k + 1) / steps
-			var top := _ramp_height(r, (t0 + t1) / 2.0)
-			var n := MeshInstance3D.new()
-			var box := BoxMesh.new()
-			box.size = Vector3(length / steps, maxf(top - base, 0.05), float(r["w"]))
-			n.mesh = box
-			n.material_override = mat
-			var c := a + dir * length * (t0 + t1) / 2.0
-			n.position = Vector3(c.x, base + (top - base) / 2.0, c.y)
-			n.rotation.y = -atan2(dir.y, dir.x)
-			_cur_root.add_child(n)
-		_cur_root = _room_root
-		return
-	# A ramp: the sloped top, two sides and the high end, as one mesh.
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var base := minf(y0, y1)
-	var p := func(q: Vector2, y: float) -> Vector3: return Vector3(q.x, y, q.y)
-	var al := a + side
-	var ar := a - side
-	var bl := b + side
-	var br := b - side
-	var quads := [
-		[p.call(al, y0), p.call(bl, y1), p.call(br, y1), p.call(ar, y0)],          # top
-		[p.call(al, base), p.call(bl, base), p.call(bl, y1), p.call(al, y0)],      # left side
-		[p.call(ar, y0), p.call(br, y1), p.call(br, base), p.call(ar, base)],      # right side
-		[p.call(bl, base), p.call(br, base), p.call(br, y1), p.call(bl, y1)],      # b end
-		[p.call(ar, base), p.call(al, base), p.call(al, y0), p.call(ar, y0)],      # a end
-	]
-	for q in quads:
-		for idx in [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]:  # both sides: no winding worries
-			st.add_vertex(q[idx])
-	st.generate_normals()
+	var base := minf(r["y0"], r["y1"])
+	# On uneven ground a filled one goes down to the lowest ground under it.
+	var below := 0.0
+	if r["fill"] and _on_terrain(base):
+		var box := Rect2(r["a"], Vector2.ZERO).expand(r["b"]).grow(float(r["w"]) / 2.0)
+		if r["k"] == "spiral":
+			box = Rect2(r["a"], Vector2.ZERO).grow((r["a"] as Vector2).distance_to(r["b"]))
+		below = maxf(0.0, base - terrain.range_in(box).x + 0.1)
 	var n := MeshInstance3D.new()
-	n.mesh = st.commit()
-	n.material_override = mat
-	_cur_root.add_child(n)
-	_cur_root = _room_root
+	n.mesh = Stairs.mesh(r, _ramp_steps(r), below)
+	n.transform = Stairs.place(r)
+	n.material_override = _stair_mat(r["s"])
+	n.set_meta("ramp", i)
+	_level_root(base).add_child(n)
+	if r["fill"] and terrain != null:
+		_terrain_nodes.append(n)
 
 
-# Spiral stairs: one wedge per step around the centre, from the ground up to its tread.
-func _build_spiral(r: Dictionary, mat: Material) -> void:
-	var a: Vector2 = r["a"]
-	var rad: float = a.distance_to(r["b"])
-	var start: float = (r["b"] - a).angle()
-	var y0: float = r["y0"]
-	var y1: float = r["y1"]
-	var base := minf(y0, y1)
-	var steps := maxi(1, ceili(absf(y1 - y0) / 0.25))
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var p := func(ang: float, rr: float, y: float) -> Vector3:
-		return Vector3(a.x + cos(ang) * rr, y, a.y + sin(ang) * rr)
-	for k in steps:
-		var t0 := float(k) / steps
-		var t1 := float(k + 1) / steps
-		var top := _ramp_height(r, (t0 + t1) / 2.0)
-		var a0 := start + t0 * TAU
-		var a1 := start + t1 * TAU
-		var c0 := Vector3(a.x, base, a.y)
-		var c1 := Vector3(a.x, top, a.y)
-		var quads := [
-			[c1, p.call(a0, rad, top), p.call(a1, rad, top), c1],                                  # tread
-			[p.call(a0, rad, base), p.call(a1, rad, base), p.call(a1, rad, top), p.call(a0, rad, top)],  # outer
-			[c0, p.call(a0, rad, base), p.call(a0, rad, top), c1],                                 # riser
-			[c0, p.call(a1, rad, base), p.call(a1, rad, top), c1],                                 # back
-		]
-		for q in quads:
-			for idx in [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]:
-				st.add_vertex(q[idx])
-	st.generate_normals()
-	var n := MeshInstance3D.new()
-	n.mesh = st.commit()
-	n.material_override = mat
-	_cur_root.add_child(n)
+# Stairs bring their own texture places (stairs.gd) and shades.
+func _stair_mat(spec: Dictionary) -> Material:
+	var key := "stairs|" + (Textures.spec_key(spec) if not spec.is_empty() else "")
+	if _mats.has(key):
+		return _mats[key]
+	var m: StandardMaterial3D
+	if spec.is_empty():
+		m = wall_mat.duplicate()
+		_mats[key] = m
+	else:
+		m = material_for(spec, true, key)
+		m.uv1_triplanar = false
+	m.vertex_color_use_as_albedo = true
+	return m
 
 
 # ---------------- Height under a body ----------------
@@ -2177,7 +2130,7 @@ func ground_at(p: Vector2, from_y: float) -> float:
 	for r in ramps:
 		var t := _ramp_t(r, p)
 		if t >= 0.0:
-			var h := _ramp_height(r, t)
+			var h := _ramp_height(r, t) if _post_depth(r, p) <= 0.0 else maxf(r["y0"], r["y1"])
 			if h > best and h <= reach:
 				best = h
 	return best
@@ -2287,6 +2240,9 @@ func rebuild_terrain() -> void:
 		_cur_root = _level_root(float(s["y"]))
 		_build_foundation(s, rooms[s["room"]])
 	_build_grounds(true)
+	for i in ramps.size():
+		if ramps[i]["fill"]:
+			_build_ramp(i)
 	_build_y = 0.0
 	_cur_root = _room_root
 	_settle_props()
@@ -2294,15 +2250,27 @@ func rebuild_terrain() -> void:
 	show_levels(levels_shown)
 
 
-# True when a ramp or stair at p rises above what a body at from_y can step up.
-func _ramp_blocks(p: Vector2, from_y: float) -> bool:
+# How deep a body at p with its feet at from_y would be in a ramp or stair (more than
+# it can step up; under a floating one: the head room it lacks). 0 = nothing in the way.
+func _ramp_depth(p: Vector2, from_y: float) -> float:
+	var deep := 0.0
 	for r in ramps:
 		var t := _ramp_t(r, p)
-		if t >= 0.0:
-			var h := _ramp_height(r, t)
-			if h > from_y + STEP_UP and minf(r["y0"], r["y1"]) < from_y + BODY_HEIGHT:
-				return true
-	return false
+		if t < 0.0 or minf(r["y0"], r["y1"]) >= from_y + BODY_HEIGHT:
+			continue
+		var h := _ramp_height(r, t)
+		if h > from_y + STEP_UP:
+			deep = maxf(deep, h - from_y if r["fill"] else from_y + HEAD_ROOM - _ramp_under(r, t))
+		if maxf(r["y0"], r["y1"]) > from_y + STEP_UP:
+			deep = maxf(deep, _post_depth(r, p))
+	return deep
+
+
+# How deep p is in the post of floating spiral stairs, 0 = not at all.
+static func _post_depth(r: Dictionary, p: Vector2) -> float:
+	if r["k"] != "spiral" or r["fill"]:
+		return 0.0
+	return maxf(0.0, Stairs.post((r["a"] as Vector2).distance_to(r["b"])) - p.distance_to(r["a"]))
 
 
 # owner = ["room", index] or ["line", index]; bump = [amount, size].
@@ -3906,8 +3874,13 @@ func slide_move(pos: Vector3, motion: Vector3, radius: float) -> Vector3:
 
 
 func _can_stand(from: Vector3, to: Vector3, radius: float) -> bool:
-	if not ramps.is_empty() and _ramp_blocks(Vector2(to.x, to.z), from.y):
-		return false
+	if not ramps.is_empty():
+		var deep := _ramp_depth(Vector2(to.x, to.z), from.y)
+		if deep > 0.0:
+			# (one that is in it already may move, but not deeper)
+			var was := _ramp_depth(Vector2(from.x, from.z), from.y)
+			if was <= 0.0 or deep > was + 0.001:
+				return false
 	var gap := _wall_gap(to, radius)
 	return gap >= 0.0 or gap > _wall_gap(from, radius)
 

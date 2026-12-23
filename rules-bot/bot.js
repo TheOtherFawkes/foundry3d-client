@@ -948,6 +948,8 @@ function cleanScene(scene) {
       a: [coord(v.a[0]), coord(v.a[1])], b: [coord(v.b[0]), coord(v.b[1])],
       w: num(v.w) ? Math.max(0.01, r2(v.w)) : 1, y0: lvl(v.y0), y1: lvl(v.y1),
       k: ["stairs", "spiral"].includes(v.k) ? v.k : "ramp", s: pal(v.s),
+      // 1 = solid down to the floor, 0 = floating; missing (older scenes) = only spirals float.
+      fill: v.fill === undefined ? (v.k === "spiral" ? 0 : 1) : v.fill ? 1 : 0,
       ...(v.h ? { h: 1 } : {}), // walkable only (a model shows the steps)
     }));
   const roofs = (Array.isArray(scene.roofs) ? scene.roofs : [])

@@ -451,7 +451,7 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - MOVE and PATROL: only the clients know the walls, so the bot asks one that shows the scene: `route-get {req, id, x, z}` -> `route {req, start, points}` or `{req, dead}`. While nobody shows the scene, creatures wait. `STRAIGHT` = through everything.
 - `door-states` has `locks` (what scripts changed); `scene_view.door_locks`.
 - Also fixed: walls around a stair well no longer block the top of the stairs (`_open_at_stairs`), for players too.
-- Known: dungeons with 3 or more levels put their stairs on top of each other, so the second flight blocks the first. A big tree's blocking box is as wide as its crown and can block a house door.
+- Known: a big tree's blocking box is as wide as its crown and can block a house door.
 
 ### Darkness sources (owner ask, built 2026-12-23, awaiting the owner's test)
 
@@ -504,6 +504,15 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - `models.gd kit_piece(..., paint)` puts the textures on; `_split` parts a piece's plaster into inside and outside. They lie in the world like on plain walls (`scene_view.gd _kit_mat`), so there are no seams between sections. A `_BaseColor` picture brings its `_Normal` along (`textures.gd normal_map`, `asset_cache.gd`).
 - Clicks: `kit_part_at` says which part, `kit_section` which stretch. The base is only on the outside; brick faces have none.
 - The slats (`KIT_SLATS`) come without a base strip: `_add_base_strip` lays the one of the pieces beside them.
+
+### Filled and floating stairs (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- `client/stairs.gd` makes the meshes of stairs, spirals and ramps, each filled or floating (scene JSON ramps `fill` 1/0; missing = spirals float, the others are filled). Its faces carry their own texture places in squares, laid along the stairs, and vertex shades; `scene_view.gd _stair_mat` therefore isn't triplanar.
+- Steps are at most 0.14 high (0.25 where the run is short): `Stairs.steps`. Drawing, walking and creatures use the same number.
+- Under floating ones bodies walk from `HEAD_ROOM` (1.3) up (`_ramp_depth`, `_ramp_under`); `pathfind.gd` blocks only the low part.
+- Drawn stairs know their index (node meta `ramp`), so the floor under floating ones can be clicked.
+- Generator: with 3 or more levels the flights change sides from level to level, and no way out of the stair room starts beside the well.
+- Checked for reuse: Stairs3D (MIT) has only straight, solid ones; the Village kit has stairs of fixed sizes and no spirals (they stay in the Library as objects).
 
 ## 14. Roadmap
 

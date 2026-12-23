@@ -737,7 +737,7 @@ func _add_object(cells: PackedFloat32Array, corner: Vector2, spot: Dictionary) -
 	return cells
 
 
-# The highest floor, roof or ground of every cell of a tile.
+# The highest floor, stair, roof or ground of every cell of a tile.
 func _structure(corner: Vector2) -> PackedFloat32Array:
 	var v = fx.view
 	var cells := PackedFloat32Array()
@@ -760,6 +760,17 @@ func _structure(corner: Vector2) -> PackedFloat32Array:
 		if r["x"] + 0.5 > corner.x and r["x"] - 0.5 < corner.x + size and r["z"] + 0.5 > corner.y and r["z"] - 0.5 < corner.y + size:
 			var at := Vector2(r["x"], r["z"])
 			cells = _fill(cells, corner, {"outer": Rooms.rect(at - Vector2(0.5, 0.5), at + Vector2(0.5, 0.5)), "holes": []}, v.WALL_HEIGHT + v.FLOOR_THICK, false)
+	for r in v.ramps:
+		var reach: float = (r["a"] as Vector2).distance_to(r["b"]) if r["k"] == "spiral" else r["w"] / 2.0
+		var box := Rect2(r["a"], Vector2.ZERO)
+		if r["k"] != "spiral":
+			box = box.expand(r["b"])
+		box = box.grow(reach)
+		for z in range(clampi(floori((box.position.y - corner.y) / CELL), 0, TILE), clampi(ceili((box.end.y - corner.y) / CELL), 0, TILE)):
+			for x in range(clampi(floori((box.position.x - corner.x) / CELL), 0, TILE), clampi(ceili((box.end.x - corner.x) / CELL), 0, TILE)):
+				var t: float = v._ramp_t(r, corner + Vector2(x + 0.5, z + 0.5) * CELL)
+				if t >= 0.0:
+					cells[z * TILE + x] = maxf(cells[z * TILE + x], v._ramp_height(r, t))
 	return cells
 
 

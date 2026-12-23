@@ -10,7 +10,8 @@ extends RefCounted
 # length 0 = rooms placed straight against each other (a sprawl, no hallways).
 # Levels stack upwards: the lower level's first room is a stair hall twice as
 # tall: its walls reach the floor above, where the same room continues with a
-# well around the stairs, its own walls and a roof.
+# well around the stairs, its own walls and a roof. With more levels the flights
+# run along one side of it and the other in turn.
 #
 # Kinds (key "kind"):
 #   rooms - rooms and hallways (above).
@@ -82,7 +83,7 @@ const DIRS := [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]
 const EPS := 0.01
 const TERRAIN_CELL := 1.0       # town hills: squares between height samples
 const PLAZA_FALLOFF := 2.0      # squares over which the flattened square blends into the hills
-const STAIR_RISE := 0.25        # squares per step (as scene_view draws stairs)
+const STAIR_RISE := 0.25        # squares per step, for how far stairs at a door reach out
 const STAIR_RUN := 0.3          # squares of tread per step
 const STAIR_MIN_M := 0.45       # metres: a door higher than this above the ground gets steps
 const WALL_FACE := 0.06         # squares from a door's line to its wall's outer face
@@ -161,24 +162,26 @@ static func _generate(o: Dictionary) -> Dictionary:
 			var d := _side(o, rng)
 			if stairs_up:
 				w = maxf(w, ramp_len + 4.0)
-				d = maxf(d, 4.0)
+				d = maxf(d, 4.0 if levels == 2 else 6.0)  # room for flights on both sides
 			first = Rect2(-floorf(w / 2.0), -floorf(d / 2.0), w, d)
 		else:
 			first = start
-		var lay := _layout(o, rng, first, per, blocked, stairs_up, ramp_len)
+		var lay := _layout(o, rng, first, per, blocked, stairs_up, well if lv > 0 else Rect2())
 		made += lay["count"]
 		blocked = []
 		# The stair hall (first room below a level) is tall enough to reach the
 		# floor above; the room above it is the hall's upper half.
 		lay["tall_first"] = gap if stairs_up else 0.0
 		lay["well"] = well if lv > 0 else Rect2()
+		# Flights change sides from level to level, or each would stand on the last one's well.
+		lay["stairs_low_side"] = lv % 2 == 1
 		_emit_level(scene, o, rng, lay, y, h)
 		if lv == 0:
 			scene["spawn"] = _spawn_spot(lay["rects"][0], stairs_up)
 		if stairs_up:
 			# Stairs in this level's first room, along x, climbing to the next level.
 			var r: Rect2 = lay["rects"][0]["r"]
-			var zr := r.position.y + r.size.y - 1.5
+			var zr := r.position.y + (1.5 if lv % 2 == 1 else r.size.y - 1.5)
 			var a := Vector2(r.position.x + 1.0, zr)
 			var b := Vector2(a.x + ramp_len, zr)
 			scene["ramps"].append({"a": [a.x, a.y], "b": [b.x, b.y], "w": ramp_w, "y0": y, "y1": snappedf(y + gap, 0.05), "k": "stairs", "s": 1})
@@ -197,9 +200,10 @@ static func _side(o: Dictionary, rng: RandomNumberGenerator) -> float:
 
 
 # Places rooms (and hallways) on one level. Entries: {r: Rect2, round, hall}.
-# links: [i, j] pairs that should open into each other.
+# links: [i, j] pairs that should open into each other. well: the stair well in the
+# first room; no way out of that room starts right beside it.
 static func _layout(o: Dictionary, rng: RandomNumberGenerator, first: Rect2, want: int, blocked: Array,
-		keep_first_square: bool, _ramp_len: float) -> Dictionary:
+		keep_first_square: bool, well: Rect2) -> Dictionary:
 	var rects: Array = [{"r": first, "round": false, "hall": false}]
 	var links: Array = []
 	var count := 1
@@ -250,6 +254,11 @@ static func _layout(o: Dictionary, rng: RandomNumberGenerator, first: Rect2, wan
 				break
 		if hall != null and ok and _overlap(hall, room) > EPS and not round_room:
 			ok = false
+		if ok and pi == 0 and well.has_area():
+			var seg := _shared_edge(first, new_list[0])
+			var way: Vector2 = first.intersection(new_list[0]).get_center() if seg.is_empty() else (seg[0] + seg[1]) / 2.0
+			if well.grow(1.0).has_point(way):
+				ok = false
 		if not ok:
 			continue
 		if hall != null:
@@ -438,7 +447,7 @@ static func _emit_level(scene: Dictionary, o: Dictionary, rng: RandomNumberGener
 				break
 			if e["round"] and spot.distance_to(r.get_center()) > minf(r.size.x, r.size.y) / 2.0 - 1.0:
 				continue
-			if i == 0 and lay["keep_first"] and spot.y > r.end.y - 3.0:
+			if i == 0 and lay["keep_first"] and (spot.y < r.position.y + 3.0 if lay["stairs_low_side"] else spot.y > r.end.y - 3.0):
 				continue  # the stairs run along this side
 			if well.has_area() and well.grow(0.8).has_point(spot):
 				continue  # the stair well above them
@@ -480,6 +489,9 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 	var ramp_len := ceilf(gap * 2.2)  # a natural slope, gentler than stairs
 	var scene := _empty_scene(o)
 	var levels: int = o["levels"]
+	# With more than two levels the slopes run beside the middle, on one side and the
+	# other in turn, or each would stand on the last one's well.
+	var aside := 2.0 if levels > 2 else 0.0
 	var made := 0
 	var start_c := Vector2.ZERO
 	var start_r := 0.0
@@ -494,7 +506,7 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 		var lanes: Array = []      # lines walked from chamber to chamber: kept clear
 		var halls: Array = []      # [{path, w}] of the tunnels
 		if lv == 0:
-			var r0 := maxf(_side(o, rng) * 0.6, (ramp_len / 2.0 + 2.0) if stairs_up else 1.5)
+			var r0 := maxf(_side(o, rng) * 0.6, (Vector2(ramp_len / 2.0 + 2.0, aside * 1.6).length()) if stairs_up else 1.5)
 			chambers.append({"c": Vector2.ZERO, "r": r0, "pts": _blob(Vector2.ZERO, r0, rng, stairs_up)})
 		else:
 			chambers.append({"c": start_c, "r": start_r, "pts": start_pts})
@@ -570,8 +582,8 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 				var spot: Vector2 = ch["c"] + Vector2(rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * ch["r"] * 0.8
 				if not Geometry2D.is_point_in_polygon(spot, ch["pts"]) or _edge_dist(spot, ch["pts"]) < 1.0:
 					continue
-				if i == 0 and (stairs_up or (lv > 0 and well.has_area())) and absf(spot.y - ch["c"].y) < 2.0:
-					continue  # the slope runs across the middle
+				if i == 0 and (stairs_up or (lv > 0 and well.has_area())) and absf(spot.y - ch["c"].y) < 2.0 + aside:
+					continue  # the slopes run across the middle
 				var kind := AR.pick(fill, rng)
 				if kind == "":
 					break
@@ -587,15 +599,15 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 		# The slopes: the one up from here and the one that arrives here.
 		var slope := Rect2()
 		if stairs_up:
-			slope = Rect2(chambers[0]["c"], Vector2.ZERO).grow_individual(ramp_len / 2.0 + 1.5, 2.2, ramp_len / 2.0 + 1.5, 2.2)
+			slope = Rect2(chambers[0]["c"] + Vector2(0, aside if lv % 2 == 0 else -aside), Vector2.ZERO).grow_individual(ramp_len / 2.0 + 1.5, 2.2, ramp_len / 2.0 + 1.5, 2.2)
 		_drip(o, scene, y, chambers, halls, lanes, [slope, well.grow_individual(1.0, 1.0, 2.8, 1.0) if well.has_area() and lv > 0 else Rect2()], stairs_up, lv)
 		if stairs_up:
-			var c0: Vector2 = chambers[0]["c"]
+			var c0: Vector2 = chambers[0]["c"] + Vector2(0, aside if lv % 2 == 0 else -aside)
 			var a := c0 + Vector2(-ramp_len / 2.0, 0)
 			var b := c0 + Vector2(ramp_len / 2.0, 0)
 			scene["ramps"].append({"a": [snappedf(a.x, 0.01), snappedf(a.y, 0.01)], "b": [snappedf(b.x, 0.01), snappedf(b.y, 0.01)],
 				"w": 2.0, "y0": y, "y1": snappedf(y + gap, 0.05), "k": "ramp", "s": 0})
-			start_c = c0
+			start_c = chambers[0]["c"]
 			start_r = chambers[0]["r"]
 			start_pts = chambers[0]["pts"]
 			well = Rect2(a.x - 0.3, a.y - 1.25, (b.x - 0.8) - (a.x - 0.3), 2.5)

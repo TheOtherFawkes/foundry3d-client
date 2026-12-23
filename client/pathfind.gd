@@ -340,8 +340,24 @@ func _sources(list: Array) -> Array:
 		var b: Vector2 = r["b"]
 		var low := a if float(r["y0"]) < float(r["y1"]) else b
 		var j := list.find(_level_at(Vector3(low.x, minf(r["y0"], r["y1"]), low.y)))
-		if j >= 0:
-			out[j][1].append(_ring(SceneView.Rooms.circle(a, b)) if r["k"] == "spiral" else _box(a, b, float(r["w"]) / 2.0, 0.0))
+		if j < 0:
+			continue
+		# (floating ones are open below from where there is head room)
+		var part := 1.0
+		if not r["fill"]:
+			part = minf(1.0, (SceneView.HEAD_ROOM + SceneView.Stairs.UNDER) / absf(float(r["y1"]) - float(r["y0"])))
+		if r["k"] != "spiral":
+			out[j][1].append(_box(low, low.lerp(b if low == a else a, part), float(r["w"]) / 2.0, 0.0))
+		elif part >= 1.0:
+			out[j][1].append(_ring(SceneView.Rooms.circle(a, b)))
+		else:
+			var turn := part * TAU * (1.0 if low == a else -1.0)
+			var sector := PackedVector2Array([a])
+			for i in 25:
+				sector.append(a + (b - a).rotated(turn * i / 24.0))
+			out[j][1].append(_ring(sector))
+			var post := (b - a).normalized() * SceneView.Stairs.post(a.distance_to(b))
+			out[j][1].append(_ring(SceneView.Rooms.circle(a, a + post)))
 	return out
 
 

@@ -57,7 +57,7 @@ The GM has two modes, switched at the top left or with Tab. **Scene** is the map
 
 **Camera:** WASD moves (forward is where the camera faces; hold **Shift** to go faster), the wheel zooms, and dragging with the **middle** mouse button turns and tilts the view.
 
-- **Structure tools:** Room (Rectangle, Circle or Polygon; Add or Cut), Walls, Doors / Windows, Stairs (straight, spiral, ramp), Roof (Fill: click a room; Tile: brush squares), Floor (Tile, fill a walled area, or fill empty ground), Terrain.
+- **Structure tools:** Room (Rectangle, Circle or Polygon; Add or Cut), Walls, Doors / Windows, Stairs (straight, spiral, ramp; each filled or floating), Roof (Fill: click a room; Tile: brush squares), Floor (Tile, fill a walled area, or fill empty ground), Terrain.
 - **Select:** click anything you built: a wall section, a room's floor, a wall end, an object, light, sound, door, stairs, sticker or effect (Shift adds; drag empty ground to box-select). Drag moves, R turns, Delete removes, Ctrl+G groups. Everything else about it is in the Selection window.
 - **Undo:** Ctrl+Z undoes the last change to the map; Ctrl+Y or Ctrl+Shift+Z redoes.
 
@@ -87,7 +87,7 @@ Pick an object with **Select** and give it a name in the Selection window. Scrip
 
 - **Door:** the **Doors / Windows** tool: pick Door type (Doorway, Door, Hidden door), tick Locked, give it a Name for scripts, then click a wall. To change or open a door, click it: the Selection window has its settings and **Open / close it now**. Players press **E** near a door; locked ones say "It's locked." Hidden doors look like wall and show no hint.
 - **Wall sections:** pick one with Select (Shift adds). Selection sets its type (window, glass, force field, phantom = walk-through, invisible, opening) and what each side looks like. With the **Surfaces** tool, click a wall face.
-- **Level:** the number on the bottom line. New rooms, walls, doors and objects go on this level; "Hide above" lets you look inside. **Stairs:** drag from bottom to top, set Width and "Stairs rise by". Open the upper room's wall where the stairs arrive (a doorway or an opening).
+- **Level:** the number on the bottom line. New rooms, walls, doors and objects go on this level; "Hide above" lets you look inside. **Stairs:** drag from bottom to top, set Width, "Stairs rise by" and Body: **Filled** is solid down to the floor, **Floating** is only the steps or the slope and what carries them, and characters can walk under it where there is room. Selection changes the Body of stairs that are there. Open the upper room's wall where the stairs arrive (a doorway or an opening).
 
 ## Foundry content (DM)
 

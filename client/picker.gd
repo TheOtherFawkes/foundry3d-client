@@ -701,7 +701,7 @@ func _wall_of(hit: Dictionary) -> int:
 		return -1
 	var p: Vector3 = hit["position"]
 	var flat: bool = hit["normal"].y > 0.6
-	if flat and _ramp_at(p, true) >= 0:
+	if (hit["node"] as Node).has_meta("ramp") or flat and _ramp_at(p, true) >= 0:
 		return -1
 	var i := _part_at(p)
 	if i >= 0 and flat and p.y < float(view.wall_parts[i]["y"]) + 0.15:
@@ -709,9 +709,12 @@ func _wall_of(hit: Dictionary) -> int:
 	return i
 
 
+# The walkable-only ramp at a point (drawn ones know themselves: meta "ramp").
 func _ramp_at(p: Vector3, top: bool) -> int:
 	for i in range(view.ramps.size() - 1, -1, -1):
 		var r: Dictionary = view.ramps[i]
+		if not r.get("h", false):
+			continue
 		if p.y < minf(r["y0"], r["y1"]) - 0.05 or p.y > maxf(r["y0"], r["y1"]) + 0.05:
 			continue
 		var g := Vector2(p.x, p.z)
@@ -774,7 +777,7 @@ func _surface_entries(from: Vector3, dir: Vector3, hit: Dictionary) -> Array:
 		while n != null and not n.has_meta("lvl"):
 			n = n.get_parent()
 		y = float(n.get_meta("lvl")) if n != null else 0.0
-		var mi := -1 if roof else _ramp_at(p, false)
+		var mi: int = -1 if roof else (hit["node"] as Node).get_meta("ramp", _ramp_at(p, false))
 		if mi >= 0:
 			out.append({"t": "ramp", "i": mi})
 			return out

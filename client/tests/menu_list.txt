@@ -161,6 +161,7 @@ Tool settings | OptionButton | A click | Scene, tool Roof; Scene, tool Floor; Pl
 Tool settings | OptionButton | Add | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | OptionButton | Attitude | Play, tool Creature
 Tool settings | OptionButton | Base | Scene, tool Walls, type 2
+Tool settings | OptionButton | Body | Scene, tool Stairs
 Tool settings | OptionButton | Corners | Scene, tool Walls, type 2
 Tool settings | OptionButton | Cut a hole removes floor and walls where you draw (for pilla | Scene, tool Room
 Tool settings | OptionButton | Door frame | Scene, tool Doors / Windows

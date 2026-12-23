@@ -1932,6 +1932,9 @@ func _inspect_ramp(add: Callable, i: int) -> void:
 	add.call("Type", TYPE_INT, func(): return maxi(0, SceneView.RAMP_KINDS.find(it.call()["k"])), func(v):
 		it.call()["k"] = SceneView.RAMP_KINDS[int(v)]
 		view.request_rebuild(), "Spiral stairs turn once around their centre.", PROPERTY_HINT_ENUM, _inspect_enum(["Ramp", "Straight stairs", "Spiral stairs"]))
+	add.call("Body", TYPE_INT, func(): return 0 if it.call()["fill"] else 1, func(v):
+		it.call()["fill"] = int(v) == 0
+		view.request_rebuild(), "Filled: solid down to the floor. Floating: only the steps or the slope and what carries them; characters can walk under it where there is room.", PROPERTY_HINT_ENUM, _inspect_enum(["Filled", "Floating"]))
 	var put := func(k: String, q: Vector2, y: float) -> void:
 		q = SceneView.Rooms.snap(q)
 		if q.distance_to(it.call()["b" if k == "a" else "a"]) < 0.05:

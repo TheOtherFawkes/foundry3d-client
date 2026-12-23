@@ -81,6 +81,8 @@ var door_name: LineEdit
 var level_spin: SpinBox         # the level being built on (height in metres; on the bottom line)
 var hide_above: Button          # the bottom line's Hide above
 var ramp_kind: OptionButton
+var ramp_body: OptionButton
+var ramp_floats := [false, true, false]  # the body last chosen for each kind: floating or not
 var ramp_width: SpinBox
 var ramp_climb: SpinBox
 var ramp_from = null            # Vector2 where a ramp drag began
@@ -174,10 +176,18 @@ func _build_tool_parts() -> void:
 	row = _row(parts["stairs"], "Kind")
 	ramp_kind = _options(row, ["Straight", "Spiral", "Ramp"])
 	ramp_kind.tooltip_text = "Straight or spiral stairs, or a smooth ramp."
-	ramp_kind.item_selected.connect(func(_i): dm._set_tool("stairs"))
+	ramp_kind.item_selected.connect(func(i):
+		ramp_body.select(int(ramp_floats[i]))
+		dm._set_tool("stairs"))
 	width_row = _row(row, "Width")
 	ramp_width = _spin(width_row, 0.01, 8.0, 0.5, 1.5)
 	ramp_width.tooltip_text = "In metres. Spiral stairs are as wide as you drag."
+	row = _row(parts["stairs"], "Body")
+	ramp_body = _options(row, ["Filled", "Floating"])
+	ramp_body.tooltip_text = "Filled: solid down to the floor.\nFloating: only the steps or the slope and what carries them; characters can walk under it where there is room."
+	ramp_body.item_selected.connect(func(i):
+		ramp_floats[ramp_kind.selected] = i == 1
+		dm._set_tool("stairs"))
 	row = _row(parts["stairs"], "Stairs rise by (m)")
 	ramp_climb = _spin(row, -SceneView.MAX_LEVEL, SceneView.MAX_LEVEL, 0.25, 3.0)
 	ramp_climb.tooltip_text = "How far up the stairs go from the build height (minus goes down)."
@@ -913,7 +923,7 @@ func release(tool: String, p: Vector3) -> void:
 		var to := _snap(p)
 		var lv := view.edit_level
 		if view.add_ramp(ramp_from, to, ramp_width.value, lv, clampf(lv + ramp_climb.value, 0.0, SceneView.MAX_LEVEL),
-				["stairs", "spiral", "ramp"][clampi(ramp_kind.selected, 0, 2)], dm._new_spec("floor")):
+				["stairs", "spiral", "ramp"][clampi(ramp_kind.selected, 0, 2)], dm._new_spec("floor"), true, ramp_body.selected == 0):
 			dm._status("%s added." % ramp_kind.get_item_text(ramp_kind.selected))
 		ramp_from = null
 		outline.visible = false
@@ -1803,7 +1813,7 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 		view.pieces.append(np)
 	for v in data["ramps"]:
 		var spec: Dictionary = (v["s"] as Dictionary).duplicate(true)
-		if not view.add_ramp(move.call(v["a"]), move.call(v["b"]), float(v["w"]), lv.call(v["y0"]), lv.call(v["y1"]), str(v["k"]), spec, false):
+		if not view.add_ramp(move.call(v["a"]), move.call(v["b"]), float(v["w"]), lv.call(v["y0"]), lv.call(v["y1"]), str(v["k"]), spec, false, v["fill"]):
 			skipped += 1
 			continue
 		if v.get("h", false):
