@@ -1446,7 +1446,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				if bool(msg.get("changed", false)):
 					dm.stats_changed()
 		"enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result",\
-				"texture-list", "asset-saved", "music-list", "music-changed", "music-added":
+				"looks", "texture-list", "asset-saved", "music-list", "music-changed", "music-added":
 			if str(msg.get("kind", "")) == "picture":
 				pictures.uploader.on_saved(msg)
 			elif is_dm and str(msg.get("for", "")) == "sheet":
@@ -2767,7 +2767,12 @@ func _update_enemies(list: Array) -> void:
 		en["rot"] = float(e.get("rot", 0.0))
 		en["hp"] = int(e.get("hp", 0))
 		en["max_hp"] = int(e.get("maxHp", 0))
+		en["drawn"] = bool(e.get("dr", false))
 		var lk := str(e.get("lk", ""))
+		if str(e.get("model", "")) != en["model"]:  # it drew another look
+			en["model"] = str(e.get("model", ""))
+			if lk == "" and str(en.get("lk", "")) == "" and not npc_edit.has(id):
+				_own_model(en)
 		if lk != str(en.get("lk", "")) and not npc_edit.has(id):
 			if lk == "":
 				_own_model(en)

@@ -9,6 +9,7 @@ const path = require("path");
 const F = require("./foundry.js");
 const Stats = require("./stats.js");
 const Bodies = require("./bodies.js");
+const Looks = require("./looks.js");
 const T = require("./triggers.js");
 const Mac = require("./macros.js");
 const Imp = require("./sheet_import.js");
@@ -1210,11 +1211,45 @@ function cleanScene(scene) {
 // A fight goes on without them until the GM (or TURNS START WITH) puts them in.
 async function placeEnemies(list) {
   // (spawned: true marks those of a script, which Reset all triggers takes away again)
+  const own = [...new Set(list.map((e) => e.type))].filter((t) => ENEMY_TYPES[t]);
+  if (own.length) await contentLocked(() => foundry(F.kindActors, { types: Object.fromEntries(own.map((t) => [t, ENEMY_TYPES[t]])) }));
+  // draw: with a look of their kind's list; without one that fits, as they are.
+  const kinds = [...new Set(list.filter((e) => e.draw).map((e) => e.type))];
+  const looks = kinds.length ? await foundry(Looks.read, { kinds }) : [];
+  for (const e of list) {
+    const one = e.draw && Looks.pick(Looks.parse(looks[kinds.indexOf(e.type)]?.looks));
+    if (one) Object.assign(e, drawn(one));
+  }
   const newIds = (await contentLocked(() => foundry(F.enemyPlace, { sceneId: syncSceneId, list, types: ENEMY_TYPES }))) || [];
   newIds.forEach((id, i) => list[i] && zoneUpdate(stateNow(list[i].scene), enemyKey(id), list[i].x, list[i].z, null));
   await broadcastPositions();
   return newIds;
 }
+
+// An entry of a kind's list (looks.js) as a token has it.
+const drawn = (one) => {
+  const look = one.look && cleanLook(one.look);
+  return { model: cleanModel(one.model), look: look ? JSON.stringify(look) : "", drawn: true };
+};
+
+// Tells a GM the looks of a kind: who = as they asked, { type }, { ref } or { id } of a placed one.
+async function sendLooks(to, who, change) {
+  const type = String(who?.type || ""), ref = cleanRef(who?.ref);
+  if (change && ENEMY_TYPES[type]) await contentLocked(() => foundry(F.kindActors, { types: { [type]: ENEMY_TYPES[type] } }));
+  // (a compendium's creature comes into the world with its first look)
+  const kind = change && ref ? "actor:" + (await contentLocked(() => foundry(F.contentEnemy, ref))).id
+    : ref || (who?.id ? { token: String(who.id) } : type);
+  const actor = (await foundry(Looks.read, { sceneId: syncSceneId, kinds: [kind] }))[0];
+  let o = Looks.parse(actor?.looks);
+  if (change) {
+    if (!actor) throw new Error("That creature is no longer in Foundry.");
+    o = Looks.changed(o, { ...change, model: cleanModel(change.model), look: change.look ? cleanLook(change.look) : null, name: cleanText(change.name, 60) });
+    await foundry(Looks.write, { actorId: actor.actorId, looks: JSON.stringify(o) });
+  }
+  const parts = Bodies.parts(o.list, MAX_MESSAGE);
+  parts.forEach((list, i) => send({ to, type: "looks", who, name: actor?.name || "", draw: o.draw, list, first: i === 0, last: i === parts.length - 1 }));
+}
+let looksLock = Promise.resolve(); // changes one after another
 
 // Takes creatures out of the game (ids null = all of that scene).
 async function removeEnemies(ids, sceneName) {
@@ -2948,6 +2983,7 @@ async function handle(from, msg) {
             model: cleanModel(e?.model),
             attitude: ["enemy", "neutral", "friendly"].includes(e?.attitude) ? e.attitude : "",
             look: e?.look && cleanLook(e.look) ? JSON.stringify(cleanLook(e.look)) : "",
+            draw: !!e?.draw,
             x: Math.round(Number(e?.x) * 100) / 100,
             z: Math.round(Number(e?.z) * 100) / 100,
             rot: Math.round((Number(e?.rot) || 0) * 100) / 100,
@@ -3152,6 +3188,35 @@ async function handle(from, msg) {
         if (msg.look && !look) throw new Error("That look is damaged.");
         await foundry(F.enemySetLook, { sceneId: syncSceneId, id: String(msg.id || ""), look });
         await broadcastPositions();
+        break;
+      }
+      case "looks-get": {
+        requireDm(from);
+        await sendLooks(from, msg.who);
+        break;
+      }
+      case "looks-change": {
+        requireDm(from);
+        const run = looksLock.then(() => sendLooks(from, msg.who, msg.change || {}));
+        looksLock = run.catch(() => {});
+        await run;
+        break;
+      }
+      case "enemy-draw": {
+        // Another look from their kinds' lists for these.
+        requireDm(from);
+        const ids = (Array.isArray(msg.ids) ? msg.ids : []).map(String);
+        const now = await foundry(Looks.tokens, { sceneId: syncSceneId, ids });
+        const kinds = await foundry(Looks.read, { sceneId: syncSceneId, kinds: now.map((t) => ({ token: t.id })) });
+        const set = [], none = new Set();
+        now.forEach((t, i) => {
+          const one = Looks.pick(Looks.parse(kinds[i]?.looks), t);
+          if (one) set.push({ id: t.id, ...drawn(one) });
+          else none.add(kinds[i]?.name || t.name);
+        });
+        if (set.length) await foundry(Looks.tokens, { sceneId: syncSceneId, set });
+        await broadcastPositions();
+        if (none.size) throw new Error(`No looks to draw from for ${[...none].join(", ")}: make a list with "Looks of its kind...".`);
         break;
       }
       case "enemy-looks-get": {
@@ -4917,7 +4982,7 @@ async function runAction(a, ctx) {
         const ang = (i / Math.max(1, a.count - 1)) * Math.PI * 2;
         const r = i === 0 ? 0 : 1 + Math.floor((i - 1) / 8) * 0.8;
         list.push({ type, x: Math.round((at.x + Math.cos(ang) * r) * 100) / 100, z: Math.round((at.z + Math.sin(ang) * r) * 100) / 100,
-          rot: 0, y, scene: sc.name, spawned: true });
+          rot: 0, y, scene: sc.name, spawned: true, draw: true });
       }
       await placeEnemies(list);
       break;

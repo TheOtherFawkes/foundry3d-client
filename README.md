@@ -92,6 +92,7 @@ Pick an object with **Select** and give it a name in the Selection window. Scrip
 ## Foundry content (DM)
 
 In Play mode the **Library** lists creatures (the game's own kinds, your Foundry world and its compendiums) and items; search by name.
+- **Many looks for one kind of creature:** **Its looks...** (Creature tool) or **Looks of its kind...** (Selection) opens a list with any number of models, objects and flat pictures, and how often each comes up. Every new creature of that kind draws one and keeps it, also with Place at random, Duplicate and scripts. **New ones look like** chooses only 3D, only 2D, or both mixed. **Random look** (Selection) draws again for the picked ones; **Change look...** sets one by hand.
 - **Creatures:** pick one, then click the map with the **Creature** tool (Esc stops). Tool settings has what it looks like (**3D model**, **Flat picture** or **Object**), the attitude, "Change its look after placing" and **Place at random** for many at once. **New creature...** makes one of your own. Compendium creatures are copied into the world's "3D Enemies" folder once.
 - **Items:** pick one, then click the map with the **Item** tool to lay it in the scene; players walk up and press **E** to take it. **Give** puts it straight into a player's equipment. **New item...** makes one in Foundry ("3D Items" folder).
 

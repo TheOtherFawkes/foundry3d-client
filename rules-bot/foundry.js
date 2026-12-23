@@ -287,6 +287,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       // (The body of a player's character, bodies.js: dead by the rules, and its look has its height.)
       dead: f.body && (rule || !t.actor) ? !t.actor || rule({ actor: t.actor })?.state === "dead" : Number(t.actor?.system?.hp?.max ?? 0) > 0 && hp <= 0,
       ...(f.body ? { body: 1 } : {}),
+      ...(f.drawn ? { dr: 1 } : {}), // its look came from its kind's list (looks.js)
       h: (!f.body && Number(t.actor?.getFlag("foundry3d", "height"))) || 50,
       lt: lightOf(t, scene),
     });
@@ -759,6 +760,22 @@ async function syncScene({ sceneName }) {
 // the sync scene, so each has its own HP. Token flags: foundry3d.enemy = true,
 // .type (kind id), .scene (the 3D scene it belongs to) and .rot (facing).
 
+// The actors of the game's own creature kinds, made the first time they are needed.
+async function kindActors({ types }) {
+  let folder = game.folders.find((f) => f.type === "Actor" && f.name === "3D Enemies");
+  for (const [kind, def] of Object.entries(types)) {
+    if (game.actors.find((a) => a.type === "creature" && a.getFlag("foundry3d", "enemyType") === kind)) continue;
+    if (!folder) folder = await Folder.create({ name: "3D Enemies", type: "Actor" });
+    await Actor.create({
+      name: def.name,
+      type: "creature",
+      folder: folder.id,
+      flags: { foundry3d: { enemyType: kind } },
+      system: { hp: { value: def.hp, max: def.hp }, armor: def.armor, attack: def.attack, morale: def.morale },
+    });
+  }
+}
+
 async function enemyPlace({ sceneId, list, types }) {
   const scene = game.scenes.get(sceneId);
   if (!scene) throw new Error("The sync scene is missing in Foundry.");
@@ -766,9 +783,6 @@ async function enemyPlace({ sceneId, list, types }) {
   const d = scene.dimensions;
   const originX = d.sceneX + d.sceneWidth / 2;
   const originY = d.sceneY + d.sceneHeight / 2;
-
-  let folder = game.folders.find((f) => f.type === "Actor" && f.name === "3D Enemies");
-  if (!folder) folder = await Folder.create({ name: "3D Enemies", type: "Actor" });
 
   // Highest number used so far for each kind, so names stay unique.
   const used = {};
@@ -785,30 +799,16 @@ async function enemyPlace({ sceneId, list, types }) {
     const ref = /^actor:([A-Za-z0-9]{16})$/.exec(e.type);
     const def = types[e.type];
     if (!def && !ref) throw new Error("Unknown enemy kind: " + e.type);
-    let actor = ref
+    const actor = ref
       ? game.actors.get(ref[1])
-      : game.actors.find((a) => a.type === "creature" && a.getFlag("foundry3d", "enemyType") === e.type);
-    if (ref && !actor) throw new Error("That creature is no longer in Foundry.");
-    if (!actor) {
-      actor = await Actor.create({
-        name: def.name,
-        type: "creature",
-        folder: folder.id,
-        flags: { foundry3d: { enemyType: e.type } },
-        system: {
-          hp: { value: def.hp, max: def.hp },
-          armor: def.armor,
-          attack: def.attack,
-          morale: def.morale,
-        },
-      });
-    }
+      : game.actors.find((a) => a.type === "creature" && a.getFlag("foundry3d", "enemyType") === e.type); // (kindActors made it)
+    if (!actor) throw new Error("That creature is no longer in Foundry.");
     used[e.type] = (used[e.type] || 0) + 1;
     const td = await actor.getTokenDocument({
       name: actor.name + " " + used[e.type],
       actorLink: false,
       hidden: false,
-      flags: { foundry3d: { enemy: true, type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "", ...(e.spawned ? { spawned: true } : {}) } },
+      flags: { foundry3d: { enemy: true, type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "", ...(e.spawned ? { spawned: true } : {}), ...(e.drawn ? { drawn: true } : {}) } },
     });
     // Attitude the GM picked (else the actor's own token setting). Any actor may
     // be placed, a player's character too: the token is an unlinked copy.
@@ -990,7 +990,7 @@ async function enemySetHp({ sceneId, id, hp, max: most = null }) {
 async function enemySetLook({ sceneId, id, look }) {
   const t = game.scenes.get(sceneId)?.tokens.get(id);
   if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
-  await t.update({ "flags.foundry3d.look": look ? JSON.stringify(look) : "" });
+  await t.update({ "flags.foundry3d.look": look ? JSON.stringify(look) : "", "flags.foundry3d.drawn": false }); // the GM's own choice
   return true;
 }
 
@@ -2220,6 +2220,7 @@ module.exports = {
   importApply,
   syncScene,
   enemyPlace,
+  kindActors,
   enemyMove,
   enemiesMove,
   possessInfo,

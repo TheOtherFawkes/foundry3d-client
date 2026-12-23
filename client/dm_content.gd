@@ -46,6 +46,11 @@ var _look: OptionButton
 var _click: OptionButton       # Item tool: a click lays the item, or picks one up
 var _kind: LookKind
 var _model: OptionButton
+var _model_row: Control
+var _random: CheckBox          # new ones draw from their kind's list of looks
+var _looks_button: Button
+var _looks := {}               # the picked kind's list: {who, n}
+var open_looks: Callable       # set by dm_mode: opens the window with a kind's looks (looks_window.gd)
 var _attitude: OptionButton
 var _dress: CheckBox
 var _new_name: LineEdit
@@ -127,6 +132,15 @@ func build(box: VBoxContainer) -> void:
 func build_creature_tool(box: VBoxContainer) -> void:
 	_creature_now = _label(box, "")
 	_creature_now.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var looks_row := HFlowContainer.new()
+	box.add_child(looks_row)
+	_random = CheckBox.new()
+	_random.focus_mode = Control.FOCUS_NONE
+	_random.tooltip_text = "Each one you place draws its look from this creature's list and keeps it. Off: they get the look chosen below."
+	_random.toggled.connect(func(_on): _show_look())
+	looks_row.add_child(_random)
+	_looks_button = _button(looks_row, "Its looks...", func(): open_looks.call(_looks_who(), str(_picks["enemies"]["name"])))
+	_looks_button.tooltip_text = "Any number of looks for this kind of creature: models, objects and pictures, and how often each comes up. Scripts (SPAWN) draw from it too."
 	_kind = LookKind.new()
 	box.add_child(_kind)
 	_model = OptionButton.new()
@@ -137,7 +151,8 @@ func build_creature_tool(box: VBoxContainer) -> void:
 	_model.tooltip_text = "Which 3D model. The usual one: a built-in kind's own; the first skeleton for the others."
 	_model.add_item("The usual one")
 	_model.set_item_metadata(0, "")
-	fill_models(_model, _kind, _row(box, "Model"))
+	_model_row = _row(box, "Model")
+	fill_models(_model, _kind, _model_row)
 	_attitude = OptionButton.new()
 	_attitude.focus_mode = Control.FOCUS_NONE
 	for a in ["Enemy", "Neutral", "Friendly"]:
@@ -344,6 +359,11 @@ func picked(of := "") -> Dictionary:
 func _show_picks() -> void:
 	if _creature_now != null:
 		var c: Dictionary = _picks["enemies"]
+		if _looks.is_empty() or JSON.stringify(_looks["who"]) != JSON.stringify(_looks_who()):
+			_looks = {"who": _looks_who(), "n": 0}
+			_random.set_pressed_no_signal(true)
+			ask_looks()
+		_show_look()
 		_creature_now.text = "Pick a creature in the Library." if c.is_empty() else "Places: " + str(c["name"])
 	if _item_now != null:
 		var it: Dictionary = _picks["items"]
@@ -356,7 +376,10 @@ func creature() -> Dictionary:
 	if e.is_empty():
 		return {}
 	var out := {"attitude": ["enemy", "neutral", "friendly"][clampi(_attitude.selected, 0, 2)]}
-	var model := chosen(_model, _kind)
+	var any: bool = e["src"] == "kind" and e["id"] == ""
+	if _draws() or any:
+		out["draw"] = true  # (any of the built-in ones: those that have a list draw from it)
+	var model := chosen(_model, _kind) if not _draws() else ""
 	if e["src"] == "kind":
 		if kinds.is_empty():
 			return {}
@@ -370,7 +393,48 @@ func creature() -> Dictionary:
 
 # Object is chosen for the look, but not which.
 func look_missing() -> bool:
-	return _kind.missing()
+	return _kind.missing() and not _draws()
+
+
+# ---------------- The kind's own list of looks (looks_window.gd) ----------------
+
+# The picked creature as the rules bot takes it there; {} = none, or any of the built-in ones.
+func _looks_who() -> Dictionary:
+	var e: Dictionary = _picks["enemies"]
+	if e.is_empty() or e["id"] == "":
+		return {}
+	return {"type": e["id"]} if e["src"] == "kind" else {"ref": {"src": e["src"], "id": e["id"]}}
+
+
+func ask_looks() -> void:
+	if send.is_valid() and not _looks_who().is_empty():
+		send.call({"type": "looks-get", "who": _looks_who()})
+
+
+# The rules bot's message "looks": how many there are.
+func on_looks(msg: Dictionary) -> void:
+	if (msg.get("who") as Dictionary).has("id"):
+		ask_looks()  # (changed for a placed one: perhaps the same kind)
+		return
+	if _looks.is_empty() or JSON.stringify(msg.get("who")) != JSON.stringify(_looks["who"]):
+		return
+	if msg.get("first", false):
+		_looks["n"] = 0
+	_looks["n"] += (msg.get("list", []) as Array).size()
+	_show_look()
+
+
+func _draws() -> bool:
+	return int(_looks.get("n", 0)) > 0 and _random.button_pressed
+
+
+func _show_look() -> void:
+	var n := int(_looks.get("n", 0))
+	_random.visible = n > 0
+	_random.text = "Random look (%d in its list)" % n
+	_looks_button.disabled = _looks_who().is_empty()
+	_kind.visible = not _draws()
+	_model_row.visible = not _draws() and _kind.kind == LookKind.MODEL
 
 
 func dress() -> bool:

@@ -123,11 +123,13 @@ Selection | Button | Duplicate | Scene, picked object; Scene, picked two objects
 Selection | Button | End | Scene, picked wall section
 Selection | Button | Front | Scene, picked wall section
 Selection | Button | Group | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door
+Selection | Button | Looks of its kind... | Play, picked creature; Play, picked two creatures
 Selection | Button | Morale check | Play, picked creature; Play, picked two creatures
 Selection | Button | Open / close it now | Scene, picked door
 Selection | Button | Paint it: Stone | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section
 Selection | Button | Plain | Scene, picked two walls
 Selection | Button | Play as | Play, picked creature; Play, picked two creatures
+Selection | Button | Random look | Play, picked creature; Play, picked two creatures
 Selection | Button | Reaction | Play, picked creature; Play, picked two creatures
 Selection | Button | Rough (cave) | Scene, picked two walls
 Selection | Button | Set for all | Play, picked two creatures
@@ -153,6 +155,7 @@ Tool settings | Button | Flat picture | Play, tool Creature
 Tool settings | Button | Free place | Scene, tool Select; Scene, tool Objects; Scene, tool Objects with Scatter; Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door; Scene, window Tool settings
 Tool settings | Button | Give | Play, tool Item
 Tool settings | Button | Grass: click to take it out of the mask. | Scene, tool Smooth edges with a mask
+Tool settings | Button | Its looks... | Play, tool Creature
 Tool settings | Button | New floors | Scene, tool Room; Scene, tool Stairs; Scene, tool Floor
 Tool settings | Button | New walls | Scene, tool Room; Scene, tool Walls; Scene, tool Roof; Scene, tool Walls, type 0; Scene, tool Walls, type 1
 Tool settings | Button | New | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line

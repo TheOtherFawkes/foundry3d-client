@@ -829,3 +829,13 @@ Build order (set 2026-12-12; one step per build):
 - They lie in `foundry3d-pictures/<Foundry user id>/`; the folder is the list, no other record. Foundry can't delete files, so there is no Remove.
 - Messages: `asset-chunk` with kind "picture" from anybody; `pictures-list {source: uploads|actors|folder, dir}` -> `pictures {source, dir, list:[{p, n, d}], first, last}`. Players only ever get their own uploads.
 - The character editor is on a layer above the GM's bars and opens clear of them: the tool strip used to take the clicks on Save.
+
+### Several looks per kind of creature, drawn at random (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** any enemy a variety of art assets, one drawn at random; a toggle of 2D or 3D so they are consistent, and an override for a mix.
+- The list is on the kind's base actor, flag `foundry3d.looks` {draw: 3d|2d|both, list: [{id, w, model, look, name?}]} (`rules-bot/looks.js`). Its first look sets `draw` to its own kind. Nothing that fits = the usual look.
+- The bot draws, in `placeEnemies`, for entries with `draw`: placing, Place at random, SPAWN, duplicates of ones that drew. A new way to make creatures has to set `draw`. The result is kept on the token like any look, with the flag `drawn` (`dr` in positions), which Change look... clears.
+- Client: `looks_window.gd`, opened from the Creature tool (`dm_content.gd`: with a list, "Random look" is on and hides the choice of one look) and from Selection.
+- Messages (GM): `looks-get {who}`, `looks-change {who, change: {op: add|often|remove|draw, ..}}` -> `looks {who, name, draw, list, first, last}`, who = {type}, {ref} or {id}; `enemy-draw {ids}`.
+- The built-in kinds' actors are made by `foundry.js kindActors`, at the first placing or the first look.
+- Check: `node tools/check_looks.js` (own pictures too).

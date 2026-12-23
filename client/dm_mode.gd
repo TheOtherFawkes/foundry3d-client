@@ -62,6 +62,7 @@ const SoundMixer := preload("res://sound_mixer.gd")
 const Areas := preload("res://areas.gd")
 const TextureLook := preload("res://texture_look.gd")
 const TriggerReset := preload("res://trigger_reset.gd")
+const LooksWindow := preload("res://looks_window.gd")
 const AssetUpload := preload("res://asset_upload.gd")
 const SceneUpload := preload("res://scene_upload.gd")
 const InputActions := preload("res://input_actions.gd")
@@ -762,6 +763,10 @@ func on_message(msg: Dictionary) -> void:
 				if str(msg.get("type", "")) == "npc-created" and not npc_dialog.armed.is_empty():
 					_use_gm_tool("place")
 					_gm_status("Click the map to place %s (%s cancels)." % [str(npc_dialog.armed.get("name", "")), InputActions.key_text("cancel")])
+		"looks":
+			content.on_looks(msg)
+			if looks_window != null:
+				looks_window.on_message(msg)
 		"enemy-placed":
 			var ids = msg.get("ids", [])
 			if npc_dress == "?" and ids is Array and not ids.is_empty():
@@ -1085,6 +1090,8 @@ func _show_selection_parts() -> void:
 	creature_buttons["copy"].disabled = ids.is_empty()
 	creature_buttons["look"].disabled = ids.is_empty()
 	creature_buttons["model"].disabled = ids.is_empty()
+	creature_buttons["draw"].disabled = ids.is_empty()
+	creature_buttons["looks"].disabled = ids.is_empty()
 	creature_buttons["delete"].disabled = ids.is_empty() and not folk.any(_can_remove)
 
 
@@ -4099,6 +4106,7 @@ func _build_play_ui() -> void:
 	content.on_status = _status
 	content.on_picked = _use_gm_tool
 	content.open_npc = _open_npc_dialog
+	content.open_looks = _open_looks
 	content.build(library_parts[false])
 	tool_parts["play:select"] = _part(tool_box)
 	var part := _part(tool_box)
@@ -4199,6 +4207,14 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	creature_buttons["stats"].tooltip_text = "Everything Foundry keeps of them: hit points, abilities, armor, attack, weapons and other items. For the picked ones, or for all of their kind."
 	creature_buttons["look"] = _button(row, "Change look...", _on_edit_look)
 	creature_buttons["look"].tooltip_text = "What the picked creatures look like, in the character editor: a 3D model with outfit, colours and items, the flat picture of their Foundry avatar, or any object or animal. Saved on them for everyone."
+	creature_buttons["draw"] = _button(row, "Random look", func():
+		if _can_edit_enemies():
+			_send_here({"type": "enemy-draw", "ids": _picked_ids()}))
+	creature_buttons["draw"].tooltip_text = "Each picked creature draws another look from its kind's list (Looks of its kind...)."
+	creature_buttons["looks"] = _button(row, "Looks of its kind...", func():
+		if enemies.has(selected_id):
+			_open_looks({"id": selected_id}, str(enemies[selected_id]["name"])))
+	creature_buttons["looks"].tooltip_text = "Any number of looks for this kind of creature, from which new ones draw at random: models, objects and pictures, how often each comes up, and 3D, 2D or both."
 	creature_buttons["model"] = _button(row, "Back to model", _on_reset_look)
 	creature_buttons["model"].tooltip_text = "Drop its own look: it shows the model it was placed with again."
 	act_menu = MenuButton.new()
@@ -4234,6 +4250,32 @@ func _send_creature(msg: Dictionary) -> void:
 		_send_here(msg)
 
 
+func _picked_ids() -> Array:
+	return selection.duplicate() if not selection.is_empty() else [selected_id]
+
+
+# The list of looks of a kind of creature.
+func _open_looks(who: Dictionary, name: String) -> void:
+	if looks_window == null:
+		looks_window = LooksWindow.new()
+		looks_window.send = func(m): send.call(m)
+		looks_window.upload = func(id: String, then: Callable): Avatar.Parts.CustomModels.instance.upload(id, then)
+		looks_window.picked_look = _picked_look
+		add_child(looks_window)
+	looks_window.open(who, name)
+
+
+# The picked creature's look, as a kind's list takes it.
+func _picked_look() -> Dictionary:
+	if not enemies.has(selected_id):
+		return {}
+	var en: Dictionary = enemies[selected_id]
+	var out := {"model": str(en.get("model", "")), "name": str(en["name"])}
+	if str(en.get("lk", "")) != "" and enemy_looks.has(selected_id):
+		out["look"] = enemy_looks[selected_id]["look"]
+	return out
+
+
 # Animate: the picked ones do that move.
 func _on_act(i: int) -> void:
 	var pop := act_menu.get_popup()
@@ -4251,6 +4293,7 @@ func _on_act(i: int) -> void:
 # ---------------- Give to player: whose a character or creature is ----------------
 
 var act_menu: MenuButton
+var looks_window: LooksWindow   # "Looks of its kind..."
 var give_menu: MenuButton
 var owners: Array = []         # [{id, name, active, on}] of the picked one, from the rules bot
 
@@ -5275,7 +5318,7 @@ func _on_duplicate() -> void:
 				var ey: float = snappedf((en["node"] as Node3D).position.y, 0.05)
 				if taken.has(n) or not view.has_floor(Vector2(n.x, n.y), ey):
 					continue
-				var copy := {"type": en["kind"], "model": en.get("model", ""), "x": n.x, "z": n.y, "rot": en["rot"], "y": ey}
+				var copy := {"draw": en.get("drawn", false), "type": en["kind"], "model": en.get("model", ""), "x": n.x, "z": n.y, "rot": en["rot"], "y": ey}
 				if str(en.get("lk", "")) != "" and enemy_looks.has(selected_id):
 					copy["look"] = enemy_looks[selected_id]["look"]  # a dressed NPC keeps its clothes
 				_send_here({"type": "enemy-place", "enemies": [copy]})
