@@ -57,6 +57,8 @@ there. "Target" notes below say where a job moves a part.
   (`_build_inspect_ui`, `_build_creature_box`, `_show_selection_parts`), Combat
   and Keys; the GM hotkeys, the scene's undo stack and the GM camera.
   suspend()/resume() keep the GM view as it was while the GM plays a character.
+- `client/pathfind.gd`: the ways creatures walk (Godot's navigation). Orders are given
+  in `dm_mode.gd` (`_order_move`, `_order_attack`), scripts ask through `main.gd` `_answer_route`.
 - `client/dm_builder.gd`: the structure tools and their settings, what Selection
   shows for several picked walls or wall sections and the one-side paint buttons, the World window
   (sky, time of day, fog), and the Select tool's selection set (copy, paste,

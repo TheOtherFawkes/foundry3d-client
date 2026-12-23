@@ -467,10 +467,12 @@ function changeScene(sc, raw) {
   if (patch.doors) {
     // A lock the GM changed wins over what scripts did.
     const was = new Map((old.doors || []).map((d) => [doorKey(d[0], d[1], d[5]), !!d[3]]));
+    const before = sc.lockChanged.size;
     for (const d of scene.doors) {
       const key = doorKey(d[0], d[1], d[5]);
       if (was.has(key) && was.get(key) !== !!d[3]) sc.lockChanged.delete(key);
     }
+    if (sc.lockChanged.size !== before) send(doorStatesMessage("all", sc));
   }
   if (patch.props) {
     // An object the GM changed stands where they put it, not where a script moved it.
@@ -636,7 +638,8 @@ const PROP_KINDS = ["table", "chair", "stool", "bench", "bed", "chest", "barrel"
 const knownKinds = () => ({ enemies: Object.keys(ENEMY_TYPES), objects: PROP_KINDS });
 
 function doorStatesMessage(to, sc) {
-  return { to, type: "door-states", scene: sc.name, open: [...sc.doorOpen] };
+  // locks: what scripts locked or unlocked, unlike the scene file says
+  return { to, type: "door-states", scene: sc.name, open: [...sc.doorOpen], locks: Object.fromEntries(sc.lockChanged) };
 }
 
 // Stickers that scripts showed or hid, by name.
@@ -1180,6 +1183,11 @@ function onMessage(data) {
   if (!data || typeof data !== "object" || data.to !== "bot") return;
   const from = String(data.from || "");
   if (!from) return;
+  if (data.type === "route") {
+    const ask = routeAsks.get(String(data.req || "")); // not in the queue: a script waits for it
+    if (ask && ask.who === from) ask.done(data);
+    return;
+  }
   const own = sessions.get(from);
   if (own && own.away && data.type !== "join") {
     own.away = false; // they are here after all (a late notice of an older connection)
@@ -2798,17 +2806,13 @@ async function handle(from, msg) {
       }
       case "enemy-orders": {
         requireDm(from);
-        const orders = Array.isArray(msg.orders) ? msg.orders.slice(0, 50) : [];
+        const orders = Array.isArray(msg.orders) ? msg.orders : [];
         const sc = await stateOf(sceneOf(msg));
         const positions = await foundry(F.getPositions, {
           sceneId: syncSceneId, tokens: [], sceneTag: sc.name,
         });
         const notes = [];
-        await withTurnLock(async () => {
-          for (const o of orders) {
-            if (o && typeof o === "object") await runEnemyOrder(sc, o, positions, notes);
-          }
-        });
+        await withTurnLock(() => runEnemyOrders(sc, orders, positions, notes));
         await broadcastPositions();
         if (turnIn(sc.name)) broadcastTurn(sc.name);
         if (notes.length) console.log("Enemy orders: " + notes.join(" "));
@@ -3047,77 +3051,148 @@ async function enemyAllowance(tokenId) {
 }
 
 // ---------- Enemy orders (the DM's RTS controls) ----------
-// The DM's client finds each path (around walls and solid objects); here we check
-// it is a chain of neighbouring squares, cut it at the enemy's turn distance in
-// turn-based mode, move the token, and run any attack at the end of it.
-const MAX_ORDER_STEPS = 300;
+// The DM's client finds each way (client/pathfind.gd: around walls and solid objects,
+// through doors, up and down stairs) and sends its corners as [x, z, height]. Here it
+// is cut at the enemy's turn distance in turn-based mode, shut doors on it open as the
+// creature gets there (a locked one stops it), the tokens move, and attacks at the end
+// of a way run.
+const DOOR_REACH = 0.15; // ways lead through the middle of a door: this close to it = through it
+const ENEMY_WALK_SPEED = 4; // squares a second, as the clients' ENEMY_SPEED (main.gd)
+const DOOR_AHEAD = 0.35; // seconds a door opens before the creature is in it
 
-function cleanPath(from, path) {
+function cleanPath(path) {
   const out = [];
-  let px = Math.round(from.x), pz = Math.round(from.z);
-  for (const p of Array.isArray(path) ? path.slice(0, MAX_ORDER_STEPS) : []) {
-    if (!Array.isArray(p)) break;
-    const x = Number(p[0]), z = Number(p[1]);
-    if (!Number.isInteger(x) || !Number.isInteger(z)) break;
-    if (Math.abs(x - px) > 1 || Math.abs(z - pz) > 1 || (x === px && z === pz)) break; // not a neighbour
-    out.push([x, z]);
-    px = x;
-    pz = z;
+  for (const p of Array.isArray(path) ? path : []) {
+    const x = Number(p?.[0]), z = Number(p?.[1]), y = Number(p?.[2]);
+    if (!Array.isArray(p) || !Number.isFinite(x) || !Number.isFinite(z)) break;
+    out.push([x, z, Number.isFinite(y) ? Math.max(0, y) : 0]);
   }
   return out;
 }
 
-async function runEnemyOrder(sc, order, positions, notes) {
+// Distance from (x, z) to the segment a..b.
+function segDist(x, z, ax, az, bx, bz) {
+  const dx = bx - ax, dz = bz - az;
+  const l2 = dx * dx + dz * dz;
+  const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)) : 0;
+  return Math.hypot(x - (ax + dx * t), z - (az + dz * t));
+}
+
+// The shut doors on a way from `from` ([x, z, y]): [{ key, d, i: the point after it, at:
+// squares walked until there }].
+function doorsOn(sc, from, path) {
+  const out = [];
+  let [px, pz, py] = from, along = 0;
+  path.forEach(([qx, qz, qy], i) => {
+    const step = Math.hypot(qx - px, qz - pz);
+    for (const [key, d] of sc.doors) {
+      if (d.kind === 0 || sc.doorOpen.has(key) || out.some((o) => o.key === key)) continue;
+      if (d.y < Math.min(py, qy) - 0.6 || d.y > Math.max(py, qy) + 0.6) continue; // another level
+      if (segDist(d.x, d.z, px, pz, qx, qz) > DOOR_REACH) continue;
+      out.push({ key, d, i, at: along + Math.min(step, Math.hypot(d.x - px, d.z - pz)) });
+    }
+    along += step;
+    px = qx; pz = qz; py = qy;
+  });
+  return out.sort((a, b) => a.at - b.at);
+}
+
+// The first `far` squares of a way.
+function cutPath(from, path, far) {
+  const out = [];
+  let [px, pz, py] = from, left = far;
+  for (const [x, z, y] of path) {
+    const step = Math.hypot(x - px, z - pz);
+    if (step > left) {
+      const t = left / step;
+      if (left > 0.05) out.push([px, pz, py].map((v, i) => Math.round((v + ([x, z, y][i] - v) * t) * 100) / 100));
+      return out;
+    }
+    out.push([x, z, y]);
+    left -= step;
+    px = x; pz = z; py = y;
+  }
+  return out;
+}
+
+// Everybody sees the creature walk; doors open and triggers go off on the way.
+const doorTimers = new Map(); // enemy id -> timers of the doors on its way
+function walkEnemy(sc, id, from, path, speed) {
+  (doorTimers.get(id) || []).forEach(clearTimeout); // it goes another way now
+  send({ to: "all", type: "enemy-path", scene: sc.name, id, points: path, speed });
+  doorTimers.set(id, doorsOn(sc, from, path).filter((o) => !o.d.lock).map((o) => setTimeout(() => {
+    const d = sc.doors.get(o.key);
+    if (d && !d.lock && !sc.doorOpen.has(o.key)) setDoor(sc, o.key, true);
+  }, Math.max(0, o.at / speed - DOOR_AHEAD) * 1000)));
+}
+
+// What an order comes to: { path, from, end, spent, short } or null (then notes say why).
+function planOrder(sc, order, positions, notes) {
   const id = String(order.id || "");
   const turn = turnFor(sc.name, id); // one that isn't in the fight goes where it likes
   const e = positions.enemies.find((en) => en.id === id);
-  if (!e) { notes.push("That creature isn't in this scene."); return; }
-  if (e.dead) { notes.push(e.name + " is dead."); return; }
+  if (!e) { notes.push("That creature isn't in this scene."); return null; }
+  if (e.dead) { notes.push(e.name + " is dead."); return null; }
   if (turn && !(turn.enemy && turn.enemy.id === id)) {
     notes.push("It isn't " + e.name + "'s turn.");
-    return;
+    return null;
   }
-  let path = cleanPath(e, order.path);
-  if (!path.length && !order.attack) {
-    notes.push(e.name + " got no usable path (it must start next to its square).");
-    return;
+  // From where the DM sees it: it may still be on its way somewhere.
+  const from = cleanPath([order.from])[0] || [e.x, e.z, e.y || 0];
+  let path = cleanPath(order.path);
+  if (!path.length && !order.attack) { notes.push(e.name + " got no usable way."); return null; }
+  let short = false;
+  const locked = doorsOn(sc, from, path).find((o) => o.d.lock);
+  if (locked) {
+    notes.push(e.name + " stopped at a locked door" + (locked.d.name ? ' ("' + locked.d.name + '").' : "."));
+    path = path.slice(0, locked.i);
+    short = true;
   }
-  const wanted = path.length;
+  const length = (p) => p.reduce((sum, q, i) => sum + Math.hypot(q[0] - (i ? p[i - 1] : from)[0], q[1] - (i ? p[i - 1] : from)[1]), 0);
   let spent = 0;
   if (turn && turn.enemy) {
-    // Pay for each step (diagonals cost more) until the turn's distance runs out.
-    let left = turn.enemy.allowance - turn.enemy.moved;
-    let px = Math.round(e.x), pz = Math.round(e.z), n = 0;
-    for (const [x, z] of path) {
-      const cost = Math.hypot(x - px, z - pz);
-      if (cost > left + 0.01) break;
-      left -= cost;
-      px = x; pz = z; n++;
+    const left = turn.enemy.allowance - turn.enemy.moved;
+    if (length(path) > left + 0.01) {
+      path = cutPath(from, path, left);
+      notes.push(e.name + " stopped: no movement left this turn.");
+      short = true;
     }
-    spent = turn.enemy.allowance - turn.enemy.moved - left;
-    if (n < path.length) notes.push(e.name + " stopped: no movement left this turn.");
-    path = path.slice(0, n);
+    spent = length(path);
   }
-  let x = Math.round(e.x), z = Math.round(e.z), rot = Number(e.rot) || 0;
-  if (path.length) {
-    const last = path[path.length - 1];
-    const prev = path.length > 1 ? path[path.length - 2] : [x, z];
-    rot = Math.atan2(-(last[0] - prev[0]), -(last[1] - prev[1]));
-    [x, z] = last;
-    try {
-      await foundry(F.enemyMove, { sceneId: syncSceneId, id, x, z, rot });
-    } catch (err) {
-      notes.push(e.name + " couldn't move: " + err.message);
-      return;
+  const at = path.length ? path[path.length - 1] : [e.x, e.z, e.y || 0];
+  const prev = path.length > 1 ? path[path.length - 2] : from;
+  const rot = path.length ? Math.round(Math.atan2(-(at[0] - prev[0]), -(at[1] - prev[1])) * 100) / 100 : Number(e.rot) || 0;
+  return { id, e, order, turn, from, path, at, rot, spent, short };
+}
+
+async function runEnemyOrders(sc, orders, positions, notes) {
+  const plans = orders.map((o) => (o && typeof o === "object" ? planOrder(sc, o, positions, notes) : null)).filter(Boolean);
+  const walks = plans.filter((p) => p.path.length);
+  if (walks.length) {
+    const gone = await foundry(F.enemiesMove, {
+      sceneId: syncSceneId, list: walks.map((p) => ({ id: p.id, x: p.at[0], z: p.at[1], y: p.at[2], rot: p.rot })),
+    });
+    for (const p of walks) {
+      if (gone.includes(p.id)) { notes.push(p.e.name + " no longer exists."); p.gone = true; continue; }
+      if (p.turn && p.turn.enemy) p.turn.enemy.moved += p.spent; // paid once the move worked
+      walkEnemy(sc, p.id, p.from, p.path, ENEMY_WALK_SPEED);
+      // Trigger zones go by square: count every square the way passes.
+      let [zx, zz] = p.from;
+      for (const [x, z] of p.path) {
+        const n = Math.max(1, Math.ceil(Math.hypot(x - zx, z - zz) / 0.25));
+        for (let k = 1; k <= n; k++) {
+          zoneUpdate(sc, enemyKey(p.id), zx + ((x - zx) * k) / n, zz + ((z - zz) * k) / n, { kind: "enemy", id: p.id, name: null });
+        }
+        zx = x; zz = z;
+      }
     }
-    if (turn && turn.enemy && spent) turn.enemy.moved += spent; // paid once the move worked
-    send({ to: "all", type: "enemy-path", scene: sc.name, id, points: path });
-    for (const [px, pz] of path) zoneUpdate(sc, enemyKey(id), px, pz, { kind: "enemy", id, name: null });
   }
-  if (order.attack && path.length < wanted) {
-    // Stopped short: what was measured for the end of the way doesn't hold here.
-    notes.push(e.name + " didn't get there, so no attack yet.");
-  } else if (order.attack) await enemyAttack(sc, id, e.name, { x, z }, String(order.attack), notes, order.light);
+  for (const p of plans) {
+    if (!p.order.attack || p.gone) continue;
+    // Stopped short: what was measured for the end of the way doesn't hold there.
+    if (p.short) notes.push(p.e.name + " didn't get there, so no attack yet.");
+    else await enemyAttack(sc, p.id, p.e.name, { x: p.at[0], z: p.at[1] }, String(p.order.attack), notes, p.order.light);
+  }
 }
 
 async function enemyAttack(sc, id, name, at, targetUserId, notes, rawLight, by) {
@@ -3843,6 +3918,7 @@ async function runAction(a, ctx) {
         if (a.op === "door-lock" || a.op === "door-unlock") {
           d.lock = a.op === "door-lock";
           sc.lockChanged.set(key, d.lock);
+          send(doorStatesMessage("all", sc));
         } else {
           setDoor(sc, key, a.op === "door-open" ? true : a.op === "door-close" ? false : !sc.doorOpen.has(key));
         }
@@ -3914,6 +3990,31 @@ async function runAction(a, ctx) {
 // ---------- Scripted movement (MOVE, PATROL, HALT) ----------
 // Named objects glide (clients animate "prop-move"); named enemies/NPCs walk
 // (their Foundry token moves, clients replay "enemy-path"). One mover per name.
+// The clients know the walls, so one that shows the scene finds the way: a GM's,
+// else a player's. While nobody shows the scene, creatures wait.
+const routeAsks = new Map(); // request id -> { who, done }
+let routeCount = 0;
+const ROUTE_WAIT = 20000; // ms: a client still loading the scene answers when it is done
+
+function askRoute(sc, id, x, z) {
+  const who = [...dms].find(([, d]) => d.view === sc.name)?.[0]
+    || [...sessions].find(([key, s]) => s.scene === sc.name && !s.extra && !isAway(key))?.[0];
+  if (!who) return Promise.resolve(null);
+  const req = "r" + ++routeCount;
+  return new Promise((resolve) => {
+    const done = (msg) => {
+      clearTimeout(timer);
+      routeAsks.delete(req);
+      const from = msg && cleanPath([msg.start])[0];
+      if (msg && msg.dead) resolve({ dead: true });
+      else resolve(from ? { from, path: cleanPath(msg.points) } : null);
+    };
+    const timer = setTimeout(done, ROUTE_WAIT, null);
+    routeAsks.set(req, { who, done });
+    send({ to: who, type: "route-get", scene: sc.name, req, id, x, z });
+  });
+}
+
 function stopMovers(sc) {
   sc.moverGen++;
   sc.movers.clear();
@@ -3949,14 +4050,37 @@ async function startMover(sc, a) {
     const pts = a.points;
     while (alive()) {
       const [tx, tz] = pts[i];
-      const dur = Math.max(0.1, Math.hypot(tx - x, tz - z) / a.speed);
+      let dur = Math.max(0.1, Math.hypot(tx - x, tz - z) / a.speed);
       const rot = Math.round(Math.atan2(-(tx - x), -(tz - z)) * 100) / 100;
       if (target.kind === "prop") {
         sc.propPos.set(key, [target.name, tx, tz, rot]);
         send({ to: "all", type: "prop-move", scene: sc.name, name: target.name, x: tx, z: tz, rot, dur: Math.round(dur * 100) / 100 });
       } else {
-        await foundry(F.enemyMove, { sceneId: syncSceneId, id: target.id, x: tx, z: tz, rot });
-        send({ to: "all", type: "enemy-path", scene: sc.name, id: target.id, points: [[tx, tz]] });
+        const way = a.straight ? null : await askRoute(sc, target.id, tx, tz);
+        if (!alive() || (way && way.dead)) break; // the dead walk nowhere
+        if (!way && !a.straight) { // nobody there, or they left before they answered
+          await sleep(1);
+          if (!(await findMovable(sc, a.name))) break; // removed meanwhile
+          continue;
+        }
+        if (way) {
+          const locked = doorsOn(sc, way.from, way.path).find((o) => o.d.lock);
+          if (locked) way.path = way.path.slice(0, locked.i);
+          let [px, pz] = way.from, far = 0, face = rot;
+          for (const [qx, qz] of way.path) {
+            far += Math.hypot(qx - px, qz - pz);
+            face = Math.round(Math.atan2(-(qx - px), -(qz - pz)) * 100) / 100;
+            px = qx; pz = qz;
+          }
+          dur = Math.max(0.5, far / a.speed);
+          if (way.path.length) {
+            await foundry(F.enemyMove, { sceneId: syncSceneId, id: target.id, x: px, z: pz, rot: face, y: way.path[way.path.length - 1][2] });
+            walkEnemy(sc, target.id, way.from, way.path, a.speed);
+          }
+        } else {
+          await foundry(F.enemyMove, { sceneId: syncSceneId, id: target.id, x: tx, z: tz, rot });
+          send({ to: "all", type: "enemy-path", scene: sc.name, id: target.id, points: [[tx, tz]], speed: a.speed });
+        }
       }
       x = tx; z = tz;
       await sleep(dur);

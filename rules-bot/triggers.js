@@ -27,9 +27,11 @@
 //          GIVE "Item name" [COUNT n]                      to the player who set it off
 // More conditions: IF open "Door", IF locked "Door"
 // Scripted movement (objects the DM named with the Object tool, or enemies/NPCs by name):
-//          MOVE "Name" TO x z [SPEED s]                 walk there once (s squares a second, default 1.5)
-//          PATROL "Name" x z, x z[, x z ...] [SPEED s] [PINGPONG] [WAIT seconds]
+//          MOVE "Name" TO x z [SPEED s] [STRAIGHT]      walk there once (s squares a second, default 1.5)
+//          PATROL "Name" x z, x z[, x z ...] [SPEED s] [PINGPONG] [WAIT seconds] [STRAIGHT]
 //                                                       walk the points over and over (PINGPONG: back and forth)
+//          Creatures find their way round walls and through doors that aren't locked;
+//          with STRAIGHT they go straight on through everything (ghosts), as objects do.
 //          HALT "Name"                                  stop it where it is
 // WHEN scene STARTS runs when the DM shows the scene (needs no painted zone):
 // the place to start patrols.
@@ -200,16 +202,21 @@ function parseAction(op, w) {
       return out;
     }
     case "move": {
-      // MOVE "Name" TO x z [SPEED s]
-      if (!w[1] || !w[1].quoted || low(2) !== "to") throw new Error('Write MOVE "Name" TO x z [SPEED s].');
+      // MOVE "Name" TO x z [SPEED s] [STRAIGHT]
+      const how = 'Write MOVE "Name" TO x z [SPEED s] [STRAIGHT].';
+      if (!w[1] || !w[1].quoted || low(2) !== "to") throw new Error(how);
       const out = { op, name: w[1].text, points: [[num(a(3), -1e9, 1e9, "X"), num(a(4), -1e9, 1e9, "Z")]], speed: 1.5 };
-      if (low(5) === "speed") out.speed = num(a(6), 0.01, 1000, "The speed");
-      else if (w.length > 5) throw new Error('Write MOVE "Name" TO x z [SPEED s].');
+      let i = 5;
+      while (i < w.length) {
+        if (low(i) === "speed") { out.speed = num(a(i + 1), 0.01, 1000, "The speed"); i += 2; }
+        else if (low(i) === "straight") { out.straight = true; i += 1; }
+        else throw new Error(how);
+      }
       return out;
     }
     case "patrol": {
-      // PATROL "Name" x z, x z, ... [SPEED s] [PINGPONG] [WAIT s]
-      if (!w[1] || !w[1].quoted) throw new Error('Write PATROL "Name" x z, x z [SPEED s] [PINGPONG] [WAIT s].');
+      // PATROL "Name" x z, x z, ... [SPEED s] [PINGPONG] [WAIT s] [STRAIGHT]
+      if (!w[1] || !w[1].quoted) throw new Error('Write PATROL "Name" x z, x z [SPEED s] [PINGPONG] [WAIT s] [STRAIGHT].');
       const out = { op, name: w[1].text, points: [], speed: 1.5, pingpong: false, wait: 0 };
       const nums = [];
       let i = 2;
@@ -225,8 +232,9 @@ function parseAction(op, w) {
         const k2 = low(i);
         if (k2 === "speed") { out.speed = num(a(i + 1), 0.01, 1000, "The speed"); i += 2; }
         else if (k2 === "pingpong") { out.pingpong = true; i += 1; }
+        else if (k2 === "straight") { out.straight = true; i += 1; }
         else if (k2 === "wait") { out.wait = num(a(i + 1), 0, 2147483, "The wait"); i += 2; }
-        else throw new Error('Write PATROL "Name" x z, x z [SPEED s] [PINGPONG] [WAIT s].');
+        else throw new Error('Write PATROL "Name" x z, x z [SPEED s] [PINGPONG] [WAIT s] [STRAIGHT].');
       }
       return out;
     }

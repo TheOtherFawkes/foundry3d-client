@@ -3968,7 +3968,7 @@ func _stop_glide() -> void:
 
 # A right click in Play mode: attack the player there, else move the selection.
 func _gm_right_click(screen: Vector2) -> void:
-	var p = _ground_point(screen)
+	var p = _floor_point(screen)
 	if p != null and gm_tool == "select":
 		target_mode = false
 		_stop_aiming()
@@ -3976,7 +3976,7 @@ func _gm_right_click(screen: Vector2) -> void:
 		if uid != "":
 			_order_attack(uid)
 		else:
-			_order_move(_cell_of(p))
+			_order_move(p)
 
 
 var attack_button: Button
@@ -4638,67 +4638,178 @@ func _enemy_cell(id: String) -> Vector2i:
 	return Vector2i(roundi(t.x), roundi(t.z))
 
 
-# Squares players stand on (enemies don't walk into them or stop there).
-func _player_cells() -> Dictionary:
+# The floor seen at a screen point: the highest one that shows there, else the ground.
+func _floor_point(screen: Vector2):
+	var from := camera.project_ray_origin(screen)
+	var dir := camera.project_ray_normal(screen)
+	var ground = _surface_point(screen)
+	if dir.y > -0.001:
+		return ground
+	var heights := {}
+	for sh in view.shapes + view.grounds:
+		if view._shown(float(sh["y"])):
+			heights[float(sh["y"])] = true
+	var list: Array = heights.keys()
+	list.sort()
+	list.reverse()
+	for y in list:
+		var q: Vector3 = from + dir * ((float(y) - from.y) / dir.y)
+		var at := Vector2(q.x, q.z)
+		if y > from.y or (ground != null and q.y < ground.y - 0.01 and view.terrain != null):
+			continue
+		if SceneView.Rooms.inside(view.shapes_at(y), at) or view.ground_index_at(at, y) >= 0:
+			return q
+	return ground
+
+
+# Who stands where (Vector2 -> level), apart from those in `ids`: players and creatures.
+func _standing(pf: Pathfind, ids: Array) -> Dictionary:
 	var out := {}
-	for id in others:
-		var q: Vector3 = (others[id]["node"] as Node3D).position
-		out[Vector2i(roundi(q.x), roundi(q.z))] = true
+	for uid in others:
+		var q: Vector3 = (others[uid]["node"] as Node3D).position
+		out[Vector2(q.x, q.z)] = pf._level_at(q)
+	for id in enemies:
+		if not ids.has(id) and not enemies[id]["dead"]:
+			var t: Vector3 = enemies[id]["target"]
+			out[Vector2(t.x, t.z)] = pf._level_at(Vector3(t.x, float(enemies[id].get("elev", 0.0)), t.z))
 	return out
 
 
-# Right click on the ground: every selected enemy walks there, keeping their
-# places in the group, around walls and solid objects.
-func _order_move(goal: Vector2i) -> void:
+# Which of `list` (places) is nearest to q, taken out of the list; null if it is empty.
+static func _take_nearest(list: Array, q: Vector3) -> Variant:
+	var best := -1
+	for i in list.size():
+		if best < 0 or list[i].distance_squared_to(q) < list[best].distance_squared_to(q):
+			best = i
+	return list.pop_at(best) if best >= 0 else null
+
+
+# Working out many ways: waits for the next picture when this one has taken a while.
+var _work_from := 0
+func _breathe() -> void:
+	if Time.get_ticks_msec() - _work_from > 8:
+		await get_tree().process_frame
+		_work_from = Time.get_ticks_msec()
+
+
+# A creature given a new order while the last one is still worked out follows the new one.
+var _order_count := 0
+var _order_of := {}            # enemy id -> number of its latest order
+func _new_order(ids: Array) -> int:
+	_order_count += 1
+	for id in ids:
+		_order_of[id] = _order_count
+	return _order_count
+
+
+# Right click on the ground: every selected enemy walks there, keeping their places
+# in the group as far as there is room (pathfind.gd). Where one can't get there, it
+# goes as far as it can and a mark says why.
+func _order_move(goal: Vector3) -> void:
 	var ids := _orderable()
 	if ids.is_empty():
 		return
-	var pf := Pathfind.new(view, _ids_level(ids))
-	for c in _player_cells():
-		pf.blocked[c] = true
-	var centre := Vector2.ZERO
+	var here := loaded_scene
+	var no := _new_order(ids)
+	var pf := Pathfind.new(view)
+	var ok := await pf.ready(get_tree())
+	ids = ids.filter(func(i): return enemies.has(i) and _order_of.get(i) == no)
+	if not ok or here != loaded_scene or ids.is_empty():
+		return
+	_clear_stops()
+	_work_from = Time.get_ticks_msec()
+	var from := {}
+	var centre := Vector3.ZERO
 	for id in ids:
-		centre += Vector2(_enemy_cell(id))
-	centre /= ids.size()
-	# Who isn't moving keeps their square.
-	var taken := {}
-	for id in enemies:
-		if not ids.has(id):
-			taken[_enemy_cell(id)] = true
-	ids.sort_custom(func(a, b): return Vector2(_enemy_cell(a)).distance_to(Vector2(goal)) \
-		< Vector2(_enemy_cell(b)).distance_to(Vector2(goal)))
+		from[id] = (enemies[id]["node"] as Node3D).position
+		centre += from[id] / ids.size()
+	var standing := _standing(pf, ids)
+	# A few more places than needed, so the group can keep its shape.
+	var free := pf.places(goal, ids.size() * 2 if ids.size() > 1 else 1, standing)
+	ids.sort_custom(func(a, b): return from[a].distance_squared_to(goal) < from[b].distance_squared_to(goal))
+	var tight := minf(1.0, sqrt(ids.size()) * 1.5 / maxf(ids.map(func(i): return from[i].distance_to(centre)).max(), 0.01))
+	var ends := standing.duplicate()  # and where those sent now will stand
 	var orders := []
-	var stuck := 0
 	var there := 0
+	var stops := {}  # why -> how many
 	for id in ids:
-		var from := _enemy_cell(id)
-		var want := goal
-		if ids.size() > 1:
-			var off := Vector2(from) - centre
-			want = goal + Vector2i(roundi(clampf(off.x, -3, 3)), roundi(clampf(off.y, -3, 3)))
-		var dest = pf.free_near(want, taken)
+		var dest = _take_nearest(free, goal + (from[id] - centre) * tight)
 		if dest == null:
-			taken[from] = true  # stays put
+			stops["No room there"] = int(stops.get("No room there", 0)) + 1
 			continue
-		if dest == from:
-			taken[from] = true  # already there
+		var way := pf.find(from[id], dest, standing)
+		if not way["reached"]:
+			var why := pf.why(way)
+			stops[why] = int(stops.get(why, 0)) + 1
+			_mark_stop(way["points"][-1] if not way["points"].is_empty() else from[id], why)
+			way = _beside(pf, from[id], way, ends, standing)
+		elif way["points"].is_empty() or from[id].distance_to(dest) < 0.1:
 			there += 1
 			continue
-		var path := pf.find_path(from, dest)
-		if path.is_empty():
-			taken[from] = true  # no step gets it closer: it stays put
-			stuck += 1
-			continue
-		taken[dest] = true
-		orders.append({"id": id, "path": _cells_to_list(path)})
-	if orders.is_empty() and stuck > 0:
-		_gm_status("Can't find a way there (walls or objects in the way).")
-		return
-	if orders.is_empty() and there > 0:
-		_gm_status("Already there.")
-		return
-	_send_orders(orders, "Moving %d enem%s ...%s" % [orders.size(), "y" if orders.size() == 1 else "ies",
-		(" %d can't find a way there." % stuck) if stuck > 0 else ""])
+		var end: Vector3 = way["points"][-1] if not way["points"].is_empty() else from[id]
+		ends[Vector2(end.x, end.z)] = pf._level_at(end)
+		if not way["points"].is_empty():
+			orders.append(_order(id, from[id], way["points"]))
+		await _breathe()
+		if here != loaded_scene:
+			return
+	orders = orders.filter(func(o): return _order_of.get(o["id"]) == no)
+	var text := "Moving %d creature%s." % [orders.size(), "" if orders.size() == 1 else "s"] if not orders.is_empty() \
+			else "Already there." if there > 0 and stops.is_empty() else ""
+	_send_orders(orders, _with_stops(text, stops))
+
+
+# `way` ends where others may have stopped already: the way to a free place beside them.
+func _beside(pf: Pathfind, from: Vector3, way: Dictionary, ends: Dictionary, standing: Dictionary) -> Dictionary:
+	if way["points"].is_empty():
+		return way
+	var free := pf.places(way["points"][-1], 1, ends)
+	return pf.find(from, free[0], standing) if not free.is_empty() else way
+
+
+func _order(id: String, from: Vector3, points: Array) -> Dictionary:
+	return {"id": id, "from": Pathfind.to_list([from])[0], "path": Pathfind.to_list(points)}
+
+
+# "Moving 3 creatures. Locked door "vault": 1 stops there."
+func _with_stops(text: String, stops: Dictionary) -> String:
+	for why in stops:
+		text += " %s: %d can't get there." % [why, stops[why]]
+	return text.strip_edges()
+
+
+# Marks on the map where a creature has to stop, gone after a while.
+var stop_marks: Array = []
+func _mark_stop(at: Vector3, why: String) -> void:
+	for m in stop_marks:
+		if is_instance_valid(m) and (m as Node3D).position.distance_to(at) < 0.7:
+			return  # one mark for a crowd
+	var mark := Node3D.new()
+	mark.position = at + Vector3(0, 0.08, 0)
+	var circle := Reach.make_ring()
+	Reach.size_ring(circle, Vector3.ZERO, 0.45, 0.1)
+	mark.add_child(circle)
+	var label := Label3D.new()
+	label.text = why
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.no_depth_test = true
+	label.fixed_size = true
+	label.pixel_size = 0.0012
+	label.modulate = Color(1.0, 0.6, 0.45)
+	label.position.y = 0.6
+	mark.add_child(label)
+	add_child(mark)
+	stop_marks.append(mark)
+	get_tree().create_timer(8.0).timeout.connect(func():
+		if is_instance_valid(mark):
+			mark.queue_free())
+
+
+func _clear_stops() -> void:
+	for m in stop_marks:
+		if is_instance_valid(m):
+			m.queue_free()
+	stop_marks = []
 
 
 # Whether enemy id can attack somebody at q from a spot (how far: the rules' word).
@@ -4731,55 +4842,82 @@ func _order_attack(uid: String) -> void:
 	if walk.is_empty():
 		_send_orders(orders, text)
 		return
-	var pf := Pathfind.new(view, _ids_level(walk))
-	var target := Vector2i(roundi(q.x), roundi(q.z))
-	for c in _player_cells():
-		pf.blocked[c] = true
-	var taken := {}
-	for id in enemies:
-		if not walk.has(id):
-			taken[_enemy_cell(id)] = true
-	var stuck := 0
+	var here := loaded_scene
+	var no := _new_order(ids)
+	var pf := Pathfind.new(view)
+	var ok := await pf.ready(get_tree())
+	walk = walk.filter(func(i): return enemies.has(i))
+	if not ok or here != loaded_scene or not others.has(uid):
+		return
+	_clear_stops()
+	_work_from = Time.get_ticks_msec()
+	q = (others[uid]["node"] as Node3D).position
+	var standing := _standing(pf, walk)
+	var free := pf.places(q, walk.size() * 2 + 8, standing)
+	var ends := standing.duplicate()
+	var stops := {}
+	walk.sort_custom(func(a, b): return _node_pos(a).distance_squared_to(q) < _node_pos(b).distance_squared_to(q))
 	for id in walk:
-		var from := _enemy_cell(id)
-		# The free square next to the player that is closest to this enemy.
-		var best = null
-		var best_d := INF
-		for dz in [-1, 0, 1]:
-			for dx in [-1, 0, 1]:
-				var c := target + Vector2i(dx, dz)
-				if (dx == 0 and dz == 0) or taken.has(c) or not pf.can_step(target, c) or not _reaches(id, Vector3(c.x, q.y, c.y), q):
-					continue
-				var d := Vector2(c).distance_to(Vector2(from))
-				if d < best_d:
-					best_d = d
-					best = c
-		var path: Array = _cells_to_list(pf.find_path(from, best)) if best != null else []
-		if path.is_empty():
-			taken[from] = true  # stays put
-			stuck += 1
+		if not enemies.has(id):
+			continue  # gone while the ways were worked out
+		var from := _node_pos(id)
+		# The nearest free spot it can attack from; without one it goes close.
+		var good := free.filter(func(p): return _reaches(id, p, q))
+		var dest = _take_nearest(good if not good.is_empty() else free, from if not good.is_empty() else q)
+		if dest == null:
+			stops["No room there"] = int(stops.get("No room there", 0)) + 1
 			continue
+		free.erase(dest)
+		var way := pf.find(from, dest, standing)
+		var path: Array = way["points"]
 		# One that shoots stops as soon as it can.
 		if Reach.farthest(enemy_ranges.get(id)) > STOP_EARLY:
-			for i in path.size():
-				if _reaches(id, _path_at(path[i], q.y), q):
-					path = path.slice(0, i + 1)
-					break
-		var end := _path_at(path[-1], q.y)
-		taken[Vector2i(roundi(end.x), roundi(end.z))] = true
-		orders.append({"id": id, "path": path, "attack": uid, "light": _light_pair(end, q)})
-	if orders.is_empty():
-		_gm_status("Can't find a way there (walls or objects in the way).")
-		return
-	_send_orders(orders, text + ("" if stuck == 0 else " %d can't find a way there." % stuck))
+			path = _until_in_reach(id, from, path, q)
+		var end: Vector3 = path[-1] if not path.is_empty() else from
+		var order := _order(id, from, path)
+		if _reaches(id, end, q):
+			order["attack"] = uid
+			order["light"] = _light_pair(end, q)
+		elif not way["reached"]:
+			var why := pf.why(way)
+			stops[why] = int(stops.get(why, 0)) + 1
+			_mark_stop(end, why)
+			path = _beside(pf, from, way, ends, standing)["points"]
+			order = _order(id, from, path)
+		else:
+			stops["No room to attack from"] = int(stops.get("No room to attack from", 0)) + 1
+		end = path[-1] if not path.is_empty() else from
+		ends[Vector2(end.x, end.z)] = pf._level_at(end)
+		if not path.is_empty() or order.has("attack"):
+			orders.append(order)
+		await _breathe()
+		if here != loaded_scene:
+			return
+	orders = orders.filter(func(o): return _order_of.get(o["id"]) == no)
+	_send_orders(orders, _with_stops(text if orders.any(func(o): return o.has("attack")) else "", stops))
 
 
-# A path point ([x, z] or [x, z, height]) as a place.
-func _path_at(p, y: float) -> Vector3:
-	return Vector3(p[0], float(p[2]) if p.size() > 2 else y, p[1])
+func _node_pos(id: String) -> Vector3:
+	return (enemies[id]["node"] as Node3D).position
 
 
-# The level (height) the ordered enemies stand on; paths stay on it.
+# The way up to the first place on it from which enemy id reaches somebody at q.
+func _until_in_reach(id: String, from: Vector3, path: Array, q: Vector3) -> Array:
+	var out: Array = []
+	var at := from
+	for p in path:
+		var n := maxi(1, ceili(at.distance_to(p)))
+		for k in range(1, n + 1):
+			var s: Vector3 = at.lerp(p, float(k) / n)
+			if _reaches(id, s, q):
+				out.append(s)
+				return out
+		out.append(p)
+		at = p
+	return out
+
+
+# The level (height) those creatures stand on.
 func _ids_level(ids: Array) -> float:
 	for id in ids:
 		if enemies.has(id):
@@ -4819,18 +4957,10 @@ func _light_pair(a: Vector3, b: Vector3) -> Dictionary:
 		"dist": snappedf(a.distance_to(b), 0.01)}
 
 
-func _cells_to_list(cells: Array) -> Array:
-	var out := []
-	for c in cells:
-		out.append([c.x, c.y])
-	return out
-
-
 func _send_orders(orders: Array, text: String) -> void:
-	if orders.is_empty():
-		_gm_status("No free squares there.")
-		return
-	_send_here({"type": "enemy-orders", "orders": orders})
+	# (a hundred at a time: a message can't be endlessly long)
+	for i in range(0, orders.size(), 100):
+		_send_here({"type": "enemy-orders", "orders": orders.slice(i, i + 100)})
 	_gm_status(text)
 
 

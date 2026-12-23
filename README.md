@@ -77,7 +77,7 @@ Characters carry the light set on their Foundry token, and see the way their tok
 
 ## Moving objects and NPCs (DM)
 
-Pick an object with **Select** and give it a name in the Selection window. Scripts move it, or an enemy by its name: `MOVE "Cart" TO 4 2`, `PATROL "Guard" 0 0, 8 0 PINGPONG WAIT 2`, `HALT "Guard"`. Put patrols in a trigger that starts with `WHEN scene STARTS`.
+Pick an object with **Select** and give it a name in the Selection window. Scripts move it, or an enemy by its name: `MOVE "Cart" TO 4 2`, `PATROL "Guard" 0 0, 8 0 PINGPONG WAIT 2`, `HALT "Guard"`. Creatures walk around walls, open unlocked doors and use stairs by themselves, so a patrol only needs its corner points; add `STRAIGHT` for a ghost that goes through walls. Put patrols in a trigger that starts with `WHEN scene STARTS`.
 
 ## Maps from an AI
 
@@ -105,7 +105,7 @@ In Play mode the **Library** lists creatures (the game's own kinds, your Foundry
 
 - Press **Play** at the top left (or Tab). Show the scene to players and keep it open.
 - Click an enemy to select it (Shift+click adds more), or drag a box over several.
-- **Right click the ground**: they walk there, around walls and furniture. **Right click a player**: they go next to them and attack (the player is asked to dodge; you can roll it for them with **Roll for them** at the top).
+- **Right click the ground**: they walk there, around walls and furniture, up and down stairs, and open unlocked doors on the way. A locked door stops them: a red ring with the reason shows where. To let them through, click the door and untick Locked. **Right click a player**: they go next to them and attack (the player is asked to dodge; you can roll it for them with **Roll for them** at the top).
 - Selection shows the picked enemy's stats, with **Attack...** (then click a player) and **Morale check**.
 - In turn-based mode, of the enemies in the fight, only the one whose turn it is moves, and it stops when its movement for the turn is used up.
 

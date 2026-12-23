@@ -23,6 +23,8 @@ Rule for candidates: open licence that fits an MIT, moddable project (MIT, Apach
 
 ## 1. Enemy pathfinding
 
+**Done (2026-12-23)** with `NavigationServer2D`; how it works is at the top of `client/pathfind.gd`.
+
 - **Ours:** `client/pathfind.gd`. Hand-written A* on whole squares, 8 directions. A square is walkable only if its centre has a floor and is at least 0.3 from every wall (`wall_clearance`). "No climbing ramps yet."
 - **Candidate:** Godot's built-in navigation. Two ways:
   - `NavigationServer2D` per level: walls are already 2D segments, so they go in as obstruction outlines (`NavigationMeshSourceGeometryData2D.add_obstruction_outline`) and the floor outlines as traversable area, then `NavigationServer2D.bake_from_source_geometry_data` at runtime, and `NavigationServer2D.map_get_path` for routes. Agent radius is set on the navmesh, not per square.

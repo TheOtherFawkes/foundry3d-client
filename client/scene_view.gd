@@ -78,6 +78,7 @@ var rooms: Array = []          # [{pts: PackedVector2Array, cut, roof, f, w, r}]
 var doors: Array = []          # [Vector2] gaps in room and line walls
 var door_info: Array = []      # per door: {k: "gap"|"door"|"hidden", lock: bool, name: String}
 var door_open := {}            # door key -> true while open (runtime, from the rules bot)
+var door_locks := {}           # door key -> locked or not, where a script changed it (runtime, from the rules bot)
 var _door_nodes := {}          # door key -> hinge Node3D (turns when the door opens)
 var _seg_door: Array = []      # per collision segment: the door key it belongs to, or ""
 const DOOR_KINDS := {"gap": "Open doorway", "door": "Door", "hidden": "Hidden door (looks like wall)"}
@@ -2119,6 +2120,8 @@ func _build_edge(ea: Vector2, eb: Vector2, spec: Dictionary, height: float, owne
 		if absf(float(door_info[di]["y"]) - _build_y) < 0.01:
 			level_doors.append(doors[di])
 	Rooms._door_cut(ea, eb, level_doors, cut)
+	if owner[0] == "room" and not ramps.is_empty():
+		cut = _open_at_stairs(cut, shape.get("holes", []), ea)
 	var length := ea.distance_to(eb)
 	if not keep.is_empty() and length > 0.01:
 		# Only the stretches no other wall covers (keep = [[t0, t1], ...] along ea->eb).
@@ -2171,6 +2174,33 @@ func _build_edge(ea: Vector2, eb: Vector2, spec: Dictionary, height: float, owne
 			_add_segment(part[0], part[1], spec, height, owner, bump, seed,
 					corner_normals.get(_pt_key(part[0]), Vector2.ZERO), corner_normals.get(_pt_key(part[1]), Vector2.ZERO),
 					[ea, eb, _build_y], part[2], shape)
+
+
+# The walls round a stair well leave the way free where the stairs come up into this
+# level. walls = [[a, b], ...] on the edge from ea, which is one of a well if ea is
+# a corner of one of the holes.
+func _open_at_stairs(walls_in: Array, holes: Array, ea: Vector2) -> Array:
+	if not holes.any(func(h): return (h as PackedVector2Array).has(ea)):
+		return walls_in
+	var out := walls_in
+	for r in ramps:
+		var up := float(r["y1"]) > float(r["y0"])
+		if r["k"] == "spiral" or absf(maxf(r["y0"], r["y1"]) - _build_y) > STEP_UP:
+			continue
+		var foot: Vector2 = r["a"] if up else r["b"]
+		var top: Vector2 = r["b"] if up else r["a"]
+		var side := (top - foot).orthogonal().normalized() * float(r["w"]) / 2.0
+		top += (top - foot).normalized() * 0.3  # also where they end right at the edge
+		var way := PackedVector2Array([foot.lerp(top, 0.5) - side, top - side, top + side, foot.lerp(top, 0.5) + side])
+		var next: Array = []
+		for sg in out:
+			if Geometry2D.segment_intersects_segment(sg[0], sg[1], foot, top) == null:
+				next.append(sg)
+				continue
+			for part in Geometry2D.clip_polyline_with_polygon(PackedVector2Array([sg[0], sg[1]]), way):
+				next.append([part[0], part[-1]])
+		out = next
+	return out
 
 
 # [[a, b, piece index or -1], ...] along a..b; a later piece wins where two overlap.

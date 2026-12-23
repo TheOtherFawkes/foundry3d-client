@@ -442,6 +442,17 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Old layout files are carried over (`ui_panels.gd` OLD_PANELS, `_new_slots`).
 - **`tools/check_menus.sh` before every commit that touches the GM's menus.** It fails on a control that is not in `client/tests/menu_list.txt`, shows twice or has no tooltip, on windows that cover the bars or are too wide, and on script errors. After a wanted change run it with `--write` and read the difference.
 
+### Creatures find their way (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- This replaces the pathfinding of the thirteenth slice (squares, one level, 50 orders, 300 steps). `client/pathfind.gd` uses Godot's `NavigationServer2D`: all levels in one map, doors and stairs as links, locked doors on a layer of their own. Baked again only when floors, walls, stairs or objects change (40-350 ms); a way takes about 1 ms.
+- `BODY` 0.22: a little under a player's 0.25, or caves fall apart at narrow places. No caps: `path_search_max_polygons` 0.
+- Ways are points `[x, z, height]`. `enemy-orders {orders:[{id, from, path, attack?, light?}]}`; the bot (`runEnemyOrders`) cuts them at the exact turn distance, opens shut doors as a creature gets to them (`walkEnemy`), stops at locked ones, and moves all tokens in one write (`F.enemiesMove`). `enemy-path {id, points, speed}`.
+- No way: the creature goes as far as it can, a red ring says why (`_mark_stop`).
+- MOVE and PATROL: only the clients know the walls, so the bot asks one that shows the scene: `route-get {req, id, x, z}` -> `route {req, start, points}` or `{req, dead}`. While nobody shows the scene, creatures wait. `STRAIGHT` = through everything.
+- `door-states` has `locks` (what scripts changed); `scene_view.door_locks`.
+- Also fixed: walls around a stair well no longer block the top of the stairs (`_open_at_stairs`), for players too.
+- Known: dungeons with 3 or more levels put their stairs on top of each other, so the second flight blocks the first. A big tree's blocking box is as wide as its crown and can block a house door.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

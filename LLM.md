@@ -153,9 +153,12 @@ none). One statement per line, keywords in any case, `#` comment:
   `OPEN|CLOSE|TOGGLE|LOCK|UNLOCK "Door"`, `SHOW|HIDE "Sticker"` (every sticker with that name), `SPAWN enemy-type [COUNT n] [AT x z] [LEVEL y]`,
   `PLACE object-kind [AT x z] [LEVEL y] [SIZE s]`, `GIVE "Item" [COUNT n]`.
 - Movement (named objects, or enemies/NPCs by name):
-  `MOVE "Name" TO x z [SPEED s]`,
-  `PATROL "Name" x z, x z, ... [SPEED s] [PINGPONG] [WAIT s]` (max 30 points),
+  `MOVE "Name" TO x z [SPEED s] [STRAIGHT]`,
+  `PATROL "Name" x z, x z, ... [SPEED s] [PINGPONG] [WAIT s] [STRAIGHT]`,
   `HALT "Name"`. Speed in squares a second (default 1.5).
+  Creatures find their own way between the points: around walls and objects, through
+  unlocked doors (they open them), up and down stairs. At a locked door they stop.
+  With `STRAIGHT` they go through everything in a straight line, as objects always do.
 
 Example: a guard walks the hall and a cart rolls along when the scene opens.
 

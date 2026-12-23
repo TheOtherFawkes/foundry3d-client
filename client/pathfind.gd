@@ -1,179 +1,744 @@
 extends RefCounted
-# Simple grid pathfinding for enemies the DM orders around (A*, 8 directions).
-# Squares are walkable if they have a floor (when the scene has floors) and no
-# solid object stands on them; a step can't cross a wall, and a diagonal step
-# can't cut a corner. Steps cost their length (a diagonal is about 1.4).
+# Ways for creatures the GM sends somewhere or a script moves, on Godot's built-in
+# 2D navigation (NavigationServer2D). Every level of the scene is baked into one
+# navigation map, side by side (level i is shifted i * _gap along x). Floors are
+# walkable outlines; walls, doors and solid objects are obstructions. What joins the
+# parts are links: through every door, and up and down stairs and ramps. A locked
+# door's link is on a layer of its own (LOCKED): ways normally leave it out, and one
+# search with it says which locked door is in the way. The rules bot opens shut doors
+# as a creature reaches them.
+# A bake is kept, for every order, until floors, walls, stairs or objects change;
+# locking a door only changes its link.
+#
+#   var pf := Pathfind.new(view)
+#   if await pf.ready(get_tree()): var way := pf.find(from, to)
 
 const SceneView := preload("res://scene_view.gd")
-const Props := preload("res://props.gd")
-const MAX_NODES := 6000        # gives up searching after this many squares
-const OPEN_RANGE := 60         # without floors: how far from the start it may go
-const BODY := 0.3              # an enemy's radius, for solid objects
+const BODY := 0.22             # a creature's radius, a little under a player's: it fits wherever they do
+const CELL := 0.01             # navigation cell size: small, or edges in rough caves fall together and part the map
+const OPEN_RANGE := 60.0       # without floors: open ground this far around everything
+const DOOR_OUT := 0.4          # a door's link ends this far to each side of the wall
+const STAIR_OUT := 0.6         # a stair's link starts this far beyond the foot and the top
+const LINK_REACH := 0.5        # how far a link's end may be from the walkable area
+const SPACE := 0.8             # how close a creature may stop to another one or a player
+const RING := 0.9              # places to stop at are looked for in rings this far apart
+const AROUND := 0.7            # one that stands in the way is passed at this distance
+const OPEN := 1                # navigation layers: everything but locked doors,
+const LOCKED := 2              # locked doors
+
+# The current bake, shared by all orders.
+static var _map := RID()
+static var _regions: Array = []
+static var _links := {}        # link -> {a, b: map points, pts: [Vector3 from a to b], door: key or "", locked}
+static var _state := 0         # the scene it was made for (_scene_state)
+static var _sig := 0           # the outlines and links it was made from
+static var _baking := false
+static var _levels: Array = [] # level heights, in map order
+static var _gap := 100.0
+static var _storeys: Array = []  # [lowest, highest] floor heights walked as one level
 
 var view: SceneView
-var level := 0.0               # the height paths stay on (levels: no climbing ramps yet)
-var blocked := {}              # Vector2i -> true: solid objects (and anything added)
-var _walk_cache := {}          # Vector2i -> bool
+var _own := {}                 # room or line -> its level (_level_of_wall)
 
 
-func _init(v: SceneView, at_level := 0.0) -> void:
+func _init(v: SceneView) -> void:
 	view = v
-	level = at_level
+
+
+# ---------------- Levels ----------------
+
+# Floors a body steps between without stairs (SceneView.STEP_UP apart or less,
+# like a house floor a little above the ground) are one level.
+func _find_storeys() -> void:
+	_storeys = []
+	var ys := {0.0: true}
+	for sh in view.shapes + view.grounds:
+		if not view._on_terrain(float(sh["y"])):
+			ys[snappedf(float(sh["y"]), 0.01)] = true
+	var heights: Array = ys.keys()
+	heights.sort()
+	for y in heights:
+		if not _storeys.is_empty() and y - float(_storeys[-1][1]) <= SceneView.STEP_UP:
+			_storeys[-1][1] = y
+		else:
+			_storeys.append([y, y])
+
+
+# The level of something at p, height y. Whatever stands on the terrain is on level
+# 0, at any height; a floor above another floor there is a level of its own.
+func _key(p: Vector2, y: float) -> float:
+	if view._on_terrain(y):
+		for sh in view.shapes:
+			if float(sh["y"]) < y - SceneView.STEP_UP and SceneView.Rooms.inside([sh], p):
+				return snappedf(y, 0.01)
+		return 0.0
+	var best := 0.0
+	for s in _storeys:
+		if y >= float(s[0]) - 0.01:
+			best = float(s[0])
+	return best
+
+
+# The level a body at q stands on: that of the highest floor its feet can be on.
+func _level_at(q: Vector3) -> float:
+	var at := Vector2(q.x, q.z)
+	var best := -INF
+	for sh in view.shapes + view.grounds:
+		var y := float(sh["y"])
+		if y > best and y <= q.y + SceneView.STEP_UP and SceneView.Rooms.inside([sh], at):
+			best = y
+	return _key(at, best) if best > -INF else 0.0
+
+
+# The level of a merged room or a ground (by a point inside it).
+func _shape_key(sh: Dictionary) -> float:
+	var y := float(sh["y"])
+	if not view._on_terrain(y):
+		return _key(Vector2.ZERO, y)
+	var tris := Geometry2D.triangulate_polygon(sh["outer"])
+	var p: Vector2 = sh["outer"][0]
+	if tris.size() >= 3:
+		p = (sh["outer"][tris[0]] + sh["outer"][tris[1]] + sh["outer"][tris[2]]) / 3.0
+	return _key(p, y)
+
+
+# The level of wall segment i: that of the room it belongs to.
+func _wall_key(i: int) -> float:
+	var y := float(view._seg_y[i])
+	if not view._on_terrain(y):
+		return _key(Vector2.ZERO, y)
+	var id := "%s %s" % view._seg_room[i]
+	if not _own.has(id):
+		var a: Vector2 = view.segments[i][0]
+		var b: Vector2 = view.segments[i][1]
+		var n := (b - a).orthogonal().normalized() * 0.15
+		_own[id] = maxf(_key((a + b) / 2.0 + n, y), _key((a + b) / 2.0 - n, y))
+	return _own[id]
+
+
+# The height of the ground at p on level k: its highest floor there, else the terrain.
+func _floor_y(p: Vector2, k: float) -> float:
+	var best := -INF
+	for sh in view.shapes + view.grounds:
+		var y := float(sh["y"])
+		if y > best and SceneView.Rooms.inside([sh], p) and _key(p, y) == k:
+			best = y
+	if k == 0.0 and view.terrain != null and view.terrain.contains(p) and not SceneView.Rooms.inside(view._terrain_shapes(), p):
+		best = view.terrain.height_at(p.x, p.y)
+	if best == -INF:
+		best = k
+	for r in view.ramps:  # low steps and ramps are walked over
+		if _low_ramp(r):
+			var t := SceneView._ramp_t(r, p)
+			if t >= 0.0 and absf(SceneView._ramp_height(r, t) - best) <= SceneView.STEP_UP:
+				best = maxf(best, SceneView._ramp_height(r, t))
+	return best
+
+
+# ---------------- The map ----------------
+
+# Makes the map if the scene changed since the last time, and waits until it can be
+# used. False if there is nothing to walk on.
+func ready(tree: SceneTree) -> bool:
+	while _baking or view.scene_loading or view._rebuild_queued:
+		await tree.process_frame
+	var state := _scene_state()
+	if not _map.is_valid() or state != _state:
+		_baking = true
+		await _update(tree)
+		_state = state
+		_baking = false
+	var locked := {}
+	for i in view.doors.size():
+		var dk := view.door_key(i)
+		if bool(view.door_locks.get(dk, view.door_info[i].get("lock", false))) and not view.door_open.has(dk):
+			locked[dk] = true
+	var changed := false
+	for l in _links:
+		var d: String = _links[l]["door"]
+		if d != "" and locked.has(d) != _links[l]["locked"]:
+			_links[l]["locked"] = locked.has(d)
+			NavigationServer2D.link_set_navigation_layers(l, LOCKED if locked.has(d) else OPEN)
+			changed = true
+	if changed:
+		await _synced(tree)
+	return NavigationServer2D.map_get_iteration_id(_map) > 0
+
+
+# Changes whenever floors, walls, stairs, objects or the ground do.
+func _scene_state() -> int:
+	var parts: Array = [view.get_instance_id(), view._build_gen, view.floors.keys(), view.walls.keys()]
+	if view.terrain != null:
+		parts.append([view.terrain.origin, view.terrain.w, view.terrain.h, view.terrain.heights])
+	var list := PackedFloat32Array()
+	for id in view.props:
+		var o: Dictionary = view.props[id]
+		list.append_array([id, o["x"], o["y"], o["z"], o["rot"], o["size"], o.get("v", 1.0), o.get("b", -1)])
+	parts.append(list)
+	return parts.hash()
+
+
+# Bakes anew if what creatures can walk on really changed.
+func _update(tree: SceneTree) -> void:
+	_find_storeys()
+	var keys := {0.0: true}
+	for sh in view.shapes + view.grounds:
+		keys[_shape_key(sh)] = true
+	var list: Array = keys.keys()
+	list.sort()
+	var src := _sources(list)
+	var links := _find_links()
+	var sig := [list, src, links].hash()
+	if _map.is_valid() and sig == _sig:
+		return
+	await _bake(tree, list, src, links)
+	_sig = sig
+
+
+# Waits until the navigation server has taken in the last changes.
+func _synced(tree: SceneTree) -> void:
+	var was := NavigationServer2D.map_get_iteration_id(_map)
+	for i in 60:
+		await tree.physics_frame
+		if NavigationServer2D.map_get_iteration_id(_map) != was:
+			return
+
+
+func _bake(tree: SceneTree, list: Array, src: Array, links: Array) -> void:
+	for r in _regions + _links.keys():
+		NavigationServer2D.free_rid(r)
+	_regions = []
+	_links = {}
+	if _map.is_valid():
+		NavigationServer2D.free_rid(_map)
+	_levels = list
+	var all := Rect2()
+	for s in src:
+		for o in s[0] + s[1]:
+			for p in o:
+				all = all.expand(p)
+	_gap = ceilf(maxf(absf(all.position.x), absf(all.end.x)) * 2.0) + 20.0
+	_map = NavigationServer2D.map_create()
+	NavigationServer2D.map_set_cell_size(_map, CELL)
+	NavigationServer2D.map_set_link_connection_radius(_map, LINK_REACH)
+	NavigationServer2D.map_set_use_async_iterations(_map, false)  # all of it ready after one update
+	NavigationServer2D.map_set_active(_map, true)
+	for i in list.size():
+		var shift := Vector2(i * _gap, 0)
+		var data := NavigationMeshSourceGeometryData2D.new()
+		for o in src[i][0]:
+			data.add_traversable_outline(_moved(o, shift))
+		for o in src[i][1]:
+			data.add_obstruction_outline(_moved(o, shift))
+		var poly := NavigationPolygon.new()
+		poly.agent_radius = BODY
+		poly.cell_size = CELL
+		NavigationServer2D.bake_from_source_geometry_data_async(poly, data)
+		while NavigationServer2D.is_baking_navigation_polygon(poly):
+			await tree.process_frame
+		var region := NavigationServer2D.region_create()
+		NavigationServer2D.region_set_use_async_iterations(region, false)
+		NavigationServer2D.region_set_map(region, _map)
+		NavigationServer2D.region_set_navigation_polygon(region, poly)
+		_regions.append(region)
+	for l in links:
+		var link := NavigationServer2D.link_create()
+		var a := _on_map(l["pts"][0], l["ka"])
+		var b := _on_map(l["pts"][-1], l["kb"])
+		NavigationServer2D.link_set_map(link, _map)
+		NavigationServer2D.link_set_bidirectional(link, true)
+		NavigationServer2D.link_set_start_position(link, a)
+		NavigationServer2D.link_set_end_position(link, b)
+		_links[link] = {"a": a, "b": b, "pts": l["pts"], "door": l["door"], "locked": false}
+	await _synced(tree)
+
+
+# Per level: [walkable outlines, obstruction outlines]. Outlines turn one way, holes
+# in them the other.
+func _sources(list: Array) -> Array:
+	var out: Array = []
+	for k in list:
+		out.append([[], []])
+	var floors_of: Array = []  # per level: the outlines that have a floor
+	for k in list:
+		floors_of.append([])
+	var holes: Array = []      # per level: [hole, the outline it is in]
+	for k in list:
+		holes.append([])
+	for sh in view.shapes + view.grounds:
+		var i := list.find(_shape_key(sh))
+		floors_of[i].append(sh["outer"])
+		for h in sh["holes"]:
+			holes[i].append([h, sh["outer"]])
+	var open_land := view.floors.is_empty()
+	if open_land:
+		# No grid floors: the ground storey is open land (scene_view.has_floor).
+		out[0][0].append(_ring(_open_land()))
+		if view.terrain == null:
+			for r in view.rooms:
+				if r["cut"] and float(r["y"]) < 0.01:
+					holes[0].append([r["pts"], null])
+		else:
+			holes[0] = []
+	else:
+		for f in view.floors.values():
+			var c := Vector2(f["x"], f["z"])
+			out[0][0].append(_box(c - Vector2(0.5, 0), c + Vector2(0.5, 0), 0.5, 0.0))
+		if view.terrain != null:
+			var t = view.terrain
+			var e: Vector2 = t.origin + Vector2(t.w - 1, t.h - 1) * t.cell
+			out[0][0].append(_ring(PackedVector2Array([t.origin, Vector2(e.x, t.origin.y), e, Vector2(t.origin.x, e.y)])))
+			holes[0] = []
+	for i in list.size():
+		if i > 0 or not open_land:
+			for o in floors_of[i]:
+				out[i][0].append(_ring(o))
+		# A hole counts where no other floor lies in it.
+		for h in holes[i]:
+			var left: Array = [_ring(h[0])]
+			for o in floors_of[i]:
+				if is_same(o, h[1]) or not _bounds(o).intersects(_bounds(h[0])):
+					continue
+				var next: Array = []
+				for q in left:
+					# (what turns the other way is a floor in the hole already)
+					next.append_array([q] if Geometry2D.is_polygon_clockwise(q) else Geometry2D.clip_polygons(q, o))
+				left = next
+			out[i][1].append_array(left)
+	# Walls: room and line walls with their doors, and old grid walls.
+	var half := SceneView.WALL_THICK / 2.0
+	for i in view.segments.size():
+		var wk := _wall_key(i)
+		var box := _box(view.segments[i][0], view.segments[i][1], half, half)
+		for j in list.size():
+			var k: float = list[j]
+			# (a wall higher than its storey stands on the next one too)
+			if wk == k or (wk < k and view._seg_meets(i, k)):
+				out[j][1].append(box)
+	for w in view.walls.values():
+		var c := Vector2(float(w["x"]), float(w["z"]))
+		var d := Vector2(0.5, 0) if w["axis"] == "x" else Vector2(0, 0.5)
+		out[0][1].append(_box(c - d, c + d, half, half))
+	# Solid objects: boxes turned with the object.
 	for o in view.props.values():
 		var solid: Array = view.solid_of(o)
-		if solid.size() != 2 or absf(float(o["y"]) - level) > 1.0:
+		if solid.size() != 2:
 			continue
-		var hx := float(solid[0]) * float(o["size"])
-		var hz := float(solid[1]) * float(o["size"])
-		var reach := ceili(Vector2(hx, hz).length() + BODY)
-		var cx := roundi(float(o["x"]))
-		var cz := roundi(float(o["z"]))
-		for z in range(cz - reach, cz + reach + 1):
-			for x in range(cx - reach, cx + reach + 1):
-				var local := Vector3(x - float(o["x"]), 0, z - float(o["z"])).rotated(Vector3.UP, -float(o["rot"]))
-				var ox := absf(local.x) - hx
-				var oz := absf(local.z) - hz
-				var d := Vector2(maxf(ox, 0.0), maxf(oz, 0.0)).length() + minf(maxf(ox, oz), 0.0)
-				if d < BODY:
-					blocked[Vector2i(x, z)] = true
-
-
-func walkable(c: Vector2i) -> bool:
-	if blocked.has(c):
-		return false
-	if not _walk_cache.has(c):
-		# A floor under it (grid square or room) and not standing in a room wall.
-		_walk_cache[c] = view.has_floor(Vector2(c.x, c.y), level) and view.wall_clearance(Vector2(c.x, c.y), level) >= BODY
-	return _walk_cache[c]
-
-
-# True if a wall stands on the edge between two side-by-side squares.
-func wall_between(a: Vector2i, b: Vector2i) -> bool:
-	if view.room_wall_between(Vector2(a.x, a.y), Vector2(b.x, b.y), level):
-		return true
-	if level > 0.01:
-		return false  # grid walls stand on the ground level
-	if a.y == b.y:
-		return view.walls.has(SceneView.wall_key((a.x + b.x) / 2.0, a.y, "z"))
-	return view.walls.has(SceneView.wall_key(a.x, (a.y + b.y) / 2.0, "x"))
-
-
-func can_step(a: Vector2i, b: Vector2i) -> bool:
-	if not walkable(b):
-		return false
-	var d := b - a
-	if d.x == 0 or d.y == 0:
-		return not wall_between(a, b)
-	# Diagonal: both ways round the corner must be open.
-	var p := Vector2i(b.x, a.y)
-	var q := Vector2i(a.x, b.y)
-	return walkable(p) and walkable(q) and not wall_between(a, p) and not wall_between(p, b) \
-		and not wall_between(a, q) and not wall_between(q, b)
-
-
-# The squares from start (not included) to goal. If the goal can't be reached,
-# the path ends at the reachable square closest to it. [] if no step helps.
-func find_path(start: Vector2i, goal: Vector2i) -> Array:
-	if start == goal:
-		return []
-	var g := {start: 0.0}
-	var came := {}
-	var heap: Array = [[_h(start, goal), start]]
-	var best := start
-	var best_h := _h(start, goal)
-	var closed := {}
-	var expanded := 0
-	while not heap.is_empty() and expanded < MAX_NODES:
-		var cur: Vector2i = _pop(heap)[1]
-		if closed.has(cur):
+		var at := Vector2(float(o["x"]), float(o["z"]))
+		var oy := float(o["y"])
+		var pk := _key(at, oy)
+		var side := Vector2(cos(float(o["rot"])), -sin(float(o["rot"]))) * float(solid[0]) * float(o["size"])
+		var box := _box(at - side, at + side, float(solid[1]) * float(o["size"]), 0.0)
+		for j in list.size():
+			if list[j] == pk or absf(oy - float(list[j])) <= 1.2 and not view._on_terrain(oy):
+				out[j][1].append(box)
+	# Stairs and ramps to another level: only their links lead over them.
+	for r in view.ramps:
+		if _low_ramp(r):
 			continue
-		closed[cur] = true
-		expanded += 1
-		var h := _h(cur, goal)
-		if h < best_h:
-			best_h = h
-			best = cur
-		if cur == goal:
-			break
-		for dz in [-1, 0, 1]:
-			for dx in [-1, 0, 1]:
-				if dx == 0 and dz == 0:
-					continue
-				var n := cur + Vector2i(dx, dz)
-				if closed.has(n) or not can_step(cur, n):
-					continue
-				if view.floors.is_empty() and view.shapes.is_empty() and (absi(n.x - start.x) > OPEN_RANGE or absi(n.y - start.y) > OPEN_RANGE):
-					continue
-				var cost: float = g[cur] + (1.4142 if dx != 0 and dz != 0 else 1.0)
-				if cost < float(g.get(n, INF)):
-					g[n] = cost
-					came[n] = cur
-					_push(heap, [cost + _h(n, goal), n])
-	var path := []
-	var c := best
-	while c != start:
-		path.push_front(c)
-		c = came[c]
-	return path
+		var a: Vector2 = r["a"]
+		var b: Vector2 = r["b"]
+		var low := a if float(r["y0"]) < float(r["y1"]) else b
+		var j := list.find(_level_at(Vector3(low.x, minf(r["y0"], r["y1"]), low.y)))
+		if j >= 0:
+			out[j][1].append(_ring(SceneView.Rooms.circle(a, b)) if r["k"] == "spiral" else _box(a, b, float(r["w"]) / 2.0, 0.0))
+	return out
 
 
-# The walkable square nearest to `want` (within a few squares) not in `taken`.
-func free_near(want: Vector2i, taken: Dictionary, radius := 4) -> Variant:
-	for r in radius + 1:
-		var options := []
-		for dz in range(-r, r + 1):
-			for dx in range(-r, r + 1):
-				if maxi(absi(dx), absi(dz)) != r:
-					continue
-				var c := want + Vector2i(dx, dz)
-				if walkable(c) and not taken.has(c):
-					options.append(c)
-		if not options.is_empty():
-			options.sort_custom(func(a, b): return Vector2(a - want).length() < Vector2(b - want).length())
-			return options[0]
+# Low enough to step on from any side.
+static func _low_ramp(r: Dictionary) -> bool:
+	return absf(float(r["y1"]) - float(r["y0"])) <= SceneView.STEP_UP
+
+
+# Open land on the ground storey: around everything in the scene, on whole 64 m steps.
+func _open_land() -> PackedVector2Array:
+	var r := Rect2()
+	for sh in view.shapes + view.grounds:
+		for p in sh["outer"]:
+			r = r.expand(p)
+	for sg in view.segments:
+		r = r.expand(sg[0]).expand(sg[1])
+	for o in view.props.values():
+		r = r.expand(Vector2(float(o["x"]), float(o["z"])))
+	for w in view.walls.values():
+		r = r.expand(Vector2(float(w["x"]), float(w["z"])))
+	if view.terrain != null:
+		r = r.expand(view.terrain.origin).expand(view.terrain.origin + Vector2(view.terrain.w, view.terrain.h) * view.terrain.cell)
+	r = r.grow(OPEN_RANGE)
+	var a := (r.position / 64.0).floor() * 64.0
+	var b := (r.end / 64.0).ceil() * 64.0
+	return PackedVector2Array([a, Vector2(b.x, a.y), b, Vector2(a.x, b.y)])
+
+
+# What joins the parts: [{pts: [Vector3, ...], ka, kb: levels of both ends, door: key or ""}].
+func _find_links() -> Array:
+	var out: Array = []
+	for i in view.segments.size():
+		if view._seg_door[i] == "":
+			continue
+		var a: Vector2 = view.segments[i][0]
+		var b: Vector2 = view.segments[i][1]
+		var mid := (a + b) / 2.0
+		var n := (b - a).orthogonal().normalized() * DOOR_OUT
+		var k := _wall_key(i)
+		var pts := [_place(mid - n, k), _place(mid + n, k)]
+		if _way_over(pts) != null:
+			out.append({"pts": pts, "ka": k, "kb": k, "door": view._seg_door[i]})
+	for r in view.ramps:
+		if _low_ramp(r):
+			continue
+		var pts := _ramp_points(r)
+		var foot: Vector3 = pts[0]
+		var top: Vector3 = pts[-1]
+		var door = _way_over(pts)
+		if door == null:
+			continue  # a wall across it
+		var ka := _level_at(foot)
+		var kb := _level_at(top)
+		foot.y = _floor_y(Vector2(foot.x, foot.z), ka)
+		top.y = _floor_y(Vector2(top.x, top.z), kb)
+		pts[0] = foot
+		pts[-1] = top
+		out.append({"pts": pts, "ka": ka, "kb": kb, "door": door})
+	return out
+
+
+func _place(p: Vector2, k: float) -> Vector3:
+	return Vector3(p.x, _floor_y(p, k), p.y)
+
+
+# Over stair or ramp r, from before its foot to beyond its top.
+static func _ramp_points(r: Dictionary) -> Array:
+	var a: Vector2 = r["a"]
+	var b: Vector2 = r["b"]
+	var y0 := float(r["y0"])
+	var y1 := float(r["y1"])
+	if r["k"] != "spiral":
+		var dir := (b - a).normalized()
+		var p := a - dir * STAIR_OUT
+		var q := b + dir * STAIR_OUT
+		return [Vector3(p.x, y0, p.y), Vector3(a.x, y0, a.y), Vector3(b.x, y1, b.y), Vector3(q.x, y1, q.y)]
+	# Round the centre, on and off where the first and last step meet.
+	var rad := a.distance_to(b)
+	var start := (b - a).angle()
+	var out: Array = []
+	var off := a + Vector2.from_angle(start) * (rad + STAIR_OUT)
+	out.append(Vector3(off.x, y0, off.y))
+	for i in 13:
+		var t := lerpf(0.01, 0.99, i / 12.0)
+		var on := a + Vector2.from_angle(start + t * TAU) * rad * 0.65
+		out.append(Vector3(on.x, lerpf(y0, y1, t), on.y))
+	out.append(Vector3(off.x, y1, off.y))
+	return out
+
+
+# The door on the way over a stair, "" if there is none, null if a wall is in the way.
+func _way_over(pts: Array) -> Variant:
+	var door := ""
+	for n in range(1, pts.size()):
+		var a := Vector2(pts[n - 1].x, pts[n - 1].z)
+		var b := Vector2(pts[n].x, pts[n].z)
+		for i in view._segs_near(Rect2(a, Vector2.ZERO).expand(b)):
+			var c = Geometry2D.segment_intersects_segment(a, b, view.segments[i][0], view.segments[i][1])
+			if c == null:
+				continue
+			var t: float = a.distance_to(c) / maxf(a.distance_to(b), 0.01)
+			if not view._seg_meets(i, lerpf(pts[n - 1].y, pts[n].y, t)):
+				continue
+			if view._seg_door[i] == "":
+				return null
+			door = view._seg_door[i]
+	return door
+
+
+static func _bounds(o: PackedVector2Array) -> Rect2:
+	var r := Rect2(o[0], Vector2.ZERO)
+	for p in o:
+		r = r.expand(p)
+	return r
+
+
+# The outline turning the one way all of them do here.
+static func _ring(o: PackedVector2Array) -> PackedVector2Array:
+	if not Geometry2D.is_polygon_clockwise(o):
+		return o
+	var out := o.duplicate()
+	out.reverse()
+	return out
+
+
+static func _moved(o: PackedVector2Array, shift: Vector2) -> PackedVector2Array:
+	return Transform2D(0.0, shift) * o
+
+
+# A box along a..b, `half` to each side, reaching `ext` past both ends.
+static func _box(a: Vector2, b: Vector2, half: float, ext: float) -> PackedVector2Array:
+	var d := (b - a).normalized()
+	var n := Vector2(-d.y, d.x) * half
+	var e := d * ext
+	return _ring(PackedVector2Array([a - e - n, b + e - n, b + e + n, a - e + n]))
+
+
+# ---------------- Ways ----------------
+
+# The map's place of a point on the ground, on level k.
+static func _on_map(p, k: float) -> Vector2:
+	var q := Vector2(p.x, p.z) if p is Vector3 else p as Vector2
+	return q + Vector2(maxi(_levels.find(k), 0) * _gap, 0)
+
+
+# A map point as a place in the scene.
+func _from_map(m: Vector2) -> Vector3:
+	var i := clampi(roundi(m.x / _gap), 0, _levels.size() - 1)
+	return _place(m - Vector2(i * _gap, 0), _levels[i])
+
+
+# The way from one place to another:
+#   points   what to walk along (Vector3, without the start); stairs and floors at their height
+#   length   how far that is on the ground
+#   reached  whether it ends at `to` (else it ends as near as there is a way)
+#   locked   key of the locked door that is in the way, "" if it isn't one: then it
+#            ends in front of that door
+# around: Vector2 -> level of those who stand still; they are walked round where there is room.
+func find(from: Vector3, to: Vector3, around := {}) -> Dictionary:
+	var goal := NavigationServer2D.map_get_closest_point(_map, _on_map(to, _level_at(to)))
+	var best := _best(from, goal, false)
+	if not best["reached"]:
+		var through := _best(from, goal, true)
+		if through["reached"]:
+			best = through
+			best["points"] = best["points"].slice(0, best["cut"])
+			best["reached"] = false
+	if not around.is_empty():
+		_walk_round(best, from, around)
+	best["length"] = 0.0
+	var at := from
+	for p in best["points"]:
+		best["length"] += Vector2(p.x - at.x, p.z - at.z).length()
+		at = p
+	return best
+
+
+func _best(from: Vector3, goal: Vector2, through_locked: bool) -> Dictionary:
+	var best := {}
+	for s in _starts(from):
+		var way := _search(s, goal, through_locked)
+		if best.is_empty() or (way["reached"] and not best["reached"]) \
+				or (way["reached"] == best["reached"] and way["length"] < best["length"]):
+			best = way
+	return best
+
+
+# Where a way from `from` can begin: there, or at either end of the stair it stands on.
+func _starts(from: Vector3) -> Array:
+	var p := Vector2(from.x, from.z)
+	for l in _links:
+		var pts: Array = _links[l]["pts"]
+		if pts.size() < 4:
+			continue  # a door
+		for i in range(1, pts.size() - 2):
+			var a := Vector2(pts[i].x, pts[i].z)
+			var b := Vector2(pts[i + 1].x, pts[i + 1].z)
+			var c := Geometry2D.get_closest_point_to_segment(p, a, b)
+			var t := a.distance_to(c) / maxf(a.distance_to(b), 0.01)
+			var y := lerpf(pts[i].y, pts[i + 1].y, t)
+			if c.distance_to(p) > 0.6 or absf(y - from.y) > 0.4 or (i == 1 and t < 0.02) or (i == pts.size() - 3 and t > 0.98):
+				continue
+			var down: Array = pts.slice(0, i + 1)
+			down.reverse()
+			return [[_links[l]["a"], down, from], [_links[l]["b"], pts.slice(i + 1), from]]
+	return [[_on_map(from, _level_at(from)), [], from]]
+
+
+# start: [map point, places to pass before it, where the body is].
+func _search(start: Array, goal: Vector2, through_locked: bool) -> Dictionary:
+	var ask := NavigationPathQueryParameters2D.new()
+	ask.map = _map
+	ask.start_position = start[0]
+	ask.target_position = goal
+	ask.navigation_layers = OPEN | LOCKED if through_locked else OPEN
+	ask.path_search_max_polygons = 0  # search the whole map, however big
+	ask.path_search_max_distance = 0.0
+	var res := NavigationPathQueryResult2D.new()
+	NavigationServer2D.query_path(ask, res)
+	var pts: Array = (start[1] as Array).duplicate()
+	var locked := ""
+	var cut := 0  # points up to that door
+	var last: Vector2 = start[0]
+	for i in res.path.size():
+		var m: Vector2 = res.path[i]
+		var over = _link_between(last, m, res.path_rids[i]) if i > 0 else null
+		if over == null and i > 0:
+			over = _link_between(last, m, res.path_rids[i - 1])
+		if over != null:
+			var l: Dictionary = _links[over[0]]
+			var on: Array = l["pts"].duplicate()
+			if over[1]:
+				on.reverse()
+			if l["locked"] and locked == "":
+				locked = l["door"]
+				cut = pts.size() + 1
+			pts.append_array(on)
+		else:
+			pts.append(_from_map(m))
+		last = m
+	# Without points on the spot, and measured.
+	var out: Array = []
+	var at: Vector3 = start[2]
+	var length := 0.0
+	var out_cut := 0
+	for i in pts.size():
+		if i == cut:
+			out_cut = out.size()
+		var p: Vector3 = pts[i]
+		var d := Vector2(p.x - at.x, p.z - at.z).length()
+		if d < 0.02:
+			continue
+		length += d
+		out.append(p)
+		at = p
+	return {"points": out, "length": length, "reached": last.distance_to(goal) < 0.1, "locked": locked, "cut": out_cut}
+
+
+# [link, backwards] if a step from a to b on the map goes over link `rid`, else null.
+static func _link_between(a: Vector2, b: Vector2, rid: RID) -> Variant:
+	if not _links.has(rid):
+		return null
+	var l: Dictionary = _links[rid]
+	if a.distance_to(l["a"]) < 0.1 and b.distance_to(l["b"]) < 0.1:
+		return [rid, false]
+	if a.distance_to(l["b"]) < 0.1 and b.distance_to(l["a"]) < 0.1:
+		return [rid, true]
 	return null
 
 
-static func _h(a: Vector2i, b: Vector2i) -> float:
-	var dx := absi(a.x - b.x)
-	var dz := absi(a.y - b.y)
-	return maxi(dx, dz) + 0.4142 * mini(dx, dz)
+# Whether a body can go straight from a to b on level k.
+func _clear(a: Vector2, b: Vector2, k: float) -> bool:
+	var ma := _on_map(a, k)
+	var mb := _on_map(b, k)
+	if NavigationServer2D.map_get_closest_point(_map, mb).distance_to(mb) > 0.05 \
+			or NavigationServer2D.map_get_closest_point(_map, ma).distance_to(ma) > 0.05:
+		return false
+	var way := NavigationServer2D.map_get_path(_map, ma, mb, true, OPEN)
+	var length := 0.0
+	for i in range(1, way.size()):
+		length += way[i - 1].distance_to(way[i])
+	return length < ma.distance_to(mb) + 0.02
 
 
-# A small binary heap of [priority, item].
-static func _push(heap: Array, e: Array) -> void:
-	heap.append(e)
-	var i := heap.size() - 1
-	while i > 0:
-		var p := (i - 1) / 2
-		if heap[p][0] <= heap[i][0]:
-			break
-		var t = heap[p]
-		heap[p] = heap[i]
-		heap[i] = t
-		i = p
+# Bends `way` round those who stand in it, where there is room beside them.
+func _walk_round(way: Dictionary, from: Vector3, around: Dictionary) -> void:
+	var out: Array = []
+	var at := from
+	for p in way["points"]:
+		var a := Vector2(at.x, at.z)
+		var b := Vector2(p.x, p.z)
+		var full := a.distance_to(b)
+		var k := _level_at(p)
+		var hits: Array = []  # [how far along, who]
+		if full > 0.1 and _level_at(at) == k:
+			var dir := (b - a) / full
+			for o in around:
+				var t: float = (o - a).dot(dir)
+				if t > 0.3 and t < full - 0.3 and absf((o - a).cross(dir)) < BODY * 2.0 and around[o] == k:
+					hits.append([t, o])
+			hits.sort_custom(func(x, y): return x[0] < y[0])
+			for h in hits:
+				var o: Vector2 = h[1]
+				var side := dir.orthogonal() * AROUND
+				if (o - a).cross(dir) > 0.0 == (side.cross(dir) > 0.0):
+					side = -side  # the shorter way round first
+				for q in [o + side, o - side]:
+					if not _crowded(q, around, k, BODY * 2.0) and _clear(a, q, k) and _clear(q, b, k):
+						out.append(_place(q, k))
+						a = q
+						break
+		out.append(p)
+		at = p
+	way["points"] = out
 
 
-static func _pop(heap: Array) -> Array:
-	var top: Array = heap[0]
-	var last: Array = heap.pop_back()
-	if heap.is_empty():
-		return top
-	heap[0] = last
-	var i := 0
-	var n := heap.size()
-	while true:
-		var l := i * 2 + 1
-		var r := l + 1
-		var m := i
-		if l < n and heap[l][0] < heap[m][0]:
-			m = l
-		if r < n and heap[r][0] < heap[m][0]:
-			m = r
-		if m == i:
-			break
-		var t = heap[m]
-		heap[m] = heap[i]
-		heap[i] = t
-		i = m
-	return top
+static func _crowded(q: Vector2, others: Dictionary, k: float, reach: float) -> bool:
+	for p in others:
+		if others[p] == k and q.distance_squared_to(p) < reach * reach:
+			return true
+	return false
+
+
+# Up to `count` places to stop at, in rings round `goal` and on its side of the walls,
+# SPACE apart and as far from those in `taken` (Vector2 -> level) as that.
+func places(goal: Vector3, count: int, taken: Dictionary) -> Array:
+	var k := _level_at(goal)
+	var shift := _on_map(Vector2.ZERO, k)
+	var mg := NavigationServer2D.map_get_closest_point(_map, _on_map(goal, k))
+	var full := {}  # who is where, by squares of SPACE
+	for p in taken:
+		if taken[p] == k:
+			_put(full, p)
+	var out: Array = []
+	var ring := 0
+	var misses := 0
+	while out.size() < count and misses < 4:
+		var found := false  # floor in this ring
+		var n := maxi(1, floori(TAU * ring))
+		for i in n:
+			var c := mg + Vector2.from_angle(TAU * i / n) * ring * RING
+			var q := NavigationServer2D.map_get_closest_point(_map, c)
+			if q.distance_to(c) > RING / 2.0 or (ring > 0 and not _near_by(mg, q)):
+				continue
+			found = true
+			if not _is_full(full, q - shift):
+				_put(full, q - shift)
+				out.append(_place(q - shift, k))
+		misses = 0 if found else misses + 1
+		ring += 1
+	return out
+
+
+static func _square(p: Vector2) -> Vector2i:
+	return Vector2i((p / SPACE).floor())
+
+
+static func _put(full: Dictionary, p: Vector2) -> void:
+	var c := _square(p)
+	if not full.has(c):
+		full[c] = []
+	full[c].append(p)
+
+
+static func _is_full(full: Dictionary, p: Vector2) -> bool:
+	var c := _square(p)
+	for dy in [-1, 0, 1]:
+		for dx in [-1, 0, 1]:
+			for o in full.get(c + Vector2i(dx, dy), []):
+				if p.distance_squared_to(o) < SPACE * SPACE:
+					return true
+	return false
+
+
+# Whether q is only a short walk from g (not behind a wall).
+static func _near_by(g: Vector2, q: Vector2) -> bool:
+	var way := NavigationServer2D.map_get_path(_map, g, q, true, OPEN)
+	if way.is_empty() or way[-1].distance_to(q) > 0.1:
+		return false
+	var length := 0.0
+	for i in range(1, way.size()):
+		length += way[i - 1].distance_to(way[i])
+	return length < g.distance_to(q) * 1.6 + 1.0
+
+
+# What stopped `way` before its goal, in words ("" if nothing did).
+func why(way: Dictionary) -> String:
+	if way["reached"]:
+		return ""
+	if way["locked"] == "":
+		return "No way on"
+	for i in view.doors.size():
+		if view.door_key(i) == way["locked"] and str(view.door_info[i].get("name", "")) != "":
+			return "Locked door \"%s\"" % view.door_info[i]["name"]
+	return "Locked door"
+
+
+# The points as the rules bot takes them: [[x, z, height], ...].
+static func to_list(points: Array) -> Array:
+	return points.map(func(p): return [snappedf(p.x, 0.01), snappedf(p.z, 0.01), snappedf(p.y, 0.01)])

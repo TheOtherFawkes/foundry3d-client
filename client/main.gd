@@ -12,6 +12,7 @@ const FoundryLink := preload("res://foundry_link.gd")
 const DmMode := preload("res://dm_mode.gd")
 const SceneView := preload("res://scene_view.gd")
 const Avatar := preload("res://avatar.gd")
+const Pathfind := preload("res://pathfind.gd")
 const Effects := preload("res://effects.gd")
 const Sheet := preload("res://sheet.gd")
 const UiPanels := preload("res://ui_panels.gd")
@@ -161,12 +162,12 @@ const LOAD_STALL := 15.0           # seconds without progress: that try failed
 const LOAD_GIVE_UP := 60.0         # the same for steps whose files get their own tries (asset_cache.gd)
 const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatures
 # These need the finished scene: they wait and are handled when it is shown.
-const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch"]
+const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch", "route-get"]
 # These happen in one scene: left out while this screen shows another one (_other_scene).
 # Sent for the character we are in: they don't count for the next one after a switch.
 const FOR_BODY := ["move", "use", "door-use", "loot-take", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
 	"macro-list", "macro-save", "macro-run", "turn-end", "turn-reset", "import-apply", "import-undo"]
-const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "rolls", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states",
+const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "rolls", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
 	"trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]
 var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
@@ -1440,16 +1441,23 @@ func _on_module_message(msg: Dictionary) -> void:
 				roll_label.text = "%s (%s):\n%s" % [who, msg.get("macro", ""),
 					"\n".join(PackedStringArray(lines if lines is Array else []))]
 		"enemy-path":
-			# The DM ordered an enemy somewhere: it walks this way (its final
-			# square comes with the next "positions").
+			# An enemy was sent somewhere: it walks this way (its final place comes
+			# with the next "positions"). Points are [x, z, height].
 			var en = enemies.get(str(msg.get("id", "")))
 			var pts = msg.get("points", [])
 			if en is Dictionary and pts is Array:
 				var path: Array = []
-				for q in pts.slice(0, 300):
+				var heights: Array = []
+				for q in pts:
 					if q is Array and q.size() >= 2 and (q[0] is float or q[0] is int) and (q[1] is float or q[1] is int):
 						path.append(Vector3(float(q[0]), 0, float(q[1])))
+						heights.append(float(q[2]) if q.size() > 2 and (q[2] is float or q[2] is int) else 0.0)
 				en["path"] = path
+				en["path_y"] = heights
+				en["leg"] = (en["node"] as Node3D).position
+				en["speed"] = maxf(float(msg.get("speed", ENEMY_SPEED)), 0.01)
+		"route-get":
+			_answer_route(msg)
 		"look":
 			if joined:
 				_set_look(str(msg.get("userId", "")), msg.get("look"))
@@ -1511,6 +1519,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			if open_keys is Array:
 				for k in open_keys:
 					view.set_door_open(str(k), true, false)
+			view.door_locks = msg["locks"] if msg.get("locks") is Dictionary else {}
 		"sticker-state":
 			view.sticker_fx.states[str(msg.get("name", ""))] = bool(msg.get("shown", true))
 			view.sticker_fx.set_states(view.sticker_fx.states)
@@ -2297,6 +2306,7 @@ func _show_gm_scene(msg: Dictionary) -> void:
 	# The last scene's characters and open doors stay behind; the bot sends this one's.
 	_place_characters({})
 	view.door_open.clear()
+	view.door_locks = {}
 	view.sticker_fx.states = {}
 	viewed_sent = "?"  # tell the bot again, also when the same scene is opened: its items come back
 	await dm.on_message(msg)
@@ -2557,8 +2567,11 @@ func _update_enemies(list: Array) -> void:
 			# A killing blow still on its way plays the death itself when it lands.
 			if not dead or int(en.get("pending", 0)) == 0:
 				(en["node"] as Node3D).set_dead(dead, false)
-		# Moved to another level (the DM, a script): jump there instead of following the ground.
-		if absf(float(en.get("elev", elev)) - elev) > 0.05:
+		# Moved to another level (the DM, a script): jump there instead of following the ground
+		# (not while walking an ordered path there: stairs carry it up or down).
+		var walking: Array = en.get("path", [])
+		if absf(float(en.get("elev", elev)) - elev) > 0.05 \
+				and (walking.is_empty() or (walking[-1] as Vector3).distance_to(target) > 0.05):
 			var en_node: Node3D = en["node"]
 			en_node.position.y = view.ground_at(Vector2(en_node.position.x, en_node.position.z), elev)
 		en["elev"] = elev
@@ -2721,24 +2734,50 @@ func _move_enemy(en: Dictionary, delta: float) -> void:
 	var to: Vector3 = en["target"]
 	var path: Array = en.get("path", [])
 	if not path.is_empty() and not en["dead"]:
-		# Walk the ordered path square by square, then on to the target.
-		if node.position.distance_to(path[0]) < 0.05:
+		# Walk the ordered path corner by corner, then on to the target.
+		while not path.is_empty() and node.position.distance_to(path[0]) < 0.05:
+			en["leg"] = Vector3(path[0].x, en["path_y"][0], path[0].z)
 			path.pop_front()
+			(en["path_y"] as Array).pop_front()
 		if not path.is_empty():
 			to = path[0]
 	var offset := to - node.position
 	var dist := offset.length()
 	var speed := 0.0
 	if dist > 0.01 and not en["dead"]:
-		var step := minf(dist, ENEMY_SPEED * delta)
+		var step := minf(dist, (float(en.get("speed", ENEMY_SPEED)) if not path.is_empty() else ENEMY_SPEED) * delta)
 		node.position += offset / dist * step
 		speed = step / maxf(delta, 0.0001)
 		node.rotation.y = lerp_angle(node.rotation.y, atan2(-offset.x, -offset.z), clampf(delta * 10.0, 0.0, 1.0))
 	else:
 		node.position = to if dist <= 0.01 or en["dead"] else node.position
 		node.rotation.y = lerp_angle(node.rotation.y, float(en["rot"]), clampf(delta * 8.0, 0.0, 1.0))
-	node.position.y = _follow_ground(Vector2(node.position.x, node.position.z), keep_y, delta)
+	var at := Vector2(node.position.x, node.position.z)
+	if not path.is_empty() and not en["dead"]:
+		# On stairs and into raised houses: about as high as the way is here.
+		var leg: Vector3 = en["leg"]
+		var full := Vector2(leg.x - path[0].x, leg.z - path[0].z).length()
+		var left := Vector2(at.x - path[0].x, at.y - path[0].z).length()
+		var way_y := lerpf(float(en["path_y"][0]), leg.y, clampf(left / maxf(full, 0.01), 0.0, 1.0))
+		var g := view.ground_at(at, maxf(keep_y, way_y))
+		node.position.y = g if g >= keep_y else maxf(g, keep_y - FALL_SPEED * delta)
+	else:
+		node.position.y = _follow_ground(at, keep_y, delta)
 	node.set_motion(speed, false, delta)
+
+
+# A script moves a creature (MOVE, PATROL): the rules bot asks a screen that shows
+# the scene for the way, from where the creature is now.
+func _answer_route(msg: Dictionary) -> void:
+	var id := str(msg.get("id", ""))
+	var pf := Pathfind.new(view)
+	var ok := await pf.ready(get_tree())
+	if not ok or not enemies.has(id) or enemies[id]["dead"]:
+		_send({"type": "route", "req": msg.get("req"), "dead": enemies.has(id) and enemies[id]["dead"]})
+		return
+	var from: Vector3 = (enemies[id]["node"] as Node3D).position
+	var way := pf.find(from, Vector3(float(msg.get("x", 0.0)), from.y, float(msg.get("z", 0.0))))
+	_send({"type": "route", "req": msg.get("req"), "start": Pathfind.to_list([from])[0], "points": Pathfind.to_list(way["points"])})
 
 
 # The height a body at y stands at next: up steps and ramps at once, down

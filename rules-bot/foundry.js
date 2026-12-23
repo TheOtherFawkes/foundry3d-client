@@ -622,6 +622,27 @@ async function enemyMove({ sceneId, id, x, z, rot, y }) {
   return t.flags.foundry3d.scene || ""; // the 3D scene it belongs to
 }
 
+// Several creatures in one write. Returns the ids of those that no longer exist.
+async function enemiesMove({ sceneId, list }) {
+  const scene = game.scenes.get(sceneId);
+  const d = scene.dimensions, size = scene.grid.size;
+  const gone = [], updates = [];
+  for (const { id, x, z, y, rot } of list) {
+    const t = scene.tokens.get(id);
+    if (!t || !t.flags?.foundry3d?.enemy) { gone.push(id); continue; }
+    const half = (t.width * size) / 2;
+    updates.push({
+      _id: id,
+      x: Math.round(d.sceneX + d.sceneWidth / 2 + x * size - half),
+      y: Math.round(d.sceneY + d.sceneHeight / 2 + z * size - half),
+      elevation: Math.round(y * (scene.grid.distance || 1) * 100) / 100,
+      "flags.foundry3d.rot": rot,
+    });
+  }
+  if (updates.length) await scene.updateEmbeddedDocuments("Token", updates);
+  return gone;
+}
+
 async function possessInfo({ sceneId, tokenId }) {
   // "Play as": a token the GM takes over. Its own actor (an unlinked enemy has
   // its own copy), with the same character fields a joining player gets.
@@ -1777,6 +1798,7 @@ module.exports = {
   syncScene,
   enemyPlace,
   enemyMove,
+  enemiesMove,
   possessInfo,
   enemyDelete,
   deleteScene,
