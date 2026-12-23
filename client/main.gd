@@ -3144,7 +3144,7 @@ func _pick_target(key: String, add: bool) -> void:
 		my_targets = [] if had and my_targets.size() == 1 else [key]
 	_label_targets()
 	var names := _target_names()
-	roll_label.text = "No target." if names == "" else "Target: %s. %s or a click on nothing clears it." % [names, InputActions.key_text("cancel")]
+	roll_label.text = "No target." if names == "" else "Target: " + names
 
 
 # Esc or a click on nothing: no target any more. What is already under way (an attack, a roll) goes on.
@@ -3248,14 +3248,17 @@ func _on_attack_result(msg: Dictionary) -> void:
 	var ranged := bool(msg.get("ranged", false))
 	var swing := "1H_Ranged_Shoot" if ranged else "1H_Melee_Attack_Chop"
 	var outcome := str(msg.get("outcome", "Hit" if hit else "Miss"))  # the game system's own words
+	var numbers := ""  # a hidden roll comes without them
+	if msg.get("total") != null and msg.get("dr") != null:
+		numbers = ": %d vs DR %d" % [int(msg["total"]), int(msg["dr"])]
 	if hit:
 		outcome += "\n%d damage" % damage
 	if i_attack:
 		attack_wait = ATTACK_COOLDOWN
-		roll_label.text = "Attack %s%s\n%s%s" % [t.get("name", "?"),
-			" with " + str(msg["weapon"]) if str(msg.get("weapon", "")) != "" else "", outcome, ("\n%s is dead!" % t.get("name", "")) if dead else ""]
+		roll_label.text = "Attack %s%s%s\n%s%s" % [t.get("name", "?"),
+			" with " + str(msg["weapon"]) if str(msg.get("weapon", "")) != "" else "", numbers, outcome, ("\n%s is dead!" % t.get("name", "")) if dead else ""]
 	elif i_am_hit:
-		roll_label.text = "%s attacks you\n%s%s" % [a.get("name", "?"), outcome, " (HP %d)" % int(msg.get("hp", 0)) if hit else ""]
+		roll_label.text = "%s attacks you%s\n%s%s" % [a.get("name", "?"), numbers, outcome, " (HP %d)" % int(msg.get("hp", 0)) if hit else ""]
 	var from = token.position if i_attack else a_node.position if a_node != null else null
 	var to = token.position if i_am_hit else t_node.position if t_node != null else null
 	var windup := 0.3            # time for the attack animation to swing or shoot
@@ -3769,7 +3772,6 @@ func _update_mouse_capture() -> void:
 			and not char_creator.is_open() and not dm.prompt_open() and not death.wants_mouse() \
 			and not (death.active() and roll_prompt.panel.visible) \
 			and get_window().has_focus()
-	hud.down = death.active()  # a roll asked for now stands in the middle, and a click answers it
 	if InputActions.is_typing(self):
 		want = false
 	var mode := Input.MOUSE_MODE_CAPTURED if want else Input.MOUSE_MODE_VISIBLE

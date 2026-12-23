@@ -1789,6 +1789,25 @@ function giveBack(userId) {
   return played;
 }
 
+// The first thing any client gets, always before "joined": the game system, its rules and the look
+// of the player's screen (its skin).
+function greet(from) {
+  send({ to: from, type: "system", id: gameSystem.id, title: gameSystem.title, can: gameSystem.can, hud: gameSystem.hud, initiative, hideRolls });
+}
+
+// What a player gets once they are in: music, the dice log, their characters, and on with the last one.
+async function settle(from) {
+  send(mixMessage(from));
+  sendRollLog(from);
+  partySent.delete(from);
+  await refreshParties().catch((e) => console.warn("Could not read whose the characters are: " + e.message));
+  // On with the character they were in last.
+  const last = sessions.get(from)?.playing;
+  const mine = last && isHere(from) && partyOf(from).find((c) => (c.tokenId ? "t:" + c.tokenId : c.actorId) === last && !c.by && !c.current);
+  if (mine) await playCharacter(from, mine).catch((e) => console.warn("Could not go on with another character: " + e.message));
+  await sendEyes(from).catch((e) => console.warn("Could not read the eye heights: " + e.message));
+}
+
 // The bot starts: the characters that were in the scene when it last stopped come back,
 // marked as disconnected if their player isn't here (joinCharacter notes the player on the token).
 async function restorePlayers() {
@@ -1802,6 +1821,7 @@ async function restorePlayers() {
   for (const { userId, active } of list) {
     if (sessions.has(userId) || joining.has(userId)) continue;
     try {
+      if (active) greet(userId); // they may be waiting for us already: this is the answer to their join
       await joinPlayer(userId, "joined");
       sessions.get(userId).away = !active;
     } catch (e) {
@@ -1816,6 +1836,7 @@ async function restorePlayers() {
     }
   }
   await refreshParties();
+  for (const { userId, active } of list) if (active && isHere(userId)) await settle(userId);
 }
 
 // Character changes run one at a time with joins, so they can't race each other.
@@ -1881,7 +1902,7 @@ async function handle(from, msg) {
     switch (msg.type) {
       case "join": {
         const info = await foundry(F.userInfo, { userId: from });
-        send({ to: from, type: "system", id: gameSystem.id, title: gameSystem.title, can: gameSystem.can, hud: gameSystem.hud, initiative, hideRolls });
+        greet(from);
         if (info.isGM) {
           // Gamemaster users get the DM layer: no character or token.
           dms.set(from, { name: info.name });
@@ -1901,15 +1922,7 @@ async function handle(from, msg) {
           possessed.delete(from); // their client starts from nothing
         }
         await joinPlayer(from, "joined");
-        send(mixMessage(from));
-        sendRollLog(from);
-        partySent.delete(from);
-        await refreshParties().catch((e) => console.warn("Could not read whose the characters are: " + e.message));
-        // On with the character they were in last.
-        const last = sessions.get(from)?.playing;
-        const mine = last && isHere(from) && partyOf(from).find((c) => (c.tokenId ? "t:" + c.tokenId : c.actorId) === last && !c.by && !c.current);
-        if (mine) await playCharacter(from, mine).catch((e) => console.warn("Could not go on with another character: " + e.message));
-        await sendEyes(from).catch((e) => console.warn("Could not read the eye heights: " + e.message));
+        await settle(from);
         break;
       }
       case "move": {

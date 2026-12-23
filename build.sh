@@ -43,6 +43,11 @@ else
 fi
 NAME="Foundry3D-$PLATFORM"
 [ "$PLAYER" = 1 ] && NAME="$NAME-player"
+
+# The player's screen gets its look (skin) from the rules bot: checked before every build.
+if command -v node > /dev/null; then
+	node "$ROOT/tools/check_join.js" || fail "Players would get a plain screen without the game system's look (see above)."
+fi
 BUILD="$OUT_DIR/$NAME"
 if [ "$PLATFORM" = linux ]; then ARCHIVE="$OUT_DIR/$NAME.tar.xz"; else ARCHIVE="$OUT_DIR/$NAME.zip"; fi
 

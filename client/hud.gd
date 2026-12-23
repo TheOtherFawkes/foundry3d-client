@@ -25,7 +25,7 @@ const LAYOUT := {
 	"target": {"ax": 0.5, "ay": 0.5, "px": 0.5, "py": 0.0, "x": 0.0, "y": 18.0},
 	"hint": {"ax": 0.5, "ay": 0.5, "px": 0.5, "py": 0.0, "x": 0.0, "y": 62.0},
 	"turns": {"ax": 0.5, "ay": 0.0, "px": 0.5, "py": 0.0, "x": 0.0, "y": 8.0},
-	"rolls": {"ax": 1.0, "ay": 0.0, "px": 1.0, "py": 0.0, "x": -12.0, "y": 60.0},
+	"rolls": {"ax": 0.5, "ay": 0.0, "px": 0.5, "py": 0.0, "x": 0.0, "y": 104.0},
 	"prompt": {"ax": 1.0, "ay": 1.0, "px": 1.0, "py": 1.0, "x": -18.0, "y": -84.0},
 	"messages": {"ax": 0.0, "ay": 1.0, "px": 0.0, "py": 1.0, "x": 18.0, "y": -76.0},
 	"party": {"ax": 0.0, "ay": 0.0, "px": 0.0, "py": 0.0, "x": 12.0, "y": 12.0},
@@ -52,7 +52,6 @@ var module_layout := {}
 var own := {}                  # id -> what the player changed
 var pieces := {}               # id -> {node, on}
 var bar_ids: Array = []
-var down := false              # our character lies on the ground (death_scene.gd)
 var lit := false               # our character carries a light
 var content := {}              # the last "hud" of the rules
 var on_skin: Callable          # set by main: puts the skin on the windows
@@ -144,8 +143,6 @@ func show_piece(id: String, on: bool) -> void:
 # ---------------- Layout ----------------
 
 func place_of(id: String) -> Dictionary:
-	if id == "prompt" and down and not own.has(id):
-		return {"ax": 0.5, "ay": 1.0, "px": 0.5, "py": 1.0, "x": 0.0, "y": -126.0, "scale": 1.25}  # the one thing to do now
 	var d: Dictionary = (LAYOUT[id] if LAYOUT.has(id) else LAYOUT["hotbar_right"].merged({"y": -80.0}, true)).duplicate()
 	for more in [module_layout.get(id), own.get(id)]:
 		if more is Dictionary:

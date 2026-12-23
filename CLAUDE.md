@@ -478,7 +478,7 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - The module's rule `fallen` (`systems/README.md`, "Down and dead") says who is down; it is asked once a second and has to answer at once. Mörk Borg: `data/death.json`; below 0 HP is dead, at exactly 0 the Broken roll decides (actor flag `foundry3d.broken`), until then unconscious.
 - Messages: `fallen {as, down: null or {state, title, text, after, seen}}` only to the player in that character; `positions` players carry `down`; client `death-seen` (actor flag `foundry3d.deathSeen`, so a rejoin goes straight to the black screen).
 - Dead characters' turns in a fight are passed over.
-- **Broken is always asked (owner ask, 2026-12-23):** `fallen` may carry `flow`, a roll this fall still waits for. `bot.js askFallen` (every second) asks it however the character fell (Foundry, the GM, joining at 0 HP), once per fall, and takes the question back when it is out of date; "Call off" holds until they are up again. While down, the question stands in the middle and the mouse is free to click it.
+- **Broken is always asked (owner ask, 2026-12-23):** `fallen` may carry `flow`, a roll this fall still waits for. `bot.js askFallen` (every second) asks it however the character fell (Foundry, the GM, joining at 0 HP), once per fall, and takes the question back when it is out of date; "Call off" holds until they are up again. While down, the question stands where every roll question does (owner, 2026-12-23), and the mouse is free to click it.
 
 ### Player HUD (owner ask, built 2026-12-23, awaiting the owner's test)
 
@@ -489,6 +489,8 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - **From the rules module:** rule `hud({actor})` (health, resources, held, hotkeys, tests), sent as `sheet.hud`; `data/hud.json` (skin, layout, words), sent in the message `system`. See `systems/README.md`, "The player's screen". Without them: a plain look with the hit points.
 - **Skins:** `client/skins/<name>/skin.json` + pictures + fonts (`client/hud_skin.gd`), in every build. A theme doesn't pass a CanvasLayer: `main.gd _dress_ui` gives it to every player window, so add new ones there.
 - The bot sends a fresh sheet within a second when a played character changes in Foundry (`changedActors`, `refreshSheets`).
+- The skin comes only with the message `system`. Whoever gets `joined` must get it before that: the bot also answers players itself while it starts (`restorePlayers`), and once left it out, which gave a plain HUD. `node tools/check_join.js` checks it, and `restorePlayers` and the case `join` share `greet` and `settle`.
+- **The owner likes this look: features added later must not change it or its layout unasked.**
 
 ### Flat pictures as characters (owner ask, built 2026-12-23, awaiting the owner's test)
 
@@ -730,7 +732,7 @@ Build order (set 2026-12-12; one step per build):
 - The log is Foundry's chat. `foundry.js installRolls` (hooks in the bot's tab) sends every message with dice to `bot.js onRoll`; `foundry3dRolls.job` runs whatever rolls, one at a time, puts the dice on cards that lack them, and whispers hidden ones to the GMs. **Everything in bot.js that rolls goes through `withDice(F.x, arg, {hidden, name})`**, never plain `foundry()`: otherwise it can't be hidden.
 - Messages: `roll-log {list, fresh, start}` (public to all; hidden only to the GMs or whoever Foundry's whisper names, with `recipients`), `roll-gone {id}`, `rolls-hidden {on}` and `system.hideRolls`; GM `rolls-hide {on}` (default, kept as a flag on the bot's Foundry user), `flow-hide {id, on}`, `roll-hide {id, on}`. The old `rolls` and `macro-result` are gone. Joining sends the last 300.
 - Hidden = no dice, total, target number or outcome for players (`whatIsSeen`, `sendWaiting`); hit, damage and HP still show. The one who rolls reads "Only the GM sees this roll."
-- Client: `client/roll_log.gd` (see `docs/map.md`); new rolls stand top right for the player, top centre for the GM. Words for the log come from the rules module (`systems/README.md`, "The dice log").
+- Client: `client/roll_log.gd` (see `docs/map.md`); new rolls stand top centre for a moment; on the player's screen without a box, so the HUD keeps its look (owner, 2026-12-23). Words for the log come from the rules module (`systems/README.md`, "The dice log").
 - Morale rolls used to be whispered; now they follow the switch like all others.
 
 ### Gizmo for everything, build grid, storeys that meet (owner ask, built 2026-12-23, awaiting the owner's test)
