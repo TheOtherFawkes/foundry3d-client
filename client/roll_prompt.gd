@@ -22,6 +22,7 @@ var answered := {}            # "id step" of answers on their way: a second pres
 var roll_log                  # set by main, before this is in the tree
 var waiting: Array = []       # [{id, name, title, text, hidden, away, keep}] (keep: it can't be called off)
 var waiting_scene := ""
+var making: Array = []         # for the GM: players who are still making their character
 var top: VBoxContainer         # who is waited for, and the latest rolls
 var panel: PanelContainer      # the question
 var name_label: Label
@@ -53,6 +54,11 @@ func _ready() -> void:
 		for c in feed_box.get_children():
 			if c.get_meta("id") == id:
 				c.queue_free())
+	roll_log.changed.connect(func(e: Dictionary):  # (such as a creature's name that is shown now)
+		for c in feed_box.get_children():
+			if c.get_meta("id") == str(e["id"]):
+				c.get_child(0).free()
+				c.add_child(_feed_row(e, false)))
 
 	panel = PanelContainer.new()
 	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -108,6 +114,7 @@ func reset(scene_only := false) -> void:
 	for c in feed_box.get_children():
 		c.queue_free()
 	if not scene_only:
+		making = []
 		prompts.clear()
 		answered.clear()
 	_show()
@@ -128,6 +135,9 @@ func on_message(msg: Dictionary) -> void:
 		"waiting":
 			waiting = msg["list"] if msg.get("list") is Array else []
 			waiting_scene = str(msg.get("scene", ""))
+			_show_waiting()
+		"making-list":
+			making = msg["names"] if msg.get("names") is Array else []
 			_show_waiting()
 
 
@@ -198,19 +208,24 @@ func _show_waiting() -> void:
 	for c in wait_box.get_children():
 		wait_box.remove_child(c)
 		c.queue_free()
+	if is_gm.call() and not making.is_empty():
+		var m := _label(wait_box, 15, Color(1, 0.9, 0.5))
+		_outline(m)
+		m.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		m.text = "Making a character: " + ", ".join(making.map(func(n): return str(n)))
 	for w in waiting:
 		if not w is Dictionary:
 			continue
 		var row := HBoxContainer.new()
-		row.alignment = BoxContainer.ALIGNMENT_END if playing.call() else BoxContainer.ALIGNMENT_CENTER
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
 		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		wait_box.add_child(row)
 		var l := _label(row, 15, Color(1, 0.9, 0.5))
 		_outline(l)
 		l.text = "Waiting for %s%s" % [str(w.get("name", "?")), " (disconnected)" if bool(w.get("away", false)) else ""]
-		if str(w.get("title", "")) != "":
-			l.text += ": " + str(w["title"])
 		if is_gm.call():
+			if str(w.get("title", "")) != "":
+				l.text += ": " + str(w["title"])
 			var id := int(w.get("id", 0))
 			_gm_button(row, "Roll for them", "Makes this roll and all that follow from it (dodge, armor and so on), without spending anything.",
 				{"type": "flow-roll", "id": id})
@@ -237,21 +252,35 @@ func _gm_button(row: Node, text: String, tip: String, msg: Dictionary) -> void:
 	row.add_child(b)
 
 
+func _feed_row(e: Dictionary, rolling: bool) -> Control:
+	var row := RollLog.row(e, rolling, true)
+	if playing.call():
+		for c in row.get_children():
+			if c is Label:
+				c.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			elif c is HFlowContainer:
+				c.alignment = FlowContainer.ALIGNMENT_CENTER
+	for c in row.find_children("*", "Control", true, false):
+		c.mouse_filter = Control.MOUSE_FILTER_IGNORE  # it must not take clicks from the game
+	return row
+
+
 # A new roll: its dice tumble for a moment, and it goes after a while.
 func _feed(e: Dictionary) -> void:
 	var p := PanelContainer.new()
 	p.set_meta("id", str(e["id"]))
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	p.size_flags_horizontal = Control.SIZE_SHRINK_END if playing.call() else Control.SIZE_SHRINK_CENTER
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0.05, 0.05, 0.06, 0.6)
-	bg.set_corner_radius_all(4)
-	bg.set_content_margin_all(6)
-	p.add_theme_stylebox_override("panel", bg)
-	var row := RollLog.row(e, true, true)
-	for c in row.find_children("*", "Control", true, false):
-		c.mouse_filter = Control.MOUSE_FILTER_IGNORE  # it must not take clicks from the game
-	p.add_child(row)
+	p.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	if playing.call():
+		# On the player's screen plain outlined lines, no box.
+		p.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	else:
+		var bg := StyleBoxFlat.new()
+		bg.bg_color = Color(0.05, 0.05, 0.06, 0.6)
+		bg.set_corner_radius_all(4)
+		bg.set_content_margin_all(6)
+		p.add_theme_stylebox_override("panel", bg)
+	p.add_child(_feed_row(e, true))
 	feed_box.add_child(p)
 	while feed_box.get_child_count() > FEED_LINES:
 		var old := feed_box.get_child(0)

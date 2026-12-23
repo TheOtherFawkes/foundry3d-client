@@ -64,7 +64,9 @@ All keys are optional. A minimal walkable room:
 | `terrain` | `{"at": [x, z], "cell": m, "blocks": {"i,j": base64}}` | hills. Each block holds the heights of 32 x 32 points `cell` apart (little-endian 32-bit floats, x fastest), the first point at `at + (i, j) * 32 * cell`. Blocks that aren't listed are flat at 0. Leave it out when writing scenes by hand; older scenes have one sheet instead (`origin`, `cell`, `w`, `h`, `heights`). |
 | `doors` | `[[x, z]]` or `[x, z, kind, locked, "Name", y]` | a gap in the nearest room or line wall at that point. kind 0 open doorway, 1 door, 2 hidden door (looks like wall). locked 0/1. Name lets scripts OPEN/LOCK it. Max 400. |
 | `windows` | `[[x, z, level, "window.shutters"], ...]` | kit windows, one per kit wall section (the point snaps to the section's middle; only kit walls show them). Styles: window wideflat, wideround, thinround, slats; shutters none, open, closed, mixed. |
-| `pieces` | `[{"a": [x,z], "b": [x,z], "t": type, "f": [6 palette indexes], "y": level, "lb": 0/1, "sb": 0/1, "ws": "window.shutters"}]` | change one wall edge (a to b must match a room/line edge). t: `wall`, `none` (opening), `window`, `glass`, `force` (force field), `phantom` (walk through), `invisible` (blocks, not seen). f: texture per face [front, back, top, bottom, start, end]. `lb`/`sb`: light/sound blocked 1 or passes 0 (missing = the type's default). `ws` (windows on kit walls only): the window's own style, e.g. `"wideround.open"` (window: wideflat, wideround, thinround, slats; shutters: none, open, closed, mixed); missing = the wall style's window. `k` (kit walls only): textures [inside, outside, base]; -1 = as the rest of the wall, -2 = the kit's own. |
+| `soft` | `[{"p": [[x,z],...], "h": [holes], "y": level, "w": width, "mask": as below}]` | where edges between ground or room floor textures are soft: inside these areas one fades raggedly into the other over `w` squares. Missing = sharp everywhere. Later ones win. `mask` (optional): the textures it protects stay whole there, the fade lies on the other side of the edge only. |
+| `mask` | `{"m": 0/1/2, "t": [texture ids]}` | which textures the GM's Floor, Surfaces and Smooth edges tools may change: 0 all, 1 only these, 2 never these. `""` = no texture. Changes nothing by itself; leave it out when writing scenes by hand. |
+| `pieces` | `[{"a": [x,z], "b": [x,z], "t": type, "f": [6 palette indexes], "y": level, "lb": 0/1, "sb": 0/1, "ws": "window.shutters"}]` | change one wall edge (a to b must match a room/line edge). t: `wall`, `none` (opening), `window`, `glass`, `force` (force field), `phantom` (walk through), `invisible` (blocks, not seen). f: texture per face [front, back, top, bottom, start, end]. `lb`/`sb`: light/sound blocked 1 or passes 0 (missing = the type's default). `ws` (windows on kit walls only): the window's own style, e.g. `"wideround.open"` (window: wideflat, wideround, thinround, slats; shutters: none, open, closed, mixed); missing = the wall style's window. `k` (kit walls only): textures [inside, outside, base]; -1 = as the rest of the wall, -2 = the kit's own. `s`: widths in squares over which its texture fades into the next piece's: [front at a, front at b, back at a, back at b], 0 = sharp. `e` (with `s`, same order): where that fade lies: 0 on both pieces, 1 only on this one, 2 only on the next one; missing = both. |
 | `ramps` | `[{"a": [x,z], "b": [x,z], "w": width, "y0": low, "y1": high, "k": "stairs"/"spiral"/"ramp", "s": i, "fill": 0/1}]` | climb from a (at y0) to b (at y1). Spiral: a = centre, b = a point on the outer edge where it starts; one full turn counter-clockwise (seen from above). `fill`: 1 = solid down to the floor, 0 = floating: only the steps or the slope with boards, beams or a post that carry them, and characters walk under it where there are 1.3 m of head room; missing = spirals float, the others are filled. |
 | `roofs` | `[[x, z, i]]` | roof squares anywhere (rooms use `"roof": 1`). |
 | `floors` / `walls` | `[[x, z, i]]` / `[[x, z, "x"/"z", i]]` | old one-square grid floors and walls. Prefer rooms; loaded floor squares become `grounds`. |
@@ -77,7 +79,7 @@ All keys are optional. A minimal walkable room:
 | `lights` | `[{"x","z","y","b","d","c","neg","on"}]` | b bright radius, d dim radius (squares), c colour `"rrggbb"`, neg 1 = a darkness source instead of a light, also with lighting off: a black cloud of radius d (b, c, e and sh don't count) that no light or sight gets into or through; it reaches down to the floor and stops at walls and shut doors that block light, on = name of an object or enemy it follows. Height is 1.5 above y. |
 | `propLights` | `[[kind, bright, dim, "rrggbb", height, brightness %]]` | objects of this kind give this light in this scene, instead of their usual one or none. `[kind]` alone = they give none. |
 | `sounds` | `[{"x","z","y","s","r","v","on"}]` | s = `fire`, `wind`, `drip`, `water`, `hum`, `crowd`, `rain` or a sound file path in Foundry's data folder (`.ogg/.mp3/.wav`). r = heard up to r squares (fades with distance), v volume 0-1, on = follows that name. Walls muffle it. |
-| `mix` | `[{"s","n","l","v","loop"}]` | the scene's own music and ambience, heard everywhere, started when the scene is shown in place of what plays. s = sound file path in Foundry's data folder (`.ogg/.mp3/.wav`), n = name, l = `music` (one) or `ambience` (any number), v = loudness 0-1, loop 0/1. Missing = what plays goes on; `[]` = silence. |
+| `mix` | `[{"s","n","l","v","loop"}]` | the scene's own music and ambience, heard everywhere, started when the scene is shown in place of what plays. s = sound file path in Foundry's data folder (`.ogg/.mp3/.wav`), n = name, l = `music` (one) or `ambience` (any number), v = loudness 0-1, loop 0/1. An entry `{"p","n","l"}` is a whole Foundry playlist (p = its id, n = its name). Missing = what plays goes on; `[]` = silence. |
 | `combat` | `{"mode","list":[{"s","n","v"}]}` | the scene's own combat music, played when turns begin instead of the world's. mode = `shuffle`, `loop` (in order, over and over), `once` (in order, then silence) or `one` (only the first track, over and over); s, n, v as in `mix`. Missing = the world's combat music; an empty list = fights leave the music alone |
 | `stickers` | `[{"t","p","n","r","w","h", ...}]` | pictures lying on any surface, cut to its shape (round corners, over terrain, from floor to wall). t = texture id. p = `[x, y, z]` a point on the surface (y up), n = `[x, y, z]` the way the surface faces there (floor `[0,1,0]`), r = turn in radians, w / h = size in squares. Optional: c tint `rrggbb`, a = opacity 0-1, name (for SHOW / HIDE), off 1 = hidden until a script shows it, o 1 = also over the objects it touches, g group. u = the object it is on (p, n, w, h are then in that object's own space; leave it out when writing scenes by hand). Later ones lie on top. One with no surface within 0.35 of p isn't drawn. |
 
@@ -122,11 +124,18 @@ shouldn't be grass, add paths as `grounds` (`"u": 1`), `sky: day`, and many prop
 | round | 0 | 0-1 | share of round rooms |
 | rough | 0 | 0-1 | bumpy cave walls |
 | roofs | true | | ceilings |
-| floor / wall | stone | texture id | |
+| floor / wall | stone | texture id, or a group | plain walls and floors; stairs and roofs take the wall's |
+| face / base | "" | texture id, or a group | village kit walls (styles `kit...`): both sides, and the strip at the foot of plaster walls; "" = the kit's own look |
 | ground / path | grass / dirt | texture id | towns only |
-| style | plain | plain, arch, framed, battlement, pillars | wall style |
+| soft | 0 | 0+ | towns: metres over which paths fade raggedly into the ground (0 = sharp) |
+| style | plain | plain, arch, framed, battlement, pillars, kit_plaster, kit_plaster_arch, kit_brick, kit_brick_arch, `kit:...` (scene data), theme (the clutter style's own walls), or a group | wall style |
 | theme | castle | crypt, castle, cave, ruin, storage, village, or the name of a clutter style the GM made | which clutter |
 | seed | random | number | same settings + seed = same dungeon |
+
+A group mixes several: `[[id, how often], ...]`, for example
+`"face": [["bricks", 2], ["plaster", 1], ["", 1]]` (2 comes up twice as often as 1;
+`["bricks", "plaster"]` = equally often). Each house draws one of each and keeps it. In
+dungeons and caves each room draws its floor; the walls are drawn once for the map.
 
 Presets in the GM's panel: Crypt, Castle keep, Cave, Cavern (no tunnels),
 Town, One building, Sprawl (no hallways).
@@ -156,10 +165,11 @@ none). One statement per line, keywords in any case, `#` comment:
   `TURNS START WITH "Name" "Name"` adds creatures, also to a fight that is on), `TURNS END`, `SOUND name-or-file`, `EFFECT kind [AT x z] [FOR s]`,
   music and ambience for everyone: `MUSIC "Name" [FROM "Playlist"] [VOLUME 0-100] [FADE s]` (in place of the music that plays),
   `AMBIENCE "Name" ...` (the same, but added to what plays), `MUSIC STOP [FADE s]`, `AMBIENCE STOP ["Name"] [FADE s]`,
-  `MIX SCENE [FADE s]` (the scene's own `mix`), `MIX STOP [FADE s]` (silence); Name = a sound in Foundry's playlists or a sound file path,
+  `MIX SCENE [FADE s]` (the scene's own `mix`), `MIX STOP [FADE s]` (silence); Name = a sound or a whole playlist in Foundry, or a sound file path,
   `SHOOT arrow|bullet|stone FROM x z`, `TEST ability [DR n]`, `DAMAGE dice`,
   `HEAL dice`, `TELEPORT "checkpoint"`, `SAY "text"`, `WAIT seconds`, `STOP`,
-  `OPEN|CLOSE|TOGGLE|LOCK|UNLOCK "Door"`, `SHOW|HIDE "Sticker"` (every sticker with that name), `SPAWN enemy-type [COUNT n] [AT x z] [LEVEL y]`,
+  `ACT ["Name"] move [FOR seconds] [KEEP]` (no name = whoever set it off; moves: attack shoot cast hit block use talk nod shake wave bow look jump cheer dance tremble eat sleep; FOR and KEEP with talk cheer dance tremble eat sleep; `ACT "Name" STOP` ends it),
+  `OPEN|CLOSE|TOGGLE|LOCK|UNLOCK "Door"`, `SHOW|HIDE "Sticker"` (every sticker with that name), `SPAWN enemy-type [COUNT n] [AT x z] [LEVEL y]` (each draws from its kind's list of looks, if the GM made one),
   `PLACE object-kind [AT x z] [LEVEL y] [SIZE s]`, `GIVE "Item" [COUNT n]`.
 - Movement (named objects, or enemies/NPCs by name):
   `MOVE "Name" TO x z [SPEED s] [STRAIGHT]`,

@@ -393,6 +393,7 @@ func _build_sky_time() -> void:
 	_on_time_label()
 	dm.world_light = dm._part(box)  # dm_fx.gd fills it
 	_weather_controls(all)
+	_name_controls(all)
 	_grave_controls(all)
 	dm._trigger_reset_box(all, true)
 	box = dm._part(all)
@@ -426,6 +427,21 @@ func _weather_controls(box: VBoxContainer) -> void:
 	_weather_timer.one_shot = true
 	_weather_timer.timeout.connect(func(): _send_weather(_weather_set))
 	add_child(_weather_timer)
+
+
+# Play mode: the names of all creatures in the scene, for the players. One by one: Selection.
+func _name_controls(all: VBoxContainer) -> void:
+	var box: VBoxContainer = dm._part(all)
+	parts["names"] = box
+	box.add_child(HSeparator.new())
+	var l := Label.new()
+	l.text = "Creatures' names, for players"
+	box.add_child(l)
+	var row := HFlowContainer.new()
+	box.add_child(row)
+	for b in [["Show all names", true, "Players see the names of all creatures that are in this scene now. New ones start hidden."],
+			["Hide all names", false, "Players see no creature's name in this scene, only \"Unknown creature\" with a number where one is needed."]]:
+		dm._button(row, b[0], func(): dm._send_here({"type": "enemy-names", "on": b[1]})).tooltip_text = b[2]
 
 
 # Play mode: the gravestones of the players' dead characters (graves.gd), in every scene of this world.
@@ -473,6 +489,7 @@ func sync_weather() -> void:
 	for k in ["world", "world_fog", "weather_line"]:
 		(parts[k] as Control).visible = dm.edit_mode
 	(parts["graves"] as Control).visible = not dm.edit_mode
+	(parts["names"] as Control).visible = not dm.edit_mode
 	weather_back.visible = not dm.edit_mode and view.weather_over != null
 	dm._show_trigger_state()
 	if not dm.edit_mode and not _weather_timer.is_stopped():
@@ -697,7 +714,7 @@ func _process(_delta: float) -> void:
 func _show_parts() -> void:
 	var now := [dm.tool, dm.edit_mode, sel, op_list.selected, ramp_kind.selected, roof_mode.selected, dm._floor_mode(), dw_place.selected,
 			door_kind.selected, dm.scatter_check.button_pressed, view._build_gen, new_walls.wall_type,
-			dm.scope_list.selected, dm.ground_tools.state()]
+			dm.scope_list.selected, dm.ground_tools.state(), dm.smoother.state()]
 	if now == _shown:
 		return
 	now[2] = sel.duplicate(true)
@@ -711,7 +728,8 @@ func _show_parts() -> void:
 	parts["roof"].visible = t == "roof"
 	parts["floor"].visible = t == "floor"
 	dm.ground_tools.show_parts(t, dm.scope_list.selected)
-	dm.brush_row.visible = (t == "floor" and dm._floor_mode() == 0) or (t == "paint" and dm.scope_list.selected == 0) or (t == "roof" and roof_mode.selected == 1) \
+	dm.smoother.show_parts(t)
+	dm.brush_row.visible = (t == "floor" and dm._floor_mode() == 0) or (t == "paint" and dm.scope_list.selected == 0) or (t == "smooth" and dm.smoother.brushes()) or (t == "roof" and roof_mode.selected == 1) \
 			or (t == "objects" and dm.scatter_check.button_pressed) or t == "trigger"
 	parts["terrain"].visible = t == "terrain"
 	parts["walls"].visible = t in ["room", "walls"] and adds
@@ -845,6 +863,8 @@ func help_text(tool: String) -> String:
 			return _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs, sticker or effect ({select_add} adds). A sticker slides over whatever surface you drag it to; Shift+wheel resizes it. Drag on empty ground: box. Drag: move (hold {no_snap}: no snapping). What is picked gets a gizmo: its arrows and squares move it, its rings turn it, snapped (hold {no_snap}: free). Doors and windows slide along their wall. {gizmo_space}: the thing's own axes or the world's; {free_place}: Free place (off: moved objects re-stick to the surface toward them). {rotate} / {rotate_back}: turn 90° either way; Ctrl+wheel: turn picked objects, lights and sounds 15°. {delete}: delete. {group}: group. {select_all}: everything on this level. {copy} / {paste}: copy, paste at the mouse. {duplicate}: duplicate.")
 		"paint":
 			return _KeyText.fmt("Pick a texture in the Library, then click or drag over walls, floors, roofs and objects. Right click copies the texture under the mouse. Alt+click paints the whole wall, {paint_room}+click the whole room.")
+		"smooth":
+			return "Click or drag where two textures meet: one fades into the other with a ragged edge. Right button: sharp again. Works on ground, hills, floors and walls."
 		"stickers":
 			return _KeyText.fmt("Pick a picture in the Library, then click any surface; it wraps around corners and bumps. {rotate}: turn 90°, Ctrl+wheel: 15°, Shift+wheel: size. Right click: remove.")
 		"objects":

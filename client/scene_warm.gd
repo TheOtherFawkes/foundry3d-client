@@ -8,6 +8,10 @@ extends RefCounted
 const Models := preload("res://models.gd")
 const Textures := preload("res://textures.gd")
 const Modular := preload("res://modular_chars.gd")
+const Parts := preload("res://character_parts.gd")
+const CustomModels := preload("res://custom_models.gd")
+const Flat := preload("res://flat_figure.gd")
+const AssetCache := preload("res://asset_cache.gd")
 const Props := preload("res://props.gd")
 const AutoRig := preload("res://auto_rig.gd")
 const BUDGET_MS := 4
@@ -53,17 +57,60 @@ func _model_pictures(kinds: Array, pictures: Array) -> void:
 	await _all(pictures, _read_picture, _picture_read)
 
 
-# Reads the files of character looks, so that their bodies stand there at once.
-func characters(all_looks: Array) -> void:
-	var jobs := {}
-	for look in all_looks:
-		if look is Dictionary and look.has("base") and Modular.has_base(str(look["base"])):
+# Reads what characters are made of (looks), and the game's own models (paths), so that
+# their bodies stand there at once.
+func characters(looks: Array, paths: Array) -> void:
+	Models.ready_for_threads()
+	var own := {}       # the game's own models
+	for path in paths:
+		own[path] = true
+	var files := {}     # modular characters
+	var kinds := {}     # objects
+	var rigged := {}
+	var flat := {}
+	var things := []    # the game's own objects: made of the same pictures as in a scene
+	looks = looks.map(Parts.clean)
+	for look in looks:
+		if look.has("flat"):
+			var local: String = AssetCache.instance.local_path(Flat.key(look["art"])) if AssetCache.instance != null and Flat.key(look["art"]) != "" else ""
+			if local != "" and not Flat._pictures.has(local) and FileAccess.file_exists(local):
+				flat[local] = true
+		elif look.has("obj"):
+			things.append([look["obj"]])
+			var path: String = Models.file_path(look["obj"]) if not Props.KINDS.has(look["obj"]) else ""
+			if path != "" and not Models._cache.has(look["obj"]) and FileAccess.file_exists(path):
+				kinds[look["obj"]] = {"kind": look["obj"], "path": path, "kit": false}
+		elif look.has("model"):
+			if not CustomModels.rigged.has(look["model"]):
+				rigged[look["model"]] = true
+		elif look.has("base") and Modular.has_base(look["base"]):
 			for path in Modular.look_files(look):
 				if not Modular._scenes.has(path) and FileAccess.file_exists(path):
-					jobs[path] = {"path": path}
-	Models.ready_for_threads()
-	await _model_pictures(jobs.values(), [])
-	await _all(jobs.values(), func(j): return Modular.read_file(j["path"]), func(j, r): Modular.keep_file(j["path"], r), false)
+					files[path] = {"path": path}
+	if not Parts._loaded and not looks.is_empty():
+		for path in Parts.model_files():
+			own[path] = true
+	await _all(own.keys(), func(path): return ResourceLoader.load(path), func(_path, r): _keep.append(r), false)
+	var pictures := _pictures({"props": things}) if not things.is_empty() else []
+	view._load_total += pictures.size()
+	await _model_pictures(files.values() + kinds.values(), pictures)
+	await _all(files.values(), func(j): return Modular.read_file(j["path"]), func(j, r): Modular.keep_file(j["path"], r), false)
+	await _all(kinds.values(), func(j): return Models._read(j["path"]), _model_read, false)
+	await _all(rigged.keys(), CustomModels.read_rigged, func(id, r):
+		if not r.is_empty():
+			CustomModels.rigged[id] = r, false)
+	await _all(flat.keys(), Flat._load, func(local, r):
+		if not r.is_empty():
+			Flat._pictures[local] = r, false)
+	# Bodies under clothes.
+	var fits := {}
+	var skeletons := {}
+	for look in looks:
+		if gen == view._load_gen and look.has("base") and not look.has("flat") and not look.has("obj") and not look.has("model"):
+			fits.merge(Modular.fit_jobs(look, skeletons))
+	await _all(fits.values(), func(j): return Modular.fit(j["sk"], j["base"], j["clothes"]), func(j, r): Modular.keep_fit(j["key"], r), false)
+	for sk in skeletons.values():
+		sk.free()
 
 
 # One long piece of work in the background; its result. It must only read what it is given.

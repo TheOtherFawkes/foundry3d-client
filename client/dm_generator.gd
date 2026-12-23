@@ -6,6 +6,10 @@ extends RefCounted
 const Gen := preload("res://dungeon_gen.gd")
 const AR := preload("res://asset_roles.gd")
 const ClutterEditor := preload("res://clutter_editor.gd")
+const GroupList := preload("res://group_list.gd")
+const OWN_LOOK := "Own look"
+const STYLE_NAMES := {"theme": "By clutter style", "plain": "Plain", "kit_plaster": "Plaster", "kit_plaster_arch": "Plaster, round doors",
+		"kit_brick": "Brick", "kit_brick_arch": "Brick, round doors"}
 const Models := preload("res://models.gd")
 const Textures := preload("res://textures.gd")
 const SceneView := preload("res://scene_view.gd")
@@ -24,14 +28,15 @@ const ROWS := [
 	["clutter", "Clutter", "How much furniture and debris fills the rooms.", "%"],
 	["round", "Round rooms", "Share of rooms that are round (100% with roughness makes caves).", "%"],
 	["rough", "Roughness", "Bumpy, cave-like walls and floors.", "%"],
+	["soft", "Soft path edges (m)", "How many metres wide the paths fade into the ground beside them, with a ragged edge. 0 = sharp edges.\nThe Smooth edges tool changes them later.", ""],
 ]
 # Clutter styles (themes) come from asset_roles.gd (shipped ones and the DM's own).
 # The settings each kind of map uses, and what they are called there. Floor, walls and clutter style: all.
 const USES := {
-	"rooms": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "levels", "doors", "clutter", "round", "rough", "roofs", "style"],
+	"rooms": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "levels", "doors", "clutter", "round", "rough", "roofs", "style", "face", "base"],
 	"cave": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "levels", "clutter", "rough", "roofs"],
-	"town": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "doors", "clutter", "roofs", "style", "ground", "path", "hills", "hill_size"],
-	"building": ["rooms", "size", "vary", "height", "doors", "clutter", "roofs", "style"],
+	"town": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "doors", "clutter", "roofs", "style", "face", "base", "ground", "path", "hills", "hill_size", "soft"],
+	"building": ["rooms", "size", "vary", "height", "doors", "clutter", "roofs", "style", "face", "base"],
 }
 const CALLED := {
 	"cave": {"rooms": "Chambers", "size": "Chamber size", "height": "Chamber height", "hall_len": "Tunnel length", "hall_w": "Tunnel width"},
@@ -46,12 +51,16 @@ var _values := {}               # key -> Label showing the value
 var _preset: OptionButton
 var _gone := {}                 # shipped presets the DM deleted: name -> true
 var _preset_name: LineEdit
-var _floor: Button              # texture buttons: the picked id is their meta "id"
-var _wall: Button
+var _groups := {}               # setting (Gen.GROUPS) -> what is picked: [[id, how often], ...]
+var _group_rows := {}           # setting -> [its button, name, tooltip]; the first id is the button's meta "id"
+var _group_list                 # group_list.gd, made when first opened
+var _made: OptionButton         # modular (kit walls) or procedural (the plain styles)
+var _other_styles: Array = []   # the styles picked for the other of the two
+var _style_menu: PopupMenu
+var _style_done: Callable       # gets the style picked there
 var _theme: OptionButton
 var _kind: OptionButton
-var _style: OptionButton
-var _ground: Button
+var _ground: Button             # texture buttons: the picked id is their meta "id"
 var _path: Button
 var _hills: SpinBox
 var _hill_size: SpinBox
@@ -155,10 +164,18 @@ func build(owner_dm, parent: Node) -> void:
 	var trow := GridContainer.new()
 	trow.columns = 2
 	box.add_child(trow)
-	_label(trow, "Floor")
-	_floor = _texture(trow, "Floor", "Floor texture of every room and hallway.")
-	_label(trow, "Walls")
-	_wall = _texture(trow, "Walls", "Wall texture (also stairs and roofs).")
+	_group(trow, "floor", "Floor", "Floor texture of the rooms and hallways.")
+	var made_label := _label(trow, "Construction")
+	_made = _options(trow, "Modular: put together from ready-made pieces, with timber, windows and corners.\nProcedural: shapes the game makes itself.")
+	for k in [["modular", "Modular"], ["procedural", "Procedural"]]:
+		_made.add_item(k[1])
+		_made.set_item_metadata(_made.item_count - 1, k[0])
+	_made.item_selected.connect(func(_i): _change_made())
+	_group(trow, "style", "Wall style", "What the walls look like.")
+	_parts["style"].append_array([made_label, _made])
+	_group(trow, "face", "Walls", "Texture on both sides of the walls. The timber stays as it is.")
+	_group(trow, "base", "Wall base", "Texture of the strip at the foot of the walls. Only the outside of plaster walls has one.")
+	_group(trow, "wall", "Walls", "")
 	_label(trow, "Clutter style")
 	var crow := HBoxContainer.new()
 	trow.add_child(crow)
@@ -167,17 +184,6 @@ func build(owner_dm, parent: Node) -> void:
 	dm._button(crow, "Edit...", _edit_clutter).tooltip_text = "Choose what is in every clutter list, how often it comes up, and where each style puts it."
 	_fill_themes()
 	_theme.item_selected.connect(func(_i): _theme_textures())
-	var style_label := _label(trow, "Wall style")
-	_style = _options(trow, "Theme's walls: each house picks a kit wall style from the theme.\nOr one style for everything: plain shapes or a village kit.")
-	_style.add_item("Theme's walls (kit models)")
-	_style.set_item_metadata(0, "theme")
-	_parts["style"] = [style_label, _style]
-	for k in Gen.STYLES:
-		_style.add_item(SceneView.WALL_STYLES[k])
-		_style.set_item_metadata(_style.item_count - 1, k)
-	for k in Models.OLD_KITS:
-		_style.add_item(SceneView.WALL_STYLES.get(k, k))
-		_style.set_item_metadata(_style.item_count - 1, k)
 	var ground_label := _label(trow, "Grass")
 	_ground = _texture(trow, "Grass", "The ground between the houses.")
 	_parts["ground"] = [ground_label, _ground]
@@ -269,6 +275,185 @@ func _texture(parent: Node, title: String, tip: String) -> Button:
 	return b
 
 
+# ---------------- Groups ----------------
+
+# A setting that holds one thing or several: a button that shows it, and + for one more.
+func _group(parent: Node, key: String, title: String, tip: String) -> void:
+	var l := _label(parent, title)
+	var row := HBoxContainer.new()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(row)
+	var b: Button = dm._button(row, "", func(): pass)
+	b.pressed.connect(func():
+		if _groups[key].size() > 1:
+			_open_group(key)
+		else:
+			_choose(key, b, false))
+	b.clip_text = true
+	b.expand_icon = true
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.custom_minimum_size = Vector2(80, 28)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var more: Button = dm._button(row, "+", func(): pass)
+	more.pressed.connect(func(): _choose(key, more, true))
+	more.custom_minimum_size = Vector2(26, 28)
+	more.set_meta("id", "")  # (several of these show at once: menu_check.gd goes by the tooltip)
+	_group_rows[key] = [b, title, tip, l, more]
+	if not key in ["floor", "wall"]:  # (every kind of map has those)
+		_parts[key] = [l, row]
+	_groups[key] = [[Gen.GROUPS[key], 1.0]]
+
+
+# Opens the list to pick from under `from`. more: beside what there is, else in its place.
+func _choose(key: String, from: Control, more: bool) -> void:
+	var done := func(id: String):
+		if not more:
+			_groups[key] = [[id, 1.0]]
+		elif not _groups[key].any(func(e): return e[0] == id):
+			_groups[key].append([id, 1.0])
+		_show_group(key)
+	if key == "style":
+		_pick_style(from, done)
+	else:
+		dm.pick_texture(from, _group_rows[key][1], str(_groups[key][0][0]) if not more else "", done, OWN_LOOK if Gen.GROUPS[key] == "" else "")
+
+
+func _pick_style(from: Control, done: Callable) -> void:
+	if _style_menu == null:
+		_style_menu = PopupMenu.new()
+		panel.add_child(_style_menu)
+		_style_menu.index_pressed.connect(func(i: int): _style_done.call(str(_style_menu.get_item_metadata(i))))
+	_style_done = done
+	_style_menu.clear()
+	var add := func(text: String, id: String):
+		_style_menu.add_item(text)
+		_style_menu.set_item_metadata(_style_menu.item_count - 1, id)
+	if _modular(_groups["style"]):
+		var walls: Array = _theme_kits()
+		if not walls.is_empty():
+			add.call(_group_name("style", "theme"), "theme")
+		for k in Models.OLD_KITS:
+			add.call(_group_name("style", k), k)
+		var now: String = dm.builder._style()
+		if Models.is_kit(now):
+			_style_menu.add_separator("Set in the Room and Walls tools now")
+			add.call(_group_name("style", now), now)
+		if not walls.is_empty():
+			_style_menu.add_separator("Of the clutter style, one by one")
+			for id in walls:
+				add.call(_group_name("style", id), id)
+	else:
+		for k in Gen.STYLES:
+			add.call(_group_name("style", k), k)
+	_style_menu.reset_size()
+	_style_menu.popup(Rect2i(Vector2i(from.get_screen_position() + Vector2(0, from.size.y)), Vector2i.ZERO))
+
+
+# The modular walls of the picked clutter style.
+func _theme_kits() -> Array:
+	return AR.theme(_pick(_theme))["walls"].map(func(e): return str(e[0])).filter(Models.is_kit)
+
+
+# True when these styles are modular ones ("theme": when the clutter style has any).
+func _modular(styles: Array) -> bool:
+	return styles.any(func(e): return Models.is_kit(e[0]) or (e[0] == "theme" and not _theme_kits().is_empty()))
+
+
+# Modular or procedural was picked: the styles of that one, as they were before.
+func _change_made() -> void:
+	var to := _pick(_made) == "modular"
+	var was: Array = _groups["style"]
+	if to == _modular(was):
+		return
+	if _other_styles.is_empty() or _modular(_other_styles) != to:
+		_other_styles = [["plain" if not to else ("theme" if not _theme_kits().is_empty() else Models.OLD_KITS.keys()[0]), 1.0]]
+	_groups["style"] = _other_styles
+	_other_styles = was
+	_show_group("style")
+
+
+# Only the textures of what will stand there. "wall" is all of a procedural house; of a
+# modular one it is the rest: roofs, stairs, foundations.
+func _show_made() -> void:
+	var on: bool = "style" in USES[_pick(_kind)] and _modular(_groups["style"])
+	_select(_made, "modular" if on else "procedural")
+	for key in ["face", "base"]:
+		for c in _parts[key]:
+			(c as Control).visible = on
+	var row: Array = _group_rows["wall"]
+	row[1] = "Roofs" if on else "Walls"
+	row[2] = "Texture of the roofs, and of stairs and foundations." if on else "Texture of the walls, roofs and stairs."
+	(row[3] as Label).text = row[1]
+	_show_group("wall")
+
+
+func _open_group(key: String) -> void:
+	if _group_list == null:
+		_group_list = GroupList.new()
+		panel.add_child(_group_list)
+		_group_list.setup(dm)
+		_group_list.changed.connect(func():
+			var k: String = _group_list.key
+			if _groups[k].is_empty():
+				_groups[k].append([Gen.GROUPS[k], 1.0])  # nothing left: as it starts out
+			_show_group(k))
+		_group_list.add.connect(func(from: Control): _choose(_group_list.key, from, true))
+	_group_list.key = key
+	_group_list.show_group("%s: which, and how often" % _group_rows[key][1], "Wall style" if key == "style" else "Texture")
+	_show_group(key)
+
+
+# Sets a group from a setting: one id or [[id, how often], ...].
+func _set_group(key: String, v) -> void:
+	if v is String and key != "style" and not _known(v) and not (v == "" and Gen.GROUPS[key] == ""):
+		return  # a texture that isn't there: what is picked stays
+	_groups[key] = v.duplicate(true) if v is Array else [[str(v), 1.0]]
+	_show_group(key)
+
+
+func _show_group(key: String) -> void:
+	var g: Array = _groups[key]
+	var b: Button = _group_rows[key][0]
+	var id := str(g[0][0])
+	b.set_meta("id", id)
+	b.text = _group_name(key, id) if g.size() == 1 else "%d %s" % [g.size(), "styles" if key == "style" else "textures"]
+	b.icon = _group_icon(key, id)
+	b.tooltip_text = _group_rows[key][2] + ("\nClick to pick." if g.size() == 1 else
+			"\nMixed: %s.\nClick to change them." % ", ".join(PackedStringArray(g.map(func(e): return _group_name(key, e[0])))))
+	(_group_rows[key][4] as Button).tooltip_text = "%s: one more. They come up mixed; click the button beside it to say how often each does." % _group_rows[key][1]
+	if key == "style":
+		_show_made()
+	if _group_list != null and _group_list.visible and _group_list.key == key:
+		_group_list.fill(g, func(i): return _group_name(key, i), func(i): return _group_icon(key, i))
+
+
+func _group_name(key: String, id: String) -> String:
+	if key == "style":
+		return STYLE_NAMES.get(id, ClutterEditor.style_name(id))
+	if id == "":
+		return OWN_LOOK
+	return Textures.label(id) + ("" if _known(id) else "  (not in the Library)")
+
+
+func _group_icon(key: String, id: String) -> Texture2D:
+	return dm._tex_icon(id) if key != "style" and id != "" and _known(id) else null
+
+
+func _known(id: String) -> bool:
+	return Textures.BUILT_IN.has(id) or dm.tex_ids.has(id)
+
+
+# Takes textures that aren't in the Library out of the groups; returns their names.
+func _leave_out(s: Dictionary) -> Array:
+	var out: Array = []
+	for k in Gen.GROUPS:
+		if k == "style" or not s[k] is Array:
+			continue
+		out.append_array(s[k].filter(func(e): return e[0] != "" and not _known(e[0])).map(func(e): return Textures.label(e[0])))
+		s[k] = Gen.group(k, s[k].filter(func(e): return e[0] == "" or _known(e[0])))
+	return out
+
+
 # The theme list: built-in themes, then the DM's own (keeps the pick).
 func _fill_themes() -> void:
 	var keep := _pick(_theme)
@@ -285,7 +470,12 @@ func _fill_themes() -> void:
 func _edit_clutter() -> void:
 	if _clutter == null:
 		_clutter = ClutterEditor.new()
-		_clutter.now_textures = func(): return {"floor": _pick(_floor), "wall": _pick(_wall), "ground": _pick(_ground), "path": _pick(_path)}
+		_clutter.now_textures = func():
+			var s := settings()
+			var out := {}
+			for k in AR.TEXTURE_KEYS:
+				out[k] = s[k]
+			return out
 		_clutter.changed.connect(_fill_themes)
 		panel.add_child(_clutter)
 		_clutter.setup(dm)
@@ -296,25 +486,32 @@ func _edit_clutter() -> void:
 func _theme_textures() -> void:
 	var th := AR.theme(_pick(_theme))
 	if not (th["walls"] as Array).is_empty():
-		_select(_style, "theme")
+		_set_group("style", "theme")
 	var tex: Dictionary = th["textures"]
-	_select(_floor, str(tex.get("floor", "")))
-	_select(_wall, str(tex.get("wall", "")))
+	for k in ["floor", "wall", "face", "base"]:
+		if tex.has(k):  # (a style that says nothing of village walls leaves theirs)
+			_set_group(k, Gen.group(k, tex[k]))
 	_select(_ground, str(tex.get("ground", "")))
 	_select(_path, str(tex.get("path", "")))
+	_show_made()
 
 
 # The textures there are changed: what is picked stays, or starts at the usual ones.
 func refresh_textures() -> void:
-	for p in [[_floor, "stone"], [_wall, "stone"], [_ground, "grass"], [_path, "dirt"]]:
+	for p in [[_ground, "grass"], [_path, "dirt"]]:
 		_select(p[0], _pick(p[0]) if _pick(p[0]) != "" else p[1])
+	for k in _group_rows:
+		_show_group(k)
 
 
 # The small picture of texture `id` is ready.
 func show_textures(id: String) -> void:
-	for b in [_floor, _wall, _ground, _path]:
+	for b in [_ground, _path]:
 		if b != null and _pick(b) == id:
 			b.icon = dm._tex_icon(id)
+	for k in _group_rows:
+		if k != "style" and _groups[k].any(func(e): return e[0] == id):
+			_show_group(k)
 
 
 func _pick(o: Button) -> String:
@@ -341,12 +538,11 @@ func settings() -> Dictionary:
 	var out := {}
 	for k in _sliders:
 		out[k] = (_sliders[k] as Range).value
-	out["floor"] = _pick(_floor)
-	out["wall"] = _pick(_wall)
+	for k in _groups:
+		out[k] = _groups[k]
 	out["theme"] = _pick(_theme)
 	out["roofs"] = _roofs.button_pressed
 	out["kind"] = _pick(_kind)
-	out["style"] = _pick(_style)
 	out["ground"] = _pick(_ground)
 	out["path"] = _pick(_path)
 	out["hills"] = _hills.value
@@ -358,12 +554,11 @@ func _apply(s: Dictionary) -> void:
 	var c := Gen.clean(s)
 	for k in _sliders:
 		(_sliders[k] as Range).value = c[k]
-	_select(_floor, c["floor"])
-	_select(_wall, c["wall"])
 	_select(_theme, c["theme"])
+	for k in Gen.GROUPS:
+		_set_group(k, c[k])
 	_roofs.button_pressed = c["roofs"]
 	_select(_kind, c["kind"])
-	_select(_style, c["style"])
 	_select(_ground, c["ground"])
 	_select(_path, c["path"])
 	_hills.value = c["hills"]
@@ -376,6 +571,7 @@ func _show_kind() -> void:
 	for key in _parts:
 		for c in _parts[key]:
 			(c as Control).visible = key in USES[k]
+	_show_made()
 	for row in ROWS:
 		(_parts[row[0]][0] as Label).text = CALLED.get(k, {}).get(row[0], row[1])
 	_status.text = "Generate makes the building; then click the map to place it." if k == "building" else "Generate replaces the scene you are editing (Edit > Undo brings it back)."
@@ -384,12 +580,14 @@ func _show_kind() -> void:
 func _generate() -> void:
 	var s := settings()
 	s["seed"] = int(_seed.value)
+	var gone := _leave_out(s)
+	var left := "" if gone.is_empty() else " Not in the Library, so left out: %s." % ", ".join(PackedStringArray(gone))
 	var r: Dictionary = Gen.generate(s)
 	var data: Dictionary = r["scene"]
 	if s["kind"] == "building":
 		# Not a whole map: the DM clicks where it goes in the scene being built.
 		dm.start_stamp(data)
-		_status.text = "Made a building with %d room%s. Click the map to place it (%s / %s turn it, right click or %s stops). Generate again or change the layout number for another." % [r["rooms"], "" if r["rooms"] == 1 else "s", preload("res://input_actions.gd").key_text("rotate"), preload("res://input_actions.gd").key_text("rotate_back"), preload("res://input_actions.gd").key_text("cancel")]
+		_status.text = "Made a building with %d room%s. Click the map to place it (%s / %s turn it, right click or %s stops). Generate again or change the layout number for another." % [r["rooms"], "" if r["rooms"] == 1 else "s", preload("res://input_actions.gd").key_text("rotate"), preload("res://input_actions.gd").key_text("rotate_back"), preload("res://input_actions.gd").key_text("cancel")] + left
 		return
 	data["sky"] = dm.view.sky.duplicate()
 	data["fog"] = dm.view.fog.duplicate()
@@ -398,6 +596,8 @@ func _generate() -> void:
 		data["mix"] = dm.view.mix.duplicate(true)
 	if dm.view.combat != null:
 		data["combat"] = dm.view.combat.duplicate(true)
+	if not dm.view.gm_mask.is_empty():
+		data["mask"] = dm.view.gm_mask.duplicate(true)
 	dm.undo_mark("Generate map")
 	dm.builder.clear_selection()
 	if not await dm.view.load_data(data):
@@ -410,7 +610,7 @@ func _generate() -> void:
 	var msg := "Made %d %s" % [r["rooms"], {"cave": "chambers", "town": "houses"}.get(s["kind"], "rooms")]
 	if r["rooms"] < r["wanted"]:
 		msg += " (%d asked; no room for more with these sizes)" % r["wanted"]
-	_status.text = msg + ". Players start at the blue Spawn mark."
+	_status.text = msg + ". Players start at the blue Spawn mark." + left
 	dm._status("Map generated (layout %d)." % int(_seed.value))
 
 

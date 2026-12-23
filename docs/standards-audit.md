@@ -836,3 +836,9 @@ Dice log (built 2026-12-23)
 Foundry, Roll20 and Baldur's Gate 3 all show the dice, what is added, the number to beat and the result, and keep a log to scroll back through. Ours does the same and is Foundry's own chat.
 Foundry's public and GM-only rolls are kept: a hidden roll is whispered to the GMs there, and can be shown later as with its "Reveal to everyone".
 The highest and lowest side of a die are green and red, as in Foundry's chat.
+
+Soft edges and masks (built 2026-12-23)
+
+Off by default. "Soft edges" with a width sits beside the brush settings, as brush softness does in Photoshop and Unreal's landscape tools; the click-to-smooth tool sits beside Surfaces, since it changes what is painted.
+Left does, right undoes it (sharp again), like Raise / lower.
+The mask has the three states of Unreal's paint restriction: off, only these, never these. It is one mask for all painting tools, so it can't be on in one and forgotten in another.

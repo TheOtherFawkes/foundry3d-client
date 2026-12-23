@@ -20,10 +20,12 @@ const UiPanels := preload("res://ui_panels.gd")
 const Sounds := preload("res://sounds.gd")
 const MixPlayer := preload("res://mix_player.gd")
 const LookEditor := preload("res://look_editor.gd")
+const Pictures := preload("res://pictures.gd")
 const LookCamera := preload("res://look_camera.gd")
 const MacroEditor := preload("res://macro_editor.gd")
 const SheetImport := preload("res://sheet_import.gd")
 const CharCreator := preload("res://char_creator.gd")
+const LootWindow := preload("res://loot_window.gd")
 const Reach := preload("res://reach.gd")
 const RollPrompt := preload("res://roll_prompt.gd")
 const RollLog := preload("res://roll_log.gd")
@@ -53,6 +55,7 @@ const FALL_SPEED := 7.0        # metres per second, off a ledge
 const SEND_INTERVAL := 0.2     # send our recorded path to the bot 5 times a second
 const SAMPLE_INTERVAL := 0.1   # record our position 10 times a second
 const PLAYBACK_DELAY := 0.25   # extra buffer before replaying another player's path
+const JUMP_DEAF := 0.7         # the rules bot ignores our steps this long after a jump (its 600 ms and a bit)
 const CATCH_UP_SAMPLES := 6    # replay faster when more than this many samples are queued
 const MAX_QUEUED_SAMPLES := 40 # drop the oldest samples beyond this (about 4 s)
 const BOT_TIMEOUT := 60.0      # seconds to wait for the rules bot to answer a join
@@ -74,6 +77,9 @@ var _last_use_ms := 0
 var _last_torch_ms := 0
 var macro_editor               # M: the player's macros (macro_editor.gd)
 var sheet_import               # "Import sheet..." on the sheet (sheet_import.gd)
+var loot_window                # what a body carries (loot_window.gd)
+var bodies := {}               # scene -> {id: entry}: the dead there, told apart from "positions"
+var last_looks := {}           # name -> look of a character that left: its body looks the same
 var char_creator               # "Characters..." in the Character panel (char_creator.gd)
 var roll_prompt                # rolls the rules ask somebody for, and everyone's latest rolls (roll_prompt.gd)
 var roll_log: RollLog          # T: every roll so far, with its dice (roll_log.gd)
@@ -89,6 +95,7 @@ var say_timer := 0.0
 # Character looks (character_parts.gd): saved on the actor in Foundry, sent to all.
 var looks := {}                # user id -> look (or {} for "not chosen yet")
 var my_look := {}              # our own saved look ({} = the default from our name)
+var pictures: Pictures             # own pictures for flat characters
 var look_editor: LookEditor    # V opens it
 var preview: Avatar            # our character, shown while the editor is open
 var look_camera: LookCamera    # circles whoever is being dressed
@@ -123,6 +130,10 @@ var dl_busy_since := -1          # msec downloads began (0.5 s grace: no flash f
 var dl_shown := false            # the Downloads panel is wanted
 var is_dm := false
 var joined := false
+var making := false            # we have no character yet: on the creation screen (char_creator.gd "first")
+var making_wait := 0.0         # how long it has waited for an answer
+var me_led := {}               # the GM walks our character: its way, as in `others`; {} = we walk ourselves
+var resend_left := 0.0         # after a jump: when to say once more where we are
 var possessing := false        # "Play as": the GM plays a token in first person (is_dm stays true), or a
 							   # player another of their characters than the one they joined with
 var possess_id := ""           # the token played
@@ -160,11 +171,15 @@ const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatur
 const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch", "route-get", "place-get", "weather"]
 # These happen in one scene: left out while this screen shows another one (_other_scene).
 # Sent for the character we are in: they don't count for the next one after a switch.
-const FOR_BODY := ["move", "use", "door-use", "loot-take", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
+const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
 	"macro-list", "macro-save", "macro-run", "turn-end", "turn-reset", "import-apply", "import-undo"]
+const BODY_REACH := 1.6            # how near to a body to search it
+const BODY_AIM := 0.45             # and how straight at it, beside something else to use
+# What counts on the creation screen; the rest comes when we enter the world.
+const MAKING_ONLY := ["system", "making", "joined", "char-options", "char-owned", "char-rolled", "error", "load-scene", "asset-ready"]
 const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
-	"trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]
+	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level"]
 var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
 var load_step := ""
 var load_id := 0                   # every load, and every new try, gets a new number: older ones stop
@@ -180,6 +195,7 @@ var load_saved = null              # this scene's copy on this computer, if any
 var load_accept := {}              # files the player chose to go on without
 var load_quit := false             # the window was closed while the scene was being built
 var held: Array = []               # LOAD_HOLD messages that came meanwhile
+var load_looks: Array = []          # looks of creatures that came while the characters are placed
 var held_positions = null          # the newest "positions" message
 var dl_stats := {}                 # the last assets.stats()
 var load_layer: CanvasLayer
@@ -264,6 +280,7 @@ func _ready() -> void:
 	_build_world()
 	_build_ui()
 	view = SceneView.new()
+	Avatar.ObjectFigure.material_for = view.material_for
 	view.env = world_environment
 	view.sun = sun_light
 	add_child(view)
@@ -313,7 +330,11 @@ func _ready() -> void:
 	char_creator = CharCreator.new()
 	char_creator.send = _send
 	char_creator.play = _go_into
+	char_creator.leave = func(): _leave_game("You left the game.")
 	add_child(char_creator)
+	loot_window = LootWindow.new()
+	loot_window.send = _send
+	add_child(loot_window)
 	death = DeathScene.new()
 	death.main = self
 	add_child(death)
@@ -343,6 +364,10 @@ func _ready() -> void:
 	models.send = _send
 	models.link = link
 	add_child(models)
+	pictures = Pictures.new()
+	pictures.send = _send
+	add_child(pictures)
+	pictures.uploader.link = link
 	look_editor = LookEditor.new()
 	look_editor.panels = panels
 	look_editor.models = models
@@ -353,17 +378,21 @@ func _ready() -> void:
 	look_editor.move_child(look_camera, 0)  # under the editor's window
 	look_editor.reset_view.connect(look_camera.reset)
 	models.import_done.connect(look_editor.on_import_done)
-	models.upload_status.connect(look_editor.set_status)
+	models.upload_status.connect(func(text: String):
+		look_editor.set_status(text)
+		if is_dm:
+			dm._gm_status(text))
 	look_editor.changed.connect(func(l: Dictionary): preview_pending = l)
 	look_editor.saved.connect(func(l: Dictionary):
 		if not npc_edit.is_empty():
 			_save_npc_look(l)
 			return
 		look_saving = true
+		Avatar.ObjectFigure.remember(l)
 		if possessing:
 			look_saving = false
 			call_deferred("_close_look_editor")  # Play as: no answer comes to us; the character changes for everyone
-		var model := str(l.get("model", ""))
+		var model := _model_file(l)
 		if model == "":
 			_send({"type": "look-set", "look": l})
 		else:
@@ -509,6 +538,8 @@ func _on_setting_changed(key: String) -> void:
 	elif key == "show_fx_icons" and is_dm:
 		view.fx.show_marks = bool(settings.value("show_fx_icons"))
 		view.fx.dirty = true  # scene_fx redraws its markers next frame
+	elif key == "show_gm_names":
+		_label_targets()
 
 
 func _update_camera() -> void:
@@ -906,7 +937,11 @@ func _leave_game(message: String) -> void:
 	load_name = ""
 	load_accept.clear()
 	joined = false
+	making = false
+	char_creator.end_first()
 	is_dm = false
+	pictures.gm = false
+	pictures.reset()
 	possessing = false
 	possess_id = ""
 	possess_enemy = false
@@ -934,6 +969,8 @@ func _leave_game(message: String) -> void:
 	for id in others.keys():
 		others[id]["node"].queue_free()
 	others.clear()
+	bodies.clear()
+	loot_window.forget()
 	for id in enemies.keys():
 		enemies[id]["node"].queue_free()
 	enemies.clear()
@@ -964,13 +1001,16 @@ func _leave_game(message: String) -> void:
 func _setup_player(c: Dictionary, pos: Dictionary, hotbar: String, light) -> void:
 	if death.active():
 		char_creator.close()
+	loot_window.close()
 	death.reset()  # the rules bot says it again if this one is down
 	here_ms = Time.get_ticks_msec()
 	# Until the sheet comes, which says the rest.
 	hud.show_content({"health": {"value": c.get("hp", 0), "max": c.get("maxHp", 0)}})
 	hud.set_light(light)
 	token_label.text = str(c.get("name", ""))
+	hud.set_name_text(token_label.text)
 	my_targets.clear()
+	me_led = {}
 	token.position = Vector3(float(pos.get("x", 0.0)), float(pos.get("y", 0.0)), float(pos.get("z", 0.0)))
 	token.rotation.y = 0.0
 	view.fx.set_carried("me", token, light)
@@ -1057,6 +1097,9 @@ func _warning_open() -> bool:
 # A click on one of our portraits, or its key: the rules bot puts us in that
 # character (it answers "playing"). The one we leave stays where it is.
 func _go_into(e: Dictionary) -> void:
+	if making:
+		_send({"type": "char-play", "actorId": str(e.get("actorId", ""))})
+		return
 	if e.is_empty() or bool(e.get("current", false)) or party.waiting or is_dm or load_state != "":
 		return
 	_send_path(true)
@@ -1132,6 +1175,7 @@ func _return_to_gm() -> void:
 # Back to the GM view: camera, mode, tool and selection as the GM left them.
 func _end_possession(reason: String) -> void:
 	possessing = false
+	me_led = {}
 	if enemies.has(possess_id):
 		(enemies[possess_id]["node"] as Node3D).visible = true
 	if others.has(possess_owner):
@@ -1208,6 +1252,10 @@ func _on_module_message(msg: Dictionary) -> void:
 	var to := str(msg.get("to", ""))
 	if to != link.user_id and to != "all":
 		return
+	if to == "all" and msg.get("not") is Array and link.user_id in msg["not"]:
+		return  # we get our own version (rules-bot/names.js)
+	if making and not str(msg.get("type", "")) in MAKING_ONLY:
+		return
 	if load_state != "" and str(msg.get("type", "")) in LOAD_HOLD:
 		held.append(msg)
 		if held.size() > 1000:
@@ -1216,13 +1264,27 @@ func _on_module_message(msg: Dictionary) -> void:
 	if str(msg.get("type", "")) in SCENE_ONLY and _other_scene(msg):
 		return
 	match str(msg.get("type", "")):
+		"making":
+			# We have no character: the creation screen, in place of the world.
+			if joined:
+				_leave_game("Your character is no longer in Foundry. Join again to make a new one.")
+				return
+			waiting_for_bot = -1.0
+			making = true
+			making_wait = 0.0
+			_show_only(null)
+			char_creator.start_first()
+			_dress_ui()
 		"joined":
 			if joined:
 				return  # an answer to a repeated ask: we are in already
 			waiting_for_bot = -1.0
+			making = false
+			char_creator.end_first()
 			if str(msg.get("role", "")) == "dm":
 				# A Gamemaster user: no character or token, just the DM layer.
 				is_dm = true
+				pictures.gm = true
 				joined = true
 				viewed_sent = ""
 				token.visible = false
@@ -1254,8 +1316,13 @@ func _on_module_message(msg: Dictionary) -> void:
 		"char-options", "char-rolled":
 			if is_dm:
 				dm.on_message(msg)
-			elif joined:
+			elif joined or making:
 				char_creator.on_message(msg)
+		"char-owned":
+			char_creator.on_message(msg)
+		"making-list":
+			if is_dm:
+				roll_prompt.on_message(msg)
 		"char-result":
 			if joined and not is_dm:
 				char_creator.on_message(msg)
@@ -1272,6 +1339,9 @@ func _on_module_message(msg: Dictionary) -> void:
 		"party":
 			if joined and not is_dm and msg.get("list") is Array:
 				# The dead have gravestones; the one we are in stays until we go on.
+				for e in msg["list"]:
+					if e is Dictionary and bool(e.get("current", false)):
+						hud.set_name_text(str(e.get("name", "")))
 				party.show_list(msg["list"].filter(func(e): return e is Dictionary and (not bool(e.get("dead", false)) or bool(e.get("current", false)))))
 				party.set_turn(turn_msg["current"] if bool(turn_msg.get("active", false)) and turn_msg.get("current") is Dictionary else {})
 				hud.show_piece("party", party.entries.size() > 1)
@@ -1302,6 +1372,13 @@ func _on_module_message(msg: Dictionary) -> void:
 		"unpossessed":
 			if possessing and is_dm:
 				_end_possession(str(msg.get("reason", "")))
+		"bodies":
+			_on_bodies(msg)
+		"body", "body-closed":
+			if joined and _playing():
+				loot_window.on_message(msg)
+				if str(msg.get("type", "")) == "body-closed":
+					roll_label.text = str(msg.get("text", ""))
 		"positions":
 			if joined:
 				if load_state != "":
@@ -1334,6 +1411,9 @@ func _on_module_message(msg: Dictionary) -> void:
 		"attack-result":
 			if joined:
 				_on_attack_result(msg)
+		"act":
+			if joined:
+				_on_act(msg)
 		"hp-changed":
 			if joined:
 				_on_hp_changed(msg)
@@ -1352,7 +1432,9 @@ func _on_module_message(msg: Dictionary) -> void:
 				dm.on_message(msg)
 		"path":
 			if joined:
-				_queue_path(str(msg.get("userId", "")), msg.get("points", []))
+				if int(msg.get("led", 0)) > 0 and _is_me(msg):
+					_on_led(msg)
+				_queue_path(str(msg.get("userId", "")), msg.get("points", []), int(msg.get("led", 0)) > 0)
 		"scene-patch":
 			if joined and _playing():
 				_on_scene_patch(msg)
@@ -1377,7 +1459,9 @@ func _on_module_message(msg: Dictionary) -> void:
 				dm.on_message(msg)
 		"load-scene":
 			# The DM keeps editing their own copy; players load what the DM shows.
-			if joined and _playing() and (not is_dm or str(msg.get("name", "")) == load_name):
+			if making:
+				_fetch_ahead(msg)
+			elif joined and _playing() and (not is_dm or str(msg.get("name", "")) == load_name):
 				_fetch_scene(msg)
 		"roll":
 			if not _playing():
@@ -1404,11 +1488,18 @@ func _on_module_message(msg: Dictionary) -> void:
 				if bool(msg.get("changed", false)):
 					dm.stats_changed()
 		"enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result",\
-				"texture-list", "asset-saved", "music-list", "music-changed", "music-added":
-			if is_dm and str(msg.get("for", "")) == "sheet":
+				"texture-list", "asset-saved", "asset-failed", "music-list", "music-changed", "music-added", "music-made":
+			if str(msg.get("kind", "")) == "picture":
+				if msg["type"] == "asset-failed":
+					pictures.uploader.on_failed(msg)
+				else:
+					pictures.uploader.on_saved(msg)
+			elif is_dm and str(msg.get("for", "")) == "sheet":
 				sheet.edit.on_found(msg)
 			elif is_dm:
 				dm.on_message(msg)
+		"pictures":
+			pictures.listed.emit(msg)
 		"macro-list", "macro-checked":
 			if joined and _playing():
 				macro_editor.on_message(msg)
@@ -1458,10 +1549,15 @@ func _on_module_message(msg: Dictionary) -> void:
 		"asset-ready":
 			assets.on_ready(msg)
 		"enemy-looks":
-			if joined:
+			if joined and load_step == "last" and msg.get("list") is Array:
+				load_looks.append_array(msg["list"])  # read in the background first (_load_finish)
+			elif joined:
 				_on_enemy_looks(msg.get("list", []))
 		"looks":
-			if joined:
+			if msg.has("who"):
+				if is_dm:
+					dm.on_message(msg)  # the looks of a kind of creature
+			elif joined:
 				for e in msg.get("list", []):
 					if e is Dictionary:
 						_set_look(e)
@@ -1469,7 +1565,21 @@ func _on_module_message(msg: Dictionary) -> void:
 			# Music and ambience: all that plays now (rules-bot/music.js).
 			if joined and msg.get("list") is Array:
 				mix_player.set_list(msg["list"], msg["out"] if msg.get("out") is Dictionary else {})
-				sounds.fetch(str(msg.get("soon", "")))
+				for next in msg["soon"] if msg.get("soon") is Array else []:
+					sounds.fetch(str(next))
+		"hush":
+			# Stop all: the sounds placed in scenes and the rain are silent too, until it is taken back.
+			if joined:
+				view.fx.hushed = bool(msg.get("on", false))
+				if bool(msg.get("cut", false)):
+					sounds.stop_all()
+				if is_dm:
+					dm.mixer.on_message(msg)
+		"sound-level":
+			var i := int(msg.get("i", -1))
+			if joined and not (is_dm and not possessing) and i >= 0 and i < view.sounds.size() and view.sounds[i]["s"] == str(msg.get("s", "")):
+				view.sounds[i]["v"] = maxf(0.0, float(msg.get("v", 0.0)))
+				view.fx.dirty = true
 		"trigger-sound":
 			if joined:
 				sounds.play(str(msg.get("sound", "")))
@@ -1575,18 +1685,23 @@ func _on_module_message(msg: Dictionary) -> void:
 			if is_dm:
 				sheet.edit.on_error(text)
 				dm.show_error(text)
-				dm.uploader.on_error()
+			if joined:
+				models.on_error()
+				if is_dm and look_editor.is_open():
+					look_editor.set_status(text)
 			if joined and _playing():
 				roll_label.text = text
 				sheet.set_status(text)
 				sheet_import.on_error(text)
+				loot_window.on_error(text)
 				if not is_dm:
 					char_creator.on_error(text)
-				models.on_error()
 				macro_editor.on_error()
 				if look_saving:
 					look_saving = false
 					look_editor.set_status(text)
+			elif making:
+				char_creator.on_error(text)
 			elif not joined:
 				user_status.text = text
 
@@ -1598,7 +1713,8 @@ func _on_module_message(msg: Dictionary) -> void:
 #
 # The once-a-second "positions" message only adds and removes players, and
 # corrects anyone who moved without a path (for example a token moved in Foundry).
-func _update_others(players: Array) -> void:
+# all: whoever isn't in the list has gone.
+func _update_others(players: Array, all := true) -> void:
 	var seen := {}
 	var now := Time.get_ticks_msec() / 1000.0
 	for p in players:
@@ -1607,6 +1723,8 @@ func _update_others(players: Array) -> void:
 		var id := str(p.get("userId", ""))
 		if id != "" and _playing() and id == (possess_owner if possessing else link.user_id):
 			view.fx.set_carried("me", token, p.get("lt"))  # our own light, also when it was set in Foundry
+		if id != "" and id == link.user_id and not possessing:
+			my_shadow.keep_action(str(p.get("ac", "")))
 		if id == "" or (id == link.user_id and not possessing):
 			continue  # (in another of our characters we see the one we joined with)
 		seen[id] = true
@@ -1639,23 +1757,29 @@ func _update_others(players: Array) -> void:
 		others[id]["away"] = bool(p.get("away", false))
 		others[id]["down"] = str(p.get("down", ""))
 		(others[id]["node"] as Avatar).set_dead(others[id]["down"] != "", new_here)
+		(others[id]["node"] as Avatar).keep_action(str(p.get("ac", "")))
 		others[id]["extra"] = bool(p.get("extra", false))
 		others[id]["name"] = str(p.get("name", ""))
 		_label_player(id)
 		view.fx.set_carried("p:" + id, others[id]["node"], plt)
-	for id in others.keys():
+	for id in others.keys() if all else []:
 		if not seen.has(id):
 			view.fx.set_carried("p:" + id, null, null)
+			last_looks[others[id]["name"]] = looks.get(id, {})
 			(others[id]["node"] as Node3D).queue_free()
 			others.erase(id)
 			_drop_gone_targets()
 
 
 # A recorded path from another player: add its samples to their replay queue.
-func _queue_path(id: String, points) -> void:
+# led: the GM walks them (the heights are only those of the way's corners).
+func _queue_path(id: String, points, led := false) -> void:
 	if not others.has(id) or not points is Array:
 		return
-	var o: Dictionary = others[id]
+	_queue_points(others[id], points, led)
+
+
+func _queue_points(o: Dictionary, points: Array, led: bool) -> void:
 	var queue: Array = o["queue"]
 	if queue.is_empty() and float(o["t"]) >= 1.0:
 		o["hold"] = PLAYBACK_DELAY  # was standing still: buffer a little first
@@ -1665,6 +1789,9 @@ func _queue_path(id: String, points) -> void:
 			var yaw: float = float(p[2]) if p.size() >= 3 and (p[2] is float or p[2] is int) else NAN
 			# Fourth = height (levels, ramps).
 			var py: float = float(p[3]) if p.size() >= 4 and (p[3] is float or p[3] is int) else 0.0
+			if led:
+				var before: Vector3 = queue[-1][0] if not queue.is_empty() else o["to"]
+				py = view.ground_at(Vector2(float(p[0]), float(p[1])), maxf(before.y, py))
 			queue.append([Vector3(float(p[0]), py, float(p[1])), yaw])
 	while queue.size() > MAX_QUEUED_SAMPLES:
 		queue.pop_front()
@@ -1675,32 +1802,8 @@ func _queue_path(id: String, points) -> void:
 # Their walk animation follows how fast the replay actually moves them.
 func _play_other(o: Dictionary, delta: float) -> void:
 	var node: Node3D = o["node"]
-	var queue: Array = o["queue"]
 	var before := node.position
-	if float(o["hold"]) > 0.0:
-		o["hold"] = float(o["hold"]) - delta
-	else:
-		var speed := 1.5 if queue.size() > CATCH_UP_SAMPLES else 1.0
-		var t := float(o["t"])
-		if t < 1.0 or not queue.is_empty():
-			t += delta * speed / SAMPLE_INTERVAL
-			while t >= 1.0 and not queue.is_empty():
-				t -= 1.0
-				var sample: Array = queue.pop_front()
-				o["from"] = o["to"]
-				o["to"] = sample[0]
-				o["yaw_from"] = o["yaw_to"]
-				o["yaw_to"] = sample[1]
-			if t >= 1.0:
-				t = 1.0
-			o["t"] = t
-			var from_pos: Vector3 = o["from"]
-			var to_pos: Vector3 = o["to"]
-			node.position = from_pos.lerp(to_pos, t)
-			var yaw_from := float(o["yaw_from"])
-			var yaw_to := float(o["yaw_to"])
-			if not is_nan(yaw_to):
-				node.rotation.y = yaw_to if is_nan(yaw_from) else lerp_angle(yaw_from, yaw_to, t)
+	_replay(o, delta)
 	var moved := node.position - before
 	var ground_speed := moved.length() / maxf(delta, 0.0001)
 	var backwards := false
@@ -1713,6 +1816,72 @@ func _play_other(o: Dictionary, delta: float) -> void:
 			var forward := Vector3(0, 0, -1).rotated(Vector3.UP, node.rotation.y)
 			backwards = forward.dot(dir) < -0.3
 	node.set_motion(ground_speed, backwards, delta)
+
+
+# One frame along the queue of `o` (another player, or ourselves while the GM walks us).
+func _replay(o: Dictionary, delta: float) -> void:
+	var node: Node3D = o["node"]
+	var queue: Array = o["queue"]
+	if float(o["hold"]) > 0.0:
+		o["hold"] = float(o["hold"]) - delta
+		return
+	var speed := 1.5 if queue.size() > CATCH_UP_SAMPLES else 1.0
+	var t := float(o["t"])
+	if t < 1.0 or not queue.is_empty():
+		t += delta * speed / SAMPLE_INTERVAL
+		while t >= 1.0 and not queue.is_empty():
+			t -= 1.0
+			var sample: Array = queue.pop_front()
+			o["from"] = o["to"]
+			o["to"] = sample[0]
+			o["yaw_from"] = o["yaw_to"]
+			o["yaw_to"] = sample[1]
+		if t >= 1.0:
+			t = 1.0
+		o["t"] = t
+		var from_pos: Vector3 = o["from"]
+		var to_pos: Vector3 = o["to"]
+		node.position = from_pos.lerp(to_pos, t)
+		var yaw_from := float(o["yaw_from"])
+		var yaw_to := float(o["yaw_to"])
+		if not is_nan(yaw_to):
+			node.rotation.y = yaw_to if is_nan(yaw_from) else lerp_angle(yaw_from, yaw_to, t)
+
+
+# The GM walks our character: we go along the same steps the others see. We can look
+# around meanwhile, so the view doesn't turn with the way.
+func _on_led(msg: Dictionary) -> void:
+	var points: Array = msg["points"] if msg.get("points") is Array else []
+	points = points.filter(func(p): return p is Array and p.size() >= 4)
+	if points.is_empty():
+		return
+	if load_state != "" or view.scene_loading:
+		# No ground to walk on yet: we are there when the scene shows.
+		token.position = Vector3(float(points[-1][0]), float(points[-1][3]), float(points[-1][1]))
+		last_sent = Vector2(token.position.x, token.position.z)
+		return
+	if me_led.is_empty():
+		me_led = {"node": token, "from": token.position, "to": token.position, "yaw_from": NAN, "yaw_to": NAN,
+			"t": 1.0, "queue": [], "hold": 0.0}
+		path_buffer.clear()
+	_queue_points(me_led, points.map(func(p): return [p[0], p[1], null, p[3]]), true)
+	me_led["face"] = float(points[-1][2])
+	me_led["end"] = int(msg["led"]) == 2
+	me_led["last_path"] = Time.get_ticks_msec() / 1000.0
+
+
+func _follow_lead(delta: float) -> void:
+	_replay(me_led, delta)
+	path_buffer.clear()
+	sample_timer = 0.0
+	send_timer = 0.0
+	_update_camera()
+	var there: bool = (me_led["queue"] as Array).is_empty() and float(me_led["t"]) >= 1.0
+	if there and (me_led["end"] or Time.get_ticks_msec() / 1000.0 - float(me_led["last_path"]) > 1.5):
+		last_sent = Vector2(token.position.x, token.position.z)
+		last_sent_y = token.position.y
+		last_sent_yaw = me_led["face"]  # so the others see us turn to where we look
+		me_led = {}
 
 
 # Our own body in first person, for players and the GM's Play as alike: shown
@@ -1751,8 +1920,9 @@ func _update_my_body(delta: float) -> void:
 		# Play as: the hidden character's attacks, hits and death show on our own body too.
 		if src.acts != my_acts:
 			my_acts = src.acts
-			if src.acting:
-				_play_mine(src.current)
+			_play_mine(src.last_act)
+		for b in [my_body, my_shadow]:
+			b.keep_action(src.kept)
 		if src.dead != my_shadow.dead:
 			var stood: float = my_shadow.eye_height()
 			my_body.set_dead(src.dead, false)
@@ -1823,7 +1993,19 @@ func _process(delta: float) -> void:
 			user_status.text = "Logged in. Still waiting for the rules bot ..."
 			_send({"type": "join"})
 
+	if making:
+		# No answer for long (the rules bot was started anew): join again, which brings us back here.
+		making_wait = making_wait + delta if char_creator.is_busy() else 0.0
+		if making_wait > 30.0:
+			making_wait = 0.0
+			_send({"type": "join"})
 	_update_use_hint()
+	if loot_window.is_open():
+		# Walking away closes it.
+		var lies = _target_entry("p:" + str(loot_window.who["userId"]) if loot_window.who.has("userId") else "e:" + str(loot_window.who["id"]))
+		if not joined or not _playing() or load_state != "" or death.active() or lies == null \
+				or (lies["node"] as Node3D).position.distance_to(token.position) > BODY_REACH + 0.6:
+			loot_window.close()
 	if say_timer > 0.0:
 		say_timer -= delta
 		if say_timer <= 0.0:
@@ -1831,8 +2013,20 @@ func _process(delta: float) -> void:
 	for id in others:
 		_play_other(others[id], delta)
 	if load_state == "" and not view.scene_loading:  # no floors to stand on yet: they would fall
+		var nth := Engine.get_process_frames()
 		for id in enemies:
-			_move_enemy(enemies[id], delta)
+			nth += 1
+			var en: Dictionary = enemies[id]
+			if int(en.get("still", 0)) > 3:
+				# A body at rest: now and then is enough, in case the ground under it changed.
+				if nth % 30 != 0:
+					continue
+				var was: float = en["node"].position.y
+				_move_enemy(en, delta)
+				if absf(en["node"].position.y - was) > 0.001:
+					en["still"] = 0
+			else:
+				_move_enemy(en, delta)
 	if attack_wait > 0.0:
 		attack_wait -= delta
 
@@ -1847,10 +2041,16 @@ func _process(delta: float) -> void:
 	var want_fov: float = float(settings.value("fov")) if joined and _playing() else gm_fov
 	if camera.fov != want_fov:
 		camera.fov = want_fov
+	var lens: Vector2 = dm.lens() if joined and is_dm and not _playing() and not look_editor.is_open() else Vector2(0.05, 4000.0)
+	if camera.near != lens.x or camera.far != lens.y:
+		camera.near = lens.x
+		camera.far = lens.y
 	_update_my_body(delta)
 	if not joined or not _playing():
 		return  # the DM layer moves its own camera
 
+	if not me_led.is_empty():
+		_follow_lead(delta)
 	if look_editor.is_open():
 		_update_preview(delta)
 		return  # no walking while dressing up
@@ -1864,6 +2064,10 @@ func _process(delta: float) -> void:
 			move_ring.visible = false
 		death.update(delta)
 		return
+	if not me_led.is_empty():
+		_update_move_ring()
+		_update_reach(delta)
+		return  # the GM walks us: no steps of our own until we are there
 	if InputActions.is_typing(self):
 		# Writing a macro: W, A, S, D are letters. Nothing to record meanwhile.
 		sample_timer = 0.0
@@ -1930,6 +2134,10 @@ func _process(delta: float) -> void:
 		path_buffer.append([snappedf(token.position.x, 0.01), snappedf(token.position.z, 0.01),
 			snappedf(token.rotation.y, 0.01), snappedf(token.position.y, 0.01)])
 	send_timer += delta
+	if resend_left > 0.0:
+		resend_left -= delta
+		if resend_left <= 0.0:
+			last_sent = Vector2.INF
 	if send_timer >= SEND_INTERVAL:
 		_send_path(false)
 
@@ -1938,6 +2146,8 @@ func _process(delta: float) -> void:
 # now = true also sends right away (before ending or resetting a turn).
 func _send_path(now: bool) -> void:
 	send_timer = 0.0
+	if not me_led.is_empty():
+		return  # the rules bot knows where the GM walks us
 	if path_buffer.size() > 30:
 		path_buffer = path_buffer.slice(path_buffer.size() - 30)
 	if now or path_buffer.is_empty():
@@ -1962,6 +2172,35 @@ func _send_path(now: bool) -> void:
 
 
 # ---------------- Scene delivery ----------------
+
+# On the creation screen: the scene and its files download meanwhile, so entering the world is
+# quick. What fails here is fetched again then (_fetch_scene).
+func _fetch_ahead(msg: Dictionary) -> void:
+	var scene_name := str(msg.get("name", ""))
+	var rel := str(msg.get("path", ""))
+	var version := str(msg.get("version", ""))
+	if scene_name == "" or not scene_name.is_valid_filename() \
+			or rel == "" or rel.begins_with("/") or rel.contains("..") or rel.contains("://"):
+		return
+	var files := func(data: Dictionary):
+		assets.when_ready(func():
+			if making:
+				assets.ensure(assets.scene_files(data), func(): pass))
+	var cached = _read_cached_scene(scene_name)
+	if cached is Dictionary and str(cached.get("version", "")) == version and cached.get("scene") is Dictionary:
+		files.call(cached["scene"])
+		return
+	var http := HTTPRequest.new()
+	add_child(http)
+	http.request_completed.connect(func(result, code, _headers, body):
+		http.queue_free()
+		var data = JSON.parse_string(body.get_string_from_utf8()) if making and result == HTTPRequest.RESULT_SUCCESS and code == 200 else null
+		if data is Dictionary:
+			_write_cached_scene(scene_name, version, data)
+			files.call(data))
+	if http.request(link.base_url + "/" + rel + "?v=" + version.uri_encode(), PackedStringArray(["Cookie: session=" + link.session])) != OK:
+		http.queue_free()
+
 
 # The rules bot names a scene file in Foundry's data folder; Foundry serves it at
 # its own address, so we download it with plain HTTP and keep a local copy.
@@ -2406,23 +2645,20 @@ func _load_finish(id: int) -> void:
 		await get_tree().process_frame
 		if id != load_id:
 			return
-	# Their bodies are read first, in the background: the picture goes on meanwhile.
-	var bodies := []
-	if _held_fits():
-		for p in held_positions.get("players", []) + held_positions.get("enemies", []):
-			if p is Dictionary:
-				var who := str(p.get("userId", p.get("id", "")))
-				var look: Dictionary = enemy_looks[who].get("look", {}) if enemy_looks.has(who) else looks.get(who, {})
-				bodies.append(look if not look.is_empty() or not p.has("userId") else Avatar.default_look(str(p.get("name", ""))))
-	var warm := SceneWarm.new(view)
-	await warm.characters(bodies)
+	await _place_by_and_by(id)
 	if id != load_id:
 		return
-	_place_held()
 	load_moved = Time.get_ticks_msec()
 	await get_tree().process_frame
-	while id == load_id and _looks_waiting() and Time.get_ticks_msec() - load_moved < LOAD_STALL * 1000.0:
+	while id == load_id and (_looks_waiting() or not load_looks.is_empty()) and Time.get_ticks_msec() - load_moved < LOAD_STALL * 1000.0:
 		await get_tree().process_frame
+		if not load_looks.is_empty():
+			var list := load_looks
+			load_looks = []
+			await _read_looks(id, list.map(func(e): return _with_art(e["look"], str(e.get("art", ""))) if e is Dictionary and e.get("look") is Dictionary else {}), [])
+			for e in list:
+				_on_enemy_looks([e])
+				await get_tree().process_frame
 	if id == load_id:
 		get_viewport().disable_3d = false  # its first picture takes longest: still behind the loading screen
 		await get_tree().create_timer(0.15).timeout  # the lights settle (scene_fx.gd)
@@ -2443,6 +2679,61 @@ func _place_held() -> void:
 	held_positions = null
 
 
+# The first time, one after the other: what they are made of is read in the background and
+# nobody holds up the picture. Then the newest list counts (_place_held).
+func _place_by_and_by(id: int) -> void:
+	if _held_fits():
+		var players: Array = held_positions["players"] if held_positions.get("players") is Array else []
+		var creatures: Array = (held_positions["enemies"] if held_positions.get("enemies") is Array else []) + (bodies.get(_scene_here(), {}) as Dictionary).values()
+		var list := []
+		var paths := []
+		for p in players:
+			if p is Dictionary:
+				var look: Dictionary = looks.get(str(p.get("userId", "")), {})
+				list.append(look if not look.is_empty() else Avatar.default_look(str(p.get("name", ""))))
+		for e in creatures:
+			if e is Dictionary:
+				var who := str(e.get("id", ""))
+				var path := Avatar.model_for_enemy(str(e.get("type", "")), str(e.get("model", "")))
+				if enemy_looks.has(who):
+					list.append(enemy_looks[who]["look"])
+				if e.get("body"):
+					var look: Dictionary = last_looks.get(str(e.get("name", "")), {})
+					list.append(look if not look.is_empty() else Avatar.default_look(str(e.get("name", ""))))
+				elif path.begins_with("res://"):
+					paths.append(path)
+				elif path != "flat":
+					list.append({"obj": path})
+		await _read_looks(id, list, paths)
+		var t := Time.get_ticks_usec()
+		for one in players.map(func(p): return [_update_others, p]) + creatures.map(func(e): return [_update_enemies, e]):
+			if id != load_id:
+				return
+			one[0].call([one[1]], false)
+			if Time.get_ticks_usec() - t > 4000:
+				await get_tree().process_frame
+				t = Time.get_ticks_usec()
+	if id == load_id:
+		_place_held()
+
+
+var _warm_looks: SceneWarm = null   # keeps what it read until the characters stand there
+
+
+# Downloads what these looks lack and reads it in the background.
+func _read_looks(id: int, list: Array, paths: Array) -> void:
+	for look in list:
+		var need: Array = assets.missing(assets.look_files(look))
+		if not need.is_empty():
+			assets.want_look(need)
+	var since := Time.get_ticks_msec()
+	while id == load_id and not assets._look_wait.is_empty() and Time.get_ticks_msec() - since < LOAD_STALL * 1000.0:
+		await get_tree().process_frame
+	if id == load_id:
+		_warm_looks = SceneWarm.new(view)
+		await _warm_looks.characters(list, paths)
+
+
 # Only those of the scene on this screen. The bot sends each scene's own list; a
 # scene that was never saved has nobody.
 func _place_characters(msg: Dictionary) -> void:
@@ -2453,7 +2744,21 @@ func _place_characters(msg: Dictionary) -> void:
 		return
 	_update_others(msg.get("players", []))
 	var e_list = msg.get("enemies", [])
-	_update_enemies(e_list if e_list is Array else [])
+	_update_enemies((e_list if e_list is Array else []) + (bodies.get(_scene_here(), {}) as Dictionary).values())
+
+
+# The dead of a scene: all of them when we come to it, then only what changes.
+func _on_bodies(msg: Dictionary) -> void:
+	var scene := str(msg.get("scene", ""))
+	if msg.get("all", false) and msg.get("first", false):
+		bodies[scene] = {}
+	if not bodies.has(scene):
+		return  # we never saw that scene
+	for id in (msg["gone"] if msg.get("gone") is Array else []):
+		bodies[scene].erase(str(id))
+	for e in (msg["list"] if msg.get("list") is Array else []):
+		if e is Dictionary:
+			bodies[scene][str(e.get("id", ""))] = e
 
 
 # Characters still waiting for their look or its files.
@@ -2487,6 +2792,10 @@ func _load_cancel() -> void:
 	load_layer.visible = false
 	get_viewport().disable_3d = false
 	runner.end()
+	_warm_looks = null
+	var late := load_looks
+	load_looks = []
+	_on_enemy_looks(late)
 
 
 # Just joined: make sure we stand inside the level. The bot sends the exact spot
@@ -2581,7 +2890,7 @@ func _write_cached_scene(scene_name: String, version: String, data: Dictionary) 
 
 # The DM places enemies; the rules bot keeps them as tokens in Foundry and sends
 # them with "positions" once a second (and right after the DM changes them).
-func _update_enemies(list: Array) -> void:
+func _update_enemies(list: Array, all := true) -> void:
 	var seen := {}
 	for e in list:
 		if not e is Dictionary:
@@ -2590,18 +2899,25 @@ func _update_enemies(list: Array) -> void:
 		if id == "":
 			continue
 		seen[id] = true
+		var known: Dictionary = enemies.get(id, {})
+		if is_same(known.get("entry"), e) and int(known.get("pending", 0)) == 0 and str(known.get("lk", "")) == str(e.get("lk", "")) and known["node"].dead:
+			known["still"] = int(known.get("still", 0)) + 1  # a body nothing happened to
+			continue
 		var target := Vector3(float(e.get("x", 0.0)), 0, float(e.get("z", 0.0)))
 		var elev := float(e.get("y", 0.0))
 		var dead := bool(e.get("dead", false))
 		var en: Dictionary
 		if not enemies.has(id):
 			var node := Avatar.new()
-			node.setup(Avatar.model_for_enemy(str(e.get("type", "")), str(e.get("model", ""))), "")
+			if e.get("body"):  # a player's character
+				node.setup_look(last_looks.get(str(e.get("name", "")), {}), str(e.get("name", "")))
+			else:
+				node.setup(Avatar.model_for_enemy(str(e.get("type", "")), str(e.get("model", ""))), "")
 			node.position = target + Vector3(0, elev, 0)
 			node.rotation.y = float(e.get("rot", 0.0))
 			add_child(node)
 			node.set_dead(dead, true)
-			en = {"node": node, "kind": str(e.get("type", "")), "model": str(e.get("model", ""))}
+			en = {"node": node, "kind": str(e.get("type", "")), "model": str(e.get("model", "")), "body": bool(e.get("body", false))}
 			enemies[id] = en
 		else:
 			en = enemies[id]
@@ -2617,17 +2933,26 @@ func _update_enemies(list: Array) -> void:
 			en_node.position.y = view.ground_at(Vector2(en_node.position.x, en_node.position.z), elev)
 		en["elev"] = elev
 		en["name"] = str(e.get("name", ""))
+		en["unknown"] = bool(e.get("u", false))  # its name is hidden from us: this is "Unknown creature 2"
+		en["shown"] = bool(e.get("ns", false))   # GM: players see its name
 		var path: Array = en.get("path", [])
 		if not path.is_empty() and (path[-1] as Vector3).distance_to(target) > 0.05:
 			en["path"] = []  # moved some other way since (dragged, teleported)
 		en["target"] = target
+		en["entry"] = e
+		en["still"] = 0
 		en["rot"] = float(e.get("rot", 0.0))
 		en["hp"] = int(e.get("hp", 0))
 		en["max_hp"] = int(e.get("maxHp", 0))
+		en["drawn"] = bool(e.get("dr", false))
 		var lk := str(e.get("lk", ""))
+		if str(e.get("model", "")) != en["model"]:  # it drew another look
+			en["model"] = str(e.get("model", ""))
+			if lk == "" and str(en.get("lk", "")) == "" and not npc_edit.has(id):
+				_own_model(en)
 		if lk != str(en.get("lk", "")) and not npc_edit.has(id):
 			if lk == "":
-				(en["node"] as Avatar).use_fixed_model(Avatar.model_for_enemy(en["kind"], en["model"]))
+				_own_model(en)
 				en["lk"] = ""
 			elif enemy_looks.has(id) and enemy_looks[id]["lk"] == lk:
 				(en["node"] as Avatar).apply_look(enemy_looks[id]["look"])
@@ -2636,13 +2961,14 @@ func _update_enemies(list: Array) -> void:
 				look_requests[id] = true
 				en["want_lk"] = lk
 		en["height"] = int(e.get("h", 50))
+		(en["node"] as Avatar).keep_action(str(e.get("ac", "")))
 		(en["node"] as Node3D).scale = Vector3.ONE * Avatar.height_scale(en["height"])
 		en["dead"] = dead
 		_label_enemy(en)
 		view.fx.set_carried("e:" + id, en["node"], e.get("lt"))
 		if possessing and id == possess_id:
 			view.fx.set_carried("me", token, e.get("lt"))
-	for id in enemies.keys():
+	for id in enemies.keys() if all else []:
 		if not seen.has(id):
 			if npc_edit.has(id):
 				npc_edit.erase(id)
@@ -2654,6 +2980,14 @@ func _update_enemies(list: Array) -> void:
 			(enemies[id]["node"] as Node3D).queue_free()
 			enemies.erase(id)
 			_drop_gone_targets()
+
+
+# How it looks without a look of its own: the model it was placed with, or a player's character.
+func _own_model(en: Dictionary) -> void:
+	if en.get("body", false):
+		(en["node"] as Avatar).apply_look(Avatar.default_look(str(en["name"])))
+	else:
+		(en["node"] as Avatar).use_fixed_model(Avatar.model_for_enemy(en["kind"], en["model"]))
 
 
 # ---------------- NPC / enemy looks ----------------
@@ -2709,19 +3043,19 @@ func _on_enemy_looks(list) -> void:
 				en["lk"] = lk
 			else:
 				# No usable look (a damaged flag): show its model, and don't ask again for that key.
-				(en["node"] as Avatar).use_fixed_model(Avatar.model_for_enemy(en["kind"], en["model"]))
+				_own_model(en)
 				en["lk"] = str(en.get("want_lk", ""))
 				enemy_looks.erase(id)
 
 
-# A look as avatar.gd takes it: a flat character's picture is its Foundry avatar.
+# A look as avatar.gd takes it: a flat character's picture is its Foundry avatar, unless it names another.
 func _with_art(look: Dictionary, art: String) -> Dictionary:
 	if look.get("flat"):
-		look["art"] = art
+		look["art"] = look.get("pic", art)
 	return look
 
 
-# The GM dresses NPCs / enemies (Selection, "Body / outfit..."): the same character
+# The GM dresses NPCs / enemies (Selection, "Change look..."): the same character
 # editor; the changes show on all of them. It starts from the first one's own look,
 # or one picked from its name when it has none.
 func _edit_npc_look(ids: Array) -> void:
@@ -2741,21 +3075,25 @@ func _edit_npc_look(ids: Array) -> void:
 
 func _npc_look(id: String) -> Dictionary:
 	var en: Dictionary = enemies[id]
+	if str(en.get("lk", "")) == "" and Avatar.ObjectFigure.is_object(en["model"]):
+		return Avatar.ObjectFigure.look_for(en["model"])
 	return enemy_looks[id]["look"] if str(en.get("lk", "")) != "" and enemy_looks.has(id) else Avatar.default_look(str(en.get("name", "")))
 
 
 # What a look from the editor means for one of those being dressed: as a flat picture
-# each has its own avatar, and keeps its own 3D parts for later.
+# without one chosen each has its own avatar, and keeps its own 3D parts for later.
 func _npc_version(id: String, l: Dictionary) -> Dictionary:
 	if not l.has("flat"):
 		return l
 	var out := l.duplicate(true)
 	if id != npc_edit[0]:
 		out = Avatar.Parts.clean(_npc_look(id))
-		for k in ["flat", "size", "width", "height"]:
-			out[k] = l[k]
-	out["art"] = str(arts.get(id, ""))
-	return out
+		out.erase("obj")
+		out.erase("pic")
+		for k in ["flat", "pic", "size", "width", "height", "lift", "walk"]:
+			if l.has(k):
+				out[k] = l[k]
+	return _with_art(out, str(arts.get(id, "")))
 
 
 func _save_npc_look(l: Dictionary) -> void:
@@ -2765,8 +3103,9 @@ func _save_npc_look(l: Dictionary) -> void:
 	var tell := func():
 		for id in list:
 			_send({"type": "enemy-look", "id": id, "look": list[id]})
-	var model := str(l.get("model", ""))
-	if model == "" or l.has("flat"):
+	Avatar.ObjectFigure.remember(l)  # the next creature that looks like this starts out so
+	var model := _model_file(l)
+	if model == "":
 		tell.call()
 	else:
 		models.upload(model, tell)
@@ -2778,6 +3117,13 @@ func _save_npc_look(l: Dictionary) -> void:
 			(enemies[id]["node"] as Avatar).apply_look(list[id])
 			enemies[id]["lk"] = "(saving)"  # the next positions bring the new key; then it is fetched
 			enemy_looks[id] = {"lk": "(saving)", "look": list[id]}  # meanwhile reopening or Duplicate use the new look
+
+
+# The imported model a look uses, or "".
+func _model_file(l: Dictionary) -> String:
+	if l.has("obj"):
+		return str(l["obj"]).trim_prefix("model:") if Avatar.ObjectFigure.Models.is_import(l["obj"]) else ""
+	return "" if l.has("flat") else str(l.get("model", ""))
 
 
 # Closes the editor without saving: they look as before.
@@ -2797,15 +3143,20 @@ func _close_npc_edit() -> void:
 			en["lk"] = ""
 
 
-# Players see only the name; the DM also sees HP.
+# The GM's bottom line, "Names": off = no names on the map. Playing a character, they see what its player sees.
+func _names_off() -> bool:
+	return is_dm and not possessing and settings != null and not bool(settings.value("show_gm_names"))
+
+
+# Its name, for players only once the GM has shown it (Selection, World). Hit points stand
+# above nobody: the GM finds them in Selection.
 func _label_enemy(en: Dictionary) -> void:
 	var label: Label3D = en["node"].label
 	# Our target stands out by its label.
 	var key = enemies.find_key(en)
 	var mine: bool = _playing() and key != null and my_targets.has("e:" + str(key))
-	label.text = ("> %s <" if mine else "%s") % str(en["name"])
-	if is_dm:
-		label.text += "\n%d/%d HP" % [int(en["hp"]), int(en["max_hp"])]
+	var said := "" if bool(en.get("unknown", false)) or _names_off() else str(en["name"])
+	label.text = "> %s <" % said if mine else said
 	label.modulate = Color(0.6, 0.6, 0.6) if en["dead"] else Color(1, 0.9, 0.2) if mine else Color(1, 0.75, 0.7)
 
 
@@ -2813,6 +3164,9 @@ func _label_enemy(en: Dictionary) -> void:
 func _label_player(id: String) -> void:
 	var label: Label3D = others[id]["node"].label
 	var mine := _playing() and my_targets.has("p:" + id)
+	if _names_off():
+		label.text = ""
+		return
 	label.text = ("> %s <" if mine else "%s") % str(others[id]["name"]) + ("\n(disconnected)" if bool(others[id].get("away", false)) else "") \
 			+ ("\n(dead)" if str(others[id].get("down", "")) == "dead" else "\n(down)" if str(others[id].get("down", "")) != "" else "")
 	label.modulate = Color(0.3, 0.9, 1.0) if mine else Color.WHITE
@@ -2945,6 +3299,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			roll_log.close()
 			get_viewport().set_input_as_handled()
 			return
+		if event.is_action_pressed("cancel") and loot_window.is_open():
+			loot_window.close()
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("cancel") and char_creator.is_open():
 			char_creator.close()
 			get_viewport().set_input_as_handled()
@@ -3054,15 +3412,49 @@ func _find_character(n: String) -> Node3D:
 
 # E: open or close the nearest door (the rules bot says if it's locked).
 func _use_nearby() -> void:
+	if loot_window.is_open():
+		loot_window.close()
+		return
 	var p := Vector2(token.position.x, token.position.z)
 	var di := view.usable_door_near(p, 1.6, token.position.y)
-	if di >= 0:
+	var body := _body_near(di >= 0 or _loot_near() >= 0 or _use_spot_here() != "")
+	if body != "":
+		loot_window.look(target_of(body))
+	elif di >= 0:
 		_send({"type": "door-use", "key": view.door_key(di)})
 	elif _loot_near() >= 0:
 		_send({"type": "loot-take", "id": str(loot[_loot_near()].get("id", ""))})
 	elif _use_spot_here() != "" and Time.get_ticks_msec() - _last_use_ms > 700:
 		_last_use_ms = Time.get_ticks_msec()
 		_send({"type": "use"})
+
+
+# The dead one within reach that E searches, as a target key, or "". Bodies stay for good, so they
+# don't stand in the way: with something else to use here, it is only one we look at (aimed).
+func _body_near(aimed: bool) -> String:
+	if death.active():
+		return ""
+	var best := ""
+	var best_d := BODY_REACH
+	for list in [enemies, others]:
+		for id in list:
+			var o: Dictionary = list[id]
+			if list == enemies:
+				if not o["dead"] or (possessing and id == possess_id):
+					continue
+			elif str(o.get("down", "")) != "dead" or (possessing and id == possess_owner):
+				continue
+			var to: Vector3 = (o["node"] as Node3D).position - token.position
+			var d := Vector2(to.x, to.z).length()
+			if d >= best_d or absf(to.y) > 1.0:
+				continue
+			if aimed and d > 0.3 and absf(angle_difference(token.rotation.y, atan2(-to.x, -to.z))) > BODY_AIM:
+				continue
+			if view.blocks_line(token.position, token.position + to):
+				continue
+			best = ("e:" if list == enemies else "p:") + str(id)
+			best_d = d
+	return best
 
 
 # The laid item (index in `loot`) within reach on our level, or -1.
@@ -3101,6 +3493,9 @@ func _update_use_hint() -> void:
 			text = InputActions.key_text("use") + ": take " + str(loot[li].get("name", "it")).left(40) + (" (x%d)" % n if n > 1 else "")
 		if text == "" and _use_spot_here() != "":
 			text = InputActions.key_text("use") + ": " + _use_spot_here()
+		var body := _body_near(text != "")
+		if body != "" and not loot_window.is_open():
+			text = InputActions.key_text("use") + ": search " + str(_target_entry(body).get("name", "")).left(40)
 		if text == "":
 			text = graves.text_near(token.position)
 	hud.set_hint(text)
@@ -3120,6 +3515,12 @@ func _char_at(screen: Vector2) -> String:
 			all["p:" + id] = others[id]["node"]
 	for key in all:
 		var feet: Vector3 = (all[key] as Node3D).position
+		if (all[key] as Avatar).is_object():
+			var depth_o := camera.global_position.distance_to(feet)
+			if depth_o < best_depth and _on_box(all[key], screen):
+				best_depth = depth_o
+				best = key
+			continue
 		var pic = (all[key] as Avatar).model
 		pic = pic if pic is Avatar.Flat else null
 		var head := feet + Vector3(0, 1.0 if pic == null else Avatar.Flat.TOP * pic.global_basis.get_scale().y, 0)
@@ -3135,6 +3536,17 @@ func _char_at(screen: Vector2) -> String:
 			best_depth = depth
 			best = key
 	return best
+
+
+# Whether this point of the screen is on a character that looks like an object.
+func _on_box(a: Avatar, screen: Vector2) -> bool:
+	var into := a.pivot.global_transform.affine_inverse()
+	var from := into * camera.project_ray_origin(screen)
+	var way := (into.basis * camera.project_ray_normal(screen)).normalized()
+	var box := a.body_box()
+	# A little around it counts too: 6 pixels.
+	box = box.grow(6.0 * from.distance_to(box.get_center()) * 2.0 * tan(deg_to_rad(camera.fov) / 2.0) / get_viewport().get_visible_rect().size.y)
+	return box.has_point(from) or box.intersects_ray(from, way) != null
 
 
 # A target key as the rules bot takes it.
@@ -3160,7 +3572,7 @@ func _pick_target(key: String, add: bool) -> void:
 		my_targets = [] if had and my_targets.size() == 1 else [key]
 	_label_targets()
 	var names := _target_names()
-	roll_label.text = "No target." if names == "" else "Target: %s. %s or a click on nothing clears it." % [names, InputActions.key_text("cancel")]
+	roll_label.text = "No target." if names == "" else "Target: " + names
 
 
 # Esc or a click on nothing: no target any more. What is already under way (an attack, a roll) goes on.
@@ -3264,14 +3676,17 @@ func _on_attack_result(msg: Dictionary) -> void:
 	var ranged := bool(msg.get("ranged", false))
 	var swing := "1H_Ranged_Shoot" if ranged else "1H_Melee_Attack_Chop"
 	var outcome := str(msg.get("outcome", "Hit" if hit else "Miss"))  # the game system's own words
+	var numbers := ""  # a hidden roll comes without them
+	if msg.get("total") != null and msg.get("dr") != null:
+		numbers = ": %d vs DR %d" % [int(msg["total"]), int(msg["dr"])]
 	if hit:
 		outcome += "\n%d damage" % damage
 	if i_attack:
 		attack_wait = ATTACK_COOLDOWN
-		roll_label.text = "Attack %s%s\n%s%s" % [t.get("name", "?"),
-			" with " + str(msg["weapon"]) if str(msg.get("weapon", "")) != "" else "", outcome, ("\n%s is dead!" % t.get("name", "")) if dead else ""]
+		roll_label.text = "Attack %s%s%s\n%s%s" % [t.get("name", "?"),
+			" with " + str(msg["weapon"]) if str(msg.get("weapon", "")) != "" else "", numbers, outcome, ("\n%s is dead!" % t.get("name", "")) if dead else ""]
 	elif i_am_hit:
-		roll_label.text = "%s attacks you\n%s%s" % [a.get("name", "?"), outcome, " (HP %d)" % int(msg.get("hp", 0)) if hit else ""]
+		roll_label.text = "%s attacks you%s\n%s%s" % [a.get("name", "?"), numbers, outcome, " (HP %d)" % int(msg.get("hp", 0)) if hit else ""]
 	var from = token.position if i_attack else a_node.position if a_node != null else null
 	var to = token.position if i_am_hit else t_node.position if t_node != null else null
 	var windup := 0.3            # time for the attack animation to swing or shoot
@@ -3360,6 +3775,19 @@ func _act(node, mine: bool, anim: String) -> void:
 		node.play_action(anim)
 	elif mine:
 		_play_mine(anim)
+
+
+# Somebody talks, waves, dances ... (whole_moves.gd MOVES), told by the GM or a script; "" = stops.
+func _on_act(msg: Dictionary) -> void:
+	for w in msg.get("who", []):
+		if not w is Dictionary:
+			continue
+		var node := _body_of(w)
+		for a in [node] if node != null else [my_body, my_shadow] if _is_me(w) else []:
+			if str(msg.get("act", "")) == "":
+				a.stop_action()
+			else:
+				a.play_action(str(msg["act"]), float(msg.get("s", 0.0)))
 
 
 # A number that rises and fades above a character.
@@ -3572,7 +4000,9 @@ func _landing(msg: Dictionary) -> Vector3:
 func _on_teleport(msg: Dictionary) -> void:
 	var id := str(msg.get("userId", ""))
 	if _is_me(msg):
-		# A trigger moved us (a reset turn sends turn-reset as well).
+		# A trigger or the GM moved us (a reset turn sends turn-reset as well).
+		me_led = {}
+		resend_left = JUMP_DEAF
 		token.position = _landing(msg)
 		path_buffer.clear()
 		last_sent = Vector2(token.position.x, token.position.z)
@@ -3587,6 +4017,7 @@ func _on_teleport(msg: Dictionary) -> void:
 	o["to"] = p
 	o["t"] = 1.0
 	o["hold"] = 0.0
+	o["last_path"] = Time.get_ticks_msec() / 1000.0  # an older "positions" can't pull them back
 	(o["node"] as Node3D).position = p
 
 
@@ -3692,6 +4123,8 @@ func _run_action(action: Dictionary) -> void:
 func _on_sheet(data: Dictionary) -> void:
 	sheet.show_data(data)
 	hud.show_sheet(data)
+	if not possess_enemy and str(data.get("name", "")) != "":  # (a creature's own name is its token's)
+		hud.set_name_text(str(data["name"]))
 
 
 # Each character's hotbar is kept on this PC, per Foundry server.
@@ -3716,13 +4149,13 @@ func _slot_choices() -> Array:
 func _dress_ui() -> void:
 	if roll_prompt == null:
 		return  # still starting
-	var on := joined and _playing()
+	var on := making or joined and _playing()
 	var t: Theme = hud.skin.theme() if on else null
 	# (A theme doesn't pass through a CanvasLayer, so each of them gets it.)
-	for c in [hud, hud.hotbar.pop, settings._root, sheet.panel, char_creator.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel]:
+	for c in [hud, hud.hotbar.pop, settings._root, sheet.panel, char_creator.panel, loot_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel]:
 		c.theme = t
 	sheet.panel.add_theme_stylebox_override("panel", hud.skin.box("window"))
-	for w in [char_creator.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel]:
+	for w in [char_creator.panel, loot_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel]:
 		if not w.has_meta("plain"):
 			w.set_meta("plain", w.get_theme_stylebox("panel"))
 		w.add_theme_stylebox_override("panel", hud.skin.box("window") if t != null else w.get_meta("plain"))
@@ -3782,10 +4215,8 @@ func _look_input(event: InputEvent) -> bool:
 func _update_mouse_capture() -> void:
 	var want: bool = joined and _playing() and look_mode and load_state == "" and not look_editor.is_open() and not sheet.is_open() and not _warning_open() \
 			and not roll_log.is_open() and not macro_editor.is_open() and not sheet_import.is_open() and not hud.editor.is_open() and not hud.hotbar.pop.visible \
-			and not char_creator.is_open() and not dm.prompt_open() and not death.wants_mouse() \
-			and not (death.active() and roll_prompt.panel.visible) \
+			and not char_creator.is_open() and not loot_window.is_open() and not dm.prompt_open() and not death.wants_mouse() \
 			and get_window().has_focus()
-	hud.down = death.active()  # a roll asked for now stands in the middle, and a click answers it
 	if InputActions.is_typing(self):
 		want = false
 	var mode := Input.MOUSE_MODE_CAPTURED if want else Input.MOUSE_MODE_VISIBLE

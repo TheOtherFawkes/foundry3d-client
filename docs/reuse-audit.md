@@ -89,6 +89,7 @@ Rule for candidates: open licence that fits an MIT, moddable project (MIT, Apach
 - **Candidate:** **Terrain3D** (TokisanGames, MIT, <https://github.com/TokisanGames/Terrain3D>), GDExtension with Windows/Linux binaries, Godot 4.5+ for 1.1; Compatibility renderer supported since 1.0 with fixes in 1.0.2. Texture painting, holes, LOD, foliage.
 - **Fit:** heavy for what we use. Its data lives in its own region files, so it would need converting to and from our JSON for players and the bot. Adds native binaries to every build.
 - **Recommendation:** not now. Revisit if big outdoor maps or terrain painting become a goal.
+- **Soft edges between textures (2026-12-23):** no addon fits, because Terrain3D and others blend by a weight per point of a height map, and our ground is areas with outlines (and walls have none at all). Taken over from them: blend by a noise pattern with a softness width instead of plain fading (<https://blog.innogames.com/?p=338>), and masks as in Unreal's landscape paint mode, target or protect (<https://dev.epicgames.com/documentation/en-us/unreal-engine/landscape-paint-mode-in-unreal-engine>).
 
 ## 9. Undo
 
@@ -229,3 +230,8 @@ For the implementing instance. These briefs only find and check; no code was cha
 ## Grid at the build height (checked 2026-12-23)
 
 - **Infinite Grid** (Hardpixel, MIT) and the grid shaders on godotshaders.com: an endless grid that follows the camera, with one line distance. Ours has to lie at the build height, show the floor squares' edges and the Segment size, and end softly, so `client/build_grid.gd` is one small shader of its own. <https://store.godotengine.org/asset/hardpixel/infinite-grid/>
+
+## Moves without a skeleton (checked 2026-12-23)
+
+- **TweenFX** (MIT) and **Anima**: ready-made tweens for a node's own position, turn and scale. Ours have to blend with walking, turn into a lean or a squeeze on flat pictures, never go below the ground, and be the same data for objects and pictures; so `client/whole_moves.gd` is a table of curves. <https://godotengine.org/asset-library/asset/1842>
+- **FLX Tools**: squash and stretch for 2D nodes only. **JiggleBones**: needs bones.

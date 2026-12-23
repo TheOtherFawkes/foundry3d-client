@@ -31,6 +31,9 @@ there. "Target" notes below say where a job moves a part.
   holds the heights, `scene_view.gd` "Terrain" ties both to the scene.
 - `client/ground.gd`: lays and erases ground, the one way for every tool;
   `client/regions.gd`: adding, cutting and covering areas on the map.
+- `client/soft_edges.gd`: draws soft edges between textures (ground, room floors, walls);
+  `client/dm_smooth.gd`: the Smooth edges tool and the "Soft edges" setting of Floor and
+  Surfaces; `client/paint_mask.gd`: the Mask those three share.
 - `client/mix_player.gd`: plays the music and ambience everybody hears, with its fades.
 
 ## Player
@@ -55,15 +58,17 @@ there. "Target" notes below say where a job moves a part.
 - `client/char_creator.gd`: the Characters window (Characters in the Game
   menu and the sheet): all your characters (the dead apart, below), and making a new one:
   Random (from the ticked classes), one class, or blank. A roll shows on the
-  right before it is played.
+  right before it is played. Also the creation screen of a player who joins without a
+  character (`first`; the bot's side: `rules-bot/bot.js`, "Players without a character").
 - `client/party_bar.gd`: "Your characters", the portraits of a player with two or more living characters (click, X, Shift+X). It only shows the list (message `party`); switching itself is `_go_into` and `_on_playing` in main.gd.
+- `client/loot_window.gd`: what a body carries, with Take and Take all (E next to it). The bot's side is `rules-bot/bodies.js`.
 - `client/graves.gd`: the gravestones of the players' dead characters near the spawn point, their names and the line one reads up close. Who is dead comes from the bot (message `graves`); the places are worked out here. The GM's switch and Remove: World window in Play mode (`dm_builder.gd _grave_controls`).
 - `client/macro_editor.gd`: the macro editor (M).
 - `client/reach.gd`: the reach ring on the ground and the "3.2 squares. Too far" line (player: under the crosshair; GM: at the mouse while aiming).
 - `client/roll_prompt.gd`: the roll window (a roll the player is asked for, choices on R F G H J K), the "Waiting for ..." lines with the GM's Roll for them, Hide roll and Call off buttons, and new rolls with their dice for a moment.
 - `client/roll_log.gd`: the dice log: keeps every roll this user may see, draws one (`row`, `Die`), the player's window (T), and the list in the GM's Combat window (`View`).
 - `client/death_scene.gd`: the player's own screen while their character is down: the view from above, the reaper, the black YOU DIED screen and its buttons. `client/reaper_model.gd` builds the reaper.
-- `client/look_editor.gd`: the character editor (V). Parts tab: Body (Classic KayKit or a modular base from `client/modular_chars.gd`), Start from (outfits), one row per slot, Extras tick boxes. Body also has the flat picture (`client/flat_figure.gd`). The GM opens the same editor for one or several creatures (`main.gd npc_edit`). Its camera, for both: `client/look_camera.gd`.
+- `client/look_editor.gd`: the character editor (V). At the top 3D model / Flat picture / Object (`client/look_kind.gd`, the same buttons as in the Creature tool and New creature; `client/object_picker.gd` = the list of objects, `client/picture_picker.gd` = the pictures, sent and listed by `client/pictures.gd`), which decides which tabs show. Parts tab: Figure (Classic KayKit or a modular base from `client/modular_chars.gd`), Start from (outfits), one row per slot, Extras tick boxes. Then Face, Size & shape, Your own 3D file. What stands for a character: `client/flat_figure.gd` (picture), `client/object_figure.gd` (object). `client/whole_moves.gd`: the moves of the whole body. The GM opens the same editor for one or several creatures (`main.gd npc_edit`). Its camera, for both: `client/look_camera.gd`.
 
 ## GM
 
@@ -92,16 +97,20 @@ there. "Target" notes below say where a job moves a part.
   Texture (Objects) buttons (`dm_mode.gd _open_look`).
 - `client/dm_stickers.gd`: the Stickers tool's settings, the preview
   under the mouse, and a sticker's fields in the Selection window.
-  `client/stickers.gd` (GM and players) cuts and draws the stickers.
+  `client/stickers.gd` (GM and players) keeps and draws the stickers;
+  `client/sticker_cut.gd` cuts them out of the surfaces, on other threads.
 - `client/dm_fx.gd`: the Light and Sound tools' settings, and the scene's lighting
   in the World window.
 - `client/scene_weather.gd` (GM and players, made by `scene_fx.gd`): rain and snow, their
   sound, where it is dry, and whether somebody is inside (`inside`).
+- `client/mist_light.gd` (GM and players): how lamps light the mist of `client/scene_fog.gd`.
 - `client/dark_volume.gd` (GM and players, made by `scene_fx.gd`): a darkness source:
   its shape, how it looks, the light it stops, and what it hides for the rules.
-- `client/sound_mixer.gd`: the Music window (Play: what everybody hears; Scene:
-  the scene's mix, the fade times), with the list of sounds in Foundry's playlists.
-- `client/dm_generator.gd`: the Generator window.
+- `client/sound_mixer.gd`: the Music window: Stop all, what plays now, Foundry's
+  playlists and their tracks, the fade times, the scene's mix, combat music.
+- `client/asset_upload.gd`: sends files from this computer to Foundry, any number, one after the other.
+- `client/dm_generator.gd`: the Generator window. `client/group_list.gd`: the window of a
+  group in it (several textures or wall styles, each with how often it comes up).
 - `client/bumpy.gd`: shapes from noise: cave walls, floors and ceilings, generated
   plants, stalagmites, stalactites and columns (`stone()`; placed by `_drip` in
   `dungeon_gen.gd`, their texture and sight in `scene_view.gd` "Stalagmites ...").
@@ -125,9 +134,17 @@ there. "Target" notes below say where a job moves a part.
   `client/default_tags.gd`: the starting tag tree.
 - `client/tests/menu_check.gd`, run by `tools/check_menus.sh`: checks every GM
   control against `client/tests/menu_list.txt` and the rules in `docs/ui-rules.md`.
+- `rules-bot/names.js`: what players may know of a creature: takes names and hit points out of everything the bot sends them. `tools/check_names.js` (`node tools/check_names.js`): checks it, every switch, and what stands on a player's and the GM's screen (`client/tests/names_check.gd`).
+- `tools/check_looks.js` (`node tools/check_looks.js`): the bot's side of looks: own pictures, and the lists creatures draw from (`rules-bot/looks.js`; the GM's window is `client/looks_window.gd`).
+- `tools/check_moves.js` (`node tools/check_moves.js`): the GM drags and sends players' characters, the bot walks them, and the player's screen follows (`client/tests/move_check.gd`).
+- `tools/check_join.js` (`node tools/check_join.js`, also run by `build.sh`): players get the
+  look of their screen (the skin) before they start, and the skin is complete.
 - `client/tests/ground_check.tscn`: drives the Floor, Room, Surfaces and Terrain tools with
   the mouse and checks what lies where, undo, saving, players and older scenes.
-  `client/tests/terrain_bench.tscn`: how long shaping and painting take.
+  `client/tests/terrain_bench.tscn`: how long shaping and painting take (`--soft`: with soft edges).
+  `client/tests/soft_check.tscn`: the same kind of check for soft edges and masks.
+- `client/tests/generator_check.tscn`: the Generator's groups, that old settings make the same
+  map as before, saving, presets and placing a building.
 - `client/asset_upload.gd`: the "From my computer..." uploads of pictures and
   sounds.
 - `client/scene_upload.gd`: File > Save sends the scene to the rules bot in

@@ -35,6 +35,8 @@ extends Node3D
 #   "base":  what the world's ground is where nothing else lies (palette entry, -1 = plain);
 #            missing = grass
 #   "terrain": the ground's heights (terrain.gd); missing = flat
+#   "soft":  [{"p": outline, "h": holes, "y": level, "w": width, "mask": as below}, ...] soft_edges.gd
+#   "mask":  {"m": 0 off | 1 only | 2 never, "t": [texture ids]} the GM's mask (paint_mask.gd)
 #   (older files: "floors": [[x,z,i],...] squares of ground, read as "grounds")
 #   "sky":   {"k": "dark"|"day"|"dusk"|"night"|"overcast"|"image", "t": "file:..."}
 #   "propLights": [[kind, bright, dim, "rrggbb", height, brightness %], ...] objects that give
@@ -63,6 +65,7 @@ const Terrain := preload("res://terrain.gd")
 const TerrainSheet := preload("res://terrain_sheet.gd")
 const Regions := preload("res://regions.gd")
 const Ground := preload("res://ground.gd")
+const SoftEdges := preload("res://soft_edges.gd")
 const Stairs := preload("res://stairs.gd")
 const MAX_LINES := 1000000000  # these counts have no limit
 const MAX_ROOMS := 1000000000
@@ -105,7 +108,7 @@ var sticker_fx                 # stickers.gd: cuts and draws them
 var fog := {}                  # the scene's fog (scene_fog.gd DEFAULTS); {} = never set
 var weather := {}              # the scene's own weather (scene_weather.gd DEFAULTS); {} = never set
 var weather_over = null        # what a script or the GM made of it during play, null = nothing
-var mix = null                 # the scene's own music and ambience: [{id, s, n, l, v, loop}] (sound_mixer.gd), null = none
+var mix = null                 # the scene's own music and ambience: [{id, s, n, l, v, loop} or {p, n, l} for a whole playlist] (sound_mixer.gd), null = none
 var combat = null              # the scene's own combat music: {mode, list: [{id, s, n, v}]} (sound_mixer.gd), null = the world's
 var fx                         # scene_fx.gd: draws lights and plays sounds
 var spawn = null               # Vector3 where players start (DM Spawn point tool), or null
@@ -117,6 +120,14 @@ var grounds: Array = []
 const WORLD_GROUND := {"t": "grass", "s": 1.0, "r": 0, "c": "ffffff"}
 var base := WORLD_GROUND       # what the world is made of where nothing else lies; {} = plain
 var ground: Ground             # lays and erases ground areas
+var soft: Array = []           # where the edges between two textures fade: [{outer, holes, y, w, mask}] (soft_edges.gd)
+var soft_fx: SoftEdges         # draws those, on the ground, floors and walls
+var gm_mask := {}              # which textures the GM's tools may change: {m: 0 off, 1 only, 2 never, t: ids} (paint_mask.gd), {} = none
+signal gm_mask_loaded             # another scene, or an undone step: it may be another one
+# While a GM's tool paints, lays or erases (dm_ground.gd): which textures it may change
+# (func(spec) -> bool; none = all), and how soft the edges it makes are (0 = hard, -1 = leaves them as they are).
+var paint_ok := Callable()
+var paint_soft := -1.0
 var terrain: Terrain           # the heights of the ground storey (terrain.gd); flat at 0 in the beginning
 var sheet: TerrainSheet        # draws the ground storey's ground
 var _ground_root: Node3D       # its meshes; they stay when rooms are built anew
@@ -194,6 +205,8 @@ func _init() -> void:
 	_room_root.add_child(_ground_root)
 	ground = Ground.new()
 	ground.view = self
+	soft_fx = SoftEdges.new(self)
+	soft_fx.ground.parent = _ground_root
 	terrain = Terrain.new()
 	terrain.setup(Rect2(), 1.0)
 	_cur_root = _room_root
@@ -238,6 +251,9 @@ func clear() -> void:
 	roofs.clear()
 	rooms.clear()
 	grounds.clear()
+	soft = []
+	soft_fx.clear()
+	_load_mask({})
 	base = WORLD_GROUND
 	_replace_terrain(null)
 	doors.clear()
@@ -368,6 +384,10 @@ func to_data() -> Dictionary:
 				pc[-1][k] = v[k]
 		if str(v.get("ws", "")) != "":
 			pc[-1]["ws"] = v["ws"]
+		if v.has("s"):
+			pc[-1]["s"] = v["s"].map(func(x): return snappedf(x, 0.01))
+		if v.has("e"):
+			pc[-1]["e"] = v["e"].duplicate()
 		if v.has("k"):
 			pc[-1]["k"] = v["k"].map(func(s): return -2 if s == KIT_OWN else pal.call(s))
 	var rp := []
@@ -399,6 +419,16 @@ func to_data() -> Dictionary:
 		gr.append(ge)
 	if not gr.is_empty():
 		out["grounds"] = gr
+	if not soft.is_empty():
+		out["soft"] = soft.map(func(z):
+			var ze := {"p": _pts_out(z["outer"], 0.001), "y": snappedf(z["y"], 0.01), "w": snappedf(z["w"], 0.001)}
+			if not z["holes"].is_empty():
+				ze["h"] = z["holes"].map(func(h): return _pts_out(h, 0.001))
+			if not z["mask"].is_empty():
+				ze["mask"] = z["mask"].duplicate(true)
+			return ze)
+	if not gm_mask.is_empty():
+		out["mask"] = gm_mask.duplicate(true)
 	var hills := terrain.to_data()
 	if not hills.is_empty():
 		out["terrain"] = hills
@@ -448,6 +478,7 @@ static func _style(v) -> String:
 # Replaces the scene with `data`, skipping anything malformed.
 func load_data(data: Dictionary) -> bool:
 	clear()
+	_load_mask(data)
 	data = Ground.modern(data)
 	prop_ids = []
 	var lg := _load_gen
@@ -572,6 +603,10 @@ func _load_shapes(data: Dictionary, spec_at: Callable, sliced := false) -> void:
 					pieces[-1][k] = 1 if int(v[k]) == 1 else 0
 			if v.get("ws") is String and str(v["ws"]).length() <= 40 and pieces[-1]["t"] == "window":
 				pieces[-1]["ws"] = str(v["ws"])
+			if v.get("s") is Array and v["s"].size() == 4 and v["s"].all(_is_num):
+				pieces[-1]["s"] = v["s"].map(func(x): return maxf(0.0, float(x)))
+				if v.get("e") is Array and v["e"].size() == 4 and v["e"].all(func(x): return _is_num(x) and int(x) in [0, 1, 2]):
+					pieces[-1]["e"] = v["e"].map(func(x): return int(x))
 			if v.get("k") is Array and v["k"].size() == 3:
 				pieces[-1]["k"] = _kit_specs(v["k"], spec_at)
 	_load_grounds(data, spec_at)
@@ -608,6 +643,30 @@ func _load_grounds(data: Dictionary, spec_at: Callable) -> void:
 			outer.reverse()
 		grounds.append({"outer": outer, "holes": holes, "f": spec_at.call([v.get("f", -1)], 0), "y": _level(v.get("y")),
 				"u": _flag(v.get("u"))})
+	_load_soft(data)
+
+
+func _load_soft(data: Dictionary) -> void:
+	soft = []
+	for v in data["soft"] if data.get("soft") is Array else []:
+		if v is Dictionary and _is_num(v.get("w")) and float(v["w"]) > 0.0:
+			var outer := _pts_in(v.get("p"))
+			var holes: Array = (v["h"].map(_pts_in) if v.get("h") is Array else []).filter(func(h): return h.size() >= 3)
+			if outer.size() >= 3:
+				var kept := _mask_in(v.get("mask"))
+				soft.append({"outer": outer, "holes": holes, "y": _level(v.get("y")), "w": float(v["w"]), "mask": kept if kept.get("m", 0) > 0 else {}})
+
+
+func _load_mask(data: Dictionary) -> void:
+	gm_mask = _mask_in(data.get("mask"))
+	gm_mask_loaded.emit()
+
+
+# A mask as it is saved ({} = none).
+func _mask_in(v) -> Dictionary:
+	if not v is Dictionary or not _is_num(v.get("m")) or not int(v["m"]) in [0, 1, 2] or not v.get("t") is Array:
+		return {}
+	return {"m": int(v["m"]), "t": v["t"].filter(func(id): return id is String)}
 
 
 static func _world_ground(data: Dictionary, spec_at: Callable) -> Dictionary:
@@ -664,7 +723,9 @@ func _load_mix(data: Dictionary) -> void:
 	if data.get("mix") is Array:
 		mix = []
 		for m in data["mix"]:
-			if m is Dictionary and str(m.get("s", "")) != "":
+			if m is Dictionary and str(m.get("p", "")) != "":  # a whole playlist
+				mix.append({"p": str(m["p"]), "n": str(m.get("n", "")), "l": "music" if str(m.get("l", "")) == "music" else "ambience"})
+			elif m is Dictionary and str(m.get("s", "")) != "":
 				mix.append({"id": str(m.get("id", "")), "s": str(m["s"]), "n": str(m.get("n", "")), "l": "music" if str(m.get("l", "")) == "music" else "ambience",
 					"v": maxf(0.0, float(m["v"])) if _is_num(m.get("v")) else 0.35, "loop": 0 if m.has("loop") and not _flag(m["loop"]) else 1})
 
@@ -715,9 +776,8 @@ func _load_rest(lg: int, data: Dictionary, spec_at: Callable) -> bool:
 	await get_tree().process_frame  # everything stands in its place
 	if lg != _load_gen:
 		return false
-	for s in stickers.duplicate():
-		sticker_fx.build(s)
-		await _slice()
+	while not sticker_fx.work():
+		await get_tree().process_frame
 		if lg != _load_gen:
 			return false
 	sticker_fx.surfaces_changed = false
@@ -780,6 +840,7 @@ func apply_data(old: Dictionary, data: Dictionary) -> void:
 	data = Ground.modern(data)
 	var was := _spec_reader(old)
 	var now := _spec_reader(data)
+	_load_mask(data)
 	_apply_squares(old, data, was, now)
 	var same := true
 	for part in ["rooms", "lines", "doors", "windows", "pieces", "ramps"]:
@@ -842,11 +903,37 @@ func apply_grounds(old: Dictionary, data: Dictionary) -> void:
 		for i in changed.size():
 			box = Ground.box_of(changed[i]) if i == 0 else box.merge(Ground.box_of(changed[i]))
 		ground_changed(box)
+	if JSON.stringify(old.get("soft")) != JSON.stringify(data.get("soft")):
+		var had := soft
+		_load_soft(data)
+		var text := func(z): return [z["outer"], z["holes"], z["y"], z["w"], z["mask"]]
+		var a := had.map(text)
+		var b := soft.map(text)
+		var other: Array = had.filter(func(z): return not text.call(z) in b) + soft.filter(func(z): return not text.call(z) in a)
+		if not other.is_empty():
+			soft_changed(other.map(SoftEdges.box_of).reduce(func(x, y): return x.merge(y)))
+	if JSON.stringify(old.get("mask")) != JSON.stringify(data.get("mask")):
+		_load_mask(data)
 	set_base(_world_ground(data, now))
 
 
 static func _ground_text(g: Dictionary) -> Array:
 	return [g["outer"], g["holes"], Textures.spec_key(g["f"]), g["y"], g["u"]]
+
+
+func _process(_delta: float) -> void:
+	if _warm == null:  # (a load does them itself: rebuild_rooms)
+		soft_fx.work()
+
+
+# Where edges are soft changed inside r: only the bands there are made anew.
+func soft_changed(r: Rect2) -> void:
+	if scene_loading or _rebuild_queued or sheet == null:
+		request_rebuild()
+		return
+	soft_fx.lay(soft_fx.ground, r)
+	for s in soft_fx.floors:
+		soft_fx.lay(s, r)
 
 
 func apply_stickers(old: Dictionary, data: Dictionary) -> void:
@@ -1201,6 +1288,8 @@ func set_piece_face(edges: Array, face: int, spec: Dictionary) -> void:
 		for f in 6:
 			if face < 0 or f == face:
 				pieces[i]["f"][f] = spec
+		if paint_soft >= 0.0:
+			soft_fx.piece_painted(i, face, paint_soft)
 	_drop_plain_pieces()
 	request_rebuild()
 
@@ -1337,6 +1426,8 @@ func paint_kit_stretch(i: int, stretch: Array, parts: Array, spec: Dictionary) -
 	if pi < 0:
 		var was := _piece_over((stretch[0] + stretch[1]) / 2.0, y)
 		var np: Dictionary = pieces[was].duplicate(true) if was >= 0 else {"f": [{}, {}, {}, {}, {}, {}], "y": y}
+		np.erase("s")  # (soft ends were the bigger one's)
+		np.erase("e")
 		np["a"] = stretch[0]
 		np["b"] = stretch[1]
 		np["t"] = wp["t"]
@@ -1383,6 +1474,9 @@ func _set_kit(pi: int, owner: Array, parts: Array, spec: Dictionary) -> void:
 		pc.erase("k")
 	else:
 		pc["k"] = k
+	if paint_soft >= 0.0:
+		for p in parts:
+			soft_fx.piece_painted(pi, mini(p, 1), paint_soft)
 
 
 # What a wall section says itself for a part, read at its first stretch ({} = as the wall).
@@ -1401,7 +1495,7 @@ static func _same_edge(x: Array, y: Array) -> bool:
 
 # Pieces that change nothing are forgotten (keeps scene files small).
 func _drop_plain_pieces() -> void:
-	pieces = pieces.filter(func(pc): return pc["t"] != "wall" or pc.has("lb") or pc.has("sb") or pc.has("k") or pc["f"].any(func(f): return not f.is_empty()))
+	pieces = pieces.filter(func(pc): return pc["t"] != "wall" or pc.has("lb") or pc.has("sb") or pc.has("k") or pc.has("s") or pc["f"].any(func(f): return not f.is_empty()))
 
 
 # Light ("lb") or sound ("sb") on edges: -1 = as the wall type says, 0 = passes, 1 = blocked.
@@ -1810,6 +1904,7 @@ func room_wall_hit(from: Vector3, dir: Vector3) -> Dictionary:
 
 # Rebuild once at the end of this frame (drags call this many times).
 var _rebuild_queued := false
+const EVERYWHERE := Rect2(-1e7, -1e7, 2e7, 2e7)
 const BUILD_BUDGET_MS := 4       # a scene load builds this long per frame, then waits a frame
 var scene_loading := false       # true while a scene load is still building (main stops walking meanwhile)
 var _warm: SceneWarm = null      # does the slow work of the load that is running
@@ -1913,6 +2008,7 @@ func rebuild_rooms(sliced := false) -> void:
 	_filled_ramps = {}
 	_upper_grounds = []
 	_ground_levels = {}
+	soft_fx.forget()
 	if sliced:
 		shapes = []
 		var merged = await _warm.off(merged_rooms)
@@ -1966,7 +2062,7 @@ func rebuild_rooms(sliced := false) -> void:
 		var room: Dictionary = rooms[s["room"]]
 		var bump: Array = room["b"]
 		var seed := Bumpy.seed_of(room["pts"][0])
-		await _build_shape_floor(s, room, bump, seed, sliced)
+		await _build_shape_floor(s, room, bump, seed, EVERYWHERE if sliced else null, sliced)
 		if gen != _build_gen:
 			return
 		await _build_foundation(si, sliced and _is_big(s, bump))
@@ -2005,7 +2101,7 @@ func rebuild_rooms(sliced := false) -> void:
 			await _slice()
 			if gen != _build_gen:
 				return
-	_build_upper_grounds()
+	_build_upper_grounds(EVERYWHERE if sliced else null)
 	var spots := _lay_sheet()
 	if sliced:
 		_load_total += spots.size()
@@ -2017,6 +2113,14 @@ func rebuild_rooms(sliced := false) -> void:
 	else:
 		for at in spots:
 			sheet.build_chunk(at)
+	soft_fx.lay(soft_fx.ground, null if scene_loading and not sliced else EVERYWHERE)
+	if sliced:
+		_load_total += soft_fx.waiting()
+	while sliced and soft_fx.waiting() > 0:
+		soft_fx.work(0.0)
+		await _slice()
+		if gen != _build_gen:
+			return
 	# Roofs cover the rooms marked "roof" (merged per level, cuts included).
 	for y in level_list:
 		var roofed: Array = []
@@ -2088,6 +2192,9 @@ func rebuild_rooms(sliced := false) -> void:
 	_add_marks()
 	_settle_props()
 	sticker_fx.surfaces_moved()
+	await soft_fx.lay_walls(sliced)
+	if gen != _build_gen:
+		return
 	show_levels(levels_shown)
 
 
@@ -2391,6 +2498,7 @@ func _lay_sheet(r = null) -> Array:
 			if g["u"] == u and float(g["y"]) < 0.01:
 				var key := "=" + Textures.spec_key(g["f"])
 				sheet.over[key] = ground_material(g["f"])
+				soft_fx.specs[key] = g["f"]
 				list.append({"area": [g], "bb": Ground.box_of(g), "key": key})
 	_cutting = {}
 	for i in shapes.size():
@@ -2427,6 +2535,8 @@ func set_base(spec: Dictionary) -> void:
 	base = spec
 	if sheet != null:
 		sheet.set_base(_base_material())
+		if not soft.is_empty() and not scene_loading and not _rebuild_queued:
+			soft_fx.base_changed()
 
 
 # Ground areas changed inside r: draws the ground there anew, on every level.
@@ -2438,6 +2548,7 @@ func ground_changed(r: Rect2) -> void:
 	_fit_terrain()
 	for at in _lay_sheet(r):
 		sheet.build_chunk(at, r)
+	soft_fx.lay(soft_fx.ground, r)
 	for s in shapes:
 		if _shape_box(s).intersects(r):
 			for n in s.get("floor_nodes", []):
@@ -2445,7 +2556,7 @@ func ground_changed(r: Rect2) -> void:
 			var room: Dictionary = rooms[s["room"]]
 			_build_y = s["y"]
 			_cur_root = _level_root(_build_y)
-			_build_shape_floor(s, room, room["b"], Bumpy.seed_of(room["pts"][0]))
+			_build_shape_floor(s, room, room["b"], Bumpy.seed_of(room["pts"][0]), r)
 	_build_y = 0.0
 	_cur_root = _room_root
 	var upper := grounds.filter(func(g): return float(g["y"]) > 0.01)
@@ -2455,7 +2566,7 @@ func ground_changed(r: Rect2) -> void:
 		for n in _upper_grounds:
 			_drop_node(n)
 		_upper_grounds = []
-		_build_upper_grounds()
+		_build_upper_grounds(r)
 	sticker_fx.surfaces_moved(true, r)
 	if levels_shown < INF:
 		show_levels(levels_shown)
@@ -2549,6 +2660,7 @@ func _replace_terrain(t: Terrain) -> void:
 	terrain = t
 	if sheet != null:
 		sheet.free_nodes()
+		soft_fx.forget_ground()
 
 
 # Redraws what follows the terrain where its heights changed since the last time: the
@@ -2579,9 +2691,11 @@ func rebuild_terrain() -> void:
 			_build_foundation(i)
 	_cutting = now
 	sheet.refresh(d)
+	soft_fx.ground_moved(area)
 	if turned or terrain.box() != sheet.reach():
 		for at in _lay_sheet():
 			sheet.build_chunk(at)
+		soft_fx.lay(soft_fx.ground)
 	if turned:
 		cutting_gen += 1
 	for i in _filled_ramps.keys():
@@ -3691,7 +3805,7 @@ func surface_hit(from: Vector3, dir: Vector3) -> Dictionary:
 	var best := {}
 	var best_d := INF
 	# The engine's culling finds the few meshes along the ray.
-	for id in RenderingServer.instances_cull_ray(from, from + dir * 4000.0, get_world_3d().scenario):
+	for id in RenderingServer.instances_cull_ray(from, from + dir * maxf(4000.0, from.length() * 8.0), get_world_3d().scenario):
 		var mi := instance_from_id(id) as MeshInstance3D
 		if mi == null or not is_ancestor_of(mi) or mi.mesh == null or not mi.is_visible_in_tree() or mi.has_meta("dm_mark") or mi.has_meta("no_pick"):
 			continue
@@ -4140,6 +4254,7 @@ func _on_texture_loaded(id: String) -> void:
 	for pair in _waiting.get(id, []):
 		(pair[0] as StandardMaterial3D).albedo_texture = tex.get_texture(id, pair[1])
 	_waiting.erase(id)
+	soft_fx.texture_loaded()
 
 
 static func effect_key(x: int, z: int, kind: String) -> String:
@@ -4484,7 +4599,7 @@ func _grown(s: Dictionary, e: float) -> Dictionary:
 
 # One merged shape's floor. Rooms drawn later over earlier ones, and ground laid
 # on it (grounds with u = false), show their own texture there.
-func _build_shape_floor(s: Dictionary, room: Dictionary, bump: Array, seed: int, sliced := false) -> void:
+func _build_shape_floor(s: Dictionary, room: Dictionary, bump: Array, seed: int, near = null, sliced := false) -> void:
 	var y: float = _build_y
 	var upper := y > 0.01  # an upper floor is a ceiling seen from below
 	var bb := _shape_box(s)
@@ -4508,14 +4623,16 @@ func _build_shape_floor(s: Dictionary, room: Dictionary, bump: Array, seed: int,
 	var amp := float(bump[0])
 	var make := _floor_meshes.bind(s, layers if mixed else [], own, amp, float(bump[1]), seed, upper)
 	var gen := _build_gen
-	var meshes: Dictionary
+	var made: Array
 	if sliced and _is_big(s, bump):
 		var got = await _warm.off(make)
 		if gen != _build_gen:
 			return
-		meshes = got
+		made = got
 	else:
-		meshes = make.call()
+		made = make.call()
+	var meshes: Dictionary = made[0]
+	_soft_floor(s, made[1], specs, own, room["f"], y, [Bumpy.noise(seed + 101, float(bump[1])), amp * 0.3] if mixed and amp > 0.0 else [], near)
 	var dm: Material = material_for(room["f"]) if not room["f"].is_empty() else floor_mat
 	var nodes: Array = []
 	for k in meshes:
@@ -4529,14 +4646,17 @@ func _build_shape_floor(s: Dictionary, room: Dictionary, bump: Array, seed: int,
 	s["floor_nodes"] = nodes
 
 
-# The floor meshes of shape s: texture -> mesh ("" = the room's own; "under" = below bumps).
-func _floor_meshes(s: Dictionary, layers: Array, own: String, amp: float, size: float, seed: int, upper: bool) -> Dictionary:
+# The floor of shape s: [texture -> mesh ("" = the room's own; "under" = below bumps),
+# texture -> area if there is more than one].
+func _floor_meshes(s: Dictionary, layers: Array, own: String, amp: float, size: float, seed: int, upper: bool) -> Array:
 	var parts := {}  # texture -> triangles
+	var areas := {}
 	if not layers.is_empty():
 		var shares := TerrainSheet.shares([s], layers)
 		if shares.has(own):
 			shares[""] = shares.get("", []) + shares[own]
 			shares.erase(own)
+		areas = shares.duplicate()
 		if amp <= 0.0:
 			shares = TerrainSheet.with_seams(shares)
 		for k in shares:
@@ -4553,13 +4673,31 @@ func _floor_meshes(s: Dictionary, layers: Array, own: String, amp: float, size: 
 			continue
 		out[k] = Bumpy.surface(parts[k], FLOOR_THICK / 2.0, amp * 0.3, size, seed, false, false) if amp > 0.0 \
 				else _flat_mesh(parts[k], FLOOR_THICK / 2.0, true, upper)
-	return out
+	return [out, areas]
+
+
+# The soft edges on a room's floor (soft_edges.gd). r: only what is there changed.
+func _soft_floor(s: Dictionary, shares: Dictionary, specs: Dictionary, own: String, spec: Dictionary, y: float, bumps: Array, r) -> void:
+	var on := {}
+	for k in shares:
+		on[own if k == "" else k] = shares[k]
+	specs[own] = spec
+	if s.has("soft"):
+		s["soft"].parts = on
+		soft_fx.specs.merge(specs, true)
+	elif on.size() > 1:
+		s["soft"] = soft_fx.add_floor(on, specs, y, _cur_root, y + FLOOR_THICK / 2.0 + (0.01 if not bumps.is_empty() else 0.0), bumps)
+	else:
+		return
+	soft_fx.lay(s["soft"], r)
 
 
 # Ground areas on upper levels (the ground storey's are in its sheet): each where no
 # room floor and no later ground of its kind covers it.
-func _build_upper_grounds() -> void:
+func _build_upper_grounds(r = null) -> void:
 	_upper_list = grounds.filter(func(g): return float(g["y"]) > 0.01)
+	var on := {}     # level -> {texture key -> area}, for the soft edges
+	var specs := {}
 	for gi in grounds.size():
 		var g: Dictionary = grounds[gi]
 		var y: float = g["y"]
@@ -4576,12 +4714,28 @@ func _build_upper_grounds() -> void:
 		var tris := Regions.triangles(left)
 		if tris.is_empty():
 			continue
+		var key := SoftEdges.key_of(g["f"])
+		specs[key] = g["f"]
+		(on.get_or_add(snappedf(y, 0.01), {}).get_or_add(key, []) as Array).append_array(left)
 		var mi := MeshInstance3D.new()
 		mi.mesh = _flat_mesh(tris, 0.004 if g["u"] else 0.012, true, true)
 		mi.material_override = material_for(g["f"]) if not g["f"].is_empty() else floor_mat
 		mi.position.y = y
 		_level_root(y).add_child(mi)
 		_upper_grounds.append(mi)
+	for y in on:
+		var had: Array = soft_fx.floors.filter(func(f): return f.has_meta("upper") and f.y == y)
+		if had.is_empty():
+			soft_fx.add_floor(on[y], specs, y, _level_root(y), y + 0.013).set_meta("upper", true)
+		else:
+			had[0].parts = on[y]
+			soft_fx.specs.merge(specs, true)
+	for f in soft_fx.floors.duplicate():
+		if f.has_meta("upper"):
+			if not on.has(f.y):
+				soft_fx.drop_floor(f)
+			else:
+				soft_fx.lay(f, r)
 
 
 # The top ground area holding p on level y, or -1.
@@ -4701,6 +4855,8 @@ func paint_part_face(part: int, face: int, spec: Dictionary, t0 := -1.0, t1 := -
 	for f in 6:
 		if face < 0 or f == face:
 			pieces[i]["f"][f] = spec
+	if paint_soft >= 0.0:
+		soft_fx.piece_painted(i, face, paint_soft)
 	_drop_plain_pieces()
 	request_rebuild()
 
@@ -4708,7 +4864,7 @@ func paint_part_face(part: int, face: int, spec: Dictionary, t0 := -1.0, t1 := -
 # Paints the face of every wall around an area of cells (fill_cells) that
 # faces into it. base: kit walls get it on their base, where that faces in; other walls stay.
 func paint_walls_around(cells: Dictionary, g: float, y: float, spec: Dictionary, base := false) -> int:
-	var jobs := walls_around(cells, g, y)
+	var jobs := walls_around(cells, g, y).filter(func(j): return may_paint(soft_fx.look(j[0], j[1], 2 if base else -1)))
 	for j in jobs:
 		var wp: Dictionary = wall_parts[j[0]]
 		if wp.has("run"):
@@ -4749,13 +4905,45 @@ func walls_around(cells: Dictionary, g: float, y: float) -> Array:
 # Every floor (rooms, ground areas, the world's ground) or every wall gets one look.
 func paint_all_floors(spec: Dictionary) -> void:
 	for r in rooms:
-		r["f"] = spec
-	grounds = grounds.filter(func(g): return float(g["y"]) > 0.01).map(func(g): return ground._like(g, g, spec))
-	set_base(spec)
+		if may_paint(r["f"]):
+			r["f"] = spec
+	if may_paint(base):
+		if not paint_ok.is_valid():
+			grounds = grounds.filter(func(g): return float(g["y"]) > 0.01)
+		set_base(spec)
+	grounds = grounds.map(func(g): return ground._like(g, g, spec) if may_paint(g["f"]) else g)
+	request_rebuild()
+
+
+# Does the GM's mask let this look be changed?
+func may_paint(spec) -> bool:
+	return not paint_ok.is_valid() or paint_ok.call(spec)
+
+
+# The same with a mask: every look a wall or a section of it says for itself is changed or stays.
+func _paint_walls_masked(spec: Dictionary, base: bool) -> void:
+	for w in rooms + lines:
+		for k in ["kb" if base else "kf"] if Models.is_kit(str(w.get("st", ""))) else ([] if base else ["w"]):
+			if may_paint(w.get(k, {})):
+				w[k] = spec
+	for pc in pieces:
+		if pc.has("k"):
+			for i in [2] if base else [0, 1]:
+				if not pc["k"][i].is_empty() and may_paint({} if pc["k"][i] == KIT_OWN else pc["k"][i]):
+					pc["k"][i] = spec if not spec.is_empty() else KIT_OWN
+		if not base:
+			pc["f"] = pc["f"].map(func(f): return spec if not f.is_empty() and may_paint(f) else f)
+	for k in walls.keys() if not base else []:
+		if may_paint(walls[k]["spec"]):
+			paint_wall(walls[k]["x"], walls[k]["z"], walls[k]["axis"], spec)
+	_drop_plain_pieces()
 	request_rebuild()
 
 
 func paint_all_walls(spec: Dictionary, base := false) -> void:
+	if paint_ok.is_valid():
+		_paint_walls_masked(spec, base)
+		return
 	for list in [rooms, lines]:
 		for w in list:
 			if Models.is_kit(str(w.get("st", ""))):

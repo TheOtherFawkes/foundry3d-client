@@ -49,7 +49,7 @@ Game-system rolls and macros are JavaScript that only runs inside a full Foundry
 
 1. Player pastes the Foundry server URL into the client.
 2. The client shows Foundry's user list (the same list its login page shows). The player picks their pre-created user and enters its password, if it has one; the client logs into Foundry as that user without a browser.
-3. The rules bot links that user to the Mörk Borg character with the same name, creating it if missing, and places a token with exactly that name in the sync scene, or reuses the existing one. All scripts and movement for that player go through that character and token only.
+3. The rules bot links that user to the character assigned to them in Foundry, else the one with the same name, and places a token with exactly that name in the sync scene, or reuses the existing one. Who has none makes one first (see "Players without a character"). All scripts and movement for that player go through that character and token only.
 
 - Name matching ignores capitals, so "Mike" and "mike" are the same character.
 - Disconnected characters stay where they stand in the 3D scene, marked "(disconnected)"; the GM can play them (Play as) or remove them (Delete), and they survive a restart of the GM's game. Reconnecting shows the user list again.
@@ -204,7 +204,7 @@ Folders: `client/` (Godot project), `rules-bot/` (Node + Playwright), `foundry-m
 - **Less lag:** clients send their path every 0.2 s; others replay it after a 0.25 s buffer (about 0.3–0.5 s behind). The bot relays paths at once but writes each player's token to Foundry at most once a second (`pendingMoves`, flushed by the 1 s tick; after a disconnect the last one is still written).
 - **Enemy kinds** (`ENEMY_TYPES` in `rules-bot/bot.js`): skeleton-minion, -warrior, -rogue, -mage. Each becomes one Mörk Borg `creature` actor (folder "3D Enemies", flag `foundry3d.enemyType`), created with default stats the first time it's used; the DM changes stats by editing that actor in Foundry (affects enemies placed afterwards). The client maps kind id to model in `avatar.gd` `ENEMY_MODELS`.
 - **Enemies** are unlinked tokens of those actors on the sync scene (own HP each), flags `foundry3d.{enemy, type, scene, rot}`. `scene` = the shown 3D scene's name when placed; only the shown scene's enemies are broadcast, and the bot refuses placing before a scene is shown. `positions` now also carries `enemies [{id,name,type,x,z,rot,hp,maxHp,dead}]` and `scene` (shown name); the bot also broadcasts right after any enemy change.
-- **DM (GM mode, right panel, `dm_mode.gd`):** Select/drag (moves to the square under the mouse), Place (kind list), R turns 90°, Delete key, Duplicate (nearest free floor square), Generate N (random free floor squares, or around the view centre without floors; kind or random), Remove all (click twice), Set HP, attack log with Undo. Editing is allowed only while the DM's loaded scene is the shown one. Selected enemy has a ring. The DM sees enemy HP on labels; players see names only.
+- **DM (GM mode, right panel, `dm_mode.gd`):** Select/drag (moves to the square under the mouse), Place (kind list), R turns 90°, Delete key, Duplicate (nearest free floor square), Generate N (random free floor squares, or around the view centre without floors; kind or random), Remove all (click twice), Set HP, attack log with Undo. Editing is allowed only while the DM's loaded scene is the shown one. Selected enemy has a ring. (What stands above creatures: see "Names and hit points of creatures".)
 - **Attacks:** player left-clicks an enemy (screen-space box from feet to head). Client checks: alive, reach (melee 1.6 squares centre to centre, ranged 30), no wall on the line (`scene_view.gd` `blocks_line`), 1 s cooldown. Sends `attack {targetId, facing}`. The bot (`foundry.js` `attack`) follows the Mörk Borg system's automated attack: d20 + STR (melee) or PRE (ranged) vs DR 12; weapon's `fumbleOn`/`critOn` (default 1/20), crit doubles damage; weapon = equipped, else first weapon, else fists d2; damage minus the creature's armor die (parsed from its free-text `armor`, e.g. "-d2"). Applies damage, turns the enemy to face the attacker, posts the system's own attack card to chat (plain text if the template fails) with "X attacks Y" and HP left.
 - **Results:** `attack-result {attackId, attackerId, attackerName, targetId, targetName, weapon, ranged, total, dr, hit, crit, fumble, damage, hpBefore, hp, maxHp, dead}` to all. Clients: attacker plays 1H_Melee_Attack_Chop / 1H_Ranged_Shoot, enemy plays Hit_A, Block (miss) or Death_A (stays down), floating "-N"/"CRIT -N"/"Miss". The attacker's HUD shows roll vs DR and outcome.
 - **DM override:** `attack-undo {attackId}` gives back the HP that attack took (capped at max; later hits stay), notes it in chat, sends `attack-undone`. `enemy-hp {id,hp}` sets HP directly. Bot keeps the last 50 attacks.
@@ -420,7 +420,7 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - **Hands:** KayKit hand items go on the role-mapped hand bone (`hand_r`, `Wrist.R`, ...) at the KayKit hand slot's offset, turned by the forearm direction (`_hold`). Classic and auto-rigged characters keep `handslot.*` (checked: at the hands in rest and Idle; the shoulder report was not reproduced).
 - **Auto-rig:** `role_of` maps Unreal, Mixamo, Blender `.L/.R`, VRM and KayKit bone names to KayKit roles; an imported model with its own skeleton gets its joints placed from it (`_use_named_joints`), the silhouette guess stays the fallback. `apply_shape`/`leg_lift` use roles, so body sliders work on every rig.
 - Known: first build of a base loads its files (~2 s once per session); the Face tab is only for classic characters.
-- **NPC looks (owner ask, 2026-12-19):** creatures keep the model they were placed with by default. Enemies panel "Body / outfit..." opens the same character editor on the selected creature (changes show on it live; Esc/Cancel puts it back), Save sends `enemy-look {id, look}`; "Back to model" sends look null. The bot keeps it as JSON in token flag `foundry3d.look` (per placed token); `positions` enemies carry `lk` (a short key of it); clients send `enemy-looks-get {ids}` for keys they lack and get `enemy-looks {list:[{id, lk, look}]}`. Duplicate copies the look (`enemy-place` entries may carry `look`).
+- **NPC looks (owner ask, 2026-12-19):** creatures keep the model they were placed with by default. Selection > Change look... opens the same character editor on the selected creature (changes show on it live; Esc/Cancel puts it back), Save sends `enemy-look {id, look}`; "Back to model" sends look null. The bot keeps it as JSON in token flag `foundry3d.look` (per placed token); `positions` enemies carry `lk` (a short key of it); clients send `enemy-looks-get {ids}` for keys they lack and get `enemy-looks {list:[{id, lk, look}]}`. Duplicate copies the look (`enemy-place` entries may carry `look`).
 
 ### Asset delivery (critical fix, built 2026-12-20, awaiting the owner's test)
 
@@ -471,6 +471,14 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Rules modules get `place` in `attack`, `use` and `testPenalty` (`systems/README.md`); the core gives weather no effect.
 - Sound: bus Weather (low-pass) into Ambient. The setting `show_gm_fog` is now `show_gm_weather`.
 
+### Mist without stacked shadows (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** the layers of fog make it look authentic, but a new shadow on each layer is ugly. So shadows of objects and characters lie on the ground only; the mist (`client/scene_fog.gd`) keeps its sheets and its look.
+- `client/mist_light.gd`: lamps leave the mist out (visual layer 4); a second pass of its shader adds all lamps at once, which is also cheaper than Godot's pass per lamp. A new kind of lamp has to be in `scene_fx.gd shining()` and leave out that layer.
+- Walls, shut doors, floors, roofs and darkness still stop the light: for each lamp and storey, a row of a picture says from where to where light gets in 256 directions, worked out anew when the lamp, a door or the walls move (under 1 ms). Edges fade on the lit side only.
+- That pass is drawn after all the mist (`render_priority`), and what it gives goes to the screen without Godot's sRGB step; the shader does it.
+- Check: `godot --headless --path client res://tests/mist_check.tscn`.
+
 ### Player death screen (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - `client/death_scene.gd` (`main.death`) takes over the camera while the player's own character is down; stages "out", "dead", "rush", "black", "after" (dead, looking on). `client/reaper_model.gd` puts the reaper together from KayKit pieces and `client/models/reaper/Scythe.obj`. The GM in Play as doesn't get it.
@@ -478,7 +486,7 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - The module's rule `fallen` (`systems/README.md`, "Down and dead") says who is down; it is asked once a second and has to answer at once. Mörk Borg: `data/death.json`; below 0 HP is dead, at exactly 0 the Broken roll decides (actor flag `foundry3d.broken`), until then unconscious.
 - Messages: `fallen {as, down: null or {state, title, text, after, seen}}` only to the player in that character; `positions` players carry `down`; client `death-seen` (actor flag `foundry3d.deathSeen`, so a rejoin goes straight to the black screen).
 - Dead characters' turns in a fight are passed over.
-- **Broken is always asked (owner ask, 2026-12-23):** `fallen` may carry `flow`, a roll this fall still waits for. `bot.js askFallen` (every second) asks it however the character fell (Foundry, the GM, joining at 0 HP), once per fall, and takes the question back when it is out of date; "Call off" holds until they are up again. While down, the question stands in the middle and the mouse is free to click it.
+- **Broken is always asked (owner ask, 2026-12-23):** `fallen` may carry `flow`, a roll this fall still waits for. `bot.js askFallen` (every second) asks it however the character fell (Foundry, the GM, joining at 0 HP), once per fall, and takes the question back when it is out of date; "Call off" holds until they are up again. While down, the question stands where every roll question does (owner, 2026-12-23). The mouse goes on looking around: R answers, Tab frees it for the buttons.
 
 ### Player HUD (owner ask, built 2026-12-23, awaiting the owner's test)
 
@@ -489,13 +497,15 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - **From the rules module:** rule `hud({actor})` (health, resources, held, hotkeys, tests), sent as `sheet.hud`; `data/hud.json` (skin, layout, words), sent in the message `system`. See `systems/README.md`, "The player's screen". Without them: a plain look with the hit points.
 - **Skins:** `client/skins/<name>/skin.json` + pictures + fonts (`client/hud_skin.gd`), in every build. A theme doesn't pass a CanvasLayer: `main.gd _dress_ui` gives it to every player window, so add new ones there.
 - The bot sends a fresh sheet within a second when a played character changes in Foundry (`changedActors`, `refreshSheets`).
+- The skin comes only with the message `system`. Whoever gets `joined` must get it before that: the bot also answers players itself while it starts (`restorePlayers`), and once left it out, which gave a plain HUD. `node tools/check_join.js` checks it, and `restorePlayers` and the case `join` share `greet` and `settle`.
+- **The owner likes this look: features added later must not change it or its layout unasked.**
 
 ### Flat pictures as characters (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - **Owner's words:** flat images in place of 3D models, no 8-direction sprites. One picture = the actor's avatar in Foundry (not the token art), always facing the viewer.
 - `client/flat_figure.gd` stands in for the model in `avatar.gd`; `character_parts.gd build` makes it. 1.2 squares tall before size and height. From above it leans back to the view; dead = tipped over; attack = a lunge, hit = a red flash. A picture that can't be used = the 3D look.
 - Look key `flat: 1`; the other keys stay for switching back. The bot sends the avatar's address as `art` beside a look; it is never saved, so a new avatar in Foundry shows by itself (`refreshSheets`; for creatures the key `lk` changes). GIF, AVIF and moving WebP are copied as PNG into `foundry3d-art/` (`foundry.js artPaths`), as Godot can't read them.
-- Chosen in the character editor (Parts > Body) and as a model when placing creatures ("flat" in `avatar.gd MODEL_CHOICES`). Body / outfit... now works on several picked creatures at once (`main.gd npc_edit`).
+- Chosen at the top of the character editor and when placing creatures (see "Any look for any creature"). Change look... works on several picked creatures at once (`main.gd npc_edit`).
 - Held items aren't drawn on a picture; carried light works.
 
 ### Textures on Village kit walls (owner ask, built 2026-12-23, awaiting the owner's test)
@@ -504,6 +514,18 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - `models.gd kit_piece(..., paint)` puts the textures on; `_split` parts a piece's plaster into inside and outside. They lie in the world like on plain walls (`scene_view.gd _kit_mat`), so there are no seams between sections. A `_BaseColor` picture brings its `_Normal` along (`textures.gd normal_map`, `asset_cache.gd`).
 - Clicks: `kit_part_at` says which part, `kit_section` which stretch. The base is only on the outside; brick faces have none.
 - The slats (`KIT_SLATS`) come without a base strip: `_add_base_strip` lays the one of the pieces beside them.
+
+### Groups in the Generator (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** "Nor can I select groups of textures as part of the generation. It's all or nothing." No switches for mixing and no rules about what goes with what: one thing picked = that one everywhere, several = mixed, any texture on any wall style.
+- `dungeon_gen.gd GROUPS`: floor, wall, face, base (kit walls: `kf`, `kb`) and style are one id, or `[[id, how often], ...]`. `group()` checks them; one entry becomes its id again, so old presets, requests and scenes are what they were. "" in face and base = the kit's own look.
+- `_draw` gives each house its own from random numbers made of the layout number, the setting and the house's number. It never touches the layout's random numbers: with other groups the same layout number keeps its streets and rooms. `_style_of` asks the theme for every house as soon as it is one of the styles, for the same reason.
+- Dungeons and caves: each room draws its floor; walls are drawn once for the map, because touching rooms merge and take the walls of their first room (`rooms.gd merge`).
+- **Owner's words:** "There should only be two styles, the modular builds, and the procedural builds", and only the textures of what is built. So the window has Construction (Modular = kit walls, Procedural = `STYLES`), offers the styles of that one, and shows `face` as Walls, `base` as Wall base and `wall` as Roofs for modular ones, just `wall` as Walls for procedural ones (`_show_made`). The settings underneath are the same as ever.
+- Window: `dm_generator.gd _group` (a button and +), `group_list.gd` (the Clutter window's list with "How often"). A clutter style can keep groups too ("Use the Generator's textures for this style").
+- `dm_mode.gd _place_stamp` carries `kf` and `kb` over when a building is placed.
+- Check: `godot --headless --path client res://tests/generator_check.tscn`. It also makes the maps of fd8a6c4 with that commit's own generator and compares.
+- Checked for reuse: Lootie and Weighted Choice (both MIT) only pick, or are made for loot; the picking of `asset_roles.gd` stays, or old layout numbers would change.
 
 ### Filled and floating stairs (owner ask, built 2026-12-23, awaiting the owner's test)
 
@@ -524,8 +546,18 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 
 ### Character editor camera (owner ask, built 2026-12-23, awaiting the owner's test)
 
-- `client/look_camera.gd`: circles whoever is being dressed, for players, Play as and the GM's Body / outfit. Drag = turn and tilt, right drag or Shift = move, wheel = zoom. It is a Control over the free part of the screen, so windows and sliders never move it; the picture is shifted into that part with an off-centre projection.
+- `client/look_camera.gd`: circles whoever is being dressed, for players, Play as and the GM's Change look. Drag = turn and tilt, right drag or Shift = move, wheel = zoom. It is a Control over the free part of the screen, so windows and sliders never move it; the picture is shifted into that part with an off-centre projection.
 - Walls, ceilings, doors, terrain and big objects bring it closer (rays against the drawn meshes), the ground stops the tilt. Closer than the whole body needs, it keeps its distance and hides what is between, told to the renderer only (`_hide`; shadows stay). The player's own preview turns to where there is room; creatures stay as they stand.
+
+### Players without a character, "You are" (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** a player without an assigned character launches on the character creation screen, "not be given a default empty character that they then have to replace"; and a persistent "You are" at the top of the screen.
+- No code may make a character unasked. `foundry.js ownCharacter` decides whom a player joins with: assigned in Foundry, else named like the user, else (at a restart or rejoin) the one they had in the scene. An empty one that an older version made and nobody touched counts as none; it stays in Foundry, its token is hidden.
+- `bot.js making` = players on the creation screen; they have no entry in `sessions`. They come in through `enterWorld` (new, rolled, or one they own, which becomes their assigned one), at the spawn point like any join.
+- Client: `char_creator.gd first`, `main.gd making`. Only the messages in MAKING_ONLY count there; the scene's files download meanwhile (`_fetch_ahead`). A new message that is needed there has to be in that list.
+- Messages: `making` to the player; `making-list {names}` to the GMs (line at the top, `roll_prompt.gd`); `char-owned {owned, ready}` when the GM gives or takes one meanwhile.
+- "You are": HUD piece `you`, top right; goes below the turn order or the downloads if they need its place, unless the player moved it.
+- Check: `node tools/check_creation.js`: the whole bot with a stand-in for Foundry, and the real game with mouse clicks (`SHOTS=<folder>` for pictures).
 
 ## 14. Roadmap
 
@@ -655,7 +687,7 @@ Build order (set 2026-12-12; one step per build):
 - Foundry's own playlists are the only state: what plays there plays in the game, whoever started it. `rules-bot/music.js`: `install()` runs in the bot's Foundry tab, watches the playlists and reports changes; `Music.run(what, arg)` = play, stop, stopAll, set, add, mix. Layer = Foundry's audio channel (music, or anything else = ambience). Files the GM adds go in the playlists "3D Music" / "3D Ambience" (flag `foundry3d.layer`).
 - The bot's tab makes no sound, so it also does the end of a sound that doesn't loop (Foundry's `_onSoundEnd`, 1.5 s late so an open GM browser comes first).
 - Messages: `mix {list:[{id, path, name, layer, v, loop, k, at}]}` to all on every change and to each client on join (k changes when a sound begins anew, at = seconds since then); GM `music-list`, `music-do {what, ...}`, `music-scene`; bot `music-list`, `music-changed {list, gone}`, `music-added {entry}`.
-- Client: `mix_player.gd` (one AudioStreamPlayer per sound, see Fades), `sound_mixer.gd` (panels Music & Ambience and Scene Mix), `sounds.gd open_stream` (cached through asset_cache; web addresses from playlists too, without our login). Buses Music, Ambient, Effects.
+- Client: `mix_player.gd` (one AudioStreamPlayer per sound, see Fades), `sound_mixer.gd` (the Music window, see below), `sounds.gd open_stream` (cached through asset_cache; web addresses from playlists too, without our login). Buses Music, Ambient, Effects.
 - Scene JSON `mix` [{id, s, n, l, v, loop}]: missing = what plays goes on, [] = silence. Starts on every Show to players.
 - Uploads of pictures and sounds: 256 MB instead of 10 MB.
 - **Fades (built 2026-12-23, awaiting the owner's test):** time = the sound's `fade` in Foundry, else its playlist's, else the GM's usual one (2 s; user flag `foundry3d.fade` on the bot's user). The usual one doesn't fade in ambience that plays once, nor any sound's own ending. `mix` entries carry `in`, `out`, `end` and `g` (seconds this change takes), the message `out {id: s}` for sounds it stops. Music that is still being downloaded: the old track plays on until it is there. `f3dMusic` calls run one after another.
@@ -663,8 +695,21 @@ Build order (set 2026-12-12; one step per build):
 - **Combat music (owner ask, built 2026-12-23, awaiting the owner's test):** a list {on, mode: shuffle|loop|once|one, list: [{id, s, n, v}]}: the world's = flag `foundry3d.combat` of the playlist "3D Combat"; a scene's own = scene JSON `combat` (without `on`), used instead. `bot.js combatMusic` (called by `broadcastTurn`) says for which scene's fight; `music.js steer` / `next` play it, from copies of the tracks in "3D Combat" (`c` in entries; left out of the pick lists), because Foundry's own modes would go on with the wrong playlist and never play "once". The next track starts one fade before the end of the one playing.
   - The music from before is kept with its place (`pausedTime`) and its ids in the flag `foundry3d.fight`, so it also comes back when the bot was stopped in a fight.
   - `judge`: any other music that starts, or the track being stopped, by whoever = their choice until the fight ends (`st.gone`). Showing a scene in a fight (`shown`) doesn't count: its mix's music comes after the fight.
-  - `mix` has `soon`, the next track's file, which clients fetch ahead. GM: `music-do {what: "combat", on, mode, list}`; `music-list` / `music-changed` carry `combat`.
+  - `mix` has `soon`, the files of the next tracks, which clients fetch ahead. GM: `music-do {what: "combat", on, mode, list}`; `music-list` / `music-changed` carry `combat`.
 - Checked for reuse: Soundscape (MIT, a Foundry module, unmaintained), Audio Console (GPL-3.0), Godot Sound Manager (MIT; ambience can't start at a position, so late joiners would be out of step). None fits.
+
+### Music window: playlists (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** "There's a LOT of buttons, but no clear way to create an isolated playlist, set its order, play the current playlist"; more than one track of music and ambience at once; Stop all must stop everything on the players' side; volumes must reach them; batch upload.
+- One window for both modes: playlists on top, the picked one's tracks below (side by side doesn't fit a quarter of the screen), everything rarer folded. A playlist's layer = the channel of all its tracks. Ways = Foundry's own modes: `hand` -1, `order` 0, `shuffle` 1, `all` 2.
+- Playing from the window only adds. Only a script's `MUSIC`, a scene's mix and combat music take the place of other music. `music.js begin` = what changes for a playlist to play.
+- **Stop all** = the bot's `hushed`, message `hush {on, cut}`: clients silence placed sounds, rain and trigger sounds (`scene_fx.gd hushed`, `sounds.gd stop_all`). Ends with the GM's button, a shown scene or its mix. A new kind of sound in the game has to obey it.
+- **Volumes** go out every 0.1 s while a slider is dragged; for placed sounds `sound-level {scene, i, s, v}`, as the scene itself is only saved on release. Placed sounds play on when the scene's sounds are made anew.
+- **Uploads** (`asset_upload.gd`, a queue): `asset-saved` / `asset-failed` carry `uploadId`; one bad file never stops the rest. `target` says where a file goes (`on_file`). Another sound of the same name gets a number, the identical one isn't stored twice (`foundry.js saveAsset`).
+- GM messages: `music-do {what: list-play {id, with}, list-stop, list-new, list-set, list-delete, list-order, list-copy, remove, hush}`; bot `music-made {id, ask}`; `music-list` / `music-changed` carry `lists`, `music-list` also `files`. Scene `mix` entries may be `{p, n, l}` = a whole playlist.
+- Reset triggers brings combat music back if a script had replaced it (`st.gone` = "script"), not if somebody else had.
+- Godot's Tree doesn't always name the row under the mouse at a drop: work it out from `get_item_area_rect` (`_drop_on_tracks`).
+- Check: `node tools/check_music.js` (`SHOTS=<folder>` in a window: with real dragging). `tools/stand_in.js` = the stand-in for Foundry, the whole bot and the real game, shared with `check_creation.js`.
 
 ### Stickers (owner ask, built 2026-12-22, awaiting the owner's test)
 
@@ -720,6 +765,7 @@ Build order (set 2026-12-12; one step per build):
 - Any object can be stretched in height: `v` (`stretch_prop`), scene JSON prop index 17, Selection > Height in metres.
 - Standing ones block walking from `STEP_UP` high; sight and light where they are at least 0.4 wide at the height of the line (`_stone_between`).
 - Generator: `dungeon_gen.gd _drip`, clutter place `drip`, numbers `drip_density`, `drip_size`, `drip_height`, own random numbers (the rest of a layout number's map stays the same). Ways between chambers (`lanes`), slopes, spawn and stair wells stay free.
+- Check that faces and light point outwards: `godot --headless --path client res://tests/stone_check.tscn`.
 - Also fixed: bumpy ceilings and floors of big caves had flat patches (`_split` gave up early) and ceilings were lit wrongly (both sides shared normals).
 - `_wall_gap` looks at nearby objects only (`_props_near`), so hundreds of objects don't slow walking.
 
@@ -729,7 +775,7 @@ Build order (set 2026-12-12; one step per build):
 - The log is Foundry's chat. `foundry.js installRolls` (hooks in the bot's tab) sends every message with dice to `bot.js onRoll`; `foundry3dRolls.job` runs whatever rolls, one at a time, puts the dice on cards that lack them, and whispers hidden ones to the GMs. **Everything in bot.js that rolls goes through `withDice(F.x, arg, {hidden, name})`**, never plain `foundry()`: otherwise it can't be hidden.
 - Messages: `roll-log {list, fresh, start}` (public to all; hidden only to the GMs or whoever Foundry's whisper names, with `recipients`), `roll-gone {id}`, `rolls-hidden {on}` and `system.hideRolls`; GM `rolls-hide {on}` (default, kept as a flag on the bot's Foundry user), `flow-hide {id, on}`, `roll-hide {id, on}`. The old `rolls` and `macro-result` are gone. Joining sends the last 300.
 - Hidden = no dice, total, target number or outcome for players (`whatIsSeen`, `sendWaiting`); hit, damage and HP still show. The one who rolls reads "Only the GM sees this roll."
-- Client: `client/roll_log.gd` (see `docs/map.md`); new rolls stand top right for the player, top centre for the GM. Words for the log come from the rules module (`systems/README.md`, "The dice log").
+- Client: `client/roll_log.gd` (see `docs/map.md`); new rolls stand top centre for a moment; on the player's screen without a box, so the HUD keeps its look (owner, 2026-12-23). Words for the log come from the rules module (`systems/README.md`, "The dice log").
 - Morale rolls used to be whispered; now they follow the switch like all others.
 
 ### Gizmo for everything, build grid, storeys that meet (owner ask, built 2026-12-23, awaiting the owner's test)
@@ -761,4 +807,92 @@ Build order (set 2026-12-12; one step per build):
 - Tools: `client/dm_ground.gd` (`dm.ground_tools`). The brush settings are shared by Floor and Surfaces. Terrain: Raise / lower, Level, Equalize, Lower to level, Raise to level, with a brush or a box.
 - Creatures walk on the baked map around everything built, and straight across the open land beyond it (`pathfind.gd _beyond`). Stretching the map instead makes ways inexact (0.9 m off at 300 squares).
 - Check: `godot --headless --path client res://tests/ground_check.tscn`.
-- Next: masks (paint only on, or never on, chosen textures) and soft edges between textures.
+
+### Soft edges and masks (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** smoothing only when switched on: while building, or by click; walls too, nothing is restricted that needn't be; masks target or protect any number of textures, by eyedropper or list.
+- Scene JSON `soft` [{p, h, y, w, mask}] (areas where edges are soft, `view.soft`), `s` and `e` on wall pieces, and `mask` {m, t} (the GM's mask, `view.gm_mask`). Missing = as before. Undo and patches need nothing extra for it; bot.js `cleanScene` has to know every key, or players don't get it.
+- `client/soft_edges.gd` lays thin bands over the hard ground, floors and walls, only along edges; the ground itself stays one skin. After a change, tiles are made anew a few milliseconds per frame (`work`), so anything that checks right after an edit has to wait a frame or two.
+- Its shader must use the same light code as the ground (`scene_fx.gd` LIGHT_CODE, no specular), or bands look paler than what is beside them.
+- `client/paint_mask.gd` (`dm.smoother.mask`) is asked through `view.paint_ok`, which `dm_smooth.gd rules()` sets only while a tool acts. A new way to paint has to ask it too (`view.may_paint`).
+- **Owner's decision:** beside a protected texture the blend lies only on the other side, the protected one stays untouched. That is what the `mask` of a soft area and `e` of a wall piece keep: the fade is moved by half its width (`soft_edges.gd _band`, `_lay_joint`). A village wall's own look can't be laid over another texture, so where that is the protected side the edge stays hard (owner agreed).
+- The mask belongs to the scene: `paint_mask.gd` writes it to `view.gm_mask`, every change is one undo step, and `view.gm_mask_loaded` brings it back into the panel. A scene without one opens with the mask off; Generate keeps it.
+- Not under the mask: placing objects (owner: "placing" means laying ground), Paint it and the side buttons in Selection, World > Ground.
+- Not covered yet (a job of its own): room floor against outside ground, wall foot, wall corners, roofs, objects, old grid walls; "Soft edges" while building in Room, Walls and Roof.
+- Check: `godot --headless --path client res://tests/soft_check.tscn`.
+
+### The GM moves players' characters (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** "I need to be able to manually move player characters around as the GM." Play mode, Select: like creatures. Drag = put there at once (through walls, onto the floor the mouse is on); right click the ground = walk there. Also several, mixed with creatures, on anybody's turn, whether the player is connected or not.
+- `dm_mode.gd`: `picked_players` beside `selection` (creatures); `selected_player` is only set while no creature is picked too. Shift + click and the box pick both. Creatures land on squares, players exactly where they are dropped.
+- Messages: GM `player-move {userId, x, z, y, scene}`; `enemy-orders` may hold `{userId, from, path}`.
+- **Walking:** `bot.js leadPlayer` takes the steps in the player's place, ten a second, as `path` with `led` (1, or 2 = the last): doors, triggers and checkpoints work as when they walk. It costs no movement and counts as the new place for Reset turn. Meanwhile the bot ignores what their client says about its place, and their client (`main.gd me_led`) follows the same steps; they can look around, not walk. `jumped()` ends a walk: every way of putting a character elsewhere has to call it.
+- Check: `node tools/check_moves.js` (`SCREEN=1` with a screen: also looking around while down).
+
+### Lootable bodies (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** "Never despawn bodies! Let them be reminded of the corpses they leave behind!" Nothing but the GM's Delete (and Reset triggers, for creatures a script made) removes one. Never add a clean-up.
+- E at a body = `client/loot_window.gd`: Take, Take all. Items really move between the Foundry actors (`rules-bot/bodies.js body`), one take at a time (`bot.js openBody`), so nothing is ever handed out twice. In a fight only on one's own turn; looking is always allowed. A reset turn puts things back (`turn.player.bodyTaken`).
+- What can be taken is the module's rule `loot` (`systems/README.md`, "Bodies"): items, and money kept as a number on the actor.
+- A creature's token is its body. A player's dead character is one while it stands in the scene; when it leaves (new character, next scene) `leaveBodies` puts a linked token there, flags `foundry3d {enemy, body, scene, look}`. The same actor, so the same items. Anything that lists a player's characters by token has to leave out `flags.foundry3d.body`.
+- Alive again: it gets up where the body lies (`raiseBodies`). Removed by the GM: actor flag `foundry3d.bodyGone` until it lives again.
+- The dead are not in `positions` but in `bodies {scene, list, gone, all, first}`: everything when somebody comes to a scene, then only changes, always before `positions`. Bodies at rest are skipped in `main.gd`'s frame loop.
+- E with a door, a laid item or a USES trigger at hand: that wins unless the body is looked at (`_body_near`), or a body in a doorway would block the door for good.
+- Messages: client `body-look {who}`, `body-take {who, all | items, money}`, `body-close`, who = {userId} or {id}; bot `body {who, name, items, money, note}` (again when somebody else changes it), `body-closed {text}`.
+- Check: `godot --headless --path client res://tests/body_check.tscn`.
+- Known: each body on screen costs as much to draw as a living character.
+
+### Any look for any creature, moves without a skeleton (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** creatures must be able to be given object images rather than the strict creature models; universal animations that need no skeleton, so they also work on flat images. The flat picture's place in the old Body list was "god-awful placement": the kind of look is now the first choice, above the tabs, and only what belongs to it shows.
+- `client/look_kind.gd` = 3D model / Flat picture / Object, one control for the character editor, the Creature tool and New creature. A new kind of look is an entry there. "Body" is only the name of a part now; the tab is Size & shape.
+- Look key `obj`: `asset:...`, a built-in object's kind, or `model:<id>` (a 3D file used as it is). With `turn`, `tip`, `lift`, `walk` (GAITS), `whole` (never its own animations). `client/object_figure.gd` builds it; how a kind was made to fit is kept in `user://creature_fits.json` and used for the next one (`look_for`). It has a box (`avatar.gd body_box`) instead of a body: clicks, outlines and portraits use that.
+- `client/whole_moves.gd`: a move is an entry in MOVES (curves over time) and its name in ACTS in `triggers.js`. `avatar.gd play_action(id)` plays the model's own animation if it has one (`clips`, `words`), else moves the whole body (`pivot`). `keep_action` = until told otherwise.
+- Messages: GM `act {scene, who:[{userId} or {id}], act, keep}` ("" = stop); bot `act {.., s}` to all, kept ones as `ac` in `positions`. Scripts `ACT` (`parseAct`), also in macros for one's own character.
+- Imported models may be 256 MB instead of 8, like other uploads.
+- Check: `godot --headless --path client res://tests/moves_check.tscn`.
+
+### Own pictures for flat characters (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** players need a way to upload and select their 2D images without the GM having to log in to Foundry. Nothing for the GM to approve; the avatar in Foundry is left alone.
+- Look key `pic` = a path in Foundry's data folder; missing = the avatar. `character_parts.gd clean` turns it into `art`, which is all that `flat_figure.gd` reads. `foundry3d-library/...` = a picture of the Library, taken from this computer if it is there.
+- `client/pictures.gd` (`Pictures.instance`) sends and lists, `picture_picker.gd` is the window, both reached through `look_kind.gd`, so the character editor, the Creature tool and New creature have the same. Pictures are trimmed, shrunk to 1024 and sent as PNG with the uploader of textures (`asset_upload.gd`, kind "picture").
+- They lie in `foundry3d-pictures/<Foundry user id>/`; the folder is the list, no other record. Foundry can't delete files, so there is no Remove.
+- Messages: `asset-chunk` with kind "picture" from anybody; `pictures-list {source: uploads|actors|folder, dir}` -> `pictures {source, dir, list:[{p, n, d}], first, last}`. Players only ever get their own uploads.
+- The character editor is on a layer above the GM's bars and opens clear of them: the tool strip used to take the clicks on Save.
+
+### Several looks per kind of creature, drawn at random (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** any enemy a variety of art assets, one drawn at random; a toggle of 2D or 3D so they are consistent, and an override for a mix.
+- The list is on the kind's base actor, flag `foundry3d.looks` {draw: 3d|2d|both, list: [{id, w, model, look, name?}]} (`rules-bot/looks.js`). Its first look sets `draw` to its own kind. Nothing that fits = the usual look.
+- The bot draws, in `placeEnemies`, for entries with `draw`: placing, Place at random, SPAWN, duplicates of ones that drew. A new way to make creatures has to set `draw`. The result is kept on the token like any look, with the flag `drawn` (`dr` in positions), which Change look... clears.
+- Client: `looks_window.gd`, opened from the Creature tool (`dm_content.gd`: with a list, "Random look" is on and hides the choice of one look) and from Selection.
+- Messages (GM): `looks-get {who}`, `looks-change {who, change: {op: add|often|remove|draw, ..}}` -> `looks {who, name, draw, list, first, last}`, who = {type}, {ref} or {id}; `enemy-draw {ids}`.
+- The built-in kinds' actors are made by `foundry.js kindActors`, at the first placing or the first look.
+- Check: `node tools/check_looks.js` (own pictures too).
+
+### GM zoom without limits (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- The wheel goes from right in front of a small object to far beyond any scene. `ZOOM_LEAST` and `ZOOM_MOST` in `dm_mode.gd` only keep the numbers sane; never add a limit or a setting for one.
+- Zooming in goes for what is seen under the mouse, at its own height (`_zoom_at`, `_seen_point`), so the camera ends up before it and never inside; zooming out brings the focus back to the build level.
+- `lens()` = the camera's near and far for that distance, set by `main.gd` for the GM's own view only. Close up near shrinks; far out it grows, or surfaces flicker. Nothing may count on fixed numbers (`picker.gd` uses `camera.far`, `surface_hit` grows its ray).
+- Far out the mist's tiles get bigger, not more (`scene_fog.gd _update_tiles`); the old ones stay until the new ones are made.
+- Godot's `--headless` gives meshes no size: nothing can be picked with the mouse there. Tests of picking need `xvfb-run` (without drawing: `RenderingServer.render_loop_enabled = false`).
+
+### Names and hit points of creatures (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** enemy HP being displayed "was explicitly requested against"; a toggle to show or hide names, and names of enemies hidden by default until the GM reveals them. Never put a creature's HP above it, for the GM neither, or in a text players get; the GM has them in Selection.
+- All creatures start hidden, friendly and neutral ones too; players' characters and their bodies keep their names. Shown = Foundry's own token setting `displayName` (hovered by anyone, always for everyone). Token flag `foundry3d.unknown` = its number in "Unknown creature 2"; a token without it was never decided on in the game and gets hidden (`foundry.js startNames`).
+- `rules-bot/names.js` is the one place: `bot.js send()` passes everything through it, so each player gets their own version, without hidden names and HP. A new message that carries a name, a text or HP of a creature has to be in its TYPES. Whoever plays or owns a creature knows both.
+- Each version names who it is for (`to`, or `not` on one for all others), and the client ignores the rest. Whether Foundry really keeps the others' copies from a modified client is not checked.
+- Messages: GM `enemy-names {ids or none = the whole scene, scene, on}`; `positions` creatures carry `u` (unknown) for players, `ns` (shown) for GMs. After a change everybody gets positions, turn order, log and questions anew.
+- GM: Selection > Name shown to players, World in Play mode > Show / Hide all names; the bottom line's Names (`show_gm_names`) is only the GM's own view and doesn't count in Play as.
+- Check: `node tools/check_names.js`.
+
+### Stickers no longer hold up the mouse (owner report, built 2026-12-23, awaiting the owner's test)
+
+- The cause: the preview was cut to the surface on every mouse move, up to 14 s each under a 3 m picture at a house or a tree. Now `sticker_cut.gd` (`Cut`) does it on a WorkerThreadPool thread, for the preview, placed stickers and loading. It gets copies of all it needs and must never touch nodes or the scene.
+- `stickers.gd`: `_begin` starts a cut, `_go_on` takes it one step further, `_show` puts the mesh in the scene; `_call_off` ends one that is out of date. A sticker keeps its old mesh until the new one is ready.
+- For one the GM is moving (`now`), `_rush` waits 2 ms; if that isn't enough, the stand-in shows (`_stand`: the picture thrown onto what the depth picture shows, same size, place and light, without the folds). Clicking keeps the one under the mouse with its cut (`keep`).
+- `built(sticker)` tells that a mesh is ready; nothing may count on `pieces` right after `add` or `redo`.
+- The cutting rules are unchanged: 320 stickers in a town and a cave came out the same to the last number.

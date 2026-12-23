@@ -21,6 +21,9 @@ const TWICE := {
 	"▼": "every window's list of what to show",
 	"Objects": "the tool; in the Library, show only objects",
 	"Set for all": "one for hit points, one for height, each beside its number",
+	"Remove": "in Music: the picked tracks out of their playlist, and one for each row of a scene's mix or combat music",
+	"Loop": "in Music: one for the picked tracks, one for each row of a scene's mix",
+	"Music": "the window's button; in it, what a playlist is",
 	"In": "one for each character", "Out": "one for each character",
 }
 
@@ -91,6 +94,13 @@ func _scene_tools() -> void:
 	dm.scatter_check.button_pressed = true
 	await _look("Scene, tool Objects with Scatter")
 	dm.scatter_check.button_pressed = false
+	dm._set_tool("smooth")
+	dm.smoother.mask.mode.select(1)
+	dm.smoother.mask.mode.item_selected.emit(1)
+	dm.smoother.mask.pick({"t": "grass"})
+	await _look("Scene, tool Smooth edges with a mask")
+	dm.smoother.mask.mode.select(0)
+	dm.smoother.mask.mode.item_selected.emit(0)
 	for k in 3:
 		dm._set_tool("walls")
 		dm.builder.new_walls.use({"type": k})
@@ -144,7 +154,16 @@ func _play() -> void:
 # The windows that don't change with the tool: opened one by one, and every kind of map.
 func _windows() -> void:
 	var tracks := {"mode": "loop", "list": [{"id": "a.b", "s": "battle.ogg", "n": "Battle", "v": 0.4}]}
-	_msg({"type": "music-list", "list": [], "combat": tracks.merged({"on": true})})
+	_msg({"type": "music-list", "files": [], "combat": tracks.merged({"on": true}),
+		"lists": [{"id": "a", "name": "Tavern", "layer": "music", "way": "order", "ids": ["a.a", "a.b"]}, {"id": "r", "name": "Rain", "layer": "ambience", "way": "all", "ids": []}],
+		"list": [{"id": "a.a", "p": "a", "path": "drums.ogg", "name": "Drums", "list": "Tavern", "layer": "music", "v": 0.4, "playing": true},
+			{"id": "a.b", "p": "a", "path": "battle.ogg", "name": "Battle", "list": "Tavern", "layer": "music", "v": 0.4}]})
+	_msg({"type": "hush", "on": true})
+	dm.mixer._tracks = ["a.a"]
+	dm.mixer._dirty = true
+	for f in dm.mixer._track_tree.get_parent().get_parent().find_children("*", "FoldableContainer", true, false):
+		f.folded = false
+	dm.view.mix = [{"p": "a", "n": "Tavern", "l": "music"}, {"id": "a.b", "s": "battle.ogg", "n": "Battle", "l": "music", "v": 0.4, "loop": 0}]
 	dm.view.combat = tracks.duplicate(true)
 	dm.mixer.sync_scene()
 	for mode in DmFrame.WINDOWS:
@@ -162,6 +181,13 @@ func _windows() -> void:
 		dm.generator._kind.select(i)
 		dm.generator._show_kind()
 		await _look("Generator, " + dm.generator._kind.get_item_text(i).get_slice(" (", 0))
+		if dm.generator._made.visible:
+			var now: String = dm.generator._pick(dm.generator._made)
+			dm.generator._select(dm.generator._made, "procedural" if now == "modular" else "modular")
+			dm.generator._change_made()
+			await _look("Generator, %s, %s" % [dm.generator._kind.get_item_text(i).get_slice(" (", 0), dm.generator._pick(dm.generator._made)])
+			dm.generator._select(dm.generator._made, now)
+			dm.generator._change_made()
 	dm.fx_panel.lighting_on.button_pressed = true
 	m.panels.open_window("dm.world")
 	await _look("World with lighting")

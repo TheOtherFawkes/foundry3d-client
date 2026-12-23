@@ -22,8 +22,13 @@ extends RefCounted
 #    "base": "<pack>/<name>",             a modular character (modular_chars.gd): parts then use
 #                                         its slots (Modular.SLOTS) and ids, plus
 #    "extras": [part ids],                its add-ons (bracers, belts, backpacks ...)
-#    "flat": 1}                           one flat picture instead (flat_figure.gd): the avatar of its actor in
+#    "flat": 1                            one flat picture instead (flat_figure.gd): the avatar of its actor in
 #                                         Foundry. The rules bot sends where that is; here it goes in "art".
+#    "obj": "asset:..."}                  an object instead (object_figure.gd): a model of the asset library, one of
+#                                         the game's own objects, or "model:<id>" = an imported model as it is
+# For any of them: "turn", "tip" (degrees, to the left and forward) and "lift" (squares above the ground) make a
+# model fit that stands wrongly; "walk" = how it gets along without a walk of its own (whole_moves.gd GAITS);
+# "whole": 1 = its own animations aren't used, it moves as a whole.
 # A part id is "<model file>/<part>", e.g. "Mage/head" or "Knight/1H_Sword".
 # Unknown ids (a part from a pack this computer lacks) are simply left off.
 # New slots and keys can be added later; old looks keep working.
@@ -34,6 +39,8 @@ const AutoRig := preload("res://auto_rig.gd")
 const Modular := preload("res://modular_chars.gd")
 const AssetCache := preload("res://asset_cache.gd")
 const Flat := preload("res://flat_figure.gd")
+const ObjectFigure := preload("res://object_figure.gd")
+const Moves := preload("res://whole_moves.gd")
 const BODY_SLOTS := ["head", "body", "arms", "legs"]   # replaced by an imported model
 const CUSTOM_HEAD := "custom/head"   # the head made in code (face_builder.gd)
 const MODEL_DIRS := ["res://models/characters", "res://models/enemies"]
@@ -96,12 +103,19 @@ static func ensure_loaded() -> void:
 	_loaded = true
 	parts[CUSTOM_HEAD] = {"slot": "head", "label": "Custom face (Face tab)", "model": "custom", "key": "custom", "meshes": []}
 	var seen_meshes := {}      # skip parts two models share (Rogue and Rogue_Hooded)
+	for f in model_files():
+		_index_model(f, seen_meshes)
+
+
+# The models it is made from.
+static func model_files() -> Array:
+	var out := []
 	for dir in MODEL_DIRS:
-		# list_directory also works in exported games (where files are remapped).
+		# (list_directory also works in exported games, where files are remapped.)
 		for f in ResourceLoader.list_directory(dir):
-			if not str(f).ends_with(".glb"):
-				continue
-			_index_model(dir + "/" + str(f), seen_meshes)
+			if str(f).ends_with(".glb"):
+				out.append(dir + "/" + str(f))
+	return out
 
 
 static func _index_model(path: String, seen_meshes: Dictionary) -> void:
@@ -252,14 +266,29 @@ static func clean(look) -> Dictionary:
 	var model := str(look.get("model", ""))
 	if CustomModels.is_valid_id(model):
 		out["model"] = model
+	if is_picture(look.get("pic")):
+		out["pic"] = look["pic"]
 	if look.get("flat"):
-		# One flat picture instead of the parts; art = where it is (from the rules bot).
+		# One flat picture instead of the parts; art = where it is: pic, else what the rules bot says.
 		out["flat"] = 1
-		out["art"] = str(look.get("art", ""))
+		out["art"] = str(out.get("pic", look.get("art", "")))
+	elif ObjectFigure.is_object(look.get("obj")):
+		out["obj"] = look["obj"]
+	for k in ["turn", "tip", "lift"]:
+		out[k] = float(look[k]) if _is_num(look.get(k)) and (k == "lift" or not out.has("flat")) else 0.0
+	out["walk"] = str(look.get("walk", "")) if Moves.GAITS.has(str(look.get("walk", ""))) else "step"
+	if look.get("whole"):
+		out["whole"] = 1
 	out["size"] = maxf(float(look.get("size", 1.0)) if _is_num(look.get("size")) else 1.0, 0.01)
 	out["width"] = maxf(float(look.get("width", 1.0)) if _is_num(look.get("width")) else 1.0, 0.01)
 	out["height"] = roundi(float(look.get("height", 50))) if _is_num(look.get("height")) else 50
 	return out
+
+
+# A picture in Foundry's data folder (pictures.gd); rules-bot/bot.js isPicture.
+static func is_picture(path) -> bool:
+	return path is String and path.length() <= 400 and not path.contains("..") and not path.contains(":") \
+			and path.get_extension().to_lower() in ["png", "jpg", "jpeg", "webp", "bmp", "svg"]
 
 
 static func _is_num(v) -> bool:
@@ -277,6 +306,18 @@ static func build(look: Dictionary) -> Node3D:
 		# No usable picture: the 3D character, so nobody is invisible.
 		if str(look.get("parts", {}).get("body", "")) == "" and not look.has("base"):
 			look = preset("")
+	if look.has("obj"):
+		var kind := str(look["obj"])
+		var ac = AssetCache.instance
+		if ObjectFigure.Models.is_import(kind):
+			if not CustomModels.has_file(kind.substr(6)):
+				return Node3D.new()  # being downloaded: only its name shows until then
+		elif ac != null:
+			var need: Array = ac.missing(ac.look_files(look))
+			if not need.is_empty():
+				ac.want_look(need)
+				return Node3D.new()
+		return ObjectFigure.build(kind)
 	var p: Dictionary = look.get("parts", {})
 	var custom_id := str(look.get("model", ""))
 	if look.has("base") and (custom_id == "" or CustomModels.get_rigged(custom_id).is_empty()):

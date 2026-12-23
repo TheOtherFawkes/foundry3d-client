@@ -23,6 +23,7 @@ const TOOLS := {
 			["terrain", "Terrain", "Shape the ground: raise, lower, level or smooth it, as far out as you like (level 0)."]]],
 		["PAINT", [
 			["paint", "Surfaces", "Paint walls, floors, roofs and objects ({cursor_paint}): what you click gets the texture picked in the Library. Right click copies the texture under the mouse. Alt+click paints the whole wall, {paint_room}+click the whole room."],
+			["smooth", "Smooth edges", "Click or drag where two textures meet, on ground, floors or walls: one fades into the other. The right button makes the edge sharp again."],
 			["stickers", "Stickers", "Lay a picture from the Library on top of any surface: stains, signs, runes. It wraps around corners and bumps. Left click places, right click removes. {rotate} turns, Ctrl+wheel turns 15°, Shift+wheel resizes."]]],
 		["OBJECTS", [
 			["objects", "Objects", "Place furniture, trees and other objects from the Library on whatever is under the mouse: floors, walls, ceilings, other objects. Right click removes. {rotate} turns, Shift+wheel resizes, {free_place} places freely, hold {no_snap} for no snapping."],
@@ -48,7 +49,7 @@ const WINDOWS := {
 		["dm.selection", "Selection", "What is picked: its settings and what you can do with it."],
 		["dm.world", "World", "Sky, time of day, scene lighting, weather and fog."],
 		["dm.generator", "Generator", "Makes a dungeon, cave, town or building for you."],
-		["dm.music", "Music", "The music and ambience that start with this scene."],
+		["dm.music", "Music", "Playlists for everybody: make, fill and play them. And what starts with this scene."],
 		["dm.keys", "Keys", "The keys for this mode."]],
 	"play": [
 		["dm.tool", "Tool settings", "The settings of the tool in use."],
@@ -56,11 +57,11 @@ const WINDOWS := {
 		["dm.selection", "Selection", "Who is picked: hit points, attacks, abilities, looks."],
 		["dm.combat", "Combat", "Turn-based mode, who is in the fight, and the dice log with every roll and attack."],
 		["dm.world", "World", "The weather everybody has now, the gravestones, and which triggers have gone off, with their reset."],
-		["dm.music", "Music", "The music and ambience everybody hears now."],
+		["dm.music", "Music", "Playlists for everybody: make, fill and play them. And the combat music."],
 		["dm.keys", "Keys", "The keys for this mode."]],
 }
 # The bottom line's switches, in its order; the View menu has the same ones.
-const SWITCHES := ["hide_above_button", "roofs_button", "weather_button", "icons_button", "dark_button", "grid_button", "through_button"]
+const SWITCHES := ["hide_above_button", "roofs_button", "weather_button", "icons_button", "names_button", "dark_button", "grid_button", "through_button"]
 const MESSAGE_W := 220.0       # what the messages keep on a narrow screen
 const BAR := Color(0.09, 0.1, 0.12)
 const LIT := Color(0.2, 0.3, 0.42)
@@ -208,6 +209,7 @@ func _build_line() -> void:
 	dm.roofs_button = _switch(row, "Roofs", "Shows roofs to you. Players always see them.")
 	dm.weather_button = _switch(row, "Weather", "Shows fog, rain and snow to you, and lets you hear the rain. Players always get them.")
 	dm.icons_button = _switch(row, "Icons", "Shows markers on free lights and sounds. Players never see them.")
+	dm.names_button = _switch(row, "Names", "Shows names above characters and creatures to you. What players see: \"Name shown to players\" in Selection.")
 	dm.dark_button = _switch(row, "Players' light", "On: the light and darkness players get. Off: you see everything lit.")
 	dm.grid_button = _switch(row, "Grid", "Shows a see-through grid at the height you build on: strong lines around the squares, faint ones at the Segment size. Players never see it.")
 	dm.through_button = _switch(row, "Click through walls", "On: selection clicks go straight through floors, walls, roofs and terrain, and pick the thing behind them. Placing and painting still use surfaces.")

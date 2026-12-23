@@ -41,7 +41,7 @@ To show a scene to the players, press **File > Show to players** (when the playe
 
 Other players appear as small animated fantasy characters (picked from the character's name, so everyone sees the same one) that walk, walk backwards and stand idle as they move. The first time you open the project, Godot imports the models; that takes a few seconds. The models are free CC0 packs by Kay Lousberg (KayKit); see `client/models/CREDITS.md`. Built-in sounds are CC0 recordings from OpenGameArt.org (rubberduck, Kenney, PagDev, Tsorthan Grove, qubodup, StarNinjas); see `client/sounds/CREDITS.md`.
 
-The bot gives each player the Mörk Borg character with their user's name (it creates one if missing) and a token on a blank scene called "3D Sync Grid" (created if missing). Rolls appear in Foundry's chat. When a player disconnects, their character stays in the scene, marked "(disconnected)", until they rejoin. The GM can click it and press **Play as** to play it, or **Delete** to remove it until then.
+Each player comes in with the character assigned to their user in Foundry, or else the one with their user's name. A player who has neither gets a screen to make one (or to choose one they own) and enters the world with it. The bot gives each character a token on a blank scene called "3D Sync Grid" (created if missing). Rolls appear in Foundry's chat. When a player disconnects, their character stays in the scene, marked "(disconnected)", until they rejoin. The GM can click it and press **Play as** to play it, or **Delete** to remove it until then.
 
 ## Building with rooms (DM)
 
@@ -55,7 +55,7 @@ The GM has two modes, switched at the top left or with Tab. **Scene** is the map
 - **Up to four windows at the sides, and you pick all four:** the arrow in a window's title changes what it shows, the x closes it. If all four are full, the next one floats; drag it by its title. Nothing you click ever replaces a window.
 - **Bottom line:** messages on the left; on the right what only changes your own view: level, Hide above, Roofs, Weather, Icons, Players' light, Click through walls.
 
-**Camera:** WASD moves (forward is where the camera faces; hold **Shift** to go faster), the wheel zooms, and dragging with the **middle** mouse button turns and tilts the view.
+**Camera:** WASD moves (forward is where the camera faces; hold **Shift** to go faster), the wheel zooms toward what is under the mouse (as close or as far as you like), and dragging with the **middle** mouse button turns and tilts the view.
 
 - **Structure tools:** Room (Rectangle, Circle or Polygon; Add or Cut), Walls, Doors / Windows, Stairs (straight, spiral, ramp; each filled or floating), Roof (Fill: click a room; Tile: brush squares), Floor (Tile, fill a walled area, or fill empty ground), Terrain.
 - **Select:** click anything you built: a wall section, a room's floor, a wall end, an object, light, sound, door, stairs, sticker or effect (Shift adds; drag empty ground to box-select). Drag moves, R turns, Delete removes, Ctrl+G groups. Everything else about it is in the Selection window.
@@ -92,7 +92,8 @@ Pick an object with **Select** and give it a name in the Selection window. Scrip
 ## Foundry content (DM)
 
 In Play mode the **Library** lists creatures (the game's own kinds, your Foundry world and its compendiums) and items; search by name.
-- **Creatures:** pick one, then click the map with the **Creature** tool (Esc stops). Tool settings has the model, the attitude, "Dress it after placing" and **Place at random** for many at once. **New creature...** makes one of your own. Compendium creatures are copied into the world's "3D Enemies" folder once.
+- **Many looks for one kind of creature:** **Its looks...** (Creature tool) or **Looks of its kind...** (Selection) opens a list with any number of models, objects and flat pictures, and how often each comes up. Every new creature of that kind draws one and keeps it, also with Place at random, Duplicate and scripts. **New ones look like** chooses only 3D, only 2D, or both mixed. **Random look** (Selection) draws again for the picked ones; **Change look...** sets one by hand.
+- **Creatures:** pick one, then click the map with the **Creature** tool (Esc stops). Tool settings has what it looks like (**3D model**, **Flat picture** or **Object**), the attitude, "Change its look after placing" and **Place at random** for many at once. **New creature...** makes one of your own. Compendium creatures are copied into the world's "3D Enemies" folder once.
 - **Items:** pick one, then click the map with the **Item** tool to lay it in the scene; players walk up and press **E** to take it. **Give** puts it straight into a player's equipment. **New item...** makes one in Foundry ("3D Items" folder).
 
 ## Enemies and attacks
@@ -156,25 +157,36 @@ In Play mode the **Library** lists creatures (the game's own kinds, your Foundry
 - **Tagging:** click something (Ctrl or Shift+click for more) and its tags show under the list: **×** takes a tag off, **+ Tag** gives one or makes a new one. You can also drag things onto a tag, and a tag onto another tag to put it inside. **Edit tags...** changes names, colours and keywords: whatever has a tag's keyword in its name or pack gets that tag by itself, and a tag you took off by hand stays off. Tags are kept on your computer and are the same in every world.
 - **Floor** tool: **Tile** paints floor squares with the brush; **Fill a walled area** floors everything inside the walls you click in; **Fill empty ground** lays ground (e.g. grass) in a box you drag, only where there is no floor yet. Right click removes the filled area under the mouse.
 - **Object** tool: pick an object (tables, beds, barrels, doors, pillars, trees, rocks, plants and more) and click to place it. Drag to move, right click removes, **R** turns it, **Shift+wheel** resizes. Furniture, trees and rocks block walking.
-- **Your own textures and sounds:** press **From my computer...** next to the texture list (or **Sound from my computer...** in Light & sound) and pick a .png, .jpg or .webp picture (or an .ogg, .mp3 or .wav sound). The game saves it in Foundry (`foundry3d-textures` / `foundry3d-sounds`) and players download it automatically. Files already in those folders show up too.
+- **Your own textures and sounds:** press **From my computer...** next to the texture list (or **Upload sound files...** in the Sound tool, or **Add files...** in the Music window, both for many files at once) and pick a .png, .jpg or .webp picture (or an .ogg, .mp3 or .wav sound). The game saves it in Foundry (`foundry3d-textures` / `foundry3d-sounds`) and players download it automatically. Files already in those folders show up too.
 
 ## Your character's look
 
-- Press **V** to open the character editor. Pick a ready-made character, then change any part: head, body, arms, legs, hat, cape and what each hand holds. Each part has a colour button (x puts the original colours back), and sliders for size and build. **Random** makes a surprise.
+- Press **V** to open the character editor. At the very top you choose what you are: a **3D model**, a **Flat picture** or an **Object**. Everything below belongs to that choice.
+- **3D model:** pick a ready-made character, then change any part: head, body, arms, legs, hat, cape and what each hand holds. Each part has a colour button (x puts the original colours back), and sliders for size and build. **Random** makes a surprise.
 - Look at your character from any side: drag to turn and tilt, right-drag (or Shift+drag) to move the view, wheel to zoom; **Reset view** goes back to the front. The view stays inside the room. In a very tight spot, whatever stands in the way is hidden on your screen only. **Save** and every player sees your new look; it's kept on your character in Foundry.
 - **Face** tab: tick **Use a custom face**, then shape the head, eyes, nose, mouth, ears, hair, beard, horns and tusks with the lists and sliders, and pick skin, eye and hair colours. **Random face** makes a surprise.
-- **Body** tab: size, build, and the proportions of head, chest, hips, arms, hands, legs and feet. **Reset proportions** puts them back.
+- **Size & shape** tab: size, build, height, how far above the ground, and the proportions of head, chest, hips, arms, hands, legs and feet. **Reset** and **Default** put them back.
 - What your hands hold is only for looks: attacks use the weapon from your character sheet.
-- **A flat picture instead of a 3D model:** on the **Parts** tab pick **Body > Flat picture (Foundry avatar)**. Your character is then its avatar picture from Foundry, always facing whoever looks at it. Change the avatar in Foundry and it changes in the game. A picture with a see-through background (.png or .webp) looks best; any picture works. Your 3D parts are kept for when you switch back.
-- **GM:** pick one or several creatures in Play mode, then **Selection > Body / outfit...**, the same choice, **Save**. Each creature shows its own avatar. For new creatures, pick **Flat picture (its Foundry avatar)** as the model when placing them.
+- **Flat picture:** one picture that always faces whoever looks at it. **Upload...** takes one from your computer (png, jpg, webp, bmp or svg), or drop it on the window; nobody has to log into Foundry for it, and everyone sees it after **Save**. The button beside **Which one** shows all you have sent, and first your avatar from Foundry, which follows when it is changed there. Each of your characters can have its own. A see-through background (.png or .webp) looks best. The GM can do the same for creatures, and also choose from everybody's pictures, those of Foundry's actors, Foundry's folders and the Library.
+- **Object:** any object or animal of the Library, or a 3D file of your own used as it is. It needs no skeleton: it hops, lunges, leans and falls over as a whole. Wrong size, or facing the wrong way? **Size & shape** has Size, Turn, Tip over and Above the ground, and **Gets along**: steps, hops, waddles, gallops, slithers, glides or floats.
+- Your 3D parts are kept for when you switch back.
+- **GM:** pick one or several creatures in Play mode, then **Selection > Change look...**: the same choice, **Save**. For new creatures the same three buttons are in Tool settings (Creature) and in **New creature...**. An object you made fit once starts out like that the next time.
+
+## Animations for everybody
+
+Attacks, hits, blocks and deaths show by themselves, on models without a skeleton and on flat pictures too. Besides those, every character and creature can talk, nod, shake its head, wave, bow, look around, jump, cheer, dance, tremble, eat, sleep, cast a spell or reach out.
+- **GM:** pick one or several in Play mode, then **Selection > Animate**. Tick **Until I say stop** first to let them go on talking, dancing or sleeping.
+- **Triggers:** `ACT talk` (whoever set it off), `ACT "Goblin" sleep KEEP`, `ACT "Goblin" STOP`, `ACT "Bertha" talk FOR 6`.
+- **Players:** a macro (M) with `ACT wave` or `ACT talk FOR 5`.
 
 ## Your own 3D model (auto-rigging)
 
-Press **V**, then on the Parts tab **Import 3D model...** (or drop the file on the game window). Any humanoid model standing in a **T-pose or A-pose** works: .glb, .gltf, .vrm, .fbx, .obj (with its .mtl and textures beside it) or .stl. The game finds the body's joints by itself, fits the game's skeleton to it and weights the mesh, so it walks, attacks and dies with the usual animations. Avaturn, VRoid and Ready-Player-style .glb/.vrm files, and 3D-print .stl miniatures (Z up, with a round base) are all fine.
+Press **V**, choose **3D model** at the top, then on the tab **Your own 3D file** press **Import 3D model...** (or drop the file on the game window). Any humanoid model standing in a **T-pose or A-pose** works: .glb, .gltf, .vrm, .fbx, .obj (with its .mtl and textures beside it) or .stl. The game finds the body's joints by itself, fits the game's skeleton to it and weights the mesh, so it walks, attacks and dies with the usual animations. Avaturn, VRoid and Ready-Player-style .glb/.vrm files, and 3D-print .stl miniatures (Z up, with a round base) are all fine.
 
 - If it lies down or faces the wrong way, set **Up** or **Turn** and press **Redo**. **Base** cuts off a miniature's base (Auto guesses it).
 - Arms held against the body or a long robe make the guess worse; the editor says so.
-- Very detailed models are simplified to about 40,000 triangles and textures shrunk to 512 pixels, so the shared file stays under 8 MB.
+- Very detailed models are simplified to about 40,000 triangles and textures shrunk to 512 pixels, so the shared file stays small.
+- An animal, a thing, or a model with its own animations: choose **Object** at the top first. The file is then used as it is.
 - The hat, back and hand items still work; the Body colour tints the whole model.
 - **Save** sends the model to Foundry (data folder `foundry3d-models/`), and every other player downloads it once.
 

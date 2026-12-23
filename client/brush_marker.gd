@@ -8,6 +8,7 @@ extends Node3D
 const SceneView := preload("res://scene_view.gd")
 const Models := preload("res://models.gd")
 const Areas := preload("res://areas.gd")
+const Rooms := preload("res://rooms.gd")
 const COLOR := Color(0.3, 0.8, 1.0, 0.4)
 const Regions := preload("res://regions.gd")
 const NEAR := 0.3              # floors: this far above or below the ground still counts as it
@@ -157,11 +158,16 @@ func _process(_delta: float) -> void:
 		return
 	var b = dm.builder
 	var key := [mouse, dm.camera.global_transform, dm.tool, dm.brush_spin.value, dm._scope(), dm._floor_mode(), dm.scatter_check.button_pressed,
-			dm.ground_tools.state(), b.roof_mode.selected, view.edit_level, _gen(), view.terrain_rev]
+			dm.ground_tools.state(), dm.smoother.state(), b.roof_mode.selected, view.edit_level, _gen(), view.terrain_rev]
 	if key == _key and not (dm.tool == "terrain" and dm.painting != 0):
 		return
 	_key = key
-	_show(area(mouse))
+	if dm.smoother.mask.picking():
+		_hide()  # the clicks choose textures now
+		return
+	var what := {}
+	dm.smoother.rules(dm.tool, func(): what.merge(area(mouse)))
+	_show(what)
 
 
 # Changes whenever something is built or taken away.
@@ -190,6 +196,9 @@ func area(screen: Vector2) -> Dictionary:
 	if dm.tool == "paint":
 		var on = dm._surface_point(screen)
 		return _paint_area(screen, on) if on != null else {}
+	if dm.tool == "smooth":
+		var on = dm._surface_point(screen)
+		return _smooth_area(screen, on) if on != null else {}
 	if dm.tool == "objects":
 		var on = dm._surface_point(screen)
 		if on == null or not dm.scatter_check.button_pressed:
@@ -203,11 +212,13 @@ func area(screen: Vector2) -> Dictionary:
 		"floor":
 			if dm._floor_mode() == 1:
 				var res := _walled(at, y, false)
-				return {} if res["open"] or res["cells"].is_empty() else {"floors": [{"cells": res["cells"], "g": res["g"], "y": y}]}
+				return {} if res["open"] or res["cells"].is_empty() else _cells_or_masked(res, y)
 			if dm._floor_mode() == 2:
 				if dm.box_from == null:
 					return {}
 				var r: Rect2 = dm.ground_tools.box_of(Vector2(dm.box_from.x, dm.box_from.z), at)
+				if r.has_area() and view.paint_ok.is_valid():
+					return _masked([Regions.piece(Rooms.rect(r.position, r.end))], y)
 				return {"floors": [{"rect": r, "y": y}]} if r.has_area() else {}
 			return _ground_brush(at, y, false)
 		"trigger":
@@ -240,6 +251,10 @@ func _ground_brush(at: Vector2, y: float, only_floors: bool) -> Dictionary:
 			if Areas.bbox(s["outer"]).intersects(box):
 				on = Regions.add(on, [{"outer": s["outer"], "holes": s["holes"]}])
 		part = Regions.common(part, on)
+	if view.paint_ok.is_valid() and dm.tool != "smooth":
+		return _masked(part, y)
+	if only_floors and y > 0.01:
+		pass
 	elif g.shape_list.selected == 1:
 		return {"floors": [{"rect": box, "y": y}]}
 	elif not g.on_grid():
@@ -269,6 +284,54 @@ func _walled(p: Vector2, y: float, on_floor: bool) -> Dictionary:
 	return res
 
 
+# What the mask leaves of an area.
+func _masked(part: Array, y: float) -> Dictionary:
+	part = view.ground.allowed(part, y)
+	if part.is_empty():
+		return {}
+	var size: Vector2 = Regions.box(part).size
+	return {"floors": [{"shapes": part, "g": clampf(maxf(size.x, size.y) / 200.0, 0.005, 0.25), "y": y}]}
+
+
+func _cells_or_masked(res: Dictionary, y: float) -> Dictionary:
+	if not view.paint_ok.is_valid():
+		return {"floors": [{"cells": res["cells"], "g": res["g"], "y": y}]}
+	var state: Array = [_gen(), dm.smoother.mask.state()]
+	if res.get("state") != state:  # worked out once, not at every step of the mouse
+		res["state"] = state
+		res["masked"] = _masked(Areas.trace(res["cells"], res["g"]).map(func(s): return Regions.piece(s["outer"], s["holes"])), y)
+	return res["masked"].duplicate()
+
+
+# Smooth edges: dm_smooth.gd click.
+func _smooth_area(screen: Vector2, ground: Vector3) -> Dictionary:
+	var target: Dictionary = dm._paint_target(screen, ground)
+	var reach: int = dm.smoother.reach_list.selected
+	var y: float = view.edit_level
+	if target.is_empty() or (reach < 2 and target["kind"] in ["prop", "wall"]):
+		return {}
+	if reach < 2 and target["kind"] == "area-floor":
+		var g := Vector2(ground.x, ground.z)
+		if reach == 0:
+			return _ground_brush(g, y, false)
+		var gi: int = view.ground_index_at(g, y)
+		if gi >= 0:
+			return {"floors": [{"shapes": [view.grounds[gi]], "g": 0.25, "y": y}]}
+		for sh in view.ground._rooms_at(y, Rect2(g, Vector2.ZERO).grow(0.01)):
+			if Rooms.inside([sh], g):
+				return {"floors": [{"shapes": [sh], "g": 0.25, "y": y}]}
+		return {}
+	var out: Dictionary = _all_floors() if reach == 2 else {}
+	if reach < 2 or view.pieces.size() > 0:
+		out["walls"] = dm.smoother.strips(target).map(func(s):
+			if s[2] < 0:
+				return _face(s[0], s[1], s[3], s[4])
+			var wp: Dictionary = view.wall_parts[s[0]]
+			var dir: Vector2 = ((wp["b"] - wp["a"]) as Vector2).normalized()
+			return _kit_face(s[0], s[2], wp["a"] + dir * s[3], wp["a"] + dir * s[4])).filter(func(w): return not w.is_empty())
+	return out
+
+
 # Paint > Surfaces: the same choices as dm_mode.gd _paint.
 func _paint_area(screen: Vector2, ground: Vector3) -> Dictionary:
 	var target: Dictionary = dm._paint_target(screen, ground)
@@ -276,6 +339,8 @@ func _paint_area(screen: Vector2, ground: Vector3) -> Dictionary:
 		return {}
 	var scope: int = dm._scope()
 	var y: float = view.edit_level
+	if target["kind"] != "area-floor" and (scope == 0 or target["kind"] in ["prop", "wall"]) and not view.may_paint(target["spec"]):
+		return {}  # the mask protects it
 	match target["kind"]:
 		"prop":
 			return {"prop": target["id"]}
@@ -292,7 +357,9 @@ func _paint_area(screen: Vector2, ground: Vector3) -> Dictionary:
 				return _ground_brush(g, y, true)
 			var res := _walled(g, y, true)
 			if not res["open"] and not res["cells"].is_empty():
-				return {"floors": [{"cells": res["cells"], "g": res["g"], "y": y}]}
+				return _cells_or_masked(res, y)
+			if not view.may_paint(target["spec"]):
+				return {}
 			var gi: int = view.ground_index_at(g, y)
 			if gi >= 0:
 				return {"floors": [{"shapes": [view.grounds[gi]], "g": 0.25, "y": y}]}

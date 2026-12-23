@@ -9,6 +9,7 @@ extends RefCounted
 
 const Avatar := preload("res://avatar.gd")
 const Props := preload("res://props.gd")
+const LookKind := preload("res://look_kind.gd")
 const LOOKS := ["chest", "crate", "barrel", "coffin", "altar", "table", "rock"]
 const SOURCES := [["Everything", "all"], ["Built-in", "kinds"], ["World", "world"], ["Compendiums", "packs"]]
 
@@ -43,7 +44,13 @@ var _player_ids: Array = []
 var _count: SpinBox
 var _look: OptionButton
 var _click: OptionButton       # Item tool: a click lays the item, or picks one up
+var _kind: LookKind
 var _model: OptionButton
+var _model_row: Control
+var _random: CheckBox          # new ones draw from their kind's list of looks
+var _looks_button: Button
+var _looks := {}               # the picked kind's list: {who, n}
+var open_looks: Callable       # set by dm_mode: opens the window with a kind's looks (looks_window.gd)
 var _attitude: OptionButton
 var _dress: CheckBox
 var _new_name: LineEdit
@@ -125,18 +132,27 @@ func build(box: VBoxContainer) -> void:
 func build_creature_tool(box: VBoxContainer) -> void:
 	_creature_now = _label(box, "")
 	_creature_now.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var looks_row := HFlowContainer.new()
+	box.add_child(looks_row)
+	_random = CheckBox.new()
+	_random.focus_mode = Control.FOCUS_NONE
+	_random.tooltip_text = "Each one you place draws its look from this creature's list and keeps it. Off: they get the look chosen below."
+	_random.toggled.connect(func(_on): _show_look())
+	looks_row.add_child(_random)
+	_looks_button = _button(looks_row, "Its looks...", func(): open_looks.call(_looks_who(), str(_picks["enemies"]["name"])))
+	_looks_button.tooltip_text = "Any number of looks for this kind of creature: models, objects and pictures, and how often each comes up. Scripts (SPAWN) draw from it too."
+	_kind = LookKind.new()
+	box.add_child(_kind)
 	_model = OptionButton.new()
 	_model.focus_mode = Control.FOCUS_NONE
 	_model.fit_to_longest_item = false
 	_model.clip_text = true
 	_model.custom_minimum_size = Vector2(160, 0)
-	_model.tooltip_text = "What it looks like: a 3D model, or the flat picture of its Foundry avatar. The usual one: a built-in kind's own; the first skeleton for the others."
+	_model.tooltip_text = "Which 3D model. The usual one: a built-in kind's own; the first skeleton for the others."
 	_model.add_item("The usual one")
 	_model.set_item_metadata(0, "")
-	for id in Avatar.MODEL_CHOICES:
-		_model.add_item(str(Avatar.MODEL_CHOICES[id][0]))
-		_model.set_item_metadata(_model.item_count - 1, id)
-	_row(box, "Model").add_child(_model)
+	_model_row = _row(box, "Model")
+	fill_models(_model, _kind, _model_row)
 	_attitude = OptionButton.new()
 	_attitude.focus_mode = Control.FOCUS_NONE
 	for a in ["Enemy", "Neutral", "Friendly"]:
@@ -144,11 +160,44 @@ func build_creature_tool(box: VBoxContainer) -> void:
 	_attitude.tooltip_text = "How the placed creature stands towards the players (its token's disposition in Foundry)."
 	_row(box, "Attitude").add_child(_attitude)
 	_dress = CheckBox.new()
-	_dress.text = "Dress it after placing"
-	_dress.tooltip_text = "Opens the character editor on each creature you place with a click: body, outfit, colours."
+	_dress.text = "Change its look after placing"
+	_dress.tooltip_text = "Opens the character editor on each creature you place with a click: what it looks like, outfit, colours, size."
 	_dress.focus_mode = Control.FOCUS_NONE
 	box.add_child(_dress)
 	_show_picks()
+
+
+# The figures that come with the game, in a list that shows for 3D models (dm_npc.gd too).
+static func fill_models(list: OptionButton, kinds: LookKind, row: Control) -> void:
+	for id in Avatar.MODEL_CHOICES:
+		if id != LookKind.FLAT:
+			list.add_item(str(Avatar.MODEL_CHOICES[id][0]))
+			list.set_item_metadata(list.item_count - 1, id)
+	row.add_child(list)
+	kinds.changed.connect(func(): row.visible = kinds.kind == LookKind.MODEL)
+
+
+# What is chosen there, as enemy-place takes it.
+static func chosen(list: OptionButton, kinds: LookKind) -> String:
+	match kinds.kind:
+		LookKind.FLAT:
+			return "flat" if kinds.picture == "" else "flat:" + kinds.picture
+		LookKind.OBJECT:
+			return kinds.object
+	return str(list.get_item_metadata(maxi(list.selected, 0)))
+
+
+# The model as enemy-place takes it: an object comes with the look it was made to fit with.
+static func with_model(entry: Dictionary, model: String) -> Dictionary:
+	if model.begins_with("flat:"):  # a picture of its own instead of the avatar
+		entry["model"] = "flat"
+		entry["look"] = {"v": 1, "flat": 1, "pic": model.substr(5)}
+		return entry
+	if model != "":
+		entry["model"] = model
+	if Avatar.ObjectFigure.is_object(model) and not Avatar.MODEL_CHOICES.has(model):
+		entry["look"] = Avatar.ObjectFigure.look_for(model)
+	return entry
 
 
 # The Item tool's settings.
@@ -310,6 +359,11 @@ func picked(of := "") -> Dictionary:
 func _show_picks() -> void:
 	if _creature_now != null:
 		var c: Dictionary = _picks["enemies"]
+		if _looks.is_empty() or JSON.stringify(_looks["who"]) != JSON.stringify(_looks_who()):
+			_looks = {"who": _looks_who(), "n": 0}
+			_random.set_pressed_no_signal(true)
+			ask_looks()
+		_show_look()
 		_creature_now.text = "Pick a creature in the Library." if c.is_empty() else "Places: " + str(c["name"])
 	if _item_now != null:
 		var it: Dictionary = _picks["items"]
@@ -322,7 +376,10 @@ func creature() -> Dictionary:
 	if e.is_empty():
 		return {}
 	var out := {"attitude": ["enemy", "neutral", "friendly"][clampi(_attitude.selected, 0, 2)]}
-	var model := str(_model.get_item_metadata(maxi(_model.selected, 0)))
+	var any: bool = e["src"] == "kind" and e["id"] == ""
+	if _draws() or any:
+		out["draw"] = true  # (any of the built-in ones: those that have a list draw from it)
+	var model := chosen(_model, _kind) if not _draws() else ""
 	if e["src"] == "kind":
 		if kinds.is_empty():
 			return {}
@@ -331,9 +388,53 @@ func creature() -> Dictionary:
 		out["ref"] = {"src": e["src"], "id": e["id"]}
 		if model == "":
 			model = str(Avatar.MODEL_CHOICES.keys()[0])
-	if model != "":
-		out["model"] = model
-	return out
+	return with_model(out, model)
+
+
+# Object is chosen for the look, but not which.
+func look_missing() -> bool:
+	return _kind.missing() and not _draws()
+
+
+# ---------------- The kind's own list of looks (looks_window.gd) ----------------
+
+# The picked creature as the rules bot takes it there; {} = none, or any of the built-in ones.
+func _looks_who() -> Dictionary:
+	var e: Dictionary = _picks["enemies"]
+	if e.is_empty() or e["id"] == "":
+		return {}
+	return {"type": e["id"]} if e["src"] == "kind" else {"ref": {"src": e["src"], "id": e["id"]}}
+
+
+func ask_looks() -> void:
+	if send.is_valid() and not _looks_who().is_empty():
+		send.call({"type": "looks-get", "who": _looks_who()})
+
+
+# The rules bot's message "looks": how many there are.
+func on_looks(msg: Dictionary) -> void:
+	if (msg.get("who") as Dictionary).has("id"):
+		ask_looks()  # (changed for a placed one: perhaps the same kind)
+		return
+	if _looks.is_empty() or JSON.stringify(msg.get("who")) != JSON.stringify(_looks["who"]):
+		return
+	if msg.get("first", false):
+		_looks["n"] = 0
+	_looks["n"] += (msg.get("list", []) as Array).size()
+	_show_look()
+
+
+func _draws() -> bool:
+	return int(_looks.get("n", 0)) > 0 and _random.button_pressed
+
+
+func _show_look() -> void:
+	var n := int(_looks.get("n", 0))
+	_random.visible = n > 0
+	_random.text = "Random look (%d in its list)" % n
+	_looks_button.disabled = _looks_who().is_empty()
+	_kind.visible = not _draws()
+	_model_row.visible = not _draws() and _kind.kind == LookKind.MODEL
 
 
 func dress() -> bool:

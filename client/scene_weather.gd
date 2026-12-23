@@ -407,7 +407,7 @@ func _process(delta: float) -> void:
 	if above:
 		# Around what the GM looks at, not around the camera high above it.
 		var ahead := -cam.global_basis.z
-		var far := clampf((eye.y - fx.view.edit_level) / maxf(-ahead.y, 0.05), 1.0, 120.0)
+		var far := clampf((eye.y - fx.view.edit_level) / maxf(-ahead.y, 0.05), 1.0, 100000.0)
 		reach = clampf(far * 0.9, reach, MOST_REACH)
 		high = clampf(far, HEIGHT, 30.0)
 		centre = eye + ahead * far + Vector3(0, high * 0.4, 0)
@@ -501,6 +501,9 @@ func _hear(ear: Vector3, above: bool, delta: float) -> void:
 	for l in _layers.values():
 		var p: AudioStreamPlayer = l["sound"]
 		if p == null or p.stream == null:
+			continue
+		if fx.hushed:
+			p.stop()
 			continue
 		if l["now"] > 0.0 and not p.playing:
 			p.play(fmod(_time, p.stream.get_length()))

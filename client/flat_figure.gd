@@ -1,55 +1,53 @@
 extends Node3D
 # A character as one flat picture that always faces the viewer, like the figures in
-# Doom, in place of a 3D model. The picture is the avatar of its actor in Foundry
-# (the rules bot sends its address, "art" in a look), downloaded and kept like other
+# Doom, in place of a 3D model. The picture is one the look names ("pic", pictures.gd), else
+# the avatar of its actor in Foundry (the rules bot sends where it is), "art" in a look, downloaded and kept like other
 # files of the server. character_parts.gd builds it like any other model, in the same
-# units, facing +Z; avatar.gd tells it to walk, act and fall, as it has no skeleton.
+# units, facing +Z; how it walks, acts and falls comes from whole_moves.gd, as it has no skeleton.
 
 const AssetCache := preload("res://asset_cache.gd")
 const Eyes := preload("res://eyes.gd")
 const TOP := 1.2 / 0.45       # as tall as the realistic bodies: 1.2 squares, before size and height
 const EYES := 0.92            # the eyes, as a part of the height, until someone clicks them
 const MAX_SIDE := 1024        # bigger pictures are shrunk when loaded: it saves video memory
-const FALL_TIME := 0.45
-const ACT_TIME := 0.35
+const MODEL_SCALE := 0.45      # avatar.gd's: what the moves are measured in
 const TILT_FROM := 0.35       # seen from this far above (radians) it begins to lean back ...
 const TILT_FULL := 0.9        # ... and from here on it lies square to the view (the GM's bird's eye)
 enum { WAITING, READY, FAILED }
 
+static var REST := preload("res://whole_moves.gd").new()  # a pose for a figure nobody moves
 static var _pictures := {}    # local file -> {tex, aspect, cut}, or {} = can't be used
 
 var art := ""
 var aspect := 0.6             # width / height
 var _quad: MeshInstance3D
 var _mat: StandardMaterial3D
-var _fall := 0.0              # 0 = standing, 1 = lying
-var _falls := false
-var _step := 0.0
-var _moving := 0.0
-var _act := ""
-var _act_t := 0.0
+var moves = null              # its character's whole_moves.gd (avatar.gd), or null
 
 
 # ---------------- The picture ----------------
 
-static func _key(path: String) -> String:
+static func key(path: String) -> String:
 	if path.contains("://"):
 		return "web/" + path
 	var clean := path.uri_decode().get_slice("?", 0).lstrip("/")
-	return "" if clean == "" or clean.contains("..") else "files/" + clean
+	if clean == "" or clean.contains(".."):
+		return ""
+	# (a picture of the Library: this computer may have it already)
+	return clean.trim_prefix(AssetCache.FOLDER + "/") if clean.begins_with(AssetCache.FOLDER + "/") else "files/" + clean
 
 
 # Whether the picture can be shown now. WAITING: it is being downloaded; characters
 # are built again when it is here (asset_cache.gd want_look).
 static func state(path: String) -> int:
-	var key := _key(path)
+	var file_key := key(path)
 	var ac = AssetCache.instance
-	if path == "" or key == "" or ac == null:
+	if path == "" or file_key == "" or ac == null:
 		return FAILED
-	var local: String = ac.local_path(key)
+	var local: String = ac.local_path(file_key)
 	if local == "":
 		return FAILED
-	var need: Array = ac.missing([key])
+	var need: Array = ac.missing([file_key])
 	if not need.is_empty() and ac.base_url != "":
 		ac.want_look(need)
 		return WAITING
@@ -62,13 +60,13 @@ static func state(path: String) -> int:
 	return FAILED if _pictures[local].is_empty() else READY
 
 
-static func _load(local: String) -> Dictionary:
-	var data := FileAccess.get_file_as_bytes(local)
+# The picture in a file, without its empty edges and no bigger than needed; null = can't be used.
+static func read(data: PackedByteArray, max_side := MAX_SIDE) -> Image:
 	var img := Image.new()
 	var err := ERR_FILE_UNRECOGNIZED
 	# By what is in the file: addresses often have a wrong ending, or none.
 	if data.size() < 12:
-		return {}
+		return null
 	if data[0] == 0x89 and data[1] == 0x50:
 		err = img.load_png_from_buffer(data)
 	elif data[0] == 0xFF and data[1] == 0xD8:
@@ -82,20 +80,27 @@ static func _load(local: String) -> Dictionary:
 		if err == OK and not img.is_empty() and maxi(img.get_width(), img.get_height()) < 512:
 			err = img.load_svg_from_buffer(data, 512.0 / maxi(img.get_width(), img.get_height()))
 	if err != OK or img.is_empty():
-		return {}
+		return null
 	if img.is_compressed() and img.decompress() != OK:
-		return {}
+		return null
 	img.convert(Image.FORMAT_RGBA8)
 	# Without its empty edges, so that the feet stand on the ground.
 	var used := img.get_used_rect()
 	if used.size.x < 1 or used.size.y < 1:
-		return {}
+		return null
 	if used.size != img.get_size():
 		img = img.get_region(used)
 	var side := maxi(img.get_width(), img.get_height())
-	if side > MAX_SIDE:
-		var k := float(MAX_SIDE) / side
+	if side > max_side:
+		var k := float(max_side) / side
 		img.resize(maxi(1, int(img.get_width() * k)), maxi(1, int(img.get_height() * k)), Image.INTERPOLATE_LANCZOS)
+	return img
+
+
+static func _load(local: String) -> Dictionary:
+	var img := read(FileAccess.get_file_as_bytes(local))
+	if img == null:
+		return {}
 	# What is see-through all over (a ghost) still shows: cut relative to its most solid part.
 	var solid := 0.0
 	var small: Image = img.duplicate()
@@ -115,7 +120,7 @@ static func build(path: String) -> Node3D:
 	f.set_meta("top", TOP)
 	var pic: Dictionary = {}
 	if path != "":
-		pic = _pictures.get(AssetCache.instance.local_path(_key(path)), {})
+		pic = _pictures.get(AssetCache.instance.local_path(key(path)), {})
 	if pic.is_empty():
 		return f
 	f.aspect = pic["aspect"]
@@ -150,36 +155,11 @@ static func build(path: String) -> Node3D:
 	return f
 
 
-# ---------------- What avatar.gd tells it ----------------
-
-func walk(speed: float, delta: float) -> void:
-	_moving = move_toward(_moving, clampf(speed / 2.0, 0.0, 1.0) if speed > 0.3 else 0.0, delta * 5.0)
-	_step = fmod(_step + delta * (5.0 + 2.5 * minf(speed, 6.0)), TAU) if _moving > 0.0 else 0.0
-
-
-func act(anim_name: String) -> void:
-	_act = anim_name
-	_act_t = ACT_TIME
-
-
-func acting() -> bool:
-	return _act_t > 0.0
-
-
-func fall(on: bool, instant: bool) -> void:
-	_falls = on
-	_act_t = 0.0
-	if instant:
-		_fall = 1.0 if on else 0.0
-
-
 # ---------------- Every frame ----------------
 
-func _process(delta: float) -> void:
+func _process(_delta: float) -> void:
 	if _quad == null or not is_visible_in_tree():
 		return
-	_fall = move_toward(_fall, 1.0 if _falls else 0.0, delta / FALL_TIME)
-	_act_t = maxf(_act_t - delta, 0.0)
 	var cam := get_viewport().get_camera_3d()
 	if cam != null:
 		_face(cam)
@@ -188,7 +168,8 @@ func _process(delta: float) -> void:
 func _face(cam: Camera3D) -> void:
 	var size := global_basis.get_scale()
 	var tall := TOP * size.y
-	var lying := _fall * _fall  # falls faster and faster
+	var pose = moves if moves != null else REST
+	var lying := maxf(pose.fall * pose.fall, clampf(pose.lie, 0.0, 1.0))  # falls faster and faster
 	var to := cam.global_position - global_position
 	var flat := Vector2(to.x, to.z).length()
 	var view := cam.global_basis.get_euler()
@@ -201,25 +182,14 @@ func _face(cam: Camera3D) -> void:
 		q = q.slerp(Quaternion.from_euler(Vector3(-PI / 2.0, global_basis.get_euler().y + PI, 0)), above * lying)
 	var roll := lying * PI / 2.0
 	var at := global_position
-	var red := 0.0
-	if _fall == 0.0:
-		roll += sin(_step) * 0.04 * _moving
-		at.y += absf(sin(_step)) * 0.04 * tall * _moving
-		if _act_t > 0.0:
-			var k := sin((1.0 - _act_t / ACT_TIME) * PI)
-			var ahead := global_basis.z.normalized()
-			match _act:
-				"Hit_A":
-					red = k
-					at -= ahead * 0.12 * k
-					roll += 0.1 * k
-				"Block":
-					at -= ahead * 0.1 * k
-				"1H_Ranged_Shoot":
-					at -= ahead * 0.06 * k
-				_:
-					at += ahead * 0.3 * k
-	_mat.albedo_color = Color.WHITE.lerp(Color(1.0, 0.35, 0.3), red * 0.6)
+	var k: float = size.y / MODEL_SCALE
+	roll += pose.roll
+	at += (global_basis.z.normalized() * pose.ahead - global_basis.x.normalized() * pose.side + Vector3(0, pose.up, 0)) * k
+	# It has no depth to lean or turn in: leaning ahead makes it shorter, turning makes it narrower.
+	var high: float = maxf((1.0 + pose.tall) * (1.0 - 0.3 * clampf(absf(pose.pitch), 0.0, 1.0)), 0.1)
+	size.x *= cos(pose.yaw) / sqrt(maxf(1.0 + pose.tall, 0.1))
+	size.y *= high
+	_mat.albedo_color = Color.WHITE.lerp(Color(1.0, 0.35, 0.3), clampf(pose.red, 0.0, 1.0) * 0.6)
 	var b := Basis(q)
 	var t := Transform3D(b * Basis(Vector3(0, 0, 1), roll) * Basis.from_scale(Vector3(size.x, size.y, 1.0)), at + b * Vector3(tall / 2.0 * lying, 0, 0))
 	if roll != 0.0 or above > 0.0:

@@ -15,7 +15,6 @@ const Models := preload("res://models.gd")
 const Avatar := preload("res://avatar.gd")
 const NEAR_PX := 8.0       # a thing this near the mouse is still hit
 const SAME_PX := 4.0       # the mouse may move this far and still be on the same spot
-const FAR := 4000.0
 const SINK := 0.3          # how deep a thing may sit in a surface it sticks out of and still count as seen
 const DOOR_H := 2.0        # a door leaf's height (scene_view.gd _build_door)
 const RINGS := [3.0, 5.5, 8.0]
@@ -112,7 +111,7 @@ func _is_selected(r: Dictionary) -> bool:
 	if r.is_empty():
 		return b.sel.is_empty() and dm.selection.is_empty() and dm.selected_player == ""
 	if r["t"] == "char":
-		return dm.selected_player == r["i"] if r["p"] else dm.selection == [r["i"]]
+		return dm.selection.is_empty() and dm.picked_players == [r["i"]] if r["p"] else dm.selection == [r["i"]] and dm.picked_players.is_empty()
 	b._validate()
 	if not b._has(r):
 		return false
@@ -189,7 +188,7 @@ func _find(screen: Vector2, play: bool, through: bool) -> Dictionary:
 			found.append({"r": {"t": "sticker", "i": h[0]}, "d": near, "gap": 0.0, "pos": h[1], "slack": 0.1})
 	var hit := {}
 	if not play:
-		hit = _surface(from, dir, FAR)
+		hit = _surface(from, dir, dm.camera.far)
 	if not hit.is_empty():
 		var wi := _window_at(hit)
 		if wi >= 0:
@@ -233,7 +232,7 @@ func _near_nodes(screen: Vector2, from: Vector3, dir: Vector3) -> Array:
 			n = -n
 		planes.append(Plane(n, n.dot(from)))
 	planes.append(Plane(-dir, -dir.dot(from + dir * 0.02)))
-	planes.append(Plane(dir, dir.dot(from + dir * FAR)))
+	planes.append(Plane(dir, dir.dot(from + dir * float(dm.camera.far))))
 	return _nodes_of(RenderingServer.instances_cull_convex(planes, view.get_world_3d().scenario))
 
 
@@ -493,6 +492,15 @@ func _body_of(n: Node3D) -> Array:
 		return [a, a + Vector3(0, 0.8 * size, 0)]
 	if model is Avatar.Flat:
 		return model.line()
+	if n is Avatar and n.is_object():
+		var box: AABB = n.body_box()
+		var t: Transform3D = n.pivot.global_transform
+		# Along its longest side: a cow is long, a tree is tall.
+		var long := box.size.max_axis_index()
+		var r := maxf(box.size[(long + 1) % 3], box.size[(long + 2) % 3]) / 2.0
+		var half := Vector3.ZERO
+		half[long] = maxf(box.size[long] / 2.0 - r, 0.01)
+		return [t * (box.get_center() - half), t * (box.get_center() + half), r * size]
 	var sk: Skeleton3D = Avatar.Parts.AutoRig.body_skeleton(model)
 	var i: int = Avatar.Parts.AutoRig.find_role(sk, "head") if sk != null else -1
 	if i >= 0:
@@ -641,7 +649,7 @@ func _undrawn_walls(screen: Vector2, from: Vector3, dir: Vector3, found: Array) 
 		if not view._shown(y):
 			continue
 		for ly in [y + 0.06, y + float(wp["h"]) + 0.03]:
-			var q := Geometry3D.get_closest_points_between_segments(from, from + dir * FAR, Vector3(wp["a"].x, ly, wp["a"].y), Vector3(wp["b"].x, ly, wp["b"].y))[1]
+			var q := Geometry3D.get_closest_points_between_segments(from, from + dir * float(dm.camera.far), Vector3(wp["a"].x, ly, wp["a"].y), Vector3(wp["b"].x, ly, wp["b"].y))[1]
 			if not cam.is_position_behind(q) and cam.unproject_position(q).distance_to(screen) <= NEAR_PX:
 				found.append({"r": dm.builder._seg_entry(wp), "d": from.distance_to(q), "gap": 0.0, "pos": q, "back": true})
 				break
@@ -913,7 +921,11 @@ func outline(r: Dictionary) -> PackedVector3Array:
 		"char":
 			var list: Dictionary = dm.others if r["p"] else dm.enemies
 			if list.has(r["i"]):
-				var ab := _body_of(list[r["i"]]["node"])
+				var n: Node3D = list[r["i"]]["node"]
+				if n is Avatar and n.is_object():
+					box.call(n.body_box(), n.pivot.global_transform)
+					return out
+				var ab := _body_of(n)
 				box.call(AABB(ab[0], Vector3.ZERO).expand(ab[1]).grow(0.22 * maxf((ab[0] as Vector3).distance_to(ab[1]), 0.5)), Transform3D())
 		"light", "sound":
 			post.call(_icon_at((view.lights if r["t"] == "light" else view.sounds)[r["i"]]) - Vector3(0, 0.15, 0), 0.25, 0.3)

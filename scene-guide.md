@@ -27,9 +27,11 @@ The asset library (library objects, wall kits, library textures, modular charact
 
 1. Paste the Foundry server URL into the client. No extra ports or settings are needed beyond a working Foundry server.
 2. Pick your Foundry user from the list and enter its password, if it has one. Each player needs their own Foundry user, which the DM creates in Foundry as usual.
-3. The rules bot links you to the character with your user's name (creating it if needed) and places its token. Your login only identifies you; the rules bot does everything else.
+3. The rules bot puts you in the character assigned to your user in Foundry (or the one with your user's name) and places its token. If you have none, you first get a screen to make your character: roll one, start blank, or pick one you own. The GM sees "Making a character: ..." meanwhile and can also give you one, which then appears on that screen. "You are ..." at the top right of the screen always says who you play; Game menu > Edit HUD moves or hides it. Your login only identifies you; the rules bot does everything else.
 
 Disconnected characters stay where they stand in the 3D scene, marked "(disconnected)"; the GM can play them (Play as) or remove them (Delete), and they survive a restart of the GM's game. Reconnecting shows the user list again.
+
+Moving characters as the GM (Play mode, Select): drag a player's character or a creature to put it somewhere at once, through walls too; right click the ground and whoever is selected walks there. Shift + click or a box selects several, players and creatures together. It works on anybody's turn and for disconnected players. While the GM walks a character its player can look around, but not walk.
 
 ### Several characters for one player
 
@@ -39,6 +41,23 @@ Disconnected characters stay where they stand in the 3D scene, marked "(disconne
 - The characters a player isn't in stand still. In a fight each has its own turn, movement and attacks. Rolls for any of them come to the player, whoever they are in. X goes straight to the one whose turn it is.
 - All of them come along when the GM shows another scene, and a player who rejoins is back in the one they played last.
 - The GM can take a further character out of the scene with Delete; it comes back when its player clicks its portrait.
+
+### Bodies
+
+- The dead stay where they fell, creatures and characters, also when the players come back to the scene later. Only the GM removes one: pick it in Play mode and press Delete.
+- Walk up to a body and press E to see what it carries. **Take** takes one thing, **Take all** everything, silver included. Esc or walking away closes it.
+- The things move to your character in Foundry. Several players can search one body; whoever is quicker gets it. During a fight you can look any time, but take only on your turn.
+- To put something on a creature beforehand, use Selection > Stats and items....
+- Beside a door or a laid item, look at the body to search it; otherwise E uses the door or the item.
+
+### Names and hit points of creatures
+
+- Players see nothing above a creature until the GM shows its name. This goes for friendly ones too, for new ones, and for all that were placed before. In texts such as the turn order it is "Unknown creature 2".
+- One or several: pick them in Play mode, then Selection > **Name shown to players**. All in the scene: World window in Play mode, **Show all names** / **Hide all names**. It can be switched back at any time and stays as set after a restart.
+- It is Foundry's own setting of the token ("Display Name"): "Hovered by Anyone" and "Always for Everyone" show it in the game too.
+- **Names** in the bottom line only switches the names on the GM's own screen. While the GM plays a character, they see what its player sees.
+- Hit points of creatures are never shown above them or told to players. The GM finds them in Selection.
+- Players' characters always show their names.
 
 ### Dead characters
 
@@ -104,6 +123,10 @@ What works today: log in as a Gamemaster user (marked "(DM)") to get the bird's-
 
 Pick the textures and items allowed, click the button, and the scene builds itself. It handles interiors (buildings, caves) and exteriors (open areas with trees).
 
+**Construction** chooses how walls are made: Modular (the village pieces with timber, windows and corners) or Procedural (shapes the game makes itself). Modular walls take any texture from the Library on their sides (**Walls**) and at their foot (**Wall base**); the timber stays as it is, and **Roofs** is the texture of roofs, stairs and foundations. "Own look" is the pieces' own.
+
+**Groups:** press **+** beside Floor, Wall style, Walls, Wall base or Roofs to add one more. Each house then draws its own from the group; click the button to say how often each comes up, or to take one out. In dungeons and caves each room draws its floor, and the walls are the same all over the map. Another choice of textures keeps the streets and rooms of a layout number. Presets keep groups.
+
 What it strews about is yours to decide: **Edit...** beside **Clutter style** in the Generator opens the Clutter window. Changes count at once, in every world.
 
 - **Clutter lists** are sets of objects. Fill a list with tags, with parts of file names, or by hand from "All objects" (pick, then Add; or drag). The x takes an object out, and it stays out. "How often" says how much each one comes up: 2 is twice as often as 1, 0 is never.
@@ -121,14 +144,21 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 ## Music and ambience
 
 - The game plays what plays in Foundry's playlists, for everyone and everywhere in the scene, on top of the sounds placed in it. A sound in Foundry's Music channel is music; every other channel is ambience.
-- **Music window, Play mode:** start, stop, volume and loop, live. Starting a music track stops the other music; ambience adds up. "Music / Ambience from my computer..." saves a file in Foundry and puts it in the playlist "3D Music" or "3D Ambience".
-- **Music window, Scene mode:** the scene's own mix. It is saved with the scene and takes the place of what plays when the scene is shown. A scene without its own mix lets the sound go on.
-- **Combat music** (Music window): pick a sound, press Add to combat music, and repeat for as many tracks as you like. They start by themselves when turns begin, whoever started the fight, and the music from before comes back at the end, from where it was.
+- **Music window**, the same in Scene and Play mode:
+  - **Playlists:** New playlist makes one and lets you type its name; they are Foundry's own playlists. The ▶ in front of a playlist, or the big button below the list, plays it for everyone, and ■ stops it. Any number of playlists and tracks play at once; starting one never stops another playlist.
+  - **This is Music / Ambience:** music follows the players' Music volume and makes room for combat music. Ambience follows their Ambience volume and goes on during fights.
+  - **Plays:** In order (one track after the other, then from the top), Shuffled, All at once (ambience made of layers), or Each on its own (Play starts the picked tracks; they add up).
+  - **Tracks:** drag them to change their order, or onto a playlist to have them there too. Ctrl or Shift picks several. Loop keeps one track going, so the next one doesn't come.
+  - **Add files...** takes as many files as you like. You can also drop files or whole folders on the game while the window is open. They go into the picked playlist while you go on working; files that can't be used are named, and the rest still go through.
+  - **Playing now** has a volume and a Stop for everything that plays. The players hear a volume while you drag it.
+- **Stop all** silences every screen: playlists, sounds placed in the scene, rain and what triggers play. Playlists can be started again right away. The placed sounds and the rain come back with "Scene sounds back on" or when you show a scene.
+- **Starts with this scene** (Music window, Scene mode): the scene's own mix, whole playlists or single tracks. It is saved with the scene and takes the place of what plays when the scene is shown. A scene without its own mix lets the sound go on.
+- **Combat music** (Music window): pick a playlist or tracks and add them. They start by themselves when turns begin, whoever started the fight, and the music from before comes back at the end, from where it was.
   - Play: Shuffle, In order over and over, In order once, or Only the first track over and over. Up moves a track earlier.
   - Play mode has the list for the whole world, and the tick box that switches combat music on or off. In Scene mode a scene can have its own list, for a boss for example. An empty one leaves the music alone.
   - Start other music during a fight (you or a trigger) and it stays until the fight ends; what played before the fight doesn't come back then. Stopping the music works the same way.
-- **Fades:** starting, stopping and changing sounds fades, and music crossfades. "Usual fade" (Play mode) is the time for every sound; "Own fade" gives the picked sound its own. A fade duration set in Foundry on a sound or its playlist is used, the sound's before the playlist's. Ambience that plays once starts at once, unless it has a fade of its own.
-- **Triggers and macros** can do it too: `MUSIC "Battle" FADE 5`, `AMBIENCE "Rain" VOLUME 40`, `MUSIC STOP`, `AMBIENCE STOP "Rain"`, `MIX SCENE` (the scene's own mix), `MIX STOP` (silence).
+- **Fades:** starting, stopping and changing sounds fades, and music crossfades. "Usual fade" (Music window, Fades) is the time for every sound; "Picked tracks" gives the picked ones their own. A fade duration set in Foundry on a sound or its playlist is used, the sound's before the playlist's. Ambience that plays once starts at once, unless it has a fade of its own.
+- **Triggers and macros** can do it too: `MUSIC "Battle" FADE 5`, `AMBIENCE "Rain" VOLUME 40`, `MUSIC STOP`, `AMBIENCE STOP "Rain"`, `MIX SCENE` (the scene's own mix), `MIX STOP` (silence). The name can also be a whole playlist. A script's `MUSIC` line takes the place of the music that plays.
 - **Listen** plays a sound or the scene's mix for the GM only.
 - Everyone sets their own Music, Ambience and Effects volume in Settings > Audio.
 - The game plays .ogg (Vorbis), .mp3 and .wav. Foundry's other formats (flac, m4a, aac, opus, webm, midi) stay silent in the game and are marked in the list: convert them.
@@ -147,6 +177,8 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 ## Triggers
 
 A trigger is a zone the DM places in the scene. When a specific entity, or one of a chosen selection of entities, enters the zone, an automated event fires: a sound, the start of turn-based mode, or another action. Triggers live in the 3D scene, not in Foundry.
+
+`ACT "Name" talk FOR 6` makes a character or creature talk (or wave, bow, dance, sleep ... `KEEP` = until `ACT "Name" STOP`).
 
 `SHOW "Name"` and `HIDE "Name"` in a trigger's script make stickers with that name appear and vanish, such as a rune.
 
@@ -177,6 +209,9 @@ A `ONCE` trigger that has gone off stays used up, even when the same scene is sh
 - **Ground:** the world is ground everywhere, grass at first; World > Ground changes what it is made of. The Floor tool lays other ground on it: with a round or square brush, as a box, or filling a walled area. Whatever is laid takes the place of what was there, and a room shows its own floor over the ground it stands on. Take the room away and the ground is back.
 - **Erase ground:** Floor tool, Does: Erase ground (or drag with the right button). The world's own ground shows again.
 - **Tiles or free:** "Snap to grid" lays whole squares; without it the brush goes anywhere. The round brush without snapping is the one for paths.
+- **Soft edges:** textures meet in a sharp line unless you ask for more. Tick "Soft edges" in the Floor or Surfaces tool and what you lay fades raggedly into what lies beside it; "Width (m)" sets how far. For what is already there, use the Smooth edges tool: left makes edges soft, right makes them sharp again, with a brush, for a whole patch or wall, or for the whole scene. It works on ground, hills, room floors and walls (along a wall, where one texture ends and the next begins). The town generator has "Soft path edges (m)".
+- These stay sharp: a room's floor against the ground outside, a wall against the floor, corners between walls, roofs and objects.
+- **Mask:** in the Floor, Surfaces and Smooth edges tools. "Only chosen textures" changes nothing but those; "Never chosen textures" protects them. Choose any number with "Pick on the map" (Esc ends picking) or "Add from the list...". The mask is shared by the three tools, stays until you turn it off, and is saved with the scene; undo takes back a change of it. With soft edges, a protected texture stays whole: the blend lies only on the other side of the edge. One exception: a village wall's own look, when it is the protected one, keeps a sharp edge.
 - **Terrain:** works everywhere. Raise / lower: hold left or right. Level: press where the height is right and drag. Equalize smooths bumps. Lower to level and Raise to level bring an area to its lowest or highest point, as a box or with the brush.
 - What new walls and floors come with is set with the tools that make them (New walls, New floors), new objects with the Objects tool (Texture).
 - Furniture is built from simple low-poly shapes with a texture on each face (a table is about five boxes). Foliage and small clutter use crossed flat images.
