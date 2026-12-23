@@ -847,3 +847,11 @@ Build order (set 2026-12-12; one step per build):
 - Messages (GM): `looks-get {who}`, `looks-change {who, change: {op: add|often|remove|draw, ..}}` -> `looks {who, name, draw, list, first, last}`, who = {type}, {ref} or {id}; `enemy-draw {ids}`.
 - The built-in kinds' actors are made by `foundry.js kindActors`, at the first placing or the first look.
 - Check: `node tools/check_looks.js` (own pictures too).
+
+### GM zoom without limits (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- The wheel goes from right in front of a small object to far beyond any scene. `ZOOM_LEAST` and `ZOOM_MOST` in `dm_mode.gd` only keep the numbers sane; never add a limit or a setting for one.
+- Zooming in goes for what is seen under the mouse, at its own height (`_zoom_at`, `_seen_point`), so the camera ends up before it and never inside; zooming out brings the focus back to the build level.
+- `lens()` = the camera's near and far for that distance, set by `main.gd` for the GM's own view only. Close up near shrinks; far out it grows, or surfaces flicker. Nothing may count on fixed numbers (`picker.gd` uses `camera.far`, `surface_hit` grows its ray).
+- Far out the mist's tiles get bigger, not more (`scene_fog.gd _update_tiles`); the old ones stay until the new ones are made.
+- Godot's `--headless` gives meshes no size: nothing can be picked with the mouse there. Tests of picking need `xvfb-run` (without drawing: `RenderingServer.render_loop_enabled = false`).

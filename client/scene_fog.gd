@@ -24,7 +24,7 @@ const DEFAULTS := {"on": 0, "c": "c4ccd4", "dd": 0.03, "md": 0.6, "h": 1.0, "sp"
 const SHEETS := [4, 7, 11]           # mist sheets above each other, by quality
 const UPRIGHT := [5, 8, 12]          # upright sheets, by quality
 const REACH := [24.0, 36.0, 48.0]    # metres of mist around the player, by quality
-const GM_REACH := 96.0               # the GM's view from above: at most this far around what is looked at
+const GM_REACH := 96.0               # the GM's view from above: to see further, the tiles get bigger, not more
 const TILE := 8.0
 const BUDGET_USEC := 2000            # building tiles takes at most this long per frame
 const GAP := 0.05                    # the mist stays this far below ceilings
@@ -141,6 +141,8 @@ var _lamps := MistLight.new()
 var _in_mist := 0.0               # how far the player's eyes are in the mist (0-1)
 var _under := {}                  # the floor under the player: {"base", "room"}, {} = no mist there
 var _tiles := {}                  # Vector2i -> {"gen": int, "nodes": [[floor height, MultiMeshInstance3D], ...]}
+var _tile := TILE                 # their size now (_update_tiles)
+var _retired: Array = []          # [floor height, node] of the last size, until the new ones are made
 var _gen := 0                     # goes up when the floors change: older tiles are made again
 var _sig := 0
 var _areas: Array = []            # rooms: {outer, holes, y, cap, bb, ground: stands on the ground}
@@ -302,9 +304,9 @@ func _process(delta: float) -> void:
 	if _above:
 		# Measured from what the GM looks at, not from the camera high above it.
 		var ahead := -cam.global_basis.z
-		var far := clampf((at.y - fx.view.edit_level) / maxf(-ahead.y, 0.05), 1.0, 120.0)
+		var far := clampf((at.y - fx.view.edit_level) / maxf(-ahead.y, 0.05), 1.0, 100000.0)
 		at += ahead * far
-		reach = clampf(far * 1.5, reach, GM_REACH)
+		reach = maxf(far * 1.5, reach)
 		if fx.view.env != null and fx.view.env.fog_enabled and absf(fx.view.env.fog_depth_begin - far) > 0.1:
 			fx.view.env.fog_depth_begin = far
 			fx.view.env.fog_depth_end = far + 3.0 / f["dd"]
@@ -383,7 +385,7 @@ func _update_upright(cam: Camera3D, reach: float, q: int, delta: float) -> void:
 # The terrain was shaped there: its tiles are made again.
 func ground_changed(area: Rect2) -> void:
 	for k in _tiles:
-		if Rect2(Vector2(k) * TILE, Vector2(TILE, TILE)).intersects(area):
+		if Rect2(Vector2(k) * _tile, Vector2(_tile, _tile)).intersects(area):
 			_tiles[k]["gen"] = -1
 
 
@@ -393,6 +395,8 @@ func _look(q: int) -> void:
 	for t in _tiles.values():
 		for n in t["nodes"]:
 			(n[1] as Node3D).visible = v._shown(n[0])
+	for n in _retired:
+		(n[1] as Node3D).visible = v._shown(n[0])
 	if v.scene_loading:
 		return
 	var f: Dictionary = v.fog
@@ -453,8 +457,14 @@ func _storey_on(y: float) -> bool:
 
 func _update_tiles(at: Vector2, reach: float, q: int) -> void:
 	var start := Time.get_ticks_usec()
-	var here := Vector2i((at / TILE).floor())
-	var r := ceili(reach / TILE)
+	var tile := TILE
+	while reach > GM_REACH * tile / TILE:
+		tile *= 2.0
+	if tile > _tile or (tile < _tile and reach < GM_REACH * _tile / TILE * 0.45):  # (not back and forth around one distance)
+		_retire()
+		_tile = tile
+	var here := Vector2i((at / _tile).floor())
+	var r := ceili(reach / _tile)
 	for k: Vector2i in _tiles.keys():
 		if maxi(absi(k.x - here.x), absi(k.y - here.y)) > r + 1:
 			_drop(k)
@@ -466,12 +476,33 @@ func _update_tiles(at: Vector2, reach: float, q: int) -> void:
 				var k := here + Vector2i(x, z)
 				if _tiles.has(k) and _tiles[k]["gen"] == _gen:
 					continue
-				var corner := Vector2(k) * TILE
-				if at.distance_to(at.clamp(corner, corner + Vector2(TILE, TILE))) > reach:
+				var corner := Vector2(k) * _tile
+				if at.distance_to(at.clamp(corner, corner + Vector2(_tile, _tile))) > reach:
 					continue
 				_make_tile(k, _sheets(q))
 				if Time.get_ticks_usec() - start > BUDGET_USEC:
 					return
+	_drop_retired()
+
+
+# Other tile sizes are coming: the tiles there are stay in sight until all new ones are made.
+func _retire() -> void:
+	if not _retired.is_empty():  # still being replaced: these were never complete
+		for k in _tiles.keys():
+			_drop(k)
+		return
+	for k in _tiles:
+		for n in _tiles[k]["nodes"]:
+			_retired.append(n)
+	for k in _tiles.keys():
+		_tiles[k]["nodes"] = []
+		_drop(k)
+
+
+func _drop_retired() -> void:
+	for n in _retired:
+		(n[1] as Node).queue_free()
+	_retired = []
 
 
 func _drop(k: Vector2i) -> void:
@@ -482,6 +513,7 @@ func _drop(k: Vector2i) -> void:
 
 func _drop_all() -> void:
 	_up.visible = false
+	_drop_retired()
 	for k in _tiles.keys():
 		_drop(k)
 
@@ -491,7 +523,7 @@ func _make_tile(k: Vector2i, sheets: int) -> void:
 		_drop(k)
 	var nodes: Array = []
 	var by_floor := {}  # floor height -> [vertices, room below the ceiling per vertex]
-	for p in _pieces(Rect2(Vector2(k) * TILE, Vector2(TILE, TILE))):
+	for p in _pieces(Rect2(Vector2(k) * _tile, Vector2(_tile, _tile))):
 		_add_piece(by_floor, p)
 	for y in by_floor:
 		var arrays := []
