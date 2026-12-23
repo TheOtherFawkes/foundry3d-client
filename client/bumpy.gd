@@ -312,7 +312,7 @@ static func _spire(st: SurfaceTool, at: Vector2, r: float, h: float, rng: Random
 			var b: Vector3 = grid[i][z]
 			var c: Vector3 = grid[i + 1][z]
 			var d: Vector3 = grid[i + 1][s]
-			for tri in [[a, c, b], [a, d, c]]:
+			for tri in [[a, b, c], [a, c, d]]:  # clockwise from outside, as in surface()
 				if hangs:
 					tri.reverse()
 				if (tri[1] - tri[0]).cross(tri[2] - tri[0]).length_squared() < 1e-14:

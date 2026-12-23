@@ -720,6 +720,7 @@ Build order (set 2026-12-12; one step per build):
 - Any object can be stretched in height: `v` (`stretch_prop`), scene JSON prop index 17, Selection > Height in metres.
 - Standing ones block walking from `STEP_UP` high; sight and light where they are at least 0.4 wide at the height of the line (`_stone_between`).
 - Generator: `dungeon_gen.gd _drip`, clutter place `drip`, numbers `drip_density`, `drip_size`, `drip_height`, own random numbers (the rest of a layout number's map stays the same). Ways between chambers (`lanes`), slopes, spawn and stair wells stay free.
+- Check that faces and light point outwards: `godot --headless --path client res://tests/stone_check.tscn`.
 - Also fixed: bumpy ceilings and floors of big caves had flat patches (`_split` gave up early) and ceilings were lit wrongly (both sides shared normals).
 - `_wall_gap` looks at nearby objects only (`_props_near`), so hundreds of objects don't slow walking.
 
