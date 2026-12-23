@@ -98,7 +98,9 @@ without asking anybody. Left out, it is the first choice; `""` = somebody has to
 out of `next` it means the attack's target.
 
 `outcome` is the result in the system's own words. Post each roll in Foundry's chat
-yourself. `names.attacker` and `names.target` are the names to show.
+yourself. `names.attacker` and `names.target` are the names to show. Write a creature's real
+name: whoever isn't to know it gets "Unknown creature 2" from the core (`names.js`). Never write a
+creature's hit points in a text ("-3 HP" is fine, "1 HP left" is not).
 
 **abilities** lists everything a character or creature can do to somebody:
 `[{ id, name, hint, group, many }]`. `id` is the flow it starts, a colon and which one:

@@ -61,7 +61,7 @@ const WINDOWS := {
 		["dm.keys", "Keys", "The keys for this mode."]],
 }
 # The bottom line's switches, in its order; the View menu has the same ones.
-const SWITCHES := ["hide_above_button", "roofs_button", "weather_button", "icons_button", "dark_button", "grid_button", "through_button"]
+const SWITCHES := ["hide_above_button", "roofs_button", "weather_button", "icons_button", "names_button", "dark_button", "grid_button", "through_button"]
 const MESSAGE_W := 220.0       # what the messages keep on a narrow screen
 const BAR := Color(0.09, 0.1, 0.12)
 const LIT := Color(0.2, 0.3, 0.42)
@@ -209,6 +209,7 @@ func _build_line() -> void:
 	dm.roofs_button = _switch(row, "Roofs", "Shows roofs to you. Players always see them.")
 	dm.weather_button = _switch(row, "Weather", "Shows fog, rain and snow to you, and lets you hear the rain. Players always get them.")
 	dm.icons_button = _switch(row, "Icons", "Shows markers on free lights and sounds. Players never see them.")
+	dm.names_button = _switch(row, "Names", "Shows names above characters and creatures to you. What players see: \"Name shown to players\" in Selection.")
 	dm.dark_button = _switch(row, "Players' light", "On: the light and darkness players get. Off: you see everything lit.")
 	dm.grid_button = _switch(row, "Grid", "Shows a see-through grid at the height you build on: strong lines around the squares, faint ones at the Segment size. Players never see it.")
 	dm.through_button = _switch(row, "Click through walls", "On: selection clicks go straight through floors, walls, roofs and terrain, and pick the thing behind them. Placing and painting still use surfaces.")

@@ -335,6 +335,7 @@ var icons_button: Button
 var dark_button: Button
 var through_button: Button
 var grid_button: Button
+var names_button: Button
 var picked_walls_box: VBoxContainer  # Selection: what several picked walls share (dm_builder.gd)
 var thing_row: HFlowContainer  # Selection: what can be done with picked things
 var thing_buttons := {}        # Edit menu id -> its button there
@@ -707,8 +708,7 @@ func on_message(msg: Dictionary) -> void:
 				_show_abilities(msg.get("list", []))
 		"hp-changed":
 			for c in msg.get("list", []):
-				roll_log.note("%s: %+d HP, HP %d" % [_side_name(c), int(c.get("amount", 0)), int(c.get("hp", 0))],
-					str(msg.get("attackId", "")))
+				roll_log.note("%s: %+d HP" % [_side_name(c), int(c.get("amount", 0))], str(msg.get("attackId", "")))
 		"music-list", "music-changed", "music-added":
 			mixer.on_message(msg)
 		"asset-saved":
@@ -779,7 +779,7 @@ func on_message(msg: Dictionary) -> void:
 			content.set_kinds(list)
 		"attack-result":
 			var line := "%s > %s: %s" % [_side_name(msg.get("attacker")), _side_name(msg.get("target")),
-				("hit %d, HP %d" % [int(msg.get("damage", 0)), int(msg.get("hp", 0))]) if bool(msg.get("hit", false)) else "no hit"]
+				("hit %d" % int(msg.get("damage", 0))) if bool(msg.get("hit", false)) else "no hit"]
 			roll_log.note(line, str(msg.get("attackId", "")))
 		"attack-undone":
 			var aid := str(msg.get("attackId", ""))
@@ -896,18 +896,19 @@ func _wire_view_switches() -> void:
 		view.fx.preview_dark = on
 		view.fx.apply_env())
 	through_button.toggled.connect(func(on: bool): picker.ignore_surfaces = on)
-	for s in [[weather_button, "show_gm_weather"], [icons_button, "show_fx_icons"], [grid_button, "show_gm_grid"]]:
+	for s in [[weather_button, "show_gm_weather"], [icons_button, "show_fx_icons"], [grid_button, "show_gm_grid"], [names_button, "show_gm_names"]]:
 		var key: String = s[1]
 		(s[0] as Button).toggled.connect(func(on: bool):
 			if set_setting.is_valid():
 				set_setting.call(key, on))
 
 
-# Weather, Icons and Grid are Settings too: they follow what is set there.
+# Weather, Icons, Names and Grid are Settings too: they follow what is set there.
 func _sync_view_switches() -> void:
 	weather_button.set_pressed_no_signal(bool(_setting("show_gm_weather", true)))
 	icons_button.set_pressed_no_signal(bool(_setting("show_fx_icons", true)))
 	grid_button.set_pressed_no_signal(bool(_setting("show_gm_grid", true)))
+	names_button.set_pressed_no_signal(bool(_setting("show_gm_names", true)))
 
 
 # How many squares the brush covers, for the tools that paint with it.
@@ -1092,6 +1093,8 @@ func _show_selection_parts() -> void:
 	creature_buttons["model"].disabled = ids.is_empty()
 	creature_buttons["draw"].disabled = ids.is_empty()
 	creature_buttons["looks"].disabled = ids.is_empty()
+	name_check.visible = not ids.is_empty()
+	name_check.set_pressed_no_signal(ids.all(func(i): return bool(enemies[i].get("shown", false))))
 	creature_buttons["delete"].disabled = ids.is_empty() and not folk.any(_can_remove)
 
 
@@ -4229,6 +4232,15 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	ability_use.tooltip_text = "Use it on the targets picked with Shift + click, or on nobody."
 	ability_use.visible = false
 	creature_buttons["play"] = _keys_tip(_button(creature_play, "Play as", _on_play_as), "Play the picked creature or player character in first person, in this scene. Return to GM (%s) comes back.", "return_gm")
+	name_check = CheckBox.new()
+	name_check.text = "Name shown to players"
+	name_check.focus_mode = Control.FOCUS_NONE
+	name_check.tooltip_text = "Off: players see no name above the picked creatures, and read \"Unknown creature\" with a number wherever one is needed. Every new creature starts like that.\nIt is Foundry's own Display Name of the token. All at once: World."
+	name_check.toggled.connect(func(on: bool):
+		for id in selection.filter(func(i): return enemies.has(i)):
+			enemies[id]["shown"] = on  # until the rules bot says so too
+		_send_here({"type": "enemy-names", "ids": _picked_ids(), "on": on}))
+	creature_box.add_child(name_check)
 	row = HFlowContainer.new()
 	creature_box.add_child(row)
 	give_menu = MenuButton.new()
@@ -4335,6 +4347,7 @@ func _on_act(i: int) -> void:
 var act_menu: MenuButton
 var looks_window: LooksWindow   # "Looks of its kind..."
 var give_menu: MenuButton
+var name_check: CheckBox
 var owners: Array = []         # [{id, name, active, on}] of the picked one, from the rules bot
 
 

@@ -531,6 +531,8 @@ func _on_setting_changed(key: String) -> void:
 	elif key == "show_fx_icons" and is_dm:
 		view.fx.show_marks = bool(settings.value("show_fx_icons"))
 		view.fx.dirty = true  # scene_fx redraws its markers next frame
+	elif key == "show_gm_names":
+		_label_targets()
 
 
 func _update_camera() -> void:
@@ -1237,6 +1239,8 @@ func _on_module_message(msg: Dictionary) -> void:
 	var to := str(msg.get("to", ""))
 	if to != link.user_id and to != "all":
 		return
+	if to == "all" and msg.get("not") is Array and link.user_id in msg["not"]:
+		return  # we get our own version (rules-bot/names.js)
 	if load_state != "" and str(msg.get("type", "")) in LOAD_HOLD:
 		held.append(msg)
 		if held.size() > 1000:
@@ -2762,6 +2766,8 @@ func _update_enemies(list: Array) -> void:
 			en_node.position.y = view.ground_at(Vector2(en_node.position.x, en_node.position.z), elev)
 		en["elev"] = elev
 		en["name"] = str(e.get("name", ""))
+		en["unknown"] = bool(e.get("u", false))  # its name is hidden from us: this is "Unknown creature 2"
+		en["shown"] = bool(e.get("ns", false))   # GM: players see its name
 		var path: Array = en.get("path", [])
 		if not path.is_empty() and (path[-1] as Vector3).distance_to(target) > 0.05:
 			en["path"] = []  # moved some other way since (dragged, teleported)
@@ -2970,15 +2976,20 @@ func _close_npc_edit() -> void:
 			en["lk"] = ""
 
 
-# Players see only the name; the DM also sees HP.
+# The GM's bottom line, "Names": off = no names on the map. Playing a character, they see what its player sees.
+func _names_off() -> bool:
+	return is_dm and not possessing and settings != null and not bool(settings.value("show_gm_names"))
+
+
+# Its name, for players only once the GM has shown it (Selection, World). Hit points stand
+# above nobody: the GM finds them in Selection.
 func _label_enemy(en: Dictionary) -> void:
 	var label: Label3D = en["node"].label
 	# Our target stands out by its label.
 	var key = enemies.find_key(en)
 	var mine: bool = _playing() and key != null and my_targets.has("e:" + str(key))
-	label.text = ("> %s <" if mine else "%s") % str(en["name"])
-	if is_dm:
-		label.text += "\n%d/%d HP" % [int(en["hp"]), int(en["max_hp"])]
+	var said := "" if bool(en.get("unknown", false)) or _names_off() else str(en["name"])
+	label.text = "> %s <" % said if mine else said
 	label.modulate = Color(0.6, 0.6, 0.6) if en["dead"] else Color(1, 0.9, 0.2) if mine else Color(1, 0.75, 0.7)
 
 
@@ -2986,6 +2997,9 @@ func _label_enemy(en: Dictionary) -> void:
 func _label_player(id: String) -> void:
 	var label: Label3D = others[id]["node"].label
 	var mine := _playing() and my_targets.has("p:" + id)
+	if _names_off():
+		label.text = ""
+		return
 	label.text = ("> %s <" if mine else "%s") % str(others[id]["name"]) + ("\n(disconnected)" if bool(others[id].get("away", false)) else "") \
 			+ ("\n(dead)" if str(others[id].get("down", "")) == "dead" else "\n(down)" if str(others[id].get("down", "")) != "" else "")
 	label.modulate = Color(0.3, 0.9, 1.0) if mine else Color.WHITE

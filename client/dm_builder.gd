@@ -393,6 +393,7 @@ func _build_sky_time() -> void:
 	_on_time_label()
 	dm.world_light = dm._part(box)  # dm_fx.gd fills it
 	_weather_controls(all)
+	_name_controls(all)
 	_grave_controls(all)
 	dm._trigger_reset_box(all, true)
 	box = dm._part(all)
@@ -426,6 +427,21 @@ func _weather_controls(box: VBoxContainer) -> void:
 	_weather_timer.one_shot = true
 	_weather_timer.timeout.connect(func(): _send_weather(_weather_set))
 	add_child(_weather_timer)
+
+
+# Play mode: the names of all creatures in the scene, for the players. One by one: Selection.
+func _name_controls(all: VBoxContainer) -> void:
+	var box: VBoxContainer = dm._part(all)
+	parts["names"] = box
+	box.add_child(HSeparator.new())
+	var l := Label.new()
+	l.text = "Creatures' names, for players"
+	box.add_child(l)
+	var row := HFlowContainer.new()
+	box.add_child(row)
+	for b in [["Show all names", true, "Players see the names of all creatures that are in this scene now. New ones start hidden."],
+			["Hide all names", false, "Players see no creature's name in this scene, only \"Unknown creature\" with a number where one is needed."]]:
+		dm._button(row, b[0], func(): dm._send_here({"type": "enemy-names", "on": b[1]})).tooltip_text = b[2]
 
 
 # Play mode: the gravestones of the players' dead characters (graves.gd), in every scene of this world.
@@ -473,6 +489,7 @@ func sync_weather() -> void:
 	for k in ["world", "world_fog", "weather_line"]:
 		(parts[k] as Control).visible = dm.edit_mode
 	(parts["graves"] as Control).visible = not dm.edit_mode
+	(parts["names"] as Control).visible = not dm.edit_mode
 	weather_back.visible = not dm.edit_mode and view.weather_over != null
 	dm._show_trigger_state()
 	if not dm.edit_mode and not _weather_timer.is_stopped():

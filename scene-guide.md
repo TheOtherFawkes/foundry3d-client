@@ -50,6 +50,15 @@ Moving characters as the GM (Play mode, Select): drag a player's character or a 
 - To put something on a creature beforehand, use Selection > Stats and items....
 - Beside a door or a laid item, look at the body to search it; otherwise E uses the door or the item.
 
+### Names and hit points of creatures
+
+- Players see nothing above a creature until the GM shows its name. This goes for friendly ones too, for new ones, and for all that were placed before. In texts such as the turn order it is "Unknown creature 2".
+- One or several: pick them in Play mode, then Selection > **Name shown to players**. All in the scene: World window in Play mode, **Show all names** / **Hide all names**. It can be switched back at any time and stays as set after a restart.
+- It is Foundry's own setting of the token ("Display Name"): "Hovered by Anyone" and "Always for Everyone" show it in the game too.
+- **Names** in the bottom line only switches the names on the GM's own screen. While the GM plays a character, they see what its player sees.
+- Hit points of creatures are never shown above them or told to players. The GM finds them in Selection.
+- Players' characters always show their names.
+
 ### Dead characters
 
 - A dead character leaves the portraits once its player goes on to another one. In the Characters window the dead are listed apart, at the bottom.

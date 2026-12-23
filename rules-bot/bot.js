@@ -166,7 +166,10 @@ async function startFoundry() {
   await page.evaluate(F.installCards);
   hideRolls = await page.evaluate(F.rollsHidden, {});
   rollLog.clear();
-  for (const e of await page.evaluate(F.rollHistory, { count: ROLLS_ON_JOIN })) rollLog.set(e.id, e);
+  for (const e of await page.evaluate(F.rollHistory, { count: ROLLS_ON_JOIN })) {
+    names.remember(e.c);
+    rollLog.set(e.id, e);
+  }
   initiative = await page.evaluate(F.initiativeMode, {});
 
   // Listen for the clients' messages and for players connecting or leaving.
@@ -249,23 +252,25 @@ let hideRolls = false; // new rolls are only for the GMs, unless they say otherw
 const withDice = (fn, arg, { hidden = hideRolls, name = "" } = {}) =>
   foundryLong(`globalThis.foundry3dRolls.job(${JSON.stringify({ hidden, name })}, () => (${fn.toString()})(${JSON.stringify(arg)}))`, undefined, 60000);
 
-const rollMessage = (to, list, more = {}) => ({ to, type: "roll-log", list: list.map(({ to: only, ...e }) => ({ ...e, hidden: !!only })), ...more });
+const rollMessage = (to, list, more = {}) => ({ to, type: "roll-log", list: list.map(({ to: only, c, ...e }) => ({ ...e, hidden: !!only })), ...more });
 
 function onRoll(e) {
   const old = rollLog.get(e.id);
   if (e.gone || (old && !old.to && e.to)) send({ to: "all", type: "roll-gone", id: e.id });
   if (e.gone) return void rollLog.delete(e.id);
+  names.remember(e.c);
   if (old && JSON.stringify(old) === JSON.stringify(e)) return;
   rollLog.set(e.id, e);
   // fresh: whoever gets it for the first time sees the dice roll.
   const more = { fresh: !old || (!!old.to && !e.to) };
   if (!e.to) return void send(rollMessage("all", [e], more));
-  for (const id of new Set([...dms.keys(), ...sessions.keys()])) if (e.to.includes(id)) send(rollMessage(id, [e], more), id);
+  for (const id of new Set([...dms.keys(), ...sessions.keys()])) if (e.to.includes(id)) send(rollMessage(id, [e], more));
 }
 
 // What went before, for somebody who joins: only what they may see, in pieces Godot can read.
-function sendRollLog(to) {
-  const list = [...rollLog.values()].filter((e) => !e.to || e.to.includes(to)).sort((a, b) => a.t - b.t).slice(-ROLLS_ON_JOIN);
+// again: only the lines that name creatures, in place of those they have (names.js).
+function sendRollLog(to, again = false) {
+  const list = [...rollLog.values()].filter((e) => (!e.to || e.to.includes(to)) && (!again || names.mentions(e))).sort((a, b) => a.t - b.t).slice(-ROLLS_ON_JOIN);
   let part = [], size = 0;
   const out = [];
   for (const e of list) {
@@ -275,7 +280,7 @@ function sendRollLog(to) {
     size += n;
   }
   out.push(part);
-  out.forEach((l, i) => send(rollMessage(to, l, { start: i === 0 }), to));
+  out.forEach((l, i) => send(rollMessage(to, l, again ? {} : { start: i === 0 })));
 }
 
 const gmIds = () => [...dms.keys()];
@@ -304,14 +309,66 @@ const SCENE_EVENTS = new Set(["path", "enemy-path", "teleport", "attack-result",
   "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]);
 
 // Send a message to the clients through Foundry. `to` is a user id, or "all".
-// only: the one user Foundry should hand it to (without it everybody's connection gets it, and
-// the clients it isn't for leave it alone).
-function send(data, only = "") {
-  if (!page) return;
+// Foundry is asked to hand it only to whoever it is for; clients leave alone what isn't for them.
+// Creatures' names and hit points: everyone gets their own version (names.js), if it differs.
+function send(data) {
   if (SCENE_EVENTS.has(data.type) && data.scene === undefined) data = { ...data, scene: shownName() };
+  if (!names.handles(data.type)) return emit(data);
+  if (data.to !== "all") return emit(names.view(data, creaturesOf(data.to)));
+  const all = names.view(data, new Set());
+  const text = JSON.stringify(all);
+  const not = []; // those who get another version
+  for (const u of new Set([...dms.keys(), ...sessions.keys(), ...possessed.keys()])) {
+    if (!dms.has(u) && !isHere(u)) continue;
+    const own = names.view(data, creaturesOf(u));
+    if (JSON.stringify(own) === text) continue;
+    not.push(u);
+    emit({ ...own, to: u });
+  }
+  emit(not.length ? { ...all, not } : all);
+}
+
+function emit(data) {
+  if (!page) return;
   page
-    .evaluate(([event, d, one]) => (one ? game.socket.emit(event, d, { recipients: [one] }) : game.socket.emit(event, d)), [MODULE_EVENT, data, only])
+    .evaluate(([event, d]) => {
+      if (d.to === "all" && !d.not) return game.socket.emit(event, d);
+      const recipients = d.to === "all" ? game.users.filter((u) => u.active && u.id !== game.user.id && !d.not.includes(u.id)).map((u) => u.id) : [d.to];
+      if (recipients.length) game.socket.emit(event, d, { recipients });
+    }, [MODULE_EVENT, data])
     .catch((e) => console.error("Could not send to clients: " + e.message));
+}
+
+// ---------- Names of creatures ----------
+
+const names = require("./names.js")(() => [...sessions.values()].map((s) => s.character.name));
+
+// Ids of the creatures whose names and hit points this user knows anyway: those they play or own.
+// null = all of them: a GM, but not while they play somebody (then they see what that player sees).
+function creaturesOf(userId) {
+  const p = possessed.get(userId);
+  if (dms.has(userId) && !p) return null;
+  const own = new Set(p?.enemy ? [p.tokenId] : []);
+  for (const u of dms.has(userId) ? sessions.get(p.ownerId)?.players || [] : [userId]) {
+    for (const c of parties.get(u) || []) if (c.enemy) own.add(c.tokenId);
+  }
+  return own;
+}
+
+// Everything on screens that has names in it, once more: to one user, or (no id) to everyone.
+// Positions and bodies come by themselves.
+function tellNames(userId = "") {
+  const users = userId ? [userId] : [...new Set([...dms.keys(), ...[...sessions.keys()].filter(isHere)])];
+  for (const u of users) {
+    sendRollLog(u, true);
+    const open = looking.get(u);
+    if (open) send({ ...JSON.parse(open.text), note: "" });
+  }
+  if (userId) return;
+  for (const name of fights.keys()) if (turnIn(name)) send(turnStateMessage("all", name));
+  flows.hiddenChanged();
+  for (const name of states.keys()) flows.sendWaiting("all", name);
+  sendGraves("all");
 }
 
 // ---------- Players ----------
@@ -1827,9 +1884,10 @@ const lastBlow = new Map(); // actor id -> who brought them down
 let gravesNow = null; // { on, list }
 let gravesSent = "";
 let gravesBusy = Promise.resolve();
+// by: the attacker, or in words what it was.
 function noteBlow(ref, hp, by) {
   if (ref?.userId && hp <= 0 && !lastBlow.has(sessions.get(ref.userId)?.actorId)) {
-    lastBlow.set(sessions.get(ref.userId)?.actorId, by.replace(/ \d+$/, "")); // "Skeleton Warrior 2"
+    lastBlow.set(sessions.get(ref.userId)?.actorId, typeof by === "string" ? { how: by } : { how: by.name.replace(/ \d+$/, ""), by: by.tokenId || "" }); // "Skeleton Warrior 2"
   }
 }
 
@@ -2827,6 +2885,8 @@ async function handle(from, msg) {
         });
         await sendSceneState(from, sc);
         flows.refresh(); // its questions come to the GM now
+        tellNames(from);
+        broadcastPositions();
         break;
       }
       case "player-remove": {
@@ -3178,6 +3238,13 @@ async function handle(from, msg) {
           if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
           await t.update({ name });
         }, { sceneId: syncSceneId, id: String(msg.id || ""), name });
+        await broadcastPositions();
+        break;
+      }
+      case "enemy-names": {
+        // The GM shows creatures' names to the players or hides them: ids, or all of a scene.
+        requireDm(from);
+        await foundry(F.showNames, { sceneId: syncSceneId, ids: Array.isArray(msg.ids) ? msg.ids.map(String) : null, sceneTag: sceneOf(msg), on: msg.on === true });
         await broadcastPositions();
         break;
       }
@@ -3755,17 +3822,25 @@ function whoOf(userId, s) {
 function endPossession(gm, reason) {
   possessed.delete(gm);
   pendingMoves.delete(gm);
-  if (dms.has(gm)) send({ to: gm, type: "unpossessed", reason });
-  else tellPlaying(gm, reason); // a player goes back to the character they joined with
+  if (dms.has(gm)) {
+    send({ to: gm, type: "unpossessed", reason });
+    const view = dms.get(gm).view;
+    if (view) stateOf(view).then((sc) => sendSceneState(gm, sc)).catch((e) => console.warn("Could not bring the GM's view up to date: " + e.message));
+    tellNames(gm);
+    broadcastPositions();
+  } else tellPlaying(gm, reason); // a player goes back to the character they joined with
   flows.refresh();
 }
 
 function shownEnemies(name = shownName()) {
-  return foundry(F.getPositions, {
-    sceneId: syncSceneId,
-    tokens: [],
-    sceneTag: name,
-  }).then((r) => r.enemies);
+  return readPositions({ sceneId: syncSceneId, tokens: [], sceneTag: name }).then((r) => r.enemies);
+}
+
+let namesChanged = false; // a name was shown, hidden or changed, here or in Foundry (broadcastPositions tells)
+async function readPositions(arg) {
+  const r = await foundry(F.getPositions, arg);
+  if (names.learn(r.enemies, arg.sceneTag)) namesChanged = true;
+  return r;
 }
 
 // Squares a character may move per turn: the actor's foundry3d.moveSquares flag
@@ -4168,7 +4243,7 @@ async function onFlowStep(flow, r) {
   };
   if (r.result) {
     const attackId = log([{ target, damage: r.result.hpBefore - r.result.hp }], target.name);
-    noteBlow(target, r.result.hp, attacker.name);
+    noteBlow(target, r.result.hp, attacker);
     console.log(`${attacker.name} attacks ${target.name}: ${r.result.hit ? "hit for " + r.result.damage : "miss"}`);
     send({ to: "all", type: "attack-result", scene: flow.scene, attackId, attacker: side(attacker), target: side(target),
       ...(flows.isHidden(flow) ? whatIsSeen(r.result) : r.result) });
@@ -4178,7 +4253,7 @@ async function onFlowStep(flow, r) {
     // An ability changed hit points, one or many.
     const list = r.changes.map((c) => ({ ...c, ref: c.target < 0 ? attacker : flow.refs.targets[c.target] }));
     const names = list.map((c) => c.ref.name).join(", ");
-    for (const c of list) if (c.amount < 0) noteBlow(c.ref, c.hp, attacker.name);
+    for (const c of list) if (c.amount < 0) noteBlow(c.ref, c.hp, attacker);
     const attackId = log(list.map((c) => ({ target: c.ref, damage: -c.amount })), names);
     send({ to: "all", type: "hp-changed", scene: flow.scene, attackId, attacker: side(attacker), names,
       list: list.map((c) => ({ ...side(c.ref), amount: c.amount, hp: c.hp, maxHp: c.maxHp, dead: c.dead })) });
@@ -5253,7 +5328,7 @@ async function broadcastPositions() {
     const views = [...dms.values()].map((d) => d.view).filter(Boolean);
     for (const scene of new Set([shownName(), ...list.map((s) => s.scene), ...views])) {
       const tokens = list.filter((s) => s.scene === scene);
-      const r = await foundry(F.getPositions, { sceneId: syncSceneId, tokens, sceneTag: scene });
+      const r = await readPositions({ sceneId: syncSceneId, tokens, sceneTag: scene });
       const living = shareBodies(scene, r.enemies, tokens.length || scene === shownName() ? ["all"] : audienceOf(scene));
       const msg = { type: "positions", players: r.players.filter((p) => !sessions.get(p.userId)?.bodyElsewhere).map((p) => {
         const s = sessions.get(p.userId);
@@ -5261,6 +5336,10 @@ async function broadcastPositions() {
       }), enemies: living.map((e) => ({ ...e, ac: states.get(scene)?.acts.get("e:" + e.id) })), scene, playersScene: shownName() };
       if (tokens.length || scene === shownName()) send({ to: "all", ...msg });
       else for (const [gm, d] of dms) if (d.view === scene) send({ to: gm, ...msg });
+    }
+    if (namesChanged) {
+      namesChanged = false;
+      tellNames();
     }
   } catch (e) {
     console.error("Could not read token positions: " + e.message);
@@ -5324,6 +5403,7 @@ let worldName = "";
   }
   try {
     syncSceneId = await foundry(F.syncScene, { sceneName: config.syncSceneName });
+    await foundry(F.startNames, { sceneId: syncSceneId });
     // A remembered scene from another world would only give players a 404.
     if (currentScene && currentScene.worldId !== (await foundry(() => game.world.id))) {
       currentScene = null;

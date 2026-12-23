@@ -41,7 +41,7 @@ module.exports = (data) => {
   };
 
   const drMod = (light) => Math.max(-10, Math.min(10, Math.round(Number(light?.drMod) || 0)));
-  // The system's card names neither the target nor the HP left: a line of our own does.
+  // The system's card names neither the target nor what it lost: a line of our own does.
   const tell = (text, light, actor) => ChatMessage.create({
     content: `<p>${text}</p>` + (light?.note ? `<p><i>${esc(light.note)}</i></p>` : ""),
     speaker: ChatMessage.getSpeaker({ actor }),
@@ -54,6 +54,7 @@ module.exports = (data) => {
   const isCharacter = (actor) => actor?.type === "character";
   const t = (key) => game.i18n.localize(key);
   const hasHitRoll = (attacker, target) => isCharacter(attacker) || !isCharacter(target);
+  const signedHp = (n) => (n > 0 ? "+" : "") + n;
   const signed = (n) => (n < 0 ? ` - ${-n}` : n > 0 ? ` + ${n}` : "");
   const evaluate = (formula, from = {}) => new Roll(formula, from).evaluate();
 
@@ -605,7 +606,8 @@ module.exports = (data) => {
     const hp = amount < 0 ? Math.max(before.value + amount, Math.min(low, before.value)) : Math.max(before.value, Math.min(before.value + amount, before.max));
     if (hp !== before.value) await o.actor.update({ "system.hp.value": hp });
     x.out.changes.push({ target: index, amount: hp - before.value, hp, maxHp: before.max, dead: isCharacter(o.actor) ? hp < 0 : hp <= 0 });
-    x.say("attacker", `${o.name}: ${hp} HP`, amount > 0);
+    // (how many a creature has left is only for the GM, in Selection)
+    x.say("attacker", isCharacter(o.actor) ? `${o.name}: ${hp} HP` : `${o.name}: ${signedHp(hp - before.value)} HP${hp <= 0 ? " (dead)" : ""}`, amount > 0);
     if (isCharacter(o.actor) && before.value > 0 && hp === 0) x.out.next.push({ target: index, state: { kind: "broken", at: "brokenAsk", easier: {} } });
   }
 
@@ -638,7 +640,7 @@ module.exports = (data) => {
     const dead = isCharacter(target) ? hp < 0 : hp <= 0;
     const light = s.light.attack || s.light.enemyAttack || null;
     await tell(`<b>${esc(x.names.attacker)}</b> attacks <b>${esc(x.names.target)}</b>${s.w.name ? ` (${esc(s.w.name)})` : ""}. ` +
-      `${esc(x.names.target)}: ${hp} HP left${dead ? " (dead)" : ""}.`, light, attacker);
+      (isCharacter(target) ? `${esc(x.names.target)}: ${hp} HP left${dead ? " (dead)" : ""}.` : `${esc(x.names.target)}: ${r.damage > 0 ? `-${r.damage} HP` : "unhurt"}${dead ? " (dead)" : ""}.`), light, attacker);
     out.result = { weapon: s.w.name, ranged: s.w.ranged, ...r, hpBefore: before.value, hp, maxHp: before.max, dead };
     if (r.damage > 0 && isCharacter(target) && before.value > 0 && hp === 0) out.next.push({ state: { kind: "broken", at: "brokenAsk", easier: {} } });
     return "end";

@@ -53,6 +53,11 @@ func _ready() -> void:
 		for c in feed_box.get_children():
 			if c.get_meta("id") == id:
 				c.queue_free())
+	roll_log.changed.connect(func(e: Dictionary):  # (such as a creature's name that is shown now)
+		for c in feed_box.get_children():
+			if c.get_meta("id") == str(e["id"]):
+				c.get_child(0).free()
+				c.add_child(_feed_row(e, false)))
 
 	panel = PanelContainer.new()
 	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -237,30 +242,35 @@ func _gm_button(row: Node, text: String, tip: String, msg: Dictionary) -> void:
 	row.add_child(b)
 
 
+func _feed_row(e: Dictionary, rolling: bool) -> Control:
+	var row := RollLog.row(e, rolling, true)
+	if playing.call():
+		for c in row.get_children():
+			if c is Label:
+				c.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			elif c is HFlowContainer:
+				c.alignment = FlowContainer.ALIGNMENT_CENTER
+	for c in row.find_children("*", "Control", true, false):
+		c.mouse_filter = Control.MOUSE_FILTER_IGNORE  # it must not take clicks from the game
+	return row
+
+
 # A new roll: its dice tumble for a moment, and it goes after a while.
 func _feed(e: Dictionary) -> void:
 	var p := PanelContainer.new()
 	p.set_meta("id", str(e["id"]))
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	var row := RollLog.row(e, true, true)
 	if playing.call():
 		# On the player's screen plain outlined lines, no box.
 		p.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
-		for c in row.get_children():
-			if c is Label:
-				c.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			elif c is HFlowContainer:
-				c.alignment = FlowContainer.ALIGNMENT_CENTER
 	else:
 		var bg := StyleBoxFlat.new()
 		bg.bg_color = Color(0.05, 0.05, 0.06, 0.6)
 		bg.set_corner_radius_all(4)
 		bg.set_content_margin_all(6)
 		p.add_theme_stylebox_override("panel", bg)
-	for c in row.find_children("*", "Control", true, false):
-		c.mouse_filter = Control.MOUSE_FILTER_IGNORE  # it must not take clicks from the game
-	p.add_child(row)
+	p.add_child(_feed_row(e, true))
 	feed_box.add_child(p)
 	while feed_box.get_child_count() > FEED_LINES:
 		var old := feed_box.get_child(0)
