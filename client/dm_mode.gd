@@ -43,6 +43,7 @@ const Models := preload("res://models.gd")
 const Reach := preload("res://reach.gd")
 const STOP_EARLY := 3.0    # squares: a creature reaching farther attacks from where it first can, others go up close
 const Pathfind := preload("res://pathfind.gd")
+const Behave := preload("res://dm_behave.gd")
 const DmBuilder := preload("res://dm_builder.gd")
 const DmGround := preload("res://dm_ground.gd")
 const DmSmooth := preload("res://dm_smooth.gd")
@@ -230,9 +231,13 @@ var ring: MeshInstance3D       # marks the selected enemy
 # Triggers and checkpoints (the scene's "logic"; saved with it)
 const TRIGGER_TEMPLATES := [
 	"WHEN player ENTERS", "WHEN enemy ENTERS", "WHEN anyone ENTERS", "WHEN player LEAVES",
-	"WHEN \"Name\" ENTERS", "WHEN player USES", "ONCE", "ONCE EACH",
+	"WHEN \"Name\" ENTERS", "WHEN player USES", "WHEN scene STARTS",
+	"WHEN player WITHIN 3 OF \"Name\"", "WHEN player BEYOND 10 OF \"Name\"", "WHEN \"Name\" WITHIN 3 OF \"Name\"", "ONCE", "ONCE EACH",
 	"IF failed", "IF passed", "IF chance 50", "IF turn-based", "IF NOT turn-based",
-	"IF player", "IF enemy", "ELSE", "END",
+	"IF player", "IF enemy", "IF WITHIN 3 OF \"Name\"", "IF BEYOND 3 OF \"Name\"", "IF player WITHIN 5 OF \"Name\"", "ELSE", "END",
+	"WANDER \"Name\" WITHIN 5", "WANDER \"Name\" WITHIN 5 OF x z SPEED 1 WAIT 3",
+	"FLEE \"Name\" WITHIN 5", "FLEE \"Name\" FROM anyone WITHIN 5 SPEED 3.5 SEEN", "FLEE \"Name\" STOP",
+	"MOVE \"Name\" TO x z", "PATROL \"Name\" x z, x z SPEED 1.5 WAIT 2", "PATROL \"Name\" x z, x z PINGPONG", "HALT \"Name\"",
 	"ACT \"Name\" talk FOR 6", "ACT \"Name\" sleep KEEP", "ACT \"Name\" STOP", "ACT cheer",
 	"TEST agility DR 12", "DAMAGE 1d6", "HEAL 1d4", "SAY \"Something stirs.\"",
 	"SOUND bell",
@@ -262,6 +267,7 @@ var trig_name: LineEdit
 var trig_script: TextEdit
 var template_list: OptionButton
 var template_line: LineEdit
+var template_name: OptionButton   # who a line with a "Name" is about
 var template_sound: OptionButton  # the sounds a MUSIC, AMBIENCE or SOUND line can name
 var template_upload: VBoxContainer  # sends more of them
 var trig_result: Label
@@ -343,6 +349,7 @@ var thing_row: HFlowContainer  # Selection: what can be done with picked things
 var thing_buttons := {}        # Edit menu id -> its button there
 var door_button: Button
 var edit_sheet                 # set by main: the GM's side of the sheet window (sheet_edit.gd)
+var behave: Behave              # Selection: what creatures do by themselves
 var creature_box: VBoxContainer  # Selection: what can be done with picked creatures and characters
 var creature_play: VBoxContainer # ... the part for Play mode
 var creature_buttons := {}
@@ -768,6 +775,8 @@ func on_message(msg: Dictionary) -> void:
 				if str(msg.get("type", "")) == "npc-created" and not npc_dialog.armed.is_empty():
 					_use_gm_tool("place")
 					_gm_status("Click the map to place %s (%s cancels)." % [str(npc_dialog.armed.get("name", "")), InputActions.key_text("cancel")])
+		"behaviours":
+			behave.on_message(msg)
 		"looks":
 			content.on_looks(msg)
 			if looks_window != null:
@@ -4243,6 +4252,9 @@ func _build_creature_box(box: VBoxContainer) -> void:
 		if selected_id != "":
 			send.call({"type": "enemy-reaction", "id": selected_id}))
 	rule_buttons["reaction"].tooltip_text = "Rolls how the picked creature takes to the players."
+	behave = Behave.new()
+	creature_play.add_child(behave)
+	behave.setup(self)
 	ability_box = HFlowContainer.new()
 	creature_play.add_child(ability_box)
 	ability_use = _button(creature_play, "Use now", func(): _use_ability(aiming.get("targets", [])))
@@ -4666,6 +4678,8 @@ func _on_play_as() -> void:
 
 # Mouse and keys on the map in GM mode, like a strategy game. Returns true if used.
 func _gm_input(event: InputEvent) -> bool:
+	if behave.input(event):
+		return true
 	if event is InputEventKey and event.pressed and not event.echo:
 		if InputActions.is_typing(self):
 			return false
@@ -4691,7 +4705,7 @@ func _gm_input(event: InputEvent) -> bool:
 				var en: Dictionary = enemies[selected_id]
 				var t: Vector3 = en["target"]
 				_send_move(selected_id, Vector2i(roundi(t.x), roundi(t.z)),
-					wrapf(float(en["rot"]) - step, -PI, PI))
+					wrapf(float(en["rot"]) - step, -PI, PI), -1.0, true)
 			return true
 		if event.is_action_pressed("delete"):
 			_on_delete()
@@ -5297,10 +5311,11 @@ func _send_orders(orders: Array, text: String) -> void:
 
 
 # y < 0 keeps the enemy on the level it stands on (turning it); dragging puts it on the edited level.
-func _send_move(id: String, cell: Vector2i, rot: float, y := -1.0) -> void:
+# turn: it only turns, wherever it is on its way.
+func _send_move(id: String, cell: Vector2i, rot: float, y := -1.0, turn := false) -> void:
 	if y < 0.0:
 		y = snappedf((enemies[id]["node"] as Node3D).position.y, 0.05) if enemies.has(id) else view.edit_level
-	send.call({"type": "enemy-move", "id": id, "x": cell.x, "z": cell.y, "rot": rot, "y": y})
+	send.call({"type": "enemy-move", "id": id, "x": cell.x, "z": cell.y, "rot": rot, "y": y, "turn": turn})
 
 
 func _enemy_near(p: Vector3) -> String:
@@ -5336,6 +5351,7 @@ func _select(id: String) -> void:
 
 func _update_gm(_delta: float) -> void:
 	_update_reach()
+	behave.update_marks()
 	if edit_mode:
 		return
 	if selection.any(func(i): return not enemies.has(i)) or picked_players.any(func(i): return not others.has(i)):
@@ -5389,6 +5405,8 @@ func _on_duplicate() -> void:
 				var copy := {"draw": en.get("drawn", false), "type": en["kind"], "model": en.get("model", ""), "x": n.x, "z": n.y, "rot": en["rot"], "y": ey}
 				if str(en.get("lk", "")) != "" and enemy_looks.has(selected_id):
 					copy["look"] = enemy_looks[selected_id]["look"]  # a dressed NPC keeps its clothes
+				if behave.known.get(selected_id, {}).get("own") is Dictionary:
+					copy["behave"] = behave.known[selected_id]["own"]
 				_send_here({"type": "enemy-place", "enemies": [copy]})
 				return
 	_gm_status("No free square next to it.")
@@ -5677,7 +5695,8 @@ func _build_trigger_ui() -> void:
 	trig_script.custom_minimum_size = Vector2(200, 170)
 	trig_script.text_changed.connect(func():
 		if trig_index >= 0:
-			triggers[trig_index]["script"] = trig_script.text)
+			triggers[trig_index]["script"] = trig_script.text
+			trig_list.set_item_text(trig_index, _trigger_title(trig_index)))
 	box.add_child(trig_script)
 	row = HBoxContainer.new()
 	box.add_child(row)
@@ -5701,6 +5720,14 @@ func _build_trigger_ui() -> void:
 	template_line.text_submitted.connect(func(_t): _on_add_line())
 	row.add_child(template_line)
 	_button(row, "Add line", _on_add_line).tooltip_text = "Puts it under the line the cursor is on."
+	template_name = OptionButton.new()
+	template_name.focus_mode = Control.FOCUS_NONE
+	template_name.fit_to_longest_item = false
+	template_name.clip_text = true
+	template_name.tooltip_text = "Who or what the line is about: the creatures and characters in this scene, its named objects and its checkpoints. Distances are measured to where they are at that moment."
+	template_name.visible = false
+	template_name.item_selected.connect(func(_i): template_line.text = _template_text(template_list.selected))
+	box.add_child(template_name)
 	template_sound = OptionButton.new()
 	template_sound.focus_mode = Control.FOCUS_NONE
 	template_sound.fit_to_longest_item = false
@@ -5755,7 +5782,33 @@ func _on_template(i: int, pick := "") -> void:
 		template_sound.disabled = template_sound.item_count == 0
 		if template_sound.disabled:
 			template_sound.add_item("No sounds in Foundry's playlists yet.")
+	template_name.visible = t.contains("\"Name\"")
+	if template_name.visible:
+		var was = template_name.get_selected_metadata()
+		template_name.clear()
+		for n in _names_for(t):
+			template_name.add_item(n[0])
+			template_name.set_item_metadata(-1, n[1])
+			if n[1] == was:
+				template_name.select(template_name.item_count - 1)
+		template_name.disabled = template_name.item_count == 0
+		if template_name.disabled:
+			template_name.add_item("Nobody has a name here yet.")
 	template_line.text = _template_text(i)
+
+
+# Whom or what that kind of line can be about: [what the list says, the name].
+func _names_for(t: String) -> Array:
+	var out: Array = behave.names()
+	if t.contains(" OF \"") or t.begins_with("MOVE") or t.begins_with("PATROL") or t.begins_with("HALT"):
+		for id in view.props:
+			var n := str(view.props[id].get("name", ""))
+			if n != "":
+				out.append([n + " (object)", n])
+	if t.contains(" OF \""):
+		for c in checkpoints:
+			out.append([str(c["name"]) + " (checkpoint)", str(c["name"])])
+	return out
 
 
 # There are more sounds to choose from (pick = the one to take).
@@ -5777,6 +5830,9 @@ func _template_text(i: int) -> String:
 		return t.replace("\"Sound\"", template_sound.get_selected_metadata())
 	if t.begins_with("SOUND") and template_sound.get_selected_metadata() != null:
 		return "SOUND " + template_sound.get_selected_metadata()
+	if t.contains("\"Name\"") and template_name.get_selected_metadata() != null:
+		var at := t.rfind("\"Name\"")  # (of two, the second)
+		t = t.left(at) + "\"%s\"" % template_name.get_selected_metadata() + t.substr(at + 6)
 	if t.contains("AT x z") and trig_index >= 0 and not triggers[trig_index]["cells"].is_empty():
 		var c2: String = triggers[trig_index]["cells"].keys()[0]
 		var xz2 := c2.split(",")
@@ -5873,9 +5929,18 @@ func _select_trigger(i: int) -> void:
 	_refresh_trigger_ui()
 
 
+# WHEN player WITHIN 3 OF "Name" and WHEN scene STARTS go off without painted squares.
+static func _needs_no_zone(script: String) -> bool:
+	for l in script.to_upper().split("\n"):
+		if l.strip_edges().begins_with("WHEN"):
+			return l.contains(" WITHIN ") or l.contains(" BEYOND ") or l.contains(" STARTS")
+	return false
+
+
 func _trigger_title(i: int) -> String:
 	var t: Dictionary = triggers[i]
-	return "%s (%d sq)%s" % [t["name"] if t["name"] != "" else "?", t["cells"].size(), ", gone off" if trig_ran.has(t["id"]) else ""]
+	var zone := "no zone needed" if t["cells"].is_empty() and _needs_no_zone(str(t["script"])) else "%d sq" % t["cells"].size()
+	return "%s (%s)%s" % [t["name"] if t["name"] != "" else "?", zone, ", gone off" if trig_ran.has(t["id"]) else ""]
 
 
 func _refresh_trigger_ui() -> void:

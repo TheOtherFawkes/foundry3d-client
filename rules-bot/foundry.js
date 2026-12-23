@@ -272,6 +272,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       bn: t.actor?.name || "",
       model: typeof f.model === "string" ? f.model : "",
       lk: lookKey(t),
+      bh: typeof f.behave === "string" ? f.behave : "", // what it does by itself (behave.js)
       hp,
       maxHp: Number(t.actor?.system?.hp?.max ?? 0),
       // Actors without HP in this system (or with none set) never count as dead.
@@ -898,7 +899,7 @@ async function enemyPlace({ sceneId, list, types }) {
       actorLink: false,
       hidden: false,
       displayName: 20,
-      flags: { foundry3d: { enemy: true, unknown: (unknown[e.scene || ""] = (unknown[e.scene || ""] || 0) + 1), type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "", ...(e.spawned ? { spawned: true } : {}), ...(e.drawn ? { drawn: true } : {}) } },
+      flags: { foundry3d: { enemy: true, unknown: (unknown[e.scene || ""] = (unknown[e.scene || ""] || 0) + 1), type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "", ...(e.behave ? { behave: e.behave } : {}), ...(e.spawned ? { spawned: true } : {}), ...(e.drawn ? { drawn: true } : {}) } },
     });
     // Attitude the GM picked (else the actor's own token setting). Any actor may
     // be placed, a player's character too: the token is an unlinked copy.
@@ -958,6 +959,13 @@ async function enemyMove({ sceneId, id, x, z, rot, y }) {
     ...(Number.isFinite(y) ? { elevation: Math.round(y * (scene.grid.distance || 1) * 100) / 100 } : {}),
   });
   return t.flags.foundry3d.scene || ""; // the 3D scene it belongs to
+}
+
+// What creatures do by themselves (behave.js), as JSON.
+async function behaveSet({ sceneId, list }) {
+  const scene = game.scenes.get(sceneId);
+  const updates = list.filter(({ id }) => scene.tokens.get(id)?.flags?.foundry3d?.enemy).map(({ id, behave }) => ({ _id: id, "flags.foundry3d.behave": behave }));
+  if (updates.length) await scene.updateEmbeddedDocuments("Token", updates);
 }
 
 // Several creatures in one write. Returns the ids of those that no longer exist.
@@ -2350,6 +2358,7 @@ module.exports = {
   enemyPlace,
   kindActors,
   enemyMove,
+  behaveSet,
   startNames,
   showNames,
   enemiesMove,

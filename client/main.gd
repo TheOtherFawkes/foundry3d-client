@@ -13,6 +13,7 @@ const DmMode := preload("res://dm_mode.gd")
 const SceneView := preload("res://scene_view.gd")
 const Avatar := preload("res://avatar.gd")
 const Pathfind := preload("res://pathfind.gd")
+const Roam := preload("res://roam.gd")
 const Effects := preload("res://effects.gd")
 const Hud := preload("res://hud.gd")
 const Sheet := preload("res://sheet.gd")
@@ -1354,7 +1355,7 @@ func _on_module_message(msg: Dictionary) -> void:
 					_send_path(true)
 				death.set_down(msg.get("down"), fresh)
 				_update_camera()
-		"npc-created", "enemy-placed", "char-owners":
+		"npc-created", "enemy-placed", "char-owners", "behaviours":
 			if is_dm:
 				dm.on_message(msg)
 		"away-notice":
@@ -3214,18 +3215,39 @@ func _move_enemy(en: Dictionary, delta: float) -> void:
 	node.set_motion(speed, false, delta)
 
 
-# A script moves a creature (MOVE, PATROL): the rules bot asks a screen that shows
-# the scene for the way, from where the creature is now.
+# Creatures that move by themselves: the rules bot asks a screen that shows the scene for
+# their ways, from where they are now. Worked out a few milliseconds per picture.
 func _answer_route(msg: Dictionary) -> void:
-	var id := str(msg.get("id", ""))
+	var out: Array = []
 	var pf := Pathfind.new(view)
-	var ok := await pf.ready(get_tree())
-	if not ok or not enemies.has(id) or enemies[id]["dead"]:
-		_send({"type": "route", "req": msg.get("req"), "dead": enemies.has(id) and enemies[id]["dead"]})
-		return
-	var from: Vector3 = (enemies[id]["node"] as Node3D).position
-	var way := pf.find(from, Vector3(float(msg.get("x", 0.0)), from.y, float(msg.get("z", 0.0))))
-	_send({"type": "route", "req": msg.get("req"), "start": Pathfind.to_list([from])[0], "points": Pathfind.to_list(way["points"])})
+	var here = view
+	if await pf.ready(get_tree()) and here == view and msg.get("list") is Array:
+		var began := Time.get_ticks_usec()
+		for ask in msg["list"]:
+			var id := str(ask.get("id", ""))
+			if not enemies.has(id) or enemies[id]["dead"]:
+				out.append({"id": id, "dead": true})
+				continue
+			var from: Vector3 = (enemies[id]["node"] as Node3D).position
+			var way := Roam.answer(pf, view, from, ask, _creatures_near(pf, id))
+			way["id"] = id
+			way["start"] = Pathfind.to_list([from])[0]
+			way["points"] = Pathfind.to_list(way["points"])
+			out.append(way)
+			if Time.get_ticks_usec() - began > 4000:
+				await get_tree().process_frame
+				began = Time.get_ticks_usec()
+	_send({"type": "route", "req": msg.get("req"), "list": out})
+
+
+# Where the other living creatures stand or are going (Vector2 -> level).
+func _creatures_near(pf: Pathfind, but: String) -> Dictionary:
+	var out := {}
+	for id in enemies:
+		if id != but and not enemies[id]["dead"]:
+			var t: Vector3 = enemies[id]["target"]
+			out[Vector2(t.x, t.z)] = pf._level_at(Vector3(t.x, float(enemies[id].get("elev", 0.0)), t.z))
+	return out
 
 
 # A script or macro asks whether a character is inside: only the clients know the roofs.

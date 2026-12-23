@@ -495,6 +495,11 @@ func _from_map(m: Vector2) -> Vector3:
 	return _place(m - Vector2(i * _gap, 0), _levels[i])
 
 
+# The nearest place to q on level k where a body can stand.
+func nearest(q: Vector3, k: float) -> Vector3:
+	return _from_map(NavigationServer2D.map_get_closest_point(_map, _on_map(q, k)))
+
+
 # The way from one place to another:
 #   points   what to walk along (Vector3, without the start); stairs and floors at their height
 #   length   how far that is on the ground
