@@ -1,4 +1,5 @@
 Bottom line | Button | Click through walls | (often)
+Bottom line | Button | Grid | (often)
 Bottom line | Button | Hide above | (often)
 Bottom line | Button | Icons | (often)
 Bottom line | Button | Players' light | (often)
@@ -159,6 +160,7 @@ Tool settings | CheckBox | Dress it after placing | Play, tool Creature
 Tool settings | CheckBox | Keep shape | Scene, tool Stickers
 Tool settings | CheckBox | Locked | Scene, tool Doors / Windows
 Tool settings | CheckBox | Scatter | Scene, tool Objects; Scene, tool Objects with Scatter
+Tool settings | CheckBox | Show roofs | Scene, tool Roof
 Tool settings | ColorPickerButton | Colour | Scene, tool Light
 Tool settings | ColorPickerButton | Colours the picture. White = unchanged. | Scene, tool Stickers
 Tool settings | ColorPickerButton | Tint: colours the picture. White = unchanged. | Scene, tool Surfaces

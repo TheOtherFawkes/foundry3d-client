@@ -731,3 +731,12 @@ Build order (set 2026-12-12; one step per build):
 - Hidden = no dice, total, target number or outcome for players (`whatIsSeen`, `sendWaiting`); hit, damage and HP still show. The one who rolls reads "Only the GM sees this roll."
 - Client: `client/roll_log.gd` (see `docs/map.md`); new rolls stand top right for the player, top centre for the GM. Words for the log come from the rules module (`systems/README.md`, "The dice log").
 - Morale rolls used to be whispered; now they follow the switch like all others.
+
+### Gizmo for everything, build grid, storeys that meet (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Gizmo:** on whatever Select picks. Objects, lights, sounds and stickers as before; the rest shares one stand-in (`dm_gizmo.gd`, "built"), written back through `dm_builder.gd _move_by`, which always starts from the snapshot (`_take_snapshot`). Doors and windows only slide along their wall; effects, floor squares and roofs move by whole squares and never overwrite one that doesn't move; what is built turns by 90°. Doors, windows and wall pieces go with their wall on its own level. A new thing Select can pick needs its lines in `_take_snapshot`, `_move_by` and `dm_gizmo.gd _allow`.
+- `addons/gizmo3d/gizmo3D.gd` is changed for this in one place (marked): a plane square shows only when both its axes are on.
+- **View switches** are in the View menu too, Show roofs also in the Roof tool: the owner wants these twice.
+- **Grid:** `client/build_grid.gd`, Scene mode, setting `show_gm_grid`.
+- **Storeys:** one step up = the wall height, no 0.5 m between (`step_level`, `_storey`); an existing floor within 0.55 m is taken instead, for older scenes. The Generator still leaves 0.5 m.
+- **Foundations** only under the lowest storey on terrain (`scene_view.gd _upstairs`); an upper one used to get one too, painted with the room's plain wall texture, which kit walls never show.

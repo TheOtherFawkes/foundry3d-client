@@ -201,6 +201,14 @@ func _build_tool_parts() -> void:
 	dm.floor_mode_list = _options(_row(parts["floor"], "A click"), ["Tile (squares)", "Fill a walled area", "Fill empty ground (drag a box)"])
 	dm.floor_mode_list.tooltip_text = "Squares: lay floor squares with the brush.\nFill a walled area: click inside walls to floor all of it.\nFill empty ground: drag a box; ground (e.g. grass) goes only where there is no floor yet.\nRight click removes the top filled area under the mouse."
 	dm.floor_mode_list.item_selected.connect(func(_i): dm._set_tool("floor"))
+	var roofs := CheckBox.new()
+	roofs.text = "Show roofs"
+	roofs.tooltip_text = dm.roofs_button.tooltip_text + " The same switch as Roofs at the bottom of the screen and in the View menu."
+	roofs.focus_mode = Control.FOCUS_NONE
+	roofs.button_pressed = dm.roofs_button.button_pressed
+	roofs.toggled.connect(func(on: bool): dm.roofs_button.button_pressed = on)
+	dm.roofs_button.toggled.connect(func(on: bool): roofs.set_pressed_no_signal(on))
+	parts["roof"].add_child(roofs)
 	row = _row(parts["terrain"], "Radius (m)")
 	terrain_radius = _spin(row, 0.01, 30.0, 0.5, 3.0)
 	terrain_radius.tooltip_text = "How far the Terrain brush reaches from the mouse, in metres."
@@ -283,7 +291,7 @@ func _build_select_part(box: VBoxContainer) -> void:
 	space_button.text = "Object axes"
 	space_button.toggle_mode = true
 	space_button.focus_mode = Control.FOCUS_NONE
-	_KeyText.bind_text(space_button, "tooltip_text", "On: the gizmo's arrows and rings follow the picked object's own turn. Off: the world's axes. With several things picked the gizmo always uses the world's. {gizmo_space} switches.")
+	_KeyText.bind_text(space_button, "tooltip_text", "On: the gizmo's arrows and rings follow the picked thing's own turn (a wall: along it). Off: the world's axes. With several things picked the gizmo always uses the world's. {gizmo_space} switches.")
 	space_button.toggled.connect(func(on: bool):
 		if dm.gizmo != null:
 			dm.gizmo.set_local(on))
@@ -624,15 +632,47 @@ func _set_level() -> void:
 	dm._status("Building on level %.1f m." % level_spin.value)
 
 
-# PgUp / PgDn (dm_mode._scene_keys): one storey up (dir 1) or down (-1). A
-# storey is the wall height plus 0.5 m, the gap the generator leaves between
-# levels; the level box rounds it to its 0.5 m marks.
+# PgUp / PgDn (dm_mode._scene_keys): one storey up (dir 1) or down (-1). A storey is
+# as high as the walls, so the next floor lies on top of them. Where the scene has a
+# floor up to 0.55 m from there (the generator and older scenes leave 0.5 m between
+# storeys), it goes to that floor.
 func step_level(dir: int) -> void:
-	var to := clampf(level_spin.value + dir * (height_spin.value + 0.5), 0.0, SceneView.MAX_LEVEL)
+	var now: float = level_spin.value
+	var to := clampf(now + dir * _storey(now, dir), 0.0, SceneView.MAX_LEVEL)
+	var near := 0.551
+	var aim := to
+	for list in [view.rooms, view.lines, view.grounds]:
+		for it in list:
+			var y := float(it["y"])
+			if (y - now) * dir > 0.01 and absf(y - aim) < near:
+				near = absf(y - aim)
+				to = y
 	if is_equal_approx(to, level_spin.value):
 		dm._status("Already on the %s level." % ("highest" if dir > 0 else "lowest"))
 		return
 	level_spin.value = to
+
+
+# How high the storey above height y (dir 1) or the one below it (-1) is: the walls of its
+# room nearest to the middle of the view, else (no room there) the wall height for new rooms.
+func _storey(y: float, dir: int) -> float:
+	var at := Vector2(dm.focus.x, dm.focus.z)
+	var best := INF
+	var out: float = height_spin.value
+	for rm in view.rooms:
+		var top := float(rm["y"]) + float(rm["h"])
+		if rm["cut"] or (absf(float(rm["y"]) - y) > 0.01 if dir > 0 else absf(top - y) > 0.551):
+			continue
+		var pts: PackedVector2Array = rm["pts"]
+		var d := 0.0
+		if not Geometry2D.is_point_in_polygon(at, pts):
+			d = INF
+			for e in pts.size():
+				d = minf(d, Geometry2D.get_closest_point_to_segment(at, pts[e], pts[(e + 1) % pts.size()]).distance_to(at))
+		if d < best:
+			best = d
+			out = rm["h"] if dir > 0 else y - float(rm["y"])
+	return out
 
 
 func _head(parent: Node, t: String) -> Label:
@@ -806,7 +846,7 @@ func help_text(tool: String) -> String:
 		"terrain":
 			return _KeyText.fmt("Hold left: raise the ground under the brush. Hold right: lower it. Works on level 0; the first stroke makes terrain under the whole scene. {undo} undoes a stroke.")
 		"select":
-			return _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs, sticker or effect ({select_add} adds). A sticker slides over whatever surface you drag it to; Shift+wheel resizes it. Drag on empty ground: box. Drag: move (hold {no_snap}: no snapping). Picked objects, lights and sounds get a gizmo: its arrows and squares move them, its rings turn them, snapped (hold {no_snap}: free); {gizmo_space}: the object's own axes or the world's; {free_place}: Free place (off: moved objects re-stick to the surface toward them). {rotate} / {rotate_back}: turn 90° either way; Ctrl+wheel: turn picked objects, lights and sounds 15°. {delete}: delete. {group}: group. {select_all}: everything on this level. {copy} / {paste}: copy, paste at the mouse. {duplicate}: duplicate.")
+			return _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs, sticker or effect ({select_add} adds). A sticker slides over whatever surface you drag it to; Shift+wheel resizes it. Drag on empty ground: box. Drag: move (hold {no_snap}: no snapping). What is picked gets a gizmo: its arrows and squares move it, its rings turn it, snapped (hold {no_snap}: free). Doors and windows slide along their wall. {gizmo_space}: the thing's own axes or the world's; {free_place}: Free place (off: moved objects re-stick to the surface toward them). {rotate} / {rotate_back}: turn 90° either way; Ctrl+wheel: turn picked objects, lights and sounds 15°. {delete}: delete. {group}: group. {select_all}: everything on this level. {copy} / {paste}: copy, paste at the mouse. {duplicate}: duplicate.")
 		"paint":
 			return _KeyText.fmt("Pick a texture in the Library, then click or drag over walls, floors, roofs and objects. Right click copies the texture under the mouse. Alt+click paints the whole wall, {paint_room}+click the whole room.")
 		"stickers":
@@ -1100,8 +1140,11 @@ func _has(r: Dictionary) -> bool:
 # The selection entry for a part of view.wall_parts: its whole wall section.
 func _seg_entry(wp: Dictionary) -> Dictionary:
 	var edge: Array = wp["edge"] if wp.has("edge") else [wp["a"], wp["b"], wp["y"]]
-	return {"t": "seg", "i": "%.2f,%.2f,%.2f,%.2f,%.2f" % [edge[0].x, edge[0].y, edge[1].x, edge[1].y, float(edge[2])],
-			"edge": edge, "owner": wp["owner"]}
+	return {"t": "seg", "i": _seg_id(edge), "edge": edge, "owner": wp["owner"]}
+
+
+static func _seg_id(edge: Array) -> String:
+	return "%.2f,%.2f,%.2f,%.2f,%.2f" % [edge[0].x, edge[0].y, edge[1].x, edge[1].y, float(edge[2])]
 
 
 # Ground lines [[from, to], ...] around a window, checkpoint, spawn point, trigger zone or floor.
@@ -1163,6 +1206,8 @@ func _seg_edge(r: Dictionary) -> Dictionary:
 	var e0: Vector2 = r["edge"][0]
 	var e1: Vector2 = r["edge"][1]
 	for ri in view.rooms.size():
+		if absf(float(view.rooms[ri]["y"]) - float(r["edge"][2])) > 0.01:
+			continue  # a room above or below with the same outline
 		var pts: PackedVector2Array = view.rooms[ri]["pts"]
 		for e in pts.size():
 			var a := pts[e]
@@ -1349,29 +1394,23 @@ func _select_release(_p: Vector3) -> void:
 	dm._status("%d selected." % sel.size())
 
 
-# Copies of every point that moves, so a drag always starts from the original.
-func _take_snapshot() -> void:
+# Copies of everything that moves, so a drag always starts from the original.
+# `only`: the entries that move (the gizmo moves objects, lights and sounds itself).
+func _take_snapshot(only = null) -> void:
 	_validate()
-	last_d = Vector2(INF, INF)
-	move_snap = {"rooms": {}, "lines": {}, "props": {}, "doors": {}, "fx": {}, "ramps": {}}
-	# Doors on the walls that move go with them.
-	for di in view.doors.size():
-		var d: Vector2 = view.doors[di]
-		for r in sel.map(_mover):
-			if not r.is_empty() and _door_on(r, d):
-				move_snap["doors"][di] = [d, r]
-				break
+	var list: Array = sel if only == null else only
+	last_move = []
+	move_snap = {"walls": {}, "props": {}, "fx": {}, "ramps": {}, "stickers": [], "movers": list.map(_mover),
+			"segs": [], "doors": [], "windows": [], "effects": [], "floors": [], "grounds": [], "marks": []}
 	# Stickers on them go along too; one on an object goes with that object.
-	move_snap["stickers"] = []
-	for r in sel.map(_mover):
+	for r in move_snap["movers"]:
 		if r.is_empty():
 			continue
 		var going: Array = [view.stickers[r["i"]]] if r["t"] == "sticker" else dm.stickers_ui.on_built(r)
 		for s in going:
 			if not move_snap["stickers"].any(func(x): return is_same(x[0], s)):
-				move_snap["stickers"].append([s, {"p": s["p"], "n": s["n"], "r": s["r"]}])
-	move_snap["movers"] = sel.map(_mover)  # worked out once: a moved wall no longer matches its old edge
-	for r in move_snap["movers"]:
+				move_snap["stickers"].append([s, {"p": s["p"], "n": s["n"], "r": s["r"]}, r["t"] == "edge"])
+	for r in move_snap["movers"]:  # (worked out once: a moved wall no longer matches its old edge)
 		if r.is_empty():
 			continue
 		match r["t"]:
@@ -1379,42 +1418,150 @@ func _take_snapshot() -> void:
 				var e: Dictionary = (view.lights if r["t"] == "light" else view.sounds)[r["i"]]
 				move_snap["fx"][r["t"] + str(r["i"])] = Vector2(e["x"], e["z"])
 			"ramp":
-				move_snap["ramps"][r["i"]] = [view.ramps[r["i"]]["a"], view.ramps[r["i"]]["b"]]
-			"room", "edge":
-				move_snap["rooms"][r["i"]] = PackedVector2Array(view.rooms[r["i"]]["pts"])
-			"line", "end":
-				move_snap["lines"][r["i"]] = [view.lines[r["i"]]["a"], view.lines[r["i"]]["b"]]
+				var m: Dictionary = view.ramps[r["i"]]
+				move_snap["ramps"][r["i"]] = [m["a"], m["b"], float(m["y0"]), float(m["y1"])]
+			"room", "edge", "line", "end":
+				var w := _wall_snap(r)
+				if r["t"] in ["room", "line"]:
+					w["all"] = true
+				else:  # the corners this wall or end moves
+					w["corners"][int(r["e"])] = true
+					if r["t"] == "edge":
+						w["corners"][(int(r["e"]) + 1) % (w["pts"] as PackedVector2Array).size()] = true
 			"prop":
 				var o: Dictionary = view.props[r["i"]]
 				move_snap["props"][r["i"]] = [Vector2(o["x"], o["z"]), float(o["rot"])]
-
-
-# Moves (and turns by `turn` around `pivot`) the selection from the snapshot.
-var last_d := Vector2(INF, INF)
-
-
-# True when door point d sits on an edge of what r selects.
-func _door_on(r: Dictionary, d: Vector2) -> bool:
-	match r["t"]:
-		"room", "edge":
-			var pts: PackedVector2Array = view.rooms[r["i"]]["pts"]
-			for e in pts.size():
-				if r["t"] == "edge" and e != int(r["e"]):
+	# What sits on those walls goes with them.
+	var taken := {}  # doors and windows that go with a wall
+	for w in move_snap["walls"].values():
+		for i in view.doors.size():
+			_hang(w, "door", i, [view.doors[i]], float(view.door_info[i]["y"]), 0.35, taken)
+		for i in view.windows.size():
+			_hang(w, "window", i, [view.windows[i]["p"]], float(view.windows[i]["y"]), 0.35, taken)
+		for i in view.pieces.size():
+			_hang(w, "piece", i, [view.pieces[i]["a"], view.pieces[i]["b"]], float(view.pieces[i]["y"]), 0.05, taken)
+	for r in list:
+		match r["t"]:
+			"seg":  # a picked wall section stays picked where it goes
+				for w in move_snap["walls"].values():
+					var on := _spots(w, [r["edge"][0], r["edge"][1]], float(r["edge"][2]), 0.05)
+					if not on.is_empty():
+						move_snap["segs"].append([r, w, on])
+						break
+			"door", "window":
+				if taken.has(r["t"] + str(r["i"])):
 					continue
-				if Geometry2D.get_closest_point_to_segment(d, pts[e], pts[(e + 1) % pts.size()]).distance_to(d) < 0.35:
-					return true
-		"line":
-			return Geometry2D.get_closest_point_to_segment(d, view.lines[r["i"]]["a"], view.lines[r["i"]]["b"]).distance_to(d) < 0.35
-	return false
+				var q: Vector2 = view.doors[r["i"]] if r["t"] == "door" else view.windows[r["i"]]["p"]
+				var y := float(view.door_info[r["i"]]["y"] if r["t"] == "door" else view.windows[r["i"]]["y"])
+				var wall := wall_under(q, y)
+				if not wall.is_empty():
+					move_snap[r["t"] + "s"].append([r["i"], q, y, wall])
+			"effect":
+				var e: Dictionary = view.effects[r["i"]]
+				move_snap["effects"].append([r, str(r["i"]), Vector2(e["x"], e["z"]), float(e["rot"])])
+			"floor":
+				var f: Dictionary = view.floors[r["i"]]
+				move_snap["floors"].append([r, str(r["i"]), Vector2(f["x"], f["z"])])
+			"ground":
+				var g: Dictionary = view.grounds[r["i"]]
+				move_snap["grounds"].append([g, g["outer"], g["holes"], float(g["y"])])
+			"checkpoint":
+				var c: Dictionary = dm.checkpoints[r["i"]]
+				move_snap["marks"].append(["checkpoint", c, Vector2(c["x"], c["z"]), float(c["y"])])
+			"spawn":
+				move_snap["marks"].append(["spawn", null, Vector2(view.spawn.x, view.spawn.z), view.spawn.y])
+			"zone":
+				move_snap["marks"].append(["zone", dm.triggers[r["i"]], (dm.triggers[r["i"]]["cells"] as Dictionary).keys(), 0.0])
 
 
-func _move_by(d: Vector2, turn: float, pivot: Vector2) -> void:
-	if turn == 0.0 and d == last_d:
+# The snapshot of the room or line wall r is (a part of).
+func _wall_snap(r: Dictionary) -> Dictionary:
+	var room: bool = r["t"] in ["room", "edge"]
+	var key := ("room" if room else "line") + str(r["i"])
+	if not move_snap["walls"].has(key):
+		var it: Dictionary = (view.rooms if room else view.lines)[r["i"]]
+		move_snap["walls"][key] = {"it": it, "room": room, "y": float(it["y"]), "all": false, "corners": {}, "on": [],
+				"pts": PackedVector2Array(it["pts"]) if room else PackedVector2Array([it["a"], it["b"]])}
+	return move_snap["walls"][key]
+
+
+# Where points on a snapshot's wall are: [side, part of the way along it, how far off it] each, all
+# on one side; [] = they aren't on it.
+func _spots(w: Dictionary, points: Array, y: float, reach: float) -> Array:
+	if absf(y - float(w["y"])) > 0.01:
+		return []
+	var pts: PackedVector2Array = w["pts"]
+	for e in (pts.size() if w["room"] else 1):
+		var a := pts[e]
+		var b := pts[(e + 1) % pts.size()]
+		if a.distance_to(b) < 0.001 or not points.all(func(q): return Geometry2D.get_closest_point_to_segment(q, a, b).distance_to(q) < reach):
+			continue
+		return points.map(func(q):
+			var at := Geometry2D.get_closest_point_to_segment(q, a, b)
+			return [e, a.distance_to(at) / a.distance_to(b), q - at])
+	return []
+
+
+func _hang(w: Dictionary, what: String, i: int, points: Array, y: float, reach: float, taken: Dictionary) -> void:
+	var key := what + str(i)
+	if taken.has(key):
+		return  # on a wall two moving rooms share
+	var on := _spots(w, points, y, reach)
+	if not on.is_empty():
+		taken[key] = true
+		w["on"].append([what, i, on])
+
+
+# The merged wall (or line wall) nearest to q that stands at height y: [end, end], or [].
+func wall_under(q: Vector2, y: float) -> Array:
+	var edges: Array = []
+	for sh in view.shapes_at(y):
+		for ring in [sh["outer"]] + sh["holes"]:
+			for i in ring.size():
+				edges.append([ring[i], ring[(i + 1) % ring.size()]])
+	for l in view.lines:
+		if absf(float(l["y"]) - y) < 0.01:
+			edges.append([l["a"], l["b"]])
+	var out: Array = []
+	var best := 0.4
+	for e in edges:
+		var d := Geometry2D.get_closest_point_to_segment(q, e[0], e[1]).distance_to(q)
+		if d < best:
+			best = d
+			out = e
+	return out
+
+
+var last_move: Array = []      # [d, turn, lift] of the last _move_by
+
+
+# Moves the selection from the snapshot: by d, turned by `turn` around `pivot`, raised by `lift`.
+func _move_by(d: Vector2, turn: float, pivot: Vector2, lift := 0.0) -> void:
+	if last_move == [d, turn, lift]:
 		return  # same snapped spot as the last mouse move
-	last_d = d
+	last_move = [d, turn, lift]
 	var tf := func(q: Vector2) -> Vector2:
 		return Rooms.snap((q - pivot).rotated(turn) + pivot + d if turn != 0.0 else q + d)
+	# Nothing goes below 0; what is lowest decides for all, so they keep their distances.
+	for w in move_snap.get("walls", {}).values():
+		if w["all"]:
+			lift = maxf(lift, -float(w["y"]))
+	for m in move_snap.get("ramps", {}).values():
+		lift = maxf(lift, -minf(m[2], m[3]))
+	for g in move_snap.get("grounds", []):
+		lift = maxf(lift, -float(g[3]))
+	for m in move_snap.get("marks", []):
+		if m[0] != "zone":
+			lift = maxf(lift, -float(m[3]))
+	var up := func(y: float) -> float: return maxf(0.0, snappedf(y + lift, 0.01)) if lift != 0.0 else y
 	var changed := false
+	for w in move_snap.get("walls", {}).values():
+		_move_wall(w, tf, d if turn == 0.0 else Vector2.ZERO, up)
+		changed = true
+	for x in move_snap.get("segs", []):
+		var q := _spots_now(x[1], x[2])
+		x[0]["edge"] = [q[0], q[1], float(x[1]["it"]["y"])]
+		x[0]["i"] = _seg_id(x[0]["edge"])
 	for r in move_snap.get("movers", []):
 		if r.is_empty():
 			continue
@@ -1429,36 +1576,11 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2) -> void:
 					view.fx.dirty = true
 			"ramp":
 				var src: Array = move_snap["ramps"][r["i"]]
-				view.ramps[r["i"]]["a"] = tf.call(src[0])
-				view.ramps[r["i"]]["b"] = tf.call(src[1])
-				changed = true
-			"room":
-				var src: PackedVector2Array = move_snap["rooms"][r["i"]]
-				var pts := PackedVector2Array()
-				for q in src:
-					pts.append(tf.call(q))
-				view.rooms[r["i"]]["pts"] = pts
-				changed = true
-			"edge":
-				var src: PackedVector2Array = move_snap["rooms"][r["i"]]
-				var pts := PackedVector2Array(src)
-				var e: int = r["e"]
-				pts[e] = Rooms.snap(src[e] + d)
-				pts[(e + 1) % pts.size()] = Rooms.snap(src[(e + 1) % src.size()] + d)
-				if Rooms.area(pts) >= 0.05 and not Geometry2D.triangulate_polygon(pts).is_empty():
-					view.rooms[r["i"]]["pts"] = pts
-				changed = true
-			"line":
-				var src: Array = move_snap["lines"][r["i"]]
-				view.lines[r["i"]]["a"] = tf.call(src[0])
-				view.lines[r["i"]]["b"] = tf.call(src[1])
-				changed = true
-			"end":
-				var src: Array = move_snap["lines"][r["i"]]
-				var k: int = r["e"]
-				var moved: Vector2 = Rooms.snap(src[k] + d)
-				if moved.distance_to(src[1 - k]) >= 0.25:
-					view.lines[r["i"]]["a" if k == 0 else "b"] = moved
+				var m: Dictionary = view.ramps[r["i"]]
+				m["a"] = tf.call(src[0])
+				m["b"] = tf.call(src[1])
+				m["y0"] = up.call(src[2])
+				m["y1"] = up.call(src[3])
 				changed = true
 			"prop":
 				var src: Array = move_snap["props"][r["i"]]
@@ -1466,22 +1588,177 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2) -> void:
 				view.move_prop(r["i"], to.x, to.y)
 				if turn != 0.0:
 					view.turn_prop(r["i"], float(src[1]) - turn)
-	for di in move_snap.get("doors", {}):
-		if di < view.doors.size():
-			var entry: Array = move_snap["doors"][di]
-			view.doors[di] = tf.call(entry[0]) if entry[1]["t"] != "edge" else Rooms.snap(entry[0] + d)
+	if turn == 0.0 and _slide_openings(d):
+		changed = true
+	for g in move_snap.get("grounds", []):
+		g[0]["outer"] = PackedVector2Array(Array(g[1]).map(tf))
+		g[0]["holes"] = (g[2] as Array).map(func(h): return PackedVector2Array(Array(h).map(tf)))
+		g[0]["y"] = up.call(g[3])
+		changed = true
+	_move_squares(tf, turn)
+	_move_marks(tf, turn, pivot, d, up)
 	var on_own := only_stickers()
 	for x in move_snap.get("stickers", []):
 		if on_own:
 			x[0]["r"] = wrapf(float(x[1]["r"]) - turn, -PI, PI)  # on its surface, clockwise as objects
 			view.sticker_fx.redo(x[0])
-		elif int(x[0]["u"]) == 0:
+		elif int(x[0]["u"]) == 0 and not (x[2] and turn != 0.0):  # (one side of a room doesn't turn or rise)
 			var spin := Basis(Vector3.UP, -turn)
 			var mid := Vector3(pivot.x, 0, pivot.y)
-			view.sticker_fx.carry(x[0], x[1], Transform3D(spin, mid + Vector3(d.x, 0, d.y) - spin * mid))
+			view.sticker_fx.carry(x[0], x[1], Transform3D(spin, mid + Vector3(d.x, 0.0 if x[2] else lift, d.y) - spin * mid))
 	if changed:
 		view.request_rebuild()
 	_show_marks()
+
+
+# A room or line wall: all of it, or only some corners (by d); then what sits on it.
+func _move_wall(w: Dictionary, tf: Callable, d: Vector2, up: Callable) -> void:
+	var it: Dictionary = w["it"]
+	var to: PackedVector2Array = (w["pts"] as PackedVector2Array).duplicate()
+	for k in to.size():
+		if w["all"]:
+			to[k] = tf.call(to[k])
+		elif w["corners"].has(k):
+			to[k] = Rooms.snap(to[k] + d)
+	if w["all"]:
+		it["y"] = up.call(w["y"])
+	if w["room"]:
+		if w["all"] or (Rooms.area(to) >= 0.05 and not Geometry2D.triangulate_polygon(to).is_empty()):
+			it["pts"] = to
+	elif w["all"] or to[0].distance_to(to[1]) >= 0.25:
+		it["a"] = to[0]
+		it["b"] = to[1]
+	for x in w["on"]:
+		var q := _spots_now(w, x[2])
+		var i: int = x[1]
+		match x[0]:
+			"door":
+				if i < view.doors.size():
+					view.doors[i] = q[0]
+					view.door_info[i]["y"] = it["y"]
+			"window":
+				if i < view.windows.size():
+					view.windows[i]["p"] = q[0]
+					view.windows[i]["y"] = it["y"]
+			"piece":
+				if i < view.pieces.size():
+					view.pieces[i]["a"] = q[0]
+					view.pieces[i]["b"] = q[1]
+					view.pieces[i]["y"] = it["y"]
+
+
+# Where _spots' points are now that the wall has moved.
+func _spots_now(w: Dictionary, on: Array) -> Array:
+	var now: PackedVector2Array = w["it"]["pts"] if w["room"] else PackedVector2Array([w["it"]["a"], w["it"]["b"]])
+	var was: PackedVector2Array = w["pts"]
+	return on.map(func(s):
+		var e: int = s[0]
+		var n := (e + 1) % now.size()
+		var turned := (was[n] - was[e]).angle_to(now[n] - now[e])
+		return Rooms.snap(now[e].lerp(now[n], s[1]) + (s[2] as Vector2).rotated(turned)))
+
+
+# Doors and windows picked by themselves slide along their wall. True if one did.
+func _slide_openings(d: Vector2) -> bool:
+	var any := false
+	for x in move_snap.get("doors", []):
+		if x[0] >= view.doors.size():
+			continue
+		var y: float = x[2]
+		var q = Rooms.snap(Geometry2D.get_closest_point_to_segment(x[1] + d, x[3][0], x[3][1])) if d != Vector2.ZERO else x[1]
+		if str(view.door_info[x[0]]["k"]) != "gap":
+			q = view._door_spot(q, y)  # clear of the corners
+		if q == null or range(view.doors.size()).any(func(i): return i != x[0] and absf(float(view.door_info[i]["y"]) - y) < 0.01 and view.doors[i].distance_to(q) < 0.5):
+			continue  # another door is there: it stays at the last free place
+		view.doors[x[0]] = q
+		any = true
+	for x in move_snap.get("windows", []):
+		if x[0] >= view.windows.size():
+			continue
+		var q: Vector2 = Geometry2D.get_closest_point_to_segment(x[1] + d, x[3][0], x[3][1])
+		q = view._kit_section_mid(x[3][0], x[3][1], q, x[2]) if d != Vector2.ZERO else x[1]
+		if range(view.windows.size()).any(func(i): return i != x[0] and absf(float(view.windows[i]["y"]) - float(x[2])) < 0.01 \
+				and view.windows[i]["p"].distance_to(q) < Models.KIT_W_M * 0.45):
+			continue  # one window per section
+		view.windows[x[0]]["p"] = q
+		any = true
+	return any
+
+
+# The square at q (the same way round for halves on both sides of 0).
+static func _square(q: Vector2) -> Vector2i:
+	return Vector2i(floori(q.x + 0.501), floori(q.y + 0.501))
+
+
+# Effects and floor squares sit on whole squares. A place that is taken by something that
+# doesn't move is skipped: they stay at the last free one, so nothing is lost on the way.
+func _move_squares(tf: Callable, turn: float) -> void:
+	for what in ["effects", "floors"]:
+		var list: Array = move_snap.get(what, [])
+		if list.is_empty():
+			continue
+		var all: Dictionary = view.effects if what == "effects" else view.floors
+		var to := {}    # key now -> [square, key then, the snapshot entry]
+		var goes := {}  # the keys then
+		for x in list:
+			var c := _square(tf.call(x[2]))
+			var key := SceneView.floor_key(c.x, c.y)
+			if what == "effects":
+				key = SceneView.effect_key(c.x, c.y, all[x[1]]["kind"])
+			to[x[1]] = [c, key, x]
+			goes[key] = true
+		if goes.size() < to.size() or goes.keys().any(func(k): return all.has(k) and not to.has(k)):
+			continue
+		for map in ([all] if what == "effects" else [all, view.roofs]):  # a square's roof goes along
+			if is_same(map, view.roofs) and goes.keys().any(func(k): return map.has(k) and not to.has(k)):
+				continue
+			var was: Dictionary = map.duplicate()
+			map.clear()
+			for k in was:  # the order stays
+				var e: Dictionary = was[k]
+				if to.has(k):
+					var c: Vector2i = to[k][0]
+					e["x"] = c.x
+					e["z"] = c.y
+					(e["node"] as Node3D).position.x = c.x
+					(e["node"] as Node3D).position.z = c.y
+					if what == "effects":
+						e["rot"] = wrapf(float(to[k][2][3]) - turn, -PI, PI)
+						(e["node"] as Node3D).rotation.y = e["rot"]
+				map[to[k][1] if to.has(k) else k] = e
+		for k in to:
+			var x: Array = to[k][2]
+			x[1] = to[k][1]
+			x[0]["i"] = x[1]
+		if what == "floors":
+			view.sticker_fx.surfaces_moved()
+
+
+# Checkpoints, the spawn point and trigger zones (whole squares; zones turn by 90° only).
+func _move_marks(tf: Callable, turn: float, pivot: Vector2, d: Vector2, up: Callable) -> void:
+	var list: Array = move_snap.get("marks", [])
+	if list.is_empty():
+		return
+	for m in list:
+		match m[0]:
+			"checkpoint":
+				var c := _square(tf.call(m[2]))
+				var y: float = up.call(m[3])
+				if not dm.checkpoints.any(func(o): return not is_same(o, m[1]) and int(o["x"]) == c.x and int(o["z"]) == c.y and absf(float(o["y"]) - y) < 0.01):
+					m[1]["x"] = c.x
+					m[1]["z"] = c.y
+					m[1]["y"] = y
+			"spawn":
+				var q: Vector2 = tf.call(m[2])
+				view.spawn = Vector3(q.x, up.call(m[3]), q.y)
+			"zone":
+				var quarter := roundf(turn / (PI / 2.0)) * PI / 2.0
+				var cells := {}
+				for key in m[2]:
+					var c := _square((Vector2(int(str(key).get_slice(",", 0)), int(str(key).get_slice(",", 1))) - pivot).rotated(quarter) + pivot + d)
+					cells["%d,%d" % [c.x, c.y]] = true
+				m[1]["cells"] = cells
+	dm._refresh_trigger_ui()
 
 
 func _select_key(event: InputEvent) -> bool:

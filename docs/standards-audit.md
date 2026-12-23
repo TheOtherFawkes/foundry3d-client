@@ -201,7 +201,7 @@ Target.
 Keep click, Shift and box selection.
 Add: Ctrl+A select all, Ctrl+D duplicate (offset one cell, new copy selected), Ctrl+C / Ctrl+V (paste at cursor), Shift+R to rotate the other way (same direction everywhere), Ctrl+wheel to rotate 15°, hold Alt for no snapping (replacing Shift on Walls).
 Shift+PgUp/PgDn moves the selection one level.
-Gizmo: decision D7 (changed 2026-12-21): a move / rotate gizmo in Select for objects, lights and sounds (Godot / Unity style: axis arrows, plane squares, rotation rings; no scale, Shift+wheel resizes). All handles show at once, so no W/E/R tool keys are needed; T switches object / world axes; snapping is on, Alt turns it off. Built on Gizmo3D (MIT, client/addons/gizmo3d). Walls and rooms keep the ground-drag.
+Gizmo: decision D7 (changed 2026-12-21): a move / rotate gizmo in Select for objects, lights and sounds (Godot / Unity style: axis arrows, plane squares, rotation rings; no scale, Shift+wheel resizes). All handles show at once, so no W/E/R tool keys are needed; T switches object / world axes; snapping is on, Alt turns it off. Built on Gizmo3D (MIT, client/addons/gizmo3d). Since 2026-12-23 it is on everything Select picks (walls, rooms, stairs, doors, effects, markers, mixed picks); the ground-drag stays.
 
 Priority. P2.
 
@@ -239,7 +239,7 @@ Floor: Tile, Fill walled area, or Fill empty ground.
 Terrain: hold left to raise and right to lower; level 0 only.
 Levels: "Build at height (m)" plus "Hide what's above".
 Wall type: Wall, Opening, Window, Glass, Force field, Phantom or Invisible.
-Built in J4: picking a tool (its button, or a panel list that picks it) switches the cursor to Place and starts the tool; 1/2/3 pick Select/Place/Paint; PgUp/PgDn build one storey (wall height + 0.5 m) up or down; holding Alt turns snapping off for room corners, walls, stairs, objects and moves (dm_mode.gd _set_tool, _scene_keys, _prop_snap; dm_builder.gd _snap, step_level).
+Built in J4: picking a tool (its button, or a panel list that picks it) switches the cursor to Place and starts the tool; 1/2/3 pick Select/Place/Paint; PgUp/PgDn build one storey (wall height; + 0.5 m until 2026-12-23) up or down; holding Alt turns snapping off for room corners, walls, stairs, objects and moves (dm_mode.gd _set_tool, _scene_keys, _prop_snap; dm_builder.gd _snap, step_level).
 
 Convention.
 
@@ -743,7 +743,7 @@ J0	Write the decided rule changes (Appendix B) into the rulebook	none	docs/ui-ru
 J1	Action registry: named actions for all keys, typing guard in one place, Keys panel and F1 generated from it	J0	client/project.godot, new client/input_actions.gd, main.gd, dm_mode.gd, dm_builder.gd, ui_panels.gd, sheet.gd
 J2	Done. Settings screen and Game menu (Esc); rebinding saved to a file; sensitivity, invert, FOV, volumes; shortcuts match the user's key labels	J1	client/settings.gd, input_actions.gd, main.gd, dm_mode.gd, sounds.gd, scene_fx.gd
 J3	Done. GM camera standard (§1.2): middle-drag orbit only, right button never moves the camera, zoom toward the cursor, Q/E 45° turns, F frame selection, Home reset view, GM camera settings	J1	dm_mode.gd, dm_builder.gd (sel_rect), input_actions.gd, settings.gd, main.gd
-J4	Done. Tool activation fix (picking a tool switches to Place and starts it) and 1/2/3 cursors; levels on PgUp/PgDn (one storey: wall height + 0.5 m); Alt (hold) for no snapping of room corners, walls, stairs, objects and moves	J1	dm_mode.gd (_set_tool, _set_cursor, _scene_keys, _prop_snap), dm_builder.gd (_snap, _select_motion, step_level), input_actions.gd
+J4	Done. Tool activation fix (picking a tool switches to Place and starts it) and 1/2/3 cursors; levels on PgUp/PgDn (one storey: wall height; + 0.5 m until 2026-12-23); Alt (hold) for no snapping of room corners, walls, stairs, objects and moves	J1	dm_mode.gd (_set_tool, _set_cursor, _scene_keys, _prop_snap), dm_builder.gd (_snap, _select_motion, step_level), input_actions.gd
 J5	Done. Selection set: Ctrl+A (this build level; Play: the enemies on it), Ctrl+C / Ctrl+V (session clipboard, paste at the mouse on the build level), Ctrl+D (one square toward the screen's bottom right; Play: the Duplicate button), R / Shift+R 90° everywhere (Place too), Ctrl+wheel 15° (objects, lights, sounds), F frames doors and effects, R in Select turns around the selection's middle	J1, J3	dm_builder.gd (select_all, copy_selection, paste_at, duplicate_selection, turn_picked, _gather, _paste_data, _centre, sel_rect), dm_mode.gd (_scene_keys, _wheel_turn, _turn_object, _gm_input), input_actions.gd
 J5b	Height handle for the selection (D7) and Shift+PgUp / Shift+PgDn to move the selection one level	J5	dm_builder.gd (_select_*, _move_by, _show_marks), dm_mode.gd (_scene_keys), input_actions.gd
 J6	File/Edit/View/Help menus, Open dialog, unsaved-changes prompt, undo labels, editing/shown status chip and banner	J1	dm_mode.gd (_build_top_bar, _on_*, undo), ui_panels.gd

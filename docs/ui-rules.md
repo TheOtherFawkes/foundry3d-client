@@ -54,13 +54,16 @@ Always visible, never in a window (`client/dm_frame.gd`, top bar in
   Delete, Select all, Deselect, Group, Ungroup, Attach, Detach, Remove all
   enemies... (asks first), Settings....
 - **View menu:** Open all windows, Close all windows, Reset layout, Top dock,
-  Bottom dock. **Help menu:** Keys (F1).
+  Bottom dock, and the bottom line's view switches as ticked items (owner ask,
+  2026-12-23: the same switches in two places, always in step). **Help menu:**
+  Keys (F1).
 - **Tool strip (left):** every tool of the mode by its name, always one click
   away, then the windows of the mode. On a low screen it wraps into a second
   column; tools are never folded away or scrolled out of sight.
 - **Bottom line:** messages on the left (the only place they show); on the
   right everything that only changes the GM's own view: level and its height,
-  Hide above, Roofs, Weather, Icons, Players' light, Click through walls.
+  Hide above, Roofs, Weather, Icons, Players' light, Grid (Scene mode), Click
+  through walls. On a narrow screen the switches wrap onto a second line.
 
 There is exactly one Save action and exactly one Show-to-players action in the
 whole UI, and both are in the File menu. The top bar's blue button is a shortcut
@@ -95,7 +98,9 @@ name field.
 - **A setting for the next thing** goes in Tool settings, in the part of the
   tool that uses it. **A setting of an existing thing** goes in Selection.
   **A choice of what to place** goes in the Library. **A view switch** goes on
-  the bottom line. Nothing goes in two of them.
+  the bottom line. Nothing goes in two of them, except what the owner asked for:
+  the view switches are in the View menu too, and Show roofs is also in the Roof
+  tool's settings.
 - A setting several tools use (Brush size, the wall settings, New walls / New
   floors) is one control that shows for each of those tools. Free place is one
   value with a switch in Select's and in Objects' settings.
@@ -142,7 +147,7 @@ name field.
 - R in Select: rotate the selection. R with a placing tool: rotate the next item to
   be placed. Both turn 90°; Shift+R turns the other way. Ctrl+wheel turns 15°
   (Objects: the object under the mouse or the next one; Select: picked objects,
-  lights and sounds; rooms, walls and stairs turn only with R).
+  lights and sounds; what is built turns in steps of 90°, with R or the gizmo).
 - Ctrl+A selects everything on the build level. Ctrl+C copies the selection to
   a clipboard kept for the session; Ctrl+V pastes it at the mouse on the build
   level; Ctrl+D duplicates it one square toward the screen's bottom right. All
@@ -233,7 +238,7 @@ window managers take Alt.
 | Key | Action |
 |---|---|
 | 1 / 2 / 3 | Select / the placing tool used last / Surfaces |
-| Left click / drag | Use tool; ground-drag moves the selection; Select: the gizmo's arrows and squares move picked objects, lights and sounds, its rings turn them (D7) |
+| Left click / drag | Use tool; ground-drag moves the selection; Select: the gizmo's arrows and squares move whatever is picked, its rings turn it (D7) |
 | Right click | Remove (placing tools), copy texture (Surfaces), deselect (Select) |
 | Alt (hold) | No snapping |
 | Alt+click (Surfaces) | Fill whole wall |

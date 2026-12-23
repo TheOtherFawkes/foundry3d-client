@@ -925,7 +925,7 @@ func _update_transform_gizmo_view() -> void:
 		RenderingServer.instance_set_transform(_move_arrow_gizmo_instance[i], axis_angle)
 		RenderingServer.instance_set_visible(_move_arrow_gizmo_instance[i], show_gizmo and move_axis_enabled and (mode & ToolMode.MOVE and not mode & ToolMode.SCALE))
 		RenderingServer.instance_set_transform(_move_plane_gizmo_instance[i], axis_angle)
-		RenderingServer.instance_set_visible(_move_plane_gizmo_instance[i], show_transform_plane and show_gizmo and move_axis_enabled and mode & ToolMode.MOVE)
+		RenderingServer.instance_set_visible(_move_plane_gizmo_instance[i], show_transform_plane and show_gizmo and _move_plane_enabled(i) and mode & ToolMode.MOVE)
 		RenderingServer.instance_set_transform(_rotate_gizmo_instance[i], axis_angle)
 		RenderingServer.instance_set_visible(_rotate_gizmo_instance[i], show_gizmo and rotateAxisEnabled and mode & ToolMode.ROTATE)
 		RenderingServer.instance_set_transform(_scale_gizmo_instance[i], axis_angle)
@@ -969,6 +969,11 @@ func _update_transform_gizmo_view() -> void:
 		RenderingServer.instance_set_transform(item.sbox_xray_instance_offset, t_offset)
 		RenderingServer.instance_set_visible(item.sbox_xray_instance_offset, show_selection_box)
 
+# Changed for this game: a plane's square needs the two axes it moves along (it was the one it doesn't).
+func _move_plane_enabled(i : int) -> bool:
+	var needed := 7 & ~(1 << i)
+	return (axes & move_axes & needed) == needed
+
 func _set_visibility(visible : bool) -> void:
 	for i in range(3):
 		var axisFlag := (1 << i) as AxisMode
@@ -977,7 +982,7 @@ func _set_visibility(visible : bool) -> void:
 		var scale_axis_enabled = (axes & scale_axes & axisFlag) != 0
 		RenderingServer.instance_set_visible(_move_gizmo_instance[i], visible and move_axis_enabled)
 		RenderingServer.instance_set_visible(_move_arrow_gizmo_instance[i], visible and move_axis_enabled)
-		RenderingServer.instance_set_visible(_move_plane_gizmo_instance[i], visible and move_axis_enabled)
+		RenderingServer.instance_set_visible(_move_plane_gizmo_instance[i], visible and _move_plane_enabled(i))
 		RenderingServer.instance_set_visible(_rotate_gizmo_instance[i], visible and rotate_axis_enabled)
 		RenderingServer.instance_set_visible(_scale_gizmo_instance[i], visible and scale_axis_enabled)
 		RenderingServer.instance_set_visible(_scale_plane_gizmo_instance[i], visible and scale_axis_enabled)
@@ -1130,7 +1135,7 @@ func _transform_gizmo_select(screen_pos : Vector2, highlight_only := false):
 			colD = 1e20
 			
 			for i in range(3):
-				if ((axes & move_axes & ((1 << i) as AxisMode)) == 0):
+				if not _move_plane_enabled(i):
 					continue
 				var ivec2 := gt.basis[(i + 1) % 3].normalized()
 				var ivec3 := gt.basis[(i + 2) % 3].normalized()

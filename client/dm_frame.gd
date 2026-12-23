@@ -59,6 +59,9 @@ const WINDOWS := {
 		["dm.music", "Music", "The music and ambience everybody hears now."],
 		["dm.keys", "Keys", "The keys for this mode."]],
 }
+# The bottom line's switches, in its order; the View menu has the same ones.
+const SWITCHES := ["hide_above_button", "roofs_button", "weather_button", "icons_button", "dark_button", "grid_button", "through_button"]
+const MESSAGE_W := 220.0       # what the messages keep on a narrow screen
 const BAR := Color(0.09, 0.1, 0.12)
 const LIT := Color(0.2, 0.3, 0.42)
 const BLUE := Color(0.35, 0.65, 1.0)
@@ -66,6 +69,7 @@ const BLUE := Color(0.35, 0.65, 1.0)
 var dm                         # dm_mode.gd
 var strip: PanelContainer
 var line: PanelContainer
+var view_row: HFlowContainer   # its right side: wraps where the screen is too narrow for one row
 var groups := {}               # mode -> VFlowContainer
 var windows := {}              # mode -> {panel id: Button}
 
@@ -164,15 +168,21 @@ func _build_line() -> void:
 	line.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	line.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	dm.ui.add_child(line)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 5)
-	line.add_child(row)
+	var all := HBoxContainer.new()
+	all.add_theme_constant_override("separation", 5)
+	line.add_child(all)
 	var msg := Label.new()
 	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	msg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	msg.add_theme_font_size_override("font_size", 14)
-	row.add_child(msg)
+	all.add_child(msg)
 	dm.status_label = msg
+	var row := HFlowContainer.new()
+	row.alignment = FlowContainer.ALIGNMENT_END
+	row.add_theme_constant_override("h_separation", 5)
+	row.add_theme_constant_override("v_separation", 2)
+	all.add_child(row)
+	view_row = row
 	var head := Label.new()
 	head.text = "VIEW"
 	head.add_theme_font_size_override("font_size", 10)
@@ -191,7 +201,7 @@ func _build_line() -> void:
 	h.step = 0.01
 	h.custom_arrow_step = 0.5
 	h.get_line_edit().focus_mode = Control.FOCUS_CLICK
-	InputActions.bind_text(h, "tooltip_text", "The floor height you build on, in metres. {level_up} / {level_down}: one storey (wall height + 0.5 m) up or down.")
+	InputActions.bind_text(h, "tooltip_text", "The floor height you build on, in metres. {level_up} / {level_down}: one storey up or down, to the top of the walls or the floor that is there.")
 	row.add_child(h)
 	dm.level_spin = h
 	dm.hide_above_button = _switch(row, "Hide above", "Hides everything built higher than this level, so you can see in.")
@@ -199,6 +209,7 @@ func _build_line() -> void:
 	dm.weather_button = _switch(row, "Weather", "Shows fog, rain and snow to you, and lets you hear the rain. Players always get them.")
 	dm.icons_button = _switch(row, "Icons", "Shows markers on free lights and sounds. Players never see them.")
 	dm.dark_button = _switch(row, "Players' light", "On: the light and darkness players get. Off: you see everything lit.")
+	dm.grid_button = _switch(row, "Grid", "Shows a see-through grid at the height you build on: strong lines around the squares, faint ones at the Segment size. Players never see it.")
 	dm.through_button = _switch(row, "Click through walls", "On: selection clicks go straight through floors, walls, roofs and terrain, and pick the thing behind them. Placing and painting still use surfaces.")
 
 
@@ -231,6 +242,13 @@ func _light_windows() -> void:
 func fit(top: Control) -> void:
 	for mode in groups:
 		groups[mode].visible = (mode == "scene") == dm.edit_mode
+	dm.grid_button.visible = dm.edit_mode  # nothing is built in Play mode
+	var need := 0.0
+	for c: Control in view_row.get_children():
+		if c.visible:
+			need += c.get_combined_minimum_size().x + 5.0
+	var wide: float = dm.get_viewport().get_visible_rect().size.x
+	view_row.custom_minimum_size.x = ceilf(clampf(need, 0.0, maxf(wide - MESSAGE_W, 100.0)))
 	strip.offset_top = top.size.y
 	strip.offset_bottom = -line.size.y
 	dm.panels.margins = {"left": strip.size.x, "top": top.size.y, "bottom": line.size.y}

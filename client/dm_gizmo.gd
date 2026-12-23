@@ -2,10 +2,15 @@ extends "res://addons/gizmo3d/gizmo3D.gd"
 # The Select tool's move / turn gizmo (Godot / Unity editor style: axis arrows,
 # plane squares, rotation rings; no scale, Shift+wheel resizes). Built on
 # Gizmo3D (MIT, client/addons/gizmo3d); dm_mode.gd loads it at run time.
-# It moves invisible stand-ins, one per picked object, light or sound, and
+# It moves invisible stand-ins, one per picked object, light, sound or sticker, and
 # writes them back into scene_view.gd's own data, so attached objects follow,
-# and undo and File > Save work as for any other move.
-#   Snapping: on (0.25 m, 15°); hold no_snap (Alt) for none.
+# and undo and File > Save work as for any other move. Everything else that is
+# picked (rooms, walls, wall ends, doors, windows, stairs, effects, floors,
+# markers) shares one stand-in: dm_builder.gd's _move_by moves it, as for a drag.
+#   Only what the picked things can do shows: doors and windows slide along their
+#   wall, a room's side and a wall's end move flat and don't turn.
+#   Snapping: on (objects 0.25 m; walls and the like the Segment size; whole squares
+#   for what sits on squares; 15°); hold no_snap (Alt) for none.
 #   Lock to surface (Free place off): a moved object re-sticks to the surface
 #   behind it, as Place puts objects; a drag along its outward direction (the
 #   arrow off its floor, wall or ceiling) lifts it free. Free place (G): free.
@@ -23,7 +28,11 @@ const STICK_REACH := 1.5  # how far behind a moved object a surface may be to re
 var dm                       # dm_mode.gd (set before add_child)
 var view: SceneView
 var _holder: Node3D          # the stand-ins
-var _items: Array = []       # [{"t": "prop" | "light" | "sound" | "sticker", "i": id or index, "node": stand-in}]
+var _items: Array = []       # [{"t": "prop" | "light" | "sound" | "sticker" | "built", "i": id or index, "node": stand-in}]
+const SQUARES := ["effect", "floor", "zone", "checkpoint"]   # sit on whole squares
+const OPENINGS := ["door", "window"]
+var own_axes := false        # T: the picked thing's own axes, not the world's
+var _built_wait := 0         # frames until a big selection's place is worked out again
 var _key := ""               # what the stand-ins were made for
 var _start := {}             # stand-in -> its transform when the drag began
 var _lift_of := {}           # stand-in -> this drag lifts it instead of re-sticking
@@ -67,19 +76,20 @@ func _process(delta: float) -> void:
 
 # T and the Select tool's "Object axes": the object's own axes (one thing picked) or the world's.
 func set_local(on: bool) -> void:
-	use_local_space = on
+	own_axes = on
 	if dm.builder.space_button != null:
 		dm.builder.space_button.set_pressed_no_signal(on)
-	dm._status("Gizmo: %s axes (%s switches)." % ["the object's own" if on else "the world's", InputActions.key_text("gizmo_space")])
+	dm._status("Gizmo: %s axes (%s switches)." % ["the picked thing's own" if on else "the world's", InputActions.key_text("gizmo_space")])
 
 
-# Stand-ins for the picked objects, lights and sounds (Select tool, Scene mode only).
+# Stand-ins for what is picked (Select tool, Scene mode only).
 func _sync() -> void:
 	var want: Array = []
 	if dm != null and dm.builder != null and dm.active and dm.edit_mode and dm.tool == "select":
 		view = dm.view
 		dm.builder._validate()
 		var picked := {}
+		var built: Array = dm.builder.sel.filter(_is_built)
 		for r in dm.builder.sel:
 			if r["t"] == "prop":
 				picked[int(r["i"])] = true
@@ -88,11 +98,15 @@ func _sync() -> void:
 				want.append({"t": "prop", "i": int(r["i"])})
 			elif (r["t"] == "light" or r["t"] == "sound") and str(_fx(r).get("on", "")) == "":
 				want.append({"t": r["t"], "i": int(r["i"])})
-			elif r["t"] == "sticker" and not picked.has(view.prop_by_uid(int(view.stickers[r["i"]]["u"]))):
+			elif r["t"] == "sticker" and not picked.has(view.prop_by_uid(int(view.stickers[r["i"]]["u"]))) and not _goes_along(r, built):
 				want.append({"t": "sticker", "i": int(r["i"])})
+		if not built.is_empty():
+			want.append({"t": "built", "i": built.map(func(r): return [r["t"], r["i"], r.get("e", 0)])})
+		_allow(want, built)
 	var key := str(want)
 	if key != _key:
 		_key = key
+		_built_wait = 0
 		clear_selection()
 		for it in _items:
 			(it["node"] as Node).queue_free()
@@ -107,6 +121,111 @@ func _sync() -> void:
 		return
 	for it in _items:
 		_place(it)
+
+
+static func _is_built(r: Dictionary) -> bool:
+	return not r["t"] in ["prop", "light", "sound", "sticker"]
+
+
+# True when a sticker lies on something built that is picked too: it goes along with that.
+func _goes_along(r: Dictionary, built: Array) -> bool:
+	return built.any(func(b):
+		var m: Dictionary = dm.builder._mover(b)
+		return not m.is_empty() and dm.stickers_ui.on_built(m).any(func(s): return is_same(s, view.stickers[r["i"]])))
+
+
+# Which arrows and rings show, and the snap step: what the picked things can do.
+func _allow(want: Array, built: Array) -> void:
+	var only := func(kinds: Array) -> bool: return built.size() == dm.builder.sel.size() and built.all(func(r): return r["t"] in kinds)
+	var flat := func(r: Dictionary) -> bool:  # stays on its level
+		return r["t"] in ["edge", "end", "effect", "floor", "zone"] + OPENINGS or (r["t"] == "seg" and r["owner"][0] == "room")
+	var part := func(r: Dictionary) -> bool:  # doesn't turn by itself
+		return r["t"] in ["edge", "end"] + OPENINGS or (r["t"] == "seg" and r["owner"][0] == "room")
+	var alone: bool = want.size() == 1
+	var slides: bool = not built.is_empty() and alone and built.size() == 1 and built[0]["t"] in OPENINGS
+	move_axes = 7
+	rotation_axes = 7
+	if not built.is_empty():
+		rotation_axes = AxisMode.Y
+		if slides:
+			move_axes = AxisMode.X  # along its wall
+		elif alone and built.all(flat):
+			move_axes = AxisMode.X | AxisMode.Z
+	var turns: bool = built.is_empty() or not alone or not (built.all(part) or (built.size() == 1 and built[0]["t"] in ["checkpoint", "spawn"]))
+	mode = ToolMode.MOVE | ToolMode.ROTATE if turns else ToolMode.MOVE
+	use_local_space = slides or (own_axes and alone)
+	translate_snap = 0.25
+	if not built.is_empty():
+		translate_snap = 1.0 if only.call(SQUARES) else maxf(dm.builder.seg_spin.value, 0.01)
+
+
+# Where the stand-in of the built things goes: their middle; a single wall, door or
+# flight of stairs also gives it its direction (x along it).
+func _built_place() -> Transform3D:
+	var built: Array = dm.builder.sel.filter(_is_built)
+	var lo := Vector3(INF, INF, INF)
+	var hi := -lo
+	var along := Vector2.ZERO
+	var turn := 0.0
+	for r in built:
+		var pts: Array = []
+		var y := 0.0
+		var up := 0.0  # half its height
+		match r["t"]:
+			"room":
+				var rm: Dictionary = view.rooms[r["i"]]
+				pts = Array(rm["pts"])
+				y = rm["y"]
+			"edge", "line", "end", "seg":
+				var it: Dictionary = dm._inspect_owner(r)
+				if it.is_empty():
+					continue
+				var e: Array = dm._inspect_edge(r)
+				pts = [e[0], e[1]] if r["t"] != "end" else [e[int(r["e"])]]
+				along = e[1] - e[0]
+				y = e[2]
+				up = float(it["h"]) / 2.0
+			"door", "window":
+				var q: Vector2 = view.doors[r["i"]] if r["t"] == "door" else view.windows[r["i"]]["p"]
+				y = float(view.door_info[r["i"]]["y"] if r["t"] == "door" else view.windows[r["i"]]["y"])
+				var w: Array = dm.builder.wall_under(q, y)
+				pts = [q]
+				along = w[1] - w[0] if not w.is_empty() else Vector2.RIGHT
+				up = 1.0
+			"ramp":
+				var m: Dictionary = view.ramps[r["i"]]
+				pts = [m["a"]] if m["k"] == "spiral" else [m["a"], m["b"]]
+				along = m["b"] - m["a"]
+				y = minf(m["y0"], m["y1"])
+				up = absf(float(m["y1"]) - float(m["y0"])) / 2.0
+			"effect":
+				var f: Dictionary = view.effects[r["i"]]
+				pts = [Vector2(f["x"], f["z"])]
+				turn = f["rot"]
+			"checkpoint":
+				var c: Dictionary = dm.checkpoints[r["i"]]
+				pts = [Vector2(c["x"], c["z"])]
+				y = c["y"]
+			"spawn":
+				pts = [Vector2(view.spawn.x, view.spawn.z)]
+				y = view.spawn.y
+			"ground":
+				pts = Array(view.grounds[r["i"]]["outer"])
+				y = view.grounds[r["i"]]["y"]
+			"floor":
+				pts = [Vector2(view.floors[r["i"]]["x"], view.floors[r["i"]]["z"])]
+			"zone":
+				for s in dm.builder._outline_of(r):
+					pts.append_array(s)
+		for q: Vector2 in pts:
+			lo = lo.min(Vector3(q.x, y + up, q.y))
+			hi = hi.max(Vector3(q.x, y + up, q.y))
+	if lo.x > hi.x:
+		return Transform3D()
+	var own := Basis()
+	if built.size() == 1:
+		own = Basis(Vector3.UP, -along.angle() if along != Vector2.ZERO else turn)
+	return view.global_transform * Transform3D(own, (lo + hi) / 2.0)
 
 
 # True when something object id hangs on (directly or further up) is picked too: it follows that.
@@ -131,6 +250,11 @@ func _place(it: Dictionary) -> void:
 			return
 		var g: Transform3D = (view.props[it["i"]]["node"] as Node3D).global_transform
 		n.global_transform = Transform3D(g.basis.orthonormalized(), g.origin)
+	elif it["t"] == "built":
+		_built_wait -= 1
+		if _built_wait <= 0:
+			_built_wait = 1 if dm.builder.sel.size() < 60 else 15
+			n.global_transform = _built_place()
 	elif it["t"] == "sticker":
 		if int(it["i"]) < view.stickers.size():
 			var g: Transform3D = view.sticker_fx.world(view.stickers[it["i"]])
@@ -147,6 +271,8 @@ func _on_begin(m) -> void:
 	_lift_of.clear()
 	for it in _items:
 		_start[it["node"]] = (it["node"] as Node3D).global_transform
+		if it["t"] == "built":
+			dm.builder._take_snapshot(dm.builder.sel.filter(_is_built))
 	_hide_moving(true)
 	if m != TransformMode.TRANSLATE:
 		return
@@ -163,6 +289,8 @@ func _on_changed(m, _value) -> void:
 			continue
 		if it["t"] == "prop":
 			_apply_prop(it, m == TransformMode.ROTATE)
+		elif it["t"] == "built":
+			_apply_built(n)
 		elif it["t"] == "sticker":
 			if int(it["i"]) < view.stickers.size():
 				var s: Dictionary = view.stickers[it["i"]]
@@ -187,6 +315,16 @@ func _on_end(_m) -> void:
 		view.fx.dirty = true
 	dm.undo_commit()
 	dm.builder._show_marks()
+
+
+# The built things follow their stand-in: how far it has moved, risen and turned since the drag began.
+func _apply_built(n: Node3D) -> void:
+	var to_view := view.global_transform.affine_inverse()
+	var was: Transform3D = to_view * (_start[n] as Transform3D)
+	var now: Transform3D = to_view * n.global_transform
+	var by := now.origin - was.origin
+	var turn := -(now.basis * was.basis.inverse()).get_euler().y  # seen from above, clockwise as on the map
+	dm.builder._move_by(Vector2(_tidy(by.x), _tidy(by.z)), _tidy(turn), Vector2(was.origin.x, was.origin.z), _tidy(by.y))
 
 
 # A drag along the object's outward direction (an arrow off its surface, or a

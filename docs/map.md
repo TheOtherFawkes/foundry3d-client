@@ -79,6 +79,7 @@ there. "Target" notes below say where a job moves a part.
   new walls (Tool settings), once for several picked walls (Selection).
 - `client/brush_marker.gd`: the blue marker of what a click or drag at the mouse
   changes, for every tool that covers an area.
+- `client/build_grid.gd`: the see-through grid at the height the GM builds on.
 - `client/texture_look.gd`: one texture with its scale, rotation and tint: the
   Surfaces tool's brush, and the window behind the New walls, New floors and
   Texture (Objects) buttons (`dm_mode.gd _open_look`).

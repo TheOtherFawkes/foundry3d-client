@@ -26,6 +26,7 @@ extends CanvasLayer
 #   show_fx_icons  GM: markers on free lights and sounds (main.gd; also on the GM's bottom line)
 #   show_gm_weather  GM: fog, rain and snow in the view from above (scene_fog.gd, scene_weather.gd; also on the
 #               GM's bottom line). It was called show_gm_fog.
+#   show_gm_grid  GM: the grid at the build height (build_grid.gd; only on the GM's bottom line and View menu)
 #   vol_master, vol_music, vol_ambient, vol_effects   0-100 %: the master bus, music,
 #               ambience (with the scene's placed sounds) and trigger sounds (applied here; buses: sounds.gd)
 
@@ -41,12 +42,12 @@ const SENS_RANGE := [0.25, 3.0]
 const GM_SPEED_RANGE := [0.25, 3.0]
 # The settings each tab's "Reset this tab" puts back, in tab order.
 const TAB_KEYS := [["quality", "fullscreen", "fov"], ["vol_master", "vol_music", "vol_ambient", "vol_effects"],
-	["mouse_sens", "invert_y", "gm_pan_speed", "gm_orbit_speed", "gm_invert_orbit"], ["ui_scale", "show_fx_icons", "show_gm_weather"]]
+	["mouse_sens", "invert_y", "gm_pan_speed", "gm_orbit_speed", "gm_invert_orbit"], ["ui_scale", "show_fx_icons", "show_gm_weather", "show_gm_grid"]]
 
 # "fov" is set by setup() from the camera's own field of view.
 var defaults := {"quality": 1, "fullscreen": false, "fov": 0.0, "mouse_sens": 1.0, "invert_y": false, "ui_scale": 1.0,
 	"vol_master": 100.0, "vol_music": 100.0, "vol_ambient": 100.0, "vol_effects": 100.0,
-	"gm_pan_speed": 1.0, "gm_orbit_speed": 1.0, "gm_invert_orbit": false, "show_fx_icons": true, "show_gm_weather": true}
+	"gm_pan_speed": 1.0, "gm_orbit_speed": 1.0, "gm_invert_orbit": false, "show_fx_icons": true, "show_gm_weather": true, "show_gm_grid": true}
 var values := {}
 var _dirty := false            # changed since the file was last written
 var _root: ColorRect           # dims the game behind the window and takes its clicks

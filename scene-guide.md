@@ -94,6 +94,10 @@ What works today: log in as a Gamemaster user (marked "(DM)") to get the bird's-
 - Drag and drop walls, ceilings and floors. Edges snap.
 - Click two edges, one after the other, to snap them together without dragging.
 - After placing anything: rotate, scale, offset position, mirror, and the other standard adjustments.
+- **Move anything:** pick it with Select and pull the coloured arrows; the ring turns it. Walls, rooms, stairs, doors and effects too. Doors slide along their wall and go along when the wall moves.
+- **Grid:** the see-through grid shows the height you are building at. PgUp / PgDn go one storey up or down; the Grid switch on the bottom line hides it.
+- **Roofs are hidden or in the way?** Roofs is on the bottom line and in the View menu; Show roofs is also in the Roof tool.
+- **A room on top of a room:** PgUp, then draw it. The storeys meet. Older scenes can have a gap of half a metre: pick the upper room and pull it down.
 - Auto-scale button: fits a wall to one dimension of the floor it sits on.
 
 ### Procedural generation

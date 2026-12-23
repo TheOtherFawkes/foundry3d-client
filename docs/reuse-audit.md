@@ -225,3 +225,7 @@ For the implementing instance. These briefs only find and check; no code was cha
 
 - **3D Canvas** (Foundry module, by theripper93): shows tokens as 2D standups, with an option to always face the camera. Same idea as here; it draws inside Foundry's browser, so nothing to reuse. <https://github.com/theripper93/canvas3dcompendium/wiki/Tokens>
 - **Godot's Sprite3D and billboard modes:** face the viewer, but don't lean back for the bird's eye or fall over. So `client/flat_figure.gd` turns one ordinary picture surface itself. <https://docs.godotengine.org/en/4.4/classes/class_spritebase3d.html>
+
+## Grid at the build height (checked 2026-12-23)
+
+- **Infinite Grid** (Hardpixel, MIT) and the grid shaders on godotshaders.com: an endless grid that follows the camera, with one line distance. Ours has to lie at the build height, show the floor squares' edges and the Segment size, and end softly, so `client/build_grid.gd` is one small shader of its own. <https://store.godotengine.org/asset/hardpixel/infinite-grid/>

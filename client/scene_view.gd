@@ -1840,6 +1840,7 @@ func rebuild_rooms(sliced := false) -> void:
 	_level_roots = {}
 	_roof_shapes = []
 	_terrain_nodes = []
+	_ground_levels = {}
 	shapes = []
 	var ys := {}
 	for r in rooms:
@@ -2002,7 +2003,17 @@ func show_levels(top: float) -> void:
 # Shown under the DM's "hide above": levels up to the one shown, and everything
 # standing on the terrain (ground-storey houses on hills sit above level 0).
 func _shown(y: float) -> bool:
-	return y <= levels_shown + 0.01 or (levels_shown >= -0.01 and _on_terrain(y))
+	return y <= levels_shown + 0.01 or (levels_shown >= -0.01 and _on_terrain(y) and _ground_level(y))
+
+
+var _ground_levels := {}       # level y -> false when all its rooms are upper storeys
+
+
+func _ground_level(y: float) -> bool:
+	if not _ground_levels.has(y):
+		var here := shapes_at(y)
+		_ground_levels[y] = here.is_empty() or here.any(func(sh): return not _upstairs(sh))
+	return _ground_levels[y]
 
 
 # Merged shapes on one level.
@@ -2088,7 +2099,7 @@ func _build_ramp(i: int) -> void:
 	var base := minf(r["y0"], r["y1"])
 	# On uneven ground a filled one goes down to the lowest ground under it.
 	var below := 0.0
-	if r["fill"] and _on_terrain(base):
+	if r["fill"] and _on_terrain(base) and not Rooms.inside(shapes_at(base), r["a"] if r["y0"] <= r["y1"] else r["b"]):
 		var box := Rect2(r["a"], Vector2.ZERO).expand(r["b"]).grow(float(r["w"]) / 2.0)
 		if r["k"] == "spiral":
 			box = Rect2(r["a"], Vector2.ZERO).grow((r["a"] as Vector2).distance_to(r["b"]))
@@ -2160,7 +2171,43 @@ func _on_terrain(y: float) -> bool:
 
 # Merged shapes standing on the terrain (it is cut away inside them).
 func _terrain_shapes() -> Array:
-	return shapes.filter(func(sh): return _on_terrain(float(sh["y"])))
+	return shapes.filter(func(sh): return _on_terrain(float(sh["y"])) and not _upstairs(sh))
+
+
+# True for a room over another room, when the ground around it is nearer to the lower one's
+# floor: an upper storey. It gets no foundation and doesn't cut the terrain, however high the
+# hills are elsewhere. (A hall on a hill with a cellar below stands on the ground itself.)
+func _upstairs(sh: Dictionary) -> bool:
+	if sh.has("up"):
+		return sh["up"]
+	var y: float = sh["y"]
+	if not sh.has("under"):
+		sh["under"] = -INF  # the highest floor below it
+		var bb := Areas.bbox(sh["outer"])
+		for lo in shapes:
+			var ly: float = lo["y"]
+			if ly < y - 0.01 and ly > float(sh["under"]) and Areas.bbox(lo["outer"]).intersects(bb) and _overlap(sh, lo):
+				sh["under"] = ly
+	sh["up"] = false
+	if float(sh["under"]) > -INF:
+		var ring: PackedVector2Array = sh["outer"]
+		var ground := 0.0
+		for i in ring.size():
+			var q := (ring[i] + ring[(i + 1) % ring.size()]) / 2.0
+			ground += (terrain.height_at(q.x, q.y) if terrain.contains(q) else 0.0) / ring.size()
+		sh["up"] = y - ground > ground - float(sh["under"])
+	return sh["up"]
+
+
+# True when two merged rooms share floor space (a shared wall doesn't count).
+func _overlap(a: Dictionary, b: Dictionary) -> bool:
+	var parts := Geometry2D.intersect_polygons(a["outer"], b["outer"])
+	for h in a["holes"] + b["holes"]:
+		var left: Array[PackedVector2Array] = []
+		for q in parts:
+			left.append_array(Geometry2D.clip_polygons(q, h))
+		parts = left
+	return parts.any(func(q): return Rooms.area(q) > 0.05)
 
 
 # Where something on storey 0 stands at p: a building's floor there, else the terrain (0 without one).
@@ -2192,7 +2239,7 @@ func _build_terrain() -> void:
 # A building on the terrain: its outline carried down below the lowest ground under it.
 func _build_foundation(s: Dictionary, room: Dictionary) -> void:
 	var y: float = s["y"]
-	if not _on_terrain(y):
+	if not _on_terrain(y) or _upstairs(s):
 		return
 	var span: Vector2 = terrain.range_in(Areas.bbox(s["outer"]))
 	var bottom := minf(span.x, y) - 0.2
@@ -2250,6 +2297,9 @@ func rebuild_terrain() -> void:
 			(n as Node).get_parent().remove_child(n)
 			(n as Node).queue_free()
 	_terrain_nodes = []
+	_ground_levels = {}
+	for sh in shapes:
+		sh.erase("up")  # the ground around it may have changed
 	_build_terrain()
 	for s in _terrain_shapes():
 		_cur_root = _level_root(float(s["y"]))

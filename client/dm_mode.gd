@@ -54,6 +54,7 @@ const DmFrame := preload("res://dm_frame.gd")
 const DmGenerator := preload("res://dm_generator.gd")
 const DmFx := preload("res://dm_fx.gd")
 const BrushMarker := preload("res://brush_marker.gd")
+const BuildGrid := preload("res://build_grid.gd")
 const DmStickers := preload("res://dm_stickers.gd")
 const SoundMixer := preload("res://sound_mixer.gd")
 const Areas := preload("res://areas.gd")
@@ -328,6 +329,7 @@ var weather_button: Button
 var icons_button: Button
 var dark_button: Button
 var through_button: Button
+var grid_button: Button
 var picked_walls_box: VBoxContainer  # Selection: what several picked walls share (dm_builder.gd)
 var thing_row: HFlowContainer  # Selection: what can be done with picked things
 var thing_buttons := {}        # Edit menu id -> its button there
@@ -396,6 +398,9 @@ func _ready() -> void:
 	marker = BrushMarker.new()
 	view.add_child(marker)
 	marker.setup(self)
+	var grid := BuildGrid.new()
+	add_child(grid)
+	grid.setup(self)
 	_build_ui()
 	_build_art_ui()
 	_build_play_ui()
@@ -867,22 +872,24 @@ func _build_ui() -> void:
 
 # The bottom line's switches, once the parts they work on exist.
 func _wire_view_switches() -> void:
+	_add_view_switches()
 	roofs_button.toggled.connect(func(on: bool): view.show_roofs(on))
 	dark_button.toggled.connect(func(on: bool):
 		view.fx.preview_dark = on
 		view.fx.apply_env())
 	through_button.toggled.connect(func(on: bool): picker.ignore_surfaces = on)
-	for s in [[weather_button, "show_gm_weather"], [icons_button, "show_fx_icons"]]:
+	for s in [[weather_button, "show_gm_weather"], [icons_button, "show_fx_icons"], [grid_button, "show_gm_grid"]]:
 		var key: String = s[1]
 		(s[0] as Button).toggled.connect(func(on: bool):
 			if set_setting.is_valid():
 				set_setting.call(key, on))
 
 
-# Weather and Icons are Settings too: they follow what is set there.
+# Weather, Icons and Grid are Settings too: they follow what is set there.
 func _sync_view_switches() -> void:
 	weather_button.set_pressed_no_signal(bool(_setting("show_gm_weather", true)))
 	icons_button.set_pressed_no_signal(bool(_setting("show_fx_icons", true)))
+	grid_button.set_pressed_no_signal(bool(_setting("show_gm_grid", true)))
 
 
 # How many squares the brush covers, for the tools that paint with it.
@@ -2450,7 +2457,7 @@ func _scene_keys(event: InputEvent) -> bool:
 		_set_free_place(not free_place)
 		return true
 	if tool == "select" and gizmo != null and event.is_action_pressed("gizmo_space", false, true):
-		gizmo.set_local(not gizmo.use_local_space)
+		gizmo.set_local(not gizmo.own_axes)
 		return true
 	if tool == "objects" and (event.is_action_pressed("place_up") or event.is_action_pressed("place_down")):
 		var step := 0.05 if Input.is_action_pressed("no_snap") else 0.25
@@ -2469,7 +2476,7 @@ func _scene_keys(event: InputEvent) -> bool:
 # The bottom line is built before the builder: its level number follows afterwards.
 func _wire_level_controls() -> void:
 	var lchip_text := func():
-		var storey: float = builder.height_spin.value + 0.5
+		var storey: float = maxf(builder.height_spin.value, 0.01)
 		level_chip.text = "Level %d" % roundi(builder.level_spin.value / storey)
 	builder.level_spin.value_changed.connect(func(_v): lchip_text.call())
 	builder.height_spin.value_changed.connect(func(_v): lchip_text.call())
@@ -2527,7 +2534,7 @@ func _build_top_bar() -> void:
 	edit_menu.tooltip_text = "Undo, copy, group, delete, settings."
 	edit_menu.about_to_popup.connect(_edit_states)
 	view_menu = _make_menu(row, "View", VIEW_ITEMS, _on_view_menu)
-	view_menu.tooltip_text = "The windows and their places."
+	view_menu.tooltip_text = "The windows and their places, and what you see on the map."
 	view_menu.about_to_popup.connect(_view_states)
 	help_menu = _make_menu(row, "Help", HELP_ITEMS, _on_help_menu)
 	help_menu.tooltip_text = "The keys."
@@ -2702,9 +2709,27 @@ func _view_states() -> void:
 	var pop := view_menu.get_popup()
 	pop.set_item_checked(pop.get_item_index(1), bool(panels.dock_on["top"]))
 	pop.set_item_checked(pop.get_item_index(2), bool(panels.dock_on["bottom"]))
+	for i in DmFrame.SWITCHES.size():
+		var at := pop.get_item_index(VIEW_SWITCH_ID + i)
+		pop.set_item_checked(at, (get(DmFrame.SWITCHES[i]) as Button).button_pressed)
+		pop.set_item_disabled(at, not (get(DmFrame.SWITCHES[i]) as Button).visible)
+
+
+# The bottom line's switches as tick items: a menu item presses the switch itself.
+func _add_view_switches() -> void:
+	var pop := view_menu.get_popup()
+	pop.add_separator()
+	for i in DmFrame.SWITCHES.size():
+		var b: Button = get(DmFrame.SWITCHES[i])
+		pop.add_check_item(b.text, VIEW_SWITCH_ID + i)
+		pop.set_item_tooltip(pop.item_count - 1, b.tooltip_text)
 
 
 func _on_view_menu(id: int) -> void:
+	if id >= VIEW_SWITCH_ID:
+		var b: Button = get(DmFrame.SWITCHES[id - VIEW_SWITCH_ID])
+		b.button_pressed = not b.button_pressed
+		return
 	match id:
 		1:
 			panels.set_dock_enabled("top", not bool(panels.dock_on["top"]))
@@ -6758,6 +6783,7 @@ const VIEW_ITEMS := [
 	[1, "Top dock", "", "A dock along the top of the screen for panels.", "check"],
 	[2, "Bottom dock", "", "A dock along the bottom of the screen for panels.", "check"],
 ]
+const VIEW_SWITCH_ID := 20     # View menu: the bottom line's switches (dm_frame.gd SWITCHES) from here on
 const HELP_ITEMS := [
 	[0, "Keys", "help", "The keys for the mode you are in."],
 ]
