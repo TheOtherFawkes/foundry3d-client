@@ -1662,6 +1662,7 @@ func _move_wall(w: Dictionary, tf: Callable, d: Vector2, up: Callable) -> void:
 	if w["all"]:
 		it["y"] = up.call(w["y"])
 	if w["room"]:
+		view.keep_bumps(it)
 		if w["all"] or (Rooms.area(to) >= 0.05 and not Geometry2D.triangulate_polygon(to).is_empty()):
 			it["pts"] = to
 	elif w["all"] or to[0].distance_to(to[1]) >= 0.25:
@@ -2122,6 +2123,7 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 		for q in rm["pts"]:
 			pts.append(move.call(q))
 		nr["pts"] = pts
+		nr.erase("sd")
 		nr["y"] = lv.call(rm["y"])
 		nr["g"] = _new_group(int(rm["g"]), gmap)
 		view.rooms.append(nr)

@@ -113,6 +113,9 @@ static func step_for(size: float) -> float:
 
 # A piece of a rough floor or ceiling. Its slopes come from the noise itself, so that the
 # pieces beside each other are lit alike where they meet.
+const Self := preload("res://bumpy.gd")  # (an inner class doesn't see these functions)
+
+
 class Patch:
 	var n: FastNoiseLite
 	var amp := 0.0
@@ -123,7 +126,7 @@ class Patch:
 	var index := PackedInt32Array()
 
 	func _init(seed: int, high: float, size: float, fine: float) -> void:
-		n = noise(seed + 101, size)
+		n = Self.noise(seed + 101, size)
 		amp = high
 		step = fine
 
@@ -132,7 +135,7 @@ class Patch:
 	func bumpy(tris: PackedVector2Array, y: float, down: bool, both: bool) -> void:
 		var fine := PackedVector2Array()
 		for i in range(0, tris.size() - 2, 3):
-			_split(tris[i], tris[i + 1], tris[i + 2], fine, step)
+			Self._split(tris[i], tris[i + 1], tris[i + 2], fine, step)
 		var at := {}
 		var first := verts.size()
 		var order := PackedInt32Array()

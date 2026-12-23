@@ -328,6 +328,9 @@ func edges(shapes: Array) -> void:
 	for s in shapes:
 		if s.has("units"):
 			stay[s["id"]] = true
+			if s["look"] != look_of(view.rooms[s["room"]]):  # its walls change all around
+				for e in s["edges"].values():
+					mark(box(e[0], e[1]), s["y"])
 		else:
 			_list_edges(s)
 			_new_shapes.append(s)
@@ -339,12 +342,17 @@ func edges(shapes: Array) -> void:
 		var lv := level(s["y"])
 		var had: Dictionary = _spare.get(lv, {})
 		var here: Dictionary = seen.get_or_add(lv, {})
+		var look := look_of(view.rooms[s["room"]])
 		for k in s["edges"]:
 			here[k] = true
-			if whole and not had.has(k):
-				var e: Array = s["edges"][k]
-				mark(box(e[0], e[1]), s["y"])
+			if not whole:
+				continue
+			var e: Array = s["edges"][k]
+			if not had.has(k):
 				view._corner_edge(e[0], e[1], s["y"])
+			elif had[k].look == look and had[k].hole == e[2]:
+				continue
+			mark(box(e[0], e[1]), s["y"])
 	for lv in _spare:
 		for k: Vector4 in _spare[lv]:
 			if not (seen.get(lv, {}) as Dictionary).has(k):
@@ -372,7 +380,7 @@ func find_stale() -> void:
 
 
 func look_of(room: Dictionary) -> int:
-	return hash([room["w"], room["h"], room["b"], room.get("st", "plain"), room.get("kf"), room.get("kb"), Bumpy.seed_of(view.seed_point(room)),
+	return hash([room["w"], room["h"], room["b"], room.get("st", "plain"), room.get("kf"), room.get("kb"), view.bump_seed(room),
 			Models.kit_ready(room["st"]) if Models.is_kit(room.get("st", "plain")) else false])
 
 
@@ -457,6 +465,7 @@ func _renumber(u: Unit) -> void:
 # From here on what the view builds belongs to this Unit.
 func begin(u: Unit) -> void:
 	view._unit = u
+	view._seg_hash_ok = false
 	view.wall_parts = u.parts
 	view.segments = u.segs
 	view._seg_sight = u.sight

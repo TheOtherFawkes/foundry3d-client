@@ -350,6 +350,8 @@ func to_data() -> Dictionary:
 		for k in ["kf", "kb"]:
 			if not r.get(k, {}).is_empty():
 				rm[-1][k] = pal.call(r[k])
+		if r.has("sd"):
+			rm[-1]["sd"] = [snappedf(r["sd"].x, 0.01), snappedf(r["sd"].y, 0.01)]
 	var ln := []
 	for l in lines:
 		ln.append({"a": [snappedf(l["a"].x, 0.01), snappedf(l["a"].y, 0.01)], "b": [snappedf(l["b"].x, 0.01), snappedf(l["b"].y, 0.01)],
@@ -547,6 +549,8 @@ func _load_shapes(data: Dictionary, spec_at: Callable) -> void:
 					"b": _clean_bump(r.get("b")), "g": maxi(0, int(r["g"])) if _is_num(r.get("g")) else 0,
 					"y": _level(r.get("y")), "st": _style(r.get("st")),
 					"kf": spec_at.call([r.get("kf", -1)], 0), "kb": spec_at.call([r.get("kb", -1)], 0)})
+			if _pt_ok(r.get("sd")):
+				rooms[-1]["sd"] = Vector2(r["sd"][0], r["sd"][1])
 	var l_list = data.get("lines", [])
 	if l_list is Array:
 		for l in l_list.slice(0, MAX_LINES):
@@ -1950,6 +1954,25 @@ func _queued_rebuild() -> void:
 # room was moved, so that they don't all change with every step.
 static func seed_point(room: Dictionary) -> Vector2:
 	return room.get("sd", room["pts"][0])
+
+
+# The seed of a room's bumps; 0 for a smooth one, so that nothing depends on where it is.
+static func bump_seed(room: Dictionary) -> int:
+	return Bumpy.seed_of(seed_point(room)) if float(room["b"][0]) > 0.0 else 0
+
+
+# Before a rough room is moved: all rooms of its merged shape remember where their bumps
+# come from now.
+func keep_bumps(room: Dictionary) -> void:
+	if room.has("sd") or room["cut"] or float(room["b"][0]) <= 0.0:
+		return
+	for s in shapes:
+		if absf(float(s["y"]) - float(room["y"])) > 0.01 or Geometry2D.intersect_polygons(s["outer"], room["pts"]).is_empty():
+			continue
+		var from := seed_point(rooms[s["room"]])
+		for r in rooms:
+			if not r["cut"] and absf(float(s["y"]) - float(r["y"])) < 0.01 and not Geometry2D.intersect_polygons(s["outer"], r["pts"]).is_empty():
+				r["sd"] = from
 
 
 # The floors the rooms make: each level (height) merges its own rooms.
@@ -4586,7 +4609,7 @@ func _grown(s: Dictionary, e: float) -> Dictionary:
 
 func _floor_look(s: Dictionary) -> int:
 	var room: Dictionary = rooms[s["room"]]
-	return hash([room["f"], room["b"], Bumpy.seed_of(seed_point(room)), Bumpy.step_for(s["size"])])
+	return hash([room["f"], room["b"], bump_seed(room), Bumpy.step_for(s["size"]) if float(room["b"][0]) > 0.0 else 0.0])
 
 
 # What lies on a merged shape's floor, the lowest first: rooms drawn later over earlier
@@ -4713,7 +4736,7 @@ func _tile_node(mesh: ArrayMesh, y: float) -> Array:
 # The ceiling and roof over a merged shape; true for a rough one, which _rough_roofs makes.
 func _build_roof(s: Dictionary, room: Dictionary) -> bool:
 	var rough := float(room["b"][0]) > 0.0
-	var look := hash([room["r"], room["h"], room["b"], rough and Bumpy.seed_of(seed_point(room)), rough and Bumpy.step_for(s["size"])])
+	var look := hash([room["r"], room["h"], room["b"], bump_seed(room), Bumpy.step_for(s["size"]) if rough else 0.0])
 	if s.has("roof") and s["roof_look"] == look:
 		return rough
 	built.drop_roof(s)

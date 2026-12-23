@@ -1822,6 +1822,7 @@ func _inspect_reshape(item: Dictionary, to: PackedVector2Array, y: float) -> voi
 			pc["b"] = there.call(pc["b"], e)
 			pc["y"] = y
 	if room:
+		view.keep_bumps(item)
 		item["pts"] = to
 	else:
 		item["a"] = to[0]
