@@ -12,6 +12,7 @@ extends Node3D
 # them on the map. The menus follow docs/ui-rules.md.
 
 const AssetCache := preload("res://asset_cache.gd")
+const GraveRunner := preload("res://grave_runner.gd")
 const PAN_SPEED := 12.0        # squares per second at the default zoom
 const ZOOM_DEFAULT := 16.0
 const ZOOM_MIN := 4.0
@@ -3807,7 +3808,7 @@ func _process(delta: float) -> void:
 	_glide_step(delta)
 	# Don't pan while the DM is typing (a scene name, a script, a number), nor
 	# while Ctrl is held (Ctrl+S, Ctrl+D and Ctrl+A are shortcuts, not panning).
-	if InputActions.is_typing(self):
+	if InputActions.is_typing(self) or GraveRunner.keys_taken:
 		return
 	var dir := Vector3.ZERO
 	if Input.is_action_pressed("pan_forward"):

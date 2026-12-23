@@ -514,6 +514,14 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Generator: with 3 or more levels the flights change sides from level to level, and no way out of the stair room starts beside the well.
 - Checked for reuse: Stairs3D (MIT) has only straight, solid ones; the Village kit has stairs of fixed sizes and no spirals (they stay in the Library as objects).
 
+### Running game on the loading screen (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- `client/grave_runner.gd`, one Control on main.gd's loading screen, for players and the GM. Our own runner (graveyard, stones, cats, ghosts), not a copy of Chrome's; pictures CC0 (`client/runner/CREDITS.md`), sounds the built-in ones.
+- Loading never waits for it: `_load_cancel` ends a run at once. It shows after 0.7 s and does nothing before Space.
+- Long frames count as 0.05 s at most, and after one it speeds up again gently. The Game menu pauses it.
+- `GraveRunner.keys_taken` stays true until its keys are let go after loading; walking and the GM's camera check it.
+- Best score: `user://runner.cfg`.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

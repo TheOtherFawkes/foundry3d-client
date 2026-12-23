@@ -35,6 +35,7 @@ const ModelLoader := preload("res://models.gd")
 const Parts := preload("res://character_parts.gd")
 const Eyes := preload("res://eyes.gd")
 const BotRunner := preload("res://bot_runner.gd")
+const GraveRunner := preload("res://grave_runner.gd")
 const InputActions := preload("res://input_actions.gd")
 const Settings := preload("res://settings.gd")
 const DebugLog := preload("res://debug_log.gd")
@@ -193,6 +194,7 @@ var held: Array = []               # LOAD_HOLD messages that came meanwhile
 var held_positions = null          # the newest "positions" message
 var dl_stats := {}                 # the last assets.stats()
 var load_layer: CanvasLayer
+var runner: GraveRunner            # the little game on it
 var load_title: Label
 var load_text: Label
 var load_bar: ProgressBar
@@ -1890,7 +1892,7 @@ func _process(delta: float) -> void:
 		walk += 1.0
 	if Input.is_action_pressed("move_back"):
 		walk -= 1.0
-	if view.scene_loading or load_state != "" or party.waiting:
+	if view.scene_loading or load_state != "" or party.waiting or GraveRunner.keys_taken:
 		# The scene is still being built: no walking through walls not built yet.
 		# (Or we are on our way into another of our characters.)
 		turn = 0.0
@@ -2158,6 +2160,10 @@ func _build_load_screen() -> void:
 		_load_try()).focus_mode = Control.FOCUS_NONE
 	load_skip = _add_button(load_buttons, "", _load_go_on)
 	load_skip.focus_mode = Control.FOCUS_NONE
+	runner = GraveRunner.new()
+	runner.play_sound = sounds.play
+	runner.paused = settings.is_open
+	back.add_child(runner)
 
 
 # Keys do nothing behind the loading screen; Esc still opens the Game menu.
@@ -2168,6 +2174,9 @@ class LoadLayer extends CanvasLayer:
 
 
 func _load_input(event: InputEvent) -> void:
+	if event is InputEventKey and not settings.is_open() and runner.key(event):
+		get_viewport().set_input_as_handled()
+		return
 	if load_state == "" or settings.is_open() or not event is InputEventKey:
 		return
 	get_viewport().set_input_as_handled()
@@ -2187,6 +2196,7 @@ func _load_begin(scene_name: String) -> void:
 	view.quiet_load = true
 	load_title.text = "Loading" if scene_name == "" else "Loading: " + scene_name
 	load_layer.visible = true
+	runner.begin()
 	_load_at("", "")
 
 
@@ -2464,6 +2474,7 @@ func _load_cancel() -> void:
 	held_positions = null
 	view.quiet_load = false
 	load_layer.visible = false
+	runner.end()
 
 
 # Just joined: make sure we stand inside the level. The bot sends the exact spot

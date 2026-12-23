@@ -38,6 +38,7 @@ there. "Target" notes below say where a job moves a part.
   player's keys; fills the HUD.
   Also the black loading screen (progress, automatic retries, Retry / Continue):
   creatures and items are placed only once the scene is complete.
+  On it, `client/grave_runner.gd`: the little running game while you wait.
   Creates the DM layer for a GM. Play as: the GM plays a token in first person
   with the player screen (Return to GM button, F4). Target: one Connect /
   Sign in flow where the role comes from the Foundry account (D5, J12); mouse
