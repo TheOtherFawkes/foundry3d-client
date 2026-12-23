@@ -5,6 +5,7 @@ extends PopupPanel
 const AssetBrowser := preload("res://asset_browser.gd")
 const Props := preload("res://props.gd")
 const Models := preload("res://models.gd")
+const ObjectFigure := preload("res://object_figure.gd")
 
 var _browser: AssetBrowser
 var _done: Callable
@@ -25,7 +26,7 @@ func open(from: Control, now: String, done: Callable) -> void:
 		add_child(_browser)
 		_browser.setup("object", "Search objects (name, tag or pack)", 300.0)
 		_browser.picked.connect(func(id: String): _done.call(id))
-	_browser.set_items(all())  # (the lists of a player arrive after joining)
+	_browser.set_items(bodies())  # (the lists of a player arrive after joining)
 	_browser.set_current(now)
 	var size := Vector2i(get_contents_minimum_size()) + Vector2i(120, 0)
 	var room := Vector2i(from.get_viewport().get_visible_rect().size)
@@ -42,3 +43,11 @@ static func all() -> Array:
 		list.append({"id": m["kind"], "name": m["name"], "label": m["name"],
 				"pack": str(m["source"]) + (" (external)" if m["external"] else "")})
 	return list
+
+
+# Those, and the models imported on this computer: for creatures.
+static func bodies() -> Array:
+	var list := []
+	for k in ObjectFigure.imports():
+		list.append({"id": k, "name": ObjectFigure.label(k), "label": ObjectFigure.label(k), "pack": "Your imported models"})
+	return list + all()

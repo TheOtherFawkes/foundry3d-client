@@ -420,7 +420,7 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - **Hands:** KayKit hand items go on the role-mapped hand bone (`hand_r`, `Wrist.R`, ...) at the KayKit hand slot's offset, turned by the forearm direction (`_hold`). Classic and auto-rigged characters keep `handslot.*` (checked: at the hands in rest and Idle; the shoulder report was not reproduced).
 - **Auto-rig:** `role_of` maps Unreal, Mixamo, Blender `.L/.R`, VRM and KayKit bone names to KayKit roles; an imported model with its own skeleton gets its joints placed from it (`_use_named_joints`), the silhouette guess stays the fallback. `apply_shape`/`leg_lift` use roles, so body sliders work on every rig.
 - Known: first build of a base loads its files (~2 s once per session); the Face tab is only for classic characters.
-- **NPC looks (owner ask, 2026-12-19):** creatures keep the model they were placed with by default. Enemies panel "Body / outfit..." opens the same character editor on the selected creature (changes show on it live; Esc/Cancel puts it back), Save sends `enemy-look {id, look}`; "Back to model" sends look null. The bot keeps it as JSON in token flag `foundry3d.look` (per placed token); `positions` enemies carry `lk` (a short key of it); clients send `enemy-looks-get {ids}` for keys they lack and get `enemy-looks {list:[{id, lk, look}]}`. Duplicate copies the look (`enemy-place` entries may carry `look`).
+- **NPC looks (owner ask, 2026-12-19):** creatures keep the model they were placed with by default. Selection > Change look... opens the same character editor on the selected creature (changes show on it live; Esc/Cancel puts it back), Save sends `enemy-look {id, look}`; "Back to model" sends look null. The bot keeps it as JSON in token flag `foundry3d.look` (per placed token); `positions` enemies carry `lk` (a short key of it); clients send `enemy-looks-get {ids}` for keys they lack and get `enemy-looks {list:[{id, lk, look}]}`. Duplicate copies the look (`enemy-place` entries may carry `look`).
 
 ### Asset delivery (critical fix, built 2026-12-20, awaiting the owner's test)
 
@@ -497,7 +497,7 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - **Owner's words:** flat images in place of 3D models, no 8-direction sprites. One picture = the actor's avatar in Foundry (not the token art), always facing the viewer.
 - `client/flat_figure.gd` stands in for the model in `avatar.gd`; `character_parts.gd build` makes it. 1.2 squares tall before size and height. From above it leans back to the view; dead = tipped over; attack = a lunge, hit = a red flash. A picture that can't be used = the 3D look.
 - Look key `flat: 1`; the other keys stay for switching back. The bot sends the avatar's address as `art` beside a look; it is never saved, so a new avatar in Foundry shows by itself (`refreshSheets`; for creatures the key `lk` changes). GIF, AVIF and moving WebP are copied as PNG into `foundry3d-art/` (`foundry.js artPaths`), as Godot can't read them.
-- Chosen in the character editor (Parts > Body) and as a model when placing creatures ("flat" in `avatar.gd MODEL_CHOICES`). Body / outfit... now works on several picked creatures at once (`main.gd npc_edit`).
+- Chosen at the top of the character editor and when placing creatures (see "Any look for any creature"). Change look... works on several picked creatures at once (`main.gd npc_edit`).
 - Held items aren't drawn on a picture; carried light works.
 
 ### Textures on Village kit walls (owner ask, built 2026-12-23, awaiting the owner's test)
@@ -526,7 +526,7 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 
 ### Character editor camera (owner ask, built 2026-12-23, awaiting the owner's test)
 
-- `client/look_camera.gd`: circles whoever is being dressed, for players, Play as and the GM's Body / outfit. Drag = turn and tilt, right drag or Shift = move, wheel = zoom. It is a Control over the free part of the screen, so windows and sliders never move it; the picture is shifted into that part with an off-centre projection.
+- `client/look_camera.gd`: circles whoever is being dressed, for players, Play as and the GM's Change look. Drag = turn and tilt, right drag or Shift = move, wheel = zoom. It is a Control over the free part of the screen, so windows and sliders never move it; the picture is shifted into that part with an off-centre projection.
 - Walls, ceilings, doors, terrain and big objects bring it closer (rays against the drawn meshes), the ground stops the tilt. Closer than the whole body needs, it keeps its distance and hides what is between, told to the renderer only (`_hide`; shadows stay). The player's own preview turns to where there is room; creatures stay as they stand.
 
 ## 14. Roadmap
@@ -765,3 +765,13 @@ Build order (set 2026-12-12; one step per build):
 - Creatures walk on the baked map around everything built, and straight across the open land beyond it (`pathfind.gd _beyond`). Stretching the map instead makes ways inexact (0.9 m off at 300 squares).
 - Check: `godot --headless --path client res://tests/ground_check.tscn`.
 - Next: masks (paint only on, or never on, chosen textures) and soft edges between textures.
+
+### Any look for any creature, moves without a skeleton (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** creatures must be able to be given object images rather than the strict creature models; universal animations that need no skeleton, so they also work on flat images. The flat picture's place in the old Body list was "god-awful placement": the kind of look is now the first choice, above the tabs, and only what belongs to it shows.
+- `client/look_kind.gd` = 3D model / Flat picture / Object, one control for the character editor, the Creature tool and New creature. A new kind of look is an entry there. "Body" is only the name of a part now; the tab is Size & shape.
+- Look key `obj`: `asset:...`, a built-in object's kind, or `model:<id>` (a 3D file used as it is). With `turn`, `tip`, `lift`, `walk` (GAITS), `whole` (never its own animations). `client/object_figure.gd` builds it; how a kind was made to fit is kept in `user://creature_fits.json` and used for the next one (`look_for`). It has a box (`avatar.gd body_box`) instead of a body: clicks, outlines and portraits use that.
+- `client/whole_moves.gd`: a move is an entry in MOVES (curves over time) and its name in ACTS in `triggers.js`. `avatar.gd play_action(id)` plays the model's own animation if it has one (`clips`, `words`), else moves the whole body (`pivot`). `keep_action` = until told otherwise.
+- Messages: GM `act {scene, who:[{userId} or {id}], act, keep}` ("" = stop); bot `act {.., s}` to all, kept ones as `ac` in `positions`. Scripts `ACT` (`parseAct`), also in macros for one's own character.
+- Imported models may be 256 MB instead of 8, like other uploads.
+- Check: `godot --headless --path client res://tests/moves_check.tscn`.

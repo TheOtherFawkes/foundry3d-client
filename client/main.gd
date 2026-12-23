@@ -353,7 +353,10 @@ func _ready() -> void:
 	look_editor.move_child(look_camera, 0)  # under the editor's window
 	look_editor.reset_view.connect(look_camera.reset)
 	models.import_done.connect(look_editor.on_import_done)
-	models.upload_status.connect(look_editor.set_status)
+	models.upload_status.connect(func(text: String):
+		look_editor.set_status(text)
+		if is_dm:
+			dm._gm_status(text))
 	look_editor.changed.connect(func(l: Dictionary): preview_pending = l)
 	look_editor.saved.connect(func(l: Dictionary):
 		if not npc_edit.is_empty():
@@ -1580,13 +1583,16 @@ func _on_module_message(msg: Dictionary) -> void:
 				sheet.edit.on_error(text)
 				dm.show_error(text)
 				dm.uploader.on_error()
+			if joined:
+				models.on_error()
+				if is_dm and look_editor.is_open():
+					look_editor.set_status(text)
 			if joined and _playing():
 				roll_label.text = text
 				sheet.set_status(text)
 				sheet_import.on_error(text)
 				if not is_dm:
 					char_creator.on_error(text)
-				models.on_error()
 				macro_editor.on_error()
 				if look_saving:
 					look_saving = false
@@ -2715,7 +2721,7 @@ func _with_art(look: Dictionary, art: String) -> Dictionary:
 	return look
 
 
-# The GM dresses NPCs / enemies (Selection, "Body / outfit..."): the same character
+# The GM dresses NPCs / enemies (Selection, "Change look..."): the same character
 # editor; the changes show on all of them. It starts from the first one's own look,
 # or one picked from its name when it has none.
 func _edit_npc_look(ids: Array) -> void:
@@ -3151,15 +3157,13 @@ func _char_at(screen: Vector2) -> String:
 
 # Whether this point of the screen is on a character that looks like an object.
 func _on_box(a: Avatar, screen: Vector2) -> bool:
+	var into := a.pivot.global_transform.affine_inverse()
+	var from := into * camera.project_ray_origin(screen)
+	var way := (into.basis * camera.project_ray_normal(screen)).normalized()
 	var box := a.body_box()
-	var r := Rect2()
-	for i in 8:
-		var p: Vector3 = a.pivot.global_transform * box.get_endpoint(i)
-		if camera.is_position_behind(p):
-			return false
-		var q := camera.unproject_position(p)
-		r = Rect2(q, Vector2.ZERO) if i == 0 else r.expand(q)
-	return r.grow(6.0).has_point(screen)
+	# A little around it counts too: 6 pixels.
+	box = box.grow(6.0 * from.distance_to(box.get_center()) * 2.0 * tan(deg_to_rad(camera.fov) / 2.0) / get_viewport().get_visible_rect().size.y)
+	return box.has_point(from) or box.intersects_ray(from, way) != null
 
 
 # A target key as the rules bot takes it.

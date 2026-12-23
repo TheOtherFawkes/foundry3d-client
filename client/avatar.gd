@@ -440,8 +440,8 @@ func set_motion(speed: float, backwards: bool, delta: float) -> void:
 	if anim == null or dead or acting:
 		return
 	if smoothed_speed < MOVING_THRESHOLD or _clip("walk") == "":
-		if loop_clip != "" and loop_left <= 0.0 and kept == "":
-			loop_clip = ""
+		if loop_left <= 0.0:
+			loop_clip = _clip(kept) if kept != "" else ""
 		_play(loop_clip if loop_clip != "" and smoothed_speed < MOVING_THRESHOLD else _clip("idle"))
 		anim.speed_scale = 1.0
 	else:

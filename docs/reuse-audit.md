@@ -229,3 +229,8 @@ For the implementing instance. These briefs only find and check; no code was cha
 ## Grid at the build height (checked 2026-12-23)
 
 - **Infinite Grid** (Hardpixel, MIT) and the grid shaders on godotshaders.com: an endless grid that follows the camera, with one line distance. Ours has to lie at the build height, show the floor squares' edges and the Segment size, and end softly, so `client/build_grid.gd` is one small shader of its own. <https://store.godotengine.org/asset/hardpixel/infinite-grid/>
+
+## Moves without a skeleton (checked 2026-12-23)
+
+- **TweenFX** (MIT) and **Anima**: ready-made tweens for a node's own position, turn and scale. Ours have to blend with walking, turn into a lean or a squeeze on flat pictures, never go below the ground, and be the same data for objects and pictures; so `client/whole_moves.gd` is a table of curves. <https://godotengine.org/asset-library/asset/1842>
+- **FLX Tools**: squash and stretch for 2D nodes only. **JiggleBones**: needs bones.

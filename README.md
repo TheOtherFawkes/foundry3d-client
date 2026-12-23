@@ -92,7 +92,7 @@ Pick an object with **Select** and give it a name in the Selection window. Scrip
 ## Foundry content (DM)
 
 In Play mode the **Library** lists creatures (the game's own kinds, your Foundry world and its compendiums) and items; search by name.
-- **Creatures:** pick one, then click the map with the **Creature** tool (Esc stops). Tool settings has the model, the attitude, "Dress it after placing" and **Place at random** for many at once. **New creature...** makes one of your own. Compendium creatures are copied into the world's "3D Enemies" folder once.
+- **Creatures:** pick one, then click the map with the **Creature** tool (Esc stops). Tool settings has what it looks like (**3D model**, **Flat picture** or **Object**), the attitude, "Change its look after placing" and **Place at random** for many at once. **New creature...** makes one of your own. Compendium creatures are copied into the world's "3D Enemies" folder once.
 - **Items:** pick one, then click the map with the **Item** tool to lay it in the scene; players walk up and press **E** to take it. **Give** puts it straight into a player's equipment. **New item...** makes one in Foundry ("3D Items" folder).
 
 ## Enemies and attacks
@@ -160,21 +160,32 @@ In Play mode the **Library** lists creatures (the game's own kinds, your Foundry
 
 ## Your character's look
 
-- Press **V** to open the character editor. Pick a ready-made character, then change any part: head, body, arms, legs, hat, cape and what each hand holds. Each part has a colour button (x puts the original colours back), and sliders for size and build. **Random** makes a surprise.
+- Press **V** to open the character editor. At the very top you choose what you are: a **3D model**, a **Flat picture** or an **Object**. Everything below belongs to that choice.
+- **3D model:** pick a ready-made character, then change any part: head, body, arms, legs, hat, cape and what each hand holds. Each part has a colour button (x puts the original colours back), and sliders for size and build. **Random** makes a surprise.
 - Look at your character from any side: drag to turn and tilt, right-drag (or Shift+drag) to move the view, wheel to zoom; **Reset view** goes back to the front. The view stays inside the room. In a very tight spot, whatever stands in the way is hidden on your screen only. **Save** and every player sees your new look; it's kept on your character in Foundry.
 - **Face** tab: tick **Use a custom face**, then shape the head, eyes, nose, mouth, ears, hair, beard, horns and tusks with the lists and sliders, and pick skin, eye and hair colours. **Random face** makes a surprise.
-- **Body** tab: size, build, and the proportions of head, chest, hips, arms, hands, legs and feet. **Reset proportions** puts them back.
+- **Size & shape** tab: size, build, height, how far above the ground, and the proportions of head, chest, hips, arms, hands, legs and feet. **Reset** and **Default** put them back.
 - What your hands hold is only for looks: attacks use the weapon from your character sheet.
-- **A flat picture instead of a 3D model:** on the **Parts** tab pick **Body > Flat picture (Foundry avatar)**. Your character is then its avatar picture from Foundry, always facing whoever looks at it. Change the avatar in Foundry and it changes in the game. A picture with a see-through background (.png or .webp) looks best; any picture works. Your 3D parts are kept for when you switch back.
-- **GM:** pick one or several creatures in Play mode, then **Selection > Body / outfit...**, the same choice, **Save**. Each creature shows its own avatar. For new creatures, pick **Flat picture (its Foundry avatar)** as the model when placing them.
+- **Flat picture:** your character is its avatar picture from Foundry, always facing whoever looks at it. Change the avatar in Foundry and it changes in the game. A picture with a see-through background (.png or .webp) looks best; any picture works.
+- **Object:** any object or animal of the Library, or a 3D file of your own used as it is. It needs no skeleton: it hops, lunges, leans and falls over as a whole. Wrong size, or facing the wrong way? **Size & shape** has Size, Turn, Tip over and Above the ground, and **Gets along**: steps, hops, waddles, gallops, slithers, glides or floats.
+- Your 3D parts are kept for when you switch back.
+- **GM:** pick one or several creatures in Play mode, then **Selection > Change look...**: the same choice, **Save**. For new creatures the same three buttons are in Tool settings (Creature) and in **New creature...**. An object you made fit once starts out like that the next time.
+
+## Animations for everybody
+
+Attacks, hits, blocks and deaths show by themselves, on models without a skeleton and on flat pictures too. Besides those, every character and creature can talk, nod, shake its head, wave, bow, look around, jump, cheer, dance, tremble, eat, sleep, cast a spell or reach out.
+- **GM:** pick one or several in Play mode, then **Selection > Animate**. Tick **Until I say stop** first to let them go on talking, dancing or sleeping.
+- **Triggers:** `ACT talk` (whoever set it off), `ACT "Goblin" sleep KEEP`, `ACT "Goblin" STOP`, `ACT "Bertha" talk FOR 6`.
+- **Players:** a macro (M) with `ACT wave` or `ACT talk FOR 5`.
 
 ## Your own 3D model (auto-rigging)
 
-Press **V**, then on the Parts tab **Import 3D model...** (or drop the file on the game window). Any humanoid model standing in a **T-pose or A-pose** works: .glb, .gltf, .vrm, .fbx, .obj (with its .mtl and textures beside it) or .stl. The game finds the body's joints by itself, fits the game's skeleton to it and weights the mesh, so it walks, attacks and dies with the usual animations. Avaturn, VRoid and Ready-Player-style .glb/.vrm files, and 3D-print .stl miniatures (Z up, with a round base) are all fine.
+Press **V**, choose **3D model** at the top, then on the tab **Your own 3D file** press **Import 3D model...** (or drop the file on the game window). Any humanoid model standing in a **T-pose or A-pose** works: .glb, .gltf, .vrm, .fbx, .obj (with its .mtl and textures beside it) or .stl. The game finds the body's joints by itself, fits the game's skeleton to it and weights the mesh, so it walks, attacks and dies with the usual animations. Avaturn, VRoid and Ready-Player-style .glb/.vrm files, and 3D-print .stl miniatures (Z up, with a round base) are all fine.
 
 - If it lies down or faces the wrong way, set **Up** or **Turn** and press **Redo**. **Base** cuts off a miniature's base (Auto guesses it).
 - Arms held against the body or a long robe make the guess worse; the editor says so.
-- Very detailed models are simplified to about 40,000 triangles and textures shrunk to 512 pixels, so the shared file stays under 8 MB.
+- Very detailed models are simplified to about 40,000 triangles and textures shrunk to 512 pixels, so the shared file stays small.
+- An animal, a thing, or a model with its own animations: choose **Object** at the top first. The file is then used as it is.
 - The hat, back and hand items still work; the Body colour tints the whole model.
 - **Save** sends the model to Foundry (data folder `foundry3d-models/`), and every other player downloads it once.
 

@@ -9,7 +9,7 @@ extends RefCounted
 
 const Avatar := preload("res://avatar.gd")
 const Props := preload("res://props.gd")
-const ObjectPicker := preload("res://object_picker.gd")
+const LookKind := preload("res://look_kind.gd")
 const LOOKS := ["chest", "crate", "barrel", "coffin", "altar", "table", "rock"]
 const SOURCES := [["Everything", "all"], ["Built-in", "kinds"], ["World", "world"], ["Compendiums", "packs"]]
 
@@ -44,6 +44,7 @@ var _player_ids: Array = []
 var _count: SpinBox
 var _look: OptionButton
 var _click: OptionButton       # Item tool: a click lays the item, or picks one up
+var _kind: LookKind
 var _model: OptionButton
 var _attitude: OptionButton
 var _dress: CheckBox
@@ -126,18 +127,17 @@ func build(box: VBoxContainer) -> void:
 func build_creature_tool(box: VBoxContainer) -> void:
 	_creature_now = _label(box, "")
 	_creature_now.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_kind = LookKind.new()
+	box.add_child(_kind)
 	_model = OptionButton.new()
 	_model.focus_mode = Control.FOCUS_NONE
 	_model.fit_to_longest_item = false
 	_model.clip_text = true
 	_model.custom_minimum_size = Vector2(160, 0)
-	_model.tooltip_text = "What it looks like: a 3D model, or the flat picture of its Foundry avatar. The usual one: a built-in kind's own; the first skeleton for the others."
+	_model.tooltip_text = "Which 3D model. The usual one: a built-in kind's own; the first skeleton for the others."
 	_model.add_item("The usual one")
 	_model.set_item_metadata(0, "")
-	fill_models(_model)
-	var model_row := _row(box, "Model")
-	model_row.add_child(_model)
-	add_object_choice(model_row, _model)
+	fill_models(_model, _kind, _row(box, "Model"))
 	_attitude = OptionButton.new()
 	_attitude.focus_mode = Control.FOCUS_NONE
 	for a in ["Enemy", "Neutral", "Friendly"]:
@@ -145,39 +145,31 @@ func build_creature_tool(box: VBoxContainer) -> void:
 	_attitude.tooltip_text = "How the placed creature stands towards the players (its token's disposition in Foundry)."
 	_row(box, "Attitude").add_child(_attitude)
 	_dress = CheckBox.new()
-	_dress.text = "Dress it after placing"
-	_dress.tooltip_text = "Opens the character editor on each creature you place with a click: body, outfit, colours."
+	_dress.text = "Change its look after placing"
+	_dress.tooltip_text = "Opens the character editor on each creature you place with a click: what it looks like, outfit, colours, size."
 	_dress.focus_mode = Control.FOCUS_NONE
 	box.add_child(_dress)
 	_show_picks()
 
 
-# The figures that come with the game, in a list of models (dm_npc.gd too).
-static func fill_models(list: OptionButton) -> void:
+# The figures that come with the game, in a list that shows for 3D models (dm_npc.gd too).
+static func fill_models(list: OptionButton, kinds: LookKind, row: Control) -> void:
 	for id in Avatar.MODEL_CHOICES:
-		list.add_item(str(Avatar.MODEL_CHOICES[id][0]))
-		list.set_item_metadata(list.item_count - 1, id)
+		if id != LookKind.FLAT:
+			list.add_item(str(Avatar.MODEL_CHOICES[id][0]))
+			list.set_item_metadata(list.item_count - 1, id)
+	row.add_child(list)
+	kinds.changed.connect(func(): row.visible = kinds.kind == LookKind.MODEL)
 
 
-# "Any object...": every object there is, as one more entry of that list.
-static func add_object_choice(row: Control, list: OptionButton) -> void:
-	var b := Button.new()
-	b.text = "Any object..."
-	b.focus_mode = Control.FOCUS_NONE
-	b.tooltip_text = "Any object or animal of the Library as the creature's body. It walks, attacks, gets hit and dies like the others. Wrong size, or facing the wrong way? Dress it after placing (Body tab): the next ones start out the same."
-	row.add_child(b)
-	var picker := ObjectPicker.new()
-	b.add_child(picker)
-	b.pressed.connect(func(): picker.open(b, str(list.get_item_metadata(maxi(list.selected, 0))), func(kind: String):
-		var at := -1
-		for i in list.item_count:
-			if str(list.get_item_metadata(i)) == kind:
-				at = i
-		if at < 0:
-			list.add_item(Avatar.ObjectFigure.label(kind))
-			at = list.item_count - 1
-			list.set_item_metadata(at, kind)
-		list.select(at)))
+# What is chosen there, as enemy-place takes it.
+static func chosen(list: OptionButton, kinds: LookKind) -> String:
+	match kinds.kind:
+		LookKind.FLAT:
+			return "flat"
+		LookKind.OBJECT:
+			return kinds.object
+	return str(list.get_item_metadata(maxi(list.selected, 0)))
 
 
 # The model as enemy-place takes it: an object comes with the look it was made to fit with.
@@ -360,7 +352,7 @@ func creature() -> Dictionary:
 	if e.is_empty():
 		return {}
 	var out := {"attitude": ["enemy", "neutral", "friendly"][clampi(_attitude.selected, 0, 2)]}
-	var model := str(_model.get_item_metadata(maxi(_model.selected, 0)))
+	var model := chosen(_model, _kind)
 	if e["src"] == "kind":
 		if kinds.is_empty():
 			return {}
@@ -370,6 +362,11 @@ func creature() -> Dictionary:
 		if model == "":
 			model = str(Avatar.MODEL_CHOICES.keys()[0])
 	return with_model(out, model)
+
+
+# Object is chosen for the look, but not which.
+func look_missing() -> bool:
+	return _kind.missing()
 
 
 func dress() -> bool:

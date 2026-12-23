@@ -19,6 +19,7 @@ var armed: Dictionary = {}     # after Create: {ref, model, name, dress}; the ne
 var _name: LineEdit
 var _type: OptionButton
 var _attitude: OptionButton
+var _kind: Content.LookKind
 var _model: OptionButton
 var _dress: CheckBox
 var _create: Button
@@ -54,15 +55,17 @@ func build(parent: Node) -> void:
 	_attitude.add_item("Attitude: Friendly")
 	_attitude.add_item("Attitude: Neutral")
 	_attitude.add_item("Attitude: Enemy")
+	_kind = Content.LookKind.new()
+	box.add_child(_kind)
 	var model_row := HBoxContainer.new()
 	box.add_child(model_row)
 	_label(model_row, "Model")
-	_model = _option(model_row)
+	_model = OptionButton.new()
+	_model.focus_mode = Control.FOCUS_NONE
 	_model.fit_to_longest_item = false
 	_model.clip_text = true
 	_model.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	Content.fill_models(_model)
-	Content.add_object_choice(model_row, _model)
+	Content.fill_models(_model, _kind, model_row)
 	# Adventurers suit townsfolk better than skeletons: preselect the first one.
 	var ids: Array = Avatar.MODEL_CHOICES.keys()
 	for i in ids.size():
@@ -128,7 +131,7 @@ func on_message(msg: Dictionary) -> void:
 			if not (it is Dictionary) or not _waiting:
 				return
 			armed = {"ref": {"src": "world", "id": str(it.get("id", ""))}, "name": str(it.get("name", "")),
-					"model": str(_model.get_item_metadata(maxi(_model.selected, 0))), "dress": _dress.button_pressed}
+					"model": Content.chosen(_model, _kind), "dress": _dress.button_pressed}
 			_name.text = ""
 			close()
 
@@ -168,6 +171,9 @@ func _on_create() -> void:
 	var st: Dictionary = scene_state.call() if scene_state.is_valid() else {}
 	if str(st.get("name", "")) == "":
 		_status.text = "Save the scene first (File > Save as...)."
+		return
+	if _kind.missing():
+		_status.text = "Choose which object it looks like."
 		return
 	_waiting = true
 	_status.text = "Making %s in Foundry..." % n

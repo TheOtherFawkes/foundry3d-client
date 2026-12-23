@@ -420,7 +420,7 @@ const dms = new Map(); // Foundry user id -> { name } for Gamemaster users using
 // copied to rules-bot/scenes/ on the host.
 const localScenesDir = path.join(__dirname, "scenes");
 const MAX_SCENE_BYTES = 256 * 1024 * 1024; // a safety limit only (client/scene_upload.gd MAX_BYTES)
-const MAX_MODEL_BYTES = 8 * 1024 * 1024; // imported character models (client/custom_models.gd MAX_BYTES)
+const MAX_MODEL_BYTES = 256 * 1024 * 1024; // a safety limit only: imported models (client/custom_models.gd MAX_BYTES)
 const MAX_ASSET_BYTES = 256 * 1024 * 1024; // a safety limit only: the DM's own textures and sounds (client/asset_upload.gd MAX_BYTES)
 // What each kind of file must start with (a renamed file of another kind is refused).
 const ASSET_TYPES = {
@@ -3085,7 +3085,7 @@ async function handle(from, msg) {
         }
         const part = Buffer.from(String(msg.data || ""), "base64");
         up.bytes += part.length;
-        if (up.bytes > MAX_MODEL_BYTES) { s.modelUpload = null; throw new Error("That model is too big (8 MB at most)."); }
+        if (up.bytes > MAX_MODEL_BYTES) { s.modelUpload = null; throw new Error("That model is too big (256 MB at most)."); }
         up.parts.push(part);
         if (up.parts.length < up.total) break;
         s.modelUpload = null;

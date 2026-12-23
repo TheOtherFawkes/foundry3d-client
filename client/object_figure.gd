@@ -23,7 +23,8 @@ static func is_object(kind) -> bool:
 
 static func label(kind: String) -> String:
 	if Models.is_import(kind):
-		return "Imported model"
+		var fit = _read().get(kind)
+		return str(fit["file"]) if fit is Dictionary and fit.has("file") else "Imported model"
 	return kind.get_file().get_basename().replace("_", " ") if Models.is_kind(kind) else Props.label(kind)
 
 
@@ -78,14 +79,29 @@ static func look_for(kind: String) -> Dictionary:
 	return out
 
 
+# The models imported on this computer: kinds.
+static func imports() -> Array:
+	return _read().keys().filter(func(k): return Models.is_import(k) and FileAccess.file_exists(Models.file_path(k)))
+
+
+# What a kind was called as a file, for the lists.
+static func name_import(kind: String, file: String) -> void:
+	var look := look_for(kind)
+	_read()[kind] = {"file": file}
+	remember(look)
+
+
 static func remember(look: Dictionary) -> void:
 	if not look.has("obj"):
 		return
 	var fit := {}
+	var old = _read().get(look["obj"])
+	if old is Dictionary and old.has("file"):
+		fit["file"] = old["file"]
 	for k in FIT_KEYS:
 		if look.has(k):
 			fit[k] = look[k]
-	if _read().get(look["obj"]) == fit:
+	if old == fit:
 		return
 	_read()[look["obj"]] = fit
 	var f := FileAccess.open(FITS, FileAccess.WRITE)

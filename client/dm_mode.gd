@@ -4162,8 +4162,8 @@ func _build_creature_box(box: VBoxContainer) -> void:
 			return
 		edit_sheet.open(_picked_characters()))
 	creature_buttons["stats"].tooltip_text = "Everything Foundry keeps of them: hit points, abilities, armor, attack, weapons and other items. For the picked ones, or for all of their kind."
-	creature_buttons["look"] = _button(row, "Body / outfit...", _on_edit_look)
-	creature_buttons["look"].tooltip_text = "Dress the picked creatures in the character editor: a 3D body with outfit, colours and items, any object or animal of the Library, or the flat picture of their Foundry avatar. Saved on them for everyone."
+	creature_buttons["look"] = _button(row, "Change look...", _on_edit_look)
+	creature_buttons["look"].tooltip_text = "What the picked creatures look like, in the character editor: a 3D model with outfit, colours and items, the flat picture of their Foundry avatar, or any object or animal. Saved on them for everyone."
 	creature_buttons["model"] = _button(row, "Back to model", _on_reset_look)
 	creature_buttons["model"].tooltip_text = "Drop its own look: it shows the model it was placed with again."
 	act_menu = MenuButton.new()
@@ -4173,20 +4173,30 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	act_menu.tooltip_text = "Everyone sees the picked ones do it. Attacks, hits and deaths in a fight show by themselves. Scripts can do it too: ACT \"Name\" talk."
 	var acts := act_menu.get_popup()
 	acts.hide_on_checkable_item_selection = false
+	acts.add_item("Stop")
+	acts.set_item_metadata(-1, "")
+	acts.add_check_item("Until I say stop (talk, dance, sleep ...)")
+	acts.set_item_metadata(-1, "keep")
+	acts.add_separator()
 	for id in Avatar.Moves.MOVES:
 		acts.add_item(str(Avatar.Moves.MOVES[id]["label"]))
 		acts.set_item_metadata(-1, id)
-	acts.add_separator()
-	acts.add_check_item("Until I say stop (talk, dance, sleep ...)")
-	acts.set_item_metadata(-1, "keep")
-	acts.add_item("Stop")
-	acts.set_item_metadata(-1, "")
 	acts.index_pressed.connect(_on_act)
 	row.add_child(act_menu)
 	creature_buttons["copy"] = _button(row, "Duplicate", _on_duplicate)
 	creature_buttons["copy"].tooltip_text = "Puts another one on the nearest free square."
 	creature_buttons["delete"] = _button(row, "Delete", _on_delete)
 	creature_buttons["delete"].tooltip_text = "Remove the picked creatures, the picked character of a disconnected player (it comes back when they rejoin), or a player's further character (it comes back when they play it)."
+
+
+# Places a creature. A model imported on this computer goes to Foundry first.
+func _send_creature(msg: Dictionary) -> void:
+	var model := str(msg["enemies"][0].get("model", ""))
+	if Models.is_import(model) and Avatar.Parts.CustomModels.instance != null:
+		msg["scene"] = loaded_scene  # (another one may be open when it is there)
+		Avatar.Parts.CustomModels.instance.upload(model.trim_prefix("model:"), func(): send.call(msg))
+	else:
+		_send_here(msg)
 
 
 # Animate: the picked ones do that move.
@@ -4199,7 +4209,7 @@ func _on_act(i: int) -> void:
 	var who := _picked_characters()
 	if who.is_empty():
 		return
-	var keep: bool = pop.is_item_checked(pop.item_count - 2)
+	var keep: bool = pop.is_item_checked(1)
 	_send_here({"type": "act", "who": who, "act": id, "keep": keep and id != "" and Avatar.Moves.MOVES[id].has("loop")})
 
 
@@ -4590,7 +4600,7 @@ func _gm_input(event: InputEvent) -> bool:
 				if a.get("dress", false):
 					npc_dress = "?"  # the bot answers enemy-placed with the new id
 				_gm_status("Placing %s ..." % str(a.get("name", "")))
-				_send_here(npc_dialog.place_message(p, place_rot, view.edit_level))
+				_send_creature(npc_dialog.place_message(p, place_rot, view.edit_level))
 				_use_gm_tool("select")
 				return true
 			if gm_tool == "item":
@@ -4608,11 +4618,14 @@ func _gm_input(event: InputEvent) -> bool:
 				if one.is_empty():
 					_gm_status("Pick a creature in the Library first.")
 					return true
+				if content.look_missing():
+					_gm_status("Choose which object it looks like first (Tool settings).")
+					return true
 				var c := _cell_of(p)
 				one.merge({"x": c.x, "z": c.y, "rot": place_rot, "y": view.edit_level})
 				if content.dress():
 					npc_dress = "?"  # the bot answers enemy-placed with the new id
-				_send_here({"type": "enemy-place", "npc": content.dress(), "enemies": [one]})
+				_send_creature({"type": "enemy-place", "npc": content.dress(), "enemies": [one]})
 				return true
 			if not aiming.is_empty():
 				_aim_click(event.position, Input.is_action_pressed("select_add"))
@@ -5244,6 +5257,9 @@ func _on_generate() -> void:
 	if content.creature().is_empty():
 		_gm_status("Pick a creature in the Library first.")
 		return
+	if content.look_missing():
+		_gm_status("Choose which object they look like first (Tool settings).")
+		return
 	var taken := _taken_cells()
 	var free: Array = []
 	var lv := view.edit_level
@@ -5274,7 +5290,7 @@ func _on_generate() -> void:
 		var one: Dictionary = content.creature()  # (a random kind is drawn anew each time)
 		one.merge({"x": c.x, "z": c.y, "rot": randf_range(-PI, PI), "y": lv})
 		list.append(one)
-	_send_here({"type": "enemy-place", "enemies": list})
+	_send_creature({"type": "enemy-place", "enemies": list})
 	_gm_status("Placing %d creatures ..." % n)
 
 

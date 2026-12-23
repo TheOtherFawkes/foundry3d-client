@@ -105,8 +105,8 @@ Selection | Button | Attack... | Play, picked creature; Play, picked two creatur
 Selection | Button | Back to model | Play, picked creature; Play, picked two creatures
 Selection | Button | Back to plain wall | Scene, picked wall section
 Selection | Button | Back | Scene, picked wall section
-Selection | Button | Body / outfit... | Play, picked creature; Play, picked two creatures
 Selection | Button | Bottom | Scene, picked wall section
+Selection | Button | Change look... | Play, picked creature; Play, picked two creatures
 Selection | Button | Delete | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door; Play, picked creature; Play, picked two creatures
 Selection | Button | Detach | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door
 Selection | Button | Duplicate | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door; Play, picked creature; Play, picked two creatures
@@ -132,12 +132,13 @@ Selection | MenuButton | Give to player | Play, picked creature; Play, picked tw
 Selection | SpinBox | Height | Play, picked two creatures
 Selection | SpinBox | Hit points | Play, picked two creatures
 Selection | SpinBox | Wall height (m) | Scene, picked two walls
+Tool settings | Button | 3D model | Play, tool Creature
 Tool settings | Button | Add line | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
-Tool settings | Button | Any object... | Play, tool Creature
 Tool settings | Button | Base texture | Scene, tool Walls, type 2
 Tool settings | Button | Check script | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | Button | Delete | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | Button | Face texture | Scene, tool Walls, type 2
+Tool settings | Button | Flat picture | Play, tool Creature
 Tool settings | Button | Free place | Scene, tool Select; Scene, tool Objects; Scene, tool Objects with Scatter; Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door; Scene, window Tool settings
 Tool settings | Button | Give | Play, tool Item
 Tool settings | Button | New floors | Scene, tool Room; Scene, tool Stairs; Scene, tool Floor
@@ -145,6 +146,7 @@ Tool settings | Button | New walls | Scene, tool Room; Scene, tool Walls; Scene,
 Tool settings | Button | New | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | Button | No texture | Scene, tool Surfaces
 Tool settings | Button | Object axes | Scene, tool Select; Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door; Scene, window Tool settings
+Tool settings | Button | Object | Play, tool Creature
 Tool settings | Button | Place at random | Play, tool Creature
 Tool settings | Button | Plain | Scene, tool Room; Scene, tool Walls; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
 Tool settings | Button | Reset all triggers | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
@@ -157,8 +159,8 @@ Tool settings | Button | Village kit | Scene, tool Room; Scene, tool Walls; Scen
 Tool settings | CheckBox | Also over objects it touches | Scene, tool Stickers
 Tool settings | CheckBox | Autoroof (new rooms get a roof) | Scene, tool Room
 Tool settings | CheckBox | Blocks movement | Scene, tool Objects; Scene, tool Objects with Scatter
+Tool settings | CheckBox | Change its look after placing | Play, tool Creature
 Tool settings | CheckBox | Darkness | Scene, tool Light; Scene, tool Light with Darkness
-Tool settings | CheckBox | Dress it after placing | Play, tool Creature
 Tool settings | CheckBox | Keep shape | Scene, tool Stickers
 Tool settings | CheckBox | Locked | Scene, tool Doors / Windows
 Tool settings | CheckBox | Scatter | Scene, tool Objects; Scene, tool Objects with Scatter

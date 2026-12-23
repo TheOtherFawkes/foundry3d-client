@@ -23,7 +23,7 @@ const AutoRig := preload("res://auto_rig.gd")
 const Models := preload("res://models.gd")
 const FOLDER := "foundry3d-models"
 const CACHE_DIR := "user://models"
-const MAX_BYTES := 8 * 1024 * 1024   # the bot refuses bigger files too
+const MAX_BYTES := 256 * 1024 * 1024  # a safety limit only (rules-bot/bot.js MAX_MODEL_BYTES)
 const CHUNK := 30000                 # raw bytes a message (40 KB as base64)
 
 static var rigged := {}              # id -> AutoRig.load_rigged() result
@@ -33,6 +33,7 @@ var base_url := ""                   # set by main: the Foundry server
 var session := ""                    # set by main: our Foundry session cookie
 var link                             # set by main: foundry_link (send-buffer pacing)
 var send: Callable                   # set by main: sends a message to the rules bot
+var _queue: Array = []               # [id, done] of the uploads after this one
 var saved_on_server := {}            # ids the bot confirmed this session
 var _loading := {}
 var _failed := {}
@@ -180,7 +181,7 @@ func _finish_import(r: Dictionary) -> void:
 	if r.get("ok", false):
 		var glb: PackedByteArray = r["glb"]
 		if glb.size() > MAX_BYTES:
-			import_done.emit({"ok": false, "error": "The rigged model is too big to share (%.1f MB, 8 MB at most). Try a simpler model or smaller textures." % (glb.size() / 1048576.0)})
+			import_done.emit({"ok": false, "error": "The model is too big to share (%d MB, %d MB at most)." % [glb.size() / 1048576, MAX_BYTES / 1048576]})
 			return
 		var id := add_local(glb)
 		if not rigged.has(id) and not r.has("as_is"):
@@ -199,9 +200,13 @@ func upload(id: String, done: Callable) -> void:
 	if saved_on_server.has(id):
 		done.call()
 		return
+	if _upload_model != "":
+		_queue.append([id, done])  # one after the other
+		return
 	var bytes := FileAccess.get_file_as_bytes(CACHE_DIR.path_join(id + ".glb"))
 	if bytes.is_empty() or id_for(bytes) != id:
 		upload_status.emit("That model is missing on this computer: import it again.")
+		_next_upload()
 		return
 	_pieces.clear()
 	var i := 0
@@ -221,12 +226,20 @@ func on_saved(id: String) -> void:
 		_after_upload = Callable()
 		_upload_model = ""
 		cb.call()
+		_next_upload()
 
 
 func on_error() -> void:
 	_pieces.clear()
 	_upload_model = ""
 	_after_upload = Callable()
+	_next_upload()
+
+
+func _next_upload() -> void:
+	if not _queue.is_empty():
+		var q: Array = _queue.pop_front()
+		upload(q[0], q[1])
 
 
 func _process(_delta: float) -> void:

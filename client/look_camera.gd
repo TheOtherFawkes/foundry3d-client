@@ -1,5 +1,5 @@
 extends Control
-# The camera of the character editor (V, and the GM's "Body / outfit..."): it circles
+# The camera of the character editor (V, and the GM's "Change look..."): it circles
 # the character being dressed. It covers the part of the screen no window covers, so
 # dragging a slider or a window never moves it. The same buttons as the GM's camera and
 # most editors: drag = turn and tilt, right drag (or Shift) = move, wheel = zoom.
@@ -74,9 +74,10 @@ func _process(delta: float) -> void:
 	if w != who:
 		who = w
 		reset(true)
-	elif who.is_object() and str(who.last_look.get("obj", "")) != _object:
+	var object := str(who.last_look.get("obj", "")) if who.last_look is Dictionary else ""
+	if object != _object and object != "":
 		reset(false)  # another object: it may be far bigger or smaller
-	_object = str(who.last_look.get("obj", ""))
+	_object = object
 	if main.look_editor.face_view != _face:
 		reset(false)
 	_place(delta)
