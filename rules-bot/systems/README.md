@@ -110,14 +110,15 @@ returns the state like `attack`. `flow` gets the targets as `targets`:
 
 ### Distances
 
-The game only measures: how many squares apart two characters are (height counts) and
+The game only measures: how far apart two characters are in a straight line, from middle to
+middle, in squares and to a tenth (height counts), and
 whether a wall, a shut door or a storey's floor stands between them. The module decides
 what that means.
 
 **range** says how far a weapon reaches (`itemId` "" = bare hands or a creature's own
 attack); each entry of `abilities` carries the same as `range`. null = no limit.
 
-    { sight: true, bands: [{ to: 2, label: "In reach" }], tooFar: "Too far", blocked: "Blocked" }
+    { sight: true, bands: [{ to: 1, label: "In reach" }], tooFar: "Too far", blocked: "Blocked" }
 
 The first band whose `to` (squares) is not less than the distance counts. `"ok": false`
 in a band means it can't be used there, `"dr"` changes the DR there. `sight` = needs a

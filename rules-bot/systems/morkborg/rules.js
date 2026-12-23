@@ -109,17 +109,19 @@ module.exports = (data) => {
     return r.bands?.length || r.sight ? { ...(all.words || {}), ...r } : null;
   }
   // Is a target there? sight = { dist (squares), los (no wall or shut door between) }, as the client measured it.
+  // To a tenth of a square, as the screens show it (client/reach.gd does the same).
+  const tenths = (dist) => Math.round(dist * 10) / 10;
   function reach(range, sight) {
     if (!range || !sight) return { ok: true };
     if (range.sight && sight.los === false) return { ok: false, text: range.blocked };
     if (!range.bands?.length || !Number.isFinite(sight.dist)) return { ok: true };
-    const band = range.bands.find((b) => sight.dist <= b.to);
+    const band = range.bands.find((b) => tenths(sight.dist) <= b.to);
     return band ? { ok: band.ok !== false, text: band.label, dr: Number(band.dr) || 0 } : { ok: false, text: range.tooFar };
   }
   function mustReach(name, range, sight, who = "") {
     const r = reach(range, sight);
     if (r.ok) return r;
-    const far = Number.isFinite(sight.dist) ? ` (${Math.round(sight.dist * 10) / 10} squares)` : "";
+    const far = Number.isFinite(sight.dist) ? ` (${tenths(sight.dist)} squares)` : "";
     throw new Error(`${name}${who ? " on " + who : ""}: ${r.text}${far}.`);
   }
   const weaponRange = (actor, w) => rangeOf(w.id ? actor.items.get(w.id) : { name: w.name }, w.ranged ? "ranged" : "melee");
@@ -690,7 +692,7 @@ module.exports = (data) => {
       const name = weapon ? weapon.name : isCharacter(actor) ? say("fists") : w.name || t("MB.Attack");
       const out = {
         health: hpOf(actor), resources: [], tests: [], hotkeys: [],
-        held: { left: [{ text: say("torch"), lit: true }], right: [{ text: far ? say(w.ranged ? "range" : "reach", { name, squares: far }) : name }] },
+        held: { left: [{ text: say("torch"), lit: true }], right: [{ text: far ? say(w.ranged ? "range" : "reach", { name, squares: far, unit: say(far === 1 ? "square" : "squares") }) : name }] },
       };
       const shield = inHand("shield");
       if (shield) out.held.left.unshift({ text: shield.name });

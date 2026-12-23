@@ -6,8 +6,10 @@
   },
   "words": {
     "omens": "Omens",
-    "reach": "{name}, reach {squares} squares",
-    "range": "{name}, range {squares} squares",
+    "reach": "{name}, reach {squares} {unit}",
+    "range": "{name}, range {squares} {unit}",
+    "square": "square",
+    "squares": "squares",
     "torch": "Torch, lit",
     "torchKey": "Torch",
     "fists": "Fists"

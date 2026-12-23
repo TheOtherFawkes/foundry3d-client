@@ -4859,7 +4859,7 @@ func _clear_stops() -> void:
 func _reaches(id: String, from: Vector3, q: Vector3) -> bool:
 	var reach = enemy_ranges.get(id)
 	if not reach is Dictionary:
-		reach = {"sight": true, "bands": [{"to": 2}]}  # nothing known: go up close
+		reach = {"sight": true, "bands": [{"to": 1}]}  # nothing known: go up close
 	return Reach.judge(reach, from.distance_to(q), not view.blocks_line(from, q))["ok"]
 
 
@@ -4913,6 +4913,14 @@ func _order_attack(uid: String) -> void:
 		free.erase(dest)
 		var way := pf.find(from, dest, standing)
 		var path: Array = way["points"]
+		if good.is_empty():
+			# On stairs and steep ground the places round them can be too far:
+			# straight up to them then, as far as it needs to go.
+			var up := pf.find(from, q, standing)
+			var near := _until_in_reach(id, from, up["points"], q, 0.2)
+			if not near.is_empty() and _reaches(id, near[-1], q) and not _taken(near[-1], ends, pf):
+				way = up
+				path = near
 		# One that shoots stops as soon as it can.
 		if Reach.farthest(enemy_ranges.get(id)) > STOP_EARLY:
 			path = _until_in_reach(id, from, path, q)
@@ -4945,11 +4953,11 @@ func _node_pos(id: String) -> Vector3:
 
 
 # The way up to the first place on it from which enemy id reaches somebody at q.
-func _until_in_reach(id: String, from: Vector3, path: Array, q: Vector3) -> Array:
+func _until_in_reach(id: String, from: Vector3, path: Array, q: Vector3, step := 1.0) -> Array:
 	var out: Array = []
 	var at := from
 	for p in path:
-		var n := maxi(1, ceili(at.distance_to(p)))
+		var n := maxi(1, ceili(at.distance_to(p) / step))
 		for k in range(1, n + 1):
 			var s: Vector3 = at.lerp(p, float(k) / n)
 			if _reaches(id, s, q):
@@ -4958,6 +4966,11 @@ func _until_in_reach(id: String, from: Vector3, path: Array, q: Vector3) -> Arra
 		out.append(p)
 		at = p
 	return out
+
+
+# Whether another creature stands or will stop there (ends: Vector2 -> level).
+static func _taken(at: Vector3, ends: Dictionary, pf: Pathfind) -> bool:
+	return Pathfind._crowded(Vector2(at.x, at.z), ends, pf._level_at(at), Pathfind.BODY * 2.0)
 
 
 # The level (height) those creatures stand on.

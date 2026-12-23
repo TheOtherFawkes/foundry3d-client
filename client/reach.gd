@@ -6,6 +6,7 @@ extends RefCounted
 
 
 # {ok, text} for a target at this distance (squares) with (los) or without a clear line.
+# Distances count to a tenth, as line() shows them: "1.0 squares" is within 1.
 static func judge(reach, dist: float, los: bool) -> Dictionary:
 	var words := {"ok": true, "text": ""}
 	if reach is Dictionary and not (reach as Dictionary).is_empty():
@@ -15,7 +16,7 @@ static func judge(reach, dist: float, los: bool) -> Dictionary:
 		if not bands.is_empty():
 			words = {"ok": false, "text": str(reach.get("tooFar", ""))}
 		for b in bands:
-			if dist <= float(b.get("to", 0)):
+			if roundf(dist * 10.0) / 10.0 <= float(b.get("to", 0)):
 				words = {"ok": bool(b.get("ok", true)), "text": str(b.get("label", ""))}
 				break
 	return words

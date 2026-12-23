@@ -680,7 +680,8 @@ func places(goal: Vector3, count: int, taken: Dictionary) -> Array:
 	var misses := 0
 	while out.size() < count and misses < 4:
 		var found := false  # floor in this ring
-		var n := maxi(1, floori(TAU * ring))
+		# (right round the goal every angle is tried, so that nobody standing there takes two places)
+		var n := 24 if ring == 1 else maxi(1, floori(TAU * ring))
 		for i in n:
 			var c := mg + Vector2.from_angle(TAU * i / n) * ring * RING
 			var q := NavigationServer2D.map_get_closest_point(_map, c)

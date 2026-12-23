@@ -594,7 +594,7 @@ Build order (set 2026-12-12; one step per build):
 ### Combat rework, stage 3: distance, range, line of sight (owner ask, built 2026-12-22, awaiting the owner's test)
 
 - The core only measures: 3D distance in squares and `scene_view.blocks_line` (walls, shut doors, and floors between storeys, on a line 0.9 above both feet; windows and lower walls don't block). It is sent as `light {a, b, los, dist}` with every attack and ability, one per target.
-- The module decides (`range`, `attack`, `use` in `systems/morkborg/rules.js`; numbers and words in `data/ranges.json`: melee 2 squares, ranged 30, scrolls and feats no limit, `byName`, item flag `foundry3d.range`). A refused attack isn't used up. The client never refuses by itself.
+- The module decides (`range`, `attack`, `use` in `systems/morkborg/rules.js`; numbers and words in `data/ranges.json`: melee 1 square in a straight line, middle to middle, to a tenth; ranged 30, scrolls and feats no limit, `byName`, item flag `foundry3d.range`). A refused attack isn't used up. The client never refuses by itself.
 - `client/reach.gd`: ring and wording, for player and GM. Player: ring of the equipped weapon on the ground; under the crosshair the distance to whoever is aimed at (else the target) and whether the weapon reaches. GM: ring of the selected creature or the picked ability, distance at the mouse while aiming.
 - GM right-click attack: creatures that reach the player from where they stand attack from there, the others walk; one that shoots stops where it first can. One stopped on the way doesn't attack. Message `enemy-ranges {ids}` -> `enemy-ranges {list:[{id, range}]}`.
 

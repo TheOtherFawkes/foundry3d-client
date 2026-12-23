@@ -3,7 +3,7 @@
     "tooFar": "Too far",
     "blocked": "Blocked"
   },
-  "melee": { "sight": true, "bands": [{ "to": 2, "label": "In reach" }] },
+  "melee": { "sight": true, "bands": [{ "to": 1, "label": "In reach" }] },
   "ranged": { "sight": true, "bands": [{ "to": 30, "label": "In range" }] },
   "ability": {},
   "byName": {},
