@@ -32,7 +32,8 @@ for (const id of systems) {
     sessions, joining: new Set(), syncSceneId: "s", initiative: "party", hideRolls: false, partySent: new Map(),
     gameSystem: { id: "test", title: "Test", can: ["attack"], hud: { skin: "test" } }, F: {},
     send: (m) => sent.push(m),
-    foundry: async () => [{ userId: "here", active: true, actors: [] }, { userId: "gone", active: false, actors: [] }],
+    foundry: async () => [{ userId: "here", active: true, actors: [] }, { userId: "new", active: true, actors: [] }, { userId: "gone", active: false, actors: [] }],
+    ownCharacter: async (id) => ({ actorId: id === "new" ? "" : "a" + id, blank: "" }),
     joinPlayer: async (id, type) => { sessions.set(id, { actorId: "a" + id, away: false }); sent.push({ to: id, type }); },
     bringIn: async () => {}, refreshParties: async () => {}, playCharacter: async () => {}, sendEyes: async () => {},
     partyOf: () => [], isHere: (id) => !!sessions.get(id) && !sessions.get(id).away,
@@ -45,6 +46,7 @@ for (const id of systems) {
   check(at("joined") >= 0, "a player who waited for the bot to start gets in");
   check(at("system") >= 0 && at("system") < at("joined") && got[at("system")].hud?.skin === "test", "... and gets the look of the screen and the rules before that");
   check(at("mix") > at("joined") && at("roll-log") > at("joined"), "... and the music and the dice log after it");
+  check(!sessions.has("new"), "a player without a character isn't put into the scene when the bot starts");
   const join = source.slice(source.indexOf('case "join": {'), source.indexOf('case "move": {'));
   check(join.indexOf("greet(from)") >= 0 && join.indexOf("greet(from)") < join.indexOf('"joined"'), "a player who joins later gets the look first too");
   console.log(bad ? `JOIN CHECK: ${bad} problem(s)` : "JOIN CHECK: all right");

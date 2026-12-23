@@ -28,6 +28,7 @@ const LAYOUT := {
 	"rolls": {"ax": 0.5, "ay": 0.0, "px": 0.5, "py": 0.0, "x": 0.0, "y": 104.0},
 	"prompt": {"ax": 1.0, "ay": 1.0, "px": 1.0, "py": 1.0, "x": -18.0, "y": -84.0},
 	"messages": {"ax": 0.0, "ay": 1.0, "px": 0.0, "py": 1.0, "x": 18.0, "y": -76.0},
+	"you": {"ax": 1.0, "ay": 0.0, "px": 1.0, "py": 0.0, "x": -12.0, "y": 12.0},
 	"party": {"ax": 0.0, "ay": 0.0, "px": 0.0, "py": 0.0, "x": 12.0, "y": 12.0},
 	"downloads": {"ax": 1.0, "ay": 0.0, "px": 1.0, "py": 0.0, "x": -12.0, "y": 12.0},
 	"return_gm": {"ax": 0.0, "ay": 0.0, "px": 0.0, "py": 0.0, "x": 12.0, "y": 12.0},
@@ -38,7 +39,7 @@ const LAYOUT := {
 const NAMES := {
 	"health": ["Health", 104, 104], "resources": ["Resources", 90, 24], "held_left": ["Left hand", 150, 24], "held_right": ["Right hand", 190, 24],
 	"crosshair": ["Aim mark", 20, 30], "target": ["Target and distance", 260, 24], "hint": ["Use hint", 180, 24], "turns": ["Turn order", 460, 84],
-	"rolls": ["New rolls", 320, 60], "prompt": ["Your roll", 390, 200], "messages": ["Messages", 330, 90], "party": ["Your characters", 150, 90],
+	"rolls": ["New rolls", 320, 60], "prompt": ["Your roll", 390, 200], "messages": ["Messages", 330, 90], "you": ["Your name", 150, 24], "party": ["Your characters", 150, 90],
 	"downloads": ["Downloads", 320, 60], "return_gm": ["Return to GM", 140, 30], "abilities": ["Ability tests", 150, 150], "keys": ["Keys", 320, 300]}
 const ALWAYS := ["prompt"]     # the game waits for its answer
 const DOT := 22
@@ -63,6 +64,7 @@ var held := {}
 var crosshair: Label
 var target_label: Label
 var hint_label: Label
+var you_label: Label
 var turn_box: VBoxContainer
 var turn_chips: HFlowContainer
 var turn_label: Label
@@ -93,6 +95,10 @@ func _ready() -> void:
 	_piece("target", target_label, false)
 	hint_label = _text(17)
 	_piece("hint", hint_label, false)
+	you_label = _text(17)
+	you_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	you_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_piece("you", you_label, false)
 	turn_box = VBoxContainer.new()
 	turn_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	turn_chips = HFlowContainer.new()
@@ -186,13 +192,26 @@ func rect_of(id: String) -> Rect2:
 	if not node.is_visible_in_tree() or s.x < 8 or s.y < 8:
 		var n: Array = NAMES.get(id, ["", 80, 54])
 		s = Vector2(n[1], n[2]) * scale_of(id) * unit()
-	return Rect2(_spot(place_of(id), s), s)
+	return Rect2(_make_way(id, Rect2(_spot(place_of(id), s), s)), s)
 
 
 func _spot(d: Dictionary, s: Vector2) -> Vector2:
 	var at := size * Vector2(float(d["ax"]), float(d["ay"])) + Vector2(float(d["x"]), float(d["y"])) * unit() - s * Vector2(float(d["px"]), float(d["py"]))
 	# Always somewhere on this screen, whatever its size.
 	return at.clamp(Vector2.ZERO, (size - s).max(Vector2.ZERO)).round()
+
+
+# "You are" goes below the turn order or the downloads if they need its place, unless the
+# player put it there.
+func _make_way(id: String, r: Rect2) -> Vector2:
+	if id == "you" and not (own.get(id) is Dictionary and own[id].has("y")):
+		for other in ["turns", "downloads"]:
+			var node = pieces[other]["node"] if pieces.has(other) else null
+			if node != null and node.is_visible_in_tree():
+				var o := Rect2(node.position, node.size * node.scale)
+				if o.intersects(r):
+					r.position.y = o.end.y + 4.0 * unit()
+	return r.position
 
 
 # Drops a piece at this top left corner. It holds on to the nearest edge or the middle, so it stays there on another screen.
@@ -222,12 +241,14 @@ func _process(_delta: float) -> void:
 			node.visible = bool(p["on"]) and not bool(d.get("hidden", false))
 		if not node.visible:
 			continue
+		if id == "you":
+			_fit_name()
 		var want := node.get_combined_minimum_size()
 		if node.size != want:
 			node.size = want
 		var k := scale_of(id) * unit()
 		node.scale = Vector2(k, k)
-		node.position = _spot(d, want * k)
+		node.position = _make_way(id, Rect2(_spot(d, want * k), want * k))
 
 
 func _file() -> String:
@@ -316,7 +337,7 @@ func _restyle() -> void:
 	health.skin = skin
 	health.queue_redraw()
 	skin.style(health.label, 30, "text", true)
-	for l in [held["left"], held["right"], crosshair, target_label, hint_label, turn_label]:
+	for l in [held["left"], held["right"], crosshair, target_label, hint_label, turn_label, you_label]:
 		skin.style(l, int(l.get_meta("size")))
 	feed.restyle()
 	set_turn_order(turn_order)
@@ -414,6 +435,21 @@ func set_target(text: String, good := true) -> void:
 func set_hint(text: String) -> void:
 	pieces["hint"]["on"] = text != ""
 	hint_label.text = text
+
+
+# Who we are, always on screen. A long name goes over several lines, beside the turn order.
+func set_name_text(who: String) -> void:
+	pieces["you"]["on"] = who != ""
+	you_label.text = "You are " + who
+
+
+func _fit_name() -> void:
+	var f := you_label.get_theme_font("font")
+	var wide := f.get_string_size(you_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, you_label.get_theme_font_size("font_size")).x + 8.0
+	var w := ceilf(minf(wide, size.x * 0.2 / unit()))
+	if you_label.custom_minimum_size.x != w:
+		you_label.custom_minimum_size.x = w
+		you_label.size = Vector2(w, 0)
 
 
 # The line under the turn order; "" = no fight.

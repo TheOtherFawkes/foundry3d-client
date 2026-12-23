@@ -22,6 +22,7 @@ var answered := {}            # "id step" of answers on their way: a second pres
 var roll_log                  # set by main, before this is in the tree
 var waiting: Array = []       # [{id, name, title, text, hidden, away, keep}] (keep: it can't be called off)
 var waiting_scene := ""
+var making: Array = []         # for the GM: players who are still making their character
 var top: VBoxContainer         # who is waited for, and the latest rolls
 var panel: PanelContainer      # the question
 var name_label: Label
@@ -113,6 +114,7 @@ func reset(scene_only := false) -> void:
 	for c in feed_box.get_children():
 		c.queue_free()
 	if not scene_only:
+		making = []
 		prompts.clear()
 		answered.clear()
 	_show()
@@ -133,6 +135,9 @@ func on_message(msg: Dictionary) -> void:
 		"waiting":
 			waiting = msg["list"] if msg.get("list") is Array else []
 			waiting_scene = str(msg.get("scene", ""))
+			_show_waiting()
+		"making-list":
+			making = msg["names"] if msg.get("names") is Array else []
 			_show_waiting()
 
 
@@ -203,6 +208,11 @@ func _show_waiting() -> void:
 	for c in wait_box.get_children():
 		wait_box.remove_child(c)
 		c.queue_free()
+	if is_gm.call() and not making.is_empty():
+		var m := _label(wait_box, 15, Color(1, 0.9, 0.5))
+		_outline(m)
+		m.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		m.text = "Making a character: " + ", ".join(making.map(func(n): return str(n)))
 	for w in waiting:
 		if not w is Dictionary:
 			continue

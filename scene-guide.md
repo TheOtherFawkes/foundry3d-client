@@ -27,7 +27,7 @@ The asset library (library objects, wall kits, library textures, modular charact
 
 1. Paste the Foundry server URL into the client. No extra ports or settings are needed beyond a working Foundry server.
 2. Pick your Foundry user from the list and enter its password, if it has one. Each player needs their own Foundry user, which the DM creates in Foundry as usual.
-3. The rules bot links you to the character with your user's name (creating it if needed) and places its token. Your login only identifies you; the rules bot does everything else.
+3. The rules bot puts you in the character assigned to your user in Foundry (or the one with your user's name) and places its token. If you have none, you first get a screen to make your character: roll one, start blank, or pick one you own. The GM sees "Making a character: ..." meanwhile and can also give you one, which then appears on that screen. "You are ..." at the top right of the screen always says who you play; Game menu > Edit HUD moves or hides it. Your login only identifies you; the rules bot does everything else.
 
 Disconnected characters stay where they stand in the 3D scene, marked "(disconnected)"; the GM can play them (Play as) or remove them (Delete), and they survive a restart of the GM's game. Reconnecting shows the user list again.
 

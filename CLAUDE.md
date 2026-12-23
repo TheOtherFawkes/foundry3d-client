@@ -49,7 +49,7 @@ Game-system rolls and macros are JavaScript that only runs inside a full Foundry
 
 1. Player pastes the Foundry server URL into the client.
 2. The client shows Foundry's user list (the same list its login page shows). The player picks their pre-created user and enters its password, if it has one; the client logs into Foundry as that user without a browser.
-3. The rules bot links that user to the Mörk Borg character with the same name, creating it if missing, and places a token with exactly that name in the sync scene, or reuses the existing one. All scripts and movement for that player go through that character and token only.
+3. The rules bot links that user to the character assigned to them in Foundry, else the one with the same name, and places a token with exactly that name in the sync scene, or reuses the existing one. Who has none makes one first (see "Players without a character"). All scripts and movement for that player go through that character and token only.
 
 - Name matching ignores capitals, so "Mike" and "mike" are the same character.
 - Disconnected characters stay where they stand in the 3D scene, marked "(disconnected)"; the GM can play them (Play as) or remove them (Delete), and they survive a restart of the GM's game. Reconnecting shows the user list again.
@@ -548,6 +548,16 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 
 - `client/look_camera.gd`: circles whoever is being dressed, for players, Play as and the GM's Change look. Drag = turn and tilt, right drag or Shift = move, wheel = zoom. It is a Control over the free part of the screen, so windows and sliders never move it; the picture is shifted into that part with an off-centre projection.
 - Walls, ceilings, doors, terrain and big objects bring it closer (rays against the drawn meshes), the ground stops the tilt. Closer than the whole body needs, it keeps its distance and hides what is between, told to the renderer only (`_hide`; shadows stay). The player's own preview turns to where there is room; creatures stay as they stand.
+
+### Players without a character, "You are" (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** a player without an assigned character launches on the character creation screen, "not be given a default empty character that they then have to replace"; and a persistent "You are" at the top of the screen.
+- No code may make a character unasked. `foundry.js ownCharacter` decides whom a player joins with: assigned in Foundry, else named like the user, else (at a restart or rejoin) the one they had in the scene. An empty one that an older version made and nobody touched counts as none; it stays in Foundry, its token is hidden.
+- `bot.js making` = players on the creation screen; they have no entry in `sessions`. They come in through `enterWorld` (new, rolled, or one they own, which becomes their assigned one), at the spawn point like any join.
+- Client: `char_creator.gd first`, `main.gd making`. Only the messages in MAKING_ONLY count there; the scene's files download meanwhile (`_fetch_ahead`). A new message that is needed there has to be in that list.
+- Messages: `making` to the player; `making-list {names}` to the GMs (line at the top, `roll_prompt.gd`); `char-owned {owned, ready}` when the GM gives or takes one meanwhile.
+- "You are": HUD piece `you`, top right; goes below the turn order or the downloads if they need its place, unless the player moved it.
+- Check: `node tools/check_creation.js`: the whole bot with a stand-in for Foundry, and the real game with mouse clicks (`SHOTS=<folder>` for pictures).
 
 ## 14. Roadmap
 
