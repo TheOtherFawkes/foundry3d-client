@@ -1529,9 +1529,38 @@ const readFallen = (list) => (list.length && gameSystem.can.includes("fallen") ?
 
 // Reads who is down and tells the players. Returns Map: key in `sessions` -> its state.
 async function refreshFallen() {
+// However somebody fell (an attack, a trap, a change in Foundry, joining like that): when the rules
+// still want a roll for it, the question is asked, once for each fall. ref: who; flow: the roll, or null.
+const flowEnded = new Map(); // character key -> when a flow of theirs last ended
+const calledOff = new Set(); // character keys whose roll the GM called off, for as long as they are down
+const askedFor = (key, kind) => flows.list().find((f) => f.kind === kind && f.refs.target?.key === key);
+function askFallen(ref, flow, scene, by, readAt) {
+  if (!flow) {
+    calledOff.delete(ref.key);
+    // Up again, dead, or rolled on the sheet meanwhile: the question is out of date.
+    for (const f of flows.list()) if (f.fall && f.refs.target.key === ref.key && f.prompt && !f.rolled) flows.cancel(f.id);
+    return;
+  }
+  const open = askedFor(ref.key, flow.kind);
+  if (open) open.fall = true;
+  if (open || calledOff.has(ref.key) || (flowEnded.get(ref.key) || 0) >= readAt) return;
+  // A step that is being carried out right now, or what follows from it, may ask by itself.
+  if (flows.list().some((f) => (!f.prompt || f.later?.length) && [f.refs.attacker, f.refs.target, ...(f.refs.targets || [])].some((r) => r?.key === ref.key))) return;
+  flows.begin({ kind: flow.kind, state: flow, refs: { target: ref }, scene, by }).then((f) => { f.fall = true; }).catch((e) => {
+    calledOff.add(ref.key); // not again every second
+    console.error("Could not ask for the roll of " + ref.name + ": " + e.message);
+  });
+}
+
   const list = [...sessions].map(([key, s]) => ({ key, actorId: s.actorId, id: s.tokenId, user: playerIn(key, "") }));
   for (const [u, p] of possessed) if (p.enemy && !dms.has(u)) list.push({ key: "", actorId: p.actorId, tokenId: p.tokenId, id: p.tokenId, user: u });
-  const states = await readFallen(list.map(({ actorId, tokenId }) => ({ actorId, tokenId })));
+  const readAt = Date.now();
+  const read = await readFallen(list.map(({ actorId, tokenId }) => ({ actorId, tokenId })));
+  const states = read.map((r) => r && { ...r, flow: undefined });
+  list.forEach(({ key, id, user }, i) => {
+    const s = key ? sessions.get(key) : possessed.get(user);
+    if (s?.tokenId === id) askFallen(key ? playerRef(key) : enemyRef(id, s.character.name), read[i]?.flow, s.scene || shownName(), key ? "" : user, readAt);
+  });
   list.forEach(({ id, user }, i) => {
     const as = possessed.get(user)?.tokenId || "";
     if (!user || (as || sessions.get(user)?.tokenId) !== id) return; // they went into another one meanwhile
@@ -2113,6 +2142,7 @@ async function handle(from, msg) {
         const ownerId = pz ? pz.ownerId : from;
         const s = sessions.get(ownerId);
         if (!s) throw new Error("Join first.");
+        if (!flow.refs.attacker) calledOff.add(flow.refs.target.key);
         const look = cleanLook(msg.look);
         if (!look) throw new Error("That look is damaged.");
         if (Date.now() - (s.lookSavedAt || 0) < 2000) throw new Error("Wait a moment before saving again.");
@@ -3435,6 +3465,7 @@ async function onFlowStep(flow, r) {
     send({ to: "all", type: "attack-result", scene: flow.scene, attackId, attacker: side(attacker), target: side(target), ...r.result });
     broadcastPositions();
   }
+    for (const ref of [flow.refs.attacker, flow.refs.target, ...(flow.refs.targets || [])]) if (ref) flowEnded.set(ref.key, Date.now());
   if (r.changes?.length) {
     // An ability changed hit points, one or many.
     const list = r.changes.map((c) => ({ ...c, ref: c.target < 0 ? attacker : flow.refs.targets[c.target] }));
@@ -3483,7 +3514,7 @@ async function afterHurt(userId, before, hp) {
   if (!r) return;
   const refs = { target: playerRef(userId) };
   if (r.shows) flows.tell({ refs, scene: s.scene }, r.shows);
-  if (r.flow) await flows.begin({ kind: r.flow.kind, state: r.flow, refs, scene: s.scene });
+  if (r.flow && !askedFor(refs.target.key, r.flow.kind)) await flows.begin({ kind: r.flow.kind, state: r.flow, refs, scene: s.scene });
 }
 
 // Read whose turn it is from Foundry and set it up. Skips dead enemies and

@@ -230,6 +230,8 @@ func _process(delta: float) -> void:
 	var dressing: bool = main.look_editor.is_open()
 	black.visible = not dressing and (stage == "black" or veil > 0.0)
 	black.color.a = 1.0 if stage == "black" else veil
+	strip.offset_bottom = -126.0 * main.hud.unit()  # above the health piece
+	strip.offset_top = strip.offset_bottom
 	strip.visible = not dressing and stage in ["out", "dead", "after"] and up_for > 1.5 and not main.roll_prompt.panel.visible
 	if stage in ["black", "after"]:
 		_fill_choices()

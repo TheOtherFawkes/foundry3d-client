@@ -3726,7 +3726,9 @@ func _update_mouse_capture() -> void:
 	var want: bool = joined and _playing() and look_mode and load_state == "" and not look_editor.is_open() and not sheet.is_open() and not _warning_open() \
 			and not macro_editor.is_open() and not sheet_import.is_open() and not hud.editor.is_open() and not hud.hotbar.pop.visible \
 			and not char_creator.is_open() and not dm.prompt_open() and not death.wants_mouse() \
+			and not (death.active() and roll_prompt.panel.visible) \
 			and get_window().has_focus()
+	hud.down = death.active()  # a roll asked for now stands in the middle, and a click answers it
 	if InputActions.is_typing(self):
 		want = false
 	var mode := Input.MOUSE_MODE_CAPTURED if want else Input.MOUSE_MODE_VISIBLE

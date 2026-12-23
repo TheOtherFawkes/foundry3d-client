@@ -318,7 +318,8 @@ async function toggleTorch({ sceneId, tokenId, torch }) {
 }
 
 // Who of these is down, by the game system's rules: [{ actorId } or { tokenId } (a creature)] ->
-// [null or { state: "out" | "dead", title, text, after, seen }]. seen: its player saw the end already.
+// [null or { state: "out" | "dead", title, text, after, seen, flow }]. seen: its player saw the end already.
+// flow: a roll this fall still waits for.
 async function fallen({ sceneId, list }) {
   const rule = globalThis.foundry3dRules?.fallen;
   return Promise.all(list.map(async ({ actorId, tokenId }) => {
@@ -326,7 +327,7 @@ async function fallen({ sceneId, list }) {
     const r = actor && rule ? await rule({ actor }) : null;
     const seen = !!actor?.getFlag("foundry3d", "deathSeen");
     if (seen && r?.state !== "dead") await actor.unsetFlag("foundry3d", "deathSeen").catch(() => {});
-    return r && { state: r.state, title: String(r.title || ""), text: String(r.text || ""), after: String(r.after || ""), seen };
+    return r && { state: r.state, title: String(r.title || ""), text: String(r.text || ""), after: String(r.after || ""), seen, flow: r.flow || null };
   }));
 }
 

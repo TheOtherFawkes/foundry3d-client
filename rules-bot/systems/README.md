@@ -184,7 +184,7 @@ sheet). It returns null, `{ flow: state }` for a flow to start or `{ shows }`.
 **fallen** says whether somebody is down now. It is asked once a second, for whoever is in the
 scene, and must answer at once (no `await`). It returns null (up), or
 
-    { state: "out" | "dead", title, text, after }
+    { state: "out" | "dead", title, text, after, flow }
 
 Everyone sees the body on the ground. The player who is in it looks down on it from above, and a
 reaper watches. `"out"` = unconscious or dying: the reaper waits. `"dead"` after that: it comes for
@@ -193,6 +193,9 @@ black with `title`. `text` is the line under it, and at the bottom of the view f
 what happens then: `"new"` opens the window for a new character, `""` only offers it. Back to null
 (healed) puts the player back on their feet at any moment. A dead character's turns in a fight are
 passed over. Without this rule nobody falls.
+`flow` (optional) is the state of a flow for a roll this fall still waits for (Mörk Borg: Broken). It is
+asked on the player's screen, however they fell, once for each fall. Leave it out as soon as the roll is
+made; a question nobody answered yet is then taken back.
 
 For Mörk Borg `data/death.json` holds the texts, `after`, and what each number of the Broken table
 means (`"out"`, `"dead"`, anything else = gets up at 0 HP, such as a haemorrhage). Below 0 HP is dead.

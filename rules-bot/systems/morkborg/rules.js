@@ -752,7 +752,8 @@ module.exports = (data) => {
       }
       const state = !isCharacter(actor) || value < 0 ? "dead" : String(fate ?? "out");
       if (state !== "out" && state !== "dead") return null;
-      return { state, title: data.death.title, text: data.death[state], after: data.death.after };
+      return { state, title: data.death.title, text: data.death[state], after: data.death.after,
+        ...(isCharacter(actor) && value === 0 && fate === undefined ? { flow: { kind: "broken", at: "brokenAsk", easier: {} } } : {}) };
     },
 
     // Characters can go below 0 HP: that is death, exactly 0 is Broken.

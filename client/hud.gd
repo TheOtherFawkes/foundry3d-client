@@ -52,6 +52,7 @@ var module_layout := {}
 var own := {}                  # id -> what the player changed
 var pieces := {}               # id -> {node, on}
 var bar_ids: Array = []
+var down := false              # our character lies on the ground (death_scene.gd)
 var lit := false               # our character carries a light
 var content := {}              # the last "hud" of the rules
 var on_skin: Callable          # set by main: puts the skin on the windows
@@ -143,6 +144,8 @@ func show_piece(id: String, on: bool) -> void:
 # ---------------- Layout ----------------
 
 func place_of(id: String) -> Dictionary:
+	if id == "prompt" and down and not own.has(id):
+		return {"ax": 0.5, "ay": 1.0, "px": 0.5, "py": 1.0, "x": 0.0, "y": -126.0, "scale": 1.25}  # the one thing to do now
 	var d: Dictionary = (LAYOUT[id] if LAYOUT.has(id) else LAYOUT["hotbar_right"].merged({"y": -80.0}, true)).duplicate()
 	for more in [module_layout.get(id), own.get(id)]:
 		if more is Dictionary:
