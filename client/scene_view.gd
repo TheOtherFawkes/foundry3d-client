@@ -139,6 +139,7 @@ var _upper_list: Array = []    # those areas
 var ground_gen := 0            # changes with the ground areas (_build_gen too, when one on an upper level did)
 var _filled_ramps := {}        # index in ramps -> its mesh (reaches down to the ground)
 var _door_gaps: Array = []     # [[a, b, y]] doorway openings (the Fill tool treats them as closed)
+var moving_rooms := false      # rooms or walls are being dragged (dm_builder.gd)
 var built: RoomBuild          # which part of it stands, so that a change makes only what it touches anew
 var _unit: RoomBuild.Unit     # the wall being built: what is put in the scene belongs to it
 var _corner_dirs := {}         # "x,z@y" -> [directions of walls ending there] (box walls stretch only into corners)
@@ -275,6 +276,7 @@ func clear() -> void:
 	effects.clear()
 	props.clear()
 	_stones.clear()
+	_stone_todo = []
 
 
 func to_data() -> Dictionary:
@@ -908,6 +910,10 @@ static func _ground_text(g: Dictionary) -> Array:
 
 func _process(_delta: float) -> void:
 	soft_fx.work()
+	_skin_stones()
+	if moving_rooms and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		moving_rooms = false
+		request_rebuild()
 
 
 # Where edges are soft changed inside r: only the bands there are made anew.
@@ -2046,22 +2052,24 @@ func rebuild_rooms(sliced := false) -> void:
 		var room: Dictionary = rooms[s["room"]]
 		if not s.has("found") or built.touched(s, true) or s["found_look"] != room["w"]:
 			_build_foundation(s)
-		var corner_normals = null
-		for k in s["edges"]:
+		var keys: Array = s["edges"].keys()
+		for i in keys.size():
+			var k: Vector4 = keys[i]
 			if s["units"][k] != null:
 				continue
-			if corner_normals == null:
-				corner_normals = _corner_normals(s) if float(room["b"][0]) > 0.0 else {}
-			var e: Array = s["edges"][k]
+			var corner_normals := _corner_normals(s, keys, i) if float(room["b"][0]) > 0.0 else {}
+			var ea := Vector2(k.x, k.y)
+			var eb := Vector2(k.z, k.w)
 			var u := RoomBuild.Unit.new()
 			u.owner = ["room", s["room"]]
 			u.look = s["look"]
-			u.hole = e[2]
+			u.hole = s["edges"][k]
 			built.begin(u)
-			_build_edge(e[0], e[1], room["w"], float(room["h"]), u.owner, room["b"], Bumpy.seed_of(seed_point(room)), corner_normals, s)
-			built.finish(u, RoomBuild.box(e[0], e[1]), _build_y)
+			_build_edge(ea, eb, room["w"], float(room["h"]), u.owner, room["b"], Bumpy.seed_of(seed_point(room)), corner_normals, s)
+			built.finish(u, ea, eb, _build_y)
 			s["units"][k] = u
 		if sliced:
+			built.make_walls()
 			await _slice()
 			if gen != _build_gen:
 				return
@@ -2079,12 +2087,14 @@ func rebuild_rooms(sliced := false) -> void:
 		var keep := _line_spans(li)
 		if not keep.is_empty():
 			_build_edge(ln["a"], ln["b"], ln["w"], float(ln["h"]), u.owner, ln["b2"], Bumpy.seed_of(ln["a"]), {}, {}, keep)
-		built.finish(u, RoomBuild.box(ln["a"], ln["b"]), _build_y)
+		built.finish(u, ln["a"], ln["b"], _build_y)
 		built.lines[li] = u
 		if sliced:
+			built.make_walls()
 			await _slice()
 			if gen != _build_gen:
 				return
+	built.make_walls()
 	_door_builds = []
 	for u in built.standing(shapes):
 		_door_builds.append_array(u.builds)
@@ -2121,12 +2131,13 @@ func rebuild_rooms(sliced := false) -> void:
 	var spots := _lay_sheet()
 	if sliced:
 		_load_total += spots.size()
-	for at in spots:
-		sheet.build_chunk(at, near)
-		if sliced:
-			await _slice()
-			if gen != _build_gen:
-				return
+	if not sliced:
+		sheet.build_chunks(spots, near)
+	for at in spots if sliced else []:
+		sheet.build_chunk(at)
+		await _slice()
+		if gen != _build_gen:
+			return
 	if not some or not built.marked.is_empty():
 		soft_fx.lay(soft_fx.ground, null if scene_loading else (near if some else Rect2(-1e7, -1e7, 2e7, 2e7)))
 	# Roofs cover the rooms marked "roof" (merged per level, cuts included).
@@ -2571,19 +2582,25 @@ func _drop_node(n: Node) -> void:
 func _settle_props(area = null, cells = null) -> void:
 	if cells != null:
 		var c := RoomBuild.CELL
+		var near := built.marked_box.grow(c)
 		for id in props:
 			var o: Dictionary = props[id]
-			if o.get("t", false) and cells.has(Vector2i(floori(o["x"] / c), floori(o["z"] / c))) and o["node"] != null:
+			if near.has_point(Vector2(o["x"], o["z"])) and o.get("t", false) and cells.has(Vector2i(floori(o["x"] / c), floori(o["z"] / c))) and o["node"] != null:
 				var y := terrain_y(Vector2(o["x"], o["z"]))
 				if y != float(o["y"]):
 					o["y"] = y
 					(o["node"] as Node3D).position.y = y + float(o.get("h", 0.0))
 					_follow(id)
 		if not _stones.is_empty():
-			cells = built.marked_flat(STONE_CELL)
+			_stone_todo = []
+			if not pieces.is_empty():  # the nearest wall may have a look of its own
+				cells = built.marked_flat(STONE_CELL * 2.0)
+				near = near.grow(STONE_CELL * 2.0)
 			for o in _stones.values():
+				if not near.has_point(Vector2(o["x"], o["z"])):
+					continue
 				if cells.has(Vector2i(floori(o["x"] / c), floori(o["z"] / c))):
-					_skin_stone(o)
+					_stone_todo.append(o)
 		return
 	if area != null:
 		var moved: Array = []
@@ -2713,21 +2730,31 @@ static func _pt_key(p: Vector2) -> String:
 
 # For every corner of a shape's outline and holes: the average of the two
 # walls' facings there (bumpy walls push along it).
-func _corner_normals(s: Dictionary) -> Dictionary:
+func _corner_normals(s: Dictionary, keys: Array, i: int) -> Dictionary:
+	var k: Vector4 = keys[i]
+	var before := i - 1
+	var after := i + 1
+	# (The first and last edge of an outline: look for the one beside it.)
+	if i == 0 or not _meet(keys[before], k):
+		before = i
+		while before < keys.size() - 1 and _meet(keys[before], keys[before + 1]) and not _meet(keys[before], k):
+			before += 1
+	if after == keys.size() or not _meet(k, keys[after]):
+		after = i
+		while after > 0 and _meet(keys[after - 1], keys[after]) and not _meet(k, keys[after]):
+			after -= 1
 	var out := {}
-	var rings: Array = [s["outer"]]
-	rings.append_array(s["holes"])
-	for ring in rings:
-		var n: int = ring.size()
-		for i in n:
-			var prev: Vector2 = ring[(i - 1 + n) % n]
-			var here: Vector2 = ring[i]
-			var next: Vector2 = ring[(i + 1) % n]
-			var d1 := (here - prev).normalized()
-			var d2 := (next - here).normalized()
-			var avg := (Vector2(-d1.y, d1.x) + Vector2(-d2.y, d2.x)).normalized()
-			out[_pt_key(here)] = avg
+	for pair in [[keys[before], k], [k, keys[after]]]:
+		var p: Vector4 = pair[0]
+		var q: Vector4 = pair[1]
+		var d1 := Vector2(p.z - p.x, p.w - p.y).normalized()
+		var d2 := Vector2(q.z - q.x, q.w - q.y).normalized()
+		out[_pt_key(Vector2(q.x, q.y))] = (Vector2(-d1.y, d1.x) + Vector2(-d2.y, d2.x)).normalized()
 	return out
+
+
+static func _meet(a: Vector4, b: Vector4) -> bool:
+	return a.z == b.x and a.w == b.y
 
 
 # One edge of a room outline or a line wall: cut by doorways, split where wall
@@ -2761,7 +2788,7 @@ func _build_edge(ea: Vector2, eb: Vector2, spec: Dictionary, height: float, owne
 		var side := Vector2(-dir.y, dir.x)
 		var mid := (ea + eb) / 2.0
 		var front := side
-		if owner[0] == "room" and not shape.is_empty() and not Rooms.inside([shape], mid + side * 0.15):
+		if owner[0] == "room" and _unit.hole:
 			front = -side
 		if Models.is_kit(_owner_style(owner)):
 			_kit_post(ea, height, _owner_style(owner), dir, -front)
@@ -2808,7 +2835,7 @@ func _build_edge(ea: Vector2, eb: Vector2, spec: Dictionary, height: float, owne
 			for part in row:
 				_add_segment(part[0], part[1], spec, height, owner, bump, seed,
 						corner_normals.get(_pt_key(part[0]), Vector2.ZERO), corner_normals.get(_pt_key(part[1]), Vector2.ZERO),
-						[ea, eb, _build_y], part[2], shape, row)
+						[ea, eb, _build_y], part[2], row)
 
 
 # The walls round a stair well leave the way free where the stairs come up into this
@@ -2883,7 +2910,7 @@ func _split_by_pieces(a: Vector2, b: Vector2) -> Array:
 
 
 func _add_segment(a: Vector2, b: Vector2, spec: Dictionary, height: float, owner: Array, bump: Array, seed: int,
-		na := Vector2.ZERO, nb := Vector2.ZERO, edge := [], piece := -1, shape := {}, row := []) -> void:
+		na := Vector2.ZERO, nb := Vector2.ZERO, edge := [], piece := -1, row := []) -> void:
 	var length := a.distance_to(b)
 	if length < 0.02:
 		return
@@ -2893,7 +2920,8 @@ func _add_segment(a: Vector2, b: Vector2, spec: Dictionary, height: float, owner
 	var side := Vector2(-dir.y, dir.x)
 	# Front = the floor side for room walls, the left (of a -> b) for line walls.
 	var front := side
-	if owner[0] == "room" and not shape.is_empty() and not Rooms.inside([shape], mid + side * 0.15):
+	# (Outlines run counter-clockwise, holes too.)
+	if owner[0] == "room" and _unit.hole:
 		front = -side
 	var bumpy: bool = float(bump[0]) > 0.0 and t != "glass" and t != "force" and t != "window"
 	wall_parts.append({"a": a, "b": b, "y": _build_y, "h": height, "owner": owner,
@@ -2953,12 +2981,11 @@ func _add_segment(a: Vector2, b: Vector2, spec: Dictionary, height: float, owner
 			na = -na if na != Vector2.ZERO else away
 		if nb == Vector2.ZERO or nb.dot(away) < 0.0:
 			nb = -nb if nb != Vector2.ZERO else away
-		n.mesh = Bumpy.wall(a, b, height, WALL_THICK, float(bump[0]), float(bump[1]), seed, na, nb, free_standing)
 		n.position.y = _build_y
 		# Surface 0 is pushed along `away`, surface 1 the other way.
 		var s0_front := away.dot(front) > 0.0
-		n.set_surface_override_material(0, mats[0] if s0_front else mats[1])
-		n.set_surface_override_material(1, mats[1] if s0_front else mats[0])
+		built.rough_wall(n, [a, b, height, WALL_THICK, float(bump[0]), float(bump[1]), seed, na, nb, free_standing],
+				mats[0] if s0_front else mats[1], mats[1] if s0_front else mats[0])
 		_put(n)
 		return
 	_box_part(a, dir, 0.0, length, 0.0, height, mats, plus_front, ext0, ext1)
@@ -4173,6 +4200,15 @@ func _painted_wall(p: Vector2, y: float) -> Dictionary:
 
 
 # The walls (or where it stands) changed: a dripstone without a look of its own follows.
+var _stone_todo: Array = []    # those next to a change, a few per frame
+
+
+func _skin_stones(least_ms := 1.0) -> void:
+	var t := Time.get_ticks_usec()
+	while not _stone_todo.is_empty() and Time.get_ticks_usec() - t < least_ms * 1000.0:
+		_skin_stone(_stone_todo.pop_back())
+
+
 func _skin_stone(o: Dictionary) -> void:
 	if (o["spec"] as Dictionary).is_empty() and o["node"] != null:
 		((o["node"] as Node).get_child(0) as MeshInstance3D).material_override = material_for(stone_spec(o))
@@ -4637,6 +4673,11 @@ func _floor_layers(s: Dictionary, bb: Rect2) -> Dictionary:
 	return out
 
 
+func _floor_layers_key(frame: Rect2, s: Dictionary) -> int:
+	var on := _floor_layers(s, frame)
+	return hash(on["layers"].map(func(l): return [l["key"], l["area"][0]["outer"], l["area"][0]["holes"]])) if on["mixed"] else 0
+
+
 # Texture -> area; "" = the room's own.
 static func _floor_shares(area: Array, on: Dictionary, own: String) -> Dictionary:
 	var shares := TerrainSheet.shares(area, on["layers"])
@@ -4659,15 +4700,19 @@ func _build_shape_floor(s: Dictionary, near = null) -> void:
 	s["floor_nodes"] = []
 	_cur_root = _level_root(y)
 	var on := _floor_layers(s, _shape_box(s))
-	var shares := {}
 	if on["mixed"]:
-		shares = _floor_shares([s], on, own)
-	_soft_floor(s, shares, on["specs"], own, room["f"], y, [Bumpy.noise(Bumpy.seed_of(seed_point(room)) + 101, float(room["b"][1])), amp * 0.3] if amp > 0.0 and on["mixed"] else [], near)
+		on["specs"][own] = room["f"]
+		var whole := [{"outer": s["outer"], "holes": s["holes"]}]
+		var bumps := [Bumpy.noise(Bumpy.seed_of(seed_point(room)) + 101, float(room["b"][1])), amp * 0.3] if amp > 0.0 else []
+		_soft_floor(s, TerrainSheet.shares.bind(whole, on["layers"], own), on["specs"], y, bumps, near)
+	elif s.has("soft"):
+		soft_fx.drop_floor(s["soft"])
+		s.erase("soft")
 	if amp > 0.0:
 		return
 	var parts := {"": Rooms.triangulate(s)} if not on["mixed"] else {}
 	if on["mixed"]:
-		shares = TerrainSheet.with_seams(shares)
+		var shares := TerrainSheet.with_seams(_floor_shares([s], on, own))
 		for k in shares:
 			parts[k] = Regions.triangles(shares[k])
 	for k in parts:
@@ -4693,37 +4738,45 @@ func _rough_floors() -> void:
 	for s in shapes:
 		var amp := float(rooms[s["room"]]["b"][0])
 		if amp > 0.0:
-			by.get_or_add(float(s["y"]), []).append([s, s["floor_look"], amp + WALL_THICK, _floor_tile.bind(s)])
+			by.get_or_add(float(s["y"]), []).append([s, s["floor_look"], amp + WALL_THICK, _floor_tile.bind(s), _floor_tile_node.bind(s), _floor_layers_key.bind(s)])
 	for y in by:
 		built.tiles("floor", y, by[y])
 
 
 # A tile of a rough floor. piece: the floor there and a little around it; frame: the tile.
+# Returns [[surface, look or null (= the room's own)], ...]; runs on other threads.
 func _floor_tile(piece: Dictionary, frame: Rect2, s: Dictionary) -> Array:
 	var room: Dictionary = rooms[s["room"]]
-	var y: float = s["y"]
 	var amp := float(room["b"][0])
 	var inside := [Regions.piece(Rooms.rect(frame.position, frame.end))]
 	var tile := Bumpy.Patch.new(Bumpy.seed_of(seed_point(room)), amp * 0.3, float(room["b"][1]), Bumpy.step_for(s["size"]))
 	# A flat floor just below fills hairline cracks between bumps and
 	# reaches out to the far side of the bumpy walls.
-	tile.flat(Regions.triangles(Regions.common([_grown(piece, amp + WALL_THICK / 2.0)], inside)), FLOOR_THICK / 2.0 - 0.01, y > 0.01)
+	tile.flat(Regions.triangles(Regions.common([_grown(piece, amp + WALL_THICK / 2.0)], inside)), FLOOR_THICK / 2.0 - 0.01, float(s["y"]) > 0.01)
 	var area := Regions.common([piece], inside)
 	var on := _floor_layers(s, frame)
 	var shares := {"": area}
 	if on["mixed"]:
 		shares = _floor_shares(area, on, "=" + Textures.spec_key(room["f"]))
 	tile.bumpy(Regions.triangles(shares.get("", [])), FLOOR_THICK / 2.0, false, false)
-	var mesh := ArrayMesh.new()
-	tile.commit(mesh, _own_mat(room["f"], floor_mat))
+	var out := [[tile.surface(), null]]
 	for k in shares:
 		if k != "":
 			tile.bumpy(Regions.triangles(shares[k]), FLOOR_THICK / 2.0, false, false)
-			tile.commit(mesh, ground_material(on["specs"][k]))
-	return _tile_node(mesh, y)
+			out.append([tile.surface(), on["specs"][k]])
+	return out
 
 
-func _tile_node(mesh: ArrayMesh, y: float) -> Array:
+func _floor_tile_node(surfaces: Array, s: Dictionary) -> Array:
+	return _tile_node(surfaces, _own_mat(rooms[s["room"]]["f"], floor_mat), s["y"])
+
+
+func _tile_node(surfaces: Array, own: Material, y: float) -> Array:
+	var mesh := ArrayMesh.new()
+	for x in surfaces:
+		if not x[0].is_empty():
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, x[0])
+			mesh.surface_set_material(mesh.get_surface_count() - 1, own if x[1] == null else ground_material(x[1]))
 	if mesh.get_surface_count() == 0:
 		return []
 	var mi := MeshInstance3D.new()
@@ -4759,10 +4812,10 @@ func _rough_roofs(by: Dictionary) -> void:
 	for y in built.tile_levels("roof"):
 		by.get_or_add(y, [])
 	for y in by:
-		built.tiles("roof", y, by[y].map(func(x): return [x[0], x[0]["roof_look"], float(x[1]["b"][0]) + WALL_THICK, _roof_tile.bind(x[0], x[1], y)]))
+		built.tiles("roof", y, by[y].map(func(x): return [x[0], x[0]["roof_look"], float(x[1]["b"][0]) + WALL_THICK, _roof_tile.bind(x[0], x[1]), _roof_tile_node.bind(x[1], y), func(_frame): return 0]))
 
 
-func _roof_tile(piece: Dictionary, frame: Rect2, s: Dictionary, room: Dictionary, y: float) -> Array:
+func _roof_tile(piece: Dictionary, frame: Rect2, s: Dictionary, room: Dictionary) -> Array:
 	var amp := float(room["b"][0])
 	var top := float(room["h"])
 	var inside := [Regions.piece(Rooms.rect(frame.position, frame.end))]
@@ -4770,9 +4823,11 @@ func _roof_tile(piece: Dictionary, frame: Rect2, s: Dictionary, room: Dictionary
 	tile.bumpy(Regions.triangles(Regions.common([piece], inside)), top, true, true)
 	# Bumpy walls bulge outwards: the flat roof reaches over them.
 	tile.flat(Regions.triangles(Regions.common([_grown(piece, amp + WALL_THICK)], inside)), top + 0.01, true)
-	var mesh := ArrayMesh.new()
-	tile.commit(mesh, _own_mat(room["r"], wall_mat))
-	var out := _tile_node(mesh, y)
+	return [[tile.surface(), null]]
+
+
+func _roof_tile_node(surfaces: Array, room: Dictionary, y: float) -> Array:
+	var out := _tile_node(surfaces, _own_mat(room["r"], wall_mat), y)
 	for n in out:
 		n.set_meta("roof", true)
 		n.visible = roofs_visible
@@ -4780,21 +4835,13 @@ func _roof_tile(piece: Dictionary, frame: Rect2, s: Dictionary, room: Dictionary
 
 
 # The soft edges on a room's floor (soft_edges.gd). r: only what is there changed.
-func _soft_floor(s: Dictionary, shares: Dictionary, specs: Dictionary, own: String, spec: Dictionary, y: float, bumps: Array, r) -> void:
-	var on := {}
-	for k in shares:
-		on[own if k == "" else k] = shares[k]
-	specs[own] = spec
-	if s.has("soft") and on.size() > 1:
-		s["soft"].parts = on
+# parts gives texture key -> area.
+func _soft_floor(s: Dictionary, parts: Callable, specs: Dictionary, y: float, bumps: Array, r) -> void:
+	if s.has("soft"):
+		s["soft"].work_out = parts
 		soft_fx.specs.merge(specs, true)
-	elif on.size() > 1:
-		s["soft"] = soft_fx.add_floor(on, specs, y, _cur_root, y + FLOOR_THICK / 2.0 + (0.01 if not bumps.is_empty() else 0.0), bumps)
 	else:
-		if s.has("soft"):
-			soft_fx.drop_floor(s["soft"])
-			s.erase("soft")
-		return
+		s["soft"] = soft_fx.add_floor(parts, specs, y, _cur_root, y + FLOOR_THICK / 2.0 + (0.01 if not bumps.is_empty() else 0.0), bumps)
 	soft_fx.lay(s["soft"], r)
 
 

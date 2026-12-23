@@ -39,7 +39,9 @@ class Unit:
 	var posts: Array = []      # corner posts it built
 	var owner: Array = []
 	var look := 0
-	var hole := false
+	var a: Vector2             # from here
+	var b: Vector2             # to here
+	var hole := false          # on the outline of a hole
 	var cells: Array = []
 	var stale := false
 	var door := ""             # of a door: its key
@@ -58,6 +60,8 @@ var _at := {}                  # Vector3i -> Units there
 var _shapes: Array = []        # the shapes that stand
 var _roofs: Array = []         # the shapes that have a roof
 var _ramps: Array = []         # [hash, mesh or null, taken over in this build] each
+var _rough: Array = []         # [mesh instance, its two materials] of bumpy walls without a mesh yet
+var _meshes := {}              # bumpy walls taken away in this build: how they were made -> mesh
 var ramp_nodes := {}           # index in ramps -> its mesh, while building
 var _tiles := {}               # "floor" / "roof" and level -> {Vector2i -> [{nodes, pt, look}, ...]}
 var _spare := {}               # level -> {edge -> Unit} of shapes that go
@@ -152,7 +156,7 @@ func _mark_entry(r: Rect2, y) -> void:
 func changes() -> void:
 	marked = {}
 	marked_box = Rect2()
-	_diff("rooms", view.rooms, func(i): return [Areas.bbox(view.rooms[i]["pts"]), float(view.rooms[i]["y"])])
+	_diff("rooms", view.rooms.map(_room_key), func(i): return [Areas.bbox(view.rooms[i]["pts"]), float(view.rooms[i]["y"])])
 	_diff("windows", view.windows, func(i): return [Rect2(view.windows[i]["p"], Vector2.ZERO), float(view.windows[i]["y"])])
 	_diff("pieces", view.pieces, func(i): return [box(view.pieces[i]["a"], view.pieces[i]["b"]), float(view.pieces[i]["y"])])
 	_diff("ramps", view.ramps, func(i): return [_ramp_box(view.ramps[i]), _ramp_levels(view.ramps[i])])
@@ -241,18 +245,31 @@ func _merge(kind: String, ids: Array) -> Array:
 	var all: Array = []
 	for group in _groups(ids, boxes):
 		var hashes: Array = group.map(func(i): return h[i])
-		var had: Dictionary = old.get(hashes[0], {})
+		var had := {}
+		for x in hashes:
+			if old.has(x):
+				had = old[x]
+				break
+		var order: Array = range(group.size())
+		if view.moving_rooms and not had.is_empty() and not group.any(func(i): return view.rooms[i]["cut"]):
+			# While rooms are dragged they come last: then nothing else has to be merged again.
+			# (The outcome is the same but for the point an outline starts at.)
+			var place := {}
+			for k in had["h"].size():
+				place[had["h"][k]] = k
+			order.sort_custom(func(a, b): return [place.get(hashes[a], 1 << 30), a] < [place.get(hashes[b], 1 << 30), b])
+			hashes = order.map(func(k): return hashes[k])
 		var g := had
-		if had.is_empty() or had["h"] != hashes:
-			g = {"h": hashes, "steps": [], "shapes": []}
+		if had.is_empty() or had["h"] != hashes or had["order"] != order:
+			g = {"h": hashes, "order": order, "steps": [], "shapes": []}
 			var same := 0
 			if not had.is_empty():
-				while same < hashes.size() and same < had["h"].size() and hashes[same] == had["h"][same]:
+				while same < hashes.size() and same < had["h"].size() and hashes[same] == had["h"][same] and order[same] == had["order"][same]:
 					same += 1
 				g["steps"] = had["steps"].slice(0, same)
 			var cur: Array = g["steps"][-1] if same > 0 else []
 			for k in range(same, group.size()):
-				cur = Rooms.fold(cur, view.rooms[group[k]], k)
+				cur = Rooms.fold(cur, view.rooms[group[order[k]]], order[k])
 				g["steps"].append(cur)
 			var size := 0.0
 			for i in group:
@@ -268,7 +285,8 @@ func _merge(kind: String, ids: Array) -> Array:
 					_next += 1
 				s["size"] = size
 				g["shapes"].append(s)
-		now[hashes[0]] = g
+		for x in hashes:
+			now[x] = g
 		for s in g["shapes"]:
 			s["room"] = group[s["from"]["room"]]
 			all.append([group[s["from"]["at"]], all.size(), s])
@@ -311,7 +329,12 @@ func up_to_date() -> bool:
 	if not whole:
 		return false
 	var h: PackedInt64Array = _was["rooms"]["h"] if _was.has("rooms") else PackedInt64Array()
-	return h.size() == view.rooms.size() and range(h.size()).all(func(i): return h[i] == hash(view.rooms[i]))
+	return h.size() == view.rooms.size() and range(h.size()).all(func(i): return h[i] == hash(_room_key(view.rooms[i])))
+
+
+# What of a room counts for what is built.
+static func _room_key(r: Dictionary) -> Array:
+	return [r["pts"], r["cut"], r["roof"], r["f"], r["w"], r["r"], r["h"], r["b"], r["y"], r.get("st"), r.get("kf"), r.get("kb")]
 
 
 func boxes(kind: String) -> Array:
@@ -329,8 +352,8 @@ func edges(shapes: Array) -> void:
 		if s.has("units"):
 			stay[s["id"]] = true
 			if s["look"] != look_of(view.rooms[s["room"]]):  # its walls change all around
-				for e in s["edges"].values():
-					mark(box(e[0], e[1]), s["y"])
+				for k in s["edges"]:
+					mark(_edge_box(k), s["y"])
 		else:
 			_list_edges(s)
 			_new_shapes.append(s)
@@ -347,28 +370,31 @@ func edges(shapes: Array) -> void:
 			here[k] = true
 			if not whole:
 				continue
-			var e: Array = s["edges"][k]
 			if not had.has(k):
-				view._corner_edge(e[0], e[1], s["y"])
-			elif had[k].look == look and had[k].hole == e[2]:
+				view._corner_edge(Vector2(k.x, k.y), Vector2(k.z, k.w), s["y"])
+			elif had[k].look == look and had[k].hole == s["edges"][k]:
 				continue
-			mark(box(e[0], e[1]), s["y"])
+			mark(_edge_box(k), s["y"])
 	for lv in _spare:
 		for k: Vector4 in _spare[lv]:
 			if not (seen.get(lv, {}) as Dictionary).has(k):
-				mark(box(Vector2(k.x, k.y), Vector2(k.z, k.w)), lv / 100.0)
+				mark(_edge_box(k), lv / 100.0)
 				view._corner_edge(Vector2(k.x, k.y), Vector2(k.z, k.w), lv / 100.0, true)
 
 
+static func _edge_box(k: Vector4) -> Rect2:
+	return box(Vector2(k.x, k.y), Vector2(k.z, k.w))
+
+
+# s["edges"] = edge (from, to) -> whether it is a hole's
 static func _list_edges(s: Dictionary) -> void:
-	var list := {}  # [a, b] as one key -> [a, b, of a hole, ring, place in it]
-	var rings: Array = [s["outer"]] + s["holes"]
-	for ri in rings.size():
-		var ring: PackedVector2Array = rings[ri]
+	var list := {}
+	var hole := false
+	for ring: PackedVector2Array in [s["outer"]] + s["holes"]:
 		for i in ring.size():
-			var a := ring[i]
 			var b := ring[(i + 1) % ring.size()]
-			list[Vector4(a.x, a.y, b.x, b.y)] = [a, b, ri > 0]
+			list[Vector4(ring[i].x, ring[i].y, b.x, b.y)] = hole
+		hole = true
 	s["edges"] = list
 
 
@@ -392,7 +418,7 @@ func take_over(shapes: Array) -> void:
 		var units := {}
 		for k in s["edges"]:
 			var u: Unit = had.get(k)
-			if u != null and (u.stale or u.look != look or u.hole != s["edges"][k][2]):
+			if u != null and (u.stale or u.look != look or u.hole != s["edges"][k]):
 				if s.has("units"):
 					drop(u)
 				u = null
@@ -428,6 +454,7 @@ func take_over(shapes: Array) -> void:
 		for u in list:
 			drop(u)
 	_line_hash = h
+	_settle_claims(shapes)
 	# What they built before stays built by them.
 	for u in standing(shapes):
 		for d in u.builds:
@@ -435,6 +462,47 @@ func take_over(shapes: Array) -> void:
 		view._kit_door_ends.append_array(u.ends)
 		for k in u.posts:
 			view._kit_posts[k] = true
+
+
+# A door close to two walls belongs to the first of them, as when everything is built in
+# order. Where that is another one now, both are made anew.
+func _settle_claims(shapes: Array) -> void:
+	var rank := {}
+	var gone := {}
+	for u in standing(shapes):
+		for d in u.builds:
+			var p: Vector2 = view.doors[d["i"]]
+			var a := Vector2i(((p - Vector2(0.35, 0.35)) / CELL).floor())
+			var b := Vector2i(((p + Vector2(0.35, 0.35)) / CELL).floor())
+			for z in range(a.y, b.y + 1):
+				for x in range(a.x, b.x + 1):
+					for o in _at.get(Vector3i(x, z, level(d["y"])), []):
+						if o == u or not _takes(o, p):
+							continue
+						if rank.is_empty():
+							for v in standing(shapes):
+								rank[v] = rank.size()
+						if rank.get(o, INF) < rank[u]:
+							gone[u] = true
+							gone[o] = true
+	if gone.is_empty():
+		return
+	for s in shapes:
+		for k in s["units"]:
+			if gone.has(s["units"][k]):
+				s["units"][k] = null
+	for i in lines.size():
+		if gone.has(lines[i]):
+			lines[i] = null
+	for u in gone:
+		drop(u)
+
+
+# Would a door at p be put into this wall? (As scene_view.gd _build_edge decides.)
+static func _takes(u: Unit, p: Vector2) -> bool:
+	var dir := (u.b - u.a).normalized()
+	var t := (p - u.a).dot(dir)
+	return absf((p - u.a).cross(dir)) < 0.35 and t > 0.0 and t < u.a.distance_to(u.b)
 
 
 func standing(shapes: Array) -> Array:
@@ -449,6 +517,8 @@ func standing(shapes: Array) -> Array:
 func _renumber(u: Unit) -> void:
 	var p: Array = _shift["pieces"]
 	var d: Array = _shift["doors"]
+	if p[1] == 0 and d[1] == 0:
+		return
 	if p[1] != 0:
 		for wp in u.parts:
 			if wp["piece"] >= p[0]:
@@ -478,8 +548,11 @@ func begin(u: Unit) -> void:
 	view._door_gaps = u.gaps
 
 
-func finish(u: Unit, r: Rect2, y: float) -> void:
+func finish(u: Unit, from: Vector2, to: Vector2, y: float) -> void:
 	view._unit = null
+	u.a = from
+	u.b = to
+	var r := box(from, to)
 	var lv := level(y)
 	var a := Vector2i((r.position / CELL).floor())
 	var b := Vector2i((r.end / CELL).floor())
@@ -507,6 +580,8 @@ func drop(u: Unit) -> void:
 
 
 func _away(n: Node3D) -> void:
+	if n.has_meta("rough"):
+		_meshes[n.get_meta("rough")] = (n as MeshInstance3D).mesh
 	if n.has_meta("kit"):
 		pool.get_or_add(n.get_meta("kit"), []).append(n)
 	else:
@@ -519,7 +594,42 @@ func pooled(key: Array) -> Node3D:
 	return null if list == null or list.is_empty() else list.pop_back()
 
 
+# A bumpy wall (args: of bumpy.gd wall). make_walls gives those that wait their meshes.
+func rough_wall(n: MeshInstance3D, args: Array, m0: Material, m1: Material) -> void:
+	n.set_meta("rough", args)
+	_rough.append([n, m0, m1])
+
+
+func make_walls() -> void:
+	var todo: Array = _rough.filter(func(x): return not _meshes.has(x[0].get_meta("rough")))
+	var made := at_once(todo.map(func(x): return Callable(Bumpy, "wall").bindv(x[0].get_meta("rough"))))
+	for i in todo.size():
+		var mesh := ArrayMesh.new()
+		for a in made[i]:
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		_meshes[todo[i][0].get_meta("rough")] = mesh
+	for x in _rough:
+		x[0].mesh = _meshes[x[0].get_meta("rough")]
+		x[0].set_surface_override_material(0, x[1])
+		x[0].set_surface_override_material(1, x[2])
+	_rough = []
+
+
+# Runs jobs that touch nothing they share, on all threads. What each returned.
+static func at_once(jobs: Array) -> Array:
+	var out := []
+	out.resize(jobs.size())
+	if jobs.size() < 2:
+		for i in jobs.size():
+			out[i] = jobs[i].call()
+		return out
+	var id := WorkerThreadPool.add_group_task(func(i): out[i] = jobs[i].call(), jobs.size(), -1, true)
+	WorkerThreadPool.wait_for_group_task_completion(id)
+	return out
+
+
 func empty_pool() -> void:
+	_meshes = {}
 	for list in pool.values():
 		for n in list:
 			view._drop_node(n)
@@ -588,7 +698,7 @@ func touched(s: Dictionary, any_level := false) -> bool:
 
 
 # Rough floors or ceilings of a level, tile by tile. list: [[shape, look, how far it reaches
-# past its outline, make(piece, frame) -> nodes], ...]. all: whatever is marked.
+# past its outline, make(piece, frame) -> surfaces, show(surfaces) -> nodes, what else counts(frame)], ...].
 func tiles(kind: String, y: float, list: Array) -> void:
 	var key := "%s%d" % [kind, level(y)]
 	var have: Dictionary = _tiles.get(key, {})
@@ -615,18 +725,23 @@ func tiles(kind: String, y: float, list: Array) -> void:
 			for i in range(a.x, b.x + 1):
 				want.get_or_add(Vector2i(i, j), []).append(x)
 	var out := {}
+	var spots := []
 	for at: Vector2i in want:
 		var recs = have.get(at)
 		if recs != null and not changed.has(at) and recs.all(func(q): return _tile_fits(q, want[at])):
 			out[at] = recs
 			have.erase(at)
 			continue
-		out[at] = []
-		var frame := Rect2(Vector2(at) * TILE, Vector2(TILE, TILE))
-		for x in want[at]:
-			var wide := frame.grow(float(x[2]) + 0.05)
-			for piece in Regions.common([x[0]], [Regions.piece(Rooms.rect(wide.position, wide.end))]):
-				out[at].append({"nodes": x[3].call(piece, frame), "pt": _point_in(piece), "look": x[1]})
+		spots.append(at)
+	var made := at_once(spots.map(func(at): return _tile.bind(at, want[at], have.get(at, []))))
+	for i in spots.size():
+		if made[i] == null:  # nothing of it changed after all
+			out[spots[i]] = have[spots[i]]
+			have.erase(spots[i])
+			continue
+		out[spots[i]] = made[i]
+		for q in made[i]:
+			q["nodes"] = q["show"].call(q["nodes"])
 	for recs in have.values():
 		for q in recs:
 			for n in q["nodes"]:
@@ -637,7 +752,23 @@ func tiles(kind: String, y: float, list: Array) -> void:
 		_tiles[key] = out
 
 
+# The parts of a tile (nodes = still the surfaces), or null if they are as in old.
+static func _tile(at: Vector2i, list: Array, old: Array):
+	var frame := Rect2(Vector2(at) * TILE, Vector2(TILE, TILE))
+	var parts := []
+	for x in list:
+		var wide := frame.grow(float(x[2]) + 0.05)
+		for piece in Regions.common([x[0]], [Regions.piece(Rooms.rect(wide.position, wide.end))]):
+			parts.append([piece, x])
+	var h := parts.map(func(q): return hash([q[0]["outer"], q[0]["holes"], q[1][1], q[1][5].call(frame)]))
+	if not old.is_empty() and old[0]["all"] == h:
+		return null
+	return parts.map(func(q): return {"nodes": q[1][3].call(q[0], frame), "show": q[1][4], "pt": _point_in(q[0]), "look": q[1][1], "all": h})
+
+
 static func _tile_fits(q: Dictionary, list: Array) -> bool:
+	if list.size() == 1:
+		return list[0][1] == q["look"]
 	return list.any(func(x): return x[1] == q["look"] and Rooms.inside([x[0]], q["pt"]))
 
 
@@ -715,6 +846,8 @@ func drop_ramp(i: int) -> void:
 func start_over() -> void:
 	whole = false
 	pool = {}
+	_rough = []
+	_meshes = {}
 	marked = {}
 	lines = []
 	_line_hash = PackedInt64Array()

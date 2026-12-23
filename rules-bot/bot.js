@@ -1062,6 +1062,7 @@ function cleanScene(scene) {
       roof: r.roof ? 1 : 0,
       f: pal(r.f), w: pal(r.w), r: pal(r.r),
       h: height(r.h), b: bump(r.b), g: group(r.g), y: lvl(r.y),
+      ...(pt(r.sd) ? { sd: [coord(r.sd[0]), coord(r.sd[1])] } : {}), // where its bumps come from, once it was moved
     }, r.st), r))
     .filter((r) => r.p.length >= 3);
   // Doors: [x, z] (an open doorway) or [x, z, kind 0-2, locked 0/1, "name", level].

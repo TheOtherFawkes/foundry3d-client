@@ -1618,6 +1618,7 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2, lift := 0.0) -> void:
 			var mid := Vector3(pivot.x, 0, pivot.y)
 			view.sticker_fx.carry(x[0], x[1], Transform3D(spin, mid + Vector3(d.x, 0.0 if x[2] else lift, d.y) - spin * mid))
 	if changed:
+		view.moving_rooms = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 		view.request_rebuild()
 	_show_marks()
 

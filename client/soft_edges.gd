@@ -91,7 +91,13 @@ class Sheet:
 	var hills := false             # lies on the terrain, else flat
 	var lift := 0.0                # flat: how high the band lies in its parent
 	var bumps: Array = []          # a rough floor: [FastNoiseLite, amplitude]
-	var parts := {}                # flat: texture key -> area (regions.gd)
+	var work_out := Callable()     # flat: gives parts, when they are first needed
+	var parts := {}:               # flat: texture key -> area (regions.gd)
+		get:
+			if work_out.is_valid():
+				parts = work_out.call()
+				work_out = Callable()
+			return parts
 	var tiles := {}                # Vector2i -> Tile
 
 
@@ -206,9 +212,9 @@ func forget_ground() -> void:
 
 
 # A floor of its own: a room's, or the ground areas of an upper level. parts: texture key -> area.
-func add_floor(parts: Dictionary, looks: Dictionary, y: float, parent: Node3D, lift: float, bumps := []) -> Sheet:
+func add_floor(parts: Callable, looks: Dictionary, y: float, parent: Node3D, lift: float, bumps := []) -> Sheet:
 	var s := Sheet.new()
-	s.parts = parts
+	s.work_out = parts
 	specs.merge(looks, true)
 	s.y = y
 	s.parent = parent

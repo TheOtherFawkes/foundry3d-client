@@ -25,8 +25,10 @@ static func seed_of(p: Vector2) -> int:
 # wall), so the bumps of walls meeting at a corner line up.
 # Bumps only grow away from the floor (along na/nb), never into the walkable
 # side; `both` (free-standing walls) thickens both faces a little instead.
+# Returns two surfaces: 0 = the face pushed along the normal, 1 = the other face (so each
+# side can have its own texture). Touches nothing else, so it can run on any thread.
 static func wall(a: Vector2, b: Vector2, height: float, thick: float, amp: float, size: float, seed: int,
-		na := Vector2.ZERO, nb := Vector2.ZERO, both := false) -> ArrayMesh:
+		na := Vector2.ZERO, nb := Vector2.ZERO, both := false) -> Array:
 	var n := noise(seed, size)
 	var length := a.distance_to(b)
 	var dir := (b - a) / maxf(length, 0.001)
@@ -38,9 +40,7 @@ static func wall(a: Vector2, b: Vector2, height: float, thick: float, amp: float
 	# Long or tall walls get coarser bumps rather than huge meshes.
 	var cols := clampi(ceili(length / STEP), 1, 160)
 	var rows := clampi(ceili(height / STEP), 1, 32)
-	# Two surfaces: 0 = the face pushed along the normal, 1 = the other face
-	# (so each side can have its own texture).
-	var mesh := ArrayMesh.new()
+	var surfaces := []
 	var pts := PackedVector2Array()    # along the wall
 	var out := PackedVector2Array()    # the way it is pushed there
 	for c in cols + 1:
@@ -94,14 +94,8 @@ static func wall(a: Vector2, b: Vector2, height: float, thick: float, amp: float
 		var st := SurfaceTool.new()
 		st.create_from_arrays(arrays)
 		st.generate_normals()
-		st.commit(mesh)
-	return mesh
-
-
-static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
-	for v in [a, b, c]:
-		st.set_uv(Vector2(v.x, v.z))
-		st.add_vertex(v)
+		surfaces.append(st.commit_to_arrays())
+	return surfaces
 
 
 # How fine the bumps of a floor are, for rooms of this size together: finer for small ones,
@@ -182,21 +176,20 @@ class Patch:
 					normals.append(Vector3.UP if up else Vector3.DOWN)
 					uvs.append(q)
 
-	# What was gathered becomes a surface of the mesh; the next one starts empty.
-	func commit(mesh: ArrayMesh, m: Material) -> void:
+	# What was gathered, as one surface ([] = nothing); the next one starts empty.
+	func surface() -> Array:
+		var arrays := []
 		if not index.is_empty():
-			var arrays := []
 			arrays.resize(Mesh.ARRAY_MAX)
 			arrays[Mesh.ARRAY_VERTEX] = verts
 			arrays[Mesh.ARRAY_NORMAL] = normals
 			arrays[Mesh.ARRAY_TEX_UV] = uvs
 			arrays[Mesh.ARRAY_INDEX] = index
-			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-			mesh.surface_set_material(mesh.get_surface_count() - 1, m)
 		verts = PackedVector3Array()
 		normals = PackedVector3Array()
 		uvs = PackedVector2Array()
 		index = PackedInt32Array()
+		return arrays
 
 
 # Halves the longest edge until none is longer than step. Neighbours halve the edge

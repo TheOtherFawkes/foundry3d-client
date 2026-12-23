@@ -109,6 +109,7 @@ static func _add(shapes: Array, p: PackedVector2Array, ri: int) -> Array:
 	var cur := p
 	var bb := _bbox(p)
 	var first := ri
+	var at := ri
 	var holes: Array = []
 	var out: Array = []
 	var absorbed: Array = []
@@ -124,6 +125,7 @@ static func _add(shapes: Array, p: PackedVector2Array, ri: int) -> Array:
 			continue
 		absorbed.append(s)
 		first = mini(first, int(s["room"]))
+		at = maxi(at, int(s["at"]))
 		for h in s["holes"]:
 			holes.append([h, s])  # with the shape it came from
 		var biggest := PackedVector2Array()
@@ -170,8 +172,8 @@ static func _add(shapes: Array, p: PackedVector2Array, ri: int) -> Array:
 			if area(piece) >= 0.01:
 				_add_hole(left, piece)
 	for c in islands:
-		out.append({"outer": c["outer"], "holes": c["holes"], "room": c["room"], "at": ri})
-	out.append({"outer": cur, "holes": left, "room": first, "at": ri})
+		out.append({"outer": c["outer"], "holes": c["holes"], "room": c["room"], "at": maxi(ri, c["at"])})
+	out.append({"outer": cur, "holes": left, "room": first, "at": at})
 	return out
 
 
