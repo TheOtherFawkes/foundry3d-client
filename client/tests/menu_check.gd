@@ -147,6 +147,16 @@ func _play() -> void:
 	await _look("Play, picked creature")
 	dm._set_selection(["a", "b"])
 	await _look("Play, picked two creatures")
+	dm._set_selection(["a"])
+	for o in [["wanders and runs away", {"move": "wander", "centre": [0, 0, 0], "flee": {"on": 1}}, "wander"], ["patrols, stopped", {"move": "patrol", "points": [[0, 0, 0], [1, 0, 0]]}, "held"]]:
+		var own: Dictionary = dm.Behave.START.duplicate(true)
+		for k in o[1]:
+			if k == "flee":
+				own["flee"].merge(o[1][k], true)
+			else:
+				own[k] = o[1][k]
+		_msg({"type": "behaviours", "scene": "crypt", "first": true, "list": [{"id": "a", "own": own, "doing": o[2], "script": false}]})
+		await _look("Play, a creature that " + o[0])
 	dm._set_selection([])
 	dm._set_edit_mode(true)
 

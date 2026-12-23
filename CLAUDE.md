@@ -448,7 +448,7 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - `BODY` 0.22: a little under a player's 0.25, or caves fall apart at narrow places. No caps: `path_search_max_polygons` 0.
 - Ways are points `[x, z, height]`. `enemy-orders {orders:[{id, from, path, attack?, light?}]}`; the bot (`runEnemyOrders`) cuts them at the exact turn distance, opens shut doors as a creature gets to them (`walkEnemy`), stops at locked ones, and moves all tokens in one write (`F.enemiesMove`). `enemy-path {id, points, speed}`.
 - No way: the creature goes as far as it can, a red ring says why (`_mark_stop`).
-- MOVE and PATROL: only the clients know the walls, so the bot asks one that shows the scene: `route-get {req, id, x, z}` -> `route {req, start, points}` or `{req, dead}`. While nobody shows the scene, creatures wait. `STRAIGHT` = through everything.
+- MOVE and PATROL: see "Creatures that move by themselves". `STRAIGHT` = through everything.
 - `door-states` has `locks` (what scripts changed); `scene_view.door_locks`.
 - Also fixed: walls around a stair well no longer block the top of the stairs (`_open_at_stairs`), for players too.
 - Known: a big tree's blocking box is as wide as its crown and can block a house door.
@@ -575,6 +575,16 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - **R, Ctrl + wheel, Shift + wheel with something in hand** (object, effect, sticker, building) change only that, never what is under the mouse or picked. Placed things are turned with Select. A new placing tool has to do the same.
 - Alt also works for buildings from the Generator (off the half-square grid), and Alt + click in Surfaces paints the whole wall, as its help always said.
 - Check: `tests/place_check.tscn`; `--real` under a window manager sends the clicks through the X server (see its header).
+
+### Creatures that move by themselves, distances in triggers (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "add distance trackers in to the triggers logic, and wander would be very helpful"; also fleeing, and patrol routes clicked on the map. Distances are straight lines, never counted along squares.
+- `rules-bot/behave.js` decides everything, one tick 5 times a second per scene (`tick`): what each creature does (`think`), and `WHEN .. WITHIN / BEYOND` (`watch`). Own behaviour = JSON in the token flag `foundry3d.behave` (`clean`); a script's order (`command`) goes before it and is gone with Reset triggers or the scene shown anew.
+- Whatever puts a creature elsewhere has to call `behave.put` (`creatureJumped` does), whatever takes it over `stayHere`. The GM's drag, turn or order = it is held until Go on, except in a fight.
+- Only clients know the walls: `route-get {req, list:[{id, to | wander.. | flee..}]}` -> `route {req, list:[{id, start, points, dead?, unseen?}]}`, up to 10 creatures per question, answered by `client/roam.gd`. All tokens are written together (`writeTokens`). Foundry has the place a creature walks to; where it is seen now is `behave.where`.
+- They set off painted zones too (`WHEN enemy ENTERS`); script patrols didn't before.
+- Client: `dm_behave.gd` (Selection, Play mode). Messages: GM `behave-set {ids, change, starts?, scene}`, `behave-go {ids, on, scene}`; bot, only to GMs, `behaviours {scene, first, list:[{id, own, doing, script}]}`.
+- Check: `node tools/check_behave.js`; 150 wandering ones: +1 ms a picture, 5 writes a second.
 
 ## 14. Roadmap
 

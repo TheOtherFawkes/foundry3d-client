@@ -175,7 +175,18 @@ none). One statement per line, keywords in any case, `#` comment:
 - Movement (named objects, or enemies/NPCs by name):
   `MOVE "Name" TO x z [SPEED s] [STRAIGHT]`,
   `PATROL "Name" x z, x z, ... [SPEED s] [PINGPONG] [WAIT s] [STRAIGHT]`,
-  `HALT "Name"`. Speed in squares a second (default 1.5).
+  `WANDER "Name" [WITHIN n] [OF x z] [SPEED s] [WAIT s] [STRAIGHT]` (creatures: random places within n squares
+  of that point, default 5 around where it stands, speed 1, pauses of about 3 s),
+  `FLEE "Name" [FROM players|anyone|"Name"] [WITHIN n] [SPEED s] [SEEN]` (creatures: run from whoever comes
+  within n squares, default players, 5, speed 3.5; SEEN = not through walls; afterwards they go on with what
+  they did or back to their place), `FLEE "Name" STOP`,
+  `HALT "Name"`. Speed in squares a second (default 1.5). "Goblin" = the one called exactly that, else every
+  "Goblin" with a number; "Goblin 2" = that one. `THAT` (no quotes) instead of a name = whoever or whatever the
+  trigger's distance was measured to.
+- Distances: `WHEN player|enemy|anyone|"Name" WITHIN n OF "Name"` (comes that near) and `... BEYOND n OF "Name"` (gets
+  farther away than that), to a creature, character, named object or checkpoint, wherever it is at that moment, in a
+  straight line in squares. They need no `cells`. `IF [NOT] [player|enemy|anyone|"Name"] WITHIN|BEYOND n OF "Name"|THAT`:
+  nobody named = whoever set the trigger off.
   Creatures find their own way between the points: around walls and objects, through
   unlocked doors (they open them), up and down stairs. At a locked door they stop.
   With `STRAIGHT` they go through everything in a straight line, as objects always do.

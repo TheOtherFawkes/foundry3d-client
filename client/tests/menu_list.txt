@@ -9,15 +9,15 @@ Bottom line | Button | Weather | (often)
 Bottom line | Button | ▲ | (often)
 Bottom line | Button | ▼ | (often)
 Bottom line | SpinBox | The floor height you build on, in metres. PageUp / PageDown: | (often)
-Combat | Button | Hide from players | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Combat
-Combat | Button | In | Play, picked creature; Play, picked two creatures
-Combat | Button | Initiative: party d6 | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Combat
-Combat | Button | Misery check | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Combat
-Combat | Button | Next turn (N) | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Combat
-Combat | Button | Out | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, window Combat
-Combat | Button | Start turn-based (T) | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Combat
-Combat | Button | Undo the attack | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Combat
-Combat | CheckBox | Players see new rolls | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Combat
+Combat | Button | Hide from players | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
+Combat | Button | In | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
+Combat | Button | Initiative: party d6 | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
+Combat | Button | Misery check | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
+Combat | Button | Next turn (N) | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
+Combat | Button | Out | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
+Combat | Button | Start turn-based (T) | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
+Combat | Button | Undo the attack | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
+Combat | CheckBox | Players see new rolls | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
 Generator | Button | Delete | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; World with lighting
 Generator | Button | Edit... | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; World with lighting
 Generator | Button | Floor texture of the rooms and hallways. | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; World with lighting
@@ -69,22 +69,22 @@ Generator | SpinBox | Tunnel length | Generator, Cave
 Generator | SpinBox | Tunnel width | Generator, Cave
 Library | Button | + Tag | (often)
 Library | Button | All | (often)
-Library | Button | Creatures | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Library
+Library | Button | Creatures | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Library
 Library | Button | Edit tags... | (often)
 Library | Button | From my computer... | (often)
-Library | Button | Items | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Library
+Library | Button | Items | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Library
 Library | Button | New creature... | Play, tool Select; Play, tool Creature
-Library | Button | New item... | Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Library
+Library | Button | New item... | Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Library
 Library | Button | Objects | (often)
-Library | Button | Search | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Library
+Library | Button | Search | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Library
 Library | Button | Stone & rock  × | Scene, tool Surfaces; Scene, tool Smooth edges
 Library | Button | Tables  × | (often)
 Library | Button | Textures | (often)
-Library | ItemList | Click one to use it with the Creature or Item tool. | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Library
+Library | ItemList | Click one to use it with the Creature or Item tool. | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Library
 Library | LineEdit | Looks in names, packs and tags. | (often)
-Library | LineEdit | Part of the name; Enter searches. | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Library
+Library | LineEdit | Part of the name; Enter searches. | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Library
 Library | OptionButton | How the list is grouped: by your tags, or by the pack the fi | (often)
-Library | OptionButton | Where to look. Built-in: the creature kinds that come with t | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Library
+Library | OptionButton | Where to look. Built-in: the creature kinds that come with t | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Library
 Library | Tree | Click one to use it. | (often)
 Music | Button | Add files... | Scene, window Music; Play, window Music
 Music | Button | Add picked playlist to it | Scene, window Music; Play, window Music
@@ -122,40 +122,53 @@ Music | SpinBox | Usual fade (s) | Scene, window Music; Play, window Music
 Music | Tree | PLAYING NOW | Scene, window Music; Play, window Music
 Selection | Button | Add child... | Scene, picked object
 Selection | Button | Attach | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door
-Selection | Button | Attack... | Play, picked creature; Play, picked two creatures
-Selection | Button | Back to model | Play, picked creature; Play, picked two creatures
+Selection | Button | Attack... | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
+Selection | Button | Back to model | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | Button | Back to plain wall | Scene, picked wall section
 Selection | Button | Back | Scene, picked wall section
 Selection | Button | Bottom | Scene, picked wall section
-Selection | Button | Change look... | Play, picked creature; Play, picked two creatures
-Selection | Button | Delete | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door; Play, picked creature; Play, picked two creatures
+Selection | Button | Change look... | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
+Selection | Button | Delete | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | Button | Detach | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door
-Selection | Button | Duplicate | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door; Play, picked creature; Play, picked two creatures
+Selection | Button | Draw route... | Play, a creature that patrols, stopped
+Selection | Button | Duplicate | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | Button | End | Scene, picked wall section
 Selection | Button | Front | Scene, picked wall section
+Selection | Button | Go on | Play, a creature that patrols, stopped
 Selection | Button | Group | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door
-Selection | Button | Looks of its kind... | Play, picked creature; Play, picked two creatures
-Selection | Button | Morale check | Play, picked creature; Play, picked two creatures
+Selection | Button | Looks of its kind... | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
+Selection | Button | Morale check | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | Button | Open / close it now | Scene, picked door
 Selection | Button | Paint it: Stone | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section
 Selection | Button | Plain | Scene, picked two walls
-Selection | Button | Play as | Play, picked creature; Play, picked two creatures
-Selection | Button | Random look | Play, picked creature; Play, picked two creatures
-Selection | Button | Reaction | Play, picked creature; Play, picked two creatures
+Selection | Button | Play as | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
+Selection | Button | Random look | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
+Selection | Button | Reaction | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | Button | Rough (cave) | Scene, picked two walls
 Selection | Button | Set for all | Play, picked two creatures
 Selection | Button | Set parent... | Scene, picked object
 Selection | Button | Start | Scene, picked wall section
-Selection | Button | Stats and items... | Play, picked creature; Play, picked two creatures
+Selection | Button | Stats and items... | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
+Selection | Button | Stop here | Play, a creature that wanders and runs away
 Selection | Button | Top | Scene, picked wall section
 Selection | Button | Ungroup | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door
 Selection | Button | Village kit | Scene, picked two walls
-Selection | CheckBox | Name shown to players | Play, picked creature; Play, picked two creatures
-Selection | MenuButton | Animate | Play, picked creature; Play, picked two creatures
-Selection | MenuButton | Give to player | Play, picked creature; Play, picked two creatures
+Selection | CheckBox | Back the same way | Play, a creature that patrols, stopped
+Selection | CheckBox | Goes through walls | Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
+Selection | CheckBox | Name shown to players | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
+Selection | CheckBox | Only from those it can see | Play, a creature that wanders and runs away
+Selection | CheckBox | Runs away | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
+Selection | MenuButton | Animate | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
+Selection | MenuButton | Give to player | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
+Selection | OptionButton | By itself | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
+Selection | OptionButton | From | Play, a creature that wanders and runs away
 Selection | SpinBox | Height | Play, picked two creatures
 Selection | SpinBox | Hit points | Play, picked two creatures
+Selection | SpinBox | Nearer than | Play, a creature that wanders and runs away
+Selection | SpinBox | Pause | Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
+Selection | SpinBox | Speed | Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | SpinBox | Wall height (m) | Scene, picked two walls
+Selection | SpinBox | Within | Play, a creature that wanders and runs away
 Tool settings | Button | 3D model | Play, tool Creature
 Tool settings | Button | Add from the list... | Scene, tool Smooth edges with a mask
 Tool settings | Button | Add line | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
@@ -226,12 +239,12 @@ Tool settings | OptionButton | One click paints | Scene, tool Surfaces
 Tool settings | OptionButton | One click smooths | Scene, tool Smooth edges; Scene, tool Smooth edges with a mask
 Tool settings | OptionButton | Place | Scene, tool Doors / Windows
 Tool settings | OptionButton | Polygon: click each corner, then click the first corner agai | Scene, tool Room
-Tool settings | OptionButton | Script (type here, or add lines below) | Scene, tool Trigger zone, a music line
 Tool settings | OptionButton | Sound | Scene, tool Sound
 Tool settings | OptionButton | Strip between rows | Scene, tool Walls, type 2
 Tool settings | OptionButton | Support lumber | Scene, tool Walls, type 2
 Tool settings | OptionButton | The trigger you paint and write. Squares: how big its zone i | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | OptionButton | Wall face | Scene, tool Walls, type 2
+Tool settings | OptionButton | Which sound or playlist the line is about. More of them: the | Scene, tool Trigger zone, a music line
 Tool settings | SpinBox | Bright | Scene, tool Light
 Tool settings | SpinBox | Brush size | Scene, tool Floor; Scene, tool Surfaces; Scene, tool Smooth edges; Scene, tool Trigger zone; Scene, tool Trigger zone, a music line; Scene, tool Objects with Scatter; Scene, tool Smooth edges with a mask
 Tool settings | SpinBox | Carries | Scene, tool Sound

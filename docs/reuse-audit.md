@@ -240,3 +240,8 @@ For the implementing instance. These briefs only find and check; no code was cha
 
 - Used: Godot's sky shaders and depth fog; ten "pure sky" panoramas by Poly Haven (CC0, <https://polyhaven.com/hdris>); "Seamless HD landscape in parts" by PWL (CC0, <https://opengameart.org/content/seamless-hd-landscape-in-parts>).
 - Godot's **ParallaxBackground / Parallax2D** are for 2D scenes only.
+
+## Creatures that wander, patrol and flee (checked 2026-12-23)
+
+- Foundry modules **Patrol** (TheRipper93) and **mookAI**: move tokens on Foundry's own map with its walls, which our blank grid doesn't have. Their habits are kept: random or along a route, stopping in fights and when the GM takes hold of them.
+- **Godot Steering AI Framework** (GDQuest, MIT): wander and flee as steering forces for bodies with physics; it knows no walls or navigation map, and every screen would have to agree on the result. So `rules-bot/behave.js` decides once for everybody, and `client/roam.gd` picks places with Godot's own `NavigationServer2D`. <https://github.com/GDQuest/godot-steering-ai-framework>

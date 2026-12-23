@@ -189,6 +189,15 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 
 A trigger is a zone the DM places in the scene. When a specific entity, or one of a chosen selection of entities, enters the zone, an automated event fires: a sound, the start of turn-based mode, or another action. Triggers live in the 3D scene, not in Foundry.
 
+**Distances:** `WHEN player WITHIN 3 OF "Goblin"` goes off when a player comes within 3 squares of the goblin, `WHEN player BEYOND 10 OF "Goblin"` when they get farther away than that. It is measured in a straight line from middle to middle, to where both are at that moment, and needs no painted zone. The name can be a creature, a character, an object with a name or a checkpoint. `IF WITHIN 5 OF "Goblin"` asks in the middle of a script. If several creatures are called "Goblin 1", "Goblin 2" and so on, "Goblin" means each of them and "Goblin 2" only that one. `THAT` instead of a name means the one it was measured to: `FLEE THAT`.
+
+## Creatures that move by themselves
+
+- **On the creature:** Play mode, pick it (or several), Selection > **By itself**: Stays, Wanders (how far around, speed, pause) or Patrols a route. **Draw route...**, then click the points on the map; right click takes the last one back, Enter finishes. **Runs away** goes with each of them: from players, from anyone, or from one name, when they are nearer than the distance you type. It is saved on the creature, and Duplicate copies it.
+- **In a script:** `WANDER "Rat" WITHIN 6`, `FLEE "Deer" FROM players WITHIN 8 SPEED 4`, `PATROL "Guard" 0 0, 8 0 PINGPONG`, `HALT "Guard"`. With `WHEN scene STARTS` it begins when the scene is shown. A script's order goes before the creature's own setting until Reset triggers, or until the scene is shown anew.
+- **When they stop:** in a fight, while somebody plays them, and when dead; they go on by themselves afterwards. When you drag, turn or send a creature it stays there until you press **Go on**. Dragging takes the area it wanders in along.
+- They walk only while somebody (the GM or a player) has the scene open, and stop at locked doors. Painted trigger zones notice them (`WHEN enemy ENTERS`).
+
 `ACT "Name" talk FOR 6` makes a character or creature talk (or wave, bow, dance, sleep ... `KEEP` = until `ACT "Name" STOP`).
 
 `SHOW "Name"` and `HIDE "Name"` in a trigger's script make stickers with that name appear and vanish, such as a rune.
