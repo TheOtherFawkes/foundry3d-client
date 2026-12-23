@@ -64,7 +64,12 @@ PACK_EXT = (".zip", ".rar", ".7z")
 # Makers whose licence file has no "@name" or web address: source -> (author, link).
 KNOWN_MAKERS = {
     "sbs-horror-texture-pack-512x512": ("Screaming Brain Studios", "https://screamingbrainstudios.itch.io/horror-texture-pack"),
+    "skies": ("Poly Haven (the makers of each picture are named in the licence file)", "https://polyhaven.com/hdris/skies"),
+    "backdrops": ("PWL", "https://opengameart.org/content/seamless-hd-landscape-in-parts"),
 }
+# Packs whose pictures aren't for painting: source -> category. World > Sky lists every picture
+# of the category "sky"; client/scene_sky.gd uses the others.
+NOT_FOR_PAINTING = {"skies": "sky", "backdrops": "backdrop"}
 USAGES = ["textures", "clutter", "characters", "animations", "sounds"]
 
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
@@ -643,6 +648,8 @@ def import_zip(lib: Library, file: Path, zp: Path) -> None:
                                   "over_upload_limit": len(data) > UPLOAD_LIMIT})
             if groups and not isinstance(lib.old_hidden.get(rel), bool):
                 lib.entries[-1]["hidden"] = True   # images in model packs: off until switched on by hand
+            if source in NOT_FOR_PAINTING:
+                lib.entries[-1].update(category=NOT_FOR_PAINTING[source], hidden=True)
             counts["textures"] += 1
 
         # Sounds.

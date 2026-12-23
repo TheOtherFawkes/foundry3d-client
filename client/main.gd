@@ -254,7 +254,6 @@ var user_status: Label
 var hud: Hud                   # the player's screen: health, hotkeys, messages ... (hud.gd)
 var look_mode := true          # mouse-look: the mouse turns the view (Tab frees it for the UI)
 var look_pitch := 0.0          # looking up (+) or down (-); the camera's own, not synced
-var reach_ring: MeshInstance3D # on the ground: how far our weapon reaches
 var reach_left := 0.0          # seconds until both are worked out again
 var roll_label                 # rolls and answers, a line in the messages (hud.gd Line)
 
@@ -683,8 +682,6 @@ func _build_ui() -> void:
 	player_keys.add_theme_font_size_override("font_size", 12)
 	InputActions.on_changed(func(): player_keys.text = InputActions.help_text("player"))
 	hud.add_piece("keys", _panel_of(box), true)
-	reach_ring = Reach.make_ring()
-	add_child(reach_ring)
 
 	# Big messages from triggers (SAY), top centre.
 	say_label = Label.new()
@@ -980,7 +977,6 @@ func _leave_game(message: String) -> void:
 	arts.clear()
 	attack_wait = 0.0
 	my_targets.clear()
-	reach_ring.visible = false
 	hud.set_target("")
 	_on_turn_state({"active": false})
 	sheet.stop()
@@ -1198,7 +1194,6 @@ func _end_possession(reason: String) -> void:
 	turn_waiting = false
 	if move_ring != null:
 		move_ring.visible = false
-	reach_ring.visible = false
 	_update_turn_label()
 	path_buffer.clear()
 	hud.show_piece("return_gm", false)
@@ -2041,7 +2036,7 @@ func _process(delta: float) -> void:
 	var want_fov: float = float(settings.value("fov")) if joined and _playing() else gm_fov
 	if camera.fov != want_fov:
 		camera.fov = want_fov
-	var lens: Vector2 = dm.lens() if joined and is_dm and not _playing() and not look_editor.is_open() else Vector2(0.05, 4000.0)
+	var lens: Vector2 = dm.lens() if joined and is_dm and not _playing() and not look_editor.is_open() else Vector2(0.05, view.fx.sky.far_plane())
 	if camera.near != lens.x or camera.far != lens.y:
 		camera.near = lens.x
 		camera.far = lens.y
@@ -2058,7 +2053,6 @@ func _process(delta: float) -> void:
 		# Our character is down: no walking, the view floats above the body.
 		sample_timer = 0.0
 		send_timer = 0.0
-		reach_ring.visible = false
 		hud.set_target("")
 		if move_ring != null:
 			move_ring.visible = false
@@ -2618,7 +2612,11 @@ func _load_textures_again() -> void:
 	assets.retry_failed()
 	for t in bad:
 		view.tex.failed.erase(t)
-		view.tex.get_texture(t)
+		if t == view.sky.get("t"):
+			view.fx.sky.forget_failures()
+			view.apply_sky()
+		else:
+			view.tex.get_texture(t)
 	_load_finish(id)
 
 
@@ -4036,11 +4034,10 @@ func _in_the_dark(key: String) -> bool:
 	return token.position.distance_to(them) > float(view.fx.vision["pierce"]) and view.fx.dark_between(token.position, them)
 
 
-# The reach of our weapon on the ground, and the distance to whoever the mouse
-# (or the crosshair) is on, else to our target.
+# The distance to whoever the mouse (or the crosshair) is on, else to our target, and
+# whether our weapon reaches.
 func _update_reach(delta: float) -> void:
 	var w := _held_weapon()
-	Reach.size_ring(reach_ring, token.position, Reach.farthest(w.get("range")))
 	reach_left -= delta
 	if reach_left > 0.0:
 		return

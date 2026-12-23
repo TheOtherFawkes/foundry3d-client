@@ -4,6 +4,7 @@ extends RefCounted
 # settings that the picked kind of map uses show.
 
 const Gen := preload("res://dungeon_gen.gd")
+const SceneSky := preload("res://scene_sky.gd")
 const AR := preload("res://asset_roles.gd")
 const ClutterEditor := preload("res://clutter_editor.gd")
 const GroupList := preload("res://group_list.gd")
@@ -577,6 +578,15 @@ func _show_kind() -> void:
 	_status.text = "Generate makes the building; then click the map to place it." if k == "building" else "Generate replaces the scene you are editing (Edit > Undo brings it back)."
 
 
+# The scene's sky stays, except the two that new scenes start with: a town gets the open
+# sky, dungeons and caves none.
+func _sky_for(kind: String) -> Dictionary:
+	var now: Dictionary = dm.view.sky.duplicate()
+	if kind == "town":
+		return {"k": "day"} if now["k"] == "dark" else now
+	return {"k": "dark"} if now.get("t") == SceneSky.NAMED["day"] and not now.has("h") else now
+
+
 func _generate() -> void:
 	var s := settings()
 	s["seed"] = int(_seed.value)
@@ -589,7 +599,8 @@ func _generate() -> void:
 		dm.start_stamp(data)
 		_status.text = "Made a building with %d room%s. Click the map to place it (%s / %s turn it, right click or %s stops). Generate again or change the layout number for another." % [r["rooms"], "" if r["rooms"] == 1 else "s", preload("res://input_actions.gd").key_text("rotate"), preload("res://input_actions.gd").key_text("rotate_back"), preload("res://input_actions.gd").key_text("cancel")] + left
 		return
-	data["sky"] = dm.view.sky.duplicate()
+	data["sky"] = _sky_for(s["kind"])
+	data["distance"] = dm.view.distance.duplicate()
 	data["fog"] = dm.view.fog.duplicate()
 	data["weather"] = dm.view.weather.duplicate()
 	if dm.view.mix != null:

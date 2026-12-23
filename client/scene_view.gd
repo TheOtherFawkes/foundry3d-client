@@ -38,7 +38,7 @@ extends Node3D
 #   "soft":  [{"p": outline, "h": holes, "y": level, "w": width, "mask": as below}, ...] soft_edges.gd
 #   "mask":  {"m": 0 off | 1 only | 2 never, "t": [texture ids]} the GM's mask (paint_mask.gd)
 #   (older files: "floors": [[x,z,i],...] squares of ground, read as "grounds")
-#   "sky":   {"k": "dark"|"day"|"dusk"|"night"|"overcast"|"image", "t": "file:..."}
+#   "sky", "distance": the sky, draw distance and landscape on the horizon, see scene_sky.gd
 #   "propLights": [[kind, bright, dim, "rrggbb", height, brightness %], ...] objects that give
 #           another light than usual; [kind] = none (asset_roles.gd)
 #   "fog":   distance fog and drifting mist (scene_fog.gd); missing = never had any
@@ -46,6 +46,7 @@ extends Node3D
 
 const SceneFx := preload("res://scene_fx.gd")
 const SceneFog := preload("res://scene_fog.gd")
+const SceneSky := preload("res://scene_sky.gd")
 const SceneWeather := preload("res://scene_weather.gd")
 const Stickers := preload("res://stickers.gd")
 const WALL_HEIGHT := 2.0
@@ -70,7 +71,6 @@ const Stairs := preload("res://stairs.gd")
 const MAX_LINES := 1000000000  # these counts have no limit
 const MAX_ROOMS := 1000000000
 const MAX_DOORS := 1000000000
-const SKIES := ["dark", "day", "dusk", "night", "overcast", "image"]
 const MAX_PROPS := 1000000000
 const MAX_PALETTE := 1000000000  # different textures (with scale, turn and tint) in one scene
 # Wall styles (rooms and line walls, key "st"): extra shapes on plain walls.
@@ -100,6 +100,7 @@ const DOOR_KINDS := {"gap": "Open doorway", "door": "Door", "hidden": "Hidden do
 var lines: Array = []          # [{a, b: Vector2, h, w: spec, b2: bump, g}] straight walls
 var roofs := {}                # "x,z" -> {node, x, z, spec}: roof squares over the grid
 var sky := {"k": "dark"}
+var distance: Dictionary = SceneSky.DEFAULTS.duplicate()  # draw distance, landscape on the horizon
 var lighting := {"on": 0, "amb": "dark"}  # scene lighting (scene_fx.gd); off = evenly lit
 var lights: Array = []         # [{x, z, y, b, d, c, neg, on}] light and darkness sources
 var sounds: Array = []         # [{x, z, y, s, r, v, on}] sound sources
@@ -271,7 +272,8 @@ func clear() -> void:
 	props.clear()
 	_stones.clear()
 	rebuild_rooms()
-	set_sky({})
+	distance = SceneSky.DEFAULTS.duplicate()
+	set_sky({"k": "dark"})
 	set_fog({})
 	set_weather({})
 	if fx != null:
@@ -319,7 +321,8 @@ func to_data() -> Dictionary:
 		var link := pu != 0 or parents.has(int(v.get("u", 0)))  # attached, or something is attached to it
 		var mnt := str(v.get("m", ""))  # an overridden mount side ("" = the kind's own, not saved)
 		var tall := snappedf(float(v.get("v", 1.0)), 0.001)  # stretched in height
-		var more := link or mnt != "" or tall != 1.0
+		var far := 1 if v.get("far", false) else 0  # always visible: no draw distance
+		var more := link or mnt != "" or tall != 1.0 or far == 1
 		if str(v.get("name", "")) != "" or blk >= 0 or hh != 0.0 or tilt or more:
 			oa.append(str(v.get("name", "")))
 		if blk >= 0 or hh != 0.0 or tilt or more:
@@ -332,10 +335,12 @@ func to_data() -> Dictionary:
 		if more:
 			oa.append(int(v["u"]) if link else 0)
 			oa.append(pu)
-		if mnt != "" or tall != 1.0:
+		if mnt != "" or tall != 1.0 or far == 1:
 			oa.append(mnt)
-		if tall != 1.0:
+		if tall != 1.0 or far == 1:
 			oa.append(tall)
+		if far == 1:
+			oa.append(far)
 		o.append(oa)
 	var rm := []
 	for r in rooms:
@@ -402,7 +407,7 @@ func to_data() -> Dictionary:
 		var i: int = pal.call(v["spec"])
 		rf.append([v["x"], v["z"]] if i < 0 else [v["x"], v["z"], i])
 	var out := {"format": SCENE_FORMAT, "walls": w, "effects": e, "props": o, "textures": palette,
-			"rooms": rm, "lines": ln, "doors": d, "roofs": rf, "sky": sky.duplicate(), "pieces": pc, "ramps": rp}
+			"rooms": rm, "lines": ln, "doors": d, "roofs": rf, "sky": sky.duplicate(), "distance": distance.duplicate(), "pieces": pc, "ramps": rp}
 	if not windows.is_empty():
 		var wn := []
 		for v in windows:
@@ -682,8 +687,8 @@ static func _read_terrain(d) -> Terrain:
 # Sky, spawn point, lighting, lights and sounds.
 func _load_fx(data: Dictionary) -> void:
 	prop_lights = AR.lights_from_data(data.get("propLights"))
-	var sk = data.get("sky")
-	set_sky(sk if sk is Dictionary else {})
+	distance = SceneSky.clean(data.get("distance"))
+	set_sky(SceneSky.sky_of(data))
 	set_fog(data.get("fog"))
 	set_weather(data.get("weather"))
 	_load_mix(data)
@@ -824,6 +829,8 @@ func _load_prop(o, spec_at: Callable) -> int:
 		props[pid]["m"] = str(o[16])  # an overridden mount side
 	if pid >= 0 and o.size() >= 18 and _is_num(o[17]) and float(o[17]) > 0.0:
 		stretch_prop(pid, float(o[17]))
+	if pid >= 0 and o.size() >= 19 and _flag(o[18]):
+		set_prop_far(pid, true)
 	if pid >= 0 and o.size() >= 10 and o[9] is String:
 		props[pid]["name"] = str(o[9]).strip_edges()
 	return pid
@@ -860,7 +867,7 @@ func apply_data(old: Dictionary, data: Dictionary) -> void:
 		if old.get("terrain") != data.get("terrain"):
 			set_terrain(data.get("terrain"))
 		apply_grounds(old, data)
-	for part in ["sky", "spawn", "lighting", "lights", "sounds", "propLights"]:
+	for part in ["sky", "distance", "spawn", "lighting", "lights", "sounds", "propLights"]:
 		if JSON.stringify(old.get(part)) != JSON.stringify(data.get(part)):
 			spawn = null
 			lighting = {"on": 0, "amb": "dark"}
@@ -3445,21 +3452,28 @@ func _flat_mesh(tris: PackedVector2Array, y: float, up: bool, both: bool) -> Arr
 
 # ---------------- Sky ----------------
 
+# A scene that doesn't say has the open sky.
 func set_sky(data: Dictionary) -> void:
-	var k := str(data.get("k", "dark"))
-	if not SKIES.has(k):
-		k = "dark"
-	sky = {"k": k}
-	var t := str(data.get("t", ""))
-	if k == "image" and t.begins_with("file:"):
-		sky["t"] = t
-	elif k == "image":
-		sky = {"k": "dark"}
-		k = "dark"
+	if fx != null:
+		fx.sky.forget_failures()
+	var k := str(data.get("k", "day"))
+	var t: String = SceneSky.NAMED.get(k, str(data.get("t", "")))
+	sky = {"k": "image", "t": t} if k != "dark" and t.begins_with("file:") else {"k": "dark"}
 	var h = data.get("h")
 	if (h is float or h is int) and h >= 0.0 and h <= 24.0:
 		sky["h"] = snappedf(float(h), 0.25)
 	apply_sky()
+
+
+# The players' draw distance and what stands on the horizon (scene_sky.gd).
+func set_distance(data) -> void:
+	distance = SceneSky.clean(data)
+	apply_sky()
+
+
+# True when an object is to be seen however far away it is.
+func sees_always() -> bool:
+	return props.values().any(func(o): return o.get("far", false))
 
 
 func set_fog(data) -> void:
@@ -3487,72 +3501,9 @@ func sun_height() -> float:
 
 
 func apply_sky() -> void:
-	_apply_sky_base()
-	if fx != null:
+	if fx != null and env != null:
+		fx.sky.apply()
 		fx.adjust_env()
-
-
-func _apply_sky_base() -> void:
-	if env == null:
-		return
-	var k: String = sky["k"]
-	var looks := {
-		"dark": [Color(0.6, 0.6, 0.6), 1.0],
-		"day": [Color(0.7, 0.7, 0.72), 1.0],
-		"dusk": [Color(0.55, 0.45, 0.45), 0.6],
-		"night": [Color(0.22, 0.24, 0.32), 0.15],
-		"overcast": [Color(0.6, 0.62, 0.65), 0.5],
-		"image": [Color(0.6, 0.6, 0.6), 0.9],
-	}
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = looks[k][0]
-	var e := sun_height()
-	var timed: bool = sky.has("h") and k != "dark"
-	if timed:
-		# Time of day: night ambient and no sun below the horizon, full light at noon.
-		var lit := smoothstep(-0.25, 0.35, e)
-		env.ambient_light_color = looks["night"][0].lerp(looks[k][0] if k != "night" else looks["day"][0], lit)
-	if sun != null:
-		sun.light_energy = looks[k][1] if not timed else (1.0 if k != "overcast" else 0.5) * smoothstep(-0.05, 0.3, e)
-		sun.rotation_degrees = Vector3(-55, 30, 0) if not timed else \
-				Vector3(-clampf(e * 90.0, 8.0, 85.0), 30.0 - (float(sky["h"]) - 12.0) * 15.0, 0)
-	if k == "dark":
-		env.background_mode = Environment.BG_COLOR
-		env.background_color = Color(0.07, 0.07, 0.09)
-		return
-	var s := Sky.new()
-	if k == "image":
-		var m := PanoramaSkyMaterial.new()
-		var tx := tex.get_texture(sky["t"], 0)
-		if tx != null:
-			m.panorama = tx
-		else:
-			_sky_waiting = sky["t"]
-		s.sky_material = m
-	else:
-		var m := ProceduralSkyMaterial.new()
-		var colours := {
-			"day": [Color(0.22, 0.42, 0.78), Color(0.66, 0.76, 0.9), Color(0.3, 0.27, 0.22)],
-			"dusk": [Color(0.16, 0.12, 0.32), Color(0.95, 0.5, 0.3), Color(0.18, 0.12, 0.12)],
-			"night": [Color(0.01, 0.01, 0.04), Color(0.05, 0.06, 0.13), Color(0.02, 0.02, 0.03)],
-			"overcast": [Color(0.45, 0.47, 0.5), Color(0.62, 0.63, 0.65), Color(0.25, 0.25, 0.25)],
-		}
-		var cols: Array = colours[k]
-		if timed and k != "overcast":
-			# Night, then dusk, then day colours as the sun climbs.
-			var a := smoothstep(-0.25, 0.05, e)
-			var b := smoothstep(0.05, 0.35, e)
-			cols = []
-			for i in 3:
-				cols.append((colours["night"][i] as Color).lerp(colours["dusk"][i], a).lerp(colours["day"][i], b))
-		m.sky_top_color = cols[0]
-		m.sky_horizon_color = cols[1]
-		m.ground_horizon_color = cols[1].darkened(0.3)
-		m.ground_bottom_color = cols[2]
-		m.sun_angle_max = 0.0 if k == "overcast" or (k == "night" and not timed) or (timed and e < 0.0) else 30.0
-		s.sky_material = m
-	env.sky = s
-	env.background_mode = Environment.BG_SKY
 
 
 var _sky_waiting := ""
@@ -3640,6 +3591,8 @@ func _build_prop(o: Dictionary) -> void:
 	n.visible = _prop_shown(o)
 	n.rotation = Vector3(float(o.get("rx", 0.0)), o["rot"], float(o.get("rz", 0.0)))
 	n.scale = prop_scale(o)
+	if o.get("far", false):
+		_never_fade(n)
 	add_child(n)
 	o["node"] = n
 	sticker_fx.object_rebuilt(o)
@@ -3661,6 +3614,41 @@ func move_prop(id: int, x: float, z: float) -> void:
 			_skin_stone(props[id])
 		_rel_update(id)
 		_follow(id)
+
+
+# Always visible: neither the players' draw distance nor fog hides it.
+func set_prop_far(id: int, on: bool) -> void:
+	if props.has(id) and props[id].get("far", false) != on:
+		props[id]["far"] = on
+		_build_prop(props[id])
+
+
+# Drawn after the veil that hides what is far (scene_sky.gd), with materials of its own.
+func _never_fade(n: Node3D) -> void:
+	for mi: GeometryInstance3D in n.find_children("*", "GeometryInstance3D", true, false):
+		if mi.material_override != null:
+			mi.material_override = _unfaded(mi.material_override)
+		elif mi is MeshInstance3D and mi.mesh != null:
+			for i in mi.mesh.get_surface_count():
+				mi.set_surface_override_material(i, _unfaded(mi.get_active_material(i)))
+
+
+func _unfaded(m: Material) -> Material:
+	if not m is BaseMaterial3D and m != null:
+		return m
+	var own: BaseMaterial3D = StandardMaterial3D.new() if m == null else m.duplicate()
+	own.disable_fog = true
+	own.render_priority = -30  # behind the mist
+	if own.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED or own.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
+		if own.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
+			own.alpha_scissor_threshold = 0.0
+		own.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	own.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS
+	for id in _waiting:
+		for pair in _waiting[id].duplicate():
+			if pair[0] == m:
+				_waiting[id].append([own, pair[1]])
+	return own
 
 
 # The object's height above its floor (0 = on it): Free place, or Lock to surface
@@ -4248,9 +4236,6 @@ func material_for(spec: Dictionary, local := false, kept_as := "") -> Material:
 
 
 func _on_texture_loaded(id: String) -> void:
-	if id == _sky_waiting:
-		_sky_waiting = ""
-		apply_sky()
 	for pair in _waiting.get(id, []):
 		(pair[0] as StandardMaterial3D).albedo_texture = tex.get_texture(id, pair[1])
 	_waiting.erase(id)

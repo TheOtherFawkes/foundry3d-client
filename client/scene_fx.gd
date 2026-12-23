@@ -28,6 +28,7 @@ extends Node3D
 const Props := preload("res://props.gd")
 const Sounds := preload("res://sounds.gd")
 const SceneFog := preload("res://scene_fog.gd")
+const SceneSky := preload("res://scene_sky.gd")
 const SceneWeather := preload("res://scene_weather.gd")
 const DarkVolume := preload("res://dark_volume.gd")
 const MistLight := preload("res://mist_light.gd")
@@ -83,6 +84,8 @@ void fragment() {
 
 var view                          # the SceneView
 var sounds: Sounds                # set by main: loads sound files from Foundry
+var sky := SceneSky.new()         # the sky, the players' draw distance, the landscape far away
+var strength := 1.0               # how bright the scene's light is for whoever looks (0-1)
 var fog := SceneFog.new()         # draws the scene's fog (scene_view.fog)
 var weather := SceneWeather.new() # rain and snow (scene_view.weather), and who is inside
 var quality := 1
@@ -123,6 +126,8 @@ var _t_dark := 0.0
 func _ready() -> void:
 	_marks = Node3D.new()
 	add_child(_marks)
+	sky.fx = self
+	add_child(sky)
 	fog.fx = self
 	add_child(fog)
 	weather.fx = self
@@ -361,21 +366,21 @@ func adjust_env() -> void:
 	if env == null:
 		return
 	env.tonemap_exposure = 1.0
-	env.background_energy_multiplier = 1.0
+	strength = 1.0
 	var on := lighting_on()
 	var sees_dark := dm and not preview_dark
 	var base := 1.0
 	if on and not sees_dark:
 		base = base_light(view.lighting.get("amb", 0))
-		var strength := pow(base, 2.2)  # so that 50 % looks half as bright
+		strength = pow(base, 2.2)  # so that 50 % looks half as bright
 		env.ambient_light_color = env.ambient_light_color * base
-		env.background_energy_multiplier = strength
 		if view.sun != null:
 			view.sun.light_energy *= strength
 		if not dm and vision["mode"] == "amp":
 			env.tonemap_exposure = 1.8  # low-light vision: dim looks bright
 	elif on and sees_dark:
 		env.ambient_light_color = env.ambient_light_color * 0.75
+	env.background_energy_multiplier = strength if view.sky["k"] == "dark" else 1.0  # a picture dims itself
 	_post.visible = on and not sees_dark
 	var mat := _post.material as ShaderMaterial
 	mat.set_shader_parameter("gain", 1.6 if vision["mode"] != "basic" and not dm else 1.0)
@@ -460,13 +465,12 @@ func _update_dark() -> void:
 	weather.behind_darkness(not list.is_empty())
 	if list.is_empty():
 		return
-	var env: Environment = view.env
-	var foggy: bool = env != null and env.fog_enabled and env.fog_mode == Environment.FOG_MODE_EXPONENTIAL
+	var haze: Vector4 = Vector4.ZERO if fog.from_above.is_valid() and fog.from_above.call() else fog.haze()
 	var building := dm and not preview_dark
 	for n in list:
 		n.update_shape()
 		n.show_as(DarkVolume.GM_MOST if building else 1.0, 0.0 if dm else float(vision["pierce"]), clampi(quality, 0, 2), fog.noise(),
-				env.fog_light_color if foggy else Color.BLACK, env.fog_density if foggy else 0.0)
+				view.env.fog_light_color if view.env != null else Color.BLACK, haze)
 
 
 # True when darkness hides one of two characters from the other (a, b: where their feet are).

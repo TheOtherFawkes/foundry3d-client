@@ -39,7 +39,7 @@ uniform int steps = 22;
 uniform float pierce = 0.0;    // senses that work in it reach this far
 uniform float most = 1.0;
 uniform vec3 fog_tint : source_color = vec3(0.0);
-uniform float fog_density = 0.0;
+uniform vec4 haze = vec4(0.0);  // the distance fog (scene_fog.gd haze)
 varying vec3 world;
 
 void vertex() {
@@ -112,7 +112,8 @@ void fragment() {
 		}
 	}
 	// Seen through the scene's distance fog.
-	ALBEDO = fog_tint * (1.0 - exp(-fog_density * max(part.x, 0.0)));
+	float away = max(part.x, 0.0);
+	ALBEDO = fog_tint * (haze.z > 0.0 ? pow(smoothstep(haze.y, haze.z, away), haze.w) : 1.0 - exp(-haze.x * away));
 	ALPHA = (1.0 - exp(-sum)) * most;
 }
 """
@@ -159,13 +160,13 @@ func set_radius(r: float) -> void:
 
 
 # Who looks at it, and how: the GM while building, or somebody with their own senses.
-func show_as(most: float, pierce: float, quality: int, noise, tint: Color, density: float) -> void:
+func show_as(most: float, pierce: float, quality: int, noise, tint: Color, haze: Vector4) -> void:
 	_mat.set_shader_parameter("most", most)
 	_mat.set_shader_parameter("pierce", pierce)
 	_mat.set_shader_parameter("steps", STEPS[quality])
 	_mat.set_shader_parameter("noise_tex", noise)
 	_mat.set_shader_parameter("fog_tint", tint)
-	_mat.set_shader_parameter("fog_density", density)
+	_mat.set_shader_parameter("haze", haze)
 
 
 # ---------------- Rules ----------------

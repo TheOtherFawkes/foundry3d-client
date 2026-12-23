@@ -196,7 +196,7 @@ var target_mode := false       # "Attack..." pressed: the next click picks a pla
 var sheet_label: Label         # the selected enemy's stats
 var aiming := {}               # an ability waiting for its targets: {by, ability, name, targets}; {} = none
 var enemy_ranges := {}         # enemy id -> how far its own attack reaches (reach.gd), from the rules bot
-var reach_ring: MeshInstance3D # how far the picked ability (else the selected creature's attack) reaches
+var reach_ring: MeshInstance3D # how far the ability that is being aimed reaches
 var reach_label: Label         # at the mouse while aiming: distance and whether it reaches
 var ability_box: HFlowContainer  # what the selected character can do, one button each
 var ability_use: Button        # uses the ability on the targets picked with Shift, or on nobody
@@ -1259,6 +1259,7 @@ func _inspect_object(id: int):
 			add.call("Texture turn", TYPE_INT, "r", func(): return int(spec.call().get("r", 0)), "Turns the picture.", PROPERTY_HINT_ENUM, "0°:0,90°:1,180°:2,270°:3")
 			add.call("Tint", TYPE_COLOR, "c", func(): return Color.html(str(spec.call().get("c", "ffffff"))), "Colours the picture. White = unchanged.", PROPERTY_HINT_COLOR_NO_ALPHA)
 	add.call("Blocks movement", TYPE_BOOL, "b", func(): return view.blocks(id), "Whether it stops walking.")
+	add.call("Always visible", TYPE_BOOL, "far", func(): return bool(o.call().get("far", false)), "Players see it however far away it is: draw distance and fog don't hide it.")
 	if int(view.props[id].get("p", 0)) == 0 and (view.props[id].get("t", false) or float(view.props[id]["y"]) < 0.01):
 		add.call("Follows ground", TYPE_BOOL, "ground", func(): return bool(o.call().get("t", false)), "Rises and sinks with the terrain under it.")
 	add.call("Surface side", TYPE_INT, "m", func(): return maxi(0, ["", "base", "back", "top"].find(str(o.call().get("m", "")))),
@@ -1294,7 +1295,7 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 	if not view.props.has(id):
 		return
 	var titles := {"name": "object name", "pos": "object position", "rot": "object rotation", "size": "object size", "t": "object texture",
-		"s": "texture scale", "r": "texture turn", "c": "object tint", "b": "object blocking", "ground": "object on ground", "m": "surface side", "seed": "object shape", "v": "object height"}
+		"s": "texture scale", "r": "texture turn", "c": "object tint", "b": "object blocking", "ground": "object on ground", "m": "surface side", "seed": "object shape", "v": "object height", "far": "always visible"}
 	var ids: Array = inspect_props.get_meta("textures", [])
 	_inspect_edit(titles[key], "prop:%d:%s" % [id, key], func():
 		var o: Dictionary = view.props[id]
@@ -1327,6 +1328,8 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 				view.paint_prop(id, spec if spec["t"] != "" else {})
 			"b":
 				view.set_prop_block(id, v)
+			"far":
+				view.set_prop_far(id, v)
 			"ground":
 				var top: float = float(o["y"]) + float(o.get("h", 0.0))
 				if v:
@@ -3368,6 +3371,7 @@ func _on_new() -> void:
 func _new_scene() -> void:
 	builder.clear_selection()
 	view.clear()
+	view.set_sky({})
 	view.door_open.clear()
 	view.set_weather_over(null)
 	builder.sync_sky()
@@ -4520,7 +4524,7 @@ func _use_ability(targets: Array) -> void:
 	_stop_aiming()
 
 
-# The reach of what is picked: a ring around whoever does it, and at the mouse the
+# While aiming: a ring for how far it reaches around whoever does it, and at the mouse the
 # distance to the character there. Every frame in Play mode.
 func _update_reach() -> void:
 	if reach_ring == null:
@@ -4532,15 +4536,13 @@ func _update_reach() -> void:
 		reach_label.add_theme_constant_override("outline_size", 5)
 		ui.add_child(reach_label)
 	reach_label.visible = false
+	reach_ring.visible = false
 	var by: Dictionary = aiming["by"] if not aiming.is_empty() else ({"id": selected_id} if selected_id != "" else {})
 	var me := _node_of(by) if not by.is_empty() else null
-	if edit_mode or me == null:
-		reach_ring.visible = false
+	if edit_mode or me == null or (aiming.is_empty() and not target_mode):
 		return
 	var reach = aiming["range"] if not aiming.is_empty() else enemy_ranges.get(selected_id)
 	Reach.size_ring(reach_ring, me.position, Reach.farthest(reach), 0.14)
-	if aiming.is_empty() and not target_mode:
-		return
 	var mouse := get_viewport().get_mouse_position()
 	var t: Dictionary = picker.char_at(mouse) if get_viewport().gui_get_hovered_control() == null else {}
 	var them := _node_of(t) if not t.is_empty() else null
@@ -6162,7 +6164,7 @@ func _fill_textures(files) -> void:
 		look_browser.set_items(list)
 	view.tex.failed.clear()  # a new list retries files that failed before
 	if builder != null:
-		builder.set_sky_pictures(tex_ids.filter(func(i): return str(i).begins_with("file:") and not str(i).contains("/")))
+		builder.set_sky_pictures()
 	if pending_texture in tex_ids:  # just uploaded
 		match pending_slot:
 			"sticker":

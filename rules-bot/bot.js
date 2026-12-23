@@ -1038,15 +1038,17 @@ function cleanScene(scene) {
       const mnt = ["base", "back", "top"].includes(o[16]) ? o[16] : "";
       // Stretched in height (client "v"), 1 = not.
       const tall = num(o[17]) && o[17] > 0 ? Math.max(0.001, Math.round(o[17] * 1000) / 1000) : 1;
-      const link = uid > 0 || mnt !== "" || tall !== 1;
+      const far = o[18] ? 1 : 0; // always visible: the players' draw distance doesn't hide it
+      const link = uid > 0 || mnt !== "" || tall !== 1 || far === 1;
       if (oy !== 0 || name || blk >= 0 || hh || tilt || link) out.push(oy);
       if (name || blk >= 0 || hh || tilt || link) out.push(name); // a name scripts use (MOVE, PATROL) and lights/sounds attach to
       if (blk >= 0 || hh || tilt || link) out.push(blk);
       if (hh || tilt || link) out.push(hh);
       if (tilt || link) out.push(tx, tz);
       if (link) out.push(uid, par);
-      if (mnt || tall !== 1) out.push(mnt);
-      if (tall !== 1) out.push(tall);
+      if (mnt || tall !== 1 || far) out.push(mnt);
+      if (tall !== 1 || far) out.push(tall);
+      if (far) out.push(far);
       return out;
     });
   // Shape rooms (step 7): polygons drawn in order; they merge in the clients.
@@ -1126,6 +1128,15 @@ function cleanScene(scene) {
     : { k: SKIES.includes(skyIn.k) ? skyIn.k : "dark" };
   // Time of day (hour 0-24); missing = the sky's own fixed light.
   if (num(skyIn.h) && skyIn.h >= 0 && skyIn.h <= 24) sky.h = Math.round(skyIn.h * 4) / 4;
+  // The players' draw distance and what stands on the horizon (client scene_sky.gd DEFAULTS).
+  // Missing (older scenes) stays missing: the clients then choose the sky.
+  const distIn = scene.distance && typeof scene.distance === "object" ? scene.distance : null;
+  const seen = (k) => (distIn[k] === undefined || distIn[k] ? 1 : 0);
+  const distance = distIn && {
+    on: seen("on"), d: num(distIn.d) ? Math.max(0, r2(distIn.d)) : 150,
+    trees: seen("trees"), hills: seen("hills"), mountains: seen("mountains"), clouds: seen("clouds"),
+    size: num(distIn.size) ? Math.max(0, r2(distIn.size)) : 100,
+  };
   // Lighting (off = evenly lit, as before). amb = the light where no lamp shines.
   const li = scene.lighting && typeof scene.lighting === "object" ? scene.lighting : {};
   // In percent; older scenes have a word (client/scene_fx.gd BASE_WORDS).
@@ -1194,7 +1205,7 @@ function cleanScene(scene) {
   // Where players start (DM's Spawn point tool): [x, z, level].
   const sp = scene.spawn;
   const spawn = pt(sp) ? [coord(sp[0]), coord(sp[1]), lvl(sp[2])] : null;
-  const out = { format: 1, floors, walls, effects, props, textures, rooms, lines, doors, roofs, sky, pieces, ramps, lighting, lights, sounds };
+  const out = { format: 1, floors, walls, effects, props, textures, rooms, lines, doors, roofs, sky, ...(distance ? { distance } : {}), pieces, ramps, lighting, lights, sounds };
   // Kit windows placed one per wall section: [x, z, level, "window.shutters"].
   const windows = (Array.isArray(scene.windows) ? scene.windows : [])
     .filter((v) => Array.isArray(v) && v.length >= 4 && num(v[0]) && num(v[1]) && typeof v[3] === "string" && /^[a-z0-9]{1,16}\.[a-z0-9]{1,16}$/.test(v[3]))
