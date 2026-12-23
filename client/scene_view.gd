@@ -54,6 +54,7 @@ const Effects := preload("res://effects.gd")
 const Textures := preload("res://textures.gd")
 const Props := preload("res://props.gd")
 const AR := preload("res://asset_roles.gd")
+const SceneWarm := preload("res://scene_warm.gd")
 const Models := preload("res://models.gd")
 const Rooms := preload("res://rooms.gd")
 const Bumpy := preload("res://bumpy.gd")
@@ -214,6 +215,9 @@ func _ready() -> void:
 func clear() -> void:
 	_load_gen += 1
 	_end_load()
+	if _warm != null:
+		_warm.stop()
+		_warm = null
 	sticker_fx.clear()
 	spawn = null
 	lighting = {"on": 0, "amb": "dark"}
@@ -246,16 +250,16 @@ func clear() -> void:
 	# they used) are let go.
 	_mats.clear()
 	_waiting.clear()
+	walls.clear()
+	effects.clear()
+	props.clear()
+	_stones.clear()
 	rebuild_rooms()
 	set_sky({})
 	set_fog({})
 	set_weather({})
 	if fx != null:
 		fx.weather.forget()
-	walls.clear()
-	effects.clear()
-	props.clear()
-	_stones.clear()
 
 
 func to_data() -> Dictionary:
@@ -454,6 +458,12 @@ func load_data(data: Dictionary) -> bool:
 	for k in ["walls", "props", "roofs", "effects"]:
 		if data.get(k) is Array:
 			_load_total += data[k].size()
+	var warm := SceneWarm.new(self)  # holds what it read until the scene is built
+	_warm = warm
+	await warm.run(data)
+	if lg != _load_gen:
+		return false
+	_slice_start = Time.get_ticks_usec()
 	var spec_at := _spec_reader(data)
 	var w_list = data.get("walls", [])
 	if w_list is Array:
@@ -494,7 +504,8 @@ static func _kit_specs(list: Array, spec_at: Callable) -> Array:
 
 
 # Everything rebuild_rooms builds: rooms, lines, doors, windows, pieces, grounds, ramps, terrain.
-func _load_shapes(data: Dictionary, spec_at: Callable) -> void:
+func _load_shapes(data: Dictionary, spec_at: Callable, sliced := false) -> void:
+	var lg := _load_gen
 	var rm_list = data.get("rooms", [])
 	if rm_list is Array:
 		for r in rm_list.slice(0, MAX_ROOMS):
@@ -513,6 +524,10 @@ func _load_shapes(data: Dictionary, spec_at: Callable) -> void:
 					"b": _clean_bump(r.get("b")), "g": maxi(0, int(r["g"])) if _is_num(r.get("g")) else 0,
 					"y": _level(r.get("y")), "st": _style(r.get("st")),
 					"kf": spec_at.call([r.get("kf", -1)], 0), "kb": spec_at.call([r.get("kb", -1)], 0)})
+			if sliced:
+				await _breathe()
+				if lg != _load_gen:
+					return
 	var l_list = data.get("lines", [])
 	if l_list is Array:
 		for l in l_list.slice(0, MAX_LINES):
@@ -665,7 +680,9 @@ static func clean_combat(c: Dictionary) -> Dictionary:
 
 
 func _load_rest(lg: int, data: Dictionary, spec_at: Callable) -> bool:
-	_load_shapes(data, spec_at)
+	await _load_shapes(data, spec_at, true)
+	if lg != _load_gen:
+		return false
 	await rebuild_rooms(true)
 	if lg != _load_gen:
 		return false
@@ -678,7 +695,9 @@ func _load_rest(lg: int, data: Dictionary, spec_at: Callable) -> bool:
 			if lg != _load_gen:
 				return false
 	relink_props()  # attached objects find their parents
-	_settle_props()
+	await _settle_props(null, true)
+	if lg != _load_gen:
+		return false
 	show_levels(levels_shown)
 	if fx != null:
 		fx.dirty = true
@@ -703,6 +722,7 @@ func _load_rest(lg: int, data: Dictionary, spec_at: Callable) -> bool:
 			return false
 	sticker_fx.surfaces_changed = false
 	_release_unused_models()
+	_warm = null
 	_end_load()
 	return true
 
@@ -1792,6 +1812,7 @@ func room_wall_hit(from: Vector3, dir: Vector3) -> Dictionary:
 var _rebuild_queued := false
 const BUILD_BUDGET_MS := 4       # a scene load builds this long per frame, then waits a frame
 var scene_loading := false       # true while a scene load is still building (main stops walking meanwhile)
+var _warm: SceneWarm = null      # does the slow work of the load that is running
 var _load_gen := 0               # every load_data / clear() gets a new number: an older load stops
 var _build_gen := 0              # every rebuild_rooms gets a new number: an older sliced one stops
 var _slice_start := 0            # usec when this frame's share of building began
@@ -1804,6 +1825,11 @@ var quiet_load := false          # main.gd shows its own loading screen: no text
 # One item of a scene load is built: once BUILD_BUDGET_MS is used up, wait a frame.
 func _slice() -> void:
 	_load_done += 1
+	await _breathe()
+
+
+# The same inside a long item.
+func _breathe() -> void:
 	if Time.get_ticks_usec() - _slice_start < BUILD_BUDGET_MS * 1000:
 		return
 	_show_load_progress()
@@ -1873,6 +1899,9 @@ func merged_rooms() -> Array:
 func rebuild_rooms(sliced := false) -> void:
 	_build_gen += 1
 	var gen := _build_gen
+	if _warm != null:
+		_warm.stop()
+	sliced = sliced and _warm != null
 	_span_edges = {}
 	for n in _room_root.get_children():
 		if n != _ground_root:
@@ -1884,7 +1913,14 @@ func rebuild_rooms(sliced := false) -> void:
 	_filled_ramps = {}
 	_upper_grounds = []
 	_ground_levels = {}
-	shapes = merged_rooms()
+	if sliced:
+		shapes = []
+		var merged = await _warm.off(merged_rooms)
+		if gen != _build_gen:
+			return
+		shapes = merged
+	else:
+		shapes = merged_rooms()
 	var ys := {}
 	for r in rooms:
 		ys[float(r["y"])] = true
@@ -1896,6 +1932,10 @@ func rebuild_rooms(sliced := false) -> void:
 			var q = _door_spot(doors[di], float(door_info[di]["y"]))
 			if q != null:
 				doors[di] = q
+		if sliced:
+			await _breathe()
+			if gen != _build_gen:
+				return
 	segments = []
 	_seg_sight = []
 	_seg_y = []
@@ -1915,6 +1955,9 @@ func rebuild_rooms(sliced := false) -> void:
 	_fit_terrain()
 	terrain.take_dirty()
 	if sliced:
+		await _breathe()
+		if gen != _build_gen:
+			return
 		_load_total += shapes.size() + lines.size() + level_list.size() + ramps.size()
 	for si in shapes.size():
 		var s: Dictionary = shapes[si]
@@ -1923,8 +1966,16 @@ func rebuild_rooms(sliced := false) -> void:
 		var room: Dictionary = rooms[s["room"]]
 		var bump: Array = room["b"]
 		var seed := Bumpy.seed_of(room["pts"][0])
-		_build_shape_floor(s, room, bump, seed)
-		_build_foundation(si)
+		await _build_shape_floor(s, room, bump, seed, sliced)
+		if gen != _build_gen:
+			return
+		await _build_foundation(si, sliced and _is_big(s, bump))
+		if gen != _build_gen:
+			return
+		if sliced:
+			await _breathe()
+			if gen != _build_gen:
+				return
 		var corner_normals := _corner_normals(s)
 		var rings: Array = [s["outer"]]
 		rings.append_array(s["holes"])
@@ -1932,6 +1983,10 @@ func rebuild_rooms(sliced := false) -> void:
 			for i in ring.size():
 				_build_edge(ring[i], ring[(i + 1) % ring.size()], room["w"], float(room["h"]), ["room", s["room"]],
 						bump, seed, corner_normals, s)
+				if sliced:
+					await _breathe()
+					if gen != _build_gen:
+						return
 		if sliced:
 			await _slice()
 			if gen != _build_gen:
@@ -1954,12 +2009,14 @@ func rebuild_rooms(sliced := false) -> void:
 	var spots := _lay_sheet()
 	if sliced:
 		_load_total += spots.size()
-	for at in spots:
-		sheet.build_chunk(at)
-		if sliced:
-			await _slice()
-			if gen != _build_gen:
-				return
+		await _warm.many(spots, sheet.plan, func(_at, c):
+			sheet.place(c)
+			_load_done += 1)
+		if gen != _build_gen:
+			return
+	else:
+		for at in spots:
+			sheet.build_chunk(at)
 	# Roofs cover the rooms marked "roof" (merged per level, cuts included).
 	for y in level_list:
 		var roofed: Array = []
@@ -1970,25 +2027,39 @@ func rebuild_rooms(sliced := false) -> void:
 			continue
 		_build_y = y
 		_cur_root = _level_root(y)
-		for s in Rooms.merge(roofed):
+		var tops
+		if sliced:
+			tops = await _warm.off(Rooms.merge.bind(roofed))
+			if gen != _build_gen:
+				return
+		else:
+			tops = Rooms.merge(roofed)
+		for s in tops:
 			var room: Dictionary = roofed[s["room"]]
 			_roof_shapes.append([s, room])
 			var mi := MeshInstance3D.new()
-			var tris := Rooms.triangulate(s)
 			var bump: Array = room["b"]
 			var top: float = float(room["h"])
+			var make := _roof_meshes.bind(s, bump, top, Bumpy.seed_of(room["pts"][0]))
+			var meshes: Array
+			if sliced and _is_big(s, bump):
+				var got = await _warm.off(make)
+				if gen != _build_gen:
+					mi.free()
+					return
+				meshes = got
+			else:
+				meshes = make.call()
+			mi.mesh = meshes[0]
 			if float(bump[0]) > 0.0:
-				mi.mesh = Bumpy.surface(tris, top, float(bump[0]), float(bump[1]), Bumpy.seed_of(room["pts"][0]), true, true)
 				var over := MeshInstance3D.new()
 				# Bumpy walls bulge outwards: the flat roof reaches over them.
-				over.mesh = _flat_mesh(Rooms.triangulate(_grown(s, float(bump[0]) + WALL_THICK)), top + 0.01, true, true)
+				over.mesh = meshes[1]
 				over.material_override = material_for(room["r"]) if not room["r"].is_empty() else wall_mat
 				over.set_meta("roof", true)
 				over.visible = roofs_visible
 				over.position.y = y
 				_cur_root.add_child(over)
-			else:
-				mi.mesh = _flat_mesh(tris, top, true, true)
 			mi.material_override = material_for(room["r"]) if not room["r"].is_empty() else wall_mat
 			mi.set_meta("roof", true)
 			mi.visible = roofs_visible
@@ -2018,6 +2089,20 @@ func rebuild_rooms(sliced := false) -> void:
 	_settle_props()
 	sticker_fx.surfaces_moved()
 	show_levels(levels_shown)
+
+
+# Worth working out in the background: it takes longer than waiting a frame for it.
+static func _is_big(s: Dictionary, bump: Array) -> bool:
+	return float(bump[0]) > 0.0 or s["outer"].size() + s["holes"].size() * 8 > 40
+
+
+# The ceiling of shape s, and for a bumpy one the flat roof over it.
+func _roof_meshes(s: Dictionary, bump: Array, top: float, seed: int) -> Array:
+	var tris := Rooms.triangulate(s)
+	if float(bump[0]) <= 0.0:
+		return [_flat_mesh(tris, top, true, true)]
+	return [Bumpy.surface(tris, top, float(bump[0]), float(bump[1]), seed, true, true),
+			_flat_mesh(Rooms.triangulate(_grown(s, float(bump[0]) + WALL_THICK)), top + 0.01, true, true)]
 
 
 var _level_roots := {}         # level y -> Node3D holding that level's meshes
@@ -2377,7 +2462,7 @@ func ground_changed(r: Rect2) -> void:
 
 
 # A building on the terrain: its outline carried down below the lowest ground under it.
-func _build_foundation(i: int) -> void:
+func _build_foundation(i: int, sliced := false) -> void:
 	var s: Dictionary = shapes[i]
 	if is_instance_valid(_foundations.get(i)):
 		_drop_node(_foundations[i])
@@ -2389,7 +2474,16 @@ func _build_foundation(i: int) -> void:
 	var span: Vector2 = terrain.range_in(_shape_box(s))
 	var bottom := minf(span.x, y) - 0.2
 	var mi := MeshInstance3D.new()
-	mi.mesh = Terrain.skirt(s["outer"], WALL_THICK / 2.0, y + FLOOR_THICK / 2.0, bottom)
+	var make := Terrain.skirt.bind(s["outer"], WALL_THICK / 2.0, y + FLOOR_THICK / 2.0, bottom)
+	if sliced:
+		var gen := _build_gen
+		var got = await _warm.off(make)
+		if gen != _build_gen:
+			mi.free()
+			return
+		mi.mesh = got
+	else:
+		mi.mesh = make.call()
 	mi.material_override = material_for(room["w"]) if not room["w"].is_empty() else wall_mat
 	mi.set_meta("terrain", true)
 	_level_root(y).add_child(mi)
@@ -2403,7 +2497,8 @@ func _drop_node(n: Node) -> void:
 
 # Objects without their own height sit on the ground again (rooms or terrain changed).
 # area: only the ground there changed.
-func _settle_props(area = null) -> void:
+func _settle_props(area = null, sliced := false) -> void:
+	var lg := _load_gen
 	if area != null:
 		var moved: Array = []
 		for id in props:
@@ -2428,6 +2523,10 @@ func _settle_props(area = null) -> void:
 			_follow(id)  # what stands on them rises and falls with the ground
 	for o in _stones.values():
 		_skin_stone(o)
+		if sliced:
+			await _breathe()
+			if lg != _load_gen:
+				return
 
 
 # Other heights (scene data, or null for flat): undo, and the GM's changes at the players.
@@ -4385,7 +4484,7 @@ func _grown(s: Dictionary, e: float) -> Dictionary:
 
 # One merged shape's floor. Rooms drawn later over earlier ones, and ground laid
 # on it (grounds with u = false), show their own texture there.
-func _build_shape_floor(s: Dictionary, room: Dictionary, bump: Array, seed: int) -> void:
+func _build_shape_floor(s: Dictionary, room: Dictionary, bump: Array, seed: int, sliced := false) -> void:
 	var y: float = _build_y
 	var upper := y > 0.01  # an upper floor is a ceiling seen from below
 	var bb := _shape_box(s)
@@ -4407,8 +4506,33 @@ func _build_shape_floor(s: Dictionary, room: Dictionary, bump: Array, seed: int)
 		mixed = true
 		layers.append({"area": [g], "key": k})
 	var amp := float(bump[0])
-	var parts := {}  # texture -> triangles; "" = the room's own
-	if mixed:
+	var make := _floor_meshes.bind(s, layers if mixed else [], own, amp, float(bump[1]), seed, upper)
+	var gen := _build_gen
+	var meshes: Dictionary
+	if sliced and _is_big(s, bump):
+		var got = await _warm.off(make)
+		if gen != _build_gen:
+			return
+		meshes = got
+	else:
+		meshes = make.call()
+	var dm: Material = material_for(room["f"]) if not room["f"].is_empty() else floor_mat
+	var nodes: Array = []
+	for k in meshes:
+		var mi := MeshInstance3D.new()
+		mi.mesh = meshes[k]
+		mi.material_override = ground_material(specs[k]) if specs.has(k) and k != own else dm
+		nodes.append(mi)
+	for n in nodes:
+		n.position.y = y
+		_cur_root.add_child(n)
+	s["floor_nodes"] = nodes
+
+
+# The floor meshes of shape s: texture -> mesh ("" = the room's own; "under" = below bumps).
+func _floor_meshes(s: Dictionary, layers: Array, own: String, amp: float, size: float, seed: int, upper: bool) -> Dictionary:
+	var parts := {}  # texture -> triangles
+	if not layers.is_empty():
 		var shares := TerrainSheet.shares([s], layers)
 		if shares.has(own):
 			shares[""] = shares.get("", []) + shares[own]
@@ -4419,28 +4543,17 @@ func _build_shape_floor(s: Dictionary, room: Dictionary, bump: Array, seed: int)
 			parts[k] = Regions.triangles(shares[k])
 	else:
 		parts[""] = Rooms.triangulate(s)
-	var dm: Material = material_for(room["f"]) if not room["f"].is_empty() else floor_mat
-	var nodes: Array = []
+	var out := {}
 	if amp > 0.0:
 		# A flat floor just below fills hairline cracks between bumps and
 		# reaches out to the far side of the bumpy walls.
-		nodes.append(MeshInstance3D.new())
-		nodes[0].mesh = _flat_mesh(Rooms.triangulate(_grown(s, amp + WALL_THICK / 2.0)), FLOOR_THICK / 2.0 - 0.01, true, upper)
-		nodes[0].material_override = dm
+		out["under"] = _flat_mesh(Rooms.triangulate(_grown(s, amp + WALL_THICK / 2.0)), FLOOR_THICK / 2.0 - 0.01, true, upper)
 	for k in parts:
 		if parts[k].is_empty():
 			continue
-		var mi := MeshInstance3D.new()
-		if amp > 0.0:
-			mi.mesh = Bumpy.surface(parts[k], FLOOR_THICK / 2.0, amp * 0.3, float(bump[1]), seed, false, false)
-		else:
-			mi.mesh = _flat_mesh(parts[k], FLOOR_THICK / 2.0, true, upper)
-		mi.material_override = dm if k == "" else ground_material(specs[k])
-		nodes.append(mi)
-	for n in nodes:
-		n.position.y = y
-		_cur_root.add_child(n)
-	s["floor_nodes"] = nodes
+		out[k] = Bumpy.surface(parts[k], FLOOR_THICK / 2.0, amp * 0.3, size, seed, false, false) if amp > 0.0 \
+				else _flat_mesh(parts[k], FLOOR_THICK / 2.0, true, upper)
+	return out
 
 
 # Ground areas on upper levels (the ground storey's are in its sheet): each where no

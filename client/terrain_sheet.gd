@@ -62,6 +62,11 @@ var _beyond_of := Rect2()       # how far the chunks reached when the ground aro
 # Other layers, or a terrain that has grown. Returns the blocks to make anew (build_chunk):
 # those where something differs. r: only there, however long the outlines that changed are.
 func set_layers(list: Array, r = null) -> Array:
+	if _cells.is_empty():
+		for j in CHUNK:
+			for i in CHUNK:
+				var v := j * (CHUNK + 1) + i
+				_cells.append_array([v, v + 1, v + CHUNK + 2, v, v + CHUNK + 2, v + CHUNK + 1])  # the halves of terrain.gd _half_tri
 	var was := _near
 	layers = list
 	_near = {}
@@ -175,9 +180,13 @@ func set_base(m: Material) -> void:
 
 # r: what lies there changed only in r (and no height did).
 func build_chunk(at: Vector2i, r = null) -> void:
+	place(plan(at, r))
+
+
+# The work of build_chunk that changes nothing here: a scene load does it in the background.
+func plan(at: Vector2i, r = null) -> Chunk:
 	var c := Chunk.new()
 	c.at = at
-	_made[at] = true
 	c.level = terrain.level_of(at)
 	if c.level != null:
 		_plan_flat(c)
@@ -186,6 +195,12 @@ func build_chunk(at: Vector2i, r = null) -> void:
 	for k in c.parts.keys():
 		if (c.parts[k] as Part).index.is_empty():
 			c.parts.erase(k)
+	return c
+
+
+func place(c: Chunk) -> void:
+	var at := c.at
+	_made[at] = true
 	var old: Chunk = chunks.get(at)
 	if c.parts.is_empty():
 		if old != null:
@@ -342,11 +357,6 @@ func _plan(c: Chunk, r) -> void:
 			_mark_edges(state, s, here.position)
 			if near[i]["key"] == null:
 				_mark_edges(holes, s, here.position)
-	if _cells.is_empty():
-		for j in CHUNK:
-			for i in CHUNK:
-				var v := j * (CHUNK + 1) + i
-				_cells.append_array([v, v + 1, v + CHUNK + 2, v, v + CHUNK + 2, v + CHUNK + 1])  # the halves of terrain.gd _half_tri
 	var old: Chunk = chunks.get(c.at)
 	var known: bool = r != null and old != null and old.level == null
 	if known:

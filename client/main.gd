@@ -36,6 +36,7 @@ const ModelLoader := preload("res://models.gd")
 const Parts := preload("res://character_parts.gd")
 const Eyes := preload("res://eyes.gd")
 const BotRunner := preload("res://bot_runner.gd")
+const SceneWarm := preload("res://scene_warm.gd")
 const GraveRunner := preload("res://grave_runner.gd")
 const InputActions := preload("res://input_actions.gd")
 const Settings := preload("res://settings.gd")
@@ -2192,6 +2193,7 @@ func _load_begin(scene_name: String) -> void:
 	view.quiet_load = true
 	load_title.text = "Loading" if scene_name == "" else "Loading: " + scene_name
 	load_layer.visible = true
+	get_viewport().disable_3d = true  # nobody sees the half-built scene: not drawing it keeps the picture smooth
 	runner.begin()
 	_load_at("", "")
 
@@ -2404,12 +2406,25 @@ func _load_finish(id: int) -> void:
 		await get_tree().process_frame
 		if id != load_id:
 			return
+	# Their bodies are read first, in the background: the picture goes on meanwhile.
+	var bodies := []
+	if _held_fits():
+		for p in held_positions.get("players", []) + held_positions.get("enemies", []):
+			if p is Dictionary:
+				var who := str(p.get("userId", p.get("id", "")))
+				var look: Dictionary = enemy_looks[who].get("look", {}) if enemy_looks.has(who) else looks.get(who, {})
+				bodies.append(look if not look.is_empty() or not p.has("userId") else Avatar.default_look(str(p.get("name", ""))))
+	var warm := SceneWarm.new(view)
+	await warm.characters(bodies)
+	if id != load_id:
+		return
 	_place_held()
 	load_moved = Time.get_ticks_msec()
 	await get_tree().process_frame
 	while id == load_id and _looks_waiting() and Time.get_ticks_msec() - load_moved < LOAD_STALL * 1000.0:
 		await get_tree().process_frame
 	if id == load_id:
+		get_viewport().disable_3d = false  # its first picture takes longest: still behind the loading screen
 		await get_tree().create_timer(0.15).timeout  # the lights settle (scene_fx.gd)
 	if id != load_id:
 		return
@@ -2470,6 +2485,7 @@ func _load_cancel() -> void:
 	held_positions = null
 	view.quiet_load = false
 	load_layer.visible = false
+	get_viewport().disable_3d = false
 	runner.end()
 
 

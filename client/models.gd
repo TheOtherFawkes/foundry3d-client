@@ -180,6 +180,19 @@ static func kit_kinds() -> Array:
 	return out
 
 
+# The kit pieces these wall styles use (model kinds).
+static func kit_kinds_of(styles: Array) -> Array:
+	var names := {"Wall_BottomCover": true}
+	for n in LUMBER_SOURCES.values() + KIT_MATERIAL_SOURCES.values():
+		names[n] = true
+	for style in styles:
+		var s := kit_spec(style)
+		for key in ["wall", "door", "frame", "leaf", "window", "win", "shut_open", "shut_closed", "corner"]:
+			if str(s.get(key, "")) != "":
+				names[str(s[key])] = true
+	return names.keys().map(func(n): return KIT_DIR + str(n) + ".gltf")
+
+
 # Forgets models that couldn't be read (they may have been downloaded since).
 static func forget_missing() -> void:
 	for k in _cache.keys():
@@ -232,12 +245,48 @@ static func release_unused(keep: Dictionary, kits_used: bool) -> void:
 	_kit_ok.clear()
 
 
-# The one texture of an image file at the current size, with mipmaps; null if it can't be read.
-static func shared_texture(path: String) -> Texture2D:
-	var key := "%s@%d" % [path, texture_side]
-	var held = _shared[key].get_ref() if _shared.has(key) else null
+# scene_warm.gd reads models in the background: what they share is made first, and
+# _shared is only touched under its lock.
+static var _shared_lock := Mutex.new()
+
+
+static func ready_for_threads() -> void:
+	is_kind("")
+	target_size("")
+
+
+# The texture of an image file if some model has it already, else null.
+static func held_texture(path: String) -> Texture2D:
+	_shared_lock.lock()
+	var ref = _shared.get("%s@%d" % [path, texture_side])
+	var held = ref.get_ref() if ref != null else null
+	_shared_lock.unlock()
+	return held
+
+
+static func keep_texture(path: String, img: Image) -> Texture2D:
+	var held := held_texture(path)
 	if held != null:
 		return held
+	var tex := ImageTexture.create_from_image(img)
+	tex.set_meta("solid", img.get_meta("solid"))
+	_shared_lock.lock()
+	_shared["%s@%d" % [path, texture_side]] = weakref(tex)
+	_shared_lock.unlock()
+	return tex
+
+
+# The one texture of an image file at the current size, with mipmaps; null if it can't be read.
+static func shared_texture(path: String) -> Texture2D:
+	var held := held_texture(path)
+	if held != null:
+		return held
+	var img := read_picture(path)
+	return keep_texture(path, img) if img != null else null
+
+
+# An image file at the current size, with mipmaps, or null. Its meta "solid": nothing see-through in it.
+static func read_picture(path: String) -> Image:
 	var img := Image.load_from_file(path)
 	if img == null or img.is_empty():
 		return null
@@ -247,21 +296,22 @@ static func shared_texture(path: String) -> Texture2D:
 	if side > texture_side:
 		var k := float(texture_side) / side
 		img.resize(maxi(1, int(img.get_width() * k)), maxi(1, int(img.get_height() * k)), Image.INTERPOLATE_LANCZOS)
+	img.set_meta("solid", img.detect_alpha() == Image.ALPHA_NONE)
 	if not img.has_mipmaps():
 		img.generate_mipmaps()
-	var tex := ImageTexture.create_from_image(img)
-	_shared[key] = weakref(tex)
-	return tex
+	return img
 
 
 # Every texture of a loaded file's materials (images inside the file too) made at
 # most the current size, with mipmaps. Shared textures (shared_texture) already are.
 static func limit_textures(state: GLTFState) -> void:
 	var done := {}  # texture -> its limited copy (one image can fill several slots)
+	_shared_lock.lock()
 	for wr in _shared.values():
 		var s = wr.get_ref()
 		if s != null:
 			done[s] = s
+	_shared_lock.unlock()
 	for m in state.get_materials():
 		if not m is BaseMaterial3D:
 			continue
@@ -749,11 +799,13 @@ static func target_size(name: String) -> float:
 static func _load(kind: String) -> Dictionary:
 	if _cache.has(kind):
 		return _cache[kind]
-	var info := {}
 	var path := file_path(kind)
-	var root: Node3D = null
-	if path != "" and FileAccess.file_exists(path):
-		root = _read(path)
+	_cache[kind] = _info(kind, _read(path) if path != "" and FileAccess.file_exists(path) else null)
+	return _cache[kind]
+
+
+static func _info(kind: String, root: Node3D) -> Dictionary:
+	var info := {}
 	if root != null:
 		var box := _bounds(root)
 		var longest := maxf(box.size.x, maxf(box.size.y, box.size.z))
@@ -770,7 +822,6 @@ static func _load(kind: String) -> Dictionary:
 			root.free()
 	if info.is_empty():
 		push_warning("Could not read model " + kind)
-	_cache[kind] = info
 	return info
 
 

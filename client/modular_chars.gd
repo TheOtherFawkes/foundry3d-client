@@ -746,8 +746,13 @@ static func _grow(b: Dictionary) -> float:
 
 
 static func _scene(path: String) -> Node3D:
-	if _scenes.has(path):
-		return _scenes[path]
+	if not _scenes.has(path):
+		keep_file(path, read_file(path))
+	return _scenes[path]
+
+
+# A character file as [scene or null, its GLTFState], also in the background (scene_warm.gd).
+static func read_file(path: String) -> Array:
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
 	var root = null
@@ -759,15 +764,24 @@ static func _scene(path: String) -> Node3D:
 		state = GLTFState.new()
 		ok = doc.append_from_file(path, state) == OK
 	if ok:
-		Models.limit_textures(state)
 		root = doc.generate_scene(state)
 	if root != null and not root is Node3D:
 		root.free()
 		root = null
-	if root == null:
+	return [root, state]
+
+
+static func keep_file(path: String, r: Array) -> void:
+	var root = r[0]
+	if _scenes.has(path):
+		if root != null:
+			root.free()  # read twice at the same time
+		return
+	if root != null:
+		Models.limit_textures(r[1])
+	else:
 		push_warning("Could not read character file " + path)
 	_scenes[path] = root
-	return root
 
 
 static func _skeleton(root: Node) -> Skeleton3D:
