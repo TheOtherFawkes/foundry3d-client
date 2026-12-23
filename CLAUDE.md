@@ -478,7 +478,7 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - The module's rule `fallen` (`systems/README.md`, "Down and dead") says who is down; it is asked once a second and has to answer at once. Mörk Borg: `data/death.json`; below 0 HP is dead, at exactly 0 the Broken roll decides (actor flag `foundry3d.broken`), until then unconscious.
 - Messages: `fallen {as, down: null or {state, title, text, after, seen}}` only to the player in that character; `positions` players carry `down`; client `death-seen` (actor flag `foundry3d.deathSeen`, so a rejoin goes straight to the black screen).
 - Dead characters' turns in a fight are passed over.
-- **Broken is always asked (owner ask, 2026-12-23):** `fallen` may carry `flow`, a roll this fall still waits for. `bot.js askFallen` (every second) asks it however the character fell (Foundry, the GM, joining at 0 HP), once per fall, and takes the question back when it is out of date; "Call off" holds until they are up again. While down, the question stands where every roll question does (owner, 2026-12-23), and the mouse is free to click it.
+- **Broken is always asked (owner ask, 2026-12-23):** `fallen` may carry `flow`, a roll this fall still waits for. `bot.js askFallen` (every second) asks it however the character fell (Foundry, the GM, joining at 0 HP), once per fall, and takes the question back when it is out of date; "Call off" holds until they are up again. While down, the question stands where every roll question does (owner, 2026-12-23). The mouse goes on looking around: R answers, Tab frees it for the buttons.
 
 ### Player HUD (owner ask, built 2026-12-23, awaiting the owner's test)
 
@@ -506,6 +506,18 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - `models.gd kit_piece(..., paint)` puts the textures on; `_split` parts a piece's plaster into inside and outside. They lie in the world like on plain walls (`scene_view.gd _kit_mat`), so there are no seams between sections. A `_BaseColor` picture brings its `_Normal` along (`textures.gd normal_map`, `asset_cache.gd`).
 - Clicks: `kit_part_at` says which part, `kit_section` which stretch. The base is only on the outside; brick faces have none.
 - The slats (`KIT_SLATS`) come without a base strip: `_add_base_strip` lays the one of the pieces beside them.
+
+### Groups in the Generator (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** "Nor can I select groups of textures as part of the generation. It's all or nothing." No switches for mixing and no rules about what goes with what: one thing picked = that one everywhere, several = mixed, any texture on any wall style.
+- `dungeon_gen.gd GROUPS`: floor, wall, face, base (kit walls: `kf`, `kb`) and style are one id, or `[[id, how often], ...]`. `group()` checks them; one entry becomes its id again, so old presets, requests and scenes are what they were. "" in face and base = the kit's own look.
+- `_draw` gives each house its own from random numbers made of the layout number, the setting and the house's number. It never touches the layout's random numbers: with other groups the same layout number keeps its streets and rooms. `_style_of` asks the theme for every house as soon as it is one of the styles, for the same reason.
+- Dungeons and caves: each room draws its floor; walls are drawn once for the map, because touching rooms merge and take the walls of their first room (`rooms.gd merge`).
+- **Owner's words:** "There should only be two styles, the modular builds, and the procedural builds", and only the textures of what is built. So the window has Construction (Modular = kit walls, Procedural = `STYLES`), offers the styles of that one, and shows `face` as Walls, `base` as Wall base and `wall` as Roofs for modular ones, just `wall` as Walls for procedural ones (`_show_made`). The settings underneath are the same as ever.
+- Window: `dm_generator.gd _group` (a button and +), `group_list.gd` (the Clutter window's list with "How often"). A clutter style can keep groups too ("Use the Generator's textures for this style").
+- `dm_mode.gd _place_stamp` carries `kf` and `kb` over when a building is placed.
+- Check: `godot --headless --path client res://tests/generator_check.tscn`. It also makes the maps of fd8a6c4 with that commit's own generator and compares.
+- Checked for reuse: Lootie and Weighted Choice (both MIT) only pick, or are made for loot; the picking of `asset_roles.gd` stays, or old layout numbers would change.
 
 ### Filled and floating stairs (owner ask, built 2026-12-23, awaiting the owner's test)
 
@@ -764,7 +776,40 @@ Build order (set 2026-12-12; one step per build):
 - Tools: `client/dm_ground.gd` (`dm.ground_tools`). The brush settings are shared by Floor and Surfaces. Terrain: Raise / lower, Level, Equalize, Lower to level, Raise to level, with a brush or a box.
 - Creatures walk on the baked map around everything built, and straight across the open land beyond it (`pathfind.gd _beyond`). Stretching the map instead makes ways inexact (0.9 m off at 300 squares).
 - Check: `godot --headless --path client res://tests/ground_check.tscn`.
-- Next: masks (paint only on, or never on, chosen textures) and soft edges between textures.
+
+### Soft edges and masks (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** smoothing only when switched on: while building, or by click; walls too, nothing is restricted that needn't be; masks target or protect any number of textures, by eyedropper or list.
+- Scene JSON `soft` [{p, h, y, w, mask}] (areas where edges are soft, `view.soft`), `s` and `e` on wall pieces, and `mask` {m, t} (the GM's mask, `view.gm_mask`). Missing = as before. Undo and patches need nothing extra for it; bot.js `cleanScene` has to know every key, or players don't get it.
+- `client/soft_edges.gd` lays thin bands over the hard ground, floors and walls, only along edges; the ground itself stays one skin. After a change, tiles are made anew a few milliseconds per frame (`work`), so anything that checks right after an edit has to wait a frame or two.
+- Its shader must use the same light code as the ground (`scene_fx.gd` LIGHT_CODE, no specular), or bands look paler than what is beside them.
+- `client/paint_mask.gd` (`dm.smoother.mask`) is asked through `view.paint_ok`, which `dm_smooth.gd rules()` sets only while a tool acts. A new way to paint has to ask it too (`view.may_paint`).
+- **Owner's decision:** beside a protected texture the blend lies only on the other side, the protected one stays untouched. That is what the `mask` of a soft area and `e` of a wall piece keep: the fade is moved by half its width (`soft_edges.gd _band`, `_lay_joint`). A village wall's own look can't be laid over another texture, so where that is the protected side the edge stays hard (owner agreed).
+- The mask belongs to the scene: `paint_mask.gd` writes it to `view.gm_mask`, every change is one undo step, and `view.gm_mask_loaded` brings it back into the panel. A scene without one opens with the mask off; Generate keeps it.
+- Not under the mask: placing objects (owner: "placing" means laying ground), Paint it and the side buttons in Selection, World > Ground.
+- Not covered yet (a job of its own): room floor against outside ground, wall foot, wall corners, roofs, objects, old grid walls; "Soft edges" while building in Room, Walls and Roof.
+- Check: `godot --headless --path client res://tests/soft_check.tscn`.
+
+### The GM moves players' characters (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** "I need to be able to manually move player characters around as the GM." Play mode, Select: like creatures. Drag = put there at once (through walls, onto the floor the mouse is on); right click the ground = walk there. Also several, mixed with creatures, on anybody's turn, whether the player is connected or not.
+- `dm_mode.gd`: `picked_players` beside `selection` (creatures); `selected_player` is only set while no creature is picked too. Shift + click and the box pick both. Creatures land on squares, players exactly where they are dropped.
+- Messages: GM `player-move {userId, x, z, y, scene}`; `enemy-orders` may hold `{userId, from, path}`.
+- **Walking:** `bot.js leadPlayer` takes the steps in the player's place, ten a second, as `path` with `led` (1, or 2 = the last): doors, triggers and checkpoints work as when they walk. It costs no movement and counts as the new place for Reset turn. Meanwhile the bot ignores what their client says about its place, and their client (`main.gd me_led`) follows the same steps; they can look around, not walk. `jumped()` ends a walk: every way of putting a character elsewhere has to call it.
+- Check: `node tools/check_moves.js` (`SCREEN=1` with a screen: also looking around while down).
+
+### Lootable bodies (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** "Never despawn bodies! Let them be reminded of the corpses they leave behind!" Nothing but the GM's Delete (and Reset triggers, for creatures a script made) removes one. Never add a clean-up.
+- E at a body = `client/loot_window.gd`: Take, Take all. Items really move between the Foundry actors (`rules-bot/bodies.js body`), one take at a time (`bot.js openBody`), so nothing is ever handed out twice. In a fight only on one's own turn; looking is always allowed. A reset turn puts things back (`turn.player.bodyTaken`).
+- What can be taken is the module's rule `loot` (`systems/README.md`, "Bodies"): items, and money kept as a number on the actor.
+- A creature's token is its body. A player's dead character is one while it stands in the scene; when it leaves (new character, next scene) `leaveBodies` puts a linked token there, flags `foundry3d {enemy, body, scene, look}`. The same actor, so the same items. Anything that lists a player's characters by token has to leave out `flags.foundry3d.body`.
+- Alive again: it gets up where the body lies (`raiseBodies`). Removed by the GM: actor flag `foundry3d.bodyGone` until it lives again.
+- The dead are not in `positions` but in `bodies {scene, list, gone, all, first}`: everything when somebody comes to a scene, then only changes, always before `positions`. Bodies at rest are skipped in `main.gd`'s frame loop.
+- E with a door, a laid item or a USES trigger at hand: that wins unless the body is looked at (`_body_near`), or a body in a doorway would block the door for good.
+- Messages: client `body-look {who}`, `body-take {who, all | items, money}`, `body-close`, who = {userId} or {id}; bot `body {who, name, items, money, note}` (again when somebody else changes it), `body-closed {text}`.
+- Check: `godot --headless --path client res://tests/body_check.tscn`.
+- Known: each body on screen costs as much to draw as a living character.
 
 ### Any look for any creature, moves without a skeleton (owner ask, built 2026-12-23, awaiting the owner's test)
 

@@ -41,6 +41,7 @@ Updates never touch that folder. Changes count from the next start of the bot.
       hurt({ actor, before, hp }) { ... },
       lowestHp({ actor }) { ... },
       fallen({ actor }) { ... },
+      loot({ actor }) { ... },
       testPenalty({ actor, ability, place }) { ... },
       async rest({ actor, length, food, infected }) { ... },
       async omens({ actor }) { ... },
@@ -236,6 +237,17 @@ means (`"out"`, `"dead"`, anything else = gets up at 0 HP, such as a haemorrhage
 
 Mörk Borg's Omens are in `data/omens.json`: what each use is called, when it is offered
 (`"before"` and/or `"after"` the roll), its numbers, and `"on": false` to leave one out.
+
+### Bodies
+
+The dead stay where they fell, and players take what they carry. **loot** (optional) says what that is:
+
+    { items: [{ id, stack, changes }], money: [{ path, label, n }] }
+
+`items` are ids of the actor's items: leave out what isn't a thing, such as a class or a spell. `stack` (true):
+it is added to the same item the taker has. `changes` are made to the item before it goes over, such as
+`{ "system.equipped": false }`. `money` is a number on the actor (`path`) that goes to the same place on the
+taker; a taker without that place can't take it. Without this rule: every item with a quantity, a weight or a price.
 
 **testPenalty** returns what is added to the difficulty of an ability test in a
 trigger or a macro (0 = nothing).

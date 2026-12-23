@@ -76,11 +76,12 @@ const BASE_CHOICES := [-1.0, 0.0, 0.02, 0.04, 0.06, 0.08, 0.1, 0.12]
 
 
 func _ready() -> void:
+	layer = 10  # over the GM's windows and tool strip, which would take its clicks
 	panel = PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	panel.position = Vector2(12, 12)
 	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0.1, 0.1, 0.12, 0.92)
+	bg.bg_color = Color(0.1, 0.1, 0.12)
 	bg.set_corner_radius_all(4)
 	panel.add_theme_stylebox_override("panel", bg)
 	add_child(panel)
@@ -236,7 +237,10 @@ func open(current: Dictionary, picture := "") -> void:
 	status.text = HANDS
 	_fill()
 	panel.visible = true
+	tabs.custom_minimum_size.y = clampf(get_viewport().get_visible_rect().size.y - 310.0, 160.0, 495.0)  # Save stays on small screens
+	panel.reset_size.call_deferred()
 	if panels != null:
+		panel.position = panel.position.max(Vector2(panels.margins["left"] + 6, panels.margins["top"] + 6))  # clear of the GM's bars
 		panels.set_wanted("player.look", true)  # else a drag (ui_panels _refresh) hides it again
 
 

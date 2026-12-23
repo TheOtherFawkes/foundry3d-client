@@ -112,7 +112,7 @@ func _is_selected(r: Dictionary) -> bool:
 	if r.is_empty():
 		return b.sel.is_empty() and dm.selection.is_empty() and dm.selected_player == ""
 	if r["t"] == "char":
-		return dm.selected_player == r["i"] if r["p"] else dm.selection == [r["i"]]
+		return dm.selection.is_empty() and dm.picked_players == [r["i"]] if r["p"] else dm.selection == [r["i"]] and dm.picked_players.is_empty()
 	b._validate()
 	if not b._has(r):
 		return false

@@ -45,12 +45,17 @@ const PARAMS := {
 	"doors": [0.5, 0.0, 1.0, 0.05],
 	"hills": [0.1, 0.0, 3.0, 0.05],       # town: metres from the lowest ground to the highest
 	"hill_size": [20.0, 4.0, 200.0, 1.0], # town: metres across one hill
+	"soft": [0.0, 0.0, 6.0, 0.25],        # town: metres in which paths fade into the grass (0 = sharp edges)
 }
 # Settings with no upper limit (the DM types any number; PARAMS max is only
 # where the arrows stop). Shares stay 0-1.
-const OPEN_MAX := ["rooms", "size", "height", "hall_len", "hall_w", "levels", "hills", "hill_size"]
+const OPEN_MAX := ["rooms", "size", "height", "hall_len", "hall_w", "levels", "hills", "hill_size", "soft"]
 const KINDS := ["rooms", "cave", "town", "building"]
 const STYLES := ["plain", "arch", "framed", "battlement", "pillars"]
+# Settings that hold one thing (its id) or a group of them: [[id, how often], ...], and
+# their defaults. Each house draws its own from a group. "" for face and base (the
+# textures of kit walls) = the kit's own look, "theme" as a style = the theme's walls.
+const GROUPS := {"floor": "stone", "wall": "stone", "face": "", "base": "", "style": "plain"}
 
 # Themes (what goes inside, outside, by houses, on the square; textures and
 # numbers) are data in asset_roles.gd, built-in plus the DM's own.
@@ -100,20 +105,92 @@ static func clean(o: Dictionary) -> Dictionary:
 		v = maxf(v, d[1]) if k in OPEN_MAX else clampf(v, d[1], d[2])
 		out[k] = int(v) if d[0] is int else v
 	out["roofs"] = bool(o.get("roofs", true))
-	out["floor"] = str(o.get("floor", "stone"))
-	out["wall"] = str(o.get("wall", "stone"))
+	for k in GROUPS:
+		out[k] = group(k, o.get(k))
 	# By id or by name; one the GM deleted gives way to another, or to no clutter at all.
 	var themes := AR.theme_names()
 	out["theme"] = AR.find_theme(str(o.get("theme", "castle")))
 	if out["theme"] == "" and not themes.is_empty():
 		out["theme"] = "castle" if themes.has("castle") else themes[0]
 	out["kind"] = str(o.get("kind", "rooms")) if str(o.get("kind", "")) in KINDS else "rooms"
-	var st := str(o.get("style", "plain"))
-	out["style"] = st if (st in STYLES or st == "theme" or Models.is_kit(st)) else "plain"
 	out["ground"] = str(o.get("ground", "grass"))
 	out["path"] = str(o.get("path", "dirt"))
 	out["seed"] = int(o.get("seed", 1)) if (o.get("seed") is int or o.get("seed") is float) else 1
 	return out
+
+
+# A setting of GROUPS, checked: one id, or [[id, how often], ...] when there are several.
+static func group(key: String, v) -> Variant:
+	var fits := func(id) -> bool:
+		if key == "style":
+			return id in STYLES or id == "theme" or Models.is_kit(id)
+		return id != "" or GROUPS[key] == ""
+	if v == null:
+		return GROUPS[key]
+	if not v is Array:
+		return str(v) if key != "style" or fits.call(str(v)) else GROUPS[key]
+	var out: Array = []
+	for e in v:
+		var pair: Array = e if e is Array else [e]
+		if pair.is_empty() or not pair[0] is String or not fits.call(pair[0]):
+			continue
+		var often := maxf(float(pair[1]), 0.0) if pair.size() > 1 and (pair[1] is float or pair[1] is int) else 1.0
+		var had := out.filter(func(x): return x[0] == pair[0])
+		if had.is_empty():
+			out.append([pair[0], often])
+		else:
+			had[0][1] += often
+	return out if out.size() > 1 else (GROUPS[key] if out.is_empty() else out[0][0])
+
+
+# What house (or room) number `num` gets of a setting of GROUPS. It has random numbers of
+# its own, so the layout stays the same whatever is in the group.
+static func _draw(o: Dictionary, key: String, num: int) -> String:
+	if not o[key] is Array:
+		return o[key]
+	if not o[key].any(func(e): return e[1] > 0.0):
+		return o[key][0][0]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([o["seed"], key, num])
+	return AR.pick_wall(o[key], rng)
+
+
+# The same for a texture: its number in the scene's palette, -1 = the kit's own look.
+static func _texture(scene: Dictionary, o: Dictionary, key: String, num: int) -> int:
+	if key in ["floor", "wall"] and not o[key] is Array:
+		return 0 if key == "floor" else 1
+	var id := _draw(o, key, num)
+	if id == "":
+		return -1
+	for i in scene["textures"].size():
+		if scene["textures"][i]["t"] == id:
+			return i
+	scene["textures"].append({"t": id, "s": 1.0, "r": 0, "c": "ffffff"})
+	return scene["textures"].size() - 1
+
+
+# The wall style of house number `num`. The theme is asked when it is one of the styles, also
+# for houses that get another one: adding a style to what is picked leaves the layout as it is.
+static func _style_of(o: Dictionary, th: Dictionary, num: int, rng: RandomNumberGenerator) -> String:
+	var st := _draw(o, "style", num)
+	if not (o["style"].any(func(e): return e[0] == "theme") if o["style"] is Array else st == "theme"):
+		return st
+	var own := AR.pick_wall(th["walls"], rng)
+	if st == "theme":
+		st = own
+	return st if st != "" else "plain"
+
+
+# Gives a room or line wall its style, and kit walls the textures of house number `num`.
+static func _dress(wall: Dictionary, scene: Dictionary, o: Dictionary, st: String, num: int) -> void:
+	if st != "plain":
+		wall["st"] = st
+	if not Models.is_kit(st):
+		return
+	for k in [["kf", "face"], ["kb", "base"]]:
+		var i := _texture(scene, o, k[1], num)
+		if i >= 0:
+			wall[k[0]] = i
 
 
 # Returns {"scene": scene data, "rooms": rooms made, "wanted": rooms asked for}.
@@ -127,11 +204,10 @@ static func generate(opts: Dictionary) -> Dictionary:
 
 static func _generate(o: Dictionary) -> Dictionary:
 	# "theme": houses pick their own walls from the theme; anything else uses one for all.
-	if o["style"] == "theme" and not (o["kind"] in ["town", "building"]):
+	if not (o["kind"] in ["town", "building"]):
 		var wr := RandomNumberGenerator.new()
 		wr.seed = o["seed"]
-		var ws := AR.pick_wall(AR.theme(o["theme"])["walls"], wr)
-		o["style"] = ws if ws != "" else "plain"
+		o["style"] = _style_of(o, AR.theme(o["theme"]), 0, wr)
 	if o["kind"] == "cave":
 		return _gen_cave(o)
 	if o["kind"] == "town":
@@ -144,9 +220,7 @@ static func _generate(o: Dictionary) -> Dictionary:
 	var gap := snappedf(h + 0.5, 0.05)  # level to level
 	var ramp_len := ceilf(gap * 1.6)
 	var ramp_w := minf(o["hall_w"], 1.5)
-	var scene := {"format": 1, "floors": [], "walls": [], "effects": [], "props": [], "rooms": [], "lines": [],
-		"doors": [], "roofs": [], "pieces": [], "ramps": [],
-		"textures": [{"t": o["floor"], "s": 1.0, "r": 0, "c": "ffffff"}, {"t": o["wall"], "s": 1.0, "r": 0, "c": "ffffff"}]}
+	var scene := _empty_scene(o)
 	var made := 0
 	var start := Rect2()
 	var blocked: Array = []       # areas the next level must leave empty (unused now; the well is cut)
@@ -184,7 +258,7 @@ static func _generate(o: Dictionary) -> Dictionary:
 			var zr := r.position.y + (1.5 if lv % 2 == 1 else r.size.y - 1.5)
 			var a := Vector2(r.position.x + 1.0, zr)
 			var b := Vector2(a.x + ramp_len, zr)
-			scene["ramps"].append({"a": [a.x, a.y], "b": [b.x, b.y], "w": ramp_w, "y0": y, "y1": snappedf(y + gap, 0.05), "k": "stairs", "s": 1})
+			scene["ramps"].append({"a": [a.x, a.y], "b": [b.x, b.y], "w": ramp_w, "y0": y, "y1": snappedf(y + gap, 0.05), "k": "stairs", "s": _texture(scene, o, "wall", 0)})
 			# The next level starts with the same room (the hall's upper half);
 			# a well over the stairs stays open, all but the landing at the top.
 			start = r
@@ -375,6 +449,8 @@ static func _emit_level(scene: Dictionary, o: Dictionary, rng: RandomNumberGener
 	var rects: Array = lay["rects"]
 	var bump := [snappedf(float(o["rough"]), 0.05), 1.5]
 	var group := 0
+	var wall := _texture(scene, o, "wall", 0)
+	var floors: Array = []
 	for i in rects.size():
 		var e: Dictionary = rects[i]
 		var r: Rect2 = e["r"]
@@ -391,10 +467,15 @@ static func _emit_level(scene: Dictionary, o: Dictionary, rng: RandomNumberGener
 		var tall: float = float(lay.get("tall_first", 0.0))
 		var stair_hall := i == 0 and tall > 0.0
 		var roof: bool = o["roofs"] and not stair_hall
-		var room := {"p": p, "cut": 0, "roof": 1 if roof else 0, "f": 0, "w": 1, "r": 1,
+		var f := _texture(scene, o, "floor", scene["rooms"].size())
+		if e["hall"]:  # one that reaches into a round room goes on with that room's floor
+			for j in i:
+				if rects[j]["round"] and _overlap(r, rects[j]["r"]) > EPS:
+					f = floors[j]
+		floors.append(f)
+		var room := {"p": p, "cut": 0, "roof": 1 if roof else 0, "f": f, "w": wall, "r": wall,
 			"h": tall if stair_hall else h, "b": bump, "g": group, "y": y}
-		if o["style"] != "plain":
-			room["st"] = o["style"]
+		_dress(room, scene, o, o["style"], 0)
 		scene["rooms"].append(room)
 	var well: Rect2 = lay.get("well", Rect2())
 	if well.has_area():
@@ -423,9 +504,8 @@ static func _emit_level(scene: Dictionary, o: Dictionary, rng: RandomNumberGener
 				continue  # an open hallway mouth
 			if is_link and a.distance_to(b) < 1.5 and not hall_wall:
 				continue  # too narrow for a door: leave it open
-			var line := {"a": [a.x, a.y], "b": [b.x, b.y], "h": float(lay["tall_first"]) if hall_wall else h, "w": 1, "bump": [0, 1], "g": 0, "y": y}
-			if o["style"] != "plain":
-				line["st"] = o["style"]
+			var line := {"a": [a.x, a.y], "b": [b.x, b.y], "h": float(lay["tall_first"]) if hall_wall else h, "w": wall, "bump": [0, 1], "g": 0, "y": y}
+			_dress(line, scene, o, o["style"], 0)
 			scene["lines"].append(line)
 			if is_link:
 				var m := ((a + b) / 2.0).snapped(Vector2(0.01, 0.01))
@@ -557,17 +637,28 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 				var band := _band(path, w / 2.0)
 				if band.size() >= 3:
 					tunnels.append(band)
-					halls.append({"path": path, "w": w, "pts": band})
+					halls.append({"path": path, "w": w, "pts": band, "from": pi})
 		made += chambers.size()
 		var bump := [snappedf(maxf(float(o["rough"]), 0.0), 0.05), 1.5]
+		var wall := _texture(scene, o, "wall", 0)
+		var first: int = scene["rooms"].size()
+		var caves: Array = []
 		for i in chambers.size():
 			var ch: Dictionary = chambers[i]
 			var stair_hall := i == 0 and stairs_up
-			scene["rooms"].append({"p": _arr(ch["pts"]), "cut": 0, "roof": 1 if (o["roofs"] and not stair_hall) else 0,
-				"f": 0, "w": 1, "r": 1, "h": gap if stair_hall else h, "b": bump, "g": 0, "y": y})
-		for t in tunnels:
-			scene["rooms"].append({"p": _arr(t), "cut": 0, "roof": 1 if o["roofs"] else 0,
-				"f": 0, "w": 1, "r": 1, "h": h, "b": bump, "g": 0, "y": y})
+			caves.append({"p": _arr(ch["pts"]), "cut": 0, "roof": 1 if (o["roofs"] and not stair_hall) else 0,
+				"f": _texture(scene, o, "floor", first + i), "w": wall, "r": wall, "h": gap if stair_hall else h, "b": bump, "g": 0, "y": y})
+		var ways: Array = []
+		for i in tunnels.size():
+			ways.append({"p": _arr(tunnels[i]), "cut": 0, "roof": 1 if o["roofs"] else 0,
+				"f": caves[0]["f"] if halls[i]["from"] == 0 else _texture(scene, o, "floor", first + chambers.size() + i),
+				"w": wall, "r": wall, "h": h, "b": bump, "g": 0, "y": y})
+		if o["floor"] is Array:
+			# A tunnel runs on into its chambers: their floors lie over its own. (The first
+			# chamber stays the first room, which decides how high the walls are.)
+			scene["rooms"].append_array(caves.slice(0, 1) + ways + caves.slice(1))
+		else:
+			scene["rooms"].append_array(caves + ways)
 		if well.has_area() and lv > 0:
 			scene["rooms"].append({"p": _arr(Rooms.rect(well.position, well.end)), "cut": 1, "roof": 0, "f": -1, "w": -1, "r": -1,
 				"h": h, "b": [0, 1], "g": 0, "y": y})
@@ -606,7 +697,7 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 			var a := c0 + Vector2(-ramp_len / 2.0, 0)
 			var b := c0 + Vector2(ramp_len / 2.0, 0)
 			scene["ramps"].append({"a": [snappedf(a.x, 0.01), snappedf(a.y, 0.01)], "b": [snappedf(b.x, 0.01), snappedf(b.y, 0.01)],
-				"w": 2.0, "y0": y, "y1": snappedf(y + gap, 0.05), "k": "ramp", "s": 0})
+				"w": 2.0, "y0": y, "y1": snappedf(y + gap, 0.05), "k": "ramp", "s": caves[0]["f"]})
 			start_c = chambers[0]["c"]
 			start_r = chambers[0]["r"]
 			start_pts = chambers[0]["pts"]
@@ -786,9 +877,10 @@ static func _arr(pts: PackedVector2Array) -> Array:
 
 
 static func _empty_scene(o: Dictionary) -> Dictionary:
+	var ids := ["floor", "wall"].map(func(k): return o[k][0][0] if o[k] is Array else o[k])
 	return {"format": 1, "floors": [], "walls": [], "effects": [], "props": [], "rooms": [], "lines": [],
 		"doors": [], "roofs": [], "pieces": [], "ramps": [],
-		"textures": [{"t": o["floor"], "s": 1.0, "r": 0, "c": "ffffff"}, {"t": o["wall"], "s": 1.0, "r": 0, "c": "ffffff"}]}
+		"textures": ids.map(func(id): return {"t": id, "s": 1.0, "r": 0, "c": "ffffff"})}
 
 
 # ---------------- Towns ----------------
@@ -906,6 +998,9 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 	for band in paths:
 		scene["grounds"].append({"p": _arr(band), "f": 3, "y": 0.0, "u": 0})
 	scene["grounds"].append({"p": _arr(Rooms.circle(Vector2.ZERO, Vector2(plaza_r, 0))), "f": 3, "y": 0.0, "u": 0})
+	if float(o["soft"]) > 0.0:
+		var all := bounds.grow(float(o["soft"]))
+		scene["soft"] = [{"p": _arr(Rooms.rect(all.position, all.end)), "y": 0.0, "w": snappedf(float(o["soft"]) / Models.SQUARE, 0.001)}]
 	# Houses: sized first, then split into as many rooms as fit; yards around them.
 	var th := AR.theme(o["theme"])
 	var rects: Array = []
@@ -921,7 +1016,7 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 			# Never below the ground in front of the door (rounded up, never down).
 			var floor_y := maxf((span.x + span.y) / 2.0, _door_ground(ter, r, hs["door"]))
 			base = snappedf(ceilf(floor_y / 0.05 - 0.001) * 0.05, 0.01)
-			_door_stairs(scene, ter, r, hs["door"], base)
+			_door_stairs(scene, ter, r, hs["door"], base, _texture(scene, o, "wall", scene["rooms"].size()))
 		_add_house(scene, o, rng, r, hs["door"], th, 0, base)  # 0: rooms from its floor area
 		_house_outside(scene, o, rng, th, r, hs["door"], paths, rects, plaza_r)
 	# The square: its middle piece (a well) and stalls around it, off the paths.
@@ -968,17 +1063,14 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 static func _add_house(scene: Dictionary, o: Dictionary, rng: RandomNumberGenerator, r: Rect2, dp: Vector2,
 		th: Dictionary, want: int, base := 0.0) -> int:
 	var h: float = o["height"]
-	# This house's walls: its own pick from the theme, or the one style chosen.
-	var st: String = o["style"]
-	if st == "theme":
-		st = AR.pick_wall(th["walls"], rng)
-		if st == "":
-			st = "plain"
+	# This house's walls and floor: its own picks, or the one thing chosen.
+	var num: int = scene["rooms"].size()
+	var st := _style_of(o, th, num, rng)
+	var tex := _texture(scene, o, "wall", num)
 	var shape := _house_shape(r, dp, th, rng)
 	var room := {"p": _arr(shape["poly"]), "cut": 0, "roof": 1 if o["roofs"] else 0,
-		"f": 0, "w": 1, "r": 1, "h": h, "b": [0, 1], "g": 0, "y": base}
-	if st != "plain":
-		room["st"] = st
+		"f": _texture(scene, o, "floor", num), "w": tex, "r": tex, "h": h, "b": [0, 1], "g": 0, "y": base}
+	_dress(room, scene, o, st, num)
 	scene["rooms"].append(room)
 	var door_kind := 1 if rng.randf() < float(o["doors"]) else 0
 	scene["doors"].append([dp.x, dp.y, door_kind, 0, "", base])
@@ -1014,9 +1106,8 @@ static func _add_house(scene: Dictionary, o: Dictionary, rng: RandomNumberGenera
 		var a: Vector2 = wall[0]
 		var b: Vector2 = wall[1]
 		var m: Vector2 = wall[2]
-		var line := {"a": [a.x, a.y], "b": [b.x, b.y], "h": h, "w": 1, "bump": [0, 1], "g": 0, "y": base}
-		if st != "plain":
-			line["st"] = st
+		var line := {"a": [a.x, a.y], "b": [b.x, b.y], "h": h, "w": tex, "bump": [0, 1], "g": 0, "y": base}
+		_dress(line, scene, o, st, num)
 		scene["lines"].append(line)
 		scene["doors"].append([m.x, m.y, 1 if rng.randf() < 0.5 else 0, 0, "", base])
 	# Furniture: inside a room (off the inner walls), away from doorways.
@@ -1261,7 +1352,7 @@ static func _pt(p: Vector2) -> Array:
 # outside: the kit's straight stairs facing out, scaled so their top meets the
 # floor (at least door-wide, the rest sunk into the ground), not blocking, with
 # an undrawn ramp over them that bodies walk on. Drawn stairs without the kit.
-static func _door_stairs(scene: Dictionary, ter: Terrain, r: Rect2, dp: Vector2, base: float) -> void:
+static func _door_stairs(scene: Dictionary, ter: Terrain, r: Rect2, dp: Vector2, base: float, tex := 1) -> void:
 	var out := _outward(r, dp)
 	var low := ter.height_at(dp.x + out.x * 0.5, dp.y + out.y * 0.5)
 	if base - low <= STAIR_MIN_M / Models.SQUARE:
@@ -1273,7 +1364,7 @@ static func _door_stairs(scene: Dictionary, ter: Terrain, r: Rect2, dp: Vector2,
 		var run := maxf(1.0, ceilf((base - low) / STAIR_RISE) * STAIR_RUN)
 		var foot := dp + out * run
 		scene["ramps"].append({"a": _pt(foot), "b": _pt(dp + out * WALL_FACE), "w": Rooms.DOOR_WIDTH,
-			"y0": snappedf(minf(low, ter.height_at(foot.x, foot.y)), 0.05), "y1": base, "k": "stairs", "s": 1})
+			"y0": snappedf(minf(low, ter.height_at(foot.x, foot.y)), 0.05), "y1": base, "k": "stairs", "s": tex})
 		return
 	# The model climbs towards its -z: turned so that faces the door.
 	var want := maxf((base - low) / mh, Rooms.DOOR_WIDTH / (2.0 * float(half[0])))
@@ -1283,7 +1374,7 @@ static func _door_stairs(scene: Dictionary, ter: Terrain, r: Rect2, dp: Vector2,
 	var c := dp + out * (WALL_FACE + depth / 2.0)
 	scene["props"].append([kind, snappedf(c.x, 0.01), snappedf(c.y, 0.01), snappedf(atan2(out.x, out.y), 0.01), s, -1, 0, -1, y, "", 0])
 	scene["ramps"].append({"a": _pt(dp + out * (WALL_FACE + depth)), "b": _pt(dp + out * WALL_FACE),
-		"w": snappedf(2.0 * float(half[0]) * s, 0.05), "y0": y, "y1": base, "k": "ramp", "s": 1, "h": 1})
+		"w": snappedf(2.0 * float(half[0]) * s, 0.05), "y0": y, "y1": base, "k": "ramp", "s": tex, "h": 1})
 
 
 static func _on_path(p: Vector2, paths: Array, margin: float) -> bool:

@@ -31,6 +31,8 @@ The asset library (library objects, wall kits, library textures, modular charact
 
 Disconnected characters stay where they stand in the 3D scene, marked "(disconnected)"; the GM can play them (Play as) or remove them (Delete), and they survive a restart of the GM's game. Reconnecting shows the user list again.
 
+Moving characters as the GM (Play mode, Select): drag a player's character or a creature to put it somewhere at once, through walls too; right click the ground and whoever is selected walks there. Shift + click or a box selects several, players and creatures together. It works on anybody's turn and for disconnected players. While the GM walks a character its player can look around, but not walk.
+
 ### Several characters for one player
 
 - The GM picks a character or creature in Play mode and opens **Give to player** in the Selection window. Ticked players can play it, besides their own; another click takes it back. This is Foundry's own ownership, so a character shared in Foundry works the same.
@@ -39,6 +41,14 @@ Disconnected characters stay where they stand in the 3D scene, marked "(disconne
 - The characters a player isn't in stand still. In a fight each has its own turn, movement and attacks. Rolls for any of them come to the player, whoever they are in. X goes straight to the one whose turn it is.
 - All of them come along when the GM shows another scene, and a player who rejoins is back in the one they played last.
 - The GM can take a further character out of the scene with Delete; it comes back when its player clicks its portrait.
+
+### Bodies
+
+- The dead stay where they fell, creatures and characters, also when the players come back to the scene later. Only the GM removes one: pick it in Play mode and press Delete.
+- Walk up to a body and press E to see what it carries. **Take** takes one thing, **Take all** everything, silver included. Esc or walking away closes it.
+- The things move to your character in Foundry. Several players can search one body; whoever is quicker gets it. During a fight you can look any time, but take only on your turn.
+- To put something on a creature beforehand, use Selection > Stats and items....
+- Beside a door or a laid item, look at the body to search it; otherwise E uses the door or the item.
 
 ### Dead characters
 
@@ -103,6 +113,10 @@ What works today: log in as a Gamemaster user (marked "(DM)") to get the bird's-
 ### Procedural generation
 
 Pick the textures and items allowed, click the button, and the scene builds itself. It handles interiors (buildings, caves) and exteriors (open areas with trees).
+
+**Construction** chooses how walls are made: Modular (the village pieces with timber, windows and corners) or Procedural (shapes the game makes itself). Modular walls take any texture from the Library on their sides (**Walls**) and at their foot (**Wall base**); the timber stays as it is, and **Roofs** is the texture of roofs, stairs and foundations. "Own look" is the pieces' own.
+
+**Groups:** press **+** beside Floor, Wall style, Walls, Wall base or Roofs to add one more. Each house then draws its own from the group; click the button to say how often each comes up, or to take one out. In dungeons and caves each room draws its floor, and the walls are the same all over the map. Another choice of textures keeps the streets and rooms of a layout number. Presets keep groups.
 
 What it strews about is yours to decide: **Edit...** beside **Clutter style** in the Generator opens the Clutter window. Changes count at once, in every world.
 
@@ -179,6 +193,9 @@ A `ONCE` trigger that has gone off stays used up, even when the same scene is sh
 - **Ground:** the world is ground everywhere, grass at first; World > Ground changes what it is made of. The Floor tool lays other ground on it: with a round or square brush, as a box, or filling a walled area. Whatever is laid takes the place of what was there, and a room shows its own floor over the ground it stands on. Take the room away and the ground is back.
 - **Erase ground:** Floor tool, Does: Erase ground (or drag with the right button). The world's own ground shows again.
 - **Tiles or free:** "Snap to grid" lays whole squares; without it the brush goes anywhere. The round brush without snapping is the one for paths.
+- **Soft edges:** textures meet in a sharp line unless you ask for more. Tick "Soft edges" in the Floor or Surfaces tool and what you lay fades raggedly into what lies beside it; "Width (m)" sets how far. For what is already there, use the Smooth edges tool: left makes edges soft, right makes them sharp again, with a brush, for a whole patch or wall, or for the whole scene. It works on ground, hills, room floors and walls (along a wall, where one texture ends and the next begins). The town generator has "Soft path edges (m)".
+- These stay sharp: a room's floor against the ground outside, a wall against the floor, corners between walls, roofs and objects.
+- **Mask:** in the Floor, Surfaces and Smooth edges tools. "Only chosen textures" changes nothing but those; "Never chosen textures" protects them. Choose any number with "Pick on the map" (Esc ends picking) or "Add from the list...". The mask is shared by the three tools, stays until you turn it off, and is saved with the scene; undo takes back a change of it. With soft edges, a protected texture stays whole: the blend lies only on the other side of the edge. One exception: a village wall's own look, when it is the protected one, keeps a sharp edge.
 - **Terrain:** works everywhere. Raise / lower: hold left or right. Level: press where the height is right and drag. Equalize smooths bumps. Lower to level and Raise to level bring an area to its lowest or highest point, as a box or with the brush.
 - What new walls and floors come with is set with the tools that make them (New walls, New floors), new objects with the Objects tool (Texture).
 - Furniture is built from simple low-poly shapes with a texture on each face (a table is about five boxes). Foliage and small clutter use crossed flat images.

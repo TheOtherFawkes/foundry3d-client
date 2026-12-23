@@ -855,6 +855,20 @@ module.exports = (data) => {
         ...(isCharacter(actor) && value === 0 && fate === undefined ? { flow: { kind: "broken", at: "brokenAsk", easier: {} } } : {}) };
     },
 
+    // What can be taken from a body (README, "Bodies"): everything but the class and the feats, and the silver.
+    // Out of the hand first, and out of its bag: the system deletes what is in a container along with it.
+    loot: ({ actor }) => ({
+      items: actor.items.contents.filter((i) => CONFIG.MB.itemEquipmentTypes.includes(i.type)).map((i) => ({
+        id: i.id, stack: ["ammo", "misc"].includes(i.type),
+        changes: {
+          ...(["weapon", "armor", "shield"].includes(i.type) ? { "system.equipped": false } : {}),
+          ...(i.type === "weapon" && i.system?.ammoId ? { "system.ammoId": "" } : {}),
+          ...(i.type === "container" ? { "system.items": [] } : {}),
+        },
+      })),
+      money: [{ path: "system.silver", label: t("MB.Silver"), n: Number(actor.system?.silver) || 0 }],
+    }),
+
     // Characters can go below 0 HP: that is death, exactly 0 is Broken.
     lowestHp: ({ actor }) => (isCharacter(actor) ? -Infinity : 0),
 

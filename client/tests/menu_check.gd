@@ -91,6 +91,13 @@ func _scene_tools() -> void:
 	dm.scatter_check.button_pressed = true
 	await _look("Scene, tool Objects with Scatter")
 	dm.scatter_check.button_pressed = false
+	dm._set_tool("smooth")
+	dm.smoother.mask.mode.select(1)
+	dm.smoother.mask.mode.item_selected.emit(1)
+	dm.smoother.mask.pick({"t": "grass"})
+	await _look("Scene, tool Smooth edges with a mask")
+	dm.smoother.mask.mode.select(0)
+	dm.smoother.mask.mode.item_selected.emit(0)
 	for k in 3:
 		dm._set_tool("walls")
 		dm.builder.new_walls.use({"type": k})
@@ -162,6 +169,13 @@ func _windows() -> void:
 		dm.generator._kind.select(i)
 		dm.generator._show_kind()
 		await _look("Generator, " + dm.generator._kind.get_item_text(i).get_slice(" (", 0))
+		if dm.generator._made.visible:
+			var now: String = dm.generator._pick(dm.generator._made)
+			dm.generator._select(dm.generator._made, "procedural" if now == "modular" else "modular")
+			dm.generator._change_made()
+			await _look("Generator, %s, %s" % [dm.generator._kind.get_item_text(i).get_slice(" (", 0), dm.generator._pick(dm.generator._made)])
+			dm.generator._select(dm.generator._made, now)
+			dm.generator._change_made()
 	dm.fx_panel.lighting_on.button_pressed = true
 	m.panels.open_window("dm.world")
 	await _look("World with lighting")

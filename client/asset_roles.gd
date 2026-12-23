@@ -36,7 +36,7 @@ const USER_FILE := "user://generator_themes.json"
 # mount "top") goes on the ceiling, a column from floor to ceiling, the rest on the floor.
 # walls: wall styles for houses (kit codes "kit:..." from models.gd, or plain style names).
 const SLOTS := ["inside", "house", "cave", "outside", "yard", "plaza", "center", "lights", "fence", "walls", "drip"]
-const TEXTURE_KEYS := ["floor", "wall", "ground", "path"]
+const TEXTURE_KEYS := ["floor", "wall", "ground", "path", "face", "base"]  # an id, or a group (dungeon_gen.gd GROUPS)
 
 const ROLES := {
 	# Outside
@@ -605,7 +605,7 @@ static func set_param(id: String, key: String, value) -> void:
 
 
 static func set_textures(id: String, tex: Dictionary) -> void:
-	_own("themes", id)["textures"] = tex.duplicate()
+	_own("themes", id)["textures"] = tex.duplicate(true)
 	_touch()
 
 
@@ -702,8 +702,9 @@ static func clean_theme(d: Dictionary) -> Dictionary:
 	var tex := {}
 	if d.get("textures") is Dictionary:
 		for k in TEXTURE_KEYS:
-			if d["textures"].get(k) is String and d["textures"][k] != "":
-				tex[k] = d["textures"][k]
+			var t = d["textures"].get(k)
+			if t is Array or (t is String and (t != "" or k in ["face", "base"])):
+				tex[k] = t
 	out["textures"] = tex
 	for s in SLOTS:
 		if not d.get(s) is Array:

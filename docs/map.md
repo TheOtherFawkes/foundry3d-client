@@ -31,6 +31,9 @@ there. "Target" notes below say where a job moves a part.
   holds the heights, `scene_view.gd` "Terrain" ties both to the scene.
 - `client/ground.gd`: lays and erases ground, the one way for every tool;
   `client/regions.gd`: adding, cutting and covering areas on the map.
+- `client/soft_edges.gd`: draws soft edges between textures (ground, room floors, walls);
+  `client/dm_smooth.gd`: the Smooth edges tool and the "Soft edges" setting of Floor and
+  Surfaces; `client/paint_mask.gd`: the Mask those three share.
 - `client/mix_player.gd`: plays the music and ambience everybody hears, with its fades.
 
 ## Player
@@ -57,6 +60,7 @@ there. "Target" notes below say where a job moves a part.
   Random (from the ticked classes), one class, or blank. A roll shows on the
   right before it is played.
 - `client/party_bar.gd`: "Your characters", the portraits of a player with two or more living characters (click, X, Shift+X). It only shows the list (message `party`); switching itself is `_go_into` and `_on_playing` in main.gd.
+- `client/loot_window.gd`: what a body carries, with Take and Take all (E next to it). The bot's side is `rules-bot/bodies.js`.
 - `client/graves.gd`: the gravestones of the players' dead characters near the spawn point, their names and the line one reads up close. Who is dead comes from the bot (message `graves`); the places are worked out here. The GM's switch and Remove: World window in Play mode (`dm_builder.gd _grave_controls`).
 - `client/macro_editor.gd`: the macro editor (M).
 - `client/reach.gd`: the reach ring on the ground and the "3.2 squares. Too far" line (player: under the crosshair; GM: at the mouse while aiming).
@@ -101,7 +105,8 @@ there. "Target" notes below say where a job moves a part.
   its shape, how it looks, the light it stops, and what it hides for the rules.
 - `client/sound_mixer.gd`: the Music window (Play: what everybody hears; Scene:
   the scene's mix, the fade times), with the list of sounds in Foundry's playlists.
-- `client/dm_generator.gd`: the Generator window.
+- `client/dm_generator.gd`: the Generator window. `client/group_list.gd`: the window of a
+  group in it (several textures or wall styles, each with how often it comes up).
 - `client/bumpy.gd`: shapes from noise: cave walls, floors and ceilings, generated
   plants, stalagmites, stalactites and columns (`stone()`; placed by `_drip` in
   `dungeon_gen.gd`, their texture and sight in `scene_view.gd` "Stalagmites ...").
@@ -125,11 +130,15 @@ there. "Target" notes below say where a job moves a part.
   `client/default_tags.gd`: the starting tag tree.
 - `client/tests/menu_check.gd`, run by `tools/check_menus.sh`: checks every GM
   control against `client/tests/menu_list.txt` and the rules in `docs/ui-rules.md`.
+- `tools/check_moves.js` (`node tools/check_moves.js`): the GM drags and sends players' characters, the bot walks them, and the player's screen follows (`client/tests/move_check.gd`).
 - `tools/check_join.js` (`node tools/check_join.js`, also run by `build.sh`): players get the
   look of their screen (the skin) before they start, and the skin is complete.
 - `client/tests/ground_check.tscn`: drives the Floor, Room, Surfaces and Terrain tools with
   the mouse and checks what lies where, undo, saving, players and older scenes.
-  `client/tests/terrain_bench.tscn`: how long shaping and painting take.
+  `client/tests/terrain_bench.tscn`: how long shaping and painting take (`--soft`: with soft edges).
+  `client/tests/soft_check.tscn`: the same kind of check for soft edges and masks.
+- `client/tests/generator_check.tscn`: the Generator's groups, that old settings make the same
+  map as before, saving, presets and placing a building.
 - `client/asset_upload.gd`: the "From my computer..." uploads of pictures and
   sounds.
 - `client/scene_upload.gd`: File > Save sends the scene to the rules bot in

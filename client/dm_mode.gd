@@ -45,6 +45,7 @@ const STOP_EARLY := 3.0    # squares: a creature reaching farther attacks from w
 const Pathfind := preload("res://pathfind.gd")
 const DmBuilder := preload("res://dm_builder.gd")
 const DmGround := preload("res://dm_ground.gd")
+const DmSmooth := preload("res://dm_smooth.gd")
 const Picker := preload("res://picker.gd")
 const DmContent := preload("res://dm_content.gd")
 const DmNpc := preload("res://dm_npc.gd")
@@ -184,7 +185,8 @@ var status_label: Label
 var gm_tool := "select"        # Play mode's tool: "select", "place" (Creature) or "item"
 var gm_tool_buttons := {}
 var selected_id := ""          # the first selected enemy (its sheet shows)
-var selected_player := ""      # a player character clicked on the map (for Play as); "" = none
+var picked_players: Array = [] # user ids of the selected player characters, beside the creatures in `selection`
+var selected_player := ""      # the (first) one while no creature is selected with them; "" = none
 var selection: Array = []      # every selected enemy id (box or Shift+click)
 var rings: Array = []          # one ring per selected enemy
 var box_start = null           # screen point where a selection box began
@@ -202,9 +204,9 @@ var keys_label: Label
 var turn_enemy := ""           # in turn-based mode: the enemy whose turn it is
 var mode_buttons := {}
 var dragging := false
-var drag_cell := Vector2i.ZERO
+var drag_group: Array = []     # who is dragged: [{id, player, from: Vector3}]
+var drag_floor := Vector3.ZERO # Play mode: the floor under the mouse where the drag began
 var drag_from := Vector2.ZERO  # Play mode: where the mouse went down on the dragged creature
-var drag_off := Vector2i.ZERO  # ... and its square, from the square under the mouse there
 var place_rot := 0.0           # facing for newly placed enemies (R turns it)
 var loaded_scene := ""         # the scene in the DM's view (loaded or saved here)
 var shown_scene := ""          # the scene players see (from the rules bot)
@@ -301,6 +303,7 @@ var _bounds_cache := {}        # kind -> its unscaled mesh bounds (AABB)
 var ceil_lines: MeshInstance3D # faint outline of the hidden ceiling an object hangs from
 var floor_mode_list: OptionButton  # Floor tool: brush, fill a walled area, fill a box
 var ground_tools               # dm_ground.gd: the ground brush, erasing, shaping the terrain
+var smoother                   # dm_smooth.gd: soft edges, and the mask
 var paint_row: HFlowContainer  # Selection: puts the Surfaces texture on what is picked
 var paint_button: Button
 var face_row: HFlowContainer   # Selection: ... on one side of picked walls
@@ -310,6 +313,7 @@ var box_mesh: MeshInstance3D   # its outline
 var undo_stack: Array = []     # [{scene, logic}] before each edit, newest last
 var redo_stack: Array = []
 var undo_pending = null        # snapshot taken when an edit began (dropped if nothing changed)
+var look_none: Button          # in the texture window: no texture (pick_texture)
 var stamp = null               # a generated building waiting to be placed (scene data)
 var stamp_turns := 0           # quarter turns for it
 var stamp_node: MeshInstance3D # its outline under the mouse
@@ -406,6 +410,8 @@ func _ready() -> void:
 	_build_inspect_ui()
 	ground_tools = DmGround.new()
 	ground_tools.setup(self)
+	smoother = DmSmooth.new()
+	smoother.setup(self)
 	_build_ground_rows()
 	brush_row = _build_brush_row()
 	tool_help = _label(tool_box, "")
@@ -418,6 +424,7 @@ func _ready() -> void:
 	add_child(builder)
 	look_changed.connect(_on_world_look)
 	builder.setup(self, view)
+	_build_smooth_ui()
 	# The Select tool's gizmo (addons/gizmo3d, MIT), loaded at run time so a
 	# missing or broken addon leaves the rest of the GM layer working.
 	var gz = load("res://dm_gizmo.gd")
@@ -447,7 +454,7 @@ func _ready() -> void:
 	mixer.build_scene(music_parts[true])
 	mix_player.failed.connect(mixer.on_played.bind(false))
 	mix_player.started.connect(mixer.on_played.bind(true))
-	for last in [ground_tools.shape_list.get_parent(), ground_tools.snap_check.get_parent(), brush_row, tool_help]:
+	for last in [ground_tools.shape_list.get_parent(), ground_tools.snap_check.get_parent(), brush_row, smoother.width_row, smoother.mask, tool_help]:
 		tool_box.move_child(last, -1)  # under the tool's own settings
 	_wire_view_switches()
 	_tool_panels()
@@ -532,9 +539,12 @@ func deactivate() -> void:
 	ring.visible = false
 	selected_id = ""
 	selection = []
+	picked_players = []
+	selected_player = ""
 	for r in rings:
 		(r as Node3D).visible = false
 	dragging = false
+	_show_drag(null)
 	box_start = null
 	logic_root.visible = false
 	view.show_roofs(true)
@@ -567,6 +577,7 @@ func suspend() -> void:
 	for r in rings:
 		(r as Node3D).visible = false
 	dragging = false
+	_show_drag(null)
 	box_start = null
 	box_rect.visible = false
 	logic_root.visible = false
@@ -903,6 +914,16 @@ func _build_brush_row() -> HBoxContainer:
 	return row
 
 
+# The Smooth edges tool, and the soft edges and mask it shares with Floor and Surfaces.
+func _build_smooth_ui() -> void:
+	tool_parts["smooth"] = _part(tool_box)
+	smoother.build_tool(tool_parts["smooth"])
+	var row := HFlowContainer.new()
+	tool_box.add_child(row)
+	smoother.build_width(row)
+	smoother.build_mask(tool_box)
+
+
 # The ground brush's shape and Snap to grid, above Brush size.
 func _build_ground_rows() -> void:
 	for build in [ground_tools.build_brush, ground_tools.build_snap]:
@@ -1020,7 +1041,8 @@ func _picked_door() -> int:
 func _show_selection_parts() -> void:
 	var things: Array = builder.sel if edit_mode else []
 	var ids := selection.filter(func(i): return enemies.has(i))
-	var who: bool = things.is_empty() and (not ids.is_empty() or others.has(selected_player))
+	var folk := picked_players.filter(func(i): return others.has(i))
+	var who: bool = things.is_empty() and not (ids.is_empty() and folk.is_empty())
 	inspect_none.visible = things.is_empty() and not who
 	thing_row.visible = not things.is_empty()
 	if thing_row.visible:
@@ -1059,11 +1081,11 @@ func _show_selection_parts() -> void:
 	attack_button.disabled = not alive
 	for rule in ["morale", "reaction"]:
 		rule_buttons[rule].disabled = ids.is_empty()
-	creature_buttons["play"].disabled = ids.size() > 1
+	creature_buttons["play"].disabled = ids.size() + folk.size() > 1
 	creature_buttons["copy"].disabled = ids.is_empty()
 	creature_buttons["look"].disabled = ids.is_empty()
 	creature_buttons["model"].disabled = ids.is_empty()
-	creature_buttons["delete"].disabled = ids.is_empty() and not _can_remove(selected_player)
+	creature_buttons["delete"].disabled = ids.is_empty() and not folk.any(_can_remove)
 
 
 # Selection's fields for entry r ({} = nothing, or several things).
@@ -2225,8 +2247,9 @@ func _inspect_refresh() -> void:
 				info["type"] = "%s, locked together with %d more" % [info.get("type", ""), builder.sel.size() - 1]
 	if info.is_empty():
 		var ids := selection.filter(func(i): return enemies.has(i))
-		if ids.size() > 1:
-			info = {"name": "%d characters" % ids.size()}
+		var folk := picked_players.filter(func(i): return others.has(i))
+		if ids.size() + folk.size() > 1:
+			info = {"name": "%d characters" % (ids.size() + folk.size())}
 		elif ids.size() == 1:
 			var en: Dictionary = enemies[ids[0]]
 			info = {"name": str(en.get("name", "?")), "type": "Creature", "pos": (en["node"] as Node3D).global_position}
@@ -2344,10 +2367,8 @@ func _show_pick(r: Dictionary) -> void:
 		builder.show_pick(r)
 		return
 	builder.clear_selection()
-	_set_selection([] if r["p"] else [r["i"]])
+	_set_selection([] if r["p"] else [r["i"]], [r["i"]] if r["p"] else [])
 	if r["p"]:
-		selected_player = r["i"]
-		_ask_abilities()
 		_gm_status("Player: %s   (Play as plays this character)" % str(others[r["i"]].get("name", "?")))
 
 
@@ -3113,7 +3134,7 @@ func _use_tool(id: String) -> void:
 	tool = id
 	if edit_mode:
 		build_tool = id
-		if not id in ["select", "paint"]:
+		if not id in ["select", "paint", "smooth"]:
 			build_item = id
 	if builder != null:
 		builder.cancel()
@@ -3121,6 +3142,8 @@ func _use_tool(id: String) -> void:
 		tool_buttons[id].button_pressed = true
 	painting = 0
 	effect_placed = false
+	if smoother != null and smoother.mask != null:
+		smoother.mask.stop_picking()
 	match id:
 		"paint":
 			library.set_current(paint_look.id, "texture")
@@ -3143,7 +3166,7 @@ func _show_tool_parts() -> void:
 	var b: Button = (tool_buttons.get(tool) if edit_mode else gm_tool_buttons.get(gm_tool))
 	panels.set_heading("dm.tool", "Tool: " + (b.text if b != null else tool))
 	tool_help.text = builder.help_text(tool) if edit_mode else {
-		"select": "Click a creature or player: pick it (Shift+click adds, drag on the ground: a box). Right click the ground: the picked creatures go there. Right click a player: they go there and attack. Drag a creature: put it somewhere. What you can do with it is in Selection.",
+		"select": "Click a creature or player: pick it (Shift+click adds, drag on the ground: a box). Right click the ground: whoever is picked walks there. Right click a player with creatures picked: they go there and attack. Drag a creature or player: put them somewhere, through walls too. What you can do with it is in Selection.",
 		"place": InputActions.fmt("Pick a creature in the Library, then click where it goes. {rotate}: turn it. {cancel}: back to Select."),
 		"item": InputActions.fmt("Pick an item in the Library, then click where it lies. Players take it with {use}. {cancel}: back to Select."),
 	}.get(gm_tool, "")
@@ -3191,6 +3214,7 @@ func _set_edit_mode(on: bool) -> void:
 		npc_dialog.armed = {}
 	prop_drag = -1
 	dragging = false
+	_show_drag(null)
 	box_start = null
 	target_mode = false
 	_stop_aiming()
@@ -3509,6 +3533,9 @@ func _apply(screen: Vector2, erase: bool) -> void:
 	if tool == "floor":
 		_floor_at(screen, erase)
 		return
+	if tool == "smooth":
+		smoother.click(screen, erase)
+		return
 	var c := _cell_of(p)
 	var e := _edge_of(p)
 	if tool == "trigger":
@@ -3580,7 +3607,7 @@ func _update_preview(screen: Vector2) -> void:
 		prop_preview.visible = false
 	if ceil_lines != null:
 		ceil_lines.visible = false
-	if not active or not edit_mode or tool in ["paint", "light", "sound", "select", "terrain", "stickers", "trigger", "checkpoint", "spawn"] or tool in DmBuilder.TOOLS:
+	if not active or not edit_mode or tool in ["paint", "smooth", "light", "sound", "select", "terrain", "stickers", "trigger", "checkpoint", "spawn"] or tool in DmBuilder.TOOLS:
 		preview.visible = false
 		return
 	var p = _ground_point(screen)
@@ -3710,7 +3737,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		# Select, then Select deselects (above).
 		if tool == "select":
 			return
-		_set_tool("select")
+		if smoother.mask.picking():
+			smoother.mask.stop_picking()
+		else:
+			_set_tool("select")
 		get_viewport().set_input_as_handled()
 	elif edit_mode and tool in ["objects", "effect", "stickers"] and event.is_action_pressed("rotate") and not InputActions.is_typing(self):
 		# R turns the next object or effect (Select turns the picked things above).
@@ -3741,6 +3771,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif not edit_mode and _gm_input(event):
 		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and edit_mode and event.button_index == MOUSE_BUTTON_LEFT and smoother.mask.picking():
+		if event.pressed:
+			var on = _surface_point(event.position)
+			smoother.mask.pick(_paint_target(event.position, on).get("spec") if on != null else null)
 	elif event is InputEventMouseButton and edit_mode:
 		if event.button_index == MOUSE_BUTTON_LEFT or event.button_index == MOUSE_BUTTON_RIGHT:
 			if event.pressed:
@@ -3749,7 +3783,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				checkpoint_placed = false
 				ground_tools.press()
 				undo_mark(_edit_label(painting == 2))
-				_apply(event.position, painting == 2)
+				smoother.rules(tool, _apply.bind(event.position, painting == 2))
 			else:
 				_end_drag(event.position)
 	elif event is InputEventMouseMotion:
@@ -3758,7 +3792,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			# A button released over the panel never reaches us; check it's still held.
 			var held := MOUSE_BUTTON_LEFT if painting == 1 else MOUSE_BUTTON_RIGHT
 			if Input.is_mouse_button_pressed(held):
-				_apply(event.position, painting == 2)
+				smoother.rules(tool, _apply.bind(event.position, painting == 2))
 			else:
 				_end_drag(event.position)
 
@@ -3775,7 +3809,7 @@ func _process(delta: float) -> void:
 			show_pending = ""
 			_fail_dialog("Show failed", "Couldn't show scene '%s' to the players. The rules bot didn't answer; check that it is running and connected to Foundry." % n)
 	dirty_timer -= delta
-	if dirty_timer <= 0.0 and not (painting != 0 and tool in ["terrain", "floor", "paint"]):  # (nothing is sent during a stroke)
+	if dirty_timer <= 0.0 and not (painting != 0 and tool in ["terrain", "floor", "paint", "smooth"]):  # (nothing is sent during a stroke)
 		dirty_timer = DIRTY_CHECK
 		_check_unsaved()
 		_live_push()
@@ -3970,8 +4004,9 @@ func _selection_box():
 	for id in selection:
 		if enemies.has(id):
 			nodes.append(enemies[id]["node"])
-	if nodes.is_empty() and selected_player != "" and others.has(selected_player):
-		nodes.append(others[selected_player]["node"])
+	for id in picked_players:
+		if others.has(id):
+			nodes.append(others[id]["node"])
 	if nodes.is_empty():
 		return null
 	var box := AABB((nodes[0] as Node3D).global_position, Vector3.ZERO)
@@ -4026,7 +4061,7 @@ func _gm_right_click(screen: Vector2) -> void:
 		target_mode = false
 		_stop_aiming()
 		var uid: String = picker.player_at(screen)
-		if uid != "":
+		if uid != "" and not selection.is_empty():
 			_order_attack(uid)
 		else:
 			_order_move(p)
@@ -4186,7 +4221,7 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	creature_buttons["copy"] = _button(row, "Duplicate", _on_duplicate)
 	creature_buttons["copy"].tooltip_text = "Puts another one on the nearest free square."
 	creature_buttons["delete"] = _button(row, "Delete", _on_delete)
-	creature_buttons["delete"].tooltip_text = "Remove the picked creatures, the picked character of a disconnected player (it comes back when they rejoin), or a player's further character (it comes back when they play it)."
+	creature_buttons["delete"].tooltip_text = "Remove the picked creatures, the picked character of a disconnected player (it comes back when they rejoin), or a player's further character (it comes back when they play it). Bodies only ever go this way."
 
 
 # Places a creature. A model imported on this computer goes to Foundry first.
@@ -4222,9 +4257,8 @@ var owners: Array = []         # [{id, name, active, on}] of the picked one, fro
 
 # Whoever is picked, each as the rules bot takes it.
 func _picked_characters() -> Array:
-	if selected_player != "":
-		return [{"userId": selected_player}]
-	return selection.filter(func(i): return enemies.has(i)).map(func(i): return {"id": i})
+	return selection.filter(func(i): return enemies.has(i)).map(func(i): return {"id": i}) \
+			+ picked_players.filter(func(i): return others.has(i)).map(func(i): return {"userId": i})
 
 
 func _ask_owners() -> void:
@@ -4268,9 +4302,9 @@ func _on_give(i: int) -> void:
 
 # Whoever is selected, as the rules bot takes it: {"userId"}, {"id"} or {}.
 func _actor() -> Dictionary:
-	if selected_player != "":
-		return {"userId": selected_player}
-	return {"id": selected_id} if selected_id != "" and selection.size() == 1 else {}
+	if selection.size() + picked_players.size() != 1:
+		return {}
+	return {"userId": selected_player} if selected_player != "" else {"id": selected_id}
 
 
 # Everybody in the scene, for the sheet's "Give to".
@@ -4502,6 +4536,9 @@ func _send_here(msg: Dictionary) -> void:
 func _on_play_as() -> void:
 	if not _can_edit_enemies():
 		return
+	if picked_players.size() + selection.size() > 1:
+		_gm_status("Select just one character to play as.")
+		return
 	if selected_player != "":
 		if not others.has(selected_player):
 			_gm_status("That player has left.")
@@ -4640,44 +4677,45 @@ func _gm_input(event: InputEvent) -> bool:
 				return true
 			var on: Dictionary = picker.press(event.position, event.double_click, Input.is_action_pressed("select_add"), true)
 			var hit: String = "" if on.is_empty() or on["p"] else on["i"]
-			if hit == "":
-				var pid: String = "" if on.is_empty() else on["i"]
-				if pid != "" and not Input.is_action_pressed("select_add"):
-					# A player character: picked alone (for Play as).
-					_set_selection([])
-					selected_player = pid
-					_ask_abilities()
-					_gm_status("Player: %s   (Play as plays this character)" % str(others[pid].get("name", "?")))
-					return true
+			var pid: String = on["i"] if not on.is_empty() and on["p"] else ""
+			if hit == "" and pid == "":
 				box_start = event.position  # a selection box (or a click on nothing)
 				return true
 			if Input.is_action_pressed("select_add"):
 				var sel := selection.duplicate()
-				if sel.has(hit):
-					sel.erase(hit)
+				var folk := picked_players.duplicate()
+				var list := folk if pid != "" else sel
+				var id := pid if pid != "" else hit
+				if list.has(id):
+					list.erase(id)
 				else:
-					sel.append(hit)
-				_set_selection(sel)
+					list.append(id)
+				_set_selection(sel, folk)
 				return true
-			if selected_id != hit or selection.size() > 1:
-				_set_selection([hit])  # a plain click picks just that one
-			dragging = loaded_scene != "" and p != null
+			if not (picked_players.has(pid) or selection.has(hit)):
+				_pick_one(hit, pid)
+			# (one of several stays with them, in case they are all dragged)
+			var under = _floor_point(event.position)
+			dragging = loaded_scene != "" and under != null
 			if dragging:
-				drag_cell = _enemy_cell(hit)
 				drag_from = event.position
-				drag_off = drag_cell - _cell_of(p)
+				drag_floor = under
+				drag_group = selection.map(func(i): return {"id": i, "player": false, "from": enemies[i]["target"]}) \
+						+ picked_players.map(func(i): return {"id": i, "player": true, "from": (others[i]["node"] as Node3D).position})
 			return true
 		elif box_start != null:
 			_finish_box(event.position, Input.is_action_pressed("select_add"))
 			return true
 		elif dragging:
 			dragging = false
-			preview.visible = false
-			if p != null and enemies.has(selected_id) and event.position.distance_to(drag_from) > CLICK_SLOP:
-				var c := _cell_of(p) + drag_off
-				var t: Vector3 = enemies[selected_id]["target"]
-				if c != Vector2i(roundi(t.x), roundi(t.z)):
-					_send_move(selected_id, c, float(enemies[selected_id]["rot"]), view.edit_level)
+			_show_drag(null)
+			if event.position.distance_to(drag_from) > CLICK_SLOP:
+				_drop_group(_floor_point(event.position))
+			elif drag_group.size() > 1:
+				# Only a click on one of several: picks just that one.
+				var r: Dictionary = picker.pressed
+				if not r.is_empty():
+					_pick_one("" if r["p"] else r["i"], r["i"] if r["p"] else "")
 			return true
 	if event is InputEventMouseMotion and box_start != null:
 		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
@@ -4691,21 +4729,62 @@ func _gm_input(event: InputEvent) -> bool:
 	if event is InputEventMouseMotion and dragging:
 		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			dragging = false  # released over the panel, where we never saw it
-			preview.visible = false
+			_show_drag(null)
 			return true
-		var p = _ground_point(event.position)
-		if p != null:
-			drag_cell = _cell_of(p) + drag_off
-			var cyl := CylinderMesh.new()
-			cyl.top_radius = 0.3
-			cyl.bottom_radius = 0.3
-			cyl.height = 1.0
-			if not preview.mesh is CylinderMesh:
-				preview.mesh = cyl
-			preview.position = Vector3(drag_cell.x, 0.5, drag_cell.y)
-			preview.visible = true
+		_show_drag(_floor_point(event.position) if event.position.distance_to(drag_from) > CLICK_SLOP else null)
 		return true
 	return false
+
+
+# Exactly this creature, or this player's character.
+func _pick_one(hit: String, pid: String) -> void:
+	_set_selection([hit] if hit != "" else [], [pid] if pid != "" else [])
+	if pid != "":
+		_gm_status("Player: %s   (drag: put them somewhere, right click the ground: they walk there, Play as plays them)" % str(others[pid].get("name", "?")))
+
+
+# Where one of the dragged comes to stand with the mouse on floor point p: creatures on the
+# middle of a square, players' characters exactly there. All on the floor p is on.
+func _drop_spot(o: Dictionary, p: Vector3) -> Vector3:
+	var q: Vector3 = o["from"] + p - drag_floor
+	if not o["player"]:
+		q = q.round()
+	return Vector3(q.x, view.ground_at(Vector2(q.x, q.z), maxf(p.y, 0.0)), q.z)
+
+
+# The dragged ones are let go on floor point p (null: nowhere).
+func _drop_group(p) -> void:
+	if p == null:
+		return
+	for o in drag_group:
+		var q := _drop_spot(o, p)
+		if o["player"]:
+			if others.has(o["id"]):
+				_new_order([o["id"]])  # a way still being worked out no longer counts
+				_send_here({"type": "player-move", "userId": o["id"], "x": snappedf(q.x, 0.01), "z": snappedf(q.z, 0.01), "y": snappedf(q.y, 0.01)})
+		elif enemies.has(o["id"]):
+			_new_order([o["id"]])
+			_send_move(o["id"], _cell_of(q), float(enemies[o["id"]]["rot"]), snappedf(q.y, 0.05))
+
+
+# Shows where the dragged ones would stand (null: nothing).
+var drag_marks: Array = []
+func _show_drag(p) -> void:
+	var n := 0 if p == null else drag_group.size()
+	while drag_marks.size() < n:
+		var m := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.3
+		cyl.bottom_radius = 0.3
+		cyl.height = 1.0
+		m.mesh = cyl
+		m.material_override = preview_mat
+		add_child(m)
+		drag_marks.append(m)
+	for i in drag_marks.size():
+		drag_marks[i].visible = i < n
+		if i < n:
+			drag_marks[i].position = _drop_spot(drag_group[i], p) + Vector3(0, 0.5, 0)
 
 
 # The selection box was let go: select the enemies inside it.
@@ -4718,20 +4797,30 @@ func _finish_box(end: Vector2, add: bool) -> void:
 			_set_selection([])  # a click on empty ground
 		return
 	var sel: Array = selection.duplicate() if add else []
+	var folk: Array = picked_players.duplicate() if add else []
+	for id in others:
+		var at: Vector3 = (others[id]["node"] as Node3D).position + Vector3(0, 0.5, 0)
+		if not camera.is_position_behind(at) and r.has_point(camera.unproject_position(at)) and not folk.has(id) and str(others[id].get("down", "")) != "dead":
+			folk.append(id)
 	for id in enemies:
 		var pos: Vector3 = (enemies[id]["node"] as Node3D).position + Vector3(0, 0.5, 0)
 		if camera.is_position_behind(pos):
 			continue
 		if r.has_point(camera.unproject_position(pos)) and not sel.has(id) and not enemies[id]["dead"]:
 			sel.append(id)
-	_set_selection(sel)
+	_set_selection(sel, folk)
 
 
-func _set_selection(ids: Array) -> void:
+# Creatures, and players' characters (user ids).
+func _set_selection(ids: Array, folk: Array = []) -> void:
 	selection = ids.filter(func(i): return enemies.has(i))
 	if not selection.is_empty() and rule_names.has("range"):
 		send.call({"type": "enemy-ranges", "ids": selection})
 	_select(selection[0] if not selection.is_empty() else "")
+	picked_players = folk.filter(func(i): return others.has(i))
+	if not picked_players.is_empty():
+		selected_player = picked_players[0] if selection.is_empty() else ""
+		_ask_abilities()
 
 
 func _player_near(p: Vector3) -> String:
@@ -4744,11 +4833,6 @@ func _player_near(p: Vector3) -> String:
 			best_d = d
 			best = id
 	return best
-
-
-func _enemy_cell(id: String) -> Vector2i:
-	var t: Vector3 = enemies[id]["target"]
-	return Vector2i(roundi(t.x), roundi(t.z))
 
 
 # The floor seen at a screen point: the highest one that shows there, else the ground.
@@ -4779,6 +4863,8 @@ func _floor_point(screen: Vector2):
 func _standing(pf: Pathfind, ids: Array) -> Dictionary:
 	var out := {}
 	for uid in others:
+		if ids.has(uid):
+			continue
 		var q: Vector3 = (others[uid]["node"] as Node3D).position
 		out[Vector2(q.x, q.z)] = pf._level_at(q)
 	for id in enemies:
@@ -4815,18 +4901,22 @@ func _new_order(ids: Array) -> int:
 	return _order_count
 
 
-# Right click on the ground: every selected enemy walks there, keeping their places
+# Right click on the ground: everybody selected walks there, keeping their places
 # in the group as far as there is room (pathfind.gd). Where one can't get there, it
 # goes as far as it can and a mark says why.
 func _order_move(goal: Vector3) -> void:
-	var ids := _orderable()
+	# Players' characters walk whoever's turn it is.
+	var folk := picked_players.filter(func(i): return others.has(i) and str(others[i].get("down", "")) == "")
+	var ids := folk + (_orderable() if folk.is_empty() and picked_players.is_empty() or not selection.is_empty() else [])
 	if ids.is_empty():
+		if not picked_players.is_empty():
+			_gm_status("They are down and can't walk: drag them.")
 		return
 	var here := loaded_scene
 	var no := _new_order(ids)
 	var pf := Pathfind.new(view)
 	var ok := await pf.ready(get_tree())
-	ids = ids.filter(func(i): return enemies.has(i) and _order_of.get(i) == no)
+	ids = ids.filter(func(i): return (enemies.has(i) or others.has(i)) and _order_of.get(i) == no)
 	if not ok or here != loaded_scene or ids.is_empty():
 		return
 	_clear_stops()
@@ -4834,7 +4924,7 @@ func _order_move(goal: Vector3) -> void:
 	var from := {}
 	var centre := Vector3.ZERO
 	for id in ids:
-		from[id] = (enemies[id]["node"] as Node3D).position
+		from[id] = _node_pos(id)
 		centre += from[id] / ids.size()
 	var standing := _standing(pf, ids)
 	# A few more places than needed, so the group can keep its shape.
@@ -4862,12 +4952,16 @@ func _order_move(goal: Vector3) -> void:
 		var end: Vector3 = way["points"][-1] if not way["points"].is_empty() else from[id]
 		ends[Vector2(end.x, end.z)] = pf._level_at(end)
 		if not way["points"].is_empty():
-			orders.append(_order(id, from[id], way["points"]))
+			var order := _order(id, from[id], way["points"])
+			if not enemies.has(id):
+				order.erase("id")
+				order["userId"] = id
+			orders.append(order)
 		await _breathe()
 		if here != loaded_scene:
 			return
-	orders = orders.filter(func(o): return _order_of.get(o["id"]) == no)
-	var text := "Moving %d creature%s." % [orders.size(), "" if orders.size() == 1 else "s"] if not orders.is_empty() \
+	orders = orders.filter(func(o): return _order_of.get(o.get("id", o.get("userId"))) == no)
+	var text := "Moving %d character%s." % [orders.size(), "" if orders.size() == 1 else "s"] if not orders.is_empty() \
 			else "Already there." if there > 0 and stops.is_empty() else ""
 	_send_orders(orders, _with_stops(text, stops))
 
@@ -5019,7 +5113,7 @@ func _order_attack(uid: String) -> void:
 
 
 func _node_pos(id: String) -> Vector3:
-	return (enemies[id]["node"] as Node3D).position
+	return ((enemies[id] if enemies.has(id) else others[id])["node"] as Node3D).position
 
 
 # The way up to the first place on it from which enemy id reaches somebody at q.
@@ -5111,7 +5205,8 @@ func _enemy_near(p: Vector3) -> String:
 
 
 func _select(id: String) -> void:
-	selected_player = ""  # an enemy pick (or none) replaces a picked player
+	picked_players = []  # an enemy pick (or none) replaces a picked player
+	selected_player = ""
 	selected_id = id
 	if id != "" and not selection.has(id):
 		selection = [id]
@@ -5132,11 +5227,12 @@ func _update_gm(_delta: float) -> void:
 	_update_reach()
 	if edit_mode:
 		return
-	if selection.any(func(i): return not enemies.has(i)):
-		_set_selection(selection)  # some were removed, or gone with the scene
+	if selection.any(func(i): return not enemies.has(i)) or picked_players.any(func(i): return not others.has(i)):
+		_set_selection(selection, picked_players)  # some were removed, or gone with the scene
 	_update_fight_list()
 	ring.visible = false
-	while rings.size() < selection.size():
+	var picked := selection + picked_players
+	while rings.size() < picked.size():
 		var r := MeshInstance3D.new()
 		r.mesh = ring.mesh
 		r.material_override = preview_mat
@@ -5144,9 +5240,9 @@ func _update_gm(_delta: float) -> void:
 		rings.append(r)
 	for i in rings.size():
 		var r: MeshInstance3D = rings[i]
-		r.visible = i < selection.size()
+		r.visible = i < picked.size()
 		if r.visible:
-			r.position = (enemies[selection[i]]["node"] as Node3D).position + Vector3(0, 0.03, 0)
+			r.position = _node_pos(picked[i]) + Vector3(0, 0.03, 0)
 
 
 # Cells nobody stands on: enemies and players both count.
@@ -5187,21 +5283,22 @@ func _on_duplicate() -> void:
 	_gm_status("No free square next to it.")
 
 
-# A character somebody joined with stays while they are here; the others the GM can take out.
+# A character somebody joined with stays while they are here; the others the GM can take out, and the dead.
 func _can_remove(key: String) -> bool:
-	return others.has(key) and (bool(others[key].get("away", false)) or bool(others[key].get("extra", false)))
+	return others.has(key) and (str(others[key].get("down", "")) == "dead" or bool(others[key].get("away", false)) or bool(others[key].get("extra", false)))
 
 
 func _on_delete() -> void:
-	if selected_id == "" and others.has(selected_player):
-		var who := selected_player
+	var folk := picked_players.filter(func(i): return others.has(i))
+	for who in folk:
 		var who_name := str(others[who].get("name", "?"))
 		if not _can_remove(who):
-			_gm_status("%s's player joined with this character and is connected: only a disconnected player's character, or a further one, can be removed." % who_name)
-			return
-		_set_selection([])
-		_gm_status("Removing %s. The character comes back when the player plays it again." % who_name)
+			_gm_status("%s's player joined with this character and is connected: only a disconnected player's character, a further one or a dead one can be removed." % who_name)
+			continue
+		_gm_status(("Removing the body of %s." if str(others[who].get("down", "")) == "dead" else "Removing %s. The character comes back when the player plays it again.") % who_name)
 		send.call({"type": "player-remove", "userId": who})
+	if selected_id == "" and not folk.is_empty():
+		_set_selection([], folk.filter(func(i): return not _can_remove(i)))
 		return
 	if selected_id == "":
 		_gm_status("Select an enemy first.")
@@ -5356,7 +5453,7 @@ func _update_fight_list() -> void:
 			rows.append(["e:" + id, str(enemies[id]["name"]), not running and selection.has(id)])
 	for r in rows:
 		var id: String = r[0].substr(2)
-		r.append(selection.has(id) or selected_player == id)
+		r.append(selection.has(id) or picked_players.has(id))
 	fight_buttons.visible = running
 	var now := str(rows)
 	if now == fight_shown:
@@ -5391,7 +5488,7 @@ func _set_in_fight(keys: Array, on: bool) -> void:
 			sel.erase(id)
 			if on:
 				sel.append(id)
-			_set_selection(sel)
+			_set_selection(sel, picked_players)
 		elif on:
 			fight_out.erase(id)
 		else:
@@ -5399,9 +5496,7 @@ func _set_in_fight(keys: Array, on: bool) -> void:
 
 
 func _on_fight_selected(on: bool) -> void:
-	var keys := selection.map(func(i): return "e:" + i)
-	if selected_player != "":
-		keys.append("p:" + selected_player)
+	var keys := selection.map(func(i): return "e:" + i) + picked_players.map(func(i): return "p:" + i)
 	if keys.is_empty():
 		_gm_status("Select somebody on the map first.")
 		return
@@ -6043,9 +6138,12 @@ func _open_look(slot: String) -> void:
 
 
 # The same window for just a texture (the Generator): `done` gets the picked one's id.
-func pick_texture(from: Control, title: String, now: String, done: Callable) -> void:
+# none: what a button for "" is called ("" = no such button).
+func pick_texture(from: Control, title: String, now: String, done: Callable, none := "") -> void:
 	_make_look_popup()
 	look_edit.visible = false
+	look_none.visible = none != ""
+	look_none.text = none
 	look_title.text = title
 	look_browser.set_current(now)
 	look_done = done
@@ -6055,6 +6153,8 @@ func pick_texture(from: Control, title: String, now: String, done: Callable) -> 
 func _make_look_popup() -> void:
 	look_of = ""
 	look_done = Callable()
+	if look_none != null:
+		look_none.visible = false
 	if look_popup == null:
 		look_popup = PopupPanel.new()
 		add_child(look_popup)
@@ -6072,6 +6172,9 @@ func _make_look_popup() -> void:
 		box.add_child(look_browser)
 		look_browser.setup("texture", "Search textures (name, tag or pack)", 260.0)
 		look_browser.set_items(tex_list)
+		look_none = _button(box, "", func(): look_done.call(""))
+		look_none.tooltip_text = "No texture of yours: as it comes."
+		look_none.visible = false
 		look_edit = TextureLook.new()
 		box.add_child(look_edit)
 		look_edit.setup(self, "", "No texture", "New things come without a texture; objects and village walls keep the look they come with.", func(): _upload_for(look_of))
@@ -6108,6 +6211,7 @@ func _tex_icon(id: String) -> Texture2D:
 func _on_tex_icon(id: String) -> void:
 	library.icon_ready(id)
 	stickers_ui.icon_ready(id)
+	smoother.mask.icon_loaded(id)
 	if generator != null:
 		generator.show_textures(id)
 	paint_look.icon_ready(id)
@@ -6195,6 +6299,9 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 	var spec: Dictionary = paint_look.spec()
 	var same := Textures.spec_key(target["spec"]) == Textures.spec_key(spec)
 	var scope := _scope()
+	if target["kind"] != "area-floor" and (scope == 0 or target["kind"] in ["prop", "wall"]) and smoother.kept(target["spec"]):
+		ground_tools.lift()
+		return
 	var y := view.edit_level
 	if target["kind"] != "area-floor":
 		ground_tools.lift()
@@ -6220,7 +6327,19 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 			if effect_placed:
 				return  # the bigger reaches paint once per click
 			effect_placed = true
-			if scope == 1 and target["kit"] >= 0:
+			if scope == 1 and view.paint_ok.is_valid():
+				var n := 0
+				for i in view.wall_parts.size():
+					var wp: Dictionary = view.wall_parts[i]
+					if SceneView._same_edge(wp["edge"], target["edge"]) and view.may_paint(view.soft_fx.look(i, target["face"], target["kit"])):
+						n += 1
+						if target["kit"] >= 0:
+							view.paint_kit_stretch(i, [wp["a"], wp["b"]], [target["kit"]], _kit_spec())
+						else:
+							view.paint_part_face(i, target["face"], spec)
+				if n == 0:
+					_status("The mask protects all of that wall.")
+			elif scope == 1 and target["kit"] >= 0:
 				view.paint_kit_edges([target["edge"]], [target["kit"]], _kit_spec())
 			elif scope == 1:
 				view.set_piece_face([target["edge"]], target["face"], spec)
@@ -6235,7 +6354,10 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 				var res := view.fill_cells(q, y, false)
 				if res["open"] or res["cells"].is_empty():
 					var list: Array = view.rooms if target["kind"] == "room-wall" else view.lines
-					list[target["room"]]["kb" if target["kit"] == 2 else _wall_key(list[target["room"]])] = spec
+					var key: String = "kb" if target["kit"] == 2 else _wall_key(list[target["room"]])
+					if smoother.kept(list[target["room"]].get(key, {})):
+						return
+					list[target["room"]][key] = spec
 					view.request_rebuild()
 					_status("No walled room on that side: painted the walls of that drawn room instead.")
 				else:
@@ -6696,6 +6818,16 @@ func _show_sheet() -> void:
 # A mouse button let go (or found released): ends painting, an object drag, or
 # a box of ground.
 func _end_drag(screen: Vector2) -> void:
+	smoother.rules(tool, _end_stroke.bind(screen))
+	box_from = null
+	if box_mesh != null:
+		box_mesh.visible = false
+	painting = 0
+	prop_drag = -1
+	undo_commit()
+
+
+func _end_stroke(screen: Vector2) -> void:
 	if painting != 0 and tool == "floor" and _floor_mode() == 2 and box_from != null:
 		var p = _surface_point(screen)
 		if p != null:
@@ -6704,14 +6836,10 @@ func _end_drag(screen: Vector2) -> void:
 		ground_tools.stroke_end(_floor_spec(painting == 2), view.edit_level)
 	elif painting == 1 and tool == "paint":
 		ground_tools.stroke_end(paint_look.spec(), view.edit_level)
+	elif painting != 0 and tool == "smooth":
+		ground_tools.stroke_end(null, view.edit_level)
 	elif painting != 0 and tool == "terrain":
 		ground_tools.shape_end()
-	box_from = null
-	if box_mesh != null:
-		box_mesh.visible = false
-	painting = 0
-	prop_drag = -1
-	undo_commit()
 
 
 # Undo: the whole scene and its triggers are copied before each edit (mouse
@@ -6887,6 +7015,8 @@ func _edit_label(right: bool) -> String:
 		return "Paint"
 	if tool == "terrain":
 		return "Shape Terrain"
+	if tool == "smooth":
+		return "Sharpen Edges" if right else "Smooth Edges"
 	if tool == "floor":
 		return "Erase Ground" if ground_tools.erases(right) else "Lay Ground"
 	var n := str(tool_buttons[tool].text) if tool_buttons.has(tool) else tool.capitalize()
@@ -7013,7 +7143,7 @@ func _only_ground(a: Dictionary, b: Dictionary) -> bool:
 	if a["logic"] != b["logic"]:
 		return false
 	for k in a["scene"].keys() + b["scene"].keys():
-		if k in ["terrain", "stickers", "grounds", "base", "textures"]:
+		if k in ["terrain", "stickers", "grounds", "soft", "mask", "base", "textures"]:
 			continue  # (the textures of the ground come last: the others keep their numbers)
 		var x = a["scene"].get(k)
 		var y = b["scene"].get(k)
@@ -7138,6 +7268,9 @@ func _place_stamp(at: Vector2) -> void:
 		nr["p"] = pts
 		for k in ["f", "w", "r"]:
 			nr[k] = idx.call(r.get(k, -1))
+		for k in ["kf", "kb"]:
+			if r.has(k):
+				nr[k] = idx.call(r[k])
 		nr["g"] = group
 		nr["y"] = y
 		data["rooms"].append(nr)
@@ -7148,6 +7281,9 @@ func _place_stamp(at: Vector2) -> void:
 		nl["a"] = [a.x, a.y]
 		nl["b"] = [b.x, b.y]
 		nl["w"] = idx.call(l.get("w", -1))
+		for k in ["kf", "kb"]:
+			if l.has(k):
+				nl[k] = idx.call(l[k])
 		nl["g"] = group
 		nl["y"] = y
 		data["lines"].append(nl)

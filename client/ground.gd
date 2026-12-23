@@ -18,23 +18,136 @@ var view                       # the SceneView
 
 # Lays `spec` ({} = plain) over the area ([{outer, holes}]) on level y. keep_rooms: only
 # outside of rooms. Changes view.grounds (never a ground in it); returns the box to draw anew.
+# Only where the GM's mask lets it (view.paint_ok), and with the edges view.paint_soft says.
 func lay(area: Array, spec, y: float, keep_rooms := false) -> Rect2:
 	var box := Regions.box(area)
 	area = _snapped(area)
 	var rooms := _rooms_at(y, box)
-	var outside := area
-	var under := area
+	var outside := _allowed(area, y, {})
+	var under := outside
 	for sh in rooms:
 		outside = Regions.less(outside, [sh])
 		under = Regions.less(under, Regions.grown([sh], -TUCK))
 		if not keep_rooms:
-			var inside := Regions.common(area, [sh])
+			var inside := _allowed(Regions.common(area, [sh]), float(sh["y"]), sh)
 			if not inside.is_empty():
 				_put(inside, inside, spec, float(sh["y"]), false)
+				soften(inside, float(sh["y"]), sh, spec)
+	if not outside.is_empty():
+		soften(outside, y, {}, spec)
 	if not outside.is_empty():
 		_put(outside, [], null, y, false)
 		_put(under, under, spec, y, true)
 	return box.grow(0.05)
+
+
+# What shows in the area on level y, of the ground outside or of the floor of room `sh`:
+# [[its look (null = there is nothing), area], ...].
+func showing(area: Array, y: float, sh: Dictionary) -> Array:
+	var box := Regions.box(area)
+	var layers: Array = []
+	var specs := {"": view.base if y < SAME else null}
+	if sh.is_empty():
+		for u in [true, false]:
+			for g in view.grounds:
+				if g["u"] == u and absf(float(g["y"]) - y) <= SAME and box_of(g).intersects(box):
+					layers.append([g["f"], [g]])
+	else:
+		specs[""] = view.rooms[sh["room"]]["f"]
+		for r in view.rooms:
+			if not r["cut"] and absf(float(r["y"]) - y) <= SAME and Areas.bbox(r["pts"]).intersects(box):
+				layers.append([r["f"], [Regions.piece(r["pts"])]])
+		for g in view.grounds:
+			if not g["u"] and absf(float(g["y"]) - y) <= SAME and box_of(g).intersects(box):
+				layers.append([g["f"], [g]])
+	var parts: Dictionary = view.TerrainSheet.shares(area, layers.map(func(l):
+		var k: String = view.SoftEdges.key_of(l[0])
+		specs[k] = l[0]
+		return {"area": l[1], "key": k}))
+	return parts.keys().map(func(k): return [specs[k], parts[k]])
+
+
+# The part of the area whose texture the GM's mask lets change.
+func _allowed(area: Array, y: float, sh: Dictionary) -> Array:
+	if not view.paint_ok.is_valid() or area.is_empty():
+		return area
+	var out: Array = []
+	var all := true
+	for part in showing(area, y, sh):
+		if view.paint_ok.call(part[0]):
+			out = Regions.add(out, part[1])
+		else:
+			all = false
+	return area if all else _snapped(out)
+
+
+# The edges of what was just laid (or erased: spec null) there are soft, or hard. A texture the mask
+# protects stays whole: only what was laid fades beside it. (Before the ground outside is changed.)
+func soften(area: Array, y: float, sh: Dictionary, spec) -> void:
+	var w: float = view.paint_soft
+	if w < 0.0 or (w == 0.0 and view.soft.is_empty()):
+		return
+	view.soft_fx.put(Regions.grown(area, SAME), y, 0.0)
+	if w == 0.0:
+		return
+	var masked: bool = view.paint_ok.is_valid()
+	var rim: Array = view.SoftEdges.rim(area, w, masked)
+	var mask := {}
+	if masked:
+		# What shows there now may fade, whatever the mask says of it.
+		if spec == null:
+			spec = view.rooms[sh["room"]]["f"] if not sh.is_empty() else (view.base if y < SAME else {})
+		mask = view.gm_mask.duplicate(true)
+		var id := str(spec.get("t", ""))
+		if int(mask["m"]) == 2:
+			mask["t"].erase(id)
+		elif not id in mask["t"]:
+			mask["t"].append(id)
+		# (edges between other textures beside it stay as they are)
+		var near := Regions.grown(area, w / view.SoftEdges.TAPER + SAME)
+		for part in showing(Regions.less(rim, area), y, sh):
+			if not view.paint_ok.call(part[0]):
+				rim = Regions.less(rim, Regions.less(part[1], near))
+	view.soft_fx.put(rim, y, w, mask)
+
+
+# Every edge between two textures in the area gets a fade w squares wide (0 = sharp): of the
+# ground on level y and of the floors in it. With a mask: every edge that a texture it lets
+# change has a part in; beside a protected one the fade lies on the other side only.
+func smooth(area: Array, w: float, y: float) -> void:
+	var fx = view.soft_fx
+	var masked: bool = view.paint_ok.is_valid()
+	var mask: Dictionary = view.gm_mask.duplicate(true) if masked else {}
+	var outside := area
+	for sh in _rooms_at(y, Regions.box(area)):
+		var inside := Regions.common(area, [sh])
+		if masked:
+			outside = Regions.less(outside, [sh])
+			inside = _fading(inside, float(sh["y"]), sh, w)
+		fx.put(inside, float(sh["y"]), w, mask)
+	fx.put(_fading(outside, y, {}, w) if masked else outside, y, w, mask)
+
+
+# What the mask lets change of the area, and as much beside it as a fade there needs for its full width.
+func _fading(area: Array, y: float, sh: Dictionary, w: float) -> Array:
+	var far: float = maxf(w, view.soft_fx.widest()) / view.SoftEdges.TAPER + SAME
+	var out: Array = []
+	for part in showing(area, y, sh) if not area.is_empty() else []:
+		if view.paint_ok.call(part[0]):
+			out = Regions.add(out, Regions.common(area, Regions.grown(part[1], far)))
+	return out
+
+
+# The part of an area on level y, and on the floors in it, that the mask lets change.
+func allowed(area: Array, y: float) -> Array:
+	if not view.paint_ok.is_valid():
+		return area
+	var outside := area
+	var out: Array = []
+	for sh in _rooms_at(y, Regions.box(area)):
+		outside = Regions.less(outside, [sh])
+		out.append_array(_allowed(Regions.common(area, [sh]), float(sh["y"]), sh))
+	return Regions.add(out, _allowed(outside, y, {}))
 
 
 # Takes the ground in the area away: the world's own ground, and rooms' own floors, show again.

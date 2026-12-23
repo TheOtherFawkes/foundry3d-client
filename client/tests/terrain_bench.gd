@@ -25,6 +25,8 @@ func _ready() -> void:
 	var o: Dictionary = Gen.clean({"kind": "town", "rooms": 60 if which != "small" else 5, "size": 7.0, "vary": 0.5, "clutter": 0.6, "hills": 2.0,
 			"roofs": true, "theme": "village", "style": "theme", "doors": 0.9, "floor": "planks", "wall": "plaster"})
 	o["seed"] = 4
+	if "--soft" in OS.get_cmdline_user_args():
+		o["soft"] = 1.0  # paths with soft edges
 	var data: Dictionary = Gen.generate(o)["scene"]
 	if which == "huge":  # the same town in hills 512 squares across
 		var t = load("res://terrain.gd").new()
