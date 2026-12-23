@@ -28,6 +28,7 @@ var soft: SpinBox
 var _boxed := [false, false, false, true, true]  # terrain tool -> its area is a dragged box
 # The stroke
 var _had: Array = []           # the grounds there were when it began
+var _had_soft: Array = []      # ... and where edges were soft
 var _area: Array = []          # what it has covered
 var _cells := {}               # ... in whole squares
 var _last = null               # where the brush was (Vector2)
@@ -100,7 +101,8 @@ func build_terrain(part: Node) -> void:
 
 # Shows the settings the chosen tool uses (dm_builder.gd _show_parts).
 func show_parts(tool: String, scope: int) -> void:
-	var brush: bool = (tool == "floor" and dm._floor_mode() == 0) or (tool == "paint" and scope == 0)
+	var brush: bool = (tool == "floor" and dm._floor_mode() == 0) or (tool == "paint" and scope == 0) \
+			or (tool == "smooth" and dm.smoother.brushes())
 	shape_list.get_parent().visible = brush
 	snap_check.get_parent().visible = brush or (tool == "floor" and dm._floor_mode() == 2)
 	var t := terrain_list.selected
@@ -170,6 +172,7 @@ static func _of_cells(cells: Dictionary) -> Array:
 # A mouse button went down on the map.
 func press() -> void:
 	_had = view.grounds.duplicate()
+	_had_soft = view.soft.duplicate()
 	_area = []
 	_cells = {}
 	_last = null
@@ -190,6 +193,8 @@ func lift() -> void:
 func stroke(p: Vector2, spec, y: float, only_floors := false) -> void:
 	if _last != null and p.distance_to(_last) < 0.02:
 		return
+	if _last == null and _area.is_empty() and dm.tool != "smooth":
+		dm.smoother.kept(view.floor_spec_at(p, y))  # (just says so)
 	var fresh: Array = []
 	if on_grid():
 		var from: Vector2 = p if _last == null else _last
@@ -228,6 +233,10 @@ func floors_of(y: float) -> Array:
 
 # The whole stroke anew on what was there before it, so it stays one piece; only the new part is drawn.
 func _lay_stroke(spec, y: float, box: Rect2) -> void:
+	view.soft = _had_soft.duplicate()
+	if dm.tool == "smooth":
+		dm.smoother.stroke(_area, y, box)
+		return
 	view.grounds = _had.duplicate()
 	view.ground.lay(_area, spec, y)
 	view.ground_changed(box.grow(0.05))
@@ -239,6 +248,8 @@ func stroke_end(spec, y: float) -> void:
 		if not less.is_empty():
 			_area = less
 			_lay_stroke(spec, y, Regions.box(_area))
+	elif not _area.is_empty() and not view.soft.is_empty():
+		view.soft_changed(Regions.box(_area))
 	_area = []
 	_last = null
 
@@ -303,11 +314,18 @@ func paint_area(p: Vector2, spec: Dictionary, y: float) -> void:
 	# Not walled in (a path, an open cave): what lies there as one.
 	var gi: int = view.ground_index_at(p, y)
 	var ri: int = view.room_at(p)
+	if dm.smoother.kept(view.floor_spec_at(p, y)):
+		return
 	if gi >= 0:
+		view.ground.soften([view.grounds[gi]], y, {}, spec)
 		view.grounds[gi] = view.ground._like(view.grounds[gi], view.grounds[gi], spec)
 		view.ground_changed(view.ground.box_of(view.grounds[gi]))
 		dm._status("Not walled in: painted that whole ground area.")
 	elif ri >= 0:
+		var at: float = view.rooms[ri]["y"]
+		for sh in view.shapes_at(at):
+			if Rooms.inside([sh], p):
+				view.ground.soften([Regions.piece(view.rooms[ri]["pts"])], at, sh, spec)
 		view.set_room(ri, "f", spec)
 		dm._status("Not walled in: painted that whole drawn room.")
 	elif y < 0.01:

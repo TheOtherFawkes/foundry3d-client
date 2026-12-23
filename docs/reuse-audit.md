@@ -89,6 +89,7 @@ Rule for candidates: open licence that fits an MIT, moddable project (MIT, Apach
 - **Candidate:** **Terrain3D** (TokisanGames, MIT, <https://github.com/TokisanGames/Terrain3D>), GDExtension with Windows/Linux binaries, Godot 4.5+ for 1.1; Compatibility renderer supported since 1.0 with fixes in 1.0.2. Texture painting, holes, LOD, foliage.
 - **Fit:** heavy for what we use. Its data lives in its own region files, so it would need converting to and from our JSON for players and the bot. Adds native binaries to every build.
 - **Recommendation:** not now. Revisit if big outdoor maps or terrain painting become a goal.
+- **Soft edges between textures (2026-12-23):** no addon fits, because Terrain3D and others blend by a weight per point of a height map, and our ground is areas with outlines (and walls have none at all). Taken over from them: blend by a noise pattern with a softness width instead of plain fading (<https://blog.innogames.com/?p=338>), and masks as in Unreal's landscape paint mode, target or protect (<https://dev.epicgames.com/documentation/en-us/unreal-engine/landscape-paint-mode-in-unreal-engine>).
 
 ## 9. Undo
 

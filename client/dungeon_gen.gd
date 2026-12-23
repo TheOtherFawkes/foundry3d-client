@@ -45,10 +45,11 @@ const PARAMS := {
 	"doors": [0.5, 0.0, 1.0, 0.05],
 	"hills": [0.1, 0.0, 3.0, 0.05],       # town: metres from the lowest ground to the highest
 	"hill_size": [20.0, 4.0, 200.0, 1.0], # town: metres across one hill
+	"soft": [0.0, 0.0, 6.0, 0.25],        # town: metres in which paths fade into the grass (0 = sharp edges)
 }
 # Settings with no upper limit (the DM types any number; PARAMS max is only
 # where the arrows stop). Shares stay 0-1.
-const OPEN_MAX := ["rooms", "size", "height", "hall_len", "hall_w", "levels", "hills", "hill_size"]
+const OPEN_MAX := ["rooms", "size", "height", "hall_len", "hall_w", "levels", "hills", "hill_size", "soft"]
 const KINDS := ["rooms", "cave", "town", "building"]
 const STYLES := ["plain", "arch", "framed", "battlement", "pillars"]
 
@@ -906,6 +907,9 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 	for band in paths:
 		scene["grounds"].append({"p": _arr(band), "f": 3, "y": 0.0, "u": 0})
 	scene["grounds"].append({"p": _arr(Rooms.circle(Vector2.ZERO, Vector2(plaza_r, 0))), "f": 3, "y": 0.0, "u": 0})
+	if float(o["soft"]) > 0.0:
+		var all := bounds.grow(float(o["soft"]))
+		scene["soft"] = [{"p": _arr(Rooms.rect(all.position, all.end)), "y": 0.0, "w": snappedf(float(o["soft"]) / Models.SQUARE, 0.001)}]
 	# Houses: sized first, then split into as many rooms as fit; yards around them.
 	var th := AR.theme(o["theme"])
 	var rects: Array = []

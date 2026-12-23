@@ -45,6 +45,7 @@ const STOP_EARLY := 3.0    # squares: a creature reaching farther attacks from w
 const Pathfind := preload("res://pathfind.gd")
 const DmBuilder := preload("res://dm_builder.gd")
 const DmGround := preload("res://dm_ground.gd")
+const DmSmooth := preload("res://dm_smooth.gd")
 const Picker := preload("res://picker.gd")
 const DmContent := preload("res://dm_content.gd")
 const DmNpc := preload("res://dm_npc.gd")
@@ -298,6 +299,7 @@ var _bounds_cache := {}        # kind -> its unscaled mesh bounds (AABB)
 var ceil_lines: MeshInstance3D # faint outline of the hidden ceiling an object hangs from
 var floor_mode_list: OptionButton  # Floor tool: brush, fill a walled area, fill a box
 var ground_tools               # dm_ground.gd: the ground brush, erasing, shaping the terrain
+var smoother                   # dm_smooth.gd: soft edges, and the mask
 var paint_row: HFlowContainer  # Selection: puts the Surfaces texture on what is picked
 var paint_button: Button
 var face_row: HFlowContainer   # Selection: ... on one side of picked walls
@@ -403,6 +405,8 @@ func _ready() -> void:
 	_build_inspect_ui()
 	ground_tools = DmGround.new()
 	ground_tools.setup(self)
+	smoother = DmSmooth.new()
+	smoother.setup(self)
 	_build_ground_rows()
 	brush_row = _build_brush_row()
 	tool_help = _label(tool_box, "")
@@ -415,6 +419,7 @@ func _ready() -> void:
 	add_child(builder)
 	look_changed.connect(_on_world_look)
 	builder.setup(self, view)
+	_build_smooth_ui()
 	# The Select tool's gizmo (addons/gizmo3d, MIT), loaded at run time so a
 	# missing or broken addon leaves the rest of the GM layer working.
 	var gz = load("res://dm_gizmo.gd")
@@ -444,7 +449,7 @@ func _ready() -> void:
 	mixer.build_scene(music_parts[true])
 	mix_player.failed.connect(mixer.on_played.bind(false))
 	mix_player.started.connect(mixer.on_played.bind(true))
-	for last in [ground_tools.shape_list.get_parent(), ground_tools.snap_check.get_parent(), brush_row, tool_help]:
+	for last in [ground_tools.shape_list.get_parent(), ground_tools.snap_check.get_parent(), brush_row, smoother.width_row, smoother.mask, tool_help]:
 		tool_box.move_child(last, -1)  # under the tool's own settings
 	_wire_view_switches()
 	_tool_panels()
@@ -898,6 +903,16 @@ func _build_brush_row() -> HBoxContainer:
 	_label(row, "Brush size")
 	row.add_child(brush_spin)
 	return row
+
+
+# The Smooth edges tool, and the soft edges and mask it shares with Floor and Surfaces.
+func _build_smooth_ui() -> void:
+	tool_parts["smooth"] = _part(tool_box)
+	smoother.build_tool(tool_parts["smooth"])
+	var row := HFlowContainer.new()
+	tool_box.add_child(row)
+	smoother.build_width(row)
+	smoother.build_mask(tool_box)
 
 
 # The ground brush's shape and Snap to grid, above Brush size.
@@ -3110,7 +3125,7 @@ func _use_tool(id: String) -> void:
 	tool = id
 	if edit_mode:
 		build_tool = id
-		if not id in ["select", "paint"]:
+		if not id in ["select", "paint", "smooth"]:
 			build_item = id
 	if builder != null:
 		builder.cancel()
@@ -3118,6 +3133,8 @@ func _use_tool(id: String) -> void:
 		tool_buttons[id].button_pressed = true
 	painting = 0
 	effect_placed = false
+	if smoother != null and smoother.mask != null:
+		smoother.mask.stop_picking()
 	match id:
 		"paint":
 			library.set_current(paint_look.id, "texture")
@@ -3506,6 +3523,9 @@ func _apply(screen: Vector2, erase: bool) -> void:
 	if tool == "floor":
 		_floor_at(screen, erase)
 		return
+	if tool == "smooth":
+		smoother.click(screen, erase)
+		return
 	var c := _cell_of(p)
 	var e := _edge_of(p)
 	if tool == "trigger":
@@ -3577,7 +3597,7 @@ func _update_preview(screen: Vector2) -> void:
 		prop_preview.visible = false
 	if ceil_lines != null:
 		ceil_lines.visible = false
-	if not active or not edit_mode or tool in ["paint", "light", "sound", "select", "terrain", "stickers", "trigger", "checkpoint", "spawn"] or tool in DmBuilder.TOOLS:
+	if not active or not edit_mode or tool in ["paint", "smooth", "light", "sound", "select", "terrain", "stickers", "trigger", "checkpoint", "spawn"] or tool in DmBuilder.TOOLS:
 		preview.visible = false
 		return
 	var p = _ground_point(screen)
@@ -3707,7 +3727,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		# Select, then Select deselects (above).
 		if tool == "select":
 			return
-		_set_tool("select")
+		if smoother.mask.picking():
+			smoother.mask.stop_picking()
+		else:
+			_set_tool("select")
 		get_viewport().set_input_as_handled()
 	elif edit_mode and tool in ["objects", "effect", "stickers"] and event.is_action_pressed("rotate") and not InputActions.is_typing(self):
 		# R turns the next object or effect (Select turns the picked things above).
@@ -3738,6 +3761,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif not edit_mode and _gm_input(event):
 		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and edit_mode and event.button_index == MOUSE_BUTTON_LEFT and smoother.mask.picking():
+		if event.pressed:
+			var on = _surface_point(event.position)
+			smoother.mask.pick(_paint_target(event.position, on).get("spec") if on != null else null)
 	elif event is InputEventMouseButton and edit_mode:
 		if event.button_index == MOUSE_BUTTON_LEFT or event.button_index == MOUSE_BUTTON_RIGHT:
 			if event.pressed:
@@ -3746,7 +3773,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				checkpoint_placed = false
 				ground_tools.press()
 				undo_mark(_edit_label(painting == 2))
-				_apply(event.position, painting == 2)
+				smoother.rules(tool, _apply.bind(event.position, painting == 2))
 			else:
 				_end_drag(event.position)
 	elif event is InputEventMouseMotion:
@@ -3755,7 +3782,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			# A button released over the panel never reaches us; check it's still held.
 			var held := MOUSE_BUTTON_LEFT if painting == 1 else MOUSE_BUTTON_RIGHT
 			if Input.is_mouse_button_pressed(held):
-				_apply(event.position, painting == 2)
+				smoother.rules(tool, _apply.bind(event.position, painting == 2))
 			else:
 				_end_drag(event.position)
 
@@ -3772,7 +3799,7 @@ func _process(delta: float) -> void:
 			show_pending = ""
 			_fail_dialog("Show failed", "Couldn't show scene '%s' to the players. The rules bot didn't answer; check that it is running and connected to Foundry." % n)
 	dirty_timer -= delta
-	if dirty_timer <= 0.0 and not (painting != 0 and tool in ["terrain", "floor", "paint"]):  # (nothing is sent during a stroke)
+	if dirty_timer <= 0.0 and not (painting != 0 and tool in ["terrain", "floor", "paint", "smooth"]):  # (nothing is sent during a stroke)
 		dirty_timer = DIRTY_CHECK
 		_check_unsaved()
 		_live_push()
@@ -6055,6 +6082,7 @@ func _tex_icon(id: String) -> Texture2D:
 func _on_tex_icon(id: String) -> void:
 	library.icon_ready(id)
 	stickers_ui.icon_ready(id)
+	smoother.mask.icon_loaded(id)
 	if generator != null:
 		generator.show_textures(id)
 	paint_look.icon_ready(id)
@@ -6142,6 +6170,9 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 	var spec: Dictionary = paint_look.spec()
 	var same := Textures.spec_key(target["spec"]) == Textures.spec_key(spec)
 	var scope := _scope()
+	if target["kind"] != "area-floor" and (scope == 0 or target["kind"] in ["prop", "wall"]) and smoother.kept(target["spec"]):
+		ground_tools.lift()
+		return
 	var y := view.edit_level
 	if target["kind"] != "area-floor":
 		ground_tools.lift()
@@ -6167,7 +6198,19 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 			if effect_placed:
 				return  # the bigger reaches paint once per click
 			effect_placed = true
-			if scope == 1 and target["kit"] >= 0:
+			if scope == 1 and view.paint_ok.is_valid():
+				var n := 0
+				for i in view.wall_parts.size():
+					var wp: Dictionary = view.wall_parts[i]
+					if SceneView._same_edge(wp["edge"], target["edge"]) and view.may_paint(view.soft_fx.look(i, target["face"], target["kit"])):
+						n += 1
+						if target["kit"] >= 0:
+							view.paint_kit_stretch(i, [wp["a"], wp["b"]], [target["kit"]], _kit_spec())
+						else:
+							view.paint_part_face(i, target["face"], spec)
+				if n == 0:
+					_status("The mask protects all of that wall.")
+			elif scope == 1 and target["kit"] >= 0:
 				view.paint_kit_edges([target["edge"]], [target["kit"]], _kit_spec())
 			elif scope == 1:
 				view.set_piece_face([target["edge"]], target["face"], spec)
@@ -6182,7 +6225,10 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 				var res := view.fill_cells(q, y, false)
 				if res["open"] or res["cells"].is_empty():
 					var list: Array = view.rooms if target["kind"] == "room-wall" else view.lines
-					list[target["room"]]["kb" if target["kit"] == 2 else _wall_key(list[target["room"]])] = spec
+					var key: String = "kb" if target["kit"] == 2 else _wall_key(list[target["room"]])
+					if smoother.kept(list[target["room"]].get(key, {})):
+						return
+					list[target["room"]][key] = spec
 					view.request_rebuild()
 					_status("No walled room on that side: painted the walls of that drawn room instead.")
 				else:
@@ -6649,6 +6695,16 @@ func _show_sheet() -> void:
 # A mouse button let go (or found released): ends painting, an object drag, or
 # a box of ground.
 func _end_drag(screen: Vector2) -> void:
+	smoother.rules(tool, _end_stroke.bind(screen))
+	box_from = null
+	if box_mesh != null:
+		box_mesh.visible = false
+	painting = 0
+	prop_drag = -1
+	undo_commit()
+
+
+func _end_stroke(screen: Vector2) -> void:
 	if painting != 0 and tool == "floor" and _floor_mode() == 2 and box_from != null:
 		var p = _surface_point(screen)
 		if p != null:
@@ -6657,14 +6713,10 @@ func _end_drag(screen: Vector2) -> void:
 		ground_tools.stroke_end(_floor_spec(painting == 2), view.edit_level)
 	elif painting == 1 and tool == "paint":
 		ground_tools.stroke_end(paint_look.spec(), view.edit_level)
+	elif painting != 0 and tool == "smooth":
+		ground_tools.stroke_end(null, view.edit_level)
 	elif painting != 0 and tool == "terrain":
 		ground_tools.shape_end()
-	box_from = null
-	if box_mesh != null:
-		box_mesh.visible = false
-	painting = 0
-	prop_drag = -1
-	undo_commit()
 
 
 # Undo: the whole scene and its triggers are copied before each edit (mouse
@@ -6840,6 +6892,8 @@ func _edit_label(right: bool) -> String:
 		return "Paint"
 	if tool == "terrain":
 		return "Shape Terrain"
+	if tool == "smooth":
+		return "Sharpen Edges" if right else "Smooth Edges"
 	if tool == "floor":
 		return "Erase Ground" if ground_tools.erases(right) else "Lay Ground"
 	var n := str(tool_buttons[tool].text) if tool_buttons.has(tool) else tool.capitalize()
@@ -6966,7 +7020,7 @@ func _only_ground(a: Dictionary, b: Dictionary) -> bool:
 	if a["logic"] != b["logic"]:
 		return false
 	for k in a["scene"].keys() + b["scene"].keys():
-		if k in ["terrain", "stickers", "grounds", "base", "textures"]:
+		if k in ["terrain", "stickers", "grounds", "soft", "mask", "base", "textures"]:
 			continue  # (the textures of the ground come last: the others keep their numbers)
 		var x = a["scene"].get(k)
 		var y = b["scene"].get(k)

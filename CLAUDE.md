@@ -764,4 +764,16 @@ Build order (set 2026-12-12; one step per build):
 - Tools: `client/dm_ground.gd` (`dm.ground_tools`). The brush settings are shared by Floor and Surfaces. Terrain: Raise / lower, Level, Equalize, Lower to level, Raise to level, with a brush or a box.
 - Creatures walk on the baked map around everything built, and straight across the open land beyond it (`pathfind.gd _beyond`). Stretching the map instead makes ways inexact (0.9 m off at 300 squares).
 - Check: `godot --headless --path client res://tests/ground_check.tscn`.
-- Next: masks (paint only on, or never on, chosen textures) and soft edges between textures.
+
+### Soft edges and masks (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** smoothing only when switched on: while building, or by click; walls too, nothing is restricted that needn't be; masks target or protect any number of textures, by eyedropper or list.
+- Scene JSON `soft` [{p, h, y, w, mask}] (areas where edges are soft, `view.soft`), `s` and `e` on wall pieces, and `mask` {m, t} (the GM's mask, `view.gm_mask`). Missing = as before. Undo and patches need nothing extra for it; bot.js `cleanScene` has to know every key, or players don't get it.
+- `client/soft_edges.gd` lays thin bands over the hard ground, floors and walls, only along edges; the ground itself stays one skin. After a change, tiles are made anew a few milliseconds per frame (`work`), so anything that checks right after an edit has to wait a frame or two.
+- Its shader must use the same light code as the ground (`scene_fx.gd` LIGHT_CODE, no specular), or bands look paler than what is beside them.
+- `client/paint_mask.gd` (`dm.smoother.mask`) is asked through `view.paint_ok`, which `dm_smooth.gd rules()` sets only while a tool acts. A new way to paint has to ask it too (`view.may_paint`).
+- **Owner's decision:** beside a protected texture the blend lies only on the other side, the protected one stays untouched. That is what the `mask` of a soft area and `e` of a wall piece keep: the fade is moved by half its width (`soft_edges.gd _band`, `_lay_joint`). A village wall's own look can't be laid over another texture, so where that is the protected side the edge stays hard (owner agreed).
+- The mask belongs to the scene: `paint_mask.gd` writes it to `view.gm_mask`, every change is one undo step, and `view.gm_mask_loaded` brings it back into the panel. A scene without one opens with the mask off; Generate keeps it.
+- Not under the mask: placing objects (owner: "placing" means laying ground), Paint it and the side buttons in Selection, World > Ground.
+- Not covered yet (a job of its own): room floor against outside ground, wall foot, wall corners, roofs, objects, old grid walls; "Soft edges" while building in Room, Walls and Roof.
+- Check: `godot --headless --path client res://tests/soft_check.tscn`.

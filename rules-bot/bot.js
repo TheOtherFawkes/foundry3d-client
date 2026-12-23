@@ -1016,6 +1016,10 @@ function cleanScene(scene) {
       y: lvl(v.y),
       // Kit walls: texture of the inside, outside and base; -1 = as the wall, -2 = the kit's own.
       ...(Array.isArray(v.k) && v.k.some((i) => i === -2 || pal(i) >= 0) ? { k: [0, 1, 2].map((i) => (v.k[i] === -2 ? -2 : pal(v.k[i]))) } : {}),
+      // How wide its look fades into the next one at its ends: front a, b, back a, b (0 = a sharp edge).
+      ...(Array.isArray(v.s) && v.s.length === 4 && v.s.every(num) && v.s.some((w) => w > 0) ? { s: v.s.map((w) => Math.max(0, r2(w))) } : {}),
+      // ... and on which side of that end: 0 both, 1 only on this piece, 2 only on the next one.
+      ...(Array.isArray(v.s) && Array.isArray(v.e) && v.e.length === 4 && v.e.every((x) => [0, 1, 2].includes(x)) && v.e.some((x) => x > 0) ? { e: v.e } : {}),
       // Light / sound blocked (1) or passing (0); missing = the wall type's own default.
       ...(v.lb === 0 || v.lb === 1 ? { lb: v.lb } : {}),
       ...(v.sb === 0 || v.sb === 1 ? { sb: v.sb } : {}),
@@ -1092,6 +1096,22 @@ function cleanScene(scene) {
       return out;
     })
     .filter((v) => v.p.length >= 3);
+  // A mask (client paint_mask.gd): m 0 off, 1 only these textures may change, 2 these never; t their ids ("" = no texture).
+  const maskOf = (v) =>
+    v && typeof v === "object" && [0, 1, 2].includes(v.m) && Array.isArray(v.t)
+      ? { m: v.m, t: v.t.filter((id) => id === "" || (typeof id === "string" && texId.test(id) && !id.includes(".."))) }
+      : null;
+  const mask = maskOf(scene.mask);
+  // Where the edges between two textures are soft (client soft_edges.gd): area p, holes h, level y, w how
+  // wide, mask: the textures that stay whole there.
+  const soft = (Array.isArray(scene.soft) ? scene.soft : [])
+    .filter((v) => v && typeof v === "object" && num(v.w) && v.w > 0)
+    .map((v) => {
+      const holes = (Array.isArray(v.h) ? v.h : []).map(ring).filter((h) => h.length >= 3);
+      const kept = maskOf(v.mask);
+      return { p: ring(v.p), y: lvl(v.y), w: r3(v.w), ...(holes.length ? { h: holes } : {}), ...(kept && kept.m ? { mask: kept } : {}) };
+    })
+    .filter((v) => v.p.length >= 3 && v.w > 0);
   // Where players start (DM's Spawn point tool): [x, z, level].
   const sp = scene.spawn;
   const spawn = pt(sp) ? [coord(sp[0]), coord(sp[1]), lvl(sp[2])] : null;
@@ -1106,6 +1126,8 @@ function cleanScene(scene) {
   if (Array.isArray(scene.mix)) out.mix = cleanMix(scene.mix); // its music and ambience (music.js); [] = silence
   if (scene.combat && typeof scene.combat === "object") out.combat = cleanCombat(scene.combat); // its own combat music
   if (grounds.length) out.grounds = grounds;
+  if (soft.length) out.soft = soft;
+  if (mask && (mask.m || mask.t.length)) out.mask = mask;
   // What the world is made of where nothing else lies; missing = grass, -1 = plain.
   if (num(scene.base)) out.base = pal(scene.base);
   // Stickers, later ones on top (client stickers.gd): t picture, p where, n which way the surface

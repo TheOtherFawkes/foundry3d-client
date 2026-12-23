@@ -31,6 +31,9 @@ there. "Target" notes below say where a job moves a part.
   holds the heights, `scene_view.gd` "Terrain" ties both to the scene.
 - `client/ground.gd`: lays and erases ground, the one way for every tool;
   `client/regions.gd`: adding, cutting and covering areas on the map.
+- `client/soft_edges.gd`: draws soft edges between textures (ground, room floors, walls);
+  `client/dm_smooth.gd`: the Smooth edges tool and the "Soft edges" setting of Floor and
+  Surfaces; `client/paint_mask.gd`: the Mask those three share.
 - `client/mix_player.gd`: plays the music and ambience everybody hears, with its fades.
 
 ## Player
@@ -129,7 +132,8 @@ there. "Target" notes below say where a job moves a part.
   look of their screen (the skin) before they start, and the skin is complete.
 - `client/tests/ground_check.tscn`: drives the Floor, Room, Surfaces and Terrain tools with
   the mouse and checks what lies where, undo, saving, players and older scenes.
-  `client/tests/terrain_bench.tscn`: how long shaping and painting take.
+  `client/tests/terrain_bench.tscn`: how long shaping and painting take (`--soft`: with soft edges).
+  `client/tests/soft_check.tscn`: the same kind of check for soft edges and masks.
 - `client/asset_upload.gd`: the "From my computer..." uploads of pictures and
   sounds.
 - `client/scene_upload.gd`: File > Save sends the scene to the rules bot in

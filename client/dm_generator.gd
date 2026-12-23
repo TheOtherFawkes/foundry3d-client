@@ -24,13 +24,14 @@ const ROWS := [
 	["clutter", "Clutter", "How much furniture and debris fills the rooms.", "%"],
 	["round", "Round rooms", "Share of rooms that are round (100% with roughness makes caves).", "%"],
 	["rough", "Roughness", "Bumpy, cave-like walls and floors.", "%"],
+	["soft", "Soft path edges (m)", "How many metres wide the paths fade into the ground beside them, with a ragged edge. 0 = sharp edges.\nThe Smooth edges tool changes them later.", ""],
 ]
 # Clutter styles (themes) come from asset_roles.gd (shipped ones and the DM's own).
 # The settings each kind of map uses, and what they are called there. Floor, walls and clutter style: all.
 const USES := {
 	"rooms": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "levels", "doors", "clutter", "round", "rough", "roofs", "style"],
 	"cave": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "levels", "clutter", "rough", "roofs"],
-	"town": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "doors", "clutter", "roofs", "style", "ground", "path", "hills", "hill_size"],
+	"town": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "doors", "clutter", "roofs", "style", "ground", "path", "hills", "hill_size", "soft"],
 	"building": ["rooms", "size", "vary", "height", "doors", "clutter", "roofs", "style"],
 }
 const CALLED := {
@@ -398,6 +399,8 @@ func _generate() -> void:
 		data["mix"] = dm.view.mix.duplicate(true)
 	if dm.view.combat != null:
 		data["combat"] = dm.view.combat.duplicate(true)
+	if not dm.view.gm_mask.is_empty():
+		data["mask"] = dm.view.gm_mask.duplicate(true)
 	dm.undo_mark("Generate map")
 	dm.builder.clear_selection()
 	if not await dm.view.load_data(data):

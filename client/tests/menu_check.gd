@@ -91,6 +91,13 @@ func _scene_tools() -> void:
 	dm.scatter_check.button_pressed = true
 	await _look("Scene, tool Objects with Scatter")
 	dm.scatter_check.button_pressed = false
+	dm._set_tool("smooth")
+	dm.smoother.mask.mode.select(1)
+	dm.smoother.mask.mode.item_selected.emit(1)
+	dm.smoother.mask.pick({"t": "grass"})
+	await _look("Scene, tool Smooth edges with a mask")
+	dm.smoother.mask.mode.select(0)
+	dm.smoother.mask.mode.item_selected.emit(0)
 	for k in 3:
 		dm._set_tool("walls")
 		dm.builder.new_walls.use({"type": k})
