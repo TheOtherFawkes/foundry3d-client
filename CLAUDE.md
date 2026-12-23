@@ -687,7 +687,7 @@ Build order (set 2026-12-12; one step per build):
 - Foundry's own playlists are the only state: what plays there plays in the game, whoever started it. `rules-bot/music.js`: `install()` runs in the bot's Foundry tab, watches the playlists and reports changes; `Music.run(what, arg)` = play, stop, stopAll, set, add, mix. Layer = Foundry's audio channel (music, or anything else = ambience). Files the GM adds go in the playlists "3D Music" / "3D Ambience" (flag `foundry3d.layer`).
 - The bot's tab makes no sound, so it also does the end of a sound that doesn't loop (Foundry's `_onSoundEnd`, 1.5 s late so an open GM browser comes first).
 - Messages: `mix {list:[{id, path, name, layer, v, loop, k, at}]}` to all on every change and to each client on join (k changes when a sound begins anew, at = seconds since then); GM `music-list`, `music-do {what, ...}`, `music-scene`; bot `music-list`, `music-changed {list, gone}`, `music-added {entry}`.
-- Client: `mix_player.gd` (one AudioStreamPlayer per sound, see Fades), `sound_mixer.gd` (panels Music & Ambience and Scene Mix), `sounds.gd open_stream` (cached through asset_cache; web addresses from playlists too, without our login). Buses Music, Ambient, Effects.
+- Client: `mix_player.gd` (one AudioStreamPlayer per sound, see Fades), `sound_mixer.gd` (the Music window, see below), `sounds.gd open_stream` (cached through asset_cache; web addresses from playlists too, without our login). Buses Music, Ambient, Effects.
 - Scene JSON `mix` [{id, s, n, l, v, loop}]: missing = what plays goes on, [] = silence. Starts on every Show to players.
 - Uploads of pictures and sounds: 256 MB instead of 10 MB.
 - **Fades (built 2026-12-23, awaiting the owner's test):** time = the sound's `fade` in Foundry, else its playlist's, else the GM's usual one (2 s; user flag `foundry3d.fade` on the bot's user). The usual one doesn't fade in ambience that plays once, nor any sound's own ending. `mix` entries carry `in`, `out`, `end` and `g` (seconds this change takes), the message `out {id: s}` for sounds it stops. Music that is still being downloaded: the old track plays on until it is there. `f3dMusic` calls run one after another.
@@ -695,8 +695,21 @@ Build order (set 2026-12-12; one step per build):
 - **Combat music (owner ask, built 2026-12-23, awaiting the owner's test):** a list {on, mode: shuffle|loop|once|one, list: [{id, s, n, v}]}: the world's = flag `foundry3d.combat` of the playlist "3D Combat"; a scene's own = scene JSON `combat` (without `on`), used instead. `bot.js combatMusic` (called by `broadcastTurn`) says for which scene's fight; `music.js steer` / `next` play it, from copies of the tracks in "3D Combat" (`c` in entries; left out of the pick lists), because Foundry's own modes would go on with the wrong playlist and never play "once". The next track starts one fade before the end of the one playing.
   - The music from before is kept with its place (`pausedTime`) and its ids in the flag `foundry3d.fight`, so it also comes back when the bot was stopped in a fight.
   - `judge`: any other music that starts, or the track being stopped, by whoever = their choice until the fight ends (`st.gone`). Showing a scene in a fight (`shown`) doesn't count: its mix's music comes after the fight.
-  - `mix` has `soon`, the next track's file, which clients fetch ahead. GM: `music-do {what: "combat", on, mode, list}`; `music-list` / `music-changed` carry `combat`.
+  - `mix` has `soon`, the files of the next tracks, which clients fetch ahead. GM: `music-do {what: "combat", on, mode, list}`; `music-list` / `music-changed` carry `combat`.
 - Checked for reuse: Soundscape (MIT, a Foundry module, unmaintained), Audio Console (GPL-3.0), Godot Sound Manager (MIT; ambience can't start at a position, so late joiners would be out of step). None fits.
+
+### Music window: playlists (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** "There's a LOT of buttons, but no clear way to create an isolated playlist, set its order, play the current playlist"; more than one track of music and ambience at once; Stop all must stop everything on the players' side; volumes must reach them; batch upload.
+- One window for both modes: playlists on top, the picked one's tracks below (side by side doesn't fit a quarter of the screen), everything rarer folded. A playlist's layer = the channel of all its tracks. Ways = Foundry's own modes: `hand` -1, `order` 0, `shuffle` 1, `all` 2.
+- Playing from the window only adds. Only a script's `MUSIC`, a scene's mix and combat music take the place of other music. `music.js begin` = what changes for a playlist to play.
+- **Stop all** = the bot's `hushed`, message `hush {on, cut}`: clients silence placed sounds, rain and trigger sounds (`scene_fx.gd hushed`, `sounds.gd stop_all`). Ends with the GM's button, a shown scene or its mix. A new kind of sound in the game has to obey it.
+- **Volumes** go out every 0.1 s while a slider is dragged; for placed sounds `sound-level {scene, i, s, v}`, as the scene itself is only saved on release. Placed sounds play on when the scene's sounds are made anew.
+- **Uploads** (`asset_upload.gd`, a queue): `asset-saved` / `asset-failed` carry `uploadId`; one bad file never stops the rest. `target` says where a file goes (`on_file`). Another sound of the same name gets a number, the identical one isn't stored twice (`foundry.js saveAsset`).
+- GM messages: `music-do {what: list-play {id, with}, list-stop, list-new, list-set, list-delete, list-order, list-copy, remove, hush}`; bot `music-made {id, ask}`; `music-list` / `music-changed` carry `lists`, `music-list` also `files`. Scene `mix` entries may be `{p, n, l}` = a whole playlist.
+- Reset triggers brings combat music back if a script had replaced it (`st.gone` = "script"), not if somebody else had.
+- Godot's Tree doesn't always name the row under the mouse at a drop: work it out from `get_item_area_rect` (`_drop_on_tracks`).
+- Check: `node tools/check_music.js` (`SHOTS=<folder>` in a window: with real dragging). `tools/stand_in.js` = the stand-in for Foundry, the whole bot and the real game, shared with `check_creation.js`.
 
 ### Stickers (owner ask, built 2026-12-22, awaiting the owner's test)
 

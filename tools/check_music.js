@@ -248,9 +248,8 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   // ---------- Stop all ----------
   await gm.ask({ do: "m.panels.open_window('dm.music')" });
   await mike.message({ type: "trigger-sound", to: "all", from: "bot", sound: "alarm", scene: "hall" });
-  await wait(100);
   const shots1 = "m.sounds.get_children().any(func(c): return c is AudioStreamPlayer and c.playing and not c.is_queued_for_deletion())";
-  check(await mike.see(shots1), "a trigger's sound plays");
+  await until(() => mike.see(shots1), "a trigger's sound plays", 2);
   await gm.press("■ Stop all");
   for (const [g, who] of [[mike, "the player"], [gm, "the GM"]])
     await until(async () => (await heard(g)) === "" && !(await placed(g)).includes(true) && !(await rain(g)) && !(await g.see(shots1)), `Stop all: ${who} hears nothing any more, no playlist, fire, rain or trigger`, 4);
@@ -365,7 +364,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await quiet();
   await gm.ask({ do: "m.dm._set_edit_mode(false)" });
   await pick("_list_tree", key(list("Battle")));
-  await gm.press("Add playlist to combat");
+  await gm.press("Add picked playlist to it");
   await until(() => list("3D Combat")?.getFlag("foundry3d", "combat").list.length === 2, "the playlist is the world's combat music", 5);
   await pick("_list_tree", key(list("Tavern")));
   await play("_track_tree", tid("01 Drums", "Tavern"));

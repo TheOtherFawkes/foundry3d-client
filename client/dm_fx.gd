@@ -98,7 +98,7 @@ func build_sound(box: VBoxContainer) -> void:
 	sound_file.visible = false
 	box.add_child(sound_file)
 	fill_sounds()
-	dm._button(box, "Sounds from my computer...", func(): dm.uploader.pick("sound", {"tool": true})).tooltip_text = \
+	dm._button(box, "Upload sound files...", func(): dm.uploader.pick("sound", {"tool": true})).tooltip_text = \
 		"Sound files from this computer (.ogg, .mp3, .wav), as many as you like. They are saved in Foundry for everyone, and from then on in the list above."
 	sound_upload = VBoxContainer.new()
 	box.add_child(sound_upload)

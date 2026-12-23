@@ -5702,7 +5702,7 @@ func _build_trigger_ui() -> void:
 	template_upload = VBoxContainer.new()
 	template_upload.visible = false
 	box.add_child(template_upload)
-	_button(template_upload, "Sounds from my computer...", func():
+	_button(template_upload, "Upload sound files...", func():
 		var kind: String = TRIGGER_TEMPLATES[template_list.selected].get_slice(" ", 0)
 		uploader.pick("sound", {"line": true} if kind == "SOUND" else {"layer": kind.to_lower()})).tooltip_text = \
 			"Sound files from this computer (.ogg, .mp3, .wav), as many as you like. They are saved in Foundry, and from then on in the list above."

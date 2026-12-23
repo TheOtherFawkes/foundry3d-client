@@ -121,7 +121,7 @@ func build(owner_dm, box: VBoxContainer, play_box: VBoxContainer, scene_box: VBo
 	row = HFlowContainer.new()
 	fades.add_child(row)
 	_own_fade = CheckBox.new()
-	_own_fade.text = "Own fade of the picked tracks (s)"
+	_own_fade.text = "Picked tracks (s)"
 	_own_fade.focus_mode = Control.FOCUS_NONE
 	_own_fade.tooltip_text = "On: the picked tracks fade in and out in their own time, also into their end when they don't loop.\nOff: in the time of their playlist in Foundry, or else in the usual one.\nKept in Foundry as the sound's fade duration."
 	row.add_child(_own_fade)
@@ -135,13 +135,13 @@ func build(owner_dm, box: VBoxContainer, play_box: VBoxContainer, scene_box: VBo
 
 	dm._button(play_box, "Play the scene's mix", _play_scene_mix).tooltip_text = \
 		"In place of what plays: the music and ambience saved with the scene the players are on (made in Scene mode, Music)."
-	_combat_part(_fold(play_box, "Combat music", "Music that starts by itself when turns begin."), "world", "Fights have their own music",
+	_combat_part(_fold(play_box, "Combat music", "Music that starts by itself when turns begin."), "world", "Fights have own music",
 		"On: these tracks start by themselves when turns begin, in place of the music that plays; it comes back when the fight ends.\nOther music started during a fight, by you or a script, plays instead of them until it ends.\nA scene can have its own tracks (Scene mode, Music). Off: fights leave the music alone, in every scene.",
 		func(on: bool): _set_world({"on": on}))
 
 	var mix := _fold(scene_box, "Starts with this scene", "What begins to play when this scene is shown to the players.")
 	_own_mix = CheckBox.new()
-	_own_mix.text = "This scene has its own mix"
+	_own_mix.text = "Own mix"
 	_own_mix.tooltip_text = "On: showing the scene to the players starts this mix in place of what plays (an empty mix is silence).\nOff: what plays goes on."
 	_own_mix.focus_mode = Control.FOCUS_NONE
 	_own_mix.toggled.connect(func(on: bool):
@@ -158,7 +158,7 @@ func build(owner_dm, box: VBoxContainer, play_box: VBoxContainer, scene_box: VBo
 	dm._button(row, "Take over what plays now", _take_live).tooltip_text = "Makes what everybody hears now, with its volumes, this scene's mix."
 	_listen_mix = dm._button(row, "Listen to the mix", func(): _listen_to("" if _listen == "mix" else "mix"))
 	_listen_mix.tooltip_text = "Only you hear it, in place of what the players hear."
-	_combat_part(_fold(scene_box, "This scene's combat music", "Its own tracks for fights, in place of the world's."), "own", "It has its own combat music",
+	_combat_part(_fold(scene_box, "Combat music here", "The scene's own tracks for fights, in place of the world's."), "own", "Own combat music",
 		"On: a fight in this scene plays these tracks instead of the world's combat music (an empty list: the music goes on as it is).\nOff: the world's (Play mode, Music).",
 		func(on: bool):
 			dm.view.combat = {"mode": "shuffle", "list": []} if on else null
@@ -315,9 +315,11 @@ func _tree(box: Node, height: float, tip: String) -> Tree:
 	t.hide_root = true
 	t.focus_mode = Control.FOCUS_NONE
 	t.set_column_expand(0, false)
-	t.set_column_custom_minimum_width(0, 26)
+	t.set_column_custom_minimum_width(0, 30)
+	t.hide_folding = true
+	t.add_theme_constant_override("item_margin", 0)  # nothing is indented: the first column is only the ▶
 	t.set_column_clip_content(1, true)
-	t.custom_minimum_size = Vector2(240, height)
+	t.custom_minimum_size = Vector2(200, height)
 	t.tooltip_text = tip
 	t.add_theme_constant_override("scroll_border", 0)  # (tag_editor.gd drag_scroll does it)
 	box.add_child(t)
@@ -342,7 +344,7 @@ func _slider(parent: Node, tip: String) -> HSlider:
 	slider.scrollable = false  # the wheel scrolls the panel
 	slider.max_value = 100
 	slider.step = 1
-	slider.custom_minimum_size = Vector2(110, 0)
+	slider.custom_minimum_size = Vector2(80, 0)
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	slider.tooltip_text = tip
@@ -374,7 +376,7 @@ func _seconds(parent: Node, tip: String) -> SpinBox:
 func _label(parent: Node, t: String) -> Label:
 	var l: Label = dm._label(parent, t)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	l.custom_minimum_size = Vector2(240, 0)
+	l.custom_minimum_size = Vector2(200, 0)
 	return l
 
 
@@ -628,12 +630,12 @@ func _can_drop_on_tracks(_at: Vector2, data: Variant) -> bool:
 func _drop_on_tracks(at: Vector2, data: Variant) -> void:
 	var ids: Array = data["tracks"]
 	var all: Array = _list_of(_list)["ids"]
-	var it := _track_tree.get_item_at_position(at)
-	var place := all.size()  # below the last one
-	if it == null and at.y < _track_tree.size.y / 2.0 and _track_tree.get_scroll().y <= 0.0 and all.size() > 1 and at.y < _track_tree.get_item_area_rect(_track_tree.get_root().get_child(0)).position.y + 4.0:
-		place = 0
-	elif it != null:
-		place = all.find(str(it.get_metadata(1))) + (1 if _track_tree.get_drop_section_at_position(at) > 0 else 0)
+	var y := at.y + _track_tree.get_scroll().y
+	var place := 0  # after every row whose middle is above the mouse
+	for row in _track_tree.get_root().get_children():
+		var r := _track_tree.get_item_area_rect(row)
+		if y > r.position.y + r.size.y / 2.0:
+			place = all.find(str(row.get_metadata(1))) + 1
 	var now: Array = all.slice(0, place).filter(func(i): return not i in ids) + ids + all.slice(place).filter(func(i): return not i in ids)
 	if now == all:
 		return
@@ -764,7 +766,7 @@ func _row(box: Node, key: String, off: String, on_off: Callable, on_volume := Ca
 	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	name_label.mouse_filter = Control.MOUSE_FILTER_STOP  # shows its tooltip
-	name_label.custom_minimum_size = Vector2(120, 0)
+	name_label.custom_minimum_size = Vector2(90, 0)
 	top.add_child(name_label)
 	dm._button(top, off, on_off).tooltip_text = "Takes it off this list; it stays in Foundry." if off == "Remove" else "Stops it for everyone."
 	_rows[key] = {"slider": null, "pct": null, "loop": null, "name": name_label}
@@ -901,9 +903,9 @@ func _combat_part(box: VBoxContainer, which: String, title: String, tip: String,
 	body.add_child(rows)
 	row = HFlowContainer.new()
 	box.add_child(row)
-	dm._button(row, "Add picked tracks to combat", func(): _with_tracks(_add_to_combat.bind(which))).tooltip_text = \
+	dm._button(row, "Add picked tracks to it", func(): _with_tracks(_add_to_combat.bind(which))).tooltip_text = \
 		"The tracks picked in the list of tracks above. They can also play outside fights."
-	dm._button(row, "Add playlist to combat", func(): _with_list(func(e): _add_to_combat(e, which))).tooltip_text = "All tracks of the playlist picked above."
+	dm._button(row, "Add picked playlist to it", func(): _with_list(func(e): _add_to_combat(e, which))).tooltip_text = "All tracks of the playlist picked above."
 	_combat[which] = {"on": on, "body": body, "mode": mode, "rows": rows}
 	_fill_combat(which)
 

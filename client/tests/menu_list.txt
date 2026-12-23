@@ -87,10 +87,10 @@ Library | OptionButton | How the list is grouped: by your tags, or by the pack t
 Library | OptionButton | Where to look. Built-in: the creature kinds that come with t | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Library
 Library | Tree | Click one to use it. | (often)
 Music | Button | Add files... | Scene, window Music; Play, window Music
+Music | Button | Add picked playlist to it | Scene, window Music; Play, window Music
 Music | Button | Add picked playlist | Scene, window Music
-Music | Button | Add picked tracks to combat | Scene, window Music; Play, window Music
+Music | Button | Add picked tracks to it | Scene, window Music; Play, window Music
 Music | Button | Add picked tracks | Scene, window Music
-Music | Button | Add playlist to combat | Scene, window Music; Play, window Music
 Music | Button | Ambience | Scene, window Music; Play, window Music
 Music | Button | Delete... | Scene, window Music; Play, window Music
 Music | Button | Listen to the mix | Scene, window Music
@@ -105,11 +105,11 @@ Music | Button | Stop | Scene, window Music; Play, window Music
 Music | Button | Take over what plays now | Scene, window Music
 Music | Button | Up | Scene, window Music; Play, window Music
 Music | Button | ■ Stop all | Scene, window Music; Play, window Music
-Music | CheckBox | Fights have their own music | Play, window Music
-Music | CheckBox | It has its own combat music | Scene, window Music
+Music | CheckBox | Fights have own music | Play, window Music
 Music | CheckBox | Loop | Scene, window Music; Play, window Music
-Music | CheckBox | Own fade of the picked tracks (s) | Scene, window Music; Play, window Music
-Music | CheckBox | This scene has its own mix | Scene, window Music
+Music | CheckBox | Own combat music | Scene, window Music
+Music | CheckBox | Own mix | Scene, window Music
+Music | CheckBox | Picked tracks (s) | Scene, window Music; Play, window Music
 Music | HSlider | Volume of the picked tracks, for everyone | Scene, window Music; Play, window Music
 Music | HSlider | Volume, for everyone | Scene, window Music; Play, window Music
 Music | LineEdit | Name | Scene, window Music; Play, window Music
@@ -181,8 +181,8 @@ Tool settings | Button | Reset all triggers | Scene, tool Trigger zone; Scene, t
 Tool settings | Button | Reset this trigger | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | Button | Rotate 0° | Scene, tool Surfaces
 Tool settings | Button | Rough (cave) | Scene, tool Room; Scene, tool Walls; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
-Tool settings | Button | Sounds from my computer... | Scene, tool Sound; Scene, tool Trigger zone, a music line
 Tool settings | Button | Texture | Scene, tool Objects; Scene, tool Objects with Scatter
+Tool settings | Button | Upload sound files... | Scene, tool Sound; Scene, tool Trigger zone, a music line
 Tool settings | Button | Village kit | Scene, tool Room; Scene, tool Walls; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
 Tool settings | CheckBox | Also over objects it touches | Scene, tool Stickers
 Tool settings | CheckBox | Autoroof (new rooms get a roof) | Scene, tool Room

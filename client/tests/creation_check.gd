@@ -125,6 +125,7 @@ func _mouse(o: Dictionary) -> void:
 			_event(b, true, true, o)
 			await _wait(2)
 	if o.get("up", true):
+		await _wait(4)
 		_event(Vector2(points[-1][0], points[-1][1]), false, false, o)
 	await _wait(3)
 
