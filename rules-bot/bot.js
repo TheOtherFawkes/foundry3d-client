@@ -406,6 +406,7 @@ function sendTo(key, data) {
 }
 // A character was put somewhere else: steps of whoever plays it that are still on their way don't count.
 function jumped(key, at) {
+  led.delete(key); // nor does the walk the GM sent it on
   const playing = [...possessed].filter(([, p]) => p.ownerId === key);
   for (const u of new Set([...(possessed.has(key) ? [] : [key]), ...playing.map(([id]) => id)])) {
     pendingMoves.delete(u);
@@ -1955,6 +1956,7 @@ async function handle(from, msg) {
         if (!Number.isFinite(x) || !Number.isFinite(z)) throw new Error("Bad position.");
         if (typeof msg.scene === "string" && msg.scene !== s.scene) break; // a step from the scene they just left
         const sc = stateNow(s.scene);
+        if (!s.enemy && led.has(s.ownerId || from)) break; // the GM walks this character (leadPlayer)
         if (!mayMove(from)) break; // not their turn: their character stays put
         if (teleportedAt.has(from) && Date.now() - teleportedAt.get(from) < 600) break; // steps from before a jump
         // The client records its path 10 times a second and sends it 5 times a second.
@@ -2924,6 +2926,25 @@ async function handle(from, msg) {
         zoneUpdate(stateNow(its), enemyKey(String(msg.id || "")), x, z, { kind: "enemy", id: String(msg.id || ""), name: null });
         break;
       }
+      case "player-move": {
+        // The GM puts a player's character somewhere, on anybody's turn and through anything.
+        requireDm(from);
+        const key = String(msg.userId || "");
+        const s = sessions.get(key);
+        const x = Number(msg.x), z = Number(msg.z), y = Math.max(0, Number(msg.y) || 0);
+        if (!s) throw new Error("That character isn't in the game.");
+        if (!Number.isFinite(x) || !Number.isFinite(z)) throw new Error("Bad position.");
+        if (s.scene !== sceneOf(msg)) throw new Error(s.character.name + " is in another scene.");
+        const sc = stateNow(s.scene);
+        jumped(key, { x, z, y });
+        turnStartsAt(key, s);
+        await foundry(F.moveToken, { scene: s.scene, sceneId: s.sceneId, tokenId: s.tokenId, x, z, y, rot: s.rot });
+        send({ to: "all", type: "teleport", scene: s.scene, userId: key, x, z, y });
+        reachCheckpoint(s, checkpointAt(sc, x, z, y));
+        zoneUpdate(sc, playerKey(key), x, z, whoOf(key, s));
+        await broadcastPositions();
+        break;
+      }
       case "enemy-delete": {
         requireDm(from);
         // ids missing: remove every enemy of the scene the GM views.
@@ -3233,14 +3254,19 @@ async function handle(from, msg) {
       }
       case "enemy-orders": {
         requireDm(from);
-        const orders = Array.isArray(msg.orders) ? msg.orders : [];
+        // { id } = a creature, { userId } = a player's character.
+        const all = (Array.isArray(msg.orders) ? msg.orders : []).filter((o) => o && typeof o === "object");
+        const orders = all.filter((o) => !o.userId);
         const sc = await stateOf(sceneOf(msg));
-        const positions = await foundry(F.getPositions, {
-          sceneId: syncSceneId, tokens: [], sceneTag: sc.name,
-        });
         const notes = [];
-        await withTurnLock(() => runEnemyOrders(sc, orders, positions, notes));
-        await broadcastPositions();
+        for (const o of all) if (o.userId) leadPlayer(sc, String(o.userId), o, notes);
+        if (orders.length) {
+          const positions = await foundry(F.getPositions, {
+            sceneId: syncSceneId, tokens: [], sceneTag: sc.name,
+          });
+          await withTurnLock(() => runEnemyOrders(sc, orders, positions, notes));
+          await broadcastPositions();
+        }
         if (turnIn(sc.name)) broadcastTurn(sc.name);
         if (notes.length) console.log("Enemy orders: " + notes.join(" "));
         send({ to: from, type: "orders-done", scene: sc.name, notes });
@@ -3581,6 +3607,100 @@ function walkEnemy(sc, id, from, path, speed) {
     const d = sc.doors.get(o.key);
     if (d && !d.lock && !sc.doorOpen.has(o.key)) setDoor(sc, o.key, true);
   }, Math.max(0, o.at / speed - DOOR_AHEAD) * 1000)));
+}
+
+// ---------- The GM walks a player's character ----------
+// The bot takes the steps in the player's place, ten a second as their client would, so
+// everybody (their own client too: `led`) replays them and doors and triggers go off on the
+// way. Meanwhile what the player's client sends about their place doesn't count. Turns
+// don't matter: it costs no movement.
+const led = new Map(); // character key -> its walk; anything that puts it elsewhere ends it (jumped)
+const LED_SEND = 200; // ms between two messages, as the clients send theirs
+
+// Points [x, z, facing, y] a tenth of a second apart along a way, the last one at its end.
+function walkSamples(from, path) {
+  const out = [], step = ENEMY_WALK_SPEED / 10;
+  let [px, pz, py] = from, along = 0, next = step, face = 0;
+  for (const [x, z, y] of path) {
+    const l = Math.hypot(x - px, z - pz);
+    if (l > 0) face = Math.atan2(-(x - px), -(z - pz));
+    for (; l > 0 && next < along + l; next += step) {
+      const t = (next - along) / l;
+      out.push([px + (x - px) * t, pz + (z - pz) * t, face, py + (y - py) * t]);
+    }
+    along += l;
+    px = x; pz = z; py = y;
+  }
+  if (path.length) out.push([px, pz, face, py]);
+  return out.map((p) => p.map((n) => Math.round(n * 100) / 100));
+}
+
+// Where the GM puts the character whose turn it is counts for "Reset turn".
+function turnStartsAt(key, s) {
+  const p = turnIn(s.scene)?.player;
+  if (p && p.userId === key) p.start = { x: s.at.x, z: s.at.z, y: s.at.y };
+}
+
+function leadPlayer(sc, key, order, notes) {
+  const s = sessions.get(key);
+  if (!s) { notes.push("That character isn't in the game."); return; }
+  if (s.scene !== sc.name) { notes.push(s.character.name + " is in another scene."); return; }
+  const seen = cleanPath([order.from])[0];
+  let path = cleanPath(order.path);
+  if (!path.length) { notes.push(s.character.name + " got no usable way."); return; }
+  // The GM sees them a moment late; a token moved in Foundry is where the GM sees it.
+  const at = s.at || s.position;
+  const from = at && (!seen || Math.hypot(at.x - seen[0], at.z - seen[1]) < 3) ? [at.x, at.z, at.y || 0] : seen;
+  if (!from) return;
+  const doors = doorsOn(sc, from, path);
+  const locked = doors.find((o) => o.d.lock);
+  if (locked) {
+    notes.push(s.character.name + " stopped at a locked door" + (locked.d.name ? ' ("' + locked.d.name + '").' : "."));
+    path = path.slice(0, locked.i);
+    if (!path.length) return;
+  }
+  jumped(key, { x: from[0], z: from[1], y: from[2] });
+  const points = walkSamples(from, path), who = whoOf(key, s), me = {}, began = Date.now();
+  led.set(key, me);
+  let done = 0, written = began;
+  const step = () => {
+    if (led.get(key) !== me) return clearInterval(timer);
+    if (sessions.get(key) !== s || s.scene !== sc.name) { // left, or shown another scene
+      led.delete(key);
+      return clearInterval(timer);
+    }
+    const now = Date.now();
+    const upTo = Math.min(points.length, (Math.floor((now - began) / LED_SEND) + 1) * (LED_SEND / 100));
+    const part = points.slice(done, upTo);
+    if (!part.length) return;
+    done = upTo;
+    const last = done >= points.length;
+    send({ to: "all", type: "path", scene: sc.name, userId: key, points: part, led: last ? 2 : 1 });
+    for (const o of doors) {
+      const d = sc.doors.get(o.key);
+      if (o.at <= (done / 10 + DOOR_AHEAD) * ENEMY_WALK_SPEED && d && !d.lock && !sc.doorOpen.has(o.key)) setDoor(sc, o.key, true);
+    }
+    for (const [x, z, face, y] of part) {
+      s.at = { x, z, y };
+      s.rot = face;
+      zoneUpdate(sc, playerKey(key), x, z, who);
+      if (led.get(key) !== me) return clearInterval(timer); // a trigger put them elsewhere
+    }
+    for (const p of possessed.values()) if (p.ownerId === key) { p.at = s.at; p.rot = s.rot; }
+    turnStartsAt(key, s);
+    reachCheckpoint(s, checkpointAt(sc, s.at.x, s.at.z, s.at.y));
+    if (last) {
+      led.delete(key);
+      clearInterval(timer);
+    }
+    if (last || now - written >= 1000) {
+      written = now;
+      foundry(F.moveToken, { scene: sc.name, sceneId: s.sceneId, tokenId: s.tokenId, ...s.at, rot: s.rot })
+        .catch((e) => console.warn(`Could not move ${s.character.name}: ${e.message}`));
+    }
+  };
+  const timer = setInterval(step, LED_SEND);
+  step();
 }
 
 // What an order comes to: { path, from, end, spent, short } or null (then notes say why).

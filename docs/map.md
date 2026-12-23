@@ -129,6 +129,7 @@ there. "Target" notes below say where a job moves a part.
   `client/default_tags.gd`: the starting tag tree.
 - `client/tests/menu_check.gd`, run by `tools/check_menus.sh`: checks every GM
   control against `client/tests/menu_list.txt` and the rules in `docs/ui-rules.md`.
+- `tools/check_moves.js` (`node tools/check_moves.js`): the GM drags and sends players' characters, the bot walks them, and the player's screen follows (`client/tests/move_check.gd`).
 - `tools/check_join.js` (`node tools/check_join.js`, also run by `build.sh`): players get the
   look of their screen (the skin) before they start, and the skin is complete.
 - `client/tests/ground_check.tscn`: drives the Floor, Room, Surfaces and Terrain tools with

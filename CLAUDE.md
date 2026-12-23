@@ -478,7 +478,7 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - The module's rule `fallen` (`systems/README.md`, "Down and dead") says who is down; it is asked once a second and has to answer at once. Mörk Borg: `data/death.json`; below 0 HP is dead, at exactly 0 the Broken roll decides (actor flag `foundry3d.broken`), until then unconscious.
 - Messages: `fallen {as, down: null or {state, title, text, after, seen}}` only to the player in that character; `positions` players carry `down`; client `death-seen` (actor flag `foundry3d.deathSeen`, so a rejoin goes straight to the black screen).
 - Dead characters' turns in a fight are passed over.
-- **Broken is always asked (owner ask, 2026-12-23):** `fallen` may carry `flow`, a roll this fall still waits for. `bot.js askFallen` (every second) asks it however the character fell (Foundry, the GM, joining at 0 HP), once per fall, and takes the question back when it is out of date; "Call off" holds until they are up again. While down, the question stands where every roll question does (owner, 2026-12-23), and the mouse is free to click it.
+- **Broken is always asked (owner ask, 2026-12-23):** `fallen` may carry `flow`, a roll this fall still waits for. `bot.js askFallen` (every second) asks it however the character fell (Foundry, the GM, joining at 0 HP), once per fall, and takes the question back when it is out of date; "Call off" holds until they are up again. While down, the question stands where every roll question does (owner, 2026-12-23). The mouse goes on looking around: R answers, Tab frees it for the buttons.
 
 ### Player HUD (owner ask, built 2026-12-23, awaiting the owner's test)
 
@@ -789,3 +789,11 @@ Build order (set 2026-12-12; one step per build):
 - Not under the mask: placing objects (owner: "placing" means laying ground), Paint it and the side buttons in Selection, World > Ground.
 - Not covered yet (a job of its own): room floor against outside ground, wall foot, wall corners, roofs, objects, old grid walls; "Soft edges" while building in Room, Walls and Roof.
 - Check: `godot --headless --path client res://tests/soft_check.tscn`.
+
+### The GM moves players' characters (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** "I need to be able to manually move player characters around as the GM." Play mode, Select: like creatures. Drag = put there at once (through walls, onto the floor the mouse is on); right click the ground = walk there. Also several, mixed with creatures, on anybody's turn, whether the player is connected or not.
+- `dm_mode.gd`: `picked_players` beside `selection` (creatures); `selected_player` is only set while no creature is picked too. Shift + click and the box pick both. Creatures land on squares, players exactly where they are dropped.
+- Messages: GM `player-move {userId, x, z, y, scene}`; `enemy-orders` may hold `{userId, from, path}`.
+- **Walking:** `bot.js leadPlayer` takes the steps in the player's place, ten a second, as `path` with `led` (1, or 2 = the last): doors, triggers and checkpoints work as when they walk. It costs no movement and counts as the new place for Reset turn. Meanwhile the bot ignores what their client says about its place, and their client (`main.gd me_led`) follows the same steps; they can look around, not walk. `jumped()` ends a walk: every way of putting a character elsewhere has to call it.
+- Check: `node tools/check_moves.js` (`SCREEN=1` with a screen: also looking around while down).

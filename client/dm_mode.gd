@@ -183,7 +183,8 @@ var status_label: Label
 var gm_tool := "select"        # Play mode's tool: "select", "place" (Creature) or "item"
 var gm_tool_buttons := {}
 var selected_id := ""          # the first selected enemy (its sheet shows)
-var selected_player := ""      # a player character clicked on the map (for Play as); "" = none
+var picked_players: Array = [] # user ids of the selected player characters, beside the creatures in `selection`
+var selected_player := ""      # the (first) one while no creature is selected with them; "" = none
 var selection: Array = []      # every selected enemy id (box or Shift+click)
 var rings: Array = []          # one ring per selected enemy
 var box_start = null           # screen point where a selection box began
@@ -201,9 +202,9 @@ var keys_label: Label
 var turn_enemy := ""           # in turn-based mode: the enemy whose turn it is
 var mode_buttons := {}
 var dragging := false
-var drag_cell := Vector2i.ZERO
+var drag_group: Array = []     # who is dragged: [{id, player, from: Vector3}]
+var drag_floor := Vector3.ZERO # Play mode: the floor under the mouse where the drag began
 var drag_from := Vector2.ZERO  # Play mode: where the mouse went down on the dragged creature
-var drag_off := Vector2i.ZERO  # ... and its square, from the square under the mouse there
 var place_rot := 0.0           # facing for newly placed enemies (R turns it)
 var loaded_scene := ""         # the scene in the DM's view (loaded or saved here)
 var shown_scene := ""          # the scene players see (from the rules bot)
@@ -535,9 +536,12 @@ func deactivate() -> void:
 	ring.visible = false
 	selected_id = ""
 	selection = []
+	picked_players = []
+	selected_player = ""
 	for r in rings:
 		(r as Node3D).visible = false
 	dragging = false
+	_show_drag(null)
 	box_start = null
 	logic_root.visible = false
 	view.show_roofs(true)
@@ -570,6 +574,7 @@ func suspend() -> void:
 	for r in rings:
 		(r as Node3D).visible = false
 	dragging = false
+	_show_drag(null)
 	box_start = null
 	box_rect.visible = false
 	logic_root.visible = false
@@ -1033,7 +1038,8 @@ func _picked_door() -> int:
 func _show_selection_parts() -> void:
 	var things: Array = builder.sel if edit_mode else []
 	var ids := selection.filter(func(i): return enemies.has(i))
-	var who: bool = things.is_empty() and (not ids.is_empty() or others.has(selected_player))
+	var folk := picked_players.filter(func(i): return others.has(i))
+	var who: bool = things.is_empty() and not (ids.is_empty() and folk.is_empty())
 	inspect_none.visible = things.is_empty() and not who
 	thing_row.visible = not things.is_empty()
 	if thing_row.visible:
@@ -1072,11 +1078,11 @@ func _show_selection_parts() -> void:
 	attack_button.disabled = not alive
 	for rule in ["morale", "reaction"]:
 		rule_buttons[rule].disabled = ids.is_empty()
-	creature_buttons["play"].disabled = ids.size() > 1
+	creature_buttons["play"].disabled = ids.size() + folk.size() > 1
 	creature_buttons["copy"].disabled = ids.is_empty()
 	creature_buttons["look"].disabled = ids.is_empty()
 	creature_buttons["model"].disabled = ids.is_empty()
-	creature_buttons["delete"].disabled = ids.is_empty() and not _can_remove(selected_player)
+	creature_buttons["delete"].disabled = ids.is_empty() and not folk.any(_can_remove)
 
 
 # Selection's fields for entry r ({} = nothing, or several things).
@@ -2238,8 +2244,9 @@ func _inspect_refresh() -> void:
 				info["type"] = "%s, locked together with %d more" % [info.get("type", ""), builder.sel.size() - 1]
 	if info.is_empty():
 		var ids := selection.filter(func(i): return enemies.has(i))
-		if ids.size() > 1:
-			info = {"name": "%d characters" % ids.size()}
+		var folk := picked_players.filter(func(i): return others.has(i))
+		if ids.size() + folk.size() > 1:
+			info = {"name": "%d characters" % (ids.size() + folk.size())}
 		elif ids.size() == 1:
 			var en: Dictionary = enemies[ids[0]]
 			info = {"name": str(en.get("name", "?")), "type": "Creature", "pos": (en["node"] as Node3D).global_position}
@@ -2357,10 +2364,8 @@ func _show_pick(r: Dictionary) -> void:
 		builder.show_pick(r)
 		return
 	builder.clear_selection()
-	_set_selection([] if r["p"] else [r["i"]])
+	_set_selection([] if r["p"] else [r["i"]], [r["i"]] if r["p"] else [])
 	if r["p"]:
-		selected_player = r["i"]
-		_ask_abilities()
 		_gm_status("Player: %s   (Play as plays this character)" % str(others[r["i"]].get("name", "?")))
 
 
@@ -3158,7 +3163,7 @@ func _show_tool_parts() -> void:
 	var b: Button = (tool_buttons.get(tool) if edit_mode else gm_tool_buttons.get(gm_tool))
 	panels.set_heading("dm.tool", "Tool: " + (b.text if b != null else tool))
 	tool_help.text = builder.help_text(tool) if edit_mode else {
-		"select": "Click a creature or player: pick it (Shift+click adds, drag on the ground: a box). Right click the ground: the picked creatures go there. Right click a player: they go there and attack. Drag a creature: put it somewhere. What you can do with it is in Selection.",
+		"select": "Click a creature or player: pick it (Shift+click adds, drag on the ground: a box). Right click the ground: whoever is picked walks there. Right click a player with creatures picked: they go there and attack. Drag a creature or player: put them somewhere, through walls too. What you can do with it is in Selection.",
 		"place": InputActions.fmt("Pick a creature in the Library, then click where it goes. {rotate}: turn it. {cancel}: back to Select."),
 		"item": InputActions.fmt("Pick an item in the Library, then click where it lies. Players take it with {use}. {cancel}: back to Select."),
 	}.get(gm_tool, "")
@@ -3206,6 +3211,7 @@ func _set_edit_mode(on: bool) -> void:
 		npc_dialog.armed = {}
 	prop_drag = -1
 	dragging = false
+	_show_drag(null)
 	box_start = null
 	target_mode = false
 	_stop_aiming()
@@ -3995,8 +4001,9 @@ func _selection_box():
 	for id in selection:
 		if enemies.has(id):
 			nodes.append(enemies[id]["node"])
-	if nodes.is_empty() and selected_player != "" and others.has(selected_player):
-		nodes.append(others[selected_player]["node"])
+	for id in picked_players:
+		if others.has(id):
+			nodes.append(others[id]["node"])
 	if nodes.is_empty():
 		return null
 	var box := AABB((nodes[0] as Node3D).global_position, Vector3.ZERO)
@@ -4051,7 +4058,7 @@ func _gm_right_click(screen: Vector2) -> void:
 		target_mode = false
 		_stop_aiming()
 		var uid: String = picker.player_at(screen)
-		if uid != "":
+		if uid != "" and not selection.is_empty():
 			_order_attack(uid)
 		else:
 			_order_move(p)
@@ -4205,9 +4212,8 @@ var owners: Array = []         # [{id, name, active, on}] of the picked one, fro
 
 # Whoever is picked, each as the rules bot takes it.
 func _picked_characters() -> Array:
-	if selected_player != "":
-		return [{"userId": selected_player}]
-	return selection.filter(func(i): return enemies.has(i)).map(func(i): return {"id": i})
+	return selection.filter(func(i): return enemies.has(i)).map(func(i): return {"id": i}) \
+			+ picked_players.filter(func(i): return others.has(i)).map(func(i): return {"userId": i})
 
 
 func _ask_owners() -> void:
@@ -4251,9 +4257,9 @@ func _on_give(i: int) -> void:
 
 # Whoever is selected, as the rules bot takes it: {"userId"}, {"id"} or {}.
 func _actor() -> Dictionary:
-	if selected_player != "":
-		return {"userId": selected_player}
-	return {"id": selected_id} if selected_id != "" and selection.size() == 1 else {}
+	if selection.size() + picked_players.size() != 1:
+		return {}
+	return {"userId": selected_player} if selected_player != "" else {"id": selected_id}
 
 
 # Everybody in the scene, for the sheet's "Give to".
@@ -4485,6 +4491,9 @@ func _send_here(msg: Dictionary) -> void:
 func _on_play_as() -> void:
 	if not _can_edit_enemies():
 		return
+	if picked_players.size() + selection.size() > 1:
+		_gm_status("Select just one character to play as.")
+		return
 	if selected_player != "":
 		if not others.has(selected_player):
 			_gm_status("That player has left.")
@@ -4620,44 +4629,45 @@ func _gm_input(event: InputEvent) -> bool:
 				return true
 			var on: Dictionary = picker.press(event.position, event.double_click, Input.is_action_pressed("select_add"), true)
 			var hit: String = "" if on.is_empty() or on["p"] else on["i"]
-			if hit == "":
-				var pid: String = "" if on.is_empty() else on["i"]
-				if pid != "" and not Input.is_action_pressed("select_add"):
-					# A player character: picked alone (for Play as).
-					_set_selection([])
-					selected_player = pid
-					_ask_abilities()
-					_gm_status("Player: %s   (Play as plays this character)" % str(others[pid].get("name", "?")))
-					return true
+			var pid: String = on["i"] if not on.is_empty() and on["p"] else ""
+			if hit == "" and pid == "":
 				box_start = event.position  # a selection box (or a click on nothing)
 				return true
 			if Input.is_action_pressed("select_add"):
 				var sel := selection.duplicate()
-				if sel.has(hit):
-					sel.erase(hit)
+				var folk := picked_players.duplicate()
+				var list := folk if pid != "" else sel
+				var id := pid if pid != "" else hit
+				if list.has(id):
+					list.erase(id)
 				else:
-					sel.append(hit)
-				_set_selection(sel)
+					list.append(id)
+				_set_selection(sel, folk)
 				return true
-			if selected_id != hit or selection.size() > 1:
-				_set_selection([hit])  # a plain click picks just that one
-			dragging = loaded_scene != "" and p != null
+			if not (picked_players.has(pid) or selection.has(hit)):
+				_pick_one(hit, pid)
+			# (one of several stays with them, in case they are all dragged)
+			var under = _floor_point(event.position)
+			dragging = loaded_scene != "" and under != null
 			if dragging:
-				drag_cell = _enemy_cell(hit)
 				drag_from = event.position
-				drag_off = drag_cell - _cell_of(p)
+				drag_floor = under
+				drag_group = selection.map(func(i): return {"id": i, "player": false, "from": enemies[i]["target"]}) \
+						+ picked_players.map(func(i): return {"id": i, "player": true, "from": (others[i]["node"] as Node3D).position})
 			return true
 		elif box_start != null:
 			_finish_box(event.position, Input.is_action_pressed("select_add"))
 			return true
 		elif dragging:
 			dragging = false
-			preview.visible = false
-			if p != null and enemies.has(selected_id) and event.position.distance_to(drag_from) > CLICK_SLOP:
-				var c := _cell_of(p) + drag_off
-				var t: Vector3 = enemies[selected_id]["target"]
-				if c != Vector2i(roundi(t.x), roundi(t.z)):
-					_send_move(selected_id, c, float(enemies[selected_id]["rot"]), view.edit_level)
+			_show_drag(null)
+			if event.position.distance_to(drag_from) > CLICK_SLOP:
+				_drop_group(_floor_point(event.position))
+			elif drag_group.size() > 1:
+				# Only a click on one of several: picks just that one.
+				var r: Dictionary = picker.pressed
+				if not r.is_empty():
+					_pick_one("" if r["p"] else r["i"], r["i"] if r["p"] else "")
 			return true
 	if event is InputEventMouseMotion and box_start != null:
 		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
@@ -4671,21 +4681,62 @@ func _gm_input(event: InputEvent) -> bool:
 	if event is InputEventMouseMotion and dragging:
 		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			dragging = false  # released over the panel, where we never saw it
-			preview.visible = false
+			_show_drag(null)
 			return true
-		var p = _ground_point(event.position)
-		if p != null:
-			drag_cell = _cell_of(p) + drag_off
-			var cyl := CylinderMesh.new()
-			cyl.top_radius = 0.3
-			cyl.bottom_radius = 0.3
-			cyl.height = 1.0
-			if not preview.mesh is CylinderMesh:
-				preview.mesh = cyl
-			preview.position = Vector3(drag_cell.x, 0.5, drag_cell.y)
-			preview.visible = true
+		_show_drag(_floor_point(event.position) if event.position.distance_to(drag_from) > CLICK_SLOP else null)
 		return true
 	return false
+
+
+# Exactly this creature, or this player's character.
+func _pick_one(hit: String, pid: String) -> void:
+	_set_selection([hit] if hit != "" else [], [pid] if pid != "" else [])
+	if pid != "":
+		_gm_status("Player: %s   (drag: put them somewhere, right click the ground: they walk there, Play as plays them)" % str(others[pid].get("name", "?")))
+
+
+# Where one of the dragged comes to stand with the mouse on floor point p: creatures on the
+# middle of a square, players' characters exactly there. All on the floor p is on.
+func _drop_spot(o: Dictionary, p: Vector3) -> Vector3:
+	var q: Vector3 = o["from"] + p - drag_floor
+	if not o["player"]:
+		q = q.round()
+	return Vector3(q.x, view.ground_at(Vector2(q.x, q.z), maxf(p.y, 0.0)), q.z)
+
+
+# The dragged ones are let go on floor point p (null: nowhere).
+func _drop_group(p) -> void:
+	if p == null:
+		return
+	for o in drag_group:
+		var q := _drop_spot(o, p)
+		if o["player"]:
+			if others.has(o["id"]):
+				_new_order([o["id"]])  # a way still being worked out no longer counts
+				_send_here({"type": "player-move", "userId": o["id"], "x": snappedf(q.x, 0.01), "z": snappedf(q.z, 0.01), "y": snappedf(q.y, 0.01)})
+		elif enemies.has(o["id"]):
+			_new_order([o["id"]])
+			_send_move(o["id"], _cell_of(q), float(enemies[o["id"]]["rot"]), snappedf(q.y, 0.05))
+
+
+# Shows where the dragged ones would stand (null: nothing).
+var drag_marks: Array = []
+func _show_drag(p) -> void:
+	var n := 0 if p == null else drag_group.size()
+	while drag_marks.size() < n:
+		var m := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.3
+		cyl.bottom_radius = 0.3
+		cyl.height = 1.0
+		m.mesh = cyl
+		m.material_override = preview_mat
+		add_child(m)
+		drag_marks.append(m)
+	for i in drag_marks.size():
+		drag_marks[i].visible = i < n
+		if i < n:
+			drag_marks[i].position = _drop_spot(drag_group[i], p) + Vector3(0, 0.5, 0)
 
 
 # The selection box was let go: select the enemies inside it.
@@ -4698,20 +4749,30 @@ func _finish_box(end: Vector2, add: bool) -> void:
 			_set_selection([])  # a click on empty ground
 		return
 	var sel: Array = selection.duplicate() if add else []
+	var folk: Array = picked_players.duplicate() if add else []
+	for id in others:
+		var at: Vector3 = (others[id]["node"] as Node3D).position + Vector3(0, 0.5, 0)
+		if not camera.is_position_behind(at) and r.has_point(camera.unproject_position(at)) and not folk.has(id) and str(others[id].get("down", "")) != "dead":
+			folk.append(id)
 	for id in enemies:
 		var pos: Vector3 = (enemies[id]["node"] as Node3D).position + Vector3(0, 0.5, 0)
 		if camera.is_position_behind(pos):
 			continue
 		if r.has_point(camera.unproject_position(pos)) and not sel.has(id) and not enemies[id]["dead"]:
 			sel.append(id)
-	_set_selection(sel)
+	_set_selection(sel, folk)
 
 
-func _set_selection(ids: Array) -> void:
+# Creatures, and players' characters (user ids).
+func _set_selection(ids: Array, folk: Array = []) -> void:
 	selection = ids.filter(func(i): return enemies.has(i))
 	if not selection.is_empty() and rule_names.has("range"):
 		send.call({"type": "enemy-ranges", "ids": selection})
 	_select(selection[0] if not selection.is_empty() else "")
+	picked_players = folk.filter(func(i): return others.has(i))
+	if not picked_players.is_empty():
+		selected_player = picked_players[0] if selection.is_empty() else ""
+		_ask_abilities()
 
 
 func _player_near(p: Vector3) -> String:
@@ -4724,11 +4785,6 @@ func _player_near(p: Vector3) -> String:
 			best_d = d
 			best = id
 	return best
-
-
-func _enemy_cell(id: String) -> Vector2i:
-	var t: Vector3 = enemies[id]["target"]
-	return Vector2i(roundi(t.x), roundi(t.z))
 
 
 # The floor seen at a screen point: the highest one that shows there, else the ground.
@@ -4759,6 +4815,8 @@ func _floor_point(screen: Vector2):
 func _standing(pf: Pathfind, ids: Array) -> Dictionary:
 	var out := {}
 	for uid in others:
+		if ids.has(uid):
+			continue
 		var q: Vector3 = (others[uid]["node"] as Node3D).position
 		out[Vector2(q.x, q.z)] = pf._level_at(q)
 	for id in enemies:
@@ -4795,18 +4853,22 @@ func _new_order(ids: Array) -> int:
 	return _order_count
 
 
-# Right click on the ground: every selected enemy walks there, keeping their places
+# Right click on the ground: everybody selected walks there, keeping their places
 # in the group as far as there is room (pathfind.gd). Where one can't get there, it
 # goes as far as it can and a mark says why.
 func _order_move(goal: Vector3) -> void:
-	var ids := _orderable()
+	# Players' characters walk whoever's turn it is.
+	var folk := picked_players.filter(func(i): return others.has(i) and str(others[i].get("down", "")) == "")
+	var ids := folk + (_orderable() if folk.is_empty() and picked_players.is_empty() or not selection.is_empty() else [])
 	if ids.is_empty():
+		if not picked_players.is_empty():
+			_gm_status("They are down and can't walk: drag them.")
 		return
 	var here := loaded_scene
 	var no := _new_order(ids)
 	var pf := Pathfind.new(view)
 	var ok := await pf.ready(get_tree())
-	ids = ids.filter(func(i): return enemies.has(i) and _order_of.get(i) == no)
+	ids = ids.filter(func(i): return (enemies.has(i) or others.has(i)) and _order_of.get(i) == no)
 	if not ok or here != loaded_scene or ids.is_empty():
 		return
 	_clear_stops()
@@ -4814,7 +4876,7 @@ func _order_move(goal: Vector3) -> void:
 	var from := {}
 	var centre := Vector3.ZERO
 	for id in ids:
-		from[id] = (enemies[id]["node"] as Node3D).position
+		from[id] = _node_pos(id)
 		centre += from[id] / ids.size()
 	var standing := _standing(pf, ids)
 	# A few more places than needed, so the group can keep its shape.
@@ -4842,12 +4904,16 @@ func _order_move(goal: Vector3) -> void:
 		var end: Vector3 = way["points"][-1] if not way["points"].is_empty() else from[id]
 		ends[Vector2(end.x, end.z)] = pf._level_at(end)
 		if not way["points"].is_empty():
-			orders.append(_order(id, from[id], way["points"]))
+			var order := _order(id, from[id], way["points"])
+			if not enemies.has(id):
+				order.erase("id")
+				order["userId"] = id
+			orders.append(order)
 		await _breathe()
 		if here != loaded_scene:
 			return
-	orders = orders.filter(func(o): return _order_of.get(o["id"]) == no)
-	var text := "Moving %d creature%s." % [orders.size(), "" if orders.size() == 1 else "s"] if not orders.is_empty() \
+	orders = orders.filter(func(o): return _order_of.get(o.get("id", o.get("userId"))) == no)
+	var text := "Moving %d character%s." % [orders.size(), "" if orders.size() == 1 else "s"] if not orders.is_empty() \
 			else "Already there." if there > 0 and stops.is_empty() else ""
 	_send_orders(orders, _with_stops(text, stops))
 
@@ -4999,7 +5065,7 @@ func _order_attack(uid: String) -> void:
 
 
 func _node_pos(id: String) -> Vector3:
-	return (enemies[id]["node"] as Node3D).position
+	return ((enemies[id] if enemies.has(id) else others[id])["node"] as Node3D).position
 
 
 # The way up to the first place on it from which enemy id reaches somebody at q.
@@ -5091,7 +5157,8 @@ func _enemy_near(p: Vector3) -> String:
 
 
 func _select(id: String) -> void:
-	selected_player = ""  # an enemy pick (or none) replaces a picked player
+	picked_players = []  # an enemy pick (or none) replaces a picked player
+	selected_player = ""
 	selected_id = id
 	if id != "" and not selection.has(id):
 		selection = [id]
@@ -5112,11 +5179,12 @@ func _update_gm(_delta: float) -> void:
 	_update_reach()
 	if edit_mode:
 		return
-	if selection.any(func(i): return not enemies.has(i)):
-		_set_selection(selection)  # some were removed, or gone with the scene
+	if selection.any(func(i): return not enemies.has(i)) or picked_players.any(func(i): return not others.has(i)):
+		_set_selection(selection, picked_players)  # some were removed, or gone with the scene
 	_update_fight_list()
 	ring.visible = false
-	while rings.size() < selection.size():
+	var picked := selection + picked_players
+	while rings.size() < picked.size():
 		var r := MeshInstance3D.new()
 		r.mesh = ring.mesh
 		r.material_override = preview_mat
@@ -5124,9 +5192,9 @@ func _update_gm(_delta: float) -> void:
 		rings.append(r)
 	for i in rings.size():
 		var r: MeshInstance3D = rings[i]
-		r.visible = i < selection.size()
+		r.visible = i < picked.size()
 		if r.visible:
-			r.position = (enemies[selection[i]]["node"] as Node3D).position + Vector3(0, 0.03, 0)
+			r.position = _node_pos(picked[i]) + Vector3(0, 0.03, 0)
 
 
 # Cells nobody stands on: enemies and players both count.
@@ -5173,15 +5241,16 @@ func _can_remove(key: String) -> bool:
 
 
 func _on_delete() -> void:
-	if selected_id == "" and others.has(selected_player):
-		var who := selected_player
+	var folk := picked_players.filter(func(i): return others.has(i))
+	for who in folk:
 		var who_name := str(others[who].get("name", "?"))
 		if not _can_remove(who):
 			_gm_status("%s's player joined with this character and is connected: only a disconnected player's character, or a further one, can be removed." % who_name)
-			return
-		_set_selection([])
+			continue
 		_gm_status("Removing %s. The character comes back when the player plays it again." % who_name)
 		send.call({"type": "player-remove", "userId": who})
+	if selected_id == "" and not folk.is_empty():
+		_set_selection([], folk.filter(func(i): return not _can_remove(i)))
 		return
 	if selected_id == "":
 		_gm_status("Select an enemy first.")
@@ -5331,7 +5400,7 @@ func _update_fight_list() -> void:
 			rows.append(["e:" + id, str(enemies[id]["name"]), not running and selection.has(id)])
 	for r in rows:
 		var id: String = r[0].substr(2)
-		r.append(selection.has(id) or selected_player == id)
+		r.append(selection.has(id) or picked_players.has(id))
 	fight_buttons.visible = running
 	var now := str(rows)
 	if now == fight_shown:
@@ -5366,7 +5435,7 @@ func _set_in_fight(keys: Array, on: bool) -> void:
 			sel.erase(id)
 			if on:
 				sel.append(id)
-			_set_selection(sel)
+			_set_selection(sel, picked_players)
 		elif on:
 			fight_out.erase(id)
 		else:
@@ -5374,9 +5443,7 @@ func _set_in_fight(keys: Array, on: bool) -> void:
 
 
 func _on_fight_selected(on: bool) -> void:
-	var keys := selection.map(func(i): return "e:" + i)
-	if selected_player != "":
-		keys.append("p:" + selected_player)
+	var keys := selection.map(func(i): return "e:" + i) + picked_players.map(func(i): return "p:" + i)
 	if keys.is_empty():
 		_gm_status("Select somebody on the map first.")
 		return

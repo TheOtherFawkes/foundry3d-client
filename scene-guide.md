@@ -31,6 +31,8 @@ The asset library (library objects, wall kits, library textures, modular charact
 
 Disconnected characters stay where they stand in the 3D scene, marked "(disconnected)"; the GM can play them (Play as) or remove them (Delete), and they survive a restart of the GM's game. Reconnecting shows the user list again.
 
+Moving characters as the GM (Play mode, Select): drag a player's character or a creature to put it somewhere at once, through walls too; right click the ground and whoever is selected walks there. Shift + click or a box selects several, players and creatures together. It works on anybody's turn and for disconnected players. While the GM walks a character its player can look around, but not walk.
+
 ### Several characters for one player
 
 - The GM picks a character or creature in Play mode and opens **Give to player** in the Selection window. Ticked players can play it, besides their own; another click takes it back. This is Foundry's own ownership, so a character shared in Foundry works the same.
