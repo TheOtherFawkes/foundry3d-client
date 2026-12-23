@@ -33,6 +33,7 @@ const SQUARES := ["effect", "zone", "checkpoint"]   # sit on whole squares
 const OPENINGS := ["door", "window"]
 var own_axes := false        # T: the picked thing's own axes, not the world's
 var _built_wait := 0         # frames until a big selection's place is worked out again
+var _state: Array = []       # what was picked, and where, when _sync last looked
 var _key := ""               # what the stand-ins were made for
 var _start := {}             # stand-in -> its transform when the drag began
 var _lift_of := {}           # stand-in -> this drag lifts it instead of re-sticking
@@ -85,8 +86,24 @@ func set_local(on: bool) -> void:
 # Stand-ins for what is picked (Select tool, Scene mode only).
 func _sync() -> void:
 	var want: Array = []
+	var here := _state
+	_state = []
 	if dm != null and dm.builder != null and dm.active and dm.edit_mode and dm.tool == "select":
 		view = dm.view
+		# Only objects are picked, and nothing changed: nothing to do.
+		var state: Array = []
+		if dm.builder.sel.size() > 1 and dm.builder.sel.all(func(r): return r["t"] == "prop"):
+			view._know_links()
+			state = [hash(dm.builder.sel), dm.builder.sel.size(), view.links_gen, own_axes, view.props_moved]
+			if state == here:
+				_state = state
+				return
+			if state.slice(0, 4) == here.slice(0, 4):  # only their places
+				_state = state
+				for it in _items:
+					_place(it)
+				return
+		_state = state
 		dm.builder._validate()
 		var picked := {}
 		var built: Array = dm.builder.sel.filter(_is_built)
@@ -103,7 +120,7 @@ func _sync() -> void:
 		if not built.is_empty():
 			want.append({"t": "built", "i": built.map(func(r): return [r["t"], r["i"], r.get("e", 0)])})
 		_allow(want, built)
-	var key := str(want)
+	var key := "%d %d" % [want.size(), hash(want)]
 	if key != _key:
 		_key = key
 		_built_wait = 0
@@ -301,7 +318,7 @@ func _on_changed(m, _value) -> void:
 			_apply_fx(it)
 			fx_moved = true
 	if fx_moved and view.fx != null:
-		view.fx.dirty = true
+		view.fx.moved = true
 	dm.builder._show_marks()
 
 
@@ -310,7 +327,7 @@ func _on_end(_m) -> void:
 	_start.clear()
 	_lift_of.clear()
 	if view != null and view.fx != null:
-		view.fx.dirty = true
+		view.fx.moved = true
 	dm.undo_commit()
 	dm.builder._show_marks()
 

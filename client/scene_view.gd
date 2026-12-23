@@ -826,6 +826,7 @@ func _load_prop(o, spec_at: Callable) -> int:
 		set_prop_tilt(pid, float(o[12]), float(o[13]))
 	if pid >= 0 and o.size() >= 16 and _is_num(o[14]) and int(o[14]) > 0:
 		props[pid]["u"] = int(o[14])
+		_links_ok = false
 		next_uid = maxi(next_uid, int(o[14]) + 1)
 		if _is_num(o[15]) and int(o[15]) > 0:
 			props[pid]["p"] = int(o[15])
@@ -2485,6 +2486,8 @@ func _on_terrain(y: float) -> bool:
 	return y >= minf(terrain.bottom, 0.0) - 0.01 and y <= terrain.top + 0.01
 
 
+const ON_CELL := 8.0
+var _on_cells := {}            # the same by squares of 8 x 8 (terrain_y)
 var _on_shapes: Array = []     # what _terrain_shapes() found last, and for which state
 var _on_state := Vector4.INF
 
@@ -2496,6 +2499,12 @@ func _terrain_shapes() -> Array:
 	if state != _on_state:
 		_on_state = state
 		_on_shapes = shapes.filter(func(sh): return _on_terrain(float(sh["y"])) and not _upstairs(sh))
+		_on_cells = {}
+		for sh in _on_shapes:
+			var box := _shape_box(sh)
+			for x in range(floori(box.position.x / ON_CELL), floori(box.end.x / ON_CELL) + 1):
+				for z in range(floori(box.position.y / ON_CELL), floori(box.end.y / ON_CELL) + 1):
+					(_on_cells.get_or_add(Vector2i(x, z), []) as Array).append(sh)
 	return _on_shapes
 
 
@@ -2543,7 +2552,10 @@ func _overlap(a: Dictionary, b: Dictionary) -> bool:
 
 # Where something on storey 0 stands at p: a building's floor there, else the terrain.
 func terrain_y(p: Vector2, near = null) -> float:  # near: the only ones of _terrain_shapes() to look at
-	for sh in _terrain_shapes() if near == null else near:
+	if near == null:
+		_terrain_shapes()
+		near = _on_cells.get(Vector2i(floori(p.x / ON_CELL), floori(p.y / ON_CELL)), [])
+	for sh in near:
 		if _shape_box(sh).has_point(p) and Rooms.inside([sh], p):
 			return float(sh["y"])
 	return terrain.height_at(p.x, p.y)
@@ -3716,11 +3728,12 @@ func add_prop(kind: String, x: float, z: float, rot: float, size: float, spec :=
 	o["u"] = next_uid  # a persistent id (attached objects name their parent by it)
 	next_uid += 1
 	props[id] = o
+	_links_ok = false
 	if Props.is_stone(kind):
 		_stones[id] = o
 	_build_prop(o)
 	if fx != null and not light_of(kind).is_empty():
-		fx.dirty = true
+		fx.moved = true
 	return id
 
 
@@ -3766,6 +3779,7 @@ func add_world_prop(v) -> void:
 
 
 func _build_prop(o: Dictionary) -> void:
+	props_moved += 1
 	if o["node"] != null:
 		(o["node"] as Node).queue_free()
 	var stone := Props.is_stone(o["kind"])
@@ -3797,7 +3811,7 @@ func move_prop(id: int, x: float, z: float) -> void:
 			props[id]["y"] = terrain_y(Vector2(x, z))
 		(props[id]["node"] as Node3D).position = Vector3(x, float(props[id]["y"]) + float(props[id].get("h", 0.0)), z)
 		if _stones.has(id):
-			_skin_stone(props[id])
+			_stone_moved[id] = true
 		_rel_update(id)
 		_follow(id)
 
@@ -3827,26 +3841,46 @@ var next_uid := 1              # props: the next persistent id ("u")
 var _has_links := false        # some object is attached to another ("p")
 
 
+var _by_uid := {}              # persistent id -> number, the first one that has it
+var _kids := {}                # persistent id -> numbers of what is attached to it
+var _links_ok := false         # both are up to date
+var links_gen := 0             # counts up whenever they were worked out anew
+var props_moved := 0           # counts up whenever an object is moved, turned, resized or built anew
+
+
+func _know_links() -> void:
+	if _links_ok:
+		return
+	_links_ok = true
+	links_gen += 1
+	_by_uid = {}
+	_kids = {}
+	for id in props:
+		var u := int(props[id].get("u", 0))
+		if not _by_uid.has(u):
+			_by_uid[u] = id
+		var p := int(props[id].get("p", 0))
+		if p > 0:
+			(_kids.get_or_add(p, []) as Array).append(id)
+
+
 # The object with persistent id u, or -1.
 func prop_by_uid(u: int) -> int:
 	if u <= 0:
 		return -1
-	for id in props:
-		if int(props[id].get("u", 0)) == u:
-			return id
-	return -1
+	_know_links()
+	return _by_uid.get(u, -1)
 
 
 # The objects attached directly to object id.
 func children_of(id: int) -> Array:
-	var out: Array = []
 	if not _has_links or not props.has(id):
-		return out
+		return []
 	var u := int(props[id].get("u", 0))
-	for c in props:
-		if u > 0 and int(props[c].get("p", 0)) == u:
-			out.append(c)
-	return out
+	if u <= 0:
+		return []
+	_know_links()
+	return (_kids.get(u, []) as Array).duplicate()
 
 
 # The object whose model holds node n (a mesh deep inside it), or -1.
@@ -3873,6 +3907,7 @@ func attach_prop(id: int, to: int) -> bool:
 			return false
 		a = prop_by_uid(int(props[a].get("p", 0)))
 	props[id]["p"] = int(props[to]["u"])
+	_links_ok = false
 	props[id].erase("t")  # it follows its parent now, not the ground
 	_has_links = true
 	_rel_update(id)
@@ -3882,11 +3917,13 @@ func attach_prop(id: int, to: int) -> bool:
 func detach_prop(id: int) -> void:
 	if props.has(id):
 		props[id].erase("p")
+		_links_ok = false
 		props[id].erase("rel")
 
 
 # After a load or an undo: where every attached object sits on its parent.
 func relink_props() -> void:
+	_links_ok = false
 	for id in props:
 		if int(props[id].get("p", 0)) != 0:
 			_has_links = true
@@ -3910,6 +3947,7 @@ func _rel_update(id: int) -> void:
 # Moves, turns and resizes what is attached to object id along with it (and
 # what is attached to that, and so on).
 func _follow(id: int) -> void:
+	props_moved += 1
 	sticker_fx.object_moved(id)
 	if fx != null:
 		fx.weather.object_changed(id)
@@ -4024,7 +4062,7 @@ func remove_prop(id: int) -> bool:
 		for i in on_it:
 			sticker_fx.remove(i)
 	if fx != null and props.has(id) and not light_of(props[id]["kind"]).is_empty():
-		fx.dirty = true
+		fx.moved = true
 	return _remove(props, id)
 
 
@@ -4307,10 +4345,17 @@ func _painted_wall(p: Vector2, y: float) -> Dictionary:
 
 # The walls (or where it stands) changed: a dripstone without a look of its own follows.
 var _stone_todo: Array = []    # those next to a change, a few per frame
+var _stone_moved := {}         # numbers of those that were moved, before the others
 
 
 func _skin_stones(least_ms := 1.0) -> void:
 	var t := Time.get_ticks_usec()
+	for id in _stone_moved.keys():
+		if Time.get_ticks_usec() - t >= least_ms * 1000.0:
+			return
+		_stone_moved.erase(id)
+		if _stones.has(id):
+			_skin_stone(_stones[id])
 	while not _stone_todo.is_empty() and Time.get_ticks_usec() - t < least_ms * 1000.0:
 		_skin_stone(_stone_todo.pop_back())
 

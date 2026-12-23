@@ -73,6 +73,7 @@ var move_from := Vector2.ZERO
 var move_snap: Dictionary = {}  # copies of what moves, taken when the drag starts
 var box_from = null             # screen point where a selection box began
 var marks: MeshInstance3D       # outlines of the selection
+var box_marks: MultiMeshInstance3D  # ... of the objects in it: one cube of lines, fitted to each
 var _syncing := false           # filling the controls from the selection
 var piece_type: OptionButton    # item metadata = wall type id
 var pass_opts := {}             # "lb"/"sb" -> OptionButton: light / sound through this wall piece
@@ -124,6 +125,13 @@ func setup(owner_dm, v: SceneView) -> void:
 	marks = MeshInstance3D.new()
 	marks.material_override = mark_mat
 	add_child(marks)
+	box_marks = MultiMeshInstance3D.new()
+	box_marks.material_override = mark_mat
+	box_marks.multimesh = MultiMesh.new()
+	box_marks.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	box_marks.multimesh.mesh = _cube_lines()
+	box_marks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(box_marks)
 	_build_panel()
 
 
@@ -1115,6 +1123,13 @@ func _show_outline(pts: PackedVector2Array, mouse: Vector2, closed: bool) -> voi
 # Drops entries that no longer exist (deleted, or another scene loaded), and
 # walls/ends of rooms/lines that are selected whole.
 func _validate() -> void:
+	var fine := true  # only objects, all there: the usual case when there are many
+	for r in sel:
+		if r["t"] != "prop" or not view.props.has(r["i"]):
+			fine = false
+			break
+	if fine:
+		return
 	sel = sel.filter(func(r): return (r["t"] == "prop" and view.props.has(r["i"])) \
 		or (r["t"] in ["room", "edge"] and r["i"] < view.rooms.size() \
 			and (r["t"] == "room" or int(r["e"]) < view.rooms[r["i"]]["pts"].size())) \
@@ -1588,7 +1603,7 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2, lift := 0.0) -> void:
 				e["x"] = snappedf(to.x, 0.01)
 				e["z"] = snappedf(to.y, 0.01)
 				if view.fx != null:
-					view.fx.dirty = true
+					view.fx.moved = true
 			"ramp":
 				var src: Array = move_snap["ramps"][r["i"]]
 				var m: Dictionary = view.ramps[r["i"]]
@@ -2245,7 +2260,7 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 		view.add_effect(ex, ez, str(fx["kind"]), float(fx["rot"]))
 		new_sel.append({"t": "effect", "i": SceneView.effect_key(ex, ez, str(fx["kind"]))})
 	if view.fx != null:
-		view.fx.dirty = true
+		view.fx.moved = true
 	view.rebuild_rooms()
 	view.prune_doors()
 	for s0 in data["stickers"]:
@@ -2465,7 +2480,7 @@ func delete_selection() -> void:
 	if sel.any(func(r): return r["t"] in ["zone", "checkpoint", "spawn"]):
 		dm._refresh_trigger_ui()
 	if view.fx != null:
-		view.fx.dirty = true
+		view.fx.moved = true
 	if not segs.is_empty():
 		view.set_piece_type(segs, "none")
 	view.rebuild_rooms()
@@ -2587,11 +2602,41 @@ func _apply_look(what: String) -> void:
 
 
 # Orange outlines around everything selected.
+static func _cube_lines() -> ArrayMesh:
+	var pts := PackedVector3Array()
+	var cube := AABB(Vector3.ZERO, Vector3.ONE)
+	for k in 8:
+		for bit in [1, 2, 4]:
+			if k & bit == 0:
+				pts.append(cube.get_endpoint(k))
+				pts.append(cube.get_endpoint(k | bit))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = pts
+	var out := ArrayMesh.new()
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_LINES, arrays)
+	return out
+
+
 func _show_marks() -> void:
 	_validate()
 	var lines := PackedVector3Array()
+	var boxes: Array[Transform3D] = []  # objects: their box, as far as it is from a cube of 1
 	for r in sel:
-		lines.append_array(dm.picker.outline(r))
+		if r["t"] == "prop":
+			var n: Node3D = view.props[r["i"]]["node"]
+			if n != null:
+				var b: AABB = dm.picker._bounds(n)
+				boxes.append(n.global_transform * Transform3D(Basis.from_scale(b.size), b.position))
+		else:
+			lines.append_array(dm.picker.outline(r))
+	var mm := box_marks.multimesh
+	if mm.instance_count < boxes.size():
+		mm.instance_count = maxi(boxes.size(), mm.instance_count * 2)
+	mm.visible_instance_count = boxes.size()
+	for i in boxes.size():
+		mm.set_instance_transform(i, boxes[i])
+	box_marks.visible = not boxes.is_empty()
 	marks.visible = not lines.is_empty()
 	if marks.visible:
 		marks.mesh = dm.picker._line_mesh(lines)

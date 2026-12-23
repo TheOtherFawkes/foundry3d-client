@@ -100,11 +100,13 @@ var hushed := false:              # the GM pressed Stop all: placed sounds and t
 				p.play()
 var vision := {"mode": "basic", "range": 0.0, "pierce": 0.0}   # the player's own sight (from Foundry)
 var dirty := true                 # rebuild lights and sounds next frame
+var moved := false                # the same, when only lights, sounds or things that shine came, went or moved
 var find_character: Callable      # set by main: a character's name (lower case) -> its node, or null
 var own: Node3D                   # set by main: our own character ...
 var own_bodies: Array = []        # ... and the bodies shown for it (one casts its shadow)
 
 var _sources: Array = []          # {node: OmniLight3D (neg: DarkVolume), b, d, neg, prop: id or -1, name, pos, h, holder, person}
+var _old_sources := {}            # while rebuilding: those from before not used again yet, by how they shine
 var _players: Array = []          # {node: AudioStreamPlayer3D, r, v, prop, name, pos, muffled, holder}
 var _layered := {}                # nodes on a visual layer of their own -> that layer
 var _fresh: Array = []            # new meshes whose materials need LIGHT_CODE
@@ -242,26 +244,26 @@ static func _shape(n: OmniLight3D, b: float, d: float, strength := 1.0) -> void:
 
 # ---------------- Building ----------------
 
-func _clear() -> void:
-	for s in _sources:
-		(s["node"] as Node).queue_free()
-	for c in _marks.get_children():
-		c.queue_free()
-	_sources = []
+# Everything the scene says now. What is the same as before stays; what only moved is moved.
+func rebuild() -> void:
+	var all := dirty
+	dirty = false
+	moved = false
 	_t_attach = 0.0  # what they follow is looked up in this same frame
 	_t_dark = 0.0
-
-
-func rebuild() -> void:
-	dirty = false
-	_clear()
+	var had := _sources
+	_sources = []
+	for e in had:
+		_old_sources.get_or_add(e["key"], []).append(e)
+	var marks: Array = _marks.get_children()
+	marks.reverse()
 	for l in view.lights:
 		var lit: bool = int(l.get("off", 0)) == 0 and (float(l.get("e", 100.0)) > 0.0 or int(l["neg"]) == 1)
 		if lit:
 			_add_source(Vector3(l["x"], float(l["y"]) + float(l.get("h", 1.5)), l["z"]), l["b"], l["d"], Color(str(l["c"])), l["neg"], -1, str(l.get("on", "")),
 					0.0, float(l.get("e", 100.0)) / 100.0, int(l.get("sh", 1)) == 1, float(l["y"]))
 		if show_marks:
-			_mark(Vector3(l["x"], float(l["y"]) + 0.3, l["z"]), ("darkness" if l["neg"] else "light") + ("" if lit else " (off)"), Color(0.3, 0.3, 0.4) if l["neg"] else Color(1, 0.85, 0.4))
+			_mark(marks, Vector3(l["x"], float(l["y"]) + 0.3, l["z"]), ("darkness" if l["neg"] else "light") + ("" if lit else " (off)"), Color(0.3, 0.3, 0.4) if l["neg"] else Color(1, 0.85, 0.4))
 	for id in view.props:
 		var o: Dictionary = view.props[id]
 		var li: Array = view.light_of(o["kind"])
@@ -278,10 +280,17 @@ func rebuild() -> void:
 		else:
 			_add_player(s)
 		if show_marks:
-			_mark(Vector3(s["x"], float(s["y"]) + 0.3, s["z"]), "sound: " + str(s["s"]).get_file(), Color(0.5, 0.9, 1))
+			_mark(marks, Vector3(s["x"], float(s["y"]) + 0.3, s["z"]), "sound: " + str(s["s"]).get_file(), Color(0.5, 0.9, 1))
 	for p in old:
 		(p["node"] as Node).queue_free()
-	apply_env()
+	for list in _old_sources.values():
+		for e in list:
+			(e["node"] as Node).queue_free()
+	_old_sources.clear()
+	for m in marks:
+		m.queue_free()
+	if all:
+		apply_env()
 	_follow()
 	_ride()
 	_update_dark()
@@ -291,16 +300,22 @@ func rebuild() -> void:
 # h: the light's height in the object that gives it (prop >= 0), at size 1.
 # strength: 1 = normal brightness; shadow: objects and characters may cast shadows in it.
 func _add_source(at: Vector3, b: float, d: float, c: Color, neg: int, prop: int, attach: String, h := 0.0, strength := 1.0, shadow := true, level := 0.0) -> void:
+	var key := [b, d, c, neg, strength]  # an old one that shines the same way
+	var same: Array = _old_sources.get(key, [])
 	var n: Node3D
-	if neg == 1:
+	if not same.is_empty():
+		var k := same.find_custom(func(e): return e["prop"] == prop and (prop >= 0 or (e["pos"] as Vector3).is_equal_approx(at)))
+		n = same.pop_at(k)["node"]  # (none in its place: the last one)
+	elif neg == 1:
 		n = _new_dark(d)
 	else:
 		n = OmniLight3D.new()
 		n.light_color = c
 		_shape(n, b, d, strength)
 	n.position = at
-	add_child(n)
-	_sources.append({"node": n, "b": b, "d": d, "neg": neg, "prop": prop, "name": attach.to_lower(), "pos": at,
+	if n.get_parent() == null:
+		add_child(n)
+	_sources.append({"key": key, "node": n, "b": b, "d": d, "neg": neg, "prop": prop, "name": attach.to_lower(), "pos": at,
 		"h": h, "holder": null, "person": false, "sh": shadow, "level": level})
 
 
@@ -336,7 +351,16 @@ func _set_muffled(e: Dictionary, on: bool) -> void:
 	p.max_db = maxf(3.0, p.volume_db)  # volumes above 1 are louder close by too
 
 
-func _mark(pos: Vector3, text: String, colour: Color) -> void:
+# old: marks from before, the next one last.
+func _mark(old: Array, pos: Vector3, text: String, colour: Color) -> void:
+	if not old.is_empty():
+		var had: Label3D = old.pop_back()
+		if had.text != text:
+			had.text = text
+		if had.modulate != colour:
+			had.modulate = colour
+		had.position = pos
+		return
 	var l := Label3D.new()
 	l.text = text
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -471,7 +495,7 @@ func _update_dark() -> void:
 
 # True when darkness hides one of two characters from the other (a, b: where their feet are).
 func dark_between(a: Vector3, b: Vector3) -> bool:
-	if dirty:
+	if dirty or moved:
 		rebuild()
 	var up := Vector3(0, view.EYE, 0)
 	return _dark_on(a + up, b + up)
@@ -490,7 +514,7 @@ func _dark_on(a: Vector3, b: Vector3) -> bool:
 
 # 0 dark, 1 dim, 2 bright at p (feet height). In darkness it is dark whatever shines there.
 func light_at(p: Vector3) -> int:
-	if dirty:
+	if dirty or moved:
 		rebuild()
 	var at := p + Vector3(0, 1.0, 0)
 	for n in _dark_volumes():
@@ -526,7 +550,7 @@ func _process(delta: float) -> void:
 		return
 	if not _fresh.is_empty():
 		_light_materials()
-	if dirty:
+	if dirty or moved:
 		rebuild()
 	_t_attach -= delta
 	_t_sound -= delta
