@@ -319,6 +319,7 @@ function install() {
     await keepBack(null);
   };
 
+  const fresh = () => ({ back: [], cur: null, last: "", begun: false, fails: 0, seen: new Set() });
   const remember = () => {
     st.mode = setNow().mode;
     st.paths = tracks().map((m) => plain(m.s));
@@ -330,7 +331,7 @@ function install() {
     if (!war || !world().on || !tracks().length) return finish();
     if (st && st.gone) return;
     if (!st || anew) {
-      st = st || { back: [], cur: null, last: "", begun: false, fails: 0, seen: new Set() };
+      st = st || fresh();
       st.order = fill(true);
       st.fails = 0;
       remember();
@@ -416,9 +417,22 @@ function install() {
       war = on ? { own } : null;
       await steer(!same);
     },
+    // What plays, for a mix that brings it back later. In a fight: the music from before it, and
+    // fight = combat music is on.
+    now: () => {
+      const fight = !!st && !st.gone;
+      const on = sounds().filter((s) => (s.playing && !isCombat(s)) || (fight && st.back.includes(idOf(s))));
+      return { fight, list: on.map((s) => ({ id: idOf(s), s: s.path || "", n: s.name || "", l: layerOf(s), v: Number(s.volume) || 0, loop: !!s.repeat })) };
+    },
     // A scene's mix takes the place of everything that plays. Sounds in both go on.
     // shown = the scene was just shown: combat music goes on, and the mix's music comes after it.
-    mix: async ({ list, fade, shown }) => {
+    // again = combat music also comes back if other music had taken its place in this fight.
+    mix: async ({ list, fade, shown, again }) => {
+      again = !!(again && war && st && st.gone && world().on && tracks().length);
+      if (again) {
+        st = { ...fresh(), begun: true };
+        moving = true; // until its track plays (next)
+      }
       const changes = new Map(), failed = [], battle = shown && st && !st.gone ? st : null, back = [];
       for (const m of list) {
         try {
@@ -437,7 +451,12 @@ function install() {
         battle.back = back;
         await keepBack(back);
       }
-      await write(changes, fade);
+      try {
+        await write(changes, fade);
+        if (again) await steer(true);
+      } finally {
+        moving = false;
+      }
       return failed;
     },
   };
@@ -529,7 +548,7 @@ class Music {
     return /\.(ogg|mp3|wav)$/i.test(a.name) || [...this.all.values()].some((e) => low(e.name) === low(a.name) && (a.list || !e.c) && (!a.list || low(e.list) === low(a.list)));
   }
 
-  // play, stop, set {id}, stopAll, add {path, name, layer, play}, mix {list}, script, combat, fight, list: see f3dMusic above.
+  // play, stop, set {id}, stopAll, add {path, name, layer, play}, now, mix {list}, script, combat, fight, list: see f3dMusic above.
   run(what, arg = {}) {
     return this.foundry(([w, a]) => window.f3dMusic[w](a), [what, arg]);
   }

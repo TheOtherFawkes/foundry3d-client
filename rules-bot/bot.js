@@ -464,7 +464,7 @@ function newState(name) {
     fired: new Set(),       // "triggerId" or "triggerId|entityKey" for ONCE / ONCE EACH
     ran: new Map(),         // trigger id -> { n: how often it went off, who: names (ONCE EACH) }, for the GM's list
     movedFrom: new Map(),   // creature id -> where it stood before scripts moved it { x, z, y, rot }
-    musicBefore: null,      // what played before a script changed the music (Music "mix" list)
+    musicBefore: null,      // what played before a script changed the music: promise of { list, fight } (Music "now")
     movers: new Map(),      // name (lower case) -> token object of the running loop
     moverGen: 0,
     propPos: new Map(),     // object name (lower case) -> [name, x, z, facing] after scripted moves
@@ -4208,11 +4208,12 @@ async function resetTriggers(sc) {
     count(back.length, "creature back in place", "creatures back in place");
   }
 
-  if (sc.musicBefore) {
-    const list = sc.scene?.mix || sc.musicBefore;
-    sc.musicBefore = null;
-    // (shown: the music of a fight that is still on goes on)
-    const failed = await music.run("mix", { list, shown: fights.has(sc.name) }).catch((e) => [e.message]);
+  const before = await sc.musicBefore;
+  sc.musicBefore = null;
+  if (before) {
+    const list = sc.scene?.mix || before.list;
+    // (shown: the music of a fight that is still on goes on, or comes back if a script had replaced it)
+    const failed = await music.run("mix", { list, shown: !!battle, again: before.fight }).catch((e) => [e.message]);
     did.push(failed.length ? "the music only in part (" + failed.join(" ") + ")" : "the music");
   }
   if (isLive(sc.name)) runStarts(sc);
@@ -4401,9 +4402,7 @@ async function runAction(a, ctx) {
       break;
     }
     case "music":
-      if (!sc.musicBefore) {
-        sc.musicBefore = [...music.playing.values()].filter((e) => !e.c).map((e) => ({ id: e.id, s: e.path, n: e.name, l: e.layer, v: e.v, loop: e.loop }));
-      }
+      sc.musicBefore ??= music.run("now").catch(() => null);
       await scriptMusic(a, sc.name);
       break;
     case "weather":
