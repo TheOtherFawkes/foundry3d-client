@@ -907,6 +907,16 @@ Build order (set 2026-12-12; one step per build):
 - `built(sticker)` tells that a mesh is ready; nothing may count on `pieces` right after `add` or `redo`.
 - The cutting rules are unchanged: 320 stickers in a town and a cave came out the same to the last number.
 
+### Smooth mouse while building (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** "Moving items is VERY laggy", "just when I drag, before I release"; moving the mouse with a preview took 2-5 seconds. Rule: a mouse move costs a few ms, however big the scene. Never do anything on a mouse move that looks at the whole scene; no limits on size instead.
+- **Rooms, walls, doors:** `client/room_build.gd` keeps what is built, by wall, floor and roof; `rebuild_rooms()` compares and builds only what changed and what is next to it. Bumpy floors and roofs are made in 8 m tiles. A load still builds everything, in slices. A new thing that is made in `rebuild_rooms` has to be kept there too, or edits leave the old one standing.
+- **Previews** (`brush_marker.gd _once`): what is worked out for a whole room, wall or scene is kept until the scene, the terrain, the level or the mask changes, and isn't drawn again while it is the same object. `areas.gd flood` goes by rows; `Areas.Walls` is kept until a wall changes.
+- **Lights:** `fx.moved` = lights, sounds or shining objects came, went or moved (nodes are kept); `fx.dirty` = also sky, ambient and mist anew. A drag sets only `moved`.
+- **Objects:** `props_moved` counts every move; whoever follows objects can compare it. Attached ones and persistent ids are looked up in an index (`_know_links`); whatever writes `u` or `p` sets `_links_ok = false`. The marks of picked objects are one MultiMesh.
+- Models from 20 000 triangles are made ready for ray tests in the background (`_tri_ahead`).
+- Timings and picks: `tests/mouse_bench.tscn`; partial against full builds: `tests/build_check.tscn` (both with `xvfb-run`, see their headers).
+
 ### Skies, draw distance, landscape on the horizon (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - **Owner's words:** "now that we have an infinite plane we need to build in paralax distance images. Trees, mountains, clouds, etc. These should be as simple as possible and obscured by the draw distance". Players only: the GM's view never fades.

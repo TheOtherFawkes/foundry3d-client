@@ -232,7 +232,7 @@ var _held := {}                   # place in the map -> the tile it holds
 var _stale := {}                  # tile -> true: something there changed
 var _made := {}                   # tile -> msec when it was made
 var _job := {}                    # the tile being made: {k, cells, props: [id, ...], i}
-var _todo: Array = []             # objects whose place isn't known yet
+var _todo := {}                   # objects whose place isn't known yet
 var _spots := {}                  # object id -> {box: AABB, tiles: [...], meshes: [[MeshInstance3D], ...]}
 var _on_tile := {}                # tile -> {object id: true}
 var _sig := 0
@@ -562,7 +562,7 @@ func forget() -> void:
 	_stale.clear()
 	_made.clear()
 	_job = {}
-	_todo = []
+	_todo = {}
 	_spots.clear()
 	_on_tile.clear()
 	_sig = 0
@@ -593,7 +593,9 @@ func _look() -> void:
 	if sig == _sig or (_steady < 2 and _sig != 0):
 		return
 	if _sig == 0:
-		_todo = v.props.keys()
+		_todo = {}
+		for id in v.props:
+			_todo[id] = true
 	_sig = sig
 	for k in _held.values():
 		_stale[k] = true
@@ -607,8 +609,8 @@ func watching() -> bool:
 
 # An object came, moved, changed or went.
 func object_changed(id: int) -> void:
-	if watching() and not id in _todo:
-		_todo.append(id)
+	if watching():
+		_todo[id] = true
 
 
 # Where an object is now: the tiles it touched and touches are made again.
@@ -673,10 +675,12 @@ func _make_map(at: Vector2, reach: float) -> void:
 		return
 	var start := Time.get_ticks_usec()
 	var changed := false
+	for id in _todo.keys():
+		if Time.get_ticks_usec() - start >= BUDGET_USEC:
+			break
+		_todo.erase(id)
+		_place_object(id)
 	while Time.get_ticks_usec() - start < BUDGET_USEC:
-		if not _todo.is_empty():
-			_place_object(_todo.pop_back())
-			continue
 		if _job.is_empty() and not _next_tile(at, reach):
 			break
 		if _work():

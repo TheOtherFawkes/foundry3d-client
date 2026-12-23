@@ -25,8 +25,10 @@ static func seed_of(p: Vector2) -> int:
 # wall), so the bumps of walls meeting at a corner line up.
 # Bumps only grow away from the floor (along na/nb), never into the walkable
 # side; `both` (free-standing walls) thickens both faces a little instead.
+# Returns two surfaces: 0 = the face pushed along the normal, 1 = the other face (so each
+# side can have its own texture). Touches nothing else, so it can run on any thread.
 static func wall(a: Vector2, b: Vector2, height: float, thick: float, amp: float, size: float, seed: int,
-		na := Vector2.ZERO, nb := Vector2.ZERO, both := false) -> ArrayMesh:
+		na := Vector2.ZERO, nb := Vector2.ZERO, both := false) -> Array:
 	var n := noise(seed, size)
 	var length := a.distance_to(b)
 	var dir := (b - a) / maxf(length, 0.001)
@@ -38,92 +40,156 @@ static func wall(a: Vector2, b: Vector2, height: float, thick: float, amp: float
 	# Long or tall walls get coarser bumps rather than huge meshes.
 	var cols := clampi(ceili(length / STEP), 1, 160)
 	var rows := clampi(ceili(height / STEP), 1, 32)
-	# Two surfaces: 0 = the face pushed along the normal, 1 = the other face
-	# (so each side can have its own texture).
-	var mesh := ArrayMesh.new()
-	for face in [1.0, -1.0]:
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var grid: Array = []
+	var surfaces := []
+	var pts := PackedVector2Array()    # along the wall
+	var out := PackedVector2Array()    # the way it is pushed there
+	for c in cols + 1:
+		var t := length * c / cols
+		pts.append(a + dir * t)
+		# Noise is read at the world position and pushed along a
+		# direction blended between the corners, so walls sharing a
+		# corner move it the same way and stay joined.
+		out.append(na.lerp(nb, t / maxf(length, 0.001)).normalized())
+	var bump := PackedFloat32Array()
+	for r in rows + 1:
+		var y := height * r / rows
+		for g in pts:
+			bump.append((n.get_noise_3d(g.x, y, g.y) + 1.0) / 2.0 * amp)
+	for face: float in [1.0, -1.0]:
+		var grid := PackedVector3Array()
+		var i := 0
 		for r in rows + 1:
-			var row: Array = []
 			var y := height * r / rows
 			for c in cols + 1:
-				var t := length * c / cols
-				var g := a + dir * t
-				# Noise is read at the world position and pushed along a
-				# direction blended between the corners, so walls sharing a
-				# corner move it the same way and stay joined.
-				var normal: Vector2 = na.lerp(nb, t / maxf(length, 0.001)).normalized()
-				var bump01 := (n.get_noise_3d(g.x, y, g.y) + 1.0) / 2.0 * amp
 				var off: float
 				if both:
-					off = face * (thick / 2.0 + bump01 * 0.4)
+					off = face * (thick / 2.0 + bump[i] * 0.4)
 				elif face > 0.0:
 					# The far face stays at least amp + thick/2 out, so the floor
 					# reaching under the wall (scene_view _grown) never shows past it.
-					off = amp + thick / 2.0 + bump01 * 0.5
+					off = amp + thick / 2.0 + bump[i] * 0.5
 				else:
 					# The floor side moves outwards by the bump, never closer
 					# than the flat wall.
-					off = bump01 - thick / 2.0
-				var o: Vector2 = g + normal * off
-				row.append(Vector3(o.x, y, o.y))
-			grid.append(row)
+					off = bump[i] - thick / 2.0
+				var o := pts[c] + out[c] * off
+				grid.append(Vector3(o.x, y, o.y))
+				i += 1
+		var verts := PackedVector3Array()
+		var uvs := PackedVector2Array()
 		for r in rows:
 			for c in cols:
-				var p00: Vector3 = grid[r][c]
-				var p01: Vector3 = grid[r][c + 1]
-				var p10: Vector3 = grid[r + 1][c]
-				var p11: Vector3 = grid[r + 1][c + 1]
-				if face > 0.0:
-					_tri(st, p00, p01, p11)
-					_tri(st, p00, p11, p10)
-				else:
-					_tri(st, p00, p11, p01)
-					_tri(st, p00, p10, p11)
+				var k := r * (cols + 1) + c
+				var p00 := grid[k]
+				var p01 := grid[k + 1]
+				var p10 := grid[k + cols + 1]
+				var p11 := grid[k + cols + 2]
+				verts.append_array([p00, p01, p11, p00, p11, p10] if face > 0.0 else [p00, p11, p01, p00, p10, p11])
+		for v in verts:
+			uvs.append(Vector2(v.x, v.z))
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		arrays[Mesh.ARRAY_TEX_UV] = uvs
+		var st := SurfaceTool.new()
+		st.create_from_arrays(arrays)
 		st.generate_normals()
-		st.commit(mesh)
-	return mesh
+		surfaces.append(st.commit_to_arrays())
+	return surfaces
 
 
-static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
-	for v in [a, b, c]:
-		st.set_uv(Vector2(v.x, v.z))
-		st.add_vertex(v)
+# How fine the bumps of a floor are, for rooms of this size together: finer for small ones,
+# coarser for big ones. In steps, so that a room that moves doesn't change it all the time.
+static func step_for(size: float) -> float:
+	var raw := maxf(STEP * 2.0, sqrt(size / 2800.0))
+	return STEP * 2.0 * pow(2.0, floorf(log(raw / (STEP * 2.0)) / log(2.0) * 2.0 + 0.001) / 2.0)
 
 
-# Ground triangles (three points each) made finer, then lifted by noise.
-# down = true for a ceiling (bumps hang down from y).
-static func surface(tris: PackedVector2Array, y: float, amp: float, size: float, seed: int, down: bool, both: bool) -> ArrayMesh:
-	var n := noise(seed + 101, size)
-	# Finer for small rooms, coarser for big ones.
-	var total := 0.0
-	for i in range(0, tris.size() - 2, 3):
-		total += absf((tris[i + 1] - tris[i]).cross(tris[i + 2] - tris[i])) / 2.0
-	var step := maxf(STEP * 2.0, sqrt(total / 2800.0))
-	var fine := PackedVector2Array()
-	for i in range(0, tris.size() - 2, 3):
-		_split(tris[i], tris[i + 1], tris[i + 2], fine, step)
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var sides := [true, false] if both else [not down]
-	for up in sides:
-		st.set_smooth_group(0 if up else 1)  # each side is lit on its own
-		for i in range(0, fine.size() - 2, 3):
-			var pts: Array = []
-			for k in 3:
-				var q := fine[i + k]
-				var h := (n.get_noise_2d(q.x, q.y) + 1.0) / 2.0 * amp
-				pts.append(Vector3(q.x, y - h if down else y + h, q.y))
-			# Godot draws clockwise faces; on the map counter-clockwise faces down.
-			var ccw := (fine[i + 1] - fine[i]).cross(fine[i + 2] - fine[i]) > 0.0
-			if ccw == up:
-				_tri(st, pts[0], pts[1], pts[2])
+# A piece of a rough floor or ceiling. Its slopes come from the noise itself, so that the
+# pieces beside each other are lit alike where they meet.
+const Self := preload("res://bumpy.gd")  # (an inner class doesn't see these functions)
+
+
+class Patch:
+	var n: FastNoiseLite
+	var amp := 0.0
+	var step := 0.5
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var index := PackedInt32Array()
+
+	func _init(seed: int, high: float, size: float, fine: float) -> void:
+		n = Self.noise(seed + 101, size)
+		amp = high
+		step = fine
+
+	# Ground triangles (three points each) made finer, then lifted by noise.
+	# down = true for a ceiling (bumps hang down from y).
+	func bumpy(tris: PackedVector2Array, y: float, down: bool, both: bool) -> void:
+		var fine := PackedVector2Array()
+		for i in range(0, tris.size() - 2, 3):
+			Self._split(tris[i], tris[i + 1], tris[i + 2], fine, step)
+		var at := {}
+		var first := verts.size()
+		var order := PackedInt32Array()
+		var k := amp / 2.0 * (-1.0 if down else 1.0)
+		for q in fine:
+			var i = at.get(q)
+			if i == null:
+				i = verts.size()
+				at[q] = i
+				verts.append(Vector3(q.x, y + (n.get_noise_2d(q.x, q.y) + 1.0) * k, q.y))
+				normals.append(Vector3((n.get_noise_2d(q.x - 0.1, q.y) - n.get_noise_2d(q.x + 0.1, q.y)) * k, 0.2,
+						(n.get_noise_2d(q.x, q.y - 0.1) - n.get_noise_2d(q.x, q.y + 0.1)) * k).normalized())
+				uvs.append(q)
+			order.append(i)
+		var count := verts.size() - first
+		var sides := [true, false] if both else [not down]
+		if both or down:
+			var from := verts.size()
+			if both:
+				verts.append_array(verts.slice(first))
+				uvs.append_array(uvs.slice(first))
+				normals.append_array(normals.slice(first))
 			else:
-				_tri(st, pts[0], pts[2], pts[1])
-	st.generate_normals()
-	return st.commit()
+				from = first
+			for i in range(from, from + count):
+				normals[i] = -normals[i]
+		for up in sides:
+			var more := count if both and not up else 0
+			for i in range(0, fine.size() - 2, 3):
+				# Godot draws clockwise faces; on the map counter-clockwise faces down.
+				var ccw := (fine[i + 1] - fine[i]).cross(fine[i + 2] - fine[i]) > 0.0
+				index.append(order[i] + more)
+				index.append(order[i + (1 if ccw == up else 2)] + more)
+				index.append(order[i + (2 if ccw == up else 1)] + more)
+
+	func flat(tris: PackedVector2Array, y: float, both: bool) -> void:
+		for up in [true, false] if both else [true]:
+			for i in range(0, tris.size() - 2, 3):
+				var ccw := (tris[i + 1] - tris[i]).cross(tris[i + 2] - tris[i]) > 0.0
+				for k in [0, 1, 2] if ccw == up else [0, 2, 1]:
+					var q := tris[i + k]
+					index.append(verts.size())
+					verts.append(Vector3(q.x, y, q.y))
+					normals.append(Vector3.UP if up else Vector3.DOWN)
+					uvs.append(q)
+
+	# What was gathered, as one surface ([] = nothing); the next one starts empty.
+	func surface() -> Array:
+		var arrays := []
+		if not index.is_empty():
+			arrays.resize(Mesh.ARRAY_MAX)
+			arrays[Mesh.ARRAY_VERTEX] = verts
+			arrays[Mesh.ARRAY_NORMAL] = normals
+			arrays[Mesh.ARRAY_TEX_UV] = uvs
+			arrays[Mesh.ARRAY_INDEX] = index
+		verts = PackedVector3Array()
+		normals = PackedVector3Array()
+		uvs = PackedVector2Array()
+		index = PackedInt32Array()
+		return arrays
 
 
 # Halves the longest edge until none is longer than step. Neighbours halve the edge

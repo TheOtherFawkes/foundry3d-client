@@ -121,8 +121,17 @@ func _is_selected(r: Dictionary) -> bool:
 
 # The object at a screen point, or -1. direct: exactly under the mouse. The surface switch never counts here.
 func prop_at(screen: Vector2, direct := false) -> int:
+	if direct:
+		var from: Vector3 = dm.camera.project_ray_origin(screen)
+		var found: Array = []
+		_find_meshes(screen, from, dm.camera.project_ray_normal(screen), found, {}, true)
+		found.sort_custom(func(a, b): return a["d"] < b["d"])
+		for e in found:
+			if e["r"]["t"] == "prop" and not _behind(from, e):
+				return int(e["r"]["i"])
+		return -1
 	for e in _find(screen, false, false)["seen"]:
-		if e["r"]["t"] == "prop" and (not direct or e["gap"] <= 0.0):
+		if e["r"]["t"] == "prop":
 			return int(e["r"]["i"])
 	return -1
 
@@ -254,7 +263,10 @@ func _root_of(n: Node) -> Array:
 	var id := n.get_instance_id()
 	var r: Dictionary = _roots.get(id, {})
 	if not _roots.has(id) or not _still(r, n):
-		_roots.clear()
+		# Those that are nothing stay known, or two of them would undo each other's place here.
+		for k in _roots.keys():
+			if not _roots[k].is_empty() or not is_instance_id_valid(k):
+				_roots.erase(k)
 		for k in view.props:
 			_note(view.props[k], {"t": "prop", "i": k})
 		for k in view.effects:
@@ -350,19 +362,25 @@ func _behind(from: Vector3, e: Dictionary) -> bool:
 
 # ---------------- Things ----------------
 
-func _find_meshes(screen: Vector2, from: Vector3, dir: Vector3, found: Array, rest: Dictionary) -> void:
+func _find_meshes(screen: Vector2, from: Vector3, dir: Vector3, found: Array, rest: Dictionary, direct := false) -> void:
 	var things := {}  # root -> [entry, meshes, particles?]
-	for n in _near_nodes(screen, from, dir):
+	var doors := {}   # key -> number
+	# direct: only objects exactly under the mouse.
+	for n in _nodes_of(RenderingServer.instances_cull_ray(from, from + dir * float(dm.camera.far), view.get_world_3d().scenario)) if direct else _near_nodes(screen, from, dir):
 		if n.has_meta("sticker"):
 			continue  # stickers.gd finds these itself (hits)
 		var door := _leaf_door(n)
 		var root: Node = n
 		var r := {}
 		if door != "":
+			if direct:
+				continue
 			root = view._door_nodes[door]
-			for i in view.doors.size():
-				if view.door_key(i) == door:
-					r = {"t": "door", "i": i}
+			if doors.is_empty():
+				for i in view.doors.size():
+					doors[view.door_key(i)] = i
+			if doors.has(door):
+				r = {"t": "door", "i": doors[door]}
 		else:
 			var x := _root_of(n)
 			root = x[0]

@@ -57,17 +57,6 @@ static func _overlap(a: PackedVector2Array, b: PackedVector2Array) -> bool:
 	return not Geometry2D.intersect_polygons(a, b).is_empty()
 
 
-# Overlapping, or sharing an edge (rooms drawn side by side join up).
-static func _touch(a: PackedVector2Array, b: PackedVector2Array) -> bool:
-	if _overlap(a, b):
-		return true
-	var outers := 0
-	for piece in Geometry2D.merge_polygons(a, b):
-		if not Geometry2D.is_polygon_clockwise(piece):
-			outers += 1
-	return outers == 1
-
-
 # Adds a hole to a list, merging it with any hole it overlaps.
 static func _add_hole(holes: Array, h: PackedVector2Array) -> void:
 	var cur := _ccw(h)
@@ -90,39 +79,68 @@ static func _add_hole(holes: Array, h: PackedVector2Array) -> void:
 static func merge(rooms: Array) -> Array:
 	var shapes: Array = []
 	for ri in rooms.size():
-		var room: Dictionary = rooms[ri]
-		var p := _ccw(room["pts"])
-		if p.size() < 3 or area(p) < 0.05:
-			continue
-		if room.get("cut", false):
-			shapes = _cut(shapes, p)
-		else:
-			shapes = _add(shapes, p, ri)
+		shapes = fold(shapes, rooms[ri], ri)
 	return shapes
+
+
+# One more room. The shapes before stay as they are (those it doesn't touch are passed on).
+# at = the last room that made a shape what it is; the shapes are in this order.
+static func fold(shapes: Array, room: Dictionary, ri: int) -> Array:
+	var p := _ccw(room["pts"])
+	if p.size() < 3 or area(p) < 0.05:
+		return shapes
+	return _cut(shapes, p) if room.get("cut", false) else _add(shapes, p, ri)
+
+
+static func _box(s: Dictionary) -> Rect2:
+	if not s.has("bb"):
+		s["bb"] = _bbox(s["outer"])
+	return s["bb"]
+
+
+static func _bbox(p: PackedVector2Array) -> Rect2:
+	var r := Rect2(p[0], Vector2.ZERO)
+	for q in p:
+		r = r.expand(q)
+	return r
 
 
 static func _add(shapes: Array, p: PackedVector2Array, ri: int) -> Array:
 	var cur := p
+	var bb := _bbox(p)
 	var first := ri
+	var at := ri
 	var holes: Array = []
 	var out: Array = []
 	var absorbed: Array = []
 	for s in shapes:
-		if not _touch(s["outer"], cur):
+		if not _box(s).grow(0.01).intersects(bb, true):
+			out.append(s)
+			continue
+		var merged := Geometry2D.merge_polygons(s["outer"], cur)
+		# Overlapping, or sharing an edge (rooms drawn side by side join up).
+		var outers := merged.filter(func(q): return not Geometry2D.is_polygon_clockwise(q))
+		if outers.size() != 1 and not _overlap(s["outer"], cur):
 			out.append(s)
 			continue
 		absorbed.append(s)
 		first = mini(first, int(s["room"]))
+		at = maxi(at, int(s["at"]))
 		for h in s["holes"]:
 			holes.append([h, s])  # with the shape it came from
 		var biggest := PackedVector2Array()
-		for piece in Geometry2D.merge_polygons(s["outer"], cur):
+		if outers.size() == 1:
+			biggest = outers[0]
+		else:
+			for piece in outers:
+				if area(piece) > area(biggest):
+					biggest = piece
+		for piece in merged:
 			if Geometry2D.is_polygon_clockwise(piece):
 				holes.append([piece, null])  # the merge closed a ring
-			elif area(piece) > area(biggest):
-				biggest = piece
 		if biggest.size() >= 3:
 			cur = biggest
+			bb = bb.merge(_box(s))
 	# The new room fills whatever part of the old holes it covers; a shape
 	# that sits wholly inside a hole stays its own island.
 	var left: Array = []
@@ -131,7 +149,7 @@ static func _add(shapes: Array, p: PackedVector2Array, ri: int) -> Array:
 		var pieces: Array = [_ccw(entry[0])]
 		var clippers: Array = [{"outer": p, "holes": [], "room": ri}]
 		for a in absorbed:
-			if a != entry[1]:  # a shape's own outline holds its own holes
+			if not is_same(a, entry[1]):  # a shape's own outline holds its own holes
 				clippers.append(a)
 		for c in clippers:
 			var next: Array = []
@@ -143,7 +161,7 @@ static func _add(shapes: Array, p: PackedVector2Array, ri: int) -> Array:
 						inside = true
 				if inside:
 					# c lies inside this hole: an island (keep the hole whole).
-					if not islands.has(c):
+					if not islands.any(func(o): return is_same(o, c)):
 						islands.append(c)
 					next.append(piece)
 				else:
@@ -154,15 +172,15 @@ static func _add(shapes: Array, p: PackedVector2Array, ri: int) -> Array:
 			if area(piece) >= 0.01:
 				_add_hole(left, piece)
 	for c in islands:
-		out.append(c)
-	out.append({"outer": cur, "holes": left, "room": first})
+		out.append({"outer": c["outer"], "holes": c["holes"], "room": c["room"], "at": maxi(ri, c["at"])})
+	out.append({"outer": cur, "holes": left, "room": first, "at": at})
 	return out
 
 
 static func _cut(shapes: Array, c: PackedVector2Array) -> Array:
 	var out: Array = []
 	for s in shapes:
-		if not _overlap(s["outer"], c):
+		if not _box(s).intersects(_bbox(c), true) or not _overlap(s["outer"], c):
 			out.append(s)
 			continue
 		var outers: Array = []
@@ -181,7 +199,7 @@ static func _cut(shapes: Array, c: PackedVector2Array) -> Array:
 					for part in Geometry2D.intersect_polygons(hc, o):
 						if not Geometry2D.is_polygon_clockwise(part):
 							_add_hole(holes, part)
-			out.append({"outer": o, "holes": holes, "room": s["room"]})
+			out.append({"outer": o, "holes": holes, "room": s["room"], "at": s["at"]})
 	return out
 
 

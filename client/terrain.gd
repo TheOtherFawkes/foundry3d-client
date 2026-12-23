@@ -605,36 +605,35 @@ static func skirt(ring: PackedVector2Array, out_d: float, top_y: float, bottom: 
 		if not Geometry2D.is_polygon_clockwise(piece):
 			outer = piece
 			break
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var count := 0
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	if Geometry2D.is_polygon_clockwise(outer):
+		outer = outer.duplicate()
+		outer.reverse()
 	for k in outer.size():
 		var a := outer[k]
 		var b := outer[(k + 1) % outer.size()]
 		var d := b - a
 		if d.length() < 0.001:
 			continue
-		var n2 := Vector2(d.y, -d.x).normalized()
-		if Geometry2D.is_point_in_polygon((a + b) / 2.0 + n2 * 0.01, outer):
-			n2 = -n2
-		var n := Vector3(n2.x, 0.0, n2.y)
+		var n := Vector3(d.y, 0.0, -d.x).normalized()
+		# (Godot's front: corners clockwise as seen from it.)
 		var p0 := Vector3(a.x, top_y, a.y)
-		var p1 := Vector3(b.x, top_y, b.y)
 		var p2 := Vector3(b.x, bottom, b.y)
-		var p3 := Vector3(a.x, bottom, a.y)
-		_face(st, p0, p1, p2, n)
-		_face(st, p0, p2, p3, n)
-		count += 2
-	return st.commit() if count > 0 else ArrayMesh.new()
-
-
-# One triangle facing n (Godot's front: corners clockwise as seen from it).
-static func _face(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, n: Vector3) -> void:
-	var order := [a, c, b] if (b - a).cross(c - a).dot(n) > 0.0 else [a, b, c]
-	st.set_normal(n)
-	for q in order:
-		st.set_uv(Vector2(q.x + q.z, -q.y))
-		st.add_vertex(q)
+		verts.append_array([p0, p2, Vector3(b.x, top_y, b.y), p0, Vector3(a.x, bottom, a.y), p2])
+		normals.append_array([n, n, n, n, n, n])
+	for q in verts:
+		uvs.append(Vector2(q.x + q.z, -q.y))
+	var mesh := ArrayMesh.new()
+	if not verts.is_empty():
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		arrays[Mesh.ARRAY_NORMAL] = normals
+		arrays[Mesh.ARRAY_TEX_UV] = uvs
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
 
 
 func _at(i: int, j: int) -> float:

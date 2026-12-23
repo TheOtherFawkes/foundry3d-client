@@ -145,6 +145,11 @@ there. "Target" notes below say where a job moves a part.
   the mouse and checks what lies where, undo, saving, players and older scenes.
   `client/tests/terrain_bench.tscn`: how long shaping and painting take (`--soft`: with soft edges).
   `client/tests/soft_check.tscn`: the same kind of check for soft edges and masks.
+- `client/room_build.gd` (`view.built`): remembers what is built of rooms, walls, doors, roofs
+  and their floors, so that an edit builds only what is next to it anew (`scene_view.gd rebuild_rooms`).
+  `client/tests/build_check.tscn`: many random changes, compared with the same scene built from nothing.
+- `client/tests/mouse_bench.tscn`: how long a mouse move takes with every tool and drag, in a
+  big town, dungeon or cave; `--picks=<file>`: what the mouse is on, to compare two versions.
 - `client/tests/generator_check.tscn`: the Generator's groups, that old settings make the same
   map as before, saving, presets and placing a building.
 - `client/asset_upload.gd`: the "From my computer..." uploads of pictures and
