@@ -1,0 +1,7 @@
+{
+  "broken": { "1": "out", "2": "out", "3": "up", "4": "dead" },
+  "title": "YOU DIED",
+  "out": "You are down. When you have hit points again, you get up.",
+  "dead": "You are dead.",
+  "after": "new"
+}

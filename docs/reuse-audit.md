@@ -203,3 +203,8 @@ For the implementing instance. These briefs only find and check; no code was cha
 - **Foundry** draws weather as a flat layer and leaves it out where the GM marks a region with "Suppress Weather"; FXMaster works alike. Here the roofs are known, so nothing has to be marked. <https://foundryvtt.com/api/v13/classes/foundry.data.regionBehaviors.SuppressWeatherRegionBehaviorType.html>
 - **NIMBLUX Lite rain** (MIT, by gennai): works in Compatibility, without particle nodes. Its shaders for drops and splashes are reused in `client/scene_weather.gd` (licence text there). It knows no roofs and has no snow, so both are added. <https://github.com/kai777123/godot-4-free-rain-vfx>
 - Sound: "Rain (loopable)" by Ylmir (CC0). Snowflake: Kenney's Particle Pack (CC0). <https://opengameart.org/content/rain-loopable> <https://opengameart.org/content/particle-pack-80-sprites>
+
+## Player death screen (checked 2026-12-23)
+
+- **Moving when unseen:** no ready openly licensed Godot piece was found. Godot's own `VisibleOnScreenNotifier3D` works from a box, sees through walls and answers a frame late, so `client/death_scene.gd` asks the camera's frustum and our own line of sight instead.
+- **Reaper models:** ready-made ones exist ("Free Grimm Reaper" on 413games.itch.io, CC BY 4.0; others on Sketchfab behind a sign-in). Not downloaded. The game's CC0 KayKit skeletons with Quaternius' CC0 scythe match the other characters and bring the animations.

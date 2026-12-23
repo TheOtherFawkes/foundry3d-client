@@ -24,6 +24,7 @@ const SheetImport := preload("res://sheet_import.gd")
 const CharCreator := preload("res://char_creator.gd")
 const Reach := preload("res://reach.gd")
 const RollPrompt := preload("res://roll_prompt.gd")
+const DeathScene := preload("res://death_scene.gd")
 const CustomModels := preload("res://custom_models.gd")
 const AssetCache := preload("res://asset_cache.gd")
 const STALL_SHOWN := 5.0              # Downloads panel: seconds without data before it says Stalled
@@ -86,6 +87,8 @@ var sheet_import               # "Import sheet..." on the sheet (sheet_import.gd
 var char_creator               # "Characters..." in the Character panel (char_creator.gd)
 var chars_button: Button
 var roll_prompt                # rolls the rules ask somebody for, and everyone's latest rolls (roll_prompt.gd)
+var death                      # our character is down: the view from above, the reaper, YOU DIED (death_scene.gd)
+var here_ms := 0               # when we came into the character we are in
 var models                     # imported, auto-rigged character models (custom_models.gd)
 var assets                     # asset library files from Foundry (asset_cache.gd)
 var scene_wait := ""           # the scene waiting for its library files, if any
@@ -314,6 +317,9 @@ func _ready() -> void:
 	char_creator.send = _send
 	char_creator.play = _go_into
 	add_child(char_creator)
+	death = DeathScene.new()
+	death.main = self
+	add_child(death)
 	roll_prompt = RollPrompt.new()
 	roll_prompt.send = _send
 	roll_prompt.is_gm = func(): return is_dm
@@ -511,6 +517,10 @@ func _on_setting_changed(key: String) -> void:
 
 
 func _update_camera() -> void:
+	if death != null and death.active():
+		death.place_camera(camera)
+		view.fx.set_eyes(camera.position)
+		return
 	var eye := token.position + Vector3(0, EYE_HEIGHT, 0)
 	if my_shadow != null and my_shadow.model != null:
 		# The shadow stands on the ground; the body we see hangs from the camera.
@@ -977,6 +987,7 @@ func _leave_game(message: String) -> void:
 	dm.deactivate()
 	mix_player.set_list([])
 	roll_prompt.reset()
+	death.reset()
 	party.waiting = false
 	party.show_list([])
 	panels.set_wanted("player.party", false)
@@ -1017,6 +1028,10 @@ func _leave_game(message: String) -> void:
 # The player's own screen: character panel, sheet and hotbar, first-person camera.
 # Used when a player joins, and when the GM plays a token ("Play as").
 func _setup_player(c: Dictionary, pos: Dictionary, hotbar: String, light) -> void:
+	if death.active():
+		char_creator.close()
+	death.reset()  # the rules bot says it again if this one is down
+	here_ms = Time.get_ticks_msec()
 	var a: Dictionary = c.get("abilities", {})
 	info_label.text = "%s   HP %d/%d\nSTR %+d  AGI %+d  PRE %+d  TOU %+d" % [
 		c.get("name", "?"), int(c.get("hp", 0)), int(c.get("maxHp", 0)),
@@ -1315,6 +1330,14 @@ func _on_module_message(msg: Dictionary) -> void:
 		"playing":
 			if joined and not is_dm:
 				_on_playing(msg)
+		"fallen":
+			# How it stands with the character we are in: down, or (null) up.
+			if joined and not is_dm and str(msg.get("as", "")) == (possess_id if possessing else ""):
+				var fresh := load_state == "" and Time.get_ticks_msec() - here_ms > 3000
+				if fresh and not death.active():
+					_send_path(true)
+				death.set_down(msg.get("down"), fresh)
+				_update_camera()
 		"npc-created", "enemy-placed", "char-owners":
 			if is_dm:
 				dm.on_message(msg)
@@ -1637,6 +1660,7 @@ func _update_others(players: Array) -> void:
 		seen[id] = true
 		var target := Vector3(float(p.get("x", 0.0)), float(p.get("y", 0.0)), float(p.get("z", 0.0)))
 		var plt = p.get("lt")
+		var new_here := not others.has(id)
 		if not others.has(id):
 			var node := Avatar.new()
 			var char_name := str(p.get("name", ""))
@@ -1661,6 +1685,8 @@ func _update_others(players: Array) -> void:
 				o["yaw_from"] = NAN  # face the way the correction slides them
 				o["yaw_to"] = NAN
 		others[id]["away"] = bool(p.get("away", false))
+		others[id]["down"] = str(p.get("down", ""))
+		(others[id]["node"] as Avatar).set_dead(others[id]["down"] != "", new_here)
 		others[id]["extra"] = bool(p.get("extra", false))
 		others[id]["name"] = str(p.get("name", ""))
 		_label_player(id)
@@ -1740,7 +1766,7 @@ func _play_other(o: Dictionary, delta: float) -> void:
 # while we play (the character editor shows its preview instead), built from our
 # look or the possessed character's, walking as we walk.
 func _update_my_body(delta: float) -> void:
-	var on := joined and _playing() and not look_editor.is_open()
+	var on: bool = joined and _playing() and not look_editor.is_open() and not death.active()
 	var src: Avatar = null
 	var key := ""
 	if on:
@@ -1758,13 +1784,7 @@ func _update_my_body(delta: float) -> void:
 	if on and key != my_body_key:
 		my_body_key = key
 		for b in [my_body, my_shadow]:
-			b.scale = Vector3.ONE if src == null else src.scale
-			if src == null:
-				b.apply_look(my_look if not my_look.is_empty() else Avatar.default_look(token_label.text))
-			elif src.last_look is Dictionary:
-				b.apply_look(src.last_look)
-			else:
-				b.use_fixed_model(Avatar.model_for_enemy(str(enemies[possess_id]["kind"]), str(enemies[possess_id]["model"])))
+			_dress(b, src)
 		my_acts = src.acts if src != null else 0
 		cam_lag = 0.0
 		var ek := Eyes.key_of(my_shadow.model)
@@ -1797,6 +1817,28 @@ func _update_my_body(delta: float) -> void:
 	for b in [my_body, my_shadow]:
 		b.set_motion(speed, backwards, delta)
 	_update_camera()
+
+
+# b looks like src, whom we play (null: like ourselves).
+func _dress(b: Avatar, src: Avatar) -> void:
+	b.scale = Vector3.ONE if src == null else src.scale
+	if src == null:
+		b.apply_look(my_look if not my_look.is_empty() else Avatar.default_look(token_label.text))
+	elif src.last_look is Dictionary:
+		b.apply_look(src.last_look)
+	else:
+		b.use_fixed_model(Avatar.model_for_enemy(str(enemies[possess_id]["kind"]), str(enemies[possess_id]["model"])))
+
+
+# The same for the body on the ground (death_scene.gd). False: whom we play isn't in the scene yet.
+func dress_like_me(b: Avatar) -> bool:
+	var src: Avatar = null
+	if possessing:
+		src = _body_of({"id": possess_id} if possess_enemy else {"userId": possess_owner})
+		if src == null or src.model == null:
+			return false
+	_dress(b, src)
+	return true
 
 
 # A one-off animation (attack, hit) on our own body and its shadow.
@@ -1859,6 +1901,16 @@ func _process(delta: float) -> void:
 	if look_editor.is_open():
 		_update_preview(delta)
 		return  # no walking while dressing up
+	if death.active():
+		# Our character is down: no walking, the view floats above the body.
+		sample_timer = 0.0
+		send_timer = 0.0
+		reach_ring.visible = false
+		reach_label.visible = false
+		if move_ring != null:
+			move_ring.visible = false
+		death.update(delta)
+		return
 	if InputActions.is_typing(self):
 		# Writing a macro: W, A, S, D are letters. Nothing to record meanwhile.
 		sample_timer = 0.0
@@ -2731,7 +2783,8 @@ func _label_enemy(en: Dictionary) -> void:
 func _label_player(id: String) -> void:
 	var label: Label3D = others[id]["node"].label
 	var mine := _playing() and my_targets.has("p:" + id)
-	label.text = ("> %s <" if mine else "%s") % str(others[id]["name"]) + ("\n(disconnected)" if bool(others[id].get("away", false)) else "")
+	label.text = ("> %s <" if mine else "%s") % str(others[id]["name"]) + ("\n(disconnected)" if bool(others[id].get("away", false)) else "") \
+			+ ("\n(dead)" if str(others[id].get("down", "")) == "dead" else "\n(down)" if str(others[id].get("down", "")) != "" else "")
 	label.modulate = Color(0.3, 0.9, 1.0) if mine else Color.WHITE
 
 
@@ -3630,6 +3683,10 @@ func _look_input(event: InputEvent) -> bool:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var sens: float = MOUSE_SENS * float(settings.value("mouse_sens"))
 		var dy: float = -event.relative.y if bool(settings.value("invert_y")) else event.relative.y
+		if death.active():
+			death.look(-event.relative.x * sens, -dy * sens)
+			_update_camera()
+			return true
 		token.rotation.y = wrapf(token.rotation.y - event.relative.x * sens, -PI, PI)
 		look_pitch = clampf(look_pitch - dy * sens, -PITCH_LIMIT, PITCH_LIMIT)
 		_update_camera()
@@ -3642,7 +3699,7 @@ func _look_input(event: InputEvent) -> bool:
 func _update_mouse_capture() -> void:
 	var want: bool = joined and _playing() and look_mode and load_state == "" and not look_editor.is_open() and not sheet.is_open() and not _warning_open() \
 			and not macro_editor.is_open() and not sheet_import.is_open() and not panels.menu.visible \
-			and not char_creator.is_open() and not dm.prompt_open() \
+			and not char_creator.is_open() and not dm.prompt_open() and not death.wants_mouse() \
 			and get_window().has_focus()
 	if InputActions.is_typing(self):
 		want = false
@@ -3650,4 +3707,4 @@ func _update_mouse_capture() -> void:
 	if Input.mouse_mode != mode:
 		Input.mouse_mode = mode
 	if crosshair != null:
-		crosshair.visible = want
+		crosshair.visible = want and not death.active()

@@ -39,6 +39,7 @@ Updates never touch that folder. Changes count from the next start of the bot.
       use({ attacker, itemId, sight, place }) { ... },
       hurt({ actor, before, hp }) { ... },
       lowestHp({ actor }) { ... },
+      fallen({ actor }) { ... },
       testPenalty({ actor, ability, place }) { ... },
       async rest({ actor, length, food, infected }) { ... },
       async omens({ actor }) { ... },
@@ -147,6 +148,24 @@ Foundry system rolls itself, the same is in `light.place` of the `foundry3d.ligh
 **hurt** is told when a player's character lost hit points in another way (a trap, the
 sheet). It returns null, `{ flow: state }` for a flow to start or `{ shows }`.
 **lowestHp** is how far hit points may go down (0 when left out).
+
+### Down and dead
+
+**fallen** says whether somebody is down now. It is asked once a second, for whoever is in the
+scene, and must answer at once (no `await`). It returns null (up), or
+
+    { state: "out" | "dead", title, text, after }
+
+Everyone sees the body on the ground. The player who is in it looks down on it from above, and a
+reaper watches. `"out"` = unconscious or dying: the reaper waits. `"dead"` after that: it comes for
+them the next time they look at it. `"dead"` straight away: it comes at once. Then the screen goes
+black with `title`. `text` is the line under it, and at the bottom of the view from above. `after` is
+what happens then: `"new"` opens the window for a new character, `""` only offers it. Back to null
+(healed) puts the player back on their feet at any moment. A dead character's turns in a fight are
+passed over. Without this rule nobody falls.
+
+For Mörk Borg `data/death.json` holds the texts, `after`, and what each number of the Broken table
+means (`"out"`, `"dead"`, anything else = gets up at 0 HP, such as a haemorrhage). Below 0 HP is dead.
 
 Mörk Borg's Omens are in `data/omens.json`: what each use is called, when it is offered
 (`"before"` and/or `"after"` the roll), its numbers, and `"on": false` to leave one out.

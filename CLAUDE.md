@@ -471,6 +471,14 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Rules modules get `place` in `attack`, `use` and `testPenalty` (`systems/README.md`); the core gives weather no effect.
 - Sound: bus Weather (low-pass) into Ambient. The setting `show_gm_fog` is now `show_gm_weather`.
 
+### Player death screen (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- `client/death_scene.gd` (`main.death`) takes over the camera while the player's own character is down; stages "out", "dead", "rush", "black", "after" (dead, looking on). `client/reaper_model.gd` puts the reaper together from KayKit pieces and `client/models/reaper/Scythe.obj`. The GM in Play as doesn't get it.
+- The reaper stands still while any of it could be on screen (`_on_screen`, on the safe side) unless walls hide all of it (`_hidden`). It comes when looked at anew after death, when stared at for 5 s, or after 25 s unseen; 4 s after being killed outright.
+- The module's rule `fallen` (`systems/README.md`, "Down and dead") says who is down; it is asked once a second and has to answer at once. Mörk Borg: `data/death.json`; below 0 HP is dead, at exactly 0 the Broken roll decides (actor flag `foundry3d.broken`), until then unconscious.
+- Messages: `fallen {as, down: null or {state, title, text, after, seen}}` only to the player in that character; `positions` players carry `down`; client `death-seen` (actor flag `foundry3d.deathSeen`, so a rejoin goes straight to the black screen).
+- Dead characters' turns in a fight are passed over.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

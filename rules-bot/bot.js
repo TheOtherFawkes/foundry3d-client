@@ -1288,6 +1288,7 @@ async function joinPlayer(from, replyType) {
   if (giveBack(from)) played = true;
   zoneUpdate(stateNow(j.scene), playerKey(from), j.position ? j.position.x : 0, j.position ? j.position.z : 0, null);
   console.log("Player joined as " + j.character.name);
+  fallenSent.delete(from);
   send({ to: from, type: replyType, character: j.character, position: j.position, fallbacks: start.fallbacks,
     vision: j.vision || null, light: j.light || null, rot: j.rot });
   // Everyone sees how the newcomer looks; the newcomer gets everyone else's looks.
@@ -1508,8 +1509,32 @@ async function playCharacter(from, want, near = null) {
   return entry;
 }
 
+// ---------- Down and dead ----------
+// The game system's rules say who is (rule "fallen"). Everyone sees the body on the ground; the
+// player who is in that character gets what their screen needs for the rest (message "fallen").
+
+const fallenSent = new Map(); // user id -> what their client was last told, as text
+const readFallen = (list) => (list.length && gameSystem.can.includes("fallen") ? foundry(F.fallen, { sceneId: syncSceneId, list }) : Promise.resolve(list.map(() => null)));
+
+// Reads who is down and tells the players. Returns Map: key in `sessions` -> its state.
+async function refreshFallen() {
+  const list = [...sessions].map(([key, s]) => ({ key, actorId: s.actorId, id: s.tokenId, user: playerIn(key, "") }));
+  for (const [u, p] of possessed) if (p.enemy && !dms.has(u)) list.push({ key: "", actorId: p.actorId, tokenId: p.tokenId, id: p.tokenId, user: u });
+  const states = await readFallen(list.map(({ actorId, tokenId }) => ({ actorId, tokenId })));
+  list.forEach(({ id, user }, i) => {
+    const as = possessed.get(user)?.tokenId || "";
+    if (!user || (as || sessions.get(user)?.tokenId) !== id) return; // they went into another one meanwhile
+    const text = JSON.stringify([id, states[i]]);
+    if ((fallenSent.get(user) ?? JSON.stringify([id, null])) === text) return;
+    fallenSent.set(user, text);
+    send({ to: user, type: "fallen", as, down: states[i] });
+  });
+  return new Map(list.map(({ key }, i) => [key, states[i]?.state || ""]));
+}
+
 // Who a player is in now, for their client.
 function tellPlaying(userId, reason) {
+  fallenSent.delete(userId);
   const p = possessed.get(userId);
   const s = p || sessions.get(userId);
   if (!s) return;
@@ -2106,6 +2131,12 @@ async function handle(from, msg) {
         });
         eyeLock = run.catch(() => {});
         await run;
+        break;
+      }
+      case "death-seen": {
+        // They saw the end of this character: joining again goes straight to what follows.
+        const s = actingSession(from);
+        if (s) await foundry(F.deathSeen, { ...actorRef(s), sceneId: syncSceneId });
         break;
       }
       case "sheet-get": {
@@ -3439,7 +3470,11 @@ async function beginTurn(turn) {
     turn.turnId = ++lastTurnId;
     const [userId, s] = sessionByToken(st.current.tokenId);
     let skip = false;
-    if (userId && s.scene === turn.scene) {
+    if (userId && s.scene === turn.scene && (await readFallen([{ actorId: s.actorId }]))[0]?.state === "dead") {
+      skip = true;
+      turn.player = null;
+      turn.enemy = null;
+    } else if (userId && s.scene === turn.scene) {
       await flushMoves();
       const start = (await foundry(F.tokenPosition, { sceneId: s.sceneId, tokenId: s.tokenId })) || { x: 0, z: 0 };
       const snap = await foundry(F.actorSnapshot, { actorId: s.actorId });
@@ -4297,13 +4332,14 @@ async function broadcastPositions() {
   try {
     // One list for each scene that players are on or a GM looks at.
     const list = [...sessions.entries()].map(([userId, s]) => ({ userId, tokenId: s.tokenId, scene: s.scene }));
+    const down = await refreshFallen().catch((e) => (console.warn("Could not read who is down: " + e.message), new Map()));
     const views = [...dms.values()].map((d) => d.view).filter(Boolean);
     for (const scene of new Set([shownName(), ...list.map((s) => s.scene), ...views])) {
       const tokens = list.filter((s) => s.scene === scene);
       const r = await foundry(F.getPositions, { sceneId: syncSceneId, tokens, sceneTag: scene });
       const msg = { type: "positions", players: r.players.map((p) => {
         const s = sessions.get(p.userId);
-        return { ...p, away: !!s && isAway(p.userId) && (!s.extra || s.players.size > 0), extra: !!s?.extra, rot: s?.rot };
+        return { ...p, away: !!s && isAway(p.userId) && (!s.extra || s.players.size > 0), extra: !!s?.extra, rot: s?.rot, down: down.get(p.userId) || "" };
       }), enemies: r.enemies, scene, playersScene: shownName() };
       if (tokens.length || scene === shownName()) send({ to: "all", ...msg });
       else for (const [gm, d] of dms) if (d.view === scene) send({ to: gm, ...msg });

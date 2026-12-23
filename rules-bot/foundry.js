@@ -312,6 +312,24 @@ async function toggleTorch({ sceneId, tokenId, torch }) {
   return [r2(next.bright), r2(Math.max(next.bright, next.dim)), String(next.color || "#ffcc88").slice(1).toLowerCase(), negative];
 }
 
+// Who of these is down, by the game system's rules: [{ actorId } or { tokenId } (a creature)] ->
+// [null or { state: "out" | "dead", title, text, after, seen }]. seen: its player saw the end already.
+async function fallen({ sceneId, list }) {
+  const rule = globalThis.foundry3dRules?.fallen;
+  return Promise.all(list.map(async ({ actorId, tokenId }) => {
+    const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
+    const r = actor && rule ? await rule({ actor }) : null;
+    const seen = !!actor?.getFlag("foundry3d", "deathSeen");
+    if (seen && r?.state !== "dead") await actor.unsetFlag("foundry3d", "deathSeen").catch(() => {});
+    return r && { state: r.state, title: String(r.title || ""), text: String(r.text || ""), after: String(r.after || ""), seen };
+  }));
+}
+
+async function deathSeen({ sceneId, actorId, tokenId }) {
+  const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
+  await actor?.setFlag("foundry3d", "deathSeen", true);
+}
+
 async function hideToken({ sceneId, tokenId }) {
   const token = game.scenes.get(sceneId)?.tokens.get(tokenId);
   if (token) await token.update({ hidden: true, "flags.foundry3d.player": null });
@@ -1740,7 +1758,8 @@ async function charCreate({ userId, name, type, choice, rules, npc, attitude, as
 async function parties({ sceneId, sceneTag, rules }) {
   const r = { ...(rules?.default || {}), ...(rules?.[game.system.id] || {}) };
   const own = (doc, user) => Number(doc?.ownership?.[user.id] ?? -1);
-  const dead = (a) => Number(a?.system?.hp?.max ?? 0) > 0 && Number(a?.system?.hp?.value ?? 0) <= 0;
+  const rule = globalThis.foundry3dRules?.fallen;
+  const dead = (a) => (a && rule ? rule({ actor: a })?.state === "dead" : Number(a?.system?.hp?.max ?? 0) > 0 && Number(a?.system?.hp?.value ?? 0) <= 0);
   const flag = (a, k) => a.getFlag("foundry3d", k);
   const actors = game.actors.filter((a) => a.type === (r.playerType || "character") && !flag(a, "npc") && !flag(a, "enemyType") && !flag(a, "sourceId"));
   const tokens = (game.scenes.get(sceneId)?.tokens || []).filter((t) => t.flags?.foundry3d?.enemy && !t.hidden && t.actor && (t.flags.foundry3d.scene || "") === sceneTag);
@@ -1828,6 +1847,8 @@ module.exports = {
   abilities,
   enemyRanges,
   hurt,
+  fallen,
+  deathSeen,
   combatStart,
   combatPartyRoll,
   combatRoll,

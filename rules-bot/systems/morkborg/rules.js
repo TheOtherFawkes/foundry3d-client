@@ -530,14 +530,15 @@ module.exports = (data) => {
     // Exactly 0 HP. The table and its text are the Foundry system's.
     async brokenAsk(x, c) {
       if (c === "roll") return "brokenRoll";
+      await setFate(x.target, null); // what an earlier roll said no longer counts
       return ask(x, "target", `${t("MB.Broken")}!`, "You are at 0 HP.", [{ id: "roll", label: `Roll: ${t("MB.Broken")}` }]);
     },
     async brokenRoll(x) {
       const { s, target } = x;
-      const m = await load("actor/broken.js");
-      const r = await alone(() => card(target, () => m.rollBroken(), "Foundry's Broken table wasn't found."));
+      const r = await rollBroken(target);
       s.rolled = true;
       s.text = r.text;
+      s.fate = r.fate;
       x.say("target", `${x.names.target}: ${r.text}`, false);
       return "brokenAfter";
     },
@@ -547,10 +548,27 @@ module.exports = (data) => {
         return "brokenRoll";
       }
       const omens = c === "keep" ? [] : omenChoices(x.target, "after", [["reroll", "Roll on the table again"]]);
-      if (!omens.length) return "end";
+      if (!omens.length) {
+        await setFate(x.target, x.s.fate);
+        return "end";
+      }
       return ask(x, "target", t("MB.Broken"), x.s.text, [{ id: "keep", label: "Accept" }, ...omens]);
     },
   };
+
+  // ---- Down and dead (data/death.json) ----
+  // The system's Broken table, and what the number means for the character: "out", "dead" or "" (gets up).
+  async function rollBroken(actor) {
+    const m = await load("actor/broken.js");
+    const r = await alone(() => globalThis.foundry3dCards(actor, () => m.rollBroken()));
+    const total = r.messages.flatMap((c) => c.rolls || [])[0]?.total;
+    return { text: r.text || "Foundry's Broken table wasn't found.", fate: String(data.death.broken?.[total] ?? "out") };
+  }
+  // Kept on the character: what its Broken roll said, for as long as it is at 0 HP. null = not rolled yet.
+  async function setFate(actor, fate) {
+    if (fate !== null) await actor.setFlag("foundry3d", "broken", fate);
+    else if (actor.getFlag("foundry3d", "broken") !== undefined) await actor.unsetFlag("foundry3d", "broken");
+  }
 
   function powerTest(x) {
     return test(x, x.attacker, "power", "presence", data.rules.powerDR, [], null);
@@ -686,6 +704,21 @@ module.exports = (data) => {
       return { shows: [{ who: "target", text: `${actor.name} is dead (${hp} HP).`, good: false }] };
     },
 
+    // Whether somebody is down (README, "Down and dead"). Below 0 HP a character is dead; at exactly 0 the
+    // Broken roll decides, and until it is made they are out.
+    fallen({ actor }) {
+      const { value, max } = hpOf(actor);
+      if (!(max > 0)) return null; // a sheet that isn't filled in yet
+      const fate = isCharacter(actor) ? actor.getFlag("foundry3d", "broken") : undefined;
+      if (value > 0) {
+        if (fate !== undefined) setFate(actor, null).catch(() => {});
+        return null;
+      }
+      const state = !isCharacter(actor) || value < 0 ? "dead" : String(fate ?? "out");
+      if (state !== "out" && state !== "dead") return null;
+      return { state, title: data.death.title, text: data.death[state], after: data.death.after };
+    },
+
     // Characters can go below 0 HP: that is death, exactly 0 is Broken.
     lowestHp: ({ actor }) => (isCharacter(actor) ? -Infinity : 0),
 
@@ -727,8 +760,9 @@ module.exports = (data) => {
     },
 
     async broken({ actor }) {
-      const m = await load("actor/broken.js");
-      return card(actor, () => m.rollBroken(), "Foundry's Broken table wasn't found.");
+      const r = await rollBroken(actor);
+      if (isCharacter(actor) && hpOf(actor).value === 0) await setFate(actor, r.fate);
+      return { text: r.text };
     },
 
     async getBetter({ actor }) {
