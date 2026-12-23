@@ -457,6 +457,7 @@ function newState(name) {
     spawn: null,            // where players start: [x, z, level], or null
     lighting: false,        // the scene uses lighting (else everything counts as bright)
     props: [],              // its objects (names for MOVE / PATROL)
+    acts: new Map(),        // "p:<user>" / "e:<token>" -> the animation it goes on with until told to stop
     worldProps: [],         // objects that scripts placed (PLACE), until it is shown anew
     spawned: 0,             // enemies SPAWNed by scripts
     logic: { triggers: [], checkpoints: new Map() }, // runtime form of its triggers and checkpoints
@@ -855,6 +856,11 @@ function cleanLook(look) {
   // An imported, auto-rigged model (client/custom_models.gd): file id = 16 hex digits.
   if (typeof look.model === "string" && /^[0-9a-f]{16}$/.test(look.model)) out.model = look.model;
   if (look.flat) out.flat = 1; // one flat picture, its actor's avatar (client/flat_figure.gd)
+  if (isObjectKind(look.obj)) out.obj = look.obj; // an object instead of a body
+  // How a body without a skeleton stands and gets along (client/character_parts.gd clean checks the values).
+  for (const k of ["turn", "tip", "lift"]) if (Number(look[k])) out[k] = Math.round(clamp(look[k], -360, 360) * 100) / 100;
+  if (typeof look.walk === "string" && /^[a-z]{1,20}$/.test(look.walk)) out.walk = look.walk;
+  if (look.whole) out.whole = 1;
   out.size = Math.round(clamp(look.size, 0.01, Infinity) * 100) / 100;
   out.width = Math.round(clamp(look.width, 0.01, Infinity) * 100) / 100;
   // Height 1-100 (50 = normal); also kept in actor flag foundry3d.height (foundry.js setLook).
@@ -868,7 +874,7 @@ const artOf = async (actorId) => (await foundry(F.artPaths, { list: [{ actorId }
 
 // Eye heights clicked on 3D models (client/eyes.gd): model key -> height in the model's
 // own units. One list for all worlds, next to the imported models in Foundry's data folder.
-const EYE_KEY = /^(part|model|base|face|flat):/; // any name: it is only a key inside eyes.json, never a file path
+const EYE_KEY = /^(part|model|base|face|flat|obj):/; // any name: it is only a key inside eyes.json, never a file path
 let eyeHeights = null; // Promise of the list, read once
 let eyeLock = Promise.resolve(); // changes are saved one at a time
 function eyesOf() {
@@ -1188,6 +1194,7 @@ async function removeEnemies(ids, sceneName) {
     for (const k of [...sc.zones.keys()]) {
       if (k.startsWith("e:") && gone(k.slice(2), sc.name)) sc.zones.delete(k);
     }
+    for (const k of [...sc.acts.keys()]) if (k.startsWith("e:") && gone(k.slice(2), sc.name)) sc.acts.delete(k);
   }
   await foundry(F.enemyDelete, { sceneId: syncSceneId, ids, sceneTag: sceneName });
   for (const [gm, p] of [...possessed]) {
@@ -1220,7 +1227,14 @@ function cleanRef(r) {
 
 // A 3D model id for an enemy (client/avatar.gd MODEL_CHOICES); unknown ids fall back in the client.
 function cleanModel(m) {
-  return typeof m === "string" && /^[a-z0-9_-]{1,30}$/.test(m) ? m : "";
+  return typeof m === "string" && (/^[a-z0-9_-]{1,30}$/.test(m) || isObjectKind(m)) ? m : "";
+}
+
+// An object as a body (client/object_figure.gd): one of the library, an imported model or a
+// built-in object. The client knows which there are.
+function isObjectKind(m) {
+  return typeof m === "string" && !m.includes("..") && (/^asset:(bundled|external)\/[A-Za-z0-9_.\/-]{1,200}\.(gltf|glb|obj|fbx)$/i.test(m)
+    || /^model:[0-9a-f]{16}$/.test(m) || /^[a-z0-9_]{1,30}$/.test(m));
 }
 
 function cleanText(t, max, multiline) {
@@ -3003,6 +3017,15 @@ async function handle(from, msg) {
         send({ to: from, type: "macro-list", macros, example: Mac.EXAMPLE, saved: msg.delete ? "" : m.id, deleted: !!msg.delete, errors });
         break;
       }
+      case "act": { // the GM's Animate menu
+        requireDm(from);
+        const move = String(msg.act || "");
+        if (!/^[a-z]{0,20}$/.test(move)) throw new Error("There is no such animation.");
+        const who = (Array.isArray(msg.who) ? msg.who : []).map((w) => (w?.userId ? { userId: String(w.userId) } : { id: String(w?.id || "") }))
+          .filter((w) => w.userId || w.id);
+        act(stateNow(sceneOf(msg)), who, move, 0, !!msg.keep && move !== "");
+        break;
+      }
       case "macro-run": {
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
@@ -3019,7 +3042,7 @@ async function handle(from, msg) {
         const abilities = await foundry(F.actorAbilities, { ...actorRef(s), place });
         const run = `${from}-${Date.now()}`;
         const r = await Mac.runMacro(p.prog, abilities, (count, sides) => foundry(F.rollDice, { count, sides, run }),
-          (a) => scriptMusic(a, s.scene), place);
+          (a) => a.op === "act" ? act(sc, [s.enemy ? { id: s.tokenId } : { userId: s.ownerId || from }], a.act, a.seconds, false) : scriptMusic(a, s.scene), place);
         if (!r.lines.length && !r.details.length) break; // it only played something
         await withDice(F.macroChat, { ...actorRef(s), title: `${s.character.name}: ${m.name}`, what: m.name, lines: r.lines, details: r.details, run });
         tellHidden(from);
@@ -3047,7 +3070,7 @@ async function handle(from, msg) {
         // An imported character model (rigged GLB) arrives in 30 KB pieces; it is
         // saved in Foundry's data folder (foundry3d-models/<id>.glb), where every
         // client downloads it from. id = first 16 hex digits of its SHA-256.
-        const s = sessions.get(from);
+        const s = sessions.get(from) || dms.get(from); // (a GM: for a creature)
         if (!s) throw new Error("Join first.");
         const total = Math.round(Number(msg.total));
         const index = Math.round(Number(msg.index));
@@ -3071,7 +3094,7 @@ async function handle(from, msg) {
         if (hash !== id) throw new Error("The model arrived damaged. Try saving again.");
         if (buffer.toString("latin1", 0, 4) !== "glTF") throw new Error("That isn't a GLB model.");
         await foundry(F.saveModel, { id, base64: buffer.toString("base64") });
-        console.log(`${s.character.name} shared an imported model (${id}, ${Math.round(buffer.length / 1024)} KB)`);
+        console.log(`${s.character?.name || "The GM"} shared an imported model (${id}, ${Math.round(buffer.length / 1024)} KB)`);
         send({ to: from, type: "model-saved", id });
         break;
       }
@@ -4207,6 +4230,7 @@ async function resetTriggers(sc) {
   applyScene(sc, sc.scene); // the locks as they are saved
   count(sc.stickerShown.size, "sticker", "stickers");
   sc.stickerShown.clear();
+  sc.acts.clear();
   if (sc.weather) did.push("the weather");
   sc.weather = null;
   count(sc.worldProps.length + sc.propPos.size, "object", "objects");
@@ -4406,6 +4430,19 @@ const chat = (text) =>
   foundry(({ text }) => ChatMessage.create({ content: `<p>${text}</p>` }), { text }).catch(() => {});
 const escapeHtml = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+// Characters and creatures do one of the moves every body can (client/whole_moves.gd); "" = stop.
+// keep: they go on until told to stop, for those who come later too.
+function act(sc, who, move, seconds, keep) {
+  if (!who.length) return;
+  for (const w of who) {
+    const key = w.userId ? "p:" + w.userId : "e:" + w.id;
+    if (keep) sc.acts.set(key, move);
+    else if (move === "") sc.acts.delete(key);
+  }
+  if (!keep) send({ to: "all", type: "act", scene: sc.name, who, act: move, s: seconds || 0 });
+  if (keep || move === "") broadcastPositions();
+}
+
 async function runAction(a, ctx) {
   const who = ctx.who;
   const sc = ctx.sc;
@@ -4509,6 +4546,17 @@ async function runAction(a, ctx) {
       }
       ctx.x = c.x;
       ctx.z = c.z;
+      break;
+    }
+    case "act": {
+      // As with TURNS: "Goblin" is every one of them, "Goblin 2" only that one.
+      const name = (a.name || "").toLowerCase();
+      const is = (n) => [n.toLowerCase(), n.toLowerCase().replace(/ \d+$/, "")].includes(name);
+      const list = !a.name ? [who.kind === "player" ? { userId: who.userId } : { id: who.id }].filter((w) => w.userId || w.id)
+        : [...sessions].filter(([, s]) => s.scene === sc.name && is(String(s.character.name))).map(([userId]) => ({ userId }))
+          .concat((await shownEnemies(sc.name)).filter((e) => is(String(e.name))).map((e) => ({ id: e.id })));
+      if (!list.length) throw new Error(a.name ? `nobody here is called "${a.name}".` : 'nobody set this off: write a name, ACT "Name" talk.');
+      act(sc, list, a.act, a.seconds, a.keep);
       break;
     }
     case "say":
@@ -4828,8 +4876,8 @@ async function broadcastPositions() {
       const r = await foundry(F.getPositions, { sceneId: syncSceneId, tokens, sceneTag: scene });
       const msg = { type: "positions", players: r.players.map((p) => {
         const s = sessions.get(p.userId);
-        return { ...p, away: !!s && isAway(p.userId) && (!s.extra || s.players.size > 0), extra: !!s?.extra, rot: s?.rot, down: down.get(p.userId) || "" };
-      }), enemies: r.enemies, scene, playersScene: shownName() };
+        return { ...p, away: !!s && isAway(p.userId) && (!s.extra || s.players.size > 0), extra: !!s?.extra, rot: s?.rot, down: down.get(p.userId) || "", ac: states.get(scene)?.acts.get("p:" + p.userId) };
+      }), enemies: r.enemies.map((e) => ({ ...e, ac: states.get(scene)?.acts.get("e:" + e.id) })), scene, playersScene: shownName() };
       if (tokens.length || scene === shownName()) send({ to: "all", ...msg });
       else for (const [gm, d] of dms) if (d.view === scene) send({ to: gm, ...msg });
     }

@@ -228,6 +228,8 @@ func look_files(look) -> Array:
 	if look is Dictionary and look.has("base"):
 		for path in Modular.look_files(look):
 			_with_deps(key_of(str(path)), out)
+	if look is Dictionary and Models.is_kind(look.get("obj")):
+		_with_deps(Models.kind_key(look["obj"]), out)
 	return out.keys()
 
 

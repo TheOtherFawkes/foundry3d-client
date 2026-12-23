@@ -8,6 +8,7 @@ extends RefCounted
 # knows a game system.
 
 const Avatar := preload("res://avatar.gd")
+const Content := preload("res://dm_content.gd")
 
 var send: Callable             # set by dm_mode
 var scene_state: Callable      # set by dm_mode: () -> {"name", "shown"} of the edited scene
@@ -53,9 +54,15 @@ func build(parent: Node) -> void:
 	_attitude.add_item("Attitude: Friendly")
 	_attitude.add_item("Attitude: Neutral")
 	_attitude.add_item("Attitude: Enemy")
-	_model = _option(box)
-	for id in Avatar.MODEL_CHOICES:
-		_model.add_item("Model: " + str(Avatar.MODEL_CHOICES[id][0]))
+	var model_row := HBoxContainer.new()
+	box.add_child(model_row)
+	_label(model_row, "Model")
+	_model = _option(model_row)
+	_model.fit_to_longest_item = false
+	_model.clip_text = true
+	_model.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	Content.fill_models(_model)
+	Content.add_object_choice(model_row, _model)
 	# Adventurers suit townsfolk better than skeletons: preselect the first one.
 	var ids: Array = Avatar.MODEL_CHOICES.keys()
 	for i in ids.size():
@@ -120,9 +127,8 @@ func on_message(msg: Dictionary) -> void:
 			var it = msg.get("item", {})
 			if not (it is Dictionary) or not _waiting:
 				return
-			var ids: Array = Avatar.MODEL_CHOICES.keys()
 			armed = {"ref": {"src": "world", "id": str(it.get("id", ""))}, "name": str(it.get("name", "")),
-					"model": ids[clampi(_model.selected, 0, ids.size() - 1)], "dress": _dress.button_pressed}
+					"model": str(_model.get_item_metadata(maxi(_model.selected, 0))), "dress": _dress.button_pressed}
 			_name.text = ""
 			close()
 
@@ -137,8 +143,8 @@ func on_error(text: String) -> void:
 func place_message(p: Vector3, rot: float, level: float) -> Dictionary:
 	var a := armed
 	armed = {}
-	return {"type": "enemy-place", "npc": true, "enemies": [{"ref": a["ref"], "model": a["model"],
-			"x": roundi(p.x), "z": roundi(p.z), "rot": rot, "y": level}]}
+	return {"type": "enemy-place", "npc": true, "enemies": [Content.with_model({"ref": a["ref"],
+			"x": roundi(p.x), "z": roundi(p.z), "rot": rot, "y": level}, a["model"])]}
 
 
 func _update_button() -> void:

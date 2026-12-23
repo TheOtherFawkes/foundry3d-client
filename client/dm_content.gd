@@ -9,6 +9,7 @@ extends RefCounted
 
 const Avatar := preload("res://avatar.gd")
 const Props := preload("res://props.gd")
+const ObjectPicker := preload("res://object_picker.gd")
 const LOOKS := ["chest", "crate", "barrel", "coffin", "altar", "table", "rock"]
 const SOURCES := [["Everything", "all"], ["Built-in", "kinds"], ["World", "world"], ["Compendiums", "packs"]]
 
@@ -133,10 +134,10 @@ func build_creature_tool(box: VBoxContainer) -> void:
 	_model.tooltip_text = "What it looks like: a 3D model, or the flat picture of its Foundry avatar. The usual one: a built-in kind's own; the first skeleton for the others."
 	_model.add_item("The usual one")
 	_model.set_item_metadata(0, "")
-	for id in Avatar.MODEL_CHOICES:
-		_model.add_item(str(Avatar.MODEL_CHOICES[id][0]))
-		_model.set_item_metadata(_model.item_count - 1, id)
-	_row(box, "Model").add_child(_model)
+	fill_models(_model)
+	var model_row := _row(box, "Model")
+	model_row.add_child(_model)
+	add_object_choice(model_row, _model)
 	_attitude = OptionButton.new()
 	_attitude.focus_mode = Control.FOCUS_NONE
 	for a in ["Enemy", "Neutral", "Friendly"]:
@@ -149,6 +150,43 @@ func build_creature_tool(box: VBoxContainer) -> void:
 	_dress.focus_mode = Control.FOCUS_NONE
 	box.add_child(_dress)
 	_show_picks()
+
+
+# The figures that come with the game, in a list of models (dm_npc.gd too).
+static func fill_models(list: OptionButton) -> void:
+	for id in Avatar.MODEL_CHOICES:
+		list.add_item(str(Avatar.MODEL_CHOICES[id][0]))
+		list.set_item_metadata(list.item_count - 1, id)
+
+
+# "Any object...": every object there is, as one more entry of that list.
+static func add_object_choice(row: Control, list: OptionButton) -> void:
+	var b := Button.new()
+	b.text = "Any object..."
+	b.focus_mode = Control.FOCUS_NONE
+	b.tooltip_text = "Any object or animal of the Library as the creature's body. It walks, attacks, gets hit and dies like the others. Wrong size, or facing the wrong way? Dress it after placing (Body tab): the next ones start out the same."
+	row.add_child(b)
+	var picker := ObjectPicker.new()
+	b.add_child(picker)
+	b.pressed.connect(func(): picker.open(b, str(list.get_item_metadata(maxi(list.selected, 0))), func(kind: String):
+		var at := -1
+		for i in list.item_count:
+			if str(list.get_item_metadata(i)) == kind:
+				at = i
+		if at < 0:
+			list.add_item(Avatar.ObjectFigure.label(kind))
+			at = list.item_count - 1
+			list.set_item_metadata(at, kind)
+		list.select(at)))
+
+
+# The model as enemy-place takes it: an object comes with the look it was made to fit with.
+static func with_model(entry: Dictionary, model: String) -> Dictionary:
+	if model != "":
+		entry["model"] = model
+	if Avatar.ObjectFigure.is_object(model) and not Avatar.MODEL_CHOICES.has(model):
+		entry["look"] = Avatar.ObjectFigure.look_for(model)
+	return entry
 
 
 # The Item tool's settings.
@@ -331,9 +369,7 @@ func creature() -> Dictionary:
 		out["ref"] = {"src": e["src"], "id": e["id"]}
 		if model == "":
 			model = str(Avatar.MODEL_CHOICES.keys()[0])
-	if model != "":
-		out["model"] = model
-	return out
+	return with_model(out, model)
 
 
 func dress() -> bool:

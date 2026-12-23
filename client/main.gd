@@ -163,7 +163,7 @@ const FOR_BODY := ["move", "use", "door-use", "loot-take", "attack", "roll", "sh
 	"macro-list", "macro-save", "macro-run", "turn-end", "turn-reset", "import-apply", "import-undo"]
 const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
-	"trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]
+	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]
 var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
 var load_step := ""
 var load_id := 0                   # every load, and every new try, gets a new number: older ones stop
@@ -263,6 +263,7 @@ func _ready() -> void:
 	_build_world()
 	_build_ui()
 	view = SceneView.new()
+	Avatar.ObjectFigure.material_for = view.material_for
 	view.env = world_environment
 	view.sun = sun_light
 	add_child(view)
@@ -359,10 +360,11 @@ func _ready() -> void:
 			_save_npc_look(l)
 			return
 		look_saving = true
+		Avatar.ObjectFigure.remember(l)
 		if possessing:
 			look_saving = false
 			call_deferred("_close_look_editor")  # Play as: no answer comes to us; the character changes for everyone
-		var model := str(l.get("model", ""))
+		var model := _model_file(l)
 		if model == "":
 			_send({"type": "look-set", "look": l})
 		else:
@@ -1333,6 +1335,9 @@ func _on_module_message(msg: Dictionary) -> void:
 		"attack-result":
 			if joined:
 				_on_attack_result(msg)
+		"act":
+			if joined:
+				_on_act(msg)
 		"hp-changed":
 			if joined:
 				_on_hp_changed(msg)
@@ -1606,6 +1611,8 @@ func _update_others(players: Array) -> void:
 		var id := str(p.get("userId", ""))
 		if id != "" and _playing() and id == (possess_owner if possessing else link.user_id):
 			view.fx.set_carried("me", token, p.get("lt"))  # our own light, also when it was set in Foundry
+		if id != "" and id == link.user_id and not possessing:
+			my_shadow.keep_action(str(p.get("ac", "")))
 		if id == "" or (id == link.user_id and not possessing):
 			continue  # (in another of our characters we see the one we joined with)
 		seen[id] = true
@@ -1638,6 +1645,7 @@ func _update_others(players: Array) -> void:
 		others[id]["away"] = bool(p.get("away", false))
 		others[id]["down"] = str(p.get("down", ""))
 		(others[id]["node"] as Avatar).set_dead(others[id]["down"] != "", new_here)
+		(others[id]["node"] as Avatar).keep_action(str(p.get("ac", "")))
 		others[id]["extra"] = bool(p.get("extra", false))
 		others[id]["name"] = str(p.get("name", ""))
 		_label_player(id)
@@ -1750,8 +1758,9 @@ func _update_my_body(delta: float) -> void:
 		# Play as: the hidden character's attacks, hits and death show on our own body too.
 		if src.acts != my_acts:
 			my_acts = src.acts
-			if src.acting:
-				_play_mine(src.current)
+			_play_mine(src.last_act)
+		for b in [my_body, my_shadow]:
+			b.keep_action(src.kept)
 		if src.dead != my_shadow.dead:
 			var stood: float = my_shadow.eye_height()
 			my_body.set_dead(src.dead, false)
@@ -2620,6 +2629,7 @@ func _update_enemies(list: Array) -> void:
 				look_requests[id] = true
 				en["want_lk"] = lk
 		en["height"] = int(e.get("h", 50))
+		(en["node"] as Avatar).keep_action(str(e.get("ac", "")))
 		(en["node"] as Node3D).scale = Vector3.ONE * Avatar.height_scale(en["height"])
 		en["dead"] = dead
 		_label_enemy(en)
@@ -2725,6 +2735,8 @@ func _edit_npc_look(ids: Array) -> void:
 
 func _npc_look(id: String) -> Dictionary:
 	var en: Dictionary = enemies[id]
+	if str(en.get("lk", "")) == "" and Avatar.ObjectFigure.is_object(en["model"]):
+		return Avatar.ObjectFigure.look_for(en["model"])
 	return enemy_looks[id]["look"] if str(en.get("lk", "")) != "" and enemy_looks.has(id) else Avatar.default_look(str(en.get("name", "")))
 
 
@@ -2736,8 +2748,10 @@ func _npc_version(id: String, l: Dictionary) -> Dictionary:
 	var out := l.duplicate(true)
 	if id != npc_edit[0]:
 		out = Avatar.Parts.clean(_npc_look(id))
-		for k in ["flat", "size", "width", "height"]:
-			out[k] = l[k]
+		out.erase("obj")
+		for k in ["flat", "size", "width", "height", "lift", "walk"]:
+			if l.has(k):
+				out[k] = l[k]
 	out["art"] = str(arts.get(id, ""))
 	return out
 
@@ -2749,8 +2763,9 @@ func _save_npc_look(l: Dictionary) -> void:
 	var tell := func():
 		for id in list:
 			_send({"type": "enemy-look", "id": id, "look": list[id]})
-	var model := str(l.get("model", ""))
-	if model == "" or l.has("flat"):
+	Avatar.ObjectFigure.remember(l)  # the next creature that looks like this starts out so
+	var model := _model_file(l)
+	if model == "":
 		tell.call()
 	else:
 		models.upload(model, tell)
@@ -2762,6 +2777,13 @@ func _save_npc_look(l: Dictionary) -> void:
 			(enemies[id]["node"] as Avatar).apply_look(list[id])
 			enemies[id]["lk"] = "(saving)"  # the next positions bring the new key; then it is fetched
 			enemy_looks[id] = {"lk": "(saving)", "look": list[id]}  # meanwhile reopening or Duplicate use the new look
+
+
+# The imported model a look uses, or "".
+func _model_file(l: Dictionary) -> String:
+	if l.has("obj"):
+		return str(l["obj"]).trim_prefix("model:") if Avatar.ObjectFigure.Models.is_import(l["obj"]) else ""
+	return "" if l.has("flat") else str(l.get("model", ""))
 
 
 # Closes the editor without saving: they look as before.
@@ -3104,6 +3126,12 @@ func _char_at(screen: Vector2) -> String:
 			all["p:" + id] = others[id]["node"]
 	for key in all:
 		var feet: Vector3 = (all[key] as Node3D).position
+		if (all[key] as Avatar).is_object():
+			var depth_o := camera.global_position.distance_to(feet)
+			if depth_o < best_depth and _on_box(all[key], screen):
+				best_depth = depth_o
+				best = key
+			continue
 		var pic = (all[key] as Avatar).model
 		pic = pic if pic is Avatar.Flat else null
 		var head := feet + Vector3(0, 1.0 if pic == null else Avatar.Flat.TOP * pic.global_basis.get_scale().y, 0)
@@ -3119,6 +3147,19 @@ func _char_at(screen: Vector2) -> String:
 			best_depth = depth
 			best = key
 	return best
+
+
+# Whether this point of the screen is on a character that looks like an object.
+func _on_box(a: Avatar, screen: Vector2) -> bool:
+	var box := a.body_box()
+	var r := Rect2()
+	for i in 8:
+		var p: Vector3 = a.pivot.global_transform * box.get_endpoint(i)
+		if camera.is_position_behind(p):
+			return false
+		var q := camera.unproject_position(p)
+		r = Rect2(q, Vector2.ZERO) if i == 0 else r.expand(q)
+	return r.grow(6.0).has_point(screen)
 
 
 # A target key as the rules bot takes it.
@@ -3347,6 +3388,19 @@ func _act(node, mine: bool, anim: String) -> void:
 		node.play_action(anim)
 	elif mine:
 		_play_mine(anim)
+
+
+# Somebody talks, waves, dances ... (whole_moves.gd MOVES), told by the GM or a script; "" = stops.
+func _on_act(msg: Dictionary) -> void:
+	for w in msg.get("who", []):
+		if not w is Dictionary:
+			continue
+		var node := _body_of(w)
+		for a in [node] if node != null else [my_body, my_shadow] if _is_me(w) else []:
+			if str(msg.get("act", "")) == "":
+				a.stop_action()
+			else:
+				a.play_action(str(msg["act"]), float(msg.get("s", 0.0)))
 
 
 # A number that rises and fades above a character.

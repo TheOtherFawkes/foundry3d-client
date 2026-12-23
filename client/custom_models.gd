@@ -11,11 +11,16 @@ extends Node
 # A look that uses a model has "model": "<id>"; the head/body/arms/legs parts are
 # then ignored, the hat, back and hand items still hang on the model's bones.
 
+#
+# A model can also be kept as it is, without a rig: an animal, a thing, or one with its
+# own skeleton and animations (look key "obj": "model:<id>", object_figure.gd).
+
 signal model_ready(id: String)       # a model became available (rig and mesh)
 signal import_done(result: Dictionary)   # {ok, id, info} or {ok: false, error}
 signal upload_status(text: String)
 
 const AutoRig := preload("res://auto_rig.gd")
+const Models := preload("res://models.gd")
 const FOLDER := "foundry3d-models"
 const CACHE_DIR := "user://models"
 const MAX_BYTES := 8 * 1024 * 1024   # the bot refuses bigger files too
@@ -86,6 +91,17 @@ static func get_rigged(id: String) -> Dictionary:
 	return {}
 
 
+# Whether the file of a model used as it is is here (if not, a download starts).
+static func has_file(id: String) -> bool:
+	if not is_valid_id(id):
+		return false
+	if FileAccess.file_exists(CACHE_DIR.path_join(id + ".glb")):
+		return true
+	if instance != null:
+		instance._download(id)
+	return false
+
+
 # Keeps a freshly made model (in memory and on disk). Returns its id.
 static func add_local(glb: PackedByteArray) -> String:
 	var id := id_for(glb)
@@ -117,11 +133,44 @@ func import_file(path: String, options := {}) -> bool:
 
 
 func _import_job(path: String, options: Dictionary) -> void:
-	var r := AutoRig.rig_file(path, options)
+	var r := _as_it_is(path) if options.get("as_is", false) else AutoRig.rig_file(path, options)
 	if r.has("scene"):
 		(r["scene"] as Node).free()
 		r.erase("scene")
 	_finish_import.call_deferred(r)
+
+
+# The file as a GLB, nothing changed in it.
+static func _as_it_is(path: String) -> Dictionary:
+	var glb := FileAccess.get_file_as_bytes(path)
+	if not path.get_extension().to_lower() in ["glb", "vrm"]:
+		var scene: Node3D = Models._read(path) if path.get_extension().to_lower() != "stl" else _stl_scene(glb)
+		if scene == null:
+			return {"ok": false, "error": "Could not read the model."}
+		glb = AutoRig.export_glb(scene)
+		scene.free()
+	if glb.is_empty():
+		return {"ok": false, "error": "Could not read the model."}
+	return {"ok": true, "glb": glb, "as_is": true, "info": {"file": path.get_file(), "bytes": glb.size()}}
+
+
+static func _stl_scene(bytes: PackedByteArray) -> Node3D:
+	var mesh := ArrayMesh.new()
+	for s in AutoRig._load_stl(bytes):
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in s["idx"]:
+			st.add_vertex(s["pos"][i])
+		st.generate_normals()
+		st.commit(mesh)
+	if mesh.get_surface_count() == 0:
+		return null
+	var root := Node3D.new()
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	root.add_child(mi)
+	mi.owner = root
+	return root
 
 
 func _finish_import(r: Dictionary) -> void:
@@ -134,10 +183,10 @@ func _finish_import(r: Dictionary) -> void:
 			import_done.emit({"ok": false, "error": "The rigged model is too big to share (%.1f MB, 8 MB at most). Try a simpler model or smaller textures." % (glb.size() / 1048576.0)})
 			return
 		var id := add_local(glb)
-		if not rigged.has(id):
+		if not rigged.has(id) and not r.has("as_is"):
 			import_done.emit({"ok": false, "error": "The rigged model could not be read back."})
 			return
-		import_done.emit({"ok": true, "id": id, "info": r["info"]})
+		import_done.emit({"ok": true, "id": id, "as_is": r.has("as_is"), "info": r["info"]})
 	else:
 		import_done.emit(r)
 
@@ -212,16 +261,15 @@ func _download(id: String) -> void:
 			_failed[id] = true
 			push_warning("Could not load model %s (error %d)" % [id, code])
 			return
-		var r := AutoRig.load_rigged(body)
-		if r.is_empty():
-			_failed[id] = true
-			return
+		var r := AutoRig.load_rigged(body)  # {} = one that is used as it is
 		DirAccess.make_dir_recursive_absolute(CACHE_DIR)
 		var f := FileAccess.open(CACHE_DIR.path_join(id + ".glb"), FileAccess.WRITE)
 		if f != null:
 			f.store_buffer(body)
 			f.close()
-		rigged[id] = r
+		if not r.is_empty():
+			rigged[id] = r
+		Models.forget_missing()
 		saved_on_server[id] = true
 		model_ready.emit(id)
 		# Characters already shown with a stand-in get their model now.

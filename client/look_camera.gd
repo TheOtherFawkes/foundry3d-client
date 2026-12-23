@@ -18,6 +18,7 @@ const FARTHEST := 8.0
 const IN_SPEED := 12.0        # squares per second: walls are followed at once, a pillar passing by is a short glide
 const OUT_SPEED := 5.0
 
+var _object := ""              # the object last looked at, if it is one
 var main                      # main.gd
 var who: Node3D               # the avatar it looks at; null = off
 
@@ -73,6 +74,9 @@ func _process(delta: float) -> void:
 	if w != who:
 		who = w
 		reset(true)
+	elif who.is_object() and str(who.last_look.get("obj", "")) != _object:
+		reset(false)  # another object: it may be far bigger or smaller
+	_object = str(who.last_look.get("obj", ""))
 	if main.look_editor.face_view != _face:
 		reset(false)
 	_place(delta)
@@ -204,6 +208,10 @@ func _measure(a: Node3D) -> void:
 	if a.model != null:
 		_tall = maxf((a.model.position.y + float(a.Eyes.of(a.model)["top"]) * a.model.scale.y) * a.scale.y, 0.2)
 		_wide = _tall * (maxf(a.model.aspect, 0.3) if a.model is Avatar.Flat else 0.7)
+		if a.is_object():
+			var box: AABB = a.body_box()
+			_wide = maxf(box.size.x, box.size.z) * a.scale.x
+			_tall = maxf(box.end.y * a.scale.y, 0.2)
 	var half := tan(deg_to_rad(main.camera.fov) / 2.0)
 	var screen := get_viewport_rect().size.y
 	_need = maxf(_tall / (size.y / screen), _wide / (size.x / screen)) * 1.1 / (2.0 * half) + 0.15

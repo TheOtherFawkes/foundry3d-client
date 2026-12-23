@@ -49,6 +49,8 @@ const Picker := preload("res://picker.gd")
 const DmContent := preload("res://dm_content.gd")
 const DmNpc := preload("res://dm_npc.gd")
 const AssetBrowser := preload("res://asset_browser.gd")
+const ObjectPicker := preload("res://object_picker.gd")
+const Avatar := preload("res://avatar.gd")
 const DmFrame := preload("res://dm_frame.gd")
 const DmGenerator := preload("res://dm_generator.gd")
 const DmFx := preload("res://dm_fx.gd")
@@ -228,6 +230,7 @@ const TRIGGER_TEMPLATES := [
 	"WHEN \"Name\" ENTERS", "WHEN player USES", "ONCE", "ONCE EACH",
 	"IF failed", "IF passed", "IF chance 50", "IF turn-based", "IF NOT turn-based",
 	"IF player", "IF enemy", "ELSE", "END",
+	"ACT \"Name\" talk FOR 6", "ACT \"Name\" sleep KEEP", "ACT \"Name\" STOP", "ACT cheer",
 	"TEST agility DR 12", "DAMAGE 1d6", "HEAL 1d4", "SAY \"Something stirs.\"",
 	"SOUND bell",
 	"MUSIC \"Sound\"", "MUSIC \"Sound\" VOLUME 60 FADE 5", "MUSIC STOP",
@@ -4160,17 +4163,49 @@ func _build_creature_box(box: VBoxContainer) -> void:
 		edit_sheet.open(_picked_characters()))
 	creature_buttons["stats"].tooltip_text = "Everything Foundry keeps of them: hit points, abilities, armor, attack, weapons and other items. For the picked ones, or for all of their kind."
 	creature_buttons["look"] = _button(row, "Body / outfit...", _on_edit_look)
-	creature_buttons["look"].tooltip_text = "Dress the picked creatures in the character editor: a 3D body with outfit, colours and items, or the flat picture of their Foundry avatar. Saved on them for everyone."
+	creature_buttons["look"].tooltip_text = "Dress the picked creatures in the character editor: a 3D body with outfit, colours and items, any object or animal of the Library, or the flat picture of their Foundry avatar. Saved on them for everyone."
 	creature_buttons["model"] = _button(row, "Back to model", _on_reset_look)
 	creature_buttons["model"].tooltip_text = "Drop its own look: it shows the model it was placed with again."
+	act_menu = MenuButton.new()
+	act_menu.text = "Animate"
+	act_menu.flat = false
+	act_menu.focus_mode = Control.FOCUS_NONE
+	act_menu.tooltip_text = "Everyone sees the picked ones do it. Attacks, hits and deaths in a fight show by themselves. Scripts can do it too: ACT \"Name\" talk."
+	var acts := act_menu.get_popup()
+	acts.hide_on_checkable_item_selection = false
+	for id in Avatar.Moves.MOVES:
+		acts.add_item(str(Avatar.Moves.MOVES[id]["label"]))
+		acts.set_item_metadata(-1, id)
+	acts.add_separator()
+	acts.add_check_item("Until I say stop (talk, dance, sleep ...)")
+	acts.set_item_metadata(-1, "keep")
+	acts.add_item("Stop")
+	acts.set_item_metadata(-1, "")
+	acts.index_pressed.connect(_on_act)
+	row.add_child(act_menu)
 	creature_buttons["copy"] = _button(row, "Duplicate", _on_duplicate)
 	creature_buttons["copy"].tooltip_text = "Puts another one on the nearest free square."
 	creature_buttons["delete"] = _button(row, "Delete", _on_delete)
 	creature_buttons["delete"].tooltip_text = "Remove the picked creatures, the picked character of a disconnected player (it comes back when they rejoin), or a player's further character (it comes back when they play it)."
 
 
+# Animate: the picked ones do that move.
+func _on_act(i: int) -> void:
+	var pop := act_menu.get_popup()
+	var id := str(pop.get_item_metadata(i))
+	if id == "keep":
+		pop.toggle_item_checked(i)
+		return
+	var who := _picked_characters()
+	if who.is_empty():
+		return
+	var keep: bool = pop.is_item_checked(pop.item_count - 2)
+	_send_here({"type": "act", "who": who, "act": id, "keep": keep and id != "" and Avatar.Moves.MOVES[id].has("loop")})
+
+
 # ---------------- Give to player: whose a character or creature is ----------------
 
+var act_menu: MenuButton
 var give_menu: MenuButton
 var owners: Array = []         # [{id, name, active, on}] of the picked one, from the rules bot
 
@@ -5186,7 +5221,9 @@ func _on_reset_look() -> void:
 		_gm_status("Select a creature first.")
 		return
 	for id in (selection if not selection.is_empty() else [selected_id]):
-		send.call({"type": "enemy-look", "id": id, "look": null})
+		var model := str(enemies[id].get("model", "")) if enemies.has(id) else ""
+		var object: bool = Avatar.ObjectFigure.is_object(model) and not Avatar.MODEL_CHOICES.has(model)
+		send.call({"type": "enemy-look", "id": id, "look": Avatar.ObjectFigure.look_for(model) if object else null})
 
 
 func _on_set_height() -> void:
@@ -6485,13 +6522,7 @@ func _on_prop_picked(kind: String) -> void:
 
 # The object list: built-in objects and the asset library's models.
 func _fill_prop_list() -> void:
-	var list := []
-	for k in Props.KINDS:
-		list.append({"id": k, "name": k, "label": Props.label(k), "pack": "Built-in objects"})
-	for m in Models.list():
-		list.append({"id": m["kind"], "name": m["name"], "label": m["name"],
-				"pack": str(m["source"]) + (" (external)" if m["external"] else "")})
-	library.set_items(list, "object")
+	library.set_items(ObjectPicker.all(), "object")
 
 
 # The Blocks movement tick for a new object: -1 when it is what the kind does anyway.

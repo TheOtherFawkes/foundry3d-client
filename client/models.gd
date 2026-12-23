@@ -124,6 +124,11 @@ static var texture_side := 1024
 static var _shared := {}        # "image file@side" -> WeakRef to the shared texture
 
 
+# A model somebody imported as it is (custom_models.gd keeps the file): "model:<id>".
+static func is_import(kind) -> bool:
+	return kind is String and kind.length() == 22 and kind.begins_with("model:") and kind.substr(6).is_valid_hex_number()
+
+
 # True for a well-formed model kind ("asset:<library>/<path>").
 static func is_kind(kind) -> bool:
 	if not kind is String or not kind.begins_with(PREFIX) or kind.contains(".."):
@@ -135,6 +140,8 @@ static func is_kind(kind) -> bool:
 
 # The model's file on this computer, or "" (bad kind, or no such library here).
 static func file_path(kind: String) -> String:
+	if is_import(kind):
+		return "user://models/" + kind.substr(6) + ".glb"
 	if not is_kind(kind):
 		return ""
 	var rest := kind.substr(PREFIX.length())
@@ -759,7 +766,7 @@ static func _load(kind: String) -> Dictionary:
 		var longest := maxf(box.size.x, maxf(box.size.y, box.size.z))
 		if longest > 0.0:
 			var fit := UNIT  # metres -> squares
-			var want := target_size(kind.get_file().get_basename())
+			var want := 1.2 * SQUARE if is_import(kind) else target_size(kind.get_file().get_basename())  # (files come in any unit)
 			if want > 0.0 and (longest > want * TOLERANCE or longest < want / TOLERANCE):
 				fit = want / longest * UNIT
 			var c := box.get_center()

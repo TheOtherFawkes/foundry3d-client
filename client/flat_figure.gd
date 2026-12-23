@@ -3,31 +3,26 @@ extends Node3D
 # Doom, in place of a 3D model. The picture is the avatar of its actor in Foundry
 # (the rules bot sends its address, "art" in a look), downloaded and kept like other
 # files of the server. character_parts.gd builds it like any other model, in the same
-# units, facing +Z; avatar.gd tells it to walk, act and fall, as it has no skeleton.
+# units, facing +Z; how it walks, acts and falls comes from whole_moves.gd, as it has no skeleton.
 
 const AssetCache := preload("res://asset_cache.gd")
 const Eyes := preload("res://eyes.gd")
 const TOP := 1.2 / 0.45       # as tall as the realistic bodies: 1.2 squares, before size and height
 const EYES := 0.92            # the eyes, as a part of the height, until someone clicks them
 const MAX_SIDE := 1024        # bigger pictures are shrunk when loaded: it saves video memory
-const FALL_TIME := 0.45
-const ACT_TIME := 0.35
+const MODEL_SCALE := 0.45      # avatar.gd's: what the moves are measured in
 const TILT_FROM := 0.35       # seen from this far above (radians) it begins to lean back ...
 const TILT_FULL := 0.9        # ... and from here on it lies square to the view (the GM's bird's eye)
 enum { WAITING, READY, FAILED }
 
+static var REST := preload("res://whole_moves.gd").new()  # a pose for a figure nobody moves
 static var _pictures := {}    # local file -> {tex, aspect, cut}, or {} = can't be used
 
 var art := ""
 var aspect := 0.6             # width / height
 var _quad: MeshInstance3D
 var _mat: StandardMaterial3D
-var _fall := 0.0              # 0 = standing, 1 = lying
-var _falls := false
-var _step := 0.0
-var _moving := 0.0
-var _act := ""
-var _act_t := 0.0
+var moves = null              # its character's whole_moves.gd (avatar.gd), or null
 
 
 # ---------------- The picture ----------------
@@ -150,36 +145,11 @@ static func build(path: String) -> Node3D:
 	return f
 
 
-# ---------------- What avatar.gd tells it ----------------
-
-func walk(speed: float, delta: float) -> void:
-	_moving = move_toward(_moving, clampf(speed / 2.0, 0.0, 1.0) if speed > 0.3 else 0.0, delta * 5.0)
-	_step = fmod(_step + delta * (5.0 + 2.5 * minf(speed, 6.0)), TAU) if _moving > 0.0 else 0.0
-
-
-func act(anim_name: String) -> void:
-	_act = anim_name
-	_act_t = ACT_TIME
-
-
-func acting() -> bool:
-	return _act_t > 0.0
-
-
-func fall(on: bool, instant: bool) -> void:
-	_falls = on
-	_act_t = 0.0
-	if instant:
-		_fall = 1.0 if on else 0.0
-
-
 # ---------------- Every frame ----------------
 
-func _process(delta: float) -> void:
+func _process(_delta: float) -> void:
 	if _quad == null or not is_visible_in_tree():
 		return
-	_fall = move_toward(_fall, 1.0 if _falls else 0.0, delta / FALL_TIME)
-	_act_t = maxf(_act_t - delta, 0.0)
 	var cam := get_viewport().get_camera_3d()
 	if cam != null:
 		_face(cam)
@@ -188,7 +158,8 @@ func _process(delta: float) -> void:
 func _face(cam: Camera3D) -> void:
 	var size := global_basis.get_scale()
 	var tall := TOP * size.y
-	var lying := _fall * _fall  # falls faster and faster
+	var pose = moves if moves != null else REST
+	var lying := maxf(pose.fall * pose.fall, clampf(pose.lie, 0.0, 1.0))  # falls faster and faster
 	var to := cam.global_position - global_position
 	var flat := Vector2(to.x, to.z).length()
 	var view := cam.global_basis.get_euler()
@@ -201,25 +172,14 @@ func _face(cam: Camera3D) -> void:
 		q = q.slerp(Quaternion.from_euler(Vector3(-PI / 2.0, global_basis.get_euler().y + PI, 0)), above * lying)
 	var roll := lying * PI / 2.0
 	var at := global_position
-	var red := 0.0
-	if _fall == 0.0:
-		roll += sin(_step) * 0.04 * _moving
-		at.y += absf(sin(_step)) * 0.04 * tall * _moving
-		if _act_t > 0.0:
-			var k := sin((1.0 - _act_t / ACT_TIME) * PI)
-			var ahead := global_basis.z.normalized()
-			match _act:
-				"Hit_A":
-					red = k
-					at -= ahead * 0.12 * k
-					roll += 0.1 * k
-				"Block":
-					at -= ahead * 0.1 * k
-				"1H_Ranged_Shoot":
-					at -= ahead * 0.06 * k
-				_:
-					at += ahead * 0.3 * k
-	_mat.albedo_color = Color.WHITE.lerp(Color(1.0, 0.35, 0.3), red * 0.6)
+	var k: float = size.y / MODEL_SCALE
+	roll += pose.roll
+	at += (global_basis.z.normalized() * pose.ahead - global_basis.x.normalized() * pose.side + Vector3(0, pose.up, 0)) * k
+	# It has no depth to lean or turn in: leaning ahead makes it shorter, turning makes it narrower.
+	var high: float = maxf((1.0 + pose.tall) * (1.0 - 0.3 * clampf(absf(pose.pitch), 0.0, 1.0)), 0.1)
+	size.x *= cos(pose.yaw) / sqrt(maxf(1.0 + pose.tall, 0.1))
+	size.y *= high
+	_mat.albedo_color = Color.WHITE.lerp(Color(1.0, 0.35, 0.3), clampf(pose.red, 0.0, 1.0) * 0.6)
 	var b := Basis(q)
 	var t := Transform3D(b * Basis(Vector3(0, 0, 1), roll) * Basis.from_scale(Vector3(size.x, size.y, 1.0)), at + b * Vector3(tall / 2.0 * lying, 0, 0))
 	if roll != 0.0 or above > 0.0:
