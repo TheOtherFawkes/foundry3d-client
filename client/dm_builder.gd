@@ -931,13 +931,13 @@ func help_text(tool: String) -> String:
 		"select":
 			return _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs, sticker or effect ({select_add} adds). A sticker slides over whatever surface you drag it to; Shift+wheel resizes it. Drag on empty ground: box. Drag: move (hold {no_snap}: no snapping). What is picked gets a gizmo: its arrows and squares move it, its rings turn it, snapped (hold {no_snap}: free). Doors and windows slide along their wall. {gizmo_space}: the thing's own axes or the world's; {free_place}: Free place (off: moved objects re-stick to the surface toward them). {rotate} / {rotate_back}: turn 90° either way; Ctrl+wheel: turn picked objects, lights and sounds 15°. {delete}: delete. {group}: group. {select_all}: everything on this level. {copy} / {paste}: copy, paste at the mouse. {duplicate}: duplicate.")
 		"paint":
-			return _KeyText.fmt("Pick a texture in the Library, then click or drag over walls, floors, roofs and objects. Right click copies the texture under the mouse. Alt+click paints the whole wall, {paint_room}+click the whole room.")
+			return _KeyText.fmt("Pick a texture in the Library, then click or drag over walls, floors, roofs and objects. Right click copies the texture under the mouse. {no_snap}+click paints the whole wall, {paint_room}+click the whole room.")
 		"smooth":
 			return "Click or drag where two textures meet: one fades into the other with a ragged edge. Right button: sharp again. Works on ground, hills, floors and walls."
 		"stickers":
 			return _KeyText.fmt("Pick a picture in the Library, then click any surface; it wraps around corners and bumps. {rotate}: turn 90°, Ctrl+wheel: 15°, Shift+wheel: size. Right click: remove.")
 		"objects":
-			return _KeyText.fmt("Pick an object in the Library, then click a floor, wall, ceiling or other object. {rotate}: turn, Shift+wheel: size, hold {no_snap}: no snapping. Right click: remove. Select moves them.")
+			return _KeyText.fmt("Pick an object in the Library, then click a floor, wall, ceiling or other object. {rotate}: turn 90°, Ctrl+wheel: 15°, Shift+wheel: size, hold {no_snap}: no snapping. Right click: remove. Select moves them.")
 		"effect":
 			return _KeyText.fmt("Left click: place it. {rotate}: turn. Right click: remove this kind.")
 		"light", "sound":

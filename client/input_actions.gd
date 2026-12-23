@@ -132,7 +132,7 @@ static var ACTIONS := [
 const MOUSE := {
 	"gm_scene": ["Left click / drag: use the tool (Select: the gizmo's arrows, squares and rings)   Right click: remove",
 		"Middle drag: turn and tilt the camera   Wheel: zoom toward the mouse",
-		"Shift+wheel: resize the object (Objects)   Ctrl+wheel: turn 15° (Objects; Select: picked objects, lights, sounds)"],
+		"Shift+wheel: resize the object in hand (Objects)   Ctrl+wheel: turn 15° (the object in hand; Select: picked objects, lights, sounds)"],
 	"gm_play": ["Middle drag: turn and tilt the camera   Wheel: zoom toward the mouse",
 		"Click an enemy: select   Drag on the ground: box select",
 		"Click a player: pick (for Play as, Give to player)   Drag an enemy: put it somewhere",

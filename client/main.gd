@@ -4219,6 +4219,8 @@ func _update_mouse_capture() -> void:
 	if InputActions.is_typing(self):
 		want = false
 	var mode := Input.MOUSE_MODE_CAPTURED if want else Input.MOUSE_MODE_VISIBLE
+	if not want and is_dm and dm.holds_mouse() and get_window().has_focus():
+		mode = Input.MOUSE_MODE_CONFINED
 	if Input.mouse_mode != mode:
 		Input.mouse_mode = mode
 	hud.show_piece("crosshair", want and not death.active())

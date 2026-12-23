@@ -569,6 +569,13 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - "You are": HUD piece `you`, top right; goes below the turn order or the downloads if they need its place, unless the player moved it.
 - Check: `node tools/check_creation.js`: the whole bot with a stand-in for Foundry, and the real game with mouse clicks (`SHOTS=<folder>` for pictures).
 
+### Alt and Ctrl+wheel while placing (owner report, built 2026-12-23, awaiting the owner's test)
+
+- **Alt + click** never reached the game: Cinnamon (the owner's desktop), like other Linux desktops, keeps it for moving windows. While Alt is held in Scene mode on X11 the mouse mode is CONFINED (`dm_mode.gd holds_mouse`, set in `main.gd _update_mouse_capture`), and the desktop leaves the clicks to the game. It starts after 0.2 s, so that Alt+Tab goes on working. On Wayland desktops a program can't do this; there the key has to be changed in Settings.
+- **R, Ctrl + wheel, Shift + wheel with something in hand** (object, effect, sticker, building) change only that, never what is under the mouse or picked. Placed things are turned with Select. A new placing tool has to do the same.
+- Alt also works for buildings from the Generator (off the half-square grid), and Alt + click in Surfaces paints the whole wall, as its help always said.
+- Check: `tests/place_check.tscn`; `--real` under a window manager sends the clicks through the X server (see its header).
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

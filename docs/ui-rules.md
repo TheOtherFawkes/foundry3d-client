@@ -146,7 +146,7 @@ name field.
   the world's.
 - R in Select: rotate the selection. R with a placing tool: rotate the next item to
   be placed. Both turn 90°; Shift+R turns the other way. Ctrl+wheel turns 15°
-  (Objects: the object under the mouse or the next one; Select: picked objects,
+  (Objects: the one in hand, never what is under the mouse; Select: picked objects,
   lights and sounds; what is built turns in steps of 90°, with R or the gizmo).
 - Ctrl+A selects everything on the build level. Ctrl+C copies the selection to
   a clipboard kept for the session; Ctrl+V pastes it at the mouse on the build
@@ -204,7 +204,8 @@ The target key map, from `docs/standards-audit.md` §2 with decisions D1-D7
 applied. New keys use exactly these meanings; a key not listed here needs a
 row added before it is used. All keys become named, rebindable actions in one
 registry (audit job J1); Alt actions must be rebindable because some Linux
-window managers take Alt.
+window managers take Alt. While Alt is held in Scene mode the game holds the pointer
+(`dm_mode.gd holds_mouse`), so those desktops leave Alt+click to it.
 
 **Global**
 

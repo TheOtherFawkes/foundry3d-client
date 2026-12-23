@@ -225,6 +225,7 @@ A `ONCE` trigger that has gone off stays used up, even when the same scene is sh
 - **Mask:** in the Floor, Surfaces and Smooth edges tools. "Only chosen textures" changes nothing but those; "Never chosen textures" protects them. Choose any number with "Pick on the map" (Esc ends picking) or "Add from the list...". The mask is shared by the three tools, stays until you turn it off, and is saved with the scene; undo takes back a change of it. With soft edges, a protected texture stays whole: the blend lies only on the other side of the edge. One exception: a village wall's own look, when it is the protected one, keeps a sharp edge.
 - **Terrain:** works everywhere. Raise / lower: hold left or right. Level: press where the height is right and drag. Equalize smooths bumps. Lower to level and Raise to level bring an area to its lowest or highest point, as a box or with the brush.
 - What new walls and floors come with is set with the tools that make them (New walls, New floors), new objects with the Objects tool (Texture).
+- Placing an object: R turns the one in hand 90°, Ctrl+wheel 15°, Shift+wheel resizes it; what is already in the scene stays as it is (use Select to change that). Hold Alt to place it off the grid.
 - Furniture is built from simple low-poly shapes with a texture on each face (a table is about five boxes). Foliage and small clutter use crossed flat images.
 
 ### Stickers

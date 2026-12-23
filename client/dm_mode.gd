@@ -291,6 +291,7 @@ var prop_kind := "table"       # the kind the Objects tool places
 var prop_block: CheckBox       # Blocks movement: the next object, and the last placed or clicked one
 var prop_size: SpinBox
 var prop_rot := 0.0            # facing for new objects (R turns it)
+var alt_since := -1            # holds_mouse(): when Alt went down (ms), -1 = it is up
 var prop_drag := -1            # the object being dragged
 var prop_drag_off := Vector3.ZERO
 var prop_preview: Node3D
@@ -2419,9 +2420,9 @@ func _set_tool(id: String) -> void:
 		build_tool = id
 
 
-# Ctrl+wheel (Scene mode): turns 15°. Objects tool: the object under the mouse
-# or the next one; Select: the picked objects, lights and sounds. dir 1 (wheel
-# up) turns the same way as R. One undo step per notch.
+# Ctrl+wheel (Scene mode): turns 15°. Objects and Stickers: only the one in hand,
+# never what is under the mouse; Select: the picked objects, lights and sounds.
+# dir 1 (wheel up) turns the same way as R. One undo step per notch.
 func _wheel_turn(dir: int) -> void:
 	if InputActions.is_typing(self):
 		return
@@ -3685,6 +3686,23 @@ func _input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
+# Whether the game should hold on to the mouse. Many Linux desktops (Cinnamon, XFCE)
+# keep Alt + click for moving windows, so the game never got clicks with "no snapping"
+# held. While a program holds the pointer (MOUSE_MODE_CONFINED), the desktop leaves
+# the clicks to it. Not at once, or Alt+Tab couldn't open the desktop's window list.
+const ALT_HOLD := 200  # ms
+
+func holds_mouse() -> bool:
+	var held := active and edit_mode and DisplayServer.get_name() == "X11" and Input.is_action_pressed("no_snap") \
+			and (Input.is_key_pressed(KEY_ALT) or Input.is_key_pressed(KEY_META)) and not InputActions.modal_open
+	if not held:
+		alt_since = -1
+		return false
+	if alt_since < 0:
+		alt_since = Time.get_ticks_msec()
+	return Time.get_ticks_msec() - alt_since >= ALT_HOLD
+
+
 # The typing guard (no GM hotkey while a text field has focus) is InputActions.is_typing().
 
 
@@ -3774,19 +3792,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_turn_object(-1 if step < 0.0 else 1)
 			get_viewport().set_input_as_handled()
 			return
-		# Turn new effects, and the effect under the mouse if there is one.
+		# Only the effect in hand turns, never one that is already in the scene.
 		effect_rot = wrapf(effect_rot - step, -PI, PI)
-		var p = _ground_point(get_viewport().get_mouse_position())
-		if p != null:
-			var c := _cell_of(p)
-			# The selected kind if it's on that square, else the first one there.
-			var key := SceneView.effect_key(c.x, c.y, Effects.SCENE_EFFECTS[maxi(effect_list.selected, 0)])
-			if not view.effects.has(key) and not view.effects_at(c.x, c.y).is_empty():
-				key = view.effects_at(c.x, c.y)[0]
-			if view.effects.has(key):
-				# Turn that effect from its own facing; new ones follow it.
-				effect_rot = wrapf(float(view.effects[key]["rot"]) - step, -PI, PI)
-				view.add_effect(c.x, c.y, view.effects[key]["kind"], effect_rot)
 		_update_preview(get_viewport().get_mouse_position())
 		get_viewport().set_input_as_handled()
 	elif not edit_mode and _gm_input(event):
@@ -6064,7 +6071,7 @@ func _build_art_ui() -> void:
 	scope_list.focus_mode = Control.FOCUS_NONE
 	for t in ["Brush", "Whole wall", "Whole room", "Whole scene"]:
 		scope_list.add_item(t)
-	InputActions.bind_text(scope_list, "tooltip_text", "How much one Paint click covers.\nBrush: the ground under the brush, or the metre of wall under the mouse (drag to paint more); of village walls one section's inside, outside or base.\nWhole wall: that straight stretch of wall. Whole room: the floor, or every wall, inside the walls around the spot.\nWhole scene: every floor or every wall.\nHolding {paint_room} paints the whole room.")
+	InputActions.bind_text(scope_list, "tooltip_text", "How much one Paint click covers.\nBrush: the ground under the brush, or the metre of wall under the mouse (drag to paint more); of village walls one section's inside, outside or base.\nWhole wall: that straight stretch of wall. Whole room: the floor, or every wall, inside the walls around the spot.\nWhole scene: every floor or every wall.\nHolding {no_snap} paints the whole wall, {paint_room} the whole room.")
 	row.add_child(scope_list)
 	# Stickers
 	tool_parts["stickers"] = _part(tool_box)
@@ -6085,7 +6092,7 @@ func _build_art_ui() -> void:
 	prop_size.custom_arrow_step = 0.05
 	prop_size.value = 1.0
 	prop_size.get_line_edit().focus_mode = Control.FOCUS_CLICK
-	prop_size.tooltip_text = "Size of the next object (Shift+wheel resizes one under the mouse)."
+	prop_size.tooltip_text = "Size of the next object (Shift+wheel)."
 	row.add_child(prop_size)
 	_free_button(row, "Off: new objects lock to the surface under the mouse. On: they float at a height you set ({place_down} / {place_up}). {free_place} switches; the Select tool uses the same setting.")
 	row = HFlowContainer.new()
@@ -6528,6 +6535,8 @@ func _wall_side(target: Dictionary, screen: Vector2) -> Vector2:
 func _scope() -> int:
 	if Input.is_action_pressed("paint_room"):
 		return 2
+	if Input.is_action_pressed("no_snap"):
+		return 1  # Alt: the whole wall (nothing snaps here)
 	return maxi(scope_list.selected, 0) if scope_list != null else 0
 
 
@@ -6862,29 +6871,17 @@ func _scatter(p: Vector3) -> void:
 			return
 
 
-func _hovered_prop() -> int:
-	return picker.prop_at(get_viewport().get_mouse_position())
-
-
-# R: turns the object under the mouse by 90°, or the next one placed; Ctrl+wheel
-# by 15° (angle). dir -1 (Shift+R, wheel down): the other way.
+# R turns the object in hand by 90°, Ctrl+wheel by 15° (angle); dir -1 (Shift+R,
+# wheel down): the other way. What is in the scene is never touched (owner,
+# 2026-12-23): the mouse is often over the object the new one goes on. Select
+# turns placed ones.
 func _turn_object(dir := 1, angle := PI / 2.0) -> void:
-	var step := dir * angle
-	var id := _hovered_prop()
-	if id >= 0:
-		view.turn_prop(id, float(view.props[id]["rot"]) - step)
-		prop_rot = view.props[id]["rot"]
-	else:
-		prop_rot = wrapf(prop_rot - step, -PI, PI)
+	prop_rot = wrapf(prop_rot - dir * angle, -PI, PI)
 	_update_preview(get_viewport().get_mouse_position())
 
 
 func _resize_object(k: float) -> void:
-	var id := _hovered_prop()
-	if id >= 0:
-		view.size_prop(id, float(view.props[id]["size"]) * k)
-	else:
-		prop_size.value = prop_size.value * k
+	prop_size.value = prop_size.value * k
 	_update_preview(get_viewport().get_mouse_position())
 
 
@@ -7306,6 +7303,11 @@ func _stamp_input(event: InputEvent) -> bool:
 			_stop_stamp()
 			return true
 	if event is InputEventMouseButton and event.pressed:
+		if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and (event.ctrl_pressed or event.meta_pressed):
+			# Ctrl+wheel turns the building in hand, never what is picked in the scene.
+			stamp_turns = (stamp_turns + (1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 3)) % 4
+			_show_stamp(event.position)
+			return true
 		if event.button_index == MOUSE_BUTTON_RIGHT:
 			_stop_stamp()
 			return true
@@ -7313,7 +7315,7 @@ func _stamp_input(event: InputEvent) -> bool:
 			var p = _ground_point(event.position)
 			if p != null:
 				undo_mark("Place building")
-				_place_stamp(Vector2(snappedf(p.x, 0.5), snappedf(p.z, 0.5)))  # commits the undo step once built
+				_place_stamp(_stamp_spot(p))  # commits the undo step once built
 			return true
 	return false
 
@@ -7323,6 +7325,12 @@ func _stop_stamp() -> void:
 	if stamp_node != null:
 		stamp_node.visible = false
 	_status("Stopped placing buildings.")
+
+
+# Where the building's middle goes: half squares, or the exact spot with Alt held.
+func _stamp_spot(p: Vector3) -> Vector2:
+	var step := 0.01 if Input.is_action_pressed("no_snap") else 0.5
+	return Vector2(snappedf(p.x, step), snappedf(p.z, step))
 
 
 func _stamp_pt(q, at: Vector2) -> Vector2:
@@ -7342,7 +7350,7 @@ func _show_stamp(screen: Vector2) -> void:
 		m.no_depth_test = true
 		stamp_node.material_override = m
 		view.add_child(stamp_node)
-	var at := Vector2(snappedf(p.x, 0.5), snappedf(p.z, 0.5))
+	var at := _stamp_spot(p)
 	var im := ImmediateMesh.new()
 	im.surface_begin(Mesh.PRIMITIVE_LINES)
 	var y := view.edit_level + 0.05
