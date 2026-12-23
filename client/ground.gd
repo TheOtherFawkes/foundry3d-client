@@ -247,7 +247,7 @@ func follow_rooms(had: Array, now: Array, old: Array) -> bool:
 		var went := _off(before, after)
 		for i in out.size():
 			var g = out[i]
-			if g == null or g["u"] or absf(float(g["y"]) - y) > SAME or not old.any(func(o): return is_same(o, g)):
+			if g == null or g is Array or g["u"] or absf(float(g["y"]) - y) > SAME or not old.any(func(o): return is_same(o, g)):
 				continue
 			if not went.is_empty() and Regions.less([g], Regions.grown(went, 0.1)).is_empty():
 				out[i] = null

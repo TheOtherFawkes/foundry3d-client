@@ -991,7 +991,6 @@ func _save_lights(lights: Dictionary) -> void:
 		else:
 			was["scene"].erase("propLights")
 		dm.undo_last = was
-		dm.undo_last_json = JSON.stringify(was)
 	if _what == "glow":
 		_fill()
 	_show_light()

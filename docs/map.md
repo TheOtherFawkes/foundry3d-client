@@ -147,6 +147,7 @@ there. "Target" notes below say where a job moves a part.
 - `client/room_build.gd` (`view.built`): remembers what is built of rooms, walls, doors, roofs
   and their floors, so that an edit builds only what is next to it anew (`scene_view.gd rebuild_rooms`).
   `client/tests/build_check.tscn`: many random changes, compared with the same scene built from nothing.
+  `client/tests/undo_check.tscn`: undo and redo of every kind of edit, and what players get of them.
 - `client/tests/mouse_bench.tscn`: how long a mouse move takes with every tool and drag, in a
   big town, dungeon or cave; `--picks=<file>`: what the mouse is on, to compare two versions.
 - `client/tests/generator_check.tscn`: the Generator's groups, that old settings make the same

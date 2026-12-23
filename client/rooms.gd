@@ -45,12 +45,12 @@ static func area(p: PackedVector2Array) -> float:
 	return absf(s) / 2.0
 
 
+# A copy: what is built keeps its outline when the room's corners are changed in place.
 static func _ccw(p: PackedVector2Array) -> PackedVector2Array:
+	var r := p.duplicate()
 	if Geometry2D.is_polygon_clockwise(p):
-		var r := p.duplicate()
 		r.reverse()
-		return r
-	return p
+	return r
 
 
 static func _overlap(a: PackedVector2Array, b: PackedVector2Array) -> bool:

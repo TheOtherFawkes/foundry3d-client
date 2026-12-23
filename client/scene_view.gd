@@ -294,7 +294,7 @@ func to_data() -> Dictionary:
 			if palette.size() >= MAX_PALETTE:
 				return -1
 			index[k] = palette.size()
-			palette.append(spec)
+			palette.append(spec.duplicate())
 		return index[k]
 	var w := []
 	for v in walls.values():
@@ -417,6 +417,8 @@ func to_data() -> Dictionary:
 		out["windows"] = wn
 	var gr := []
 	for v in grounds:
+		if _is_sliver(v):
+			continue
 		var holes := []
 		for h in v["holes"]:
 			holes.append(_pts_out(h, 0.001))
@@ -488,6 +490,7 @@ func load_data(data: Dictionary) -> bool:
 	_load_mask(data)
 	data = Ground.modern(data)
 	prop_ids = []
+	_reserve_uids(data)
 	var lg := _load_gen
 	scene_loading = true
 	_slice_start = Time.get_ticks_usec()
@@ -542,7 +545,8 @@ static func _kit_specs(list: Array, spec_at: Callable) -> Array:
 
 
 # Everything rebuild_rooms builds: rooms, lines, doors, windows, pieces, grounds, ramps, terrain.
-func _load_shapes(data: Dictionary, spec_at: Callable, sliced := false) -> void:
+# (ground false: without the grounds and the terrain.)
+func _load_shapes(data: Dictionary, spec_at: Callable, sliced := false, ground := true) -> void:
 	var lg := _load_gen
 	var rm_list = data.get("rooms", [])
 	if rm_list is Array:
@@ -618,7 +622,8 @@ func _load_shapes(data: Dictionary, spec_at: Callable, sliced := false) -> void:
 					pieces[-1]["e"] = v["e"].map(func(x): return int(x))
 			if v.get("k") is Array and v["k"].size() == 3:
 				pieces[-1]["k"] = _kit_specs(v["k"], spec_at)
-	_load_grounds(data, spec_at)
+	if ground:
+		_load_grounds(data, spec_at)
 	var rp_list = data.get("ramps", [])
 	if rp_list is Array:
 		for v in rp_list.slice(0, MAX_RAMPS):
@@ -630,7 +635,8 @@ func _load_shapes(data: Dictionary, spec_at: Callable, sliced := false) -> void:
 					_flag(v["fill"]) if v.has("fill") else str(v.get("k")) != "spiral") \
 					and ((v.get("h") is bool and v["h"]) or (_is_num(v.get("h")) and int(v["h"]) == 1)):
 				ramps[-1]["h"] = true
-	_replace_terrain(_read_terrain(data.get("terrain")))
+	if ground:
+		_replace_terrain(_read_terrain(data.get("terrain")))
 
 
 func _load_grounds(data: Dictionary, spec_at: Callable) -> void:
@@ -646,7 +652,7 @@ func _load_grounds(data: Dictionary, spec_at: Callable) -> void:
 				var hp := _pts_in(h)
 				if hp.size() >= 3:
 					holes.append(hp)
-		if outer.size() < 3 or Rooms.area(outer) < 0.001:
+		if outer.size() < 3 or _is_sliver({"outer": outer}):
 			continue
 		if Geometry2D.is_polygon_clockwise(outer):
 			outer.reverse()
@@ -696,12 +702,30 @@ func _load_fx(data: Dictionary) -> void:
 	set_fog(data.get("fog"))
 	set_weather(data.get("weather"))
 	_load_mix(data)
+	_load_spawn(data)
+	_load_lighting(data)
+	_load_lights(data)
+
+
+func _load_spawn(data: Dictionary) -> void:
+	spawn = null
 	var sp = data.get("spawn")
 	if sp is Array and sp.size() >= 2 and _is_num(sp[0]) and _is_num(sp[1]):
 		spawn = Vector3(float(sp[0]), clampf(float(sp[2]), 0.0, MAX_LEVEL) if sp.size() >= 3 and _is_num(sp[2]) else 0.0, float(sp[1]))
+
+
+func _load_lighting(data: Dictionary) -> void:
+	lighting = {"on": 0, "amb": "dark"}
 	var li = data.get("lighting")
 	if li is Dictionary:
 		lighting = {"on": 1 if li.get("on") else 0, "amb": roundi(SceneFx.base_light(li.get("amb")) * 100.0)}
+
+
+# Lights and sounds (only these are made anew, not the sky and the mist).
+func _load_lights(data: Dictionary) -> void:
+	var all: bool = fx != null and fx.dirty
+	lights = []
+	sounds = []
 	var lt_list = data.get("lights", [])
 	if lt_list is Array:
 		for l in lt_list:
@@ -724,6 +748,9 @@ func _load_fx(data: Dictionary) -> void:
 						float(v["r"]) if _is_num(v.get("r")) else 8.0, float(v["v"]) if _is_num(v.get("v")) else 0.8, str(v.get("on", "")))
 				if sound_idx >= 0 and _is_num(v.get("h")):
 					sounds[sound_idx]["h"] = clampf(float(v["h"]), -MAX_LEVEL, MAX_LEVEL)  # its own height above its level
+	if fx != null:
+		fx.dirty = all
+		fx.moved = true
 
 
 func _load_mix(data: Dictionary) -> void:
@@ -817,7 +844,10 @@ func _load_prop(o, spec_at: Callable) -> int:
 	var blk := int(o[10]) if o.size() >= 11 and _is_num(o[10]) and int(o[10]) in [0, 1] else -1
 	var pid := add_prop(str(o[0]), float(o[1]), float(o[2]), rot, size, spec_at.call(o, 5), group, seed, oy, blk)
 	if pid >= 0 and follow:
+		# Its height at once: what is attached to it is saved where it really is.
 		props[pid]["t"] = true
+		props[pid]["y"] = terrain_y(Vector2(props[pid]["x"], props[pid]["z"]))
+		(props[pid]["node"] as Node3D).position.y = props[pid]["y"]
 	if pid >= 0 and Models.is_kind(str(o[0])) and not spec_at.call(o, 5).is_empty():
 		paint_prop(pid, spec_at.call(o, 5))  # add_prop() leaves models their own look
 	if pid >= 0 and o.size() >= 12 and _is_num(o[11]):
@@ -825,11 +855,19 @@ func _load_prop(o, spec_at: Callable) -> int:
 	if pid >= 0 and o.size() >= 14 and _is_num(o[12]) and _is_num(o[13]):
 		set_prop_tilt(pid, float(o[12]), float(o[13]))
 	if pid >= 0 and o.size() >= 16 and _is_num(o[14]) and int(o[14]) > 0:
-		props[pid]["u"] = int(o[14])
-		_links_ok = false
-		next_uid = maxi(next_uid, int(o[14]) + 1)
-		if _is_num(o[15]) and int(o[15]) > 0:
-			props[pid]["p"] = int(o[15])
+		var u := int(o[14])
+		var on := int(o[15]) if _is_num(o[15]) else 0
+		if _links_ok and not _by_uid.has(u):  # (known at once: working them all out for each object takes long)
+			_by_uid.erase(props[pid]["u"])
+			_by_uid[u] = pid
+			if on > 0:
+				(_kids.get_or_add(on, []) as Array).append(pid)
+		else:
+			_links_ok = false
+		props[pid]["u"] = u
+		next_uid = maxi(next_uid, u + 1)
+		if on > 0:
+			props[pid]["p"] = on
 	if pid >= 0 and o.size() >= 17 and str(o[16]) in ["base", "back", "top"]:
 		props[pid]["m"] = str(o[16])  # an overridden mount side
 	if pid >= 0 and o.size() >= 18 and _is_num(o[17]) and float(o[17]) > 0.0:
@@ -839,61 +877,116 @@ func _load_prop(o, spec_at: Callable) -> int:
 	return pid
 
 
+const SHAPE_PARTS := ["rooms", "lines", "doors", "windows", "pieces", "ramps"]
 const TEX_KEYS := {"rooms": ["f", "w", "r", "kf", "kb"], "lines": ["w", "kf", "kb"], "pieces": ["f", "k"], "grounds": ["f"], "ramps": ["s"]}
+
+
+# Numbers objects get from here on are none of those the scene data names (attached objects).
+func _reserve_uids(data: Dictionary) -> void:
+	for o in data["props"] if data.get("props") is Array else []:
+		if o is Array and o.size() >= 15 and _is_num(o[14]):
+			next_uid = maxi(next_uid, int(o[14]) + 1)
 
 
 # The GM changed the scene that is shown: builds only what differs between the data
 # it was built from and the new data. Doors stay open, and objects that didn't change
 # stay where scripts moved them.
-func apply_data(old: Dictionary, data: Dictionary) -> void:
+# undo: the GM's own scene goes back (or on) to `data`, a snapshot from to_data(), and
+# `old` is what to_data() gives now. to_data() gives exactly `data` afterwards. What
+# only changed keeps its number, so it stays picked.
+func apply_data(old: Dictionary, data: Dictionary, undo := false) -> void:
 	old = Ground.modern(old)
 	data = Ground.modern(data)
 	var was := _spec_reader(old)
 	var now := _spec_reader(data)
-	_load_mask(data)
+	if old.get("mask") != data.get("mask"):
+		_load_mask(data)
 	_apply_squares(old, data, was, now)
-	var same := true
-	for part in ["rooms", "lines", "doors", "windows", "pieces", "ramps"]:
-		if _part_text(old, part, was) != _part_text(data, part, now):
-			rooms.clear()
-			doors.clear()
-			door_info.clear()
-			lines.clear()
-			pieces.clear()
-			windows.clear()
-			ramps.clear()
-			_load_shapes(data, now)
-			rebuild_rooms()
-			same = false
-			break
-	if same:
-		if old.get("terrain") != data.get("terrain"):
-			set_terrain(data.get("terrain"))
-		apply_grounds(old, data)
-	for part in ["sky", "spawn", "lighting", "lights", "sounds", "propLights"]:
-		if JSON.stringify(old.get(part)) != JSON.stringify(data.get(part)):
-			spawn = null
-			lighting = {"on": 0, "amb": "dark"}
-			lights = []
-			sounds = []
-			_load_fx(data)
-			if fx != null:
-				fx.dirty = true
-			break
-	_load_mix(data)
-	if JSON.stringify(old.get("fog")) != JSON.stringify(data.get("fog")):
+	if old.get("terrain") != data.get("terrain"):
+		set_terrain(data.get("terrain"))
+	_apply_shapes(old, data, was, now)
+	apply_grounds(old, data)
+	if old.get("sky") != data.get("sky"):
+		var sk = data.get("sky")
+		set_sky(sk if sk is Dictionary else {})
+		if fx != null:
+			fx.dirty = true
+	if old.get("spawn") != data.get("spawn"):
+		_load_spawn(data)
+	if old.get("lighting") != data.get("lighting"):
+		_load_lighting(data)
+		if fx != null:
+			fx.dirty = true
+	if ["lights", "sounds", "propLights"].any(func(k): return old.get(k) != data.get(k)):
+		prop_lights = AR.lights_from_data(data.get("propLights"))
+		_load_lights(data)
+	if old.get("mix") != data.get("mix") or old.get("combat") != data.get("combat"):
+		_load_mix(data)
+	if old.get("fog") != data.get("fog"):
 		set_fog(data.get("fog"))
-	if JSON.stringify(old.get("weather")) != JSON.stringify(data.get("weather")):
-		set_weather(data.get("weather"), 2.0)
-	_apply_props(old, data, was, now)
+	if old.get("weather") != data.get("weather"):
+		set_weather(data.get("weather"), 0.0 if undo else 2.0)
+	if undo:
+		# These lists are saved as they are: exactly those again.
+		lighting = data["lighting"].duplicate()
+		sky = data["sky"].duplicate()
+		fog = data["fog"].duplicate() if data.has("fog") else {}
+		weather = data["weather"].duplicate() if data.has("weather") else {}
+		lights = data["lights"].duplicate(true)
+		sounds = data["sounds"].duplicate(true)
+		mix = data["mix"].duplicate(true) if data.has("mix") else null
+		combat = data["combat"].duplicate(true) if data.has("combat") else null
+		prop_ids = scene_props()
+	_apply_props(old, data, was, now, undo)
 	apply_stickers(old, data)
+
+
+# The numbers of the scene's own objects, in the order they are saved.
+func scene_props() -> Array:
+	return props.keys().filter(func(id): return not props[id].has("world"))
+
+
+# Rooms, straight walls, doors, windows, wall sections and stairs. Those that are the same
+# stay what they are, so rebuild_rooms() finds only the others changed.
+func _apply_shapes(old: Dictionary, data: Dictionary, was: Callable, now: Callable) -> void:
+	if SHAPE_PARTS.all(func(part): return _is_same(old, data, part)):
+		return
+	var a := {}
+	var b := {}
+	for part in SHAPE_PARTS:
+		a[part] = part_texts(old, part, was)
+		b[part] = part_texts(data, part, now)
+	if a == b:
+		return
+	var had := {"rooms": rooms, "lines": lines, "doors": doors, "windows": windows, "pieces": pieces, "ramps": ramps}
+	for part in had:
+		had[part] = had[part].duplicate()
+	var had_info := door_info.duplicate()
+	for list in [rooms, lines, doors, door_info, windows, pieces, ramps]:
+		list.clear()
+	_load_shapes(data, now, false, false)
+	var have := {"rooms": rooms, "lines": lines, "doors": doors, "windows": windows, "pieces": pieces, "ramps": ramps}
+	for part in have:
+		if had[part].size() != a[part].size() or have[part].size() != b[part].size():
+			continue  # something in the data couldn't be built: no telling which is which
+		var by_text := {}
+		for i in a[part].size():
+			by_text.get_or_add(a[part][i], []).append(i)
+		for i in b[part].size():
+			var same: Array = by_text.get(b[part][i], [])
+			if not same.is_empty():
+				var k: int = same.pop_front()
+				have[part][i] = had[part][k]
+				if part == "doors":
+					door_info[i] = had_info[k]
+	rebuild_rooms()
 
 
 # The ground areas and the world's own ground: draws only where they differ.
 func apply_grounds(old: Dictionary, data: Dictionary) -> void:
 	var was := _spec_reader(old)
 	var now := _spec_reader(data)
-	if _part_text(old, "grounds", was) != _part_text(data, "grounds", now):
+	if not _is_same(old, data, "grounds") and part_texts(old, "grounds", was) != part_texts(data, "grounds", now):
 		var have := {}  # what they are -> the grounds there were
 		for g in grounds:
 			have.get_or_add(_ground_text(g), []).append(g)
@@ -925,6 +1018,14 @@ func apply_grounds(old: Dictionary, data: Dictionary) -> void:
 	if JSON.stringify(old.get("mask")) != JSON.stringify(data.get("mask")):
 		_load_mask(data)
 	set_base(_world_ground(data, now))
+
+
+# Too thin to be ground once its corners are rounded as they are saved: not saved, nor loaded.
+static func _is_sliver(g: Dictionary) -> bool:
+	var pts := PackedVector2Array()
+	for p in g["outer"]:
+		pts.append(p.snapped(Vector2(0.001, 0.001)))
+	return Rooms.area(pts) < 0.001
 
 
 static func _ground_text(g: Dictionary) -> Array:
@@ -975,22 +1076,40 @@ func apply_stickers(old: Dictionary, data: Dictionary) -> void:
 	sticker_fx.check_hosts()
 
 
-# One part of the scene data as text, its texture numbers replaced by the textures.
-func _part_text(data: Dictionary, part: String, spec_at: Callable) -> String:
-	var list = data.get(part)
-	if not list is Array or not TEX_KEYS.has(part):
-		return JSON.stringify(list)
+# Whether two scenes' data say the same for this part (false: perhaps not).
+static func _is_same(a: Dictionary, b: Dictionary, part: String) -> bool:
+	return a.get(part) == b.get(part) and a.get("textures") == b.get("textures")
+
+
+# How many entries two lists share at the start, and after what differs at the end.
+static func middle(x: Array, y: Array) -> Array:
+	var least := mini(x.size(), y.size())
+	var from := 0
+	while from < least and x[from] == y[from]:
+		from += 1
+	var end := 0
+	while end < least - from and x[x.size() - 1 - end] == y[y.size() - 1 - end]:
+		end += 1
+	return [from, end]
+
+
+# One part of the scene data, each entry as text, its texture numbers replaced by the
+# textures (without the first `from` and the last `end` entries).
+func part_texts(data: Dictionary, part: String, spec_at: Callable, from := 0, end := 0) -> Array:
 	var out := []
-	for v in list:
-		if v is Dictionary:
+	for v in data[part].slice(from, data[part].size() - end) if data.get(part) is Array else []:
+		if v is Dictionary and TEX_KEYS.has(part):
 			v = v.duplicate()
 			for k in TEX_KEYS[part]:
 				if v.get(k) is Array:
 					v[k] = _kit_specs(v[k], spec_at)
 				elif v.has(k):
 					v[k] = spec_at.call([v[k]], 0)
-		out.append(v)
-	return JSON.stringify(out)
+		elif part == "props" and v is Array and v.size() > 5:
+			v = v.duplicate()
+			v[5] = spec_at.call(v, 5)
+		out.append(JSON.stringify(v))
+	return out
 
 
 # Walls, roofs and effects on the grid.
@@ -1014,6 +1133,18 @@ func _apply_squares(old: Dictionary, data: Dictionary, was: Callable, now: Calla
 				"effects":
 					if Effects.SCENE_EFFECTS.has(str(v[2])):
 						add_effect(int(v[0]), int(v[1]), str(v[2]), float(v[3]) if v.size() >= 4 and _is_num(v[3]) else 0.0)
+		_in_order(built, b.keys())
+
+
+# Puts the entries of a list in this order (it is saved in it, and Erase takes the last one).
+func _in_order(list: Dictionary, keys: Array) -> void:
+	var all := list.duplicate()
+	var want := keys.filter(func(k): return all.has(k))
+	if all.keys().slice(0, want.size()) == want:
+		return
+	list.clear()
+	for k in want + all.keys():
+		list[k] = all[k]
 
 
 # key as in walls / roofs / effects -> {v: the entry, look: what it looks like}.
@@ -1034,50 +1165,137 @@ func _squares(data: Dictionary, part: String, spec_at: Callable) -> Dictionary:
 	return out
 
 
-func _apply_props(old: Dictionary, data: Dictionary, was: Callable, now: Callable) -> void:
-	var a := _prop_texts(old, was)
-	var b := _prop_texts(data, now)
+func _apply_props(old: Dictionary, data: Dictionary, was: Callable, now: Callable, undo: bool) -> void:
+	if _is_same(old, data, "props"):
+		return
+	# Only the stretch of the list that differs has to be looked at.
+	var from := 0
+	var end := 0
+	if old.get("textures") == data.get("textures") and old.get("props") is Array and data.get("props") is Array and prop_ids.size() == old["props"].size():
+		var two := middle(old["props"], data["props"])
+		from = two[0]
+		end = two[1]
+	var a := part_texts(old, "props", was, from, end)
+	var b := part_texts(data, "props", now, from, end)
 	if a == b:
 		return
+	_reserve_uids(data)
 	var have := {}  # what an object is -> ids that show it already
-	for i in mini(a.size(), prop_ids.size()):
-		have.get_or_add(a[i], []).append(prop_ids[i])
+	for i in mini(a.size(), prop_ids.size() - from):
+		have.get_or_add(a[i], []).append(prop_ids[from + i])
 	var ids := []
 	for text in b:
 		var same: Array = have.get(text, [])
 		ids.append(same.pop_front() if not same.is_empty() else null)
+	# Of the others, the same object in another place, size or colour is changed, not made anew.
+	var others := {}  # kind and shape -> ids
 	for text in have:
 		for id in have[text]:
-			_remove(props, id)
-	for i in ids.size():
-		if ids[i] == null:
-			ids[i] = _load_prop(data["props"][i], now)
-	prop_ids = ids
-	# Only ids that came with the scene count; the ones we made up ourselves could be another object's.
-	var own := {}
-	for i in ids.size():
-		var o: Array = data["props"][i] if data["props"][i] is Array else []
-		if o.size() >= 15 and _is_num(o[14]) and int(o[14]) > 0:
-			own[ids[i]] = true
-	for id in props:
-		if not own.has(id):
-			props[id]["u"] = -1
+			if props.has(id):
+				others.get_or_add("%s %d" % [props[id]["kind"], props[id]["seed"]], []).append(id)
+	var left: Array = range(ids.size()).filter(func(i): return ids[i] == null)
+	for i in left:
+		var o = data["props"][from + i]
+		var like: Array = others.get("%s %d" % [o[0], int(o[7])], []) if o is Array and o.size() >= 8 and _is_num(o[7]) else []
+		if not like.is_empty():
+			ids[i] = like.pop_front()
+			_change_prop(ids[i], o, now)
+	left = left.filter(func(i): return ids[i] == null)
+	var gone := []
+	for list in others.values():
+		gone.append_array(list)
+	gone.sort()
+	var swap := gone.size() == left.size()  # each became another object: it keeps its number
+	for id in gone:
+		if not light_of(props[id]["kind"]).is_empty() and fx != null:
+			fx.moved = true
+		_remove(props, id)
+	for i in left:
+		ids[i] = _load_prop(data["props"][from + i], now)
+		if swap and ids[i] >= 0:
+			_number_prop(ids[i], gone[left.find(i)])
+			ids[i] = gone[left.find(i)]
+	prop_ids = prop_ids.slice(0, from) + ids + prop_ids.slice(prop_ids.size() - end)
+	ids = prop_ids
+	_in_order(props, ids)
+	if not undo:
+		# Only ids that came with the scene count; the ones we made up ourselves could be another object's.
+		var own := {}
+		for i in ids.size():
+			var o: Array = data["props"][i] if data["props"][i] is Array else []
+			if o.size() >= 15 and _is_num(o[14]) and int(o[14]) > 0:
+				own[ids[i]] = true
+		for id in props:
+			if not own.has(id):
+				props[id]["u"] = -1
+	props_moved += 1
 	relink_props()
-	_settle_props()
+
+
+# Object `id` gets the number `to` (free).
+func _number_prop(id: int, to: int) -> void:
+	props[to] = props[id]
+	props.erase(id)
+	if _stones.has(id):
+		_stones[to] = _stones[id]
+		_stones.erase(id)
+	_links_ok = false
+	sticker_fx.object_moved(to)
 	if fx != null:
-		fx.dirty = true
+		fx.weather.object_changed(to)
 
 
-func _prop_texts(data: Dictionary, spec_at: Callable) -> Array:
-	var out := []
-	var list = data.get("props")
-	if list is Array:
-		for o in list:
-			if o is Array and o.size() > 5:
-				o = o.duplicate()
-				o[5] = spec_at.call(o, 5)
-			out.append(JSON.stringify(o))
-	return out
+# Makes object `id` what the entry o of the scene data says; its kind and seed are the same.
+func _change_prop(id: int, o: Array, spec_at: Callable) -> void:
+	var p: Dictionary = props[id]
+	var num := func(i: int, other: float) -> float: return float(o[i]) if o.size() > i and _is_num(o[i]) else other
+	if p.has("tween"):
+		if is_instance_valid(p["tween"]):
+			(p["tween"] as Tween).kill()  # a script moved it
+		p.erase("tween")
+	p["x"] = num.call(1, 0.0)
+	p["z"] = num.call(2, 0.0)
+	p["rot"] = wrapf(num.call(3, 0.0), -PI, PI)
+	p["size"] = maxf(num.call(4, 1.0), 0.01)
+	p["g"] = maxi(0, int(num.call(6, 0.0)))
+	if num.call(8, -1.0) < 0.0:
+		p["t"] = true
+		p["y"] = terrain_y(Vector2(p["x"], p["z"]))
+	else:
+		p.erase("t")
+		p["y"] = _level(o[8])
+	p["name"] = str(o[9]).strip_edges() if o.size() > 9 and o[9] is String else ""
+	p["b"] = int(num.call(10, -1.0)) if int(num.call(10, -1.0)) in [0, 1] else -1
+	p["h"] = num.call(11, 0.0)
+	p["rx"] = num.call(12, 0.0)
+	p["rz"] = num.call(13, 0.0)
+	if num.call(14, 0.0) > 0.0:
+		p["u"] = int(o[14])
+	p.erase("p")
+	if num.call(15, 0.0) > 0.0:
+		p["p"] = int(o[15])
+	p.erase("m")
+	if o.size() > 16 and str(o[16]) in ["base", "back", "top"]:
+		p["m"] = str(o[16])  # an overridden mount side
+	p["v"] = num.call(17, 1.0) if num.call(17, 1.0) > 0.0 else 1.0
+	_links_ok = false
+	var spec: Dictionary = spec_at.call(o, 5)
+	if Textures.spec_key(spec) != Textures.spec_key(p["spec"]) and not Props.is_sprite_kind(p["kind"]):
+		p["spec"] = spec
+		_build_prop(p)
+	else:
+		var n: Node3D = p["node"]
+		n.position = Vector3(p["x"], float(p["y"]) + float(p["h"]), p["z"])
+		n.rotation = Vector3(p["rx"], p["rot"], p["rz"])
+		n.scale = prop_scale(p)
+		n.visible = _prop_shown(p)
+	if _stones.has(id):
+		_stone_moved[id] = true
+	sticker_fx.object_moved(id)
+	if fx != null:
+		fx.weather.object_changed(id)
+		if not light_of(p["kind"]).is_empty():
+			fx.moved = true
 
 
 # A scene was loaded: cached models it doesn't use are freed (models.gd), and
@@ -2633,6 +2851,7 @@ func ground_changed(r: Rect2) -> void:
 	if scene_loading or _rebuild_queued or sheet == null:
 		request_rebuild()
 		return
+	grounds = grounds.filter(func(g): return not _is_sliver(g))
 	ground_gen += 1
 	_fit_terrain()
 	for at in _lay_sheet(r):
@@ -3730,7 +3949,9 @@ func add_prop(kind: String, x: float, z: float, rot: float, size: float, spec :=
 	o["u"] = next_uid  # a persistent id (attached objects name their parent by it)
 	next_uid += 1
 	props[id] = o
-	_links_ok = false
+	if _links_ok:  # (nothing is attached to a new number)
+		_by_uid[o["u"]] = id
+		links_gen += 1
 	if Props.is_stone(kind):
 		_stones[id] = o
 	_build_prop(o)
@@ -3952,6 +4173,8 @@ func _rel_update(id: int) -> void:
 # what is attached to that, and so on).
 func _follow(id: int) -> void:
 	props_moved += 1
+	if _stones.has(id):
+		_stone_moved[id] = true  # (perhaps next to another wall now)
 	sticker_fx.object_moved(id)
 	if fx != null:
 		fx.weather.object_changed(id)
@@ -4420,7 +4643,7 @@ func _painted_wall(p: Vector2, y: float) -> Dictionary:
 	var wall := {}
 	for wp in _stone_walls.get(Vector2i(floori(p.x / STONE_CELL), floori(p.y / STONE_CELL)), []):
 		var d := Geometry2D.get_closest_point_to_segment(p, wp["a"], wp["b"]).distance_to(p)
-		if d < best and absf(float(wp["y"]) - y) < 0.3 and wp["t"] != "none":
+		if d < best - 0.001 and absf(float(wp["y"]) - y) < 0.3 and wp["t"] != "none":  # (at a corner always the same one)
 			best = d
 			wall = wp
 	if wall.is_empty() or int(wall["piece"]) < 0 or int(wall["piece"]) >= pieces.size():
@@ -4579,6 +4802,7 @@ func _remove(dict: Dictionary, key) -> bool:
 	(dict[key]["node"] as Node).queue_free()
 	dict.erase(key)
 	if is_same(dict, props):
+		_links_ok = _links_ok and not _has_links
 		_stones.erase(key)
 		sticker_fx.object_moved(key)
 		if fx != null:
@@ -5104,6 +5328,7 @@ func _soft_floor(s: Dictionary, parts: Callable, specs: Dictionary, y: float, bu
 		soft_fx.specs.merge(specs, true)
 	else:
 		s["soft"] = soft_fx.add_floor(parts, specs, y, _cur_root, y + FLOOR_THICK / 2.0 + (0.01 if not bumps.is_empty() else 0.0), bumps)
+		r = EVERYWHERE if r != null else null  # (it has no bands at all yet)
 	soft_fx.lay(s["soft"], r)
 
 
@@ -5152,7 +5377,7 @@ func _build_upper_grounds(r = null) -> void:
 			if not on.has(f.y):
 				soft_fx.drop_floor(f)
 			else:
-				soft_fx.lay(f, r)
+				soft_fx.lay(f, r if r == null or not f.tiles.is_empty() else EVERYWHERE)
 
 
 # The top ground area holding p on level y, or -1.

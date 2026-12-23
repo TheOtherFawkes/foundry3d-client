@@ -193,7 +193,7 @@ func _state() -> Dictionary:
 			continue
 		for i in n.mesh.get_surface_count():
 			var mt = n.get_active_material(i)
-			m.append([_mesh_hash(n.mesh, i), mt.get_instance_id() if mt != null and mt.resource_path == "" and v._mats.values().has(mt) else 0])
+			m.append([_mesh_hash(n.mesh, i), str(v._mats.find_key(mt)) if mt != null and mt.resource_path == "" else ""])
 		var t: Transform3D = n.global_transform
 		_add(out["node"], "%s vis=%s meta=%s %s" % [_t(t), n.is_visible_in_tree(), n.get_meta_list().filter(func(k): return k != "kit"), m])
 	return out
@@ -206,7 +206,7 @@ func _t(t: Transform3D) -> String:
 var _hashes := {}
 
 
-func _mesh_hash(mesh: Mesh, i: int) -> int:
+func _mesh_hash(mesh: Mesh, i: int):
 	var k := [mesh, i]
 	if not _hashes.has(k):
 		var arr: Array = mesh.surface_get_arrays(i)

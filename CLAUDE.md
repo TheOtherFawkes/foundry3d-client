@@ -802,7 +802,7 @@ Build order (set 2026-12-12; one step per build):
 - Was: every 0.15 s of a stroke the whole terrain, all grounds on it, foundations and objects were made anew (0.2 s in a small town, 4.4 s in one with 60 houses). Now an edit costs as much as the brush is big, not the scene: 2-5 ms, every frame, also on 512x512 samples.
 - `client/terrain_sheet.gd`: one sheet per surface lying on the terrain (the terrain itself, each storey-0 ground area), in chunks of 32x32 cells. Where the triangles are on the map is worked out once per rebuild (`_plan`: whole cells, and cells an outline cuts); shaping only moves points (`refresh`).
 - Whatever changes heights calls `terrain.gd _changed(box of samples)`; `scene_view.gd rebuild_terrain()` takes that box and redraws just what is in it. A new thing that follows the ground needs its line there and in `_lay_ground` (terrain came, went or got another size).
-- `set_terrain(data)` is the way to put other heights in: undo (`dm_mode.gd _only_ground`, no scene reload) and players (`apply_data`).
+- `set_terrain(data)` is the way to put other heights in: undo and players (both `apply_data`).
 - Scene patches send only the changed box: `terrain: {part: [i, j, w, h], heights}` (`terrain.gd difference` / `patched`, the same in `bot.js`).
 - Nothing in the game uses physics, so the terrain has no collision body any more.
 - Timings, and a check that shaping gives exactly what building anew gives: `godot --headless --path client res://tests/terrain_bench.tscn -- --scene=small|large|huge`.
@@ -916,3 +916,14 @@ Build order (set 2026-12-12; one step per build):
 - **Objects:** `props_moved` counts every move; whoever follows objects can compare it. Attached ones and persistent ids are looked up in an index (`_know_links`); whatever writes `u` or `p` sets `_links_ok = false`. The marks of picked objects are one MultiMesh.
 - Models from 20 000 triangles are made ready for ray tests in the background (`_tri_ahead`).
 - Timings and picks: `tests/mouse_bench.tscn`; partial against full builds: `tests/build_check.tscn` (both with `xvfb-run`, see their headers).
+
+### Undo changes only what the step changed (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** "Why can't it just... Undo the last action..." Undo and redo used to load the whole scene again (1.8 s in a big town); now 20-60 ms for most steps, at most 0.3 s.
+- The undo stack still holds snapshots of the whole scene (`dm_mode.gd _snapshot`), as recording every edit by itself would need code in each tool and forget some. `undo_step` compares two of them and `scene_view.gd apply_data(old, data, true)` builds only what differs: the same way players get changes. Afterwards `to_data()` must give exactly the snapshot, the order of the lists too.
+- A new kind of thing in a scene needs its lines in `to_data`, the loading functions **and** `apply_data`, or undo and players miss it. If it can be picked: `PICK_PARTS` in `dm_mode.gd`, so it stays picked.
+- Things that only changed keep their number (`_change_prop`) and their entry in the list (`_apply_shapes`); never make them anew, or the pick, attached objects and the room builder lose them.
+- Only a step that makes most of the scene anew (a generated map) loads it with the loading screen (`_mostly_new`).
+- Snapshots are compared as they are (`_same_state`), no longer as text; that also halved the pause after every edit and once a second.
+- Objects on the ground now get their height while loading, before what is attached to them is put in its place: attached things used to rise with every load where the ground isn't at 0.
+- Check: `tests/undo_check.tscn` (`xvfb-run`): every kind of edit, long mixed chains, and what players get.

@@ -147,21 +147,20 @@ var live_base := ""             # the last change the rules bot took over; "" = 
 var live_data := {}             # the scene as it was then ({scene, logic}); the next change is sent as a difference
 var live_id := ""               # the change on its way to the rules bot, "" = none
 var live_sent := {}             # the scene as sent with it
-var live_sent_json := ""
 var live_unstored := ""         # the last change that isn't in Foundry yet
 var live_after := 0             # msec: no new try before this (after an error)
 var live_action := Callable()   # runs once everything is stored (Open, Leave game, closing the window, ...)
 var live_left := 0.0            # seconds it waits for that
 const LIVE_WAIT := 20.0
-var now_json := ""              # the scene at the last check for changes, as text
+var now_state := {}             # the scene at the last check for changes ({scene, logic})
 var delete_dialog: ConfirmationDialog  # the Open dialog's Delete asks here first
-var saved_json := ""            # the scene as last saved, opened or started; changes compare to it
+var saved_state := {}           # the scene as last saved, opened or started; changes compare to it ({} = never)
 var unsaved := false            # changes since then: the title shows "*"
 var dirty_timer := 0.0          # until the next unsaved check
 const DIRTY_CHECK := 1.0        # seconds between unsaved checks
 var save_pending := ""          # the scene being saved, until the rules bot answers
 var save_source := ""           # the scene it was when that save began (another name: Save as)
-var save_pending_json := ""     # the scene as it was sent
+var save_pending_state := {}    # the scene as it was sent
 var save_upload_id := ""        # its upload (scene_upload.gd); the bot's answers carry it
 var scene_uploader              # scene_upload.gd: scenes go to the rules bot in pieces
 var show_after_save := false    # File > Show to players: show once the save is confirmed
@@ -617,7 +616,7 @@ func on_message(msg: Dictionary) -> void:
 			if gone == loaded_scene:
 				# What is on screen stays, without a name: it must not save itself back.
 				loaded_scene = ""
-				_mark_saved(" ")
+				_mark_saved({})
 				_check_unsaved()
 				_status("Deleted scene '" + gone + "'. The editor still shows it; File > Save as... keeps it under a name.")
 			send.call({"type": "scene-list"})
@@ -644,7 +643,7 @@ func on_message(msg: Dictionary) -> void:
 					# Save as: its creatures and items, which Foundry keeps, go along.
 					send.call({"type": "scene-copy", "source": save_source, "name": saved})
 				loaded_scene = saved
-				_mark_saved(save_pending_json)
+				_mark_saved(save_pending_state)
 				_check_unsaved()  # edits made while it was saving stay unsaved
 				if show_after_save:
 					# Show to players only once the save is confirmed.
@@ -1442,53 +1441,6 @@ func _inspect_attach_at() -> void:
 			_status("That object already hangs on this one, so it can't also be its parent."))
 
 
-# The selected thing, to select it again after an undo rebuilt the scene: things
-# get new ids then, but keep their order.
-func _inspect_keep() -> Dictionary:
-	var r := _inspect_one()
-	if r.is_empty():
-		return {}
-	var all := _inspect_all(r)
-	var k := {"r": r, "n": all.map(func(x): return str(x["i"])).find(str(r["i"])), "of": all.size()}
-	if r["t"] == "sticker":
-		k["same"] = JSON.stringify(DmStickers.Stickers.to_data(view.stickers[r["i"]]))
-	return k
-
-
-func _inspect_again(k: Dictionary) -> void:
-	if k.is_empty() or not builder.sel.is_empty():
-		return
-	var all := _inspect_all(k["r"])
-	for i in view.stickers.size() if k.has("same") else 0:
-		if JSON.stringify(DmStickers.Stickers.to_data(view.stickers[i])) == k["same"]:
-			k["n"] = i  # a step may have changed only their order
-	if all.size() == k["of"] and k["n"] >= 0:
-		builder.sel = [all[k["n"]]]
-		builder._show_marks()
-
-
-# Selection entries for everything of r's kind, in the scene's order.
-func _inspect_all(r: Dictionary) -> Array:
-	var list: Array = []
-	match r["t"]:
-		"seg":
-			return _inspect_sections(r["owner"])
-		"prop":
-			list = view.props.keys().filter(func(i): return not view.props[i].has("world"))
-		"effect":
-			list = view.effects.keys()
-		"spawn":
-			list = [] if view.spawn == null else [0]
-		_:
-			var of := {"light": view.lights, "sound": view.sounds, "room": view.rooms, "edge": view.rooms, "line": view.lines, "end": view.lines, "door": view.doors,
-				"ramp": view.ramps, "window": view.windows, "ground": view.grounds, "zone": triggers, "checkpoint": checkpoints, "sticker": view.stickers}
-			list = range((of.get(r["t"], []) as Array).size())
-	return list.map(func(i):
-		var x := r.duplicate()
-		x["i"] = i
-		return x)
-
-
 # Names a light can follow: characters and named objects. `now` stays in the list when nothing has that name.
 func _inspect_follow_names(now: String) -> Array:
 	var out: Array = [""]
@@ -2244,7 +2196,6 @@ func _inspect_settle_step(at_once: bool) -> void:
 	inspect_settle = false
 	if undo_pending == null and not undo_stack.is_empty() and is_same(undo_stack.back(), inspect_step):
 		undo_last = _snapshot()
-		undo_last_json = JSON.stringify(undo_last)
 
 
 # Runs every frame, so every way the selection can change (click, box, Shift,
@@ -2642,7 +2593,7 @@ func _edit_states() -> void:
 	var undo_name := ""
 	var can_undo := false
 	if edit_mode:
-		if undo_last != null and JSON.stringify(_snapshot()) != undo_last_json:
+		if undo_last != null and not _same_state(_snapshot(), undo_last):
 			can_undo = true
 			undo_name = _unrecorded_label()  # changes not yet a step of their own
 		elif not undo_stack.is_empty():
@@ -2821,9 +2772,9 @@ func _go_to_shown() -> void:
 		open_scene.call(n))
 
 
-# The scene now is the saved state (json: as sent to the rules bot; "" = as it is now).
-func _mark_saved(json := "") -> void:
-	saved_json = json if json != "" else JSON.stringify(_snapshot())
+# This is the saved state: as it was sent to the rules bot, or (null) as it is now.
+func _mark_saved(state = null) -> void:
+	saved_state = _snapshot() if state == null else state
 	unsaved = false
 	live_base = ""  # another scene, or another name: the first change sends all of it
 	live_id = ""
@@ -2836,11 +2787,10 @@ func _mark_saved(json := "") -> void:
 func _check_unsaved() -> void:
 	if not active:
 		return
-	now_json = JSON.stringify(_snapshot())
-	var j := now_json
-	if undo_pending == null and j == undo_last_json:
+	now_state = _snapshot()
+	if undo_pending == null and undo_last != null and _same_state(now_state, undo_last):
 		changed_controls.clear()  # those controls changed nothing in the scene (brush size...): they name no step
-	var now := j != saved_json
+	var now := not _same_state(now_state, saved_state)
 	if now != unsaved:
 		unsaved = now
 		_update_title()
@@ -2868,7 +2818,7 @@ func _live_push() -> void:
 			or painting != 0 or Time.get_ticks_msec() < live_after \
 			or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		return
-	var now: Dictionary = JSON.parse_string(now_json)  # a copy: the view goes on changing its own
+	var now := now_state
 	var body := {"live": true, "base": live_base}
 	if live_base == "":
 		body["scene"] = now["scene"]
@@ -2879,7 +2829,6 @@ func _live_push() -> void:
 			body["patch"]["logic"] = now["logic"]
 	_push_assets(body)
 	live_sent = now
-	live_sent_json = now_json
 	live_id = scene_uploader.save(loaded_scene, JSON.stringify(body))
 	if live_id == "":
 		_live_failed("It is too big to save (%d MB at most)." % (SceneUpload.MAX_BYTES / 1048576))
@@ -2899,13 +2848,9 @@ func _scene_diff(a: Dictionary, b: Dictionary) -> Dictionary:
 		else:
 			var x: Array = a[k]
 			var y: Array = b[k]
-			var least := mini(x.size(), y.size())
-			var at := 0
-			while at < least and x[at] == y[at]:
-				at += 1
-			var end := 0
-			while end < least - at and x[x.size() - 1 - end] == y[y.size() - 1 - end]:
-				end += 1
+			var two := SceneView.middle(x, y)
+			var at: int = two[0]
+			var end: int = two[1]
 			if at + end < maxi(x.size(), y.size()):
 				out[k] = {"at": at, "cut": x.size() - at - end, "add": y.slice(at, y.size() - end)}
 	for k in a:
@@ -2930,7 +2875,7 @@ func _on_live(msg: Dictionary) -> void:
 		return
 	live_base = id
 	live_data = live_sent
-	saved_json = live_sent_json
+	saved_state = live_sent
 	live_unstored = id
 	if msg.get("errors") is Array:
 		trig_result.text = "\n".join(PackedStringArray(msg["errors"]))  # triggers that won't run until fixed
@@ -2943,7 +2888,7 @@ func _live_failed(why: String) -> void:
 	live_id = ""
 	live_base = ""
 	live_unstored = ""
-	saved_json = " "
+	saved_state = {}
 	unsaved = true
 	live_after = Time.get_ticks_msec() + 5000
 	_update_title()
@@ -3289,12 +3234,12 @@ func _save_named(n: String, then_show := false) -> void:
 	var data := view.to_data()
 	save_pending = n
 	save_source = loaded_scene
-	save_pending_json = JSON.stringify({"scene": data, "logic": _logic_data()})  # the same form as _snapshot()
+	save_pending_state = {"scene": data, "logic": _logic_data()}  # the same form as _snapshot()
 	save_retry = [n, then_show]
 	show_after_save = then_show
 	save_note = "" if data["textures"].size() < SceneView.MAX_PALETTE else \
 		"  Note: a scene keeps at most %d texture looks (texture + size + turn + tint); the rest are saved plain." % SceneView.MAX_PALETTE
-	save_upload_id = scene_uploader.save(n, save_pending_json)
+	save_upload_id = scene_uploader.save(n, JSON.stringify(save_pending_state))
 	if save_upload_id == "":
 		_save_failed(n, "It is too big to save (%d MB at most)." % (SceneUpload.MAX_BYTES / 1048576))
 		return
@@ -6970,16 +6915,19 @@ func _snapshot() -> Dictionary:
 	return {"scene": view.to_data(), "logic": _logic_data()}
 
 
+# Whether two snapshots are the same scene (one on the undo stack has a label too).
+static func _same_state(a: Dictionary, b: Dictionary) -> bool:
+	return a.get("scene") == b.get("scene") and a.get("logic") == b.get("logic")
+
+
 # Another scene is in the view: undo must not bring the last one back into it.
 func _undo_forget() -> void:
 	undo_stack.clear()
 	redo_stack.clear()
 	undo_pending = null
 	undo_last = _snapshot()
-	undo_last_json = JSON.stringify(undo_last)
 
 
-var undo_pending_json := ""
 var undo_floors: Array = []     # the rooms' floors and the grounds when undo_mark was called
 var undo_grounds: Array = []
 var undo_pending_label := ""    # the name of the step undo_mark began ("Undo Move")
@@ -7021,14 +6969,13 @@ const HELP_ITEMS := [
 	[0, "Keys", "help", "The keys for the mode you are in."],
 ]
 var undo_last = null           # the scene as of the last recorded step
-var undo_last_json := ""
 
 
 # Changes made since the last recorded step without a snapshot of their own
 # (panel sliders, the Light & sound panel, trigger edits, R turns) become a
 # step of their own, so Ctrl+Z never throws them away with the next one.
-func _record_unrecorded(cur_json: String) -> void:
-	if undo_last != null and cur_json != undo_last_json:
+func _record_unrecorded(cur: Dictionary) -> void:
+	if undo_last != null and not _same_state(cur, undo_last):
 		var entry: Dictionary = undo_last.duplicate()
 		entry["label"] = _unrecorded_label()
 		undo_stack.append(entry)
@@ -7145,15 +7092,12 @@ func undo_mark(label := "Change scene") -> void:
 	if undo_pending == null:
 		_inspect_settle_step(true)
 		var cur := _snapshot()
-		var j := JSON.stringify(cur)
-		_record_unrecorded(j)
+		_record_unrecorded(cur)
 		undo_pending = cur
 		undo_floors = view.merged_rooms() if not view.rooms.is_empty() else []
 		undo_grounds = view.grounds.duplicate()
-		undo_pending_json = j
 		undo_pending_label = label
 		undo_last = cur
-		undo_last_json = j
 
 
 # Keeps the snapshot taken by undo_mark if the scene changed since. keep_open:
@@ -7163,8 +7107,7 @@ func undo_commit(keep_open := false) -> void:
 		return
 	var before: Dictionary = undo_pending
 	var cur := _snapshot()
-	var j := JSON.stringify(cur)
-	if j == undo_pending_json:
+	if _same_state(cur, before):
 		if not keep_open:
 			undo_pending = null
 		return
@@ -7173,10 +7116,8 @@ func undo_commit(keep_open := false) -> void:
 			and view.ground.follow_rooms(undo_floors, view.merged_rooms(), undo_grounds):
 		view.request_rebuild()  # the floor of what was built last shows
 		cur = _snapshot()
-		j = JSON.stringify(cur)
 	dirty_timer = 0.0  # saved, and seen by players, right away
 	undo_last = cur
-	undo_last_json = j
 	before["label"] = undo_pending_label  # Edit > "Undo <label>"
 	undo_stack.append(before)
 	if undo_stack.size() > UNDO_MAX:
@@ -7207,10 +7148,9 @@ func undo_step(redo: bool) -> void:
 	undo_pending = null
 	builder.cancel()
 	var cur := _snapshot()
-	var cur_json := JSON.stringify(cur)
 	if not redo:
-		_record_unrecorded(cur_json)
-	elif undo_last != null and cur_json != undo_last_json:
+		_record_unrecorded(cur)
+	elif undo_last != null and not _same_state(cur, undo_last):
 		redo_stack.clear()  # changed since the undo: redoing would throw that away
 		_status("Nothing to redo (the scene changed since).")
 		return
@@ -7224,61 +7164,110 @@ func undo_step(redo: bool) -> void:
 		to.append(snap)
 		_status(("Redone: " if redo else "Undone: ") + str(snap["label"]) + ".")
 		return
-	var ground := _only_ground(cur, snap)
 	cur["label"] = snap.get("label", "Change scene")  # the step keeps its name on the other stack
 	to.append(cur)
-	if ground:
-		if cur["scene"].get("terrain") != snap["scene"].get("terrain"):
-			view.set_terrain(snap["scene"].get("terrain"))
-		view.apply_grounds(cur["scene"], snap["scene"])
-		sync_world_look()
-		view.apply_stickers(cur["scene"], snap["scene"])
-		var now := _snapshot()
-		var now_text := JSON.stringify(now)
-		if now_text == JSON.stringify({"scene": snap["scene"], "logic": snap["logic"]}):
-			_undo_done(redo, snap, now, now_text)
+	var sel: Array = builder.sel.duplicate()
+	var last: Dictionary = builder.picked_last
+	var numbers: Array = view.scene_props()
+	var whole := _mostly_new(cur["scene"], snap["scene"])
+	if whole:
+		var level := view.edit_level
+		builder.clear_selection()
+		if not await view.load_data(snap["scene"]):
 			return
-	var level := view.edit_level
-	var keep := _inspect_keep()
-	builder.clear_selection()
-	if not await view.load_data(snap["scene"]):
-		return
-	view.edit_level = level
-	_set_logic(snap["logic"])
-	sync_loot()  # laid items aren't part of the snapshot
-	_inspect_again(keep)  # Selection stays on the same thing
+		view.edit_level = level
+		sync_loot()  # laid items aren't part of the snapshot
+	else:
+		view.apply_data(cur["scene"], snap["scene"], true)
+	if cur["logic"] != snap["logic"]:
+		var open: String = str(triggers[trig_index]["id"]) if trig_index >= 0 and trig_index < triggers.size() else ""
+		_set_logic(snap["logic"])
+		for i in triggers.size():
+			if triggers[i]["id"] == open and i != trig_index:
+				trig_index = i
+				_refresh_trigger_ui()
+		_redraw_logic()
+	_pick_again(sel, last, cur, snap, numbers)
+	sync_world_look()
 	builder.sync_sky()
 	fx_panel.sync()
 	mixer.sync_scene()
-	_redraw_logic()
-	var after := _snapshot()
-	_undo_done(redo, snap, after, JSON.stringify(after))
-
-
-# True when two snapshots differ in the ground only (what is laid, and the terrain with what
-# rises and falls with it: stickers, things attached to objects): then the rest of the scene can stay.
-func _only_ground(a: Dictionary, b: Dictionary) -> bool:
-	if a["logic"] != b["logic"]:
-		return false
-	for k in a["scene"].keys() + b["scene"].keys():
-		if k in ["terrain", "stickers", "grounds", "soft", "mask", "base", "textures"]:
-			continue  # (the textures of the ground come last: the others keep their numbers)
-		var x = a["scene"].get(k)
-		var y = b["scene"].get(k)
-		if k == "props" and x is Array and y is Array and x.size() == y.size():
-			for i in x.size():
-				if x[i] != y[i] and not (x[i].size() > 15 and int(x[i][15]) > 0):
-					return false
-		elif x != y:
-			return false
-	return true
-
-
-func _undo_done(redo: bool, snap: Dictionary, now: Dictionary, text: String) -> void:
-	undo_last = now
-	undo_last_json = text
+	undo_last = _snapshot()
 	dirty_timer = 0.0
 	_status(("Redone: " if redo else "Undone: ") + str(snap.get("label", "Change scene")) + ". %d more step%s to undo." % [undo_stack.size(), "" if undo_stack.size() == 1 else "s"])
+
+
+# Whether most of scene b would have to be built anew after a (another map was generated):
+# then it is loaded like any scene, with its files read in the background.
+static func _mostly_new(a: Dictionary, b: Dictionary) -> bool:
+	var changed := 0
+	for part in ["rooms", "lines", "props"]:
+		var two := SceneView.middle(a[part], b[part])
+		changed += b[part].size() - two[0] - two[1]
+	if changed <= 60:
+		return false
+	var fresh := 0
+	var all := 0
+	for part in ["rooms", "lines", "props"]:
+		var what := func(v): return [v[0], v[7]] if part == "props" else [v.get("p"), v.get("a"), v.get("b")]
+		var have := {}
+		for v in a[part]:
+			have[what.call(v)] = true
+		all += b[part].size()
+		for v in b[part]:
+			if not have.has(what.call(v)):
+				fresh += 1
+	return fresh > 60 and fresh * 2 > all
+
+
+const PICK_PARTS := {"room": "rooms", "edge": "rooms", "line": "lines", "end": "lines", "door": "doors", "window": "windows", "ramp": "ramps",
+	"light": "lights", "sound": "sounds", "ground": "grounds", "sticker": "stickers", "zone": "triggers", "checkpoint": "checkpoints", "prop": "props"}
+
+
+# After an undo from snapshot a to b: what was picked stays picked. Things are known by their
+# place in the scene's lists, which the step may have changed (numbers: the objects before it).
+func _pick_again(sel: Array, last: Dictionary, a: Dictionary, b: Dictionary, numbers: Array) -> void:
+	var texts := {}  # part -> [its entries before, now]
+	var place := func(part: String, i: int) -> int:
+		if not texts.has(part):
+			var two := []
+			for s in [a, b]:
+				var from: Dictionary = s["logic"] if part in ["triggers", "checkpoints"] else s["scene"]
+				two.append(view.part_texts(from, part, view._spec_reader(s["scene"])))
+			texts[part] = two
+		var was: Array = texts[part][0]
+		var now: Array = texts[part][1]
+		if i < 0 or i >= was.size():
+			return -1
+		if i < now.size() and now[i] == was[i]:
+			return i
+		var at := now.find(was[i])
+		return at if at >= 0 else (i if was.size() == now.size() else -1)
+	var again := func(r: Dictionary) -> Dictionary:
+		r = r.duplicate()
+		if r["t"] == "prop":
+			if not view.props.has(r["i"]) or not r["i"] in numbers:
+				var i: int = place.call("props", numbers.find(r["i"]))
+				var ids: Array = view.scene_props()
+				return {} if i < 0 or i >= ids.size() else r.merged({"i": ids[i]}, true)
+		elif r["t"] == "seg":
+			var o: Array = r["owner"].duplicate()
+			if o[0] in ["room", "line"]:
+				o[1] = place.call(PICK_PARTS[o[0]], int(o[1]))
+				r["owner"] = o
+				return _inspect_wall_now(r) if o[1] >= 0 else {}
+		elif PICK_PARTS.has(r["t"]):
+			r["i"] = place.call(PICK_PARTS[r["t"]], int(r["i"]))
+			if r["i"] < 0:
+				return {}
+		return r
+	var now: Array = sel.map(again).filter(func(r): return not r.is_empty())
+	if now != builder.sel or now.is_empty():
+		builder.clear_selection()
+	builder.sel = now
+	builder.picked_last = again.call(last) if not last.is_empty() else {}
+	builder._validate()
+	builder._show_marks()
 
 
 # The generator made one building: it follows the mouse until clicked down.

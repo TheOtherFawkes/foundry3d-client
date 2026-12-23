@@ -114,10 +114,11 @@ func refresh(d: Rect2i) -> int:
 			var c: Chunk = chunks.get(Vector2i(ci, cj))
 			if c == null:
 				continue
-			if c.level != null:
-				if terrain.level_of(c.at) == c.level:
+			var level = terrain.level_of(c.at)
+			if level != null or c.level != null:
+				if level == c.level:
 					continue
-				build_chunk(c.at)
+				build_chunk(c.at)  # (flat now, or no longer)
 			elif _move(c, g):
 				_show(c)
 			made += 1

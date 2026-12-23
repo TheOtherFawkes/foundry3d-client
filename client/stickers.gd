@@ -138,7 +138,8 @@ static func from_data(d) -> Dictionary:
 	var s := make({"p": _vec(d["p"]), "n": _vec(d["n"]), "t": d["t"], "name": str(d.get("name", "")).strip_edges()})
 	if (s["n"] as Vector3).length() < 0.01:
 		return {}
-	s["n"] = (s["n"] as Vector3).normalized()
+	if not (s["n"] as Vector3).is_normalized():  # (a saved one stays what it is)
+		s["n"] = (s["n"] as Vector3).normalized()
 	for k in ["r", "w", "h", "a"]:
 		if _num(d.get(k)):
 			s[k] = float(d[k])
