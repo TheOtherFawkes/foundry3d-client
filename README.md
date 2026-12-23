@@ -55,7 +55,7 @@ The GM has two modes, switched at the top left or with Tab. **Scene** is the map
 - **Up to four windows at the sides, and you pick all four:** the arrow in a window's title changes what it shows, the x closes it. If all four are full, the next one floats; drag it by its title. Nothing you click ever replaces a window.
 - **Bottom line:** messages on the left; on the right what only changes your own view: level, Hide above, Roofs, Weather, Icons, Players' light, Click through walls.
 
-**Camera:** WASD moves (forward is where the camera faces; hold **Shift** to go faster), the wheel zooms, and dragging with the **middle** mouse button turns and tilts the view.
+**Camera:** WASD moves (forward is where the camera faces; hold **Shift** to go faster), the wheel zooms toward what is under the mouse (as close or as far as you like), and dragging with the **middle** mouse button turns and tilts the view.
 
 - **Structure tools:** Room (Rectangle, Circle or Polygon; Add or Cut), Walls, Doors / Windows, Stairs (straight, spiral, ramp; each filled or floating), Roof (Fill: click a room; Tile: brush squares), Floor (Tile, fill a walled area, or fill empty ground), Terrain.
 - **Select:** click anything you built: a wall section, a room's floor, a wall end, an object, light, sound, door, stairs, sticker or effect (Shift adds; drag empty ground to box-select). Drag moves, R turns, Delete removes, Ctrl+G groups. Everything else about it is in the Selection window.

@@ -1941,6 +1941,10 @@ func _process(delta: float) -> void:
 	var want_fov: float = float(settings.value("fov")) if joined and _playing() else gm_fov
 	if camera.fov != want_fov:
 		camera.fov = want_fov
+	var lens: Vector2 = dm.lens() if joined and is_dm and not _playing() and not look_editor.is_open() else Vector2(0.05, 4000.0)
+	if camera.near != lens.x or camera.far != lens.y:
+		camera.near = lens.x
+		camera.far = lens.y
 	_update_my_body(delta)
 	if not joined or not _playing():
 		return  # the DM layer moves its own camera

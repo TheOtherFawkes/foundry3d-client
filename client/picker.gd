@@ -15,7 +15,6 @@ const Models := preload("res://models.gd")
 const Avatar := preload("res://avatar.gd")
 const NEAR_PX := 8.0       # a thing this near the mouse is still hit
 const SAME_PX := 4.0       # the mouse may move this far and still be on the same spot
-const FAR := 4000.0
 const SINK := 0.3          # how deep a thing may sit in a surface it sticks out of and still count as seen
 const DOOR_H := 2.0        # a door leaf's height (scene_view.gd _build_door)
 const RINGS := [3.0, 5.5, 8.0]
@@ -189,7 +188,7 @@ func _find(screen: Vector2, play: bool, through: bool) -> Dictionary:
 			found.append({"r": {"t": "sticker", "i": h[0]}, "d": near, "gap": 0.0, "pos": h[1], "slack": 0.1})
 	var hit := {}
 	if not play:
-		hit = _surface(from, dir, FAR)
+		hit = _surface(from, dir, dm.camera.far)
 	if not hit.is_empty():
 		var wi := _window_at(hit)
 		if wi >= 0:
@@ -233,7 +232,7 @@ func _near_nodes(screen: Vector2, from: Vector3, dir: Vector3) -> Array:
 			n = -n
 		planes.append(Plane(n, n.dot(from)))
 	planes.append(Plane(-dir, -dir.dot(from + dir * 0.02)))
-	planes.append(Plane(dir, dir.dot(from + dir * FAR)))
+	planes.append(Plane(dir, dir.dot(from + dir * float(dm.camera.far))))
 	return _nodes_of(RenderingServer.instances_cull_convex(planes, view.get_world_3d().scenario))
 
 
@@ -641,7 +640,7 @@ func _undrawn_walls(screen: Vector2, from: Vector3, dir: Vector3, found: Array) 
 		if not view._shown(y):
 			continue
 		for ly in [y + 0.06, y + float(wp["h"]) + 0.03]:
-			var q := Geometry3D.get_closest_points_between_segments(from, from + dir * FAR, Vector3(wp["a"].x, ly, wp["a"].y), Vector3(wp["b"].x, ly, wp["b"].y))[1]
+			var q := Geometry3D.get_closest_points_between_segments(from, from + dir * float(dm.camera.far), Vector3(wp["a"].x, ly, wp["a"].y), Vector3(wp["b"].x, ly, wp["b"].y))[1]
 			if not cam.is_position_behind(q) and cam.unproject_position(q).distance_to(screen) <= NEAR_PX:
 				found.append({"r": dm.builder._seg_entry(wp), "d": from.distance_to(q), "gap": 0.0, "pos": q, "back": true})
 				break

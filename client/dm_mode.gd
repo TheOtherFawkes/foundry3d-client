@@ -15,8 +15,8 @@ const AssetCache := preload("res://asset_cache.gd")
 const GraveRunner := preload("res://grave_runner.gd")
 const PAN_SPEED := 12.0        # squares per second at the default zoom
 const ZOOM_DEFAULT := 16.0
-const ZOOM_MIN := 4.0
-const ZOOM_MAX := 60.0
+const ZOOM_LEAST := 0.02       # no limit in use, only where the numbers stop working: 2 cm from the thing ...
+const ZOOM_MOST := 50000.0     # ... and 50 km above it
 const FAST_PAN := 3.0          # Shift+WASD speed multiplier
 const CAM_PITCH_DEFAULT := 1.28  # radians above the ground (about 73 degrees, the old fixed view)
 const CAM_PITCH_MIN := 0.15    # nearly level with the ground
@@ -3913,19 +3913,59 @@ func _ctrl_held() -> bool:
 
 
 # Wheel zoom toward the cursor: the ground point under the mouse stays under it
-# (focus and camera scale about that point). Over the sky, or a point far out
-# on the horizon, it zooms toward the screen centre as before.
+# (focus and camera scale about that point). Zooming in goes for what is seen there,
+# at its own height, so the camera ends up in front of it, never inside; zooming out,
+# the focus comes back down to the build level. Over the sky, or a point far out on
+# the horizon, it zooms toward the screen centre.
 func _zoom_at(screen: Vector2, factor: float) -> void:
 	_stop_glide()
-	var to := clampf(zoom * factor, ZOOM_MIN, ZOOM_MAX)
+	var to := clampf(zoom * factor, ZOOM_LEAST, ZOOM_MOST)
 	var k := to / zoom
+	var level: float = view.edit_level
 	var p = _ground_point(screen)
-	if p != null and (p - focus).length() < ZOOM_MAX * 3.0:
-		var keep_y := focus.y
+	if k < 1.0:
+		var seen = _seen_point(screen)
+		if seen != null:
+			p = seen
+	if p != null and (p - focus).length() < maxf(180.0, zoom * 6.0):
+		var y: float = p.y + (focus.y - p.y) * k if k < 1.0 else level + (focus.y - level) / k
 		focus = p + (focus - p) * k
-		focus.y = keep_y
+		# Another height than plain scaling gives: the camera slides along the mouse's
+		# line of sight, so p stays under the mouse all the same.
+		var dir := camera.project_ray_normal(screen)
+		if absf(y - focus.y) > 0.0001 and dir.y < -0.05:
+			focus += dir * ((y - focus.y) / dir.y)
+		focus.y = y
+	elif k > 1.0:
+		focus.y = level + (focus.y - level) / k
 	zoom = to
 	_update_camera()
+
+
+# What is seen at a point of the screen, a surface or a character, or null.
+func _seen_point(screen: Vector2):
+	var from := camera.project_ray_origin(screen)
+	var dir := camera.project_ray_normal(screen)
+	var hit := view.surface_hit(from, dir)
+	var d: float = from.distance_to(hit["position"]) if not hit.is_empty() else INF
+	var folk: Array = []
+	picker._find_creatures(screen, from, folk)
+	for e in folk:
+		if e["gap"] <= 0.0:
+			d = minf(d, e["d"])
+	return from + dir * d if d < INF else null
+
+
+# The GM camera's nearest and farthest drawn distance. Farther out the near one grows,
+# or the depth picture would get too coarse and surfaces would flicker; close up it shrinks.
+func lens() -> Vector2:
+	var dist := zoom * CAM_DIST_PER_ZOOM
+	var near := 0.05
+	if dist > 62.0:
+		near = minf(0.05 * pow(dist / 62.0, 2.0), dist * 0.02)
+	elif dist < 0.2:
+		near = dist * 0.25
+	return Vector2(near, maxf(4000.0, dist * 4.0))
 
 
 # Q / E turn, F frames the selection, Home resets the view. Both modes; not
@@ -3987,7 +4027,7 @@ func _frame_selection() -> void:
 	var gliding := not cam_glide.is_empty()
 	var yaw: float = float(cam_glide["yaw1"]) if gliding else cam_yaw
 	var pitch: float = float(cam_glide["pitch1"]) if gliding else cam_pitch
-	_glide_to(yaw, pitch, b.get_center(), clampf(dist / CAM_DIST_PER_ZOOM, ZOOM_MIN, ZOOM_MAX), FRAME_GLIDE_TIME)
+	_glide_to(yaw, pitch, b.get_center(), clampf(dist / CAM_DIST_PER_ZOOM, ZOOM_LEAST, ZOOM_MOST), FRAME_GLIDE_TIME)
 
 
 # The box around what F frames, or null when nothing is selected.
@@ -3996,7 +4036,7 @@ func _selection_box():
 		if builder.sel.is_empty():
 			return null
 		var r: Rect2 = builder.sel_rect()
-		return AABB(Vector3(r.position.x, focus.y, r.position.y), Vector3(r.size.x, 0.0, r.size.y))
+		return AABB(Vector3(r.position.x, view.edit_level, r.position.y), Vector3(r.size.x, 0.0, r.size.y))
 	var nodes: Array = []
 	for id in selection:
 		if enemies.has(id):
@@ -4015,7 +4055,7 @@ func _selection_box():
 # Home: the default angle and zoom; the focus point stays where it is.
 func _reset_view() -> void:
 	var yaw := cam_yaw - wrapf(cam_yaw, -PI, PI)  # the nearest full turn: the short way round to "north"
-	_glide_to(yaw, CAM_PITCH_DEFAULT, focus, ZOOM_DEFAULT, FRAME_GLIDE_TIME)
+	_glide_to(yaw, CAM_PITCH_DEFAULT, Vector3(focus.x, view.edit_level, focus.z), ZOOM_DEFAULT, FRAME_GLIDE_TIME)
 
 
 func _glide_to(yaw: float, pitch: float, to_focus: Vector3, to_zoom: float, time: float) -> void:
@@ -4036,7 +4076,7 @@ func _glide_step(delta: float) -> void:
 	cam_yaw = lerpf(float(g["yaw0"]), float(g["yaw1"]), k)
 	cam_pitch = lerpf(float(g["pitch0"]), float(g["pitch1"]), k)
 	focus = f0.lerp(f1, k)
-	zoom = lerpf(float(g["zoom0"]), float(g["zoom1"]), k)
+	zoom = float(g["zoom0"]) * pow(float(g["zoom1"]) / float(g["zoom0"]), k)
 	if float(g["t"]) >= float(g["d"]):
 		_stop_glide()
 	_update_camera()

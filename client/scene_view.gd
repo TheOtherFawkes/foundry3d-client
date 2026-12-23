@@ -3694,7 +3694,7 @@ func surface_hit(from: Vector3, dir: Vector3) -> Dictionary:
 	var best := {}
 	var best_d := INF
 	# The engine's culling finds the few meshes along the ray.
-	for id in RenderingServer.instances_cull_ray(from, from + dir * 4000.0, get_world_3d().scenario):
+	for id in RenderingServer.instances_cull_ray(from, from + dir * maxf(4000.0, from.length() * 8.0), get_world_3d().scenario):
 		var mi := instance_from_id(id) as MeshInstance3D
 		if mi == null or not is_ancestor_of(mi) or mi.mesh == null or not mi.is_visible_in_tree() or mi.has_meta("dm_mark") or mi.has_meta("no_pick"):
 			continue
