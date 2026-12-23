@@ -112,7 +112,7 @@ const KINDS := {
 		["box", Vector3(0.3, 0.02, 0.06), Vector3(0, 0.47, -0.3), "b"]]},
 	"gravestone": {"label": "Gravestone", "a": "stone", "b": "dirt", "solid": [0.25, 0.08], "parts": [
 		["box", Vector3(0.5, 0.7, 0.12), Vector3(0, 0.35, 0), "a"],
-		["cyl", Vector3(0.25, 0.12, 0.25), Vector3(0, 0.7, 0), "a", Vector3(90, 0, 0)],
+		["cyl", Vector3(0.25, 0.118, 0.25), Vector3(0, 0.7, 0), "a", Vector3(90, 0, 0)],
 		["box", Vector3(0.6, 0.06, 1.4), Vector3(0, 0.03, 0.8), "b"]]},
 	"well": {"label": "Well", "a": "cobble", "b": "wood", "solid": [0.62, 0.62], "parts": [
 		["cyl", Vector3(0.62, 0.7, 0.62), Vector3(0, 0.35, 0), "a"],

@@ -216,7 +216,7 @@ Agility to the DR to hit it.
 **fallen** says whether somebody is down now. It is asked once a second, for whoever is in the
 scene, and must answer at once (no `await`). It returns null (up), or
 
-    { state: "out" | "dead", title, text, after, flow }
+    { state: "out" | "dead", title, text, after, who, flow }
 
 Everyone sees the body on the ground. The player who is in it looks down on it from above, and a
 reaper watches. `"out"` = unconscious or dying: the reaper waits. `"dead"` after that: it comes for
@@ -228,6 +228,8 @@ passed over. Without this rule nobody falls.
 `flow` (optional) is the state of a flow for a roll this fall still waits for (Mörk Borg: Broken). It is
 asked on the player's screen, however they fell, once for each fall. Leave it out as soon as the roll is
 made; a question nobody answered yet is then taken back.
+
+`who` (optional) is what the character was, such as its class: it is on the gravestone.
 
 For Mörk Borg `data/death.json` holds the texts, `after`, and what each number of the Broken table
 means (`"out"`, `"dead"`, anything else = gets up at 0 HP, such as a haemorrhage). Below 0 HP is dead.

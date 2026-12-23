@@ -248,12 +248,15 @@ Top bar | MenuButton | File | (often)
 Top bar | MenuButton | Help | (often)
 Top bar | MenuButton | View | (often)
 World | Button | Back to the scene's own | Play, World with other weather; Play, World with triggers
+World | Button | Remove | Play, World with triggers
 World | Button | Reset all triggers | Play, World with triggers
 World | Button | Reset this trigger | Play, World with triggers
 World | CheckBox | Fog in this scene | (often)
 World | CheckBox | Follow the time of day | (often)
+World | CheckBox | Gravestones | Play, window World; Play, World with other weather; Play, World with triggers
 World | CheckBox | Lighting on | (often)
 World | HSlider | Base light | World with lighting; World with rain
+World | OptionButton | Grave of | Play, World with triggers
 World | OptionButton | Sky | (often)
 World | OptionButton | Triggers | Play, World with triggers
 World | OptionButton | Weather | (often)

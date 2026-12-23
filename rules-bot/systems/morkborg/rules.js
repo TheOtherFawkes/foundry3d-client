@@ -851,6 +851,7 @@ module.exports = (data) => {
       const state = !isCharacter(actor) || value < 0 ? "dead" : String(fate ?? "out");
       if (state !== "out" && state !== "dead") return null;
       return { state, title: data.death.title, text: data.death[state], after: data.death.after,
+        who: actor.items.contents.find((i) => i.type === "class")?.name || "",
         ...(isCharacter(actor) && value === 0 && fate === undefined ? { flow: { kind: "broken", at: "brokenAsk", easier: {} } } : {}) };
     },
 

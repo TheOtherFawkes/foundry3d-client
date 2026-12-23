@@ -209,8 +209,14 @@ func on_error(text: String) -> void:
 func _fill(msg: Dictionary) -> void:
 	owned = []
 	owned_list.clear()
-	for a in msg.get("owned", []):
-		if a is Dictionary:
+	var mine: Array = msg.get("owned", []).filter(func(a): return a is Dictionary)
+	for dead in [false, true]:
+		var some := mine.filter(func(a): return bool(a.get("dead", false)) == dead)
+		if dead and not some.is_empty():
+			owned.append({})  # a heading
+			owned_list.set_item_selectable(owned_list.add_item("Dead"), false)
+			owned_list.set_item_disabled(owned_list.item_count - 1, true)
+		for a in some:
 			owned.append(a)
 			owned_list.add_item("%s  (%s)%s" % [a.get("name", "?"), a.get("type", ""), "  - playing" if a.get("current", false) else "" if a.get("here", false) else "  - not in the scene"])
 	types = []
@@ -255,7 +261,7 @@ func _fill(msg: Dictionary) -> void:
 	if str(roll.get("id", "")) != str(msg.get("rolled", "")):
 		_show_roll({})  # it is gone in Foundry (we left the game since)
 	_refresh()
-	status.text = "Game system: %s. %d character(s) of yours." % [msg.get("systemTitle", msg.get("system", "?")), owned.size()]
+	status.text = "Game system: %s. %d character(s) of yours." % [msg.get("systemTitle", msg.get("system", "?")), mine.size()]
 
 
 func _pick_item(id: String, text: String) -> void:
@@ -330,7 +336,7 @@ func _keep() -> void:
 
 func _play() -> void:
 	var sel := owned_list.get_selected_items()
-	if sel.is_empty() or sel[0] >= owned.size():
+	if sel.is_empty() or sel[0] >= owned.size() or owned[sel[0]].is_empty():
 		status.text = "Pick one of your characters first."
 		return
 	if bool(owned[sel[0]].get("current", false)):

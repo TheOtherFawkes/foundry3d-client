@@ -595,6 +595,16 @@ Build order (set 2026-12-12; one step per build):
 - Mörk Borg fights use it: held weapon before own attack, worn armor and shield before the armor text, `creatureAbilities` (abilities change the DR of the character's roll).
 - Messages: GM `stats-get {who:[{userId} or {id}], all, item}`, `stats-set {.., change:{op: set|add|new|delete|give, ..}}`, `stats-close`; bot `stats {who, all, names, kinds, fields, items, item, itemTypes, note, error, changed}`, sent again when Foundry changes. `content-list` echoes `for`.
 
+### Gravestones for the dead (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- `client/graves.gd` (child of the SceneView): a stone with the name near the scene's spawn point for every dead character of a player. Nothing is saved in scenes and nothing blocks walking. Every client works out the places itself; grave number n always gets place n, so they must follow from the scene alone (no random numbers, no player positions).
+- Places: rows facing the spawn point with an aisle straight ahead, on ground one can walk to, away from doors, stairs and narrow ways; in winding places any free spot nearby; then the rooms behind doors that are not hidden or locked. Full = the rest is left out.
+- Dead = the module's `fallen` says "dead"; its optional `who` (the class) is on the stone. A stone comes when the player has left the death screen or the character; hit points again take it away.
+- Kept in Foundry: actor flag `foundry3d.grave` {n, how, gone}, bot user flag `foundry3d.graves` (off = false). `bot.js noteBlow` remembers who struck the last blow; deaths by hand in Foundry have no "Killed by".
+- Messages: `graves {on, first, last, list:[{id, n, name, what, how}]}` in parts under 60 KB; GM `graves-set {on}` or `{gone: actorId}`.
+- The stone is the game's own object "gravestone": the bundled library has none.
+- The portraits (`party`) leave out the dead, except the one the player is in; the Characters window lists them under "Dead".
+
 ### Combat rework, stage 1: roll prompts (owner ask, built 2026-12-22, awaiting the owner's test)
 
 - Nothing is rolled for an attacked player any more: they are asked (dodge, then armor, Broken at exactly 0 HP), with Omens as further choices. No time limit. Several attacks queue, one question at a time per character.

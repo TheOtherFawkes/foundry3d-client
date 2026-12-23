@@ -40,6 +40,14 @@ Disconnected characters stay where they stand in the 3D scene, marked "(disconne
 - All of them come along when the GM shows another scene, and a player who rejoins is back in the one they played last.
 - The GM can take a further character out of the scene with Delete; it comes back when its player clicks its portrait.
 
+### Dead characters
+
+- A dead character leaves the portraits once its player goes on to another one. In the Characters window the dead are listed apart, at the bottom.
+- Each gets a gravestone with its name near the spawn point of every scene, for everyone to see. Up close it says who they were and what killed them. Nobody bumps into the stones, and they are never saved into a scene.
+- They stand in rows on free ground, clear of walls, doors, stairs and ways out. In a cramped place some stand further off, and when a scene is full the rest are left out there.
+- Brought back to life in Foundry (hit points above 0), the character is back in the portraits and its stone is gone.
+- The GM: World window in Play mode has **Gravestones** (on or off for everyone) and **Remove** for a single one. The character itself stays in Foundry.
+
 ## What happens on an attack
 
 1. A player clicks a target (any character, other players too) and presses a weapon's Attack button. Esc or a click on nothing clears the target. The GM selects a character or creature, presses one of its attacks or abilities and clicks the target, or right-clicks a player. Walls, shut doors and too much distance stop an attack; it isn't used up then.

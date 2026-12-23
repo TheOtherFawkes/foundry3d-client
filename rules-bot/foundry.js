@@ -2052,6 +2052,48 @@ async function parties({ sceneId, sceneTag, rules }) {
   }));
 }
 
+// The players' dead characters, for the gravestones (client graves.gd). busy: actors a
+// player is still in, no gravestone yet. how: actor id -> who struck the last blow.
+// set: { on } shows them or not in this world, { gone: actor id } takes one away for good.
+// Flag foundry3d.grave = { n: its place, how, gone }; it goes when the character lives again.
+async function graves({ rules, busy, how, set }) {
+  if (typeof set?.on === "boolean") await game.user.setFlag("foundry3d", "graves", set.on);
+  const r = { ...(rules?.default || {}), ...(rules?.[game.system.id] || {}) };
+  const rule = globalThis.foundry3dRules?.fallen;
+  const flag = (a, k) => a.getFlag("foundry3d", k);
+  const players = game.users.filter((u) => u.role < CONST.USER_ROLES.GAMEMASTER);
+  const actors = game.actors.filter((a) => [r.playerType || "character", ...(r.playerTypes || [])].includes(a.type)
+    && !flag(a, "npc") && !flag(a, "enemyType") && !flag(a, "sourceId") && !flag(a, "draft")
+    && players.some((u) => Number(a.ownership?.[u.id] ?? a.ownership?.default ?? 0) >= 3));
+  const used = new Set(actors.map((a) => flag(a, "grave")).filter((g) => g && !g.gone).map((g) => g.n));
+  const list = [];
+  const down = [];
+  for (const a of actors) {
+    const hp = a.system?.hp;
+    const f = rule ? rule({ actor: a }) : Number(hp?.max ?? 0) > 0 && Number(hp?.value ?? 0) <= 0 ? { state: "dead" } : null;
+    if (f) down.push(a.id);
+    let g = flag(a, "grave");
+    if (f?.state !== "dead") {
+      if (g) await a.unsetFlag("foundry3d", "grave");
+      continue;
+    }
+    if (busy.includes(a.id)) continue;
+    if (!g) {
+      let n = 0;
+      while (used.has(n)) n++;
+      used.add(n);
+      g = { n, how: how[a.id] || "" };
+      await a.setFlag("foundry3d", "grave", g);
+    }
+    if (set?.gone === a.id) {
+      await a.setFlag("foundry3d", "grave", { gone: true });
+      continue;
+    }
+    if (!g.gone) list.push({ id: a.id, n: g.n, name: a.name, what: String(f.who || ""), how: g.how || "" });
+  }
+  return { on: flag(game.user, "graves") !== false, list: list.sort((a, b) => a.n - b.n), down };
+}
+
 // Whose a character (actorId) or a creature in the scene (tokenId: its own copy of the actor)
 // is: every player with { id, name, active, on }. With userId, first gives it to them or takes it back.
 async function charOwners({ sceneId, actorId, tokenId, userId, on }) {
@@ -2113,6 +2155,7 @@ module.exports = {
   charDrop,
   parties,
   charOwners,
+  graves,
   setPlaying,
   ownedCreatures,
   enemyScene,

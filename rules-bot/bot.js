@@ -763,6 +763,7 @@ async function sendSceneState(to, sc) {
   send(lootMessage(to, sc.name, await lootOf(sc.name).catch(() => [])));
   send(turnStateMessage(to, sc.name));
   tellTriggers(sc);
+  if (to !== "all") sendGraves(to);
   flows.sendWaiting(to, sc.name);
 }
 
@@ -1614,6 +1615,53 @@ async function playCharacter(from, want, near = null) {
   return entry;
 }
 
+// ---------- Gravestones ----------
+// The players' dead characters, once their player has gone on to another one (or their body
+// was taken away). Every client puts the stones near the scene's spawn point (graves.gd).
+
+const lastBlow = new Map(); // actor id -> who brought them down
+let gravesNow = null; // { on, list }
+let gravesSent = "";
+let gravesBusy = Promise.resolve();
+function noteBlow(ref, hp, by) {
+  if (ref?.userId && hp <= 0 && !lastBlow.has(sessions.get(ref.userId)?.actorId)) {
+    lastBlow.set(sessions.get(ref.userId)?.actorId, by.replace(/ \d+$/, "")); // "Skeleton Warrior 2"
+  }
+}
+
+function sendGraves(to) {
+  if (!gravesNow) return;
+  // In parts: a message has to stay small.
+  const parts = [[]];
+  let size = 0;
+  for (const g of gravesNow.list) {
+    size += Buffer.byteLength(JSON.stringify(g));
+    if (size > MAX_MESSAGE - 1000) {
+      parts.push([]);
+      size = 0;
+    }
+    parts.at(-1).push(g);
+  }
+  parts.forEach((list, i) => send({ to, type: "graves", on: gravesNow.on, first: i === 0, last: i === parts.length - 1, list }));
+}
+
+// One at a time: each gives new graves their places.
+function refreshGraves(set) {
+  const run = gravesBusy.then(async () => {
+    // The one a player joined with, while they are in no other; and whoever is played right now.
+    const busy = [...sessions].filter(([key, s]) => (!s.extra && !possessed.has(key)) || [...possessed.values()].some((p) => p.ownerId === key)).map(([, s]) => s.actorId);
+    const r = await foundry(F.graves, { rules: characterRules(), busy, how: Object.fromEntries(lastBlow), set });
+    for (const id of [...lastBlow.keys()]) if (!r.down.includes(id)) lastBlow.delete(id);
+    gravesNow = { on: r.on, list: r.list };
+    const text = JSON.stringify(gravesNow);
+    if (text === gravesSent) return;
+    gravesSent = text;
+    sendGraves("all");
+  });
+  gravesBusy = run.catch(() => {});
+  return run;
+}
+
 // ---------- Down and dead ----------
 // The game system's rules say who is (rule "fallen"). Everyone sees the body on the ground; the
 // player who is in that character gets what their screen needs for the rest (message "fallen").
@@ -2055,6 +2103,12 @@ async function handle(from, msg) {
         const name = sceneOf(msg);
         if (!name) throw new Error("Open or show a scene first.");
         setWeather(await stateOf(name), msg.weather && typeof msg.weather === "object" ? cleanWeather(msg.weather) : null, Number(msg.fade) || 0);
+        break;
+      }
+      case "graves-set": {
+        // The GM shows or hides the gravestones, or takes one away (gone = the character's actor id).
+        requireDm(from);
+        await refreshGraves(msg.gone ? { gone: String(msg.gone) } : { on: !!msg.on });
         break;
       }
       case "door-use": {
@@ -3677,6 +3731,7 @@ async function onFlowStep(flow, r) {
   };
   if (r.result) {
     const attackId = log([{ target, damage: r.result.hpBefore - r.result.hp }], target.name);
+    noteBlow(target, r.result.hp, attacker.name);
     console.log(`${attacker.name} attacks ${target.name}: ${r.result.hit ? "hit for " + r.result.damage : "miss"}`);
     send({ to: "all", type: "attack-result", scene: flow.scene, attackId, attacker: side(attacker), target: side(target),
       ...(flows.isHidden(flow) ? whatIsSeen(r.result) : r.result) });
@@ -3686,6 +3741,7 @@ async function onFlowStep(flow, r) {
     // An ability changed hit points, one or many.
     const list = r.changes.map((c) => ({ ...c, ref: c.target < 0 ? attacker : flow.refs.targets[c.target] }));
     const names = list.map((c) => c.ref.name).join(", ");
+    for (const c of list) if (c.amount < 0) noteBlow(c.ref, c.hp, attacker.name);
     const attackId = log(list.map((c) => ({ target: c.ref, damage: -c.amount })), names);
     send({ to: "all", type: "hp-changed", scene: flow.scene, attackId, attacker: side(attacker), names,
       list: list.map((c) => ({ ...side(c.ref), amount: c.amount, hp: c.hp, maxHp: c.maxHp, dead: c.dead })) });
@@ -4390,6 +4446,7 @@ async function runAction(a, ctx) {
         r = await withDice(F.triggerHp, { sceneId: syncSceneId, tokenId: who.id, dice: a.dice, sign, label });
       }
       const at = whereNow(ctx);
+      if (sign < 0) noteBlow(who, r.hp, "a trap");
       send({ to: "all", type: "trigger-hp", scene: sc.name, userId: who.userId || "", id: who.id || "", x: at.x, z: at.z, amount: sign * r.amount, hp: r.hp, maxHp: r.maxHp });
       if (who.kind === "player") await afterHurt(who.userId, r.before, r.hp);
       await broadcastPositions();
@@ -4773,6 +4830,7 @@ setInterval(async () => {
     await flushMoves();
     if ([...sessions.keys()].some(isHere)) await refreshParties().catch((e) => console.warn("Could not read whose the characters are: " + e.message));
     await broadcastPositions();
+    if (sessions.size || dms.size) await refreshGraves().catch((e) => console.warn("Could not read the dead characters: " + e.message));
     await refreshSheets().catch((e) => console.warn("Could not read the changed sheets: " + e.message));
   } finally {
     ticking = false;

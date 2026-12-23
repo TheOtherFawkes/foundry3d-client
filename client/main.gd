@@ -141,6 +141,8 @@ var possessing := false        # "Play as": the GM plays a token in first person
 var possess_id := ""           # the token played
 var possess_enemy := false     # true: an enemy token; false: a joined player's character
 var possess_owner := ""        # that character's key in `others`, "" for an enemy
+var graves                     # the gravestones of dead characters (graves.gd)
+var graves_in: Array = []      # ... as far as the message has come
 var party                      # the player's own characters as portraits (party_bar.gd)
 var gm_scene_copy = null       # Play as: the GM's working copy of the scene, restored on return
 var gm_scene_level := 0.0      # and the level the GM was building on
@@ -279,6 +281,9 @@ func _ready() -> void:
 	view.env = world_environment
 	view.sun = sun_light
 	add_child(view)
+	graves = preload("res://graves.gd").new()
+	graves.view = view
+	view.add_child(graves)
 	view.fx.sounds = sounds
 	view.fx.find_character = _find_character
 	view.fx.own = token
@@ -943,6 +948,7 @@ func _leave_game(message: String) -> void:
 	death.reset()
 	party.waiting = false
 	party.show_list([])
+	graves.show_list([])
 	hud.show_piece("party", false)
 	view.clear()
 	scene_label.text = ""
@@ -1281,9 +1287,19 @@ func _on_module_message(msg: Dictionary) -> void:
 			if joined and not is_dm:
 				char_creator.on_message(msg)
 				roll_label.text = str(msg.get("text", ""))
+		"graves":
+			if bool(msg.get("first", true)):
+				graves_in = []
+			if msg.get("list") is Array:
+				graves_in.append_array(msg["list"].filter(func(g): return g is Dictionary and g.has("id") and g.has("name") and (g.get("n") is float or g.get("n") is int)))
+			if bool(msg.get("last", true)):
+				graves.show_list(graves_in if bool(msg.get("on", true)) else [])
+				if is_dm:
+					dm.builder.sync_graves(graves_in, bool(msg.get("on", true)))
 		"party":
 			if joined and not is_dm and msg.get("list") is Array:
-				party.show_list(msg["list"])
+				# The dead have gravestones; the one we are in stays until we go on.
+				party.show_list(msg["list"].filter(func(e): return e is Dictionary and (not bool(e.get("dead", false)) or bool(e.get("current", false)))))
 				party.set_turn(turn_msg["current"] if bool(turn_msg.get("active", false)) and turn_msg.get("current") is Dictionary else {})
 				hud.show_piece("party", party.entries.size() > 1)
 				_on_turn_state(turn_msg)  # who is ours may have changed
@@ -3095,6 +3111,8 @@ func _update_use_hint() -> void:
 			text = InputActions.key_text("use") + ": take " + str(loot[li].get("name", "it")).left(40) + (" (x%d)" % n if n > 1 else "")
 		if text == "" and _use_spot_here() != "":
 			text = InputActions.key_text("use") + ": " + _use_spot_here()
+		if text == "":
+			text = graves.text_near(token.position)
 	hud.set_hint(text)
 
 
