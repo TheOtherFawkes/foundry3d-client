@@ -787,7 +787,7 @@ static func _placeholder(i: int) -> String:
 # An .obj (and its .mtl colours) as one mesh, read with auto_rig.gd's reader.
 static func _obj_scene(path: String) -> Node3D:
 	var mesh := ArrayMesh.new()
-	for s in AutoRig._load_obj(path):
+	for s in AutoRig._load_obj(path, shared_texture):
 		var pos: PackedVector3Array = s["pos"]
 		var nrm: PackedVector3Array = s["nrm"]
 		var uv: PackedVector2Array = s["uv"]

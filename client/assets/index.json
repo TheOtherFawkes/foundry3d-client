@@ -10401,10 +10401,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 174959,
+   "bytes": 516592,
    "sha256": "05596bda6ea4ee91890880d64130bb09173a7c3c5c53492413cb6011d1867435",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Birch_1.mtl"
+    "clutter/textured-stylized-trees-may-2020/Birch_1.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_Leaves_Yellow.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_1.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10418,10 +10421,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 171460,
+   "bytes": 513094,
    "sha256": "b0a6e7b4c7fa32b581655f4aab70c6fa60c24e4f4f753eedbbeb754bdb9b31de",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Birch_10.mtl"
+    "clutter/textured-stylized-trees-may-2020/Birch_10.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_Leaves_Yellow.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_10.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10435,10 +10441,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 83832,
+   "bytes": 425465,
    "sha256": "cf44fc58f60d9d9b94431e7f4b69c099424e31453e5ec6b474621047e11e79c9",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Birch_2.mtl"
+    "clutter/textured-stylized-trees-may-2020/Birch_2.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_Leaves_Yellow.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_2.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10452,10 +10461,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 182889,
+   "bytes": 524522,
    "sha256": "32d7da16c737320701637549e1c71a6eac4c86af14eb07eba0358c48ab95bfe1",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Birch_3.mtl"
+    "clutter/textured-stylized-trees-may-2020/Birch_3.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_Leaves_Yellow.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_3.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10469,10 +10481,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 113409,
+   "bytes": 455042,
    "sha256": "c7379f588a89cdda453409cf2f25473765293bc1ab02e9533af3aec8ee870ab8",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Birch_4.mtl"
+    "clutter/textured-stylized-trees-may-2020/Birch_4.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_Leaves_Yellow.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_4.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10486,10 +10501,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 123498,
+   "bytes": 465131,
    "sha256": "cc495d3ebf1495dd576a1bf85101d5be2d4e833faf5af16fb7160d33a8ead8be",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Birch_5.mtl"
+    "clutter/textured-stylized-trees-may-2020/Birch_5.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_Leaves_Yellow.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_5.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10503,10 +10521,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 152814,
+   "bytes": 494447,
    "sha256": "0c1fc7631e74edff892e0457e1d63221df8ff2affd6c21dde753cdd2035fb55a",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Birch_6.mtl"
+    "clutter/textured-stylized-trees-may-2020/Birch_6.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_Leaves_Yellow.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_6.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10520,10 +10541,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 119662,
+   "bytes": 461295,
    "sha256": "2a119b13e112fd5f1d4087ae4f3e2435804bd1293f5403749904ddae71e80d2b",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Birch_7.mtl"
+    "clutter/textured-stylized-trees-may-2020/Birch_7.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_Leaves_Yellow.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_7.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10537,10 +10561,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 188502,
+   "bytes": 530135,
    "sha256": "f8e23d84f56920ae54c5804ba0daf00cbb59c9b74e3ee4878ee3bb7cf00abddb",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Birch_8.mtl"
+    "clutter/textured-stylized-trees-may-2020/Birch_8.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_Leaves_Yellow.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_8.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10554,10 +10581,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 108132,
+   "bytes": 449765,
    "sha256": "8cdd8916062690a04211525b5dc888401c56664ccbde9461f7cfe17cfca4e8d5",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Birch_9.mtl"
+    "clutter/textured-stylized-trees-may-2020/Birch_9.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_Leaves_Yellow.png",
+    "clutter/textured-stylized-trees-may-2020/Birch_9.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10571,10 +10601,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 85672,
+   "bytes": 293281,
    "sha256": "ae5d5f22cb526a88bb0e866080d455ee9eb06ef79d41e26b76933c44e3b64294",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadBirch_1.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_1.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_1.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10588,10 +10620,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 83846,
+   "bytes": 291456,
    "sha256": "42e7a753aa27caa950bb049d106171de1b41b0cdedea4c3bb6e4332a812a09fd",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadBirch_10.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_10.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_10.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10605,10 +10639,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 38310,
+   "bytes": 245919,
    "sha256": "2744626eab57a5dc658dc079ea17aebc30dcc0b406f13be049aa4b7a57d3d0d7",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadBirch_2.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_2.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_2.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10622,10 +10658,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 103165,
+   "bytes": 310774,
    "sha256": "f18ffbdebd8ffd99a977acd7a6fe44d0c141e2c1ef3128e51cb39fe1ec755a1d",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadBirch_3.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_3.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_3.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10639,10 +10677,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 71290,
+   "bytes": 278899,
    "sha256": "8ad5f30d9fa89588f4c7ea6a6382374a69f96e3eea61670ffdbafe5f7319c790",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadBirch_4.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_4.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_4.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10656,10 +10696,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 61762,
+   "bytes": 269371,
    "sha256": "12038f9f5dcb2371f41f67c8247758cdcda83f708785d741600123e0ce2844c9",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadBirch_5.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_5.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_5.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10673,10 +10715,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 83856,
+   "bytes": 291465,
    "sha256": "714604239a426b9847092bcf7f7c0fb2e1115024be39e43f69cd203b2ac854ff",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadBirch_6.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_6.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_6.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10690,10 +10734,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 53409,
+   "bytes": 261018,
    "sha256": "080fdb95733e85365838c6664c533f6991bc491218ccdf7c3528169f5aa9e688",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadBirch_7.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_7.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_7.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10707,10 +10753,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 97759,
+   "bytes": 305368,
    "sha256": "2176bd851c875d342c09bca0ffca9b314341b68bef04430d541164e5879d7c5a",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadBirch_8.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_8.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_8.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10724,10 +10772,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 58326,
+   "bytes": 265935,
    "sha256": "bbdf69fddc901a73f09dc59f96dc4a50251ddd27c7527185e858ba6036dbbe35",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadBirch_9.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_9.mtl",
+    "clutter/textured-stylized-trees-may-2020/Birch_Bark.png",
+    "clutter/textured-stylized-trees-may-2020/DeadBirch_9.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10741,10 +10791,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 32630,
+   "bytes": 550438,
    "sha256": "2e05888cf54744fe321ca55ddb1b8a80cc8a992884f3325d5393c601b4c85402",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadTree_1.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadTree_1.mtl",
+    "clutter/textured-stylized-trees-may-2020/Bark_Dead.png",
+    "clutter/textured-stylized-trees-may-2020/DeadTree_1.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10758,10 +10810,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 52475,
+   "bytes": 570284,
    "sha256": "80634b105df3a4c240bc516670303fdfaa45bc08fcba8f905d9f768187cd6a68",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadTree_10.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadTree_10.mtl",
+    "clutter/textured-stylized-trees-may-2020/Bark_Dead.png",
+    "clutter/textured-stylized-trees-may-2020/DeadTree_10.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10775,10 +10829,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 50572,
+   "bytes": 568380,
    "sha256": "ca09fdccc06014748970b30727c8c91560c4dad6048c131801598956e9468585",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadTree_2.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadTree_2.mtl",
+    "clutter/textured-stylized-trees-may-2020/Bark_Dead.png",
+    "clutter/textured-stylized-trees-may-2020/DeadTree_2.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10792,10 +10848,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 97613,
+   "bytes": 615421,
    "sha256": "ecb555af5f6044955ce82e1f535891d8f52931796e8e1e90c7c4825b1b4d31ca",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadTree_3.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadTree_3.mtl",
+    "clutter/textured-stylized-trees-may-2020/Bark_Dead.png",
+    "clutter/textured-stylized-trees-may-2020/DeadTree_3.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10809,10 +10867,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 69994,
+   "bytes": 587802,
    "sha256": "8cb63eb6d5459f0708e2c836b1f247c380a697f1543f6738c5a3a55a943423c4",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadTree_4.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadTree_4.mtl",
+    "clutter/textured-stylized-trees-may-2020/Bark_Dead.png",
+    "clutter/textured-stylized-trees-may-2020/DeadTree_4.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10826,10 +10886,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 61127,
+   "bytes": 578935,
    "sha256": "26676f4c0ce84f572955987354e32b6b78e327a80ff91a54d6bd7ea3fcff3a9a",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadTree_5.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadTree_5.mtl",
+    "clutter/textured-stylized-trees-may-2020/Bark_Dead.png",
+    "clutter/textured-stylized-trees-may-2020/DeadTree_5.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10843,10 +10905,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 72426,
+   "bytes": 590234,
    "sha256": "6acefe380f9b9c21233563662101eecf63f327ac00c3e7f1d51394801013d426",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadTree_6.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadTree_6.mtl",
+    "clutter/textured-stylized-trees-may-2020/Bark_Dead.png",
+    "clutter/textured-stylized-trees-may-2020/DeadTree_6.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10860,10 +10924,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 36863,
+   "bytes": 554671,
    "sha256": "0d93c188706bbf84e37cac744a51d7754b24b9194512360f23294e80e5bec96f",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadTree_7.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadTree_7.mtl",
+    "clutter/textured-stylized-trees-may-2020/Bark_Dead.png",
+    "clutter/textured-stylized-trees-may-2020/DeadTree_7.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10877,10 +10943,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 44402,
+   "bytes": 562210,
    "sha256": "e6a53d4a13a6d0570334e62bb79e854bed172c33c0c9e19e5159541390e9c1be",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadTree_8.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadTree_8.mtl",
+    "clutter/textured-stylized-trees-may-2020/Bark_Dead.png",
+    "clutter/textured-stylized-trees-may-2020/DeadTree_8.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10894,10 +10962,12 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 47202,
+   "bytes": 565010,
    "sha256": "e3e6f6949ab28bca37250499be2259fdeec6bed396e962630717209bcbc36fdf",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/DeadTree_9.mtl"
+    "clutter/textured-stylized-trees-may-2020/DeadTree_9.mtl",
+    "clutter/textured-stylized-trees-may-2020/Bark_Dead.png",
+    "clutter/textured-stylized-trees-may-2020/DeadTree_9.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10911,10 +10981,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 62049,
+   "bytes": 428280,
    "sha256": "28914113c4a4559c7bf74f638ada435dcae9191d63a880c8fb3aec2fd496ef1b",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Pine_1.mtl"
+    "clutter/textured-stylized-trees-may-2020/Pine_1.mtl",
+    "clutter/textured-stylized-trees-may-2020/Tree_Bark.jpg",
+    "clutter/textured-stylized-trees-may-2020/Pine_Leaves.png",
+    "clutter/textured-stylized-trees-may-2020/Pine_1.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10928,10 +11001,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 54871,
+   "bytes": 421102,
    "sha256": "ae88a8082980c345796e31a00ae8998639253ea3118e38c0d928ead3e02a915a",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Pine_2.mtl"
+    "clutter/textured-stylized-trees-may-2020/Pine_2.mtl",
+    "clutter/textured-stylized-trees-may-2020/Tree_Bark.jpg",
+    "clutter/textured-stylized-trees-may-2020/Pine_Leaves.png",
+    "clutter/textured-stylized-trees-may-2020/Pine_2.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10945,10 +11021,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 48844,
+   "bytes": 415075,
    "sha256": "4fcd6c2c356cdc32d133ac2b01f2fbbd87b020970c5c2d60ff3fd795b0c3de28",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Pine_3.mtl"
+    "clutter/textured-stylized-trees-may-2020/Pine_3.mtl",
+    "clutter/textured-stylized-trees-may-2020/Tree_Bark.jpg",
+    "clutter/textured-stylized-trees-may-2020/Pine_Leaves.png",
+    "clutter/textured-stylized-trees-may-2020/Pine_3.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10962,10 +11041,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 41360,
+   "bytes": 407591,
    "sha256": "c70b489d083fa3a0a2cee5b348897c5cacd6035fc6ac3f2463a06283f4823e8f",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Pine_4.mtl"
+    "clutter/textured-stylized-trees-may-2020/Pine_4.mtl",
+    "clutter/textured-stylized-trees-may-2020/Tree_Bark.jpg",
+    "clutter/textured-stylized-trees-may-2020/Pine_Leaves.png",
+    "clutter/textured-stylized-trees-may-2020/Pine_4.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10979,10 +11061,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 62085,
+   "bytes": 428316,
    "sha256": "e034fcf9a8e62d4123d63dec66afb07032dcac9ab7cad31dae79d706f55abb1c",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Pine_5.mtl"
+    "clutter/textured-stylized-trees-may-2020/Pine_5.mtl",
+    "clutter/textured-stylized-trees-may-2020/Tree_Bark.jpg",
+    "clutter/textured-stylized-trees-may-2020/Pine_Leaves.png",
+    "clutter/textured-stylized-trees-may-2020/Pine_5.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -10996,10 +11081,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 61206,
+   "bytes": 432049,
    "sha256": "7400c6741c7924408d29f61e8614b47ad5bd388430b068520f7e566c762a5653",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Tree_1.mtl"
+    "clutter/textured-stylized-trees-may-2020/Tree_1.mtl",
+    "clutter/textured-stylized-trees-may-2020/Tree_Bark.jpg",
+    "clutter/textured-stylized-trees-may-2020/Tree_Leaves.png",
+    "clutter/textured-stylized-trees-may-2020/Tree_1.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -11013,10 +11101,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 88660,
+   "bytes": 459504,
    "sha256": "420cf025fb5276eaaf20cf69b566bdbe350c12d2bc291e019e5d577dd3e4b09d",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Tree_10.mtl"
+    "clutter/textured-stylized-trees-may-2020/Tree_10.mtl",
+    "clutter/textured-stylized-trees-may-2020/Tree_Bark.jpg",
+    "clutter/textured-stylized-trees-may-2020/Tree_Leaves.png",
+    "clutter/textured-stylized-trees-may-2020/Tree_10.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -11030,10 +11121,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 103799,
+   "bytes": 474642,
    "sha256": "c8738f8fcdbc8ee16beb5546e3b7d8d14a25f9f93ee38a10063c3fdef3097e2d",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Tree_2.mtl"
+    "clutter/textured-stylized-trees-may-2020/Tree_2.mtl",
+    "clutter/textured-stylized-trees-may-2020/Tree_Bark.jpg",
+    "clutter/textured-stylized-trees-may-2020/Tree_Leaves.png",
+    "clutter/textured-stylized-trees-may-2020/Tree_2.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -11047,10 +11141,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 154547,
+   "bytes": 525390,
    "sha256": "22bca1ab4edbd91ee5b1fd0aedfc54194fdb716e22308cf7e16023d966e62a74",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Tree_3.mtl"
+    "clutter/textured-stylized-trees-may-2020/Tree_3.mtl",
+    "clutter/textured-stylized-trees-may-2020/Tree_Bark.jpg",
+    "clutter/textured-stylized-trees-may-2020/Tree_Leaves.png",
+    "clutter/textured-stylized-trees-may-2020/Tree_3.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -11064,10 +11161,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 123936,
+   "bytes": 494779,
    "sha256": "9af6c5cdb9934af3ad46e589f4f657d169811f0c02de82dc4523ae8f219ec8d6",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Tree_4.mtl"
+    "clutter/textured-stylized-trees-may-2020/Tree_4.mtl",
+    "clutter/textured-stylized-trees-may-2020/Tree_Bark.jpg",
+    "clutter/textured-stylized-trees-may-2020/Tree_Leaves.png",
+    "clutter/textured-stylized-trees-may-2020/Tree_4.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -11081,10 +11181,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 140245,
+   "bytes": 511088,
    "sha256": "59d768e5418d588e84f1ca40236a2e6ad4e1e6804e1a042c2fbb9ca9a6202ede",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Tree_5.mtl"
+    "clutter/textured-stylized-trees-may-2020/Tree_5.mtl",
+    "clutter/textured-stylized-trees-may-2020/Tree_Bark.jpg",
+    "clutter/textured-stylized-trees-may-2020/Tree_Leaves.png",
+    "clutter/textured-stylized-trees-may-2020/Tree_5.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -11098,10 +11201,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 108596,
+   "bytes": 479439,
    "sha256": "962016244fb69dd22b8c9ef23e039d3dfa62afb1c18db253ef25b8b9e55e8267",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Tree_6.mtl"
+    "clutter/textured-stylized-trees-may-2020/Tree_6.mtl",
+    "clutter/textured-stylized-trees-may-2020/Tree_Bark.jpg",
+    "clutter/textured-stylized-trees-may-2020/Tree_Leaves.png",
+    "clutter/textured-stylized-trees-may-2020/Tree_6.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -11115,10 +11221,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 101359,
+   "bytes": 472202,
    "sha256": "2ba0761a2b2580a74db755a7a8543c418361f515fd5b0643a2c5157d86a8638e",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Tree_7.mtl"
+    "clutter/textured-stylized-trees-may-2020/Tree_7.mtl",
+    "clutter/textured-stylized-trees-may-2020/Tree_Bark.jpg",
+    "clutter/textured-stylized-trees-may-2020/Tree_Leaves.png",
+    "clutter/textured-stylized-trees-may-2020/Tree_7.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -11132,10 +11241,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 111024,
+   "bytes": 481867,
    "sha256": "7b8494847b2fb882d99eb3ab9f052bc31dd33659c87d5f7f9b3e0908e934ae72",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Tree_8.mtl"
+    "clutter/textured-stylized-trees-may-2020/Tree_8.mtl",
+    "clutter/textured-stylized-trees-may-2020/Tree_Bark.jpg",
+    "clutter/textured-stylized-trees-may-2020/Tree_Leaves.png",
+    "clutter/textured-stylized-trees-may-2020/Tree_8.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -11149,10 +11261,13 @@
    "pack": "Textured Stylized Trees - May 2020-20261218T154240Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 94638,
+   "bytes": 465481,
    "sha256": "9e5b8139b0d0b0755899634a58913270d2e67bd7daa8e59a8c7f4e696512993b",
    "files": [
-    "clutter/textured-stylized-trees-may-2020/Tree_9.mtl"
+    "clutter/textured-stylized-trees-may-2020/Tree_9.mtl",
+    "clutter/textured-stylized-trees-may-2020/Tree_Bark.jpg",
+    "clutter/textured-stylized-trees-may-2020/Tree_Leaves.png",
+    "clutter/textured-stylized-trees-may-2020/Tree_9.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -17950,10 +18065,13 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 1026703,
+   "bytes": 1732675,
    "sha256": "516384de3ddb67ff883a585b8f00cb37a8f3dbb4f6b8fb28557e323ef2b3f672",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/NormalTree_1.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_1.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_Bark.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_Leaves.png",
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_1.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -17967,10 +18085,13 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 857904,
+   "bytes": 1563876,
    "sha256": "ae6f83fa16e9c97a97f33bfed83a6cb6c00de198d4ef9df7b4d1406873e6672e",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/NormalTree_2.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_2.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_Bark.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_Leaves.png",
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_2.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -17984,10 +18105,13 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 721028,
+   "bytes": 1427000,
    "sha256": "1a18093a35d633c55a0b2caabe5bde57b48209ca0128c7e475e7bc069d113226",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/NormalTree_3.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_3.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_Bark.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_Leaves.png",
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_3.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -18001,10 +18125,13 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 734560,
+   "bytes": 1440532,
    "sha256": "f72172f4be5ad30f04ff4c30b81c0c73465f7a3ce0625545bd06084508ea6f92",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/NormalTree_4.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_4.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_Bark.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_Leaves.png",
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_4.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -18018,10 +18145,13 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 240562,
+   "bytes": 946534,
    "sha256": "30bc2a7cbdd360fda46992001a92b500d3c3558025bca93e9857e5a94ff4af1c",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/NormalTree_5.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_5.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_Bark.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_Leaves.png",
+    "clutter/ultimate-stylized-nature-may-2022/NormalTree_5.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -18035,10 +18165,13 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 38376,
+   "bytes": 767203,
    "sha256": "aee637b7fd5eb12aebaefab2957ec96d2bb205c85d13f507f1ff8c28f250c97f",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/PalmTree_1.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_1.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_Leaves.png",
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_Trunk.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_1.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -18052,10 +18185,13 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 29567,
+   "bytes": 758394,
    "sha256": "25b2237f429b510a9ee2cafbde0d13ba56a20fe15e0c01790c19795348cc6254",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/PalmTree_2.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_2.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_Leaves.png",
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_Trunk.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_2.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -18069,10 +18205,13 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 27547,
+   "bytes": 756374,
    "sha256": "25b2ff0c230fb650b807f4a2d32a929e75842642fecc6fc9f19d4065bee08b36",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/PalmTree_3.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_3.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_Leaves.png",
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_Trunk.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_3.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -18086,10 +18225,13 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 38156,
+   "bytes": 766983,
    "sha256": "3c5596c8e8e9986cc4538f761f57318c5f2916917af1fa2563b286d25d3f5cad",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/PalmTree_4.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_4.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_Leaves.png",
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_Trunk.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_4.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -18103,10 +18245,13 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 22560,
+   "bytes": 751387,
    "sha256": "4a56eba0412ec53e8a234cfbd3d70a873bd6ade6c0a588417ccd79f7fd9167f7",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/PalmTree_5.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_5.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_Leaves.png",
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_Trunk.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/PalmTree_5.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -18120,10 +18265,12 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 10815,
+   "bytes": 329072,
    "sha256": "e6eb78beb8c6fcb3c60c84f0e1c341e1eda758c8e7ba10fedb08cf80a0e5d05c",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/Petals_1.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/Petals_1.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/Flowers.png",
+    "clutter/ultimate-stylized-nature-may-2022/Petals_1.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -18137,10 +18284,12 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 1697,
+   "bytes": 319954,
    "sha256": "24594129f351739af692278720b84e2689ae252945ad9a060b73b0b325387ea6",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/Petals_2.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/Petals_2.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/Flowers.png",
+    "clutter/ultimate-stylized-nature-may-2022/Petals_2.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -18154,10 +18303,12 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 1017,
+   "bytes": 319274,
    "sha256": "a49fb4ba0a9c4dc80823e76ae963b5d43521ce842ac65a450e6a8b3ce2d4dcca",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/Petals_3.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/Petals_3.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/Flowers.png",
+    "clutter/ultimate-stylized-nature-may-2022/Petals_3.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -18171,10 +18322,12 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 1018,
+   "bytes": 319275,
    "sha256": "5b63aad72313b98da47063debdf890b28d82930d31ccbad5b430cfdfb4e5b3fa",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/Petals_4.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/Petals_4.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/Flowers.png",
+    "clutter/ultimate-stylized-nature-may-2022/Petals_4.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -18188,10 +18341,13 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 161557,
+   "bytes": 981988,
    "sha256": "993e60cf8bb172b0a58e620853d5f17d77b69dacbfaea2e7e4ea1621757d7603",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/PineTree_1.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_1.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_Bark.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_Leaves.png",
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_1.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -18205,10 +18361,13 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 213938,
+   "bytes": 1034369,
    "sha256": "fc78529fdffda6eb4d15429abc7fcc1d24cb71d152139de38df22d47b01359f4",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/PineTree_2.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_2.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_Bark.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_Leaves.png",
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_2.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -18222,10 +18381,13 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 148988,
+   "bytes": 969419,
    "sha256": "38aaa57114acb609a96f0a72c64bd3e3f80a598052a90eb9eb2528ef247fedac",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/PineTree_3.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_3.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_Bark.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_Leaves.png",
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_3.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -18239,10 +18401,13 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 209880,
+   "bytes": 1030311,
    "sha256": "cd06f0a0e22c545a00304820265a1960c583f4560dc97bd8133517a4710e5a60",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/PineTree_4.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_4.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_Bark.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_Leaves.png",
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_4.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -18256,10 +18421,13 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 73566,
+   "bytes": 893997,
    "sha256": "16101806e69cfb3103490394a09c10c770fb2f9f3892a5e69a92eb0dc8f8455a",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/PineTree_5.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_5.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_Bark.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_Leaves.png",
+    "clutter/ultimate-stylized-nature-may-2022/PineTree_5.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -18273,10 +18441,12 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 38725,
+   "bytes": 356981,
    "sha256": "5b36b4b6c6cd2491b2edfec14a1749688ddc339bb0697fb57512f4169eaea970",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/Plant_1.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/Plant_1.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/Flowers.png",
+    "clutter/ultimate-stylized-nature-may-2022/Plant_1.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -18290,10 +18460,12 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 14586,
+   "bytes": 332842,
    "sha256": "a03347461f141d8186aca1d1428c7a213f13e40a70ec0e091e9834e0df6bc39f",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/Plant_2.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/Plant_2.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/Flowers.png",
+    "clutter/ultimate-stylized-nature-may-2022/Plant_2.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "other",
@@ -18307,10 +18479,12 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 28027,
+   "bytes": 346289,
    "sha256": "257dd43c3c795bc9fab897760006c1bce5f136e21bcec1e7bec90365a4141e8a",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/Plant_Flowers.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/Plant_Flowers.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/Flowers.png",
+    "clutter/ultimate-stylized-nature-may-2022/Plant_Flowers.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "grass",
@@ -18324,10 +18498,12 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 16511,
+   "bytes": 655561,
    "sha256": "86dc7a6b16301f2a8272bb9550d6c4f1484503870d23b31cea813b4afd04822d",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/Rock_1.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/Rock_1.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/Rocks.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/Rock_1.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "stone",
@@ -18341,10 +18517,12 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 15340,
+   "bytes": 654390,
    "sha256": "bc233c6ac05d469b8c40163131ab0a34579a2cdae49b163481dafe9c922025c5",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/Rock_2.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/Rock_2.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/Rocks.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/Rock_2.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "stone",
@@ -18358,10 +18536,12 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 52410,
+   "bytes": 691460,
    "sha256": "b514c5d225588cf3e0288bf2123be31b5b78960ae927b969556cf53cf7efaef0",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/Rock_3.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/Rock_3.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/Rocks.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/Rock_3.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "stone",
@@ -18375,10 +18555,12 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 34030,
+   "bytes": 673080,
    "sha256": "0347b5da6c46f135c3443983e6167fa334150bc2cf71e06d5c01273e85637f3c",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/Rock_4.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/Rock_4.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/Rocks.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/Rock_4.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "stone",
@@ -18392,10 +18574,12 @@
    "pack": "Ultimate Stylized Nature - May 2022-20261218T153951Z-1-001.zip",
    "licence": "CC0-1.0",
    "usage": "clutter",
-   "bytes": 48704,
+   "bytes": 687754,
    "sha256": "03581650b24fb2909a6e30e29de1a161becf43ea9bdeda54e2e561d7983425cc",
    "files": [
-    "clutter/ultimate-stylized-nature-may-2022/Rock_5.mtl"
+    "clutter/ultimate-stylized-nature-may-2022/Rock_5.mtl",
+    "clutter/ultimate-stylized-nature-may-2022/Rocks.jpg",
+    "clutter/ultimate-stylized-nature-may-2022/Rock_5.look.mtl"
    ],
    "over_upload_limit": false,
    "category": "stone",

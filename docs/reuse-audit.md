@@ -192,3 +192,8 @@ For the implementing instance. These briefs only find and check; no code was cha
 - **Convention:** Foundry's darkness sources block light and vision, their edge works like a wall, and tokens in them see nothing. <https://foundryvtt.com/article/lighting/>
 - **Godot's FogVolume and volumetric fog:** Forward+ only, still so in 4.8; this game uses Compatibility. <https://docs.godotengine.org/en/4.8/tutorials/3d/volumetric_fog.html>
 - A search found no openly licensed fog volume for Compatibility, and one would not know our walls or rules. So `client/dark_volume.gd` draws it with its own shader, reusing the mist's CC0 noise picture and Godot's shadows for the light.
+
+## Looks of models whose files name no texture (checked 2026-12-23)
+
+- **tinyblend** (MIT): reads the data blocks of a .blend, last tested with Blender 2.77. **Blender Asset Tracer** (its licence was not confirmed) does the same and lists linked files. Neither says what a material looks like, so following its nodes would be ours to write anyway, and the importer would need something installed. <https://libraries.io/pypi/tinyblend> <https://pypi.org/project/blender-asset-tracer>
+- So `tools/blend_materials.py` reads only what the importer needs, with Python alone.

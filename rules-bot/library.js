@@ -219,7 +219,8 @@ class Library {
       const st = stamp(file) + (file.toLowerCase().endsWith(".gltf") ? "|" + stamp(file.slice(0, -5) + ".bin") : "") + (PICTURE.test(file) && loadSharp() ? PICTURE_TAG : "");
       if (this.confirmed.has(key) && rec[key] === st) { ok++; continue; }
       if (rec[key] === st && (await this.onServer(key))) { this.confirmed.add(key); ok++; continue; }
-      if (!rec[key] && (await this.onServer(key))) { rec[key] = st; this.confirmed.add(key); ok++; continue; }
+      // (a new build has no record yet: its lists always go up, they may name new files)
+      if (!rec[key] && !key.endsWith("/index.json") && (await this.onServer(key))) { rec[key] = st; this.confirmed.add(key); ok++; continue; }
       try {
         await this.put(key, await this.bytesFor(key));
         rec[key] = st;

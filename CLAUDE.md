@@ -555,7 +555,8 @@ Build order (set 2026-12-12; one step per build):
 - `client/asset_browser.gd` is the list in the Paint and Objects panels; `client/tag_editor.gd` is the "Edit tags..." window. In a panel with the list, let rows wrap (HFlowContainer, autowrap): a wide row pushes the tick boxes out of the window.
 - **Importer** (`tools/import_assets.py`) reads .zip, .rar and .7z and names what it can't read. If a pack can't be read, that library is left as it was.
 - Rigged models from packs the character editor doesn't use (animals, monsters, a chest) are listed as objects and stand still.
-- Known: about 85 models that only came as .obj with no texture in their .mtl show plain white or grey. Pictures with see-through parts paint as solid pictures; use them as stickers.
+- **Models that name no texture** (built 2026-12-23, awaiting the owner's test): 85 .obj models (trees, plants, rocks, the RPG pack) showed white because their .mtl names no picture and no colour. The importer now takes the look from the .blend of the same name in the pack (`tools/blend_materials.py`), else from a picture of the pack that carries the material's name (`pick_picture`), and writes `<model>.look.mtl` beside the model; `auto_rig.gd _load_mtl` reads that before the .mtl. What it can't tell for sure stays plain and is named in `import_report.txt`. Pictures with see-through parts are cut out and seen from both sides. The .look.mtl is a file of its own, so players who already had the white model get it too.
+- Pictures with see-through parts paint as solid pictures; use them as stickers.
 
 ### Music and ambience (owner ask, built 2026-12-22, awaiting the owner's test)
 

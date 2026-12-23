@@ -426,13 +426,14 @@ static func _load_stl(bytes: PackedByteArray) -> Array:
 
 
 # OBJ: positions, UVs, normals; one surface per material (textures from the .mtl
-# file next to it, when it names an image that exists).
-static func _load_obj(path: String) -> Array:
+# file next to it, when it names an image that exists). picture = how to load an
+# image file (path -> Texture2D), so models can share them; none = its own copy.
+static func _load_obj(path: String, picture := Callable()) -> Array:
 	var text := FileAccess.get_file_as_string(path)
 	var v := PackedVector3Array()
 	var vt := PackedVector2Array()
 	var vn := PackedVector3Array()
-	var mats := _load_mtl(path, text)
+	var mats := _load_mtl(path, text, picture)
 	var groups := {}   # material name -> {pos, uv, nrm}
 	var current := ""
 	for line in text.split("\n"):
@@ -494,13 +495,17 @@ static func _obj_index(ids: PackedStringArray, k: int, count: int) -> int:
 	return i if i >= 0 and i < count else -1
 
 
-static func _load_mtl(path: String, obj_text: String) -> Dictionary:
+# <model>.look.mtl (tools/import_assets.py: the look a pack's own .mtl leaves out)
+# goes before the .mtl the model names.
+static func _load_mtl(path: String, obj_text: String, picture := Callable()) -> Dictionary:
 	var out := {}
-	var lib := ""
-	for line in obj_text.split("\n"):
-		if line.strip_edges().begins_with("mtllib "):
-			lib = line.strip_edges().substr(7).strip_edges()
-			break
+	var lib := path.get_file().get_basename() + ".look.mtl"
+	if not FileAccess.file_exists(path.get_base_dir().path_join(lib)):
+		lib = ""
+		for line in obj_text.split("\n"):
+			if line.strip_edges().begins_with("mtllib "):
+				lib = line.strip_edges().substr(7).strip_edges()
+				break
 	if lib == "" or lib.contains(".."):
 		return out
 	var mtl := path.get_base_dir().path_join(lib)
@@ -518,13 +523,31 @@ static func _load_mtl(path: String, obj_text: String) -> Dictionary:
 		elif cur != null and p[0] == "Kd" and p.size() >= 4:
 			cur.albedo_color = Color(float(p[1]), float(p[2]), float(p[3]))
 		elif cur != null and p[0] == "map_Kd" and p.size() > 1:
-			var file: String = p[p.size() - 1]
+			var file := l.substr(7).strip_edges().replace("\\", "/")
+			if not FileAccess.file_exists(path.get_base_dir().path_join(file)):
+				file = p[p.size() - 1]  # options before the name
 			if file.contains(".."):
 				continue
-			var img := Image.load_from_file(path.get_base_dir().path_join(file)) if FileAccess.file_exists(path.get_base_dir().path_join(file)) else null
-			if img != null and not img.is_empty():
-				cur.albedo_texture = ImageTexture.create_from_image(img)
-				cur.albedo_color = Color.WHITE
+			var full := path.get_base_dir().path_join(file)
+			if not FileAccess.file_exists(full):
+				continue
+			var tex: Texture2D = null
+			if picture.is_valid():
+				tex = picture.call(full)
+			else:
+				var img := Image.load_from_file(full)
+				if img != null and not img.is_empty():
+					tex = ImageTexture.create_from_image(img)
+			if tex == null:
+				continue
+			cur.albedo_texture = tex
+			cur.albedo_color = Color.WHITE
+			var pixels := tex.get_image()
+			if pixels != null and pixels.detect_alpha() != Image.ALPHA_NONE:
+				# Leaves and petals: cut out, seen from both sides (as glTF's MASK materials).
+				cur.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+				cur.alpha_scissor_threshold = 0.5
+				cur.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return out
 
 

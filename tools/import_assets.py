@@ -17,6 +17,12 @@ path says "animation" -> animations; one with a skin (rig) -> characters;
 anything else -> clutter. Floor/wall textures are colour images that no
 character uses.
 
+An .obj whose .mtl names no picture for a material would show white or grey. Its
+look then comes from the .blend of the same name in the pack (blend_materials.py)
+and from the pack's own pictures (pick_picture), written to <model>.look.mtl
+beside it, which the game reads instead of the .mtl. What can't be told for sure
+stays as it is and is listed in the report.
+
 Each library gets:
   index.json  one entry per texture, model, animation or sound. "category"
               and "hidden" can be edited by hand; the next run keeps them.
@@ -43,6 +49,8 @@ import traceback
 import zipfile
 from pathlib import Path
 from urllib.parse import unquote
+
+import blend_materials
 
 REPO = Path(__file__).resolve().parent.parent
 LIBRARIES = [
@@ -294,6 +302,104 @@ def model_deps(zf, lookup, member: str, data: bytes, doc):
     return out
 
 
+def words(name: str) -> list:
+    """The words of a name, in order: "DeadTree_1" -> dead, tree."""
+    parts = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", posixpath.splitext(name)[0])
+    return [w.lower().rstrip("s") or w.lower() for w in parts]
+
+
+def pick_picture(material: str, model: str, hint: str, pictures: list) -> str:
+    """The pack's picture for a material, or "" when that isn't sure.
+
+    hint = the picture the model's .blend names ("" = no .blend to ask); the pack
+    may hold it under another name or as another file type."""
+    want = set(words(material))
+    named = {}                 # name without ending -> zip member (the first of that name)
+    for n in reversed(pictures):
+        named[posixpath.splitext(posixpath.basename(n))[0].lower()] = n
+    exact = named.get(material.lower())
+    told = named.get(posixpath.splitext(hint)[0].lower()) if hint else None
+    if told and not (exact and set(words(posixpath.basename(told))) > want):
+        return told            # (a mere colour variant of the material's own picture: that one)
+    if exact:
+        return exact
+    if not want:
+        return ""
+    near = [n for n in named.values() if set(words(posixpath.basename(n))) >= want]
+    extra = {n: set(words(posixpath.basename(n))) - want for n in near}
+    # "Bark" of a DeadTree: Bark_Dead before Tree_Bark, as the first word says what kind it is.
+    for w in words(model):
+        hit = [n for n in near if extra[n] == {w}]
+        if len(hit) == 1:
+            return hit[0]
+    if not hint:
+        return ""
+    for hit in ([n for n in near if extra[n] and all(w in hint.lower() for w in extra[n])],
+                [n for n in near if n.lower().endswith(posixpath.splitext(hint)[1].lower())]):
+        if len(hit) == 1:
+            return hit[0]
+    return ""
+
+
+def plain_grey(rgb) -> bool:
+    """The colour Blender gives a material nobody coloured (0.8, or 0.64 in an .mtl)."""
+    return rgb is None or (max(rgb) - min(rgb) < 0.002 and min(abs(rgb[0] - 0.8), abs(rgb[0] - 0.64)) < 0.002)
+
+
+def look_of(zf, lookup, member: str, data: bytes, pictures: list, blends: dict):
+    """What an .obj's .mtl leaves out: (new .mtl text or "", {picture name: zip member},
+    [materials that stay plain grey])."""
+    text = data.decode("utf-8", "replace")
+    lib = re.search(r"^mtllib (.*)$", text, re.M)
+    mtl = find(lookup, posixpath.join(posixpath.dirname(member), lib.group(1).strip().replace("\\", "/"))) if lib else None
+    if mtl is None:
+        return "", {}, []
+    used = {m.strip() for m in re.findall(r"^usemtl (.*)$", text, re.M)}
+    model = posixpath.splitext(posixpath.basename(member))[0]
+    blocks = re.split(r"(?m)^(?=newmtl )", zf.read(mtl).decode("utf-8", "replace").replace("\r", ""))
+    told = None
+    out, files, plain, changed = [], {}, [], False
+    for block in blocks:
+        name = block[7:].split("\n", 1)[0].strip() if block.startswith("newmtl ") else ""
+        if name not in used or re.search(r"(?mi)^\s*map_Kd\s", block):
+            out.append(block)
+            continue
+        if told is None:
+            told = {}
+            if model.lower() in blends:
+                try:
+                    told = blend_materials.materials(zf.read(blends[model.lower()]))
+                except ValueError:
+                    pass
+        kd = re.search(r"(?m)^\s*Kd\s+(\S+)\s+(\S+)\s+(\S+)", block)
+        try:
+            grey = plain_grey(tuple(float(v) for v in kd.groups()) if kd else None)
+        except ValueError:
+            grey = False
+        look = told.get(name)
+        picture = ""
+        if (look and look["image"]) or (look is None and grey):
+            picture = pick_picture(name, model, look["image"] if look else "", pictures)
+        color = look["color"] if look and grey and not picture else None
+        if picture:
+            file = clean_name(posixpath.basename(picture))
+            files[file] = picture
+            lines = ["Kd 1 1 1", f"map_Kd {file}"]
+        elif color and not plain_grey(color):
+            # Blender's numbers are linear, the game reads Kd as screen colours.
+            screen = [12.92 * c if c <= 0.0031308 else 1.055 * min(c, 1.0) ** (1 / 2.4) - 0.055 for c in color]
+            lines = ["Kd " + " ".join(f"{c:.4f}" for c in screen)]
+        else:
+            if grey and not (look and look["color"]):   # (a .blend that says light grey means it)
+                plain.append(name)
+            out.append(block)
+            continue
+        changed = True
+        kept = [ln for ln in block.rstrip("\n").split("\n") if not re.match(r"\s*Kd\s", ln)]
+        out.append("\n".join(kept + lines) + "\n\n")
+    return ("".join(out) if changed else ""), files, plain
+
+
 def unpack_with_libarchive(pack: Path, out: Path) -> str:
     """Unpacks with the system's libarchive (part of nearly every Linux desktop). "" when it worked."""
     name = ctypes.util.find_library("archive")
@@ -428,6 +534,16 @@ def import_zip(lib: Library, file: Path, zp: Path) -> None:
         skipped_only -= set(groups)
         rigged_stems = set()       # names of character models (their images aren't floor textures)
         rigged_images = set()      # zip members character models use
+        pictures = [n for n in names if n.lower().endswith(IMAGE_EXT) and not PATH_SKIP.search(n)
+                    and not set(re.split(r"[_\-\s.]+", posixpath.splitext(posixpath.basename(n))[0].lower()))
+                    & (MAP_WORDS | {"preview"})]
+        blends = {posixpath.splitext(posixpath.basename(n))[0].lower(): n
+                  for n in names if n.lower().endswith(".blend")}
+        # Of pictures with one name, the one beside the glTF models first: the maker's
+        # version for games (the others can be 20 MB each), else the one nearest the top.
+        game_dirs = {posixpath.dirname(n) for n in names if n.lower().endswith((".gltf", ".glb"))}
+        pictures.sort(key=lambda n: (posixpath.dirname(n) not in game_dirs, n.count("/"), n))
+        looks, plain_models = 0, []
         done = set()
         for key in sorted(groups):
             best = next(e for e in MODEL_EXT if e in groups[key])
@@ -463,12 +579,30 @@ def import_zip(lib: Library, file: Path, zp: Path) -> None:
                 for rel, d, s in files:
                     lib.put(f"{folder}{sub}/{rel}", d, s)
                 main = f"{folder}{sub}/{files[0][0]}"
+                added = []
+                if best == ".obj":
+                    text, wanted, plain = look_of(zf, lookup, member, data, pictures, blends)
+                    for name, m in wanted.items():
+                        d = zf.read(m)
+                        rel = free_name(lib, f"{folder}{sub}", name, sha256(d))
+                        lib.put(rel, d, sha256(d))
+                        added.append((rel, d))
+                        if posixpath.basename(rel) != name:
+                            text = text.replace(f"map_Kd {name}\n", f"map_Kd {posixpath.basename(rel)}\n")
+                    if text:
+                        d = text.encode("utf-8")
+                        rel = posixpath.splitext(main)[0] + ".look.mtl"
+                        lib.put(rel, d, sha256(d))
+                        added.append((rel, d))
+                        looks += 1
+                    if plain:
+                        plain_models.append(f"{stem} ({', '.join(plain)})")
                 fields = {"id": f"{source}/{posixpath.basename(main)}",
                           "kind": "animation" if usage == "animations" else "model",
                           "path": main, "source": source, "pack": pack, "licence": lic,
-                          "usage": usage, "bytes": sum(len(d) for _, d, _ in files), "sha256": sha,
-                          "files": [f"{folder}{sub}/{rel}" for rel, _, _ in files[1:]],
-                          "over_upload_limit": any(len(d) > UPLOAD_LIMIT for _, d, _ in files)}
+                          "usage": usage, "bytes": sum(len(d) for _, d, _ in files) + sum(len(d) for _, d in added), "sha256": sha,
+                          "files": list(dict.fromkeys([f"{folder}{sub}/{rel}" for rel, _, _ in files[1:]] + [rel for rel, _ in added])),
+                          "over_upload_limit": any(len(d) > UPLOAD_LIMIT for d in [f[1] for f in files] + [a[1] for a in added])}
                 if missing:
                     fields["missing"] = missing
                     missing_models.append(f"{member} (missing: {', '.join(missing)})")
@@ -531,6 +665,11 @@ def import_zip(lib: Library, file: Path, zp: Path) -> None:
         log(f"{pack} -> {source} ({lic}): " + ", ".join(f"{v} {k}" for k, v in counts.items()))
         if skipped_only:
             log(f"  {len(skipped_only)} models only as .fbx/.blend, left out.")
+        if looks:
+            log(f"  {looks} models got the look their .mtl leaves out.")
+        if plain_models:
+            log(f"  {len(plain_models)} models have a plain grey material, no picture or colour found for it: "
+                + ", ".join(plain_models))
         if missing_models:
             log(f"  {len(missing_models)} models point to files not in the zip, e.g.:")
             for line in missing_models[:5]:
