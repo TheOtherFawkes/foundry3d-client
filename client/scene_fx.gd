@@ -5,8 +5,8 @@ extends Node3D
 #   "lighting": {"on": 0|1, "amb": 0-100}   off = evenly lit; amb = base light in percent
 #             (older scenes: "dark", "dim" or "bright", see BASE_WORDS)
 #   "lights": [{x, z, y, b, d, c, neg, on}]   b/d = bright/dim radius in squares,
-#             c = "rrggbb", neg 1 = darkness (takes light away, even when lighting
-#             is off), on = name of the object or character it follows (else it stands free)
+#             c = "rrggbb", neg 1 = darkness instead of light: nothing shines or sees into
+#             or through it, also when lighting is off (dark_volume.gd; d = its radius), on = name of the object or character it follows (else it stands free)
 #             optional: h = height above its level (1.5), e = brightness in percent (100),
 #             sh 0 = objects cast no shadow in it, off 1 = switched off
 #   "sounds": [{x, z, y, s, r, v, on}]       s = built-in loop (sounds.gd LOOPS) or a
@@ -15,7 +15,8 @@ extends Node3D
 # Foundry token (token light bright/dim), passed in by main.gd.
 #
 # Light levels for the rules: light_at() = 0 dark, 1 dim, 2 bright, walls that
-# block light (scene_view.light_blocked) stop it. Visuals are plain point lights
+# block light (scene_view.light_blocked) and darkness stop it. dark_between() = darkness
+# hides one character from another. Visuals are plain point lights
 # with shadows by quality; nothing is ray traced. LIGHT_CODE gives them their
 # falloff: full light to the bright radius, then evenly down to nothing at the dim one.
 #
@@ -27,6 +28,7 @@ extends Node3D
 const Props := preload("res://props.gd")
 const Sounds := preload("res://sounds.gd")
 const SceneFog := preload("res://scene_fog.gd")
+const DarkVolume := preload("res://dark_volume.gd")
 
 const BASE_WORDS := {"dark": 0.0, "dim": 0.27, "bright": 1.0}  # base light in older scenes (dim: as bright as it was)
 const BASE_DIM := 0.1              # rules: less base light than this counts as dark ...
@@ -84,19 +86,19 @@ var quality := 1
 var dm := false                   # the DM's client: sees in the dark unless previewing
 var preview_dark := false         # DM: show the darkness players see
 var show_marks := false           # DM: little markers on free lights and sounds
-var vision := {"mode": "basic", "range": 0.0}   # the player's own sight (from Foundry)
+var vision := {"mode": "basic", "range": 0.0, "pierce": 0.0}   # the player's own sight (from Foundry)
 var dirty := true                 # rebuild lights and sounds next frame
 var find_character: Callable      # set by main: a character's name (lower case) -> its node, or null
 var own: Node3D                   # set by main: our own character ...
 var own_bodies: Array = []        # ... and the bodies shown for it (one casts its shadow)
 var grid: Node3D                  # set by main: the grid under the scene (hidden in the dark)
 
-var _sources: Array = []          # {node: OmniLight3D, b, d, neg, prop: id or -1, name, pos, h, holder, person}
+var _sources: Array = []          # {node: OmniLight3D (neg: DarkVolume), b, d, neg, prop: id or -1, name, pos, h, holder, person}
 var _players: Array = []          # {node: AudioStreamPlayer3D, r, v, prop, name, pos, muffled, holder}
 var _layered := {}                # nodes on a visual layer of their own -> that layer
 var _fresh: Array = []            # new meshes whose materials need LIGHT_CODE
 var _lit := {}                    # materials already looked at (instance ids)
-var _carried := {}                # key -> {node: OmniLight3D, holder: Node3D, b, d, neg}
+var _carried := {}                # key -> {node: OmniLight3D (neg: DarkVolume), holder: Node3D, b, d, neg}
 var _marks: Node3D
 var _vision_light: OmniLight3D
 var _post: ColorRect
@@ -104,6 +106,7 @@ var _post_layer: CanvasLayer
 var _t_attach := 0.0
 var _t_sound := 0.0
 var _t_pick := 0.0
+var _t_dark := 0.0
 
 
 func _ready() -> void:
@@ -213,12 +216,11 @@ func _inspect_shader(shader: RID) -> void:
 
 
 # The radii, falloff and strength of a light (LIGHT_CODE reads them).
-static func _shape(n: OmniLight3D, b: float, d: float, neg: bool, strength := 1.0) -> void:
+static func _shape(n: OmniLight3D, b: float, d: float, strength := 1.0) -> void:
 	n.omni_range = maxf(d, 0.5)
 	n.omni_attenuation = 0.0
 	n.light_specular = clampf(b / n.omni_range, 0.0, SOFTEST)
-	n.light_negative = neg
-	n.light_energy = (3.0 if neg else 1.0) * strength
+	n.light_energy = strength
 	n.shadow_bias = SHADOW_BIAS
 	n.shadow_normal_bias = SHADOW_NORMAL_BIAS
 
@@ -235,16 +237,17 @@ func _clear() -> void:
 	_sources = []
 	_players = []
 	_t_attach = 0.0  # what they follow is looked up in this same frame
+	_t_dark = 0.0
 
 
 func rebuild() -> void:
 	dirty = false
 	_clear()
 	for l in view.lights:
-		var lit: bool = int(l.get("off", 0)) == 0 and float(l.get("e", 100.0)) > 0.0
+		var lit: bool = int(l.get("off", 0)) == 0 and (float(l.get("e", 100.0)) > 0.0 or int(l["neg"]) == 1)
 		if lit:
 			_add_source(Vector3(l["x"], float(l["y"]) + float(l.get("h", 1.5)), l["z"]), l["b"], l["d"], Color(str(l["c"])), l["neg"], -1, str(l.get("on", "")),
-					0.0, float(l.get("e", 100.0)) / 100.0, int(l.get("sh", 1)) == 1)
+					0.0, float(l.get("e", 100.0)) / 100.0, int(l.get("sh", 1)) == 1, float(l["y"]))
 		if show_marks:
 			_mark(Vector3(l["x"], float(l["y"]) + 0.3, l["z"]), ("darkness" if l["neg"] else "light") + ("" if lit else " (off)"), Color(0.3, 0.3, 0.4) if l["neg"] else Color(1, 0.85, 0.4))
 	for id in view.props:
@@ -259,19 +262,24 @@ func rebuild() -> void:
 	apply_env()
 	_follow()
 	_ride()
+	_update_dark()
 	_pick_lights()
 
 
 # h: the light's height in the object that gives it (prop >= 0), at size 1.
 # strength: 1 = normal brightness; shadow: objects and characters may cast shadows in it.
-func _add_source(at: Vector3, b: float, d: float, c: Color, neg: int, prop: int, attach: String, h := 0.0, strength := 1.0, shadow := true) -> void:
-	var n := OmniLight3D.new()
-	n.light_color = c
-	_shape(n, b, d, neg == 1, strength)
+func _add_source(at: Vector3, b: float, d: float, c: Color, neg: int, prop: int, attach: String, h := 0.0, strength := 1.0, shadow := true, level := 0.0) -> void:
+	var n: Node3D
+	if neg == 1:
+		n = _new_dark(d)
+	else:
+		n = OmniLight3D.new()
+		n.light_color = c
+		_shape(n, b, d, strength)
 	n.position = at
 	add_child(n)
 	_sources.append({"node": n, "b": b, "d": d, "neg": neg, "prop": prop, "name": attach.to_lower(), "pos": at,
-		"h": h, "holder": null, "person": false, "sh": shadow})
+		"h": h, "holder": null, "person": false, "sh": shadow, "level": level})
 
 
 func _add_player(s: Dictionary) -> void:
@@ -341,14 +349,17 @@ func adjust_env() -> void:
 	mat.set_shader_parameter("gain", 1.6 if vision["mode"] != "basic" and not dm else 1.0)
 	_vision_light.visible = on and not dm and vision["mode"] == "darkvision" and float(vision["range"]) > 0.0
 	_vision_light.omni_range = maxf(0.5, float(vision["range"]))
+	_vision_light.shadow_caster_mask = WALLS if float(vision["pierce"]) > 0.0 else WALLS | DarkVolume.LAYER
 	fog.refresh()  # as bright as the scene now is
+	_t_dark = 0.0
 
 
 func set_vision(v) -> void:
-	vision = {"mode": "basic", "range": 0.0}
+	vision = {"mode": "basic", "range": 0.0, "pierce": 0.0}
 	if v is Dictionary:
 		vision["mode"] = str(v.get("mode", "basic")) if str(v.get("mode", "")) in ["basic", "darkvision", "amp"] else "basic"
 		vision["range"] = clampf(float(v.get("range", 0.0)), 0.0, 200.0)
+		vision["pierce"] = maxf(float(v.get("pierce", 0.0)), 0.0)  # senses that work in darkness sources
 	apply_env()
 
 
@@ -367,44 +378,103 @@ func set_carried(key: String, holder: Node3D, lt) -> void:
 			_carried.erase(key)
 		return
 	var c: Dictionary = _carried.get(key, {})
-	if c.is_empty() or not is_instance_valid(c["node"]):
-		var n := OmniLight3D.new()
+	var neg := 1 if lt.size() > 3 and int(lt[3]) == 1 else 0
+	var dist := maxf(float(lt[1]), float(lt[0]))
+	if c.is_empty() or not is_instance_valid(c["node"]) or int(c["neg"]) != neg:
+		if not c.is_empty() and is_instance_valid(c["node"]):
+			(c["node"] as Node).queue_free()
+		var n: Node3D = _new_dark(dist) if neg == 1 else OmniLight3D.new()
 		n.visible = false  # until _pick_lights has looked at it
 		add_child(n)
 		c = {"node": n}
 		_carried[key] = c
 		_t_pick = 0.0
-	var n2: OmniLight3D = c["node"]
+		_t_dark = 0.0
 	c["holder"] = holder
 	c["b"] = float(lt[0])
-	c["d"] = maxf(float(lt[1]), float(lt[0]))
-	c["neg"] = 1 if lt.size() > 3 and int(lt[3]) == 1 else 0
+	c["d"] = dist
+	c["neg"] = neg
+	if neg == 1:
+		(c["node"] as DarkVolume).set_radius(dist)
+		(c["node"] as Node3D).global_position = _hand(holder)
+		return
+	var n2: OmniLight3D = c["node"]
 	n2.light_color = Color(str(lt[2])) if str(lt[2]).is_valid_html_color() else Color(1, 0.8, 0.55)
-	_shape(n2, c["b"], c["d"], c["neg"] == 1)
+	_shape(n2, c["b"], c["d"])
+
+
+# ---------------- Darkness ----------------
+
+func _new_dark(d: float) -> Node3D:
+	var n := DarkVolume.new()
+	n.fx = self
+	n.radius = maxf(d, 0.05)
+	return n
+
+
+func _dark_volumes() -> Array:
+	var out: Array = []
+	for s in _sources + _carried.values():
+		if int(s["neg"]) == 1 and is_instance_valid(s["node"]) and (s["node"] as Node).is_inside_tree():
+			out.append(s["node"])
+	return out
+
+
+# Their shapes follow walls, doors and whoever carries them, their look follows who is looking.
+func _update_dark() -> void:
+	var list := _dark_volumes()
+	fog.behind_darkness(not list.is_empty())
+	if list.is_empty():
+		return
+	var env: Environment = view.env
+	var foggy: bool = env != null and env.fog_enabled and env.fog_mode == Environment.FOG_MODE_EXPONENTIAL
+	var building := dm and not preview_dark
+	for n in list:
+		n.update_shape()
+		n.show_as(DarkVolume.GM_MOST if building else 1.0, 0.0 if dm else float(vision["pierce"]), clampi(quality, 0, 2), fog.noise(),
+				env.fog_light_color if foggy else Color.BLACK, env.fog_density if foggy else 0.0)
+
+
+# True when darkness hides one of two characters from the other (a, b: where their feet are).
+func dark_between(a: Vector3, b: Vector3) -> bool:
+	if dirty:
+		rebuild()
+	var up := Vector3(0, view.EYE, 0)
+	return _dark_on(a + up, b + up)
+
+
+func _dark_on(a: Vector3, b: Vector3) -> bool:
+	var sum := 0.0
+	for n in _dark_volumes():
+		sum += n.thickness(a, b)
+		if sum >= DarkVolume.HIDDEN:
+			return true
+	return false
 
 
 # ---------------- Rules: light levels ----------------
 
-# 0 dark, 1 dim, 2 bright at p (feet height); darkness sources win over light.
+# 0 dark, 1 dim, 2 bright at p (feet height). In darkness it is dark whatever shines there.
 func light_at(p: Vector3) -> int:
 	if dirty:
 		rebuild()
 	var at := p + Vector3(0, 1.0, 0)
+	for n in _dark_volumes():
+		if n.covers(at):
+			return 0
 	var level := 2
 	if lighting_on():
 		var base := base_light(view.lighting.get("amb", 0))
 		level = 0 if base < BASE_DIM else (1 if base <= BASE_BRIGHT else 2)
-	var dark := false
+	if not lighting_on():
+		return level
 	for s in _all_sources():
 		var pos: Vector3 = s["pos"]
 		var dist := pos.distance_to(at)
-		if dist > float(s["d"]) or view.light_blocked(pos, at, "l"):
+		if int(s["neg"]) == 1 or dist > float(s["d"]) or view.light_blocked(pos, at, "l") or _dark_on(pos, at):
 			continue
-		if int(s["neg"]) == 1:
-			dark = true
-		elif lighting_on():
-			level = maxi(level, 2 if dist <= float(s["b"]) else 1)
-	return 0 if dark else level
+		level = maxi(level, 2 if dist <= float(s["b"]) else 1)
+	return level
 
 
 func _all_sources() -> Array:
@@ -431,6 +501,10 @@ func _process(delta: float) -> void:
 		_t_attach = 0.1
 		_follow()
 	_ride()
+	_t_dark -= delta
+	if _t_dark <= 0.0:
+		_t_dark = 0.05
+		_update_dark()
 	if _t_sound <= 0.0:
 		_t_sound = 0.25
 		_muffle()
@@ -508,10 +582,11 @@ func _pick_lights() -> void:
 	var on := lighting_on()
 	var list: Array = []
 	for s in _sources:
+		if int(s["neg"]) == 1:
+			(s["node"] as Node3D).visible = not dm or view._shown(s["level"])
+			continue
 		var n: OmniLight3D = s["node"]
-		# Lighting off: only darkness shows (lamps would wash out the even light).
-		var wanted := on or int(s["neg"]) == 1
-		if not wanted:
+		if not on:  # lamps would wash out the even light
 			n.visible = false
 			continue
 		list.append([n.global_position.distance_squared_to(from), n, s["holder"], s["person"], s["sh"]])
@@ -521,9 +596,13 @@ func _pick_lights() -> void:
 			(c["node"] as Node).queue_free()  # its character left
 			_carried.erase(key)
 			continue
-		var n2: OmniLight3D = c["node"]
 		# A body hidden because we play it: our own light ("me") stands in for its light.
-		if (on or int(c["neg"]) == 1) and (key == "me" or (c["holder"] as Node3D).visible):
+		var shown: bool = key == "me" or (c["holder"] as Node3D).visible
+		if int(c["neg"]) == 1:
+			(c["node"] as Node3D).visible = shown
+			continue
+		var n2: OmniLight3D = c["node"]
+		if on and shown:
 			list.append([n2.global_position.distance_squared_to(from), n2, c["holder"], true, true])
 		else:
 			n2.visible = false
@@ -536,14 +615,14 @@ func _pick_lights() -> void:
 	for e in list:
 		var n3: OmniLight3D = e[1]
 		n3.visible = lit < MAX_LIT and (e[3] or placed < MAX_ON[q])
-		n3.shadow_enabled = n3.visible and not n3.light_negative
+		n3.shadow_enabled = n3.visible
 		if not n3.visible:
 			continue
 		var objects: bool = e[4] and lit < OBJECT_SHADOWS[q] and n3.shadow_enabled
 		lit += 1
 		if not e[3]:
 			placed += 1
-		var mask := 0xFFFFFFFF if objects else WALLS
+		var mask := 0xFFFFFFFF if objects else WALLS | DarkVolume.LAYER
 		if is_instance_valid(e[2]):
 			if not layers.has(e[2]):
 				layers[e[2]] = OBJECTS

@@ -79,6 +79,10 @@ func _scene_tools() -> void:
 		for t in g[1]:
 			dm._set_tool(t[0])
 			await _look("Scene, tool " + t[1])
+	dm._set_tool("light")
+	dm.fx_panel.darkness.button_pressed = true
+	await _look("Scene, tool Light with Darkness")
+	dm.fx_panel.darkness.button_pressed = false
 	dm._set_tool("objects")
 	dm.scatter_check.button_pressed = true
 	await _look("Scene, tool Objects with Scatter")

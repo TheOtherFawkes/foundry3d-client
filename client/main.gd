@@ -3094,10 +3094,10 @@ func _try_attack(item_id: String) -> void:
 
 
 # Light where the attacker and target stand (0 dark, 1 dim, 2 bright) and whether
-# a wall is between them; the rules bot adds Foundry vision and its light rules.
+# a wall (los) or darkness (dark) is between them; the rules bot adds Foundry vision and its light rules.
 func light_pair(a: Vector3, b: Vector3) -> Dictionary:
 	return {"a": view.fx.light_at(a), "b": view.fx.light_at(b),
-		"los": not view.blocks_line(a, b), "dist": snappedf(a.distance_to(b), 0.01)}
+		"los": not view.blocks_line(a, b), "dark": view.fx.dark_between(a, b), "dist": snappedf(a.distance_to(b), 0.01)}
 
 
 # A side of an attack ({userId, id, name}): is it the character this screen plays?
@@ -3468,6 +3468,12 @@ func _held_weapon() -> Dictionary:
 	return {"name": "" if possessing and possess_enemy else "Fists", "range": sheet.data.get("unarmedRange")}
 
 
+# Darkness hides this character from us.
+func _in_the_dark(key: String) -> bool:
+	var them: Vector3 = (_target_entry(key)["node"] as Node3D).position
+	return token.position.distance_to(them) > float(view.fx.vision["pierce"]) and view.fx.dark_between(token.position, them)
+
+
 # The reach of our weapon on the ground, and the distance to whoever the mouse
 # (or the crosshair) is on, else to our target.
 func _update_reach(delta: float) -> void:
@@ -3480,6 +3486,8 @@ func _update_reach(delta: float) -> void:
 	var at: Vector2 = get_viewport().get_visible_rect().size / 2.0 \
 			if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else get_viewport().get_mouse_position()
 	var key := _char_at(at)
+	if key != "" and not my_targets.has(key) and _in_the_dark(key):
+		key = ""  # its name would give it away
 	if key == "" and not my_targets.is_empty():
 		key = my_targets[0]
 	var entry = _target_entry(key) if key != "" else null

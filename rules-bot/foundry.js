@@ -16,19 +16,29 @@ async function joinCharacter({ userId, actorId = "", sceneName }) {
     const per = Number(sc?.grid?.distance) || 1;
     const sight = tk?.sight || {};
     const mode = String(sight.visionMode || "basic");
-    const range = Number(sight.range) > 0 ? Number(sight.range) / per : 0;
+    // (Foundry: no number = no limit)
+    const reach = (v) => (v === null ? 10000 : Number(v) > 0 ? Number(v) / per : 0);
+    const range = reach(sight.range);
     let senses = 0;
+    let pierce = 0;
     const dm = tk?.detectionModes;
     const list = Array.isArray(dm) ? dm : dm && typeof dm === "object" ? Object.entries(dm).map(([id, v]) => ({ id, ...v })) : [];
     for (const d of list) {
       if (d && d.enabled !== false && ["seeAll", "senseAll", "feelTremor", "blindsight"].includes(d.id)) {
-        senses = Math.max(senses, Number(d.range) > 0 ? Number(d.range) / per : 0);
+        senses = Math.max(senses, reach(d.range));
+      }
+      // As in Foundry, darkness stops every way of seeing; other senses (tremorsense ...)
+      // and those walls don't stop work in it. Which is which, Foundry or its system says.
+      const how = CONFIG.Canvas?.detectionModes?.[d?.id];
+      if (how && d.enabled !== false && (how.walls === false || how.type !== (how.constructor.DETECTION_TYPES?.SIGHT ?? 0))) {
+        pierce = Math.max(pierce, reach(d.range));
       }
     }
     return {
       mode: ["darkvision", "monochromatic"].includes(mode) ? "darkvision" : mode === "lightAmplification" ? "amp" : "basic",
       range: Math.round(range * 100) / 100,
       senses: Math.round(senses * 100) / 100,
+      pierce: Math.round(pierce * 100) / 100,
     };
   };
   const lightOf = (tk, sc) => {
@@ -141,19 +151,29 @@ async function tokenVision({ sceneId, tokenId }) {
     const per = Number(sc?.grid?.distance) || 1;
     const sight = tk?.sight || {};
     const mode = String(sight.visionMode || "basic");
-    const range = Number(sight.range) > 0 ? Number(sight.range) / per : 0;
+    // (Foundry: no number = no limit)
+    const reach = (v) => (v === null ? 10000 : Number(v) > 0 ? Number(v) / per : 0);
+    const range = reach(sight.range);
     let senses = 0;
+    let pierce = 0;
     const dm = tk?.detectionModes;
     const list = Array.isArray(dm) ? dm : dm && typeof dm === "object" ? Object.entries(dm).map(([id, v]) => ({ id, ...v })) : [];
     for (const d of list) {
       if (d && d.enabled !== false && ["seeAll", "senseAll", "feelTremor", "blindsight"].includes(d.id)) {
-        senses = Math.max(senses, Number(d.range) > 0 ? Number(d.range) / per : 0);
+        senses = Math.max(senses, reach(d.range));
+      }
+      // As in Foundry, darkness stops every way of seeing; other senses (tremorsense ...)
+      // and those walls don't stop work in it. Which is which, Foundry or its system says.
+      const how = CONFIG.Canvas?.detectionModes?.[d?.id];
+      if (how && d.enabled !== false && (how.walls === false || how.type !== (how.constructor.DETECTION_TYPES?.SIGHT ?? 0))) {
+        pierce = Math.max(pierce, reach(d.range));
       }
     }
     return {
       mode: ["darkvision", "monochromatic"].includes(mode) ? "darkvision" : mode === "lightAmplification" ? "amp" : "basic",
       range: Math.round(range * 100) / 100,
       senses: Math.round(senses * 100) / 100,
+      pierce: Math.round(pierce * 100) / 100,
     };
   };
   const lightOf = (tk, sc) => {
@@ -167,7 +187,7 @@ async function tokenVision({ sceneId, tokenId }) {
   };
   const scene = game.scenes.get(sceneId);
   const t = scene?.tokens.get(tokenId);
-  return t ? visionOf(t, scene) : { mode: "basic", range: 0, senses: 0 };
+  return t ? visionOf(t, scene) : { mode: "basic", range: 0, senses: 0, pierce: 0 };
 }
 
 // The last checkpoint a character reached: {x, z, y, scene, name}.

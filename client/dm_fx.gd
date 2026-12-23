@@ -4,6 +4,9 @@ extends RefCounted
 # keeps them in the scene data.
 
 const Sounds := preload("res://sounds.gd")
+const DARK_TIP := "A cloud of darkness instead of a light: no light and no sight gets into it or through it, also in evenly lit scenes. Walls and shut doors stop it. You see through it while \"Players' light\" is off."
+
+const DIM_TIP := "From the bright radius on, the light fades evenly and is gone this many squares from it."
 
 var dm                          # dm_mode.gd
 var lighting_on: CheckBox
@@ -14,6 +17,9 @@ var bright: SpinBox
 var dim: SpinBox
 var colour: ColorPickerButton
 var darkness: CheckBox
+var bright_row: Control
+var dim_row: Control
+var colour_row: Control
 var light_on: OptionButton      # who or what the next light follows
 var sound: OptionButton
 var sound_file: LineEdit
@@ -46,22 +52,33 @@ func build_world(owner_dm, box: VBoxContainer) -> void:
 
 
 func build_light(box: VBoxContainer) -> void:
-	bright = _spin(_row(box, "Bright"), 0, 60, 0.5, 2, "Full brightness up to this many squares from the light.")
-	dim = _spin(_row(box, "Dim"), 0, 60, 0.5, 4, "From the bright radius on, the light fades evenly and is gone this many squares from it.")
-	var row := _row(box, "Colour")
+	bright_row = _row(box, "Bright")
+	bright = _spin(bright_row, 0, 60, 0.5, 2, "Full brightness up to this many squares from the light.")
+	dim_row = _row(box, "Dim")
+	dim = _spin(dim_row, 0, 60, 0.5, 4, DIM_TIP)
+	colour_row = _row(box, "Colour")
 	colour = ColorPickerButton.new()
 	colour.color = Color("ffcc88")
 	colour.edit_alpha = false
 	colour.focus_mode = Control.FOCUS_NONE
 	colour.tooltip_text = "The colour of the next light."
 	colour.custom_minimum_size = Vector2(40, 24)
-	row.add_child(colour)
+	colour_row.add_child(colour)
 	darkness = CheckBox.new()
 	darkness.text = "Darkness"
-	darkness.tooltip_text = "Takes light away instead (a darkness torch or spell). Works in evenly lit scenes too."
+	darkness.tooltip_text = DARK_TIP
 	darkness.focus_mode = Control.FOCUS_NONE
-	row.add_child(darkness)
+	darkness.toggled.connect(_show_light_rows)
+	box.add_child(darkness)
 	light_on = _follow_list(box, "light")
+
+
+# Darkness has one radius and no colour.
+func _show_light_rows(dark: bool) -> void:
+	bright_row.visible = not dark
+	colour_row.visible = not dark
+	(dim_row.get_child(0) as Label).text = "Radius" if dark else "Dim"
+	dim.tooltip_text = "The darkness reaches this many squares, or up to the nearest wall." if dark else DIM_TIP
 
 
 func build_sound(box: VBoxContainer) -> void:
@@ -149,7 +166,7 @@ func place(p: Vector3, tool: String, erase: bool) -> String:
 	if erase:
 		return "Removed." if dm.view.remove_fx_near(p, list) else "Nothing of that kind near there."
 	if tool == "light":
-		dm.view.add_light(p, bright.value, dim.value, colour.color.to_html(false), 1 if darkness.button_pressed else 0, _follow_name(light_on))
+		dm.view.add_light(p, minf(bright.value, dim.value) if darkness.button_pressed else bright.value, dim.value, colour.color.to_html(false), 1 if darkness.button_pressed else 0, _follow_name(light_on))
 		return "Darkness placed." if darkness.button_pressed else "Light placed."
 	var s: String = sound_file.text.strip_edges() if sound.selected == Sounds.LOOPS.size() else str(Sounds.LOOPS[maxi(sound.selected, 0)])
 	if s == "":

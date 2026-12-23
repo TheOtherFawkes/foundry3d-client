@@ -71,7 +71,7 @@ All keys are optional. A minimal walkable room:
 | `sky` | `{"k": "dark"/"day"/"dusk"/"night"/"overcast", "h": hour}` | backdrop. Optional `h` (0-24): the sun, sky colours and light follow that time of day (not for "dark"). |
 | `spawn` | `[x, z, y]` | where players start. Put it on a floor, away from walls. |
 | `lighting` | `{"on": 0/1, "amb": "dark"/"dim"/"bright"}` | `on: 0` = evenly lit (default). `on: 1` = only lights show the scene; `amb` is the light level where no light reaches. |
-| `lights` | `[{"x","z","y","b","d","c","neg","on"}]` | b bright radius, d dim radius (squares), c colour `"rrggbb"`, neg 1 = darkness (removes light, works even with lighting off), on = name of an object or enemy it follows. Height is 1.5 above y. |
+| `lights` | `[{"x","z","y","b","d","c","neg","on"}]` | b bright radius, d dim radius (squares), c colour `"rrggbb"`, neg 1 = a darkness source instead of a light, also with lighting off: a black cloud of radius d (b, c, e and sh don't count) that no light or sight gets into or through; it reaches down to the floor and stops at walls and shut doors that block light, on = name of an object or enemy it follows. Height is 1.5 above y. |
 | `propLights` | `[[kind, bright, dim, "rrggbb", height, brightness %]]` | objects of this kind give this light in this scene, instead of their usual one or none. `[kind]` alone = they give none. |
 | `sounds` | `[{"x","z","y","s","r","v","on"}]` | s = `fire`, `wind`, `drip`, `water`, `hum`, `crowd` or a sound file path in Foundry's data folder (`.ogg/.mp3/.wav`). r = heard up to r squares (fades with distance), v volume 0-1, on = follows that name. Walls muffle it. |
 | `mix` | `[{"s","n","l","v","loop"}]` | the scene's own music and ambience, heard everywhere, started when the scene is shown in place of what plays. s = sound file path in Foundry's data folder (`.ogg/.mp3/.wav`), n = name, l = `music` (one) or `ambience` (any number), v = loudness 0-1, loop 0/1. Missing = what plays goes on; `[]` = silence. |
@@ -174,10 +174,14 @@ strength, agility, presence, toughness).
 ## Light, vision and the rules
 
 - Light levels: 0 dark, 1 dim, 2 bright. Walls block light by type (see
-  `pieces`); darkness sources win over light.
+  `pieces`) and so do darkness sources (`neg` 1); inside one the level is 0 whatever shines there.
 - Vision comes from each Foundry token (sight mode and range, detection modes):
   darkvision sees in the dark within its range but without colour, so light
   sources still matter.
+- A darkness source hides who is in it or behind it, darkvision or not, as in
+  Foundry. Only detection modes that Foundry (or its game system) doesn't count
+  as sight, or that walls don't stop, work in it (tremorsense, Sense All ...),
+  up to their range. It never stops an attack: the target is just unseen.
 - Every attack and test is sent with the light at attacker and target and
   whether each sees the other. The rules bot adds DR changes from
   `config.json` `"lightRules"` (defaults: target unseen +2, attacker unseen -2,

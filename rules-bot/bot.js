@@ -290,16 +290,19 @@ const TORCH = (() => {
 const LIGHT_NAMES = ["dark", "dim", "bright"];
 
 // Who is lit and who sees whom. raw comes from the client that saw the scene:
-// {a: attacker's light 0-2, b: target's, los: no wall between, dist: squares}.
+// {a: attacker's light 0-2, b: target's, los: no wall between, dark: a darkness source hides
+// them from each other, dist: squares}.
 // Vision is Foundry's (token sight / detection modes, see foundry.js visionOf).
 // lighting: whether their scene uses lighting.
 function lightInfo(raw, attackerVision, targetVision, lighting) {
   const r = raw && typeof raw === "object" ? raw : {};
-  const lvl = (v) => (lighting ? Math.max(0, Math.min(2, Math.round(Number(v)))) || 0 : 2);
+  // (Without lighting everything is bright, except in a darkness source.)
+  const lvl = (v) => (Number.isFinite(v) ? Math.max(0, Math.min(2, Math.round(v))) : lighting ? 0 : 2);
   const a = lvl(r.a), b = lvl(r.b);
   const los = r.los !== false;
   const dist = Number.isFinite(Number(r.dist)) ? Math.max(0, Number(r.dist)) : 1;
   const sees = (v, other) => {
+    if (r.dark === true) return !!v && Number(v.pierce) >= dist && (los || Number(v.senses) >= dist);
     if (v && Number(v.senses) >= dist) return true; // tremorsense, blindsight and the like
     if (!los) return false;
     if (other > 0) return true;
@@ -1230,7 +1233,7 @@ async function joinPlayer(from, replyType) {
   j.position = start.pos;
   j.at = start.pos;
   j.checkpointName = start.checkpointName;
-  if (!j.vision) j.vision = { mode: "basic", range: 0, senses: 0 };
+  if (!j.vision) j.vision = { mode: "basic", range: 0, senses: 0, pierce: 0 };
   j.look = cleanLook(await foundry(F.getLook, { actorId: j.actorId }).catch(() => null));
   j.scene = shownName(); // the scene this player is on
   j.players = new Set([from]);
@@ -1371,7 +1374,7 @@ async function bringIn(userId, actorId, near = null) {
   j.position = at;
   j.at = at;
   j.checkpointName = start.checkpointName;
-  if (!j.vision) j.vision = { mode: "basic", range: 0, senses: 0 };
+  if (!j.vision) j.vision = { mode: "basic", range: 0, senses: 0, pierce: 0 };
   j.look = cleanLook(await foundry(F.getLook, { actorId: j.actorId }).catch(() => null));
   j.scene = sc.name;
   j.extra = true;
@@ -1414,7 +1417,7 @@ async function playedCreature(e, scene) {
   return {
     actorId: info.actorId, sceneId: syncSceneId, scene, tokenId: e.id, character: info.character,
     enemy: true, ownerId: null, at: { x: e.x, z: e.z, y: e.y }, rot: Number(e.rot) || 0,
-    vision: (await foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: e.id }).catch(() => null)) || { mode: "basic", range: 0, senses: 0 },
+    vision: (await foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: e.id }).catch(() => null)) || { mode: "basic", range: 0, senses: 0, pierce: 0 },
     light: info.light, look: null, model: e.model || "", kind: e.type || "",
   };
 }

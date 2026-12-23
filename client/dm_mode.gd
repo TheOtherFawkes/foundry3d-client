@@ -1025,7 +1025,7 @@ func _inspect_fill(r: Dictionary) -> void:
 		var on := str(view.lights[r["i"]].get("on", ""))
 		if not inspect_made.begins_with("light:%d:" % r["i"]) or Engine.get_process_frames() % 30 == 0:
 			inspect_follow = _inspect_follow_names(on)
-		made = "light:%d:%s:%s" % [r["i"], on != "", inspect_follow]
+		made = "light:%d:%s:%d:%s" % [r["i"], on != "", int(view.lights[r["i"]]["neg"]), inspect_follow]
 	elif str(r.get("t", "")) == "prop":
 		var o: Dictionary = view.props[r["i"]]
 		var tex: String = (o["spec"] as Dictionary).get("t", "")
@@ -1425,13 +1425,17 @@ func _inspect_light(i: int):
 	var l := func() -> Dictionary: return view.lights[i] if i < view.lights.size() else {}
 	var add := func(title: String, type: int, key: String, getter: Callable, tip: String, hint := PROPERTY_HINT_NONE, hint_text := "") -> void:
 		p.add_property(title, type, func(v): _inspect_light_set(i, key, v), getter, tip, hint, hint_text)
-	add.call("Switched on", TYPE_BOOL, "off", func(): return int(l.call().get("off", 0)) == 0, "Off: it gives no light, for players and for the rules.")
-	add.call("Brightness", TYPE_FLOAT, "e", func(): return float(l.call().get("e", 100.0)) / 100.0, "How strong the light is, with no upper limit. A new light has 1; 2 is twice as strong.")
-	add.call("Bright radius", TYPE_FLOAT, "b", func(): return float(l.call().get("b", 0.0)), "Full brightness up to this many squares from the light.")
-	add.call("Dim radius", TYPE_FLOAT, "d", func(): return float(l.call().get("d", 0.0)), "The light fades out and is gone this many squares from it.")
-	add.call("Colour", TYPE_COLOR, "c", func(): return Color(str(l.call().get("c", "ffcc88"))), "The light's colour.", PROPERTY_HINT_COLOR_NO_ALPHA)
-	add.call("Shadows", TYPE_BOOL, "sh", func(): return int(l.call().get("sh", 1)) == 1, "Objects and characters cast shadows in this light (how many lights do so at once depends on Graphics quality). Walls always block light.")
-	add.call("Darkness", TYPE_BOOL, "neg", func(): return int(l.call().get("neg", 0)) == 1, "Takes light away instead.")
+	add.call("Switched on", TYPE_BOOL, "off", func(): return int(l.call().get("off", 0)) == 0, "Off: it does nothing, for players and for the rules.")
+	var dark := int(l.call().get("neg", 0)) == 1
+	if dark:
+		add.call("Radius", TYPE_FLOAT, "d", func(): return float(l.call().get("d", 0.0)), "The darkness reaches this many squares, or up to the nearest wall.")
+	else:
+		add.call("Brightness", TYPE_FLOAT, "e", func(): return float(l.call().get("e", 100.0)) / 100.0, "How strong the light is, with no upper limit. A new light has 1; 2 is twice as strong.")
+		add.call("Bright radius", TYPE_FLOAT, "b", func(): return float(l.call().get("b", 0.0)), "Full brightness up to this many squares from the light.")
+		add.call("Dim radius", TYPE_FLOAT, "d", func(): return float(l.call().get("d", 0.0)), "The light fades out and is gone this many squares from it.")
+		add.call("Colour", TYPE_COLOR, "c", func(): return Color(str(l.call().get("c", "ffcc88"))), "The light's colour.", PROPERTY_HINT_COLOR_NO_ALPHA)
+		add.call("Shadows", TYPE_BOOL, "sh", func(): return int(l.call().get("sh", 1)) == 1, "Objects and characters cast shadows in this light (how many lights do so at once depends on Graphics quality). Walls always block light.")
+	add.call("Darkness", TYPE_BOOL, "neg", func(): return int(l.call().get("neg", 0)) == 1, DmFx.DARK_TIP)
 	var titles := PackedStringArray()
 	for k in names.size():
 		titles.append("%s:%d" % [str(names[k]).replace(",", " ").replace(":", " ") if k > 0 else "Nothing", k])
@@ -4954,7 +4958,7 @@ func _orderable() -> Array:
 # Light where the enemy attacks from and where the player stands (see main.light_pair).
 func _light_pair(a: Vector3, b: Vector3) -> Dictionary:
 	return {"a": view.fx.light_at(a), "b": view.fx.light_at(b), "los": not view.blocks_line(a, b),
-		"dist": snappedf(a.distance_to(b), 0.01)}
+		"dark": view.fx.dark_between(a, b), "dist": snappedf(a.distance_to(b), 0.01)}
 
 
 func _send_orders(orders: Array, text: String) -> void:

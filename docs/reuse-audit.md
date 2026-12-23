@@ -186,3 +186,9 @@ For the implementing instance. These briefs only find and check; no code was cha
 
 - **3TD Cave Pack** (OpenGameArt, CC0 by its listing): .dae models with their own textures, so they would not match the cave they stand in. The others found were paid or without a clear licence. <https://opengameart.org/content/3td-cave-pack-pro-v10>
 - So `client/bumpy.gd stone()` grows them from the same noise as the cave walls (`FastNoiseLite`), skinned with the wall's texture.
+
+## Darkness sources (checked 2026-12-23)
+
+- **Convention:** Foundry's darkness sources block light and vision, their edge works like a wall, and tokens in them see nothing. <https://foundryvtt.com/article/lighting/>
+- **Godot's FogVolume and volumetric fog:** Forward+ only, still so in 4.8; this game uses Compatibility. <https://docs.godotengine.org/en/4.8/tutorials/3d/volumetric_fog.html>
+- A search found no openly licensed fog volume for Compatibility, and one would not know our walls or rules. So `client/dark_volume.gd` draws it with its own shader, reusing the mist's CC0 noise picture and Godot's shadows for the light.

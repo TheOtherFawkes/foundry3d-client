@@ -195,6 +195,17 @@ func _both(key: String, value) -> void:
 	_up_mat.set_shader_parameter(key, value)
 
 
+# The smoke picture, also for darkness (dark_volume.gd); null when it is missing.
+func noise():
+	return _mat.get_shader_parameter("noise_tex")
+
+
+# With darkness in the scene the mist is drawn first, or it would show in front of darkness it is behind.
+func behind_darkness(on: bool) -> void:
+	_mat.render_priority = -1 if on else 0
+	_up_mat.render_priority = _mat.render_priority
+
+
 func _mist_on() -> bool:
 	var f: Dictionary = fx.view.fog
 	return _shown and int(f.get("on", 0)) == 1 and f["md"] > 0.0 and f["h"] > 0.0 \

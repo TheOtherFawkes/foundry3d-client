@@ -3286,6 +3286,31 @@ func remove_fx_near(p: Vector3, list_name: String) -> bool:
 	return true
 
 
+func _wall_passes(wp: Dictionary, pass_table: Dictionary, key: String) -> bool:
+	var pi: int = wp["piece"]
+	if pi >= 0 and pi < pieces.size() and pieces[pi].has(key):
+		return int(pieces[pi][key]) == 0
+	return pass_table.get(wp["t"], false)
+
+
+# Every wall and shut door that stops light and stands at all heights from y0 to y1: [[a, b], ...].
+func light_walls(y0: float, y1: float) -> Array:
+	var out: Array = []
+	for wp in wall_parts:
+		var y: float = wp["y"]
+		if y + float(wp.get("y0", 0.0)) <= y0 and y + float(wp["h"]) >= y1 and not _wall_passes(wp, LIGHT_PASS, "lb"):
+			out.append([wp["a"], wp["b"]])
+	for i in segments.size():
+		if _seg_door[i] != "" and not _seg_open(i) and _seg_y[i] <= y0 and _seg_y[i] + _seg_height[i] >= y1:
+			out.append([segments[i][0], segments[i][1]])
+	if y0 >= 0.0 and y1 <= WALL_HEIGHT:
+		for w in walls.values():
+			var half := Vector2(0.5, 0) if w["axis"] == "x" else Vector2(0, 0.5)
+			var mid := Vector2(w["x"], w["z"])
+			out.append([mid - half, mid + half])
+	return out
+
+
 # True when a wall that stops light (kind "l") or sound ("s") stands between a
 # and b: room and line walls by their wall type (or the piece's own setting),
 # shut doors, old grid walls.
@@ -3297,14 +3322,7 @@ func light_blocked(a: Vector3, b: Vector3, kind: String) -> bool:
 	var key := "lb" if kind == "l" else "sb"
 	for wp in wall_parts:
 		var y0: float = wp["y"]
-		if hy < y0 + float(wp.get("y0", 0.0)) or hy > y0 + float(wp["h"]):
-			continue
-		var t: String = wp["t"]
-		var passes: bool = pass_table.get(t, false)
-		var pi: int = wp["piece"]
-		if pi >= 0 and pi < pieces.size() and pieces[pi].has(key):
-			passes = int(pieces[pi][key]) == 0
-		if passes:
+		if hy < y0 + float(wp.get("y0", 0.0)) or hy > y0 + float(wp["h"]) or _wall_passes(wp, pass_table, key):
 			continue
 		if Geometry2D.segment_intersects_segment(a2, b2, wp["a"], wp["b"]) != null:
 			return true

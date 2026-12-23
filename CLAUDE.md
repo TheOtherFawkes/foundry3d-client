@@ -453,6 +453,14 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Also fixed: walls around a stair well no longer block the top of the stairs (`_open_at_stairs`), for players too.
 - Known: dungeons with 3 or more levels put their stairs on top of each other, so the second flight blocks the first. A big tree's blocking box is as wide as its crown and can block a house door.
 
+### Darkness sources (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- `client/dark_volume.gd`, one per light with `neg` 1 and per token with a darkness light: a black cloud (dome, down to the floor) drawn by its own shader, because Godot's fog volumes need Forward+. It replaces the negative light.
+- Light: an unseen mesh of the same shape on visual layer 3 casts the shadows. Walls, shut doors, floors and roofs cut the shape.
+- Rules use the same shape and numbers as the shader: `scene_fx.gd light_at` and `dark_between`. Clients send `dark` beside `los`; `los` stays walls only, so darkness makes a target unseen but never refuses an attack.
+- Foundry decides which senses work in it: `pierce` in `foundry.js visionOf` = detection modes that aren't sight or ignore walls. Darkvision doesn't, as in Foundry.
+- See-through things are sorted against it by `sorting_offset`; mist is drawn first while a scene has darkness.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

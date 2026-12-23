@@ -75,6 +75,8 @@ there. "Target" notes below say where a job moves a part.
   `client/stickers.gd` (GM and players) cuts and draws the stickers.
 - `client/dm_fx.gd`: the Light and Sound tools' settings, and the scene's lighting
   in the World window.
+- `client/dark_volume.gd` (GM and players, made by `scene_fx.gd`): a darkness source:
+  its shape, how it looks, the light it stops, and what it hides for the rules.
 - `client/sound_mixer.gd`: the Music window (Play: what everybody hears; Scene:
   the scene's mix), with the list of sounds in Foundry's playlists.
 - `client/dm_generator.gd`: the Generator window.
