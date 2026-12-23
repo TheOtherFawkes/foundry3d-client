@@ -1427,8 +1427,12 @@ func kit_section(i: int, q: Vector2) -> Array:
 
 # What shows on a part at q ({} = the kit's own).
 func kit_look_at(i: int, part: int, q: Vector2) -> Dictionary:
+	return kit_looks_at(i, q)[part]
+
+
+func kit_looks_at(i: int, q: Vector2) -> Array:
 	var s := kit_section(i, q)
-	return _kit_looks(wall_parts[i]["owner"], _piece_over((s[0] + s[1]) / 2.0, wall_parts[i]["y"]))[part]
+	return _kit_looks(wall_parts[i]["owner"], _piece_over((s[0] + s[1]) / 2.0, wall_parts[i]["y"]))
 
 
 # Paints parts of one stretch of kit wall part i. KIT_OWN = the kit's own look, {} = as the wall.
@@ -1867,7 +1871,15 @@ func shape_at(p: Vector2) -> int:
 func room_wall_hit(from: Vector3, dir: Vector3) -> Dictionary:
 	var best := {}
 	var best_d := INF
+	if not is_same(_wall_boxes_of, wall_parts) or _wall_boxes.size() != wall_parts.size():
+		_wall_boxes_of = wall_parts
+		_wall_boxes = []
+		for wp in wall_parts:
+			var wide := Rect2(wp["a"], Vector2.ZERO).expand(wp["b"]).grow(WALL_THICK + float(wp.get("amp", 0.0)) * 1.6)
+			_wall_boxes.append(AABB(Vector3(wide.position.x, float(wp["y"]) - 0.01, wide.position.y), Vector3(wide.size.x, float(wp["h"]) + 0.02, wide.size.y)))
 	for i in wall_parts.size():
+		if _wall_boxes[i].intersects_ray(from, dir) == null:
+			continue
 		var wp: Dictionary = wall_parts[i]
 		if wp["t"] == "none" or not _shown(float(wp["y"])):
 			continue  # removed, or on a level the DM has hidden
@@ -1919,6 +1931,10 @@ func room_wall_hit(from: Vector3, dir: Vector3) -> Dictionary:
 				best_d = d
 				best = {"point": world, "owner": wp["owner"], "part": i, "face": face}
 	return best
+
+
+var _wall_boxes: Array[AABB] = []  # around each of wall_parts, bumps included
+var _wall_boxes_of: Array = []
 
 
 # Rebuild once at the end of this frame (drags call this many times).
@@ -2526,8 +2542,8 @@ func _overlap(a: Dictionary, b: Dictionary) -> bool:
 
 
 # Where something on storey 0 stands at p: a building's floor there, else the terrain.
-func terrain_y(p: Vector2) -> float:
-	for sh in _terrain_shapes():
+func terrain_y(p: Vector2, near = null) -> float:  # near: the only ones of _terrain_shapes() to look at
+	for sh in _terrain_shapes() if near == null else near:
 		if _shape_box(sh).has_point(p) and Rooms.inside([sh], p):
 			return float(sh["y"])
 	return terrain.height_at(p.x, p.y)
@@ -5066,16 +5082,25 @@ func floor_shapes_at(y: float) -> Array:
 
 
 # The cells (0.25 squares) of the area around p closed in by walls:
-# {cells, g, open}. on_floor: only where there is floor already.
+# {cells, rows, box, g, open} (areas.gd flood). on_floor: only where there is floor already.
 func fill_cells(p: Vector2, y: float, on_floor: bool) -> Dictionary:
 	var g := 0.25
-	var allowed := {}
+	var barriers := barriers_at(y)
+	if _barred == null or _barred_of != hash(barriers):
+		_barred = Areas.Walls.new(barriers, g)
+		_barred_of = hash(barriers)
+	var floors: Array = []
+	var box := Rect2i(floori(p.x / g) - 400, floori(p.y / g) - 400, 800, 800)
 	if on_floor and y > 0.01:  # (the ground storey is ground everywhere)
-		var box := Rect2i(floori(p.x / g) - 400, floori(p.y / g) - 400, 800, 800)
-		allowed = Areas.shape_mask(floor_shapes_at(y), g, box)
-	var res: Dictionary = Areas.flood(p, barriers_at(y), g, allowed)
+		var near := Rect2(Vector2(box.position) * g, Vector2(box.size) * g)
+		floors = floor_shapes_at(y).filter(func(s): return Areas.bbox(s["outer"]).intersects(near))
+	var res: Dictionary = Areas.flood(p, _barred, floors, box)
 	res["g"] = g
 	return res
+
+
+var _barred: Areas.Walls = null  # what keeps fill_cells in, as long as no wall changes
+var _barred_of := 0
 
 
 # The texture showing on the floor at p (top laid-over area, else the room's).
@@ -5150,8 +5175,14 @@ func paint_walls_around(cells: Dictionary, g: float, y: float, spec: Dictionary,
 # Those faces: [[wall part, face], ...].
 func walls_around(cells: Dictionary, g: float, y: float) -> Array:
 	var jobs: Array = []
+	var box := Rect2()
+	for c: Vector2i in cells:
+		box = Rect2(c, Vector2.ONE) if not box.has_area() else box.merge(Rect2(c, Vector2.ONE))
+	box = Rect2(box.position * g, box.size * g).grow(0.3)
 	for i in wall_parts.size():
 		var wp: Dictionary = wall_parts[i]
+		if not Rect2(wp["a"], Vector2.ZERO).expand(wp["b"]).intersects(box, true):
+			continue
 		if absf(float(wp["y"]) - y) > 0.01 or wp["t"] == "none" or (wp.get("lintel", false) and not wp.has("run")):
 			continue
 		var a: Vector2 = wp["a"]
@@ -5244,15 +5275,10 @@ func paint_all_walls(spec: Dictionary, base := false) -> void:
 # on_floor: only where there is floor already (painting). Returns
 # {shapes: [{outer, holes}], open: true if it isn't closed in}.
 func fill_area(p: Vector2, y: float, on_floor: bool) -> Dictionary:
-	var g := 0.25
-	var allowed := {}
-	if on_floor and y > 0.01:  # (the ground storey is ground everywhere)
-		var box := Rect2i(floori(p.x / g) - 400, floori(p.y / g) - 400, 800, 800)
-		allowed = Areas.shape_mask(floor_shapes_at(y), g, box)
-	var res: Dictionary = Areas.flood(p, barriers_at(y), g, allowed)
+	var res := fill_cells(p, y, on_floor)
 	if res["open"] or res["cells"].is_empty():
 		return {"shapes": [], "open": res["open"]}
-	return {"shapes": Areas.trace(res["cells"], g), "open": false}
+	return {"shapes": Areas.trace(res["cells"], res["g"]), "open": false}
 
 
 # Door- and arch-tops count as wall when clicked (Paint, Wall style).

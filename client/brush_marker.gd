@@ -117,10 +117,13 @@ var dm                         # dm_mode.gd
 var view
 var _floors: Array = []        # MeshInstance3D per level marked
 var _walls: MultiMeshInstance3D
+var _laid := {}                # what each of them shows: [as from area(), the terrain then]
+var _walls_drawn: Array = []
 var _prop: Node3D = null       # the object marked
 var _overlay: StandardMaterial3D
 var _key: Array = []
-var _room := {}                # the last walled area worked out: {"gen", "y", "floor", "res"}
+var _known := {}               # what was worked out for whole walls, rooms and scenes, until something changes
+var _known_of: Array = []
 
 
 func setup(owner_dm) -> void:
@@ -177,7 +180,7 @@ func _gen() -> Array:
 
 # What a click at this spot of the screen changes:
 # {"floors": [{"rect": Rect2, "y": level, and one of
-#              "cells": {Vector2i: true} with "g": size, "shapes": [{outer, holes}] with "g", "look": 1 or 2 (round)}],
+#              "rows": [[row, first, last cell], ...] and "box" (cells) with "g": size, "shapes": [{outer, holes}] with "g", "look": 1 or 2 (round)}],
 #  "walls": [[Transform3D of a box whose z faces out, whether only that side counts]], "prop": id}. {} = nothing.
 func area(screen: Vector2) -> Dictionary:
 	var y: float = view.edit_level
@@ -270,17 +273,27 @@ func _spot(at: Vector2, r: float, y: float, look: int) -> Dictionary:
 	return {"floors": [{"rect": Rect2(at - Vector2(r, r), Vector2(r, r) * 2.0), "y": y, "look": look}]}
 
 
-# The walled area around p; worked out once, not again at every step inside it.
+# What make() gives, worked out once and not again at every step of the mouse. (_show knows
+# by the same object that it is drawn already.)
+func _once(key: Array, make: Callable):
+	var state: Array = [_gen(), view.terrain_rev, view.edit_level, view.levels_shown, dm.smoother.mask.state() if view.paint_ok.is_valid() else []]
+	if state != _known_of:
+		_known_of = state
+		_known = {}
+	if not _known.has(key):
+		_known[key] = make.call()
+	return _known[key]
+
+
+# The walled area around p.
 func _walled(p: Vector2, y: float, on_floor: bool) -> Dictionary:
-	var gen := [_gen(), y, on_floor]
-	if not _room.is_empty() and _room["gen"] == gen:
-		for res in _room["list"]:
-			if res["cells"].has(Vector2i(floori(p.x / res["g"]), floori(p.y / res["g"]))):
-				return res
-	else:
-		_room = {"gen": gen, "list": []}
+	var list: Array = _once(["walled", y, on_floor], func(): return [])
+	for res in list:
+		if res["cells"].has(Vector2i(floori(p.x / res["g"]), floori(p.y / res["g"]))):
+			return res
 	var res: Dictionary = view.fill_cells(p, y, on_floor)
-	_room["list"].append(res)
+	if not res["cells"].is_empty():
+		list.append(res)
 	return res
 
 
@@ -294,13 +307,10 @@ func _masked(part: Array, y: float) -> Dictionary:
 
 
 func _cells_or_masked(res: Dictionary, y: float) -> Dictionary:
-	if not view.paint_ok.is_valid():
-		return {"floors": [{"cells": res["cells"], "g": res["g"], "y": y}]}
-	var state: Array = [_gen(), dm.smoother.mask.state()]
-	if res.get("state") != state:  # worked out once, not at every step of the mouse
-		res["state"] = state
-		res["masked"] = _masked(Areas.trace(res["cells"], res["g"]).map(func(s): return Regions.piece(s["outer"], s["holes"])), y)
-	return res["masked"].duplicate()
+	return _once(["cells", res["box"], res["rows"][0], y], func():
+		if not view.paint_ok.is_valid():
+			return {"floors": [{"rows": res["rows"], "box": res["box"], "g": res["g"], "y": y}]}
+		return _masked(Areas.trace(res["cells"], res["g"]).map(func(s): return Regions.piece(s["outer"], s["holes"])), y))
 
 
 # Smooth edges: dm_smooth.gd click.
@@ -321,7 +331,7 @@ func _smooth_area(screen: Vector2, ground: Vector3) -> Dictionary:
 			if Rooms.inside([sh], g):
 				return {"floors": [{"shapes": [sh], "g": 0.25, "y": y}]}
 		return {}
-	var out: Dictionary = _all_floors() if reach == 2 else {}
+	var out: Dictionary = _once(["floors"], _all_floors).duplicate() if reach == 2 else {}
 	if reach < 2 or view.pieces.size() > 0:
 		out["walls"] = dm.smoother.strips(target).map(func(s):
 			if s[2] < 0:
@@ -351,7 +361,7 @@ func _paint_area(screen: Vector2, ground: Vector3) -> Dictionary:
 					Vector3(target["x"], SceneView.WALL_HEIGHT / 2.0, target["z"])), false]]}
 		"area-floor":
 			if scope == 3:
-				return _all_floors()
+				return _once(["floors"], _all_floors)
 			var g := Vector2(ground.x, ground.z)
 			if scope == 0:
 				return _ground_brush(g, y, true)
@@ -377,27 +387,39 @@ func _paint_area(screen: Vector2, ground: Vector3) -> Dictionary:
 			var t: Vector2 = dm._wall_stretch(target)
 			out.append(_face(part, face, t.x, t.y))
 		1:
-			for i in view.wall_parts.size():
-				if _same_edge(view.wall_parts[i]["edge"], target["edge"]):
-					out.append(_face(i, face) if kit < 0 else _kit_face(i, kit))
+			return _once(["edge", target["edge"], face, kit], func():
+				for i in view.wall_parts.size():
+					if _same_edge(view.wall_parts[i]["edge"], target["edge"]):
+						out.append(_face(i, face) if kit < 0 else _kit_face(i, kit))
+				return _faces(out))
 		2:
 			var side: Vector2 = dm._wall_side(target, screen)
 			var res := _walled(Vector2(target["point"].x, target["point"].z) + side * 0.4, y, false)
 			if res["open"] or res["cells"].is_empty():
-				for i in view.wall_parts.size():
-					if view.wall_parts[i]["owner"] == view.wall_parts[part]["owner"]:
-						out.append_array(_all_faces(i, kit))
-			else:
+				var owner: Array = view.wall_parts[part]["owner"]
+				return _once(["owner", owner, kit == 2], func():
+					for i in view.wall_parts.size():
+						if view.wall_parts[i]["owner"] == owner:
+							out.append_array(_all_faces(i, kit))
+					return _faces(out))
+			return _once(["around", res["box"], res["rows"][0], kit == 2], func():
 				for j in view.walls_around(res["cells"], res["g"], y):
 					if view.wall_parts[j[0]].has("run"):
 						if kit < 2 or j[1] == 1:
 							out.append(_kit_face(j[0], 2 if kit == 2 else j[1]))
 					elif kit < 2:
 						out.append(_face(j[0], j[1]))
+				return _faces(out))
 		3:
-			for i in view.wall_parts.size():
-				out.append_array(_all_faces(i, kit))
-	return {"walls": out.filter(func(f): return not f.is_empty())}
+			return _once(["walls", kit == 2], func():
+				for i in view.wall_parts.size():
+					out.append_array(_all_faces(i, kit))
+				return _faces(out))
+	return _faces(out)
+
+
+static func _faces(list: Array) -> Dictionary:
+	return {"walls": list.filter(func(f): return not f.is_empty())}
 
 
 # All of a wall part; kit 2 = only its base, when it is a village wall.
@@ -506,10 +528,14 @@ func _show(what: Dictionary) -> void:
 			continue
 		if i >= _floors.size():
 			_floors.append(_new_floor())
-		_lay(_floors[i], floors[i])
+		var had = _laid.get(i)
+		if not _floors[i].visible or had == null or not is_same(had[0], floors[i]) or had[1] != view.terrain_rev:
+			_lay(_floors[i], floors[i])
+			_laid[i] = [floors[i], view.terrain_rev]
 	var walls: Array = what.get("walls", [])
 	_walls.visible = not walls.is_empty()
-	if not walls.is_empty():
+	if not walls.is_empty() and not is_same(walls, _walls_drawn):
+		_walls_drawn = walls
 		_walls.multimesh.instance_count = walls.size()
 		for i in walls.size():
 			_walls.multimesh.set_instance_transform(i, walls[i][0])
@@ -557,10 +583,9 @@ func _lay(mi: MeshInstance3D, f: Dictionary) -> void:
 		var g: float = f["g"]
 		var bb := Rect2()
 		var first := true
-		if f.has("cells"):
-			for c: Vector2i in f["cells"]:
-				bb = Rect2(c, Vector2.ONE) if first else bb.merge(Rect2(c, Vector2.ONE))
-				first = false
+		if f.has("rows"):
+			bb = Rect2(f["box"])
+			first = false
 		else:
 			for s in f["shapes"]:
 				var r: Rect2 = Areas.bbox(s["outer"])
@@ -574,9 +599,9 @@ func _lay(mi: MeshInstance3D, f: Dictionary) -> void:
 			return
 		var im := Image.create_empty(int(bb.size.x), int(bb.size.y), false, Image.FORMAT_R8)
 		var from := Vector2i(bb.position)
-		if f.has("cells"):
-			for c: Vector2i in f["cells"]:
-				im.set_pixelv(c - from, Color.WHITE)
+		if f.has("rows"):
+			for r in f["rows"]:
+				im.fill_rect(Rect2i(r[1] - from.x, r[0] - from.y, r[2] - r[1] + 1, 1), Color.WHITE)
 		else:
 			for s in f["shapes"]:
 				_fill(im, s, g, from)
@@ -593,12 +618,12 @@ func _lay(mi: MeshInstance3D, f: Dictionary) -> void:
 		var nx := clampi(ceili(rect.size.x / 0.25) + 1, 2, HEIGHTS)
 		var nz := clampi(ceili(rect.size.y / 0.25) + 1, 2, HEIGHTS)
 		var im := Image.create_empty(nx, nz, false, Image.FORMAT_RH)
-		var houses: bool = view._terrain_shapes().any(func(sh): return view._shape_box(sh).intersects(rect))
+		var houses: Array = view._terrain_shapes().filter(func(sh): return view._shape_box(sh).intersects(rect))
 		for j in nz:
 			for i in nx:
 				# Texel middles: the shader reads between them.
 				var at := rect.position + rect.size * Vector2((i + 0.5) / nx, (j + 0.5) / nz)
-				var h: float = view.terrain_y(at) if houses else view.terrain.height_at(at.x, at.y)
+				var h: float = view.terrain_y(at, houses) if not houses.is_empty() else view.terrain.height_at(at.x, at.y)
 				low = minf(low, h)
 				high = maxf(high, h)
 				im.set_pixel(i, j, Color(h, 0, 0))

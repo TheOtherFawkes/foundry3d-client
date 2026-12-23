@@ -806,16 +806,19 @@ func find_joints() -> Array:
 		var y: float = wp["y"]
 		var kit: bool = wp.has("run")
 		var base: float = view.kit_base_top(i) if kit else y
+		var looks: Array = view.kit_looks_at(i, (a + b) / 2.0) if kit else []
+		var at := [view._pt_key(a), view._pt_key(b)]
 		for face in 2:
 			var n: Vector2 = wp["front"] if face == 0 else -(wp["front"] as Vector2)
 			for part: int in [-1] if not kit else ([0] if face == 0 else ([1, 2] if base > y + 0.01 else [1])):
-				var spec := look(i, face, part)
+				var spec: Dictionary = looks[part] if kit else look(i, face)
+				var name := key_of(spec)
 				for end in 2:
 					var p := a if end == 0 else b
-					var s := {"part": i, "face": face, "kit": part, "end": end, "spec": spec, "into": (b - a) / long * (1.0 if end == 0 else -1.0), "long": long}
-					var key := "%s|%.2f|%d,%d|%d" % [view._pt_key(p), y, roundi(n.x * 40.0), roundi(n.y * 40.0), part]
+					var s := {"part": i, "face": face, "kit": part, "end": end, "spec": spec, "name": name, "into": (b - a) / long * (1.0 if end == 0 else -1.0), "long": long}
+					var key := [at[end], snappedf(y, 0.01), roundi(n.x * 40.0), roundi(n.y * 40.0), part]
 					for o in ends.get(key, []):
-						if (o["into"] as Vector2).dot(s["into"]) > -0.99 or key_of(o["spec"]) == key_of(spec):
+						if (o["into"] as Vector2).dot(s["into"]) > -0.99 or o["name"] == name:
 							continue
 						var y0 := y + maxf(float(wp["y0"]), float(view.wall_parts[o["part"]]["y0"]))
 						var y1 := y + minf(float(wp["h"]), float(view.wall_parts[o["part"]]["h"]))

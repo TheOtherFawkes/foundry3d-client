@@ -25,81 +25,186 @@ const MAX_CELLS := 40000
 static func shape_mask(shapes: Array, g: float, box: Rect2i) -> Dictionary:
 	var out := {}
 	for s in shapes:
-		var rings: Array = [s["outer"]]
-		rings.append_array(s.get("holes", []))
 		var bb := _bbox(s["outer"])
 		var j0 := maxi(box.position.y, floori(bb.position.y / g) - 1)
 		var j1 := mini(box.end.y, ceili(bb.end.y / g) + 1)
 		for j in range(j0, j1):
-			var zc := (j + 0.5) * g
-			var xs: Array = []
-			for ring in rings:
-				var n: int = ring.size()
-				for k in n:
-					var a: Vector2 = ring[k]
-					var b: Vector2 = ring[(k + 1) % n]
-					if (a.y <= zc) != (b.y <= zc):
-						xs.append(a.x + (zc - a.y) / (b.y - a.y) * (b.x - a.x))
-			xs.sort()
-			for k in range(0, xs.size() - 1, 2):
-				var i0 := maxi(box.position.x, ceili(xs[k] / g - 0.5))
-				var i1 := mini(box.end.x - 1, floori(xs[k + 1] / g - 0.5))
-				for i in range(i0, i1 + 1):
+			for r in _row(s, j, g):
+				for i in range(maxi(box.position.x, r[0]), mini(box.end.x - 1, r[1]) + 1):
 					out[Vector2i(i, j)] = true
+	return out
+
+
+# The cells of row j whose centre is inside a shape: [[first, last], ...].
+static func _row(s: Dictionary, j: int, g: float) -> Array:
+	var zc := (j + 0.5) * g
+	var xs: Array = []
+	for ring in [s["outer"]] + s.get("holes", []):
+		var n: int = ring.size()
+		for k in n:
+			var a: Vector2 = ring[k]
+			var b: Vector2 = ring[(k + 1) % n]
+			if (a.y <= zc) != (b.y <= zc):
+				xs.append(a.x + (zc - a.y) / (b.y - a.y) * (b.x - a.x))
+	xs.sort()
+	var out: Array = []
+	for k in range(0, xs.size() - 1, 2):
+		var r := [ceili(xs[k] / g - 0.5), floori(xs[k + 1] / g - 0.5)]
+		if r[1] >= r[0]:
+			out.append(r)
 	return out
 
 
 # ---------------- Flood fill ----------------
 
-# The cells reachable from p without crossing a barrier segment ([[a, b], ...]).
-# allowed: if not empty, only these cells may be filled (e.g. cells with floor).
-# Returns {cells: Dictionary, open: true if it hit the cell limit (not closed in)}.
-static func flood(p: Vector2, barriers: Array, g: float, allowed := {}, limit := MAX_CELLS) -> Dictionary:
-	var hash := {}
-	for si in barriers.size():
-		var sg: Array = barriers[si]
-		var r := Rect2(sg[0], Vector2.ZERO).expand(sg[1]).grow(0.01)
-		for x in range(floori(r.position.x), floori(r.end.x) + 1):
-			for z in range(floori(r.position.y), floori(r.end.y) + 1):
-				var k := Vector2i(x, z)
-				if not hash.has(k):
-					hash[k] = []
-				hash[k].append(si)
+# Which way is barred between neighbouring cells by walls ([[a, b], ...]), worked out row by
+# row as they are asked for. One serves every flood until the walls change.
+class Walls:
+	var list: Array
+	var g: float
+	var _near := {}            # row of whole squares -> [index in list, ...]
+	var _across := {}          # row -> [i, ...] sorted: barred between cell i and i + 1
+	var _down := {}            # row j -> [i, ...] sorted: barred between rows j and j + 1
+
+	func _init(barriers: Array, cell: float) -> void:
+		list = barriers
+		g = cell
+		for k in list.size():
+			var y0: float = list[k][0].y
+			var y1: float = list[k][1].y
+			for z in range(floori(minf(y0, y1) - 0.01), floori(maxf(y0, y1) + 0.01) + 1):
+				(_near.get_or_add(z, []) as Array).append(k)
+
+	func across(j: int) -> Array:
+		if not _across.has(j):
+			var y := (j + 0.5) * g
+			_across[j] = _barred(_near.get(floori(y), []), y, y, func(i): return [Vector2((i + 0.5) * g, y), Vector2((i + 1.5) * g, y)])
+		return _across[j]
+
+	func down(j: int) -> Array:
+		if not _down.has(j):
+			var y0 := (j + 0.5) * g
+			var y1 := (j + 1.5) * g
+			var near: Array = _near.get(floori(y0), [])
+			if floori(y1) != floori(y0):
+				near = near + _near.get(floori(y1), []).filter(func(k): return not k in near)
+			_down[j] = _barred(near, y0, y1, func(i): return [Vector2((i + 0.5) * g, y0), Vector2((i + 0.5) * g, y1)])
+		return _down[j]
+
+	# The steps (i -> its two ends) that one of these walls crosses between heights y0 and y1.
+	func _barred(near: Array, y0: float, y1: float, step: Callable) -> Array:
+		var found := {}
+		for k in near:
+			var a: Vector2 = list[k][0]
+			var b: Vector2 = list[k][1]
+			if minf(a.y, b.y) > y1 + 0.001 or maxf(a.y, b.y) < y0 - 0.001:
+				continue
+			# Where it runs between those heights.
+			var x0 := minf(a.x, b.x)
+			var x1 := maxf(a.x, b.x)
+			if absf(b.y - a.y) > 0.01:
+				var u := a.x + (y0 - a.y) / (b.y - a.y) * (b.x - a.x)
+				var v := a.x + (y1 - a.y) / (b.y - a.y) * (b.x - a.x)
+				x0 = maxf(x0, minf(u, v))
+				x1 = minf(x1, maxf(u, v))
+			for i in range(floori((x0 - 0.001) / g - 0.5) - (0 if y0 == y1 else 1), floori((x1 + 0.001) / g - 0.5) + 2):
+				if not found.has(i):
+					var s: Array = step.call(i)
+					if Geometry2D.segment_intersects_segment(s[0], s[1], a, b) != null:
+						found[i] = true
+		var out := found.keys()
+		out.sort()
+		return out
+
+
+# The cells reachable from p without crossing a wall. floors: if there are any, only cells on
+# these shapes, within `box` (a Rect2i of cells). Returns {cells: Dictionary,
+# rows: [[row, first, last], ...], box: Rect2i, open: true if it isn't closed in (then no cells)}.
+static func flood(p: Vector2, walls: Walls, floors := [], box := Rect2i(), limit := MAX_CELLS) -> Dictionary:
+	var g := walls.g
 	var start := Vector2i(floori(p.x / g), floori(p.y / g))
-	if not allowed.is_empty() and not allowed.has(start):
-		return {"cells": {}, "open": false}
-	var cells := {start: true}
-	var todo: Array = [start]
-	var dirs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	var out := {"cells": {}, "rows": [], "box": Rect2i(), "open": false}
+	var free := {}                 # row -> the stretches of cells one can walk along: [first, last]
+	var first := _stretch(_stretches(start.y, walls, floors, box, free), start.x)
+	if first < 0:
+		return out
+	var had := {Vector2i(start.y, first): true}
+	var todo: Array = [Vector2i(start.y, first)]
+	var count := 0
 	while not todo.is_empty():
-		var c: Vector2i = todo.pop_back()
-		var ca := (Vector2(c) + Vector2(0.5, 0.5)) * g
-		for d in dirs:
-			var n: Vector2i = c + d
-			if cells.has(n) or (not allowed.is_empty() and not allowed.has(n)):
-				continue
-			var cb := (Vector2(n) + Vector2(0.5, 0.5)) * g
-			if _crosses(ca, cb, barriers, hash):
-				continue
-			cells[n] = true
-			if cells.size() >= limit:
-				return {"cells": cells, "open": true}
-			todo.append(n)
-	return {"cells": cells, "open": false}
-
-
-static func _crosses(a: Vector2, b: Vector2, barriers: Array, hash: Dictionary) -> bool:
-	var seen := {}
-	for x in range(floori(minf(a.x, b.x)), floori(maxf(a.x, b.x)) + 1):
-		for z in range(floori(minf(a.y, b.y)), floori(maxf(a.y, b.y)) + 1):
-			for si in hash.get(Vector2i(x, z), []):
-				if seen.has(si):
+		var at: Vector2i = todo.pop_back()
+		var s: Array = free[at.x][at.y]
+		count += s[1] - s[0] + 1
+		if count >= limit:
+			return {"cells": {}, "rows": [], "box": Rect2i(), "open": true}
+		out["rows"].append([at.x, s[0], s[1]])
+		for d in [-1, 1]:
+			var there: Array = _stretches(at.x + d, walls, floors, box, free)
+			var barred: Array = walls.down(at.x + mini(d, 0))
+			for k in range(maxi(_stretch(there, s[0], true), 0), there.size()):
+				if there[k][0] > s[1]:
+					break
+				var next := Vector2i(at.x + d, k)
+				if had.has(next):
 					continue
-				seen[si] = true
-				var sg: Array = barriers[si]
-				if Geometry2D.segment_intersects_segment(a, b, sg[0], sg[1]) != null:
-					return true
-	return false
+				var lo := maxi(s[0], there[k][0])
+				var hi := mini(s[1], there[k][1])
+				if hi >= lo and barred.bsearch(hi, false) - barred.bsearch(lo) < hi - lo + 1:
+					had[next] = true
+					todo.append(next)
+	var cells: Dictionary = out["cells"]
+	for r in out["rows"]:
+		for i in range(r[1], r[2] + 1):
+			cells[Vector2i(i, r[0])] = true
+		var here := Rect2i(r[1], r[0], r[2] - r[1] + 1, 1)
+		out["box"] = here if not out["box"].has_area() else out["box"].merge(here)
+	return out
+
+
+# The free stretches of row j, from left to right.
+static func _stretches(j: int, walls: Walls, floors: Array, box: Rect2i, free: Dictionary) -> Array:
+	if free.has(j):
+		return free[j]
+	var on: Array = [[-(1 << 30), 1 << 30]]
+	if not floors.is_empty():
+		on = []
+		if j >= box.position.y and j < box.end.y:
+			for s in floors:
+				on.append_array(_row(s, j, walls.g))
+			on = on.map(func(r): return [maxi(r[0], box.position.x), mini(r[1], box.end.x - 1)]).filter(func(r): return r[1] >= r[0])
+			on.sort()
+			var joined: Array = []
+			for r in on:
+				if not joined.is_empty() and r[0] <= joined[-1][1] + 1:
+					joined[-1][1] = maxi(joined[-1][1], r[1])
+				else:
+					joined.append(r)
+			on = joined
+	var out: Array = []
+	var barred := walls.across(j)
+	for r in on:
+		var from: int = r[0]
+		for k in range(barred.bsearch(from), barred.size()):
+			if barred[k] >= r[1]:
+				break
+			out.append([from, barred[k]])
+			from = barred[k] + 1
+		out.append([from, r[1]])
+	free[j] = out
+	return out
+
+
+# The one that holds cell i, or -1. after: else the next one (or how many there are).
+static func _stretch(list: Array, i: int, after := false) -> int:
+	var lo := 0
+	var hi := list.size()
+	while lo < hi:
+		var mid := (lo + hi) / 2
+		if list[mid][1] < i:
+			lo = mid + 1
+		else:
+			hi = mid
+	return lo if after or (lo < list.size() and list[lo][0] <= i) else -1
 
 
 # ---------------- Cells -> polygons ----------------
