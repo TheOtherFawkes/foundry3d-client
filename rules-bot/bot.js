@@ -1527,8 +1527,6 @@ async function playCharacter(from, want, near = null) {
 const fallenSent = new Map(); // user id -> what their client was last told, as text
 const readFallen = (list) => (list.length && gameSystem.can.includes("fallen") ? foundry(F.fallen, { sceneId: syncSceneId, list }) : Promise.resolve(list.map(() => null)));
 
-// Reads who is down and tells the players. Returns Map: key in `sessions` -> its state.
-async function refreshFallen() {
 // However somebody fell (an attack, a trap, a change in Foundry, joining like that): when the rules
 // still want a roll for it, the question is asked, once for each fall. ref: who; flow: the roll, or null.
 const flowEnded = new Map(); // character key -> when a flow of theirs last ended
@@ -1552,9 +1550,11 @@ function askFallen(ref, flow, scene, by, readAt) {
   });
 }
 
+// Reads who is down and tells the players. Returns Map: key in `sessions` -> its state.
+async function refreshFallen() {
+  const readAt = Date.now();
   const list = [...sessions].map(([key, s]) => ({ key, actorId: s.actorId, id: s.tokenId, user: playerIn(key, "") }));
   for (const [u, p] of possessed) if (p.enemy && !dms.has(u)) list.push({ key: "", actorId: p.actorId, tokenId: p.tokenId, id: p.tokenId, user: u });
-  const readAt = Date.now();
   const read = await readFallen(list.map(({ actorId, tokenId }) => ({ actorId, tokenId })));
   const states = read.map((r) => r && { ...r, flow: undefined });
   list.forEach(({ key, id, user }, i) => {
@@ -2113,6 +2113,7 @@ async function handle(from, msg) {
         requireDm(from);
         const flow = flows.cancel(Number(msg.id));
         if (!flow) break;
+        if (!flow.refs.attacker) calledOff.add(flow.refs.target.key);
         const who = (flow.refs.attacker || flow.refs.target).name;
         flows.tell(flow, [{ who: "target", text: flow.refs.attacker ? `The GM called off ${who}'s attack.` : `The GM called off ${who}'s roll.`, good: true }]);
         break;
@@ -2142,7 +2143,6 @@ async function handle(from, msg) {
         const ownerId = pz ? pz.ownerId : from;
         const s = sessions.get(ownerId);
         if (!s) throw new Error("Join first.");
-        if (!flow.refs.attacker) calledOff.add(flow.refs.target.key);
         const look = cleanLook(msg.look);
         if (!look) throw new Error("That look is damaged.");
         if (Date.now() - (s.lookSavedAt || 0) < 2000) throw new Error("Wait a moment before saving again.");
@@ -3415,6 +3415,7 @@ const flows = require("./flows.js")({
   onStep: onFlowStep,
   // Called off before anything was rolled: the attack isn't used up.
   onEnd: (flow, r) => {
+    for (const ref of [flow.refs.attacker, flow.refs.target, ...(flow.refs.targets || [])]) if (ref) flowEnded.set(ref.key, Date.now());
     if (flow.extra.fight) return void initiativeDone(flow);
     const t = flow.extra.turnPlayer;
     if (r || flow.rolled || !t) return;
@@ -3465,7 +3466,6 @@ async function onFlowStep(flow, r) {
     send({ to: "all", type: "attack-result", scene: flow.scene, attackId, attacker: side(attacker), target: side(target), ...r.result });
     broadcastPositions();
   }
-    for (const ref of [flow.refs.attacker, flow.refs.target, ...(flow.refs.targets || [])]) if (ref) flowEnded.set(ref.key, Date.now());
   if (r.changes?.length) {
     // An ability changed hit points, one or many.
     const list = r.changes.map((c) => ({ ...c, ref: c.target < 0 ? attacker : flow.refs.targets[c.target] }));
