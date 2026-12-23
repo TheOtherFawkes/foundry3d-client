@@ -471,6 +471,14 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Rules modules get `place` in `attack`, `use` and `testPenalty` (`systems/README.md`); the core gives weather no effect.
 - Sound: bus Weather (low-pass) into Ambient. The setting `show_gm_fog` is now `show_gm_weather`.
 
+### Mist without stacked shadows (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** the layers of fog make it look authentic, but a new shadow on each layer is ugly. So shadows of objects and characters lie on the ground only; the mist (`client/scene_fog.gd`) keeps its sheets and its look.
+- `client/mist_light.gd`: lamps leave the mist out (visual layer 4); a second pass of its shader adds all lamps at once, which is also cheaper than Godot's pass per lamp. A new kind of lamp has to be in `scene_fx.gd shining()` and leave out that layer.
+- Walls, shut doors, floors, roofs and darkness still stop the light: for each lamp and storey, a row of a picture says from where to where light gets in 256 directions, worked out anew when the lamp, a door or the walls move (under 1 ms). Edges fade on the lit side only.
+- That pass is drawn after all the mist (`render_priority`), and what it gives goes to the screen without Godot's sRGB step; the shader does it.
+- Check: `godot --headless --path client res://tests/mist_check.tscn`.
+
 ### Player death screen (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - `client/death_scene.gd` (`main.death`) takes over the camera while the player's own character is down; stages "out", "dead", "rush", "black", "after" (dead, looking on). `client/reaper_model.gd` puts the reaper together from KayKit pieces and `client/models/reaper/Scythe.obj`. The GM in Play as doesn't get it.

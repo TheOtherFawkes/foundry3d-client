@@ -1,7 +1,7 @@
 extends Node3D
 # Fog of a SceneView (a child of scene_fx.gd). Two parts that work together:
 #  - distance fog: Godot's own Environment fog, dimmed to the scene's light;
-#  - mist: slowly drifting sheets just above the floors, lit by the scene's lights.
+#  - mist: slowly drifting sheets just above the floors, lit by the scene's lights (mist_light.gd).
 #
 # Scene data (scene_view.gd keeps it, this draws it); {} = this scene never had fog:
 #   "fog": {on 0|1, c "rrggbb",
@@ -12,12 +12,13 @@ extends Node3D
 #           lo / hi = only on floors between these heights (m); missing = every storey}
 #
 # The mist is made in tiles around the camera, cut to the rooms, so it ends at
-# walls and stays under ceilings, and a light only redraws the tiles it reaches.
+# walls and stays under ceilings.
 # Flat sheets vanish seen edge-on: while the player's eyes are inside the mist,
 # upright sheets around them take over for the level part of the view.
 # Graphics quality (scene_fx.gd) sets how many sheets there are and how far they go.
 
 const Rooms := preload("res://rooms.gd")
+const MistLight := preload("res://mist_light.gd")
 const TEXTURE := "res://fog/perlin 8 - 256x256.png"  # CC0, see fog/CREDITS.md
 const DEFAULTS := {"on": 0, "c": "c4ccd4", "dd": 0.03, "md": 0.6, "h": 1.0, "sp": 0.3, "dir": 90.0, "in": 1, "out": 1}
 const SHEETS := [4, 7, 11]           # mist sheets above each other, by quality
@@ -28,8 +29,12 @@ const TILE := 8.0
 const BUDGET_USEC := 2000            # building tiles takes at most this long per frame
 const GAP := 0.05                    # the mist stays this far below ceilings
 const SHADER := """
-shader_type spatial;
+#ifdef LAMPS
+render_mode blend_add, depth_draw_never, cull_disabled, unshaded, fog_disabled;
+uniform vec3 haze = vec3(0.0);  // distance fog: density, or where it begins and ends
+#else
 render_mode blend_mix, depth_draw_never, cull_disabled, specular_disabled;
+#endif
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest, repeat_disable;
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 uniform vec3 tint : source_color = vec3(0.8);
@@ -44,6 +49,7 @@ uniform bool upright = false;    // the upright sheets:
 uniform float base = 0.0;        //   the floor they stand on
 uniform float room = 1000000.0;  //   the room below the ceiling there
 uniform vec2 ahead = vec2(0.0, -1.0);
+""" + MistLight.CODE + """
 varying vec3 world;
 varying float level;   // 0 at the floor, 1 at the top of the mist
 varying float slab;    // metres of mist this sheet stands for
@@ -99,20 +105,28 @@ void fragment() {
 		a *= smoothstep(0.0, max(slab * 1.5, 0.02), abs(eye.y - world.y));  // no line at eye height
 	}
 	a *= 1.0 - smoothstep(reach * 0.65, reach, distance(world.xz, centre));
+#ifndef LAMPS
 	ALBEDO = tint;
 	ROUGHNESS = 1.0;
 	ALPHA = a;
+#else
+	if (a < 0.002) {
+		discard;
+	}
+	float away = length(VERTEX);
+	vec3 light = lamps(world, tint);
+	float most = max(max(light.r, light.g), max(light.b, 1.0));  // above 1 only the alpha can carry it
+	ALBEDO = light / most;
+	ALPHA = most * a * (haze.z > 0.0 ? 1.0 - smoothstep(haze.y, haze.z, away) : exp(-haze.x * away));
+#endif
 }
 
-// The same falloff as every other material (scene_fx.gd LIGHT_CODE), lit from every side.
+#ifndef LAMPS
+// Only the sun: the lamps come on top (LAMPS).
 void light() {
-	float amount = ATTENUATION * 0.5;
-	if (!LIGHT_IS_DIRECTIONAL) {
-		float x = pow(max(1.0 - sqrt(clamp(ATTENUATION, 0.0, 1.0)), 0.0), 0.25);
-		amount = pow(clamp((1.0 - x) / max(1.0 - SPECULAR_AMOUNT * 0.5, 0.001), 0.0, 1.0), 2.2);
-	}
-	DIFFUSE_LIGHT += LIGHT_COLOR / PI * amount;
+	DIFFUSE_LIGHT += LIGHT_COLOR / PI * ATTENUATION * 0.5;
 }
+#endif
 """
 
 var fx                            # scene_fx.gd
@@ -121,7 +135,9 @@ var gm_shows := Callable()        # set by main: the GM's own "Show fog to me"
 
 var _mat: ShaderMaterial          # the flat sheets ...
 var _up_mat: ShaderMaterial       # ... and the upright ones
+var _lit: Array[ShaderMaterial] = []  # the lamps' light on each of them
 var _up: MultiMeshInstance3D
+var _lamps := MistLight.new()
 var _in_mist := 0.0               # how far the player's eyes are in the mist (0-1)
 var _under := {}                  # the floor under the player: {"base", "room"}, {} = no mist there
 var _tiles := {}                  # Vector2i -> {"gen": int, "nodes": [[floor height, MultiMeshInstance3D], ...]}
@@ -162,17 +178,27 @@ static func clean(d) -> Dictionary:
 func _ready() -> void:
 	_mat = ShaderMaterial.new()
 	var sh := Shader.new()
-	sh.code = SHADER
+	sh.code = "shader_type spatial;\n" + SHADER
 	_mat.shader = sh
 	_up_mat = ShaderMaterial.new()
 	_up_mat.shader = sh
-	_up_mat.set_shader_parameter("upright", true)
+	# The lamps' light is drawn on top, all lamps at once.
+	var lit := Shader.new()
+	lit.code = "shader_type spatial;\n#define LAMPS\n" + SHADER
+	for i in 2:
+		_lit.append(ShaderMaterial.new())
+		_lit[i].shader = lit
+	_up_both("upright", true)
+	behind_darkness(false)
+	_lamps.fog = self
+	_lamps.mats = _lit
 	_up = MultiMeshInstance3D.new()
 	_up.multimesh = MultiMesh.new()
 	_up.multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	_up.multimesh.mesh = QuadMesh.new()
 	_up.material_override = _up_mat
 	_up.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_up.layers = MistLight.LAYER
 	_up.set_meta("no_pick", true)
 	_up.visible = false
 	add_child(_up)
@@ -191,8 +217,18 @@ func _ready() -> void:
 
 
 func _both(key: String, value) -> void:
+	_flat_both(key, value)
+	_up_both(key, value)
+
+
+func _flat_both(key: String, value) -> void:
 	_mat.set_shader_parameter(key, value)
+	_lit[0].set_shader_parameter(key, value)
+
+
+func _up_both(key: String, value) -> void:
 	_up_mat.set_shader_parameter(key, value)
+	_lit[1].set_shader_parameter(key, value)
 
 
 # The smoke picture, also for darkness (dark_volume.gd); null when it is missing.
@@ -202,8 +238,10 @@ func noise():
 
 # With darkness in the scene the mist is drawn first, or it would show in front of darkness it is behind.
 func behind_darkness(on: bool) -> void:
-	_mat.render_priority = -1 if on else 0
-	_up_mat.render_priority = _mat.render_priority
+	for m in _lit:
+		m.render_priority = -1 if on else 0
+	for m in [_mat, _up_mat]:  # the lamps' light goes on top of all the mist
+		m.render_priority = _lit[0].render_priority - 1
 
 
 func _mist_on() -> bool:
@@ -285,6 +323,17 @@ func _process(delta: float) -> void:
 	_update_upright(cam, reach, q, delta)
 	if _gen > 0 and not fx.view.scene_loading:
 		_update_tiles(Vector2(at.x, at.z), reach, q)
+	if _gen > 0:
+		var any: bool = _lamps.update()
+		if any != (_mat.next_pass != null):
+			_mat.next_pass = _lit[0] if any else null
+			_up_mat.next_pass = _lit[1] if any else null
+		var env: Environment = fx.view.env
+		var haze := Vector3.ZERO
+		if env != null and env.fog_enabled:
+			haze = Vector3(0.0, env.fog_depth_begin, env.fog_depth_end) if _above else Vector3(env.fog_density, 0.0, 0.0)
+		for m in _lit:
+			m.set_shader_parameter("haze", haze)
 
 
 # ---------------- Inside the mist ----------------
@@ -296,12 +345,12 @@ func _floor_under(eye: Vector3) -> Dictionary:
 	var base: float = fx.view.ground_at(p, eye.y - 0.5)
 	for s in _areas:
 		if absf(s["y"] - base) < 0.05 and s["bb"].has_point(p) and Rooms.inside([s], p):
-			return {"base": base, "room": s["cap"]} if f["in"] == 1 and _storey_on(s["y"]) else {}
+			return {"base": base, "room": s["cap"], "storey": s["y"]} if f["in"] == 1 and _storey_on(s["y"]) else {}
 	for r in _squares:
 		if base < 0.05 and r.has_point(p):
-			return {"base": base, "room": fx.view.WALL_HEIGHT - GAP} if f["in"] == 1 and _storey_on(0.0) else {}
+			return {"base": base, "room": fx.view.WALL_HEIGHT - GAP, "storey": 0.0} if f["in"] == 1 and _storey_on(0.0) else {}
 	var storey := 0.0 if fx.view._on_terrain(base) else base
-	return {"base": base, "room": INF} if f["out"] == 1 and _storey_on(storey) else {}
+	return {"base": base, "room": INF, "storey": storey} if f["out"] == 1 and _storey_on(storey) else {}
 
 
 func _update_upright(cam: Camera3D, reach: float, q: int, delta: float) -> void:
@@ -310,8 +359,9 @@ func _update_upright(cam: Camera3D, reach: float, q: int, delta: float) -> void:
 	if not _under.is_empty():
 		var top := minf(_under["room"], fx.view.fog["h"])
 		want = 1.0 - smoothstep(top * 0.75, top, eye.y - _under["base"])
-		_up_mat.set_shader_parameter("base", _under["base"])
-		_up_mat.set_shader_parameter("room", minf(_under["room"], 1.0e6))
+		_up_both("base", _under["base"])
+		_up.set_instance_shader_parameter("storey", _lamps.storey(_under["storey"]))
+		_up_both("room", minf(_under["room"], 1.0e6))
 	_in_mist = move_toward(_in_mist, want, delta * 3.0)
 	_both("inside", _in_mist)
 	_up.visible = _in_mist > 0.0
@@ -321,10 +371,10 @@ func _update_upright(cam: Camera3D, reach: float, q: int, delta: float) -> void:
 		_up.multimesh.instance_count = UPRIGHT[q]
 		for i in UPRIGHT[q]:
 			_up.multimesh.set_instance_transform(i, Transform3D.IDENTITY)
-		_up_mat.set_shader_parameter("sheets", float(UPRIGHT[q]))
+		_up_both("sheets", float(UPRIGHT[q]))
 	var ahead := Vector2(-cam.global_basis.z.x, -cam.global_basis.z.z)
 	if ahead.length() > 0.01:
-		_up_mat.set_shader_parameter("ahead", ahead.normalized())
+		_up_both("ahead", ahead.normalized())
 	_up.custom_aabb = AABB(eye - Vector3.ONE * reach, Vector3.ONE * reach * 2.0)
 
 
@@ -346,7 +396,7 @@ func _look(q: int) -> void:
 	if v.scene_loading:
 		return
 	var f: Dictionary = v.fog
-	var sig := hash([v._build_gen, v.roofs.keys(), v.cutting_gen,
+	var sig := hash([v._build_gen, v.wall_parts.size(), v.segments.size(), v.walls.size(), v.roofs.keys(), v.cutting_gen,
 			_sheets(q), f["in"], f["out"], f.get("lo"), f.get("hi")])
 	if sig != _new_sig:
 		_new_sig = sig
@@ -358,7 +408,7 @@ func _look(q: int) -> void:
 		return
 	_sig = sig
 	_gen += 1
-	_mat.set_shader_parameter("sheets", float(_sheets(q)))
+	_flat_both("sheets", float(_sheets(q)))
 	_areas = []
 	for s in v.shapes:
 		var room: Dictionary = v.rooms[s["room"]]
@@ -378,6 +428,15 @@ func _look(q: int) -> void:
 			_squares[-1].size.x += 1.0
 		else:
 			_squares.append(Rect2(c.y - 0.5, c.x - 0.5, 1.0, 1.0))
+	_lamps.set_scene(_storeys())
+
+
+# The heights of all floors, the ground first.
+func _storeys() -> Array:
+	var out := {0.0: true}
+	for s in _areas + _balconies:
+		out[s["y"]] = true
+	return out.keys()
 
 
 # Tall mist gets more sheets, up to twice as many.
@@ -451,6 +510,8 @@ func _make_tile(k: Vector2i, sheets: int) -> void:
 		n.multimesh = mm
 		n.material_override = _mat
 		n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		n.layers = MistLight.LAYER
+		n.set_instance_shader_parameter("storey", _lamps.storey(y))
 		n.visible = fx.view._shown(y)
 		n.set_meta("no_pick", true)
 		_fit_box(n)

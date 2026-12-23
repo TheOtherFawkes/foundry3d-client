@@ -30,6 +30,7 @@ const Sounds := preload("res://sounds.gd")
 const SceneFog := preload("res://scene_fog.gd")
 const SceneWeather := preload("res://scene_weather.gd")
 const DarkVolume := preload("res://dark_volume.gd")
+const MistLight := preload("res://mist_light.gd")
 
 const BASE_WORDS := {"dark": 0.0, "dim": 0.27, "bright": 1.0}  # base light in older scenes (dim: as bright as it was)
 const BASE_DIM := 0.1              # rules: less base light than this counts as dark ...
@@ -135,6 +136,7 @@ func _ready() -> void:
 	_vision_light.light_energy = 0.55
 	_vision_light.omni_attenuation = 0.0  # LIGHT_CODE works out the falloff
 	_vision_light.light_specular = 0.0
+	_vision_light.light_cull_mask = 0xFFFFFFFF & ~MistLight.LAYER
 	_vision_light.shadow_bias = SHADOW_BIAS
 	_vision_light.shadow_normal_bias = SHADOW_NORMAL_BIAS
 	_vision_light.shadow_enabled = true
@@ -224,6 +226,7 @@ static func _shape(n: OmniLight3D, b: float, d: float, strength := 1.0) -> void:
 	n.omni_attenuation = 0.0
 	n.light_specular = clampf(b / n.omni_range, 0.0, SOFTEST)
 	n.light_energy = strength
+	n.light_cull_mask = 0xFFFFFFFF & ~MistLight.LAYER  # the mist works its light out itself
 	n.shadow_bias = SHADOW_BIAS
 	n.shadow_normal_bias = SHADOW_NORMAL_BIAS
 
@@ -645,6 +648,17 @@ func _pick_lights() -> void:
 	for h in layers:
 		_set_layer(h, layers[h], 1.0)
 	_layered = layers
+
+
+# Every lamp that shines now (for the mist).
+func shining() -> Array:
+	var out: Array = []
+	for s in _sources + _carried.values():
+		if is_instance_valid(s["node"]) and s["node"] is OmniLight3D and s["node"].visible:
+			out.append(s["node"])
+	if _vision_light.visible:
+		out.append(_vision_light)
+	return out
 
 
 func _set_layer(holder: Node, layer: int, holds: float) -> void:
