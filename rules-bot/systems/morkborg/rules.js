@@ -89,10 +89,16 @@ module.exports = (data) => {
       critOn: Number(sys.critOn ?? 20), fumbleOn: Number(sys.fumbleOn ?? 1) };
   }
 
-  // The system's own chat card for one roll.
-  async function post(actor, cardTitle, rollTitle, roll, lines, more = {}) {
-    const m = await load("utils.js");
-    await m.showRollResultCard(actor, { cardTitle, rollResults: [{ rollTitle, roll, outcomeLines: lines.filter(Boolean) }], ...more });
+  // The system's own chat card for one roll, with its dice. log: what the dice log says
+  // besides them (README.md, "The dice log").
+  async function post(actor, cardTitle, rollTitle, roll, lines, { log = {}, ...more } = {}) {
+    const outcomeLines = lines.filter(Boolean);
+    const content = await foundry.applications.handlebars.renderTemplate("systems/morkborg/templates/chat/roll-result-card.hbs",
+      { cardTitle, rollResults: [{ rollTitle, roll, outcomeLines }], ...more });
+    await ChatMessage.create({
+      content, rolls: [roll], sound: CONFIG.sounds.dice, speaker: ChatMessage.getSpeaker({ actor }),
+      flags: { foundry3d: { roll: { what: cardTitle, notes: more.drModifiers || [], result: outcomeLines.join(" "), ...log, rolls: [{ label: rollTitle }] } } },
+    });
   }
 
   const omensOf = (actor) => (isCharacter(actor) ? Number(actor.system?.omens?.value ?? 0) : 0);
@@ -136,7 +142,7 @@ module.exports = (data) => {
     const left = omensOf(actor);
     if (left < 1) throw new Error("No Omens left.");
     await actor.update({ "system.omens.value": left - 1 });
-    const text = `${x.names[who]} spends an Omen: ${uses[id]?.label || id}.`;
+    const text = `${x.names[who]} spends an Omen: ${(uses[id]?.label || id).replace(/^Omen: /, "")}.`;
     await tell(esc(text), null, actor);
     x.say(who, text, true);
   }
@@ -229,8 +235,8 @@ module.exports = (data) => {
       const word = t(ok ? (s.crit ? "MB.AttackCritText" : "MB.Hit") : s.missFumble ? "MB.AttackFumbleText" : "MB.Miss");
       await post(attacker, `${t(s.w.ranged ? "MB.WeaponTypeRanged" : "MB.WeaponTypeMelee")} ${t("MB.Attack")}: ${x.names.target}`,
         `${h.title} ${t("MB.Vs")} ${t("MB.DR")} ${h.dr}`, roll, [word],
-        { items: s.w.id ? [attacker.items.get(s.w.id)].filter(Boolean) : [], drModifiers: h.cards });
-      x.say("attacker", `${x.names.attacker} attacks ${x.names.target}: ${roll.total} against DR ${h.dr}. ${word}`, ok);
+        { items: s.w.id ? [attacker.items.get(s.w.id)].filter(Boolean) : [], drModifiers: h.cards,
+          log: { what: `${t("MB.Attack")}: ${s.w.name}`, vs: x.names.target, dr: h.dr, good: ok } });
       return ok ? hitGoes(x) : "missAsk";
     },
 
@@ -259,7 +265,7 @@ module.exports = (data) => {
         ...(s.missFumble ? [["calm", "An ordinary miss instead of a fumble"]] : [["easier", drHint(s.hit.total, dr, "a hit")]]),
       ]);
       if (!omens.length) return "missed";
-      return ask(x, "attacker", t(s.missFumble ? "MB.AttackFumbleText" : "MB.Miss"), `You rolled ${s.hit.total} against DR ${dr}.`,
+      return ask(x, "attacker", t(s.missFumble ? "MB.AttackFumbleText" : "MB.Miss"), x.hidden ? "" : `You rolled ${s.hit.total} against DR ${dr}.`,
         [{ id: "keep", label: "Leave it" }, ...omens]);
     },
     async missed(x) {
@@ -296,8 +302,8 @@ module.exports = (data) => {
       const ok = die === 20 || roll.total >= d.dr;
       s.fumble = !ok && die === 1;
       const word = t(die === 20 ? "MB.DefendCritText" : ok ? "MB.Dodge" : s.fumble ? "MB.DefendFumbleText" : "MB.YouAreHit");
-      await post(target, t("MB.Defend"), `${d.title} ${t("MB.Vs")} ${t("MB.DR")} ${d.dr}`, roll, [word], { drModifiers: d.cards });
-      x.say("target", `${x.names.target} dodges: ${roll.total} against DR ${d.dr}. ${ok || s.fumble ? word : t("MB.Hit")}`, ok);
+      await post(target, t("MB.Defend"), `${d.title} ${t("MB.Vs")} ${t("MB.DR")} ${d.dr}`, roll, [word],
+        { drModifiers: d.cards, log: { what: t("MB.Dodge"), vs: x.names.attacker, dr: d.dr, good: ok } });
       if (ok) return "dodged";
       return s.base === undefined ? "damageAsk" : "armorAsk"; // a rerolled dodge: that damage is rolled already
     },
@@ -328,8 +334,7 @@ module.exports = (data) => {
       s.max = false;
       const n = damageNow(s);
       await post(attacker, `${t("MB.Damage")}: ${x.names.target}`, s.w.die + (n !== s.base ? ` x${n / s.base}` : ""), roll,
-        [`${t("MB.Inflict")} ${n} ${t("MB.Damage")}`]);
-      x.say("attacker", `${x.names.attacker}: ${s.w.die} = ${roll.total}${n !== s.base ? `, doubled: ${n}` : ""} ${t("MB.Damage")}`, true);
+        [`${t("MB.Inflict")} ${n} ${t("MB.Damage")}`], { log: { what: `${t("MB.Damage")}: ${s.w.name}`, vs: x.names.target } });
       return "damageAfter";
     },
     async damageAfter(x, c) {
@@ -355,7 +360,6 @@ module.exports = (data) => {
           const roll = await evaluate(die);
           s.armor = roll.total;
           await post(target, t("MB.Armor"), die, roll, [`${t("MB.Take")} ${leftNow(s)} ${t("MB.Damage")}`]);
-          x.say("target", `${x.names.target}'s armor: ${die} = ${roll.total}`, true);
         }
         return "apply";
       }
@@ -396,7 +400,6 @@ module.exports = (data) => {
       const roll = await evaluate(a.die);
       s.armor = roll.total;
       await post(target, t("MB.Armor"), a.die, roll, [`${t("MB.Take")} ${leftNow(s)} ${t("MB.Damage")}`], { items: a.items });
-      x.say("target", `${x.names.target}'s armor: ${a.die} = ${roll.total}. ${t("MB.Take")} ${leftNow(s)} ${t("MB.Damage")}`, leftNow(s) === 0);
       return a.rolls ? "armorAfter" : "armorAsk";
     },
     async armorAfter(x, c) {
@@ -462,8 +465,8 @@ module.exports = (data) => {
       const ok = crit || roll.total >= p.dr;
       s.powerFumble = !ok && die <= CONFIG.MB.wieldPowerFumbleOn;
       const word = t(crit ? "MB.CriticalSuccess" : ok ? "MB.Success" : s.powerFumble ? "MB.WieldAPowerFumble" : "MB.Failure");
-      await post(attacker, `${t("MB.WieldAPower")}: ${s.name}`, `${p.title} ${t("MB.Vs")} ${t("MB.DR")} ${p.dr}`, roll, [word], { drModifiers: p.cards });
-      x.say("attacker", `${x.names.attacker}: ${roll.total} against DR ${p.dr}. ${word}`, ok);
+      await post(attacker, `${t("MB.WieldAPower")}: ${s.name}`, `${p.title} ${t("MB.Vs")} ${t("MB.DR")} ${p.dr}`, roll, [word],
+        { drModifiers: p.cards, log: { dr: p.dr, good: ok } });
       if (crit) await drawPower(x, "Crit");
       return ok ? "effectAsk" : "powerFailed";
     },
@@ -489,13 +492,12 @@ module.exports = (data) => {
         ...(s.powerFumble ? [["calm", "An ordinary failure instead of a fumble"]] : []),
       ]);
       if (omens.length) {
-        return ask(x, "attacker", t(s.powerFumble ? "MB.WieldAPowerFumble" : "MB.Failure"), `${s.name}: ${s.powerTotal} against DR ${powerTest(x).dr}.`,
+        return ask(x, "attacker", t(s.powerFumble ? "MB.WieldAPowerFumble" : "MB.Failure"), x.hidden ? s.name : `${s.name}: ${s.powerTotal} against DR ${powerTest(x).dr}.`,
           [{ id: "keep", label: "Leave it" }, ...omens]);
       }
       const roll = await evaluate(data.rules.powerFailDie);
       const line = `${t("MB.Take")} ${roll.total} ${t("MB.Damage")}, ${t("MB.WieldAPowerDizzy")}`;
-      await post(attacker, t("MB.WieldAPower"), `${t("MB.Damage")}: ${data.rules.powerFailDie}`, roll, [line]);
-      x.say("attacker", `${x.names.attacker}: ${line}`, false);
+      await post(attacker, t("MB.WieldAPower"), `${t("MB.Damage")}: ${data.rules.powerFailDie}`, roll, [line], { log: { good: false } });
       if (s.powerFumble) await drawPower(x, "Fumble");
       await change(x, -1, -roll.total);
       return "end";
@@ -520,7 +522,6 @@ module.exports = (data) => {
       const roll = await evaluate(s.die, attacker.getRollData());
       s.amount = Math.max(roll.total, 0);
       await post(attacker, s.name, roll.formula, roll, []);
-      x.say("attacker", `${s.name}: ${roll.formula} = ${roll.total}`, true);
       return "effectApply";
     },
     // The rules can't know from the text whether that number hurts or heals: they are asked.
@@ -556,7 +557,6 @@ module.exports = (data) => {
       s.rolled = true;
       s.text = r.text;
       s.fate = r.fate;
-      x.say("target", `${x.names.target}: ${r.text}`, false);
       return "brokenAfter";
     },
     async brokenAfter(x, c) {
@@ -595,8 +595,7 @@ module.exports = (data) => {
     const pack = CONFIG.MB[`wieldPower${what}Pack`], table = CONFIG.MB[`wieldPower${what}Table`];
     if (!pack || !table) return;
     const m = await load("packutils.js");
-    const r = await alone(() => card(x.attacker, () => m.drawFromTable(pack, table, null, true), ""));
-    if (r.text) x.say("attacker", r.text, what === "Crit");
+    await alone(() => card(x.attacker, () => m.drawFromTable(pack, table, null, true), ""));
   }
   // Hit points by an ability: index of the target, -1 = whoever used it.
   async function change(x, index, amount) {
@@ -618,7 +617,6 @@ module.exports = (data) => {
     const roll = await evaluate(uses.soak.die);
     x.s.soak += roll.total;
     await post(x.target, t("MB.Omens"), uses.soak.die, roll, [`${t("MB.Take")} ${leftNow(x.s)} ${t("MB.Damage")}`]);
-    x.say("target", `${uses.soak.die} = ${roll.total} less: ${t("MB.Take")} ${leftNow(x.s)} ${t("MB.Damage")}`, true);
   }
 
   // As the system does it: one shot used, the last one leaves the sheet.
@@ -827,6 +825,19 @@ module.exports = (data) => {
       return { shows: [{ who: "target", text: `${actor.name} is dead (${hp} HP).`, good: false }] };
     },
 
+    // What a roll card of the system says, for the dice log (README, "The dice log"): also those of
+    // people who roll in Foundry itself. `shown` = the dice as the card writes them ("13 + 2 = 15").
+    rollCard({ message, toText }) {
+      const el = new DOMParser().parseFromString(message.content || "", "text/html").querySelector(".roll-card");
+      if (!el) return null;
+      const all = (from, what) => [...from.querySelectorAll(what)].map((e) => toText(e.innerHTML)).filter(Boolean);
+      return {
+        what: all(el, ".card-title")[0] || "", notes: all(el, ".dr-modifier"), result: all(el, ".outcome-row").join(". "),
+        rolls: [...el.querySelectorAll(".roll-result")].filter((r) => r.querySelector(".roll-row"))
+          .map((r) => ({ label: all(r, ".roll-title")[0] || "", shown: all(r, ".roll-row")[0] || "" })),
+      };
+    },
+
     // Whether somebody is down (README, "Down and dead"). Below 0 HP a character is dead; at exactly 0 the
     // Broken roll decides, and until it is made they are out.
     fallen({ actor }) {
@@ -847,9 +858,12 @@ module.exports = (data) => {
     lowestHp: ({ actor }) => (isCharacter(actor) ? -Infinity : 0),
 
     // One step of a flow: on from the answer until the next question or the end.
-    async flow({ state, choice, attacker, target, targets, names }) {
+    async flow({ state, choice, attacker, target, targets, names, hidden }) {
       const out = { state, shows: [], prompt: null, result: null, changes: [], next: [] };
-      const x = { s: state, attacker, target, targets: targets || [], names, out, say: (who, text, good) => out.shows.push({ who, text, good }) };
+      const x = { s: state, attacker, target, targets: targets || [], names, out, hidden, say: (who, text, good) => {
+        globalThis.foundry3dRolls.say(text, good); // in the log at once, between the rolls
+        out.shows.push({ who, text, good, logged: true });
+      } };
       for (let guard = 0; guard < 50; guard++) {
         const r = await nodes[state.at](x, choice);
         choice = null;

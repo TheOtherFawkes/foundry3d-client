@@ -695,3 +695,12 @@ Build order (set 2026-12-12; one step per build):
 - Generator: `dungeon_gen.gd _drip`, clutter place `drip`, numbers `drip_density`, `drip_size`, `drip_height`, own random numbers (the rest of a layout number's map stays the same). Ways between chambers (`lanes`), slopes, spawn and stair wells stay free.
 - Also fixed: bumpy ceilings and floors of big caves had flat patches (`_split` gave up early) and ceilings were lit wrongly (both sides shared normals).
 - `_wall_gap` looks at nearby objects only (`_props_near`), so hundreds of objects don't slow walking.
+
+### Dice log (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** the dice were never displayed; a proper log of tests given and their results for everyone, and the GM can disable public display of any roll.
+- The log is Foundry's chat. `foundry.js installRolls` (hooks in the bot's tab) sends every message with dice to `bot.js onRoll`; `foundry3dRolls.job` runs whatever rolls, one at a time, puts the dice on cards that lack them, and whispers hidden ones to the GMs. **Everything in bot.js that rolls goes through `withDice(F.x, arg, {hidden, name})`**, never plain `foundry()`: otherwise it can't be hidden.
+- Messages: `roll-log {list, fresh, start}` (public to all; hidden only to the GMs or whoever Foundry's whisper names, with `recipients`), `roll-gone {id}`, `rolls-hidden {on}` and `system.hideRolls`; GM `rolls-hide {on}` (default, kept as a flag on the bot's Foundry user), `flow-hide {id, on}`, `roll-hide {id, on}`. The old `rolls` and `macro-result` are gone. Joining sends the last 300.
+- Hidden = no dice, total, target number or outcome for players (`whatIsSeen`, `sendWaiting`); hit, damage and HP still show. The one who rolls reads "Only the GM sees this roll."
+- Client: `client/roll_log.gd` (see `docs/map.md`); new rolls stand top right for the player, top centre for the GM. Words for the log come from the rules module (`systems/README.md`, "The dice log").
+- Morale rolls used to be whispered; now they follow the switch like all others.

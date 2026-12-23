@@ -64,6 +64,7 @@ async function startFoundry() {
 
   // Messages and connection changes inside the Foundry tab are passed to this script.
   await page.exposeFunction("__f3dIncoming", (data) => onMessage(data));
+  await page.exposeFunction("__f3dRoll", (entry) => onRoll(entry));
   await page.exposeFunction("__f3dUser", (userId, connected) => onUserConnection(userId, connected));
 
   const base = config.foundryUrl.replace(/\/+$/, "");
@@ -159,7 +160,11 @@ async function startFoundry() {
   }
   // The rules of the world's game system: systems/<system id>/ (systems.js).
   gameSystem = await Systems.start(page, s.systemId, config.lightRules ? { rules: { light: config.lightRules } } : {});
+  await page.evaluate(F.installRolls);
   await page.evaluate(F.installCards);
+  hideRolls = await page.evaluate(F.rollsHidden, {});
+  rollLog.clear();
+  for (const e of await page.evaluate(F.rollHistory, { count: ROLLS_ON_JOIN })) rollLog.set(e.id, e);
   initiative = await page.evaluate(F.initiativeMode, {});
 
   // Listen for the clients' messages and for players connecting or leaving.
@@ -228,6 +233,55 @@ async function foundryLong(fn, arg, ms) {
   }
 }
 
+// ---------- The dice log ----------
+// Every roll of Foundry's chat, whoever made it there or here (foundry.js installRolls), goes to
+// everyone who may see its chat message: all, or for a hidden one the GMs. Lines without dice are
+// only kept here.
+const ROLLS_ON_JOIN = 300; // how far back somebody who joins can read
+const rollLog = new Map(); // id -> { id, t, to: null (all) or user ids, name, what, vs, dr, result, good, rolls, ... }
+let hideRolls = false; // new rolls are only for the GMs, unless they say otherwise for one
+
+// Runs something of foundry.js that rolls. One at a time in the page, so each chat message gets its own dice.
+const withDice = (fn, arg, { hidden = hideRolls, name = "" } = {}) =>
+  foundryLong(`globalThis.foundry3dRolls.job(${JSON.stringify({ hidden, name })}, () => (${fn.toString()})(${JSON.stringify(arg)}))`, undefined, 60000);
+
+const rollMessage = (to, list, more = {}) => ({ to, type: "roll-log", list: list.map(({ to: only, ...e }) => ({ ...e, hidden: !!only })), ...more });
+
+function onRoll(e) {
+  const old = rollLog.get(e.id);
+  if (e.gone || (old && !old.to && e.to)) send({ to: "all", type: "roll-gone", id: e.id });
+  if (e.gone) return void rollLog.delete(e.id);
+  if (old && JSON.stringify(old) === JSON.stringify(e)) return;
+  rollLog.set(e.id, e);
+  // fresh: whoever gets it for the first time sees the dice roll.
+  const more = { fresh: !old || (!!old.to && !e.to) };
+  if (!e.to) return void send(rollMessage("all", [e], more));
+  for (const id of new Set([...dms.keys(), ...sessions.keys()])) if (e.to.includes(id)) send(rollMessage(id, [e], more), id);
+}
+
+// What went before, for somebody who joins: only what they may see, in pieces Godot can read.
+function sendRollLog(to) {
+  const list = [...rollLog.values()].filter((e) => !e.to || e.to.includes(to)).sort((a, b) => a.t - b.t).slice(-ROLLS_ON_JOIN);
+  let part = [], size = 0;
+  const out = [];
+  for (const e of list) {
+    const n = Buffer.byteLength(JSON.stringify(e));
+    if (part.length && size + n > MAX_MESSAGE * 0.8) { out.push(part); part = []; size = 0; }
+    part.push(e);
+    size += n;
+  }
+  out.push(part);
+  out.forEach((l, i) => send(rollMessage(to, l, { start: i === 0 }), to));
+}
+
+const gmIds = () => [...dms.keys()];
+const logLine = (text, good, hidden) => onRoll({ id: "bot" + Date.now() + "-" + rollLog.size, t: Date.now(), text, good, rolls: [], to: hidden ? gmIds() : null });
+
+// A player whose own roll is hidden is told that much.
+function tellHidden(userId) {
+  if (hideRolls && !dms.has(userId)) send({ to: userId, type: "roll", hidden: true });
+}
+
 // The asset library players download from (library.js).
 const library = new Library(config.foundryUrl, (arg) => foundryLong(F.uploadLibraryFile, arg, 300000));
 
@@ -241,16 +295,18 @@ const music = new Music({
 
 // Things that happen in a scene: each says which one, so a client looking at
 // another scene leaves it out (client/main.gd SCENE_ONLY).
-const SCENE_EVENTS = new Set(["path", "enemy-path", "teleport", "attack-result", "hp-changed", "rolls", "waiting", "door-state", "door-states",
+const SCENE_EVENTS = new Set(["path", "enemy-path", "teleport", "attack-result", "hp-changed", "waiting", "door-state", "door-states",
   "sticker-state", "sticker-states", "weather", "use-spots", "loot", "world-props", "world-prop", "prop-move", "prop-moves",
   "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]);
 
 // Send a message to the clients through Foundry. `to` is a user id, or "all".
-function send(data) {
+// only: the one user Foundry should hand it to (without it everybody's connection gets it, and
+// the clients it isn't for leave it alone).
+function send(data, only = "") {
   if (!page) return;
   if (SCENE_EVENTS.has(data.type) && data.scene === undefined) data = { ...data, scene: shownName() };
   page
-    .evaluate(([event, d]) => game.socket.emit(event, d), [MODULE_EVENT, data])
+    .evaluate(([event, d, one]) => (one ? game.socket.emit(event, d, { recipients: [one] }) : game.socket.emit(event, d)), [MODULE_EVENT, data, only])
     .catch((e) => console.error("Could not send to clients: " + e.message));
 }
 
@@ -704,7 +760,7 @@ async function sendSceneState(to, sc) {
   send(lootMessage(to, sc.name, await lootOf(sc.name).catch(() => [])));
   send(turnStateMessage(to, sc.name));
   tellTriggers(sc);
-  send(flows.waitingMessage(to, sc.name));
+  flows.sendWaiting(to, sc.name);
 }
 
 function loadSceneMessage(to) {
@@ -1738,7 +1794,7 @@ async function handle(from, msg) {
     switch (msg.type) {
       case "join": {
         const info = await foundry(F.userInfo, { userId: from });
-        send({ to: from, type: "system", id: gameSystem.id, title: gameSystem.title, can: gameSystem.can, hud: gameSystem.hud, initiative });
+        send({ to: from, type: "system", id: gameSystem.id, title: gameSystem.title, can: gameSystem.can, hud: gameSystem.hud, initiative, hideRolls });
         if (info.isGM) {
           // Gamemaster users get the DM layer: no character or token.
           dms.set(from, { name: info.name });
@@ -1747,6 +1803,7 @@ async function handle(from, msg) {
           send({ to: from, type: "looks", list: [...sessions].map(([userId, s]) => lookOf(userId, s)) });
           send({ to: from, type: "turn-state", active: false });
           send(mixMessage(from));
+          sendRollLog(from);
           flows.forget(from);
           flows.refresh();
           await sendEyes(from).catch((e) => console.warn("Could not read the eye heights: " + e.message));
@@ -1758,6 +1815,7 @@ async function handle(from, msg) {
         }
         await joinPlayer(from, "joined");
         send(mixMessage(from));
+        sendRollLog(from);
         partySent.delete(from);
         await refreshParties().catch((e) => console.warn("Could not read whose the characters are: " + e.message));
         // On with the character they were in last.
@@ -1821,9 +1879,9 @@ async function handle(from, msg) {
         if (!s) throw new Error("Join first.");
         if (!mayAct(from)) throw new Error("Wait for your turn.");
         const lt = msg.light && typeof msg.light === "object" ? lightInfo({ a: msg.light.a, b: msg.light.a, los: true, dist: 0 }, s.vision, s.vision, stateNow(s.scene).lighting) : null;
-        const r = await foundry(F.rollAbility, { ...actorRef(s), ability: String(msg.ability),
+        await withDice(F.rollAbility, { ...actorRef(s), ability: String(msg.ability),
           light: lt ? { lighting: lt.lighting, self: { light: lt.attacker.light }, place: { weather: weatherInfo(stateNow(s.scene)), inside: yesNo(msg.light.in?.[0]) } } : null });
-        send({ to: from, type: "roll", ...r });
+        tellHidden(from);
         break;
       }
       case "scene-list": {
@@ -2148,9 +2206,7 @@ async function handle(from, msg) {
         const mine = turn && (attacker.userId ? turn.player?.userId === attacker.userId && turn.player : turn.enemy?.id === attacker.tokenId && turn.enemy);
         const targets = await targetRefs(scene, msg.targets);
         if (kind === "test") {
-          const r = await foundry(F.rollAbility, { ...attacker, ability: itemId, light: null });
-          const text = String(r.text || `${itemId}: ${r.total}`).replace(/\n/g, ", ");
-          flows.tell({ refs: { target: attacker }, scene }, [{ who: "target", text: `${attacker.name}: ${text}`, good: true }]);
+          await withDice(F.rollAbility, { ...attacker, ability: itemId, light: null });
         } else if (kind === "use") {
           await flows.begin({ kind, args: { itemId, sight: sights(msg), place: usePlace(scene, msg) }, scene, by: from, refs: { attacker, targets }, extra: { turnId: turn?.turnId || null } });
         } else if (kind === "attack") {
@@ -2175,6 +2231,29 @@ async function handle(from, msg) {
         requireDm(from);
         const id = Number(msg.id) || 0;
         for (const f of flows.list()) if (id ? f.id === id : f.scene === sceneOf(msg)) await flows.push(f.id, from);
+        break;
+      }
+      case "flow-hide": {
+        // Whether the players see what is still to be rolled here.
+        requireDm(from);
+        flows.hide(Number(msg.id), msg.on === true);
+        break;
+      }
+      case "rolls-hide": {
+        // The same for all new rolls.
+        requireDm(from);
+        hideRolls = await foundry(F.rollsHidden, { hidden: msg.on === true });
+        for (const id of dms.keys()) send({ to: id, type: "rolls-hidden", on: hideRolls });
+        flows.hiddenChanged();
+        break;
+      }
+      case "roll-hide": {
+        // One roll that was made: in Foundry's chat as well.
+        requireDm(from);
+        const e = rollLog.get(String(msg.id || ""));
+        if (!e) throw new Error("That roll is no longer in the log.");
+        if (/^(say|bot)/.test(e.id)) onRoll({ ...e, to: msg.on === true ? gmIds() : null });
+        else await foundry(F.rollShow, { id: e.id, hidden: msg.on === true });
         break;
       }
       case "flow-cancel": {
@@ -2280,13 +2359,14 @@ async function handle(from, msg) {
         };
         let result;
         try {
-          result = await foundry(F.sheetAction, { ...actorRef(s), action });
+          result = await withDice(F.sheetAction, { ...actorRef(s), action });
         } finally {
           // The sheet changes either way (or shows why not): send it fresh.
           const sheet = await foundry(F.sheetData, actorRef(s)).catch(() => null);
           if (sheet) send({ to: from, type: "sheet", sheet });
         }
-        send({ to: from, type: "sheet-result", text: result.text });
+        const secret = hideRolls && !dms.has(from) && ["new-day", "rest", "omens", "broken", "getBetter"].includes(action.kind);
+        send({ to: from, type: "sheet-result", text: secret ? "Only the GM sees this roll." : result.text });
         if (!s.enemy && Number.isFinite(result.hp)) await afterHurt(s.ownerId || from, result.before, result.hp);
         break;
       }
@@ -2307,7 +2387,7 @@ async function handle(from, msg) {
         requireDm(from);
         initiative = await foundry(F.initiativeMode, { mode: msg.mode === "individual" ? "individual" : "party" });
         for (const id of dms.keys()) {
-          send({ to: id, type: "system", id: gameSystem.id, title: gameSystem.title, can: gameSystem.can, hud: gameSystem.hud, initiative });
+          send({ to: id, type: "system", id: gameSystem.id, title: gameSystem.title, can: gameSystem.can, hud: gameSystem.hud, initiative, hideRolls });
         }
         break;
       }
@@ -2827,11 +2907,12 @@ async function handle(from, msg) {
         const sc = stateNow(s.scene);
         const place = { weather: weatherInfo(sc), inside: await isInside(sc, refOf(from, s), from) };
         const abilities = await foundry(F.actorAbilities, { ...actorRef(s), place });
-        const r = await Mac.runMacro(p.prog, abilities, (count, sides) => foundry(F.rollDice, { count, sides }),
+        const run = `${from}-${Date.now()}`;
+        const r = await Mac.runMacro(p.prog, abilities, (count, sides) => foundry(F.rollDice, { count, sides, run }),
           (a) => scriptMusic(a, s.scene), place);
         if (!r.lines.length && !r.details.length) break; // it only played something
-        await foundry(F.macroChat, { ...actorRef(s), title: `${s.character.name}: ${m.name}`, lines: r.lines, details: r.details });
-        send({ to: "all", type: "macro-result", userId: from, name: s.character.name, macro: m.name, lines: r.lines });
+        await withDice(F.macroChat, { ...actorRef(s), title: `${s.character.name}: ${m.name}`, what: m.name, lines: r.lines, details: r.details, run });
+        tellHidden(from);
         break;
       }
       case "asset-need": {
@@ -3081,15 +3162,13 @@ async function handle(from, msg) {
         requireDm(from);
         if (!msg.id) throw new Error("Select a creature first.");
         const rule = msg.type === "enemy-morale" ? "morale" : "reaction";
-        const r = await foundry(F.runRule, { rule, sceneId: syncSceneId, id: String(msg.id) });
+        const r = await withDice(F.runRule, { rule, sceneId: syncSceneId, id: String(msg.id) });
         send({ to: from, type: "orders-done", notes: [r.text.replace(/\n/g, ", ")] });
         break;
       }
       case "misery": {
-        // For the whole table: everyone sees it.
         requireDm(from);
-        const r = await foundry(F.runRule, { rule: "misery" });
-        send({ to: "all", type: "macro-result", userId: from, name: "GM", macro: "Miseries", lines: r.text.split("\n") });
+        const r = await withDice(F.runRule, { rule: "misery" });
         send({ to: from, type: "orders-done", notes: [r.text.replace(/\n/g, ", ")] });
         break;
       }
@@ -3521,7 +3600,9 @@ async function facing(scene, a, b) {
 
 const flows = require("./flows.js")({
   send, sessions, possessed, dms, playersOf,
-  step: (arg) => foundry(F.flowStep, arg),
+  hiddenNow: () => hideRolls,
+  onShow: (s, hidden) => logLine(s.text, !!s.good, hidden),
+  step: ({ hidden, name, ...arg }) => withDice(F.flowStep, arg, { hidden, name }),
   onStep: onFlowStep,
   // Called off before anything was rolled: the attack isn't used up.
   onEnd: (flow, r) => {
@@ -3557,6 +3638,9 @@ async function startAttack({ scene, by, attacker, target, itemId, light, face, t
   if (turnPlayer) broadcastTurn(scene);
 }
 
+// A hidden attack: everyone sees the blow and what it did, not what was rolled for it.
+const whatIsSeen = ({ weapon, ranged, hit, damage, hp, maxHp, dead }) => ({ hidden: true, weapon, ranged, hit, damage, hp, maxHp, dead });
+
 // After every step: sheets change (Omens, ammo, HP), and an attack may be decided.
 async function onFlowStep(flow, r) {
   if (flow.own) return; // initiative
@@ -3573,7 +3657,8 @@ async function onFlowStep(flow, r) {
   if (r.result) {
     const attackId = log([{ target, damage: r.result.hpBefore - r.result.hp }], target.name);
     console.log(`${attacker.name} attacks ${target.name}: ${r.result.hit ? "hit for " + r.result.damage : "miss"}`);
-    send({ to: "all", type: "attack-result", scene: flow.scene, attackId, attacker: side(attacker), target: side(target), ...r.result });
+    send({ to: "all", type: "attack-result", scene: flow.scene, attackId, attacker: side(attacker), target: side(target),
+      ...(flows.isHidden(flow) ? whatIsSeen(r.result) : r.result) });
     broadcastPositions();
   }
   if (r.changes?.length) {
@@ -3725,7 +3810,7 @@ async function initiativeReady(turn) {
     }
     await askInitiative(turn, {
       key: "party:" + turn.scene, name: "the players", group: () => fightingPlayers(turn).map(([id]) => id),
-    }, "The first of you to press this rolls for everyone.", async (name) => `${name} rolls initiative. ${await rollParty(turn)}`);
+    }, "The first of you to press this rolls for everyone.", (how) => rollParty(turn, how));
     return false;
   }
   for (const tokenId of turn.toRoll.splice(0)) await askOwnInitiative(turn, tokenId);
@@ -3735,29 +3820,26 @@ async function initiativeReady(turn) {
   return true;
 }
 
-async function rollParty(turn) {
-  const text = await foundry(F.combatPartyRoll, { combatId: turn.combatId });
+async function rollParty(turn, { name = "", hidden = hideRolls } = {}) {
+  await withDice(F.combatPartyRoll, { combatId: turn.combatId }, { name, hidden });
   turn.roll = null;
-  tellInitiative(turn, turn.round || 1, text);
-  return text.replace(/\n/g, ", ");
 }
 
 async function askOwnInitiative(turn, tokenId) {
   const [userId, s] = sessionByToken(tokenId);
   if (!s) return;
-  await askInitiative(turn, playerRef(userId), "", async () => {
-    const n = await foundry(F.combatRoll, { combatId: turn.combatId, tokenId });
+  await askInitiative(turn, playerRef(userId), "", async (how) => {
+    await withDice(F.combatRoll, { combatId: turn.combatId, tokenId }, how);
     await readOrder(turn);
     broadcastTurn(turn.scene);
-    return `${s.character.name} rolls initiative: ${n}`;
   });
 }
 
-// roll(name of who pressed it) makes the roll and returns what everyone reads.
+// roll({ name: who pressed it, hidden }) makes the roll.
 async function askInitiative(turn, ref, text, roll) {
-  const step = async ({ choice, from }) => {
+  const step = async ({ choice, from, hidden }) => {
     const r = { state: { kind: "initiative" }, shows: [], prompt: null, result: null, changes: [], next: [] };
-    if (choice) r.shows.push({ who: "target", text: await roll((dms.has(from) ? null : actingSession(from))?.character.name || "The GM"), good: true });
+    if (choice) await roll({ name: (dms.has(from) ? null : actingSession(from))?.character.name || "The GM", hidden });
     else r.prompt = { who: "target", title: "Initiative", text, note: "", choices: [{ id: "roll", label: "Roll initiative" }] };
     return r;
   };
@@ -3801,7 +3883,7 @@ async function addFighters(turn, tokenIds) {
   for (const tokenId of tokenIds) {
     turn.out.delete(tokenId);
     const mine = !!sessionByToken(tokenId)[0];
-    if (await foundry(F.combatAdd, { combatId: turn.combatId, sceneId: syncSceneId, tokenId, ask: mine })) ask.push(tokenId);
+    if (await withDice(F.combatAdd, { combatId: turn.combatId, sceneId: syncSceneId, tokenId, ask: mine })) ask.push(tokenId);
   }
   await readOrder(turn);
   for (const tokenId of ask) await askOwnInitiative(turn, tokenId);
@@ -3837,18 +3919,6 @@ async function changeFighters(name, add, remove) {
   });
 }
 
-// The roll for which side starts a round, for everyone in the fight and the GMs.
-function tellInitiative(turn, round, text) {
-  if (!text) return;
-  for (const [id, s] of sessions) {
-    if (s.scene !== turn.scene || s.extra) continue;
-    send({ to: id, type: "macro-result", userId: "", name: "Round " + round, macro: "who starts", lines: text.split("\n") });
-  }
-  for (const id of dms.keys()) {
-    send({ to: id, type: "orders-done", scene: turn.scene, notes: [`Round ${round}: ${text.replace(/\n/g, ", ")}`] });
-  }
-}
-
 // After a failure mid-turn-change, end the mode cleanly instead of hanging.
 async function abortTurnMode(turn, e) {
   await endFight(turn);
@@ -3874,7 +3944,7 @@ async function startTurnMode(name, reason, tokenIds, trigger = "") {
     const here = [...sessions.values()].filter((s) => s.scene === name);
     for (const s of here) s.importSnap = null; // no undoing an import mid-fight
     const ask = here.map((s) => s.tokenId).filter((id) => tokenIds.includes(id));
-    const { combatId, roll } = await foundry(F.combatStart, { sceneId: syncSceneId, tokenIds, initiative, ask });
+    const { combatId, roll } = await withDice(F.combatStart, { sceneId: syncSceneId, tokenIds, initiative, ask });
     const turn = { scene: name, trigger, combatId, spots: new Map(), order: [], round: 1, roll, toRoll: [...ask], asking: new Set(),
       out: new Set(here.map((s) => s.tokenId).filter((id) => !ask.includes(id))) };
     holdTurn(turn);
@@ -4281,9 +4351,9 @@ async function runAction(a, ctx) {
       const s = sessions.get(who.userId);
       if (!s) throw new Error("that player left.");
       const place = { weather: weatherInfo(sc), inside: await placeOf(ctx) };
-      const r = await foundry(F.triggerTest, { actorId: s.actorId, ability: a.ability, dr: a.dr, label, place });
+      const r = await withDice(F.triggerTest, { actorId: s.actorId, ability: a.ability, dr: a.dr, label, place });
       ctx.test = r.passed;
-      sendTo(who.userId, { type: "roll", name: s.character.name, ability: a.ability, total: r.total, formula: `${r.formula} vs DR ${r.dr}: ${r.passed ? "passed" : "failed"}` });
+      if (hideRolls) sendTo(who.userId, { type: "roll", hidden: true });
       break;
     }
     case "damage":
@@ -4293,10 +4363,10 @@ async function runAction(a, ctx) {
       if (who.kind === "player") {
         const s = sessions.get(who.userId);
         if (!s) throw new Error("that player left.");
-        r = await foundry(F.triggerHp, { actorId: s.actorId, dice: a.dice, sign, label });
+        r = await withDice(F.triggerHp, { actorId: s.actorId, dice: a.dice, sign, label });
         await sendSheets(who.userId);
       } else {
-        r = await foundry(F.triggerHp, { sceneId: syncSceneId, tokenId: who.id, dice: a.dice, sign, label });
+        r = await withDice(F.triggerHp, { sceneId: syncSceneId, tokenId: who.id, dice: a.dice, sign, label });
       }
       const at = whereNow(ctx);
       send({ to: "all", type: "trigger-hp", scene: sc.name, userId: who.userId || "", id: who.id || "", x: at.x, z: at.z, amount: sign * r.amount, hp: r.hp, maxHp: r.maxHp });

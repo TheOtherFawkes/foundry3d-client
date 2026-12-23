@@ -830,3 +830,9 @@ Several characters per player (built 2026-12-23)
 Portraits of the party, a click or a key goes into that character and the view goes along: Baldur's Gate 3, Pillars of Eternity and Divinity all do this. In a fight each has its own turn.
 Whose a character is stays Foundry's own ownership, as every Foundry module does it; no second list.
 The view doesn't jump by itself when another of the player's characters has the turn, since that would take the mouse out of their hands; the turn line and the green name say so, and one key goes there.
+
+Dice log (built 2026-12-23)
+
+Foundry, Roll20 and Baldur's Gate 3 all show the dice, what is added, the number to beat and the result, and keep a log to scroll back through. Ours does the same and is Foundry's own chat.
+Foundry's public and GM-only rolls are kept: a hidden roll is whispered to the GMs there, and can be shown later as with its "Reveal to everyone".
+The highest and lowest side of a die are green and red, as in Foundry's chat.

@@ -7,14 +7,15 @@ Bottom line | Button | Weather | (often)
 Bottom line | Button | ▲ | (often)
 Bottom line | Button | ▼ | (often)
 Bottom line | SpinBox | The floor height you build on, in metres. PageUp / PageDown: | (often)
+Combat | Button | Hide from players | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Combat
 Combat | Button | In | Play, picked creature; Play, picked two creatures
 Combat | Button | Initiative: party d6 | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Combat
 Combat | Button | Misery check | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Combat
 Combat | Button | Next turn (N) | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Combat
 Combat | Button | Out | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, window Combat
 Combat | Button | Start turn-based (T) | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Combat
-Combat | Button | Undo the picked attack | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Combat
-Combat | ItemList | ATTACKS SO FAR | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Combat
+Combat | Button | Undo the attack | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Combat
+Combat | CheckBox | Players see new rolls | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Combat
 Generator | Button | Delete | Scene, window Generator; Generator, Dungeon; Generator, Cave; Generator, Town; Generator, One building; World with lighting
 Generator | Button | Edit... | Scene, window Generator; Generator, Dungeon; Generator, Cave; Generator, Town; Generator, One building; World with lighting
 Generator | Button | Floor | Scene, window Generator; Generator, Dungeon; Generator, Cave; Generator, Town; Generator, One building; World with lighting

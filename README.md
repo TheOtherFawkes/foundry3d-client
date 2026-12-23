@@ -119,6 +119,7 @@ In Play mode the **Library** lists creatures (the game's own kinds, your Foundry
 
 ## Character sheet and hotbar
 
+- **T** opens or closes the dice log: every roll so far, with the dice, what is added, the number to beat and the result.
 - **C** opens or closes your character sheet; **Esc** closes it. Its buttons act in Foundry (equip, use, read a scroll, spend an Omen, new day, HP, tests).
 - Hotkeys sit beside your health at the bottom of the screen. With the mouse free (**Tab**), click an empty slot to choose what goes on it, or drag any sheet button or macro onto a slot. Keys **1–0** press them. Drag between slots to swap; right-click a slot to clear it. They are saved per character.
 - During turn-based mode the buttons only work on your turn.

@@ -215,6 +215,12 @@ For the implementing instance. These briefs only find and check; no code was cha
 - **Comedot** (a whole game framework), **GodotX HealthBarX** (MIT, one bar), **Extra GUI Controls** (MIT, has a draggable node): none has pieces that a player moves, resizes and hides with the layout saved, nor content and look from outside. <https://github.com/InvadingOctopus/comedot> <https://godotengine.org/asset-library/asset/4809> <https://godotengine.org/asset-library/asset/1922>
 - So `client/hud.gd` is ours, made of Godot's own controls. Pictures: the Horror Texture Pack (CC0) already in the library, tinted. Fonts: MathJax Fraktur and Typewriter (OFL).
 
+## Dice log (checked 2026-12-23)
+
+- **dice-roller** (bryanspms, MIT) and **Dice 3D** (CC0): physics dice in 3D. Neither lists a way to land on a result that is already known, and ours comes from Foundry; Dice 3D has only d6 and d20.
+- **DiceEngine** and **Dice Syntax** (MIT): roll or read dice notation, no pictures. Foundry does the rolling.
+- So `client/roll_log.gd` draws plain shapes with numbers, one shape per kind of die, which costs weak PCs nothing. The log itself is Foundry's chat.
+
 ## Flat pictures as characters (checked 2026-12-23)
 
 - **3D Canvas** (Foundry module, by theripper93): shows tokens as 2D standups, with an option to always face the camera. Same idea as here; it draws inside Foundry's browser, so nothing to reuse. <https://github.com/theripper93/canvas3dcompendium/wiki/Tokens>

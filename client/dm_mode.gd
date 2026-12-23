@@ -213,9 +213,12 @@ var hp_spin: SpinBox
 var height_spin: SpinBox
 var count_spin: SpinBox
 var remove_dialog: ConfirmationDialog  # Edit > Remove all enemies asks here first
-var log_list: ItemList
-var logs := {}                  # scene -> its attack list: [[text, attack id ("" = can't be undone)], ...]
-var log_scene := ""             # the scene whose list is shown
+const RollLog := preload("res://roll_log.gd")
+var roll_log: RollLog           # set by main: the dice log
+var roll_view: RollLog.View     # ... as the Combat window shows it
+var rolls_public: CheckBox
+var roll_hide_button: Button
+var undo_button: Button
 var ring: MeshInstance3D       # marks the selected enemy
 
 # Triggers and checkpoints (the scene's "logic"; saved with it)
@@ -525,8 +528,6 @@ func deactivate() -> void:
 		(r as Node3D).visible = false
 	dragging = false
 	box_start = null
-	log_list.clear()
-	logs.clear()
 	logic_root.visible = false
 	view.show_roofs(true)
 	view.show_marks(false)
@@ -668,7 +669,7 @@ func on_message(msg: Dictionary) -> void:
 			var notes = msg.get("notes", [])
 			if notes is Array and not notes.is_empty():
 				_gm_status(" ".join(PackedStringArray(notes)))  # where the DM is looking
-				_log(str(msg.get("scene", loaded_scene)), " ".join(PackedStringArray(notes)))
+				roll_log.note(" ".join(PackedStringArray(notes)))
 		"enemy-sheet":
 			var sh = msg.get("sheet")
 			if sh is Dictionary:
@@ -686,12 +687,8 @@ func on_message(msg: Dictionary) -> void:
 				_show_abilities(msg.get("list", []))
 		"hp-changed":
 			for c in msg.get("list", []):
-				_log(str(msg.get("scene", loaded_scene)), "%s: %+d HP, HP %d" % [_side_name(c), int(c.get("amount", 0)), int(c.get("hp", 0))],
+				roll_log.note("%s: %+d HP, HP %d" % [_side_name(c), int(c.get("amount", 0)), int(c.get("hp", 0))],
 					str(msg.get("attackId", "")))
-		"rolls":
-			for r in msg.get("list", []):
-				if r is Dictionary:
-					_log(str(msg.get("scene", loaded_scene)), str(r.get("text", "")).replace("\n", " "))
 		"music-list", "music-changed", "music-added":
 			mixer.on_message(msg)
 		"asset-saved":
@@ -759,15 +756,14 @@ func on_message(msg: Dictionary) -> void:
 		"attack-result":
 			var line := "%s > %s: %s" % [_side_name(msg.get("attacker")), _side_name(msg.get("target")),
 				("hit %d, HP %d" % [int(msg.get("damage", 0)), int(msg.get("hp", 0))]) if bool(msg.get("hit", false)) else "no hit"]
-			_log(str(msg.get("scene", loaded_scene)), line, str(msg.get("attackId", "")))
+			roll_log.note(line, str(msg.get("attackId", "")))
 		"attack-undone":
 			var aid := str(msg.get("attackId", ""))
-			for list in logs.values():
-				for e in list:
-					if e[1] == aid and aid != "":
-						e[0] += "  (undone)"
-						e[1] = ""
-			_show_log()
+			for e in roll_log.entries:
+				if aid != "" and str(e.get("attack", "")) == aid:
+					e["text"] += "  (undone)"
+					e["attack"] = ""
+					roll_log.changed.emit(e)
 
 
 # A message that must not be missed, in Scene and Play mode alike.
@@ -805,7 +801,7 @@ func _build_ui() -> void:
 	frame.build(self)
 	tool_box = _small_panel_box("dm.tool", "Tool settings")
 
-	# Combat: turn-based mode, who is in it, and the attacks so far.
+	# Combat: turn-based mode, who is in it, and the dice log.
 	var box := _small_panel_box("dm.combat", "Combat")
 	turn_label = _label(box, "Turn-based mode: off")
 	turn_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -834,13 +830,28 @@ func _build_ui() -> void:
 	rule_buttons["misery"] = _button(rules_row, "Misery check", func(): send.call({"type": "misery"}))
 	rule_buttons["misery"].tooltip_text = "Foundry's daily misery roll, kept on the world's misery tracker (its die is set there)."
 	box.add_child(HSeparator.new())
-	_label(box, "ATTACKS SO FAR").add_theme_font_size_override("font_size", 12)
-	log_list = ItemList.new()
-	log_list.custom_minimum_size = Vector2(200, 150)
-	log_list.focus_mode = Control.FOCUS_NONE
-	log_list.tooltip_text = "What happened in this scene, newest last."
-	box.add_child(log_list)
-	_button(box, "Undo the picked attack", _on_undo_attack).tooltip_text = "Pick an attack in the list; the hit points it took come back."
+	_label(box, "DICE LOG").add_theme_font_size_override("font_size", 12)
+	rolls_public = CheckBox.new()
+	rolls_public.text = "Players see new rolls"
+	rolls_public.focus_mode = Control.FOCUS_NONE
+	rolls_public.button_pressed = true
+	rolls_public.tooltip_text = "Off: only you see the dice, target numbers and results of new rolls, here and in Foundry's chat. The players still see what comes of them, such as damage. A roll that is waited for can be switched by itself, on its line at the top."
+	rolls_public.toggled.connect(func(on: bool): send.call({"type": "rolls-hide", "on": not on}))
+	box.add_child(rolls_public)
+	roll_view = RollLog.View.new(roll_log)
+	roll_view.pick = true
+	roll_view.custom_minimum_size = Vector2(200, 260)
+	roll_view.tooltip_text = "Every roll and attack, newest last. Click one to pick it."
+	roll_view.picked_changed.connect(sync_roll_buttons)
+	box.add_child(roll_view)
+	var log_row := HFlowContainer.new()
+	box.add_child(log_row)
+	roll_hide_button = _button(log_row, "Hide from players", func():
+		send.call({"type": "roll-hide", "id": roll_view.picked, "on": not bool(roll_log.find(roll_view.picked).get("hidden", false))}))
+	roll_hide_button.tooltip_text = "Pick a roll in the list. Takes it out of the players' logs and Foundry's chat, or shows it to them."
+	undo_button = _button(log_row, "Undo the attack", func(): send.call({"type": "attack-undo", "attackId": str(roll_log.find(roll_view.picked).get("attack", ""))}))
+	undo_button.tooltip_text = "Pick a line that says who hit whom: the hit points that attack took come back."
+	sync_roll_buttons()
 
 	box = _small_panel_box("dm.keys", "Keys")
 	keys_label = _label(box, "")
@@ -2746,9 +2757,6 @@ func _update_chip() -> void:
 	if state == chip_state:
 		return
 	chip_state = state
-	if log_scene != loaded_scene:
-		log_scene = loaded_scene
-		_show_log()
 	var same := loaded_scene != "" and loaded_scene == shown_scene
 	chip_label.text = "Players are on: " + ("this scene" if same else (shown_scene if shown_scene != "" else "no scene yet"))
 	if same:
@@ -4134,7 +4142,7 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	rule_buttons["morale"] = _button(row, "Morale check", func():
 		if selected_id != "":
 			send.call({"type": "enemy-morale", "id": selected_id}))
-	rule_buttons["morale"].tooltip_text = "Rolls whether the picked creature flees or gives up. Only you see it."
+	rule_buttons["morale"].tooltip_text = "Rolls whether the picked creature flees or gives up."
 	rule_buttons["reaction"] = _button(row, "Reaction", func():
 		if selected_id != "":
 			send.call({"type": "enemy-reaction", "id": selected_id}))
@@ -4418,26 +4426,14 @@ func _side_name(side) -> String:
 	return str(side.get("name", "?")) if side is Dictionary else "?"
 
 
-# A line for a scene's attack list (the last 40 are kept).
-func _log(scene: String, text: String, attack_id := "") -> void:
-	var list: Array = logs.get_or_add(scene, [])
-	list.append([text, attack_id])
-	if list.size() > 40:
-		list.pop_front()
-	if scene == loaded_scene:
-		_show_log()
-
-
-# The attack list of the scene the DM views.
-func _show_log() -> void:
-	var picked := log_list.get_selected_items()
-	var id := "" if picked.is_empty() else str(log_list.get_item_metadata(picked[0]))
-	log_list.clear()
-	for e in logs.get(loaded_scene, []):
-		var idx := log_list.add_item(e[0])
-		log_list.set_item_metadata(idx, e[1])
-		if id != "" and e[1] == id:
-			log_list.select(idx)
+# The buttons under the dice log, for the picked line.
+func sync_roll_buttons() -> void:
+	var e: Dictionary = roll_log.find(roll_view.picked)
+	var a_roll: bool = e.has("t")
+	roll_hide_button.text = "Show to players" if bool(e.get("hidden", false)) else "Hide from players"
+	roll_hide_button.disabled = not a_roll
+	undo_button.disabled = str(e.get("attack", "")) == ""
+	rolls_public.set_pressed_no_signal(not roll_log.hidden_default)
 
 
 # To the rules bot, about the scene the DM views.
@@ -5018,7 +5014,7 @@ func _orderable() -> Array:
 		# Turn-based: of those in the fight, only the one whose turn it is acts.
 		var free := ids.filter(func(i): return i == turn_enemy or not _in_fight("e:" + i))
 		if free.is_empty():
-			_log(loaded_scene, "Turn-based: it isn't their turn.")
+			roll_log.note("Turn-based: it isn't their turn.")
 		return free
 	return ids
 
@@ -5252,14 +5248,6 @@ func _on_remove_all() -> void:
 		add_child(remove_dialog)
 	remove_dialog.dialog_text = "Take all %d creatures out of '%s'? This can't be undone." % [enemies.size(), loaded_scene]
 	remove_dialog.popup_centered()
-
-
-func _on_undo_attack() -> void:
-	var sel := log_list.get_selected_items()
-	if sel.is_empty() or str(log_list.get_item_metadata(sel[0])) == "":
-		_gm_status("Pick an attack in the list first.")
-		return
-	send.call({"type": "attack-undo", "attackId": str(log_list.get_item_metadata(sel[0]))})
 
 
 # ---------------- Turn-based mode ----------------

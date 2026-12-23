@@ -80,7 +80,7 @@ name field.
 | World | What belongs to the whole scene: sky, time of day, lighting, weather, fog. In Play mode: the weather everybody has now, and which triggers have gone off, with their reset |
 | Generator | Makes a map. Only the settings the picked kind of map uses |
 | Music | Scene: what starts with this scene. Play: what everybody hears now |
-| Combat | Turn-based mode, who is in the fight, the attacks so far with their undo |
+| Combat | Turn-based mode, who is in the fight, the dice log: every roll, whether players see new rolls, hide or show one, undo an attack |
 | Keys | The keys of the mode |
 
 - There are four places at the sides. **The GM alone decides what is in them.**
@@ -167,7 +167,7 @@ name field.
 - The mouse is captured on entering the world (decision D4). Holding Alt frees
   it while held; Tab as a toggle is an option in Settings.
 - Esc does the first of these that applies, then stops:
-  1. Close the top open window (Edit HUD, look editor, Characters, character
+  1. Close the top open window (Edit HUD, look editor, dice log, Characters, character
      sheet, macro editor, sheet import).
   2. Clear the target. (A left click on nothing does the same.)
   3. Open the Game menu, which frees the cursor.

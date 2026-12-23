@@ -25,6 +25,7 @@ const SheetImport := preload("res://sheet_import.gd")
 const CharCreator := preload("res://char_creator.gd")
 const Reach := preload("res://reach.gd")
 const RollPrompt := preload("res://roll_prompt.gd")
+const RollLog := preload("res://roll_log.gd")
 const DeathScene := preload("res://death_scene.gd")
 const CustomModels := preload("res://custom_models.gd")
 const AssetCache := preload("res://asset_cache.gd")
@@ -86,6 +87,7 @@ var macro_editor               # M: the player's macros (macro_editor.gd)
 var sheet_import               # "Import sheet..." on the sheet (sheet_import.gd)
 var char_creator               # "Characters..." in the Character panel (char_creator.gd)
 var roll_prompt                # rolls the rules ask somebody for, and everyone's latest rolls (roll_prompt.gd)
+var roll_log: RollLog          # T: every roll so far, with its dice (roll_log.gd)
 var death                      # our character is down: the view from above, the reaper, YOU DIED (death_scene.gd)
 var here_ms := 0               # when we came into the character we are in
 var models                     # imported, auto-rigged character models (custom_models.gd)
@@ -170,7 +172,7 @@ const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-move
 # Sent for the character we are in: they don't count for the next one after a switch.
 const FOR_BODY := ["move", "use", "door-use", "loot-take", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
 	"macro-list", "macro-save", "macro-run", "turn-end", "turn-reset", "import-apply", "import-undo"]
-const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "rolls", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather",
+const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
 	"trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]
 var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
@@ -285,7 +287,10 @@ func _ready() -> void:
 	view.fx.weather.from_above = view.fx.fog.from_above
 	view.fx.weather.gm_shows = view.fx.fog.gm_shows
 	view.fx.weather.own_only = func(): return dm != null and dm.active and dm.edit_mode
+	roll_log = RollLog.new()
+	add_child(roll_log)
 	dm = DmMode.new()
+	dm.roll_log = roll_log
 	dm.view = view
 	dm.camera = camera
 	dm.send = _send
@@ -324,6 +329,7 @@ func _ready() -> void:
 	roll_prompt.send = _send
 	roll_prompt.is_gm = func(): return is_dm
 	roll_prompt.playing = _playing
+	roll_prompt.roll_log = roll_log
 	add_child(roll_prompt)
 	hud.add_piece("prompt", roll_prompt.panel, true, true)
 	hud.add_piece("rolls", roll_prompt.top, true, true)
@@ -925,6 +931,8 @@ func _leave_game(message: String) -> void:
 	dm.deactivate()
 	mix_player.set_list([])
 	roll_prompt.reset()
+	roll_log.clear()
+	roll_log.close()
 	death.reset()
 	party.waiting = false
 	party.show_list([])
@@ -1092,6 +1100,7 @@ func _on_playing(msg: Dictionary) -> void:
 	if look_editor.is_open():
 		_close_look_editor()
 	macro_editor.close()
+	roll_log.close()
 	for side in [{"id": possess_id}, {"userId": possess_owner}]:
 		var body := _body_of(side)
 		if body != null:
@@ -1149,6 +1158,7 @@ func _end_possession(reason: String) -> void:
 	warn_dialog = null
 	sheet.stop()
 	macro_editor.close()
+	roll_log.close()
 	view.fx.set_carried("me", null, null)
 	view.fx.dm = true
 	view.fx.set_vision(null)
@@ -1321,6 +1331,8 @@ func _on_module_message(msg: Dictionary) -> void:
 			can_attack = rule_names.has("attack")
 			dm.set_rules(rule_names)
 			dm.set_initiative(str(msg.get("initiative", "party")))
+			roll_log.hidden_default = bool(msg.get("hideRolls", false))
+			dm.sync_roll_buttons()
 			sheet.rules = rule_names
 			hud.set_system(str(msg.get("id", "")), msg.get("hud"))
 		"attack-result":
@@ -1332,11 +1344,13 @@ func _on_module_message(msg: Dictionary) -> void:
 		"abilities":
 			if is_dm:
 				dm.on_message(msg)
-		"prompt", "prompt-done", "waiting", "rolls":
+		"prompt", "prompt-done", "waiting":
 			if joined:
 				roll_prompt.on_message(msg)
-				if is_dm:
-					dm.on_message(msg)
+		"roll-log", "roll-gone", "rolls-hidden":
+			roll_log.on_message(msg)
+			if is_dm:
+				dm.sync_roll_buttons()
 		"attack-undone":
 			if is_dm:
 				dm.on_message(msg)
@@ -1372,13 +1386,7 @@ func _on_module_message(msg: Dictionary) -> void:
 		"roll":
 			if not _playing():
 				return
-			if str(msg.get("text", "")) != "":
-				roll_label.text = str(msg["text"])  # Foundry's own result card
-				return
-			var total = msg.get("total")
-			var result := "see Foundry chat" if total == null else str(int(total))
-			var whose := str(msg.get("name", ""))  # a test for one of our characters that we aren't in
-			roll_label.text = "%sTest %s: %s\n(%s)" % ["" if whose in ["", token_label.text] else whose + ": ", str(msg.get("ability", "")).capitalize(), result, msg.get("formula", "")]
+			roll_label.text = "Only the GM sees this roll."  # any other one is in the dice log
 		"sheet":
 			if joined and _playing() and msg.get("sheet") is Dictionary:
 				_on_sheet(msg["sheet"])
@@ -1411,12 +1419,6 @@ func _on_module_message(msg: Dictionary) -> void:
 		"import-preview", "import-done":
 			if joined and not is_dm:
 				sheet_import.on_message(msg)
-		"macro-result":
-			if joined:
-				var who := "You" if str(msg.get("userId", "")) == link.user_id else str(msg.get("name", "?"))
-				var lines = msg.get("lines", [])
-				roll_label.text = "%s (%s):\n%s" % [who, msg.get("macro", ""),
-					"\n".join(PackedStringArray(lines if lines is Array else []))]
 		"enemy-path":
 			# An enemy was sent somewhere: it walks this way (its final place comes
 			# with the next "positions"). Points are [x, z, height].
@@ -2916,6 +2918,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			macro_editor.toggle()
 			get_viewport().set_input_as_handled()
 			return
+		if event.is_action_pressed("roll_log"):
+			roll_log.toggle()
+			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_pressed("cancel") and roll_log.is_open():
+			roll_log.close()
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("cancel") and char_creator.is_open():
 			char_creator.close()
 			get_viewport().set_input_as_handled()
@@ -3237,12 +3247,10 @@ func _on_attack_result(msg: Dictionary) -> void:
 		outcome += "\n%d damage" % damage
 	if i_attack:
 		attack_wait = ATTACK_COOLDOWN
-		roll_label.text = "Attack %s%s: %d vs DR %d\n%s%s" % [t.get("name", "?"),
-			" with " + str(msg["weapon"]) if str(msg.get("weapon", "")) != "" else "", int(msg.get("total", 0)),
-			int(msg.get("dr", 0)), outcome, ("\n%s is dead!" % t.get("name", "")) if dead else ""]
+		roll_label.text = "Attack %s%s\n%s%s" % [t.get("name", "?"),
+			" with " + str(msg["weapon"]) if str(msg.get("weapon", "")) != "" else "", outcome, ("\n%s is dead!" % t.get("name", "")) if dead else ""]
 	elif i_am_hit:
-		roll_label.text = "%s attacks you: %d vs DR %d\n%s%s" % [a.get("name", "?"), int(msg.get("total", 0)),
-			int(msg.get("dr", 0)), outcome, " (HP %d)" % int(msg.get("hp", 0)) if hit else ""]
+		roll_label.text = "%s attacks you\n%s%s" % [a.get("name", "?"), outcome, " (HP %d)" % int(msg.get("hp", 0)) if hit else ""]
 	var from = token.position if i_attack else a_node.position if a_node != null else null
 	var to = token.position if i_am_hit else t_node.position if t_node != null else null
 	var windup := 0.3            # time for the attack animation to swing or shoot
@@ -3703,10 +3711,10 @@ func _dress_ui() -> void:
 	var on := joined and _playing()
 	var t: Theme = hud.skin.theme() if on else null
 	# (A theme doesn't pass through a CanvasLayer, so each of them gets it.)
-	for c in [hud, hud.hotbar.pop, settings._root, sheet.panel, char_creator.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel]:
+	for c in [hud, hud.hotbar.pop, settings._root, sheet.panel, char_creator.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel]:
 		c.theme = t
 	sheet.panel.add_theme_stylebox_override("panel", hud.skin.box("window"))
-	for w in [char_creator.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel]:
+	for w in [char_creator.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel]:
 		if not w.has_meta("plain"):
 			w.set_meta("plain", w.get_theme_stylebox("panel"))
 		w.add_theme_stylebox_override("panel", hud.skin.box("window") if t != null else w.get_meta("plain"))
@@ -3765,7 +3773,7 @@ func _look_input(event: InputEvent) -> bool:
 # needs it: no window open, no typing, the panel menu shut.
 func _update_mouse_capture() -> void:
 	var want: bool = joined and _playing() and look_mode and load_state == "" and not look_editor.is_open() and not sheet.is_open() and not _warning_open() \
-			and not macro_editor.is_open() and not sheet_import.is_open() and not hud.editor.is_open() and not hud.hotbar.pop.visible \
+			and not roll_log.is_open() and not macro_editor.is_open() and not sheet_import.is_open() and not hud.editor.is_open() and not hud.hotbar.pop.visible \
 			and not char_creator.is_open() and not dm.prompt_open() and not death.wants_mouse() \
 			and not (death.active() and roll_prompt.panel.visible) \
 			and get_window().has_focus()

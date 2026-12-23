@@ -341,6 +341,130 @@ async function hideToken({ sceneId, tokenId }) {
   if (token) await token.update({ hidden: true, "flags.foundry3d.player": null });
 }
 
+// ---------- The dice log ----------
+// Set up once in the page. Every roll in Foundry's chat, whoever made it, goes to the
+// bot (__f3dRoll) with its dice, and again when its message changes or is deleted.
+// foundry3dRolls.job({ hidden, name }, run) runs something that rolls, one at a time, so
+// each message gets the dice rolled for it (some systems' cards name only the total)
+// and is whispered to the GMs when the roll is hidden.
+async function installRolls() {
+  const gms = () => game.users.filter((u) => u.isGM).map((u) => u.id);
+  const keyOf = (r) => `${r.formula}|${r.result}|${r.total}`;
+  const toText = (html) => {
+    const lines = String(html || "").replace(/\s+/g, " ").replace(/<\/(div|p|li|tr|h\d|header|table)>|<br\s*\/?>/gi, "\n");
+    return new DOMParser().parseFromString(lines, "text/html").body.textContent.split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
+  };
+  let last = Promise.resolve();
+  const log = globalThis.foundry3dRolls = {
+    now: null, // the job that is running
+    toText,
+    job(opts, run) {
+      const mine = last.then(async () => {
+        const now = log.now = { hidden: !!opts.hidden, name: opts.name || "", rolls: [] };
+        let timer;
+        try {
+          return await Promise.race([run(), new Promise((_, no) => { timer = setTimeout(() => no(new Error("Foundry took too long for this roll.")), 18000); })]);
+        } finally {
+          clearTimeout(timer);
+          if (log.now === now) log.now = null;
+        }
+      });
+      last = mine.catch(() => {});
+      return mine;
+    },
+    // A line without dice, such as an Omen that is spent.
+    say(text, good) {
+      window.__f3dRoll({ id: "say" + foundry.utils.randomID(), t: Date.now(), text: String(text), good: !!good, rolls: [], to: log.now?.hidden ? gms() : null });
+    },
+    // What the log shows of a chat message, or null.
+    entry(m) {
+      const own = m.flags?.foundry3d || {};
+      const rolls = m.rolls || [];
+      let card = own.roll || null;
+      try { card ??= globalThis.foundry3dRules?.rollCard?.({ message: m, toText }) || null; } catch (e) { console.warn("rollCard failed", e); }
+      if (!card && !rolls.length) return null;
+      const bot = m.author?.id === game.user.id;
+      const who = m.speaker?.actor || m.speaker?.token;
+      const whisper = [...(m.whisper || [])];
+      const secret = whisper.length > 0 || !!m.blind;
+      const to = whisper.length ? whisper : gms();
+      if (!m.blind && !bot && m.author) to.push(m.author.id); // whoever whispers sees it too
+      const flavor = toText(m.flavor);
+      // Without a card: the message's own words, unless they are only the total.
+      const words = card || rolls.some((r) => String(r.total) === toText(m.content)) ? [] : [flavor, ...toText(m.content).split("\n")].filter(Boolean);
+      return {
+        id: m.id, t: Number(m.timestamp) || Date.now(), to: secret ? [...new Set(to)] : null,
+        name: own.by || (who ? m.speaker.alias || game.actors.get(m.speaker.actor)?.name || m.alias : bot ? "" : m.author?.name) || "",
+        what: (toText(card?.what) || words[0] || flavor).replace(/^./, (c) => c.toUpperCase()),
+        vs: card?.vs || "", notes: card?.notes || [], text: card?.text || words.slice(1).join("\n"), dr: card?.dr ?? null, result: card?.result || "",
+        good: typeof card?.good === "boolean" ? card.good : null,
+        rolls: (rolls.length ? rolls : (card?.rolls || []).map(() => null)).map((r, i) => {
+          const more = (!rolls.length || card?.rolls?.length === rolls.length) && card?.rolls?.[i] || {};
+          if (!r) return { d: [], ...more };
+          const dice = r.dice || [];
+          const sum = (d) => d.results.filter((x) => x.active !== false && !x.discarded).reduce((n, x) => n + x.result, 0);
+          // What is added to the dice, if it is as simple as that.
+          const plain = !/[*/(]/.test(r.formula) && dice.every((d) => d.total === undefined || d.total === sum(d));
+          return { formula: r.formula, total: r.total, ...(plain ? { plus: Math.round((r.total - dice.reduce((n, d) => n + sum(d), 0)) * 100) / 100 } : {}),
+            d: dice.flatMap((d) => d.results.map((x) => [d.faces, x.result, x.active === false || x.discarded ? 0 : 1])), ...more };
+        }),
+      };
+    },
+    // The newest ones, oldest first.
+    history: (count) => game.messages.contents.slice(-count * 3).map((m) => log.entry(m)).filter(Boolean).slice(-count),
+  };
+
+  const evaluate = Roll.prototype.evaluate;
+  Roll.prototype.evaluate = async function (...args) {
+    const now = log.now;
+    const out = await evaluate.apply(this, args);
+    if (now) {
+      const inner = this.terms.flatMap((t) => [t.roll, ...(t.rolls || [])]); // parts of this one
+      now.rolls = now.rolls.filter((r) => !inner.includes(r));
+      now.rolls.push(this);
+    }
+    return out;
+  };
+  Hooks.on("preCreateChatMessage", (m) => {
+    const now = log.now;
+    if (!now || (m.author && m.author.id !== game.user.id)) return;
+    const change = {};
+    const flags = {};
+    const own = (m.rolls || []).map(keyOf);
+    if (own.length) now.rolls = now.rolls.filter((r) => !own.includes(keyOf(r)));
+    else if (now.rolls.length) change.rolls = now.rolls.splice(0).map((r) => JSON.stringify(r.toJSON()));
+    if (now.name && !m.speaker?.actor) flags.by = now.name;
+    if (now.hidden && !m.whisper?.length) {
+      change.whisper = gms();
+      flags.hidden = true;
+    }
+    if (Object.keys(flags).length) change.flags = { foundry3d: flags };
+    if (Object.keys(change).length) m.updateSource(change);
+  });
+  const report = (m) => {
+    const e = log.entry(m);
+    if (e) window.__f3dRoll(e);
+  };
+  Hooks.on("createChatMessage", report);
+  Hooks.on("updateChatMessage", report);
+  Hooks.on("deleteChatMessage", (m) => window.__f3dRoll({ id: m.id, gone: true }));
+}
+
+const rollHistory = ({ count }) => globalThis.foundry3dRolls.history(count);
+
+// Shows a roll to everyone, or only to the GMs, in Foundry's chat as well.
+async function rollShow({ id, hidden }) {
+  const m = game.messages.get(id);
+  if (!m) throw new Error("That roll is no longer in Foundry's chat.");
+  await m.update({ whisper: hidden ? game.users.filter((u) => u.isGM).map((u) => u.id) : [], blind: false });
+}
+
+// Whether new rolls are hidden from the players, kept on the bot's own Foundry user.
+async function rollsHidden({ hidden }) {
+  if (typeof hidden === "boolean") await game.user.setFlag("foundry3d", "hideRolls", hidden);
+  return !!game.user.getFlag("foundry3d", "hideRolls");
+}
+
 // Set up once in the page: foundry3dCards(actor, run) runs something of the game
 // system's and returns what it posted in Foundry's chat, as { text, messages }.
 async function installCards() {
@@ -355,7 +479,7 @@ async function installCards() {
     let started = 0;
     const mine = (m) => {
       const who = m.speaker?.actor; // none: a table the system drew from
-      return m.author?.id === game.user.id && !m.whisper?.length && (!who || !actor || who === actor.id);
+      return m.author?.id === game.user.id && (!m.whisper?.length || m.flags?.foundry3d?.hidden) && (!who || !actor || who === actor.id);
     };
     const pre = Hooks.on("preCreateChatMessage", (m) => { if (mine(m)) started++; });
     const hook = Hooks.on("createChatMessage", (m) => { if (mine(m)) messages.push(m); });
@@ -926,7 +1050,7 @@ async function flowStep({ kind, args, state, choice, attacker, target, targets, 
     try { return { index, name: r.name, actor: actorOf(r) }; } catch { return null; }
   }).filter(Boolean);
   const names = { attacker: attacker?.name || a?.name || "", target: target?.name || t?.name || "" };
-  return rules.flow({ state, choice: choice || null, attacker: a, target: t, targets: all, names });
+  return rules.flow({ state, choice: choice || null, attacker: a, target: t, targets: all, names, hidden: !!globalThis.foundry3dRolls?.now?.hidden });
 }
 
 // How far the own attack of these creatures reaches: [{ id, range }].
@@ -1349,20 +1473,24 @@ async function actorAbilities({ actorId, sceneId, tokenId, place }) {
   return out;
 }
 
-// Dice for a macro: the result of each die.
-async function rollDice({ count, sides }) {
+// Dice for a macro: the result of each die. They are kept for its chat message (run = its number).
+async function rollDice({ count, sides, run }) {
   const roll = await new Roll(`${count}d${sides}`).evaluate();
+  (globalThis.foundry3dMacroRolls ??= new Map()).set(run, [...(globalThis.foundry3dMacroRolls.get(run) || []), roll]);
   return roll.dice[0].results.map((r) => r.result);
 }
 
 // The macro's result in chat: only its text, with the rolls folded underneath.
-async function macroChat({ actorId, sceneId, tokenId, title, lines, details }) {
+async function macroChat({ actorId, sceneId, tokenId, title, lines, details, run, what }) {
   const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const content =
     `<p><b>${esc(title)}</b></p>` + lines.map((l) => `<p>${esc(l)}</p>`).join("") +
     (details.length ? `<details><summary>Rolls</summary>${details.map((d) => `<div>${esc(d)}</div>`).join("")}</details>` : "");
-  await ChatMessage.create({ content, speaker: actor ? ChatMessage.getSpeaker({ actor }) : undefined });
+  const rolls = globalThis.foundry3dMacroRolls?.get(run) || [];
+  globalThis.foundry3dMacroRolls?.delete(run);
+  await ChatMessage.create({ content, rolls, speaker: actor ? ChatMessage.getSpeaker({ actor }) : undefined,
+    flags: { foundry3d: { roll: { what, text: lines.join("\n") } } } });
 }
 
 // ---------- Sheet import ----------
@@ -1527,6 +1655,7 @@ async function triggerTest({ actorId, ability, dr, label, place }) {
   await roll.toMessage({
     speaker: ChatMessage.getSpeaker({ actor }),
     flavor: `${label}: test ${name} (DR ${dr}): ${passed ? "passed" : "failed"}`,
+    flags: { foundry3d: { roll: { what: `${label}: test ${name}`, dr, result: passed ? "passed" : "failed", good: passed } } },
   });
   return { ability, total: roll.total, formula: roll.formula, dr, passed };
 }
@@ -1971,6 +2100,10 @@ async function disableCanvas() {
 }
 
 module.exports = {
+  installRolls,
+  rollHistory,
+  rollShow,
+  rollsHidden,
   uploadLibraryFile,
   loadEyes,
   saveEyes,

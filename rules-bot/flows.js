@@ -6,7 +6,9 @@
 // - One question at a time per character. Others wait in the order they began.
 // - A character's questions go to its player (whichever of their characters they are in)
 //   and to whoever plays it (Play as); the first answer counts. A creature's go to whoever started it.
-// - Everyone in the scene sees each roll ("rolls") and who is waited for ("waiting").
+// - Everyone in the scene sees who is waited for and for what ("waiting"); the rolls
+//   themselves come from Foundry's chat (the dice log in bot.js).
+// - A hidden flow (hide): its rolls, and what is asked, are only for the GMs.
 //
 // - The GM can make somebody's rolls for them (push): every question whose answer is
 //   the plain roll is answered at once, to the end; any other question goes to that GM too.
@@ -14,7 +16,7 @@
 // refs: { attacker, target, targets: [] }, each { key, userId, actorId, sceneId, tokenId, enemy, name }.
 // A target can also be several players at once: { key, name, group: () => user ids }; the first answer counts.
 
-module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onEnd }) => {
+module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onEnd, onShow, hiddenNow }) => {
   const flows = new Map(); // id -> flow
   const asking = new Map(); // character key -> id of the flow that is asking it
   let nextId = 1;
@@ -40,8 +42,11 @@ module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onE
   const promptMessage = (flow, to) => ({
     to, type: "prompt", id: flow.id, step: flow.step, scene: flow.scene,
     name: flow.refs[flow.prompt.who].name, title: flow.prompt.title, text: flow.prompt.text || "",
-    note: flow.prompt.note || "", choices: flow.prompt.choices,
+    note: flow.prompt.note || "", choices: flow.prompt.choices, hidden: isHidden(flow),
   });
+
+  // Hidden or public: what the GM said for this one, else what they said for all.
+  const isHidden = (flow) => flow.hidden ?? hiddenNow();
 
   function unsend(flow, to) {
     flow.sentTo.delete(to);
@@ -53,7 +58,7 @@ module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onE
     for (const f of flows.values()) {
       if (f.scene !== scene || !f.prompt) continue;
       const ref = f.refs[f.prompt.who];
-      list.push({ id: f.id, name: ref.name, title: f.prompt.title, away: recipients(f, ref).size === 0, ...(f.keep ? { keep: true } : {}) });
+      list.push({ id: f.id, name: ref.name, title: f.prompt.title, text: f.prompt.text || "", hidden: isHidden(f), away: recipients(f, ref).size === 0, ...(f.keep ? { keep: true } : {}) });
     }
     return list;
   }
@@ -83,8 +88,29 @@ module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onE
       if ((waitingSent.get(scene) || "[]") === text) continue;
       if (list.length) waitingSent.set(scene, text);
       else waitingSent.delete(scene);
-      send({ to: "all", type: "waiting", scene, list });
+      sendWaiting("all", scene, list);
     }
+  }
+
+  // What a hidden roll is about is only for the GMs, who get the whole list after the others.
+  function sendWaiting(to, scene, list) {
+    const message = (whom, l) => send({ to: whom, type: "waiting", scene, list: l });
+    if (dms.has(to)) return message(to, list);
+    message(to, list.map((w) => (w.hidden ? { ...w, title: "", text: "" } : w)));
+    if (to === "all" && list.some((w) => w.hidden)) for (const gm of dms.keys()) message(gm, list);
+  }
+
+  // The GM hides what is still to be rolled in a flow, or lets everyone see it.
+  function hide(id, on) {
+    const flow = flows.get(id);
+    if (!flow) return;
+    flow.hidden = on;
+    hiddenChanged();
+  }
+  // Those who are asked are told as well.
+  function hiddenChanged() {
+    for (const f of flows.values()) f.sentTo.clear();
+    refresh();
   }
 
   // The answer that is the plain roll, or none ("") for a question somebody has to think about.
@@ -98,7 +124,7 @@ module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onE
     for (const u of [...flow.sentTo]) unsend(flow, u);
     let r;
     try {
-      r = await (flow.own || step)({ from, kind: flow.kind, args: flow.args, state: flow.state, choice, light: flow.light, face: flow.face,
+      r = await (flow.own || step)({ hidden: isHidden(flow), name: (flow.refs[asked?.who] || flow.refs.attacker || flow.refs.target)?.name || "", from, kind: flow.kind, args: flow.args, state: flow.state, choice, light: flow.light, face: flow.face,
         attacker: flow.refs.attacker || null, target: flow.refs.target || null, targets: flow.refs.targets || [] });
     } catch (e) {
       flow.busy = false;
@@ -134,24 +160,21 @@ module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onE
     if (!list?.length) return refresh();
     for (const n of list) {
       const target = n.target === undefined ? flow.refs.target : n.target < 0 ? flow.refs.attacker : flow.refs.targets[n.target];
-      begin({ kind: n.state.kind, state: n.state, refs: { target }, scene: flow.scene, by: flow.by, push: flow.push, order: flow.order, after: flow.id })
+      begin({ kind: n.state.kind, state: n.state, refs: { target }, scene: flow.scene, by: flow.by, push: flow.push, hidden: flow.hidden, order: flow.order, after: flow.id })
         .catch((e) => console.error("Could not go on after a roll: " + e.message));
     }
   }
 
+  // Lines for the log that the rules didn't put there themselves.
   function tell(flow, shows) {
-    if (!shows.length) return;
-    send({ to: "all", type: "rolls", scene: flow.scene, list: shows.map((s) => {
-      const ref = flow.refs[s.who] || flow.refs.target;
-      return { userId: ref.userId || "", id: ref.enemy ? ref.tokenId : "", text: s.text, good: !!s.good };
-    }) });
+    for (const s of shows) if (!s.logged) onShow(s, isHidden(flow));
   }
 
   // Starts a flow. The promise is done at its first question (or its end), not when it is answered.
   // own: runs its steps instead of the rules. keep: it can't be called off by itself.
-  function begin({ kind, args, state = null, refs, scene, by = "", light = null, face = [], order, after = 0, extra = {}, push = "", own = null, keep = false }) {
+  function begin({ kind, args, state = null, refs, scene, by = "", light = null, face = [], order, after = 0, extra = {}, push = "", own = null, keep = false, hidden }) {
     const id = nextId++;
-    const flow = { id, kind, args, state, refs, scene, by, light, face, order: order || id, after, extra, push, own, keep,
+    const flow = { id, kind, args, state, refs, scene, by, light, face, order: order || id, after, extra, push, own, keep, hidden,
       step: 1, prompt: null, sentTo: new Set(), busy: false, rolled: false };
     flows.set(id, flow);
     return run(flow, null).then(() => flow);
@@ -191,12 +214,12 @@ module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onE
   }
 
   return {
-    begin, answer, push, cancel, refresh, tell,
+    begin, answer, push, cancel, refresh, tell, hide, hiddenChanged, isHidden,
     list: () => [...flows.values()],
     // This user's client starts from nothing (joined again) or is gone: forget what it was sent.
     forget(userId) {
       for (const f of flows.values()) f.sentTo.delete(userId);
     },
-    waitingMessage: (to, scene) => ({ to, type: "waiting", scene, list: waitingList(scene) }),
+    sendWaiting: (to, scene) => sendWaiting(to, scene, waitingList(scene)),
   };
 };

@@ -46,7 +46,7 @@ Disconnected characters stay where they stand in the 3D scene, marked "(disconne
 2. An attacked player is asked to roll: first to dodge, then, if hit, for their armor. At exactly 0 HP they are asked for the Broken roll on their screen, however they got there (also when the HP is changed in Foundry). With Omens left, each question also offers what an Omen can do there. There is no time limit.
 
    At 0 HP the player's character falls over and their view rises above the body, where a reaper only they can see watches them. With hit points again they get up. If the character dies, the reaper comes for them, the screen goes black and they are offered a new character or another one of theirs. What counts as down or dead, the words and what follows are in the game system's rules (Mörk Borg: `data/death.json`).
-3. The dice are rolled in Foundry by the system's rules, and show up in its chat and on the screen of everyone in the scene.
+3. The dice are rolled in Foundry by the system's rules, and show up in its chat and, with the dice themselves, on everyone's screen. **T** opens the dice log with every roll so far (the DM has it in the Combat window). The DM can hide rolls: **Players see new rolls** in the Combat window for all of them, **Hide roll** on the "Waiting for ..." line for one, **Hide from players** for a roll already made. Players then see only what comes of it, such as damage, and it is whispered in Foundry's chat.
 4. Everyone sees who the game waits for. The GM can call the attack off, or play a disconnected player's character (Play as) and answer for it.
 5. The 3D client animates the result. The DM can undo it in the Combat window.
 

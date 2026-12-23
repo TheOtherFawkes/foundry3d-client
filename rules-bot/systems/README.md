@@ -108,6 +108,20 @@ yourself. `names.attacker` and `names.target` are the names to show.
 returns the state like `attack`. `flow` gets the targets as `targets`:
 `[{ index, name, actor }]`.
 
+### The dice log
+
+Every roll in Foundry's chat goes to everyone's dice log with its dice, whoever made it
+(`foundry.js installRolls`). The core knows the dice and totals; the words come from the module:
+
+- A card the module posts itself: give the message its `rolls` and the flag `foundry3d.roll`
+  `{ what, vs, dr, good, result, notes: [], rolls: [{ label }] }`, all optional. `good` colours the
+  result (true, false or null). Rolls made without a card's `rolls` are added by the core.
+- `rollCard({ message, toText })`: the same object read from a card of the system's own, or null.
+- `foundry3dRolls.say(text, good)`: a line without dice, such as an Omen that is spent. A `shows`
+  entry that is in the log already has `logged: true`.
+- Hidden rolls: the core whispers the cards to the GMs. `flow` gets `hidden`: then leave numbers of
+  the hidden rolls out of what the next question says.
+
 ### Distances
 
 The game only measures: how far apart two characters are in a straight line, from middle to

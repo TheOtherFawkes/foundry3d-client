@@ -25,7 +25,7 @@ const LAYOUT := {
 	"target": {"ax": 0.5, "ay": 0.5, "px": 0.5, "py": 0.0, "x": 0.0, "y": 18.0},
 	"hint": {"ax": 0.5, "ay": 0.5, "px": 0.5, "py": 0.0, "x": 0.0, "y": 62.0},
 	"turns": {"ax": 0.5, "ay": 0.0, "px": 0.5, "py": 0.0, "x": 0.0, "y": 8.0},
-	"rolls": {"ax": 0.5, "ay": 0.0, "px": 0.5, "py": 0.0, "x": 0.0, "y": 104.0},
+	"rolls": {"ax": 1.0, "ay": 0.0, "px": 1.0, "py": 0.0, "x": -12.0, "y": 60.0},
 	"prompt": {"ax": 1.0, "ay": 1.0, "px": 1.0, "py": 1.0, "x": -18.0, "y": -84.0},
 	"messages": {"ax": 0.0, "ay": 1.0, "px": 0.0, "py": 1.0, "x": 18.0, "y": -76.0},
 	"party": {"ax": 0.0, "ay": 0.0, "px": 0.0, "py": 0.0, "x": 12.0, "y": 12.0},
@@ -38,7 +38,7 @@ const LAYOUT := {
 const NAMES := {
 	"health": ["Health", 104, 104], "resources": ["Resources", 90, 24], "held_left": ["Left hand", 150, 24], "held_right": ["Right hand", 190, 24],
 	"crosshair": ["Aim mark", 20, 30], "target": ["Target and distance", 260, 24], "hint": ["Use hint", 180, 24], "turns": ["Turn order", 460, 84],
-	"rolls": ["Rolls", 320, 60], "prompt": ["Your roll", 390, 200], "messages": ["Messages", 330, 90], "party": ["Your characters", 150, 90],
+	"rolls": ["New rolls", 320, 60], "prompt": ["Your roll", 390, 200], "messages": ["Messages", 330, 90], "party": ["Your characters", 150, 90],
 	"downloads": ["Downloads", 320, 60], "return_gm": ["Return to GM", 140, 30], "abilities": ["Ability tests", 150, 150], "keys": ["Keys", 320, 300]}
 const ALWAYS := ["prompt"]     # the game waits for its answer
 const DOT := 22

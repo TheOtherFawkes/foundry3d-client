@@ -3,15 +3,15 @@ extends CanvasLayer
 # the question with its choices, and nothing is rolled until one is picked. It
 # waits as long as it takes, covers only a corner, and the player can
 # go on looking around. Above it all: who the game waits for (the GM can make
-# the rolls for them, or call it off), and the latest rolls of everyone in the scene. Nothing here knows a game
+# the rolls for them, hide them, or call them off), and new rolls of the dice log with
+# their dice (roll_log.gd keeps them all). Nothing here knows a game
 # system: every text and choice comes from its rules (rules-bot/systems).
 
 const InputActions := preload("res://input_actions.gd")
 const KEYS := ["prompt_1", "prompt_2", "prompt_3", "prompt_4", "prompt_5", "prompt_6"]
 const FEED_SECONDS := 9.0
-const FEED_LINES := 6
-const GOOD := Color(0.75, 1, 0.75)
-const BAD := Color(1, 0.72, 0.68)
+const FEED_LINES := 4
+const RollLog := preload("res://roll_log.gd")
 
 var send: Callable            # set by main: sends a message to the rules bot
 var is_gm: Callable           # set by main: true for a Gamemaster user
@@ -19,7 +19,8 @@ var playing: Callable         # set by main: true while this screen plays a char
 
 var prompts: Array = []       # open questions, oldest first (usually one)
 var answered := {}            # "id step" of answers on their way: a second press does nothing
-var waiting: Array = []       # [{id, name, title, away, keep}] (keep: it can't be called off)
+var roll_log                  # set by main, before this is in the tree
+var waiting: Array = []       # [{id, name, title, text, hidden, away, keep}] (keep: it can't be called off)
 var waiting_scene := ""
 var top: VBoxContainer         # who is waited for, and the latest rolls
 var panel: PanelContainer      # the question
@@ -43,8 +44,15 @@ func _ready() -> void:
 	top.add_child(wait_box)
 	feed_box = VBoxContainer.new()
 	feed_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	feed_box.add_theme_constant_override("separation", 0)
+	feed_box.add_theme_constant_override("separation", 3)
 	top.add_child(feed_box)
+	roll_log.added.connect(func(e: Dictionary, fresh: bool):
+		if fresh:
+			_feed(e))
+	roll_log.removed.connect(func(id: String):
+		for c in feed_box.get_children():
+			if c.get_meta("id") == id:
+				c.queue_free())
 
 	panel = PanelContainer.new()
 	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -121,11 +129,6 @@ func on_message(msg: Dictionary) -> void:
 			waiting = msg["list"] if msg.get("list") is Array else []
 			waiting_scene = str(msg.get("scene", ""))
 			_show_waiting()
-		"rolls":
-			if msg.get("list") is Array:
-				for r in msg["list"]:
-					if r is Dictionary:
-						_feed(str(r.get("text", "")), bool(r.get("good", false)))
 
 
 # An answer the rules bot couldn't carry out: it may be tried again.
@@ -154,6 +157,8 @@ func _show() -> void:
 	text_label.text = str(p.get("text", ""))
 	text_label.visible = text_label.text != ""
 	note_label.text = str(p.get("note", ""))
+	if bool(p.get("hidden", false)):
+		note_label.text += ("\n" if note_label.text != "" else "") + "Only the GM sees this roll."
 	note_label.visible = note_label.text != ""
 	var i := 0
 	for c in p["choices"]:
@@ -197,17 +202,22 @@ func _show_waiting() -> void:
 		if not w is Dictionary:
 			continue
 		var row := HBoxContainer.new()
-		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.alignment = BoxContainer.ALIGNMENT_END if playing.call() else BoxContainer.ALIGNMENT_CENTER
 		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		wait_box.add_child(row)
 		var l := _label(row, 15, Color(1, 0.9, 0.5))
 		_outline(l)
 		l.text = "Waiting for %s%s" % [str(w.get("name", "?")), " (disconnected)" if bool(w.get("away", false)) else ""]
+		if str(w.get("title", "")) != "":
+			l.text += ": " + str(w["title"])
 		if is_gm.call():
-			l.text += ": " + str(w.get("title", ""))
 			var id := int(w.get("id", 0))
-			_gm_button(row, "Roll for them", "Makes this roll and all that follow from it (dodge, armor and so on), without spending anything. Everyone sees the results.",
+			_gm_button(row, "Roll for them", "Makes this roll and all that follow from it (dodge, armor and so on), without spending anything.",
 				{"type": "flow-roll", "id": id})
+			if bool(w.get("hidden", false)):
+				_gm_button(row, "Show roll", "The players don't see this roll. Press to let everyone see it, and those that follow from it.", {"type": "flow-hide", "id": id, "on": false})
+			else:
+				_gm_button(row, "Hide roll", "Only you see this roll and those that follow from it: dice, target number and result. The players still see what comes of it, such as damage.", {"type": "flow-hide", "id": id, "on": true})
 			if not bool(w.get("keep", false)):
 				_gm_button(row, "Call off", "Ends this attack or roll. Nothing more is rolled for it.", {"type": "flow-cancel", "id": id})
 	if is_gm.call() and waiting.size() > 1:
@@ -227,18 +237,29 @@ func _gm_button(row: Node, text: String, tip: String, msg: Dictionary) -> void:
 	row.add_child(b)
 
 
-func _feed(text: String, good: bool) -> void:
-	var l := _label(feed_box, 16, GOOD if good else BAD)
-	_outline(l)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.text = text
+# A new roll: its dice tumble for a moment, and it goes after a while.
+func _feed(e: Dictionary) -> void:
+	var p := PanelContainer.new()
+	p.set_meta("id", str(e["id"]))
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.size_flags_horizontal = Control.SIZE_SHRINK_END if playing.call() else Control.SIZE_SHRINK_CENTER
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.05, 0.05, 0.06, 0.6)
+	bg.set_corner_radius_all(4)
+	bg.set_content_margin_all(6)
+	p.add_theme_stylebox_override("panel", bg)
+	var row := RollLog.row(e, true, true)
+	for c in row.find_children("*", "Control", true, false):
+		c.mouse_filter = Control.MOUSE_FILTER_IGNORE  # it must not take clicks from the game
+	p.add_child(row)
+	feed_box.add_child(p)
 	while feed_box.get_child_count() > FEED_LINES:
 		var old := feed_box.get_child(0)
 		feed_box.remove_child(old)
 		old.queue_free()
-	var tw := l.create_tween()
-	tw.tween_property(l, "modulate:a", 0.0, 1.0).set_delay(FEED_SECONDS)
-	tw.tween_callback(l.queue_free)
+	var tw := p.create_tween()
+	tw.tween_property(p, "modulate:a", 0.0, 1.0).set_delay(FEED_SECONDS)
+	tw.tween_callback(p.queue_free)
 
 
 func _outline(l: Label) -> void:
