@@ -235,3 +235,8 @@ For the implementing instance. These briefs only find and check; no code was cha
 
 - **TweenFX** (MIT) and **Anima**: ready-made tweens for a node's own position, turn and scale. Ours have to blend with walking, turn into a lean or a squeeze on flat pictures, never go below the ground, and be the same data for objects and pictures; so `client/whole_moves.gd` is a table of curves. <https://godotengine.org/asset-library/asset/1842>
 - **FLX Tools**: squash and stretch for 2D nodes only. **JiggleBones**: needs bones.
+
+## Skies and landscape on the horizon (checked 2026-12-23)
+
+- Used: Godot's sky shaders and depth fog; ten "pure sky" panoramas by Poly Haven (CC0, <https://polyhaven.com/hdris>); "Seamless HD landscape in parts" by PWL (CC0, <https://opengameart.org/content/seamless-hd-landscape-in-parts>).
+- Godot's **ParallaxBackground / Parallax2D** are for 2D scenes only.

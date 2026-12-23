@@ -164,6 +164,17 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 - The game plays .ogg (Vorbis), .mp3 and .wav. Foundry's other formats (flac, m4a, aac, opus, webm, midi) stay silent in the game and are marked in the list: convert them.
 - A GM who also has Foundry open in a browser hears everything twice; turn the volume down there.
 
+## Sky, draw distance and horizon
+
+- **World window, Scene mode:** Sky (ten skies, your own pictures, or Dark for indoors), "Follow the time of day" with the hour, Draw distance, and what stands on the horizon: Trees, Hills, Mountains, Clouds and their height.
+- **Draw distance** is for players: things begin to fade a little before the middle and are gone at that many metres. The GM's view never fades. Any number can be typed.
+- **The horizon** is pictures far away. They shift a little as one walks and can't be reached. They don't show with the Dark sky.
+- **One object from far away** (a tower, a volcano): pick it and tick Always visible in Selection.
+- **Own sky:** Library > From my computer, then pick it in the Sky list ("My picture: ..."). A panorama twice as wide as high looks right; other pictures are stretched.
+- A new scene has the open sky; a dungeon or cave from the Generator has none until you pick one.
+- Fog in the scene hides the sky and the horizon as well, the thicker the more.
+- Far things look like flat shapes in the colour of the horizon instead of dissolving into the sky: that is graphics quality Low.
+
 ## Rain and snow
 
 - **World window, Scene mode:** Weather (Clear, Rain, Snow) with strength, wind and wind direction. It is saved with the scene.

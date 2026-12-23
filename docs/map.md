@@ -65,7 +65,7 @@ there. "Target" notes below say where a job moves a part.
 - `client/loot_window.gd`: what a body carries, with Take and Take all (E next to it). The bot's side is `rules-bot/bodies.js`.
 - `client/graves.gd`: the gravestones of the players' dead characters near the spawn point, their names and the line one reads up close. Who is dead comes from the bot (message `graves`); the places are worked out here. The GM's switch and Remove: World window in Play mode (`dm_builder.gd _grave_controls`).
 - `client/macro_editor.gd`: the macro editor (M).
-- `client/reach.gd`: the reach ring on the ground and the "3.2 squares. Too far" line (player: under the crosshair; GM: at the mouse while aiming).
+- `client/reach.gd`: the "3.2 squares. Too far" line (player: under the crosshair; GM: at the mouse while aiming) and the ring for how far an ability reaches (GM, only while aiming).
 - `client/roll_prompt.gd`: the roll window (a roll the player is asked for, choices on R F G H J K), the "Waiting for ..." lines with the GM's Roll for them, Hide roll and Call off buttons, and new rolls with their dice for a moment.
 - `client/roll_log.gd`: the dice log: keeps every roll this user may see, draws one (`row`, `Die`), the player's window (T), and the list in the GM's Combat window (`View`).
 - `client/death_scene.gd`: the player's own screen while their character is down: the view from above, the reaper, the black YOU DIED screen and its buttons. `client/reaper_model.gd` builds the reaper.
@@ -82,9 +82,10 @@ there. "Target" notes below say where a job moves a part.
   suspend()/resume() keep the GM view as it was while the GM plays a character.
 - `client/pathfind.gd`: the ways creatures walk (Godot's navigation). Orders are given
   in `dm_mode.gd` (`_order_move`, `_order_attack`), scripts ask through `main.gd` `_answer_route`.
+- `client/scene_sky.gd`: the sky, the players' draw distance and the landscape on the horizon.
 - `client/dm_builder.gd`: the structure tools and their settings, what Selection
   shows for several picked walls or wall sections and the one-side paint buttons, the World window
-  (sky, time of day, weather, fog), and the Select tool's selection set (copy, paste,
+  (sky, time of day, draw distance and horizon, weather, fog), and the Select tool's selection set (copy, paste,
   duplicate, turn, group).
 - `client/wall_controls.gd`: wall type, its own settings and the height: once for
   new walls (Tool settings), once for several picked walls (Selection).

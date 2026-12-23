@@ -2,7 +2,7 @@
 // looks on the player's screen whether it does what it says. Needs no Foundry:
 //   node tools/check_sky.js        (SHOTS=<folder>: in a window, with pictures; LOG=1: what they say)
 const path = require("path");
-const { shots, wait, check, until, clone, Doc, Actor, newId, newWorld, relay, files, server, startBot, startGame, problems } = require("./stand_in");
+const { shots, wait, check, until, clone, Doc, Actor, newId, newWorld, relay, files, root, server, startBot, startGame, problems } = require("./stand_in");
 
 const folders = new Set(["foundry3d-textures", "worlds/w/foundry3d-scenes"]);
 class FilePicker {
@@ -27,11 +27,14 @@ const scene = { format: 1, rooms: [{ p: [[-9, -7], [-3, -7], [-3, -1], [-9, -1]]
 files.set("hall.json", Buffer.from(JSON.stringify(scene)));
 files.set("worlds/w/foundry3d-scenes/hall.json", Buffer.from(JSON.stringify(scene)));
 
+// The host's own picture, no panorama and with an awkward shape.
+files.set("foundry3d-textures/Own sky.png", require("fs").readFileSync(path.join(root, "client/assets/textures/backdrops/Hills.png")));
+
 if (!process.env.LOG) console.warn = console.error = () => {};
 (async () => {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const games = {};
-  const enter = async (id, bot) => { game.users.get(id).active = true; (games[id] ??= await startGame(id, bot)).bot = bot; await games[id].ask({ join: 1 }); return games[id]; };
+  const enter = async (id, bot) => { game.users.get(id).active = true; (games[id] ??= await startGame(id, bot, id === "p1")).bot = bot; await games[id].ask({ join: 1 }); return games[id]; };
   let shown = 0;
   setInterval(() => { for (; shown < relay.length; shown++) for (const id of relay[shown].to) games[id]?.message(relay[shown].d); }, 10);
   newWorld("other");
@@ -72,6 +75,9 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await wait(400);
   await both("m.view.sky.get('t', '').ends_with('Day with clouds.jpg')", "an older scene with open land has the open sky");
   await until(() => mike.see(`${S}_held.size() == 5`), "the player has its pictures", 20);
+  const lib = "foundry3d-library/assets/textures/skies/Day with clouds.jpg";
+  check(files.has(lib) && files.get(lib).equals(require("fs").readFileSync(path.join(root, "client/assets/textures/skies/Day with clouds.jpg"))), "... from Foundry, in full size");
+  check(await mike.see(`load('res://textures.gd').library()['file:skies/Dusk.jpg']['path'].contains('library/')`), "... and none of its own");
   check(await gm.see(`${B}sky_list.text == 'Day with clouds'`), "the list says so");
   check(await mike.see(`${env}fog_enabled and ${env}fog_depth_end == 150.0`), "the player's view fades out at 150 m");
   check(await gm.see(`not ${env}fog_enabled`), "the GM's doesn't");
@@ -82,6 +88,8 @@ if (!process.env.LOG) console.warn = console.error = () => {};
     await both(`m.view.sky.get('t', '') == 'file:skies/${n}.jpg' and ${S}_held.has('file:skies/${n}.jpg')`, "sky " + n);
   }
   await picture("sunset");
+  await sky("My picture: Own sky");
+  await both(`m.view.sky.get('t', '') == 'file:Own sky.png' and ${S}_held.has('file:Own sky.png')`, "a picture of one's own");
   await sky("Dark (no sky, indoors)");
   await both(`m.view.sky['k'] == 'dark' and ${env}background_mode == Environment.BG_COLOR and not ${S}_veil.visible`, "Dark: no sky and nothing on the horizon");
   check(await gm.see(`not ${B}parts['horizon'].visible`), "... so its settings are hidden");

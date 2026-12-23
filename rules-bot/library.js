@@ -98,6 +98,7 @@ class Library {
     this.roots = findRoots();
     this.allowed = new Map(); // "lib/rel" -> file on this computer
     this.dirsMade = new Set();
+    this.whole = new Set(); // pictures that go all around the scene: never shrunk
     this.confirmed = new Set(); // keys seen on the server this run
     this.queue = Promise.resolve();
     let rec = {};
@@ -111,8 +112,9 @@ class Library {
       this.allowed.set(lib + "/index.json", path.join(root, "index.json"));
       for (const e of index.entries || []) {
         for (const rel of [e.path, ...(e.files || [])]) {
-          if (typeof rel !== "string" || rel.includes("..") || !/^[A-Za-z0-9_./-]{1,250}$/.test(rel)) continue;
+          if (typeof rel !== "string" || rel.includes("..") || !/^[A-Za-z0-9_./ -]{1,250}$/.test(rel)) continue;
           this.allowed.set(lib + "/" + rel, path.join(root, rel));
+          if (e.category === "sky" || e.category === "backdrop") this.whole.add(lib + "/" + rel);
         }
       }
     }
@@ -157,7 +159,7 @@ class Library {
   async bytesFor(key) {
     const file = this.allowed.get(key);
     const buf = fs.readFileSync(file);
-    if (PICTURE.test(file)) return shrinkPicture(buf, file);
+    if (PICTURE.test(file)) return this.whole.has(key) ? buf : shrinkPicture(buf, file);
     if (!file.toLowerCase().endsWith(".gltf")) return buf;
     const j = JSON.parse(buf.toString("utf8"));
     for (const b of j.buffers || []) {

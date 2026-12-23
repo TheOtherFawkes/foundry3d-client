@@ -269,7 +269,6 @@ func _picture(id: String) -> Texture2D:
 				r.erase("img")
 				_known[id] = r
 			fx.view.apply_sky()
-			fx.view.tex.texture_loaded.emit(id)
 		task[0] = WorkerThreadPool.add_task(func():
 			var r = _read(at[1])
 			if is_instance_valid(self):

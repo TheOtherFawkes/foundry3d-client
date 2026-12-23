@@ -669,7 +669,7 @@ Build order (set 2026-12-12; one step per build):
 
 - The core only measures: 3D distance in squares and `scene_view.blocks_line` (walls, shut doors, and floors between storeys, on a line 0.9 above both feet; windows and lower walls don't block). It is sent as `light {a, b, los, dist}` with every attack and ability, one per target.
 - The module decides (`range`, `attack`, `use` in `systems/morkborg/rules.js`; numbers and words in `data/ranges.json`: melee 1 square in a straight line, middle to middle, to a tenth; ranged 30, scrolls and feats no limit, `byName`, item flag `foundry3d.range`). A refused attack isn't used up. The client never refuses by itself.
-- `client/reach.gd`: ring and wording, for player and GM. Player: ring of the equipped weapon on the ground; under the crosshair the distance to whoever is aimed at (else the target) and whether the weapon reaches. GM: ring of the selected creature or the picked ability, distance at the mouse while aiming.
+- `client/reach.gd`: wording and ring. Player: under the crosshair the distance to whoever is aimed at (else the target) and whether the weapon reaches; **no ring** (the owner took it for a world border, "extremely annoying"). GM: only while aiming an ability, its ring and the distance at the mouse.
 - GM right-click attack: creatures that reach the player from where they stand attack from there, the others walk; one that shoots stops where it first can. One stopped on the way doesn't attack. Message `enemy-ranges {ids}` -> `enemy-ranges {list:[{id, range}]}`.
 
 ### Rolling for players, initiative prompts, who is in the fight (owner ask, built 2026-12-22, awaiting the owner's test)
@@ -906,3 +906,16 @@ Build order (set 2026-12-12; one step per build):
 - For one the GM is moving (`now`), `_rush` waits 2 ms; if that isn't enough, the stand-in shows (`_stand`: the picture thrown onto what the depth picture shows, same size, place and light, without the folds). Clicking keeps the one under the mouse with its cut (`keep`).
 - `built(sticker)` tells that a mesh is ready; nothing may count on `pieces` right after `add` or `redo`.
 - The cutting rules are unchanged: 320 stickers in a town and a cave came out the same to the last number.
+
+### Skies, draw distance, landscape on the horizon (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** "now that we have an infinite plane we need to build in paralax distance images. Trees, mountains, clouds, etc. These should be as simple as possible and obscured by the draw distance". Players only: the GM's view never fades.
+- `client/scene_sky.gd` (`view.fx.sky`): the sky, the veil (one sphere around the camera that lays sky and landscape over what is far, by the depth picture) and the landscape (four strips on rings around the spawn point, so near ones shift more). At low graphics quality things only fade into the colour of the horizon.
+- Skies are pictures (Library category "sky", CC0 panoramas from Poly Haven, or the host's own). Ambient light, sun and fade colour are read from the picture: no numbers per sky. With an hour, night and dusk pictures fade in and out around it: that is where a world clock can go in.
+- Draw distance = Godot's own fog in depth mode (`scene_fog.gd _set_haze`), together with the scene's fog if it has some; `haze()` is what other shaders ask. A new shader that draws far things without Godot's fog has to use it. The camera's far plane follows (`far_plane`).
+- Scene JSON `distance` {on, d, trees, hills, mountains, clouds, size}; props index 18 = always visible (its materials are drawn after the veil). No `distance` = an older scene: `sky_of` gives it the open sky if it says dark but has open land and no lighting of its own.
+- New scenes and towns start with the open sky, dungeons and caves from the Generator with none, unless the GM chose another sky.
+- Its shaders count in screen colours: give them colours as `source_color`, never linear numbers.
+- `rules-bot/library.js`: sky and landscape pictures aren't shrunk for players, and file names may have spaces (they were refused).
+- World window: each change of sky, hour and distance is one undo step (`dm._inspect_edit`).
+- Checks: `node tools/check_sky.js` (every control, on the GM's and on a bare player's screen: `startGame(.., true)` = a game without the asset library) and `godot --headless --path client res://tests/sky_check.tscn`; both take pictures with `SHOTS=<folder>`.
