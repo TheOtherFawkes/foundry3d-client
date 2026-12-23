@@ -539,10 +539,20 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 ### Running game on the loading screen (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - `client/grave_runner.gd`, one Control on main.gd's loading screen, for players and the GM. Our own runner (graveyard, stones, cats, ghosts), not a copy of Chrome's; pictures CC0 (`client/runner/CREDITS.md`), sounds the built-in ones.
-- Loading never waits for it: `_load_cancel` ends a run at once. It shows after 0.7 s and does nothing before Space.
+- Loading never waits for it: `_load_cancel` ends a run at once (see "Smooth loading"). It shows after 0.7 s and does nothing before Space.
 - Long frames count as 0.05 s at most, and after one it speeds up again gently. The Game menu pauses it.
 - `GraveRunner.keys_taken` stays true until its keys are let go after loading; walking and the GM's camera check it.
 - Best score: `user://runner.cfg`.
+
+### Smooth loading (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** the loading screen's game was "VERY stuttery": remove it or make it smooth. The cause: models, pictures and characters were read in the middle of a frame (stops of up to 10 s), and the unfinished scene was drawn behind the black screen.
+- `client/scene_warm.gd` reads what a scene (`run`) and its characters (`characters`) need on the WorkerThreadPool and works out big meshes there (`off`, `many`); the main thread only takes over what is done, 4 ms a frame. The results land in the usual caches, so whatever it leaves out is still read when it is needed, only with a stop. A new kind of thing that has to be read for a scene or a look needs its line there.
+- Work in the background may only read what it is given: no nodes in the tree, no caches without a lock (`models.gd _shared_lock`).
+- `rebuild_rooms(true)` = the sliced way of a load; edits still build at once. Every `await` in it is followed by a look at `_build_gen`. Soft edges wait in `soft_edges.gd _todo`, as after a brush stroke.
+- Characters are placed one after the other (`main.gd _place_by_and_by`), looks that come meanwhile too (`load_looks`).
+- 3D is off while the loading screen shows (`disable_3d`); the first picture of the finished scene comes just before it goes and is the one stop that is left.
+- Check: `godot --headless --path client res://tests/load_bench.tscn -- --scene=town --soft --people=30`: longest frames, and a fingerprint of all that was built, to compare with another version.
 
 ### Character editor camera (owner ask, built 2026-12-23, awaiting the owner's test)
 
