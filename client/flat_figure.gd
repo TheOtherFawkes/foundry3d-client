@@ -1,7 +1,7 @@
 extends Node3D
 # A character as one flat picture that always faces the viewer, like the figures in
-# Doom, in place of a 3D model. The picture is the avatar of its actor in Foundry
-# (the rules bot sends its address, "art" in a look), downloaded and kept like other
+# Doom, in place of a 3D model. The picture is one the look names ("pic", pictures.gd), else
+# the avatar of its actor in Foundry (the rules bot sends where it is), "art" in a look, downloaded and kept like other
 # files of the server. character_parts.gd builds it like any other model, in the same
 # units, facing +Z; how it walks, acts and falls comes from whole_moves.gd, as it has no skeleton.
 
@@ -27,24 +27,27 @@ var moves = null              # its character's whole_moves.gd (avatar.gd), or n
 
 # ---------------- The picture ----------------
 
-static func _key(path: String) -> String:
+static func key(path: String) -> String:
 	if path.contains("://"):
 		return "web/" + path
 	var clean := path.uri_decode().get_slice("?", 0).lstrip("/")
-	return "" if clean == "" or clean.contains("..") else "files/" + clean
+	if clean == "" or clean.contains(".."):
+		return ""
+	# (a picture of the Library: this computer may have it already)
+	return clean.trim_prefix(AssetCache.FOLDER + "/") if clean.begins_with(AssetCache.FOLDER + "/") else "files/" + clean
 
 
 # Whether the picture can be shown now. WAITING: it is being downloaded; characters
 # are built again when it is here (asset_cache.gd want_look).
 static func state(path: String) -> int:
-	var key := _key(path)
+	var file_key := key(path)
 	var ac = AssetCache.instance
-	if path == "" or key == "" or ac == null:
+	if path == "" or file_key == "" or ac == null:
 		return FAILED
-	var local: String = ac.local_path(key)
+	var local: String = ac.local_path(file_key)
 	if local == "":
 		return FAILED
-	var need: Array = ac.missing([key])
+	var need: Array = ac.missing([file_key])
 	if not need.is_empty() and ac.base_url != "":
 		ac.want_look(need)
 		return WAITING
@@ -57,13 +60,13 @@ static func state(path: String) -> int:
 	return FAILED if _pictures[local].is_empty() else READY
 
 
-static func _load(local: String) -> Dictionary:
-	var data := FileAccess.get_file_as_bytes(local)
+# The picture in a file, without its empty edges and no bigger than needed; null = can't be used.
+static func read(data: PackedByteArray, max_side := MAX_SIDE) -> Image:
 	var img := Image.new()
 	var err := ERR_FILE_UNRECOGNIZED
 	# By what is in the file: addresses often have a wrong ending, or none.
 	if data.size() < 12:
-		return {}
+		return null
 	if data[0] == 0x89 and data[1] == 0x50:
 		err = img.load_png_from_buffer(data)
 	elif data[0] == 0xFF and data[1] == 0xD8:
@@ -77,20 +80,27 @@ static func _load(local: String) -> Dictionary:
 		if err == OK and not img.is_empty() and maxi(img.get_width(), img.get_height()) < 512:
 			err = img.load_svg_from_buffer(data, 512.0 / maxi(img.get_width(), img.get_height()))
 	if err != OK or img.is_empty():
-		return {}
+		return null
 	if img.is_compressed() and img.decompress() != OK:
-		return {}
+		return null
 	img.convert(Image.FORMAT_RGBA8)
 	# Without its empty edges, so that the feet stand on the ground.
 	var used := img.get_used_rect()
 	if used.size.x < 1 or used.size.y < 1:
-		return {}
+		return null
 	if used.size != img.get_size():
 		img = img.get_region(used)
 	var side := maxi(img.get_width(), img.get_height())
-	if side > MAX_SIDE:
-		var k := float(MAX_SIDE) / side
+	if side > max_side:
+		var k := float(max_side) / side
 		img.resize(maxi(1, int(img.get_width() * k)), maxi(1, int(img.get_height() * k)), Image.INTERPOLATE_LANCZOS)
+	return img
+
+
+static func _load(local: String) -> Dictionary:
+	var img := read(FileAccess.get_file_as_bytes(local))
+	if img == null:
+		return {}
 	# What is see-through all over (a ghost) still shows: cut relative to its most solid part.
 	var solid := 0.0
 	var small: Image = img.duplicate()
@@ -110,7 +120,7 @@ static func build(path: String) -> Node3D:
 	f.set_meta("top", TOP)
 	var pic: Dictionary = {}
 	if path != "":
-		pic = _pictures.get(AssetCache.instance.local_path(_key(path)), {})
+		pic = _pictures.get(AssetCache.instance.local_path(key(path)), {})
 	if pic.is_empty():
 		return f
 	f.aspect = pic["aspect"]

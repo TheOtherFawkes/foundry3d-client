@@ -636,12 +636,13 @@ async function saveEyes({ eyes }) {
 // Pictures and sounds the DM picked on their own computer (asset-chunk in
 // bot.js): saved in foundry3d-textures/ or foundry3d-sounds/, served to everyone.
 async function saveAsset({ folder, name, base64, mime }) {
-  if (!["foundry3d-textures", "foundry3d-sounds"].includes(folder)) throw new Error("Bad folder.");
+  if (!/^foundry3d-(textures|sounds|pictures\/[A-Za-z0-9]{1,32})$/.test(folder)) throw new Error("Bad folder.");
   if (!/^[\w .()-]{1,80}\.(png|jpe?g|webp|ogg|mp3|wav)$/i.test(name) || name.includes("..")) throw new Error("Bad file name.");
   const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
   try {
     await FP.browse("data", folder);
   } catch {
+    if (folder.includes("/")) await FP.createDirectory("data", folder.split("/")[0]).catch(() => {});
     await FP.createDirectory("data", folder).catch(() => {});
   }
   const bin = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
@@ -649,6 +650,52 @@ async function saveAsset({ folder, name, base64, mime }) {
   const r = await FP.upload("data", folder, file, {}, { notify: false });
   if (!r?.path) throw new Error("Foundry refused to save the file" + (r?.message ? ": " + r.message : "."));
   return folder + "/" + name;
+}
+
+// Pictures for flat characters (client/pictures.gd): [{ p: path, n: name, d: 1 for a folder }].
+// source "uploads": this user's (all: everybody's, their own first), "actors": what the
+// world's actors and their tokens look like, "folder": what is in dir.
+async function listPictures({ source, dir, user, all }) {
+  const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+  const plain = (p) => {
+    try {
+      return decodeURIComponent(String(p));
+    } catch {
+      return String(p); // (a name with a % of its own)
+    }
+  };
+  const named = (p) => {
+    const path = plain(p);
+    return { p: path, n: path.split("/").pop() };
+  };
+  const short = (e) => ({ p: e.p, n: e.n.replace(/\.\w+$/, "") });
+  const byName = (a, b) => a.n.localeCompare(b.n, undefined, { numeric: true });
+  if (source === "folder") {
+    const r = await FP.browse("data", dir);
+    return [...(r?.dirs || []).map((d) => ({ ...named(d), d: 1 })).sort(byName), ...(r?.files || []).map(named).map(short).sort(byName)];
+  }
+  if (source === "actors") {
+    const out = new Map();
+    for (const a of game.actors) {
+      for (const img of [a.img, a.prototypeToken?.texture?.src]) {
+        if (typeof img === "string" && img && !img.includes("*") && !out.has(img)) out.set(img, { p: plain(img), n: a.name });
+      }
+    }
+    return [...out.values()].sort(byName);
+  }
+  const root = "foundry3d-pictures";
+  const whose = [user];
+  if (all) {
+    const r = await FP.browse("data", root).catch(() => null); // (no folder yet)
+    for (const d of r?.dirs || []) if (named(d).n !== user) whose.push(named(d).n);
+  }
+  const out = [];
+  for (const id of whose) {
+    const r = await FP.browse("data", root + "/" + id).catch(() => null);
+    const who = id === user ? "" : " (" + (game.users.get(id)?.name || "?") + ")";
+    out.push(...(r?.files || []).map(named).map((e) => ({ p: e.p, n: e.n.replace(/(-[0-9a-f]{8})?\.\w+$/, "") + who })).sort(byName));
+  }
+  return out;
 }
 
 // One asset library file (library.js) into the shared folder foundry3d-library/
@@ -2169,6 +2216,7 @@ module.exports = {
   ownedCreatures,
   enemyScene,
   saveAsset,
+  listPictures,
   importApply,
   syncScene,
   enemyPlace,

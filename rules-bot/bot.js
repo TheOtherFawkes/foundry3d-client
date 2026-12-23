@@ -858,7 +858,8 @@ function cleanLook(look) {
   out.face = small(look.face, 80, true);
   // An imported, auto-rigged model (client/custom_models.gd): file id = 16 hex digits.
   if (typeof look.model === "string" && /^[0-9a-f]{16}$/.test(look.model)) out.model = look.model;
-  if (look.flat) out.flat = 1; // one flat picture, its actor's avatar (client/flat_figure.gd)
+  if (look.flat) out.flat = 1; // one flat picture (client/flat_figure.gd): pic, else its actor's avatar
+  if (isPicture(look.pic)) out.pic = look.pic;
   if (isObjectKind(look.obj)) out.obj = look.obj; // an object instead of a body
   // How a body without a skeleton stands and gets along (client/character_parts.gd clean checks the values).
   for (const k of ["turn", "tip", "lift"]) if (Number(look[k])) out[k] = Math.round(clamp(look[k], -360, 360) * 100) / 100;
@@ -870,6 +871,9 @@ function cleanLook(look) {
   out.height = Number.isFinite(Number(look.height)) ? Math.round(Number(look.height)) : 50;
   return out;
 }
+
+// A picture in Foundry's data folder (client/character_parts.gd is_picture).
+const isPicture = (p) => typeof p === "string" && p.length <= 400 && !/\.\.|[:\u0000-\u001f]/.test(p) && /\.(png|jpe?g|webp|bmp|svg)$/i.test(p);
 
 // A character's look as the clients get it, with where its Foundry avatar is.
 const lookOf = (userId, s) => ({ userId, look: s.look || null, art: s.art || "" });
@@ -3327,35 +3331,52 @@ async function handle(from, msg) {
       }
       case "asset-chunk": {
         // A picture or sound from the DM's computer, in 30 KB pieces, saved in
-        // Foundry's data folder (foundry3d-textures/ or foundry3d-sounds/).
-        requireDm(from);
-        const s = dms.get(from); // the DM's own entry holds the upload in progress
+        // Foundry's data folder (foundry3d-textures/ or foundry3d-sounds/). Or a picture for
+        // a flat character, from anybody, in a folder of their own (client/pictures.gd).
+        const picture = msg.kind === "picture";
+        if (!picture) requireDm(from);
+        const s = dms.get(from) || sessions.get(from); // holds the upload in progress
+        if (!s) throw new Error("Join first.");
+        const slot = picture ? "pictureUpload" : "assetUpload";
         const name = String(msg.name || "");
         const ext = name.split(".").pop().toLowerCase();
         const type = ASSET_TYPES[ext];
-        if (!type || type.kind !== msg.kind || !/^[\w .()-]{1,80}$/.test(name) || name.includes(".."))
+        if (!type || (picture ? ext !== "png" : type.kind !== msg.kind) || !/^[\w .()-]{1,80}$/.test(name) || name.includes(".."))
           throw new Error("That file can't be used (pictures: png, jpg, webp; sounds: ogg, mp3, wav).");
         const total = Math.round(Number(msg.total));
         const index = Math.round(Number(msg.index));
         if (!(total >= 1 && total <= Math.ceil(MAX_ASSET_BYTES / 30000) && index >= 0 && index < total)) throw new Error("That file is too big (256 MB at most).");
-        if (index === 0) s.assetUpload = { id: String(msg.uploadId || ""), name, total, parts: [], bytes: 0 };
-        const up = s.assetUpload;
+        if (index === 0) s[slot] = { id: String(msg.uploadId || ""), name, total, parts: [], bytes: 0 };
+        const up = s[slot];
         if (!up || up.id !== String(msg.uploadId || "") || up.name !== name || index !== up.parts.length) {
-          s.assetUpload = null;
+          s[slot] = null;
           throw new Error("Part of the file got lost. Try again.");
         }
         const part = Buffer.from(String(msg.data || ""), "base64");
         up.bytes += part.length;
-        if (up.bytes > MAX_ASSET_BYTES) { s.assetUpload = null; throw new Error("That file is too big (256 MB at most)."); }
+        if (up.bytes > MAX_ASSET_BYTES) { s[slot] = null; throw new Error("That file is too big (256 MB at most)."); }
         up.parts.push(part);
         if (up.parts.length < up.total) break;
-        s.assetUpload = null;
+        s[slot] = null;
         const buffer = Buffer.concat(up.parts);
         if (!type.ok(buffer)) throw new Error(`That file isn't really a .${ext} file.`);
-        const folder = type.kind === "texture" ? "foundry3d-textures" : "foundry3d-sounds";
+        const folder = picture ? "foundry3d-pictures/" + from : type.kind === "texture" ? "foundry3d-textures" : "foundry3d-sounds";
         const where = await foundryLong(F.saveAsset, { folder, name, base64: buffer.toString("base64"), mime: type.mime }, 300000);
-        console.log(`The DM saved ${where} (${Math.round(buffer.length / 1024)} KB)`);
-        send({ to: from, type: "asset-saved", kind: type.kind, name, path: where });
+        console.log(`${picture ? s.character?.name || "The GM" : "The DM"} saved ${where} (${Math.round(buffer.length / 1024)} KB)`);
+        send({ to: from, type: "asset-saved", kind: msg.kind, name, path: where });
+        break;
+      }
+      case "pictures-list": {
+        // Pictures to choose from for a flat character: one's own uploads; for a GM everybody's,
+        // those of Foundry's actors, or a folder of Foundry's files.
+        const gm = dms.has(from);
+        if (!gm && !sessions.has(from)) throw new Error("Join first.");
+        const source = gm && ["actors", "folder"].includes(msg.source) ? msg.source : "uploads";
+        const dir = source === "folder" ? String(msg.dir || "").replace(/^\/+/, "") : "";
+        if (dir.includes("..")) throw new Error("Bad folder.");
+        const list = (await foundry(F.listPictures, { source, dir, user: from, all: gm })).filter((e) => e.d || isPicture(e.p));
+        const parts = Bodies.parts(list, MAX_MESSAGE);
+        parts.forEach((part, i) => send({ to: from, type: "pictures", source, dir, list: part, first: i === 0, last: i === parts.length - 1 }));
         break;
       }
       case "import-chunk": {

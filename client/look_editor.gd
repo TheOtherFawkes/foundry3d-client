@@ -10,6 +10,7 @@ extends CanvasLayer
 
 const Parts := preload("res://character_parts.gd")
 const Modular := preload("res://modular_chars.gd")
+const AssetUpload := preload("res://asset_upload.gd")
 const Face := preload("res://face_builder.gd")
 const AutoRigRef := preload("res://auto_rig.gd")
 const EyePicker := preload("res://eye_picker.gd")
@@ -81,7 +82,7 @@ func _ready() -> void:
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	panel.position = Vector2(12, 12)
 	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0.1, 0.1, 0.12)
+	bg.bg_color = Color(0.17, 0.17, 0.2)
 	bg.set_corner_radius_all(4)
 	panel.add_theme_stylebox_override("panel", bg)
 	add_child(panel)
@@ -97,7 +98,7 @@ func _ready() -> void:
 	kinds = LookKind.new()
 	kinds.changed.connect(_on_kind)
 	box.add_child(kinds)
-	flat_note = _label(box, "The character's avatar in Foundry. Change the avatar there and it changes here. A picture with a see-through background looks best.")
+	flat_note = _label(box, "You can also drop a picture on this window. The avatar in Foundry stays as it is.")
 	flat_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	flat_note.custom_minimum_size = Vector2(380, 0)
 	var outer := box
@@ -229,6 +230,7 @@ func is_open() -> bool:
 
 func open(current: Dictionary, picture := "") -> void:
 	art = picture
+	kinds.avatar = art
 	look = Parts.clean(current)
 	saved_look = look.duplicate(true)
 	_body_fit = {}
@@ -237,8 +239,6 @@ func open(current: Dictionary, picture := "") -> void:
 	status.text = HANDS
 	_fill()
 	panel.visible = true
-	tabs.custom_minimum_size.y = clampf(get_viewport().get_visible_rect().size.y - 310.0, 160.0, 495.0)  # Save stays on small screens
-	panel.reset_size.call_deferred()
 	if panels != null:
 		panel.position = panel.position.max(Vector2(panels.margins["left"] + 6, panels.margins["top"] + 6))  # clear of the GM's bars
 		panels.set_wanted("player.look", true)  # else a drag (ui_panels _refresh) hides it again
@@ -254,7 +254,8 @@ func close() -> void:
 # The Foundry avatar of whom we dress became known, or changed.
 func set_art(path: String) -> void:
 	art = path
-	if look.has("flat") and str(look.get("art", "")) != path:
+	kinds.avatar = path
+	if look.has("flat") and not look.has("pic") and str(look.get("art", "")) != path:
 		look["art"] = path
 		changed.emit(look.duplicate(true))
 
@@ -319,6 +320,10 @@ func _on_kind() -> void:
 			_leave_object()
 			look["flat"] = 1
 			look["art"] = art
+			look.erase("pic")
+			if kinds.picture != "":
+				look["pic"] = kinds.picture
+				look["art"] = kinds.picture
 		LookKind.MODEL:
 			_leave_object()
 			look.erase("flat")
@@ -365,6 +370,9 @@ func _show_kind() -> void:
 	var figure: bool = kinds.kind == LookKind.MODEL
 	var flat: bool = kinds.kind == LookKind.FLAT
 	flat_note.visible = flat
+	# Save stays on small screens.
+	tabs.custom_minimum_size.y = clampf(get_viewport().get_visible_rect().size.y - (365.0 if flat else 310.0), 160.0, 495.0)
+	panel.reset_size.call_deferred()
 	var now := tabs.current_tab
 	tabs.set_tab_hidden(0, not figure)
 	tabs.set_tab_hidden(1, not figure)
@@ -719,8 +727,12 @@ func _build_import(box: VBoxContainer) -> void:
 	import_dialog.file_selected.connect(_start_import)
 	add_child(import_dialog)
 	get_window().files_dropped.connect(func(files: PackedStringArray):
-		if is_open() and not files.is_empty() and AutoRigRef.can_load(files[0]):
-			_start_import(files[0]))
+		if not is_open() or files.is_empty():
+			return
+		if AutoRigRef.can_load(files[0]):
+			_start_import(files[0])
+		elif files[0].get_extension().to_lower() in AssetUpload.PICTURES:
+			kinds.upload(files[0]))
 
 
 # An imported model goes on the classic rig: keep the model, the hand items and
@@ -787,7 +799,7 @@ func _fill() -> void:
 	_build_rows()
 	var base_id := str(look.get("base", ""))
 	kinds.show_choice(LookKind.FLAT if look.has("flat") else LookKind.OBJECT if look.has("obj") else LookKind.MODEL,
-			str(look.get("obj", kinds.object)))
+			str(look.get("obj", kinds.object)), str(look.get("pic", "")))
 	base_list.select(0)
 	for i in base_list.item_count:
 		if str(base_list.get_item_metadata(i)) == base_id:

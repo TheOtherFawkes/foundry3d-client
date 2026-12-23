@@ -820,3 +820,12 @@ Build order (set 2026-12-12; one step per build):
 - Messages: GM `act {scene, who:[{userId} or {id}], act, keep}` ("" = stop); bot `act {.., s}` to all, kept ones as `ac` in `positions`. Scripts `ACT` (`parseAct`), also in macros for one's own character.
 - Imported models may be 256 MB instead of 8, like other uploads.
 - Check: `godot --headless --path client res://tests/moves_check.tscn`.
+
+### Own pictures for flat characters (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** players need a way to upload and select their 2D images without the GM having to log in to Foundry. Nothing for the GM to approve; the avatar in Foundry is left alone.
+- Look key `pic` = a path in Foundry's data folder; missing = the avatar. `character_parts.gd clean` turns it into `art`, which is all that `flat_figure.gd` reads. `foundry3d-library/...` = a picture of the Library, taken from this computer if it is there.
+- `client/pictures.gd` (`Pictures.instance`) sends and lists, `picture_picker.gd` is the window, both reached through `look_kind.gd`, so the character editor, the Creature tool and New creature have the same. Pictures are trimmed, shrunk to 1024 and sent as PNG with the uploader of textures (`asset_upload.gd`, kind "picture").
+- They lie in `foundry3d-pictures/<Foundry user id>/`; the folder is the list, no other record. Foundry can't delete files, so there is no Remove.
+- Messages: `asset-chunk` with kind "picture" from anybody; `pictures-list {source: uploads|actors|folder, dir}` -> `pictures {source, dir, list:[{p, n, d}], first, last}`. Players only ever get their own uploads.
+- The character editor is on a layer above the GM's bars and opens clear of them: the tool strip used to take the clicks on Save.

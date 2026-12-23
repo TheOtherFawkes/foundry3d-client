@@ -20,6 +20,7 @@ const UiPanels := preload("res://ui_panels.gd")
 const Sounds := preload("res://sounds.gd")
 const MixPlayer := preload("res://mix_player.gd")
 const LookEditor := preload("res://look_editor.gd")
+const Pictures := preload("res://pictures.gd")
 const LookCamera := preload("res://look_camera.gd")
 const MacroEditor := preload("res://macro_editor.gd")
 const SheetImport := preload("res://sheet_import.gd")
@@ -93,6 +94,7 @@ var say_timer := 0.0
 # Character looks (character_parts.gd): saved on the actor in Foundry, sent to all.
 var looks := {}                # user id -> look (or {} for "not chosen yet")
 var my_look := {}              # our own saved look ({} = the default from our name)
+var pictures: Pictures             # own pictures for flat characters
 var look_editor: LookEditor    # V opens it
 var preview: Avatar            # our character, shown while the editor is open
 var look_camera: LookCamera    # circles whoever is being dressed
@@ -355,6 +357,10 @@ func _ready() -> void:
 	models.send = _send
 	models.link = link
 	add_child(models)
+	pictures = Pictures.new()
+	pictures.send = _send
+	add_child(pictures)
+	pictures.uploader.link = link
 	look_editor = LookEditor.new()
 	look_editor.panels = panels
 	look_editor.models = models
@@ -923,6 +929,8 @@ func _leave_game(message: String) -> void:
 	load_accept.clear()
 	joined = false
 	is_dm = false
+	pictures.gm = false
+	pictures.reset()
 	possessing = false
 	possess_id = ""
 	possess_enemy = false
@@ -1244,6 +1252,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			if str(msg.get("role", "")) == "dm":
 				# A Gamemaster user: no character or token, just the DM layer.
 				is_dm = true
+				pictures.gm = true
 				joined = true
 				viewed_sent = ""
 				token.visible = false
@@ -1438,10 +1447,14 @@ func _on_module_message(msg: Dictionary) -> void:
 					dm.stats_changed()
 		"enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result",\
 				"texture-list", "asset-saved", "music-list", "music-changed", "music-added":
-			if is_dm and str(msg.get("for", "")) == "sheet":
+			if str(msg.get("kind", "")) == "picture":
+				pictures.uploader.on_saved(msg)
+			elif is_dm and str(msg.get("for", "")) == "sheet":
 				sheet.edit.on_found(msg)
 			elif is_dm:
 				dm.on_message(msg)
+		"pictures":
+			pictures.listed.emit(msg)
 		"macro-list", "macro-checked":
 			if joined and _playing():
 				macro_editor.on_message(msg)
@@ -1611,6 +1624,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				dm.uploader.on_error()
 			if joined:
 				models.on_error()
+				pictures.on_error(text)
 				if is_dm and look_editor.is_open():
 					look_editor.set_status(text)
 			if joined and _playing():
@@ -2852,10 +2866,10 @@ func _on_enemy_looks(list) -> void:
 				enemy_looks.erase(id)
 
 
-# A look as avatar.gd takes it: a flat character's picture is its Foundry avatar.
+# A look as avatar.gd takes it: a flat character's picture is its Foundry avatar, unless it names another.
 func _with_art(look: Dictionary, art: String) -> Dictionary:
 	if look.get("flat"):
-		look["art"] = art
+		look["art"] = look.get("pic", art)
 	return look
 
 
@@ -2885,7 +2899,7 @@ func _npc_look(id: String) -> Dictionary:
 
 
 # What a look from the editor means for one of those being dressed: as a flat picture
-# each has its own avatar, and keeps its own 3D parts for later.
+# without one chosen each has its own avatar, and keeps its own 3D parts for later.
 func _npc_version(id: String, l: Dictionary) -> Dictionary:
 	if not l.has("flat"):
 		return l
@@ -2893,11 +2907,11 @@ func _npc_version(id: String, l: Dictionary) -> Dictionary:
 	if id != npc_edit[0]:
 		out = Avatar.Parts.clean(_npc_look(id))
 		out.erase("obj")
-		for k in ["flat", "size", "width", "height", "lift", "walk"]:
+		out.erase("pic")
+		for k in ["flat", "pic", "size", "width", "height", "lift", "walk"]:
 			if l.has(k):
 				out[k] = l[k]
-	out["art"] = str(arts.get(id, ""))
-	return out
+	return _with_art(out, str(arts.get(id, "")))
 
 
 func _save_npc_look(l: Dictionary) -> void:

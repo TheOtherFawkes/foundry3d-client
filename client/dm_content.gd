@@ -166,7 +166,7 @@ static func fill_models(list: OptionButton, kinds: LookKind, row: Control) -> vo
 static func chosen(list: OptionButton, kinds: LookKind) -> String:
 	match kinds.kind:
 		LookKind.FLAT:
-			return "flat"
+			return "flat" if kinds.picture == "" else "flat:" + kinds.picture
 		LookKind.OBJECT:
 			return kinds.object
 	return str(list.get_item_metadata(maxi(list.selected, 0)))
@@ -174,6 +174,10 @@ static func chosen(list: OptionButton, kinds: LookKind) -> String:
 
 # The model as enemy-place takes it: an object comes with the look it was made to fit with.
 static func with_model(entry: Dictionary, model: String) -> Dictionary:
+	if model.begins_with("flat:"):  # a picture of its own instead of the avatar
+		entry["model"] = "flat"
+		entry["look"] = {"v": 1, "flat": 1, "pic": model.substr(5)}
+		return entry
 	if model != "":
 		entry["model"] = model
 	if Avatar.ObjectFigure.is_object(model) and not Avatar.MODEL_CHOICES.has(model):

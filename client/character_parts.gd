@@ -259,10 +259,12 @@ static func clean(look) -> Dictionary:
 	var model := str(look.get("model", ""))
 	if CustomModels.is_valid_id(model):
 		out["model"] = model
+	if is_picture(look.get("pic")):
+		out["pic"] = look["pic"]
 	if look.get("flat"):
-		# One flat picture instead of the parts; art = where it is (from the rules bot).
+		# One flat picture instead of the parts; art = where it is: pic, else what the rules bot says.
 		out["flat"] = 1
-		out["art"] = str(look.get("art", ""))
+		out["art"] = str(out.get("pic", look.get("art", "")))
 	elif ObjectFigure.is_object(look.get("obj")):
 		out["obj"] = look["obj"]
 	for k in ["turn", "tip", "lift"]:
@@ -274,6 +276,12 @@ static func clean(look) -> Dictionary:
 	out["width"] = maxf(float(look.get("width", 1.0)) if _is_num(look.get("width")) else 1.0, 0.01)
 	out["height"] = roundi(float(look.get("height", 50))) if _is_num(look.get("height")) else 50
 	return out
+
+
+# A picture in Foundry's data folder (pictures.gd); rules-bot/bot.js isPicture.
+static func is_picture(path) -> bool:
+	return path is String and path.length() <= 400 and not path.contains("..") and not path.contains(":") \
+			and path.get_extension().to_lower() in ["png", "jpg", "jpeg", "webp", "bmp", "svg"]
 
 
 static func _is_num(v) -> bool:
