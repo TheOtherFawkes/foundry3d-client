@@ -122,6 +122,10 @@ func _set_up(tool: String) -> void:
 
 
 func _drags() -> void:
+	if only == "room":
+		await _drag("drag room", [], [{"t": "room", "i": 0}])
+		await _drag("drag room mid", [], [{"t": "room", "i": v.rooms.size() / 2}])
+		return
 	var jobs := {"drag one": 1, "drag 100": 100, "drag 1000": 1000}
 	for job in jobs:
 		if only == "" or only == "drag":
