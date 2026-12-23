@@ -46,7 +46,7 @@ static var ACTIONS := [
 	{"id": "cancel", "mode": "global", "keys": [[KEY_ESCAPE, 0]], "label": "cancel or close, one step at a time",
 		"labels": {"gm_scene": "cancel, then back to Select, then deselect, then close a menu",
 			"gm_play": "cancel, then back to Select, then deselect, then close a menu",
-			"player": "close the top window, else the Game menu"}},
+			"player": "close the top window, then clear your target, then the Game menu"}},
 	{"id": "quality", "mode": "global", "keys": [[KEY_F2, 0]], "label": "graphics quality (low, medium, high)"},
 	{"id": "mode_switch", "mode": "gm", "keys": [[KEY_TAB, 0]], "label": "Scene / Play mode"},
 	{"id": "pan_forward", "mode": "gm", "pos": true, "keys": [[KEY_W, 0], [KEY_UP, 0]], "group": "pan", "label": "move the camera", "name": "camera forward"},
@@ -137,7 +137,8 @@ const MOUSE := {
 		"Click a player: pick (for Play as, Give to player)   Drag an enemy: put it somewhere",
 		"Right click the ground: move there   Right click a player: attack"],
 	"player": ["Mouse: look around",
-		"Click an enemy: make it your target (aim with the centre mark), then use the sheet or hotbar"],
+		"Click an enemy: make it your target (aim with the centre mark), then use the sheet or hotbar",
+		"Shift+click: more targets   Click on nothing: clear the target"],
 }
 
 static var _done := false

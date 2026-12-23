@@ -169,7 +169,8 @@ name field.
 - Esc does the first of these that applies, then stops:
   1. Close the top open window (Edit HUD, look editor, Characters, character
      sheet, macro editor, sheet import).
-  2. Open the Game menu, which frees the cursor.
+  2. Clear the target. (A left click on nothing does the same.)
+  3. Open the Game menu, which frees the cursor.
 - The screen stays empty but for the pieces of `client/hud.gd`: nothing docks
   there, windows open only when the player asks. Everything that shows all the
   time is such a piece, so the player can move, resize and hide it (Edit HUD).
@@ -205,7 +206,7 @@ window managers take Alt.
 | Key | Action |
 |---|---|
 | F1 | Help / keys overlay |
-| Esc | GM: cancel, then Select, then deselect, then close popup. Player: close window, then Game menu |
+| Esc | GM: cancel, then Select, then deselect, then close popup. Player: close window, then clear the target, then Game menu |
 | Ctrl+Z / Ctrl+Y, Ctrl+Shift+Z | Undo / Redo (Scene mode only; disabled in Play mode, D6) |
 | F2 | Cycle graphics quality (also in Settings) |
 | Ctrl+Enter | In a box of several lines: press its panel's main button (Enter adds a line) |

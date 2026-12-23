@@ -1649,6 +1649,7 @@ func _update_others(players: Array) -> void:
 			view.fx.set_carried("p:" + id, null, null)
 			(others[id]["node"] as Node3D).queue_free()
 			others.erase(id)
+			_drop_gone_targets()
 
 
 # A recorded path from another player: add its samples to their replay queue.
@@ -2627,6 +2628,7 @@ func _update_enemies(list: Array) -> void:
 			view.fx.set_carried("e:" + id, null, null)
 			(enemies[id]["node"] as Node3D).queue_free()
 			enemies.erase(id)
+			_drop_gone_targets()
 
 
 # ---------------- NPC / enemy looks ----------------
@@ -2940,6 +2942,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			hud.editor.close()
 			get_viewport().set_input_as_handled()
 			return
+		if event.is_action_pressed("cancel") and not my_targets.is_empty() and not death.active():
+			_clear_targets()
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("cancel"):
 			settings.open_menu()  # nothing else to close: the Game menu (frees the mouse)
 			get_viewport().set_input_as_handled()
@@ -2990,6 +2996,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				_try_attack("")
 			else:
 				_pick_target(key, event.shift_pressed)
+			get_viewport().set_input_as_handled()
+		elif not my_targets.is_empty() and not event.shift_pressed and not roll_prompt.panel.visible and not death.active():
+			# A click on nothing lets the target go. (Not while a roll is asked for: that was
+			# a miss of its buttons; nor with Shift: that was a miss while adding one.)
+			_clear_targets()
 			get_viewport().set_input_as_handled()
 
 
@@ -3118,7 +3129,20 @@ func _pick_target(key: String, add: bool) -> void:
 		my_targets = [] if had and my_targets.size() == 1 else [key]
 	_label_targets()
 	var names := _target_names()
-	roll_label.text = "No target." if names == "" else "Target: " + names
+	roll_label.text = "No target." if names == "" else "Target: %s. %s or a click on nothing clears it." % [names, InputActions.key_text("cancel")]
+
+
+# Esc or a click on nothing: no target any more. What is already under way (an attack, a roll) goes on.
+func _clear_targets() -> void:
+	my_targets.clear()
+	_label_targets()
+	reach_left = 0.0  # the distance under the crosshair goes at once
+	roll_label.text = "No target."
+
+
+# A target that left the scene is no target any more.
+func _drop_gone_targets() -> void:
+	my_targets = my_targets.filter(func(k): return _target_entry(k) != null)
 
 
 func _label_targets() -> void:
