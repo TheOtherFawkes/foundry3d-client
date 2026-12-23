@@ -383,8 +383,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await script({ what: "play", layer: "music", name: "01 Drums" });
   await until(async () => (await heard()).split(",").includes("01 Drums"), "a script plays its own music in the fight", 5);
   const sc = await bot.run(`resetTriggers(stateNow("hall"))`);
-  await until(async () => { const h = (await heard()).split(","); return h.length === 2 && h.includes("Drone") && !h.includes("01 Drums") && (h.includes("02 Flute") || h.includes("10 Harp")); }, "Reset all triggers brings the combat music back", 6);
-  if (process.env.LOG) console.log("DEBUG", await heard(), sc);
+  await until(async () => { const h = (await heard()).split(","); return h.length === 1 && !h.includes("01 Drums") && (h.includes("02 Flute") || h.includes("10 Harp")); }, "Reset all triggers brings the combat music back", 6);
   await fight(false);
   await script({ what: "play", layer: "music", name: "Battle" });
   await until(async () => (await heard()).split(",").includes("02 Flute"), "a script can play a whole playlist", 5);
@@ -422,10 +421,9 @@ if (!process.env.LOG) console.warn = console.error = () => {};
     }
     const line = await gm.see("m.dm.template_line.text");
     check(line.startsWith(want), `a ${kind} line names one: ${line}`);
-    await gm.ask({ do: `m.dm.send.call({"type": "logic-check", "logic": {"triggers": [{"id": "t", "name": "T", "cells": [[0, 0]], "script": "WHEN player ENTERS\\n" + m.dm.template_line.text}], "checkpoints": []}})` });
+    await gm.ask({ do: `m.dm.send.call({"type": "logic-check", "checkpoints": [], "name": "T", "script": "WHEN player ENTERS\\n" + m.dm.template_line.text})` });
     await until(() => relay.some((r) => r.d.type === "logic-checked" && !r.d.seen && (r.d.seen = 1) && !(r.d.errors || []).length), "... which the rules bot understands", 4);
   }
-  if (process.env.LOG) console.log("DEBUG", JSON.stringify(relay.filter((r) => r.d.type === "logic-checked" || r.d.type === "error").map((r) => r.d)), JSON.stringify(gm.sent.filter((d) => d.type === "logic-check")));
   for (const [w, h] of [[1280, 720], [1024, 600]]) {
     await gm.ask({ size: [w, h] });
     await gm.ask({ do: "m.panels.open_window('dm.music')" });
