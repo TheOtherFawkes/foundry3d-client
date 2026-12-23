@@ -43,6 +43,7 @@ var near: MeshInstance3D
 var line: MeshInstance3D
 var tags := Node3D.new()
 var drawn := ""               # which route the line shows
+var picked: Array = []        # whom the controls show
 var waiting := {}             # changes not sent yet: setting -> value
 var timer := Timer.new()
 
@@ -419,6 +420,10 @@ func input(event: InputEvent) -> bool:
 # Every frame.
 func update_marks() -> void:
 	var id: String = dm.selected_id
+	if picked != [id, dm.selection]:
+		_send_waiting()
+		picked = [id, dm.selection.duplicate()]
+		refresh()
 	marks.visible = not dm.edit_mode and dm.enemies.has(id) and dm.selection.has(id)
 	if drawing and (not marks.visible or _ids() != starts.keys()):
 		stop_drawing()  # others were picked
@@ -450,6 +455,7 @@ func _draw_route(points: Array, closed: bool, through: bool, key: String) -> voi
 		return
 	for i in points.size():
 		var l: Label3D = dm._tag(str(i + 1), points[i] + Vector3(0, 0.35, 0), ROUTE_COLOR)
+		l.pixel_size = 0.02
 		tags.add_child(l)
 	if points.size() < 2:
 		return

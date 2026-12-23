@@ -4873,7 +4873,7 @@ async function resetTriggers(sc) {
   const did = [];
   const count = (n, one, many) => n && did.push(n === 1 ? "1 " + one : n + " " + many);
   sc.logic = { ...sc.logic }; // running scripts notice and stop (runBlock)
-  stopMovers(sc);
+  await stopMovers(sc);
   for (const t of sc.logic.triggers) {
     for (const k of [...usesRunning]) if (k.startsWith(t.id + "|")) usesRunning.delete(k);
   }
@@ -5368,7 +5368,7 @@ async function askRoutes(sc, list) {
 function stopMovers(sc) {
   sc.moverGen++;
   sc.movers.clear();
-  behave.reset(sc);
+  return behave.reset(sc);
 }
 
 function propMoveList(sc) {

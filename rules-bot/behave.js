@@ -242,15 +242,18 @@ module.exports = (on) => {
     b.walk = b.job = b.arrive = b.back = null;
     b.fleeing = false;
     b.next = 0;
-    b.at = { x: at.x, z: at.z, y: at.y || 0 };
+    b.at = b.putAt = { x: at.x, z: at.z, y: at.y || 0 };
+    b.puts = (b.puts || 0) + 1;
   }
 
   // The scene starts anew: only what the creatures have of their own goes on.
   function reset(sc) {
+    const sent = [...sc.beings.values()].filter((b) => b.script || b.flee || b.back);
     for (const b of sc.beings.values()) {
       Object.assign(b, { script: null, flee: null, held: false, job: null, arrive: null, back: null, fleeing: false, next: 0, i: -1, why: "" });
     }
     sc.near.clear();
+    return halt(sc, sent).catch(() => {});
   }
 
   // Everybody stops where they are, for a fight (`ready` = the fight is on, or isn't after all).
@@ -440,7 +443,7 @@ module.exports = (on) => {
         if (!a.flee) b.arrive = { what: a.what, pause: Math.max(0.5, a.pause) };
         continue;
       }
-      off.push({ a, b, job, path, from: r.start });
+      off.push({ a, b, job, path, from: r.start, puts: b.puts });
     }
     if (!off.length) return;
     let gone = [];
@@ -453,10 +456,11 @@ module.exports = (on) => {
       for (const { b, job } of off) if (b.job === job) { b.job = null; b.next = Date.now() + 1000; }
       throw e;
     }
-    for (const { a, b, job, path, from } of off) {
+    for (const { a, b, job, path, from, puts } of off) {
       if (gone.includes(b.id)) { sc.beings.delete(b.id); continue; }
       if (b.job !== job) { // stopped while Foundry was writing: it stays where it is seen
-        if (!b.walk) on.write([{ id: b.id, x: b.at.x, z: b.at.z, y: b.at.y, rot: b.rot }]).catch(() => {});
+        const p = b.puts !== puts ? b.putAt : { x: from[0], z: from[1], y: from[2] || 0 };
+        if (!b.walk) on.write([{ id: b.id, ...p, rot: b.rot }]).catch(() => {});
         continue;
       }
       b.job = null;

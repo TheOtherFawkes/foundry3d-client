@@ -1518,6 +1518,8 @@ func _on_module_message(msg: Dictionary) -> void:
 						heights.append(float(q[2]) if q.size() > 2 and (q[2] is float or q[2] is int) else 0.0)
 				en["path"] = path
 				en["path_y"] = heights
+				if not path.is_empty():
+					en["target"] = path[-1]  # (a short way ends before the next "positions")
 				en["leg"] = (en["node"] as Node3D).position
 				en["speed"] = maxf(float(msg.get("speed", ENEMY_SPEED)), 0.01)
 		"route-get":

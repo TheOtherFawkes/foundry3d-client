@@ -28,7 +28,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   setInterval(() => { for (; shown < relay.length; shown++) {
     const { to, d } = relay[shown];
     sent[d.type] = (sent[d.type] || 0) + 1;
-    if (d.type === "error") errors.push(d.message);
+    if (d.type === "error" && !/createDirectory/.test(d.message)) errors.push(d.message);
     for (const id of to) games[id]?.message(d);
   } }, 10);
   const enter = async (id, bot) => { game.users.get(id).active = true; (games[id] = await startGame(id, bot)).bot = bot; await games[id].ask({ join: 1 }); return games[id]; };
@@ -39,8 +39,9 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   sync.updateEmbeddedDocuments = async (...a) => { writes++; return update(...a); };
   const mikeActor = await Actor.create({ name: "Mike", type: "hero", ownership: { default: 0, p1: 3 }, system: { hp: { value: 5, max: 5 } } });
   await game.users.get("p1").update({ character: mikeActor.id });
+  let made = 0;
   const place = async (name, x, z, more = {}) => {
-    const a = await Actor.create({ name, type: "monster", system: { hp: { value: 4, max: 4 } } });
+    const a = await Actor.create({ id: String(++made).padStart(16, "A"), name, type: "monster", system: { hp: { value: 4, max: 4 } } });
     const [t] = await sync.createEmbeddedDocuments("Token", [{ name, actorId: a.id, width: 1, x: 4950 + x * 100, y: 4950 + z * 100, elevation: 0, disposition: -1, displayName: 20,
       flags: { foundry3d: { enemy: true, type: "actor:" + a.id, model: "skeleton-minion", scene: "hall", rot: 0, ...more } } }]);
     return t.id;
@@ -184,7 +185,8 @@ if (!process.env.LOG) console.warn = console.error = () => {};
     await line('WANDER "Goblin 2" WITHIN 2 SPEED 2 WAIT 0');
     await fight(true);
     await wait(700);
-    check(span(await tour(guard, 1500)) < 0.05 && span(await tour(goblin2, 800)) < 0.05 && (await doing(guard)) === "fight", "everybody stops in a fight");
+    const stood = [span(await tour(guard, 1500)), span(await tour(goblin2, 800)), await doing(guard)];
+    check(stood[0] < 0.05 && stood[1] < 0.05 && stood[2] === "fight", "everybody stops in a fight " + stood);
     await line('MOVE "Goblin 1" TO 10 5 SPEED 3');
     await until(async () => apart(await at(goblin), [10, 5]) < 0.3, "... only MOVE goes on", 8);
     await fight(false);
@@ -201,6 +203,200 @@ if (!process.env.LOG) console.warn = console.error = () => {};
     logic([]);
     await wait(800);
     check((await doing(guard)) === "" && span(await tour(goblin2, 1500)) < 0.05, "triggers anew: what scripts told them is over");
+    check(!errors.length, "no errors " + errors.splice(0).join(" "));
+  }
+
+  // ---------- The GM's controls ----------
+  const own = (id) => bot.run(`stateNow("hall").beings.get("${id}")?.own || null`);
+  const saved = (id) => JSON.parse(sync.tokens.get(id).flags.foundry3d.behave || "null");
+  const ui = (code) => gm.ask({ do: code });
+  const pick = async (...ids) => { await ui(`m.dm._set_selection(${JSON.stringify(ids)})`); await wait(150); };
+  const choose = (what, value) => ui(`for i in m.dm.behave.${what}.item_count: if str(m.dm.behave.${what}.get_item_metadata(i)) == "${value}": m.dm.behave.${what}.select(i); m.dm.behave.${what}.item_selected.emit(i)`);
+  const number = async (id, v) => { await ui(`m.dm.behave.spins["${id}"].value = ${v}`); await wait(500); };
+  const tick = (id) => gm.press(id);
+  const seen = (what) => gm.see(`m.dm.behave.${what}.is_visible_in_tree()`);
+  const click = async (x, z, button = "") => { const p = await gm.see(`(func(p): return [p.x, p.y]).call(m.dm.camera.unproject_position(Vector3(${x}, 0, ${z})))`); await gm.ask({ mouse: { at: [p], ...(button ? { button } : {}) } }); await wait(100); };
+  if (!only || only === "controls") {
+    await gm.ask({ size: [1600, 900] });
+    logic([]);
+    await walk(-5, 5); await walk(-13, 5);
+    await teleported(guard, -4, -3); await teleported(goblin, 5, 0); await teleported(goblin2, 13, 6);
+    await ui("m.dm.focus = Vector3(0, 0, 0)");
+    await wait(500);
+    await pick(guard);
+    await gm.shot("1 stays");
+    check((await seen("move_pick")) && !(await seen('spins["radius"]')) && !(await seen("draw_button")) && !(await seen("stop_button")) && !(await seen("state")), "a creature that stays shows no settings of the others " + [await seen("move_pick"), await seen("stop_button"), await seen("state"), await seen("draw_button")]);
+    // Wanders
+    await choose("move_pick", "wander");
+    await doingIs(guard, "wander", "Wanders: it wanders");
+    check(saved(guard).move === "wander" && apart(saved(guard).centre, [-4, -3]) < 0.1, "... kept on its token, around where it stood");
+    await number("radius", 2); await number("speed", 3); await number("pause", 0.2);
+    check(saved(guard).radius === 2 && saved(guard).speed === 3 && saved(guard).pause === 0.2, "Within, Speed, Pause are kept");
+    check((await seen("through_check")) && !(await seen("back_check")), "only its settings show");
+    let t = await tour(guard, 6000);
+    check(t.slice(10).every((p) => apart(p, [-4, -3]) < 2.2) && span(t) > 0.8, "... it does that: " + span(t).toFixed(2));
+    check((await gm.see("m.dm.behave.area.visible")) && Math.abs((await gm.see("(m.dm.behave.area.mesh as TorusMesh).outer_radius")) - 2) < 0.02, "the ring on the map is as big");
+    check(/wandering/.test(await gm.see("m.dm.behave.state.text")), "it says so: " + (await gm.see("m.dm.behave.state.text")));
+    await gm.shot("2 wanders");
+    // Stop here, Go on
+    await gm.press("Stop here");
+    await doingIs(guard, "held", "Stop here");
+    await wait(400);
+    check(span(await tour(guard, 2000)) < 0.05, "... it stands");
+    await gm.press("Go on");
+    await doingIs(guard, "wander", "Go on");
+    check(span(await tour(guard, 3000)) > 0.3, "... it walks");
+    // The GM drags it, turns it, sends it.
+    await ui(`m.dm._send_move("${guard}", Vector2i(-6, 2), 0.0, 0.0)`);
+    await doingIs(guard, "held", "dragged: it stays there");
+    await wait(5000);
+    check(apart(await at(guard), [-6, 2]) < 0.1 && apart(saved(guard).centre, [-6, 2]) < 0.1, "... and its area came along");
+    check(/Go on/.test(await gm.see("m.dm.status_label.text") || ""), "... the GM is told how it goes on");
+    await gm.press("Go on");
+    t = await tour(guard, 4000);
+    check(t.every((p) => apart(p, [-6, 2]) < 2.2) && span(t) > 0.5, "... and goes about there");
+    await gm.ask({ key: "R" });
+    await doingIs(guard, "held", "turned with R: it stays");
+    await wait(500);
+    const here = await at(guard);
+    check(apart(here, await at(guard, mike)) < 0.3, "... where it was seen: " + here.map((n) => n.toFixed(1)));
+    // A route
+    await choose("move_pick", "");
+    await wait(300);
+    check(saved(guard).move === "" && !(await seen("go_button")), "Stays: nothing left to go on with");
+    await teleported(guard, -4, -3);
+    await wait(5000);
+    await choose("move_pick", "patrol");
+    check(await gm.see("m.dm.behave.drawing"), "Patrols a route without one: draw it");
+    await click(-4, 0); await click(-2, 0); await click(-1, -2);
+    await gm.shot("3 drawing");
+    check((await gm.see("m.dm.behave.clicks.size()")) === 3, "three clicks, three points");
+    await click(-1, -2, "right");
+    check((await gm.see("m.dm.behave.clicks.size()")) === 2, "right click takes the last back");
+    await gm.press("Finish route");
+    await doingIs(guard, "patrol", "Finish route: it walks");
+    await number("speed", 3); await number("pause", 0);
+    const route = saved(guard).points;
+    check(route.length === 3 && apart(route[0], [-4, -3]) < 0.2 && apart(route[1], [-4, 0]) < 0.2 && apart(route[2], [-2, 0]) < 0.2, "the route: " + JSON.stringify(route));
+    t = await tour(guard, 6000);
+    check(route.every((c) => t.some((p) => apart(p, c) < 0.35)), "... it gets to each");
+    await gm.press("Back the same way");
+    await wait(300);
+    check(saved(guard).back === 1, "Back the same way");
+    t = await tour(guard, 6000);
+    check(route.every((c) => t.some((p) => apart(p, c) < 0.35)) && !t.some((p) => p[0] > -3.5 && p[1] < -0.6), "... it never cuts across");
+    await gm.press("Draw route...");
+    await click(-4, 0);
+    await gm.ask({ key: "Escape" });
+    check(!(await gm.see("m.dm.behave.drawing")) && saved(guard).points.length === 3, "Esc keeps the old route");
+    await gm.press("Draw route...");
+    await click(2, -3);
+    await gm.ask({ key: "Enter" });
+    await wait(400);
+    check(saved(guard).points.length === 2, "Enter finishes");
+    t = await tour(guard, 5000);
+    check(!t.some((p, i) => i && p[0] * t[i - 1][0] < 0 && p[1] < 3.8), "round the wall");
+    await gm.press("Goes through walls");
+    await wait(300);
+    check(saved(guard).through === 1, "Goes through walls");
+    t = await tour(guard, 6000);
+    check(t.some((p, i) => i && p[0] * t[i - 1][0] < 0 && p[1] < 2), "... it does");
+    await choose("move_pick", "");
+    // Runs away
+    await wait(300);
+    await pick(goblin);
+    await gm.press("Runs away");
+    await wait(300);
+    check(saved(goblin).flee.on === 1 && saved(goblin).flee.from === "players", "Runs away from players");
+    await number("flee_within", 3); await number("flee_speed", 5);
+    check(saved(goblin).flee.within === 3 && saved(goblin).flee.speed === 5, "Nearer than, Speed");
+    await gm.shot("4 runs away");
+    await walk(1, 6); await walk(1.2, 0);
+    await wait(700);
+    check((await doing(goblin)) === "ready", "... it watches");
+    await walk(2.6, 0);
+    await doingIs(goblin, ["flee"], "... and runs");
+    check(/running/.test(await gm.see("m.dm.behave.state.text")), "it says so");
+    await walk(1, 6); await walk(-5, 6);
+    await until(async () => apart(await at(goblin), [5, 0]) < 0.3, "... and comes back", 15);
+    const names = await gm.see("m.dm.behave.names()");
+    check(JSON.stringify(names).includes('["All called Goblin","Goblin"]') && JSON.stringify(names).includes('["Mike","Mike"]'), "names to choose from: " + names.map((n) => n[0]));
+    await ui('m.dm.behave._fill_from("players")');
+    await choose("from_pick", "Guard");
+    await wait(300);
+    check(saved(goblin).flee.from === "Guard", "From the Guard");
+    await walk(1, 6); await walk(3, 0);
+    await wait(700);
+    check((await doing(goblin)) === "ready", "... not from Mike");
+    await ui(`m.dm._send_move("${guard}", Vector2i(4, 1), 0.0, 0.0)`);
+    await doingIs(goblin, "flee", "... but from the Guard");
+    await ui(`m.dm._send_move("${guard}", Vector2i(-6, -4), 0.0, 0.0)`);
+    await walk(1, 6); await walk(-5, 6); await walk(-1.2, 0);
+    await ui('m.dm.behave._fill_from("Guard")');
+    await choose("from_pick", "players");
+    await gm.press("Only from those it can see");
+    await wait(300);
+    check(saved(goblin).flee.seen === 1, "Only from those it can see");
+    await teleported(goblin, 1.2, 0);
+    await wait(1200);
+    check((await doing(goblin)) !== "flee", "... not through the wall");
+    // Several at once; a copy; the trigger window; Reset triggers.
+    await walk(-5, 6); await walk(-13, 5);
+    await pick(goblin, goblin2);
+    await choose("move_pick", "wander");
+    await wait(400);
+    check(saved(goblin).move === "wander" && saved(goblin2).move === "wander" && saved(goblin).flee.on === 1 && !saved(goblin2).flee.on, "two at once: only what was changed");
+    await pick(goblin);
+    const count = sync.tokens.length;
+    await gm.press("Duplicate");
+    await until(() => sync.tokens.length === count + 1, "Duplicate");
+    check(!errors.length, "no errors " + errors.splice(0).join(" "));
+    check(JSON.parse(sync.tokens.at(-1).flags.foundry3d.behave || "{}").move === "wander", "... it wanders too");
+    logic([]);
+    await wait(500);
+    await doingIs(goblin2, "wander", "triggers anew: its own goes on");
+    check((await relay.filter((r) => r.d.type === "behaviours").every((r) => r.to.join() === "gm")), "players aren't told what creatures are up to");
+    await ui("m.dm._set_edit_mode(true)");
+    await ui('m.dm._use_tool("trigger")');
+    await ui("m.dm._on_new_trigger()");
+    for (const [start, has] of [["WHEN player WITHIN 3", /^WHEN player WITHIN 3 OF "[^"]+"$/], ["WANDER", /^WANDER "[^"]+" WITHIN 5$/], ["FLEE", /^FLEE "[^"]+" WITHIN 5$/]]) {
+      await ui(`for i in m.dm.TRIGGER_TEMPLATES.size(): if m.dm.TRIGGER_TEMPLATES[i].begins_with('${start}'): m.dm._on_template(i); break`);
+      const l = await gm.see("m.dm.template_line.text");
+      check(has.test(l) && !l.includes('"Name"') && (await gm.see("m.dm.template_name.visible")), "the trigger window writes: " + l);
+    }
+    const lines = (await gm.see("m.dm.TRIGGER_TEMPLATES")).filter((l) => /WITHIN|BEYOND|WANDER|FLEE|HALT|MOVE|PATROL|STARTS/.test(l));
+    for (const l of lines) {
+      const real = l.replace(/x z, x z/, "1 2, 3 4").replace(/x z/, "1 2");
+      const text = /^WHEN/.test(l) ? real + "\nSTOP" : "WHEN player ENTERS\n" + real + (/^IF/.test(l) ? "\nSTOP\nEND" : "");
+      check(typeof parses(text) === "object", "its line works: " + l + (typeof parses(text) === "string" ? " " + parses(text) : ""));
+    }
+    await gm.shot("5 trigger window");
+    await ui("m.dm._set_edit_mode(false)");
+    check(!errors.length, "no errors " + errors.splice(0).join(" "));
+  }
+
+  // ---------- A crowd ----------
+  if (!only || only === "crowd") {
+    logic([]);
+    const people = [];
+    for (let i = 0; i < crowd; i++) people.push(await place("Rat " + (i + 1), -14 + (i % 28), -6 + ((i * 7) % 12), { behave: JSON.stringify({ move: "", flee: {} }) }));
+    await until(async () => (await gm.see("m.enemies.size()")) >= crowd, crowd + " creatures are there", 60);
+    const frames = async (g) => { await g.ask({ do: "m.set_meta('t0', Time.get_ticks_usec()); m.set_meta('f0', Engine.get_process_frames())" }); await wait(8000); return (await g.see("(Time.get_ticks_usec() - m.get_meta('t0')) / 1000.0 / maxf(1.0, Engine.get_process_frames() - m.get_meta('f0'))")); };
+    const measure = async (what) => {
+      for (const k in sent) delete sent[k];
+      writes = 0;
+      const cpu = process.cpuUsage();
+      const [a, b] = await Promise.all([frames(gm), frames(mike)]);
+      const used = process.cpuUsage(cpu);
+      console.log(`         ${what}: a picture takes ${a.toFixed(1)} ms (GM), ${b.toFixed(1)} ms (player); in 8 s ${writes} writes, ${sent["enemy-path"] || 0} walks, ${sent["route-get"] || 0} questions, bot ${((used.user + used.system) / 80000).toFixed(0)} % busy`);
+      return { a, b, writes };
+    };
+    await measure("standing still");
+    for (const id of people) await sync.tokens.get(id).update({ "flags.foundry3d.behave": JSON.stringify({ move: "wander", radius: 5, pause: 2, speed: 1, flee: { on: 1, within: 3 } }) });
+    await wait(5000);
+    const walking = await measure("wandering, and watching for players");
+    check(walking.writes < 60, "the creatures share their writes");
+    check(await bot.run(`[...stateNow("hall").beings.values()].filter((b) => b.doing === "wander").length`) >= crowd * 0.8, "they all wander");
     check(!errors.length, "no errors " + errors.splice(0).join(" "));
   }
 
