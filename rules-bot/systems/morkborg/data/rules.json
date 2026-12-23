@@ -3,6 +3,7 @@
   "defendDR": 12,
   "unarmedDie": "1d2",
   "creatureAttackDie": "1d4",
+  "creatureAbilities": true,
   "powerDR": 12,
   "powerFailDie": "1d2",
   "individualInitiative": "1d20 + @abilities.agility.value",

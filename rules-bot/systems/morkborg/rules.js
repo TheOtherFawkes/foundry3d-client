@@ -66,8 +66,14 @@ module.exports = (data) => {
     return parts.length > 1 ? parts : [text];
   }
 
-  // What they attack with, as plain data. itemId "" = bare hands or a creature's own attack ("#1" its second one).
+  // [[id, name]]: its attacks from that text, which may be empty when it has a weapon.
+  const ownAttacks = (actor) => creatureAttacks(actor).map((text, i) => ["#" + i, text || t("MB.Attack")])
+    .filter(([, name], i) => i || plainText(actor.system?.attack) || !actor.items.contents.some((o) => o.type === "weapon"));
+  const heldBy = (actor, type) => actor.items.contents.find((i) => i.type === type && i.system?.equipped);
+  // What they attack with, as plain data. itemId "" = bare hands; for a creature the weapon it holds, else its own
+  // attack ("#0", "#1" its second one).
   function weaponOf(actor, itemId) {
+    if (!itemId && !isCharacter(actor)) itemId = heldBy(actor, "weapon")?.id || "";
     const own = !itemId || itemId[0] === "#";
     if (own && !isCharacter(actor)) {
       const text = creatureAttacks(actor)[Number(String(itemId || "#0").slice(1))] ?? "";
@@ -137,12 +143,19 @@ module.exports = (data) => {
     note: isCharacter(x[who]) ? `${t("MB.Omens")}: ${omensOf(x[who])}` : "",
   });
 
+  // A creature doesn't roll against a character, so its abilities change the DR of the character's roll:
+  // a strong one is harder to dodge, a quick one harder to hit (data/rules.json "creatureAbilities").
+  function byAbility(mods, actor, ability, name) {
+    const n = isCharacter(actor) || !data.rules.creatureAbilities ? 0 : Number(actor.system?.abilities?.[ability]?.value) || 0;
+    if (n) mods.push([`${name}, ${t("MB.Ability" + ability[0].toUpperCase() + ability.slice(1))}`, n]);
+  }
   // A d20 test: what is added, the DR and where it comes from.
   function hitTest(x) {
     const { s, attacker } = x;
     const mods = [];
     const ability = s.w.ranged ? "presence" : "strength";
     if (!s.w.ranged && attacker.isEncumbered?.()) mods.push([t("MB.Encumbered"), 2]);
+    byAbility(mods, x.target, "agility", x.names.target);
     return test(x, attacker, "hit", ability, data.rules.attackDR, mods, s.light.attack);
   }
   function dodgeTest(x) {
@@ -152,6 +165,7 @@ module.exports = (data) => {
     const n = Number(CONFIG.MB.armorTiers[parseInt(armor?.system?.tier?.max)]?.defenseModifier) || 0;
     if (n) mods.push([armor.name, n]);
     if (target.isEncumbered?.()) mods.push([t("MB.Encumbered"), 2]);
+    byAbility(mods, x.attacker, x.s.w.ranged ? "presence" : "strength", x.names.attacker);
     return test(x, target, "dodge", "agility", data.rules.defendDR, mods, x.s.light.enemyAttack);
   }
   function test({ s }, actor, name, ability, base, mods, light) {
@@ -160,8 +174,8 @@ module.exports = (data) => {
     if (s.far?.dr && name !== "power") mods.push([s.far.text, s.far.dr]);
     if (less) mods.push([t("MB.Omens"), -less]);
     const dr = Math.max(1, mods.reduce((sum, m) => sum + m[1], Number(base)));
-    const plain = !isCharacter(actor); // creatures have no abilities
-    const value = plain ? 0 : Number(actor.system?.abilities?.[ability]?.value ?? 0);
+    const value = Number(actor.system?.abilities?.[ability]?.value ?? 0);
+    const plain = !isCharacter(actor) && !value; // most creatures have no abilities
     const abbrev = t("MB.Ability" + ability[0].toUpperCase() + ability.slice(1) + "Abbrev");
     return {
       dr, formula: plain ? "d20" : `d20+@abilities.${ability}.value`,
@@ -332,8 +346,9 @@ module.exports = (data) => {
     async armorAsk(x, c) {
       const { s, target } = x;
       if (!isCharacter(target)) {
-        // Creature armor is free text such as "-d2": only its die.
-        const die = /\d*d\d+/i.exec(String(target.system?.armor || ""))?.[0];
+        // The armor it wears, else its own: free text such as "-d2", only its die. A shield counts with both.
+        const worn = armorOf(target), own = /\d*d\d+/i.exec(String(target.system?.armor || ""))?.[0] || "";
+        const die = target.equippedArmor?.() ? worn.die : target.equippedShield?.() ? (own || "0") + "+1" : own;
         if (die) {
           const roll = await evaluate(die);
           s.armor = roll.total;
@@ -681,7 +696,9 @@ module.exports = (data) => {
       if (shield) out.held.left.unshift({ text: shield.name });
       const attack = (id, label) => out.hotkeys.push({ label, action: { kind: "attack", itemId: id } });
       if (!isCharacter(actor)) {
-        creatureAttacks(actor).forEach((text, i) => attack(i ? "#" + i : "", text || name));
+        for (const i of mine("weapon")) if (i === weapon) attack(i.id, i.name);
+        ownAttacks(actor).forEach(([id, text]) => attack(id, text));
+        for (const i of mine("weapon")) if (i !== weapon) attack(i.id, i.name);
         return out;
       }
       attack(weapon?.id || "", name);
@@ -703,7 +720,7 @@ module.exports = (data) => {
     abilities({ actor }) {
       const list = [];
       const items = (type) => actor.items.contents.filter((i) => i.type === type);
-      if (!isCharacter(actor)) creatureAttacks(actor).forEach((text, i) => list.push({ id: "attack:#" + i, name: text || t("MB.Attack"), group: "Attacks" }));
+      if (!isCharacter(actor)) ownAttacks(actor).forEach(([id, name]) => list.push({ id: "attack:" + id, name, group: "Attacks" }));
       for (const i of items("weapon")) list.push({ id: "attack:" + i.id, name: i.name, hint: String(i.system?.damageDie || ""), group: "Attacks" });
       if (isCharacter(actor)) list.push({ id: "attack:", name: "Fists", hint: data.rules.unarmedDie, group: "Attacks" });
       for (const i of items("feat")) list.push({ id: "use:" + i.id, name: i.name, hint: plainText(i.system?.description), group: "Abilities", many: true });
@@ -718,6 +735,74 @@ module.exports = (data) => {
       }
       return list;
     },
+
+    // What the GM's editor shows of an actor or item, in this order (README, "Editing"). Everything else
+    // the document holds follows by itself.
+    fields({ doc }) {
+      const out = [];
+      const add = (path, label, more = {}) => out.push({ path: "system." + path, label, ...more });
+      const of = (list) => Object.entries(list).map(([k, v]) => [k, t(v?.key || v)]);
+      if (doc.documentName === "Item") {
+        const { type } = doc;
+        const range = () => out.push({ path: "flags.foundry3d.range", label: "Reach (squares)", kind: "number", hint: "How far it reaches in the game. Empty = the usual distance." });
+        if (["weapon", "armor", "shield"].includes(type)) {
+          add("equipped", type === "weapon" ? "Held" : "Worn", { kind: "bool", quick: true, hint: "Only what is held or worn counts in a fight." });
+        }
+        if (type === "weapon") {
+          add("damageDie", "Damage die", { hint: "Such as d6 or 2d4+1." });
+          add("weaponType", "Melee or ranged", { choices: of(CONFIG.MB.weaponTypes) });
+          range();
+          add("critOn", "Crit on", { kind: "number", hint: "This number or higher on the d20 is a crit." });
+          add("fumbleOn", "Fumble on", { kind: "number", hint: "This number or lower on the d20 is a fumble." });
+          add("handed", "Hands", { choices: of(CONFIG.MB.handed).map(([k, name]) => [Number(k), name]) });
+          add("usesAmmo", "Uses ammo", { kind: "bool" });
+          const ammo = doc.parent?.items?.contents.filter((i) => i.type === "ammo") || [];
+          add("ammoId", "Ammo", { choices: [["", "None"], ...ammo.map((i) => [i.id, i.name])] });
+        }
+        if (type === "armor") {
+          const tiers = of(CONFIG.MB.armorTiers).map(([k, name]) => [Number(k), `${name} (-${CONFIG.MB.armorTiers[k].damageReductionDie})`]);
+          add("tier.value", "Armor now", { choices: tiers, hint: "What it takes off the damage." });
+          add("tier.max", "Armor at its best", { choices: tiers, hint: "Heavier armor also makes dodging harder." });
+        }
+        if (type === "feat") {
+          add("rollLabel", "Button text");
+          add("rollFormula", "Roll", { hint: "Dice it rolls when used, such as d6 or d4+@abilities.presence.value." });
+          add("rollMacro", "Macro", { hint: "Name of a Foundry macro it runs instead." });
+        }
+        if (type === "scroll") add("scrollType", "Kind of scroll", { choices: of(CONFIG.MB.scrollTypes) });
+        if (type === "feat" || type === "scroll" || type === "misc") range();
+        if (type !== "feat" && type !== "class") add("quantity", "Quantity", { kind: "number", quick: ["ammo", "misc"].includes(type) });
+        add("description", t("MB.Description"), { kind: "html", hint: ["feat", "scroll", "misc"].includes(type) ? "Dice in this text can be rolled when it is used." : "" });
+        return out;
+      }
+      add("hp.value", "Hit points", { kind: "number" });
+      add("hp.max", "Most hit points", { kind: "number" });
+      if (doc.type === "creature") {
+        add("armor", "Own armor", { hint: "The die it takes off the damage, such as -d2. Armor from its items that it wears counts instead of this." });
+        add("attack", "Own attack", { hint: "Name and die, such as: Bite d6 or claws d4 (two attacks). A weapon from its items that it holds goes first." });
+        add("special", t("MB.CreatureSpecial"), { kind: "html", hint: "What else it can do. Dice in this text can be rolled when it is used." });
+      }
+      if (["creature", "follower"].includes(doc.type)) add("morale", t("MB.Morale"), { kind: "number", hint: "A morale check over this number on 2d6 and it flees or gives up. 0 = never." });
+      if (isCharacter(doc)) {
+        add("omens.value", t("MB.Omens"), { kind: "number" });
+        add("omens.max", "Most Omens", { kind: "number" });
+        add("powerUses.value", "Powers left today", { kind: "number" });
+        add("powerUses.max", "Powers a day", { kind: "number" });
+      }
+      if (isCharacter(doc) || doc.type === "follower") add("silver", t("MB.Silver"), { kind: "number" });
+      const why = isCharacter(doc) || !data.rules.creatureAbilities ? {} : {
+        strength: "Added to the DR to dodge its melee attacks.", presence: "Added to the DR to dodge its ranged attacks.", agility: "Added to the DR to hit it.",
+      };
+      for (const k of CONFIG.MB.abilitySheetOrder) add(`abilities.${k}.value`, t("MB.Ability" + k[0].toUpperCase() + k.slice(1)), { kind: "number", group: t("MB.Abilities"), hint: why[k] });
+      const more = game.settings.settings.has("morkborg.additionalAbilities") ? String(game.settings.get("morkborg", "additionalAbilities") || "") : "";
+      for (const name of more.split(",").map((n) => n.trim()).filter(Boolean)) add(`abilities.${name.toLowerCase()}.value`, name, { kind: "number", group: t("MB.Abilities") });
+      add("description", t("MB.Description"), { kind: "html", group: t("MB.Description") });
+      return out;
+    },
+
+    // One weapon in the hand, one armor and one shield on the body: the others are put away.
+    itemChanged: ({ actor, item, path, value }) => (path !== "system.equipped" || !value ? [] : actor.items.contents
+      .filter((i) => i.type === item.type && i.id !== item.id && i.system?.equipped).map((i) => ({ id: i.id, changes: { "system.equipped": false } }))),
 
     // Somebody uses an ability: the start of the flow "use". itemId "" = a power that is on no scroll.
     // sight: one per target, in the same order.

@@ -300,6 +300,9 @@ func _ready() -> void:
 	sheet.run_action = _run_action
 	sheet.panels = panels
 	add_child(sheet)
+	sheet.edit.send = func(m: Dictionary): dm._send_here(m)
+	sheet.edit.people = func() -> Array: return dm.everybody()
+	dm.edit_sheet = sheet.edit
 	macro_editor = MacroEditor.new()
 	macro_editor.send = _send
 	add_child(macro_editor)
@@ -1010,6 +1013,7 @@ func _help_mode() -> String:
 # "Play as": the GM plays a token in first person. The DM layer waits, untouched,
 # until the GM comes back (Return to GM or F4). is_dm stays true.
 func _start_possession(msg: Dictionary) -> void:
+	sheet.edit.close()
 	possessing = true
 	possess_id = str(msg.get("tokenId", ""))
 	possess_enemy = bool(msg.get("enemy", false))
@@ -1390,9 +1394,16 @@ func _on_module_message(msg: Dictionary) -> void:
 		"teleport":
 			if joined:
 				_on_teleport(msg)
+		"stats":
+			if is_dm and joined and not possessing:
+				sheet.edit.on_message(msg)
+				if bool(msg.get("changed", false)):
+					dm.stats_changed()
 		"enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result",\
 				"texture-list", "asset-saved", "music-list", "music-changed", "music-added":
-			if is_dm:
+			if is_dm and str(msg.get("for", "")) == "sheet":
+				sheet.edit.on_found(msg)
+			elif is_dm:
 				dm.on_message(msg)
 		"macro-list", "macro-checked":
 			if joined and _playing():
@@ -1563,6 +1574,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				_load_fail(str(msg.get("message", "unknown")))
 			var text := "Error: " + str(msg.get("message", "unknown"))
 			if is_dm:
+				sheet.edit.on_error(text)
 				dm.show_error(text)
 				dm.uploader.on_error()
 			if joined and _playing():
@@ -3685,6 +3697,11 @@ func _dress_ui() -> void:
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey and InputActions.is_typing(self) and not InputActions.modal_open and _global_keys(event):
 		get_viewport().set_input_as_handled()  # F2 / F4 work while typing too
+		return
+	if is_dm and sheet.edit.is_open() and look_editor != null and not look_editor.is_open() and event.is_action_pressed("cancel"):
+		if not sheet.edit.cancel_typing():
+			sheet.edit.close()
+		get_viewport().set_input_as_handled()
 		return
 	if not npc_edit.is_empty() and event.is_action_pressed("cancel"):
 		_close_npc_edit()  # the GM was dressing an NPC: Esc closes without saving

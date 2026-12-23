@@ -324,6 +324,7 @@ var picked_walls_box: VBoxContainer  # Selection: what several picked walls shar
 var thing_row: HFlowContainer  # Selection: what can be done with picked things
 var thing_buttons := {}        # Edit menu id -> its button there
 var door_button: Button
+var edit_sheet                 # set by main: the GM's side of the sheet window (sheet_edit.gd)
 var creature_box: VBoxContainer  # Selection: what can be done with picked creatures and characters
 var creature_play: VBoxContainer # ... the part for Play mode
 var creature_buttons := {}
@@ -4139,6 +4140,11 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	give_menu.about_to_popup.connect(_ask_owners)
 	give_menu.get_popup().index_pressed.connect(_on_give)
 	row.add_child(give_menu)
+	creature_buttons["stats"] = _button(row, "Stats and items...", func():
+		if edit_mode and not _can_edit_enemies():
+			return
+		edit_sheet.open(_picked_characters()))
+	creature_buttons["stats"].tooltip_text = "Everything Foundry keeps of them: hit points, abilities, armor, attack, weapons and other items. For the picked ones, or for all of their kind."
 	creature_buttons["look"] = _button(row, "Body / outfit...", _on_edit_look)
 	creature_buttons["look"].tooltip_text = "Dress the picked creatures in the character editor: a 3D body with outfit, colours and items, or the flat picture of their Foundry avatar. Saved on them for everyone."
 	creature_buttons["model"] = _button(row, "Back to model", _on_reset_look)
@@ -4209,6 +4215,8 @@ func _actor() -> Dictionary:
 
 
 func _ask_abilities() -> void:
+	if edit_sheet != null:
+		edit_sheet.follow(_picked_characters())
 	_stop_aiming()
 	_show_abilities([])
 	var who := _actor()
@@ -6601,6 +6609,8 @@ func _show_sheet() -> void:
 		lines.append("Armour: " + str(sh["armor"]))
 	if str(sh.get("attack", "")) != "":
 		lines.append("Attack: " + str(sh["attack"]))
+	if str(sh.get("held", "")) != "":
+		lines.append("Holds and wears: " + str(sh["held"]))
 	lines.append("Morale: " + str(sh.get("morale", "?")))
 	if str(sh.get("special", "")) != "":
 		lines.append("Special: " + str(sh["special"]))

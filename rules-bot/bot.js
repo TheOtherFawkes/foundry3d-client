@@ -7,6 +7,7 @@
 const fs = require("fs");
 const path = require("path");
 const F = require("./foundry.js");
+const Stats = require("./stats.js");
 const T = require("./triggers.js");
 const Mac = require("./macros.js");
 const Imp = require("./sheet_import.js");
@@ -2579,7 +2580,7 @@ async function handle(from, msg) {
         const kind = msg.kind === "enemies" ? "enemies" : "items";
         const source = ["world", "packs"].includes(msg.source) ? msg.source : "all";
         const r = await foundry(F.listContent, { kind, query: String(msg.query || "").slice(0, 40), source, limit: 150 });
-        const out = { to: from, type: "content-list", ...r };
+        const out = { to: from, type: "content-list", for: String(msg.for || ""), ...r };
         while (out.list.length > 1 && Buffer.byteLength(JSON.stringify(out)) > MAX_MESSAGE) out.list = out.list.slice(0, Math.floor(out.list.length * 0.8));
         send(out);
         break;
@@ -3014,6 +3015,36 @@ async function handle(from, msg) {
         requireDm(from);
         const sheet = await foundry(F.enemySheet, { sceneId: syncSceneId, id: String(msg.id || "") });
         send({ to: from, type: "enemy-sheet", sheet });
+        break;
+      }
+      case "stats-get":
+      case "stats-set": {
+        // The GM's editor of everything Foundry keeps of a character or creature (stats.js).
+        requireDm(from);
+        const refOne = (o) => (o?.userId ? { actorId: playerRef(String(o.userId)).actorId } : { sceneId: syncSceneId, tokenId: String(o?.id || "") });
+        const view = { asked: msg.who, all: msg.all === true, item: String(msg.item || ""), who: (Array.isArray(msg.who) ? msg.who : []).map(refOne) };
+        let change = null, error = "";
+        if (msg.type === "stats-set") {
+          const c = msg.change && typeof msg.change === "object" ? msg.change : {};
+          change = { ...c, item: String(c.item || ""), ...(c.to ? { to: refOne(c.to) } : {}) };
+          if (c.op === "new") change.name = cleanText(c.name, 200);
+          if (c.op === "add") Object.assign(change, cleanRef(c) || {});
+        }
+        try {
+          await sendStats(from, view, change);
+        } catch (e) {
+          if (!change) throw e;
+          error = pageError(e);
+        }
+        if (error) await sendStats(from, view, null, error); // it shows what is true again
+        if (change) {
+          for (const o of [...view.asked, change.to && msg.change.to]) if (o?.userId) await sendSheets(String(o.userId));
+          await broadcastPositions();
+        }
+        break;
+      }
+      case "stats-close": {
+        statViews.delete(from);
         break;
       }
       case "enemy-morale":
@@ -3535,6 +3566,18 @@ async function sendSheets(userId) {
   for (const [gm, p] of possessed) if (p.ownerId === userId) send({ to: gm, type: "sheet", sheet });
 }
 
+// What each GM has open in the editor of characters and creatures: Foundry user id -> { asked, who, all, item }.
+const statViews = new Map();
+async function sendStats(to, view, change = null, error = "") {
+  const r = await foundry(Stats.stats, { who: view.who, all: view.all, item: view.item, change });
+  view.item = r.item?.key || "";
+  statViews.set(to, view);
+  if (change?.op === "set" && change.p === "name" && !change.item) {
+    for (const o of view.asked) if (o?.userId && sessions.has(o.userId)) sessions.get(o.userId).character.name = String(change.v);
+  }
+  send(Stats.fit({ to, type: "stats", who: view.asked, changed: !!change, error, ...r }, MAX_MESSAGE));
+}
+
 // Whoever plays a character that changed in Foundry (also by hand there) gets its sheet, so what
 // their screen shows of it is always true.
 async function refreshSheets() {
@@ -3549,9 +3592,14 @@ async function refreshSheets() {
   }
   for (const [key, s] of sessions) if (changed.has(s.actorId)) await sendSheets(key);
   for (const [from, p] of possessed) {
-    if (!p.enemy || !changed.has(p.tokenId)) continue;
+    if (!p.enemy || !(changed.has(p.tokenId) || changed.has(p.actorId))) continue;
     const sheet = await foundry(F.sheetData, actorRef(p)).catch(() => null);
     if (sheet && possessed.get(from) === p) send({ to: from, type: "sheet", sheet });
+  }
+  for (const [gm, view] of statViews) {
+    if (!dms.has(gm)) statViews.delete(gm);
+    // (creatures of a kind that changed can't be told from here: any change of an actor counts)
+    else if (view.who.some((r) => r.tokenId || changed.has(r.actorId))) await sendStats(gm, view).catch(() => statViews.delete(gm));
   }
 }
 

@@ -564,6 +564,15 @@ Build order (set 2026-12-12; one step per build):
 - One player at a time per character; whoever joined with it gets it back. The last one played is kept in the user flag `foundry3d.playing` for the next join.
 - Characters nobody is in stand still; following is for later.
 
+### Editing creatures: stats and items (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** ability scores, items, armor and so on of enemies must be editable, not only looks and health.
+- Selection > Stats and items... (Play mode) opens the sheet window as an editor (`client/sheet_edit.gd`), for the picked ones or all of their kind, players' characters too. It follows the selection.
+- `rules-bot/stats.js` runs in the Foundry page: lists every field and item, merges several actors, writes Foundry's own data. "One" = the token's own actor (delta); "kind" = the base actor plus every placed token that had its own value. Names of placed ones stay.
+- What a field is called, and which come first, is the module's (`fields`, `itemChanged`, `systems/README.md`); unknown fields still show under More fields.
+- Mörk Borg fights use it: held weapon before own attack, worn armor and shield before the armor text, `creatureAbilities` (abilities change the DR of the character's roll).
+- Messages: GM `stats-get {who:[{userId} or {id}], all, item}`, `stats-set {.., change:{op: set|add|new|delete|give, ..}}`, `stats-close`; bot `stats {who, all, names, kinds, fields, items, item, itemTypes, note, error, changed}`, sent again when Foundry changes. `content-list` echoes `for`.
+
 ### Combat rework, stage 1: roll prompts (owner ask, built 2026-12-22, awaiting the owner's test)
 
 - Nothing is rolled for an attacked player any more: they are asked (dodge, then armor, Broken at exactly 0 HP), with Omens as further choices. No time limit. Several attacks queue, one question at a time per character.

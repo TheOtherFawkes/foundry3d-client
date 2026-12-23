@@ -43,6 +43,8 @@ there. "Target" notes below say where a job moves a part.
   Sign in flow where the role comes from the Foundry account (D5, J12); mouse
   captured on entering the world, Esc opens the Game menu (D4, J14).
 - `client/sheet.gd`: the character sheet (C).
+- `client/sheet_edit.gd`: the same window for the GM (Selection > Stats and items...): everything Foundry keeps of a
+  creature or character, for the picked ones or their whole kind. The bot's side is `rules-bot/stats.js`.
 - `client/sheet_import.gd`: the Import sheet window (PDF or JSON).
 - `client/char_creator.gd`: the Characters window (Characters in the Game
   menu and the sheet): all your characters, and making a new one:

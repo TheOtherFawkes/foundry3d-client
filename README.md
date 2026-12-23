@@ -98,7 +98,9 @@ In Play mode the **Library** lists creatures (the game's own kinds, your Foundry
 ## Enemies and attacks
 
 - **GM:** press **Tab** for Play mode, on the scene the players are on. With **Select** you click a creature to pick it and drag it to move it. **R** turns it, and **Delete** removes it. Selection has its hit points, height, looks, attacks and **Duplicate**. **Edit > Remove all enemies** empties the scene (it asks first). The attack list in the **Combat** window lets you **undo** an attack, which gives back the hit points it took.
-- Each enemy kind is a Mörk Borg creature in Foundry's "3D Enemies" folder. Edit it there to change the stats of enemies you place afterwards.
+- **Stats, armor, attacks, items:** pick one or several creatures, then **Selection > Stats and items...**. Change any field; it is saved in Foundry when you press Enter or leave the field. Tick **Held** or **Worn** to equip an item, **Add from Foundry** or **Make a new one** to add items, click an item to change it, give it to somebody or remove it. The window follows whoever you pick next, and works for players' characters too.
+- **Only this one, or all of the kind:** the two buttons at the top of that window. "All of the kind" changes every one that is placed and those you place later. A kind is a Mörk Borg creature in Foundry's "3D Enemies" folder; you can also edit it there.
+- In the fight, a weapon a creature holds goes before its own attack, and armor it wears before its own armor. Its Strength (Presence at range) makes it harder to dodge, its Agility harder to hit; 0 changes nothing.
 - **Players:** click an enemy to attack it with your equipped weapon (melee: stand next to it; ranged: any distance in sight). Foundry rolls it by Mörk Borg's rules and posts it in chat. Bows and crossbows shoot arrows, guns shoot bullets and slings throw stones; misses fly past. The enemy bleeds, blocks or falls when the blow lands, and dead enemies stay down.
 
 ## Running enemies (DM)

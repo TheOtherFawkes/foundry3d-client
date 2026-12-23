@@ -114,6 +114,7 @@ Selection | Button | Rough (cave) | Scene, picked two walls
 Selection | Button | Set for all | Play, picked two creatures
 Selection | Button | Set parent... | Scene, picked object
 Selection | Button | Start | Scene, picked wall section
+Selection | Button | Stats and items... | Play, picked creature; Play, picked two creatures
 Selection | Button | Top | Scene, picked wall section
 Selection | Button | Ungroup | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door
 Selection | Button | Village kit | Scene, picked two walls

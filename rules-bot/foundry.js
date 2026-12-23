@@ -764,6 +764,7 @@ async function enemySheet({ sceneId, id }) {
   return {
     id, name: t.name, hp: Number(sys.hp?.value ?? 0), maxHp: Number(sys.hp?.max ?? 0),
     armor: String(sys.armor || ""), attack: String(sys.attack || ""), morale: String(sys.morale ?? ""),
+    held: (t.actor?.items.contents || []).filter((i) => i.system?.equipped).map((i) => i.name).join(", "),
     special: strip(sys.special), description: strip(sys.description),
     moveSquares: Number(t.actor?.getFlag("foundry3d", "moveSquares")) || null,
   };

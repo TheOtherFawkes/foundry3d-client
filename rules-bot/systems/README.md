@@ -179,6 +179,23 @@ Foundry system rolls itself, the same is in `light.place` of the `foundry3d.ligh
 sheet). It returns null, `{ flow: state }` for a flow to start or `{ shows }`.
 **lowestHp** is how far hit points may go down (0 when left out).
 
+### Editing characters and creatures
+
+The GM's window Stats and items (`rules-bot/stats.js`) shows every field an actor or item has in
+Foundry by itself. Two rules make it nicer; both are optional.
+
+- `fields({ doc })`: the fields to show first, for an actor or an item (`doc.documentName`), in
+  order: `[{ path, label, group, kind, choices, quick, hint }]`. `path` is the place in the
+  document, such as `system.hp.value`. `kind` is `text`, `number`, `bool` or `html` (else worked out from the
+  value), `choices` is `[[value, name], ...]`, `quick` shows an item's field in the list of items as well.
+  Everything not named here still shows, under "More fields".
+- `itemChanged({ actor, item, path, value })`: what else changes with it, as
+  `[{ id, changes }]` for other items, such as putting the other weapon away.
+
+What a value does in a fight is up to `attack`, `flow` and the others. Mörk Borg: `creatureAbilities`
+in `data/rules.json` (true): a creature's Strength or Presence is added to the DR to dodge it and its
+Agility to the DR to hit it.
+
 ### Down and dead
 
 **fallen** says whether somebody is down now. It is asked once a second, for whoever is in the

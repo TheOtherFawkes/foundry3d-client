@@ -8,7 +8,12 @@ extends CanvasLayer
 #
 # Any sheet button can be dragged onto a hotkey slot (hotbar.gd), and `actions`
 # lists them all for a click on an empty slot.
+#
+# For the GM the same window is the editor of any creature or character (sheet_edit.gd, `edit`).
 
+const PLACE := ["anchor_left", "anchor_top", "anchor_right", "anchor_bottom", "grow_horizontal", "grow_vertical",
+	"offset_left", "offset_top", "offset_right", "offset_bottom"]
+const SheetEdit := preload("res://sheet_edit.gd")
 const ABILITIES := ["strength", "agility", "presence", "toughness"]
 
 var run_action: Callable       # set by main: does an action {kind, ...}
@@ -17,6 +22,10 @@ var open_characters: Callable  # set by main: the Characters window
 var actions: Array = []        # every button of the sheet as {label, action}
 var open_import: Callable      # set by main: opens the sheet importer (PDF or JSON)
 
+var edit := SheetEdit.new()    # the GM changes somebody's data here
+var edit_look: Array = []      # how the window looked before the GM's editor: theme, background, whether that was its own, place
+var title: Label
+var buttons: Array = []        # in the title row, only for the player
 var panel: PanelContainer
 var body: HBoxContainer        # rebuilt from each sheet the bot sends
 var status: Label
@@ -28,6 +37,7 @@ var better_dialog: ConfirmationDialog
 
 
 func _ready() -> void:
+	edit.sheet = self
 	panel = PanelContainer.new()
 	panel.custom_minimum_size = Vector2(820, 560)
 	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
@@ -42,8 +52,8 @@ func _ready() -> void:
 	margin.add_child(outer)
 	var top := HBoxContainer.new()
 	outer.add_child(top)
-	var title := Label.new()
-	preload("res://input_actions.gd").bind_text(title, "text", "CHARACTER SHEET   ({sheet} or {cancel} closes; drag any button to a hotkey)")
+	title = Label.new()
+	_set_title()
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(title)
 	var imp := Button.new()
@@ -62,13 +72,17 @@ func _ready() -> void:
 		panel.visible = false
 		open_characters.call())
 	top.add_child(characters)
-	_action_button(top, "Torch", {"kind": "torch"}, "Torch").tooltip_text = "Light or douse your torch. Everyone sees its light. Drag it onto a hotkey slot to put it on a key."
+	var torch := _action_button(top, "Torch", {"kind": "torch"}, "Torch")
+	torch.tooltip_text = "Light or douse your torch. Everyone sees its light. Drag it onto a hotkey slot to put it on a key."
 	actions.clear()  # (the sheet itself fills them)
 	var close := Button.new()
 	close.text = "Close"
 	close.focus_mode = Control.FOCUS_NONE
-	close.pressed.connect(func(): panel.visible = false)
+	close.pressed.connect(func():
+		panel.visible = false
+		edit.close())
 	top.add_child(close)
+	buttons = [imp, torch]
 	status = Label.new()
 	status.text = "Loading ..."
 	outer.add_child(status)
@@ -110,10 +124,57 @@ func set_status(text: String) -> void:
 
 
 func stop() -> void:
+	edit.close()
 	panel.visible = false
 	data = {}
 	for c in body.get_children():
 		c.queue_free()
+
+
+# ---------------- The GM's editor in this window ----------------
+
+func _set_title() -> void:
+	preload("res://input_actions.gd").bind_text(title, "text", "EDIT IN FOUNDRY   ({cancel} closes)" if edit.is_open()
+		else "CHARACTER SHEET   ({sheet} or {cancel} closes; drag any button to a hotkey)")
+
+
+func begin_edit() -> void:
+	for c in body.get_children():
+		c.queue_free()
+	for b in buttons + [characters]:
+		b.visible = false
+	_set_title()
+	if edit_look.is_empty():
+		edit_look = [panel.theme, panel.get_theme_stylebox("panel"), panel.has_theme_stylebox_override("panel"),
+			PLACE.map(func(k): return panel.get(k))]
+	if panels != null:  # it looks like the GM's other windows
+		panel.theme = panels._window_theme()
+		panel.add_theme_stylebox_override("panel", get_window().theme.get_stylebox("panel", "PanelContainer"))
+	panel.custom_minimum_size = Vector2(700, 540)
+	if not panel.visible:
+		panel.visible = true
+		panel.reset_size()
+		if panels != null:  # beside the tool strip, so that Selection and Combat stay in sight
+			panels._place(panel, Vector2(134, 44))
+
+
+func end_edit() -> void:
+	for c in body.get_children():
+		c.queue_free()
+	for b in buttons + [characters]:
+		b.visible = true
+	_set_title()
+	if not edit_look.is_empty():
+		panel.theme = edit_look[0]
+		if edit_look[2]:
+			panel.add_theme_stylebox_override("panel", edit_look[1])
+		else:
+			panel.remove_theme_stylebox_override("panel")
+		panel.custom_minimum_size = Vector2(820, 560)
+		for i in PLACE.size():
+			panel.set(PLACE[i], edit_look[3][i])
+		edit_look = []
+	panel.visible = false
 
 
 # ---------------- Sheet ----------------
