@@ -1287,6 +1287,8 @@ func _on_module_message(msg: Dictionary) -> void:
 				panels.role = "dm"
 				view.fx.dm = true
 				view.fx.show_marks = bool(settings.value("show_fx_icons"))  # View > Show light/sound icons
+				if dm.loaded_scene == "":
+					view.set_sky({})  # nothing is open yet: the empty world has the open sky
 				view.fx.apply_env()
 				dm.activate(str(msg.get("name", "")))
 				return

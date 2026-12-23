@@ -296,15 +296,22 @@ World | Button | Remove | Play, World with triggers
 World | Button | Reset all triggers | Play, World with triggers
 World | Button | Reset this trigger | Play, World with triggers
 World | Button | Show all names | Play, window World; Play, World with other weather; Play, World with triggers
+World | CheckBox | Clouds | World with a sky; World with rain
 World | CheckBox | Fog in this scene | (often)
 World | CheckBox | Follow the time of day | (often)
 World | CheckBox | Gravestones | Play, window World; Play, World with other weather; Play, World with triggers
+World | CheckBox | Hills | World with a sky; World with rain
 World | CheckBox | Lighting on | (often)
-World | HSlider | Base light | World with lighting; World with rain
+World | CheckBox | Mountains | World with a sky; World with rain
+World | CheckBox | On | (often)
+World | CheckBox | Trees | World with a sky; World with rain
+World | HSlider | Base light | World with lighting; World with a sky; World with rain
 World | OptionButton | Grave of | Play, World with triggers
 World | OptionButton | Sky | (often)
 World | OptionButton | Triggers | Play, World with triggers
 World | OptionButton | Weather | (often)
+World | SpinBox | How far the players see, in metres. Things begin to fade a l | (often)
 World | SpinBox | Strength (%) | World with rain; Play, World with other weather; Play, World with triggers
+World | SpinBox | Their height (%) | World with a sky; World with rain
 World | SpinBox | Wind (m/s) | World with rain; Play, World with other weather; Play, World with triggers
 World | SpinBox | Wind direction (°) | World with rain; Play, World with other weather; Play, World with triggers

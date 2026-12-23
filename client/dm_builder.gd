@@ -446,7 +446,8 @@ func _on_distance() -> void:
 	var d := {}
 	for k in distance_ui:
 		d[k] = distance_ui[k].value if distance_ui[k] is SpinBox else int(distance_ui[k].button_pressed)
-	view.set_distance(d)
+	var changed: String = d.keys().filter(func(k): return d[k] != view.distance[k]).reduce(func(a, k): return a + k, "")
+	dm._inspect_edit("draw distance or horizon", "world:" + changed, func(): view.set_distance(d))
 
 
 # Rain and snow (scene_weather.gd draws them). Scene mode: the scene's own, saved with
@@ -898,7 +899,7 @@ func _on_sky(i: int) -> void:
 	var d := {"k": "image", "t": id} if id.begins_with("file:") else {"k": id}
 	if view.sky.has("h"):
 		d["h"] = view.sky["h"]
-	view.set_sky(d)
+	dm._inspect_edit("sky", "world:sky", func(): view.set_sky(d))
 	(parts["horizon"] as Control).visible = id != "dark"
 
 
@@ -950,7 +951,7 @@ func _on_time() -> void:
 	d.erase("h")
 	if time_check.button_pressed:
 		d["h"] = time_slider.value
-	view.set_sky(d)
+	dm._inspect_edit("time of day", "world:hour", func(): view.set_sky(d))
 
 
 func _on_time_label() -> void:
