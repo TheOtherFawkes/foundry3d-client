@@ -552,6 +552,7 @@ Build order (set 2026-12-12; one step per build):
 
 - Characters window, New character: the list starts on Random (drawn from the ticked choices of the system's generator, all at first), then every single choice, then Start blank. Mörk Borg's classless Adventurer is one of the choices, as in its own scvm dialog. No limit on rolls.
 - A roll is a real actor (the system's generator needs one) with the flag `foundry3d.draft` = "<user id> <roll id>", also on companions the generator makes (hook `preCreateActor`). It belongs to nobody until the player takes it. The next roll, the player leaving, and the bot's start delete it.
+- Players only get the actor types in `playerTypes` (characters.json; else `playerType`), no type choice when there is one; the bot refuses others. `notCreatures` = types left out of the GM's New creature.
 - Messages: `char-roll {actorType, pool:[choice ids]}` ([] = all; the bot draws) -> `char-rolled {id, name, choice, health, tests, resources, items, companions, text}` (from the rules module's `hud` and the actor); `char-keep {id, name, replace}` -> as `char-new`. `char-options` has `rolled` = the roll still open. Never name a message field `from`: it is the sender.
 
 ### Several characters per player (owner ask, built 2026-12-23, awaiting the owner's test)

@@ -1748,6 +1748,9 @@ async function charOptions({ userId, rules, npc }) {
   const types = (globalThis.Actor?.TYPES || Object.keys(game.documentTypes?.Actor || {})).filter((t) => t !== "base");
   if (types.length === 0) throw new Error("This game system has no actor types.");
   const playerType = types.includes(r.playerType) ? r.playerType : types.includes("character") ? "character" : types[0];
+  const named = (Array.isArray(r.playerTypes) ? r.playerTypes : []).filter((t) => types.includes(t));
+  const playerTypes = named.length ? named : [playerType];
+  const offered = npc ? types.filter((t) => !(r.notCreatures || []).includes(t)) : playerTypes;
   const npcType = types.includes(r.npcType) ? r.npcType : types.find((t) => t !== playerType) || playerType;
   const label = (t) => {
     const key = CONFIG.Actor?.typeLabels?.[t];
@@ -1773,12 +1776,12 @@ async function charOptions({ userId, rules, npc }) {
   }
   const owned = npc ? [] : game.actors
     .filter((a) => (a.testUserPermission(user, "OWNER") || (a.type === "character" && a.name.toLowerCase() === String(user.name).toLowerCase())) && !a.getFlag("foundry3d", "npc") && !a.getFlag("foundry3d", "enemyType") && !a.getFlag("foundry3d", "sourceId"))
-    .filter((a) => a.type === playerType || a.id === user.character?.id)
+    .filter((a) => playerTypes.includes(a.type) || a.id === user.character?.id)
     .slice(0, 60)
     .map((a) => ({ id: a.id, name: String(a.name).slice(0, 60), type: a.type, current: a.id === user.character?.id }));
   return {
     npc: !!npc, system: sys, systemTitle: String(game.system.title || sys).slice(0, 60),
-    types: types.slice(0, 40).map((t) => ({ id: t, label: label(t) })),
+    types: offered.map((t) => ({ id: t, label: label(t) })),
     defaultType: npc ? npcType : playerType, builder, owned,
   };
 }
@@ -1795,6 +1798,11 @@ async function charCreate({ userId, name, type, choice, rules, npc, attitude, as
   if (!user) throw new Error("Unknown Foundry user.");
   const types = (globalThis.Actor?.TYPES || Object.keys(game.documentTypes?.Actor || {})).filter((t) => t !== "base");
   if (!types.includes(type)) throw new Error("This game system has no actor type " + type + ".");
+  const r = { ...(rules?.default || {}), ...(rules?.[game.system.id] || {}) };
+  // (the same list as in charOptions)
+  if (!npc && type !== (r.playerType || "character") && !(r.playerTypes || []).includes(type) && types.includes(r.playerType || "character")) {
+    throw new Error("Players can't play the type " + type + ".");
+  }
   const D = CONST.TOKEN_DISPOSITIONS;
   const data = { name: name || (npc ? "New NPC" : user.name), type };
   if (npc) {
@@ -1894,7 +1902,7 @@ async function parties({ sceneId, sceneTag, rules }) {
   const rule = globalThis.foundry3dRules?.fallen;
   const dead = (a) => (a && rule ? rule({ actor: a })?.state === "dead" : Number(a?.system?.hp?.max ?? 0) > 0 && Number(a?.system?.hp?.value ?? 0) <= 0);
   const flag = (a, k) => a.getFlag("foundry3d", k);
-  const actors = game.actors.filter((a) => a.type === (r.playerType || "character") && !flag(a, "npc") && !flag(a, "enemyType") && !flag(a, "sourceId"));
+  const actors = game.actors.filter((a) => [r.playerType || "character", ...(r.playerTypes || [])].includes(a.type) && !flag(a, "npc") && !flag(a, "enemyType") && !flag(a, "sourceId"));
   const tokens = (game.scenes.get(sceneId)?.tokens || []).filter((t) => t.flags?.foundry3d?.enemy && !t.hidden && t.actor && (t.flags.foundry3d.scene || "") === sceneTag);
   return game.users.filter((u) => u.role < CONST.USER_ROLES.GAMEMASTER).map((u) => ({
     userId: u.id,

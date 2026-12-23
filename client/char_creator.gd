@@ -80,6 +80,7 @@ func _ready() -> void:
 	box.add_child(name_edit)
 	type_pick = OptionButton.new()
 	type_pick.focus_mode = Control.FOCUS_NONE
+	type_pick.visible = false  # only when the system has several types of player character
 	box.add_child(type_pick)
 	gen_pick = OptionButton.new()
 	gen_pick.focus_mode = Control.FOCUS_NONE
@@ -222,6 +223,7 @@ func _fill(msg: Dictionary) -> void:
 			if str(t.get("id", "")) == want:
 				type_pick.select(types.size() - 1)
 	var picked: String = picks[gen_pick.selected] if gen_pick.selected >= 0 and gen_pick.selected < picks.size() else RANDOM
+	type_pick.visible = types.size() > 1
 	choices = []
 	picks = []
 	gen_pick.clear()
