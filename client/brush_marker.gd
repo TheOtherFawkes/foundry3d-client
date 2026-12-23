@@ -291,29 +291,62 @@ func _paint_area(screen: Vector2, ground: Vector3) -> Dictionary:
 			return {} if ri < 0 else {"floors": [{"shapes": [{"outer": view.rooms[ri]["pts"], "holes": []}], "g": 0.25, "y": y}]}
 	var part: int = target["part"]
 	var face: int = target["face"]
+	var kit: int = target["kit"]
 	var out: Array = []
 	match scope:
+		0 when kit >= 0:
+			var s: Array = view.kit_section(part, Vector2(target["point"].x, target["point"].z))
+			out.append(_kit_face(part, kit, s[0], s[1]))
 		0:
 			var t: Vector2 = dm._wall_stretch(target)
 			out.append(_face(part, face, t.x, t.y))
 		1:
 			for i in view.wall_parts.size():
 				if _same_edge(view.wall_parts[i]["edge"], target["edge"]):
-					out.append(_face(i, face))
+					out.append(_face(i, face) if kit < 0 else _kit_face(i, kit))
 		2:
 			var side: Vector2 = dm._wall_side(target, screen)
 			var res := _walled(Vector2(target["point"].x, target["point"].z) + side * 0.4, y, false)
 			if res["open"] or res["cells"].is_empty():
 				for i in view.wall_parts.size():
 					if view.wall_parts[i]["owner"] == view.wall_parts[part]["owner"]:
-						out.append_array([0, 1, 2, 4, 5].map(func(f): return _face(i, f)))
+						out.append_array(_all_faces(i, kit))
 			else:
 				for j in view.walls_around(res["cells"], res["g"], y):
-					out.append(_face(j[0], j[1]))
+					if view.wall_parts[j[0]].has("run"):
+						if kit < 2 or j[1] == 1:
+							out.append(_kit_face(j[0], 2 if kit == 2 else j[1]))
+					elif kit < 2:
+						out.append(_face(j[0], j[1]))
 		3:
 			for i in view.wall_parts.size():
-				out.append_array([0, 1, 2, 4, 5].map(func(f): return _face(i, f)))
+				out.append_array(_all_faces(i, kit))
 	return {"walls": out.filter(func(f): return not f.is_empty())}
+
+
+# All of a wall part; kit 2 = only its base, when it is a village wall.
+func _all_faces(i: int, kit: int) -> Array:
+	if view.wall_parts[i].has("run"):
+		return [_kit_face(i, 2)] if kit == 2 else [_kit_face(i, 0), _kit_face(i, 1)]
+	return [] if kit == 2 else [0, 1, 2, 4, 5].map(func(f): return _face(i, f))
+
+
+# One part (scene_view.gd KIT_PARTS) of a village wall, from a to b (none = all of wall part i).
+func _kit_face(i: int, kit: int, a = null, b = null) -> Array:
+	var wp: Dictionary = view.wall_parts[i]
+	var top: float = view.kit_base_top(i)
+	var low := maxf(float(wp["y"]) + float(wp.get("y0", 0.0)), top if kit == 1 else 0.0)
+	var high := top if kit == 2 else float(wp["y"]) + float(wp["h"])
+	if not view._shown(float(wp["y"])) or high - low < 0.01:
+		return []
+	var from: Vector2 = wp["a"] if a == null else a
+	var to: Vector2 = wp["b"] if b == null else b
+	var out: Vector2 = wp["front"] if kit == 0 else -wp["front"]
+	var mid := (from + to) / 2.0
+	var x := Vector3(to.x - from.x, 0, to.y - from.y)
+	var z := Vector3(out.x, 0, out.y)
+	# From just under the surface out over the timber.
+	return [Transform3D(Basis(x, Vector3.UP * (high - low), z * 0.18), Vector3(mid.x, (low + high) / 2.0, mid.y) + z * 0.13), true]
 
 
 static func _same_edge(x: Array, y: Array) -> bool:

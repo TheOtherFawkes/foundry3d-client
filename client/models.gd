@@ -27,6 +27,9 @@ const KIT_OPENING := 1.3        # metres: the door piece's opening (stretched to
 const KIT_CORE := 0.1           # metres from a piece's outside face to the wall's middle
 const KIT_LEAF_W := 1.12        # metres: the door leaf's width, from x = -0.05
 const KIT_LEAF_X := 0.05
+const KIT_SLATS := "Wall_Plaster_WoodGrid"
+const KIT_BASE_H := 0.88        # metres: the top of the base strip (plaster walls, outside)
+const KIT_DOOR_TOP := 2.3       # metres: the top of a door piece's opening
 # A kit wall's style is "kit:" + one value per option below, in this order,
 # joined with "." (the first value is the default). Options that don't apply to
 # the wall face are ignored: base and lumber for brick faces, top beam for plaster.
@@ -111,6 +114,7 @@ static var _kit_ok := {}        # style -> every piece of that kit is here
 static var _specs := {}         # style -> the pieces and materials it uses (kit_spec)
 static var _kit_mats := {}      # material name -> Material from the kit, or null
 static var _hidden: StandardMaterial3D
+static var _splits := {}        # piece -> a copy whose plaster is split into its inside and the rest (_split), or null
 static var _lumber := {}        # "post" / "diag_l" / "diag_r" -> the timber part as its own node, or null
 # Model textures: each image file is loaded once and shared by every model that
 # uses it (a kit's 2048 x 2048 trim sheet was loaded once per piece before). The
@@ -193,6 +197,9 @@ static func forget_missing() -> void:
 	for k in _lumber.keys():
 		if _lumber[k] == null:
 			_lumber.erase(k)
+	for k in _splits.keys():
+		if _splits[k] == null:
+			_splits.erase(k)
 	_list = null
 
 
@@ -217,6 +224,10 @@ static func release_unused(keep: Dictionary, kits_used: bool) -> void:
 		if _lumber[k] is Node:
 			(_lumber[k] as Node).free()
 	_lumber.clear()
+	for k in _splits:
+		if _splits[k] is Node:
+			(_splits[k] as Node).free()
+	_splits.clear()
 	_kit_mats.clear()
 	_kit_ok.clear()
 
@@ -403,8 +414,8 @@ static func kit_spec(style: String) -> Dictionary:
 		s["swap"] = {"MI_Brick": base, "MI_RockTrim": base}
 		s["wall"] = "Wall_Plaster_Straight_Base"  # beams only; the lumber is laid over it
 	else:
-		if v["face"] != "uneven":
-			s["swap"] = {"MI_UnevenBrick": "MI_Brick" if v["face"] == "brick" else "MI_RedBrick"}
+		var brick: String = {"uneven": "MI_UnevenBrick", "brick": "MI_Brick", "redbrick": "MI_RedBrick"}[v["face"]]
+		s["swap"] = {"MI_UnevenBrick": brick, "MI_Brick": brick}  # MI_Brick: the foot of the slats
 		s["wall"] = "Wall_UnevenBrick_Straight"
 	# Rows above the first: a plaster wall shows its base strip (MI_Brick, the
 	# bottom of the outside face) only on the bottom row, so upper rows hide it.
@@ -415,7 +426,7 @@ static func kit_spec(style: String) -> Dictionary:
 	s["frame"] = "" if v["frame"] == "none" else "DoorFrame_%s_%s" % [shape, "WoodDark" if v["frame"] == "wood" else "Brick"]
 	s["leaf"] = "Door_%s_%s" % [v["leaf"], shape]
 	if v["window"] == "slats":
-		s["window"] = "Wall_Plaster_WoodGrid"  # the slats are the whole piece: no window or shutters
+		s["window"] = KIT_SLATS  # the slats are the whole piece: no window or shutters
 		s["win"] = ""
 		s["shut_open"] = ""
 		s["shut_closed"] = ""
@@ -596,12 +607,15 @@ static func _uf_find(parent: Dictionary, k: Vector3) -> Vector3:
 
 # A new copy of a kit piece as the file has it (metres, its own origin), or null.
 # swap: material name -> kit material shown there instead; hide: materials not shown.
-static func kit_piece(piece: String, swap := {}, hide := []) -> Node3D:
-	var t := _raw(KIT_DIR + piece + ".gltf")
+# paint (wall, door and window pieces only): the GM's own material for "in" (the
+# side towards the room), "out" (the outside) or "base" (the strip at its foot);
+# a part left out keeps the kit's own. The timber is never painted.
+static func kit_piece(piece: String, swap := {}, hide := [], paint := {}) -> Node3D:
+	var t := _raw(KIT_DIR + piece + ".gltf") if paint.is_empty() and piece != KIT_SLATS else _split(piece)
 	if t == null:
 		return null
 	var n := t.duplicate() as Node3D
-	if swap.is_empty() and hide.is_empty():
+	if swap.is_empty() and hide.is_empty() and paint.is_empty():
 		return n
 	for mi: MeshInstance3D in n.find_children("*", "MeshInstance3D", true, false):
 		if mi.mesh == null:
@@ -610,6 +624,10 @@ static func kit_piece(piece: String, swap := {}, hide := []) -> Node3D:
 			var m := mi.mesh.surface_get_material(s)
 			if m == null:
 				continue
+			var own = paint.get(_paint_part(mi.mesh, s)) if not paint.is_empty() else null
+			if own != null:
+				mi.set_surface_override_material(s, own)
+				continue
 			if hide.has(m.resource_name):
 				mi.set_surface_override_material(s, _hidden_material())
 			elif swap.has(m.resource_name) and swap[m.resource_name] != m.resource_name:
@@ -617,6 +635,80 @@ static func kit_piece(piece: String, swap := {}, hide := []) -> Node3D:
 				if to != null:
 					mi.set_surface_override_material(s, to)
 	return n
+
+
+# Which part of a wall surface s of a (split) kit piece is: "in", "out", "base", or "" (timber).
+static func _paint_part(mesh: Mesh, s: int) -> String:
+	match mesh.surface_get_material(s).resource_name:
+		"MI_Plaster":
+			if (mesh as ArrayMesh).surface_get_name(s) == "inside":
+				return "in"
+			return "out"
+		"MI_UnevenBrick":
+			return "out"
+		"MI_Brick", "MI_RockTrim":
+			return "base"
+	return ""
+
+
+# A kit piece whose plaster is two surfaces: "inside" (the flat side towards the
+# room) and the rest. In the file both sides are one. The slats have only plaster at
+# their foot outside: they get the base strip of the pieces beside them instead.
+# Shared: duplicate it.
+static func _split(piece: String) -> Node3D:
+	if _splits.has(piece):
+		return _splits[piece]
+	var t := _raw(KIT_DIR + piece + ".gltf")
+	_splits[piece] = null
+	if t == null:
+		return null
+	var n := t.duplicate() as Node3D
+	for mi: MeshInstance3D in n.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null:
+			continue
+		var mesh := ArrayMesh.new()
+		for s in mi.mesh.get_surface_count():
+			var arr := mi.mesh.surface_get_arrays(s)
+			var mat := mi.mesh.surface_get_material(s)
+			var prim: int = mi.mesh.surface_get_primitive_type(s)
+			var parts := [["", arr[Mesh.ARRAY_INDEX]]]
+			if mat != null and mat.resource_name == "MI_Plaster" and prim == Mesh.PRIMITIVE_TRIANGLES and arr[Mesh.ARRAY_NORMAL] != null:
+				var nrm: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+				var idx := PackedInt32Array(range(nrm.size())) if arr[Mesh.ARRAY_INDEX] == null else arr[Mesh.ARRAY_INDEX] as PackedInt32Array
+				var inside := PackedInt32Array()
+				var rest := PackedInt32Array()
+				for k in range(0, idx.size() - 2, 3):
+					var tri := idx.slice(k, k + 3)
+					if nrm[tri[0]].z + nrm[tri[1]].z + nrm[tri[2]].z < -1.5:
+						inside.append_array(tri)
+					else:
+						rest.append_array(tri)
+				parts = [["inside", inside], ["", rest if piece != KIT_SLATS else PackedInt32Array()]]
+			for p in parts:
+				if p[1] != null and (p[1] as PackedInt32Array).is_empty():
+					continue
+				var a := arr.duplicate()
+				a[Mesh.ARRAY_INDEX] = p[1]
+				mesh.add_surface_from_arrays(prim, a)
+				mesh.surface_set_name(mesh.get_surface_count() - 1, p[0])
+				mesh.surface_set_material(mesh.get_surface_count() - 1, mat)
+		if piece == KIT_SLATS:
+			_add_base_strip(mesh)
+		mi.mesh = mesh
+	_splits[piece] = n
+	return n
+
+
+static func _add_base_strip(mesh: ArrayMesh) -> void:
+	var from := _raw(KIT_DIR + "Wall_Plaster_Straight_Base.gltf")
+	if from == null:
+		return
+	for mi: MeshInstance3D in from.find_children("*", "MeshInstance3D", true, false):
+		for s in mi.mesh.get_surface_count() if mi.mesh != null else 0:
+			var mat := mi.mesh.surface_get_material(s)
+			if mat != null and mat.resource_name == "MI_Brick":
+				mesh.add_surface_from_arrays(mi.mesh.surface_get_primitive_type(s), mi.mesh.surface_get_arrays(s))
+				mesh.surface_set_material(mesh.get_surface_count() - 1, mat)
 
 
 # How many pieces of `unit` size fill `length` with the least stretching or squeezing.

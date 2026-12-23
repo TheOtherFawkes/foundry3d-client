@@ -122,12 +122,14 @@ Selection | SpinBox | Height | Play, picked two creatures
 Selection | SpinBox | Hit points | Play, picked two creatures
 Selection | SpinBox | Wall height (m) | Scene, picked two walls
 Tool settings | Button | Add line | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
+Tool settings | Button | Base texture | Scene, tool Walls, type 2
 Tool settings | Button | Check script | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | Button | Delete | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
+Tool settings | Button | Face texture | Scene, tool Walls, type 2
 Tool settings | Button | Free place | Scene, tool Select; Scene, tool Objects; Scene, tool Objects with Scatter; Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door; Scene, window Tool settings
 Tool settings | Button | Give | Play, tool Item
 Tool settings | Button | New floors | Scene, tool Room; Scene, tool Stairs; Scene, tool Floor
-Tool settings | Button | New walls | Scene, tool Room; Scene, tool Walls; Scene, tool Roof; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
+Tool settings | Button | New walls | Scene, tool Room; Scene, tool Walls; Scene, tool Roof; Scene, tool Walls, type 0; Scene, tool Walls, type 1
 Tool settings | Button | New | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | Button | No texture | Scene, tool Surfaces
 Tool settings | Button | Object axes | Scene, tool Select; Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door; Scene, window Tool settings

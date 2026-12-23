@@ -22,6 +22,9 @@ extends Node3D
 #            floor, wall and roof textures (palette entries, -1 = plain).
 #   "lines": [{"a": [x,z], "b": [x,z], "h": height, "w": i, "bump": [..], "g": group}, ...]
 #            straight walls at any angle
+#            rooms and lines with a kit wall style ("st": "kit:..."): kf / kb = the GM's own
+#            texture on its face (both sides) and base, missing = the kit's own; a piece's
+#            k [inside, outside, base] does the same for that stretch (-1 = as the wall, -2 = the kit's own)
 #   "doors": [[x,z], ...]   gaps in room and line walls; [x,z,kind,locked,"name"]
 #                           kind 0 = open doorway, 1 = door, 2 = hidden door
 #   props gain [.., i, group, seed]: locked groups, and the shape of generated plants
@@ -134,6 +137,9 @@ const MAX_LEVEL := 1000000000.0  # no limit
 const WALL_TYPES := {"wall": "Wall", "none": "Opening (no wall)", "window": "Window", "glass": "Glass",
 		"force": "Force field", "phantom": "Phantom (walk through)", "invisible": "Invisible (blocks)"}
 const FACES := ["Front", "Back", "Top", "Bottom", "Start", "End"]  # front = the floor side
+# What can be painted on a kit wall (models.gd kit_piece): each side of its face, and the strip at its foot.
+const KIT_PARTS := ["Inside", "Outside", "Base"]
+const KIT_OWN := {"own": 1}      # in a piece's "k": the kit's own look, whatever the wall has
 const MAX_PIECES := 1000000000
 const MAX_WINDOWS := 1000000000
 var _seg_boxes: Array = []     # per segment: [centre, half length, dir] for collision
@@ -301,6 +307,9 @@ func to_data() -> Dictionary:
 				"y": snappedf(r["y"], 0.01)})
 		if str(r.get("st", "plain")) != "plain":
 			rm[-1]["st"] = r["st"]
+		for k in ["kf", "kb"]:
+			if not r.get(k, {}).is_empty():
+				rm[-1][k] = pal.call(r[k])
 	var ln := []
 	for l in lines:
 		ln.append({"a": [snappedf(l["a"].x, 0.01), snappedf(l["a"].y, 0.01)], "b": [snappedf(l["b"].x, 0.01), snappedf(l["b"].y, 0.01)],
@@ -308,6 +317,9 @@ func to_data() -> Dictionary:
 				"y": snappedf(l["y"], 0.01)})
 		if str(l.get("st", "plain")) != "plain":
 			ln[-1]["st"] = l["st"]
+		for k in ["kf", "kb"]:
+			if not l.get(k, {}).is_empty():
+				ln[-1][k] = pal.call(l[k])
 	var d := []
 	for i in doors.size():
 		var q: Vector2 = doors[i]
@@ -331,6 +343,8 @@ func to_data() -> Dictionary:
 				pc[-1][k] = v[k]
 		if str(v.get("ws", "")) != "":
 			pc[-1]["ws"] = v["ws"]
+		if v.has("k"):
+			pc[-1]["k"] = v["k"].map(func(s): return -2 if s == KIT_OWN else pal.call(s))
 	var rp := []
 	for v in ramps:
 		rp.append({"a": [snappedf(v["a"].x, 0.01), snappedf(v["a"].y, 0.01)], "b": [snappedf(v["b"].x, 0.01), snappedf(v["b"].y, 0.01)],
@@ -454,6 +468,11 @@ func _spec_reader(data: Dictionary) -> Callable:
 		return {}
 
 
+# A piece's "k": its texture numbers as specs.
+static func _kit_specs(list: Array, spec_at: Callable) -> Array:
+	return range(list.size()).map(func(i): return KIT_OWN if (list[i] is float or list[i] is int) and int(list[i]) == -2 else spec_at.call(list, i))
+
+
 # Everything rebuild_rooms builds: rooms, lines, doors, windows, pieces, grounds, ramps, terrain.
 func _load_shapes(data: Dictionary, spec_at: Callable) -> void:
 	var rm_list = data.get("rooms", [])
@@ -472,7 +491,8 @@ func _load_shapes(data: Dictionary, spec_at: Callable) -> void:
 					"r": spec_at.call([r.get("r", -1)], 0),
 					"h": maxf(float(r["h"]), 0.01) if _is_num(r.get("h")) else WALL_HEIGHT,
 					"b": _clean_bump(r.get("b")), "g": maxi(0, int(r["g"])) if _is_num(r.get("g")) else 0,
-					"y": _level(r.get("y")), "st": _style(r.get("st"))})
+					"y": _level(r.get("y")), "st": _style(r.get("st")),
+					"kf": spec_at.call([r.get("kf", -1)], 0), "kb": spec_at.call([r.get("kb", -1)], 0)})
 	var l_list = data.get("lines", [])
 	if l_list is Array:
 		for l in l_list.slice(0, MAX_LINES):
@@ -484,7 +504,8 @@ func _load_shapes(data: Dictionary, spec_at: Callable) -> void:
 				continue
 			lines.append({"a": a, "b": b, "h": maxf(float(l["h"]), 0.01) if _is_num(l.get("h")) else WALL_HEIGHT,
 					"w": spec_at.call([l.get("w", -1)], 0), "b2": _clean_bump(l.get("bump")),
-					"g": maxi(0, int(l["g"])) if _is_num(l.get("g")) else 0, "y": _level(l.get("y")), "st": _style(l.get("st"))})
+					"g": maxi(0, int(l["g"])) if _is_num(l.get("g")) else 0, "y": _level(l.get("y")), "st": _style(l.get("st")),
+					"kf": spec_at.call([l.get("kf", -1)], 0), "kb": spec_at.call([l.get("kb", -1)], 0)})
 	var d_list = data.get("doors", [])
 	if d_list is Array:
 		for q in d_list.slice(0, MAX_DOORS):
@@ -516,6 +537,8 @@ func _load_shapes(data: Dictionary, spec_at: Callable) -> void:
 					pieces[-1][k] = 1 if int(v[k]) == 1 else 0
 			if v.get("ws") is String and str(v["ws"]).length() <= 40 and pieces[-1]["t"] == "window":
 				pieces[-1]["ws"] = str(v["ws"])
+			if v.get("k") is Array and v["k"].size() == 3:
+				pieces[-1]["k"] = _kit_specs(v["k"], spec_at)
 	var g_list = data.get("grounds", [])
 	if g_list is Array:
 		for v in g_list.slice(0, MAX_GROUNDS):
@@ -686,7 +709,7 @@ func _load_prop(o, spec_at: Callable) -> int:
 	return pid
 
 
-const TEX_KEYS := {"rooms": ["f", "w", "r"], "lines": ["w"], "pieces": ["f"], "grounds": ["f"], "ramps": ["s"]}
+const TEX_KEYS := {"rooms": ["f", "w", "r", "kf", "kb"], "lines": ["w", "kf", "kb"], "pieces": ["f", "k"], "grounds": ["f"], "ramps": ["s"]}
 
 
 # The GM changed the scene that is shown: builds only what differs between the data
@@ -759,10 +782,7 @@ func _part_text(data: Dictionary, part: String, spec_at: Callable) -> String:
 			v = v.duplicate()
 			for k in TEX_KEYS[part]:
 				if v.get(k) is Array:
-					var specs := []
-					for i in v[k].size():
-						specs.append(spec_at.call(v[k], i))
-					v[k] = specs
+					v[k] = _kit_specs(v[k], spec_at)
 				elif v.has(k):
 					v[k] = spec_at.call([v[k]], 0)
 		out.append(v)
@@ -946,7 +966,7 @@ func paint_wall(x: float, z: float, axis: String, spec: Dictionary) -> bool:
 # ---------------- Shape rooms, doors, roofs ----------------
 
 func add_room(pts: PackedVector2Array, cut: bool, roof: bool, f := {}, w := {}, r := {},
-		h := WALL_HEIGHT, bump := [0.0, 1.0], st := "plain") -> bool:
+		h := WALL_HEIGHT, bump := [0.0, 1.0], st := "plain", kf := {}, kb := {}) -> bool:
 	var clean := PackedVector2Array()
 	for q in pts:
 		clean.append(Rooms.snap(q))
@@ -955,7 +975,7 @@ func add_room(pts: PackedVector2Array, cut: bool, roof: bool, f := {}, w := {}, 
 			or Geometry2D.triangulate_polygon(pts).is_empty():
 		return false  # too small, too many, or its edges cross
 	rooms.append({"pts": pts, "cut": cut, "roof": roof, "f": f, "w": w, "r": r,
-			"h": maxf(h, 0.01), "b": _clean_bump(bump), "g": 0, "y": edit_level, "st": _style(st)})
+			"h": maxf(h, 0.01), "b": _clean_bump(bump), "g": 0, "y": edit_level, "st": _style(st), "kf": kf, "kb": kb})
 	rebuild_rooms()
 	return true
 
@@ -967,12 +987,12 @@ static func _clean_bump(v) -> Array:
 	return [0.0, 1.0]
 
 
-func add_line(a: Vector2, b: Vector2, h := WALL_HEIGHT, w := {}, bump := [0.0, 1.0], st := "plain") -> bool:
+func add_line(a: Vector2, b: Vector2, h := WALL_HEIGHT, w := {}, bump := [0.0, 1.0], st := "plain", kf := {}, kb := {}) -> bool:
 	a = Rooms.snap(a)
 	b = Rooms.snap(b)
 	if lines.size() >= MAX_LINES or a.distance_to(b) < 0.05:
 		return false
-	lines.append({"a": a, "b": b, "h": maxf(h, 0.01), "w": w, "b2": _clean_bump(bump), "g": 0, "y": edit_level, "st": _style(st)})
+	lines.append({"a": a, "b": b, "h": maxf(h, 0.01), "w": w, "b2": _clean_bump(bump), "g": 0, "y": edit_level, "st": _style(st), "kf": kf, "kb": kb})
 	rebuild_rooms()
 	return true
 
@@ -1047,8 +1067,9 @@ func add_window(p: Vector2, ws: String) -> bool:
 	var wp: Dictionary = wall_parts[i]
 	if not Models.is_kit(_owner_style(wp["owner"])):
 		return false
-	var a: Vector2 = wp["a"]
-	var b: Vector2 = wp["b"]
+	var run: Array = wp.get("run", [wp["a"], wp["b"]])
+	var a: Vector2 = run[0]
+	var b: Vector2 = run[1]
 	var q := Geometry2D.get_closest_point_to_segment(p, a, b)
 	# Snap to the middle of the kit section it falls in, so one section holds one window.
 	var c := _kit_section_mid(a, b, q)
@@ -1068,14 +1089,14 @@ func remove_window(p: Vector2, reach := 0.8) -> bool:
 
 
 # The middle of the kit wall section of a..b that q lies in (as _kit_run lays them out).
-func _kit_section_mid(a: Vector2, b: Vector2, q: Vector2) -> Vector2:
+func _kit_section_mid(a: Vector2, b: Vector2, q: Vector2, y := edit_level) -> Vector2:
 	var length := a.distance_to(b)
 	if length < 0.02:
 		return q
 	var dir := (b - a) / length
 	var over := Rooms.DOOR_WIDTH * (Models.KIT_W_M / Models.KIT_OPENING - 1.0) / 2.0
-	var t0 := over if _kit_door_end(a) else 0.0
-	var t1 := length - (over if _kit_door_end(b) else 0.0)
+	var t0 := over if _kit_door_end(a, y) else 0.0
+	var t1 := length - (over if _kit_door_end(b, y) else 0.0)
 	if t1 - t0 < 0.02:
 		return q
 	var count := Models.fit_count(t1 - t0, Models.KIT_W)
@@ -1112,12 +1133,198 @@ func reset_pieces(edges: Array) -> void:
 		var i := piece_for(e)
 		if i >= 0:
 			pieces.remove_at(i)
+		for pc in pieces:
+			if _piece_along(pc, e[0], e[1], e[2]):
+				pc.erase("k")
+	_drop_plain_pieces()
 	request_rebuild()
+
+
+# ---------------- Textures on kit walls ----------------
+# A kit wall has three parts to paint (KIT_PARTS); the room or line gives them its kf
+# and kb, a piece's "k" says otherwise for its stretch.
+
+# True when the piece lies along a..b on level y.
+func _piece_along(pc: Dictionary, a: Vector2, b: Vector2, y: float) -> bool:
+	if absf(float(pc["y"]) - y) > 0.01:
+		return false
+	return [pc["a"], pc["b"]].all(func(q): return Geometry2D.get_closest_point_to_segment(q, a, b).distance_to(q) < 0.03)
+
+
+# The piece that decides at p on level y (the last one there), or -1.
+func _piece_over(p: Vector2, y: float) -> int:
+	for i in range(pieces.size() - 1, -1, -1):
+		if absf(float(pieces[i]["y"]) - y) < 0.01 \
+				and Geometry2D.get_closest_point_to_segment(p, pieces[i]["a"], pieces[i]["b"]).distance_to(p) < 0.03:
+			return i
+	return -1
+
+
+# What the wall itself says for a part ({} = the kit's own).
+func _kit_wall_spec(owner: Array, part: int) -> Dictionary:
+	var list: Array = rooms if owner[0] == "room" else lines
+	return list[owner[1]].get("kb" if part == 2 else "kf", {}) if owner[1] >= 0 and owner[1] < list.size() else {}
+
+
+# The textures of the three parts where piece pi decides (-1 = none); {} = the kit's own.
+func _kit_looks(owner: Array, pi: int) -> Array:
+	var k: Array = pieces[pi].get("k", []) if pi >= 0 else []
+	return range(3).map(func(i):
+		if k.is_empty() or k[i].is_empty():
+			return _kit_wall_spec(owner, i)
+		return {} if k[i] == KIT_OWN else k[i])
+
+
+# Those as models.gd kit_piece wants them. up: a row above the first, whose foot
+# has no base but goes on like the rest of the face.
+# plaster: brick walls have no base, their face goes down to the floor.
+func _kit_paint(looks: Array, up: bool, plaster: bool) -> Dictionary:
+	var out := {}
+	for i in 3:
+		if not looks[i].is_empty():
+			out[["in", "out", "base"][i]] = _kit_mat(looks[i])
+	if not plaster:
+		out.erase("base")
+		if out.has("out"):
+			out["base"] = out["out"]
+	elif up and not out.is_empty():
+		out["base"] = out["out"] if out.has("out") else Models.kit_material("MI_Plaster")
+		if not out.has("in") and not out.has("out"):
+			return {}
+	return out
+
+
+# Placed in the world like the texture of any other wall, so sections and walls join up.
+func _kit_mat(spec: Dictionary) -> Material:
+	var key := Textures.spec_key(spec) + "|kit"
+	if not _mats.has(key):
+		var m := material_for(spec, false, key) as StandardMaterial3D
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED  # like the kit's own: its walls are thin sheets
+		var depth := Textures.normal_map(str(spec["t"]), int(spec.get("r", 0)))
+		if depth != null:
+			m.normal_enabled = true
+			m.normal_texture = depth
+	return _mats[key]
+
+
+# Which part of kit wall part i a point on its face is: 0 inside, 1 outside, 2 base. -1 = no kit wall.
+func kit_part_at(i: int, face: int, y: float) -> int:
+	var wp: Dictionary = wall_parts[i]
+	if not wp.has("run"):
+		return -1
+	return 0 if face == 0 else (2 if y < kit_base_top(i) else 1)
+
+
+# Where the base of kit wall part i ends (its foot, when it has none).
+func kit_base_top(i: int) -> float:
+	var wp: Dictionary = wall_parts[i]
+	if Models.kit_values(_owner_style(wp["owner"])).get("face", "") != "plaster":
+		return float(wp["y"])
+	return float(wp["y"]) + Models.KIT_BASE_H / Models.KIT_H * Models.UNIT * float(wp["h"]) / Models.fit_count(float(wp["h"]), Models.KIT_H)
+
+
+# The stretch one click paints around q: the kit's own section, the door, or a whole window wall.
+func kit_section(i: int, q: Vector2) -> Array:
+	var wp: Dictionary = wall_parts[i]
+	if wp.get("lintel", false) or wp["t"] == "window":
+		return [wp["a"], wp["b"]]
+	var a: Vector2 = wp["run"][0]
+	var b: Vector2 = wp["run"][1]
+	var length := a.distance_to(b)
+	var dir := (b - a) / length
+	var over := Rooms.DOOR_WIDTH * (Models.KIT_W_M / Models.KIT_OPENING - 1.0) / 2.0
+	var t := (q - a).dot(dir)
+	# The door piece reaches past its gap.
+	if _kit_door_end(a, wp["y"]) and t < minf(over, length / 2.0):
+		return [a - dir * Rooms.DOOR_WIDTH, a]
+	if _kit_door_end(b, wp["y"]) and t > length - minf(over, length / 2.0):
+		return [b, b + dir * Rooms.DOOR_WIDTH]
+	var mid := _kit_section_mid(a, b, q, wp["y"])
+	var first := over if _kit_door_end(a, wp["y"]) else 0.0
+	var width := length - first - (over if _kit_door_end(b, wp["y"]) else 0.0)
+	var half := width / Models.fit_count(width, Models.KIT_W) / 2.0
+	return [mid - dir * half, mid + dir * half]
+
+
+# What shows on a part at q ({} = the kit's own).
+func kit_look_at(i: int, part: int, q: Vector2) -> Dictionary:
+	var s := kit_section(i, q)
+	return _kit_looks(wall_parts[i]["owner"], _piece_over((s[0] + s[1]) / 2.0, wall_parts[i]["y"]))[part]
+
+
+# Paints parts of one stretch of kit wall part i. KIT_OWN = the kit's own look, {} = as the wall.
+func paint_kit_stretch(i: int, stretch: Array, parts: Array, spec: Dictionary) -> void:
+	var wp: Dictionary = wall_parts[i]
+	var y: float = wp["y"]
+	var pi := piece_for([stretch[0], stretch[1], y])
+	if pi < 0:
+		var was := _piece_over((stretch[0] + stretch[1]) / 2.0, y)
+		var np: Dictionary = pieces[was].duplicate(true) if was >= 0 else {"f": [{}, {}, {}, {}, {}, {}], "y": y}
+		np["a"] = stretch[0]
+		np["b"] = stretch[1]
+		np["t"] = wp["t"]
+		pieces.append(np)
+		pi = pieces.size() - 1
+	_set_kit(pi, wp["owner"], parts, spec)
+	_drop_plain_pieces()
+	request_rebuild()
+
+
+# Paints parts of whole wall sections (edges), their doors too.
+func paint_kit_edges(edges: Array, parts: Array, spec: Dictionary) -> void:
+	for e in edges:
+		var on := range(wall_parts.size()).filter(func(i): return wall_parts[i].has("run") and _same_edge(wall_parts[i]["edge"], e))
+		if on.is_empty():
+			continue
+		var owner: Array = wall_parts[on[0]]["owner"]
+		if not pieces.any(func(pc): return _piece_along(pc, e[0], e[1], e[2])):
+			_set_kit(ensure_piece(e), owner, parts, spec)
+			continue
+		for i in on:
+			var wp: Dictionary = wall_parts[i]
+			var mid: Vector2 = (wp["a"] + wp["b"]) / 2.0
+			var pi := _piece_over(mid, e[2])
+			if pi < 0:
+				pieces.append({"a": wp["a"], "b": wp["b"], "t": wp["t"], "f": [{}, {}, {}, {}, {}, {}], "y": e[2]})
+				pi = pieces.size() - 1
+			_set_kit(pi, owner, parts, spec)
+	_drop_plain_pieces()
+	request_rebuild()
+
+
+func _set_kit(pi: int, owner: Array, parts: Array, spec: Dictionary) -> void:
+	var pc: Dictionary = pieces[pi]
+	var k: Array = pc.get("k", [{}, {}, {}]).duplicate()
+	var mid: Vector2 = (pc["a"] + pc["b"]) / 2.0
+	for p in parts:
+		k[p] = spec
+		# Nothing it would hide: no need to say so.
+		if spec == KIT_OWN and _kit_wall_spec(owner, p).is_empty() and not range(pieces.size()).any(func(i): return i != pi \
+				and pieces[i].has("k") and _piece_along({"a": mid, "b": mid, "y": pc["y"]}, pieces[i]["a"], pieces[i]["b"], pieces[i]["y"])):
+			k[p] = {}
+	if k.all(func(s): return s.is_empty()):
+		pc.erase("k")
+	else:
+		pc["k"] = k
+
+
+# What a wall section says itself for a part, read at its first stretch ({} = as the wall).
+func kit_edge_spec(edge: Array, part: int) -> Dictionary:
+	for wp in wall_parts:
+		if wp.has("run") and _same_edge(wp["edge"], edge):
+			var pi := _piece_over((wp["a"] + wp["b"]) / 2.0, wp["y"])
+			return pieces[pi].get("k", [{}, {}, {}])[part] if pi >= 0 else {}
+	return {}
+
+
+static func _same_edge(x: Array, y: Array) -> bool:
+	return absf(float(x[2]) - float(y[2])) < 0.01 and ((x[0].distance_to(y[0]) < 0.03 and x[1].distance_to(y[1]) < 0.03) \
+			or (x[0].distance_to(y[1]) < 0.03 and x[1].distance_to(y[0]) < 0.03))
 
 
 # Pieces that change nothing are forgotten (keeps scene files small).
 func _drop_plain_pieces() -> void:
-	pieces = pieces.filter(func(pc): return pc["t"] != "wall" or pc.has("lb") or pc.has("sb") or pc["f"].any(func(f): return not f.is_empty()))
+	pieces = pieces.filter(func(pc): return pc["t"] != "wall" or pc.has("lb") or pc.has("sb") or pc.has("k") or pc["f"].any(func(f): return not f.is_empty()))
 
 
 # Light ("lb") or sound ("sb") on edges: -1 = as the wall type says, 0 = passes, 1 = blocked.
@@ -2180,12 +2387,26 @@ func _build_edge(ea: Vector2, eb: Vector2, spec: Dictionary, height: float, owne
 				_door_builds.append({"i": di, "a": ea + dir * clampf(t - Rooms.DOOR_WIDTH / 2.0, 0.0, length),
 						"b": ea + dir * clampf(t + Rooms.DOOR_WIDTH / 2.0, 0.0, length), "h": height,
 						"front": front, "spec": fspec, "owner": owner, "y": _build_y, "edge": [ea, eb, _build_y],
-						"st": _owner_style(owner)})
+						"st": _owner_style(owner),
+						"look": _piece_over(dv, _build_y) if Models.is_kit(_owner_style(owner)) else -1})
 	for seg in cut:
-		for part in _split_by_pieces(seg[0], seg[1]):
-			_add_segment(part[0], part[1], spec, height, owner, bump, seed,
-					corner_normals.get(_pt_key(part[0]), Vector2.ZERO), corner_normals.get(_pt_key(part[1]), Vector2.ZERO),
-					[ea, eb, _build_y], part[2], shape)
+		var parts := _split_by_pieces(seg[0], seg[1])
+		# Kit walls: the sections are laid out over all parts of one type in a row, so a
+		# stretch with its own texture doesn't shift the others.
+		var rows: Array = []
+		var was := ""
+		for part in parts:
+			var type: String = pieces[part[2]]["t"] if part[2] >= 0 else "wall"
+			if type == was and type in ["wall", "phantom"]:
+				rows[-1].append(part)
+			else:
+				rows.append([part])
+			was = type
+		for row in rows:
+			for part in row:
+				_add_segment(part[0], part[1], spec, height, owner, bump, seed,
+						corner_normals.get(_pt_key(part[0]), Vector2.ZERO), corner_normals.get(_pt_key(part[1]), Vector2.ZERO),
+						[ea, eb, _build_y], part[2], shape, row)
 
 
 # The walls round a stair well leave the way free where the stairs come up into this
@@ -2260,7 +2481,7 @@ func _split_by_pieces(a: Vector2, b: Vector2) -> Array:
 
 
 func _add_segment(a: Vector2, b: Vector2, spec: Dictionary, height: float, owner: Array, bump: Array, seed: int,
-		na := Vector2.ZERO, nb := Vector2.ZERO, edge := [], piece := -1, shape := {}) -> void:
+		na := Vector2.ZERO, nb := Vector2.ZERO, edge := [], piece := -1, shape := {}, row := []) -> void:
 	var length := a.distance_to(b)
 	if length < 0.02:
 		return
@@ -2285,8 +2506,13 @@ func _add_segment(a: Vector2, b: Vector2, spec: Dictionary, height: float, owner
 	var kit_style := _owner_style(owner)
 	if t == "window" and piece >= 0 and str(pieces[piece].get("ws", "")) != "":
 		kit_style = Models.window_style(kit_style, str(pieces[piece]["ws"]))  # the window's own style
-	if Models.is_kit(kit_style) and t in ["wall", "phantom", "window"] and _kit_run(a, b, height, kit_style, t == "window", front):
+	if Models.is_kit(kit_style) and t in ["wall", "phantom", "window"] and Models.kit_ready(kit_style):
+		if row.is_empty():
+			row = [[a, b, piece]]
 		wall_parts[-1]["amp"] = 0.0  # kit walls are flat, however rough the floor is
+		wall_parts[-1]["run"] = [row[0][0], row[-1][1]]
+		if a == row[0][0]:  # the first one builds the whole row
+			_kit_run(row, height, kit_style, t == "window", front, owner)
 		return
 	var faces: Array = []
 	for f in 6:
@@ -2355,19 +2581,19 @@ func _add_collision(a: Vector2, b: Vector2, height: float, owner: Array, sight: 
 
 # ---------------- Kit walls (models.gd KITS) ----------------
 
-# Kit wall pieces along a..b: as many as fit with the least stretch, stacked in
+# Kit wall pieces along a row of parts [[a, b, wall piece or -1], ...]: as many as fit with the least stretch, stacked in
 # rows to the wall's height. An end at a door gap is left to the door piece,
-# which reaches past the gap. False if the kit isn't on this computer.
-func _kit_run(a: Vector2, b: Vector2, height: float, style: String, window: bool, front: Vector2) -> bool:
-	if not Models.kit_ready(style):
-		return false
+# which reaches past the gap.
+func _kit_run(row: Array, height: float, style: String, window: bool, front: Vector2, owner: Array) -> void:
+	var a: Vector2 = row[0][0]
+	var b: Vector2 = row[-1][1]
 	var length := a.distance_to(b)
 	var dir := (b - a) / length
 	var over := Rooms.DOOR_WIDTH * (Models.KIT_W_M / Models.KIT_OPENING - 1.0) / 2.0
 	var t0 := over if _kit_door_end(a) else 0.0
 	var t1 := length - (over if _kit_door_end(b) else 0.0)
 	if t1 - t0 < 0.02:
-		return true  # all of it is under the door pieces
+		return  # all of it is under the door pieces
 	var kit := Models.kit_spec(style)
 	var count := Models.fit_count(t1 - t0, Models.KIT_W)
 	var sx := (t1 - t0) / (count * Models.KIT_W)
@@ -2387,15 +2613,23 @@ func _kit_run(a: Vector2, b: Vector2, height: float, style: String, window: bool
 		var ws := Models.window_style(style, str(wv["ws"]))
 		if Models.kit_ready(ws):
 			placed[clampi(int(floor((t - t0) / (Models.KIT_W * sx))), 0, count - 1)] = Models.kit_spec(ws)
+	var part := 0  # of the row, the one section i is in
+	var paints: Array = []  # its textures: [first row, rows above]
 	for i in count:
 		var c := a + dir * (t0 + (i + 0.5) * Models.KIT_W * sx)
+		while part < row.size() - 1 and (c - (row[part][1] as Vector2)).dot(dir) > 0.0:
+			part += 1
+			paints = []
+		if paints.is_empty():
+			var looks := _kit_looks(owner, row[part][2])
+			paints = [_kit_paint(looks, false, not kit["sill"]), _kit_paint(looks, true, not kit["sill"])]
 		var wk: Dictionary = placed.get(i, kit)
 		for r in rows:
 			var y0 := r * Models.KIT_H * sy
 			var lower := r == 0 and ((window and i == middle) or placed.has(i))
 			var up := r > 0  # rows above the first: no base strip
 			_kit_add(wk["window"] if lower else kit["wall"], c, dir, -front, y0, sx, sy, true,
-					kit["upper_swap"] if up else kit["swap"], kit["upper_hide"] if up else kit["hide"])
+					kit["upper_swap"] if up else kit["swap"], kit["upper_hide"] if up else kit["hide"], paints[1 if up else 0])
 			if r > 0 and kit["joint"]:
 				_kit_add("Wall_BottomCover", c, dir, -front, y0, sx, 1.0)
 			if lower:
@@ -2418,7 +2652,6 @@ func _kit_run(a: Vector2, b: Vector2, height: float, style: String, window: bool
 				_kit_place(Models.lumber("post"), a + dir * (t0 + i * Models.KIT_W * sx), dir, -front, y0, 1.0, sy)
 				if i == count - 1:
 					_kit_place(Models.lumber("post"), a + dir * t1, dir, -front, y0, 1.0, sy)
-	return true
 
 
 # The shutter piece for a window at c ("" = none); "mixed" opens about half of them.
@@ -2433,9 +2666,9 @@ func _kit_shutter(kit: Dictionary, c: Vector2) -> String:
 	return ""
 
 
-func _kit_door_end(p: Vector2) -> bool:
+func _kit_door_end(p: Vector2, y := _build_y) -> bool:
 	for e in _kit_door_ends:
-		if absf(float(e[1]) - _build_y) < 0.01 and (e[0] as Vector2).distance_to(p) < 0.02:
+		if absf(float(e[1]) - y) < 0.01 and (e[0] as Vector2).distance_to(p) < 0.02:
 			return true
 	return false
 
@@ -2443,8 +2676,8 @@ func _kit_door_end(p: Vector2) -> bool:
 # One kit piece: its middle at c on the wall line, its outside (+z) towards `out`,
 # y0 above the level, stretched sx along the wall and sy up. core: shift it so
 # the wall's middle (not its outside face) is on the line.
-func _kit_add(piece: String, c: Vector2, dir: Vector2, out: Vector2, y0: float, sx: float, sy: float, core := true, swap := {}, hide := []) -> bool:
-	return _kit_place(Models.kit_piece(piece, swap, hide), c, dir, out, y0, sx, sy, core)
+func _kit_add(piece: String, c: Vector2, dir: Vector2, out: Vector2, y0: float, sx: float, sy: float, core := true, swap := {}, hide := [], paint := {}) -> bool:
+	return _kit_place(Models.kit_piece(piece, swap, hide, paint), c, dir, out, y0, sx, sy, core)
 
 
 # Puts a kit piece (or a part cut from one) in place, as _kit_add says. False for null.
@@ -2489,14 +2722,21 @@ func _kit_door(db: Dictionary, info: Dictionary, a: Vector2, b: Vector2, dir: Ve
 	var rows := Models.fit_count(h, Models.KIT_H)
 	var sy := h / (rows * Models.KIT_H)
 	var k := Models.UNIT
+	var looks := _kit_looks(db["owner"], db["look"])
+	var low := _kit_paint(looks, false, not kit["sill"])
+	var up := _kit_paint(looks, true, not kit["sill"])
+	# The door's own part of the wall, to be picked and painted (a hidden door: all of it).
+	_lintel_part(db, 0.0 if info["k"] == "hidden" else minf(Models.KIT_DOOR_TOP * k * sy, h - 0.05))
+	wall_parts[-1]["run"] = [a, b]
+	wall_parts[-1]["leaf"] = info["k"] == "hidden"
 	if info["k"] != "hidden":
 		var mid := (a + b) / 2.0
 		var dx := width / (Models.KIT_OPENING * k)
-		_kit_add(kit["door"], mid, dir, out, 0.0, dx, sy, true, kit["swap"], kit["hide"])
+		_kit_add(kit["door"], mid, dir, out, 0.0, dx, sy, true, kit["swap"], kit["hide"], low)
 		if kit["frame"] != "":
 			_kit_add(kit["frame"], mid, dir, out, 0.0, dx, sy)
 		for r in range(1, rows):
-			_kit_add(kit["wall"], mid, dir, out, r * Models.KIT_H * sy, dx, sy, true, kit["upper_swap"], kit["upper_hide"])
+			_kit_add(kit["wall"], mid, dir, out, r * Models.KIT_H * sy, dx, sy, true, kit["upper_swap"], kit["upper_hide"], up)
 			if kit["joint"]:
 				_kit_add("Wall_BottomCover", mid, dir, out, r * Models.KIT_H * sy, dx, 1.0)
 		if info["k"] == "gap":
@@ -2515,7 +2755,7 @@ func _kit_door(db: Dictionary, info: Dictionary, a: Vector2, b: Vector2, dir: Ve
 		var sgn := 1.0 if out.dot(side) > 0.0 else -1.0  # the hinge's +z is `side`
 		var hx := width / Models.KIT_W
 		for r in rows:
-			var piece := Models.kit_piece(kit["wall"], kit["upper_swap"] if r > 0 else kit["swap"], kit["upper_hide"] if r > 0 else kit["hide"])
+			var piece := Models.kit_piece(kit["wall"], kit["upper_swap"] if r > 0 else kit["swap"], kit["upper_hide"] if r > 0 else kit["hide"], up if r > 0 else low)
 			piece.transform = Transform3D(Basis(Vector3(sgn, 0, 0) * k * hx, Vector3.UP * k * sy, Vector3(0, 0, sgn) * k),
 					Vector3(width / 2.0, r * Models.KIT_H * sy, sgn * Models.KIT_CORE * k))
 			hinge.add_child(piece)
@@ -3318,6 +3558,8 @@ func remove_fx_near(p: Vector3, list_name: String) -> bool:
 
 
 func _wall_passes(wp: Dictionary, pass_table: Dictionary, key: String) -> bool:
+	if wp.get("leaf", false):
+		return true  # a hidden door: it stops things as a door, while it is shut
 	var pi: int = wp["piece"]
 	if pi >= 0 and pi < pieces.size() and pieces[pi].has(key):
 		return int(pieces[pi][key]) == 0
@@ -3546,8 +3788,9 @@ func _stone_between(a: Vector3, b: Vector3) -> bool:
 
 # The material for a texture spec. Floors and walls use world-placed textures,
 # so neighbouring squares join up; objects (local) carry theirs as they move.
-func material_for(spec: Dictionary, local := false) -> Material:
-	var key := Textures.spec_key(spec) + ("|local" if local else "")
+# kept_as: another name to keep it under, for one that is changed afterwards.
+func material_for(spec: Dictionary, local := false, kept_as := "") -> Material:
+	var key := kept_as if kept_as != "" else Textures.spec_key(spec) + ("|local" if local else "")
 	if _mats.has(key):
 		return _mats[key]
 	var m := StandardMaterial3D.new()
@@ -4176,10 +4419,17 @@ func paint_part_face(part: int, face: int, spec: Dictionary, t0 := -1.0, t1 := -
 
 
 # Paints the face of every wall around an area of cells (fill_cells) that
-# faces into it.
-func paint_walls_around(cells: Dictionary, g: float, y: float, spec: Dictionary) -> int:
+# faces into it. base: kit walls get it on their base, where that faces in; other walls stay.
+func paint_walls_around(cells: Dictionary, g: float, y: float, spec: Dictionary, base := false) -> int:
 	var jobs := walls_around(cells, g, y)
 	for j in jobs:
+		var wp: Dictionary = wall_parts[j[0]]
+		if wp.has("run"):
+			if not base or j[1] == 1:
+				paint_kit_stretch(j[0], [wp["a"], wp["b"]], [2 if base else j[1]], spec if not spec.is_empty() else KIT_OWN)
+			continue
+		if base:
+			continue
 		paint_part_face(j[0], j[1], spec)
 	return jobs.size()
 
@@ -4189,7 +4439,7 @@ func walls_around(cells: Dictionary, g: float, y: float) -> Array:
 	var jobs: Array = []
 	for i in wall_parts.size():
 		var wp: Dictionary = wall_parts[i]
-		if absf(float(wp["y"]) - y) > 0.01 or wp["t"] == "none" or wp.get("lintel", false):
+		if absf(float(wp["y"]) - y) > 0.01 or wp["t"] == "none" or (wp.get("lintel", false) and not wp.has("run")):
 			continue
 		var a: Vector2 = wp["a"]
 		var b: Vector2 = wp["b"]
@@ -4220,7 +4470,21 @@ func paint_all_floors(spec: Dictionary) -> void:
 	request_rebuild()
 
 
-func paint_all_walls(spec: Dictionary) -> void:
+func paint_all_walls(spec: Dictionary, base := false) -> void:
+	for list in [rooms, lines]:
+		for w in list:
+			if Models.is_kit(str(w.get("st", ""))):
+				w["kb" if base else "kf"] = spec
+	for pc in pieces:
+		if pc.has("k"):
+			for i in [2] if base else [0, 1]:
+				pc["k"][i] = {}
+			if pc["k"].all(func(s): return s.is_empty()):
+				pc.erase("k")
+	if base:  # only kit walls have one
+		_drop_plain_pieces()
+		request_rebuild()
+		return
 	for r in rooms:
 		r["w"] = spec
 	for l in lines:

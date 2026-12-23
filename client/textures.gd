@@ -37,6 +37,7 @@ var failed := {}               # file id -> true when it couldn't be loaded
 
 static var _cache := {}        # "id|turns" / "id|icon" -> WeakRef to the Texture2D (freed once nothing shows it)
 static var _images := {}       # id -> Image (unturned)
+static var _normals := {}      # "pack/name" -> library file key of its depth (normal) map, read with _library
 static var _library = null     # library texture id -> {"path", "category", "hidden"}, read once
 
 
@@ -315,6 +316,7 @@ static func library() -> Dictionary:
 	if _library != null:
 		return _library
 	_library = {}
+	_normals = {}
 	for root in library_roots():
 		var path: String = root.path_join("index.json")
 		if not FileAccess.file_exists(path):
@@ -323,7 +325,12 @@ static func library() -> Dictionary:
 		if not data is Dictionary or not data.get("entries") is Array:
 			continue
 		for e in data["entries"]:
-			if not e is Dictionary or e.get("kind") != "texture":
+			if not e is Dictionary:
+				continue
+			for f in e["files"] if e.get("files") is Array else []:
+				if str(f).get_basename().to_lower().ends_with("_normal") and not str(f).contains(".."):
+					_normals[_map_name(str(e.get("source", "")), str(f))] = str(LIBRARIES[library_roots().find(root)]) + "/" + str(f)
+			if e.get("kind") != "texture":
 				continue
 			var id := "file:" + str(e.get("id", ""))
 			var rel := str(e.get("path", ""))
@@ -333,6 +340,60 @@ static func library() -> Dictionary:
 					"category": str(e.get("category", "other")),
 					"hidden": e.get("hidden") == true}
 	return _library
+
+
+# "Pack/T_Brick_Normal.png" and "Pack/T_Brick_BaseColor.png" both give "pack/t_brick".
+static func _map_name(pack: String, file: String) -> String:
+	var stem := file.get_file().get_basename().to_lower()
+	for end in ["_normal", "_basecolor"]:
+		stem = stem.trim_suffix(end)
+	return pack.to_lower() + "/" + stem
+
+
+# The library key of the depth (normal) map that came with a texture, or "".
+static func normal_key(id: String) -> String:
+	if not library().has(id):
+		return ""
+	return str(_normals.get(_map_name(id.trim_prefix("file:").get_slice("/", 0), id), ""))
+
+
+# That map as a texture, turned with the picture; null when there is none (here).
+static func normal_map(id: String, turns := 0) -> Texture2D:
+	var key := normal_key(id)
+	if key == "":
+		return null
+	var held = _cache.get("%s|%d" % [key, turns])
+	if held != null and held.get_ref() != null:
+		return held.get_ref()
+	var path: String = (library_roots()[LIBRARIES.find(key.get_slice("/", 0))] as String).path_join(key.substr(key.find("/") + 1))
+	var img := Image.load_from_file(path) if FileAccess.file_exists(path) else null
+	if img == null or img.is_empty():
+		return null
+	var side := maxi(img.get_width(), img.get_height())
+	if side > MAX_SIDE:
+		img.resize(maxi(1, img.get_width() * MAX_SIDE / side), maxi(1, img.get_height() * MAX_SIDE / side))
+	img.convert(Image.FORMAT_RGB8)
+	if turns != 0:
+		if side > 512:  # each pixel is turned by hand below
+			img.resize(maxi(1, img.get_width() / 2), maxi(1, img.get_height() / 2))
+		for i in turns:
+			img.rotate_90(CLOCKWISE)
+		# The directions in it turn too: a quarter clockwise makes right down and up right.
+		var d := img.get_data()
+		for i in range(0, d.size(), 3):
+			var x := d[i]
+			var y := d[i + 1]
+			for k in turns:
+				var was := x
+				x = y
+				y = 255 - was
+			d[i] = x
+			d[i + 1] = y
+		img = Image.create_from_data(img.get_width(), img.get_height(), false, Image.FORMAT_RGB8, d)
+	img.generate_mipmaps(true)
+	var tex := ImageTexture.create_from_image(img)
+	_cache["%s|%d" % [key, turns]] = weakref(tex)
+	return tex
 
 
 # Library textures to offer in lists (not hidden), sorted by category, then name.

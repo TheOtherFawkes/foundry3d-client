@@ -6,15 +6,18 @@ extends VBoxContainer
 
 const Models := preload("res://models.gd")
 const SceneView := preload("res://scene_view.gd")
+const Textures := preload("res://textures.gd")
 enum { PLAIN, ROUGH, KIT }
 const DEFAULT_ROUGH := 0.35
 
-signal changed(what: String)   # by hand: "type", "h", "bump" or a kit option's key
+signal changed(what: String)   # by hand: "type", "h", "bump" or a kit option's key, or "kf" / "kb"
 
 var wall_type := PLAIN
 var type_buttons: Array = []   # a Button for each type
 var kit_grid: GridContainer
 var kit_opts := {}             # wall kit option key (models.gd KIT_OPTIONS) -> OptionButton
+var slots := {}                # "kf" / "kb" (texture on the kit's face / base) -> its slot in dm_mode.gd looks
+var dm
 var bump_row: Control
 var bump_spin: SpinBox         # Roughness (ROUGH)
 var kit_bump_row: Control
@@ -26,8 +29,10 @@ var room := true               # rooms: they have a floor that can be bumpy too
 var _syncing := false
 
 
-# b: dm_builder.gd, for its little row makers.
-func setup(b) -> void:
+# b: dm_builder.gd, for its little row makers. which: "new" or "picked" walls.
+func setup(b, which: String) -> void:
+	dm = b.dm
+	slots = {"kf": which + "_face", "kb": which + "_base"}
 	add_theme_constant_override("separation", 5)
 	var row := HFlowContainer.new()
 	add_child(row)
@@ -62,6 +67,12 @@ func setup(b) -> void:
 		o.tooltip_text = "Of Village kit walls."
 		o.item_selected.connect(func(_i): _tell(key))
 		kit_opts[key] = o
+		if key in ["face", "base"]:
+			dm._look_button(kit_grid, slots["kf" if key == "face" else "kb"], "Face texture" if key == "face" else "Base texture")
+	dm.look_changed.connect(func(slot: String):
+		for k in slots:
+			if slots[k] == slot:
+				_tell(k))
 	bump_row = b._row(self, "Roughness")
 	bump_spin = b._spin(bump_row, 0.0, 1.0, 0.05, 0.0)
 	bump_spin.value_changed.connect(func(_v): _tell("bump"))
@@ -92,8 +103,9 @@ func show_used() -> void:
 	type_buttons[wall_type].button_pressed = true
 	kit_grid.visible = wall_type == KIT
 	var plaster := option("face") == "plaster"
-	(kit_opts["base"] as OptionButton).visible = plaster  # only plaster walls have one
-	kit_grid.get_child((kit_opts["base"] as OptionButton).get_index() - 1).visible = plaster
+	for c: Control in [kit_opts["base"], dm.look_buttons[slots["kb"]]]:  # only plaster walls have one
+		c.visible = plaster
+		kit_grid.get_child(c.get_index() - 1).visible = plaster
 	bump_row.visible = wall_type == ROUGH
 	kit_bump_row.visible = wall_type == KIT and room
 	lump_row.visible = bump_row.visible or kit_bump_row.visible
@@ -123,11 +135,17 @@ func style(old := "") -> String:
 	return Models.kit_code(vals)
 
 
+# The texture on the kit's face ("kf") or base ("kb"), {} = the kit's own.
+func kit_texture(key: String) -> Dictionary:
+	return dm._new_spec(slots[key])
+
+
 func look() -> Dictionary:
 	var kit := {}
 	for k in kit_opts:
 		kit[k] = option(k)
-	return {"type": wall_type, "h": height_spin.value, "rough": bump_spin.value, "floor": kit_bump_spin.value, "lump": bump_size.value, "kit": kit}
+	return {"type": wall_type, "h": height_spin.value, "rough": bump_spin.value, "floor": kit_bump_spin.value, "lump": bump_size.value, "kit": kit,
+			"kf": kit_texture("kf"), "kb": kit_texture("kb")}
 
 
 # Fills the controls; keys left out keep what they show.
@@ -137,6 +155,10 @@ func use(d: Dictionary) -> void:
 	for pair in [["h", height_spin], ["rough", bump_spin], ["floor", kit_bump_spin], ["lump", bump_size]]:
 		if d.has(pair[0]):
 			pair[1].value = float(d[pair[0]])
+	for k in slots:
+		if d.has(k):
+			dm.looks[slots[k]] = Textures.clean_spec(d[k])
+			dm._show_look(slots[k])
 	var kit: Dictionary = d.get("kit", {})
 	for key in kit_opts:
 		var o: OptionButton = kit_opts[key]

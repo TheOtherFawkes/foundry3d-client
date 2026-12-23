@@ -497,6 +497,13 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Chosen in the character editor (Parts > Body) and as a model when placing creatures ("flat" in `avatar.gd MODEL_CHOICES`). Body / outfit... now works on several picked creatures at once (`main.gd npc_edit`).
 - Held items aren't drawn on a picture; carried light works.
 
+### Textures on Village kit walls (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- Face and base of kit walls take any Library texture; the timber stays the kit's (owner's choice). Scene JSON: rooms and lines `kf` (face, both sides), `kb` (base); pieces `k` [inside, outside, base], -1 = as the wall, -2 = the kit's own (`SceneView.KIT_OWN`). The style string `kit:...` is unchanged, and `w` still doesn't show on kit walls.
+- `models.gd kit_piece(..., paint)` puts the textures on; `_split` parts a piece's plaster into inside and outside. They lie in the world like on plain walls (`scene_view.gd _kit_mat`), so there are no seams between sections. A `_BaseColor` picture brings its `_Normal` along (`textures.gd normal_map`, `asset_cache.gd`).
+- Clicks: `kit_part_at` says which part, `kit_section` which stretch. The base is only on the outside; brick faces have none.
+- The slats (`KIT_SLATS`) come without a base strip: `_add_base_strip` lays the one of the pieces beside them.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

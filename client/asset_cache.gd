@@ -216,6 +216,8 @@ func _walk(v, out: Dictionary, kit: Array) -> void:
 			var e: Dictionary = Textures.library().get(v, {})
 			if not e.is_empty():
 				out[str(e["key"])] = true
+				if Textures.normal_key(v) != "":  # its depth map (kit walls use it)
+					out[Textures.normal_key(v)] = true
 		elif not kit[0] and Models.is_kit(v):
 			kit[0] = true
 

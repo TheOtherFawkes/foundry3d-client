@@ -892,18 +892,20 @@ function cleanScene(scene) {
   // Wall styles (client scene_view.gd WALL_STYLES); "plain" is left out.
   const WALL_STYLES = ["arch", "framed", "battlement", "pillars", "kit_plaster", "kit_plaster_arch", "kit_brick", "kit_brick_arch"];
   const style = (o, v) => (WALL_STYLES.includes(v) || (typeof v === "string" && /^kit:[a-z0-9.]{1,80}$/.test(v)) ? { ...o, st: v } : o);
+  // The GM's own textures on a kit wall's face (kf) and base (kb).
+  const kitTex = (o, v) => ({ ...o, ...(pal(v.kf) >= 0 ? { kf: pal(v.kf) } : {}), ...(pal(v.kb) >= 0 ? { kb: pal(v.kb) } : {}) });
   const lines = (Array.isArray(scene.lines) ? scene.lines : [])
     .filter((l) => l && typeof l === "object" && pt(l.a) && pt(l.b))
-    .map((l) => style({ a: [coord(l.a[0]), coord(l.a[1])], b: [coord(l.b[0]), coord(l.b[1])], h: height(l.h), w: pal(l.w), bump: bump(l.bump), g: group(l.g), y: lvl(l.y) }, l.st));
+    .map((l) => kitTex(style({ a: [coord(l.a[0]), coord(l.a[1])], b: [coord(l.b[0]), coord(l.b[1])], h: height(l.h), w: pal(l.w), bump: bump(l.bump), g: group(l.g), y: lvl(l.y) }, l.st), l));
   const rooms = (Array.isArray(scene.rooms) ? scene.rooms : [])
     .filter((r) => r && typeof r === "object" && Array.isArray(r.p))
-    .map((r) => style({
+    .map((r) => kitTex(style({
       p: r.p.filter((q) => Array.isArray(q) && num(q[0]) && num(q[1])).map((q) => [coord(q[0]), coord(q[1])]),
       cut: r.cut ? 1 : 0,
       roof: r.roof ? 1 : 0,
       f: pal(r.f), w: pal(r.w), r: pal(r.r),
       h: height(r.h), b: bump(r.b), g: group(r.g), y: lvl(r.y),
-    }, r.st))
+    }, r.st), r))
     .filter((r) => r.p.length >= 3);
   // Doors: [x, z] (an open doorway) or [x, z, kind 0-2, locked 0/1, "name", level].
   const doors = (Array.isArray(scene.doors) ? scene.doors : [])
@@ -926,6 +928,8 @@ function cleanScene(scene) {
       a: [coord(v.a[0]), coord(v.a[1])], b: [coord(v.b[0]), coord(v.b[1])], t: v.t,
       f: [0, 1, 2, 3, 4, 5].map((i) => (Array.isArray(v.f) ? pal(v.f[i]) : -1)),
       y: lvl(v.y),
+      // Kit walls: texture of the inside, outside and base; -1 = as the wall, -2 = the kit's own.
+      ...(Array.isArray(v.k) && v.k.some((i) => i === -2 || pal(i) >= 0) ? { k: [0, 1, 2].map((i) => (v.k[i] === -2 ? -2 : pal(v.k[i]))) } : {}),
       // Light / sound blocked (1) or passing (0); missing = the wall type's own default.
       ...(v.lb === 0 || v.lb === 1 ? { lb: v.lb } : {}),
       ...(v.sb === 0 || v.sb === 1 ? { sb: v.sb } : {}),

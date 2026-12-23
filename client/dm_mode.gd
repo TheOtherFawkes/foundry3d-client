@@ -81,7 +81,8 @@ var build_tool := "select"     # the Scene mode tool, kept while in Play mode
 var tool_group := ButtonGroup.new()
 var build_item := "room"       # the placing tool used last (key 2)
 var looks := {"wall": {"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"},
-	"floor": {"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"}, "object": {}}  # what new things look like ({} = plain / own look)
+	"floor": {"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"}, "object": {},  # what new things look like ({} = plain / own look)
+	"new_face": {}, "new_base": {}, "picked_face": {}, "picked_base": {}}  # wall_controls.gd: textures on Village kit walls
 var look_buttons := {}         # the same keys -> the button that shows and changes it
 var look_popup: PopupPanel     # picks one of them (_open_look)
 var look_browser               # its list (asset_browser.gd)
@@ -90,6 +91,7 @@ var look_edit                  # its texture (texture_look.gd)
 var look_of := ""              # which of them it is open for
 var look_done := Callable()    # ... or who else asked for a texture (pick_texture)
 var marker                     # brush_marker.gd: what a click or drag at the mouse changes
+signal look_changed(slot: String)  # by hand, in the window of _open_look
 var paint_look                 # Surfaces: the texture a click paints (texture_look.gd)
 var pending_slot := "paint"    # what an uploaded texture is for: "paint", "sticker" or a key of looks
 var frame                      # dm_frame.gd: the tool strip and the bottom line
@@ -942,7 +944,7 @@ func _build_inspect_ui() -> void:
 	paint_button = _button(paint_row, "Paint it", _paint_selection)
 	paint_button.clip_text = true
 	paint_button.custom_minimum_size = Vector2(170, 0)
-	paint_button.tooltip_text = "Puts the texture of the Surfaces tool (pick one in the Library) on everything picked: walls on all their sides, rooms on their floor, objects all over; stickers get it as their picture."
+	paint_button.tooltip_text = "Puts the texture of the Surfaces tool (pick one in the Library) on everything picked: walls on all their sides (village walls on both sides of their face), rooms on their floor, objects all over; stickers get it as their picture."
 	paint_look.changed.connect(_show_paint_button)
 	_show_paint_button()
 	face_row = HFlowContainer.new()  # dm_builder.gd adds a button per side
@@ -1551,7 +1553,8 @@ func _inspect_shape(r: Dictionary) -> String:
 	match r["t"]:
 		"room":
 			var m: Dictionary = view.rooms[r["i"]]
-			out.append_array([m["st"], m["f"].get("t", ""), m["w"].get("t", ""), m["r"].get("t", ""), m["roof"], m["pts"].size()])
+			out.append_array([m["st"], m["f"].get("t", ""), m["w"].get("t", ""), m["r"].get("t", ""), m["roof"], m["pts"].size(),
+					m.get("kf", {}).get("t", ""), m.get("kb", {}).get("t", "")])
 		"seg", "edge", "line", "end":
 			var own := _inspect_owner(r)
 			if own.is_empty():
@@ -1559,7 +1562,10 @@ func _inspect_shape(r: Dictionary) -> String:
 			var e := _inspect_edge(r)
 			var k := view.piece_for(e)
 			out.append_array([e, own["st"], own["w"].get("t", ""), inspect_side, view.pieces[k]["t"] if k >= 0 else "",
-					view.pieces[k]["f"][maxi(inspect_side - 1, 0)].get("t", "") if k >= 0 else ""])
+					view.pieces[k]["f"][maxi(inspect_side - 1, 0)].get("t", "") if k >= 0 else "",
+					own.get("kf", {}).get("t", ""), own.get("kb", {}).get("t", "")])
+			if Models.is_kit(str(own["st"])):
+				out.append(str(view.kit_edge_spec(e, clampi(inspect_side - 1, 0, 2)).get("t", view.pieces.size())))
 		"window":
 			out.append(_inspect_style_at(view.windows[r["i"]]["p"], view.windows[r["i"]]["y"]))
 		"door":
@@ -1651,6 +1657,13 @@ func _inspect_looks(add: Callable, it: Callable, of: String) -> void:
 			now[opt[0]] = opt[2][int(v)]
 			it.call()["st"] = Models.kit_code(now)
 			view.request_rebuild(), "Of %s." % of, PROPERTY_HINT_ENUM, _inspect_enum(opt[2].map(func(k): return Models.KIT_LABELS.get(k, k))))
+	if not vals.is_empty():
+		for part in [["Face texture", "kf"], ["Base texture", "kb"]]:
+			if part[1] == "kf" or vals["face"] == "plaster":
+				_inspect_texture(add, part[0], "The kit's own", func(): return it.call().get(part[1], {}), func(spec):
+					it.call()[part[1]] = spec
+					view.request_rebuild())
+		return
 	_inspect_texture(add, "Wall texture", "Plain", func(): return it.call()["w"], func(spec):
 		it.call()["w"] = spec
 		view.request_rebuild())
@@ -1781,10 +1794,19 @@ func _inspect_wall(add: Callable, r: Dictionary) -> void:
 	for key in ["lb", "sb"]:
 		add.call("Light" if key == "lb" else "Sound", TYPE_INT, func(): return int(piece.call().get(key, -1)) + 1, func(v): view.set_piece_pass([edge], key, int(v) - 1),
 				"Whether %s gets through this wall section." % ("light" if key == "lb" else "sound"), PROPERTY_HINT_ENUM, "As its type:0,Passes:1,Blocked:2")
-	add.call("Side", TYPE_INT, func(): return inspect_side, func(v): inspect_side = int(v), "Which side of this wall section the texture below is on.",
-			PROPERTY_HINT_ENUM, _inspect_enum(["All sides"] + SceneView.FACES))
-	_inspect_texture(add, "Side texture", "Same as the wall", func(): return piece.call().get("f", [{}, {}, {}, {}, {}, {}])[maxi(inspect_side - 1, 0)],
-			func(spec): view.set_piece_face([edge], inspect_side - 1, spec))
+	if not kit.is_empty():
+		var parts: Array = ["Both sides"] + SceneView.KIT_PARTS.slice(0, 3 if kit["face"] == "plaster" else 2)
+		var at := clampi(inspect_side, 0, parts.size() - 1)
+		add.call("Side", TYPE_INT, func(): return at, func(v): inspect_side = int(v), "Which part of this wall section the texture below is on.",
+				PROPERTY_HINT_ENUM, _inspect_enum(parts))
+		var now: Dictionary = view.kit_edge_spec(edge, maxi(at - 1, 0))
+		_inspect_texture(add, "Side texture", "The kit's own" if now == SceneView.KIT_OWN else "Same as the wall", func(): return view.kit_edge_spec(edge, maxi(at - 1, 0)),
+				func(spec): view.paint_kit_edges([edge], [0, 1] if at == 0 else [at - 1], spec))
+	else:
+		add.call("Side", TYPE_INT, func(): return clampi(inspect_side, 0, SceneView.FACES.size()), func(v): inspect_side = int(v), "Which side of this wall section the texture below is on.",
+				PROPERTY_HINT_ENUM, _inspect_enum(["All sides"] + SceneView.FACES))
+		_inspect_texture(add, "Side texture", "Same as the wall", func(): return piece.call().get("f", [{}, {}, {}, {}, {}, {}])[maxi(inspect_side - 1, 0)],
+				func(spec): view.set_piece_face([edge], inspect_side - 1, spec))
 	var wall: Dictionary = builder._mover(r)  # the free wall, or the side of the room, this is part of
 	if not wall.is_empty():
 		for k in 2:
@@ -5720,7 +5742,7 @@ func _build_art_ui() -> void:
 	scope_list.focus_mode = Control.FOCUS_NONE
 	for t in ["One square", "Whole wall", "Whole room", "Whole scene"]:
 		scope_list.add_item(t)
-	InputActions.bind_text(scope_list, "tooltip_text", "How much one Paint click covers.\nOne square: the square of floor or metre of wall under the mouse (drag to paint more).\nWhole wall: that straight stretch of wall. Whole room: the floor, or every wall, inside the walls around the spot.\nWhole scene: every floor or every wall.\nHolding {paint_room} paints the whole room.")
+	InputActions.bind_text(scope_list, "tooltip_text", "How much one Paint click covers.\nOne square: the square of floor or metre of wall under the mouse (drag to paint more); of village walls one section's inside, outside or base.\nWhole wall: that straight stretch of wall. Whole room: the floor, or every wall, inside the walls around the spot.\nWhole scene: every floor or every wall.\nHolding {paint_room} paints the whole room.")
 	row.add_child(scope_list)
 	# Stickers
 	tool_parts["stickers"] = _part(tool_box)
@@ -5833,6 +5855,8 @@ func _fill_textures(files) -> void:
 				_show_look(pending_slot)
 				if look_of == pending_slot:
 					look_edit.set_spec(looks[pending_slot])
+				else:
+					look_changed.emit(pending_slot)
 		pending_texture = ""
 
 
@@ -5870,9 +5894,13 @@ func _look_button(parent: Node, slot: String, title: String) -> void:
 	b.expand_icon = true
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.clip_text = true
-	b.custom_minimum_size = Vector2(150, 32)
+	b.custom_minimum_size = Vector2(134, 32)
 	b.tooltip_text = {"wall": "The texture new rooms, walls and roofs get.", "floor": "The texture new floors, ground and stairs get.",
-			"object": "The texture new objects get. Original look: the one they come with."}[slot]
+			"object": "The texture new objects get. Original look: the one they come with.",
+			"new_face": "The texture on both sides of new village walls, in place of the kit's own. The timber stays.\nOne side only: paint it with Surfaces.",
+			"new_base": "The texture on the base of new village walls, in place of the kit's own.",
+			"picked_face": "The texture on both sides of all picked village walls, in place of the kit's own. The timber stays.\nOne side only: pick wall sections and use Only one side, or paint it with Surfaces.",
+			"picked_base": "The texture on the base of all picked village walls, in place of the kit's own."}[slot]
 	b.set_meta("id", slot)
 	look_buttons[slot] = b
 	_show_look(slot)
@@ -5888,14 +5916,15 @@ func _show_look(slot: String) -> void:
 
 
 func _no_look(slot: String) -> String:
-	return "Original look" if slot == "object" else "Plain, no texture"
+	return {"object": "Original look", "wall": "Plain, no texture", "floor": "Plain, no texture"}.get(slot, "The kit's own")
 
 
 # The window that picks a look: the same texture list, with its tags.
 func _open_look(slot: String) -> void:
 	_make_look_popup()
 	look_edit.visible = true
-	look_title.text = {"wall": "New walls", "floor": "New floors", "object": "New objects"}[slot]
+	look_title.text = {"wall": "New walls", "floor": "New floors", "object": "New objects", "new_face": "Face of new village walls",
+			"new_base": "Base of new village walls", "picked_face": "Face of the picked village walls", "picked_base": "Base of the picked village walls"}[slot]
 	look_edit.none_name = _no_look(slot)
 	look_edit.set_spec(looks[slot])
 	look_browser.set_current(look_edit.id)
@@ -5935,7 +5964,7 @@ func _make_look_popup() -> void:
 		look_browser.set_items(tex_list)
 		look_edit = TextureLook.new()
 		box.add_child(look_edit)
-		look_edit.setup(self, "", "No texture", "New things come without a texture; new objects in the look they come with.", func(): _upload_for(look_of))
+		look_edit.setup(self, "", "No texture", "New things come without a texture; objects and village walls keep the look they come with.", func(): _upload_for(look_of))
 		look_browser.picked.connect(func(id: String):
 			if look_done.is_valid():
 				look_done.call(id)
@@ -5944,7 +5973,8 @@ func _make_look_popup() -> void:
 		look_edit.changed.connect(func():
 			if look_of != "":
 				looks[look_of] = look_edit.spec()
-				_show_look(look_of))
+				_show_look(look_of)
+				look_changed.emit(look_of))
 
 
 # Opens it under the button that asked.
@@ -5992,14 +6022,16 @@ func _paint_selection() -> void:
 	undo_mark("Paint picked things")
 	for r in builder.sel:
 		match r["t"]:
+			"seg" when Models.is_kit(str(builder._wall_item(r).get("st", "plain"))):
+				view.paint_kit_edges([r["edge"]], [0, 1], _kit_spec())
 			"seg":
 				view.set_piece_face([r["edge"]], -1, spec.duplicate())
 			"room":
 				view.set_room(r["i"], "f", spec.duplicate())
 			"edge":
-				view.set_room(r["i"], "w", spec.duplicate())
+				view.set_room(r["i"], _wall_key(view.rooms[r["i"]]), spec.duplicate())
 			"line", "end":
-				view.lines[r["i"]]["w"] = spec.duplicate()
+				view.lines[r["i"]][_wall_key(view.lines[r["i"]])] = spec.duplicate()
 				view.request_rebuild()
 			"prop":
 				view.paint_prop(r["i"], spec.duplicate())
@@ -6011,6 +6043,17 @@ func _paint_selection() -> void:
 		n += 1
 	undo_commit()
 	_status("Painted %d picked things." % n if n > 0 else "Pick walls, rooms, objects or stickers with Select first.")
+
+
+# The Surfaces texture for a part of a village wall: "No texture" gives the kit's own look back.
+func _kit_spec() -> Dictionary:
+	var spec: Dictionary = paint_look.spec()
+	return SceneView.KIT_OWN if spec.is_empty() else spec
+
+
+# Where a room or free wall keeps the texture of its walls.
+func _wall_key(wall: Dictionary) -> String:
+	return "kf" if Models.is_kit(str(wall.get("st", "plain"))) else "w"
 
 
 # Paints the object, wall or floor under the mouse; right click copies its texture.
@@ -6047,6 +6090,9 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 			if scope == 0:
 				if not same:
 					var wp: Dictionary = view.wall_parts[target["part"]]
+					if target["kit"] >= 0:
+						view.paint_kit_stretch(target["part"], view.kit_section(target["part"], _flat(target["point"])), [target["kit"]], _kit_spec())
+						return
 					var st := _wall_stretch(target)
 					if st.y - st.x >= (wp["a"] as Vector2).distance_to(wp["b"]) - 0.01:
 						view.paint_part_face(target["part"], target["face"], spec)
@@ -6056,11 +6102,13 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 			if effect_placed:
 				return  # the bigger reaches paint once per click
 			effect_placed = true
-			if scope == 1:
+			if scope == 1 and target["kit"] >= 0:
+				view.paint_kit_edges([target["edge"]], [target["kit"]], _kit_spec())
+			elif scope == 1:
 				view.set_piece_face([target["edge"]], target["face"], spec)
 			elif scope == 3:
-				view.paint_all_walls(spec)
-				_status("Painted every wall.")
+				view.paint_all_walls(spec, target["kit"] == 2)
+				_status("Painted the base of every village wall." if target["kit"] == 2 else "Painted every wall.")
 			else:
 				# Whole room: every wall facing into the walled area on the
 				# clicked side of this wall.
@@ -6069,11 +6117,11 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 				var res := view.fill_cells(q, y, false)
 				if res["open"] or res["cells"].is_empty():
 					var list: Array = view.rooms if target["kind"] == "room-wall" else view.lines
-					list[target["room"]]["w"] = spec
+					list[target["room"]]["kb" if target["kit"] == 2 else _wall_key(list[target["room"]])] = spec
 					view.request_rebuild()
 					_status("No walled room on that side: painted the walls of that drawn room instead.")
 				else:
-					view.paint_walls_around(res["cells"], res["g"], y, spec)
+					view.paint_walls_around(res["cells"], res["g"], y, spec, target["kit"] == 2)
 					_status("Painted the walls of that room.")
 		"area-floor":
 			var g := Vector2(ground.x, ground.z)
@@ -6185,11 +6233,19 @@ func _paint_target(screen: Vector2, ground: Vector3) -> Dictionary:
 		var list: Array = view.rooms if owner[0] == "room" else view.lines
 		var part: Dictionary = view.wall_parts[seg_hit["part"]]
 		var spec: Dictionary = list[owner[1]]["w"]
+		if part.has("run"):
+			# A village wall: on its top or ends the side the camera looks at counts.
+			var face: int = seg_hit["face"]
+			if face > 1:
+				face = 0 if (part["front"] as Vector2).dot(Vector2(dir.x, dir.z)) < 0.0 else 1
+			var kit := view.kit_part_at(seg_hit["part"], face, seg_hit["point"].y)
+			return {"kind": owner[0] + "-wall", "room": owner[1], "spec": view.kit_look_at(seg_hit["part"], kit, _flat(seg_hit["point"])),
+					"edge": part["edge"], "face": face, "part": seg_hit["part"], "point": seg_hit["point"], "kit": kit}
 		var pi := view.piece_for(part["edge"])
 		if pi >= 0 and not view.pieces[pi]["f"][seg_hit["face"]].is_empty():
 			spec = view.pieces[pi]["f"][seg_hit["face"]]
 		return {"kind": owner[0] + "-wall", "room": owner[1], "spec": spec, "edge": part["edge"], "face": seg_hit["face"],
-				"part": seg_hit["part"], "point": seg_hit["point"]}
+				"part": seg_hit["part"], "point": seg_hit["point"], "kit": -1}
 	var c := _cell_of(ground)
 	var f = view.floors.get(SceneView.floor_key(c.x, c.y))
 	if f != null:
@@ -6198,6 +6254,10 @@ func _paint_target(screen: Vector2, ground: Vector3) -> Dictionary:
 	if fs != null:
 		return {"kind": "area-floor", "spec": fs}
 	return {}
+
+
+static func _flat(p: Vector3) -> Vector2:
+	return Vector2(p.x, p.z)
 
 
 func _snap(p: Vector3) -> Vector3:

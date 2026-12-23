@@ -47,6 +47,8 @@ var outline_mat: StandardMaterial3D
 var roofing := 0                # 1 = adding roof squares, 2 = removing (while dragging)
 var parts := {}                 # section id -> VBoxContainer (_show_parts shows those the tool needs)
 var new_walls: WallControls     # Tool settings: what new rooms and walls are made of
+var face_buttons: Array = []     # Selection, "Only one side": a Button per SceneView.FACES
+var kit_buttons: Array = []      # the same for village walls, per SceneView.KIT_PARTS
 var picked_walls: WallControls  # Selection: the same settings of several picked walls
 var picked_box: VBoxContainer   # Selection: what several picked walls and wall sections have in common
 var height_spin: SpinBox        # wall height for new walls (new_walls')
@@ -130,7 +132,7 @@ func _build_panel() -> void:
 	_head(parts["walls"], "NEW ROOMS AND WALLS")
 	new_walls = WallControls.new()
 	parts["walls"].add_child(new_walls)
-	new_walls.setup(self)
+	new_walls.setup(self, "new")
 	new_walls.changed.connect(_look_changed)
 	height_spin = new_walls.height_spin
 	var row := _row(parts["looks"], "")
@@ -292,7 +294,7 @@ func _build_picked(box: VBoxContainer) -> void:
 	_head(parts["picked_walls"], "ALL PICKED WALLS")
 	picked_walls = WallControls.new()
 	parts["picked_walls"].add_child(picked_walls)
-	picked_walls.setup(self)
+	picked_walls.setup(self, "picked")
 	picked_walls.changed.connect(_apply_look)
 	var type_box: VBoxContainer = dm._part(box)
 	parts["piece"] = type_box
@@ -326,7 +328,13 @@ func _build_picked(box: VBoxContainer) -> void:
 		passrow.add_child(o)
 		pass_opts[key] = o
 	for i in SceneView.FACES.size():
-		dm._button(dm.face_row, SceneView.FACES[i], func(): _paint_piece(i)).tooltip_text = "Puts the Surfaces texture on only the %s of the picked walls." % str(SceneView.FACES[i]).to_lower()
+		face_buttons.append(dm._button(dm.face_row, SceneView.FACES[i], func(): _paint_piece(i)))
+		face_buttons[-1].tooltip_text = "Puts the Surfaces texture on only the %s of the picked walls." % str(SceneView.FACES[i]).to_lower()
+	for i in SceneView.KIT_PARTS.size():
+		kit_buttons.append(dm._button(dm.face_row, SceneView.KIT_PARTS[i], func(): _paint_kit(i)))
+		kit_buttons[-1].tooltip_text = ["Puts the Surfaces texture on only the side of the picked village walls that faces the room.",
+				"Puts the Surfaces texture on only the outside of the picked village walls, above their base.",
+				"Puts the Surfaces texture on only the base of the picked village walls: the strip at the foot of the outside."][i]
 	dm._button(dm.face_row, "Back to plain wall", func():
 		dm.undo_mark("Back to plain wall")
 		view.reset_pieces(_style_edges())
@@ -600,7 +608,7 @@ func _process(_delta: float) -> void:
 # Shows the settings the tool in use needs, and nothing else.
 func _show_parts() -> void:
 	var now := [dm.tool, dm.edit_mode, sel, op_list.selected, ramp_kind.selected, roof_mode.selected, dm._floor_mode(), dw_place.selected,
-			door_kind.selected, dm.scatter_check.button_pressed, view._build_gen]
+			door_kind.selected, dm.scatter_check.button_pressed, view._build_gen, new_walls.wall_type]
 	if now == _shown:
 		return
 	now[2] = sel.duplicate(true)
@@ -621,7 +629,8 @@ func _show_parts() -> void:
 	new_walls.show_used()
 	for slot in ["wall", "floor"]:
 		var used: Array = ["room", "walls", "roof"] if slot == "wall" else ["room", "floor", "stairs"]
-		(dm.look_buttons[slot].get_parent() as Control).visible = t in used and adds
+		(dm.look_buttons[slot].get_parent() as Control).visible = t in used and adds \
+				and not (t == "walls" and new_walls.wall_type == WallControls.KIT)  # kit walls have their own two
 	parts["looks"].visible = t in ["room", "walls", "roof", "floor", "stairs"] and adds
 	parts["doors"].visible = t == "doors_windows"
 	var win: bool = dw_place.selected == 1
@@ -638,6 +647,10 @@ func _show_parts() -> void:
 	parts["picked_walls"].visible = many and not _picked_wall().is_empty()
 	parts["piece"].visible = many and not _style_edges().is_empty()
 	dm.face_row.visible = dm.edit_mode and not _style_edges().is_empty()
+	for b in face_buttons:
+		b.visible = _style_edges(-1).size() > 0
+	for i in kit_buttons.size():
+		kit_buttons[i].visible = _style_edges(i).size() > 0
 
 
 # ---------------- The wall settings ----------------
@@ -886,7 +899,7 @@ func release(tool: String, p: Vector3) -> void:
 	roofing = 0
 	if tool == "walls" and line_from != null:
 		var to: Vector2 = _snap(p)
-		if view.add_line(line_from, to, height_spin.value, dm._new_spec("wall"), new_walls.bump(), _style()):
+		if view.add_line(line_from, to, height_spin.value, dm._new_spec("wall"), new_walls.bump(), _style(), new_walls.kit_texture("kf"), new_walls.kit_texture("kb")):
 			dm._status("Wall added.")
 		line_from = null
 		outline.visible = false
@@ -949,7 +962,8 @@ func _finish(pts: PackedVector2Array) -> void:
 	var cut := op_list.selected == 1
 	var spec: Dictionary = dm._new_spec("wall")
 	var floor_spec: Dictionary = dm._new_spec("floor")
-	if not view.add_room(pts, cut, roof_check.button_pressed and not cut, floor_spec, spec, spec, height_spin.value, new_walls.bump(), _style()):
+	if not view.add_room(pts, cut, roof_check.button_pressed and not cut, floor_spec, spec, spec, height_spin.value, new_walls.bump(), _style(),
+			new_walls.kit_texture("kf"), new_walls.kit_texture("kb")):
 		dm._status("That room is too small (or there are too many rooms).")
 	else:
 		dm._status("Room cut out." if cut else "Room added (%d rooms)." % view.rooms.size())
@@ -1964,16 +1978,26 @@ func _paint_piece(face: int) -> void:
 		dm._status("Pick a wall with Select first.")
 		return
 	dm.undo_mark("Paint a wall side")
-	view.set_piece_face(_style_edges(), face, dm.paint_look.spec())
+	view.set_piece_face(_style_edges(-1), face, dm.paint_look.spec())
 	dm.undo_commit()
 
 
-# The wall segments the Section type and wall face controls change: those picked with Select.
-func _style_edges() -> Array:
+# One part (SceneView.KIT_PARTS) of the picked village walls gets the Surfaces texture.
+func _paint_kit(part: int) -> void:
+	dm.undo_mark("Paint a wall side")
+	view.paint_kit_edges(_style_edges(part), [part], dm._kit_spec())
+	dm.undo_commit()
+
+
+# The wall segments the Section type and wall face controls change: those picked with
+# Select. part: only those with that kit part, -1 = only those that are no kit walls.
+func _style_edges(part = null) -> Array:
 	var out: Array = []
 	for r in sel:
 		if r["t"] == "seg":
-			out.append(r["edge"])
+			var kit := Models.kit_values(str(_wall_item(r).get("st", "plain")))
+			if part == null or (kit.is_empty() if part == -1 else not kit.is_empty() and (part != 2 or kit["face"] == "plaster")):
+				out.append(r["edge"])
 	return out
 
 
@@ -2163,7 +2187,8 @@ func _sync_controls() -> void:
 		return
 	var b: Array = item["b"] if item.has("pts") else item["b2"]
 	var kv := Models.kit_values(str(item.get("st", "plain")))
-	var look := {"type": WallControls.KIT if not kv.is_empty() else (WallControls.ROUGH if float(b[0]) > 0.0 else WallControls.PLAIN), "h": item["h"], "lump": b[1], "kit": kv}
+	var look := {"type": WallControls.KIT if not kv.is_empty() else (WallControls.ROUGH if float(b[0]) > 0.0 else WallControls.PLAIN), "h": item["h"], "lump": b[1], "kit": kv,
+			"kf": item.get("kf", {}), "kb": item.get("kb", {})}
 	look["floor" if not kv.is_empty() else "rough"] = b[0]
 	picked_walls.room = item.has("pts")
 	picked_walls.use(look)
@@ -2187,6 +2212,9 @@ func _apply_look(what: String) -> void:
 			"type":
 				it["st"] = picked_walls.style(st)
 				it[bk] = picked_walls.bump()
+			"kf", "kb":
+				if Models.is_kit(st):
+					it[what] = picked_walls.kit_texture(what)
 			_:
 				var kit := Models.kit_values(st)
 				if not kit.is_empty():
