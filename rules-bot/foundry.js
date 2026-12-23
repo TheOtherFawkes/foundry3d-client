@@ -9,7 +9,7 @@ const ABILITIES = ["strength", "agility", "presence", "toughness"];
 
 // The player's Foundry user picks the character: same name, created if missing.
 // actorId: this one of their characters instead (bot.js bringIn).
-async function joinCharacter({ userId, actorId = "", sceneName }) {
+async function joinCharacter({ userId, actorId, sceneName }) {
   // Vision and carried light, from Foundry's standard token data (any system):
   // sight.visionMode/range and detection modes; light bright/dim. In squares.
   const visionOf = (tk, sc) => {
@@ -52,21 +52,9 @@ async function joinCharacter({ userId, actorId = "", sceneName }) {
   };
   const user = game.users.get(userId);
   if (!user) throw new Error("Unknown Foundry user.");
-  const clean = String(user.name || "").trim();
-  if (!clean) throw new Error("Your Foundry user has no name.");
-  const lower = clean.toLowerCase();
-
-  // Foundry's own "assigned character" wins (set when a player makes or picks a
-  // character in the 3D client, or by the GM in Foundry), if the user owns it.
-  // Else name matching, ignoring capitals: "Mike" and "mike" are the same character.
-  // (Ownership 0: the GM took it back, so it isn't theirs whatever its name.) Else any they own.
-  let actor = actorId ? game.actors.get(actorId) : user.character && user.character.testUserPermission(user, "OWNER") ? user.character : null;
-  if (actorId && !actor) throw new Error("That character is no longer in Foundry.");
-  if (!actor) {
-    actor = game.actors.find((a) => a.type === "character" && a.name.toLowerCase() === lower && a.ownership?.[userId] !== 0)
-      || game.actors.find((a) => a.type === "character" && a.ownership?.[userId] === 3 && !a.getFlag("foundry3d", "npc"));
-  }
-  if (!actor) actor = await Actor.create({ name: clean, type: "character" });
+  // Which one is theirs, ownCharacter says. No character is ever made here.
+  const actor = game.actors.get(actorId);
+  if (!actor) throw new Error("That character is no longer in Foundry.");
   const actorLower = actor.name.toLowerCase();
 
   // A blank scene that only holds tokens for position sync.
@@ -279,6 +267,9 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       z: (t.y + eh - originY) / size,
       y: (Number(t.elevation) || 0) / (scene.grid.distance || 1),
       rot: Number(f.rot) || 0,
+      nn: Number(f.unknown) || 0, // names.js: its number while its name is hidden, whether it is shown, its kind's name
+      ns: f.unknown && [30, 50].includes(t.displayName) ? 1 : 0,
+      bn: t.actor?.name || "",
       model: typeof f.model === "string" ? f.model : "",
       lk: lookKey(t),
       hp,
@@ -383,6 +374,23 @@ async function installRolls() {
     say(text, good) {
       window.__f3dRoll({ id: "say" + foundry.utils.randomID(), t: Date.now(), text: String(text), good: !!good, rolls: [], to: log.now?.hidden ? gms() : null });
     },
+    // The creatures a chat message is about, for names.js: [[token id, name, its kind's name, number, name shown]].
+    // The bot's messages keep it (flag c), for when a creature is gone.
+    creatures(m) {
+      if (m.flags?.foundry3d?.c) return m.flags.foundry3d.c;
+      if (Date.now() - (log.tokensAt || 0) > 500) {
+        log.tokensAt = Date.now();
+        log.tokens = game.scenes.contents.flatMap((s) => s.tokens.filter((t) => t.flags?.foundry3d?.enemy && !t.flags.foundry3d.body));
+        log.kinds = game.actors.filter((a) => a.getFlag("foundry3d", "enemyType") || a.getFlag("foundry3d", "sourceId") || a.getFlag("foundry3d", "npc"));
+      }
+      const text = [m.speaker?.alias, toText(m.flavor), toText(m.content), JSON.stringify(m.flags?.foundry3d?.roll || "")].join("\n");
+      const as = (t) => [t.id, t.name, t.actor?.name || "", Number(t.flags.foundry3d.unknown) || 0, t.flags.foundry3d.unknown && [30, 50].includes(t.displayName) ? 1 : 0];
+      const found = log.tokens.filter((t) => t.id === m.speaker?.token || (t.name && text.includes(t.name)));
+      if (found.length) return found.map(as);
+      // From before names could be hidden, and the creature is gone: "Skeleton Minion 2".
+      const old = new Set(log.kinds.flatMap((a) => text.match(new RegExp(a.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?: \\d+)?", "g")) || []));
+      return [...old].map((name) => ["gone " + name, name, name.replace(/ \d+$/, ""), 0, 0]);
+    },
     // What the log shows of a chat message, or null.
     entry(m) {
       const own = m.flags?.foundry3d || {};
@@ -396,15 +404,18 @@ async function installRolls() {
       const secret = whisper.length > 0 || !!m.blind;
       const to = whisper.length ? whisper : gms();
       if (!m.blind && !bot && m.author) to.push(m.author.id); // whoever whispers sees it too
-      const flavor = toText(m.flavor);
+      const c = log.creatures(m);
+      const its = c.find((o) => o[0] === m.speaker?.token); // (Foundry's alias is only the name of its kind)
+      const flavor = its ? toText(m.flavor).replace(/ \(now -?\d+\/\d+\)/, "") : toText(m.flavor); // (no HP in lines of older versions)
       // Without a card: the message's own words, unless they are only the total.
       const words = card || rolls.some((r) => String(r.total) === toText(m.content)) ? [] : [flavor, ...toText(m.content).split("\n")].filter(Boolean);
       return {
         id: m.id, t: Number(m.timestamp) || Date.now(), to: secret ? [...new Set(to)] : null,
-        name: own.by || (who ? m.speaker.alias || game.actors.get(m.speaker.actor)?.name || m.alias : bot ? "" : m.author?.name) || "",
+        name: own.by || its?.[1] || (who ? m.speaker.alias || game.actors.get(m.speaker.actor)?.name || m.alias : bot ? "" : m.author?.name) || "",
         what: (toText(card?.what) || words[0] || flavor).replace(/^./, (c) => c.toUpperCase()),
         vs: card?.vs || "", notes: card?.notes || [], text: card?.text || words.slice(1).join("\n"), dr: card?.dr ?? null, result: card?.result || "",
         good: typeof card?.good === "boolean" ? card.good : null,
+        ...(c.length ? { c } : {}),
         rolls: (rolls.length ? rolls : (card?.rolls || []).map(() => null)).map((r, i) => {
           const more = (!rolls.length || card?.rolls?.length === rolls.length) && card?.rolls?.[i] || {};
           if (!r) return { d: [], ...more };
@@ -445,6 +456,8 @@ async function installRolls() {
       change.whisper = gms();
       flags.hidden = true;
     }
+    const c = log.creatures(m);
+    if (c.length) flags.c = c;
     if (Object.keys(flags).length) change.flags = { foundry3d: flags };
     if (Object.keys(change).length) m.updateSource(change);
   });
@@ -539,6 +552,55 @@ async function rollAbility({ actorId, sceneId, tokenId, ability, light }) {
 }
 
 // Who a Foundry user is: Gamemaster users get the DM layer.
+// The character a player joins with, { actorId: "" } = none, so they make or choose one first:
+// Foundry's own "assigned character" (set when a player makes or picks one in the 3D client, or by
+// the GM in Foundry); else the one named like their user, ignoring capitals; else the first of were
+// (those they had in the scene) they still own. Ownership 0: the GM took it back.
+// blank: the empty character older versions made by themselves for a player who had none. While
+// nobody has touched it, it counts as none; it stays in Foundry, only its token is hidden.
+async function ownCharacter({ userId, rules, sceneId, were = [] }) {
+  const user = game.users.get(userId);
+  if (!user) throw new Error("Unknown Foundry user.");
+  const r = { ...(rules?.default || {}), ...(rules?.[game.system.id] || {}) };
+  const types = (globalThis.Actor?.TYPES || Object.keys(game.documentTypes?.Actor || {})).filter((t) => t !== "base");
+  const named = [r.playerType || "character", ...(r.playerTypes || [])].filter((t) => types.includes(t));
+  const playable = named.length ? named : types.slice(0, 1);
+  const own = (a) => Number(a.ownership?.[userId] ?? -1);
+  const text = (o) => JSON.stringify(o, (_k, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
+  const untouched = (a) => {
+    if (own(a) >= 0 || a.effects.size) return false; // given to them on purpose
+    // What the game system itself puts on every new character came at the same moment.
+    const born = Number(a._stats?.createdTime);
+    for (const i of a.items) {
+      const at = Number(i._stats?.createdTime);
+      if (!(Math.abs(at - born) < 10000) || Number(i._stats?.modifiedTime ?? at) - at > 1000) return false;
+    }
+    for (const [scope, f] of Object.entries(a.flags || {})) {
+      if (Object.keys(f || {}).some((k) => scope !== "foundry3d" || !["checkpoint", "deathSeen", "grave"].includes(k))) return false;
+    }
+    const now = a.toObject(), fresh = new a.constructor({ name: a.name, type: a.type }).toObject();
+    return now.img === fresh.img && text(now.system) === text(fresh.system);
+  };
+  const told = (a) => ({ actorId: a.id, name: a.name, type: a.type, blank: "" });
+  if (user.character && own(user.character) !== 0) return told(user.character);
+  const mine = game.actors.filter((a) => playable.includes(a.type) && !["npc", "enemyType", "sourceId", "draft"].some((k) => a.getFlag("foundry3d", k)));
+  const lower = String(user.name || "").trim().toLowerCase();
+  const same = mine.filter((a) => a.name.toLowerCase() === lower && own(a) !== 0);
+  const blank = same.find(untouched);
+  const actor = same.find((a) => a !== blank) || were.map((id) => mine.find((a) => a.id === id)).find((a) => a && a !== blank && own(a) >= 3);
+  if (blank) {
+    for (const t of game.scenes.get(sceneId)?.tokens || []) {
+      if (t.actorId === blank.id && t.flags?.foundry3d?.player === userId && !t.hidden) await t.update({ hidden: true });
+    }
+  }
+  return { ...(actor ? told(actor) : { actorId: "", name: "", type: "" }), blank: blank?.id || "" };
+}
+
+// Foundry's own "assigned character" of a player.
+async function assignCharacter({ userId, id }) {
+  await game.users.get(userId).update({ character: id });
+}
+
 async function userInfo({ userId }) {
   const user = game.users.get(userId);
   if (!user) throw new Error("Unknown Foundry user.");
@@ -793,6 +855,13 @@ async function enemyPlace({ sceneId, list, types }) {
     if (m) used[f.type] = Math.max(used[f.type] || 0, Number(m[1]));
   }
 
+  // Names start hidden (startNames below); numbers for "Unknown creature 2", per 3D scene.
+  const unknown = {};
+  for (const t of scene.tokens) {
+    const f = t.flags?.foundry3d;
+    if (f?.enemy) unknown[f.scene || ""] = Math.max(unknown[f.scene || ""] || 0, Number(f.unknown) || 0);
+  }
+
   const docs = [];
   for (const e of list) {
     // "actor:<id>": a creature the DM pulled from the Foundry content browser.
@@ -808,7 +877,8 @@ async function enemyPlace({ sceneId, list, types }) {
       name: actor.name + " " + used[e.type],
       actorLink: false,
       hidden: false,
-      flags: { foundry3d: { enemy: true, type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "", ...(e.spawned ? { spawned: true } : {}), ...(e.drawn ? { drawn: true } : {}) } },
+      displayName: 20,
+      flags: { foundry3d: { enemy: true, unknown: (unknown[e.scene || ""] = (unknown[e.scene || ""] || 0) + 1), type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "", ...(e.spawned ? { spawned: true } : {}), ...(e.drawn ? { drawn: true } : {}) } },
     });
     // Attitude the GM picked (else the actor's own token setting). Any actor may
     // be placed, a player's character too: the token is an unlinked copy.
@@ -825,6 +895,33 @@ async function enemyPlace({ sceneId, list, types }) {
   }
   const created = await scene.createEmbeddedDocuments("Token", docs);
   return created.map((t) => t.id);
+}
+
+// Whether players see a creature's name is its token's own "Display Name" in Foundry, so both
+// always say the same: 30 / 50 (hovered / always, for everyone) = shown, all else = hidden (here
+// 20: its owner, when hovered). Flag foundry3d.unknown, its number while it is hidden, also says
+// that this was decided here: whatever a creature without it had in Foundry, it starts hidden.
+async function startNames({ sceneId }) {
+  const scene = game.scenes.get(sceneId);
+  const last = {}, updates = [];
+  const mine = scene.tokens.filter((t) => t.flags?.foundry3d?.enemy && !t.flags.foundry3d.body);
+  for (const t of mine) last[t.flags.foundry3d.scene || ""] = Math.max(last[t.flags.foundry3d.scene || ""] || 0, Number(t.flags.foundry3d.unknown) || 0);
+  for (const t of mine) {
+    if (t.flags.foundry3d.unknown) continue;
+    const tag = t.flags.foundry3d.scene || "";
+    updates.push({ _id: t.id, "flags.foundry3d.unknown": ++last[tag], ...([30, 50].includes(t.displayName) ? { displayName: 20 } : {}) });
+  }
+  if (updates.length) await scene.updateEmbeddedDocuments("Token", updates);
+}
+
+// ids null: every creature of the 3D scene.
+async function showNames({ sceneId, ids, sceneTag, on }) {
+  const scene = game.scenes.get(sceneId);
+  const updates = scene.tokens
+    .filter((t) => t.flags?.foundry3d?.enemy && !t.flags.foundry3d.body && (ids ? ids.includes(t.id) : (t.flags.foundry3d.scene || "") === sceneTag))
+    .filter((t) => [30, 50].includes(t.displayName) !== on || !t.flags.foundry3d.unknown)
+    .map((t) => ({ _id: t.id, displayName: on ? 30 : 20, ...(t.flags.foundry3d.unknown ? {} : { "flags.foundry3d.unknown": 1 }) }));
+  if (updates.length) await scene.updateEmbeddedDocuments("Token", updates);
 }
 
 async function enemyMove({ sceneId, id, x, z, rot, y }) {
@@ -1718,11 +1815,14 @@ async function triggerTest({ actorId, ability, dr, label, place }) {
 // Rolls dice from a trigger and takes (sign -1) or gives (sign 1) that much HP:
 // a player's actor (actorId) or an enemy token (sceneId + tokenId).
 async function triggerHp({ actorId, sceneId, tokenId, dice, sign, label }) {
-  let actor = null;
+  let actor = null, name = "";
   if (actorId) actor = game.actors.get(actorId);
   else {
     const t = game.scenes.get(sceneId)?.tokens.get(tokenId);
-    if (t?.flags?.foundry3d?.enemy) actor = t.actor;
+    if (t?.flags?.foundry3d?.enemy) {
+      actor = t.actor;
+      name = t.name;
+    }
   }
   if (!actor) throw new Error("The target is gone.");
   const roll = await new Roll(dice).evaluate();
@@ -1734,7 +1834,7 @@ async function triggerHp({ actorId, sceneId, tokenId, dice, sign, label }) {
   await actor.update({ "system.hp.value": value });
   await roll.toMessage({
     speaker: ChatMessage.getSpeaker({ actor }),
-    flavor: `${label}: ${actor.name} ${sign < 0 ? "takes" : "regains"} ${amount} HP (now ${value}/${max}).`,
+    flavor: `${label}: ${name || actor.name} ${sign < 0 ? "takes" : "regains"} ${amount} HP${name ? "" : ` (now ${value}/${max})`}.`, // (a creature's HP are only in the GM's Selection)
   });
   return { amount, before: hp, hp: value, maxHp: max, dead: value <= 0 };
 }
@@ -2094,7 +2194,11 @@ async function parties({ sceneId, sceneTag, rules }) {
   const rule = globalThis.foundry3dRules?.fallen;
   const dead = (a) => (a && rule ? rule({ actor: a })?.state === "dead" : Number(a?.system?.hp?.max ?? 0) > 0 && Number(a?.system?.hp?.value ?? 0) <= 0);
   const flag = (a, k) => a.getFlag("foundry3d", k);
-  const actors = game.actors.filter((a) => [r.playerType || "character", ...(r.playerTypes || [])].includes(a.type) && !flag(a, "npc") && !flag(a, "enemyType") && !flag(a, "sourceId"));
+  // (the same list as in ownCharacter)
+  const types = (globalThis.Actor?.TYPES || Object.keys(game.documentTypes?.Actor || {})).filter((t) => t !== "base");
+  const named = [r.playerType || "character", ...(r.playerTypes || [])].filter((t) => types.includes(t));
+  const playable = named.length ? named : types.slice(0, 1);
+  const actors = game.actors.filter((a) => playable.includes(a.type) && !flag(a, "npc") && !flag(a, "enemyType") && !flag(a, "sourceId"));
   const tokens = (game.scenes.get(sceneId)?.tokens || []).filter((t) => t.flags?.foundry3d?.enemy && !t.flags.foundry3d.body && !t.hidden && t.actor && (t.flags.foundry3d.scene || "") === sceneTag);
   return game.users.filter((u) => u.role < CONST.USER_ROLES.GAMEMASTER).map((u) => ({
     userId: u.id,
@@ -2137,14 +2241,14 @@ async function graves({ rules, busy, how, set }) {
       let n = 0;
       while (used.has(n)) n++;
       used.add(n);
-      g = { n, how: how[a.id] || "" };
+      g = { n, how: how[a.id]?.how || "", by: how[a.id]?.by || "" }; // by: a creature
       await a.setFlag("foundry3d", "grave", g);
     }
     if (set?.gone === a.id) {
       await a.setFlag("foundry3d", "grave", { gone: true });
       continue;
     }
-    if (!g.gone) list.push({ id: a.id, n: g.n, name: a.name, what: String(f.who || ""), how: g.how || "" });
+    if (!g.gone) list.push({ id: a.id, n: g.n, name: a.name, what: String(f.who || ""), how: g.how || "", ...(g.by ? { by: g.by } : {}) });
   }
   return { on: flag(game.user, "graves") !== false, list: list.sort((a, b) => a.n - b.n), down };
 }
@@ -2189,7 +2293,11 @@ async function ownedCreatures({ sceneId, scenes }) {
 
 // A creature goes to another 3D scene.
 async function enemyScene({ sceneId, id, scene }) {
-  await game.scenes.get(sceneId)?.tokens.get(id)?.update({ "flags.foundry3d.scene": scene });
+  const tokens = game.scenes.get(sceneId)?.tokens;
+  // Its number while its name is hidden may be another one's there.
+  const there = (tokens || []).filter((t) => t.id !== id && t.flags?.foundry3d?.enemy && (t.flags.foundry3d.scene || "") === scene).map((t) => Number(t.flags.foundry3d.unknown) || 0);
+  const clash = there.includes(tokens?.get(id)?.flags?.foundry3d?.unknown);
+  await tokens?.get(id)?.update({ "flags.foundry3d.scene": scene, ...(clash ? { "flags.foundry3d.unknown": Math.max(...there) + 1 } : {}) });
 }
 
 async function disableCanvas() {
@@ -2222,6 +2330,8 @@ module.exports = {
   enemyPlace,
   kindActors,
   enemyMove,
+  startNames,
+  showNames,
   enemiesMove,
   possessInfo,
   enemyDelete,
@@ -2269,6 +2379,8 @@ module.exports = {
   loadLoot,
   ABILITIES,
   joinCharacter,
+  ownCharacter,
+  assignCharacter,
   moveToken,
   setCheckpoint,
   tokenVision,

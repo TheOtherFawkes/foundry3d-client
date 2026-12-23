@@ -129,6 +129,8 @@ var dl_busy_since := -1          # msec downloads began (0.5 s grace: no flash f
 var dl_shown := false            # the Downloads panel is wanted
 var is_dm := false
 var joined := false
+var making := false            # we have no character yet: on the creation screen (char_creator.gd "first")
+var making_wait := 0.0         # how long it has waited for an answer
 var me_led := {}               # the GM walks our character: its way, as in `others`; {} = we walk ourselves
 var resend_left := 0.0         # after a jump: when to say once more where we are
 var possessing := false        # "Play as": the GM plays a token in first person (is_dm stays true), or a
@@ -172,6 +174,8 @@ const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-ta
 	"macro-list", "macro-save", "macro-run", "turn-end", "turn-reset", "import-apply", "import-undo"]
 const BODY_REACH := 1.6            # how near to a body to search it
 const BODY_AIM := 0.45             # and how straight at it, beside something else to use
+# What counts on the creation screen; the rest comes when we enter the world.
+const MAKING_ONLY := ["system", "making", "joined", "char-options", "char-owned", "char-rolled", "error", "load-scene", "asset-ready"]
 const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
 	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]
@@ -324,6 +328,7 @@ func _ready() -> void:
 	char_creator = CharCreator.new()
 	char_creator.send = _send
 	char_creator.play = _go_into
+	char_creator.leave = func(): _leave_game("You left the game.")
 	add_child(char_creator)
 	loot_window = LootWindow.new()
 	loot_window.send = _send
@@ -531,6 +536,8 @@ func _on_setting_changed(key: String) -> void:
 	elif key == "show_fx_icons" and is_dm:
 		view.fx.show_marks = bool(settings.value("show_fx_icons"))
 		view.fx.dirty = true  # scene_fx redraws its markers next frame
+	elif key == "show_gm_names":
+		_label_targets()
 
 
 func _update_camera() -> void:
@@ -928,6 +935,8 @@ func _leave_game(message: String) -> void:
 	load_name = ""
 	load_accept.clear()
 	joined = false
+	making = false
+	char_creator.end_first()
 	is_dm = false
 	pictures.gm = false
 	pictures.reset()
@@ -997,6 +1006,7 @@ func _setup_player(c: Dictionary, pos: Dictionary, hotbar: String, light) -> voi
 	hud.show_content({"health": {"value": c.get("hp", 0), "max": c.get("maxHp", 0)}})
 	hud.set_light(light)
 	token_label.text = str(c.get("name", ""))
+	hud.set_name_text(token_label.text)
 	my_targets.clear()
 	me_led = {}
 	token.position = Vector3(float(pos.get("x", 0.0)), float(pos.get("y", 0.0)), float(pos.get("z", 0.0)))
@@ -1085,6 +1095,9 @@ func _warning_open() -> bool:
 # A click on one of our portraits, or its key: the rules bot puts us in that
 # character (it answers "playing"). The one we leave stays where it is.
 func _go_into(e: Dictionary) -> void:
+	if making:
+		_send({"type": "char-play", "actorId": str(e.get("actorId", ""))})
+		return
 	if e.is_empty() or bool(e.get("current", false)) or party.waiting or is_dm or load_state != "":
 		return
 	_send_path(true)
@@ -1237,6 +1250,10 @@ func _on_module_message(msg: Dictionary) -> void:
 	var to := str(msg.get("to", ""))
 	if to != link.user_id and to != "all":
 		return
+	if to == "all" and msg.get("not") is Array and link.user_id in msg["not"]:
+		return  # we get our own version (rules-bot/names.js)
+	if making and not str(msg.get("type", "")) in MAKING_ONLY:
+		return
 	if load_state != "" and str(msg.get("type", "")) in LOAD_HOLD:
 		held.append(msg)
 		if held.size() > 1000:
@@ -1245,10 +1262,23 @@ func _on_module_message(msg: Dictionary) -> void:
 	if str(msg.get("type", "")) in SCENE_ONLY and _other_scene(msg):
 		return
 	match str(msg.get("type", "")):
+		"making":
+			# We have no character: the creation screen, in place of the world.
+			if joined:
+				_leave_game("Your character is no longer in Foundry. Join again to make a new one.")
+				return
+			waiting_for_bot = -1.0
+			making = true
+			making_wait = 0.0
+			_show_only(null)
+			char_creator.start_first()
+			_dress_ui()
 		"joined":
 			if joined:
 				return  # an answer to a repeated ask: we are in already
 			waiting_for_bot = -1.0
+			making = false
+			char_creator.end_first()
 			if str(msg.get("role", "")) == "dm":
 				# A Gamemaster user: no character or token, just the DM layer.
 				is_dm = true
@@ -1284,8 +1314,13 @@ func _on_module_message(msg: Dictionary) -> void:
 		"char-options", "char-rolled":
 			if is_dm:
 				dm.on_message(msg)
-			elif joined:
+			elif joined or making:
 				char_creator.on_message(msg)
+		"char-owned":
+			char_creator.on_message(msg)
+		"making-list":
+			if is_dm:
+				roll_prompt.on_message(msg)
 		"char-result":
 			if joined and not is_dm:
 				char_creator.on_message(msg)
@@ -1302,6 +1337,9 @@ func _on_module_message(msg: Dictionary) -> void:
 		"party":
 			if joined and not is_dm and msg.get("list") is Array:
 				# The dead have gravestones; the one we are in stays until we go on.
+				for e in msg["list"]:
+					if e is Dictionary and bool(e.get("current", false)):
+						hud.set_name_text(str(e.get("name", "")))
 				party.show_list(msg["list"].filter(func(e): return e is Dictionary and (not bool(e.get("dead", false)) or bool(e.get("current", false)))))
 				party.set_turn(turn_msg["current"] if bool(turn_msg.get("active", false)) and turn_msg.get("current") is Dictionary else {})
 				hud.show_piece("party", party.entries.size() > 1)
@@ -1419,7 +1457,9 @@ func _on_module_message(msg: Dictionary) -> void:
 				dm.on_message(msg)
 		"load-scene":
 			# The DM keeps editing their own copy; players load what the DM shows.
-			if joined and _playing() and (not is_dm or str(msg.get("name", "")) == load_name):
+			if making:
+				_fetch_ahead(msg)
+			elif joined and _playing() and (not is_dm or str(msg.get("name", "")) == load_name):
 				_fetch_scene(msg)
 		"roll":
 			if not _playing():
@@ -1446,7 +1486,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				if bool(msg.get("changed", false)):
 					dm.stats_changed()
 		"enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result",\
-				"looks", "texture-list", "asset-saved", "music-list", "music-changed", "music-added":
+				"texture-list", "asset-saved", "music-list", "music-changed", "music-added":
 			if str(msg.get("kind", "")) == "picture":
 				pictures.uploader.on_saved(msg)
 			elif is_dm and str(msg.get("for", "")) == "sheet":
@@ -1507,7 +1547,10 @@ func _on_module_message(msg: Dictionary) -> void:
 			if joined:
 				_on_enemy_looks(msg.get("list", []))
 		"looks":
-			if joined:
+			if msg.has("who"):
+				if is_dm:
+					dm.on_message(msg)  # the looks of a kind of creature
+			elif joined:
 				for e in msg.get("list", []):
 					if e is Dictionary:
 						_set_look(e)
@@ -1638,6 +1681,8 @@ func _on_module_message(msg: Dictionary) -> void:
 				if look_saving:
 					look_saving = false
 					look_editor.set_status(text)
+			elif making:
+				char_creator.on_error(text)
 			elif not joined:
 				user_status.text = text
 
@@ -1928,6 +1973,12 @@ func _process(delta: float) -> void:
 			user_status.text = "Logged in. Still waiting for the rules bot ..."
 			_send({"type": "join"})
 
+	if making:
+		# No answer for long (the rules bot was started anew): join again, which brings us back here.
+		making_wait = making_wait + delta if char_creator.is_busy() else 0.0
+		if making_wait > 30.0:
+			making_wait = 0.0
+			_send({"type": "join"})
 	_update_use_hint()
 	if loot_window.is_open():
 		# Walking away closes it.
@@ -2101,6 +2152,35 @@ func _send_path(now: bool) -> void:
 
 
 # ---------------- Scene delivery ----------------
+
+# On the creation screen: the scene and its files download meanwhile, so entering the world is
+# quick. What fails here is fetched again then (_fetch_scene).
+func _fetch_ahead(msg: Dictionary) -> void:
+	var scene_name := str(msg.get("name", ""))
+	var rel := str(msg.get("path", ""))
+	var version := str(msg.get("version", ""))
+	if scene_name == "" or not scene_name.is_valid_filename() \
+			or rel == "" or rel.begins_with("/") or rel.contains("..") or rel.contains("://"):
+		return
+	var files := func(data: Dictionary):
+		assets.when_ready(func():
+			if making:
+				assets.ensure(assets.scene_files(data), func(): pass))
+	var cached = _read_cached_scene(scene_name)
+	if cached is Dictionary and str(cached.get("version", "")) == version and cached.get("scene") is Dictionary:
+		files.call(cached["scene"])
+		return
+	var http := HTTPRequest.new()
+	add_child(http)
+	http.request_completed.connect(func(result, code, _headers, body):
+		http.queue_free()
+		var data = JSON.parse_string(body.get_string_from_utf8()) if making and result == HTTPRequest.RESULT_SUCCESS and code == 200 else null
+		if data is Dictionary:
+			_write_cached_scene(scene_name, version, data)
+			files.call(data))
+	if http.request(link.base_url + "/" + rel + "?v=" + version.uri_encode(), PackedStringArray(["Cookie: session=" + link.session])) != OK:
+		http.queue_free()
+
 
 # The rules bot names a scene file in Foundry's data folder; Foundry serves it at
 # its own address, so we download it with plain HTTP and keep a local copy.
@@ -2762,6 +2842,8 @@ func _update_enemies(list: Array) -> void:
 			en_node.position.y = view.ground_at(Vector2(en_node.position.x, en_node.position.z), elev)
 		en["elev"] = elev
 		en["name"] = str(e.get("name", ""))
+		en["unknown"] = bool(e.get("u", false))  # its name is hidden from us: this is "Unknown creature 2"
+		en["shown"] = bool(e.get("ns", false))   # GM: players see its name
 		var path: Array = en.get("path", [])
 		if not path.is_empty() and (path[-1] as Vector3).distance_to(target) > 0.05:
 			en["path"] = []  # moved some other way since (dragged, teleported)
@@ -2970,15 +3052,20 @@ func _close_npc_edit() -> void:
 			en["lk"] = ""
 
 
-# Players see only the name; the DM also sees HP.
+# The GM's bottom line, "Names": off = no names on the map. Playing a character, they see what its player sees.
+func _names_off() -> bool:
+	return is_dm and not possessing and settings != null and not bool(settings.value("show_gm_names"))
+
+
+# Its name, for players only once the GM has shown it (Selection, World). Hit points stand
+# above nobody: the GM finds them in Selection.
 func _label_enemy(en: Dictionary) -> void:
 	var label: Label3D = en["node"].label
 	# Our target stands out by its label.
 	var key = enemies.find_key(en)
 	var mine: bool = _playing() and key != null and my_targets.has("e:" + str(key))
-	label.text = ("> %s <" if mine else "%s") % str(en["name"])
-	if is_dm:
-		label.text += "\n%d/%d HP" % [int(en["hp"]), int(en["max_hp"])]
+	var said := "" if bool(en.get("unknown", false)) or _names_off() else str(en["name"])
+	label.text = "> %s <" % said if mine else said
 	label.modulate = Color(0.6, 0.6, 0.6) if en["dead"] else Color(1, 0.9, 0.2) if mine else Color(1, 0.75, 0.7)
 
 
@@ -2986,6 +3073,9 @@ func _label_enemy(en: Dictionary) -> void:
 func _label_player(id: String) -> void:
 	var label: Label3D = others[id]["node"].label
 	var mine := _playing() and my_targets.has("p:" + id)
+	if _names_off():
+		label.text = ""
+		return
 	label.text = ("> %s <" if mine else "%s") % str(others[id]["name"]) + ("\n(disconnected)" if bool(others[id].get("away", false)) else "") \
 			+ ("\n(dead)" if str(others[id].get("down", "")) == "dead" else "\n(down)" if str(others[id].get("down", "")) != "" else "")
 	label.modulate = Color(0.3, 0.9, 1.0) if mine else Color.WHITE
@@ -3942,6 +4032,8 @@ func _run_action(action: Dictionary) -> void:
 func _on_sheet(data: Dictionary) -> void:
 	sheet.show_data(data)
 	hud.show_sheet(data)
+	if not possess_enemy and str(data.get("name", "")) != "":  # (a creature's own name is its token's)
+		hud.set_name_text(str(data["name"]))
 
 
 # Each character's hotbar is kept on this PC, per Foundry server.
@@ -3966,7 +4058,7 @@ func _slot_choices() -> Array:
 func _dress_ui() -> void:
 	if roll_prompt == null:
 		return  # still starting
-	var on := joined and _playing()
+	var on := making or joined and _playing()
 	var t: Theme = hud.skin.theme() if on else null
 	# (A theme doesn't pass through a CanvasLayer, so each of them gets it.)
 	for c in [hud, hud.hotbar.pop, settings._root, sheet.panel, char_creator.panel, loot_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel]:

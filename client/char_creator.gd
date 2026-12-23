@@ -8,11 +8,22 @@ extends CanvasLayer
 # char-rolled) and is only yours once you play it (char-keep); the next roll
 # replaces it. Nothing here knows a game system: the bot sends the types and
 # choices (char-options).
+#
+# first: the creation screen of a player who has no character yet. It takes the place of
+# the world, can't be closed (only left), and characters the GM gives them meanwhile
+# appear in it (char-owned).
 
 var send: Callable             # set by main: sends a message to the rules bot
 var play: Callable             # set by main: go into this one of your characters
 
+var leave: Callable            # set by main: leaves the game (the creation screen's button)
+
+var first := false
 var panel: PanelContainer
+var title: Label
+var owned_box: VBoxContainer
+var new_label: Label
+var close_button: Button
 var status: Label
 var owned_list: ItemList
 var name_edit: LineEdit
@@ -25,6 +36,7 @@ var choices: Array = []        # [{id, name, group}]
 var picks: Array = []          # what each gen_pick item is: RANDOM, BLANK or a choice's id
 var off := {}                  # choices Random leaves out: id -> true
 var ticks: GridContainer
+var tick_scroll: ScrollContainer
 var draw_box: VBoxContainer
 var draw_label: Label
 var make_button: Button
@@ -63,17 +75,22 @@ func _ready() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	columns.add_child(box)
-	_label(box, preload("res://input_actions.gd").fmt("CHARACTERS   ({cancel} closes)"))
+	title = _label(box, "")
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	title.custom_minimum_size = Vector2(380, 0)
 
-	_label(box, "Your characters")
+	owned_box = VBoxContainer.new()
+	owned_box.add_theme_constant_override("separation", 6)
+	box.add_child(owned_box)
+	_label(owned_box, "Your characters")
 	owned_list = ItemList.new()
 	owned_list.custom_minimum_size = Vector2(380, 90)
 	owned_list.focus_mode = Control.FOCUS_NONE
 	owned_list.item_activated.connect(func(_i): _play())
-	box.add_child(owned_list)
-	_button(box, "Play this character", _play)
+	owned_box.add_child(owned_list)
+	_button(owned_box, "Play this character", _play)
 
-	_label(box, "NEW CHARACTER")
+	new_label = _label(box, "NEW CHARACTER")
 	name_edit = LineEdit.new()
 	name_edit.placeholder_text = "Name (empty: the rolled one, or your user's)"
 	name_edit.max_length = 60
@@ -98,6 +115,8 @@ func _ready() -> void:
 	scroll.custom_minimum_size = Vector2(380, 116)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	draw_box.add_child(scroll)
+	tick_scroll = scroll
+	get_viewport().size_changed.connect(func(): _fit.call_deferred())
 	ticks = GridContainer.new()
 	ticks.columns = 2
 	ticks.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -113,7 +132,7 @@ func _ready() -> void:
 	status = _label(box, "")
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status.custom_minimum_size = Vector2(380, 0)
-	_button(box, "Close", close)
+	close_button = _button(box, "", _on_close)
 
 	roll_box = VBoxContainer.new()
 	roll_box.add_theme_constant_override("separation", 6)
@@ -135,7 +154,40 @@ func _ready() -> void:
 	roll_again.tooltip_text = "Throws this one away and rolls another, with what is picked on the left."
 	_show_roll({})
 	_refresh()
+	_show_kind()
 	panel.visible = false
+
+
+# The words and parts of the creation screen, or of the window in the game.
+func _show_kind() -> void:
+	title.text = "MAKE YOUR CHARACTER\n" + ("You have no character here yet. You enter the world with the one you make." if owned.is_empty() \
+			else "Pick one of your characters, or make a new one, to enter the world.") if first \
+		else preload("res://input_actions.gd").fmt("CHARACTERS   ({cancel} closes)")
+	owned_box.visible = not first or not owned.is_empty()
+	new_label.visible = owned_box.visible
+	replace_check.visible = not first
+	close_button.text = "Leave game" if first else "Close"
+	close_button.tooltip_text = "Back to the start screen. You come back here the next time you join." if first else ""
+	_fit.call_deferred()
+
+
+# In a low window the two lists get shorter, so everything stays on the screen.
+func _fit() -> void:
+	tick_scroll.custom_minimum_size.y = 116
+	owned_list.custom_minimum_size.y = 90
+	for list in [tick_scroll, owned_list]:
+		if list.is_visible_in_tree():
+			var over := panel.get_combined_minimum_size().y + 8.0 - panel.get_viewport_rect().size.y
+			if over > 0.0:
+				list.custom_minimum_size.y = maxf(32.0, list.custom_minimum_size.y - over)
+	panel.reset_size()
+
+
+func _on_close() -> void:
+	if first:
+		leave.call()
+	else:
+		close()
 
 
 func _label(parent: Node, text: String) -> Label:
@@ -156,6 +208,31 @@ func _button(parent: Node, text: String, cb: Callable) -> Button:
 
 # ---------------- Called by main ----------------
 
+func start_first() -> void:
+	if not first:
+		first = true
+		owned = []
+		owned_list.clear()
+		name_edit.text = ""
+		_show_roll({})
+	_show_kind()
+	open()
+
+
+# In the world now, or gone from the game.
+func end_first() -> void:
+	if first:
+		first = false
+		_show_roll({})
+		_show_kind()
+	close()
+
+
+# Asked the bot for something and waiting for the answer.
+func is_busy() -> bool:
+	return _busy
+
+
 func open() -> void:
 	panel.visible = true
 	_busy = false
@@ -164,6 +241,8 @@ func open() -> void:
 
 
 func toggle() -> void:
+	if first:
+		return
 	if panel.visible:
 		close()
 	else:
@@ -186,6 +265,11 @@ func on_message(msg: Dictionary) -> void:
 			if bool(msg.get("npc", false)):
 				return
 			_fill(msg)
+		"char-owned":
+			if first:
+				_fill_owned(msg)
+				if str(msg.get("ready", "")) != "" and not owned_list.get_selected_items().is_empty():
+					status.text = "The GM gave you %s: press \"Play this character\", or go on making your own." % owned[owned_list.get_selected_items()[0]].get("name", "?")
 		"char-rolled":
 			_busy = false
 			_show_roll(msg)
@@ -206,7 +290,12 @@ func on_error(text: String) -> void:
 		status.text = text
 
 
-func _fill(msg: Dictionary) -> void:
+# ready: the character the GM assigned to us meanwhile. It is picked in the list.
+func _fill_owned(msg: Dictionary) -> int:
+	var sel := owned_list.get_selected_items()
+	var want := str(owned[sel[0]].get("actorId", "")) if not sel.is_empty() and sel[0] < owned.size() else ""
+	if str(msg.get("ready", "")) != "":
+		want = str(msg["ready"])
 	owned = []
 	owned_list.clear()
 	var mine: Array = msg.get("owned", []).filter(func(a): return a is Dictionary)
@@ -218,7 +307,16 @@ func _fill(msg: Dictionary) -> void:
 			owned_list.set_item_disabled(owned_list.item_count - 1, true)
 		for a in some:
 			owned.append(a)
-			owned_list.add_item("%s  (%s)%s" % [a.get("name", "?"), a.get("type", ""), "  - playing" if a.get("current", false) else "" if a.get("here", false) else "  - not in the scene"])
+			owned_list.add_item("%s  (%s)%s" % [a.get("name", "?"), a.get("type", ""), "  - playing" if a.get("current", false) else "  - another player is in it" if first and str(a.get("by", "")) != "" \
+				else "" if first or a.get("here", false) else "  - not in the scene"])
+			if want != "" and str(a.get("actorId", "")) == want:
+				owned_list.select(owned_list.item_count - 1)
+	_show_kind()
+	return mine.size()
+
+
+func _fill(msg: Dictionary) -> void:
+	var count := _fill_owned(msg)
 	types = []
 	type_pick.clear()
 	var want := str(msg.get("defaultType", ""))
@@ -261,7 +359,7 @@ func _fill(msg: Dictionary) -> void:
 	if str(roll.get("id", "")) != str(msg.get("rolled", "")):
 		_show_roll({})  # it is gone in Foundry (we left the game since)
 	_refresh()
-	status.text = "Game system: %s. %d character(s) of yours." % [msg.get("systemTitle", msg.get("system", "?")), mine.size()]
+	status.text = "" if first else "Game system: %s. %d character(s) of yours." % [msg.get("systemTitle", msg.get("system", "?")), count]
 
 
 func _pick_item(id: String, text: String) -> void:
@@ -295,6 +393,7 @@ func _refresh() -> void:
 	draw_box.visible = p == RANDOM
 	roll_again.disabled = p == BLANK
 	draw_label.text = "Drawn from %d of %d:" % [_ticked().size(), choices.size()]
+	_fit.call_deferred()
 	make_button.text = "Create and play" if p == BLANK else "Roll a random character" if p == RANDOM else "Roll this character"
 
 
@@ -302,8 +401,8 @@ func _refresh() -> void:
 func _show_roll(r: Dictionary) -> void:
 	roll = r
 	roll_box.visible = not r.is_empty()
+	_fit.call_deferred()
 	if r.is_empty():
-		panel.reset_size.call_deferred()
 		return
 	roll_name.text = str(r.get("name", "?"))
 	roll_play.text = "Play " + roll_name.text

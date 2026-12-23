@@ -58,7 +58,8 @@ there. "Target" notes below say where a job moves a part.
 - `client/char_creator.gd`: the Characters window (Characters in the Game
   menu and the sheet): all your characters (the dead apart, below), and making a new one:
   Random (from the ticked classes), one class, or blank. A roll shows on the
-  right before it is played.
+  right before it is played. Also the creation screen of a player who joins without a
+  character (`first`; the bot's side: `rules-bot/bot.js`, "Players without a character").
 - `client/party_bar.gd`: "Your characters", the portraits of a player with two or more living characters (click, X, Shift+X). It only shows the list (message `party`); switching itself is `_go_into` and `_on_playing` in main.gd.
 - `client/loot_window.gd`: what a body carries, with Take and Take all (E next to it). The bot's side is `rules-bot/bodies.js`.
 - `client/graves.gd`: the gravestones of the players' dead characters near the spawn point, their names and the line one reads up close. Who is dead comes from the bot (message `graves`); the places are worked out here. The GM's switch and Remove: World window in Play mode (`dm_builder.gd _grave_controls`).
@@ -102,6 +103,7 @@ there. "Target" notes below say where a job moves a part.
   in the World window.
 - `client/scene_weather.gd` (GM and players, made by `scene_fx.gd`): rain and snow, their
   sound, where it is dry, and whether somebody is inside (`inside`).
+- `client/mist_light.gd` (GM and players): how lamps light the mist of `client/scene_fog.gd`.
 - `client/dark_volume.gd` (GM and players, made by `scene_fx.gd`): a darkness source:
   its shape, how it looks, the light it stops, and what it hides for the rules.
 - `client/sound_mixer.gd`: the Music window (Play: what everybody hears; Scene:
@@ -131,6 +133,7 @@ there. "Target" notes below say where a job moves a part.
   `client/default_tags.gd`: the starting tag tree.
 - `client/tests/menu_check.gd`, run by `tools/check_menus.sh`: checks every GM
   control against `client/tests/menu_list.txt` and the rules in `docs/ui-rules.md`.
+- `rules-bot/names.js`: what players may know of a creature: takes names and hit points out of everything the bot sends them. `tools/check_names.js` (`node tools/check_names.js`): checks it, every switch, and what stands on a player's and the GM's screen (`client/tests/names_check.gd`).
 - `tools/check_looks.js` (`node tools/check_looks.js`): the bot's side of looks: own pictures, and the lists creatures draw from (`rules-bot/looks.js`; the GM's window is `client/looks_window.gd`).
 - `tools/check_moves.js` (`node tools/check_moves.js`): the GM drags and sends players' characters, the bot walks them, and the player's screen follows (`client/tests/move_check.gd`).
 - `tools/check_join.js` (`node tools/check_join.js`, also run by `build.sh`): players get the

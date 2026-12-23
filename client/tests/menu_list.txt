@@ -2,6 +2,7 @@ Bottom line | Button | Click through walls | (often)
 Bottom line | Button | Grid | (often)
 Bottom line | Button | Hide above | (often)
 Bottom line | Button | Icons | (often)
+Bottom line | Button | Names | (often)
 Bottom line | Button | Players' light | (often)
 Bottom line | Button | Roofs | (often)
 Bottom line | Button | Weather | (often)
@@ -139,6 +140,7 @@ Selection | Button | Stats and items... | Play, picked creature; Play, picked tw
 Selection | Button | Top | Scene, picked wall section
 Selection | Button | Ungroup | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door
 Selection | Button | Village kit | Scene, picked two walls
+Selection | CheckBox | Name shown to players | Play, picked creature; Play, picked two creatures
 Selection | MenuButton | Animate | Play, picked creature; Play, picked two creatures
 Selection | MenuButton | Give to player | Play, picked creature; Play, picked two creatures
 Selection | SpinBox | Height | Play, picked two creatures
@@ -279,9 +281,11 @@ Top bar | MenuButton | Help | (often)
 Top bar | MenuButton | View | (often)
 World | Button | Back to the scene's own | Play, World with other weather; Play, World with triggers
 World | Button | Ground | (often)
+World | Button | Hide all names | Play, window World; Play, World with other weather; Play, World with triggers
 World | Button | Remove | Play, World with triggers
 World | Button | Reset all triggers | Play, World with triggers
 World | Button | Reset this trigger | Play, World with triggers
+World | Button | Show all names | Play, window World; Play, World with other weather; Play, World with triggers
 World | CheckBox | Fog in this scene | (often)
 World | CheckBox | Follow the time of day | (often)
 World | CheckBox | Gravestones | Play, window World; Play, World with other weather; Play, World with triggers

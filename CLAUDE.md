@@ -49,7 +49,7 @@ Game-system rolls and macros are JavaScript that only runs inside a full Foundry
 
 1. Player pastes the Foundry server URL into the client.
 2. The client shows Foundry's user list (the same list its login page shows). The player picks their pre-created user and enters its password, if it has one; the client logs into Foundry as that user without a browser.
-3. The rules bot links that user to the Mörk Borg character with the same name, creating it if missing, and places a token with exactly that name in the sync scene, or reuses the existing one. All scripts and movement for that player go through that character and token only.
+3. The rules bot links that user to the character assigned to them in Foundry, else the one with the same name, and places a token with exactly that name in the sync scene, or reuses the existing one. Who has none makes one first (see "Players without a character"). All scripts and movement for that player go through that character and token only.
 
 - Name matching ignores capitals, so "Mike" and "mike" are the same character.
 - Disconnected characters stay where they stand in the 3D scene, marked "(disconnected)"; the GM can play them (Play as) or remove them (Delete), and they survive a restart of the GM's game. Reconnecting shows the user list again.
@@ -204,7 +204,7 @@ Folders: `client/` (Godot project), `rules-bot/` (Node + Playwright), `foundry-m
 - **Less lag:** clients send their path every 0.2 s; others replay it after a 0.25 s buffer (about 0.3–0.5 s behind). The bot relays paths at once but writes each player's token to Foundry at most once a second (`pendingMoves`, flushed by the 1 s tick; after a disconnect the last one is still written).
 - **Enemy kinds** (`ENEMY_TYPES` in `rules-bot/bot.js`): skeleton-minion, -warrior, -rogue, -mage. Each becomes one Mörk Borg `creature` actor (folder "3D Enemies", flag `foundry3d.enemyType`), created with default stats the first time it's used; the DM changes stats by editing that actor in Foundry (affects enemies placed afterwards). The client maps kind id to model in `avatar.gd` `ENEMY_MODELS`.
 - **Enemies** are unlinked tokens of those actors on the sync scene (own HP each), flags `foundry3d.{enemy, type, scene, rot}`. `scene` = the shown 3D scene's name when placed; only the shown scene's enemies are broadcast, and the bot refuses placing before a scene is shown. `positions` now also carries `enemies [{id,name,type,x,z,rot,hp,maxHp,dead}]` and `scene` (shown name); the bot also broadcasts right after any enemy change.
-- **DM (GM mode, right panel, `dm_mode.gd`):** Select/drag (moves to the square under the mouse), Place (kind list), R turns 90°, Delete key, Duplicate (nearest free floor square), Generate N (random free floor squares, or around the view centre without floors; kind or random), Remove all (click twice), Set HP, attack log with Undo. Editing is allowed only while the DM's loaded scene is the shown one. Selected enemy has a ring. The DM sees enemy HP on labels; players see names only.
+- **DM (GM mode, right panel, `dm_mode.gd`):** Select/drag (moves to the square under the mouse), Place (kind list), R turns 90°, Delete key, Duplicate (nearest free floor square), Generate N (random free floor squares, or around the view centre without floors; kind or random), Remove all (click twice), Set HP, attack log with Undo. Editing is allowed only while the DM's loaded scene is the shown one. Selected enemy has a ring. (What stands above creatures: see "Names and hit points of creatures".)
 - **Attacks:** player left-clicks an enemy (screen-space box from feet to head). Client checks: alive, reach (melee 1.6 squares centre to centre, ranged 30), no wall on the line (`scene_view.gd` `blocks_line`), 1 s cooldown. Sends `attack {targetId, facing}`. The bot (`foundry.js` `attack`) follows the Mörk Borg system's automated attack: d20 + STR (melee) or PRE (ranged) vs DR 12; weapon's `fumbleOn`/`critOn` (default 1/20), crit doubles damage; weapon = equipped, else first weapon, else fists d2; damage minus the creature's armor die (parsed from its free-text `armor`, e.g. "-d2"). Applies damage, turns the enemy to face the attacker, posts the system's own attack card to chat (plain text if the template fails) with "X attacks Y" and HP left.
 - **Results:** `attack-result {attackId, attackerId, attackerName, targetId, targetName, weapon, ranged, total, dr, hit, crit, fumble, damage, hpBefore, hp, maxHp, dead}` to all. Clients: attacker plays 1H_Melee_Attack_Chop / 1H_Ranged_Shoot, enemy plays Hit_A, Block (miss) or Death_A (stays down), floating "-N"/"CRIT -N"/"Miss". The attacker's HUD shows roll vs DR and outcome.
 - **DM override:** `attack-undo {attackId}` gives back the HP that attack took (capped at max; later hits stay), notes it in chat, sends `attack-undone`. `enemy-hp {id,hp}` sets HP directly. Bot keeps the last 50 attacks.
@@ -471,6 +471,14 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Rules modules get `place` in `attack`, `use` and `testPenalty` (`systems/README.md`); the core gives weather no effect.
 - Sound: bus Weather (low-pass) into Ambient. The setting `show_gm_fog` is now `show_gm_weather`.
 
+### Mist without stacked shadows (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** the layers of fog make it look authentic, but a new shadow on each layer is ugly. So shadows of objects and characters lie on the ground only; the mist (`client/scene_fog.gd`) keeps its sheets and its look.
+- `client/mist_light.gd`: lamps leave the mist out (visual layer 4); a second pass of its shader adds all lamps at once, which is also cheaper than Godot's pass per lamp. A new kind of lamp has to be in `scene_fx.gd shining()` and leave out that layer.
+- Walls, shut doors, floors, roofs and darkness still stop the light: for each lamp and storey, a row of a picture says from where to where light gets in 256 directions, worked out anew when the lamp, a door or the walls move (under 1 ms). Edges fade on the lit side only.
+- That pass is drawn after all the mist (`render_priority`), and what it gives goes to the screen without Godot's sRGB step; the shader does it.
+- Check: `godot --headless --path client res://tests/mist_check.tscn`.
+
 ### Player death screen (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - `client/death_scene.gd` (`main.death`) takes over the camera while the player's own character is down; stages "out", "dead", "rush", "black", "after" (dead, looking on). `client/reaper_model.gd` puts the reaper together from KayKit pieces and `client/models/reaper/Scythe.obj`. The GM in Play as doesn't get it.
@@ -540,6 +548,16 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 
 - `client/look_camera.gd`: circles whoever is being dressed, for players, Play as and the GM's Change look. Drag = turn and tilt, right drag or Shift = move, wheel = zoom. It is a Control over the free part of the screen, so windows and sliders never move it; the picture is shifted into that part with an off-centre projection.
 - Walls, ceilings, doors, terrain and big objects bring it closer (rays against the drawn meshes), the ground stops the tilt. Closer than the whole body needs, it keeps its distance and hides what is between, told to the renderer only (`_hide`; shadows stay). The player's own preview turns to where there is room; creatures stay as they stand.
+
+### Players without a character, "You are" (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** a player without an assigned character launches on the character creation screen, "not be given a default empty character that they then have to replace"; and a persistent "You are" at the top of the screen.
+- No code may make a character unasked. `foundry.js ownCharacter` decides whom a player joins with: assigned in Foundry, else named like the user, else (at a restart or rejoin) the one they had in the scene. An empty one that an older version made and nobody touched counts as none; it stays in Foundry, its token is hidden.
+- `bot.js making` = players on the creation screen; they have no entry in `sessions`. They come in through `enterWorld` (new, rolled, or one they own, which becomes their assigned one), at the spawn point like any join.
+- Client: `char_creator.gd first`, `main.gd making`. Only the messages in MAKING_ONLY count there; the scene's files download meanwhile (`_fetch_ahead`). A new message that is needed there has to be in that list.
+- Messages: `making` to the player; `making-list {names}` to the GMs (line at the top, `roll_prompt.gd`); `char-owned {owned, ready}` when the GM gives or takes one meanwhile.
+- "You are": HUD piece `you`, top right; goes below the turn order or the downloads if they need its place, unless the player moved it.
+- Check: `node tools/check_creation.js`: the whole bot with a stand-in for Foundry, and the real game with mouse clicks (`SHOTS=<folder>` for pictures).
 
 ## 14. Roadmap
 
@@ -847,6 +865,16 @@ Build order (set 2026-12-12; one step per build):
 - `lens()` = the camera's near and far for that distance, set by `main.gd` for the GM's own view only. Close up near shrinks; far out it grows, or surfaces flicker. Nothing may count on fixed numbers (`picker.gd` uses `camera.far`, `surface_hit` grows its ray).
 - Far out the mist's tiles get bigger, not more (`scene_fog.gd _update_tiles`); the old ones stay until the new ones are made.
 - Godot's `--headless` gives meshes no size: nothing can be picked with the mouse there. Tests of picking need `xvfb-run` (without drawing: `RenderingServer.render_loop_enabled = false`).
+
+### Names and hit points of creatures (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** enemy HP being displayed "was explicitly requested against"; a toggle to show or hide names, and names of enemies hidden by default until the GM reveals them. Never put a creature's HP above it, for the GM neither, or in a text players get; the GM has them in Selection.
+- All creatures start hidden, friendly and neutral ones too; players' characters and their bodies keep their names. Shown = Foundry's own token setting `displayName` (hovered by anyone, always for everyone). Token flag `foundry3d.unknown` = its number in "Unknown creature 2"; a token without it was never decided on in the game and gets hidden (`foundry.js startNames`).
+- `rules-bot/names.js` is the one place: `bot.js send()` passes everything through it, so each player gets their own version, without hidden names and HP. A new message that carries a name, a text or HP of a creature has to be in its TYPES. Whoever plays or owns a creature knows both.
+- Each version names who it is for (`to`, or `not` on one for all others), and the client ignores the rest. Whether Foundry really keeps the others' copies from a modified client is not checked.
+- Messages: GM `enemy-names {ids or none = the whole scene, scene, on}`; `positions` creatures carry `u` (unknown) for players, `ns` (shown) for GMs. After a change everybody gets positions, turn order, log and questions anew.
+- GM: Selection > Name shown to players, World in Play mode > Show / Hide all names; the bottom line's Names (`show_gm_names`) is only the GM's own view and doesn't count in Play as.
+- Check: `node tools/check_names.js`.
 
 ### Stickers no longer hold up the mouse (owner report, built 2026-12-23, awaiting the owner's test)
 
