@@ -10,9 +10,11 @@ signal status(text: String)
 
 const CHUNK := 30000
 const MAX_BYTES := 256 * 1024 * 1024    # rules-bot/bot.js MAX_ASSET_BYTES
+const PICTURES := ["png", "jpg", "jpeg", "webp", "bmp", "svg"]
 const KINDS := {
 	"texture": ["*.png, *.jpg, *.jpeg, *.webp ; Pictures"],
 	"sound": ["*.ogg, *.mp3, *.wav ; Sounds"],
+	"picture": ["*.png, *.jpg, *.jpeg, *.webp, *.bmp, *.svg ; Pictures"],  # of characters, from anybody (pictures.gd)
 }
 
 var send: Callable      # set by the DM layer: sends a message to the rules bot
@@ -30,7 +32,7 @@ func busy() -> bool:
 	return not _pieces.is_empty() or _name != ""
 
 
-# Opens the file picker for a kind ("texture" or "sound").
+# Opens the file picker for a kind (KINDS).
 func pick(kind: String, what_for := "") -> void:
 	if busy():
 		status.emit("Still sending the last file ...")
@@ -42,9 +44,9 @@ func pick(kind: String, what_for := "") -> void:
 		_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 		_dialog.access = FileDialog.ACCESS_FILESYSTEM
 		_dialog.use_native_dialog = true
-		_dialog.file_selected.connect(_on_file)
+		_dialog.file_selected.connect(func(f: String): take(_kind, f))
 		add_child(_dialog)
-	_dialog.title = "Pick a picture to use as a texture" if kind == "texture" else "Pick a sound file"
+	_dialog.title = {"texture": "Pick a picture to use as a texture", "sound": "Pick a sound file"}.get(kind, "Pick a picture")
 	_dialog.filters = PackedStringArray(KINDS[kind])
 	_dialog.popup_centered_ratio(0.6)
 
@@ -65,9 +67,11 @@ static func clean_name(file: String) -> String:
 	return out + "." + ext
 
 
-func _on_file(file: String) -> void:
+# Sends this file.
+func take(kind: String, file: String) -> void:
+	_kind = kind
 	var ext := file.get_extension().to_lower()
-	var ok_ext := ["png", "jpg", "jpeg", "webp"] if _kind == "texture" else ["ogg", "mp3", "wav"]
+	var ok_ext: Array = {"texture": ["png", "jpg", "jpeg", "webp"], "sound": ["ogg", "mp3", "wav"]}.get(_kind, PICTURES)
 	if not ext in ok_ext:
 		status.emit("That kind of file can't be used here (%s)." % ", ".join(ok_ext))
 		return
@@ -75,10 +79,20 @@ func _on_file(file: String) -> void:
 	if bytes.is_empty():
 		status.emit("Couldn't read that file.")
 		return
+	_name = clean_name(file)
+	if _kind == "picture":
+		# Sent the size it is shown in, as PNG: whatever kind of file it was, everybody can read it.
+		var img: Image = load("res://flat_figure.gd").read(bytes)
+		if img == null:
+			_name = ""
+			status.emit("That picture can't be read, or is empty.")
+			return
+		bytes = img.save_png_to_buffer()
+		_name = "%s-%s.png" % [_name.get_basename(), FileAccess.get_md5(file).left(8)]  # two files of one name stay two
 	if bytes.size() > MAX_BYTES:
+		_name = ""
 		status.emit("That file is too big (256 MB at most).")
 		return
-	_name = clean_name(file)
 	_pieces.clear()
 	var i := 0
 	while i < bytes.size():

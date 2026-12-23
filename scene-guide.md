@@ -162,6 +162,8 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 
 A trigger is a zone the DM places in the scene. When a specific entity, or one of a chosen selection of entities, enters the zone, an automated event fires: a sound, the start of turn-based mode, or another action. Triggers live in the 3D scene, not in Foundry.
 
+`ACT "Name" talk FOR 6` makes a character or creature talk (or wave, bow, dance, sleep ... `KEEP` = until `ACT "Name" STOP`).
+
 `SHOW "Name"` and `HIDE "Name"` in a trigger's script make stickers with that name appear and vanish, such as a rune.
 
 A `ONCE` trigger that has gone off stays used up, even when the same scene is shown again. **Reset this trigger** or **Reset all triggers** (Trigger zone tool's settings; in Play mode the World window) lets it go off again. Reset all also undoes what scripts did in the scene, but nothing about the players: their place, hit points and items stay.

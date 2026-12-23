@@ -32,6 +32,8 @@ const KEEP_IN_HANDS := {
 const Parts := preload("res://character_parts.gd")
 const Eyes := preload("res://eyes.gd")
 const Flat := preload("res://flat_figure.gd")
+const Moves := preload("res://whole_moves.gd")
+const ObjectFigure := preload("res://object_figure.gd")
 const MODEL_SCALE := 0.45      # the models are about 2.2 units tall; 1 grid square = ~1 m
 const WALK_ANIM_SPEED := 2.0   # squares per second at which the walk animation looks right
 const BLEND_TIME := 0.2
@@ -40,12 +42,21 @@ const MOVING_THRESHOLD := 0.3  # squares per second; slower than this counts as 
 var anim: AnimationPlayer
 var label: Label3D
 var model: Node3D              # the current model (replaced when the look changes)
+var pivot: Node3D              # holds the model: moves that take all of it turn and shift this
+var moves := Moves.new()       # those moves (whole_moves.gd)
+var whole := false             # it has no walk of its own: it gets along as a whole
+var forced := false            # its look says: never its own animations
+var loop_clip := ""            # a looping animation of its own (talking, dancing) while it stands ...
+var loop_left := 0.0           # ... for so many seconds more
+var kept := ""                 # the looping move it goes on with until told otherwise
+var _clips := {}               # move, "walk", "idle" ... -> this model's own animation, or ""
 var smoothed_speed := 0.0      # smoothed so one late path sample doesn't flicker to Idle
 var current := ""
 var acting := false            # a one-off animation (attack, hit, block) is playing
 var dead := false
 var last_look = null           # the look shown (null = a fixed model, not a look)
 var view_mode := 0             # 0 = seen by all; 1 = our own body (no head, no shadow); 2 = its shadow only (main.gd)
+var last_act := ""             # what the last play_action was
 var acts := 0                  # counts play_action calls (main.gd: the GM's own body plays them too)
 var head_size := 1.0           # look "shape" head: the head grows from its joint, the eyes with it
 var neck_bone := -1            # our own body: the bone held still below the camera; -1 = none usable
@@ -57,13 +68,13 @@ var neck_sk: Skeleton3D
 
 # An imported model finished downloading: rebuild if this look uses it.
 func refresh_model(id: String) -> void:
-	if last_look is Dictionary and str(last_look.get("model", "")) == id:
+	if last_look is Dictionary and (str(last_look.get("model", "")) == id or str(last_look.get("obj", "")) == "model:" + id):
 		apply_look(last_look)
 
 
 # Library files arrived (asset_cache.gd): rebuild a modular look shown with a stand-in.
 func refresh_assets() -> void:
-	if last_look is Dictionary and (last_look.has("base") or (last_look.has("flat") and not (model is Flat and model.art != ""))):
+	if last_look is Dictionary and (last_look.has("base") or last_look.has("obj") or (last_look.has("flat") and not (model is Flat and model.art != ""))):
 		apply_look(last_look)
 
 
@@ -104,11 +115,35 @@ func apply_look(look: Dictionary) -> void:
 	m.scale = Vector3(w, 1.0, w) * MODEL_SCALE * float(clean["size"]) * height_scale(clean["height"])
 	Parts.apply_shape(m, clean["shape"])
 	m.position.y = Parts.leg_lift(m, clean["shape"]) * m.scale.y
-	m.rotation.y = PI
-	_use_model(m)
+	m.basis = Basis(Vector3.UP, PI + deg_to_rad(clean["turn"])) * Basis(Vector3.RIGHT, deg_to_rad(clean["tip"])) * Basis.from_scale(m.scale)
+	if clean["tip"] != 0.0:
+		m.position.y -= (m.transform * _model_box(m)).position.y  # its lowest point on the ground again
+	m.position.y += clean["lift"]
+	moves.gait = clean["walk"]
+	_use_model(m, clean.has("whole"))
 	if label != null:
 		var top := float(m.get_meta("top", 2.3)) * MODEL_SCALE + 0.2  # modular bodies are taller than KayKit ones
-		label.position.y = maxf(top, 1.25) * float(clean["size"]) * height_scale(clean["height"])
+		label.position.y = maxf(top, 1.25) * float(clean["size"]) * height_scale(clean["height"]) + float(clean["lift"])
+		if m.has_meta("box"):
+			label.position.y = (m.transform * _model_box(m)).end.y + 0.2
+
+
+# What the model fills, in its own units.
+static func _model_box(m: Node3D) -> AABB:
+	if m.has_meta("box"):
+		return m.get_meta("box")
+	var top := float(m.get_meta("top", 2.3))
+	return AABB(Vector3(-0.5, 0, -0.5), Vector3(1, top, 1))
+
+
+# What it fills in the avatar's space. (For an object, where one clicks to pick it.)
+func body_box() -> AABB:
+	return model.transform * _model_box(model) if model != null else AABB(Vector3(-0.25, 0, -0.25), Vector3(0.5, 1, 0.5))
+
+
+# It looks like an object (object_figure.gd): it has a box instead of a body.
+func is_object() -> bool:
+	return model != null and model.has_meta("box")
 
 
 # Models the DM can give an enemy (content browser): id -> [label, path].
@@ -130,6 +165,8 @@ const MODEL_CHOICES := {
 static func model_for_enemy(kind: String, model := "") -> String:
 	if MODEL_CHOICES.has(model):
 		return MODEL_CHOICES[model][1]
+	if ObjectFigure.is_object(model):
+		return model
 	return ENEMY_MODELS.get(kind, ENEMY_MODELS["skeleton-minion"])
 
 
@@ -144,7 +181,7 @@ static func height_scale(h) -> float:
 func _apply_view_mode() -> void:
 	if view_mode == 0 or model == null:
 		return
-	if view_mode == 1 and model is Flat:
+	if view_mode == 1 and (model is Flat or is_object()):
 		model.visible = false  # it would stand right in front of the camera
 		return
 	for g in model.find_children("*", "GeometryInstance3D", true, false):
@@ -255,7 +292,7 @@ func _eye_y() -> float:
 func eye_height() -> float:
 	if model == null:
 		return 0.85
-	if dead and model is Flat:
+	if dead and (model is Flat or _clip("die") == ""):
 		return 0.2 * scale.y
 	if dead and _joint_height() > 0.0:
 		return maxf(_eye_y() * model.scale.y + model.position.y - _joint_height(), 0.05) * scale.y * 1.3
@@ -277,6 +314,10 @@ func use_fixed_model(model_path: String) -> void:
 	set_meta("model_path", model_path)  # (party_bar.gd shows the same one)
 	last_look = null
 	head_size = 1.0
+	moves.gait = "step"
+	if ObjectFigure.is_object(model_path):
+		apply_look({"v": 1, "obj": model_path})
+		return
 	if model_path == "flat":
 		# Its picture comes from the rules bot like a look (foundry.js lookText).
 		var f := Flat.build("")
@@ -299,40 +340,71 @@ func use_fixed_model(model_path: String) -> void:
 		label.position.y = 1.25
 
 
-func _use_model(m: Node3D) -> void:
-	if model != null:
-		model.queue_free()
-	model = m
-	add_child(m)
+func _use_model(m: Node3D, as_whole := false) -> void:
+	_put(m)
 	_apply_view_mode()
-	anim = null
+	acting = false
+	forced = as_whole
 	if m is Flat:
-		acting = false
 		m.rotation.y = PI
-		m.fall(dead, true)
-		return
+		m.moves = moves
 	var players := m.find_children("*", "AnimationPlayer", true, false)
 	if not players.is_empty():
 		anim = players[0]
 		anim.animation_finished.connect(_on_animation_finished)
-		for a in ["Idle", "Walking_A", "Walking_Backwards"]:
-			if anim.has_animation(a):
-				anim.get_animation(a).loop_mode = Animation.LOOP_LINEAR
-		var was := current
+		for a in ["idle", "walk", "back"]:
+			if _clip(a) != "":
+				anim.get_animation(_clip(a)).loop_mode = Animation.LOOP_LINEAR
+		# A file with only a pose or something else in it moves as a whole all the same.
+		whole = _clip("walk") == ""
 		current = ""
-		acting = false
-		if dead:
-			anim.play("Death_A", 0.0)
+		if dead and _clip("die") != "":
+			anim.play(_clip("die"), 0.0)
 			anim.seek(anim.current_animation_length, true)
-			current = "Death_A"
+			current = _clip("die")
 		else:
-			_play(was if was in ["Idle", "Walking_A", "Walking_Backwards"] else "Idle")
+			_play(_clip("idle"))
+	moves.set_dead(dead, _clip("die") == "", true)
+	_keep()
+
+
+# The model hangs from the pivot in place of the one before.
+func _put(m: Node3D) -> void:
+	if model != null:
+		model.queue_free()
+	if pivot == null:
+		pivot = Node3D.new()
+		add_child(pivot)
+	pivot.transform = Transform3D.IDENTITY
+	model = m
+	pivot.add_child(m)
+	anim = null
+	whole = true
+	_clips.clear()
+	loop_clip = ""
+
+
+# This model's own animation for a move (or "walk", "back", "idle", "die"), or "".
+func _clip(id: String) -> String:
+	if anim == null or (forced and id != "idle"):
+		return ""
+	if not _clips.has(id):
+		var what: Dictionary = {"walk": Moves.WALK, "back": Moves.BACK, "idle": Moves.IDLE, "die": Moves.DIE}.get(id, Moves.MOVES.get(id, {}))
+		_clips[id] = Moves.clip(anim.get_animation_list(), what)
+	return _clips[id]
+
+
+func _process(delta: float) -> void:
+	if model == null:
+		return
+	moves.step(delta, smoothed_speed, whole or model is Flat)
+	if model is Flat:
+		acting = moves.busy()  # (it reads the pose itself)
+	elif view_mode != 1:
+		pivot.transform = moves.transform(body_box())
 
 
 func _fallback() -> void:
-	if model != null:
-		model.queue_free()
-	anim = null
 	var body := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 0.3
@@ -341,8 +413,7 @@ func _fallback() -> void:
 	body.mesh = cyl
 	body.position.y = 0.5
 	body.set_meta("eyes", {"y": 0.35, "at": Vector3(0, 0.35, 0.1), "how": "head", "head_y": 0.0, "top": 0.5})
-	add_child(body)
-	model = body
+	_put(body)
 
 
 func _add_label(text: String) -> void:
@@ -365,43 +436,80 @@ func _trim_hands(model: Node, kind: String) -> void:
 # speed: squares per second over the ground; backwards: moving against facing.
 func set_motion(speed: float, backwards: bool, delta: float) -> void:
 	smoothed_speed = lerpf(smoothed_speed, speed, clampf(delta * 8.0, 0.0, 1.0))
-	if model is Flat:
-		model.walk(smoothed_speed, delta)
-		acting = model.acting()
-		return
+	loop_left -= delta
 	if anim == null or dead or acting:
 		return
-	if smoothed_speed < MOVING_THRESHOLD:
-		_play("Idle")
+	if smoothed_speed < MOVING_THRESHOLD or _clip("walk") == "":
+		if loop_left <= 0.0:
+			loop_clip = _clip(kept) if kept != "" else ""
+		_play(loop_clip if loop_clip != "" and smoothed_speed < MOVING_THRESHOLD else _clip("idle"))
 		anim.speed_scale = 1.0
 	else:
-		_play("Walking_Backwards" if backwards else "Walking_A")
+		_play(_clip("back") if backwards and _clip("back") != "" else _clip("walk"))
 		anim.speed_scale = clampf(smoothed_speed / WALK_ANIM_SPEED, 0.5, 2.5)
 
 
 func _play(anim_name: String) -> void:
-	if anim_name == current or not anim.has_animation(anim_name):
+	if anim_name == current or anim_name == "" or not anim.has_animation(anim_name):
 		return
 	current = anim_name
 	anim.play(anim_name, BLEND_TIME)
 
 
-# A one-off animation such as an attack or a hit; walking resumes after it.
-func play_action(anim_name: String) -> void:
-	if model is Flat and not dead:
-		acting = true
-		acts += 1
-		current = anim_name
-		model.act(anim_name)
+# One move, such as an attack or a hit (whole_moves.gd MOVES, or the classic models' name
+# for it), or for a while one that goes on, such as talking (seconds: 0 = its usual time).
+# With its own animation if the model has one, else as a whole; walking resumes after it.
+func play_action(what: String, seconds := 0.0) -> void:
+	if dead:
 		return
-	if anim == null or dead or not anim.has_animation(anim_name):
+	var id := Moves.id_of(what)
+	if id == "" and (anim == null or not anim.has_animation(what)):
+		return
+	var anim_name := what if id == "" or (anim != null and not forced and anim.has_animation(what)) else _clip(id)
+	if id != "" and Moves.MOVES[id].has("loop"):
+		if anim_name == "":
+			moves.start(id, seconds)
+		else:
+			anim.get_animation(anim_name).loop_mode = Animation.LOOP_LINEAR
+			loop_clip = anim_name
+			loop_left = seconds if seconds > 0.0 else Moves.LOOP_TIME
+		return
+	acts += 1
+	last_act = what
+	if anim_name == "":
+		moves.start(id)
 		return
 	acting = true
-	acts += 1
 	current = anim_name
 	anim.speed_scale = 1.0
 	anim.play(anim_name, 0.1)
 	anim.seek(0.0, true)
+
+
+# It goes on talking, sleeping ... until told otherwise; "" = no longer.
+func keep_action(id: String) -> void:
+	if id == kept:
+		return
+	kept = id if Moves.MOVES.has(id) and Moves.MOVES[id].has("loop") else ""
+	_keep()
+
+
+func _keep() -> void:
+	loop_clip = ""
+	moves.keep("")
+	if kept == "":
+		return
+	if _clip(kept) == "":
+		moves.keep(kept)
+	else:
+		loop_clip = _clip(kept)
+		anim.get_animation(loop_clip).loop_mode = Animation.LOOP_LINEAR
+
+
+# Ends whatever play_action began.
+func stop_action() -> void:
+	moves.stop()
+	loop_left = 0.0
 
 
 # Dead characters fall and stay down; instant = already dead when first seen.
@@ -410,25 +518,25 @@ func set_dead(on: bool, instant: bool) -> void:
 		return
 	dead = on
 	acting = false
-	if model is Flat:
-		model.fall(on, instant)
-		return
-	if anim == null:
-		rotation.z = PI / 2.0 if on else 0.0  # the plain cylinder just tips over
+	moves.set_dead(on, _clip("die") == "", instant)
+	if _clip("die") == "":
+		if on and anim != null:
+			anim.pause()
+			current = ""
 		return
 	if on:
-		current = "Death_A"
+		current = _clip("die")
 		anim.speed_scale = 1.0
-		anim.play("Death_A", 0.0 if instant else 0.1)
+		anim.play(current, 0.0 if instant else 0.1)
 		if instant:
 			anim.seek(anim.current_animation_length, true)
 	else:
 		current = ""
-		_play("Idle")
+		_play(_clip("idle"))
 
 
 func _on_animation_finished(anim_name: StringName) -> void:
 	if acting and str(anim_name) == current:
 		acting = false
 		current = ""
-		_play("Idle")
+		_play(_clip("idle"))

@@ -19,6 +19,8 @@
 // Actions: TURNS START [WITH ALL | WITH "Creature" "Creature" ...] | TURNS END | SOUND name-or-file | EFFECT kind [AT x z] [FOR seconds]
 //          SHOOT arrow|bullet|stone FROM x z | TEST ability [DR n] | DAMAGE dice | HEAL dice
 //          TELEPORT "checkpoint" | SAY "text" | WAIT seconds | STOP
+//          ACT ["Name"] move [FOR seconds] [KEEP]          an animation every body can do: ACT talk, ACT "Goblin" sleep KEEP
+//          ACT ["Name"] STOP                               no name = whoever set it off; KEEP = until ACT STOP
 // World changes (doors by the name the DM gave them with the Door tool):
 //          OPEN "Door" | CLOSE "Door" | TOGGLE "Door" | LOCK "Door" | UNLOCK "Door"
 //          SHOW "Sticker" | HIDE "Sticker"                 every sticker with that name (until the scene is shown again)
@@ -52,6 +54,10 @@ const BURSTS = ["blood", "dust"];
 const WEATHERS = ["rain", "snow", "clear"];
 const PROJECTILES = ["arrow", "bullet", "stone"];
 const BUILTIN_SOUNDS = ["bell", "chime", "thud", "alarm", "whoosh", "click"];
+// The moves of client/whole_moves.gd MOVES, and which of them can go on and on; keep in step.
+const ACTS = ["attack", "shoot", "cast", "hit", "block", "use", "talk", "nod", "shake", "wave", "bow", "look", "jump", "cheer", "dance",
+  "tremble", "eat", "sleep"];
+const ACT_LOOPS = ["talk", "cheer", "dance", "tremble", "eat", "sleep"];
 const MAX_LINES = Infinity;
 const MAX_SCRIPT = Infinity;
 const MAX_TRIGGERS = Infinity;
@@ -113,6 +119,24 @@ function parseCondition(w) {
     cond = { kind: "named", name: w[i + 1].text };
   } else throw new Error("Unknown condition '" + (w[i]?.text || "") + "'. Use passed, failed, turn-based, player, enemy, inside, outside, weather rain, chance N, named \"Name\", open \"Door\" or locked \"Door\".");
   return { ...cond, not };
+}
+
+// ACT ["Name"] move|STOP [FOR seconds] [KEEP]; macros.js has it too, for the player's own character.
+function parseAct(w) {
+  const low = (i) => (w[i]?.text || "").toLowerCase();
+  const isMove = (i) => low(i) === "stop" || ACTS.includes(low(i));
+  const named = !(isMove(1) && !isMove(2));
+  let i = named ? 2 : 1;
+  if (!isMove(i)) throw new Error(`Write ACT "Name" and one of: ${ACTS.join(", ")}, stop.`);
+  const out = { op: "act", act: low(i) === "stop" ? "" : low(i), seconds: 0, keep: false };
+  if (named) out.name = w[1].text;
+  for (i++; i < w.length; i++) {
+    if (low(i) === "for") out.seconds = num(w[++i]?.text, 0.1, Infinity, "FOR");
+    else if (low(i) === "keep") out.keep = true;
+    else throw new Error(`After ACT ${out.act || "STOP"} comes FOR seconds or KEEP, not "${w[i].text}".`);
+  }
+  if ((out.keep || out.seconds) && !ACT_LOOPS.includes(out.act)) throw new Error(`FOR and KEEP work with ${ACT_LOOPS.join(", ")}: the others are done once.`);
+  return out;
 }
 
 function parseAction(op, w) {
@@ -185,6 +209,8 @@ function parseAction(op, w) {
     case "teleport":
       if (!w[1]) throw new Error('Write TELEPORT "checkpoint name".');
       return { op: "teleport", checkpoint: w.slice(1).map((x) => x.text).join(" ") };
+    case "act":
+      return parseAct(w);
     case "say": {
       const text = w.slice(1).map((x) => x.text).join(" ").trim();
       if (!text) throw new Error('Write SAY "some text".');
@@ -438,4 +464,4 @@ function teleportTargets(list) {
   return out;
 }
 
-module.exports = { parseScript, cleanLogic, resolveKind, BUILTIN_SOUNDS, SCENE_EFFECTS, BURSTS };
+module.exports = { parseScript, parseAct, cleanLogic, resolveKind, BUILTIN_SOUNDS, SCENE_EFFECTS, BURSTS };

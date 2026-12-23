@@ -10,10 +10,14 @@ extends CanvasLayer
 
 const Parts := preload("res://character_parts.gd")
 const Modular := preload("res://modular_chars.gd")
+const AssetUpload := preload("res://asset_upload.gd")
 const Face := preload("res://face_builder.gd")
 const AutoRigRef := preload("res://auto_rig.gd")
 const EyePicker := preload("res://eye_picker.gd")
 const Eyes := preload("res://eyes.gd")
+const ObjectFigure := preload("res://object_figure.gd")
+const LookKind := preload("res://look_kind.gd")
+const Moves := preload("res://whole_moves.gd")
 
 signal changed(look: Dictionary)   # live preview
 signal saved(look: Dictionary)
@@ -25,9 +29,16 @@ var panels                         # set by main: the UI panel manager, may be n
 var panel: PanelContainer
 var look: Dictionary = {}
 var part_lists := {}               # slot -> OptionButton (item metadata = part id)
-var base_list: OptionButton        # Classic (KayKit), a flat picture (FLAT) or a modular base (item metadata = base id)
-var parts_box: VBoxContainer       # everything of the Parts tab that a flat picture has no use for
+var kinds: LookKind                 # 3D model, flat picture or object: decides what else shows
+var base_list: OptionButton        # Classic (KayKit) or a modular base (item metadata = base id)
 var flat_note: Label
+var _body_fit := {}                # size, turn ... of the body, while an object with its own shows
+var fit_boxes := {}                # "turn", "tip", "lift" -> their slider
+var walk_list: OptionButton
+var own_moves: CheckBox
+var turn_rows: Array = []          # rows a flat picture has no use for
+var import_note: Label
+var import_fix: HBoxContainer      # Up, Turn, Base: only for figures
 var random_button: Button
 var art := ""                      # the Foundry avatar of whom we dress ("" = not known yet)
 var preset_grid: GridContainer      # "Start from" buttons for the chosen kind
@@ -60,18 +71,18 @@ var import_clear: Button
 var _import_path := ""
 
 const HANDS := "Hands here are just looks; attacks use your sheet's weapon."
-const FLAT := "flat"               # base_list: one flat picture
 const UP_CHOICES := ["auto", "y", "z"]
 const TURN_CHOICES := ["auto", 0, 90, 180, 270]
 const BASE_CHOICES := [-1.0, 0.0, 0.02, 0.04, 0.06, 0.08, 0.1, 0.12]
 
 
 func _ready() -> void:
+	layer = 10  # over the GM's windows and tool strip, which would take its clicks
 	panel = PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	panel.position = Vector2(12, 12)
 	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0.1, 0.1, 0.12, 0.92)
+	bg.bg_color = Color(0.17, 0.17, 0.2)
 	bg.set_corner_radius_all(4)
 	panel.add_theme_stylebox_override("panel", bg)
 	add_child(panel)
@@ -84,6 +95,12 @@ func _ready() -> void:
 	margin.add_child(box)
 	_label(box, preload("res://input_actions.gd").fmt("YOUR LOOK   ({look} or {cancel} closes)"))
 	_label(box, "Drag: turn and tilt.  Right-drag: move.  Wheel: zoom.")
+	kinds = LookKind.new()
+	kinds.changed.connect(_on_kind)
+	box.add_child(kinds)
+	flat_note = _label(box, "You can also drop a picture on this window. The avatar in Foundry stays as it is.")
+	flat_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	flat_note.custom_minimum_size = Vector2(380, 0)
 	var outer := box
 	tabs = TabContainer.new()
 	tabs.custom_minimum_size = Vector2(420, 495)
@@ -93,35 +110,26 @@ func _ready() -> void:
 
 	var kind_row := HBoxContainer.new()
 	box.add_child(kind_row)
-	_label(kind_row, "Body").custom_minimum_size = Vector2(110, 0)
+	_label(kind_row, "Figure").custom_minimum_size = Vector2(110, 0)
 	base_list = OptionButton.new()
 	base_list.focus_mode = Control.FOCUS_NONE
 	base_list.custom_minimum_size = Vector2(250, 0)
 	base_list.fit_to_longest_item = false
-	base_list.tooltip_text = "Classic = the small KayKit figures. Flat picture = the avatar from Foundry, always facing whoever looks. The others come from the character packs in the asset library."
+	base_list.tooltip_text = "Classic = the small KayKit figures. The others come from the character packs in the asset library."
 	base_list.add_item("Classic (KayKit)")
 	base_list.set_item_metadata(0, "")
-	base_list.add_item("Flat picture (Foundry avatar)")
-	base_list.set_item_metadata(1, FLAT)
 	for id in Modular.base_list():
 		var b: Dictionary = Modular.bases[id]
 		base_list.add_item(str(b["label"]) + (" (local pack)" if b["external"] else ""))
 		base_list.set_item_metadata(base_list.item_count - 1, id)
 	base_list.item_selected.connect(func(i: int): _use_base(str(base_list.get_item_metadata(i))))
 	kind_row.add_child(base_list)
-	flat_note = _label(box, "The character's avatar in Foundry, always facing whoever looks at it. Change the avatar there and it changes here. A picture with a see-through background looks best.")
-	flat_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	flat_note.custom_minimum_size = Vector2(380, 0)
-	parts_box = VBoxContainer.new()
-	parts_box.add_theme_constant_override("separation", 5)
-	box.add_child(parts_box)
-	box = parts_box
+	box.add_child(HSeparator.new())
 	_label(box, "Start from")
 	preset_grid = GridContainer.new()
 	preset_grid.columns = 3
 	box.add_child(preset_grid)
 
-	_build_import(box)
 	box.add_child(HSeparator.new())
 	slot_box = VBoxContainer.new()
 	slot_box.add_theme_constant_override("separation", 5)
@@ -131,7 +139,7 @@ func _ready() -> void:
 
 	_build_face_tab(_tab_page("Face"))
 
-	box = _tab_page("Body")
+	box = _tab_page("Size & shape")
 	size_slider = _slider(box, "Size", Parts.MIN_SIZE, Parts.MAX_SIZE, func(v: float): _set_num("size", v))
 	width_slider = _slider(box, "Build (slim - stocky)", Parts.MIN_WIDTH, Parts.MAX_WIDTH, func(v: float): _set_num("width", v))
 	height_slider = _slider(box, "Height (50 = normal)", 1, 100, func(v: float):
@@ -140,6 +148,41 @@ func _ready() -> void:
 			changed.emit(look.duplicate(true)))
 	height_slider.step = 1
 	height_slider.tooltip_text = "1 = half size, 50 = normal, 100 = double size. Everyone sees it."
+	for f in [["turn", "Turn (degrees)", -180, 180, 5, "It faces the wrong way? Turn it until it looks at you here."],
+			["tip", "Tip over (degrees)", -180, 180, 5, "It lies on its face or stands on its tail? 90 or -90 usually puts it right."],
+			["lift", "Above the ground", 0, 3, 0.05, "In squares: for whatever flies or hovers."]]:
+		var key: String = f[0]
+		var s := _slider(box, f[1], f[2], f[3], func(v: float): _set_num(key, v))
+		s.step = f[4]
+		s.tooltip_text = f[5]
+		fit_boxes[key] = s
+		if key != "lift":
+			turn_rows.append(s.get_parent())
+	var walk_row := HBoxContainer.new()
+	box.add_child(walk_row)
+	_label(walk_row, "Gets along").custom_minimum_size = Vector2(160, 0)
+	walk_list = OptionButton.new()
+	walk_list.focus_mode = Control.FOCUS_NONE
+	walk_list.tooltip_text = "How it moves when it has no walk of its own."
+	for g in Moves.GAITS:
+		walk_list.add_item(Moves.GAITS[g]["label"])
+	walk_list.item_selected.connect(func(i: int):
+		look["walk"] = Moves.GAITS.keys()[i]
+		changed.emit(look.duplicate(true)))
+	walk_row.add_child(walk_list)
+	own_moves = CheckBox.new()
+	own_moves.text = "Its own animations"
+	own_moves.tooltip_text = "Off: it moves only as a whole (hops, leans, tips over), even if its model has animations."
+	own_moves.focus_mode = Control.FOCUS_NONE
+	own_moves.toggled.connect(func(on: bool):
+		if _updating:
+			return
+		if on:
+			look.erase("whole")
+		else:
+			look["whole"] = 1
+		changed.emit(look.duplicate(true)))
+	walk_row.add_child(own_moves)
 	var eye_row := HBoxContainer.new()
 	box.add_child(eye_row)
 	_label(eye_row, "Eye height").custom_minimum_size = Vector2(160, 0)
@@ -151,14 +194,18 @@ func _ready() -> void:
 			func(v: float): _set_shape(key, v))
 	var body_row := HBoxContainer.new()
 	box.add_child(body_row)
-	_confirm_button(body_row, "Reset", "Click again: back to saved", func(): _body_from(saved_look)).tooltip_text = "All body sliders back to the saved look."
-	_confirm_button(body_row, "Default", "Click again: all to normal", func(): _body_from(Parts.clean({}))).tooltip_text = "All body sliders back to normal."
+	_confirm_button(body_row, "Reset", "Click again: back to saved", func(): _body_from(saved_look)).tooltip_text = "Everything on this tab back to the saved look."
+	_confirm_button(body_row, "Default", "Click again: all to normal", func(): _body_from(Parts.clean({}))).tooltip_text = "Everything on this tab back to normal."
 
+	_build_import(_tab_page("Your own 3D file"))
 	box = outer
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	random_button = _button(row, "Random", _randomize)
 	_button(row, "Save", func():
+		if kinds.missing():
+			status.text = "Choose an object first."
+			return
 		status.text = "Saving ..."
 		saved.emit(look.duplicate(true)))
 	_button(row, "Cancel", func(): cancelled.emit())
@@ -183,12 +230,17 @@ func is_open() -> bool:
 
 func open(current: Dictionary, picture := "") -> void:
 	art = picture
+	kinds.avatar = art
 	look = Parts.clean(current)
 	saved_look = look.duplicate(true)
+	_body_fit = {}
+	kinds.show_choice(LookKind.MODEL, "")
+	tabs.current_tab = 0
 	status.text = HANDS
 	_fill()
 	panel.visible = true
 	if panels != null:
+		panel.position = panel.position.max(Vector2(panels.margins["left"] + 6, panels.margins["top"] + 6))  # clear of the GM's bars
 		panels.set_wanted("player.look", true)  # else a drag (ui_panels _refresh) hides it again
 
 
@@ -202,7 +254,8 @@ func close() -> void:
 # The Foundry avatar of whom we dress became known, or changed.
 func set_art(path: String) -> void:
 	art = path
-	if look.has("flat") and str(look.get("art", "")) != path:
+	kinds.avatar = path
+	if look.has("flat") and not look.has("pic") and str(look.get("art", "")) != path:
 		look["art"] = path
 		changed.emit(look.duplicate(true))
 
@@ -240,23 +293,106 @@ func _use_outfit(preset_id: String) -> void:
 	changed.emit(look.duplicate(true))
 
 
-# Another body: classic ("") or a modular base, in the first of its outfits.
+# Another figure: classic ("") or a modular base, in the first of its outfits.
 func _use_base(base_id: String) -> void:
-	if _updating or base_id == (FLAT if look.has("flat") else str(look.get("base", ""))):
+	if _updating or (base_id == str(look.get("base", "")) and str(look["parts"].get("body", "")) != ""):
 		return
-	if base_id == FLAT:
-		look["flat"] = 1  # its parts stay in the look, for when it is a 3D model again
-		look["art"] = art
-	elif look.has("flat") and base_id == str(look.get("base", "")) and str(look["parts"].get("body", "")) != "":
-		look.erase("flat")
-		look.erase("art")
-	elif base_id == "":
+	if base_id == "":
 		look = _keep_body(Parts.preset(""))
 	else:
 		var outfits := Modular.presets_for(base_id)
 		look = _keep_body(Parts.clean(Modular.base_look(base_id, outfits[0] if not outfits.is_empty() else "")))
 	_fill()
 	changed.emit(look.duplicate(true))
+
+
+# The buttons at the top. The parts stay in the look while something else shows, for when it
+# is a 3D model again.
+func _on_kind() -> void:
+	match kinds.kind:
+		LookKind.OBJECT:
+			if kinds.object == "":
+				_show_kind()  # nothing changes until one is chosen
+			else:
+				_use_object(kinds.object)
+			return
+		LookKind.FLAT:
+			_leave_object()
+			look["flat"] = 1
+			look["art"] = art
+			look.erase("pic")
+			if kinds.picture != "":
+				look["pic"] = kinds.picture
+				look["art"] = kinds.picture
+		LookKind.MODEL:
+			_leave_object()
+			look.erase("flat")
+			look.erase("art")
+			if str(look["parts"].get("body", "")) == "" and str(look.get("model", "")) == "" and not look.has("base"):
+				look = _keep_body(Parts.preset(""))
+	_fill()
+	changed.emit(look.duplicate(true))
+
+
+# The body's own size, turn and so on again, in place of what made the object fit.
+func _leave_object() -> void:
+	if not look.has("obj"):
+		return
+	look.erase("obj")
+	look.erase("whole")
+	var plain := Parts.clean({})
+	for k in ObjectFigure.FIT_KEYS:
+		if _body_fit.has(k) or plain.has(k):
+			look[k] = _body_fit.get(k, plain.get(k))
+
+
+# An object instead of a body, as it was made to fit the last time.
+func _use_object(kind: String) -> void:
+	if not look.has("obj"):
+		_body_fit = {}
+		for k in ObjectFigure.FIT_KEYS:
+			if look.has(k):
+				_body_fit[k] = look[k]
+	look.erase("flat")
+	look.erase("art")
+	look.erase("whole")
+	look["obj"] = kind
+	for k in ["turn", "tip", "lift"]:
+		look[k] = 0.0
+	look.merge(ObjectFigure.look_for(kind), true)
+	look = Parts.clean(look)
+	_fill()
+	changed.emit(look.duplicate(true))
+
+
+# Only what the chosen kind can use shows.
+func _show_kind() -> void:
+	var figure: bool = kinds.kind == LookKind.MODEL
+	var flat: bool = kinds.kind == LookKind.FLAT
+	flat_note.visible = flat
+	# Save stays on small screens.
+	tabs.custom_minimum_size.y = clampf(get_viewport().get_visible_rect().size.y - (365.0 if flat else 310.0), 160.0, 495.0)
+	panel.reset_size.call_deferred()
+	var now := tabs.current_tab
+	tabs.set_tab_hidden(0, not figure)
+	tabs.set_tab_hidden(1, not figure)
+	tabs.set_tab_hidden(3, flat)
+	tabs.set_tab_disabled(1, str(look.get("base", "")) != "")
+	if tabs.is_tab_hidden(now) or tabs.is_tab_disabled(now):
+		now = 0 if figure else 2
+	tabs.current_tab = now
+	for row in turn_rows:
+		row.visible = not flat
+	own_moves.visible = not flat
+	for k in shape_sliders:
+		(shape_sliders[k].get_parent() as Control).visible = figure  # the others have no arms to lengthen
+	random_button.visible = figure
+	if status.text == HANDS or status.text == "":
+		status.text = HANDS if figure else ""
+	import_note.text = "A person in a T-pose or A-pose gets the game's animations. (An animal or a thing? Choose Object at the top.)" if figure \
+			else "Used as it is: an animal, a thing, or a model with its own animations. Without any it moves as a whole."
+	import_fix.visible = figure
+	import_clear.visible = figure
 
 
 # Size, build, height and proportions stay when the parts change.
@@ -552,8 +688,10 @@ func _random_modular(rng: RandomNumberGenerator, base_id: String) -> void:
 # ---------------- Imported 3D model ----------------
 
 func _build_import(box: VBoxContainer) -> void:
-	box.add_child(HSeparator.new())
-	_label(box, "Your own 3D model (T-pose or A-pose: .glb .gltf .vrm .fbx .obj .stl)")
+	_label(box, "Your own 3D model (.glb .gltf .vrm .fbx .obj .stl)")
+	import_note = _label(box, "")
+	import_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	import_note.custom_minimum_size = Vector2(380, 0)
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	_button(row, "Import 3D model...", func():
@@ -569,6 +707,7 @@ func _build_import(box: VBoxContainer) -> void:
 	import_clear.tooltip_text = "Go back to the ready-made parts"
 	row = HBoxContainer.new()
 	box.add_child(row)
+	import_fix = row
 	_label(row, "Up")
 	import_up = _choice(row, ["Auto", "Y", "Z"])
 	_label(row, "Turn")
@@ -588,8 +727,12 @@ func _build_import(box: VBoxContainer) -> void:
 	import_dialog.file_selected.connect(_start_import)
 	add_child(import_dialog)
 	get_window().files_dropped.connect(func(files: PackedStringArray):
-		if is_open() and not files.is_empty() and AutoRigRef.can_load(files[0]):
-			_start_import(files[0]))
+		if not is_open() or files.is_empty():
+			return
+		if AutoRigRef.can_load(files[0]):
+			_start_import(files[0])
+		elif files[0].get_extension().to_lower() in AssetUpload.PICTURES:
+			kinds.upload(files[0]))
 
 
 # An imported model goes on the classic rig: keep the model, the hand items and
@@ -619,15 +762,21 @@ func _start_import(path: String) -> void:
 		return
 	_import_path = path
 	var opts := {"up": UP_CHOICES[import_up.selected], "turn": TURN_CHOICES[import_turn.selected],
-		"base": BASE_CHOICES[import_base.selected]}
+		"base": BASE_CHOICES[import_base.selected], "as_is": kinds.kind == LookKind.OBJECT}
 	if models.import_file(path, opts):
-		import_info.text = "Rigging %s ... (big files take a while)" % path.get_file()
+		import_info.text = "Reading %s ... (big files take a while)" % path.get_file()
 
 
 func on_import_done(r: Dictionary) -> void:
 	if not r.get("ok", false):
 		import_info.text = "Couldn't use that model: " + str(r.get("error", "unknown error"))
 		return
+	if r.get("as_is", false):
+		ObjectFigure.name_import("model:" + str(r["id"]), str(r["info"]["file"]))
+		_use_object("model:" + str(r["id"]))
+		import_info.text = "%s, %.1f MB to share. Wrong size, or facing the wrong way? See Size & shape. Save shares it with everyone." % [r["info"]["file"], r["info"]["bytes"] / 1048576.0]
+		return
+	_leave_object()
 	look["model"] = r["id"]
 	look.erase("flat")
 	look.erase("art")
@@ -649,19 +798,17 @@ func _fill() -> void:
 	_updating = true
 	_build_rows()
 	var base_id := str(look.get("base", ""))
-	var is_flat := look.has("flat")
+	kinds.show_choice(LookKind.FLAT if look.has("flat") else LookKind.OBJECT if look.has("obj") else LookKind.MODEL,
+			str(look.get("obj", kinds.object)), str(look.get("pic", "")))
 	base_list.select(0)
 	for i in base_list.item_count:
-		if str(base_list.get_item_metadata(i)) == (FLAT if is_flat else base_id):
+		if str(base_list.get_item_metadata(i)) == base_id:
 			base_list.select(i)
-	parts_box.visible = not is_flat
-	flat_note.visible = is_flat
-	random_button.disabled = is_flat
-	if status.text == HANDS or status.text == "":
-		status.text = "" if is_flat else HANDS
-	tabs.set_tab_disabled(1, is_flat or base_id != "")
-	if tabs.is_tab_disabled(1) and tabs.current_tab == 1:
-		tabs.current_tab = 0
+	_show_kind()
+	for k in fit_boxes:
+		(fit_boxes[k] as HSlider).value = float(look.get(k, 0.0))
+	walk_list.select(maxi(Moves.GAITS.keys().find(look.get("walk", "step")), 0))
+	own_moves.button_pressed = not look.has("whole")
 	var has_model := str(look.get("model", "")) != ""
 	if import_clear != null:
 		import_clear.disabled = not has_model
@@ -687,7 +834,6 @@ func _fill() -> void:
 	height_slider.value = float(look.get("height", 50))
 	for k in shape_sliders:
 		(shape_sliders[k] as HSlider).value = float(look["shape"].get(k, 1.0))
-		(shape_sliders[k].get_parent() as Control).visible = not is_flat  # a picture has no arms to lengthen
 	var f: Dictionary = look["face"]
 	for k in face_controls:
 		var c = face_controls[k]
@@ -705,10 +851,13 @@ func _on_tab_changed(i: int) -> void:
 	face_view = (i == 1)
 
 
-const BODY_KEYS := ["size", "width", "height", "shape"]
+const BODY_KEYS := ["size", "width", "height", "shape", "turn", "tip", "lift", "walk"]
 
-# The Body tab's sliders (size, build, height, proportions) from another look.
+# The Size & shape tab (size, build, height, proportions) from another look.
 func _body_from(src: Dictionary) -> void:
+	look.erase("whole")
+	if src.has("whole"):
+		look["whole"] = src["whole"]
 	for k in BODY_KEYS:
 		look[k] = src[k].duplicate(true) if src[k] is Dictionary else src[k]
 	_fill()

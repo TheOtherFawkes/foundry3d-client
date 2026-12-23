@@ -168,7 +168,8 @@ none). One statement per line, keywords in any case, `#` comment:
   `MIX SCENE [FADE s]` (the scene's own `mix`), `MIX STOP [FADE s]` (silence); Name = a sound in Foundry's playlists or a sound file path,
   `SHOOT arrow|bullet|stone FROM x z`, `TEST ability [DR n]`, `DAMAGE dice`,
   `HEAL dice`, `TELEPORT "checkpoint"`, `SAY "text"`, `WAIT seconds`, `STOP`,
-  `OPEN|CLOSE|TOGGLE|LOCK|UNLOCK "Door"`, `SHOW|HIDE "Sticker"` (every sticker with that name), `SPAWN enemy-type [COUNT n] [AT x z] [LEVEL y]`,
+  `ACT ["Name"] move [FOR seconds] [KEEP]` (no name = whoever set it off; moves: attack shoot cast hit block use talk nod shake wave bow look jump cheer dance tremble eat sleep; FOR and KEEP with talk cheer dance tremble eat sleep; `ACT "Name" STOP` ends it),
+  `OPEN|CLOSE|TOGGLE|LOCK|UNLOCK "Door"`, `SHOW|HIDE "Sticker"` (every sticker with that name), `SPAWN enemy-type [COUNT n] [AT x z] [LEVEL y]` (each draws from its kind's list of looks, if the GM made one),
   `PLACE object-kind [AT x z] [LEVEL y] [SIZE s]`, `GIVE "Item" [COUNT n]`.
 - Movement (named objects, or enemies/NPCs by name):
   `MOVE "Name" TO x z [SPEED s] [STRAIGHT]`,

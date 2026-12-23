@@ -1,0 +1,117 @@
+// Checks the rules bot's side of looks: a player's own pictures (upload, list) and the lists of
+// looks that creatures draw from (placing, duplicating, SPAWN's way, drawing again). Needs no
+// Foundry, a small stand-in takes its place:  node tools/check_looks.js
+const fs = require("fs");
+const path = require("path");
+const root = path.join(__dirname, "..", "rules-bot");
+const source = fs.readFileSync(path.join(root, "bot.js"), "utf8").replace(/\r\n/g, "\n");
+const F = require(path.join(root, "foundry.js"));
+const Looks = require(path.join(root, "looks.js"));
+const Bodies = { parts: require(path.join(root, "bodies.js")).parts };
+let bad = 0;
+const check = (ok, text) => { console.log((ok ? "ok       " : "PROBLEM  ") + text); if (!ok) bad++; };
+
+// ---------- Foundry ----------
+const get = (o, k) => k.split(".").reduce((x, p) => x?.[p], o);
+const put = (o, changes) => { for (const [k, v] of Object.entries(changes)) { const ks = k.split("."), last = ks.pop(); ks.reduce((x, p) => (x[p] ??= {}), o)[last] = v; } };
+let n = 0;
+const newId = () => "x".repeat(12) + String(++n).padStart(4, "0");
+class Doc { constructor(d) { Object.assign(this, { id: newId(), flags: {} }, structuredClone(d)); } getFlag(s, k) { return get(this.flags, s + "." + k); } async update(c) { put(this, c); } }
+const list = () => { const a = []; a.get = (id) => a.find((d) => d.id === id); return a; };
+const actors = list(), tokens = list();
+class Actor extends Doc {
+  static async create(d) { const a = new Actor(d); actors.push(a); return a; }
+  async getTokenDocument(d) { const t = structuredClone({ ...d, actorId: this.id }); return { updateSource() {}, toObject: () => t }; }
+}
+const scene = { grid: { size: 100, distance: 1 }, dimensions: { sceneX: 0, sceneY: 0, sceneWidth: 10000, sceneHeight: 10000 }, tokens,
+  async createEmbeddedDocuments(_t, docs) { return docs.map((d) => { const t = new Doc(d); tokens.push(t); return t; }); },
+  async updateEmbeddedDocuments(_t, set) { for (const { _id, ...c } of set) put(tokens.get(_id), c); } };
+const dirs = new Map([["", []]]);
+const folders = list();
+Object.assign(globalThis, {
+  Actor, CONST: { TOKEN_DISPOSITIONS: {} }, foundry: {}, File: class { constructor(_b, name) { this.name = name; } },
+  Folder: { create: async (d) => { const f = new Doc(d); folders.push(f); return f; } },
+  game: { actors, folders, scenes: new Map([["s", scene]]), packs: new Map(), users: new Map([["p1", { name: "Mike" }]]) },
+  FilePicker: {
+    browse: async (_s, d) => { if (!dirs.has(d)) throw new Error("no folder"); return { files: dirs.get(d), dirs: [...dirs.keys()].filter((x) => x && path.posix.dirname(x) === (d || ".")) }; },
+    createDirectory: async (_s, d) => { const up = path.posix.dirname(d); if (dirs.has(d) || !dirs.has(up === "." ? "" : up)) throw new Error("can't"); dirs.set(d, []); },
+    upload: async (_s, d, f) => { if (!dirs.has(d)) throw new Error("no folder"); dirs.get(d).push(d + "/" + encodeURIComponent(f.name)); return { path: d }; },
+  },
+});
+
+// ---------- The bot ----------
+const cut = (name) => source.match(new RegExp(`^(async )?function ${name}\\(.*?^}$`, "ms"))[0];
+const cases = (name) => source.match(new RegExp(`^      case "${name}": \\{.*?^      \\}$`, "ms"))[0];
+const span = (name, end) => source.match(new RegExp(`^(const|let) ${name}\\b.*?${end}`, "ms"))[0];
+const sent = [];
+const run = async (f, a) => f(a);
+const world = { F, Looks, Bodies, foundry: run, foundryLong: run, sessions: new Map([["p1", { character: { name: "Mike" } }]]), dms: new Map([["gm", {}]]), syncSceneId: "s",
+  send: (m) => sent.push(m), requireDm: (id) => { if (id !== "gm") throw new Error("Only the GM."); }, sceneOf: () => "hall", stateNow: () => ({}), zoneUpdate() {}, enemyKey: (id) => id,
+  broadcastPositions: async () => {}, console: { log() {}, warn: console.warn } };
+const code = [span("ENEMY_TYPES", "^};$"), span("ASSET_TYPES", "^};$"), span("MAX_ASSET_BYTES", "$"), span("MAX_MESSAGE", "$"), span("ACTOR_TYPE", "$"), span("LOOK_ID", "$"), span("LOOK_SLOTS", "$"),
+  span("MODULAR_SLOTS", "$"), span("isPicture", "$"), span("contentLock", "$"), span("looksLock", "$"), span("drawn", "^};$"),
+  ...["contentLocked", "cleanRef", "cleanModel", "isObjectKind", "cleanText", "cleanLook", "placeEnemies", "sendLooks"].map(cut),
+  "return { ENEMY_TYPES, placeEnemies, handle: async (from, msg) => { switch (msg.type) {", ...["enemy-place", "enemy-draw", "looks-get", "looks-change", "asset-chunk", "pictures-list"].map(cases), "} } };"].join("\n");
+const bot = new Function(...Object.keys(world), code)(...Object.values(world));
+const ask = async (from, msg) => { sent.length = 0; await bot.handle(from, msg); return sent[0]; };
+const refused = async (from, msg) => { try { await bot.handle(from, msg); return ""; } catch (e) { return e.message; } };
+
+(async () => {
+  // Pictures.
+  const png = Buffer.concat([Buffer.from([0x89]), Buffer.from("PNG"), Buffer.alloc(40000)]);
+  const pieces = [png.subarray(0, 30000), png.subarray(30000)].map((d, index) => ({ type: "asset-chunk", kind: "picture", uploadId: "1", name: "My Hero-0123abcd.png", index, total: 2, data: d.toString("base64") }));
+  await ask("p1", pieces[0]);
+  const saved = await ask("p1", pieces[1]);
+  check(saved?.type === "asset-saved" && saved.kind === "picture" && saved.path === "foundry3d-pictures/p1/My Hero-0123abcd.png" && saved.to === "p1", "a player's picture is saved in their own folder");
+  await ask("gm", { ...pieces[0], total: 1, name: "orc-0123abcd.png" });
+  const mine = await ask("p1", { type: "pictures-list", source: "folder", dir: "" });
+  check(mine.source === "uploads" && mine.list.length === 1 && mine.list[0].n === "My Hero", "players only get their own list");
+  const all = await ask("gm", { type: "pictures-list", source: "uploads" });
+  check(all.list.map((e) => e.n).join() === "orc,My Hero (Mike)", "the GM gets everybody's");
+  check((await ask("gm", { type: "pictures-list", source: "folder", dir: "" })).list[0]?.d === 1, "... and Foundry's folders");
+  check(/used/.test(await refused("p1", { ...pieces[0], name: "a.ogg" })) && /GM/.test(await refused("p1", { ...pieces[0], kind: "texture" })), "players can't send anything else");
+
+  // Lists of looks.
+  const who = { type: "skeleton-minion" };
+  const add = (model, look) => ask("gm", { type: "looks-change", who, change: { op: "add", model, look } });
+  check((await ask("gm", { type: "looks-get", who })).list.length === 0 && actors.length === 0, "asking for a list makes nothing in Foundry");
+  await add("flat", { flat: 1, pic: "foundry3d-pictures/gm/orc-0123abcd.png" });
+  await add("flat", { flat: 1, pic: "goblin.png" });
+  await add("asset:bundled/clutter/farm/Cow.obj", { obj: "asset:bundled/clutter/farm/Cow.obj", size: 2 });
+  let l = await add("knight");
+  check(l.list.length === 4 && l.draw === "2d" && l.name === "Skeleton Minion" && l.list[2].look.size === 2, "any kind of look goes in; the first says 2D or 3D");
+  check(/GM/.test(await refused("p1", { type: "looks-get", who })), "players don't get at it");
+  const place = async (count, more = {}) => {
+    const at = tokens.length;
+    await ask("gm", { type: "enemy-place", enemies: Array.from({ length: count }, (_, i) => ({ ...who, draw: true, x: i, z: 0, ...more })) });
+    return tokens.slice(at);
+  };
+  const looks = (ts) => new Set(ts.map((t) => { const f = t.flags.foundry3d; const o = f.look ? JSON.parse(f.look) : {}; return o.pic || o.obj || f.model; }));
+  let ts = await place(60);
+  check(ts.length === 60 && looks(ts).size === 2 && ts.every((t) => t.flags.foundry3d.drawn), "2D: every one draws one of the pictures");
+  await ask("gm", { type: "looks-change", who, change: { op: "draw", draw: "3d" } });
+  ts = await place(60);
+  check([...looks(ts)].sort().join() === "asset:bundled/clutter/farm/Cow.obj,knight", "3D: only models and objects");
+  await ask("gm", { type: "looks-change", who, change: { op: "draw", draw: "both" } });
+  check(looks(await place(200)).size === 4, "both: all of them");
+  await ask("gm", { type: "looks-change", who, change: { op: "often", id: l.list[3].id, w: 1000 } });
+  const often = (await place(100)).filter((t) => t.flags.foundry3d.model === "knight").length;
+  check(often > 85, `how often counts (${often} of 100)`);
+  ts = await place(1, { draw: false, model: "mage" });
+  check(ts[0].flags.foundry3d.model === "mage" && !ts[0].flags.foundry3d.drawn, "a look chosen by hand stays");
+  const at = tokens.length;
+  await bot.placeEnemies([{ type: "skeleton-minion", x: 0, z: 0, rot: 0, y: 0, scene: "hall", spawned: true, draw: true }]);
+  check(tokens[at].flags.foundry3d.drawn && tokens[at].flags.foundry3d.spawned, "SPAWN draws too");
+  const one = tokens[at], before = one.flags.foundry3d.look + one.flags.foundry3d.model;
+  await ask("gm", { type: "enemy-draw", ids: [one.id] });
+  check(one.flags.foundry3d.look + one.flags.foundry3d.model !== before, "drawing again gives another one");
+  l = await ask("gm", { type: "looks-get", who: { id: one.id } });
+  check(l.list.length === 4 && l.draw === "both", "a placed one leads to its kind's list");
+  for (const e of l.list) await ask("gm", { type: "looks-change", who: { id: one.id }, change: { op: "remove", id: e.id } });
+  check(/No looks/.test(await refused("gm", { type: "enemy-draw", ids: [one.id] })), "without a list it says so");
+  ts = await place(1, { model: "mage" });
+  check(ts[0].flags.foundry3d.model === "mage", "... and new ones get the look they were placed with");
+  check(actors.length === 1 && folders.length === 1, "one actor for the kind");
+  console.log(bad ? `LOOKS: ${bad} problem(s)` : "LOOKS: all right");
+  process.exit(bad ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

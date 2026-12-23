@@ -16,6 +16,7 @@
 //     SET ctl "You have no control over them."   "name passed" / "name failed",
 //   ELSE                                          joined with AND / OR, NOT in front
 //   END
+//   ACT talk FOR 5               your character does it, for everyone to see (triggers.js ACTS), or ACT STOP
 //   SAY "You read the foul psychopomp and summon ({count}) ({who}). ({ctl})"
 //   MUSIC "Battle" FADE 5            music and ambience for everyone, the same lines as in
 //   AMBIENCE STOP "Rain"             trigger scripts (music.js parseMusic); {names} work in the name
@@ -27,6 +28,7 @@
 // Abilities: strength, agility, presence, toughness (the character's scores).
 
 const { parseMusic, MUSIC_WORDS } = require("./music.js");
+const { parseAct } = require("./triggers.js");
 
 const ABILITIES = ["strength", "agility", "presence", "toughness"];
 const MAX_LINES = 200;
@@ -174,6 +176,12 @@ function parseMacro(script) {
           top.list.push({ op: "say", text: ws[1].text, line: i + 1 });
           break;
         }
+        case "ACT": {
+          const act = parseAct(ws);
+          if (act.name || act.keep) throw new Error("ACT is only for your own character here: ACT wave, or ACT talk FOR 5.");
+          top.list.push({ ...act, line: i + 1 });
+          break;
+        }
         case "IF": {
           const cond = parseCond(ws.slice(1));
           for (const c of cond) if (typeof c !== "string") used.push([c.name, i]);
@@ -194,7 +202,7 @@ function parseMacro(script) {
           break;
         }
         default:
-          throw new Error(`Unknown word "${ws[0].text}" (use ROLL, TEST, PICK, SET, IF, ELSE, END, SAY, MUSIC, AMBIENCE, MIX).`);
+          throw new Error(`Unknown word "${ws[0].text}" (use ROLL, TEST, PICK, SET, IF, ELSE, END, SAY, ACT, MUSIC, AMBIENCE, MIX).`);
       }
     } catch (e) {
       errors.push(`Line ${i + 1}: ${e.message}`);
@@ -204,8 +212,8 @@ function parseMacro(script) {
   for (const [name, i] of used) {
     if (!assigned.has(name)) errors.push(`Line ${i + 1}: "${name}" is never set (ROLL, TEST, PICK or SET it first).`);
   }
-  if (!errors.length && !root.some(function hasSay(s) { return s.op === "say" || s.op === "music" || (s.op === "if" && (s.then.some(hasSay) || s.else.some(hasSay))); })) {
-    errors.push("The macro never SAYs or plays anything.");
+  if (!errors.length && !root.some(function hasSay(s) { return s.op === "say" || s.op === "act" || s.op === "music" || (s.op === "if" && (s.then.some(hasSay) || s.else.some(hasSay))); })) {
+    errors.push("The macro never SAYs, does (ACT) or plays anything.");
   }
   return { ok: errors.length === 0, errors, prog: root };
 }
@@ -324,6 +332,9 @@ async function runMacro(prog, abilities, dice, music, place) {
           lines.push(t);
           break;
         }
+        case "act":
+          await music(s); // (the bot does both)
+          break;
         case "music":
           await music(s.name ? { ...s, name: fill(s.name, vars) } : s);
           break;

@@ -492,6 +492,15 @@ func _body_of(n: Node3D) -> Array:
 		return [a, a + Vector3(0, 0.8 * size, 0)]
 	if model is Avatar.Flat:
 		return model.line()
+	if n is Avatar and n.is_object():
+		var box: AABB = n.body_box()
+		var t: Transform3D = n.pivot.global_transform
+		# Along its longest side: a cow is long, a tree is tall.
+		var long := box.size.max_axis_index()
+		var r := maxf(box.size[(long + 1) % 3], box.size[(long + 2) % 3]) / 2.0
+		var half := Vector3.ZERO
+		half[long] = maxf(box.size[long] / 2.0 - r, 0.01)
+		return [t * (box.get_center() - half), t * (box.get_center() + half), r * size]
 	var sk: Skeleton3D = Avatar.Parts.AutoRig.body_skeleton(model)
 	var i: int = Avatar.Parts.AutoRig.find_role(sk, "head") if sk != null else -1
 	if i >= 0:
@@ -912,7 +921,11 @@ func outline(r: Dictionary) -> PackedVector3Array:
 		"char":
 			var list: Dictionary = dm.others if r["p"] else dm.enemies
 			if list.has(r["i"]):
-				var ab := _body_of(list[r["i"]]["node"])
+				var n: Node3D = list[r["i"]]["node"]
+				if n is Avatar and n.is_object():
+					box.call(n.body_box(), n.pivot.global_transform)
+					return out
+				var ab := _body_of(n)
 				box.call(AABB(ab[0], Vector3.ZERO).expand(ab[1]).grow(0.22 * maxf((ab[0] as Vector3).distance_to(ab[1]), 0.5)), Transform3D())
 		"light", "sound":
 			post.call(_icon_at((view.lights if r["t"] == "light" else view.sounds)[r["i"]]) - Vector3(0, 0.15, 0), 0.25, 0.3)

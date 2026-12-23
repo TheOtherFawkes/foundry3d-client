@@ -9,6 +9,7 @@ const path = require("path");
 const F = require("./foundry.js");
 const Stats = require("./stats.js");
 const Bodies = require("./bodies.js");
+const Looks = require("./looks.js");
 const T = require("./triggers.js");
 const Mac = require("./macros.js");
 const Imp = require("./sheet_import.js");
@@ -422,7 +423,7 @@ const dms = new Map(); // Foundry user id -> { name } for Gamemaster users using
 // copied to rules-bot/scenes/ on the host.
 const localScenesDir = path.join(__dirname, "scenes");
 const MAX_SCENE_BYTES = 256 * 1024 * 1024; // a safety limit only (client/scene_upload.gd MAX_BYTES)
-const MAX_MODEL_BYTES = 8 * 1024 * 1024; // imported character models (client/custom_models.gd MAX_BYTES)
+const MAX_MODEL_BYTES = 256 * 1024 * 1024; // a safety limit only: imported models (client/custom_models.gd MAX_BYTES)
 const MAX_ASSET_BYTES = 256 * 1024 * 1024; // a safety limit only: the DM's own textures and sounds (client/asset_upload.gd MAX_BYTES)
 // What each kind of file must start with (a renamed file of another kind is refused).
 const ASSET_TYPES = {
@@ -459,6 +460,7 @@ function newState(name) {
     spawn: null,            // where players start: [x, z, level], or null
     lighting: false,        // the scene uses lighting (else everything counts as bright)
     props: [],              // its objects (names for MOVE / PATROL)
+    acts: new Map(),        // "p:<user>" / "e:<token>" -> the animation it goes on with until told to stop
     worldProps: [],         // objects that scripts placed (PLACE), until it is shown anew
     spawned: 0,             // enemies SPAWNed by scripts
     logic: { triggers: [], checkpoints: new Map() }, // runtime form of its triggers and checkpoints
@@ -857,7 +859,13 @@ function cleanLook(look) {
   out.face = small(look.face, 80, true);
   // An imported, auto-rigged model (client/custom_models.gd): file id = 16 hex digits.
   if (typeof look.model === "string" && /^[0-9a-f]{16}$/.test(look.model)) out.model = look.model;
-  if (look.flat) out.flat = 1; // one flat picture, its actor's avatar (client/flat_figure.gd)
+  if (look.flat) out.flat = 1; // one flat picture (client/flat_figure.gd): pic, else its actor's avatar
+  if (isPicture(look.pic)) out.pic = look.pic;
+  if (isObjectKind(look.obj)) out.obj = look.obj; // an object instead of a body
+  // How a body without a skeleton stands and gets along (client/character_parts.gd clean checks the values).
+  for (const k of ["turn", "tip", "lift"]) if (Number(look[k])) out[k] = Math.round(clamp(look[k], -360, 360) * 100) / 100;
+  if (typeof look.walk === "string" && /^[a-z]{1,20}$/.test(look.walk)) out.walk = look.walk;
+  if (look.whole) out.whole = 1;
   out.size = Math.round(clamp(look.size, 0.01, Infinity) * 100) / 100;
   out.width = Math.round(clamp(look.width, 0.01, Infinity) * 100) / 100;
   // Height 1-100 (50 = normal); also kept in actor flag foundry3d.height (foundry.js setLook).
@@ -865,13 +873,16 @@ function cleanLook(look) {
   return out;
 }
 
+// A picture in Foundry's data folder (client/character_parts.gd is_picture).
+const isPicture = (p) => typeof p === "string" && p.length <= 400 && !/\.\.|[:\u0000-\u001f]/.test(p) && /\.(png|jpe?g|webp|bmp|svg)$/i.test(p);
+
 // A character's look as the clients get it, with where its Foundry avatar is.
 const lookOf = (userId, s) => ({ userId, look: s.look || null, art: s.art || "" });
 const artOf = async (actorId) => (await foundry(F.artPaths, { list: [{ actorId }] }).catch(() => [""]))[0];
 
 // Eye heights clicked on 3D models (client/eyes.gd): model key -> height in the model's
 // own units. One list for all worlds, next to the imported models in Foundry's data folder.
-const EYE_KEY = /^(part|model|base|face|flat):/; // any name: it is only a key inside eyes.json, never a file path
+const EYE_KEY = /^(part|model|base|face|flat|obj):/; // any name: it is only a key inside eyes.json, never a file path
 let eyeHeights = null; // Promise of the list, read once
 let eyeLock = Promise.resolve(); // changes are saved one at a time
 function eyesOf() {
@@ -1200,11 +1211,45 @@ function cleanScene(scene) {
 // A fight goes on without them until the GM (or TURNS START WITH) puts them in.
 async function placeEnemies(list) {
   // (spawned: true marks those of a script, which Reset all triggers takes away again)
+  const own = [...new Set(list.map((e) => e.type))].filter((t) => ENEMY_TYPES[t]);
+  if (own.length) await contentLocked(() => foundry(F.kindActors, { types: Object.fromEntries(own.map((t) => [t, ENEMY_TYPES[t]])) }));
+  // draw: with a look of their kind's list; without one that fits, as they are.
+  const kinds = [...new Set(list.filter((e) => e.draw).map((e) => e.type))];
+  const looks = kinds.length ? await foundry(Looks.read, { kinds }) : [];
+  for (const e of list) {
+    const one = e.draw && Looks.pick(Looks.parse(looks[kinds.indexOf(e.type)]?.looks));
+    if (one) Object.assign(e, drawn(one));
+  }
   const newIds = (await contentLocked(() => foundry(F.enemyPlace, { sceneId: syncSceneId, list, types: ENEMY_TYPES }))) || [];
   newIds.forEach((id, i) => list[i] && zoneUpdate(stateNow(list[i].scene), enemyKey(id), list[i].x, list[i].z, null));
   await broadcastPositions();
   return newIds;
 }
+
+// An entry of a kind's list (looks.js) as a token has it.
+const drawn = (one) => {
+  const look = one.look && cleanLook(one.look);
+  return { model: cleanModel(one.model), look: look ? JSON.stringify(look) : "", drawn: true };
+};
+
+// Tells a GM the looks of a kind: who = as they asked, { type }, { ref } or { id } of a placed one.
+async function sendLooks(to, who, change) {
+  const type = String(who?.type || ""), ref = cleanRef(who?.ref);
+  if (change && ENEMY_TYPES[type]) await contentLocked(() => foundry(F.kindActors, { types: { [type]: ENEMY_TYPES[type] } }));
+  // (a compendium's creature comes into the world with its first look)
+  const kind = change && ref ? "actor:" + (await contentLocked(() => foundry(F.contentEnemy, ref))).id
+    : ref || (who?.id ? { token: String(who.id) } : type);
+  const actor = (await foundry(Looks.read, { sceneId: syncSceneId, kinds: [kind] }))[0];
+  let o = Looks.parse(actor?.looks);
+  if (change) {
+    if (!actor) throw new Error("That creature is no longer in Foundry.");
+    o = Looks.changed(o, { ...change, model: cleanModel(change.model), look: change.look ? cleanLook(change.look) : null, name: cleanText(change.name, 60) });
+    await foundry(Looks.write, { actorId: actor.actorId, looks: JSON.stringify(o) });
+  }
+  const parts = Bodies.parts(o.list, MAX_MESSAGE);
+  parts.forEach((list, i) => send({ to, type: "looks", who, name: actor?.name || "", draw: o.draw, list, first: i === 0, last: i === parts.length - 1 }));
+}
+let looksLock = Promise.resolve(); // changes one after another
 
 // Takes creatures out of the game (ids null = all of that scene).
 async function removeEnemies(ids, sceneName) {
@@ -1213,6 +1258,7 @@ async function removeEnemies(ids, sceneName) {
     for (const k of [...sc.zones.keys()]) {
       if (k.startsWith("e:") && gone(k.slice(2), sc.name)) sc.zones.delete(k);
     }
+    for (const k of [...sc.acts.keys()]) if (k.startsWith("e:") && gone(k.slice(2), sc.name)) sc.acts.delete(k);
   }
   await foundry(F.enemyDelete, { sceneId: syncSceneId, ids, sceneTag: sceneName });
   for (const [gm, p] of [...possessed]) {
@@ -1245,7 +1291,14 @@ function cleanRef(r) {
 
 // A 3D model id for an enemy (client/avatar.gd MODEL_CHOICES); unknown ids fall back in the client.
 function cleanModel(m) {
-  return typeof m === "string" && /^[a-z0-9_-]{1,30}$/.test(m) ? m : "";
+  return typeof m === "string" && (/^[a-z0-9_-]{1,30}$/.test(m) || isObjectKind(m)) ? m : "";
+}
+
+// An object as a body (client/object_figure.gd): one of the library, an imported model or a
+// built-in object. The client knows which there are.
+function isObjectKind(m) {
+  return typeof m === "string" && !m.includes("..") && (/^asset:(bundled|external)\/[A-Za-z0-9_.\/-]{1,200}\.(gltf|glb|obj|fbx)$/i.test(m)
+    || /^model:[0-9a-f]{16}$/.test(m) || /^[a-z0-9_]{1,30}$/.test(m));
 }
 
 function cleanText(t, max, multiline) {
@@ -2930,6 +2983,7 @@ async function handle(from, msg) {
             model: cleanModel(e?.model),
             attitude: ["enemy", "neutral", "friendly"].includes(e?.attitude) ? e.attitude : "",
             look: e?.look && cleanLook(e.look) ? JSON.stringify(cleanLook(e.look)) : "",
+            draw: !!e?.draw,
             x: Math.round(Number(e?.x) * 100) / 100,
             z: Math.round(Number(e?.z) * 100) / 100,
             rot: Math.round((Number(e?.rot) || 0) * 100) / 100,
@@ -3136,6 +3190,35 @@ async function handle(from, msg) {
         await broadcastPositions();
         break;
       }
+      case "looks-get": {
+        requireDm(from);
+        await sendLooks(from, msg.who);
+        break;
+      }
+      case "looks-change": {
+        requireDm(from);
+        const run = looksLock.then(() => sendLooks(from, msg.who, msg.change || {}));
+        looksLock = run.catch(() => {});
+        await run;
+        break;
+      }
+      case "enemy-draw": {
+        // Another look from their kinds' lists for these.
+        requireDm(from);
+        const ids = (Array.isArray(msg.ids) ? msg.ids : []).map(String);
+        const now = await foundry(Looks.tokens, { sceneId: syncSceneId, ids });
+        const kinds = await foundry(Looks.read, { sceneId: syncSceneId, kinds: now.map((t) => ({ token: t.id })) });
+        const set = [], none = new Set();
+        now.forEach((t, i) => {
+          const one = Looks.pick(Looks.parse(kinds[i]?.looks), t);
+          if (one) set.push({ id: t.id, ...drawn(one) });
+          else none.add(kinds[i]?.name || t.name);
+        });
+        if (set.length) await foundry(Looks.tokens, { sceneId: syncSceneId, set });
+        await broadcastPositions();
+        if (none.size) throw new Error(`No looks to draw from for ${[...none].join(", ")}: make a list with "Looks of its kind...".`);
+        break;
+      }
       case "enemy-looks-get": {
         // A client saw a look key (positions "lk") it doesn't have yet.
         if (!sessions.has(from) && !dms.has(from)) throw new Error("Join first.");
@@ -3196,6 +3279,15 @@ async function handle(from, msg) {
         send({ to: from, type: "macro-list", macros, example: Mac.EXAMPLE, saved: msg.delete ? "" : m.id, deleted: !!msg.delete, errors });
         break;
       }
+      case "act": { // the GM's Animate menu
+        requireDm(from);
+        const move = String(msg.act || "");
+        if (!/^[a-z]{0,20}$/.test(move)) throw new Error("There is no such animation.");
+        const who = (Array.isArray(msg.who) ? msg.who : []).map((w) => (w?.userId ? { userId: String(w.userId) } : { id: String(w?.id || "") }))
+          .filter((w) => w.userId || w.id);
+        act(stateNow(sceneOf(msg)), who, move, 0, !!msg.keep && move !== "");
+        break;
+      }
       case "macro-run": {
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
@@ -3212,7 +3304,7 @@ async function handle(from, msg) {
         const abilities = await foundry(F.actorAbilities, { ...actorRef(s), place });
         const run = `${from}-${Date.now()}`;
         const r = await Mac.runMacro(p.prog, abilities, (count, sides) => foundry(F.rollDice, { count, sides, run }),
-          (a) => scriptMusic(a, s.scene), place);
+          (a) => a.op === "act" ? act(sc, [s.enemy ? { id: s.tokenId } : { userId: s.ownerId || from }], a.act, a.seconds, false) : scriptMusic(a, s.scene), place);
         if (!r.lines.length && !r.details.length) break; // it only played something
         await withDice(F.macroChat, { ...actorRef(s), title: `${s.character.name}: ${m.name}`, what: m.name, lines: r.lines, details: r.details, run });
         tellHidden(from);
@@ -3240,7 +3332,7 @@ async function handle(from, msg) {
         // An imported character model (rigged GLB) arrives in 30 KB pieces; it is
         // saved in Foundry's data folder (foundry3d-models/<id>.glb), where every
         // client downloads it from. id = first 16 hex digits of its SHA-256.
-        const s = sessions.get(from);
+        const s = sessions.get(from) || dms.get(from); // (a GM: for a creature)
         if (!s) throw new Error("Join first.");
         const total = Math.round(Number(msg.total));
         const index = Math.round(Number(msg.index));
@@ -3255,7 +3347,7 @@ async function handle(from, msg) {
         }
         const part = Buffer.from(String(msg.data || ""), "base64");
         up.bytes += part.length;
-        if (up.bytes > MAX_MODEL_BYTES) { s.modelUpload = null; throw new Error("That model is too big (8 MB at most)."); }
+        if (up.bytes > MAX_MODEL_BYTES) { s.modelUpload = null; throw new Error("That model is too big (256 MB at most)."); }
         up.parts.push(part);
         if (up.parts.length < up.total) break;
         s.modelUpload = null;
@@ -3264,7 +3356,7 @@ async function handle(from, msg) {
         if (hash !== id) throw new Error("The model arrived damaged. Try saving again.");
         if (buffer.toString("latin1", 0, 4) !== "glTF") throw new Error("That isn't a GLB model.");
         await foundry(F.saveModel, { id, base64: buffer.toString("base64") });
-        console.log(`${s.character.name} shared an imported model (${id}, ${Math.round(buffer.length / 1024)} KB)`);
+        console.log(`${s.character?.name || "The GM"} shared an imported model (${id}, ${Math.round(buffer.length / 1024)} KB)`);
         send({ to: from, type: "model-saved", id });
         break;
       }
@@ -3304,35 +3396,52 @@ async function handle(from, msg) {
       }
       case "asset-chunk": {
         // A picture or sound from the DM's computer, in 30 KB pieces, saved in
-        // Foundry's data folder (foundry3d-textures/ or foundry3d-sounds/).
-        requireDm(from);
-        const s = dms.get(from); // the DM's own entry holds the upload in progress
+        // Foundry's data folder (foundry3d-textures/ or foundry3d-sounds/). Or a picture for
+        // a flat character, from anybody, in a folder of their own (client/pictures.gd).
+        const picture = msg.kind === "picture";
+        if (!picture) requireDm(from);
+        const s = dms.get(from) || sessions.get(from); // holds the upload in progress
+        if (!s) throw new Error("Join first.");
+        const slot = picture ? "pictureUpload" : "assetUpload";
         const name = String(msg.name || "");
         const ext = name.split(".").pop().toLowerCase();
         const type = ASSET_TYPES[ext];
-        if (!type || type.kind !== msg.kind || !/^[\w .()-]{1,80}$/.test(name) || name.includes(".."))
+        if (!type || (picture ? ext !== "png" : type.kind !== msg.kind) || !/^[\w .()-]{1,80}$/.test(name) || name.includes(".."))
           throw new Error("That file can't be used (pictures: png, jpg, webp; sounds: ogg, mp3, wav).");
         const total = Math.round(Number(msg.total));
         const index = Math.round(Number(msg.index));
         if (!(total >= 1 && total <= Math.ceil(MAX_ASSET_BYTES / 30000) && index >= 0 && index < total)) throw new Error("That file is too big (256 MB at most).");
-        if (index === 0) s.assetUpload = { id: String(msg.uploadId || ""), name, total, parts: [], bytes: 0 };
-        const up = s.assetUpload;
+        if (index === 0) s[slot] = { id: String(msg.uploadId || ""), name, total, parts: [], bytes: 0 };
+        const up = s[slot];
         if (!up || up.id !== String(msg.uploadId || "") || up.name !== name || index !== up.parts.length) {
-          s.assetUpload = null;
+          s[slot] = null;
           throw new Error("Part of the file got lost. Try again.");
         }
         const part = Buffer.from(String(msg.data || ""), "base64");
         up.bytes += part.length;
-        if (up.bytes > MAX_ASSET_BYTES) { s.assetUpload = null; throw new Error("That file is too big (256 MB at most)."); }
+        if (up.bytes > MAX_ASSET_BYTES) { s[slot] = null; throw new Error("That file is too big (256 MB at most)."); }
         up.parts.push(part);
         if (up.parts.length < up.total) break;
-        s.assetUpload = null;
+        s[slot] = null;
         const buffer = Buffer.concat(up.parts);
         if (!type.ok(buffer)) throw new Error(`That file isn't really a .${ext} file.`);
-        const folder = type.kind === "texture" ? "foundry3d-textures" : "foundry3d-sounds";
+        const folder = picture ? "foundry3d-pictures/" + from : type.kind === "texture" ? "foundry3d-textures" : "foundry3d-sounds";
         const where = await foundryLong(F.saveAsset, { folder, name, base64: buffer.toString("base64"), mime: type.mime }, 300000);
-        console.log(`The DM saved ${where} (${Math.round(buffer.length / 1024)} KB)`);
-        send({ to: from, type: "asset-saved", kind: type.kind, name, path: where });
+        console.log(`${picture ? s.character?.name || "The GM" : "The DM"} saved ${where} (${Math.round(buffer.length / 1024)} KB)`);
+        send({ to: from, type: "asset-saved", kind: msg.kind, name, path: where });
+        break;
+      }
+      case "pictures-list": {
+        // Pictures to choose from for a flat character: one's own uploads; for a GM everybody's,
+        // those of Foundry's actors, or a folder of Foundry's files.
+        const gm = dms.has(from);
+        if (!gm && !sessions.has(from)) throw new Error("Join first.");
+        const source = gm && ["actors", "folder"].includes(msg.source) ? msg.source : "uploads";
+        const dir = source === "folder" ? String(msg.dir || "").replace(/^\/+/, "") : "";
+        if (dir.includes("..")) throw new Error("Bad folder.");
+        const list = (await foundry(F.listPictures, { source, dir, user: from, all: gm })).filter((e) => e.d || isPicture(e.p));
+        const parts = Bodies.parts(list, MAX_MESSAGE);
+        parts.forEach((part, i) => send({ to: from, type: "pictures", source, dir, list: part, first: i === 0, last: i === parts.length - 1 }));
         break;
       }
       case "import-chunk": {
@@ -4500,6 +4609,7 @@ async function resetTriggers(sc) {
   applyScene(sc, sc.scene); // the locks as they are saved
   count(sc.stickerShown.size, "sticker", "stickers");
   sc.stickerShown.clear();
+  sc.acts.clear();
   if (sc.weather) did.push("the weather");
   sc.weather = null;
   count(sc.worldProps.length + sc.propPos.size, "object", "objects");
@@ -4699,6 +4809,19 @@ const chat = (text) =>
   foundry(({ text }) => ChatMessage.create({ content: `<p>${text}</p>` }), { text }).catch(() => {});
 const escapeHtml = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+// Characters and creatures do one of the moves every body can (client/whole_moves.gd); "" = stop.
+// keep: they go on until told to stop, for those who come later too.
+function act(sc, who, move, seconds, keep) {
+  if (!who.length) return;
+  for (const w of who) {
+    const key = w.userId ? "p:" + w.userId : "e:" + w.id;
+    if (keep) sc.acts.set(key, move);
+    else if (move === "") sc.acts.delete(key);
+  }
+  if (!keep) send({ to: "all", type: "act", scene: sc.name, who, act: move, s: seconds || 0 });
+  if (keep || move === "") broadcastPositions();
+}
+
 async function runAction(a, ctx) {
   const who = ctx.who;
   const sc = ctx.sc;
@@ -4804,6 +4927,17 @@ async function runAction(a, ctx) {
       ctx.z = c.z;
       break;
     }
+    case "act": {
+      // As with TURNS: "Goblin" is every one of them, "Goblin 2" only that one.
+      const name = (a.name || "").toLowerCase();
+      const is = (n) => [n.toLowerCase(), n.toLowerCase().replace(/ \d+$/, "")].includes(name);
+      const list = !a.name ? [who.kind === "player" ? { userId: who.userId } : { id: who.id }].filter((w) => w.userId || w.id)
+        : [...sessions].filter(([, s]) => s.scene === sc.name && is(String(s.character.name))).map(([userId]) => ({ userId }))
+          .concat((await shownEnemies(sc.name)).filter((e) => is(String(e.name))).map((e) => ({ id: e.id })));
+      if (!list.length) throw new Error(a.name ? `nobody here is called "${a.name}".` : 'nobody set this off: write a name, ACT "Name" talk.');
+      act(sc, list, a.act, a.seconds, a.keep);
+      break;
+    }
     case "say":
       send({ to: "all", type: "trigger-say", scene: sc.name, text: a.text });
       await chat(`<b>${label}:</b> ${escapeHtml(a.text)}`);
@@ -4848,7 +4982,7 @@ async function runAction(a, ctx) {
         const ang = (i / Math.max(1, a.count - 1)) * Math.PI * 2;
         const r = i === 0 ? 0 : 1 + Math.floor((i - 1) / 8) * 0.8;
         list.push({ type, x: Math.round((at.x + Math.cos(ang) * r) * 100) / 100, z: Math.round((at.z + Math.sin(ang) * r) * 100) / 100,
-          rot: 0, y, scene: sc.name, spawned: true });
+          rot: 0, y, scene: sc.name, spawned: true, draw: true });
       }
       await placeEnemies(list);
       break;
@@ -5123,8 +5257,8 @@ async function broadcastPositions() {
       const living = shareBodies(scene, r.enemies, tokens.length || scene === shownName() ? ["all"] : audienceOf(scene));
       const msg = { type: "positions", players: r.players.filter((p) => !sessions.get(p.userId)?.bodyElsewhere).map((p) => {
         const s = sessions.get(p.userId);
-        return { ...p, away: !!s && isAway(p.userId) && (!s.extra || s.players.size > 0), extra: !!s?.extra, rot: s?.rot, down: down.get(p.userId) || "" };
-      }), enemies: living, scene, playersScene: shownName() };
+        return { ...p, away: !!s && isAway(p.userId) && (!s.extra || s.players.size > 0), extra: !!s?.extra, rot: s?.rot, down: down.get(p.userId) || "", ac: states.get(scene)?.acts.get("p:" + p.userId) };
+      }), enemies: living.map((e) => ({ ...e, ac: states.get(scene)?.acts.get("e:" + e.id) })), scene, playersScene: shownName() };
       if (tokens.length || scene === shownName()) send({ to: "all", ...msg });
       else for (const [gm, d] of dms) if (d.view === scene) send({ to: gm, ...msg });
     }
