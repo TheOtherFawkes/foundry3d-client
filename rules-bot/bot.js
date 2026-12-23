@@ -3569,9 +3569,11 @@ async function sendSheets(userId) {
 // What each GM has open in the editor of characters and creatures: Foundry user id -> { asked, who, all, item }.
 const statViews = new Map();
 async function sendStats(to, view, change = null, error = "") {
+  const live = statViews.get(to) === view; // a refresh of what is open
+  if (!live) statViews.set(to, view);
   const r = await foundry(Stats.stats, { who: view.who, all: view.all, item: view.item, change });
+  if (live && statViews.get(to) !== view) return; // something else was opened meanwhile
   view.item = r.item?.key || "";
-  statViews.set(to, view);
   if (change?.op === "set" && change.p === "name" && !change.item) {
     for (const o of view.asked) if (o?.userId && sessions.has(o.userId)) sessions.get(o.userId).character.name = String(change.v);
   }
@@ -3599,7 +3601,7 @@ async function refreshSheets() {
   for (const [gm, view] of statViews) {
     if (!dms.has(gm)) statViews.delete(gm);
     // (creatures of a kind that changed can't be told from here: any change of an actor counts)
-    else if (view.who.some((r) => r.tokenId || changed.has(r.actorId))) await sendStats(gm, view).catch(() => statViews.delete(gm));
+    else if (view.who.some((r) => r.tokenId || changed.has(r.actorId))) await sendStats(gm, view).catch(() => statViews.get(gm) === view && statViews.delete(gm));
   }
 }
 
