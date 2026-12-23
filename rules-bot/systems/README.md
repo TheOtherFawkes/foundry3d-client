@@ -36,6 +36,7 @@ Updates never touch that folder. Changes count from the next start of the bot.
       async flow({ state, choice, attacker, target, targets, names }) { ... },
       range({ actor, itemId }) { ... },
       abilities({ actor }) { ... },
+      hud({ actor }) { ... },
       use({ attacker, itemId, sight, place }) { ... },
       hurt({ actor, before, hp }) { ... },
       lowestHp({ actor }) { ... },
@@ -129,6 +130,35 @@ Mörk Borg's distances are in `data/ranges.json`: `melee`, `ranged`, `ability` (
 feats, items: no limit), and `byName` for single weapons: `"Longspear": 3` (squares) or
 bands of its own. A flag `foundry3d.range` on the Foundry item goes before all of them.
 `rangedCreatureWords` are the words in a creature's attack that make it a ranged one.
+
+### The player's screen
+
+The screen is made of pieces that the game itself has, the same for every system; each player can
+move, resize and hide them. The module says what is in them, where they are at first, and what they
+look like.
+
+**hud** must answer at once (no `await`). It comes with every sheet. Leave out what the system doesn't have:
+
+    { health: { value, max },
+      resources: [{ name, value, max }],          rows of dots over the health
+      held: { left: [{ text, lit }], right: [{ text }] },   in the two bottom corners
+      hotkeys: [{ label, action }],               what the hotkey slots hold until the player changes them
+      tests: [{ label, action }] }                buttons of the piece "Ability tests"
+
+`lit: true` = that line shows only while the character carries a light. `action` is what a button of the
+character sheet does: `{ kind: "attack", itemId }`, `{ kind: "test", ability }`, `{ kind: "torch" }`,
+`{ kind: "use" | "feat" | "power" | "equip", itemId }`.
+
+`data/hud.json` has the rest:
+
+- `skin`: the look, a folder in the game's `client/skins/`: colours, fonts, frames and pictures, named
+  in its `skin.json` (what goes in there: top of `client/hud_skin.gd`). It is part of every build, so
+  players have it. No skin = a plain look.
+- `layout`: only what differs from the game's own: `{ "<piece>": { ax, ay, px, py, x, y, scale, hidden } }`.
+  `ax`, `ay` = the point of the screen (0-1), `px`, `py` = the point of the piece that sits there, `x`,
+  `y` = pixels from it. The pieces and their usual places are in `client/hud.gd` (LAYOUT). Hotkey bars
+  (`hotbar_left`, `hotbar_right`, and any `hotbar_<more>`) also have `slots` and `vertical`.
+- `words`: Mörk Borg's own texts for its `hud`.
 
 ### Weather, inside and outside
 

@@ -1,0 +1,15 @@
+{
+  "skin": "morkborg",
+  "layout": {
+    "hotbar_left": { "slots": 3 },
+    "hotbar_right": { "slots": 3 }
+  },
+  "words": {
+    "omens": "Omens",
+    "reach": "{name}, reach {squares} squares",
+    "range": "{name}, range {squares} squares",
+    "torch": "Torch, lit",
+    "torchKey": "Torch",
+    "fists": "Fists"
+  }
+}

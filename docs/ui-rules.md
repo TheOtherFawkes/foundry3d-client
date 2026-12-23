@@ -167,11 +167,18 @@ name field.
 - The mouse is captured on entering the world (decision D4). Holding Alt frees
   it while held; Tab as a toggle is an option in Settings.
 - Esc does the first of these that applies, then stops:
-  1. Close the top open window (look editor, Characters, character sheet,
-     macro editor, sheet import).
+  1. Close the top open window (Edit HUD, look editor, Characters, character
+     sheet, macro editor, sheet import).
   2. Open the Game menu, which frees the cursor.
+- The screen stays empty but for the pieces of `client/hud.gd`: nothing docks
+  there, windows open only when the player asks. Everything that shows all the
+  time is such a piece, so the player can move, resize and hide it (Edit HUD).
+  Only the question for a roll can't be hidden: the game waits for it.
+- No map, and no health but the character's own.
+- What the pieces hold, where they are at first and how they look comes from
+  the game system's rules module, never from the core.
 - F4, only while the GM plays a character (Play as): back to the GM view.
-  The same as the Return to GM button in the Character panel.
+  The same as the Return to GM button on the screen.
 
 ## 7. Undo
 
@@ -254,7 +261,7 @@ window managers take Alt.
 | Alt (hold) / Tab | Free cursor while held / toggle (Tab is a Settings option) |
 | Left click | Attack at crosshair |
 | E | Use / take |
-| 1-0 | Hotbar |
+| 1-0 | Hotkey slots (more slots get their keys in Settings > Controls) |
 | C / V / M | Sheet / Appearance / Macros |
 | X / Shift+X | Your next / previous character (in a fight: the one whose turn it is) |
 | Enter / Shift+Backspace | End turn / Reset turn |

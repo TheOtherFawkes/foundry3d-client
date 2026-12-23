@@ -663,6 +663,42 @@ module.exports = (data) => {
     // How far a weapon reaches ("" = bare hands or a creature's own attack).
     range: ({ actor, itemId }) => weaponRange(actor, weaponOf(actor, itemId)),
 
+    // What the player's screen shows of this character (README "hud"). Words and first layout: data/hud.json.
+    hud({ actor }) {
+      const words = data.hud?.words || {};
+      const say = (key, more = {}) => String(words[key] || "").replace(/\{(\w+)\}/g, (_, k) => more[k] ?? "");
+      const mine = (type) => actor.items.contents.filter((i) => i.type === type);
+      const inHand = (type) => mine(type).find((i) => i.system?.equipped);
+      const weapon = inHand("weapon");
+      const w = weaponOf(actor, weapon?.id || "");
+      const far = Math.max(0, ...(weaponRange(actor, w)?.bands || []).filter((b) => b.ok !== false).map((b) => Number(b.to) || 0));
+      const name = weapon ? weapon.name : isCharacter(actor) ? say("fists") : w.name || t("MB.Attack");
+      const out = {
+        health: hpOf(actor), resources: [], tests: [], hotkeys: [],
+        held: { left: [{ text: say("torch"), lit: true }], right: [{ text: far ? say(w.ranged ? "range" : "reach", { name, squares: far }) : name }] },
+      };
+      const shield = inHand("shield");
+      if (shield) out.held.left.unshift({ text: shield.name });
+      const attack = (id, label) => out.hotkeys.push({ label, action: { kind: "attack", itemId: id } });
+      if (!isCharacter(actor)) {
+        creatureAttacks(actor).forEach((text, i) => attack(i ? "#" + i : "", text || name));
+        return out;
+      }
+      attack(weapon?.id || "", name);
+      const omens = actor.system?.omens || {};
+      out.resources.push({ name: say("omens"), value: Number(omens.value) || 0, max: Number(omens.max) || 0 });
+      out.hotkeys.push({ label: say("torchKey"), action: { kind: "torch" } });
+      for (const k of CONFIG.MB.abilitySheetOrder) {
+        const label = t("MB.Ability" + k[0].toUpperCase() + k.slice(1));
+        const v = Number(actor.system?.abilities?.[k]?.value) || 0;
+        const action = { kind: "test", ability: k };
+        out.tests.push({ label: `${label} ${v < 0 ? "" : "+"}${v}`, action });
+        out.hotkeys.push({ label, action });
+      }
+      for (const i of mine("weapon")) if (i !== weapon) attack(i.id, i.name);
+      return out;
+    },
+
     // Everything this character or creature can do to somebody: id = the flow it starts ("attack" or "use") : which one.
     abilities({ actor }) {
       const list = [];

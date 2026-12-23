@@ -1649,7 +1649,7 @@ async function handle(from, msg) {
     switch (msg.type) {
       case "join": {
         const info = await foundry(F.userInfo, { userId: from });
-        send({ to: from, type: "system", id: gameSystem.id, title: gameSystem.title, can: gameSystem.can, initiative });
+        send({ to: from, type: "system", id: gameSystem.id, title: gameSystem.title, can: gameSystem.can, hud: gameSystem.hud, initiative });
         if (info.isGM) {
           // Gamemaster users get the DM layer: no character or token.
           dms.set(from, { name: info.name });
@@ -2197,7 +2197,7 @@ async function handle(from, msg) {
         requireDm(from);
         initiative = await foundry(F.initiativeMode, { mode: msg.mode === "individual" ? "individual" : "party" });
         for (const id of dms.keys()) {
-          send({ to: id, type: "system", id: gameSystem.id, title: gameSystem.title, can: gameSystem.can, initiative });
+          send({ to: id, type: "system", id: gameSystem.id, title: gameSystem.title, can: gameSystem.can, hud: gameSystem.hud, initiative });
         }
         break;
       }
@@ -3444,6 +3444,19 @@ async function sendSheets(userId) {
   for (const [gm, p] of possessed) if (p.ownerId === userId) send({ to: gm, type: "sheet", sheet });
 }
 
+// Whoever plays a character that changed in Foundry (also by hand there) gets its sheet, so what
+// their screen shows of it is always true.
+async function refreshSheets() {
+  const changed = new Set(await foundry(F.changedActors));
+  if (!changed.size) return;
+  for (const [key, s] of sessions) if (changed.has(s.actorId)) await sendSheets(key);
+  for (const [from, p] of possessed) {
+    if (!p.enemy || !changed.has(p.tokenId)) continue;
+    const sheet = await foundry(F.sheetData, actorRef(p)).catch(() => null);
+    if (sheet && possessed.get(from) === p) send({ to: from, type: "sheet", sheet });
+  }
+}
+
 // A player's character lost HP some other way (a trap, the sheet): the rules may ask for a roll.
 async function afterHurt(userId, before, hp) {
   const s = sessions.get(userId);
@@ -4374,6 +4387,7 @@ setInterval(async () => {
     await flushMoves();
     if ([...sessions.keys()].some(isHere)) await refreshParties().catch((e) => console.warn("Could not read whose the characters are: " + e.message));
     await broadcastPositions();
+    await refreshSheets().catch((e) => console.warn("Could not read the changed sheets: " + e.message));
   } finally {
     ticking = false;
   }

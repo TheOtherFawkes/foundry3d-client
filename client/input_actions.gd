@@ -40,7 +40,7 @@ const MODE_NAMES := {"global": "Everyone", "gm": "GM, both modes", "gm_scene": "
 # "labels": a different label per mode. "pos": true matches the key by its
 # place on the keyboard; without it, by the label in the user's layout.
 # "name": the action's own name in Settings > Controls (else its label).
-const ACTIONS := [
+static var ACTIONS := [
 	{"id": "help", "mode": "global", "keys": [[KEY_F1, 0]], "label": "help: the keys for this mode"},
 	{"id": "submit_text", "mode": "global", "keys": [[KEY_ENTER, M_CTRL], [KEY_KP_ENTER, M_CTRL]], "label": "in a box of several lines: its panel's main button (Enter adds a line)"},
 	{"id": "cancel", "mode": "global", "keys": [[KEY_ESCAPE, 0]], "label": "cancel or close, one step at a time",
@@ -156,6 +156,10 @@ static func setup() -> void:
 	_done = true
 	var cfg := ConfigFile.new()
 	var have := FileAccess.file_exists(KEYS_FILE) and cfg.load(KEYS_FILE) == OK
+	if have and cfg.has_section("keys"):
+		for id in cfg.get_section_keys("keys"):
+			if id.begins_with("hotbar_"):
+				_add_hotbar(id.trim_prefix("hotbar_").to_int())  # keys given to slots beyond the first ten
 	for a in ACTIONS:
 		var id: String = a["id"]
 		var keys: Array = a["keys"]
@@ -176,6 +180,29 @@ static func setup() -> void:
 		InputMap.add_action(id)
 		for k in keys:
 			InputMap.action_add_event(id, _event(int(k[0]), int(k[1]), bool(a.get("pos", false))))
+
+
+# The action of a hotkey slot (0 = the first). Slots beyond the first ten are
+# added when the player has that many (hotbar.gd); they start without a key.
+static func hotbar_id(i: int) -> String:
+	return "hotbar_%d" % ((i + 1) % 10 if i < 10 else i + 1)
+
+
+static func ensure_hotbar(count: int) -> void:
+	for n in range(11, count + 1):
+		if _add_hotbar(n) and _done:
+			_apply_keys("hotbar_%d" % n, [])
+
+
+static func _add_hotbar(n: int) -> bool:
+	var id := "hotbar_%d" % n
+	if n < 11 or not _find(id).is_empty():
+		return false
+	var at := ACTIONS.find(_find("prompt_1"))
+	while str(ACTIONS[at - 1]["id"]).trim_prefix("hotbar_").to_int() > n:
+		at -= 1
+	ACTIONS.insert(at, {"id": id, "mode": "player", "pos": true, "keys": [], "label": "hotbar slot %d" % n})
+	return true
 
 
 # The single typing guard: true while a text field (LineEdit, TextEdit, SpinBox
@@ -226,6 +253,8 @@ static func help_text(mode: String) -> String:
 			continue
 		var g: String = a.get("group", "")
 		if g == "":
+			if str(a["id"]).begins_with("hotbar_") and InputMap.action_get_events(a["id"]).is_empty():
+				continue  # one of many slots, without a key
 			out.append(key_text(a["id"]) + ": " + _label(a, mode))
 			continue
 		if done.has(g):

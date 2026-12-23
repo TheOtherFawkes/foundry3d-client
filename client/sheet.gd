@@ -1,29 +1,26 @@
 extends CanvasLayer
-# The in-game character sheet (C opens and closes it) and the hotbar.
+# The in-game character sheet (C opens and closes it).
 #
 # The sheet shows every character the same way (the standard layout): name,
 # class, HP, Omens, powers, silver, abilities, weapons, armor, scrolls, class
 # abilities and equipment. Its buttons do things through the rules bot, which
 # uses the Mörk Borg system's own rules in Foundry.
 #
-# Any sheet button can be dragged onto the hotbar at the bottom of the screen;
-# keys 1-9 and 0 press the hotbar slots. Drag a slot onto another to swap them,
-# right-click a slot to empty it. The hotbar is saved per character.
+# Any sheet button can be dragged onto a hotkey slot (hotbar.gd), and `actions`
+# lists them all for a click on an empty slot.
 
-const SLOTS := 10
 const ABILITIES := ["strength", "agility", "presence", "toughness"]
 
 var run_action: Callable       # set by main: does an action {kind, ...}
-var save_path := ""            # set by main: where this character's hotbar is kept
 var panels                     # set by main: the UI panel manager (ui_panels.gd), may be null
+var open_characters: Callable  # set by main: the Characters window
+var actions: Array = []        # every button of the sheet as {label, action}
 var open_import: Callable      # set by main: opens the sheet importer (PDF or JSON)
 
 var panel: PanelContainer
 var body: HBoxContainer        # rebuilt from each sheet the bot sends
 var status: Label
-var hotbar: HBoxContainer
-var slots: Array = []          # each null or {"action": {...}, "label": "..."}
-var slot_buttons: Array = []
+var characters: Button
 var data: Dictionary = {}
 var rules: Array = []          # set by main: which rules the bot has for the game system
 var rest_action := {"kind": "rest", "length": "short", "food": "eat", "infected": false}
@@ -46,7 +43,7 @@ func _ready() -> void:
 	var top := HBoxContainer.new()
 	outer.add_child(top)
 	var title := Label.new()
-	preload("res://input_actions.gd").bind_text(title, "text", "CHARACTER SHEET   ({sheet} or {cancel} closes; drag any button to the hotbar)")
+	preload("res://input_actions.gd").bind_text(title, "text", "CHARACTER SHEET   ({sheet} or {cancel} closes; drag any button to a hotkey)")
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(title)
 	var imp := Button.new()
@@ -57,6 +54,16 @@ func _ready() -> void:
 		if open_import.is_valid():
 			open_import.call())
 	top.add_child(imp)
+	characters = Button.new()
+	characters.text = "Characters..."
+	characters.tooltip_text = "All your characters, and making a new one"
+	characters.focus_mode = Control.FOCUS_NONE
+	characters.pressed.connect(func():
+		panel.visible = false
+		open_characters.call())
+	top.add_child(characters)
+	_action_button(top, "Torch", {"kind": "torch"}, "Torch").tooltip_text = "Light or douse your torch. Everyone sees its light. Drag it onto a hotkey slot to put it on a key."
+	actions.clear()  # (the sheet itself fills them)
 	var close := Button.new()
 	close.text = "Close"
 	close.focus_mode = Control.FOCUS_NONE
@@ -80,11 +87,8 @@ func _ready() -> void:
 	better_dialog.confirmed.connect(func(): run_action.call({"kind": "getBetter"}))
 	add_child(better_dialog)
 
-	_build_hotbar()
-	hotbar.visible = false
 	if panels != null:
 		panels.register(panel, "player.sheet", "Character sheet", outer, false)
-		panels.register(hotbar, "player.hotbar", "Hotbar", hotbar)
 
 
 # ---------------- Called by main ----------------
@@ -105,42 +109,18 @@ func set_status(text: String) -> void:
 	status.text = text
 
 
-# In game: show the hotbar and load this character's slots.
-func start(path: String) -> void:
-	save_path = path
-	_load_hotbar()
-	_show_hotbar(true)
-
-
 func stop() -> void:
 	panel.visible = false
-	_show_hotbar(false)
 	data = {}
 	for c in body.get_children():
 		c.queue_free()
-
-
-func _show_hotbar(on: bool) -> void:
-	if panels != null:
-		panels.set_wanted("player.hotbar", on)
-	else:
-		hotbar.visible = on
-
-
-# Keys 1-0 (actions hotbar_1 ... hotbar_9, hotbar_0) press hotbar slots.
-# Returns true if the event was one of them.
-func handle_event(event: InputEvent) -> bool:
-	for i in SLOTS:
-		if event.is_action_pressed("hotbar_%d" % ((i + 1) % 10)):
-			_press_slot(i)
-			return true
-	return false
 
 
 # ---------------- Sheet ----------------
 
 func show_data(sheet: Dictionary) -> void:
 	data = sheet
+	actions.clear()
 	for c in body.get_children():
 		c.queue_free()
 	var left := VBoxContainer.new()
@@ -322,7 +302,8 @@ func _action_button(parent: Node, text: String, action: Dictionary, hotbar_label
 	var b := Button.new()
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
-	b.tooltip_text = "Drag onto the hotbar to put it on a key"
+	b.tooltip_text = "Drag onto a hotkey slot to put it on a key"
+	actions.append({"label": hotbar_label, "action": action})
 	b.pressed.connect(func(): run_action.call(action))
 	b.set_drag_forwarding(func(_at: Vector2):
 		var p := Label.new()
@@ -333,90 +314,3 @@ func _action_button(parent: Node, text: String, action: Dictionary, hotbar_label
 	parent.add_child(b)
 	return b
 
-
-# ---------------- Hotbar ----------------
-
-func _build_hotbar() -> void:
-	hotbar = HBoxContainer.new()
-	hotbar.add_theme_constant_override("separation", 4)
-	hotbar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 10)
-	hotbar.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	hotbar.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	add_child(hotbar)
-	for i in SLOTS:
-		slots.append(null)
-		var b := Button.new()
-		b.custom_minimum_size = Vector2(92, 52)
-		b.focus_mode = Control.FOCUS_NONE
-		b.clip_text = true
-		b.add_theme_font_size_override("font_size", 13)
-		var idx := i
-		b.pressed.connect(func(): _press_slot(idx))
-		b.gui_input.connect(func(ev: InputEvent):
-			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_RIGHT:
-				_set_slot(idx, null))
-		b.set_drag_forwarding(
-			func(_at: Vector2):
-				if slots[idx] == null:
-					return null
-				var p := Label.new()
-				p.text = str(slots[idx]["label"])
-				b.set_drag_preview(p)
-				return {"f3d_action": slots[idx]["action"], "label": slots[idx]["label"], "from_slot": idx},
-			func(_at: Vector2, d) -> bool:
-				return d is Dictionary and d.has("f3d_action"),
-			func(_at: Vector2, d) -> void:
-				var from := int(d.get("from_slot", -1))
-				var entry := {"action": d["f3d_action"], "label": str(d.get("label", ""))}
-				if from >= 0 and from != idx:
-					_set_slot(from, slots[idx])  # swap
-				_set_slot(idx, entry))
-		hotbar.add_child(b)
-		slot_buttons.append(b)
-	_refresh_slots()
-
-
-func _press_slot(i: int) -> void:
-	if slots[i] != null:
-		run_action.call(slots[i]["action"])
-
-
-func _set_slot(i: int, entry) -> void:
-	slots[i] = entry
-	_refresh_slots()
-	_save_hotbar()
-
-
-func _refresh_slots() -> void:
-	for i in SLOTS:
-		var key := str((i + 1) % 10)
-		var b: Button = slot_buttons[i]
-		if slots[i] == null:
-			b.text = key
-			b.tooltip_text = "Drag a sheet button here (C opens the sheet)"
-		else:
-			b.text = key + "\n" + str(slots[i]["label"])
-			b.tooltip_text = str(slots[i]["label"]) + "   (right-click to clear)"
-
-
-func _save_hotbar() -> void:
-	if save_path == "":
-		return
-	DirAccess.make_dir_recursive_absolute(save_path.get_base_dir())
-	var f := FileAccess.open(save_path, FileAccess.WRITE)
-	if f != null:
-		f.store_string(JSON.stringify(slots))
-
-
-func _load_hotbar() -> void:
-	for i in SLOTS:
-		slots[i] = null
-	var f := FileAccess.open(save_path, FileAccess.READ)
-	if f != null:
-		var saved = JSON.parse_string(f.get_as_text())
-		if saved is Array:
-			for i in mini(saved.size(), SLOTS):
-				var e = saved[i]
-				if e is Dictionary and e.get("action") is Dictionary:
-					slots[i] = {"action": e["action"], "label": str(e.get("label", ""))}
-	_refresh_slots()

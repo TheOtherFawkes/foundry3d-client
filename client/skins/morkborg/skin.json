@@ -1,0 +1,24 @@
+{
+	"colors": {
+		"text": "e9dfb4", "dim": "a89b62", "accent": "f2cf12", "on_accent": "0e0c06",
+		"good": "c9e05a", "bad": "ff7a4d", "outline": "0a0905"
+	},
+	"fonts": {
+		"title": "MathJax_Fraktur-Bold.otf", "text": "MathJax_Typewriter-Regular.otf",
+		"bold": 0.55, "text_size": 1.06, "title_size": 1.15
+	},
+	"boxes": {
+		"window": ["window.png", 16, 8],
+		"button": ["button.png", 8, 5],
+		"button_hover": ["button_on.png", 8, 5],
+		"button_pressed": ["button_on.png", 8, 5],
+		"button_off": ["button_off.png", 8, 5],
+		"slot": ["slot.png", 10, 6],
+		"slot_empty": ["slot_empty.png", 10, 6],
+		"slot_hover": ["slot_on.png", 10, 6],
+		"chip": ["button.png", 8, 7],
+		"chip_on": ["button_on.png", 8, 7]
+	},
+	"health": { "empty": "health_empty.png", "full": "health_full.png", "ring": "health_ring.png" },
+	"dots": { "on": "dot_on.png", "off": "dot_off.png" }
+}

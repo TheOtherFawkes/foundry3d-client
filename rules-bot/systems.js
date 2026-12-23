@@ -52,7 +52,8 @@ function read(id, extra = {}) {
 }
 
 // Puts the rules into the bot's Foundry page, as globalThis.foundry3dRules.
-// Returns { id, title, can }: can = the names of the rules it has. Without a
+// Returns { id, title, can, hud }: can = the names of the rules it has, hud = data/hud.json
+// (the skin and first layout of the player's screen). Without a
 // folder for this system, or with a broken one, can is empty and the game runs on.
 async function start(page, id, extra) {
   try {
@@ -68,7 +69,7 @@ ${m.source}
 return Object.keys(globalThis.foundry3dRules);
 })()`);
     console.log(`Rules module: ${m.title} (${can.join(", ")}).`);
-    return { id, title: m.title, can };
+    return { id, title: m.title, can, hud: isObject(m.data.hud) ? m.data.hud : null };
   } catch (e) {
     console.error(`The rules module for '${id}' could not be loaded, attacks are off: ${e.message}`);
     return { id, title: "", can: [] };

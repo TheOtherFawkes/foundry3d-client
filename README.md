@@ -118,7 +118,7 @@ In Play mode the **Library** lists creatures (the game's own kinds, your Foundry
 ## Character sheet and hotbar
 
 - **C** opens or closes your character sheet; **Esc** closes it. Its buttons act in Foundry (equip, use, read a scroll, spend an Omen, new day, HP, tests).
-- Drag any sheet button onto the bar at the bottom of the screen. Keys **1–0** press the slots. Drag between slots to swap; right-click a slot to clear it. Your bar is saved per character.
+- Hotkeys sit beside your health at the bottom of the screen. With the mouse free (**Tab**), click an empty slot to choose what goes on it, or drag any sheet button or macro onto a slot. Keys **1–0** press them. Drag between slots to swap; right-click a slot to clear it. They are saved per character.
 - During turn-based mode the buttons only work on your turn.
 
 ## Macros (M)
@@ -172,11 +172,11 @@ Press **V**, then on the Parts tab **Import 3D model...** (or drop the file on t
 - The hat, back and hand items still work; the Body colour tints the whole model.
 - **Save** sends the model to Foundry (data folder `foundry3d-models/`), and every other player downloads it once.
 
-## Moving and hiding panels
+## The player's screen
 
-- Panels sit in solid docks on the left and right of the screen. **F1** can switch on a top and a bottom dock too.
-- Drag a panel by its title: drop it at a screen edge (or on a dock) to dock it there, in the spot you drop it; anywhere else it floats. **–** hides it.
-- **F1** lists the panels: tick to show them, pick where each goes (Left, Right, Top, Bottom, Floating), or **Reset layout**. Your layout is saved on your computer.
+- Your health is the round piece at the bottom, with your Omens as dots above it. What you hold is in the bottom corners, your target under the crosshair, the turn order at the top during a fight. Messages fade; free the mouse to read the last ones again.
+- **Esc > Edit HUD** moves, resizes and hides every piece, and adds hotkeys. **Reset** puts everything back. Saved on your computer.
+- The look and the first layout come from the game system's rules module (`rules-bot/systems/README.md`).
 
 ## If something goes wrong
 

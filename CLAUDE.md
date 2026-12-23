@@ -479,6 +479,16 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Messages: `fallen {as, down: null or {state, title, text, after, seen}}` only to the player in that character; `positions` players carry `down`; client `death-seen` (actor flag `foundry3d.deathSeen`, so a rejoin goes straight to the black screen).
 - Dead characters' turns in a fight are passed over.
 
+### Player HUD (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- Replaces the player's docked panels, the hotbar and the Panels button of earlier slices. The GM's menus are unchanged; in Play as the GM gets the player's HUD.
+- **Owner's words:** most of the screen empty, no map, no health bars except one's own, the look styled after the game system (Mörk Borg: ugly yellow and black, grimy, rusty), built into the core and easy to mould.
+- `client/hud.gd` = pieces with a place (screen point, own point, pixels), scale, hidden. Player's changes (`user://hud/<system id>.json`) win over the module's `layout`, which wins over LAYOUT. A new thing that always shows is a new piece (`add_piece`), never a panel.
+- `client/hotbar.gd`: any number of slots and bars. The slots hold the module's suggestions until the player changes one; then `user://hotbar/...` as before.
+- **From the rules module:** rule `hud({actor})` (health, resources, held, hotkeys, tests), sent as `sheet.hud`; `data/hud.json` (skin, layout, words), sent in the message `system`. See `systems/README.md`, "The player's screen". Without them: a plain look with the hit points.
+- **Skins:** `client/skins/<name>/skin.json` + pictures + fonts (`client/hud_skin.gd`), in every build. A theme doesn't pass a CanvasLayer: `main.gd _dress_ui` gives it to every player window, so add new ones there.
+- The bot sends a fresh sheet within a second when a played character changes in Foundry (`changedActors`, `refreshSheets`).
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

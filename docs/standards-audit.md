@@ -496,11 +496,7 @@ Priority. P2.
 
 Current.
 
-A crosshair while the mouse is captured.
-A status line for messages and rolls, a turn label, the E hint, and floating hit text (main.gd:2187).
-Docked panels: Character (Import sheet…, Characters…, Return to GM), Messages and Keys (434-459).
-The hotbar.
-⚠ HP shown on the HUD is not verified.
+Rebuilt 2026-12-23 after the owner's sketch, which wins over the Target below: client/hud.gd, pieces the player can move, resize and hide (Edit HUD). Own health as a round piece, the system's resource as dots, hotkeys on both sides, held items in the corners, target under the crosshair, turn order in a fight, fading messages. No map, no health of others.
 
 Convention.
 
@@ -524,8 +520,7 @@ Priority. P2.
 
 Current.
 
-10 slots on keys 1–9 and 0. Drag a sheet button onto a slot. Right-click on a slot does something ⚠ (sheet.gd:295).
-The hotbar is saved per character (main.gd:2376-2380).
+client/hotbar.gd: any number of slots in any number of bars, keys 1–9 and 0 for the first ten. Drag a sheet button or macro onto a slot, or click an empty one to choose. Right-click empties it. Saved per character.
 M opens the macro editor: list, New, Example, Delete, name, a ROLL-language script with help, Check, Save, Save and run, Drag to hotbar (macro_editor.gd).
 
 Convention.

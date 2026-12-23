@@ -1058,6 +1058,21 @@ async function tokenPosition({ sceneId, tokenId }) {
 
 // ---------- Character sheet ----------
 
+// Which characters changed since the last call: actor ids, and token ids of creatures (each has its own copy).
+async function changedActors() {
+  if (!globalThis.f3dChanged) {
+    const set = (globalThis.f3dChanged = new Set());
+    const mark = (doc) => {
+      const actor = doc?.documentName === "Item" ? doc.parent : doc;
+      if (actor?.documentName === "Actor") set.add(actor.isToken ? actor.token.id : actor.id);
+    };
+    for (const hook of ["updateActor", "createItem", "updateItem", "deleteItem"]) Hooks.on(hook, mark);
+  }
+  const list = [...globalThis.f3dChanged];
+  globalThis.f3dChanged.clear();
+  return list;
+}
+
 // Everything the in-game sheet shows, as plain data.
 async function sheetData({ actorId, sceneId, tokenId }) {
   // A possessed enemy is an unlinked token: its own copy of the actor.
@@ -1073,8 +1088,15 @@ async function sheetData({ actorId, sceneId, tokenId }) {
   const cls = items.find((i) => i.type === "class");
   const abilities = {};
   for (const k of ["strength", "agility", "presence", "toughness"]) abilities[k] = num(sys.abilities?.[k]?.value);
+  let hud = null; // what the player's screen shows of it, by the game system's rules
+  try {
+    hud = globalThis.foundry3dRules?.hud?.({ actor }) || null;
+  } catch (e) {
+    console.error("The rules module's hud failed: " + e.message);
+  }
   const setting = (key) => (game.settings.settings.has("morkborg." + key) ? game.settings.get("morkborg", key) : null);
   return {
+    hud,
     name: actor.name,
     className: cls ? cls.name : "",
     classText: cls ? strip(cls.system?.description) : "",
@@ -1847,6 +1869,7 @@ module.exports = {
   abilities,
   enemyRanges,
   hurt,
+  changedActors,
   fallen,
   deathSeen,
   combatStart,

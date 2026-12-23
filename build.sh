@@ -90,6 +90,10 @@ rm -f "$OUT_DIR/godot-import.log" "$OUT_DIR/godot-export.log"
 
 step "Copying the guides and credits"
 cp "$ROOT/client/sounds/CREDITS.md" "$ROOT/client/sounds/LICENSE-Kenney-InterfaceSounds.txt" "$ROOT/PLAYER-HOWTO.md" "$BUILD/"
+for d in "$ROOT"/client/skins/*/; do  # the looks of the player's screen: pictures and fonts
+	cp "$d/CREDITS.md" "$BUILD/CREDITS-skin-$(basename "$d").md"
+	if [ -f "$d/OFL.txt" ]; then cp "$d/OFL.txt" "$BUILD/LICENSE-fonts-$(basename "$d").txt"; fi
+done
 
 if [ "$PLAYER" = 0 ]; then
 	cp "$ROOT/LLM.md" "$ROOT/scene-guide.md" "$BUILD/"

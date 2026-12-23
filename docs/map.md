@@ -30,18 +30,22 @@ there. "Target" notes below say where a job moves a part.
 
 ## Player
 
-- `client/main.gd`: the launch screens (server, role, user), the player's own
-  panels (Character, Messages, Downloads, Keys), mouse-look and the player's hotkeys.
+- `client/hud.gd`: the player's screen (also the GM's in Play as): its pieces, where
+  they are, what the rules module says is in them. `client/hotbar.gd` = the hotkey
+  slots, `client/hud_editor.gd` = Edit HUD, `client/hud_skin.gd` + `client/skins/<name>/`
+  = the look (Mörk Borg's pictures come from `tools/make_skin_morkborg.py`).
+- `client/main.gd`: the launch screens (server, role, user), mouse-look and the
+  player's keys; fills the HUD.
   Also the black loading screen (progress, automatic retries, Retry / Continue):
   creatures and items are placed only once the scene is complete.
   Creates the DM layer for a GM. Play as: the GM plays a token in first person
   with the player screen (Return to GM button, F4). Target: one Connect /
   Sign in flow where the role comes from the Foundry account (D5, J12); mouse
   captured on entering the world, Esc opens the Game menu (D4, J14).
-- `client/sheet.gd`: the character sheet (C) and the hotbar.
+- `client/sheet.gd`: the character sheet (C).
 - `client/sheet_import.gd`: the Import sheet window (PDF or JSON).
-- `client/char_creator.gd`: the Characters window (Characters... button in the
-  Character panel): all your characters, and making a new one.
+- `client/char_creator.gd`: the Characters window (Characters in the Game
+  menu and the sheet): all your characters, and making a new one.
 - `client/party_bar.gd`: "Your characters", the portraits of a player with two or more characters (click, X, Shift+X). It only shows the list (message `party`); switching itself is `_go_into` and `_on_playing` in main.gd.
 - `client/macro_editor.gd`: the macro editor (M).
 - `client/reach.gd`: the reach ring on the ground and the "3.2 squares. Too far" line (player: under the crosshair; GM: at the mouse while aiming).

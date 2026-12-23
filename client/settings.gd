@@ -63,6 +63,7 @@ var _reset_armed := 0          # Controls: "Reset this tab" was clicked once; a 
 var _settings_panel: PanelContainer
 var _menu_panel: PanelContainer  # the Game menu
 var _menu_main: VBoxContainer  # its buttons
+var _characters_button: Button
 var _menu_confirm: VBoxContainer  # "Leave the game?"
 var _keys_button: Button
 var _return_button: Button
@@ -70,6 +71,8 @@ var _from_menu := false        # Settings was opened from the Game menu: closing
 var menu_keys: Callable        # set by main: shows the F1 Help overlay
 var menu_return_gm: Callable   # set by main: back to the GM view (Play as)
 var menu_leave: Callable       # set by main: leaves the game
+var menu_hud: Callable         # set by main: opens the HUD editor
+var menu_characters: Callable  # set by main: opens the Characters window
 var menu_can_return: Callable  # set by main: true while the GM plays a character
 
 
@@ -437,6 +440,7 @@ func open_menu() -> void:
 	_menu_confirm.visible = false
 	_keys_button.text = "Keys (%s)" % InputActions.key_text("help")
 	_return_button.text = "Return to GM (%s)" % InputActions.key_text("return_gm")
+	_characters_button.visible = not menu_can_return.is_valid() or not bool(menu_can_return.call())  # the GM switches with Play as
 	_return_button.visible = menu_can_return.is_valid() and bool(menu_can_return.call())
 	_menu_panel.visible = true
 	_root.visible = true
@@ -485,6 +489,13 @@ func _build_menu() -> void:
 		if menu_keys.is_valid():
 			menu_keys.call())
 	_keys_button.tooltip_text = "The keys for playing."
+	_characters_button = _menu_button(_menu_main, "Characters", func():
+		close_menu()
+		menu_characters.call())
+	_characters_button.tooltip_text = "All your characters, and making a new one."
+	_menu_button(_menu_main, "Edit HUD", func():
+		close_menu()
+		menu_hud.call()).tooltip_text = "Move, resize and hide the pieces of your screen, and how many hotkeys you have."
 	_return_button = _menu_button(_menu_main, "Return to GM", func():
 		close_menu()
 		if menu_return_gm.is_valid():
@@ -553,6 +564,15 @@ func _build_keys(parent: VBoxContainer) -> void:
 	_key_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_key_box.add_theme_constant_override("h_separation", 8)
 	scroll.add_child(_key_box)
+	_fill_keys()
+
+
+func _fill_keys() -> void:
+	for c in _key_box.get_children():
+		_key_box.remove_child(c)
+		c.queue_free()
+	_rows.clear()
+	_headings.clear()
 	var last := ""
 	for id in InputActions.action_ids():
 		var mode := InputActions.mode_of(id)
@@ -602,6 +622,8 @@ func _refresh_keys_list() -> void:
 		(_widgets["quality"][0] as Control).tooltip_text = "How many lights shine and cast shadows at once, and how sharp model textures are (low 512, medium 1024, high 2048 pixels; from the next scene). %s cycles it in the game." % InputActions.key_text("quality")
 	if _key_box == null:
 		return
+	if _rows.size() != InputActions.action_ids().size():
+		_fill_keys()  # more hotkey slots than before
 	var f := _filter.text.strip_edges().to_lower()
 	var shown := {}
 	for id in _rows:

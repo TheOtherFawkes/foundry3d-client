@@ -1,12 +1,10 @@
 extends CanvasLayer
-# UI panels in solid docks. There are two side docks (left and right); the
-# player can switch on a top and a bottom dock too (F1). Each panel sits in a
-# dock or floats. Drag a panel by its title grip: drop it at a screen edge to put
-# it in that dock (where you drop it sets its place in the dock), anywhere else
-# to let it float. "–" hides a panel. F1 lists the panels with a tick box (show)
-# and a place menu (Left, Right, Top, Bottom, Floating), the dock switches, and
-# a button that puts everything back. All of it is saved on this computer in
-# user://ui/layout.json.
+# The GM's windows. The player's screen is hud.gd, with its own layout; the only
+# player panels here are the big windows (character sheet, character editor),
+# which float.
+#
+# A panel sits in a dock or floats, and is dragged by its title. "–" hides it.
+# All of it is saved on this computer in user://ui/layout.json.
 #
 # Owners show and hide their panels through set_wanted() (for example the DM's
 # enemy panel only in Play mode); a panel is on screen when its owner wants
@@ -30,11 +28,10 @@ const DOCK_COLOR := Color(0.07, 0.07, 0.08)
 const EDGE := 60.0              # drop within this many pixels of an edge to dock
 const SIDES := ["left", "right", "top", "bottom"]
 const PLACES := ["left", "right", "top", "bottom", "float"]
-const PLACE_NAMES := {"left": "Left", "right": "Right", "top": "Top", "bottom": "Bottom", "float": "Floating"}
 const NO_DOCK := ["player.sheet", "player.look"]
 const DEFAULTS := {             # dock -> panels in their default order
-	"left": ["player.party", "player.character", "player.keys"],
-	"right": ["player.messages"],
+	"left": [],  # (the player's screen is made of pieces instead: hud.gd)
+	"right": [],
 }
 
 var panels := {}               # id -> {panel, title, hideable, wanted, hidden, start, parent, default, dock}
@@ -45,8 +42,6 @@ var docks := {}                # side -> PanelContainer
 var dock_box := {}             # side -> the VBox/HBox that holds the panels
 var zones := {}                # side -> ColorRect shown while dragging
 var dock_layer: CanvasLayer
-var menu: PanelContainer
-var menu_list: GridContainer
 var help: PanelContainer        # the F1 Help overlay (keys for the current mode)
 var help_label: Label
 var help_mode: Callable        # set by main: returns "player", "gm_scene" or "gm_play"
@@ -84,7 +79,7 @@ var float_drag := ""           # the floating window being moved
 
 
 func _ready() -> void:
-	layer = 20                 # the F1 menu sits above the game's other UI
+	layer = 20                 # the F1 help sits above the game's other UI
 	_load()
 	_set_theme()
 	# The docks sit under the game's windows (sheet, macro editor), above the 3D view.
@@ -101,7 +96,6 @@ func _ready() -> void:
 		z.visible = false
 		add_child(z)
 		zones[side] = z
-	_build_menu()
 	get_viewport().size_changed.connect(func():
 		for id in panels:
 			_clamp(panels[id]["panel"]))
@@ -158,53 +152,6 @@ func _make_dock(side: String) -> void:
 	dock_box[side] = box
 
 
-func _build_menu() -> void:
-	menu = PanelContainer.new()
-	menu.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 40)
-	menu.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0.1, 0.1, 0.12)
-	bg.set_corner_radius_all(4)
-	bg.set_content_margin_all(12)
-	menu.add_theme_stylebox_override("panel", bg)
-	add_child(menu)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 8)
-	menu.add_child(box)
-	var title := Label.new()
-	title.text = "PANELS\nTick to show; pick where each one goes. You can also drag a panel by\nits title to a screen edge (dock) or anywhere else (floating)."
-	box.add_child(title)
-	var docks_row := HBoxContainer.new()
-	box.add_child(docks_row)
-	var l := Label.new()
-	l.text = "Docks: left and right, plus"
-	docks_row.add_child(l)
-	for side in ["top", "bottom"]:
-		var c := CheckBox.new()
-		c.text = side.capitalize()
-		c.focus_mode = Control.FOCUS_NONE
-		c.button_pressed = dock_on[side]
-		c.toggled.connect(func(on: bool): set_dock_enabled(side, on))
-		docks_row.add_child(c)
-	menu_list = GridContainer.new()
-	menu_list.columns = 2
-	box.add_child(menu_list)
-	var row := HBoxContainer.new()
-	box.add_child(row)
-	_button(row, "Show all", func():
-		for id in panels:
-			_set_hidden(id, false)
-		_rebuild_menu())
-	_button(row, "Hide all", func():
-		for id in panels:
-			if panels[id]["hideable"]:
-				_set_hidden(id, true)
-		_rebuild_menu())
-	_button(row, "Reset layout", reset_layout)
-	_button(row, "Close", func(): menu.visible = false)
-	menu.visible = false
-
-
 # Adds a panel. `grip_parent` is the container the grip goes into, at the front
 # (a VBox gets a title row; an HBox gets a narrow handle).
 func register(panel: Control, id: String, title: String, grip_parent: Container, hideable := true) -> void:
@@ -259,12 +206,6 @@ func register(panel: Control, id: String, title: String, grip_parent: Container,
 		_layout_slots()
 
 
-# Where a mode- or tool-bound panel appears, for the F1 menu.
-func set_hint(id: String, text: String) -> void:
-	if panels.has(id):
-		panels[id]["hint"] = text
-
-
 func set_wanted(id: String, on: bool) -> void:
 	if not panels.has(id) or panels[id]["wanted"] == on:
 		return
@@ -272,14 +213,6 @@ func set_wanted(id: String, on: bool) -> void:
 	if _slotted(id):
 		_layout_slots()
 	_refresh(id)
-	if menu.visible:
-		_rebuild_menu()
-
-
-func toggle_menu() -> void:
-	menu.visible = not menu.visible
-	if menu.visible:
-		_rebuild_menu()
 
 
 # F1: the keys of the current mode, from the action registry (input_actions.gd).
@@ -321,8 +254,6 @@ func set_dock_enabled(side: String, on: bool) -> void:
 	for id in panels:
 		_apply_dock(id)
 	_save()
-	if menu.visible:
-		_rebuild_menu.call_deferred()
 
 
 # Whether a panel may go there (big windows never dock; rows never go to a side).
@@ -330,22 +261,6 @@ func _allowed(id: String, place: String) -> bool:
 	if not place in PLACES or id in NO_DOCK:
 		return false
 	return not (panels.has(id) and panels[id]["flat"] and place in ["left", "right"])
-
-
-func set_place(id: String, place: String) -> void:
-	if not panels.has(id) or not _allowed(id, place):
-		return
-	var p: Dictionary = panels[id]
-	p["dock"] = place
-	var s: Dictionary = saved.get(id, {})
-	s["dock"] = place
-	s.erase("x")       # a floating panel picked from the menu starts at its own spot
-	s.erase("y")
-	saved[id] = s
-	_apply_dock(id)
-	if place == "float":
-		_restore_layout(p["panel"], p["start"])
-	_save()
 
 
 func reset_layout() -> void:
@@ -364,7 +279,6 @@ func reset_layout() -> void:
 			p["hidden"] = false
 			_refresh(id)
 	_save()
-	_rebuild_menu.call_deferred()
 
 
 # The dock a panel really goes in (a switched-off top or bottom dock sends its
@@ -680,8 +594,6 @@ func _drop(id: String, pos: Vector2) -> void:
 	saved[id] = s
 	_apply_dock(id)
 	_save()
-	if menu.visible:
-		_rebuild_menu()
 
 
 func _refresh(id: String) -> void:
@@ -715,42 +627,6 @@ func _set_hidden(id: String, on: bool) -> void:
 	saved[id] = s
 	_refresh(id)
 	_save()
-	if menu.visible:
-		_rebuild_menu.call_deferred()
-
-
-# Lists the panels that belong on screen right now (the DM's or the player's).
-func _rebuild_menu() -> void:
-	for c in menu_list.get_children():
-		menu_list.remove_child(c)
-		c.queue_free()
-	for id in panels:
-		var p: Dictionary = panels[id]
-		if not p["hideable"] or (role != "" and not str(id).begins_with(role + ".")) or _slotted(id):
-			continue
-		var c := CheckBox.new()
-		# Some panels belong to a mode or tool (the DM's Combat window shows only
-		# in Run game mode): say so, or ticking them seems to do nothing.
-		c.text = p["title"] + ("" if p["wanted"] else "  (shows in %s)" % p.get("hint", "another mode or tool"))
-		c.button_pressed = not p["hidden"]
-		c.focus_mode = Control.FOCUS_NONE
-		c.toggled.connect(func(on: bool): _set_hidden(id, not on))
-		menu_list.add_child(c)
-		var o := OptionButton.new()
-		o.focus_mode = Control.FOCUS_NONE
-		var places := []
-		for place in PLACES:
-			if (place in ["top", "bottom"] and not dock_on[place]) or not _allowed(id, place):
-				continue
-			places.append(place)
-			o.add_item(PLACE_NAMES[place])
-		o.selected = places.find(place_of(id))
-		o.item_selected.connect(func(i: int): set_place(id, places[i]))
-		menu_list.add_child(o)
-	if menu_list.get_child_count() == 0:
-		var l := Label.new()
-		l.text = "(nothing to hide here)"
-		menu_list.add_child(l)
 
 
 # Pins a panel to the top-left corner at a given spot (it may have been anchored

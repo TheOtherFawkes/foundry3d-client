@@ -1,7 +1,7 @@
 extends CanvasLayer
 # Rolls somebody has to make. The rules bot asks (message "prompt"), this shows
 # the question with its choices, and nothing is rolled until one is picked. It
-# waits as long as it takes, covers only a strip at the bottom, and the player can
+# waits as long as it takes, covers only a corner, and the player can
 # go on looking around. Above it all: who the game waits for (the GM can make
 # the rolls for them, or call it off), and the latest rolls of everyone in the scene. Nothing here knows a game
 # system: every text and choice comes from its rules (rules-bot/systems).
@@ -21,7 +21,8 @@ var prompts: Array = []       # open questions, oldest first (usually one)
 var answered := {}            # "id step" of answers on their way: a second press does nothing
 var waiting: Array = []       # [{id, name, title, away, keep}] (keep: it can't be called off)
 var waiting_scene := ""
-var panel: PanelContainer
+var top: VBoxContainer         # who is waited for, and the latest rolls
+var panel: PanelContainer      # the question
 var name_label: Label
 var title_label: Label
 var text_label: Label
@@ -33,9 +34,7 @@ var feed_box: VBoxContainer
 
 func _ready() -> void:
 	layer = 9  # over the game's own panels, under its windows
-	var top := VBoxContainer.new()
-	top.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 0)
-	top.offset_top = 64  # under the GM's top bar
+	top = VBoxContainer.new()
 	top.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(top)
@@ -48,9 +47,6 @@ func _ready() -> void:
 	top.add_child(feed_box)
 
 	panel = PanelContainer.new()
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 0)
-	panel.offset_top = -96  # above the hotbar
-	panel.offset_bottom = -96
 	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	var bg := StyleBoxFlat.new()
@@ -73,7 +69,20 @@ func _ready() -> void:
 	box.add_child(choice_box)
 	note_label = _label(box, 13, Color(0.8, 0.8, 0.85))
 	panel.visible = false
+	place()
 	InputActions.on_changed(_show)
+
+
+# Where it all is in the GM's view. While somebody plays, the HUD (hud.gd) places both.
+func place() -> void:
+	for c in [top, panel]:
+		c.scale = Vector2.ONE
+		c.visible = c == top or not _open().is_empty()
+	top.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 0)
+	top.offset_top = 64  # under the GM's top bar
+	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 0)
+	panel.offset_top = -96
+	panel.offset_bottom = -96
 
 
 func _label(parent: Node, size: int, color: Color) -> Label:

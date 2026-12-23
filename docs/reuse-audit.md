@@ -208,3 +208,9 @@ For the implementing instance. These briefs only find and check; no code was cha
 
 - **Moving when unseen:** no ready openly licensed Godot piece was found. Godot's own `VisibleOnScreenNotifier3D` works from a box, sees through walls and answers a frame late, so `client/death_scene.gd` asks the camera's frustum and our own line of sight instead.
 - **Reaper models:** ready-made ones exist ("Free Grimm Reaper" on 413games.itch.io, CC BY 4.0; others on Sketchfab behind a sign-in). Not downloaded. The game's CC0 KayKit skeletons with Quaternius' CC0 scythe match the other characters and bring the animations.
+
+## Player HUD (checked 2026-12-23)
+
+- **GoHUD** (Godot Asset Store): a kit of finished HUD parts; its licence and whether a player can move the parts were not confirmed. <https://store.godotengine.org/asset/withcenter/gohud/>
+- **Comedot** (a whole game framework), **GodotX HealthBarX** (MIT, one bar), **Extra GUI Controls** (MIT, has a draggable node): none has pieces that a player moves, resizes and hides with the layout saved, nor content and look from outside. <https://github.com/InvadingOctopus/comedot> <https://godotengine.org/asset-library/asset/4809> <https://godotengine.org/asset-library/asset/1922>
+- So `client/hud.gd` is ours, made of Godot's own controls. Pictures: the Horror Texture Pack (CC0) already in the library, tinted. Fonts: MathJax Fraktur and Typewriter (OFL).

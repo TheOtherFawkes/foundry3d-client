@@ -14,6 +14,7 @@ const SceneView := preload("res://scene_view.gd")
 const Avatar := preload("res://avatar.gd")
 const Pathfind := preload("res://pathfind.gd")
 const Effects := preload("res://effects.gd")
+const Hud := preload("res://hud.gd")
 const Sheet := preload("res://sheet.gd")
 const UiPanels := preload("res://ui_panels.gd")
 const Sounds := preload("res://sounds.gd")
@@ -71,7 +72,7 @@ void fragment() {
 """
 
 var link: Node
-var sheet: Sheet               # character sheet (C) and hotbar (1-0)
+var sheet: Sheet               # character sheet (C)
 var panels: UiPanels           # movable, hideable UI panels (F1 lists them)
 var sounds: Sounds             # sounds that triggers play
 var mix_player: MixPlayer      # music and ambience, the same for everyone
@@ -81,11 +82,9 @@ var world_props := []          # objects scripts placed in the shown scene (PLAC
 var loot := []                 # items the DM laid in the shown scene: [{id, name, count, x, z, y, look}]
 var _last_use_ms := 0
 var _last_torch_ms := 0
-var use_label: Label           # "E: open the door" when something usable is near
 var macro_editor               # M: the player's macros (macro_editor.gd)
 var sheet_import               # "Import sheet..." on the sheet (sheet_import.gd)
 var char_creator               # "Characters..." in the Character panel (char_creator.gd)
-var chars_button: Button
 var roll_prompt                # rolls the rules ask somebody for, and everyone's latest rolls (roll_prompt.gd)
 var death                      # our character is down: the view from above, the reaper, YOU DIED (death_scene.gd)
 var here_ms := 0               # when we came into the character we are in
@@ -119,7 +118,7 @@ var npc_edit_id := ""          # the GM is dressing this NPC / enemy in the char
 var dm: Node3D                 # DM layer, active when a Gamemaster user logs in
 var view: SceneView            # the 3D scene (floors and walls), shared by players and DM
 var scene_request: HTTPRequest # the scene download in progress, if any
-var scene_label: Label
+var scene_label                # what happens with the scene, a line in the messages (hud.gd Line)
 var asset_retry                  # "Retry N failed files" button (asset_cache.gd); hidden while none failed
 var last_scene: Array = ["", {}]  # the scene last shown [name, data]: Retry shows it again
 var view_data := {}               # the data the players' view was built from (live changes: _apply_live)
@@ -216,7 +215,6 @@ var turn_allowance := 0.0      # squares we may move this turn
 var turn_used := 0.0           # squares moved so far this turn
 var turn_attacked := false     # one attack per turn
 var turn_waiting := false      # sent "end turn" or "reset turn": hold still until the bot answers
-var turn_label: Label
 var move_ring: MeshInstance3D  # shows how far we can still move
 var ring_mesh: TorusMesh
 
@@ -244,15 +242,12 @@ var name_label: Label
 var name_edit: LineEdit
 var password_edit: LineEdit
 var user_status: Label
-var hud: Control               # holds the in-game panels
+var hud: Hud                   # the player's screen: health, hotkeys, messages ... (hud.gd)
 var look_mode := true          # mouse-look: the mouse turns the view (Tab frees it for the UI)
 var look_pitch := 0.0          # looking up (+) or down (-); the camera's own, not synced
-var reach_label: Label         # under it: how far whoever we aim at is, and whether our weapon reaches
 var reach_ring: MeshInstance3D # on the ground: how far our weapon reaches
 var reach_left := 0.0          # seconds until both are worked out again
-var crosshair: Label           # centre mark while mouse-look is on
-var info_label: Label
-var roll_label: Label
+var roll_label                 # rolls and answers, a line in the messages (hud.gd Line)
 
 
 func _ready() -> void:
@@ -313,6 +308,7 @@ func _ready() -> void:
 	sheet_import.on_status = sheet.set_status
 	add_child(sheet_import)
 	sheet.open_import = sheet_import.open_file
+	sheet.open_characters = func(): char_creator.toggle()
 	char_creator = CharCreator.new()
 	char_creator.send = _send
 	char_creator.play = _go_into
@@ -325,6 +321,8 @@ func _ready() -> void:
 	roll_prompt.is_gm = func(): return is_dm
 	roll_prompt.playing = _playing
 	add_child(roll_prompt)
+	hud.add_piece("prompt", roll_prompt.panel, true, true)
+	hud.add_piece("rolls", roll_prompt.top, true, true)
 	assets = AssetCache.new()
 	assets.send = _send
 	add_child(assets)
@@ -389,6 +387,8 @@ func _ready() -> void:
 	settings.changed.connect(_on_setting_changed)
 	settings.menu_keys = func(): panels.toggle_help()
 	settings.menu_return_gm = _return_to_gm
+	settings.menu_hud = func(): hud.editor.open()
+	settings.menu_characters = func(): char_creator.toggle()
 	settings.menu_leave = func():
 		if is_dm:
 			dm.ask_save(func(): _leave_game("You left the game."))  # unsaved scene changes ask first
@@ -621,54 +621,26 @@ func _build_ui() -> void:
 	_add_button(box, "Back", _on_back_pressed)
 	user_status = _add_label(box, "")
 
-	# In-game HUD: three panels the player can move or hide (F1).
-	hud = Control.new()
-	hud.set_anchors_preset(Control.PRESET_FULL_RECT)
-	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# What the player sees while playing: pieces to move, resize and hide (hud.gd).
+	hud = Hud.new()
+	hud.hotbar.run_action = _run_action
+	hud.hotbar.choices = _slot_choices
+	hud.on_test = _run_action
+	hud.on_skin = _dress_ui
 	layer.add_child(hud)
-	box = _make_panel(hud, false)
-	info_label = _add_label(box, "")
-	for ability in ABILITIES:
-		var b := _add_button(box, "Test " + ability.capitalize(), func(): _roll(ability))
-		b.focus_mode = Control.FOCUS_NONE  # keep arrow keys for movement
-	chars_button = _add_button(box, "Characters...", func(): char_creator.toggle())
-	chars_button.focus_mode = Control.FOCUS_NONE
-	chars_button.tooltip_text = "All your characters, and making a new one"
-	var torch_button := _add_button(box, "", _toggle_torch)
-	torch_button.focus_mode = Control.FOCUS_NONE
-	InputActions.bind_text(torch_button, "text", "Torch ({torch})")
-	torch_button.tooltip_text = "Light or douse your torch. Everyone sees its light."
-	var panels_button := _add_button(box, "Panels", func(): panels.toggle_menu())
-	panels_button.focus_mode = Control.FOCUS_NONE
-	panels_button.tooltip_text = "Show, hide or move the panels, or reset the layout"
-	gm_return_button = _add_button(box, "Return to GM (%s)" % InputActions.key_text("return_gm"), _return_to_gm)
+	roll_label = hud.feed.source()
+	scene_label = hud.feed.source()
+	gm_return_button = _add_button(hud, "", _return_to_gm)
 	gm_return_button.focus_mode = Control.FOCUS_NONE
-	gm_return_button.visible = false  # only while the GM plays a character
-	panels.register(_panel_of(box), "player.character", "Character", box)
-	box = _make_panel(hud, false)
+	InputActions.bind_text(gm_return_button, "text", "Return to GM ({return_gm})")
+	gm_return_button.tooltip_text = "Back to the GM view, as you left it."
+	hud.add_piece("return_gm", gm_return_button, false)  # only while the GM plays a character
 	party = preload("res://party_bar.gd").new()
 	party.pick = _go_into
 	party.body_of = func(e: Dictionary): return _body_of({"userId": e.get("userId", ""), "id": e.get("tokenId", "")})
 	party.look_of = func(e: Dictionary) -> Dictionary: return looks.get(str(e.get("userId", "")), {})
-	box.add_child(party)
-	var party_panel := _panel_of(box)
-	party_panel.visible = false  # until there are two (message "party")
-	panels.register(party_panel, "player.party", "Your characters", box)
+	hud.add_piece("party", party, false)  # from two characters on (message "party")
 	box = _make_panel(hud, false)
-	var msg_panel := _panel_of(box)
-	msg_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
-	msg_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	box.custom_minimum_size = Vector2(240, 0)
-	roll_label = _add_label(box, "")
-	roll_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	roll_label.custom_minimum_size = Vector2(240, 0)
-	scene_label = _add_label(box, "")
-	turn_label = _add_label(box, "")
-	panels.register(msg_panel, "player.messages", "Messages", box)
-	box = _make_panel(hud, false)
-	var dl_panel := _panel_of(box)
-	dl_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 12)
-	dl_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	box.custom_minimum_size = Vector2(320, 0)
 	dl_state = _add_label(box, "")
 	dl_bar = ProgressBar.new()
@@ -679,40 +651,12 @@ func _build_ui() -> void:
 	asset_retry = _add_button(box, "Retry", _retry_assets)
 	asset_retry.focus_mode = Control.FOCUS_NONE
 	asset_retry.visible = false
-	dl_panel.visible = false  # _update_downloads shows it while files download or failed
-	panels.register(dl_panel, "player.downloads", "Downloads", box, false)
+	hud.add_piece("downloads", _panel_of(box), false)  # while files download or failed (_update_downloads)
 	box = _make_panel(hud, false)
-	var keys_panel := _panel_of(box)
-	keys_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE, 12)
-	keys_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	var player_keys := _add_label(box, InputActions.help_text("player"))  # from the action registry (F1 shows the same)
-	InputActions.on_changed(func():  # a key rebound or the keyboard layout changed
-		player_keys.text = InputActions.help_text("player")
-		gm_return_button.text = "Return to GM (%s)" % InputActions.key_text("return_gm"))
-	panels.register(keys_panel, "player.keys", "Keys", box)
-	crosshair = Label.new()
-	crosshair.text = "+"
-	crosshair.add_theme_font_size_override("font_size", 22)
-	crosshair.add_theme_color_override("font_color", Color(1, 1, 1, 0.8))
-	crosshair.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
-	crosshair.add_theme_constant_override("outline_size", 4)
-	crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	crosshair.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	crosshair.grow_vertical = Control.GROW_DIRECTION_BOTH
-	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	crosshair.visible = false
-	hud.add_child(crosshair)
-	reach_label = Label.new()
-	reach_label.add_theme_font_size_override("font_size", 15)
-	reach_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-	reach_label.add_theme_constant_override("outline_size", 5)
-	reach_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	reach_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	reach_label.offset_top = 22
-	reach_label.offset_bottom = 22
-	reach_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	reach_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud.add_child(reach_label)
+	player_keys.add_theme_font_size_override("font_size", 12)
+	InputActions.on_changed(func(): player_keys.text = InputActions.help_text("player"))
+	hud.add_piece("keys", _panel_of(box), true)
 	reach_ring = Reach.make_ring()
 	add_child(reach_ring)
 
@@ -727,17 +671,6 @@ func _build_ui() -> void:
 	say_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	say_label.visible = false
 	layer.add_child(say_label)
-	use_label = Label.new()
-	use_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
-	use_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	use_label.position.y += 60
-	use_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	use_label.add_theme_font_size_override("font_size", 18)
-	use_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	use_label.add_theme_constant_override("outline_size", 6)
-	use_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	use_label.visible = false
-	hud.add_child(use_label)
 
 
 func _make_panel(parent: Node, centered: bool) -> VBoxContainer:
@@ -983,14 +916,15 @@ func _leave_game(message: String) -> void:
 	possess_id = ""
 	possess_enemy = false
 	possess_owner = ""
-	gm_return_button.visible = false
+	hud.show_piece("return_gm", false)
+	hud.editor.close()
 	dm.deactivate()
 	mix_player.set_list([])
 	roll_prompt.reset()
 	death.reset()
 	party.waiting = false
 	party.show_list([])
-	panels.set_wanted("player.party", false)
+	hud.show_piece("party", false)
 	view.clear()
 	scene_label.text = ""
 	if scene_request != null:
@@ -1011,7 +945,7 @@ func _leave_game(message: String) -> void:
 	attack_wait = 0.0
 	my_targets.clear()
 	reach_ring.visible = false
-	reach_label.visible = false
+	hud.set_target("")
 	_on_turn_state({"active": false})
 	sheet.stop()
 	_close_look_editor()
@@ -1023,6 +957,7 @@ func _leave_game(message: String) -> void:
 	link.close()
 	connect_status.text = message
 	_show_only(connect_panel)
+	_dress_ui()
 
 
 # The player's own screen: character panel, sheet and hotbar, first-person camera.
@@ -1032,11 +967,9 @@ func _setup_player(c: Dictionary, pos: Dictionary, hotbar: String, light) -> voi
 		char_creator.close()
 	death.reset()  # the rules bot says it again if this one is down
 	here_ms = Time.get_ticks_msec()
-	var a: Dictionary = c.get("abilities", {})
-	info_label.text = "%s   HP %d/%d\nSTR %+d  AGI %+d  PRE %+d  TOU %+d" % [
-		c.get("name", "?"), int(c.get("hp", 0)), int(c.get("maxHp", 0)),
-		int(a.get("strength", 0)), int(a.get("agility", 0)),
-		int(a.get("presence", 0)), int(a.get("toughness", 0))]
+	# Until the sheet comes, which says the rest.
+	hud.show_content({"health": {"value": c.get("hp", 0), "max": c.get("maxHp", 0)}})
+	hud.set_light(light)
 	token_label.text = str(c.get("name", ""))
 	my_targets.clear()
 	token.position = Vector3(float(pos.get("x", 0.0)), float(pos.get("y", 0.0)), float(pos.get("z", 0.0)))
@@ -1047,8 +980,9 @@ func _setup_player(c: Dictionary, pos: Dictionary, hotbar: String, light) -> voi
 	last_sent = Vector2(token.position.x, token.position.z)
 	last_sent_yaw = 0.0
 	panels.role = "player"
-	sheet.start(hotbar)
+	hud.hotbar.start(hotbar)
 	_send({"type": "sheet-get"})
+	_send({"type": "macro-list"})  # for the hotkey slots
 	send_timer = 0.0
 	sample_timer = 0.0
 	path_buffer.clear()
@@ -1056,6 +990,7 @@ func _setup_player(c: Dictionary, pos: Dictionary, hotbar: String, light) -> voi
 	joined = true
 	_update_camera()
 	_show_only(hud)
+	_dress_ui()
 
 
 # True while this screen plays a character: a player, or the GM during Play as.
@@ -1099,8 +1034,8 @@ func _start_possession(msg: Dictionary) -> void:
 	last_sent_yaw = token.rotation.y
 	last_sent_y = token.position.y
 	_update_camera()
-	gm_return_button.visible = true
-	chars_button.visible = false  # the GM switches with Play as, not here
+	hud.show_piece("return_gm", true)
+	sheet.characters.visible = false  # the GM switches with Play as, not here
 	char_creator.close()
 	roll_label.text = "Playing as %s. Return to GM (%s) goes back." % [str(c.get("name", "?")), InputActions.key_text("return_gm")]
 	if warn_dialog != null and is_instance_valid(warn_dialog):
@@ -1220,11 +1155,13 @@ func _end_possession(reason: String) -> void:
 	reach_ring.visible = false
 	_update_turn_label()
 	path_buffer.clear()
-	gm_return_button.visible = false
-	chars_button.visible = true
+	hud.show_piece("return_gm", false)
+	hud.editor.close()
+	sheet.characters.visible = true
 	look_pitch = 0.0
 	panels.role = "dm"
 	_show_only(null)
+	_dress_ui()
 	# The GM's own copy of the scene comes back exactly as it was left.
 	if scene_request != null:
 		scene_request.cancel_request()
@@ -1325,7 +1262,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			if joined and not is_dm and msg.get("list") is Array:
 				party.show_list(msg["list"])
 				party.set_turn(turn_msg["current"] if bool(turn_msg.get("active", false)) and turn_msg.get("current") is Dictionary else {})
-				panels.set_wanted("player.party", party.entries.size() > 1)
+				hud.show_piece("party", party.entries.size() > 1)
 				_on_turn_state(turn_msg)  # who is ours may have changed
 		"playing":
 			if joined and not is_dm:
@@ -1379,6 +1316,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			dm.set_rules(rule_names)
 			dm.set_initiative(str(msg.get("initiative", "party")))
 			sheet.rules = rule_names
+			hud.set_system(str(msg.get("id", "")), msg.get("hud"))
 		"attack-result":
 			if joined:
 				_on_attack_result(msg)
@@ -1600,6 +1538,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			if joined and _playing():
 				var lt = msg.get("light")
 				view.fx.set_carried("me", token, lt)
+				hud.set_light(lt)
 				roll_label.text = "You put out your light." if lt == null else "You light your torch."
 				if lt != null and not view.fx.lighting_on():
 					roll_label.text += " (This scene is evenly lit, so it doesn't show.)"
@@ -1906,7 +1845,7 @@ func _process(delta: float) -> void:
 		sample_timer = 0.0
 		send_timer = 0.0
 		reach_ring.visible = false
-		reach_label.visible = false
+		hud.set_target("")
 		if move_ring != null:
 			move_ring.visible = false
 		death.update(delta)
@@ -2545,7 +2484,7 @@ func _update_downloads() -> void:
 	var show: bool = (dl_busy_since >= 0 and now - dl_busy_since >= 500) or int(s["failed"]) > 0
 	if show != dl_shown:
 		dl_shown = show
-		panels.set_wanted("player.downloads", show)
+		hud.show_piece("downloads", show)
 	if not show:
 		return
 	var busy: bool = s["busy"]
@@ -2933,15 +2872,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			sheet.close()
 			get_viewport().set_input_as_handled()
 			return
-		if event.is_action_pressed("cancel") and panels.menu.visible:
-			panels.menu.visible = false
+		if event.is_action_pressed("cancel") and hud.editor.is_open():
+			hud.editor.close()
 			get_viewport().set_input_as_handled()
 			return
 		if event.is_action_pressed("cancel"):
 			settings.open_menu()  # nothing else to close: the Game menu (frees the mouse)
 			get_viewport().set_input_as_handled()
 			return
-		if sheet.handle_event(event):
+		if hud.hotbar.handle_event(event):
 			get_viewport().set_input_as_handled()
 			return
 		for a in [["next_character", 1], ["previous_character", -1]]:
@@ -3044,8 +2983,6 @@ func _use_spot_here() -> String:
 
 
 func _update_use_hint() -> void:
-	if use_label == null:
-		return
 	var text := ""
 	if joined and _playing() and hud.visible:
 		var di := view.usable_door_near(Vector2(token.position.x, token.position.z), 1.6, token.position.y)
@@ -3060,8 +2997,7 @@ func _update_use_hint() -> void:
 			text = InputActions.key_text("use") + ": take " + str(loot[li].get("name", "it")).left(40) + (" (x%d)" % n if n > 1 else "")
 		if text == "" and _use_spot_here() != "":
 			text = InputActions.key_text("use") + ": " + _use_spot_here()
-	use_label.text = text
-	use_label.visible = text != ""
+	hud.set_hint(text)
 
 
 # The character under the mouse as a target key ("p:<user id>" or "e:<enemy id>"), or "".
@@ -3454,14 +3390,23 @@ func _on_turn_state(msg: Dictionary) -> void:
 		dm.on_message(msg)
 	# With several characters it says which of ours is meant.
 	var several: bool = party.entries.size() > 1
-	var ours: Dictionary = party.find(cur) if bool(msg.get("active", false)) and not is_dm else {}
-	party.set_turn(cur if bool(msg.get("active", false)) else {})
-	if bool(msg.get("active", false)):
-		_turn_text = "TURN-BASED   Round %d\n%s" % [int(msg.get("round", 1)),
-			"Initiative is being rolled" if bool(msg.get("rolling", false)) else ("YOUR TURN" + (": " + token_label.text if several else "")) if my_turn else
-			"YOUR %s'S TURN: %s plays them" % [str(ours.get("name", "?")).to_upper(), InputActions.key_text("next_character")] if not ours.is_empty() else "%s's turn%s" % [str(cur.get("name", "?")), " (disconnected)" if bool(cur.get("away", false)) else ""]]
+	var on := bool(msg.get("active", false))
+	var ours: Dictionary = party.find(cur) if on and not is_dm else {}
+	party.set_turn(cur if on else {})
+	if on:
+		_turn_text = "Initiative is being rolled" if bool(msg.get("rolling", false)) else ("YOUR TURN" + (": " + token_label.text if several else "")) if my_turn else \
+			"YOUR %s'S TURN: %s plays them" % [str(ours.get("name", "?")).to_upper(), InputActions.key_text("next_character")] if not ours.is_empty() else "%s's turn%s" % [str(cur.get("name", "?")), " (disconnected)" if bool(cur.get("away", false)) else ""]
+		_turn_text = "Round %d   %s" % [int(msg.get("round", 1)), _turn_text]
 		if not turn_active:
 			_turn_text += "\n%s not in this fight." % (token_label.text + " is" if several else "You are")
+	var order := []
+	if on and msg.get("order") is Array:
+		var key_of := func(o: Dictionary): return str(o.get("userId", "")) + "|" + str(o.get("id", ""))
+		for o in msg["order"]:
+			if o is Dictionary:
+				order.append({"name": str(o.get("name", "?")), "now": not cur.is_empty() and key_of.call(o) == key_of.call(cur),
+					"mine": _is_us(o) or (not is_dm and not party.find(o).is_empty())})
+	hud.set_turn_order(order)
 	_update_turn_label()
 
 
@@ -3478,16 +3423,14 @@ func _is_us(cur: Dictionary) -> bool:
 
 
 func _update_turn_label() -> void:
-	if turn_label == null:
-		return
 	if not bool(turn_msg.get("active", false)):
-		turn_label.text = ""
+		hud.set_turn_text("")
 		return
 	var t := _turn_text
 	if my_turn:
-		t += ("   %.1f squares left%s\n" + InputActions.key_text("end_turn").replace("%", "%%") + ": end turn   " + InputActions.key_text("reset_turn").replace("%", "%%") + ": reset turn") % [
-			maxf(turn_allowance - turn_used, 0.0), "   (attacked)" if turn_attacked else ""]
-	turn_label.text = t
+		t += "   %.1f squares left%s\n" % [maxf(turn_allowance - turn_used, 0.0), ", attacked" if turn_attacked else ""] \
+			+ InputActions.fmt("{end_turn}: end turn   {reset_turn}: reset turn")
+	hud.set_turn_text(t)
 
 
 # Our turn was reset: back to where it started (the bot undid the rest).
@@ -3567,14 +3510,13 @@ func _update_reach(delta: float) -> void:
 	if key == "" and not my_targets.is_empty():
 		key = my_targets[0]
 	var entry = _target_entry(key) if key != "" else null
-	reach_label.visible = entry != null
 	if entry == null:
+		hud.set_target("")
 		return
 	var them: Vector3 = (entry["node"] as Node3D).position
 	var dist := token.position.distance_to(them)
 	var verdict := Reach.judge(w.get("range"), dist, not view.blocks_line(token.position, them))
-	reach_label.text = Reach.line(str(entry["name"]), str(w.get("name", "")), dist, verdict)
-	reach_label.add_theme_color_override("font_color", Reach.color(verdict))
+	hud.set_target(Reach.line(str(entry["name"]), str(w.get("name", "")), dist, verdict), verdict["ok"])
 
 
 func _update_move_ring() -> void:
@@ -3611,6 +3553,9 @@ func _update_move_ring() -> void:
 # A sheet or hotbar button. Ability tests go the usual way; the rest go to the
 # rules bot as sheet actions.
 func _run_action(action: Dictionary) -> void:
+	if str(action.get("kind", "")) == "torch":
+		_toggle_torch()
+		return
 	if turn_active and not my_turn:
 		roll_label.text = "Wait for your turn."
 		sheet.set_status("Wait for your turn.")
@@ -3634,13 +3579,7 @@ func _run_action(action: Dictionary) -> void:
 
 func _on_sheet(data: Dictionary) -> void:
 	sheet.show_data(data)
-	# Keep the HUD in step with the sheet.
-	var hp: Dictionary = data.get("hp", {})
-	var a: Dictionary = data.get("abilities", {})
-	info_label.text = "%s   HP %d/%d\nSTR %+d  AGI %+d  PRE %+d  TOU %+d" % [
-		data.get("name", "?"), int(hp.get("value", 0)), int(hp.get("max", 0)),
-		int(a.get("strength", 0)), int(a.get("agility", 0)),
-		int(a.get("presence", 0)), int(a.get("toughness", 0))]
+	hud.show_sheet(data)
 
 
 # Each character's hotbar is kept on this PC, per Foundry server.
@@ -3650,6 +3589,33 @@ func _hotbar_path(character: String) -> String:
 		safe += ch if (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9") else "_"
 	return _cache_path("x").get_base_dir().replace("user://scenes/", "user://hotbar/") + "/" + safe + ".json"
 
+
+
+# Everything that can go on a hotkey slot: the sheet's buttons, the torch, our macros.
+func _slot_choices() -> Array:
+	var out: Array = sheet.actions + [{"label": "Torch", "action": {"kind": "torch"}}]
+	for m in macro_editor.macros:
+		out.append({"label": str(m["name"]), "action": {"kind": "macro", "id": str(m["id"])}})
+	return out
+
+
+# While we play, windows and the roll question look like the game system's skin
+# (hud_skin.gd); the GM's menus and the launch screens keep the game's own look.
+func _dress_ui() -> void:
+	if roll_prompt == null:
+		return  # still starting
+	var on := joined and _playing()
+	var t: Theme = hud.skin.theme() if on else null
+	# (A theme doesn't pass through a CanvasLayer, so each of them gets it.)
+	for c in [hud, hud.hotbar.pop, settings._root, sheet.panel, char_creator.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel]:
+		c.theme = t
+	sheet.panel.add_theme_stylebox_override("panel", hud.skin.box("window"))
+	for w in [char_creator.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel]:
+		if not w.has_meta("plain"):
+			w.set_meta("plain", w.get_theme_stylebox("panel"))
+		w.add_theme_stylebox_override("panel", hud.skin.box("window") if t != null else w.get_meta("plain"))
+	if not on:
+		roll_prompt.place()
 
 
 # ---------------- Mouse-look ----------------
@@ -3698,7 +3664,7 @@ func _look_input(event: InputEvent) -> bool:
 # needs it: no window open, no typing, the panel menu shut.
 func _update_mouse_capture() -> void:
 	var want: bool = joined and _playing() and look_mode and load_state == "" and not look_editor.is_open() and not sheet.is_open() and not _warning_open() \
-			and not macro_editor.is_open() and not sheet_import.is_open() and not panels.menu.visible \
+			and not macro_editor.is_open() and not sheet_import.is_open() and not hud.editor.is_open() and not hud.hotbar.pop.visible \
 			and not char_creator.is_open() and not dm.prompt_open() and not death.wants_mouse() \
 			and get_window().has_focus()
 	if InputActions.is_typing(self):
@@ -3706,5 +3672,4 @@ func _update_mouse_capture() -> void:
 	var mode := Input.MOUSE_MODE_CAPTURED if want else Input.MOUSE_MODE_VISIBLE
 	if Input.mouse_mode != mode:
 		Input.mouse_mode = mode
-	if crosshair != null:
-		crosshair.visible = want and not death.active()
+	hud.show_piece("crosshair", want and not death.active())
