@@ -264,9 +264,13 @@ func rebuild() -> void:
 					0.0, float(l.get("e", 100.0)) / 100.0, int(l.get("sh", 1)) == 1, float(l["y"]))
 		if show_marks:
 			_mark(marks, Vector3(l["x"], float(l["y"]) + 0.3, l["z"]), ("darkness" if l["neg"] else "light") + ("" if lit else " (off)"), Color(0.3, 0.3, 0.4) if l["neg"] else Color(1, 0.85, 0.4))
+	var shine := {}  # kind -> its light
 	for id in view.props:
 		var o: Dictionary = view.props[id]
-		var li: Array = view.light_of(o["kind"])
+		var kind: String = o["kind"]
+		if not shine.has(kind):
+			shine[kind] = view.light_of(kind)
+		var li: Array = shine[kind]
 		if not li.is_empty() and li[4] > 0.0:
 			_add_source(Vector3(o["x"], float(o["y"]) + float(li[3]) * float(o["size"]), o["z"]), li[0], li[1], Color(str(li[2])), 0, id, "", float(li[3]), li[4] / 100.0)
 	# Those that play the same file play on: their volume, place and reach just change.
