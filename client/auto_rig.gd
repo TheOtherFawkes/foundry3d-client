@@ -542,8 +542,8 @@ static func _load_mtl(path: String, obj_text: String, picture := Callable()) -> 
 				continue
 			cur.albedo_texture = tex
 			cur.albedo_color = Color.WHITE
-			var pixels := tex.get_image()
-			if pixels != null and pixels.detect_alpha() != Image.ALPHA_NONE:
+			var pixels := tex.get_image() if not tex.has_meta("solid") else null
+			if not tex.get_meta("solid", pixels == null or pixels.detect_alpha() == Image.ALPHA_NONE):
 				# Leaves and petals: cut out, seen from both sides (as glTF's MASK materials).
 				cur.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 				cur.alpha_scissor_threshold = 0.5

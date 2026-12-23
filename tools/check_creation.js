@@ -3,175 +3,7 @@
 // stand-in for Foundry, together with the real game, which is played with mouse clicks:
 //   node tools/check_creation.js        (SHOTS=<folder>: in a window, with pictures of the screens)
 const fs = require("fs");
-const http = require("http");
-const net = require("net");
-const os = require("os");
-const path = require("path");
-const { spawn } = require("child_process");
-const root = path.join(__dirname, "..");
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "creation-"));
-const shots = process.env.SHOTS || "";
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-let bad = 0;
-const check = (ok, text) => { console.log((ok ? "ok       " : "PROBLEM  ") + text); if (!ok) bad++; };
-async function until(fn, text, seconds = 15) {
-  for (const end = Date.now() + seconds * 1000; Date.now() < end; await wait(60)) if (await fn()) return check(true, text);
-  check(false, text);
-}
-
-// ---------- Foundry ----------
-let ids = 0;
-const newId = (p) => p + String(++ids).padStart(4, "0");
-const clone = (v) => (v === undefined ? undefined : structuredClone(v));
-const put = (o, set) => { for (const [k, v] of Object.entries(set)) { const ks = k.split("."), last = ks.pop(); ks.reduce((x, p) => (x[p] ??= {}), o)[last] = clone(v); } };
-class List extends Array {
-  static get [Symbol.species]() { return Array; }
-  get(id) { return this.find((d) => d.id === id); }
-  get contents() { return [...this]; }
-  get size() { return this.length; }
-  drop(d) { this.splice(this.indexOf(d), 1); }
-}
-const hooks = {};
-const Hooks = { on: (k, f) => ((hooks[k] ??= []).push(f), f), off: (k, f) => { hooks[k] = (hooks[k] || []).filter((x) => x !== f); }, call: (k, ...a) => (hooks[k] || []).forEach((f) => f(...a)) };
-class Doc {
-  constructor(d) { this.flags = {}; Object.assign(this, clone(d)); }
-  getFlag(s, k) { return this.flags?.[s]?.[k]; }
-  async setFlag(s, k, v) { await this.update({ [`flags.${s}.${k}`]: v }); }
-  async unsetFlag(s, k) { delete this.flags?.[s]?.[k]; }
-  updateSource(c) { put(this, c); }
-  async update(c) { put(this, c); if (this.documentName) Hooks.call("update" + this.documentName, this, c); return this; }
-}
-let template = {};
-class Actor extends Doc {
-  static TYPES = ["base", "character", "creature"];
-  documentName = "Actor";
-  effects = new List();
-  constructor(d) {
-    super({ img: "icons/mystery-man.svg", ownership: { default: 0 }, ...d });
-    this.system = { ...clone(template), ...clone(d.system) };
-    this.items = new List(...[]);
-    for (const i of d.items || []) this.addItem(i);
-  }
-  addItem(i) { this.items.push(new Doc({ id: newId("item"), type: "misc", system: {}, _stats: { createdTime: Date.now() }, ...i })); this.items.at(-1).getRollData = () => ({}); }
-  testUserPermission(u, level) { return (this.ownership[u.id] ?? this.ownership.default) >= { OWNER: 3 }[level]; }
-  toObject() { const { id, name, type, img, system, flags, ownership, items } = this; return clone({ _id: id, name, type, img, system, flags, ownership, items: items.map((i) => ({ ...i, getRollData: null })) }); }
-  async getTokenDocument(d) { return { toObject: () => ({ name: this.name, actorId: this.id, width: 1, elevation: 0, flags: {}, ...d }) }; }
-  async delete() { game.actors.drop(this); }
-  static async create(d) {
-    const a = new Actor({ id: newId("actor"), _stats: { createdTime: Date.now() }, ...d });
-    a.ownership = { ...a.ownership, bot: 3 };
-    Hooks.call("preCreateActor", a);
-    if (world.system === "morkborg") a.addItem({ type: "class", name: "Classless Adventurer" }); // as that system does
-    game.actors.push(a);
-    return a;
-  }
-}
-class Token extends Doc {
-  get actor() { return game.actors.get(this.actorId); }
-}
-const user = (id, name, role) => new Doc({ id, name, role, active: false, character: null });
-const world = { system: "" };
-const relay = []; // what the bot sent: { to, not, d }
-function newWorld(system) {
-  world.system = system;
-  template = { hp: { value: 1, max: 1 }, omens: { value: 0, max: 0 }, abilities: { strength: { value: 0 }, agility: { value: 0 }, presence: { value: 0 }, toughness: { value: 0 } } };
-  Actor.TYPES = system === "morkborg" ? ["base", "character", "creature"] : ["base", "hero", "monster"];
-  const users = new List(user("bot", "Bot", 4), user("gm", "GM", 4), user("p1", "Mike", 1), user("p2", "Ann", 1));
-  for (const u of users) {
-    const update = u.update.bind(u);
-    u.update = (c) => update(typeof c.character === "string" ? { ...c, character: null } : c).then(() => { if (typeof c.character === "string") u.character = game.actors.get(c.character) || null; });
-  }
-  const tokens = new List();
-  const scene = new Doc({ id: "sync", name: "3D Sync Grid", grid: { size: 100, distance: 1 }, dimensions: { sceneX: 0, sceneY: 0, sceneWidth: 10000, sceneHeight: 10000 } });
-  scene.tokens = tokens;
-  scene.createEmbeddedDocuments = async (_t, l) => l.map((d) => { const t = new Token({ id: newId("token"), ...d }); tokens.push(t); return t; });
-  scene.updateEmbeddedDocuments = async (_t, l) => { for (const { _id, ...c } of l) await tokens.get(_id).update(c); };
-  const scenes = new List(scene);
-  globalThis.game = {
-    actors: new List(), users, user: users[0], scenes, journal: new List(), items: new List(), packs: new List(), messages: new List(), playlists: new List(), folders: new List(), combats: new List(),
-    world: { id: "w" }, system: { id: system, title: system }, i18n: { localize: (k) => k, lang: "en" }, settings: { settings: new Map(), get: () => null },
-    socket: { emit: (_e, d, o) => { relay.push({ to: o ? o.recipients : ["gm", "p1", "p2"], d: clone(d) }); } },
-  };
-}
-Object.assign(globalThis, {
-  Hooks, Actor, window: globalThis, ChatMessage: {}, Roll: class {},
-  CONST: { USER_ROLES: { GAMEMASTER: 4 }, DOCUMENT_OWNERSHIP_LEVELS: { OWNER: 3 }, TOKEN_DISPOSITIONS: { HOSTILE: -1, NEUTRAL: 0, FRIENDLY: 1 } },
-  CONFIG: { Actor: { typeLabels: {} }, MB: { abilitySheetOrder: ["strength", "agility", "presence", "toughness"], armorTiers: {}, itemEquipmentTypes: [], handed: {}, weaponTypes: {} }, Canvas: { detectionModes: {} } },
-  document: { createElement: () => ({ set innerHTML(t) { this.textContent = t.replace(/<[^>]*>/g, ""); } }) },
-});
-// The game system's own generator, as in characters.json.
-fs.writeFileSync(path.join(tmp, "generator.mjs"), `
-export async function findAllowedClasses() { return globalThis.classes; }
-export async function scvmifyActor(actor, cls) {
-  await actor.update({ name: "Rolled " + cls.name, "system.hp": { value: 5, max: 5 } });
-  actor.addItem({ type: "weapon", name: "Sword", system: { equipped: true, damageDie: "d6", weaponType: "melee" } });
-}`);
-globalThis.classes = ["Fanged Deserter", "Gutterborn Scum"].map((name, i) => ({ uuid: "class" + i, name }));
-globalThis.fromUuid = async (id) => globalThis.classes.find((c) => c.uuid === id);
-const hall = { format: 1, rooms: [{ p: [[-9, -7], [9, -7], [9, 7], [-9, 7]], h: 2.5 }], spawn: [3, 2, 0] };
-let sceneAsked = 0;
-const server = http.createServer((req, res) => {
-  if (!req.url.includes("hall.json")) return res.writeHead(404).end();
-  if (req.url.includes("?v=")) sceneAsked++;
-  res.end(JSON.stringify(hall));
-});
-
-// ---------- The bot: all of it, only the browser is left out ----------
-function startBot() {
-  const dir = path.join(root, "rules-bot");
-  const home = path.join(tmp, "bot");
-  fs.mkdirSync(home, { recursive: true });
-  for (const f of ["config.example.json", "characters.json"]) fs.copyFileSync(path.join(dir, f), path.join(home, f));
-  fs.writeFileSync(path.join(home, "current-scene.json"), JSON.stringify({ name: "hall", path: "hall.json", version: "1", worldId: "w" }));
-  globalThis.foundry = { utils: { getRoute: (p) => (p.startsWith("systems/") ? "file://" + path.join(tmp, "generator.mjs") : `http://127.0.0.1:${server.address().port}/${p}`), deepClone: clone } };
-  let source = fs.readFileSync(path.join(dir, "bot.js"), "utf8").replace(/\r\n/g, "\n");
-  source = source.replace("await startFoundry();", "page = stand.page; gameSystem = await Systems.start(page, game.system.id, {}); worldName = 'w';").replace(/^setInterval\(/gm, "stand.timer = setInterval(")
-    + "\nstand.message = onMessage; stand.user = onUserConnection; stand.sessions = sessions; stand.making = making;";
-  const stand = { page: { evaluate: async (f, a) => (typeof f === "string" ? (0, eval)(f) : clone(await f(clone(a)))) } };
-  process.env.FOUNDRY3D_URL = "http://stand-in";
-  new Function("require", "__dirname", "stand", source)((f) => require(f.startsWith("./") ? path.join(dir, f) : f), home, stand);
-  return stand;
-}
-
-// ---------- The game ----------
-const bin = path.join(root, "Godot");
-const godot = process.env.GODOT || path.join(bin, fs.readdirSync(bin).filter((f) => /^Godot_v.*(linux\.x86_64|win64\.exe)$/.test(f)).pop());
-function startGame(userId, bot) {
-  return new Promise((ready) => {
-    const answers = new Map();
-    const g = { sent: [], n: 0 };
-    const line = net.createServer((s) => {
-      let text = "";
-      const write = (o) => s.write(JSON.stringify(o) + "\n");
-      g.message = (d) => write({ msg: d });
-      g.ask = (cmd) => new Promise((r) => { answers.set(++g.n, r); write({ id: g.n, ...cmd }); });
-      g.see = (code) => g.ask({ see: code });
-      g.press = async (label) => { const e = await g.ask({ press: label }); if (e) check(false, `press "${label}": ${e}`); };
-      g.shot = (name) => (shots ? g.ask({ shot: path.join(shots, name + ".png") }) : null);
-      s.on("data", (b) => {
-        text += b;
-        for (let i; (i = text.indexOf("\n")) >= 0; text = text.slice(i + 1)) {
-          const o = JSON.parse(text.slice(0, i));
-          if (o.send) { g.sent.push(o.send); if (g.bot && !g.deaf) g.bot.message(o.send); }
-          else if (o.id) { answers.get(o.id)(o.v); answers.delete(o.id); }
-          else ready(g);
-        }
-      });
-      s.on("error", () => {});
-    }).listen(0, "127.0.0.1", () => {
-      const home = path.join(tmp, "game-" + userId + ids++);
-      fs.mkdirSync(home);
-      const p = spawn(godot, [...(shots ? ["--rendering-method", "gl_compatibility"] : ["--headless"]), "--path", path.join(root, "client"), "res://tests/creation_check.tscn", "--",
-        "--port=" + line.address().port, "--user=" + userId, "--url=http://127.0.0.1:" + server.address().port],
-      { env: { ...process.env, XDG_DATA_HOME: home, XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home, APPDATA: home } });
-      const errors = (b) => { const t = String(b); if (process.env.LOG) process.stderr.write(t); if (/SCRIPT ERROR/.test(t)) check(false, userId + ": " + t.trim().slice(0, 600)); };
-      p.stdout.on("data", errors);
-      p.stderr.on("data", errors);
-      g.quit = () => { p.kill(); line.close(); };
-    });
-    g.bot = bot;
-  });
-}
+const { tmp, shots, wait, check, until, Actor, relay, newWorld, server, startBot, startGame, problems, sceneAsked } = require("./stand_in");
 
 // What the stand-in doesn't have (files, playlists) the bot complains about; LOG=1 shows it.
 if (!process.env.LOG) console.warn = console.error = () => {};
@@ -202,7 +34,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check(names() === "mike,Ann the Bold" && !bot.sessions.size, "no character is made for them, and the old empty one is still in Foundry");
   await until(() => game.scenes[0].tokens[0].hidden, "... but no longer stands in the scene", 3);
   await until(() => gm.see("m.roll_prompt.wait_box.get_child_count() == 1 and m.roll_prompt.wait_box.get_child(0).text.contains('Mike')"), "the GM sees that Mike is making a character");
-  await until(() => sceneAsked === 1, "the scene downloads meanwhile");
+  await until(() => sceneAsked() === 1, "the scene downloads meanwhile");
   await until(() => mike.see("m.char_creator.types.size() == 1"), "the screen knows what there is to make");
   check(!(await mike.see("m.char_creator.owned_box.visible or m.char_creator.replace_check.visible")), "it shows nothing about characters they don't have");
   for (const [w, h] of [[1280, 720], [1024, 600], [1920, 1080]]) {
@@ -243,7 +75,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   const at = await mike.see("[m.token.position.x, m.token.position.z]");
   check(Math.abs(at[0] - 3) < 0.1 && Math.abs(at[1] - 2) < 0.1, "they stand at the spawn point: " + at);
   check(game.users.get("p1").character?.name === rolledName, "it is their assigned character in Foundry");
-  check(sceneAsked === 1, "the scene wasn't downloaded a second time");
+  check(sceneAsked() === 1, "the scene wasn't downloaded a second time");
   await until(() => gm.see("m.roll_prompt.wait_box.get_child_count() == 0"), "the GM's note is gone");
 
   // ---------- "You are ..." ----------
@@ -347,6 +179,6 @@ if (!process.env.LOG) console.warn = console.error = () => {};
 
   for (const g of Object.values(games)) g.quit();
   fs.rmSync(tmp, { recursive: true, force: true });
-  console.log(bad ? `CREATION CHECK: ${bad} problem(s)` : "CREATION CHECK: all right");
-  process.exit(bad ? 1 : 0);
+  console.log(problems() ? `CREATION CHECK: ${problems()} problem(s)` : "CREATION CHECK: all right");
+  process.exit(problems() ? 1 : 0);
 })();

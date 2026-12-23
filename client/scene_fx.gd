@@ -89,6 +89,15 @@ var quality := 1
 var dm := false                   # the DM's client: sees in the dark unless previewing
 var preview_dark := false         # DM: show the darkness players see
 var show_marks := false           # DM: little markers on free lights and sounds
+var hushed := false:              # the GM pressed Stop all: placed sounds and the rain are silent
+	set(v):
+		hushed = v
+		for e in _players:
+			var p: AudioStreamPlayer3D = e["node"]
+			if v:
+				p.stop()
+			elif p.stream != null and not p.playing:
+				p.play()
 var vision := {"mode": "basic", "range": 0.0, "pierce": 0.0}   # the player's own sight (from Foundry)
 var dirty := true                 # rebuild lights and sounds next frame
 var find_character: Callable      # set by main: a character's name (lower case) -> its node, or null
@@ -236,12 +245,9 @@ static func _shape(n: OmniLight3D, b: float, d: float, strength := 1.0) -> void:
 func _clear() -> void:
 	for s in _sources:
 		(s["node"] as Node).queue_free()
-	for p in _players:
-		(p["node"] as Node).queue_free()
 	for c in _marks.get_children():
 		c.queue_free()
 	_sources = []
-	_players = []
 	_t_attach = 0.0  # what they follow is looked up in this same frame
 	_t_dark = 0.0
 
@@ -261,10 +267,20 @@ func rebuild() -> void:
 		var li: Array = view.light_of(o["kind"])
 		if not li.is_empty() and li[4] > 0.0:
 			_add_source(Vector3(o["x"], float(o["y"]) + float(li[3]) * float(o["size"]), o["z"]), li[0], li[1], Color(str(li[2])), 0, id, "", float(li[3]), li[4] / 100.0)
+	# Those that play the same file play on: their volume, place and reach just change.
+	var old := _players
+	_players = []
 	for s in view.sounds:
-		_add_player(s)
+		var at := old.find_custom(func(e): return e["s"] == str(s["s"]))
+		if at >= 0:
+			_players.append(old.pop_at(at))
+			_shape_player(_players[-1], s)
+		else:
+			_add_player(s)
 		if show_marks:
 			_mark(Vector3(s["x"], float(s["y"]) + 0.3, s["z"]), "sound: " + str(s["s"]).get_file(), Color(0.5, 0.9, 1))
+	for p in old:
+		(p["node"] as Node).queue_free()
 	apply_env()
 	_follow()
 	_ride()
@@ -290,22 +306,34 @@ func _add_source(at: Vector3, b: float, d: float, c: Color, neg: int, prop: int,
 
 func _add_player(s: Dictionary) -> void:
 	var p := AudioStreamPlayer3D.new()
+	p.bus = Sounds.BUS_AMBIENT  # Settings > Audio > Ambient
+	add_child(p)
+	var entry := {"node": p, "s": str(s["s"])}
+	_shape_player(entry, s)
+	_players.append(entry)
+	if sounds != null:
+		sounds.fetch_loop(entry["s"], func(stream: AudioStream):
+			if is_instance_valid(p) and stream != null:
+				p.stream = stream
+				if not hushed:
+					p.play())
+
+
+func _shape_player(e: Dictionary, s: Dictionary) -> void:
+	var p: AudioStreamPlayer3D = e["node"]
 	p.position = Vector3(s["x"], float(s["y"]) + float(s.get("h", 1.0)), s["z"])
 	p.max_distance = float(s["r"])
 	p.unit_size = maxf(1.0, float(s["r"]) / 4.0)
-	p.volume_db = linear_to_db(maxf(0.01, float(s["v"])))
-	p.max_db = maxf(p.max_db, p.volume_db)  # volumes above 1 are louder close by too
-	p.attenuation_filter_cutoff_hz = 20500.0
-	p.bus = Sounds.BUS_AMBIENT  # Settings > Audio > Ambient
-	add_child(p)
-	var entry := {"node": p, "r": s["r"], "v": s["v"], "name": str(s.get("on", "")).to_lower(), "pos": p.position, "muffled": false, "holder": null}
-	_players.append(entry)
-	var name := str(s["s"])
-	if sounds != null:
-		sounds.fetch_loop(name, func(stream: AudioStream):
-			if is_instance_valid(p) and stream != null:
-				p.stream = stream
-				p.play())
+	e.merge({"r": s["r"], "v": s["v"], "name": str(s.get("on", "")).to_lower(), "pos": p.position, "holder": null}, true)
+	_set_muffled(e, e.get("muffled", false))
+
+
+func _set_muffled(e: Dictionary, on: bool) -> void:
+	e["muffled"] = on
+	var p: AudioStreamPlayer3D = e["node"]
+	p.attenuation_filter_cutoff_hz = 900.0 if on else 20500.0
+	p.volume_db = linear_to_db(maxf(0.0001, float(e["v"]))) - (9.0 if on else 0.0)
+	p.max_db = maxf(3.0, p.volume_db)  # volumes above 1 are louder close by too
 
 
 func _mark(pos: Vector3, text: String, colour: Color) -> void:
@@ -573,10 +601,7 @@ func _muffle() -> void:
 	for e in _players:
 		var blocked: bool = view.light_blocked(e["pos"], ear, "s")
 		if blocked != e["muffled"]:
-			e["muffled"] = blocked
-			var p: AudioStreamPlayer3D = e["node"]
-			p.attenuation_filter_cutoff_hz = 900.0 if blocked else 20500.0
-			p.volume_db = linear_to_db(maxf(0.01, float(e["v"]))) - (9.0 if blocked else 0.0)
+			_set_muffled(e, blocked)
 
 
 # Only the lights nearest the camera shine (quality), characters' lights first.

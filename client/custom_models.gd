@@ -79,17 +79,22 @@ static func get_rigged(id: String) -> Dictionary:
 		return {}
 	if rigged.has(id):
 		return rigged[id]
-	var path := CACHE_DIR.path_join(id + ".glb")
-	if FileAccess.file_exists(path):
-		var bytes := FileAccess.get_file_as_bytes(path)
-		if id_for(bytes) == id:
-			var r := AutoRig.load_rigged(bytes)
-			if not r.is_empty():
-				rigged[id] = r
-				return r
+	var r := read_rigged(id)
+	if not r.is_empty():
+		rigged[id] = r
+		return r
 	if instance != null:
 		instance._download(id)
 	return {}
+
+
+# Also in the background (scene_warm.gd).
+static func read_rigged(id: String) -> Dictionary:
+	var path := CACHE_DIR.path_join(id + ".glb")
+	if not FileAccess.file_exists(path):
+		return {}
+	var bytes := FileAccess.get_file_as_bytes(path)
+	return AutoRig.load_rigged(bytes) if id_for(bytes) == id else {}
 
 
 # Whether the file of a model used as it is is here (if not, a download starts).

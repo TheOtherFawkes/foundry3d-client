@@ -29,7 +29,7 @@ for (const id of systems) {
   const sent = [];
   const sessions = new Map();
   const world = {
-    sessions, joining: new Set(), syncSceneId: "s", initiative: "party", hideRolls: false, partySent: new Map(),
+    sessions, joining: new Set(), syncSceneId: "s", initiative: "party", hideRolls: false, hushed: false, partySent: new Map(),
     gameSystem: { id: "test", title: "Test", can: ["attack"], hud: { skin: "test" } }, F: {},
     send: (m) => sent.push(m),
     foundry: async () => [{ userId: "here", active: true, actors: [] }, { userId: "new", active: true, actors: [] }, { userId: "gone", active: false, actors: [] }],

@@ -66,6 +66,7 @@ var _beyond_of := Rect2()       # how far the chunks reached when the ground aro
 # Other layers, or a terrain that has grown. Returns the blocks to make anew (build_chunk):
 # those where something differs. r: only there, however long the outlines that changed are.
 func set_layers(list: Array, r = null) -> Array:
+	_ready_cells()
 	var was := _near
 	layers = list
 	_near = {}
@@ -179,18 +180,17 @@ func set_base(m: Material) -> void:
 
 # r: what lies there changed only in r (and no height did).
 func build_chunk(at: Vector2i, r = null) -> void:
-	_put(_planned(at, r))
+	place(plan(at, r))
 
 
 # Several at once, on all threads.
 func build_chunks(list: Array, r = null) -> void:
-	_ready_cells()
-	for c in RoomBuild.at_once(list.map(func(at): return _planned.bind(at, r))):
-		_put(c)
+	for c in RoomBuild.at_once(list.map(func(at): return plan.bind(at, r))):
+		place(c)
 
 
-# Works out what a chunk shows. Changes nothing but the chunk it returns.
-func _planned(at: Vector2i, r) -> Chunk:
+# The work of build_chunk that changes nothing here: it can be done in the background.
+func plan(at: Vector2i, r = null) -> Chunk:
 	var c := Chunk.new()
 	c.at = at
 	c.level = terrain.level_of(at)
@@ -204,7 +204,7 @@ func _planned(at: Vector2i, r) -> Chunk:
 	return c
 
 
-func _put(c: Chunk) -> void:
+func place(c: Chunk) -> void:
 	_made[c.at] = true
 	var old: Chunk = chunks.get(c.at)
 	if c.parts.is_empty():
@@ -352,7 +352,6 @@ static func _ready_cells() -> void:
 
 
 func _plan(c: Chunk, r) -> void:
-	_ready_cells()
 	var cell: float = terrain.cell
 	var here := _square(c.at)
 	var old: Chunk = chunks.get(c.at)

@@ -298,15 +298,23 @@ const library = new Library(config.foundryUrl, (arg) => foundryLong(F.uploadLibr
 const mixMessage = (to, fades) => ({ to, type: "mix", ...music.mix(fades) });
 const music = new Music({
   foundry,
-  onChange: (changed, gone) => { for (const id of dms.keys()) send({ to: id, type: "music-changed", list: changed, gone, fade: music.usual, combat: music.combat }); },
+  onChange: (changed, gone) => { for (const id of dms.keys()) send({ to: id, type: "music-changed", list: changed, gone, fade: music.usual, combat: music.combat, lists: music.lists }); },
   onMix: (fades) => send(mixMessage("all", fades)),
 });
+
+// "Stop all": besides the playlists, the sounds placed in scenes and the rain are silent on every
+// screen too, until the GM has them back or a scene is shown. cut = also what triggers play now.
+let hushed = false;
+function hush(on) {
+  hushed = on;
+  send({ to: "all", type: "hush", on, cut: on });
+}
 
 // Things that happen in a scene: each says which one, so a client looking at
 // another scene leaves it out (client/main.gd SCENE_ONLY).
 const SCENE_EVENTS = new Set(["path", "enemy-path", "teleport", "attack-result", "hp-changed", "waiting", "door-state", "door-states",
   "sticker-state", "sticker-states", "weather", "use-spots", "loot", "world-props", "world-prop", "prop-move", "prop-moves",
-  "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]);
+  "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level"]);
 
 // Send a message to the clients through Foundry. `to` is a user id, or "all".
 // Foundry is asked to hand it only to whoever it is for; clients leave alone what isn't for them.
@@ -1448,6 +1456,7 @@ function reachCheckpoint(s, c) {
 
 // Plays a scene's own mix in place of what plays now.
 async function startMix(from, list, shown = false) {
+  if (hushed) hush(false);
   const failed = await music.run("mix", { list, shown }).catch((e) => [e.message]);
   if (failed.length) send({ to: from, type: "error", message: "Part of the scene's mix didn't start. " + failed.join(" ") });
 }
@@ -1466,11 +1475,11 @@ function combatMusic(same = false) {
 
 // A MUSIC, AMBIENCE or MIX line of a trigger or macro in that scene.
 async function scriptMusic(a, sceneName) {
-  if (a.what === "silence") return music.run("mix", { list: [], fade: a.fade });
+  if (a.what === "silence") return music.run("mix", { list: [], fade: a.fade, script: true });
   if (a.what !== "scene") return music.run("script", a);
   const { scene } = sceneName ? await stateOf(sceneName) : {};
   if (!scene || !scene.mix) throw new Error("This scene has no mix of its own (Scene mode, Music).");
-  const failed = await music.run("mix", { list: scene.mix, fade: a.fade });
+  const failed = await music.run("mix", { list: scene.mix, fade: a.fade, script: true });
   if (failed.length) throw new Error("Part of the scene's mix didn't start. " + failed.join(" "));
 }
 
@@ -2042,6 +2051,7 @@ function greet(from) {
 // What a player gets once they are in: music, the dice log, their characters, and on with the last one.
 async function settle(from) {
   send(mixMessage(from));
+  if (hushed) send({ to: from, type: "hush", on: true });
   sendRollLog(from);
   partySent.delete(from);
   await refreshParties().catch((e) => console.warn("Could not read whose the characters are: " + e.message));
@@ -2242,6 +2252,7 @@ async function handle(from, msg) {
           send({ to: from, type: "looks", list: [...sessions].map(([userId, s]) => lookOf(userId, s)) });
           send({ to: from, type: "turn-state", active: false });
           send(mixMessage(from));
+          send({ to: from, type: "hush", on: hushed });
           sendRollLog(from);
           tellMaking(from);
           flows.forget(from);
@@ -2450,25 +2461,29 @@ async function handle(from, msg) {
         }
         send({ to: from, type: "scene-shown", name: fileName });
         if (sc.scene.mix) await startMix(from, sc.scene.mix, true);
+        else if (hushed) hush(false);
         if (resumed) await resumeFight(fileName);
         flows.refresh(); // who can be asked has changed with the scene
         break;
       }
       case "music-list": {
         requireDm(from);
-        send({ to: from, type: "music-list", list: await music.run("list"), fade: music.usual, combat: music.combat });
+        send({ to: from, type: "music-list", ...(await music.run("list")), fade: music.usual, combat: music.combat, files: await foundry(F.listSounds) });
         break;
       }
       case "music-do": {
-        // The GM's mixer: {what: play | stop | stopAll | set | add | usual | combat, ...} (music.js).
+        // The GM's mixer: {what: play | stop | stopAll | hush | set | add | list-new | ... | usual | combat, ...} (music.js).
         requireDm(from);
+        if (msg.what === "stopAll") hush(true);
+        if (msg.what === "hush") hush(!!msg.on);
         if (msg.what === "usual" && Number.isFinite(msg.v)) await music.setUsual(msg.v);
         if (msg.what === "combat") {
           const c = cleanCombat({ ...music.combat, ...msg });
           await music.run("combat", { on: typeof msg.on === "boolean" ? msg.on : music.combat.on, ...c });
         }
-        if (!["play", "stop", "stopAll", "set", "add"].includes(msg.what)) break;
+        if (!["play", "stop", "stopAll", "set", "add", "remove", "list-play", "list-stop", "list-new", "list-set", "list-delete", "list-order", "list-copy"].includes(msg.what)) break;
         const e = await music.run(msg.what, msg);
+        if (msg.what === "list-new") send({ to: from, type: "music-made", id: e, ask: msg.ask });
         if (msg.what === "add") send({ to: from, type: "music-added", entry: e, ask: msg.ask });
         break;
       }
@@ -2478,6 +2493,13 @@ async function handle(from, msg) {
         const { scene } = await stateOf(shownName());
         if (!scene || !scene.mix) throw new Error("The scene shown to the players has no mix of its own (Scene mode, Music).");
         await startMix(from, scene.mix);
+        break;
+      }
+      case "sound-level": {
+        // The GM drags the volume of a sound placed in the scene: heard at once, saved with the scene's next change.
+        requireDm(from);
+        const scene = String(msg.scene || "");
+        if (Number.isInteger(msg.i) && Number.isFinite(msg.v)) send({ to: "all", type: "sound-level", scene, i: msg.i, s: String(msg.s || ""), v: Math.max(0, msg.v) });
         break;
       }
       case "weather-set": {
@@ -3579,35 +3601,43 @@ async function handle(from, msg) {
         // a flat character, from anybody, in a folder of their own (client/pictures.gd).
         const picture = msg.kind === "picture";
         if (!picture) requireDm(from);
-        const s = dms.get(from) || sessions.get(from); // holds the upload in progress
-        if (!s) throw new Error("Join first.");
-        const slot = picture ? "pictureUpload" : "assetUpload";
-        const name = String(msg.name || "");
-        const ext = name.split(".").pop().toLowerCase();
-        const type = ASSET_TYPES[ext];
-        if (!type || (picture ? ext !== "png" : type.kind !== msg.kind) || !/^[\w .()-]{1,80}$/.test(name) || name.includes(".."))
-          throw new Error("That file can't be used (pictures: png, jpg, webp; sounds: ogg, mp3, wav).");
-        const total = Math.round(Number(msg.total));
-        const index = Math.round(Number(msg.index));
-        if (!(total >= 1 && total <= Math.ceil(MAX_ASSET_BYTES / 30000) && index >= 0 && index < total)) throw new Error("That file is too big (256 MB at most).");
-        if (index === 0) s[slot] = { id: String(msg.uploadId || ""), name, total, parts: [], bytes: 0 };
-        const up = s[slot];
-        if (!up || up.id !== String(msg.uploadId || "") || up.name !== name || index !== up.parts.length) {
+        // Which file it was: others may be waiting behind it.
+        const failed = (e) => send({ to: from, type: "asset-failed", kind: msg.kind, uploadId: String(msg.uploadId || ""), message: pageError(e) });
+        try {
+          const s = dms.get(from) || sessions.get(from); // holds the upload in progress
+          if (!s) throw new Error("Join first.");
+          const slot = picture ? "pictureUpload" : "assetUpload";
+          const name = String(msg.name || "");
+          const ext = name.split(".").pop().toLowerCase();
+          const type = ASSET_TYPES[ext];
+          if (!type || (picture ? ext !== "png" : type.kind !== msg.kind) || !/^[\w .()-]{1,80}$/.test(name) || name.includes(".."))
+            throw new Error("That file can't be used (pictures: png, jpg, webp; sounds: ogg, mp3, wav).");
+          const total = Math.round(Number(msg.total));
+          const index = Math.round(Number(msg.index));
+          if (!(total >= 1 && total <= Math.ceil(MAX_ASSET_BYTES / 30000) && index >= 0 && index < total)) throw new Error("That file is too big (256 MB at most).");
+          if (index === 0) s[slot] = { id: String(msg.uploadId || ""), name, total, parts: [], bytes: 0 };
+          const up = s[slot];
+          if (!up || up.id !== String(msg.uploadId || "") || up.name !== name || index !== up.parts.length) {
+            s[slot] = null;
+            throw new Error("Part of the file got lost. Try again.");
+          }
+          const part = Buffer.from(String(msg.data || ""), "base64");
+          up.bytes += part.length;
+          if (up.bytes > MAX_ASSET_BYTES) { s[slot] = null; throw new Error("That file is too big (256 MB at most)."); }
+          up.parts.push(part);
+          if (up.parts.length < up.total) break;
           s[slot] = null;
-          throw new Error("Part of the file got lost. Try again.");
+          const buffer = Buffer.concat(up.parts);
+          if (!type.ok(buffer)) throw new Error(`That file isn't really a .${ext} file.`);
+          const folder = picture ? "foundry3d-pictures/" + from : type.kind === "texture" ? "foundry3d-textures" : "foundry3d-sounds";
+          // Not waited for: the GM's other messages go on meanwhile.
+          foundryLong(F.saveAsset, { folder, name, base64: buffer.toString("base64"), mime: type.mime }, 300000).then((where) => {
+            console.log(`${picture ? s.character?.name || "The GM" : "The DM"} saved ${where} (${Math.round(buffer.length / 1024)} KB)`);
+            send({ to: from, type: "asset-saved", kind: msg.kind, uploadId: up.id, name, path: where });
+          }).catch(failed);
+        } catch (e) {
+          failed(e);
         }
-        const part = Buffer.from(String(msg.data || ""), "base64");
-        up.bytes += part.length;
-        if (up.bytes > MAX_ASSET_BYTES) { s[slot] = null; throw new Error("That file is too big (256 MB at most)."); }
-        up.parts.push(part);
-        if (up.parts.length < up.total) break;
-        s[slot] = null;
-        const buffer = Buffer.concat(up.parts);
-        if (!type.ok(buffer)) throw new Error(`That file isn't really a .${ext} file.`);
-        const folder = picture ? "foundry3d-pictures/" + from : type.kind === "texture" ? "foundry3d-textures" : "foundry3d-sounds";
-        const where = await foundryLong(F.saveAsset, { folder, name, base64: buffer.toString("base64"), mime: type.mime }, 300000);
-        console.log(`${picture ? s.character?.name || "The GM" : "The DM"} saved ${where} (${Math.round(buffer.length / 1024)} KB)`);
-        send({ to: from, type: "asset-saved", kind: msg.kind, name, path: where });
         break;
       }
       case "pictures-list": {
@@ -4839,7 +4869,7 @@ async function resetTriggers(sc) {
   if (before) {
     const list = sc.scene?.mix || before.list;
     // (shown: the music of a fight that is still on goes on, or comes back if a script had replaced it)
-    const failed = await music.run("mix", { list, shown: !!battle, again: before.fight }).catch((e) => [e.message]);
+    const failed = await music.run("mix", { list, shown: !!battle, again: true }).catch((e) => [e.message]);
     did.push(failed.length ? "the music only in part (" + failed.join(" ") + ")" : "the music");
   }
   if (isLive(sc.name)) runStarts(sc);

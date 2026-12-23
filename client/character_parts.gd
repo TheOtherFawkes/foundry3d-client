@@ -103,12 +103,19 @@ static func ensure_loaded() -> void:
 	_loaded = true
 	parts[CUSTOM_HEAD] = {"slot": "head", "label": "Custom face (Face tab)", "model": "custom", "key": "custom", "meshes": []}
 	var seen_meshes := {}      # skip parts two models share (Rogue and Rogue_Hooded)
+	for f in model_files():
+		_index_model(f, seen_meshes)
+
+
+# The models it is made from.
+static func model_files() -> Array:
+	var out := []
 	for dir in MODEL_DIRS:
-		# list_directory also works in exported games (where files are remapped).
+		# (list_directory also works in exported games, where files are remapped.)
 		for f in ResourceLoader.list_directory(dir):
-			if not str(f).ends_with(".glb"):
-				continue
-			_index_model(dir + "/" + str(f), seen_meshes)
+			if str(f).ends_with(".glb"):
+				out.append(dir + "/" + str(f))
+	return out
 
 
 static func _index_model(path: String, seen_meshes: Dictionary) -> void:

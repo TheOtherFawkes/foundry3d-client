@@ -600,19 +600,30 @@ func rough_wall(n: MeshInstance3D, args: Array, m0: Material, m1: Material) -> v
 	_rough.append([n, m0, m1])
 
 
-func make_walls() -> void:
-	var todo: Array = _rough.filter(func(x): return not _meshes.has(x[0].get_meta("rough")))
-	var made := at_once(todo.map(func(x): return Callable(Bumpy, "wall").bindv(x[0].get_meta("rough"))))
-	for i in todo.size():
-		var mesh := ArrayMesh.new()
-		for a in made[i]:
-			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
-		_meshes[todo[i][0].get_meta("rough")] = mesh
+# warm: scene_warm.gd, while a scene loads: then in the background.
+func make_walls(warm = null) -> void:
+	var todo: Array = _rough.map(func(x): return x[0].get_meta("rough")).filter(func(args): return not _meshes.has(args))
+	if warm != null:
+		var build: int = view._build_gen
+		await warm.many(todo, func(args): return Bumpy.wall.callv(args), _keep_wall)
+		if build != view._build_gen:
+			return
+	else:
+		var made := at_once(todo.map(func(args): return Bumpy.wall.bindv(args)))
+		for i in todo.size():
+			_keep_wall(todo[i], made[i])
 	for x in _rough:
 		x[0].mesh = _meshes[x[0].get_meta("rough")]
 		x[0].set_surface_override_material(0, x[1])
 		x[0].set_surface_override_material(1, x[2])
 	_rough = []
+
+
+func _keep_wall(args: Array, surfaces: Array) -> void:
+	var mesh := ArrayMesh.new()
+	for a in surfaces:
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+	_meshes[args] = mesh
 
 
 # Runs jobs that touch nothing they share, on all threads. What each returned.
@@ -699,7 +710,8 @@ func touched(s: Dictionary, any_level := false) -> bool:
 
 # Rough floors or ceilings of a level, tile by tile. list: [[shape, look, how far it reaches
 # past its outline, make(piece, frame) -> surfaces, show(surfaces) -> nodes, what else counts(frame)], ...].
-func tiles(kind: String, y: float, list: Array) -> void:
+# warm: scene_warm.gd, while a scene loads: then in the background.
+func tiles(kind: String, y: float, list: Array, warm = null) -> void:
 	var key := "%s%d" % [kind, level(y)]
 	var have: Dictionary = _tiles.get(key, {})
 	if list.is_empty() and have.is_empty():
@@ -733,15 +745,24 @@ func tiles(kind: String, y: float, list: Array) -> void:
 			have.erase(at)
 			continue
 		spots.append(at)
-	var made := at_once(spots.map(func(at): return _tile.bind(at, want[at], have.get(at, []))))
-	for i in spots.size():
-		if made[i] == null:  # nothing of it changed after all
-			out[spots[i]] = have[spots[i]]
-			have.erase(spots[i])
-			continue
-		out[spots[i]] = made[i]
-		for q in made[i]:
+	var work := func(at): return _tile(at, want[at], have.get(at, []))
+	var put := func(at, recs):
+		if recs == null:  # nothing of it changed after all
+			out[at] = have[at]
+			have.erase(at)
+			return
+		out[at] = recs
+		for q in recs:
 			q["nodes"] = q["show"].call(q["nodes"])
+	if warm != null:
+		var build: int = view._build_gen
+		await warm.many(spots, work, put)
+		if build != view._build_gen:
+			return
+	else:
+		var made := at_once(spots.map(func(at): return work.bind(at)))
+		for i in spots.size():
+			put.call(spots[i], made[i])
 	for recs in have.values():
 		for q in recs:
 			for n in q["nodes"]:

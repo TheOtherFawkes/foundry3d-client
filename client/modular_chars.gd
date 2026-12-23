@@ -586,16 +586,10 @@ static func build(look: Dictionary, hand_items: Dictionary) -> Node3D:
 				var ids := parts_for(base_id, slot)
 				if not ids.is_empty():
 					p[slot] = ids[0]
-	# Clothes that cover the body: the body is pushed in under them (_fitted).
-	var cover := []
-	if not b["virtual"]:
-		for slot in ["body", "arms", "legs", "feet"]:
-			var id := str(p.get(slot, ""))
-			if parts.has(id) and parts[id]["slot"] == slot and fits(base_id, parts[id]):
-				cover.append(id)
+	var cover := _cover(base_id, p)
 	for mesh_name in b["meshes"]:
 		var fitted: Mesh = null
-		if not cover.is_empty() and not str(mesh_name).to_lower().contains("eye"):
+		if _is_fitted(mesh_name, cover):
 			fitted = _fitted(sk, b["file"], mesh_name, cover)
 		top = maxf(top, _add_mesh(sk, b["file"], mesh_name, tints.get("skin", ""), 0.0, fitted))
 	for slot in SLOTS:
@@ -626,27 +620,96 @@ static func build(look: Dictionary, hand_items: Dictionary) -> Node3D:
 	return root
 
 
+# Clothes that cover the body: the body is pushed in under them (_fitted).
+static func _cover(base_id: String, p: Dictionary) -> Array:
+	var cover := []
+	if not bases[base_id]["virtual"]:
+		for slot in ["body", "arms", "legs", "feet"]:
+			var id := str(p.get(slot, ""))
+			if parts.has(id) and parts[id]["slot"] == slot and fits(base_id, parts[id]):
+				cover.append(id)
+	return cover
+
+
+static func _is_fitted(mesh_name, cover: Array) -> bool:
+	return not cover.is_empty() and not str(mesh_name).to_lower().contains("eye")
+
+
+static func _fit_key(file: String, mesh_name: String, cover: Array) -> String:
+	var sorted := cover.duplicate()
+	sorted.sort()
+	return file + "|" + mesh_name + "|" + ",".join(PackedStringArray(sorted))
+
+
+# The bodies this look needs that aren't fitted yet, for scene_warm.gd: key -> what
+# fit() works on in the background. Its files have been read. skeletons: base file -> its
+# skeleton, shared by the jobs (the caller frees them).
+static func fit_jobs(look: Dictionary, skeletons: Dictionary) -> Dictionary:
+	var out := {}
+	var base_id := str(look.get("base", ""))
+	if not has_base(base_id):
+		return out
+	var b: Dictionary = bases[base_id]
+	var cover := _cover(base_id, look.get("parts", {}))
+	for mesh_name in b["meshes"]:
+		var key := _fit_key(b["file"], mesh_name, cover)
+		if not _is_fitted(mesh_name, cover) or _fits.has(key):
+			continue
+		if _scene(b["anim"]) == null or _scene(b["file"]) == null or _entry(b["file"], mesh_name).is_empty():
+			continue
+		var sk_key: String = b["anim"] + "|" + b["file"]
+		if not skeletons.has(sk_key):
+			# The same rests as in build().
+			var from := _skeleton(_scene(b["anim"]))
+			var body := _skeleton(_scene(b["file"]))
+			if from == null or body == null:
+				continue
+			var sk := Skeleton3D.new()
+			for i in from.get_bone_count():
+				sk.add_bone(from.get_bone_name(i))
+			for i in from.get_bone_count():
+				var there := body.find_bone(from.get_bone_name(i))
+				sk.set_bone_parent(i, from.get_bone_parent(i))
+				sk.set_bone_rest(i, body.get_bone_rest(there) if there >= 0 else from.get_bone_rest(i))
+			sk.get_bone_global_rest(0)  # works them all out: from now on it is only read
+			skeletons[sk_key] = sk
+		out[key] = {"key": key, "sk": skeletons[sk_key], "base": _entry(b["file"], mesh_name), "clothes": _clothes(cover)}
+	return out
+
+
+static func _clothes(cover: Array) -> Array:
+	return cover.map(func(id): return _entry(parts[id]["file"], parts[id]["mesh"])).filter(func(e): return not e.is_empty())
+
+
 # The base's mesh pushed in where clothes lie over it. Clothes are made on one
 # body shape; a bulkier base (Superhero) would poke through them. Every body
 # point with a piece of clothing close above it (along its normal, from 4 cm
 # inside to 4 cm outside) goes DENT below that clothing. Points sharing a spot
 # move together, so the body doesn't crack. Kept per base mesh and clothing set.
 static func _fitted(sk: Skeleton3D, file: String, mesh_name: String, cover: Array) -> Mesh:
-	var sorted := cover.duplicate()
-	sorted.sort()
-	var key := file + "|" + mesh_name + "|" + ",".join(PackedStringArray(sorted))
+	var key := _fit_key(file, mesh_name, cover)
 	if _fits.has(key):
 		return _fits[key]
 	var base := _entry(file, mesh_name)
 	if base.is_empty():
 		return null
+	keep_fit(key, fit(sk, base, _clothes(cover)))
+	return _fits[key]
+
+
+static func keep_fit(key: String, mesh: Mesh) -> void:
+	if _fits.size() > 200:
+		_fits.clear()
+	_fits[key] = mesh
+
+
+# Also in the background (scene_warm.gd). base, clothes: from _entry.
+static func fit(sk: Skeleton3D, base: Dictionary, clothes: Array) -> Mesh:
 	# Clothing points in the skeleton's rest pose, in cells of CELL metres.
 	var cells := {}
 	var cpos := PackedVector3Array()
-	for id in cover:
-		var e := _entry(parts[id]["file"], parts[id]["mesh"])
-		if not e.is_empty():
-			cpos.append_array(_rest_points(e, sk)[0])
+	for e in clothes:
+		cpos.append_array(_rest_points(e, sk)[0])
 	for i in cpos.size():
 		var c := Vector3i((cpos[i] / CELL).floor())
 		if not cells.has(c):
@@ -699,9 +762,6 @@ static func _fitted(sk: Skeleton3D, file: String, mesh_name: String, cover: Arra
 		out.add_surface_from_arrays(mesh.surface_get_primitive_type(s), arr, [], {},
 			mesh.surface_get_format(s) & (Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS | (0xFFF << Mesh.ARRAY_FORMAT_CUSTOM_BASE)))
 		out.surface_set_material(s, mesh.surface_get_material(s))
-	if _fits.size() > 40:
-		_fits.clear()
-	_fits[key] = out
 	return out
 
 
@@ -746,8 +806,13 @@ static func _grow(b: Dictionary) -> float:
 
 
 static func _scene(path: String) -> Node3D:
-	if _scenes.has(path):
-		return _scenes[path]
+	if not _scenes.has(path):
+		keep_file(path, read_file(path))
+	return _scenes[path]
+
+
+# A character file as [scene or null, its GLTFState], also in the background (scene_warm.gd).
+static func read_file(path: String) -> Array:
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
 	var root = null
@@ -759,15 +824,24 @@ static func _scene(path: String) -> Node3D:
 		state = GLTFState.new()
 		ok = doc.append_from_file(path, state) == OK
 	if ok:
-		Models.limit_textures(state)
 		root = doc.generate_scene(state)
 	if root != null and not root is Node3D:
 		root.free()
 		root = null
-	if root == null:
+	return [root, state]
+
+
+static func keep_file(path: String, r: Array) -> void:
+	var root = r[0]
+	if _scenes.has(path):
+		if root != null:
+			root.free()  # read twice at the same time
+		return
+	if root != null:
+		Models.limit_textures(r[1])
+	else:
 		push_warning("Could not read character file " + path)
 	_scenes[path] = root
-	return root
 
 
 static func _skeleton(root: Node) -> Skeleton3D:

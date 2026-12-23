@@ -251,6 +251,10 @@ func work(ms := 5.0) -> void:
 			return
 
 
+func waiting() -> int:
+	return _todo.size()
+
+
 # The bands of a sheet where something changed (r: only there, by and by: work). Cheap where nothing is soft.
 func lay(s: Sheet, r = null) -> void:
 	var zones: Array = view.soft.filter(func(z): return absf(float(z["y"]) - s.y) <= SAME)
@@ -932,7 +936,7 @@ func _drop_hard() -> void:
 
 
 # The bands on the walls, once everything is built.
-func lay_walls() -> void:
+func lay_walls(sliced := false) -> void:
 	for n in _walls:
 		if is_instance_valid(n):
 			view._drop_node(n)
@@ -942,6 +946,11 @@ func lay_walls() -> void:
 	for j in find_joints():
 		if j["w"] > 0.0:
 			_lay_joint(j)
+			if sliced:
+				var gen: int = view._build_gen
+				await view._breathe()
+				if gen != view._build_gen:
+					return
 
 
 func _lay_joint(j: Dictionary) -> void:

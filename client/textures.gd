@@ -112,16 +112,35 @@ func get_texture(id: String, turns := 0) -> Texture2D:
 		if img == null:
 			return null
 		_images[id] = img
-	var turned := img
-	if turns != 0:
-		turned = img.duplicate()
-		for i in turns:
-			turned.rotate_90(CLOCKWISE)
-	if not turned.has_mipmaps():
-		turned = turned.duplicate()
-		turned.generate_mipmaps()
-	var tex := ImageTexture.create_from_image(turned)
-	_cache[key] = weakref(tex)
+	return keep(id, turns, img, turned(img, turns))
+
+
+# A picture turned by quarter turns, with mipmaps.
+static func turned(img: Image, turns: int) -> Image:
+	if turns == 0 and img.has_mipmaps():
+		return img
+	var out: Image = img.duplicate()
+	for i in turns:
+		out.rotate_90(CLOCKWISE)
+	if not out.has_mipmaps():
+		out.generate_mipmaps()
+	return out
+
+
+# The texture (or its depth map) if something shows it already, else null.
+func held(id: String, turns: int, normal := false) -> Texture2D:
+	var ref = _cache.get("%s|%d" % [normal_key(id) if normal else id, turns])
+	return ref.get_ref() if ref != null else null
+
+
+# Pictures that were read come in here, also from scene_warm.gd: img as it is, ready = turned().
+func keep(id: String, turns: int, img: Image, ready: Image) -> Texture2D:
+	var there := held(id, turns)
+	if there != null:
+		return there
+	_images[id] = img
+	var tex := ImageTexture.create_from_image(ready)
+	_cache["%s|%d" % [id, turns]] = weakref(tex)
 	return tex
 
 
@@ -139,37 +158,43 @@ func _download(id: String) -> void:
 	loading[id] = true
 	var key := "files/" + FOLDER + "/" + file
 	var use := func():
-		loading.erase(id)
+		# Read in the background: a big picture would stop the game for a moment.
 		var local: String = ac.local_path(key)
-		var body := PackedByteArray()
-		if local != "" and FileAccess.file_exists(local):
-			body = FileAccess.get_file_as_bytes(local)
-		var img: Image = null
-		if not body.is_empty():
-			img = Image.new()
-			var ext := file.get_extension().to_lower()
-			var err := ERR_FILE_UNRECOGNIZED
-			if ext == "png":
-				err = img.load_png_from_buffer(body)
-			elif ext == "jpg" or ext == "jpeg":
-				err = img.load_jpg_from_buffer(body)
-			elif ext == "webp":
-				err = img.load_webp_from_buffer(body)
-			if err != OK or img.is_empty():
-				img = null
-		if img == null:
-			failed[id] = true
-			push_warning("Could not load texture %s" % file)
-			return
-		var side := maxi(img.get_width(), img.get_height())
-		if side > MAX_SIDE:
-			var k := float(MAX_SIDE) / side
-			img.resize(maxi(1, int(img.get_width() * k)), maxi(1, int(img.get_height() * k)))
-		img.convert(Image.FORMAT_RGBA8)
-		_images[id] = img
-		texture_loaded.emit(id)
+		var task := [-1]
+		var here := func(img: Image):
+			WorkerThreadPool.wait_for_task_completion(task[0])
+			loading.erase(id)
+			if img == null:
+				failed[id] = true
+				push_warning("Could not load texture %s" % file)
+				return
+			_images[id] = img
+			texture_loaded.emit(id)
+		task[0] = WorkerThreadPool.add_task(func(): here.call_deferred(_read_own(local)))
 	if not ac.ensure([key], use):
 		use.call()
+
+
+# A picture file the host put in Foundry's folder, or null.
+static func _read_own(path: String) -> Image:
+	if path == "" or not FileAccess.file_exists(path):
+		return null
+	var body := FileAccess.get_file_as_bytes(path)
+	var img := Image.new()
+	var err := ERR_FILE_UNRECOGNIZED
+	match path.get_extension().to_lower():
+		"png": err = img.load_png_from_buffer(body)
+		"jpg", "jpeg": err = img.load_jpg_from_buffer(body)
+		"webp": err = img.load_webp_from_buffer(body)
+	if err != OK or img.is_empty():
+		return null
+	var side := maxi(img.get_width(), img.get_height())
+	if side > MAX_SIDE:
+		var k := float(MAX_SIDE) / side
+		img.resize(maxi(1, int(img.get_width() * k)), maxi(1, int(img.get_height() * k)))
+	img.convert(Image.FORMAT_RGBA8)
+	img.generate_mipmaps()
+	return img
 
 
 # A library texture missing here: the asset cache downloads it from Foundry.
@@ -365,6 +390,18 @@ static func normal_map(id: String, turns := 0) -> Texture2D:
 	var held = _cache.get("%s|%d" % [key, turns])
 	if held != null and held.get_ref() != null:
 		return held.get_ref()
+	var img := normal_image(id, turns)
+	return keep_normal(id, turns, img) if img != null else null
+
+
+static func keep_normal(id: String, turns: int, img: Image) -> Texture2D:
+	var tex := ImageTexture.create_from_image(img)
+	_cache["%s|%d" % [normal_key(id), turns]] = weakref(tex)
+	return tex
+
+
+static func normal_image(id: String, turns: int) -> Image:
+	var key := normal_key(id)
 	var path: String = (library_roots()[LIBRARIES.find(key.get_slice("/", 0))] as String).path_join(key.substr(key.find("/") + 1))
 	var img := Image.load_from_file(path) if FileAccess.file_exists(path) else null
 	if img == null or img.is_empty():
@@ -391,9 +428,7 @@ static func normal_map(id: String, turns := 0) -> Texture2D:
 			d[i + 1] = y
 		img = Image.create_from_data(img.get_width(), img.get_height(), false, Image.FORMAT_RGB8, d)
 	img.generate_mipmaps(true)
-	var tex := ImageTexture.create_from_image(img)
-	_cache["%s|%d" % [key, turns]] = weakref(tex)
-	return tex
+	return img
 
 
 # Library textures to offer in lists (not hidden), sorted by category, then name.

@@ -38,6 +38,7 @@ const ModelLoader := preload("res://models.gd")
 const Parts := preload("res://character_parts.gd")
 const Eyes := preload("res://eyes.gd")
 const BotRunner := preload("res://bot_runner.gd")
+const SceneWarm := preload("res://scene_warm.gd")
 const GraveRunner := preload("res://grave_runner.gd")
 const InputActions := preload("res://input_actions.gd")
 const Settings := preload("res://settings.gd")
@@ -178,7 +179,7 @@ const BODY_AIM := 0.45             # and how straight at it, beside something el
 const MAKING_ONLY := ["system", "making", "joined", "char-options", "char-owned", "char-rolled", "error", "load-scene", "asset-ready"]
 const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
-	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]
+	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level"]
 var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
 var load_step := ""
 var load_id := 0                   # every load, and every new try, gets a new number: older ones stop
@@ -194,6 +195,7 @@ var load_saved = null              # this scene's copy on this computer, if any
 var load_accept := {}              # files the player chose to go on without
 var load_quit := false             # the window was closed while the scene was being built
 var held: Array = []               # LOAD_HOLD messages that came meanwhile
+var load_looks: Array = []          # looks of creatures that came while the characters are placed
 var held_positions = null          # the newest "positions" message
 var dl_stats := {}                 # the last assets.stats()
 var load_layer: CanvasLayer
@@ -1486,9 +1488,12 @@ func _on_module_message(msg: Dictionary) -> void:
 				if bool(msg.get("changed", false)):
 					dm.stats_changed()
 		"enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result",\
-				"texture-list", "asset-saved", "music-list", "music-changed", "music-added":
+				"texture-list", "asset-saved", "asset-failed", "music-list", "music-changed", "music-added", "music-made":
 			if str(msg.get("kind", "")) == "picture":
-				pictures.uploader.on_saved(msg)
+				if msg["type"] == "asset-failed":
+					pictures.uploader.on_failed(msg)
+				else:
+					pictures.uploader.on_saved(msg)
 			elif is_dm and str(msg.get("for", "")) == "sheet":
 				sheet.edit.on_found(msg)
 			elif is_dm:
@@ -1544,7 +1549,9 @@ func _on_module_message(msg: Dictionary) -> void:
 		"asset-ready":
 			assets.on_ready(msg)
 		"enemy-looks":
-			if joined:
+			if joined and load_step == "last" and msg.get("list") is Array:
+				load_looks.append_array(msg["list"])  # read in the background first (_load_finish)
+			elif joined:
 				_on_enemy_looks(msg.get("list", []))
 		"looks":
 			if msg.has("who"):
@@ -1558,7 +1565,21 @@ func _on_module_message(msg: Dictionary) -> void:
 			# Music and ambience: all that plays now (rules-bot/music.js).
 			if joined and msg.get("list") is Array:
 				mix_player.set_list(msg["list"], msg["out"] if msg.get("out") is Dictionary else {})
-				sounds.fetch(str(msg.get("soon", "")))
+				for next in msg["soon"] if msg.get("soon") is Array else []:
+					sounds.fetch(str(next))
+		"hush":
+			# Stop all: the sounds placed in scenes and the rain are silent too, until it is taken back.
+			if joined:
+				view.fx.hushed = bool(msg.get("on", false))
+				if bool(msg.get("cut", false)):
+					sounds.stop_all()
+				if is_dm:
+					dm.mixer.on_message(msg)
+		"sound-level":
+			var i := int(msg.get("i", -1))
+			if joined and not (is_dm and not possessing) and i >= 0 and i < view.sounds.size() and view.sounds[i]["s"] == str(msg.get("s", "")):
+				view.sounds[i]["v"] = maxf(0.0, float(msg.get("v", 0.0)))
+				view.fx.dirty = true
 		"trigger-sound":
 			if joined:
 				sounds.play(str(msg.get("sound", "")))
@@ -1664,10 +1685,8 @@ func _on_module_message(msg: Dictionary) -> void:
 			if is_dm:
 				sheet.edit.on_error(text)
 				dm.show_error(text)
-				dm.uploader.on_error()
 			if joined:
 				models.on_error()
-				pictures.on_error(text)
 				if is_dm and look_editor.is_open():
 					look_editor.set_status(text)
 			if joined and _playing():
@@ -1694,7 +1713,8 @@ func _on_module_message(msg: Dictionary) -> void:
 #
 # The once-a-second "positions" message only adds and removes players, and
 # corrects anyone who moved without a path (for example a token moved in Foundry).
-func _update_others(players: Array) -> void:
+# all: whoever isn't in the list has gone.
+func _update_others(players: Array, all := true) -> void:
 	var seen := {}
 	var now := Time.get_ticks_msec() / 1000.0
 	for p in players:
@@ -1742,7 +1762,7 @@ func _update_others(players: Array) -> void:
 		others[id]["name"] = str(p.get("name", ""))
 		_label_player(id)
 		view.fx.set_carried("p:" + id, others[id]["node"], plt)
-	for id in others.keys():
+	for id in others.keys() if all else []:
 		if not seen.has(id):
 			view.fx.set_carried("p:" + id, null, null)
 			last_looks[others[id]["name"]] = looks.get(id, {})
@@ -2412,6 +2432,7 @@ func _load_begin(scene_name: String) -> void:
 	view.quiet_load = true
 	load_title.text = "Loading" if scene_name == "" else "Loading: " + scene_name
 	load_layer.visible = true
+	get_viewport().disable_3d = true  # nobody sees the half-built scene: not drawing it keeps the picture smooth
 	runner.begin()
 	_load_at("", "")
 
@@ -2624,12 +2645,22 @@ func _load_finish(id: int) -> void:
 		await get_tree().process_frame
 		if id != load_id:
 			return
-	_place_held()
+	await _place_by_and_by(id)
+	if id != load_id:
+		return
 	load_moved = Time.get_ticks_msec()
 	await get_tree().process_frame
-	while id == load_id and _looks_waiting() and Time.get_ticks_msec() - load_moved < LOAD_STALL * 1000.0:
+	while id == load_id and (_looks_waiting() or not load_looks.is_empty()) and Time.get_ticks_msec() - load_moved < LOAD_STALL * 1000.0:
 		await get_tree().process_frame
+		if not load_looks.is_empty():
+			var list := load_looks
+			load_looks = []
+			await _read_looks(id, list.map(func(e): return _with_art(e["look"], str(e.get("art", ""))) if e is Dictionary and e.get("look") is Dictionary else {}), [])
+			for e in list:
+				_on_enemy_looks([e])
+				await get_tree().process_frame
 	if id == load_id:
+		get_viewport().disable_3d = false  # its first picture takes longest: still behind the loading screen
 		await get_tree().create_timer(0.15).timeout  # the lights settle (scene_fx.gd)
 	if id != load_id:
 		return
@@ -2646,6 +2677,61 @@ func _place_held() -> void:
 	if _held_fits():
 		_place_characters(held_positions)
 	held_positions = null
+
+
+# The first time, one after the other: what they are made of is read in the background and
+# nobody holds up the picture. Then the newest list counts (_place_held).
+func _place_by_and_by(id: int) -> void:
+	if _held_fits():
+		var players: Array = held_positions["players"] if held_positions.get("players") is Array else []
+		var creatures: Array = (held_positions["enemies"] if held_positions.get("enemies") is Array else []) + (bodies.get(_scene_here(), {}) as Dictionary).values()
+		var list := []
+		var paths := []
+		for p in players:
+			if p is Dictionary:
+				var look: Dictionary = looks.get(str(p.get("userId", "")), {})
+				list.append(look if not look.is_empty() else Avatar.default_look(str(p.get("name", ""))))
+		for e in creatures:
+			if e is Dictionary:
+				var who := str(e.get("id", ""))
+				var path := Avatar.model_for_enemy(str(e.get("type", "")), str(e.get("model", "")))
+				if enemy_looks.has(who):
+					list.append(enemy_looks[who]["look"])
+				if e.get("body"):
+					var look: Dictionary = last_looks.get(str(e.get("name", "")), {})
+					list.append(look if not look.is_empty() else Avatar.default_look(str(e.get("name", ""))))
+				elif path.begins_with("res://"):
+					paths.append(path)
+				elif path != "flat":
+					list.append({"obj": path})
+		await _read_looks(id, list, paths)
+		var t := Time.get_ticks_usec()
+		for one in players.map(func(p): return [_update_others, p]) + creatures.map(func(e): return [_update_enemies, e]):
+			if id != load_id:
+				return
+			one[0].call([one[1]], false)
+			if Time.get_ticks_usec() - t > 4000:
+				await get_tree().process_frame
+				t = Time.get_ticks_usec()
+	if id == load_id:
+		_place_held()
+
+
+var _warm_looks: SceneWarm = null   # keeps what it read until the characters stand there
+
+
+# Downloads what these looks lack and reads it in the background.
+func _read_looks(id: int, list: Array, paths: Array) -> void:
+	for look in list:
+		var need: Array = assets.missing(assets.look_files(look))
+		if not need.is_empty():
+			assets.want_look(need)
+	var since := Time.get_ticks_msec()
+	while id == load_id and not assets._look_wait.is_empty() and Time.get_ticks_msec() - since < LOAD_STALL * 1000.0:
+		await get_tree().process_frame
+	if id == load_id:
+		_warm_looks = SceneWarm.new(view)
+		await _warm_looks.characters(list, paths)
 
 
 # Only those of the scene on this screen. The bot sends each scene's own list; a
@@ -2704,7 +2790,12 @@ func _load_cancel() -> void:
 	held_positions = null
 	view.quiet_load = false
 	load_layer.visible = false
+	get_viewport().disable_3d = false
 	runner.end()
+	_warm_looks = null
+	var late := load_looks
+	load_looks = []
+	_on_enemy_looks(late)
 
 
 # Just joined: make sure we stand inside the level. The bot sends the exact spot
@@ -2799,7 +2890,7 @@ func _write_cached_scene(scene_name: String, version: String, data: Dictionary) 
 
 # The DM places enemies; the rules bot keeps them as tokens in Foundry and sends
 # them with "positions" once a second (and right after the DM changes them).
-func _update_enemies(list: Array) -> void:
+func _update_enemies(list: Array, all := true) -> void:
 	var seen := {}
 	for e in list:
 		if not e is Dictionary:
@@ -2877,7 +2968,7 @@ func _update_enemies(list: Array) -> void:
 		view.fx.set_carried("e:" + id, en["node"], e.get("lt"))
 		if possessing and id == possess_id:
 			view.fx.set_carried("me", token, e.get("lt"))
-	for id in enemies.keys():
+	for id in enemies.keys() if all else []:
 		if not seen.has(id):
 			if npc_edit.has(id):
 				npc_edit.erase(id)

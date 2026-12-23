@@ -645,6 +645,18 @@ async function listTextures() {
   }
 }
 
+// The sound files the GM sent from this game: their paths in Foundry's data folder.
+async function listSounds() {
+  const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+  try {
+    const r = await FP.browse("data", "foundry3d-sounds");
+    return (r?.files || []).map((f) => "foundry3d-sounds/" + decodeURIComponent(String(f).split("/").pop()))
+      .filter((n) => /\.(ogg|mp3|wav)$/i.test(n)).sort((a, b) => a.localeCompare(b));
+  } catch {
+    return []; // no folder yet
+  }
+}
+
 // Imported character models: rigged GLB files in Foundry's data folder under
 // foundry3d-models/<id>.glb (shared by all worlds; the id is the file's hash, so
 // the same file is never stored twice).
@@ -702,13 +714,21 @@ async function saveAsset({ folder, name, base64, mime }) {
   if (!/^foundry3d-(textures|sounds|pictures\/[A-Za-z0-9]{1,32})$/.test(folder)) throw new Error("Bad folder.");
   if (!/^[\w .()-]{1,80}\.(png|jpe?g|webp|ogg|mp3|wav)$/i.test(name) || name.includes("..")) throw new Error("Bad file name.");
   const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+  let there = [];
   try {
-    await FP.browse("data", folder);
+    there = ((await FP.browse("data", folder))?.files || []).map((f) => decodeURIComponent(String(f).split("/").pop()).toLowerCase());
   } catch {
     if (folder.includes("/")) await FP.createDirectory("data", folder.split("/")[0]).catch(() => {});
     await FP.createDirectory("data", folder).catch(() => {});
   }
   const bin = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  // Another sound of the same name stays: this one gets a number. The same one isn't stored twice.
+  for (let n = 2, plain = name; folder === "foundry3d-sounds" && there.includes(name.toLowerCase()); n++) {
+    const old = await fetch(foundry.utils.getRoute(folder + "/" + encodeURIComponent(name)), { cache: "no-store" }).then((a) => (a.ok ? a.arrayBuffer() : null)).catch(() => null);
+    const was = old && new Uint8Array(old);
+    if (was && was.length === bin.length && was.every((b, i) => b === bin[i])) return folder + "/" + name;
+    name = plain.replace(/(\.\w+)$/, `-${n}$1`);
+  }
   const file = new File([bin], name, { type: mime });
   const r = await FP.upload("data", folder, file, {}, { notify: false });
   if (!r?.path) throw new Error("Foundry refused to save the file" + (r?.message ? ": " + r.message : "."));
@@ -2394,6 +2414,7 @@ module.exports = {
   userInfo,
   listScenes,
   listTextures,
+  listSounds,
   saveModel,
   getMacros,
   setMacros,
