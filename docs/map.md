@@ -26,6 +26,8 @@ there. "Target" notes below say where a job moves a part.
   the launch screen, the GM top bar and the Game menu; and the Game menu
   (Esc) for the player and the GM in Play as. `client/sounds.gd` makes the
   Music, Ambience ("Ambient") and Effects audio buses its volumes set, and loads sound files.
+- `client/terrain_sheet.gd`: draws the terrain and the ground areas on it in chunks;
+  `client/terrain.gd` holds the heights, `scene_view.gd` "Terrain" ties both to the scene.
 - `client/mix_player.gd`: plays the music and ambience everybody hears, with its fades.
 
 ## Player

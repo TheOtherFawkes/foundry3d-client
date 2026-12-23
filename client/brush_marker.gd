@@ -157,7 +157,7 @@ func _process(_delta: float) -> void:
 		return
 	var b = dm.builder
 	var key := [mouse, dm.camera.global_transform, dm.tool, dm.brush_spin.value, dm._scope(), dm._floor_mode(), dm.scatter_check.button_pressed,
-			b.terrain_radius.value, b.roof_mode.selected, view.edit_level, _gen(), dm.terrain_dirty, view.terrain != null]
+			b.terrain_radius.value, b.roof_mode.selected, view.edit_level, _gen(), view.terrain_rev, view.terrain != null]
 	if key == _key and not (dm.tool == "terrain" and dm.painting != 0):
 		return
 	_key = key
@@ -519,10 +519,12 @@ func _lay(mi: MeshInstance3D, f: Dictionary) -> void:
 		var nx := clampi(ceili(rect.size.x / 0.25) + 1, 2, HEIGHTS)
 		var nz := clampi(ceili(rect.size.y / 0.25) + 1, 2, HEIGHTS)
 		var im := Image.create_empty(nx, nz, false, Image.FORMAT_RH)
+		var houses: bool = view._terrain_shapes().any(func(sh): return view._shape_box(sh).intersects(rect))
 		for j in nz:
 			for i in nx:
 				# Texel middles: the shader reads between them.
-				var h: float = view.terrain_y(rect.position + rect.size * Vector2((i + 0.5) / nx, (j + 0.5) / nz))
+				var at := rect.position + rect.size * Vector2((i + 0.5) / nx, (j + 0.5) / nz)
+				var h: float = view.terrain_y(at) if houses or not view.terrain.contains(at) else view.terrain.height_at(at.x, at.y)
 				low = minf(low, h)
 				high = maxf(high, h)
 				im.set_pixel(i, j, Color(h, 0, 0))

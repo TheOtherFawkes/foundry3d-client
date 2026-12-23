@@ -28,7 +28,6 @@ const CAM_TURN_STEP := PI / 4.0  # Q / E turn the camera 45 degrees
 const CAM_GLIDE_TIME := 0.2    # seconds a Q / E turn takes
 const FRAME_GLIDE_TIME := 0.25 # seconds F (frame) and Home (reset view) take
 const CLICK_SLOP := 5.0        # pixels a right click may move and still give orders
-const TERRAIN_REDRAW := 0.15   # seconds between terrain redraws while shaping
 const TERRAIN_MARGIN_M := 15.0 # metres of new terrain around the scene
 # The File menu: [id, label, key action ("" = none), tooltip]. Labels show the key from the registry.
 const FILE_ITEMS := [
@@ -342,8 +341,8 @@ var many_box: VBoxContainer    # ... settings of several creatures at once
 var brush_spin: SpinBox        # brush size in squares
 var scatter_check: CheckBox    # Object tool scatters plants and things at random
 var scatter_last := Vector3(INF, 0, INF)
-var terrain_dirty := false     # the terrain changed since it was last redrawn
-var terrain_timer := 0.0       # until the next redraw while shaping
+var terrain_held := 0.0        # seconds of shaping since the last change
+var terrain_rest := 0.0        # until the next one: a very large brush leaves time for the rest
 var link                       # set by main: foundry_link (paces file uploads)
 var stickers_ui                # dm_stickers.gd: the Stickers tool
 var uploader                   # asset_upload.gd: textures and sounds from this computer
@@ -2877,7 +2876,8 @@ func _scene_diff(a: Dictionary, b: Dictionary) -> Dictionary:
 			out[k] = {"set": b[k]}
 		elif not (a[k] is Array and b[k] is Array):
 			if JSON.stringify(a[k]) != JSON.stringify(b[k]):
-				out[k] = {"set": b[k]}
+				var part: Dictionary = SceneView.Terrain.difference(a[k], b[k]) if k == "terrain" else {}
+				out[k] = part if not part.is_empty() else {"set": b[k]}
 		else:
 			var x: Array = a[k]
 			var y: Array = b[k]
@@ -3501,14 +3501,18 @@ func _terrain_stroke(delta: float) -> void:
 	if view.terrain == null:
 		view.ensure_terrain(Vector2(p.x, p.z), TERRAIN_MARGIN_M / Models.SQUARE)
 		_status("Made terrain under the scene. Hold left to raise, right to lower.")
-	var amount: float = builder.terrain_strength.value / Models.SQUARE * delta * (1.0 if painting == 1 else -1.0)
+		return
+	terrain_held = minf(terrain_held + delta, 0.25)
+	terrain_rest -= delta
+	if terrain_rest > 0.0:
+		return
+	var start := Time.get_ticks_usec()
+	var amount: float = builder.terrain_strength.value / Models.SQUARE * terrain_held * (1.0 if painting == 1 else -1.0)
+	terrain_held = 0.0
 	if view.terrain.brush(Vector2(p.x, p.z), builder.terrain_radius.value / Models.SQUARE, amount):
-		terrain_dirty = true
-	terrain_timer -= delta
-	if terrain_dirty and terrain_timer <= 0.0:
 		view.rebuild_terrain()
-		terrain_dirty = false
-		terrain_timer = TERRAIN_REDRAW
+	var took := (Time.get_ticks_usec() - start) / 1000000.0
+	terrain_rest = took if took > 0.01 else 0.0
 
 
 func _cell_of(p: Vector3) -> Vector2i:
@@ -3808,7 +3812,7 @@ func _process(delta: float) -> void:
 			show_pending = ""
 			_fail_dialog("Show failed", "Couldn't show scene '%s' to the players. The rules bot didn't answer; check that it is running and connected to Foundry." % n)
 	dirty_timer -= delta
-	if dirty_timer <= 0.0:
+	if dirty_timer <= 0.0 and not (painting != 0 and tool == "terrain"):  # (nothing is sent during a stroke)
 		dirty_timer = DIRTY_CHECK
 		_check_unsaved()
 		_live_push()
@@ -6705,9 +6709,8 @@ func _show_sheet() -> void:
 # A mouse button let go (or found released): ends painting, an object drag, or
 # a "Fill empty ground" box.
 func _end_drag(screen: Vector2) -> void:
-	if terrain_dirty:
-		view.rebuild_terrain()
-		terrain_dirty = false
+	terrain_held = 0.0
+	terrain_rest = 0.0
 	if painting != 0 and tool == "floor" and _floor_mode() == 2 and box_from != null:
 		var p = _ground_point(screen)
 		if p != null:
@@ -6980,8 +6983,17 @@ func undo_step(redo: bool) -> void:
 		to.append(snap)
 		_status(("Redone: " if redo else "Undone: ") + str(snap["label"]) + ".")
 		return
+	var ground := _only_ground(cur, snap)
 	cur["label"] = snap.get("label", "Change scene")  # the step keeps its name on the other stack
 	to.append(cur)
+	if ground:
+		view.set_terrain(snap["scene"].get("terrain"))
+		view.apply_stickers(cur["scene"], snap["scene"])
+		var now := _snapshot()
+		var now_text := JSON.stringify(now)
+		if now_text == JSON.stringify({"scene": snap["scene"], "logic": snap["logic"]}):
+			_undo_done(redo, snap, now, now_text)
+			return
 	var level := view.edit_level
 	var keep := _inspect_keep()
 	builder.clear_selection()
@@ -6995,8 +7007,33 @@ func undo_step(redo: bool) -> void:
 	fx_panel.sync()
 	mixer.sync_scene()
 	_redraw_logic()
-	undo_last = _snapshot()
-	undo_last_json = JSON.stringify(undo_last)
+	var after := _snapshot()
+	_undo_done(redo, snap, after, JSON.stringify(after))
+
+
+# True when two snapshots differ in the terrain only, and in what rises and falls with
+# it (stickers, things attached to objects): then the rest of the scene can stay.
+func _only_ground(a: Dictionary, b: Dictionary) -> bool:
+	if a["logic"] != b["logic"] or a["scene"].get("terrain") == b["scene"].get("terrain"):
+		return false
+	for k in a["scene"].keys() + b["scene"].keys():
+		if k in ["terrain", "stickers"]:
+			continue
+		var x = a["scene"].get(k)
+		var y = b["scene"].get(k)
+		if k == "props" and x is Array and y is Array and x.size() == y.size():
+			for i in x.size():
+				if x[i] != y[i] and not (x[i].size() > 15 and int(x[i][15]) > 0):
+					return false
+		elif x != y:
+			return false
+	return true
+
+
+func _undo_done(redo: bool, snap: Dictionary, now: Dictionary, text: String) -> void:
+	undo_last = now
+	undo_last_json = text
+	dirty_timer = 0.0
 	_status(("Redone: " if redo else "Undone: ") + str(snap.get("label", "Change scene")) + ". %d more step%s to undo." % [undo_stack.size(), "" if undo_stack.size() == 1 else "s"])
 
 

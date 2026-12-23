@@ -176,11 +176,17 @@ func repaint(s: Dictionary) -> void:
 
 
 # The building or the ground changed: what lies on it is cut again.
-func surfaces_moved(ground := false) -> void:
+# ground: the terrain, only within `area` if given.
+func surfaces_moved(ground := false, area = null) -> void:
 	_index_ok = false
 	_index = {}
 	surfaces_changed = true
 	for s in view.stickers:
+		if area != null:
+			var b: AABB = s.get("box", AABB())
+			if not (area as Rect2).grow(0.5 * Vector2(s["w"], s["h"]).length()).has_point(Vector2(s["p"].x, s["p"].z)) \
+					and not (area as Rect2).intersects(Rect2(b.position.x, b.position.z, b.size.x, b.size.z)):
+				continue
 		if int(s["u"]) == 0 or s["o"]:
 			s["stale"] = true
 			if ground and hold.is_valid() and s.get("ground", false):
@@ -192,8 +198,9 @@ func _fall(s: Dictionary) -> void:
 	s.erase("fall")
 	var p: Vector3 = s["p"]
 	var best = null
-	for mi in view._terrain_nodes:
-		if not mi is MeshInstance3D or mi.mesh == null:
+	for e in _near(AABB(Vector3(p.x - 0.01, -1.0e6, p.z - 0.01), Vector3(0.02, 2.0e6, 0.02))):
+		var mi: MeshInstance3D = e["mi"]
+		if not mi.has_meta("terrain"):
 			continue
 		var tm: TriangleMesh = view._tri_mesh(mi.mesh)
 		if tm == null:
@@ -912,7 +919,7 @@ func cut(s: Dictionary) -> Dictionary:
 				g["v"].append(xf * (q[0] as Vector3))
 				g["n"].append((nb * (q[1] as Vector3)).normalized())
 				g["uv"].append(Vector2(q[2].x / w + 0.5, q[2].y / h + 0.5))
-	return {"groups": groups, "over": over.keys(), "ground": (tris[start[0]][8]["mi"] in view._terrain_nodes) and n.y > 0.3}
+	return {"groups": groups, "over": over.keys(), "ground": (tris[start[0]][8]["mi"] as Node).has_meta("terrain") and n.y > 0.3}
 
 
 # True when the surface a sticker lies on is still there.

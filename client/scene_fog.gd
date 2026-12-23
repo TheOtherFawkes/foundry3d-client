@@ -330,7 +330,14 @@ func _update_upright(cam: Camera3D, reach: float, q: int, delta: float) -> void:
 
 # ---------------- Which floors there are ----------------
 
-# Notices changed floors, rooms and terrain; waits until they stay the same for a moment.
+# The terrain was shaped there: its tiles are made again.
+func ground_changed(area: Rect2) -> void:
+	for k in _tiles:
+		if Rect2(Vector2(k) * TILE, Vector2(TILE, TILE)).intersects(area):
+			_tiles[k]["gen"] = -1
+
+
+# Notices changed floors and rooms; waits until they stay the same for a moment.
 func _look(q: int) -> void:
 	var v = fx.view
 	for t in _tiles.values():
@@ -339,8 +346,7 @@ func _look(q: int) -> void:
 	if v.scene_loading:
 		return
 	var f: Dictionary = v.fog
-	var ground = v._terrain_nodes[0] if not v._terrain_nodes.is_empty() else null
-	var sig := hash([v._build_gen, v.roofs.keys(), ground.get_instance_id() if is_instance_valid(ground) else 0,
+	var sig := hash([v._build_gen, v.roofs.keys(), v.cutting_gen,
 			_sheets(q), f["in"], f["out"], f.get("lo"), f.get("hi")])
 	if sig != _new_sig:
 		_new_sig = sig

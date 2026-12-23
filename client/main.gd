@@ -2103,6 +2103,8 @@ func _on_scene_patch(msg: Dictionary) -> void:
 			next[k] = p["set"]
 		elif p.has("del"):
 			next.erase(k)
+		elif p.has("part"):
+			next[k] = SceneView.Terrain.patched(next[k], p)
 		else:
 			var list: Array = next[k] if next.get(k) is Array else []
 			var at := int(p.get("at", 0))

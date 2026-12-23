@@ -3,8 +3,10 @@ extends RefCounted
 #   {"origin": [x, z], "cell": squares between samples, "w": samples along x,
 #    "h": samples along z, "heights": base64 of a PackedFloat32Array, w * h, x fastest}
 # Heights are squares above or below level 0. Scenes without the key have no
-# terrain and stay flat. Drawn as two triangles per cell with smooth normals;
-# height_at samples bilinearly. Buildings standing on it cut it away inside them.
+# terrain and stay flat. Drawn as two triangles per cell with smooth normals
+# (terrain_sheet.gd); height_at samples bilinearly. Buildings standing on it cut it
+# away inside them. Whatever changes heights says where (_changed), so that only
+# that part is drawn anew.
 
 const Areas := preload("res://areas.gd")
 const MAX_SAMPLES := 512        # per side
@@ -17,7 +19,11 @@ var h := 0
 var heights := PackedFloat32Array()
 var top := 0.0                  # the highest sample (0 if all are lower)
 var bottom := 0.0               # the lowest sample (0 if all are higher)
-var _normals := PackedVector3Array()  # per sample, made when first needed
+var _normals := PackedVector3Array()  # per sample, made when first needed (zero = not yet)
+var _dirty := Rect2i()          # samples changed since take_dirty()
+var _ranges := PackedVector2Array()  # lowest and highest of every BLOCK x BLOCK samples
+var _text := ""                 # the heights as saved, "" = not made yet
+const BLOCK := 32
 
 
 # A flat terrain covering r.
@@ -59,7 +65,95 @@ func load_dict(d: Dictionary) -> bool:
 
 func to_data() -> Dictionary:
 	return {"origin": [snappedf(origin.x, 0.01), snappedf(origin.y, 0.01)], "cell": cell, "w": w, "h": h,
-		"heights": Marshalls.raw_to_base64(heights.to_byte_array())}
+		"heights": _saved()}
+
+
+func _saved() -> String:
+	if _text == "":
+		_text = Marshalls.raw_to_base64(heights.to_byte_array())
+	return _text
+
+
+# True when o's samples lie in the same places.
+func same_grid(o) -> bool:
+	return w == o.w and h == o.h and cell == o.cell and origin.is_equal_approx(o.origin)
+
+
+# Takes o's heights (same grid). Only the rows and columns that differ count as changed.
+func take_heights(o) -> void:
+	var r := _differing(heights, o.heights, w, h)
+	if r.has_area():
+		heights = o.heights.duplicate()
+		_changed(r)
+
+
+# The smallest box of samples outside which both are the same.
+static func _differing(all_a: PackedFloat32Array, all_b: PackedFloat32Array, w: int, h: int) -> Rect2i:
+	var r := Rect2i()
+	for j in h:
+		var a := all_a.slice(j * w, j * w + w)
+		var b := all_b.slice(j * w, j * w + w)
+		if a == b:
+			continue
+		var i0 := 0
+		while a[i0] == b[i0]:
+			i0 += 1
+		var i1 := w - 1
+		while a[i1] == b[i1]:
+			i1 -= 1
+		var row := Rect2i(i0, j, i1 - i0 + 1, 1)
+		r = r.merge(row) if r.has_area() else row
+	return r
+
+
+# Scene patches (dm_mode.gd _scene_diff, rules-bot/bot.js): what makes terrain a into b,
+# as {part: [first sample along x, along z, how many along x, along z], heights: base64
+# of just those}, or {} when they aren't the same samples or nearly all of them changed.
+static func difference(a: Dictionary, b: Dictionary) -> Dictionary:
+	if not (a.get("heights") is String and b.get("heights") is String and a.get("origin") == b.get("origin") \
+			and _num(a.get("w")) and _num(a.get("h")) and a["w"] == b.get("w") and a["h"] == b.get("h") and a.get("cell") == b.get("cell")):
+		return {}
+	var w := int(a["w"])
+	var h := int(a["h"])
+	var x := Marshalls.base64_to_raw(a["heights"]).to_float32_array()
+	var y := Marshalls.base64_to_raw(b["heights"]).to_float32_array()
+	if x.size() != w * h or y.size() != w * h:
+		return {}
+	var r := _differing(x, y, w, h)
+	if not r.has_area() or r.get_area() * 2 > w * h:
+		return {}
+	var part := PackedFloat32Array()
+	for j in range(r.position.y, r.end.y):
+		part.append_array(y.slice(j * w + r.position.x, j * w + r.end.x))
+	return {"part": [r.position.x, r.position.y, r.size.x, r.size.y], "heights": Marshalls.raw_to_base64(part.to_byte_array())}
+
+
+# Terrain a with the patch p (see difference) in it.
+static func patched(a: Dictionary, p: Dictionary) -> Dictionary:
+	var out := a.duplicate()
+	var w := int(a["w"])
+	var all := Marshalls.base64_to_raw(a["heights"]).to_float32_array()
+	var part := Marshalls.base64_to_raw(p["heights"]).to_float32_array()
+	var r := Rect2i(int(p["part"][0]), int(p["part"][1]), int(p["part"][2]), int(p["part"][3]))
+	if part.size() != r.get_area() or not Rect2i(0, 0, w, int(a["h"])).encloses(r):
+		return a
+	for j in r.size.y:
+		for i in r.size.x:
+			all[(r.position.y + j) * w + r.position.x + i] = part[j * r.size.x + i]
+	out["heights"] = Marshalls.raw_to_base64(all.to_byte_array())
+	return out
+
+
+# The samples changed since the last call.
+func take_dirty() -> Rect2i:
+	var r := _dirty
+	_dirty = Rect2i()
+	return r
+
+
+# The ground whose shape the samples in r have a say in.
+func area_of(r: Rect2i) -> Rect2:
+	return Rect2(origin + Vector2(r.position - Vector2i.ONE) * cell, Vector2(r.size + Vector2i.ONE) * cell)
 
 
 func contains(p: Vector2) -> bool:
@@ -79,16 +173,27 @@ func height_at(x: float, z: float) -> float:
 
 # The smooth surface normal at (x, z): sample normals blended bilinearly.
 func normal_at(x: float, z: float) -> Vector3:
-	_ensure_normals()
 	var fx := clampf((x - origin.x) / cell, 0.0, w - 1.0)
 	var fz := clampf((z - origin.y) / cell, 0.0, h - 1.0)
 	var i := mini(floori(fx), w - 2)
 	var j := mini(floori(fz), h - 2)
 	var u := fx - i
 	var v := fz - j
-	var a := _normals[j * w + i].lerp(_normals[j * w + i + 1], u)
-	var b := _normals[(j + 1) * w + i].lerp(_normals[(j + 1) * w + i + 1], u)
+	var a := sample_normal(i, j).lerp(sample_normal(i + 1, j), u)
+	var b := sample_normal(i, j + 1).lerp(sample_normal(i + 1, j + 1), u)
 	return a.lerp(b, v).normalized()
+
+
+func sample_normal(i: int, j: int) -> Vector3:
+	var k := j * w + i
+	if _normals[k] == Vector3.ZERO:
+		var i0 := maxi(i - 1, 0)
+		var i1 := mini(i + 1, w - 1)
+		var j0 := maxi(j - 1, 0)
+		var j1 := mini(j + 1, h - 1)
+		_normals[k] = Vector3((heights[j * w + i0] - heights[j * w + i1]) / (cell * (i1 - i0)), 1.0,
+				(heights[j0 * w + i] - heights[j1 * w + i]) / (cell * (j1 - j0))).normalized()
+	return _normals[k]
 
 
 # Lowest and highest ground over r (samples inside it and its corners), as (min, max).
@@ -168,28 +273,8 @@ func brush(c: Vector2, radius: float, amount: float) -> bool:
 				heights[k] = v
 				changed = true
 	if changed:
-		_changed()
+		_changed(Rect2i(i0, j0, i1 - i0 + 1, j1 - j0 + 1))
 	return changed
-
-
-# The terrain surface, cut away inside layers ([{outer, holes, key, bb}]).
-func build_mesh(layers: Array) -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var count := 0
-	for j in h - 1:
-		for i in w - 1:
-			var cb := Rect2(origin + Vector2(i, j) * cell, Vector2(cell, cell))
-			var hit: Array = []
-			for l in layers:
-				if (l["bb"] as Rect2).intersects(cb):
-					hit.append(l)
-			for half in 2:
-				var tri := _half_tri(i, j, half == 1)
-				var keep: PackedVector2Array = tri if hit.is_empty() else Areas.partition(tri, hit, "keep").get("keep", PackedVector2Array())
-				for t in range(0, keep.size() - 2, 3):
-					count += int(_emit(st, keep[t], keep[t + 1], keep[t + 2], i, j, half == 1, 0.0))
-	return st.commit() if count > 0 else ArrayMesh.new()
 
 
 # Flat triangles (x, z) laid onto the surface, `lift` above it; outside the grid, at lift.
@@ -223,21 +308,6 @@ func drape(tris: PackedVector2Array, lift: float) -> ArrayMesh:
 						for k in range(0, idx.size() - 2, 3):
 							count += int(_emit(st, piece[idx[k]], piece[idx[k + 1]], piece[idx[k + 2]], i, j, half == 1, lift))
 	return st.commit() if count > 0 else ArrayMesh.new()
-
-
-# A static body with the heights (movement itself uses scene_view.ground_at).
-func collision_body() -> StaticBody3D:
-	var body := StaticBody3D.new()
-	var shape := HeightMapShape3D.new()
-	shape.map_width = w
-	shape.map_depth = h
-	shape.map_data = heights
-	var cs := CollisionShape3D.new()
-	cs.shape = shape
-	cs.scale = Vector3(cell, 1.0, cell)
-	body.add_child(cs)
-	body.position = Vector3(origin.x + (w - 1) * cell / 2.0, 0.0, origin.y + (h - 1) * cell / 2.0)
-	return body
 
 
 # A foundation: the outline pushed out by `out_d`, as walls from `top` down to `bottom`, facing out.
@@ -325,24 +395,36 @@ func _put(st: SurfaceTool, pts: Array, ys: Array, smooth: bool) -> bool:
 	return true
 
 
-func _ensure_normals() -> void:
-	if _normals.size() == w * h:
-		return
-	_normals.resize(w * h)
-	for j in h:
-		for i in w:
-			var dx := (_at(i + 1, j) - _at(i - 1, j)) / (cell * float(mini(i + 1, w - 1) - maxi(i - 1, 0)))
-			var dz := (_at(i, j + 1) - _at(i, j - 1)) / (cell * float(mini(j + 1, h - 1) - maxi(j - 1, 0)))
-			_normals[j * w + i] = Vector3(-dx, 1.0, -dz).normalized()
-
-
-func _changed() -> void:
-	_normals = PackedVector3Array()
+# The heights of the samples in r changed (all of them without one).
+func _changed(r := Rect2i()) -> void:
+	_text = ""
+	if not r.has_area():
+		r = Rect2i(0, 0, w, h)
+	_dirty = _dirty.merge(r) if _dirty.has_area() else r
+	if _normals.size() != w * h or r.size == Vector2i(w, h):
+		_normals = PackedVector3Array()
+		_normals.resize(w * h)
+	else:
+		var g := r.grow(1).intersection(Rect2i(0, 0, w, h))
+		for j in range(g.position.y, g.end.y):
+			for i in range(g.position.x, g.end.x):
+				_normals[j * w + i] = Vector3.ZERO
+	var nx := ceili(w / float(BLOCK))
+	_ranges.resize(nx * ceili(h / float(BLOCK)))
+	for bj in range(r.position.y / BLOCK, (r.end.y - 1) / BLOCK + 1):
+		for bi in range(r.position.x / BLOCK, (r.end.x - 1) / BLOCK + 1):
+			var lo := INF
+			var hi := -INF
+			for j in range(bj * BLOCK, mini((bj + 1) * BLOCK, h)):
+				for v in heights.slice(j * w + bi * BLOCK, j * w + mini((bi + 1) * BLOCK, w)):
+					lo = minf(lo, v)
+					hi = maxf(hi, v)
+			_ranges[bj * nx + bi] = Vector2(lo, hi)
 	top = 0.0
 	bottom = 0.0
-	for v in heights:
-		top = maxf(top, v)
-		bottom = minf(bottom, v)
+	for q in _ranges:
+		top = maxf(top, q.y)
+		bottom = minf(bottom, q.x)
 
 
 static func _num(v) -> bool:

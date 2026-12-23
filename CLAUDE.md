@@ -740,3 +740,13 @@ Build order (set 2026-12-12; one step per build):
 - **Grid:** `client/build_grid.gd`, Scene mode, setting `show_gm_grid`.
 - **Storeys:** one step up = the wall height, no 0.5 m between (`step_level`, `_storey`); an existing floor within 0.55 m is taken instead, for older scenes. The Generator still leaves 0.5 m.
 - **Foundations** only under the lowest storey on terrain (`scene_view.gd _upstairs`); an upper one used to get one too, painted with the room's plain wall texture, which kit walls never show.
+
+### Smooth terrain editing (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- Was: every 0.15 s of a stroke the whole terrain, all grounds on it, foundations and objects were made anew (0.2 s in a small town, 4.4 s in one with 60 houses). Now an edit costs as much as the brush is big, not the scene: 2-5 ms, every frame, also on 512x512 samples.
+- `client/terrain_sheet.gd`: one sheet per surface lying on the terrain (the terrain itself, each storey-0 ground area), in chunks of 32x32 cells. Where the triangles are on the map is worked out once per rebuild (`_plan`: whole cells, and cells an outline cuts); shaping only moves points (`refresh`).
+- Whatever changes heights calls `terrain.gd _changed(box of samples)`; `scene_view.gd rebuild_terrain()` takes that box and redraws just what is in it. A new thing that follows the ground needs its line there and in `_lay_ground` (terrain came, went or got another size).
+- `set_terrain(data)` is the way to put other heights in: undo (`dm_mode.gd _only_ground`, no scene reload) and players (`apply_data`).
+- Scene patches send only the changed box: `terrain: {part: [i, j, w, h], heights}` (`terrain.gd difference` / `patched`, the same in `bot.js`).
+- Nothing in the game uses physics, so the terrain has no collision body any more.
+- Timings, and a check that shaping gives exactly what building anew gives: `godot --headless --path client res://tests/terrain_bench.tscn -- --scene=small|large|huge`.

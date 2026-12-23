@@ -495,7 +495,7 @@ function diffScene(a, b) {
   for (const k of Object.keys(b)) {
     if (!(k in a)) { patch[k] = { set: b[k] }; continue; }
     if (!Array.isArray(a[k]) || !Array.isArray(b[k])) {
-      if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) patch[k] = { set: b[k] };
+      if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) patch[k] = (k === "terrain" && terrainDifference(a[k], b[k])) || { set: b[k] };
       continue;
     }
     const x = a[k].map((v) => JSON.stringify(v)), y = b[k].map((v) => JSON.stringify(v));
@@ -509,11 +509,44 @@ function diffScene(a, b) {
   return patch;
 }
 
+// Terrain patches, as client/terrain.gd difference() and patched(): only the box of
+// samples that changed, {part: [first along x, along z, how many along x, along z], heights}.
+function terrainDifference(a, b) {
+  if (!a || !b || a.w !== b.w || a.h !== b.h || a.cell !== b.cell || JSON.stringify(a.origin) !== JSON.stringify(b.origin)) return null;
+  const x = Buffer.from(String(a.heights), "base64"), y = Buffer.from(String(b.heights), "base64");
+  const row = a.w * 4;
+  if (x.length !== row * a.h || y.length !== x.length) return null;
+  let i0 = a.w, i1 = -1, j0 = -1, j1 = -1;
+  for (let j = 0; j < a.h; j++) {
+    if (!x.compare(y, j * row, (j + 1) * row, j * row, (j + 1) * row)) continue;
+    if (j0 < 0) j0 = j;
+    j1 = j;
+    for (let i = 0; i < a.w; i++) {
+      if (x.readInt32LE(j * row + i * 4) === y.readInt32LE(j * row + i * 4)) continue;
+      i0 = Math.min(i0, i);
+      i1 = Math.max(i1, i);
+    }
+  }
+  if (j0 < 0 || (i1 - i0 + 1) * (j1 - j0 + 1) * 2 > a.w * a.h) return null;
+  const rows = [];
+  for (let j = j0; j <= j1; j++) rows.push(y.subarray(j * row + i0 * 4, j * row + (i1 + 1) * 4));
+  return { part: [i0, j0, i1 - i0 + 1, j1 - j0 + 1], heights: Buffer.concat(rows).toString("base64") };
+}
+
+function terrainPatched(a, p) {
+  const [i0, j0, w, h] = p.part;
+  const all = Buffer.from(a.heights, "base64"), part = Buffer.from(p.heights, "base64");
+  if (part.length !== w * h * 4 || i0 < 0 || j0 < 0 || i0 + w > a.w || j0 + h > a.h) throw new Error("A terrain change doesn't fit the terrain.");
+  for (let j = 0; j < h; j++) part.copy(all, ((j0 + j) * a.w + i0) * 4, j * w * 4, (j + 1) * w * 4);
+  return { ...a, heights: all.toString("base64") };
+}
+
 function applyPatch(a, patch) {
   const out = { ...a };
   for (const [k, p] of Object.entries(patch || {})) {
     if (p.set !== undefined) out[k] = p.set;
     else if (p.del) delete out[k];
+    else if (p.part) out[k] = terrainPatched(out[k], p);
     else {
       const list = Array.isArray(out[k]) ? out[k] : [];
       out[k] = list.slice(0, p.at).concat(p.add || [], list.slice(p.at + p.cut));

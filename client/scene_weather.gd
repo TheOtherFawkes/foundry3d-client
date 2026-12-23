@@ -566,15 +566,21 @@ func forget() -> void:
 	_new_sig = 0
 
 
-# Notices changed floors, roofs and terrain once they stay the same for a moment.
+# The terrain was shaped there: its tiles are made again.
+func ground_changed(area: Rect2) -> void:
+	for k in _held.values() + ([_job["k"]] if not _job.is_empty() else []):
+		if Rect2(Vector2(k) * TILE * CELL, Vector2(TILE, TILE) * CELL).intersects(area):
+			_stale[k] = true
+
+
+# Notices changed floors and roofs once they stay the same for a moment.
 func _look() -> void:
 	var v = fx.view
 	_t_look -= get_process_delta_time()
 	if _t_look > 0.0 or v.scene_loading:
 		return
 	_t_look = 0.2
-	var ground = v._terrain_nodes[0] if not v._terrain_nodes.is_empty() else null
-	var sig := hash([v._load_gen, v._build_gen, v.roofs.keys(), ground.get_instance_id() if is_instance_valid(ground) else 0])
+	var sig := hash([v._load_gen, v._build_gen, v.roofs.keys(), v.cutting_gen])
 	if sig != _new_sig:
 		_new_sig = sig
 		_steady = 0
