@@ -935,6 +935,8 @@ func _process(_delta: float) -> void:
 	if _warm == null:  # (a load does them itself: rebuild_rooms)
 		soft_fx.work()
 	_skin_stones()
+	if not scene_loading and not (_tri_want.is_empty() and _tri_jobs.is_empty()):
+		_tris_ahead()
 	if moving_rooms and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		moving_rooms = false
 		request_rebuild()
@@ -3795,6 +3797,8 @@ func _build_prop(o: Dictionary) -> void:
 	n.scale = prop_scale(o)
 	add_child(n)
 	o["node"] = n
+	if fx != null and fx.dm:
+		_tri_want.append(n)
 	sticker_fx.object_rebuilt(o)
 	sticker_fx.object_moved(props.find_key(o) if not stickers.is_empty() else -1)
 	if fx != null and fx.weather.watching():
@@ -4010,13 +4014,95 @@ func _tri_mesh(m: Mesh) -> TriangleMesh:
 	var c = _tri_cache.get(id)
 	if c != null and (c[0] as WeakRef).get_ref() == m:
 		return c[1]
-	var tm := TriangleMesh.new()
-	if not tm.create_from_faces(m.get_faces()):
+	if _tri_jobs.has(id):
+		_take_tri(id)
+		return _tri_mesh(m)
+	var tm := m.generate_triangle_mesh()
+	if tm == null:
 		return null
-	if _tri_cache.size() > 4000:
-		_tri_cache.clear()
+	if _tri_cache.size() > _tri_most:
+		for k in _tri_cache.keys():
+			if (_tri_cache[k][0] as WeakRef).get_ref() == null:
+				_tri_cache.erase(k)  # its mesh is gone
+		_tri_most = maxi(4000, _tri_cache.size() * 2)
 	_tri_cache[id] = [weakref(m), tm]
 	return tm
+
+
+var _tri_most := 4000          # how many are kept before the gone ones are cleared out
+const TRI_MANY := 60000        # corners from which a mesh is worked out ahead
+var _tri_want: Array = []      # new objects to look at for that
+var _tri_jobs := {}            # mesh instance id -> [task, WeakRef(mesh), where the result goes]
+
+
+# Very detailed models are made ready for the mouse in the background as soon as they are in the
+# scene, or it would stop the first time it is over one.
+func _tris_ahead() -> void:
+	for id in _tri_jobs.keys():
+		if WorkerThreadPool.is_task_completed(_tri_jobs[id][0]):
+			_take_tri(id)
+	var t := Time.get_ticks_usec()
+	while not _tri_want.is_empty() and Time.get_ticks_usec() - t < 1000:
+		var n = _tri_want.pop_back()
+		if not is_instance_valid(n):
+			continue
+		var list: Array = (n as Node).find_children("*", "MeshInstance3D", true, false)
+		if n is MeshInstance3D:
+			list.append(n)
+		for mi: MeshInstance3D in list:
+			_tri_ahead(mi.mesh)
+
+
+func _tri_ahead(mesh: Mesh) -> void:
+	if not mesh is ArrayMesh or _tri_cache.has(mesh.get_instance_id()) or _tri_jobs.has(mesh.get_instance_id()):
+		return
+	var m := mesh as ArrayMesh
+	var corners := 0
+	for i in m.get_surface_count():
+		if m.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES:
+			return
+		var indexed := m.surface_get_array_index_len(i)
+		corners += indexed if indexed > 0 else m.surface_get_array_len(i)
+	if corners < TRI_MANY:
+		return
+	var parts: Array = []
+	for i in m.get_surface_count():
+		var arrays := m.surface_get_arrays(i)
+		parts.append([arrays[Mesh.ARRAY_VERTEX], arrays[Mesh.ARRAY_INDEX]])
+	var out: Array = []
+	_tri_jobs[m.get_instance_id()] = [WorkerThreadPool.add_task(_tri_make.bind(parts, out)), weakref(m), out]
+
+
+# (In the background.)
+static func _tri_make(parts: Array, out: Array) -> void:
+	var faces := PackedVector3Array()
+	for p in parts:
+		var pts: PackedVector3Array = p[0]
+		if p[1] == null or (p[1] as PackedInt32Array).is_empty():
+			faces.append_array(pts)
+			continue
+		var order: PackedInt32Array = p[1]
+		var at := faces.size()
+		faces.resize(at + order.size())
+		for k in order.size():
+			faces[at + k] = pts[order[k]]
+	var tm := TriangleMesh.new()
+	if tm.create_from_faces(faces):
+		out.append(tm)
+
+
+# Waits for it if it isn't done yet.
+func _take_tri(id: int) -> void:
+	var job: Array = _tri_jobs[id]
+	_tri_jobs.erase(id)
+	WorkerThreadPool.wait_for_task_completion(job[0])
+	if (job[1] as WeakRef).get_ref() != null and not (job[2] as Array).is_empty():
+		_tri_cache[id] = [job[1], job[2][0]]
+
+
+func _exit_tree() -> void:
+	for id in _tri_jobs.keys():
+		_take_tri(id)
 
 
 func turn_prop(id: int, rot: float) -> void:
