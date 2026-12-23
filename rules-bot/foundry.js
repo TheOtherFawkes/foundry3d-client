@@ -2224,6 +2224,7 @@ module.exports = {
   userInfo,
   listScenes,
   listTextures,
+  saveModel,
   getMacros,
   setMacros,
   actorAbilities,

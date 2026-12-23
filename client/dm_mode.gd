@@ -1906,30 +1906,23 @@ func _inspect_window(add: Callable, i: int) -> void:
 
 func _inspect_door(add: Callable, i: int) -> void:
 	var it := func() -> Dictionary: return view.door_info[i]
-	var done := func() -> void:
-		if builder.door_sel == i:
-			builder._sync_door()
 	add.call("Name", TYPE_STRING, func(): return str(it.call()["name"]), func(v):
-		it.call()["name"] = str(v).replace("\"", "").strip_edges()
-		done.call(), "Trigger scripts find it by this name.")
+		it.call()["name"] = str(v).replace("\"", "").strip_edges(), "Trigger scripts find it by this name.")
 	var kinds_of := SceneView.DOOR_KINDS.keys()
 	add.call("Type", TYPE_INT, func(): return maxi(0, kinds_of.find(it.call()["k"])), func(v):
 		view.set_door(i, "k", kinds_of[int(v)])
 		if it.call()["k"] != kinds_of[int(v)]:
-			_status("This wall is too short for a door: it stays an open doorway.")
-		done.call(), "What is in this doorway.", PROPERTY_HINT_ENUM, _inspect_enum(SceneView.DOOR_KINDS.values()))
+			_status("This wall is too short for a door: it stays an open doorway."), "What is in this doorway.", PROPERTY_HINT_ENUM, _inspect_enum(SceneView.DOOR_KINDS.values()))
 	add.call("Locked", TYPE_BOOL, func(): return bool(it.call()["lock"]), func(v):
 		it.call()["lock"] = v
-		view.request_rebuild()
-		done.call(), "Players can't open it; you and trigger scripts can.")
+		view.request_rebuild(), "Players can't open it; you and trigger scripts can.")
 	var kit := Models.kit_values(_inspect_style_at(view.doors[i], it.call()["y"]))
 	if not kit.is_empty():
 		_inspect_look(add, ["door", "frame", "leaf"], "", func():
 			var kd := str(it.call().get("kd", ""))
 			return kd if kd != "" else "%s.%s.%s" % [kit["door"], kit["frame"], kit["leaf"]], func(kd):
 			it.call()["kd"] = kd
-			view.request_rebuild()
-			done.call())
+			view.request_rebuild())
 	add.call("Position", TYPE_VECTOR3, func(): return Vector3(snappedf(view.doors[i].x, 0.01), float(it.call()["y"]), snappedf(view.doors[i].y, 0.01)), func(v):
 		var spot := _inspect_on_wall(Vector2(v.x, v.z), v.y)
 		var q = spot.get("p")
@@ -1940,8 +1933,7 @@ func _inspect_door(add: Callable, i: int) -> void:
 			return
 		view.doors[i] = q
 		it.call()["y"] = snappedf(v.y, 0.01)
-		view.rebuild_rooms()
-		done.call(), "In metres. It goes to the nearest spot on a wall; Y is the height the wall stands at.")
+		view.rebuild_rooms(), "In metres. It goes to the nearest spot on a wall; Y is the height the wall stands at.")
 
 
 func _inspect_ramp(add: Callable, i: int) -> void:
