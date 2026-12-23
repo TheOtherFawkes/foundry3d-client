@@ -29,3 +29,4 @@ renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 limits/opengl/max_renderable_lights=64
 limits/opengl/max_lights_per_object=32
+limits/global_shader_variables/buffer_size=1048576
