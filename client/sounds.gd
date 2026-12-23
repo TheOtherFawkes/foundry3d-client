@@ -20,6 +20,7 @@ var base_url := ""             # set by main: the Foundry server
 var session := ""              # set by main: our Foundry session cookie
 var cache := {}                # name -> AudioStream
 var loading := {}              # file path -> true while downloading
+var _cut := 0                  # goes up with stop_all: what was still downloading then stays silent
 
 
 func _ready() -> void:
@@ -81,6 +82,15 @@ func _play_stream(s: AudioStream) -> void:
 	p.play()
 
 
+# Silence: every sound that play() started.
+func stop_all() -> void:
+	_cut += 1
+	for c in get_children():
+		if c is AudioStreamPlayer:
+			c.stop()
+			c.queue_free()
+
+
 func _download(path: String, on_ready := Callable()) -> void:
 	if base_url == "" or path.begins_with("/") or path.contains("..") or path.contains("://"):
 		return
@@ -91,6 +101,7 @@ func _download(path: String, on_ready := Callable()) -> void:
 	if ac == null:
 		return
 	loading[path] = true
+	var cut := _cut
 	var key := "files/" + path
 	var use := func():
 		loading.erase(path)
@@ -115,7 +126,7 @@ func _download(path: String, on_ready := Callable()) -> void:
 			cache[path] = s
 			if on_ready.is_valid():
 				on_ready.call(s)
-			else:
+			elif cut == _cut:
 				_play_stream(s)
 	if not ac.ensure([key], use):
 		use.call()

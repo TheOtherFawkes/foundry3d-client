@@ -23,6 +23,7 @@ var colour_row: Control
 var light_on: OptionButton      # who or what the next light follows
 var sound: OptionButton
 var sound_file: LineEdit
+var sound_upload: VBoxContainer  # how an upload goes (sound_mixer.gd upload_line)
 var radius: SpinBox
 var volume: SpinBox
 var sound_on: OptionButton      # ... and the next sound
@@ -89,18 +90,18 @@ func build_sound(box: VBoxContainer) -> void:
 	sound.clip_text = true
 	sound.custom_minimum_size = Vector2(150, 0)
 	sound.tooltip_text = "What the next sound plays, over and over."
-	for s in Sounds.LOOPS:
-		sound.add_item(s.capitalize())
-	sound.add_item("File in Foundry...")
-	sound.item_selected.connect(func(i: int): sound_file.visible = i == Sounds.LOOPS.size())
+	sound.item_selected.connect(func(_i): sound_file.visible = _sound() == "")
 	row.add_child(sound)
 	sound_file = LineEdit.new()
 	sound_file.placeholder_text = "e.g. sounds/river.ogg"
 	sound_file.tooltip_text = "The file's path in Foundry's data folder."
 	sound_file.visible = false
 	box.add_child(sound_file)
-	dm._button(box, "Sound from my computer...", func(): dm.uploader.pick("sound")).tooltip_text = \
-		"Use a sound file from this computer (.ogg, .mp3, .wav). It's saved in Foundry for everyone."
+	fill_sounds()
+	dm._button(box, "Sounds from my computer...", func(): dm.uploader.pick("sound", {"tool": true})).tooltip_text = \
+		"Sound files from this computer (.ogg, .mp3, .wav), as many as you like. They are saved in Foundry for everyone, and from then on in the list above."
+	sound_upload = VBoxContainer.new()
+	box.add_child(sound_upload)
 	radius = _spin(_row(box, "Carries"), 0.05, 100, 0.5, 8, "Heard up to this many squares away; walls muffle it.")
 	volume = _spin(_row(box, "Volume"), 0, 1, 0.05, 0.8, "1 = as loud as the recording; 2 is twice that.")
 	sound_on = _follow_list(box, "sound")
@@ -168,11 +169,11 @@ func place(p: Vector3, tool: String, erase: bool) -> String:
 	if tool == "light":
 		dm.view.add_light(p, minf(bright.value, dim.value) if darkness.button_pressed else bright.value, dim.value, colour.color.to_html(false), 1 if darkness.button_pressed else 0, _follow_name(light_on))
 		return "Darkness placed." if darkness.button_pressed else "Light placed."
-	var s: String = sound_file.text.strip_edges() if sound.selected == Sounds.LOOPS.size() else str(Sounds.LOOPS[maxi(sound.selected, 0)])
+	var s: String = sound_file.text.strip_edges() if _sound() == "" else _sound()
 	if s == "":
 		return "Type the sound file's path first."
 	dm.view.add_sound(p, s, radius.value, volume.value, _follow_name(sound_on))
-	return "Sound placed."
+	return "Sound placed." + (" It is silent since Stop all: Music > Scene sounds back on." if dm.view.fx.hushed else "")
 
 
 func _label(parent: Node, t: String) -> Label:
@@ -205,7 +206,24 @@ func _spin(parent: Node, lo: float, hi: float, step: float, v: float, tip: Strin
 
 # A sound file just saved in Foundry: the Sound tool places it next.
 func use_sound_file(path: String) -> void:
-	sound.select(Sounds.LOOPS.size())
-	sound_file.visible = true
-	sound_file.text = path
+	fill_sounds(path)
 	dm._set_tool("sound")
+
+
+# What a new sound can play: the game's own, the files sent from here, or any path ("").
+func fill_sounds(pick := "") -> void:
+	var keep := pick if pick != "" else _sound()
+	sound.clear()
+	for s in Sounds.LOOPS + (dm.mixer.files if dm.mixer != null else []):
+		sound.add_item(str(s).capitalize() if s in Sounds.LOOPS else str(s).get_file())
+		sound.set_item_metadata(sound.item_count - 1, s)
+	sound.add_item("File in Foundry...")
+	sound.set_item_metadata(sound.item_count - 1, "")
+	for i in sound.item_count:
+		if sound.get_item_metadata(i) == keep:
+			sound.select(i)
+	sound_file.visible = _sound() == ""
+
+
+func _sound() -> String:
+	return str(sound.get_selected_metadata()) if sound.selected >= 0 else str(Sounds.LOOPS[0])

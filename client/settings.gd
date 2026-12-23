@@ -300,7 +300,7 @@ func _build() -> void:
 
 	var a := _tab("Audio")
 	_slider(a, "vol_master", "Master volume", 0.0, 100.0, 5.0, "%d%%", "Everything you hear.")
-	_slider(a, "vol_music", "Music", 0.0, 100.0, 5.0, "%d%%", "The music the GM plays.")
+	_slider(a, "vol_music", "Music", 0.0, 100.0, 5.0, "%d%%", "The music the GM plays, as loud as you want it on this computer. The volumes everybody hears are in the GM's Music window.")
 	_slider(a, "vol_ambient", "Ambience", 0.0, 100.0, 5.0, "%d%%", "Background sounds (wind, rain, a crowd) and the sounds placed in the scene.")
 	_slider(a, "vol_effects", "Effects", 0.0, 100.0, 5.0, "%d%%", "Sounds that triggers play: bells, doors, alarms.")
 

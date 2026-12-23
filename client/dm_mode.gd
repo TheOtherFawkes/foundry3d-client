@@ -262,7 +262,8 @@ var trig_name: LineEdit
 var trig_script: TextEdit
 var template_list: OptionButton
 var template_line: LineEdit
-var template_sound: OptionButton  # the sounds a MUSIC or AMBIENCE line can name
+var template_sound: OptionButton  # the sounds a MUSIC, AMBIENCE or SOUND line can name
+var template_upload: VBoxContainer  # sends more of them
 var trig_result: Label
 var trig_ran := {}             # trigger id -> {n, spent, who}: those that went off (from the rules bot)
 var trig_resets: Array = []    # trigger_reset.gd: in Tool settings, and in World in Play mode
@@ -384,10 +385,8 @@ func _ready() -> void:
 	uploader = AssetUpload.new()
 	uploader.send = func(m): send.call(m)
 	uploader.link = link
-	uploader.status.connect(func(text: String):
-		_status(text)
-		if uploader.purpose != "":
-			mixer.show_status(text))  # its panel shows how the upload goes
+	uploader.status.connect(_status)
+	uploader.changed.connect(func(): mixer.show_upload())
 	uploader.saved.connect(_on_asset_saved)
 	add_child(uploader)
 	scene_uploader = SceneUpload.new()
@@ -451,9 +450,11 @@ func _ready() -> void:
 	mixer.live = mix_player
 	add_child(mixer)
 	var music := _small_panel_box("dm.music", "Music")
+	var both := _part(music)
 	music_parts = {true: _part(music), false: _part(music)}
-	mixer.build(self, music_parts[false])
-	mixer.build_scene(music_parts[true])
+	mixer.build(self, both, music_parts[false], music_parts[true])
+	mixer.upload_line(fx_panel.sound_upload)
+	mixer.upload_line(template_upload)
 	mix_player.failed.connect(mixer.on_played.bind(false))
 	mix_player.started.connect(mixer.on_played.bind(true))
 	for last in [ground_tools.shape_list.get_parent(), ground_tools.snap_check.get_parent(), brush_row, smoother.width_row, smoother.mask, tool_help]:
@@ -535,6 +536,7 @@ func activate(dm_name: String) -> void:
 func deactivate() -> void:
 	active = false
 	mixer.reset()
+	uploader.reset()
 	ui.visible = false
 	painting = 0
 	preview.visible = false
@@ -709,10 +711,12 @@ func on_message(msg: Dictionary) -> void:
 		"hp-changed":
 			for c in msg.get("list", []):
 				roll_log.note("%s: %+d HP" % [_side_name(c), int(c.get("amount", 0))], str(msg.get("attackId", "")))
-		"music-list", "music-changed", "music-added":
+		"music-list", "music-changed", "music-added", "music-made":
 			mixer.on_message(msg)
 		"asset-saved":
 			uploader.on_saved(msg)
+		"asset-failed":
+			uploader.on_failed(msg)
 		"texture-list":
 			_fill_textures(msg.get("textures", []))
 			if generator != null:
@@ -2023,7 +2027,7 @@ func _inspect_ramp(add: Callable, i: int) -> void:
 func _inspect_sound(add: Callable, i: int) -> void:
 	var it := func() -> Dictionary: return view.sounds[i]
 	var names := inspect_follow.duplicate()
-	var loops: Array = DmFx.Sounds.LOOPS.duplicate()
+	var loops: Array = DmFx.Sounds.LOOPS + mixer.files
 	if not it.call()["s"] in loops:
 		loops.append(it.call()["s"])
 	var dirty := func() -> void:
@@ -2043,6 +2047,7 @@ func _inspect_sound(add: Callable, i: int) -> void:
 		dirty.call(), "A sound file of your own: its path in Foundry's data folder, e.g. sounds/river.ogg.")
 	add.call("Volume", TYPE_FLOAT, func(): return float(it.call()["v"]), func(v):
 		it.call()["v"] = maxf(0.0, snappedf(v, 0.01))
+		mixer.sound_level(i)
 		dirty.call(), "1 = as loud as the recording; 2 is twice that. No upper limit.")
 	add.call("Carries", TYPE_FLOAT, func(): return float(it.call()["r"]), func(v):
 		it.call()["r"] = maxf(0.05, snappedf(v, 0.01))
@@ -5690,10 +5695,17 @@ func _build_trigger_ui() -> void:
 	template_sound.focus_mode = Control.FOCUS_NONE
 	template_sound.fit_to_longest_item = false
 	template_sound.clip_text = true
-	template_sound.tooltip_text = "Which sound of Foundry's playlists. More of them: the Music window, or Foundry."
+	template_sound.tooltip_text = "Which sound or playlist the line is about. More of them: the button below, the Music window, or Foundry."
 	template_sound.visible = false
 	template_sound.item_selected.connect(func(_i): _on_template(template_list.selected))
 	box.add_child(template_sound)
+	template_upload = VBoxContainer.new()
+	template_upload.visible = false
+	box.add_child(template_upload)
+	_button(template_upload, "Sounds from my computer...", func():
+		var kind: String = TRIGGER_TEMPLATES[template_list.selected].get_slice(" ", 0)
+		uploader.pick("sound", {"line": true} if kind == "SOUND" else {"layer": kind.to_lower()})).tooltip_text = \
+			"Sound files from this computer (.ogg, .mp3, .wav), as many as you like. They are saved in Foundry, and from then on in the list above."
 	row = HBoxContainer.new()
 	box.add_child(row)
 	var check := _button(row, "Check script", _on_check_script)
@@ -5718,21 +5730,28 @@ func _build_trigger_ui() -> void:
 
 
 # A kind of line was picked, or the sound it is about.
-func _on_template(i: int) -> void:
+func _on_template(i: int, pick := "") -> void:
 	var t: String = TRIGGER_TEMPLATES[i]
-	template_sound.visible = t.contains("\"Sound\"")
+	template_sound.visible = t.contains("\"Sound\"") or t.begins_with("SOUND")
+	template_upload.visible = template_sound.visible
 	if template_sound.visible:
 		var was = template_sound.get_selected_metadata()
 		template_sound.clear()
-		for e in mixer.of_layer("music" if t.begins_with("MUSIC") else "ambience"):
-			template_sound.add_item("%s  (%s)" % [e["name"], e["list"]])
-			template_sound.set_item_metadata(template_sound.item_count - 1, e["id"])
-			if e["id"] == was:
+		for e in mixer.script_choices(t.get_slice(" ", 0)):
+			template_sound.add_item(e[0])
+			template_sound.set_item_metadata(template_sound.item_count - 1, e[1])
+			if e[1] == (pick if pick != "" else was):
 				template_sound.select(template_sound.item_count - 1)
 		template_sound.disabled = template_sound.item_count == 0
 		if template_sound.disabled:
 			template_sound.add_item("No sounds in Foundry's playlists yet.")
 	template_line.text = _template_text(i)
+
+
+# There are more sounds to choose from (pick = the one to take).
+func refresh_template(pick := "") -> void:
+	if template_sound.visible:
+		_on_template(template_list.selected, pick)
 
 
 # The builder's line, with real names filled in where it can.
@@ -5744,8 +5763,10 @@ func _template_text(i: int) -> String:
 		for info in view.door_info:
 			if info["name"] != "" and info["k"] != "gap":
 				return t.replace("\"Door\"", "\"%s\"" % info["name"])
-	if t.contains("\"Sound\"") and mixer.entries.has(template_sound.get_selected_metadata()):
-		return t.replace("\"Sound\"", mixer.script_name(mixer.entries[template_sound.get_selected_metadata()]))
+	if t.contains("\"Sound\"") and template_sound.get_selected_metadata() != null:
+		return t.replace("\"Sound\"", template_sound.get_selected_metadata())
+	if t.begins_with("SOUND") and template_sound.get_selected_metadata() != null:
+		return "SOUND " + template_sound.get_selected_metadata()
 	if t.contains("AT x z") and trig_index >= 0 and not triggers[trig_index]["cells"].is_empty():
 		var c2: String = triggers[trig_index]["cells"].keys()[0]
 		var xz2 := c2.split(",")
@@ -7440,13 +7461,10 @@ func _show_box(a: Vector2, b: Vector2) -> void:
 
 
 # A file from this computer is now in Foundry.
-func _on_asset_saved(kind: String, file_name: String, path: String) -> void:
+func _on_asset_saved(kind: String, file_name: String, path: String, item: Dictionary) -> void:
 	if kind == "texture":
 		pending_texture = "file:" + file_name
 		send.call({"type": "texture-list"})  # the list comes back with it; then it's picked
 		_status("Saved %s in Foundry. It's picked now." % file_name)
-	elif uploader.purpose != "":
-		mixer.add_file(uploader.purpose, file_name, path)
 	else:
-		fx_panel.use_sound_file(path)
-		_status("Saved %s in Foundry. The Sound tool places it now." % file_name)
+		mixer.on_file(item["file"], path, item["target"])

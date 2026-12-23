@@ -502,6 +502,9 @@ func _hear(ear: Vector3, above: bool, delta: float) -> void:
 		var p: AudioStreamPlayer = l["sound"]
 		if p == null or p.stream == null:
 			continue
+		if fx.hushed:
+			p.stop()
+			continue
 		if l["now"] > 0.0 and not p.playing:
 			p.play(fmod(_time, p.stream.get_length()))
 		elif l["now"] <= 0.0:

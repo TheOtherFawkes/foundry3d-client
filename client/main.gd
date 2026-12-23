@@ -178,7 +178,7 @@ const BODY_AIM := 0.45             # and how straight at it, beside something el
 const MAKING_ONLY := ["system", "making", "joined", "char-options", "char-owned", "char-rolled", "error", "load-scene", "asset-ready"]
 const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
-	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]
+	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level"]
 var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
 var load_step := ""
 var load_id := 0                   # every load, and every new try, gets a new number: older ones stop
@@ -1486,9 +1486,12 @@ func _on_module_message(msg: Dictionary) -> void:
 				if bool(msg.get("changed", false)):
 					dm.stats_changed()
 		"enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result",\
-				"texture-list", "asset-saved", "music-list", "music-changed", "music-added":
+				"texture-list", "asset-saved", "asset-failed", "music-list", "music-changed", "music-added", "music-made":
 			if str(msg.get("kind", "")) == "picture":
-				pictures.uploader.on_saved(msg)
+				if msg["type"] == "asset-failed":
+					pictures.uploader.on_failed(msg)
+				else:
+					pictures.uploader.on_saved(msg)
 			elif is_dm and str(msg.get("for", "")) == "sheet":
 				sheet.edit.on_found(msg)
 			elif is_dm:
@@ -1558,7 +1561,21 @@ func _on_module_message(msg: Dictionary) -> void:
 			# Music and ambience: all that plays now (rules-bot/music.js).
 			if joined and msg.get("list") is Array:
 				mix_player.set_list(msg["list"], msg["out"] if msg.get("out") is Dictionary else {})
-				sounds.fetch(str(msg.get("soon", "")))
+				for next in msg["soon"] if msg.get("soon") is Array else []:
+					sounds.fetch(str(next))
+		"hush":
+			# Stop all: the sounds placed in scenes and the rain are silent too, until it is taken back.
+			if joined:
+				view.fx.hushed = bool(msg.get("on", false))
+				if bool(msg.get("cut", false)):
+					sounds.stop_all()
+				if is_dm:
+					dm.mixer.on_message(msg)
+		"sound-level":
+			var i := int(msg.get("i", -1))
+			if joined and not (is_dm and not possessing) and i >= 0 and i < view.sounds.size() and view.sounds[i]["s"] == str(msg.get("s", "")):
+				view.sounds[i]["v"] = maxf(0.0, float(msg.get("v", 0.0)))
+				view.fx.dirty = true
 		"trigger-sound":
 			if joined:
 				sounds.play(str(msg.get("sound", "")))
@@ -1664,10 +1681,8 @@ func _on_module_message(msg: Dictionary) -> void:
 			if is_dm:
 				sheet.edit.on_error(text)
 				dm.show_error(text)
-				dm.uploader.on_error()
 			if joined:
 				models.on_error()
-				pictures.on_error(text)
 				if is_dm and look_editor.is_open():
 					look_editor.set_status(text)
 			if joined and _playing():

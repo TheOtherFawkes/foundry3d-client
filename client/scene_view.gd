@@ -107,7 +107,7 @@ var sticker_fx                 # stickers.gd: cuts and draws them
 var fog := {}                  # the scene's fog (scene_fog.gd DEFAULTS); {} = never set
 var weather := {}              # the scene's own weather (scene_weather.gd DEFAULTS); {} = never set
 var weather_over = null        # what a script or the GM made of it during play, null = nothing
-var mix = null                 # the scene's own music and ambience: [{id, s, n, l, v, loop}] (sound_mixer.gd), null = none
+var mix = null                 # the scene's own music and ambience: [{id, s, n, l, v, loop} or {p, n, l} for a whole playlist] (sound_mixer.gd), null = none
 var combat = null              # the scene's own combat music: {mode, list: [{id, s, n, v}]} (sound_mixer.gd), null = the world's
 var fx                         # scene_fx.gd: draws lights and plays sounds
 var spawn = null               # Vector3 where players start (DM Spawn point tool), or null
@@ -708,7 +708,9 @@ func _load_mix(data: Dictionary) -> void:
 	if data.get("mix") is Array:
 		mix = []
 		for m in data["mix"]:
-			if m is Dictionary and str(m.get("s", "")) != "":
+			if m is Dictionary and str(m.get("p", "")) != "":  # a whole playlist
+				mix.append({"p": str(m["p"]), "n": str(m.get("n", "")), "l": "music" if str(m.get("l", "")) == "music" else "ambience"})
+			elif m is Dictionary and str(m.get("s", "")) != "":
 				mix.append({"id": str(m.get("id", "")), "s": str(m["s"]), "n": str(m.get("n", "")), "l": "music" if str(m.get("l", "")) == "music" else "ambience",
 					"v": maxf(0.0, float(m["v"])) if _is_num(m.get("v")) else 0.35, "loop": 0 if m.has("loop") and not _flag(m["loop"]) else 1})
 

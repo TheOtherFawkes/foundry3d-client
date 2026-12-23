@@ -30,7 +30,7 @@ func _ready() -> void:
 	uploader = AssetUpload.new()
 	uploader.send = func(m): send.call(m)
 	uploader.status.connect(func(t: String): status.emit(t))
-	uploader.saved.connect(func(_kind, _name, path: String):
+	uploader.saved.connect(func(_kind, _name, path: String, _item):
 		status.emit("")
 		if _done.is_valid():
 			_done.call(path))
@@ -45,7 +45,7 @@ func _exit_tree() -> void:
 # Another server: nothing of the last one's.
 func reset() -> void:
 	_thumbs.clear()
-	uploader.on_error()
+	uploader.reset()
 
 
 # What the lists can show: source -> name.
@@ -77,13 +77,7 @@ func upload(done: Callable, file := "") -> void:
 	if file == "":
 		uploader.pick("picture")
 	else:
-		uploader.take("picture", file)
-
-
-func on_error(text: String) -> void:
-	if uploader.busy():
-		uploader.on_error()
-		status.emit(text)
+		uploader.add("picture", [file])
 
 
 # What a picture is called in the lists.
