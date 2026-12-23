@@ -1680,6 +1680,33 @@ function sheetSession(from) {
   return s;
 }
 
+// A new character (make(assign) makes it) enters the scene, with its player in it.
+// replace: the character they are in leaves the scene (Foundry keeps it); a creature always stays.
+async function enterNew(from, wantReplace, make) {
+  const old = possessed.get(from);
+  const replace = wantReplace && !old?.enemy;
+  const r = await lockedChar(() => make(replace && !old));
+  if (replace && !old) {
+    await leaveScene(from, "That character left.");
+    await joinPlayer(from, "character-changed");
+  } else {
+    await playCharacter(from, { actorId: r.id });
+    if (replace && sessions.get(old.ownerId)?.extra) await leaveScene(old.ownerId, "That character left.");
+  }
+  await refreshParties();
+  console.log(`Player made a new character: ${r.name}`);
+  send({ to: from, type: "char-result", text: `You now play ${r.name}.${r.note ? " " + r.note : ""}` });
+}
+
+// Characters players rolled and haven't taken yet. They are in Foundry (the system's
+// generator needs that) and are deleted by the next roll, when the player leaves, and
+// when the bot starts.
+const rolled = new Map(); // user id -> actor id
+function dropRolls(userId) {
+  rolled.delete(userId);
+  lockedChar(() => foundry(F.charDrop, { userId })).catch((e) => console.warn("Could not delete a rolled character: " + e.message));
+}
+
 const charMade = new Map(); // user id -> time of their last new character (1 per 10 s)
 
 async function handle(from, msg) {
@@ -2443,6 +2470,8 @@ async function handle(from, msg) {
           await refreshParties();
           r.owned = partyOf(from);
         }
+        if (!npc) r.rolled = rolled.get(from) || ""; // the roll they can still take
+        if (r.builder) r.builder.choices = r.builder.choices.slice(0, 300); // must fit one message (64 KB); Random draws from all
         send({ to: from, type: "char-options", ...r });
         break;
       }
@@ -2453,23 +2482,42 @@ async function handle(from, msg) {
         charMade.set(from, Date.now());
         const name = cleanText(msg.name, 60);
         if (!sessions.has(from)) throw new Error("Join first.");
-        // replace: the character they are in leaves the scene (Foundry keeps it); a creature always stays.
-        const old = possessed.get(from);
-        const replace = msg.replace !== false && !old?.enemy;
-        const r = await lockedChar(() => foundry(F.charCreate, {
+        await enterNew(from, msg.replace !== false, (assign) => foundry(F.charCreate, {
           userId: from, name, type: String(msg.actorType || ""), choice: String(msg.choice || "").slice(0, 200),
-          rules: characterRules(), npc: false, assign: replace && !old,
+          rules: characterRules(), npc: false, assign,
         }));
-        if (replace && !old) {
-          await leaveScene(from, "That character left.");
-          await joinPlayer(from, "character-changed");
-        } else {
-          await playCharacter(from, { actorId: r.id });
-          if (replace && sessions.get(old.ownerId)?.extra) await leaveScene(old.ownerId, "That character left.");
+        break;
+      }
+      case "char-roll": {
+        // A character from the system's own generator, drawn from the choices in msg.pool
+        // (none given = all there are). The player sees it first: char-keep plays it.
+        if (dms.has(from)) throw new Error("Players roll characters.");
+        if (!sessions.has(from)) throw new Error("Join first.");
+        const rules = characterRules();
+        const want = (Array.isArray(msg.pool) ? msg.pool : []).map(String);
+        const roll = await lockedChar(async () => {
+          const { builder } = await foundry(F.charOptions, { userId: from, rules, npc: false });
+          const pool = (builder?.choices || []).filter((c) => want.length === 0 || want.includes(c.id));
+          if (pool.length === 0) throw new Error("There is nothing to draw from.");
+          const pick = pool[Math.floor(Math.random() * pool.length)];
+          const draft = from + " " + crypto.randomUUID();
+          const made = await foundry(F.charCreate, { userId: from, name: "", type: String(msg.actorType || ""), choice: pick.id, rules, npc: false, draft });
+          await foundry(F.charDrop, { userId: from, keep: draft }); // the roll before this one
+          return { ...made, choice: pick.name };
+        });
+        if (!isHere(from)) {
+          dropRolls(from); // left while it was rolled
+          break;
         }
-        await refreshParties();
-        console.log(`Player made a new character: ${r.name}`);
-        send({ to: from, type: "char-result", text: `You now play ${r.name}.${r.note ? " " + r.note : ""}` });
+        rolled.set(from, roll.id);
+        send({ ...roll, to: from, type: "char-rolled" });
+        break;
+      }
+      case "char-keep": {
+        const id = String(msg.id || "");
+        if (!id || rolled.get(from) !== id) throw new Error("That roll is gone. Roll again.");
+        await enterNew(from, msg.replace !== false, (assign) => foundry(F.charKeep, { userId: from, id, name: cleanText(msg.name, 60), assign }));
+        rolled.delete(from);
         break;
       }
       case "npc-new": {
@@ -4357,6 +4405,7 @@ async function sendAllToSpawn(sc, spots) {
 // until they rejoin or the GM removes it. A GM may play it meanwhile ("Play as").
 function onUserConnection(userId, connected) {
   if (connected) return;
+  if (rolled.has(userId)) dropRolls(userId);
   if (dms.delete(userId)) queues.delete(userId);
   const playing = possessed.get(userId);
   if (playing && playing.ownerId && pendingMoves.has(userId)) {
@@ -4476,6 +4525,7 @@ let worldName = "";
     } else {
       console.warn("No asset library next to the rules bot: players will see placeholders for library objects.");
     }
+    await foundry(F.charDrop, {}).catch((e) => console.warn("Could not delete old rolled characters: " + e.message));
     await restorePlayers().catch((e) => console.warn("Could not bring back the disconnected characters: " + e.message));
     // Only now can players join (the game waits for this line before the GM logs in).
     console.log("Logged into world '" + worldName + "' as " + config.botUser + ". Waiting for players.");

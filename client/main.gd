@@ -1251,7 +1251,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				var fb2 = msg.get("fallbacks", [])
 				start_fallbacks = fb2 if fb2 is Array else []
 				start_check = true
-		"char-options":
+		"char-options", "char-rolled":
 			if is_dm:
 				dm.on_message(msg)
 			elif joined:

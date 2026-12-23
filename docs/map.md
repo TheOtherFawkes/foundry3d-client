@@ -45,7 +45,9 @@ there. "Target" notes below say where a job moves a part.
 - `client/sheet.gd`: the character sheet (C).
 - `client/sheet_import.gd`: the Import sheet window (PDF or JSON).
 - `client/char_creator.gd`: the Characters window (Characters in the Game
-  menu and the sheet): all your characters, and making a new one.
+  menu and the sheet): all your characters, and making a new one:
+  Random (from the ticked classes), one class, or blank. A roll shows on the
+  right before it is played.
 - `client/party_bar.gd`: "Your characters", the portraits of a player with two or more characters (click, X, Shift+X). It only shows the list (message `party`); switching itself is `_go_into` and `_on_playing` in main.gd.
 - `client/macro_editor.gd`: the macro editor (M).
 - `client/reach.gd`: the reach ring on the ground and the "3.2 squares. Too far" line (player: under the crosshair; GM: at the mouse while aiming).

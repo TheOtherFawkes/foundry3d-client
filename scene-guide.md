@@ -35,6 +35,7 @@ Disconnected characters stay where they stand in the 3D scene, marked "(disconne
 
 - The GM picks a character or creature in Play mode and opens **Give to player** in the Selection window. Ticked players can play it, besides their own; another click takes it back. This is Foundry's own ownership, so a character shared in Foundry works the same.
 - A player with two or more characters gets their portraits at the top left. A click, or X / Shift+X, puts them into that character; the view goes along. One that isn't in the scene yet comes in beside them.
+- **New character:** in the Characters window (Game menu or the sheet), **Roll a random character** draws from all classes the game system's generator offers, classless included; untick classes to leave them out, or pick one class in the list above. The finished character shows first: **Play** it or **Roll again**, as often as you like. Rolls nobody plays are deleted from Foundry.
 - The characters a player isn't in stand still. In a fight each has its own turn, movement and attacks. Rolls for any of them come to the player, whoever they are in. X goes straight to the one whose turn it is.
 - All of them come along when the GM shows another scene, and a player who rejoins is back in the one they played last.
 - The GM can take a further character out of the scene with Delete; it comes back when its player clicks its portrait.

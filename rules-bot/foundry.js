@@ -1623,7 +1623,7 @@ async function listContent({ kind, query, source, limit }) {
     out.push({ src, id, name: String(name).slice(0, 60), type: String(type || "").slice(0, 30) });
   };
   if (source !== "packs") {
-    for (const d of docName === "Actor" ? game.actors : game.items) add("world", d.id, d.name, d.type);
+    for (const d of docName === "Actor" ? game.actors : game.items) if (!d.getFlag("foundry3d", "draft")) add("world", d.id, d.name, d.type);
   }
   const packs = {};
   if (source !== "world") {
@@ -1762,7 +1762,7 @@ async function charOptions({ userId, rules, npc }) {
       const res = await mod[b.choices]();
       const choices = [];
       const add = (d, group) => {
-        if (d && d.uuid && choices.length < 100) choices.push({ id: d.uuid, name: String(d.name || "?").slice(0, 60), group: String(group || "").slice(0, 40) });
+        if (d && d.uuid) choices.push({ id: d.uuid, name: String(d.name || "?").slice(0, 60), group: String(group || "").slice(0, 40) });
       };
       if (res instanceof Map) for (const [g, ds] of res) for (const d of ds || []) add(d, g);
       else if (Array.isArray(res)) for (const d of res) add(d, "");
@@ -1786,7 +1786,11 @@ async function charOptions({ userId, rules, npc }) {
 // A new actor from the system's own template (Foundry fills in the system's
 // defaults), optionally rolled by the system's generator. A player's becomes
 // theirs (owner) and, with assign, their assigned character; an NPC goes in folder "3D NPCs".
-async function charCreate({ userId, name, type, choice, rules, npc, attitude, assign }) {
+//
+// draft: a rolled character the player is still looking at. It belongs to nobody yet
+// (flag foundry3d.draft = "<user id> <roll id>", also on companions the generator makes),
+// until charKeep hands it over or charDrop throws it away. Returns what to show of it.
+async function charCreate({ userId, name, type, choice, rules, npc, attitude, assign, draft }) {
   const user = game.users.get(userId);
   if (!user) throw new Error("Unknown Foundry user.");
   const types = (globalThis.Actor?.TYPES || Object.keys(game.documentTypes?.Actor || {})).filter((t) => t !== "base");
@@ -1800,7 +1804,8 @@ async function charCreate({ userId, name, type, choice, rules, npc, attitude, as
     data.flags = { foundry3d: { npc: true } };
     data.prototypeToken = { disposition: attitude === "enemy" ? D.HOSTILE : attitude === "neutral" ? D.NEUTRAL : D.FRIENDLY };
   } else {
-    data.ownership = { default: 0, [userId]: CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER };
+    if (draft) data.flags = { foundry3d: { draft } };
+    data.ownership = { default: 0, ...(draft ? {} : { [userId]: CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER }) };
     data.prototypeToken = { actorLink: true, disposition: D.FRIENDLY };
   }
   const actor = await Actor.create(data);
@@ -1809,6 +1814,10 @@ async function charCreate({ userId, name, type, choice, rules, npc, attitude, as
   if (choice && !npc && b && typeof b.module === "string" && typeof b.apply === "string") {
     const dice3d = game.dice3d; // Dice So Nice can stall the headless page
     if (dice3d) game.dice3d = undefined;
+    // (Actors with a flag of ours are the bot's other work, not the generator's.)
+    const hook = draft && Hooks.on("preCreateActor", (a) => {
+      if (!a.flags?.foundry3d) a.updateSource({ "flags.foundry3d.draft": draft });
+    });
     try {
       const doc = await fromUuid(String(choice));
       if (!doc) throw new Error("that choice is gone");
@@ -1816,13 +1825,64 @@ async function charCreate({ userId, name, type, choice, rules, npc, attitude, as
       await mod[b.apply](actor, doc);
       if (name && actor.name !== name) await actor.update({ name }); // the player's name wins over a rolled one
     } catch (e) {
+      if (draft) {
+        for (const a of game.actors.filter((x) => x.getFlag("foundry3d", "draft") === draft)) await a.delete();
+        throw new Error("The system's generator failed: " + e.message);
+      }
       note = "The system's generator failed (" + e.message + "), so the character starts blank.";
     } finally {
+      if (draft) Hooks.off("preCreateActor", hook);
       if (dice3d) game.dice3d = dice3d;
     }
   }
   if (!npc && assign) await user.update({ character: actor.id });
-  return { src: "world", id: actor.id, name: actor.name, type: actor.type, note };
+  const made = { src: "world", id: actor.id, name: actor.name, type: actor.type, note };
+  if (!draft) return made;
+  let hud = null; // hit points, tests and resources, by the game system's rules
+  try {
+    hud = globalThis.foundry3dRules?.hud?.({ actor }) || null;
+  } catch (e) {
+    console.error("The rules module's hud failed: " + e.message);
+  }
+  const el = document.createElement("div");
+  const plain = (html) => {
+    el.innerHTML = String(html || "").replace(/\s+/g, " ").replace(/<\/(p|div|li|h\d)>|<br\s*\/?>/gi, "\n");
+    return el.textContent.replace(/[^\S\n]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
+  };
+  const text = actor.system?.description;
+  return {
+    ...made,
+    health: hud?.health || null,
+    tests: (hud?.tests || []).map((x) => String(x.label)),
+    resources: (hud?.resources || []).map((x) => `${x.name} ${x.value}`),
+    items: actor.items.contents.map((i) => ({ name: String(i.name), type: String(i.type), n: Number(i.system?.quantity) || 1 })),
+    companions: game.actors.filter((a) => a !== actor && a.getFlag("foundry3d", "draft") === draft).map((a) => a.name),
+    text: plain(typeof text === "string" ? text : text?.value).slice(0, 4000),
+  };
+}
+
+// The player plays the character they rolled (charCreate with draft): now it is theirs.
+async function charKeep({ userId, id, name, assign }) {
+  const actor = game.actors.get(id);
+  const draft = actor?.getFlag("foundry3d", "draft");
+  if (!draft) throw new Error("That roll is gone. Roll again.");
+  await actor.update({
+    ownership: { ...actor.ownership, [userId]: CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER },
+    ...(name ? { name, "prototypeToken.name": name } : {}),
+  });
+  for (const a of game.actors.filter((x) => x.getFlag("foundry3d", "draft") === draft)) await a.unsetFlag("foundry3d", "draft");
+  if (assign) await game.users.get(userId).update({ character: id });
+  return { id, name: actor.name, note: "" };
+}
+
+// Throws away rolled characters nobody took: of one player (userId), or all of them;
+// keep = the roll that stays.
+async function charDrop({ userId = "", keep = "" }) {
+  const old = game.actors.filter((a) => {
+    const draft = String(a.getFlag("foundry3d", "draft") || "");
+    return draft && draft !== keep && (!userId || draft.startsWith(userId + " "));
+  });
+  for (const a of old) await a.delete();
 }
 
 // Every player and what they own: characters of the world, and creatures in this 3D scene.
@@ -1900,6 +1960,8 @@ module.exports = {
   saveEyes,
   charOptions,
   charCreate,
+  charKeep,
+  charDrop,
   parties,
   charOwners,
   setPlaying,
