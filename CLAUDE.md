@@ -888,3 +888,11 @@ Build order (set 2026-12-12; one step per build):
 - Messages: GM `enemy-names {ids or none = the whole scene, scene, on}`; `positions` creatures carry `u` (unknown) for players, `ns` (shown) for GMs. After a change everybody gets positions, turn order, log and questions anew.
 - GM: Selection > Name shown to players, World in Play mode > Show / Hide all names; the bottom line's Names (`show_gm_names`) is only the GM's own view and doesn't count in Play as.
 - Check: `node tools/check_names.js`.
+
+### Stickers no longer hold up the mouse (owner report, built 2026-12-23, awaiting the owner's test)
+
+- The cause: the preview was cut to the surface on every mouse move, up to 14 s each under a 3 m picture at a house or a tree. Now `sticker_cut.gd` (`Cut`) does it on a WorkerThreadPool thread, for the preview, placed stickers and loading. It gets copies of all it needs and must never touch nodes or the scene.
+- `stickers.gd`: `_begin` starts a cut, `_go_on` takes it one step further, `_show` puts the mesh in the scene; `_call_off` ends one that is out of date. A sticker keeps its old mesh until the new one is ready.
+- For one the GM is moving (`now`), `_rush` waits 2 ms; if that isn't enough, the stand-in shows (`_stand`: the picture thrown onto what the depth picture shows, same size, place and light, without the folds). Clicking keeps the one under the mouse with its cut (`keep`).
+- `built(sticker)` tells that a mesh is ready; nothing may count on `pieces` right after `add` or `redo`.
+- The cutting rules are unchanged: 320 stickers in a town and a cave came out the same to the last number.

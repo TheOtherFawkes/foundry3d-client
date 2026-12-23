@@ -23,9 +23,7 @@ var tint: ColorPickerButton
 var solid: SpinBox
 var over: CheckBox
 var _syncing := false
-var _ghost := {}               # the sticker under the mouse
 var _ghost_key: Array = []
-var _next_ms := 0              # a slow cut isn't repeated every frame
 var _drag: Array = []          # [[sticker, its place on the screen from the mouse]]
 
 
@@ -33,6 +31,9 @@ func setup(owner_dm) -> void:
 	dm = owner_dm
 	view = dm.view
 	fx = view.sticker_fx
+	fx.built.connect(func(done: Dictionary):  # its outline follows the new mesh
+		if dm.builder.sel.any(func(r): return r["t"] == "sticker" and r["i"] < view.stickers.size() and is_same(view.stickers[r["i"]], done)):
+			dm.builder._show_marks())
 	view.tex.texture_loaded.connect(func(id: String):
 		if id == picture:
 			_shape())
@@ -172,7 +173,7 @@ func _preview() -> void:
 		return
 	var d := _next()
 	var key := [mouse, dm.camera.global_transform, view._build_gen, d]
-	if key == _ghost_key or Time.get_ticks_msec() < _next_ms:
+	if key == _ghost_key:
 		return
 	_ghost_key = key
 	var hit := surface(mouse)
@@ -182,18 +183,12 @@ func _preview() -> void:
 		return
 	var s := Stickers.make(d)
 	fx.put(s, hit)
-	var t0 := Time.get_ticks_msec()
-	fx._drop(_ghost)
-	_ghost = s
-	fx.show_loose(s)
-	_next_ms = Time.get_ticks_msec() + (Time.get_ticks_msec() - t0) * 2
+	fx.follow(s)
 
 
 func _hide() -> void:
 	_ghost_key = []
-	if not _ghost.is_empty():
-		fx._drop(_ghost)
-		_ghost = {}
+	fx.let_go()
 
 
 # The visible surface at a screen point, or {}: its side towards the camera only.
@@ -220,9 +215,11 @@ func click(screen: Vector2, remove: bool) -> void:
 		return
 	var s := Stickers.make(_next())
 	fx.put(s, hit)
+	if not fx.loose.is_empty() and s.keys().all(func(k): return fx.loose.get(k) == s[k]):
+		fx.keep()  # the one under the mouse, as it is
+	else:
+		fx.add(s)
 	_hide()
-	fx.add(s)
-	fx.build(s)
 	dm._status("Sticker placed. Select picks it: move, turn, resize, copy or delete it there.")
 
 
