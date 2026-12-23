@@ -104,7 +104,8 @@ there. "Target" notes below say where a job moves a part.
   its shape, how it looks, the light it stops, and what it hides for the rules.
 - `client/sound_mixer.gd`: the Music window (Play: what everybody hears; Scene:
   the scene's mix, the fade times), with the list of sounds in Foundry's playlists.
-- `client/dm_generator.gd`: the Generator window.
+- `client/dm_generator.gd`: the Generator window. `client/group_list.gd`: the window of a
+  group in it (several textures or wall styles, each with how often it comes up).
 - `client/bumpy.gd`: shapes from noise: cave walls, floors and ceilings, generated
   plants, stalagmites, stalactites and columns (`stone()`; placed by `_drip` in
   `dungeon_gen.gd`, their texture and sight in `scene_view.gd` "Stalagmites ...").
@@ -134,6 +135,8 @@ there. "Target" notes below say where a job moves a part.
   the mouse and checks what lies where, undo, saving, players and older scenes.
   `client/tests/terrain_bench.tscn`: how long shaping and painting take (`--soft`: with soft edges).
   `client/tests/soft_check.tscn`: the same kind of check for soft edges and masks.
+- `client/tests/generator_check.tscn`: the Generator's groups, that old settings make the same
+  map as before, saving, presets and placing a building.
 - `client/asset_upload.gd`: the "From my computer..." uploads of pictures and
   sounds.
 - `client/scene_upload.gd`: File > Save sends the scene to the rules bot in

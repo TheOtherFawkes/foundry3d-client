@@ -169,6 +169,13 @@ func _windows() -> void:
 		dm.generator._kind.select(i)
 		dm.generator._show_kind()
 		await _look("Generator, " + dm.generator._kind.get_item_text(i).get_slice(" (", 0))
+		if dm.generator._made.visible:
+			var now: String = dm.generator._pick(dm.generator._made)
+			dm.generator._select(dm.generator._made, "procedural" if now == "modular" else "modular")
+			dm.generator._change_made()
+			await _look("Generator, %s, %s" % [dm.generator._kind.get_item_text(i).get_slice(" (", 0), dm.generator._pick(dm.generator._made)])
+			dm.generator._select(dm.generator._made, now)
+			dm.generator._change_made()
 	dm.fx_panel.lighting_on.button_pressed = true
 	m.panels.open_window("dm.world")
 	await _look("World with lighting")

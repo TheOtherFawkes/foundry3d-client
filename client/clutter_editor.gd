@@ -548,12 +548,16 @@ func _fill_style() -> void:
 			_numbers[key][i].set_value_no_signal(float(v[i]) if v is Array else float(v))
 
 
+static func style_name(e: String) -> String:
+	if not e.begins_with("kit:"):
+		return SceneView.WALL_STYLES.get(e, e)
+	var v := Models.kit_values(e)
+	return "%s walls, %s, corners: %s" % [Models.KIT_LABELS[v["face"]], str(Models.KIT_LABELS[v["lumber"]]).to_lower(), str(Models.KIT_LABELS[v["corner"]]).to_lower()]
+
+
 func _entry_name(slot: String, e: String) -> String:
 	if slot == "walls":
-		if not e.begins_with("kit:"):
-			return SceneView.WALL_STYLES.get(e, e)
-		var v := Models.kit_values(e)
-		return "%s walls, %s, corners: %s" % [Models.KIT_LABELS[v["face"]], str(Models.KIT_LABELS[v["lumber"]]).to_lower(), str(Models.KIT_LABELS[v["corner"]]).to_lower()]
+		return style_name(e)
 	if e.begins_with("kind:"):
 		return _kind_name(e.substr(5)) + "  (one object)"
 	if AR.has_role(e):

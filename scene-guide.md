@@ -104,6 +104,10 @@ What works today: log in as a Gamemaster user (marked "(DM)") to get the bird's-
 
 Pick the textures and items allowed, click the button, and the scene builds itself. It handles interiors (buildings, caves) and exteriors (open areas with trees).
 
+**Construction** chooses how walls are made: Modular (the village pieces with timber, windows and corners) or Procedural (shapes the game makes itself). Modular walls take any texture from the Library on their sides (**Walls**) and at their foot (**Wall base**); the timber stays as it is, and **Roofs** is the texture of roofs, stairs and foundations. "Own look" is the pieces' own.
+
+**Groups:** press **+** beside Floor, Wall style, Walls, Wall base or Roofs to add one more. Each house then draws its own from the group; click the button to say how often each comes up, or to take one out. In dungeons and caves each room draws its floor, and the walls are the same all over the map. Another choice of textures keeps the streets and rooms of a layout number. Presets keep groups.
+
 What it strews about is yours to decide: **Edit...** beside **Clutter style** in the Generator opens the Clutter window. Changes count at once, in every world.
 
 - **Clutter lists** are sets of objects. Fill a list with tags, with parts of file names, or by hand from "All objects" (pick, then Add; or drag). The x takes an object out, and it stays out. "How often" says how much each one comes up: 2 is twice as often as 1, 0 is never.

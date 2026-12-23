@@ -124,12 +124,18 @@ shouldn't be grass, add paths as `grounds` (`"u": 1`), `sky: day`, and many prop
 | round | 0 | 0-1 | share of round rooms |
 | rough | 0 | 0-1 | bumpy cave walls |
 | roofs | true | | ceilings |
-| floor / wall | stone | texture id | |
+| floor / wall | stone | texture id, or a group | plain walls and floors; stairs and roofs take the wall's |
+| face / base | "" | texture id, or a group | village kit walls (styles `kit...`): both sides, and the strip at the foot of plaster walls; "" = the kit's own look |
 | ground / path | grass / dirt | texture id | towns only |
 | soft | 0 | 0+ | towns: metres over which paths fade raggedly into the ground (0 = sharp) |
-| style | plain | plain, arch, framed, battlement, pillars | wall style |
+| style | plain | plain, arch, framed, battlement, pillars, kit_plaster, kit_plaster_arch, kit_brick, kit_brick_arch, `kit:...` (scene data), theme (the clutter style's own walls), or a group | wall style |
 | theme | castle | crypt, castle, cave, ruin, storage, village, or the name of a clutter style the GM made | which clutter |
 | seed | random | number | same settings + seed = same dungeon |
+
+A group mixes several: `[[id, how often], ...]`, for example
+`"face": [["bricks", 2], ["plaster", 1], ["", 1]]` (2 comes up twice as often as 1;
+`["bricks", "plaster"]` = equally often). Each house draws one of each and keeps it. In
+dungeons and caves each room draws its floor; the walls are drawn once for the map.
 
 Presets in the GM's panel: Crypt, Castle keep, Cave, Cavern (no tunnels),
 Town, One building, Sprawl (no hallways).

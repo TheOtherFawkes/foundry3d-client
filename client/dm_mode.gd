@@ -309,6 +309,7 @@ var box_mesh: MeshInstance3D   # its outline
 var undo_stack: Array = []     # [{scene, logic}] before each edit, newest last
 var redo_stack: Array = []
 var undo_pending = null        # snapshot taken when an edit began (dropped if nothing changed)
+var look_none: Button          # in the texture window: no texture (pick_texture)
 var stamp = null               # a generated building waiting to be placed (scene data)
 var stamp_turns := 0           # quarter turns for it
 var stamp_node: MeshInstance3D # its outline under the mouse
@@ -6017,9 +6018,12 @@ func _open_look(slot: String) -> void:
 
 
 # The same window for just a texture (the Generator): `done` gets the picked one's id.
-func pick_texture(from: Control, title: String, now: String, done: Callable) -> void:
+# none: what a button for "" is called ("" = no such button).
+func pick_texture(from: Control, title: String, now: String, done: Callable, none := "") -> void:
 	_make_look_popup()
 	look_edit.visible = false
+	look_none.visible = none != ""
+	look_none.text = none
 	look_title.text = title
 	look_browser.set_current(now)
 	look_done = done
@@ -6029,6 +6033,8 @@ func pick_texture(from: Control, title: String, now: String, done: Callable) -> 
 func _make_look_popup() -> void:
 	look_of = ""
 	look_done = Callable()
+	if look_none != null:
+		look_none.visible = false
 	if look_popup == null:
 		look_popup = PopupPanel.new()
 		add_child(look_popup)
@@ -6046,6 +6052,9 @@ func _make_look_popup() -> void:
 		box.add_child(look_browser)
 		look_browser.setup("texture", "Search textures (name, tag or pack)", 260.0)
 		look_browser.set_items(tex_list)
+		look_none = _button(box, "", func(): look_done.call(""))
+		look_none.tooltip_text = "No texture of yours: as it comes."
+		look_none.visible = false
 		look_edit = TextureLook.new()
 		box.add_child(look_edit)
 		look_edit.setup(self, "", "No texture", "New things come without a texture; objects and village walls keep the look they come with.", func(): _upload_for(look_of))
@@ -7145,6 +7154,9 @@ func _place_stamp(at: Vector2) -> void:
 		nr["p"] = pts
 		for k in ["f", "w", "r"]:
 			nr[k] = idx.call(r.get(k, -1))
+		for k in ["kf", "kb"]:
+			if r.has(k):
+				nr[k] = idx.call(r[k])
 		nr["g"] = group
 		nr["y"] = y
 		data["rooms"].append(nr)
@@ -7155,6 +7167,9 @@ func _place_stamp(at: Vector2) -> void:
 		nl["a"] = [a.x, a.y]
 		nl["b"] = [b.x, b.y]
 		nl["w"] = idx.call(l.get("w", -1))
+		for k in ["kf", "kb"]:
+			if l.has(k):
+				nl[k] = idx.call(l[k])
 		nl["g"] = group
 		nl["y"] = y
 		data["lines"].append(nl)

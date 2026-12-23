@@ -507,6 +507,18 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Clicks: `kit_part_at` says which part, `kit_section` which stretch. The base is only on the outside; brick faces have none.
 - The slats (`KIT_SLATS`) come without a base strip: `_add_base_strip` lays the one of the pieces beside them.
 
+### Groups in the Generator (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** "Nor can I select groups of textures as part of the generation. It's all or nothing." No switches for mixing and no rules about what goes with what: one thing picked = that one everywhere, several = mixed, any texture on any wall style.
+- `dungeon_gen.gd GROUPS`: floor, wall, face, base (kit walls: `kf`, `kb`) and style are one id, or `[[id, how often], ...]`. `group()` checks them; one entry becomes its id again, so old presets, requests and scenes are what they were. "" in face and base = the kit's own look.
+- `_draw` gives each house its own from random numbers made of the layout number, the setting and the house's number. It never touches the layout's random numbers: with other groups the same layout number keeps its streets and rooms. `_style_of` asks the theme for every house as soon as it is one of the styles, for the same reason.
+- Dungeons and caves: each room draws its floor; walls are drawn once for the map, because touching rooms merge and take the walls of their first room (`rooms.gd merge`).
+- **Owner's words:** "There should only be two styles, the modular builds, and the procedural builds", and only the textures of what is built. So the window has Construction (Modular = kit walls, Procedural = `STYLES`), offers the styles of that one, and shows `face` as Walls, `base` as Wall base and `wall` as Roofs for modular ones, just `wall` as Walls for procedural ones (`_show_made`). The settings underneath are the same as ever.
+- Window: `dm_generator.gd _group` (a button and +), `group_list.gd` (the Clutter window's list with "How often"). A clutter style can keep groups too ("Use the Generator's textures for this style").
+- `dm_mode.gd _place_stamp` carries `kf` and `kb` over when a building is placed.
+- Check: `godot --headless --path client res://tests/generator_check.tscn`. It also makes the maps of fd8a6c4 with that commit's own generator and compares.
+- Checked for reuse: Lootie and Weighted Choice (both MIT) only pick, or are made for loot; the picking of `asset_roles.gd` stays, or old layout numbers would change.
+
 ### Filled and floating stairs (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - `client/stairs.gd` makes the meshes of stairs, spirals and ramps, each filled or floating (scene JSON ramps `fill` 1/0; missing = spirals float, the others are filled). Its faces carry their own texture places in squares, laid along the stairs, and vertex shades; `scene_view.gd _stair_mat` therefore isn't triplanar.
