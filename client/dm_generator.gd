@@ -396,6 +396,8 @@ func _generate() -> void:
 	data["weather"] = dm.view.weather.duplicate()
 	if dm.view.mix != null:
 		data["mix"] = dm.view.mix.duplicate(true)
+	if dm.view.combat != null:
+		data["combat"] = dm.view.combat.duplicate(true)
 	dm.undo_mark("Generate map")
 	dm.builder.clear_selection()
 	if not await dm.view.load_data(data):

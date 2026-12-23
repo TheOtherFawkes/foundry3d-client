@@ -111,6 +111,10 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 - The game plays what plays in Foundry's playlists, for everyone and everywhere in the scene, on top of the sounds placed in it. A sound in Foundry's Music channel is music; every other channel is ambience.
 - **Music window, Play mode:** start, stop, volume and loop, live. Starting a music track stops the other music; ambience adds up. "Music / Ambience from my computer..." saves a file in Foundry and puts it in the playlist "3D Music" or "3D Ambience".
 - **Music window, Scene mode:** the scene's own mix. It is saved with the scene and takes the place of what plays when the scene is shown. A scene without its own mix lets the sound go on.
+- **Combat music** (Music window): pick a sound, press Add to combat music, and repeat for as many tracks as you like. They start by themselves when turns begin, whoever started the fight, and the music from before comes back at the end, from where it was.
+  - Play: Shuffle, In order over and over, In order once, or Only the first track over and over. Up moves a track earlier.
+  - Play mode has the list for the whole world, and the tick box that switches combat music on or off. In Scene mode a scene can have its own list, for a boss for example. An empty one leaves the music alone.
+  - Start other music during a fight (you or a trigger) and it stays until the fight ends; what played before the fight doesn't come back then. Stopping the music works the same way.
 - **Fades:** starting, stopping and changing sounds fades, and music crossfades. "Usual fade" (Play mode) is the time for every sound; "Own fade" gives the picked sound its own. A fade duration set in Foundry on a sound or its playlist is used, the sound's before the playlist's. Ambience that plays once starts at once, unless it has a fade of its own.
 - **Triggers and macros** can do it too: `MUSIC "Battle" FADE 5`, `AMBIENCE "Rain" VOLUME 40`, `MUSIC STOP`, `AMBIENCE STOP "Rain"`, `MIX SCENE` (the scene's own mix), `MIX STOP` (silence).
 - **Listen** plays a sound or the scene's mix for the GM only.

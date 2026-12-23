@@ -143,6 +143,10 @@ func _play() -> void:
 
 # The windows that don't change with the tool: opened one by one, and every kind of map.
 func _windows() -> void:
+	var tracks := {"mode": "loop", "list": [{"id": "a.b", "s": "battle.ogg", "n": "Battle", "v": 0.4}]}
+	_msg({"type": "music-list", "list": [], "combat": tracks.merged({"on": true})})
+	dm.view.combat = tracks.duplicate(true)
+	dm.mixer.sync_scene()
 	for mode in DmFrame.WINDOWS:
 		dm._set_edit_mode(mode == "scene")
 		for w in DmFrame.WINDOWS[mode]:

@@ -74,6 +74,7 @@ Library | LineEdit | Part of the name; Enter searches. | Play, tool Select; Play
 Library | OptionButton | How the list is grouped: by your tags, or by the pack the fi | (often)
 Library | OptionButton | Where to look. Built-in: the creature kinds that come with t | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Library
 Library | Tree | Click one to use it. | (often)
+Music | Button | Add to combat music | Scene, window Music; Play, window Music
 Music | Button | Add to the mix | Scene, window Music
 Music | Button | Ambience from my computer... | Scene, window Music; Play, window Music
 Music | Button | Listen to the mix | Scene, window Music
@@ -81,12 +82,18 @@ Music | Button | Listen | Scene, window Music; Play, window Music
 Music | Button | Music from my computer... | Scene, window Music; Play, window Music
 Music | Button | Play the scene's mix | Play, window Music
 Music | Button | Play | Play, window Music
+Music | Button | Remove | Scene, window Music; Play, window Music
 Music | Button | Stop all | Play, window Music
 Music | Button | Take over what plays now | Scene, window Music
+Music | Button | Up | Scene, window Music; Play, window Music
+Music | CheckBox | Combat music | Play, window Music
+Music | CheckBox | It has its own combat music | Scene, window Music
 Music | CheckBox | Own fade (s) | Scene, window Music; Play, window Music
 Music | CheckBox | This scene has its own mix | Scene, window Music
+Music | HSlider | Volume | Scene, window Music; Play, window Music
 Music | ItemList | SOUNDS IN FOUNDRY'S PLAYLISTS | Scene, window Music; Play, window Music
 Music | LineEdit | Part of a sound's name. | Scene, window Music; Play, window Music
+Music | OptionButton | Play | Scene, window Music; Play, window Music
 Music | OptionButton | Show everything, one layer, or one playlist. | Scene, window Music; Play, window Music
 Music | OptionButton | The layer of the picked sound: it decides which volume setti | Scene, window Music; Play, window Music
 Music | SpinBox | Seconds the picked sound takes to fade in and out. 0 = it cu | Scene, window Music; Play, window Music

@@ -79,7 +79,7 @@ name field.
 | Selection | The only place to change something that already exists: its fields, and buttons for what can be done with it. Only what fits the picked thing shows |
 | World | What belongs to the whole scene: sky, time of day, lighting, weather, fog. In Play mode: the weather everybody has now, and which triggers have gone off, with their reset |
 | Generator | Makes a map. Only the settings the picked kind of map uses |
-| Music | Scene: what starts with this scene. Play: what everybody hears now |
+| Music | Scene: what starts with this scene, and its own combat music. Play: what everybody hears now, and the world's combat music |
 | Combat | Turn-based mode, who is in the fight, the dice log: every roll, whether players see new rolls, hide or show one, undo an attack |
 | Keys | The keys of the mode |
 

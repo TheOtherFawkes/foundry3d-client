@@ -100,6 +100,7 @@ var fog := {}                  # the scene's fog (scene_fog.gd DEFAULTS); {} = n
 var weather := {}              # the scene's own weather (scene_weather.gd DEFAULTS); {} = never set
 var weather_over = null        # what a script or the GM made of it during play, null = nothing
 var mix = null                 # the scene's own music and ambience: [{id, s, n, l, v, loop}] (sound_mixer.gd), null = none
+var combat = null              # the scene's own combat music: {mode, list: [{id, s, n, v}]} (sound_mixer.gd), null = the world's
 var fx                         # scene_fx.gd: draws lights and plays sounds
 var spawn = null               # Vector3 where players start (DM Spawn point tool), or null
 # Ground areas: floor without walls (grass outside, paths, painted patches).
@@ -196,6 +197,7 @@ func clear() -> void:
 	lights = []
 	sounds = []
 	mix = null
+	combat = null
 	if fx != null:
 		fx.dirty = true
 	for f in floors.values():
@@ -392,6 +394,8 @@ func to_data() -> Dictionary:
 		out["weather"] = weather.duplicate()
 	if mix != null:
 		out["mix"] = mix.duplicate(true)
+	if combat != null:
+		out["combat"] = combat.duplicate(true)
 	if spawn != null:
 		out["spawn"] = [snappedf(spawn.x, 0.01), snappedf(spawn.z, 0.01), snappedf(spawn.y, 0.01)]
 	return out
@@ -620,12 +624,23 @@ func _load_fx(data: Dictionary) -> void:
 
 func _load_mix(data: Dictionary) -> void:
 	mix = null
+	combat = clean_combat(data["combat"]) if data.get("combat") is Dictionary else null
 	if data.get("mix") is Array:
 		mix = []
 		for m in data["mix"]:
 			if m is Dictionary and str(m.get("s", "")) != "":
 				mix.append({"id": str(m.get("id", "")), "s": str(m["s"]), "n": str(m.get("n", "")), "l": "music" if str(m.get("l", "")) == "music" else "ambience",
 					"v": maxf(0.0, float(m["v"])) if _is_num(m.get("v")) else 0.35, "loop": 0 if m.has("loop") and not _flag(m["loop"]) else 1})
+
+
+# Combat music as a scene or the rules bot has it (rules-bot/music.js cleanCombat).
+static func clean_combat(c: Dictionary) -> Dictionary:
+	var out := {"mode": str(c.get("mode", "shuffle")), "list": []}
+	for m in c["list"] if c.get("list") is Array else []:
+		if m is Dictionary and str(m.get("s", "")) != "":
+			out["list"].append({"id": str(m.get("id", "")), "s": str(m["s"]), "n": str(m.get("n", "")),
+				"v": maxf(0.0, float(m["v"])) if m.get("v") is float or m.get("v") is int else 0.35})
+	return out
 
 
 func _load_rest(lg: int, data: Dictionary, spec_at: Callable) -> bool:

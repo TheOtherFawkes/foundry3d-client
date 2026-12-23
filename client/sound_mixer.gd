@@ -6,9 +6,13 @@ extends Node
 #   saved with the scene (scene_view.gd mix), which start when it is shown.
 # The sounds are those of Foundry's own playlists (rules-bot/music.js); a file
 # added here becomes a sound of the playlist "3D Music" or "3D Ambience" there.
+# Both places also have the combat music: the world's (Play mode, kept by the rules
+# bot) and the scene's own instead of it (Scene mode, scene_view.gd combat).
 
 const Sounds := preload("res://sounds.gd")
 const MixPlayer := preload("res://mix_player.gd")
+const SceneView := preload("res://scene_view.gd")
+const COMBAT_MODES := [["shuffle", "Shuffle"], ["loop", "In order, over and over"], ["once", "In order, once"], ["one", "Only the first track, over and over"]]
 const SEND_EVERY := 0.15        # seconds between a slider's steps on their way to Foundry
 
 var dm                          # dm_mode.gd
@@ -26,6 +30,10 @@ var _picks: Array = []          # the two lists of sounds: {list, search, filter
 var _out := {}                  # id -> loudness on its way to Foundry
 var _out_wait := 0.0
 var _held := {}                 # id -> msec until which Foundry's echo doesn't move its slider
+var world_combat := {"on": true, "mode": "shuffle", "list": []}  # the world's combat music
+var _combat := {}               # "world" / "own" -> {on, body, mode, rows}
+var _combat_out := false        # the world's changed here and is on its way to Foundry
+var _combat_held := 0           # msec until which Foundry's echo doesn't change it back
 var _listen := ""               # "" or "mix" or the id of the sound the GM listens to
 var _listen_mix: Button
 var _asked := -10000            # msec of the last thing asked of the rules bot
@@ -58,8 +66,12 @@ func build(owner_dm, box: VBoxContainer) -> void:
 		if not _syncing:
 			_do("usual", {"v": v}))
 	box.add_child(HSeparator.new())
+	_combat_part(box, "world", "Combat music",
+		"On: these tracks start by themselves when turns begin, in place of the music that plays; it comes back when the fight ends.\nAnother music track started during a fight, by you or a script, plays instead of them until it ends.\nA scene can have its own tracks (Scene mode, Music). Off: fights leave the music alone, in every scene.",
+		func(on: bool): _set_world({"on": on}))
+	box.add_child(HSeparator.new())
 	_pick_list(box, "Play", "Play it for everyone. A music track takes the place of the one playing; ambience adds up.",
-		func(e): _do("play", {"id": e["id"]}))
+		func(e): _do("play", {"id": e["id"]}), "world")
 	_fill_live()
 
 
@@ -81,7 +93,14 @@ func build_scene(box: VBoxContainer) -> void:
 	dm._button(row, "Take over what plays now", _take_live).tooltip_text = "Makes what everybody hears now, with its volumes, this scene's mix."
 	_listen_mix = dm._button(row, "Listen to the mix", func(): _listen_to("" if _listen == "mix" else "mix"))
 	_listen_mix.tooltip_text = "Only you hear it, in place of what the players hear."
-	_pick_list(box, "Add to the mix", "Add it to this scene's mix. A music track takes the place of the mix's music; ambience adds up.", _add_to_scene)
+	box.add_child(HSeparator.new())
+	_combat_part(box, "own", "It has its own combat music",
+		"On: a fight in this scene plays these tracks instead of the world's combat music (an empty list: the music goes on as it is).\nOff: the world's (Play mode, Music).",
+		func(on: bool):
+			dm.view.combat = {"mode": "shuffle", "list": []} if on else null
+			sync_scene())
+	box.add_child(HSeparator.new())
+	_pick_list(box, "Add to the mix", "Add it to this scene's mix. A music track takes the place of the mix's music; ambience adds up.", _add_to_scene, "own")
 	sync_scene()
 
 
@@ -106,7 +125,7 @@ func _label(parent: Node, t: String) -> Label:
 
 # ---------------------------------------------------------------- the sounds in Foundry
 
-func _pick_list(box: VBoxContainer, action: String, tip: String, act: Callable) -> void:
+func _pick_list(box: VBoxContainer, action: String, tip: String, act: Callable, combat: String) -> void:
 	_label(box, "SOUNDS IN FOUNDRY'S PLAYLISTS")
 	var p := {}
 	var row := HBoxContainer.new()
@@ -136,6 +155,8 @@ func _pick_list(box: VBoxContainer, action: String, tip: String, act: Callable) 
 	var buttons := HFlowContainer.new()
 	box.add_child(buttons)
 	dm._button(buttons, action, func(): _with_pick(p, act)).tooltip_text = tip + " Double-click does the same."
+	dm._button(buttons, "Add to combat music", func(): _with_pick(p, _add_to_combat.bind(combat))).tooltip_text = \
+		"Adds it at the end of the combat music above. The same sounds can also play outside fights."
 	var hear: Button = dm._button(buttons, "Listen", func():
 		if _listen != "" and _listen != "mix":
 			_listen_to("")
@@ -213,7 +234,7 @@ func _show_pick() -> void:
 
 
 func _fill_picks() -> void:
-	var all := entries.values()
+	var all := entries.values().filter(func(e): return not e["c"])
 	all.sort_custom(func(a, b): return (a["list"] + "\n" + a["name"]).naturalnocasecmp_to(b["list"] + "\n" + b["name"]) < 0)
 	var lists := {}
 	for e in all:
@@ -265,21 +286,22 @@ func add_file(layer: String, file_name: String, path: String) -> void:
 func script_name(e: Dictionary) -> String:
 	if e["name"].contains("\""):
 		return "\"%s\"" % e["path"]
-	var twins := entries.values().filter(func(o): return o["name"].nocasecmp_to(e["name"]) == 0 and o["layer"] == e["layer"])
+	var twins := entries.values().filter(func(o): return o["name"].nocasecmp_to(e["name"]) == 0 and o["layer"] == e["layer"] and not o["c"])
 	return "\"%s\"" % e["name"] + (" FROM \"%s\"" % e["list"] if twins.size() > 1 and not e["list"].contains("\"") else "")
 
 
 # The sounds of a layer, by name.
 func of_layer(layer: String) -> Array:
-	var out := entries.values().filter(func(e): return e["layer"] == layer)
+	var out := entries.values().filter(func(e): return e["layer"] == layer and not e["c"])
 	out.sort_custom(func(a, b): return (a["name"] + a["id"]).naturalnocasecmp_to(b["name"] + b["id"]) < 0)
 	return out
 
 
 # ---------------------------------------------------------------- rows
 
-# One sound of a mix: its name and Stop / Remove, below them its volume and Loop.
-func _row(box: Node, key: String, off: String, on_volume: Callable, on_loop: Callable, on_off: Callable) -> void:
+# One sound of a mix: its name and Stop / Remove, below them its volume and Loop
+# (or, in a list that plays in order, Up).
+func _row(box: Node, key: String, off: String, on_volume: Callable, on_loop: Callable, on_off: Callable, on_up := Callable()) -> void:
 	var top := HBoxContainer.new()
 	box.add_child(top)
 	var name_label := Label.new()
@@ -288,7 +310,7 @@ func _row(box: Node, key: String, off: String, on_volume: Callable, on_loop: Cal
 	name_label.mouse_filter = Control.MOUSE_FILTER_STOP  # shows its tooltip
 	name_label.custom_minimum_size = Vector2(120, 0)
 	top.add_child(name_label)
-	dm._button(top, off, on_off)
+	dm._button(top, off, on_off).tooltip_text = "Takes it off this list; it stays in Foundry." if off == "Remove" else "Stops it for everyone."
 	var low := HBoxContainer.new()
 	box.add_child(low)
 	var slider := HSlider.new()
@@ -304,18 +326,22 @@ func _row(box: Node, key: String, off: String, on_volume: Callable, on_loop: Cal
 	var pct := Label.new()
 	pct.custom_minimum_size = Vector2(46, 0)
 	low.add_child(pct)
-	var loop := CheckBox.new()
-	loop.text = "Loop"
-	loop.focus_mode = Control.FOCUS_NONE
-	loop.tooltip_text = "On: starts over at its end. Off: ends there; in Foundry's playlists that play in order or shuffled, the next sound follows."
-	low.add_child(loop)
+	var loop: CheckBox = null
+	if on_up.is_valid():
+		dm._button(low, "Up", on_up).tooltip_text = "One place earlier in the list."
+	else:
+		loop = CheckBox.new()
+		low.add_child(loop)
+		loop.toggled.connect(func(b: bool):
+			if not _syncing:
+				on_loop.call(b))
+		loop.text = "Loop"
+		loop.focus_mode = Control.FOCUS_NONE
+		loop.tooltip_text = "On: starts over at its end. Off: ends there; in Foundry's playlists that play in order or shuffled, the next sound follows."
 	slider.value_changed.connect(func(v: float):
 		pct.text = "%d %%" % int(v)
 		if not _syncing:
 			on_volume.call(pow(v / 100.0, 1.5)))  # the curve of Foundry's own sliders
-	loop.toggled.connect(func(b: bool):
-		if not _syncing:
-			on_loop.call(b))
 	_rows[key] = {"slider": slider, "pct": pct, "loop": loop, "name": name_label}
 
 
@@ -327,7 +353,8 @@ func _show_row(key: String, title: String, path: String, v: float, loop: bool) -
 	_syncing = true
 	r["slider"].value = roundf(pow(clampf(v, 0.0, 1.0), 1.0 / 1.5) * 100.0)
 	r["pct"].text = "%d %%" % int(r["slider"].value)
-	r["loop"].button_pressed = loop
+	if r["loop"] != null:
+		r["loop"].button_pressed = loop
 	_syncing = false
 
 
@@ -385,6 +412,95 @@ func sync_scene() -> void:
 		_show_row("scene:%d" % i, "%s: %s" % ["Music" if m["l"] == "music" else "Ambience", title], m["s"], m["v"], m["loop"] == 1)
 	if _listen == "mix":
 		_listen_to("mix")
+	_fill_combat("own")
+
+
+# ---------------------------------------------------------------- combat music
+
+func _combat_part(box: VBoxContainer, which: String, title: String, tip: String, on_toggle: Callable) -> void:
+	var on := CheckBox.new()
+	on.text = title
+	on.tooltip_text = tip
+	on.focus_mode = Control.FOCUS_NONE
+	on.toggled.connect(func(b: bool):
+		if not _syncing:
+			on_toggle.call(b))
+	box.add_child(on)
+	var body := VBoxContainer.new()
+	box.add_child(body)
+	var row := HBoxContainer.new()
+	body.add_child(row)
+	dm._label(row, "Play")
+	var mode := OptionButton.new()
+	mode.focus_mode = Control.FOCUS_NONE
+	mode.fit_to_longest_item = false
+	mode.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for o in COMBAT_MODES:
+		mode.add_item(o[1])
+	mode.tooltip_text = "How the combat music goes through its tracks.\nShuffle: all of them in a random order, then all again in another.\nIn order, once: silence after the last one, until the fight ends."
+	mode.item_selected.connect(func(i: int): _change_combat(which, func(c): c["mode"] = COMBAT_MODES[i][0]))
+	row.add_child(mode)
+	var rows := VBoxContainer.new()
+	body.add_child(rows)
+	_combat[which] = {"on": on, "body": body, "mode": mode, "rows": rows}
+	_fill_combat(which)
+
+
+func _combat_of(which: String):
+	return world_combat if which == "world" else dm.view.combat
+
+
+func _fill_combat(which: String) -> void:
+	if not _combat.has(which):
+		return
+	var c = _combat_of(which)
+	var ui: Dictionary = _combat[which]
+	_syncing = true
+	ui["on"].button_pressed = c != null and c.get("on", true)
+	for i in COMBAT_MODES.size():
+		if c != null and COMBAT_MODES[i][0] == c["mode"]:
+			ui["mode"].select(i)
+	_syncing = false
+	ui["body"].visible = c != null
+	var list: Array = c["list"] if c != null else []
+	if _reshape("combat " + which, list.map(func(m): return m["s"]) + [""], [ui["rows"]]):
+		for i in list.size():
+			# By its place in the list, as in the scene's mix.
+			_row(ui["rows"], "combat %s:%d" % [which, i], "Remove",
+				func(v): _change_combat(which, func(k): k["list"][i]["v"] = snappedf(v, 0.0001)), Callable(),
+				func(): _change_combat(which, func(k): k["list"].remove_at(i)),
+				func(): _change_combat(which, func(k): k["list"].insert(maxi(i - 1, 0), k["list"].pop_at(i))))
+		if list.is_empty():
+			_label(ui["rows"], "No tracks yet: pick a sound in the list below and press Add to combat music.").modulate.a = 0.6
+	for i in list.size():
+		var m: Dictionary = list[i]
+		_show_row("combat %s:%d" % [which, i], "%d. %s" % [i + 1, m["n"] if m["n"] != "" else str(m["s"]).get_file().get_basename()], m["s"], m["v"], false)
+
+
+func _change_combat(which: String, change: Callable) -> void:
+	if _combat_of(which) == null:
+		return
+	change.call(_combat_of(which))
+	if which == "world":
+		_set_world({})
+	else:
+		_fill_combat.call_deferred(which)  # deferred: the button that was pressed may go
+
+
+func _set_world(more: Dictionary) -> void:
+	world_combat.merge(more, true)
+	_combat_out = true
+	_combat_held = Time.get_ticks_msec() + 700
+	_fill_combat.call_deferred("world")
+
+
+func _add_to_combat(e: Dictionary, which: String) -> void:
+	if which == "own" and dm.view.combat == null:
+		dm.view.combat = {"mode": "shuffle", "list": []}
+	if _combat_of(which)["list"].any(func(m): return m["s"] == e["path"]):
+		_say("%s is in the combat music already." % e["name"])
+		return
+	_change_combat(which, func(c): c["list"].append({"id": e["id"], "s": e["path"], "n": e["name"], "v": snappedf(e["v"], 0.0001)}))
 
 
 func _scene_set(i: int, key: String, v) -> void:
@@ -413,7 +529,7 @@ func _add_to_scene(e: Dictionary) -> void:
 
 
 func _take_live() -> void:
-	dm.view.mix = entries.values().filter(func(e): return e["playing"]).map(_scene_entry)
+	dm.view.mix = entries.values().filter(func(e): return e["playing"] and not e["c"]).map(_scene_entry)
 	sync_scene()
 
 
@@ -460,6 +576,10 @@ func on_message(msg: Dictionary) -> void:
 		_syncing = true
 		_usual.value = msg["fade"]
 		_syncing = false
+	if msg.get("combat") is Dictionary and Time.get_ticks_msec() > _combat_held:
+		world_combat = SceneView.clean_combat(msg["combat"])
+		world_combat["on"] = bool(msg["combat"].get("on", true))
+		_fill_combat("world")
 	match str(msg.get("type", "")):
 		"music-list":
 			entries.clear()
@@ -483,7 +603,7 @@ func _take(list) -> void:
 		if e is Dictionary and str(e.get("id", "")) != "":
 			entries[str(e["id"])] = {"id": str(e["id"]), "path": str(e.get("path", "")), "name": str(e.get("name", "")), "list": str(e.get("list", "")),
 				"layer": "music" if str(e.get("layer", "")) == "music" else "ambience", "v": float(e.get("v", 0.0)),
-				"loop": bool(e.get("loop", false)), "playing": bool(e.get("playing", false)), "f": e.get("f"), "lf": e.get("lf")}
+				"loop": bool(e.get("loop", false)), "playing": bool(e.get("playing", false)), "c": bool(e.get("c", false)), "f": e.get("f"), "lf": e.get("lf")}
 	_dirty = true
 	_fill_live()
 
@@ -530,6 +650,11 @@ func _process(delta: float) -> void:
 		_dirty = false
 		_fill_picks()
 	_out_wait -= delta
+	if _out_wait <= 0.0 and _combat_out:
+		_combat_out = false
+		_out_wait = SEND_EVERY
+		_combat_held = Time.get_ticks_msec() + 700
+		_do("combat", world_combat)
 	if _out_wait <= 0.0 and not _out.is_empty():
 		_out_wait = SEND_EVERY
 		for id in _out:

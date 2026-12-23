@@ -13,7 +13,7 @@ const Mac = require("./macros.js");
 const Imp = require("./sheet_import.js");
 const { Library } = require("./library.js");
 const Systems = require("./systems.js");
-const { Music, cleanMix } = require("./music.js");
+const { Music, cleanMix, cleanCombat } = require("./music.js");
 
 const MODULE_EVENT = "module.foundry3d";
 const configPath = path.join(__dirname, "config.json");
@@ -174,6 +174,8 @@ async function startFoundry() {
   }, MODULE_EVENT);
 
   await music.start(page);
+  battle = null; // the page is new
+  combatMusic();
 
   worldName = s.world;
 
@@ -289,7 +291,7 @@ const library = new Library(config.foundryUrl, (arg) => foundryLong(F.uploadLibr
 const mixMessage = (to, fades) => ({ to, type: "mix", ...music.mix(fades) });
 const music = new Music({
   foundry,
-  onChange: (changed, gone) => { for (const id of dms.keys()) send({ to: id, type: "music-changed", list: changed, gone, fade: music.usual }); },
+  onChange: (changed, gone) => { for (const id of dms.keys()) send({ to: id, type: "music-changed", list: changed, gone, fade: music.usual, combat: music.combat }); },
   onMix: (fades) => send(mixMessage("all", fades)),
 });
 
@@ -556,6 +558,7 @@ function changeScene(sc, raw) {
   }
   applyScene(sc, scene);
   sc.scene = scene;
+  if (patch.combat && battle === sc.name) combatMusic(true);
   const from = sc.version;
   if (Object.keys(patch).length) {
     sc.version = Math.max(Date.now(), from + 1);
@@ -1078,6 +1081,7 @@ function cleanScene(scene) {
   if (spawn) out.spawn = spawn;
   if (propLights.length) out.propLights = propLights;
   if (Array.isArray(scene.mix)) out.mix = cleanMix(scene.mix); // its music and ambience (music.js); [] = silence
+  if (scene.combat && typeof scene.combat === "object") out.combat = cleanCombat(scene.combat); // its own combat music
   if (grounds.length) out.grounds = grounds;
   // Stickers, later ones on top (client stickers.gd): t picture, p where, n which way the surface
   // faces, r turn, w / h size; left out when usual: c tint, a how solid, name, off (hidden at the
@@ -1283,9 +1287,21 @@ function reachCheckpoint(s, c) {
 }
 
 // Plays a scene's own mix in place of what plays now.
-async function startMix(from, list) {
-  const failed = await music.run("mix", { list }).catch((e) => [e.message]);
+async function startMix(from, list, shown = false) {
+  const failed = await music.run("mix", { list, shown }).catch((e) => [e.message]);
   if (failed.length) send({ to: from, type: "error", message: "Part of the scene's mix didn't start. " + failed.join(" ") });
+}
+
+// Combat music while a fight is on where players are (music.js). same: only its list has changed.
+let battle = null; // the scene whose fight it plays for
+function combatMusic(same = false) {
+  const on = [...fights.keys()].filter((name) => turnIn(name));
+  const want = on.includes(battle) ? battle : on[0] || null;
+  if (want === battle && !(same && want)) return;
+  same = want === battle;
+  battle = want;
+  music.run("fight", { on: !!want, own: (want && stateNow(want).scene?.combat) || null, same })
+    .catch((e) => console.warn("Combat music: " + e.message));
 }
 
 // A MUSIC, AMBIENCE or MIX line of a trigger or macro in that scene.
@@ -2002,20 +2018,24 @@ async function handle(from, msg) {
           await refreshParties();
         }
         send({ to: from, type: "scene-shown", name: fileName });
-        if (sc.scene.mix) await startMix(from, sc.scene.mix);
+        if (sc.scene.mix) await startMix(from, sc.scene.mix, true);
         if (resumed) await resumeFight(fileName);
         flows.refresh(); // who can be asked has changed with the scene
         break;
       }
       case "music-list": {
         requireDm(from);
-        send({ to: from, type: "music-list", list: await music.run("list"), fade: music.usual });
+        send({ to: from, type: "music-list", list: await music.run("list"), fade: music.usual, combat: music.combat });
         break;
       }
       case "music-do": {
-        // The GM's mixer: {what: play | stop | stopAll | set | add | usual, ...} (music.js).
+        // The GM's mixer: {what: play | stop | stopAll | set | add | usual | combat, ...} (music.js).
         requireDm(from);
         if (msg.what === "usual" && Number.isFinite(msg.v)) await music.setUsual(msg.v);
+        if (msg.what === "combat") {
+          const c = cleanCombat({ ...music.combat, ...msg });
+          await music.run("combat", { on: typeof msg.on === "boolean" ? msg.on : music.combat.on, ...c });
+        }
         if (!["play", "stop", "stopAll", "set", "add"].includes(msg.what)) break;
         const e = await music.run(msg.what, msg);
         if (msg.what === "add") send({ to: from, type: "music-added", entry: e, ask: msg.ask });
@@ -3280,6 +3300,7 @@ function holdTurn(turn) {
 
 function broadcastTurn(name) {
   send(turnStateMessage("all", name));
+  combatMusic();
 }
 
 // The turn of a character whose player is gone waits for the GM, whatever scene they view.

@@ -1480,6 +1480,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			# Music and ambience: all that plays now (rules-bot/music.js).
 			if joined and msg.get("list") is Array:
 				mix_player.set_list(msg["list"], msg["out"] if msg.get("out") is Dictionary else {})
+				sounds.fetch(str(msg.get("soon", "")))
 		"trigger-sound":
 			if joined:
 				sounds.play(str(msg.get("sound", "")))

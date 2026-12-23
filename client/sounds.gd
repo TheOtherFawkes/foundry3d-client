@@ -126,13 +126,11 @@ func _download(path: String, on_ready := Callable()) -> void:
 # own work, as music can be big, and not kept in memory. cb(stream) once; null when
 # it can't be had or played.
 func open_stream(path: String, cb: Callable) -> void:
-	var web := path.contains("://")
-	var clean := path if web else path.uri_decode().lstrip("/")
 	var ac = AssetCache.instance
-	if ac == null or not playable(path) or (not web and clean.contains("..")):
+	var key := _file_key(path)
+	if key == "":
 		cb.call(null)
 		return
-	var key := ("web/" if web else "files/") + clean
 	var use := func():
 		var local: String = ac.local_path(key)
 		if local == "" or not FileAccess.file_exists(local):
@@ -143,6 +141,22 @@ func open_stream(path: String, cb: Callable) -> void:
 			(func(): cb.call(s)).call_deferred())
 	if not ac.ensure([key], use):
 		use.call()
+
+
+# Gets a file for open_stream ahead of time.
+func fetch(path: String) -> void:
+	var key := _file_key(path)
+	if key != "":
+		AssetCache.instance.ensure([key], func(): pass)
+
+
+# Where the asset cache keeps it; "" when it can't be had or played.
+func _file_key(path: String) -> String:
+	var web := path.contains("://")
+	var clean := path if web else path.uri_decode().lstrip("/")
+	if AssetCache.instance == null or not playable(path) or (not web and clean.contains("..")):
+		return ""
+	return ("web/" if web else "files/") + clean
 
 
 static func extension(path: String) -> String:
