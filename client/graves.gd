@@ -29,6 +29,7 @@ var view                       # set by main: the SceneView
 var list: Array = []           # [{id, n, name, what, how}] (the rules bot's)
 var stones: Array = []         # [{node, at: Vector3, text}]
 var _sig := 0
+var _rev := 0                  # the terrain's heights at the last look
 var _wait := 0.0
 var _job := 0                  # a newer search stops an older one
 var _t0 := 0
@@ -65,7 +66,10 @@ func _process(delta: float) -> void:
 		s["node"].visible = view._shown(s["at"].y)
 	if list.is_empty() and stones.is_empty():
 		return
-	var sig := hash([list, view.spawn, view._load_gen, view._build_gen, view.floors.size(), view.walls.size(),
+	if view.terrain_rev != _rev:
+		_rev = view.terrain_rev  # being shaped: they are placed again once it stays the same
+		return
+	var sig := hash([list, view.spawn, view._load_gen, view._build_gen, _rev, view.floors.size(), view.walls.size(),
 			view.props.size(), view.doors.size(), view.ramps.size()])
 	if sig != _sig:
 		_sig = sig

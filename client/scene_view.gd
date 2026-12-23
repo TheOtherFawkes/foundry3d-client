@@ -2334,6 +2334,7 @@ func _drop_node(n: Node) -> void:
 # area: only the ground there changed.
 func _settle_props(area = null) -> void:
 	if area != null:
+		var moved: Array = []
 		for id in props:
 			var o: Dictionary = props[id]
 			if o.get("t", false) and (area as Rect2).has_point(Vector2(o["x"], o["z"])) and o["node"] != null:
@@ -2341,7 +2342,11 @@ func _settle_props(area = null) -> void:
 				if y != float(o["y"]):
 					o["y"] = y
 					(o["node"] as Node3D).position.y = y + float(o.get("h", 0.0))
-					_follow(id)
+					moved.append(id)
+		for id in moved:
+			_follow(id)  # (only once all have their height)
+			if _stones.has(id):
+				_skin_stone(props[id])
 		return
 	for o in props.values():
 		if o.get("t", false) and o["node"] != null:
