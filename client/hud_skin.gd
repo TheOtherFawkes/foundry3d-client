@@ -129,6 +129,14 @@ func style_button(b: Button, base := "button") -> void:
 	b.add_theme_color_override("font_color", color("dim" if empty else "text"))
 
 
+# An empty tick box that can be seen on a dark window (Godot's own is nearly black).
+func empty_box() -> Texture2D:
+	var i := Image.create_empty(16, 16, false, Image.FORMAT_RGBA8)
+	i.fill_rect(Rect2i(1, 1, 14, 14), color("dim"))
+	i.fill_rect(Rect2i(2, 2, 12, 12), Color(0, 0, 0, 0.6))
+	return ImageTexture.create_from_image(i)
+
+
 # For the player's windows (sheet, macros, characters ...). null = the plain look, which is the game's own.
 func theme() -> Theme:
 	if skin_name == "":
@@ -156,6 +164,7 @@ func theme() -> Theme:
 	for c in ["font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
 		t.set_color(c, "CheckBox", color("accent"))
 		t.set_color(c, "CheckButton", color("accent"))
+	t.set_icon("unchecked", "CheckBox", empty_box())
 	for type in ["CheckBox", "CheckButton"]:  # (else they get the plates of the buttons)
 		for s in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
 			t.set_stylebox(s, type, StyleBoxEmpty.new())

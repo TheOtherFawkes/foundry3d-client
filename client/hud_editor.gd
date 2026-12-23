@@ -97,6 +97,7 @@ func _select(id: String) -> void:
 		var c := CheckBox.new()
 		c.text = hud.title_of(i)
 		c.tooltip_text = "Show this piece."
+		c.add_theme_icon_override("unchecked", hud.skin.empty_box())
 		c.focus_mode = Control.FOCUS_NONE
 		c.button_pressed = not bool(hud.place_of(i).get("hidden", false))
 		c.toggled.connect(func(on: bool): hud.change(i, {"hidden": not on}))
