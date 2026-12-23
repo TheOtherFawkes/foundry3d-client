@@ -87,7 +87,7 @@ async function joinCharacter({ userId, actorId = "", sceneName }) {
   const originY = d.sceneY + d.sceneHeight / 2;
 
   let token =
-    scene.tokens.find((t) => t.actorLink && t.actorId === actor.id) ||
+    scene.tokens.find((t) => t.actorLink && t.actorId === actor.id && !t.flags?.foundry3d?.body) ||
     scene.tokens.find((t) => (t.name || "").toLowerCase() === actorLower && !t.flags?.foundry3d?.enemy && !(t.actorLink && t.actor)); // (not another character of the same name)
   if (!token) {
     const td = await actor.getTokenDocument({
@@ -265,6 +265,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
   };
   // Enemies of the 3D scene the players see.
   const enemies = [];
+  const rule = globalThis.foundry3dRules?.fallen;
   for (const t of scene.tokens) {
     const f = t.flags?.foundry3d;
     if (!f?.enemy || t.hidden || (f.scene || "") !== sceneTag) continue;
@@ -283,8 +284,10 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       hp,
       maxHp: Number(t.actor?.system?.hp?.max ?? 0),
       // Actors without HP in this system (or with none set) never count as dead.
-      dead: Number(t.actor?.system?.hp?.max ?? 0) > 0 && hp <= 0,
-      h: Number(t.actor?.getFlag("foundry3d", "height")) || 50,
+      // (The body of a player's character, bodies.js: dead by the rules, and its look has its height.)
+      dead: f.body && (rule || !t.actor) ? !t.actor || rule({ actor: t.actor })?.state === "dead" : Number(t.actor?.system?.hp?.max ?? 0) > 0 && hp <= 0,
+      ...(f.body ? { body: 1 } : {}),
+      h: (!f.body && Number(t.actor?.getFlag("foundry3d", "height"))) || 50,
       lt: lightOf(t, scene),
     });
   }
@@ -319,15 +322,18 @@ async function toggleTorch({ sceneId, tokenId, torch }) {
 
 // Who of these is down, by the game system's rules: [{ actorId } or { tokenId } (a creature)] ->
 // [null or { state: "out" | "dead", title, text, after, seen, flow }]. seen: its player saw the end already.
-// flow: a roll this fall still waits for.
+// flow: a roll this fall still waits for. gone: its body isn't where the character is (bodies.js).
 async function fallen({ sceneId, list }) {
   const rule = globalThis.foundry3dRules?.fallen;
+  const bodies = new Set((game.scenes.get(sceneId)?.tokens || []).filter((t) => t.flags?.foundry3d?.body).map((t) => t.actorId));
   return Promise.all(list.map(async ({ actorId, tokenId }) => {
     const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
     const r = actor && rule ? await rule({ actor }) : null;
     const seen = !!actor?.getFlag("foundry3d", "deathSeen");
     if (seen && r?.state !== "dead") await actor.unsetFlag("foundry3d", "deathSeen").catch(() => {});
-    return r && { state: r.state, title: String(r.title || ""), text: String(r.text || ""), after: String(r.after || ""), seen, flow: r.flow || null };
+    const taken = !tokenId && !!actor?.getFlag("foundry3d", "bodyGone");
+    if (taken && r?.state !== "dead") await actor.unsetFlag("foundry3d", "bodyGone").catch(() => {});
+    return r && { gone: r.state === "dead" && !tokenId && (taken || bodies.has(actorId)), state: r.state, title: String(r.title || ""), text: String(r.text || ""), after: String(r.after || ""), seen, flow: r.flow || null };
   }));
 }
 
@@ -853,9 +859,11 @@ async function enemyDelete({ sceneId, ids, sceneTag }) {
   // ids = null: every enemy of the given 3D scene.
   const del = scene.tokens
     .filter((t) => t.flags?.foundry3d?.enemy)
-    .filter((t) => (ids ? ids.includes(t.id) : (t.flags.foundry3d.scene || "") === sceneTag))
-    .map((t) => t.id);
-  if (del.length) await scene.deleteEmbeddedDocuments("Token", del);
+    .filter((t) => (ids ? ids.includes(t.id) : (t.flags.foundry3d.scene || "") === sceneTag));
+  // A player's body that was taken away doesn't turn up again where its player is.
+  const isDead = (a) => globalThis.foundry3dRules?.fallen?.({ actor: a })?.state === "dead";
+  for (const t of del) if (t.flags.foundry3d.body && t.actor && isDead(t.actor)) await t.actor.setFlag("foundry3d", "bodyGone", true);
+  if (del.length) await scene.deleteEmbeddedDocuments("Token", del.map((t) => t.id));
   return del.length;
 }
 
@@ -2040,7 +2048,7 @@ async function parties({ sceneId, sceneTag, rules }) {
   const dead = (a) => (a && rule ? rule({ actor: a })?.state === "dead" : Number(a?.system?.hp?.max ?? 0) > 0 && Number(a?.system?.hp?.value ?? 0) <= 0);
   const flag = (a, k) => a.getFlag("foundry3d", k);
   const actors = game.actors.filter((a) => [r.playerType || "character", ...(r.playerTypes || [])].includes(a.type) && !flag(a, "npc") && !flag(a, "enemyType") && !flag(a, "sourceId"));
-  const tokens = (game.scenes.get(sceneId)?.tokens || []).filter((t) => t.flags?.foundry3d?.enemy && !t.hidden && t.actor && (t.flags.foundry3d.scene || "") === sceneTag);
+  const tokens = (game.scenes.get(sceneId)?.tokens || []).filter((t) => t.flags?.foundry3d?.enemy && !t.flags.foundry3d.body && !t.hidden && t.actor && (t.flags.foundry3d.scene || "") === sceneTag);
   return game.users.filter((u) => u.role < CONST.USER_ROLES.GAMEMASTER).map((u) => ({
     userId: u.id,
     list: [
@@ -2115,14 +2123,15 @@ async function setPlaying({ userId, id }) {
   await game.users.get(userId)?.update({ "flags.foundry3d.playing": id });
 }
 
-// Creatures in these 3D scenes that belong to a player.
+// Living creatures in these 3D scenes that belong to a player. (The dead stay where they are.)
 async function ownedCreatures({ sceneId, scenes }) {
+  const dead = (a) => Number(a?.system?.hp?.max ?? 0) > 0 && Number(a?.system?.hp?.value ?? 0) <= 0;
   const scene = game.scenes.get(sceneId);
   const size = scene.grid.size;
   const d = scene.dimensions;
   const players = game.users.filter((u) => u.role < CONST.USER_ROLES.GAMEMASTER);
   return scene.tokens
-    .filter((t) => t.flags?.foundry3d?.enemy && !t.hidden && scenes.includes(t.flags.foundry3d.scene || "") && players.some((u) => t.actor?.ownership?.[u.id] === 3))
+    .filter((t) => t.flags?.foundry3d?.enemy && !t.flags.foundry3d.body && !t.hidden && !dead(t.actor) && scenes.includes(t.flags.foundry3d.scene || "") && players.some((u) => t.actor?.ownership?.[u.id] === 3))
     .map((t) => ({
       id: t.id, scene: t.flags.foundry3d.scene || "", rot: Number(t.flags.foundry3d.rot) || 0,
       x: (t.x + (t.width * size) / 2 - d.sceneX - d.sceneWidth / 2) / size,

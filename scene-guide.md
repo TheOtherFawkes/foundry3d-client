@@ -42,6 +42,14 @@ Moving characters as the GM (Play mode, Select): drag a player's character or a 
 - All of them come along when the GM shows another scene, and a player who rejoins is back in the one they played last.
 - The GM can take a further character out of the scene with Delete; it comes back when its player clicks its portrait.
 
+### Bodies
+
+- The dead stay where they fell, creatures and characters, also when the players come back to the scene later. Only the GM removes one: pick it in Play mode and press Delete.
+- Walk up to a body and press E to see what it carries. **Take** takes one thing, **Take all** everything, silver included. Esc or walking away closes it.
+- The things move to your character in Foundry. Several players can search one body; whoever is quicker gets it. During a fight you can look any time, but take only on your turn.
+- To put something on a creature beforehand, use Selection > Stats and items....
+- Beside a door or a laid item, look at the body to search it; otherwise E uses the door or the item.
+
 ### Dead characters
 
 - A dead character leaves the portraits once its player goes on to another one. In the Characters window the dead are listed apart, at the bottom.

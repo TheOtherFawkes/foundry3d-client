@@ -4201,7 +4201,7 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	creature_buttons["copy"] = _button(row, "Duplicate", _on_duplicate)
 	creature_buttons["copy"].tooltip_text = "Puts another one on the nearest free square."
 	creature_buttons["delete"] = _button(row, "Delete", _on_delete)
-	creature_buttons["delete"].tooltip_text = "Remove the picked creatures, the picked character of a disconnected player (it comes back when they rejoin), or a player's further character (it comes back when they play it)."
+	creature_buttons["delete"].tooltip_text = "Remove the picked creatures, the picked character of a disconnected player (it comes back when they rejoin), or a player's further character (it comes back when they play it). Bodies only ever go this way."
 
 
 # ---------------- Give to player: whose a character or creature is ----------------
@@ -5235,9 +5235,9 @@ func _on_duplicate() -> void:
 	_gm_status("No free square next to it.")
 
 
-# A character somebody joined with stays while they are here; the others the GM can take out.
+# A character somebody joined with stays while they are here; the others the GM can take out, and the dead.
 func _can_remove(key: String) -> bool:
-	return others.has(key) and (bool(others[key].get("away", false)) or bool(others[key].get("extra", false)))
+	return others.has(key) and (str(others[key].get("down", "")) == "dead" or bool(others[key].get("away", false)) or bool(others[key].get("extra", false)))
 
 
 func _on_delete() -> void:
@@ -5245,9 +5245,9 @@ func _on_delete() -> void:
 	for who in folk:
 		var who_name := str(others[who].get("name", "?"))
 		if not _can_remove(who):
-			_gm_status("%s's player joined with this character and is connected: only a disconnected player's character, or a further one, can be removed." % who_name)
+			_gm_status("%s's player joined with this character and is connected: only a disconnected player's character, a further one or a dead one can be removed." % who_name)
 			continue
-		_gm_status("Removing %s. The character comes back when the player plays it again." % who_name)
+		_gm_status(("Removing the body of %s." if str(others[who].get("down", "")) == "dead" else "Removing %s. The character comes back when the player plays it again.") % who_name)
 		send.call({"type": "player-remove", "userId": who})
 	if selected_id == "" and not folk.is_empty():
 		_set_selection([], folk.filter(func(i): return not _can_remove(i)))

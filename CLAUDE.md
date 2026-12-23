@@ -797,3 +797,16 @@ Build order (set 2026-12-12; one step per build):
 - Messages: GM `player-move {userId, x, z, y, scene}`; `enemy-orders` may hold `{userId, from, path}`.
 - **Walking:** `bot.js leadPlayer` takes the steps in the player's place, ten a second, as `path` with `led` (1, or 2 = the last): doors, triggers and checkpoints work as when they walk. It costs no movement and counts as the new place for Reset turn. Meanwhile the bot ignores what their client says about its place, and their client (`main.gd me_led`) follows the same steps; they can look around, not walk. `jumped()` ends a walk: every way of putting a character elsewhere has to call it.
 - Check: `node tools/check_moves.js` (`SCREEN=1` with a screen: also looking around while down).
+
+### Lootable bodies (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** "Never despawn bodies! Let them be reminded of the corpses they leave behind!" Nothing but the GM's Delete (and Reset triggers, for creatures a script made) removes one. Never add a clean-up.
+- E at a body = `client/loot_window.gd`: Take, Take all. Items really move between the Foundry actors (`rules-bot/bodies.js body`), one take at a time (`bot.js openBody`), so nothing is ever handed out twice. In a fight only on one's own turn; looking is always allowed. A reset turn puts things back (`turn.player.bodyTaken`).
+- What can be taken is the module's rule `loot` (`systems/README.md`, "Bodies"): items, and money kept as a number on the actor.
+- A creature's token is its body. A player's dead character is one while it stands in the scene; when it leaves (new character, next scene) `leaveBodies` puts a linked token there, flags `foundry3d {enemy, body, scene, look}`. The same actor, so the same items. Anything that lists a player's characters by token has to leave out `flags.foundry3d.body`.
+- Alive again: it gets up where the body lies (`raiseBodies`). Removed by the GM: actor flag `foundry3d.bodyGone` until it lives again.
+- The dead are not in `positions` but in `bodies {scene, list, gone, all, first}`: everything when somebody comes to a scene, then only changes, always before `positions`. Bodies at rest are skipped in `main.gd`'s frame loop.
+- E with a door, a laid item or a USES trigger at hand: that wins unless the body is looked at (`_body_near`), or a body in a doorway would block the door for good.
+- Messages: client `body-look {who}`, `body-take {who, all | items, money}`, `body-close`, who = {userId} or {id}; bot `body {who, name, items, money, note}` (again when somebody else changes it), `body-closed {text}`.
+- Check: `godot --headless --path client res://tests/body_check.tscn`.
+- Known: each body on screen costs as much to draw as a living character.
