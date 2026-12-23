@@ -726,7 +726,7 @@ module.exports = (data) => {
       for (const i of items("feat")) list.push({ id: "use:" + i.id, name: i.name, hint: plainText(i.system?.description), group: "Abilities", many: true });
       for (const i of items("scroll")) list.push({ id: "use:" + i.id, name: i.name, hint: plainText(i.system?.description), group: "Powers", many: true });
       for (const i of items("misc")) list.push({ id: "use:" + i.id, name: i.name, hint: plainText(i.system?.description), group: "Items (uses one up)", many: true });
-      if (isCharacter(actor)) for (const k of CONFIG.MB.abilitySheetOrder) list.push({ id: "test:" + k, name: `${t("MB.Test")}: ${t("MB.Ability" + k[0].toUpperCase() + k.slice(1))}`, group: "Tests", alone: true });
+      for (const k of CONFIG.MB.abilitySheetOrder) list.push({ id: "test:" + k, name: `${t("MB.Test")}: ${t("MB.Ability" + k[0].toUpperCase() + k.slice(1))}`, group: "Tests", alone: true });
       const special = plainText(actor.system?.special);
       if (special) list.push({ id: "use:special", name: "Special", hint: special, group: "Abilities", many: true });
       for (const a of list) {

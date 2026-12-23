@@ -4239,6 +4239,26 @@ func _actor() -> Dictionary:
 	return {"id": selected_id} if selected_id != "" and selection.size() == 1 else {}
 
 
+# Everybody in the scene, for the sheet's "Give to".
+func everybody() -> Array:
+	var out: Array = []
+	for id in others:
+		out.append({"name": str(others[id].get("name", "?")), "who": {"userId": str(id)}})
+	for id in enemies:
+		out.append({"name": str(enemies[id].get("name", "?")), "who": {"id": str(id)}})
+	return out
+
+
+# Something was changed in the sheet window: what Selection shows of it is asked anew.
+func stats_changed() -> void:
+	if selected_id != "":
+		send.call({"type": "enemy-sheet", "id": selected_id})
+	if not selection.is_empty() and rule_names.has("range"):
+		send.call({"type": "enemy-ranges", "ids": selection})
+	if aiming.is_empty():
+		_ask_abilities()
+
+
 func _ask_abilities() -> void:
 	if edit_sheet != null:
 		edit_sheet.follow(_picked_characters())
