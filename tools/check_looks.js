@@ -46,15 +46,15 @@ const span = (name, end) => source.match(new RegExp(`^(const|let) ${name}\\b.*?$
 const sent = [];
 const run = async (f, a) => f(a);
 const world = { F, Looks, Bodies, foundry: run, foundryLong: run, sessions: new Map([["p1", { character: { name: "Mike" } }]]), dms: new Map([["gm", {}]]), syncSceneId: "s",
-  send: (m) => sent.push(m), requireDm: (id) => { if (id !== "gm") throw new Error("Only the GM."); }, sceneOf: () => "hall", stateNow: () => ({}), zoneUpdate() {}, enemyKey: (id) => id,
+  send: (m) => sent.push(m), requireDm: (id) => { if (id !== "gm") throw new Error("Only the GM."); }, pageError: (e) => e.message, sceneOf: () => "hall", stateNow: () => ({}), zoneUpdate() {}, enemyKey: (id) => id,
   broadcastPositions: async () => {}, console: { log() {}, warn: console.warn } };
 const code = [span("ENEMY_TYPES", "^};$"), span("ASSET_TYPES", "^};$"), span("MAX_ASSET_BYTES", "$"), span("MAX_MESSAGE", "$"), span("ACTOR_TYPE", "$"), span("LOOK_ID", "$"), span("LOOK_SLOTS", "$"),
   span("MODULAR_SLOTS", "$"), span("isPicture", "$"), span("contentLock", "$"), span("looksLock", "$"), span("drawn", "^};$"),
   ...["contentLocked", "cleanRef", "cleanModel", "isObjectKind", "cleanText", "cleanLook", "placeEnemies", "sendLooks"].map(cut),
   "return { ENEMY_TYPES, placeEnemies, handle: async (from, msg) => { switch (msg.type) {", ...["enemy-place", "enemy-draw", "looks-get", "looks-change", "asset-chunk", "pictures-list"].map(cases), "} } };"].join("\n");
 const bot = new Function(...Object.keys(world), code)(...Object.values(world));
-const ask = async (from, msg) => { sent.length = 0; await bot.handle(from, msg); return sent[0]; };
-const refused = async (from, msg) => { try { await bot.handle(from, msg); return ""; } catch (e) { return e.message; } };
+const ask = async (from, msg) => { sent.length = 0; await bot.handle(from, msg); if (msg.type === "asset-chunk") await new Promise((r) => setTimeout(r, 100)); return sent[0]; }; // (files are saved while the rest goes on)
+const refused = async (from, msg) => { sent.length = 0; try { await bot.handle(from, msg); return sent.find((m) => m.type === "asset-failed")?.message || ""; } catch (e) { return e.message; } };
 
 (async () => {
   // Pictures.
