@@ -161,6 +161,16 @@ func _windows() -> void:
 	dm.fx_panel.lighting_on.button_pressed = true
 	m.panels.open_window("dm.world")
 	await _look("World with lighting")
+	m.panels.close_window("dm.generator")
+	dm.view.set_weather({"k": "rain"})
+	dm.builder.sync_weather()
+	await _look("World with rain")
+	dm._set_edit_mode(false)
+	dm.view.set_weather_over({"k": "snow"})
+	dm.builder.sync_weather()
+	m.panels.open_window("dm.world")
+	await _look("Play, World with other weather")
+	dm._set_edit_mode(true)
 	m.panels.reset_layout()
 
 

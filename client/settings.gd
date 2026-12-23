@@ -24,7 +24,8 @@ extends CanvasLayer
 #   gm_invert_orbit  true: dragging up tilts the GM camera the other way (dm_mode.gd)
 #   ui_scale    size of all text and panels, 1.0 = normal (applied here)
 #   show_fx_icons  GM: markers on free lights and sounds (main.gd; also on the GM's bottom line)
-#   show_gm_fog    GM: the scene's fog in the view from above (scene_fog.gd; also on the GM's bottom line)
+#   show_gm_weather  GM: fog, rain and snow in the view from above (scene_fog.gd, scene_weather.gd; also on the
+#               GM's bottom line). It was called show_gm_fog.
 #   vol_master, vol_music, vol_ambient, vol_effects   0-100 %: the master bus, music,
 #               ambience (with the scene's placed sounds) and trigger sounds (applied here; buses: sounds.gd)
 
@@ -40,12 +41,12 @@ const SENS_RANGE := [0.25, 3.0]
 const GM_SPEED_RANGE := [0.25, 3.0]
 # The settings each tab's "Reset this tab" puts back, in tab order.
 const TAB_KEYS := [["quality", "fullscreen", "fov"], ["vol_master", "vol_music", "vol_ambient", "vol_effects"],
-	["mouse_sens", "invert_y", "gm_pan_speed", "gm_orbit_speed", "gm_invert_orbit"], ["ui_scale", "show_fx_icons", "show_gm_fog"]]
+	["mouse_sens", "invert_y", "gm_pan_speed", "gm_orbit_speed", "gm_invert_orbit"], ["ui_scale", "show_fx_icons", "show_gm_weather"]]
 
 # "fov" is set by setup() from the camera's own field of view.
 var defaults := {"quality": 1, "fullscreen": false, "fov": 0.0, "mouse_sens": 1.0, "invert_y": false, "ui_scale": 1.0,
 	"vol_master": 100.0, "vol_music": 100.0, "vol_ambient": 100.0, "vol_effects": 100.0,
-	"gm_pan_speed": 1.0, "gm_orbit_speed": 1.0, "gm_invert_orbit": false, "show_fx_icons": true, "show_gm_fog": true}
+	"gm_pan_speed": 1.0, "gm_orbit_speed": 1.0, "gm_invert_orbit": false, "show_fx_icons": true, "show_gm_weather": true}
 var values := {}
 var _dirty := false            # changed since the file was last written
 var _root: ColorRect           # dims the game behind the window and takes its clicks
@@ -84,6 +85,8 @@ func setup(fov_default: float, old_quality) -> void:
 		for k in defaults:
 			if cfg.has_section_key("settings", k):
 				values[k] = _clean(k, cfg.get_value("settings", k))
+		if not cfg.has_section_key("settings", "show_gm_weather") and cfg.has_section_key("settings", "show_gm_fog"):
+			values["show_gm_weather"] = _clean("show_gm_weather", cfg.get_value("settings", "show_gm_fog"))
 
 
 func _ready() -> void:
@@ -313,7 +316,7 @@ func _build() -> void:
 		names.append("%d%%" % roundi(float(s) * 100.0))
 	_option(i, "ui_scale", "UI scale", names, "The size of all text, buttons and panels.")
 	_check(i, "show_fx_icons", "Show light/sound icons", "GM: markers on free lights and sounds. Players never see them. Also at the bottom of the GM's screen.")
-	_check(i, "show_gm_fog", "Show fog to me (GM)", "GM: the scene's fog in your view from above. Players always see the fog. Also at the bottom of the GM's screen.")
+	_check(i, "show_gm_weather", "Show weather to me (GM)", "GM: fog, rain and snow in your view from above, and the sound of the rain. Players always get them. Also at the bottom of the GM's screen.")
 
 	var row := HBoxContainer.new()
 	box.add_child(row)

@@ -131,7 +131,7 @@ var dl_shown := false            # the Downloads panel is wanted
 var is_dm := false
 var joined := false
 var possessing := false        # "Play as": the GM plays a token in first person (is_dm stays true), or a
-                               # player another of their characters than the one they joined with
+							   # player another of their characters than the one they joined with
 var possess_id := ""           # the token played
 var possess_enemy := false     # true: an enemy token; false: a joined player's character
 var possess_owner := ""        # that character's key in `others`, "" for an enemy
@@ -162,12 +162,12 @@ const LOAD_STALL := 15.0           # seconds without progress: that try failed
 const LOAD_GIVE_UP := 60.0         # the same for steps whose files get their own tries (asset_cache.gd)
 const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatures
 # These need the finished scene: they wait and are handled when it is shown.
-const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch", "route-get"]
+const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch", "route-get", "place-get", "weather"]
 # These happen in one scene: left out while this screen shows another one (_other_scene).
 # Sent for the character we are in: they don't count for the next one after a switch.
 const FOR_BODY := ["move", "use", "door-use", "loot-take", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
 	"macro-list", "macro-save", "macro-run", "turn-end", "turn-reset", "import-apply", "import-undo"]
-const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "rolls", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get",
+const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "rolls", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
 	"trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]
 var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
@@ -282,7 +282,10 @@ func _ready() -> void:
 	view.fx.own_bodies = [my_body, my_shadow]
 	view.fx.grid = grid_floor
 	view.fx.fog.from_above = func(): return dm != null and dm.active
-	view.fx.fog.gm_shows = func(): return settings == null or bool(settings.value("show_gm_fog"))
+	view.fx.fog.gm_shows = func(): return settings == null or bool(settings.value("show_gm_weather"))
+	view.fx.weather.from_above = view.fx.fog.from_above
+	view.fx.weather.gm_shows = view.fx.fog.gm_shows
+	view.fx.weather.own_only = func(): return dm != null and dm.active and dm.edit_mode
 	dm = DmMode.new()
 	dm.view = view
 	dm.camera = camera
@@ -1458,6 +1461,12 @@ func _on_module_message(msg: Dictionary) -> void:
 				en["speed"] = maxf(float(msg.get("speed", ENEMY_SPEED)), 0.01)
 		"route-get":
 			_answer_route(msg)
+		"place-get":
+			_answer_place(msg)
+		"weather":
+			view.set_weather_over(msg.get("weather"), maxf(0.0, float(msg.get("fade", 0.0))))
+			if is_dm:
+				dm.builder.sync_weather()
 		"look":
 			if joined:
 				_set_look(str(msg.get("userId", "")), msg.get("look"))
@@ -2308,6 +2317,7 @@ func _show_gm_scene(msg: Dictionary) -> void:
 	view.door_open.clear()
 	view.door_locks = {}
 	view.sticker_fx.states = {}
+	view.set_weather_over(null)
 	viewed_sent = "?"  # tell the bot again, also when the same scene is opened: its items come back
 	await dm.on_message(msg)
 	_load_finish(id)
@@ -2780,6 +2790,18 @@ func _answer_route(msg: Dictionary) -> void:
 	_send({"type": "route", "req": msg.get("req"), "start": Pathfind.to_list([from])[0], "points": Pathfind.to_list(way["points"])})
 
 
+# A script or macro asks whether a character is inside: only the clients know the roofs.
+func _answer_place(msg: Dictionary) -> void:
+	var where = null
+	var uid := str(msg.get("userId", ""))
+	var node = _body_of({"userId": uid, "id": str(msg.get("id", ""))})
+	if (possessing and _is_me({"userId": uid, "id": str(msg.get("id", ""))})) or (not is_dm and not possessing and uid == link.user_id):
+		where = token.position
+	elif node != null:
+		where = (node as Node3D).position
+	_send({"type": "place", "req": msg.get("req"), "inside": view.fx.weather.inside(where) if where != null else null})
+
+
 # The height a body at y stands at next: up steps and ramps at once, down
 # (off an edge) falling.
 func _follow_ground(p: Vector2, y: float, delta: float) -> float:
@@ -3097,7 +3119,8 @@ func _try_attack(item_id: String) -> void:
 # a wall (los) or darkness (dark) is between them; the rules bot adds Foundry vision and its light rules.
 func light_pair(a: Vector3, b: Vector3) -> Dictionary:
 	return {"a": view.fx.light_at(a), "b": view.fx.light_at(b),
-		"los": not view.blocks_line(a, b), "dark": view.fx.dark_between(a, b), "dist": snappedf(a.distance_to(b), 0.01)}
+		"los": not view.blocks_line(a, b), "dark": view.fx.dark_between(a, b), "dist": snappedf(a.distance_to(b), 0.01),
+		"in": [view.fx.weather.inside(a), view.fx.weather.inside(b)]}
 
 
 # A side of an attack ({userId, id, name}): is it the character this screen plays?
@@ -3355,7 +3378,7 @@ func _roll(ability: String) -> void:
 	if turn_active and not my_turn:
 		roll_label.text = "Wait for your turn."
 		return
-	_send({"type": "roll", "ability": ability, "light": {"a": view.fx.light_at(token.position)}})
+	_send({"type": "roll", "ability": ability, "light": {"a": view.fx.light_at(token.position), "in": [view.fx.weather.inside(token.position)]}})
 
 
 func _on_turn_state(msg: Dictionary) -> void:
@@ -3552,7 +3575,7 @@ func _run_action(action: Dictionary) -> void:
 		return
 	sheet.set_status("...")
 	my_targets = my_targets.filter(func(k): return _target_entry(k) != null)
-	_send({"type": "sheet-action", "action": action, "targets": my_targets.map(target_of),
+	_send({"type": "sheet-action", "action": action, "targets": my_targets.map(target_of), "inside": view.fx.weather.inside(token.position),
 		"light": my_targets.map(func(k): return light_pair(token.position, (_target_entry(k)["node"] as Node3D).position))})
 
 

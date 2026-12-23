@@ -61,7 +61,7 @@ there. "Target" notes below say where a job moves a part.
   in `dm_mode.gd` (`_order_move`, `_order_attack`), scripts ask through `main.gd` `_answer_route`.
 - `client/dm_builder.gd`: the structure tools and their settings, what Selection
   shows for several picked walls or wall sections and the one-side paint buttons, the World window
-  (sky, time of day, fog), and the Select tool's selection set (copy, paste,
+  (sky, time of day, weather, fog), and the Select tool's selection set (copy, paste,
   duplicate, turn, group).
 - `client/wall_controls.gd`: wall type, its own settings and the height: once for
   new walls (Tool settings), once for several picked walls (Selection).
@@ -75,6 +75,8 @@ there. "Target" notes below say where a job moves a part.
   `client/stickers.gd` (GM and players) cuts and draws the stickers.
 - `client/dm_fx.gd`: the Light and Sound tools' settings, and the scene's lighting
   in the World window.
+- `client/scene_weather.gd` (GM and players, made by `scene_fx.gd`): rain and snow, their
+  sound, where it is dry, and whether somebody is inside (`inside`).
 - `client/dark_volume.gd` (GM and players, made by `scene_fx.gd`): a darkness source:
   its shape, how it looks, the light it stops, and what it hides for the rules.
 - `client/sound_mixer.gd`: the Music window (Play: what everybody hears; Scene:

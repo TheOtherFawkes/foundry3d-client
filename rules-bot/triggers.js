@@ -25,11 +25,15 @@
 //          SPAWN enemy-type [COUNT n] [AT x z] [LEVEL y]   e.g. SPAWN warrior COUNT 3 AT 4 6
 //          PLACE object-kind [AT x z] [LEVEL y] [SIZE s]   an object appears (until the scene is shown again)
 //          GIVE "Item name" [COUNT n]                      to the player who set it off
+// Weather, for everyone in the scene (until it is shown again); what isn't given stays as the scene has it:
+//          WEATHER RAIN|SNOW|CLEAR [STRENGTH percent] [WIND m/s] [DIRECTION degrees] [FADE seconds]
+//          WEATHER SCENE [FADE seconds]                    the scene's own weather again
 // Music and ambience, for everyone (music.js parseMusic has the details):
 //          MUSIC "Name" [FROM "Playlist"] [VOLUME n] [FADE s] | MUSIC STOP [FADE s]
 //          AMBIENCE "Name" [FROM "Playlist"] [VOLUME n] [FADE s] | AMBIENCE STOP ["Name"] [FADE s]
 //          MIX SCENE [FADE s] | MIX STOP [FADE s]          the scene's own mix | silence
-// More conditions: IF open "Door", IF locked "Door"
+// More conditions: IF open "Door", IF locked "Door", IF weather rain|snow|clear, and
+//          IF inside / IF outside                          whoever set it off is under a roof, or not
 // Scripted movement (objects the DM named with the Object tool, or enemies/NPCs by name):
 //          MOVE "Name" TO x z [SPEED s] [STRAIGHT]      walk there once (s squares a second, default 1.5)
 //          PATROL "Name" x z, x z[, x z ...] [SPEED s] [PINGPONG] [WAIT seconds] [STRAIGHT]
@@ -45,6 +49,7 @@ const { parseMusic, MUSIC_WORDS } = require("./music.js");
 const ABILITIES = ["strength", "agility", "presence", "toughness"];
 const SCENE_EFFECTS = ["fire", "smoke", "waterfall", "sparkles"];
 const BURSTS = ["blood", "dust"];
+const WEATHERS = ["rain", "snow", "clear"];
 const PROJECTILES = ["arrow", "bullet", "stone"];
 const BUILTIN_SOUNDS = ["bell", "chime", "thud", "alarm", "whoosh", "click"];
 const MAX_LINES = Infinity;
@@ -94,15 +99,19 @@ function parseCondition(w) {
   }
   const k = (w[i]?.text || "").toLowerCase();
   let cond;
-  if (["passed", "failed", "turn-based", "player", "enemy"].includes(k)) cond = { kind: k };
-  else if (k === "chance") cond = { kind: "chance", percent: num(w[i + 1]?.text, 0, 100, "The chance") };
+  if (["passed", "failed", "turn-based", "player", "enemy", "inside", "outside"].includes(k)) cond = { kind: k };
+  else if (k === "weather") {
+    const weather = (w[i + 1]?.text || "").toLowerCase();
+    if (!WEATHERS.includes(weather)) throw new Error("Write IF weather rain, IF weather snow or IF weather clear.");
+    cond = { kind: k, weather };
+  } else if (k === "chance") cond = { kind: "chance", percent: num(w[i + 1]?.text, 0, 100, "The chance") };
   else if (k === "open" || k === "locked") {
     if (!w[i + 1]) throw new Error(`Write IF ${k} "Door name".`);
     cond = { kind: k, door: w[i + 1].text };
   } else if (k === "named") {
     if (!w[i + 1]) throw new Error('Write IF named "Name".');
     cond = { kind: "named", name: w[i + 1].text };
-  } else throw new Error("Unknown condition '" + (w[i]?.text || "") + "'. Use passed, failed, turn-based, player, enemy, chance N, named \"Name\", open \"Door\" or locked \"Door\".");
+  } else throw new Error("Unknown condition '" + (w[i]?.text || "") + "'. Use passed, failed, turn-based, player, enemy, inside, outside, weather rain, chance N, named \"Name\", open \"Door\" or locked \"Door\".");
   return { ...cond, not };
 }
 
@@ -138,6 +147,19 @@ function parseAction(op, w) {
           out.seconds = num(a(i + 1), 0.05, 1e9, "The time");
           i += 2;
         } else throw new Error(`Write EFFECT ${kind} [AT x z] [FOR seconds].`);
+      }
+      return out;
+    }
+    case "weather": {
+      const kind = low(1);
+      if (kind !== "scene" && !WEATHERS.includes(kind)) throw new Error("Write WEATHER RAIN, WEATHER SNOW, WEATHER CLEAR or WEATHER SCENE.");
+      const out = { op: "weather", kind: kind === "scene" ? "" : kind, set: {}, fade: 3 };
+      for (let i = 2; i < w.length; i += 2) {
+        if (low(i) === "fade") out.fade = num(a(i + 1), 0, 1e9, "The fade");
+        else if (low(i) === "strength" && out.kind) out.set.a = num(a(i + 1), 0, 1e9, "The strength");
+        else if (low(i) === "wind" && out.kind) out.set.w = num(a(i + 1), 0, 1e9, "The wind");
+        else if (low(i) === "direction" && out.kind) out.set.dir = num(a(i + 1), -1e9, 1e9, "The direction");
+        else throw new Error(out.kind ? `Write WEATHER ${kind.toUpperCase()} [STRENGTH percent] [WIND m/s] [DIRECTION degrees] [FADE seconds].` : "Write WEATHER SCENE [FADE seconds].");
       }
       return out;
     }

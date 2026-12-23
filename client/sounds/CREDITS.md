@@ -16,5 +16,6 @@ All files are real recordings downloaded from OpenGameArt.org; every source page
 | water_loop.ogg | Flowing water (`sfx100v2_loop_water_02.ogg`) | https://opengameart.org/content/100-cc0-sfx-2 | rubberduck | CC0 | mono (already a loop) |
 | hum_loop.ogg | Machine hum (`sfx100v2_loop_machine_01.ogg`) | https://opengameart.org/content/100-cc0-sfx-2 | rubberduck | CC0 | mono (already a loop) |
 | crowd_loop.ogg | Crowd of voices speaking/shouting (`crowd_shouting_0.ogg`) | https://opengameart.org/content/crowd-shoutingspeaking-ambience | StarNinjas | CC0 | mono, 1.5 s crossfade (25 s) |
+| rain_loop.ogg | Rain recorded at a window (`2.ogg`) | https://opengameart.org/content/rain-loopable | Ylmir | CC0 | none, stereo (already a loop) |
 
 `LICENSE-Kenney-InterfaceSounds.txt` is the licence file from Kenney's Interface Sounds pack.

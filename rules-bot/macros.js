@@ -21,6 +21,9 @@
 //   AMBIENCE STOP "Rain"             trigger scripts (music.js parseMusic); {names} work in the name
 //   MIX SCENE
 //
+// Where the character is, to read only: IF outside, IF inside, IF weather rain (snow, clear);
+// {place} and {weather} give the same words in texts.
+//
 // Abilities: strength, agility, presence, toughness (the character's scores).
 
 const { parseMusic, MUSIC_WORDS } = require("./music.js");
@@ -77,6 +80,10 @@ function parseCond(ws) {
     if (c.length === 2 && !c[1].quoted && /^(passed|failed)$/i.test(c[1].text)) {
       return { not, name: varName(c[0], "IF"), op: "=", value: c[1].text.toLowerCase() };
     }
+    if (c.length === 1 && !c[0].quoted && /^(inside|outside)$/i.test(c[0].text)) return { not, name: "place", op: "=", value: c[0].text.toLowerCase() };
+    if (c.length === 2 && !c[0].quoted && /^weather$/i.test(c[0].text) && /^(rain|snow|clear)$/i.test(c[1].text)) {
+      return { not, name: "weather", op: "=", value: c[1].text.toLowerCase() };
+    }
     if (c.length !== 3) throw new Error('IF needs a condition like: kind <= 3, control passed, who = "zombies".');
     const op = c[1].text;
     if (!["=", "==", "!=", "<", "<=", ">", ">="].includes(op)) throw new Error(`"${op}" isn't a comparison (use = != < <= > >=).`);
@@ -96,7 +103,7 @@ function parseMacro(script) {
   if (lines.length > MAX_LINES) return { ok: false, errors: [`A macro can be at most ${MAX_LINES} lines.`], prog: [] };
   const root = [];
   const stack = [{ list: root }];
-  const assigned = new Set();
+  const assigned = new Set(["weather", "place"]); // runMacro fills these in
   const used = [];
   lines.forEach((raw, i) => {
     // A # starts a note, except inside quotes.
@@ -267,9 +274,12 @@ function check(cond, vars) {
 }
 
 // Runs a parsed macro. abilities = {strength: n, ..., penalty: {strength: n, ...}},
-// dice as in rollFormula, music(step) does a MUSIC, AMBIENCE or MIX line. Returns { lines, details }.
-async function runMacro(prog, abilities, dice, music) {
+// dice as in rollFormula, music(step) does a MUSIC, AMBIENCE or MIX line, place = {weather: {kind}, inside}.
+// Returns { lines, details }.
+async function runMacro(prog, abilities, dice, music, place) {
   const vars = Object.create(null);
+  vars.weather = place?.weather?.kind || "clear";
+  vars.place = place?.inside === true ? "inside" : place?.inside === false ? "outside" : "unknown";
   const lines = [];
   const details = [];
   let rolls = 0;

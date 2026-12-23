@@ -51,9 +51,9 @@ The GM has two modes, switched at the top left or with Tab. **Scene** is the map
 - **Tool settings:** the settings of the tool in use, and nothing else.
 - **Library:** what the tools place. In Scene mode textures and objects with your tags; picking one switches to its tool. In Play mode creatures and items.
 - **Selection:** whatever you picked with **Select**: its settings and what you can do with it.
-- **Other windows:** World (sky, time of day, lighting, fog), Generator, Music, Combat (Play mode), Keys.
+- **Other windows:** World (sky, time of day, lighting, weather, fog; in Play mode the weather everybody has now), Generator, Music, Combat (Play mode), Keys.
 - **Up to four windows at the sides, and you pick all four:** the arrow in a window's title changes what it shows, the x closes it. If all four are full, the next one floats; drag it by its title. Nothing you click ever replaces a window.
-- **Bottom line:** messages on the left; on the right what only changes your own view: level, Hide above, Roofs, Fog, Icons, Players' light, Click through walls.
+- **Bottom line:** messages on the left; on the right what only changes your own view: level, Hide above, Roofs, Weather, Icons, Players' light, Click through walls.
 
 **Camera:** WASD moves (forward is where the camera faces; hold **Shift** to go faster), the wheel zooms, and dragging with the **middle** mouse button turns and tilts the view.
 
@@ -142,6 +142,7 @@ In Play mode the **Library** lists creatures (the game's own kinds, your Foundry
 - **Music and ambience for everyone:** `MUSIC "Battle"` changes the music, `AMBIENCE "Rain"` adds a sound, `MUSIC STOP`, `AMBIENCE STOP "Rain"` (or `AMBIENCE STOP` for all), `MIX SCENE` (back to the scene's own mix), `MIX STOP` (silence). The names are those of the sounds in Foundry's playlists; under **Add** you pick them from a list. Put `VOLUME 60` or `FADE 5` (seconds) behind a line if you like, and `FROM "Playlist"` when two sounds share a name. The same lines work in macros (**M**).
 - Press **Save**. Triggers work once the scene is shown to players. Players don't see zones or scripts.
 - **Things players use:** start with `WHEN player USES`; players press **E** inside the zone, and the trigger's name is their hint (name it "Pull the lever"). Example: `WHEN player USES` / `TEST strength DR 12` / `IF passed` / `OPEN "Gate"` / `ELSE` / `SPAWN warrior COUNT 2 AT 4 6` / `END`
+- **Weather:** `WEATHER RAIN`, `WEATHER SNOW STRENGTH 60 WIND 3 FADE 10`, `WEATHER CLEAR`, `WEATHER SCENE` (the scene's own again); `IF weather rain`, and `IF outside` / `IF inside` for whoever set the trigger off.
 - **World changes:** `OPEN`, `CLOSE`, `TOGGLE`, `LOCK`, `UNLOCK "Door name"`; `SPAWN type [COUNT n] [AT x z] [LEVEL y]`; `PLACE chest [AT x z]` (an object appears until the scene is shown again); `GIVE "Rope" [COUNT 2]`; `IF open "Gate"`, `IF locked "Gate"`.
 
 ## Textures and objects (DM)

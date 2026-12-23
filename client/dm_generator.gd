@@ -393,6 +393,7 @@ func _generate() -> void:
 		return
 	data["sky"] = dm.view.sky.duplicate()
 	data["fog"] = dm.view.fog.duplicate()
+	data["weather"] = dm.view.weather.duplicate()
 	if dm.view.mix != null:
 		data["mix"] = dm.view.mix.duplicate(true)
 	dm.undo_mark("Generate map")

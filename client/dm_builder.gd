@@ -90,6 +90,12 @@ var roof_mode: OptionButton     # Roof tool: fill (whole room) or tile (squares)
 var time_check: CheckBox        # Time panel: follow the time of day
 var time_slider: HSlider
 var time_label: Label
+const WEATHERS := ["clear", "rain", "snow"]
+const WEATHER_FADE := 3.0        # seconds the weather takes to change when the GM changes it in Play mode
+var weather_ui := {}             # World panel: "k", "a", "w", "dir" (scene_weather.gd DEFAULTS) -> its control
+var weather_back: Button         # Play mode: the scene's own weather again
+var _weather_timer: Timer
+var _weather_set := {}           # Play mode: what goes to everybody when the timer ends
 var fog_ui := {}                # World panel: fog setting (scene_fog.gd DEFAULTS, "all", "lo", "hi") -> its control
 const LOOK_FILE := "user://new_walls.json"  # the last wall type, height and roughness for new walls
 
@@ -328,9 +334,11 @@ func _build_picked(box: VBoxContainer) -> void:
 		dm.undo_commit()).tooltip_text = "Takes the section type, light, sound and painted sides off the picked wall sections."
 
 
-# The World panel: skybox and time of day.
+# The World panel: sky, time of day, lighting, weather and fog. In Play mode only the weather, as it is now.
 func _build_sky_time() -> void:
-	var box: VBoxContainer = dm._small_panel_box("dm.world", "World")
+	var all: VBoxContainer = dm._small_panel_box("dm.world", "World")
+	var box: VBoxContainer = dm._part(all)
+	parts["world"] = box
 	var srow := _row(box, "Sky")
 	sky_list = OptionButton.new()
 	sky_list.focus_mode = Control.FOCUS_NONE
@@ -362,7 +370,85 @@ func _build_sky_time() -> void:
 	trow.add_child(time_label)
 	_on_time_label()
 	dm.world_light = dm._part(box)  # dm_fx.gd fills it
+	_weather_controls(all)
+	box = dm._part(all)
+	parts["world_fog"] = box
 	_fog_controls(box)
+	sync_weather()
+
+
+# Rain and snow (scene_weather.gd draws them). Scene mode: the scene's own, saved with
+# it. Play mode: what everybody has now, until it is changed or the scene is shown again.
+func _weather_controls(box: VBoxContainer) -> void:
+	parts["weather_line"] = HSeparator.new()
+	box.add_child(parts["weather_line"])
+	var o := _options(_row(box, "Weather"), ["Clear", "Rain", "Snow"])
+	o.tooltip_text = "Rain or snow, for everyone in this scene. It stays dry under roofs, upper floors and objects."
+	o.item_selected.connect(func(_i): _on_weather())
+	weather_ui["k"] = o
+	var more: VBoxContainer = dm._part(box)
+	parts["weather"] = more
+	for n in [["a", "Strength (%)", 10.0, "How much falls. 100 = steady, 20 = a drizzle, 200 = a downpour."],
+			["w", "Wind (m/s)", 1.0, "How far the wind blows it sideways. 0 = it falls straight down, 10 = a storm."],
+			["dir", "Wind direction (°)", 15.0, "Where the wind blows to: 0 = up on the map, 90 = right, 180 = down, 270 = left."]]:
+		var s := _spin(_row(more, n[1]), 0.0, 100.0, n[2], 0.0)
+		s.tooltip_text = n[3]
+		s.allow_lesser = n[0] == "dir"
+		s.value_changed.connect(func(_v): _on_weather())
+		weather_ui[n[0]] = s
+	weather_back = dm._button(box, "Back to the scene's own", func(): _send_weather(null))
+	weather_back.tooltip_text = "Ends the weather that you or a script made: the scene has the weather that is saved with it again."
+	_weather_timer = Timer.new()
+	_weather_timer.one_shot = true
+	_weather_timer.timeout.connect(func(): _send_weather(_weather_set))
+	add_child(_weather_timer)
+
+
+# Shows the weather of the mode in use.
+func sync_weather() -> void:
+	if weather_back == null:
+		return
+	for k in ["world", "world_fog", "weather_line"]:
+		(parts[k] as Control).visible = dm.edit_mode
+	weather_back.visible = not dm.edit_mode and view.weather_over != null
+	if not dm.edit_mode and not _weather_timer.is_stopped():
+		return  # what the GM is setting right now goes first
+	var w: Dictionary = view.weather if dm.edit_mode or view.weather_over == null else view.weather_over
+	if w.is_empty():
+		w = view.SceneWeather.DEFAULTS
+	_syncing = true
+	weather_ui["k"].select(WEATHERS.find(w["k"]))
+	for k in ["a", "w", "dir"]:
+		weather_ui[k].value = w[k]
+	_syncing = false
+	(parts["weather"] as Control).visible = w["k"] != "clear"
+
+
+func _weather_shown() -> Dictionary:
+	return {"k": WEATHERS[maxi(weather_ui["k"].selected, 0)], "a": weather_ui["a"].value, "w": weather_ui["w"].value, "dir": weather_ui["dir"].value}
+
+
+func _on_weather() -> void:
+	if _syncing:
+		return
+	var w := _weather_shown()
+	(parts["weather"] as Control).visible = w["k"] != "clear"
+	if dm.edit_mode:
+		view.set_weather(w, 1.0)
+		return
+	view.set_weather_over(w, WEATHER_FADE)
+	weather_back.visible = true
+	_weather_set = w
+	_weather_timer.start(0.3)  # not one message for every step of a number
+
+
+# Play mode: everybody in this scene gets it (null = the scene's own again).
+func _send_weather(w) -> void:
+	_weather_timer.stop()
+	view.set_weather_over(w, WEATHER_FADE)
+	if dm.loaded_scene != "":
+		dm._send_here({"type": "weather-set", "weather": w, "fade": WEATHER_FADE})
+	sync_weather()
 
 
 # The World panel's fog settings (scene_fog.gd draws them).
@@ -612,6 +698,7 @@ func set_sky_pictures(files: Array) -> void:
 # Shows the loaded scene's sky in the list.
 func sync_sky() -> void:
 	sync_fog()
+	sync_weather()
 	_syncing = true
 	time_check.button_pressed = view.sky.has("h")
 	time_slider.value = float(view.sky.get("h", 12.0))

@@ -32,9 +32,11 @@ extends Node3D
 #   "propLights": [[kind, bright, dim, "rrggbb", height, brightness %], ...] objects that give
 #           another light than usual; [kind] = none (asset_roles.gd)
 #   "fog":   distance fog and drifting mist (scene_fog.gd); missing = never had any
+#   "weather": rain or snow (scene_weather.gd); missing = never had any
 
 const SceneFx := preload("res://scene_fx.gd")
 const SceneFog := preload("res://scene_fog.gd")
+const SceneWeather := preload("res://scene_weather.gd")
 const Stickers := preload("res://stickers.gd")
 const WALL_HEIGHT := 2.0
 const WALL_THICK := 0.1
@@ -91,6 +93,8 @@ var sounds: Array = []         # [{x, z, y, s, r, v, on}] sound sources
 var stickers: Array = []       # pictures lying on surfaces, later ones on top (stickers.gd)
 var sticker_fx                 # stickers.gd: cuts and draws them
 var fog := {}                  # the scene's fog (scene_fog.gd DEFAULTS); {} = never set
+var weather := {}              # the scene's own weather (scene_weather.gd DEFAULTS); {} = never set
+var weather_over = null        # what a script or the GM made of it during play, null = nothing
 var mix = null                 # the scene's own music and ambience: [{id, s, n, l, v, loop}] (sound_mixer.gd), null = none
 var fx                         # scene_fx.gd: draws lights and plays sounds
 var spawn = null               # Vector3 where players start (DM Spawn point tool), or null
@@ -209,6 +213,9 @@ func clear() -> void:
 	rebuild_rooms()
 	set_sky({})
 	set_fog({})
+	set_weather({})
+	if fx != null:
+		fx.weather.forget()
 	floors.clear()
 	walls.clear()
 	effects.clear()
@@ -364,6 +371,8 @@ func to_data() -> Dictionary:
 		out["stickers"] = stickers.map(Stickers.to_data)
 	if not fog.is_empty():
 		out["fog"] = fog.duplicate()
+	if not weather.is_empty():
+		out["weather"] = weather.duplicate()
 	if mix != null:
 		out["mix"] = mix.duplicate(true)
 	if spawn != null:
@@ -550,6 +559,7 @@ func _load_fx(data: Dictionary) -> void:
 	var sk = data.get("sky")
 	set_sky(sk if sk is Dictionary else {})
 	set_fog(data.get("fog"))
+	set_weather(data.get("weather"))
 	_load_mix(data)
 	var sp = data.get("spawn")
 	if sp is Array and sp.size() >= 2 and _is_num(sp[0]) and _is_num(sp[1]):
@@ -713,6 +723,8 @@ func apply_data(old: Dictionary, data: Dictionary) -> void:
 	_load_mix(data)
 	if JSON.stringify(old.get("fog")) != JSON.stringify(data.get("fog")):
 		set_fog(data.get("fog"))
+	if JSON.stringify(old.get("weather")) != JSON.stringify(data.get("weather")):
+		set_weather(data.get("weather"), 2.0)
 	_apply_props(old, data, was, now)
 	if JSON.stringify(old.get("stickers")) != JSON.stringify(data.get("stickers")):
 		# Those that stay keep their meshes.
@@ -2781,13 +2793,26 @@ func set_sky(data: Dictionary) -> void:
 	apply_sky()
 
 
-# How high the sun stands at the scene's time of day: 1 = noon, 0 = sunrise/sunset, -1 = midnight.
 func set_fog(data) -> void:
 	fog = SceneFog.clean(data)
 	if fx != null:
 		fx.fog.refresh()
 
 
+func set_weather(data, seconds := 0.0) -> void:
+	weather = SceneWeather.clean(data)
+	if fx != null:
+		fx.weather.change(seconds)
+
+
+# What the weather is made to be during play (null = the scene's own again).
+func set_weather_over(data, seconds := 0.0) -> void:
+	weather_over = SceneWeather.clean(data) if data is Dictionary and not data.is_empty() else null
+	if fx != null:
+		fx.weather.change(seconds)
+
+
+# How high the sun stands at the scene's time of day: 1 = noon, 0 = sunrise/sunset, -1 = midnight.
 func sun_height() -> float:
 	return sin((float(sky["h"]) - 6.0) / 12.0 * PI) if sky.has("h") else 1.0
 
@@ -2950,6 +2975,10 @@ func _build_prop(o: Dictionary) -> void:
 	o["node"] = n
 	sticker_fx.object_rebuilt(o)
 	sticker_fx.object_moved(props.find_key(o) if not stickers.is_empty() else -1)
+	if fx != null and fx.weather.watching():
+		var key = props.find_key(o)
+		if key != null:
+			fx.weather.object_changed(key)
 
 
 func move_prop(id: int, x: float, z: float) -> void:
@@ -3074,6 +3103,8 @@ func _rel_update(id: int) -> void:
 # what is attached to that, and so on).
 func _follow(id: int) -> void:
 	sticker_fx.object_moved(id)
+	if fx != null:
+		fx.weather.object_changed(id)
 	if not _has_links or not props.has(id) or props[id]["node"] == null:
 		return
 	var xf := (props[id]["node"] as Node3D).transform
@@ -3602,6 +3633,8 @@ func _remove(dict: Dictionary, key) -> bool:
 	if is_same(dict, props):
 		_stones.erase(key)
 		sticker_fx.object_moved(key)
+		if fx != null:
+			fx.weather.object_changed(key)
 	elif not is_same(dict, effects):
 		sticker_fx.surfaces_moved()
 	return true

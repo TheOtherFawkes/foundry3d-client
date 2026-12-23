@@ -1238,14 +1238,14 @@ async function setMacros({ actorId, sceneId, tokenId, macros }) {
   return true;
 }
 
-async function actorAbilities({ actorId, sceneId, tokenId }) {
+async function actorAbilities({ actorId, sceneId, tokenId, place }) {
   const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
   const a = actor?.system?.abilities || {};
   const out = {};
   out.penalty = {}; // what armor or a heavy load adds to the DR
   for (const k of ["strength", "agility", "presence", "toughness"]) {
     out[k] = Number(a[k]?.value) || 0;
-    out.penalty[k] = actor ? globalThis.foundry3dRules?.testPenalty?.({ actor, ability: k }) || 0 : 0;
+    out.penalty[k] = actor ? globalThis.foundry3dRules?.testPenalty?.({ actor, ability: k, place }) || 0 : 0;
   }
   return out;
 }
@@ -1417,11 +1417,11 @@ async function deleteScene({ fileName }) {
 }
 
 // A forced ability test from a trigger: d20 + ability against a DR, posted to chat.
-async function triggerTest({ actorId, ability, dr, label }) {
+async function triggerTest({ actorId, ability, dr, label, place }) {
   const actor = game.actors.get(actorId);
   if (!actor) throw new Error("Character not found in Foundry.");
   const mod = Number(actor.system?.abilities?.[ability]?.value ?? 0);
-  dr += globalThis.foundry3dRules?.testPenalty?.({ actor, ability }) || 0; // armor, a heavy load
+  dr += globalThis.foundry3dRules?.testPenalty?.({ actor, ability, place }) || 0; // armor, a heavy load
   const roll = await new Roll("1d20 + @mod", { mod }).evaluate();
   const passed = roll.total >= dr;
   const name = ability[0].toUpperCase() + ability.slice(1);

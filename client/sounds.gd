@@ -7,12 +7,13 @@ extends Node
 
 const BUILT_IN := ["bell", "chime", "thud", "alarm", "whoosh", "click"]
 # Looping background sounds for the scene's sound sources (scene_fx.gd): res://sounds/<name>_loop.ogg.
-const LOOPS := ["fire", "wind", "drip", "water", "hum", "crowd"]
+const LOOPS := ["fire", "wind", "drip", "water", "hum", "crowd", "rain"]
 # Audio buses (Settings > Audio sets their volumes): trigger sounds, ambience and
 # music. Made in _ready, all feed into the master bus.
 const BUS_EFFECTS := "Effects"
 const BUS_AMBIENT := "Ambient"  # placed sounds and the ambience layer
 const BUS_MUSIC := "Music"
+const BUS_WEATHER := "Weather"  # rain, through a filter that dulls it indoors (scene_weather.gd); part of Ambient
 const AssetCache := preload("res://asset_cache.gd")
 
 var base_url := ""             # set by main: the Foundry server
@@ -28,6 +29,12 @@ func _ready() -> void:
 			var i := AudioServer.get_bus_count() - 1
 			AudioServer.set_bus_name(i, b)
 			AudioServer.set_bus_send(i, AudioServer.get_bus_name(0))  # the master bus
+	if AudioServer.get_bus_index(BUS_WEATHER) < 0:
+		AudioServer.add_bus()
+		var w := AudioServer.get_bus_count() - 1
+		AudioServer.set_bus_name(w, BUS_WEATHER)
+		AudioServer.set_bus_send(w, BUS_AMBIENT)
+		AudioServer.add_bus_effect(w, AudioEffectLowPassFilter.new())
 
 
 func play(sound: String) -> void:

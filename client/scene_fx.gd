@@ -28,6 +28,7 @@ extends Node3D
 const Props := preload("res://props.gd")
 const Sounds := preload("res://sounds.gd")
 const SceneFog := preload("res://scene_fog.gd")
+const SceneWeather := preload("res://scene_weather.gd")
 const DarkVolume := preload("res://dark_volume.gd")
 
 const BASE_WORDS := {"dark": 0.0, "dim": 0.27, "bright": 1.0}  # base light in older scenes (dim: as bright as it was)
@@ -82,6 +83,7 @@ void fragment() {
 var view                          # the SceneView
 var sounds: Sounds                # set by main: loads sound files from Foundry
 var fog := SceneFog.new()         # draws the scene's fog (scene_view.fog)
+var weather := SceneWeather.new() # rain and snow (scene_view.weather), and who is inside
 var quality := 1
 var dm := false                   # the DM's client: sees in the dark unless previewing
 var preview_dark := false         # DM: show the darkness players see
@@ -114,6 +116,8 @@ func _ready() -> void:
 	add_child(_marks)
 	fog.fx = self
 	add_child(fog)
+	weather.fx = self
+	add_child(weather)
 	_post_layer = CanvasLayer.new()
 	_post_layer.layer = -5   # over the 3D picture, under every panel
 	add_child(_post_layer)
@@ -351,6 +355,7 @@ func adjust_env() -> void:
 	_vision_light.omni_range = maxf(0.5, float(vision["range"]))
 	_vision_light.shadow_caster_mask = WALLS if float(vision["pierce"]) > 0.0 else WALLS | DarkVolume.LAYER
 	fog.refresh()  # as bright as the scene now is
+	weather.refresh()
 	_t_dark = 0.0
 
 
@@ -424,6 +429,7 @@ func _dark_volumes() -> Array:
 func _update_dark() -> void:
 	var list := _dark_volumes()
 	fog.behind_darkness(not list.is_empty())
+	weather.behind_darkness(not list.is_empty())
 	if list.is_empty():
 		return
 	var env: Environment = view.env

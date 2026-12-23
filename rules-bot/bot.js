@@ -241,7 +241,7 @@ const music = new Music({
 // Things that happen in a scene: each says which one, so a client looking at
 // another scene leaves it out (client/main.gd SCENE_ONLY).
 const SCENE_EVENTS = new Set(["path", "enemy-path", "teleport", "attack-result", "hp-changed", "rolls", "waiting", "door-state", "door-states",
-  "sticker-state", "sticker-states", "use-spots", "loot", "world-props", "world-prop", "prop-move", "prop-moves",
+  "sticker-state", "sticker-states", "weather", "use-spots", "loot", "world-props", "world-prop", "prop-move", "prop-moves",
   "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say"]);
 
 // Send a message to the clients through Foundry. `to` is a user id, or "all".
@@ -394,6 +394,7 @@ function newState(name) {
     lockChanged: new Map(), // door key -> locked, as scripts left it (until the scene is shown anew)
     stickers: new Set(),    // names (lower case) of its stickers
     stickerShown: new Map(), // sticker name (lower case) -> shown, as scripts left it (until the scene is shown anew)
+    weather: null,          // what a script or a GM in Play mode made of it, null = the scene's own (until the scene is shown anew)
     spawn: null,            // where players start: [x, z, level], or null
     lighting: false,        // the scene uses lighting (else everything counts as bright)
     props: [],              // its objects (names for MOVE / PATROL)
@@ -476,6 +477,10 @@ function changeScene(sc, raw) {
       if (was.has(key) && was.get(key) !== !!d[3]) sc.lockChanged.delete(key);
     }
     if (sc.lockChanged.size !== before) send(doorStatesMessage("all", sc));
+  }
+  if (patch.weather && sc.weather) {
+    sc.weather = null; // what the GM saves with the scene wins over what was made of it
+    send(weatherMessage("all", sc, 2));
   }
   if (patch.props) {
     // An object the GM changed stands where they put it, not where a script moved it.
@@ -650,6 +655,34 @@ function stickerStatesMessage(to, sc) {
   return { to, type: "sticker-states", scene: sc.name, list: Object.fromEntries(sc.stickerShown) };
 }
 
+// The weather in a scene now (client scene_weather.gd). null in the message = the scene's own.
+const CLEAR = { k: "clear", a: 100, w: 1, dir: 90 };
+function cleanWeather(w) {
+  const n = (v, d) => (Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 : d);
+  return { k: ["rain", "snow"].includes(w.k) ? w.k : "clear", a: Math.max(0, n(w.a, CLEAR.a)), w: Math.max(0, n(w.w, CLEAR.w)), dir: n(w.dir, CLEAR.dir) };
+}
+const ownWeather = (sc) => ({ ...CLEAR, ...(sc.scene?.weather || {}) });
+const weatherMessage = (to, sc, fade = 0) => ({ to, type: "weather", scene: sc.name, weather: sc.weather, fade });
+function setWeather(sc, weather, fade) {
+  sc.weather = weather;
+  send(weatherMessage("all", sc, fade));
+}
+// The same for the rules: nothing here has an effect by itself.
+function weatherInfo(sc) {
+  const w = sc.weather || ownWeather(sc);
+  return { kind: w.k, strength: w.k === "clear" ? 0 : w.a, wind: w.w, direction: w.dir };
+}
+const yesNo = (v) => (typeof v === "boolean" ? v : null);
+
+// Whether a character is inside: only the clients know the roofs, so the player's own
+// answers, else another one that shows the scene. null = nobody could say.
+async function isInside(sc, ref, from = "") {
+  if (!ref.userId && !ref.tokenId) return null;
+  const own = from || (isHere(ref.userId) ? ref.userId : "");
+  const msg = await askClient(sc, { type: "place-get", userId: ref.userId || "", id: ref.userId ? "" : ref.tokenId }, 3000, own);
+  return msg ? yesNo(msg.inside) : null;
+}
+
 function setDoor(sc, key, open) {
   if (open) sc.doorOpen.add(key);
   else sc.doorOpen.delete(key);
@@ -660,6 +693,7 @@ function setDoor(sc, key, open) {
 async function sendSceneState(to, sc) {
   send(doorStatesMessage(to, sc));
   send(stickerStatesMessage(to, sc));
+  send(weatherMessage(to, sc));
   send({ to, type: "world-props", scene: sc.name, props: sc.worldProps });
   send({ to, type: "prop-moves", scene: sc.name, list: propMoveList(sc) });
   send(useSpotsMessage(to, sc));
@@ -938,7 +972,7 @@ function cleanScene(scene) {
     .filter((v) => Array.isArray(v) && typeof v[0] === "string" && (/^[a-z_]{1,24}$/.test(v[0]) || assetKind(v[0])) && (v.length === 1 || [v[1], v[2], v[4]].every(num)))
     .map((v) => (v.length === 1 ? [v[0]] : [v[0], Math.max(0, r2(v[1])), Math.max(0, r2(v[2])), colour(v[3]), r2(v[4]), num(v[5]) ? Math.max(0, r2(v[5])) : 100]));
   // Sounds: built-in loop or a sound file in Foundry's data folder; r = how far it carries.
-  const SOUND_LOOPS = ["fire", "wind", "drip", "water", "hum", "crowd"];
+  const SOUND_LOOPS = ["fire", "wind", "drip", "water", "hum", "crowd", "rain"];
   const sounds = (Array.isArray(scene.sounds) ? scene.sounds : [])
     .filter((v) => v && typeof v === "object" && num(v.x) && num(v.z) && typeof v.s === "string")
     .filter((v) => SOUND_LOOPS.includes(v.s) || (/^[\w\-./ ]{1,200}\.(ogg|mp3|wav)$/i.test(v.s) && !v.s.includes("..") && !v.s.startsWith("/")))
@@ -1007,6 +1041,8 @@ function cleanScene(scene) {
       ...(num(fg.lo) ? { lo: r4(fg.lo) } : {}), ...(num(fg.hi) ? { hi: r4(fg.hi) } : {}),
     };
   }
+  // Rain or snow (client scene_weather.gd DEFAULTS); missing = the scene never had any.
+  if (scene.weather && typeof scene.weather === "object" && Object.keys(scene.weather).length) out.weather = cleanWeather(scene.weather);
   // Terrain: heights under storey 0, checked as the clients read it (client
   // terrain.gd load_dict): {origin: [x, z], cell, w, h, heights: base64 of
   // w * h little-endian 32-bit floats, x fastest}. MAX_SAMPLES 512 per side and
@@ -1196,7 +1232,7 @@ function onMessage(data) {
   if (!data || typeof data !== "object" || data.to !== "bot") return;
   const from = String(data.from || "");
   if (!from) return;
-  if (data.type === "route") {
+  if (data.type === "route" || data.type === "place") {
     const ask = routeAsks.get(String(data.req || "")); // not in the queue: a script waits for it
     if (ask && ask.who === from) ask.done(data);
     return;
@@ -1672,7 +1708,7 @@ async function handle(from, msg) {
         if (!mayAct(from)) throw new Error("Wait for your turn.");
         const lt = msg.light && typeof msg.light === "object" ? lightInfo({ a: msg.light.a, b: msg.light.a, los: true, dist: 0 }, s.vision, s.vision, stateNow(s.scene).lighting) : null;
         const r = await foundry(F.rollAbility, { ...actorRef(s), ability: String(msg.ability),
-          light: lt ? { lighting: lt.lighting, self: { light: lt.attacker.light } } : null });
+          light: lt ? { lighting: lt.lighting, self: { light: lt.attacker.light }, place: { weather: weatherInfo(stateNow(s.scene)), inside: yesNo(msg.light.in?.[0]) } } : null });
         send({ to: from, type: "roll", ...r });
         break;
       }
@@ -1731,6 +1767,7 @@ async function handle(from, msg) {
           sc.doorOpen.clear(); // every door shut
           sc.lockChanged.clear();
           sc.stickerShown.clear();
+          sc.weather = null;
           sc.worldProps = [];
           sc.spawned = 0;
         }
@@ -1798,6 +1835,14 @@ async function handle(from, msg) {
         const { scene } = await stateOf(shownName());
         if (!scene || !scene.mix) throw new Error("The scene shown to the players has no mix of its own (Scene mode, Music).");
         await startMix(from, scene.mix);
+        break;
+      }
+      case "weather-set": {
+        // The GM changes the weather during play (null = the scene's own again).
+        requireDm(from);
+        const name = sceneOf(msg);
+        if (!name) throw new Error("Open or show a scene first.");
+        setWeather(await stateOf(name), msg.weather && typeof msg.weather === "object" ? cleanWeather(msg.weather) : null, Number(msg.fade) || 0);
         break;
       }
       case "door-use": {
@@ -1973,7 +2018,7 @@ async function handle(from, msg) {
           const text = String(r.text || `${itemId}: ${r.total}`).replace(/\n/g, ", ");
           flows.tell({ refs: { target: attacker }, scene }, [{ who: "target", text: `${attacker.name}: ${text}`, good: true }]);
         } else if (kind === "use") {
-          await flows.begin({ kind, args: { itemId, sight: sights(msg) }, scene, by: from, refs: { attacker, targets }, extra: { turnId: turn?.turnId || null } });
+          await flows.begin({ kind, args: { itemId, sight: sights(msg), place: usePlace(scene, msg) }, scene, by: from, refs: { attacker, targets }, extra: { turnId: turn?.turnId || null } });
         } else if (kind === "attack") {
           const lights = Array.isArray(msg.light) ? msg.light : [];
           const notes = [];
@@ -2078,7 +2123,7 @@ async function handle(from, msg) {
         if (["power", "feat", "use"].includes(String(a.kind)) && gameSystem.can.includes("use")) {
           // A scroll, a feat or an item, on whoever they picked (or nobody).
           await flows.begin({
-            kind: "use", args: { itemId: String(a.itemId || ""), sight: sights(msg) }, scene: s.scene, by: from,
+            kind: "use", args: { itemId: String(a.itemId || ""), sight: sights(msg), place: usePlace(s.scene, msg) }, scene: s.scene, by: from,
             refs: { attacker: refOf(from, s), targets: await targetRefs(s.scene, msg.targets) },
             extra: { turnId: turnIn(s.scene)?.turnId || null },
           });
@@ -2628,9 +2673,11 @@ async function handle(from, msg) {
         if (!m) throw new Error("That macro no longer exists.");
         const p = Mac.parseMacro(m.script);
         if (!p.ok) throw new Error(`Macro "${m.name}" has errors: ${p.errors[0]}`);
-        const abilities = await foundry(F.actorAbilities, actorRef(s));
+        const sc = stateNow(s.scene);
+        const place = { weather: weatherInfo(sc), inside: await isInside(sc, refOf(from, s), from) };
+        const abilities = await foundry(F.actorAbilities, { ...actorRef(s), place });
         const r = await Mac.runMacro(p.prog, abilities, (count, sides) => foundry(F.rollDice, { count, sides }),
-          (a) => scriptMusic(a, s.scene));
+          (a) => scriptMusic(a, s.scene), place);
         if (!r.lines.length && !r.details.length) break; // it only played something
         await foundry(F.macroChat, { ...actorRef(s), title: `${s.character.name}: ${m.name}`, lines: r.lines, details: r.details });
         send({ to: "all", type: "macro-result", userId: from, name: s.character.name, macro: m.name, lines: r.lines });
@@ -3269,6 +3316,10 @@ async function targetRefs(scene, list) {
 const sightOf = (raw) => ({ dist: Number.isFinite(raw?.dist) ? raw.dist : null, los: raw?.los !== false });
 const sights = (msg) => (Array.isArray(msg.light) ? msg.light : []).map(sightOf);
 
+// Weather, and who is inside, for the rules (attack and use).
+const usePlace = (scene, msg) => ({ weather: weatherInfo(stateNow(scene)), attacker: { inside: yesNo(msg.inside) },
+  targets: (Array.isArray(msg.light) ? msg.light : []).map((l) => ({ inside: yesNo(l?.in?.[1]) })) });
+
 // What Foundry's page threw comes with a prefix and a stack: only the sentence is for the screen.
 const pageError = (e) => String(e.message).replace(/^page\.evaluate: (\w*Error: )?/, "").split("\n    at ")[0];
 
@@ -3310,7 +3361,8 @@ async function startAttack({ scene, by, attacker, target, itemId, light, face, t
     const vision = async (ref) => (ref.userId ? sessions.get(ref.userId)?.vision
       : foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: ref.tokenId }).catch(() => null));
     await flows.begin({
-      kind: "attack", args: { itemId, sight: sightOf(light) }, refs: { attacker, target }, scene, by, face,
+      kind: "attack", args: { itemId, sight: sightOf(light), place: { weather: weatherInfo(stateNow(scene)),
+        attacker: { inside: yesNo(light?.in?.[0]) }, target: { inside: yesNo(light?.in?.[1]) } } }, refs: { attacker, target }, scene, by, face,
       light: lightInfo(light, await vision(attacker), await vision(target), stateNow(scene).lighting),
       extra: { turnPlayer, turnId: turnIn(scene)?.turnId || null },
     });
@@ -3784,7 +3836,7 @@ async function runBlock(list, ctx) {
     if (ctx.stopped || ctx.logic !== ctx.sc.logic) return; // STOP, or the players left the scene
     try {
       if (st.op === "if") {
-        await runBlock(checkCondition(st.cond, ctx) ? st.then : st.else || [], ctx);
+        await runBlock((await checkCondition(st.cond, ctx)) ? st.then : st.else || [], ctx);
       } else {
         await runAction(st, ctx);
       }
@@ -3795,7 +3847,7 @@ async function runBlock(list, ctx) {
   }
 }
 
-function checkCondition(c, ctx) {
+async function checkCondition(c, ctx) {
   let r;
   switch (c.kind) {
     case "passed": r = ctx.test === true; break;
@@ -3807,10 +3859,20 @@ function checkCondition(c, ctx) {
     case "named": r = String(ctx.who.name || "").toLowerCase() === c.name.toLowerCase(); break;
     case "open": r = doorsNamed(ctx.sc, c.door).some(({ key }) => ctx.sc.doorOpen.has(key)); break;
     case "locked": r = doorsNamed(ctx.sc, c.door).some(({ d }) => d.lock); break;
+    case "weather": r = weatherInfo(ctx.sc).kind === c.weather; break;
+    case "inside":
+    case "outside": {
+      const inside = await placeOf(ctx);
+      if (inside === null) return false; // nobody can say: neither inside nor outside
+      r = inside === (c.kind === "inside");
+      break;
+    }
     default: r = false;
   }
   return c.not ? !r : r;
 }
+
+const placeOf = (ctx) => isInside(ctx.sc, { userId: ctx.who.userId, tokenId: ctx.who.id });
 
 // Where the one who set it off stands now (they may have been moved since).
 function whereNow(ctx) {
@@ -3859,6 +3921,10 @@ async function runAction(a, ctx) {
     case "music":
       await scriptMusic(a, sc.name);
       break;
+    case "weather":
+      // What the line doesn't say stays as the scene has it.
+      setWeather(sc, a.kind ? cleanWeather({ ...ownWeather(sc), k: a.kind, ...a.set }) : null, a.fade);
+      break;
     case "effect": {
       const at = a.at || whereNow(ctx);
       send({ to: "all", type: "trigger-effect", scene: sc.name, kind: a.kind, x: at.x, z: at.z, seconds: a.seconds });
@@ -3876,7 +3942,8 @@ async function runAction(a, ctx) {
       }
       const s = sessions.get(who.userId);
       if (!s) throw new Error("that player left.");
-      const r = await foundry(F.triggerTest, { actorId: s.actorId, ability: a.ability, dr: a.dr, label });
+      const place = { weather: weatherInfo(sc), inside: await placeOf(ctx) };
+      const r = await foundry(F.triggerTest, { actorId: s.actorId, ability: a.ability, dr: a.dr, label, place });
       ctx.test = r.passed;
       sendTo(who.userId, { type: "roll", name: s.character.name, ability: a.ability, total: r.total, formula: `${r.formula} vs DR ${r.dr}: ${r.passed ? "passed" : "failed"}` });
       break;
@@ -4011,12 +4078,13 @@ async function runAction(a, ctx) {
 // (their Foundry token moves, clients replay "enemy-path"). One mover per name.
 // The clients know the walls, so one that shows the scene finds the way: a GM's,
 // else a player's. While nobody shows the scene, creatures wait.
-const routeAsks = new Map(); // request id -> { who, done }
+const routeAsks = new Map(); // request id -> { who, done }: what clients were asked (askClient)
 let routeCount = 0;
 const ROUTE_WAIT = 20000; // ms: a client still loading the scene answers when it is done
 
-function askRoute(sc, id, x, z) {
-  const who = [...dms].find(([, d]) => d.view === sc.name)?.[0]
+// Asks one client that shows the scene (`first`, if it is given) and waits for the answer; null = none came.
+function askClient(sc, question, wait, first = "") {
+  const who = first || [...dms].find(([, d]) => d.view === sc.name)?.[0]
     || [...sessions].find(([key, s]) => s.scene === sc.name && !s.extra && !isAway(key))?.[0];
   if (!who) return Promise.resolve(null);
   const req = "r" + ++routeCount;
@@ -4024,14 +4092,19 @@ function askRoute(sc, id, x, z) {
     const done = (msg) => {
       clearTimeout(timer);
       routeAsks.delete(req);
-      const from = msg && cleanPath([msg.start])[0];
-      if (msg && msg.dead) resolve({ dead: true });
-      else resolve(from ? { from, path: cleanPath(msg.points) } : null);
+      resolve(msg);
     };
-    const timer = setTimeout(done, ROUTE_WAIT, null);
+    const timer = setTimeout(done, wait, null);
     routeAsks.set(req, { who, done });
-    send({ to: who, type: "route-get", scene: sc.name, req, id, x, z });
+    send({ to: who, scene: sc.name, req, ...question });
   });
+}
+
+async function askRoute(sc, id, x, z) {
+  const msg = await askClient(sc, { type: "route-get", id, x, z }, ROUTE_WAIT);
+  if (msg && msg.dead) return { dead: true };
+  const from = msg && cleanPath([msg.start])[0];
+  return from ? { from, path: cleanPath(msg.points) } : null;
 }
 
 function stopMovers(sc) {

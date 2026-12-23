@@ -16,6 +16,7 @@ SAY "text"                 SAY "You summon ({count}) ({who})."   {name} = a valu
 MUSIC "name" [VOLUME 60] [FADE 5]   for everyone, from Foundry's playlists; or MUSIC STOP
 AMBIENCE "name" ...        the same, on top of what plays; or AMBIENCE STOP ["name"]
 MIX SCENE | MIX STOP       the scene's own mix | silence
+IF outside AND weather rain   where you are and the weather (rain, snow, clear); {place} {weather} in texts
 # starts a note"""
 
 var send: Callable             # set by main: sends a message to the rules bot

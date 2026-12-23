@@ -232,6 +232,8 @@ const TRIGGER_TEMPLATES := [
 	"OPEN \"Door\"", "CLOSE \"Door\"", "TOGGLE \"Door\"", "LOCK \"Door\"", "UNLOCK \"Door\"",
 	"IF open \"Door\"", "IF locked \"Door\"",
 	"SHOW \"Sticker\"", "HIDE \"Sticker\"",
+	"WEATHER RAIN", "WEATHER SNOW STRENGTH 60 WIND 3 FADE 10", "WEATHER CLEAR FADE 10", "WEATHER SCENE",
+	"IF weather rain", "IF outside", "IF inside",
 	"SPAWN warrior COUNT 2 AT x z", "PLACE chest AT x z", "GIVE \"Torch\"",
 ]
 var triggers: Array = []       # [{id, name, cells: {"x,z": true}, script}]
@@ -312,7 +314,7 @@ var level_chip: Label          # bottom line "Level n"
 var level_spin: SpinBox        # bottom line: its height in metres
 var hide_above_button: Button  # bottom line, and the other switches there: they only change the GM's own view
 var roofs_button: Button
-var fog_button: Button
+var weather_button: Button
 var icons_button: Button
 var dark_button: Button
 var through_button: Button
@@ -843,16 +845,16 @@ func _wire_view_switches() -> void:
 		view.fx.preview_dark = on
 		view.fx.apply_env())
 	through_button.toggled.connect(func(on: bool): picker.ignore_surfaces = on)
-	for s in [[fog_button, "show_gm_fog"], [icons_button, "show_fx_icons"]]:
+	for s in [[weather_button, "show_gm_weather"], [icons_button, "show_fx_icons"]]:
 		var key: String = s[1]
 		(s[0] as Button).toggled.connect(func(on: bool):
 			if set_setting.is_valid():
 				set_setting.call(key, on))
 
 
-# Fog and Icons are Settings too: they follow what is set there.
+# Weather and Icons are Settings too: they follow what is set there.
 func _sync_view_switches() -> void:
-	fog_button.set_pressed_no_signal(bool(_setting("show_gm_fog", true)))
+	weather_button.set_pressed_no_signal(bool(_setting("show_gm_weather", true)))
 	icons_button.set_pressed_no_signal(bool(_setting("show_fx_icons", true)))
 
 
@@ -3106,6 +3108,7 @@ func _tool_panels() -> void:
 			(library_parts[on] as Control).visible = on == edit_mode
 		if music_parts.has(on):
 			(music_parts[on] as Control).visible = on == edit_mode
+	builder.sync_weather()
 
 
 func _set_edit_mode(on: bool) -> void:
@@ -3274,6 +3277,7 @@ func _new_scene() -> void:
 	builder.clear_selection()
 	view.clear()
 	view.door_open.clear()
+	view.set_weather_over(null)
 	builder.sync_sky()
 	fx_panel.sync()
 	mixer.sync_scene()
@@ -4266,7 +4270,7 @@ func _use_ability(targets: Array) -> void:
 	targets = targets.filter(func(t): return _node_of(t) != null)
 	if me != null:
 		_send_here({"type": "act", "by": aiming["by"], "ability": aiming["ability"], "targets": targets,
-			"light": targets.map(func(t): return _light_pair(me.position, _node_of(t).position))})
+			"inside": view.fx.weather.inside(me.position), "light": targets.map(func(t): return _light_pair(me.position, _node_of(t).position))})
 		var names := ", ".join(PackedStringArray(targets.map(_side_name_of)))
 		_gm_status("%s: %s%s ..." % [_side_name_of(aiming["by"]), aiming["name"], "" if names == "" else " on " + names])
 	_stop_aiming()
@@ -4963,7 +4967,8 @@ func _orderable() -> Array:
 # Light where the enemy attacks from and where the player stands (see main.light_pair).
 func _light_pair(a: Vector3, b: Vector3) -> Dictionary:
 	return {"a": view.fx.light_at(a), "b": view.fx.light_at(b), "los": not view.blocks_line(a, b),
-		"dark": view.fx.dark_between(a, b), "dist": snappedf(a.distance_to(b), 0.01)}
+		"dark": view.fx.dark_between(a, b), "dist": snappedf(a.distance_to(b), 0.01),
+		"in": [view.fx.weather.inside(a), view.fx.weather.inside(b)]}
 
 
 func _send_orders(orders: Array, text: String) -> void:

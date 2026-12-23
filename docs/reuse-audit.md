@@ -197,3 +197,9 @@ For the implementing instance. These briefs only find and check; no code was cha
 
 - **tinyblend** (MIT): reads the data blocks of a .blend, last tested with Blender 2.77. **Blender Asset Tracer** (its licence was not confirmed) does the same and lists linked files. Neither says what a material looks like, so following its nodes would be ours to write anyway, and the importer would need something installed. <https://libraries.io/pypi/tinyblend> <https://pypi.org/project/blender-asset-tracer>
 - So `tools/blend_materials.py` reads only what the importer needs, with Python alone.
+
+## Rain and snow (checked 2026-12-23)
+
+- **Foundry** draws weather as a flat layer and leaves it out where the GM marks a region with "Suppress Weather"; FXMaster works alike. Here the roofs are known, so nothing has to be marked. <https://foundryvtt.com/api/v13/classes/foundry.data.regionBehaviors.SuppressWeatherRegionBehaviorType.html>
+- **NIMBLUX Lite rain** (MIT, by gennai): works in Compatibility, without particle nodes. Its shaders for drops and splashes are reused in `client/scene_weather.gd` (licence text there). It knows no roofs and has no snow, so both are added. <https://github.com/kai777123/godot-4-free-rain-vfx>
+- Sound: "Rain (loopable)" by Ylmir (CC0). Snowflake: Kenney's Particle Pack (CC0). <https://opengameart.org/content/rain-loopable> <https://opengameart.org/content/particle-pack-80-sprites>

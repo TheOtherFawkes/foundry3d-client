@@ -46,7 +46,7 @@ const WINDOWS := {
 		["dm.tool", "Tool settings", "The settings of the tool in use."],
 		["dm.library", "Library", "Textures, stickers and objects, with your tags."],
 		["dm.selection", "Selection", "What is picked: its settings and what you can do with it."],
-		["dm.world", "World", "Sky, time of day, scene lighting and fog."],
+		["dm.world", "World", "Sky, time of day, scene lighting, weather and fog."],
 		["dm.generator", "Generator", "Makes a dungeon, cave, town or building for you."],
 		["dm.music", "Music", "The music and ambience that start with this scene."],
 		["dm.keys", "Keys", "The keys for this mode."]],
@@ -55,6 +55,7 @@ const WINDOWS := {
 		["dm.library", "Library", "Creatures and items."],
 		["dm.selection", "Selection", "Who is picked: hit points, attacks, abilities, looks."],
 		["dm.combat", "Combat", "Turn-based mode, who is in the fight, and the attacks so far."],
+		["dm.world", "World", "The weather everybody has now."],
 		["dm.music", "Music", "The music and ambience everybody hears now."],
 		["dm.keys", "Keys", "The keys for this mode."]],
 }
@@ -195,7 +196,7 @@ func _build_line() -> void:
 	dm.level_spin = h
 	dm.hide_above_button = _switch(row, "Hide above", "Hides everything built higher than this level, so you can see in.")
 	dm.roofs_button = _switch(row, "Roofs", "Shows roofs to you. Players always see them.")
-	dm.fog_button = _switch(row, "Fog", "Shows the scene's fog to you. Players always see it.")
+	dm.weather_button = _switch(row, "Weather", "Shows fog, rain and snow to you, and lets you hear the rain. Players always get them.")
 	dm.icons_button = _switch(row, "Icons", "Shows markers on free lights and sounds. Players never see them.")
 	dm.dark_button = _switch(row, "Players' light", "On: the light and darkness players get. Off: you see everything lit.")
 	dm.through_button = _switch(row, "Click through walls", "On: selection clicks go straight through floors, walls, roofs and terrain, and pick the thing behind them. Placing and painting still use surfaces.")

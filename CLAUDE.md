@@ -461,6 +461,16 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Foundry decides which senses work in it: `pierce` in `foundry.js visionOf` = detection modes that aren't sight or ignore walls. Darkvision doesn't, as in Foundry.
 - See-through things are sorted against it by `sorting_offset`; mist is drawn first while a scene has darkness.
 
+### Rain and snow (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- `client/scene_weather.gd` (child of `scene_fx.gd`): the shader works out every drop from its number and the time; no particle nodes, no physics. Shaders adapted from NIMBLUX Lite (MIT, notice in the file).
+- **Cover map:** the height of the highest thing (roof, upper floor, terrain, object) for every quarter square around the camera, a texture made in tiles, at most ~2 ms a frame. Drops below it aren't drawn, splashes lie on it. A new kind of thing that keeps rain off has to be added in `_structure`.
+- `inside(p)` is the one answer to "inside or outside": under a ceiling, roof square, higher floor, or an object with roof, overhang, canopy, awning or tent in its name. Only clients know it.
+- Scene JSON `weather` {k, a, w, dir} = the scene's own. What scripts or the GM in Play mode make of it is runtime state in the bot (`sc.weather`, gone when the scene is shown anew or the GM changes the scene's own): GM `weather-set {scene, weather|null, fade}`; bot `weather {scene, weather|null, fade}`.
+- The bot asks a client `place-get {req, userId or id}` -> `place {req, inside}` (`askClient`, also used for routes). `light` in attacks, abilities and rolls carries `in: [attacker, target]`.
+- Rules modules get `place` in `attack`, `use` and `testPenalty` (`systems/README.md`); the core gives weather no effect.
+- Sound: bus Weather (low-pass) into Ambient. The setting `show_gm_fog` is now `show_gm_weather`.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

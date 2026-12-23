@@ -1,9 +1,9 @@
 Bottom line | Button | Click through walls | (often)
-Bottom line | Button | Fog | (often)
 Bottom line | Button | Hide above | (often)
 Bottom line | Button | Icons | (often)
 Bottom line | Button | Players' light | (often)
 Bottom line | Button | Roofs | (often)
+Bottom line | Button | Weather | (often)
 Bottom line | Button | ▲ | (often)
 Bottom line | Button | ▼ | (often)
 Bottom line | SpinBox | The floor height you build on, in metres. PageUp / PageDown: | (often)
@@ -201,13 +201,13 @@ Tool settings | SpinBox | Wall height (m) | Scene, tool Room; Scene, tool Walls;
 Tool settings | SpinBox | Width | Scene, tool Stairs; Scene, tool Stickers
 Tool settings | TextEdit | Script (type here, or add lines below) | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool strip | Button | Checkpoint | (often)
-Tool strip | Button | Combat | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Tool settings; Play, window Library; Play, window Selection; Play, window Combat; Play, window Music; Play, window Keys
-Tool strip | Button | Creature | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Tool settings; Play, window Library; Play, window Selection; Play, window Combat; Play, window Music; Play, window Keys
+Tool strip | Button | Combat | (often)
+Tool strip | Button | Creature | (often)
 Tool strip | Button | Doors / Windows | (often)
 Tool strip | Button | Effects | (often)
 Tool strip | Button | Floor | (often)
 Tool strip | Button | Generator | (often)
-Tool strip | Button | Item | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, window Tool settings; Play, window Library; Play, window Selection; Play, window Combat; Play, window Music; Play, window Keys
+Tool strip | Button | Item | (often)
 Tool strip | Button | Keys | (often)
 Tool strip | Button | Library | (often)
 Tool strip | Button | Light | (often)
@@ -233,8 +233,13 @@ Top bar | MenuButton | Edit | (often)
 Top bar | MenuButton | File | (often)
 Top bar | MenuButton | Help | (often)
 Top bar | MenuButton | View | (often)
+World | Button | Back to the scene's own | Play, World with other weather
 World | CheckBox | Fog in this scene | (often)
 World | CheckBox | Follow the time of day | (often)
 World | CheckBox | Lighting on | (often)
-World | HSlider | Base light | World with lighting
+World | HSlider | Base light | World with lighting; World with rain
 World | OptionButton | Sky | (often)
+World | OptionButton | Weather | (often)
+World | SpinBox | Strength (%) | World with rain; Play, World with other weather
+World | SpinBox | Wind (m/s) | World with rain; Play, World with other weather
+World | SpinBox | Wind direction (°) | World with rain; Play, World with other weather

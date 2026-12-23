@@ -32,14 +32,14 @@ Updates never touch that folder. Changes count from the next start of the bot.
     module.exports = (data) => ({
       light(light, kind) { ... },
       lightKinds({ attacker, target }) { ... },
-      attack({ attacker, target, itemId, light, sight }) { ... },
+      attack({ attacker, target, itemId, light, sight, place }) { ... },
       async flow({ state, choice, attacker, target, targets, names }) { ... },
       range({ actor, itemId }) { ... },
       abilities({ actor }) { ... },
-      use({ attacker, itemId, sight }) { ... },
+      use({ attacker, itemId, sight, place }) { ... },
       hurt({ actor, before, hp }) { ... },
       lowestHp({ actor }) { ... },
-      testPenalty({ actor, ability }) { ... },
+      testPenalty({ actor, ability, place }) { ... },
       async rest({ actor, length, food, infected }) { ... },
       async omens({ actor }) { ... },
       async broken({ actor }) { ... },
@@ -128,6 +128,21 @@ Mörk Borg's distances are in `data/ranges.json`: `melee`, `ranged`, `ability` (
 feats, items: no limit), and `byName` for single weapons: `"Longspear": 3` (squares) or
 bands of its own. A flag `foundry3d.range` on the Foundry item goes before all of them.
 `rangedCreatureWords` are the words in a creature's attack that make it a ranged one.
+
+### Weather, inside and outside
+
+The game itself gives weather and roofs no effect on the rules; a module may. **attack**
+and **use** get
+
+    place: { weather: { kind: "rain" | "snow" | "clear", strength, wind, direction },
+             attacker: { inside: true | false | null }, target: { inside } }
+
+(`use`: `targets: [{ inside }]`, in the order of the targets.) `strength` is in percent (100 =
+steady, 0 when it is clear), `wind` in metres a second, `direction` where it blows to in
+degrees (0 = up on the map, 90 = right). `inside` = under a ceiling, a roof or a higher floor;
+null = no screen could say. **testPenalty** gets `place: { weather, inside }`. For ability tests the
+Foundry system rolls itself, the same is in `light.place` of the `foundry3d.lightCheck` hook
+(kind `"abilityTest"`). Keep what a flow needs later in its `state`.
 
 **hurt** is told when a player's character lost hit points in another way (a trap, the
 sheet). It returns null, `{ flow: state }` for a flow to start or `{ shows }`.

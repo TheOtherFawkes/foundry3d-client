@@ -60,7 +60,7 @@ Always visible, never in a window (`client/dm_frame.gd`, top bar in
   column; tools are never folded away or scrolled out of sight.
 - **Bottom line:** messages on the left (the only place they show); on the
   right everything that only changes the GM's own view: level and its height,
-  Hide above, Roofs, Fog, Icons, Players' light, Click through walls.
+  Hide above, Roofs, Weather, Icons, Players' light, Click through walls.
 
 There is exactly one Save action and exactly one Show-to-players action in the
 whole UI, and both are in the File menu. The top bar's blue button is a shortcut
@@ -77,7 +77,7 @@ name field.
 | Tool settings | The settings of the tool in use, for what it makes next. Nothing of any other tool |
 | Library | Everything that can be placed or painted with. Scene: textures and objects in one list with tags. Play: creatures and items. Picking one switches to its tool |
 | Selection | The only place to change something that already exists: its fields, and buttons for what can be done with it. Only what fits the picked thing shows |
-| World | What belongs to the whole scene: sky, time of day, lighting, fog |
+| World | What belongs to the whole scene: sky, time of day, lighting, weather, fog. In Play mode: the weather everybody has now |
 | Generator | Makes a map. Only the settings the picked kind of map uses |
 | Music | Scene: what starts with this scene. Play: what everybody hears now |
 | Combat | Turn-based mode, who is in the fight, the attacks so far with their undo |

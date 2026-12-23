@@ -115,6 +115,16 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 - The game plays .ogg (Vorbis), .mp3 and .wav. Foundry's other formats (flac, m4a, aac, opus, webm, midi) stay silent in the game and are marked in the list: convert them.
 - A GM who also has Foundry open in a browser hears everything twice; turn the volume down there.
 
+## Rain and snow
+
+- **World window, Scene mode:** Weather (Clear, Rain, Snow) with strength, wind and wind direction. It is saved with the scene.
+- **World window, Play mode:** changes the weather live for everyone in the scene. It stays until it is changed or the scene is shown again; "Back to the scene's own" ends it sooner.
+- It stays dry under a room's roof, roof squares, upper floors and objects such as trees and tables; through doors, windows and openings it is seen falling outside. A room without a roof is open to the sky: rain falling in a house or cave means its roof is off.
+- Rain is heard on the Ambience volume, dull and softer indoors, clearer near an open door or window. Snow makes no sound.
+- **Triggers:** `WEATHER RAIN STRENGTH 150 WIND 6 FADE 10`, `WEATHER SNOW`, `WEATHER CLEAR`, `WEATHER SCENE`; `IF weather rain`, `IF outside`, `IF inside`. **Macros** can read it: `IF outside AND weather rain`, `{weather}`, `{place}`.
+- Weather has no effect on the rules by itself; a game system's rules module can give it one.
+- The GM sees no rain: check the Weather switch on the bottom line. Too slow: Settings > graphics quality; Low draws fewer drops and lamps don't light them.
+
 ## Triggers
 
 A trigger is a zone the DM places in the scene. When a specific entity, or one of a chosen selection of entities, enters the zone, an automated event fires: a sound, the start of turn-based mode, or another action. Triggers live in the 3D scene, not in Foundry.
