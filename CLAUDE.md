@@ -522,6 +522,11 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - `GraveRunner.keys_taken` stays true until its keys are let go after loading; walking and the GM's camera check it.
 - Best score: `user://runner.cfg`.
 
+### Character editor camera (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- `client/look_camera.gd`: circles whoever is being dressed, for players, Play as and the GM's Body / outfit. Drag = turn and tilt, right drag or Shift = move, wheel = zoom. It is a Control over the free part of the screen, so windows and sliders never move it; the picture is shifted into that part with an off-centre projection.
+- Walls, ceilings, doors, terrain and big objects bring it closer (rays against the drawn meshes), the ground stops the tilt. Closer than the whole body needs, it keeps its distance and hides what is between, told to the renderer only (`_hide`; shadows stay). The player's own preview turns to where there is room; creatures stay as they stand.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

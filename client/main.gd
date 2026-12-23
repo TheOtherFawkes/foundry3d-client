@@ -20,6 +20,7 @@ const UiPanels := preload("res://ui_panels.gd")
 const Sounds := preload("res://sounds.gd")
 const MixPlayer := preload("res://mix_player.gd")
 const LookEditor := preload("res://look_editor.gd")
+const LookCamera := preload("res://look_camera.gd")
 const MacroEditor := preload("res://macro_editor.gd")
 const SheetImport := preload("res://sheet_import.gd")
 const CharCreator := preload("res://char_creator.gd")
@@ -103,8 +104,7 @@ var looks := {}                # user id -> look (or {} for "not chosen yet")
 var my_look := {}              # our own saved look ({} = the default from our name)
 var look_editor: LookEditor    # V opens it
 var preview: Avatar            # our character, shown while the editor is open
-var preview_yaw := 0.0
-var preview_zoom := 1.0        # mouse wheel in the character editor: camera distance factor
+var look_camera: LookCamera    # circles whoever is being dressed
 var preview_pending = null     # the newest look to show (applied a few times a second)
 var preview_timer := 0.0
 var look_saving := false
@@ -357,6 +357,11 @@ func _ready() -> void:
 	look_editor.panels = panels
 	look_editor.models = models
 	add_child(look_editor)
+	look_camera = LookCamera.new()
+	look_camera.main = self
+	look_editor.add_child(look_camera)
+	look_editor.move_child(look_camera, 0)  # under the editor's window
+	look_editor.reset_view.connect(look_camera.reset)
 	models.import_done.connect(look_editor.on_import_done)
 	models.upload_status.connect(look_editor.set_status)
 	look_editor.changed.connect(func(l: Dictionary): preview_pending = l)
@@ -2912,10 +2917,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.is_action_pressed("look") or event.is_action_pressed("cancel"):
 			_close_look_editor()
 			get_viewport().set_input_as_handled()
-		elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
-			preview_yaw += event.relative.x * 0.01  # drag to turn the character
-		elif event is InputEventMouseButton and event.pressed and (event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN):
-			preview_zoom = clampf(preview_zoom * (0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1), 0.3, 3.0)  # wheel: zoom
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if roll_prompt.handle_event(event):
@@ -3402,8 +3403,6 @@ func _open_look_editor() -> void:
 	preview.setup_look(l, "")
 	look_editor.show_eyes(preview.model)
 	preview.position = token.position
-	preview_yaw = 0.0
-	preview_zoom = 1.0
 	preview_pending = null
 	_update_preview(0.0)
 
@@ -3416,11 +3415,11 @@ func _close_look_editor() -> void:
 	if preview != null:
 		preview.queue_free()
 		preview = null
+	look_camera.stop()
 	_update_camera()
 
 
-# The camera stands in front of the character, which faces it; the editor's
-# panel is on the left, so the character sits right of centre.
+# The character being dressed stands where we stand (look_camera.gd looks at it).
 func _update_preview(delta: float) -> void:
 	if preview == null:
 		return
@@ -3430,19 +3429,8 @@ func _update_preview(delta: float) -> void:
 		look_editor.show_eyes(preview.model)
 		preview_pending = null
 		preview_timer = 0.12
-	var facing := token.rotation.y
-	var forward := Vector3(0, 0, -1).rotated(Vector3.UP, facing)
-	var right := forward.cross(Vector3.UP)
 	preview.position = token.position
-	preview.rotation.y = facing + preview_yaw
 	preview.set_motion(0.0, false, delta)
-	# The Face tab moves in close to the face.
-	var close := look_editor.face_view
-	var sz := float(look_editor.look.get("size", 1.0)) if close else 1.0
-	var side := 0.22 if close else 0.55
-	var focus := token.position + Vector3(0, 0.78 * sz if close else 0.45, 0) - right * side
-	camera.position = token.position + forward * (1.1 * sz if close else 2.4) * preview_zoom + Vector3(0, (0.84 * sz) if close else 0.75, 0) - right * side
-	camera.look_at(focus, Vector3.UP)
 
 
 # A trigger's EFFECT: a scene effect (fire, smoke, ...) for some seconds, or a

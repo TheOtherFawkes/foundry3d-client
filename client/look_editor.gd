@@ -18,6 +18,7 @@ const Eyes := preload("res://eyes.gd")
 signal changed(look: Dictionary)   # live preview
 signal saved(look: Dictionary)
 signal cancelled
+signal reset_view
 signal eye_picked(key: String, y)   # an eye height was clicked (null = automatic again): saved at once, for the model
 
 var panels                         # set by main: the UI panel manager, may be null
@@ -41,7 +42,7 @@ var height_slider: HSlider
 var shape_sliders := {}            # body proportion -> HSlider
 var face_controls := {}            # face key -> OptionButton, HSlider or ColorPickerButton
 var tabs: TabContainer
-var face_view := false             # the Face tab is open: main moves the camera closer
+var face_view := false             # the Face tab is open: look_camera.gd moves closer
 var saved_look := {}               # the look as opened (Reset goes back to its body sliders)
 var eye_label: Label
 var eye_picker: EyePicker         # click the eyes on a front view
@@ -81,10 +82,11 @@ func _ready() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 5)
 	margin.add_child(box)
-	_label(box, preload("res://input_actions.gd").fmt("YOUR LOOK   ({look} or {cancel} closes; drag the view to turn)"))
+	_label(box, preload("res://input_actions.gd").fmt("YOUR LOOK   ({look} or {cancel} closes)"))
+	_label(box, "Drag: turn and tilt.  Right-drag: move.  Wheel: zoom.")
 	var outer := box
 	tabs = TabContainer.new()
-	tabs.custom_minimum_size = Vector2(420, 520)
+	tabs.custom_minimum_size = Vector2(420, 495)
 	tabs.tab_changed.connect(_on_tab_changed)
 	outer.add_child(tabs)
 	box = _tab_page("Parts")
@@ -160,6 +162,7 @@ func _ready() -> void:
 		status.text = "Saving ..."
 		saved.emit(look.duplicate(true)))
 	_button(row, "Cancel", func(): cancelled.emit())
+	_button(row, "Reset view", func(): reset_view.emit()).tooltip_text = "The camera back to the front, with the whole character in view."
 	status = _label(box, HANDS)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status.custom_minimum_size = Vector2(360, 0)

@@ -161,7 +161,7 @@ In Play mode the **Library** lists creatures (the game's own kinds, your Foundry
 ## Your character's look
 
 - Press **V** to open the character editor. Pick a ready-made character, then change any part: head, body, arms, legs, hat, cape and what each hand holds. Each part has a colour button (x puts the original colours back), and sliders for size and build. **Random** makes a surprise.
-- Drag the view to turn your character. **Save** and every player sees your new look; it's kept on your character in Foundry.
+- Look at your character from any side: drag to turn and tilt, right-drag (or Shift+drag) to move the view, wheel to zoom; **Reset view** goes back to the front. The view stays inside the room. In a very tight spot, whatever stands in the way is hidden on your screen only. **Save** and every player sees your new look; it's kept on your character in Foundry.
 - **Face** tab: tick **Use a custom face**, then shape the head, eyes, nose, mouth, ears, hair, beard, horns and tusks with the lists and sliders, and pick skin, eye and hair colours. **Random face** makes a surprise.
 - **Body** tab: size, build, and the proportions of head, chest, hips, arms, hands, legs and feet. **Reset proportions** puts them back.
 - What your hands hold is only for looks: attacks use the weapon from your character sheet.
