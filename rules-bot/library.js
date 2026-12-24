@@ -68,6 +68,20 @@ function loadSharp() {
   return sharpLib;
 }
 
+// Players' games ask for WebP copies, "webp-<side>/<lib>/<path>.webp", about a tenth of that. Normal
+// maps and the like, where a colour is a direction, get less loss. (The above is for older games, and
+// for when there is no sharp.)
+const SMALL = /^webp-(512|1024|2048)\/(.+)\.webp$/;
+const SMALL_TAG = "|webp1"; // in the upload stamp: change it when the copies are made differently
+
+async function smallPicture(buf, key, side, whole) {
+  const data = /normal|_orm\b|roughness|metallic/i.test(path.basename(key));
+  let img = loadSharp()(buf);
+  if (!whole) img = img.resize({ width: side, height: side, fit: "inside", withoutEnlargement: true });
+  // exact: the colour under see-through parts stays, or leaves get dark edges.
+  return img.webp({ quality: data ? 95 : 90, smartSubsample: true, exact: true }).toBuffer();
+}
+
 async function shrinkPicture(buf, file) {
   const sharp = loadSharp();
   if (!sharp) return buf;
@@ -157,6 +171,8 @@ class Library {
 
   // Bytes to upload for a library file (a .gltf with its buffers written in; pictures shrunk).
   async bytesFor(key) {
+    const small = SMALL.exec(key);
+    if (small) return smallPicture(fs.readFileSync(this.allowed.get(small[2])), small[2], Number(small[1]), this.whole.has(small[2]));
     const file = this.allowed.get(key);
     const buf = fs.readFileSync(file);
     if (PICTURE.test(file)) return this.whole.has(key) ? buf : shrinkPicture(buf, file);
@@ -215,10 +231,12 @@ class Library {
       if (typeof key !== "string") continue;
       if (key.endsWith(".bin")) { ok++; continue; } // written into its .gltf
       if (key === "modular.json") { await this.syncCatalog(); ok++; continue; }
-      const file = this.allowed.get(key);
+      const small = SMALL.exec(key);
+      const file = this.allowed.get(small ? small[2] : key);
+      if (small && !(PICTURE.test(small[2]) && loadSharp())) { missing.push(key); continue; } // (they ask for the picture itself then)
       if (!file || !fs.existsSync(file)) { missing.push(key); continue; }
       // (a .gltf changes on the server when its own .bin changes too)
-      const st = stamp(file) + (file.toLowerCase().endsWith(".gltf") ? "|" + stamp(file.slice(0, -5) + ".bin") : "") + (PICTURE.test(file) && loadSharp() ? PICTURE_TAG : "");
+      const st = stamp(file) + (file.toLowerCase().endsWith(".gltf") ? "|" + stamp(file.slice(0, -5) + ".bin") : "") + (small ? SMALL_TAG : PICTURE.test(file) && loadSharp() ? PICTURE_TAG : "");
       if (this.confirmed.has(key) && rec[key] === st) { ok++; continue; }
       if (rec[key] === st && (await this.onServer(key))) { this.confirmed.add(key); ok++; continue; }
       // (a new build has no record yet: its lists always go up, they may name new files)

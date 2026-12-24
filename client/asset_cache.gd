@@ -13,6 +13,10 @@ extends Node
 # or "modular.json" (the character files' headers). Files missing on the server
 # are asked for ("asset-need"); the bot uploads them and answers "asset-ready".
 # Files still missing after that show as placeholders, with a log line.
+#
+# Pictures come as small WebP copies, "webp-<side>/<key>.webp" on the server (side: the player's
+# setting "Downloads"); here they lie under the key itself (textures.gd read_file). A server or rules
+# bot that has none gives the picture as before. Pictures from older versions stay in use.
 
 signal arrived                      # files arrived: characters and lists refresh
 signal progress(left: int)          # files still to download
@@ -29,7 +33,10 @@ const TRIES := 4                    # tries per file before it counts as failed 
 const BACKOFF := [1.0, 2.0, 4.0, 8.0]  # seconds before each new try (plus up to 50% jitter)
 const STALL := 15.0                 # no bytes for this long: the download is cancelled and tried again
 
+const SIDES := [512, 1024, 2048]    # the setting "Downloads" (settings.gd)
+
 static var instance: Node
+static var side := 1024             # longest side of pictures to download
 
 var base_url := ""                  # the Foundry server
 var session := ""                   # our Foundry session cookie
@@ -60,6 +67,9 @@ var _retry_at := {}                 # key -> msec time its next try may start
 var _seen := {}                     # key -> [bytes, msec]: last progress of an active download
 var _errors := {}                   # key -> why: failed after every try (the Retry button)
 var _checked := {}                  # "files/" keys compared with the server this session
+var _sides := {}                    # picture key -> the side it was downloaded with (not listed: 1024, or an older version's)
+var _sides_new := false             # still to be written to _sides_file()
+var _plain := {}                    # pictures there is no small copy of
 var _head := {}                     # key -> true while a HEAD request checks a cached copy
 
 
@@ -102,6 +112,11 @@ func setup(url: String, sess: String) -> void:
 	_errors.clear()
 	_checked.clear()
 	_head.clear()
+	_plain.clear()
+	_sides = {}
+	var kept = JSON.parse_string(FileAccess.get_file_as_string(_sides_file())) if FileAccess.file_exists(_sides_file()) else null
+	if kept is Dictionary:
+		_sides = kept
 	failed_changed.emit(0)
 	ready_now = false
 	var keys := []
@@ -155,6 +170,26 @@ func local_path(key: String) -> String:
 	if i < 0:
 		return ""
 	return (Textures.library_roots()[i] as String).path_join(key.substr(key.find("/") + 1))
+
+
+func _sides_file() -> String:
+	return Textures.cache_base.path_join("pictures.json")
+
+
+# Whether a file is a picture of the library, which the rules bot can make small.
+static func _is_picture(key: String) -> bool:
+	return Textures.LIBRARIES.has(key.get_slice("/", 0)) and key.get_extension().to_lower() in ["png", "jpg", "jpeg"]
+
+
+# What a file is called on the server.
+func _remote(key: String) -> String:
+	return "webp-%d/%s.webp" % [side, key] if _is_picture(key) and not _plain.has(key) else key
+
+
+# Whether a file is here, and as good as the setting wants it.
+func _have(key: String) -> bool:
+	return FileAccess.file_exists(local_path(key)) and (not _is_picture(key) or int(_sides.get(key, 1024)) >= side \
+		or not Textures.is_cache_root(Textures.LIBRARIES.find(key.get_slice("/", 0))))
 
 
 # The key of a full path inside a library folder (or the cache), or "".
@@ -239,7 +274,7 @@ func look_files(look) -> Array:
 # Keys whose files aren't on this computer (and weren't already found missing).
 func missing(keys: Array) -> Array:
 	return keys.filter(func(k): return not str(k).ends_with(".bin") and not _failed.has(k) \
-		and local_path(str(k)) != "" and (not FileAccess.file_exists(local_path(str(k))) or _stale(str(k))))
+		and local_path(str(k)) != "" and (not _have(str(k)) or _stale(str(k))))
 
 
 # A file from Foundry's data folder ("files/...") not yet compared with the server this session.
@@ -274,7 +309,7 @@ func push(keys: Array) -> void:
 	for k in keys:
 		_pushed[k] = true
 	for i in range(0, keys.size(), BATCH):
-		send.call({"type": "asset-need", "req": "push", "files": keys.slice(i, i + BATCH)})
+		send.call({"type": "asset-need", "req": "push", "files": keys.slice(i, i + BATCH).map(func(k): return "webp-1024/%s.webp" % k if _is_picture(str(k)) else k)})
 
 
 func left() -> int:
@@ -328,12 +363,13 @@ func _pump() -> void:
 		_queue.remove_at(i)
 		var path := local_path(key)
 		var head := path != "" and FileAccess.file_exists(path) and _stale(key)
-		if path == "" or (FileAccess.file_exists(path) and not head):
+		if path == "" or (_have(key) and not head):
 			continue
 		DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 		var http := HTTPRequest.new()
 		if not head:
 			http.download_file = path + ".part"
+		http.set_meta("side", side)
 		http.timeout = 0.0  # big files take long; _check_stalls cancels one that stops moving
 		add_child(http)
 		_active[key] = http
@@ -341,7 +377,7 @@ func _pump() -> void:
 		if head:
 			_head[key] = true  # a cached copy: only ask whether it changed
 		http.request_completed.connect(_done.bind(key, http))
-		var rel := key.substr(6) if key.begins_with("files/") else FOLDER + "/" + key
+		var rel := key.substr(6) if key.begins_with("files/") else FOLDER + "/" + _remote(key)
 		var url := base_url + "/" + "/".join(Array(rel.split("/")).map(func(p): return str(p).uri_encode()))
 		var send_headers := PackedStringArray(["Cookie: session=" + session])
 		if key.begins_with("web/"):
@@ -388,6 +424,9 @@ func _done(result: int, code: int, headers: PackedStringArray, _body: PackedByte
 			why = "size %d of %d bytes" % [got, expect]
 	if why == "":
 		DirAccess.rename_absolute(path + ".part", path)
+		if _is_picture(key):
+			_sides[key] = http.get_meta("side")
+			_sides_new = true
 		_absent.erase(key)
 		_tries.erase(key)
 		_retry_at.erase(key)
@@ -422,6 +461,7 @@ func _done(result: int, code: int, headers: PackedStringArray, _body: PackedByte
 
 func _check_jobs() -> void:
 	var finished := []
+	var again := false
 	for job in _jobs:
 		var busy := false
 		for k in job["keys"]:
@@ -430,7 +470,7 @@ func _check_jobs() -> void:
 				break
 		if busy:
 			continue
-		var absent: Array = (job["keys"] as Array).filter(func(k): return _absent.has(k) and not FileAccess.file_exists(local_path(k)))
+		var absent: Array = (job["keys"] as Array).filter(func(k): return _absent.has(k) and not _have(k))
 		if not absent.is_empty() and not job["asked"] and send.is_valid():
 			# Not on the server yet: ask the rules bot to put them there.
 			job["asked"] = true
@@ -439,14 +479,28 @@ func _check_jobs() -> void:
 			job["deadline"] = Time.get_ticks_msec() / 1000.0 + ASK_WAIT
 			for i in range(0, absent.size(), BATCH):
 				job["replies"] += 1
-				send.call({"type": "asset-need", "req": job["req"], "files": absent.slice(i, i + BATCH)})
+				send.call({"type": "asset-need", "req": job["req"], "files": absent.slice(i, i + BATCH).map(_remote)})
 			continue
 		if not absent.is_empty() and job["asked"] and job["replies"] > 0 and Time.get_ticks_msec() / 1000.0 < job["deadline"]:
 			continue  # the bot is still uploading
 		# Only what the bot answered for is missing for good; after a timeout (the bot
 		# busy with other uploads) the next request tries again.
 		var answered: bool = job["replies"] == -1 or not job["asked"]
+		var small: Array = absent.filter(func(k): return answered and _remote(k) != k)
+		if not small.is_empty():
+			# No small copies to be had (an older rules bot): the pictures as they are.
+			for k in small:
+				_plain[k] = true
+				_absent.erase(k)
+				_queue.append(k)
+			job["asked"] = false
+			job["replies"] = 0
+			again = true
+			continue
 		for k in absent:
+			if FileAccess.file_exists(local_path(k)):
+				_failed[k] = true  # no better one than the one here
+				continue
 			if answered and not _failed.has(k):
 				_failed[k] = true
 				_errors[k] = "missing on the server"
@@ -454,6 +508,8 @@ func _check_jobs() -> void:
 		if answered and not absent.is_empty():
 			failed_changed.emit(_errors.size())
 		finished.append(job)
+	if again:
+		_pump.call_deferred()
 	for job in finished:
 		_jobs.erase(job)
 	if not finished.is_empty():
@@ -493,6 +549,11 @@ func _process(delta: float) -> void:
 	_tick += delta
 	if _tick >= 1.0:
 		_tick = 0.0
+		if _sides_new and _active.is_empty():
+			_sides_new = false
+			var f := FileAccess.open(_sides_file(), FileAccess.WRITE)
+			if f != null:
+				f.store_string(JSON.stringify(_sides))
 		_check_stalls()
 		if not _queue.is_empty():
 			_pump()  # tries whose wait is over

@@ -294,7 +294,7 @@ static func shared_texture(path: String) -> Texture2D:
 
 # An image file at the current size, with mipmaps, or null. Its meta "solid": nothing see-through in it.
 static func read_picture(path: String) -> Image:
-	var img := Image.load_from_file(path)
+	var img := Textures.read_file(path)
 	if img == null or img.is_empty():
 		return null
 	if img.is_compressed():
