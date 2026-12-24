@@ -90,6 +90,7 @@ func _ready() -> void:
 	outer.add_child(scroll)
 	body = HBoxContainer.new()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation", 24)
 	scroll.add_child(body)
 	panel.visible = false
@@ -176,6 +177,8 @@ func show_data(sheet: Dictionary) -> void:
 		c.queue_free()
 	var left := VBoxContainer.new()
 	left.custom_minimum_size = Vector2(330, 0)
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.size_flags_stretch_ratio = 0.45  # (in a window of the usual size: 330)
 	body.add_child(left)
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL

@@ -260,6 +260,9 @@ func _control(parent: Node, f: Dictionary, at: String) -> Control:
 			c = TextEdit.new()
 			c.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 			c.custom_minimum_size.y = 84
+			c.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			if parent is GridContainer:
+				parent.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		_:
 			c = LineEdit.new()
 	c.size_flags_horizontal = Control.SIZE_EXPAND_FILL

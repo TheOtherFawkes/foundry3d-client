@@ -73,6 +73,7 @@ func _ready() -> void:
 	box.add_child(scroll)
 	form = VBoxContainer.new()
 	form.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	form.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.add_child(form)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
@@ -283,6 +284,7 @@ func _text_field(parent: Node, key: String, text: String, width: int) -> void:
 	var e := LineEdit.new()
 	e.text = str(result.get(key, ""))
 	e.custom_minimum_size = Vector2(width, 0)
+	e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	e.max_length = 60
 	parent.add_child(e)
 	fields[key] = e
@@ -293,7 +295,8 @@ func _list_field(key: String, text: String, rows: int) -> void:
 	var e := TextEdit.new()
 	var v = result.get(key, "")
 	e.text = "\n".join(PackedStringArray(v)) if v is Array else str(v)
-	e.custom_minimum_size = Vector2(740, 24 * rows)
+	e.custom_minimum_size = Vector2(200, 24 * rows)  # (as wide as the window)
+	e.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	e.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	e.set_meta("submit_button", apply_button)
 	form.add_child(e)

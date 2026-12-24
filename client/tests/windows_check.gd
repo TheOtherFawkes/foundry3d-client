@@ -209,7 +209,17 @@ func _own() -> void:
 		up.visible = true
 		if id == "player.sheet":
 			m.sheet.status.text = ""
-			m.sheet.show_data({"name": "Gret", "hp": {"value": 3, "max": 5}, "abilities": {}, "items": []})
+			m.sheet.show_data({"name": "Gret", "hp": {"value": 3, "max": 5}, "abilities": {"strength": 1}, "classText": "Raised by wolves. ".repeat(12),
+				"weapons": [{"id": "w", "name": "Zweihander", "damage": "d10", "equipped": true}], "armor": [{"id": "a", "name": "Leather", "tier": 1, "maxTier": 1}],
+				"scrolls": [{"id": "s", "name": "Grace of a Dead Saint", "scrollType": "sacred"}], "gear": range(9).map(func(i): return {"id": str(i), "name": "Rope, thing number %d" % i, "qty": 1})})
+		if id == "player.look":
+			m.look_editor.open({})
+		if id == "player.import":
+			m.sheet_import.on_message({"type": "import-preview", "result": {"source": "form", "name": "Gret", "character": "Gret", "class": "Fanged Deserter", "hp": 3, "hpMax": 5,
+				"weapons": ["Mace d6"], "equipment": ["Rope", "Torch x4"], "description": "Long text. ".repeat(40)}})
+		if id == "player.rolls":
+			m.roll_log.on_message({"type": "roll-log", "start": true, "list": range(8).map(func(i): return {"id": str(i), "who": "Gret", "what": "Attack", "vs": "Skeleton",
+				"rolls": [{"formula": "d20+1", "d": [[20, 13, 1]], "plus": 1, "total": 14}], "dr": 12, "result": "Hit", "good": true, "text": "A long note about what happened here, told in many words. ".repeat(3)})})
 		if id == "player.body":
 			_body(12)
 		if id == "settings":
@@ -263,6 +273,23 @@ func _own() -> void:
 		w.visible = false
 		up.visible = was
 		await _wait()
+	# The same window as the GM's editor of somebody's data.
+	var who := [{"id": "x"}]
+	m.sheet.edit.open(who)
+	m.sheet.edit.on_message({"type": "stats", "who": who, "all": false, "names": ["Skeleton"], "count": 1, "kinds": [{"name": "Skeleton", "count": 1}], "itemTypes": [["weapon", "Weapon"]],
+		"fields": [{"p": "a", "l": "Hit points", "k": "text", "v": "4", "g": ""}, {"p": "b", "l": "Attack", "k": "text", "v": "d6", "g": "Fight"}, {"p": "c", "l": "Description", "k": "html", "v": "Bones. ".repeat(60), "g": "Fight"}], "items": []})
+	var stats := {"x": 20.0, "y": 20.0, "w": 700.0, "h": 540.0}
+	GameWindow.all()["gm.stats"] = stats
+	await _uses_room("gm.stats", m.sheet.panel, func(d: Vector2):
+		stats["w"] += d.x
+		stats["h"] += d.y
+		await _wait(4))
+	stats["w"] = 1100.0
+	await _shot("gm.stats_big")
+	stats["w"] = 300.0
+	await _shot("gm.stats_small")
+	GameWindow.all().erase("gm.stats")
+	m.sheet.edit.close()
 	# A body with nothing on it is lower than most: it stops at the least height, and never jumps bigger.
 	_body(0)
 	var loot: Control = m.loot_window.panel

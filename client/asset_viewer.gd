@@ -198,6 +198,7 @@ func open(from) -> void:
 	GameWindow.popup_kept(self, "gm.browse", WHOLE)
 	_looked = []
 	_list.take(from)  # fills the grid (_fill)
+	min_size = Vector2i(get_contents_minimum_size())  # smaller would cut off the pictures
 	var now := _keys.find(from._current)
 	if now >= 0:
 		_pick([_keys[now]], now)
