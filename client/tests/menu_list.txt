@@ -348,7 +348,7 @@ Tool settings | SpinBox | Turned by (degrees) | Scene, a scene added; Scene, a s
 Tool settings | SpinBox | Volume | Scene, tool Sound
 Tool settings | SpinBox | Wall height (m) | Scene, tool Room; Scene, tool Walls; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
 Tool settings | SpinBox | Where the middle of the added scene is, in squares (the othe | Scene, a scene added, put down
-Tool settings | SpinBox | Width (m) | Scene, tool Room; Scene, tool Walls; Scene, tool Stairs; Scene, tool Roof; Scene, tool Floor; Scene, tool Surfaces; Scene, tool Smooth edges; Scene, tool Smooth edges with a mask; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
+Tool settings | SpinBox | Width (m) | Scene, tool Floor; Scene, tool Surfaces; Scene, tool Smooth edges; Scene, tool Smooth edges with a mask
 Tool settings | SpinBox | Width | Scene, tool Stairs; Scene, tool Stickers
 Tool settings | TextEdit | Script (type here, or add lines below) | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool strip | Button | Chat and dice | (often)

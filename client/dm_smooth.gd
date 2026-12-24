@@ -61,6 +61,7 @@ func build_width(row: Node) -> void:
 	soft_check.text = "Soft edges"
 	soft_check.focus_mode = Control.FOCUS_NONE
 	soft_check.tooltip_text = "On: what you lay, paint or build fades into the textures beside it, with a ragged edge.\nOff: its edges are sharp. Smooth edges changes them later."
+	soft_check.toggled.connect(func(_on): show_parts(dm.tool))
 	row.add_child(soft_check)
 	dm._label(row, "Width (m)")
 	width = dm.builder._spin(row, 0.01, 6.0, 0.25, 1.0)
@@ -78,6 +79,9 @@ func show_parts(tool: String) -> void:
 		return  # still being built
 	width_row.visible = tool in TOOLS or tool in DRAWS
 	soft_check.visible = tool != "smooth"
+	for k in width_row.get_children():
+		if k != soft_check:
+			k.visible = not tool in DRAWS or soft_check.button_pressed  # (Stairs have another width as well)
 	mask.visible = tool in TOOLS
 	if not mask.visible:
 		mask.stop_picking()
