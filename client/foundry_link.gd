@@ -34,6 +34,10 @@ var lost := false        # set by main: the connection was lost and we go back i
 var _login := []         # [id, name, password] we got in with, for going back in
 var _again := false      # going back in with the session we had
 var _http: HTTPRequest = null
+var gms := {}            # user id -> is a Gamemaster, from the user list
+var _bot := ""           # the rules bot's user, known from its messages: ours go only to it
+var _told := false       # this server says who sent a message
+var _said := {}          # what the log was told already
 var _silence := 0.0      # seconds without anything from the server
 var _silence_max := 60.0 # more than that, and nobody is there any more (the server says how often it is heard)
 
@@ -130,7 +134,12 @@ func login(id: String, user_name: String, password: String) -> void:
 
 func send_module(data: Dictionary) -> void:
 	_last_out = str(data.get("type", ""))
-	_emit(MODULE_EVENT, [data])
+	if _last_out == "join":
+		_bot = ""  # it may be another user by now
+	if _bot != "":
+		_emit(MODULE_EVENT, [data, {"recipients": [_bot]}])
+	else:
+		_emit(MODULE_EVENT, [data])
 
 
 # Bytes still waiting to go out (big uploads are sent a piece at a time).
@@ -146,6 +155,8 @@ func close() -> void:
 	_was_open = false
 	_again = false
 	_acks.clear()
+	_bot = ""
+	_told = false
 	if is_instance_valid(_http):
 		_http.cancel_request()
 		_http.queue_free()
@@ -269,7 +280,41 @@ func _on_event(event_name: String, args: Array) -> void:
 		logged_in.emit(user_id)
 	elif event_name == MODULE_EVENT and args.size() > 0 and args[0] is Dictionary:
 		_last_in = str(args[0].get("type", ""))
-		module_message.emit(args[0])
+		if _is_from_bot(args):
+			module_message.emit(args[0])
+
+
+# Only the rules bot talks to the games, and it is a Gamemaster user. The other games' messages
+# to the bot come by here too, if the server hands them to everyone.
+# FOUNDRY PROTOCOL: the server adds the id of the user who really sent it, after everything else.
+func _is_from_bot(args: Array) -> bool:
+	var msg: Dictionary = args[0]
+	if str(msg.get("to", "")) == "bot":
+		return false
+	var sender := str(args[-1]) if args.size() > 1 and args[-1] is String else ""
+	if sender != "":
+		_told = true
+		if not gms.get(sender, true):  # (somebody the list didn't have yet: a new user)
+			_say_once("Left out a message in the rules bot's name from user " + sender)
+			return false
+		if gms.get(sender, false):
+			_bot = sender
+	elif _told:
+		_say_once("Left out a message without its sender")
+		return false
+	var to := str(msg.get("to", ""))
+	if user_id != "" and ((to != user_id and to != "all") or (to == "all" and msg.get("not") is Array and user_id in msg["not"])):
+		if not _said.has("overheard"):
+			_said["overheard"] = true
+			send_module({"to": "bot", "from": user_id, "type": "overheard"})
+		return false
+	return true
+
+
+func _say_once(text: String) -> void:
+	if not _said.has(text):
+		_said[text] = true
+		print(text)
 
 
 func _on_join_data(args: Array) -> void:
@@ -286,6 +331,7 @@ func _on_join_data(args: Array) -> void:
 	for a in data.get("activeUsers", []):
 		active_ids.append(str(a))
 	var users := []
+	gms.clear()
 	for u in data.get("users", []):
 		if not u is Dictionary:
 			continue
@@ -295,6 +341,7 @@ func _on_join_data(args: Array) -> void:
 		var id := str(u.get("_id", u.get("id", "")))
 		if id == "":
 			continue
+		gms[id] = gm
 		users.append({
 			"id": id,
 			"name": str(u.get("name", "?")),

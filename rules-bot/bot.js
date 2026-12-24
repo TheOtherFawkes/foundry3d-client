@@ -98,7 +98,7 @@ async function openTab() {
 
 async function useTab(context, mine) {
   // Messages and connection changes inside the Foundry tab are passed to this script.
-  await mine.exposeFunction("__f3dIncoming", (data) => onMessage(data));
+  await mine.exposeFunction("__f3dIncoming", (data, sender) => onMessage(data, sender));
   await mine.exposeFunction("__f3dRoll", (entry) => onRoll(entry));
   await mine.exposeFunction("__f3dJournal", () => tellHandouts().catch((e) => console.warn("Could not read the journal: " + e.message)));
   await mine.exposeFunction("__f3dClock", (r) => clock.heard(r));
@@ -249,9 +249,14 @@ async function install() {
   }
   initiative = await tab.evaluate(F.initiativeMode, {});
 
+  senderTold = false; // (it may be another version of Foundry now)
   // Listen for the clients' messages and for players connecting or leaving.
   await tab.evaluate((event) => {
-    game.socket.on(event, (data) => window.__f3dIncoming(data));
+    // Foundry's server adds the id of the user who really sent it, after everything the sender put in.
+    game.socket.on(event, (data, ...more) => {
+      const sender = more.at(-1);
+      window.__f3dIncoming(data, typeof sender === "string" && game.users.get(sender) ? sender : "");
+    });
     Hooks.on("userConnected", (user, connected) => window.__f3dUser(user.id, connected));
   }, MODULE_EVENT);
 
@@ -1835,13 +1840,42 @@ function lockedJoin(userId, actorId) {
   return run;
 }
 
+// Who sent a message: the user Foundry's server names, whatever the message itself says. If this
+// Foundry doesn't name them, the message has to be believed, or nobody could play.
+let senderTold = false; // this Foundry names them, so from now on it always has to
+const warned = new Set();
+function warnOnce(key, text) {
+  if (warned.has(key)) return;
+  warned.add(key);
+  console.warn(text);
+}
+function senderOf(data, sender) {
+  const says = String(data.from || "");
+  if (sender) {
+    senderTold = true;
+    if (says && says !== sender) warnOnce("posed " + sender + " " + says, `Foundry user ${sender} sent a message in the name of ${says}. It counts as their own.`);
+    return sender;
+  }
+  if (senderTold) {
+    warnOnce("nameless", "Left out a message that came without its sender.");
+    return "";
+  }
+  warnOnce("untold", "This Foundry doesn't say who sent a message, so the rules bot believes what the message says. Everything works, but somebody who changes their client could pose as another user.");
+  return says;
+}
+
 // Each player's messages are handled in the order they arrive.
 const queues = new Map(); // user id -> Promise
 const joining = new Set(); // users whose join is queued or running (clients ask again while they wait)
-function onMessage(data) {
+function onMessage(data, sender) {
   if (!data || typeof data !== "object" || data.to !== "bot") return;
-  const from = String(data.from || "");
+  const from = senderOf(data, sender);
   if (!from) return;
+  data.from = from;
+  if (data.type === "overheard") { // a client got what was only for somebody else (client/foundry_link.gd)
+    warnOnce("overheard", "This Foundry server hands every message to everyone. The game shows nobody what isn't for them, but somebody who changes their client could read hidden names and rolls.");
+    return;
+  }
   if (data.type === "route" || data.type === "place") {
     const ask = routeAsks.get(String(data.req || "")); // not in the queue: a script waits for it
     if (ask && ask.who === from) ask.done(data);
