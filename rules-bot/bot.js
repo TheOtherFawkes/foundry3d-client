@@ -1323,11 +1323,12 @@ async function placeEnemies(list) {
   return newIds;
 }
 
+// A look as a creature's token has it: the height goes where Selection > Height has it, so
+// there is only one.
+const bodyLook = (look) => (look ? { look: JSON.stringify({ ...look, height: 50 }), h: look.height } : { look: "" });
+
 // An entry of a kind's list (looks.js) as a token has it.
-const drawn = (one) => {
-  const look = one.look && cleanLook(one.look);
-  return { model: cleanModel(one.model), look: look ? JSON.stringify(look) : "", drawn: true };
-};
+const drawn = (one) => ({ model: cleanModel(one.model), h: undefined, ...bodyLook(one.look && cleanLook(one.look)), drawn: true, from: one.id });
 
 // Tells a GM the looks of a kind: who = as they asked, { type }, { ref } or { id } of a placed one.
 async function sendLooks(to, who, change) {
@@ -1344,9 +1345,50 @@ async function sendLooks(to, who, change) {
     await foundry(Looks.write, { actorId: actor.actorId, looks: JSON.stringify(o) });
   }
   const parts = Bodies.parts(o.list, MAX_MESSAGE);
-  parts.forEach((list, i) => send({ to, type: "looks", who, name: actor?.name || "", draw: o.draw, list, first: i === 0, last: i === parts.length - 1 }));
+  const [art] = actor ? await foundry(F.artPaths, { list: [{ actorId: actor.actorId }] }).catch(() => []) : []; // its avatar, for flat ones
+  parts.forEach((list, i) => send({ to, type: "looks", who, name: actor?.name || "", art: art || "", draw: o.draw, list, first: i === 0, last: i === parts.length - 1 }));
 }
 let looksLock = Promise.resolve(); // changes one after another
+
+// "Save as default for this kind" (character editor), one creature per message as looks are big;
+// save = the same for all of one press, last = the last of them. placed: also those already there.
+const defaultSaves = new Map(); // GM -> { save, picked: ids, kinds: actorId -> { was, done, ids } }
+async function saveDefault(from, msg) {
+  const look = cleanLook(msg.look);
+  const [now] = await foundry(Looks.tokens, { sceneId: syncSceneId, ids: [String(msg.id || "")] });
+  const [actor] = await foundry(Looks.read, { sceneId: syncSceneId, kinds: [{ token: String(msg.id || "") }] });
+  if (!look) throw new Error("That look is damaged.");
+  let s = defaultSaves.get(from);
+  if (s?.save !== msg.save) defaultSaves.set(from, (s = { save: msg.save, picked: [], kinds: new Map() }));
+  if (now && actor) {
+    const o = Looks.parse(actor.looks);
+    if (!s.kinds.has(actor.actorId)) s.kinds.set(actor.actorId, { was: o, done: new Set(), id: now.id });
+    const k = s.kinds.get(actor.actorId);
+    const r = Looks.asDefault(o, now, { model: now.model, look, name: actor.name }, k.done);
+    k.done.add(r.id);
+    s.picked.push(now.id);
+    await foundry(Looks.write, { actorId: actor.actorId, looks: JSON.stringify(r.o) });
+    await foundry(F.enemySetLook, { sceneId: syncSceneId, id: now.id, ...bodyLook(look), from: r.id });
+  }
+  if (!msg.last) return;
+  defaultSaves.delete(from);
+  for (const [actorId, k] of msg.placed ? s.kinds : []) {
+    const o = Looks.parse((await foundry(Looks.read, { kinds: ["actor:" + actorId] }))[0]?.looks);
+    const set = [];
+    for (const t of await foundry(Looks.tokens, { sceneId: syncSceneId, actorId })) {
+      if (s.picked.includes(t.id)) continue;
+      // The kind had one look (or none): all of them. Several: those that have the changed ones.
+      const had = k.was.list.find((e) => e.id === t.from) || k.was.list.find((e) => Looks.isLike(e, t));
+      const one = k.was.list.length <= 1 && k.done.size > 1 ? Looks.pick({ draw: "both", list: o.list.filter((e) => k.done.has(e.id)) })
+        : o.list.find((e) => k.done.has(e.id) && (k.was.list.length <= 1 || e.id === had?.id));
+      if (one) set.push({ id: t.id, ...drawn(one) });
+    }
+    if (set.length) await foundry(Looks.tokens, { sceneId: syncSceneId, set });
+  }
+  await broadcastPositions();
+  if (!s.kinds.size) throw new Error("That creature is no longer in Foundry.");
+  for (const k of s.kinds.values()) await sendLooks(from, { id: k.id });
+}
 
 // Takes creatures out of the game (ids null = all of that scene).
 async function removeEnemies(ids, sceneName) {
@@ -2919,6 +2961,17 @@ async function handle(from, msg) {
         flows.tell(flow, [{ who: "target", text: flow.refs.attacker ? `The GM called off ${who}'s attack.` : `The GM called off ${who}'s roll.`, good: true }]);
         break;
       }
+      case "ping": {
+        // Somebody points at a spot: everybody who has that scene on the screen sees it.
+        const s = actingSession(from);
+        const scene = s ? s.scene : dms.get(from)?.view;
+        const at = [msg.x, msg.y, msg.z].map(Number);
+        if (!scene || msg.scene !== scene || !at.every(Number.isFinite)) break;
+        const { color } = await foundry(F.userInfo, { userId: from });
+        const name = dms.has(from) ? "GM" : sessions.get(from)?.character.name || "";
+        send({ to: "all", type: "ping", scene, x: at[0], y: at[1], z: at[2], name, color });
+        break;
+      }
       case "torch": {
         // Lights or douses the torch of whoever they play (any time, even off-turn).
         const s = actingSession(from);
@@ -2937,7 +2990,7 @@ async function handle(from, msg) {
         if (pz && pz.enemy) {
           const elook = cleanLook(msg.look);
           if (!elook) throw new Error("That look is damaged.");
-          await foundry(F.enemySetLook, { sceneId: pz.sceneId, id: pz.tokenId, look: elook });
+          await foundry(F.enemySetLook, { sceneId: pz.sceneId, id: pz.tokenId, ...bodyLook(elook) });
           await broadcastPositions();
           break;
         }
@@ -3348,7 +3401,8 @@ async function handle(from, msg) {
             ref: cleanRef(e?.ref),
             model: cleanModel(e?.model),
             attitude: ["enemy", "neutral", "friendly"].includes(e?.attitude) ? e.attitude : "",
-            look: e?.look && cleanLook(e.look) ? JSON.stringify(cleanLook(e.look)) : "",
+            ...bodyLook(e?.look ? cleanLook(e.look) : null),
+            h: Math.round(Number(e?.look ? e.look.height : e?.h)) || 0, // 0 = as its actor has it
             draw: !!e?.draw,
             behave: e?.behave ? JSON.stringify(Behave.clean({ ...e.behave, centre: [Number(e?.x), Number(e?.z), Number(e?.y) || 0] })) : "",
             x: Math.round(Number(e?.x) * 100) / 100,
@@ -3600,7 +3654,7 @@ async function handle(from, msg) {
         requireDm(from);
         const look = msg.look ? cleanLook(msg.look) : null;
         if (msg.look && !look) throw new Error("That look is damaged.");
-        await foundry(F.enemySetLook, { sceneId: syncSceneId, id: String(msg.id || ""), look });
+        await foundry(F.enemySetLook, { sceneId: syncSceneId, id: String(msg.id || ""), ...bodyLook(look) });
         await broadcastPositions();
         break;
       }
@@ -3612,6 +3666,13 @@ async function handle(from, msg) {
       case "looks-change": {
         requireDm(from);
         const run = looksLock.then(() => sendLooks(from, msg.who, msg.change || {}));
+        looksLock = run.catch(() => {});
+        await run;
+        break;
+      }
+      case "looks-default": {
+        requireDm(from);
+        const run = looksLock.then(() => saveDefault(from, msg));
         looksLock = run.catch(() => {});
         await run;
         break;

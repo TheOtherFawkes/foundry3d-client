@@ -250,6 +250,8 @@ window managers take Alt. While Alt is held in Scene mode the game holds the poi
 | Middle-drag | Orbit (right button never moves the camera, D3) |
 | Wheel | Zoom toward cursor |
 | F / Home | Frame selection / reset view |
+| B | Ping: everybody in the scene sees the spot under the mouse (players too; they also middle click) |
+| U | Measure tool on / off (players too) |
 | Del / Backspace | Delete selection |
 | R / Shift+R | Rotate +90° / -90° (same direction everywhere) |
 | Ctrl+A, Ctrl+D, Ctrl+C, Ctrl+V | Select all on the build level, duplicate (one square toward the screen's bottom right), copy, paste at the mouse on the build level (session clipboard). Play mode: Ctrl+A selects the enemies on this level, Ctrl+D duplicates the selected enemy; Ctrl+C / Ctrl+V are Scene mode only until J8 |
@@ -280,6 +282,7 @@ window managers take Alt. While Alt is held in Scene mode the game holds the poi
 |---|---|
 | Right click | Move to ground / attack player (click only, no drag) |
 | T / N | Turn-based on/off / Next turn |
+| Left button held still | Ping (Select and Measure) |
 | F4 | Return from Play as |
 
 **Player**

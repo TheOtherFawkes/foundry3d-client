@@ -28,6 +28,7 @@ const SheetImport := preload("res://sheet_import.gd")
 const CharCreator := preload("res://char_creator.gd")
 const LootWindow := preload("res://loot_window.gd")
 const Reach := preload("res://reach.gd")
+const Pointer := preload("res://pointer.gd")
 const RollPrompt := preload("res://roll_prompt.gd")
 const RollLog := preload("res://roll_log.gd")
 const DeathScene := preload("res://death_scene.gd")
@@ -113,6 +114,7 @@ var enemy_looks := {}          # NPC / enemy id -> {lk, look}: own looks the GM 
 var arts := {}                 # user id or creature id -> its avatar picture in Foundry (for flat characters)
 var look_requests := {}        # enemy ids whose look key we saw but don't have yet
 var look_request_timer := 0.0
+var look_then := Callable()     # the GM edits a look of a kind's list (looks_window.gd): gets it when saved
 var npc_edit: Array = []       # the GM is dressing these NPCs / enemies in the character editor
 var dm: Node3D                 # DM layer, active when a Gamemaster user logs in
 var view: SceneView            # the 3D scene (floors and walls), shared by players and DM
@@ -179,7 +181,7 @@ const BODY_REACH := 1.6            # how near to a body to search it
 const BODY_AIM := 0.45             # and how straight at it, beside something else to use
 # What counts on the creation screen; the rest comes when we enter the world.
 const MAKING_ONLY := ["system", "making", "joined", "char-options", "char-owned", "char-rolled", "error", "load-scene", "asset-ready"]
-const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather", "travel",
+const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather", "travel", "ping",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
 	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level"]
 var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
@@ -256,6 +258,7 @@ var user_status: Label
 var hud: Hud                   # the player's screen: health, hotkeys, messages ... (hud.gd)
 var look_mode := true          # mouse-look: the mouse turns the view (Tab frees it for the UI)
 var look_pitch := 0.0          # looking up (+) or down (-); the camera's own, not synced
+var pointer                        # pings and measuring (pointer.gd)
 var reach_left := 0.0          # seconds until both are worked out again
 var roll_label                 # rolls and answers, a line in the messages (hud.gd Line)
 
@@ -310,6 +313,10 @@ func _ready() -> void:
 	dm.open_settings = func(): settings.open()
 	dm.setting = func(k: String): return settings.value(k)  # the GM camera reads its Settings values
 	dm.set_setting = func(k: String, v): settings.set_value(k, v)  # the bottom line's Fog and Icons
+	pointer = Pointer.new()
+	pointer.main = self
+	add_child(pointer)
+	dm.pointer = pointer
 	panels.help_mode = _help_mode
 	sheet = Sheet.new()
 	sheet.run_action = _run_action
@@ -388,6 +395,9 @@ func _ready() -> void:
 		if not npc_edit.is_empty():
 			_save_npc_look(l)
 			return
+		if look_then.is_valid():
+			_save_entry_look(l)
+			return
 		look_saving = true
 		Avatar.ObjectFigure.remember(l)
 		if possessing:
@@ -399,6 +409,7 @@ func _ready() -> void:
 		else:
 			# Everyone downloads the model from Foundry, so it goes there first.
 			models.upload(model, func(): _send({"type": "look-set", "look": l})))
+	look_editor.saved_default.connect(_save_npc_look.bind(true))
 	look_editor.eye_picked.connect(func(key: String, y): _send({"type": "eye-set", "key": key, "y": y}))
 	look_editor.cancelled.connect(func():
 		if not npc_edit.is_empty():
@@ -409,6 +420,8 @@ func _ready() -> void:
 	dm.enemy_looks = enemy_looks
 	dm.open_scene = _open_scene
 	dm.edit_look = _edit_npc_look
+	dm.creature_look = _npc_look
+	dm.edit_entry = _edit_entry_look
 	dm.others = others
 	add_child(dm)
 	bot = BotRunner.new()
@@ -1599,6 +1612,9 @@ func _on_module_message(msg: Dictionary) -> void:
 					sounds.stop_all()
 				if is_dm:
 					dm.mixer.on_message(msg)
+		"ping":
+			if joined:
+				pointer._add(msg)
 		"sound-level":
 			var i := int(msg.get("i", -1))
 			if joined and not (is_dm and not possessing) and i >= 0 and i < view.sounds.size() and view.sounds[i]["s"] == str(msg.get("s", "")):
@@ -3048,11 +3064,13 @@ func _update_npc_looks(delta: float) -> void:
 		for id in ids:
 			look_requests.erase(id)
 		_send({"type": "enemy-looks-get", "ids": ids})
+	if look_then.is_valid():
+		_update_preview(delta)
 	if not npc_edit.is_empty():
 		preview_timer -= delta
 		if preview_pending != null and preview_timer <= 0.0:
 			for id in npc_edit:
-				(enemies[id]["node"] as Avatar).apply_look(_npc_version(id, preview_pending))
+				(enemies[id]["node"] as Avatar).apply_look(_with_height(_npc_version(id, preview_pending), 100 - int(enemies[id].get("height", 50))))
 			look_editor.show_eyes((enemies[npc_edit[0]]["node"] as Avatar).model)
 			preview_pending = null
 			preview_timer = 0.12
@@ -3113,42 +3131,52 @@ func _edit_npc_look(ids: Array) -> void:
 	var l := _npc_look(ids[0])
 	preview_pending = l
 	preview_timer = 0.0
-	look_editor.open(l, str(arts.get(ids[0], "")))
-	look_editor.set_status("Dressing %s. Save keeps it on %s for everyone." % (["%d creatures" % ids.size(), "all of them"] if ids.size() > 1 else [str(en.get("name", "")), "this NPC"]))
+	look_editor.open(l, str(arts.get(ids[0], "")), not ids.any(func(i): return enemies[i].get("body", false)))
+	look_editor.set_status("Dressing %d creatures. Each gets only what you change here and keeps the rest." % ids.size() if ids.size() > 1
+			else "Dressing %s. Save keeps it on this one for everyone." % str(en.get("name", "")))
 	for i in range(0, ids.size(), 10):
 		_send({"type": "enemy-looks-get", "ids": ids.slice(i, i + 10)})  # brings their avatars too
 
 
+# A creature's look as it stands there, with its whole height.
 func _npc_look(id: String) -> Dictionary:
 	var en: Dictionary = enemies[id]
-	if str(en.get("lk", "")) == "" and Avatar.ObjectFigure.is_object(en["model"]):
-		return Avatar.ObjectFigure.look_for(en["model"])
-	return enemy_looks[id]["look"] if str(en.get("lk", "")) != "" and enemy_looks.has(id) else Avatar.default_look(str(en.get("name", "")))
+	var l: Dictionary
+	if str(en.get("lk", "")) != "" and enemy_looks.has(id):
+		l = enemy_looks[id]["look"]
+	elif en.get("body", false):
+		l = Avatar.default_look(str(en.get("name", "")))
+	else:
+		l = Avatar.look_of_model(str(en.get("kind", "")), str(en.get("model", "")))
+	return _with_height(Avatar.Parts.clean(l), int(en.get("height", 50)))
 
 
-# What a look from the editor means for one of those being dressed: as a flat picture
-# without one chosen each has its own avatar, and keeps its own 3D parts for later.
-func _npc_version(id: String, l: Dictionary) -> Dictionary:
-	if not l.has("flat"):
-		return l
+# The bot keeps a creature's height beside its look (Selection > Height), and the node is scaled
+# by it: 50 more here = 50 less there.
+static func _with_height(l: Dictionary, h: int) -> Dictionary:
 	var out := l.duplicate(true)
-	if id != npc_edit[0]:
-		out = Avatar.Parts.clean(_npc_look(id))
-		out.erase("obj")
-		out.erase("pic")
-		for k in ["flat", "pic", "size", "width", "height", "lift", "walk"]:
-			if l.has(k):
-				out[k] = l[k]
-	return _with_art(out, str(arts.get(id, "")))
+	out["height"] = int(l.get("height", 50)) + h - 50
+	return out
 
 
-func _save_npc_look(l: Dictionary) -> void:
+# What a look from the editor means for one of those being dressed: the others only get what was
+# changed (look_editor.gd over). As a flat picture without one chosen each has its own avatar.
+func _npc_version(id: String, l: Dictionary) -> Dictionary:
+	return _with_art(l.duplicate(true) if id == npc_edit[0] else look_editor.over(_npc_look(id)), str(arts.get(id, "")))
+
+
+# as_default: also for new creatures of their kinds; placed: and for those already there.
+func _save_npc_look(l: Dictionary, placed := false, as_default := false) -> void:
 	var list := {}
 	for id in npc_edit:
 		list[id] = _npc_version(id, l)
 	var tell := func():
+		var save := str(Time.get_ticks_usec())
 		for id in list:
-			_send({"type": "enemy-look", "id": id, "look": list[id]})
+			_send({"type": "looks-default", "id": id, "look": list[id], "save": save, "last": id == list.keys()[-1], "placed": placed} if as_default
+					else {"type": "enemy-look", "id": id, "look": list[id]})
+	if as_default:
+		dm._gm_status("Saved. New creatures of this kind look like that%s." % (", and so do those already placed" if placed else ""))
 	Avatar.ObjectFigure.remember(l)  # the next creature that looks like this starts out so
 	var model := _model_file(l)
 	if model == "":
@@ -3160,9 +3188,44 @@ func _save_npc_look(l: Dictionary) -> void:
 	preview_pending = null
 	for id in list:
 		if enemies.has(id):
-			(enemies[id]["node"] as Avatar).apply_look(list[id])
+			var shown: Dictionary = list[id]
+			if not enemies[id].get("body", false):
+				enemies[id]["height"] = shown["height"]
+				(enemies[id]["node"] as Node3D).scale = Vector3.ONE * Avatar.height_scale(shown["height"])
+				shown = _with_height(shown, 100 - int(shown["height"]))
+			(enemies[id]["node"] as Avatar).apply_look(shown)
 			enemies[id]["lk"] = "(saving)"  # the next positions bring the new key; then it is fetched
-			enemy_looks[id] = {"lk": "(saving)", "look": list[id]}  # meanwhile reopening or Duplicate use the new look
+			enemy_looks[id] = {"lk": "(saving)", "look": shown}  # meanwhile reopening or Duplicate use the new look
+
+
+# "Edit..." in Looks of its kind: that look on a figure of its own, on a free spot in view. then
+# gets it when it is saved.
+func _edit_entry_look(l: Dictionary, art: String, title: String, then: Callable) -> bool:
+	if not is_dm or possessing or look_editor.is_open():
+		return false
+	look_then = then
+	l = _with_art(Avatar.Parts.clean(l), art)
+	look_editor.open(l, art)
+	look_editor.set_status("%s. Save keeps it in the list: new ones that draw it look like this." % title)
+	preview = Avatar.new()
+	add_child(preview)
+	preview.setup_look(l, "")
+	preview.position = dm.free_spot()
+	look_editor.show_eyes(preview.model)
+	preview_pending = null
+	return true
+
+
+func _save_entry_look(l: Dictionary) -> void:
+	var then := look_then
+	Avatar.ObjectFigure.remember(l)
+	assets.push(assets.look_files(l))
+	var model := _model_file(l)
+	if model == "":
+		then.call(l)
+	else:
+		models.upload(model, then.bind(l))
+	_close_look_editor()
 
 
 # The imported model a look uses, or "".
@@ -3346,6 +3409,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_close_look_editor()
 			get_viewport().set_input_as_handled()
 		return
+	if pointer.input(event):
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if roll_prompt.handle_event(event):
 			get_viewport().set_input_as_handled()
@@ -3394,6 +3460,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if event.is_action_pressed("cancel") and hud.editor.is_open():
 			hud.editor.close()
+			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_pressed("cancel") and pointer.cancel():
 			get_viewport().set_input_as_handled()
 			return
 		if event.is_action_pressed("cancel") and not my_targets.is_empty() and not death.active():
@@ -3565,7 +3634,7 @@ func _update_use_hint() -> void:
 			text = InputActions.key_text("use") + ": search " + str(_target_entry(body).get("name", "")).left(40)
 		if text == "":
 			text = graves.text_near(token.position)
-	hud.set_hint(text)
+	hud.set_hint(pointer.hint() if pointer.measuring else text)
 
 
 # The character under the mouse as a target key ("p:<user id>" or "e:<enemy id>"), or "".
@@ -3900,7 +3969,8 @@ func _open_look_editor() -> void:
 			src = enemies[possess_id]["node"]
 		elif not possess_enemy and others.has(possess_owner):
 			src = others[possess_owner]["node"]
-		l = src.last_look if src != null and src.last_look is Dictionary else Avatar.default_look(token_label.text)
+		l = _npc_look(possess_id) if possess_enemy and enemies.has(possess_id) \
+				else src.last_look if src != null and src.last_look is Dictionary else Avatar.default_look(token_label.text)
 	look_editor.open(l, str(arts.get(who, "")))
 	if possessing and possess_enemy:
 		_send({"type": "enemy-looks-get", "ids": [who]})  # brings its avatar
@@ -3919,13 +3989,17 @@ func _open_look_editor() -> void:
 func _close_look_editor() -> void:
 	look_editor.close()
 	look_saving = false
+	if look_then.is_valid():
+		look_then = Callable()
+		dm.looks_window.back()
 	if joined and _playing():
 		hud.visible = true
 	if preview != null:
 		preview.queue_free()
 		preview = null
 	look_camera.stop()
-	_update_camera()
+	if not is_dm or possessing:
+		_update_camera()
 
 
 # The character being dressed stands where we stand (look_camera.gd looks at it).
@@ -3938,7 +4012,8 @@ func _update_preview(delta: float) -> void:
 		look_editor.show_eyes(preview.model)
 		preview_pending = null
 		preview_timer = 0.12
-	preview.position = token.position
+	if not look_then.is_valid():
+		preview.position = token.position
 	preview.set_motion(0.0, false, delta)
 
 

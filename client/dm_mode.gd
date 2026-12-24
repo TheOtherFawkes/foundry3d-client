@@ -22,6 +22,7 @@ const FAST_PAN := 3.0          # Shift+WASD speed multiplier
 const CAM_PITCH_DEFAULT := 1.28  # radians above the ground (about 73 degrees, the old fixed view)
 const CAM_PITCH_MIN := 0.15    # nearly level with the ground
 const CAM_PITCH_MAX := 1.55    # straight down
+const Pointer := preload("res://pointer.gd")
 const BRUSH_TOOLS := ["floor", "roof", "trigger", "objects"]
 const ORBIT_SPEED := 0.008     # radians per pixel dragged
 const CAM_DIST_PER_ZOOM := 1.044  # camera distance from the focus per unit of zoom
@@ -46,6 +47,7 @@ const STOP_EARLY := 3.0    # squares: a creature reaching farther attacks from w
 const Pathfind := preload("res://pathfind.gd")
 const Behave := preload("res://dm_behave.gd")
 const DmTravel := preload("res://dm_travel.gd")
+const Scatter := preload("res://scatter.gd")
 const DmBuilder := preload("res://dm_builder.gd")
 const DmGround := preload("res://dm_ground.gd")
 const DmSmooth := preload("res://dm_smooth.gd")
@@ -77,6 +79,8 @@ var panels                     # set by main: the UI panel manager (ui_panels.gd
 var enemies: Dictionary        # set by main: token id -> {node, name, kind, target, rot, hp, max_hp, dead}
 var others: Dictionary         # set by main: the players, user id -> {node, ...}
 var enemy_looks: Dictionary    # set by main: enemy id -> {lk, look} (own looks given in the character editor)
+var creature_look: Callable    # set by main: a creature's look as it stands there (its id)
+var edit_entry: Callable       # set by main: opens the character editor on a look of a kind's list
 var edit_look: Callable        # set by main: opens the character editor on NPCs / enemies (their ids)
 var open_scene: Callable       # set by main: opens a saved scene behind the loading screen
 var camera: Camera3D           # set by main: the shared camera
@@ -110,6 +114,7 @@ var top_bar: PanelContainer
 var tool_box: VBoxContainer    # Tool settings: a part per tool, one shows
 var tool_parts := {}           # tool id ("play:<id>" in Play mode) -> its part
 var tool_help: Label
+var pointer                    # pings and the Measure tool (pointer.gd)
 var brush_row: HBoxContainer   # Tool settings: Brush size, for the tools that paint with a brush
 var library                    # Library, Scene mode: textures and objects with their tags (asset_browser.gd)
 var library_parts := {}        # true (Scene) / false (Play) -> its part
@@ -360,7 +365,7 @@ var creature_buttons := {}
 var many_box: VBoxContainer    # ... settings of several creatures at once
 var brush_spin: SpinBox        # brush size in squares
 var scatter_check: CheckBox    # Object tool scatters plants and things at random
-var scatter_last := Vector3(INF, 0, INF)
+var scatter := Scatter.new()   # its settings and its brush
 var link                       # set by main: foundry_link (paces file uploads)
 var stickers_ui                # dm_stickers.gd: the Stickers tool
 var uploader                   # asset_upload.gd: textures and sounds from this computer
@@ -437,6 +442,7 @@ func _ready() -> void:
 	add_child(builder)
 	look_changed.connect(_on_world_look)
 	builder.setup(self, view)
+	scatter.build(self, tool_parts["objects"])
 	_build_smooth_ui()
 	# The Select tool's gizmo (addons/gizmo3d, MIT), loaded at run time so a
 	# missing or broken addon leaves the rest of the GM layer working.
@@ -3134,7 +3140,7 @@ func _use_tool(id: String) -> void:
 	tool = id
 	if edit_mode:
 		build_tool = id
-		if not id in ["select", "paint", "smooth"]:
+		if not id in ["select", "measure", "paint", "smooth"]:
 			build_item = id
 	if builder != null:
 		builder.cancel()
@@ -3167,6 +3173,7 @@ func _show_tool_parts() -> void:
 	panels.set_heading("dm.tool", "Tool: " + (b.text if b != null else tool))
 	tool_help.text = builder.help_text(tool) if edit_mode else {
 		"select": "Click a creature or player: pick it (Shift+click adds, drag on the ground: a box). Right click the ground: whoever is picked walks there. Right click a player with creatures picked: they go there and attack. Drag a creature or player: put them somewhere, through walls too. What you can do with it is in Selection.",
+		"measure": Pointer.HELP,
 		"place": InputActions.fmt("Pick a creature in the Library, then click where it goes. {rotate}: turn it. {cancel}: back to Select."),
 		"item": InputActions.fmt("Pick an item in the Library, then click where it lies. Players take it with {use}. {cancel}: back to Select."),
 	}.get(gm_tool, "")
@@ -3608,7 +3615,7 @@ func _update_preview(screen: Vector2) -> void:
 		prop_preview.visible = false
 	if ceil_lines != null:
 		ceil_lines.visible = false
-	if not active or not edit_mode or tool in ["paint", "smooth", "light", "sound", "select", "terrain", "stickers", "trigger", "checkpoint", "spawn"] or tool in DmBuilder.TOOLS:
+	if not active or not edit_mode or tool in ["paint", "smooth", "light", "sound", "select", "measure", "terrain", "stickers", "trigger", "checkpoint", "spawn"] or tool in DmBuilder.TOOLS:
 		preview.visible = false
 		return
 	var p = _ground_point(screen)
@@ -3704,6 +3711,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _file_keys(event):
 		get_viewport().set_input_as_handled()
 		return
+	if pointer.input(event) or (event.is_action_pressed("cancel") and not InputActions.is_typing(self) and pointer.cancel()):
+		get_viewport().set_input_as_handled()
+		return
 	if edit_mode and _undo_input(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -3789,6 +3799,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				effect_placed = false
 				checkpoint_placed = false
 				ground_tools.press()
+				scatter.begin()
 				undo_mark(_edit_label(painting == 2))
 				smoother.rules(tool, _apply.bind(event.position, painting == 2))
 			else:
@@ -3816,7 +3827,7 @@ func _process(delta: float) -> void:
 			show_pending = ""
 			_fail_dialog("Show failed", "Couldn't show scene '%s' to the players. The rules bot didn't answer; check that it is running and connected to Foundry." % n)
 	dirty_timer -= delta
-	if dirty_timer <= 0.0 and not (painting != 0 and tool in ["terrain", "floor", "paint", "smooth"]):  # (nothing is sent during a stroke)
+	if dirty_timer <= 0.0 and not (painting != 0 and tool in ["terrain", "floor", "paint", "smooth", "objects"]):  # (nothing is sent during a stroke)
 		dirty_timer = DIRTY_CHECK
 		_check_unsaved()
 		_live_push()
@@ -4339,8 +4350,9 @@ func _open_looks(who: Dictionary, name: String) -> void:
 		looks_window.send = func(m): send.call(m)
 		looks_window.upload = func(id: String, then: Callable): Avatar.Parts.CustomModels.instance.upload(id, then)
 		looks_window.picked_look = _picked_look
+		looks_window.edit = func(l: Dictionary, art: String, title: String, then: Callable) -> bool: return edit_entry.call(l, art, title, then)
 		add_child(looks_window)
-	looks_window.open(who, name)
+	looks_window.open(who, name, str(enemies[who["id"]].get("kind", "")) if enemies.has(who.get("id")) else str(who.get("type", "")))
 
 
 # World > Clean up...
@@ -4358,9 +4370,22 @@ func _picked_look() -> Dictionary:
 		return {}
 	var en: Dictionary = enemies[selected_id]
 	var out := {"model": str(en.get("model", "")), "name": str(en["name"])}
-	if str(en.get("lk", "")) != "" and enemy_looks.has(selected_id):
-		out["look"] = enemy_looks[selected_id]["look"]
+	if str(en.get("lk", "")) != "" or int(en.get("height", 50)) != 50:
+		out["look"] = creature_look.call(selected_id)
 	return out
+
+
+# A free square in view, for a figure the character editor shows.
+func free_spot() -> Vector3:
+	var c := Vector2i(roundi(focus.x), roundi(focus.z))
+	var taken := _taken_cells()
+	for r in range(0, 6):
+		for dz in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var n := c + Vector2i(dx, dz)
+				if not taken.has(n) and view.has_floor(Vector2(n), view.edit_level) and view.wall_clearance(Vector2(n), view.edit_level) > 0.4:
+					return Vector3(n.x, view.ground_at(Vector2(n), view.edit_level), n.y)
+	return Vector3(focus.x, view.ground_at(Vector2(focus.x, focus.z), view.edit_level), focus.z)
 
 
 # Animate: the picked ones do that move.
@@ -4866,6 +4891,15 @@ func _gm_input(event: InputEvent) -> bool:
 		_show_drag(_floor_point(event.position) if event.position.distance_to(drag_from) > CLICK_SLOP else null)
 		return true
 	return false
+
+
+# The left button was held still for a ping: letting go of it does nothing more.
+func held_still() -> void:
+	picker.forget()
+	box_start = null
+	box_rect.visible = false
+	dragging = false
+	_show_drag(null)
 
 
 # Exactly this creature, or this player's character.
@@ -5411,7 +5445,9 @@ func _on_duplicate() -> void:
 					continue
 				var copy := {"draw": en.get("drawn", false), "type": en["kind"], "model": en.get("model", ""), "x": n.x, "z": n.y, "rot": en["rot"], "y": ey}
 				if str(en.get("lk", "")) != "" and enemy_looks.has(selected_id):
-					copy["look"] = enemy_looks[selected_id]["look"]  # a dressed NPC keeps its clothes
+					copy["look"] = creature_look.call(selected_id)  # a dressed NPC keeps its clothes
+				elif int(en.get("height", 50)) != 50:
+					copy["h"] = int(en["height"])
 				if behave.known.get(selected_id, {}).get("own") is Dictionary:
 					copy["behave"] = behave.known[selected_id]["own"]
 				_send_here({"type": "enemy-place", "enemies": [copy]})
@@ -6109,7 +6145,7 @@ func _build_art_ui() -> void:
 	brush_spin.custom_arrow_step = 1.0
 	brush_spin.value = 1.0
 	brush_spin.allow_greater = true
-	brush_spin.tooltip_text = "How many squares across the brush is; for scattered objects, the size of the area.\nWhole squares, except on the ground with Snap to grid off."
+	brush_spin.tooltip_text = "How many squares across the brush is; for scattered objects, how wide the circle is.\nWhole squares, except on the ground with Snap to grid off."
 	brush_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
 
 	# Library, Scene mode: every texture and object.
@@ -6190,8 +6226,13 @@ func _build_art_ui() -> void:
 	part.add_child(prop_block)
 	scatter_check = CheckBox.new()
 	scatter_check.text = "Scatter"
-	scatter_check.tooltip_text = "Drag to strew many objects at random; Brush size sets the area."
+	scatter_check.tooltip_text = "Click or drag to strew many objects at random inside the round brush."
 	scatter_check.focus_mode = Control.FOCUS_NONE
+	scatter_check.toggled.connect(func(on: bool):
+		if on and brush_spin.value < 4.0:
+			brush_spin.value = 4.0  # room for more than one
+		scatter.show_mix()
+		_show_tool_parts())
 	part.add_child(scatter_check)
 	# Effects
 	part = _part(tool_box)
@@ -6826,9 +6867,9 @@ func _show_ceiling(sh) -> void:
 
 
 # The mount side for the next object: the Mount choice, else the kind's own.
-func _mount() -> String:
+func _mount(kind := _prop_kind()) -> String:
 	var i := mount_pick.selected if mount_pick != null else 0
-	return Props.mount(_prop_kind()) if i <= 0 else ["base", "back", "top"][i - 1]
+	return Props.mount(kind) if i <= 0 else ["base", "back", "top"][i - 1]
 
 
 # The turn of an object whose mount side lies on a surface facing n; R (prop_rot)
@@ -6895,8 +6936,8 @@ func _object_click(p: Vector3, erase: bool, screen: Vector2) -> void:
 			var to := _prop_snap(p + prop_drag_off)
 			view.move_prop(prop_drag, to.x, to.z)
 		return
-	if scatter_check != null and scatter_check.button_pressed:
-		_scatter(p)
+	if scatter.on():
+		scatter.stroke(_flat(p))
 		return
 	if effect_placed:
 		return
@@ -6907,12 +6948,7 @@ func _object_click(p: Vector3, erase: bool, screen: Vector2) -> void:
 		return
 	var nid := view.add_prop(_prop_kind(), pl["x"], pl["z"], pl["rot"], prop_size.value, _new_spec("object"), 0, -1, pl["y"], _block_choice())
 	if nid >= 0:
-		if _mount() != Props.mount(_prop_kind()):
-			view.props[nid]["m"] = _mount()  # the overridden mount side is kept (the gizmo re-sticks on it)
-		view.set_prop_h(nid, pl["h"])
-		view.set_prop_tilt(nid, pl["rx"], pl["rz"])
-		if pl.has("v"):
-			view.stretch_prop(nid, pl["v"])
+		_dress_prop(nid, pl)
 		if int(pl.get("on", -1)) >= 0:
 			view.attach_prop(nid, int(pl["on"]))  # placed on an object: attached to it
 	if nid < 0:
@@ -6928,34 +6964,42 @@ func _name_prop(id: int) -> void:
 		prop_block.set_pressed_no_signal(view.blocks(id))
 
 
-# Scatter: drops objects of the chosen kind at random around the mouse (the
-# brush size sets the area), keeping a little room between them. Generated
-# trees and bushes each get their own shape.
-func _scatter_reach() -> float:
-	return maxf(1.0, brush_spin.value / 2.0)
+# Where Scatter (scatter.gd) puts an object of this kind over q on the build level: as
+# _placement(), {} = it hangs and there is no ceiling.
+func _scatter_spot(kind: String, q: Vector2, size: float, rot: float) -> Dictionary:
+	var mount := _mount(kind)
+	var over = _ceiling_shape(q) if mount == "top" or kind == "column_gen" else null
+	var up := Vector3(snappedf(q.x, 0.05), 0.0, snappedf(q.y, 0.05))
+	var out := {"x": up.x, "z": up.z, "y": -1.0, "h": free_h if free_place else 0.0, "rot": rot, "rx": 0.0, "rz": 0.0}
+	if free_place:
+		return out
+	if mount == "top":
+		if over == null:
+			return {}
+		out["y"] = view.edit_level
+		out["h"] = _ceiling_y(over) - _bumps_down(q) - mount_offset(kind, mount, size, 1.0, up) - view.edit_level
+	elif mount == "back":
+		out["h"] = mount_offset(kind, mount, size, 1.0, up)
+		var e := (_arc(Vector3.FORWARD, Vector3.UP) * Basis(Vector3.BACK, rot)).get_euler()
+		out.merge({"rot": e.y, "rx": e.x, "rz": e.z}, true)
+	else:
+		if view.edit_level > 0.01:  # (on the ground they stand as _placement() puts them)
+			out["h"] = mount_offset(kind, mount, size, 1.0, up)
+		var y := view.terrain_y(q) if view.edit_level < 0.01 else view.edit_level
+		if kind == "column_gen" and over != null and _ceiling_y(over) > y + 0.1:
+			out["v"] = (_ceiling_y(over) - y) / (_own_height(kind) * size)
+	return out
 
 
-func _scatter(p: Vector3) -> void:
-	if p.distance_to(scatter_last) < 0.8 and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and painting == 1 and effect_placed:
-		return
-	effect_placed = true
-	scatter_last = p
-	var r := _scatter_reach()
-	var tries := int(brush_spin.value) + 1
-	var gap := 0.9 * prop_size.value
-	for t in tries:
-		var q := p + Vector3(randf_range(-r, r), 0, randf_range(-r, r))
-		var crowded := false
-		for o in view.props.values():
-			if Vector2(o["x"] - q.x, o["z"] - q.z).length() < gap:
-				crowded = true
-				break
-		if crowded or view.wall_clearance(Vector2(q.x, q.z)) < 0.4:
-			continue
-		var size := prop_size.value * randf_range(0.8, 1.25)
-		if view.add_prop(_prop_kind(), snappedf(q.x, 0.05), snappedf(q.z, 0.05), randf_range(-PI, PI), size, _new_spec("object"), 0, randi() & 0x7fffffff, -1.0, _block_choice()) < 0:
-			_status("Too many objects in this scene.")
-			return
+# What add_prop() doesn't set of a new object's place (_placement(), _scatter_spot()).
+func _dress_prop(id: int, pl: Dictionary) -> void:
+	var kind: String = view.props[id]["kind"]
+	if _mount(kind) != Props.mount(kind):
+		view.props[id]["m"] = _mount(kind)  # the overridden mount side is kept (the gizmo re-sticks on it)
+	view.set_prop_h(id, pl["h"])
+	view.set_prop_tilt(id, pl["rx"], pl["rz"])
+	if pl.has("v"):
+		view.stretch_prop(id, pl["v"])
 
 
 # R turns the object in hand by 90°, Ctrl+wheel by 15° (angle); dir -1 (Shift+R,
@@ -7032,6 +7076,8 @@ func _end_drag(screen: Vector2) -> void:
 
 
 func _end_stroke(screen: Vector2) -> void:
+	if painting == 1 and tool == "objects":
+		scatter.end()
 	if painting != 0 and tool == "floor" and _floor_mode() == 2 and box_from != null:
 		var p = _surface_point(screen)
 		if p != null:

@@ -971,6 +971,8 @@ func help_text(tool: String) -> String:
 		"stickers":
 			return _KeyText.fmt("Pick a picture in the Library, then click any surface; it wraps around corners and bumps. {rotate}: turn 90°, Ctrl+wheel: 15°, Shift+wheel: size. Right click: remove.")
 		"objects":
+			if dm.scatter.on():
+				return "Drag over the ground: objects are strewn inside the circle, up to the density set. Shift+wheel: size. Right click: remove one. One Undo takes a whole stroke back."
 			return _KeyText.fmt("Pick an object in the Library, then click a floor, wall, ceiling or other object. {rotate}: turn 90°, Ctrl+wheel: 15°, Shift+wheel: size, hold {no_snap}: no snapping. Right click: remove. Select moves them.")
 		"effect":
 			return _KeyText.fmt("Left click: place it. {rotate}: turn. Right click: remove this kind.")
@@ -980,6 +982,8 @@ func help_text(tool: String) -> String:
 			return "Drag: paint the squares where the picked trigger works. Right drag: take squares away. Players never see them; a USES trigger's name is their hint (\"%s: Pull the lever\")." % _KeyText.key_text("use")
 		"checkpoint":
 			return "Left click: a named spot scripts can TELEPORT players to, and where they come back. The same name again moves it. Right click: remove."
+		"measure":
+			return dm.Pointer.HELP
 		"spawn":
 			return "Left click: where players start in this scene. Right click: remove it."
 	return ""

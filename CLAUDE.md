@@ -629,6 +629,24 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - `GameWindow.keep(panel, id, title, lists)` puts the contents in a scroll box and sets size and place every frame: never set them elsewhere. `lists` = what gives way when the window is small; texts that wrap are added by themselves.
 - Check: `godot --headless --path client res://tests/windows_check.tscn -- --size=1920x1080` with an own `XDG_DATA_HOME`, or it changes your layout (`SHOTS=<folder>` with `xvfb-run` for pictures). Lists get checked for height only on a screen over 1000 high. Headless, Godot's `popup()` ignores the size it is given.
 
+### Scatter as a brush (owner report, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "With Scatter ticked in the Objects tool, literally nothing appears." The cause: objects kept 0.9 squares times the Size setting apart, whatever their real width; from Size 5 on nearly every click placed nothing, in furnished scenes none did, and nothing said so.
+- `client/scatter.gd` (`dm.scatter`): a round brush that fills up to a density (objects per 10 x 10 m), as in Unreal's foliage tool. Objects keep apart by their own width (a tree: its trunk) and only from what stands at the same height; walls count on the build level. When a click places nothing, the bottom line says why.
+- What it strews: the Library's pick, or a mix of clutter lists and objects with "How often" (`group_list.gd`). The mix is the GM's setting for the session, not part of the scene. Its models are read in the background (`_read`); until then those already read are used.
+- Brush size is the real width of the circle; ticking Scatter raises it to 4 if it is smaller.
+- Check: `tests/scatter_check.tscn` (`xvfb-run`).
+
+### Pings and measuring (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "Anyone can ping a spot that everybody in the scene sees. A measuring tool for GM and players shows true straight-line distance in metres, never squares."
+- `client/pointer.gd` (`main.pointer`, also `dm.pointer`): both, for the GM and players, drawn on a layer over the world and under every window.
+- **Ping:** the GM holds the left button still (Play mode, Select or Measure), players middle click, B for both and in Scene mode. The name (the character's, or "GM") in the user's colour from Foundry, 5 s, through walls, with an arrow at the edge while it is out of view. Message `ping {scene, x, y, z}` -> `ping {scene, x, y, z, name, color}` to all; screens showing another scene leave it out.
+- **Measure:** a tool in both modes of the GM (`measure`), U for everybody. Click and click, or drag; only on one's own screen. Distances are 3D, `Models.SQUARE` metres a square; a character counts from where it stands, as for attacks. A player reads the distance from themselves before the first click.
+- A new state in which a held left button means something else in Play mode has to be in `_may_hold`.
+- Weapon ranges and what the rules module says about them are still in squares: they belong to the game system.
+- Check: `SHOTS=<folder> node tools/check_pointer.js` (needs a screen).
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):
@@ -962,6 +980,17 @@ Build order (set 2026-12-12; one step per build):
 - Messages (GM): `looks-get {who}`, `looks-change {who, change: {op: add|often|remove|draw, ..}}` -> `looks {who, name, draw, list, first, last}`, who = {type}, {ref} or {id}; `enemy-draw {ids}`.
 - The built-in kinds' actors are made by `foundry.js kindActors`, at the first placing or the first look.
 - Check: `node tools/check_looks.js` (own pictures too).
+
+### Default look of a kind, changing several at once (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "Save as default for this kind" beside Save: new creatures of the kind get the same picture or model, size, height and shape; with several looks it updates the one this creature has; placed ones only if a box is ticked. With several creatures picked only the values that were changed are applied, so each keeps its own picture.
+- The default is an entry of the kind's list of looks; a kind without a list gets one with that entry. Token flag `from` = the entry a creature drew or was saved as; it stays after Change look..., so Save as default finds the right one (`looks.js asDefault`).
+- `look_editor.gd touched` = what was changed since it opened; `over(own)` puts only that on another creature's look. A new control there has to add itself to `touched`, or it does nothing for the others picked.
+- A creature without a look of its own starts as the model it stands there as (`avatar.gd look_of_model`), no longer as a random outfit.
+- **One height for creatures:** the actor flag `foundry3d.height` (Selection > Height). A look's height goes there whenever it reaches a token (`bot.js bodyLook`), and its own is 50 from then on; the entries of a list and the editor have the whole height (`main.gd _npc_look`). Bodies of players' characters keep it in the look, as their actor is the player's.
+- Looks of its kind: size, height and "Edit..." per look (`main.gd _edit_entry_look`: a figure of its own on a free spot).
+- Messages (GM): `looks-default {save, id, look, placed, last}`, one per creature; `looks-change` op `look {id, look}`; `enemy-place` entries may carry `h`; `looks` has `art`.
+- Check: `node tools/check_looks.js`, `node tools/check_creature_looks.js`.
 
 ### GM zoom without limits (owner ask, built 2026-12-23, awaiting the owner's test)
 

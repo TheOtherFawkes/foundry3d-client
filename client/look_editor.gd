@@ -21,6 +21,7 @@ const Moves := preload("res://whole_moves.gd")
 
 signal changed(look: Dictionary)   # live preview
 signal saved(look: Dictionary)
+signal saved_default(look: Dictionary, placed: bool)  # the same for new creatures of its kind; placed: also for those already there
 signal cancelled
 signal reset_view
 signal eye_picked(key: String, y)   # an eye height was clicked (null = automatic again): saved at once, for the model
@@ -55,6 +56,9 @@ var face_controls := {}            # face key -> OptionButton, HSlider or ColorP
 var tabs: TabContainer
 var face_view := false             # the Face tab is open: look_camera.gd moves closer
 var saved_look := {}               # the look as opened (Reset goes back to its body sliders)
+var touched := {}                  # what was changed since: with several creatures picked only that goes to the others (over)
+var default_button: Button         # only for creatures
+var placed_check: CheckBox
 var eye_label: Label
 var eye_picker: EyePicker         # click the eyes on a front view
 var _eye_asked := {}               # models whose picker already opened by itself
@@ -147,6 +151,7 @@ func _ready() -> void:
 	height_slider = _slider(box, "Height (50 = normal)", 1, 100, func(v: float):
 		if not _updating:
 			look["height"] = int(v)
+			touched["height"] = true
 			changed.emit(look.duplicate(true)))
 	height_slider.step = 1
 	height_slider.tooltip_text = "1 = half size, 50 = normal, 100 = double size. Everyone sees it."
@@ -170,6 +175,7 @@ func _ready() -> void:
 		walk_list.add_item(Moves.GAITS[g]["label"])
 	walk_list.item_selected.connect(func(i: int):
 		look["walk"] = Moves.GAITS.keys()[i]
+		touched["walk"] = true
 		changed.emit(look.duplicate(true)))
 	walk_row.add_child(walk_list)
 	own_moves = CheckBox.new()
@@ -179,6 +185,7 @@ func _ready() -> void:
 	own_moves.toggled.connect(func(on: bool):
 		if _updating:
 			return
+		touched["whole"] = true
 		if on:
 			look.erase("whole")
 		else:
@@ -196,7 +203,10 @@ func _ready() -> void:
 			func(v: float): _set_shape(key, v))
 	var body_row := HBoxContainer.new()
 	box.add_child(body_row)
-	_confirm_button(body_row, "Reset", "Click again: back to saved", func(): _body_from(saved_look)).tooltip_text = "Everything on this tab back to the saved look."
+	_confirm_button(body_row, "Reset", "Click again: back to saved", func():
+		_body_from(saved_look)
+		for k in BODY_KEYS + ["whole"]:
+			touched.erase(k)).tooltip_text = "Everything on this tab back to the saved look."
 	_confirm_button(body_row, "Default", "Click again: all to normal", func(): _body_from(Parts.clean({}))).tooltip_text = "Everything on this tab back to normal."
 
 	_build_import(_tab_page("Your own 3D file"))
@@ -204,14 +214,23 @@ func _ready() -> void:
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	random_button = _button(row, "Random", _randomize)
+	random_button.tooltip_text = "Any mix of parts, colours and sizes."
 	_button(row, "Save", func():
-		if kinds.missing():
-			status.text = "Choose an object first."
-			return
-		status.text = "Saving ..."
-		saved.emit(look.duplicate(true)))
-	_button(row, "Cancel", func(): cancelled.emit())
+		if _ready_to_save():
+			saved.emit(look.duplicate(true))).tooltip_text = "Keeps this look, for everyone."
+	default_button = _button(row, "Save as default for this kind", func():
+		if _ready_to_save():
+			saved_default.emit(look.duplicate(true), placed_check.button_pressed))
+	default_button.tooltip_text = "Saves it, and every new creature of this kind then looks the same: picture or model, size, height and shape.\nHas the kind several looks (Looks of its kind...), it changes the one this creature has."
+	_button(row, "Cancel", func(): cancelled.emit()).tooltip_text = "Closes this; everything looks as before."
 	_button(row, "Reset view", func(): reset_view.emit()).tooltip_text = "The camera back to the front, with the whole character in view."
+	placed_check = CheckBox.new()
+	placed_check.text = "As default: also change the ones already placed"
+	placed_check.tooltip_text = "With Save as default for this kind: all creatures of the kind that are already there change too, in every scene. Has the kind several looks, only those with the changed one do."
+	placed_check.focus_mode = Control.FOCUS_NONE
+	row = HBoxContainer.new()
+	box.add_child(row)
+	row.add_child(placed_check)
 	status = _label(box, HANDS)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status.custom_minimum_size = Vector2(360, 0)
@@ -231,7 +250,12 @@ func is_open() -> bool:
 	return panel.visible
 
 
-func open(current: Dictionary, picture := "") -> void:
+# creature: with "Save as default for this kind".
+func open(current: Dictionary, picture := "", creature := false) -> void:
+	default_button.visible = creature
+	placed_check.visible = creature
+	placed_check.button_pressed = false
+	touched = {}
 	art = picture
 	kinds.avatar = art
 	look = Parts.clean(current)
@@ -278,8 +302,75 @@ func set_status(text: String) -> void:
 	status.text = text
 
 
+func _ready_to_save() -> bool:
+	if kinds.missing():
+		status.text = "Choose an object first."
+		return false
+	status.text = "Saving ..."
+	return true
+
+
+# The look `own` with only what was changed here: how the other picked creatures get it, so that
+# each keeps its own picture, outfit and so on.
+func over(own: Dictionary) -> Dictionary:
+	var out := own.duplicate(true)
+	if touched.has("kind"):
+		var was_object := out.has("obj")
+		for k in ["flat", "pic", "art", "obj"]:
+			out.erase(k)
+			if look.has(k) and k != "art":
+				out[k] = look[k]
+		if look.has("obj") or was_object:  # (what makes one object fit doesn't fit anything else)
+			for k in ObjectFigure.FIT_KEYS:
+				out.erase(k)
+				if look.has(k):
+					out[k] = look[k]
+	if touched.has("figure"):
+		for k in ["base", "parts", "tint", "extras", "face", "model"]:
+			out.erase(k)
+			if look.has(k):
+				out[k] = look[k].duplicate(true) if look[k] is Dictionary or look[k] is Array else look[k]
+	for k in BODY_KEYS + ["whole"]:
+		if touched.has(k):
+			out.erase(k)
+			if look.has(k):
+				out[k] = look[k].duplicate(true) if look[k] is Dictionary else look[k]
+	# Parts only fit the body they are made for; what the hands hold fits all.
+	var same_body := str(out.get("base", "")) == str(look.get("base", ""))
+	for key in touched:
+		var group := str(key).get_slice(":", 0)
+		var k := str(key).substr(group.length() + 1)
+		if k == "":
+			continue
+		if group == "extras":
+			if same_body and out.has("extras"):
+				(out["extras"] as Array).erase(k)
+				if (look.get("extras", []) as Array).has(k):
+					out["extras"].append(k)
+			continue
+		if group == "parts" and not same_body and not k in Modular.HAND_SLOTS:
+			continue
+		if not out.has(group):
+			out[group] = {}
+		if (look[group] as Dictionary).has(k):
+			out[group][k] = look[group][k]
+		else:
+			(out[group] as Dictionary).erase(k)
+	return Parts.clean(out)
+
+
+# Another figure altogether, instead of a picture or an object.
+func _touch_figure() -> void:
+	for k in touched.keys():
+		if str(k).get_slice(":", 0) in ["parts", "tint", "extras", "face"]:
+			touched.erase(k)
+	touched["figure"] = true
+	touched["kind"] = true
+
+
 func _use_preset(model: String) -> void:
 	look = _keep_body(Parts.preset(model))   # (an imported model is dropped too)
+	_touch_figure()
 	_fill()
 	changed.emit(look.duplicate(true))
 
@@ -287,6 +378,7 @@ func _use_preset(model: String) -> void:
 # A modular outfit (preset id, "" = the body as it comes) on the chosen body.
 func _use_outfit(preset_id: String) -> void:
 	look = _keep_body(Parts.clean(Modular.base_look(str(look.get("base", "")), preset_id)))
+	_touch_figure()
 	_fill()
 	changed.emit(look.duplicate(true))
 
@@ -295,6 +387,7 @@ func _use_outfit(preset_id: String) -> void:
 func _use_base(base_id: String) -> void:
 	if _updating or (base_id == str(look.get("base", "")) and str(look["parts"].get("body", "")) != ""):
 		return
+	_touch_figure()
 	if base_id == "":
 		look = _keep_body(Parts.preset(""))
 	else:
@@ -316,6 +409,7 @@ func _on_kind() -> void:
 			return
 		LookKind.FLAT:
 			_leave_object()
+			touched["kind"] = true
 			look["flat"] = 1
 			look["art"] = art
 			look.erase("pic")
@@ -324,6 +418,7 @@ func _on_kind() -> void:
 				look["art"] = kinds.picture
 		LookKind.MODEL:
 			_leave_object()
+			touched["kind"] = true
 			look.erase("flat")
 			look.erase("art")
 			if str(look["parts"].get("body", "")) == "" and str(look.get("model", "")) == "" and not look.has("base"):
@@ -355,6 +450,7 @@ func _use_object(kind: String) -> void:
 	look.erase("art")
 	look.erase("whole")
 	look["obj"] = kind
+	touched["kind"] = true
 	for k in ["turn", "tip", "lift"]:
 		look[k] = 0.0
 	look.merge(ObjectFigure.look_for(kind), true)
@@ -488,6 +584,7 @@ func _set_extra(id: String, on: bool) -> void:
 	elif not on:
 		ex.erase(id)
 	look["extras"] = ex
+	touched["extras:" + id] = true
 	changed.emit(look.duplicate(true))
 
 
@@ -495,12 +592,14 @@ func _set_part(slot: String, id: String) -> void:
 	if _updating:
 		return
 	look["parts"][slot] = id
+	touched["parts:" + slot] = true
 	changed.emit(look.duplicate(true))
 
 
 func _set_tint(slot: String, c: Color, refill := false) -> void:
 	if _updating:
 		return
+	touched["tint:" + slot] = true
 	if c.is_equal_approx(Color.WHITE):
 		look["tint"].erase(slot)
 	else:
@@ -514,6 +613,7 @@ func _set_shape(key: String, v: float) -> void:
 	if _updating:
 		return
 	look["shape"][key] = snappedf(v, 0.01)
+	touched["shape:" + key] = true
 	changed.emit(look.duplicate(true))
 
 
@@ -522,6 +622,7 @@ func _set_face(key: String, v) -> void:
 	if _updating:
 		return
 	look["face"][key] = v
+	touched["face:" + key] = true
 	if look["parts"].get("head", "") != Parts.CUSTOM_HEAD:
 		_use_custom_head()
 		_fill()
@@ -583,7 +684,9 @@ func _use_custom_head() -> void:
 	if look["parts"].get("head", "") == Parts.CUSTOM_HEAD:
 		return
 	look["parts"]["head"] = Parts.CUSTOM_HEAD
+	touched["parts:head"] = true
 	if str(look["parts"].get("hat", "")).contains("Helmet"):
+		touched["parts:hat"] = true
 		look["parts"]["hat"] = ""
 
 
@@ -605,6 +708,8 @@ func _random_face() -> void:
 	f["hair_color"] = hairs[rng.randi() % hairs.size()]
 	f["eye_color"] = Color.from_hsv(rng.randf(), 0.6, 0.7).to_html(false)
 	look["face"] = f
+	for k in f:
+		touched["face:" + k] = true
 	_use_custom_head()
 	_fill()
 	changed.emit(look.duplicate(true))
@@ -626,6 +731,7 @@ func _set_num(key: String, v: float) -> void:
 	if _updating:
 		return
 	look[key] = snappedf(v, 0.01)
+	touched[key] = true
 	changed.emit(look.duplicate(true))
 
 
@@ -635,6 +741,10 @@ func _randomize() -> void:
 	rng.randomize()
 	var keep_height = look.get("height", 50)
 	var base_id := str(look.get("base", ""))
+	_touch_figure()
+	if base_id == "":
+		for k in ["size", "width", "shape"]:
+			touched[k] = true
 	if base_id != "":
 		_random_modular(rng, base_id)
 		return
@@ -698,6 +808,7 @@ func _build_import(box: VBoxContainer) -> void:
 	import_redo.tooltip_text = "Import the same file again with the settings below"
 	import_clear = _button(row, "Use parts", func():
 		look.erase("model")
+		_touch_figure()
 		_fill()
 		changed.emit(look.duplicate(true)))
 	import_clear.tooltip_text = "Go back to the ready-made parts"
@@ -774,6 +885,7 @@ func on_import_done(r: Dictionary) -> void:
 		return
 	_leave_object()
 	look["model"] = r["id"]
+	_touch_figure()
 	look.erase("flat")
 	look.erase("art")
 	if look.has("base"):
@@ -854,7 +966,9 @@ func _body_from(src: Dictionary) -> void:
 	look.erase("whole")
 	if src.has("whole"):
 		look["whole"] = src["whole"]
+	touched["whole"] = true
 	for k in BODY_KEYS:
+		touched[k] = true
 		look[k] = src[k].duplicate(true) if src[k] is Dictionary else src[k]
 	_fill()
 	changed.emit(look.duplicate(true))

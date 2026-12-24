@@ -24,7 +24,7 @@ class Actor extends Doc {
   async getTokenDocument(d) { const t = structuredClone({ ...d, actorId: this.id }); return { updateSource() {}, toObject: () => t }; }
 }
 const scene = { grid: { size: 100, distance: 1 }, dimensions: { sceneX: 0, sceneY: 0, sceneWidth: 10000, sceneHeight: 10000 }, tokens,
-  async createEmbeddedDocuments(_t, docs) { return docs.map((d) => { const t = new Doc(d); tokens.push(t); return t; }); },
+  async createEmbeddedDocuments(_t, docs) { return docs.map((d) => { const t = new Doc(d); t.actor = new Doc({ flags: structuredClone(actors.get(d.actorId).flags) }); tokens.push(t); return t; }); },
   async updateEmbeddedDocuments(_t, set) { for (const { _id, ...c } of set) put(tokens.get(_id), c); } };
 const dirs = new Map([["", []]]);
 const folders = list();
@@ -49,9 +49,9 @@ const world = { F, Looks, Bodies, foundry: run, foundryLong: run, sessions: new 
   send: (m) => sent.push(m), requireDm: (id) => { if (id !== "gm") throw new Error("Only the GM."); }, pageError: (e) => e.message, sceneOf: () => "hall", stateNow: () => ({}), zoneUpdate() {}, enemyKey: (id) => id,
   broadcastPositions: async () => {}, console: { log() {}, warn: console.warn } };
 const code = [span("ENEMY_TYPES", "^};$"), span("ASSET_TYPES", "^};$"), span("MAX_ASSET_BYTES", "$"), span("MAX_MESSAGE", "$"), span("ACTOR_TYPE", "$"), span("LOOK_ID", "$"), span("LOOK_SLOTS", "$"),
-  span("MODULAR_SLOTS", "$"), span("isPicture", "$"), span("contentLock", "$"), span("looksLock", "$"), span("drawn", "^};$"),
-  ...["contentLocked", "cleanRef", "cleanModel", "isObjectKind", "cleanText", "cleanLook", "placeEnemies", "sendLooks"].map(cut),
-  "return { ENEMY_TYPES, placeEnemies, handle: async (from, msg) => { switch (msg.type) {", ...["enemy-place", "enemy-draw", "looks-get", "looks-change", "asset-chunk", "pictures-list"].map(cases), "} } };"].join("\n");
+  span("MODULAR_SLOTS", "$"), span("isPicture", "$"), span("contentLock", "$"), span("looksLock", "$"), span("defaultSaves", "$"), span("bodyLook", "$"), span("drawn", "$"),
+  ...["contentLocked", "cleanRef", "cleanModel", "isObjectKind", "cleanText", "cleanLook", "placeEnemies", "sendLooks", "saveDefault"].map(cut),
+  "return { ENEMY_TYPES, placeEnemies, handle: async (from, msg) => { switch (msg.type) {", ...["enemy-place", "enemy-draw", "enemy-look", "looks-default", "looks-get", "looks-change", "asset-chunk", "pictures-list"].map(cases), "} } };"].join("\n");
 const bot = new Function(...Object.keys(world), code)(...Object.values(world));
 const ask = async (from, msg) => { sent.length = 0; await bot.handle(from, msg); if (msg.type === "asset-chunk") await new Promise((r) => setTimeout(r, 100)); return sent[0]; }; // (files are saved while the rest goes on)
 const refused = async (from, msg) => { sent.length = 0; try { await bot.handle(from, msg); return sent.find((m) => m.type === "asset-failed")?.message || ""; } catch (e) { return e.message; } };
@@ -111,6 +111,37 @@ const refused = async (from, msg) => { sent.length = 0; try { await bot.handle(f
   check(/No looks/.test(await refused("gm", { type: "enemy-draw", ids: [one.id] })), "without a list it says so");
   ts = await place(1, { model: "mage" });
   check(ts[0].flags.foundry3d.model === "mage", "... and new ones get the look they were placed with");
+
+  // Save as default for this kind.
+  const plan = { flat: 1, pic: "a.png", size: 1.5, height: 70, shape: { head: 1.2 } };
+  const save = (list, placed = false) => (async () => { const save = String(Math.random()); let r; for (const [i, [t, look]] of list.entries()) r = await ask("gm", { type: "looks-default", save, id: t.id, look, placed, last: i === list.length - 1 }); return r; })();
+  const shows = (t) => { const o = JSON.parse(t.flags.foundry3d.look || "{}"); return [o.pic || t.flags.foundry3d.model, o.size ?? 1, t.actor.getFlag("foundry3d", "height") || 50, o.shape?.head ?? 1].join(); };
+  const [old, first] = await place(2, { draw: false, model: "mage" });
+  l = await save([[first, plan]]);
+  check(l.type === "looks" && l.list.length === 1 && l.draw !== "3d" && l.list[0].look.height === 70, "a kind without a list: its default look");
+  check(shows(first) === "a.png,1.5,70,1.2" && shows(old) === "mage,1,50,1", "the creature has it, the other placed ones stay");
+  ts = await place(5);
+  check(ts.every((t) => shows(t) === "a.png,1.5,70,1.2"), "new ones: the same picture, size, height and shape");
+  l = await save([[old, { flat: 1, pic: "b.png", height: 20 }]]);
+  check(l.list.length === 1 && shows((await place(1))[0]) === "b.png,1,20,1", "saved again, from any of them: that one instead");
+  check(shows(ts[0]) === "a.png,1.5,70,1.2", "... the placed ones stay");
+  l = await save([[old, { flat: 1, pic: "c.png" }]], true);
+  check(l.list.length === 1 && shows(ts[0]) === "c.png,1,50,1" && shows(first) === "c.png,1,50,1", "ticked: the placed ones too");
+  l = await ask("gm", { type: "looks-change", who, change: { op: "add", model: "flat", look: { flat: 1, pic: "d.png" } } });
+  const ids = Object.fromEntries(l.list.map((e) => [e.look.pic, e.id]));
+  const many = await place(40);
+  const c = many.filter((t) => t.flags.foundry3d.from === ids["c.png"]), d = many.filter((t) => t.flags.foundry3d.from === ids["d.png"]);
+  await ask("gm", { type: "enemy-look", id: d[0].id, look: { flat: 1, pic: "own.png" } });
+  l = await save([[d[0], { flat: 1, pic: "own.png", size: 2 }]], true);
+  check(l.list.length === 2 && l.list.find((e) => e.id === ids["d.png"]).look.pic === "own.png", "several looks: the one this creature had, also after Change look...");
+  check(shows(d[1]) === "own.png,2,50,1" && shows(c[0]) === "c.png,1,50,1", "... and of the placed ones only those with that look");
+  l = await save([[c[0], { flat: 1, pic: "c.png", size: 3 }], [d[0], { flat: 1, pic: "own.png", size: 3 }], [c[1], { flat: 1, pic: "c.png", size: 4 }]], true);
+  check(l.list.length === 2 && l.list.map((e) => e.look.pic + e.look.size).sort().join() === "c.png3,own.png3" && shows(c[2]) === "c.png,3,50,1" && shows(d[1]) === "own.png,3,50,1", "several picked: each changes its own look, the first one counts");
+  l = await ask("gm", { type: "looks-change", who, change: { op: "look", id: ids["c.png"], look: { flat: 1, pic: "c.png", size: 5, height: 90 } } });
+  check(l.list[0].look.size === 5 && l.list[0].look.height === 90 && l.list[0].id === ids["c.png"], "size and height of a look in the list");
+  check(/GM/.test(await refused("p1", { type: "looks-default", id: old.id, look: plan })), "players can't");
+  const copy = await place(1, { draw: false, model: "mage", h: 80 });
+  check(copy[0].actor.getFlag("foundry3d", "height") === 80, "a copy keeps the height");
   check(actors.length === 1 && folders.length === 1, "one actor for the kind");
   console.log(bad ? `LOOKS: ${bad} problem(s)` : "LOOKS: all right");
   process.exit(bad ? 1 : 0);

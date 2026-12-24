@@ -59,6 +59,12 @@ Moving characters as the GM (Play mode, Select): drag a player's character or a 
 - Hit points of creatures are never shown above them or told to players. The GM finds them in Selection.
 - Players' characters always show their names.
 
+### What a kind of creature looks like
+
+- Pick a creature in Play mode > Selection > **Change look...**. **Save** changes only that one. **Save as default for this kind** also makes every new creature of that kind look the same: picture or model, size, height and shape. Those already placed change only if you tick the box below.
+- Several creatures picked: each gets only what you change (the size, say) and keeps its own picture.
+- **Looks of its kind...** is the list new ones draw from. Each look has its own size and height there, and **Edit...** opens it in the character editor.
+
 ### Dead characters
 
 - A dead character leaves the portraits once its player goes on to another one. In the Characters window the dead are listed apart, at the bottom.
@@ -88,6 +94,12 @@ Moving characters as the GM (Play mode, Select): drag a player's character or a 
 - **Free explore:** players move as they wish. Triggers are active.
 - **Turn-based:** for everyone in the fight, movement and actions are locked until it is that character's turn. The DM decides who is in it: the Combat window has an In / Out button for everyone in the scene, before and during the fight. It starts with the players and the creatures selected on the map; creatures placed later stay out until the DM puts them in. The players roll the initiative (the first to press the button rolls for the group, or each for their own character). A trigger can start turn-based mode: `TURNS START` with only the players, `TURNS START WITH "Skeleton Minion" "Troll"` with those creatures too, `TURNS START WITH ALL` with every creature in the scene.
 - **Rolling for a player:** while a player is asked for a roll, the DM sees "Waiting for ..." with "Roll for them". It makes that roll and all that follow from it (dodge, armor and so on), spends nothing, and works for disconnected players too.
+
+## Pointing and measuring
+
+- **Ping:** shows a spot to everybody who is in the scene, with your name and an arrow for whoever looks elsewhere. GM: hold the left mouse button still on the map (Play mode), or press B. Players: middle click, or B.
+- **Measure:** U, or the Measure tool on the GM's left strip. Click one point, then another (or drag): the straight distance through the air in metres, heights included. On a character it counts from where they stand. A player sees the distance from themselves until the first click. Only you see your line. Right click (GM) or Esc takes it away; U again ends it.
+- Both keys can be changed in Settings > Controls.
 
 ## DM modes
 
@@ -246,6 +258,7 @@ A `ONCE` trigger that has gone off stays used up, even when the same scene is sh
 - These stay sharp: the outside edge of roofs, stairs, door leaves, and objects standing on other objects.
 - **Mask:** in the Floor, Surfaces and Smooth edges tools. "Only chosen textures" changes nothing but those; "Never chosen textures" protects them. Choose any number with "Pick on the map" (Esc ends picking) or "Add from the list...". The mask is shared by the three tools, stays until you turn it off, and is saved with the scene; undo takes back a change of it. With soft edges, a protected texture stays whole: the blend lies only on the other side of the edge. One exception: a village wall's own look, when it is the protected one, keeps a sharp edge.
 - **Terrain:** works everywhere. Raise / lower: hold left or right. Level: press where the height is right and drag. Equalize smooths bumps. Lower to level and Raise to level bring an area to its lowest or highest point, as a box or with the brush.
+- Scatter (a tick in the Objects tool): click or drag to strew objects inside the round brush, up to "Density per 10 x 10 m". It strews the object picked in the Library, or a mix: + adds clutter lists and objects. When nothing fits, the bottom line says why.
 - What new walls and floors come with is set with the tools that make them (New walls, New floors), new objects with the Objects tool (Texture).
 - Placing an object: R turns the one in hand 90°, Ctrl+wheel 15°, Shift+wheel resizes it; what is already in the scene stays as it is (use Select to change that). Hold Alt to place it off the grid.
 - Furniture is built from simple low-poly shapes with a texture on each face (a table is about five boxes). Foliage and small clutter use crossed flat images.

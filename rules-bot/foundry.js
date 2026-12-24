@@ -607,7 +607,7 @@ async function userInfo({ userId }) {
   const user = game.users.get(userId);
   if (!user) throw new Error("Unknown Foundry user.");
   // Full Gamemasters only (role 4), matching the client's "(DM)" mark; Assistant GMs keep playing.
-  return { name: user.name, isGM: user.role >= CONST.USER_ROLES.GAMEMASTER };
+  return { name: user.name, isGM: user.role >= CONST.USER_ROLES.GAMEMASTER, color: String(user.color?.css || user.color || "") };
 }
 
 // Scenes live in this world's folder in Foundry's data folder, which the Foundry
@@ -916,7 +916,7 @@ async function enemyPlace({ sceneId, list, types }) {
       actorLink: false,
       hidden: false,
       displayName: 20,
-      flags: { foundry3d: { enemy: true, unknown: (unknown[e.scene || ""] = (unknown[e.scene || ""] || 0) + 1), type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "", ...(e.behave ? { behave: e.behave } : {}), ...(e.spawned ? { spawned: true } : {}), ...(e.drawn ? { drawn: true } : {}) } },
+      flags: { foundry3d: { enemy: true, unknown: (unknown[e.scene || ""] = (unknown[e.scene || ""] || 0) + 1), type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "", ...(e.behave ? { behave: e.behave } : {}), ...(e.spawned ? { spawned: true } : {}), ...(e.drawn ? { drawn: true, from: e.from } : {}) } },
     });
     // Attitude the GM picked (else the actor's own token setting). Any actor may
     // be placed, a player's character too: the token is an unlinked copy.
@@ -932,6 +932,11 @@ async function enemyPlace({ sceneId, list, types }) {
     docs.push(obj);
   }
   const created = await scene.createEmbeddedDocuments("Token", docs);
+  // Its height, if it comes with one (a look's, or that of the one it is a copy of).
+  for (const [i, t] of created.entries()) {
+    const h = list[i].h;
+    if (h && (Number(t.actor?.getFlag("foundry3d", "height")) || 50) !== h) await t.actor?.update({ "flags.foundry3d.height": h });
+  }
   return created.map((t) => t.id);
 }
 
@@ -1129,10 +1134,18 @@ async function enemySetHp({ sceneId, id, hp, max: most = null }) {
 // Positions carry only a short key of it (lk); clients ask for the look itself.
 // (Each function runs inside the Foundry page, so the key helper is repeated in both.)
 
-async function enemySetLook({ sceneId, id, look }) {
+// look = JSON text or ""; h = its height (null: as it is), kept where Selection has it. from = the
+// entry of its kind's list it is now (looks.js); without it, the GM's own choice.
+async function enemySetLook({ sceneId, id, look, h = null, from = "" }) {
   const t = game.scenes.get(sceneId)?.tokens.get(id);
   if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
-  await t.update({ "flags.foundry3d.look": look ? JSON.stringify(look) : "", "flags.foundry3d.drawn": false }); // the GM's own choice
+  if (t.flags.foundry3d.body) {
+    // A player's body: its actor is the player's, so the height stays in the look.
+    if (look && h !== null) look = JSON.stringify({ ...JSON.parse(look), height: h });
+    h = null;
+  }
+  await t.update({ "flags.foundry3d.look": look, "flags.foundry3d.drawn": !!from, ...(from ? { "flags.foundry3d.from": from } : {}) });
+  if (h !== null && (Number(t.actor?.getFlag("foundry3d", "height")) || 50) !== h) await t.actor.update({ "flags.foundry3d.height": h });
   return true;
 }
 

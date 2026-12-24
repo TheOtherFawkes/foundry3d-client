@@ -176,7 +176,7 @@ func _arrange() -> void:
 	var top := 0.0
 	var bottom := screen.y
 	var over: Array = [main.look_editor.panel]
-	if main.preview == null:
+	if main.preview == null or main.look_then.is_valid():
 		for side in ["left", "right"]:
 			over.append(main.panels.docks[side])
 			over.append(main.panels.slot_cols[side])

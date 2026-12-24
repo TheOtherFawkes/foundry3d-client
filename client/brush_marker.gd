@@ -206,7 +206,7 @@ func area(screen: Vector2) -> Dictionary:
 		var on = dm._surface_point(screen)
 		if on == null or not dm.scatter_check.button_pressed:
 			return {}
-		return _spot(Vector2(on.x, on.z), dm._scatter_reach(), y, 0)
+		return _spot(Vector2(on.x, on.z), dm.scatter.reach(), y, 1)
 	var p = dm._surface_point(screen) if dm.tool == "floor" else dm._ground_point(screen)
 	if p == null:
 		return {}

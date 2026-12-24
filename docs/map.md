@@ -54,6 +54,7 @@ there. "Target" notes below say where a job moves a part.
   with the player screen (Return to GM button, F4). Target: one Connect /
   Sign in flow where the role comes from the Foundry account (D5, J12); mouse
   captured on entering the world, Esc opens the Game menu (D4, J14).
+- `client/pointer.gd`: pings and the Measure tool, for the GM and players; check: `tools/check_pointer.js`.
 - `client/sheet.gd`: the character sheet (C).
 - `client/sheet_edit.gd`: the same window for the GM (Selection > Stats and items...): everything Foundry keeps of a
   creature or character, for the picked ones or their whole kind. The bot's side is `rules-bot/stats.js`.
@@ -95,6 +96,8 @@ there. "Target" notes below say where a job moves a part.
   duplicate, turn, group).
 - `client/wall_controls.gd`: wall type, its own settings and the height: once for
   new walls (Tool settings), once for several picked walls (Selection).
+- `client/scatter.gd` (`dm.scatter`): Scatter in the Objects tool: its settings (mix, density) and its
+  brush. Check: `tests/scatter_check.tscn`.
 - `client/brush_marker.gd`: the blue marker of what a click or drag at the mouse
   changes, for every tool that covers an area.
 - `client/dm_ground.gd`: the Floor and Terrain tools: their settings and strokes, and the
@@ -147,7 +150,8 @@ there. "Target" notes below say where a job moves a part.
 - `client/tests/menu_check.gd`, run by `tools/check_menus.sh`: checks every GM
   control against `client/tests/menu_list.txt` and the rules in `docs/ui-rules.md`.
 - `rules-bot/names.js`: what players may know of a creature: takes names and hit points out of everything the bot sends them. `tools/check_names.js` (`node tools/check_names.js`): checks it, every switch, and what stands on a player's and the GM's screen (`client/tests/names_check.gd`).
-- `tools/check_looks.js` (`node tools/check_looks.js`): the bot's side of looks: own pictures, and the lists creatures draw from (`rules-bot/looks.js`; the GM's window is `client/looks_window.gd`).
+- `tools/check_looks.js` (`node tools/check_looks.js`): the bot's side of looks: own pictures, and the lists creatures draw from (`rules-bot/looks.js`; the GM's window is `client/looks_window.gd`), and Save as default for this kind.
+- `tools/check_creature_looks.js`: Change look..., Save as default for this kind and Looks of its kind... in the real game.
 - `tools/check_animate.js` (`node tools/check_animate.js`): the Animate menu, macros and triggers have characters, creatures, objects and pictures move, as the GM and players see it.
 - `tools/check_moves.js` (`node tools/check_moves.js`): the GM drags and sends players' characters, the bot walks them, and the player's screen follows (`client/tests/move_check.gd`).
 - `tools/check_join.js` (`node tools/check_join.js`, also run by `build.sh`): players get the

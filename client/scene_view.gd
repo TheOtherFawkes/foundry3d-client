@@ -2092,10 +2092,10 @@ func can_stand(p: Vector3, radius: float) -> bool:
 
 
 # Distance from p to the nearest room wall (INF if there are none).
-# (Only walls within about two squares count; further ones give INF.)
-func wall_clearance(p: Vector2, y := 0.0) -> float:
+# (Only walls within about `far` squares count; further ones give INF.)
+func wall_clearance(p: Vector2, y := 0.0, far := 2.0) -> float:
 	var best := INF
-	for i in _segs_near(Rect2(p - Vector2(2, 2), Vector2(4, 4))):
+	for i in _segs_near(Rect2(p - Vector2(far, far), Vector2(far, far) * 2.0)):
 		if _seg_open(i) or not _seg_meets(i, y):
 			continue
 		var sg: Array = segments[i]
@@ -2263,7 +2263,7 @@ func _breathe() -> void:
 
 
 func _show_load_progress() -> void:
-	if quiet_load:
+	if quiet_load or not scene_loading:
 		return
 	if _load_label == null:
 		_load_label = CanvasLayer.new()
