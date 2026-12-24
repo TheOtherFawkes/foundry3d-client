@@ -9,6 +9,7 @@ var id := 0                    # the trade that is open, 0 = none
 var trade := {}                # what the rules bot said last
 var theirs: VBoxContainer
 var their_scroll: ScrollContainer
+var our_title: Label
 var their_title: Label
 var agree_button: Button
 var state: Label               # who has agreed
@@ -29,7 +30,7 @@ func _ready() -> void:
 	var left := VBoxContainer.new()
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sides.add_child(left)
-	_label(left, "You give")
+	our_title = _label(left, "")
 	scroll = _list(left)
 	rows = scroll.get_child(0)
 	var right := VBoxContainer.new()
@@ -80,7 +81,8 @@ func forget() -> void:
 
 func on_message(msg: Dictionary) -> void:
 	if str(msg.get("type", "")) == "trade-closed":
-		forget()
+		if int(msg.get("id", id)) == id:
+			forget()
 		return
 	if int(msg.get("id", 0)) != id:
 		forget()
@@ -89,7 +91,10 @@ func on_message(msg: Dictionary) -> void:
 	trade = msg
 	var mine: Dictionary = msg.get("mine", {})
 	var with: Dictionary = msg.get("with", {})
-	title.text = "Trade with %s   (%s ends it)" % [str(with.get("name", "")), InputActions.key_text("cancel")]
+	# A GM trades for a character nobody plays.
+	var for_whom := str(msg.get("as", ""))
+	our_title.text = "%s gives" % for_whom if for_whom != "" else "You give"
+	title.text = "%s   (%s ends it)" % ["Trade: %s with %s" % [for_whom, str(with.get("name", ""))] if for_whom != "" else "Trade with " + str(with.get("name", "")), InputActions.key_text("cancel")]
 	their_title.text = "%s gives" % str(with.get("name", ""))
 	# Our own changes that are still on their way count more than what it says.
 	var known := int(msg.get("seq", 0)) == _seq
@@ -148,7 +153,7 @@ func _show_mine(mine: Dictionary) -> void:
 		for e in list:
 			_mine_row.callv(e)
 		if list.is_empty():
-			_label(rows, "You have nothing to give.")
+			_label(rows, "Nothing to give.")
 	for row in rows.get_children():
 		if not row.has_meta("key"):
 			continue

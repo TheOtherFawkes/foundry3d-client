@@ -254,7 +254,7 @@ const TRIGGER_TEMPLATES := [
 	"MOVE \"Name\" TO x z", "PATROL \"Name\" x z, x z SPEED 1.5 WAIT 2", "PATROL \"Name\" x z, x z PINGPONG", "HALT \"Name\"",
 	"ACT \"Name\" talk FOR 6", "ACT \"Name\" sleep KEEP", "ACT \"Name\" STOP", "ACT cheer",
 	"TEST agility DR 12", "DAMAGE 1d6", "HEAL 1d4", "SAY \"Something stirs.\"",
-	"SOUND bell",
+	"SOUND bell", "SOUND bell VOLUME 50",
 	"MUSIC \"Sound\"", "MUSIC \"Sound\" VOLUME 60 FADE 5", "MUSIC STOP",
 	"AMBIENCE \"Sound\"", "AMBIENCE \"Sound\" VOLUME 60 FADE 5", "AMBIENCE STOP \"Sound\"", "AMBIENCE STOP",
 	"MIX SCENE", "MIX STOP",
@@ -344,6 +344,7 @@ var turn_label: Label
 var turn_button: Button
 var travel_ui := DmTravel.new()  # World: the road of travel scenes, and the walk along it
 var generator                  # dm_generator.gd: the Map generator panel
+var trade_window               # main's: open when we answer for a character nobody plays
 var mixer: SoundMixer          # sound_mixer.gd: the Music & Ambience panel, and the Scene Mix panel
 var mix_player                 # set by main: plays the music and ambience everybody hears
 var fx_panel                   # dm_fx.gd: the Light & sound panel
@@ -3767,6 +3768,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not InputActions.is_typing(self) and _file_keys(event):
 		get_viewport().set_input_as_handled()
 		return
+	if event.is_action_pressed("cancel") and not InputActions.is_typing(self) and trade_window != null and trade_window.is_open():
+		trade_window.close()
+		get_viewport().set_input_as_handled()
+		return
 	if pointer.input(event) or (event.is_action_pressed("cancel") and not InputActions.is_typing(self) and pointer.cancel()):
 		get_viewport().set_input_as_handled()
 		return
@@ -5978,7 +5983,7 @@ func _template_text(i: int) -> String:
 	if t.contains("\"Sound\"") and template_sound.get_selected_metadata() != null:
 		return t.replace("\"Sound\"", template_sound.get_selected_metadata())
 	if t.begins_with("SOUND") and template_sound.get_selected_metadata() != null:
-		return "SOUND " + template_sound.get_selected_metadata()
+		return "SOUND " + template_sound.get_selected_metadata() + t.trim_prefix("SOUND bell")
 	if t.contains("\"Name\"") and template_name.get_selected_metadata() != null:
 		var at := t.rfind("\"Name\"")  # (of two, the second)
 		t = t.left(at) + "\"%s\"" % template_name.get_selected_metadata() + t.substr(at + 6)
@@ -7483,6 +7488,7 @@ func undo_step(redo: bool) -> void:
 		sync_loot()  # laid items aren't part of the snapshot
 	else:
 		view.apply_data(cur["scene"], snap["scene"], true)
+	mixer.levels_again(cur["scene"], snap["scene"])
 	if cur["logic"] != snap["logic"]:
 		var open: String = str(triggers[trig_index]["id"]) if trig_index >= 0 and trig_index < triggers.size() else ""
 		_set_logic(snap["logic"])

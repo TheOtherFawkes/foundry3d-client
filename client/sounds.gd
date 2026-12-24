@@ -48,7 +48,7 @@ static func silent(bus: String) -> bool:
 
 
 # Once; not at all while it couldn't be heard.
-func play(sound: String) -> void:
+func play(sound: String, v := 1.0) -> void:
 	if hushed or silent(BUS_EFFECTS):
 		return
 	var s = cache.get(sound)
@@ -56,9 +56,9 @@ func play(sound: String) -> void:
 		s = _builtin("res://sounds/%s.ogg" % sound, false)
 		cache[sound] = s
 	if s != null:
-		_play_stream(s)
+		_play_stream(s, v)
 	elif not loading.has(sound):
-		_download(sound)
+		_download(sound, Callable(), v)
 
 
 # A looping sound for a scene sound source: a built-in loop, or a file from
@@ -85,10 +85,11 @@ func fetch_loop(sound: String, cb: Callable) -> void:
 		cb.call(l))
 
 
-func _play_stream(s: AudioStream) -> void:
+func _play_stream(s: AudioStream, v := 1.0) -> void:
 	var p := AudioStreamPlayer.new()
 	p.stream = s
 	p.bus = BUS_EFFECTS
+	p.volume_db = linear_to_db(maxf(v, 0.0001))
 	add_child(p)
 	p.finished.connect(p.queue_free)
 	p.play()
@@ -103,7 +104,7 @@ func stop_all() -> void:
 			c.queue_free()
 
 
-func _download(path: String, on_ready := Callable()) -> void:
+func _download(path: String, on_ready := Callable(), v := 1.0) -> void:
 	if base_url == "" or path.begins_with("/") or path.contains("..") or path.contains("://"):
 		return
 	var ext := path.get_extension().to_lower()
@@ -139,7 +140,7 @@ func _download(path: String, on_ready := Callable()) -> void:
 			if on_ready.is_valid():
 				on_ready.call(s)
 			elif cut == _cut:
-				_play_stream(s)
+				_play_stream(s, v)
 	if not ac.ensure([key], use):
 		use.call()
 
