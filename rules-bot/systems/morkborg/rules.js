@@ -135,6 +135,24 @@ module.exports = (data) => {
     const far = Number.isFinite(sight.dist) ? ` (${metres(tenths(sight.dist))} m)` : "";
     throw new Error(`${name}${who ? " on " + who : ""}: ${r.text}${far}.`);
   }
+  // Something that works on an area (a blast, a breath) needs its spot in reach. Each of those in it
+  // has their own way to it: the area's walls decide that on the map, not how far whoever does it reaches.
+  function mustReachAll(name, range, sight, area) {
+    if (area) mustReach(name, range, area);
+    else for (const one of sight || []) mustReach(name, range, one, one.name);
+  }
+  // Who it is on, for everyone to read. In an area only those that whoever does it can see.
+  const namesOf = (x, none) => x.targets.filter((o) => Object.values(x.s.lights?.[o.index] || {})[0]?.attacker?.sees !== false).map((o) => o.name).join(", ") || none;
+  // Everybody in the area defends against this, each for themselves. base = the damage that is rolled
+  // already, if it is. sure = there is no roll to hit (a power): creatures only have their armor.
+  function strikeAll(x, w, base, sure) {
+    for (const o of x.targets) {
+      const at = !sure && hasHitRoll(x.attacker, o.actor) ? "hitAsk" : isCharacter(o.actor) ? "dodgeAsk" : "armorAsk";
+      x.out.next.push({ target: o.index, attacker: true, state: { kind: "attack", at, w, light: x.s.lights?.[o.index] || {}, easier: {}, soak: 0,
+        shot: true, area: true, ...(base === undefined ? {} : { base }) } });
+    }
+    if (!x.targets.length) x.say("attacker", `${w.name || x.names.attacker}: nobody is hit`, null);
+  }
   const weaponRange = (actor, w) => rangeOf(w.id ? actor.items.get(w.id) : { name: w.name }, w.ranged ? "ranged" : "melee");
 
   const uses = data.omens?.uses || {};
@@ -234,6 +252,22 @@ module.exports = (data) => {
   // Each step returns the name of the next one, a question, or "end".
   // The second argument is the answer to that step's own question.
   const nodes = {
+    // An attack on everybody in an area. data/areas.json "damage": "once" = one roll for all of them, first.
+    async areaStart(x) {
+      const { s, attacker } = x;
+      const at = namesOf(x, "");
+      const text = `${x.names.attacker}: ${s.w.name || t("MB.Attack")}${at ? " on " + at : ""}`;
+      await tell(esc(text), null, attacker);
+      x.say("attacker", text, true);
+      x.out.shows.at(-1).start = true; // nothing is rolled yet
+      return s.once ? "damageAsk" : "areaGo";
+    },
+    async areaGo(x) {
+      if (!x.s.shot) await useAmmo(x.attacker, x.s.w.id);
+      strikeAll(x, x.s.w, x.s.once ? x.s.base : undefined);
+      return "end";
+    },
+
     // Only when an Omen can't lower the DR after the roll any more (data/omens.json "when").
     async hitAsk(x, c) {
       if (c === "omen:easier") {
@@ -349,7 +383,7 @@ module.exports = (data) => {
       }
       const omens = omenChoices(attacker, "before", [["max", `The most ${s.w.die} can do`]]);
       if (c === "roll" || !omens.length) return "damageRoll";
-      return ask(x, "attacker", `You hit ${x.names.target}!`, `${s.crit ? t("MB.AttackCritText") + "\n" : ""}${s.w.name}: ${s.w.die} ${t("MB.Damage")}.`,
+      return ask(x, "attacker", s.all ? s.w.name || t("MB.Attack") : `You hit ${x.names.target}!`, `${s.crit ? t("MB.AttackCritText") + "\n" : ""}${s.w.name}: ${s.w.die} ${t("MB.Damage")}.`,
         [{ id: "roll", label: `Roll ${s.w.die}` }, ...omens]);
     },
     async damageRoll(x) {
@@ -357,6 +391,9 @@ module.exports = (data) => {
       const roll = s.max ? await new Roll(s.w.die).evaluate({ maximize: true }) : await evaluate(s.w.die);
       s.base = Math.max(roll.total, 0);
       s.most = !!s.max;
+      s.rolled = true;
+      if (s.all && !s.shot) await useAmmo(attacker, s.w.id);
+      s.shot = true;
       s.max = false;
       const n = damageNow(s);
       await post(attacker, `${t("MB.Damage")}: ${x.names.target}`, s.w.die + (n !== s.base ? ` x${n / s.base}` : ""), roll,
@@ -370,9 +407,10 @@ module.exports = (data) => {
         s.max = c === "omen:max";
         return "damageRoll";
       }
-      if (c === "keep") return "armorAsk";
+      const then = s.all ? "areaGo" : "armorAsk";
+      if (c === "keep") return then;
       const omens = s.most ? [] : omenChoices(attacker, "after", [["reroll", "Roll the damage again"], ["max", `The most ${s.w.die} can do`]]);
-      if (!omens.length) return "armorAsk";
+      if (!omens.length) return then;
       return ask(x, "attacker", `${damageNow(s)} ${t("MB.Damage")}`, `${s.w.name} against ${x.names.target}.`, [{ id: "keep", label: "Keep it" }, ...omens]);
     },
 
@@ -443,7 +481,7 @@ module.exports = (data) => {
 
     async apply(x) {
       const { s } = x;
-      const test = s.dodge ? { total: s.dodge.total, dr: dodgeTest(x).dr } : { total: s.hit.total, dr: hitTest(x).dr };
+      const test = s.dodge ? { total: s.dodge.total, dr: dodgeTest(x).dr } : s.hit ? { total: s.hit.total, dr: hitTest(x).dr } : {}; // (none: a power on an area)
       return finish(x, { hit: true, damage: leftNow(s), crit: !!s.crit, fumble: !!s.fumble, ...test,
         outcome: t(s.fumble ? "MB.DefendFumbleText" : s.crit ? "MB.AttackCritText" : s.dodge ? "MB.YouAreHit" : "MB.Hit") });
     },
@@ -452,7 +490,7 @@ module.exports = (data) => {
     async use(x) {
       const { s, attacker } = x;
       const item = s.itemId ? attacker.items.get(s.itemId) : null;
-      const at = x.targets.length ? " on " + x.targets.map((o) => o.name).join(", ") : "";
+      const at = namesOf(x, "") ? " on " + namesOf(x, "") : "";
       if (s.power && Number(attacker.system?.powerUses?.value ?? 0) < 1) throw new Error("No powers left today.");
       await tell(`<b>${esc(x.names.attacker)}</b>: ${esc(s.name)}${esc(at)}`, null, attacker);
       x.say("attacker", `${x.names.attacker}: ${s.name}${at}`, true);
@@ -558,11 +596,17 @@ module.exports = (data) => {
         return "effectRoll";
       }
       if (c === "damage" || c === "heal") {
-        if (!x.targets.length) await change(x, -1, c === "heal" ? s.amount : -s.amount);
+        if (s.area && c === "damage") {
+          // Whoever is in the area gets out of the way or takes it on their armor, as with any attack.
+          strikeAll(x, { id: "", name: s.name, ranged: true, die: s.die, critOn: 20, fumbleOn: 1 }, s.amount, true);
+          s.dice = s.dice.filter((d) => d !== s.die);
+          return s.dice.length ? "effectAsk" : "end"; // (they are asked when this is over)
+        }
+        if (!x.targets.length && !s.area) await change(x, -1, c === "heal" ? s.amount : -s.amount);
         for (const o of x.targets) await change(x, o.index, c === "heal" ? s.amount : -s.amount);
       }
       if (c) return s.dice.length ? "effectAsk" : "end";
-      const whom = x.targets.map((o) => o.name).join(", ") || "yourself";
+      const whom = namesOf(x, s.area ? "nobody you can see" : "yourself");
       return { ...ask(x, "attacker", `${s.name}: ${s.amount}`, "", [
         { id: "damage", label: `${s.amount} ${t("MB.Damage")} to ${whom}` },
         { id: "heal", label: `Heal ${whom} by ${s.amount}` },
@@ -636,7 +680,7 @@ module.exports = (data) => {
     if (isCharacter(o.actor) && before.value > 0 && hp === 0) x.out.next.push({ target: index, state: { kind: "broken", at: "brokenAsk", easier: {} } });
   }
 
-  const hitGoes = (x) => (isCharacter(x.target) ? "dodgeAsk" : "damageAsk");
+  const hitGoes = (x) => (isCharacter(x.target) ? "dodgeAsk" : x.s.base === undefined ? "damageAsk" : "armorAsk"); // (an area's damage is rolled already)
   const drHint = (total, dr, what) => (total >= dr - Number(uses.easier?.dr ?? 4) ? `Turns this into ${what}` : "Not enough on its own");
 
   async function soak(x) {
@@ -666,7 +710,7 @@ module.exports = (data) => {
     const light = s.light.attack || s.light.enemyAttack || null;
     await tell(`<b>${esc(x.names.attacker)}</b> attacks <b>${esc(x.names.target)}</b>${s.w.name ? ` (${esc(s.w.name)})` : ""}. ` +
       (isCharacter(target) ? `${esc(x.names.target)}: ${hp} HP left${dead ? " (dead)" : ""}.` : `${esc(x.names.target)}: ${r.damage > 0 ? `-${r.damage} HP` : "unhurt"}${dead ? " (dead)" : ""}.`), light, attacker);
-    out.result = { weapon: s.w.name, ranged: s.w.ranged, ...r, hpBefore: before.value, hp, maxHp: before.max, dead };
+    out.result = { weapon: s.w.name, ranged: s.w.ranged, ...(s.area ? { area: true } : {}), ...r, hpBefore: before.value, hp, maxHp: before.max, dead };
     if (r.damage > 0 && isCharacter(target) && before.value > 0 && hp === 0) out.next.push({ state: { kind: "broken", at: "brokenAsk", easier: {} } });
     return "end";
   }
@@ -696,9 +740,13 @@ module.exports = (data) => {
     ],
 
     // Somebody attacks somebody: the start of the flow "attack".
-    attack({ attacker, target, itemId, light, sight }) {
+    attack({ attacker, target, itemId, light, sight, area, lights }) {
       mustBeAble(attacker);
       const w = weaponOf(attacker, itemId);
+      if (area) {
+        mustReachAll(w.name, weaponRange(attacker, w), null, area);
+        return { kind: "attack", at: "areaStart", w, all: true, once: data.areas?.damage !== "each", lights, easier: {}, soak: 0 };
+      }
       const far = mustReach(w.name, weaponRange(attacker, w), sight);
       return { kind: "attack", at: hasHitRoll(attacker, target) ? "hitAsk" : "dodgeAsk", w, light: light || {}, far, easier: {}, soak: 0 };
     },
@@ -768,6 +816,12 @@ module.exports = (data) => {
         if (kind !== "test") a.range = kind === "attack" ? weaponRange(actor, weaponOf(actor, id)) : rangeOf(actor.items.get(id), "ability");
       }
       return list;
+    },
+
+    // The area something works on by itself (README, "Areas"), or null. The GM can give anything another one.
+    area({ actor, itemId }) {
+      const name = String(actor.items.get(itemId)?.name || "").toLowerCase();
+      return Object.entries(data.areas?.byName || {}).find(([n]) => name && n.toLowerCase() === name)?.[1] || null;
     },
 
     // What the GM's editor shows of an actor or item, in this order (README, "Editing"). Everything else
@@ -840,15 +894,15 @@ module.exports = (data) => {
 
     // Somebody uses an ability: the start of the flow "use". itemId "" = a power that is on no scroll.
     // sight: one per target, in the same order.
-    use({ attacker, itemId, sight }) {
+    use({ attacker, itemId, sight, area, lights }) {
       const item = itemId && itemId !== "special" ? attacker.items.get(itemId) : null;
       if (itemId && itemId !== "special" && !["feat", "scroll", "misc", "ammo"].includes(item?.type)) throw new Error("That is no longer on the sheet.");
-      for (const one of sight || []) mustReach(item?.name || "This", rangeOf(item, "ability"), one, one.name);
+      mustReachAll(item?.name || "This", rangeOf(item, "ability"), sight, area);
       mustBeAble(attacker, !itemId || item?.type === "scroll");
       const text = plainText(itemId === "special" ? attacker.system?.special : item?.system?.description);
       return {
         kind: "use", at: "use", itemId: item ? itemId : "", power: !itemId || item?.type === "scroll", uses: ["misc", "ammo"].includes(item?.type),
-        name: item?.name || (itemId === "special" ? "Special" : t("MB.WieldAPower")), text, easier: {},
+        name: item?.name || (itemId === "special" ? "Special" : t("MB.WieldAPower")), text, easier: {}, ...(area ? { area: true, lights } : {}),
         dice: [...new Set((text.match(new RegExp(DICE, "gi")) || []).map((d) => d.replace(/\s/g, "").toLowerCase()))],
       };
     },
@@ -910,6 +964,7 @@ module.exports = (data) => {
     // One step of a flow: on from the answer until the next question or the end.
     async flow({ state, choice, attacker, target, targets, names, hidden }) {
       const out = { state, shows: [], prompt: null, result: null, changes: [], next: [] };
+      if (state.all) names = { ...names, target: namesOf({ s: state, targets: targets || [] }, "nobody in sight") };
       const x = { s: state, attacker, target, targets: targets || [], names, out, hidden, say: (who, text, good) => {
         globalThis.foundry3dRolls.say(text, good); // in the log at once, between the rolls
         out.shows.push({ who, text, good, logged: true });

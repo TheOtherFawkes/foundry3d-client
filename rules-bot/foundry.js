@@ -569,6 +569,25 @@ async function rollsHidden({ hidden }) {
   return !!game.user.getFlag("foundry3d", "hideRolls");
 }
 
+// Set up once in the page: foundry3dArea(actor, ability id) = { area, areaSet } of something they can do, or {}.
+// area: { shape: "circle" | "cone" | "line", size, angle, width, self, walls } in squares, or null; areaSet = the GM set it.
+// The GM's own goes before the rules module's ("area"). Both may be written like Foundry's own templates:
+// { t: "circle" | "cone" | "ray", distance, angle, width, units: "ft" | "m" } (no units = squares).
+async function installAreas(metres) {
+  globalThis.foundry3dArea = (actor, ability) => {
+    const itemId = String(ability).replace(/^\w*:/, "");
+    const item = actor.items.get(itemId);
+    const own = item ? item.getFlag?.("foundry3d", "area") : actor.getFlag?.("foundry3d", "areas." + String(ability).replace(/\W/g, "_"));
+    const raw = own ?? globalThis.foundry3dRules?.area?.({ actor, itemId, ability }) ?? null;
+    const shape = { circle: "circle", cone: "cone", line: "line", ray: "line" }[raw?.shape ?? raw?.t];
+    const per = { ft: 0.3048 / metres, m: 1 / metres }[raw?.units] || 1;
+    const size = Number(raw?.size ?? raw?.distance) * per;
+    const area = shape && size > 0 ? { shape, size, self: shape !== "circle" || !!raw.self, walls: raw.walls !== false,
+      ...(shape === "cone" ? { angle: Math.min(360, Number(raw.angle) || 53) } : {}), ...(shape === "line" ? { width: (Number(raw.width) || 0) * per || 1 } : {}) } : null;
+    return { ...(area ? { area } : {}), ...(own !== undefined && own !== null ? { areaSet: true } : {}) };
+  };
+}
+
 // Set up once in the page: foundry3dCards(actor, run) runs something of the game
 // system's and returns what it posted in Foundry's chat, as { text, messages }.
 async function installCards() {
@@ -1336,7 +1355,7 @@ async function enemySetHeight({ sceneId, id, h }) {
 // One step of a flow of the game system's rules: its start (kind + args) or on from
 // an answer (state + choice). attacker / target: { actorId, sceneId, tokenId, enemy, name }.
 // face: [{ tokenId, rot }], creatures that turn to the other one.
-async function flowStep({ kind, args, state, choice, attacker, target, targets, face, light }) {
+async function flowStep({ kind, args, state, choice, attacker, target, targets, face, light, areaLights }) {
   const rules = globalThis.foundry3dRules;
   const actorOf = (r) => {
     if (!r) return null;
@@ -1351,12 +1370,17 @@ async function flowStep({ kind, args, state, choice, attacker, target, targets, 
     // Light: the bot worked out who is lit and who sees whom (from the 3D scene), the
     // rules what that changes. Foundry modules may read or change it in this hook;
     // it is also kept on the chat message as flags.foundry3d.light.
-    const lights = {};
-    for (const k of light ? rules.lightKinds?.({ attacker: a, target: t }) || [kind] : []) {
-      const info = lights[k] = foundry.utils.deepClone(light);
-      rules.light?.(info, k);
-      try { Hooks.callAll("foundry3d.lightCheck", k, info); } catch (e) { console.warn("foundry3d.lightCheck hook failed", e); }
-    }
+    const lightOf = (raw, to) => {
+      const lights = {};
+      for (const k of raw ? rules.lightKinds?.({ attacker: a, target: to }) || [kind] : []) {
+        const info = lights[k] = foundry.utils.deepClone(raw);
+        rules.light?.(info, k);
+        try { Hooks.callAll("foundry3d.lightCheck", k, info); } catch (e) { console.warn("foundry3d.lightCheck hook failed", e); }
+      }
+      return lights;
+    };
+    const lights = lightOf(light, t);
+    if (areaLights) args = { ...args, lights: targets.map((r, i) => lightOf(areaLights[i], actorOf(r))) }; // one for each in the area
     state = rules[kind]({ ...args, attacker: a, target: t, light: lights });
     for (const f of face || []) {
       const token = game.scenes.get((attacker?.enemy ? attacker : target).sceneId)?.tokens.get(f.tokenId);
@@ -1365,7 +1389,7 @@ async function flowStep({ kind, args, state, choice, attacker, target, targets, 
   }
   // The targets of an ability; one that is gone meanwhile is left out.
   const all = (targets || []).map((r, index) => {
-    try { return { index, name: r.name, actor: actorOf(r) }; } catch { return null; }
+    try { return r.gone ? null : { index, name: r.name, actor: actorOf(r) }; } catch { return null; }
   }).filter(Boolean);
   const names = { attacker: attacker?.name || a?.name || "", target: target?.name || t?.name || "" };
   return rules.flow({ state, choice: choice || null, attacker: a, target: t, targets: all, names, hidden: !!globalThis.foundry3dRolls?.now?.hidden });
@@ -1381,7 +1405,23 @@ async function enemyRanges({ sceneId, ids }) {
 // What a character or creature can do to somebody, from the game system's rules.
 async function abilities({ actorId, sceneId, tokenId, enemy }) {
   const actor = enemy ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
-  return (actor && globalThis.foundry3dRules?.abilities?.({ actor })) || [];
+  const list = (actor && globalThis.foundry3dRules?.abilities?.({ actor })) || [];
+  return list.map((a) => (a.alone ? a : { ...a, ...globalThis.foundry3dArea?.(actor, a.id) }));
+}
+
+// The area the GM gives something a character or creature can do, for every use from now on. area:
+// { none: true } = none. An item keeps it itself, so it goes along when somebody else gets it.
+async function setArea({ actorId, sceneId, tokenId, enemy, ability, area }) {
+  const actor = enemy ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
+  if (!actor) throw new Error("That character isn't here any more.");
+  const itemId = ability.replace(/^\w*:/, "");
+  const base = actor.isToken ? game.actors.get(actor.id) : null; // new creatures of its kind have it too
+  for (const one of base ? [base, actor] : [actor]) {
+    const doc = one.items.get(itemId) || one;
+    const key = doc === one ? "areas." + ability.replace(/\W/g, "_") : "area";
+    if (doc.getFlag("foundry3d", key) !== undefined) await doc.unsetFlag("foundry3d", key); // (or the old one's keys would stay)
+    await doc.setFlag("foundry3d", key, area);
+  }
 }
 
 // A character lost hit points outside a flow: what the rules make of it (or null).
@@ -1596,8 +1636,19 @@ async function sheetData({ actorId, sceneId, tokenId }) {
     console.error("The rules module's hud failed: " + e.message);
   }
   const setting = (key) => (game.settings.settings.has("morkborg." + key) ? game.settings.get("morkborg", key) : null);
+  // What works on an area: "attack:<item id>" or "use:<item id>" -> { shape, size ... }, with how far it reaches.
+  const areas = {};
+  try {
+    for (const a of globalThis.foundry3dRules?.abilities?.({ actor }) || []) {
+      const area = a.alone ? null : globalThis.foundry3dArea?.(actor, a.id).area;
+      if (area) areas[a.id] = { ...area, name: a.name, range: a.range || null };
+    }
+  } catch (e) {
+    console.error("The rules module's abilities failed: " + e.message);
+  }
   return {
     hud,
+    areas,
     name: actor.name,
     className: cls ? cls.name : "",
     classText: cls ? strip(cls.system?.description) : "",
@@ -2474,6 +2525,8 @@ async function disableCanvas() {
 
 module.exports = {
   installRolls,
+  installAreas,
+  setArea,
   rollHistory,
   rollShow,
   rollsHidden,
