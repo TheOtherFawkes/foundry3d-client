@@ -249,7 +249,7 @@ The dead stay where they fell, and players take what they carry. **loot** (optio
 `items` are ids of the actor's items: leave out what isn't a thing, such as a class or a spell. `stack` (true):
 it is added to the same item the taker has. `changes` are made to the item before it goes over, such as
 `{ "system.equipped": false }`. `money` is a number on the actor (`path`) that goes to the same place on the
-taker; a taker without that place can't take it. Without this rule: every item with a quantity, a weight or a price.
+taker; a taker without that place can't take it. Players can trade the same things. Without this rule: every item with a quantity, a weight or a price.
 
 **testPenalty** returns what is added to the difficulty of an ability test in a
 trigger or a macro (0 = nothing).

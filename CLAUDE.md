@@ -870,6 +870,18 @@ Build order (set 2026-12-12; one step per build):
 - Messages: `handouts-get` -> `handouts {list, first, last}` (again at every change), `handout-get {id}` -> `handout {id, name, list, first, last}`; GM `handout-show {id, who: "all" or [user ids], on}`, `handout-edit`, `handout-save`, `handout-delete`; bot `handout-shown {id, name}` to players, `handout-done`, `handout-saved` to the GM. id = "<entry>" or "<entry>.<page>".
 - Check: `node tools/check_handouts.js`. Not tested on a real Foundry. PDF and video pages only say that they need Foundry; journals in compendiums aren't listed (import them first).
 
+### Trading (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "Players give or swap items with each other, reusing the window for looting bodies. Items really move between the Foundry characters, and never get lost or doubled if someone disconnects halfway."
+- E in front of another player's character (`main.gd _trade_near`; doors, items, bodies and USES zones go first). The question is an ordinary `prompt` with an id below 0. `client/trade_window.gd` is made of the parts of `loot_window.gd`. A gift = the other one gives nothing. A character of one's own that nobody is in agrees to everything.
+- `rules-bot/trade.js`: open trades live only in the bot, nothing moves before both have agreed to the same state (`v`). Then `move` works everything out, writes down how it was (flag `foundry3d.trade` of the bot's user), and moves it. Any failure, or the bot being stopped, puts all of it back from there (`repair`, also at the bot's start). Anything new that moves things between characters should go through `move`.
+- While it moves, the other player's messages wait (`alone`). Items and money are those of the module's rule `loot`.
+- Reset turn: the same trade the other way round (`trades.back`); if that can't be done any more, the trade stays and the snapshot of the turn is changed to match (`keepIn`). After a trade an import can't be undone.
+- In a fight: on the turn of one of the two.
+- Messages: `trade-ask {who}` -> `prompt`, `trade-asked {text}`; bot `trade {id, v, seq, ok, with, mine, theirs, note}`, `trade-closed {text}`; client `trade-offer {id, seq, items: {id: n}, money: {path: n}}`, `trade-agree {id, v, on}`, `trade-close`.
+- A GM playing a creature can ask players to trade; players can't ask a creature, as their game doesn't know that somebody plays it.
+- Check: `node tools/check_trade.js`. Not tested on a real Foundry.
+
 ### Gizmo for everything, build grid, storeys that meet (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - **Gizmo:** on whatever Select picks. Objects, lights, sounds and stickers as before; the rest shares one stand-in (`dm_gizmo.gd`, "built"), written back through `dm_builder.gd _move_by`, which always starts from the snapshot (`_take_snapshot`). Doors and windows only slide along their wall; effects, floor squares and roofs move by whole squares and never overwrite one that doesn't move; what is built turns by 90°. Doors, windows and wall pieces go with their wall on its own level. A new thing Select can pick needs its lines in `_take_snapshot`, `_move_by` and `dm_gizmo.gd _allow`.

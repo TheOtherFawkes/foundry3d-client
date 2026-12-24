@@ -12,6 +12,7 @@ const Bodies = require("./bodies.js");
 const CleanUp = require("./cleanup.js");
 const Chat = require("./chat.js");
 const Journal = require("./journal.js");
+const Trade = require("./trade.js");
 const Looks = require("./looks.js");
 const T = require("./triggers.js");
 const Behave = require("./behave.js");
@@ -171,6 +172,7 @@ async function startFoundry() {
   await page.evaluate(F.installRolls);
   await page.evaluate(F.installCards);
   await page.evaluate(Journal.install);
+  await page.evaluate(Trade.install);
   hideRolls = await page.evaluate(F.rollsHidden, {});
   rollLog.clear();
   for (const e of await page.evaluate(F.rollHistory, { count: ROLLS_ON_JOIN })) {
@@ -1960,6 +1962,71 @@ async function refreshBodies(changed) {
   }
 }
 
+// ---------- Trading (trade.js) ----------
+
+// Who somebody plays right now, as one side of a trade.
+function tradeSide(user) {
+  const s = isHere(user) || dms.has(user) ? actingSession(user) : null;
+  if (!s) return null;
+  const key = s.enemy ? "" : s.ownerId || user;
+  return { user, key, ref: actorRef(s), name: s.character.name, tag: key || s.tokenId, tokenId: s.enemy ? s.tokenId : "", scene: s.scene };
+}
+// The character somebody points at, { userId } or { id }, with whoever plays it.
+function tradeWith(from, who) {
+  const at = [...possessed].find(([, p]) => (who?.userId ? p.ownerId === String(who.userId) : p.enemy && p.tokenId === String(who?.id || "")));
+  if (at) return tradeSide(at[0]);
+  const key = String(who?.userId || ""), s = sessions.get(key);
+  if (!s) return null;
+  if (isHere(key) && !possessed.has(key)) return tradeSide(key);
+  if (!playersOf(key).includes(from)) throw new Error(`Nobody is playing ${s.character.name} right now.`);
+  return { user: "", key, ref: actorRef(s), name: s.character.name, tag: key, tokenId: "", scene: s.scene };
+}
+const trades = Trade.trades({
+  send, foundry, max: MAX_MESSAGE, side: tradeSide, find: tradeWith,
+  // In a fight, on the turn of one of the two.
+  mayTrade: (a, b) => mayAct(a.user) || (b.user !== "" && mayAct(b.user)),
+  // While the other one's messages wait (using up what is just being handed over), and like the bodies one at a time.
+  alone(user, work) {
+    const before = user ? queues.get(user) || Promise.resolve() : Promise.resolve();
+    const run = before.then(() => {
+      const next = bodyLock.then(work);
+      bodyLock = next.catch(() => {});
+      return next;
+    });
+    if (user) queues.set(user, run.catch(() => {}));
+    return run;
+  },
+  async done(sides, result) {
+    for (const [i, side] of sides.entries()) {
+      const s = side.key && sessions.get(side.key);
+      if (s) s.importSnap = null; // undoing an import would bring back what was given away
+      const turn = turnIn(side.scene);
+      if (side.key && turn?.player?.userId === side.key) turn.player.traded.push({ sides, result, i });
+      if (side.key) await sendSheets(side.key);
+      else {
+        const sheet = await foundry(F.sheetData, side.ref).catch(() => null);
+        if (sheet) send({ to: side.user, type: "sheet", sheet });
+      }
+    }
+  },
+});
+// A turn that is reset: its trades go back. One that can't (they used it up, or passed it on) stays as it is.
+async function tradesBack(p) {
+  const stay = [];
+  for (const t of p.traded.splice(0).reverse()) {
+    try {
+      const back = bodyLock.then(() => trades.back(t.sides, t.result));
+      bodyLock = back.catch(() => {});
+      await back;
+      const other = t.sides[1 - t.i];
+      if (other.key) await sendSheets(other.key);
+    } catch {
+      stay.unshift(t);
+    }
+  }
+  for (const t of stay) Trade.keepIn(p.snap, t.result[t.i]);
+}
+
 // ---------- Gravestones ----------
 // The players' dead characters, once their player has gone on to another one (or their body
 // was taken away). Every client puts the stones near the scene's spawn point (graves.gd).
@@ -2893,7 +2960,8 @@ async function handle(from, msg) {
         break;
       }
       case "prompt-answer": {
-        await flows.answer(from, Number(msg.id), Number(msg.step), String(msg.choice || ""));
+        if (Number(msg.id) < 0) await trades.answer(from, Number(msg.id), String(msg.choice || ""));
+        else await flows.answer(from, Number(msg.id), Number(msg.step), String(msg.choice || ""));
         break;
       }
       case "flow-roll": {
@@ -3120,6 +3188,7 @@ async function handle(from, msg) {
           if (!turn || !turn.player || turn.player.userId !== uid) throw new Error("It isn't your turn.");
           const p = turn.player;
           // Their character: HP, items, everything as at the start of the turn.
+          await tradesBack(p);
           await foundry(F.actorRestore, { actorId: s.actorId, snap: p.snap });
           // Enemies whose HP changed this turn get it back.
           const r = await foundry(F.getPositions, { sceneId: syncSceneId, tokens: [], sceneTag: s.scene });
@@ -3518,6 +3587,23 @@ async function handle(from, msg) {
         } else await sendSheets(s.ownerId || from);
         const ref = bodyRef(msg.who);
         await refreshBodies(new Set([ref.tokenId || ref.actorId]));
+        break;
+      }
+      case "trade-ask": {
+        // E at another character: { userId } or { id }.
+        await trades.ask(from, msg.who);
+        break;
+      }
+      case "trade-offer": {
+        await trades.offer(from, msg);
+        break;
+      }
+      case "trade-agree": {
+        await trades.agree(from, msg);
+        break;
+      }
+      case "trade-close": {
+        trades.cancel(from);
         break;
       }
       case "body-close": {
@@ -4756,6 +4842,7 @@ async function refreshSheets() {
   }
   for (const [key, s] of sessions) if (changed.has(s.actorId)) await sendSheets(key);
   await refreshBodies(changed);
+  await trades.changed(changed);
   for (const [from, p] of possessed) {
     if (!p.enemy || !(changed.has(p.tokenId) || changed.has(p.actorId))) continue;
     const sheet = await foundry(F.sheetData, actorRef(p)).catch(() => null);
@@ -4806,7 +4893,7 @@ async function beginTurn(turn) {
       for (const e of await shownEnemies(turn.scene)) enemyHp[e.id] = e.hp;
       turn.current = { kind: "player", userId, name: s.character.name };
       turn.enemy = null;
-      turn.player = { userId, start, snap, enemyHp, attacked: false, moved: 0, lootTaken: [], bodyTaken: [], allowance: await moveAllowance(s) };
+      turn.player = { userId, start, snap, enemyHp, attacked: false, moved: 0, lootTaken: [], bodyTaken: [], traded: [], allowance: await moveAllowance(s) };
     } else {
       turn.player = null;
       const e = (await shownEnemies(turn.scene)).find((en) => en.id === st.current.tokenId);
@@ -5940,6 +6027,7 @@ setInterval(async () => {
     if (making.size || [...sessions.keys()].some(isHere)) await refreshParties().catch((e) => console.warn("Could not read whose the characters are: " + e.message));
     if (making.size) await refreshMaking().catch((e) => console.warn("Could not read whose the characters are: " + e.message));
     await broadcastPositions();
+    trades.check();
     if (sessions.size || dms.size) await refreshGraves().catch((e) => console.warn("Could not read the dead characters: " + e.message));
     if (sessions.size || dms.size) await tellPeople().catch((e) => console.warn("Could not read who is here: " + e.message));
     await refreshSheets().catch((e) => console.warn("Could not read the changed sheets: " + e.message));
@@ -5982,6 +6070,8 @@ let worldName = "";
     } else {
       console.warn("No asset library next to the rules bot: players will see placeholders for library objects.");
     }
+    // A trade that was cut off when the bot was stopped: everybody has their things back.
+    await foundry(Trade.run, { what: "repair" }).catch((e) => console.warn("Could not put a trade back: " + e.message));
     await foundry(F.charDrop, {}).catch((e) => console.warn("Could not delete old rolled characters: " + e.message));
     await restorePlayers().catch((e) => console.warn("Could not bring back the disconnected characters: " + e.message));
     // Only now can players join (the game waits for this line before the GM logs in).

@@ -846,6 +846,11 @@ Who sees a roll: Foundry's public, private (you and the GM) and blind (only the 
 While the GM hides new rolls, players' own dice go to the GM alone, like all others.
 Enter sends and keeps the line ready; Esc closes the window (player) or leaves the line (GM).
 
+Trading (built 2026-12-24)
+
+As in Item Piles and Let's Trade 5e (Foundry modules): one asks, the other accepts, both put things in, both agree, and any change takes the agreements back. A line in chat says what went where.
+Quantities are set at each thing; money is one more row.
+
 Handouts (built 2026-12-24)
 
 Foundry's journal is the only list, and its permissions say who can open what: Observer = in the player's list. Foundry's own "Show Players" shows something once, unless "Change permissions" is ticked; ours always gives the permission, because players have to be able to open it again (as in Roll20's journal).

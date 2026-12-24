@@ -142,6 +142,13 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 - Standing ones stop walking, light and sight when they are big enough; low ones are stepped over. Hanging ones stop nobody from walking. The generator keeps the ways between chambers, the slopes and the spawn point free.
 - In Play mode with Roofs off, hanging ones are hidden along with the ceiling.
 
+## Trading
+
+- **E** in front of another player's character asks that player to trade. When they say yes, the window opens on both screens: tick what you give, or set how much of it. Giving something away is a trade in which the other one gives nothing.
+- Everything changes hands at once, when both have pressed **Agree**. Any change takes both agreements back. If somebody leaves before that, everybody keeps what they have.
+- What can be traded is what can be taken from a body. A character of your own that you aren't playing needs nobody's yes.
+- In a fight, only on the turn of one of the two. Reset turn takes the trade back; if the other one has used the things up already, the trade stays.
+
 ## Handouts
 
 - **Handouts window** (Scene and Play mode): the journal of the Foundry world. Pick an entry, or one page of it, choose Everyone or Some players, and press **Show**: it opens on their screens, and they can open it again with **N**. **Take back** closes it to them.

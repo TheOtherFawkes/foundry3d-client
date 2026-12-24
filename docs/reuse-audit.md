@@ -228,6 +228,11 @@ For the implementing instance. These briefs only find and check; no code was cha
 - Foundry modules **Dice Tray** and **Dice Calculator** add buttons to Foundry's own page only; their habits are kept (click rolls or adds, right click the other).
 - Chat windows for Godot (several, MIT) are a text box and a line, without dice, whispers or Foundry; the log we have already does more.
 
+## Trading (checked 2026-12-24)
+
+- Item Piles (MIT) and Let's Trade 5e (licence not stated) are Foundry modules with windows in Foundry's browser, which players of this game never see. Their way of trading is used, not their code.
+- Used: the parts of our own window for bodies and the module's rule `loot`.
+
 ## Handouts (checked 2026-12-24)
 
 - Used: Foundry's journal, its permissions and its own reader of links and secrets (`TextEditor.enrichHTML`); Godot's `RichTextLabel` for the words.
