@@ -259,6 +259,7 @@ func _one(kind: String, at: Vector2, r: float, level: float, near: Array, from :
 	var why := {}
 	for t in TRIES:
 		var q := at + Vector2.from_angle(_rng.randf_range(-PI, PI)) * r * sqrt(_rng.randf())
+		q = q.snappedf(0.05)  # where dm._scatter_spot() puts it: all tests are of that very spot
 		if not view.has_floor(q, level):
 			_count(why, "there is no floor at this height.")
 			continue

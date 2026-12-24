@@ -76,6 +76,7 @@ async function roll({ formula, label, actorId, sceneId, tokenId }) {
   const r = new Roll(formula, actor?.getRollData() || {});
   await r.evaluate({ allowInteractive: false });
   if (!Number.isFinite(r.total)) throw bad();
+  if (r.dice.reduce((n, d) => n + d.results.length, 0) > 20000) throw new Error("At most 20000 dice at once: Foundry's chat can't hold more.");
   await ChatMessage.create({ content: String(r.total), flavor: label || r.formula, rolls: [r], sound: CONFIG.sounds?.dice });
 }
 

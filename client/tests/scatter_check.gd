@@ -133,6 +133,10 @@ func _indoors() -> void:
 		await _drag(A, B)
 		var new: Array = v.props.keys().filter(func(i): return not ids.has(i)).map(func(i): return v.props[i])
 		_is("indoors at %.1f m: %d placed" % [level, new.size()], new.size() > 3)
+		for p in new:
+			var q := Vector2(p["x"], p["z"])
+			if absf(p["y"] + p.get("h", 0.0) - level) >= 0.1 or not v.has_floor(q, level) or v.wall_clearance(q, level) <= 0.15:
+				print("       %s at %s: y %.3f, h %.3f, floor %s, clear %.3f, size %.2f" % [p["kind"], q, p["y"], p.get("h", 0.0), v.has_floor(q, level), v.wall_clearance(q, level), p["size"]])
 		_is("all on that floor, off the walls", new.all(func(p): return absf(p["y"] + p.get("h", 0.0) - level) < 0.1 and v.has_floor(Vector2(p["x"], p["z"]), level) and v.wall_clearance(Vector2(p["x"], p["z"]), level) > 0.15))
 	dm._on_prop_picked("table")
 	dm.prop_size.value = 30.0
@@ -170,12 +174,12 @@ func _grounds() -> void:
 	_is("the eyedropper takes the ground clicked (%s) and strews nothing" % [mask.chosen], mask.chosen == ["grass"] and v.props.is_empty() and v.gm_mask.is_empty())
 	mask.pick_button.button_pressed = false
 	await _drag(A, B)
-	_is("only on grass (%d)" % v.props.size(), v.props.size() > 3 and v.props.values().all(func(p): return p["x"] < 0.0))
+	_is("only on grass (%d)" % v.props.size(), v.props.size() > 3 and v.props.values().all(func(p): return p["x"] <= 0.0))
 	await _shot("grass")
 	mask.use({"m": 2, "t": ["grass"]})
 	var n: int = v.props.size()
 	await _drag(A, B)
-	_is("never on grass (%d more)" % (v.props.size() - n), v.props.size() > n + 3 and v.props.values().slice(n).all(func(p): return p["x"] > 0.0))
+	_is("never on grass (%d more)" % (v.props.size() - n), v.props.size() > n + 3 and v.props.values().slice(n).all(func(p): return p["x"] >= 0.0))
 	mask.use({})
 	var AR = load("res://asset_roles.gd")
 	AR.set_grounds("tree", {"m": 1, "t": ["stone"]})
@@ -187,7 +191,7 @@ func _grounds() -> void:
 		await _wait(1)
 	dm.scatter.density.value = 90.0
 	await _drag(A, B)
-	_is("its objects only stand there (%d)" % (v.props.size() - n), v.props.size() > n and v.props.values().slice(n).all(func(p): return p["x"] > 0.0))
+	_is("its objects only stand there (%d)" % (v.props.size() - n), v.props.size() > n and v.props.values().slice(n).all(func(p): return p["x"] >= 0.0))
 	dm.scatter.add("")
 	var o: Dictionary = Gen.PRESETS["Town"].duplicate()
 	o["seed"] = 5

@@ -39,6 +39,8 @@ var _http: HTTPRequest = null
 var gms := {}            # user id -> Gamemaster or Assistant (the bot may be either), from the user list
 var _bot := ""           # the rules bot's user, known from its messages: ours go only to it
 var _told := false       # this server says who sent a message
+var _looked := 0         # when the user list was last read again (_look_again)
+var _part := {}          # a message that comes in pieces: {id, n: how many are here, data}
 var _said := {}          # what the log was told already
 var _silence := 0.0      # seconds without anything from the server
 var _silence_max := 60.0 # more than that, and nobody is there any more (the server says how often it is heard)
@@ -284,7 +286,27 @@ func _on_event(event_name: String, args: Array) -> void:
 	elif event_name == MODULE_EVENT and args.size() > 0 and args[0] is Dictionary:
 		_last_in = str(args[0].get("type", ""))
 		if _is_from_bot(args):
-			module_message.emit(args[0])
+			var msg = args[0] if _last_in != "part" else _joined_part(args[0])
+			if msg is Dictionary:
+				_last_in = str(msg.get("type", ""))
+				module_message.emit(msg)
+
+
+# What is too long for one message comes in pieces, one after the other (rules-bot/bot.js emit).
+func _joined_part(p: Dictionary) -> Variant:
+	var id := str(p.get("id", ""))
+	if int(p.get("i", 0)) == 0:
+		_part = {"id": id, "n": 0, "data": PackedByteArray()}
+	if _part.get("id", "") != id or int(p.get("i", 0)) != _part["n"]:
+		_part = {}  # the beginning is missing (we just came in)
+		return null
+	_part["data"].append_array(Marshalls.base64_to_raw(str(p.get("data", ""))))
+	_part["n"] += 1
+	if _part["n"] < int(p.get("of", 1)):
+		return null
+	var text: String = _part["data"].get_string_from_utf8()
+	_part = {}
+	return JSON.parse_string(text)
 
 
 # Only the rules bot talks to the games, and it is a Gamemaster (or Assistant) user. The other games' messages
@@ -299,6 +321,7 @@ func _is_from_bot(args: Array) -> bool:
 		_told = true
 		if not gms.get(sender, true):  # (somebody the list didn't have yet: a new user)
 			_say_once("Left out a message in the rules bot's name from user " + sender)
+			_look_again(sender)
 			return false
 		if gms.get(sender, false):
 			_bot = sender
@@ -312,6 +335,26 @@ func _is_from_bot(args: Array) -> bool:
 			send_module({"to": "bot", "from": user_id, "type": "overheard"})
 		return false
 	return true
+
+
+# They may have become a Gamemaster since the user list was read: it is read anew, over a connection of its own.
+func _look_again(sender: String) -> void:
+	if _looked > 0 and Time.get_ticks_msec() < _looked + 20000:
+		return
+	_looked = Time.get_ticks_msec()
+	var other: Node = (get_script() as GDScript).new()
+	add_child(other)
+	var end := func(_x = null): other.queue_free()
+	other.failed.connect(end)
+	other.users_received.connect(func(_users):
+		if other.gms.get(sender, false):
+			gms[sender] = true
+			print("User %s is a Gamemaster now" % sender)
+		end.call())
+	other.fetch_users(base_url)
+	get_tree().create_timer(15.0).timeout.connect(func():
+		if is_instance_valid(other):
+			other.queue_free())
 
 
 func _say_once(text: String) -> void:

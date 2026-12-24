@@ -157,6 +157,7 @@ class FakeFoundry {
   constructor(files = {}) {
     this.files = new Map(Object.entries(files)); // path in the data folder -> Buffer
     this.world = null;
+    this.users = [["bot", "Bot", 4], ["gm", "GM", 4], ["p1", "Mike", 1], ["p2", "Ann", 1]].map(([_id, name, role]) => ({ _id, name, role }));
     this.sessions = new Map(); // session -> user id
     this.sockets = new Set();  // { ws, user }
     this.error = 0;            // answers everything with this status, as a tunnel without its server does
@@ -255,6 +256,8 @@ class FakeFoundry {
         say(me, "session", { sessionId: "x", userId: user || null });
         if (user && !before.includes(user)) for (const s of this.sockets) if (s.user && s !== me) say(s, "active", { id: user, on: true });
       } else if (t.startsWith("42")) {
+        const ask = /^42(\d+)\["getJoinData"/.exec(t); // the join page's list of users
+        if (ask) return void ws.send(`43${ask[1]}` + JSON.stringify([{ users: this.users, activeUsers: this.active() }]));
         const [e, d, o] = JSON.parse(t.slice(2).replace(/^\d+/, ""));
         if (e === "world") this.world = JSON.parse(d);
         else if (e === "ran") { this.asked.get(d.n)?.(d.v); this.asked.delete(d.n); }

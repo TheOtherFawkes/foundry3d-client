@@ -571,8 +571,18 @@ function send(data) {
   emit(not.length ? { ...all, not } : all);
 }
 
+// Foundry's server may cut the connection of whoever sends more than a megabyte at once (Socket.IO's usual
+// limit), so anything longer goes in pieces; client/foundry_link.gd puts them together.
+const PIECE = 600000; // bytes (as base64 it is a third more)
+let nextPiece = 1;
 function emit(data) {
   if (!page) return;
+  const text = data.type === "part" ? "" : JSON.stringify(data);
+  if (text.length > PIECE / 4 && Buffer.byteLength(text) > PIECE) {
+    const all = Buffer.from(text), of = Math.ceil(all.length / PIECE), id = String(nextPiece++);
+    for (let i = 0; i < of; i++) emit({ to: data.to, ...(data.not ? { not: data.not } : {}), type: "part", id, i, of, data: all.subarray(i * PIECE, (i + 1) * PIECE).toString("base64") });
+    return;
+  }
   page
     .evaluate(([event, d]) => {
       if (d.to === "all" && !d.not) return game.socket.emit(event, d);
@@ -1704,7 +1714,7 @@ async function removeEnemies(ids, sceneName) {
 // ---------- Content browser helpers ----------
 const ACTOR_TYPE = /^actor:[A-Za-z0-9]{16}$/;
 const MAX_MESSAGE = 50000; // bytes: long lists go in parts of about this size, so that no message holds up the others
-const BIG_MESSAGE = 3000000; // bytes: what can't be sent in parts (the game reads at most 4 MB per message, client/foundry_link.gd)
+const BIG_MESSAGE = 3000000; // bytes: more than that the game can't take at once (client/foundry_link.gd: 4 MB)
 // Items lying in a scene: {id, ref, name, count, x, z, y, look} (lootOf).
 let nextLootId = 1;
 
@@ -4058,7 +4068,7 @@ async function handle(from, msg) {
         const items = await lootOf(s.scene);
         const i = items.findIndex((l) => l.id === String(msg.id));
         if (i < 0) {
-          send({ to: from, type: "away-notice", text: "Somebody else has taken it already." });
+          if (!(s.tookLoot || []).includes(String(msg.id))) send({ to: from, type: "away-notice", text: "Somebody else has taken it already." }); // (their own second press says nothing)
           break;
         }
         const l = items[i];
@@ -4072,6 +4082,7 @@ async function handle(from, msg) {
         // Once the give has started it never goes back (a slow Foundry could
         // otherwise hand it out and leave it lying too).
         items.splice(i, 1);
+        s.tookLoot = [...(s.tookLoot || []).slice(-20), l.id];
         await lootChanged(s.scene);
         const turn = turnIn(s.scene);
         if (turn && turn.player && turn.player.userId === (s.ownerId || from)) turn.player.lootTaken.push({ l, scene: s.scene });
