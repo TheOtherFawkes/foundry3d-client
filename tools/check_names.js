@@ -7,6 +7,7 @@ const path = require("path");
 const { spawnSync } = require("child_process");
 const root = path.join(__dirname, "..");
 const F = require(path.join(root, "rules-bot/foundry.js"));
+require(path.join(root, "rules-bot/core.js")).install({});
 const source = fs.readFileSync(path.join(root, "rules-bot/bot.js"), "utf8").replace(/\r\n/g, "\n");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "names-"));
 let bad = 0;

@@ -43,7 +43,10 @@ func _ready() -> void:
 			get_window().size = Vector2i(int(xy[0]), int(xy[1]))
 	await _wait(20)
 	_msg({"type": "joined", "role": "dm", "name": "GM"})
-	_msg({"type": "system", "can": ["attack", "abilities", "morale", "reaction", "partyInitiative", "misery"], "initiative": "party"})
+	_msg({"type": "system", "can": ["attack", "abilities", "morale", "reaction", "partyInitiative", "misery"], "initiative": "party",
+		"initiativeWords": {"party": "party d6", "individual": "individual d20", "hint": "Click to switch."},
+		"gmRolls": [{"rule": "misery", "name": "Misery check", "hint": "The daily roll."}],
+		"creatureRolls": [{"rule": "morale", "name": "Morale check", "hint": "Whether it flees."}, {"rule": "reaction", "name": "Reaction", "hint": "How it takes to the players."}]})
 	_msg({"type": "enemy-types", "types": [{"id": "skeleton-minion", "name": "Skeleton Minion"}, {"id": "skeleton-warrior", "name": "Skeleton Warrior"}]})
 	await _wait(20)
 	dm = m.dm
@@ -82,7 +85,7 @@ func _scene_tools() -> void:
 		for t in g[1]:
 			dm._set_tool(t[0])
 			await _look("Scene, tool " + t[1])
-	dm._on_template(dm.TRIGGER_TEMPLATES.find("MUSIC \"Sound\""))
+	dm._on_template(dm.trigger_templates.find("MUSIC \"Sound\""))
 	dm._set_tool("trigger")
 	await _look("Scene, tool Trigger zone, a music line")
 	dm._on_template(0)

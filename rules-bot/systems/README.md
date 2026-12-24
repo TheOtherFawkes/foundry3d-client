@@ -2,8 +2,9 @@
 
 One folder per game system. The folder's name is the Foundry system id
 (`morkborg`, `dnd5e`, `pf2e` ...). The rules bot picks the folder that matches
-the Foundry world. With no match the game still runs: scenes and movement work,
-attacks are off.
+the Foundry world. With no match the game still runs, plainly (`rules-bot/core.js`): scenes, movement,
+hit points, ability tests, macros, triggers, creatures and a simple character sheet work, read off the
+world's own actors; attacks are off. Nothing outside this folder knows a game system.
 
 A module only runs dice and rules, and uses the Foundry system's own code
 wherever it can. Everything players see is the 3D client's job.
@@ -14,6 +15,7 @@ wherever it can. Everything players see is the 3D client's job.
 - `rules.js`: the rules. It runs inside the bot's Foundry page, so it can use
   Foundry's globals (`game`, `CONFIG`, `Roll`, `ChatMessage` ...), but not
   Node's `require`.
+- `import.js` (optional): reads character sheets ("Importing sheets"). It runs in the bot, not in Foundry's page.
 - `data/*.json`: numbers and lists. `data/rules.json` arrives as `data.rules`.
   `data.metresPerSquare` comes from the game: distances are decided in squares, and people read metres.
 
@@ -38,6 +40,11 @@ Updates never touch that folder. Changes count from the next start of the bot.
       range({ actor, itemId }) { ... },
       abilities({ actor }) { ... },
       hud({ actor }) { ... },
+      sheet({ actor }) { ... },
+      async act({ actor, item, action, say }) { ... },
+      async test({ actor, ability, light }) { ... },
+      about({ actor }) { ... },
+      async importSheet({ actor, data, items, fromPack }) { ... },
       use({ attacker, itemId, sight, place, area, lights }) { ... },
       area({ actor, itemId, ability }) { ... },
       hurt({ actor, before, hp }) { ... },
@@ -212,6 +219,50 @@ character sheet does: `{ kind: "attack", itemId }`, `{ kind: "test", ability }`,
   `y` = pixels from it. The pieces and their usual places are in `client/hud.gd` (LAYOUT). Hotkey bars
   (`hotbar_left`, `hotbar_right`, and any `hotbar_<more>`) also have `slots` and `vertical`.
 - `words`: Mörk Borg's own texts for its `hud`.
+
+### The game system itself
+
+`data/system.json`; whatever is left out, the game finds out by itself or does without:
+
+- `health`: where the hit points are (`"system.hp"`: `value` and `max` in there).
+- `abilities`: `[{ "id": "strength", "name": "Strength" }]`, `abilityScores`: where they are (`"system.abilities"`,
+  each a number or `{ mod }` or `{ value }`). Macros and triggers use the ids. `testDR`: for a TEST that names none.
+- `creatureTypes`: the actor types in the GM's Library; `plainItem`: the item type for a thing nobody knows.
+- `useKinds`: sheet buttons that start the flow `use` (their action's `kind`).
+- `gmRolls`, `creatureRolls`: `[{ rule, name, hint }]`, buttons in Combat and Selection that run a rule of this module.
+- `initiative`: `{ party, individual, hint }`, the words of that button. `macroExample`: lines of a macro.
+
+`data/creatures.json`: what the game's own creatures are when they are first placed, by their id
+(`skeleton-minion`, `skeleton-warrior`, `skeleton-rogue`, `skeleton-mage`): `{ "type", "system", "name" }`. Actors that
+exist already stay as they are.
+`data/characters.json`: which actor types are players' characters, and the system's own generator, as `rules-bot/characters.json`.
+
+**test** rolls an ability test the system's own way and returns `{ ability, total, text }`; null = d20 and the score.
+**about** returns lines about a creature for the GM's Selection.
+
+### The character sheet
+
+**sheet** returns `{ left, right, weapons, unarmed }`. `left` and `right` are the two columns, lists of blocks:
+
+- `{ line: true }`, `{ section: "WEAPONS" }`, `{ text, size, tone: "head" | "warn" | "soft", wrap, tip }`
+- `{ row: [...] }` of texts (also `width`, or `grow: true`) and
+  - `{ button: "Wear", action: { kind: "equip", itemId }, key: "Wear Leather" }`; `key` = its name on a hotkey. `ask: { title, text }` asks first.
+  - `{ choice: [[value, text], ...], value, action, field }`: runs `action` with `field` set to what is picked.
+  - with `form: "rest"` a choice or `{ tick: "Infected" }` only sets `field` in the action of the button with the same `form`.
+
+`weapons: [{ id, name, equipped, range }]` and `unarmed: { name, range }` say what they attack with and how far it reaches.
+
+**act** does what a button says and returns `{ text }` (with `rolled: true` if dice decided it, so that it can be
+hidden from players), or null for what the game does itself: `hp` (`delta`), `use` (one of `quantity` less). The kinds
+`test`, `attack`, `macro`, `torch` and those in `useKinds` never come here. Players keep buttons on hotkeys: don't rename kinds.
+
+### Importing sheets
+
+`import.js` is `module.exports = (data, tools) => ({ readPdf({ fields, lines, columns }), readJson(object), clean(answer) })`.
+The first two return the values found by id, `guessed` (ids to check), `name`, `source` and perhaps `warning` and `items`
+(exact items of a file). The player reviews them in the fields of `data/import.json` `form`: `{ id, label, kind: "text" | "number"
+(min, max) | "choice" (choices) | "list" (rows) | "long" }`. `clean` makes the answer safe (it comes from a player), and the rule **importSheet** in
+`rules.js` turns it into `{ made: [items], changes: { "system...": value } }`. Without `import.js` the button isn't there.
 
 ### The log-in picture
 

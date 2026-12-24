@@ -8,7 +8,7 @@
 async function list({ sceneId, rules }) {
   const r = { ...(rules?.default || {}), ...(rules?.[game.system.id] || {}) };
   const rule = globalThis.foundry3dRules?.fallen;
-  const noHp = (a) => Number(a?.system?.hp?.max ?? 0) > 0 && Number(a?.system?.hp?.value ?? 0) <= 0;
+  const { noHp } = foundry3dCore;
   const fallen = (a) => (rule ? rule({ actor: a }) : noHp(a) ? { state: "dead" } : null);
   // (the same characters as in foundry.js parties, and those that are nobody's)
   const types = (globalThis.Actor?.TYPES || Object.keys(game.documentTypes?.Actor || {})).filter((t) => t !== "base");

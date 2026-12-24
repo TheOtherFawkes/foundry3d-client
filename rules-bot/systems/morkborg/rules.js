@@ -834,6 +834,217 @@ module.exports = (data) => {
       return out;
     },
 
+    // ---------- The character sheet and its buttons (README, "The character sheet") ----------
+
+    sheet({ actor }) {
+      const sys = actor.system || {};
+      const num = (v) => Number(v ?? 0) || 0;
+      const items = actor.items.contents;
+      const mine = (...types) => items.filter((i) => types.includes(i.type));
+      const setting = (key) => (game.settings.settings.has("morkborg." + key) ? game.settings.get("morkborg", key) : null);
+      const range = (itemId) => weaponRange(actor, weaponOf(actor, itemId)) || null;
+      const cls = mine("class")[0];
+      const left = [], right = [];
+      const label = (text) => ({ text, size: 16, width: 150 });
+      const wide = (text, tip) => ({ text, size: 15, grow: true, ...(tip === undefined ? {} : { tip: plainText(tip).slice(0, 300) }) });
+      const button = (text, action, key) => ({ button: text, action, key });
+
+      left.push({ text: actor.name, size: 26, tone: "head" });
+      if (cls) left.push({ text: cls.name, size: 16 });
+      left.push({ line: true });
+      left.push({ row: [{ text: `HP  ${num(sys.hp?.value)} / ${num(sys.hp?.max)}`, size: 18, width: 150 },
+        button("-1", { kind: "hp", delta: -1 }, "HP -1"), button("+1", { kind: "hp", delta: 1 }, "HP +1"), button("Broken", { kind: "broken" }, "Broken")] });
+      left.push({ row: [label(`Omens  ${num(sys.omens?.value)} / ${num(sys.omens?.max)}`), button("Spend", { kind: "omen" }, "Spend Omen"), button("Roll", { kind: "omens" }, "Roll Omens")] });
+      left.push({ row: [label(`Powers  ${num(sys.powerUses?.value)} / ${num(sys.powerUses?.max)}`), button("Wield", { kind: "power" }, "Wield power")] });
+      left.push({ row: [label(`Silver  ${num(sys.silver)}`),
+        { button: "Get better...", action: { kind: "getBetter" }, ask: { title: "Get better", text: "The GM decides when a character gets better. Roll it now?" } }] });
+      left.push({ row: [{ choice: [["short", "Short rest"], ["long", "Long rest"]], form: "rest", field: "length" },
+        { choice: [["eat", "Eat and drink"], ["donteat", "No food or drink"], ["starve", "Starving"]], form: "rest", field: "food" }] });
+      left.push({ row: [{ tick: "Infected", form: "rest", field: "infected" }, { ...button("Rest", { kind: "rest", length: "short", food: "eat", infected: false }, "Rest"), form: "rest" }] });
+      if (typeof actor.isEncumbered === "function" && actor.isEncumbered()) left.push({ text: "Encumbered (Strength and Agility tests DR +2)", size: 14, tone: "warn" });
+
+      left.push({ line: true }, { text: "ABILITIES", size: 16 });
+      const score = (name, id, key) => {
+        const v = num(sys.abilities?.[id]?.value);
+        left.push({ row: [label(`${name}  ${v < 0 ? "" : "+"}${v}`), button("Test", { kind: "test", ability: id }, "Test " + key)] });
+      };
+      for (const { id, name } of data.system.abilities) score(name, id, id.slice(0, 3).toUpperCase());
+      // Abilities the GM added in the system's settings.
+      for (const name of String(setting("additionalAbilities") || "").split(",").map((n) => n.trim()).filter(Boolean)) score(name, name.toLowerCase(), name);
+      if (cls && plainText(cls.system?.description)) left.push({ line: true }, { text: plainText(cls.system.description).slice(0, 700), size: 13, wrap: true });
+
+      right.push({ section: "WEAPONS (click an enemy to target it, then Attack; * = equipped)" });
+      for (const i of mine("weapon")) {
+        const row = [wide(`${i.system?.equipped ? "* " : ""}${i.name}   ${i.system?.damageDie || ""} ${i.system?.weaponType === "ranged" ? "(ranged)" : ""}`)];
+        if (i.system?.usesAmmo && setting("trackAmmo")) {
+          row.push({ choice: [["", "No ammo"], ...mine("ammo").map((a) => [a.id, `${a.name} x${num(a.system?.quantity ?? 1)}`])], value: String(i.system?.ammoId || ""),
+            action: { kind: "ammo", itemId: i.id }, field: "ammoId" });
+        }
+        row.push(button("Attack", { kind: "attack", itemId: i.id }, i.name), button(i.system?.equipped ? "Put away" : "Equip", { kind: "equip", itemId: i.id }, "Equip " + i.name));
+        right.push({ row });
+      }
+      right.push({ row: [wide("Fists"), button("Attack", { kind: "attack", itemId: "" }, "Fists")] });
+
+      const none = (list, text) => { if (!list.length) right.push({ text, size: 14, tone: "soft" }); };
+      right.push({ section: "ARMOR AND SHIELDS" });
+      for (const i of mine("armor", "shield")) {
+        const tier = i.type === "armor" ? `   tier ${num(i.system?.tier?.value)}/${num(i.system?.tier?.max)}` : "";
+        right.push({ row: [wide(`${i.system?.equipped ? "* " : ""}${i.name}${tier}`),
+          ...(tier ? [button("Tier -", { kind: "tier", itemId: i.id, delta: -1 }, "Tier - " + i.name), button("Tier +", { kind: "tier", itemId: i.id, delta: 1 }, "Tier + " + i.name)] : []),
+          button(i.system?.equipped ? "Take off" : "Wear", { kind: "equip", itemId: i.id }, "Wear " + i.name)] });
+      }
+      none(mine("armor", "shield"), "None.");
+      right.push({ section: "SCROLLS" });
+      for (const i of mine("scroll")) right.push({ row: [wide(`${i.name}   (${i.system?.scrollType || ""})`, i.system?.description), button("Read", { kind: "power", itemId: i.id }, i.name)] });
+      none(mine("scroll"), "None.");
+      if (mine("feat").length) right.push({ section: "CLASS ABILITIES" });
+      for (const i of mine("feat")) right.push({ row: [wide(i.name, i.system?.description), ...(i.system?.rollLabel ? [button(String(i.system.rollLabel), { kind: "feat", itemId: i.id }, i.name)] : [])] });
+      right.push({ section: "EQUIPMENT" });
+      const gear = mine("misc", "ammo", "container");
+      for (const i of gear) right.push({ row: [wide(`${i.name}  x${num(i.system?.quantity ?? 1)}`), ...(i.type === "container" ? [] : [button("Use", { kind: "use", itemId: i.id }, "Use " + i.name)])] });
+      none(gear, "Nothing.");
+
+      return { left, right, unarmed: { name: isCharacter(actor) ? "Fists" : "", range: range("") }, // bare hands, or a creature's own attack
+        weapons: mine("weapon").map((i) => ({ id: i.id, name: i.name, equipped: !!i.system?.equipped, range: range(i.id) })) };
+    },
+
+    // One of its buttons. Uses the Mörk Borg system's own code where it has it. null = the game does it ("hp", "use").
+    async act({ actor, item, action, say }) {
+      switch (action.kind) {
+        case "equip": {
+          if (!["weapon", "armor", "shield"].includes(item?.type)) throw new Error("That can't be equipped.");
+          const on = !item.system?.equipped;
+          if (on) {
+            // One weapon in hand (it's what attacks use), one armor, one shield.
+            const others = actor.items.filter((i) => i.type === item.type && i.id !== item.id && i.system?.equipped);
+            if (others.length) await actor.updateEmbeddedDocuments("Item", others.map((i) => ({ _id: i.id, "system.equipped": false })));
+          }
+          await item.update({ "system.equipped": on });
+          return { text: (on ? "Equipped " : "Put away ") + item.name + "." };
+        }
+        case "omen": {
+          const v = Number(actor.system?.omens?.value ?? 0);
+          if (v < 1) throw new Error("No Omens left.");
+          await actor.update({ "system.omens.value": v - 1 });
+          await say(`${actor.name} spends an Omen.`);
+          return { text: "Spent an Omen." };
+        }
+        case "new-day": // an older hotbar's button: a long rest with food
+          return { ...(await this.rest({ actor, length: "long", food: "eat", infected: false })), rolled: true };
+        case "rest":
+          return { ...(await this.rest({ actor, length: action.length, food: action.food, infected: !!action.infected })), rolled: true };
+        case "omens":
+        case "broken":
+        case "getBetter":
+          return { ...(await this[action.kind]({ actor })), rolled: true };
+        case "tier": {
+          if (item?.type !== "armor") throw new Error("Pick an armor.");
+          const max = Number(item.system?.tier?.max ?? 0);
+          const v = Math.max(0, Math.min(Number(item.system?.tier?.value ?? 0) + Math.sign(Number(action.delta) || 0), max));
+          await item.update({ "system.tier.value": v });
+          return { text: `${item.name}: tier ${v}/${max}.` };
+        }
+        case "ammo": {
+          if (item?.type !== "weapon") throw new Error("Pick a weapon.");
+          const ammo = action.ammoId ? actor.items.get(String(action.ammoId)) : null;
+          if (action.ammoId && ammo?.type !== "ammo") throw new Error("That ammo is no longer on your sheet.");
+          await item.update({ "system.ammoId": ammo ? ammo.id : "" });
+          return { text: `${item.name}: ${ammo ? "loaded with " + ammo.name : "no ammo picked"}.` };
+        }
+        default:
+          return null;
+      }
+    },
+
+    // An ability test, rolled by the system itself. null = the game rolls d20 and the score.
+    async test({ actor, ability, light }) {
+      // Abilities the GM added in the system's settings are tested the system's way too.
+      const custom = game.settings.settings.has("morkborg.additionalAbilities") &&
+        String(game.settings.get("morkborg", "additionalAbilities") || "").split(",").map((n) => n.trim().toLowerCase()).filter(Boolean).includes(ability);
+      if (!custom && !data.system.abilities.some((a) => a.id === ability)) return null;
+      const run = game.exporter?.[custom ? "testCustomAbility" : "test" + ability[0].toUpperCase() + ability.slice(1)];
+      if (typeof run !== "function") return null;
+      const { text, messages } = await globalThis.foundry3dCards(actor, () => run.call(game.exporter, actor, ability));
+      if (messages[0] && light) await messages[0].setFlag("foundry3d", "light", light).catch(() => {});
+      return { ability, total: null, formula: "1d20 + " + ability, text };
+    },
+
+    // What the GM reads about a creature in Selection.
+    about({ actor }) {
+      const sys = actor.system || {};
+      const held = actor.items.contents.filter((i) => i.system?.equipped).map((i) => i.name).join(", ");
+      return [["Armour", sys.armor], ["Attack", sys.attack], ["Holds and wears", held], ["Morale", sys.morale ?? "?"], ["Special", plainText(sys.special).slice(0, 400)]]
+        .filter(([, v]) => String(v || "") !== "" || v === 0).map(([k, v]) => `${k}: ${v}`);
+    },
+
+    // An imported sheet (import.js) as the items to make and the changes to the character.
+    // Items named like ones in the Mörk Borg compendiums are copied from there; others are made plain.
+    async importSheet({ data: sheet, items, fromPack }) {
+      const dieOf = (t) => {
+        const m = /(\d{0,2})d(2|3|4|6|8|10|12|20)\s*$/i.exec(t);
+        return m ? [t.slice(0, m.index).trim() || t, `${m[1] || "1"}d${m[2]}`] : [t, ""];
+      };
+      const qtyOf = (t) => { const m = /^(.*?)\s*x(\d{1,3})$/i.exec(t); return m ? [m[1], +m[2]] : [t, 1]; };
+
+      let made = [];
+      if (items) {
+        // Items from a Foundry file (already cut down to safe fields by the bot):
+        // the compendium's own item when one has that name, keeping the file's
+        // count and equipped state.
+        for (const i of items) {
+          const o = (await fromPack(i.type, i.name)) || { name: i.name, type: i.type, system: {} };
+          o.system = { ...(o.system || {}), ...i.system };
+          if (i.img) o.img = i.img;
+          made.push(o);
+        }
+      } else if (sheet.replaceItems) {
+        if (sheet.class) made.push((await fromPack("class", sheet.class)) || { name: sheet.class, type: "class" });
+        for (const w of sheet.weapons) {
+          const [name, d] = dieOf(w);
+          const o = (await fromPack("weapon", name)) || { name, type: "weapon", system: { damageDie: d || "1d4", weaponType: /bow|sling|crossbow|gun|musket|slunga/i.test(name) ? "ranged" : "melee" } };
+          if (d) o.system = { ...(o.system || {}), damageDie: d };
+          o.system = { ...(o.system || {}), equipped: true };
+          made.push(o);
+        }
+        if (sheet.armor) {
+          const dr = { 1: "d2", 2: "d4", 3: "d6" }[sheet.armorTier] || "d2";
+          const o = (await fromPack("armor", sheet.armor)) || { name: sheet.armor, type: "armor", system: {} };
+          const tier = sheet.armorTier || Number(o.system?.tier?.max) || 1;
+          o.system = { ...(o.system || {}), equipped: true, damageReductionDie: o.system?.damageReductionDie || dr, tier: { min: 0, max: tier, value: tier } };
+          made.push(o);
+        }
+        for (const sc of sheet.scrolls) {
+          const name = sc.replace(/^(unclean|sacred)\s+scroll\s*:\s*/i, "");
+          made.push((await fromPack("scroll", name)) || { name, type: "scroll", system: { scrollType: /sacred/i.test(sc) ? "sacred" : "unclean" } });
+        }
+        for (const e of sheet.equipment) {
+          if (/^\(feat\)\s*/i.test(e)) {
+            const name = e.replace(/^\(feat\)\s*/i, "");
+            made.push((await fromPack("feat", name)) || { name, type: "feat" });
+            continue;
+          }
+          const [name, q] = qtyOf(e);
+          const o = (await fromPack("misc", name)) || (await fromPack("container", name)) || { name, type: "misc", system: {} };
+          o.system = { ...(o.system || {}), quantity: q };
+          made.push(o);
+        }
+      }
+      const sys = {};
+      for (const k of CONFIG.MB.abilitySheetOrder) {
+        if (sheet.abilities[k] !== null) sys[`system.abilities.${k}.value`] = sheet.abilities[k];
+      }
+      if (sheet.hpMax !== null) sys["system.hp.max"] = sheet.hpMax;
+      if (sheet.hp !== null) sys["system.hp.value"] = sheet.hp;
+      if (sheet.omens !== null) { sys["system.omens.value"] = sheet.omens; sys["system.omens.max"] = sheet.omens; }
+      if (sheet.powers !== null) { sys["system.powerUses.value"] = sheet.powers; sys["system.powerUses.max"] = sheet.powers; }
+      if (sheet.silver !== null) sys["system.silver"] = sheet.silver;
+      if (sheet.miseries !== null) sys["system.miseries.value"] = sheet.miseries;
+      if (sheet.description) {
+        sys["system.description"] = sheet.description.split(/\n\s*\n/).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("");
+      }
+      return { made, changes: sys };
+    },
+
     // Everything this character or creature can do to somebody: id = the flow it starts ("attack" or "use") : which one.
     abilities({ actor }) {
       const list = [];

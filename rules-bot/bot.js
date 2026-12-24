@@ -68,7 +68,7 @@ for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => process.exi
 // null while the connection is lost (see "The connection to Foundry").
 let tab = null;
 let page = null;
-let gameSystem = { id: "", title: "", can: [] }; // the rules module in use; can = the rules it has
+let gameSystem = { id: "", title: "", can: [], data: {}, importer: null }; // the rules module in use (systems.js start); can = the rules it has
 let initiative = "party"; // or "individual": the GM's choice for the next fight
 
 const foundryBase = () => config.foundryUrl.replace(/\/+$/, "");
@@ -235,6 +235,7 @@ async function install() {
   }, { n });
   // The rules of the world's game system: systems/<system id>/ (systems.js).
   gameSystem = await Systems.start(tab, s.systemId, config.lightRules ? { rules: { light: config.lightRules } } : {});
+  await learnSystem(tab);
   await tab.evaluate(F.installRolls);
   await tab.evaluate(F.installAreas, Systems.METRES);
   await tab.evaluate(F.installCards);
@@ -624,15 +625,37 @@ const sessions = new Map();
 const possessed = new Map();
 let syncSceneId = null; // the blank Foundry scene that holds every token
 
-// Enemy kinds the DM can place. Each becomes a Mörk Borg creature actor in Foundry
-// (folder "3D Enemies") the first time it is used; change the stats there.
+// The game's own creature kinds. Each becomes an actor in Foundry (folder "3D Enemies") the first time
+// it is used; change the stats there. What it starts with is the rules module's (data/creatures.json).
 // The client picks the 3D model by the kind's id.
 const ENEMY_TYPES = {
-  "skeleton-minion": { name: "Skeleton Minion", hp: 4, armor: "", attack: "Claws d4", morale: 12 },
-  "skeleton-warrior": { name: "Skeleton Warrior", hp: 8, armor: "-d2", attack: "Rusty sword d6", morale: 12 },
-  "skeleton-rogue": { name: "Skeleton Rogue", hp: 6, armor: "", attack: "Dagger d4", morale: 12 },
-  "skeleton-mage": { name: "Skeleton Mage", hp: 5, armor: "", attack: "Grave bolt d6", morale: 12 },
+  "skeleton-minion": { name: "Skeleton Minion" },
+  "skeleton-warrior": { name: "Skeleton Warrior" },
+  "skeleton-rogue": { name: "Skeleton Rogue" },
+  "skeleton-mage": { name: "Skeleton Mage" },
 };
+
+// What everything here has to know of the game system, once its rules module is loaded.
+let abilities = []; // [{ id, name }]
+async function learnSystem(tab) {
+  const own = isRecord(gameSystem.data.system) ? gameSystem.data.system : {};
+  const creatures = isRecord(gameSystem.data.creatures) ? gameSystem.data.creatures : {};
+  for (const [id, kind] of Object.entries(ENEMY_TYPES)) Object.assign(kind, creatures[id]);
+  abilities = (await tab.evaluate(() => foundry3dCore.abilityList())).map(({ id, name }) => ({ id, name }));
+  const rules = { abilities: abilities.map((a) => a.id), dr: Number(own.testDR) || 12 };
+  T.setRules(rules);
+  Mac.setRules(rules);
+}
+const isRecord = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+const useKinds = () => gameSystem.data.system?.useKinds || ["use"]; // the sheet's buttons that use something on somebody
+const macroExample = () => [gameSystem.data.system?.macroExample || Mac.EXAMPLE].flat().join("\n");
+// The message "system": what a client has to know of the game system.
+function systemMessage() {
+  const own = gameSystem.data.system || {};
+  const rolls = (list) => (Array.isArray(list) ? list : []).filter((r) => gameSystem.can.includes(r.rule));
+  return { type: "system", id: gameSystem.id, title: gameSystem.title, can: gameSystem.importer ? [...gameSystem.can, "import"] : gameSystem.can, hud: isRecord(gameSystem.data.hud) ? gameSystem.data.hud : null,
+    initiative, hideRolls, abilities, testDR: Number(own.testDR) || 12, useKinds: useKinds(), initiativeWords: own.initiative || null, gmRolls: rolls(own.gmRolls), creatureRolls: rolls(own.creatureRolls) };
+}
 
 // The torch players light and douse themselves: radii in grid squares. Editable data:
 // put "torch": {...} in config.json to change it. A light set on a token in Foundry
@@ -1567,7 +1590,7 @@ function cleanScene(scene) {
 async function placeEnemies(list) {
   // (spawned: true marks those of a script, which Reset all triggers takes away again)
   const own = [...new Set(list.map((e) => e.type))].filter((t) => ENEMY_TYPES[t]);
-  if (own.length) await contentLocked(() => foundry(F.kindActors, { types: Object.fromEntries(own.map((t) => [t, ENEMY_TYPES[t]])) }));
+  if (own.length) await contentLocked(() => foundry(F.kindActors, { types: Object.fromEntries(own.map((t) => [t, ENEMY_TYPES[t]])), rules: characterRules() }));
   // draw: with a look of their kind's list; without one that fits, as they are.
   const kinds = [...new Set(list.filter((e) => e.draw).map((e) => e.type))];
   const looks = kinds.length ? await foundry(Looks.read, { kinds }) : [];
@@ -1601,7 +1624,7 @@ const keepHeight = (one, now) => (now?.tall ? { h: now.h, tall: true, own: [...(
 // Tells a GM the looks of a kind: who = as they asked, { type }, { ref } or { id } of a placed one.
 async function sendLooks(to, who, change) {
   const type = String(who?.type || ""), ref = cleanRef(who?.ref);
-  if (change && ENEMY_TYPES[type]) await contentLocked(() => foundry(F.kindActors, { types: { [type]: ENEMY_TYPES[type] } }));
+  if (change && ENEMY_TYPES[type]) await contentLocked(() => foundry(F.kindActors, { types: { [type]: ENEMY_TYPES[type] }, rules: characterRules() }));
   // (a compendium's creature comes into the world with its first look)
   const kind = change && ref ? "actor:" + (await contentLocked(() => foundry(F.contentEnemy, ref))).id
     : ref || (who?.id ? { token: String(who.id) } : type);
@@ -2617,7 +2640,9 @@ function giveBack(userId) {
 // The first thing any client gets, always before "joined": the game system, its rules and the look
 // of the player's screen (its skin).
 function greet(from) {
-  send({ to: from, type: "system", id: gameSystem.id, title: gameSystem.title, can: gameSystem.can, hud: gameSystem.hud, initiative, hideRolls });
+  send({ to: from, ...systemMessage() });
+  // Without a module the abilities are read off the characters: the first one may only just have been made.
+  if (!abilities.length) learnSystem(page).then(() => abilities.length && send({ to: from, ...systemMessage() })).catch(() => {});
 }
 
 // What a player gets once they are in: music, the dice log, their characters, and on with the last one.
@@ -2766,15 +2791,21 @@ function lockedChar(fn) {
   return run;
 }
 
-// rules-bot/characters.json: how new characters are made per game system
-// (editable data; read on each use, so edits apply without a restart).
+// How new characters are made: rules-bot/characters.json (editable data; read on each use, so edits
+// apply without a restart), over the rules module's own data/characters.json.
 function characterRules() {
+  let all = {};
   try {
-    return JSON.parse(fs.readFileSync(path.join(__dirname, "characters.json"), "utf8"));
+    all = JSON.parse(fs.readFileSync(path.join(__dirname, "characters.json"), "utf8"));
   } catch (e) {
     console.warn("characters.json could not be read: " + e.message);
-    return {};
   }
+  return { ...all, [gameSystem.id]: { ...gameSystem.data.characters, ...all[gameSystem.id] } };
+}
+
+function importer() {
+  if (!gameSystem.importer) throw new Error("Sheets can't be imported for this game system.");
+  return gameSystem.importer;
 }
 
 // The character a player imports a sheet onto: the one they are in.
@@ -3542,7 +3573,7 @@ async function handle(from, msg) {
         if (!s) throw new Error("Join first.");
         if (!mayAct(from)) throw new Error("Wait for your turn.");
         const a = msg.action && typeof msg.action === "object" ? msg.action : {};
-        if (["power", "feat", "use"].includes(String(a.kind)) && gameSystem.can.includes("use")) {
+        if (useKinds().includes(String(a.kind)) && gameSystem.can.includes("use")) {
           if (msg.area) {
             await startArea({ scene: s.scene, by: from, kind: "use", itemId: String(a.itemId || ""), msg, attacker: refOf(from, s), turnPlayer: turnOneOf(from) });
             send({ to: from, type: "sheet-result", text: "" });
@@ -3569,7 +3600,7 @@ async function handle(from, msg) {
           const sheet = await foundry(F.sheetData, actorRef(s)).catch(() => null);
           if (sheet) send({ to: from, type: "sheet", sheet });
         }
-        const secret = hideRolls && !dms.has(from) && ["new-day", "rest", "omens", "broken", "getBetter"].includes(action.kind);
+        const secret = hideRolls && !dms.has(from) && result.rolled;
         send({ to: from, type: "sheet-result", text: secret ? "Only the GM sees this roll." : result.text });
         if (!s.enemy && Number.isFinite(result.hp)) await afterHurt(s.ownerId || from, result.before, result.hp);
         break;
@@ -3617,7 +3648,7 @@ async function handle(from, msg) {
         requireDm(from);
         initiative = await foundry(F.initiativeMode, { mode: msg.mode === "individual" ? "individual" : "party" });
         for (const id of dms.keys()) {
-          send({ to: id, type: "system", id: gameSystem.id, title: gameSystem.title, can: gameSystem.can, hud: gameSystem.hud, initiative, hideRolls });
+          send({ to: id, ...systemMessage() });
         }
         break;
       }
@@ -3967,7 +3998,7 @@ async function handle(from, msg) {
         requireDm(from);
         const kind = msg.kind === "enemies" ? "enemies" : "items";
         const source = ["world", "packs"].includes(msg.source) ? msg.source : "all";
-        const r = await foundry(F.listContent, { kind, query: String(msg.query || "").slice(0, 40), source, limit: 150 });
+        const r = await foundry(F.listContent, { kind, query: String(msg.query || "").slice(0, 40), source, limit: 150, rules: characterRules() });
         const out = { to: from, type: "content-list", for: String(msg.for || ""), ...r };
         while (out.list.length > 1 && Buffer.byteLength(JSON.stringify(out)) > MAX_MESSAGE) out.list = out.list.slice(0, Math.floor(out.list.length * 0.8));
         send(out);
@@ -4274,7 +4305,7 @@ async function handle(from, msg) {
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
         const macros = Mac.cleanMacros(await foundry(F.getMacros, actorRef(s)));
-        send({ to: from, type: "macro-list", macros, example: Mac.EXAMPLE });
+        send({ to: from, type: "macro-list", macros, example: macroExample() });
         break;
       }
       case "macro-check": {
@@ -4303,7 +4334,7 @@ async function handle(from, msg) {
           }
         }
         await foundry(F.setMacros, { ...actorRef(s), macros });
-        send({ to: from, type: "macro-list", macros, example: Mac.EXAMPLE, saved: msg.delete ? "" : m.id, deleted: !!msg.delete, errors });
+        send({ to: from, type: "macro-list", macros, example: macroExample(), saved: msg.delete ? "" : m.id, deleted: !!msg.delete, errors });
         break;
       }
       case "animate": { // the GM's Animate menu ("act" is an ability, above)
@@ -4567,12 +4598,13 @@ async function handle(from, msg) {
         if (up.parts.length < up.total) break;
         s.upload = null;
         const buffer = Buffer.concat(up.parts);
-        const result = kind === "json" ? Imp.mapJson(buffer) : Imp.mapMorkBorg(await Imp.extractSafely(buffer));
+        const result = kind === "json" ? importer().readJson(Imp.readJson(buffer)) : importer().readPdf(await Imp.extractSafely(buffer));
         s.importPreview = result;
         const preview = { ...result };
         delete preview.items;
         preview.exactItems = Array.isArray(result.items) ? result.items.length : 0;
         preview.character = s.character.name;
+        preview.form = gameSystem.data.import?.form || [];
         if (JSON.stringify(preview).length > 50000) throw new Error("That sheet holds too much text to import.");
         send({ to: from, type: "import-preview", result: preview });
         break;
@@ -4581,7 +4613,7 @@ async function handle(from, msg) {
         const s = sheetSession(from);
         if (turnOf(from)) throw new Error("Import a sheet outside turn-based mode.");
         if (!s.importPreview) throw new Error("Open a sheet file first.");
-        const data = Imp.cleanImport(msg.data);
+        const data = importer().clean(msg.data);
         const items = data.replaceItems && msg.data?.exactItems !== false && Array.isArray(s.importPreview.items) ? s.importPreview.items : null;
         const snap = await foundry(F.actorSnapshot, { actorId: s.actorId });
         let r;
@@ -4695,18 +4727,15 @@ async function handle(from, msg) {
         statViews.delete(from);
         break;
       }
-      case "enemy-morale":
-      case "enemy-reaction": {
+      case "gm-roll": {
+        // One of the module's rolls for the GM (data/system.json "gmRolls", "creatureRolls").
         requireDm(from);
-        if (!msg.id) throw new Error("Select a creature first.");
-        const rule = msg.type === "enemy-morale" ? "morale" : "reaction";
-        const r = await withDice(F.runRule, { rule, sceneId: syncSceneId, id: String(msg.id) });
-        send({ to: from, type: "orders-done", notes: [r.text.replace(/\n/g, ", ")] });
-        break;
-      }
-      case "misery": {
-        requireDm(from);
-        const r = await withDice(F.runRule, { rule: "misery" });
+        const { gmRolls, creatureRolls } = systemMessage();
+        const rule = String(msg.rule || "");
+        const own = creatureRolls.some((r) => r.rule === rule);
+        if (!own && !gmRolls.some((r) => r.rule === rule)) throw new Error("There is no such rule for this game system.");
+        if (own && !msg.id) throw new Error("Select a creature first.");
+        const r = await withDice(F.runRule, own ? { rule, sceneId: syncSceneId, id: String(msg.id) } : { rule });
         send({ to: from, type: "orders-done", notes: [r.text.replace(/\n/g, ", ")] });
         break;
       }
