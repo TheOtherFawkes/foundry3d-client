@@ -147,7 +147,10 @@ func _open_list() -> void:
 		scene_box.add_child(_list)
 		_list.setup(dm)
 		_list.key = "travel"
-		_list.changed.connect(_take_list)
+		_list.often.connect(_take_list)
+		_list.changed.connect(func():  # something was taken out: the rows still show it
+			_take_list()
+			_fill_list())
 		_list.add.connect(_pick)
 	_list.show_group("Travel clutter: which, and how often", "Clutter list or object")
 	_fill_list()

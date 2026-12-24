@@ -53,6 +53,28 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await until(() => mike.see("m.load_state == '' and m.view.road.on() and m.view.road.strips.size() > 3"), "the player sees the road", 40);
   await gm.ask({ do: "m.panels.open_window('dm.world')" });
   await until(() => gm.see("m.dm.travel_ui.play_box.is_visible_in_tree()"), "the GM has the walk's controls");
+  // The clutter list and its window show every change at once.
+  const ui = "m.dm.travel_ui", rows = () => gm.see(`${ui}._list._items.get_root().get_children().map(func(r): return [r.get_text(0), r.get_text(1)])`);
+  const there = () => gm.see("m.view.travel['clutter'].map(func(e): return [e[0], e[1]])");
+  await gm.ask({ do: "m.dm._set_edit_mode(true)" });
+  await gm.ask({ do: `${ui}._clutter.pressed.emit()` });
+  const rowsAre = (n, text) => until(async () => (await rows()).length === n && (await there()).length === n, text, 3);
+  await rowsAre(1, "the clutter window shows the list");
+  for (const [kind, n] of [["bush", 2], ["fern", 3]]) {
+    await gm.ask({ do: `m.dm.set("prop_kind", "${kind}")` });
+    await gm.ask({ do: `${ui}._list.add.emit(${ui}._clutter)` });
+    await gm.ask({ do: `${ui}._menu.index_pressed.emit(0)` });
+    await rowsAre(n, "one more shows at once: " + kind);
+  }
+  await gm.ask({ do: `${ui}._list._on_often(${ui}._list._items, ${ui}._list._items.get_root().get_child(1), 7.0)` });
+  await until(async () => (await there())[1][1] === 7 && (await rows())[1][1] === "7", "How often counts at once", 3);
+  await wait(1000); // (quick changes are one undo step)
+  await gm.ask({ do: `${ui}._list._items.button_clicked.emit(${ui}._list._items.get_root().get_child(2), 3, 0, 1)` });
+  await rowsAre(2, "taking one out shows at once");
+  await gm.ask({ do: "m.dm.undo_step(false)" });
+  await rowsAre(3, "undo too");
+  await gm.ask({ do: `${ui}._list.hide()` });
+  await gm.ask({ do: "m.dm._set_edit_mode(false)" });
   // Somebody who has gone: their character stays with the party.
   const nora = await enter("p2", bot);
   await until(() => nora.see("m.joined and m.load_state == ''"), "another player is in", 40);
