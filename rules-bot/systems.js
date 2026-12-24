@@ -5,6 +5,7 @@
 const fs = require("fs");
 const path = require("path");
 
+const METRES = 1.5; // one grid square, as client/models.gd SQUARE
 const INTERFACE = 2; // goes up when a rules module written for an older bot would no longer work
 const SHIPPED = path.join(__dirname, "systems");
 const LOCAL = path.join(__dirname, "systems-local"); // the GM's own numbers: updates never touch them
@@ -65,7 +66,7 @@ async function start(page, id, extra) {
     const can = await page.evaluate(`(() => {
 const module = { exports: null };
 ${m.source}
-;globalThis.foundry3dRules = module.exports(${JSON.stringify(m.data)});
+;globalThis.foundry3dRules = module.exports(${JSON.stringify({ ...m.data, metresPerSquare: METRES })});
 return Object.keys(globalThis.foundry3dRules);
 })()`);
     console.log(`Rules module: ${m.title} (${can.join(", ")}).`);

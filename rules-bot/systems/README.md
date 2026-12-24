@@ -15,6 +15,7 @@ wherever it can. Everything players see is the 3D client's job.
   Foundry's globals (`game`, `CONFIG`, `Roll`, `ChatMessage` ...), but not
   Node's `require`.
 - `data/*.json`: numbers and lists. `data/rules.json` arrives as `data.rules`.
+  `data.metresPerSquare` comes from the game: distances are decided in squares, and people read metres.
 
 ## The GM's own numbers
 

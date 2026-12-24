@@ -1,12 +1,16 @@
 extends RefCounted
+
+const Models := preload("res://models.gd")
+
 # How far something reaches and whether a target is within it. The distances and
 # the words come from the game system's rules (rules-bot "range"): this only
 # measures, compares and draws. The rules decide again when it is really used.
+# They count in squares; what people read is in metres.
 #   range: {bands: [{to: squares, label, ok?, dr?}], sight, tooFar, blocked}, or empty = no limit
 
 
 # {ok, text} for a target at this distance (squares) with (los) or without a clear line.
-# Distances count to a tenth, as line() shows them: "1.0 squares" is within 1.
+# Distances count to a tenth of a square, and line() shows what counted.
 static func judge(reach, dist: float, los: bool) -> Dictionary:
 	var words := {"ok": true, "text": ""}
 	if reach is Dictionary and not (reach as Dictionary).is_empty():
@@ -32,9 +36,15 @@ static func farthest(reach) -> float:
 	return far
 
 
-# "Goblin: 3.2 squares. Too far (Sword)"
+# "Goblin: 4.8 m. Too far (Sword)": dist is in squares, shown in metres at the scene's scale.
 static func line(who: String, what: String, dist: float, verdict: Dictionary) -> String:
-	return "%s: %.1f squares" % [who, dist] + ("" if verdict["text"] == "" else ". %s" % verdict["text"]) + ("" if what == "" else " (%s)" % what)
+	return "%s: %s m" % [who, metres(roundf(dist * 10.0) / 10.0)] + ("" if verdict["text"] == "" else ". %s" % verdict["text"]) + ("" if what == "" else " (%s)" % what)
+
+
+# Squares as metres, without needless zeros: "1.5", "1.65", "12.3".
+static func metres(squares: float) -> String:
+	var m := squares * Models.SQUARE
+	return String.num(m, 2 if m < 9.995 else 1)
 
 
 static func color(verdict: Dictionary) -> Color:

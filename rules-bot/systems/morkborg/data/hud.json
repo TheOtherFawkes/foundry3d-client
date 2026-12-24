@@ -6,8 +6,8 @@
   },
   "words": {
     "omens": "Omens",
-    "reach": "{name}, reach {squares} {unit}",
-    "range": "{name}, range {squares} {unit}",
+    "reach": "{name}, reach {metres} m",
+    "range": "{name}, range {metres} m",
     "square": "square",
     "squares": "squares",
     "torch": "Torch, lit",
