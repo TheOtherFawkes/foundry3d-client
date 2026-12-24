@@ -165,7 +165,7 @@ func _process(_delta: float) -> void:
 	if key == _key and not (dm.tool == "terrain" and dm.painting != 0):
 		return
 	_key = key
-	if dm.smoother.mask.picking():
+	if dm.picking_mask() != null:
 		_hide()  # the clicks choose textures now
 		return
 	var what := {}

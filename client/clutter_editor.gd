@@ -9,6 +9,7 @@ const AR := preload("res://asset_roles.gd")
 const AssetBrowser := preload("res://asset_browser.gd")
 const GameWindow := preload("res://game_window.gd")
 const Models := preload("res://models.gd")
+const PaintMask := preload("res://paint_mask.gd")
 const Props := preload("res://props.gd")
 const SceneView := preload("res://scene_view.gd")
 
@@ -82,6 +83,7 @@ var _light := {}               # place in a light (asset_roles.gd) -> its SpinBo
 var _any: LineEdit
 var _none: LineEdit
 var _items: Tree
+var _grounds: PaintMask        # on which ground a list's objects stand
 var _count: Label
 var _browser
 var _add_picked: Button
@@ -295,6 +297,13 @@ func _build_list(mid: Control) -> void:
 	_any = _parts_box(row, "any", tip)
 	_label(row, "but not")
 	_none = _parts_box(row, "none", "Leaves out names with one of these in them.")
+	_grounds = PaintMask.new()
+	_list_box.add_child(_grounds)
+	_grounds.setup(dm, ["Ground", ["Any", "Only chosen textures", "Never chosen textures"],
+			"On which ground the Generator and Scatter put the objects of this list.\nOnly chosen textures: just there, such as trees only on grass.\nNever chosen textures: everywhere but there."])
+	_grounds.edited.connect(func():
+		AR.set_grounds(_id, _grounds.mask())
+		_after(false))
 	_items = _tree(_list_box, "Object")
 	_items.set_drag_forwarding(Callable(), func(_at, d): return d is Dictionary and (d.has("tag_items") or d.has("tag")), func(_at, d):
 		if d.has("tag"):
@@ -575,6 +584,8 @@ func _kind_name(kind: String) -> String:
 
 func _fill_list() -> void:
 	var r := AR.role(_id)
+	if _grounds.mask() != r.get("on", {}):
+		_grounds.use(r.get("on", {}))
 	for c in _tags_row.get_children():
 		_tags_row.remove_child(c)
 		c.queue_free()
