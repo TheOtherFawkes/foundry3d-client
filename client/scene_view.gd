@@ -445,6 +445,8 @@ func to_data() -> Dictionary:
 			rp[-1]["h"] = 1  # walkable only (a model shows the steps)
 		if int(v.get("g", 0)) > 0:
 			rp[-1]["g"] = int(v["g"])
+		if float(v.get("se", 0.0)) > 0.0:
+			rp[-1]["se"] = snappedf(v["se"], 0.001)  # how far the floor climbs up on them (soft_joins.gd)
 	var rf := []
 	for v in roofs.values():
 		var i: int = pal.call(v["spec"])
@@ -687,6 +689,8 @@ func _load_shapes(data: Dictionary, spec_at: Callable, sliced := false, ground :
 				ramps[-1]["h"] = true
 			if ramps.size() > before and _is_num(v.get("g")) and int(v["g"]) > 0:
 				ramps[-1]["g"] = int(v["g"])
+			if ramps.size() > before and _is_num(v.get("se")) and float(v["se"]) > 0.0:
+				ramps[-1]["se"] = float(v["se"])
 	if ground:
 		_replace_terrain(_read_terrain(data.get("terrain")))
 
@@ -3728,6 +3732,7 @@ func _kit_door(db: Dictionary, info: Dictionary, a: Vector2, b: Vector2, dir: Ve
 	var side := Vector2(-dir.y, dir.x)
 	hinge.set_meta("closed", closed)
 	hinge.set_meta("swing", -PI / 2.0 if (db["front"] as Vector2).dot(side) > 0.0 else PI / 2.0)
+	hinge.set_meta("leaf", {"a": a, "b": b, "y": _build_y, "h": leaf_h, "front": db["front"], "spec": {}, "hidden": info["k"] == "hidden"})  # (soft_joins.gd)
 	if info["k"] == "hidden":
 		var sgn := 1.0 if out.dot(side) > 0.0 else -1.0  # the hinge's +z is `side`
 		var hx := width / Models.KIT_W
@@ -3809,6 +3814,7 @@ func _build_door(db: Dictionary) -> void:
 	# Swings into the room (towards the front): local +z is `side`.
 	hinge.set_meta("closed", closed)
 	hinge.set_meta("swing", -PI / 2.0 if (db["front"] as Vector2).dot(side) > 0.0 else PI / 2.0)
+	hinge.set_meta("leaf", {"a": a, "b": b, "y": _build_y, "h": leaf_h, "front": db["front"], "spec": db["spec"], "hidden": info["k"] == "hidden"})
 	var leaf := MeshInstance3D.new()
 	var box := BoxMesh.new()
 	box.size = Vector3(width - 0.04, leaf_h - 0.02, WALL_THICK * (1.0 if info["k"] == "hidden" else 0.6))
@@ -4197,6 +4203,15 @@ func set_prop_soft(id: int, w: float) -> void:
 			soft_props[id] = true
 		else:
 			soft_props.erase(id)
+
+
+# The same for stairs and ramps.
+func set_ramp_soft(i: int, w: float) -> void:
+	if float(ramps[i].get("se", 0.0)) != maxf(w, 0.0):
+		ramps[i].erase("se")
+		if w > 0.0:
+			ramps[i]["se"] = w
+		request_rebuild()
 
 
 # The same from an object's entry in the scene data.
