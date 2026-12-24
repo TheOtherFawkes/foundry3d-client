@@ -145,6 +145,7 @@ func _event(at: Vector2, on, down: bool, o: Dictionary) -> void:
 	mouse_at = at
 	e.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
 	e.ctrl_pressed = o.get("ctrl", false)
+	e.shift_pressed = o.get("shift", false)
 	e.position = at
 	e.global_position = at
 	get_viewport().push_input(e, true)
