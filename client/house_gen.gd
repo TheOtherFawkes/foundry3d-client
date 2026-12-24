@@ -34,6 +34,9 @@ const PARAMS := {
 	"chimneys": [0.8, 0.0, 1.0, 0.05],
 	"windows": [0.6, 0.0, 1.0, 0.05],    # share of the wall sections that have one
 	"stone": [0.5, 0.0, 1.0, 0.05],      # stone ground floors under timbered storeys
+	"plaza": [12.0, 4.0, 60.0, 0.5],     # town: metres across the square
+	"yard": [2.0, 0.0, 20.0, 0.5],       # town: metres at most from the street to a house
+	"towers": [1, 0, 6, 1],              # town: how many of the houses are towers
 	"vines": [0.25, 0.0, 1.0, 0.05],     # share of the wall sections with greenery
 }
 
@@ -78,6 +81,12 @@ static func plan(o: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
 	p["balcony"] = p["n"] > 1 and p["jut"] != "front" and not (p["front"] == "side" and p["jut"] == "sides") and rng.randf() < o["balconies"]
 	p["chimney"] = rng.randf() < o["chimneys"]
 	return p
+
+
+# A tower: square, one storey higher than the houses, under a pointed roof.
+static func tower(o: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
+	return {"n": maxi(maxi(o["floors_min"], o["floors_max"]) + 1, 3), "k": 1.0, "w": 6, "l": 6, "front": "gable", "door": 0.0, "wing": {}, "jut": "",
+			"seed": rng.randi(), "balcony": false, "chimney": false, "tower": true}
 
 
 static func _nearest(list: Array, v: float, least: int) -> int:
@@ -221,7 +230,7 @@ static func build(scene: Dictionary, o: Dictionary, p: Dictionary, at: Vector2, 
 	var rng := s.rng
 	var n: int = p["n"]
 	var wing: bool = not p["wing"].is_empty()
-	var styles := _styles(looks["st"], n, o, rng)
+	var styles := _styles(looks["st"], n, o, rng, p.has("tower"))
 	var count := 0
 	var flight := _flight(p)     # where the stairs are along z: [from, to] and the way the first one goes
 	var stair_side: int = -int(p["wing"]["s"]) if wing else (-1 if p["front"] == "side" or rng.randf() < 0.5 else 1)
@@ -263,6 +272,7 @@ static func build(scene: Dictionary, o: Dictionary, p: Dictionary, at: Vector2, 
 			keep.append(box)
 			holes.append(box)
 			stops.append(a - Vector2(0, way) * LANDING * 0.6)
+		stops.append(r.get_center())  # the middle of a storey can always be walked to
 		# Doors and the walls inside.
 		var doors: Array = []
 		var outer: Array = []      # doors in the outside walls: no window beside them
@@ -335,12 +345,19 @@ static func _on_rim(r: Rect2, q: Vector2) -> bool:
 
 
 # The walls' style on each storey: a kit's timbered plaster often stands on stone.
-static func _styles(st: String, n: int, o: Dictionary, rng: RandomNumberGenerator) -> Array:
+static func _styles(st: String, n: int, o: Dictionary, rng: RandomNumberGenerator, tower: bool) -> Array:
 	var out := []
 	out.resize(n)
 	out.fill(st)
 	var v := Models.kit_values(st)
 	if v.is_empty():
+		return out
+	if tower:  # stone all the way up
+		var low := v.duplicate()
+		low["face"] = "uneven"
+		low["lumber"] = "none"
+		low["corner"] = "stone"
+		out.fill(Models.kit_code(low))
 		return out
 	if n > 1 and rng.randf() < o["stone"] and v["face"] == "plaster":
 		var low := v.duplicate()
@@ -424,6 +441,8 @@ static func _partitions(p: Dictionary, r: Rect2, n: int, k: int, flight: Array, 
 	out.append(z)
 	if z - from > 2.0 * least + 0.6 and rng.randf() < 0.7:
 		out.push_front(snappedf(lerpf(from, z, rng.randf_range(0.42, 0.58)), 0.05))
+	var mid := r.get_center().y
+	out = out.map(func(q): return snappedf(mid - 0.45, 0.05) if absf(q - mid) < 0.45 else q)
 	return out.filter(func(q): return not doors.any(func(d): return absf(d.y - q) < 0.8 and absf(absf(d.x) - r.size.x / 2.0) < 0.3))
 
 
@@ -600,6 +619,13 @@ static func _roof(s: Site, p: Dictionary, styles: Array, rng: RandomNumberGenera
 	var top := _main(p, n - 1)
 	var w := roundi(top.size.x / (U * s.k))
 	var up := -ROOF_SINK
+	if p.has("tower"):
+		var kind := KIT + "Roof_Tower_RoundTiles.gltf"
+		var info := Models._load(kind)
+		if not info.is_empty():
+			var size := snappedf(w / 4.0 * s.k, 0.01)
+			s.prop(kind, top.get_center(), n, 0.0, up * U - (info["offset"] as Vector3).y * size, size, 0, s.roof_group)
+		return
 	_gable(s, n, w, p["l"], top.get_center(), 0.0, top.size.y / 2.0, up)
 	if not p["wing"].is_empty():
 		var g := _wing(p)

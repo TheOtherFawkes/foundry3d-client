@@ -4854,7 +4854,7 @@ func set_prop_block(id: int, on: bool) -> void:
 var _stones := {}              # id -> its entry in props, for the ones made of dripstone
 var _stone_walls := {}         # cell -> wall parts with a texture of their own near it
 var _stone_walls_gen := -1     # _build_gen they were collected for
-var hide_hanging := false      # the GM in Play mode with roofs off: stalactites go with the roofs
+var hide_hanging := false      # the GM in Play mode with roofs off: stalactites go with the roofs (tiled ones always do)
 const STONE_CELL := 4.0
 const STONE_SIGHT := 0.2       # half a width (squares) from which one hides what is behind it
 
@@ -4869,12 +4869,13 @@ func _stone_box(o: Dictionary) -> Array:
 
 
 func _prop_shown(o: Dictionary) -> bool:
-	return _shown(float(o["y"])) and (roofs_visible or not hide_hanging or o["kind"] != "stalactite_gen")
+	return _shown(float(o["y"])) and (roofs_visible or not (Models.is_roof(o["kind"]) or hide_hanging and o["kind"] == "stalactite_gen"))
 
 
 func _show_hanging() -> void:
-	for o in _stones.values():
-		(o["node"] as Node3D).visible = _prop_shown(o)
+	for o in props.values():
+		if Models.is_roof(o["kind"]) or o["kind"] == "stalactite_gen":
+			(o["node"] as Node3D).visible = _prop_shown(o)
 
 
 # The look of a dripstone nobody gave one: that of the cave wall it belongs to, the

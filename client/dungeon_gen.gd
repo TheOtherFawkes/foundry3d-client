@@ -38,7 +38,7 @@ const PARAMS := {
 	"rooms": [10, 1, 60, 1],
 	"size": [6.0, 3.0, 20.0, 0.5],
 	"vary": [0.3, 0.0, 1.0, 0.05],
-	"height": [3.0, 1.5, 8.0, 0.25],
+	"height": [3.0, 1.5, 8.0, 0.05],
 	"hall_len": [4.0, 0.0, 20.0, 0.5],
 	"hall_w": [2.0, 1.0, 5.0, 0.5],
 	"levels": [1, 1, 4, 1],
@@ -59,11 +59,11 @@ const STYLES := ["plain", "arch", "framed", "battlement", "pillars"]
 # their defaults. Each house draws its own from a group. "" for face and base (the
 # textures of kit walls) = the kit's own look, "theme" as a style = the theme's walls.
 const GROUPS := {"floor": "stone", "wall": "stone", "face": "", "base": "", "style": "plain", "ground": "grass", "path": "dirt"}
-# How several textures of one of them lie on the ground: [way, metres across a patch]. "even" = small
-# patches all over, "clumped" = large ones; "rooms" (floors only) = one texture for each room.
 # What houses look like: "simple" = one storey with a flat roof, "village" = house_gen.gd. Settings
 # that don't say are older ones: they go on making what they made.
 const HOUSES := ["simple", "village"]
+# How several textures of one of them lie on the ground: [way, metres across a patch]. "even" = small
+# patches all over, "clumped" = large ones; "rooms" (floors only) = one texture for each room.
 const MIXES := {"floor": ["rooms", 3.0], "ground": ["clumped", 12.0], "path": ["clumped", 12.0]}
 const PATCH := {"rooms": 3.0, "even": 3.0, "clumped": 12.0}  # metres to start with
 const PATCH_MIN := 0.5
@@ -84,9 +84,9 @@ const PRESETS := {
 	"Cavern (no tunnels)": {"kind": "cave", "rooms": 12, "size": 9.0, "vary": 0.7, "height": 4.0, "hall_len": 0.0, "hall_w": 2.5, "levels": 1,
 		"clutter": 0.4, "round": 1.0, "rough": 0.7, "doors": 0.0, "roofs": true,
 		"floor": "mud", "wall": "rock", "theme": "cave"},
-	"Town": {"kind": "town", "rooms": 12, "size": 6.0, "vary": 0.4, "height": 2.1, "hall_len": 5.0, "hall_w": 2.0, "levels": 1,
-		"clutter": 0.5, "round": 0.0, "rough": 0.0, "doors": 0.9, "roofs": true,
-		"floor": "planks", "wall": "plaster", "theme": "village", "style": "theme", "ground": "grass", "path": "dirt", "houses": "village"},
+	"Town": {"kind": "town", "rooms": 12, "size": 6.0, "vary": 0.4, "height": 2.1, "hall_len": 2.0, "hall_w": 2.0, "levels": 1,
+		"clutter": 0.6, "round": 0.0, "rough": 0.0, "doors": 0.9, "roofs": true, "hills": 3.0, "hill_size": 45.0, "soft": 0.25,
+		"floor": "planks", "wall": "plaster", "theme": "village", "style": "theme", "ground": "grass", "path": "cobble", "houses": "village"},
 	"One building": {"kind": "building", "rooms": 2, "size": 6.0, "vary": 0.4, "height": 2.1, "hall_len": 5.0, "hall_w": 2.0, "levels": 1,
 		"clutter": 0.5, "round": 0.0, "rough": 0.0, "doors": 0.9, "roofs": true,
 		"floor": "planks", "wall": "plaster", "theme": "village", "style": "theme", "houses": "village"},
@@ -295,7 +295,7 @@ static func _generate(o: Dictionary) -> Dictionary:
 	if o["kind"] == "cave":
 		return _gen_cave(o)
 	if o["kind"] == "town":
-		return _gen_town(o)
+		return load("res://village_gen.gd").make(o) if o["houses"] == "village" else _gen_town(o)
 	if o["kind"] == "building":
 		return _gen_building(o)
 	var rng := RandomNumberGenerator.new()

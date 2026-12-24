@@ -83,6 +83,7 @@ const ROLES := {
 	"rug": {"any": ["rug"], "none": [], "fallback": "rug"},
 	"cauldron": {"any": ["cauldron"], "none": [], "fallback": "brazier"},
 	"sacks": {"any": ["bag", "farmcrate"], "none": ["bagel"], "fallback": "crate"},
+	"bookcase": {"any": ["bookcase"], "none": [], "fallback": "bookshelf"},
 	"rack": {"any": ["weaponstand", "anvil_log", "barrel_holder"], "none": [], "fallback": ""},
 	# Crypts, ruins
 	"coffin": {"any": ["coffin"], "none": [], "fallback": "coffin"},
@@ -170,8 +171,8 @@ const THEMES := {
 			["kit:redbrick.stone.none.on.round.wood.8.thinround.mixed.stone.on", 1]],
 		"inside": [["table", 1], ["chair", 2], ["bed", 1], ["chest", 1], ["cupboard", 1], ["barrel", 1], ["crate", 1],
 			["bookshelf", 1], ["rug", 1], ["candles", 1], ["stool", 1]],
-		"living": [["table", 1], ["cupboard", 1], ["cauldron", 1], ["bookshelf", 1], ["bench", 1], ["barrel", 1], ["rug", 1], ["chest", 1], ["stool", 1]],
-		"bedroom": [["bed", 1], ["nightstand", 1], ["chest", 1], ["cupboard", 1], ["rug", 1], ["bookshelf", 1], ["stool", 1]],
+		"living": [["table", 1], ["cupboard", 1], ["cauldron", 1], ["bookcase", 1], ["bench", 1], ["barrel", 1], ["rug", 1], ["chest", 1], ["stool", 1]],
+		"bedroom": [["bed", 1], ["nightstand", 1], ["chest", 1], ["cupboard", 1], ["rug", 1], ["bookcase", 1], ["stool", 1]],
 		"storeroom": [["barrel", 3], ["crate", 3], ["workbench", 1], ["sacks", 3], ["cupboard", 1], ["rack", 1]]},
 }
 

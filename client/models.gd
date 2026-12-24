@@ -129,6 +129,11 @@ static func is_import(kind) -> bool:
 	return kind is String and kind.length() == 22 and kind.begins_with("model:") and kind.substr(6).is_valid_hex_number()
 
 
+# Is it a part of a house's roof (kit roofs and gables, chimneys)? Goes with "Show roofs".
+static func is_roof(kind: String) -> bool:
+	return kind.begins_with(KIT_DIR) and (kind.substr(KIT_DIR.length()).begins_with("Roof_") or kind.substr(KIT_DIR.length()).begins_with("Prop_Chimney"))
+
+
 # True for a well-formed model kind ("asset:<library>/<path>").
 static func is_kind(kind) -> bool:
 	if not kind is String or not kind.begins_with(PREFIX) or kind.contains(".."):
