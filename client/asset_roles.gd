@@ -27,6 +27,7 @@ extends RefCounted
 const Models := preload("res://models.gd")
 const Props := preload("res://props.gd")
 const AssetTags := preload("res://asset_tags.gd")
+const PaintMask := preload("res://paint_mask.gd")
 const USER_FILE := "user://generator_themes.json"
 
 # Where things go: in dungeon rooms, houses, cave chambers (these two: the same as
@@ -402,6 +403,26 @@ static func pick_wall(entries: Array, rng: RandomNumberGenerator) -> String:
 	return out
 
 
+# Which of the entries: a list's id or "kind:<object>", or "".
+static func pick_entry(entries: Array, rng: RandomNumberGenerator) -> String:
+	return _pick_entry(entries, rng, func(x): return not resolve(str(x[0])).is_empty())
+
+
+# A list can be for some grounds only ("on", a mask as in paint_mask.gd).
+static func has_grounds(id: String) -> bool:
+	return has_role(id) and not (role(id).get("on", {}) as Dictionary).is_empty()
+
+
+# May what is in this list (or a single object) stand on this texture?
+static func fits(id: String, texture: String) -> bool:
+	return not has_grounds(id) or PaintMask.allows(role(id)["on"], texture)
+
+
+static func set_grounds(id: String, mask: Dictionary) -> void:
+	_own("roles", id)["on"] = mask.duplicate(true)
+	_touch()
+
+
 static func _pick_entry(entries: Array, rng: RandomNumberGenerator, usable: Callable) -> String:
 	var can := entries.filter(func(e): return _weight(e) > 0.0 and usable.call(e))
 	var total := 0.0
@@ -693,8 +714,14 @@ static func clean_role(d: Dictionary) -> Dictionary:
 				w[str(k)] = float(d["w"][k])
 	return {"label": str(d.get("label", "")), "tags": _strs(d.get("tags")),
 		"any": _strs(d.get("any")), "none": _strs(d.get("none")), "sources": _strs(d.get("sources")),
-		"kinds": _strs(d.get("kinds")), "off": _strs(d.get("off")), "w": w,
+		"kinds": _strs(d.get("kinds")), "off": _strs(d.get("off")), "w": w, "on": _grounds(d.get("on")),
 		"fallback": str(d["fallback"]) if d.get("fallback") is String else ""}
+
+
+static func _grounds(v) -> Dictionary:
+	if not v is Dictionary or not _num(v.get("m")) or not int(v["m"]) in [1, 2]:
+		return {}
+	return {"m": int(v["m"]), "t": _strs(v.get("t"))}
 
 
 static func clean_theme(d: Dictionary) -> Dictionary:

@@ -337,6 +337,7 @@ var _bounds_cache := {}        # kind -> its unscaled mesh bounds (AABB)
 var ceil_lines: MeshInstance3D # faint outline of the hidden ceiling an object hangs from
 var floor_mode_list: OptionButton  # Floor tool: brush, fill a walled area, fill a box
 var ground_tools               # dm_ground.gd: the ground brush, erasing, shaping the terrain
+var masks: Array = []          # every paint_mask.gd there is
 var smoother                   # dm_smooth.gd: soft edges, and the mask
 var paint_row: HFlowContainer  # Selection: puts the Surfaces texture on what is picked
 var paint_button: Button
@@ -3245,8 +3246,7 @@ func _use_tool(id: String) -> void:
 		tool_buttons[id].button_pressed = true
 	painting = 0
 	effect_placed = false
-	if smoother != null and smoother.mask != null:
-		smoother.mask.stop_picking()
+	stop_picking()
 	match id:
 		"paint":
 			library.set_current(paint_look.id, "texture")
@@ -3870,8 +3870,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		# Select, then Select deselects (above).
 		if tool == "select":
 			return
-		if smoother.mask.picking():
-			smoother.mask.stop_picking()
+		if picking_mask() != null:
+			stop_picking()
 		else:
 			_set_tool("select")
 		get_viewport().set_input_as_handled()
@@ -3893,10 +3893,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif not edit_mode and _gm_input(event):
 		get_viewport().set_input_as_handled()
-	elif event is InputEventMouseButton and edit_mode and event.button_index == MOUSE_BUTTON_LEFT and smoother.mask.picking():
+	elif event is InputEventMouseButton and edit_mode and event.button_index == MOUSE_BUTTON_LEFT and picking_mask() != null:
 		if event.pressed:
 			var on = _surface_point(event.position)
-			smoother.mask.pick(_paint_target(event.position, on).get("spec") if on != null else null)
+			picking_mask().pick(_paint_target(event.position, on).get("spec") if on != null else null)
 	elif event is InputEventMouseButton and edit_mode:
 		if event.button_index == MOUSE_BUTTON_LEFT or event.button_index == MOUSE_BUTTON_RIGHT:
 			if event.pressed:
@@ -6763,6 +6763,19 @@ func _popup_look(b: Control) -> void:
 	look_popup.position = look_popup.position.clamp(Vector2i.ZERO, (room - look_popup.size).max(Vector2i.ZERO))
 
 
+# The mask (paint_mask.gd) that textures are being picked for on the map, or null.
+func picking_mask():
+	for m in masks:
+		if m.picking():
+			return m
+	return null
+
+
+func stop_picking() -> void:
+	for m in masks:
+		m.stop_picking()
+
+
 # A texture's small picture, or null while it isn't ready (_on_tex_icon follows).
 # The host's own files are only fetched when they are used, not for the list.
 func _tex_icon(id: String) -> Texture2D:
@@ -6774,7 +6787,8 @@ func _tex_icon(id: String) -> Texture2D:
 func _on_tex_icon(id: String) -> void:
 	library.icon_ready(id)
 	stickers_ui.icon_ready(id)
-	smoother.mask.icon_loaded(id)
+	for m in masks:
+		m.icon_loaded(id)
 	if generator != null:
 		generator.show_textures(id)
 	paint_look.icon_ready(id)
