@@ -458,6 +458,8 @@ func _process(_delta: float) -> void:
 		var room := Vector2(vp.x * _share(id, vp), (vp.y - top - bottom) * (0.92 if WIDE.has(id) else 0.7))
 		var need: Vector2 = f["holder"].get_combined_minimum_size() + Vector2(14, 4)
 		var least: Vector2 = f["frame"].get_combined_minimum_size()  # the title
+		if WIDE.has(id):
+			room.y -= least.y  # with its title still between the bars where _float_new puts it
 		var mine: Dictionary = f["entry"]
 		var full := Vector2(vp.x - bars["left"], vp.y - top - bottom)
 		var to := Vector2(float(mine.get("w", maxf(minf(maxf(need.x, WINDOW_WIDTH), room.x), least.x))), float(mine.get("h", least.y + minf(need.y, room.y)))).min(full).max(least)
@@ -1238,7 +1240,7 @@ func _put_away(id: String) -> void:
 func _float_new(id: String) -> void:
 	var vp := get_viewport().get_visible_rect().size
 	var k := _float_list().size() % 6
-	var at := Vector2(vp.x * (0.5 - _share(id, vp) * 0.5), vp.y * 0.08) if WIDE.has(id) else Vector2(vp.x * 0.4, vp.y * 0.2) + Vector2(30, 30) * k
+	var at := Vector2(vp.x * (0.5 - _share(id, vp) * 0.5), lerpf(margins["top"], vp.y - margins["bottom"], 0.04)) if WIDE.has(id) else Vector2(vp.x * 0.4, vp.y * 0.2) + Vector2(30, 30) * k
 	_float_list().append({"id": id, "x": at.x, "y": at.y})
 
 

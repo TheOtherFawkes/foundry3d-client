@@ -15,15 +15,6 @@ Character editor | Button | Reset view | Play, Change look...
 Character editor | Button | Save as default for this kind | Play, Change look...
 Character editor | Button | Save | Play, Change look...
 Character editor | CheckBox | As default: also change the ones already placed | Play, Change look...
-Combat | Button | Hide from players | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
-Combat | Button | In | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
-Combat | Button | Initiative: party d6 | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
-Combat | Button | Misery check | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
-Combat | Button | Next turn (N) | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
-Combat | Button | Out | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
-Combat | Button | Start turn-based (T) | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
-Combat | Button | Undo the attack | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
-Combat | CheckBox | Players see new rolls | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
 Chat and dice | Button | Roll on this table | Chat and dice with roll tables
 Chat and dice | Button | Roll tables | Scene, window Chat and dice; Play, window Chat and dice; Chat and dice with roll tables
 Chat and dice | Button | Roll | Scene, window Chat and dice; Play, window Chat and dice; Chat and dice with roll tables
@@ -40,15 +31,15 @@ Chat and dice | LineEdit | Enter sends it. Foundry's commands work too: /w Name 
 Chat and dice | LineEdit | Shows the tables with these words in their name or folder. E | Chat and dice with roll tables
 Chat and dice | OptionButton | Who reads what you write: everyone, or only the one you pick | Scene, window Chat and dice; Play, window Chat and dice; Chat and dice with roll tables
 Chat and dice | OptionButton | Who sees the rolls you make here. | Scene, window Chat and dice; Play, window Chat and dice; Chat and dice with roll tables
-Combat | Button | Hide from players | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
+Combat | Button | Hide from players | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
 Combat | Button | In | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
-Combat | Button | Initiative: party d6 | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
-Combat | Button | Misery check | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
-Combat | Button | Next turn (N) | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
-Combat | Button | Out | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
-Combat | Button | Start turn-based (T) | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
-Combat | Button | Undo the attack | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
-Combat | CheckBox | Players see new rolls | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
+Combat | Button | Initiative: party d6 | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
+Combat | Button | Misery check | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
+Combat | Button | Next turn (N) | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
+Combat | Button | Out | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
+Combat | Button | Start turn-based (T) | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
+Combat | Button | Undo the attack | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
+Combat | CheckBox | Players see new rolls | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
 Day and night | Button | Usual light | World > Day and night curves...
 Day and night | Button | Usual sky | World > Day and night curves...
 Generator | Button | Delete | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; World with lighting
@@ -130,7 +121,8 @@ Library | LineEdit | Part of the name; Enter searches. | Play, tool Select; Play
 Library | OptionButton | How the list is grouped: by your tags, or by the pack the fi | (often)
 Library | OptionButton | Where to look. Built-in: the creature kinds that come with t | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Library
 Library | Tree | Click one to use it. | (often)
-Music | Button | AMBIENCE | Scene, window Music; Play, window Music
+Log-in picture | Button | From my computer... | File > Log-in picture...
+Log-in picture | Button | Picture: the usual one | File > Log-in picture...
 Looks of its kind | Button | 3D model | Play, Looks of its kind...
 Looks of its kind | Button | Add the picked creature's look | Play, Looks of its kind...
 Looks of its kind | Button | Add to the list | Play, Looks of its kind...
@@ -143,9 +135,7 @@ Looks of its kind | OptionButton | New ones look like | Play, Looks of its kind.
 Looks of its kind | SpinBox | 100% | Play, Looks of its kind...
 Looks of its kind | SpinBox | 3D model: Mage | Play, Looks of its kind...
 Looks of its kind | SpinBox | How tall: 50 = normal, 1 = half, 100 = double. New ones that | Play, Looks of its kind...
-Log-in picture | Button | From my computer... | File > Log-in picture...
-Log-in picture | Button | Picture: the usual one | File > Log-in picture...
-Music | Button | Add files... | Scene, window Music; Play, window Music
+Music | Button | AMBIENCE | Scene, window Music; Play, window Music
 Music | Button | Add picked playlist to it | Scene, window Music; Play, window Music
 Music | Button | Add picked playlist | Scene, window Music
 Music | Button | Add picked tracks to it | Scene, window Music; Play, window Music
