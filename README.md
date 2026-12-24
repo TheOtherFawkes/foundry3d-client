@@ -86,7 +86,7 @@ Pick an object with **Select** and give it a name in the Selection window. Scrip
 ## Doors, wall pieces and levels (DM)
 
 - **Door:** the **Doors / Windows** tool: pick Door type (Doorway, Door, Hidden door), tick Locked, give it a Name for scripts, then click a wall. To change or open a door, click it: the Selection window has its settings and **Open / close it now**. Players press **E** near a door; locked ones say "It's locked." Hidden doors look like wall and show no hint.
-- **Wall sections:** pick one with Select (Shift adds). Selection sets its type (window, glass, force field, phantom = walk-through, invisible, opening) and what each side looks like. With the **Surfaces** tool, click a wall face.
+- **Wall sections:** pick one with Select (Shift adds). Selection sets its type (window, glass, force field, phantom = walk-through, invisible, opening), whether light, sound and sight get through, and what each side looks like. Sight = targeting and attacks; walking stays as the type says. With the **Surfaces** tool, click a wall face.
 - **Level:** the number on the bottom line. New rooms, walls, doors and objects go on this level; "Hide above" lets you look inside. **Stairs:** drag from bottom to top, set Width, "Stairs rise by" and Body: **Filled** is solid down to the floor, **Floating** is only the steps or the slope and what carries them, and characters can walk under it where there is room. Selection changes the Body of stairs that are there. Open the upper room's wall where the stairs arrive (a doorway or an opening).
 
 ## Foundry content (DM)

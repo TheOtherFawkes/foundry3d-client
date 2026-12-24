@@ -1138,7 +1138,8 @@ func _spot_beside() -> Vector3:
 	for i in 8:
 		var p := token.position + Vector3(0, 0, -1).rotated(Vector3.UP, token.rotation.y + PI / 2.0 + i * PI / 4.0)
 		p.y = view.ground_at(Vector2(p.x, p.z), token.position.y)
-		if absf(p.y - token.position.y) < 0.5 and view.can_stand(p, BODY_RADIUS) and not view.blocks_line(token.position, p):
+		if absf(p.y - token.position.y) < 0.5 and view.can_stand(p, BODY_RADIUS) \
+				and view.slide_move(token.position, p - token.position, BODY_RADIUS).distance_to(p) < 0.3:
 			return p
 	return token.position
 

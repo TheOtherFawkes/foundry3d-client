@@ -80,7 +80,7 @@ var marks: MeshInstance3D       # outlines of the selection
 var box_marks: MultiMeshInstance3D  # ... of the objects in it: one cube of lines, fitted to each
 var _syncing := false           # filling the controls from the selection
 var piece_type: OptionButton    # item metadata = wall type id
-var pass_opts := {}             # "lb"/"sb" -> OptionButton: light / sound through this wall piece
+var pass_opts := {}             # "lb"/"sb"/"vb" -> OptionButton: light / sound / sight through this wall piece
 var door_kind: OptionButton     # item metadata = kind id
 var door_lock: CheckBox
 var door_name: LineEdit
@@ -382,13 +382,15 @@ func _build_picked(box: VBoxContainer) -> void:
 		if not _syncing and not edges.is_empty():
 			view.set_piece_type(edges, str(piece_type.get_item_metadata(i))))
 	prow.add_child(piece_type)
-	for k in [["lb", "Light"], ["sb", "Sound"]]:
+	for k in [["lb", "Light", "Whether light gets through. As its type: through windows, glass, force fields, openings and invisible walls."],
+			["sb", "Sound", "Whether sound gets through. As its type: through windows, force fields, phantom walls, openings and invisible walls."],
+			["vb", "Sight", "Whether targeting and attacks get through. As its type: through windows, phantom walls, openings and invisible walls.\nWalking stays as the type says."]]:
 		var passrow := _row(type_box, k[1])
 		var o := OptionButton.new()
 		o.focus_mode = Control.FOCUS_NONE
 		for t in ["As its type", "Passes", "Blocked"]:
 			o.add_item(t)
-		o.tooltip_text = "As its type: windows, glass, openings and invisible walls let light through; phantom walls, openings,\nwindows, force fields and invisible walls let sound through."
+		o.tooltip_text = k[2]
 		var key: String = k[0]
 		o.item_selected.connect(func(i: int):
 			var edges := _style_edges()
@@ -408,7 +410,7 @@ func _build_picked(box: VBoxContainer) -> void:
 		dm.undo_mark("Back to plain wall")
 		view.reset_pieces(_style_edges())
 		_sync_piece()
-		dm.undo_commit()).tooltip_text = "Takes the section type, light, sound and painted sides off the picked wall sections."
+		dm.undo_commit()).tooltip_text = "Takes the section type, light, sound, sight and painted sides off the picked wall sections."
 
 
 # The World panel: sky, time of day, lighting, weather and fog. In Play mode only the weather, as it is now.

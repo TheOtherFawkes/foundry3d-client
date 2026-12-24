@@ -123,6 +123,7 @@ func _scene_selections() -> void:
 		picks["two walls"] = [{"t": "line", "i": 0}, {"t": "line", "i": 1}]
 	if not edge.is_empty():
 		picks["wall section"] = [dm.builder._seg_entry(view.wall_parts[0])]
+		picks["two wall sections"] = [dm.builder._seg_entry(view.wall_parts[0]), dm.builder._seg_entry(view.wall_parts[1])]
 	if not view.doors.is_empty():
 		picks["door"] = [{"t": "door", "i": 0}]
 	for what in picks:
