@@ -1053,17 +1053,19 @@ function cleanScene(scene) {
       const tall = num(o[17]) && o[17] > 0 ? Math.max(0.001, Math.round(o[17] * 1000) / 1000) : 1;
       const far = o[18] ? 1 : 0; // always visible: the players' draw distance doesn't hide it
       const fog = far && num(o[19]) ? Math.min(1, Math.max(0, Math.round(o[19] * 1000) / 1000)) : 0; // ... and how much fog lies on it, near or far
-      const link = uid > 0 || mnt !== "" || tall !== 1 || far === 1;
+      const soft = num(o[20]) && o[20] > 0 ? Math.round(o[20] * 1000) / 1000 : 0; // how wide the ground fades up on it (client soft_joins.gd)
+      const link = uid > 0 || mnt !== "" || tall !== 1 || far === 1 || soft > 0;
       if (oy !== 0 || name || blk >= 0 || hh || tilt || link) out.push(oy);
       if (name || blk >= 0 || hh || tilt || link) out.push(name); // a name scripts use (MOVE, PATROL) and lights/sounds attach to
       if (blk >= 0 || hh || tilt || link) out.push(blk);
       if (hh || tilt || link) out.push(hh);
       if (tilt || link) out.push(tx, tz);
       if (link) out.push(uid, par);
-      if (mnt || tall !== 1 || far) out.push(mnt);
-      if (tall !== 1 || far) out.push(tall);
-      if (far) out.push(far);
-      if (fog) out.push(fog);
+      if (mnt || tall !== 1 || far || soft) out.push(mnt);
+      if (tall !== 1 || far || soft) out.push(tall);
+      if (far || soft) out.push(far);
+      if (fog || soft) out.push(fog);
+      if (soft) out.push(soft);
       return out;
     });
   // Shape rooms (step 7): polygons drawn in order; they merge in the clients.
@@ -1209,13 +1211,13 @@ function cleanScene(scene) {
       : null;
   const mask = maskOf(scene.mask);
   // Where the edges between two textures are soft (client soft_edges.gd): area p, holes h, level y, w how
-  // wide, mask: the textures that stay whole there.
+  // wide, mask: the textures that stay whole there, k: which edges (soft_joins.gd; none = textures side by side).
   const soft = (Array.isArray(scene.soft) ? scene.soft : [])
     .filter((v) => v && typeof v === "object" && num(v.w) && v.w > 0)
     .map((v) => {
       const holes = (Array.isArray(v.h) ? v.h : []).map(ring).filter((h) => h.length >= 3);
       const kept = maskOf(v.mask);
-      return { p: ring(v.p), y: lvl(v.y), w: r3(v.w), ...(holes.length ? { h: holes } : {}), ...(kept && kept.m ? { mask: kept } : {}) };
+      return { p: ring(v.p), y: lvl(v.y), w: r3(v.w), ...(holes.length ? { h: holes } : {}), ...(["floor", "foot", "corner", "roof"].includes(v.k) ? { k: v.k } : {}), ...(kept && kept.m ? { mask: kept } : {}) };
     })
     .filter((v) => v.p.length >= 3 && v.w > 0);
   // Where players start (DM's Spawn point tool): [x, z, level].

@@ -23,7 +23,7 @@ const TOOLS := {
 			["terrain", "Terrain", "Shape the ground: raise, lower, level or smooth it, as far out as you like (level 0)."]]],
 		["PAINT", [
 			["paint", "Surfaces", "Paint walls, floors, roofs and objects ({cursor_paint}): what you click gets the texture picked in the Library. Right click copies the texture under the mouse. {no_snap}+click paints the whole wall, {paint_room}+click the whole room."],
-			["smooth", "Smooth edges", "Click or drag where two textures meet, on ground, floors or walls: one fades into the other. The right button makes the edge sharp again."],
+			["smooth", "Smooth edges", "Click or drag where two textures meet, or where walls meet floors, roofs and each other: one fades into the other. Click an object to let the ground climb up on it. The right button makes the edge sharp again."],
 			["stickers", "Stickers", "Lay a picture from the Library on top of any surface: stains, signs, runes. It wraps around corners and bumps. Left click places, right click removes. {rotate} turns, Ctrl+wheel turns 15°, Shift+wheel resizes."]]],
 		["OBJECTS", [
 			["objects", "Objects", "Place furniture, trees and other objects from the Library on whatever is under the mouse: floors, walls, ceilings, other objects. Right click removes. {rotate} turns, Ctrl+wheel turns 15°, Shift+wheel resizes the one in hand, {free_place} places freely, hold {no_snap} for no snapping."],

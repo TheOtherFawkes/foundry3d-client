@@ -70,6 +70,7 @@ const CleanUp := preload("res://clean_up.gd")
 const AssetUpload := preload("res://asset_upload.gd")
 const SceneUpload := preload("res://scene_upload.gd")
 const InputActions := preload("res://input_actions.gd")
+const SoftMoves := preload("res://soft_moves.gd")
 
 var send: Callable             # set by main: sends a message to the rules bot
 var panels                     # set by main: the UI panel manager (ui_panels.gd)
@@ -1804,6 +1805,13 @@ func _inspect_reshape(item: Dictionary, to: PackedVector2Array, y: float) -> voi
 			pc["a"] = there.call(pc["a"], e)
 			pc["b"] = there.call(pc["b"], e)
 			pc["y"] = y
+	var go := to[0] - old[0]
+	var corners := {}
+	for k in to.size():
+		if not to[k].is_equal_approx(old[k]) or y != was:
+			corners[k] = true
+	var whole := range(to.size()).all(func(k): return to[k].distance_to(old[k] + go) < 0.002)
+	var soft := SoftMoves.new(view, [{"it": item, "room": room, "y": was, "all": whole, "corners": corners, "pts": old}])
 	if room:
 		view.keep_bumps(item)
 		item["pts"] = to
@@ -1811,6 +1819,7 @@ func _inspect_reshape(item: Dictionary, to: PackedVector2Array, y: float) -> voi
 		item["a"] = to[0]
 		item["b"] = to[1]
 	item["y"] = y
+	soft.move(func(q): return q + go, func(_y): return y, corners.is_empty())
 	view.rebuild_rooms()
 
 
@@ -6504,8 +6513,14 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 		"prop":
 			if not same:
 				view.paint_prop(target["id"], spec)
+			if view.paint_soft >= 0.0:
+				view.set_prop_soft(target["id"], view.paint_soft)
 		"wall":
 			view.paint_wall(target["x"], target["z"], target["axis"], spec)
+			var half := Vector2(0.5, 0.0) if target["axis"] == "x" else Vector2(0.0, 0.5)
+			var mid := Vector2(target["x"], target["z"])
+			for face in 2:
+				view.soft_fx.wall_painted(mid - half, mid + half, 0.0, face, view.paint_soft, spec)
 		"room-wall", "line-wall":
 			if scope == 0:
 				if not same:
@@ -6540,6 +6555,7 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 				view.set_piece_face([target["edge"]], target["face"], spec)
 			elif scope == 3:
 				view.paint_all_walls(spec, target["kit"] == 2)
+				smoother.painted(true, spec)
 				_status("Painted the base of every village wall." if target["kit"] == 2 else "Painted every wall.")
 			else:
 				# Whole room: every wall facing into the walled area on the
@@ -6553,6 +6569,8 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 					if smoother.kept(list[target["room"]].get(key, {})):
 						return
 					list[target["room"]][key] = spec
+					if target["kind"] == "room-wall":
+						smoother.painted(true, spec, [view.Regions.piece(list[target["room"]]["pts"])], list[target["room"]]["y"])
 					view.request_rebuild()
 					_status("No walled room on that side: painted the walls of that drawn room instead.")
 				else:
@@ -6567,6 +6585,7 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 			effect_placed = true
 			if scope == 3:
 				view.paint_all_floors(spec)
+				smoother.painted(false, spec)
 				sync_world_look()
 				_status("Painted every floor and all of the ground.")
 			else:

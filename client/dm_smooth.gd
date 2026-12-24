@@ -1,7 +1,7 @@
 extends RefCounted
 # Soft edges for the GM (soft_edges.gd draws them), and the mask:
-# - the Smooth edges tool: click or drag where two textures meet; the right button makes
-#   those edges hard again;
+# - the Smooth edges tool: click or drag where two textures or surfaces meet; the right button
+#   makes those edges hard again;
 # - "Soft edges" in Floor and Surfaces: what is laid or painted fades in at once. Off by default.
 # - rules(): what a tool may change (paint_mask.gd) and how soft its edges are, while it works.
 
@@ -11,11 +11,15 @@ const Regions := preload("res://regions.gd")
 const Models := preload("res://models.gd")
 const SoftEdges := preload("res://soft_edges.gd")
 const PaintMask := preload("res://paint_mask.gd")
+# Which edges Smooth edges works on: [name, kind (soft_joins.gd; "" = two textures side by side)].
+const EDGES := [["All edges", "all"], ["Between two textures", ""], ["Floor to outside ground", "floor"], ["Walls to floor", "foot"],
+		["Wall corners", "corner"], ["Walls to roof", "roof"], ["Around objects", "prop"]]
 const TOOLS := ["floor", "paint", "smooth"]   # the tools with a mask
 
 var dm                         # dm_mode.gd
 var view
 var reach_list: OptionButton   # Smooth edges: brush, whole patch or wall, whole scene
+var edge_list: OptionButton    # Smooth edges: which edges (EDGES)
 var soft_check: CheckBox       # Floor, Surfaces
 var width: SpinBox             # metres, all three
 var width_row: Control
@@ -35,8 +39,17 @@ func build_tool(part: Node) -> void:
 	reach_list.focus_mode = Control.FOCUS_NONE
 	for t in ["Brush", "Whole patch or wall", "Whole scene"]:
 		reach_list.add_item(t)
-	reach_list.tooltip_text = "Brush: the edges under the brush; drag along them.\nWhole patch or wall: all edges of the ground patch, room floor or wall you click.\nWhole scene: every edge between two textures on ground, floors and walls."
+	reach_list.tooltip_text = "Brush: the edges under the brush; drag along them.\nWhole patch or wall: all edges of the ground patch, room floor or side of a wall you click.\nWhole scene: every edge of the scene."
 	row.add_child(reach_list)
+	row = HFlowContainer.new()
+	part.add_child(row)
+	dm._label(row, "Which edges")
+	edge_list = OptionButton.new()
+	edge_list.focus_mode = Control.FOCUS_NONE
+	for e in EDGES:
+		edge_list.add_item(e[0])
+	edge_list.tooltip_text = "Which edges a click smooths, or makes sharp with the right button.\nWalls to roof: seen from inside.\nAround objects: the ground climbs up a little on the object you click."
+	row.add_child(edge_list)
 
 
 func build_width(row: Node) -> void:
@@ -68,7 +81,16 @@ func show_parts(tool: String) -> void:
 
 
 func state() -> Array:
-	return [] if mask == null else [reach_list.selected, soft_check.button_pressed, width.value] + mask.state()
+	return [] if mask == null else [reach_list.selected, edge_list.selected, soft_check.button_pressed, width.value] + mask.state()
+
+
+func edges(kind: String) -> bool:
+	return edge_list == null or EDGES[edge_list.selected][1] in ["all", kind]
+
+
+# The kinds of EDGES that lie along floors and ground.
+func _ground_kinds() -> Array:
+	return ["floor", "foot"].filter(edges)
 
 
 func brushes() -> bool:
@@ -124,18 +146,28 @@ func click(screen: Vector2, hard: bool) -> void:
 		"room-wall", "line-wall":
 			dm.ground_tools.lift()
 			var list := joints(target, reach == 0)
-			if set_joints(list, w) == 0 and list.is_empty() and reach > 0:
-				dm._status("No two textures meet on that side of the wall.")
+			set_joints(list, w)
+			var more := wall_edges(target, screen)
+			view.soft_fx.joins.put(more, w, _mask())
+			if list.is_empty() and more.is_empty() and reach > 0:
+				dm._status("That side of the wall has no such edges.")
+		"wall":
+			dm.ground_tools.lift()
+			view.soft_fx.joins.put(wall_edges(target, screen), w, _mask())
+		"prop":
+			dm.ground_tools.lift()
+			if edges("prop"):
+				view.set_prop_soft(target["id"], w)
 		_:
 			dm.ground_tools.lift()
-			if not target.is_empty():
-				dm._status("Objects have no edges to smooth: it works on ground, floors and walls.")
 
 
 # One drag of the brush over the ground (dm_ground.gd _lay_stroke).
 func stroke(area: Array, y: float, box: Rect2) -> void:
 	var w := 0.0 if dm.painting == 2 else wide()
-	_smooth(area, w, y)
+	if edges(""):
+		_smooth(area, w, y)
+	view.ground.smooth(area, w, y, _ground_kinds())
 	view.soft_changed(box.grow(SoftEdges.deep(w)))
 
 
@@ -156,7 +188,9 @@ func _patch(p: Vector2, w: float) -> void:
 	else:
 		dm._status("That is the world's own ground: click the patch that lies on it.")
 		return
-	view.ground.smooth(area, w, y)
+	if edges(""):
+		view.ground.smooth(area, w, y)
+	view.ground.smooth(Regions.grown([view.grounds[gi]] if gi >= 0 else area, 0.06), w, y, _ground_kinds())
 	view.soft_changed(Regions.box(area))
 	dm._status("Smoothed the edges of that patch." if w > 0.0 else "The edges of that patch are sharp.")
 
@@ -164,22 +198,94 @@ func _patch(p: Vector2, w: float) -> void:
 func _all(w: float) -> void:
 	var levels := {0.0: true}
 	var box = null
-	for g in view.grounds + view.shapes + view.soft:
+	for g in view.grounds + view.shapes + view.soft + view.wall_parts:
 		levels[snappedf(float(g["y"]), 0.01)] = true
-		var b := Areas.bbox(g["outer"])
+		var b := Areas.bbox(g["outer"]) if g.has("outer") else Rect2(g["a"], Vector2.ZERO).expand(g["b"])
+		box = b if box == null else (box as Rect2).merge(b)
+	for g in view.walls.values():
+		var b := Rect2(g["x"], g["z"], 0.0, 0.0).grow(1.0)
 		box = b if box == null else (box as Rect2).merge(b)
 	if box != null:
 		var r := (box as Rect2).grow(SoftEdges.reach(w) + 1.0)
 		var area := [view.Regions.piece(Rooms.rect(r.position, r.end))]
 		for y in levels:
-			view.ground.smooth(area, w, y)
+			view.ground.smooth(area, w, y, EDGES.slice(1, -1).map(func(e): return e[1]).filter(edges))
 		view.soft_changed(r)
-	set_joints(view.soft_fx.find_joints(), w)
-	dm._status("Smoothed every edge between two textures." if w > 0.0 else "Every edge is sharp.")
+	if edges(""):
+		set_joints(view.soft_fx.find_joints(), w)
+	if edges("prop"):
+		for id in view.props:
+			view.set_prop_soft(id, w)
+	dm._status("%s in the whole scene: %s." % [EDGES[edge_list.selected][0], "soft" if w > 0.0 else "sharp"])
+
+
+func _mask() -> Dictionary:
+	return view.gm_mask.duplicate(true) if view.paint_ok.is_valid() else {}
+
+
+# Where the clicked side of a wall meets floors, ceilings and other walls (soft_joins.gd edges_of):
+# under the brush, or all along that wall.
+func wall_edges(target: Dictionary, screen: Vector2) -> Array:
+	var a: Vector2
+	var b: Vector2
+	var n: Vector2
+	var y := 0.0
+	var at := Vector3.ZERO
+	if target["kind"] == "wall":  # an old grid wall
+		var half := Vector2(0.5, 0.0) if target["axis"] == "x" else Vector2(0.0, 0.5)
+		a = Vector2(target["x"], target["z"]) - half
+		b = Vector2(target["x"], target["z"]) + half
+		var from: Vector3 = dm.camera.project_ray_origin(screen)
+		var dir: Vector3 = dm.camera.project_ray_normal(screen)
+		n = half.orthogonal() * 2.0
+		if n.dot(Vector2(dir.x, dir.z)) > 0.0:
+			n = -n
+		var hit = Plane(Vector3(n.x, 0.0, n.y), Vector3(a.x, 0.0, a.y)).intersects_ray(from, dir)
+		at = hit if hit != null else Vector3(target["x"], 0.0, target["z"])
+	else:
+		if target["face"] > 1:
+			return []  # its top or an end
+		var part: Dictionary = view.wall_parts[target["part"]]
+		n = part["front"] if target["face"] == 0 else -(part["front"] as Vector2)
+		a = part["edge"][0]
+		b = part["edge"][1]
+		y = part["y"]
+		at = target["point"]
+	var r := maxf(float(dm.brush_spin.value) / 2.0, 0.5) if brushes() else 0.0
+	return view.soft_fx.joins.edges_of(a, b, y, n, maxf(wide(), 0.05), at, r).filter(func(e): return edges(e["k"]))
+
+
+# Surfaces with a reach over a whole room or scene: what was painted (walls, else floors) is soft all
+# around, or sharp. area: null = the whole scene.
+func painted(walls: bool, spec: Dictionary, area = null, y := 0.0) -> void:
+	var w: float = view.paint_soft
+	if w < 0.0 or (w == 0.0 and view.soft.is_empty()):
+		return
+	var kinds := ["foot", "corner", "roof"] if walls else ["floor", "foot", "roof"]
+	var of: Dictionary = view.ground.mask_for(spec) if w > 0.0 else {}
+	var levels := {snappedf(y, 0.01): true}
+	if area == null:
+		var box := Rect2()
+		for p in view.wall_parts:
+			levels[snappedf(float(p["y"]), 0.01)] = true
+			box = box.expand(p["a"]).expand(p["b"])
+		for g in view.shapes:
+			levels[snappedf(float(g["y"]), 0.01)] = true
+			box = box.merge(Areas.bbox(g["outer"]))
+		for g in view.walls.values():
+			box = box.expand(Vector2(g["x"], g["z"]))
+		box = box.grow(1.0)
+		area = [Regions.piece(Rooms.rect(box.position, box.end))]
+	for l in levels:
+		for k in kinds:
+			view.soft_fx.put(area, l, w, of, k)
+	view.soft_changed(Regions.box(area).grow(0.5))
 
 
 # The edges on the clicked side of a wall: under the brush, or all of that stretch.
 func joints(target: Dictionary, brush: bool) -> Array:
+	if not edges(""):
+		return []
 	var part: Dictionary = view.wall_parts[target["part"]]
 	if target["face"] > 1:
 		return []  # its top or an end
@@ -198,6 +304,8 @@ func joints(target: Dictionary, brush: bool) -> Array:
 # Where the edges in reach are, for the marker: [wall part, face, village wall part, from, to].
 func strips(target: Dictionary) -> Array:
 	var out: Array = []
+	if not edges(""):
+		return out
 	for j in joints(target, reach_list.selected == 0) if reach_list.selected < 2 else view.soft_fx.find_joints():
 		var only := _side(j)
 		for n in 2:

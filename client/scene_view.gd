@@ -35,7 +35,7 @@ extends Node3D
 #   "base":  what the world's ground is where nothing else lies (palette entry, -1 = plain);
 #            missing = grass
 #   "terrain": the ground's heights (terrain.gd); missing = flat
-#   "soft":  [{"p": outline, "h": holes, "y": level, "w": width, "mask": as below}, ...] soft_edges.gd
+#   "soft":  [{"p": outline, "h": holes, "y": level, "w": width, "mask": as below, "k": of which edges}, ...] soft_edges.gd
 #   "mask":  {"m": 0 off | 1 only | 2 never, "t": [texture ids]} the GM's mask (paint_mask.gd)
 #   (older files: "floors": [[x,z,i],...] squares of ground, read as "grounds")
 #   "sky", "distance": the sky, draw distance and landscape on the horizon, see scene_sky.gd
@@ -126,7 +126,8 @@ var base := WORLD_GROUND       # what the world is made of where nothing else li
 var travel := {}                # the road of a travel scene (road.gd), {} = none
 var road: Road
 var ground: Ground             # lays and erases ground areas
-var soft: Array = []           # where the edges between two textures fade: [{outer, holes, y, w, mask}] (soft_edges.gd)
+var soft: Array = []           # where the edges between two textures fade: [{outer, holes, y, w, mask, k}] (soft_edges.gd)
+var soft_props := {}           # ids of objects the ground climbs up on (set_prop_soft)
 var soft_fx: SoftEdges         # draws those, on the ground, floors and walls
 var gm_mask := {}              # which textures the GM's tools may change: {m: 0 off, 1 only, 2 never, t: ids} (paint_mask.gd), {} = none
 signal gm_mask_loaded             # another scene, or an undone step: it may be another one
@@ -264,6 +265,7 @@ func clear() -> void:
 	rooms.clear()
 	grounds.clear()
 	soft = []
+	soft_props = {}
 	soft_fx.clear()
 	_load_mask({})
 	base = WORLD_GROUND
@@ -337,7 +339,8 @@ func to_data() -> Dictionary:
 		var mnt := str(v.get("m", ""))  # an overridden mount side ("" = the kind's own, not saved)
 		var tall := snappedf(float(v.get("v", 1.0)), 0.001)  # stretched in height
 		var far := 1 if v.get("far", false) else 0  # always visible: no draw distance
-		var more := link or mnt != "" or tall != 1.0 or far == 1
+		var se := snappedf(float(v.get("se", 0.0)), 0.001)  # how far the ground climbs up on it (soft_joins.gd)
+		var more := link or mnt != "" or tall != 1.0 or far == 1 or se > 0.0
 		if str(v.get("name", "")) != "" or blk >= 0 or hh != 0.0 or tilt or more:
 			oa.append(str(v.get("name", "")))
 		if blk >= 0 or hh != 0.0 or tilt or more:
@@ -350,14 +353,16 @@ func to_data() -> Dictionary:
 		if more:
 			oa.append(int(v["u"]) if link else 0)
 			oa.append(pu)
-		if mnt != "" or tall != 1.0 or far == 1:
+		if mnt != "" or tall != 1.0 or far == 1 or se > 0.0:
 			oa.append(mnt)
-		if tall != 1.0 or far == 1:
+		if tall != 1.0 or far == 1 or se > 0.0:
 			oa.append(tall)
-		if far == 1:
+		if far == 1 or se > 0.0:
 			oa.append(far)
-			if v.get("fa", 0.0) > 0.0:
-				oa.append(v["fa"])
+			if v.get("fa", 0.0) > 0.0 or se > 0.0:
+				oa.append(v.get("fa", 0.0))
+		if se > 0.0:
+			oa.append(se)
 		o.append(oa)
 	var rm := []
 	for r in rooms:
@@ -450,6 +455,8 @@ func to_data() -> Dictionary:
 			var ze := {"p": _pts_out(z["outer"], 0.001), "y": snappedf(z["y"], 0.01), "w": snappedf(z["w"], 0.001)}
 			if not z["holes"].is_empty():
 				ze["h"] = z["holes"].map(func(h): return _pts_out(h, 0.001))
+			if z["k"] != "":
+				ze["k"] = z["k"]
 			if not z["mask"].is_empty():
 				ze["mask"] = z["mask"].duplicate(true)
 			return ze)
@@ -705,7 +712,8 @@ func _load_soft(data: Dictionary) -> void:
 			var holes: Array = (v["h"].map(_pts_in) if v.get("h") is Array else []).filter(func(h): return h.size() >= 3)
 			if outer.size() >= 3:
 				var kept := _mask_in(v.get("mask"))
-				soft.append({"outer": outer, "holes": holes, "y": _level(v.get("y")), "w": float(v["w"]), "mask": kept if kept.get("m", 0) > 0 else {}})
+				soft.append({"outer": outer, "holes": holes, "y": _level(v.get("y")), "w": float(v["w"]), "mask": kept if kept.get("m", 0) > 0 else {},
+						"k": v["k"] if v.get("k") in SoftEdges.SoftJoins.KINDS else ""})
 
 
 func _load_mask(data: Dictionary) -> void:
@@ -844,6 +852,11 @@ func _load_rest(lg: int, data: Dictionary, spec_at: Callable) -> bool:
 			await _slice()
 			if lg != _load_gen:
 				return false
+	while soft_fx.joins.waiting():
+		soft_fx.joins.work(12.0)
+		await _slice()
+		if lg != _load_gen:
+			return false
 	_load_stickers(data)
 	await get_tree().process_frame  # everything stands in its place
 	if lg != _load_gen:
@@ -910,6 +923,8 @@ func _load_prop(o, spec_at: Callable) -> int:
 		stretch_prop(pid, float(o[17]))
 	if pid >= 0 and o.size() >= 19 and _flag(o[18]):
 		set_prop_far(pid, true, _far_fog(o))
+	if pid >= 0 and o.size() >= 21 and _is_num(o[20]):
+		set_prop_soft(pid, float(o[20]))
 	if pid >= 0 and o.size() >= 10 and o[9] is String:
 		props[pid]["name"] = str(o[9]).strip_edges()
 	return pid
@@ -1050,7 +1065,7 @@ func apply_grounds(old: Dictionary, data: Dictionary) -> void:
 	if JSON.stringify(old.get("soft")) != JSON.stringify(data.get("soft")):
 		var had := soft
 		_load_soft(data)
-		var text := func(z): return [z["outer"], z["holes"], z["y"], z["w"], z["mask"]]
+		var text := func(z): return [z["outer"], z["holes"], z["y"], z["w"], z["mask"], z["k"]]
 		var a := had.map(text)
 		var b := soft.map(text)
 		var other: Array = had.filter(func(z): return not text.call(z) in b) + soft.filter(func(z): return not text.call(z) in a)
@@ -1080,6 +1095,7 @@ static func _ground_text(g: Dictionary) -> Array:
 func _process(_delta: float) -> void:
 	if _warm == null:  # (a load does them itself: rebuild_rooms)
 		soft_fx.work()
+		soft_fx.joins.work(4.0)
 	_skin_stones()
 	if not scene_loading and not (_tri_want.is_empty() and _tri_jobs.is_empty()):
 		_tris_ahead()
@@ -1096,6 +1112,7 @@ func soft_changed(r: Rect2) -> void:
 	if scene_loading or _rebuild_queued or sheet == null:
 		request_rebuild()
 		return
+	soft_fx.joins.changed(r)
 	soft_fx.lay(soft_fx.ground, r)
 	for s in soft_fx.floors:
 		soft_fx.lay(s, r)
@@ -1326,6 +1343,7 @@ func _change_prop(id: int, o: Array, spec_at: Callable) -> void:
 	if o.size() > 16 and str(o[16]) in ["base", "back", "top"]:
 		p["m"] = str(o[16])  # an overridden mount side
 	p["v"] = num.call(17, 1.0) if num.call(17, 1.0) > 0.0 else 1.0
+	set_prop_soft(id, num.call(20, 0.0))
 	_links_ok = false
 	var spec: Dictionary = spec_at.call(o, 5)
 	var far := o.size() > 18 and _flag(o[18])
@@ -1412,6 +1430,7 @@ func paint_wall(x: float, z: float, axis: String, spec: Dictionary) -> bool:
 	if w == null:
 		return false
 	w["spec"] = spec
+	soft_fx.joins.changed(Rect2(x, z, 0.0, 0.0).grow(1.0))
 	(w["node"] as MeshInstance3D).material_override = material_for(spec) if not spec.is_empty() else wall_mat
 	return true
 
@@ -2901,6 +2920,7 @@ func set_base(spec: Dictionary) -> void:
 		sheet.set_base(_base_material())
 		if not soft.is_empty() and not scene_loading and not _rebuild_queued:
 			soft_fx.base_changed()
+			soft_fx.joins.changed(EVERYWHERE)
 
 
 # Ground areas changed inside r: draws the ground there anew, on every level.
@@ -4056,6 +4076,17 @@ func set_prop_far(id: int, on: bool, fog_on := 0.0) -> void:
 		props[id]["far"] = on
 		props[id]["fa"] = fog_on
 		_build_prop(props[id])
+
+
+# How wide (squares) the ground it stands on fades up on it; 0 = a sharp edge.
+func set_prop_soft(id: int, w: float) -> void:
+	if props.has(id) and float(props[id].get("se", 0.0)) != maxf(w, 0.0):
+		props[id]["se"] = maxf(w, 0.0)
+		props_moved += 1
+		if w > 0.0:
+			soft_props[id] = true
+		else:
+			soft_props.erase(id)
 
 
 # The same from an object's entry in the scene data.

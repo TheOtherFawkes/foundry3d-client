@@ -29,6 +29,7 @@ const SceneView := preload("res://scene_view.gd")
 const Textures := preload("res://textures.gd")
 const Rooms := preload("res://rooms.gd")
 const Regions := preload("res://regions.gd")
+const SoftMoves := preload("res://soft_moves.gd")
 const Models := preload("res://models.gd")
 const WallControls := preload("res://wall_controls.gd")
 const TOOLS := ["room", "doors_windows", "roof", "walls", "select", "stairs"]
@@ -1679,6 +1680,8 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2, lift := 0.0) -> void:
 			lift = maxf(lift, -float(m[3]))
 	var up := func(y: float) -> float: return maxf(0.0, snappedf(y + lift, 0.01)) if lift != 0.0 else y
 	var changed := false
+	if not move_snap.has("soft"):  # (only when something really moves)
+		move_snap["soft"] = SoftMoves.new(view, move_snap.get("walls", {}).values())
 	for w in move_snap.get("walls", {}).values():
 		_move_wall(w, tf, d if turn == 0.0 else Vector2.ZERO, up)
 		changed = true
@@ -1715,6 +1718,7 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2, lift := 0.0) -> void:
 	if turn == 0.0 and _slide_openings(d):
 		changed = true
 	_move_grounds(tf, up)
+	move_snap["soft"].move(tf, up, d == Vector2.ZERO and turn == 0.0 and lift == 0.0)
 	_move_squares(tf, turn)
 	_move_marks(tf, turn, pivot, d, up)
 	var on_own := only_stickers()
@@ -2302,6 +2306,7 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 		if o.has("m"):
 			view.props[pid]["m"] = o["m"]  # an overridden mount side goes with the copy
 		view.set_prop_far(pid, o.get("far", false), o.get("fa", 0.0))
+		view.set_prop_soft(pid, o.get("se", 0.0))
 		umap[int(o.get("u", 0))] = pid
 		var n := str(o.get("name", ""))
 		if n != "":

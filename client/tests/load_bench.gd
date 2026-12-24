@@ -1,7 +1,7 @@
 extends Node
 # How smooth the loading screen's game stays while a scene loads, and how long loading takes:
 #   godot --path client res://tests/load_bench.tscn -- --scene=town|cave|rooms [--file=<scene.json>] [--soft] [--people=30]
-# --soft: every edge on the ground is a soft one. --people: so many different characters stand there.
+# --soft: every edge of the scene is a soft one, as "Whole scene" in Smooth edges makes them. --people: so many different characters stand there.
 # Goes the players' real way (main.gd _show_scene). Prints the frames that took long.
 
 var m
@@ -42,7 +42,17 @@ func _ready() -> void:
 		o["seed"] = 4
 		data = JSON.parse_string(JSON.stringify(Gen.generate(o)["scene"]))
 	if soft:
-		data["soft"] = [{"p": [[-90, -90], [90, -90], [90, 90], [-90, 90]], "h": [], "y": 0.0, "w": 1.0}]
+		data["soft"] = []
+		var levels := {0.0: true}
+		for r in data.get("rooms", []):
+			levels[float(r.get("y", 0.0))] = true
+		for y in levels:
+			for k in ["", "floor", "foot", "corner", "roof"]:
+				data["soft"].append({"p": [[-90, -90], [90, -90], [90, 90], [-90, 90]], "h": [], "y": y, "w": 0.67, "k": k})
+		for o in data.get("props", []):
+			while o.size() < 21:
+				o.append([0, -1, 0, "", -1, 0, 0, 0, 0, 0, "", 1, 0, 0, 0.67][o.size() - 6])
+			o[20] = 0.67
 	for round in ["first", "again"]:
 		await _load(round, data)
 		print("BUILT %s" % _fingerprint(m.view))

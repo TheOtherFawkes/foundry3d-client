@@ -1,7 +1,7 @@
 extends "res://tests/build_check.gd"
 # Undo and redo change only what the step changed (scene_view.gd apply_data). This makes edits of
 # every kind and compares, after undo and redo, what is saved and what stands with what was there:
-#   xvfb-run -a godot --rendering-method gl_compatibility --path client res://tests/undo_check.tscn -- --scene=town|dungeon|cave [--steps=60]
+#   xvfb-run -a godot --rendering-method gl_compatibility --path client res://tests/undo_check.tscn -- --scene=town|dungeon|cave [--steps=60] [--only=soft]
 # First each kind by itself, then a long chain of random ones, walked back and forth, which
 # at the end is compared with the same scene loaded from nothing. Also what players get.
 
@@ -22,6 +22,11 @@ func _tools() -> void:
 	await _load(v.to_data())  # everything in it as it is saved: rounded
 	dm._undo_forget()
 	var kinds := _kinds()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--only="):  # the kinds with this in their names
+			for k in kinds.keys():
+				if not k.contains(a.trim_prefix("--only=")):
+					kinds.erase(k)
 	for k in kinds:
 		await _one(k, kinds[k])
 	print("each kind: ", "all good" if bad == 0 else "%d wrong" % bad)
@@ -190,8 +195,15 @@ func _kinds() -> Dictionary:
 		"sticker order": func(): v.stickers.append(v.stickers.pop_front()),
 		"sticker deleted": func(): v.sticker_fx.remove(_any(v.stickers)),
 		"soft edges": func():
-			v.soft.append({"outer": v.Rooms.rect(Vector2(-8, -8), Vector2(8, 8)), "holes": [], "y": 0.0, "w": rng.randf_range(0.3, 2.0), "mask": {}})
+			v.soft.append({"outer": v.Rooms.rect(Vector2(-8, -8), Vector2(8, 8)), "holes": [], "y": 0.0, "w": rng.randf_range(0.3, 2.0), "mask": {}, "k": ""})
 			v.soft_changed(Rect2(-8, -8, 16, 16)),
+		"soft joins": func():
+			var c := Vector2(rng.randf_range(-20, 20), rng.randf_range(-20, 20))
+			v.soft_fx.put([v.Regions.piece(v.Rooms.rect(c - Vector2(8, 8), c + Vector2(8, 8)))], 0.0, rng.randf_range(0.0, 1.0), {}, ["floor", "foot", "corner", "roof"][rng.randi() % 4])
+			v.soft_changed(Rect2(c - Vector2(8, 8), Vector2(16, 16))),
+		"soft object": func():
+			var ids: Array = v.props.keys()
+			v.set_prop_soft(ids[rng.randi() % ids.size()], [0.0, 0.4][rng.randi() % 2]),
 		"sky": func(): v.set_sky({"k": ["day", "dusk", "night"][rng.randi_range(0, 2)], "h": float(rng.randi_range(0, 23))}),
 		"draw distance": func(): v.set_distance({"on": 1, "d": float(rng.randi_range(30, 300)), "trees": rng.randi_range(0, 1), "clouds": 1}),
 		"always visible": func():
@@ -357,7 +369,7 @@ func _all() -> Dictionary:
 	while not v.sticker_fx.work():
 		await _wait(1)
 	await _wait(2)
-	while v.soft_fx.waiting() > 0:
+	while v.soft_fx.waiting() > 0 or v.soft_fx.joins.waiting():
 		await _wait(1)
 	var out := _state()
 	# The world's own ground goes on unseen under the areas laid on it, more or less far:

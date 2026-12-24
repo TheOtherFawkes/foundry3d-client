@@ -87,7 +87,8 @@ func soften(area: Array, y: float, sh: Dictionary, spec) -> void:
 	var w: float = view.paint_soft
 	if w < 0.0 or (w == 0.0 and view.soft.is_empty()):
 		return
-	view.soft_fx.put(Regions.grown(area, SAME), y, 0.0)
+	for kind in ["", "floor", "foot"]:
+		view.soft_fx.put(Regions.grown(area, SAME), y, 0.0, {}, kind)
 	if w == 0.0:
 		return
 	var masked: bool = view.paint_ok.is_valid()
@@ -97,27 +98,45 @@ func soften(area: Array, y: float, sh: Dictionary, spec) -> void:
 		# What shows there now may fade, whatever the mask says of it.
 		if spec == null:
 			spec = view.rooms[sh["room"]]["f"] if not sh.is_empty() else (view.base if y < SAME else {})
-		mask = view.gm_mask.duplicate(true)
-		var id := str(spec.get("t", ""))
-		if int(mask["m"]) == 2:
-			mask["t"].erase(id)
-		elif not id in mask["t"]:
-			mask["t"].append(id)
+		mask = mask_for(spec)
 		# (edges between other textures beside it stay as they are)
 		var near := Regions.grown(area, w / view.SoftEdges.TAPER + SAME)
 		for part in showing(Regions.less(rim, area), y, sh):
 			if not view.paint_ok.call(part[0]):
 				rim = Regions.less(rim, Regions.less(part[1], near))
 	view.soft_fx.put(rim, y, w, mask)
+	for kind in ["floor", "foot"]:  # and to the walls and floors it touches
+		view.soft_fx.put(area, y, w, mask, kind)
+
+
+# The mask for edges of what was just painted with `spec`: that may fade, whatever the mask says of it.
+func mask_for(spec: Dictionary) -> Dictionary:
+	if not view.paint_ok.is_valid():
+		return {}
+	var mask: Dictionary = view.gm_mask.duplicate(true)
+	var id := str(spec.get("t", ""))
+	if int(mask["m"]) == 2:
+		mask["t"].erase(id)
+	elif not id in mask["t"]:
+		mask["t"].append(id)
+	return mask
 
 
 # Every edge between two textures in the area gets a fade w squares wide (0 = sharp): of the
 # ground on level y and of the floors in it. With a mask: every edge that a texture it lets
 # change has a part in; beside a protected one the fade lies on the other side only.
-func smooth(area: Array, w: float, y: float) -> void:
+# kinds: which edges (soft_joins.gd; "" = between two textures).
+func smooth(area: Array, w: float, y: float, kinds := [""]) -> void:
 	var fx = view.soft_fx
 	var masked: bool = view.paint_ok.is_valid()
 	var mask: Dictionary = view.gm_mask.duplicate(true) if masked else {}
+	for kind in kinds:
+		if kind != "":
+			for sh in _rooms_at(y, Regions.box(area)):
+				fx.put(Regions.common(area, [sh]), float(sh["y"]), w, mask, kind)
+			fx.put(area, y, w, mask, kind)
+	if not "" in kinds:
+		return
 	var outside := area
 	for sh in _rooms_at(y, Regions.box(area)):
 		var inside := Regions.common(area, [sh])

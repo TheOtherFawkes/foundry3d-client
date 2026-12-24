@@ -32,6 +32,8 @@ there. "Target" notes below say where a job moves a part.
 - `client/ground.gd`: lays and erases ground, the one way for every tool;
   `client/regions.gd`: adding, cutting and covering areas on the map.
 - `client/soft_edges.gd`: draws soft edges between textures (ground, room floors, walls);
+  `client/soft_joins.gd`: the same where floors, walls, ceilings and objects meet;
+  `client/soft_moves.gd`: takes soft edges along when rooms and walls are moved;
   `client/dm_smooth.gd`: the Smooth edges tool and the "Soft edges" setting of Floor and
   Surfaces; `client/paint_mask.gd`: the Mask those three share.
 - `client/mix_player.gd`: plays the music and ambience everybody hears, with its fades.
@@ -153,7 +155,9 @@ there. "Target" notes below say where a job moves a part.
 - `client/tests/ground_check.tscn`: drives the Floor, Room, Surfaces and Terrain tools with
   the mouse and checks what lies where, undo, saving, players and older scenes.
   `client/tests/terrain_bench.tscn`: how long shaping and painting take (`--soft`: with soft edges).
-  `client/tests/soft_check.tscn`: the same kind of check for soft edges and masks.
+  `client/tests/soft_check.tscn`: the same kind of check for soft edges and masks;
+  `join_check.tscn`: where floors, walls, ceilings and objects meet; `move_soft_check.tscn`:
+  moving them; `tools/check_soft.js`: through the whole rules bot to Foundry and a player.
 - `client/room_build.gd` (`view.built`): remembers what is built of rooms, walls, doors, roofs
   and their floors, so that an edit builds only what is next to it anew (`scene_view.gd rebuild_rooms`).
   `client/tests/build_check.tscn`: many random changes, compared with the same scene built from nothing.

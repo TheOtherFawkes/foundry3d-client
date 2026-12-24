@@ -237,6 +237,7 @@ func surfaces_moved(ground := false, area = null) -> void:
 	_index_left = null
 	_index = {}
 	surfaces_changed = true
+	view.soft_fx.joins.changed(view.EVERYWHERE if area == null else area)
 	for s in view.stickers:
 		if area != null:
 			var b: AABB = s.get("box", AABB())
@@ -988,7 +989,7 @@ func _tris_of(m: Mesh) -> Dictionary:
 	var c = _mesh_cache.get(m.get_instance_id())
 	if c != null and c[0].get_ref() == m:
 		return c[1]
-	var out := {"s": [], "cells": {}, "size": 0.0, "wide": [], "box": m.get_aabb(), "total": 0, "sorted": false}
+	var out := {"s": [], "cells": {}, "size": 0.0, "wide": [], "box": m.get_aabb(), "total": 0, "sorted": false, "lock": Mutex.new()}
 	for i in m.get_surface_count():
 		if m is ArrayMesh and m.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES:
 			continue

@@ -9,6 +9,9 @@ extends RefCounted
 #   [front a, front b, back a, back b] (scene_view.gd FACES), 0 = a hard edge. Its "e" says on
 #   which side of that end the fade lies: 0 both, 1 only on this piece, 2 only on the next one.
 #
+# - where floors, walls, ceilings and objects meet: the areas in view.soft with a kind "k"
+#   (soft_joins.gd). Those without one ("") are for textures side by side on the ground.
+#
 # The ground is drawn as always, with its hard edges. Over them lies a band of fine
 # triangles, a hair nearer to the eye, in which all textures that meet there are drawn over
 # each other, each fading at its own edge. Every point of the band knows how far it is
@@ -22,6 +25,7 @@ const Regions := preload("res://regions.gd")
 const Textures := preload("res://textures.gd")
 const Models := preload("res://models.gd")
 const SceneFx := preload("res://scene_fx.gd")
+const SoftJoins := preload("res://soft_joins.gd")
 const TILE := 8.0
 const TAPER := 1.8              # how fast a fade gets narrower towards the rim of its area
 const SAME := 0.01              # heights this near are one level
@@ -34,6 +38,8 @@ uniform sampler2D bumps : filter_linear_mipmap, repeat_enable, hint_normal;
 uniform vec4 tint : source_color = vec4(1.0);
 uniform float scale = 1.0;
 uniform float roughness = 0.92;
+uniform float nearer = 0.999996;  // (nearer than the ground areas: scene_view.gd ground_material)
+uniform float rim = 1.0;
 varying vec3 at;
 varying vec3 side;
 varying vec3 spot;
@@ -42,7 +48,7 @@ void vertex() {
 	spot = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	side = abs(n) / dot(abs(n), vec3(1.0));
 	at = spot * scale * vec3(1.0, -1.0, 1.0);
-	Z_CLIP_SCALE = 0.999996;  // (nearer than the ground areas: scene_view.gd ground_material)
+	Z_CLIP_SCALE = nearer;
 #ifdef BUMPS
 	TANGENT = normalize(vec3(0.0, 0.0, -1.0) * abs(n.x) + vec3(1.0, 0.0, 0.0) * (abs(n.y) + abs(n.z)));
 	BINORMAL = normalize(vec3(0.0, 1.0, 0.0) * (abs(n.x) + abs(n.z)) + vec3(0.0, 0.0, -1.0) * abs(n.y));
@@ -78,7 +84,7 @@ void fragment() {
 	float t = clamp(UV2.x / max(UV2.y, 0.0001) + 0.5, 0.0, 1.0);
 	float loose = 4.0 * t * (1.0 - t);
 	float rag = noise(spot * 2.7) * 0.5 + noise(spot * 7.3 + 11.0) * 0.3 + noise(spot * 19.0 + 5.0) * 0.2 - 0.5;
-	ALPHA = smoothstep(0.2, 0.8, t + (rag * 1.1 + (dot(c.rgb, vec3(0.3, 0.6, 0.1)) - 0.4) * 0.3) * loose);
+	ALPHA = smoothstep(0.2, 0.8, t + (rag * rim * 1.1 + (dot(c.rgb, vec3(0.3, 0.6, 0.1)) - 0.4) * 0.3) * loose);
 #endif
 }
 """
@@ -112,6 +118,7 @@ class Tile:
 
 
 var view                        # the SceneView
+var joins: SoftJoins            # where floors, walls, ceilings and objects meet
 var specs := {}                 # texture key -> its look
 var ground := Sheet.new()       # the ground storey
 var floors: Array = []          # Sheets of rooms and upper levels, as long as they are built
@@ -127,6 +134,7 @@ var _walls: Array = []          # nodes
 func _init(of) -> void:
 	view = of
 	ground.hills = true
+	joins = SoftJoins.new(self)
 
 
 # ---------------- Where edges are soft ----------------
@@ -153,23 +161,24 @@ static func may_change(mask: Dictionary, spec: Dictionary) -> bool:
 
 
 # Every edge in the area on level y gets a fade w wide; w = 0: hard edges.
-func put(area: Array, y: float, w: float, mask := {}) -> void:
+# kind: of which edges (soft_joins.gd), "" = between two textures side by side.
+func put(area: Array, y: float, w: float, mask := {}, kind := "") -> void:
 	if area.is_empty() or (w <= 0.0 and view.soft.is_empty()):
 		return
 	var box := Regions.box(area)
 	var out: Array = []
 	var fresh := area
 	for z in view.soft:
-		if absf(float(z["y"]) - y) > SAME or not box_of(z).intersects(box):
+		if z["k"] != kind or absf(float(z["y"]) - y) > SAME or not box_of(z).intersects(box):
 			out.append(z)
 		elif is_equal_approx(float(z["w"]), w) and z["mask"] == mask:
 			fresh = Regions.add(fresh, [z])
 		else:
 			for s in Regions.less([z], area):
-				out.append({"outer": s["outer"], "holes": s["holes"], "y": z["y"], "w": z["w"], "mask": z["mask"]})
+				out.append({"outer": s["outer"], "holes": s["holes"], "y": z["y"], "w": z["w"], "mask": z["mask"], "k": kind})
 	if w > 0.0:
 		for s in view.ground._snapped(Regions.simple(fresh, 0.01)):
-			out.append({"outer": s["outer"], "holes": s["holes"], "y": y, "w": w, "mask": mask})
+			out.append({"outer": s["outer"], "holes": s["holes"], "y": y, "w": w, "mask": mask, "k": kind})
 	view.soft = out
 
 
@@ -183,8 +192,14 @@ static func box_of(z: Dictionary) -> Rect2:
 func widest() -> float:
 	var w := 0.0
 	for z in view.soft:
-		w = maxf(w, z["w"])
+		if z["k"] == "":
+			w = maxf(w, z["w"])
 	return w
+
+
+# The areas for textures side by side on a level.
+func _zones(y: float) -> Array:
+	return view.soft.filter(func(z): return z["k"] == "" and absf(float(z["y"]) - y) <= SAME)
 
 
 # ---------------- Ground and floors ----------------
@@ -194,11 +209,13 @@ func forget() -> void:
 	floors = []
 	_walls = []
 	_joints_of = -1
+	joins.forget()
 
 
 func clear() -> void:
 	forget()
 	forget_ground()
+	joins.clear()
 	_widest = 0.0
 	_mats = {}
 	specs = {}
@@ -246,7 +263,7 @@ func work(ms := 5.0) -> void:
 		var box: Rect2 = _todo[k]
 		_todo.erase(k)
 		if s == ground or s in floors:
-			_lay_tile(s, k[1], box, view.terrain.cell if s.hills else 1.0, view.soft.filter(func(z): return absf(float(z["y"]) - s.y) <= SAME))
+			_lay_tile(s, k[1], box, view.terrain.cell if s.hills else 1.0, _zones(s.y))
 		if Time.get_ticks_usec() - t > ms * 1000.0:
 			return
 
@@ -257,7 +274,7 @@ func waiting() -> int:
 
 # The bands of a sheet where something changed (r: only there, by and by: work). Cheap where nothing is soft.
 func lay(s: Sheet, r = null) -> void:
-	var zones: Array = view.soft.filter(func(z): return absf(float(z["y"]) - s.y) <= SAME)
+	var zones := _zones(s.y)
 	if zones.is_empty() and s.tiles.is_empty():
 		return
 	var cell: float = view.terrain.cell if s.hills else 1.0
@@ -757,9 +774,29 @@ func material(key: String, rank: int, on := 0) -> ShaderMaterial:
 		like = view.wall_mat if on > 0 else view.floor_mat
 	else:
 		like = view._kit_mat(spec) if on == 2 else view.material_for(spec)
+	_mats[id] = _make(like, rank >= 0, on == 2)
+	_mats[id].render_priority = -126 + mini(rank, 90)  # before anything else one can see through
+	return _mats[id]
+
+
+# The look of one surface going on over another one (soft_joins.gd). wall: plain means the plain wall. under: other ones go over it.
+func join_material(spec: Dictionary, flip: bool, wall: bool, kit := false, under := false) -> ShaderMaterial:
+	var id := "%s|join%d%d%d%d" % [key_of(spec), int(flip), int(wall), int(kit), int(under)]
+	if not _mats.has(id):
+		var like: StandardMaterial3D = view._kit_mat(spec) if kit and not spec.is_empty() \
+				else (view.material_for(spec) if not spec.is_empty() else (view.wall_mat if wall else view.floor_mat))
+		var m := _make(like, true, false)
+		m.set_shader_parameter("nearer", 0.999994)  # (nearer than the bands of the ground)
+		m.set_shader_parameter("rim", -1.0 if flip else 1.0)
+		m.render_priority = -36 if under else -35  # after those
+		_mats[id] = m
+	return _mats[id]
+
+
+func _make(like: StandardMaterial3D, fade: bool, both_sides: bool) -> ShaderMaterial:
 	var depth: Texture2D = like.normal_texture if like.normal_enabled else null
-	var flags := ("#define FADE\n" if rank >= 0 else "") + ("#define BUMPS\n" if depth != null else "")
-	var cull := "cull_disabled" if on == 2 else "cull_back"
+	var flags := ("#define FADE\n" if fade else "") + ("#define BUMPS\n" if depth != null else "")
+	var cull := "cull_disabled" if both_sides else "cull_back"
 	if not _shaders.has(flags + cull):
 		var sh := Shader.new()
 		sh.code = SHADER.replace("shader_type spatial;", "shader_type spatial;\n" + flags).replace("CULL", cull) + SceneFx.LIGHT_CODE.replace("instance uniform float holds_light", "const float holds_light")
@@ -772,9 +809,7 @@ func material(key: String, rank: int, on := 0) -> ShaderMaterial:
 	m.set_shader_parameter("picture", like.albedo_texture)
 	if depth != null:
 		m.set_shader_parameter("bumps", depth)
-	m.render_priority = -126 + mini(rank, 90)  # before anything else one can see through
 	m.set_meta("like", like)
-	_mats[id] = m
 	return m
 
 
@@ -900,6 +935,9 @@ func set_joints(list: Array, w: float) -> void:
 # (0), whatever was there before. Beside a look the mask protects they fade on this piece only.
 func piece_painted(pi: int, face: int, w: float) -> void:
 	var pc: Dictionary = view.pieces[pi]
+	for f in [0, 1]:
+		if face == f or face < 0:
+			wall_painted(pc["a"], pc["b"], float(pc["y"]), f, w, pc["f"][f] if not pc.has("k") else pc["k"][f])
 	if w <= 0.0 and not view.pieces.any(func(o): return o.has("s")):
 		return
 	for f in 2:
@@ -914,6 +952,23 @@ func piece_painted(pi: int, face: int, w: float) -> void:
 				if [pc["a"], pc["b"]].any(func(q): return (o[["a", "b"][e]] as Vector2).distance_to(q) < 0.03):
 					_set_end(o, f * 2 + e, 0.0, 0)
 	_drop_hard()
+
+
+# The same for where a painted side of a wall meets the floor, the ceiling and other walls.
+func wall_painted(a: Vector2, b: Vector2, y: float, face: int, w: float, spec: Dictionary) -> void:
+	if w <= 0.0 and not view.soft.any(func(z): return z["k"] != ""):
+		return
+	if w < 0.0:
+		return
+	for wp in view.wall_parts:
+		if absf(float(wp["y"]) - y) > SAME or Geometry2D.get_closest_point_to_segment((a + b) / 2.0, wp["a"], wp["b"]).distance_to((a + b) / 2.0) > 0.03 \
+				or absf(((wp["b"] - wp["a"]) as Vector2).normalized().cross((b - a).normalized())) > 0.02:
+			continue
+		var n: Vector2 = wp["front"] if face == 0 else -(wp["front"] as Vector2)
+		joins.put(joins.edges_of(a, b, y, n, w), w, view.ground.mask_for(spec) if w > 0.0 else {})
+		return
+	var across := (b - a).normalized().orthogonal()  # an old grid wall
+	joins.put(joins.edges_of(a, b, y, across if face == 0 else -across, w), w, view.ground.mask_for(spec) if w > 0.0 else {})
 
 
 # Is what goes on past the end p of a wall section (its other end is q) free to change (view.paint_ok)?
