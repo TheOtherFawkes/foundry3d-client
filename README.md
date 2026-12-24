@@ -115,7 +115,7 @@ In Play mode the **Library** lists creatures (the game's own kinds, your Foundry
 ## Turn-based mode
 
 - **DM:** press **T** (or **Start turn-based** in the Combat window) to start. The players and the enemies you have selected are in the fight; the Combat window shows everyone with an **In / Out** button, which works at any time. Everyone who is out moves and acts freely. The players get a button to roll initiative: the first to press it rolls for the group (party d6), or each rolls for their own character (individual d20). **Roll for them** at the top of your screen rolls it for them. **N** moves to the next turn; on an enemy's turn, drag the enemy, then press N. **T** again ends turn-based mode.
-- **Players:** you can only act on your turn. A yellow ring on the ground shows how far you can still walk (6 squares by default); it shrinks as you move, and you stop when it's gone. You can attack once. **Enter** ends your turn. **Backspace** resets it: you go back to where you started, and your attack, its damage and any HP or item changes are undone.
+- **Players:** you can only act on your turn. A yellow ring on the ground shows how far you can still walk (6 squares by default); it shrinks as you move, and you stop when it's gone. You can attack once. **Enter** ends your turn. **Shift+Backspace** resets it: you go back to where you started, and your attack, its damage and any HP or item changes are undone.
 - Movement per turn: set `turnMoveSquares` in `rules-bot/config.json`, or give one character its own number with the actor flag `foundry3d.moveSquares` in Foundry.
 
 ## Character sheet and hotbar

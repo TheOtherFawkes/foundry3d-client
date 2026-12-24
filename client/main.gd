@@ -3427,8 +3427,7 @@ func _follow_ground(p: Vector2, y: float, delta: float) -> float:
 
 # ---------------- Attacks ----------------
 
-# F2 (graphics quality) and F4 (back to the GM view). They also work while
-# typing (_input). True if the event was one of them.
+# F2 (graphics quality) and F4 (back to the GM view). True if the event was one of them.
 func _global_keys(event: InputEvent) -> bool:
 	if event.is_action_pressed("quality"):
 		_set_quality((view.fx.quality + 1) % 3, true)
@@ -3442,7 +3441,7 @@ func _global_keys(event: InputEvent) -> bool:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and InputActions.is_typing(self):
-		return  # typing: no hotkeys (F2 / F4 are handled in _input then)
+		return  # typing: no hotkeys
 	if _global_keys(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -4394,9 +4393,6 @@ func _dress_ui() -> void:
 # Tab switches mouse-look on and off. Caught here, before the buttons: Godot
 # would otherwise spend Tab on moving keyboard focus between controls.
 func _input(event: InputEvent) -> void:
-	if event is InputEventKey and InputActions.is_typing(self) and not InputActions.modal_open and _global_keys(event):
-		get_viewport().set_input_as_handled()  # F2 / F4 work while typing too
-		return
 	if is_dm and sheet.edit.is_open() and look_editor != null and not look_editor.is_open() and event.is_action_pressed("cancel"):
 		if not sheet.edit.cancel_typing():
 			sheet.edit.close()

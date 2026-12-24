@@ -274,7 +274,7 @@ static func help_text(mode: String) -> String:
 		out.append(keys + ": " + _label(a, mode))
 	for line in MOUSE.get(mode, []):
 		out.append(line)
-	out.append("Most keys do nothing while you type in a box." + ("  Hover a button to see what it does." if mode.begins_with("gm") else ""))
+	out.append("No key does anything but write while you type in a box." + ("  Hover a button to see what it does." if mode.begins_with("gm") else ""))
 	return "\n".join(out)
 
 

@@ -3678,8 +3678,8 @@ func _update_preview(screen: Vector2) -> void:
 # otherwise use Tab to move focus between controls, so the switch silently did
 # nothing (the owner saw the enemy panel "not appear" until a restart).
 func _input(event: InputEvent) -> void:
-	if active and not InputActions.modal_open and _file_keys(event):
-		get_viewport().set_input_as_handled()  # Ctrl+N/O/S work while typing too
+	if active and not InputActions.is_typing(self) and _file_keys(event):
+		get_viewport().set_input_as_handled()
 		return
 	if not active or not event.is_action_pressed("mode_switch"):
 		return
@@ -3725,7 +3725,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _camera_keys(event):
 		get_viewport().set_input_as_handled()
 		return
-	if _file_keys(event):
+	if not InputActions.is_typing(self) and _file_keys(event):
 		get_viewport().set_input_as_handled()
 		return
 	if pointer.input(event) or (event.is_action_pressed("cancel") and not InputActions.is_typing(self) and pointer.cancel()):

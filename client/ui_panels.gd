@@ -486,7 +486,7 @@ func _input(event: InputEvent) -> void:
 	if _submit_text(event):
 		get_viewport().set_input_as_handled()
 		return
-	if event.is_action_pressed("help") and not InputActions.modal_open:
+	if event.is_action_pressed("help") and not InputActions.is_typing(self):
 		toggle_help()
 		get_viewport().set_input_as_handled()
 	elif help_open() and event.is_action_pressed("cancel") and not InputActions.is_typing(self):

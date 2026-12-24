@@ -147,9 +147,9 @@ name field.
 - A key has one meaning per mode. If a key does different things for different
   tools, each tool's meaning is written down (see R below).
 - No hotkey fires while the focus is in a text field: a LineEdit, a TextEdit, a
-  SpinBox, or the line edit inside a SpinBox. Exceptions: New, Open, Save and
-  Save as (Ctrl+N/O/S/Shift+S), F1, F2 and F4 still work, and Ctrl+Enter presses
-  the main button of a box of several lines. The text keys (undo, redo, select
+  SpinBox, or the line edit inside a SpinBox, F keys and Ctrl+S included (owner,
+  2026-12-24). Only Ctrl+Enter, which presses the main button of a box of several
+  lines, and Esc, which leaves the field or closes its window, are for typing. The text keys (undo, redo, select
   all, copy, paste, cut) stay with the text field.
 - The mouse wheel over a panel never zooms or turns the map, even when the
   panel can't scroll further.
@@ -299,6 +299,9 @@ window managers take Alt. While Alt is held in Scene mode the game holds the poi
 | E | Use / take |
 | 1-0 | Hotkey slots (more slots get their keys in Settings > Controls) |
 | C / V / M | Sheet / Appearance / Macros |
+| T / N | Chat and dice / Handouts |
+| L | Light or douse the torch |
+| R, F, G, H, J, K | The choices of a roll that waits for an answer |
 | X / Shift+X | Your next / previous character (in a fight: the one whose turn it is) |
 | Enter / Shift+Backspace | End turn / Reset turn |
 | F4 | Return to GM (Play as) |

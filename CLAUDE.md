@@ -644,7 +644,7 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - **Ping:** the GM holds the left button still (Play mode, Select or Measure), players middle click, B for both and in Scene mode. The name (the character's, or "GM") in the user's colour from Foundry, 5 s, through walls, with an arrow at the edge while it is out of view. Message `ping {scene, x, y, z}` -> `ping {scene, x, y, z, name, color}` to all; screens showing another scene leave it out.
 - **Measure:** a tool in both modes of the GM (`measure`), U for everybody. Click and click, or drag; only on one's own screen. Distances are 3D, `Models.SQUARE` metres a square; a character counts from where it stands, as for attacks. A player reads the distance from themselves before the first click.
 - A new state in which a held left button means something else in Play mode has to be in `_may_hold`.
-- Weapon ranges and what the rules module says about them are still in squares: they belong to the game system.
+- Weapon ranges are decided in squares by the rules module; people read them in metres (`reach.gd metres`, `data.metresPerSquare` for the module). Only what the GM types into fields is in squares.
 - Check: `SHOTS=<folder> node tools/check_pointer.js` (needs a screen).
 
 ## 14. Roadmap
@@ -755,7 +755,7 @@ Build order (set 2026-12-12; one step per build):
 
 - The core only measures: 3D distance in squares and `scene_view.blocks_line` (walls, shut doors, and floors between storeys, on a line 0.9 above both feet; windows and lower walls don't block). It is sent as `light {a, b, los, dist}` with every attack and ability, one per target.
 - The module decides (`range`, `attack`, `use` in `systems/morkborg/rules.js`; numbers and words in `data/ranges.json`: melee 1 square in a straight line, middle to middle, to a tenth; ranged 30, scrolls and feats no limit, `byName`, item flag `foundry3d.range`). A refused attack isn't used up. The client never refuses by itself.
-- `client/reach.gd`: wording and ring. Player: under the crosshair the distance to whoever is aimed at (else the target) and whether the weapon reaches; **no ring** (the owner took it for a world border, "extremely annoying"). GM: only while aiming an ability, its ring and the distance at the mouse.
+- `client/reach.gd`: wording (in metres) and ring. Player: under the crosshair the distance to whoever is aimed at (else the target) and whether the weapon reaches; **no ring** (the owner took it for a world border, "extremely annoying"). GM: only while aiming an ability, its ring and the distance at the mouse.
 - GM right-click attack: creatures that reach the player from where they stand attack from there, the others walk; one that shoots stops where it first can. One stopped on the way doesn't attack. Message `enemy-ranges {ids}` -> `enemy-ranges {list:[{id, range}]}`.
 
 ### Rolling for players, initiative prompts, who is in the fight (owner ask, built 2026-12-22, awaiting the owner's test)
@@ -891,7 +891,7 @@ Build order (set 2026-12-12; one step per build):
 - `rules-bot/chat.js`: commands (Foundry's), and what runs in Foundry's page. Messages are made in the player's name: `withDice(.., {as: {author, speaker, whisper, blind}})`.
 - Whispers only go to those Foundry names; a GM who isn't named doesn't get them. Texts people wrote aren't searched for hidden creature names, only the speaker's name is.
 - Messages: `chat-say {text, whom}`, `dice-roll {formula, show: all|gm|blind}`, `table-list` -> `table-list {list, first, last}`, `table-roll {id, show}`; bot `chat-people {list}`.
-- A text field anywhere stops all hotkeys (`_typing_in_field`); the check types all of them.
+- A text field anywhere stops all hotkeys (`InputActions.is_typing`), F1, F2, F4 and Ctrl+N/O/S too (owner, 2026-12-24). `node tools/check_keys.js` presses every key in every field and looks for keys used twice.
 - Check: `node tools/check_chat.js` (`SHOTS=<folder>` under `xvfb-run`). Not tested on a real Foundry: messages in another user's name, real tables' cards.
 
 ### Handouts (owner ask, built 2026-12-24, awaiting the owner's test)
