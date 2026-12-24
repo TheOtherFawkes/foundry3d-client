@@ -1394,7 +1394,7 @@ async function hurt({ actorId, before, hp }) {
 // ---------- Turn-based mode (Foundry's combat tracker keeps the order) ----------
 
 // Start a combat on the sync scene with these tokens, roll initiative with the
-// system's own formula (Mörk Borg: 1d6 + Agility) and begin round 1.
+// system's own formula and begin round 1.
 // ask: the players' tokens, whose initiative is rolled when they say so (combatRoll).
 // Returns what is still to be rolled: "party" (combatPartyRoll) or "each" (combatRoll, then combatBegin).
 async function combatStart({ sceneId, tokenIds, initiative, ask }) {

@@ -13,7 +13,7 @@
 //   WHEN time 18:30             the world clock comes to that time of day (hours:minutes; also when the GM
 //                               moves it forward past it), in the scenes players are in. Needs no painted zone.
 //   ONCE                        optional: fire only the first time (ONCE EACH: once per character)
-//   TEST agility DR 12          a forced ability test for the player who triggered it
+//   TEST agility DR 12          a forced ability test (the game system's abilities) for the player who triggered it
 //   IF failed                   conditions: passed, failed, turn-based, player, enemy,
 //     DAMAGE 1d6                            chance 30, named "Name"; IF NOT ... too
 //     SAY "Spikes!"
