@@ -66,7 +66,7 @@ if (!shots) { console.log("Needs a screen: set SHOTS=<folder>."); process.exit(1
   await mike.ask({ mouse: { at: [[640, 560]], button: "middle" } });
   await until(async () => (await pings(gm)).length === 1, "a player's middle click: the GM sees a ping", 4);
   p = await pings(gm);
-  check(p[0][3] === "Gret" && p[0][4] === "3388ff" && Math.abs(p[0][1]) < 0.05, "... with the character's name: " + JSON.stringify(p[0]));
+  check(p[0][3] === "Gret (Mike)" && p[0][4] === "3388ff" && Math.abs(p[0][1]) < 0.05, "... with the character's name and the player's: " + JSON.stringify(p[0]));
   await gm.shot("ping_gm");
   await none();
   await mike.ask({ key: "B" });
@@ -83,6 +83,34 @@ if (!shots) { console.log("Needs a screen: set SHOTS=<folder>."); process.exit(1
   await wait(300);
   check(!(await pings(mike)).length, "... and not to players who are elsewhere");
   await open("hall");
+
+  // The GM as somebody else: only that name, and a creature's only once it is shown.
+  await gm.ask({ do: "m.dm._set_edit_mode(false)" });
+  const goblin = game.scenes.get("sync").tokens.contents.find((t) => t.flags.foundry3d.enemy);
+  const pingAs = async (want, sees, text) => {
+    await gm.ask({ do: `m._send(${JSON.stringify({ type: "possess", ...want })})` });
+    await until(() => gm.see("m.possessing and m.load_state == ''"), text, 20);
+    await wait(500);
+    await gm.ask({ do: "if m.warn_dialog != null: m.warn_dialog.hide()" }); // (its player is there too)
+    await gm.ask({ mouse: { at: [[640, 560]], button: "middle" } });
+    await until(async () => (await pings(mike))[0]?.[3] === sees, `... and pings as "${sees}": ` + JSON.stringify(await pings(mike)), 4);
+    await gm.shot("ping_as");
+    await none();
+    await gm.ask({ do: "m._send({'type': 'unpossess'})" });
+    await until(async () => gm.see("not m.possessing and m.load_state == '' and m.view.props.size() == 1"), "... and stops", 6);
+  };
+  await pingAs({ userId: "p1" }, "Gret", "the GM plays the player's character");
+  const show = (on) => gm.ask({ do: `m._send({'type': 'enemy-names', 'ids': ['${goblin.id}'], 'scene': 'hall', 'on': ${on}})` });
+  await show(true);
+  await until(() => mike.see("m.enemies.values()[0]['name'] == 'Goblin'"), "the GM shows a creature's name", 5);
+  await pingAs({ tokenId: goblin.id }, "Goblin", "the GM plays a creature whose name players know");
+  await show(false);
+  await until(() => mike.see("m.enemies.values()[0]['name'].begins_with('Unknown')"), "the GM hides its name", 5);
+  await pingAs({ tokenId: goblin.id }, "Unknown creature 1", "the GM plays it again");
+  await gm.ask({ mouse: { at: [spot], up: false } });
+  await until(async () => (await pings(mike))[0]?.[3] === "GM", "and back above the map it is the GM", 4);
+  await gm.ask({ mouse: { at: [spot], held: true } });
+  await none();
 
   // Measuring. A square is 1.5 m.
   const length = (g) => g.see(`${P}.metres(${P}.line[0], ${P}.line[1]) if ${P}.line.size() == 2 else ""`);
