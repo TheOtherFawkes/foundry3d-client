@@ -335,6 +335,15 @@ func height_at(x: float, z: float) -> float:
 	return lerpf(lerpf(_at(i, j), _at(i + 1, j), u), lerpf(_at(i, j + 1), _at(i + 1, j + 1), u), v)
 
 
+# The same as it is drawn: in two flat triangles per cell.
+func drawn_at(p: Vector2) -> float:
+	var fx := clampf((p.x - origin.x) / cell, 0.0, w - 1.0)
+	var fz := clampf((p.y - origin.y) / cell, 0.0, h - 1.0)
+	var i := mini(floori(fx), w - 2)
+	var j := mini(floori(fz), h - 2)
+	return _surface(p, i, j, fx - i >= fz - j)
+
+
 # The smooth surface normal at (x, z): sample normals blended bilinearly.
 func normal_at(x: float, z: float) -> Vector3:
 	var fx := clampf((x - origin.x) / cell, 0.0, w - 1.0)
