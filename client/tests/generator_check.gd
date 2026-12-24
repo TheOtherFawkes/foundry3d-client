@@ -54,7 +54,14 @@ func _same_as_before() -> void:
 			for map in maps:
 				map["scene"].erase("props")
 				map["scene"].erase("propLights")
-			if JSON.stringify(maps[0]) != JSON.stringify(maps[1]):
+			var chambers := true
+			if o.get("kind", "") == "cave":
+				# (a cave's tunnels are wider since then, and stretches are added where the way was too narrow)
+				var both: Array = maps.map(func(map): return map["scene"]["rooms"].map(func(r): return JSON.stringify(r)))
+				chambers = both[0].filter(func(r): return r in both[1]).size() >= maps[0]["rooms"]
+				for map in maps:
+					map["scene"].erase("rooms")
+			if not chambers or JSON.stringify(maps[0]) != JSON.stringify(maps[1]):
 				other.append("%s, layout %d" % [preset, i + 1])
 	ok("settings without groups make the same maps as before", other.is_empty(), other)
 	ended += 1
