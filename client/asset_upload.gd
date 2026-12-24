@@ -113,6 +113,11 @@ func cancel() -> void:
 	changed.emit()
 
 
+# The connection was lost and is back: the file that was on its way goes once more from the beginning.
+func restart() -> void:
+	_clear()
+
+
 # Another server: nothing of the last one's.
 func reset() -> void:
 	_queue.clear()
@@ -227,7 +232,7 @@ func on_failed(msg: Dictionary) -> void:
 
 
 func _process(delta: float) -> void:
-	if _queue.is_empty() or not send.is_valid():
+	if _queue.is_empty() or not send.is_valid() or (link != null and link.lost):
 		return
 	if _at < 0 or _name == "":
 		var why := _begin()

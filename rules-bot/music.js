@@ -628,10 +628,26 @@ function install() {
   for (const k of Object.keys(does)) window.f3dMusic[k] = inLine(does[k]);
 
   for (const doc of ["Playlist", "PlaylistSound"]) for (const what of ["create", "update", "delete"]) Hooks.on(what + doc, look);
+  // The connection to Foundry was lost and this page is a new one: everything plays on from where it is.
+  const before = window.f3dBefore || {};
+  const left = combatList()?.getFlag("foundry3d", "fight");
+  for (const [id, t0] of before.started || []) if (find(id)?.playing) started.set(id, t0);
+  if (before.war) {
+    war = before.war;
+    const s = combatList()?.sounds.contents.find((o) => o.playing);
+    st = { ...fresh(), begun: true };
+    if (!Array.isArray(left)) st.gone = "someone"; // somebody else's music had its way, or the fight has none
+    else {
+      Object.assign(st, { back: left, cur: s ? idOf(s) : null, last: s ? plain(s.path) : "", done: !s, seen: new Set(s ? [plain(s.path)] : []) });
+      remember();
+      const after = st.paths.slice(st.paths.indexOf(st.last) + 1);
+      st.order = st.mode === "once" ? after : st.mode === "loop" ? [...after, ...st.paths.slice(0, st.paths.length - after.length)] : fill();
+      st.soon = tracks().find((m) => plain(m.s) === st.order[0])?.s || "";
+    }
+  }
   scan();
   // The rules bot was stopped in the middle of a fight, which is over now.
-  const left = combatList()?.getFlag("foundry3d", "fight");
-  if (Array.isArray(left)) inLine(() => finish(left))().catch((e) => console.warn("foundry3d | combat music", e));
+  if (Array.isArray(left) && !before.war) inLine(() => finish(left))().catch((e) => console.warn("foundry3d | combat music", e));
 }
 
 class Music {
@@ -646,6 +662,7 @@ class Music {
     this.moving = { tracks: {}, lists: {}, all: false }; // volumes Foundry doesn't have yet
     this.rest = null;
     this.playing = new Map(); // id -> entry
+    this.war = null;          // the fight there is music for: { own }, as last asked for
     this.all = new Map();     // the same for every sound in Foundry's playlists
     this.usual = USUAL_FADE;
     this.combat = { on: true, mode: "shuffle", list: [] }; // the world's combat music
@@ -653,13 +670,19 @@ class Music {
     this.lists = [];          // Foundry's playlists: {id, name, layer, way, ids: its tracks in order}
   }
 
+  // Again for every new page of Foundry's (the connection was lost): what plays goes on.
   async start(page) {
-    await page.exposeFunction("__f3dMusic", (d) => this.changes(d));
+    if (this.page !== page) await page.exposeFunction("__f3dMusic", (d) => this.changes(d));
+    this.page = page;
+    const before = this.before = { started: [...(this.before?.started || []), ...[...this.playing.values()].map((e) => [e.id, e.t0])], war: this.war }; // (kept until one start has worked)
     this.all.clear(); // Foundry's page is new, and reports everything
-    await page.evaluate((v) => { window.f3dUsualFade = v; }, USUAL_FADE);
+    this.playing.clear();
+    await page.evaluate(({ v, before }) => { window.f3dUsualFade = v; window.f3dBefore = before; }, { v: USUAL_FADE, before });
     await page.evaluate(install);
     this.usual = (await this.run("usual").catch(() => null)) ?? USUAL_FADE;
-    Object.assign(this.levels, await this.run("levels").catch(() => null));
+    const levels = await this.run("levels").catch(() => null);
+    Object.assign(this.levels, levels);
+    if (levels) this.before = null;
   }
 
   // A step of one of the GM's volume sliders: {track: id} or {list: id} or {all: "music" | "ambience" | "effects"}, v.
@@ -764,11 +787,13 @@ class Music {
   // What goes wrong comes as a sentence for the GM; Foundry's own errors go to the log.
   async run(what, arg = {}) {
     try {
-      return await this.foundry(([w, a]) => window.f3dMusic[w](a), [what, arg]);
+      const r = await this.foundry(([w, a]) => window.f3dMusic[w](a), [what, arg]);
+      if (what === "fight") this.war = arg.on ? { own: arg.own } : null;
+      return r;
     } catch (e) {
       const own = /F3D: ([^\n]*)/.exec(e.message);
       if (own) throw new Error(own[1]);
-      if (/^(Foundry did not|The rules bot)/.test(e.message)) throw e;
+      if (/^(Foundry did not|The rules bot|The connection)/.test(e.message)) throw e;
       console.error(`Music (${what}): ${e.message}`);
       throw new Error("Foundry couldn't do that. What it said is in rules-bot.log.");
     }
