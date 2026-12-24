@@ -3,6 +3,7 @@ extends "res://clutter_editor.gd"
 # how often each comes up. The list itself, with its "How often" and "Share" columns, is
 # the Clutter window's.
 
+signal often                   # a "How often" was changed
 signal add(from: Control)      # Add... was clicked: something is to be picked under it
 
 var key := ""                  # the setting shown
@@ -53,6 +54,7 @@ func _on_often(tree: Tree, it: TreeItem, w: float) -> void:
 			if e[0] == x.get_metadata(NAME)["entry"]:
 				e[1] = w
 	_shares(tree.get_root())
+	often.emit()
 
 
 func _on_out(it: TreeItem, _col: int, _button_id: int, _mouse: int, tree: Tree) -> void:

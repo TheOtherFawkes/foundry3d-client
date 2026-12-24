@@ -474,7 +474,7 @@ func _process(_delta: float) -> void:
 	_veil.global_position = at
 	_veil.scale = Vector3.ONE * cam.far * 0.95
 	var middle: Vector3 = fx.view.spawn if fx.view.spawn != null else Vector3.ZERO
-	var off := Vector2(at.x - middle.x, at.z - middle.z)
+	var off := Vector2(at.x - middle.x, 0.0 if fx.view.road.on() else at.z - middle.z)  # (they go along with a party on the road)
 	var rings := Projection(Vector4.ZERO, Vector4.ZERO, Vector4.ZERO, Vector4.ZERO)
 	for i in LAYERS.size():
 		var o: Vector2 = off / LAYERS[i][3]

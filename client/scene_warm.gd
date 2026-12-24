@@ -6,6 +6,7 @@ extends RefCounted
 # by them when it is needed. Later scene_view.gd has big meshes worked out here (off, many).
 
 const Models := preload("res://models.gd")
+const Road := preload("res://road.gd")
 const Textures := preload("res://textures.gd")
 const Modular := preload("res://modular_chars.gd")
 const Parts := preload("res://character_parts.gd")
@@ -200,7 +201,7 @@ func _pictures(data: Dictionary) -> Array:
 						want.call(palette[int(i)], true)
 	# What the built-in objects are made of.
 	var seen := {}
-	for o in data["props"] if data.get("props") is Array else []:
+	for o in _objects(data):
 		if o is Array and not o.is_empty() and Props.KINDS.has(str(o[0])) and not seen.has(o[0]) and not Props.is_stone(str(o[0])):
 			seen[o[0]] = true
 			var n := Props.build(str(o[0]), {}, func(spec, _local := false):
@@ -250,10 +251,15 @@ static func _pictures_of(path: String) -> Array:
 
 # ---------------- Models ----------------
 
+# The scene's objects, and what grows beside the road of a travel scene.
+func _objects(data: Dictionary) -> Array:
+	return (data["props"] if data.get("props") is Array else []) + Road.all_kinds(Road.clean(data.get("travel"))).map(func(k): return [k])
+
+
 # The models the scene uses and that aren't read yet: [{kind, path, kit}].
 func _models(data: Dictionary) -> Array:
 	var out := {}
-	for o in data["props"] if data.get("props") is Array else []:
+	for o in _objects(data):
 		if o is Array and not o.is_empty() and Models.is_kind(str(o[0])) and not Models._cache.has(str(o[0])):
 			out[str(o[0])] = false
 	var styles := {}

@@ -425,7 +425,9 @@ func _build_sky_time() -> void:
 	sky_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sky_list.item_selected.connect(_on_sky)
 	srow.add_child(sky_list)
-	dm._look_button(_row(box, ""), "world", "Ground")
+	var ground := _row(box, "")
+	dm._look_button(ground, "world", "Ground")
+	var road_part: VBoxContainer = dm._part(box)
 	time_check = CheckBox.new()
 	time_check.text = "Follow the time of day"
 	time_check.tooltip_text = "On: the sun, sky colours and light follow the hour below (not for the dark indoor sky).\nOff: the sky keeps its own fixed light."
@@ -449,6 +451,7 @@ func _build_sky_time() -> void:
 	_on_time_label()
 	_distance_controls(box)
 	dm.world_light = dm._part(box)  # dm_fx.gd fills it
+	dm.travel_ui.build(dm, road_part, dm._part(all), ground.get_child(0))
 	_weather_controls(all)
 	_name_controls(all)
 	_grave_controls(all)
@@ -574,6 +577,7 @@ func sync_weather() -> void:
 	(parts["graves"] as Control).visible = not dm.edit_mode
 	(parts["names"] as Control).visible = not dm.edit_mode
 	weather_back.visible = not dm.edit_mode and view.weather_over != null
+	dm.travel_ui.sync()
 	dm._show_trigger_state()
 	if not dm.edit_mode and not _weather_timer.is_stopped():
 		return  # what the GM is setting right now goes first

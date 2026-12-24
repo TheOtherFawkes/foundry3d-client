@@ -272,6 +272,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       bn: t.actor?.name || "",
       model: typeof f.model === "string" ? f.model : "",
       lk: lookKey(t),
+      dp: Number(t.disposition) || 0, // 1 friendly, 0 neutral, -1 hostile (travel.js)
       bh: typeof f.behave === "string" ? f.behave : "", // what it does by itself (behave.js)
       hp,
       maxHp: Number(t.actor?.system?.hp?.max ?? 0),

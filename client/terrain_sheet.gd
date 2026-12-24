@@ -60,6 +60,8 @@ var chunks := {}                # block (Vector2i) -> Chunk (only those with som
 var beyond: Array = []          # the ground out to the horizon
 var _near := {}                 # block -> the layers that touch it
 var _made := {}                 # blocks that show what _near says
+var _around := 0.0              # how far along Z the party is (follow)
+var _beyond_at := 0.0           # ... when the ground around them was laid
 var _beyond_of := Rect2()       # how far the chunks reached when the ground around them was laid
 
 
@@ -143,13 +145,21 @@ func _drop(c: Chunk) -> void:
 		c.mi.queue_free()
 
 
+# The horizon goes along with a party on a road (road.gd), however far it walks.
+func follow(z: float) -> void:
+	if absf(z - _around) > HORIZON / 4.0:
+		_around = z
+		build_beyond()
+
+
 # The world's ground around the chunks. Cheap to call: does nothing while they reach as far as before.
 func build_beyond() -> void:
 	var r: Rect2 = terrain.box()
-	if r == _beyond_of:
+	if r == _beyond_of and _around == _beyond_at:
 		return
 	_beyond_of = r
-	var far := r.grow(HORIZON)
+	_beyond_at = _around
+	var far := r.grow(HORIZON).expand(Vector2(r.get_center().x, _around - HORIZON)).expand(Vector2(r.get_center().x, _around + HORIZON))
 	var sides := [Rect2(far.position, Vector2(far.size.x, r.position.y - far.position.y)),
 			Rect2(far.position.x, r.end.y, far.size.x, far.end.y - r.end.y),
 			Rect2(far.position.x, r.position.y, r.position.x - far.position.x, r.size.y),

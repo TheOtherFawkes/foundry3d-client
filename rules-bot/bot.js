@@ -13,6 +13,7 @@ const CleanUp = require("./cleanup.js");
 const Looks = require("./looks.js");
 const T = require("./triggers.js");
 const Behave = require("./behave.js");
+const Travel = require("./travel.js");
 const Mac = require("./macros.js");
 const Imp = require("./sheet_import.js");
 const { Library } = require("./library.js");
@@ -537,6 +538,7 @@ function newState(name) {
     movedFrom: new Map(),   // creature id -> where it stood before scripts moved it { x, z, y, rot }
     musicBefore: null,      // what played before a script changed the music: promise of { list, fight } (Music "now")
     beings: new Map(),      // its creatures: where they are, what they do by themselves (behave.js)
+    trip: null,             // the party on the road of a travel scene (travel.js)
     near: new Map(),        // distance triggers: trigger id -> who was within that distance at the last look (behave.js)
     glides: new Map(),      // object name (lower case) -> where it glides { from: [x, z], to: [x, z], began, dur }
     movers: new Map(),      // name (lower case) -> token object of an object's running loop
@@ -852,6 +854,7 @@ async function sendSceneState(to, sc) {
   send(doorStatesMessage(to, sc));
   send(stickerStatesMessage(to, sc));
   send(weatherMessage(to, sc));
+  if (sc.trip || travel.road(sc)) send(travel.message(to, sc));
   send({ to, type: "world-props", scene: sc.name, props: sc.worldProps });
   send({ to, type: "prop-moves", scene: sc.name, list: propMoveList(sc) });
   send(useSpotsMessage(to, sc));
@@ -1265,6 +1268,9 @@ function cleanScene(scene) {
   }
   // Rain or snow (client scene_weather.gd DEFAULTS); missing = the scene never had any.
   if (scene.weather && typeof scene.weather === "object" && Object.keys(scene.weather).length) out.weather = cleanWeather(scene.weather);
+  // The road of a travel scene; missing = none.
+  const road = Travel.clean(scene.travel, pal, num, (k) => /^[a-z_]{1,24}$/.test(k) || assetKind(k));
+  if (road) out.travel = road;
   // Terrain: the heights of the ground storey, checked as the clients read it (client
   // terrain.gd): {cell, at: [x, z], blocks: {"i,j": base64 of 32 * 32 little-endian 32-bit
   // floats, x fastest}}, or as older scenes have it, in one sheet: {origin: [x, z], cell,
@@ -1451,10 +1457,13 @@ function startSpot(j, sc) {
   const spot = mine(j.spot);
   const cp = mine(j.checkpoint);
   const spawn = sc.spawn ? { x: sc.spawn[0], z: sc.spawn[1], y: sc.spawn[2] || 0 } : null;
-  const order = [spot, cp, spawn].filter(Boolean);
+  // On the road: beside the party, unless they are with it (or never set off).
+  const along = travel.beside(sc, [...sessions.values()].filter((s) => s.scene === name).length);
+  const near = along && !(spot && Math.abs(spot.z - along.z) < 30) ? along : null;
+  const order = [near, spot, cp, spawn].filter(Boolean);
   const checkpointName = cp && j.checkpoint ? String(j.checkpoint.name || "") : "";
   if (order.length === 0) return { pos: { ...j.position, y: 0 }, fallbacks: [], moved: false, checkpointName };
-  return { pos: order[0], fallbacks: order.slice(1), moved: !spot, checkpointName };
+  return { pos: order[0], fallbacks: order.slice(1), moved: order[0] !== spot, checkpointName };
 }
 
 // The checkpoint (fast-travel point) within a square of p, if any.
@@ -2621,6 +2630,15 @@ async function handle(from, msg) {
         const name = sceneOf(msg);
         if (!name) throw new Error("Open or show a scene first.");
         setWeather(await stateOf(name), msg.weather && typeof msg.weather === "object" ? cleanWeather(msg.weather) : null, Number(msg.fade) || 0);
+        break;
+      }
+      case "travel-set": {
+        // The party sets off along the road of a travel scene, stops, or goes at another speed.
+        requireDm(from);
+        const sc = await stateOf(sceneOf(msg));
+        if (msg.on && !isLive(sc.name)) throw new Error("The players aren't in this scene: show it to them first.");
+        if (msg.on && turnIn(sc.name)) throw new Error("End the fight first, then the party can go on.");
+        await travel.set(sc, !!msg.on, Number.isFinite(msg.v) ? msg.v : undefined);
         break;
       }
       case "graves-set": {
@@ -4149,7 +4167,7 @@ async function readPositions(arg) {
   const r = await foundry(F.getPositions, arg);
   const sc = states.get(arg.sceneTag);
   if (sc) behave.learn(sc, r.enemies);
-  for (const e of r.enemies) delete e.bh; // what they do by themselves is the GM's business
+  for (const e of r.enemies) { delete e.bh; delete e.dp; } // what they do by themselves is the GM's business
   if (names.learn(r.enemies, arg.sceneTag)) namesChanged = true;
   return r;
 }
@@ -4848,6 +4866,7 @@ async function startTurnMode(name, reason, tokenIds, trigger = "") {
     const here = [...sessions.values()].filter((s) => s.scene === name);
     for (const s of here) s.importSnap = null; // no undoing an import mid-fight
     const ask = here.map((s) => s.tokenId).filter((id) => tokenIds.includes(id));
+    if (stateNow(name).trip?.on) await travel.set(stateNow(name), false); // nobody walks on through a fight
     await behave.pause(stateNow(name)); // those that move by themselves stop where they are
     const { combatId, roll } = await withDice(F.combatStart, { sceneId: syncSceneId, tokenIds, initiative, ask })
       .catch((e) => { stateNow(name).pausing = false; throw e; });
@@ -5568,10 +5587,38 @@ const behave = Behave({
   noteSpot,
   tell: tellBehave,
 });
+// The party on the road of a travel scene.
+const travel = Travel({
+  send,
+  behave,
+  walk: walkEnemy,
+  write: writeTokens,
+  playedAt: (b) => [...possessed.values()].some((p) => p.enemy && p.tokenId === b.id),
+  walkers: (sc) => [...sessions].filter(([key, s]) => s.scene === sc.name && !s.bodyElsewhere && !downNow.get(key) && (s.at || s.position))
+    .map(([key, s]) => ({ key, s, alone: !led.has(key) && !playerIn(key, "") && ![...possessed.values()].some((p) => p.ownerId === key) })),
+  // A character nobody is in walks along; doors aside, like one the GM leads.
+  step(sc, key, s, points, write) {
+    if (points.length) send({ to: "all", type: "path", scene: sc.name, userId: key, points });
+    const who = whoOf(key, s), jumps = teleportedAt.get(key);
+    for (const [x, z, face, y] of points) {
+      s.at = { x, z, y };
+      s.rot = face;
+      zoneUpdate(sc, playerKey(key), x, z, who);
+      if (teleportedAt.get(key) !== jumps) break; // a trigger put them elsewhere
+    }
+    if (write && s.at) {
+      foundry(F.moveToken, { scene: sc.name, sceneId: s.sceneId, tokenId: s.tokenId, ...s.at, rot: s.rot })
+        .catch((e) => console.warn(`Could not move ${s.character.name}: ${e.message}`));
+    }
+  },
+});
 let downNow = new Map(); // character key -> "dead", "out" ... (refreshFallen)
 
 setInterval(() => {
-  for (const sc of states.values()) if (sc.beings.size || sc.near.size || sessions.size) behave.tick(sc);
+  for (const sc of states.values()) {
+    if (sc.beings.size || sc.near.size || sessions.size) behave.tick(sc);
+    travel.tick(sc);
+  }
 }, 200);
 
 // Stops a creature where it is seen, before somebody takes it over.
@@ -5655,8 +5702,13 @@ async function runImports() {
 // A newly shown scene: every joined player starts at its spawn point, or where
 // they stood when they left the fight there (spots).
 async function sendAllToSpawn(sc, spots) {
+  let i = 0;
   for (const [userId, s] of sessions) {
-    const at = spots.get(userId) || (sc.spawn ? { x: sc.spawn[0], z: sc.spawn[1], y: sc.spawn[2] } : null);
+    let at = spots.get(userId) || (sc.spawn ? { x: sc.spawn[0], z: sc.spawn[1], y: sc.spawn[2] } : null);
+    if (travel.road(sc) && !spots.has(userId)) { // two abreast on the road
+      const [x, z] = travel.place(sc, i++);
+      at = { x: at ? at.x + x : x, z: at ? at.z + z : z, y: at ? at.y : 0 };
+    }
     if (!at) continue;
     const { x, z, y } = at;
     jumped(userId, { x, z, y });

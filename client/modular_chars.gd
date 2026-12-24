@@ -66,6 +66,7 @@ const STRONG := ["beard", "brows", "hair", "headwear"]
 const ANIMS := {
 	"Idle": ["Idle_Loop", "Idle", "Idle_Neutral"],
 	"Walking_A": ["Jog_Fwd_Loop", "Run", "Walk_Loop", "Walk"],
+	"Strolling": ["Walk_Loop", "Walk"],
 	"Walking_Backwards": ["Run_Back", "Walk_Back", "Jog_Fwd_Loop", "Walk_Loop", "Walk"],
 	"Death_A": ["Death01", "Death"],
 	"Hit_A": ["Hit_Chest", "HitRecieve", "HitReceive", "HitReact"],
@@ -933,7 +934,7 @@ static func _use_animations(inner: Node, anim_file: String) -> void:
 				for cand in ANIMS[game_name]:
 					if copy.has_animation(cand):
 						var a: Animation = copy.get_animation(cand).duplicate()
-						a.loop_mode = Animation.LOOP_LINEAR if game_name in ["Idle", "Walking_A", "Walking_Backwards"] else Animation.LOOP_NONE
+						a.loop_mode = Animation.LOOP_LINEAR if game_name in ["Idle", "Walking_A", "Strolling", "Walking_Backwards"] else Animation.LOOP_NONE
 						copy.add_animation(game_name, a)
 						break
 		if _libs.size() > 20:

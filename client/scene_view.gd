@@ -43,11 +43,13 @@ extends Node3D
 #           another light than usual; [kind] = none (asset_roles.gd)
 #   "fog":   distance fog and drifting mist (scene_fog.gd); missing = never had any
 #   "weather": rain or snow (scene_weather.gd); missing = never had any
+#   "travel": the road of a travel scene ("path" = palette entry), see road.gd; missing = none
 
 const SceneFx := preload("res://scene_fx.gd")
 const SceneFog := preload("res://scene_fog.gd")
 const SceneSky := preload("res://scene_sky.gd")
 const SceneWeather := preload("res://scene_weather.gd")
+const Road := preload("res://road.gd")
 const Stickers := preload("res://stickers.gd")
 const WALL_HEIGHT := 2.0
 const WALL_THICK := 0.1
@@ -121,6 +123,8 @@ var spawn = null               # Vector3 where players start (DM Spawn point too
 var grounds: Array = []
 const WORLD_GROUND := {"t": "grass", "s": 1.0, "r": 0, "c": "ffffff"}
 var base := WORLD_GROUND       # what the world is made of where nothing else lies; {} = plain
+var travel := {}                # the road of a travel scene (road.gd), {} = none
+var road: Road
 var ground: Ground             # lays and erases ground areas
 var soft: Array = []           # where the edges between two textures fade: [{outer, holes, y, w, mask}] (soft_edges.gd)
 var soft_fx: SoftEdges         # draws those, on the ground, floors and walls
@@ -221,6 +225,9 @@ func _init() -> void:
 	fx = SceneFx.new()
 	fx.view = self
 	add_child(fx)
+	road = Road.new()
+	road.view = self
+	add_child(road)
 	sticker_fx = Stickers.new()
 	sticker_fx.view = self
 	add_child(sticker_fx)
@@ -260,6 +267,8 @@ func clear() -> void:
 	soft_fx.clear()
 	_load_mask({})
 	base = WORLD_GROUND
+	travel = {}
+	road.clear()
 	_replace_terrain(null)
 	doors.clear()
 	door_info.clear()
@@ -467,6 +476,9 @@ func to_data() -> Dictionary:
 		out["combat"] = combat.duplicate(true)
 	if spawn != null:
 		out["spawn"] = [snappedf(spawn.x, 0.01), snappedf(spawn.z, 0.01), snappedf(spawn.y, 0.01)]
+	if not travel.is_empty():
+		out["travel"] = travel.duplicate(true)
+		out["travel"]["path"] = pal.call(travel["path"])
 	if base != WORLD_GROUND:
 		out["base"] = pal.call(base)  # (last: the other texture numbers stay as they are)
 	return out
@@ -667,6 +679,22 @@ func _load_grounds(data: Dictionary, spec_at: Callable) -> void:
 		grounds.append({"outer": outer, "holes": holes, "f": spec_at.call([v.get("f", -1)], 0), "y": _level(v.get("y")),
 				"u": _flag(v.get("u"))})
 	_load_soft(data)
+	travel = _read_travel(data, spec_at)
+	road.changed()
+
+
+static func _read_travel(data: Dictionary, spec_at: Callable) -> Dictionary:
+	var t := Road.clean(data.get("travel"))
+	if not t.is_empty():
+		t["path"] = spec_at.call([data["travel"].get("path")], 0)
+	return t
+
+
+# Turns a road on or off, or changes it (road.gd NUMBERS and the like).
+func set_travel(t: Dictionary) -> void:
+	travel = t
+	road.changed()
+	set_base(base)
 
 
 func _load_soft(data: Dictionary) -> void:
@@ -1002,8 +1030,10 @@ func apply_grounds(old: Dictionary, data: Dictionary) -> void:
 		for g in grounds:
 			have.get_or_add(_ground_text(g), []).append(g)
 		var old_base := base
+		var old_travel := travel
 		_load_grounds(data, now)
 		base = old_base
+		travel = old_travel
 		var changed: Array = []
 		for i in grounds.size():
 			var same: Array = have.get(_ground_text(grounds[i]), [])
@@ -1028,6 +1058,10 @@ func apply_grounds(old: Dictionary, data: Dictionary) -> void:
 			soft_changed(other.map(SoftEdges.box_of).reduce(func(x, y): return x.merge(y)))
 	if JSON.stringify(old.get("mask")) != JSON.stringify(data.get("mask")):
 		_load_mask(data)
+	var road_now := _read_travel(data, now)
+	if road_now != travel:
+		travel = road_now
+		road.changed()
 	set_base(_world_ground(data, now))
 
 
@@ -1321,6 +1355,8 @@ func _release_unused_models() -> void:
 	for o in props.values():
 		if Models.is_kind(str(o["kind"])):
 			keep[str(o["kind"])] = true
+	for k in Road.all_kinds(travel):
+		keep[k] = true
 	var kits := false
 	for list in [rooms, lines]:
 		for r in list:
@@ -2833,6 +2869,8 @@ func _lay_sheet(r = null) -> Array:
 
 
 func _base_material() -> Material:
+	if travel.get("on"):
+		return road.material()
 	return material_for(base) if not base.is_empty() else floor_mat
 
 
@@ -4820,6 +4858,7 @@ func _on_texture_loaded(id: String) -> void:
 		(pair[0] as StandardMaterial3D).albedo_texture = tex.get_texture(id, pair[1])
 	_waiting.erase(id)
 	soft_fx.texture_loaded()
+	road.texture_loaded()
 
 
 static func effect_key(x: int, z: int, kind: String) -> String:

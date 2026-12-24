@@ -169,7 +169,7 @@ const LOAD_STALL := 15.0           # seconds without progress: that try failed
 const LOAD_GIVE_UP := 60.0         # the same for steps whose files get their own tries (asset_cache.gd)
 const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatures
 # These need the finished scene: they wait and are handled when it is shown.
-const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch", "route-get", "place-get", "weather"]
+const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch", "route-get", "place-get", "weather", "travel"]
 # These happen in one scene: left out while this screen shows another one (_other_scene).
 # Sent for the character we are in: they don't count for the next one after a switch.
 const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
@@ -178,7 +178,7 @@ const BODY_REACH := 1.6            # how near to a body to search it
 const BODY_AIM := 0.45             # and how straight at it, beside something else to use
 # What counts on the creation screen; the rest comes when we enter the world.
 const MAKING_ONLY := ["system", "making", "joined", "char-options", "char-owned", "char-rolled", "error", "load-scene", "asset-ready"]
-const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather",
+const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather", "travel",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
 	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level"]
 var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
@@ -1522,6 +1522,10 @@ func _on_module_message(msg: Dictionary) -> void:
 					en["target"] = path[-1]  # (a short way ends before the next "positions")
 				en["leg"] = (en["node"] as Node3D).position
 				en["speed"] = maxf(float(msg.get("speed", ENEMY_SPEED)), 0.01)
+		"travel":
+			view.road.trip = {"on": bool(msg.get("on", false)), "s": float(msg.get("s", 0.0)), "v": maxf(0.0, float(msg.get("v", 0.0)))}
+			if is_dm:
+				dm.travel_ui.sync()
 		"route-get":
 			_answer_route(msg)
 		"place-get":
@@ -2068,7 +2072,9 @@ func _process(delta: float) -> void:
 		_update_move_ring()
 		_update_reach(delta)
 		return  # the GM walks us: no steps of our own until we are there
-	if InputActions.is_typing(self):
+	var typing := InputActions.is_typing(self)
+	var along := _travels()
+	if typing and not along:
 		# Writing a macro: W, A, S, D are letters. Nothing to record meanwhile.
 		sample_timer = 0.0
 		send_timer = 0.0
@@ -2091,7 +2097,7 @@ func _process(delta: float) -> void:
 		walk += 1.0
 	if Input.is_action_pressed("move_back"):
 		walk -= 1.0
-	if view.scene_loading or load_state != "" or party.waiting or GraveRunner.keys_taken:
+	if view.scene_loading or load_state != "" or party.waiting or GraveRunner.keys_taken or typing:
 		# The scene is still being built: no walking through walls not built yet.
 		# (Or we are on our way into another of our characters.)
 		turn = 0.0
@@ -2102,7 +2108,10 @@ func _process(delta: float) -> void:
 	var remaining := INF
 	if turn_active:
 		remaining = maxf(turn_allowance - turn_used, 0.0) if my_turn and not turn_waiting else 0.0
-	if turn != 0.0 or walk != 0.0 or strafe != 0.0:
+	if along:
+		token.rotation.y = wrapf(token.rotation.y + turn * TURN_SPEED * delta, -PI, PI)
+		token.position = view.road.walk(token.position, Vector2(strafe, -walk).limit_length(1.0).rotated(-token.rotation.y), delta, BODY_RADIUS)
+	elif turn != 0.0 or walk != 0.0 or strafe != 0.0:
 		token.rotation.y = wrapf(token.rotation.y + turn * TURN_SPEED * delta, -PI, PI)
 		var forward := Vector3(0, 0, -1).rotated(Vector3.UP, token.rotation.y)
 		var right := Vector3(1, 0, 0).rotated(Vector3.UP, token.rotation.y)
@@ -2117,7 +2126,7 @@ func _process(delta: float) -> void:
 				turn_used += Vector2(before.x, before.z).distance_to(Vector2(token.position.x, token.position.z))
 	# Feet on the ground: floors of levels, ramps and stairs (or falling).
 	var gy := token.position.y if view.scene_loading or load_state != "" else _follow_ground(Vector2(token.position.x, token.position.z), token.position.y, delta)
-	if gy != token.position.y or turn != 0.0 or walk != 0.0 or strafe != 0.0:
+	if along or gy != token.position.y or turn != 0.0 or walk != 0.0 or strafe != 0.0:
 		var up := gy - token.position.y
 		if up > MOVE_SPEED * delta * 1.5 + 0.01 and up < 1.0:
 			cam_lag -= up  # a step, not a slope: the view glides up
@@ -2131,8 +2140,7 @@ func _process(delta: float) -> void:
 	sample_timer += delta
 	while sample_timer >= SAMPLE_INTERVAL:
 		sample_timer -= SAMPLE_INTERVAL
-		path_buffer.append([snappedf(token.position.x, 0.01), snappedf(token.position.z, 0.01),
-			snappedf(token.rotation.y, 0.01), snappedf(token.position.y, 0.01)])
+		path_buffer.append(_path_point())
 	send_timer += delta
 	if resend_left > 0.0:
 		resend_left -= delta
@@ -2140,6 +2148,21 @@ func _process(delta: float) -> void:
 			last_sent = Vector2.INF
 	if send_timer >= SEND_INTERVAL:
 		_send_path(false)
+
+
+# Where we are and which way we face, for the others. Walking along a road we may look
+# anywhere, but the body they see goes on walking forwards.
+func _path_point() -> Array:
+	var face := token.rotation.y
+	if _travels():
+		face = clampf(wrapf(face, -PI, PI), -PI / 3.0, PI / 3.0)
+	return [snappedf(token.position.x, 0.01), snappedf(token.position.z, 0.01), snappedf(face, 0.01), snappedf(token.position.y, 0.01)]
+
+
+# True while the party's walk along the road takes us along (road.gd). A creature the GM
+# plays only watches them pass.
+func _travels() -> bool:
+	return view.road.moving() and load_state == "" and not view.scene_loading and not party.waiting and not (is_dm and possess_enemy)
 
 
 # Send what we recorded since the last send, if we moved or turned.
@@ -2151,8 +2174,7 @@ func _send_path(now: bool) -> void:
 	if path_buffer.size() > 30:
 		path_buffer = path_buffer.slice(path_buffer.size() - 30)
 	if now or path_buffer.is_empty():
-		path_buffer.append([snappedf(token.position.x, 0.01), snappedf(token.position.z, 0.01),
-			snappedf(token.rotation.y, 0.01), snappedf(token.position.y, 0.01)])
+		path_buffer.append(_path_point())
 	var pos := Vector2(token.position.x, token.position.z)
 	# Turning on the spot counts too, so others see which way we face.
 	var moved := pos.distance_to(last_sent) > 0.01 \

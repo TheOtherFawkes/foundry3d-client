@@ -303,28 +303,39 @@ Top bar | MenuButton | Edit | (often)
 Top bar | MenuButton | File | (often)
 Top bar | MenuButton | Help | (often)
 Top bar | MenuButton | View | (often)
+World | Button | Another layout | World of a travel scene
 World | Button | Back to the scene's own | Play, World with other weather; Play, World with triggers
 World | Button | Clean up... | Play, window World; Play, World with other weather; Play, World with triggers
+World | Button | Clutter | World of a travel scene
 World | Button | Ground | (often)
 World | Button | Hide all names | Play, window World; Play, World with other weather; Play, World with triggers
+World | Button | Path | World of a travel scene
 World | Button | Reset all triggers | Play, World with triggers
 World | Button | Reset this trigger | Play, World with triggers
+World | Button | Shoulder | World of a travel scene
 World | Button | Show all names | Play, window World; Play, World with other weather; Play, World with triggers
-World | CheckBox | Clouds | World with a sky; World with rain
+World | Button | Travel clutter: one more clutter list, or the object that is | World of a travel scene
+World | CheckBox | Clouds | World with a sky; World with rain; World of a travel scene
 World | CheckBox | Fog in this scene | (often)
 World | CheckBox | Follow the time of day | (often)
 World | CheckBox | Gravestones | Play, window World; Play, World with other weather; Play, World with triggers
-World | CheckBox | Hills | World with a sky; World with rain
+World | CheckBox | Hills | World with a sky; World with rain; World of a travel scene
 World | CheckBox | Lighting on | (often)
-World | CheckBox | Mountains | World with a sky; World with rain
+World | CheckBox | Mountains | World with a sky; World with rain; World of a travel scene
 World | CheckBox | On | (often)
-World | CheckBox | Trees | World with a sky; World with rain
-World | HSlider | Base light | World with lighting; World with a sky; World with rain
+World | CheckBox | Travel scene | (often)
+World | CheckBox | Trees | World with a sky; World with rain; World of a travel scene
+World | HSlider | Base light | World with lighting; World with a sky; World with rain; World of a travel scene
 World | OptionButton | Sky | (often)
 World | OptionButton | Triggers | Play, World with triggers
 World | OptionButton | Weather | (often)
+World | SpinBox | Clutter per 10 x 10 m | World of a travel scene
+World | SpinBox | Clutter reaches (m) | World of a travel scene
+World | SpinBox | Group spread (m) | World of a travel scene
 World | SpinBox | How far the players see, in metres. Things begin to fade a l | (often)
-World | SpinBox | Strength (%) | World with rain; Play, World with other weather; Play, World with triggers
-World | SpinBox | Their height (%) | World with a sky; World with rain
-World | SpinBox | Wind (m/s) | World with rain; Play, World with other weather; Play, World with triggers
-World | SpinBox | Wind direction (°) | World with rain; Play, World with other weather; Play, World with triggers
+World | SpinBox | Path width (m) | World of a travel scene
+World | SpinBox | Strength (%) | World with rain; World of a travel scene; Play, World with other weather; Play, World with triggers
+World | SpinBox | Their height (%) | World with a sky; World with rain; World of a travel scene
+World | SpinBox | Walking speed (m/s) | World of a travel scene
+World | SpinBox | Wind (m/s) | World with rain; World of a travel scene; Play, World with other weather; Play, World with triggers
+World | SpinBox | Wind direction (°) | World with rain; World of a travel scene; Play, World with other weather; Play, World with triggers
