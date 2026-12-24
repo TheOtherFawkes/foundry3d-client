@@ -1333,7 +1333,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			if bool(msg.get("last", true)):
 				graves.show_list(graves_in if bool(msg.get("on", true)) else [])
 				if is_dm:
-					dm.builder.sync_graves(graves_in, bool(msg.get("on", true)))
+					dm.builder.sync_graves(bool(msg.get("on", true)))
 		"party":
 			if joined and not is_dm and msg.get("list") is Array:
 				# The dead have gravestones; the one we are in stays until we go on.
@@ -1355,7 +1355,7 @@ func _on_module_message(msg: Dictionary) -> void:
 					_send_path(true)
 				death.set_down(msg.get("down"), fresh)
 				_update_camera()
-		"npc-created", "enemy-placed", "char-owners", "behaviours":
+		"npc-created", "enemy-placed", "char-owners", "behaviours", "cleanup":
 			if is_dm:
 				dm.on_message(msg)
 		"away-notice":

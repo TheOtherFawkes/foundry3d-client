@@ -46,6 +46,35 @@ func _shot(title: String) -> void:
 		get_viewport().get_texture().get_image().save_png(dir.path_join(title + ".png"))
 
 
+# Always visible objects with a fixed amount of fog on them.
+func _far_objects(env: Environment) -> void:
+	var v = m.view
+	v.set_fog({"on": 1, "dd": 0.1, "st": 5, "md": 0})
+	var ids := []
+	for row in [[-6.0, 1.0], [-200.0, 20.0]]:
+		for i in 5:
+			for k in [["pillar", 0.0], ["bush", 0.5]]:
+				var id: int = v.add_prop(k[0], (i - 2 + k[1]) * 2.2 * row[1], row[0], 0.0, row[1] * (0.8 if k[1] == 0.0 else 0.5), {}, 0, 3, 40.0)
+				v.set_prop_far(id, true, i * 0.25)
+				ids.append(id)
+	await _look(true, Vector3(0, 41.2, 1), Vector3(0, 41.8, -10))
+	await _shot("fog_on_objects")
+	var data: Dictionary = JSON.parse_string(JSON.stringify(v.to_data()))
+	var saved: Array = data["props"].filter(func(p): return p.size() > 18 and p[8] == 40.0)
+	_check("fog on objects is saved", saved.size() == 20 and saved.filter(func(p): return p.size() == 19).size() == 4 and saved.any(func(p): return p.size() == 20 and p[19] == 0.75))
+	v.set_prop_far(ids[2], true, 1.0)
+	v.apply_data(JSON.parse_string(JSON.stringify(v.to_data())), data, true)
+	_check("undo puts it back", v.props[ids[2]]["fa"] == 0.25 and JSON.parse_string(JSON.stringify(v.to_data()["props"])) == data["props"])
+	v.set_fog({"on": 1, "dd": 0.1, "st": 5, "md": 0, "c": "ff2020"})
+	await _look(true, Vector3(0, 41.2, 1), Vector3(0, 41.8, -10))
+	_check("it has the colour of the fog", not v._fogged.is_empty() and v._far_colour == env.fog_light_color)
+	await _shot("fog_on_objects_red")
+	v.set_prop_far(ids[2], false)
+	_check("off: nothing is left of it", v.props[ids[2]]["fa"] == 0.0 and v.to_data()["props"].any(func(p): return p.size() < 19 and p.size() > 8 and p[8] == 40.0))
+	for id in ids:
+		v.remove_prop(id)
+
+
 func _ready() -> void:
 	m = load("res://main.tscn").instantiate()
 	add_child(m)
@@ -109,16 +138,29 @@ func _ready() -> void:
 	await _look(true, eye, ahead)
 	await _shot("tall")
 	v.set_distance({})
-	v.set_fog({"on": 1, "dd": 0.01})
+	v.set_fog({"on": 1, "dd": 0.01, "st": 0})
 	await _look(true, eye, ahead)
 	_check("thin fog and draw distance together", env.fog_mode == Environment.FOG_MODE_DEPTH and env.fog_depth_begin == 0.0)
 	var half: float = pow(0.5, env.fog_depth_curve)
-	_check("as thick halfway as the fog alone", absf(half - (1.0 - exp(-0.75))) < 0.001)
+	_check("as thick halfway as both together", absf(half - (1.0 - exp(-0.75) * (1.0 - smoothstep(60.0, 150.0, 75.0)))) < 0.001)
 	await _shot("fog_thin")
-	v.set_fog({"on": 1, "dd": 0.1})
+	v.set_fog({"on": 1, "dd": 0.1, "st": 0})
 	await _look(true, eye, ahead)
 	_check("thick fog hides more than the draw distance", env.fog_mode == Environment.FOG_MODE_EXPONENTIAL)
 	await _shot("fog_thick")
+	_check("fog starts at a distance unless told otherwise", v.SceneFog.clean({"on": 1})["st"] == 30.0)
+	for f in [[0.03, 30.0], [0.03, 60.0], [0.2, 30.0], [0.2, 5.0], [0.005, 100.0], [0.03, 500.0]]:
+		v.set_fog({"on": 1, "dd": f[0], "st": f[1], "md": 0})
+		await _look(true, eye, ahead)
+		_check("fog %s from %s m: clear up to there" % f, env.fog_mode == Environment.FOG_MODE_DEPTH and is_equal_approx(env.fog_depth_begin, minf(f[1], 60.0)) \
+				and env.fog_depth_end > env.fog_depth_begin and env.fog_depth_end <= 150.0 and is_finite(env.fog_depth_curve) and env.fog_depth_curve >= 0.6)
+		_check("... for the sky and the mist too", v.fx.fog.haze() == sky._veil_mats[1].get_shader_parameter("haze"))
+		await _shot("fog_%s_from_%s" % f)
+	v.set_distance({"on": 0})
+	await _look(true, eye, ahead)
+	_check("without draw distance the fog alone", env.fog_depth_begin == 500.0 and env.fog_depth_end > 500.0)
+	v.set_distance({})
+	await _far_objects(env)
 	v.set_fog({})
 	var lib: Dictionary = v.Textures.library()
 	for id in lib.keys().filter(func(i): return lib[i]["category"] == "sky"):

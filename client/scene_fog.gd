@@ -6,7 +6,7 @@ extends Node3D
 #
 # Scene data (scene_view.gd keeps it, this draws it); {} = this scene never had fog:
 #   "fog": {on 0|1, c "rrggbb",
-#           dd = distance fog density, md = mist density (both per metre of air, 0 = none),
+#           dd = distance fog density, st = how far from the eyes it starts (m), md = mist density (both per metre of air, 0 = none),
 #           h = mist height above the floor (m), sp = drift speed (m/s),
 #           dir = where it drifts to in degrees (0 = up on the map, 90 = right),
 #           in / out 0|1 = mist inside rooms (and under roof squares) / outside them,
@@ -21,7 +21,7 @@ extends Node3D
 const Rooms := preload("res://rooms.gd")
 const MistLight := preload("res://mist_light.gd")
 const TEXTURE := "res://fog/perlin 8 - 256x256.png"  # CC0, see fog/CREDITS.md
-const DEFAULTS := {"on": 0, "c": "c4ccd4", "dd": 0.03, "md": 0.6, "h": 1.0, "sp": 0.3, "dir": 90.0, "in": 1, "out": 1}
+const DEFAULTS := {"on": 0, "c": "c4ccd4", "dd": 0.03, "st": 30.0, "md": 0.6, "h": 1.0, "sp": 0.3, "dir": 90.0, "in": 1, "out": 1}
 const SHEETS := [4, 7, 11]           # mist sheets above each other, by quality
 const UPRIGHT := [5, 8, 12]          # upright sheets, by quality
 const REACH := [24.0, 36.0, 48.0]    # metres of mist around the player, by quality
@@ -281,6 +281,7 @@ func _set_haze(env: Environment, thick: float) -> void:
 	var dist: Dictionary = view.distance
 	var ends: bool = dist["on"] == 1 and dist["d"] > 0.0 and not _above
 	var d: float = maxf(dist["d"], 0.01)
+	var from: float = view.fog["st"] if thick > 0.0 else 0.0
 	env.fog_enabled = thick > 0.0 or ends
 	env.fog_light_energy = 1.0
 	env.fog_sun_scatter = 0.0
@@ -295,16 +296,28 @@ func _set_haze(env: Environment, thick: float) -> void:
 			light += view.sun.light_color.srgb_to_linear() * view.sun.light_energy * 0.5
 		var c := Color(view.fog["c"]).srgb_to_linear()
 		env.fog_light_color = Color(c.r * minf(light.r, 1.0), c.g * minf(light.g, 1.0), c.b * minf(light.b, 1.0)).linear_to_srgb()
-	if ends and (thick <= 0.0 or thick * d < 4.6):
-		env.fog_depth_begin = 0.0 if thick > 0.0 else d * 0.4
-		env.fog_depth_end = d
-		if thick > 0.0:  # as thick halfway as the scene's fog alone
-			env.fog_depth_curve = log(1.0 - exp(-thick * d * 0.5)) / log(0.5)
-	elif not _above and thick > 0.0:  # one sees less far in the fog anyway
-		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+	if not _above and thick > 0.0 and from <= 0.0 and (not ends or thick * d >= 4.6):
+		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL  # one sees less far in the fog anyway
 		env.fog_density = thick
-	var cover := 1.0 - exp(-100.0 * thick)
+	elif not _above and env.fog_enabled:
+		# Clear up to where the first of the two starts; halfway to the end as thick as both together.
+		var begin := INF
+		var end := INF
+		if thick > 0.0:
+			begin = from
+			end = from + 2.1 / thick
+		if ends:
+			begin = minf(begin, d * 0.4)
+			end = minf(end, d)
+		var mid := (begin + end) * 0.5
+		var clear := exp(-thick * maxf(mid - from, 0.0)) * (1.0 - smoothstep(d * 0.4, d, mid) if ends else 1.0)
+		env.fog_depth_begin = begin
+		env.fog_depth_end = end
+		env.fog_depth_curve = maxf(log(1.0 - clear) / log(0.5), 0.6)  # less and it would start with a jump
+	# The further away the fog starts, the more of the sky and the horizon shows over it.
+	var cover := 1.0 - exp(-100.0 * thick * exp(-from / 30.0))
 	env.fog_sky_affect = cover if view.sky["k"] == "dark" else 0.0  # the picture hides itself
+	view.tint_far(env.fog_light_color)
 	fx.sky.show_as({"colour": env.fog_light_color, "cover": cover, "haze": haze()}, _above)
 
 
@@ -346,9 +359,13 @@ func _process(delta: float) -> void:
 		var far := clampf((at.y - fx.view.edit_level) / maxf(-ahead.y, 0.05), 1.0, 100000.0)
 		at += ahead * far
 		reach = maxf(far * 1.5, reach)
-		if fx.view.env != null and fx.view.env.fog_enabled and absf(fx.view.env.fog_depth_begin - far) > 0.1:
-			fx.view.env.fog_depth_begin = far
-			fx.view.env.fog_depth_end = far + 3.0 / f["dd"]
+		var env: Environment = fx.view.env
+		if env != null and env.fog_enabled:
+			var begin: float = far + f["st"]
+			var end: float = begin + 3.0 / f["dd"]
+			if absf(env.fog_depth_begin - begin) > 0.1 or absf(env.fog_depth_end - end) > 0.1:
+				env.fog_depth_begin = begin
+				env.fog_depth_end = end
 	if not _mist_on():
 		return
 	var a := deg_to_rad(f["dir"])

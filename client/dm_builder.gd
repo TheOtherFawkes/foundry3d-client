@@ -52,6 +52,9 @@ var new_walls: WallControls     # Tool settings: what new rooms and walls are ma
 var face_buttons: Array = []     # Selection, "Only one side": a Button per SceneView.FACES
 var kit_buttons: Array = []      # the same for village walls, per SceneView.KIT_PARTS
 var picked_walls: WallControls  # Selection: the same settings of several picked walls
+var far_check: CheckBox        # Selection: "Always visible" of several picked objects ...
+var far_fog: SpinBox           # ... and how much fog lies on them
+const FAR_FOG_TIP := "How much of it the fog hides, the same from near and far. 0 = none, 100 = only its outline, in the colour of the fog or the horizon."
 var picked_box: VBoxContainer   # Selection: what several picked walls and wall sections have in common
 var height_spin: SpinBox        # wall height for new walls (new_walls')
 var width_row: Control
@@ -100,8 +103,6 @@ const WEATHER_FADE := 3.0        # seconds the weather takes to change when the 
 var distance_ui := {}           # World panel: scene_sky.gd DEFAULTS key -> its control
 var weather_ui := {}             # World panel: "k", "a", "w", "dir" (scene_weather.gd DEFAULTS) -> its control
 var grave_check: CheckBox        # Play mode: gravestones on or off
-var grave_row: Control
-var grave_list: OptionButton
 var weather_back: Button         # Play mode: the scene's own weather again
 var _weather_timer: Timer
 var _weather_set := {}           # Play mode: what goes to everybody when the timer ends
@@ -309,6 +310,50 @@ func _row(parent: Node, t: String) -> HFlowContainer:
 	return r
 
 
+# Selection: what several picked objects share.
+func _build_picked_objects(box: VBoxContainer) -> void:
+	parts["picked_objects"] = box
+	_head(box, "ALL PICKED OBJECTS")
+	far_check = CheckBox.new()
+	far_check.text = "Always visible"
+	far_check.tooltip_text = "Players see them however far away they are: draw distance and fog don't hide them."
+	far_check.focus_mode = Control.FOCUS_NONE
+	far_check.toggled.connect(func(on: bool): _set_far("always visible", func(id): view.set_prop_far(id, on, view.props[id].get("fa", 0.0))))
+	box.add_child(far_check)
+	var row := _row(box, "Fog on them (%)")
+	far_fog = _spin(row, 0.0, 100.0, 5.0, 0.0)
+	far_fog.allow_greater = false
+	far_fog.step = 0.1
+	far_fog.custom_arrow_step = 5.0
+	far_fog.tooltip_text = FAR_FOG_TIP
+	far_fog.value_changed.connect(func(v: float): _set_far("fog on objects", func(id): view.set_prop_far(id, true, v / 100.0)))
+
+
+func _picked_objects() -> Array:
+	return sel.filter(func(r): return r["t"] == "prop" and view.props.has(r["i"])).map(func(r): return r["i"])
+
+
+func _set_far(title: String, change: Callable) -> void:
+	if not _syncing:
+		dm._inspect_edit(title, "props:" + title, func(): _picked_objects().map(change))
+
+
+# Every frame while things are picked: shows what they are now, after undo too.
+func show_picked_objects() -> void:
+	var box: Control = parts["picked_objects"]
+	var ids: Array = _picked_objects() if sel.size() > 1 and dm._inspect_one().is_empty() else []
+	box.visible = not ids.is_empty()
+	if ids.is_empty():
+		return
+	var all: bool = ids.all(func(id): return view.props[id].get("far", false))
+	far_check.set_pressed_no_signal(all)
+	(far_fog.get_parent() as Control).visible = all
+	if not far_fog.get_line_edit().has_focus():
+		_syncing = true
+		far_fog.value = view.props[ids[0]].get("fa", 0.0) * 100.0  # the first one's
+		_syncing = false
+
+
 # Selection: the settings several picked walls and wall sections share (one alone
 # has its own fields there), and the buttons that paint one side of picked walls.
 func _build_picked(box: VBoxContainer) -> void:
@@ -319,6 +364,7 @@ func _build_picked(box: VBoxContainer) -> void:
 	parts["picked_walls"].add_child(picked_walls)
 	picked_walls.setup(self, "picked")
 	picked_walls.changed.connect(_apply_look)
+	_build_picked_objects(dm._part(box))
 	var type_box: VBoxContainer = dm._part(box)
 	parts["piece"] = type_box
 	_head(type_box, "ALL PICKED WALL SECTIONS")
@@ -515,30 +561,11 @@ func _grave_controls(all: VBoxContainer) -> void:
 	grave_check.focus_mode = Control.FOCUS_NONE
 	grave_check.toggled.connect(func(on): dm.send.call({"type": "graves-set", "on": on}))
 	box.add_child(grave_check)
-	grave_row = _row(box, "Grave of")
-	grave_list = OptionButton.new()
-	grave_list.focus_mode = Control.FOCUS_NONE
-	grave_list.clip_text = true
-	grave_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grave_list.tooltip_text = "Whose gravestone Remove takes away."
-	grave_row.add_child(grave_list)
-	dm._button(grave_row, "Remove", func():
-		if grave_list.selected >= 0:
-			dm.send.call({"type": "graves-set", "gone": grave_list.get_selected_metadata()})
-	).tooltip_text = "Takes this gravestone away. The character stays in Foundry; it only gets another one if it lives again and dies again."
-	grave_row.visible = false
+	dm._button(box, "Clean up...", dm.open_clean_up).tooltip_text = "Opens a list of all characters, gravestones and bodies, to remove old ones: some, or everything dead at once. It asks before anything goes."
 
 
-func sync_graves(list: Array, on: bool) -> void:
+func sync_graves(on: bool) -> void:
 	grave_check.set_pressed_no_signal(on)
-	var was = grave_list.get_selected_metadata() if grave_list.selected >= 0 else null
-	grave_list.clear()
-	for g in list:
-		grave_list.add_item(str(g["name"]))
-		grave_list.set_item_metadata(grave_list.item_count - 1, str(g["id"]))
-		if was == str(g["id"]):
-			grave_list.select(grave_list.item_count - 1)
-	grave_row.visible = on and not list.is_empty()
 
 
 # Shows the weather of the mode in use.
@@ -607,6 +634,7 @@ func _fog_controls(box: VBoxContainer) -> void:
 	_row(box, "Fog colour").add_child(c)
 	fog_ui["c"] = c
 	_fog_number(box, "dd", "Distance fog density", 0.005, "Hides what is far away. 0 = none, 0.03 = haze, 0.2 = thick. Lamps don't light this part.")
+	_fog_number(box, "st", "Distance fog starts at (m)", 5.0, "Up to this distance the air is clear. 0 = the fog begins right at the player. The nearer and thicker the fog, the more it hides the sky and the horizon.")
 	_fog_number(box, "md", "Mist density", 0.1, "The drifting mist above the floors. 0 = none, 0.6 = light, 3 = thick. Lamps light it.")
 	_fog_number(box, "h", "Mist height (m)", 0.1, "How far the mist reaches above the floor. It always stays below ceilings.")
 	_fog_number(box, "sp", "Drift speed (m/s)", 0.1, "How fast the mist moves. 0 = it stands still; below 0 = the other way.").allow_lesser = true
@@ -647,7 +675,7 @@ func sync_fog() -> void:
 	for k in ["on", "in", "out"]:
 		fog_ui[k].button_pressed = f[k] == 1
 	fog_ui["c"].color = Color(f["c"])
-	for k in ["dd", "md", "h", "sp", "dir"]:
+	for k in ["dd", "st", "md", "h", "sp", "dir"]:
 		fog_ui[k].value = f[k]
 	fog_ui["all"].button_pressed = not f.has("lo") and not f.has("hi")
 	fog_ui["lo"].value = f.get("lo", 0.0)
@@ -669,7 +697,7 @@ func _on_fog() -> void:
 	var f := {"c": (fog_ui["c"].color as Color).to_html(false)}
 	for k in ["on", "in", "out"]:
 		f[k] = 1 if fog_ui[k].button_pressed else 0
-	for k in ["dd", "md", "h", "sp", "dir"]:
+	for k in ["dd", "st", "md", "h", "sp", "dir"]:
 		f[k] = fog_ui[k].value
 	if not fog_ui["all"].button_pressed:
 		f["lo"] = fog_ui["lo"].value
@@ -2272,7 +2300,7 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 			view.paint_prop(pid, (o["spec"] as Dictionary).duplicate(true))  # add_prop() leaves models their own look
 		if o.has("m"):
 			view.props[pid]["m"] = o["m"]  # an overridden mount side goes with the copy
-		view.set_prop_far(pid, o.get("far", false))
+		view.set_prop_far(pid, o.get("far", false), o.get("fa", 0.0))
 		umap[int(o.get("u", 0))] = pid
 		var n := str(o.get("name", ""))
 		if n != "":

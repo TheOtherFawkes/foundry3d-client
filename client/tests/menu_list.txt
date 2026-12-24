@@ -153,6 +153,7 @@ Selection | Button | Stop here | Play, a creature that wanders and runs away
 Selection | Button | Top | Scene, picked wall section
 Selection | Button | Ungroup | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door
 Selection | Button | Village kit | Scene, picked two walls
+Selection | CheckBox | Always visible | Scene, picked two objects
 Selection | CheckBox | Back the same way | Play, a creature that patrols, stopped
 Selection | CheckBox | Goes through walls | Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | CheckBox | Name shown to players | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
@@ -304,11 +305,11 @@ Top bar | MenuButton | Help | (often)
 Top bar | MenuButton | View | (often)
 World | Button | Another layout | World of a travel scene
 World | Button | Back to the scene's own | Play, World with other weather; Play, World with triggers
+World | Button | Clean up... | Play, window World; Play, World with other weather; Play, World with triggers
 World | Button | Clutter | World of a travel scene
 World | Button | Ground | (often)
 World | Button | Hide all names | Play, window World; Play, World with other weather; Play, World with triggers
 World | Button | Path | World of a travel scene
-World | Button | Remove | Play, World with triggers
 World | Button | Reset all triggers | Play, World with triggers
 World | Button | Reset this trigger | Play, World with triggers
 World | Button | Shoulder | World of a travel scene
@@ -325,7 +326,6 @@ World | CheckBox | On | (often)
 World | CheckBox | Travel scene | (often)
 World | CheckBox | Trees | World with a sky; World with rain; World of a travel scene
 World | HSlider | Base light | World with lighting; World with a sky; World with rain; World of a travel scene
-World | OptionButton | Grave of | Play, World with triggers
 World | OptionButton | Sky | (often)
 World | OptionButton | Triggers | Play, World with triggers
 World | OptionButton | Weather | (often)

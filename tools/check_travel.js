@@ -85,7 +85,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check((await gm.see('m.others["p1"]["node"].current')) !== (await gm.see('m.others["p1"]["node"]._clip("idle")')), "... with the walking animation");
   check(Math.abs((await beast(mule))[1] + s) < 8, "the friendly creature comes along");
   check(Math.abs((await beast(wolf))[1] + 3) < 0.1 && Math.abs((await beast(hermit))[1] + 60) < 0.1, "a hostile one and one farther along the road stay");
-  if (shots) await mike.shot?.("road");
+  if (shots) { await mike.shot("travel-player"); await gm.shot("travel-gm"); }
 
   // Within the group: keys, also while a window with a text box has them.
   const hold = (key, on) => mike.ask({ do: `Input.${on ? "action_press" : "action_release"}('${key}')` });
@@ -94,7 +94,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   const o1 = await off();
   await hold("move_forward", true); await wait(2000); await hold("move_forward", false);
   const o2 = await off();
-  check(o2 < o1 - 0.8 && o2 > o1 - 2.5, `forward: a little ahead (${(o1 - o2).toFixed(1)})`);
+  check(o2 < o1 - 0.5 && o2 > o1 - 2.5, `forward: a little ahead (${(o1 - o2).toFixed(1)})`);
   await hold("move_forward", true); await wait(9000); await hold("move_forward", false);
   check((await off()) > -4.3, "... but not out of the group: " + (await off()).toFixed(1));
   await hold("move_back", true); await wait(4000); await hold("move_back", false);

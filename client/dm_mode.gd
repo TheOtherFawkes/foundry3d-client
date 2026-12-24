@@ -65,6 +65,7 @@ const Areas := preload("res://areas.gd")
 const TextureLook := preload("res://texture_look.gd")
 const TriggerReset := preload("res://trigger_reset.gd")
 const LooksWindow := preload("res://looks_window.gd")
+const CleanUp := preload("res://clean_up.gd")
 const AssetUpload := preload("res://asset_upload.gd")
 const SceneUpload := preload("res://scene_upload.gd")
 const InputActions := preload("res://input_actions.gd")
@@ -782,6 +783,9 @@ func on_message(msg: Dictionary) -> void:
 			content.on_looks(msg)
 			if looks_window != null:
 				looks_window.on_message(msg)
+		"cleanup":
+			if clean_up != null:
+				clean_up.on_message(msg)
 		"enemy-placed":
 			var ids = msg.get("ids", [])
 			if npc_dress == "?" and ids is Array and not ids.is_empty():
@@ -1088,6 +1092,7 @@ func _show_selection_parts() -> void:
 		picked_walls_box.visible = false
 	if thing_row.visible:
 		picked_walls_box.visible = true  # dm_builder.gd shows its parts
+		builder.show_picked_objects()
 	door_button.visible = _picked_door() >= 0
 	creature_box.visible = who
 	if not who:
@@ -1127,7 +1132,7 @@ func _inspect_fill(r: Dictionary) -> void:
 	elif str(r.get("t", "")) == "prop":
 		var o: Dictionary = view.props[r["i"]]
 		var tex: String = (o["spec"] as Dictionary).get("t", "")
-		made = "prop:%d:%s:%s:%d:%s" % [r["i"], tex != "", int(o.get("p", 0)) != 0, tex_files.size(), tex if tex.begins_with("file:") else ""]
+		made = "prop:%d:%s:%s:%s:%d:%s" % [r["i"], tex != "", o.get("far", false), int(o.get("p", 0)) != 0, tex_files.size(), tex if tex.begins_with("file:") else ""]
 	elif not r.is_empty():
 		made = _inspect_shape(r)
 		if r["t"] == "zone" and trig_index != int(r["i"]):
@@ -1175,7 +1180,7 @@ func _inspect_fill(r: Dictionary) -> void:
 				(spin.get_parent() as BoxContainer).vertical = true  # X, Y, Z under each other
 			var edit := spin.get_line_edit()
 			edit.focus_mode = Control.FOCUS_CLICK
-			spin.custom_arrow_step = {"Rotation": 15.0, "Size": 0.1, "Volume": 0.1, "Roughness": 0.1, "Lump size": 0.1}.get(str(h.get_property()), 1.0 if spin.step >= 1.0 else 0.25)
+			spin.custom_arrow_step = {"Rotation": 15.0, "Size": 0.1, "Volume": 0.1, "Roughness": 0.1, "Lump size": 0.1, "Fog on it (%)": 5.0}.get(str(h.get_property()), 1.0 if spin.step >= 1.0 else 0.25)
 			# Done typing (Enter, Esc) or an arrow clicked: the keys, Ctrl+Z too, are the game's again.
 			var done := func():
 				if is_instance_valid(edit) and edit.has_focus():
@@ -1271,6 +1276,8 @@ func _inspect_object(id: int):
 			add.call("Tint", TYPE_COLOR, "c", func(): return Color.html(str(spec.call().get("c", "ffffff"))), "Colours the picture. White = unchanged.", PROPERTY_HINT_COLOR_NO_ALPHA)
 	add.call("Blocks movement", TYPE_BOOL, "b", func(): return view.blocks(id), "Whether it stops walking.")
 	add.call("Always visible", TYPE_BOOL, "far", func(): return bool(o.call().get("far", false)), "Players see it however far away it is: draw distance and fog don't hide it.")
+	if view.props[id].get("far", false):
+		add.call("Fog on it (%)", TYPE_FLOAT, "fa", func(): return snappedf(float(o.call().get("fa", 0.0)) * 100.0, 0.1), builder.FAR_FOG_TIP, PROPERTY_HINT_RANGE, "0,100,0.1")
 	if int(view.props[id].get("p", 0)) == 0 and (view.props[id].get("t", false) or float(view.props[id]["y"]) < 0.01):
 		add.call("Follows ground", TYPE_BOOL, "ground", func(): return bool(o.call().get("t", false)), "Rises and sinks with the terrain under it.")
 	add.call("Surface side", TYPE_INT, "m", func(): return maxi(0, ["", "base", "back", "top"].find(str(o.call().get("m", "")))),
@@ -1306,7 +1313,7 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 	if not view.props.has(id):
 		return
 	var titles := {"name": "object name", "pos": "object position", "rot": "object rotation", "size": "object size", "t": "object texture",
-		"s": "texture scale", "r": "texture turn", "c": "object tint", "b": "object blocking", "ground": "object on ground", "m": "surface side", "seed": "object shape", "v": "object height", "far": "always visible"}
+		"s": "texture scale", "r": "texture turn", "c": "object tint", "b": "object blocking", "ground": "object on ground", "m": "surface side", "seed": "object shape", "v": "object height", "far": "always visible", "fa": "fog on it"}
 	var ids: Array = inspect_props.get_meta("textures", [])
 	_inspect_edit(titles[key], "prop:%d:%s" % [id, key], func():
 		var o: Dictionary = view.props[id]
@@ -1341,6 +1348,8 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 				view.set_prop_block(id, v)
 			"far":
 				view.set_prop_far(id, v)
+			"fa":
+				view.set_prop_far(id, true, float(v) / 100.0)
 			"ground":
 				var top: float = float(o["y"]) + float(o.get("h", 0.0))
 				if v:
@@ -4296,6 +4305,15 @@ func _open_looks(who: Dictionary, name: String) -> void:
 	looks_window.open(who, name)
 
 
+# World > Clean up...
+func open_clean_up() -> void:
+	if clean_up == null:
+		clean_up = CleanUp.new()
+		clean_up.send = func(m): send.call(m)
+		add_child(clean_up)
+	clean_up.open()
+
+
 # The picked creature's look, as a kind's list takes it.
 func _picked_look() -> Dictionary:
 	if not enemies.has(selected_id):
@@ -4325,6 +4343,7 @@ func _on_act(i: int) -> void:
 
 var act_menu: MenuButton
 var looks_window: LooksWindow   # "Looks of its kind..."
+var clean_up: CleanUp          # "Clean up..."
 var give_menu: MenuButton
 var name_check: CheckBox
 var owners: Array = []         # [{id, name, active, on}] of the picked one, from the rules bot
