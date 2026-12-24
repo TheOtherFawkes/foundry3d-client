@@ -156,14 +156,14 @@ func _ready() -> void:
 	height_slider.step = 1
 	height_slider.tooltip_text = "1 = half size, 50 = normal, 100 = double size. Everyone sees it."
 	for f in [["turn", "Turn (degrees)", -180, 180, 5, "It faces the wrong way? Turn it until it looks at you here."],
-			["tip", "Tip over (degrees)", -180, 180, 5, "It lies on its face or stands on its tail? 90 or -90 usually puts it right."],
+			["tip", "Tip over (degrees)", -180, 180, 5, "It lies on its face or stands on its tail? 90 or -90 usually puts it right. A flat picture turns like a wheel."],
 			["lift", "Above the ground", 0, 3, 0.05, "In squares: for whatever flies or hovers."]]:
 		var key: String = f[0]
 		var s := _slider(box, f[1], f[2], f[3], func(v: float): _set_num(key, v))
 		s.step = f[4]
 		s.tooltip_text = f[5]
 		fit_boxes[key] = s
-		if key != "lift":
+		if key == "turn":
 			turn_rows.append(s.get_parent())
 	var walk_row := HBoxContainer.new()
 	box.add_child(walk_row)

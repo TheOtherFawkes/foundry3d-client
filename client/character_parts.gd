@@ -275,7 +275,7 @@ static func clean(look) -> Dictionary:
 	elif ObjectFigure.is_object(look.get("obj")):
 		out["obj"] = look["obj"]
 	for k in ["turn", "tip", "lift"]:
-		out[k] = float(look[k]) if _is_num(look.get(k)) and (k == "lift" or not out.has("flat")) else 0.0
+		out[k] = float(look[k]) if _is_num(look.get(k)) and (k != "turn" or not out.has("flat")) else 0.0
 	out["walk"] = str(look.get("walk", "")) if Moves.GAITS.has(str(look.get("walk", ""))) else "step"
 	if look.get("whole"):
 		out["whole"] = 1

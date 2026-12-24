@@ -251,6 +251,19 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
     for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
     return h.toString(36) + text.length.toString(36);
   };
+  // How its kind stands (looks.js), without what a creature has its own value for.
+  const stands = new Map();
+  const standOf = (t) => {
+    if (!stands.has(t.actorId)) stands.set(t.actorId, JSON.parse(game.actors.get(t.actorId)?.getFlag("foundry3d", "stand") || "{}"));
+    const { height = 50, ...stand } = stands.get(t.actorId);
+    const own = Array.isArray(t.flags.foundry3d.own) ? t.flags.foundry3d.own : [];
+    const h = Number(t.actor?.getFlag("foundry3d", "height")) || 50;
+    const st = Object.keys(stand).filter((k) => !own.includes(k));
+    let look = {};
+    if (st.length) try { look = JSON.parse(t.flags.foundry3d.look || "{}") || {}; } catch (e) { /* damaged: none */ }
+    const mine = h !== 50 || own.includes("height");
+    return { h: mine ? h : height, ...(mine ? { ho: 1 } : {}), ...(st.some((k) => !look[k]) ? { st: Object.fromEntries(st.filter((k) => !look[k]).map((k) => [k, stand[k]])) } : {}) };
+  };
   // Enemies of the 3D scene the players see.
   const enemies = [];
   const rule = globalThis.foundry3dRules?.fallen;
@@ -281,7 +294,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       dead: f.body && (rule || !t.actor) ? !t.actor || rule({ actor: t.actor })?.state === "dead" : Number(t.actor?.system?.hp?.max ?? 0) > 0 && hp <= 0,
       ...(f.body ? { body: 1 } : {}),
       ...(f.drawn ? { dr: 1 } : {}), // its look came from its kind's list (looks.js)
-      h: (!f.body && Number(t.actor?.getFlag("foundry3d", "height"))) || 50,
+      ...(f.body ? { h: 50 } : standOf(t)), // its height (ho: its own), and how it stands by its kind
       lt: lightOf(t, scene),
     });
   }
@@ -962,7 +975,7 @@ async function enemyPlace({ sceneId, list, types }) {
       actorLink: false,
       hidden: false,
       displayName: 20,
-      flags: { foundry3d: { enemy: true, unknown: (unknown[e.scene || ""] = (unknown[e.scene || ""] || 0) + 1), type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "", ...(e.behave ? { behave: e.behave } : {}), ...(e.spawned ? { spawned: true } : {}), ...(e.drawn ? { drawn: true, from: e.from } : {}) } },
+      flags: { foundry3d: { enemy: true, unknown: (unknown[e.scene || ""] = (unknown[e.scene || ""] || 0) + 1), type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "", ...(e.behave ? { behave: e.behave } : {}), ...(e.spawned ? { spawned: true } : {}), ...(e.drawn ? { drawn: true, from: e.from } : {}), ...(e.own?.length ? { own: e.own } : {}) } },
     });
     // Attitude the GM picked (else the actor's own token setting). Any actor may
     // be placed, a player's character too: the token is an unlinked copy.
@@ -1181,16 +1194,18 @@ async function enemySetHp({ sceneId, id, hp, max: most = null }) {
 // (Each function runs inside the Foundry page, so the key helper is repeated in both.)
 
 // look = JSON text or ""; h = its height (null: as it is), kept where Selection has it. from = the
-// entry of its kind's list it is now (looks.js); without it, the GM's own choice.
-async function enemySetLook({ sceneId, id, look, h = null, from = "" }) {
+// entry of its kind's list it is now (looks.js); without it, the GM's own choice. own: looks.js too.
+async function enemySetLook({ sceneId, id, look, h = null, own = null, from = "" }) {
   const t = game.scenes.get(sceneId)?.tokens.get(id);
   if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
   if (t.flags.foundry3d.body) {
     // A player's body: its actor is the player's, so the height stays in the look.
     if (look && h !== null) look = JSON.stringify({ ...JSON.parse(look), height: h });
     h = null;
+    own = null;
   }
-  await t.update({ "flags.foundry3d.look": look, "flags.foundry3d.drawn": !!from, ...(from ? { "flags.foundry3d.from": from } : {}) });
+  own ??= (t.flags.foundry3d.own || []).filter((k) => k === "height"); // (back to its model: the height stays)
+  await t.update({ "flags.foundry3d.look": look, "flags.foundry3d.own": own, "flags.foundry3d.drawn": !!from, ...(from ? { "flags.foundry3d.from": from } : {}) });
   if (h !== null && (Number(t.actor?.getFlag("foundry3d", "height")) || 50) !== h) await t.actor.update({ "flags.foundry3d.height": h });
   return true;
 }
@@ -1265,7 +1280,12 @@ async function artPaths({ list }) {
 async function enemySetHeight({ sceneId, id, h }) {
   const t = game.scenes.get(sceneId)?.tokens.get(id);
   if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
-  await t.actor.update({ "flags.foundry3d.height": Math.round(h) });
+  // The same as its kind's: it follows that (again). Normal, unlike its kind: said by "own" (looks.js).
+  const kind = JSON.parse(game.actors.get(t.actorId)?.getFlag("foundry3d", "stand") || "{}").height || 50;
+  h = Math.round(h);
+  const own = (t.flags.foundry3d.own || []).filter((k) => k !== "height");
+  await t.update({ "flags.foundry3d.own": h === 50 && kind !== 50 ? [...own, "height"] : own });
+  await t.actor.update({ "flags.foundry3d.height": h === kind ? 50 : h });
   return true;
 }
 

@@ -2,7 +2,8 @@ extends AcceptDialog
 # "Looks of ...": what a kind of creature can look like (3D models, objects, flat pictures,
 # any number), how often each comes up, and whether new ones draw from the 3D ones, the flat
 # ones or both. The rules bot keeps the list on the creature's actor in Foundry
-# (rules-bot/looks.js); every change counts at once. Opened from the Creature tool and from
+# (rules-bot/looks.js); every change counts at once. Above it: how tall the whole kind is and how
+# it stands, whatever each one looks like. Opened from the Creature tool and from
 # Selection (dm_content.gd, dm_mode.gd).
 
 const Content := preload("res://dm_content.gd")
@@ -11,6 +12,12 @@ const LookKind := preload("res://look_kind.gd")
 const Pictures := preload("res://pictures.gd")
 const Avatar := preload("res://avatar.gd")
 const HEADS := ["", "", "How often", "", "Size", "Height", "", ""]
+const STAND := [               # [key, label, normal, least, most, step, tip]
+	["height", "Height", 50, 1, 100, 1, "How tall this kind is: 50 = normal, 1 = half, 100 = double."],
+	["turn", "Turn", 0, -180, 180, 5, "Degrees, for a kind that faces the wrong way. Flat pictures always face whoever looks."],
+	["tip", "Tip over", 0, -180, 180, 5, "Degrees, for a kind that lies on its face or stands on its tail. A flat picture turns like a wheel."],
+	["lift", "Above the ground", 0, 0, 3, 0.05, "In squares, for a kind that flies or hovers."],
+]
 const DRAWS := [["3d", "Only 3D (models and objects)"], ["2d", "Only 2D (flat pictures)"], ["both", "Both, mixed"]]
 
 var send: Callable             # to the rules bot
@@ -21,7 +28,8 @@ var kind := ""                 # its type: what "the usual one" is
 var art := ""                  # where the kind's Foundry avatar is
 var who := {}                  # the kind, as the bot takes it
 var draw := "3d"
-var list: Array = []           # [{id, w, model, look, name}]
+var list: Array = []           # [{id, w, model, look, own, name}]
+var stand := {}                # {height, turn, tip, lift} of the whole kind, only what isn't normal
 
 var _draw: OptionButton
 var _rows: GridContainer
@@ -29,7 +37,8 @@ var _note: Label
 var _kind: LookKind
 var _model: OptionButton
 var _cells := {}               # entry id -> its controls {name, often, share, size, height, all: [every one]}
-var _late := {}                # entry id -> seconds until its new size and height are sent
+var _late := {}                # entry id ("" = the whole kind) -> seconds until its new numbers are sent
+var _stand := {}               # key -> SpinBox of the whole kind
 var _thumbs := {}              # path -> TextureRect still without its picture
 var _shown: Array = []         # ids the rows are for
 
@@ -41,6 +50,16 @@ func _init() -> void:
 	box.custom_minimum_size = Vector2(700, 0)
 	add_child(box)
 	var row := HBoxContainer.new()
+	box.add_child(row)
+	_label(row, "The whole kind:")
+	for s in STAND:
+		_label(row, s[1])
+		var b := _number(row, "", s[3], s[5], s[6] + "\nFor new ones and those already placed. A look below or a creature with a number of its own keeps that; set to the same as here, it follows again.")
+		b.max_value = s[4]
+		b.allow_lesser = s[0] == "lift"
+		b.set_value_no_signal(s[2])
+		_stand[s[0]] = b
+	row = HBoxContainer.new()
 	box.add_child(row)
 	_label(row, "New ones look like")
 	_draw = OptionButton.new()
@@ -88,6 +107,7 @@ func open(of: Dictionary, name: String, its_kind := "") -> void:
 	art = ""
 	_late = {}
 	list = []
+	stand = {}
 	title = "Looks of " + name
 	_fill()
 	_note.text = "Asking Foundry ..."
@@ -111,6 +131,7 @@ func on_message(msg: Dictionary) -> void:
 		return
 	if msg.get("first", false):
 		list = []
+		stand = msg["stand"] if msg.get("stand") is Dictionary else {}
 	list.append_array(msg.get("list", []))
 	if not msg.get("last", false):
 		return
@@ -150,6 +171,9 @@ func _fill() -> void:
 	for i in DRAWS.size():
 		if DRAWS[i][0] == draw:
 			_draw.select(i)
+	if not _late.has(""):
+		for s in STAND:
+			_stand[s[0]].set_value_no_signal(float(stand.get(s[0], s[2])))
 	var ids := list.map(func(e): return e["id"])
 	if ids != _shown or ids.is_empty():
 		_shown = ids
@@ -174,7 +198,7 @@ func _fill() -> void:
 		if not _late.has(e["id"]):
 			var l: Dictionary = e["look"] if e.get("look") is Dictionary else {}
 			c["size"].set_value_no_signal(float(l.get("size", 1.0)))
-			c["height"].set_value_no_signal(float(l.get("height", 50)))
+			c["height"].set_value_no_signal(float(_of(e, "height")))
 			c["often"].set_value_no_signal(float(e["w"]))
 		for x in c["all"]:
 			x.modulate = Color.WHITE if on else Color(1, 1, 1, 0.5)
@@ -215,7 +239,7 @@ func _row(e: Dictionary) -> void:
 	share.custom_minimum_size = Vector2(64, 0)
 	share.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	var size_box := _number(row, id, 0.01, 0.05, "Its size, 1 = as made. New ones that draw it get it.")
-	var height_box := _number(row, id, 1, 1, "How tall: 50 = normal, 1 = half, 100 = double. New ones that draw it start with it; for one that is there, see Height in Selection.")
+	var height_box := _number(row, id, 1, 1, "How tall: 50 = normal, 1 = half, 100 = double. The whole kind's, unless you change it here. For one that is there, see Height in Selection.")
 	_button(row, "Edit...", _edit.bind(id)).tooltip_text = "This look in the character editor: picture or model, outfit, colours, size and shape."
 	_button(row, "Remove", func(): _change({"op": "remove", "id": id})).tooltip_text = "Takes it out of the list. Creatures that have it keep it."
 	_cells[id] = {"name": l, "often": often, "share": share, "size": size_box, "height": height_box, "all": row.get_children().slice(before)}
@@ -241,10 +265,20 @@ func _entry(id: String) -> Dictionary:
 	return {}
 
 
+# One of STAND for an entry: its own, else the whole kind's.
+func _of(e: Dictionary, key: String) -> float:
+	var normal := 50.0 if key == "height" else 0.0
+	var own: float = float((e["look"] as Dictionary).get(key, normal)) if e.get("look") is Dictionary else normal
+	return own if own != normal or (e.get("own", []) as Array).has(key) else float(stand.get(key, normal))
+
+
 # An entry as a whole look (one that is only a model has none yet), with the size and height shown.
 func _look(e: Dictionary) -> Dictionary:
 	var l: Dictionary = Avatar.Parts.clean(e["look"]) if e.get("look") is Dictionary else Avatar.look_of_model(kind, str(e.get("model", "")))
 	l["size"] = _cells[e["id"]]["size"].value
+	for k in ["turn", "tip", "lift"]:
+		if float(l[k]) == 0.0:
+			l[k] = _of(e, k)
 	l["height"] = int(_cells[e["id"]]["height"].value)
 	return l
 
@@ -267,6 +301,11 @@ func _process(delta: float) -> void:
 		_late[id] -= delta
 		if _late[id] <= 0.0 or not visible:
 			_late.erase(id)
+			if id == "":
+				for k in _stand:
+					stand[k] = _stand[k].value
+				_change({"op": "stand", "stand": stand.duplicate()})
+				continue
 			var e := _entry(id)
 			if not e.is_empty():
 				e["look"] = _look(e)

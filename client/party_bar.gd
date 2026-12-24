@@ -175,12 +175,15 @@ func _draw_portrait(t: Dictionary, e: Dictionary) -> void:
 	if look is Dictionary and look.is_empty():
 		look = Avatar.default_look(str(e.get("name", "")))
 	var key := path if look == null else str(hash(look))
+	if body != null and key != "":
+		key += str(body.stand)
 	if key == "":
 		return
 	if t["avatar"] == null or t["shown"] != key:
 		if t["avatar"] != null:
 			t["avatar"].queue_free()
 		var a := Avatar.new()
+		a.stand = body.stand if body != null else {}
 		t["port"].add_child(a)
 		if look == null:
 			a.use_fixed_model(path)
