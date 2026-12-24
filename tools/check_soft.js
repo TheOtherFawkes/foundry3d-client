@@ -25,7 +25,7 @@ const look = (t) => ({ t, s: 1, r: 0, c: "ffffff" });
 const scene = { format: 1, textures: [look("planks"), look("plaster"), look("stone"), look("dirt")],
   rooms: [{ p: [[-9, -7], [-3, -7], [-3, -1], [-9, -1]], h: 2.5, f: 0, w: 1, r: 2 }, { p: [[2, -7], [8, -7], [8, -1], [2, -1]], h: 2.5, f: 2, w: 1 }],
   grounds: [{ p: [[-3, -3], [3, -3], [3, 3], [-3, 3]], f: 3, y: 0, u: 1 }], doors: [[-6, -1]],
-  props: [["pillar", 0, 5, 0, 1, -1], ["barrel", 4, 5, 0.5, 1.5, -1], ["pillar", 6, 5, 0, 1, -1, 0, -1, 0, "Post", 1, 0, 0, 0, 0, 0, "", 1.5, 1, 0.4]], spawn: [0, 2, 0] };
+  props: [["pillar", 0, 5, 0, 1, -1], ["barrel", 4, 5, 0.5, 1.5, -1], ["pillar", 6, 5, 0, 1, -1, 0, -1, 0, "Post", 1, 0, 0, 0, 0, 0, "", 1.5, 1, 0.4], ["barrel", 8, 5, 0, 1, -1, 0, -1, 0, "", -1, 0.1, 0.1, 0, 0, 0, "", 1, 0, 0, 0, 2]], spawn: [0, 2, 0] };
 files.set("hall.json", Buffer.from(JSON.stringify(scene)));
 files.set("worlds/w/foundry3d-scenes/hall.json", files.get("hall.json"));
 
@@ -51,7 +51,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
 
   // What each of them has: the areas, the mask, and what the objects carry.
   const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
-  const pick = (d) => JSON.stringify(sorted([d.soft || [], d.mask || null, d.props.map((o) => [o[0], ...[17, 18, 19, 20].map((i) => o[i] || 0)]), (d.pieces || []).map((p) => [p.a, p.b, p.s || 0, p.e || 0]).sort()]));
+  const pick = (d) => JSON.stringify(sorted([d.soft || [], d.mask || null, d.props.map((o) => [o[0], ...[17, 18, 19, 20, 21].map((i) => o[i] || 0)]), (d.pieces || []).map((p) => [p.a, p.b, p.s || 0, p.e || 0]).sort()]));
   const has = async (g) => pick(JSON.parse(await g.see("JSON.stringify(m.view.to_data())")));
   const kept = () => pick(JSON.parse(files.get("worlds/w/foundry3d-scenes/hall.json")));
   const same = async (text) => {
@@ -73,7 +73,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   let d = await same("Every edge softened");
   const kinds = new Set(d[0].map((z) => z.k || ""));
   check(["", "floor", "foot", "corner", "roof"].every((k) => kinds.has(k)), "... all five kinds are there: " + [...kinds].map((k) => k || "textures").join(", "));
-  check(d[2].every((o) => o[4] === 0.4) && d[2][2].join() === "pillar,1.5,1,0.4,0.4", "... the objects' own too, beside height, always visible and fog");
+  check(d[2].every((o) => o[4] === 0.4) && d[2][2].join() === "pillar,1.5,1,0.4,0.4,0" && d[2][3].join() === "barrel,1,0,0,0.4,2", "... the objects' own too, beside height, always visible, fog and how they stand on bumps");
   await until(async () => (await mike.see(drawn)) > 0 && (await mike.see(drawn)) === (await gm.see(drawn)), "... and the player sees as many of them as the GM", 20);
 
   await step(`m.view.ground.smooth([m.view.Regions.piece(PackedVector2Array([Vector2(-7, -5), Vector2(-5, -5), Vector2(-5, -3), Vector2(-7, -3)]))], 0.0, 0.0, ["", "foot"])`);

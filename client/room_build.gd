@@ -802,6 +802,14 @@ static func _point_in(piece: Dictionary) -> Vector2:
 	return (t[best] + t[best + 1] + t[best + 2]) / 3.0 if t.size() >= 3 else piece["outer"][0]
 
 
+# The meshes of the tile of a level's rough floor or ceiling that holds p.
+func tile_nodes(kind: String, y: float, p: Vector2) -> Array:
+	var out := []
+	for q in (_tiles.get("%s%d" % [kind, level(y)], {}) as Dictionary).get(Vector2i((p / TILE).floor()), []):
+		out.append_array(q["nodes"])
+	return out
+
+
 func tile_levels(kind: String) -> Array:
 	return _tiles.keys().filter(func(k): return k.begins_with(kind)).map(func(k): return int(k.trim_prefix(kind)) / 100.0)
 

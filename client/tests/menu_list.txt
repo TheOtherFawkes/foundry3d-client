@@ -229,6 +229,7 @@ Selection | OptionButton | Light | Scene, picked two wall sections
 Selection | OptionButton | Section type | Scene, picked two wall sections
 Selection | OptionButton | Sight | Scene, picked two wall sections
 Selection | OptionButton | Sound | Scene, picked two wall sections
+Selection | OptionButton | Uneven ground | Scene, picked two objects
 Selection | SpinBox | Height | Play, picked two creatures
 Selection | SpinBox | Hit points | Play, picked two creatures
 Selection | SpinBox | Nearer than | Play, a creature that wanders and runs away

@@ -321,7 +321,7 @@ func _try(p: Vector2, rot: float, tidy := false) -> bool:
 				var c := mid + Vector2i(a, b)
 				if _seen.has(c) and not _is_wide(c):
 					return false
-	_found.append({"at": Vector3(p.x, view.ground_at(p, y), p.y), "rot": rot, "box": box})
+	_found.append({"at": Vector3(p.x, view.footing.under(p, view.ground_at(p, y)), p.y), "rot": rot, "box": box})
 	return true
 
 

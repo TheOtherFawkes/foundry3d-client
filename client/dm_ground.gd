@@ -374,6 +374,7 @@ func shape(p: Vector2, right: bool, delta: float) -> void:
 	var start := Time.get_ticks_usec()
 	var r := radius.value / Models.SQUARE
 	var changed := false
+	view.footing.note(Rect2(p, Vector2.ZERO).expand(_last).grow(r + 1.0))
 	match does:
 		RAISE:
 			changed = t.brush(p, r, strength.value / Models.SQUARE * _held * (-1.0 if right else 1.0))
@@ -406,6 +407,7 @@ func shape_end() -> void:
 			var area := {"rect": r}
 			var edge := soft.value / Models.SQUARE
 			var changed: bool
+			view.footing.note(r.grow(edge + 1.0))
 			if terrain_list.selected == EQUALIZE:
 				changed = t.equalize(area, 1.0, edge)
 			else:
@@ -414,5 +416,6 @@ func shape_end() -> void:
 				changed = t.level(area, y, edge, _way())
 			if changed:
 				view.rebuild_terrain()
+	view.footing.shaped()
 	_begun = false
 	_from = null

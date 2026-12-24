@@ -46,6 +46,11 @@ var anim: AnimationPlayer
 var label: Label3D
 var badges: Sprite3D           # the status effects above the label (show_effects)
 var model: Node3D              # the current model (replaced when the look changes)
+var ground: Node3D             # holds pivot and label, on the ground that is seen (stand_on)
+var stood_at := Vector3.INF    # where it was worked out last
+var stand_next := 0           # when to look again (ms), and when it did last
+var stand_last := 0
+var stand_left := 0.0          # and how far it still has to go
 var pivot: Node3D              # holds the model: moves that take all of it turn and shift this
 var moves := Moves.new()       # those moves (whole_moves.gd)
 var whole := false             # it has no walk of its own: it gets along as a whole
@@ -410,7 +415,7 @@ func _put(m: Node3D) -> void:
 		model.queue_free()
 	if pivot == null:
 		pivot = Node3D.new()
-		add_child(pivot)
+		_ground().add_child(pivot)
 	pivot.transform = Transform3D.IDENTITY
 	model = m
 	pivot.add_child(m)
@@ -458,7 +463,30 @@ func _add_label(text: String) -> void:
 	label.position.y = 1.25
 	label.font_size = 40
 	label.text = text
-	add_child(label)
+	_ground().add_child(label)
+
+
+func _ground() -> Node3D:
+	if ground == null:
+		ground = Node3D.new()
+		add_child(ground)
+	return ground
+
+
+# Every frame, once it is in its place: its feet on the ground as it is drawn (footing.gd).
+# Its own position stays the level it walks on, which everything else goes by.
+func stand_on(footing) -> void:
+	var now := Time.get_ticks_msec()
+	if position == stood_at and stand_left == 0.0 and now < stand_next:
+		return
+	stand_next = now + 500  # (standing still: now and then, in case the ground was changed)
+	var up: float = footing.foot(Vector2(position.x, position.z), position.y) / maxf(scale.y, 0.01)
+	stand_left = 0.0 if stood_at.distance_to(position) > 1.0 else (ground.position.y - up) * exp(-0.025 * (now - stand_last))
+	if absf(stand_left) < 0.001:
+		stand_left = 0.0
+	stand_last = now
+	stood_at = position
+	ground.position.y = up + stand_left
 
 
 # The status effects this character has, [{name, img}], above its name: in one picture that faces

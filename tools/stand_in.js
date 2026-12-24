@@ -168,7 +168,8 @@ function bareClient() {
   }
   return to;
 }
-function startGame(userId, bot, bare = false) {
+// real: the address of a server (fake_foundry.js) the game connects to itself, in place of the bot here.
+function startGame(userId, bot, bare = false, real = "") {
   return new Promise((ready) => {
     const answers = new Map();
     const g = { sent: [], n: 0 };
@@ -194,7 +195,7 @@ function startGame(userId, bot, bare = false) {
       const home = path.join(tmp, "game-" + userId + ids++);
       fs.mkdirSync(home);
       const p = spawn(godot, [...(shots ? ["--rendering-method", "gl_compatibility", "--audio-driver", "Dummy"] : ["--headless"]), "--path", bare ? bareClient() : path.join(root, "client"), "res://tests/creation_check.tscn", "--",
-        "--port=" + line.address().port, "--user=" + userId, "--url=http://127.0.0.1:" + server.address().port],
+        "--port=" + line.address().port, "--user=" + userId, "--url=" + (real || "http://127.0.0.1:" + server.address().port), ...(real ? ["--real=1"] : [])],
       { env: { ...process.env, XDG_DATA_HOME: home, XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home, APPDATA: home } });
       const errors = (b) => { const t = String(b); if (process.env.LOG) process.stderr.write(t); if (/SCRIPT ERROR/.test(t)) check(false, userId + ": " + t.trim().slice(0, 600)); };
       p.stdout.on("data", errors);

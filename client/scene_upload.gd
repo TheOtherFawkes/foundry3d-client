@@ -71,7 +71,7 @@ func _process(delta: float) -> void:
 		if float(w["left"]) <= 0.0:
 			_waiting.erase(id)
 			failed.emit(str(w["name"]), "The rules bot didn't answer. Check that it is running and connected to Foundry.")
-	if _sending.is_empty() or not send.is_valid():
+	if _sending.is_empty() or not send.is_valid() or (link != null and link.lost):
 		_stall = 0.0
 		return
 	# One piece at a time, so the connection's send buffer never overflows.

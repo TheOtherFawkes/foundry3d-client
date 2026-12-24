@@ -55,6 +55,8 @@ var face_buttons: Array = []     # Selection, "Only one side": a Button per Scen
 var kit_buttons: Array = []      # the same for village walls, per SceneView.KIT_PARTS
 var picked_walls: WallControls  # Selection: the same settings of several picked walls
 var far_check: CheckBox        # Selection: "Always visible" of several picked objects ...
+var sit_row: Control           # ... how those that stand on the ground do so on bumps
+var sit_pick: OptionButton
 var far_fog: SpinBox           # ... and how much fog lies on them
 const FAR_FOG_TIP := "How much of it the fog hides, the same from near and far. 0 = none, 100 = only its outline, in the colour of the fog or the horizon."
 var picked_box: VBoxContainer   # Selection: what several picked walls and wall sections have in common
@@ -323,6 +325,16 @@ func _build_picked_objects(box: VBoxContainer) -> void:
 	far_check.focus_mode = Control.FOCUS_NONE
 	far_check.toggled.connect(func(on: bool): _set_far("always visible", func(id): view.set_prop_far(id, on, view.props[id].get("fa", 0.0))))
 	box.add_child(far_check)
+	sit_row = _row(box, "Uneven ground")
+	sit_pick = OptionButton.new()
+	sit_pick.focus_mode = Control.FOCUS_NONE
+	sit_pick.tooltip_text = dm.SIT_TIP
+	for t in ["Automatic", "Level", "Tilted"]:
+		sit_pick.add_item(t)
+	sit_pick.item_selected.connect(func(i: int): _set_far("on uneven ground", func(id):
+		if view.footing.can_sit(id):
+			view.footing.set_sit(id, i)))
+	sit_row.add_child(sit_pick)
 	var row := _row(box, "Fog on them (%)")
 	far_fog = _spin(row, 0.0, 100.0, 5.0, 0.0)
 	far_fog.allow_greater = false
@@ -350,6 +362,10 @@ func show_picked_objects() -> void:
 		return
 	var all: bool = ids.all(func(id): return view.props[id].get("far", false))
 	far_check.set_pressed_no_signal(all)
+	var sit: Array = ids.filter(view.footing.can_sit)
+	sit_row.visible = not sit.is_empty()
+	if not sit.is_empty():
+		sit_pick.select(int(view.props[sit[0]].get("sit", 0)))  # the first one's
 	(far_fog.get_parent() as Control).visible = all
 	if not far_fog.get_line_edit().has_focus():
 		_syncing = true
@@ -1571,7 +1587,7 @@ func _take_snapshot(only = null) -> void:
 						w["corners"][(int(r["e"]) + 1) % (w["pts"] as PackedVector2Array).size()] = true
 			"prop":
 				var o: Dictionary = view.props[r["i"]]
-				move_snap["props"][r["i"]] = [Vector2(o["x"], o["z"]), float(o["rot"])]
+				move_snap["props"][r["i"]] = [Vector2(o["x"], o["z"]), float(o["rot"]), view.footing.rests(r["i"])]
 	# What sits on those walls goes with them.
 	var taken := {}  # doors and windows that go with a wall
 	for w in move_snap["walls"].values():
@@ -1683,6 +1699,7 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2, lift := 0.0) -> void:
 	if last_move == [d, turn, lift]:
 		return  # same snapped spot as the last mouse move
 	last_move = [d, turn, lift]
+	var began := Time.get_ticks_usec()
 	var tf := func(q: Vector2) -> Vector2:
 		return Rooms.snap((q - pivot).rotated(turn) + pivot + d if turn != 0.0 else q + d)
 	# Nothing goes below 0; what is lowest decides for all, so they keep their distances.
@@ -1733,6 +1750,8 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2, lift := 0.0) -> void:
 				view.move_prop(r["i"], to.x, to.y)
 				if turn != 0.0:
 					view.turn_prop(r["i"], float(src[1]) - turn)
+				if src[2] and move_snap["walls"].is_empty():  # (with its room it stays as it is on that floor)
+					view.footing.put_in_time(r["i"], began)
 	if turn == 0.0 and _slide_openings(d):
 		changed = true
 	_move_grounds(tf, up)
@@ -2151,6 +2170,7 @@ func _gather() -> Dictionary:
 			"prop":
 				var o: Dictionary = view.props[r["i"]].duplicate(true)
 				o.erase("node")
+				o["stood"] = view.footing.rests(r["i"])
 				data["props"].append(o)
 				pts.append(Vector2(o["x"], o["z"]))
 				levels.append(0.0 if o.get("t", false) else float(o["y"]))
@@ -2325,6 +2345,8 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 			view.props[pid]["m"] = o["m"]  # an overridden mount side goes with the copy
 		view.set_prop_far(pid, o.get("far", false), o.get("fa", 0.0))
 		view.set_prop_soft(pid, o.get("se", 0.0))
+		if o.has("sit"):
+			view.props[pid]["sit"] = o["sit"]
 		umap[int(o.get("u", 0))] = pid
 		var n := str(o.get("name", ""))
 		if n != "":
@@ -2341,6 +2363,9 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 		var to: int = umap[pu] if umap.has(pu) else view.prop_by_uid(pu)
 		if to >= 0:
 			view.attach_prop(np, to)
+	for o in data["props"]:  # (only now: what hangs on them comes along)
+		if o.get("stood", false) and umap.has(int(o.get("u", 0))) and data["rooms"].is_empty():  # with its room it stays as it is on that floor
+			view.footing.put(umap[int(o["u"])])
 	for l in data["lights"]:
 		var on := str(l.get("on", ""))
 		if names.has(on.to_lower()):

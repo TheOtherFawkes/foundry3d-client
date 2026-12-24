@@ -57,34 +57,76 @@ if (process.env.FOUNDRY3D_CHILD) {
   process.stdin.on("error", () => process.exit(0));
   process.stdin.resume();
 }
+// Told to stop: without this the browser would close and be opened again (comeBack).
+for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => process.exit(0));
 
 // ---------- Foundry side ----------
 
+// tab = the bot's browser tab. page = the same while Foundry is in it with everything set up;
+// null while the connection is lost (see "The connection to Foundry").
+let tab = null;
 let page = null;
 let gameSystem = { id: "", title: "", can: [] }; // the rules module in use; can = the rules it has
 let initiative = "party"; // or "individual": the GM's choice for the next fight
 
+const foundryBase = () => config.foundryUrl.replace(/\/+$/, "");
+
 async function startFoundry() {
+  await openTab();
+  console.log("Opening Foundry at " + foundryBase());
+  // Foundry can be slow to answer right after it starts (or while it is busy),
+  // so the join page gets a long wait and a few more tries.
+  await gotoWithRetry(foundryBase() + "/join");
+  await logIn();
+  await install();
+}
+
+// The browser and its one tab.
+async function openTab() {
   const { chromium } = require("playwright");
   const profileDir = path.join(__dirname, ".browser-profile");
   const context = await chromium.launchPersistentContext(profileDir, {
     headless: !config.showBrowser,
   });
-  page = context.pages()[0] || (await context.newPage());
+  try {
+    await useTab(context, context.pages()[0] || (await context.newPage()));
+  } catch (e) {
+    await context.close().catch(() => {}); // or the next try couldn't open it
+    throw e;
+  }
+}
 
+async function useTab(context, mine) {
   // Messages and connection changes inside the Foundry tab are passed to this script.
-  await page.exposeFunction("__f3dIncoming", (data) => onMessage(data));
-  await page.exposeFunction("__f3dRoll", (entry) => onRoll(entry));
-  await page.exposeFunction("__f3dJournal", () => tellHandouts().catch((e) => console.warn("Could not read the journal: " + e.message)));
-  await page.exposeFunction("__f3dClock", (r) => clock.heard(r));
-  await page.exposeFunction("__f3dUser", (userId, connected) => onUserConnection(userId, connected));
+  await mine.exposeFunction("__f3dIncoming", (data) => onMessage(data));
+  await mine.exposeFunction("__f3dRoll", (entry) => onRoll(entry));
+  await mine.exposeFunction("__f3dJournal", () => tellHandouts().catch((e) => console.warn("Could not read the journal: " + e.message)));
+  await mine.exposeFunction("__f3dClock", (r) => clock.heard(r));
+  await mine.exposeFunction("__f3dUser", (userId, connected) => onUserConnection(userId, connected));
+  await mine.exposeFunction("__f3dGone", (n, why) => { if (n === visit) lost("connection closed: " + why); });
 
-  const base = config.foundryUrl.replace(/\/+$/, "");
-  console.log("Opening Foundry at " + base);
-  // Foundry can be slow to answer right after it starts (or while it is busy),
-  // so the join page gets a long wait and a few more tries.
-  await gotoWithRetry(base + "/join");
+  const closed = (why) => () => {
+    if (tab !== mine) return;
+    tab = null; // the next try opens a new one
+    lost(why);
+    context.close().catch(() => {});
+  };
+  tab = mine;
+  mine.on("close", closed("its tab was closed"));
+  mine.on("crash", closed("its tab crashed"));
+  // Foundry's own page goes elsewhere when it gives up on the connection, and when its world is closed.
+  // (Also said for a step within the same page, where everything of ours is still there.)
+  mine.on("framenavigated", async (frame) => {
+    if (!page || frame !== mine.mainFrame()) return;
+    const n = visit;
+    const still = await mine.evaluate((v) => window.f3dVisit === v, n).catch(() => false);
+    if (!still && n === visit) lost("its page went elsewhere");
+  });
+}
 
+// From Foundry's join page (or its game page, when it still knows us) to the running game.
+async function logIn() {
+  const base = foundryBase(), page = tab;
   if (!page.url().includes("/join") && !page.url().includes("/game")) {
     throw new Error(
       "Foundry did not show its join page (it showed " +
@@ -157,50 +199,67 @@ async function startFoundry() {
   }
 
   await waitForGame();
-  let s = await page.evaluate(F.checkSession);
+}
+
+// Puts everything of ours into Foundry's page. All of it is gone with the page, so this is done anew
+// after every lost connection.
+async function install() {
+  const n = ++visit;
+  entering = true;
+  broke = false;
+  let s = await tab.evaluate(F.checkSession);
   if (!s.isGM) throw new Error("'" + config.botUser + "' must be a Gamemaster user in Foundry.");
   if (!s.noCanvas) {
-    await page.evaluate(F.disableCanvas);
-    await page.reload({ waitUntil: "domcontentloaded", timeout: 90000 });
+    await tab.evaluate(F.disableCanvas);
+    await tab.reload({ waitUntil: "domcontentloaded", timeout: 90000 });
     await waitForGame();
-    s = await page.evaluate(F.checkSession);
+    s = await tab.evaluate(F.checkSession);
   }
   if (!s.moduleActive) {
     throw new Error(
       "The 'foundry3d' module is not enabled in this world. Install it (see README) and enable it under Manage Modules."
     );
   }
+  if (worldId && s.worldId !== worldId) {
+    // Everything we know belongs to the world we were in.
+    console.error(`Foundry runs another world now ('${s.world}'). Join as GM again.`);
+    process.exit(1);
+  }
+  worldId = s.worldId;
+  await tab.evaluate(({ n }) => {
+    window.f3dVisit = n;
+    game.socket.on("disconnect", (why) => window.__f3dGone(n, String(why)));
+    if (!game.socket.connected) throw new Error("The connection to Foundry was lost again.");
+  }, { n });
   // The rules of the world's game system: systems/<system id>/ (systems.js).
-  gameSystem = await Systems.start(page, s.systemId, config.lightRules ? { rules: { light: config.lightRules } } : {});
-  await page.evaluate(F.installRolls);
-  await page.evaluate(F.installCards);
-  await page.evaluate(Journal.install);
-  await page.evaluate(Trade.install);
-  await page.evaluate(Clock.install);
-  hideRolls = await page.evaluate(F.rollsHidden, {});
-  rollLog.clear();
-  for (const e of await page.evaluate(F.rollHistory, { count: ROLLS_ON_JOIN })) {
+  gameSystem = await Systems.start(tab, s.systemId, config.lightRules ? { rules: { light: config.lightRules } } : {});
+  await tab.evaluate(F.installRolls);
+  await tab.evaluate(F.installCards);
+  await tab.evaluate(Journal.install);
+  await tab.evaluate(Trade.install);
+  await tab.evaluate(Clock.install);
+  // A trade, or things taken from a body, cut off halfway: everybody has their things back, before anybody looks.
+  await tab.evaluate(Trade.run, { what: "repair" }).catch((e) => console.warn("Could not put a trade back: " + e.message));
+  hideRolls = await tab.evaluate(F.rollsHidden, {});
+  for (const [id, e] of [...rollLog]) if (!e.kept) rollLog.delete(id); // (lines that aren't in Foundry's chat stay)
+  for (const e of await tab.evaluate(F.rollHistory, { count: ROLLS_ON_JOIN })) {
     names.remember(e.c);
     rollLog.set(e.id, e);
   }
-  initiative = await page.evaluate(F.initiativeMode, {});
+  initiative = await tab.evaluate(F.initiativeMode, {});
 
   // Listen for the clients' messages and for players connecting or leaving.
-  await page.evaluate((event) => {
+  await tab.evaluate((event) => {
     game.socket.on(event, (data) => window.__f3dIncoming(data));
     Hooks.on("userConnected", (user, connected) => window.__f3dUser(user.id, connected));
   }, MODULE_EVENT);
 
+  if (n !== visit) throw new Error("The connection to Foundry was lost again.");
+  page = tab;
   await music.start(page);
-  battle = null; // the page is new
-  combatMusic();
-
+  if (page !== tab) throw new Error("The connection to Foundry was lost again.");
   worldName = s.world;
-
-  page.on("close", () => {
-    console.error("The Foundry tab closed. Restart the bot.");
-    page = null;
-  });
+  entering = false;
 }
 
 // Opens a page, trying again (up to 4 times, waiting longer each time) when
@@ -209,8 +268,7 @@ async function gotoWithRetry(url) {
   let last;
   for (let attempt = 1; attempt <= 4; attempt++) {
     try {
-      await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
-      return;
+      return await goto(url);
     } catch (e) {
       last = e;
       console.warn(`Foundry didn't open in time (try ${attempt} of 4): ${e.message.split("\n")[0]}`);
@@ -220,34 +278,124 @@ async function gotoWithRetry(url) {
   throw new Error("Foundry did not answer at " + url + " (" + (last ? last.message.split("\n")[0] : "no answer") + "). Is it running?");
 }
 
-async function waitForGame() {
-  await page.waitForFunction(() => window.game && window.game.ready, null, {
-    timeout: 90000,
-  });
+// Something else can answer in Foundry's place, such as a tunnel's or proxy's error page.
+async function goto(url) {
+  const res = await tab.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
+  if (res && res.status() >= 400) throw new Error("the server answered with error " + res.status());
 }
 
-async function foundry(fn, arg) {
-  if (!page) throw new Error("The rules bot is not connected to Foundry.");
-  let timer;
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error("Foundry did not answer in time.")), 20000);
+async function waitForGame() {
+  const there = await tab.waitForFunction(() => (window.game && window.game.ready ? "yes" : /\/game\/?$/.test(location.pathname) ? "" : "no"), null, {
+    timeout: 90000,
   });
-  try {
-    return await Promise.race([page.evaluate(fn, arg), timeout]);
-  } finally {
-    clearTimeout(timer);
+  if ((await there.jsonValue()) !== "yes") throw new Error("Foundry left its game page while it was loading.");
+}
+
+// ---------- The connection to Foundry ----------
+// When Foundry's own page loses the server, it tries again for a few seconds and then leaves for good.
+// So as soon as the connection drops, for whatever reason, the bot goes back in by itself, for as
+// long as it takes: with its old session if Foundry still knows it, else through the join form.
+// Everything about the running game is kept here meanwhile (players, fights, scenes). What has
+// to be done in Foundry waits; what was under way fails.
+
+let visit = 0;       // counts the times we came into Foundry
+let entering = false; // install is at work
+let broke = false;    // ... and the connection was lost again meanwhile
+let worldId = "";
+let away = null;     // while the connection is lost: { since, back: a promise, done }
+
+function lost(why) {
+  visit++; // what the old page still says doesn't count
+  if (!page) return; // known already
+  page = null;
+  if (entering) return void (broke = true); // install notices
+  let done;
+  away = { since: Date.now(), back: new Promise((r) => { done = r; }), done };
+  console.warn(`Lost the connection to Foundry (${why}). Going back in as soon as it answers.`);
+  comeBack();
+}
+
+async function comeBack() {
+  let said = "";
+  for (let attempt = 0; ; attempt++) {
+    try {
+      if (!tab) await openTab();
+      await goto(foundryBase() + "/game");
+      await logIn();
+      await install();
+      break;
+    } catch (e) {
+      page = null;
+      broke = false;
+      const text = e.message.split("\n")[0];
+      if (text !== said) console.warn("Not back in Foundry yet: " + text);
+      said = text;
+      await new Promise((r) => setTimeout(r, Math.min(10000, 1000 + 1000 * attempt)));
+    }
   }
+  console.log(`Back in Foundry after ${Math.round((Date.now() - away.since) / 1000)} seconds.`);
+  const { done } = away;
+  away = null;
+  done();
+  await resume().catch((e) => console.error("Could not bring everybody up to date: " + e.message));
+}
+
+// Back after a lost connection: who left meanwhile is gone, everybody else hears how things stand now.
+async function resume() {
+  const active = new Set(await foundry(() => game.users.filter((u) => u.active).map((u) => u.id)));
+  const here = [...sessions.keys()].filter(isHere);
+  for (const id of new Set([...here, ...dms.keys(), ...making.keys(), ...rolled.keys()])) if (!active.has(id)) onUserConnection(id, false);
+  await goOnFights().catch((e) => console.warn("The fight can't go on yet: " + e.message));
+  peopleSent.clear();
+  partySent.clear();
+  for (const id of new Set([...dms.keys(), ...[...sessions.keys()].filter(isHere)])) {
+    send({ to: id, type: "back" }); // what they asked for meanwhile didn't reach us
+    send(levelsMessage(id));
+    send(mixMessage(id));
+    send({ to: id, type: "hush", on: hushed });
+    sendRollLog(id);
+    send({ to: id, type: "looks", list: [...sessions].filter(([key]) => key !== id).map(([key, s]) => lookOf(key, s)) });
+    flows.forget(id);
+  }
+  for (const id of dms.keys()) send({ to: id, type: "music-changed", list: [...music.all.values()], gone: [], fade: music.usual, combat: music.combat, lists: music.lists });
+  combatMusic(true);
+  if (!battle) music.run("fight", { on: false }).catch((e) => console.warn("Combat music: " + e.message)); // it may have ended just then
+  await clock.back().catch((e) => console.warn("Could not read Foundry's world time: " + e.message));
+  for (const sc of states.values()) if (isLive(sc.name)) await sendSceneState("all", sc);
+  sendGraves("all");
+  for (const [gm, d] of dms) {
+    if (!d.view) continue;
+    if (!isLive(d.view)) await sendSceneState(gm, stateNow(d.view));
+    else tellBehave(stateNow(d.view), gm);
+  }
+  for (const key of sessions.keys()) if (!isAway(key)) await sendSheets(key).catch(() => {});
+  flows.refresh();
+  await tellHandouts().catch(() => {});
+}
+
+// Runs a function in Foundry's page. Without a connection it waits until there is one again.
+async function foundry(fn, arg) {
+  return foundryLong(fn, arg, 20000);
 }
 
 // Uploads can take a while (big model files): their own, longer time limit.
+// An error that comes from the connection, not from what was asked, has cut = true.
 async function foundryLong(fn, arg, ms) {
-  if (!page) throw new Error("The rules bot is not connected to Foundry.");
+  const cut = (text) => Object.assign(new Error(text), { cut: true });
+  while (away && !page && !broke) await away.back; // (install itself comes through here: it must not wait for its own end)
+  if (!page) throw cut("The rules bot is not connected to Foundry.");
+  const mine = visit;
   let timer;
   const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error("Foundry did not answer in time.")), ms);
+    timer = setTimeout(() => reject(cut("Foundry did not answer in time.")), ms);
   });
   try {
     return await Promise.race([page.evaluate(fn, arg), timeout]);
+  } catch (e) {
+    if (mine !== visit || /Execution context was destroyed|Target (page|crashed)|has been closed|Page crashed/.test(e.message)) {
+      throw cut("The connection to Foundry was lost just then. Try again in a moment.");
+    }
+    throw e;
   } finally {
     clearTimeout(timer);
   }
@@ -265,7 +413,7 @@ let hideRolls = false; // new rolls are only for the GMs, unless they say otherw
 const withDice = (fn, arg, { hidden = hideRolls, name = "", as } = {}) =>
   foundryLong(`globalThis.foundry3dRolls.job(${JSON.stringify({ hidden, name, as })}, () => (${fn.toString()})(${JSON.stringify(arg)}))`, undefined, 60000);
 
-const rollMessage = (to, list, more = {}) => ({ to, type: "roll-log", list: list.map(({ to: only, c, ...e }) => ({ ...e, hidden: !!only, ...(only && !dms.has(to) ? { own: 1 } : {}) })), ...more }); // own: hidden, but not from them
+const rollMessage = (to, list, more = {}) => ({ to, type: "roll-log", list: list.map(({ to: only, c, kept, ...e }) => ({ ...e, hidden: !!only, ...(only && !dms.has(to) ? { own: 1 } : {}) })), ...more }); // own: hidden, but not from them
 
 function onRoll(e) {
   const old = rollLog.get(e.id);
@@ -338,7 +486,7 @@ async function tellHandouts(only = "") {
 }
 
 const gmIds = () => [...dms.keys()];
-const logLine = (text, good, hidden) => onRoll({ id: "bot" + Date.now() + "-" + rollLog.size, t: Date.now(), text, good, rolls: [], to: hidden ? gmIds() : null });
+const logLine = (text, good, hidden) => onRoll({ kept: 1, id: "bot" + Date.now() + "-" + rollLog.size, t: Date.now(), text, good, rolls: [], to: hidden ? gmIds() : null });
 
 // A player whose own roll is hidden is told that much.
 function tellHidden(userId) {
@@ -372,7 +520,7 @@ const clock = new Clock.Clock({
     }
   },
 });
-setInterval(() => clock.tick(), 1000);
+setInterval(() => page && clock.tick(), 1000);
 
 // "Stop all": besides the playlists, the sounds placed in scenes and the rain are silent on every
 // screen too, until the GM has them back or a scene is shown. Until then nothing starts by itself:
@@ -557,6 +705,7 @@ function jumped(key, at) {
   if (sessions.has(key)) sessions.get(key).at = at;
 }
 const dms = new Map(); // Foundry user id -> { name } for Gamemaster users using the DM client
+const left = new Map(); // user id -> { dm, playing } of those who left: a late notice of an older connection may say so of one who is here
 
 // Scenes are saved in Foundry's data folder (worlds/<world>/foundry3d-scenes/) and
 // copied to rules-bot/scenes/ on the host.
@@ -1121,18 +1270,20 @@ function cleanScene(scene) {
       const far = o[18] ? 1 : 0; // always visible: the players' draw distance doesn't hide it
       const fog = far && num(o[19]) ? Math.min(1, Math.max(0, Math.round(o[19] * 1000) / 1000)) : 0; // ... and how much fog lies on it, near or far
       const soft = num(o[20]) && o[20] > 0 ? Math.round(o[20] * 1000) / 1000 : 0; // how wide the ground fades up on it (client soft_joins.gd)
-      const link = uid > 0 || mnt !== "" || tall !== 1 || far === 1 || soft > 0;
+      const sit = [-1, 1, 2].includes(o[21]) ? o[21] : 0; // on uneven ground: 1 level, 2 tilted; -1 = put on the ground when loaded (client footing.gd)
+      const link = uid > 0 || mnt !== "" || tall !== 1 || far === 1 || soft > 0 || sit !== 0;
       if (oy !== 0 || name || blk >= 0 || hh || tilt || link) out.push(oy);
       if (name || blk >= 0 || hh || tilt || link) out.push(name); // a name scripts use (MOVE, PATROL) and lights/sounds attach to
       if (blk >= 0 || hh || tilt || link) out.push(blk);
       if (hh || tilt || link) out.push(hh);
       if (tilt || link) out.push(tx, tz);
       if (link) out.push(uid, par);
-      if (mnt || tall !== 1 || far || soft) out.push(mnt);
-      if (tall !== 1 || far || soft) out.push(tall);
-      if (far || soft) out.push(far);
-      if (fog || soft) out.push(fog);
-      if (soft) out.push(soft);
+      if (mnt || tall !== 1 || far || soft || sit) out.push(mnt);
+      if (tall !== 1 || far || soft || sit) out.push(tall);
+      if (far || soft || sit) out.push(far);
+      if (fog || soft || sit) out.push(fog);
+      if (soft || sit) out.push(soft);
+      if (sit) out.push(sit);
       return out;
     });
   // Shape rooms (step 7): polygons drawn in order; they merge in the clients.
@@ -1676,6 +1827,14 @@ function onMessage(data) {
   if (data.type === "music-level") { // a step of a volume slider: at once, whatever else is being done
     if (dms.has(from)) music.level(data);
     return;
+  }
+  if (left.has(from)) {
+    const was = left.get(from);
+    left.delete(from);
+    if (data.type !== "join") { // the same
+      if (was.dm) dms.set(from, was.dm);
+      if (was.playing && ![...possessed.values()].some((p) => p.tokenId === was.playing.tokenId)) possessed.set(from, was.playing);
+    }
   }
   const own = sessions.get(from);
   if (own && own.away && data.type !== "join") {
@@ -2288,7 +2447,7 @@ function askFallen(ref, flow, scene, by, readAt) {
   // A step that is being carried out right now, or what follows from it, may ask by itself.
   if (flows.list().some((f) => (!f.prompt || f.later?.length) && [f.refs.attacker, f.refs.target, ...(f.refs.targets || [])].some((r) => r?.key === ref.key))) return;
   flows.begin({ kind: flow.kind, state: flow, refs: { target: ref }, scene, by }).then((f) => { f.fall = true; }).catch((e) => {
-    calledOff.add(ref.key); // not again every second
+    if (!e.cut) calledOff.add(ref.key); // not again every second
     console.error("Could not ask for the roll of " + ref.name + ": " + e.message);
   });
 }
@@ -2588,6 +2747,10 @@ async function handle(from, msg) {
         const info = await foundry(F.userInfo, { userId: from });
         greet(from);
         peopleSent.delete(from);
+        if (possessed.has(from)) {
+          await flushMoves();
+          possessed.delete(from); // their client starts from nothing
+        }
         if (info.isGM) {
           // Gamemaster users get the DM layer: no character or token.
           dms.set(from, { name: info.name });
@@ -2605,10 +2768,6 @@ async function handle(from, msg) {
           flows.refresh();
           await sendEyes(from).catch((e) => console.warn("Could not read the eye heights: " + e.message));
           break;
-        }
-        if (possessed.has(from)) {
-          await flushMoves();
-          possessed.delete(from); // their client starts from nothing
         }
         const own = await ownCharacter(from, sessions.has(from) ? [sessions.get(from).actorId] : []);
         if (!own.actorId || making.has(from)) { // (asked again from the creation screen: it stays)
@@ -5281,8 +5440,14 @@ async function changeFighters(name, add, remove) {
   });
 }
 
-// After a failure mid-turn-change, end the mode cleanly instead of hanging.
+// After a failure mid-turn-change, end the mode cleanly instead of hanging. If only the connection
+// failed, the fight waits and goes on once it is back.
 async function abortTurnMode(turn, e) {
+  if (e.cut && fights.get(turn.scene) === turn) {
+    turn.cut = true;
+    if (page) setTimeout(() => goOnFights().catch((err) => console.warn("The fight can't go on yet: " + err.message)), 5000);
+    throw e;
+  }
   await endFight(turn);
   throw e;
 }
@@ -5341,6 +5506,18 @@ async function resumeFight(name) {
   });
 }
 
+// Fights that the lost connection stopped between two turns: whoever's turn it is in Foundry begins it.
+async function goOnFights() {
+  for (const turn of [...fights.values()]) {
+    if (!turn.cut || !turnIn(turn.scene)) continue; // (one that waits for its players: resumeFight)
+    await withTurnLock(async () => {
+      if (!turn.cut || fights.get(turn.scene) !== turn) return;
+      turn.cut = false;
+      await beginTurn(turn).catch((e) => abortTurnMode(turn, e));
+    });
+  }
+}
+
 // Move on to the next turn. With `userId`, only if it is still that player's
 // turn (checked inside the lock), so a late "end turn" can't skip the next one.
 async function nextTurn(name, userId, enemyId) {
@@ -5354,6 +5531,7 @@ async function nextTurn(name, userId, enemyId) {
     // gets their last movement (already on its way) stored for a moment.
     if (turn.player) moveGrace = { userId: turn.player.userId, until: Date.now() + 1500 };
     holdTurn(turn);
+    turn.cut = false;
     await stepTurn(turn).catch((e) => abortTurnMode(turn, e));
     await beginTurn(turn).catch((e) => abortTurnMode(turn, e));
   });
@@ -6056,6 +6234,7 @@ const travel = Travel({
 let downNow = new Map(); // character key -> "dead", "out" ... (refreshFallen)
 
 setInterval(() => {
+  if (!page) return; // no connection: they stand still
   for (const sc of states.values()) {
     if (sc.beings.size || sc.near.size || sessions.size) behave.tick(sc);
     travel.tick(sc);
@@ -6166,8 +6345,9 @@ function onUserConnection(userId, connected) {
   if (connected) return;
   if (rolled.has(userId)) dropRolls(userId);
   if (making.delete(userId)) tellMaking();
-  if (dms.delete(userId)) queues.delete(userId);
   const playing = possessed.get(userId);
+  left.set(userId, { dm: dms.get(userId), playing });
+  if (dms.delete(userId)) queues.delete(userId);
   if (playing && playing.ownerId && pendingMoves.has(userId)) {
     pendingMoves.set(playing.ownerId, pendingMoves.get(userId)); // a GM who left: the last steps still count
   }
@@ -6243,14 +6423,15 @@ async function flushMoves() {
         stateNow(s.scene).movedFrom.delete(s.tokenId); // whoever plays it decides where it stands
       } else await foundry(F.moveToken, { scene: s.scene, sceneId: s.sceneId, tokenId: s.tokenId, x: pos.x, z: pos.z, y: pos.y, rot: s.rot });
     } catch (e) {
-      send({ to: userId, type: "error", message: e.message });
+      if (e.cut && !pendingMoves.has(userId) && sessions.has(userId)) pendingMoves.set(userId, pos); // later
+      else send({ to: userId, type: "error", message: e.message });
     }
   }
 }
 
 let ticking = false;
 setInterval(async () => {
-  if (ticking) return;
+  if (ticking || !page) return;
   ticking = true;
   try {
     await flushMoves();
@@ -6282,8 +6463,10 @@ let worldName = "";
         process.exit(1);
       }
       console.warn(`Start failed (try ${attempt} of 3): ${e.message} Trying again ...`);
-      if (page) await page.context().close().catch(() => {});
       page = null;
+      const old = tab;
+      tab = null;
+      if (old) await old.context().close().catch(() => {});
       await new Promise((r) => setTimeout(r, 4000));
     }
   }
@@ -6302,8 +6485,6 @@ let worldName = "";
     } else {
       console.warn("No asset library next to the rules bot: players will see placeholders for library objects.");
     }
-    // A trade that was cut off when the bot was stopped: everybody has their things back.
-    await foundry(Trade.run, { what: "repair" }).catch((e) => console.warn("Could not put a trade back: " + e.message));
     await clock.start().catch((e) => console.warn("Could not read Foundry's world time: " + e.message));
     await foundry(F.charDrop, {}).catch((e) => console.warn("Could not delete old rolled characters: " + e.message));
     await restorePlayers().catch((e) => console.warn("Could not bring back the disconnected characters: " + e.message));

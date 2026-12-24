@@ -30,6 +30,12 @@ var _next_ack := 1
 var _acks := {}          # ack id -> Callable
 var _last_in := ""       # type of the last message received and sent, for the log when the connection drops
 var _last_out := ""
+var lost := false        # set by main: the connection was lost and we go back in; what is sent in pieces waits
+var _login := []         # [id, name, password] we got in with, for going back in
+var _again := false      # going back in with the session we had
+var _http: HTTPRequest = null
+var _silence := 0.0      # seconds without anything from the server
+var _silence_max := 60.0 # more than that, and nobody is there any more (the server says how often it is heard)
 
 
 # ---------------- Public ----------------
@@ -39,6 +45,11 @@ func fetch_users(url_text: String) -> void:
 	base_url = _normalize(url_text)
 	session = ""
 	user_id = ""
+	_get_join(func(): _open_socket("users"))
+
+
+# The join page, which gives us a session.
+func _get_join(then: Callable) -> void:
 	var http := _new_http()
 	http.max_redirects = 0
 	http.request_completed.connect(func(result, code, headers, _body):
@@ -56,14 +67,31 @@ func fetch_users(url_text: String) -> void:
 		if session == "":
 			failed.emit("That address didn't behave like a Foundry server (no session).")
 			return
-		_open_socket("users"))
+		then.call())
 	if http.request(base_url + "/join") != OK:
 		failed.emit("Could not start connecting to " + base_url + ".")
+
+
+# After a lost connection: back in with the session we had, or (fresh) by logging in anew, as
+# the server forgets its sessions when it is restarted. Ends with logged_in, failed or disconnected.
+func log_in_again(fresh: bool) -> void:
+	close()
+	if fresh:
+		session = ""
+		_get_join(func(): login.callv(_login))
+	else:
+		_again = true
+		_open_socket("game")
+
+
+func can_log_in_again() -> bool:
+	return not _login.is_empty()
 
 
 # `id` may be empty when Foundry didn't send a user list and the player typed a name.
 func login(id: String, user_name: String, password: String) -> void:
 	close()
+	_login = [id, user_name, password]
 	# FOUNDRY PROTOCOL: the join form's fields. v14 posts username + userId;
 	# older builds used userid. All are sent so every build finds the user.
 	var fields := {"action": "join", "username": user_name, "password": password}
@@ -116,7 +144,12 @@ func close() -> void:
 	_ws = null
 	_mode = ""
 	_was_open = false
+	_again = false
 	_acks.clear()
+	if is_instance_valid(_http):
+		_http.cancel_request()
+		_http.queue_free()
+	_http = null
 
 
 # ---------------- Socket.IO over WebSocket ----------------
@@ -124,6 +157,7 @@ func close() -> void:
 func _open_socket(mode: String) -> void:
 	_mode = mode
 	_was_open = false
+	_silence = 0.0
 	_last_in = ""
 	_last_out = ""
 	_ws = WebSocketPeer.new()
@@ -140,14 +174,22 @@ func _open_socket(mode: String) -> void:
 		failed.emit("Could not open Foundry's connection.")
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _ws == null:
 		return
 	_ws.poll()
 	var state := _ws.get_ready_state()
 	if state == WebSocketPeer.STATE_OPEN:
 		_was_open = true
+		_silence += minf(delta, 1.0)  # (a frame that took long says nothing about the server)
+		if _silence > _silence_max:
+			print("Foundry connection: nothing came for %d seconds" % int(_silence))
+			_ws.close()
+			_ws = null
+			_ended(_mode, true)
+			return
 		while _ws != null and _ws.get_available_packet_count() > 0:
+			_silence = 0.0
 			_on_packet(_ws.get_packet().get_string_from_utf8())
 	elif state == WebSocketPeer.STATE_CLOSED:
 		var mode := _mode
@@ -155,17 +197,25 @@ func _process(_delta: float) -> void:
 		print("Foundry connection closed: code %d, reason '%s', last message received '%s', last sent '%s'" % [
 				_ws.get_close_code(), _ws.get_close_reason(), _last_in, _last_out])
 		_ws = null
-		_mode = ""
-		if mode == "game" and had_opened:
-			disconnected.emit()
-		elif mode == "users" and had_opened:
-			failed.emit("Foundry closed the connection before sending its user list.")
-		elif not had_opened:
-			failed.emit("Foundry refused the connection.")
+		_ended(mode, had_opened)
+
+
+func _ended(mode: String, had_opened: bool) -> void:
+	_mode = ""
+	_again = false
+	if mode == "game" and had_opened:
+		disconnected.emit()
+	elif mode == "users" and had_opened:
+		failed.emit("Foundry closed the connection before sending its user list.")
+	elif not had_opened:
+		failed.emit("Foundry refused the connection.")
 
 
 func _on_packet(text: String) -> void:
 	if text.begins_with("0"):          # Engine.IO open -> join the default namespace
+		var info = JSON.parse_string(text.substr(1))
+		if info is Dictionary and float(info.get("pingInterval", 0)) > 0.0:
+			_silence_max = (float(info["pingInterval"]) + float(info.get("pingTimeout", 20000))) / 1000.0 + 10.0
 		_ws.send_text("40")
 	elif text == "2":                  # Engine.IO ping -> pong
 		_ws.send_text("3")
@@ -207,6 +257,10 @@ func _on_event(event_name: String, args: Array) -> void:
 		var id := ""
 		if info is Dictionary and info.get("userId") != null:
 			id = str(info["userId"])
+		if id == "" and _again:
+			log_in_again(true)  # it no longer knows our session
+			return
+		_again = false
 		if id == "":
 			failed.emit("Foundry didn't accept the login on the connection. Try again.")
 			close()
@@ -287,7 +341,9 @@ func _session_from(headers: PackedStringArray) -> String:
 
 func _new_http() -> HTTPRequest:
 	var http := HTTPRequest.new()
+	http.timeout = 30.0
 	add_child(http)
+	_http = http
 	return http
 
 

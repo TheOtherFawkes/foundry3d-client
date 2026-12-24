@@ -116,6 +116,8 @@ var my_shadow: Avatar          # the same body, shadow only; the camera sits at 
 var my_body_key := ""          # what the two show now (rebuilt when it changes)
 var my_body_last := Vector3.ZERO
 var my_acts := 0               # Play as: one-off animations of the played character shown so far
+var cam_up := 0.0              # how much higher than our level the ground around us is seen (footing.gd glide)
+var cam_on := ""
 var cam_lag := 0.0             # a step up or a fall to the ground still to show: fades out, so the view glides
 var enemy_looks := {}          # NPC / enemy id -> {lk, look}: own looks the GM gave them (bot "enemy-looks")
 var arts := {}                 # user id or creature id -> its avatar picture in Foundry (for flat characters)
@@ -159,8 +161,16 @@ var gm_scene_copy = null       # Play as: the GM's working copy of the scene, re
 var gm_scene_level := 0.0      # and the level the GM was building on
 var gm_return_button: Button   # player HUD: back to the GM view (also F4)
 var warn_dialog: AcceptDialog  # "the player controls this character too" (dismissible)
+var scene_version := ""        # of the scene last fetched, with the changes since
+var same_scene := false        # just back in: our scene needn't load again if it hasn't changed
 var start_check := false       # check our start spot once the scene has loaded
 var start_fallbacks: Array = [] # from "joined": last checkpoint, spawn point
+# The connection to Foundry was lost and we go back in by ourselves; the game stays on the screen.
+# {tries, next: msec of the next one, 0 = one is under way, began: msec, in: logged in, asking the rules bot}
+var rejoin := {}
+var quiet := 0.0               # seconds since the rules bot was last heard
+var lost_panel: PanelContainer # says so
+var lost_label: Label
 var waiting_for_bot := -1.0    # counts down while waiting for "joined"; -1 = not waiting
 var join_resend := 0.0         # counts down to asking the rules bot again
 var send_timer := 0.0
@@ -241,7 +251,7 @@ var turn_used := 0.0           # squares moved so far this turn
 var turn_attacked := false     # one attack per turn
 var turn_waiting := false      # sent "end turn" or "reset turn": hold still until the bot answers
 var move_ring: MeshInstance3D  # shows how far we can still move
-var ring_mesh: TorusMesh
+var ring_left := -1.0          # what it shows
 
 var start_panel: PanelContainer   # first screen: Join as GM / Join as Player
 var join_role := "player"         # "gm" or "player", picked on the first screen
@@ -578,6 +588,20 @@ func _on_setting_changed(key: String) -> void:
 		_label_targets()
 
 
+# The camera's height over the ground around us. up: how much higher our level is than a
+# frame ago. What is a step and not a slope, the view glides over.
+func _glide(up: float, delta: float) -> void:
+	var was := cam_up
+	cam_up = view.footing.glide(Vector2(token.position.x, token.position.z), token.position.y)
+	if view.footing.glide_on != cam_on:
+		cam_on = view.footing.glide_on  # onto another floor: no slope, so all of the difference
+		cam_lag -= cam_up - was
+	else:
+		up += cam_up - was
+	if absf(up) > MOVE_SPEED * delta * 1.5 + 0.01 and absf(up) < 1.0:
+		cam_lag -= up
+
+
 func _update_camera() -> void:
 	if death != null and death.active():
 		death.place_camera(camera)
@@ -588,9 +612,10 @@ func _update_camera() -> void:
 		# The shadow stands on the ground; the body we see hangs from the camera.
 		my_shadow.position = token.position
 		my_shadow.rotation.y = token.rotation.y
-		eye = token.position + Vector3(0, my_shadow.eye_height() + cam_lag, 0)
+		eye = token.position + Vector3(0, my_shadow.eye_height() + cam_up + cam_lag, 0)
 		my_body.rotation.y = token.rotation.y
-		my_body.hang(eye)
+		# Its feet on the bumps the camera glides over (its neck never up into the picture).
+		my_body.hang(eye + Vector3(0, clampf(my_shadow.ground.position.y * my_shadow.scale.y - cam_up, -0.3, 0.04), 0))
 	camera.position = eye
 	camera.rotation = Vector3(look_pitch, token.rotation.y, 0)
 	if view != null:
@@ -737,6 +762,19 @@ func _build_ui() -> void:
 	say_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	say_label.visible = false
 	layer.add_child(say_label)
+
+	# A lost connection: over everything but Settings and the Game menu (30).
+	var top := CanvasLayer.new()
+	top.layer = 26
+	add_child(top)
+	lost_panel = PanelContainer.new()
+	lost_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 130)  # (under the turn order)
+	lost_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	lost_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lost_panel.visible = false
+	top.add_child(lost_panel)
+	lost_label = _add_label(lost_panel, "")
+	lost_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 
 func _make_panel(parent: Node, centered: bool) -> VBoxContainer:
@@ -955,6 +993,14 @@ func _ask_time() -> void:
 
 
 func _on_logged_in(_user_id: String) -> void:
+	if not rejoin.is_empty():
+		rejoin["in"] = true
+		join_resend = JOIN_RESEND
+		for o in [view.tex, sounds, models, assets]:
+			o.session = link.session
+		_say_lost("Back in Foundry. Waiting for the rules bot ...")
+		_send({"type": "join"})
+		return
 	view.tex.base_url = link.base_url  # custom textures come from this Foundry server
 	view.tex.session = link.session
 	sounds.base_url = link.base_url  # sound files too
@@ -969,6 +1015,9 @@ func _on_logged_in(_user_id: String) -> void:
 
 
 func _on_failed(message: String) -> void:
+	if not rejoin.is_empty():
+		_rejoin_later()
+		return
 	waiting_for_bot = -1.0
 	if gm_panel.visible:
 		gm_status.text = message
@@ -982,13 +1031,108 @@ func _on_failed(message: String) -> void:
 
 
 func _on_disconnected() -> void:
-	_leave_game("Lost connection to Foundry.")
+	if not rejoin.is_empty():
+		_rejoin_later()
+	elif link.can_log_in_again() and (joined or making):
+		link.lost = true
+		rejoin = {"tries": 0}
+		_rejoin_later()
+	else:
+		_leave_game("Lost connection to Foundry.")
+
+
+# ---------------- A lost connection ----------------
+
+const REJOIN_GIVE := 40.0  # seconds one try may take
+const QUIET := 8.0         # seconds without a word from the rules bot (it says something every second)
+
+
+func _rejoin_later() -> void:
+	link.close()
+	rejoin.erase("in")
+	rejoin["next"] = Time.get_ticks_msec() + mini(10, 1 + int(rejoin["tries"])) * 1000
+	rejoin["tries"] = int(rejoin["tries"]) + 1
+	_say_lost("The connection to Foundry was lost. Trying to get back in ...")
+
+
+func _rejoin_tick(delta: float) -> void:
+	if rejoin.is_empty():
+		var was := quiet
+		quiet = quiet + minf(delta, 0.5) if joined else 0.0
+		if int(quiet / 3.0) > int(was / 3.0):
+			_send({"type": "here"})  # it may think we have left
+		if quiet > QUIET and not lost_panel.visible:
+			_say_lost("The rules bot isn't answering. If it lost Foundry, it goes back in by itself ...")
+		return
+	var now := Time.get_ticks_msec()
+	if rejoin.get("in", false):
+		join_resend -= delta
+		if join_resend <= 0.0:
+			join_resend = JOIN_RESEND
+			_send({"type": "join"})
+	elif int(rejoin["next"]) == 0:
+		if now - int(rejoin["began"]) > REJOIN_GIVE * 1000.0:
+			_rejoin_later()
+	elif now >= int(rejoin["next"]):
+		rejoin["next"] = 0
+		rejoin["began"] = now
+		link.log_in_again(int(rejoin["tries"]) % 2 == 0)  # with our old session, then anew
+
+
+func _end_rejoin() -> void:
+	rejoin = {}
+	link.lost = false
+	quiet = 0.0
+	lost_panel.visible = false
+
+
+func _say_lost(text: String) -> void:
+	lost_label.text = text + "\nThe Game menu (%s) has Leave game." % InputActions.key_text("cancel")
+	lost_panel.visible = true
+
+
+# We are in again: the same world, from how things stand now.
+func _back_in(msg: Dictionary) -> void:
+	var dm_now := str(msg.get("role", "")) == "dm"
+	if dm_now != is_dm:
+		_leave_game("Your user has another role in Foundry now. Join again.")
+		return
+	_start_over()
+	roll_prompt.forget(true)
+	if is_dm:
+		if possessing:
+			_end_possession("")
+			dm.show_note("The connection was lost: you are back in the GM view.")
+		viewed_sent = ""  # so the bot says how things stand there
+		return
+	same_scene = load_state == ""
+	_on_playing(msg.merged({"again": true, "main": true, "tokenId": "", "enemy": false, "ownerId": "", "hotbar": str((msg.get("character", {}) as Dictionary).get("name", ""))}, true))
+	var fb = msg.get("fallbacks", [])
+	start_fallbacks = fb if fb is Array else []
+	start_check = true
+
+
+# What we had asked the rules bot for will not be answered any more.
+func _start_over() -> void:
+	turn_waiting = false
+	party.waiting = false
+	look_saving = false
+	models.on_error()
+	pictures.uploader.restart()
+	sheet_import.on_error("The connection was lost. Please try again.")
+	macro_editor.on_error()
+	if not assets._errors.is_empty():
+		assets.retry_failed()
+	if is_dm:
+		dm.reconnected()
 
 
 func _leave_game(message: String) -> void:
 	_load_cancel()
 	load_name = ""
 	load_accept.clear()
+	_end_rejoin()
+	same_scene = false
 	joined = false
 	making = false
 	char_creator.end_first()
@@ -1185,8 +1329,9 @@ func _on_playing(msg: Dictionary) -> void:
 	party.waiting = false
 	if look_editor.is_open():
 		_close_look_editor()
-	macro_editor.close()
-	roll_log.close()
+	if not msg.has("again"):
+		macro_editor.close()
+		roll_log.close()
 	for side in [{"id": possess_id}, {"userId": possess_owner}]:
 		var body := _body_of(side)
 		if body != null:
@@ -1217,7 +1362,7 @@ func _on_playing(msg: Dictionary) -> void:
 	_label_targets()
 	_update_camera()
 	var why := str(msg.get("reason", ""))
-	roll_label.text = (why + "\n" if why != "" else "") + "You are %s now." % str(c.get("name", "?"))
+	roll_label.text = "Back in the game." if msg.has("again") else (why + "\n" if why != "" else "") + "You are %s now." % str(c.get("name", "?"))
 
 
 # Return to GM button or F4: our last steps go first, then the bot lets go.
@@ -1295,6 +1440,8 @@ func _other_scene(msg: Dictionary) -> bool:
 
 # Messages to the bot carry our Foundry user id so it knows who is asking.
 func _send(data: Dictionary) -> void:
+	if not rejoin.is_empty() and str(data.get("type", "")) != "join":
+		return  # nobody hears us
 	if str(data.get("type", "")) in ["door-use", "move", "use", "loot-take"]:
 		data["scene"] = _scene_here()
 	if joined and _playing() and str(data.get("type", "")) in FOR_BODY:
@@ -1320,6 +1467,9 @@ func _on_module_message(msg: Dictionary) -> void:
 	var to := str(msg.get("to", ""))
 	if to != link.user_id and to != "all":
 		return
+	quiet = 0.0
+	if rejoin.is_empty() and lost_panel.visible:
+		lost_panel.visible = false
 	if to == "all" and msg.get("not") is Array and link.user_id in msg["not"]:
 		return  # we get our own version (rules-bot/names.js)
 	if making and not str(msg.get("type", "")) in MAKING_ONLY:
@@ -1337,6 +1487,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			if joined:
 				_leave_game("Your character is no longer in Foundry. Join again to make a new one.")
 				return
+			_end_rejoin()
 			waiting_for_bot = -1.0
 			making = true
 			making_wait = 0.0
@@ -1344,8 +1495,12 @@ func _on_module_message(msg: Dictionary) -> void:
 			char_creator.start_first()
 			_dress_ui()
 		"joined":
-			if joined:
+			if joined and rejoin.is_empty():
 				return  # an answer to a repeated ask: we are in already
+			_end_rejoin()
+			if joined:
+				_back_in(msg)
+				return
 			waiting_for_bot = -1.0
 			making = false
 			char_creator.end_first()
@@ -1538,7 +1693,21 @@ func _on_module_message(msg: Dictionary) -> void:
 		"generate-request":
 			if is_dm:
 				dm.on_message(msg)
+		"back":
+			# The rules bot had lost Foundry and is in again; how things stand comes after this.
+			if joined and rejoin.is_empty():
+				_start_over()
+				roll_prompt.forget(false)
+				last_sent = Vector2.INF  # where we are now
+				if is_dm and not possessing:
+					_send({"type": "unpossess"})
 		"load-scene":
+			if same_scene:
+				same_scene = false
+				if load_state == "" and str(msg.get("name", "")) == str(last_scene[0]) and str(last_scene[0]) == load_name \
+						and str(msg.get("version", "")) == scene_version:
+					start_check = false
+					return  # back after a lost connection, and nothing has changed here
 			# The DM keeps editing their own copy; players load what the DM shows.
 			if making:
 				_fetch_ahead(msg)
@@ -1926,6 +2095,7 @@ func _play_other(o: Dictionary, delta: float) -> void:
 		else:
 			var forward := Vector3(0, 0, -1).rotated(Vector3.UP, node.rotation.y)
 			backwards = forward.dot(dir) < -0.3
+	node.stand_on(view.footing)
 	node.set_motion(ground_speed, backwards, delta)
 
 
@@ -2043,6 +2213,8 @@ func _update_my_body(delta: float) -> void:
 		my_body.set_dead(false, true)
 		my_shadow.set_dead(false, true)
 	cam_lag *= exp(-10.0 * delta)
+	_glide(0.0, delta)  # (we may stand still while the ground is made or changed)
+	my_shadow.stand_on(view.footing)
 	var moved := token.position - my_body_last
 	moved.y = 0.0
 	my_body_last = token.position
@@ -2094,6 +2266,7 @@ func _process(delta: float) -> void:
 		viewed_sent = str(dm.loaded_scene)
 		_send({"type": "scene-view", "scene": viewed_sent})
 	_update_npc_looks(delta)
+	_rejoin_tick(delta)
 	if waiting_for_bot >= 0.0:
 		waiting_for_bot -= delta
 		if waiting_for_bot < 0.0:
@@ -2214,9 +2387,9 @@ func _process(delta: float) -> void:
 		walk += 1.0
 	if Input.is_action_pressed("move_back"):
 		walk -= 1.0
-	if view.scene_loading or load_state != "" or party.waiting or GraveRunner.keys_taken or typing:
+	if view.scene_loading or load_state != "" or party.waiting or GraveRunner.keys_taken or typing or lost_panel.visible:
 		# The scene is still being built: no walking through walls not built yet.
-		# (Or we are on our way into another of our characters.)
+		# (Or we are on our way into another of our characters, or nobody hears where we go.)
 		turn = 0.0
 		strafe = 0.0
 		walk = 0.0
@@ -2245,9 +2418,8 @@ func _process(delta: float) -> void:
 	var gy := token.position.y if view.scene_loading or load_state != "" else _follow_ground(Vector2(token.position.x, token.position.z), token.position.y, delta)
 	if along or gy != token.position.y or turn != 0.0 or walk != 0.0 or strafe != 0.0:
 		var up := gy - token.position.y
-		if up > MOVE_SPEED * delta * 1.5 + 0.01 and up < 1.0:
-			cam_lag -= up  # a step, not a slope: the view glides up
 		token.position.y = gy
+		_glide(up if up > 0.0 else maxf(up, -MOVE_SPEED * delta), delta)
 		_update_camera()
 	_update_move_ring()
 	_update_reach(delta)
@@ -2354,6 +2526,7 @@ func _fetch_scene(msg: Dictionary, again := false) -> void:
 		return
 	if not again:
 		_load_begin(scene_name)
+	scene_version = version
 	load_attempt = _fetch_scene.bind(msg, true)
 	# A newer scene replaces any download still running.
 	if scene_request != null:
@@ -2461,6 +2634,7 @@ func _on_scene_patch(msg: Dictionary) -> void:
 			var at := int(p.get("at", 0))
 			next[k] = list.slice(0, at) + (p["add"] if p.get("add") is Array else []) + list.slice(at + int(p.get("cut", 0)))
 	next["version"] = int(msg["version"])
+	scene_version = str(next["version"])
 	last_scene = [last_scene[0], next]
 	var gen := live_gen
 	live_wait += 1
@@ -3428,6 +3602,7 @@ func _move_enemy(en: Dictionary, delta: float) -> void:
 		node.position.y = g if g >= keep_y else maxf(g, keep_y - FALL_SPEED * delta)
 	else:
 		node.position.y = _follow_ground(at, keep_y, delta)
+	node.stand_on(view.footing)
 	node.set_motion(speed, false, delta)
 
 
@@ -4361,27 +4536,17 @@ func _update_move_ring() -> void:
 	if move_ring == null:
 		if not show:
 			return
-		ring_mesh = TorusMesh.new()
-		ring_mesh.rings = 48
-		ring_mesh.ring_segments = 6
-		move_ring = MeshInstance3D.new()
-		move_ring.mesh = ring_mesh
-		var m := StandardMaterial3D.new()
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.albedo_color = Color(0.95, 0.8, 0.2, 0.8)
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		move_ring.material_override = m
+		move_ring = Reach.make_ground_ring()
 		add_child(move_ring)
 	move_ring.visible = show
 	if not show:
 		_update_turn_label()
 		return
 	# The ring marks how far we can still go; it shrinks as we walk.
-	if absf(ring_mesh.outer_radius - left) > 0.01:
-		ring_mesh.outer_radius = left
-		ring_mesh.inner_radius = maxf(left - 0.06, 0.005)
+	if absf(ring_left - left) > 0.01:
+		ring_left = left
 		_update_turn_label()
-	move_ring.position = token.position + Vector3(0, 0.04, 0)
+	Reach.lay_ground_ring(move_ring, token.position, left, 0.06, Color(0.95, 0.8, 0.2, 0.8))
 
 
 # ---------------- Character sheet ----------------
@@ -4445,10 +4610,10 @@ func _dress_ui() -> void:
 	var on := making or joined and _playing()
 	var t: Theme = hud.skin.theme() if on else null
 	# (A theme doesn't pass through a CanvasLayer, so each of them gets it.)
-	for c in [hud, hud.hotbar.pop, settings._root, sheet.panel, char_creator.panel, loot_window.panel, trade_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel]:
+	for c in [hud, hud.hotbar.pop, settings._root, sheet.panel, char_creator.panel, loot_window.panel, trade_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
 		c.theme = t
 	sheet.panel.add_theme_stylebox_override("panel", hud.skin.box("window"))
-	for w in [char_creator.panel, loot_window.panel, trade_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel]:
+	for w in [char_creator.panel, loot_window.panel, trade_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
 		if not w.has_meta("plain"):
 			w.set_meta("plain", w.get_theme_stylebox("panel"))
 		w.add_theme_stylebox_override("panel", hud.skin.box("window") if t != null else w.get_meta("plain"))
