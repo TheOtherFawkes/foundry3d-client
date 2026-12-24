@@ -44,6 +44,7 @@ Updates never touch that folder. Changes count from the next start of the bot.
       fallen({ actor }) { ... },
       loot({ actor }) { ... },
       testPenalty({ actor, ability, place }) { ... },
+      effects({ actor }) { ... },
       async rest({ actor, length, food, infected }) { ... },
       async omens({ actor }) { ... },
       async broken({ actor }) { ... },
@@ -259,6 +260,26 @@ The dead stay where they fell, and players take what they carry. **loot** (optio
 it is added to the same item the taker has. `changes` are made to the item before it goes over, such as
 `{ "system.equipped": false }`. `money` is a number on the actor (`path`) that goes to the same place on the
 taker; a taker without that place can't take it. Players can trade the same things. Without this rule: every item with a quantity, a weight or a price.
+
+### Status effects
+
+The GM puts Foundry's own status effects (`CONFIG.statusEffects` of the game system) on characters and
+creatures, in the game or in Foundry. The game shows them above everyone who has them, and to a player
+their own with a line of text. By themselves they do nothing. **effects** (optional) is asked once a
+second for whoever has any, and must answer at once (no `await`):
+
+    { move: 0.5, notes: { prone: "Half as fast, worse in a fight" } }
+
+`move`: how much of their usual way they can walk (1 = all, 0 = can't walk); it counts for players' walking, for
+the distance in a turn, and for creatures that move by themselves; the GM's orders outside a fight go on as usual. `notes`: status id: the line the player reads.
+Everything else is up to `attack`, `flow`, `use` and `testPenalty`, which find them in
+`actor.statuses` (a Set of ids): refuse an attack by throwing an Error, or change a difficulty.
+
+For Mörk Borg `data/effects.json` says it, by status id; all of it is optional, and an effect that isn't
+there only shows: `act: false` = can't attack or use anything, `powers: false` = no powers, `move` as
+above, `attack` and `defend` = by how much DR they are worse at hitting and at being missed (less than 0 =
+better), `text` = the player's line. Mörk Borg's rules know no such effects: the numbers are the game's own
+suggestion. With a file of the GM's own, `{ "prone": { "move": 1 } }` changes just that.
 
 **testPenalty** returns what is added to the difficulty of an ability test in a
 trigger or a macro (0 = nothing).

@@ -11,6 +11,7 @@ extends Node3D
 const FoundryLink := preload("res://foundry_link.gd")
 const DmMode := preload("res://dm_mode.gd")
 const SceneView := preload("res://scene_view.gd")
+const StatusIcons := preload("res://status_icons.gd")
 const Avatar := preload("res://avatar.gd")
 const Pathfind := preload("res://pathfind.gd")
 const Roam := preload("res://roam.gd")
@@ -122,6 +123,8 @@ var enemy_looks := {}          # NPC / enemy id -> {lk, look}: own looks the GM 
 var arts := {}                 # user id or creature id -> its avatar picture in Foundry (for flat characters)
 var look_requests := {}        # enemy ids whose look key we saw but don't have yet
 var look_request_timer := 0.0
+var fx_table = null            # the status effects of the last message "positions", which its entries point into
+var my_pace := 1.0             # what our own do to walking (0 = we can't)
 var look_then := Callable()     # the GM edits a look of a kind's list (looks_window.gd): gets it when saved
 var npc_edit: Array = []       # the GM is dressing these NPCs / enemies in the character editor
 var dm: Node3D                 # DM layer, active when a Gamemaster user logs in
@@ -1202,6 +1205,7 @@ func _setup_player(c: Dictionary, pos: Dictionary, hotbar: String, light) -> voi
 	here_ms = Time.get_ticks_msec()
 	# Until the sheet comes, which says the rest.
 	hud.show_content({"health": {"value": c.get("hp", 0), "max": c.get("maxHp", 0)}})
+	_my_effects({}, null)  # (the next "positions" says them)
 	hud.set_light(light)
 	token_label.text = str(c.get("name", ""))
 	hud.set_name_text(token_label.text)
@@ -1578,7 +1582,7 @@ func _on_module_message(msg: Dictionary) -> void:
 					_send_path(true)
 				death.set_down(msg.get("down"), fresh)
 				_update_camera()
-		"npc-created", "enemy-placed", "char-owners", "behaviours", "cleanup":
+		"npc-created", "enemy-placed", "char-owners", "behaviours", "cleanup", "status-list":
 			if is_dm:
 				dm.on_message(msg)
 		"away-notice":
@@ -1996,6 +2000,7 @@ func _update_others(players: Array, all := true) -> void:
 		var id := str(p.get("userId", ""))
 		if id != "" and _playing() and id == (possess_owner if possessing else link.user_id):
 			view.fx.set_carried("me", token, p.get("lt"))  # our own light, also when it was set in Foundry
+			_my_effects(p, fx_table)
 		if id != "" and id == link.user_id and not possessing:
 			for b in [my_body, my_shadow]:
 				b.keep_action(str(p.get("ac", "")))
@@ -2034,6 +2039,7 @@ func _update_others(players: Array, all := true) -> void:
 		(others[id]["node"] as Avatar).keep_action(str(p.get("ac", "")))
 		others[id]["extra"] = bool(p.get("extra", false))
 		others[id]["name"] = str(p.get("name", ""))
+		others[id]["effects"] = StatusIcons.of(p, fx_table)
 		_label_player(id)
 		view.fx.set_carried("p:" + id, others[id]["node"], plt)
 	for id in others.keys() if all else []:
@@ -2394,12 +2400,12 @@ func _process(delta: float) -> void:
 		remaining = maxf(turn_allowance - turn_used, 0.0) if my_turn and not turn_waiting else 0.0
 	if along:
 		token.rotation.y = wrapf(token.rotation.y + turn * TURN_SPEED * delta, -PI, PI)
-		token.position = view.road.walk(token.position, Vector2(strafe, -walk).limit_length(1.0).rotated(-token.rotation.y), delta, BODY_RADIUS)
+		token.position = view.road.walk(token.position, Vector2(strafe, -walk).limit_length(1.0).rotated(-token.rotation.y) * my_pace, delta, BODY_RADIUS)
 	elif turn != 0.0 or walk != 0.0 or strafe != 0.0:
 		token.rotation.y = wrapf(token.rotation.y + turn * TURN_SPEED * delta, -PI, PI)
 		var forward := Vector3(0, 0, -1).rotated(Vector3.UP, token.rotation.y)
 		var right := Vector3(1, 0, 0).rotated(Vector3.UP, token.rotation.y)
-		var motion := (forward * walk + right * strafe).limit_length(1.0) * MOVE_SPEED * delta
+		var motion := (forward * walk + right * strafe).limit_length(1.0) * MOVE_SPEED * my_pace * delta
 		if motion.length() > remaining:
 			motion = motion.normalized() * remaining
 		if motion != Vector3.ZERO:
@@ -3053,6 +3059,7 @@ func _place_characters(msg: Dictionary) -> void:
 			_update_others([])
 			_update_enemies([])
 		return
+	fx_table = msg.get("fxs")
 	_update_others(msg.get("players", []))
 	var e_list = msg.get("enemies", [])
 	_update_enemies((e_list if e_list is Array else []) + (bodies.get(_scene_here(), {}) as Dictionary).values())
@@ -3281,10 +3288,12 @@ func _update_enemies(list: Array, all := true) -> void:
 		(en["node"] as Avatar).keep_action(str(e.get("ac", "")))
 		(en["node"] as Node3D).scale = Vector3.ONE * Avatar.height_scale(en["height"])
 		en["dead"] = dead
+		en["effects"] = StatusIcons.of(e, fx_table)
 		_label_enemy(en)
 		view.fx.set_carried("e:" + id, en["node"], e.get("lt"))
 		if possessing and id == possess_id:
 			view.fx.set_carried("me", token, e.get("lt"))
+			_my_effects(e, fx_table)
 	for id in enemies.keys() if all else []:
 		if not seen.has(id):
 			if npc_edit.has(id):
@@ -3526,6 +3535,12 @@ func _names_off() -> bool:
 	return is_dm and not possessing and settings != null and not bool(settings.value("show_gm_names"))
 
 
+# The status effects of whoever we play, and how fast they still walk with them.
+func _my_effects(entry: Dictionary, table) -> void:
+	hud.set_effects(StatusIcons.of(entry, table))
+	my_pace = float(entry.get("mv", 1.0))
+
+
 # Its name, for players only once the GM has shown it (Selection, World). Hit points stand
 # above nobody: the GM finds them in Selection.
 func _label_enemy(en: Dictionary) -> void:
@@ -3536,18 +3551,17 @@ func _label_enemy(en: Dictionary) -> void:
 	var said := "" if bool(en.get("unknown", false)) or _names_off() else str(en["name"])
 	label.text = "> %s <" % said if mine else said
 	label.modulate = Color(0.6, 0.6, 0.6) if en["dead"] else Color(1, 0.9, 0.2) if mine else Color(1, 0.75, 0.7)
+	(en["node"] as Avatar).show_effects([] if en["dead"] else en.get("effects", []))
 
 
 # Another player's character. As our target it has its own colour, so nobody hits a friend by mistake.
 func _label_player(id: String) -> void:
 	var label: Label3D = others[id]["node"].label
 	var mine := _playing() and my_targets.has("p:" + id)
-	if _names_off():
-		label.text = ""
-		return
-	label.text = ("> %s <" if mine else "%s") % str(others[id]["name"]) + ("\n(disconnected)" if bool(others[id].get("away", false)) else "") \
+	label.text = "" if _names_off() else ("> %s <" if mine else "%s") % str(others[id]["name"]) + ("\n(disconnected)" if bool(others[id].get("away", false)) else "") \
 			+ ("\n(dead)" if str(others[id].get("down", "")) == "dead" else "\n(down)" if str(others[id].get("down", "")) != "" else "")
 	label.modulate = Color(0.3, 0.9, 1.0) if mine else Color.WHITE
+	(others[id]["node"] as Avatar).show_effects(others[id].get("effects", []))
 
 
 # Enemies glide to where the rules bot says they are, then face their facing.

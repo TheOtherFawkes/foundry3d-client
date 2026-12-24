@@ -1,0 +1,14 @@
+{
+  "stun": { "act": false, "move": 0, "defend": 4, "text": "Can't act or walk, easy to hit" },
+  "paralysis": { "act": false, "move": 0, "defend": 4, "text": "Can't act or walk, easy to hit" },
+  "unconscious": { "act": false, "move": 0, "defend": 4, "text": "Can't act or walk, easy to hit" },
+  "sleep": { "act": false, "move": 0, "defend": 4, "text": "Can't act or walk, easy to hit" },
+  "frozen": { "act": false, "move": 0, "defend": 4, "text": "Can't act or walk, easy to hit" },
+  "restrain": { "move": 0, "defend": 2, "text": "Can't walk, easier to hit" },
+  "prone": { "move": 0.5, "attack": 2, "defend": 2, "text": "Half as fast, worse in a fight" },
+  "blind": { "attack": 2, "defend": 2, "text": "Worse in a fight" },
+  "fear": { "attack": 2, "text": "Worse at attacking" },
+  "poison": { "attack": 2, "text": "Worse at attacking" },
+  "silence": { "powers": false, "text": "Can't use powers" },
+  "invisible": { "attack": -2, "defend": -2, "text": "Better in a fight" }
+}
