@@ -3327,7 +3327,7 @@ func _on_save() -> void:
 	if loaded_scene == "":
 		_on_save_as()
 		return
-	ask_save(func(): _status("Everything is saved (changes save by themselves)."))
+	ask_save(func(): _status("Everything is saved%s (changes save by themselves)." % (", and the players here have it" if loaded_scene == shown_scene else "")))
 
 
 # Sends the scene to the rules bot under name n, in pieces (scene_upload.gd): one
