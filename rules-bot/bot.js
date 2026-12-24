@@ -2238,20 +2238,23 @@ function tradeSide(user) {
   const key = s.enemy ? "" : s.ownerId || user;
   return { user, key, ref: actorRef(s), name: s.character.name, tag: key || s.tokenId, tokenId: s.enemy ? s.tokenId : "", scene: s.scene };
 }
-// The character somebody points at, { userId } or { id }, with whoever plays it.
+// The character somebody points at, { userId } or { id }, with whoever plays it. Nobody: a GM answers for it.
 function tradeWith(from, who) {
   const at = [...possessed].find(([, p]) => (who?.userId ? p.ownerId === String(who.userId) : p.enemy && p.tokenId === String(who?.id || "")));
   if (at) return tradeSide(at[0]);
   const key = String(who?.userId || ""), s = sessions.get(key);
   if (!s) return null;
   if (isHere(key) && !possessed.has(key)) return tradeSide(key);
-  if (!playersOf(key).includes(from)) throw new Error(`Nobody is playing ${s.character.name} right now.`);
-  return { user: "", key, ref: actorRef(s), name: s.character.name, tag: key, tokenId: "", scene: s.scene };
+  const own = playersOf(key).includes(from) || dms.has(from);
+  if (!own && !dms.size) throw new Error(`Nobody is playing ${s.character.name} right now, and there is no GM here to answer for them.`);
+  return { user: "", gm: !own, key, ref: actorRef(s), name: s.character.name, tag: key, tokenId: "", scene: s.scene };
 }
 const trades = Trade.trades({
-  send, foundry, max: MAX_MESSAGE, side: tradeSide, find: tradeWith,
+  send, foundry, max: MAX_MESSAGE, side: tradeSide, find: tradeWith, gms: () => [...dms.keys()],
+  // Still there, and nobody plays it.
+  idle: (s) => sessions.get(s.key)?.scene === s.scene && !(isHere(s.key) && !possessed.has(s.key)) && ![...possessed.values()].some((p) => p.ownerId === s.key),
   // In a fight, on the turn of one of the two.
-  mayTrade: (a, b) => mayAct(a.user) || (b.user !== "" && mayAct(b.user)),
+  mayTrade: (a, b) => mayAct(a.user) || (b.user !== "" && !b.gm && mayAct(b.user)) || (b.gm && turnIn(b.scene)?.player?.userId === b.key),
   // While the other one's messages wait (using up what is just being handed over), and like the bodies one at a time.
   alone(user, work) {
     const before = user ? queues.get(user) || Promise.resolve() : Promise.resolve();

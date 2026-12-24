@@ -373,6 +373,7 @@ func _ready() -> void:
 	trade_window = TradeWindow.new()
 	trade_window.send = _send
 	add_child(trade_window)
+	dm.trade_window = trade_window
 	death = DeathScene.new()
 	death.main = self
 	add_child(death)
@@ -1587,11 +1588,15 @@ func _on_module_message(msg: Dictionary) -> void:
 				if str(msg.get("type", "")) == "body-closed":
 					roll_label.text = str(msg.get("text", ""))
 		"trade", "trade-asked", "trade-closed":
-			if joined and _playing():
+			# (a GM also answers for characters nobody plays)
+			if joined:
 				if msg["type"] != "trade-asked":
 					trade_window.on_message(msg)
 				if str(msg.get("text", "")) != "":
-					roll_label.text = str(msg["text"])
+					if _playing():
+						roll_label.text = str(msg["text"])
+					else:
+						dm._gm_status(str(msg["text"]))
 		"positions":
 			if joined:
 				if load_state != "":
@@ -1955,6 +1960,8 @@ func _on_module_message(msg: Dictionary) -> void:
 				models.on_error()
 				if is_dm and look_editor.is_open():
 					look_editor.set_status(text)
+			if joined and not _playing():
+				trade_window.on_error(text)
 			if joined and _playing():
 				roll_label.text = text
 				sheet.set_status(text)
@@ -2282,7 +2289,7 @@ func _process(delta: float) -> void:
 	var both: bool = loot_window.is_open() and trade_window.is_open()
 	loot_window.win.middle.x = 0.01 if both else 0.5
 	trade_window.win.middle.x = 0.99 if both else 0.5
-	if trade_window.is_open() and (not joined or not _playing() or load_state != "" or death.active()):
+	if trade_window.is_open() and (not joined or not (_playing() or trade_window.trade.has("as")) or load_state != "" or death.active()):
 		trade_window.close()
 	if say_timer > 0.0:
 		say_timer -= delta
@@ -3837,7 +3844,7 @@ func _use_nearby() -> void:
 		trade_window.ask(target_of(_trade_near()))
 
 
-# The player's character within reach that we look at, to trade with, as a target key, or "".
+# The player's character within reach that we look at, played or not, to trade with, as a target key, or "".
 func _trade_near() -> String:
 	if death.active():
 		return ""
@@ -3845,7 +3852,7 @@ func _trade_near() -> String:
 	var best_off := BODY_AIM
 	for id in others:
 		var o: Dictionary = others[id]
-		if str(o.get("down", "")) != "" or bool(o.get("away", false)) or (possessing and id == possess_owner):
+		if str(o.get("down", "")) != "" or (possessing and id == possess_owner):
 			continue
 		var to: Vector3 = (o["node"] as Node3D).position - token.position
 		var off := absf(angle_difference(token.rotation.y, atan2(-to.x, -to.z)))

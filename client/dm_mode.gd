@@ -342,6 +342,7 @@ var turn_label: Label
 var turn_button: Button
 var travel_ui := DmTravel.new()  # World: the road of travel scenes, and the walk along it
 var generator                  # dm_generator.gd: the Map generator panel
+var trade_window               # main's: open when we answer for a character nobody plays
 var mixer: SoundMixer          # sound_mixer.gd: the Music & Ambience panel, and the Scene Mix panel
 var mix_player                 # set by main: plays the music and ambience everybody hears
 var fx_panel                   # dm_fx.gd: the Light & sound panel
@@ -3747,6 +3748,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if not InputActions.is_typing(self) and _file_keys(event):
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("cancel") and not InputActions.is_typing(self) and trade_window != null and trade_window.is_open():
+		trade_window.close()
 		get_viewport().set_input_as_handled()
 		return
 	if pointer.input(event) or (event.is_action_pressed("cancel") and not InputActions.is_typing(self) and pointer.cancel()):
