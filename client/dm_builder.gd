@@ -79,6 +79,7 @@ var picked_last := {}           # the entry clicked last (of things locked toget
 var moving := false
 var move_from := Vector2.ZERO
 var move_snap: Dictionary = {}  # copies of what moves, taken when the drag starts
+var join_snap: Array = []      # the added scenes that move: [entry, as it was]
 var box_from = null             # screen point where a selection box began
 var marks: MeshInstance3D       # outlines of the selection
 var box_marks: MultiMeshInstance3D  # ... of the objects in it: one cube of lines, fitted to each
@@ -1405,7 +1406,25 @@ func _group_of(r: Dictionary) -> int:
 			return int(view.props[r["i"]]["g"])
 		"sticker":
 			return int(view.stickers[r["i"]]["g"])
+		"light", "sound", "ramp", "effect", "zone", "checkpoint":
+			return int(_grouped()[r["t"]][r["i"]].get("g", 0))
 	return 0
+
+
+# Everything that can be in a group: Select type -> its things. The second row only is when it
+# came with an added scene (scene_join.gd).
+func _grouped() -> Dictionary:
+	return {"room": view.rooms, "line": view.lines, "prop": view.props, "sticker": view.stickers,
+			"light": view.lights, "sound": view.sounds, "ramp": view.ramps, "effect": view.effects, "zone": dm.triggers, "checkpoint": dm.checkpoints}
+
+
+# The added scene that group g belongs to, or {}: all of it is picked together.
+func _join_of(g: int) -> Dictionary:
+	for j in dm.joins:
+		for x in j["g"]:
+			if int(x) == g:
+				return j
+	return {}
 
 
 # Adds an item, and everything locked to it.
@@ -1415,18 +1434,33 @@ func _add_sel(r: Dictionary) -> void:
 		if not _has(r):
 			sel.append(r)
 		return
-	for i in view.rooms.size():
-		if int(view.rooms[i]["g"]) == g and not _has({"t": "room", "i": i}):
-			sel.append({"t": "room", "i": i})
-	for i in view.lines.size():
-		if int(view.lines[i]["g"]) == g and not _has({"t": "line", "i": i}):
-			sel.append({"t": "line", "i": i})
-	for id in view.props:
-		if int(view.props[id]["g"]) == g and not _has({"t": "prop", "i": id}):
-			sel.append({"t": "prop", "i": id})
-	for i in view.stickers.size():
-		if int(view.stickers[i]["g"]) == g and not _has({"t": "sticker", "i": i}):
-			sel.append({"t": "sticker", "i": i})
+	add_groups(_join_of(g).get("g", [g]))
+
+
+func add_groups(groups: Array) -> void:
+	var want := {}
+	for g in groups:
+		want[int(g)] = true
+	var have := {}
+	for x in sel:
+		have[_key_of(x)] = true
+	var all := _grouped()
+	for t in all:
+		for i in (all[t].keys() if all[t] is Dictionary else range(all[t].size())):
+			var r := {"t": t, "i": i}
+			if want.has(int(all[t][i].get("g", 0))) and not have.has(_key_of(r)):
+				sel.append(r)
+
+
+# The added scenes that are picked as a whole.
+func _picked_joins() -> Array:
+	if dm.joins.is_empty():
+		return []
+	var groups := {}
+	for r in sel:
+		if not r["t"] in ["edge", "end"]:
+			groups[_group_of(r)] = true
+	return dm.joins.filter(func(j): return j["g"].any(func(g): return groups.has(int(g))))
 
 
 # Only stickers are picked: they slide over the surfaces, turn on them and resize.
@@ -1568,6 +1602,7 @@ func _take_snapshot(only = null) -> void:
 	_validate()
 	var list: Array = sel if only == null else only
 	last_move = []
+	join_snap = _picked_joins().map(func(j): return [j, j.duplicate()]) if only == null else []
 	move_snap = {"walls": {}, "props": {}, "fx": {}, "ramps": {}, "stickers": [], "movers": list.map(_mover),
 			"segs": [], "doors": [], "windows": [], "effects": [], "grounds": [], "marks": []}
 	# Stickers on them go along too; one on an object goes with that object.
@@ -1725,6 +1760,12 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2, lift := 0.0) -> void:
 		if m[0] != "zone":
 			lift = maxf(lift, -float(m[3]))
 	var up := func(y: float) -> float: return maxf(0.0, snappedf(y + lift, 0.01)) if lift != 0.0 else y
+	for x in join_snap:  # its creatures and laid items follow (rules-bot/joins.js)
+		var to: Vector2 = tf.call(Vector2(x[1]["x"], x[1]["z"]))
+		x[0]["x"] = snappedf(to.x, 0.01)
+		x[0]["z"] = snappedf(to.y, 0.01)
+		x[0]["t"] = snappedf(wrapf(float(x[1]["t"]) + turn, -PI, PI), 0.00001)
+		x[0]["y"] = snappedf(float(x[1]["y"]) + lift, 0.01)
 	var changed := false
 	if not move_snap.has("soft"):  # (only when something really moves)
 		move_snap["soft"] = SoftMoves.new(view, move_snap.get("walls", {}).values())
@@ -2568,6 +2609,8 @@ func delete_selection() -> void:
 	_validate()
 	if sel.is_empty():
 		return
+	for j in _picked_joins():
+		dm.joins.erase(j)  # the rules bot takes its creatures away
 	var room_ids: Array = []
 	var line_ids: Array = []
 	var gone := {"light": [], "sound": [], "door": [], "ramp": [], "window": [], "ground": [], "zone": [], "checkpoint": []}
@@ -2645,14 +2688,12 @@ func delete_selection() -> void:
 
 func _next_group() -> int:
 	var g := 0
-	for r in view.rooms:
-		g = maxi(g, int(r["g"]))
-	for l in view.lines:
-		g = maxi(g, int(l["g"]))
-	for o in view.props.values():
-		g = maxi(g, int(o["g"]))
-	for s in view.stickers:
-		g = maxi(g, int(s["g"]))
+	for list in _grouped().values():
+		for o in (list.values() if list is Dictionary else list):
+			g = maxi(g, int(o.get("g", 0)))
+	for j in dm.joins:
+		for x in j["g"]:
+			g = maxi(g, int(x))
 	return g + 1
 
 
@@ -2694,22 +2735,30 @@ func lock_selection() -> void:
 
 
 func unlock_selection() -> void:
-	_set_group(0)
-	dm._status("Unlocked.")
+	_validate()
+	var whole := _picked_joins()
+	if whole.is_empty():
+		_set_group(0)
+		dm._status("Unlocked.")
+		return
+	# An added scene comes apart into what it was made of; its own groups stay.
+	for j in whole:
+		for list in _grouped().values():
+			for o in (list.values() if list is Dictionary else list):
+				if int(o.get("g", 0)) == int(j["l"]):
+					o["g"] = 0
+		j["g"] = []
+	dm._status("Unlocked: its parts can be picked one by one now.")
 
 
 func _set_group(g: int) -> void:
 	_validate()
+	for j in _picked_joins():
+		j["g"] = []
 	for r in sel:
-		match r["t"]:
-			"room", "edge":
-				view.rooms[r["i"]]["g"] = g
-			"line", "end":
-				view.lines[r["i"]]["g"] = g
-			"prop":
-				view.props[r["i"]]["g"] = g
-			"sticker":
-				view.stickers[r["i"]]["g"] = g
+		var t: String = {"edge": "room", "end": "line"}.get(r["t"], r["t"])
+		if t in ["room", "line", "prop", "sticker"] or (t in ["light", "sound", "ramp", "effect", "zone", "checkpoint"] and _group_of(r) > 0):
+			_grouped()[t][r["i"]]["g"] = g
 
 
 # Several walls picked: Selection's shared settings show the first one's values.
