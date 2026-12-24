@@ -3,8 +3,10 @@
 //   node tools/check_creature_looks.js        (LOG=1: what it says, SHOTS=<folder>: pictures, in a window)
 const { wait, check, until, clone, Doc, Actor, relay, newWorld, files, server, startBot, startGame, problems } = require("./stand_in");
 
+const PICTURE = require("path").join(__dirname, "..", "client", "runner", "runner.png");
 const hall = JSON.stringify({ format: 1, rooms: [{ p: [[-9, -7], [9, -7], [9, 7], [-9, 7]], h: 2.5 }], spawn: [3, 2, 0] });
 for (const f of ["hall.json", "worlds/w/foundry3d-scenes/hall.json"]) files.set(f, Buffer.from(hall));
+files.set("foundry3d-pictures/gm/b.png", require("fs").readFileSync(PICTURE));
 if (!process.env.LOG) console.warn = console.error = () => {};
 (async () => {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -72,6 +74,15 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check((await gm.see(`${E}.height_slider.value`)) === 80, "opened again: the same height");
   await gm.press("Cancel");
 
+  // The kind turned: also one that is only a model.
+  const kind = (stand) => bot.message({ from: "gm", to: "bot", type: "looks-change", who: { id: d.id }, change: { op: "stand", stand } });
+  const face = `m.enemies["${d.id}"]["node"].model.rotation.y`;
+  const f0 = await gm.see(face);
+  kind({ turn: 90, lift: 1 });
+  await until(() => gm.see(`absf(absf(angle_difference(${face}, ${f0})) - PI / 2) < 0.01 and m.enemies["${d.id}"]["node"].model.position.y > 0.9`), "the whole kind turned and lifted: a plain model too");
+  kind({ turn: 0, lift: 0 });
+  await until(() => gm.see(`absf(angle_difference(${face}, ${f0})) < 0.01`), "... and back");
+
   // Several: only what was changed.
   await dress(b, c, d);
   await gm.ask({ do: `${E}.size_slider.value = 2.0` });
@@ -114,6 +125,49 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await gm.press("Cancel");
   await until(() => gm.see(`${W}.visible and m.preview == null`), "Cancel leads back too");
   check(list()[0].look.width === 1.2, "... and changes nothing");
+
+  // The whole kind: height and turn.
+  const S = `${W}._stand`;
+  const now = (t, k) => gm.see(`m.enemies["${t.id}"]["node"].model.${k}`);
+  const [e0, p0] = [JSON.stringify(list()), await now(a, "position.y")];
+  await gm.ask({ do: `${S}["height"].value = 40; ${S}["lift"].value = 1.0; ${S}["tip"].value = 90` });
+  await until(() => JSON.parse(goblin.getFlag("foundry3d", "stand") || "{}").tip === 90, "height and stand of the whole kind");
+  check(JSON.stringify(list()) === e0, "... its list stays as it is");
+  await until(() => gm.see(`int(m.enemies["${a.id}"]["height"]) == 40 and int(m.enemies["${t.id}"]["height"]) == 30`), "those placed follow, but for one with its own height");
+  await wait(300);
+  check((await now(a, "tip")) > 1.5 && (await now(a, "position.y")) > p0 + 0.9, "its picture is tipped and in the air");
+  await gm.shot("stand");
+  check((await gm.see(`${W}._cells.values()[0]["height"].value`)) === 30, "the look in the list keeps its own height");
+  await gm.ask({ do: `${W}._cells.values()[0]["height"].value = 40` });
+  await until(() => list()[0].look.height === 50, "set to the kind's: it follows");
+  check((await gm.see(`${W}._cells.values()[0]["height"].value`)) === 40, "... and shows it");
+  await gm.ask({ do: `${W}.hide()` });
+  await gm.ask({ do: "m.dm.cam_pitch = 0.3; m.dm.zoom = 9.0" });
+  await wait(300);
+  await gm.shot("tipped");
+  await dress(a);
+  check((await gm.see(`${E}.height_slider.value`)) === 40 && (await gm.see(`${E}.fit_boxes["tip"].value`)) === 90, "the character editor shows the kind's numbers");
+  await gm.ask({ do: `${E}.fit_boxes["tip"].value = 0` });
+  await wait(400);
+  check(Math.abs(await now(a, "tip")) < 0.01, "changed there");
+  await gm.ask({ do: `${E}._use_object("chest")` });
+  check((await gm.see(`${E}.look["tip"] == 90 and ${E}.look["lift"] == 1`)), "another kind of look keeps what is its kind's");
+  check((await gm.see(`${E}.without_kind(${E}.look).has("tip")`)) === false, "... which isn't remembered for that object");
+  await gm.press("Cancel");
+  await wait(200);
+  check((await now(a, "tip")) > 1.5, "cancelled: as before");
+  await dress(a);
+  await gm.ask({ do: `${E}.fit_boxes["tip"].value = 0` });
+  await gm.press("Save");
+  await until(() => (a.flags.foundry3d.own || []).join() === "tip" && !own(a).lift, "saved: only that is its own");
+  await wait(1500);
+  check(Math.abs(await now(a, "tip")) < 0.01 && (await now(a, "position.y")) > p0 + 0.9 && (await now(b, "tip")) > 1.5, "on the map too, the others stay");
+  await pick(b);
+  await gm.ask({ do: "m.dm.creature_buttons['looks'].pressed.emit()" });
+  await until(() => gm.see(`${W}.visible and ${S}["height"].value == 40`), "opened again: the kind's numbers");
+  await gm.ask({ do: `${S}["height"].value = 50; ${S}["lift"].value = 0; ${S}["tip"].value = 0` });
+  await until(() => goblin.getFlag("foundry3d", "stand") === "{}", "back to normal");
+  await wait(300);
   await gm.ask({ do: `${W}.hide()` });
 
   // Duplicate keeps the height.

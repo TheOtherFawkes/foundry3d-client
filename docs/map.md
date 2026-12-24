@@ -72,7 +72,7 @@ there. "Target" notes below say where a job moves a part.
 - `client/graves.gd`: the gravestones of the players' dead characters near the spawn point, their names and the line one reads up close. Who is dead comes from the bot (message `graves`); the places are worked out here. The GM's switch: World window in Play mode (`dm_builder.gd _grave_controls`).
 - `client/clean_up.gd`: the GM's Clean up window (World, Play mode): old characters, gravestones and bodies. The bot's side is `rules-bot/cleanup.js`.
 - `client/macro_editor.gd`: the macro editor (M).
-- `client/reach.gd`: the "3.2 squares. Too far" line (player: under the crosshair; GM: at the mouse while aiming) and the ring for how far an ability reaches (GM, only while aiming).
+- `client/reach.gd`: the "3.2 squares. Too far" line (player: under the crosshair; GM: at the mouse while aiming) the player's ring for how far the weapon in hand reaches (Settings > Interface: on or off, thickness, colour), and the ring for how far an ability reaches (GM, only while aiming).
 - `client/roll_prompt.gd`: the roll window (a roll the player is asked for, choices on R F G H J K), the "Waiting for ..." lines with the GM's Roll for them, Hide roll and Call off buttons, and new rolls with their dice for a moment.
 - `client/roll_log.gd`: the dice log and the chat: keeps every roll and line this user may see, draws one (`row`, `Die`), is the player's window (T), and the list (`View`) in it and in the GM's windows.
 - `client/handouts.gd`: what the GM has shown: the player's window (N) and the page itself, for the GM too. `client/dm_handouts.gd`: the GM's Handouts window (the list, Show, Take back, New). The bot's side is `rules-bot/journal.js`. `node tools/check_handouts.js` checks all of it.

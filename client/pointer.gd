@@ -2,7 +2,7 @@ extends CanvasLayer
 # Pings and the measuring tool, for the GM and players (a child of main.gd).
 #
 # Ping: a spot everybody who sees this scene is shown, with a name in that user's Foundry
-# colour, through walls too; an arrow at the edge of the screen while it is out of view.
+# colour ("Ann (Mike)": the character and its player; GM; or whom the GM is playing), through walls too; an arrow at the edge of the screen while it is out of view.
 # As in Foundry and Roll20 the GM holds the left button still (Play mode, Select); players
 # press the middle button; {ping} does it everywhere. The bot passes it on ("ping").
 #
@@ -58,8 +58,11 @@ func ping(screen: Vector2) -> void:
 
 # Someone's ping (main.gd has checked that it is in the scene on this screen).
 func _add(msg: Dictionary) -> void:
+	var who := str(msg.get("name", ""))
+	if str(msg.get("player", "")) != "":
+		who += " (%s)" % msg["player"]
 	_pings.append({"at": Vector3(float(msg.get("x", 0.0)), float(msg.get("y", 0.0)), float(msg.get("z", 0.0))),
-		"name": str(msg.get("name", "")), "color": Color.from_string(str(msg.get("color", "")), Color(1.0, 0.75, 0.2)), "t": 0.0})
+		"name": who, "color": Color.from_string(str(msg.get("color", "")), Color(1.0, 0.75, 0.2)), "t": 0.0})
 
 
 # ---------------- Measuring ----------------

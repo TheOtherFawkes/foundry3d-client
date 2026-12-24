@@ -61,6 +61,7 @@ var smoothed_speed := 0.0      # smoothed so one late path sample doesn't flicke
 var current := ""
 var acting := false            # a one-off animation (attack, hit, block) is playing
 var dead := false
+var stand := {}                # turn, tip and lift of its kind, where it has none of its own (set_stand)
 var last_look = null           # the look shown (null = a fixed model, not a look)
 var view_mode := 0             # 0 = seen by all; 1 = our own body (no head, no shadow); 2 = its shadow only (main.gd)
 var last_act := ""             # what the last play_action was
@@ -106,12 +107,36 @@ func setup_look(look: Dictionary, text: String) -> void:
 	apply_look(look if not look.is_empty() else default_look(text))
 
 
+# How its kind stands (rules-bot/looks.js), where it has nothing of its own.
+func set_stand(s: Dictionary) -> void:
+	if s == stand:
+		return
+	stand = s
+	if last_look is Dictionary:
+		apply_look(last_look)
+	elif has_meta("model_path"):
+		use_fixed_model(str(get_meta("model_path")))
+
+
+# Turned and tipped over (degrees), standing on the ground or that far above it (squares).
+func _stand_up(m: Node3D, turn: float, tip: float, lift: float) -> void:
+	if m is Flat:
+		m.basis = Basis(Vector3.UP, PI) * Basis.from_scale(m.scale)
+		m.tip = deg_to_rad(tip)
+	else:
+		m.basis = Basis(Vector3.UP, PI + deg_to_rad(turn)) * Basis(Vector3.RIGHT, deg_to_rad(tip)) * Basis.from_scale(m.scale)
+		if tip != 0.0:
+			m.position.y -= (m.transform * _model_box(m)).position.y  # its lowest point on the ground again
+	m.position.y += lift
+
+
 # Swaps the model for a new look, keeping what it was doing.
 func apply_look(look: Dictionary) -> void:
 	last_look = look
 	if not is_in_group("avatars"):
 		add_to_group("avatars")
 	var clean := Parts.clean(look)
+	clean.merge(stand, true)
 	head_size = float((clean["shape"] as Dictionary).get("head", 1.0))
 	var m := Parts.build(clean)
 	if m == null:
@@ -122,10 +147,7 @@ func apply_look(look: Dictionary) -> void:
 	m.scale = Vector3(w, 1.0, w) * MODEL_SCALE * float(clean["size"]) * height_scale(clean["height"])
 	Parts.apply_shape(m, clean["shape"])
 	m.position.y = Parts.leg_lift(m, clean["shape"]) * m.scale.y
-	m.basis = Basis(Vector3.UP, PI + deg_to_rad(clean["turn"])) * Basis(Vector3.RIGHT, deg_to_rad(clean["tip"])) * Basis.from_scale(m.scale)
-	if clean["tip"] != 0.0:
-		m.position.y -= (m.transform * _model_box(m)).position.y  # its lowest point on the ground again
-	m.position.y += clean["lift"]
+	_stand_up(m, clean["turn"], clean["tip"], clean["lift"])
 	moves.gait = clean["walk"]
 	_use_model(m, clean.has("whole"))
 	if label != null:
@@ -339,22 +361,23 @@ func use_fixed_model(model_path: String) -> void:
 		# Its picture comes from the rules bot like a look (foundry.js lookText).
 		var f := Flat.build("")
 		f.scale = Vector3.ONE * MODEL_SCALE
+		_stand_up(f, 0.0, stand.get("tip", 0.0), stand.get("lift", 0.0))
 		_use_model(f)
 		return
 	var packed = load(model_path)
 	if packed is PackedScene:
 		var m: Node3D = packed.instantiate()
 		m.scale = Vector3.ONE * MODEL_SCALE
-		m.rotation.y = PI   # the models face +Z; our "forward" is -Z
 		_trim_hands(m, model_path.get_file().get_basename())
 		m.set_meta("eye_key", "part:" + Parts.canonical(model_path.get_file().get_basename() + "/head"))
+		_stand_up(m, stand.get("turn", 0.0), stand.get("tip", 0.0), stand.get("lift", 0.0))  # the models face +Z; our "forward" is -Z
 		_use_model(m)
 	else:
 		# Not imported yet (open the project in the Godot editor once): plain cylinder.
 		push_warning("Couldn't load model " + model_path)
 		_fallback()
 	if label != null:
-		label.position.y = 1.25
+		label.position.y = 1.25 + float(stand.get("lift", 0.0))
 
 
 func _use_model(m: Node3D, as_whole := false) -> void:
@@ -363,7 +386,6 @@ func _use_model(m: Node3D, as_whole := false) -> void:
 	acting = false
 	forced = as_whole
 	if m is Flat:
-		m.rotation.y = PI
 		m.moves = moves
 	var players := m.find_children("*", "AnimationPlayer", true, false)
 	if not players.is_empty():

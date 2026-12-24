@@ -140,7 +140,7 @@ func build_creature_tool(box: VBoxContainer) -> void:
 	_random.toggled.connect(func(_on): _show_look())
 	looks_row.add_child(_random)
 	_looks_button = _button(looks_row, "Its looks...", func(): open_looks.call(_looks_who(), str(_picks["enemies"]["name"])))
-	_looks_button.tooltip_text = "Any number of looks for this kind of creature: models, objects and pictures, and how often each comes up. Scripts (SPAWN) draw from it too."
+	_looks_button.tooltip_text = "How tall this kind is and how it stands, and any number of looks for it: models, objects and pictures, and how often each comes up. Scripts (SPAWN) draw from it too."
 	_kind = LookKind.new()
 	box.add_child(_kind)
 	_model = OptionButton.new()
