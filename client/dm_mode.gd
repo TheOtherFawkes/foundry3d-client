@@ -72,6 +72,7 @@ const TriggerReset := preload("res://trigger_reset.gd")
 const LooksWindow := preload("res://looks_window.gd")
 const CleanUp := preload("res://clean_up.gd")
 const StatusWindow := preload("res://status_window.gd")
+const TurnRules := preload("res://turn_rules.gd")
 const DmSplash := preload("res://dm_splash.gd")
 const AssetUpload := preload("res://asset_upload.gd")
 const SceneUpload := preload("res://scene_upload.gd")
@@ -729,6 +730,9 @@ func on_message(msg: Dictionary) -> void:
 			if notes is Array and not notes.is_empty():
 				_gm_status(" ".join(PackedStringArray(notes)))  # where the DM is looking
 				roll_log.note(" ".join(PackedStringArray(notes)))
+		"turn-rules":
+			if turn_rules != null:
+				turn_rules.on_message(msg)
 		"enemy-sheet":
 			var sh = msg.get("sheet")
 			if sh is Dictionary:
@@ -899,6 +903,7 @@ func _build_ui() -> void:
 	rule_buttons["partyInitiative"] = _button(rules_row, "Initiative: party d6", func():
 		send.call({"type": "initiative-mode", "mode": "party" if initiative == "individual" else "individual"}))
 	rule_buttons["partyInitiative"].tooltip_text = "Click to switch. Party d6: one roll each round for which side starts it; the first player to press the button makes it. Individual d20: every player rolls d20 + Agility for their own character once, when the fight starts. Counts from the next fight on."
+	_button(rules_row, "Turn rules...", open_turn_rules).tooltip_text = "How far everybody walks in a turn, and how many attacks and actions they have: everywhere, in this scene, or only in this fight. For one creature or character: Selection > Stats and items..."
 	rule_buttons["misery"] = _button(rules_row, "Misery check", func(): send.call({"type": "misery"}))
 	rule_buttons["misery"].tooltip_text = "Foundry's daily misery roll, kept on the world's misery tracker (its die is set there)."
 	box.add_child(HSeparator.new())
@@ -4445,6 +4450,15 @@ func _open_looks(who: Dictionary, name: String) -> void:
 	looks_window.open(who, name, str(enemies[who["id"]].get("kind", "")) if enemies.has(who.get("id")) else str(who.get("type", "")))
 
 
+# Combat > Turn rules...
+func open_turn_rules() -> void:
+	if turn_rules == null:
+		turn_rules = TurnRules.new()
+		turn_rules.send = func(m): _send_here(m)
+		add_child(turn_rules)
+	turn_rules.open()
+
+
 # Selection > Status effects...
 func open_status() -> void:
 	if status_window == null:
@@ -4537,6 +4551,7 @@ var act_menu: MenuButton
 var looks_window: LooksWindow   # "Looks of its kind..."
 var splash: DmSplash           # "Log-in picture..."
 var status_window: StatusWindow # "Status effects..."
+var turn_rules: TurnRules       # "Turn rules..."
 var effects_label: Label
 var clean_up: CleanUp          # "Clean up..."
 var give_menu: MenuButton

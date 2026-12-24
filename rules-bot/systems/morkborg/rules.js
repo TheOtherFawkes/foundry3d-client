@@ -102,6 +102,15 @@ module.exports = (data) => {
     });
   }
 
+  // The hands a character can strike with.
+  const isTwoHanded = (weapon) => Number(weapon.system?.handed) === 2;
+  function handsOf(actor) {
+    const all = data.turn?.hands ?? 2;
+    if (!actor) return all;
+    const held = heldBy(actor, "weapon");
+    return held && isTwoHanded(held) ? 1 : Math.max(1, all - (heldBy(actor, "shield") ? 1 : 0));
+  }
+
   const omensOf = (actor) => (isCharacter(actor) ? Number(actor.system?.omens?.value ?? 0) : 0);
   // How far a weapon ("melee" / "ranged") or an ability ("ability") reaches, from data/ranges.json:
   // the item's own flag foundry3d.range, else its name under byName, else its kind. null = no limit.
@@ -500,12 +509,14 @@ module.exports = (data) => {
         if (item && left > 0) await item.update({ "system.quantity": left });
         else if (item) await item.delete();
         x.say("attacker", left > 0 ? `${left} left` : "None left", true);
+        x.out.worked = true;
         return s.dice.length ? "effectAsk" : "end";
       }
       if (s.power) {
         await attacker.update({ "system.powerUses.value": Number(attacker.system.powerUses.value) - 1 });
         return "powerRoll";
       }
+      x.out.worked = true;
       if (item?.system?.rollMacro) {
         const m = await load("actor/feats.js");
         const r = await alone(() => card(attacker, () => m.useFeat(attacker, item.id), ""));
@@ -532,6 +543,7 @@ module.exports = (data) => {
       await post(attacker, `${t("MB.WieldAPower")}: ${s.name}`, `${p.title} ${t("MB.Vs")} ${t("MB.DR")} ${p.dr}`, roll, [word],
         { drModifiers: p.cards, log: { dr: p.dr, good: ok } });
       if (crit) await drawPower(x, "Crit");
+      x.out.worked = ok;
       return ok ? "effectAsk" : "powerFailed";
     },
     async powerFailed(x, c) {
@@ -545,6 +557,7 @@ module.exports = (data) => {
         s.easier.power = (s.easier.power || 0) + 1;
         if (s.powerTotal >= powerTest(x).dr) {
           x.say("attacker", `${s.powerTotal} against DR ${powerTest(x).dr}. ${t("MB.Success")}`, true);
+          x.out.worked = true;
           return "effectAsk";
         }
       } else if (c === "omen:calm") {
@@ -754,7 +767,30 @@ module.exports = (data) => {
     // What Foundry's status effects do (README, "Status effects"): data/effects.json.
     effects({ actor }) {
       const list = statusesOf(actor);
-      return { move: list.reduce((n, e) => Math.min(n, Number(e.move ?? 1)), 1), notes: Object.fromEntries(list.filter((e) => e.text).map((e) => [e.id, e.text])) };
+      return { move: list.reduce((n, e) => Math.min(n, Number(e.move ?? 1)), 1), turn: list.filter((e) => e.turn).map((e) => e.turn), notes: Object.fromEntries(list.filter((e) => e.text).map((e) => [e.id, e.text])) };
+    },
+
+    // What they have in a turn (README, "Turns"): data/turn.json. A character attacks once with each hand:
+    // a shield takes one, a two-handed weapon both.
+    turn({ actor, kind }) {
+      const d = data.turn || {};
+      const mine = actor ? isCharacter(actor) : kind === "character";
+      const hands = d.attacks?.character === undefined && mine;
+      const changes = Object.entries(d.byName || {}).filter(([n]) => actor?.items.contents.some((i) => i.system?.equipped !== false && i.name.toLowerCase() === n.toLowerCase())).map(([, c]) => c);
+      return { move: d.move, changes, counts: [
+        { id: "attacks", name: "Attacks", n: hands ? handsOf(actor) : d.attacks?.[mine ? "character" : "creature"], ...(hands ? { text: d.handsText } : {}), hint: "With weapons, bare hands or a creature's own attacks." },
+        { id: "actions", name: "Actions", n: d.actions?.[mine ? "character" : "creature"] ?? null, hint: "Using powers, feats, items and specials." },
+      ] };
+    },
+    // What it takes of that. Each hand strikes once; more attacks than hands can be made with any of them.
+    cost({ actor, what, itemId, used, counts }) {
+      if (what !== "attack") return { actions: 1 };
+      const { n, base } = counts.attacks;
+      if (!isCharacter(actor) || n === null || data.turn?.attacks?.character !== undefined) return { attacks: 1 };
+      const w = itemId ? actor.items.get(itemId) : null;
+      const times = used.filter((u) => u.what === "attack" && u.itemId === (itemId || "")).length;
+      if (w && counts.attacks.left > 0 && times > Math.max(0, n - base)) throw new Error(`${w.name} has struck already this turn. Your other hand can still attack.`);
+      return { attacks: w && isTwoHanded(w) ? Math.max(1, Math.min(base, n)) : 1 };
     },
 
     // How far a weapon reaches ("" = bare hands or a creature's own attack).
