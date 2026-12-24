@@ -2,7 +2,8 @@ extends RefCounted
 # Soft edges for the GM (soft_edges.gd draws them), and the mask:
 # - the Smooth edges tool: click or drag where two textures or surfaces meet; the right button
 #   makes those edges hard again;
-# - "Soft edges" in Floor and Surfaces: what is laid or painted fades in at once. Off by default.
+# - "Soft edges" in Floor and Surfaces, Room, Walls, Roof and Stairs: what is laid, painted or
+#   built has soft edges at once. Off by default.
 # - rules(): what a tool may change (paint_mask.gd) and how soft its edges are, while it works.
 
 const Areas := preload("res://areas.gd")
@@ -11,10 +12,12 @@ const Regions := preload("res://regions.gd")
 const Models := preload("res://models.gd")
 const SoftEdges := preload("res://soft_edges.gd")
 const PaintMask := preload("res://paint_mask.gd")
+const SoftMoves := preload("res://soft_moves.gd")
 # Which edges Smooth edges works on: [name, kind (soft_joins.gd; "" = two textures side by side)].
 const EDGES := [["All edges", "all"], ["Between two textures", ""], ["Floor to outside ground", "floor"], ["Walls to floor", "foot"],
-		["Wall corners", "corner"], ["Walls to roof", "roof"], ["Around objects", "prop"]]
+		["Wall corners", "corner"], ["Walls to roof, inside", "roof"], ["Walls to roof, outside", "eave"], ["Around stairs", "stairs"], ["Around objects", "prop"]]
 const TOOLS := ["floor", "paint", "smooth"]   # the tools with a mask
+const DRAWS := ["room", "walls", "roof", "stairs"]  # those that build with soft edges
 
 var dm                         # dm_mode.gd
 var view
@@ -48,7 +51,7 @@ func build_tool(part: Node) -> void:
 	edge_list.focus_mode = Control.FOCUS_NONE
 	for e in EDGES:
 		edge_list.add_item(e[0])
-	edge_list.tooltip_text = "Which edges a click smooths, or makes sharp with the right button.\nWalls to roof: seen from inside.\nAround objects: the ground climbs up a little on the object you click."
+	edge_list.tooltip_text = "Which edges a click smooths, or makes sharp with the right button.\nWalls to roof: the ceiling seen from inside, or the roof's rim from outside.\nAround stairs, Around objects: what they stand on climbs up a little on the ones you click."
 	row.add_child(edge_list)
 
 
@@ -57,7 +60,8 @@ func build_width(row: Node) -> void:
 	soft_check = CheckBox.new()
 	soft_check.text = "Soft edges"
 	soft_check.focus_mode = Control.FOCUS_NONE
-	soft_check.tooltip_text = "On: what you lay or paint fades into the textures beside it, with a ragged edge.\nOff: its edges are sharp. Smooth edges changes them later."
+	soft_check.tooltip_text = "On: what you lay, paint or build fades into the textures beside it, with a ragged edge.\nOff: its edges are sharp. Smooth edges changes them later."
+	soft_check.toggled.connect(func(_on): show_parts(dm.tool))
 	row.add_child(soft_check)
 	dm._label(row, "Width (m)")
 	width = dm.builder._spin(row, 0.01, 6.0, 0.25, 1.0)
@@ -73,8 +77,11 @@ func build_mask(part: Node) -> void:
 func show_parts(tool: String) -> void:
 	if mask == null:
 		return  # still being built
-	width_row.visible = tool in TOOLS
+	width_row.visible = tool in TOOLS or tool in DRAWS
 	soft_check.visible = tool != "smooth"
+	for k in width_row.get_children():
+		if k != soft_check:
+			k.visible = not tool in DRAWS or soft_check.button_pressed  # (Stairs have another width as well)
 	mask.visible = tool in TOOLS
 	if not mask.visible:
 		mask.stop_picking()
@@ -135,6 +142,11 @@ func click(screen: Vector2, hard: bool) -> void:
 	var w := 0.0 if hard else wide()
 	if reach == 2:
 		_all(w)
+		return
+	var flight := stairs_at(screen)
+	if flight >= 0:
+		dm.ground_tools.lift()
+		view.set_ramp_soft(flight, w)
 		return
 	var target: Dictionary = dm._paint_target(screen, on)
 	match str(target.get("kind", "")):
@@ -209,14 +221,67 @@ func _all(w: float) -> void:
 		var r := (box as Rect2).grow(SoftEdges.reach(w) + 1.0)
 		var area := [view.Regions.piece(Rooms.rect(r.position, r.end))]
 		for y in levels:
-			view.ground.smooth(area, w, y, EDGES.slice(1, -1).map(func(e): return e[1]).filter(edges))
+			view.ground.smooth(area, w, y, EDGES.slice(1, -2).map(func(e): return e[1]).filter(edges))
 		view.soft_changed(r)
 	if edges(""):
 		set_joints(view.soft_fx.find_joints(), w)
+	if edges("stairs"):
+		for i in view.ramps.size():
+			view.set_ramp_soft(i, w)
 	if edges("prop"):
 		for id in view.props:
 			view.set_prop_soft(id, w)
 	dm._status("%s in the whole scene: %s." % [EDGES[edge_list.selected][0], "soft" if w > 0.0 else "sharp"])
+
+
+# The stairs under the mouse, if the tool is for them; -1 = none.
+func stairs_at(screen: Vector2) -> int:
+	if view.ramps.is_empty() or not edges("stairs"):
+		return -1
+	var hit: Dictionary = view.surface_hit(dm.camera.project_ray_origin(screen), dm.camera.project_ray_normal(screen))
+	return -1 if hit.is_empty() else int((hit["node"] as Node).get_meta("ramp", -1))
+
+
+# ---------------- Soft edges while building ----------------
+# Something was just built: with Soft edges on, its edges are soft at once.
+
+func room_drawn(room: Dictionary) -> void:
+	if not soft_check.button_pressed:
+		return
+	var on := [Regions.piece(room["pts"])]
+	var y: float = room["y"]
+	_along(on, y, ["floor", "foot", "corner"] + (["roof", "eave"] if room["roof"] else []))
+	view.soft_fx.put(Regions.common(SoftEdges.rim(on, wide()), on), y, wide())
+
+
+func roof_laid(on: Array, y: float) -> void:
+	if soft_check.button_pressed:
+		_along(on, y, ["roof", "eave"])
+
+
+# The walls along the outline of an area.
+func _along(on: Array, y: float, kinds: Array) -> void:
+	var far: float = SoftMoves.BESIDE
+	_put(Regions.less(Regions.grown(on, far), Regions.grown(on, -far)), y, kinds)
+
+
+func wall_drawn(line: Dictionary) -> void:
+	if soft_check.button_pressed:
+		var far: float = SoftMoves.BESIDE
+		_put([SoftMoves._strip(line["a"], line["b"], -far, far, far)], line["y"], ["foot", "corner", "roof"])
+
+
+func stairs_drawn() -> void:
+	if soft_check.button_pressed:
+		view.ramps[-1]["se"] = wide()
+
+
+func _put(area: Array, y: float, kinds: Array) -> void:
+	for k in kinds:
+		view.soft_fx.put(area, y, wide(), {}, k)
+		if y > SoftEdges.SAME and k in ["foot", "floor"] and view._on_terrain(y):
+			view.soft_fx.put(area, 0.0, wide(), {}, k)
+	view.soft_changed(Regions.box(area).grow(0.5))
 
 
 func _mask() -> Dictionary:
@@ -261,7 +326,7 @@ func painted(walls: bool, spec: Dictionary, area = null, y := 0.0) -> void:
 	var w: float = view.paint_soft
 	if w < 0.0 or (w == 0.0 and view.soft.is_empty()):
 		return
-	var kinds := ["foot", "corner", "roof"] if walls else ["floor", "foot", "roof"]
+	var kinds := ["foot", "corner", "roof", "eave"] if walls else ["floor", "foot", "roof", "eave"]
 	var of: Dictionary = view.ground.mask_for(spec) if w > 0.0 else {}
 	var levels := {snappedf(y, 0.01): true}
 	if area == null:

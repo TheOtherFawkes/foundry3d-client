@@ -1126,6 +1126,8 @@ func press(tool: String, p: Vector3, right: bool) -> void:
 				view.rooms[ri]["roof"] = not view.rooms[ri]["roof"]
 				if view.rooms[ri]["r"].is_empty() and view.rooms[ri]["roof"]:
 					view.rooms[ri]["r"] = dm._new_spec("wall")
+				if view.rooms[ri]["roof"]:
+					dm.smoother.roof_laid([view.Regions.piece(view.rooms[ri]["pts"])], view.rooms[ri]["y"])
 				view.rebuild_rooms()
 				dm._status("Roof " + ("on." if view.rooms[ri]["roof"] else "off."))
 				return
@@ -1160,6 +1162,7 @@ func release(tool: String, p: Vector3) -> void:
 	if tool == "walls" and line_from != null:
 		var to: Vector2 = _snap(p)
 		if view.add_line(line_from, to, height_spin.value, dm._new_spec("wall"), new_walls.bump(), _style(), new_walls.kit_texture("kf"), new_walls.kit_texture("kb")):
+			dm.smoother.wall_drawn(view.lines[-1])
 			dm._status("Wall added.")
 		line_from = null
 		outline.visible = false
@@ -1172,6 +1175,7 @@ func release(tool: String, p: Vector3) -> void:
 		var lv := view.edit_level
 		if view.add_ramp(ramp_from, to, ramp_width.value, lv, clampf(lv + ramp_climb.value, 0.0, SceneView.MAX_LEVEL),
 				["stairs", "spiral", "ramp"][clampi(ramp_kind.selected, 0, 2)], dm._new_spec("floor"), true, ramp_body.selected == 0):
+			dm.smoother.stairs_drawn()
 			dm._status("%s added." % ramp_kind.get_item_text(ramp_kind.selected))
 		ramp_from = null
 		outline.visible = false
@@ -1226,6 +1230,7 @@ func _finish(pts: PackedVector2Array) -> void:
 			new_walls.kit_texture("kf"), new_walls.kit_texture("kb")):
 		dm._status("That room is too small (or there are too many rooms).")
 	else:
+		dm.smoother.room_drawn(view.rooms[-1])
 		dm._status("Room cut out." if cut else "Room added (%d rooms)." % view.rooms.size())
 	cancel()
 
@@ -1236,6 +1241,7 @@ func _roof_cell(centre: Vector2i) -> void:
 			view.remove_roof(c.x, c.y)
 		else:
 			view.add_roof(c.x, c.y, dm._new_spec("wall"))
+			dm.smoother.roof_laid([view.Regions.piece(Rooms.rect(Vector2(c) - Vector2(0.5, 0.5), Vector2(c) + Vector2(0.5, 0.5)))], 0.0)
 
 
 # Thin bars along the outline being drawn (plus a line to the mouse).
@@ -2374,6 +2380,8 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 			continue
 		if v.get("h", false):
 			view.ramps[-1]["h"] = true
+		if v.has("se"):
+			view.ramps[-1]["se"] = v["se"]
 		new_sel.append({"t": "ramp", "i": view.ramps.size() - 1})
 	var umap := {}  # copied object's persistent id -> its copy
 	for o in data["props"]:

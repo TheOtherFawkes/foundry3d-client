@@ -1384,6 +1384,7 @@ function cleanScene(scene) {
       fill: v.fill === undefined ? (v.k === "spiral" ? 0 : 1) : v.fill ? 1 : 0,
       ...(v.h ? { h: 1 } : {}), // walkable only (a model shows the steps)
       ...(group(v.g) ? { g: group(v.g) } : {}),
+      ...(num(v.se) && v.se > 0 ? { se: Math.round(v.se * 1000) / 1000 } : {}), // how wide the floor fades up on them (client soft_joins.gd)
     }));
   const roofs = (Array.isArray(scene.roofs) ? scene.roofs : [])
     .filter((f) => Array.isArray(f) && num(f[0]) && num(f[1]))
@@ -1470,7 +1471,7 @@ function cleanScene(scene) {
     .map((v) => {
       const holes = (Array.isArray(v.h) ? v.h : []).map(ring).filter((h) => h.length >= 3);
       const kept = maskOf(v.mask);
-      return { p: ring(v.p), y: lvl(v.y), w: r3(v.w), ...(holes.length ? { h: holes } : {}), ...(["floor", "foot", "corner", "roof"].includes(v.k) ? { k: v.k } : {}), ...(kept && kept.m ? { mask: kept } : {}) };
+      return { p: ring(v.p), y: lvl(v.y), w: r3(v.w), ...(holes.length ? { h: holes } : {}), ...(["floor", "foot", "corner", "roof", "eave"].includes(v.k) ? { k: v.k } : {}), ...(kept && kept.m ? { mask: kept } : {}) };
     })
     .filter((v) => v.p.length >= 3 && v.w > 0);
   // Where players start (DM's Spawn point tool): [x, z, level].
