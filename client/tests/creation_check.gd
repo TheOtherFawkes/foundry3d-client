@@ -85,6 +85,7 @@ func _do(o: Dictionary) -> void:
 			var e := InputEventKey.new()
 			e.keycode = OS.find_keycode_from_string(o["key"])
 			e.physical_keycode = e.keycode
+			e.shift_pressed = o.get("shift", false)
 			e.pressed = on
 			get_viewport().push_input(e)
 			await _wait(2)

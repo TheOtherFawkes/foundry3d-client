@@ -2,13 +2,21 @@
 // a scene, a fight, one creature, an item and something that is used; Reset turn and Call off. Real clicks and keys, the
 // whole rules bot with the Mörk Borg rules around a small stand-in for Foundry.
 //   node tools/check_turns.js        (LOG=1: what they say, SHOTS=<folder>: pictures, needs a screen)
-const { wait, check, until, newId, List, Hooks, Doc, Actor, relay, newWorld, files, server, shots, startBot, startGame, problems } = require("./stand_in");
+const { wait, check, until, newId, clone, List, Hooks, Doc, Actor, relay, newWorld, files, server, shots, startBot, startGame, problems } = require("./stand_in");
 
 const hall = { format: 1, rooms: [{ p: [[-9, -7], [9, -7], [9, 7], [-9, 7]], h: 2.5 }], spawn: [0, 0, 0] };
 for (const f of ["hall.json", "worlds/w/foundry3d-scenes/hall.json"]) files.set(f, Buffer.from(JSON.stringify(hall)));
 if (!process.env.LOG) console.warn = console.error = () => {};
+if (process.env.LOG === "1") process.env.LOG = "";
 let d20 = 2; // every attack misses
 const rolled = [];
+class Item extends Doc {
+  documentName = "Item";
+  getRollData() { return this.system; }
+  toObject() { const { id, name, type, img, system, flags } = this; return clone({ _id: id, name, type, img, system, flags }); }
+}
+Actor.prototype.addItem = function (i) { const d = new Item({ system: {}, type: "misc", ...clone(i), id: i._id || i.id || newId("item") }); Object.defineProperty(d, "parent", { value: this }); this.items.push(d); return d; };
+Actor.prototype.toObject = function () { return clone({ _id: this.id, name: this.name, type: this.type, img: this.img, system: this.system, flags: this.flags, ownership: this.ownership, items: this.items.map((i) => i.toObject()) }); };
 globalThis.Combat = class extends Doc {
   documentName = "Combat";
   combatants = new List();
@@ -75,12 +83,12 @@ globalThis.Combat = class extends Doc {
   const person = async (name, user, items = []) => {
     const a = await Actor.create({ name, type: "character", ownership: { default: 0, [user]: 3 }, system: { hp: { value: 9, max: 9 }, powerUses: { value: 3, max: 3 }, abilities: { strength: { value: 0 }, agility: { value: 0 }, presence: { value: 0 } } }, items });
     a.getRollData = () => a.system;
-    for (const i of a.items) i.getRollData = () => i.system;
     await game.users.get(user).update({ character: a.id });
     return a;
   };
   Actor.prototype.createEmbeddedDocuments = async function (_t, l) { return l.map((d) => { const e = this.addEffect(d); e.documentName = "ActiveEffect"; Hooks.call("createActiveEffect", e); return e; }); };
-  game.items.map(() => 0);
+  Actor.prototype.updateEmbeddedDocuments = async function (_t, l) { for (const { _id, ...c } of l) await this.items.get(_id).update(c); };
+  Actor.prototype.deleteEmbeddedDocuments = async function (_t, l) { for (const id of l) this.items.drop(this.items.get(id)); };
   const gret = await person("Gret", "p1", [
     { name: "Sword", type: "weapon", system: { equipped: true, weaponType: "melee", damageDie: "d6", handed: 1 } },
     { name: "Dagger", type: "weapon", system: { equipped: false, weaponType: "melee", damageDie: "d4", handed: 1 } },
@@ -144,11 +152,11 @@ globalThis.Combat = class extends Doc {
   check(await strike("Dagger") === "rolled", "the other hand with a dagger");
   await has("9, 0/2 attacks", "nothing left");
   check(/No attacks left/.test(await strike("")), "no fist after that");
-  await mike.ask({ key: "Backspace" });
+  await mike.ask({ key: "Backspace", shift: true });
   await has("9, 2/2 attacks", "Reset turn gives them back");
   check(await strike("Zweihander") === "rolled", "a two-handed weapon");
   await has("9, 0/2 attacks", "takes both hands");
-  await mike.ask({ key: "Backspace" });
+  await mike.ask({ key: "Backspace", shift: true });
   await has("9, 2/2 attacks", "Reset turn again");
 
   // ---------- The GM's numbers ----------
@@ -181,12 +189,11 @@ globalThis.Combat = class extends Doc {
   await mike.ask({ do: `m._run_action({"kind": "use", "itemId": "${item("Speed potion").id}"})` });
   await until(() => /no actions left/.test(errors[0] || ""), "a second one is refused");
   check(item("Speed potion").system.quantity === 2, "... and not used up");
-  await mike.ask({ key: "Backspace" });
+  await mike.ask({ key: "Backspace", shift: true });
   await has("24, 3/3 attacks, 1/1 actions", "Reset turn takes the potion back");
   check(gret.effects.length === 0, "the effect is gone");
   await gret.update({ "flags.foundry3d.turn": { attacks: "5" } });
   await item("Sword").update({ "flags.foundry3d.turn": { move: "-3" } });
-  Hooks.call("updateItem", Object.assign(item("Sword"), { documentName: "Item", parent: gret }));
   await has("21, 5/5 attacks, 1/1 actions", "its own number goes before the scene's, and a heavy sword in the hand slows down");
   await item("Sword").update({ "flags.foundry3d.turn": {} });
   await gret.update({ "flags.foundry3d.turn": {}, "flags.foundry3d.moveSquares": 4 });
@@ -203,10 +210,10 @@ globalThis.Combat = class extends Doc {
   check(JSON.stringify((await counts()).map((c) => [c.id, c.left])) === '[["attacks",1]]', "a creature has one attack: " + JSON.stringify(await counts()));
   await setRule(0, "creature", "attacks", "2");
   await until(async () => (await counts())[0].left === 2, "Everywhere, creatures: 2 attacks");
+  await gm.ask({ do: "m.dm.turn_rules.hide()" });
   await gm.ask({ key: "N" });
   await until(() => mike.see("m.my_turn"), "the player again", 10);
   await has("27, 4/4 attacks, 1/1 actions", "the potion still works");
-  await gm.ask({ do: "m.dm.turn_rules.hide()" });
   await gm.ask({ key: "T" });
   await until(() => mike.see("not m.turn_active"), "the fight is over");
   await until(() => gret.effects.length === 0, "and what was left of the potion with it");

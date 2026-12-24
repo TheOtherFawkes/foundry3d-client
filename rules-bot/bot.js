@@ -3228,6 +3228,10 @@ async function handle(from, msg) {
         await foundry(F.deleteScene, { fileName });
         // Its creatures and items go with it.
         await foundry(F.enemyDelete, { sceneId: syncSceneId, ids: null, sceneTag: fileName });
+        if (turnRules[fileName]) {
+          delete turnRules[fileName];
+          await foundry(Turns.rulesKept, { set: JSON.stringify(turnRules) });
+        }
         states.delete(fileName);
         (await lootOf(fileName)).length = 0;
         await lootChanged(fileName);
@@ -3631,7 +3635,7 @@ async function handle(from, msg) {
             for (const f of flows.list()) if (f.after === a.flowId) flows.cancel(f.id);
           }
           await foundry(
-            ({ text }) => ChatMessage.create({ content: `<p>${text}</p>` }),
+            async ({ text }) => { await ChatMessage.create({ content: `<p>${text}</p>` }); },
             { text: `${s.character.name} reset their turn.` }
           );
           return p.start;

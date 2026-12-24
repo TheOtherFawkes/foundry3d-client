@@ -46,6 +46,8 @@ Updates never touch that folder. Changes count from the next start of the bot.
       loot({ actor }) { ... },
       testPenalty({ actor, ability, place }) { ... },
       effects({ actor }) { ... },
+      turn({ actor, kind }) { ... },
+      cost({ actor, what, itemId, used, counts }) { ... },
       async rest({ actor, length, food, infected }) { ... },
       async omens({ actor }) { ... },
       async broken({ actor }) { ... },
@@ -90,6 +92,7 @@ started) until the next question or the end. It returns:
               (start: true = only says that it begins: called off after that, the attack isn't used up)
     prompt    the next question, or null when it is over:
               { who: "attacker" | "target", title, text, note, choices: [{ id, label, hint }], basic }
+    worked    true once an ability took effect ("Turns")
     result    once the attack is decided, else null: { weapon, ranged, total, dr, hit, crit,
               fumble, damage, outcome, hpBefore, hp, maxHp, dead }
     changes   hit points an ability changed: [{ target, amount, hp, maxHp, dead }]
@@ -308,6 +311,33 @@ there only shows: `act: false` = can't attack or use anything, `powers: false` =
 above, `attack` and `defend` = by how much DR they are worse at hitting and at being missed (less than 0 =
 better), `text` = the player's line. Mörk Borg's rules know no such effects: the numbers are the game's own
 suggestion. With a file of the GM's own, `{ "prone": { "move": 1 } }` changes just that.
+
+### Turns
+
+In turn-based mode the game counts how far somebody walks and how often they do things (`rules-bot/turns.js`).
+**turn** (optional) gives the usual numbers; it must answer at once:
+
+    { move: 9, counts: [{ id: "attacks", name: "Attacks", n: 2, text, hint }], changes: [{ attacks: "+1" }] }
+
+`move` is in metres. `n` = how many a turn; null = no limit (the same for `move`): then players don't see it. `actor` null = the
+usual for any `kind` ("character" or "creature"), shown in the GM's window; `text` is shown there in place of a
+number that depends on the character. `changes` = what this one has on it, such as a feat. Without this rule: 9 m, one attack, any
+number of actions. Another system can count whatever it knows ("Bonus actions").
+
+**cost** (optional) says what something takes of that: `what` is `"attack"` or `"use"`, `used` what they did
+this turn (`[{ what, itemId, cost }]`), `counts` by id `{ n, base, left }` (`base` = without the GM's and items' changes).
+It returns `{ attacks: 1 }`, or throws an Error when it isn't possible. Without it an attack costs one of `attacks` and
+anything else one of `actions`; ids that aren't counted don't matter.
+
+The GM changes all that in the game: Combat > Turn rules... (everywhere, one scene, one fight) and Stats and
+items... (one character or creature, all of a kind, an item: while it is held, or when it is used on somebody). A change is
+`"12"`, `"+3"`, `"-3"`, `"x2"` or `"no limit"`, kept in the flag `foundry3d.turn` of the actor, item or active effect. `effects`
+may return them too (`turn: [{ attacks: "-1" }]`). For `use` a flow says `worked: true` in the step in which it
+took effect: then what the item changes when it is used starts.
+
+For Mörk Borg `data/turn.json`: `move`; one attack for each of its `hands` (a shield takes one, a two-handed weapon both, the
+same weapon strikes once), or a fixed number with `"attacks": { "character": 1, "creature": 1 }`; `actions`; and
+`byName`: `{ "<item or feat>": { "move": "+3" } }`. In `data/effects.json` an effect can have `"turn": { "attacks": "-1" }`.
 
 **testPenalty** returns what is added to the difficulty of an ability test in a
 trigger or a macro (0 = nothing).
