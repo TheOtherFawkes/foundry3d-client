@@ -208,7 +208,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   const loudest = [-200, -200]; // over three seconds: a tavern has its quiet moments
   for (let i = 0; i < 30; i++) { (await db()).forEach((v, k) => (loudest[k] = Math.max(loudest[k], v))); await wait(100); }
   check(loudest.every((v) => v > -50), "... it really comes out of the player's game: music " + Math.round(loudest[0]) + " dB, ambience " + Math.round(loudest[1]) + " dB");
-  const song = (await heard()).split(",")[2];
+  let song = (await heard()).split(",")[2];
 
   // ---------- Volumes: how long until the player hears them ----------
   slow = 700; // slower still
@@ -242,6 +242,11 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await wait(300);
   await open("Tavern");
   await unfold();
+  await play("Tavern"); // stopped and begun anew, so that its song doesn't end meanwhile
+  await until(async () => (await heard()).split(",").length === 2, "(the playlist is stopped)", 6);
+  await play("Tavern");
+  await until(async () => (await heard()).split(",").length === 3, "(and begins anew)", 6);
+  song = (await heard()).split(",")[2];
   await pick(song, "Tavern");
   writes = 0;
   await step("a single track's volume", M + "_track_slider", 30, () => vol(song), (v) => near(v, 0.3 ** 1.5));
