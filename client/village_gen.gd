@@ -16,7 +16,7 @@ const AR := preload("res://asset_roles.gd")
 const CELL := 0.5           # squares between height samples
 const STEP := 1.0           # squares between the points of a street
 const EDGE := 0.5           # squares of level ground around a house
-const STEEP := 0.2          # rise per square from which a street has steps
+const STEEP := 0.14          # rise per square from which a street has steps
 const WALL_FROM := 0.3      # squares of height from which a yard's edge gets a wall
 
 # A street: {"p": its points, "from": length of way from the square to its start, "parent": street
@@ -29,7 +29,7 @@ static func make(o: Dictionary) -> Dictionary:
 	var scene := Gen._empty_scene(o)
 	for k in ["ground", "path"]:  # 2, 3
 		scene["textures"].append({"t": Gen._main(o, k), "s": 1.0, "r": 0, "c": "ffffff"})
-	scene["textures"].append({"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"})  # 4: low walls, steps
+	scene["textures"].append({"t": "cobble", "s": 0.6, "r": 0, "c": "ffffff"})  # 4: low walls, steps
 	scene["sky"] = {"k": "day"}
 	scene["base"] = 2
 	scene["grounds"] = []
@@ -368,8 +368,9 @@ static func _pad(scene: Dictionary, ter: Terrain, hs: Dictionary, houses: Array,
 			hard.append([p, q, out])
 			var up := high - y >= WALL_FROM
 			var foot := snappedf(maxf(0.0, y - 0.05 if up else low - 0.15), 0.05)
-			var top := snappedf((high if up else y) + 0.12, 0.05)
-			scene["lines"].append({"a": Gen._pt(p + out * 0.25), "b": Gen._pt(q + out * 0.25), "h": maxf(0.3, top - foot), "w": 4,
+			var top := ceilf((high if up else y) / 0.2 + 0.4) * 0.2
+			var along := (q - p).normalized() * 0.25
+			scene["lines"].append({"a": Gen._pt(p + out * 0.25 - (along if i == 0 else Vector2.ZERO)), "b": Gen._pt(q + out * 0.25 + (along if i == n - 1 else Vector2.ZERO)), "h": maxf(0.3, top - foot), "w": 4,
 				"bump": [0.12, 0.8], "g": 0, "y": foot, "low": true})
 	_shape(ter, r.grow(2.6), func(p: Vector2, was: float) -> float:
 		var d := p.distance_to(p.clamp(r.position, r.end))
@@ -455,7 +456,7 @@ static func _square(scene: Dictionary, o: Dictionary, rng: RandomNumberGenerator
 # Trees, bushes and rocks: few between the houses, more and more towards the edge of the map.
 static func _green(scene: Dictionary, o: Dictionary, rng: RandomNumberGenerator, th: Dictionary, bounds: Rect2, houses: Array, bands: Array, plaza_r: float) -> void:
 	var size := AR.span(th, "outside_size")
-	var count := int(bounds.get_area() * float(o["clutter"]) * AR.num(th, "outside_density") * 4.0)
+	var count := int(bounds.get_area() * float(o["clutter"]) * AR.num(th, "outside_density") * 6.0)
 	var rects: Array = houses.map(func(hs): return hs["r"])
 	var big: Array = []
 	for k in mini(count, int(AR.num(th, "outside_most"))):
