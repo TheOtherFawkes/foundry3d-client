@@ -32,6 +32,7 @@ const KEEP_IN_HANDS := {
 const Parts := preload("res://character_parts.gd")
 const Eyes := preload("res://eyes.gd")
 const Flat := preload("res://flat_figure.gd")
+const StatusIcons := preload("res://status_icons.gd")
 const Moves := preload("res://whole_moves.gd")
 const ObjectFigure := preload("res://object_figure.gd")
 const MODEL_SCALE := 0.45      # the models are about 2.2 units tall; 1 grid square = ~1 m
@@ -43,6 +44,7 @@ const MOVING_THRESHOLD := 0.3  # squares per second; slower than this counts as 
 
 var anim: AnimationPlayer
 var label: Label3D
+var badges: Sprite3D           # the status effects above the label (show_effects)
 var model: Node3D              # the current model (replaced when the look changes)
 var ground: Node3D             # holds pivot and label, on the ground that is seen (stand_on)
 var stood_at := Vector3.INF    # where it was worked out last
@@ -485,6 +487,26 @@ func stand_on(footing) -> void:
 	stand_last = now
 	stood_at = position
 	ground.position.y = up + stand_left
+
+
+# The status effects this character has, [{name, img}], above its name: in one picture that faces
+# the viewer like the name, so they stay apart from it from every side.
+func show_effects(list: Array) -> void:
+	var t := StatusIcons.row(list.map(func(e): return str(e.get("img", "")))) if not list.is_empty() else null
+	if t == null:
+		if badges != null:
+			badges.visible = false
+		return
+	if badges == null:
+		badges = Sprite3D.new()
+		badges.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		badges.shaded = false
+		badges.pixel_size = 0.0036
+		label.add_child(badges)
+	badges.visible = true
+	badges.texture = t
+	var lines := label.text.count("\n") + 1 if label.text != "" else 0
+	badges.offset.y = t.get_height() / 2.0 + (lines * 0.14 + 0.02) / badges.pixel_size
 
 
 func _trim_hands(model: Node, kind: String) -> void:

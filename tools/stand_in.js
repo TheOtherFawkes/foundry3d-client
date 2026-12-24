@@ -50,6 +50,23 @@ class Actor extends Doc {
     this.items = new List(...[]);
     for (const i of d.items || []) this.addItem(i);
   }
+  // Status effects as Foundry has them: an active effect with its statuses.
+  get statuses() { return new Set(this.allApplicableEffects().filter((e) => !e.disabled).flatMap((e) => [...e.statuses])); }
+  given = []; // effects that items give
+  allApplicableEffects() { return [...this.effects, ...this.given]; }
+  get temporaryEffects() { return this.allApplicableEffects().filter((e) => !e.disabled && e.statuses.size); }
+  addEffect(d) {
+    const e = Object.assign(new Doc({ id: newId("effect"), ...d }), { statuses: new Set(d.statuses || []), parent: this });
+    e.delete = async () => this.effects.drop(e);
+    this.effects.push(e);
+    return e;
+  }
+  async toggleStatusEffect(id, { active }) {
+    const s = CONFIG.statusEffects.find((o) => o.id === id);
+    const have = this.effects.filter((e) => e.statuses.size === 1 && e.statuses.has(id));
+    if (active && !have.length) return this.addEffect({ name: s.name, img: s.img, statuses: [id] });
+    if (!active) for (const e of have) await e.delete();
+  }
   addItem(i) { this.items.push(new Doc({ id: newId("item"), type: "misc", system: {}, _stats: { createdTime: Date.now() }, ...i })); this.items.at(-1).getRollData = () => ({}); }
   testUserPermission(u, level) { return (this.ownership[u.id] ?? this.ownership.default) >= { OWNER: 3 }[level]; }
   toObject() { const { id, name, type, img, system, flags, ownership, items } = this; return clone({ _id: id, name, type, img, system, flags, ownership, items: items.map((i) => ({ ...i, getRollData: null })) }); }
@@ -94,7 +111,7 @@ function newWorld(system) {
 Object.assign(globalThis, {
   Hooks, Actor, window: globalThis, ChatMessage: {}, Roll: class {},
   CONST: { USER_ROLES: { GAMEMASTER: 4 }, DOCUMENT_OWNERSHIP_LEVELS: { OWNER: 3 }, TOKEN_DISPOSITIONS: { HOSTILE: -1, NEUTRAL: 0, FRIENDLY: 1 } },
-  CONFIG: { Actor: { typeLabels: {} }, MB: { abilitySheetOrder: ["strength", "agility", "presence", "toughness"], armorTiers: {}, itemEquipmentTypes: [], handed: {}, weaponTypes: {} }, Canvas: { detectionModes: {} } },
+  CONFIG: { statusEffects: [], Actor: { typeLabels: {} }, MB: { abilitySheetOrder: ["strength", "agility", "presence", "toughness"], armorTiers: {}, itemEquipmentTypes: [], handed: {}, weaponTypes: {} }, Canvas: { detectionModes: {} } },
   document: { createElement: () => ({ set innerHTML(t) { this.textContent = t.replace(/<[^>]*>/g, ""); } }) },
 });
 // The game system's own generator, as in characters.json.

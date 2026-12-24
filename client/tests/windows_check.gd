@@ -507,6 +507,7 @@ func _godot_room() -> void:
 			t.open("")
 			return t,
 		"Clean up": func(): dm.open_clean_up(); return dm.clean_up,
+		"Status effects": func(): dm.open_status(); return dm.status_window,
 		"Looks": func(): dm._open_looks({"type": "skeleton-minion"}, "Skeleton Minion"); return dm.looks_window,
 		"Clutter": func(): dm.generator._edit_clutter(); return dm.generator._clutter,
 		"Group": func(): dm.generator._open_group("wall"); return dm.generator._group_list,

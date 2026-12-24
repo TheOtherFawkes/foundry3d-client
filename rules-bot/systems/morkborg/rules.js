@@ -162,6 +162,23 @@ module.exports = (data) => {
     const n = isCharacter(actor) || !data.rules.creatureAbilities ? 0 : Number(actor.system?.abilities?.[ability]?.value) || 0;
     if (n) mods.push([`${name}, ${t("MB.Ability" + ability[0].toUpperCase() + ability.slice(1))}`, n]);
   }
+  // ---- Status effects (data/effects.json) ----
+  const statusName = (id) => {
+    const all = CONFIG.statusEffects || {};
+    const s = Object.values(all).find((e) => e?.id === id) || all[id];
+    return s ? t(s.name || s.label || id) : id;
+  };
+  const statusesOf = (actor) => [...(actor?.statuses || [])].filter((id) => data.effects?.[id]).map((id) => ({ id, ...data.effects[id] }));
+  // what: "attack" (how they strike) or "defend" (how they get out of the way). 2 = worse by 2, which
+  // makes the roll of whoever has the effect harder, and the other one's roll easier (sign -1).
+  function byStatus(mods, actor, what, sign, name = "") {
+    for (const e of statusesOf(actor)) if (Number(e[what])) mods.push([(name ? name + ", " : "") + statusName(e.id), sign * Number(e[what])]);
+  }
+  function mustBeAble(actor, power) {
+    const e = statusesOf(actor).find((o) => o.act === false || (power && o.powers === false));
+    if (e) throw new Error(`${actor.token?.name || actor.name} can't do that: ${statusName(e.id)}.`);
+  }
+
   // A d20 test: what is added, the DR and where it comes from.
   function hitTest(x) {
     const { s, attacker } = x;
@@ -169,6 +186,8 @@ module.exports = (data) => {
     const ability = s.w.ranged ? "presence" : "strength";
     if (!s.w.ranged && attacker.isEncumbered?.()) mods.push([t("MB.Encumbered"), 2]);
     byAbility(mods, x.target, "agility", x.names.target);
+    byStatus(mods, attacker, "attack", 1);
+    if (!isCharacter(x.target)) byStatus(mods, x.target, "defend", -1, x.names.target); // (a character dodges for itself)
     return test(x, attacker, "hit", ability, data.rules.attackDR, mods, s.light.attack);
   }
   function dodgeTest(x) {
@@ -179,6 +198,8 @@ module.exports = (data) => {
     if (n) mods.push([armor.name, n]);
     if (target.isEncumbered?.()) mods.push([t("MB.Encumbered"), 2]);
     byAbility(mods, x.attacker, x.s.w.ranged ? "presence" : "strength", x.names.attacker);
+    byStatus(mods, target, "defend", 1);
+    if (!hasHitRoll(x.attacker, target)) byStatus(mods, x.attacker, "attack", -1, x.names.attacker);
     return test(x, target, "dodge", "agility", data.rules.defendDR, mods, x.s.light.enemyAttack);
   }
   function test({ s }, actor, name, ability, base, mods, light) {
@@ -676,9 +697,16 @@ module.exports = (data) => {
 
     // Somebody attacks somebody: the start of the flow "attack".
     attack({ attacker, target, itemId, light, sight }) {
+      mustBeAble(attacker);
       const w = weaponOf(attacker, itemId);
       const far = mustReach(w.name, weaponRange(attacker, w), sight);
       return { kind: "attack", at: hasHitRoll(attacker, target) ? "hitAsk" : "dodgeAsk", w, light: light || {}, far, easier: {}, soak: 0 };
+    },
+
+    // What Foundry's status effects do (README, "Status effects"): data/effects.json.
+    effects({ actor }) {
+      const list = statusesOf(actor);
+      return { move: list.reduce((n, e) => Math.min(n, Number(e.move ?? 1)), 1), notes: Object.fromEntries(list.filter((e) => e.text).map((e) => [e.id, e.text])) };
     },
 
     // How far a weapon reaches ("" = bare hands or a creature's own attack).
@@ -816,6 +844,7 @@ module.exports = (data) => {
       const item = itemId && itemId !== "special" ? attacker.items.get(itemId) : null;
       if (itemId && itemId !== "special" && !["feat", "scroll", "misc", "ammo"].includes(item?.type)) throw new Error("That is no longer on the sheet.");
       for (const one of sight || []) mustReach(item?.name || "This", rangeOf(item, "ability"), one, one.name);
+      mustBeAble(attacker, !itemId || item?.type === "scroll");
       const text = plainText(itemId === "special" ? attacker.system?.special : item?.system?.description);
       return {
         kind: "use", at: "use", itemId: item ? itemId : "", power: !itemId || item?.type === "scroll", uses: ["misc", "ammo"].includes(item?.type),
