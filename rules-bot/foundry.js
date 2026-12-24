@@ -1619,7 +1619,7 @@ async function sheetData({ actorId, sceneId, tokenId }) {
     for (const i of items) {
       const n = i.system?.quantity;
       right.push({ row: [{ text: i.name + (typeof n === "number" ? `  x${n}` : ""), size: 15, grow: true, tip: strip(i.system?.description) },
-        ...(typeof n === "number" ? [{ button: "Use", action: { kind: "use", itemId: i.id }, key: "Use " + i.name }] : [])] });
+        ...(foundry3dCore.usable(i) ? [{ button: "Use", action: { kind: "use", itemId: i.id }, key: "Use " + i.name }] : [])] });
     }
   }
   if (!right.length) right.push({ section: "ITEMS" }, { text: "Nothing.", size: 14, tone: "soft" });
@@ -1644,7 +1644,7 @@ async function sheetAction({ actorId, sceneId, tokenId, action }) {
     if (done) return done;
     if (kind === "use") {
       const qty = item?.system?.quantity;
-      if (typeof qty !== "number") throw new Error("That can't be used.");
+      if (!item || !foundry3dCore.usable(item)) throw new Error("That can't be used.");
       if (qty <= 1) await item.delete();
       else await item.update({ "system.quantity": qty - 1 });
       await say(`${actor.name} uses ${item.name}.`);

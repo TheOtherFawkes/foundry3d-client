@@ -743,7 +743,7 @@ func on_message(msg: Dictionary) -> void:
 				_gm_status(" ".join(PackedStringArray(notes)))  # where the DM is looking
 				roll_log.note(" ".join(PackedStringArray(notes)))
 		"turn-rules":
-			if turn_rules != null:
+			if turn_rules != null and str(msg.get("scene", "")) == loaded_scene:
 				turn_rules.on_message(msg)
 		"enemy-sheet":
 			var sh = msg.get("sheet")
@@ -2885,6 +2885,8 @@ func _mark_saved(state = null) -> void:
 	live_id = ""
 	live_unstored = ""
 	_update_title()
+	if turn_rules != null:
+		turn_rules.refresh()
 
 
 # Compares the scene with the saved state. While the GM plays a character the
@@ -4505,7 +4507,10 @@ func _open_looks(who: Dictionary, name: String) -> void:
 func open_turn_rules() -> void:
 	if turn_rules == null:
 		turn_rules = TurnRules.new()
-		turn_rules.send = func(m): _send_here(m)
+		turn_rules.send = func(m):
+			if not m.has("scene"):
+				m["scene"] = loaded_scene
+			send.call(m)
 		add_child(turn_rules)
 	turn_rules.open()
 
@@ -7467,7 +7472,7 @@ const UNDO_MAX := 1000         # only so that memory can't run out: a step holds
 func _undo_push(entry: Dictionary) -> void:
 	for i in range(undo_stack.size() - 1, -1, -1):
 		if undo_stack[i].has("scene"):
-			_undo_share(entry["scene"], undo_stack[i]["scene"])
+			_undo_share(entry, undo_stack[i])
 			break
 	undo_stack.append(entry)
 	_undo_trim()
@@ -7493,6 +7498,8 @@ static func _undo_share(now: Dictionary, was: Dictionary) -> void:
 			while i < n:
 				if a[i] == b[i]:
 					a[i] = b[i]
+				elif a[i] is Dictionary and b[i] is Dictionary:
+					_undo_share(a[i], b[i])
 				i += 1
 			for j in range(1, n + 1 if a.size() != b.size() else 1):
 				if a[-j] != b[-j]:
@@ -7504,6 +7511,8 @@ static func _undo_share(now: Dictionary, was: Dictionary) -> void:
 
 func _snapshot() -> Dictionary:
 	stickers_ui.prune()
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		builder.settle_joins()
 	return {"scene": view.to_data(), "logic": _logic_data()}
 
 
@@ -7757,6 +7766,7 @@ func undo_step(redo: bool) -> void:
 		to.append(snap)
 		_status(("Redone: " if redo else "Undone: ") + str(snap["label"]) + ".")
 		return
+	_undo_share(cur, snap)
 	cur["label"] = snap.get("label", "Change scene")  # the step keeps its name on the other stack
 	to.append(cur)
 	if not await _go_to(cur, snap):
@@ -7967,14 +7977,7 @@ func _place_stamp(at: Vector2) -> void:
 	var data := view.to_data()
 	var base: int = data["textures"].size()
 	data["textures"].append_array(stamp["textures"])
-	var group := 0
-	for r in data["rooms"]:
-		group = maxi(group, int(r["g"]))
-	for l in data["lines"]:
-		group = maxi(group, int(l["g"]))
-	for o in data["props"]:
-		group = maxi(group, int(o[6]))
-	group += 1
+	var group: int = builder._next_group()
 	var y := view.edit_level
 	var idx := func(v) -> int: return int(v) + base if (v is int or v is float) and int(v) >= 0 else -1
 	var turn := stamp_turns * PI / 2.0

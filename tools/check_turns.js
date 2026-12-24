@@ -13,6 +13,7 @@ const rolled = [];
 class Item extends Doc {
   documentName = "Item";
   getRollData() { return this.system; }
+  async delete() { this.parent.items.drop(this); }
   toObject() { const { id, name, type, img, system, flags } = this; return clone({ _id: id, name, type, img, system, flags }); }
 }
 Actor.prototype.addItem = function (i) { const d = new Item({ system: {}, type: "misc", ...clone(i), id: i._id || i.id || newId("item") }); Object.defineProperty(d, "parent", { value: this }); this.items.push(d); return d; };
@@ -99,6 +100,8 @@ globalThis.Combat = class extends Doc {
   const tok = (await game.scenes.get("sync").createEmbeddedDocuments("Token", [{ name: "Goblin", actorId: gob.id, width: 1, x: 5050, y: 4950, elevation: 0, disposition: -1, displayName: 20,
     flags: { foundry3d: { enemy: true, unknown: 1, type: "actor:" + gob.id, model: "skeleton-minion", scene: "hall", rot: 0 } } }]))[0];
 
+  gret.addEffect({ id: "old", name: "Old potion", flags: { foundry3d: { turn: { attacks: "+1" }, turns: 2 } } }); // left from a fight that never ended
+
   const bot = startBot(`globalThis.foundry.applications = { handlebars: { renderTemplate: async (_f, d) => "<p>" + d.cardTitle + "</p>" } };
     Object.assign(globalThis.foundry.utils, { randomID: () => String(Math.random()), getProperty: (o, p) => p.split(".").reduce((x, k) => x?.[k], o), setProperty: (o, p, v) => { const k = p.split("."), l = k.pop(); k.reduce((x, n) => (x[n] ??= {}), o)[l] = v; } });
     window.__f3dRoll = (e) => onRoll(e); await page.evaluate(F.installRolls); await page.evaluate(F.installAreas, 1.5); initiative = await page.evaluate(F.initiativeMode, { mode: "individual" });`, { exposeFunction: async (n, f) => { globalThis[n] = f; } });
@@ -158,6 +161,15 @@ globalThis.Combat = class extends Doc {
   await has("9, 0/2 attacks", "takes both hands");
   await mike.ask({ key: "Backspace", shift: true });
   await has("9, 2/2 attacks", "Reset turn again");
+  await item("Sword").update({ "system.equipped": false });
+  await item("Zweihander").update({ "system.equipped": true });
+  await has("9, 1/1 attacks", "with the two-handed weapon taken up: one attack");
+  check(await strike("Zweihander") === "rolled", "it strikes");
+  await item("Zweihander").update({ "system.equipped": false });
+  await wait(1500);
+  check(await have() === "9, 0/1 attacks", "putting it away gives no hand back: " + await have());
+  await mike.ask({ key: "Backspace", shift: true });
+  await has("9, 2/2 attacks", "Reset turn: the sword again");
 
   // ---------- The GM's numbers ----------
   await gm.press("Turn rules...");
@@ -201,6 +213,7 @@ globalThis.Combat = class extends Doc {
   await gret.update({ "flags.foundry3d.moveSquares": null });
 
   // ---------- For more than one turn; the creature's turn ----------
+  await item("Speed potion").update({ "system.quantity": 1 }); // the last one
   await mike.ask({ do: `m._run_action({"kind": "use", "itemId": "${item("Speed potion").id}"})` });
   await has("27, 4/4 attacks, 0/1 actions", "a potion again, for two turns");
   await mike.ask({ key: "Enter" });
@@ -208,6 +221,11 @@ globalThis.Combat = class extends Doc {
   check(gret.effects[0]?.flags.foundry3d.turns === 1, "one turn of the potion is over");
   const counts = () => gm.see(`m.turn_msg["counts"]`);
   check(JSON.stringify((await counts()).map((c) => [c.id, c.left])) === '[["attacks",1]]', "a creature has one attack: " + JSON.stringify(await counts()));
+  // Another scene is opened while the window is: its numbers, not the last one's.
+  await gm.ask({ do: "m.dm.loaded_scene = 'other'; m.dm._mark_saved()" });
+  await until(() => gm.see("m.dm.turn_rules.rules.get('scene') == 'other' and not m.dm.turn_rules.rules['here'].has('character')"), "Turn rules follows the open scene");
+  await gm.ask({ do: "m.dm.loaded_scene = 'hall'; m.dm._mark_saved()" });
+  await until(() => gm.see("m.dm.turn_rules.rules.get('scene') == 'hall' and m.dm.turn_rules.rules['here'].has('character')"), "... and back");
   await setRule(0, "creature", "attacks", "2");
   await until(async () => (await counts())[0].left === 2, "Everywhere, creatures: 2 attacks");
   await gm.ask({ do: "m.dm.turn_rules.hide()" });

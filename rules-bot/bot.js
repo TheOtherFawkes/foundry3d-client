@@ -242,6 +242,7 @@ async function install() {
   await tab.evaluate(F.installCards);
   await tab.evaluate(Turns.install, Systems.METRES);
   turnRules = readTurnRules(await tab.evaluate(Turns.rulesKept, {}));
+  if (!fights.size) await tab.evaluate(Turns.sweep).catch((e) => console.warn("Could not end old changes of turns: " + e.message));
   await tab.evaluate(Journal.install);
   await tab.evaluate(Trade.install);
   await tab.evaluate(Clock.install);
@@ -1710,6 +1711,7 @@ let nextLootId = 1;
 // What scenes that were laid into others brought along.
 const joins = new Joins.Joins({
   tokens: (name) => foundry(Joins.tokens, { sceneId: syncSceneId, name }),
+  whole: (ids) => foundry(Joins.whole, { sceneId: syncSceneId, ids }),
   apply: (list) => foundry(Joins.apply, { sceneId: syncSceneId, list }),
   lootOf,
   lootChanged,
@@ -2642,7 +2644,9 @@ function giveBack(userId) {
 function greet(from) {
   send({ to: from, ...systemMessage() });
   // Without a module the abilities are read off the characters: the first one may only just have been made.
-  if (!abilities.length) learnSystem(page).then(() => abilities.length && send({ to: from, ...systemMessage() })).catch(() => {});
+  if (gameSystem.data.system?.abilities) return;
+  const was = JSON.stringify(abilities);
+  learnSystem(page).then(() => JSON.stringify(abilities) !== was && send({ to: "all", ...systemMessage() })).catch(() => {});
 }
 
 // What a player gets once they are in: music, the dice log, their characters, and on with the last one.
@@ -3618,6 +3622,7 @@ async function handle(from, msg) {
       }
       case "turn-rules-get": {
         requireDm(from);
+        dms.get(from).turnRules = sceneOf(msg);
         send(await turnRulesMessage(from, sceneOf(msg)));
         break;
       }
@@ -3639,7 +3644,7 @@ async function handle(from, msg) {
         else delete one[key];
         if (where) await foundry(Turns.rulesKept, { set: JSON.stringify(turnRules) });
         for (const turn of fights.values()) if (await readBudget(turn)) broadcastTurn(turn.scene);
-        for (const gm of dms.keys()) send(await turnRulesMessage(gm, scene));
+        for (const [gm, d] of dms) if (d.turnRules !== undefined) send(await turnRulesMessage(gm, d.turnRules));
         break;
       }
       case "initiative-mode": {
@@ -4991,7 +4996,7 @@ async function readBudget(turn) {
   const one = turn.player || turn.enemy;
   if (!one) return;
   const was = JSON.stringify([one.base, one.counts]);
-  setBudget(one, await foundry(Turns.read, { ref: turnRef(one), layers: turnLayers(turn.scene) }));
+  setBudget(one, await foundry(Turns.read, { ref: turnRef(one), layers: turnLayers(turn.scene), used: one.used }));
   return limitTurn(turn) || was !== JSON.stringify([one.base, one.counts]);
 }
 
@@ -5016,14 +5021,17 @@ async function pay(one, { scene, ref, what, itemId, free = false }) {
   return run.catch((e) => { if (free && !e.cut) return null; throw e; });
 }
 
+// What using this item would change about turns, in a fight.
+const giftOf = (scene, from, itemId) => (turnIn(scene) && itemId ? foundry(Turns.gift, { from, itemId }) : null);
+
 // Something worked that changes how its targets' turns are (an item with a change "when it is used").
 async function giveTurns(flow) {
   const turn = turnIn(flow.scene);
-  if (!turn || flow.extra.gave || !flow.args?.itemId) return;
+  if (!turn || flow.extra.gave || !flow.extra.gift) return;
   flow.extra.gave = true;
   const inFight = (ref) => turn.order.some((o) => o.tokenId === (ref.tokenId || sessions.get(ref.userId)?.tokenId));
   const to = (flow.refs.targets?.length ? flow.refs.targets : [flow.refs.attacker]).filter((r) => !r.gone && inFight(r));
-  const made = await foundry(Turns.give, { from: flow.refs.attacker, itemId: flow.args.itemId, to });
+  const made = await foundry(Turns.give, { gift: flow.extra.gift, to });
   if (!made.length) return;
   if (turn.player && turn.player.userId === flow.refs.attacker.userId) turn.player.given.push(...made);
   await broadcastPositions();
@@ -5393,7 +5401,7 @@ async function startUse({ scene, by, itemId, msg, attacker, targets, turnPlayer,
   const unpay = await pay(turnPlayer, { scene, ref: attacker, what: "use", itemId, free });
   try {
     await flows.begin({ kind: "use", args: { itemId, sight: sights(msg), place: usePlace(scene, msg) }, scene, by, refs: { attacker, targets },
-      extra: { unpay, turnId: turnIn(scene)?.turnId || null } });
+      extra: { unpay, gift: await giftOf(scene, attacker, itemId), turnId: turnIn(scene)?.turnId || null } });
   } catch (e) {
     unpay?.();
     throw e;
@@ -5435,7 +5443,7 @@ async function startArea({ scene, by, kind, attacker, itemId, msg, turnPlayer = 
     for (const [i, t] of targets.entries()) infos.push(lightInfo(lights[i], mine, await visionOf(t), stateNow(scene).lighting));
     await flows.begin({
       kind, args: { itemId, area: { ...area, ...sightOf(msg.area) }, sight: lights.map(sightOf), place: usePlace(scene, { ...msg, light: lights }) },
-      refs: { attacker, targets }, scene, by, areaLights: infos, extra: { unpay, turnId: turnIn(scene)?.turnId || null },
+      refs: { attacker, targets }, scene, by, areaLights: infos, extra: { unpay, gift: kind === "use" ? await giftOf(scene, attacker, itemId) : null, turnId: turnIn(scene)?.turnId || null },
       // Everybody sees where it went, once the rules have let it happen.
       begun: () => send({ to: "all", type: "area", scene, by: { userId: attacker.userId || "", id: attacker.enemy ? attacker.tokenId : "" }, area,
         at: [0, 1, 2].map((i) => Number(msg.area.at?.[i]) || 0), way: Number(msg.area.way) || 0, attack: kind === "attack" }),
