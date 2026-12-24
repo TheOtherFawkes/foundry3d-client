@@ -1699,6 +1699,10 @@ func _on_module_message(msg: Dictionary) -> void:
 			# Only the scene we asked for: a late second answer would undo the GM's work.
 			if is_dm and load_state != "" and load_step == "wait" and str(msg.get("name", "")) == load_name:
 				_show_gm_scene(msg)
+		"scene-replaced":
+			# The scene we have open was imported anew (rules-bot/import): our copy is out of date.
+			if is_dm and not possessing and load_state == "" and str(msg.get("name", "")) == dm.loaded_scene:
+				dm.reopen()
 		"prop-move":
 			# A script moves a named object (players only: the DM edits their own copy).
 			if joined and (not is_dm or possessing) and _nums(msg, ["x", "z", "rot", "dur"]):
@@ -2658,7 +2662,7 @@ func _on_scene_patch(msg: Dictionary) -> void:
 			next[k] = p["set"]
 		elif p.has("del"):
 			next.erase(k)
-		elif p.has("part"):
+		elif p.has("blocks"):
 			next[k] = SceneView.Terrain.patched(next[k], p)
 		else:
 			var list: Array = next[k] if next.get(k) is Array else []
