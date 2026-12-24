@@ -559,7 +559,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await until(() => gm.see("m.dm.fx_panel._sound() == 'foundry3d-sounds/Gong.ogg' and not m.dm.uploader.busy()"), "several sent from the Sound tool: the first is picked", 20);
   await gm.ask({ do: "m.dm._set_tool('trigger')" });
   for (const [kind, want] of [["SOUND", "SOUND foundry3d-sounds/"], ["MUSIC", "MUSIC \""], ["AMBIENCE", "AMBIENCE \""]]) {
-    await gm.ask({ do: `for i in m.dm.TRIGGER_TEMPLATES.size(): if m.dm.TRIGGER_TEMPLATES[i].begins_with("${kind} ") and not m.dm.TRIGGER_TEMPLATES[i].contains("STOP"): m.dm.template_list.select(i); m.dm._on_template(i)` });
+    await gm.ask({ do: `for i in m.dm.trigger_templates.size(): if m.dm.trigger_templates[i].begins_with("${kind} ") and not m.dm.trigger_templates[i].contains("STOP"): m.dm.template_list.select(i); m.dm._on_template(i)` });
     if (kind === "SOUND") {
       await gm.ask({ do: `m.dm._on_template(m.dm.template_list.selected, "foundry3d-sounds/01 Drums.ogg")` });
       check(await gm.see("m.dm.template_sound.visible and m.dm.template_upload.visible"), "a SOUND line offers the sounds and to send more");

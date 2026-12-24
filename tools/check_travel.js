@@ -35,6 +35,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   const mule = await place("Mule", 1, 3, 1), wolf = await place("Wolf", 2, -3, -1), hermit = await place("Hermit", 6, -60, 1);
 
   const F = require("../rules-bot/foundry.js");
+  require("../rules-bot/core.js").install({});
   globalThis.foundry3dRolls = { job: (_how, f) => f(), now: null };
   const turnOf = () => ({ tokenId: sync.tokens.find((t) => t.name === "Mike").id, name: "Mike" });
   F.combatStart = async () => ({ combatId: "c", roll: "" });

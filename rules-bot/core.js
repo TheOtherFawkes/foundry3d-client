@@ -1,0 +1,63 @@
+// What the game has to know of any game system: where its hit points and ability scores are, and which
+// abilities there are. The rules module says it in data/system.json (systems/README.md); without a
+// module, or for what it leaves out, this looks at the world's own actors.
+//
+// install runs in the bot's Foundry page (systems.js start) and makes globalThis.foundry3dCore.
+// system = the module's data/system.json, or {}.
+
+function install(system) {
+  const at = (o, p) => String(p).split(".").reduce((x, k) => x?.[k], o);
+  const isNumber = (v) => v !== null && v !== "" && Number.isFinite(Number(v));
+  const HEALTH = ["system.hp", "system.attributes.hp", "system.health", "system.attributes.health", "system.status.wounds", "system.wounds"];
+  const SCORES = [["system.abilities"], ["system.attributes"], ["system.stats"], ["system.characteristics"]].flat();
+  const score = (s) => [s?.mod, s?.value, s].find(isNumber);
+  const scoresAt = (doc) => SCORES.find((p) => { const o = at(doc, p); return o && typeof o === "object" && Object.entries(o).some(([k, v]) => k !== "hp" && isNumber(v?.mod ?? v?.value)); });
+
+  // Where an actor's hit points are ("system.hp": { value, max }), or "".
+  const hpPath = (actor) => system.health || HEALTH.find((p) => isNumber(at(actor, p + ".value"))) || "";
+  const hp = (actor) => {
+    const o = actor && at(actor, hpPath(actor) || "none");
+    return { value: Number(o?.value ?? 0) || 0, max: Number(o?.max ?? 0) || 0 };
+  };
+  // The changes for actor.update.
+  const setHp = (actor, value, max) => {
+    const p = hpPath(actor);
+    if (!p) throw new Error(`${actor?.name || "It"} has no hit points in this game system.`);
+    return { [p + ".value"]: value, ...(max === undefined ? {} : { [p + ".max"]: max }) };
+  };
+
+  // [{ id, name }]: the abilities of the game system.
+  const abilityList = () => {
+    if (system.abilities) return system.abilities;
+    const names = (globalThis.CONFIG || {})[String(game.system?.id || "").toUpperCase()]?.abilities || {};
+    // The world's characters, else what the game system says an empty one looks like.
+    const blank = Object.values(game.model?.Actor || {}).map((o) => ({ system: o }));
+    for (const a of [...(game.actors || []), ...blank]) {
+      const p = scoresAt(a);
+      if (!p) continue;
+      return Object.entries(at(a, p)).filter(([k, v]) => k !== "hp" && /^[a-z_]\w*$/i.test(k) && isNumber(v?.mod ?? v?.value)).map(([id]) => {
+        const label = names[id]?.label || names[id];
+        return { id: id.toLowerCase(), key: id, name: typeof label === "string" ? game.i18n.localize(label) : id[0].toUpperCase() + id.slice(1) };
+      });
+    }
+    return [];
+  };
+  // One score of an actor: what is added to its rolls.
+  const abilityOf = (actor, id) => {
+    const p = system.abilities ? system.abilityScores || "system.abilities" : scoresAt(actor);
+    const all = p ? at(actor, p) : null;
+    const key = all && Object.keys(all).find((k) => k.toLowerCase() === String(id).toLowerCase());
+    return Number(score(key ? all[key] : null) ?? 0) || 0;
+  };
+  const noHp = (actor) => {
+    const h = hp(actor);
+    return h.max > 0 && h.value <= 0; // (without hit points in this system, or none set: never)
+  };
+  const isDead = (actor) => {
+    const rule = globalThis.foundry3dRules?.fallen;
+    return rule ? rule({ actor })?.state === "dead" : noHp(actor);
+  };
+  globalThis.foundry3dCore = { system, hpPath, hp, setHp, abilityList, abilityOf, noHp, isDead };
+}
+
+module.exports = { install };

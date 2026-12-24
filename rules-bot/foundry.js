@@ -5,8 +5,6 @@
 // Godot works in grid squares: 1 Godot unit = 1 Foundry grid square.
 // Godot (0, 0) is the centre of the sync scene. Godot X -> Foundry x, Godot Z -> Foundry y.
 
-const ABILITIES = ["strength", "agility", "presence", "toughness"];
-
 // The player's Foundry user picks the character: same name, created if missing.
 // actorId: this one of their characters instead (bot.js bringIn).
 async function joinCharacter({ userId, actorId, sceneName }) {
@@ -97,11 +95,7 @@ async function joinCharacter({ userId, actorId, sceneName }) {
     await token.update(changes);
   }
 
-  const abilities = {};
-  for (const key of ["strength", "agility", "presence", "toughness"]) {
-    abilities[key] = Number(actor.system?.abilities?.[key]?.value ?? 0);
-  }
-
+  const hp = foundry3dCore.hp(actor);
   // Token x/y is its top-left corner; Godot uses the token's centre.
   const half = (token.width * size) / 2;
   return {
@@ -110,14 +104,8 @@ async function joinCharacter({ userId, actorId, sceneName }) {
     tokenId: token.id,
     character: {
       name: actor.name,
-      weapon: (() => {
-        const ws = actor.items.filter((i) => i.type === "weapon");
-        const w = ws.find((i) => i.system?.equipped) || ws[0];
-        return { name: w ? w.name : "Fists", ranged: w?.system?.weaponType === "ranged" };
-      })(),
-      hp: Number(actor.system?.hp?.value ?? 0),
-      maxHp: Number(actor.system?.hp?.max ?? 0),
-      abilities,
+      hp: hp.value,
+      maxHp: hp.max,
     },
     position: {
       x: (token.x + half - originX) / size,
@@ -309,7 +297,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
     const f = t.flags?.foundry3d;
     if (!f?.enemy || t.hidden || (f.scene || "") !== sceneTag) continue;
     const eh = (t.width * size) / 2;
-    const hp = Number(t.actor?.system?.hp?.value ?? 0);
+    const { value: hp, max: maxHp } = foundry3dCore.hp(t.actor);
     enemies.push({
       id: t.id,
       name: t.name,
@@ -326,10 +314,10 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       dp: Number(t.disposition) || 0, // 1 friendly, 0 neutral, -1 hostile (travel.js)
       bh: typeof f.behave === "string" ? f.behave : "", // what it does by itself (behave.js)
       hp,
-      maxHp: Number(t.actor?.system?.hp?.max ?? 0),
+      maxHp,
       // Actors without HP in this system (or with none set) never count as dead.
       // (The body of a player's character, bodies.js: dead by the rules, and its look has its height.)
-      dead: f.body && (rule || !t.actor) ? !t.actor || rule({ actor: t.actor })?.state === "dead" : Number(t.actor?.system?.hp?.max ?? 0) > 0 && hp <= 0,
+      dead: f.body && (rule || !t.actor) ? !t.actor || rule({ actor: t.actor })?.state === "dead" : maxHp > 0 && hp <= 0,
       ...(f.body ? { body: 1 } : {}),
       ...(f.drawn ? { dr: 1 } : {}), // its look came from its kind's list (looks.js)
       ...(f.body ? { h: 50 } : standOf(t)), // its height (ho: its own), and how it stands by its kind
@@ -626,32 +614,22 @@ async function rollAbility({ actorId, sceneId, tokenId, ability, light }) {
   if (light && typeof light === "object") {
     try { Hooks.callAll("foundry3d.lightCheck", "abilityTest", light); } catch (e) { console.warn("foundry3d.lightCheck hook failed", e); }
   }
-  // Abilities the GM added in the system's settings are tested the system's way too.
-  const custom = game.settings.settings.has("morkborg.additionalAbilities") &&
-    String(game.settings.get("morkborg", "additionalAbilities") || "").split(",").map((n) => n.trim().toLowerCase()).filter(Boolean).includes(ability);
-  const allowed = ["strength", "agility", "presence", "toughness"];
-  if (!allowed.includes(ability) && !custom) throw new Error("Unknown ability: " + ability);
   // A possessed enemy is an unlinked token: its own copy of the actor.
   const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
   if (!actor) throw new Error("Character not found in Foundry.");
+  const done = await globalThis.foundry3dRules?.test?.({ actor, ability, light }); // the game system's own way
+  if (done) return done;
 
-  // Use the Mörk Borg system's own ability test when it is there.
-  const fnName = custom ? "testCustomAbility" : "test" + ability[0].toUpperCase() + ability.slice(1);
-  if (typeof game.exporter?.[fnName] === "function") {
-    const { text, messages } = await globalThis.foundry3dCards(actor, () => game.exporter[fnName](actor, ability));
-    if (messages[0] && light) await messages[0].setFlag("foundry3d", "light", light).catch(() => {});
-    return { ability, total: null, formula: "1d20 + " + ability, text, usedSystem: true };
-  }
-
-  // Fallback: same formula the system uses, posted to chat.
-  const roll = new Roll(`1d20+@abilities.${ability}.value`, actor.getRollData());
-  await roll.evaluate();
+  // Any system: d20 and the score, posted to chat.
+  const known = foundry3dCore.abilityList().find((a) => a.id === ability);
+  if (!known) throw new Error("Unknown ability: " + ability);
+  const roll = await new Roll("1d20 + @score", { score: foundry3dCore.abilityOf(actor, ability) }).evaluate();
   await roll.toMessage({
     speaker: ChatMessage.getSpeaker({ actor }),
-    flavor: "Test " + ability,
+    flavor: "Test " + known.name,
     flags: light ? { foundry3d: { light } } : {},
   });
-  return { ability, total: roll.total, formula: roll.formula, usedSystem: false };
+  return { ability, total: roll.total, formula: roll.formula };
 }
 
 // Who a Foundry user is: Gamemaster users get the DM layer.
@@ -974,25 +952,24 @@ async function syncScene({ sceneName }) {
 }
 
 // ---------- Enemies ----------
-// Each enemy kind is one Mörk Borg "creature" actor (in the "3D Enemies" folder,
-// created from the bot's defaults if missing; edit it in Foundry to change the
+// Each of the game's own creature kinds is one actor (in the "3D Enemies" folder, created from the
+// rules module's data/creatures.json if missing; edit it in Foundry to change the
 // stats of new enemies). Every placed enemy is an unlinked token of that actor on
 // the sync scene, so each has its own HP. Token flags: foundry3d.enemy = true,
 // .type (kind id), .scene (the 3D scene it belongs to) and .rot (facing).
 
 // The actors of the game's own creature kinds, made the first time they are needed.
-async function kindActors({ types }) {
+async function kindActors({ types, rules }) {
+  const r = { ...(rules?.default || {}), ...(rules?.[game.system.id] || {}) };
   let folder = game.folders.find((f) => f.type === "Actor" && f.name === "3D Enemies");
   for (const [kind, def] of Object.entries(types)) {
-    if (game.actors.find((a) => a.type === "creature" && a.getFlag("foundry3d", "enemyType") === kind)) continue;
+    if (game.actors.find((a) => a.getFlag("foundry3d", "enemyType") === kind)) continue;
     if (!folder) folder = await Folder.create({ name: "3D Enemies", type: "Actor" });
-    await Actor.create({
-      name: def.name,
-      type: "creature",
-      folder: folder.id,
-      flags: { foundry3d: { enemyType: kind } },
-      system: { hp: { value: def.hp, max: def.hp }, armor: def.armor, attack: def.attack, morale: def.morale },
-    });
+    // The rules module says what they are; else whatever isn't a player's character.
+    const all = (globalThis.Actor?.TYPES || Object.keys(game.documentTypes?.Actor || {})).filter((n) => n !== "base");
+    const type = [def.type, r.npcType, "monster", "creature", "npc"].find((n) => n && all.includes(n)) || all.find((n) => n !== (r.playerType || "character")) || all[0];
+    const actor = await Actor.create({ name: def.name, type, folder: folder.id, flags: { foundry3d: { enemyType: kind } }, system: def.system || {} });
+    if (!def.system && foundry3dCore.hpPath(actor) && foundry3dCore.hp(actor).max <= 0) await actor.update(foundry3dCore.setHp(actor, 5, 5));
   }
 }
 
@@ -1028,7 +1005,7 @@ async function enemyPlace({ sceneId, list, types }) {
     if (!def && !ref) throw new Error("Unknown enemy kind: " + e.type);
     const actor = ref
       ? game.actors.get(ref[1])
-      : game.actors.find((a) => a.type === "creature" && a.getFlag("foundry3d", "enemyType") === e.type); // (kindActors made it)
+      : game.actors.find((a) => a.getFlag("foundry3d", "enemyType") === e.type); // (kindActors made it)
     if (!actor) throw new Error("That creature is no longer in Foundry.");
     used[e.type] = (used[e.type] || 0) + 1;
     const td = await actor.getTokenDocument({
@@ -1148,20 +1125,13 @@ async function possessInfo({ sceneId, tokenId }) {
   const t = scene?.tokens.get(tokenId);
   const actor = t?.actor;
   if (!actor) throw new Error("That token no longer exists.");
-  const abilities = {};
-  for (const key of ["strength", "agility", "presence", "toughness"]) {
-    abilities[key] = Number(actor.system?.abilities?.[key]?.value ?? 0);
-  }
-  const ws = actor.items.filter((i) => i.type === "weapon");
-  const w = ws.find((i) => i.system?.equipped) || ws[0];
+  const hp = foundry3dCore.hp(actor);
   return {
     actorId: t.actorId,
     character: {
       name: t.name,
-      weapon: { name: w ? w.name : "Fists", ranged: w?.system?.weaponType === "ranged" },
-      hp: Number(actor.system?.hp?.value ?? 0),
-      maxHp: Number(actor.system?.hp?.max ?? 0),
-      abilities,
+      hp: hp.value,
+      maxHp: hp.max,
     },
     light: lightOf(t, scene),
   };
@@ -1193,33 +1163,25 @@ async function enemyAdjustHp({ sceneId, id, delta }) {
   const scene = game.scenes.get(sceneId);
   const t = scene?.tokens.get(id);
   if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
-  const max = Number(t.actor?.system?.hp?.max ?? 0);
-  const hp = Number(t.actor?.system?.hp?.value ?? 0);
+  const { max, value: hp } = foundry3dCore.hp(t.actor);
   const value = Math.max(0, Math.min(hp + Number(delta), Math.max(max, hp)));
-  await t.actor.update({ "system.hp.value": value });
+  await t.actor.update(foundry3dCore.setHp(t.actor, value));
   return { id, hp: value, maxHp: max, dead: value <= 0 };
 }
 
 async function actorAdjustHp({ actorId, delta }) {
   const actor = game.actors.get(actorId);
   if (!actor) throw new Error("Character not found in Foundry.");
-  const hp = Number(actor.system?.hp?.value ?? 0);
-  const max = Number(actor.system?.hp?.max ?? hp);
-  await actor.update({ "system.hp.value": Math.min(hp + Number(delta), Math.max(max, hp)) });
+  const { max, value: hp } = foundry3dCore.hp(actor);
+  await actor.update(foundry3dCore.setHp(actor, Math.min(hp + Number(delta), Math.max(max, hp))));
 }
 
-// What the DM's enemy panel shows: the creature's Mörk Borg stats.
+// What the GM reads about a creature in Selection: lines, by the rules module.
 async function enemySheet({ sceneId, id }) {
   const t = game.scenes.get(sceneId)?.tokens.get(id);
   if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
-  const sys = t.actor?.system || {};
-  const strip = (h) => String(h || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 400);
-  return {
-    id, name: t.name, hp: Number(sys.hp?.value ?? 0), maxHp: Number(sys.hp?.max ?? 0),
-    armor: String(sys.armor || ""), attack: String(sys.attack || ""), morale: String(sys.morale ?? ""),
-    held: (t.actor?.items.contents || []).filter((i) => i.system?.equipped).map((i) => i.name).join(", "),
-    special: strip(sys.special), description: strip(sys.description),
-  };
+  const about = t.actor && globalThis.foundry3dRules?.about?.({ actor: t.actor });
+  return { id, name: t.name, lines: about || foundry3dCore.abilityList().map((a) => (t.actor ? `${a.name}: ${foundry3dCore.abilityOf(t.actor, a.id)}` : "")).filter(Boolean) };
 }
 
 // Runs one of the system's rules (systems/<id>/rules.js) for the GM: on a creature
@@ -1240,9 +1202,9 @@ async function enemySetHp({ sceneId, id, hp, max: most = null }) {
   const scene = game.scenes.get(sceneId);
   const t = scene?.tokens.get(id);
   if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
-  const max = most === null ? Number(t.actor?.system?.hp?.max ?? hp) : Math.max(0, Math.round(most));
-  const value = Math.max(0, Math.round(hp === null ? Number(t.actor?.system?.hp?.value ?? 0) : hp));
-  await t.actor.update({ "system.hp.value": value, ...(most === null ? {} : { "system.hp.max": max }) });
+  const max = most === null ? foundry3dCore.hp(t.actor).max : Math.max(0, Math.round(most));
+  const value = Math.max(0, Math.round(hp === null ? foundry3dCore.hp(t.actor).value : hp));
+  await t.actor.update(foundry3dCore.setHp(t.actor, value, most === null ? undefined : max));
   return { id, hp: value, maxHp: max, dead: value <= 0 };
 }
 
@@ -1432,7 +1394,7 @@ async function hurt({ actorId, before, hp }) {
 // ---------- Turn-based mode (Foundry's combat tracker keeps the order) ----------
 
 // Start a combat on the sync scene with these tokens, roll initiative with the
-// system's own formula (Mörk Borg: 1d6 + Agility) and begin round 1.
+// system's own formula and begin round 1.
 // ask: the players' tokens, whose initiative is rolled when they say so (combatRoll).
 // Returns what is still to be rolled: "party" (combatPartyRoll) or "each" (combatRoll, then combatBegin).
 async function combatStart({ sceneId, tokenIds, initiative, ask }) {
@@ -1578,7 +1540,8 @@ async function actorRestore({ actorId, snap }) {
     .map((i) => ({ _id: i._id, name: i.name, system: i.system }));
   if (present.length) await actor.updateEmbeddedDocuments("Item", present);
   await actor.update({ system: snap.system });
-  return { hp: Number(actor.system?.hp?.value ?? 0), maxHp: Number(actor.system?.hp?.max ?? 0) };
+  const hp = foundry3dCore.hp(actor);
+  return { hp: hp.value, maxHp: hp.max };
 }
 
 // Where one token stands, in Godot grid units.
@@ -1613,96 +1576,58 @@ async function changedActors() {
   return list;
 }
 
-// Everything the in-game sheet shows, as plain data.
+// Everything the in-game sheet shows, as plain data: columns of blocks (systems/README.md, "The character sheet").
 async function sheetData({ actorId, sceneId, tokenId }) {
   // A possessed enemy is an unlinked token: its own copy of the actor.
   const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
   if (!actor) throw new Error("Character not found in Foundry.");
-  const sys = actor.system || {};
-  const num = (v) => Number(v ?? 0) || 0;
-  const strip = (html) =>
-    String(html || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, 700);
-  const items = actor.items.contents;
-  // How far each weapon reaches, from the game system's rules.
-  const rangeOf = (itemId) => globalThis.foundry3dRules?.range?.({ actor, itemId }) || null;
-  const cls = items.find((i) => i.type === "class");
-  const abilities = {};
-  for (const k of ["strength", "agility", "presence", "toughness"]) abilities[k] = num(sys.abilities?.[k]?.value);
-  let hud = null; // what the player's screen shows of it, by the game system's rules
-  try {
-    hud = globalThis.foundry3dRules?.hud?.({ actor }) || null;
-  } catch (e) {
-    console.error("The rules module's hud failed: " + e.message);
-  }
-  const setting = (key) => (game.settings.settings.has("morkborg." + key) ? game.settings.get("morkborg", key) : null);
+  const rules = globalThis.foundry3dRules;
+  const by = (rule) => { // (a rule that fails leaves its part out)
+    try {
+      return rules?.[rule]?.({ actor }) || null;
+    } catch (e) {
+      console.error(`The rules module's ${rule} failed: ${e.message}`);
+      return null;
+    }
+  };
   // What works on an area: "attack:<item id>" or "use:<item id>" -> { shape, size ... }, with how far it reaches.
   const areas = {};
-  try {
-    for (const a of globalThis.foundry3dRules?.abilities?.({ actor }) || []) {
-      const area = a.alone ? null : globalThis.foundry3dArea?.(actor, a.id).area;
-      if (area) areas[a.id] = { ...area, name: a.name, range: a.range || null };
-    }
-  } catch (e) {
-    console.error("The rules module's abilities failed: " + e.message);
+  for (const a of by("abilities") || []) {
+    const area = a.alone ? null : globalThis.foundry3dArea?.(actor, a.id).area;
+    if (area) areas[a.id] = { ...area, name: a.name, range: a.range || null };
   }
-  return {
-    hud,
-    areas,
-    name: actor.name,
-    className: cls ? cls.name : "",
-    classText: cls ? strip(cls.system?.description) : "",
-    hp: { value: num(sys.hp?.value), max: num(sys.hp?.max) },
-    omens: { value: num(sys.omens?.value), max: num(sys.omens?.max) },
-    powers: { value: num(sys.powerUses?.value), max: num(sys.powerUses?.max) },
-    silver: num(sys.silver),
-    abilities,
-    // Abilities the GM added in the system's settings.
-    moreAbilities: String(setting("additionalAbilities") || "").split(",").map((n) => n.trim()).filter(Boolean).map((name) => ({
-      name, key: name.toLowerCase(), value: num(sys.abilities?.[name.toLowerCase()]?.value),
-    })),
-    encumbered: typeof actor.isEncumbered === "function" ? !!actor.isEncumbered() : false,
-    unarmedRange: rangeOf(""), // bare hands, or a creature's own attack
-    weapons: items.filter((i) => i.type === "weapon").map((i) => ({
-      id: i.id,
-      name: i.name,
-      damage: String(i.system?.damageDie || ""),
-      ranged: i.system?.weaponType === "ranged",
-      equipped: !!i.system?.equipped,
-      range: rangeOf(i.id),
-      usesAmmo: !!i.system?.usesAmmo && !!setting("trackAmmo"),
-      ammoId: String(i.system?.ammoId || ""),
-    })),
-    armor: items.filter((i) => i.type === "armor" || i.type === "shield").map((i) => ({
-      id: i.id,
-      name: i.name,
-      kind: i.type,
-      tier: i.type === "armor" ? num(i.system?.tier?.value) : null,
-      maxTier: i.type === "armor" ? num(i.system?.tier?.max) : null,
-      equipped: !!i.system?.equipped,
-    })),
-    scrolls: items.filter((i) => i.type === "scroll").map((i) => ({
-      id: i.id,
-      name: i.name,
-      scrollType: String(i.system?.scrollType || ""),
-      text: strip(i.system?.description).slice(0, 300),
-    })),
-    feats: items.filter((i) => i.type === "feat").map((i) => ({
-      id: i.id,
-      name: i.name,
-      rollLabel: String(i.system?.rollLabel || ""),
-      text: strip(i.system?.description).slice(0, 300),
-    })),
-    gear: items.filter((i) => ["misc", "ammo", "container"].includes(i.type)).map((i) => ({
-      id: i.id,
-      name: i.name,
-      kind: i.type,
-      qty: num(i.system?.quantity ?? 1),
-    })),
-  };
+  const core = foundry3dCore, health = core.hpPath(actor) ? core.hp(actor) : null;
+  const out = { hud: by("hud"), areas, name: actor.name, hp: health, weapons: [], ...(by("sheet") || {}) };
+  if (out.left) return out;
+  // Any system: hit points, abilities, and everything they carry.
+  const strip = (html) => String(html?.value ?? (typeof html === "string" ? html : "")).replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
+  const left = [{ text: actor.name, size: 26, tone: "head" }, { line: true }];
+  if (health) left.push({ row: [{ text: `HP  ${health.value} / ${health.max}`, size: 18, width: 150 },
+    { button: "-1", action: { kind: "hp", delta: -1 }, key: "HP -1" }, { button: "+1", action: { kind: "hp", delta: 1 }, key: "HP +1" }] });
+  const abilities = core.abilityList();
+  const tests = abilities.map((a) => {
+    const v = core.abilityOf(actor, a.id);
+    return { label: `${a.name}  ${v < 0 ? "" : "+"}${v}`, name: a.name, action: { kind: "test", ability: a.id } };
+  });
+  if (tests.length) left.push({ line: true }, { text: "ABILITIES", size: 16 });
+  for (const a of tests) left.push({ row: [{ text: a.label, size: 16, width: 150 }, { button: "Test", action: a.action, key: "Test " + a.name }] });
+  const right = [];
+  const groups = new Map();
+  for (const i of actor.items.contents) groups.set(i.type, [...(groups.get(i.type) || []), i]);
+  for (const [type, items] of groups) {
+    const label = globalThis.CONFIG?.Item?.typeLabels?.[type];
+    right.push({ section: (label && game.i18n.localize(label) !== label ? game.i18n.localize(label) : type).toUpperCase() });
+    for (const i of items) {
+      const n = i.system?.quantity;
+      right.push({ row: [{ text: i.name + (typeof n === "number" ? `  x${n}` : ""), size: 15, grow: true, tip: strip(i.system?.description) },
+        ...(typeof n === "number" ? [{ button: "Use", action: { kind: "use", itemId: i.id }, key: "Use " + i.name }] : [])] });
+    }
+  }
+  if (!right.length) right.push({ section: "ITEMS" }, { text: "Nothing.", size: 14, tone: "soft" });
+  return { ...out, left, right, hud: out.hud || { health, tests: tests.map(({ label, action }) => ({ label, action })), hotkeys: tests.slice(0, 6).map(({ name, action }) => ({ label: name, action })) } };
 }
 
-// A sheet button. Uses the Mörk Borg system's own code where it has it (loaded
-// from the system's files, which Foundry already has in the page).
+// A button of the character sheet: first the rules module's own (rule "act"), then what works in any system.
 async function sheetAction({ actorId, sceneId, tokenId, action }) {
   // A possessed enemy is an unlinked token: its own copy of the actor.
   const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
@@ -1716,71 +1641,25 @@ async function sheetAction({ actorId, sceneId, tokenId, action }) {
   const dice3d = game.dice3d;
   if (dice3d) game.dice3d = undefined;
   try {
-  switch (kind) {
-    case "equip": {
-      if (!["weapon", "armor", "shield"].includes(item?.type)) throw new Error("That can't be equipped.");
-      const on = !item.system?.equipped;
-      if (on) {
-        // One weapon in hand (it's what attacks use), one armor, one shield.
-        const others = actor.items.filter((i) => i.type === item.type && i.id !== item.id && i.system?.equipped);
-        if (others.length) {
-          await actor.updateEmbeddedDocuments("Item", others.map((i) => ({ _id: i.id, "system.equipped": false })));
-        }
-      }
-      await item.update({ "system.equipped": on });
-      return { text: (on ? "Equipped " : "Put away ") + item.name + "." };
-    }
-    case "use": {
-      if (!["misc", "ammo"].includes(item?.type)) throw new Error("That can't be used.");
-      const qty = Number(item.system?.quantity ?? 1);
+    const done = await globalThis.foundry3dRules?.act?.({ actor, item, action, say });
+    if (done) return done;
+    if (kind === "use") {
+      const qty = item?.system?.quantity;
+      if (typeof qty !== "number") throw new Error("That can't be used.");
       if (qty <= 1) await item.delete();
       else await item.update({ "system.quantity": qty - 1 });
       await say(`${actor.name} uses ${item.name}.`);
       return { text: "Used " + item.name + (qty > 1 ? ` (${qty - 1} left).` : " (none left).") };
     }
-    case "omen": {
-      const v = Number(actor.system?.omens?.value ?? 0);
-      if (v < 1) throw new Error("No Omens left.");
-      await actor.update({ "system.omens.value": v - 1 });
-      await say(`${actor.name} spends an Omen.`);
-      return { text: "Spent an Omen." };
-    }
-    case "new-day": // an older hotbar's button: a long rest with food
-    case "rest":
-    case "omens":
-    case "broken":
-    case "getBetter": {
-      const rule = globalThis.foundry3dRules?.[kind === "new-day" ? "rest" : kind];
-      if (!rule) throw new Error("There is no such rule for this game system.");
-      const how = kind === "new-day" ? { length: "long", food: "eat", infected: false } : action;
-      return await rule({ actor, length: how.length, food: how.food, infected: !!how.infected });
-    }
-    case "tier": {
-      if (item?.type !== "armor") throw new Error("Pick an armor.");
-      const max = Number(item.system?.tier?.max ?? 0);
-      const v = Math.max(0, Math.min(Number(item.system?.tier?.value ?? 0) + Math.sign(Number(action.delta) || 0), max));
-      await item.update({ "system.tier.value": v });
-      return { text: `${item.name}: tier ${v}/${max}.` };
-    }
-    case "ammo": {
-      if (item?.type !== "weapon") throw new Error("Pick a weapon.");
-      const ammo = action.ammoId ? actor.items.get(String(action.ammoId)) : null;
-      if (action.ammoId && ammo?.type !== "ammo") throw new Error("That ammo is no longer on your sheet.");
-      await item.update({ "system.ammoId": ammo ? ammo.id : "" });
-      return { text: `${item.name}: ${ammo ? "loaded with " + ammo.name : "no ammo picked"}.` };
-    }
-    case "hp": {
+    if (kind === "hp") {
       const d = Math.sign(Number(action.delta) || 0);
-      const max = Number(actor.system?.hp?.max ?? 0);
-      const before = Number(actor.system?.hp?.value ?? 0);
+      const { value: before, max } = foundry3dCore.hp(actor);
       const low = globalThis.foundry3dRules?.lowestHp?.({ actor }) ?? 0;
       const v = Math.max(low, Math.min(before + d, Math.max(max, 0)));
-      await actor.update({ "system.hp.value": v });
+      await actor.update(foundry3dCore.setHp(actor, v));
       return { text: `HP ${v}/${max}.`, before, hp: v };
     }
-    default:
-      throw new Error("Unknown sheet button: " + kind);
-  }
+    throw new Error("Unknown sheet button: " + kind);
   } finally {
     if (dice3d) game.dice3d = dice3d;
   }
@@ -1831,11 +1710,10 @@ async function setMacros({ actorId, sceneId, tokenId, macros }) {
 
 async function actorAbilities({ actorId, sceneId, tokenId, place }) {
   const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
-  const a = actor?.system?.abilities || {};
   const out = {};
   out.penalty = {}; // what armor or a heavy load adds to the DR
-  for (const k of ["strength", "agility", "presence", "toughness"]) {
-    out[k] = Number(a[k]?.value) || 0;
+  for (const { id: k } of foundry3dCore.abilityList()) {
+    out[k] = actor ? foundry3dCore.abilityOf(actor, k) : 0;
     out.penalty[k] = actor ? globalThis.foundry3dRules?.testPenalty?.({ actor, ability: k, place }) || 0 : 0;
   }
   return out;
@@ -1863,9 +1741,9 @@ async function macroChat({ actorId, sceneId, tokenId, title, lines, details, run
 
 // ---------- Sheet import ----------
 // Writes an imported sheet (PDF or JSON, already checked by the bot) onto a
-// player's own character. The name is never changed: players are matched to
-// their character by it. Items named like ones in the Mörk Borg compendiums
-// are copied from there (full rules text); others are made plain.
+// player's own character, by the rules module (rule "importSheet"). The name is never changed: players are
+// matched to their character by it. fromPack(type, name) = an item of the game system's compendiums
+// (full rules text) as data, or null.
 async function importApply({ actorId, data, items }) {
   const actor = game.actors.get(actorId);
   if (!actor) throw new Error("Character not found in Foundry.");
@@ -1891,76 +1769,14 @@ async function importApply({ actorId, data, items }) {
     delete o._id;
     return o;
   };
-  const dieOf = (t) => {
-    const m = /(\d{0,2})d(2|3|4|6|8|10|12|20)\s*$/i.exec(t);
-    return m ? [t.slice(0, m.index).trim() || t, `${m[1] || "1"}d${m[2]}`] : [t, ""];
-  };
-  const qtyOf = (t) => { const m = /^(.*?)\s*x(\d{1,3})$/i.exec(t); return m ? [m[1], +m[2]] : [t, 1]; };
-
-  let made = [];
-  if (items) {
-    // Items from a Foundry file (already cut down to safe fields by the bot):
-    // the compendium's own item when one has that name, keeping the file's
-    // count and equipped state.
-    for (const i of items) {
-      const o = (await fromPack(i.type, i.name)) || { name: i.name, type: i.type, system: {} };
-      o.system = { ...(o.system || {}), ...i.system };
-      if (i.img) o.img = i.img;
-      made.push(o);
-    }
-  } else if (data.replaceItems) {
-    if (data.class) made.push((await fromPack("class", data.class)) || { name: data.class, type: "class" });
-    for (const w of data.weapons) {
-      const [name, d] = dieOf(w);
-      const o = (await fromPack("weapon", name)) || { name, type: "weapon", system: { damageDie: d || "1d4", weaponType: /bow|sling|crossbow|gun|musket|slunga/i.test(name) ? "ranged" : "melee" } };
-      if (d) o.system = { ...(o.system || {}), damageDie: d };
-      o.system = { ...(o.system || {}), equipped: true };
-      made.push(o);
-    }
-    if (data.armor) {
-      const dr = { 1: "d2", 2: "d4", 3: "d6" }[data.armorTier] || "d2";
-      const o = (await fromPack("armor", data.armor)) || { name: data.armor, type: "armor", system: {} };
-      const tier = data.armorTier || Number(o.system?.tier?.max) || 1;
-      o.system = { ...(o.system || {}), equipped: true, damageReductionDie: o.system?.damageReductionDie || dr, tier: { min: 0, max: tier, value: tier } };
-      made.push(o);
-    }
-    for (const sc of data.scrolls) {
-      const name = sc.replace(/^(unclean|sacred)\s+scroll\s*:\s*/i, "");
-      made.push((await fromPack("scroll", name)) || { name, type: "scroll", system: { scrollType: /sacred/i.test(sc) ? "sacred" : "unclean" } });
-    }
-    for (const e of data.equipment) {
-      if (/^\(feat\)\s*/i.test(e)) {
-        const name = e.replace(/^\(feat\)\s*/i, "");
-        made.push((await fromPack("feat", name)) || { name, type: "feat" });
-        continue;
-      }
-      const [name, q] = qtyOf(e);
-      const o = (await fromPack("misc", name)) || (await fromPack("container", name)) || { name, type: "misc", system: {} };
-      o.system = { ...(o.system || {}), quantity: q };
-      made.push(o);
-    }
-  }
+  const { made, changes } = await globalThis.foundry3dRules.importSheet({ actor, data, items, fromPack });
   if (items || data.replaceItems) {
     // New items first, so a failure never leaves the character with none.
     const old = actor.items.map((i) => i.id);
     if (made.length) await actor.createEmbeddedDocuments("Item", made);
     if (old.length) await actor.deleteEmbeddedDocuments("Item", old);
   }
-  const sys = {};
-  for (const k of ["strength", "agility", "presence", "toughness"]) {
-    if (data.abilities[k] !== null) sys[`system.abilities.${k}.value`] = data.abilities[k];
-  }
-  if (data.hpMax !== null) sys["system.hp.max"] = data.hpMax;
-  if (data.hp !== null) sys["system.hp.value"] = data.hp;
-  if (data.omens !== null) { sys["system.omens.value"] = data.omens; sys["system.omens.max"] = data.omens; }
-  if (data.powers !== null) { sys["system.powerUses.value"] = data.powers; sys["system.powerUses.max"] = data.powers; }
-  if (data.silver !== null) sys["system.silver"] = data.silver;
-  if (data.miseries !== null) sys["system.miseries.value"] = data.miseries;
-  if (data.description) {
-    const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-    sys["system.description"] = data.description.split(/\n\s*\n/).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("");
-  }
-  await actor.update(sys);
+  await actor.update(changes);
   return { items: made.length };
 }
 
@@ -2015,7 +1831,7 @@ async function deleteScene({ fileName }) {
 async function triggerTest({ actorId, ability, dr, label, place }) {
   const actor = game.actors.get(actorId);
   if (!actor) throw new Error("Character not found in Foundry.");
-  const mod = Number(actor.system?.abilities?.[ability]?.value ?? 0);
+  const mod = foundry3dCore.abilityOf(actor, ability);
   dr += globalThis.foundry3dRules?.testPenalty?.({ actor, ability, place }) || 0; // armor, a heavy load
   const roll = await new Roll("1d20 + @mod", { mod }).evaluate();
   const passed = roll.total >= dr;
@@ -2043,11 +1859,10 @@ async function triggerHp({ actorId, sceneId, tokenId, dice, sign, label }) {
   if (!actor) throw new Error("The target is gone.");
   const roll = await new Roll(dice).evaluate();
   const amount = Math.max(0, Math.round(roll.total));
-  const max = Number(actor.system?.hp?.max ?? 0);
-  const hp = Number(actor.system?.hp?.value ?? 0);
+  const { max, value: hp } = foundry3dCore.hp(actor);
   const low = globalThis.foundry3dRules?.lowestHp?.({ actor }) ?? 0;
   const value = Math.max(low, Math.min(hp + sign * amount, Math.max(max, hp)));
-  await actor.update({ "system.hp.value": value });
+  await actor.update(foundry3dCore.setHp(actor, value));
   await roll.toMessage({
     speaker: ChatMessage.getSpeaker({ actor }),
     flavor: `${label}: ${name || actor.name} ${sign < 0 ? "takes" : "regains"} ${amount} HP${name ? "" : ` (now ${value}/${max})`}.`, // (a creature's HP are only in the GM's Selection)
@@ -2088,7 +1903,7 @@ async function giveItem({ actorId, name, count, label, ref }) {
     }
   }
   const types = (globalThis.Item?.TYPES || Object.keys(game.documentTypes?.Item || {})).filter((t) => t !== "base");
-  const plain = ["misc", "item", "loot", "equipment", "gear"].find((t) => types.includes(t)) || types[0];
+  const plain = [foundry3dCore.system.plainItem, "item", "loot", "equipment", "gear"].find((t) => types.includes(t)) || types[0];
   if (!o && !plain) throw new Error("This game system has no item type to give.");
   if (!o) o = { name, type: plain, system: {} };
   delete o._id;
@@ -2116,12 +1931,13 @@ async function giveItem({ actorId, name, count, label, ref }) {
 // would offer the same five calls: listContent, contentEnemy, giveItem,
 // createItem and saveLoot/loadLoot.
 
-async function listContent({ kind, query, source, limit }) {
+async function listContent({ kind, query, source, limit, rules }) {
+  const r = { ...(rules?.default || {}), ...(rules?.[game.system.id] || {}) };
   const docName = kind === "enemies" ? "Actor" : "Item";
   const q = String(query || "").toLowerCase().trim();
-  // Only actors that can fight: in Mörk Borg creatures and followers (containers and
-  // misery trackers have no HP); in other systems anything but player characters.
-  const skipActor = (t) => (game.system.id === "morkborg" ? !["creature", "follower"].includes(t) : t === "character");
+  // Only actors that can fight: what the rules module lists, else anything but player characters.
+  const creatures = foundry3dCore.system.creatureTypes;
+  const skipActor = (t) => (creatures ? !creatures.includes(t) : [r.playerType || "character", ...(r.playerTypes || []), ...(r.notCreatures || [])].includes(t));
   const out = [];
   let total = 0;
   const add = (src, id, name, type) => {
@@ -2409,7 +2225,7 @@ async function parties({ sceneId, sceneTag, rules }) {
   const r = { ...(rules?.default || {}), ...(rules?.[game.system.id] || {}) };
   const own = (doc, user) => Number(doc?.ownership?.[user.id] ?? -1);
   const rule = globalThis.foundry3dRules?.fallen;
-  const dead = (a) => (a && rule ? rule({ actor: a })?.state === "dead" : Number(a?.system?.hp?.max ?? 0) > 0 && Number(a?.system?.hp?.value ?? 0) <= 0);
+  const dead = foundry3dCore.isDead;
   const flag = (a, k) => a.getFlag("foundry3d", k);
   // (the same list as in ownCharacter)
   const types = (globalThis.Actor?.TYPES || Object.keys(game.documentTypes?.Actor || {})).filter((t) => t !== "base");
@@ -2445,8 +2261,7 @@ async function graves({ rules, busy, how, set }) {
   const list = [];
   const down = [];
   for (const a of actors) {
-    const hp = a.system?.hp;
-    const f = rule ? rule({ actor: a }) : Number(hp?.max ?? 0) > 0 && Number(hp?.value ?? 0) <= 0 ? { state: "dead" } : null;
+    const f = rule ? rule({ actor: a }) : foundry3dCore.noHp(a) ? { state: "dead" } : null;
     if (f) down.push(a.id);
     let g = flag(a, "grave");
     if (f?.state !== "dead") {
@@ -2493,7 +2308,7 @@ async function setPlaying({ userId, id }) {
 
 // Living creatures in these 3D scenes that belong to a player. (The dead stay where they are.)
 async function ownedCreatures({ sceneId, scenes }) {
-  const dead = (a) => Number(a?.system?.hp?.max ?? 0) > 0 && Number(a?.system?.hp?.value ?? 0) <= 0;
+  const dead = foundry3dCore.noHp;
   const scene = game.scenes.get(sceneId);
   const size = scene.grid.size;
   const d = scene.dimensions;
@@ -2598,7 +2413,6 @@ module.exports = {
   createItem,
   saveLoot,
   loadLoot,
-  ABILITIES,
   joinCharacter,
   ownCharacter,
   assignCharacter,

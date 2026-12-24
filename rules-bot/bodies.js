@@ -11,7 +11,7 @@
 // leave a body, unless they have one or the GM took it away. Returns the actor ids of all that are dead.
 async function leaveBodies({ sceneId, list }) {
   const rule = globalThis.foundry3dRules?.fallen;
-  const isDead = (a) => (rule ? rule({ actor: a })?.state === "dead" : Number(a.system?.hp?.max ?? 0) > 0 && Number(a.system?.hp?.value ?? 0) <= 0);
+  const { isDead } = foundry3dCore;
   const scene = game.scenes.get(sceneId);
   const { size } = scene.grid, d = scene.dimensions;
   const dead = [];
@@ -46,7 +46,7 @@ async function removeBody({ actorId }) {
 // Bodies of characters that live again: [{ tokenId, actorId, scene, x, z, y }].
 async function risen({ sceneId }) {
   const rule = globalThis.foundry3dRules?.fallen;
-  const isDead = (a) => (rule ? rule({ actor: a })?.state === "dead" : Number(a.system?.hp?.max ?? 0) > 0 && Number(a.system?.hp?.value ?? 0) <= 0);
+  const { isDead } = foundry3dCore;
   const scene = game.scenes.get(sceneId);
   const { size } = scene.grid, d = scene.dimensions;
   return scene.tokens.filter((t) => t.flags?.foundry3d?.body && t.actor && !isDead(t.actor)).map((t) => ({
@@ -64,7 +64,7 @@ async function risen({ sceneId }) {
 async function body({ sceneId, who, taker, near, take }) {
   const rules = globalThis.foundry3dRules || {};
   const get = foundry.utils.getProperty;
-  const isDead = (a) => (rules.fallen ? rules.fallen({ actor: a })?.state === "dead" : Number(a.system?.hp?.max ?? 0) > 0 && Number(a.system?.hp?.value ?? 0) <= 0);
+  const { isDead } = foundry3dCore;
   if (take) await globalThis.f3dTrade.repair(); // (trade.js)
   const scene = game.scenes.get(sceneId);
   const token = who.tokenId ? scene.tokens.get(who.tokenId) : null;
@@ -72,7 +72,7 @@ async function body({ sceneId, who, taker, near, take }) {
   if (!actor || (token && (token.flags?.foundry3d?.scene || "") !== near.scene)) throw new Error("That body is gone.");
   const name = token?.name || actor.name;
   // (as getPositions counts a creature: no hit points left)
-  if (!(token && !token.flags.foundry3d.body ? Number(actor.system?.hp?.max ?? 0) > 0 && Number(actor.system?.hp?.value ?? 0) <= 0 : isDead(actor))) throw new Error(`${name} isn't dead.`);
+  if (!(token && !token.flags.foundry3d.body ? foundry3dCore.noHp(actor) : isDead(actor))) throw new Error(`${name} isn't dead.`);
   const { size } = scene.grid, d = scene.dimensions;
   const at = token ? {
     x: (token.x + (token.width * size) / 2 - d.sceneX - d.sceneWidth / 2) / size,

@@ -254,7 +254,7 @@ var undo_button: Button
 var ring: MeshInstance3D       # marks the selected enemy
 
 # Triggers and checkpoints (the scene's "logic"; saved with it)
-const TRIGGER_TEMPLATES := [
+var trigger_templates := [
 	"WHEN player ENTERS", "WHEN enemy ENTERS", "WHEN anyone ENTERS", "WHEN player LEAVES",
 	"WHEN \"Name\" ENTERS", "WHEN player USES", "WHEN scene STARTS", "WHEN time 18:00",
 	"WHEN player WITHIN 3 OF \"Name\"", "WHEN player BEYOND 10 OF \"Name\"", "WHEN \"Name\" WITHIN 3 OF \"Name\"", "ONCE", "ONCE EACH",
@@ -910,12 +910,10 @@ func _build_ui() -> void:
 	fight_buttons.visible = false
 	var rules_row := HFlowContainer.new()
 	box.add_child(rules_row)
-	rule_buttons["partyInitiative"] = _button(rules_row, "Initiative: party d6", func():
+	rule_buttons["partyInitiative"] = _button(rules_row, "Initiative: sides", func():
 		send.call({"type": "initiative-mode", "mode": "party" if initiative == "individual" else "individual"}))
-	rule_buttons["partyInitiative"].tooltip_text = "Click to switch. Party d6: one roll each round for which side starts it; the first player to press the button makes it. Individual d20: every player rolls d20 + Agility for their own character once, when the fight starts. Counts from the next fight on."
 	_button(rules_row, "Turn rules...", open_turn_rules).tooltip_text = "How far everybody walks in a turn, and how many attacks and actions they have: everywhere, in this scene, or only in this fight. For one creature or character: Selection > Stats and items..."
-	rule_buttons["misery"] = _button(rules_row, "Misery check", func(): send.call({"type": "misery"}))
-	rule_buttons["misery"].tooltip_text = "Foundry's daily misery roll, kept on the world's misery tracker (its die is set there)."
+	gm_rolls = rules_row
 	box.add_child(HSeparator.new())
 	_label(box, "DICE LOG").add_theme_font_size_override("font_size", 12)
 	rolls_public = CheckBox.new()
@@ -1161,8 +1159,9 @@ func _show_selection_parts() -> void:
 	effects_label.visible = effects_label.text != ""
 	var alive: bool = ids.any(func(i): return not enemies[i]["dead"])
 	attack_button.disabled = not alive
-	for rule in ["morale", "reaction"]:
-		rule_buttons[rule].disabled = ids.is_empty()
+	for b in roll_buttons:
+		if b.has_meta("creature"):
+			b.disabled = ids.is_empty()
 	creature_buttons["play"].disabled = ids.size() + folk.size() > 1
 	creature_buttons["copy"].disabled = ids.is_empty()
 	creature_buttons["look"].disabled = ids.is_empty()
@@ -4258,14 +4257,45 @@ func _gm_right_click(screen: Vector2) -> void:
 
 var attack_button: Button
 var rule_buttons := {}         # rule name -> its button, shown when the game system has that rule
+var gm_rolls: Control          # where the game system's own rolls for the GM go, and those for a creature
+var creature_rolls: Control
+var roll_buttons: Array = []
+var initiative_words := {}     # "party", "individual": what it is called
 var initiative := "party"      # or "individual": how the next fight decides who goes when
 var rule_names: Array = []
 var can_defend := true         # the game system has rules for enemies' attacks (bot "system")
 
 
-# Which rules the bot has for the world's game system (from main).
-func set_rules(names: Array) -> void:
+# Which rules the bot has for the world's game system (from main); its message "system" says the rest.
+func set_rules(names: Array, system: Dictionary) -> void:
 	rule_names = names
+	initiative_words = system["initiativeWords"] if system.get("initiativeWords") is Dictionary else {}
+	if rule_buttons.has("partyInitiative"):
+		rule_buttons["partyInitiative"].tooltip_text = str(initiative_words.get("hint", "Click to switch between one roll for each side and one for everybody. Counts from the next fight on."))
+	_name_test(system)
+	for b in roll_buttons:
+		b.get_parent().remove_child(b)
+		b.queue_free()
+	roll_buttons.clear()
+	for list in [["gmRolls", gm_rolls], ["creatureRolls", creature_rolls]]:
+		if list[1] == null or not system.get(list[0]) is Array:
+			continue
+		var own: bool = list[0] == "creatureRolls"
+		for e in system[list[0]]:
+			if not e is Dictionary:
+				continue
+			var rule := str(e.get("rule", ""))
+			var b := _button(list[1], str(e.get("name", rule)), func():
+				if not own:
+					send.call({"type": "gm-roll", "rule": rule})
+				elif selected_id != "":
+					send.call({"type": "gm-roll", "rule": rule, "id": selected_id}))
+			b.tooltip_text = str(e.get("hint", ""))
+			if own:
+				b.set_meta("creature", true)
+				b.disabled = selection.is_empty()
+				list[1].move_child(b, attack_button.get_index() + 1 + roll_buttons.filter(func(o): return o.has_meta("creature")).size())
+			roll_buttons.append(b)
 	can_defend = rule_names.has("attack")
 	if attack_button != null:
 		attack_button.visible = can_defend
@@ -4274,10 +4304,21 @@ func set_rules(names: Array) -> void:
 	_show_sheet()
 
 
+# The line TEST in the trigger editor, with an ability of this game system.
+func _name_test(system: Dictionary) -> void:
+	var list: Array = system["abilities"] if system.get("abilities") is Array else []
+	if list.is_empty():
+		return
+	var i := trigger_templates.find_custom(func(t: String): return t.begins_with("TEST "))
+	trigger_templates[i] = "TEST %s DR %d" % [str(list[mini(1, list.size() - 1)].get("id", "")), int(system.get("testDR", 12))]
+	if template_list != null:
+		template_list.set_item_text(i, trigger_templates[i])
+
+
 func set_initiative(mode: String) -> void:
 	initiative = mode
 	if rule_buttons.has("partyInitiative"):
-		rule_buttons["partyInitiative"].text = "Initiative: individual d20" if mode == "individual" else "Initiative: party d6"
+		rule_buttons["partyInitiative"].text = "Initiative: " + str(initiative_words.get(mode, "everybody" if mode == "individual" else "sides"))
 
 
 # Play mode's tools, its half of the Library, and the New creature window.
@@ -4357,14 +4398,7 @@ func _build_creature_box(box: VBoxContainer) -> void:
 		target_mode = true
 		_gm_status("Click a player to attack (%s cancels)." % InputActions.key_text("cancel")))
 	attack_button.tooltip_text = "Then click a player: the picked creatures go there and attack. The same as a right click on the player."
-	rule_buttons["morale"] = _button(row, "Morale check", func():
-		if selected_id != "":
-			send.call({"type": "enemy-morale", "id": selected_id}))
-	rule_buttons["morale"].tooltip_text = "Rolls whether the picked creature flees or gives up."
-	rule_buttons["reaction"] = _button(row, "Reaction", func():
-		if selected_id != "":
-			send.call({"type": "enemy-reaction", "id": selected_id}))
-	rule_buttons["reaction"].tooltip_text = "Rolls how the picked creature takes to the players."
+	creature_rolls = row
 	creature_buttons["status"] = _button(row, "Status effects...", open_status)
 	creature_buttons["status"].tooltip_text = "Puts Foundry's status effects, such as stunned or poisoned, on the picked creatures and characters, and takes them off."
 	effects_label = _label(creature_play, "")
@@ -6058,7 +6092,7 @@ func _build_trigger_ui() -> void:
 	template_list.clip_text = true
 	template_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	template_list.tooltip_text = "Every kind of line there is; it goes in the box below, where you can change it."
-	for t in TRIGGER_TEMPLATES:
+	for t in trigger_templates:
 		template_list.add_item(t)
 	template_list.item_selected.connect(_on_template)
 	row.add_child(template_list)
@@ -6091,7 +6125,7 @@ func _build_trigger_ui() -> void:
 	template_upload.visible = false
 	box.add_child(template_upload)
 	_button(template_upload, "Upload sound files...", func():
-		var kind: String = TRIGGER_TEMPLATES[template_list.selected].get_slice(" ", 0)
+		var kind: String = trigger_templates[template_list.selected].get_slice(" ", 0)
 		uploader.pick("sound", {"line": true} if kind == "SOUND" else {"layer": kind.to_lower()})).tooltip_text = \
 			"Sound files from this computer (.ogg, .mp3, .wav), as many as you like. They are saved in Foundry, and from then on in the list above."
 	row = HBoxContainer.new()
@@ -6119,7 +6153,7 @@ func _build_trigger_ui() -> void:
 
 # A kind of line was picked, or the sound it is about.
 func _on_template(i: int, pick := "") -> void:
-	var t: String = TRIGGER_TEMPLATES[i]
+	var t: String = trigger_templates[i]
 	template_sound.visible = t.contains("\"Sound\"") or t.begins_with("SOUND")
 	template_upload.visible = template_sound.visible
 	if template_sound.visible:
@@ -6170,7 +6204,7 @@ func refresh_template(pick := "") -> void:
 
 # The builder's line, with real names filled in where it can.
 func _template_text(i: int) -> String:
-	var t: String = TRIGGER_TEMPLATES[i]
+	var t: String = trigger_templates[i]
 	if t.begins_with("TELEPORT") and not checkpoints.is_empty():
 		return "TELEPORT \"%s\"" % checkpoints[0]["name"]
 	if t.contains("\"Door\""):
@@ -7365,7 +7399,7 @@ func _show_prop_preview(pl: Dictionary) -> void:
 	prop_preview.visible = true
 
 
-# The selected enemy's Mörk Borg stats (from the rules bot).
+# What there is to know of the selected creature in its game system (from the rules bot).
 func _show_sheet() -> void:
 	if sheet_label == null:
 		return
@@ -7373,16 +7407,7 @@ func _show_sheet() -> void:
 	if selected_id == "" or not sh is Dictionary:
 		sheet_label.text = "" if selected_id == "" else "Loading stats ..."
 		return
-	var lines := []
-	if str(sh.get("armor", "")) != "":
-		lines.append("Armour: " + str(sh["armor"]))
-	if str(sh.get("attack", "")) != "":
-		lines.append("Attack: " + str(sh["attack"]))
-	if str(sh.get("held", "")) != "":
-		lines.append("Holds and wears: " + str(sh["held"]))
-	lines.append("Morale: " + str(sh.get("morale", "?")))
-	if str(sh.get("special", "")) != "":
-		lines.append("Special: " + str(sh["special"]))
+	var lines: Array = sh["lines"].duplicate() if sh.get("lines") is Array else []
 	lines.append("Right click: move." + ("  Right click a player: attack." if can_defend else ""))
 	sheet_label.text = "\n".join(PackedStringArray(lines))
 

@@ -1,0 +1,17 @@
+{
+  "playerType": "character",
+  "playerTypes": [
+    "character"
+  ],
+  "npcType": "follower",
+  "notCreatures": [
+    "container",
+    "misery-tracker"
+  ],
+  "builder": {
+    "label": "Roll with Mörk Borg's scvm generator",
+    "module": "systems/morkborg/module/scvm/scvmfactory.js",
+    "choices": "findAllowedClasses",
+    "apply": "scvmifyActor"
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "health": "system.hp",
+  "abilityScores": "system.abilities",
+  "abilities": [
+    { "id": "strength", "name": "Strength" },
+    { "id": "agility", "name": "Agility" },
+    { "id": "presence", "name": "Presence" },
+    { "id": "toughness", "name": "Toughness" }
+  ],
+  "testDR": 12,
+  "creatureTypes": ["creature", "follower"],
+  "plainItem": "misc",
+  "useKinds": ["power", "feat", "use"],
+  "initiative": {
+    "party": "party d6",
+    "individual": "individual d20",
+    "hint": "Click to switch. Party d6: one roll each round for which side starts it; the first player to press the button makes it. Individual d20: every player rolls d20 + Agility for their own character once, when the fight starts. Counts from the next fight on."
+  },
+  "gmRolls": [
+    { "rule": "misery", "name": "Misery check", "hint": "Foundry's daily misery roll, kept on the world's misery tracker (its die is set there)." }
+  ],
+  "creatureRolls": [
+    { "rule": "morale", "name": "Morale check", "hint": "Rolls whether the picked creature flees or gives up." },
+    { "rule": "reaction", "name": "Reaction", "hint": "Rolls how the picked creature takes to the players." }
+  ],
+  "macroExample": [
+    "# Summon allies (an example: change anything)",
+    "ROLL kind d6",
+    "PICK who kind 1-3 \"skeletons\" 4-6 \"zombies\"",
+    "ROLL count d4",
+    "TEST control presence DR 12",
+    "IF control passed",
+    "  SET ctl \"You dominate them completely.\"",
+    "ELSE",
+    "  SET ctl \"You have no control over them.\"",
+    "END",
+    "SAY \"You read the foul psychopomp and summon ({count}) ({who}). ({ctl})\""
+  ]
+}

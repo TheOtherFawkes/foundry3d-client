@@ -1,0 +1,6 @@
+{
+  "skeleton-minion": { "type": "creature", "system": { "hp": { "value": 4, "max": 4 }, "armor": "", "attack": "Claws d4", "morale": 12 } },
+  "skeleton-warrior": { "type": "creature", "system": { "hp": { "value": 8, "max": 8 }, "armor": "-d2", "attack": "Rusty sword d6", "morale": 12 } },
+  "skeleton-rogue": { "type": "creature", "system": { "hp": { "value": 6, "max": 6 }, "armor": "", "attack": "Dagger d4", "morale": 12 } },
+  "skeleton-mage": { "type": "creature", "system": { "hp": { "value": 5, "max": 5 }, "armor": "", "attack": "Grave bolt d6", "morale": 12 } }
+}

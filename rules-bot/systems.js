@@ -4,6 +4,8 @@
 
 const fs = require("fs");
 const path = require("path");
+const Core = require("./core.js");
+const Import = require("./sheet_import.js");
 
 const METRES = 1.5; // one grid square, as client/models.gd SQUARE
 const INTERFACE = 2; // goes up when a rules module written for an older bot would no longer work
@@ -49,20 +51,26 @@ function read(id, extra = {}) {
     id, title: String(manifest.title || id),
     data: merge(merge(readData(path.join(dir, "data")), extra), readData(path.join(LOCAL, id))),
     source: fs.readFileSync(path.join(dir, "rules.js"), "utf8"),
+    importer: fs.existsSync(path.join(dir, "import.js")) ? path.join(dir, "import.js") : "",
   };
 }
 
-// Puts the rules into the bot's Foundry page, as globalThis.foundry3dRules.
-// Returns { id, title, can, hud }: can = the names of the rules it has, hud = data/hud.json
-// (the skin and first layout of the player's screen). Without a
-// folder for this system, or with a broken one, can is empty and the game runs on.
+// Puts the rules into the bot's Foundry page, as globalThis.foundry3dRules (and core.js, which every
+// game system needs, as foundry3dCore).
+// Returns { id, title, can, data, importer }: can = the names of the rules it has, data = its data/*.json,
+// importer = its import.js, or null. Without a
+// folder for this system, or with a broken one, can and data are empty and the game runs on.
 async function start(page, id, extra) {
+  const none = { id, title: "", can: [], data: {}, importer: null };
   try {
     const m = read(id, extra);
     if (!m) {
-      console.warn(`No rules module for the game system '${id}': scenes and movement work, attacks are off.`);
-      return { id, title: "", can: [] };
+      await page.evaluate(Core.install, {});
+      console.warn(`No rules module for the game system '${id}': scenes, movement, hit points and ability tests work, attacks are off.`);
+      return none;
     }
+    const importer = m.importer ? require(m.importer)(m.data, Import.tools) : null;
+    await page.evaluate(Core.install, m.data.system || {});
     const can = await page.evaluate(`(() => {
 const module = { exports: null };
 ${m.source}
@@ -70,10 +78,11 @@ ${m.source}
 return Object.keys(globalThis.foundry3dRules);
 })()`);
     console.log(`Rules module: ${m.title} (${can.join(", ")}).`);
-    return { id, title: m.title, can, hud: isObject(m.data.hud) ? m.data.hud : null };
+    return { id, title: m.title, can, data: m.data, importer };
   } catch (e) {
     console.error(`The rules module for '${id}' could not be loaded, attacks are off: ${e.message}`);
-    return { id, title: "", can: [] };
+    await page.evaluate(Core.install, {});
+    return none;
   }
 }
 
