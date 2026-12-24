@@ -22,6 +22,7 @@ var art := ""
 var aspect := 0.6             # width / height
 var _quad: MeshInstance3D
 var _mat: StandardMaterial3D
+var tip := 0.0                 # turned in its own plane, about its middle (radians)
 var moves = null              # its character's whole_moves.gd (avatar.gd), or null
 
 
@@ -191,7 +192,10 @@ func _face(cam: Camera3D) -> void:
 	size.y *= high
 	_mat.albedo_color = Color.WHITE.lerp(Color(1.0, 0.35, 0.3), clampf(pose.red, 0.0, 1.0) * 0.6)
 	var b := Basis(q)
-	var t := Transform3D(b * Basis(Vector3(0, 0, 1), roll) * Basis.from_scale(Vector3(size.x, size.y, 1.0)), at + b * Vector3(tall / 2.0 * lying, 0, 0))
+	var half := Vector2(size.x * TOP * aspect, size.y * TOP) / 2.0
+	var middle := absf(sin(tip)) * absf(half.x) + absf(cos(tip)) * half.y  # so high that its lowest corner is on the ground
+	var tipped := Transform3D(Basis(Vector3(0, 0, 1), tip), Vector3(0, middle, 0)) * Transform3D(Basis.from_scale(Vector3(size.x, size.y, 1.0)), Vector3(0, -half.y, 0))
+	var t := Transform3D(b * Basis(Vector3(0, 0, 1), roll), at + b * Vector3(tall / 2.0 * lying, 0, 0)) * tipped
 	if roll != 0.0 or above > 0.0:
 		# No corner of it below the ground.
 		var low := INF

@@ -4250,7 +4250,7 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	height_spin.allow_lesser = true
 	height_spin.allow_greater = true
 	height_spin.value = 50
-	height_spin.tooltip_text = "50 = normal, 1 = half as tall, 100 = twice as tall."
+	height_spin.tooltip_text = "50 = normal, 1 = half as tall, 100 = twice as tall. For a whole kind: Looks of its kind..."
 	height_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
 	row.add_child(height_spin)
 	_button(row, "Set for all", _on_set_height).tooltip_text = "Gives every picked creature this height."
@@ -4320,7 +4320,7 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	creature_buttons["looks"] = _button(row, "Looks of its kind...", func():
 		if enemies.has(selected_id):
 			_open_looks({"id": selected_id}, str(enemies[selected_id]["name"])))
-	creature_buttons["looks"].tooltip_text = "Any number of looks for this kind of creature, from which new ones draw at random: models, objects and pictures, how often each comes up, and 3D, 2D or both."
+	creature_buttons["looks"].tooltip_text = "How tall this kind is and how it stands, and any number of looks for it, from which new ones draw at random: models, objects and pictures, how often each comes up, and 3D, 2D or both."
 	creature_buttons["model"] = _button(row, "Back to model", _on_reset_look)
 	creature_buttons["model"].tooltip_text = "Drop its own look: it shows the model it was placed with again."
 	act_menu = MenuButton.new()
@@ -4367,7 +4367,7 @@ func _open_looks(who: Dictionary, name: String) -> void:
 		looks_window.send = func(m): send.call(m)
 		looks_window.upload = func(id: String, then: Callable): Avatar.Parts.CustomModels.instance.upload(id, then)
 		looks_window.picked_look = _picked_look
-		looks_window.edit = func(l: Dictionary, art: String, title: String, then: Callable) -> bool: return edit_entry.call(l, art, title, then)
+		looks_window.edit = func(l: Dictionary, art: String, title: String, stand: Dictionary, then: Callable) -> bool: return edit_entry.call(l, art, title, stand, then)
 		add_child(looks_window)
 	looks_window.open(who, name, str(enemies[who["id"]].get("kind", "")) if enemies.has(who.get("id")) else str(who.get("type", "")))
 
@@ -4397,8 +4397,15 @@ func _picked_look() -> Dictionary:
 		return {}
 	var en: Dictionary = enemies[selected_id]
 	var out := {"model": str(en.get("model", "")), "name": str(en["name"])}
-	if str(en.get("lk", "")) != "" or int(en.get("height", 50)) != 50:
-		out["look"] = creature_look.call(selected_id)
+	if str(en.get("lk", "")) != "" or en.get("own_height", false):
+		# (what is only its kind's, or normal, isn't part of its look: this may be another kind's list)
+		var l: Dictionary = creature_look.call(selected_id)
+		for k in ["turn", "tip", "lift"]:
+			if en.get("st", {}).has(k) or float(l[k]) == 0.0:
+				l.erase(k)
+		if not en.get("own_height", false):
+			l.erase("height")
+		out["look"] = l
 	return out
 
 
@@ -5474,8 +5481,10 @@ func _on_duplicate() -> void:
 				var copy := {"draw": en.get("drawn", false), "type": en["kind"], "model": en.get("model", ""), "x": n.x, "z": n.y, "rot": en["rot"], "y": ey}
 				if str(en.get("lk", "")) != "" and enemy_looks.has(selected_id):
 					copy["look"] = creature_look.call(selected_id)  # a dressed NPC keeps its clothes
-				elif int(en.get("height", 50)) != 50:
+				elif en.get("own_height", false):
 					copy["h"] = int(en["height"])
+				if en.get("hand_height", false):
+					copy.merge({"h": int(en["height"]), "tall": true}, true)
 				if behave.known.get(selected_id, {}).get("own") is Dictionary:
 					copy["behave"] = behave.known[selected_id]["own"]
 				_send_here({"type": "enemy-place", "enemies": [copy]})

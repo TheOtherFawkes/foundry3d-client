@@ -64,7 +64,7 @@ static func look_for(kind: String) -> Dictionary:
 	var fit = _read().get(kind)
 	if fit is Dictionary:
 		for k in FIT_KEYS:
-			if fit.has(k):
+			if fit.has(k) and not (k in ["turn", "tip", "lift"] and is_zero_approx(float(fit[k]))):  # (its kind may have those)
 				out[k] = fit[k]
 		return out
 	var half: Array = Models.footprint(kind) if not Props.KINDS.has(kind) else [0.5, 0.5]
