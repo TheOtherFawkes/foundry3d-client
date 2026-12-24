@@ -36,6 +36,7 @@ const FILE_ITEMS := [
 	[1, "Open...", "scene_open", "Open a saved scene, or delete one (asks first)."],
 	[3, "Save as...", "scene_save_as", "Save the whole scene under a new name (asks before replacing a saved scene). Changes save by themselves."],
 	[4, "Show to players", "", "Bring the players to the scene you are viewing. A scene without a name asks for one first."],
+	[5, "Log-in picture...", "", "The picture everybody sees behind the log-in screens."],
 ]
 const SceneView := preload("res://scene_view.gd")
 const Effects := preload("res://effects.gd")
@@ -69,6 +70,7 @@ const TextureLook := preload("res://texture_look.gd")
 const TriggerReset := preload("res://trigger_reset.gd")
 const LooksWindow := preload("res://looks_window.gd")
 const CleanUp := preload("res://clean_up.gd")
+const DmSplash := preload("res://dm_splash.gd")
 const AssetUpload := preload("res://asset_upload.gd")
 const SceneUpload := preload("res://scene_upload.gd")
 const InputActions := preload("res://input_actions.gd")
@@ -230,6 +232,8 @@ var count_spin: SpinBox
 var remove_dialog: ConfirmationDialog  # Edit > Remove all enemies asks here first
 const RollLog := preload("res://roll_log.gd")
 var roll_log: RollLog           # set by main: the dice log
+var handouts                   # set by main: handouts.gd
+var handout_ui                 # the Handouts window (dm_handouts.gd)
 var roll_view: RollLog.View     # ... as the Combat window shows it
 var rolls_public: CheckBox
 var roll_hide_button: Button
@@ -239,7 +243,7 @@ var ring: MeshInstance3D       # marks the selected enemy
 # Triggers and checkpoints (the scene's "logic"; saved with it)
 const TRIGGER_TEMPLATES := [
 	"WHEN player ENTERS", "WHEN enemy ENTERS", "WHEN anyone ENTERS", "WHEN player LEAVES",
-	"WHEN \"Name\" ENTERS", "WHEN player USES", "WHEN scene STARTS",
+	"WHEN \"Name\" ENTERS", "WHEN player USES", "WHEN scene STARTS", "WHEN time 18:00",
 	"WHEN player WITHIN 3 OF \"Name\"", "WHEN player BEYOND 10 OF \"Name\"", "WHEN \"Name\" WITHIN 3 OF \"Name\"", "ONCE", "ONCE EACH",
 	"IF failed", "IF passed", "IF chance 50", "IF turn-based", "IF NOT turn-based",
 	"IF player", "IF enemy", "IF WITHIN 3 OF \"Name\"", "IF BEYOND 3 OF \"Name\"", "IF player WITHIN 5 OF \"Name\"", "ELSE", "END",
@@ -259,7 +263,7 @@ const TRIGGER_TEMPLATES := [
 	"IF open \"Door\"", "IF locked \"Door\"",
 	"SHOW \"Sticker\"", "HIDE \"Sticker\"",
 	"WEATHER RAIN", "WEATHER SNOW STRENGTH 60 WIND 3 FADE 10", "WEATHER CLEAR FADE 10", "WEATHER SCENE",
-	"IF weather rain", "IF outside", "IF inside",
+	"IF weather rain", "IF time 18:00 TO 6:00", "IF outside", "IF inside",
 	"SPAWN warrior COUNT 2 AT x z", "PLACE chest AT x z", "GIVE \"Torch\"",
 ]
 var triggers: Array = []       # [{id, name, cells: {"x,z": true}, script}]
@@ -892,6 +896,7 @@ func _build_ui() -> void:
 	rolls_public.toggled.connect(func(on: bool): send.call({"type": "rolls-hide", "on": not on}))
 	box.add_child(rolls_public)
 	roll_view = RollLog.View.new(roll_log)
+	roll_view.rolls_only = true
 	roll_view.pick = true
 	roll_view.custom_minimum_size = Vector2(200, 260)
 	roll_view.tooltip_text = "Every roll and attack, newest last. Click one to pick it."
@@ -905,6 +910,15 @@ func _build_ui() -> void:
 	undo_button = _button(log_row, "Undo the attack", func(): send.call({"type": "attack-undo", "attackId": str(roll_log.find(roll_view.picked).get("attack", ""))}))
 	undo_button.tooltip_text = "Pick a line that says who hit whom: the hit points that attack took come back."
 	sync_roll_buttons()
+
+	box = _small_panel_box("dm.chat", "Chat and dice")
+	roll_log.gm_chat = load("res://chat.gd").new(roll_log)
+	box.add_child(roll_log.gm_chat)
+
+	box = _small_panel_box("dm.handouts", "Handouts")
+	handout_ui = load("res://dm_handouts.gd").new(handouts, roll_log)
+	handout_ui.status = _status
+	box.add_child(handout_ui)
 
 	box = _small_panel_box("dm.keys", "Keys")
 	keys_label = _label(box, "")
@@ -1859,9 +1873,10 @@ func _inspect_wall(add: Callable, r: Dictionary) -> void:
 		_inspect_look(add, ["window", "shutters"], "Section ", func():
 			var ws := str(piece.call().get("ws", ""))
 			return ws if ws != "" else "%s.%s" % [kit["window"], kit["shutters"]], func(ws): view.set_piece_window([edge], ws))
-	for key in ["lb", "sb"]:
-		add.call("Light" if key == "lb" else "Sound", TYPE_INT, func(): return int(piece.call().get(key, -1)) + 1, func(v): view.set_piece_pass([edge], key, int(v) - 1),
-				"Whether %s gets through this wall section." % ("light" if key == "lb" else "sound"), PROPERTY_HINT_ENUM, "As its type:0,Passes:1,Blocked:2")
+	for way in [["lb", "Light", "light gets"], ["sb", "Sound", "sound gets"], ["vb", "Sight", "targeting and attacks get"]]:
+		var key: String = way[0]
+		add.call(way[1], TYPE_INT, func(): return int(piece.call().get(key, -1)) + 1, func(v): view.set_piece_pass([edge], key, int(v) - 1),
+				"Whether %s through this wall section." % way[2], PROPERTY_HINT_ENUM, "As its type:0,Passes:1,Blocked:2")
 	if not kit.is_empty():
 		var parts: Array = ["Both sides"] + SceneView.KIT_PARTS.slice(0, 3 if kit["face"] == "plaster" else 2)
 		var at := clampi(inspect_side, 0, parts.size() - 1)
@@ -2581,6 +2596,8 @@ func _on_file_menu(id: int) -> void:
 			_on_save_as()
 		4:
 			_on_show_to_players()
+		5:
+			open_splash()
 
 
 # The File menu's labels with their keys, from the action registry.
@@ -4355,6 +4372,16 @@ func _open_looks(who: Dictionary, name: String) -> void:
 	looks_window.open(who, name, str(enemies[who["id"]].get("kind", "")) if enemies.has(who.get("id")) else str(who.get("type", "")))
 
 
+# File > Log-in picture...
+func open_splash() -> void:
+	if splash == null:
+		splash = DmSplash.new()
+		splash.send = func(m): send.call(m)
+		splash.handouts = handouts
+		add_child(splash)
+	splash.open()
+
+
 # World > Clean up...
 func open_clean_up() -> void:
 	if clean_up == null:
@@ -4406,6 +4433,7 @@ func _on_act(i: int) -> void:
 
 var act_menu: MenuButton
 var looks_window: LooksWindow   # "Looks of its kind..."
+var splash: DmSplash           # "Log-in picture..."
 var clean_up: CleanUp          # "Clean up..."
 var give_menu: MenuButton
 var name_check: CheckBox
@@ -5974,11 +6002,11 @@ func _select_trigger(i: int) -> void:
 	_refresh_trigger_ui()
 
 
-# WHEN player WITHIN 3 OF "Name" and WHEN scene STARTS go off without painted squares.
+# WHEN player WITHIN 3 OF "Name" WHEN scene STARTS and WHEN time 18:00 go off without painted squares.
 static func _needs_no_zone(script: String) -> bool:
 	for l in script.to_upper().split("\n"):
 		if l.strip_edges().begins_with("WHEN"):
-			return l.contains(" WITHIN ") or l.contains(" BEYOND ") or l.contains(" STARTS")
+			return l.contains(" WITHIN ") or l.contains(" BEYOND ") or l.contains(" STARTS") or l.contains(" TIME ")
 	return false
 
 

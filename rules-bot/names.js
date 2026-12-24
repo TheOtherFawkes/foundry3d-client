@@ -9,7 +9,7 @@
 
 // Messages that can hold creatures or texts about them.
 const TYPES = new Set(["positions", "bodies", "turn-state", "attack-result", "hp-changed", "trigger-hp", "waiting", "prompt",
-  "roll-log", "body", "body-closed", "error", "roll", "graves"]);
+  "roll-log", "body", "body-closed", "trade", "trade-asked", "trade-closed", "error", "roll", "graves"]);
 // Texts in them in which a creature's name can stand.
 const TEXTS = new Set(["name", "names", "title", "text", "note", "notes", "message", "what", "vs", "result", "label", "how"]);
 const HP = ["hp", "maxHp", "hpBefore"];
@@ -97,6 +97,7 @@ module.exports = (folk = () => []) => {
       const out = {};
       for (const [key, x] of Object.entries(v)) {
         if (key === "nn" || key === "ns" || key === "bn") continue;
+        if (v.chat && key !== "name") { out[key] = x; continue; } // what people write is theirs
         if (id && known.has(id) && !own.has(id) && HP.includes(key)) continue;
         if (key === "name" && id && known.has(id)) {
           out.name = hidden(id, own) ? alias(known.get(id)) : x;

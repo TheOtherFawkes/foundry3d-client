@@ -51,7 +51,7 @@ The GM has two modes, switched at the top left or with Tab. **Scene** is the map
 - **Tool settings:** the settings of the tool in use, and nothing else.
 - **Library:** what the tools place. In Scene mode textures and objects with your tags; picking one switches to its tool. In Play mode creatures and items.
 - **Selection:** whatever you picked with **Select**: its settings and what you can do with it.
-- **Other windows:** World (sky, time of day, how far players see, the landscape on the horizon, lighting, weather, fog; in Play mode the weather everybody has now), Generator, Music, Combat (Play mode), Keys.
+- **Other windows:** World (sky, time of day, how far players see, the landscape on the horizon, lighting, weather, fog; in Play mode the world clock and the weather everybody has now), Generator, Music, Chat and dice, Handouts, Combat (Play mode), Keys.
 - **Up to four windows at the sides, and you pick all four:** the arrow in a window's title changes what it shows, the x closes it. If all four are full, the next one floats. Drag a window by its title to put it anywhere, or back to the left or right edge of the screen; drag its edges to size it, double click an edge for the usual size. Nothing you click ever replaces a window.
 - **Bottom line:** messages on the left; on the right what only changes your own view: level, Hide above, Roofs, Weather, Icons, Players' light, Click through walls.
 
@@ -86,7 +86,7 @@ Pick an object with **Select** and give it a name in the Selection window. Scrip
 ## Doors, wall pieces and levels (DM)
 
 - **Door:** the **Doors / Windows** tool: pick Door type (Doorway, Door, Hidden door), tick Locked, give it a Name for scripts, then click a wall. To change or open a door, click it: the Selection window has its settings and **Open / close it now**. Players press **E** near a door; locked ones say "It's locked." Hidden doors look like wall and show no hint.
-- **Wall sections:** pick one with Select (Shift adds). Selection sets its type (window, glass, force field, phantom = walk-through, invisible, opening) and what each side looks like. With the **Surfaces** tool, click a wall face.
+- **Wall sections:** pick one with Select (Shift adds). Selection sets its type (window, glass, force field, phantom = walk-through, invisible, opening), whether light, sound and sight get through, and what each side looks like. Sight = targeting and attacks; walking stays as the type says. With the **Surfaces** tool, click a wall face.
 - **Level:** the number on the bottom line. New rooms, walls, doors and objects go on this level; "Hide above" lets you look inside. **Stairs:** drag from bottom to top, set Width, "Stairs rise by" and Body: **Filled** is solid down to the floor, **Floating** is only the steps or the slope and what carries them, and characters can walk under it where there is room. Selection changes the Body of stairs that are there. Open the upper room's wall where the stairs arrive (a doorway or an opening).
 
 ## Foundry content (DM)
@@ -120,7 +120,12 @@ In Play mode the **Library** lists creatures (the game's own kinds, your Foundry
 
 ## Character sheet and hotbar
 
-- **T** opens or closes the dice log: every roll so far, with the dice, what is added, the number to beat and the result.
+- **T** opens chat and dice: everything said and rolled so far, and a line to write in. **Esc** closes it.
+  - Pick a name beside the line to whisper. Foundry's commands work too: `/w Name text`, `/r 2d6+3`, `/gmr 1d20`, `/me waves`.
+  - Click **d4** to **d100** to roll one, right click them to put a formula together, or type one (`2d6+3 # Sneaking`). Beside it you choose who sees the roll: everyone, you and the GM, or only the GM.
+  - **Roll tables** lists the tables of Foundry that you may see.
+- **E** in front of another player's character asks them to trade. Both put in what they give, nothing for a gift, and once both agree it changes hands.
+- **N** opens the handouts: every picture and text the GM has shown you. New ones open by themselves. A click on a picture shows it as large as the screen.
 - **C** opens or closes your character sheet; **Esc** closes it. Its buttons act in Foundry (equip, use, read a scroll, spend an Omen, new day, HP, tests).
 - Hotkeys sit beside your health at the bottom of the screen. With the mouse free (**Tab**), click an empty slot to choose what goes on it, or drag any sheet button or macro onto a slot. Keys **1–0** press them. Drag between slots to swap; right-click a slot to clear it. They are saved per character.
 - During turn-based mode the buttons only work on your turn.
@@ -147,6 +152,7 @@ In Play mode the **Library** lists creatures (the game's own kinds, your Foundry
 - Press **Save**. Triggers work once the scene is shown to players. Players don't see zones or scripts.
 - **Reset:** the list says which triggers have gone off. **Reset this trigger** lets that one go off again (what it did stays). **Reset all triggers** puts the scene back to how it was when you first showed it: every trigger can go off again; doors, stickers, objects, weather and music that scripts changed go back; creatures they spawned are removed and those they moved return; a fight that a trigger started ends (it asks first); `WHEN scene STARTS` runs again. Players keep their place, hit points and items, and creatures and items you placed stay. Both buttons are in the Trigger zone tool's settings and, in Play mode, in the **World** window. Someone standing in a zone has to leave it and come back to set it off.
 - **Things players use:** start with `WHEN player USES`; players press **E** inside the zone, and the trigger's name is their hint (name it "Pull the lever"). Example: `WHEN player USES` / `TEST strength DR 12` / `IF passed` / `OPEN "Gate"` / `ELSE` / `SPAWN warrior COUNT 2 AT 4 6` / `END`
+- **Time of day:** `WHEN time 18:30` when the world clock (World window) gets there or you move it past it, `IF time 18:00 TO 6:00`.
 - **Weather:** `WEATHER RAIN`, `WEATHER SNOW STRENGTH 60 WIND 3 FADE 10`, `WEATHER CLEAR`, `WEATHER SCENE` (the scene's own again); `IF weather rain`, and `IF outside` / `IF inside` for whoever set the trigger off.
 - **World changes:** `OPEN`, `CLOSE`, `TOGGLE`, `LOCK`, `UNLOCK "Door name"`; `SPAWN type [COUNT n] [AT x z] [LEVEL y]`; `PLACE chest [AT x z]` (an object appears until the scene is shown again); `GIVE "Rope" [COUNT 2]`; `IF open "Gate"`, `IF locked "Gate"`.
 

@@ -21,6 +21,23 @@ var _wait := false             # until the answer to our last Take
 
 
 func _ready() -> void:
+	var box := _frame()
+	title = _label(box, "")
+	scroll = _list(box)
+	rows = scroll.get_child(0)
+	status = _status(box)
+	var foot := HBoxContainer.new()
+	box.add_child(foot)
+	all_button = _button(foot, "Take all", func(): _take({"all": true}))
+	all_button.tooltip_text = "Everything on the body goes to your character."
+	all_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var shut := _button(foot, "Close", close)
+	shut.tooltip_text = "Leave the body as it is."
+	win = GameWindow.keep(panel, "player.body", title, [scroll])
+
+
+# The window itself (trade_window.gd is made of the same parts).
+func _frame() -> VBoxContainer:
 	layer = 16
 	visible = false
 	panel = PanelContainer.new()
@@ -37,26 +54,26 @@ func _ready() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	margin.add_child(box)
-	title = _label(box, "")
-	scroll = ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	box.add_child(scroll)
-	rows = VBoxContainer.new()
-	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(rows)
-	status = _label(box, "")
-	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status.custom_minimum_size.x = 120
-	status.max_lines_visible = 4  # (Take all on a full bag)
-	var foot := HBoxContainer.new()
-	box.add_child(foot)
-	all_button = _button(foot, "Take all", func(): _take({"all": true}))
-	all_button.tooltip_text = "Everything on the body goes to your character."
-	all_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var shut := _button(foot, "Close", close)
-	shut.tooltip_text = "Leave the body as it is."
-	win = GameWindow.keep(panel, "player.body", title, [scroll])
+	return box
+
+
+func _list(parent: Control) -> ScrollContainer:
+	var s := ScrollContainer.new()
+	s.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	s.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	parent.add_child(s)
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	s.add_child(v)
+	return s
+
+
+func _status(parent: Control) -> Label:
+	var l := _label(parent, "")
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size.x = 120
+	l.max_lines_visible = 4  # (Take all on a full bag)
+	return l
 
 
 func is_open() -> bool:

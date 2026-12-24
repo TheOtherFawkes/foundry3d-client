@@ -350,7 +350,7 @@ Priority. P3.
 
 1.13 Sky and time
 
-Current. The World panel has Sky (Dark, Open sky, Dusk, Night, Overcast or a picture), "Follow the time of day" and Hour (dm_builder.gd:389-406).
+Current. The World panel has Sky (Dark, Open sky, Dusk, Night, Overcast or a picture), Time of day (None, Fixed hour, World clock) and Hour (dm_builder.gd:389-406).
 
 Convention. Foundry's scene configuration has separate Lighting and Ambience sections.
 
@@ -836,6 +836,32 @@ Dice log (built 2026-12-23)
 Foundry, Roll20 and Baldur's Gate 3 all show the dice, what is added, the number to beat and the result, and keep a log to scroll back through. Ours does the same and is Foundry's own chat.
 Foundry's public and GM-only rolls are kept: a hidden roll is whispered to the GMs there, and can be shown later as with its "Reveal to everyone".
 The highest and lowest side of a die are green and red, as in Foundry's chat.
+
+Chat and dice (built 2026-12-24)
+
+One window for chat and rolls, newest at the bottom, the line to write in below: Foundry and Roll20 both do it so. The GM's Combat window keeps the rolls alone.
+Whispers go to one person from a list, or with Foundry's own /w. As in Foundry, a GM doesn't see whispers between players.
+A click on a die rolls it at once (Roll20, D&D Beyond); right click adds it to the formula (Foundry's dice tray modules).
+Who sees a roll: Foundry's public, private (you and the GM) and blind (only the GM) rolls.
+While the GM hides new rolls, players' own dice go to the GM alone, like all others.
+Enter sends and keeps the line ready; Esc closes the window (player) or leaves the line (GM).
+
+Trading (built 2026-12-24)
+
+As in Item Piles and Let's Trade 5e (Foundry modules): one asks, the other accepts, both put things in, both agree, and any change takes the agreements back. A line in chat says what went where.
+Quantities are set at each thing; money is one more row.
+
+Log-in picture (built 2026-12-24)
+
+As in Foundry, where a world has a background picture for its log-in page ("Edit World"); that one is used too. Set in the File menu, since it belongs to the whole world and not to a scene.
+A choice counts at once, without Save.
+
+Handouts (built 2026-12-24)
+
+Foundry's journal is the only list, and its permissions say who can open what: Observer = in the player's list. Foundry's own "Show Players" shows something once, unless "Change permissions" is ticked; ours always gives the permission, because players have to be able to open it again (as in Roll20's journal).
+Shown = it opens on their screens at once, like Foundry and Roll20.
+An entry or a single page can be shown. Secret blocks stay with the GM until revealed in Foundry.
+Everyone also counts for players who come later; Some players = tick boxes, as in Foundry's dialog.
 
 Soft edges and masks (built 2026-12-23)
 

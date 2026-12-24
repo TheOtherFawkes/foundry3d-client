@@ -26,11 +26,14 @@ const LookCamera := preload("res://look_camera.gd")
 const MacroEditor := preload("res://macro_editor.gd")
 const SheetImport := preload("res://sheet_import.gd")
 const CharCreator := preload("res://char_creator.gd")
+const Splash := preload("res://splash.gd")
 const LootWindow := preload("res://loot_window.gd")
+const TradeWindow := preload("res://trade_window.gd")
 const Reach := preload("res://reach.gd")
 const Pointer := preload("res://pointer.gd")
 const RollPrompt := preload("res://roll_prompt.gd")
 const RollLog := preload("res://roll_log.gd")
+const Handouts := preload("res://handouts.gd")
 const DeathScene := preload("res://death_scene.gd")
 const CustomModels := preload("res://custom_models.gd")
 const AssetCache := preload("res://asset_cache.gd")
@@ -79,12 +82,15 @@ var _last_use_ms := 0
 var _last_torch_ms := 0
 var macro_editor               # M: the player's macros (macro_editor.gd)
 var sheet_import               # "Import sheet..." on the sheet (sheet_import.gd)
+var splash                     # the picture behind the log-in screens (splash.gd)
 var loot_window                # what a body carries (loot_window.gd)
+var trade_window               # two characters trade (trade_window.gd)
 var bodies := {}               # scene -> {id: entry}: the dead there, told apart from "positions"
 var last_looks := {}           # name -> look of a character that left: its body looks the same
 var char_creator               # "Characters..." in the Character panel (char_creator.gd)
 var roll_prompt                # rolls the rules ask somebody for, and everyone's latest rolls (roll_prompt.gd)
-var roll_log: RollLog          # T: every roll so far, with its dice (roll_log.gd)
+var handouts := Handouts.new()  # N: what the GM has shown (handouts.gd)
+var roll_log: RollLog          # T: chat and dice, with every roll so far (roll_log.gd)
 var death                      # our character is down: the view from above, the reaper, YOU DIED (death_scene.gd)
 var here_ms := 0               # when we came into the character we are in
 var models                     # imported, auto-rigged character models (custom_models.gd)
@@ -172,10 +178,10 @@ const LOAD_STALL := 15.0           # seconds without progress: that try failed
 const LOAD_GIVE_UP := 60.0         # the same for steps whose files get their own tries (asset_cache.gd)
 const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatures
 # These need the finished scene: they wait and are handled when it is shown.
-const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch", "route-get", "place-get", "weather", "travel"]
+const LOAD_HOLD := ["handout-shown", "loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch", "route-get", "place-get", "weather", "travel"]
 # These happen in one scene: left out while this screen shows another one (_other_scene).
 # Sent for the character we are in: they don't count for the next one after a switch.
-const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
+const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "trade-ask", "trade-offer", "trade-agree", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
 	"macro-list", "macro-save", "macro-run", "turn-end", "turn-reset", "import-apply", "import-undo"]
 const BODY_REACH := 1.6            # how near to a body to search it
 const BODY_AIM := 0.45             # and how straight at it, beside something else to use
@@ -301,9 +307,15 @@ func _ready() -> void:
 	view.fx.weather.gm_shows = view.fx.fog.gm_shows
 	view.fx.weather.own_only = func(): return dm != null and dm.active and dm.edit_mode
 	roll_log = RollLog.new()
+	roll_log.send = _send
+	roll_log.is_gm = func(): return is_dm
 	add_child(roll_log)
 	dm = DmMode.new()
 	dm.roll_log = roll_log
+	handouts.send = _send
+	handouts.is_gm = func(): return is_dm and not _playing()
+	add_child(handouts)
+	dm.handouts = handouts
 	dm.view = view
 	dm.camera = camera
 	dm.send = _send
@@ -343,6 +355,9 @@ func _ready() -> void:
 	loot_window = LootWindow.new()
 	loot_window.send = _send
 	add_child(loot_window)
+	trade_window = TradeWindow.new()
+	trade_window.send = _send
+	add_child(trade_window)
 	death = DeathScene.new()
 	death.main = self
 	add_child(death)
@@ -580,6 +595,9 @@ func _update_camera() -> void:
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
+	splash = Splash.new()
+	layer.add_child(splash)
+	link.world_known.connect(func(w): splash.find(link.base_url, w))
 
 	# First screen: GM or player
 	var box := _make_panel(layer, true)
@@ -660,6 +678,7 @@ func _build_ui() -> void:
 	_add_button(box, "Join", _on_join_pressed)
 	_add_button(box, "Back", _on_back_pressed)
 	user_status = _add_label(box, "")
+	splash.screens = [start_panel, connect_panel, gm_panel, user_panel]
 
 	# What the player sees while playing: pieces to move, resize and hide (hud.gd).
 	hud = Hud.new()
@@ -758,6 +777,7 @@ func _panel_of(box: VBoxContainer) -> PanelContainer:
 # ---------------- Buttons ----------------
 
 func _pick_role(role: String) -> void:
+	splash.reset()
 	join_role = role
 	connect_status.text = ""
 	_show_only(connect_panel)
@@ -773,6 +793,7 @@ func _on_connect_pressed() -> void:
 
 func _on_back_pressed() -> void:
 	link.close()
+	splash.reset()
 	connect_status.text = ""
 	_show_only(connect_panel)
 
@@ -964,6 +985,7 @@ func _leave_game(message: String) -> void:
 	mix_player.set_list([])
 	roll_prompt.reset()
 	roll_log.clear()
+	handouts.reset()
 	roll_log.close()
 	death.reset()
 	party.waiting = false
@@ -983,6 +1005,7 @@ func _leave_game(message: String) -> void:
 	others.clear()
 	bodies.clear()
 	loot_window.forget()
+	trade_window.forget()
 	for id in enemies.keys():
 		enemies[id]["node"].queue_free()
 	enemies.clear()
@@ -1013,6 +1036,7 @@ func _setup_player(c: Dictionary, pos: Dictionary, hotbar: String, light) -> voi
 	if death.active():
 		char_creator.close()
 	loot_window.close()
+	trade_window.close()
 	death.reset()  # the rules bot says it again if this one is down
 	here_ms = Time.get_ticks_msec()
 	# Until the sheet comes, which says the rest.
@@ -1128,7 +1152,8 @@ func _spot_beside() -> Vector3:
 	for i in 8:
 		var p := token.position + Vector3(0, 0, -1).rotated(Vector3.UP, token.rotation.y + PI / 2.0 + i * PI / 4.0)
 		p.y = view.ground_at(Vector2(p.x, p.z), token.position.y)
-		if absf(p.y - token.position.y) < 0.5 and view.can_stand(p, BODY_RADIUS) and not view.blocks_line(token.position, p):
+		if absf(p.y - token.position.y) < 0.5 and view.can_stand(p, BODY_RADIUS) \
+				and view.slide_move(token.position, p - token.position, BODY_RADIUS).distance_to(p) < 0.3:
 			return p
 	return token.position
 
@@ -1403,6 +1428,12 @@ func _on_module_message(msg: Dictionary) -> void:
 				loot_window.on_message(msg)
 				if str(msg.get("type", "")) == "body-closed":
 					roll_label.text = str(msg.get("text", ""))
+		"trade", "trade-asked", "trade-closed":
+			if joined and _playing():
+				if msg["type"] != "trade-asked":
+					trade_window.on_message(msg)
+				if str(msg.get("text", "")) != "":
+					roll_label.text = str(msg["text"])
 		"positions":
 			if joined:
 				if load_state != "":
@@ -1447,7 +1478,12 @@ func _on_module_message(msg: Dictionary) -> void:
 		"prompt", "prompt-done", "waiting":
 			if joined:
 				roll_prompt.on_message(msg)
-		"roll-log", "roll-gone", "rolls-hidden":
+		"handouts", "handout", "handout-shown", "handout-done", "handout-saved", "handout-edit":
+			handouts.on_message(msg)
+		"splash":
+			if dm.splash != null:
+				dm.splash.on_message(msg)
+		"roll-log", "roll-gone", "rolls-hidden", "chat-people", "table-list":
 			roll_log.on_message(msg)
 			if is_dm:
 				dm.sync_roll_buttons()
@@ -1513,7 +1549,7 @@ func _on_module_message(msg: Dictionary) -> void:
 					dm.stats_changed()
 		"enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result",\
 				"texture-list", "asset-saved", "asset-failed", "music-list", "music-changed", "music-added", "music-made", "sound-files":
-			if str(msg.get("kind", "")) == "picture":
+			if str(msg.get("kind", "")) in ["picture", "handout", "splash"]:
 				if msg["type"] == "asset-failed":
 					pictures.uploader.on_failed(msg)
 				else:
@@ -1556,6 +1592,10 @@ func _on_module_message(msg: Dictionary) -> void:
 			_answer_route(msg)
 		"place-get":
 			_answer_place(msg)
+		"clock":
+			view.clock.take(msg)
+			if is_dm:
+				dm.builder.clock_ui.sync()
 		"weather":
 			view.set_weather_over(msg.get("weather"), maxf(0.0, float(msg.get("fade", 0.0))))
 			if is_dm:
@@ -1719,6 +1759,10 @@ func _on_module_message(msg: Dictionary) -> void:
 			turn_waiting = false
 			party.waiting = false
 			roll_prompt.on_error()
+			dm.handout_ui.on_error(str(msg.get("message", "unknown")))
+			if dm.splash != null:
+				dm.splash.on_error(str(msg.get("message", "unknown")))
+			roll_log.failed.emit(str(msg.get("message", "unknown")))
 			if load_state == "run" and load_step == "wait":
 				_load_fail(str(msg.get("message", "unknown")))
 			var text := "Error: " + str(msg.get("message", "unknown"))
@@ -1734,6 +1778,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				sheet.set_status(text)
 				sheet_import.on_error(text)
 				loot_window.on_error(text)
+				trade_window.on_error(text)
 				if not is_dm:
 					char_creator.on_error(text)
 				macro_editor.on_error()
@@ -2047,6 +2092,8 @@ func _process(delta: float) -> void:
 		if not joined or not _playing() or load_state != "" or death.active() or lies == null \
 				or (lies["node"] as Node3D).position.distance_to(token.position) > BODY_REACH + 0.6:
 			loot_window.close()
+	if trade_window.is_open() and (not joined or not _playing() or load_state != "" or death.active()):
+		trade_window.close()
 	if say_timer > 0.0:
 		say_timer -= delta
 		if say_timer <= 0.0:
@@ -3428,8 +3475,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			roll_log.toggle()
 			get_viewport().set_input_as_handled()
 			return
+		if event.is_action_pressed("handouts") or event.is_action_pressed("cancel") and handouts.is_open():
+			handouts.toggle()
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("cancel") and roll_log.is_open():
 			roll_log.close()
+			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_pressed("cancel") and trade_window.is_open():
+			trade_window.close()
 			get_viewport().set_input_as_handled()
 			return
 		if event.is_action_pressed("cancel") and loot_window.is_open():
@@ -3551,6 +3606,8 @@ func _use_nearby() -> void:
 	if loot_window.is_open():
 		loot_window.close()
 		return
+	if trade_window.is_open():
+		return
 	var p := Vector2(token.position.x, token.position.z)
 	var di := view.usable_door_near(p, 1.6, token.position.y)
 	var body := _body_near(di >= 0 or _loot_near() >= 0 or _use_spot_here() != "")
@@ -3563,6 +3620,27 @@ func _use_nearby() -> void:
 	elif _use_spot_here() != "" and Time.get_ticks_msec() - _last_use_ms > 700:
 		_last_use_ms = Time.get_ticks_msec()
 		_send({"type": "use"})
+	elif _trade_near() != "":
+		trade_window.ask(target_of(_trade_near()))
+
+
+# The player's character within reach that we look at, to trade with, as a target key, or "".
+func _trade_near() -> String:
+	if death.active():
+		return ""
+	var best := ""
+	var best_off := BODY_AIM
+	for id in others:
+		var o: Dictionary = others[id]
+		if str(o.get("down", "")) != "" or bool(o.get("away", false)) or (possessing and id == possess_owner):
+			continue
+		var to: Vector3 = (o["node"] as Node3D).position - token.position
+		var off := absf(angle_difference(token.rotation.y, atan2(-to.x, -to.z)))
+		if Vector2(to.x, to.z).length() > BODY_REACH or absf(to.y) > 1.0 or off > best_off or view.blocks_line(token.position, token.position + to):
+			continue
+		best = "p:" + str(id)
+		best_off = off
+	return best
 
 
 # The dead one within reach that E searches, as a target key, or "". Bodies stay for good, so they
@@ -3632,6 +3710,8 @@ func _update_use_hint() -> void:
 		var body := _body_near(text != "")
 		if body != "" and not loot_window.is_open():
 			text = InputActions.key_text("use") + ": search " + str(_target_entry(body).get("name", "")).left(40)
+		if text == "" and not trade_window.is_open() and _trade_near() != "":
+			text = InputActions.key_text("use") + ": trade with " + str(_target_entry(_trade_near()).get("name", "")).left(40)
 		if text == "":
 			text = graves.text_near(token.position)
 	hud.set_hint(pointer.hint() if pointer.measuring else text)
@@ -4298,10 +4378,10 @@ func _dress_ui() -> void:
 	var on := making or joined and _playing()
 	var t: Theme = hud.skin.theme() if on else null
 	# (A theme doesn't pass through a CanvasLayer, so each of them gets it.)
-	for c in [hud, hud.hotbar.pop, settings._root, sheet.panel, char_creator.panel, loot_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel]:
+	for c in [hud, hud.hotbar.pop, settings._root, sheet.panel, char_creator.panel, loot_window.panel, trade_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel]:
 		c.theme = t
 	sheet.panel.add_theme_stylebox_override("panel", hud.skin.box("window"))
-	for w in [char_creator.panel, loot_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel]:
+	for w in [char_creator.panel, loot_window.panel, trade_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel]:
 		if not w.has_meta("plain"):
 			w.set_meta("plain", w.get_theme_stylebox("panel"))
 		w.add_theme_stylebox_override("panel", hud.skin.box("window") if t != null else w.get_meta("plain"))
@@ -4360,8 +4440,8 @@ func _look_input(event: InputEvent) -> bool:
 # needs it: no window open, no typing, the panel menu shut.
 func _update_mouse_capture() -> void:
 	var want: bool = joined and _playing() and look_mode and load_state == "" and not look_editor.is_open() and not sheet.is_open() and not _warning_open() \
-			and not roll_log.is_open() and not macro_editor.is_open() and not sheet_import.is_open() and not hud.editor.is_open() and not hud.hotbar.pop.visible \
-			and not char_creator.is_open() and not loot_window.is_open() and not dm.prompt_open() and not death.wants_mouse() \
+			and not roll_log.is_open() and not handouts.is_open() and not macro_editor.is_open() and not sheet_import.is_open() and not hud.editor.is_open() and not hud.hotbar.pop.visible \
+			and not char_creator.is_open() and not loot_window.is_open() and not trade_window.is_open() and not dm.prompt_open() and not death.wants_mouse() \
 			and get_window().has_focus()
 	if InputActions.is_typing(self):
 		want = false

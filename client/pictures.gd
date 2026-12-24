@@ -69,15 +69,16 @@ func ask(source: String, dir := "") -> void:
 
 
 # Picks a file on this computer (or takes this one) and sends it; done gets its path in Foundry.
-func upload(done: Callable, file := "") -> void:
+# kind: "handout", "splash" = kept as large as it is (asset_upload.gd KINDS).
+func upload(done: Callable, file := "", kind := "picture") -> void:
 	if uploader.busy():
 		status.emit("Still sending the last picture ...")
 		return
 	_done = done
 	if file == "":
-		uploader.pick("picture")
+		uploader.pick(kind)
 	else:
-		uploader.add("picture", [file])
+		uploader.add(kind, [file])
 
 
 # What a picture is called in the lists.

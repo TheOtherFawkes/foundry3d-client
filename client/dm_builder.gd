@@ -32,6 +32,7 @@ const Regions := preload("res://regions.gd")
 const SoftMoves := preload("res://soft_moves.gd")
 const Models := preload("res://models.gd")
 const WallControls := preload("res://wall_controls.gd")
+const DmClock := preload("res://dm_clock.gd")
 const TOOLS := ["room", "doors_windows", "roof", "walls", "select", "stairs"]
 
 var dm                          # dm_mode.gd (camera, view, panels, specs)
@@ -81,7 +82,7 @@ var marks: MeshInstance3D       # outlines of the selection
 var box_marks: MultiMeshInstance3D  # ... of the objects in it: one cube of lines, fitted to each
 var _syncing := false           # filling the controls from the selection
 var piece_type: OptionButton    # item metadata = wall type id
-var pass_opts := {}             # "lb"/"sb" -> OptionButton: light / sound through this wall piece
+var pass_opts := {}             # "lb"/"sb"/"vb" -> OptionButton: light / sound / sight through this wall piece
 var door_kind: OptionButton     # item metadata = kind id
 var door_lock: CheckBox
 var door_name: LineEdit
@@ -96,7 +97,8 @@ var ramp_from = null            # Vector2 where a ramp drag began
 
 var seg_spin: SpinBox           # Segment size: the snap grid for drawing
 var roof_mode: OptionButton     # Roof tool: fill (whole room) or tile (squares)
-var time_check: CheckBox        # Time panel: follow the time of day
+var time_from: OptionButton     # World: what the time of day comes from (none, a fixed hour, the world clock)
+var clock_ui: DmClock
 var time_slider: HSlider
 var time_label: Label
 const WEATHERS := ["clear", "rain", "snow"]
@@ -383,13 +385,15 @@ func _build_picked(box: VBoxContainer) -> void:
 		if not _syncing and not edges.is_empty():
 			view.set_piece_type(edges, str(piece_type.get_item_metadata(i))))
 	prow.add_child(piece_type)
-	for k in [["lb", "Light"], ["sb", "Sound"]]:
+	for k in [["lb", "Light", "Whether light gets through. As its type: through windows, glass, force fields, openings and invisible walls."],
+			["sb", "Sound", "Whether sound gets through. As its type: through windows, force fields, phantom walls, openings and invisible walls."],
+			["vb", "Sight", "Whether targeting and attacks get through. As its type: through windows, phantom walls, openings and invisible walls.\nWalking stays as the type says."]]:
 		var passrow := _row(type_box, k[1])
 		var o := OptionButton.new()
 		o.focus_mode = Control.FOCUS_NONE
 		for t in ["As its type", "Passes", "Blocked"]:
 			o.add_item(t)
-		o.tooltip_text = "As its type: windows, glass, openings and invisible walls let light through; phantom walls, openings,\nwindows, force fields and invisible walls let sound through."
+		o.tooltip_text = k[2]
 		var key: String = k[0]
 		o.item_selected.connect(func(i: int):
 			var edges := _style_edges()
@@ -409,7 +413,7 @@ func _build_picked(box: VBoxContainer) -> void:
 		dm.undo_mark("Back to plain wall")
 		view.reset_pieces(_style_edges())
 		_sync_piece()
-		dm.undo_commit()).tooltip_text = "Takes the section type, light, sound and painted sides off the picked wall sections."
+		dm.undo_commit()).tooltip_text = "Takes the section type, light, sound, sight and painted sides off the picked wall sections."
 
 
 # The World panel: sky, time of day, lighting, weather and fog. In Play mode only the weather, as it is now.
@@ -429,12 +433,9 @@ func _build_sky_time() -> void:
 	var ground := _row(box, "")
 	dm._look_button(ground, "world", "Ground")
 	var road_part: VBoxContainer = dm._part(box)
-	time_check = CheckBox.new()
-	time_check.text = "Follow the time of day"
-	time_check.tooltip_text = "On: the sun, sky colours and light follow the hour below (not for the dark indoor sky).\nOff: the sky keeps its own fixed light."
-	time_check.focus_mode = Control.FOCUS_NONE
-	time_check.toggled.connect(func(_b): _on_time())
-	box.add_child(time_check)
+	time_from = _options(_row(box, "Time of day"), ["None", "Fixed hour", "World clock"])
+	time_from.tooltip_text = "None: the sky keeps its own light.\nFixed hour: sun, sky and light as at the hour below.\nWorld clock: they change with Foundry's world time.\nThe dark indoor sky has no time of day."
+	time_from.item_selected.connect(func(_i): _on_time())
 	var trow := _row(box, "Hour")
 	parts["hour"] = trow
 	time_slider = HSlider.new()
@@ -450,7 +451,13 @@ func _build_sky_time() -> void:
 	trow.add_child(time_slider)
 	time_label = Label.new()
 	trow.add_child(time_label)
+	clock_ui = DmClock.new()
+	clock_ui.clock = view.clock
+	clock_ui.send = func(m): dm.send.call(m)
+	all.add_child(clock_ui)
 	_on_time_label()
+	box = dm._part(all)
+	parts["world_far"] = box
 	_distance_controls(box)
 	dm.world_light = dm._part(box)  # dm_fx.gd fills it
 	dm.travel_ui.build(dm, road_part, dm._part(all), ground.get_child(0))
@@ -574,10 +581,11 @@ func sync_graves(on: bool) -> void:
 func sync_weather() -> void:
 	if weather_back == null:
 		return
-	for k in ["world", "world_fog", "weather_line"]:
+	for k in ["world", "world_far", "world_fog", "weather_line"]:
 		(parts[k] as Control).visible = dm.edit_mode
 	(parts["graves"] as Control).visible = not dm.edit_mode
 	(parts["names"] as Control).visible = not dm.edit_mode
+	_on_time_label()
 	weather_back.visible = not dm.edit_mode and view.weather_over != null
 	dm.travel_ui.sync()
 	dm._show_trigger_state()
@@ -916,7 +924,7 @@ func sync_sky() -> void:
 	sync_fog()
 	sync_weather()
 	_syncing = true
-	time_check.button_pressed = view.sky.has("h")
+	time_from.select(2 if view.sky.has("c") else (1 if view.sky.has("h") else 0))
 	time_slider.value = float(view.sky.get("h", 12.0))
 	for k in distance_ui:
 		if distance_ui[k] is SpinBox:
@@ -941,6 +949,8 @@ func _on_sky(i: int) -> void:
 	var d := {"k": "image", "t": id} if id.begins_with("file:") else {"k": id}
 	if view.sky.has("h"):
 		d["h"] = view.sky["h"]
+	if view.sky.has("c"):
+		d["c"] = 1
 	dm._inspect_edit("sky", "world:sky", func(): view.set_sky(d))
 	(parts["horizon"] as Control).visible = id != "dark"
 
@@ -995,13 +1005,17 @@ func _on_time() -> void:
 		return
 	var d: Dictionary = view.sky.duplicate()
 	d.erase("h")
-	if time_check.button_pressed:
+	d.erase("c")
+	if time_from.selected == 1:
 		d["h"] = time_slider.value
+	elif time_from.selected == 2:
+		d["c"] = 1
 	dm._inspect_edit("time of day", "world:hour", func(): view.set_sky(d))
 
 
 func _on_time_label() -> void:
-	(parts["hour"] as Control).visible = time_check.button_pressed
+	(parts["hour"] as Control).visible = time_from.selected == 1
+	clock_ui.visible = not dm.edit_mode or time_from.selected == 2
 	var h := int(time_slider.value) % 24
 	var m := int(round(fmod(time_slider.value, 1.0) * 60.0))
 	time_label.text = "%02d:%02d" % [h, m]

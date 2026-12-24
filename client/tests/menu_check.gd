@@ -123,6 +123,7 @@ func _scene_selections() -> void:
 		picks["two walls"] = [{"t": "line", "i": 0}, {"t": "line", "i": 1}]
 	if not edge.is_empty():
 		picks["wall section"] = [dm.builder._seg_entry(view.wall_parts[0])]
+		picks["two wall sections"] = [dm.builder._seg_entry(view.wall_parts[0]), dm.builder._seg_entry(view.wall_parts[1])]
 	if not view.doors.is_empty():
 		picks["door"] = [{"t": "door", "i": 0}]
 	for what in picks:
@@ -209,9 +210,46 @@ func _windows() -> void:
 	m.panels.open_window("dm.world")
 	await _look("World with lighting")
 	m.panels.close_window("dm.generator")
+	m.panels.open_window("dm.chat")
+	m.roll_log.gm_chat.table_button.button_pressed = true
+	m.roll_log.gm_chat.table_button.pressed.emit()
+	await _look("Chat and dice with roll tables")
+	m.roll_log.gm_chat.table_button.button_pressed = false
+	m.roll_log.gm_chat.table_button.pressed.emit()
+	m.panels.close_window("dm.chat")
+	m.panels.open_window("dm.handouts")
+	_msg({"type": "chat-people", "list": [{"id": "p1", "name": "Mike", "who": "Gret", "gm": false, "on": true}]})
+	dm.handout_ui.whom.select(1)
+	dm.handout_ui._update()
+	await _look("Handouts, for some players")
+	dm.handout_ui.whom.select(0)
+	dm.handout_ui._update()
+	_msg({"type": "chat-people", "list": []})
+	m.panels.close_window("dm.handouts")
+	dm.open_splash()
+	_msg({"type": "splash", "picture": "", "usual": ""})
+	await _wait(3)
+	_walk(dm.splash, "Log-in picture", "File > Log-in picture...", {})
+	dm.splash.hide()
 	dm.view.set_sky({})
 	dm.builder.sync_sky()
 	await _look("World with a sky")
+	dm.view.set_sky({"h": 9.0})
+	dm.builder.sync_sky()
+	await _look("World with a fixed hour")
+	dm.view.set_sky({"c": 1})
+	_msg({"type": "clock", "t": 66600, "hours": 24, "mins": 60, "secs": 60, "run": "speed", "speed": 1.0, "sky": null, "light": null})
+	dm.builder.sync_sky()
+	await _look("World with the world clock")
+	dm.builder.clock_ui.open_curves()
+	await _wait(3)
+	_walk(dm.builder.clock_ui.curves_window, "Day and night", "World > Day and night curves...", {})
+	if shots != "":
+		await RenderingServer.frame_post_draw
+		dm.builder.clock_ui.curves_window.get_texture().get_image().save_png(shots.path_join("curves.png"))
+	dm.builder.clock_ui.curves_window.hide()
+	dm.view.set_sky({})
+	dm.builder.sync_sky()
 	dm.view.set_weather({"k": "rain"})
 	dm.builder.sync_weather()
 	await _look("World with rain")

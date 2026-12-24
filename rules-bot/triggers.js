@@ -10,6 +10,8 @@
 //   WHEN player WITHIN 3 OF "Goblin"     someone comes that near to a creature, character, named object or
 //                               checkpoint, wherever it is now; BEYOND 10 OF: gets farther than that from it.
 //                               Straight lines from middle to middle, in squares. Needs no painted zone.
+//   WHEN time 18:30             the world clock comes to that time of day (hours:minutes; also when the GM
+//                               moves it forward past it), in the scenes players are in. Needs no painted zone.
 //   ONCE                        optional: fire only the first time (ONCE EACH: once per character)
 //   TEST agility DR 12          a forced ability test for the player who triggered it
 //   IF failed                   conditions: passed, failed, turn-based, player, enemy,
@@ -37,7 +39,8 @@
 //          MUSIC "Name" [FROM "Playlist"] [VOLUME n] [FADE s] | MUSIC STOP [FADE s]
 //          AMBIENCE "Name" [FROM "Playlist"] [VOLUME n] [FADE s] | AMBIENCE STOP ["Name"] [FADE s]
 //          MIX SCENE [FADE s] | MIX STOP [FADE s]          the scene's own mix | silence
-// More conditions: IF open "Door", IF locked "Door", IF weather rain|snow|clear, and
+// More conditions: IF open "Door", IF locked "Door", IF weather rain|snow|clear,
+//          IF time 18:00 TO 6:00                           the world clock is between them, and
 //          IF inside / IF outside                          whoever set it off is under a roof, or not
 //          IF [player|enemy|anyone|"Name"] WITHIN 5 OF "Goblin" / IF ... BEYOND 5 OF "Goblin"
 //                                          nobody given = whoever set it off; BEYOND = farther from all of that name
@@ -126,6 +129,13 @@ function distance(w, i, that) {
   return { d, of: target(of) };
 }
 
+// "18:30" -> [18, 30]. (A world can have longer days than ours.)
+function dayTime(w) {
+  const m = /^(\d{1,3}):(\d{1,3})$/.exec(w?.text || "");
+  if (!m) throw new Error("Write the time as hours:minutes, such as 18:30.");
+  return [Number(m[1]), Number(m[2])];
+}
+
 function parseCondition(w) {
   let i = 0;
   let not = false;
@@ -142,7 +152,10 @@ function parseCondition(w) {
     const n = isNear(i) ? i : i + 1;
     cond = { kind: "near", who, beyond: w[n].text.toLowerCase() === "beyond", ...distance(w, n, true) };
   } else if (["passed", "failed", "turn-based", "player", "enemy", "inside", "outside"].includes(k)) cond = { kind: k };
-  else if (k === "weather") {
+  else if (k === "time") {
+    if ((w[i + 2]?.text || "").toLowerCase() !== "to" || w.length > i + 4) throw new Error("Write IF time 18:00 TO 6:00.");
+    cond = { kind: k, from: dayTime(w[i + 1]), to: dayTime(w[i + 3]) };
+  } else if (k === "weather") {
     const weather = (w[i + 1]?.text || "").toLowerCase();
     if (!WEATHERS.includes(weather)) throw new Error("Write IF weather rain, IF weather snow or IF weather clear.");
     cond = { kind: k, weather };
@@ -153,7 +166,7 @@ function parseCondition(w) {
   } else if (k === "named") {
     if (!w[i + 1]) throw new Error('Write IF named "Name".');
     cond = { kind: "named", name: w[i + 1].text };
-  } else throw new Error("Unknown condition '" + (w[i]?.text || "") + "'. Use passed, failed, turn-based, player, enemy, inside, outside, weather rain, chance N, named \"Name\", within 3 of \"Name\", open \"Door\" or locked \"Door\".");
+  } else throw new Error("Unknown condition '" + (w[i]?.text || "") + "'. Use passed, failed, turn-based, player, enemy, inside, outside, weather rain, time 18:00 to 6:00, chance N, named \"Name\", within 3 of \"Name\", open \"Door\" or locked \"Door\".");
   return { ...cond, not };
 }
 
@@ -406,7 +419,12 @@ function parseScript(text) {
       if (op === "when") {
         if (when) throw new Error("Only one WHEN per trigger.");
         if (stack.length > 1) throw new Error("WHEN can't go inside IF.");
-        if (!w[1] || !w[2]) throw new Error("Write WHEN player ENTERS (or enemy, anyone, \"Name\"; ENTERS, LEAVES, USES or WITHIN 3 OF \"Name\"), or WHEN scene STARTS.");
+        if (!w[1] || !w[2]) throw new Error("Write WHEN player ENTERS (or enemy, anyone, \"Name\"; ENTERS, LEAVES, USES or WITHIN 3 OF \"Name\"), WHEN scene STARTS, or WHEN time 18:30.");
+        if (!w[1].quoted && w[1].text.toLowerCase() === "time") {
+          if (w.length > 3) throw new Error("Write WHEN time 18:30.");
+          when = { who: { kind: "scene" }, on: "time", at: dayTime(w[2]) };
+          return;
+        }
         if (!w[1].quoted && w[1].text.toLowerCase() === "scene") {
           if (w[2].text.toLowerCase() !== "starts" || w.length > 3) throw new Error("Write WHEN scene STARTS.");
           when = { who: { kind: "scene" }, on: "starts" };
@@ -451,7 +469,7 @@ function parseScript(text) {
   });
   if (stack.length > 1) throw new Error(`Line ${stack[stack.length - 1].node.line}: this IF has no END.`);
   if (!when) throw new Error('Start the script with a WHEN line, e.g. WHEN player ENTERS.');
-  return { who: when.who, on: when.on, near: when.near || null, once, onceEach, body: root.body };
+  return { who: when.who, on: when.on, near: when.near || null, at: when.at || null, once, onceEach, body: root.body };
 }
 
 // Checks the logic part of a scene (triggers and checkpoints) from the DM client.

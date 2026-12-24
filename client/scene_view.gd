@@ -50,6 +50,7 @@ const SceneFog := preload("res://scene_fog.gd")
 const SceneSky := preload("res://scene_sky.gd")
 const SceneWeather := preload("res://scene_weather.gd")
 const Road := preload("res://road.gd")
+const WorldClock := preload("res://world_clock.gd")
 const Stickers := preload("res://stickers.gd")
 const WALL_HEIGHT := 2.0
 const WALL_THICK := 0.1
@@ -102,6 +103,7 @@ var _seg_door: Array = []      # per collision segment: the door key it belongs 
 const DOOR_KINDS := {"gap": "Open doorway", "door": "Door", "hidden": "Hidden door (looks like wall)"}
 var lines: Array = []          # [{a, b: Vector2, h, w: spec, b2: bump, g}] straight walls
 var roofs := {}                # "x,z" -> {node, x, z, spec}: roof squares over the grid
+var clock := WorldClock.new()      # the world's time, for scenes that follow it (sky "c")
 var sky := {"k": "dark"}
 var distance: Dictionary = SceneSky.DEFAULTS.duplicate()  # draw distance, landscape on the horizon
 var lighting := {"on": 0, "amb": "dark"}  # scene lighting (scene_fx.gd); off = evenly lit
@@ -155,7 +157,6 @@ var _kit_door_ends: Array = [] # [[point, level, the way the wall goes on]] at d
 var _kit_posts := {}           # corner key -> true: kit corner posts built this rebuild
 var shapes: Array = []         # merged rooms (rooms.gd), rebuilt on every change
 var segments: Array = []       # solid room walls (they stop walking) as [[Vector2, Vector2], ...]
-var _seg_sight: Array = []     # per segment: also blocks attacks and sight (windows don't)
 var windows: Array = []        # kit windows: [{p: Vector2, y: level, ws: "window.shutters"}], one per kit wall section
 var pieces: Array = []         # wall pieces: [{a, b, t: type, f: [6 specs]}] (whole edges of rooms or line walls)
 var wall_parts: Array = []     # every wall drawn (or marked for the DM): {a, b, y, h, owner, edge, piece, t, front}
@@ -408,7 +409,7 @@ func to_data() -> Dictionary:
 			faces.append(pal.call(fs))
 		pc.append({"a": [snappedf(v["a"].x, 0.01), snappedf(v["a"].y, 0.01)], "b": [snappedf(v["b"].x, 0.01), snappedf(v["b"].y, 0.01)],
 				"t": v["t"], "f": faces, "y": snappedf(v["y"], 0.01)})
-		for k in ["lb", "sb"]:
+		for k in ["lb", "sb", "vb"]:
 			if v.has(k):
 				pc[-1][k] = v[k]
 		if str(v.get("ws", "")) != "":
@@ -638,7 +639,7 @@ func _load_shapes(data: Dictionary, spec_at: Callable, sliced := false, ground :
 				faces.append(spec_at.call(fl, i) if fl is Array else {})
 			pieces.append({"a": Vector2(v["a"][0], v["a"][1]), "b": Vector2(v["b"][0], v["b"][1]), "t": str(v["t"]), "f": faces,
 					"y": _level(v.get("y"))})
-			for k in ["lb", "sb"]:
+			for k in ["lb", "sb", "vb"]:
 				if _is_num(v.get(k)):
 					pieces[-1][k] = 1 if int(v[k]) == 1 else 0
 			if v.get("ws") is String and str(v["ws"]).length() <= 40 and pieces[-1]["t"] == "window":
@@ -1807,11 +1808,12 @@ static func _same_edge(x: Array, y: Array) -> bool:
 
 # Pieces that change nothing are forgotten (keeps scene files small).
 func _drop_plain_pieces() -> void:
-	pieces = pieces.filter(func(pc): return pc["t"] != "wall" or pc.has("lb") or pc.has("sb") or pc.has("k") or pc.has("s") or pc["f"].any(func(f): return not f.is_empty()))
+	pieces = pieces.filter(func(pc): return pc["t"] != "wall" or pc.has("lb") or pc.has("sb") or pc.has("vb") or pc.has("k") or pc.has("s") or pc["f"].any(func(f): return not f.is_empty()))
 
 
-# Light ("lb") or sound ("sb") on edges: -1 = as the wall type says, 0 = passes, 1 = blocked.
+# Light ("lb"), sound ("sb") or sight ("vb") on edges: -1 = as the wall type says, 0 = passes, 1 = blocked.
 func set_piece_pass(edges: Array, key: String, v: int) -> void:
+	var many := pieces.size()
 	for e in edges:
 		var i := ensure_piece(e) if v >= 0 else piece_for(e)
 		if i < 0:
@@ -1821,6 +1823,8 @@ func set_piece_pass(edges: Array, key: String, v: int) -> void:
 		else:
 			pieces[i][key] = 1 if v == 1 else 0
 	_drop_plain_pieces()
+	if pieces.size() != many or v < 0:
+		request_rebuild()  # the walls have to know which piece is theirs now
 	if fx != null:
 		fx.dirty = true
 
@@ -3348,7 +3352,7 @@ func _add_segment(a: Vector2, b: Vector2, spec: Dictionary, height: float, owner
 	if t == "none":
 		return
 	if t != "phantom":
-		_add_collision(a, b, height, owner, t != "window", "")
+		_add_collision(a, b, height, owner, "")
 	if t == "invisible":
 		return
 	var kit_style := _owner_style(owner)
@@ -3411,13 +3415,12 @@ func _add_segment(a: Vector2, b: Vector2, spec: Dictionary, height: float, owner
 		_decorate(a, dir, length, height, _owner_style(owner), plus_front)
 
 
-# A wall that stops walking (and, with `sight`, attacks and seeing through).
-func _add_collision(a: Vector2, b: Vector2, height: float, owner: Array, sight: bool, door_key: String) -> void:
+# A wall that stops walking.
+func _add_collision(a: Vector2, b: Vector2, height: float, owner: Array, door_key: String) -> void:
 	var length := a.distance_to(b)
 	if length < 0.02:
 		return
 	segments.append([a, b])
-	_seg_sight.append(sight)
 	_seg_door.append(door_key)
 	_seg_y.append(_build_y)
 	_seg_height.append(height)
@@ -3617,7 +3620,7 @@ func _kit_door(db: Dictionary, info: Dictionary, a: Vector2, b: Vector2, dir: Ve
 			return true
 	var key := door_key(db["i"])
 	var leaf_h := h if info["k"] == "hidden" else minf(2.0, h)
-	_add_collision(a, b, leaf_h, db["owner"], true, key)
+	_add_collision(a, b, leaf_h, db["owner"], key)
 	var hinge := Node3D.new()
 	hinge.position = Vector3(a.x, _build_y, a.y)
 	var closed := -atan2(dir.y, dir.x)
@@ -3697,7 +3700,7 @@ func _build_door(db: Dictionary) -> void:
 	if info["k"] == "gap":
 		return
 	var key := door_key(di)
-	_add_collision(a, b, leaf_h, db["owner"], true, key)
+	_add_collision(a, b, leaf_h, db["owner"], key)
 	var hinge := Node3D.new()
 	hinge.position = Vector3(a.x, _build_y, a.y)
 	var closed := -atan2(dir.y, dir.x)
@@ -3908,6 +3911,9 @@ func set_sky(data: Dictionary) -> void:
 	var h = data.get("h")
 	if (h is float or h is int) and h >= 0.0 and h <= 24.0:
 		sky["h"] = snappedf(float(h), 0.25)
+	if data.get("c"):  # follows the world clock
+		sky["c"] = 1
+		sky.erase("h")
 	apply_sky()
 
 
@@ -3941,9 +3947,9 @@ func set_weather_over(data, seconds := 0.0) -> void:
 		fx.weather.change(seconds)
 
 
-# How high the sun stands at the scene's time of day: 1 = noon, 0 = sunrise/sunset, -1 = midnight.
-func sun_height() -> float:
-	return sin((float(sky["h"]) - 6.0) / 12.0 * PI) if sky.has("h") else 1.0
+# The scene's time of day, -1 = none: the sky keeps its own fixed light.
+func sky_hour() -> float:
+	return clock.sky_hour() if sky.has("c") else float(sky.get("h", -1.0))
 
 
 func apply_sky() -> void:
@@ -4549,9 +4555,10 @@ func light_of(kind: String) -> Array:
 	return prop_lights[kind] if prop_lights.has(kind) else AR.shipped_light(kind)
 
 
-# Which wall types let light / sound through, unless a piece says otherwise (lb / sb).
+# Which wall types let light / sound / sight (targeting and attacks) through, unless a piece says otherwise (lb / sb / vb).
 const LIGHT_PASS := {"wall": false, "none": true, "window": true, "glass": true, "force": true, "phantom": false, "invisible": true}
 const SOUND_PASS := {"wall": false, "none": true, "window": true, "glass": false, "force": true, "phantom": true, "invisible": true}
+const SIGHT_PASS := {"wall": false, "none": true, "window": true, "glass": false, "force": false, "phantom": true, "invisible": true}
 
 
 func add_light(at: Vector3, b: float, d: float, c: String, neg: int, on := "") -> int:
@@ -5061,15 +5068,22 @@ func _props_near(p: Vector3) -> Array:
 const EYE := 0.9  # sight goes from here above the feet of one to the same height on the other
 
 # True when a wall, a shut door, a thick stalagmite or a storey's floor stands between two characters
-# (a and b = where their feet are). Windows and walls lower than the line don't.
+# (a and b = where their feet are). Walls by their type or the piece's own setting; lower ones than the line don't.
 func blocks_line(a: Vector3, b: Vector3, stones := true) -> bool:
 	var a2 := Vector2(a.x, a.z)
 	var b2 := Vector2(b.x, b.z)
 	var ya := a.y + EYE
 	var yb := b.y + EYE
 	var far := a2.distance_to(b2)
+	for wp in wall_parts:
+		var hit = Geometry2D.segment_intersects_segment(a2, b2, wp["a"], wp["b"])
+		if hit == null or wp.get("lintel", false) or _wall_passes(wp, SIGHT_PASS, "vb"):
+			continue
+		var y := lerpf(ya, yb, a2.distance_to(hit) / far if far > 0.0 else 0.0)
+		if y > float(wp["y"]) and y < float(wp["y"]) + float(wp["h"]):
+			return true
 	for i in segments.size():
-		if not _seg_sight[i] or _seg_open(i):
+		if _seg_door[i] == "" or _seg_open(i):
 			continue
 		var hit = Geometry2D.segment_intersects_segment(a2, b2, segments[i][0], segments[i][1])
 		if hit == null:
@@ -5633,7 +5647,7 @@ func paint_part_face(part: int, face: int, spec: Dictionary, t0 := -1.0, t1 := -
 		var np := {"a": a, "b": b, "t": wp["t"], "f": [{}, {}, {}, {}, {}, {}], "y": y}
 		if base >= 0 and base < pieces.size():
 			np["f"] = (pieces[base]["f"] as Array).duplicate()
-			for k in ["lb", "sb"]:
+			for k in ["lb", "sb", "vb"]:
 				if pieces[base].has(k):
 					np[k] = pieces[base][k]
 		elif wp.get("lintel", false):

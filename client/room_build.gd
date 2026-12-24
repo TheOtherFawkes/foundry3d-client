@@ -26,7 +26,6 @@ class Unit:
 	var nodes: Array = []
 	var parts: Array = []      # its share of the view's lists of the same kind
 	var segs: Array = []
-	var sight: Array = []
 	var seg_door: Array = []
 	var seg_y: Array = []
 	var seg_box: Array = []
@@ -538,7 +537,6 @@ func begin(u: Unit) -> void:
 	view._seg_hash_ok = false
 	view.wall_parts = u.parts
 	view.segments = u.segs
-	view._seg_sight = u.sight
 	view._seg_door = u.seg_door
 	view._seg_y = u.seg_y
 	view._seg_boxes = u.seg_box
@@ -667,7 +665,6 @@ static func _add(all: Unit, u: Unit) -> void:
 	all.parts.append_array(u.parts)
 	if not u.segs.is_empty():
 		all.segs.append_array(u.segs)
-		all.sight.append_array(u.sight)
 		all.seg_door.append_array(u.seg_door)
 		all.seg_y.append_array(u.seg_y)
 		all.seg_box.append_array(u.seg_box)

@@ -1,24 +1,35 @@
 extends CanvasLayer
-# The dice log: every roll in Foundry's chat that this user may see, with its dice
-# (rules-bot/bot.js "The dice log"; hidden ones only reach the GMs). This node keeps
-# the entries and is the player's window (key roll_log). The GM's Combat window shows
-# the same list (a View), and roll_prompt.gd shows new ones at the top for a moment.
+# The dice log and the chat: every roll in Foundry's chat that this user may see, with its
+# dice (rules-bot/bot.js "The dice log"; hidden ones only reach the GMs), and everything
+# people write there. This node keeps the entries and is the player's window (key roll_log),
+# filled by chat.gd. The GM has that in a window of their own (dm.chat); their Combat window
+# shows only the rolls (a View), and roll_prompt.gd shows new ones at the top for a moment.
 # Knows no game system: names, target numbers and results come with each entry.
 
 const InputActions := preload("res://input_actions.gd")
 const GOOD := Color(0.55, 0.95, 0.55)
 const BAD := Color(1, 0.6, 0.55)
+const WHISPER := Color(0.85, 0.72, 1)
 const PAGE := 100              # rows a list starts with; "Show earlier" adds as many again
 
 signal added(e: Dictionary, fresh: bool)  # fresh: rolled just now (or shown to us just now)
 signal changed(e: Dictionary)
 signal removed(id: String)
 signal refilled                # everything anew
+signal people_changed
+signal tables_changed
+signal failed(text: String)    # the rules bot refused something
 
 var entries: Array = []        # oldest first: what bot.js sends, or lines of our own (note)
 var hidden_default := false    # new rolls are only for the GMs
 var panel: PanelContainer
-var list: View
+var chat                       # chat.gd in it
+var gm_chat                    # and in the GM's window (dm_mode.gd)
+var send := Callable()         # set by main: sends a message to the rules bot
+var is_gm := func(): return false  # set by main
+var people: Array = []         # whom one can whisper to: [{id, name, who, gm, on}]
+var tables: Array = []         # Foundry's roll tables for this user: [{id, name, from}]
+var _tables_new: Array = []
 var _notes := 0
 
 
@@ -34,14 +45,14 @@ func _ready() -> void:
 	var box := VBoxContainer.new()
 	panel.add_child(box)
 	var title := Label.new()
-	InputActions.bind_text(title, "text", "DICE LOG   ({roll_log} or {cancel} closes)")
+	InputActions.bind_text(title, "text", "CHAT AND DICE   ({cancel} closes)")
 	box.add_child(title)
-	list = View.new(self)
-	list.custom_minimum_size = Vector2(520, 440)
-	list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	box.add_child(list)
+	chat = load("res://chat.gd").new(self)
+	chat.list.custom_minimum_size = Vector2(520, 340)
+	chat.on_escape = close
+	box.add_child(chat)
 	panel.visible = false
-	preload("res://game_window.gd").keep(panel, "player.rolls", title, [list])
+	preload("res://game_window.gd").keep(panel, "player.rolls", title, [chat.list])
 
 
 func is_open() -> bool:
@@ -50,15 +61,26 @@ func is_open() -> bool:
 
 func toggle() -> void:
 	panel.visible = not panel.visible
+	if panel.visible:
+		chat.start_writing()
 
 
 func close() -> void:
 	panel.visible = false
 
 
+# The chat is on the screen, so new lines need not show anywhere else.
+func chat_seen() -> bool:
+	return chat.is_visible_in_tree() or (gm_chat != null and gm_chat.is_visible_in_tree())
+
+
 func clear() -> void:
 	entries.clear()
+	people = []
+	tables = []
 	refilled.emit()
+	people_changed.emit()
+	tables_changed.emit()
 
 
 func on_message(msg: Dictionary) -> void:
@@ -84,6 +106,16 @@ func on_message(msg: Dictionary) -> void:
 			if at >= 0:
 				entries.remove_at(at)
 				removed.emit(str(msg["id"]))
+		"chat-people":
+			people = msg["list"] if msg.get("list") is Array else []
+			people_changed.emit()
+		"table-list":  # in parts
+			if bool(msg.get("first", false)):
+				_tables_new = []
+			_tables_new.append_array(msg["list"] if msg.get("list") is Array else [])
+			if bool(msg.get("last", false)):
+				tables = _tables_new
+				tables_changed.emit()
 		"rolls-hidden":
 			hidden_default = bool(msg.get("on", false))
 
@@ -117,13 +149,23 @@ static func row(e: Dictionary, rolling := false, outlined := false) -> VBoxConta
 	out.add_theme_constant_override("separation", 1)
 	var late: Array = []  # shows once the dice lie still
 	var who := str(e.get("name", ""))
+	if e.has("chat"):
+		if str(e.get("by", "")) != "":
+			who += " (%s)" % str(e["by"])
+		var whisper = e.get("whisper")
+		if whisper is Array:
+			who += " whispers to " + (", ".join(PackedStringArray(whisper)) if not whisper.is_empty() else "nobody else")
+		var l := _label(out, who + (" " if e.has("emote") and not whisper is Array else ": ") + str(e.get("text", "")), 15, outlined)
+		if whisper is Array:
+			l.add_theme_color_override("font_color", WHISPER)
+		return out
 	var head := str(e.get("what", ""))
 	if who != "" and not head.begins_with(who):  # ("Mike rolls for Initiative!" says it already)
 		head = who + (" · " + head if head != "" else "")
 	if str(e.get("vs", "")) != "":
 		head += " vs " + str(e["vs"])
 	if bool(e.get("hidden", false)):
-		head += "   (hidden from players)"
+		head += "   (only you and the GM)" if e.has("own") else "   (hidden from players)"
 	if head != "":
 		_label(out, head, 14, outlined)
 	var line := HFlowContainer.new()
@@ -276,6 +318,7 @@ class View extends ScrollContainer:
 	signal picked_changed
 	var log_node
 	var pick := false
+	var rolls_only := false       # without what people write
 	var picked := ""
 	var many := PAGE
 	var rows: VBoxContainer
@@ -312,9 +355,10 @@ class View extends ScrollContainer:
 			rows.remove_child(c)
 			c.queue_free()
 		by_id.clear()
-		for e in log_node.entries.slice(-many):
+		var shown: Array = log_node.entries.filter(func(e): return not e.has("chat")) if rolls_only else log_node.entries
+		for e in shown.slice(-many):
 			_put(e)
-		more.visible = log_node.entries.size() > many
+		more.visible = shown.size() > many
 		if to_end:
 			_stick = 3
 		if picked != "" and not by_id.has(picked):
@@ -342,6 +386,8 @@ class View extends ScrollContainer:
 		return s
 
 	func _add(e: Dictionary) -> void:
+		if rolls_only and e.has("chat"):
+			return
 		var bar := get_v_scroll_bar()
 		if bar.value >= bar.max_value - bar.page - 8:
 			_stick = 3  # at the end: go on to the new one. Whoever reads further up stays there.

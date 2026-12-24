@@ -33,7 +33,7 @@ the player screen.
   scene: triggers, checkpoints and spawns (decision D2).
 - **Play mode** holds what happens in the world: creatures, items, combat and
   what everybody hears.
-- Tool settings, Library, Selection, Music and Keys are in both modes, with the
+- Tool settings, Library, Selection, Music, Chat and dice, Handouts and Keys are in both modes, with the
   content of the mode in use. World and Generator are Scene mode only, Combat
   is Play mode only.
 
@@ -46,7 +46,7 @@ Always visible, never in a window (`client/dm_frame.gd`, top bar in
   = the last change is still being saved, "Untitled" until it has a name);
   where the players are. Only when they are on another scene: **Go to players**
   and one blue **Show <scene> to players**.
-- **File menu:** New, Open..., Save, Save as..., Show to players. Open... lists
+- **File menu:** New, Open..., Save, Save as..., Show to players, Log-in picture.... Open... lists
   the saved scenes; its Delete button asks first and refuses the scene shown to
   players. Save, and Show to players, on a scene that was never saved ask for a
   name first. Save as... asks before replacing a saved scene.
@@ -80,9 +80,11 @@ name field.
 | Tool settings | The settings of the tool in use, for what it makes next. Nothing of any other tool |
 | Library | Everything that can be placed or painted with. Scene: textures and objects in one list with tags. Play: creatures and items. Picking one switches to its tool |
 | Selection | The only place to change something that already exists: its fields, and buttons for what can be done with it. Only what fits the picked thing shows |
-| World | What belongs to the whole scene: sky, time of day, draw distance and horizon, lighting, weather, fog. In Play mode: the weather everybody has now, the gravestones, the names of all creatures (shown or hidden), which triggers have gone off, with their reset, and the way to Clean up (old characters, gravestones, bodies) |
+| World | What belongs to the whole scene: sky, time of day, draw distance and horizon, lighting, weather, fog. In Play mode: the world clock, the weather everybody has now, the gravestones, the names of all creatures (shown or hidden), which triggers have gone off, with their reset, and the way to Clean up (old characters, gravestones, bodies) |
 | Generator | Makes a map. Only the settings the picked kind of map uses |
 | Music | Both modes: the volumes for everyone, Stop all, what plays now, Foundry's playlists with their tracks. Scene also: what plays when players come to this scene, and its own music for fights. Play also: the usual fade and the world's music for fights. What is rarely needed is folded under a "More" of what it belongs to |
+| Chat and dice | Both modes: what everybody writes and rolls, a line to write in, whispers, dice, Foundry's roll tables |
+| Handouts | Both modes: Foundry's journal: show an entry or a page to players, take it back, make simple ones |
 | Combat | Turn-based mode, who is in the fight, the dice log: every roll, whether players see new rolls, hide or show one, undo an attack |
 | Keys | The keys of the mode |
 
@@ -194,7 +196,7 @@ name field.
 - The mouse is captured on entering the world (decision D4). Holding Alt frees
   it while held; Tab as a toggle is an option in Settings.
 - Esc does the first of these that applies, then stops:
-  1. Close the top open window (Edit HUD, look editor, dice log, Characters, character
+  1. Close the top open window (Edit HUD, look editor, handouts, chat and dice, Characters, character
      sheet, macro editor, sheet import).
   2. Clear the target. (A left click on nothing does the same.)
   3. Open the Game menu, which frees the cursor.

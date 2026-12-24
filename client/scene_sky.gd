@@ -4,13 +4,15 @@ extends Node3D
 #
 # Scene data (scene_view.gd keeps it, this draws it):
 #   "sky": {k: "dark" | "image", t: "file:..." (a picture all around: Library category "sky" or a
-#          file of the host), h: hour of the day}. Older words for a picture: NAMED.
+#          file of the host), h: hour of the day,
+#          c: 1 = the hour of the world clock (world_clock.gd)}. Older words for a picture: NAMED.
 #   "distance": {on 0|1, d = how far players see (m), trees, hills, mountains, clouds 0|1 = what
 #          stands on the horizon, size = how tall that is in percent}; DEFAULTS
 #
 # With an hour the scene's own picture is the sky of the day; the DUSK and NIGHT ones fade in and
 # out as the sun moves. How light the scene is, where the sun stands and which colour the distance
-# fades to are read from the picture, so any picture works.
+# fades to are read from the picture, so any picture works. With the world clock, how fast that goes
+# and how light it is come from the GM's two curves.
 #
 # Draw distance: Godot's own fog (scene_fog.gd) turns what is far into the colour of the horizon.
 # From graphics quality 1 on, the veil also lets it dissolve into the sky and the landscape behind
@@ -161,6 +163,7 @@ var _veil := MeshInstance3D.new()
 var _middle = null                 # where the rings stand around: the spawn point, else the origin
 var _always := false               # some object is seen however far away it is
 var _next_look := 0
+var _seen_at: Array = []           # what the world clock made of the sky last: _clock_look()
 var _any := false                  # something stands on the horizon
 
 
@@ -199,7 +202,7 @@ static func pictures(data) -> Array:
 	if k == "dark":
 		return []
 	var out := [NAMED.get(k, str(sk.get("t", "")))]
-	if sk.has("h"):
+	if sk.has("h") or sk.has("c"):
 		out += [NAMED["dusk"], NAMED["night"]]
 	var dist := clean(data.get("distance"))
 	for l in LAYERS:
@@ -314,11 +317,11 @@ func forget_failures() -> void:
 # ---------------- The sky ----------------
 
 # One of the skies that are shown: {tex, top, low, ambient, sun = light 0-1, at = where its sun is or null}.
-func _one(id: String) -> Dictionary:
+func _one(id: String, shown := true) -> Dictionary:
 	var word = NAMED.find_key(id)
 	var p: Array = PLAIN[word if word != null else "day"]
-	var out := {"tex": _picture(id), "top": p[0], "low": p[1], "ambient": p[2], "sun": p[3], "at": null}
-	if out["tex"] != null:
+	var out := {"tex": _picture(id) if shown else null, "top": p[0], "low": p[1], "ambient": p[2], "sun": p[3], "at": null}
+	if out["tex"] != null or (not shown and _known.has(id)):
 		var k: Dictionary = _known[id]
 		var bright: float = k["mean"].get_luminance()
 		var day := smoothstep(0.15, 0.5, bright)
@@ -352,24 +355,41 @@ func apply() -> void:
 		return
 	var ids: Array = [sky["t"], sky["t"]]
 	var mixed := 0.0
-	var e: float = view.sun_height()
-	if sky.has("h"):
+	var hour: float = view.sky_hour()
+	var clocked: bool = sky.has("c")
+	_seen_at = _clock_look() if clocked else []
+	# How high the sun stands: 1 = noon, 0 = sunrise and sunset, -1 = midnight.
+	var e := sin((hour - 6.0) / 12.0 * PI) if hour >= 0.0 else 1.0
+	if hour >= 0.0:
 		# Night, then dusk, then the scene's own sky as the sun climbs.
 		var dawn := smoothstep(-0.25, 0.05, e)
 		var day := smoothstep(0.05, 0.35, e)
+		if clocked:
+			dawn = minf(_seen_at[1] * 2.0, 1.0)
+			day = maxf(_seen_at[1] * 2.0 - 1.0, 0.0)
 		ids = [NAMED["night"], NAMED["dusk"]] if day <= 0.0 else [NAMED["dusk"], sky["t"]]
 		mixed = dawn if day <= 0.0 else day
 	var a := _one(ids[0])
 	var b := _one(ids[1]) if ids[1] != ids[0] else a
 	ambient = (a["ambient"] as Color).lerp(b["ambient"], mixed)
+	var shine := lerpf(a["sun"], b["sun"], mixed)
+	if clocked:
+		# As bright as the curve says, measured by what the scene's own sky gives by day.
+		if not _known.has(sky["t"]):
+			_picture(sky["t"])  # (at night only its brightness is needed)
+		var own := _one(sky["t"], false)
+		var want: float = own["ambient"].get_luminance() * _seen_at[2]
+		ambient *= want / maxf(ambient.get_luminance(), 0.01)
+		ambient.a = 1.0
+		shine = own["sun"] * _seen_at[2]
 	env.ambient_light_color = ambient
 	var turn := [0.0, 0.0]
 	if view.sun != null:
-		view.sun.light_energy = lerpf(a["sun"], b["sun"], mixed)
+		view.sun.light_energy = shine
 		view.sun.rotation_degrees = Vector3(-55, 30, 0)
-		if sky.has("h"):
+		if hour >= 0.0:
 			view.sun.light_energy *= smoothstep(-0.05, 0.3, e)
-			var yaw: float = 30.0 - (float(sky["h"]) - 12.0) * 15.0
+			var yaw: float = 30.0 - (hour - 12.0) * 15.0
 			view.sun.rotation_degrees = Vector3(-clampf(e * 90.0, 8.0, 85.0), yaw, 0)
 			for i in 2:  # the pictures turn with the sun
 				var at = [a, b][i]["at"]
@@ -464,7 +484,18 @@ func far_plane() -> float:
 	return maxf(env.fog_depth_end * 1.05, 10.0)
 
 
+# [hour, sky curve, light curve] now.
+func _clock_look() -> Array:
+	var h: float = fx.view.clock.sky_hour()
+	return [h, fx.view.clock.value("sky", h), fx.view.clock.value("light", h)]
+
+
 func _process(_delta: float) -> void:
+	if fx.view.sky.has("c") and fx.view.env != null and fx.view.sky["k"] != "dark":
+		# Only when there is a difference to see (0.02 h = a third of a degree of the sun's way).
+		var now := _clock_look()
+		if _seen_at.is_empty() or absf(now[0] - _seen_at[0]) > 0.02 or absf(now[1] - _seen_at[1]) > 0.002 or absf(now[2] - _seen_at[2]) > 0.002:
+			fx.apply_env()
 	if not _veil.visible:
 		return
 	var cam := get_viewport().get_camera_3d()

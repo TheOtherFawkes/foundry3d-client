@@ -884,6 +884,68 @@ Build order (set 2026-12-12; one step per build):
 - Client: `client/roll_log.gd` (see `docs/map.md`); new rolls stand top centre for a moment; on the player's screen without a box, so the HUD keeps its look (owner, 2026-12-23). Words for the log come from the rules module (`systems/README.md`, "The dice log").
 - Morale rolls used to be whispered; now they follow the switch like all others.
 
+### Chat and dice (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "A dice window for everyone: buttons d4 to d100 or a typed formula, with secret rolls to the GM. Text chat, whispers, and roll tables. All through Foundry's own rolls, chat messages and roll tables."
+- `client/chat.gd` is in the player's window (T, `roll_log.gd`) and in the GM's window `dm.chat` (both modes). What people write comes through the dice log's own hooks (`foundry.js installRolls`, entries with `chat: 1`), so what is written in Foundry's browser shows too.
+- `rules-bot/chat.js`: commands (Foundry's), and what runs in Foundry's page. Messages are made in the player's name: `withDice(.., {as: {author, speaker, whisper, blind}})`.
+- Whispers only go to those Foundry names; a GM who isn't named doesn't get them. Texts people wrote aren't searched for hidden creature names, only the speaker's name is.
+- Messages: `chat-say {text, whom}`, `dice-roll {formula, show: all|gm|blind}`, `table-list` -> `table-list {list, first, last}`, `table-roll {id, show}`; bot `chat-people {list}`.
+- A text field anywhere stops all hotkeys (`_typing_in_field`); the check types all of them.
+- Check: `node tools/check_chat.js` (`SHOTS=<folder>` under `xvfb-run`). Not tested on a real Foundry: messages in another user's name, real tables' cards.
+
+### Handouts (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "The GM shows a picture or text to all or chosen players, and players can reopen what they were shown. Uses Foundry's own journals and their permissions."
+- No list of our own: showing gives Observer on the entry or page, taking back removes it, and a player's list (N) is what Foundry lets them read. Permissions changed in Foundry count at once.
+- `rules-bot/journal.js` runs in Foundry's page. It turns Foundry's HTML into blocks (heading, BBCode, picture); secret blocks never leave the bot for players. A new kind of page or tag goes there.
+- Edit works only for plain ones (one picture, words without formatting: `f3dPlainPage`), so nothing written in Foundry loses its formatting. Pictures from the GM's computer lie in `foundry3d-handouts/`.
+- The module's own journal entries (flag `logicFor`) never show.
+- Messages: `handouts-get` -> `handouts {list, first, last}` (again at every change), `handout-get {id}` -> `handout {id, name, list, first, last}`; GM `handout-show {id, who: "all" or [user ids], on}`, `handout-edit`, `handout-save`, `handout-delete`; bot `handout-shown {id, name}` to players, `handout-done`, `handout-saved` to the GM. id = "<entry>" or "<entry>.<page>".
+- Check: `node tools/check_handouts.js`. Not tested on a real Foundry. PDF and video pages only say that they need Foundry; journals in compendiums aren't listed (import them first).
+
+### Trading (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "Players give or swap items with each other, reusing the window for looting bodies. Items really move between the Foundry characters, and never get lost or doubled if someone disconnects halfway."
+- E in front of another player's character (`main.gd _trade_near`; doors, items, bodies and USES zones go first). The question is an ordinary `prompt` with an id below 0. `client/trade_window.gd` is made of the parts of `loot_window.gd`. A gift = the other one gives nothing. A character of one's own that nobody is in agrees to everything.
+- `rules-bot/trade.js`: open trades live only in the bot, nothing moves before both have agreed to the same state (`v`). Then `move` works everything out, writes down how it was (flag `foundry3d.trade` of the bot's user), and moves it. Any failure, or the bot being stopped, puts all of it back from there (`repair`, also at the bot's start). Anything new that moves things between characters should go through `move`.
+- While it moves, the other player's messages wait (`alone`). Items and money are those of the module's rule `loot`.
+- Reset turn: the same trade the other way round (`trades.back`); if that can't be done any more, the trade stays and the snapshot of the turn is changed to match (`keepIn`). After a trade an import can't be undone.
+- In a fight: on the turn of one of the two.
+- Messages: `trade-ask {who}` -> `prompt`, `trade-asked {text}`; bot `trade {id, v, seq, ok, with, mine, theirs, note}`, `trade-closed {text}`; client `trade-offer {id, seq, items: {id: n}, money: {path: n}}`, `trade-agree {id, v, on}`, `trade-close`.
+- A GM playing a creature can ask players to trade; players can't ask a creature, as their game doesn't know that somebody plays it.
+- Check: `node tools/check_trade.js`. Not tested on a real Foundry.
+
+### Log-in picture (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "A default picture on the log-in screen until the server is known. After the Foundry address is entered: the GM's own picture, else the system module's, else the default. The GM can replace it inside the game, and players get it from Foundry automatically."
+- `client/splash.gd` (`main.splash`) shows it behind the log-in panels. The world's own log-in picture set in Foundry (`background`) counts as the GM's too, after the one set in the game.
+- The bot keeps `foundry3d-splash/<world id>.json` {picture, system} in Foundry's data folder, because players read it before they have logged in; the rules module's picture is uploaded beside it at every start (`shareSplash`). The bot never started for a world = only Foundry's own or the default.
+- A system module's picture is simply `splash.jpg` (.png, .webp) in its folder. Both of ours are made by `tools/make_splash.py` from CC0 pictures, credits beside them.
+- GM: File > Log-in picture... (`dm_splash.gd`). Messages: `splash-get`, `splash-set {picture}` -> `splash {picture, usual, saved}`; uploads have the kind "splash" and aren't shrunk.
+- Check: `node tools/check_splash.js`.
+
+### Sight per wall section (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "Beside the existing Light and Sound settings, add Sight: whether targeting and attacks pass through. Invisible walls let them through by default. Walking stays blocked as it is."
+- Piece key `vb` (as `lb`, `sb`); types in `scene_view.gd SIGHT_PASS`. This is new for existing scenes: attacks now go through invisible walls that have no setting of their own.
+- `blocks_line` asks the walls themselves (`wall_parts`), so a setting counts at once; `segments` are only for walking now. It is the only line-of-sight check there is: the bot knows no walls, its answers come from the clients (`los`, `route`).
+- Whoever has to walk there must not be judged by `blocks_line` (`main.gd _spot_beside` uses `slide_move`).
+- Also fixed: Light and Sound set on a plain wall did nothing until something else was changed.
+- Check: `godot --headless --path client res://tests/sight_check.tscn`.
+
+### World clock (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "Runs on Foundry's own world time, so other modules see it. The GM can set it, pause it, choose its speed, or let it follow real time. Sky and overall light change smoothly between day and night, along curves the GM can edit. Off by default and switched on per scene."
+- `rules-bot/clock.js`: the time is Foundry's `game.time`, always written with `advance` (never `set`), so what others add is kept: once a minute of the world, at most once a second, and at once when the GM changes it. How it runs and the curves = flag `foundry3d.clock` of the bot's Foundry user.
+- A scene follows it with `sky.c: 1` (World > Time of day); missing = as before. `sky.h` = a fixed hour, never both. Rules (who is seen in the dark) still go by the scene's Lighting, not by the clock.
+- Client: `view.clock` (`world_clock.gd`) carries the time on between messages and glides 1.5 s when it is set; `scene_sky.gd _process` makes the sky anew only when a difference shows (0.4 ms). Its usual curves look like the fixed hours.
+- GM: `dm_clock.gd` in World (always in Play mode, in Scene mode when the scene follows it), curves in `day_curve.gd`.
+- Triggers: `WHEN time 18:30` (every scene players are in, whether its sky follows or not; also when the GM moves the time forward past it, once however far; never backwards), `IF time 18:00 TO 6:00`.
+- Nothing here stops it in fights or while Foundry is paused. Another module that also makes time go by itself adds to it: use one of them.
+- Messages: `clock {t, hours, mins, secs, run, speed, sky, light}` to all on changes and to whoever joins; GM `clock-set {run, speed, sec | add, sky, light}` (null = the usual curve).
+- Checks: `node tools/check_clock.js`, `tests/clock_check.tscn`.
+
 ### Gizmo for everything, build grid, storeys that meet (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - **Gizmo:** on whatever Select picks. Objects, lights, sounds and stickers as before; the rest shares one stand-in (`dm_gizmo.gd`, "built"), written back through `dm_builder.gd _move_by`, which always starts from the snapshot (`_take_snapshot`). Doors and windows only slide along their wall; effects, floor squares and roofs move by whole squares and never overwrite one that doesn't move; what is built turns by 90°. Doors, windows and wall pieces go with their wall on its own level. A new thing Select can pick needs its lines in `_take_snapshot`, `_move_by` and `dm_gizmo.gd _allow`.

@@ -76,4 +76,10 @@ return Object.keys(globalThis.foundry3dRules);
   }
 }
 
-module.exports = { start, read, merge };
+// The module's picture behind the log-in screens, or null.
+function splash(id) {
+  if (!/^[\w-]+$/.test(String(id || ""))) return null;
+  return ["jpg", "png", "webp"].map((e) => path.join(SHIPPED, id, "splash." + e)).find((f) => fs.existsSync(f)) || null;
+}
+
+module.exports = { start, read, merge, splash };

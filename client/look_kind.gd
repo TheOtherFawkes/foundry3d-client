@@ -91,7 +91,7 @@ func show_choice(k: String, obj: String, pic := "") -> void:
 	_row.visible = k != MODEL
 	_upload.visible = k == FLAT
 	if k == FLAT:
-		_choose.text = PicturePicker.NO_PICTURE if pic == "" else Pictures.label(pic)
+		_choose.text = _pictures.none if pic == "" else Pictures.label(pic)
 		_choose.tooltip_text = "Opens the pictures to choose from: the avatar from Foundry, and those sent from a computer."
 	else:
 		_status.visible = false

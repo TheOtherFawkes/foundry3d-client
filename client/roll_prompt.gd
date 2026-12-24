@@ -48,7 +48,7 @@ func _ready() -> void:
 	feed_box.add_theme_constant_override("separation", 3)
 	top.add_child(feed_box)
 	roll_log.added.connect(func(e: Dictionary, fresh: bool):
-		if fresh:
+		if fresh and not roll_log.chat_seen():
 			_feed(e))
 	roll_log.removed.connect(func(id: String):
 		for c in feed_box.get_children():

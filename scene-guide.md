@@ -80,7 +80,7 @@ Moving characters as the GM (Play mode, Select): drag a player's character or a 
 2. An attacked player is asked to roll: first to dodge, then, if hit, for their armor. At exactly 0 HP they are asked for the Broken roll on their screen, however they got there (also when the HP is changed in Foundry). With Omens left, each question also offers what an Omen can do there. There is no time limit.
 
    At 0 HP the player's character falls over and their view rises above the body, where a reaper only they can see watches them. With hit points again they get up. If the character dies, the reaper comes for them, the screen goes black and they are offered a new character or another one of theirs. What counts as down or dead, the words and what follows are in the game system's rules (Mörk Borg: `data/death.json`).
-3. The dice are rolled in Foundry by the system's rules, and show up in its chat and, with the dice themselves, on everyone's screen. **T** opens the dice log with every roll so far (the DM has it in the Combat window). The DM can hide rolls: **Players see new rolls** in the Combat window for all of them, **Hide roll** on the "Waiting for ..." line for one, **Hide from players** for a roll already made. Players then see only what comes of it, such as damage, and it is whispered in Foundry's chat.
+3. The dice are rolled in Foundry by the system's rules, and show up in its chat and, with the dice themselves, on everyone's screen. **T** opens chat and dice with every roll so far (the DM has the window Chat and dice, and the rolls also in the Combat window). There everybody can write, whisper, roll dice of their own (for everyone, or secretly for the DM) and draw from Foundry's roll tables. A player gets the tables they have at least Observer permission for in Foundry; give it there to share one. The DM can hide rolls: **Players see new rolls** in the Combat window for all of them, **Hide roll** on the "Waiting for ..." line for one, **Hide from players** for a roll already made. Players then see only what comes of it, such as damage, and it is whispered in Foundry's chat.
 4. Everyone sees who the game waits for. The GM can call the attack off, or play a disconnected player's character (Play as) and answer for it.
 5. The 3D client animates the result. The DM can undo it in the Combat window.
 
@@ -154,6 +154,25 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 - Standing ones stop walking, light and sight when they are big enough; low ones are stepped over. Hanging ones stop nobody from walking. The generator keeps the ways between chambers, the slopes and the spawn point free.
 - In Play mode with Roofs off, hanging ones are hidden along with the ceiling.
 
+## Trading
+
+- **E** in front of another player's character asks that player to trade. When they say yes, the window opens on both screens: tick what you give, or set how much of it. Giving something away is a trade in which the other one gives nothing.
+- Everything changes hands at once, when both have pressed **Agree**. Any change takes both agreements back. If somebody leaves before that, everybody keeps what they have.
+- What can be traded is what can be taken from a body. A character of your own that you aren't playing needs nobody's yes.
+- In a fight, only on the turn of one of the two. Reset turn takes the trade back; if the other one has used the things up already, the trade stays.
+
+## Log-in picture
+
+- **File > Log-in picture...** sets what everybody sees behind the log-in screens, for the whole Foundry world. Pick one of the pictures in Foundry, or send your own with **From my computer...**; 1920 x 1080 or larger looks best. "The usual one" takes it back.
+- Without one, the picture set for the world in Foundry shows (Setup, Edit World, Background), else the game system's, else the game's own.
+- Players need nothing for it: it comes from Foundry once they have entered the address.
+
+## Handouts
+
+- **Handouts window** (Scene and Play mode): the journal of the Foundry world. Pick an entry, or one page of it, choose Everyone or Some players, and press **Show**: it opens on their screens, and they can open it again with **N**. **Take back** closes it to them.
+- Showing sets the permission Observer in Foundry. Whatever players may read there is in their list, also when it was set in Foundry. Secret blocks stay hidden until revealed in Foundry.
+- **New...** makes one from a picture, words, or both. Tables, headings and links: write the entry in Foundry; the game shows it. A PDF or video page only opens in Foundry.
+
 ## Music and ambience
 
 - The game plays what plays in Foundry's playlists, for everyone and everywhere in the scene, on top of the sounds placed in it. A sound in Foundry's Music channel is music; every other channel is ambience.
@@ -177,7 +196,7 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 
 ## Sky, draw distance and horizon
 
-- **World window, Scene mode:** Sky (ten skies, your own pictures, or Dark for indoors), "Follow the time of day" with the hour, Draw distance, and what stands on the horizon: Trees, Hills, Mountains, Clouds and their height.
+- **World window, Scene mode:** Sky (ten skies, your own pictures, or Dark for indoors), Time of day (None = the sky's own light, a fixed hour, or the world clock), Draw distance, and what stands on the horizon: Trees, Hills, Mountains, Clouds and their height.
 - **Draw distance** is for players: things begin to fade a little before the middle and are gone at that many metres. The GM's view never fades. Any number can be typed.
 - **The horizon** is pictures far away. They shift a little as one walks and can't be reached. They don't show with the Dark sky.
 - **One object from far away** (a tower, a volcano): pick it and tick Always visible in Selection. "Fog on it (%)" then gives it a fixed amount of fog, the same from near and far: 0 = none, 100 = only its outline. Several picked objects can be set at once.
@@ -205,6 +224,8 @@ A scene the party walks through by itself while the players talk: an endless roa
 - **World window, Play mode:** changes the weather live for everyone in the scene. It stays until it is changed or the scene is shown again; "Back to the scene's own" ends it sooner.
 - It stays dry under a room's roof, roof squares, upper floors and objects such as trees and tables; through doors, windows and openings it is seen falling outside. A room without a roof is open to the sky: rain falling in a house or cave means its roof is off.
 - Rain is heard on the Ambience volume, dull and softer indoors, clearer near an open door or window. Snow makes no sound.
+- **World clock:** Foundry's own world time, one for the whole world. World window: type a time and press Enter, step it with the buttons (+ 8 h = a night's rest), and choose Paused, Running (with a speed: 60 = an hour in a minute) or Real time. Scenes only change with it when their Time of day says World clock. "Day and night curves..." says how sky and light change over the day. It also shows in Foundry and its modules; don't let a second module run the time as well.
+- **Time in triggers:** `WHEN time 18:30` needs no painted squares and also goes off when you move the time forward past it; `IF time 18:00 TO 6:00`.
 - **Triggers:** `WEATHER RAIN STRENGTH 150 WIND 6 FADE 10`, `WEATHER SNOW`, `WEATHER CLEAR`, `WEATHER SCENE`; `IF weather rain`, `IF outside`, `IF inside`. **Macros** can read it: `IF outside AND weather rain`, `{weather}`, `{place}`.
 - Weather has no effect on the rules by itself; a game system's rules module can give it one.
 - The GM sees no rain: check the Weather switch on the bottom line. Too slow: Settings > graphics quality; Low draws fewer drops and lamps don't light them.

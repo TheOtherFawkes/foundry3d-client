@@ -222,6 +222,22 @@ For the implementing instance. These briefs only find and check; no code was cha
 - **DiceEngine** and **Dice Syntax** (MIT): roll or read dice notation, no pictures. Foundry does the rolling.
 - So `client/roll_log.gd` draws plain shapes with numbers, one shape per kind of die, which costs weak PCs nothing. The log itself is Foundry's chat.
 
+## Chat, dice and roll tables (checked 2026-12-24)
+
+- Used: Foundry's own chat messages, `Roll` and `RollTable.draw`, so everything also shows in Foundry's chat and its permissions count.
+- Foundry modules **Dice Tray** and **Dice Calculator** add buttons to Foundry's own page only; their habits are kept (click rolls or adds, right click the other).
+- Chat windows for Godot (several, MIT) are a text box and a line, without dice, whispers or Foundry; the log we have already does more.
+
+## Trading (checked 2026-12-24)
+
+- Item Piles (MIT) and Let's Trade 5e (licence not stated) are Foundry modules with windows in Foundry's browser, which players of this game never see. Their way of trading is used, not their code.
+- Used: the parts of our own window for bodies and the module's rule `loot`.
+
+## Handouts (checked 2026-12-24)
+
+- Used: Foundry's journal, its permissions and its own reader of links and secrets (`TextEditor.enrichHTML`); Godot's `RichTextLabel` for the words.
+- Browsers inside Godot (CEF and WebView add-ons) could show the pages as they are, but bring a whole browser to every player's PC. So `rules-bot/journal.js` turns the HTML into Godot's own markup.
+
 ## Flat pictures as characters (checked 2026-12-23)
 
 - **3D Canvas** (Foundry module, by theripper93): shows tokens as 2D standups, with an option to always face the camera. Same idea as here; it draws inside Foundry's browser, so nothing to reuse. <https://github.com/theripper93/canvas3dcompendium/wiki/Tokens>
@@ -255,3 +271,9 @@ For the implementing instance. These briefs only find and check; no code was cha
 
 - Convention: Foundry and Roll20 ping by holding the left button still and draw it in the user's colour, with an arrow at the edge of the screen; the ruler goes from click to click or by dragging. Copied, except that a player's left button picks targets here, so they middle click.
 - Foundry modules **Pointer** and the like draw on Foundry's own map only. A line, a number and rings on the screen need no library in Godot.
+
+## World clock (checked 2026-12-24)
+
+- **SmallTime** (MIT, Foundry module): shows and steps Foundry's world time on Foundry's own screen, which our GM doesn't look at. Followed as convention: buttons to step the time, linking the light per scene, rise and set the GM can change. It works beside ours, as both use `game.time`.
+- **Sky3D**, **Day & Night Cycle** (listed as MIT, Godot): their own skies made in shaders; ours are the scenes' pictures, which only have to fade.
+- Curve editors: Godot's is part of its editor and can't be used in a game; Easing Curve and Cubic Bezier Controls are for the editor or for one easing. So `client/day_curve.gd` is our own.
