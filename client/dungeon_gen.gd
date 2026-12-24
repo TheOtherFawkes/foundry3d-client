@@ -721,6 +721,7 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 	var start_r := 0.0
 	var start_pts := PackedVector2Array()
 	var well := Rect2()
+	var opened := 0            # stretches added where the way was too narrow
 	for lv in levels:
 		var y := snappedf(lv * gap, 0.05)
 		var per: int = maxi(1, int(round(float(o["rooms"]) / levels)))
@@ -780,14 +781,15 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 			chambers.append({"c": c, "r": r, "pts": _blob(c, r, rng, false)})
 			lanes.append(path if not path.is_empty() else PackedVector2Array([parent["c"], c]))
 			if not path.is_empty():
-				var band := _band(path, maxf(w / 2.0, WALK + 0.1), Rooms.MAX_POINTS, 10.0)
+				# (wide ones as ever; in narrow ones what is lost at the bends counts)
+				var band := _band(path, w / 2.0) if w / 2.0 > WALK + 0.3 else _band(path, maxf(w / 2.0, WALK + 0.1), Rooms.MAX_POINTS, 10.0)
 				if band.size() >= 3:
 					tunnels.append(band)
 					halls.append({"path": path, "w": w, "pts": band, "from": pi})
 		made += chambers.size()
 		var bump := [snappedf(maxf(float(o["rough"]), 0.0), 0.05), 1.5]
 		var wall := _texture(scene, o, "wall", 0)
-		var first: int = scene["rooms"].size()
+		var first: int = scene["rooms"].size() - opened  # (they don't change which floors come next)
 		var caves: Array = []
 		for i in chambers.size():
 			var ch: Dictionary = chambers[i]
@@ -804,8 +806,8 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 			var foot: Vector2 = chambers[0]["c"] + Vector2(-ramp_len / 2.0 - 0.7, aside if lv % 2 == 0 else -aside)
 			walked.append(PackedVector2Array([foot, Vector2(foot.x, chambers[0]["c"].y), chambers[0]["c"]]))
 		for band in _wide_enough(caves + ways, walked):
-			var hall: Dictionary = caves[0] if stairs_up and Geometry2D.is_point_in_polygon(band[0], chambers[0]["pts"]) else {}
-			ways.append({"p": _arr(band), "cut": 0, "roof": 1 if o["roofs"] and hall.is_empty() else 0, "f": caves[0]["f"],
+			opened += 1
+			ways.append({"p": _arr(band), "cut": 0, "roof": 1 if o["roofs"] else 0, "f": caves[0]["f"],
 				"w": wall, "r": wall, "h": h, "b": bump, "g": 0, "y": y})
 		if o["floor"] is Array:
 			# A tunnel runs on into its chambers: their floors lie over its own. (The first

@@ -58,11 +58,19 @@ func _same_as_before() -> void:
 			if o.get("kind", "") == "cave":
 				# (a cave's tunnels are wider since then, and stretches are added where the way was too narrow)
 				var both: Array = maps.map(func(map): return map["scene"]["rooms"].map(func(r): return JSON.stringify(r)))
-				chambers = both[0].filter(func(r): return r in both[1]).size() >= maps[0]["rooms"]
+				chambers = both[0].filter(func(r): return r in both[1]).size() >= maps[0]["rooms"] + int(o["levels"]) - 1  # (and the wells)
 				for map in maps:
 					map["scene"].erase("rooms")
 			if not chambers or JSON.stringify(maps[0]) != JSON.stringify(maps[1]):
 				other.append("%s, layout %d" % [preset, i + 1])
+	# Only the halls the slopes run up in are open above, whatever is added.
+	var open_top := []
+	for i in 40:
+		var o: Dictionary = Gen.PRESETS["Cave"].duplicate()
+		o.merge({"seed": i + 1, "levels": 3, "height": 8.0}, true)
+		if Gen.generate(o)["scene"]["rooms"].filter(func(r): return r["cut"] == 0 and r["roof"] == 0).size() != 2:
+			open_top.append(i + 1)
+	ok("caves: no holes in the ceiling", open_top.is_empty(), open_top)
 	ok("settings without groups make the same maps as before", other.is_empty(), other)
 	ended += 1
 
