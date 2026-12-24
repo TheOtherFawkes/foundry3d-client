@@ -82,7 +82,7 @@ name field.
 | Selection | The only place to change something that already exists: its fields, and buttons for what can be done with it. Only what fits the picked thing shows |
 | World | What belongs to the whole scene: sky, time of day, draw distance and horizon, lighting, weather, fog. In Play mode: the weather everybody has now, the gravestones, the names of all creatures (shown or hidden), which triggers have gone off, with their reset, and the way to Clean up (old characters, gravestones, bodies) |
 | Generator | Makes a map. Only the settings the picked kind of map uses |
-| Music | Both modes: Stop all, what plays now, Foundry's playlists with their tracks, the fade times. Scene also: what starts with this scene, and its own combat music. Play also: the world's combat music |
+| Music | Both modes: the volumes for everyone, Stop all, what plays now, Foundry's playlists with their tracks. Scene also: what plays when players come to this scene, and its own music for fights. Play also: the usual fade and the world's music for fights. What is rarely needed is folded under a "More" of what it belongs to |
 | Combat | Turn-based mode, who is in the fight, the dice log: every roll, whether players see new rolls, hide or show one, undo an attack |
 | Keys | The keys of the mode |
 
@@ -90,7 +90,9 @@ name field.
   No click, tool or message ever puts a window there or takes one away. A window
   opened while all four are full floats.
 - Every window can be closed and opened again from the strip.
-- A window never covers the frame, is never wider than a quarter of the screen,
+- The Music window opens floating and wider than the others (`ui_panels.gd` WIDE), because
+  its playlists and their tracks stand side by side.
+- A window never covers the frame, is never wider than a quarter of the screen (Music: see above),
   and never needs scrolling sideways at 1280 x 720 (let rows wrap).
 
 ## 5. Every control once

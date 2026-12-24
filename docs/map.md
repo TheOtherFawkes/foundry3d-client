@@ -111,8 +111,9 @@ there. "Target" notes below say where a job moves a part.
 - `client/mist_light.gd` (GM and players): how lamps light the mist of `client/scene_fog.gd`.
 - `client/dark_volume.gd` (GM and players, made by `scene_fx.gd`): a darkness source:
   its shape, how it looks, the light it stops, and what it hides for the rules.
-- `client/sound_mixer.gd`: the Music window: Stop all, what plays now, Foundry's
-  playlists and their tracks, the fade times, the scene's mix, combat music.
+- `client/sound_mixer.gd`: the Music window: volumes for everyone, Stop all, what plays now, Foundry's
+  playlists and their tracks, what plays when players come to the scene, fades, music for fights.
+- `client/sound_picker.gd`: its "Add sounds..." window: every sound file in Foundry's data folder.
 - `client/asset_upload.gd`: sends files from this computer to Foundry, any number, one after the other.
 - `client/dm_generator.gd`: the Generator window. `client/group_list.gd`: the window of a
   group in it (several textures or wall styles, each with how often it comes up).

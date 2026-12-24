@@ -320,7 +320,7 @@ Convention. Foundry creates an ambient sound by clicking a point and dragging ou
 
 Target.
 
-Music and ambience (built 2026-12-22). Convention: Foundry plays playlists for everyone, each sound with its own volume and loop, in the Music or Environment channel; each user has a volume per channel; a scene can start a playlist. Mixer modules save several layers as a preset per scene. Ours: Music & Ambience (Play) is the live mixer over those same playlists, Scene Mix (Scene) the preset.
+Music and ambience (built 2026-12-22). Convention: Foundry plays playlists for everyone, each sound with its own volume and loop, in the Music or Environment channel; each user has a volume per channel; a scene can start a playlist. Mixer modules save several layers as a preset per scene. Ours (since 2026-12-24): one Music window over those same playlists, with playlists on the left and tracks on the right, a volume for everyone per kind, and per scene one playlist for music and one for ambience.
 Click-drag sets the radius for both lights and sounds.
 Double-click opens the light or sound in the Inspector.
 View ▾ gets "Show light/sound icons".

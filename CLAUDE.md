@@ -772,15 +772,25 @@ Build order (set 2026-12-12; one step per build):
 ### Music window: playlists (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - **Owner's words:** "There's a LOT of buttons, but no clear way to create an isolated playlist, set its order, play the current playlist"; more than one track of music and ambience at once; Stop all must stop everything on the players' side; volumes must reach them; batch upload.
-- One window for both modes: playlists on top, the picked one's tracks below (side by side doesn't fit a quarter of the screen), everything rarer folded. A playlist's layer = the channel of all its tracks. Ways = Foundry's own modes: `hand` -1, `order` 0, `shuffle` 1, `all` 2.
+- One window for both modes; how it looks now: see "Simple Music window". A playlist's layer = the channel of all its tracks. Ways = Foundry's own modes: `hand` -1, `order` 0, `shuffle` 1, `all` 2.
 - Playing from the window only adds. Only a script's `MUSIC`, a scene's mix and combat music take the place of other music. `music.js begin` = what changes for a playlist to play.
-- **Stop all** = the bot's `hushed`, message `hush {on, cut}`: clients silence placed sounds, rain and trigger sounds (`scene_fx.gd hushed`, `sounds.gd stop_all`). Ends with the GM's button, a shown scene or its mix. A new kind of sound in the game has to obey it.
-- **Volumes** go out every 0.1 s while a slider is dragged; for placed sounds `sound-level {scene, i, s, v}`, as the scene itself is only saved on release. Placed sounds play on when the scene's sounds are made anew.
+- **Stop all** = the bot's `hushed`, message `hush {on, cut}`: clients silence placed sounds, rain and trigger sounds (`scene_fx.gd hushed`, `sounds.gd hushed`, `stop_all`), and until it ends no trigger, macro or fight starts anything (`scriptMusic`, `combatMusic`). Ends with the GM's button, a shown scene or its mix. A new kind of sound in the game has to obey it.
+- **Volumes** go out every 0.1 s while a slider is dragged (`music-level`, see below); for placed sounds `sound-level {scene, i, s, v}`, as the scene itself is only saved on release. Placed sounds play on when the scene's sounds are made anew.
 - **Uploads** (`asset_upload.gd`, a queue): `asset-saved` / `asset-failed` carry `uploadId`; one bad file never stops the rest. `target` says where a file goes (`on_file`). Another sound of the same name gets a number, the identical one isn't stored twice (`foundry.js saveAsset`).
 - GM messages: `music-do {what: list-play {id, with}, list-stop, list-new, list-set, list-delete, list-order, list-copy, remove, hush}`; bot `music-made {id, ask}`; `music-list` / `music-changed` carry `lists`, `music-list` also `files`. Scene `mix` entries may be `{p, n, l}` = a whole playlist.
 - Reset triggers brings combat music back if a script had replaced it (`st.gone` = "script"), not if somebody else had.
 - Godot's Tree doesn't always name the row under the mouse at a drop: work it out from `get_item_area_rect` (`_drop_on_tracks`).
 - Check: `node tools/check_music.js` (`SHOTS=<folder>` in a window: with real dragging). `tools/stand_in.js` = the stand-in for Foundry, the whole bot and the real game, shared with `check_creation.js`.
+
+### Simple Music window, volumes for everyone (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- The everyday view shows only what is needed 90 % of the time: playlists left, the picked one's tracks right, on top the volumes for everyone, Stop all and, in Scene mode, one playlist each for music and ambience (scene `mix`). The rest is under a "More". The window is wide and opens floating (`ui_panels.gd` WIDE).
+- `client/sound_picker.gd` ("Add sounds..."): every sound file in Foundry's data folder, in a playlist or not (GM `sound-files` -> bot `sound-files {list, first, last}` bit by bit; `music-do {what: "list-add"}`).
+- **Volumes:** a track's own x its playlist's (playlist flag `foundry3d.level`) x the GM's for everyone (flag `foundry3d.levels` on the bot's user, message `levels {music, ambience, effects}`) x each player's own settings. GM `music-level {track | list | all, v}` goes straight to the players, outside the queue; Foundry gets it once the slider rests (`music.js level`, `keep`).
+- **Foundry's audio lock:** nobody ever clicks in the bot's page, so Foundry's `_createSound` threw "You may not call ... until after game audio is unlocked" in the middle of updates. `install()` replaces `sync`, `_createSound` and `load` of PlaylistSound there: that page makes no sound anyway.
+- **At volume 0 nothing plays** (`sounds.gd silent(bus)`): music and ambience come in where the others are when the volume is up again (`mix_player.gd _quiet`), placed sounds and rain begin again, a trigger's sound is left out. New kinds of sound have to ask it too.
+- A player whose own volume is at 0 is told once (`main.gd _tell_muted`); the GM sees it in the window with "Turn it on".
+- In the check, songs end when they really do: compare what is heard with what plays now, not with the song from before.
 
 ### Stickers (owner ask, built 2026-12-22, awaiting the owner's test)
 
