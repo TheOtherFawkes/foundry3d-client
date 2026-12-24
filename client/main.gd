@@ -477,6 +477,7 @@ func _ready() -> void:
 	settings = Settings.new()
 	settings.setup(camera.fov, launch.get_value("graphics", "quality", 1))  # quality: as picked before Settings existed
 	settings.changed.connect(_on_setting_changed)
+	_on_setting_changed("download")
 	settings.menu_keys = func(): panels.toggle_help()
 	settings.menu_return_gm = _return_to_gm
 	settings.menu_hud = func(): hud.editor.open()
@@ -591,6 +592,8 @@ func _set_quality(q: int, save: bool) -> void:
 func _on_setting_changed(key: String) -> void:
 	if key == "quality":
 		_set_quality(int(settings.value("quality")), false)
+	elif key == "download":
+		AssetCache.side = AssetCache.SIDES[int(settings.value("download"))]  # from the next scene loaded
 	elif key == "show_fx_icons" and is_dm:
 		view.fx.show_marks = bool(settings.value("show_fx_icons"))
 		view.fx.dirty = true  # scene_fx redraws its markers next frame

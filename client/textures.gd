@@ -400,10 +400,24 @@ static func keep_normal(id: String, turns: int, img: Image) -> Texture2D:
 	return tex
 
 
+# A picture file of the library, or null. By what is in it: players keep the small WebP copies that
+# the rules bot makes under the names the library has (asset_cache.gd), so that everything finds them.
+static func read_file(path: String) -> Image:
+	var f := FileAccess.open(path, FileAccess.READ) if path != "" else null
+	if f == null:
+		return null
+	if f.get_buffer(4).get_string_from_ascii() != "RIFF":
+		f.close()
+		return Image.load_from_file(path)
+	f.seek(0)
+	var img := Image.new()
+	return img if img.load_webp_from_buffer(f.get_buffer(f.get_length())) == OK else null
+
+
 static func normal_image(id: String, turns: int) -> Image:
 	var key := normal_key(id)
 	var path: String = (library_roots()[LIBRARIES.find(key.get_slice("/", 0))] as String).path_join(key.substr(key.find("/") + 1))
-	var img := Image.load_from_file(path) if FileAccess.file_exists(path) else null
+	var img := read_file(path)
 	if img == null or img.is_empty():
 		return null
 	var side := maxi(img.get_width(), img.get_height())
@@ -444,7 +458,7 @@ static func _load_library(id: String) -> Image:
 	var entry: Dictionary = library().get(id, {})
 	if entry.is_empty() or not FileAccess.file_exists(entry["path"]):
 		return null
-	var img := Image.load_from_file(entry["path"])
+	var img := read_file(entry["path"])
 	if img == null or img.is_empty():
 		return null
 	var side := maxi(img.get_width(), img.get_height())

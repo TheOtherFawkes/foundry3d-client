@@ -15,6 +15,7 @@ extends CanvasLayer
 #
 # Owners read values with value(key) and hear about changes through changed(key):
 #   quality     0 low, 1 medium, 2 high (main.gd: lights and shadows, model texture size 512 / 1024 / 2048; F2 cycles)
+#   download    0 small, 1 normal, 2 large: pictures downloaded from Foundry (asset_cache.gd SIDES)
 #   fullscreen  true: fullscreen, false: a window (applied here)
 #   fov         first-person field of view in degrees (main.gd; the GM view keeps its own)
 #   mouse_sens  mouse-look speed, times the normal speed (main.gd)
@@ -36,20 +37,22 @@ extends CanvasLayer
 signal changed(key: String)
 
 const InputActions := preload("res://input_actions.gd")
+const Textures := preload("res://textures.gd")
 const Sounds := preload("res://sounds.gd")
 const FILE := "user://settings.cfg"
 const QUALITY_NAMES := ["Low (weak PCs)", "Medium", "High"]
+const DOWNLOAD_NAMES := ["Small (512 pixels)", "Normal (1024 pixels)", "Large (2048 pixels)"]
 const UI_SCALES := [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
 const FOV_RANGE := [50.0, 110.0]
 const SENS_RANGE := [0.25, 3.0]
 const GM_SPEED_RANGE := [0.25, 3.0]
 const RING_WIDTHS := [1.0, 50.0]  # cm
 # The settings each tab's "Reset this tab" puts back, in tab order.
-const TAB_KEYS := [["quality", "fullscreen", "fov"], ["vol_master", "vol_music", "vol_ambient", "vol_effects"],
+const TAB_KEYS := [["quality", "download", "fullscreen", "fov"], ["vol_master", "vol_music", "vol_ambient", "vol_effects"],
 	["mouse_sens", "invert_y", "gm_pan_speed", "gm_orbit_speed", "gm_invert_orbit"], ["ui_scale", "reach_ring", "reach_ring_width", "reach_ring_color", "show_fx_icons", "show_gm_weather", "show_gm_grid", "show_gm_names"]]
 
 # "fov" is set by setup() from the camera's own field of view.
-var defaults := {"quality": 1, "fullscreen": false, "fov": 0.0, "mouse_sens": 1.0, "invert_y": false, "ui_scale": 1.0,
+var defaults := {"quality": 1, "download": 1, "fullscreen": false, "fov": 0.0, "mouse_sens": 1.0, "invert_y": false, "ui_scale": 1.0,
 	"vol_master": 100.0, "vol_music": 100.0, "vol_ambient": 100.0, "vol_effects": 100.0,
 	"gm_pan_speed": 1.0, "gm_orbit_speed": 1.0, "gm_invert_orbit": false, "reach_ring": true, "reach_ring_width": 8.0, "reach_ring_color": Color(1.0, 0.3, 0.2, 0.9), "show_fx_icons": true, "show_gm_weather": true, "show_gm_grid": true, "show_gm_names": true}
 var values := {}
@@ -223,7 +226,7 @@ func _clean(k: String, v) -> Variant:
 	if not (v is int or v is float):
 		return d
 	match k:
-		"quality":
+		"quality", "download":
 			return clampi(int(v), 0, 2)
 		"fov":
 			return clampf(float(v), _fov_min(), _fov_max())
@@ -325,6 +328,9 @@ func _build() -> void:
 	var g := _tab("Graphics")
 	_option(g, "quality", "Quality", QUALITY_NAMES,
 		"How many lights shine and cast shadows at once, and how sharp model textures are (low 512, medium 1024, high 2048 pixels; from the next scene). %s cycles it in the game." % InputActions.key_text("quality"))
+	if Textures.is_cache_root(0):  # (a GM's game has the library itself)
+		_option(g, "download", "Downloads", DOWNLOAD_NAMES,
+			"How big the pictures on objects, walls and characters are when they come from the GM's Foundry server. Small is quickest on a slow connection. Large shows on objects when Quality is High. Pictures already here in a smaller size are fetched again with the next scene; restart the game to see all of them.")
 	_check(g, "fullscreen", "Fullscreen", "Fill the whole screen, or play in a window.")
 	_slider(g, "fov", "Field of view", _fov_min(), _fov_max(), 1.0, "%d°",
 		"How wide you see in first person. The GM's view from above doesn't change.")
