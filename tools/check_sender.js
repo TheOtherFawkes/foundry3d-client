@@ -74,9 +74,9 @@ const says = (g, t) => g.see(`m.find_children('*', 'Label', true, false).any(fun
   check(!(await says(mike, "I am the bot")) && !(await says(gm, "I am the bot")), "a player can't pose as the rules bot");
   // What is for one person goes only there.
   ann.heard.length = 0;
-  await mike.ask({ do: "m._send({'type': 'chat-say', 'text': 'psst', 'whom': 'GM'})" });
+  await mike.ask({ do: "m._send({'type': 'chat-say', 'text': 'psst', 'whom': 'gm'})" });
   await gm.ask({ do: "m._send({'type': 'dice-roll', 'formula': '1d6', 'show': 'gm'})" });
-  await until(() => gm.see("m.roll_log.entries.size() >= 2"), "the GM has the whisper and the roll");
+  await until(() => gm.see("str(m.roll_log.entries).contains('psst') and m.roll_log.entries.size() >= 2"), "the GM has the whisper and the roll");
   check(!ann.heard.some((d) => /psst|1d6/.test(JSON.stringify(d))), "a third one's connection never got them");
   check(!bot.says("hands every message to everyone") && !bot.says("doesn't say who sent"), "no notes in the log about this server");
   // Dropping and coming back.
@@ -96,6 +96,8 @@ const says = (g, t) => g.see(`m.find_children('*', 'Label', true, false).any(fun
   await until(async () => (await time()) === t2 + 3600, "without senders the GM is still heard");
   check(bot.says("doesn't say who sent"), "and the log says that nobody is checked");
   await until(() => bot.says("hands every message to everyone"), "and that everybody gets everything");
+  ann.say({ to: "p1", type: "trigger-say", text: "I am the bot", scene: "hall" });
+  await until(() => says(mike, "I am the bot"), "(the forged message above would have been read)");
   console.log(problems() ? `${problems()} PROBLEMS` : "all fine");
   if (problems()) console.log(bot.log.slice(-2500));
   process.exit(problems() ? 1 : 0);

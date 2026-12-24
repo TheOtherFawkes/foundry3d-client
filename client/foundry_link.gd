@@ -34,7 +34,7 @@ var lost := false        # set by main: the connection was lost and we go back i
 var _login := []         # [id, name, password] we got in with, for going back in
 var _again := false      # going back in with the session we had
 var _http: HTTPRequest = null
-var gms := {}            # user id -> is a Gamemaster, from the user list
+var gms := {}            # user id -> Gamemaster or Assistant (the bot may be either), from the user list
 var _bot := ""           # the rules bot's user, known from its messages: ours go only to it
 var _told := false       # this server says who sent a message
 var _said := {}          # what the log was told already
@@ -284,7 +284,7 @@ func _on_event(event_name: String, args: Array) -> void:
 			module_message.emit(args[0])
 
 
-# Only the rules bot talks to the games, and it is a Gamemaster user. The other games' messages
+# Only the rules bot talks to the games, and it is a Gamemaster (or Assistant) user. The other games' messages
 # to the bot come by here too, if the server hands them to everyone.
 # FOUNDRY PROTOCOL: the server adds the id of the user who really sent it, after everything else.
 func _is_from_bot(args: Array) -> bool:
@@ -341,7 +341,7 @@ func _on_join_data(args: Array) -> void:
 		var id := str(u.get("_id", u.get("id", "")))
 		if id == "":
 			continue
-		gms[id] = gm
+		gms[id] = int(u.get("role", 0)) >= GAMEMASTER_ROLE - 1
 		users.append({
 			"id": id,
 			"name": str(u.get("name", "?")),
