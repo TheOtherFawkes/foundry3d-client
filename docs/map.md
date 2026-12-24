@@ -155,6 +155,8 @@ there. "Target" notes below say where a job moves a part.
   `client/tests/undo_check.tscn`: undo and redo of every kind of edit, and what players get of them.
 - `client/tests/mouse_bench.tscn`: how long a mouse move takes with every tool and drag, in a
   big town, dungeon or cave; `--picks=<file>`: what the mouse is on, to compare two versions.
+- `client/tests/ways_check.tscn`: walks generated maps to every door, room and stair, as a creature
+  and as a player.
 - `client/tests/generator_check.tscn`: the Generator's groups, that old settings make the same
   map as before, saving, presets and placing a building.
 - `client/asset_upload.gd`: the "From my computer..." uploads of pictures and

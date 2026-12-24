@@ -38,7 +38,11 @@ func run(data: Dictionary) -> void:
 	var kinds := _models(data)
 	view._load_total += pictures.size() + kinds.size()
 	await _model_pictures(kinds, pictures)
-	await _all(kinds, func(j): return Models._read(j["path"]), _model_read)
+	await _all(kinds, func(j):
+		var root = Models._read(j["path"])
+		if root != null and not j["kit"]:
+			Models.find_foot(j["kind"], root)
+		return root, _model_read)
 
 
 # Reads these pictures and those the models use: each file once, however many share it.

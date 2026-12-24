@@ -606,6 +606,13 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Object key `fa` (0-1, props index 19, only with `far`): `scene_view.gd _fog_on` mixes it into the object's own material (less albedo, the fog's colour as emission). A second see-through layer over the object flickered. `tint_far` follows the fog's colour and the light.
 - Selection of several objects has "All picked objects" (`dm_builder.gd _build_picked_objects`): the place for more settings several objects share.
 
+### Free ways, trees on narrow feet (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **What blocks walking** is `models.gd foot(kind)`: for a model higher than 1.3 squares whose foot covers under a fifth of its ground (a tree), only that foot, with its middle (`solid_of` may give 4 numbers; use `solid_middle`). `footprint` is still the whole model. The GM's own blocking setting goes first.
+- **Generator:** after a level, house or town is filled, `dungeon_gen.gd _open_ways` (rooms, houses) and `_clear_lines` (cave lanes, paths, doors) take out the clutter that shuts a way. They draw no random numbers, so the layout stays the same. A new way of placing clutter has to go before them.
+- Godot sometimes can't bake a cave level's walkable floor and makes nothing: `pathfind.gd TRIES` bakes again with a body a hair narrower.
+- Check: `godot --headless --path client res://tests/ways_check.tscn -- [--kind=rooms]` walks generated maps as a creature and as a player. Known: a few winding cave tunnels are pinched too narrow to pass, also without clutter.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

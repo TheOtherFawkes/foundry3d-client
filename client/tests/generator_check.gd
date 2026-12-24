@@ -47,7 +47,14 @@ func _same_as_before() -> void:
 			o.merge({"seed": i + 1, "levels": 1 + i % 3, "hills": 0.6 * (i % 2), "round": 0.2 * (i % 3)}, true)
 			if i > 2:
 				o["style"] = ["theme", "kit_plaster", "plain"][i - 3]
-			if JSON.stringify(was.generate(o)) != JSON.stringify(Gen.generate(o)):
+			if o["hall_len"] == 0.0 and o["round"] > 0.0 and o.get("kind", "rooms") == "rooms":
+				continue  # (round rooms side by side meet widely enough to walk through since then)
+			# (but for the clutter: what stands in the way is taken out since then)
+			var maps: Array = [was.generate(o), Gen.generate(o)]
+			for map in maps:
+				map["scene"].erase("props")
+				map["scene"].erase("propLights")
+			if JSON.stringify(maps[0]) != JSON.stringify(maps[1]):
 				other.append("%s, layout %d" % [preset, i + 1])
 	ok("settings without groups make the same maps as before", other.is_empty(), other)
 	ended += 1
