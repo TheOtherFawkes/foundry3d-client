@@ -284,7 +284,7 @@ func _picture(id: String) -> Texture2D:
 
 # In the background: {img, low = colour above the horizon, mean, sun = way to the brightest spot}.
 static func _read(path: String):
-	var img := Image.load_from_file(path) if path != "" and FileAccess.file_exists(path) else null
+	var img := Textures.read_file(path)
 	if img == null or img.is_empty():
 		return null
 	if img.get_width() > BIGGEST:
