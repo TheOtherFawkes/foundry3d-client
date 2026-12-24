@@ -7,6 +7,9 @@
 //   WHEN player ENTERS          who: player | enemy | anyone | "Name"; ENTERS, LEAVES or USES
 //                               (USES: a player presses E inside the zone, e.g. at a lever;
 //                               the trigger's name is shown as the hint "E: Name")
+//   WHEN player WITHIN 3 OF "Goblin"     someone comes that near to a creature, character, named object or
+//                               checkpoint, wherever it is now; BEYOND 10 OF: gets farther than that from it.
+//                               Straight lines from middle to middle, in squares. Needs no painted zone.
 //   ONCE                        optional: fire only the first time (ONCE EACH: once per character)
 //   TEST agility DR 12          a forced ability test for the player who triggered it
 //   IF failed                   conditions: passed, failed, turn-based, player, enemy,
@@ -36,13 +39,24 @@
 //          MIX SCENE [FADE s] | MIX STOP [FADE s]          the scene's own mix | silence
 // More conditions: IF open "Door", IF locked "Door", IF weather rain|snow|clear, and
 //          IF inside / IF outside                          whoever set it off is under a roof, or not
-// Scripted movement (objects the DM named with the Object tool, or enemies/NPCs by name):
+//          IF [player|enemy|anyone|"Name"] WITHIN 5 OF "Goblin" / IF ... BEYOND 5 OF "Goblin"
+//                                          nobody given = whoever set it off; BEYOND = farther from all of that name
+// Scripted movement (objects the DM named with the Object tool, or enemies/NPCs by name). "Goblin" is whoever
+// is called exactly that, else every one with a number; "Goblin 2" only that one. THAT (without quotes)
+// instead of a name = the one whose distance set it off (else whoever set it off); in ACT and WITHIN ... OF too:
 //          MOVE "Name" TO x z [SPEED s] [STRAIGHT]      walk there once (s squares a second, default 1.5)
 //          PATROL "Name" x z, x z[, x z ...] [SPEED s] [PINGPONG] [WAIT seconds] [STRAIGHT]
 //                                                       walk the points over and over (PINGPONG: back and forth)
 //          Creatures find their way round walls and through doors that aren't locked;
 //          with STRAIGHT they go straight on through everything (ghosts), as objects do.
-//          HALT "Name"                                  stop it where it is
+//          WANDER "Name" [WITHIN n] [OF x z] [SPEED s] [WAIT seconds] [STRAIGHT]
+//                                                       creatures: to random places within n squares of that point
+//                                                       (default 5 around where it is), with pauses of about that long
+//          FLEE "Name" [FROM players|anyone|"Name"] [WITHIN n] [SPEED s] [SEEN]
+//                                                       creatures: run from whoever comes that near (default players,
+//                                                       5, 3.5 squares a second; SEEN: not through walls), then go on
+//          FLEE "Name" STOP                             no longer
+//          HALT "Name"                                  stop it where it is; it does nothing more by itself
 // WHEN scene STARTS runs when the DM shows the scene (needs no painted zone):
 // the place to start patrols.
 
@@ -96,6 +110,22 @@ function soundName(text) {
   throw new Error(`Unknown sound '${t}'. Built in: ${BUILTIN_SOUNDS.join(", ")}; or a .ogg/.mp3/.wav path in Foundry's data folder.`);
 }
 
+const NEAR = ["within", "beyond"];
+
+// The one a line is about: a "Name", or THAT.
+const isThat = (x) => !!x && !x.quoted && x.text.toLowerCase() === "that";
+const target = (x) => (isThat(x) ? { that: true, name: "that" } : { name: x.text });
+
+// WITHIN 3 OF "Name", from word i on.
+function distance(w, i, that) {
+  const what = w[i].text.toUpperCase();
+  const how = `Write ${what} 3 OF "Name".`;
+  const d = num(w[i + 1]?.text, 0, 1e9, "The distance");
+  const of = w[i + 3];
+  if ((w[i + 2]?.text || "").toLowerCase() !== "of" || !of || w.length > i + 4 || !(of.quoted || (that && isThat(of)))) throw new Error(how);
+  return { d, of: target(of) };
+}
+
 function parseCondition(w) {
   let i = 0;
   let not = false;
@@ -104,8 +134,14 @@ function parseCondition(w) {
     i++;
   }
   const k = (w[i]?.text || "").toLowerCase();
+  const isNear = (n) => !!w[n] && !w[n].quoted && NEAR.includes(w[n].text.toLowerCase());
   let cond;
-  if (["passed", "failed", "turn-based", "player", "enemy", "inside", "outside"].includes(k)) cond = { kind: k };
+  if (isNear(i) || isNear(i + 1)) {
+    const who = isNear(i) ? null : w[i].quoted ? { name: w[i].text } : ["player", "enemy", "anyone"].includes(k) ? { kind: k } : undefined;
+    if (who === undefined) throw new Error('Write IF WITHIN 3 OF "Name", or with player, enemy, anyone or a "Name" in front of WITHIN.');
+    const n = isNear(i) ? i : i + 1;
+    cond = { kind: "near", who, beyond: w[n].text.toLowerCase() === "beyond", ...distance(w, n, true) };
+  } else if (["passed", "failed", "turn-based", "player", "enemy", "inside", "outside"].includes(k)) cond = { kind: k };
   else if (k === "weather") {
     const weather = (w[i + 1]?.text || "").toLowerCase();
     if (!WEATHERS.includes(weather)) throw new Error("Write IF weather rain, IF weather snow or IF weather clear.");
@@ -117,7 +153,7 @@ function parseCondition(w) {
   } else if (k === "named") {
     if (!w[i + 1]) throw new Error('Write IF named "Name".');
     cond = { kind: "named", name: w[i + 1].text };
-  } else throw new Error("Unknown condition '" + (w[i]?.text || "") + "'. Use passed, failed, turn-based, player, enemy, inside, outside, weather rain, chance N, named \"Name\", open \"Door\" or locked \"Door\".");
+  } else throw new Error("Unknown condition '" + (w[i]?.text || "") + "'. Use passed, failed, turn-based, player, enemy, inside, outside, weather rain, chance N, named \"Name\", within 3 of \"Name\", open \"Door\" or locked \"Door\".");
   return { ...cond, not };
 }
 
@@ -129,7 +165,7 @@ function parseAct(w) {
   let i = named ? 2 : 1;
   if (!isMove(i)) throw new Error(`Write ACT "Name" and one of: ${ACTS.join(", ")}, stop.`);
   const out = { op: "act", act: low(i) === "stop" ? "" : low(i), seconds: 0, keep: false };
-  if (named) out.name = w[1].text;
+  if (named) Object.assign(out, target(w[1]));
   for (i++; i < w.length; i++) {
     if (low(i) === "for") out.seconds = num(w[++i]?.text, 0.1, Infinity, "FOR");
     else if (low(i) === "keep") out.keep = true;
@@ -259,8 +295,8 @@ function parseAction(op, w) {
     case "move": {
       // MOVE "Name" TO x z [SPEED s] [STRAIGHT]
       const how = 'Write MOVE "Name" TO x z [SPEED s] [STRAIGHT].';
-      if (!w[1] || !w[1].quoted || low(2) !== "to") throw new Error(how);
-      const out = { op, name: w[1].text, points: [[num(a(3), -1e9, 1e9, "X"), num(a(4), -1e9, 1e9, "Z")]], speed: 1.5 };
+      if (!w[1] || !(w[1].quoted || isThat(w[1])) || low(2) !== "to") throw new Error(how);
+      const out = { op, ...target(w[1]), points: [[num(a(3), -1e9, 1e9, "X"), num(a(4), -1e9, 1e9, "Z")]], speed: 1.5 };
       let i = 5;
       while (i < w.length) {
         if (low(i) === "speed") { out.speed = num(a(i + 1), 0.01, 1000, "The speed"); i += 2; }
@@ -271,8 +307,8 @@ function parseAction(op, w) {
     }
     case "patrol": {
       // PATROL "Name" x z, x z, ... [SPEED s] [PINGPONG] [WAIT s] [STRAIGHT]
-      if (!w[1] || !w[1].quoted) throw new Error('Write PATROL "Name" x z, x z [SPEED s] [PINGPONG] [WAIT s] [STRAIGHT].');
-      const out = { op, name: w[1].text, points: [], speed: 1.5, pingpong: false, wait: 0 };
+      if (!w[1] || !(w[1].quoted || isThat(w[1]))) throw new Error('Write PATROL "Name" x z, x z [SPEED s] [PINGPONG] [WAIT s] [STRAIGHT].');
+      const out = { op, ...target(w[1]), points: [], speed: 1.5, pingpong: false, wait: 0 };
       const nums = [];
       let i = 2;
       for (; i < w.length; i++) {
@@ -293,9 +329,39 @@ function parseAction(op, w) {
       }
       return out;
     }
+    case "wander": {
+      const how = 'Write WANDER "Name" [WITHIN n] [OF x z] [SPEED s] [WAIT s] [STRAIGHT].';
+      if (!w[1] || !(w[1].quoted || isThat(w[1]))) throw new Error(how);
+      const out = { op, ...target(w[1]), within: 5, speed: 1, wait: 3 };
+      for (let i = 2; i < w.length; i += 2) {
+        if (low(i) === "within") out.within = num(a(i + 1), 0.1, 1e9, "The distance");
+        else if (low(i) === "of") out.of = { x: num(a(i + 1), -1e9, 1e9, "X"), z: num(a(++i + 1), -1e9, 1e9, "Z") };
+        else if (low(i) === "speed") out.speed = num(a(i + 1), 0.01, 1000, "The speed");
+        else if (low(i) === "wait") out.wait = num(a(i + 1), 0, 2147483, "The wait");
+        else if (low(i) === "straight") { out.straight = true; i--; }
+        else throw new Error(how);
+      }
+      return out;
+    }
+    case "flee": {
+      const how = 'Write FLEE "Name" [FROM players | FROM anyone | FROM "Name"] [WITHIN n] [SPEED s] [SEEN], or FLEE "Name" STOP.';
+      if (!w[1] || !(w[1].quoted || isThat(w[1]))) throw new Error(how);
+      if (w.length === 3 && low(2) === "stop") return { op, ...target(w[1]), stop: true };
+      const out = { op, ...target(w[1]), from: "players", within: 5, speed: 3.5, seen: false };
+      for (let i = 2; i < w.length; i += 2) {
+        if (low(i) === "from") {
+          if (!w[i + 1] || !(w[i + 1].quoted || ["player", "players", "anyone"].includes(low(i + 1)))) throw new Error(how);
+          out.from = w[i + 1].quoted ? a(i + 1) : low(i + 1) === "anyone" ? "anyone" : "players";
+        } else if (low(i) === "within") out.within = num(a(i + 1), 0.1, 1e9, "The distance");
+        else if (low(i) === "speed") out.speed = num(a(i + 1), 0.01, 1000, "The speed");
+        else if (low(i) === "seen") { out.seen = true; i--; }
+        else throw new Error(how);
+      }
+      return out;
+    }
     case "halt": {
-      if (!w[1] || !w[1].quoted || w.length > 2) throw new Error('Write HALT "Name".');
-      return { op, name: w[1].text };
+      if (!w[1] || !(w[1].quoted || isThat(w[1])) || w.length > 2) throw new Error('Write HALT "Name".');
+      return { op, ...target(w[1]) };
     }
     case "give": {
       const parts = w.slice(1);
@@ -340,7 +406,7 @@ function parseScript(text) {
       if (op === "when") {
         if (when) throw new Error("Only one WHEN per trigger.");
         if (stack.length > 1) throw new Error("WHEN can't go inside IF.");
-        if (!w[1] || !w[2]) throw new Error("Write WHEN player ENTERS (or enemy, anyone, \"Name\"; ENTERS, LEAVES or USES), or WHEN scene STARTS.");
+        if (!w[1] || !w[2]) throw new Error("Write WHEN player ENTERS (or enemy, anyone, \"Name\"; ENTERS, LEAVES, USES or WITHIN 3 OF \"Name\"), or WHEN scene STARTS.");
         if (!w[1].quoted && w[1].text.toLowerCase() === "scene") {
           if (w[2].text.toLowerCase() !== "starts" || w.length > 3) throw new Error("Write WHEN scene STARTS.");
           when = { who: { kind: "scene" }, on: "starts" };
@@ -351,7 +417,11 @@ function parseScript(text) {
         const who = whoWord.quoted ? { name: whoWord.text } : ["player", "enemy", "anyone"].includes(whoLow) ? { kind: whoLow } : null;
         if (!who) throw new Error('WHEN who? Use player, enemy, anyone or a "Name" in quotes.');
         const on = w[2].text.toLowerCase();
-        if (on !== "enters" && on !== "leaves" && on !== "uses") throw new Error("Use ENTERS, LEAVES or USES.");
+        if (NEAR.includes(on)) {
+          when = { who, on, near: distance(w, 2, false) };
+          return;
+        }
+        if (on !== "enters" && on !== "leaves" && on !== "uses") throw new Error('Use ENTERS, LEAVES, USES, WITHIN 3 OF "Name" or BEYOND 3 OF "Name".');
         if (on === "uses" && who.kind === "enemy") throw new Error("Only players use things: WHEN player USES.");
         if (w.length > 3) throw new Error("Too many words after WHEN.");
         when = { who, on };
@@ -381,7 +451,7 @@ function parseScript(text) {
   });
   if (stack.length > 1) throw new Error(`Line ${stack[stack.length - 1].node.line}: this IF has no END.`);
   if (!when) throw new Error('Start the script with a WHEN line, e.g. WHEN player ENTERS.');
-  return { who: when.who, on: when.on, once, onceEach, body: root.body };
+  return { who: when.who, on: when.on, near: when.near || null, once, onceEach, body: root.body };
 }
 
 // Checks the logic part of a scene (triggers and checkpoints) from the DM client.

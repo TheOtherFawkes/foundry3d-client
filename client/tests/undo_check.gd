@@ -193,6 +193,10 @@ func _kinds() -> Dictionary:
 			v.soft.append({"outer": v.Rooms.rect(Vector2(-8, -8), Vector2(8, 8)), "holes": [], "y": 0.0, "w": rng.randf_range(0.3, 2.0), "mask": {}})
 			v.soft_changed(Rect2(-8, -8, 16, 16)),
 		"sky": func(): v.set_sky({"k": ["day", "dusk", "night"][rng.randi_range(0, 2)], "h": float(rng.randi_range(0, 23))}),
+		"draw distance": func(): v.set_distance({"on": 1, "d": float(rng.randi_range(30, 300)), "trees": rng.randi_range(0, 1), "clouds": 1}),
+		"always visible": func():
+			var id: int = v.scene_props()[_any(v.scene_props())]
+			v.set_prop_far(id, not v.props[id].get("far", false)),
 		"lighting": func():
 			v.lighting = {"on": 1, "amb": rng.randi_range(0, 100)}
 			v.fx.dirty = true,
@@ -377,7 +381,7 @@ func _all() -> Dictionary:
 		var o: Dictionary = v.props[id]
 		var tex := ""
 		for mi in ([o["node"]] if o["node"] is MeshInstance3D else []) + o["node"].find_children("*", "MeshInstance3D", true, false):
-			tex += str(v._mats.find_key(mi.material_override)) + " "
+			tex += str(v._mats.find_key(mi.material_override)) + (" far " if mi.material_override is BaseMaterial3D and mi.material_override.disable_fog else " ")
 		out["objects"].append([o["node"].transform, "%s vis=%s kids=%d %s" % [o["kind"], o["node"].visible, v.children_of(id).size(), tex]])
 	for list in [v.walls, v.roofs, v.effects]:
 		for k in list:

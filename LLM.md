@@ -70,9 +70,10 @@ All keys are optional. A minimal walkable room:
 | `ramps` | `[{"a": [x,z], "b": [x,z], "w": width, "y0": low, "y1": high, "k": "stairs"/"spiral"/"ramp", "s": i, "fill": 0/1}]` | climb from a (at y0) to b (at y1). Spiral: a = centre, b = a point on the outer edge where it starts; one full turn counter-clockwise (seen from above). `fill`: 1 = solid down to the floor, 0 = floating: only the steps or the slope with boards, beams or a post that carry them, and characters walk under it where there are 1.3 m of head room; missing = spirals float, the others are filled. |
 | `roofs` | `[[x, z, i]]` | roof squares anywhere (rooms use `"roof": 1`). |
 | `floors` / `walls` | `[[x, z, i]]` / `[[x, z, "x"/"z", i]]` | old one-square grid floors and walls. Prefer rooms; loaded floor squares become `grounds`. |
-| `props` | `[[kind, x, z, facing, size, i, group, seed, y, "Name"]]` | objects (list below). size 0.25-4. i = texture or -1. Name (optional) lets scripts MOVE/PATROL it and lights/sounds follow it. Optional after the name: blocks (0/1, -1 = the kind's own), height above its floor, tilt x, tilt z, id, parent id, mount side, height stretch (1 = none). |
+| `props` | `[[kind, x, z, facing, size, i, group, seed, y, "Name"]]` | objects (list below). size 0.25-4. i = texture or -1. Name (optional) lets scripts MOVE/PATROL it and lights/sounds follow it. Optional after the name: blocks (0/1, -1 = the kind's own), height above its floor, tilt x, tilt z, id, parent id, mount side, height stretch (1 = none), always visible (1 = the draw distance never hides it). |
 | `effects` | `[[x, z, kind, facing]]` | `fire`, `smoke`, `waterfall`, `sparkles` on a square. |
-| `sky` | `{"k": "dark"/"day"/"dusk"/"night"/"overcast", "h": hour}` | backdrop. Optional `h` (0-24): the sun, sky colours and light follow that time of day (not for "dark"). |
+| `sky` | `{"k": "dark"/"day"/"dusk"/"night"/"overcast", "h": hour}` or `{"k": "image", "t": "file:skies/Sunset.jpg"}` | the sky and the light it gives. Pictures: Clear day, Day with clouds, Sunrise, Sunset, Dusk, Overcast, Stormy, Misty morning, Moonlit night, Starry night, or an own one (`file:<name>`, best twice as wide as high). dark = none, for indoors. Optional `h` (0-24): sun, sky and light follow that time of day (not for "dark"). |
+| `distance` | `{"on": 0/1, "d": metres, "trees": 0/1, "hills": 0/1, "mountains": 0/1, "clouds": 0/1, "size": percent}` | how far players see before things fade out (missing = 150; the GM's view never fades), and which pictures stand on the horizon and how tall. Not shown with a dark sky. Write it whenever you choose the sky: without it a scene with open land that says "dark" is taken for an older one and gets the open sky. |
 | `spawn` | `[x, z, y]` | where players start. Put it on a floor, away from walls. |
 | `weather` | `{"k": "clear"/"rain"/"snow", "a": percent, "w": wind, "dir": degrees}` | rain or snow for everyone. `a` strength (100 = steady), `w` wind in m/s, `dir` where it blows to (0 = up on the map, 90 = right). It stays dry under roofs, upper floors and objects. |
 | `lighting` | `{"on": 0/1, "amb": "dark"/"dim"/"bright"}` | `on: 0` = evenly lit (default). `on: 1` = only lights show the scene; `amb` is the light level where no light reaches. |
@@ -174,7 +175,18 @@ none). One statement per line, keywords in any case, `#` comment:
 - Movement (named objects, or enemies/NPCs by name):
   `MOVE "Name" TO x z [SPEED s] [STRAIGHT]`,
   `PATROL "Name" x z, x z, ... [SPEED s] [PINGPONG] [WAIT s] [STRAIGHT]`,
-  `HALT "Name"`. Speed in squares a second (default 1.5).
+  `WANDER "Name" [WITHIN n] [OF x z] [SPEED s] [WAIT s] [STRAIGHT]` (creatures: random places within n squares
+  of that point, default 5 around where it stands, speed 1, pauses of about 3 s),
+  `FLEE "Name" [FROM players|anyone|"Name"] [WITHIN n] [SPEED s] [SEEN]` (creatures: run from whoever comes
+  within n squares, default players, 5, speed 3.5; SEEN = not through walls; afterwards they go on with what
+  they did or back to their place), `FLEE "Name" STOP`,
+  `HALT "Name"`. Speed in squares a second (default 1.5). "Goblin" = the one called exactly that, else every
+  "Goblin" with a number; "Goblin 2" = that one. `THAT` (no quotes) instead of a name = whoever or whatever the
+  trigger's distance was measured to.
+- Distances: `WHEN player|enemy|anyone|"Name" WITHIN n OF "Name"` (comes that near) and `... BEYOND n OF "Name"` (gets
+  farther away than that), to a creature, character, named object or checkpoint, wherever it is at that moment, in a
+  straight line in squares. They need no `cells`. `IF [NOT] [player|enemy|anyone|"Name"] WITHIN|BEYOND n OF "Name"|THAT`:
+  nobody named = whoever set the trigger off.
   Creatures find their own way between the points: around walls and objects, through
   unlocked doors (they open them), up and down stairs. At a locked door they stop.
   With `STRAIGHT` they go through everything in a straight line, as objects always do.

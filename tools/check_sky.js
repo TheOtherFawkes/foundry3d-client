@@ -1,0 +1,145 @@
+// Uses every control for the sky, the draw distance and the landscape on the horizon as the GM, and
+// looks on the player's screen whether it does what it says. Needs no Foundry:
+//   node tools/check_sky.js        (SHOTS=<folder>: in a window, with pictures; LOG=1: what they say)
+const path = require("path");
+const { shots, wait, check, until, clone, Doc, Actor, newId, newWorld, relay, files, root, server, startBot, startGame, problems } = require("./stand_in");
+
+const folders = new Set(["foundry3d-textures", "worlds/w/foundry3d-scenes"]);
+class FilePicker {
+  static async browse(_s, dir) {
+    if (!folders.has(dir)) throw new Error("no such folder");
+    return { files: [...files.keys()].filter((f) => path.posix.dirname(f) === dir).map((f) => encodeURI(f)), dirs: [] };
+  }
+  static async createDirectory(_s, dir) { folders.add(dir); }
+  static async upload(_s, dir, file) {
+    const b = Buffer.from(await file.arrayBuffer());
+    files.set(dir + "/" + file.name, b);
+    if (file.name === "hall.json") files.set("hall.json", b); // the stand-in's shown scene lies there
+    return { path: dir + "/" + file.name };
+  }
+}
+Object.assign(globalThis, { foundry: { applications: { apps: { FilePicker: { implementation: FilePicker } } } } });
+globalThis.JournalEntry = class extends Doc { static async create(d) { const j = new JournalEntry({ id: newId("journal"), ...d }); game.journal.push(j); return j; } };
+
+// An older scene: open land, a room, and a sky that was never chosen.
+const scene = { format: 1, rooms: [{ p: [[-9, -7], [-3, -7], [-3, -1], [-9, -1]], h: 2.5 }], grounds: [{ p: [[-3, -3], [3, -3], [3, 3], [-3, 3]], h: [], f: -1, y: 0, u: 1 }],
+  props: [["pillar", 0, -60, 0, 6, -1]], sky: { k: "dark" }, spawn: [3, 2, 0] };
+files.set("hall.json", Buffer.from(JSON.stringify(scene)));
+files.set("worlds/w/foundry3d-scenes/hall.json", Buffer.from(JSON.stringify(scene)));
+
+// The host's own picture, no panorama and with an awkward shape.
+files.set("foundry3d-textures/Own sky.png", require("fs").readFileSync(path.join(root, "client/assets/textures/backdrops/Hills.png")));
+
+if (!process.env.LOG) console.warn = console.error = () => {};
+(async () => {
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const games = {};
+  const enter = async (id, bot) => { game.users.get(id).active = true; (games[id] ??= await startGame(id, bot, id === "p1")).bot = bot; await games[id].ask({ join: 1 }); return games[id]; };
+  let shown = 0;
+  setInterval(() => { for (; shown < relay.length; shown++) for (const id of relay[shown].to) games[id]?.message(relay[shown].d); }, 10);
+  newWorld("other");
+  const a = await Actor.create({ name: "Mike", type: "hero", ownership: { default: 0, p1: 3 }, system: { hp: { value: 5, max: 5 } } });
+  await game.users.get("p1").update({ character: a.id });
+  const bot = startBot();
+  await wait(1500);
+  const gm = await enter("gm", bot);
+  await until(() => gm.see("m.joined"), "the GM is in");
+  check(await gm.see("m.view.sky['k'] == 'image'") || await gm.see("m.dm.loaded_scene != ''"), "the empty world has a sky");
+  const mike = await enter("p1", bot);
+  await until(() => mike.see("m.joined and m.load_state == ''"), "a player is in", 30);
+
+  const B = "m.dm.builder.";
+  const rect = async (expr) => {
+    await gm.ask({ do: `for s in [${expr}]: for p in m.find_children("*", "ScrollContainer", true, false): if p.is_ancestor_of(s): p.ensure_control_visible(s)` }).catch(() => {});
+    await wait(100);
+    return gm.see(`${expr}.get_global_rect()`);
+  };
+  const click = async (expr) => { const r = await rect(expr); await gm.ask({ mouse: { at: [[r[0] + Math.min(r[2] / 2, 12), r[1] + r[3] / 2]] } }); };
+  const type = async (expr, text) => {
+    await click(expr + ".get_line_edit()");
+    await gm.ask({ do: `${expr}.get_line_edit().select_all()` });
+    await gm.ask({ type: text });
+    await gm.ask({ key: "Enter" });
+  };
+  const sky = async (name) => gm.ask({ do: `var l = ${B}sky_list; for i in l.item_count: if l.get_item_text(i) == "${name}": l.select(i); l.item_selected.emit(i)`.replace(/; /g, "\n\t").replace("item_count: if", "item_count:\n\t\tif").replace(/": l\.select\(i\)\n\t/, `":\n\t\t\tl.select(i)\n\t\t\t`) });
+  const both = async (expr, text, seconds = 12) => { await until(() => gm.see(expr), text + " (GM)", 5); await until(() => mike.see(expr), text + " (player)", seconds); };
+  const S = "m.view.fx.sky.", env = "m.view.env.";
+  const picture = async (name) => { if (shots) for (const [n, g] of [["gm", gm], ["player", mike]]) await g.ask({ shot: path.join(shots, `${name}_${n}.png`) }); };
+
+  await gm.ask({ size: [1500, 1900] });
+  await gm.ask({ do: "m._open_scene('hall')" });
+  await until(() => gm.see("m.dm.loaded_scene == 'hall' and m.load_state == ''"), "the GM has the scene open", 20);
+  await gm.ask({ do: "m.dm._set_edit_mode(true)" });
+  await gm.ask({ do: "m.panels.open_all(false)" });
+  await gm.ask({ do: "m.panels.open_window('dm.world')" });
+  await wait(400);
+  await both("m.view.sky.get('t', '').ends_with('Day with clouds.jpg')", "an older scene with open land has the open sky");
+  await until(() => mike.see(`${S}_held.size() == 5`), "the player has its pictures", 20);
+  const lib = "foundry3d-library/assets/textures/skies/Day with clouds.jpg";
+  check(files.has(lib) && files.get(lib).equals(require("fs").readFileSync(path.join(root, "client/assets/textures/skies/Day with clouds.jpg"))), "... from Foundry, in full size");
+  check(await mike.see(`load('res://textures.gd').library()['file:skies/Dusk.jpg']['path'].contains('library/')`), "... and none of its own");
+  check(await gm.see(`${B}sky_list.text == 'Day with clouds'`), "the list says so");
+  check(await mike.see(`${env}fog_enabled and ${env}fog_depth_end == 150.0`), "the player's view fades out at 150 m");
+  check(await gm.see(`not ${env}fog_enabled`), "the GM's doesn't");
+  await picture("start");
+
+  for (const n of ["Clear day", "Dusk", "Overcast", "Starry night", "Stormy", "Sunset"]) {
+    await sky(n);
+    await both(`m.view.sky.get('t', '') == 'file:skies/${n}.jpg' and ${S}_held.has('file:skies/${n}.jpg')`, "sky " + n);
+  }
+  await picture("sunset");
+  await sky("My picture: Own sky");
+  await both(`m.view.sky.get('t', '') == 'file:Own sky.png' and ${S}_held.has('file:Own sky.png')`, "a picture of one's own");
+  await sky("Dark (no sky, indoors)");
+  await both(`m.view.sky['k'] == 'dark' and ${env}background_mode == Environment.BG_COLOR and not ${S}_veil.visible`, "Dark: no sky and nothing on the horizon");
+  check(await gm.see(`not ${B}parts['horizon'].visible`), "... so its settings are hidden");
+  await sky("Day with clouds");
+  await both(`${env}background_mode == Environment.BG_SKY`, "the sky is back");
+  await click(B + "time_check");
+  await both("m.view.sky.get('h') == 12.0", "Follow the time of day");
+  await gm.ask({ do: `${B}time_slider.value = 21` });
+  await both(`m.view.sky.get('h') == 21.0 and ${S}_held.has('file:skies/Starry night.jpg')`, "at 21:00 the night sky comes");
+  await click(B + "time_check");
+  await both("not m.view.sky.has('h')", "without it the sky keeps its own light");
+
+  const D = (k) => `${B}distance_ui['${k}']`;
+  await type(D("d"), "40");
+  await both("m.view.distance['d'] == 40.0", "Draw distance 40 is typed");
+  await until(() => mike.see(`${env}fog_depth_end == 40.0 and m.camera.far < 45.0`), "... the player sees 40 m far");
+  check(await gm.see(`not ${env}fog_enabled and m.camera.far > 1000.0`), "... the GM as far as before");
+  await picture("near");
+  await gm.ask({ do: "m.dm.builder._add_sel({'t': 'prop', 'i': m.view.props.keys()[0]})" });
+  await wait(300);
+  await gm.ask({ do: "m.dm._inspect_object_set(m.view.props.keys()[0], 'far', true)" });
+  await until(() => mike.see("m.view.sees_always() and m.camera.far == 4000.0"), "Always visible: the player sees that object beyond it");
+  await picture("always");
+  await type(D("d"), "2500");
+  await both("m.view.distance['d'] == 2500.0", "Draw distance above the arrows' range");
+  await click(D("on"));
+  await both("m.view.distance['on'] == 0", "Draw distance off");
+  check(await mike.see(`not ${env}fog_enabled`), "... nothing fades for the player");
+  await click(D("on"));
+  for (const [i, k] of ["clouds", "mountains", "hills", "trees"].entries()) {
+    await click(D(k));
+    await both(`m.view.distance['${k}'] == 0 and ${S}_veil_mats[0].get_shader_parameter('shown')[${i}] == 0.0`, `without ${k}`);
+  }
+  await until(() => mike.see(`${S}_held.size() == 1`), "the player's horizon is empty");
+  await click(D("trees"));
+  await both(`${S}_veil_mats[0].get_shader_parameter('shown')[3] > 0.0`, "trees again");
+  await type(D("size"), "250");
+  await both(`m.view.distance['size'] == 250.0 and is_equal_approx(${S}_veil_mats[1].get_shader_parameter('tall').w, 0.085 * 2.5)`, "Their height 250 %");
+  await picture("tall");
+  await gm.ask({ do: "m.dm.undo_step(false)" });
+  await both("m.view.distance['size'] == 100.0", "undo");
+  check(await gm.see("m.view.distance == {'on': 1, 'd': 2500.0, 'trees': 1, 'hills': 0, 'mountains': 0, 'clouds': 0, 'size': 100.0}"), "... only the last change");
+  // Saved and opened again.
+  await until(() => { const s = JSON.parse(files.get("worlds/w/foundry3d-scenes/hall.json")); return s.distance?.clouds === 0 && s.distance.size === 100 && s.props[0][18] === 1 && s.sky.k === "image"; }, "it is saved with the scene", 15);
+  await gm.ask({ do: "m.dm._new_scene()" });
+  check(await gm.see("m.view.sky['k'] == 'image' and m.view.distance['clouds'] == 1"), "a new scene has the open sky and everything on the horizon");
+  await gm.ask({ do: "m._open_scene('hall')" });
+  await until(() => gm.see("m.dm.loaded_scene == 'hall' and m.view.distance['clouds'] == 0"), "opened again it is as it was", 20);
+  // No red ring: nothing in the player's scene draws one, and no script fails.
+  check(await mike.see("m.get('reach_ring') == null"), "no reach ring on the player's screen");
+  console.log(problems() ? `SKY: ${problems()} problem(s)` : "SKY: all right");
+  process.exit(problems() ? 1 : 0);
+})().catch((e) => { console.log(e); process.exit(1); });

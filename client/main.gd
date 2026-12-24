@@ -13,6 +13,7 @@ const DmMode := preload("res://dm_mode.gd")
 const SceneView := preload("res://scene_view.gd")
 const Avatar := preload("res://avatar.gd")
 const Pathfind := preload("res://pathfind.gd")
+const Roam := preload("res://roam.gd")
 const Effects := preload("res://effects.gd")
 const Hud := preload("res://hud.gd")
 const Sheet := preload("res://sheet.gd")
@@ -254,7 +255,6 @@ var user_status: Label
 var hud: Hud                   # the player's screen: health, hotkeys, messages ... (hud.gd)
 var look_mode := true          # mouse-look: the mouse turns the view (Tab frees it for the UI)
 var look_pitch := 0.0          # looking up (+) or down (-); the camera's own, not synced
-var reach_ring: MeshInstance3D # on the ground: how far our weapon reaches
 var reach_left := 0.0          # seconds until both are worked out again
 var roll_label                 # rolls and answers, a line in the messages (hud.gd Line)
 
@@ -683,8 +683,6 @@ func _build_ui() -> void:
 	player_keys.add_theme_font_size_override("font_size", 12)
 	InputActions.on_changed(func(): player_keys.text = InputActions.help_text("player"))
 	hud.add_piece("keys", _panel_of(box), true)
-	reach_ring = Reach.make_ring()
-	add_child(reach_ring)
 
 	# Big messages from triggers (SAY), top centre.
 	say_label = Label.new()
@@ -980,7 +978,6 @@ func _leave_game(message: String) -> void:
 	arts.clear()
 	attack_wait = 0.0
 	my_targets.clear()
-	reach_ring.visible = false
 	hud.set_target("")
 	_on_turn_state({"active": false})
 	sheet.stop()
@@ -1198,7 +1195,6 @@ func _end_possession(reason: String) -> void:
 	turn_waiting = false
 	if move_ring != null:
 		move_ring.visible = false
-	reach_ring.visible = false
 	_update_turn_label()
 	path_buffer.clear()
 	hud.show_piece("return_gm", false)
@@ -1292,6 +1288,8 @@ func _on_module_message(msg: Dictionary) -> void:
 				panels.role = "dm"
 				view.fx.dm = true
 				view.fx.show_marks = bool(settings.value("show_fx_icons"))  # View > Show light/sound icons
+				if dm.loaded_scene == "":
+					view.set_sky({})  # nothing is open yet: the empty world has the open sky
 				view.fx.apply_env()
 				dm.activate(str(msg.get("name", "")))
 				return
@@ -1357,7 +1355,7 @@ func _on_module_message(msg: Dictionary) -> void:
 					_send_path(true)
 				death.set_down(msg.get("down"), fresh)
 				_update_camera()
-		"npc-created", "enemy-placed", "char-owners":
+		"npc-created", "enemy-placed", "char-owners", "behaviours":
 			if is_dm:
 				dm.on_message(msg)
 		"away-notice":
@@ -1520,6 +1518,8 @@ func _on_module_message(msg: Dictionary) -> void:
 						heights.append(float(q[2]) if q.size() > 2 and (q[2] is float or q[2] is int) else 0.0)
 				en["path"] = path
 				en["path_y"] = heights
+				if not path.is_empty():
+					en["target"] = path[-1]  # (a short way ends before the next "positions")
 				en["leg"] = (en["node"] as Node3D).position
 				en["speed"] = maxf(float(msg.get("speed", ENEMY_SPEED)), 0.01)
 		"route-get":
@@ -1724,7 +1724,8 @@ func _update_others(players: Array, all := true) -> void:
 		if id != "" and _playing() and id == (possess_owner if possessing else link.user_id):
 			view.fx.set_carried("me", token, p.get("lt"))  # our own light, also when it was set in Foundry
 		if id != "" and id == link.user_id and not possessing:
-			my_shadow.keep_action(str(p.get("ac", "")))
+			for b in [my_body, my_shadow]:
+				b.keep_action(str(p.get("ac", "")))
 		if id == "" or (id == link.user_id and not possessing):
 			continue  # (in another of our characters we see the one we joined with)
 		seen[id] = true
@@ -2041,7 +2042,7 @@ func _process(delta: float) -> void:
 	var want_fov: float = float(settings.value("fov")) if joined and _playing() else gm_fov
 	if camera.fov != want_fov:
 		camera.fov = want_fov
-	var lens: Vector2 = dm.lens() if joined and is_dm and not _playing() and not look_editor.is_open() else Vector2(0.05, 4000.0)
+	var lens: Vector2 = dm.lens() if joined and is_dm and not _playing() and not look_editor.is_open() else Vector2(0.05, view.fx.sky.far_plane())
 	if camera.near != lens.x or camera.far != lens.y:
 		camera.near = lens.x
 		camera.far = lens.y
@@ -2058,7 +2059,6 @@ func _process(delta: float) -> void:
 		# Our character is down: no walking, the view floats above the body.
 		sample_timer = 0.0
 		send_timer = 0.0
-		reach_ring.visible = false
 		hud.set_target("")
 		if move_ring != null:
 			move_ring.visible = false
@@ -2618,7 +2618,11 @@ func _load_textures_again() -> void:
 	assets.retry_failed()
 	for t in bad:
 		view.tex.failed.erase(t)
-		view.tex.get_texture(t)
+		if t == view.sky.get("t"):
+			view.fx.sky.forget_failures()
+			view.apply_sky()
+		else:
+			view.tex.get_texture(t)
 	_load_finish(id)
 
 
@@ -3213,18 +3217,39 @@ func _move_enemy(en: Dictionary, delta: float) -> void:
 	node.set_motion(speed, false, delta)
 
 
-# A script moves a creature (MOVE, PATROL): the rules bot asks a screen that shows
-# the scene for the way, from where the creature is now.
+# Creatures that move by themselves: the rules bot asks a screen that shows the scene for
+# their ways, from where they are now. Worked out a few milliseconds per picture.
 func _answer_route(msg: Dictionary) -> void:
-	var id := str(msg.get("id", ""))
+	var out: Array = []
 	var pf := Pathfind.new(view)
-	var ok := await pf.ready(get_tree())
-	if not ok or not enemies.has(id) or enemies[id]["dead"]:
-		_send({"type": "route", "req": msg.get("req"), "dead": enemies.has(id) and enemies[id]["dead"]})
-		return
-	var from: Vector3 = (enemies[id]["node"] as Node3D).position
-	var way := pf.find(from, Vector3(float(msg.get("x", 0.0)), from.y, float(msg.get("z", 0.0))))
-	_send({"type": "route", "req": msg.get("req"), "start": Pathfind.to_list([from])[0], "points": Pathfind.to_list(way["points"])})
+	var here = view
+	if await pf.ready(get_tree()) and here == view and msg.get("list") is Array:
+		var began := Time.get_ticks_usec()
+		for ask in msg["list"]:
+			var id := str(ask.get("id", ""))
+			if not enemies.has(id) or enemies[id]["dead"]:
+				out.append({"id": id, "dead": true})
+				continue
+			var from: Vector3 = (enemies[id]["node"] as Node3D).position
+			var way := Roam.answer(pf, view, from, ask, _creatures_near(pf, id))
+			way["id"] = id
+			way["start"] = Pathfind.to_list([from])[0]
+			way["points"] = Pathfind.to_list(way["points"])
+			out.append(way)
+			if Time.get_ticks_usec() - began > 4000:
+				await get_tree().process_frame
+				began = Time.get_ticks_usec()
+	_send({"type": "route", "req": msg.get("req"), "list": out})
+
+
+# Where the other living creatures stand or are going (Vector2 -> level).
+func _creatures_near(pf: Pathfind, but: String) -> Dictionary:
+	var out := {}
+	for id in enemies:
+		if id != but and not enemies[id]["dead"]:
+			var t: Vector3 = enemies[id]["target"]
+			out[Vector2(t.x, t.z)] = pf._level_at(Vector3(t.x, float(enemies[id].get("elev", 0.0)), t.z))
+	return out
 
 
 # A script or macro asks whether a character is inside: only the clients know the roofs.
@@ -3783,11 +3808,16 @@ func _on_act(msg: Dictionary) -> void:
 		if not w is Dictionary:
 			continue
 		var node := _body_of(w)
-		for a in [node] if node != null else [my_body, my_shadow] if _is_me(w) else []:
+		var bodies: Array = [] if node == null else [node]
+		if _is_me(w):
+			bodies += [my_body, my_shadow]
+		for a in bodies:
 			if str(msg.get("act", "")) == "":
 				a.stop_action()
 			else:
 				a.play_action(str(msg["act"]), float(msg.get("s", 0.0)))
+		if node != null and _is_me(w):
+			my_acts = node.acts  # ours has done it already (_update_body)
 
 
 # A number that rises and fades above a character.
@@ -4036,11 +4066,10 @@ func _in_the_dark(key: String) -> bool:
 	return token.position.distance_to(them) > float(view.fx.vision["pierce"]) and view.fx.dark_between(token.position, them)
 
 
-# The reach of our weapon on the ground, and the distance to whoever the mouse
-# (or the crosshair) is on, else to our target.
+# The distance to whoever the mouse (or the crosshair) is on, else to our target, and
+# whether our weapon reaches.
 func _update_reach(delta: float) -> void:
 	var w := _held_weapon()
-	Reach.size_ring(reach_ring, token.position, Reach.farthest(w.get("range")))
 	reach_left -= delta
 	if reach_left > 0.0:
 		return
@@ -4220,6 +4249,8 @@ func _update_mouse_capture() -> void:
 	if InputActions.is_typing(self):
 		want = false
 	var mode := Input.MOUSE_MODE_CAPTURED if want else Input.MOUSE_MODE_VISIBLE
+	if not want and is_dm and dm.holds_mouse() and get_window().has_focus():
+		mode = Input.MOUSE_MODE_CONFINED
 	if Input.mouse_mode != mode:
 		Input.mouse_mode = mode
 	hud.show_piece("crosshair", want and not death.active())

@@ -2,6 +2,13 @@
 
 Made by tools/import_assets.py from each pack's own licence file; rewritten on every run.
 
+## backdrops
+
+- Pack: Backdrops.zip
+- Author: PWL
+- Link: https://opengameart.org/content/seamless-hd-landscape-in-parts
+- Licence: CC0-1.0 (License.txt)
+
 ## easy-animated-enemy-pack-jan-2019
 
 - Pack: Easy Animated Enemy Pack - Jan 2019-20261218T154418Z-1-001.zip
@@ -49,6 +56,13 @@ Made by tools/import_assets.py from each pack's own licence file; rewritten on e
 - Pack: SBS - Horror Texture Pack 512x512.rar
 - Author: Screaming Brain Studios
 - Link: https://screamingbrainstudios.itch.io/horror-texture-pack
+- Licence: CC0-1.0 (License.txt)
+
+## skies
+
+- Pack: Skies.zip
+- Author: Poly Haven (the makers of each picture are named in the licence file)
+- Link: https://polyhaven.com/hdris/skies
 - Licence: CC0-1.0 (License.txt)
 
 ## stylized-nature-megakit

@@ -51,7 +51,7 @@ The GM has two modes, switched at the top left or with Tab. **Scene** is the map
 - **Tool settings:** the settings of the tool in use, and nothing else.
 - **Library:** what the tools place. In Scene mode textures and objects with your tags; picking one switches to its tool. In Play mode creatures and items.
 - **Selection:** whatever you picked with **Select**: its settings and what you can do with it.
-- **Other windows:** World (sky, time of day, lighting, weather, fog; in Play mode the weather everybody has now), Generator, Music, Combat (Play mode), Keys.
+- **Other windows:** World (sky, time of day, how far players see, the landscape on the horizon, lighting, weather, fog; in Play mode the weather everybody has now), Generator, Music, Combat (Play mode), Keys.
 - **Up to four windows at the sides, and you pick all four:** the arrow in a window's title changes what it shows, the x closes it. If all four are full, the next one floats; drag it by its title. Nothing you click ever replaces a window.
 - **Bottom line:** messages on the left; on the right what only changes your own view: level, Hide above, Roofs, Weather, Icons, Players' light, Click through walls.
 
@@ -77,7 +77,7 @@ Characters carry the light set on their Foundry token, and see the way their tok
 
 ## Moving objects and NPCs (DM)
 
-Pick an object with **Select** and give it a name in the Selection window. Scripts move it, or an enemy by its name: `MOVE "Cart" TO 4 2`, `PATROL "Guard" 0 0, 8 0 PINGPONG WAIT 2`, `HALT "Guard"`. Creatures walk around walls, open unlocked doors and use stairs by themselves, so a patrol only needs its corner points; add `STRAIGHT` for a ghost that goes through walls. Put patrols in a trigger that starts with `WHEN scene STARTS`.
+Pick an object with **Select** and give it a name in the Selection window. Scripts move it, or an enemy by its name: `MOVE "Cart" TO 4 2`, `PATROL "Guard" 0 0, 8 0 PINGPONG WAIT 2`, `HALT "Guard"`. Creatures can also walk about at random or run from whoever comes near: `WANDER "Rat" WITHIN 6`, `FLEE "Deer" FROM players WITHIN 8`; or set it on the creature itself, without a script (Play mode, Selection, By itself). `WHEN player WITHIN 3 OF "Guard"` and `WHEN player BEYOND 10 OF "Guard"` go off by distance, wherever the guard is at that moment, and need no painted zone. Creatures walk around walls, open unlocked doors and use stairs by themselves, so a patrol only needs its corner points; add `STRAIGHT` for a ghost that goes through walls. Put patrols in a trigger that starts with `WHEN scene STARTS`.
 
 ## Maps from an AI
 

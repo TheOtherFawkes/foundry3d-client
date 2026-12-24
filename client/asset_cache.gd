@@ -196,6 +196,7 @@ func scene_files(data) -> Array:
 	var out := {}
 	var kit := [false]
 	_walk(data, out, kit)
+	_walk(load("res://scene_sky.gd").pictures(data), out, kit)  # those it has without naming them
 	if kit[0]:
 		for kind in Models.kit_kinds():
 			_with_deps(Models.kind_key(kind), out)

@@ -1,6 +1,7 @@
 extends Node3D
 # Fog of a SceneView (a child of scene_fx.gd). Two parts that work together:
-#  - distance fog: Godot's own Environment fog, dimmed to the scene's light;
+#  - distance fog: Godot's own Environment fog, dimmed to the scene's light; it is also
+#    what the players' draw distance is made with (scene_sky.gd);
 #  - mist: slowly drifting sheets just above the floors, lit by the scene's lights (mist_light.gd).
 #
 # Scene data (scene_view.gd keeps it, this draws it); {} = this scene never had fog:
@@ -31,7 +32,7 @@ const GAP := 0.05                    # the mist stays this far below ceilings
 const SHADER := """
 #ifdef LAMPS
 render_mode blend_add, depth_draw_never, cull_disabled, unshaded, fog_disabled;
-uniform vec3 haze = vec3(0.0);  // distance fog: density, or where it begins and ends
+uniform vec4 haze = vec4(0.0);  // distance fog: density, or where it begins and ends, and its curve
 #else
 render_mode blend_mix, depth_draw_never, cull_disabled, specular_disabled;
 #endif
@@ -117,7 +118,7 @@ void fragment() {
 	vec3 light = lamps(world, tint);
 	float most = max(max(light.r, light.g), max(light.b, 1.0));  // above 1 only the alpha can carry it
 	ALBEDO = light / most;
-	ALPHA = most * a * (haze.z > 0.0 ? 1.0 - smoothstep(haze.y, haze.z, away) : exp(-haze.x * away));
+	ALPHA = most * a * (haze.z > 0.0 ? 1.0 - pow(smoothstep(haze.y, haze.z, away), haze.w) : exp(-haze.x * away));
 #endif
 }
 
@@ -150,6 +151,7 @@ var _squares: Array = []          # roof squares in rows (Rect2)
 var _balconies: Array = []        # floors without walls above the ground
 var _drift := Vector2.ZERO
 var _above := false
+var _quality := -1
 var _shown := true
 var _t_look := 0.0
 var _new_sig := 0
@@ -260,19 +262,7 @@ func refresh() -> void:
 	var env: Environment = fx.view.env
 	var on: bool = _shown and int(f.get("on", 0)) == 1
 	if env != null:
-		env.fog_enabled = on and f["dd"] > 0.0
-		if env.fog_enabled:
-			# Lamps can't light this fog: it is as bright as the base light and the sun make it.
-			var light := env.ambient_light_color.srgb_to_linear()
-			if fx.view.sun != null:
-				light += fx.view.sun.light_color.srgb_to_linear() * fx.view.sun.light_energy * 0.5
-			var c := Color(f["c"]).srgb_to_linear()
-			env.fog_light_color = Color(c.r * minf(light.r, 1.0), c.g * minf(light.g, 1.0), c.b * minf(light.b, 1.0)).linear_to_srgb()
-			env.fog_light_energy = 1.0
-			env.fog_sun_scatter = 0.0
-			env.fog_sky_affect = 1.0 - exp(-100.0 * f["dd"])
-			env.fog_mode = Environment.FOG_MODE_DEPTH if _above else Environment.FOG_MODE_EXPONENTIAL
-			env.fog_density = 1.0 if _above else f["dd"]
+		_set_haze(env, f["dd"] if on else 0.0)
 	if not _mist_on():
 		_drop_all()
 		return
@@ -285,17 +275,66 @@ func refresh() -> void:
 	_t_look = 0.0
 
 
+# Godot's fog: the scene's own (its density) and the players' draw distance, whichever there is.
+func _set_haze(env: Environment, thick: float) -> void:
+	var view = fx.view
+	var dist: Dictionary = view.distance
+	var ends: bool = dist["on"] == 1 and dist["d"] > 0.0 and not _above
+	var d: float = maxf(dist["d"], 0.01)
+	env.fog_enabled = thick > 0.0 or ends
+	env.fog_light_energy = 1.0
+	env.fog_sun_scatter = 0.0
+	env.fog_depth_curve = 1.0
+	env.fog_density = 1.0
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_light_color = _dimmed(fx.sky.fade)
+	if thick > 0.0:
+		# Lamps can't light this fog: it is as bright as the base light and the sun make it.
+		var light := env.ambient_light_color.srgb_to_linear()
+		if view.sun != null:
+			light += view.sun.light_color.srgb_to_linear() * view.sun.light_energy * 0.5
+		var c := Color(view.fog["c"]).srgb_to_linear()
+		env.fog_light_color = Color(c.r * minf(light.r, 1.0), c.g * minf(light.g, 1.0), c.b * minf(light.b, 1.0)).linear_to_srgb()
+	if ends and (thick <= 0.0 or thick * d < 4.6):
+		env.fog_depth_begin = 0.0 if thick > 0.0 else d * 0.4
+		env.fog_depth_end = d
+		if thick > 0.0:  # as thick halfway as the scene's fog alone
+			env.fog_depth_curve = log(1.0 - exp(-thick * d * 0.5)) / log(0.5)
+	elif not _above and thick > 0.0:  # one sees less far in the fog anyway
+		env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+		env.fog_density = thick
+	var cover := 1.0 - exp(-100.0 * thick)
+	env.fog_sky_affect = cover if view.sky["k"] == "dark" else 0.0  # the picture hides itself
+	fx.sky.show_as({"colour": env.fog_light_color, "cover": cover, "haze": haze()}, _above)
+
+
+func _dimmed(c: Color) -> Color:
+	var l: Color = c.srgb_to_linear() * float(fx.strength)
+	return Color(l.r, l.g, l.b).linear_to_srgb()
+
+
+# The distance fog as shaders want it: density, or where it begins and ends, and its curve.
+func haze() -> Vector4:
+	var env: Environment = fx.view.env
+	if env == null or not env.fog_enabled:
+		return Vector4.ZERO
+	if env.fog_mode == Environment.FOG_MODE_EXPONENTIAL:
+		return Vector4(env.fog_density, 0.0, 0.0, 1.0)
+	return Vector4(0.0, env.fog_depth_begin, env.fog_depth_end, env.fog_depth_curve)
+
+
 func _process(delta: float) -> void:
-	if fx == null or fx.view == null or int(fx.view.fog.get("on", 0)) != 1:
+	if fx == null or fx.view == null:
 		return
 	var above: bool = from_above.is_valid() and from_above.call()
 	var shown: bool = not above or not gm_shows.is_valid() or gm_shows.call()
-	if above != _above or shown != _shown:
+	if above != _above or shown != _shown or fx.quality != _quality:
+		_quality = fx.quality
 		_above = above
 		_shown = shown
 		refresh()
 	var cam := get_viewport().get_camera_3d()
-	if not _shown or cam == null:
+	if not _shown or cam == null or int(fx.view.fog.get("on", 0)) != 1:
 		return
 	var f: Dictionary = fx.view.fog
 	var q := clampi(fx.quality, 0, 2)
@@ -330,12 +369,8 @@ func _process(delta: float) -> void:
 		if any != (_mat.next_pass != null):
 			_mat.next_pass = _lit[0] if any else null
 			_up_mat.next_pass = _lit[1] if any else null
-		var env: Environment = fx.view.env
-		var haze := Vector3.ZERO
-		if env != null and env.fog_enabled:
-			haze = Vector3(0.0, env.fog_depth_begin, env.fog_depth_end) if _above else Vector3(env.fog_density, 0.0, 0.0)
 		for m in _lit:
-			m.set_shader_parameter("haze", haze)
+			m.set_shader_parameter("haze", haze())
 
 
 # ---------------- Inside the mist ----------------

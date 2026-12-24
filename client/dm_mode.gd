@@ -43,6 +43,7 @@ const Models := preload("res://models.gd")
 const Reach := preload("res://reach.gd")
 const STOP_EARLY := 3.0    # squares: a creature reaching farther attacks from where it first can, others go up close
 const Pathfind := preload("res://pathfind.gd")
+const Behave := preload("res://dm_behave.gd")
 const DmBuilder := preload("res://dm_builder.gd")
 const DmGround := preload("res://dm_ground.gd")
 const DmSmooth := preload("res://dm_smooth.gd")
@@ -195,7 +196,7 @@ var target_mode := false       # "Attack..." pressed: the next click picks a pla
 var sheet_label: Label         # the selected enemy's stats
 var aiming := {}               # an ability waiting for its targets: {by, ability, name, targets}; {} = none
 var enemy_ranges := {}         # enemy id -> how far its own attack reaches (reach.gd), from the rules bot
-var reach_ring: MeshInstance3D # how far the picked ability (else the selected creature's attack) reaches
+var reach_ring: MeshInstance3D # how far the ability that is being aimed reaches
 var reach_label: Label         # at the mouse while aiming: distance and whether it reaches
 var ability_box: HFlowContainer  # what the selected character can do, one button each
 var ability_use: Button        # uses the ability on the targets picked with Shift, or on nobody
@@ -229,9 +230,13 @@ var ring: MeshInstance3D       # marks the selected enemy
 # Triggers and checkpoints (the scene's "logic"; saved with it)
 const TRIGGER_TEMPLATES := [
 	"WHEN player ENTERS", "WHEN enemy ENTERS", "WHEN anyone ENTERS", "WHEN player LEAVES",
-	"WHEN \"Name\" ENTERS", "WHEN player USES", "ONCE", "ONCE EACH",
+	"WHEN \"Name\" ENTERS", "WHEN player USES", "WHEN scene STARTS",
+	"WHEN player WITHIN 3 OF \"Name\"", "WHEN player BEYOND 10 OF \"Name\"", "WHEN \"Name\" WITHIN 3 OF \"Name\"", "ONCE", "ONCE EACH",
 	"IF failed", "IF passed", "IF chance 50", "IF turn-based", "IF NOT turn-based",
-	"IF player", "IF enemy", "ELSE", "END",
+	"IF player", "IF enemy", "IF WITHIN 3 OF \"Name\"", "IF BEYOND 3 OF \"Name\"", "IF player WITHIN 5 OF \"Name\"", "ELSE", "END",
+	"WANDER \"Name\" WITHIN 5", "WANDER \"Name\" WITHIN 5 OF x z SPEED 1 WAIT 3",
+	"FLEE \"Name\" WITHIN 5", "FLEE \"Name\" FROM anyone WITHIN 5 SPEED 3.5 SEEN", "FLEE \"Name\" STOP",
+	"MOVE \"Name\" TO x z", "PATROL \"Name\" x z, x z SPEED 1.5 WAIT 2", "PATROL \"Name\" x z, x z PINGPONG", "HALT \"Name\"",
 	"ACT \"Name\" talk FOR 6", "ACT \"Name\" sleep KEEP", "ACT \"Name\" STOP", "ACT cheer",
 	"TEST agility DR 12", "DAMAGE 1d6", "HEAL 1d4", "SAY \"Something stirs.\"",
 	"SOUND bell",
@@ -261,6 +266,7 @@ var trig_name: LineEdit
 var trig_script: TextEdit
 var template_list: OptionButton
 var template_line: LineEdit
+var template_name: OptionButton   # who a line with a "Name" is about
 var template_sound: OptionButton  # the sounds a MUSIC, AMBIENCE or SOUND line can name
 var template_upload: VBoxContainer  # sends more of them
 var trig_result: Label
@@ -290,6 +296,7 @@ var prop_kind := "table"       # the kind the Objects tool places
 var prop_block: CheckBox       # Blocks movement: the next object, and the last placed or clicked one
 var prop_size: SpinBox
 var prop_rot := 0.0            # facing for new objects (R turns it)
+var alt_since := -1            # holds_mouse(): when Alt went down (ms), -1 = it is up
 var prop_drag := -1            # the object being dragged
 var prop_drag_off := Vector3.ZERO
 var prop_preview: Node3D
@@ -341,6 +348,7 @@ var thing_row: HFlowContainer  # Selection: what can be done with picked things
 var thing_buttons := {}        # Edit menu id -> its button there
 var door_button: Button
 var edit_sheet                 # set by main: the GM's side of the sheet window (sheet_edit.gd)
+var behave: Behave              # Selection: what creatures do by themselves
 var creature_box: VBoxContainer  # Selection: what can be done with picked creatures and characters
 var creature_play: VBoxContainer # ... the part for Play mode
 var creature_buttons := {}
@@ -766,6 +774,8 @@ func on_message(msg: Dictionary) -> void:
 				if str(msg.get("type", "")) == "npc-created" and not npc_dialog.armed.is_empty():
 					_use_gm_tool("place")
 					_gm_status("Click the map to place %s (%s cancels)." % [str(npc_dialog.armed.get("name", "")), InputActions.key_text("cancel")])
+		"behaviours":
+			behave.on_message(msg)
 		"looks":
 			content.on_looks(msg)
 			if looks_window != null:
@@ -1258,6 +1268,7 @@ func _inspect_object(id: int):
 			add.call("Texture turn", TYPE_INT, "r", func(): return int(spec.call().get("r", 0)), "Turns the picture.", PROPERTY_HINT_ENUM, "0°:0,90°:1,180°:2,270°:3")
 			add.call("Tint", TYPE_COLOR, "c", func(): return Color.html(str(spec.call().get("c", "ffffff"))), "Colours the picture. White = unchanged.", PROPERTY_HINT_COLOR_NO_ALPHA)
 	add.call("Blocks movement", TYPE_BOOL, "b", func(): return view.blocks(id), "Whether it stops walking.")
+	add.call("Always visible", TYPE_BOOL, "far", func(): return bool(o.call().get("far", false)), "Players see it however far away it is: draw distance and fog don't hide it.")
 	if int(view.props[id].get("p", 0)) == 0 and (view.props[id].get("t", false) or float(view.props[id]["y"]) < 0.01):
 		add.call("Follows ground", TYPE_BOOL, "ground", func(): return bool(o.call().get("t", false)), "Rises and sinks with the terrain under it.")
 	add.call("Surface side", TYPE_INT, "m", func(): return maxi(0, ["", "base", "back", "top"].find(str(o.call().get("m", "")))),
@@ -1293,7 +1304,7 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 	if not view.props.has(id):
 		return
 	var titles := {"name": "object name", "pos": "object position", "rot": "object rotation", "size": "object size", "t": "object texture",
-		"s": "texture scale", "r": "texture turn", "c": "object tint", "b": "object blocking", "ground": "object on ground", "m": "surface side", "seed": "object shape", "v": "object height"}
+		"s": "texture scale", "r": "texture turn", "c": "object tint", "b": "object blocking", "ground": "object on ground", "m": "surface side", "seed": "object shape", "v": "object height", "far": "always visible"}
 	var ids: Array = inspect_props.get_meta("textures", [])
 	_inspect_edit(titles[key], "prop:%d:%s" % [id, key], func():
 		var o: Dictionary = view.props[id]
@@ -1326,6 +1337,8 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 				view.paint_prop(id, spec if spec["t"] != "" else {})
 			"b":
 				view.set_prop_block(id, v)
+			"far":
+				view.set_prop_far(id, v)
 			"ground":
 				var top: float = float(o["y"]) + float(o.get("h", 0.0))
 				if v:
@@ -2367,9 +2380,9 @@ func _set_tool(id: String) -> void:
 		build_tool = id
 
 
-# Ctrl+wheel (Scene mode): turns 15°. Objects tool: the object under the mouse
-# or the next one; Select: the picked objects, lights and sounds. dir 1 (wheel
-# up) turns the same way as R. One undo step per notch.
+# Ctrl+wheel (Scene mode): turns 15°. Objects and Stickers: only the one in hand,
+# never what is under the mouse; Select: the picked objects, lights and sounds.
+# dir 1 (wheel up) turns the same way as R. One undo step per notch.
 func _wheel_turn(dir: int) -> void:
 	if InputActions.is_typing(self):
 		return
@@ -3314,6 +3327,7 @@ func _on_new() -> void:
 func _new_scene() -> void:
 	builder.clear_selection()
 	view.clear()
+	view.set_sky({})
 	view.door_open.clear()
 	view.set_weather_over(null)
 	builder.sync_sky()
@@ -3626,6 +3640,23 @@ func _input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
+# Whether the game should hold on to the mouse. Many Linux desktops (Cinnamon, XFCE)
+# keep Alt + click for moving windows, so the game never got clicks with "no snapping"
+# held. While a program holds the pointer (MOUSE_MODE_CONFINED), the desktop leaves
+# the clicks to it. Not at once, or Alt+Tab couldn't open the desktop's window list.
+const ALT_HOLD := 200  # ms
+
+func holds_mouse() -> bool:
+	var held := active and edit_mode and DisplayServer.get_name() == "X11" and Input.is_action_pressed("no_snap") \
+			and (Input.is_key_pressed(KEY_ALT) or Input.is_key_pressed(KEY_META)) and not InputActions.modal_open
+	if not held:
+		alt_since = -1
+		return false
+	if alt_since < 0:
+		alt_since = Time.get_ticks_msec()
+	return Time.get_ticks_msec() - alt_since >= ALT_HOLD
+
+
 # The typing guard (no GM hotkey while a text field has focus) is InputActions.is_typing().
 
 
@@ -3715,19 +3746,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_turn_object(-1 if step < 0.0 else 1)
 			get_viewport().set_input_as_handled()
 			return
-		# Turn new effects, and the effect under the mouse if there is one.
+		# Only the effect in hand turns, never one that is already in the scene.
 		effect_rot = wrapf(effect_rot - step, -PI, PI)
-		var p = _ground_point(get_viewport().get_mouse_position())
-		if p != null:
-			var c := _cell_of(p)
-			# The selected kind if it's on that square, else the first one there.
-			var key := SceneView.effect_key(c.x, c.y, Effects.SCENE_EFFECTS[maxi(effect_list.selected, 0)])
-			if not view.effects.has(key) and not view.effects_at(c.x, c.y).is_empty():
-				key = view.effects_at(c.x, c.y)[0]
-			if view.effects.has(key):
-				# Turn that effect from its own facing; new ones follow it.
-				effect_rot = wrapf(float(view.effects[key]["rot"]) - step, -PI, PI)
-				view.add_effect(c.x, c.y, view.effects[key]["kind"], effect_rot)
 		_update_preview(get_viewport().get_mouse_position())
 		get_viewport().set_input_as_handled()
 	elif not edit_mode and _gm_input(event):
@@ -4177,6 +4197,9 @@ func _build_creature_box(box: VBoxContainer) -> void:
 		if selected_id != "":
 			send.call({"type": "enemy-reaction", "id": selected_id}))
 	rule_buttons["reaction"].tooltip_text = "Rolls how the picked creature takes to the players."
+	behave = Behave.new()
+	creature_play.add_child(behave)
+	behave.setup(self)
 	ability_box = HFlowContainer.new()
 	creature_play.add_child(ability_box)
 	ability_use = _button(creature_play, "Use now", func(): _use_ability(aiming.get("targets", [])))
@@ -4290,7 +4313,7 @@ func _on_act(i: int) -> void:
 	if who.is_empty():
 		return
 	var keep: bool = pop.is_item_checked(1)
-	_send_here({"type": "act", "who": who, "act": id, "keep": keep and id != "" and Avatar.Moves.MOVES[id].has("loop")})
+	_send_here({"type": "animate", "who": who, "act": id, "keep": keep and id != "" and Avatar.Moves.MOVES[id].has("loop")})
 
 
 # ---------------- Give to player: whose a character or creature is ----------------
@@ -4466,7 +4489,7 @@ func _use_ability(targets: Array) -> void:
 	_stop_aiming()
 
 
-# The reach of what is picked: a ring around whoever does it, and at the mouse the
+# While aiming: a ring for how far it reaches around whoever does it, and at the mouse the
 # distance to the character there. Every frame in Play mode.
 func _update_reach() -> void:
 	if reach_ring == null:
@@ -4478,15 +4501,13 @@ func _update_reach() -> void:
 		reach_label.add_theme_constant_override("outline_size", 5)
 		ui.add_child(reach_label)
 	reach_label.visible = false
+	reach_ring.visible = false
 	var by: Dictionary = aiming["by"] if not aiming.is_empty() else ({"id": selected_id} if selected_id != "" else {})
 	var me := _node_of(by) if not by.is_empty() else null
-	if edit_mode or me == null:
-		reach_ring.visible = false
+	if edit_mode or me == null or (aiming.is_empty() and not target_mode):
 		return
 	var reach = aiming["range"] if not aiming.is_empty() else enemy_ranges.get(selected_id)
 	Reach.size_ring(reach_ring, me.position, Reach.farthest(reach), 0.14)
-	if aiming.is_empty() and not target_mode:
-		return
 	var mouse := get_viewport().get_mouse_position()
 	var t: Dictionary = picker.char_at(mouse) if get_viewport().gui_get_hovered_control() == null else {}
 	var them := _node_of(t) if not t.is_empty() else null
@@ -4602,6 +4623,8 @@ func _on_play_as() -> void:
 
 # Mouse and keys on the map in GM mode, like a strategy game. Returns true if used.
 func _gm_input(event: InputEvent) -> bool:
+	if behave.input(event):
+		return true
 	if event is InputEventKey and event.pressed and not event.echo:
 		if InputActions.is_typing(self):
 			return false
@@ -4627,7 +4650,7 @@ func _gm_input(event: InputEvent) -> bool:
 				var en: Dictionary = enemies[selected_id]
 				var t: Vector3 = en["target"]
 				_send_move(selected_id, Vector2i(roundi(t.x), roundi(t.z)),
-					wrapf(float(en["rot"]) - step, -PI, PI))
+					wrapf(float(en["rot"]) - step, -PI, PI), -1.0, true)
 			return true
 		if event.is_action_pressed("delete"):
 			_on_delete()
@@ -5233,10 +5256,11 @@ func _send_orders(orders: Array, text: String) -> void:
 
 
 # y < 0 keeps the enemy on the level it stands on (turning it); dragging puts it on the edited level.
-func _send_move(id: String, cell: Vector2i, rot: float, y := -1.0) -> void:
+# turn: it only turns, wherever it is on its way.
+func _send_move(id: String, cell: Vector2i, rot: float, y := -1.0, turn := false) -> void:
 	if y < 0.0:
 		y = snappedf((enemies[id]["node"] as Node3D).position.y, 0.05) if enemies.has(id) else view.edit_level
-	send.call({"type": "enemy-move", "id": id, "x": cell.x, "z": cell.y, "rot": rot, "y": y})
+	send.call({"type": "enemy-move", "id": id, "x": cell.x, "z": cell.y, "rot": rot, "y": y, "turn": turn})
 
 
 func _enemy_near(p: Vector3) -> String:
@@ -5272,6 +5296,7 @@ func _select(id: String) -> void:
 
 func _update_gm(_delta: float) -> void:
 	_update_reach()
+	behave.update_marks()
 	if edit_mode:
 		return
 	if selection.any(func(i): return not enemies.has(i)) or picked_players.any(func(i): return not others.has(i)):
@@ -5325,6 +5350,8 @@ func _on_duplicate() -> void:
 				var copy := {"draw": en.get("drawn", false), "type": en["kind"], "model": en.get("model", ""), "x": n.x, "z": n.y, "rot": en["rot"], "y": ey}
 				if str(en.get("lk", "")) != "" and enemy_looks.has(selected_id):
 					copy["look"] = enemy_looks[selected_id]["look"]  # a dressed NPC keeps its clothes
+				if behave.known.get(selected_id, {}).get("own") is Dictionary:
+					copy["behave"] = behave.known[selected_id]["own"]
 				_send_here({"type": "enemy-place", "enemies": [copy]})
 				return
 	_gm_status("No free square next to it.")
@@ -5613,7 +5640,8 @@ func _build_trigger_ui() -> void:
 	trig_script.custom_minimum_size = Vector2(200, 170)
 	trig_script.text_changed.connect(func():
 		if trig_index >= 0:
-			triggers[trig_index]["script"] = trig_script.text)
+			triggers[trig_index]["script"] = trig_script.text
+			trig_list.set_item_text(trig_index, _trigger_title(trig_index)))
 	box.add_child(trig_script)
 	row = HBoxContainer.new()
 	box.add_child(row)
@@ -5637,6 +5665,14 @@ func _build_trigger_ui() -> void:
 	template_line.text_submitted.connect(func(_t): _on_add_line())
 	row.add_child(template_line)
 	_button(row, "Add line", _on_add_line).tooltip_text = "Puts it under the line the cursor is on."
+	template_name = OptionButton.new()
+	template_name.focus_mode = Control.FOCUS_NONE
+	template_name.fit_to_longest_item = false
+	template_name.clip_text = true
+	template_name.tooltip_text = "Who or what the line is about: the creatures and characters in this scene, its named objects and its checkpoints. Distances are measured to where they are at that moment."
+	template_name.visible = false
+	template_name.item_selected.connect(func(_i): template_line.text = _template_text(template_list.selected))
+	box.add_child(template_name)
 	template_sound = OptionButton.new()
 	template_sound.focus_mode = Control.FOCUS_NONE
 	template_sound.fit_to_longest_item = false
@@ -5691,7 +5727,33 @@ func _on_template(i: int, pick := "") -> void:
 		template_sound.disabled = template_sound.item_count == 0
 		if template_sound.disabled:
 			template_sound.add_item("No sounds in Foundry's playlists yet.")
+	template_name.visible = t.contains("\"Name\"")
+	if template_name.visible:
+		var was = template_name.get_selected_metadata()
+		template_name.clear()
+		for n in _names_for(t):
+			template_name.add_item(n[0])
+			template_name.set_item_metadata(-1, n[1])
+			if n[1] == was:
+				template_name.select(template_name.item_count - 1)
+		template_name.disabled = template_name.item_count == 0
+		if template_name.disabled:
+			template_name.add_item("Nobody has a name here yet.")
 	template_line.text = _template_text(i)
+
+
+# Whom or what that kind of line can be about: [what the list says, the name].
+func _names_for(t: String) -> Array:
+	var out: Array = behave.names()
+	if t.contains(" OF \"") or t.begins_with("MOVE") or t.begins_with("PATROL") or t.begins_with("HALT"):
+		for id in view.props:
+			var n := str(view.props[id].get("name", ""))
+			if n != "":
+				out.append([n + " (object)", n])
+	if t.contains(" OF \""):
+		for c in checkpoints:
+			out.append([str(c["name"]) + " (checkpoint)", str(c["name"])])
+	return out
 
 
 # There are more sounds to choose from (pick = the one to take).
@@ -5713,6 +5775,9 @@ func _template_text(i: int) -> String:
 		return t.replace("\"Sound\"", template_sound.get_selected_metadata())
 	if t.begins_with("SOUND") and template_sound.get_selected_metadata() != null:
 		return "SOUND " + template_sound.get_selected_metadata()
+	if t.contains("\"Name\"") and template_name.get_selected_metadata() != null:
+		var at := t.rfind("\"Name\"")  # (of two, the second)
+		t = t.left(at) + "\"%s\"" % template_name.get_selected_metadata() + t.substr(at + 6)
 	if t.contains("AT x z") and trig_index >= 0 and not triggers[trig_index]["cells"].is_empty():
 		var c2: String = triggers[trig_index]["cells"].keys()[0]
 		var xz2 := c2.split(",")
@@ -5809,9 +5874,18 @@ func _select_trigger(i: int) -> void:
 	_refresh_trigger_ui()
 
 
+# WHEN player WITHIN 3 OF "Name" and WHEN scene STARTS go off without painted squares.
+static func _needs_no_zone(script: String) -> bool:
+	for l in script.to_upper().split("\n"):
+		if l.strip_edges().begins_with("WHEN"):
+			return l.contains(" WITHIN ") or l.contains(" BEYOND ") or l.contains(" STARTS")
+	return false
+
+
 func _trigger_title(i: int) -> String:
 	var t: Dictionary = triggers[i]
-	return "%s (%d sq)%s" % [t["name"] if t["name"] != "" else "?", t["cells"].size(), ", gone off" if trig_ran.has(t["id"]) else ""]
+	var zone := "no zone needed" if t["cells"].is_empty() and _needs_no_zone(str(t["script"])) else "%d sq" % t["cells"].size()
+	return "%s (%s)%s" % [t["name"] if t["name"] != "" else "?", zone, ", gone off" if trig_ran.has(t["id"]) else ""]
 
 
 func _refresh_trigger_ui() -> void:
@@ -6007,7 +6081,7 @@ func _build_art_ui() -> void:
 	scope_list.focus_mode = Control.FOCUS_NONE
 	for t in ["Brush", "Whole wall", "Whole room", "Whole scene"]:
 		scope_list.add_item(t)
-	InputActions.bind_text(scope_list, "tooltip_text", "How much one Paint click covers.\nBrush: the ground under the brush, or the metre of wall under the mouse (drag to paint more); of village walls one section's inside, outside or base.\nWhole wall: that straight stretch of wall. Whole room: the floor, or every wall, inside the walls around the spot.\nWhole scene: every floor or every wall.\nHolding {paint_room} paints the whole room.")
+	InputActions.bind_text(scope_list, "tooltip_text", "How much one Paint click covers.\nBrush: the ground under the brush, or the metre of wall under the mouse (drag to paint more); of village walls one section's inside, outside or base.\nWhole wall: that straight stretch of wall. Whole room: the floor, or every wall, inside the walls around the spot.\nWhole scene: every floor or every wall.\nHolding {no_snap} paints the whole wall, {paint_room} the whole room.")
 	row.add_child(scope_list)
 	# Stickers
 	tool_parts["stickers"] = _part(tool_box)
@@ -6028,7 +6102,7 @@ func _build_art_ui() -> void:
 	prop_size.custom_arrow_step = 0.05
 	prop_size.value = 1.0
 	prop_size.get_line_edit().focus_mode = Control.FOCUS_CLICK
-	prop_size.tooltip_text = "Size of the next object (Shift+wheel resizes one under the mouse)."
+	prop_size.tooltip_text = "Size of the next object (Shift+wheel)."
 	row.add_child(prop_size)
 	_free_button(row, "Off: new objects lock to the surface under the mouse. On: they float at a height you set ({place_down} / {place_up}). {free_place} switches; the Select tool uses the same setting.")
 	row = HFlowContainer.new()
@@ -6108,7 +6182,7 @@ func _fill_textures(files) -> void:
 		look_browser.set_items(list)
 	view.tex.failed.clear()  # a new list retries files that failed before
 	if builder != null:
-		builder.set_sky_pictures(tex_ids.filter(func(i): return str(i).begins_with("file:") and not str(i).contains("/")))
+		builder.set_sky_pictures()
 	if pending_texture in tex_ids:  # just uploaded
 		match pending_slot:
 			"sticker":
@@ -6471,6 +6545,8 @@ func _wall_side(target: Dictionary, screen: Vector2) -> Vector2:
 func _scope() -> int:
 	if Input.is_action_pressed("paint_room"):
 		return 2
+	if Input.is_action_pressed("no_snap"):
+		return 1  # Alt: the whole wall (nothing snaps here)
 	return maxi(scope_list.selected, 0) if scope_list != null else 0
 
 
@@ -6805,29 +6881,17 @@ func _scatter(p: Vector3) -> void:
 			return
 
 
-func _hovered_prop() -> int:
-	return picker.prop_at(get_viewport().get_mouse_position())
-
-
-# R: turns the object under the mouse by 90°, or the next one placed; Ctrl+wheel
-# by 15° (angle). dir -1 (Shift+R, wheel down): the other way.
+# R turns the object in hand by 90°, Ctrl+wheel by 15° (angle); dir -1 (Shift+R,
+# wheel down): the other way. What is in the scene is never touched (owner,
+# 2026-12-23): the mouse is often over the object the new one goes on. Select
+# turns placed ones.
 func _turn_object(dir := 1, angle := PI / 2.0) -> void:
-	var step := dir * angle
-	var id := _hovered_prop()
-	if id >= 0:
-		view.turn_prop(id, float(view.props[id]["rot"]) - step)
-		prop_rot = view.props[id]["rot"]
-	else:
-		prop_rot = wrapf(prop_rot - step, -PI, PI)
+	prop_rot = wrapf(prop_rot - dir * angle, -PI, PI)
 	_update_preview(get_viewport().get_mouse_position())
 
 
 func _resize_object(k: float) -> void:
-	var id := _hovered_prop()
-	if id >= 0:
-		view.size_prop(id, float(view.props[id]["size"]) * k)
-	else:
-		prop_size.value = prop_size.value * k
+	prop_size.value = prop_size.value * k
 	_update_preview(get_viewport().get_mouse_position())
 
 
@@ -7293,6 +7357,11 @@ func _stamp_input(event: InputEvent) -> bool:
 			_stop_stamp()
 			return true
 	if event is InputEventMouseButton and event.pressed:
+		if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and (event.ctrl_pressed or event.meta_pressed):
+			# Ctrl+wheel turns the building in hand, never what is picked in the scene.
+			stamp_turns = (stamp_turns + (1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 3)) % 4
+			_show_stamp(event.position)
+			return true
 		if event.button_index == MOUSE_BUTTON_RIGHT:
 			_stop_stamp()
 			return true
@@ -7300,7 +7369,7 @@ func _stamp_input(event: InputEvent) -> bool:
 			var p = _ground_point(event.position)
 			if p != null:
 				undo_mark("Place building")
-				_place_stamp(Vector2(snappedf(p.x, 0.5), snappedf(p.z, 0.5)))  # commits the undo step once built
+				_place_stamp(_stamp_spot(p))  # commits the undo step once built
 			return true
 	return false
 
@@ -7310,6 +7379,12 @@ func _stop_stamp() -> void:
 	if stamp_node != null:
 		stamp_node.visible = false
 	_status("Stopped placing buildings.")
+
+
+# Where the building's middle goes: half squares, or the exact spot with Alt held.
+func _stamp_spot(p: Vector3) -> Vector2:
+	var step := 0.01 if Input.is_action_pressed("no_snap") else 0.5
+	return Vector2(snappedf(p.x, step), snappedf(p.z, step))
 
 
 func _stamp_pt(q, at: Vector2) -> Vector2:
@@ -7329,7 +7404,7 @@ func _show_stamp(screen: Vector2) -> void:
 		m.no_depth_test = true
 		stamp_node.material_override = m
 		view.add_child(stamp_node)
-	var at := Vector2(snappedf(p.x, 0.5), snappedf(p.z, 0.5))
+	var at := _stamp_spot(p)
 	var im := ImmediateMesh.new()
 	im.surface_begin(Mesh.PRIMITIVE_LINES)
 	var y := view.edit_level + 0.05

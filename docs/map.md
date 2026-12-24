@@ -62,10 +62,11 @@ there. "Target" notes below say where a job moves a part.
   right before it is played. Also the creation screen of a player who joins without a
   character (`first`; the bot's side: `rules-bot/bot.js`, "Players without a character").
 - `client/party_bar.gd`: "Your characters", the portraits of a player with two or more living characters (click, X, Shift+X). It only shows the list (message `party`); switching itself is `_go_into` and `_on_playing` in main.gd.
+- `client/dm_behave.gd`: Selection > By itself: what a creature does by itself, drawing its route, the rings and the route on the map. `client/roam.gd` finds the places it goes to; `rules-bot/behave.js` decides, and watches the distances of triggers. `tools/check_behave.js` checks all of it (`ONLY=crowd`: the timing of 150).
 - `client/loot_window.gd`: what a body carries, with Take and Take all (E next to it). The bot's side is `rules-bot/bodies.js`.
 - `client/graves.gd`: the gravestones of the players' dead characters near the spawn point, their names and the line one reads up close. Who is dead comes from the bot (message `graves`); the places are worked out here. The GM's switch and Remove: World window in Play mode (`dm_builder.gd _grave_controls`).
 - `client/macro_editor.gd`: the macro editor (M).
-- `client/reach.gd`: the reach ring on the ground and the "3.2 squares. Too far" line (player: under the crosshair; GM: at the mouse while aiming).
+- `client/reach.gd`: the "3.2 squares. Too far" line (player: under the crosshair; GM: at the mouse while aiming) and the ring for how far an ability reaches (GM, only while aiming).
 - `client/roll_prompt.gd`: the roll window (a roll the player is asked for, choices on R F G H J K), the "Waiting for ..." lines with the GM's Roll for them, Hide roll and Call off buttons, and new rolls with their dice for a moment.
 - `client/roll_log.gd`: the dice log: keeps every roll this user may see, draws one (`row`, `Die`), the player's window (T), and the list in the GM's Combat window (`View`).
 - `client/death_scene.gd`: the player's own screen while their character is down: the view from above, the reaper, the black YOU DIED screen and its buttons. `client/reaper_model.gd` builds the reaper.
@@ -82,9 +83,10 @@ there. "Target" notes below say where a job moves a part.
   suspend()/resume() keep the GM view as it was while the GM plays a character.
 - `client/pathfind.gd`: the ways creatures walk (Godot's navigation). Orders are given
   in `dm_mode.gd` (`_order_move`, `_order_attack`), scripts ask through `main.gd` `_answer_route`.
+- `client/scene_sky.gd`: the sky, the players' draw distance and the landscape on the horizon.
 - `client/dm_builder.gd`: the structure tools and their settings, what Selection
   shows for several picked walls or wall sections and the one-side paint buttons, the World window
-  (sky, time of day, weather, fog), and the Select tool's selection set (copy, paste,
+  (sky, time of day, draw distance and horizon, weather, fog), and the Select tool's selection set (copy, paste,
   duplicate, turn, group).
 - `client/wall_controls.gd`: wall type, its own settings and the height: once for
   new walls (Tool settings), once for several picked walls (Selection).
@@ -137,6 +139,7 @@ there. "Target" notes below say where a job moves a part.
   control against `client/tests/menu_list.txt` and the rules in `docs/ui-rules.md`.
 - `rules-bot/names.js`: what players may know of a creature: takes names and hit points out of everything the bot sends them. `tools/check_names.js` (`node tools/check_names.js`): checks it, every switch, and what stands on a player's and the GM's screen (`client/tests/names_check.gd`).
 - `tools/check_looks.js` (`node tools/check_looks.js`): the bot's side of looks: own pictures, and the lists creatures draw from (`rules-bot/looks.js`; the GM's window is `client/looks_window.gd`).
+- `tools/check_animate.js` (`node tools/check_animate.js`): the Animate menu, macros and triggers have characters, creatures, objects and pictures move, as the GM and players see it.
 - `tools/check_moves.js` (`node tools/check_moves.js`): the GM drags and sends players' characters, the bot walks them, and the player's screen follows (`client/tests/move_check.gd`).
 - `tools/check_join.js` (`node tools/check_join.js`, also run by `build.sh`): players get the
   look of their screen (the skin) before they start, and the skin is complete.

@@ -26,6 +26,7 @@ extends Node
 # walls have their own in Selection. The World window (sky, time, fog) is built here too.
 
 const SceneView := preload("res://scene_view.gd")
+const Textures := preload("res://textures.gd")
 const Rooms := preload("res://rooms.gd")
 const Regions := preload("res://regions.gd")
 const Models := preload("res://models.gd")
@@ -96,6 +97,7 @@ var time_slider: HSlider
 var time_label: Label
 const WEATHERS := ["clear", "rain", "snow"]
 const WEATHER_FADE := 3.0        # seconds the weather takes to change when the GM changes it in Play mode
+var distance_ui := {}           # World panel: scene_sky.gd DEFAULTS key -> its control
 var weather_ui := {}             # World panel: "k", "a", "w", "dir" (scene_weather.gd DEFAULTS) -> its control
 var grave_check: CheckBox        # Play mode: gravestones on or off
 var grave_row: Control
@@ -371,10 +373,10 @@ func _build_sky_time() -> void:
 	var srow := _row(box, "Sky")
 	sky_list = OptionButton.new()
 	sky_list.focus_mode = Control.FOCUS_NONE
-	sky_list.tooltip_text = "The sky and light of the whole scene. Pictures from Foundry (Textures) can be skies too."
-	for k in [["dark", "Dark (no sky, indoors)"], ["day", "Open sky"], ["dusk", "Dusk"], ["night", "Night"], ["overcast", "Overcast"]]:
-		sky_list.add_item(k[1])
-		sky_list.set_item_metadata(sky_list.item_count - 1, k[0])
+	sky_list.tooltip_text = "The sky and light of the whole scene. Your own pictures (Library > From my computer) can be skies too, best as panoramas twice as wide as high."
+	sky_list.fit_to_longest_item = false
+	sky_list.clip_text = true
+	sky_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sky_list.item_selected.connect(_on_sky)
 	srow.add_child(sky_list)
 	dm._look_button(_row(box, ""), "world", "Ground")
@@ -399,6 +401,7 @@ func _build_sky_time() -> void:
 	time_label = Label.new()
 	trow.add_child(time_label)
 	_on_time_label()
+	_distance_controls(box)
 	dm.world_light = dm._part(box)  # dm_fx.gd fills it
 	_weather_controls(all)
 	_name_controls(all)
@@ -407,7 +410,52 @@ func _build_sky_time() -> void:
 	box = dm._part(all)
 	parts["world_fog"] = box
 	_fog_controls(box)
-	sync_weather()
+	set_sky_pictures()
+
+
+# How far players see, and what stands on the horizon (scene_sky.gd draws it).
+func _distance_controls(box: VBoxContainer) -> void:
+	var row := _row(box, "Draw distance")
+	var on := CheckBox.new()
+	on.text = "On"
+	on.focus_mode = Control.FOCUS_NONE
+	on.tooltip_text = "On: what is far away fades out for the players. Your own view never fades."
+	on.toggled.connect(func(_b): _on_distance())
+	row.add_child(on)
+	distance_ui["on"] = on
+	var d := _spin(row, 1.0, 1000.0, 10.0, 150.0)
+	d.tooltip_text = "How far the players see, in metres. Things begin to fade a little before the middle and are gone at this distance."
+	d.value_changed.connect(func(_v): _on_distance())
+	distance_ui["d"] = d
+	var more: VBoxContainer = dm._part(box)
+	parts["horizon"] = more
+	var l := Label.new()
+	l.text = "On the horizon"
+	more.add_child(l)
+	var ticks := HFlowContainer.new()
+	more.add_child(ticks)
+	for k in [["trees", "Trees"], ["hills", "Hills"], ["mountains", "Mountains"], ["clouds", "Clouds"]]:
+		var c := CheckBox.new()
+		c.text = k[1]
+		c.focus_mode = Control.FOCUS_NONE
+		c.tooltip_text = "Pictures of %s in the far distance, all around the scene. They shift a little as one walks and can't be reached." % str(k[1]).to_lower()
+		c.toggled.connect(func(_b): _on_distance())
+		ticks.add_child(c)
+		distance_ui[k[0]] = c
+	var s := _spin(_row(more, "Their height (%)"), 1.0, 300.0, 10.0, 100.0)
+	s.tooltip_text = "How tall what stands on the horizon is. 100 = as usual, 200 = twice as tall."
+	s.value_changed.connect(func(_v): _on_distance())
+	distance_ui["size"] = s
+
+
+func _on_distance() -> void:
+	if _syncing:
+		return
+	var d := {}
+	for k in distance_ui:
+		d[k] = distance_ui[k].value if distance_ui[k] is SpinBox else int(distance_ui[k].button_pressed)
+	var changed: String = d.keys().filter(func(k): return d[k] != view.distance[k]).reduce(func(a, k): return a + k, "")
+	dm._inspect_edit("draw distance or horizon", "world:" + changed, func(): view.set_distance(d))
 
 
 # Rain and snow (scene_weather.gd draws them). Scene mode: the scene's own, saved with
@@ -814,13 +862,17 @@ func _options(parent: Node, items: Array) -> OptionButton:
 	return o
 
 
-# Pictures from the textures list can be skies too ("Sky: name").
-func set_sky_pictures(files: Array) -> void:
-	for i in range(sky_list.item_count - 1, 4, -1):
-		sky_list.remove_item(i)
-	for f in files:
-		sky_list.add_item("Picture: " + str(f).trim_prefix("file:"))
-		sky_list.set_item_metadata(sky_list.item_count - 1, str(f))
+# The skies of the Library, then the pictures of the host's own.
+func set_sky_pictures() -> void:
+	sky_list.clear()
+	sky_list.add_item("Dark (no sky, indoors)")
+	sky_list.set_item_metadata(0, "dark")
+	var lib := Textures.library()
+	var ids: Array = lib.keys().filter(func(id): return lib[id]["category"] == "sky")
+	ids.sort()
+	for id in ids + dm.tex_ids.filter(func(i): return str(i).begins_with("file:") and not str(i).contains("/")):
+		sky_list.add_item(("" if lib.has(id) else "My picture: ") + str(id).substr(5).get_file().get_basename())
+		sky_list.set_item_metadata(sky_list.item_count - 1, str(id))
 	sync_sky()
 
 
@@ -832,14 +884,22 @@ func sync_sky() -> void:
 	_syncing = true
 	time_check.button_pressed = view.sky.has("h")
 	time_slider.value = float(view.sky.get("h", 12.0))
+	for k in distance_ui:
+		if distance_ui[k] is SpinBox:
+			distance_ui[k].set_value_no_signal(view.distance[k])
+		else:
+			distance_ui[k].set_pressed_no_signal(view.distance[k] == 1)
 	_syncing = false
 	_on_time_label()
-	var want: String = view.sky.get("t", view.sky["k"]) if view.sky["k"] == "image" else view.sky["k"]
+	(parts["horizon"] as Control).visible = view.sky["k"] != "dark"
+	var want: String = view.sky.get("t", "dark")
 	for i in sky_list.item_count:
 		if str(sky_list.get_item_metadata(i)) == want:
 			sky_list.select(i)
 			return
-	sky_list.select(0)
+	sky_list.add_item(want.substr(5).get_file().get_basename() + " (not on this computer)")
+	sky_list.set_item_metadata(sky_list.item_count - 1, want)
+	sky_list.select(sky_list.item_count - 1)
 
 
 func _on_sky(i: int) -> void:
@@ -847,7 +907,8 @@ func _on_sky(i: int) -> void:
 	var d := {"k": "image", "t": id} if id.begins_with("file:") else {"k": id}
 	if view.sky.has("h"):
 		d["h"] = view.sky["h"]
-	view.set_sky(d)
+	dm._inspect_edit("sky", "world:sky", func(): view.set_sky(d))
+	(parts["horizon"] as Control).visible = id != "dark"
 
 
 # What a Scene tool does with the mouse and keys.
@@ -870,13 +931,13 @@ func help_text(tool: String) -> String:
 		"select":
 			return _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs, sticker or effect ({select_add} adds). A sticker slides over whatever surface you drag it to; Shift+wheel resizes it. Drag on empty ground: box. Drag: move (hold {no_snap}: no snapping). What is picked gets a gizmo: its arrows and squares move it, its rings turn it, snapped (hold {no_snap}: free). Doors and windows slide along their wall. {gizmo_space}: the thing's own axes or the world's; {free_place}: Free place (off: moved objects re-stick to the surface toward them). {rotate} / {rotate_back}: turn 90° either way; Ctrl+wheel: turn picked objects, lights and sounds 15°. {delete}: delete. {group}: group. {select_all}: everything on this level. {copy} / {paste}: copy, paste at the mouse. {duplicate}: duplicate.")
 		"paint":
-			return _KeyText.fmt("Pick a texture in the Library, then click or drag over walls, floors, roofs and objects. Right click copies the texture under the mouse. Alt+click paints the whole wall, {paint_room}+click the whole room.")
+			return _KeyText.fmt("Pick a texture in the Library, then click or drag over walls, floors, roofs and objects. Right click copies the texture under the mouse. {no_snap}+click paints the whole wall, {paint_room}+click the whole room.")
 		"smooth":
 			return "Click or drag where two textures meet: one fades into the other with a ragged edge. Right button: sharp again. Works on ground, hills, floors and walls."
 		"stickers":
 			return _KeyText.fmt("Pick a picture in the Library, then click any surface; it wraps around corners and bumps. {rotate}: turn 90°, Ctrl+wheel: 15°, Shift+wheel: size. Right click: remove.")
 		"objects":
-			return _KeyText.fmt("Pick an object in the Library, then click a floor, wall, ceiling or other object. {rotate}: turn, Shift+wheel: size, hold {no_snap}: no snapping. Right click: remove. Select moves them.")
+			return _KeyText.fmt("Pick an object in the Library, then click a floor, wall, ceiling or other object. {rotate}: turn 90°, Ctrl+wheel: 15°, Shift+wheel: size, hold {no_snap}: no snapping. Right click: remove. Select moves them.")
 		"effect":
 			return _KeyText.fmt("Left click: place it. {rotate}: turn. Right click: remove this kind.")
 		"light", "sound":
@@ -898,7 +959,7 @@ func _on_time() -> void:
 	d.erase("h")
 	if time_check.button_pressed:
 		d["h"] = time_slider.value
-	view.set_sky(d)
+	dm._inspect_edit("time of day", "world:hour", func(): view.set_sky(d))
 
 
 func _on_time_label() -> void:
@@ -2207,6 +2268,7 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 			view.paint_prop(pid, (o["spec"] as Dictionary).duplicate(true))  # add_prop() leaves models their own look
 		if o.has("m"):
 			view.props[pid]["m"] = o["m"]  # an overridden mount side goes with the copy
+		view.set_prop_far(pid, o.get("far", false))
 		umap[int(o.get("u", 0))] = pid
 		var n := str(o.get("name", ""))
 		if n != "":

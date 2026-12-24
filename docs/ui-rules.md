@@ -80,7 +80,7 @@ name field.
 | Tool settings | The settings of the tool in use, for what it makes next. Nothing of any other tool |
 | Library | Everything that can be placed or painted with. Scene: textures and objects in one list with tags. Play: creatures and items. Picking one switches to its tool |
 | Selection | The only place to change something that already exists: its fields, and buttons for what can be done with it. Only what fits the picked thing shows |
-| World | What belongs to the whole scene: sky, time of day, lighting, weather, fog. In Play mode: the weather everybody has now, the gravestones, the names of all creatures (shown or hidden), and which triggers have gone off, with their reset |
+| World | What belongs to the whole scene: sky, time of day, draw distance and horizon, lighting, weather, fog. In Play mode: the weather everybody has now, the gravestones, the names of all creatures (shown or hidden), and which triggers have gone off, with their reset |
 | Generator | Makes a map. Only the settings the picked kind of map uses |
 | Music | Both modes: Stop all, what plays now, Foundry's playlists with their tracks, the fade times. Scene also: what starts with this scene, and its own combat music. Play also: the world's combat music |
 | Combat | Turn-based mode, who is in the fight, the dice log: every roll, whether players see new rolls, hide or show one, undo an attack |
@@ -146,7 +146,7 @@ name field.
   the world's.
 - R in Select: rotate the selection. R with a placing tool: rotate the next item to
   be placed. Both turn 90°; Shift+R turns the other way. Ctrl+wheel turns 15°
-  (Objects: the object under the mouse or the next one; Select: picked objects,
+  (Objects: the one in hand, never what is under the mouse; Select: picked objects,
   lights and sounds; what is built turns in steps of 90°, with R or the gizmo).
 - Ctrl+A selects everything on the build level. Ctrl+C copies the selection to
   a clipboard kept for the session; Ctrl+V pastes it at the mouse on the build
@@ -204,7 +204,8 @@ The target key map, from `docs/standards-audit.md` §2 with decisions D1-D7
 applied. New keys use exactly these meanings; a key not listed here needs a
 row added before it is used. All keys become named, rebindable actions in one
 registry (audit job J1); Alt actions must be rebindable because some Linux
-window managers take Alt.
+window managers take Alt. While Alt is held in Scene mode the game holds the pointer
+(`dm_mode.gd holds_mouse`), so those desktops leave Alt+click to it.
 
 **Global**
 

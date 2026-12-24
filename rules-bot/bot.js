@@ -11,6 +11,7 @@ const Stats = require("./stats.js");
 const Bodies = require("./bodies.js");
 const Looks = require("./looks.js");
 const T = require("./triggers.js");
+const Behave = require("./behave.js");
 const Mac = require("./macros.js");
 const Imp = require("./sheet_import.js");
 const { Library } = require("./library.js");
@@ -534,7 +535,10 @@ function newState(name) {
     ran: new Map(),         // trigger id -> { n: how often it went off, who: names (ONCE EACH) }, for the GM's list
     movedFrom: new Map(),   // creature id -> where it stood before scripts moved it { x, z, y, rot }
     musicBefore: null,      // what played before a script changed the music: promise of { list, fight } (Music "now")
-    movers: new Map(),      // name (lower case) -> token object of the running loop
+    beings: new Map(),      // its creatures: where they are, what they do by themselves (behave.js)
+    near: new Map(),        // distance triggers: trigger id -> who was within that distance at the last look (behave.js)
+    glides: new Map(),      // object name (lower case) -> where it glides { from: [x, z], to: [x, z], began, dur }
+    movers: new Map(),      // name (lower case) -> token object of an object's running loop
     moverGen: 0,
     propPos: new Map(),     // object name (lower case) -> [name, x, z, facing] after scripted moves
     // Live editing: the scene as players have it, and what the GM's client last sent.
@@ -855,6 +859,7 @@ async function sendSceneState(to, sc) {
   send(turnStateMessage(to, sc.name));
   tellTriggers(sc);
   if (to !== "all") sendGraves(to);
+  if (to !== "all") tellBehave(sc, to);
   flows.sendWaiting(to, sc.name);
 }
 
@@ -1038,15 +1043,17 @@ function cleanScene(scene) {
       const mnt = ["base", "back", "top"].includes(o[16]) ? o[16] : "";
       // Stretched in height (client "v"), 1 = not.
       const tall = num(o[17]) && o[17] > 0 ? Math.max(0.001, Math.round(o[17] * 1000) / 1000) : 1;
-      const link = uid > 0 || mnt !== "" || tall !== 1;
+      const far = o[18] ? 1 : 0; // always visible: the players' draw distance doesn't hide it
+      const link = uid > 0 || mnt !== "" || tall !== 1 || far === 1;
       if (oy !== 0 || name || blk >= 0 || hh || tilt || link) out.push(oy);
       if (name || blk >= 0 || hh || tilt || link) out.push(name); // a name scripts use (MOVE, PATROL) and lights/sounds attach to
       if (blk >= 0 || hh || tilt || link) out.push(blk);
       if (hh || tilt || link) out.push(hh);
       if (tilt || link) out.push(tx, tz);
       if (link) out.push(uid, par);
-      if (mnt || tall !== 1) out.push(mnt);
-      if (tall !== 1) out.push(tall);
+      if (mnt || tall !== 1 || far) out.push(mnt);
+      if (tall !== 1 || far) out.push(tall);
+      if (far) out.push(far);
       return out;
     });
   // Shape rooms (step 7): polygons drawn in order; they merge in the clients.
@@ -1127,6 +1134,15 @@ function cleanScene(scene) {
     : { k: SKIES.includes(skyIn.k) ? skyIn.k : "dark" };
   // Time of day (hour 0-24); missing = the sky's own fixed light.
   if (num(skyIn.h) && skyIn.h >= 0 && skyIn.h <= 24) sky.h = Math.round(skyIn.h * 4) / 4;
+  // The players' draw distance and what stands on the horizon (client scene_sky.gd DEFAULTS).
+  // Missing (older scenes) stays missing: the clients then choose the sky.
+  const distIn = scene.distance && typeof scene.distance === "object" ? scene.distance : null;
+  const seen = (k) => (distIn[k] === undefined || distIn[k] ? 1 : 0);
+  const distance = distIn && {
+    on: seen("on"), d: num(distIn.d) ? Math.max(0, r2(distIn.d)) : 150,
+    trees: seen("trees"), hills: seen("hills"), mountains: seen("mountains"), clouds: seen("clouds"),
+    size: num(distIn.size) ? Math.max(0, r2(distIn.size)) : 100,
+  };
   // Lighting (off = evenly lit, as before). amb = the light where no lamp shines.
   const li = scene.lighting && typeof scene.lighting === "object" ? scene.lighting : {};
   // In percent; older scenes have a word (client/scene_fx.gd BASE_WORDS).
@@ -1195,7 +1211,7 @@ function cleanScene(scene) {
   // Where players start (DM's Spawn point tool): [x, z, level].
   const sp = scene.spawn;
   const spawn = pt(sp) ? [coord(sp[0]), coord(sp[1]), lvl(sp[2])] : null;
-  const out = { format: 1, floors, walls, effects, props, textures, rooms, lines, doors, roofs, sky, pieces, ramps, lighting, lights, sounds };
+  const out = { format: 1, floors, walls, effects, props, textures, rooms, lines, doors, roofs, sky, ...(distance ? { distance } : {}), pieces, ramps, lighting, lights, sounds };
   // Kit windows placed one per wall section: [x, z, level, "window.shutters"].
   const windows = (Array.isArray(scene.windows) ? scene.windows : [])
     .filter((v) => Array.isArray(v) && v.length >= 4 && num(v[0]) && num(v[1]) && typeof v[3] === "string" && /^[a-z0-9]{1,16}\.[a-z0-9]{1,16}$/.test(v[3]))
@@ -1763,6 +1779,7 @@ async function playCharacter(from, want, near = null) {
   } else {
     let p;
     if (entry.tokenId) {
+      await stayHere(entry.tokenId);
       const e = (await shownEnemies()).find((en) => en.id === entry.tokenId);
       if (!e) throw new Error(entry.name + " isn't in this scene.");
       p = await playedCreature(e, shownName());
@@ -1986,7 +2003,7 @@ async function refreshFallen() {
     fallenSent.set(user, text);
     send({ to: user, type: "fallen", as, down: states[i] });
   });
-  return new Map(list.map(({ key }, i) => [key, states[i]?.state || ""]));
+  return (downNow = new Map(list.map(({ key }, i) => [key, states[i]?.state || ""])));
 }
 
 // Who a player is in now, for their client.
@@ -2019,6 +2036,7 @@ async function moveCreatures(left, sc, spots) {
 
 // A creature was put somewhere else: whoever plays it goes with it.
 function creatureJumped(sc, id, at) {
+  behave.put(sc, id, at);
   for (const [u, p] of possessed) {
     if (p.tokenId !== id) continue;
     pendingMoves.delete(u);
@@ -2976,6 +2994,7 @@ async function handle(from, msg) {
         const fileName = byUser ? byUser.scene : sceneOf(msg);
         if (!fileName) throw new Error("Give the scene a name first.");
         await flushMoves(); // a token played until now keeps its last steps
+        await stayHere(tokenId);
         await flushScene(fileName).catch(() => {}); // the GM fetches the scene as players have it
         const sc = await stateOf(fileName);
         const scenePath = await foundry(F.scenePath, { fileName });
@@ -3178,6 +3197,7 @@ async function handle(from, msg) {
             attitude: ["enemy", "neutral", "friendly"].includes(e?.attitude) ? e.attitude : "",
             look: e?.look && cleanLook(e.look) ? JSON.stringify(cleanLook(e.look)) : "",
             draw: !!e?.draw,
+            behave: e?.behave ? JSON.stringify(Behave.clean({ ...e.behave, centre: [Number(e?.x), Number(e?.z), Number(e?.y) || 0] })) : "",
             x: Math.round(Number(e?.x) * 100) / 100,
             z: Math.round(Number(e?.z) * 100) / 100,
             rot: Math.round((Number(e?.rot) || 0) * 100) / 100,
@@ -3314,10 +3334,17 @@ async function handle(from, msg) {
       }
       case "enemy-move": {
         requireDm(from);
-        const x = Number(msg.x), z = Number(msg.z), rot = Number(msg.rot) || 0;
+        const id = String(msg.id || ""), rot = Number(msg.rot) || 0;
+        let x = Number(msg.x), z = Number(msg.z);
         if (!Number.isFinite(x) || !Number.isFinite(z)) throw new Error("Bad position.");
-        const y = Number.isFinite(Number(msg.y)) ? Math.max(0, Number(msg.y)) : undefined;
-        const its = await foundry(F.enemyMove, { sceneId: syncSceneId, id: String(msg.id || ""), x, z, rot, y });
+        let y = Number.isFinite(Number(msg.y)) ? Math.max(0, Number(msg.y)) : undefined;
+        const home = [...states.values()].find((sc) => sc.beings.has(id));
+        const b = home?.beings.get(id);
+        if (msg.turn && b?.walk) ({ x, z, y } = behave.where(b)); // only turned: it stays where it is seen
+        const its = await foundry(F.enemyMove, { sceneId: syncSceneId, id, x, z, rot, y });
+        // It stays there, and the area it wanders in goes along.
+        const own = b && (msg.turn ? behave.held(home, id) && null : behave.moved(home, id, { x, z, y: y ?? b.at.y }));
+        if (own) await foundry(F.behaveSet, { sceneId: syncSceneId, list: [{ id, behave: JSON.stringify(own) }] });
         stateNow(its).movedFrom.delete(String(msg.id || "")); // the GM's own place for it counts now
         await broadcastPositions();
         // Triggers run only in the scene the players are on.
@@ -3341,6 +3368,39 @@ async function handle(from, msg) {
         reachCheckpoint(s, checkpointAt(sc, x, z, y));
         zoneUpdate(sc, playerKey(key), x, z, whoOf(key, s));
         await broadcastPositions();
+        break;
+      }
+      case "behave-set": {
+        // What the picked creatures do by themselves: the changed settings (behave.js clean).
+        requireDm(from);
+        const sc = await stateOf(sceneOf(msg));
+        await shownEnemies(sc.name);
+        const change = msg.change && typeof msg.change === "object" ? msg.change : {};
+        const list = (Array.isArray(msg.ids) ? msg.ids : []).map((id) => sc.beings.get(String(id))).filter(Boolean);
+        for (const b of list) {
+          const at = behave.where(b);
+          // It wanders around where it stands when that is chosen.
+          b.own = Behave.clean(change.move === "wander" && b.own?.move !== "wander" ? { ...change, centre: [at.x, at.z, at.y] } : change, b.own);
+          // A route starts where each of them stood when it was drawn.
+          const start = msg.starts?.[b.id];
+          if (Array.isArray(change.points) && Array.isArray(start) && start.every(Number.isFinite)) b.own.points = [start, ...b.own.points.slice(1)];
+          b.text = JSON.stringify(b.own);
+        }
+        await foundry(F.behaveSet, { sceneId: syncSceneId, list: list.map((b) => ({ id: b.id, behave: b.text })) });
+        await behave.changed(sc, list);
+        break;
+      }
+      case "behave-go": {
+        // on: they go on with what they do by themselves; else they stop where they are.
+        requireDm(from);
+        const sc = await stateOf(sceneOf(msg));
+        const list = (Array.isArray(msg.ids) ? msg.ids : []).map((id) => sc.beings.get(String(id))).filter((b) => b && behave.busy(b));
+        if (msg.on) behave.release(sc, list);
+        else {
+          await behave.halt(sc, list);
+          for (const b of list) behave.held(sc, b.id);
+          await broadcastPositions();
+        }
         break;
       }
       case "enemy-delete": {
@@ -3480,7 +3540,7 @@ async function handle(from, msg) {
         send({ to: from, type: "macro-list", macros, example: Mac.EXAMPLE, saved: msg.delete ? "" : m.id, deleted: !!msg.delete, errors });
         break;
       }
-      case "act": { // the GM's Animate menu
+      case "animate": { // the GM's Animate menu ("act" is an ability, above)
         requireDm(from);
         const move = String(msg.act || "");
         if (!/^[a-z]{0,20}$/.test(move)) throw new Error("There is no such animation.");
@@ -3981,6 +4041,9 @@ function shownEnemies(name = shownName()) {
 let namesChanged = false; // a name was shown, hidden or changed, here or in Foundry (broadcastPositions tells)
 async function readPositions(arg) {
   const r = await foundry(F.getPositions, arg);
+  const sc = states.get(arg.sceneTag);
+  if (sc) behave.learn(sc, r.enemies);
+  for (const e of r.enemies) delete e.bh; // what they do by themselves is the GM's business
   if (names.learn(r.enemies, arg.sceneTag)) namesChanged = true;
   return r;
 }
@@ -4078,6 +4141,7 @@ function cutPath(from, path, far) {
 const doorTimers = new Map(); // enemy id -> timers of the doors on its way
 function walkEnemy(sc, id, from, path, speed) {
   (doorTimers.get(id) || []).forEach(clearTimeout); // it goes another way now
+  behave.walks(sc, id, from, path, speed);
   send({ to: "all", type: "enemy-path", scene: sc.name, id, points: path, speed });
   doorTimers.set(id, doorsOn(sc, from, path).filter((o) => !o.d.lock).map((o) => setTimeout(() => {
     const d = sc.doors.get(o.key);
@@ -4221,6 +4285,8 @@ function planOrder(sc, order, positions, notes) {
 async function runEnemyOrders(sc, orders, positions, notes) {
   const plans = orders.map((o) => (o && typeof o === "object" ? planOrder(sc, o, positions, notes) : null)).filter(Boolean);
   const walks = plans.filter((p) => p.path.length);
+  await behave.halt(sc, plans.filter((p) => !p.path.length).map((p) => sc.beings.get(p.id)).filter(Boolean));
+  for (const p of plans) behave.held(sc, p.id); // the GM leads it now
   if (walks.length) {
     const gone = await foundry(F.enemiesMove, {
       sceneId: syncSceneId, list: walks.map((p) => ({ id: p.id, x: p.at[0], z: p.at[1], y: p.at[2], rot: p.rot })),
@@ -4676,7 +4742,9 @@ async function startTurnMode(name, reason, tokenIds, trigger = "") {
     const here = [...sessions.values()].filter((s) => s.scene === name);
     for (const s of here) s.importSnap = null; // no undoing an import mid-fight
     const ask = here.map((s) => s.tokenId).filter((id) => tokenIds.includes(id));
-    const { combatId, roll } = await withDice(F.combatStart, { sceneId: syncSceneId, tokenIds, initiative, ask });
+    await behave.pause(stateNow(name)); // those that move by themselves stop where they are
+    const { combatId, roll } = await withDice(F.combatStart, { sceneId: syncSceneId, tokenIds, initiative, ask })
+      .catch((e) => { stateNow(name).pausing = false; throw e; });
     const turn = { scene: name, trigger, combatId, spots: new Map(), order: [], round: 1, roll, toRoll: [...ask], asking: new Set(),
       out: new Set(here.map((s) => s.tokenId).filter((id) => !ask.includes(id))) };
     holdTurn(turn);
@@ -4805,7 +4873,7 @@ async function resetTriggers(sc) {
   const did = [];
   const count = (n, one, many) => n && did.push(n === 1 ? "1 " + one : n + " " + many);
   sc.logic = { ...sc.logic }; // running scripts notice and stop (runBlock)
-  stopMovers(sc);
+  await stopMovers(sc);
   for (const t of sc.logic.triggers) {
     for (const k of [...usesRunning]) if (k.startsWith(t.id + "|")) usesRunning.delete(k);
   }
@@ -4921,10 +4989,17 @@ async function loadShownLogic() {
   }
 }
 
+// Someone came within (or got beyond) the distance a trigger watches; `that` = of whom or what.
+function distanceTrigger(sc, t, w, that) {
+  const who = w.kind === "player" ? { kind: "player", userId: w.userId, name: w.name } : { kind: "enemy", id: w.id, name: w.name };
+  fireTrigger(sc, t, w.key, who, w.x, w.z, that).catch((e) => console.error(`Trigger '${t.name}' failed: ${e.message}`));
+}
+
 // Someone stands at (x, z). `who` = { kind: "player"|"enemy", userId|id, name }, or
 // null to update silently (joining, being placed, jumping): no trigger fires.
 // Triggers run only in scenes players are on.
 function zoneUpdate(sc, key, x, z, who) {
+  if (!who) behave.forget(sc, key);
   if (!Number.isFinite(x) || !Number.isFinite(z)) return;
   const cell = Math.round(x) + "," + Math.round(z);
   const now = new Set(sc.logic.triggers.filter((t) => t.cells.has(cell)).map((t) => t.id));
@@ -4940,7 +5015,7 @@ function zoneUpdate(sc, key, x, z, who) {
   }
 }
 
-async function fireTrigger(sc, t, key, who, x, z) {
+async function fireTrigger(sc, t, key, who, x, z, that = null) {
   const p = t.program;
   if ((p.who.kind === "scene") !== (who.kind === "scene")) return;
   if (p.who.kind === "player" && who.kind !== "player") return;
@@ -4950,7 +5025,7 @@ async function fireTrigger(sc, t, key, who, x, z) {
     if (!e || e.dead) return; // the dead don't spring traps
     who.name = e.name;
   }
-  if (p.who.name && p.who.name.toLowerCase() !== String(who.name || "").toLowerCase()) return;
+  if (p.who.name && !p.near && p.who.name.toLowerCase() !== String(who.name || "").toLowerCase()) return;
   if (p.once) {
     if (sc.fired.has(t.id)) return;
     sc.fired.add(t.id);
@@ -4966,7 +5041,8 @@ async function fireTrigger(sc, t, key, who, x, z) {
   tellTriggers(sc);
   console.log(`Trigger '${t.name}' fired by ${who.name}.`);
   const at = who.kind === "player" ? sessions.get(who.userId)?.at : null;
-  const ctx = { sc, trigger: t, key, who, x, z, y: at && Number.isFinite(at.y) ? at.y : 0, test: null, stopped: false, logic: sc.logic };
+  const ctx = { sc, trigger: t, key, who, x, z, y: at && Number.isFinite(at.y) ? at.y : 0, test: null, stopped: false, logic: sc.logic,
+    that: that || (who.kind === "scene" ? null : { ...who, key }) };
   await runBlock(p.body, ctx);
 }
 
@@ -4999,6 +5075,11 @@ async function checkCondition(c, ctx) {
     case "open": r = doorsNamed(ctx.sc, c.door).some(({ key }) => ctx.sc.doorOpen.has(key)); break;
     case "locked": r = doorsNamed(ctx.sc, c.door).some(({ d }) => d.lock); break;
     case "weather": r = weatherInfo(ctx.sc).kind === c.weather; break;
+    case "near": {
+      r = behave.check(ctx.sc, c, ctx.key, ctx.that);
+      if (r === null) return false; // nobody to measure: neither within nor beyond
+      break;
+    }
     case "inside":
     case "outside": {
       const inside = await placeOf(ctx);
@@ -5148,9 +5229,11 @@ async function runAction(a, ctx) {
       // As with TURNS: "Goblin" is every one of them, "Goblin 2" only that one.
       const name = (a.name || "").toLowerCase();
       const is = (n) => [n.toLowerCase(), n.toLowerCase().replace(/ \d+$/, "")].includes(name);
-      const list = !a.name ? [who.kind === "player" ? { userId: who.userId } : { id: who.id }].filter((w) => w.userId || w.id)
+      const that = a.that && ctx.that;
+      const list = !a.name || a.that ? [that ? { userId: that.userId, id: that.id } : who.kind === "player" ? { userId: who.userId } : { id: who.id }].filter((w) => w.userId || w.id)
         : [...sessions].filter(([, s]) => s.scene === sc.name && is(String(s.character.name))).map(([userId]) => ({ userId }))
           .concat((await shownEnemies(sc.name)).filter((e) => is(String(e.name))).map((e) => ({ id: e.id })));
+      for (const w of list) delete w[w.userId ? "id" : "userId"];
       if (!list.length) throw new Error(a.name ? `nobody here is called "${a.name}".` : 'nobody set this off: write a name, ACT "Name" talk.');
       act(sc, list, a.act, a.seconds, a.keep);
       break;
@@ -5228,11 +5311,21 @@ async function runAction(a, ctx) {
       break;
     case "move":
     case "patrol":
-      await startMover(sc, a);
+    case "wander":
+    case "flee":
+    case "halt": {
+      // An object with that name, else creatures.
+      const that = a.that ? ctx.that : null;
+      const o = objectNamed(sc, that ? (that.kind === "object" ? that.name : "") : a.name);
+      if (o && ["wander", "flee"].includes(a.op)) throw new Error("only creatures wander and flee.");
+      if (o) return a.op === "halt" ? haltObject(sc, o) : startMover(sc, a, o);
+      await shownEnemies(sc.name); // (one that was placed just now)
+      const list = that ? [sc.beings.get(that.id)].filter(Boolean) : behave.find(sc, a.name);
+      if (!list.length) throw new Error(a.that ? "THAT is no creature or object here." : `nothing named "${a.name}" to move (name an object with the Object tool, or use an enemy's name).`);
+      if (a.op === "halt") await behave.stop(sc, list);
+      else behave.command(sc, list, a);
       break;
-    case "halt":
-      sc.movers.delete(a.name.toLowerCase());
-      break;
+    }
     case "stop":
       ctx.stopped = true;
       break;
@@ -5266,82 +5359,60 @@ function askClient(sc, question, wait, first = "") {
   });
 }
 
-async function askRoute(sc, id, x, z) {
-  const msg = await askClient(sc, { type: "route-get", id, x, z }, ROUTE_WAIT);
-  if (msg && msg.dead) return { dead: true };
-  const from = msg && cleanPath([msg.start])[0];
-  return from ? { from, path: cleanPath(msg.points) } : null;
+// The ways creatures need (behave.js): [{ id, start, points }] as the client sees them.
+async function askRoutes(sc, list) {
+  const msg = await askClient(sc, { type: "route-get", list }, ROUTE_WAIT);
+  return (Array.isArray(msg?.list) ? msg.list : []).map((r) => ({ id: String(r?.id), dead: !!r?.dead, unseen: !!r?.unseen, start: cleanPath([r?.start])[0], points: cleanPath(r?.points) }));
 }
 
 function stopMovers(sc) {
   sc.moverGen++;
   sc.movers.clear();
+  return behave.reset(sc);
 }
 
 function propMoveList(sc) {
   return [...sc.propPos].map(([, v]) => v);
 }
 
-async function findMovable(sc, name) {
-  const low = name.toLowerCase();
-  const p = sc.props.find((o) => typeof o[9] === "string" && o[9].toLowerCase() === low);
-  if (p) {
-    const at = sc.propPos.get(low);
-    return { kind: "prop", name: p[9], x: at ? at[1] : p[1], z: at ? at[2] : p[2], rot: at ? at[3] : p[3] };
-  }
-  const e = (await shownEnemies(sc.name)).find((en) => !en.dead && String(en.name).toLowerCase() === low);
-  if (e) return { kind: "enemy", id: e.id, name: e.name, x: e.x, z: e.z, y: e.y, rot: e.rot || 0 };
-  return null;
+// An object of the scene by its name: where it is now, on its way too.
+function objectNamed(sc, name) {
+  const low = String(name || "").toLowerCase();
+  const p = low && sc.props.find((o) => typeof o[9] === "string" && o[9].toLowerCase() === low);
+  if (!p) return null;
+  const at = sc.propPos.get(low), g = sc.glides.get(low);
+  const t = g && at ? Math.min(1, (Date.now() - g.began) / g.dur) : 1;
+  const [x, z] = !at ? [p[1], p[2]] : g ? [g.from[0] + (at[1] - g.from[0]) * t, g.from[1] + (at[2] - g.from[1]) * t] : [at[1], at[2]];
+  return { kind: "object", key: "o:" + low, low, name: p[9], x, z, y: Number(p[8]) || 0, rot: at ? at[3] : p[3] };
 }
 
-async function startMover(sc, a) {
-  const target = await findMovable(sc, a.name);
-  if (!target) throw new Error(`nothing named "${a.name}" to move (name an object with the Object tool, or use an enemy's name).`);
-  if (target.kind === "enemy") noteSpot(sc, target);
-  const key = a.name.toLowerCase();
+function glide(sc, o, x, z, rot, dur) {
+  sc.glides.set(o.low, { from: [o.x, o.z], began: Date.now(), dur: dur * 1000 });
+  sc.propPos.set(o.low, [o.name, x, z, rot]);
+  send({ to: "all", type: "prop-move", scene: sc.name, name: o.name, x, z, rot, dur: Math.round(dur * 100) / 100 });
+}
+
+function haltObject(sc, o) {
+  if (!sc.movers.delete(o.low)) return;
+  glide(sc, o, Math.round(o.x * 100) / 100, Math.round(o.z * 100) / 100, o.rot, 0.1);
+}
+
+// MOVE and PATROL of an object: it glides. (Creatures: behave.js.)
+function startMover(sc, a, o) {
   const me = {};
-  sc.movers.set(key, me);
+  sc.movers.set(o.low, me);
   const gen = sc.moverGen;
-  const alive = () => sc.movers.get(key) === me && gen === sc.moverGen;
+  const alive = () => sc.movers.get(o.low) === me && gen === sc.moverGen;
   const sleep = (sec) => new Promise((r) => setTimeout(r, Math.max(0, sec) * 1000));
   (async () => {
-    let x = target.x, z = target.z, i = 0, dir = 1;
+    let i = 0, dir = 1;
     const pts = a.points;
     while (alive()) {
+      const now = objectNamed(sc, o.name);
+      if (!now) break; // removed meanwhile
       const [tx, tz] = pts[i];
-      let dur = Math.max(0.1, Math.hypot(tx - x, tz - z) / a.speed);
-      const rot = Math.round(Math.atan2(-(tx - x), -(tz - z)) * 100) / 100;
-      if (target.kind === "prop") {
-        sc.propPos.set(key, [target.name, tx, tz, rot]);
-        send({ to: "all", type: "prop-move", scene: sc.name, name: target.name, x: tx, z: tz, rot, dur: Math.round(dur * 100) / 100 });
-      } else {
-        const way = a.straight ? null : await askRoute(sc, target.id, tx, tz);
-        if (!alive() || (way && way.dead)) break; // the dead walk nowhere
-        if (!way && !a.straight) { // nobody there, or they left before they answered
-          await sleep(1);
-          if (!(await findMovable(sc, a.name))) break; // removed meanwhile
-          continue;
-        }
-        if (way) {
-          const locked = doorsOn(sc, way.from, way.path).find((o) => o.d.lock);
-          if (locked) way.path = way.path.slice(0, locked.i);
-          let [px, pz] = way.from, far = 0, face = rot;
-          for (const [qx, qz] of way.path) {
-            far += Math.hypot(qx - px, qz - pz);
-            face = Math.round(Math.atan2(-(qx - px), -(qz - pz)) * 100) / 100;
-            px = qx; pz = qz;
-          }
-          dur = Math.max(0.5, far / a.speed);
-          if (way.path.length) {
-            await foundry(F.enemyMove, { sceneId: syncSceneId, id: target.id, x: px, z: pz, rot: face, y: way.path[way.path.length - 1][2] });
-            walkEnemy(sc, target.id, way.from, way.path, a.speed);
-          }
-        } else {
-          await foundry(F.enemyMove, { sceneId: syncSceneId, id: target.id, x: tx, z: tz, rot });
-          send({ to: "all", type: "enemy-path", scene: sc.name, id: target.id, points: [[tx, tz]], speed: a.speed });
-        }
-      }
-      x = tx; z = tz;
+      const dur = Math.max(0.1, Math.hypot(tx - now.x, tz - now.z) / a.speed);
+      glide(sc, now, tx, tz, Math.round(Math.atan2(-(tx - now.x), -(tz - now.z)) * 100) / 100, dur);
       await sleep(dur);
       if (a.op === "move" || !alive()) break;
       if (a.wait) await sleep(a.wait);
@@ -5350,8 +5421,76 @@ async function startMover(sc, a) {
         i += dir;
       } else i = (i + 1) % pts.length;
     }
-    if (sc.movers.get(key) === me) sc.movers.delete(key);
-  })().catch((e) => console.warn(`Moving "${a.name}" stopped: ${e.message}`));
+    if (sc.movers.get(o.low) === me) sc.movers.delete(o.low);
+  })().catch((e) => console.warn(`Moving "${o.name}" stopped: ${e.message}`));
+}
+
+// ---------- Creatures that move by themselves (behave.js) ----------
+let writing = Promise.resolve(), toWrite = [];
+// Tokens to be moved are written together, one write after the other. Returns the ids that are gone.
+function writeTokens(list) {
+  toWrite.push(...list);
+  const run = writing.then(async () => {
+    const now = toWrite;
+    toWrite = [];
+    return now.length ? foundry(F.enemiesMove, { sceneId: syncSceneId, list: now }) : [];
+  });
+  // (whoever comes while a write waits is in it, and has to hear what it found)
+  const mine = run.then((gone) => (lastGone = lastGone.concat(gone).slice(-500)));
+  writing = mine.catch(() => {});
+  return mine;
+}
+let lastGone = [];
+
+const behave = Behave({
+  isLive,
+  inFight: (name) => !!turnIn(name),
+  playedAt: (b) => {
+    for (const p of possessed.values()) if (p.enemy && p.tokenId === b.id) return p.at || b.at;
+    return null;
+  },
+  people: (sc) => [...sessions].filter(([key, s]) => s.scene === sc.name && !s.bodyElsewhere && downNow.get(key) !== "dead" && (s.at || s.position))
+    .map(([key, s]) => ({ key: playerKey(key), userId: key, name: s.character.name, y: 0, ...(s.at || s.position) })),
+  places: (sc) => sc.props.filter((o) => typeof o[9] === "string" && o[9]).map((o) => objectNamed(sc, o[9]))
+    .concat([...sc.logic.checkpoints].map(([low, c]) => ({ kind: "place", key: "c:" + low, name: c.name, x: c.x, z: c.z, y: c.y || 0 }))),
+  askRoutes,
+  write: writeTokens,
+  walk: walkEnemy,
+  lockedAt: (sc, from, path) => doorsOn(sc, from, path).find((o) => o.d.lock)?.i ?? -1,
+  zone: (sc, b, x, z) => zoneUpdate(sc, enemyKey(b.id), x, z, { kind: "enemy", id: b.id, name: b.name }),
+  near: distanceTrigger,
+  noteSpot,
+  tell: tellBehave,
+});
+let downNow = new Map(); // character key -> "dead", "out" ... (refreshFallen)
+
+setInterval(() => {
+  for (const sc of states.values()) if (sc.beings.size || sc.near.size || sessions.size) behave.tick(sc);
+}, 200);
+
+// Stops a creature where it is seen, before somebody takes it over.
+async function stayHere(tokenId) {
+  for (const sc of states.values()) if (sc.beings.has(tokenId)) await behave.halt(sc, [sc.beings.get(tokenId)]);
+}
+
+// Tells the GMs who look at the scene what its creatures do by themselves: only what changed since the last time.
+const behaveTold = new Map(); // GM -> { scene, ids: Map of creature id -> text }
+function tellBehave(sc, to = "") {
+  for (const [gm, d] of dms) {
+    if (d.view !== sc.name || (to && gm !== to)) continue;
+    let told = behaveTold.get(gm);
+    const first = to || !told || told.scene !== sc.name;
+    if (first) behaveTold.set(gm, (told = { scene: sc.name, ids: new Map() }));
+    const list = [];
+    for (const b of sc.beings.values()) {
+      const o = behave.state(b), text = JSON.stringify(o);
+      if (told.ids.get(b.id) === text || (!told.ids.has(b.id) && !o.own && !o.doing)) continue;
+      told.ids.set(b.id, text);
+      list.push(o);
+    }
+    if (!list.length && !first) continue;
+    Bodies.parts(list, MAX_MESSAGE).forEach((part, i) => send({ to: gm, type: "behaviours", scene: sc.name, first: !!first && i === 0, list: part }));
+  }
 }
 
 // ---------- Import folder (for maps written by people or AI, see LLM.md) ----------

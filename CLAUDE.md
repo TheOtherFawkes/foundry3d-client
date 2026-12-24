@@ -448,7 +448,7 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - `BODY` 0.22: a little under a player's 0.25, or caves fall apart at narrow places. No caps: `path_search_max_polygons` 0.
 - Ways are points `[x, z, height]`. `enemy-orders {orders:[{id, from, path, attack?, light?}]}`; the bot (`runEnemyOrders`) cuts them at the exact turn distance, opens shut doors as a creature gets to them (`walkEnemy`), stops at locked ones, and moves all tokens in one write (`F.enemiesMove`). `enemy-path {id, points, speed}`.
 - No way: the creature goes as far as it can, a red ring says why (`_mark_stop`).
-- MOVE and PATROL: only the clients know the walls, so the bot asks one that shows the scene: `route-get {req, id, x, z}` -> `route {req, start, points}` or `{req, dead}`. While nobody shows the scene, creatures wait. `STRAIGHT` = through everything.
+- MOVE and PATROL: see "Creatures that move by themselves". `STRAIGHT` = through everything.
 - `door-states` has `locks` (what scripts changed); `scene_view.door_locks`.
 - Also fixed: walls around a stair well no longer block the top of the stairs (`_open_at_stairs`), for players too.
 - Known: a big tree's blocking box is as wide as its crown and can block a house door.
@@ -569,6 +569,23 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - "You are": HUD piece `you`, top right; goes below the turn order or the downloads if they need its place, unless the player moved it.
 - Check: `node tools/check_creation.js`: the whole bot with a stand-in for Foundry, and the real game with mouse clicks (`SHOTS=<folder>` for pictures).
 
+### Alt and Ctrl+wheel while placing (owner report, built 2026-12-23, awaiting the owner's test)
+
+- **Alt + click** never reached the game: Cinnamon (the owner's desktop), like other Linux desktops, keeps it for moving windows. While Alt is held in Scene mode on X11 the mouse mode is CONFINED (`dm_mode.gd holds_mouse`, set in `main.gd _update_mouse_capture`), and the desktop leaves the clicks to the game. It starts after 0.2 s, so that Alt+Tab goes on working. On Wayland desktops a program can't do this; there the key has to be changed in Settings.
+- **R, Ctrl + wheel, Shift + wheel with something in hand** (object, effect, sticker, building) change only that, never what is under the mouse or picked. Placed things are turned with Select. A new placing tool has to do the same.
+- Alt also works for buildings from the Generator (off the half-square grid), and Alt + click in Surfaces paints the whole wall, as its help always said.
+- Check: `tests/place_check.tscn`; `--real` under a window manager sends the clicks through the X server (see its header).
+
+### Creatures that move by themselves, distances in triggers (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "add distance trackers in to the triggers logic, and wander would be very helpful"; also fleeing, and patrol routes clicked on the map. Distances are straight lines, never counted along squares.
+- `rules-bot/behave.js` decides everything, one tick 5 times a second per scene (`tick`): what each creature does (`think`), and `WHEN .. WITHIN / BEYOND` (`watch`). Own behaviour = JSON in the token flag `foundry3d.behave` (`clean`); a script's order (`command`) goes before it and is gone with Reset triggers or the scene shown anew.
+- Whatever puts a creature elsewhere has to call `behave.put` (`creatureJumped` does), whatever takes it over `stayHere`. The GM's drag, turn or order = it is held until Go on, except in a fight.
+- Only clients know the walls: `route-get {req, list:[{id, to | wander.. | flee..}]}` -> `route {req, list:[{id, start, points, dead?, unseen?}]}`, up to 10 creatures per question, answered by `client/roam.gd`. All tokens are written together (`writeTokens`). Foundry has the place a creature walks to; where it is seen now is `behave.where`.
+- They set off painted zones too (`WHEN enemy ENTERS`); script patrols didn't before.
+- Client: `dm_behave.gd` (Selection, Play mode). Messages: GM `behave-set {ids, change, starts?, scene}`, `behave-go {ids, on, scene}`; bot, only to GMs, `behaviours {scene, first, list:[{id, own, doing, script}]}`.
+- Check: `node tools/check_behave.js`; 150 wandering ones: +1 ms a picture, 5 writes a second.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):
@@ -669,7 +686,7 @@ Build order (set 2026-12-12; one step per build):
 
 - The core only measures: 3D distance in squares and `scene_view.blocks_line` (walls, shut doors, and floors between storeys, on a line 0.9 above both feet; windows and lower walls don't block). It is sent as `light {a, b, los, dist}` with every attack and ability, one per target.
 - The module decides (`range`, `attack`, `use` in `systems/morkborg/rules.js`; numbers and words in `data/ranges.json`: melee 1 square in a straight line, middle to middle, to a tenth; ranged 30, scrolls and feats no limit, `byName`, item flag `foundry3d.range`). A refused attack isn't used up. The client never refuses by itself.
-- `client/reach.gd`: ring and wording, for player and GM. Player: ring of the equipped weapon on the ground; under the crosshair the distance to whoever is aimed at (else the target) and whether the weapon reaches. GM: ring of the selected creature or the picked ability, distance at the mouse while aiming.
+- `client/reach.gd`: wording and ring. Player: under the crosshair the distance to whoever is aimed at (else the target) and whether the weapon reaches; **no ring** (the owner took it for a world border, "extremely annoying"). GM: only while aiming an ability, its ring and the distance at the mouse.
 - GM right-click attack: creatures that reach the player from where they stand attack from there, the others walk; one that shoots stops where it first can. One stopped on the way doesn't attack. Message `enemy-ranges {ids}` -> `enemy-ranges {list:[{id, range}]}`.
 
 ### Rolling for players, initiative prompts, who is in the fight (owner ask, built 2026-12-22, awaiting the owner's test)
@@ -858,9 +875,10 @@ Build order (set 2026-12-12; one step per build):
 - `client/look_kind.gd` = 3D model / Flat picture / Object, one control for the character editor, the Creature tool and New creature. A new kind of look is an entry there. "Body" is only the name of a part now; the tab is Size & shape.
 - Look key `obj`: `asset:...`, a built-in object's kind, or `model:<id>` (a 3D file used as it is). With `turn`, `tip`, `lift`, `walk` (GAITS), `whole` (never its own animations). `client/object_figure.gd` builds it; how a kind was made to fit is kept in `user://creature_fits.json` and used for the next one (`look_for`). It has a box (`avatar.gd body_box`) instead of a body: clicks, outlines and portraits use that.
 - `client/whole_moves.gd`: a move is an entry in MOVES (curves over time) and its name in ACTS in `triggers.js`. `avatar.gd play_action(id)` plays the model's own animation if it has one (`clips`, `words`), else moves the whole body (`pivot`). `keep_action` = until told otherwise.
-- Messages: GM `act {scene, who:[{userId} or {id}], act, keep}` ("" = stop); bot `act {.., s}` to all, kept ones as `ac` in `positions`. Scripts `ACT` (`parseAct`), also in macros for one's own character.
+- Messages: GM `animate {scene, who:[{userId} or {id}], act, keep}` ("" = stop); bot `act {.., s}` to all, kept ones as `ac` in `positions`. Scripts `ACT` (`parseAct`), also in macros for one's own character.
 - Imported models may be 256 MB instead of 8, like other uploads.
-- Check: `godot --headless --path client res://tests/moves_check.tscn`.
+- Never name a new message to the bot like an existing one: its switch quietly takes the first (Animate was `act` too, and every use ended in "That character isn't in this scene").
+- Checks: `godot --headless --path client res://tests/moves_check.tscn`, and `node tools/check_animate.js` (every way to start a move, on the GM's and players' screens).
 
 ### Own pictures for flat characters (owner ask, built 2026-12-23, awaiting the owner's test)
 
@@ -927,3 +945,16 @@ Build order (set 2026-12-12; one step per build):
 - Snapshots are compared as they are (`_same_state`), no longer as text; that also halved the pause after every edit and once a second.
 - Objects on the ground now get their height while loading, before what is attached to them is put in its place: attached things used to rise with every load where the ground isn't at 0.
 - Check: `tests/undo_check.tscn` (`xvfb-run`): every kind of edit, long mixed chains, and what players get.
+
+### Skies, draw distance, landscape on the horizon (owner ask, built 2026-12-23, awaiting the owner's test)
+
+- **Owner's words:** "now that we have an infinite plane we need to build in paralax distance images. Trees, mountains, clouds, etc. These should be as simple as possible and obscured by the draw distance". Players only: the GM's view never fades.
+- `client/scene_sky.gd` (`view.fx.sky`): the sky, the veil (one sphere around the camera that lays sky and landscape over what is far, by the depth picture) and the landscape (four strips on rings around the spawn point, so near ones shift more). At low graphics quality things only fade into the colour of the horizon.
+- Skies are pictures (Library category "sky", CC0 panoramas from Poly Haven, or the host's own). Ambient light, sun and fade colour are read from the picture: no numbers per sky. With an hour, night and dusk pictures fade in and out around it: that is where a world clock can go in.
+- Draw distance = Godot's own fog in depth mode (`scene_fog.gd _set_haze`), together with the scene's fog if it has some; `haze()` is what other shaders ask. A new shader that draws far things without Godot's fog has to use it. The camera's far plane follows (`far_plane`).
+- Scene JSON `distance` {on, d, trees, hills, mountains, clouds, size}; props index 18 = always visible (its materials are drawn after the veil). No `distance` = an older scene: `sky_of` gives it the open sky if it says dark but has open land and no lighting of its own.
+- New scenes and towns start with the open sky, dungeons and caves from the Generator with none, unless the GM chose another sky.
+- Its shaders count in screen colours: give them colours as `source_color`, never linear numbers.
+- `rules-bot/library.js`: sky and landscape pictures aren't shrunk for players, and file names may have spaces (they were refused).
+- World window: each change of sky, hour and distance is one undo step (`dm._inspect_edit`).
+- Checks: `node tools/check_sky.js` (every control, on the GM's and on a bare player's screen: `startGame(.., true)` = a game without the asset library) and `godot --headless --path client res://tests/sky_check.tscn`; both take pictures with `SHOTS=<folder>`.

@@ -164,6 +164,17 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 - The game plays .ogg (Vorbis), .mp3 and .wav. Foundry's other formats (flac, m4a, aac, opus, webm, midi) stay silent in the game and are marked in the list: convert them.
 - A GM who also has Foundry open in a browser hears everything twice; turn the volume down there.
 
+## Sky, draw distance and horizon
+
+- **World window, Scene mode:** Sky (ten skies, your own pictures, or Dark for indoors), "Follow the time of day" with the hour, Draw distance, and what stands on the horizon: Trees, Hills, Mountains, Clouds and their height.
+- **Draw distance** is for players: things begin to fade a little before the middle and are gone at that many metres. The GM's view never fades. Any number can be typed.
+- **The horizon** is pictures far away. They shift a little as one walks and can't be reached. They don't show with the Dark sky.
+- **One object from far away** (a tower, a volcano): pick it and tick Always visible in Selection.
+- **Own sky:** Library > From my computer, then pick it in the Sky list ("My picture: ..."). A panorama twice as wide as high looks right; other pictures are stretched.
+- A new scene has the open sky; a dungeon or cave from the Generator has none until you pick one.
+- Fog in the scene hides the sky and the horizon as well, the thicker the more.
+- Far things look like flat shapes in the colour of the horizon instead of dissolving into the sky: that is graphics quality Low.
+
 ## Rain and snow
 
 - **World window, Scene mode:** Weather (Clear, Rain, Snow) with strength, wind and wind direction. It is saved with the scene.
@@ -177,6 +188,15 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 ## Triggers
 
 A trigger is a zone the DM places in the scene. When a specific entity, or one of a chosen selection of entities, enters the zone, an automated event fires: a sound, the start of turn-based mode, or another action. Triggers live in the 3D scene, not in Foundry.
+
+**Distances:** `WHEN player WITHIN 3 OF "Goblin"` goes off when a player comes within 3 squares of the goblin, `WHEN player BEYOND 10 OF "Goblin"` when they get farther away than that. It is measured in a straight line from middle to middle, to where both are at that moment, and needs no painted zone. The name can be a creature, a character, an object with a name or a checkpoint. `IF WITHIN 5 OF "Goblin"` asks in the middle of a script. If several creatures are called "Goblin 1", "Goblin 2" and so on, "Goblin" means each of them and "Goblin 2" only that one. `THAT` instead of a name means the one it was measured to: `FLEE THAT`.
+
+## Creatures that move by themselves
+
+- **On the creature:** Play mode, pick it (or several), Selection > **By itself**: Stays, Wanders (how far around, speed, pause) or Patrols a route. **Draw route...**, then click the points on the map; right click takes the last one back, Enter finishes. **Runs away** goes with each of them: from players, from anyone, or from one name, when they are nearer than the distance you type. It is saved on the creature, and Duplicate copies it.
+- **In a script:** `WANDER "Rat" WITHIN 6`, `FLEE "Deer" FROM players WITHIN 8 SPEED 4`, `PATROL "Guard" 0 0, 8 0 PINGPONG`, `HALT "Guard"`. With `WHEN scene STARTS` it begins when the scene is shown. A script's order goes before the creature's own setting until Reset triggers, or until the scene is shown anew.
+- **When they stop:** in a fight, while somebody plays them, and when dead; they go on by themselves afterwards. When you drag, turn or send a creature it stays there until you press **Go on**. Dragging takes the area it wanders in along.
+- They walk only while somebody (the GM or a player) has the scene open, and stop at locked doors. Painted trigger zones notice them (`WHEN enemy ENTERS`).
 
 `ACT "Name" talk FOR 6` makes a character or creature talk (or wave, bow, dance, sleep ... `KEEP` = until `ACT "Name" STOP`).
 
@@ -214,6 +234,7 @@ A `ONCE` trigger that has gone off stays used up, even when the same scene is sh
 - **Mask:** in the Floor, Surfaces and Smooth edges tools. "Only chosen textures" changes nothing but those; "Never chosen textures" protects them. Choose any number with "Pick on the map" (Esc ends picking) or "Add from the list...". The mask is shared by the three tools, stays until you turn it off, and is saved with the scene; undo takes back a change of it. With soft edges, a protected texture stays whole: the blend lies only on the other side of the edge. One exception: a village wall's own look, when it is the protected one, keeps a sharp edge.
 - **Terrain:** works everywhere. Raise / lower: hold left or right. Level: press where the height is right and drag. Equalize smooths bumps. Lower to level and Raise to level bring an area to its lowest or highest point, as a box or with the brush.
 - What new walls and floors come with is set with the tools that make them (New walls, New floors), new objects with the Objects tool (Texture).
+- Placing an object: R turns the one in hand 90°, Ctrl+wheel 15°, Shift+wheel resizes it; what is already in the scene stays as it is (use Select to change that). Hold Alt to place it off the grid.
 - Furniture is built from simple low-poly shapes with a texture on each face (a table is about five boxes). Foliage and small clutter use crossed flat images.
 
 ### Stickers

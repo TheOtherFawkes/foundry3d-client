@@ -53,7 +53,7 @@ class Actor extends Doc {
   addItem(i) { this.items.push(new Doc({ id: newId("item"), type: "misc", system: {}, _stats: { createdTime: Date.now() }, ...i })); this.items.at(-1).getRollData = () => ({}); }
   testUserPermission(u, level) { return (this.ownership[u.id] ?? this.ownership.default) >= { OWNER: 3 }[level]; }
   toObject() { const { id, name, type, img, system, flags, ownership, items } = this; return clone({ _id: id, name, type, img, system, flags, ownership, items: items.map((i) => ({ ...i, getRollData: null })) }); }
-  async getTokenDocument(d) { return { toObject: () => ({ name: this.name, actorId: this.id, width: 1, elevation: 0, flags: {}, ...d }) }; }
+  async getTokenDocument(d) { return { updateSource() {}, toObject: () => ({ name: this.name, actorId: this.id, width: 1, elevation: 0, flags: {}, ...d }) }; }
   async delete() { game.actors.drop(this); }
   static async create(d) {
     const a = new Actor({ id: newId("actor"), _stats: { createdTime: Date.now() }, ...d });
@@ -138,7 +138,20 @@ function startBot(more = "", page = {}) {
 // ---------- The game ----------
 const bin = path.join(root, "Godot");
 const godot = process.env.GODOT || path.join(bin, fs.readdirSync(bin).filter((f) => /^Godot_v.*(linux\.x86_64|win64\.exe)$/.test(f)).pop());
-function startGame(userId, bot) {
+// A player's build: the game without the asset library, which then has to come from Foundry.
+function bareClient() {
+  const to = path.join(tmp, "bare");
+  if (fs.existsSync(to)) return to;
+  fs.mkdirSync(to);
+  for (const e of fs.readdirSync(path.join(root, "client"), { withFileTypes: true })) {
+    if (e.name === "assets" || e.name === "assets-external") continue;
+    const from = path.join(root, "client", e.name);
+    if (e.isDirectory()) fs.symlinkSync(from, path.join(to, e.name), "junction");
+    else fs.copyFileSync(from, path.join(to, e.name));
+  }
+  return to;
+}
+function startGame(userId, bot, bare = false) {
   return new Promise((ready) => {
     const answers = new Map();
     const g = { sent: [], n: 0 };
@@ -163,7 +176,7 @@ function startGame(userId, bot) {
     }).listen(0, "127.0.0.1", () => {
       const home = path.join(tmp, "game-" + userId + ids++);
       fs.mkdirSync(home);
-      const p = spawn(godot, [...(shots ? ["--rendering-method", "gl_compatibility"] : ["--headless"]), "--path", path.join(root, "client"), "res://tests/creation_check.tscn", "--",
+      const p = spawn(godot, [...(shots ? ["--rendering-method", "gl_compatibility"] : ["--headless"]), "--path", bare ? bareClient() : path.join(root, "client"), "res://tests/creation_check.tscn", "--",
         "--port=" + line.address().port, "--user=" + userId, "--url=http://127.0.0.1:" + server.address().port],
       { env: { ...process.env, XDG_DATA_HOME: home, XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home, APPDATA: home } });
       const errors = (b) => { const t = String(b); if (process.env.LOG) process.stderr.write(t); if (/SCRIPT ERROR/.test(t)) check(false, userId + ": " + t.trim().slice(0, 600)); };
