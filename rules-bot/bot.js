@@ -15,6 +15,7 @@ const Journal = require("./journal.js");
 const Trade = require("./trade.js");
 const Clock = require("./clock.js");
 const Looks = require("./looks.js");
+const Status = require("./status.js");
 const T = require("./triggers.js");
 const Behave = require("./behave.js");
 const Travel = require("./travel.js");
@@ -1269,18 +1270,20 @@ function cleanScene(scene) {
       const far = o[18] ? 1 : 0; // always visible: the players' draw distance doesn't hide it
       const fog = far && num(o[19]) ? Math.min(1, Math.max(0, Math.round(o[19] * 1000) / 1000)) : 0; // ... and how much fog lies on it, near or far
       const soft = num(o[20]) && o[20] > 0 ? Math.round(o[20] * 1000) / 1000 : 0; // how wide the ground fades up on it (client soft_joins.gd)
-      const link = uid > 0 || mnt !== "" || tall !== 1 || far === 1 || soft > 0;
+      const sit = [-1, 1, 2].includes(o[21]) ? o[21] : 0; // on uneven ground: 1 level, 2 tilted; -1 = put on the ground when loaded (client footing.gd)
+      const link = uid > 0 || mnt !== "" || tall !== 1 || far === 1 || soft > 0 || sit !== 0;
       if (oy !== 0 || name || blk >= 0 || hh || tilt || link) out.push(oy);
       if (name || blk >= 0 || hh || tilt || link) out.push(name); // a name scripts use (MOVE, PATROL) and lights/sounds attach to
       if (blk >= 0 || hh || tilt || link) out.push(blk);
       if (hh || tilt || link) out.push(hh);
       if (tilt || link) out.push(tx, tz);
       if (link) out.push(uid, par);
-      if (mnt || tall !== 1 || far || soft) out.push(mnt);
-      if (tall !== 1 || far || soft) out.push(tall);
-      if (far || soft) out.push(far);
-      if (fog || soft) out.push(fog);
-      if (soft) out.push(soft);
+      if (mnt || tall !== 1 || far || soft || sit) out.push(mnt);
+      if (tall !== 1 || far || soft || sit) out.push(tall);
+      if (far || soft || sit) out.push(far);
+      if (fog || soft || sit) out.push(fog);
+      if (soft || sit) out.push(soft);
+      if (sit) out.push(sit);
       return out;
     });
   // Shape rooms (step 7): polygons drawn in order; they merge in the clients.
@@ -4523,6 +4526,26 @@ async function handle(from, msg) {
         }
         break;
       }
+      case "status-list": {
+        // Foundry's status effects, for the GM's window (client/status_window.gd).
+        requireDm(from);
+        const list = await foundry(Status.list, { who: statusRefs(msg.who) });
+        await gameIcons(list.map((e) => ({ img: e.img })));
+        gameIcons(list);
+        const parts = Bodies.parts(list, MAX_MESSAGE);
+        (parts.length ? parts : [[]]).forEach((part, i, all) => send({ to: from, type: "status-list", list: part, first: i === 0, last: i === all.length - 1 }));
+        break;
+      }
+      case "status-set": {
+        requireDm(from);
+        const who = statusRefs(msg.who);
+        const id = String(msg.id || ""), name = String(msg.name || "");
+        if (!who.length || !(id || (name && msg.on === false))) break;
+        const failed = await foundry(Status.set, { who, id, name, on: msg.on === true });
+        await broadcastPositions();
+        if (failed.length) throw new Error(`Foundry didn't ${msg.on === true ? "put that effect on" : "take that effect off"}: ${failed.join(", ")}.`);
+        break;
+      }
       case "stats-close": {
         statViews.delete(from);
         break;
@@ -4589,7 +4612,7 @@ const fights = new Map(); // scene name -> { scene, combatId, turnId, round, cur
 // asking: the open initiative rolls (flows).
 let lastTurnId = 0; // every turn of every fight gets its own number
 // spots: user id -> where they stood when they left a fight that waits
-// player: { userId, start: {x, z}, snap, enemyHp: {id: hp}, attacked, allowance }
+// player: { userId, start: {x, z}, snap, enemyHp: {id: hp}, attacked, base, allowance }; base = without status effects
 let turnLock = Promise.resolve();
 function withTurnLock(fn) {
   const run = turnLock.then(fn);
@@ -4722,11 +4745,47 @@ function shownEnemies(name = shownName()) {
   return readPositions({ sceneId: syncSceneId, tokens: [], sceneTag: name }).then((r) => r.enemies);
 }
 
+// ---------- Status effects (status.js) ----------
+
+const moveFactors = new Map(); // "p:<user id>" or "e:<token id>" -> what their effects do to walking (1 = nothing)
+const icons = new Map(); // picture in Foundry -> where the game finds one it can read
+
+// Whom the GM means, [{ userId } or { id }]; one that is gone is left out.
+const statusRefs = (list) => (Array.isArray(list) ? list : []).flatMap((o) => (o?.id ? [{ sceneId: syncSceneId, tokenId: String(o.id) }]
+  : sessions.has(String(o?.userId)) ? [{ actorId: sessions.get(String(o.userId)).actorId }] : []));
+
+// Pictures of effects [{ img }] as the game can read them, as far as they are known. Those that aren't
+// yet are looked up one by one meanwhile: never wait for that where positions are read, as a
+// picture can lie on a server that doesn't answer. Returns a promise for the end of the search.
+const seeking = new Map(); // picture -> promise
+function gameIcons(list) {
+  for (const { img: src } of list) {
+    if (!src || icons.has(src) || seeking.has(src)) continue;
+    seeking.set(src, foundry(F.artPaths, { list: [{ src }] }).then(([path]) => icons.set(src, path)).catch(() => {}).finally(() => seeking.delete(src)));
+  }
+  const wait = Promise.all(list.map((e) => seeking.get(e.img)));
+  for (const e of list) e.img = icons.get(e.img) || "";
+  return wait;
+}
+
+// How far whoever has the turn may walk, with the effects they have now. True if that changed.
+function limitTurn(turn) {
+  const one = turn.player || turn.enemy;
+  if (!one) return false;
+  const squares = one.base * (moveFactors.get(turn.player ? "p:" + one.userId : "e:" + one.id) ?? 1);
+  if (squares === one.allowance) return false;
+  one.allowance = squares;
+  return true;
+}
+
 let namesChanged = false; // a name was shown, hidden or changed, here or in Foundry (broadcastPositions tells)
 async function readPositions(arg) {
   const r = await foundry(F.getPositions, arg);
   const sc = states.get(arg.sceneTag);
   if (sc) behave.learn(sc, r.enemies);
+  for (const p of r.players) moveFactors.set("p:" + p.userId, p.mv ?? 1);
+  for (const e of r.enemies) moveFactors.set("e:" + e.id, e.mv ?? 1);
+  gameIcons([...(r.fxs || []), ...r.enemies.flatMap((e) => (e.dead && e.fx) || [])]);
   for (const e of r.enemies) { delete e.bh; delete e.dp; } // what they do by themselves is the GM's business
   if (names.learn(r.enemies, arg.sceneTag)) namesChanged = true;
   return r;
@@ -4952,7 +5011,7 @@ function planOrder(sc, order, positions, notes) {
   const length = (p) => p.reduce((sum, q, i) => sum + Math.hypot(q[0] - (i ? p[i - 1] : from)[0], q[1] - (i ? p[i - 1] : from)[1]), 0);
   let spent = 0;
   if (turn && turn.enemy) {
-    const left = turn.enemy.allowance - turn.enemy.moved;
+    const left = Math.max(0, turn.enemy.allowance - turn.enemy.moved); // (slowed on the way: less than it has walked)
     if (length(path) > left + 0.01) {
       path = cutPath(from, path, left);
       notes.push(e.name + " stopped: no movement left this turn.");
@@ -5242,14 +5301,16 @@ async function beginTurn(turn) {
       for (const e of await shownEnemies(turn.scene)) enemyHp[e.id] = e.hp;
       turn.current = { kind: "player", userId, name: s.character.name };
       turn.enemy = null;
-      turn.player = { userId, start, snap, enemyHp, attacked: false, moved: 0, lootTaken: [], bodyTaken: [], traded: [], allowance: await moveAllowance(s) };
+      turn.player = { userId, start, snap, enemyHp, attacked: false, moved: 0, lootTaken: [], bodyTaken: [], traded: [], base: await moveAllowance(s) };
+      limitTurn(turn);
     } else {
       turn.player = null;
       const e = (await shownEnemies(turn.scene)).find((en) => en.id === st.current.tokenId);
       if (!e || e.dead) skip = true; // dead, removed, or a player who left
       else {
         turn.current = { kind: "enemy", id: e.id, name: e.name };
-        turn.enemy = { id: e.id, allowance: await enemyAllowance(e.id), moved: 0, attacked: false };
+        turn.enemy = { id: e.id, base: await enemyAllowance(e.id), moved: 0, attacked: false };
+        limitTurn(turn);
       }
     }
     if (!skip) {
@@ -6356,7 +6417,9 @@ async function broadcastPositions() {
       const msg = { type: "positions", players: r.players.filter((p) => !sessions.get(p.userId)?.bodyElsewhere).map((p) => {
         const s = sessions.get(p.userId);
         return { ...p, away: !!s && isAway(p.userId) && (!s.extra || s.players.size > 0), extra: !!s?.extra, rot: s?.rot, down: down.get(p.userId) || "", ac: states.get(scene)?.acts.get("p:" + p.userId) };
-      }), enemies: living.map((e) => ({ ...e, ac: states.get(scene)?.acts.get("e:" + e.id) })), scene, playersScene: shownName() };
+      }), enemies: living.map((e) => ({ ...e, ac: states.get(scene)?.acts.get("e:" + e.id) })), ...(r.fxs?.length ? { fxs: r.fxs } : {}), scene, playersScene: shownName() };
+      const turn = turnIn(scene);
+      if (turn && limitTurn(turn)) broadcastTurn(scene);
       if (tokens.length || scene === shownName()) send({ to: "all", ...msg });
       else for (const [gm, d] of dms) if (d.view === scene) send({ to: gm, ...msg });
     }

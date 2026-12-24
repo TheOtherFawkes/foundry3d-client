@@ -595,6 +595,7 @@ func _generate() -> void:
 	var left := "" if gone.is_empty() else " Not in the Library, so left out: %s." % ", ".join(PackedStringArray(gone))
 	var r: Dictionary = Gen.generate(s)
 	var data: Dictionary = r["scene"]
+	dm.Footing.mark_new(data)
 	if s["kind"] == "building":
 		# Not a whole map: the DM clicks where it goes in the scene being built.
 		dm.start_stamp(data)

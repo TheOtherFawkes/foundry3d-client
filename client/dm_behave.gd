@@ -10,7 +10,7 @@ const START := {"move": "", "radius": 5.0, "points": [], "back": 0, "speed": 1.0
 	"flee": {"on": 0, "from": "players", "within": 5.0, "speed": 3.5, "seen": 0}}
 const NOW := {"wander": "wandering", "patrol": "on its route", "move": "walking where a script sent it", "flee": "running away",
 	"cornered": "it wants to run away, but can't get any farther", "back": "going back to its place", "ready": "at its place, watching for whoever it runs from",
-	"held": "stays here, as you moved or stopped it. Go on lets it carry on", "fight": "waits until the fight is over",
+	"held": "stays here, as you moved or stopped it. Go on lets it carry on", "fight": "waits until the fight is over", "stuck": "can't walk: a status effect holds it",
 	"played": "waits while somebody plays it", "dead": "dead"}
 const ROUTE_COLOR := Color(0.45, 0.8, 1.0)
 const FLEE_COLOR := Color(1.0, 0.6, 0.2)

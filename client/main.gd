@@ -11,6 +11,7 @@ extends Node3D
 const FoundryLink := preload("res://foundry_link.gd")
 const DmMode := preload("res://dm_mode.gd")
 const SceneView := preload("res://scene_view.gd")
+const StatusIcons := preload("res://status_icons.gd")
 const Avatar := preload("res://avatar.gd")
 const Pathfind := preload("res://pathfind.gd")
 const Roam := preload("res://roam.gd")
@@ -115,11 +116,15 @@ var my_shadow: Avatar          # the same body, shadow only; the camera sits at 
 var my_body_key := ""          # what the two show now (rebuilt when it changes)
 var my_body_last := Vector3.ZERO
 var my_acts := 0               # Play as: one-off animations of the played character shown so far
+var cam_up := 0.0              # how much higher than our level the ground around us is seen (footing.gd glide)
+var cam_on := ""
 var cam_lag := 0.0             # a step up or a fall to the ground still to show: fades out, so the view glides
 var enemy_looks := {}          # NPC / enemy id -> {lk, look}: own looks the GM gave them (bot "enemy-looks")
 var arts := {}                 # user id or creature id -> its avatar picture in Foundry (for flat characters)
 var look_requests := {}        # enemy ids whose look key we saw but don't have yet
 var look_request_timer := 0.0
+var fx_table = null            # the status effects of the last message "positions", which its entries point into
+var my_pace := 1.0             # what our own do to walking (0 = we can't)
 var look_then := Callable()     # the GM edits a look of a kind's list (looks_window.gd): gets it when saved
 var npc_edit: Array = []       # the GM is dressing these NPCs / enemies in the character editor
 var dm: Node3D                 # DM layer, active when a Gamemaster user logs in
@@ -246,7 +251,7 @@ var turn_used := 0.0           # squares moved so far this turn
 var turn_attacked := false     # one attack per turn
 var turn_waiting := false      # sent "end turn" or "reset turn": hold still until the bot answers
 var move_ring: MeshInstance3D  # shows how far we can still move
-var ring_mesh: TorusMesh
+var ring_left := -1.0          # what it shows
 
 var start_panel: PanelContainer   # first screen: Join as GM / Join as Player
 var join_role := "player"         # "gm" or "player", picked on the first screen
@@ -587,6 +592,20 @@ func _on_setting_changed(key: String) -> void:
 		_label_targets()
 
 
+# The camera's height over the ground around us. up: how much higher our level is than a
+# frame ago. What is a step and not a slope, the view glides over.
+func _glide(up: float, delta: float) -> void:
+	var was := cam_up
+	cam_up = view.footing.glide(Vector2(token.position.x, token.position.z), token.position.y)
+	if view.footing.glide_on != cam_on:
+		cam_on = view.footing.glide_on  # onto another floor: no slope, so all of the difference
+		cam_lag -= cam_up - was
+	else:
+		up += cam_up - was
+	if absf(up) > MOVE_SPEED * delta * 1.5 + 0.01 and absf(up) < 1.0:
+		cam_lag -= up
+
+
 func _update_camera() -> void:
 	if death != null and death.active():
 		death.place_camera(camera)
@@ -597,9 +616,10 @@ func _update_camera() -> void:
 		# The shadow stands on the ground; the body we see hangs from the camera.
 		my_shadow.position = token.position
 		my_shadow.rotation.y = token.rotation.y
-		eye = token.position + Vector3(0, my_shadow.eye_height() + cam_lag, 0)
+		eye = token.position + Vector3(0, my_shadow.eye_height() + cam_up + cam_lag, 0)
 		my_body.rotation.y = token.rotation.y
-		my_body.hang(eye)
+		# Its feet on the bumps the camera glides over (its neck never up into the picture).
+		my_body.hang(eye + Vector3(0, clampf(my_shadow.ground.position.y * my_shadow.scale.y - cam_up, -0.3, 0.04), 0))
 	camera.position = eye
 	camera.rotation = Vector3(look_pitch, token.rotation.y, 0)
 	if view != null:
@@ -1190,6 +1210,7 @@ func _setup_player(c: Dictionary, pos: Dictionary, hotbar: String, light) -> voi
 	here_ms = Time.get_ticks_msec()
 	# Until the sheet comes, which says the rest.
 	hud.show_content({"health": {"value": c.get("hp", 0), "max": c.get("maxHp", 0)}})
+	_my_effects({}, null)  # (the next "positions" says them)
 	hud.set_light(light)
 	token_label.text = str(c.get("name", ""))
 	hud.set_name_text(token_label.text)
@@ -1566,7 +1587,7 @@ func _on_module_message(msg: Dictionary) -> void:
 					_send_path(true)
 				death.set_down(msg.get("down"), fresh)
 				_update_camera()
-		"npc-created", "enemy-placed", "char-owners", "behaviours", "cleanup":
+		"npc-created", "enemy-placed", "char-owners", "behaviours", "cleanup", "status-list":
 			if is_dm:
 				dm.on_message(msg)
 		"away-notice":
@@ -1998,6 +2019,7 @@ func _update_others(players: Array, all := true) -> void:
 		var id := str(p.get("userId", ""))
 		if id != "" and _playing() and id == (possess_owner if possessing else link.user_id):
 			view.fx.set_carried("me", token, p.get("lt"))  # our own light, also when it was set in Foundry
+			_my_effects(p, fx_table)
 		if id != "" and id == link.user_id and not possessing:
 			for b in [my_body, my_shadow]:
 				b.keep_action(str(p.get("ac", "")))
@@ -2036,6 +2058,7 @@ func _update_others(players: Array, all := true) -> void:
 		(others[id]["node"] as Avatar).keep_action(str(p.get("ac", "")))
 		others[id]["extra"] = bool(p.get("extra", false))
 		others[id]["name"] = str(p.get("name", ""))
+		others[id]["effects"] = StatusIcons.of(p, fx_table)
 		_label_player(id)
 		view.fx.set_carried("p:" + id, others[id]["node"], plt)
 	for id in others.keys() if all else []:
@@ -2091,6 +2114,7 @@ func _play_other(o: Dictionary, delta: float) -> void:
 		else:
 			var forward := Vector3(0, 0, -1).rotated(Vector3.UP, node.rotation.y)
 			backwards = forward.dot(dir) < -0.3
+	node.stand_on(view.footing)
 	node.set_motion(ground_speed, backwards, delta)
 
 
@@ -2208,6 +2232,8 @@ func _update_my_body(delta: float) -> void:
 		my_body.set_dead(false, true)
 		my_shadow.set_dead(false, true)
 	cam_lag *= exp(-10.0 * delta)
+	_glide(0.0, delta)  # (we may stand still while the ground is made or changed)
+	my_shadow.stand_on(view.footing)
 	var moved := token.position - my_body_last
 	moved.y = 0.0
 	my_body_last = token.position
@@ -2393,12 +2419,12 @@ func _process(delta: float) -> void:
 		remaining = maxf(turn_allowance - turn_used, 0.0) if my_turn and not turn_waiting else 0.0
 	if along:
 		token.rotation.y = wrapf(token.rotation.y + turn * TURN_SPEED * delta, -PI, PI)
-		token.position = view.road.walk(token.position, Vector2(strafe, -walk).limit_length(1.0).rotated(-token.rotation.y), delta, BODY_RADIUS)
+		token.position = view.road.walk(token.position, Vector2(strafe, -walk).limit_length(1.0).rotated(-token.rotation.y) * my_pace, delta, BODY_RADIUS)
 	elif turn != 0.0 or walk != 0.0 or strafe != 0.0:
 		token.rotation.y = wrapf(token.rotation.y + turn * TURN_SPEED * delta, -PI, PI)
 		var forward := Vector3(0, 0, -1).rotated(Vector3.UP, token.rotation.y)
 		var right := Vector3(1, 0, 0).rotated(Vector3.UP, token.rotation.y)
-		var motion := (forward * walk + right * strafe).limit_length(1.0) * MOVE_SPEED * delta
+		var motion := (forward * walk + right * strafe).limit_length(1.0) * MOVE_SPEED * my_pace * delta
 		if motion.length() > remaining:
 			motion = motion.normalized() * remaining
 		if motion != Vector3.ZERO:
@@ -2411,9 +2437,8 @@ func _process(delta: float) -> void:
 	var gy := token.position.y if view.scene_loading or load_state != "" else _follow_ground(Vector2(token.position.x, token.position.z), token.position.y, delta)
 	if along or gy != token.position.y or turn != 0.0 or walk != 0.0 or strafe != 0.0:
 		var up := gy - token.position.y
-		if up > MOVE_SPEED * delta * 1.5 + 0.01 and up < 1.0:
-			cam_lag -= up  # a step, not a slope: the view glides up
 		token.position.y = gy
+		_glide(up if up > 0.0 else maxf(up, -MOVE_SPEED * delta), delta)
 		_update_camera()
 	_update_move_ring()
 	_update_reach(delta)
@@ -3053,6 +3078,7 @@ func _place_characters(msg: Dictionary) -> void:
 			_update_others([])
 			_update_enemies([])
 		return
+	fx_table = msg.get("fxs")
 	_update_others(msg.get("players", []))
 	var e_list = msg.get("enemies", [])
 	_update_enemies((e_list if e_list is Array else []) + (bodies.get(_scene_here(), {}) as Dictionary).values())
@@ -3281,10 +3307,12 @@ func _update_enemies(list: Array, all := true) -> void:
 		(en["node"] as Avatar).keep_action(str(e.get("ac", "")))
 		(en["node"] as Node3D).scale = Vector3.ONE * Avatar.height_scale(en["height"])
 		en["dead"] = dead
+		en["effects"] = StatusIcons.of(e, fx_table)
 		_label_enemy(en)
 		view.fx.set_carried("e:" + id, en["node"], e.get("lt"))
 		if possessing and id == possess_id:
 			view.fx.set_carried("me", token, e.get("lt"))
+			_my_effects(e, fx_table)
 	for id in enemies.keys() if all else []:
 		if not seen.has(id):
 			if npc_edit.has(id):
@@ -3526,6 +3554,12 @@ func _names_off() -> bool:
 	return is_dm and not possessing and settings != null and not bool(settings.value("show_gm_names"))
 
 
+# The status effects of whoever we play, and how fast they still walk with them.
+func _my_effects(entry: Dictionary, table) -> void:
+	hud.set_effects(StatusIcons.of(entry, table))
+	my_pace = float(entry.get("mv", 1.0))
+
+
 # Its name, for players only once the GM has shown it (Selection, World). Hit points stand
 # above nobody: the GM finds them in Selection.
 func _label_enemy(en: Dictionary) -> void:
@@ -3536,18 +3570,17 @@ func _label_enemy(en: Dictionary) -> void:
 	var said := "" if bool(en.get("unknown", false)) or _names_off() else str(en["name"])
 	label.text = "> %s <" % said if mine else said
 	label.modulate = Color(0.6, 0.6, 0.6) if en["dead"] else Color(1, 0.9, 0.2) if mine else Color(1, 0.75, 0.7)
+	(en["node"] as Avatar).show_effects([] if en["dead"] else en.get("effects", []))
 
 
 # Another player's character. As our target it has its own colour, so nobody hits a friend by mistake.
 func _label_player(id: String) -> void:
 	var label: Label3D = others[id]["node"].label
 	var mine := _playing() and my_targets.has("p:" + id)
-	if _names_off():
-		label.text = ""
-		return
-	label.text = ("> %s <" if mine else "%s") % str(others[id]["name"]) + ("\n(disconnected)" if bool(others[id].get("away", false)) else "") \
+	label.text = "" if _names_off() else ("> %s <" if mine else "%s") % str(others[id]["name"]) + ("\n(disconnected)" if bool(others[id].get("away", false)) else "") \
 			+ ("\n(dead)" if str(others[id].get("down", "")) == "dead" else "\n(down)" if str(others[id].get("down", "")) != "" else "")
 	label.modulate = Color(0.3, 0.9, 1.0) if mine else Color.WHITE
+	(others[id]["node"] as Avatar).show_effects(others[id].get("effects", []))
 
 
 # Enemies glide to where the rules bot says they are, then face their facing.
@@ -3588,6 +3621,7 @@ func _move_enemy(en: Dictionary, delta: float) -> void:
 		node.position.y = g if g >= keep_y else maxf(g, keep_y - FALL_SPEED * delta)
 	else:
 		node.position.y = _follow_ground(at, keep_y, delta)
+	node.stand_on(view.footing)
 	node.set_motion(speed, false, delta)
 
 
@@ -4521,27 +4555,17 @@ func _update_move_ring() -> void:
 	if move_ring == null:
 		if not show:
 			return
-		ring_mesh = TorusMesh.new()
-		ring_mesh.rings = 48
-		ring_mesh.ring_segments = 6
-		move_ring = MeshInstance3D.new()
-		move_ring.mesh = ring_mesh
-		var m := StandardMaterial3D.new()
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.albedo_color = Color(0.95, 0.8, 0.2, 0.8)
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		move_ring.material_override = m
+		move_ring = Reach.make_ground_ring()
 		add_child(move_ring)
 	move_ring.visible = show
 	if not show:
 		_update_turn_label()
 		return
 	# The ring marks how far we can still go; it shrinks as we walk.
-	if absf(ring_mesh.outer_radius - left) > 0.01:
-		ring_mesh.outer_radius = left
-		ring_mesh.inner_radius = maxf(left - 0.06, 0.005)
+	if absf(ring_left - left) > 0.01:
+		ring_left = left
 		_update_turn_label()
-	move_ring.position = token.position + Vector3(0, 0.04, 0)
+	Reach.lay_ground_ring(move_ring, token.position, left, 0.06, Color(0.95, 0.8, 0.2, 0.8))
 
 
 # ---------------- Character sheet ----------------
