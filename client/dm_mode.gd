@@ -7426,6 +7426,7 @@ func undo_step(redo: bool) -> void:
 		sync_loot()  # laid items aren't part of the snapshot
 	else:
 		view.apply_data(cur["scene"], snap["scene"], true)
+	mixer.levels_again(cur["scene"], snap["scene"])
 	if cur["logic"] != snap["logic"]:
 		var open: String = str(triggers[trig_index]["id"]) if trig_index >= 0 and trig_index < triggers.size() else ""
 		_set_logic(snap["logic"])

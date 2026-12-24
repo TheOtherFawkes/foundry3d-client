@@ -525,6 +525,7 @@ static func _style(v) -> String:
 # Replaces the scene with `data`, skipping anything malformed.
 func load_data(data: Dictionary) -> bool:
 	clear()
+	vol = clean_vol(data.get("vol"))  # music plays on while it loads
 	_load_mask(data)
 	data = Ground.modern(data)
 	prop_ids = []

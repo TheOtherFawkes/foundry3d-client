@@ -702,7 +702,7 @@ static func _percent(loudness: float) -> float:
 
 # The same without an upper end, for number fields.
 static func percent_of(loudness: float) -> float:
-	return snappedf(pow(maxf(loudness, 0.0), 1.0 / 1.5) * 100.0, 0.01)
+	return snappedf(pow(maxf(loudness, 0.0), 1.0 / 1.5) * 100.0, 0.1)
 
 
 func _seconds(parent: Node, tip: String) -> SpinBox:
@@ -1269,6 +1269,20 @@ func sound_level(i: int) -> void:
 # The same for all of a kind in the scene, and for its rain ("weather").
 func scene_level(kind: String, v: float) -> void:
 	_scene_out[kind] = v
+
+
+# An undo: players heard the volumes at once, maybe before they were saved, so they get these at once too.
+func levels_again(was: Dictionary, now: Dictionary) -> void:
+	for k in _scene_sliders:
+		var v: float = now.get("vol", {}).get(k, 1.0)
+		if v != was.get("vol", {}).get(k, 1.0):
+			scene_level(k, v)
+	var rain: float = now.get("weather", {}).get("v", 1.0)
+	if rain != was.get("weather", {}).get("v", 1.0):
+		scene_level("weather", rain)
+	for i in dm.view.sounds.size():
+		if i < was["sounds"].size() and was["sounds"][i]["v"] != dm.view.sounds[i]["v"]:
+			sound_level(i)
 
 
 func _do(what: String, more := {}) -> void:
