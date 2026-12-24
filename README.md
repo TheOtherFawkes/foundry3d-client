@@ -124,6 +124,7 @@ In Play mode the **Library** lists creatures (the game's own kinds, your Foundry
   - Pick a name beside the line to whisper. Foundry's commands work too: `/w Name text`, `/r 2d6+3`, `/gmr 1d20`, `/me waves`.
   - Click **d4** to **d100** to roll one, right click them to put a formula together, or type one (`2d6+3 # Sneaking`). Beside it you choose who sees the roll: everyone, you and the GM, or only the GM.
   - **Roll tables** lists the tables of Foundry that you may see.
+- **N** opens the handouts: every picture and text the GM has shown you. New ones open by themselves. A click on a picture shows it as large as the screen.
 - **C** opens or closes your character sheet; **Esc** closes it. Its buttons act in Foundry (equip, use, read a scroll, spend an Omen, new day, HP, tests).
 - Hotkeys sit beside your health at the bottom of the screen. With the mouse free (**Tab**), click an empty slot to choose what goes on it, or drag any sheet button or macro onto a slot. Keys **1–0** press them. Drag between slots to swap; right-click a slot to clear it. They are saved per character.
 - During turn-based mode the buttons only work on your turn.

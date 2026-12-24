@@ -846,6 +846,13 @@ Who sees a roll: Foundry's public, private (you and the GM) and blind (only the 
 While the GM hides new rolls, players' own dice go to the GM alone, like all others.
 Enter sends and keeps the line ready; Esc closes the window (player) or leaves the line (GM).
 
+Handouts (built 2026-12-24)
+
+Foundry's journal is the only list, and its permissions say who can open what: Observer = in the player's list. Foundry's own "Show Players" shows something once, unless "Change permissions" is ticked; ours always gives the permission, because players have to be able to open it again (as in Roll20's journal).
+Shown = it opens on their screens at once, like Foundry and Roll20.
+An entry or a single page can be shown. Secret blocks stay with the GM until revealed in Foundry.
+Everyone also counts for players who come later; Some players = tick boxes, as in Foundry's dialog.
+
 Soft edges and masks (built 2026-12-23)
 
 Off by default. "Soft edges" with a width sits beside the brush settings, as brush softness does in Photoshop and Unreal's landscape tools; the click-to-smooth tool sits beside Surfaces, since it changes what is painted.

@@ -83,6 +83,16 @@ Generator | SpinBox | Rooms | Scene, window Generator; Generator, Dungeon; Gener
 Generator | SpinBox | Soft path edges (m) | Generator, Town; Generator, Town, modular
 Generator | SpinBox | Tunnel length | Generator, Cave
 Generator | SpinBox | Tunnel width | Generator, Cave
+Handouts | Button | Delete... | Scene, window Handouts; Play, window Handouts; Handouts, for some players
+Handouts | Button | Edit... | Scene, window Handouts; Play, window Handouts; Handouts, for some players
+Handouts | Button | New... | Scene, window Handouts; Play, window Handouts; Handouts, for some players
+Handouts | Button | Read | Scene, window Handouts; Play, window Handouts; Handouts, for some players
+Handouts | Button | Show | Scene, window Handouts; Play, window Handouts; Handouts, for some players
+Handouts | Button | Take back | Scene, window Handouts; Play, window Handouts; Handouts, for some players
+Handouts | CheckBox | Mike (Gret) | Handouts, for some players
+Handouts | LineEdit | Only entries and pages with this in their name or folder. | Scene, window Handouts; Play, window Handouts; Handouts, for some players
+Handouts | OptionButton | Whom Show and Take back are for. Everyone counts for players | Scene, window Handouts; Play, window Handouts; Handouts, for some players
+Handouts | Tree | Foundry's journal, with who can open each. Entries with seve | Scene, window Handouts; Play, window Handouts; Handouts, for some players
 Library | Button | + Tag | (often)
 Library | Button | All | (often)
 Library | Button | Browse... | (often)
@@ -294,6 +304,7 @@ Tool strip | Button | Doors / Windows | (often)
 Tool strip | Button | Effects | (often)
 Tool strip | Button | Floor | (often)
 Tool strip | Button | Generator | (often)
+Tool strip | Button | Handouts | (often)
 Tool strip | Button | Item | (often)
 Tool strip | Button | Keys | (often)
 Tool strip | Button | Library | (often)
@@ -343,7 +354,7 @@ World | CheckBox | Mountains | World with a sky; World with rain; World of a tra
 World | CheckBox | On | (often)
 World | CheckBox | Travel scene | (often)
 World | CheckBox | Trees | World with a sky; World with rain; World of a travel scene
-World | HSlider | Base light | World with lighting; Chat and dice with roll tables; World with a sky; World with rain; World of a travel scene
+World | HSlider | Base light | World with lighting; Chat and dice with roll tables; Handouts, for some players; World with a sky; World with rain; World of a travel scene
 World | OptionButton | Sky | (often)
 World | OptionButton | Triggers | Play, World with triggers
 World | OptionButton | Weather | (often)

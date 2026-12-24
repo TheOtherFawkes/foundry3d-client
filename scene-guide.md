@@ -142,6 +142,12 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 - Standing ones stop walking, light and sight when they are big enough; low ones are stepped over. Hanging ones stop nobody from walking. The generator keeps the ways between chambers, the slopes and the spawn point free.
 - In Play mode with Roofs off, hanging ones are hidden along with the ceiling.
 
+## Handouts
+
+- **Handouts window** (Scene and Play mode): the journal of the Foundry world. Pick an entry, or one page of it, choose Everyone or Some players, and press **Show**: it opens on their screens, and they can open it again with **N**. **Take back** closes it to them.
+- Showing sets the permission Observer in Foundry. Whatever players may read there is in their list, also when it was set in Foundry. Secret blocks stay hidden until revealed in Foundry.
+- **New...** makes one from a picture, words, or both. Tables, headings and links: write the entry in Foundry; the game shows it. A PDF or video page only opens in Foundry.
+
 ## Music and ambience
 
 - The game plays what plays in Foundry's playlists, for everyone and everywhere in the scene, on top of the sounds placed in it. A sound in Foundry's Music channel is music; every other channel is ambience.

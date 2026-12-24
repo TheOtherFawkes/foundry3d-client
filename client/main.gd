@@ -30,6 +30,7 @@ const LootWindow := preload("res://loot_window.gd")
 const Reach := preload("res://reach.gd")
 const RollPrompt := preload("res://roll_prompt.gd")
 const RollLog := preload("res://roll_log.gd")
+const Handouts := preload("res://handouts.gd")
 const DeathScene := preload("res://death_scene.gd")
 const CustomModels := preload("res://custom_models.gd")
 const AssetCache := preload("res://asset_cache.gd")
@@ -83,6 +84,7 @@ var bodies := {}               # scene -> {id: entry}: the dead there, told apar
 var last_looks := {}           # name -> look of a character that left: its body looks the same
 var char_creator               # "Characters..." in the Character panel (char_creator.gd)
 var roll_prompt                # rolls the rules ask somebody for, and everyone's latest rolls (roll_prompt.gd)
+var handouts := Handouts.new()  # N: what the GM has shown (handouts.gd)
 var roll_log: RollLog          # T: chat and dice, with every roll so far (roll_log.gd)
 var death                      # our character is down: the view from above, the reaper, YOU DIED (death_scene.gd)
 var here_ms := 0               # when we came into the character we are in
@@ -169,7 +171,7 @@ const LOAD_STALL := 15.0           # seconds without progress: that try failed
 const LOAD_GIVE_UP := 60.0         # the same for steps whose files get their own tries (asset_cache.gd)
 const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatures
 # These need the finished scene: they wait and are handled when it is shown.
-const LOAD_HOLD := ["loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch", "route-get", "place-get", "weather", "travel"]
+const LOAD_HOLD := ["handout-shown", "loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch", "route-get", "place-get", "weather", "travel"]
 # These happen in one scene: left out while this screen shows another one (_other_scene).
 # Sent for the character we are in: they don't count for the next one after a switch.
 const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
@@ -302,6 +304,10 @@ func _ready() -> void:
 	add_child(roll_log)
 	dm = DmMode.new()
 	dm.roll_log = roll_log
+	handouts.send = _send
+	handouts.is_gm = func(): return is_dm and not _playing()
+	add_child(handouts)
+	dm.handouts = handouts
 	dm.view = view
 	dm.camera = camera
 	dm.send = _send
@@ -952,6 +958,7 @@ func _leave_game(message: String) -> void:
 	mix_player.set_list([])
 	roll_prompt.reset()
 	roll_log.clear()
+	handouts.reset()
 	roll_log.close()
 	death.reset()
 	party.waiting = false
@@ -1423,6 +1430,8 @@ func _on_module_message(msg: Dictionary) -> void:
 		"prompt", "prompt-done", "waiting":
 			if joined:
 				roll_prompt.on_message(msg)
+		"handouts", "handout", "handout-shown", "handout-done", "handout-saved", "handout-edit":
+			handouts.on_message(msg)
 		"roll-log", "roll-gone", "rolls-hidden", "chat-people", "table-list":
 			roll_log.on_message(msg)
 			if is_dm:
@@ -1489,7 +1498,7 @@ func _on_module_message(msg: Dictionary) -> void:
 					dm.stats_changed()
 		"enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result",\
 				"texture-list", "asset-saved", "asset-failed", "music-list", "music-changed", "music-added", "music-made":
-			if str(msg.get("kind", "")) == "picture":
+			if str(msg.get("kind", "")) in ["picture", "handout"]:
 				if msg["type"] == "asset-failed":
 					pictures.uploader.on_failed(msg)
 				else:
@@ -1685,6 +1694,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			turn_waiting = false
 			party.waiting = false
 			roll_prompt.on_error()
+			dm.handout_ui.on_error(str(msg.get("message", "unknown")))
 			roll_log.failed.emit(str(msg.get("message", "unknown")))
 			if load_state == "run" and load_step == "wait":
 				_load_fail(str(msg.get("message", "unknown")))
@@ -3345,6 +3355,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			roll_log.toggle()
 			get_viewport().set_input_as_handled()
 			return
+		if event.is_action_pressed("handouts") or event.is_action_pressed("cancel") and handouts.is_open():
+			handouts.toggle()
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("cancel") and roll_log.is_open():
 			roll_log.close()
 			get_viewport().set_input_as_handled()
@@ -4206,10 +4220,10 @@ func _dress_ui() -> void:
 	var on := making or joined and _playing()
 	var t: Theme = hud.skin.theme() if on else null
 	# (A theme doesn't pass through a CanvasLayer, so each of them gets it.)
-	for c in [hud, hud.hotbar.pop, settings._root, sheet.panel, char_creator.panel, loot_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel]:
+	for c in [hud, hud.hotbar.pop, settings._root, sheet.panel, char_creator.panel, loot_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel]:
 		c.theme = t
 	sheet.panel.add_theme_stylebox_override("panel", hud.skin.box("window"))
-	for w in [char_creator.panel, loot_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel]:
+	for w in [char_creator.panel, loot_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel]:
 		if not w.has_meta("plain"):
 			w.set_meta("plain", w.get_theme_stylebox("panel"))
 		w.add_theme_stylebox_override("panel", hud.skin.box("window") if t != null else w.get_meta("plain"))
@@ -4268,7 +4282,7 @@ func _look_input(event: InputEvent) -> bool:
 # needs it: no window open, no typing, the panel menu shut.
 func _update_mouse_capture() -> void:
 	var want: bool = joined and _playing() and look_mode and load_state == "" and not look_editor.is_open() and not sheet.is_open() and not _warning_open() \
-			and not roll_log.is_open() and not macro_editor.is_open() and not sheet_import.is_open() and not hud.editor.is_open() and not hud.hotbar.pop.visible \
+			and not roll_log.is_open() and not handouts.is_open() and not macro_editor.is_open() and not sheet_import.is_open() and not hud.editor.is_open() and not hud.hotbar.pop.visible \
 			and not char_creator.is_open() and not loot_window.is_open() and not dm.prompt_open() and not death.wants_mouse() \
 			and get_window().has_focus()
 	if InputActions.is_typing(self):

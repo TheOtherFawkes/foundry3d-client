@@ -228,6 +228,11 @@ For the implementing instance. These briefs only find and check; no code was cha
 - Foundry modules **Dice Tray** and **Dice Calculator** add buttons to Foundry's own page only; their habits are kept (click rolls or adds, right click the other).
 - Chat windows for Godot (several, MIT) are a text box and a line, without dice, whispers or Foundry; the log we have already does more.
 
+## Handouts (checked 2026-12-24)
+
+- Used: Foundry's journal, its permissions and its own reader of links and secrets (`TextEditor.enrichHTML`); Godot's `RichTextLabel` for the words.
+- Browsers inside Godot (CEF and WebView add-ons) could show the pages as they are, but bring a whole browser to every player's PC. So `rules-bot/journal.js` turns the HTML into Godot's own markup.
+
 ## Flat pictures as characters (checked 2026-12-23)
 
 - **3D Canvas** (Foundry module, by theripper93): shows tokens as 2D standups, with an option to always face the camera. Same idea as here; it draws inside Foundry's browser, so nothing to reuse. <https://github.com/theripper93/canvas3dcompendium/wiki/Tokens>

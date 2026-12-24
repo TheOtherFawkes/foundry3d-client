@@ -15,6 +15,7 @@ const ANSWER_WAIT := 330.0              # seconds for Foundry to save a file (th
 const PICTURES := ["png", "jpg", "jpeg", "webp", "bmp", "svg"]
 const KINDS := {
 	"texture": ["*.png, *.jpg, *.jpeg, *.webp ; Pictures"],
+	"handout": ["*.png, *.jpg, *.jpeg, *.webp ; Pictures"],  # to show to players (dm_handouts.gd), as it is
 	"sound": ["*.ogg, *.mp3, *.wav ; Sounds"],
 	"picture": ["*.png, *.jpg, *.jpeg, *.webp, *.bmp, *.svg ; Pictures"],  # of characters, from anybody (pictures.gd)
 }
@@ -92,7 +93,7 @@ func _look_in(dir: String, what: String, out: Array) -> void:
 
 
 static func _fitting(what: String) -> Array:
-	return {"texture": ["png", "jpg", "jpeg", "webp"], "sound": ["ogg", "mp3", "wav"]}.get(what, PICTURES)
+	return {"texture": ["png", "jpg", "jpeg", "webp"], "handout": ["png", "jpg", "jpeg", "webp"], "sound": ["ogg", "mp3", "wav"]}.get(what, PICTURES)
 
 
 func forget() -> void:

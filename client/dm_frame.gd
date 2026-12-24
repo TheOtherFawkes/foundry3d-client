@@ -51,6 +51,7 @@ const WINDOWS := {
 		["dm.generator", "Generator", "Makes a dungeon, cave, town or building for you."],
 		["dm.music", "Music", "Playlists for everybody: make, fill and play them. And what starts with this scene."],
 		["dm.chat", "Chat and dice", "Write to everyone or whisper, roll dice, and draw from Foundry's roll tables."],
+		["dm.handouts", "Handouts", "Foundry's journal: show players a picture or a text, and make new ones."],
 		["dm.keys", "Keys", "The keys for this mode."]],
 	"play": [
 		["dm.tool", "Tool settings", "The settings of the tool in use."],
@@ -60,6 +61,7 @@ const WINDOWS := {
 		["dm.world", "World", "The weather everybody has now, the gravestones, and which triggers have gone off, with their reset."],
 		["dm.music", "Music", "Playlists for everybody: make, fill and play them. And the combat music."],
 		["dm.chat", "Chat and dice", "Write to everyone or whisper, roll dice, and draw from Foundry's roll tables."],
+		["dm.handouts", "Handouts", "Foundry's journal: show players a picture or a text, and make new ones."],
 		["dm.keys", "Keys", "The keys for this mode."]],
 }
 # The bottom line's switches, in its order; the View menu has the same ones.

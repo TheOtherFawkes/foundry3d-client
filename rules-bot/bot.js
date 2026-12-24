@@ -11,6 +11,7 @@ const Stats = require("./stats.js");
 const Bodies = require("./bodies.js");
 const CleanUp = require("./cleanup.js");
 const Chat = require("./chat.js");
+const Journal = require("./journal.js");
 const Looks = require("./looks.js");
 const T = require("./triggers.js");
 const Behave = require("./behave.js");
@@ -71,6 +72,7 @@ async function startFoundry() {
   // Messages and connection changes inside the Foundry tab are passed to this script.
   await page.exposeFunction("__f3dIncoming", (data) => onMessage(data));
   await page.exposeFunction("__f3dRoll", (entry) => onRoll(entry));
+  await page.exposeFunction("__f3dJournal", () => tellHandouts().catch((e) => console.warn("Could not read the journal: " + e.message)));
   await page.exposeFunction("__f3dUser", (userId, connected) => onUserConnection(userId, connected));
 
   const base = config.foundryUrl.replace(/\/+$/, "");
@@ -168,6 +170,7 @@ async function startFoundry() {
   gameSystem = await Systems.start(page, s.systemId, config.lightRules ? { rules: { light: config.lightRules } } : {});
   await page.evaluate(F.installRolls);
   await page.evaluate(F.installCards);
+  await page.evaluate(Journal.install);
   hideRolls = await page.evaluate(F.rollsHidden, {});
   rollLog.clear();
   for (const e of await page.evaluate(F.rollHistory, { count: ROLLS_ON_JOIN })) {
@@ -315,6 +318,16 @@ async function tellPeople() {
     if (peopleSent.get(id) === text) continue;
     peopleSent.set(id, text);
     send({ to: id, type: "chat-people", list: list.filter((p) => p.id !== id) });
+  }
+}
+
+// Foundry's journal, to whoever has opened the handouts in the game: again whenever it changes.
+const handoutsOpen = new Set(); // user ids
+async function tellHandouts(only = "") {
+  for (const id of only ? [only] : handoutsOpen) {
+    if (!dms.has(id) && !(sessions.has(id) && isHere(id))) continue;
+    const list = Bodies.parts(await foundry(Journal.list, { userId: id, gm: dms.has(id) }), MAX_MESSAGE);
+    list.forEach((part, i) => send({ to: id, type: "handouts", list: part, first: i === 0, last: i === list.length - 1 }));
   }
 }
 
@@ -3839,6 +3852,7 @@ async function handle(from, msg) {
         // Foundry's data folder (foundry3d-textures/ or foundry3d-sounds/). Or a picture for
         // a flat character, from anybody, in a folder of their own (client/pictures.gd).
         const picture = msg.kind === "picture";
+        const handout = msg.kind === "handout"; // a picture to show to players (client/dm_handouts.gd)
         if (!picture) requireDm(from);
         // Which file it was: others may be waiting behind it.
         const failed = (e) => send({ to: from, type: "asset-failed", kind: msg.kind, uploadId: String(msg.uploadId || ""), message: pageError(e) });
@@ -3849,7 +3863,7 @@ async function handle(from, msg) {
           const name = String(msg.name || "");
           const ext = name.split(".").pop().toLowerCase();
           const type = ASSET_TYPES[ext];
-          if (!type || (picture ? ext !== "png" : type.kind !== msg.kind) || !/^[\w .()-]{1,80}$/.test(name) || name.includes(".."))
+          if (!type || (picture ? ext !== "png" : type.kind !== (handout ? "texture" : msg.kind)) || !/^[\w .()-]{1,80}$/.test(name) || name.includes(".."))
             throw new Error("That file can't be used (pictures: png, jpg, webp; sounds: ogg, mp3, wav).");
           const total = Math.round(Number(msg.total));
           const index = Math.round(Number(msg.index));
@@ -3868,7 +3882,7 @@ async function handle(from, msg) {
           s[slot] = null;
           const buffer = Buffer.concat(up.parts);
           if (!type.ok(buffer)) throw new Error(`That file isn't really a .${ext} file.`);
-          const folder = picture ? "foundry3d-pictures/" + from : type.kind === "texture" ? "foundry3d-textures" : "foundry3d-sounds";
+          const folder = picture ? "foundry3d-pictures/" + from : handout ? "foundry3d-handouts" : type.kind === "texture" ? "foundry3d-textures" : "foundry3d-sounds";
           // Not waited for: the GM's other messages go on meanwhile.
           foundryLong(F.saveAsset, { folder, name, base64: buffer.toString("base64"), mime: type.mime }, 300000).then((where) => {
             console.log(`${picture ? s.character?.name || "The GM" : "The DM"} saved ${where} (${Math.round(buffer.length / 1024)} KB)`);
@@ -3877,6 +3891,62 @@ async function handle(from, msg) {
         } catch (e) {
           failed(e);
         }
+        break;
+      }
+      case "handouts-get": {
+        if (!dms.has(from) && !sessions.has(from)) throw new Error("Join first.");
+        handoutsOpen.add(from);
+        await tellHandouts(from);
+        break;
+      }
+      case "handout-get": {
+        if (!dms.has(from) && !sessions.has(from)) throw new Error("Join first.");
+        const h = await foundry(Journal.read, { id: String(msg.id || ""), userId: from, gm: dms.has(from) });
+        const pics = h.list.filter((b) => b.img);
+        if (pics.length) (await foundry(F.artPaths, { list: pics.map((b) => ({ src: b.img })) })).forEach((p, i) => { pics[i].img = p; });
+        const parts = Bodies.parts(h.list, MAX_MESSAGE);
+        parts.forEach((part, i) => send({ to: from, type: "handout", id: h.id, name: h.name, list: part, first: i === 0, last: i === parts.length - 1 }));
+        break;
+      }
+      case "handout-show": {
+        // The GM lets players read it, and it opens on their screens. Or (on false) they no longer can.
+        requireDm(from);
+        const id = String(msg.id || ""), on = msg.on !== false;
+        const people = (await foundry(Chat.people)).filter((p) => !p.gm);
+        const who = msg.who === "all" ? "all" : (Array.isArray(msg.who) ? msg.who : []).map(String).filter((u) => people.some((p) => p.id === u));
+        if (!who.length) throw new Error("Tick the players first.");
+        const name = await foundry(Journal.share, { id, who, on });
+        const to = people.filter((p) => who === "all" || who.includes(p.id));
+        if (on) for (const p of to) if (p.on) send({ to: p.id, type: "handout-shown", id, name });
+        const names = who === "all" ? "everyone" : to.map((p) => p.name).join(", ");
+        send({ to: from, type: "handout-done", id, text: on ? `Shown to ${names}: ${name}` : `No longer open to ${names}: ${name}` });
+        break;
+      }
+      case "handout-edit": {
+        requireDm(from);
+        const h = await foundry(Journal.plain, { id: String(msg.id || "") });
+        const parts = h.text.match(/[\s\S]{1,12000}/g) || [""];
+        parts.forEach((text, i) => send({ to: from, type: "handout-edit", id: msg.id, name: h.name, img: h.img, text, first: i === 0, last: i === parts.length - 1 }));
+        break;
+      }
+      case "handout-save": {
+        // Long texts come in pieces (first, last).
+        requireDm(from);
+        const s = dms.get(from);
+        s.handoutText = (msg.first ? "" : s.handoutText || "") + String(msg.text || "");
+        if (!msg.last) break;
+        const name = String(msg.name || "").trim(), img = String(msg.img || "").trim();
+        if (!name) throw new Error("Give it a name first.");
+        if (!img && !s.handoutText.trim()) throw new Error("Pick a picture or write something first.");
+        const id = await foundry(Journal.save, { id: String(msg.id || ""), name, img, text: s.handoutText });
+        await tellHandouts(from);
+        send({ to: from, type: "handout-saved", id, name });
+        break;
+      }
+      case "handout-delete": {
+        requireDm(from);
+        const name = await foundry(Journal.remove, { id: String(msg.id || "") });
+        send({ to: from, type: "handout-done", id: "", text: "Deleted: " + name });
         break;
       }
       case "pictures-list": {

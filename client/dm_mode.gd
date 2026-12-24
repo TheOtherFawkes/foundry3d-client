@@ -223,6 +223,8 @@ var count_spin: SpinBox
 var remove_dialog: ConfirmationDialog  # Edit > Remove all enemies asks here first
 const RollLog := preload("res://roll_log.gd")
 var roll_log: RollLog           # set by main: the dice log
+var handouts                   # set by main: handouts.gd
+var handout_ui                 # the Handouts window (dm_handouts.gd)
 var roll_view: RollLog.View     # ... as the Combat window shows it
 var rolls_public: CheckBox
 var roll_hide_button: Button
@@ -900,6 +902,11 @@ func _build_ui() -> void:
 	box = _small_panel_box("dm.chat", "Chat and dice")
 	roll_log.gm_chat = load("res://chat.gd").new(roll_log)
 	box.add_child(roll_log.gm_chat)
+
+	box = _small_panel_box("dm.handouts", "Handouts")
+	handout_ui = load("res://dm_handouts.gd").new(handouts, roll_log)
+	handout_ui.status = _status
+	box.add_child(handout_ui)
 
 	box = _small_panel_box("dm.keys", "Keys")
 	keys_label = _label(box, "")

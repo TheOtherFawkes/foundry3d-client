@@ -3,8 +3,8 @@ extends PopupPanel
 # the avatar from Foundry. look_kind.gd opens it.
 
 const Pictures := preload("res://pictures.gd")
-const NO_PICTURE := "Its Foundry avatar"
 
+var none := "Its Foundry avatar"  # what choosing no picture is called
 var _done: Callable
 var _source: OptionButton
 var _search: LineEdit
@@ -107,7 +107,7 @@ func _fill() -> void:
 	var want := _search.text.strip_edges().to_lower()
 	var n := 0
 	if want == "" and _dir == "":
-		_add(NO_PICTURE, "")
+		_add(none, "")
 	if _dir != "":
 		_add_dir("..", _dir.get_base_dir())
 	for e in _items:

@@ -860,6 +860,16 @@ Build order (set 2026-12-12; one step per build):
 - A text field anywhere stops all hotkeys (`_typing_in_field`); the check types all of them.
 - Check: `node tools/check_chat.js` (`SHOTS=<folder>` under `xvfb-run`). Not tested on a real Foundry: messages in another user's name, real tables' cards.
 
+### Handouts (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "The GM shows a picture or text to all or chosen players, and players can reopen what they were shown. Uses Foundry's own journals and their permissions."
+- No list of our own: showing gives Observer on the entry or page, taking back removes it, and a player's list (N) is what Foundry lets them read. Permissions changed in Foundry count at once.
+- `rules-bot/journal.js` runs in Foundry's page. It turns Foundry's HTML into blocks (heading, BBCode, picture); secret blocks never leave the bot for players. A new kind of page or tag goes there.
+- Edit works only for plain ones (one picture, words without formatting: `f3dPlainPage`), so nothing written in Foundry loses its formatting. Pictures from the GM's computer lie in `foundry3d-handouts/`.
+- The module's own journal entries (flag `logicFor`) never show.
+- Messages: `handouts-get` -> `handouts {list, first, last}` (again at every change), `handout-get {id}` -> `handout {id, name, list, first, last}`; GM `handout-show {id, who: "all" or [user ids], on}`, `handout-edit`, `handout-save`, `handout-delete`; bot `handout-shown {id, name}` to players, `handout-done`, `handout-saved` to the GM. id = "<entry>" or "<entry>.<page>".
+- Check: `node tools/check_handouts.js`. Not tested on a real Foundry. PDF and video pages only say that they need Foundry; journals in compendiums aren't listed (import them first).
+
 ### Gizmo for everything, build grid, storeys that meet (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - **Gizmo:** on whatever Select picks. Objects, lights, sounds and stickers as before; the rest shares one stand-in (`dm_gizmo.gd`, "built"), written back through `dm_builder.gd _move_by`, which always starts from the snapshot (`_take_snapshot`). Doors and windows only slide along their wall; effects, floor squares and roofs move by whole squares and never overwrite one that doesn't move; what is built turns by 90°. Doors, windows and wall pieces go with their wall on its own level. A new thing Select can pick needs its lines in `_take_snapshot`, `_move_by` and `dm_gizmo.gd _allow`.

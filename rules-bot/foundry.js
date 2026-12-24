@@ -740,7 +740,7 @@ async function saveEyes({ eyes }) {
 // Pictures and sounds the DM picked on their own computer (asset-chunk in
 // bot.js): saved in foundry3d-textures/ or foundry3d-sounds/, served to everyone.
 async function saveAsset({ folder, name, base64, mime }) {
-  if (!/^foundry3d-(textures|sounds|pictures\/[A-Za-z0-9]{1,32})$/.test(folder)) throw new Error("Bad folder.");
+  if (!/^foundry3d-(textures|sounds|handouts|pictures\/[A-Za-z0-9]{1,32})$/.test(folder)) throw new Error("Bad folder.");
   if (!/^[\w .()-]{1,80}\.(png|jpe?g|webp|ogg|mp3|wav)$/i.test(name) || name.includes("..")) throw new Error("Bad file name.");
   const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
   let there = [];
@@ -751,8 +751,8 @@ async function saveAsset({ folder, name, base64, mime }) {
     await FP.createDirectory("data", folder).catch(() => {});
   }
   const bin = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-  // Another sound of the same name stays: this one gets a number. The same one isn't stored twice.
-  for (let n = 2, plain = name; folder === "foundry3d-sounds" && there.includes(name.toLowerCase()); n++) {
+  // Another sound or handout of the same name stays: this one gets a number. The same one isn't stored twice.
+  for (let n = 2, plain = name; ["foundry3d-sounds", "foundry3d-handouts"].includes(folder) && there.includes(name.toLowerCase()); n++) {
     const old = await fetch(foundry.utils.getRoute(folder + "/" + encodeURIComponent(name)), { cache: "no-store" }).then((a) => (a.ok ? a.arrayBuffer() : null)).catch(() => null);
     const was = old && new Uint8Array(old);
     if (was && was.length === bin.length && was.every((b, i) => b === bin[i])) return folder + "/" + name;
@@ -1204,9 +1204,9 @@ async function artPaths({ list }) {
     return r?.path ? "foundry3d-art/" + name : img;
   };
   const out = [];
-  for (const { actorId, sceneId, tokenId } of list) {
+  for (const { actorId, sceneId, tokenId, src } of list) { // (or src: any picture)
     const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
-    const img = typeof actor?.img === "string" ? actor.img : "";
+    const img = src || (typeof actor?.img === "string" ? actor.img : "");
     // A picture that can't be read here (a web address that forbids it) goes to the game as it is.
     if (img && !known.has(img)) known.set(img, await usable(img).catch(() => img));
     out.push(known.get(img) || "");
