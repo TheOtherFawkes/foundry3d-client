@@ -167,6 +167,18 @@ process.on("exit", () => { bot?.p.kill(); for (const g of games) g.quit(); });
   await until(async () => { const s = bot.count("Lost the connection"), b = bot.count("Back in Foundry"); return s === b && s > 4; }, "it drops again and again: the bot is back at the end", 60);
   await everything("dropping again and again");
   await walks(1, 1, "dropping again and again");
+  // In the middle of coming back, at different moments.
+  for (const ms of [0, 5, 15, 30, 60, 120]) {
+    const n = bot.count("Rules module:"), b = bot.count("Back in Foundry");
+    F.cut("bot");
+    for (let i = 0; i < 3000 && bot.count("Rules module:") === n; i++) await wait(2);
+    await wait(ms);
+    F.cut("bot");
+    for (let i = 0; i < 200 && (bot.count("Back in Foundry") === b || bot.count("Back in Foundry") < bot.count("Lost the connection")); i++) await wait(100);
+    if (bot.count("Back in Foundry") === b || bot.count("Back in Foundry") < bot.count("Lost the connection")) check(false, `cut off again ${ms} ms after the rules came: the bot never came back`);
+  }
+  await everything("cut off while coming back");
+  await walks(2, 1, "cut off while coming back");
   check(bot.ended === undefined && !bot.says("game is not defined"), "the rules bot never stopped");
 
   // Nobody answers but the server is there: the bot's program is gone.

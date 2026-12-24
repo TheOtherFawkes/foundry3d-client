@@ -674,13 +674,15 @@ class Music {
   async start(page) {
     if (this.page !== page) await page.exposeFunction("__f3dMusic", (d) => this.changes(d));
     this.page = page;
-    const before = { started: [...this.playing.values()].map((e) => [e.id, e.t0]), war: this.war };
+    const before = this.before = { started: [...(this.before?.started || []), ...[...this.playing.values()].map((e) => [e.id, e.t0])], war: this.war }; // (kept until one start has worked)
     this.all.clear(); // Foundry's page is new, and reports everything
     this.playing.clear();
     await page.evaluate(({ v, before }) => { window.f3dUsualFade = v; window.f3dBefore = before; }, { v: USUAL_FADE, before });
     await page.evaluate(install);
     this.usual = (await this.run("usual").catch(() => null)) ?? USUAL_FADE;
-    Object.assign(this.levels, await this.run("levels").catch(() => null));
+    const levels = await this.run("levels").catch(() => null);
+    Object.assign(this.levels, levels);
+    if (levels) this.before = null;
   }
 
   // A step of one of the GM's volume sliders: {track: id} or {list: id} or {all: "music" | "ambience" | "effects"}, v.

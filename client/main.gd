@@ -1034,7 +1034,10 @@ func _rejoin_later() -> void:
 
 func _rejoin_tick(delta: float) -> void:
 	if rejoin.is_empty():
+		var was := quiet
 		quiet = quiet + minf(delta, 0.5) if joined else 0.0
+		if int(quiet / 3.0) > int(was / 3.0):
+			_send({"type": "here"})  # it may think we have left
 		if quiet > QUIET and not lost_panel.visible:
 			_say_lost("The rules bot isn't answering. If it lost Foundry, it goes back in by itself ...")
 		return
@@ -1072,6 +1075,7 @@ func _back_in(msg: Dictionary) -> void:
 		_leave_game("Your user has another role in Foundry now. Join again.")
 		return
 	_start_over()
+	roll_prompt.forget(true)
 	if is_dm:
 		if possessing:
 			_end_possession("")
@@ -1090,7 +1094,6 @@ func _start_over() -> void:
 	turn_waiting = false
 	party.waiting = false
 	look_saving = false
-	roll_prompt.on_error()
 	models.on_error()
 	pictures.uploader.restart()
 	sheet_import.on_error("The connection was lost. Please try again.")
@@ -1670,6 +1673,10 @@ func _on_module_message(msg: Dictionary) -> void:
 			# The rules bot had lost Foundry and is in again; how things stand comes after this.
 			if joined and rejoin.is_empty():
 				_start_over()
+				roll_prompt.forget(false)
+				last_sent = Vector2.INF  # where we are now
+				if is_dm and not possessing:
+					_send({"type": "unpossess"})
 		"load-scene":
 			if same_scene:
 				same_scene = false
@@ -2348,7 +2355,7 @@ func _process(delta: float) -> void:
 		walk += 1.0
 	if Input.is_action_pressed("move_back"):
 		walk -= 1.0
-	if view.scene_loading or load_state != "" or party.waiting or GraveRunner.keys_taken or typing or not rejoin.is_empty():
+	if view.scene_loading or load_state != "" or party.waiting or GraveRunner.keys_taken or typing or lost_panel.visible:
 		# The scene is still being built: no walking through walls not built yet.
 		# (Or we are on our way into another of our characters, or nobody hears where we go.)
 		turn = 0.0

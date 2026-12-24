@@ -164,7 +164,14 @@ function install() {
     }
     return done;
   };
-  globalThis.f3dTrade = { things, move, repair, safely };
+  // One after the other: the bot stops waiting for one that takes long, and it goes on here all the same.
+  let last = Promise.resolve();
+  const inLine = (f) => (...a) => {
+    const mine = last.then(() => f(...a));
+    last = mine.catch(() => {});
+    return mine;
+  };
+  globalThis.f3dTrade = { things, move: inLine(move), repair: inLine(repair), safely: inLine(safely) };
 }
 
 const run = ({ what, arg }) => globalThis.f3dTrade[what](arg);

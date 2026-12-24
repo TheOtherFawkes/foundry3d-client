@@ -87,8 +87,15 @@ async function openTab() {
   const context = await chromium.launchPersistentContext(profileDir, {
     headless: !config.showBrowser,
   });
-  const mine = tab = context.pages()[0] || (await context.newPage());
+  try {
+    await useTab(context, context.pages()[0] || (await context.newPage()));
+  } catch (e) {
+    await context.close().catch(() => {}); // or the next try couldn't open it
+    throw e;
+  }
+}
 
+async function useTab(context, mine) {
   // Messages and connection changes inside the Foundry tab are passed to this script.
   await mine.exposeFunction("__f3dIncoming", (data) => onMessage(data));
   await mine.exposeFunction("__f3dRoll", (entry) => onRoll(entry));
@@ -103,6 +110,7 @@ async function openTab() {
     lost(why);
     context.close().catch(() => {});
   };
+  tab = mine;
   mine.on("close", closed("its tab was closed"));
   mine.on("crash", closed("its tab crashed"));
   // Foundry's own page goes elsewhere when it gives up on the connection, and when its world is closed.
@@ -197,6 +205,7 @@ async function logIn() {
 async function install() {
   const n = ++visit;
   entering = true;
+  broke = false;
   let s = await tab.evaluate(F.checkSession);
   if (!s.isGM) throw new Error("'" + config.botUser + "' must be a Gamemaster user in Foundry.");
   if (!s.noCanvas) {
@@ -290,6 +299,7 @@ async function waitForGame() {
 
 let visit = 0;       // counts the times we came into Foundry
 let entering = false; // install is at work
+let broke = false;    // ... and the connection was lost again meanwhile
 let worldId = "";
 let away = null;     // while the connection is lost: { since, back: a promise, done }
 
@@ -297,7 +307,7 @@ function lost(why) {
   visit++; // what the old page still says doesn't count
   if (!page) return; // known already
   page = null;
-  if (entering) return; // install notices
+  if (entering) return void (broke = true); // install notices
   let done;
   away = { since: Date.now(), back: new Promise((r) => { done = r; }), done };
   console.warn(`Lost the connection to Foundry (${why}). Going back in as soon as it answers.`);
@@ -315,6 +325,7 @@ async function comeBack() {
       break;
     } catch (e) {
       page = null;
+      broke = false;
       const text = e.message.split("\n")[0];
       if (text !== said) console.warn("Not back in Foundry yet: " + text);
       said = text;
@@ -369,9 +380,9 @@ async function foundry(fn, arg) {
 // Uploads can take a while (big model files): their own, longer time limit.
 // An error that comes from the connection, not from what was asked, has cut = true.
 async function foundryLong(fn, arg, ms) {
-  while (away && !page) await away.back;
-  if (!page) throw new Error("The rules bot is not connected to Foundry.");
   const cut = (text) => Object.assign(new Error(text), { cut: true });
+  while (away && !page && !broke) await away.back; // (install itself comes through here: it must not wait for its own end)
+  if (!page) throw cut("The rules bot is not connected to Foundry.");
   const mine = visit;
   let timer;
   const timeout = new Promise((_, reject) => {
@@ -693,7 +704,7 @@ function jumped(key, at) {
   if (sessions.has(key)) sessions.get(key).at = at;
 }
 const dms = new Map(); // Foundry user id -> { name } for Gamemaster users using the DM client
-const leftGms = new Map(); // the same, for those who left: a late notice of an older connection may say so of one who is here
+const left = new Map(); // user id -> { dm, playing } of those who left: a late notice of an older connection may say so of one who is here
 
 // Scenes are saved in Foundry's data folder (worlds/<world>/foundry3d-scenes/) and
 // copied to rules-bot/scenes/ on the host.
@@ -1797,9 +1808,13 @@ function onMessage(data) {
     if (dms.has(from)) music.level(data);
     return;
   }
-  if (leftGms.has(from)) {
-    if (data.type !== "join") dms.set(from, leftGms.get(from)); // the same for a GM
-    leftGms.delete(from);
+  if (left.has(from)) {
+    const was = left.get(from);
+    left.delete(from);
+    if (data.type !== "join") { // the same
+      if (was.dm) dms.set(from, was.dm);
+      if (was.playing && ![...possessed.values()].some((p) => p.tokenId === was.playing.tokenId)) possessed.set(from, was.playing);
+    }
   }
   const own = sessions.get(from);
   if (own && own.away && data.type !== "join") {
@@ -2412,7 +2427,7 @@ function askFallen(ref, flow, scene, by, readAt) {
   // A step that is being carried out right now, or what follows from it, may ask by itself.
   if (flows.list().some((f) => (!f.prompt || f.later?.length) && [f.refs.attacker, f.refs.target, ...(f.refs.targets || [])].some((r) => r?.key === ref.key))) return;
   flows.begin({ kind: flow.kind, state: flow, refs: { target: ref }, scene, by }).then((f) => { f.fall = true; }).catch((e) => {
-    calledOff.add(ref.key); // not again every second
+    if (!e.cut) calledOff.add(ref.key); // not again every second
     console.error("Could not ask for the roll of " + ref.name + ": " + e.message);
   });
 }
@@ -6249,12 +6264,9 @@ function onUserConnection(userId, connected) {
   if (connected) return;
   if (rolled.has(userId)) dropRolls(userId);
   if (making.delete(userId)) tellMaking();
-  if (dms.has(userId)) {
-    leftGms.set(userId, dms.get(userId));
-    dms.delete(userId);
-    queues.delete(userId);
-  }
   const playing = possessed.get(userId);
+  left.set(userId, { dm: dms.get(userId), playing });
+  if (dms.delete(userId)) queues.delete(userId);
   if (playing && playing.ownerId && pendingMoves.has(userId)) {
     pendingMoves.set(playing.ownerId, pendingMoves.get(userId)); // a GM who left: the last steps still count
   }

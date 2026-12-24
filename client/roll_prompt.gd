@@ -121,6 +121,14 @@ func reset(scene_only := false) -> void:
 	_show_waiting()
 
 
+# After a lost connection: questions that are still open are sent again. all: also those to trade,
+# which end when we are gone.
+func forget(all: bool) -> void:
+	prompts = prompts.filter(func(p): return not all and int(p.get("id", 0)) < 0)
+	answered.clear()
+	_show()
+
+
 func on_message(msg: Dictionary) -> void:
 	match str(msg.get("type", "")):
 		"prompt":

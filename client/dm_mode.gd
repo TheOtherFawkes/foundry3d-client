@@ -2969,7 +2969,7 @@ func reconnected() -> void:
 	scene_uploader.cancel_all()
 	uploader.restart()
 	if save_pending != "":
-		_save_named(save_retry[0], save_retry[1])
+		save_upload_id = scene_uploader.save(save_pending, JSON.stringify(save_pending_state))
 	elif live_id != "" or live_unstored != "":
 		live_id = ""
 		live_base = ""  # all of it
