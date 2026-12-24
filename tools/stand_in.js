@@ -51,8 +51,10 @@ class Actor extends Doc {
     for (const i of d.items || []) this.addItem(i);
   }
   // Status effects as Foundry has them: an active effect with its statuses.
-  get statuses() { return new Set(this.effects.filter((e) => !e.disabled).flatMap((e) => [...e.statuses])); }
-  get temporaryEffects() { return this.effects.filter((e) => !e.disabled && e.statuses.size); }
+  get statuses() { return new Set(this.allApplicableEffects().filter((e) => !e.disabled).flatMap((e) => [...e.statuses])); }
+  given = []; // effects that items give
+  allApplicableEffects() { return [...this.effects, ...this.given]; }
+  get temporaryEffects() { return this.allApplicableEffects().filter((e) => !e.disabled && e.statuses.size); }
   addEffect(d) {
     const e = Object.assign(new Doc({ id: newId("effect"), ...d }), { statuses: new Set(d.statuses || []), parent: this });
     e.delete = async () => this.effects.drop(e);

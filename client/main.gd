@@ -1427,7 +1427,7 @@ func _on_module_message(msg: Dictionary) -> void:
 					_send_path(true)
 				death.set_down(msg.get("down"), fresh)
 				_update_camera()
-		"npc-created", "enemy-placed", "char-owners", "behaviours", "cleanup":
+		"npc-created", "enemy-placed", "char-owners", "behaviours", "cleanup", "status-list":
 			if is_dm:
 				dm.on_message(msg)
 		"away-notice":

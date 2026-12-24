@@ -135,6 +135,12 @@ func _button(key: String, text: String, img: String) -> void:
 	b.set_meta("name", text)
 	b.text = text
 	b.tooltip_text = "%s: click to put it on everybody picked; if all of them have it, to take it off." % text if key.begins_with("id ") else "%s: click to take it off. It isn't one of the list, so it can't be put on here." % text
+	for state in ["pressed", "hover_pressed"]:  # (blue like the other switches of the GM's windows)
+		var blue := StyleBoxFlat.new()
+		blue.bg_color = Color(0.2, 0.38, 0.6) if state == "pressed" else Color(0.24, 0.43, 0.66)
+		blue.set_corner_radius_all(3)
+		blue.set_content_margin_all(4)
+		b.add_theme_stylebox_override(state, blue)
 	b.pressed.connect(_on_press.bind(key))
 	_flow.add_child(b)
 	_buttons[key] = b

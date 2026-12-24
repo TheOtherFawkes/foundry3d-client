@@ -85,9 +85,8 @@ async function rules() {
   await until(() => gm.see(`${W}.visible and ${W}.list.size() == 7`), "the window has what Foundry offers, without what it doesn't");
   await until(() => gm.see(`${W}._bare.is_empty()`), "with their pictures");
   const click = async (name) => {
-    const at = await gm.see(`${W}._buttons["${name}"].get_global_rect().get_center() + Vector2(${W}.position)`);
-    await gm.ask({ do: `${W}._buttons["${name}"].pressed.emit()` });
-    return at;
+    const [x, y, w, h] = await gm.see(`Rect2(${W}._buttons["${name}"].get_global_rect().position + Vector2(${W}.position), ${W}._buttons["${name}"].size)`);
+    await gm.ask({ mouse: { at: [[x + w / 2, y + h / 2]] } });
   };
   const has = (o, id) => o.statuses.has(id);
   const badge = (g, map, id) => g.see(`m.${map}["${id}"]["node"].badges != null and m.${map}["${id}"]["node"].badges.visible`);
@@ -134,8 +133,8 @@ async function rules() {
 
   // Made in Foundry's own browser: with a name of its own that gives a creature away.
   gret.addEffect({ name: "Cursed by Goblin 1", img: "icons/svg/poison.svg", statuses: ["curse"], duration: { remaining: 3, label: "3 Rounds" } });
-  const ring = gret.addEffect({ name: "Ring of flying", img: "icons/svg/fly.svg", statuses: ["fly"] });
-  ring.parent = {}; // (it comes from an item)
+  const ring = Object.assign(new Doc({ id: "ring", name: "Ring of flying", img: "icons/svg/fly.svg" }), { statuses: new Set(["fly"]), parent: {} });
+  gret.given.push(ring); // (it comes from an item)
   await until(() => p1.see("m.hud.effect_list.size() == 2"), "effects made in Foundry show too");
   check((await p1.see("m.hud.effect_list[0][\"name\"]")) === "Cursed by Unknown creature 1", "... a hidden creature's name stays hidden in them: " + (await p1.see("m.hud.effect_list[0][\"name\"]")));
   check(!JSON.stringify(relayedTo("p1", "positions")).includes("Goblin 1"), "... in all that is sent to players");
@@ -144,10 +143,15 @@ async function rules() {
   await pick([], ["p1"]);
   await until(() => gm.see(`${W}._buttons.has("name Cursed by Goblin 1")`), "the GM's window lists it by name");
   await click("name Cursed by Goblin 1");
-  await until(() => gret.effects.length === 1, "... and takes it off");
+  await until(() => gret.effects.length === 0, "... and takes it off");
   await click("id fly");
-  await until(() => ring.disabled === true && gret.effects.length === 1, "one from an item is switched off, not deleted");
+  await until(() => ring.disabled === true, "one from an item is switched off, not deleted");
   await until(() => p1.see("m.hud.effect_list.is_empty()"), "gone from the screen");
+
+  // Whoever has the turn: how far they may walk follows their effects.
+  const turn = bot.run(`(() => { const t = { player: { userId: "p1", base: 6 } }; const out = [];
+    for (const f of [1, 0.5, 0]) { moveFactors.set("p:p1", f); out.push(limitTurn(t), t.player.allowance, limitTurn(t)); } moveFactors.set("p:p1", 1); return out; })()`);
+  check(turn.join() === "true,6,false,true,3,false,true,0,false", "in a turn: 6 squares, 3 when half as fast, 0 when held");
 
   // The GM plays a creature; and a dead one shows none.
   await b.actor.toggleStatusEffect("prone", { active: true });

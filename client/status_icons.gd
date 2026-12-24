@@ -46,7 +46,7 @@ static func _make(pic: Image) -> Image:
 				_ground.set_pixel(x, y, Color(0.07, 0.07, 0.08, 0.85 * clampf(edge, 0.0, 1.0)))
 	var out: Image = _ground.duplicate()
 	if pic != null:
-		var k := SIDE * 0.72 / Vector2(pic.get_size()).length() * sqrt(2.0)
+		var k := SIDE * 0.62 / Vector2(pic.get_size()).length() * sqrt(2.0)
 		pic.resize(maxi(1, int(pic.get_width() * k)), maxi(1, int(pic.get_height() * k)), Image.INTERPOLATE_LANCZOS)
 		out.blend_rect(pic, Rect2i(Vector2i.ZERO, pic.get_size()), (out.get_size() - pic.get_size()) / 2)
 	return out
