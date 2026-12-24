@@ -169,7 +169,7 @@ func _state() -> Dictionary:
 				x[k] = v.wall_parts[i][k]
 		_add(out["part"], "%d %s" % [i, str(x)])
 	for i in v.segments.size():
-		_add(out["seg"], str([i, v.segments[i], v._seg_sight[i], v._seg_door[i], v._seg_y[i], v._seg_boxes[i], v._seg_height[i], v._seg_room[i]]))
+		_add(out["seg"], str([i, v.segments[i], v._seg_door[i], v._seg_y[i], v._seg_boxes[i], v._seg_height[i], v._seg_room[i]]))
 	for db in v._door_builds:
 		var x: Dictionary = db.duplicate()
 		x.erase("unit")
