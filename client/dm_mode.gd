@@ -2948,6 +2948,9 @@ func _on_live(msg: Dictionary) -> void:
 	if str(msg.get("error", "")) != "":
 		_live_failed(str(msg["error"]))
 		return
+	if bool(msg.get("replaced", false)):
+		reopen()
+		return
 	if bool(msg.get("resend", false)):
 		live_base = ""
 		_live_push()
@@ -2960,6 +2963,18 @@ func _on_live(msg: Dictionary) -> void:
 		trig_result.text = "\n".join(PackedStringArray(msg["errors"]))  # triggers that won't run until fixed
 	_check_unsaved()
 	_live_push()
+
+
+# The scene we have open was imported anew (rules-bot/import): the new one takes the place of our copy.
+func reopen() -> void:
+	if save_pending != "":
+		return  # a Save as is on its way: what the GM saves wins
+	scene_uploader.cancel_all()
+	live_id = ""
+	live_base = ""
+	live_unstored = ""
+	_mark_saved()  # nothing of the old one goes out any more
+	open_scene.call(loaded_scene)
 
 
 # A change couldn't be saved: the whole scene goes again in a few seconds.
@@ -3327,7 +3342,7 @@ func _on_save() -> void:
 	if loaded_scene == "":
 		_on_save_as()
 		return
-	ask_save(func(): _status("Everything is saved (changes save by themselves)."))
+	ask_save(func(): _status("Everything is saved%s (changes save by themselves)." % (", and the players here have it" if loaded_scene == shown_scene else "")))
 
 
 # Sends the scene to the rules bot under name n, in pieces (scene_upload.gd): one
