@@ -137,6 +137,9 @@ there. "Target" notes below say where a job moves a part.
   `client/asset_tags.gd`: which item has which tag (keywords plus what was
   given or taken off by hand), saved on the GM's computer.
   `client/default_tags.gd`: the starting tag tree.
+  "Browse..." in any of these lists opens `client/asset_viewer.gd`: the same list with
+  large pictures, one alone, a texture repeated. `client/asset_pictures.gd` makes the
+  pictures, only of what is in view. Checked by `client/tests/viewer_check.tscn`.
 - `client/tests/menu_check.gd`, run by `tools/check_menus.sh`: checks every GM
   control against `client/tests/menu_list.txt` and the rules in `docs/ui-rules.md`.
 - `rules-bot/names.js`: what players may know of a creature: takes names and hit points out of everything the bot sends them. `tools/check_names.js` (`node tools/check_names.js`): checks it, every switch, and what stands on a player's and the GM's screen (`client/tests/names_check.gd`).
