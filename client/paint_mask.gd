@@ -41,8 +41,8 @@ func setup(owner_dm) -> void:
 			"Click textures on the map to choose them; click one again to take it out. Esc or this button: done." if picking() else "Done picking."))
 	pick_button.toggle_mode = true
 	pick_button.tooltip_text = "Eyedropper: every click on the map adds the texture under the mouse to the chosen ones, or takes it out again. Esc ends it."
-	var from_list: Button = dm._button(row, "Add from the list...", Callable())
-	from_list.pressed.connect(func(): dm.pick_texture(from_list, "Choose for the mask", "", func(id: String): _add(id)))
+	var from_list: Button = dm._button(row, "Add from the list...", func():
+		dm.pick_texture(row.get_child(-1), "Choose for the mask", "", func(id: String): _add(id)))
 	from_list.tooltip_text = "Opens the list of all textures; the one you click is added to the chosen ones."
 	dm.view.gm_mask_loaded.connect(_take)
 	_take()
