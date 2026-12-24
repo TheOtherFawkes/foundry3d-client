@@ -3153,9 +3153,11 @@ async function handle(from, msg) {
         const scene = s ? s.scene : dms.get(from)?.view;
         const at = [msg.x, msg.y, msg.z].map(Number);
         if (!scene || msg.scene !== scene || !at.every(Number.isFinite)) break;
-        const { color } = await foundry(F.userInfo, { userId: from });
-        const name = dms.has(from) ? "GM" : sessions.get(from)?.character.name || "";
-        send({ to: "all", type: "ping", scene, x: at[0], y: at[1], z: at[2], name, color });
+        const { name: player, color } = await foundry(F.userInfo, { userId: from });
+        // Whoever is played gives it their name, with the player's beside it. A GM's ping only says
+        // GM while they play nobody. (id: a creature whose name is hidden stays unknown.)
+        send({ to: "all", type: "ping", scene, x: at[0], y: at[1], z: at[2], color, userId: from, ...(s?.enemy ? { id: s.tokenId } : {}),
+          name: s ? s.character.name : "GM", ...(dms.has(from) ? {} : { player }) });
         break;
       }
       case "torch": {

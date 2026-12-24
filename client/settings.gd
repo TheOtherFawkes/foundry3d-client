@@ -28,6 +28,8 @@ extends CanvasLayer
 #               GM's bottom line). It was called show_gm_fog.
 #   show_gm_grid  GM: the grid at the build height (build_grid.gd; only on the GM's bottom line and View menu)
 #   show_gm_names  GM: names above characters and creatures (main.gd; only on the GM's bottom line and View menu)
+#   reach_ring, reach_ring_width, reach_ring_color   the ring on the ground that shows how far
+#               one's weapon reaches: on or off, how wide its line is (cm), its colour (main.gd)
 #   vol_master, vol_music, vol_ambient, vol_effects   0-100 %: the master bus, music,
 #               ambience (with the scene's placed sounds) and trigger sounds (applied here; buses: sounds.gd)
 
@@ -41,14 +43,15 @@ const UI_SCALES := [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
 const FOV_RANGE := [50.0, 110.0]
 const SENS_RANGE := [0.25, 3.0]
 const GM_SPEED_RANGE := [0.25, 3.0]
+const RING_WIDTHS := [1.0, 50.0]  # cm
 # The settings each tab's "Reset this tab" puts back, in tab order.
 const TAB_KEYS := [["quality", "fullscreen", "fov"], ["vol_master", "vol_music", "vol_ambient", "vol_effects"],
-	["mouse_sens", "invert_y", "gm_pan_speed", "gm_orbit_speed", "gm_invert_orbit"], ["ui_scale", "show_fx_icons", "show_gm_weather", "show_gm_grid", "show_gm_names"]]
+	["mouse_sens", "invert_y", "gm_pan_speed", "gm_orbit_speed", "gm_invert_orbit"], ["ui_scale", "reach_ring", "reach_ring_width", "reach_ring_color", "show_fx_icons", "show_gm_weather", "show_gm_grid", "show_gm_names"]]
 
 # "fov" is set by setup() from the camera's own field of view.
 var defaults := {"quality": 1, "fullscreen": false, "fov": 0.0, "mouse_sens": 1.0, "invert_y": false, "ui_scale": 1.0,
 	"vol_master": 100.0, "vol_music": 100.0, "vol_ambient": 100.0, "vol_effects": 100.0,
-	"gm_pan_speed": 1.0, "gm_orbit_speed": 1.0, "gm_invert_orbit": false, "show_fx_icons": true, "show_gm_weather": true, "show_gm_grid": true, "show_gm_names": true}
+	"gm_pan_speed": 1.0, "gm_orbit_speed": 1.0, "gm_invert_orbit": false, "reach_ring": true, "reach_ring_width": 8.0, "reach_ring_color": Color(1.0, 0.3, 0.2, 0.9), "show_fx_icons": true, "show_gm_weather": true, "show_gm_grid": true, "show_gm_names": true}
 var values := {}
 var everyone := {}             # vol_... -> 0 to 1: the GM's volumes for everyone (set_everyone)
 var _dirty := false            # changed since the file was last written
@@ -204,6 +207,8 @@ func _clean(k: String, v) -> Variant:
 	var d = defaults[k]
 	if d is bool:
 		return v if v is bool else d
+	if d is Color:
+		return v if v is Color else d
 	if not (v is int or v is float):
 		return d
 	match k:
@@ -215,6 +220,8 @@ func _clean(k: String, v) -> Variant:
 			return clampf(float(v), SENS_RANGE[0], SENS_RANGE[1])
 		"gm_pan_speed", "gm_orbit_speed":
 			return clampf(float(v), GM_SPEED_RANGE[0], GM_SPEED_RANGE[1])
+		"reach_ring_width":
+			return clampf(float(v), RING_WIDTHS[0], RING_WIDTHS[1])
 		"vol_master", "vol_music", "vol_ambient", "vol_effects":
 			return clampf(float(v), 0.0, 100.0)
 		"ui_scale":
@@ -339,6 +346,9 @@ func _build() -> void:
 	for s in UI_SCALES:
 		names.append("%d%%" % roundi(float(s) * 100.0))
 	_option(i, "ui_scale", "UI scale", names, "The size of all text, buttons and panels.")
+	_check(i, "reach_ring", "Reach ring", "A ring on the ground around your character: how far the weapon you hold reaches. Only on your own screen. Bows and the like have none; the distance under the crosshair says whether they reach.")
+	_slider(i, "reach_ring_width", "Reach ring thickness", RING_WIDTHS[0], RING_WIDTHS[1], 1.0, "%d cm", "How wide the ring's line is.")
+	_color(i, "reach_ring_color", "Reach ring colour", "The colour of the ring, and how see-through it is.")
 	_check(i, "show_fx_icons", "Show light/sound icons", "GM: markers on free lights and sounds. Players never see them. Also at the bottom of the GM's screen.")
 	_check(i, "show_gm_weather", "Show weather to me (GM)", "GM: fog, rain and snow in your view from above, and the sound of the rain. Players always get them. Also at the bottom of the GM's screen.")
 
@@ -408,6 +418,18 @@ func _check(g: GridContainer, key: String, text: String, tip: String) -> void:
 	_widgets[key] = [b, null, ""]
 
 
+func _color(g: GridContainer, key: String, text: String, tip: String) -> void:
+	_row_label(g, text, tip)
+	var b := ColorPickerButton.new()
+	b.custom_minimum_size = Vector2(60, 28)
+	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	b.tooltip_text = tip
+	b.color_changed.connect(func(c: Color): set_value(key, c))
+	g.add_child(b)
+	g.add_child(Control.new())
+	_widgets[key] = [b, null, ""]
+
+
 func _slider(g: GridContainer, key: String, text: String, lo: float, hi: float, step: float, fmt: String, tip: String) -> void:
 	_row_label(g, text, tip)
 	var s := HSlider.new()
@@ -437,6 +459,8 @@ func _show(key: String) -> void:
 		(wdg as OptionButton).select(UI_SCALES.find(v) if key == "ui_scale" else int(v))
 	elif wdg is CheckBox:
 		(wdg as CheckBox).set_pressed_no_signal(bool(v))
+	elif wdg is ColorPickerButton:
+		(wdg as ColorPickerButton).color = v
 	elif wdg is HSlider:
 		(wdg as HSlider).set_value_no_signal(float(v))
 		(_widgets[key][1] as Label).text = str(_widgets[key][2]) % v

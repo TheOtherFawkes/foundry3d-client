@@ -140,7 +140,9 @@ attack); each entry of `abilities` carries the same as `range`. null = no limit.
 
 The first band whose `to` (squares) is not less than the distance counts. `"ok": false`
 in a band means it can't be used there, `"dr"` changes the DR there. `sight` = needs a
-clear line. The players' screens draw the ring and show the words from this.
+clear line. The players' screens draw the ring and show the words from this; The ring is
+there for what reaches up to 8 squares, as a bow's would be a line on the horizon; `"ring": true`
+or `false` beside `bands` decides it for a single kind of weapon.
 
 **attack** and **use** get what was measured as `sight`: `{ dist, los }` (for `use` a list,
 one per target). They throw an Error with the reason to refuse; nothing is used up then.

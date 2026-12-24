@@ -2,6 +2,38 @@ extends RefCounted
 
 const Models := preload("res://models.gd")
 
+const RING_MOST := 8.0         # squares
+
+# The player's ring, laid over whatever ground is really there (as brush_marker.gd does): every
+# point that is as far from the feet as the weapon reaches, up and down hill too. Not on walls
+# and bodies. In a box around the ring, so that no more of the screen than that is looked at.
+const GROUND_RING := """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, depth_test_disabled, cull_front, shadows_disabled, fog_disabled;
+uniform sampler2D depth_tex : hint_depth_texture, filter_nearest, repeat_disable;
+uniform vec4 color : source_color;
+uniform float far;
+uniform float width;
+varying flat vec3 feet;
+void vertex() {
+	feet = MODEL_MATRIX[3].xyz;
+}
+void fragment() {
+	vec4 v = INV_PROJECTION_MATRIX * vec4(vec3(SCREEN_UV, textureLod(depth_tex, SCREEN_UV, 0.0).r) * 2.0 - 1.0, 1.0);
+	vec3 p = (INV_VIEW_MATRIX * vec4(v.xyz / v.w, 1.0)).xyz;
+	vec3 n = normalize(cross(dFdx(p), dFdy(p)));
+	vec3 off = p - feet;
+	float d = length(off);
+	float soft = fwidth(d);
+	float a = smoothstep(far - width - soft, far - width, d) * (1.0 - smoothstep(far, far + soft, d));
+	if (a <= 0.0 || abs(n.y) < 0.35 || abs(off.y) > 0.6 * length(off.xz) + 0.1) {
+		discard;
+	}
+	ALBEDO = color.rgb;
+	ALPHA = color.a * a;
+}
+"""
+
 # How far something reaches and whether a target is within it. The distances and
 # the words come from the game system's rules (rules-bot "range"): this only
 # measures, compares and draws. The rules decide again when it is really used.
@@ -24,6 +56,14 @@ static func judge(reach, dist: float, los: bool) -> Dictionary:
 				words = {"ok": bool(b.get("ok", true)), "text": str(b.get("label", ""))}
 				break
 	return words
+
+
+# How far the player's own ring for it goes, or 0 for none. At a bow's range it would only be
+# a line on the horizon (it was taken for the border of the map), so beyond RING_MOST there is
+# none, unless the rules say so themselves ("ring": true or false).
+static func ring_of(reach) -> float:
+	var far := farthest(reach)
+	return far if far > 0.0 and bool((reach as Dictionary).get("ring", far <= RING_MOST)) else 0.0
 
 
 # The farthest it can be used from, or 0 when there is no limit.
@@ -77,3 +117,30 @@ static func size_ring(ring: MeshInstance3D, at: Vector3, far: float, width := 0.
 		mesh.outer_radius = far
 		mesh.inner_radius = maxf(far - width, 0.005)
 	ring.position = at + Vector3(0, 0.05, 0)
+
+
+# The player's own ring (GROUND_RING).
+static func make_ground_ring() -> MeshInstance3D:
+	var ring := MeshInstance3D.new()
+	ring.mesh = BoxMesh.new()
+	var m := ShaderMaterial.new()
+	m.shader = Shader.new()
+	m.shader.code = GROUND_RING
+	ring.material_override = m
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.visible = false
+	return ring
+
+
+# Around these feet, far and width in squares; far 0 = hidden.
+static func lay_ground_ring(ring: MeshInstance3D, feet: Vector3, far: float, width: float, tint: Color) -> void:
+	ring.visible = far > 0.0
+	if not ring.visible:
+		return
+	var out := (far + 0.1) * 2.0
+	(ring.mesh as BoxMesh).size = Vector3(out, far * 1.1 + 0.2, out)
+	var m := ring.material_override as ShaderMaterial
+	m.set_shader_parameter("far", far)
+	m.set_shader_parameter("width", minf(width, far))
+	m.set_shader_parameter("color", tint)
+	ring.position = feet
