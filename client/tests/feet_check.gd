@@ -93,7 +93,7 @@ func _player() -> void:
 			continue
 		for id in [["others", "p2"], ["enemies", "e1"]]:
 			var n: Node3D = m.get(id[0])[id[1]]["node"]
-			var feet: float = n.stand.global_position.y
+			var feet: float = n.ground.global_position.y
 			sunk.append(feet - v.footing.top(v.shapes[0], Vector2(n.position.x, n.position.z)))
 	e = e.duplicate()
 	e.pressed = false
@@ -106,10 +106,18 @@ func _player() -> void:
 	await get_tree().create_timer(1.0).timeout
 	for id in [["others", "p2"], ["enemies", "e1"]]:
 		var n: Node3D = m.get(id[0])[id[1]]["node"]
-		_is("%s stands on what is drawn" % id[0], absf(n.stand.global_position.y - _seen(n.position.x, n.position.z, 0.45)) < 0.005)
+		_is("%s stands on what is drawn" % id[0], absf(n.ground.global_position.y - _seen(n.position.x, n.position.z, 0.45)) < 0.005)
 		_is("its own height is the level", n.position.y == 0.0)
-	_is("our own body's shadow stands on the bumps", absf(m.my_shadow.stand.global_position.y - v.footing.top(v.shapes[0], Vector2(m.token.position.x, m.token.position.z))) < 0.01)
+	_is("our own body's shadow stands on the bumps", absf(m.my_shadow.ground.global_position.y - v.footing.top(v.shapes[0], Vector2(m.token.position.x, m.token.position.z))) < 0.01)
+	m.link.user_id = "me"
+	_msg({"type": "turn-state", "active": true, "turnId": 1, "round": 1, "current": {"kind": "player", "userId": m.link.user_id, "name": "Mike"},
+			"order": [{"userId": m.link.user_id, "name": "Mike"}], "allowance": 3.0, "attacked": false})
+	m.look_pitch = -0.6
+	await _wait(5)
+	_is("our turn's ring shows", m.move_ring != null and m.move_ring.visible)
 	await _shot("player")
+	m.look_pitch = 0.0
+	_msg({"type": "turn-state", "active": false})
 	var ann: Node3D = m.others["p2"]["node"]
 	m.set_process(false)
 	m.camera.look_at_from_position(ann.position + Vector3(1.6, 0.55, 1.2), ann.position + Vector3(0, 0.4, 0))

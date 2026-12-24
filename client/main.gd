@@ -240,7 +240,7 @@ var turn_used := 0.0           # squares moved so far this turn
 var turn_attacked := false     # one attack per turn
 var turn_waiting := false      # sent "end turn" or "reset turn": hold still until the bot answers
 var move_ring: MeshInstance3D  # shows how far we can still move
-var ring_mesh: TorusMesh
+var ring_left := -1.0          # what it shows
 
 var start_panel: PanelContainer   # first screen: Join as GM / Join as Player
 var join_role := "player"         # "gm" or "player", picked on the first screen
@@ -604,7 +604,7 @@ func _update_camera() -> void:
 		eye = token.position + Vector3(0, my_shadow.eye_height() + cam_up + cam_lag, 0)
 		my_body.rotation.y = token.rotation.y
 		# Its feet on the bumps the camera glides over (its neck never up into the picture).
-		my_body.hang(eye + Vector3(0, clampf(my_shadow.stand.position.y * my_shadow.scale.y - cam_up, -0.3, 0.04), 0))
+		my_body.hang(eye + Vector3(0, clampf(my_shadow.ground.position.y * my_shadow.scale.y - cam_up, -0.3, 0.04), 0))
 	camera.position = eye
 	camera.rotation = Vector3(look_pitch, token.rotation.y, 0)
 	if view != null:
@@ -4367,27 +4367,17 @@ func _update_move_ring() -> void:
 	if move_ring == null:
 		if not show:
 			return
-		ring_mesh = TorusMesh.new()
-		ring_mesh.rings = 48
-		ring_mesh.ring_segments = 6
-		move_ring = MeshInstance3D.new()
-		move_ring.mesh = ring_mesh
-		var m := StandardMaterial3D.new()
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.albedo_color = Color(0.95, 0.8, 0.2, 0.8)
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		move_ring.material_override = m
+		move_ring = Reach.make_ground_ring()
 		add_child(move_ring)
 	move_ring.visible = show
 	if not show:
 		_update_turn_label()
 		return
 	# The ring marks how far we can still go; it shrinks as we walk.
-	if absf(ring_mesh.outer_radius - left) > 0.01:
-		ring_mesh.outer_radius = left
-		ring_mesh.inner_radius = maxf(left - 0.06, 0.005)
+	if absf(ring_left - left) > 0.01:
+		ring_left = left
 		_update_turn_label()
-	move_ring.position = token.position + Vector3(0, 0.04, 0)
+	Reach.lay_ground_ring(move_ring, token.position, left, 0.06, Color(0.95, 0.8, 0.2, 0.8))
 
 
 # ---------------- Character sheet ----------------
