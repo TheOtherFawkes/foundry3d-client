@@ -420,6 +420,67 @@ static func footprint(kind: String) -> Array:
 	return info["half"] if not info.is_empty() else [0.3, 0.3]
 
 
+# What stops walking at size 1: [half width, half depth] of the model, or for something
+# tall on a narrow foot (a tree) only that foot, [.., .., its middle's x, z]: one walks
+# under the crown. Something as low as a body or with a foot nearly as wide stays whole.
+static func foot(kind: String) -> Array:
+	var info := _load(kind)
+	if info.is_empty():
+		return [0.3, 0.3]
+	if not info.has("foot"):
+		info["foot"] = find_foot(kind, info["scene"])
+	return info["foot"] if not info["foot"].is_empty() else info["half"]
+
+
+const FOOT_FROM := 1.3      # squares: only what is higher than this has a foot of its own
+const FOOT_SHARE := 0.2     # and only if that covers less than this much of the ground the model does
+const FOOT_BANDS := [[0.0, 0.15], [0.15, 0.3]]  # heights looked at: the narrower one counts, without a tree's roots or lowest twigs
+
+
+# The foot of a model that was read, or []. Kept on it, so that it can be found in the background.
+static func find_foot(kind: String, root: Node3D) -> Array:
+	if root.has_meta("foot"):
+		return root.get_meta("foot")
+	var out := []
+	var box := _bounds(root)
+	var fit := _fit(kind, box)
+	if box.size.y * fit > FOOT_FROM:
+		var c := box.get_center()
+		var to := Transform3D(Basis.from_scale(Vector3.ONE * fit), -Vector3(c.x, box.position.y, c.z) * fit)
+		var tris := PackedVector3Array()
+		for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+			if mi.mesh != null:
+				tris.append_array(to * _local_xf(mi, root) * mi.mesh.get_faces())
+		var least := box.size.x * box.size.z * fit * fit * FOOT_SHARE
+		for band in FOOT_BANDS:
+			var r := _slice(tris, band[0], band[1])
+			if r.has_area() and r.get_area() < least:
+				least = r.get_area()
+				out = [maxf(r.size.x / 2.0, 0.05), maxf(r.size.y / 2.0, 0.05), r.get_center().x, r.get_center().y]
+	root.set_meta("foot", out)
+	return out
+
+
+# The ground covered by the triangles' parts between two heights.
+static func _slice(tris: PackedVector3Array, low: float, high: float) -> Rect2:
+	var lo := Vector2.INF
+	var hi := -Vector2.INF
+	for i in range(0, tris.size() - 2, 3):
+		if tris[i].y > high and tris[i + 1].y > high and tris[i + 2].y > high:
+			continue
+		for e in 3:
+			var a := tris[i + e]
+			var b := tris[i + (e + 1) % 3]
+			if minf(a.y, b.y) > high or maxf(a.y, b.y) < low:
+				continue
+			var d := b.y - a.y
+			for y in [clampf(a.y, low, high), clampf(b.y, low, high)]:
+				var q := a.lerp(b, (y - a.y) / d) if absf(d) > 0.0001 else a
+				lo = lo.min(Vector2(q.x, q.z))
+				hi = hi.max(Vector2(q.x, q.z))
+	return Rect2(lo, hi - lo) if lo.x <= hi.x else Rect2()
+
+
 # The model's height at size 1 (squares), or 0 when it can't be read.
 static func height(kind: String) -> float:
 	var info := _load(kind)
@@ -811,16 +872,22 @@ static func _load(kind: String) -> Dictionary:
 	return _cache[kind]
 
 
+# What a model of this size is scaled by.
+static func _fit(kind: String, box: AABB) -> float:
+	var longest := maxf(box.size.x, maxf(box.size.y, box.size.z))
+	var want := 1.2 * SQUARE if is_import(kind) else target_size(kind.get_file().get_basename())  # (files come in any unit)
+	if want > 0.0 and longest > 0.0 and (longest > want * TOLERANCE or longest < want / TOLERANCE):
+		return want / longest * UNIT
+	return UNIT  # metres -> squares
+
+
 static func _info(kind: String, root: Node3D) -> Dictionary:
 	var info := {}
 	if root != null:
 		var box := _bounds(root)
 		var longest := maxf(box.size.x, maxf(box.size.y, box.size.z))
 		if longest > 0.0:
-			var fit := UNIT  # metres -> squares
-			var want := 1.2 * SQUARE if is_import(kind) else target_size(kind.get_file().get_basename())  # (files come in any unit)
-			if want > 0.0 and (longest > want * TOLERANCE or longest < want / TOLERANCE):
-				fit = want / longest * UNIT
+			var fit := _fit(kind, box)
 			var c := box.get_center()
 			info = {"scene": root, "fit": fit, "offset": -Vector3(c.x, box.position.y, c.z) * fit,
 					"half": [maxf(box.size.x * fit / 2.0, 0.05), maxf(box.size.z * fit / 2.0, 0.05)],

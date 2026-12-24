@@ -4601,18 +4601,19 @@ func prop_at(p: Vector3) -> int:
 
 # Half width and depth of an object on the ground (at least a small square).
 func _footprint(o: Dictionary) -> Vector2:
-	var solid := _own_solid(o)
-	var h := Vector2(solid[0], solid[1]) if solid.size() == 2 else Vector2(0.3, 0.3)
+	var solid: Array = Models.footprint(o["kind"]) if Models.is_kind(o["kind"]) else _own_solid(o)
+	var h := Vector2(solid[0], solid[1]) if not solid.is_empty() else Vector2(0.3, 0.3)
 	return Vector2(maxf(h.x, 0.2), maxf(h.y, 0.2)) * float(o["size"])
 
 
-# An object's own box [half width, half depth] ([] = none): props.gd, or a model's size.
+# An object's own box [half width, half depth] ([] = none): props.gd, or a model's size;
+# a tree's foot has its middle's x and z as well (Models.foot).
 func _own_solid(o: Dictionary) -> Array:
 	if Props.is_stone(o["kind"]):
 		# Hanging ones and those low enough to step over stop nobody.
 		return [] if Props.mount(o["kind"]) == "top" or stone_height(o) < STEP_UP else _stone_box(o)
 	if Models.is_kind(o["kind"]):
-		return Models.footprint(o["kind"])
+		return Models.foot(o["kind"])
 	return Props.KINDS[o["kind"]]["solid"]
 
 
@@ -4622,7 +4623,15 @@ func solid_of(o: Dictionary) -> Array:
 	if b == 0:
 		return []
 	var s := _own_solid(o)
-	return s if s.size() == 2 or b != 1 else (_stone_box(o) if Props.is_stone(o["kind"]) else [0.3, 0.3])
+	return s if not s.is_empty() or b != 1 else (_stone_box(o) if Props.is_stone(o["kind"]) else [0.3, 0.3])
+
+
+# Where on the map the middle of that box is.
+static func solid_middle(o: Dictionary, solid: Array) -> Vector2:
+	var at := Vector2(float(o["x"]), float(o["z"]))
+	if solid.size() < 4:
+		return at
+	return at + Vector2(solid[2], solid[3]).rotated(-float(o["rot"])) * float(o["size"])
 
 
 # Whether a kind stops walking when the DM hasn't said: models do, props.gd as listed.
@@ -4631,12 +4640,12 @@ func default_block(kind: String) -> bool:
 
 
 func blocks(id: int) -> bool:
-	return props.has(id) and solid_of(props[id]).size() == 2
+	return props.has(id) and not solid_of(props[id]).is_empty()
 
 
 func set_prop_block(id: int, on: bool) -> void:
 	if props.has(id):
-		props[id]["b"] = -1 if on == (_own_solid(props[id]).size() == 2) else int(on)
+		props[id]["b"] = -1 if on == (not _own_solid(props[id]).is_empty()) else int(on)
 
 
 # ---------------- Stalagmites, stalactites, columns ----------------
@@ -4936,10 +4945,11 @@ func _wall_gap(p: Vector3, radius: float) -> float:
 	# Solid objects (tables, barrels, trees) are boxes turned with the object.
 	for o in _props_near(p):
 		var solid: Array = solid_of(o)
-		if solid.size() != 2 or absf(float(o["y"]) - p.y) > 1.2:
+		if solid.is_empty() or absf(float(o["y"]) - p.y) > 1.2:
 			continue
-		var ddx := p.x - float(o["x"])
-		var ddz := p.z - float(o["z"])
+		var mid := solid_middle(o, solid)
+		var ddx := p.x - mid.x
+		var ddz := p.z - mid.y
 		var reach := Vector2(solid[0], solid[1]).length() * float(o["size"]) + radius
 		if absf(ddx) > reach or absf(ddz) > reach:
 			continue
@@ -4970,7 +4980,7 @@ func _props_near(p: Vector3) -> Array:
 		if absf(p.x - o["x"]) > 6.0 and o["size"] <= 1.0 and not Models.is_kind(o["kind"]):
 			continue  # nothing built in is this wide
 		var solid: Array = solid_of(o)
-		if solid.size() == 2 and Vector2(p.x - o["x"], p.z - o["z"]).length() < Vector2(solid[0], solid[1]).length() * float(o["size"]) + 2.0:
+		if not solid.is_empty() and Vector2(p.x, p.z).distance_to(solid_middle(o, solid)) < Vector2(solid[0], solid[1]).length() * float(o["size"]) + 2.0:
 			_near_props.append(o)
 	return _near_props
 

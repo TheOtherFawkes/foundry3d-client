@@ -249,9 +249,13 @@ static func _generate(o: Dictionary) -> Dictionary:
 		lay["well"] = well if lv > 0 else Rect2()
 		# Flights change sides from level to level, or each would stand on the last one's well.
 		lay["stairs_low_side"] = lv % 2 == 1
+		var had: int = scene["props"].size()
 		_emit_level(scene, o, rng, lay, y, h)
 		if lv == 0:
 			scene["spawn"] = _spawn_spot(lay["rects"][0], stairs_up)
+		# In the first room: where one starts or comes up, where the stairs up begin, and what isn't floor.
+		var stops: Array = [Vector2(scene["spawn"][0], scene["spawn"][1])] if lv == 0 else [Vector2(well.end.x + 1.3, well.get_center().y)]
+		var holes: Array = [well] if lv > 0 else []
 		if stairs_up:
 			# Stairs in this level's first room, along x, climbing to the next level.
 			var r: Rect2 = lay["rects"][0]["r"]
@@ -262,7 +266,10 @@ static func _generate(o: Dictionary) -> Dictionary:
 			# The next level starts with the same room (the hall's upper half);
 			# a well over the stairs stays open, all but the landing at the top.
 			start = r
+			stops.append(a - Vector2(0.5, 0.0))
+			holes.append(Rect2(a.x, zr - ramp_w / 2.0, ramp_len, ramp_w))
 			well = Rect2(a.x - 0.5, zr - ramp_w / 2.0 - 0.25, (b.x - 0.7) - (a.x - 0.5), ramp_w + 0.5)
+		_open_level(scene, lay, had, stops, holes)
 	return {"scene": scene, "rooms": made, "wanted": int(o["rooms"])}
 
 
@@ -326,6 +333,8 @@ static func _layout(o: Dictionary, rng: RandomNumberGenerator, first: Rect2, wan
 					ok = false
 			if not ok:
 				break
+		if hall == null and ok and (round_room or rects[pi]["round"]) and not _open_between(rects[pi], {"r": room, "round": round_room}):
+			ok = false
 		if hall != null and ok and _overlap(hall, room) > EPS and not round_room:
 			ok = false
 		if ok and pi == 0 and well.has_area():
@@ -345,6 +354,24 @@ static func _layout(o: Dictionary, rng: RandomNumberGenerator, first: Rect2, wan
 			links.append([pi, rects.size() - 1])
 		count += 1
 	return {"rects": rects, "links": links, "count": count, "keep_first": keep_first_square}
+
+
+# Whether two rooms laid over each other (one is round) meet widely enough to walk through.
+static func _open_between(a: Dictionary, b: Dictionary) -> bool:
+	for part in Geometry2D.intersect_polygons(_outline(a), _outline(b)):
+		var box := Rect2(part[0], Vector2.ZERO)
+		for q in part:
+			box = box.expand(q)
+		if maxf(box.size.x, box.size.y) >= 1.2:
+			return true
+	return false
+
+
+static func _outline(e: Dictionary) -> PackedVector2Array:
+	var r: Rect2 = e["r"]
+	if e["round"]:
+		return Rooms.circle(r.get_center(), r.get_center() + Vector2(minf(r.size.x, r.size.y) / 2.0, 0))
+	return Rooms.rect(r.position, r.end)
 
 
 # A hallway leaving `parent` through its side facing `dir`.
@@ -454,11 +481,7 @@ static func _emit_level(scene: Dictionary, o: Dictionary, rng: RandomNumberGener
 	for i in rects.size():
 		var e: Dictionary = rects[i]
 		var r: Rect2 = e["r"]
-		var pts: PackedVector2Array
-		if e["round"]:
-			pts = Rooms.circle(r.get_center(), r.get_center() + Vector2(minf(r.size.x, r.size.y) / 2.0, 0))
-		else:
-			pts = Rooms.rect(r.position, r.end)
+		var pts := _outline(e)
 		var p := []
 		for q in pts:
 			p.append([snappedf(q.x, 0.01), snappedf(q.y, 0.01)])
@@ -549,6 +572,127 @@ static func _emit_level(scene: Dictionary, o: Dictionary, rng: RandomNumberGener
 
 
 # Where players start: the first room, clear of the stairs if it has them.
+# ---------------- Ways through the clutter ----------------
+
+const WAY_CELL := 0.25       # squares between the points looked at
+const WAY_ROOM := 0.32       # from the middle of a way to what stands beside it: a player and a little
+
+# Takes away what stands between the ways in and out of the rooms of one level.
+# had: the first of its props. stops, holes: places to reach in the first room, and what isn't floor there.
+static func _open_level(scene: Dictionary, lay: Dictionary, had: int, stops: Array, holes: Array) -> void:
+	var rects: Array = lay["rects"]
+	for i in rects.size():
+		var points: Array = stops.duplicate() if i == 0 else []
+		var r: Rect2 = rects[i]["r"]
+		for l in lay["links"]:
+			if i in l:
+				var other: Rect2 = rects[l[1] if l[0] == i else l[0]]["r"]
+				var seg := _shared_edge(r, other)
+				points.append(r.intersection(other).get_center() if seg.is_empty() else (seg[0] + seg[1]) / 2.0)
+		_open_ways(scene, had, _outline(rects[i]), [], points, holes if i == 0 else [])
+
+
+# Takes away the props (from number `had` on) that stand in the way between `points`
+# inside an outline: as few as can be, those the shortest ways would lead through.
+# walls: [[a, b, doorway]] inside it. Draws no random numbers.
+static func _open_ways(scene: Dictionary, had: int, outline: PackedVector2Array, walls: Array, points: Array, holes := []) -> void:
+	var box := Rect2(outline[0], Vector2.ZERO)
+	for q in outline:
+		box = box.expand(q)
+	var stands: Array = []  # [prop, cells]
+	for p in scene["props"].slice(had):
+		if box.has_point(Vector2(p[1], p[2])) and not _solid(p).is_empty():
+			stands.append([p, []])
+	if stands.is_empty() or points.size() < 2:
+		return
+	var grid := AStarGrid2D.new()
+	grid.region = Rect2i(Vector2i.ZERO, Vector2i((box.size / WAY_CELL).ceil()) + Vector2i.ONE)
+	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	grid.update()
+	for x in grid.region.size.x:
+		for z in grid.region.size.y:
+			var c := Vector2i(x, z)
+			var q := box.position + Vector2(c) * WAY_CELL
+			if not Geometry2D.is_point_in_polygon(q, outline) or _edge_dist(q, outline) < WAY_ROOM \
+					or holes.any(func(h): return h.grow(WAY_ROOM).has_point(q)) \
+					or walls.any(func(w): return _by_wall(q, w)):
+				grid.set_point_solid(c)
+				continue
+			for s in stands:
+				if _prop_dist(s[0], q) < WAY_ROOM:
+					s[1].append(c)
+					grid.set_point_weight_scale(c, 100.0)
+	var cells: Array = points.map(func(p): return _free_cell(grid, (p - box.position) / WAY_CELL))
+	var gone: Array = []
+	for i in range(1, cells.size()):
+		if cells[0] == null or cells[i] == null:
+			continue
+		for c in grid.get_id_path(cells[0], cells[i]):
+			for s in stands:
+				if c in s[1] and not gone.any(func(g): return is_same(g, s[0])):
+					gone.append(s[0])
+	_take_away(scene, had, gone)
+
+
+# Whether q is too close to a wall [a, b, doorway], and not in its doorway.
+static func _by_wall(q: Vector2, w: Array) -> bool:
+	return Geometry2D.get_closest_point_to_segment(q, w[0], w[1]).distance_to(q) < WAY_ROOM \
+			and absf((q - w[2]).dot((w[1] - w[0]).normalized())) > 0.2
+
+
+static func _free_cell(grid: AStarGrid2D, at: Vector2) -> Variant:
+	var best = null
+	for x in range(-4, 5):
+		for z in range(-4, 5):
+			var c := Vector2i(at.round()) + Vector2i(x, z)
+			if grid.is_in_boundsv(c) and not grid.is_point_solid(c) and (best == null or Vector2(c).distance_to(at) < Vector2(best).distance_to(at)):
+				best = c
+	return best
+
+
+# Takes away the props (from number `had` on) at height y that stand on lines people walk along.
+static func _clear_lines(scene: Dictionary, had: int, lines: Array, y := 0.0) -> void:
+	var gone: Array = []
+	for p in scene["props"].slice(had):
+		if absf(maxf(p[8] if p.size() > 8 else 0.0, 0.0) - y) > 0.01 or _solid(p).is_empty():
+			continue
+		var at := Vector2(p[1], p[2])
+		var reach: float = Vector2(_solid(p)[0], _solid(p)[1]).length() * p[4] + 3.0 * WAY_ROOM
+		for l in lines:
+			for i in l.size() - 1:
+				var near := Geometry2D.get_closest_point_to_segment(at, l[i], l[i + 1])
+				if near.distance_to(at) > reach + 2.0 * p[4]:
+					continue
+				var n := ceili(l[i].distance_to(l[i + 1]) / 0.2)
+				for k in n + 1:
+					if _prop_dist(p, l[i].lerp(l[i + 1], float(k) / maxi(n, 1))) < WAY_ROOM:
+						gone.append(p)
+						break
+	_take_away(scene, had, gone)
+
+
+static func _take_away(scene: Dictionary, had: int, gone: Array) -> void:
+	for i in range(scene["props"].size() - 1, had - 1, -1):
+		if gone.any(func(p): return is_same(p, scene["props"][i])):
+			scene["props"].remove_at(i)
+
+
+# The box of a placed prop that stops walking, as SceneView.solid_of ([] = none).
+static func _solid(p: Array) -> Array:
+	if p.size() > 10 and p[10] == 0 or Props.mount(p[0]) == "top":
+		return []
+	return Models.foot(p[0]) if Models.is_kind(p[0]) else Props.KINDS[p[0]]["solid"]
+
+
+# How far q is from that box.
+static func _prop_dist(p: Array, q: Vector2) -> float:
+	var s := _solid(p)
+	var d := (q - Vector2(p[1], p[2])).rotated(p[3]) / float(p[4])
+	if s.size() == 4:
+		d -= Vector2(s[2], s[3])
+	return (d.abs() - Vector2(s[0], s[1])).max(Vector2.ZERO).length() * float(p[4])
+
+
 static func _spawn_spot(e: Dictionary, stairs: bool) -> Array:
 	var r: Rect2 = e["r"]
 	if stairs:
@@ -590,6 +734,8 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 			chambers.append({"c": Vector2.ZERO, "r": r0, "pts": _blob(Vector2.ZERO, r0, rng, stairs_up)})
 		else:
 			chambers.append({"c": start_c, "r": start_r, "pts": start_pts})
+			lanes.append(PackedVector2Array([start_c, Vector2(well.end.x + 1.5, start_c.y), Vector2(well.end.x + 1.5, well.get_center().y)]))  # from the top of the slope
+		var had: int = scene["props"].size()
 		var tries := 0
 		while chambers.size() < per and tries < per * 60:
 			tries += 1
@@ -683,6 +829,7 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 				if y > 0.0:
 					prop.append(y)
 				scene["props"].append(prop)
+		_clear_lines(scene, had, lanes, y)
 		if lv == 0:
 			var sp: Vector2 = chambers[0]["c"] + (Vector2(0, -2.0) if stairs_up else Vector2.ZERO)
 			scene["spawn"] = [snappedf(sp.x, 0.05), snappedf(sp.y, 0.05), 0.0]
@@ -698,6 +845,7 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 			var b := c0 + Vector2(ramp_len / 2.0, 0)
 			scene["ramps"].append({"a": [snappedf(a.x, 0.01), snappedf(a.y, 0.01)], "b": [snappedf(b.x, 0.01), snappedf(b.y, 0.01)],
 				"w": 2.0, "y0": y, "y1": snappedf(y + gap, 0.05), "k": "ramp", "s": caves[0]["f"]})
+			_clear_lines(scene, had, [PackedVector2Array([a - Vector2(0.7, 0.0), Vector2(a.x - 0.7, chambers[0]["c"].y), chambers[0]["c"]])], y)
 			start_c = chambers[0]["c"]
 			start_r = chambers[0]["r"]
 			start_pts = chambers[0]["pts"]
@@ -968,6 +1116,7 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 				if grid.is_in_boundsv(cell) and hr.has_point(Vector2(cell)):
 					grid.set_point_solid(cell, true)
 	var paths: Array = []
+	var lines: Array = []  # the middles of the paths, from door to square
 	# Nearest houses first; each path runs to the nearest bit of path already
 	# laid (or the square), so the paths branch like a real village's.
 	var network: Array = [Vector2i.ZERO]
@@ -995,6 +1144,7 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 		var band := _band(_smooth(line), pw / 2.0, 400)
 		if band.size() >= 3:
 			paths.append(band)
+			lines.append(line)
 	for band in paths:
 		scene["grounds"].append({"p": _arr(band), "f": 3, "y": 0.0, "u": 0})
 	scene["grounds"].append({"p": _arr(Rooms.circle(Vector2.ZERO, Vector2(plaza_r, 0))), "f": 3, "y": 0.0, "u": 0})
@@ -1052,6 +1202,9 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 			break
 		scene["props"].append([kind, snappedf(spot.x, 0.01), snappedf(spot.y, 0.01), snappedf(rng.randf() * TAU, 0.01),
 			snappedf(rng.randf_range(osz.x, osz.y), 0.05), -1, 0, rng.randi_range(0, 99999)])
+	for hs in houses:
+		lines.append(PackedVector2Array([hs["door"], hs["door"] + (hs["out"] - hs["door"]) * maxf(1.2, AR.num(th, "fence_gap") + 0.5)]))
+	_clear_lines(scene, 0, lines)
 	scene["spawn"] = [0.0, snappedf(plaza_r - 1.0, 0.05), plaza_y]
 	return {"scene": scene, "rooms": houses.size(), "wanted": want}
 
@@ -1110,6 +1263,7 @@ static func _add_house(scene: Dictionary, o: Dictionary, rng: RandomNumberGenera
 		_dress(line, scene, o, st, num)
 		scene["lines"].append(line)
 		scene["doors"].append([m.x, m.y, 1 if rng.randf() < 0.5 else 0, 0, "", base])
+	var had: int = scene["props"].size()
 	# Furniture: inside a room (off the inner walls), away from doorways.
 	var sz := AR.span(th, "inside_size")
 	var n := mini(int(AR.num(th, "inside_most")), int(round(r.get_area() * float(o["clutter"]) * AR.num(th, "inside_density"))))
@@ -1129,6 +1283,7 @@ static func _add_house(scene: Dictionary, o: Dictionary, rng: RandomNumberGenera
 			break
 		scene["props"].append([kind, snappedf(spot.x, 0.01), snappedf(spot.y, 0.01),
 			snappedf(rng.randi_range(0, 3) * PI / 2.0, 0.01), snappedf(rng.randf_range(sz.x, sz.y), 0.05), -1, 0, -1])
+	_open_ways(scene, had, shape["poly"], walls, doors)
 	return pieces.size()
 
 
@@ -1406,6 +1561,7 @@ static func _gen_building(o: Dictionary) -> Dictionary:
 	var dp := Vector2(snappedf(rng.randf_range(r.position.x + 1.0, r.end.x - 1.0), 0.5), r.end.y)
 	var made := _add_house(scene, o, rng, r, dp, th, int(o["rooms"]))
 	_house_outside(scene, o, rng, th, r, dp, [], [r], 0.0)
+	_clear_lines(scene, 0, [PackedVector2Array([dp, dp + Vector2(0.0, maxf(1.2, AR.num(th, "fence_gap") + 0.5))])])
 	return {"scene": scene, "rooms": made, "wanted": int(o["rooms"])}
 
 

@@ -16,6 +16,7 @@ extends RefCounted
 const SceneView := preload("res://scene_view.gd")
 const BODY := 0.22             # a creature's radius, a little under a player's: it fits wherever they do
 const CELL := 0.01             # navigation cell size: small, or edges in rough caves fall together and part the map
+const TRIES := [0.0, 0.003, 0.007, 0.012, 0.02]  # Godot can't always divide a cave's floor up, and then makes nothing: again with a hair less
 const OPEN_RANGE := 60.0       # the ground storey is open ground this far around everything
 const DOOR_OUT := 0.4          # a door's link ends this far to each side of the wall
 const STAIR_OUT := 0.6         # a stair's link starts this far beyond the foot and the top
@@ -230,12 +231,16 @@ func _bake(tree: SceneTree, list: Array, src: Array, links: Array) -> void:
 			data.add_traversable_outline(_moved(o, shift))
 		for o in src[i][1]:
 			data.add_obstruction_outline(_moved(o, shift))
-		var poly := NavigationPolygon.new()
-		poly.agent_radius = BODY
-		poly.cell_size = CELL
-		NavigationServer2D.bake_from_source_geometry_data_async(poly, data)
-		while NavigationServer2D.is_baking_navigation_polygon(poly):
-			await tree.process_frame
+		var poly: NavigationPolygon
+		for less in TRIES:
+			poly = NavigationPolygon.new()
+			poly.agent_radius = BODY - less
+			poly.cell_size = CELL
+			NavigationServer2D.bake_from_source_geometry_data_async(poly, data)
+			while NavigationServer2D.is_baking_navigation_polygon(poly):
+				await tree.process_frame
+			if poly.get_polygon_count() > 0 or src[i][0].is_empty():
+				break
 		var region := NavigationServer2D.region_create()
 		NavigationServer2D.region_set_use_async_iterations(region, false)
 		NavigationServer2D.region_set_map(region, _map)
@@ -309,9 +314,9 @@ func _sources(list: Array) -> Array:
 	# Solid objects: boxes turned with the object.
 	for o in view.props.values():
 		var solid: Array = view.solid_of(o)
-		if solid.size() != 2:
+		if solid.is_empty():
 			continue
-		var at := Vector2(float(o["x"]), float(o["z"]))
+		var at := SceneView.solid_middle(o, solid)
 		var oy := float(o["y"])
 		var pk := _key(at, oy)
 		var side := Vector2(cos(float(o["rot"])), -sin(float(o["rot"]))) * float(solid[0]) * float(o["size"])
