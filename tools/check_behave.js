@@ -361,11 +361,11 @@ if (!process.env.LOG) console.warn = console.error = () => {};
     await ui('m.dm._use_tool("trigger")');
     await ui("m.dm._on_new_trigger()");
     for (const [start, has] of [["WHEN player WITHIN 3", /^WHEN player WITHIN 3 OF "[^"]+"$/], ["WANDER", /^WANDER "[^"]+" WITHIN 5$/], ["FLEE", /^FLEE "[^"]+" WITHIN 5$/]]) {
-      await ui(`for i in m.dm.TRIGGER_TEMPLATES.size(): if m.dm.TRIGGER_TEMPLATES[i].begins_with('${start}'): m.dm._on_template(i); break`);
+      await ui(`for i in m.dm.trigger_templates.size(): if m.dm.trigger_templates[i].begins_with('${start}'): m.dm._on_template(i); break`);
       const l = await gm.see("m.dm.template_line.text");
       check(has.test(l) && !l.includes('"Name"') && (await gm.see("m.dm.template_name.visible")), "the trigger window writes: " + l);
     }
-    const lines = (await gm.see("m.dm.TRIGGER_TEMPLATES")).filter((l) => /WITHIN|BEYOND|WANDER|FLEE|HALT|MOVE|PATROL|STARTS/.test(l));
+    const lines = (await gm.see("m.dm.trigger_templates")).filter((l) => /WITHIN|BEYOND|WANDER|FLEE|HALT|MOVE|PATROL|STARTS/.test(l));
     for (const l of lines) {
       const real = l.replace(/x z, x z/, "1 2, 3 4").replace(/x z/, "1 2");
       const text = /^WHEN/.test(l) ? real + "\nSTOP" : "WHEN player ENTERS\n" + real + (/^IF/.test(l) ? "\nSTOP\nEND" : "");
