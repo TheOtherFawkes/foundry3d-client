@@ -4075,7 +4075,6 @@ func set_prop_far(id: int, on: bool, fog_on := 0.0) -> void:
 		_build_prop(props[id])
 
 
-# The same from an object's entry in the scene data.
 # How wide (squares) the ground it stands on fades up on it; 0 = a sharp edge.
 func set_prop_soft(id: int, w: float) -> void:
 	if props.has(id) and float(props[id].get("se", 0.0)) != maxf(w, 0.0):
@@ -4087,6 +4086,7 @@ func set_prop_soft(id: int, w: float) -> void:
 			soft_props.erase(id)
 
 
+# The same from an object's entry in the scene data.
 func _far_fog(o: Array) -> float:
 	return clampf(snappedf(float(o[19]), 0.001), 0.0, 1.0) if o.size() > 19 and _flag(o[18]) and _is_num(o[19]) else 0.0
 

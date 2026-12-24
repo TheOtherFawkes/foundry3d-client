@@ -69,6 +69,7 @@ const CleanUp := preload("res://clean_up.gd")
 const AssetUpload := preload("res://asset_upload.gd")
 const SceneUpload := preload("res://scene_upload.gd")
 const InputActions := preload("res://input_actions.gd")
+const SoftMoves := preload("res://soft_moves.gd")
 
 var send: Callable             # set by main: sends a message to the rules bot
 var panels                     # set by main: the UI panel manager (ui_panels.gd)
@@ -1801,6 +1802,13 @@ func _inspect_reshape(item: Dictionary, to: PackedVector2Array, y: float) -> voi
 			pc["a"] = there.call(pc["a"], e)
 			pc["b"] = there.call(pc["b"], e)
 			pc["y"] = y
+	var go := to[0] - old[0]
+	var corners := {}
+	for k in to.size():
+		if not to[k].is_equal_approx(old[k]) or y != was:
+			corners[k] = true
+	var whole := range(to.size()).all(func(k): return to[k].distance_to(old[k] + go) < 0.002)
+	var soft := SoftMoves.new(view, [{"it": item, "room": room, "y": was, "all": whole, "corners": corners, "pts": old}])
 	if room:
 		view.keep_bumps(item)
 		item["pts"] = to
@@ -1808,6 +1816,7 @@ func _inspect_reshape(item: Dictionary, to: PackedVector2Array, y: float) -> voi
 		item["a"] = to[0]
 		item["b"] = to[1]
 	item["y"] = y
+	soft.move(func(q): return q + go, func(_y): return y, corners.is_empty())
 	view.rebuild_rooms()
 
 
