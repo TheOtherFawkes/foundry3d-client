@@ -115,6 +115,7 @@ func _ready() -> void:
 	base_list = OptionButton.new()
 	base_list.focus_mode = Control.FOCUS_NONE
 	base_list.custom_minimum_size = Vector2(250, 0)
+	base_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	base_list.fit_to_longest_item = false
 	base_list.tooltip_text = "Classic = the small KayKit figures. The others come from the character packs in the asset library."
 	base_list.add_item("Classic (KayKit)")
@@ -455,6 +456,7 @@ func _slot_row(slot: String, title: String, ids: Array) -> void:
 		var list := OptionButton.new()
 		list.focus_mode = Control.FOCUS_NONE
 		list.custom_minimum_size = Vector2(210, 0)
+		list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		list.fit_to_longest_item = false
 		list.add_item("(none)")
 		list.set_item_metadata(0, "")

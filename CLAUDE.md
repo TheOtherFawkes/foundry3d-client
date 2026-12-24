@@ -436,7 +436,7 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 ### New GM menus (owner-approved picture `docs/menu-redesign.png`, built 2026-12-22, awaiting the owner's test)
 
 - **This replaces every earlier description of the GM's panels in this brief** (Main, Structure, Paint, Objects, Light & Sound, Triggers, Enemies, Content, Turns, Scene Mix, Music & Ambience, "window 1"). Rules: `docs/ui-rules.md`; which file builds what: `docs/map.md`; why each control moved: `docs/menu-redesign.md`.
-- Frame: top bar (`dm_mode._build_top_bar`), tool strip and bottom line (`dm_frame.gd`, tables TOOLS and WINDOWS). Windows: Tool settings, Library, Selection, World, Generator, Music, Combat, Keys. The GM alone fills the four places; nothing the GM clicks replaces a window; a fifth floats.
+- Frame: top bar (`dm_mode._build_top_bar`), tool strip and bottom line (`dm_frame.gd`, tables TOOLS and WINDOWS). Windows: Tool settings, Library, Selection, World, Generator, Music, Combat, Keys. The GM alone fills the four places; nothing the GM clicks replaces a window; a fifth floats, as does one pulled out by its title.
 - Where a control goes: next thing = Tool settings, existing thing = Selection, choice of what to place = Library, own view = bottom line, whole scene = World.
 - Triggers, checkpoints and spawn points are Scene mode tools (D2). Play mode's tools: Select, Creature, Item (`gm_tool` "select" / "place" / "item").
 - Old layout files are carried over (`ui_panels.gd` OLD_PANELS, `_new_slots`).
@@ -622,6 +622,12 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - While it is open `InputActions.modal_open` is on, or the arrow keys would move the map.
 - Checked for reuse: Godot addons with picture grids are editor panels or need C#.
 - Check: `tests/viewer_check.tscn` (`xvfb-run`, `SHOTS=<folder>` for pictures).
+
+### Every window can be sized and moved (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- Rules: `docs/ui-rules.md` 4, "Size and place". `client/window_edges.gd` = the edges that can be dragged; `client/ui_panels.gd` = the GM's windows (`floats`, `places`, `widths`, `shares` in `user://ui/layout.json`); `client/game_window.gd` = all others (`user://ui/windows.json`).
+- `GameWindow.keep(panel, id, title, lists)` puts the contents in a scroll box and sets size and place every frame: never set them elsewhere. `lists` = what gives way when the window is small; texts that wrap are added by themselves.
+- Check: `godot --headless --path client res://tests/windows_check.tscn -- --size=1920x1080` with an own `XDG_DATA_HOME`, or it changes your layout (`SHOTS=<folder>` with `xvfb-run` for pictures). Lists get checked for height only on a screen over 1000 high. Headless, Godot's `popup()` ignores the size it is given.
 
 ## 14. Roadmap
 

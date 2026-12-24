@@ -52,7 +52,7 @@ The GM has two modes, switched at the top left or with Tab. **Scene** is the map
 - **Library:** what the tools place. In Scene mode textures and objects with your tags; picking one switches to its tool. In Play mode creatures and items.
 - **Selection:** whatever you picked with **Select**: its settings and what you can do with it.
 - **Other windows:** World (sky, time of day, how far players see, the landscape on the horizon, lighting, weather, fog; in Play mode the weather everybody has now), Generator, Music, Combat (Play mode), Keys.
-- **Up to four windows at the sides, and you pick all four:** the arrow in a window's title changes what it shows, the x closes it. If all four are full, the next one floats; drag it by its title. Nothing you click ever replaces a window.
+- **Up to four windows at the sides, and you pick all four:** the arrow in a window's title changes what it shows, the x closes it. If all four are full, the next one floats. Drag a window by its title to put it anywhere, or back to the left or right edge of the screen; drag its edges to size it, double click an edge for the usual size. Nothing you click ever replaces a window.
 - **Bottom line:** messages on the left; on the right what only changes your own view: level, Hide above, Roofs, Weather, Icons, Players' light, Click through walls.
 
 **Camera:** WASD moves (forward is where the camera faces; hold **Shift** to go faster), the wheel zooms toward what is under the mouse (as close or as far as you like), and dragging with the **middle** mouse button turns and tilts the view.
