@@ -914,7 +914,7 @@ static func _usable(mi: MeshInstance3D) -> bool:
 
 
 func _index_mesh(mi: MeshInstance3D, lvl: float, root, roof := false) -> void:
-	if not _usable(mi):
+	if not _usable(mi) or mi.has_meta("beyond"):
 		return
 	# A door leaf counts as shut, wherever it stands now; the sticker turns with it.
 	var hinge = null
@@ -963,6 +963,11 @@ func _near(box: AABB) -> Array:
 			if is_instance_valid(e["mi"]) and (e["box"] as AABB).intersects(box) and not seen.has(e["mi"]):
 				seen[e["mi"]] = true
 				out.append(e)
+	# The open ground around the chunks goes along with the camera, so it isn't in the index.
+	for mi: MeshInstance3D in view.sheet.beyond if view.sheet != null else []:
+		var at := mi.global_transform * mi.get_aabb()
+		if at.intersects(box) and _usable(mi):
+			out.append({"mi": mi, "xf": mi.global_transform, "box": at, "lvl": 0.0, "roof": false, "node": self, "node_xf": Transform3D.IDENTITY, "key": "0|0.00false"})
 	return out
 
 

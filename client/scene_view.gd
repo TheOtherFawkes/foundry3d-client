@@ -1086,6 +1086,9 @@ func _process(_delta: float) -> void:
 	if moving_rooms and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		moving_rooms = false
 		request_rebuild()
+	var cam := get_viewport().get_camera_3d()
+	if cam != null and sheet != null:
+		sheet.follow(cam.global_position)
 
 
 # Where edges are soft changed inside r: only the bands there are made anew.

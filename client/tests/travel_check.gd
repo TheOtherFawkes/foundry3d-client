@@ -77,7 +77,7 @@ func _ready() -> void:
 	var t := Time.get_ticks_usec()
 	await _look(true, Vector3(0.5, 0.85, -60000), Vector3(0.3, 0.8, -60010))
 	_check("scenery far along the road", road.strips.has(-2501) and _objects(road) > 100)
-	_check("the ground reaches there", v.sheet._beyond_at == -60000.0)
+	_check("the ground reaches there", v.sheet._beyond_at.distance_to(Vector2(0, -60000)) < 100.0)
 	await _shot("road_far")
 	await _look(true, Vector3(0.5, 0.85, 0), Vector3(0.3, 0.8, -10))
 	_check("the same strip comes back the same", road.plan(-3) == first and road.strips[-3].placed == first)
@@ -118,5 +118,21 @@ func _ready() -> void:
 	_check("and brings it back", not road.strips.is_empty() and v.sheet.base == road._mat)
 	await _look(false, Vector3(0, 40, 10), Vector3(0, 0, -5))
 	await _shot("from_above")
+	# Lamps don't light a piece of ground that is much more than a thousand squares wide.
+	for at in [Vector3(3, 2, -3870), Vector3(70, 2, 40)]:
+		await _look(true, at, at + Vector3(0, -1, -3))
+		var big := 0.0
+		var area := 0.0
+		var all := Rect2(v.sheet.beyond[0].position.x, v.sheet.beyond[0].position.z, 0, 0)
+		for n: MeshInstance3D in v.sheet.beyond:
+			var b := n.global_transform * n.get_aabb()
+			var r := Rect2(b.position.x, b.position.z, b.size.x, b.size.z)
+			area += r.get_area()
+			all = all.merge(r)
+			if r.grow(500).has_point(Vector2(at.x, at.z)):
+				big = maxf(big, maxf(r.size.x, r.size.y))
+		_check("small pieces of ground around the camera (%d)" % int(big), big > 0 and big < 1000)
+		var gone: float = v.sheet.reach().intersection(all).get_area()
+		_check("together they are the whole ground", absf(area + gone - all.get_area()) < all.get_area() * 1e-5)
 	print("%d problems" % bad)
 	get_tree().quit(1 if bad else 0)

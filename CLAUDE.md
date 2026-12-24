@@ -596,6 +596,7 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Messages: GM `travel-set {scene, on, v}`; bot `travel {scene, on, s, v}` to all on changes, every 5 s, and to whoever comes.
 - Foundry tokens get their real place, far outside the sync grid; whether Foundry minds isn't tested.
 - Slow walking uses the models' real walk (`whole_moves.gd STROLL`) in place of the jog, below 2 squares a second, everywhere.
+- Lamps don't light a mesh much more than 1000 squares wide (Compatibility renderer), so the open ground around the chunks is laid in tiles around the camera, small near and big far (`terrain_sheet.gd build_beyond`, `follow`). Never one huge plane again: at night it stays black.
 - Checks: `tests/travel_check.tscn`, `node tools/check_travel.js`.
 
 ### Fog that starts at a distance, fog on always visible objects (owner ask, built 2026-12-24, awaiting the owner's test)

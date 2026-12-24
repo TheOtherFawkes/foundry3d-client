@@ -10,7 +10,7 @@ extends RefCounted
 # Shaping the terrain only moves the points under the brush (refresh). A chunk that is
 # flat needs no cells at all: its areas are cut into a few big triangles.
 #
-# The world's ground goes on beyond the chunks, flat to the horizon (_build_beyond).
+# The world's ground goes on beyond the chunks, flat to the horizon (build_beyond).
 
 const Areas := preload("res://areas.gd")
 const Rooms := preload("res://rooms.gd")
@@ -18,6 +18,7 @@ const Regions := preload("res://regions.gd")
 const RoomBuild := preload("res://room_build.gd")
 const CHUNK := 32
 const EDGE := 0.001             # cells: outlines this close to a cell's border don't cut the cell
+const TILE := 64.0              # squares: the pieces of it around the camera (build_beyond)
 const HORIZON := 4000.0         # squares the ground reaches beyond the chunks
 const SEAM := 0.05
 const HOLE := 1                 # in a chunk's cells (as -HOLE): nothing there
@@ -60,8 +61,9 @@ var chunks := {}                # block (Vector2i) -> Chunk (only those with som
 var beyond: Array = []          # the ground out to the horizon
 var _near := {}                 # block -> the layers that touch it
 var _made := {}                 # blocks that show what _near says
-var _around := 0.0              # how far along Z the party is (follow)
-var _beyond_at := 0.0           # ... when the ground around them was laid
+var _flat := _one()             # one square of it, made as big as each piece has to be
+var _around := Vector2.ZERO     # about where the camera is (follow)
+var _beyond_at := Vector2.ZERO  # ... when the ground around them was laid
 var _beyond_of := Rect2()       # how far the chunks reached when the ground around them was laid
 
 
@@ -145,37 +147,62 @@ func _drop(c: Chunk) -> void:
 		c.mi.queue_free()
 
 
-# The horizon goes along with a party on a road (road.gd), however far it walks.
-func follow(z: float) -> void:
-	if absf(z - _around) > HORIZON / 4.0:
-		_around = z
+# The ground around the chunks goes along with the camera, however far it goes.
+func follow(at: Vector3) -> void:
+	var p := Vector2(at.x, at.z)
+	if (p - _around).abs()[(p - _around).abs().max_axis_index()] > TILE * 0.75:
+		_around = p.snapped(Vector2(TILE, TILE))
 		build_beyond()
 
 
 # The world's ground around the chunks. Cheap to call: does nothing while they reach as far as before.
+# In tiles, small ones around the camera and bigger ones farther away: lamps don't light a piece
+# that is much more than a thousand squares wide (Godot's Compatibility renderer).
 func build_beyond() -> void:
 	var r: Rect2 = terrain.box()
 	if r == _beyond_of and _around == _beyond_at:
 		return
 	_beyond_of = r
 	_beyond_at = _around
-	var far := r.grow(HORIZON).expand(Vector2(r.get_center().x, _around - HORIZON)).expand(Vector2(r.get_center().x, _around + HORIZON))
-	var sides := [Rect2(far.position, Vector2(far.size.x, r.position.y - far.position.y)),
-			Rect2(far.position.x, r.end.y, far.size.x, far.end.y - r.end.y),
-			Rect2(far.position.x, r.position.y, r.position.x - far.position.x, r.size.y),
-			Rect2(r.end.x, r.position.y, far.end.x - r.end.x, r.size.y)]
-	for i in 4:
-		if beyond.size() <= i:
-			var n := MeshInstance3D.new()
-			n.mesh = PlaneMesh.new()
-			n.material_override = base
-			n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			n.set_meta("terrain", true)
-			n.set_meta("beyond", true)
-			root.add_child(n)
-			beyond.append(n)
-		(beyond[i].mesh as PlaneMesh).size = sides[i].size
-		beyond[i].position = Vector3(sides[i].get_center().x, 0.0, sides[i].get_center().y)
+	var tiles: Array = []
+	var half := TILE * 2.0
+	for i in 16:
+		tiles.append(Rect2(_around + Vector2(i % 4 - 2, i / 4 - 2) * TILE, Vector2(TILE, TILE)))
+	while half < 1000.0:  # a ring of twelve, twice as big
+		for i in 16:
+			if not (i % 4 in [1, 2] and i / 4 in [1, 2]):
+				tiles.append(Rect2(_around + Vector2(i % 4 - 2, i / 4 - 2) * half, Vector2(half, half)))
+		half *= 2.0
+	var near := Rect2(_around - Vector2(half, half), Vector2(half, half) * 2.0)
+	tiles.append_array(_without(r.grow(HORIZON).merge(near.grow(HORIZON - half)), near))
+	var shown := 0
+	for t in tiles:
+		for part: Rect2 in (_without(t, r) if r.intersects(t) else [t]):
+			if beyond.size() <= shown:
+				var n := MeshInstance3D.new()
+				n.mesh = _flat
+				n.material_override = base
+				n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				n.set_meta("terrain", true)
+				n.set_meta("beyond", true)
+				root.add_child(n)
+				beyond.append(n)
+			beyond[shown].scale = Vector3(part.size.x, 1.0, part.size.y)
+			beyond[shown].position = Vector3(part.get_center().x, 0.0, part.get_center().y)
+			shown += 1
+	while beyond.size() > shown:
+		var n: Node = beyond.pop_back()
+		n.get_parent().remove_child(n)
+		n.queue_free()
+
+
+# What is left of a without b: up to four pieces.
+static func _without(a: Rect2, b: Rect2) -> Array:
+	var c := a.intersection(b)
+	return [Rect2(a.position, Vector2(a.size.x, c.position.y - a.position.y)),
+			Rect2(a.position.x, c.end.y, a.size.x, a.end.y - c.end.y),
+			Rect2(a.position.x, c.position.y, c.position.x - a.position.x, c.size.y),
+			Rect2(c.end.x, c.position.y, a.end.x - c.end.x, c.size.y)].filter(func(q): return q.size.x > 0.0 and q.size.y > 0.0)
 
 
 func set_base(m: Material) -> void:
@@ -524,3 +551,9 @@ func _mark_edges(state: PackedInt32Array, s: Dictionary, corner: Vector2, todo: 
 					x1 = lerpf(lo.x, hi.x, clampf((j + 1 - lo.y) / (hi.y - lo.y), 0.0, 1.0))
 				for i in range(maxi(todo.position.x, floori(minf(x0, x1) + EDGE)), mini(todo.end.x - 1, floori(maxf(x0, x1) - EDGE)) + 1):
 					state[j * CHUNK + i] = -CUT
+
+
+static func _one() -> PlaneMesh:
+	var m := PlaneMesh.new()
+	m.size = Vector2.ONE
+	return m

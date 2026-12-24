@@ -237,7 +237,6 @@ func _process(delta: float) -> void:
 	if cam == null or view.sheet == null or view.scene_loading or not is_visible_in_tree():
 		return
 	var at := cam.global_position
-	view.sheet.follow(at.z)
 	var far: float = float(view.distance["d"]) if view.distance["on"] else NO_FADE
 	far += absf(at.y)
 	var from := floori((at.z - far) / STRIP)
