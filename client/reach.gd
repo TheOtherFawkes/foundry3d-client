@@ -2,6 +2,8 @@ extends RefCounted
 
 const Models := preload("res://models.gd")
 
+const RING_MOST := 8.0         # squares
+
 # The player's ring, laid over whatever ground is really there (as brush_marker.gd does): every
 # point that is as far from the feet as the weapon reaches, up and down hill too. Not on walls
 # and bodies. In a box around the ring, so that no more of the screen than that is looked at.
@@ -56,10 +58,12 @@ static func judge(reach, dist: float, los: bool) -> Dictionary:
 	return words
 
 
-# How far the player's own ring for it goes, or 0 for none: the rules can leave it out
-# ("ring": false), as for a bow, where it would only be a line on the horizon.
+# How far the player's own ring for it goes, or 0 for none. At a bow's range it would only be
+# a line on the horizon (it was taken for the border of the map), so beyond RING_MOST there is
+# none, unless the rules say so themselves ("ring": true or false).
 static func ring_of(reach) -> float:
-	return farthest(reach) if reach is Dictionary and bool(reach.get("ring", true)) else 0.0
+	var far := farthest(reach)
+	return far if far > 0.0 and bool((reach as Dictionary).get("ring", far <= RING_MOST)) else 0.0
 
 
 # The farthest it can be used from, or 0 when there is no limit.
