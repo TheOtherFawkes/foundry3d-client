@@ -95,12 +95,7 @@ var show_marks := false           # DM: little markers on free lights and sounds
 var hushed := false:              # the GM pressed Stop all: placed sounds and the rain are silent
 	set(v):
 		hushed = v
-		for e in _players:
-			var p: AudioStreamPlayer3D = e["node"]
-			if v:
-				p.stop()
-			elif p.stream != null and not p.playing:
-				p.play()
+		_play_placed()
 var vision := {"mode": "basic", "range": 0.0, "pierce": 0.0}   # the player's own sight (from Foundry)
 var dirty := true                 # rebuild lights and sounds next frame
 var moved := false                # the same, when only lights, sounds or things that shine came, went or moved
@@ -339,8 +334,18 @@ func _add_player(s: Dictionary) -> void:
 		sounds.fetch_loop(entry["s"], func(stream: AudioStream):
 			if is_instance_valid(p) and stream != null:
 				p.stream = stream
-				if not hushed:
-					p.play())
+				_play_placed())
+
+
+# The sounds placed in the scene play, or not where nobody could hear them (Stop all, a volume at 0).
+func _play_placed() -> void:
+	var off := hushed or Sounds.silent(Sounds.BUS_AMBIENT)
+	for e in _players:
+		var p: AudioStreamPlayer3D = e["node"]
+		if off or float(e["v"]) <= 0.0:
+			p.stop()
+		elif p.stream != null and not p.playing:
+			p.play()
 
 
 func _shape_player(e: Dictionary, s: Dictionary) -> void:
@@ -573,6 +578,7 @@ func _process(delta: float) -> void:
 		_update_dark()
 	if _t_sound <= 0.0:
 		_t_sound = 0.25
+		_play_placed()
 		_muffle()
 	if _t_pick <= 0.0:
 		_t_pick = 0.5

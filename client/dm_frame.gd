@@ -49,7 +49,7 @@ const WINDOWS := {
 		["dm.selection", "Selection", "What is picked: its settings and what you can do with it."],
 		["dm.world", "World", "Sky, time of day, scene lighting, weather and fog."],
 		["dm.generator", "Generator", "Makes a dungeon, cave, town or building for you."],
-		["dm.music", "Music", "Playlists for everybody: make, fill and play them. And what starts with this scene."],
+		["dm.music", "Music", "What this scene sounds like, the playlists, and the volumes for everyone."],
 		["dm.keys", "Keys", "The keys for this mode."]],
 	"play": [
 		["dm.tool", "Tool settings", "The settings of the tool in use."],
@@ -57,7 +57,7 @@ const WINDOWS := {
 		["dm.selection", "Selection", "Who is picked: hit points, attacks, abilities, looks."],
 		["dm.combat", "Combat", "Turn-based mode, who is in the fight, and the dice log with every roll and attack."],
 		["dm.world", "World", "The weather everybody has now, the gravestones, and which triggers have gone off, with their reset."],
-		["dm.music", "Music", "Playlists for everybody: make, fill and play them. And the combat music."],
+		["dm.music", "Music", "Play and stop playlists for everyone, and set the volumes for everyone."],
 		["dm.keys", "Keys", "The keys for this mode."]],
 }
 # The bottom line's switches, in its order; the View menu has the same ones.

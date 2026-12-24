@@ -145,23 +145,21 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 ## Music and ambience
 
 - The game plays what plays in Foundry's playlists, for everyone and everywhere in the scene, on top of the sounds placed in it. A sound in Foundry's Music channel is music; every other channel is ambience.
-- **Music window**, the same in Scene and Play mode:
-  - **Playlists:** New playlist makes one and lets you type its name; they are Foundry's own playlists. The ▶ in front of a playlist, or the big button below the list, plays it for everyone, and ■ stops it. Any number of playlists and tracks play at once; starting one never stops another playlist.
-  - **This is Music / Ambience:** music follows the players' Music volume and makes room for combat music. Ambience follows their Ambience volume and goes on during fights.
-  - **Plays:** In order (one track after the other, then from the top), Shuffled, All at once (ambience made of layers), or Each on its own (Play starts the picked tracks; they add up).
-  - **Tracks:** drag them to change their order, or onto a playlist to have them there too. Ctrl or Shift picks several. Loop keeps one track going, so the next one doesn't come.
-  - **Add files...** takes as many files as you like. You can also drop files or whole folders on the game while the window is open. They go into the picked playlist while you go on working; files that can't be used are named, and the rest still go through.
-  - **Playing now** has a volume and a Stop for everything that plays. The players hear a volume while you drag it.
-- **Stop all** silences every screen: playlists, sounds placed in the scene, rain and what triggers play. Playlists can be started again right away. The placed sounds and the rain come back with "Scene sounds back on" or when you show a scene.
-- **Starts with this scene** (Music window, Scene mode): the scene's own mix, whole playlists or single tracks. It is saved with the scene and takes the place of what plays when the scene is shown. A scene without its own mix lets the sound go on.
-- **Combat music** (Music window): pick a playlist or tracks and add them. They start by themselves when turns begin, whoever started the fight, and the music from before comes back at the end, from where it was.
+- **Music window** (both modes): playlists on the left, the tracks of the picked one on the right. What you rarely need is folded away under "More".
+  - **Make a playlist:** press **+ New** beside MUSIC or AMBIENCE and type its name. Then **Add sounds...** lists every sound in Foundry, in a playlist or not: tick the ones you want and press Add. ▶ there lets only you listen. **Upload from this computer...** sends as many files as you like; you can also drop files or whole folders on the game while the Music window is open. Files that can't be used are named, and the rest still go through.
+  - **Play:** ▶ in front of a playlist or a track plays it for everyone, ■ stops it. Any number of playlists play at once; starting one never stops another.
+  - **Tracks:** drag them to change their order, or onto another playlist to have them there too. Ctrl or Shift picks several.
+  - **More about this playlist:** Music or Ambience (music makes room for music for fights, ambience goes on), and how it plays: In order, Shuffled, All at once (ambience made of layers), or Each on its own (Play starts the picked tracks; they add up). They are Foundry's own playlists, so all this shows there too.
+  - **More about the picked track:** its volume, Loop (the next one doesn't come), its own fade, Listen (only you hear it) and Copy to...
+- **Volumes:** the sliders **For everyone** (Music, Ambience, Effects) and the one of each playlist change what all players hear, at once. What each person sets in Settings > Audio is only for their computer and counts on top. If your own volume is at 0, the window says so and **Turn it on** sets it to 100 %; a player gets a line on their screen.
+- **Stop all** silences every screen: playlists, sounds placed in the scene, rain and what triggers play. After that nothing starts by itself, no trigger, macro or music for fights. Playlists you play do. "Scene and trigger sounds back on" ends it, and so does showing a scene.
+- **When players come to this scene, play** (Music window, Scene mode): one playlist for music and one for ambience. They are saved with the scene and take the place of what plays when it is shown. If the players are there already, press **Start now**. Several playlists, single tracks or silence are under "More for this scene". Nothing chosen: the sound goes on.
+- **Music for fights** (Music window, "More"): pick a playlist or tracks and add them. They start by themselves when turns begin, whoever started the fight, and the music from before comes back at the end, from where it was.
   - Play: Shuffle, In order over and over, In order once, or Only the first track over and over. Up moves a track earlier.
   - Play mode has the list for the whole world, and the tick box that switches combat music on or off. In Scene mode a scene can have its own list, for a boss for example. An empty one leaves the music alone.
   - Start other music during a fight (you or a trigger) and it stays until the fight ends; what played before the fight doesn't come back then. Stopping the music works the same way.
-- **Fades:** starting, stopping and changing sounds fades, and music crossfades. "Usual fade" (Music window, Fades) is the time for every sound; "Picked tracks" gives the picked ones their own. A fade duration set in Foundry on a sound or its playlist is used, the sound's before the playlist's. Ambience that plays once starts at once, unless it has a fade of its own.
+- **Fades:** starting, stopping and changing sounds fades, and music crossfades. "Usual fade" (Music window in Play mode, "More") is the time for every sound; "More about the picked track" gives the picked ones their own. A fade duration set in Foundry on a sound or its playlist is used, the sound's before the playlist's. Ambience that plays once starts at once, unless it has a fade of its own.
 - **Triggers and macros** can do it too: `MUSIC "Battle" FADE 5`, `AMBIENCE "Rain" VOLUME 40`, `MUSIC STOP`, `AMBIENCE STOP "Rain"`, `MIX SCENE` (the scene's own mix), `MIX STOP` (silence). The name can also be a whole playlist. A script's `MUSIC` line takes the place of the music that plays.
-- **Listen** plays a sound or the scene's mix for the GM only.
-- Everyone sets their own Music, Ambience and Effects volume in Settings > Audio.
 - The game plays .ogg (Vorbis), .mp3 and .wav. Foundry's other formats (flac, m4a, aac, opus, webm, midi) stay silent in the game and are marked in the list: convert them.
 - A GM who also has Foundry open in a browser hears everything twice; turn the volume down there.
 

@@ -659,6 +659,22 @@ async function listSounds() {
   }
 }
 
+// The sound files in these folders of Foundry's data folder, and the folders in them. Not in
+// the game's own folders for other things; those of systems and modules come last.
+async function browseSounds(folders) {
+  const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+  const plain = (p) => { try { return decodeURIComponent(p); } catch { return p; } };
+  const out = { files: [], dirs: [] };
+  await Promise.all(folders.map(async (dir) => {
+    const r = await FP.browse("data", dir).catch(() => null);
+    out.files.push(...(r?.files || []).map((f) => plain(String(f))).filter((f) => /\.(ogg|mp3|wav)$/i.test(f)));
+    out.dirs.push(...(r?.dirs || []).map((d) => plain(String(d))).filter((d) => !/^foundry3d-(?!sounds)/.test(d)));
+  }));
+  const late = (d) => (/^(modules|systems)(\/|$)/.test(d) ? 1 : 0);
+  out.dirs.sort((a, b) => late(a) - late(b));
+  return out;
+}
+
 // Imported character models: rigged GLB files in Foundry's data folder under
 // foundry3d-models/<id>.glb (shared by all worlds; the id is the file's hash, so
 // the same file is never stored twice).
@@ -2425,6 +2441,7 @@ module.exports = {
   listScenes,
   listTextures,
   listSounds,
+  browseSounds,
   saveModel,
   getMacros,
   setMacros,
