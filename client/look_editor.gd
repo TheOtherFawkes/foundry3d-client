@@ -104,6 +104,7 @@ func _ready() -> void:
 	var outer := box
 	tabs = TabContainer.new()
 	tabs.custom_minimum_size = Vector2(420, 495)
+	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	tabs.tab_changed.connect(_on_tab_changed)
 	outer.add_child(tabs)
 	box = _tab_page("Parts")

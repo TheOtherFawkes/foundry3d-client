@@ -979,6 +979,7 @@ func _make_float(id: String, entry: Dictionary) -> Dictionary:
 	box.mouse_filter = Control.MOUSE_FILTER_STOP
 	box.theme = _window_theme()
 	dock_layer.add_child(box)
+	box.add_theme_stylebox_override("panel", get_window().theme.get_stylebox("panel", "PanelContainer"))  # (the window's theme doesn't pass a CanvasLayer: it would be see-through)
 	var f := _make_frame(box)
 	f["frame"] = box
 	f["entry"] = entry

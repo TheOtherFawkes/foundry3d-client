@@ -59,6 +59,8 @@ func _ready() -> void:
 	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(cols)
 	var left := VBoxContainer.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.size_flags_stretch_ratio = 0.35
 	cols.add_child(left)
 	list = ItemList.new()
 	list.custom_minimum_size = Vector2(190, 300)

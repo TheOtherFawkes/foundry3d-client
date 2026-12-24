@@ -71,6 +71,8 @@ func _build() -> void:
 	_list = _from.get_script().new()
 	_list.groups_only = true
 	_list.custom_minimum_size = Vector2(300, 0)
+	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_list.size_flags_stretch_ratio = 0.36
 	split.add_child(_list)
 	_list.setup(_from.type, "Search (name, tag or pack)")
 	_list._tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -92,6 +94,7 @@ func _build() -> void:
 	_repeat.toggled.connect(func(_on): _fit())
 	row.add_child(_repeat)
 	_size_row = HBoxContainer.new()
+	_size_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(_size_row)
 	var l := Label.new()
 	l.text = "Size"
@@ -101,6 +104,7 @@ func _build() -> void:
 	_size.max_value = LARGEST
 	_size.focus_mode = Control.FOCUS_NONE
 	_size.custom_minimum_size = Vector2(220, 0)
+	_size.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_size.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_size.tooltip_text = "Size of the pictures (Ctrl+wheel)."
 	var cfg := ConfigFile.new()

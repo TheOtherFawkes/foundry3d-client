@@ -29,6 +29,7 @@ func _ready() -> void:
 	await _gm()
 	await _own()
 	await _godots()
+	await _room()
 	print("WINDOWS CHECK: %d problems" % bad)
 	get_tree().quit(1 if bad > 0 else 0)
 
@@ -211,6 +212,10 @@ func _own() -> void:
 			m.sheet.show_data({"name": "Gret", "hp": {"value": 3, "max": 5}, "abilities": {}, "items": []})
 		if id == "player.body":
 			_body(12)
+		if id == "settings":
+			m.settings.open()
+		elif id == "gm.new_creature":
+			m.dm.npc_dialog.open()
 		w.visible = true
 		await _wait(8)
 		var r := w.get_global_rect()
@@ -229,11 +234,32 @@ func _own() -> void:
 		_ok(id + " is moved by its title", w.get_global_rect().position.is_equal_approx(small.position + Vector2(25, 15)), [small, w.get_global_rect()])
 		await _twice(_middle(w.get_global_rect(), 1, 0.5) + Vector2(3, 0))
 		_ok(id + " double click: as before", w.get_global_rect().is_equal_approx(r), [r, w.get_global_rect()])
+		var mine := {"x": 20.0, "y": 20.0, "w": maxf(r.size.x, 320.0), "h": r.size.y}
+		GameWindow.all()[keeper.id] = mine
+		var grow := func(d: Vector2):
+			mine["w"] += d.x
+			mine["h"] += d.y
+			await _wait(4)
+		var tabs := w.find_children("*", "TabContainer", true, false)
+		if tabs.is_empty():
+			await _uses_room(id, w, grow)
+		else:
+			for i in tabs[0].get_tab_count():
+				tabs[0].current_tab = i
+				await _wait(3)
+				mine["w"] = maxf(r.size.x, keeper._need(Vector2(30, 0)).x)  # (below that it scrolls sideways)
+				await _uses_room(id + ", " + tabs[0].get_tab_title(i), w, grow)
+				mine["w"] += 300.0
+				await _shot(id + "_tab%d" % i)
+				mine["w"] -= 300.0
+			tabs[0].current_tab = 0
 		GameWindow.all()[keeper.id] = {"x": 20.0, "y": 20.0, "w": vp.x - 60.0, "h": vp.y - 60.0}
 		await _shot(id + "_big")
 		GameWindow.all()[keeper.id] = {"x": 20.0, "y": 20.0, "w": 260.0, "h": 200.0}
 		await _shot(id + "_small")
 		GameWindow.all().erase(keeper.id)
+		if id == "settings":
+			m.settings.close()
 		w.visible = false
 		up.visible = was
 		await _wait()
@@ -293,4 +319,181 @@ func _godots() -> void:
 		_ok("it opens as wide", pop.size.x == size.x, [size, pop.size])
 	pop.hide()
 	p.reset_layout()
+	await _godot_room()
+	p.reset_layout()
 	_ok("Reset layout: all sizes gone", GameWindow.all().is_empty())
+
+
+# ---------------- Contents use the room ----------------
+
+# Lists, text fields, sliders and pictures that are to be as wide as their window lets them.
+func _growing(c: Node, out: Array) -> Array:
+	for k in c.get_children():
+		if not k is Control or not k.is_visible_in_tree() or k is SpinBox or k is ScrollBar:
+			continue
+		if k is Slider or k is LineEdit or k is TextEdit or k is ItemList or k is Tree or k is TabContainer:
+			out.append(k)
+			if k is TabContainer:
+				_growing(k, out)
+		else:
+			_growing(k, out)
+	return out
+
+
+func _name_it(c: Control) -> String:
+	var before := ""
+	for i in c.get_index():
+		var b := c.get_parent().get_child(i)
+		if b is Label:
+			before = b.text
+	return "%s \"%s\"" % [c.get_class(), before if before != "" else c.tooltip_text.left(40)]
+
+
+# size_it: makes the window that much bigger than it is now.
+func _uses_room(what: String, window: Node, size_it: Callable) -> void:
+	await _wait(3)
+	var was := {}
+	for c in _growing(window, []):
+		was[c] = c.size
+	await size_it.call(Vector2(300, 0))
+	for c in was:
+		if is_instance_valid(c) and c.is_visible_in_tree():
+			_ok("%s: wider with its window: %s" % [what, _name_it(c)], c.size.x > was[c].x + 5.0, [was[c].x, c.size.x])
+	await size_it.call(Vector2(-300, 0))
+	# (on a low screen some windows are too full to get by without scrolling)
+	if get_viewport().get_visible_rect().size.y > 1000 and was.keys().any(func(c): return c is ItemList or c is Tree or c is TextEdit or c is TabContainer):
+		await size_it.call(Vector2(0, 500))  # (some have to scroll before that)
+		_ok("%s: a list gets higher with its window" % what, was.keys().any(func(c): return is_instance_valid(c) and not c is LineEdit and c.size.y > was[c].y + 40.0))
+		await size_it.call(Vector2(0, -500))
+
+
+func _room() -> void:
+	var DmFrame = load("res://dm_frame.gd")
+	var dm = m.dm
+	var Gen = load("res://dungeon_gen.gd")
+	var o: Dictionary = Gen.clean({"rooms": 5, "clutter": 0.4, "roofs": false})
+	o["seed"] = 4
+	await dm.view.load_data(Gen.generate(o)["scene"])
+	dm.loaded_scene = "crypt"
+	dm.shown_scene = "crypt"
+	dm._mark_saved()
+	await _wait(20)
+	for g in DmFrame.TOOLS["scene"]:
+		for t in g[1]:
+			dm._set_tool(t[0])
+			await _gm_room("dm.tool", "Tool settings of " + t[1])
+	dm._set_tool("trigger")
+	dm._set_logic({"triggers": [{"id": "t1", "name": "Trap", "cells": [[0, 0]], "script": "WHEN player ENTERS\nSAY \"Hm\""}]})
+	await _gm_room("dm.tool", "A trigger")
+	dm._set_logic(null)
+	dm._set_tool("select")
+	var view = dm.view
+	var picks := {"object": {"t": "prop", "i": view.props.keys()[0]}, "room": {"t": "room", "i": 0}, "wall": {"t": "line", "i": 0}, "door": {"t": "door", "i": 0}}
+	view.lights.append({"x": 0.0, "z": 0.0, "y": 1.5, "b": 4.0, "d": 8.0, "c": "ffffff", "neg": 0, "on": 1})
+	picks["light"] = {"t": "light", "i": view.lights.size() - 1}
+	for k in picks:
+		dm.builder.show_pick(picks[k])
+		dm.builder.sel = [picks[k]]
+		dm.builder._sync_controls()
+		await _gm_room("dm.selection", "Selection of a " + k)
+	dm.builder.clear_selection()
+	for i in dm.generator._kind.item_count:
+		dm.generator._kind.select(i)
+		dm.generator._show_kind()
+		await _gm_room("dm.generator", "Generator, " + dm.generator._kind.get_item_text(i))
+	await _gm_room("dm.library", "Library")
+	dm.fx_panel.lighting_on.button_pressed = true
+	view.set_sky({"k": "day", "h": 12.0})
+	dm.builder.sync_sky()
+	view.set_weather({"k": "rain"})
+	dm.builder.sync_weather()
+	dm.travel_ui._on.button_pressed = true
+	for c in m.panels.panels["dm.world"]["panel"].find_children("*", "CheckBox", true, false):
+		if c.text == "Fog in this scene":
+			c.button_pressed = true
+	await _gm_room("dm.world", "World with everything on")
+	dm.travel_ui._on.button_pressed = false
+	dm._set_edit_mode(false)
+	m._on_module_message({"type": "positions", "to": "all", "from": "bot", "scene": "crypt", "players": [], "enemies": [
+		{"id": "a", "name": "Skeleton 1", "type": "skeleton-minion", "x": 0.0, "z": 0.0, "rot": 0.0, "hp": 4, "maxHp": 4, "dead": false}]})
+	await _wait(10)
+	for t in ["select", "place", "item"]:
+		dm._use_gm_tool(t)
+		await _gm_room("dm.tool", "Play, tool " + t)
+	dm._use_gm_tool("select")
+	dm._set_selection(["a"])
+	await _gm_room("dm.selection", "Selection of a creature")
+	dm._set_selection([])
+	for w in ["dm.library", "dm.combat", "dm.world"]:
+		await _gm_room(w, "Play, " + w)
+	dm._set_edit_mode(true)
+	p.reset_layout()
+
+
+func _gm_room(id: String, what: String) -> void:
+	var key: String = p._slot_key()
+	p.slots[key] = ["", "", "", ""]
+	p.floats[key] = [{"id": id, "x": 230.0, "y": 60.0, "w": 330.0, "h": 380.0}]
+	p._layout_slots()
+	await _wait(3)
+	var e: Dictionary = p.float_frames[id]["entry"]
+	await _uses_room(what, p.panels[id]["panel"], func(d: Vector2):
+		e["w"] += d.x
+		e["h"] += d.y
+		await _wait(4))
+	e["w"] = 700.0
+	e["h"] = 600.0
+	await _shot("room_" + what.replace(" ", "_").replace(",", "").replace("/", "").replace("(", "").replace(")", ""))
+
+
+# Godot's windows and the lists under a button: the same question.
+func _godot_room() -> void:
+	var dm = m.dm
+	var opens := {
+		"Open scene": func(): dm._on_open(); return dm.open_dialog,
+		"Tags": func():
+			var t = load("res://tag_editor.gd").new()
+			dm.add_child(t)
+			t.setup(load("res://asset_tags.gd").shared())
+			t.open("")
+			return t,
+		"Clean up": func(): dm.open_clean_up(); return dm.clean_up,
+		"Looks": func(): dm._open_looks({"type": "skeleton-minion"}, "Skeleton Minion"); return dm.looks_window,
+		"Clutter": func(): dm.generator._edit_clutter(); return dm.generator._clutter,
+		"Group": func(): dm.generator._open_group("wall"); return dm.generator._group_list,
+		"Browse": func():
+			var v = load("res://asset_viewer.gd").new()
+			dm.library.add_child(v)
+			v.open(dm.library)
+			return v,
+		"Texture list": func(): dm._open_look("wall"); return dm.look_popup,
+		"Object list": func():
+			var o = load("res://object_picker.gd").new()
+			dm.add_child(o)
+			o.open(dm.top_bar, "", func(_k): pass)
+			return o,
+		"Picture list": func():
+			var o = load("res://picture_picker.gd").new()
+			dm.add_child(o)
+			o.open(dm.top_bar, "", "", func(_k): pass)
+			return o,
+	}
+	for what in opens:
+		var w: Window = opens[what].call()
+		await _wait(8)
+		if w == null or not w.visible:
+			_ok(what + " opens", false)
+			continue
+		w.size = w.size.min(Vector2i(900, 480))
+		var inside: Node = w
+		await _wait(3)
+		await _uses_room(what, inside, func(d: Vector2):
+			w.size += Vector2i(d)
+			await _wait(4))
+		w.position = Vector2i(30, 50)
+		w.size += Vector2i(300, 100)
+		await _shot("godot_" + what.replace(" ", "_"))
+		w.size = Vector2i(200, 200)
+		await _shot("godot_" + what.replace(" ", "_") + "_small")
+		w.hide()
+		await _wait(3)

@@ -104,6 +104,8 @@ func setup(owner_dm) -> void:
 	add_child(split)
 	var left := VBoxContainer.new()
 	left.custom_minimum_size = Vector2(230, 0)
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.size_flags_stretch_ratio = 0.4
 	split.add_child(left)
 	_build_side(left, "themes", "Clutter styles", "New style", "A style says which lists go where. The Generator uses the one you pick there.")
 	left.add_child(HSeparator.new())
@@ -135,6 +137,8 @@ func setup(owner_dm) -> void:
 
 	var right := VBoxContainer.new()
 	right.custom_minimum_size = Vector2(320, 0)
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.size_flags_stretch_ratio = 0.6
 	split.add_child(right)
 	_label(right, "All objects")
 	_browser = AssetBrowser.new()

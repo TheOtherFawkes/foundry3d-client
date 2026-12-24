@@ -26,7 +26,7 @@ var _edges: Control
 var _grab = null               # the title is held: from the mouse to the window's corner
 
 
-# title: what it is dragged by. lists: see `soft`.
+# title: what it is dragged by. lists: see `soft` (texts that wrap are added to them).
 static func keep(p: PanelContainer, window_id: String, title: Control, lists: Array = []) -> Node:
 	var w = load("res://game_window.gd").new()
 	w.id = window_id
@@ -34,6 +34,9 @@ static func keep(p: PanelContainer, window_id: String, title: Control, lists: Ar
 	w.least = p.custom_minimum_size
 	for l in lists:
 		w.soft[l] = (l as Control).custom_minimum_size
+	for l in p.find_children("*", "Label", true, false):  # texts wrap before a narrow window scrolls
+		if l.autowrap_mode != TextServer.AUTOWRAP_OFF and l.custom_minimum_size.x > 120.0:
+			w.soft[l] = l.custom_minimum_size
 	w._set_up(title)
 	p.add_child(w)
 	return w

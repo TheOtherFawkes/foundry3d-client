@@ -134,6 +134,7 @@ func save() -> void:
 
 func open() -> void:
 	get_viewport().gui_release_focus()
+	_solid()
 	for k in values:
 		_show(k)
 	_refresh_keys_list()
@@ -142,6 +143,12 @@ func open() -> void:
 	_settings_panel.visible = true
 	_root.visible = true
 	InputActions.modal_open = true
+
+
+# Without a player's skin (main.gd _dress_ui) the windows would be see-through.
+func _solid() -> void:
+	if _root.theme == null:
+		_root.theme = get_window().theme
 
 
 # Closes Settings: back to the Game menu if it was opened from there.
@@ -394,6 +401,7 @@ func _slider(g: GridContainer, key: String, text: String, lo: float, hi: float, 
 	s.max_value = hi
 	s.step = step
 	s.custom_minimum_size = Vector2(220, 0)
+	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	s.tooltip_text = tip
 	s.value_changed.connect(func(v: float): set_value(key, v))
@@ -435,6 +443,7 @@ func _on_cancel() -> void:
 # Opens the Game menu (main.gd: Esc with nothing else open).
 func open_menu() -> void:
 	get_viewport().gui_release_focus()
+	_solid()
 	_from_menu = false
 	_settings_panel.visible = false
 	_menu_main.visible = true

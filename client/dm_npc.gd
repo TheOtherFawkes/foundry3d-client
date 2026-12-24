@@ -82,10 +82,11 @@ func build(parent: Node) -> void:
 	_create = _button(row, "Create and place", _on_create)
 	_button(row, "Cancel", close)
 	panel.visible = false
-	preload("res://game_window.gd").keep(panel, "gm.new_creature", title)
+	preload("res://game_window.gd").keep(panel, "gm.new_creature", title, [box])
 
 
 func open() -> void:
+	panel.add_theme_stylebox_override("panel", panel.get_window().theme.get_stylebox("panel", "PanelContainer"))  # (else it is see-through)
 	panel.visible = true
 	_waiting = false
 	_status.text = ""

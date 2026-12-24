@@ -5660,6 +5660,7 @@ func _flat_mat(c: Color) -> StandardMaterial3D:
 func _build_trigger_ui() -> void:
 	var box := _part(tool_box)
 	tool_parts["trigger"] = box
+	box.size_flags_vertical = Control.SIZE_EXPAND_FILL  # the script gets what room there is
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	trig_list = OptionButton.new()
@@ -5689,6 +5690,7 @@ func _build_trigger_ui() -> void:
 	trig_script = TextEdit.new()
 	trig_script.tooltip_text = "What happens, line by line."
 	trig_script.custom_minimum_size = Vector2(200, 170)
+	trig_script.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	trig_script.text_changed.connect(func():
 		if trig_index >= 0:
 			triggers[trig_index]["script"] = trig_script.text
@@ -6360,6 +6362,7 @@ func _make_look_popup() -> void:
 		look_browser.icon_of = _tex_icon
 		box.add_child(look_browser)
 		look_browser.setup("texture", "Search textures (name, tag or pack)", 260.0)
+		look_browser.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		look_browser.set_items(tex_list)
 		look_none = _button(box, "", func(): look_done.call(""))
 		look_none.tooltip_text = "No texture of yours: as it comes."
