@@ -101,7 +101,7 @@ globalThis.Combat = class extends Doc {
 
   const bot = startBot(`globalThis.foundry.applications = { handlebars: { renderTemplate: async (_f, d) => "<p>" + d.cardTitle + "</p>" } };
     Object.assign(globalThis.foundry.utils, { randomID: () => String(Math.random()), getProperty: (o, p) => p.split(".").reduce((x, k) => x?.[k], o), setProperty: (o, p, v) => { const k = p.split("."), l = k.pop(); k.reduce((x, n) => (x[n] ??= {}), o)[l] = v; } });
-    window.__f3dRoll = (e) => onRoll(e); await page.evaluate(F.installRolls); await page.evaluate(F.installAreas, 1.5); await page.evaluate(Turns.install, 1.5); initiative = await page.evaluate(F.initiativeMode, { mode: "individual" });`, { exposeFunction: async (n, f) => { globalThis[n] = f; } });
+    window.__f3dRoll = (e) => onRoll(e); await page.evaluate(F.installRolls); await page.evaluate(F.installAreas, 1.5); initiative = await page.evaluate(F.initiativeMode, { mode: "individual" });`, { exposeFunction: async (n, f) => { globalThis[n] = f; } });
   await wait(1500);
   const enter = async (id) => { game.users.get(id).active = true; (games[id] = await startGame(id, bot)).bot = bot; await games[id].ask({ size: [1500, 900] }); await games[id].ask({ join: 1 }); return games[id]; };
   const gm = await enter("gm"), mike = await enter("p1");
