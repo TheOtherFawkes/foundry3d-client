@@ -5,6 +5,7 @@ extends AcceptDialog
 # Opened from the World window in Play mode (dm_builder.gd).
 
 # id, heading, tooltip
+const GameWindow := preload("res://game_window.gd")
 const GROUPS := [
 	["dead", "Dead characters", "Removing one deletes the character from Foundry for good, with its gravestone and its body."],
 	["graves", "Gravestones", "Removing one only takes the stone away. The character stays in Foundry."],
@@ -67,7 +68,7 @@ func open() -> void:
 	_fill()
 	_note.text = "Asking Foundry ..."
 	send.call({"type": "cleanup-get"})
-	popup_centered(Vector2i(700, 560))
+	GameWindow.popup_kept(self, "gm.clean_up", Vector2i(700, 560))
 
 
 # The rules bot's message "cleanup" (in parts).

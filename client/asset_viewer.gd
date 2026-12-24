@@ -8,6 +8,8 @@ extends Window
 const Pictures := preload("res://asset_pictures.gd")
 const InputActions := preload("res://input_actions.gd")
 const Textures := preload("res://textures.gd")
+const GameWindow := preload("res://game_window.gd")
+const WHOLE := Vector2i(100000, 100000)  # the usual size: the whole screen
 const SMALLEST := 80.0         # px: the size slider's ends
 const LARGEST := 512.0
 const GAP := 14.0
@@ -69,6 +71,8 @@ func _build() -> void:
 	_list = _from.get_script().new()
 	_list.groups_only = true
 	_list.custom_minimum_size = Vector2(300, 0)
+	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_list.size_flags_stretch_ratio = 0.36
 	split.add_child(_list)
 	_list.setup(_from.type, "Search (name, tag or pack)")
 	_list._tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -90,6 +94,7 @@ func _build() -> void:
 	_repeat.toggled.connect(func(_on): _fit())
 	row.add_child(_repeat)
 	_size_row = HBoxContainer.new()
+	_size_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(_size_row)
 	var l := Label.new()
 	l.text = "Size"
@@ -99,6 +104,7 @@ func _build() -> void:
 	_size.max_value = LARGEST
 	_size.focus_mode = Control.FOCUS_NONE
 	_size.custom_minimum_size = Vector2(220, 0)
+	_size.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_size.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_size.tooltip_text = "Size of the pictures (Ctrl+wheel)."
 	var cfg := ConfigFile.new()
@@ -189,10 +195,10 @@ func open(from) -> void:
 	title = {"texture": "Browse textures", "object": "Browse objects", "all": "Browse textures and objects"}[from.type]
 	_was_modal = InputActions.modal_open
 	InputActions.modal_open = true  # (the arrow keys would move the map behind it)
-	show()
-	_fill_screen()
+	GameWindow.popup_kept(self, "gm.browse", WHOLE)
 	_looked = []
 	_list.take(from)  # fills the grid (_fill)
+	min_size = Vector2i(get_contents_minimum_size())  # smaller would cut off the pictures
 	var now := _keys.find(from._current)
 	if now >= 0:
 		_pick([_keys[now]], now)
@@ -225,11 +231,8 @@ func renew() -> void:
 
 
 func _fill_screen() -> void:
-	if not visible:
-		return
-	var room := Vector2i(get_tree().root.get_visible_rect().size)
-	position = Vector2i(16, 44)
-	size = room - Vector2i(32, 60)
+	if visible and get_meta("opened", []) == [position, size]:  # not sized by hand meanwhile
+		GameWindow.popup_kept(self, "gm.browse", WHOLE)
 
 
 # ---------------- What shows ----------------

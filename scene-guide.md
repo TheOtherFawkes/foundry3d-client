@@ -267,6 +267,7 @@ A `ONCE` trigger that has gone off stays used up, even when the same scene is sh
 - **Other characters lag:** a one-second delay is expected. Longer means the connection to the host is slow.
 - **An item didn't move with a wall or floor:** check what it is locked to, and whether auto-lock was off when it was placed.
 - **A window is gone:** its button is in the strip on the left (Windows). View > Reset layout puts all of them back.
+- **A window is too small or in the way** (players too): drag its edges to size it and its title to move it; a double click on an edge is the usual size again. It stays that way after a restart.
 - **Something can't be selected:** check which DM mode you're in against the table above.
 - **A player can't move:** check whether turn-based mode is active, whose turn it is, and in the Combat window whether the character is in the fight.
 - **A sheet field shows the wrong value:** reassign the field in the sheet translator; the fix is saved for that sheet type.

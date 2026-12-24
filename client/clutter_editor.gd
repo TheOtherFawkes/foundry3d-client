@@ -7,6 +7,7 @@ extends AcceptDialog
 
 const AR := preload("res://asset_roles.gd")
 const AssetBrowser := preload("res://asset_browser.gd")
+const GameWindow := preload("res://game_window.gd")
 const Models := preload("res://models.gd")
 const Props := preload("res://props.gd")
 const SceneView := preload("res://scene_view.gd")
@@ -103,6 +104,8 @@ func setup(owner_dm) -> void:
 	add_child(split)
 	var left := VBoxContainer.new()
 	left.custom_minimum_size = Vector2(230, 0)
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.size_flags_stretch_ratio = 0.4
 	split.add_child(left)
 	_build_side(left, "themes", "Clutter styles", "New style", "A style says which lists go where. The Generator uses the one you pick there.")
 	left.add_child(HSeparator.new())
@@ -134,6 +137,8 @@ func setup(owner_dm) -> void:
 
 	var right := VBoxContainer.new()
 	right.custom_minimum_size = Vector2(320, 0)
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.size_flags_stretch_ratio = 0.6
 	split.add_child(right)
 	_label(right, "All objects")
 	_browser = AssetBrowser.new()
@@ -414,8 +419,7 @@ func open(theme: String) -> void:
 				"pack": str(m["source"]) + (" (external)" if m["external"] else "")})
 	_browser.set_items(all)
 	if not visible:
-		var room := Vector2(get_parent().get_viewport().get_visible_rect().size)
-		popup_centered(Vector2i(mini(1140, int(room.x) - 20), mini(680, int(room.y) - 50)))
+		GameWindow.popup_kept(self, "gm.clutter", Vector2i(1140, 680))
 	_show("themes", theme)
 
 

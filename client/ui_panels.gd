@@ -1,7 +1,6 @@
 extends CanvasLayer
-# The GM's windows. The player's screen is hud.gd, with its own layout; the only
-# player panels here are the big windows (character sheet, character editor),
-# which float.
+# The GM's windows. The player's screen is hud.gd, with its own layout; size and place
+# of every other window (character sheet, settings ...) are game_window.gd's.
 #
 # A panel sits in a dock or floats, and is dragged by its title. "–" hides it.
 # All of it is saved on this computer in user://ui/layout.json.
@@ -10,25 +9,33 @@ extends CanvasLayer
 # enemy panel only in Play mode); a panel is on screen when its owner wants
 # it and the player hasn't hidden it. Empty docks disappear.
 #
-# Big windows (the character sheet, the character editor) never dock. Every
-# PanelContainer in the game gets an opaque background from the window theme.
+# Every PanelContainer in the game gets an opaque background from the window theme.
 #
 # The DM gets four side windows instead (two left, two right). The DM alone
 # decides what is in them: the arrow in a window's title, the x, or the tool
-# strip's window buttons (dm_frame.gd); wide ones (WIDE) float unless the DM puts them in one. Nothing else ever puts a panel in a
-# window or takes one out. A panel opened while all four are full floats: drag it
-# by its title. Saved per mode in the layout file ("slots", "floats"). Windows
-# without a panel take no room. `margins` is what the DM's bars cover.
+# strip's window buttons (dm_frame.gd). Nothing else ever puts a panel in a
+# window or takes one out. A panel opened while all four are full floats, and so do wide
+# ones (WIDE) unless the DM puts them in a window. Dragging
+# a title pulls a window out of its place and puts it anywhere; at the left or right
+# edge of the screen it goes back to the side. Saved per mode in the layout file
+# ("slots", "floats", "places": where a closed one was). Windows without a panel take
+# no room. `margins` is what the DM's bars cover.
+#
+# Sizes: every edge can be dragged (window_edges.gd), without a maximum; "widths" are the
+# two sides', "shares" how a side's two windows divide its height, and a floating one's
+# own are in "floats". What was never sized by hand follows its contents, up to a quarter
+# of the screen's width (more for WIDE ones), and scrolls.
 
 const SAVE_PATH := "user://ui/layout.json"
 const InputActions := preload("res://input_actions.gd")
+const Edges := preload("res://window_edges.gd")
+const GameWindow := preload("res://game_window.gd")
 const GRIP_COLOR := Color(0.8, 0.8, 0.85)
 const PANEL_COLOR := Color(0.13, 0.13, 0.15)
 const DOCK_COLOR := Color(0.07, 0.07, 0.08)
 const EDGE := 60.0              # drop within this many pixels of an edge to dock
 const SIDES := ["left", "right", "top", "bottom"]
 const PLACES := ["left", "right", "top", "bottom", "float"]
-const NO_DOCK := ["player.sheet", "player.look"]
 const DEFAULTS := {             # dock -> panels in their default order
 	"left": [],  # (the player's screen is made of pieces instead: hud.gd)
 	"right": [],
@@ -58,6 +65,7 @@ signal windows_changed         # a DM window opened, closed or changed places
 
 const WINDOW_WIDTH := 316.0    # of a DM window column (up to 25% of the screen), so it doesn't jump as its content changes
 const WIDE := {"dm.music": 740.0}  # windows that need more room (px; 62 % of the screen if that is more). They open floating
+const DOCK_AT := 40.0          # a window dragged this near the left or right edge goes to that side
 const SLOT_ROLES := ["dm"]     # roles that get the four windows
 const SLOT_DEFAULTS := {"dm.scene": ["dm.tool", "dm.library", "dm.selection", "dm.world"],
 		"dm.play": ["dm.tool", "dm.library", "dm.selection", "dm.combat"]}
@@ -70,7 +78,13 @@ const OLD_DEFAULTS := {"dm.scene": ["", "dm.main", "dm.structure", "dm.paint"], 
 var mode := ""                 # "scene" or "play", set by the DM layer
 var margins := {"left": 0.0, "top": 0.0, "bottom": 0.0}  # what the DM's strip and bars cover (dm_frame.gd)
 var slots := {}                # "dm.scene" / "dm.play" -> [id, id, id, id] ("" = nothing)
-var floats := {}               # the same keys -> [{id, x, y}]: panels that float
+var floats := {}               # the same keys -> [{id, x, y, w?, h?}]: panels that float (w, h: sized by hand)
+var places := {}               # the same keys -> {id: {slot} or {x, y, w?, h?}}: where a window was when it was closed
+var widths := {}               # "left" / "right" -> px, once sized by hand
+var shares := {}               # "dm.scene left" ... -> the upper window's part of the height (0-1)
+var splits := {}               # "left" / "right" -> the VSplitContainer with its two windows
+var slot_zone: ColorRect       # where a dragged window would go
+var title_grab := {}           # a title in a side is held: {id, at}; it comes loose once the mouse moves
 var slot_frames: Array = []    # per window: {frame, title: Label, pick: MenuButton, holder: VBoxContainer, scroll}
 var float_frames := {}         # id -> the same for a floating one
 var slot_cols := {}            # "left"/"right" -> PanelContainer
@@ -97,6 +111,11 @@ func _ready() -> void:
 		z.visible = false
 		add_child(z)
 		zones[side] = z
+	slot_zone = ColorRect.new()
+	slot_zone.color = Color(0.35, 0.65, 1.0, 0.3)
+	slot_zone.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slot_zone.visible = false
+	add_child(slot_zone)
 	get_viewport().size_changed.connect(func():
 		for id in panels:
 			_clamp(panels[id]["panel"]))
@@ -259,7 +278,7 @@ func set_dock_enabled(side: String, on: bool) -> void:
 
 # Whether a panel may go there (big windows never dock; rows never go to a side).
 func _allowed(id: String, place: String) -> bool:
-	if not place in PLACES or id in NO_DOCK:
+	if not place in PLACES:
 		return false
 	return not (panels.has(id) and panels[id]["flat"] and place in ["left", "right"])
 
@@ -269,7 +288,12 @@ func reset_layout() -> void:
 	order = {}
 	slots = {}
 	floats = {}
+	places = {}
+	widths = {}
+	shares = {}
+	GameWindow.reset_all()
 	_layout_slots()
+	_share_out()
 	for id in panels:
 		var p: Dictionary = panels[id]
 		p["dock"] = p["default"]
@@ -419,6 +443,13 @@ func _process(_delta: float) -> void:
 		if slot_cols[side].visible:
 			_cap(slot_cols[side], side, used.map(func(f): return f["holder"]), vp, bars["left"] if side == "left" else 0.0, WINDOW_WIDTH,
 				(slot_ids.slice(0, 2) if side == "left" else slot_ids.slice(2, 4)).map(func(id): return _share(id, vp)).max())
+			if widths.has(side):  # as wide as the DM made it, as far as there is room beside the other one
+				var other: Control = slot_cols["right" if side == "left" else "left"]
+				var w := minf(widths[side], maxf(vp.x - bars["left"] - (other.size.x if other.visible else 0.0), Edges.LEAST.x))
+				if side == "left":
+					slot_cols[side].offset_right = slot_cols[side].offset_left + w
+				else:
+					slot_cols[side].offset_left = -w
 			slot_cols[side].offset_top = top
 			slot_cols[side].offset_bottom = -bottom
 	for id in float_frames:
@@ -426,9 +457,13 @@ func _process(_delta: float) -> void:
 		f["frame"].visible = dm_shown
 		var room := Vector2(vp.x * _share(id, vp), (vp.y - top - bottom) * (0.92 if WIDE.has(id) else 0.7))
 		var need: Vector2 = f["holder"].get_combined_minimum_size() + Vector2(14, 4)
-		(f["scroll"] as ScrollContainer).custom_minimum_size = Vector2(minf(need.x, room.x), minf(need.y, room.y))
-		f["frame"].reset_size()
-		f["frame"].position = Vector2(clampf(f["at"].x, bars["left"], maxf(vp.x - f["frame"].size.x, bars["left"])), clampf(f["at"].y, top, maxf(vp.y - bottom - 40.0, top)))
+		var least: Vector2 = f["frame"].get_combined_minimum_size()  # the title
+		var mine: Dictionary = f["entry"]
+		var full := Vector2(vp.x - bars["left"], vp.y - top - bottom)
+		var to := Vector2(float(mine.get("w", maxf(minf(maxf(need.x, WINDOW_WIDTH), room.x), least.x))), float(mine.get("h", least.y + minf(need.y, room.y)))).min(full).max(least)
+		f["frame"].size = to
+		# Anywhere, but its title stays where it can be grabbed and it never covers the bars on the left and top.
+		f["frame"].position = Vector2(clampf(mine["x"], bars["left"], maxf(vp.x - 100.0, bars["left"])), clampf(mine["y"], top, maxf(vp.y - bottom - 40.0, top)))
 
 
 # Ctrl+Enter in a box of several lines (a TextEdit) presses that panel's main
@@ -446,6 +481,8 @@ func _submit_text(event: InputEvent) -> bool:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		_raise(event.global_position)
 	if _submit_text(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -455,17 +492,28 @@ func _input(event: InputEvent) -> void:
 	elif help_open() and event.is_action_pressed("cancel") and not InputActions.is_typing(self):
 		help.visible = false
 		get_viewport().set_input_as_handled()
+	elif not title_grab.is_empty() and event is InputEventMouse:
+		if not event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+			title_grab = {}
+		elif event.global_position.distance_to(title_grab["at"]) >= 5.0:
+			_pull_loose(title_grab["id"], event.global_position)
+			title_grab = {}
 	elif float_drag != "" and float_frames.has(float_drag) and (event is InputEventMouseMotion or event is InputEventMouseButton):
-		if event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-			float_frames[float_drag]["at"] = event.global_position + drag_offset
+		var mine: Dictionary = float_frames[float_drag]["entry"]
+		if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+			mine["x"] = event.global_position.x + drag_offset.x
+			mine["y"] = event.global_position.y + drag_offset.y
+			_show_slot_zone(_slot_at(event.global_position))
 		else:
 			var at: Vector2 = float_frames[float_drag]["frame"].position
-			float_frames[float_drag]["at"] = at
-			for e in _float_list():
-				if e["id"] == float_drag:
-					e["x"] = at.x
-					e["y"] = at.y
+			mine["x"] = at.x
+			mine["y"] = at.y
+			var n := _slot_at(event.global_position)
+			var id := float_drag
 			float_drag = ""
+			_show_slot_zone(-1)
+			if n >= 0:
+				_dock(id, n)
 			_save()
 	elif drag_id != "" and event is InputEventMouseMotion:
 		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
@@ -695,6 +743,7 @@ func _save() -> void:
 	if f != null:
 		f.store_string(JSON.stringify({
 			"v": 4, "panels": saved, "order": order, "top": dock_on["top"], "bottom": dock_on["bottom"], "slots": slots, "floats": floats,
+			"places": places, "widths": widths, "shares": shares,
 		}))
 
 
@@ -728,7 +777,23 @@ func _load() -> void:
 		if d.get("floats") is Dictionary:
 			for r in d["floats"]:
 				if str(r).get_slice(".", 0) in SLOT_ROLES and d["floats"][r] is Array:
-					floats[str(r)] = d["floats"][r].filter(func(e): return e is Dictionary and e.get("id") is String and _num(e.get("x")) and _num(e.get("y")))
+					floats[str(r)] = d["floats"][r].filter(func(e): return e is Dictionary and e.get("id") is String and _is_place(e))
+		if d.get("places") is Dictionary:
+			for r in d["places"]:
+				if d["places"][r] is Dictionary:
+					places[str(r)] = {}
+					for id in d["places"][r]:
+						var p = d["places"][r][id]
+						if p is Dictionary and (_is_place(p) or _num(p.get("slot"))):
+							places[str(r)][str(id)] = p
+		if d.get("widths") is Dictionary:
+			for side in ["left", "right"]:
+				if _num(d["widths"].get(side)):
+					widths[side] = maxf(float(d["widths"][side]), Edges.LEAST.x)
+		if d.get("shares") is Dictionary:
+			for r in d["shares"]:
+				if _num(d["shares"][r]):
+					shares[str(r)] = clampf(float(d["shares"][r]), 0.02, 0.98)
 		if int(d["v"]) < 4:  # wide windows used to be squeezed into a side
 			for r in slots:
 				slots[r] = slots[r].map(func(id): return "" if WIDE.has(id) else id)
@@ -769,6 +834,11 @@ func _num(v) -> bool:
 	return typeof(v) in [TYPE_INT, TYPE_FLOAT]
 
 
+# Where a floating window is, and its size if that was changed by hand.
+func _is_place(e: Dictionary) -> bool:
+	return _num(e.get("x")) and _num(e.get("y")) and _num(e.get("w", 0)) and _num(e.get("h", 0))
+
+
 
 # ---------------- The four windows ----------------
 
@@ -778,7 +848,7 @@ func _slots_on() -> bool:
 
 # Panels that live in the four windows: the DM's windows.
 func _slotted(id: String) -> bool:
-	if not _slots_on() or not panels.has(id) or id in NO_DOCK or panels[id]["flat"]:
+	if not _slots_on() or not panels.has(id) or panels[id]["flat"]:
 		return false
 	return id.begins_with(role + ".")
 
@@ -798,9 +868,33 @@ func _make_slots() -> void:
 		col.set_anchors_preset(Control.PRESET_LEFT_WIDE if side == "left" else Control.PRESET_RIGHT_WIDE)
 		col.grow_horizontal = Control.GROW_DIRECTION_END if side == "left" else Control.GROW_DIRECTION_BEGIN
 		col.visible = false
-		var v := VBoxContainer.new()
-		v.add_theme_constant_override("separation", 6)
+		var v := VSplitContainer.new()  # its bar between the two windows can be dragged
+		v.add_theme_constant_override("separation", 8)
+		v.add_theme_constant_override("minimum_grab_thickness", 12)
 		col.add_child(v)
+		splits[side] = v
+		v.drag_ended.connect(_on_split.bind(side))
+		v.get_drag_area_control().gui_input.connect(func(e: InputEvent):
+			if e is InputEventMouseButton and e.pressed and e.double_click:
+				(func():
+					shares.erase(_slot_key() + " " + side)
+					_share_out()
+					_save()).call_deferred())
+		var edges = Edges.add_to(col, ["right" if side == "left" else "left"])
+		edges.dragged.connect(func(r: Rect2, _side):
+			# Up to the whole screen: it pushes the other side together, but not away.
+			var far: String = "right" if side == "left" else "left"
+			var room: float = get_viewport().get_visible_rect().size.x - margins["left"]
+			if slot_cols[far].visible:
+				widths[side] = minf(r.size.x, room - Edges.LEAST.x)
+				if widths[side] + slot_cols[far].size.x > room:
+					widths[far] = room - widths[side]
+			else:
+				widths[side] = minf(r.size.x, room))
+		edges.dropped.connect(_save)
+		edges.reset.connect(func():
+			widths.erase(side)
+			_save())
 		col.theme = _window_theme()
 		dock_layer.add_child(col)
 		slot_cols[side] = col
@@ -808,6 +902,11 @@ func _make_slots() -> void:
 			var n := slot_frames.size()
 			var f := _make_frame(v)
 			f["frame"].size_flags_vertical = Control.SIZE_EXPAND_FILL
+			f["frame"].custom_minimum_size.y = 60
+			f["title"].tooltip_text = "Drag: pull this window loose and put it anywhere, or at the other edge of the screen.\nDrag its edges to size it; a double click on an edge is the usual size again."
+			f["title"].gui_input.connect(func(event: InputEvent):
+				if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+					title_grab = {"id": slot_ids[n], "at": event.global_position} if event.pressed else {})
 			var pick := MenuButton.new()
 			pick.text = "▾"
 			pick.focus_mode = Control.FOCUS_NONE
@@ -866,6 +965,8 @@ func _make_frame(parent: Node) -> Dictionary:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	title.custom_minimum_size = Vector2(60, 0)
+	title.mouse_filter = Control.MOUSE_FILTER_STOP
+	title.mouse_default_cursor_shape = Control.CURSOR_MOVE
 	head.add_child(title)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO  # wider than 25% of the screen: scrolls (_cap)
@@ -885,24 +986,35 @@ func _close_button(head: Node, action: Callable) -> void:
 
 
 # A panel that floats: the same window in a box of its own, moved by its title.
-func _make_float(id: String, at: Vector2) -> Dictionary:
+func _make_float(id: String, entry: Dictionary) -> Dictionary:
 	var box := PanelContainer.new()
 	box.mouse_filter = Control.MOUSE_FILTER_STOP
 	box.theme = _window_theme()
 	dock_layer.add_child(box)
+	box.add_theme_stylebox_override("panel", get_window().theme.get_stylebox("panel", "PanelContainer"))  # (the window's theme doesn't pass a CanvasLayer: it would be see-through)
 	var f := _make_frame(box)
 	f["frame"] = box
-	f["at"] = at
+	f["entry"] = entry
 	var title: Label = f["title"]
-	title.mouse_filter = Control.MOUSE_FILTER_STOP
-	title.mouse_default_cursor_shape = Control.CURSOR_MOVE
-	title.tooltip_text = "Drag to move. The arrow in one of the four windows puts this one there."
+	title.tooltip_text = "Drag to move; at the left or right edge of the screen it goes to the side.\nDrag its edges to size it; a double click on an edge is the usual size again."
 	title.gui_input.connect(func(event: InputEvent):
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			float_drag = id
-			drag_offset = box.position - event.global_position
-			box.move_to_front())
+			drag_offset = box.position - event.global_position)
 	_close_button(f["head"], func(): close_window(id))
+	var edges = Edges.add_to(box)
+	edges.dragged.connect(func(r: Rect2, side: Vector2i):
+		entry["x"] = r.position.x
+		entry["y"] = r.position.y
+		if side.x != 0:
+			entry["w"] = r.size.x
+		if side.y != 0:
+			entry["h"] = r.size.y)
+	edges.dropped.connect(_save)
+	edges.reset.connect(func():
+		entry.erase("w")
+		entry.erase("h")
+		_save())
 	return f
 
 
@@ -934,8 +1046,7 @@ func _grip_tips(id: String) -> void:
 	if p["flat"]:
 		(grip as Label).tooltip_text = str(p["title"]) + ": drag to move" + ((" (%s hides it)" % _panels_place()) if hideable else "")
 	else:
-		(grip as Label).tooltip_text = ("Drag to move" if id in NO_DOCK else
-				"Drag to move: to a screen edge to dock it, anywhere else to float") \
+		(grip as Label).tooltip_text = "Drag to move: to a screen edge to dock it, anywhere else to float" \
 				+ (("; – hides it (%s brings it back)" % _panels_place()) if hideable else "")
 	var x = p.get("hide_button")
 	if x is Button and is_instance_valid(x):
@@ -962,6 +1073,7 @@ func set_mode(m: String) -> void:
 		return
 	mode = m
 	_layout_slots()
+	_share_out()
 
 
 # A window's title, when it says more than the panel's name ("Tool: Room").
@@ -990,23 +1102,33 @@ func open_window(id: String) -> void:
 		return
 	if is_open(id):
 		return
+	var was: Dictionary = places.get(_slot_key(), {}).get(id, {})  # where it was closed
 	var n := slot_ids.find("")
-	if n >= 0 and not WIDE.has(id):
+	var back: bool = was.has("slot") and slot_ids[clampi(int(was["slot"]), 0, 3)] == ""
+	if back:
+		n = clampi(int(was["slot"]), 0, 3)
+	if was.has("x"):
+		_float_list().append({"id": id}.merged(was))
+	elif n >= 0 and (back or not WIDE.has(id)):
 		_slot_list()[n] = id
 	else:
-		var vp := get_viewport().get_visible_rect().size
-		var k := float_frames.size() % 6
-		var at := Vector2(vp.x * (0.5 - _share(id, vp) * 0.5), vp.y * 0.08) if WIDE.has(id) else Vector2(vp.x * 0.4, vp.y * 0.2) + Vector2(30, 30) * k
-		_float_list().append({"id": id, "x": at.x, "y": at.y})
+		_float_new(id)
 	_save()
 	_layout_slots()
 
 
 func close_window(id: String) -> void:
 	var list := _slot_list()
+	var was := {}
 	for n in 4:
 		if list[n] == id:
 			list[n] = ""
+			was = {"slot": n}
+	for e in _float_list():
+		if e["id"] == id:
+			was = e.duplicate()
+			was.erase("id")
+	places.get_or_add(_slot_key(), {})[id] = was
 	floats[_slot_key()] = _float_list().filter(func(e): return e["id"] != id)
 	_save()
 	_layout_slots()
@@ -1054,8 +1176,10 @@ func _layout_slots() -> void:
 	var loose := {}
 	for e in (_float_list() if _slots_on() else []):
 		if panels.has(e["id"]) and panels[e["id"]]["wanted"] and not e["id"] in slot_ids:
-			loose[e["id"]] = Vector2(e["x"], e["y"])
+			loose[e["id"]] = e
 	for id in loose:
+		if float_frames.has(id) and not is_same(float_frames[id]["entry"], loose[id]):  # the other mode's
+			_put_away(id)
 		if not float_frames.has(id):
 			float_frames[id] = _make_float(id, loose[id])
 	for n in 4:
@@ -1076,8 +1200,7 @@ func _layout_slots() -> void:
 			_unslot(id)
 	for id in float_frames.keys():
 		if not loose.has(id):
-			float_frames[id]["frame"].queue_free()
-			float_frames.erase(id)
+			_put_away(id)
 	for id in panels.keys().filter(_slotted):
 		_refresh(id)
 	windows_changed.emit()
@@ -1100,3 +1223,104 @@ func _unslot(id: String) -> void:
 	if not _slotted(id):
 		_apply_dock(id)
 	_refresh(id)
+
+
+# A floating window's frame goes; its panel, if still in it, goes back to its owner.
+func _put_away(id: String) -> void:
+	if panels[id]["panel"].get_parent() == float_frames[id]["holder"]:
+		_unslot(id)
+	float_frames[id]["frame"].queue_free()
+	float_frames.erase(id)
+
+
+# ---------------- Moving and sizing them ----------------
+
+func _float_new(id: String) -> void:
+	var vp := get_viewport().get_visible_rect().size
+	var k := _float_list().size() % 6
+	var at := Vector2(vp.x * (0.5 - _share(id, vp) * 0.5), vp.y * 0.08) if WIDE.has(id) else Vector2(vp.x * 0.4, vp.y * 0.2) + Vector2(30, 30) * k
+	_float_list().append({"id": id, "x": at.x, "y": at.y})
+
+
+# A window at the side is dragged by its title: it floats from now on, as wide as it was
+# and held at the same spot.
+func _pull_loose(id: String, mouse: Vector2) -> void:
+	var n := slot_ids.find(id)
+	if n < 0:
+		return
+	var from: Rect2 = slot_frames[n]["frame"].get_global_rect()
+	_slot_list()[n] = ""
+	var e := {"id": id, "x": from.position.x, "y": from.position.y}
+	if widths.has("left" if n < 2 else "right"):
+		e["w"] = from.size.x
+	drag_offset = from.position - title_grab["at"]
+	e["x"] = mouse.x + drag_offset.x
+	e["y"] = mouse.y + drag_offset.y
+	_float_list().append(e)
+	float_drag = id
+	_layout_slots()
+
+
+# The place at the side a dragged window would go to with the mouse there, -1 = it floats.
+func _slot_at(p: Vector2) -> int:
+	var vp := get_viewport().get_visible_rect().size
+	var low := 1 if p.y > (margins["top"] + vp.y - margins["bottom"]) / 2.0 else 0
+	if p.x < margins["left"] + DOCK_AT:
+		return low
+	return 2 + low if p.x > vp.x - DOCK_AT else -1
+
+
+func _show_slot_zone(n: int) -> void:
+	slot_zone.visible = n >= 0
+	if n < 0:
+		return
+	var vp := get_viewport().get_visible_rect().size
+	var side := "left" if n < 2 else "right"
+	var h: float = (vp.y - margins["top"] - margins["bottom"]) / 2.0
+	slot_zone.size = Vector2(slot_cols[side].size.x if slot_cols[side].visible else float(widths.get(side, WINDOW_WIDTH)), h)
+	slot_zone.position = Vector2(margins["left"] if n < 2 else vp.x - slot_zone.size.x, margins["top"] + h * (n % 2))
+
+
+# Puts a floating window in place n. Whoever is there goes to the other half of that
+# side, else to another free place, else it floats: nothing is closed.
+func _dock(id: String, n: int) -> void:
+	var list := _slot_list()
+	var old: String = list[n]
+	floats[_slot_key()] = _float_list().filter(func(e): return e["id"] != id)
+	list[n] = id
+	if old != "":
+		var free: int = n ^ 1 if list[n ^ 1] == "" else list.find("")
+		if free >= 0:
+			list[free] = old
+		else:
+			_float_new(old)
+	_layout_slots()
+
+
+# The bar between two windows was dragged: kept as a share, so it fits every screen.
+func _on_split(side: String) -> void:
+	var a: Control = splits[side].get_child(0)
+	var b: Control = splits[side].get_child(1)
+	if a.visible and b.visible:
+		shares[_slot_key() + " " + side] = clampf(a.size.y / maxf(a.size.y + b.size.y, 1.0), 0.02, 0.98)
+		_share_out()
+		_save()
+
+
+func _share_out() -> void:
+	for side in splits:
+		var part: float = shares.get(_slot_key() + " " + side, 0.5)
+		splits[side].get_child(0).size_flags_stretch_ratio = part
+		splits[side].get_child(1).size_flags_stretch_ratio = 1.0 - part
+		splits[side].split_offset = 0
+
+
+# A click anywhere on a floating window brings it before the others.
+func _raise(p: Vector2) -> void:
+	var top = null
+	for id in float_frames:
+		var box: Control = float_frames[id]["frame"]
+		if box.is_visible_in_tree() and box.get_global_rect().has_point(p) and (top == null or box.get_index() > top.get_index()):
+			top = box
+	if top != null and top.get_index() < dock_layer.get_child_count() - 1:
+		top.move_to_front()

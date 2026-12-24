@@ -92,8 +92,28 @@ name field.
 - Every window can be closed and opened again from the strip.
 - The Music window opens floating and wider than the others (`ui_panels.gd` WIDE), because
   its playlists and their tracks stand side by side.
-- A window never covers the frame, is never wider than a quarter of the screen (Music: see above),
-  and never needs scrolling sideways at 1280 x 720 (let rows wrap).
+- A window never covers the frame. Until the GM sizes it, it is never wider than a
+  quarter of the screen (Music: see above) and never needs scrolling sideways at 1280 x 720
+  (let rows wrap). How big the GM makes it is up to the GM.
+
+**Size and place, for every window of the game (GM and player):**
+
+- Every edge and corner can be dragged, the title moves it, and a double click on an
+  edge is the usual size again. Both are remembered on that computer; View > Reset
+  layout forgets them all. No largest size.
+- A GM window pulled out of its place by its title floats; dropped at the left or right
+  edge of the screen it goes back to the side. The bar between two windows at a side
+  shares out the height.
+- A new window gets this from `client/game_window.gd` (`keep` for our own panels,
+  `popup_kept` for Godot's windows, `keep_popup` for a list under a button); the GM's
+  windows get it from `ui_panels.gd`. Never give a window a fixed size or place of its own.
+- **Contents use the room:** lists, text fields, sliders and pictures get wider with the
+  window (`SIZE_EXPAND_FILL`), and at least one list or text box gets higher. A fixed
+  `custom_minimum_size` is only for the usual size: hand it to `keep`, so that it gives way.
+- **Too narrow or too low: it scrolls**, or can't be made smaller. Nothing is cut off.
+- No window is see-through. (A theme doesn't pass a CanvasLayer: give a new one its background.)
+- `client/tests/windows_check.tscn` drags, sizes and measures them all. A new window needs
+  its line there.
 
 ## 5. Every control once
 
@@ -291,7 +311,7 @@ window managers take Alt. While Alt is held in Scene mode the game holds the poi
 4. **Tool:** a new tool is a row in `dm_frame.gd` TOOLS plus its part in
    `tool_parts` (or `dm_builder.gd` parts). Give it a tooltip and a help text.
 5. **Check:** run `tools/check_menus.sh`, then `--write`, and read what changed
-   in the list.
+   in the list. A list, text field, slider or picture: also `windows_check.tscn`.
 6. **Hotkey:** if it has one, it must match the hotkey table (rule 8), or get
    a new row there first. Check the mode, and check that no text field has
    focus. Add it to the hotkey help.

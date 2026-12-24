@@ -70,6 +70,7 @@ var import_redo: Button
 var import_clear: Button
 var _import_path := ""
 
+const GameWindow := preload("res://game_window.gd")
 const HANDS := "Hands here are just looks; attacks use your sheet's weapon."
 const UP_CHOICES := ["auto", "y", "z"]
 const TURN_CHOICES := ["auto", 0, 90, 180, 270]
@@ -80,7 +81,6 @@ func _ready() -> void:
 	layer = 10  # over the GM's windows and tool strip, which would take its clicks
 	panel = PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	panel.position = Vector2(12, 12)
 	var bg := StyleBoxFlat.new()
 	bg.bg_color = Color(0.17, 0.17, 0.2)
 	bg.set_corner_radius_all(4)
@@ -93,7 +93,7 @@ func _ready() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 5)
 	margin.add_child(box)
-	_label(box, preload("res://input_actions.gd").fmt("YOUR LOOK   ({look} or {cancel} closes)"))
+	var title := _label(box, preload("res://input_actions.gd").fmt("YOUR LOOK   ({look} or {cancel} closes)"))
 	_label(box, "Drag: turn and tilt.  Right-drag: move.  Wheel: zoom.")
 	kinds = LookKind.new()
 	kinds.changed.connect(_on_kind)
@@ -104,6 +104,7 @@ func _ready() -> void:
 	var outer := box
 	tabs = TabContainer.new()
 	tabs.custom_minimum_size = Vector2(420, 495)
+	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	tabs.tab_changed.connect(_on_tab_changed)
 	outer.add_child(tabs)
 	box = _tab_page("Parts")
@@ -114,6 +115,7 @@ func _ready() -> void:
 	base_list = OptionButton.new()
 	base_list.focus_mode = Control.FOCUS_NONE
 	base_list.custom_minimum_size = Vector2(250, 0)
+	base_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	base_list.fit_to_longest_item = false
 	base_list.tooltip_text = "Classic = the small KayKit figures. The others come from the character packs in the asset library."
 	base_list.add_item("Classic (KayKit)")
@@ -220,8 +222,9 @@ func _ready() -> void:
 		eye_picked.emit(k, y)
 		eye_label.text = "clicked" if y != null else "automatic")
 	panel.visible = false
-	if panels != null:
-		panels.register(panel, "player.look", "Character editor", box, false)
+	var win := GameWindow.keep(panel, "player.look", title, [tabs])  # (on a low screen the tabs give way: Save stays in sight)
+	win.usual_place = func() -> Vector2:  # clear of the GM's bars
+		return Vector2(12, 12) if panels == null else Vector2(maxf(12.0, panels.margins["left"] + 6), maxf(12.0, panels.margins["top"] + 6))
 
 
 func is_open() -> bool:
@@ -239,16 +242,11 @@ func open(current: Dictionary, picture := "") -> void:
 	status.text = HANDS
 	_fill()
 	panel.visible = true
-	if panels != null:
-		panel.position = panel.position.max(Vector2(panels.margins["left"] + 6, panels.margins["top"] + 6))  # clear of the GM's bars
-		panels.set_wanted("player.look", true)  # else a drag (ui_panels _refresh) hides it again
 
 
 func close() -> void:
 	panel.visible = false
 	eye_picker.close()
-	if panels != null:
-		panels.set_wanted("player.look", false)
 
 
 # The Foundry avatar of whom we dress became known, or changed.
@@ -370,9 +368,6 @@ func _show_kind() -> void:
 	var figure: bool = kinds.kind == LookKind.MODEL
 	var flat: bool = kinds.kind == LookKind.FLAT
 	flat_note.visible = flat
-	# Save stays on small screens.
-	tabs.custom_minimum_size.y = clampf(get_viewport().get_visible_rect().size.y - (365.0 if flat else 310.0), 160.0, 495.0)
-	panel.reset_size.call_deferred()
 	var now := tabs.current_tab
 	tabs.set_tab_hidden(0, not figure)
 	tabs.set_tab_hidden(1, not figure)
@@ -461,6 +456,7 @@ func _slot_row(slot: String, title: String, ids: Array) -> void:
 		var list := OptionButton.new()
 		list.focus_mode = Control.FOCUS_NONE
 		list.custom_minimum_size = Vector2(210, 0)
+		list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		list.fit_to_longest_item = false
 		list.add_item("(none)")
 		list.set_item_metadata(0, "")

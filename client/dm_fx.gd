@@ -45,6 +45,7 @@ func build_world(owner_dm, box: VBoxContainer) -> void:
 	amb.max_value = 100
 	amb.step = 1
 	amb.custom_minimum_size = Vector2(110, 0)
+	amb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	amb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	amb.tooltip_text = "How bright it is where no light reaches: 0 % is black, 100 % evenly lit."
 	amb.value_changed.connect(func(_v): _changed())

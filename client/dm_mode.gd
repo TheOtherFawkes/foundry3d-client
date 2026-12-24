@@ -12,6 +12,7 @@ extends Node3D
 # them on the map. The menus follow docs/ui-rules.md.
 
 const AssetCache := preload("res://asset_cache.gd")
+const GameWindow := preload("res://game_window.gd")
 const GraveRunner := preload("res://grave_runner.gd")
 const PAN_SPEED := 12.0        # squares per second at the default zoom
 const ZOOM_DEFAULT := 16.0
@@ -2998,6 +2999,7 @@ func _on_open() -> void:
 		box.add_child(open_search)
 		open_list = ItemList.new()
 		open_list.custom_minimum_size = Vector2(320, 260)
+		open_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		open_list.item_activated.connect(func(_i): open_dialog.hide(); _on_open_confirmed())  # double-click opens
 		box.add_child(open_list)
 		_button(box, "Delete...", _on_open_delete).tooltip_text = "Delete the picked scene and its triggers (asks first). The scene shown to players can't be deleted."
@@ -3007,7 +3009,7 @@ func _on_open() -> void:
 	open_search.text = ""
 	_fill_open_list()
 	send.call({"type": "scene-list"})  # fresh names; the list refills when they arrive
-	open_dialog.popup_centered()
+	GameWindow.popup_kept(open_dialog, "gm.open", open_dialog.get_contents_minimum_size())
 
 
 func _fill_open_list() -> void:
@@ -5660,6 +5662,7 @@ func _flat_mat(c: Color) -> StandardMaterial3D:
 func _build_trigger_ui() -> void:
 	var box := _part(tool_box)
 	tool_parts["trigger"] = box
+	box.size_flags_vertical = Control.SIZE_EXPAND_FILL  # the script gets what room there is
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	trig_list = OptionButton.new()
@@ -5689,6 +5692,7 @@ func _build_trigger_ui() -> void:
 	trig_script = TextEdit.new()
 	trig_script.tooltip_text = "What happens, line by line."
 	trig_script.custom_minimum_size = Vector2(200, 170)
+	trig_script.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	trig_script.text_changed.connect(func():
 		if trig_index >= 0:
 			triggers[trig_index]["script"] = trig_script.text
@@ -6360,6 +6364,7 @@ func _make_look_popup() -> void:
 		look_browser.icon_of = _tex_icon
 		box.add_child(look_browser)
 		look_browser.setup("texture", "Search textures (name, tag or pack)", 260.0)
+		look_browser.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		look_browser.set_items(tex_list)
 		look_none = _button(box, "", func(): look_done.call(""))
 		look_none.tooltip_text = "No texture of yours: as it comes."
@@ -6377,11 +6382,12 @@ func _make_look_popup() -> void:
 				looks[look_of] = look_edit.spec()
 				_show_look(look_of)
 				look_changed.emit(look_of))
+		GameWindow.keep_popup(look_popup, "gm.texture")
 
 
 # Opens it under the button that asked.
 func _popup_look(b: Control) -> void:
-	var size := Vector2i(look_popup.get_contents_minimum_size()) + Vector2i(40, 0)
+	var size := GameWindow.popup_size(look_popup, "gm.texture", Vector2i(40, 0))
 	var at := Vector2i(b.get_screen_position() + Vector2(0, b.size.y))
 	var room := Vector2i(get_viewport().get_visible_rect().size)
 	look_popup.popup(Rect2i(at.clamp(Vector2i.ZERO, (room - size).max(Vector2i.ZERO)), size))

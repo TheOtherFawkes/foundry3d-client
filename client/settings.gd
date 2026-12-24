@@ -142,6 +142,7 @@ func save() -> void:
 
 func open() -> void:
 	get_viewport().gui_release_focus()
+	_solid()
 	for k in values:
 		_show(k)
 	_refresh_keys_list()
@@ -150,6 +151,12 @@ func open() -> void:
 	_settings_panel.visible = true
 	_root.visible = true
 	InputActions.modal_open = true
+
+
+# Without a player's skin (main.gd _dress_ui) the windows would be see-through.
+func _solid() -> void:
+	if _root.theme == null:
+		_root.theme = get_window().theme
 
 
 # Closes Settings: back to the Game menu if it was opened from there.
@@ -280,9 +287,6 @@ func _build() -> void:
 	_root.visible = false
 	add_child(_root)
 	_settings_panel = PanelContainer.new()
-	_settings_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
-	_settings_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_settings_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_root.add_child(_settings_panel)
 	var margin := MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
@@ -297,6 +301,7 @@ func _build() -> void:
 	box.add_child(title)
 	_tabs = TabContainer.new()
 	_tabs.custom_minimum_size = Vector2(640, 460)
+	_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(_tabs)
 
 	var g := _tab("Graphics")
@@ -352,6 +357,7 @@ func _build() -> void:
 	done.tooltip_text = "Close the settings (%s). They are saved on this computer." % InputActions.key_text("cancel")
 	done.pressed.connect(close)
 	row.add_child(done)
+	preload("res://game_window.gd").keep(_settings_panel, "settings", title, [_tabs])
 	_build_menu()
 
 
@@ -409,6 +415,7 @@ func _slider(g: GridContainer, key: String, text: String, lo: float, hi: float, 
 	s.max_value = hi
 	s.step = step
 	s.custom_minimum_size = Vector2(220, 0)
+	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	s.tooltip_text = tip
 	s.scrollable = false  # scrolling past one must not change it
@@ -451,6 +458,7 @@ func _on_cancel() -> void:
 # Opens the Game menu (main.gd: Esc with nothing else open).
 func open_menu() -> void:
 	get_viewport().gui_release_focus()
+	_solid()
 	_from_menu = false
 	_settings_panel.visible = false
 	_menu_main.visible = true

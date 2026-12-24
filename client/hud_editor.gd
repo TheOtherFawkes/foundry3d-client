@@ -14,7 +14,6 @@ var bar_row: HFlowContainer
 var pick := ""
 var grab := Vector2.ZERO        # where in the piece it was taken
 var doing := ""                # "", "move" or "size"
-var win_drag := false
 
 
 func _ready() -> void:
@@ -26,7 +25,6 @@ func _ready() -> void:
 	area.gui_input.connect(_on_input)
 	add_child(area)
 	window = PanelContainer.new()
-	window.gui_input.connect(_on_window_input)
 	add_child(window)
 	var margin := MarginContainer.new()
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -51,6 +49,7 @@ func _ready() -> void:
 		hud.reset_layout()
 		_select(""))
 	_button(row, "Done", "Back to the game.", close)
+	preload("res://game_window.gd").keep(window, "player.hud_editor", title).middle = Vector2(0.5, 0.42)
 
 
 func _button(parent: Node, text: String, tip: String, action: Callable) -> Button:
@@ -72,8 +71,6 @@ func open() -> void:
 	window.theme = hud.skin.theme()
 	window.add_theme_stylebox_override("panel", hud.skin.box("window"))
 	_select("")
-	window.reset_size()
-	window.position = (area.size - window.size) * Vector2(0.5, 0.42)
 
 
 func close() -> void:
@@ -117,7 +114,6 @@ func _select(id: String) -> void:
 			hud.resize_bar(id, 1)
 			_select(id))
 		_button(bar_row, "Turn", "This bar upright or lying down.", func(): hud.change(id, {"vertical": not bool(hud.place_of(id).get("vertical", false))}))
-	window.reset_size()
 
 
 # Every piece this screen can have: the way back to the GM's view is only for the GM's Play as, the portraits for players.
@@ -164,13 +160,6 @@ func _on_input(e: InputEvent) -> void:
 			hud.change(pick, {"scale": snappedf(maxf(0.2, (e.position - r.position).x / one.x), 0.01)}, false)
 		elif pick != "crosshair":  # it marks the middle of the view, where you aim
 			hud.move_to(pick, e.position - grab, false)
-
-
-func _on_window_input(e: InputEvent) -> void:
-	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
-		win_drag = e.pressed
-	elif e is InputEventMouseMotion and win_drag:
-		window.position += e.relative
 
 
 func _draw_frames() -> void:

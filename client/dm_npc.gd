@@ -32,9 +32,6 @@ var _waiting := false
 func build(parent: Node) -> void:
 	panel = PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
-	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	parent.add_child(panel)
 	var margin := MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
@@ -44,7 +41,7 @@ func build(parent: Node) -> void:
 	box.add_theme_constant_override("separation", 6)
 	box.custom_minimum_size = Vector2(320, 0)
 	margin.add_child(box)
-	_label(box, "NEW CREATURE")
+	var title := _label(box, "NEW CREATURE")
 	_name = LineEdit.new()
 	_name.placeholder_text = "Name (e.g. Bertha the baker)"
 	_name.max_length = 60
@@ -85,9 +82,11 @@ func build(parent: Node) -> void:
 	_create = _button(row, "Create and place", _on_create)
 	_button(row, "Cancel", close)
 	panel.visible = false
+	preload("res://game_window.gd").keep(panel, "gm.new_creature", title, [box])
 
 
 func open() -> void:
+	panel.add_theme_stylebox_override("panel", panel.get_window().theme.get_stylebox("panel", "PanelContainer"))  # (else it is see-through)
 	panel.visible = true
 	_waiting = false
 	_status.text = ""

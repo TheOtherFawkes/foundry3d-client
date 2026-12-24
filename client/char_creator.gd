@@ -36,7 +36,6 @@ var choices: Array = []        # [{id, name, group}]
 var picks: Array = []          # what each gen_pick item is: RANDOM, BLANK or a choice's id
 var off := {}                  # choices Random leaves out: id -> true
 var ticks: GridContainer
-var tick_scroll: ScrollContainer
 var draw_box: VBoxContainer
 var draw_label: Label
 var make_button: Button
@@ -49,6 +48,7 @@ var roll_play: Button
 var roll_again: Button
 var _busy := false
 
+const GameWindow := preload("res://game_window.gd")
 const RANDOM := "random"
 const BLANK := "blank"
 
@@ -57,9 +57,6 @@ func _ready() -> void:
 	layer = 16
 	panel = PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
-	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	var bg := StyleBoxFlat.new()
 	bg.bg_color = Color(0.1, 0.1, 0.12, 0.97)
 	bg.set_corner_radius_all(4)
@@ -74,17 +71,20 @@ func _ready() -> void:
 	margin.add_child(columns)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	columns.add_child(box)
 	title = _label(box, "")
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	title.custom_minimum_size = Vector2(380, 0)
 
 	owned_box = VBoxContainer.new()
+	owned_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	owned_box.add_theme_constant_override("separation", 6)
 	box.add_child(owned_box)
 	_label(owned_box, "Your characters")
 	owned_list = ItemList.new()
 	owned_list.custom_minimum_size = Vector2(380, 90)
+	owned_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	owned_list.focus_mode = Control.FOCUS_NONE
 	owned_list.item_activated.connect(func(_i): _play())
 	owned_box.add_child(owned_list)
@@ -104,6 +104,7 @@ func _ready() -> void:
 	gen_pick.item_selected.connect(func(_i): _refresh())
 	box.add_child(gen_pick)
 	draw_box = VBoxContainer.new()
+	draw_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(draw_box)
 	var row := HBoxContainer.new()
 	draw_box.add_child(row)
@@ -113,10 +114,9 @@ func _ready() -> void:
 	_button(row, "None", _tick_all.bind(false)).tooltip_text = "Clears the list, to tick only the ones you want."
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(380, 116)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	draw_box.add_child(scroll)
-	tick_scroll = scroll
-	get_viewport().size_changed.connect(func(): _fit.call_deferred())
 	ticks = GridContainer.new()
 	ticks.columns = 2
 	ticks.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -136,6 +136,7 @@ func _ready() -> void:
 
 	roll_box = VBoxContainer.new()
 	roll_box.add_theme_constant_override("separation", 6)
+	roll_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	columns.add_child(roll_box)
 	roll_name = _label(roll_box, "")
 	roll_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -156,6 +157,7 @@ func _ready() -> void:
 	_refresh()
 	_show_kind()
 	panel.visible = false
+	GameWindow.keep(panel, "player.characters", title, [owned_list, scroll, roll_scroll])  # (on a low screen the lists give way first)
 
 
 # The words and parts of the creation screen, or of the window in the game.
@@ -168,19 +170,6 @@ func _show_kind() -> void:
 	replace_check.visible = not first
 	close_button.text = "Leave game" if first else "Close"
 	close_button.tooltip_text = "Back to the start screen. You come back here the next time you join." if first else ""
-	_fit.call_deferred()
-
-
-# In a low window the two lists get shorter, so everything stays on the screen.
-func _fit() -> void:
-	tick_scroll.custom_minimum_size.y = 116
-	owned_list.custom_minimum_size.y = 90
-	for list in [tick_scroll, owned_list]:
-		if list.is_visible_in_tree():
-			var over := panel.get_combined_minimum_size().y + 8.0 - panel.get_viewport_rect().size.y
-			if over > 0.0:
-				list.custom_minimum_size.y = maxf(32.0, list.custom_minimum_size.y - over)
-	panel.reset_size()
 
 
 func _on_close() -> void:
@@ -393,7 +382,6 @@ func _refresh() -> void:
 	draw_box.visible = p == RANDOM
 	roll_again.disabled = p == BLANK
 	draw_label.text = "Drawn from %d of %d:" % [_ticked().size(), choices.size()]
-	_fit.call_deferred()
 	make_button.text = "Create and play" if p == BLANK else "Roll a random character" if p == RANDOM else "Roll this character"
 
 
@@ -401,7 +389,6 @@ func _refresh() -> void:
 func _show_roll(r: Dictionary) -> void:
 	roll = r
 	roll_box.visible = not r.is_empty()
-	_fit.call_deferred()
 	if r.is_empty():
 		return
 	roll_name.text = str(r.get("name", "?"))

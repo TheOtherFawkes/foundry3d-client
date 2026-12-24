@@ -3,6 +3,7 @@ extends PopupPanel
 # look like (the Creature tool, New creature, the character editor).
 
 const AssetBrowser := preload("res://asset_browser.gd")
+const GameWindow := preload("res://game_window.gd")
 const Props := preload("res://props.gd")
 const Models := preload("res://models.gd")
 const ObjectFigure := preload("res://object_figure.gd")
@@ -26,9 +27,10 @@ func open(from: Control, now: String, done: Callable) -> void:
 		add_child(_browser)
 		_browser.setup("object", "Search objects (name, tag or pack)", 300.0)
 		_browser.picked.connect(func(id: String): _done.call(id))
+		GameWindow.keep_popup(self, "objects")
 	_browser.set_items(bodies())  # (the lists of a player arrive after joining)
 	_browser.set_current(now)
-	var size := Vector2i(get_contents_minimum_size()) + Vector2i(120, 0)
+	var size := GameWindow.popup_size(self, "objects", Vector2i(120, 0))
 	var room := Vector2i(from.get_viewport().get_visible_rect().size)
 	var at := Vector2i(from.get_screen_position() + Vector2(0, from.size.y))
 	popup(Rect2i(at.clamp(Vector2i.ZERO, (room - size).max(Vector2i.ZERO)), size))

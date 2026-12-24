@@ -442,6 +442,7 @@ func _build_sky_time() -> void:
 	time_slider.step = 0.25
 	time_slider.value = 12.0
 	time_slider.custom_minimum_size = Vector2(140, 0)
+	time_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	time_slider.tooltip_text = "The time of day in this scene."
 	time_slider.focus_mode = Control.FOCUS_NONE
 	time_slider.value_changed.connect(func(_v): _on_time())
