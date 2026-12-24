@@ -5731,10 +5731,14 @@ func fill_cells(p: Vector2, y: float, on_floor: bool) -> Dictionary:
 		_barred = Areas.Walls.new(barriers, g)
 		_barred_of = hash(barriers)
 	var floors: Array = []
-	var box := Rect2i(floori(p.x / g) - 400, floori(p.y / g) - 400, 800, 800)
+	var box := Rect2i()
 	if on_floor and y > 0.01:  # (the ground storey is ground everywhere)
-		var near := Rect2(Vector2(box.position) * g, Vector2(box.size) * g)
-		floors = floor_shapes_at(y).filter(func(s): return Areas.bbox(s["outer"]).intersects(near))
+		floors = floor_shapes_at(y)
+		for s in floors:
+			var bb := Areas.bbox(s["outer"])
+			var from := Vector2i((bb.position / g).floor()) - Vector2i.ONE
+			var here := Rect2i(from, Vector2i((bb.end / g).ceil()) + Vector2i.ONE - from)
+			box = here if not box.has_area() else box.merge(here)
 	var res: Dictionary = Areas.flood(p, _barred, floors, box)
 	res["g"] = g
 	return res

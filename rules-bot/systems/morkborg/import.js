@@ -148,9 +148,6 @@ function mapSheet({ fields, lines, columns }) {
     out.armorTier = /heavy|plate|d6/.test(a) ? 3 : /medium|mail|scale|d4/.test(a) ? 2 : /light|leather|padded|d2|fur/.test(a) ? 1 : 1;
   }
   if (out.hpMax === null && out.hp !== null) out.hpMax = out.hp;
-  out.weapons = out.weapons.slice(0, 10);
-  out.equipment = out.equipment.slice(0, 40);
-  out.scrolls = out.scrolls.slice(0, 10);
   out.miseries = Math.min(out.miseries, 7);
   // A hint for sheets of another game.
   const dnd = names.filter((n) => /^(dex|con|int|wis|cha)(mod)?\d*$/i.test(norm(n))).length;
@@ -216,7 +213,7 @@ function mapFoundry(d) {
   out.silver = num(s.silver); out.miseries = num(s.miseries?.value) || 0;
   out.description = plain(s.description).slice(0, 4000);
   const items = [];
-  for (const it of d.items.slice(0, 120)) {
+  for (const it of d.items) {
     if (!it || !ITEM_TYPES.has(it.type)) continue;
     const name = String(it.name || "").slice(0, 80);
     items.push(safeItem(it));
@@ -261,7 +258,7 @@ function mapAlchemy(d) {
   // Equipped armour first, so the worn one wins.
   const list = (d.itemsWithActions || []).map((x) => x?.item ? x : null).filter(Boolean)
     .sort((a, b) => (b.item.isEquipped ? 1 : 0) - (a.item.isEquipped ? 1 : 0));
-  for (const x of list.slice(0, 80)) {
+  for (const x of list) {
     const it = x.item;
     const name = String(it.name || "").slice(0, 60);
     const type = String(it.type || "").toLowerCase();
@@ -293,7 +290,7 @@ function cleanImport(d) {
     omens: n(d.omens, 0, 99), powers: n(d.powers, 0, 99), silver: n(d.silver, 0, 999999),
     abilities: Object.fromEntries(ABILITIES.map((a) => [a, n(d[a], -3, 6)])),
     armor: t(d.armor, 60), armorTier: n(d.armorTier, 0, 3) ?? 0,
-    weapons: list(d.weapons, 10, 60), equipment: list(d.equipment, 40, 80), scrolls: list(d.scrolls, 10, 80),
+    weapons: list(d.weapons, 1000, 60), equipment: list(d.equipment, 1000, 80), scrolls: list(d.scrolls, 1000, 80),
     miseries: n(d.miseries, 0, 7) ?? 0,
     description: para(d.description, 4000),
     replaceItems: d.replaceItems !== false,

@@ -33,12 +33,12 @@ const { parseAct } = require("./triggers.js");
 let ABILITIES = []; // the ids of the game system's abilities, and the DR of a TEST that names none
 let TEST_DR = 12;
 const setRules = ({ abilities, dr }) => { ABILITIES = abilities; TEST_DR = dr; };
-const MAX_LINES = 200;
-const MAX_SCRIPT = 4000;
-const MAX_ROLLS = 60;
-const MAX_SAY = 2000;
-const MAX_MACROS = 40;
-const MAX_TOTAL = 24000; // all of one character's scripts together (messages stay under 64 KB)
+const MAX_LINES = 5000;
+const MAX_SCRIPT = 100000;
+const MAX_ROLLS = 1000;
+const MAX_SAY = 20000;
+const MAX_MACROS = 1000;
+const MAX_TOTAL = 800000; // all of one character's scripts together (they go in one message)
 const MAX_VALUE = 300;  // longest text one variable can hold
 const MAX_DETAILS = 4000;
 const NAME = /^[a-z_][a-z0-9_]{0,23}$/i;
@@ -246,7 +246,8 @@ async function rollFormula(f, vars, abilities, dice) {
     let v;
     const d = /^(\d*)d(\d+)$/.exec(t);
     if (d) {
-      const n = Math.min(Number(d[1] || 1), 50);
+      const n = Number(d[1] || 1);
+      if (n > 1000) throw new Error(`${n}d${d[2]}: at most 1000 dice at once.`);
       const sides = Number(d[2]);
       const faces = n > 0 && sides > 0 ? await dice(n, sides) : [];
       v = faces.reduce((a, b) => a + b, 0);

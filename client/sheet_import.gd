@@ -11,7 +11,7 @@ extends CanvasLayer
 # changed, because players are matched to their character by it.
 
 const CHUNK := 40000           # bytes per piece; Godot clients read at most 64 KB at once
-const MAX_BYTES := 4 * 1024 * 1024
+const MAX_BYTES := 32 * 1024 * 1024
 const GUESS_COLOR := Color(1.0, 0.82, 0.35)
 
 var send: Callable             # set by main: sends a message to the rules bot
@@ -143,7 +143,7 @@ func _on_file(path: String) -> void:
 		_say("Could not read that file.")
 		return
 	if bytes.size() > MAX_BYTES:
-		_say("That file is too big (4 MB at most).")
+		_say("That file is too big (32 MB at most).")
 		return
 	_pieces.clear()
 	var i := 0
