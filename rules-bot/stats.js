@@ -7,7 +7,8 @@
 // base actors ("all of its kind") instead of themselves. item: which item's fields are wanted.
 // change: null, or { op: "set", item?, p, v, raw } | { op: "add", src, id } | { op: "new", name, type }
 // | { op: "delete", item } | { op: "give", item, to }. Several in `who`: the change is made on each.
-async function stats({ who, all, item: wanted, change }) {
+async function stats({ who, all, item: wanted, change, METRES = 1.5 }) {
+  const TURN = "flags.foundry3d.turn.";
   const rules = globalThis.foundry3dRules || {};
   const get = foundry.utils.getProperty;
   const localize = (k) => { const t = k ? game.i18n.localize(k) : ""; return t && !/^[A-Z]\w*\.\S+$/.test(t) ? t : ""; };
@@ -69,8 +70,22 @@ async function stats({ who, all, item: wanted, change }) {
       out.push(e);
     };
     for (const f of rules.fields?.({ doc }) || []) add({ p: f.path, l: f.label, g: f.group, k: f.kind, c: f.choices, h: f.hint, quick: f.quick });
-    if (doc.documentName !== "Item") {
-      add({ p: "flags.foundry3d.moveSquares", l: "Squares per turn", k: "number", h: "How far it walks in its turn in a fight. Empty = the usual number." });
+    // What they have in a turn of a fight (turns.js), as text: "12", "+3", "x2".
+    const T = globalThis.foundry3dTurns;
+    if (T) {
+      const item = doc.documentName === "Item";
+      const how = "Such as 12, +3, -3, x2 or no limit. " + (item ? "" : "Empty = the usual.");
+      if (!item && Number(source.flags?.foundry3d?.moveSquares) > 0 && !get(source, TURN + "move")) {
+        foundry.utils.setProperty(source, TURN + "move", String(Math.round(source.flags.foundry3d.moveSquares * METRES * 100) / 100)); // from before
+      }
+      add({ p: TURN + "move", l: "Distance (m)", g: "Turn", k: "text", h: (item ? "What it changes about how far they walk in a turn of a fight. " : "How far they walk in a turn of a fight. ") + how });
+      for (const c of T.usual(null, "character").counts) {
+        add({ p: TURN + c.id, l: c.name, g: "Turn", k: "text", h: `${item ? "What it changes about how many they have" : "How many they have"} in a turn of a fight. ${c.hint || ""} ${how}` });
+      }
+      if (item) {
+        add({ p: TURN + "on", l: "Changes a turn", g: "Turn", c: [["", "While they have it, or hold or wear it"], ["use", "When it is used, for whoever it is used on"]], h: "When the changes above count." });
+        add({ p: TURN + "turns", l: "For how many turns", g: "Turn", k: "number", h: "Only for what works when it is used. Empty = one." });
+      }
     }
     // Whatever else the game system keeps.
     const walk = (o, at) => {
@@ -153,7 +168,8 @@ async function stats({ who, all, item: wanted, change }) {
         if (!all) for (const s of game.scenes) for (const t of s.tokens.contents) if (t.actorId === actor.id && t.actorLink && t.name === was) await t.update({ name: to });
         return true;
       }
-      await actor.update({ [p]: to });
+      if (p.startsWith(TURN) && to && !globalThis.foundry3dTurns.parse(to)) throw new Error(`"${to}" can't be read. Write a number, +2, -2, x2 or: no limit.`);
+      await actor.update({ [p]: to, ...(p === TURN + "move" ? { "flags.foundry3d.moveSquares": null } : {}) });
       if (all) for (const t of copies(actor)) if (get(t.delta?._source || {}, p) != null) await t.actor.update({ [p]: to });
       return true;
     }
@@ -162,6 +178,7 @@ async function stats({ who, all, item: wanted, change }) {
     const to = asStored(item, p, v, raw);
     if (to === undefined) return false;
     if (p === "name" && !to) throw new Error("Give a name.");
+    if (p.startsWith(TURN) && !/(on|turns)$/.test(p) && to && !globalThis.foundry3dTurns.parse(to)) throw new Error(`"${to}" can't be read. Write a number, +2, -2, x2 or: no limit.`);
     await item.update({ [p]: to });
     await along(actor, item.id, p, to);
     if (all) {
