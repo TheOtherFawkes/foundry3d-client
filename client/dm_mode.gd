@@ -1855,9 +1855,10 @@ func _inspect_wall(add: Callable, r: Dictionary) -> void:
 		_inspect_look(add, ["window", "shutters"], "Section ", func():
 			var ws := str(piece.call().get("ws", ""))
 			return ws if ws != "" else "%s.%s" % [kit["window"], kit["shutters"]], func(ws): view.set_piece_window([edge], ws))
-	for key in ["lb", "sb"]:
-		add.call("Light" if key == "lb" else "Sound", TYPE_INT, func(): return int(piece.call().get(key, -1)) + 1, func(v): view.set_piece_pass([edge], key, int(v) - 1),
-				"Whether %s gets through this wall section." % ("light" if key == "lb" else "sound"), PROPERTY_HINT_ENUM, "As its type:0,Passes:1,Blocked:2")
+	for way in [["lb", "Light", "light gets"], ["sb", "Sound", "sound gets"], ["vb", "Sight", "targeting and attacks get"]]:
+		var key: String = way[0]
+		add.call(way[1], TYPE_INT, func(): return int(piece.call().get(key, -1)) + 1, func(v): view.set_piece_pass([edge], key, int(v) - 1),
+				"Whether %s through this wall section." % way[2], PROPERTY_HINT_ENUM, "As its type:0,Passes:1,Blocked:2")
 	if not kit.is_empty():
 		var parts: Array = ["Both sides"] + SceneView.KIT_PARTS.slice(0, 3 if kit["face"] == "plaster" else 2)
 		var at := clampi(inspect_side, 0, parts.size() - 1)
