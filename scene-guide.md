@@ -149,6 +149,12 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 - What can be traded is what can be taken from a body. A character of your own that you aren't playing needs nobody's yes.
 - In a fight, only on the turn of one of the two. Reset turn takes the trade back; if the other one has used the things up already, the trade stays.
 
+## Log-in picture
+
+- **File > Log-in picture...** sets what everybody sees behind the log-in screens, for the whole Foundry world. Pick one of the pictures in Foundry, or send your own with **From my computer...**; 1920 x 1080 or larger looks best. "The usual one" takes it back.
+- Without one, the picture set for the world in Foundry shows (Setup, Edit World, Background), else the game system's, else the game's own.
+- Players need nothing for it: it comes from Foundry once they have entered the address.
+
 ## Handouts
 
 - **Handouts window** (Scene and Play mode): the journal of the Foundry world. Pick an entry, or one page of it, choose Everyone or Some players, and press **Show**: it opens on their screens, and they can open it again with **N**. **Take back** closes it to them.

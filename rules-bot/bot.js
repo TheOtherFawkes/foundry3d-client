@@ -1962,6 +1962,19 @@ async function refreshBodies(changed) {
   }
 }
 
+// ---------- The log-in picture ----------
+
+// The rules module's own (its splash.jpg, .png or .webp) goes to Foundry, for everybody whose world has no other.
+async function shareSplash() {
+  const file = Systems.splash(gameSystem.id);
+  let system = "";
+  if (file) {
+    const ext = path.extname(file).slice(1).toLowerCase();
+    system = await foundryLong(F.saveAsset, { folder: "foundry3d-splash", name: `${gameSystem.id}.${ext}`, base64: fs.readFileSync(file).toString("base64"), mime: ASSET_TYPES[ext].mime }, 300000);
+  }
+  await foundryLong(F.splash, { system }, 60000);
+}
+
 // ---------- Trading (trade.js) ----------
 
 // Who somebody plays right now, as one side of a trade.
@@ -3938,7 +3951,7 @@ async function handle(from, msg) {
         // Foundry's data folder (foundry3d-textures/ or foundry3d-sounds/). Or a picture for
         // a flat character, from anybody, in a folder of their own (client/pictures.gd).
         const picture = msg.kind === "picture";
-        const handout = msg.kind === "handout"; // a picture to show to players (client/dm_handouts.gd)
+        const own = { handout: "foundry3d-handouts", splash: "foundry3d-splash" }[msg.kind]; // pictures to show to players (client/dm_handouts.gd), behind the log-in screens (client/dm_splash.gd)
         if (!picture) requireDm(from);
         // Which file it was: others may be waiting behind it.
         const failed = (e) => send({ to: from, type: "asset-failed", kind: msg.kind, uploadId: String(msg.uploadId || ""), message: pageError(e) });
@@ -3949,7 +3962,7 @@ async function handle(from, msg) {
           const name = String(msg.name || "");
           const ext = name.split(".").pop().toLowerCase();
           const type = ASSET_TYPES[ext];
-          if (!type || (picture ? ext !== "png" : type.kind !== (handout ? "texture" : msg.kind)) || !/^[\w .()-]{1,80}$/.test(name) || name.includes(".."))
+          if (!type || (picture ? ext !== "png" : type.kind !== (own ? "texture" : msg.kind)) || !/^[\w .()-]{1,80}$/.test(name) || name.includes(".."))
             throw new Error("That file can't be used (pictures: png, jpg, webp; sounds: ogg, mp3, wav).");
           const total = Math.round(Number(msg.total));
           const index = Math.round(Number(msg.index));
@@ -3968,7 +3981,7 @@ async function handle(from, msg) {
           s[slot] = null;
           const buffer = Buffer.concat(up.parts);
           if (!type.ok(buffer)) throw new Error(`That file isn't really a .${ext} file.`);
-          const folder = picture ? "foundry3d-pictures/" + from : handout ? "foundry3d-handouts" : type.kind === "texture" ? "foundry3d-textures" : "foundry3d-sounds";
+          const folder = picture ? "foundry3d-pictures/" + from : own ? own : type.kind === "texture" ? "foundry3d-textures" : "foundry3d-sounds";
           // Not waited for: the GM's other messages go on meanwhile.
           foundryLong(F.saveAsset, { folder, name, base64: buffer.toString("base64"), mime: type.mime }, 300000).then((where) => {
             console.log(`${picture ? s.character?.name || "The GM" : "The DM"} saved ${where} (${Math.round(buffer.length / 1024)} KB)`);
@@ -3977,6 +3990,15 @@ async function handle(from, msg) {
         } catch (e) {
           failed(e);
         }
+        break;
+      }
+      case "splash-get":
+      case "splash-set": {
+        // The GM's own picture behind the log-in screens (client/dm_splash.gd), "" = none.
+        requireDm(from);
+        const set = msg.type === "splash-set";
+        const r = await foundryLong(F.splash, set ? { picture: String(msg.picture || "").slice(0, 500) } : {}, 60000);
+        send({ to: from, type: "splash", ...r, saved: set });
         break;
       }
       case "handouts-get": {
@@ -6064,6 +6086,7 @@ let worldName = "";
       currentScene = null;
     }
     await loadShownLogic();
+    await shareSplash().catch((e) => console.warn("Could not share the log-in picture: " + e.message));
     // The asset library's lists, for players without the library (library.js).
     if (library.available()) {
       await library.syncIndexes().catch((e) => console.error("Could not share the asset library list: " + e.message));

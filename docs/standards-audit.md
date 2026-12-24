@@ -851,6 +851,11 @@ Trading (built 2026-12-24)
 As in Item Piles and Let's Trade 5e (Foundry modules): one asks, the other accepts, both put things in, both agree, and any change takes the agreements back. A line in chat says what went where.
 Quantities are set at each thing; money is one more row.
 
+Log-in picture (built 2026-12-24)
+
+As in Foundry, where a world has a background picture for its log-in page ("Edit World"); that one is used too. Set in the File menu, since it belongs to the whole world and not to a scene.
+A choice counts at once, without Save.
+
 Handouts (built 2026-12-24)
 
 Foundry's journal is the only list, and its permissions say who can open what: Observer = in the player's list. Foundry's own "Show Players" shows something once, unless "Change permissions" is ticked; ours always gives the permission, because players have to be able to open it again (as in Roll20's journal).

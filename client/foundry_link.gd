@@ -10,6 +10,7 @@ extends Node
 # break it. The places most likely to change are marked "FOUNDRY PROTOCOL".
 
 signal users_received(users: Array)   # [{id, name, active, gm}]
+signal world_known(world: Dictionary)   # {id, background}: before users_received
 signal logged_in(user_id: String)
 signal module_message(data: Dictionary)
 signal failed(message: String)
@@ -223,6 +224,10 @@ func _on_join_data(args: Array) -> void:
 	if not data is Dictionary:
 		failed.emit("Foundry didn't send its user list.")
 		return
+	# FOUNDRY PROTOCOL: the world with its own log-in picture ("background").
+	var world = data.get("world")
+	if world is Dictionary:
+		world_known.emit({"id": str(world.get("id", world.get("_id", ""))), "background": world.get("background")})
 	var active_ids := []
 	for a in data.get("activeUsers", []):
 		active_ids.append(str(a))

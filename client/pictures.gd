@@ -69,7 +69,7 @@ func ask(source: String, dir := "") -> void:
 
 
 # Picks a file on this computer (or takes this one) and sends it; done gets its path in Foundry.
-# kind: "handout" = kept as large as it is (asset_upload.gd KINDS).
+# kind: "handout", "splash" = kept as large as it is (asset_upload.gd KINDS).
 func upload(done: Callable, file := "", kind := "picture") -> void:
 	if uploader.busy():
 		status.emit("Still sending the last picture ...")

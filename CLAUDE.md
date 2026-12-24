@@ -882,6 +882,15 @@ Build order (set 2026-12-12; one step per build):
 - A GM playing a creature can ask players to trade; players can't ask a creature, as their game doesn't know that somebody plays it.
 - Check: `node tools/check_trade.js`. Not tested on a real Foundry.
 
+### Log-in picture (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "A default picture on the log-in screen until the server is known. After the Foundry address is entered: the GM's own picture, else the system module's, else the default. The GM can replace it inside the game, and players get it from Foundry automatically."
+- `client/splash.gd` (`main.splash`) shows it behind the log-in panels. The world's own log-in picture set in Foundry (`background`) counts as the GM's too, after the one set in the game.
+- The bot keeps `foundry3d-splash/<world id>.json` {picture, system} in Foundry's data folder, because players read it before they have logged in; the rules module's picture is uploaded beside it at every start (`shareSplash`). The bot never started for a world = only Foundry's own or the default.
+- A system module's picture is simply `splash.jpg` (.png, .webp) in its folder. Both of ours are made by `tools/make_splash.py` from CC0 pictures, credits beside them.
+- GM: File > Log-in picture... (`dm_splash.gd`). Messages: `splash-get`, `splash-set {picture}` -> `splash {picture, usual, saved}`; uploads have the kind "splash" and aren't shrunk.
+- Check: `node tools/check_splash.js`.
+
 ### Gizmo for everything, build grid, storeys that meet (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - **Gizmo:** on whatever Select picks. Objects, lights, sounds and stickers as before; the rest shares one stand-in (`dm_gizmo.gd`, "built"), written back through `dm_builder.gd _move_by`, which always starts from the snapshot (`_take_snapshot`). Doors and windows only slide along their wall; effects, floor squares and roofs move by whole squares and never overwrite one that doesn't move; what is built turns by 90°. Doors, windows and wall pieces go with their wall on its own level. A new thing Select can pick needs its lines in `_take_snapshot`, `_move_by` and `dm_gizmo.gd _allow`.

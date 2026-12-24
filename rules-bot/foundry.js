@@ -740,7 +740,7 @@ async function saveEyes({ eyes }) {
 // Pictures and sounds the DM picked on their own computer (asset-chunk in
 // bot.js): saved in foundry3d-textures/ or foundry3d-sounds/, served to everyone.
 async function saveAsset({ folder, name, base64, mime }) {
-  if (!/^foundry3d-(textures|sounds|handouts|pictures\/[A-Za-z0-9]{1,32})$/.test(folder)) throw new Error("Bad folder.");
+  if (!/^foundry3d-(textures|sounds|handouts|splash|pictures\/[A-Za-z0-9]{1,32})$/.test(folder)) throw new Error("Bad folder.");
   if (!/^[\w .()-]{1,80}\.(png|jpe?g|webp|ogg|mp3|wav)$/i.test(name) || name.includes("..")) throw new Error("Bad file name.");
   const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
   let there = [];
@@ -751,8 +751,8 @@ async function saveAsset({ folder, name, base64, mime }) {
     await FP.createDirectory("data", folder).catch(() => {});
   }
   const bin = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-  // Another sound or handout of the same name stays: this one gets a number. The same one isn't stored twice.
-  for (let n = 2, plain = name; ["foundry3d-sounds", "foundry3d-handouts"].includes(folder) && there.includes(name.toLowerCase()); n++) {
+  // Another sound, handout or log-in picture of the same name stays: this one gets a number. The same one isn't stored twice.
+  for (let n = 2, plain = name; ["foundry3d-sounds", "foundry3d-handouts", "foundry3d-splash"].includes(folder) && there.includes(name.toLowerCase()); n++) {
     const old = await fetch(foundry.utils.getRoute(folder + "/" + encodeURIComponent(name)), { cache: "no-store" }).then((a) => (a.ok ? a.arrayBuffer() : null)).catch(() => null);
     const was = old && new Uint8Array(old);
     if (was && was.length === bin.length && was.every((b, i) => b === bin[i])) return folder + "/" + name;
@@ -762,6 +762,25 @@ async function saveAsset({ folder, name, base64, mime }) {
   const r = await FP.upload("data", folder, file, {}, { notify: false });
   if (!r?.path) throw new Error("Foundry refused to save the file" + (r?.message ? ": " + r.message : "."));
   return folder + "/" + name;
+}
+
+// The picture behind the log-in screens (client/splash.gd): picture = the GM's own ("" = none), system =
+// the rules module's; what isn't given stays. Whoever isn't logged in yet reads it from
+// foundry3d-splash/<world id>.json. Returns { picture, usual }: usual = what shows without the GM's.
+async function splash({ picture, system }) {
+  const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+  const was = game.user.getFlag("foundry3d", "splash") || {};
+  const now = { picture: picture ?? was.picture ?? "", system: system ?? was.system ?? "" };
+  const text = JSON.stringify({ v: 1, ...now });
+  const name = game.world.id + ".json";
+  const old = await fetch(foundry.utils.getRoute("foundry3d-splash/" + encodeURIComponent(name)) + "?t=" + Date.now(), { cache: "no-store" }).then((r) => (r.ok ? r.text() : "")).catch(() => "");
+  if (old !== text) {
+    await FP.createDirectory("data", "foundry3d-splash").catch(() => {}); // fails harmlessly if it exists
+    const r = await FP.upload("data", "foundry3d-splash", new File([text], name, { type: "application/json" }), {}, { notify: false });
+    if (!r?.path) throw new Error("Foundry refused to save it" + (r?.message ? ": " + r.message : "."));
+  }
+  if (was.picture !== now.picture || was.system !== now.system) await game.user.setFlag("foundry3d", "splash", now);
+  return { picture: now.picture, usual: game.world.background || now.system };
 }
 
 // Pictures for flat characters (client/pictures.gd): [{ p: path, n: name, d: 1 for a folder }].
@@ -2380,6 +2399,7 @@ module.exports = {
   ownedCreatures,
   enemyScene,
   saveAsset,
+  splash,
   listPictures,
   importApply,
   syncScene,

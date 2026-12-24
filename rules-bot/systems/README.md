@@ -178,6 +178,12 @@ character sheet does: `{ kind: "attack", itemId }`, `{ kind: "test", ability }`,
   (`hotbar_left`, `hotbar_right`, and any `hotbar_<more>`) also have `slots` and `vertical`.
 - `words`: Mörk Borg's own texts for its `hud`.
 
+### The log-in picture
+
+`splash.jpg` (or `.png`, `.webp`) in the module's folder shows behind the log-in screens of worlds with
+this system, unless the GM has set another. 1920 x 1080 is enough. The bot puts it into Foundry. Only
+pictures that may be passed on, with their credits in `CREDITS.md` beside it.
+
 ### Weather, inside and outside
 
 The game itself gives weather and roofs no effect on the rules; a module may. **attack**

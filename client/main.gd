@@ -26,6 +26,7 @@ const LookCamera := preload("res://look_camera.gd")
 const MacroEditor := preload("res://macro_editor.gd")
 const SheetImport := preload("res://sheet_import.gd")
 const CharCreator := preload("res://char_creator.gd")
+const Splash := preload("res://splash.gd")
 const LootWindow := preload("res://loot_window.gd")
 const TradeWindow := preload("res://trade_window.gd")
 const Reach := preload("res://reach.gd")
@@ -80,6 +81,7 @@ var _last_use_ms := 0
 var _last_torch_ms := 0
 var macro_editor               # M: the player's macros (macro_editor.gd)
 var sheet_import               # "Import sheet..." on the sheet (sheet_import.gd)
+var splash                     # the picture behind the log-in screens (splash.gd)
 var loot_window                # what a body carries (loot_window.gd)
 var trade_window               # two characters trade (trade_window.gd)
 var bodies := {}               # scene -> {id: entry}: the dead there, told apart from "positions"
@@ -579,6 +581,9 @@ func _update_camera() -> void:
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
+	splash = Splash.new()
+	layer.add_child(splash)
+	link.world_known.connect(func(w): splash.find(link.base_url, w))
 
 	# First screen: GM or player
 	var box := _make_panel(layer, true)
@@ -659,6 +664,7 @@ func _build_ui() -> void:
 	_add_button(box, "Join", _on_join_pressed)
 	_add_button(box, "Back", _on_back_pressed)
 	user_status = _add_label(box, "")
+	splash.screens = [start_panel, connect_panel, gm_panel, user_panel]
 
 	# What the player sees while playing: pieces to move, resize and hide (hud.gd).
 	hud = Hud.new()
@@ -757,6 +763,7 @@ func _panel_of(box: VBoxContainer) -> PanelContainer:
 # ---------------- Buttons ----------------
 
 func _pick_role(role: String) -> void:
+	splash.reset()
 	join_role = role
 	connect_status.text = ""
 	_show_only(connect_panel)
@@ -772,6 +779,7 @@ func _on_connect_pressed() -> void:
 
 func _on_back_pressed() -> void:
 	link.close()
+	splash.reset()
 	connect_status.text = ""
 	_show_only(connect_panel)
 
@@ -1445,6 +1453,9 @@ func _on_module_message(msg: Dictionary) -> void:
 				roll_prompt.on_message(msg)
 		"handouts", "handout", "handout-shown", "handout-done", "handout-saved", "handout-edit":
 			handouts.on_message(msg)
+		"splash":
+			if dm.splash != null:
+				dm.splash.on_message(msg)
 		"roll-log", "roll-gone", "rolls-hidden", "chat-people", "table-list":
 			roll_log.on_message(msg)
 			if is_dm:
@@ -1511,7 +1522,7 @@ func _on_module_message(msg: Dictionary) -> void:
 					dm.stats_changed()
 		"enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result",\
 				"texture-list", "asset-saved", "asset-failed", "music-list", "music-changed", "music-added", "music-made":
-			if str(msg.get("kind", "")) in ["picture", "handout"]:
+			if str(msg.get("kind", "")) in ["picture", "handout", "splash"]:
 				if msg["type"] == "asset-failed":
 					pictures.uploader.on_failed(msg)
 				else:
@@ -1708,6 +1719,8 @@ func _on_module_message(msg: Dictionary) -> void:
 			party.waiting = false
 			roll_prompt.on_error()
 			dm.handout_ui.on_error(str(msg.get("message", "unknown")))
+			if dm.splash != null:
+				dm.splash.on_error(str(msg.get("message", "unknown")))
 			roll_log.failed.emit(str(msg.get("message", "unknown")))
 			if load_state == "run" and load_step == "wait":
 				_load_fail(str(msg.get("message", "unknown")))
