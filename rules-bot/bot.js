@@ -1387,7 +1387,7 @@ function cleanScene(scene) {
     .map((f) => withTex([Math.round(f[0]), Math.round(f[1])], f[2]));
   const skyIn = scene.sky && typeof scene.sky === "object" ? scene.sky : {};
   const SKIES = ["dark", "day", "dusk", "night", "overcast"];
-  const sky = skyIn.k === "image" && typeof skyIn.t === "string" && texId.test(skyIn.t) && skyIn.t.startsWith("file:") && !skyIn.t.includes("..")
+  const sky = skyIn.k === "image" && typeof skyIn.t === "string" && texId(skyIn.t) && skyIn.t.startsWith("file:") && !skyIn.t.includes("..")
     ? { k: "image", t: skyIn.t }
     : { k: SKIES.includes(skyIn.k) ? skyIn.k : "dark" };
   // Time of day (hour 0-24); missing = the sky's own fixed light.
@@ -1457,7 +1457,7 @@ function cleanScene(scene) {
   // A mask (client paint_mask.gd): m 0 off, 1 only these textures may change, 2 these never; t their ids ("" = no texture).
   const maskOf = (v) =>
     v && typeof v === "object" && [0, 1, 2].includes(v.m) && Array.isArray(v.t)
-      ? { m: v.m, t: v.t.filter((id) => id === "" || (typeof id === "string" && texId.test(id) && !id.includes(".."))) }
+      ? { m: v.m, t: v.t.filter((id) => id === "" || (typeof id === "string" && texId(id) && !id.includes(".."))) }
       : null;
   const mask = maskOf(scene.mask);
   // Where the edges between two textures are soft (client soft_edges.gd): area p, holes h, level y, w how
@@ -1499,7 +1499,7 @@ function cleanScene(scene) {
   const stickers = (Array.isArray(scene.stickers) ? scene.stickers : []).flatMap((s) => {
     const p = s && vec(s.p, 1e3);
     const n = s && vec(s.n, 1e4);
-    if (!p || !n || !n.some((x) => x !== 0) || typeof s.t !== "string" || !texId.test(s.t) || s.t.includes("..")) return [];
+    if (!p || !n || !n.some((x) => x !== 0) || typeof s.t !== "string" || !texId(s.t) || s.t.includes("..")) return [];
     const size = (v) => (num(v) ? Math.max(0.001, Math.round(v * 1e3) / 1e3) : 1);
     const v = { t: s.t, p, n, r: num(s.r) ? Math.round(s.r * 1e4) / 1e4 : 0, w: size(s.w), h: size(s.h) };
     if (typeof s.c === "string" && /^[0-9a-f]{6}$/i.test(s.c) && s.c.toLowerCase() !== "ffffff") v.c = s.c.toLowerCase();
