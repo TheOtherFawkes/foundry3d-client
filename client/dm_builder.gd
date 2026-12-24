@@ -969,6 +969,8 @@ func help_text(tool: String) -> String:
 		"stickers":
 			return _KeyText.fmt("Pick a picture in the Library, then click any surface; it wraps around corners and bumps. {rotate}: turn 90°, Ctrl+wheel: 15°, Shift+wheel: size. Right click: remove.")
 		"objects":
+			if dm.scatter.on():
+				return "Drag over the ground: objects are strewn inside the circle, up to the density set. Shift+wheel: size. Right click: remove one. One Undo takes a whole stroke back."
 			return _KeyText.fmt("Pick an object in the Library, then click a floor, wall, ceiling or other object. {rotate}: turn 90°, Ctrl+wheel: 15°, Shift+wheel: size, hold {no_snap}: no snapping. Right click: remove. Select moves them.")
 		"effect":
 			return _KeyText.fmt("Left click: place it. {rotate}: turn. Right click: remove this kind.")

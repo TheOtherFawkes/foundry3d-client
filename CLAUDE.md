@@ -623,6 +623,14 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Checked for reuse: Godot addons with picture grids are editor panels or need C#.
 - Check: `tests/viewer_check.tscn` (`xvfb-run`, `SHOTS=<folder>` for pictures).
 
+### Scatter as a brush (owner report, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "With Scatter ticked in the Objects tool, literally nothing appears." The cause: objects kept 0.9 squares times the Size setting apart, whatever their real width; from Size 5 on nearly every click placed nothing, in furnished scenes none did, and nothing said so.
+- `client/scatter.gd` (`dm.scatter`): a round brush that fills up to a density (objects per 10 x 10 m), as in Unreal's foliage tool. Objects keep apart by their own width (a tree: its trunk) and only from what stands at the same height; walls count on the build level. When a click places nothing, the bottom line says why.
+- What it strews: the Library's pick, or a mix of clutter lists and objects with "How often" (`group_list.gd`). The mix is the GM's setting for the session, not part of the scene. Its models are read in the background (`_read`); until then those already read are used.
+- Brush size is the real width of the circle; ticking Scatter raises it to 4 if it is smaller.
+- Check: `tests/scatter_check.tscn` (`xvfb-run`).
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

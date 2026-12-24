@@ -92,6 +92,8 @@ there. "Target" notes below say where a job moves a part.
   duplicate, turn, group).
 - `client/wall_controls.gd`: wall type, its own settings and the height: once for
   new walls (Tool settings), once for several picked walls (Selection).
+- `client/scatter.gd` (`dm.scatter`): Scatter in the Objects tool: its settings (mix, density) and its
+  brush. Check: `tests/scatter_check.tscn`.
 - `client/brush_marker.gd`: the blue marker of what a click or drag at the mouse
   changes, for every tool that covers an area.
 - `client/dm_ground.gd`: the Floor and Terrain tools: their settings and strokes, and the

@@ -189,6 +189,7 @@ Tool settings | Button | New | Scene, tool Trigger zone; Scene, tool Trigger zon
 Tool settings | Button | No texture | Scene, tool Surfaces
 Tool settings | Button | Object axes | Scene, tool Select; Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door; Scene, window Tool settings
 Tool settings | Button | Object | Play, tool Creature
+Tool settings | Button | Objects | Scene, tool Objects with Scatter
 Tool settings | Button | Pick on the map | Scene, tool Smooth edges with a mask
 Tool settings | Button | Place at random | Play, tool Creature
 Tool settings | Button | Plain | Scene, tool Room; Scene, tool Walls; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
@@ -196,6 +197,7 @@ Tool settings | Button | Reset all triggers | Scene, tool Trigger zone; Scene, t
 Tool settings | Button | Reset this trigger | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | Button | Rotate 0° | Scene, tool Surfaces
 Tool settings | Button | Rough (cave) | Scene, tool Room; Scene, tool Walls; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
+Tool settings | Button | Scatter: mix in one more clutter list, or the object that is | Scene, tool Objects with Scatter
 Tool settings | Button | Texture | Scene, tool Objects; Scene, tool Objects with Scatter
 Tool settings | Button | Upload sound files... | Scene, tool Sound; Scene, tool Trigger zone, a music line
 Tool settings | Button | Village kit | Scene, tool Room; Scene, tool Walls; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
@@ -251,6 +253,7 @@ Tool settings | SpinBox | Bright | Scene, tool Light
 Tool settings | SpinBox | Brush size | Scene, tool Floor; Scene, tool Surfaces; Scene, tool Smooth edges; Scene, tool Trigger zone; Scene, tool Trigger zone, a music line; Scene, tool Objects with Scatter; Scene, tool Smooth edges with a mask
 Tool settings | SpinBox | Carries | Scene, tool Sound
 Tool settings | SpinBox | Count | Play, tool Item
+Tool settings | SpinBox | Density per 10 x 10 m | Scene, tool Objects with Scatter
 Tool settings | SpinBox | Dim | Scene, tool Light
 Tool settings | SpinBox | Height | Scene, tool Stickers
 Tool settings | SpinBox | Lump size | Scene, tool Walls, type 1
