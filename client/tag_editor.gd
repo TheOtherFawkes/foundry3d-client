@@ -3,6 +3,7 @@ extends AcceptDialog
 # the picked tag on the right, with the items it has now. Every change counts at
 # once (asset_tags.gd saves it).
 
+const GameWindow := preload("res://game_window.gd")
 const NAME := 0
 const EDGE := 28               # px at a list's top and bottom where a drag scrolls it
 
@@ -146,7 +147,7 @@ func open(id: String) -> void:
 		var all: Array = tags.sorted_ids()
 		_id = str(all[0]) if not all.is_empty() else ""
 	if not visible:
-		popup_centered(Vector2i(720, 540))
+		GameWindow.popup_kept(self, "gm.tags", Vector2i(720, 540))
 	_show(_id)
 	if id != "":
 		_name.grab_focus()

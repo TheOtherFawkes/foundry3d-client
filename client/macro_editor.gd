@@ -7,6 +7,7 @@ extends CanvasLayer
 #
 # Drag the "Drag to hotbar" button onto a hotbar slot to put a macro on a key.
 
+const GameWindow := preload("res://game_window.gd")
 const HELP := """ROLL name dice         ROLL kind d6   ROLL dmg {count}d6+2   ROLL hit d20+presence
 TEST name ability [DR n]   TEST control presence DR 12  (gives passed or failed)
 PICK name value rows       PICK who kind 1-3 "skeletons" 4-6 "zombies"
@@ -37,9 +38,6 @@ func _ready() -> void:
 	layer = 15
 	panel = PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
-	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	var bg := StyleBoxFlat.new()
 	bg.bg_color = Color(0.1, 0.1, 0.12, 0.95)
 	bg.set_corner_radius_all(4)
@@ -58,11 +56,13 @@ func _ready() -> void:
 
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 10)
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(cols)
 	var left := VBoxContainer.new()
 	cols.add_child(left)
 	list = ItemList.new()
 	list.custom_minimum_size = Vector2(190, 300)
+	list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	list.focus_mode = Control.FOCUS_NONE
 	list.item_selected.connect(func(i: int): _edit(str(list.get_item_metadata(i))))
 	left.add_child(list)
@@ -76,6 +76,7 @@ func _ready() -> void:
 	_button(row, "Delete", _on_delete)
 
 	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cols.add_child(right)
 	name_edit = LineEdit.new()
 	name_edit.placeholder_text = "Macro name, e.g. Summon allies"
@@ -83,6 +84,7 @@ func _ready() -> void:
 	right.add_child(name_edit)
 	script_edit = TextEdit.new()
 	script_edit.custom_minimum_size = Vector2(560, 300)
+	script_edit.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	script_edit.placeholder_text = "Write the macro here, one step per line (see below), or press Example."
 	right.add_child(script_edit)
 	row = HBoxContainer.new()
@@ -103,7 +105,7 @@ func _ready() -> void:
 		, Callable(), Callable())
 	status = Label.new()
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status.custom_minimum_size = Vector2(560, 0)
+	status.custom_minimum_size = Vector2(120, 0)
 	right.add_child(status)
 	var help := Label.new()
 	help.text = HELP
@@ -115,6 +117,7 @@ func _ready() -> void:
 	help.add_theme_color_override("font_color", Color(0.75, 0.75, 0.8))
 	box.add_child(help)
 	panel.visible = false
+	GameWindow.keep(panel, "player.macros", title, [list, script_edit])
 
 
 func _button(parent: Node, text: String, action: Callable) -> Button:

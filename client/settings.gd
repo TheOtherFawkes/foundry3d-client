@@ -272,9 +272,6 @@ func _build() -> void:
 	_root.visible = false
 	add_child(_root)
 	_settings_panel = PanelContainer.new()
-	_settings_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
-	_settings_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_settings_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_root.add_child(_settings_panel)
 	var margin := MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
@@ -289,6 +286,7 @@ func _build() -> void:
 	box.add_child(title)
 	_tabs = TabContainer.new()
 	_tabs.custom_minimum_size = Vector2(640, 460)
+	_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(_tabs)
 
 	var g := _tab("Graphics")
@@ -338,6 +336,7 @@ func _build() -> void:
 	done.tooltip_text = "Close the settings (%s). They are saved on this computer." % InputActions.key_text("cancel")
 	done.pressed.connect(close)
 	row.add_child(done)
+	preload("res://game_window.gd").keep(_settings_panel, "settings", title, [_tabs])
 	_build_menu()
 
 

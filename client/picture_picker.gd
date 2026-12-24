@@ -2,6 +2,7 @@ extends PopupPanel
 # The window with pictures for a flat character (pictures.gd): small copies to click, first
 # the avatar from Foundry. look_kind.gd opens it.
 
+const GameWindow := preload("res://game_window.gd")
 const Pictures := preload("res://pictures.gd")
 const NO_PICTURE := "Its Foundry avatar"
 
@@ -58,6 +59,7 @@ func _build() -> void:
 	box.add_child(_list)
 	_folder = _list.get_theme_icon("folder", "FileDialog")
 	Pictures.instance.listed.connect(_on_listed)
+	GameWindow.keep_popup(self, "pictures")
 
 
 # Opens under the control that asks. now = the chosen path ("" = the avatar), avatar = where
@@ -77,7 +79,7 @@ func open(from: Control, now: String, avatar: String, done: Callable) -> void:
 			_source.add_item(names[k])
 			_source.set_item_metadata(_source.item_count - 1, k)
 	_ask(_dir)
-	var size := Vector2i(get_contents_minimum_size())
+	var size := GameWindow.popup_size(self, "pictures")
 	var room := Vector2i(from.get_viewport().get_visible_rect().size)
 	var at := Vector2i(from.get_screen_position() + Vector2(0, from.size.y))
 	popup(Rect2i(at.clamp(Vector2i.ZERO, (room - size).max(Vector2i.ZERO)), size))

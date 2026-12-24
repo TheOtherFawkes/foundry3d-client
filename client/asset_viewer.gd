@@ -8,6 +8,8 @@ extends Window
 const Pictures := preload("res://asset_pictures.gd")
 const InputActions := preload("res://input_actions.gd")
 const Textures := preload("res://textures.gd")
+const GameWindow := preload("res://game_window.gd")
+const WHOLE := Vector2i(100000, 100000)  # the usual size: the whole screen
 const SMALLEST := 80.0         # px: the size slider's ends
 const LARGEST := 512.0
 const GAP := 14.0
@@ -189,8 +191,7 @@ func open(from) -> void:
 	title = {"texture": "Browse textures", "object": "Browse objects", "all": "Browse textures and objects"}[from.type]
 	_was_modal = InputActions.modal_open
 	InputActions.modal_open = true  # (the arrow keys would move the map behind it)
-	show()
-	_fill_screen()
+	GameWindow.popup_kept(self, "gm.browse", WHOLE)
 	_looked = []
 	_list.take(from)  # fills the grid (_fill)
 	var now := _keys.find(from._current)
@@ -225,11 +226,8 @@ func renew() -> void:
 
 
 func _fill_screen() -> void:
-	if not visible:
-		return
-	var room := Vector2i(get_tree().root.get_visible_rect().size)
-	position = Vector2i(16, 44)
-	size = room - Vector2i(32, 60)
+	if visible and get_meta("opened", []) == [position, size]:  # not sized by hand meanwhile
+		GameWindow.popup_kept(self, "gm.browse", WHOLE)
 
 
 # ---------------- What shows ----------------

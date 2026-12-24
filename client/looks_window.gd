@@ -6,6 +6,7 @@ extends AcceptDialog
 # Selection (dm_content.gd, dm_mode.gd).
 
 const Content := preload("res://dm_content.gd")
+const GameWindow := preload("res://game_window.gd")
 const LookKind := preload("res://look_kind.gd")
 const Pictures := preload("res://pictures.gd")
 const Avatar := preload("res://avatar.gd")
@@ -81,7 +82,7 @@ func open(kind: Dictionary, name: String) -> void:
 	_fill()
 	_note.text = "Asking Foundry ..."
 	send.call({"type": "looks-get", "who": who})
-	popup_centered(Vector2i(540, 620))
+	GameWindow.popup_kept(self, "gm.looks", Vector2i(540, 620))
 
 
 # The rules bot's message "looks" (in parts).

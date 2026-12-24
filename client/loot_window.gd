@@ -6,10 +6,12 @@ extends CanvasLayer
 const InputActions := preload("res://input_actions.gd")
 
 const WIDTH := 420.0
+const GameWindow := preload("res://game_window.gd")
 
 var send: Callable             # set by main: sends a message to the rules bot
 var who := {}                  # the body we look at: {userId} or {id}; empty = closed
 var panel: PanelContainer
+var win                        # its size and place (game_window.gd)
 var title: Label
 var rows: VBoxContainer
 var scroll: ScrollContainer
@@ -23,9 +25,6 @@ func _ready() -> void:
 	visible = false
 	panel = PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
-	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	var bg := StyleBoxFlat.new()
 	bg.bg_color = Color(0.1, 0.1, 0.12, 0.97)
 	bg.set_corner_radius_all(4)
@@ -41,13 +40,14 @@ func _ready() -> void:
 	title = _label(box, "")
 	scroll = ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(scroll)
 	rows = VBoxContainer.new()
 	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(rows)
 	status = _label(box, "")
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status.custom_minimum_size.x = WIDTH
+	status.custom_minimum_size.x = 120
 	status.max_lines_visible = 4  # (Take all on a full bag)
 	var foot := HBoxContainer.new()
 	box.add_child(foot)
@@ -56,6 +56,7 @@ func _ready() -> void:
 	all_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var shut := _button(foot, "Close", close)
 	shut.tooltip_text = "Leave the body as it is."
+	win = GameWindow.keep(panel, "player.body", title, [scroll])
 
 
 func is_open() -> bool:
@@ -109,7 +110,8 @@ func on_message(msg: Dictionary) -> void:
 	status.visible = status.text != ""
 	_wait = false
 	visible = true
-	_fit.call_deferred()
+	# As tall as the list, but not much over half the screen.
+	win.soft[scroll] = Vector2(WIDTH, minf(rows.get_combined_minimum_size().y, get_viewport().get_visible_rect().size.y * 0.55))
 
 
 func on_error(text: String) -> void:
@@ -117,14 +119,6 @@ func on_error(text: String) -> void:
 	if visible:
 		status.text = text
 		status.visible = true
-
-
-# As tall as the list, but never taller than the screen allows.
-func _fit() -> void:
-	scroll.custom_minimum_size = Vector2(WIDTH, minf(rows.get_combined_minimum_size().y, get_viewport().get_visible_rect().size.y * 0.55))
-	panel.reset_size()
-	await get_tree().process_frame  # (a wrapped text knows its height only now)
-	panel.reset_size()
 
 
 func _take(what: Dictionary) -> void:

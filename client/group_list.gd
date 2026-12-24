@@ -28,7 +28,7 @@ func show_group(text: String, head: String) -> void:
 	title = text
 	_items.set_column_title(NAME, head)
 	if not visible:
-		popup_centered()
+		GameWindow.popup_kept(self, "gm.group", get_contents_minimum_size())
 
 
 # name_of, icon_of: id -> what the list shows for it.

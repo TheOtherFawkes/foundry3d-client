@@ -11,9 +11,9 @@ extends CanvasLayer
 #
 # For the GM the same window is the editor of any creature or character (sheet_edit.gd, `edit`).
 
-const PLACE := ["anchor_left", "anchor_top", "anchor_right", "anchor_bottom", "grow_horizontal", "grow_vertical",
-	"offset_left", "offset_top", "offset_right", "offset_bottom"]
+const USUAL := Vector2(820, 560)
 const SheetEdit := preload("res://sheet_edit.gd")
+const GameWindow := preload("res://game_window.gd")
 const ABILITIES := ["strength", "agility", "presence", "toughness"]
 
 var run_action: Callable       # set by main: does an action {kind, ...}
@@ -23,10 +23,11 @@ var actions: Array = []        # every button of the sheet as {label, action}
 var open_import: Callable      # set by main: opens the sheet importer (PDF or JSON)
 
 var edit := SheetEdit.new()    # the GM changes somebody's data here
-var edit_look: Array = []      # how the window looked before the GM's editor: theme, background, whether that was its own, place
+var edit_look: Array = []      # how the window looked before the GM's editor: theme, background, whether that was its own
 var title: Label
 var buttons: Array = []        # in the title row, only for the player
 var panel: PanelContainer
+var win                        # its size and place (game_window.gd)
 var body: HBoxContainer        # rebuilt from each sheet the bot sends
 var status: Label
 var characters: Button
@@ -39,10 +40,7 @@ var better_dialog: ConfirmationDialog
 func _ready() -> void:
 	edit.sheet = self
 	panel = PanelContainer.new()
-	panel.custom_minimum_size = Vector2(820, 560)
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
-	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	panel.custom_minimum_size = USUAL
 	add_child(panel)
 	var margin := MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
@@ -101,8 +99,7 @@ func _ready() -> void:
 	better_dialog.confirmed.connect(func(): run_action.call({"kind": "getBetter"}))
 	add_child(better_dialog)
 
-	if panels != null:
-		panels.register(panel, "player.sheet", "Character sheet", outer, false)
+	win = GameWindow.keep(panel, "player.sheet", title)
 
 
 # ---------------- Called by main ----------------
@@ -145,17 +142,12 @@ func begin_edit() -> void:
 		b.visible = false
 	_set_title()
 	if edit_look.is_empty():
-		edit_look = [panel.theme, panel.get_theme_stylebox("panel"), panel.has_theme_stylebox_override("panel"),
-			PLACE.map(func(k): return panel.get(k))]
+		edit_look = [panel.theme, panel.get_theme_stylebox("panel"), panel.has_theme_stylebox_override("panel")]
 	if panels != null:  # it looks like the GM's other windows
 		panel.theme = panels._window_theme()
 		panel.add_theme_stylebox_override("panel", get_window().theme.get_stylebox("panel", "PanelContainer"))
-	panel.custom_minimum_size = Vector2(700, 540)
-	if not panel.visible:
-		panel.visible = true
-		panel.reset_size()
-		if panels != null:  # beside the tool strip, so that Selection and Combat stay in sight
-			panels._place(panel, Vector2(134, 44))
+	win.use("gm.stats", Vector2(700, 540), func(): return Vector2(134, 44) if panels == null else Vector2(panels.margins["left"], panels.margins["top"]) + Vector2(6, 6))  # beside the tool strip, so that Selection and Combat stay in sight
+	panel.visible = true
 
 
 func end_edit() -> void:
@@ -170,11 +162,9 @@ func end_edit() -> void:
 			panel.add_theme_stylebox_override("panel", edit_look[1])
 		else:
 			panel.remove_theme_stylebox_override("panel")
-		panel.custom_minimum_size = Vector2(820, 560)
-		for i in PLACE.size():
-			panel.set(PLACE[i], edit_look[3][i])
 		edit_look = []
 	panel.visible = false
+	win.use("player.sheet", USUAL)
 
 
 # ---------------- Sheet ----------------

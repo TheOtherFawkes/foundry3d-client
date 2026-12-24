@@ -25,9 +25,6 @@ var _notes := 0
 func _ready() -> void:
 	layer = 15
 	panel = PanelContainer.new()
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
-	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	var bg := StyleBoxFlat.new()
 	bg.bg_color = Color(0.1, 0.1, 0.12, 0.95)
 	bg.set_corner_radius_all(4)
@@ -41,8 +38,10 @@ func _ready() -> void:
 	box.add_child(title)
 	list = View.new(self)
 	list.custom_minimum_size = Vector2(520, 440)
+	list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(list)
 	panel.visible = false
+	preload("res://game_window.gd").keep(panel, "player.rolls", title, [list])
 
 
 func is_open() -> bool:

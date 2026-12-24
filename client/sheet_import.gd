@@ -47,9 +47,6 @@ func _ready() -> void:
 
 	panel = PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
-	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	var bg := StyleBoxFlat.new()
 	bg.bg_color = Color(0.1, 0.1, 0.12, 0.97)
 	bg.set_corner_radius_all(4)
@@ -67,10 +64,11 @@ func _ready() -> void:
 	box.add_child(title)
 	status = Label.new()
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status.custom_minimum_size = Vector2(760, 0)
+	status.custom_minimum_size = Vector2(120, 0)
 	box.add_child(status)
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(780, 430)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	box.add_child(scroll)
 	form = VBoxContainer.new()
@@ -85,6 +83,7 @@ func _ready() -> void:
 	undo_button.disabled = true
 	_button(row, "Close", close)
 	panel.visible = false
+	preload("res://game_window.gd").keep(panel, "player.import", title, [scroll])
 
 
 func _button(parent: Node, text: String, cb: Callable) -> Button:

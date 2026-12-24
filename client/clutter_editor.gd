@@ -7,6 +7,7 @@ extends AcceptDialog
 
 const AR := preload("res://asset_roles.gd")
 const AssetBrowser := preload("res://asset_browser.gd")
+const GameWindow := preload("res://game_window.gd")
 const Models := preload("res://models.gd")
 const Props := preload("res://props.gd")
 const SceneView := preload("res://scene_view.gd")
@@ -414,8 +415,7 @@ func open(theme: String) -> void:
 				"pack": str(m["source"]) + (" (external)" if m["external"] else "")})
 	_browser.set_items(all)
 	if not visible:
-		var room := Vector2(get_parent().get_viewport().get_visible_rect().size)
-		popup_centered(Vector2i(mini(1140, int(room.x) - 20), mini(680, int(room.y) - 50)))
+		GameWindow.popup_kept(self, "gm.clutter", Vector2i(1140, 680))
 	_show("themes", theme)
 
 
