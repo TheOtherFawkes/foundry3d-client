@@ -38,6 +38,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   const goblin = async (name, hp, where) => (await token(await Actor.create({ name, type: "creature", system: { hp: { value: hp, max: 4 } } }), name, 2, { scene: where, model: "skeleton-minion" }))[0];
   const deadHere = await goblin("Goblin 1", 0, "hall"), deadThere = await goblin("Goblin 2", -2, "cave"), alive = await goblin("Goblin 3", 4, "hall");
 
+  globalThis.f3dMusic = { list: () => ({ list: [], lists: [] }) }; // (the stand-in has no playlists)
   const bot = startBot("", { exposeFunction: async (n, f) => { globalThis[n] = f; } });
   await wait(1500);
   const gm = await enter("gm", bot);
@@ -128,7 +129,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   bot.message({ to: "bot", from: "p1", type: "cleanup-do", living: [spare.id], dead: [], graves: [], bodies: [] });
   await wait(500);
   check(has(spare) && errors.some((e) => /Only a DM/.test(e)), "a player can't");
-  const other = errors.filter((e) => !/Only a DM|reading .list/.test(e)); // (the stand-in has no playlists)
+  const other = errors.filter((e) => !/Only a DM/.test(e));
   check(!other.length, "no errors on the way" + (other.length ? ": " + [...new Set(other)].join(" / ") : ""));
   for (const g of Object.values(games)) g.quit();
   console.log(problems() ? `CLEAN UP: ${problems()} problem(s)` : "CLEAN UP: all right");

@@ -95,12 +95,12 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check(await gm.see(`not ${B}parts['horizon'].visible`), "... so its settings are hidden");
   await sky("Day with clouds");
   await both(`${env}background_mode == Environment.BG_SKY`, "the sky is back");
-  await click(B + "time_check");
-  await both("m.view.sky.get('h') == 12.0", "Follow the time of day");
+  await gm.ask({ do: `${B}time_from.select(1)\n\t${B}time_from.item_selected.emit(1)` });
+  await both("m.view.sky.get('h') == 12.0", "Time of day: Fixed hour");
   await gm.ask({ do: `${B}time_slider.value = 21` });
   await both(`m.view.sky.get('h') == 21.0 and ${S}_held.has('file:skies/Starry night.jpg')`, "at 21:00 the night sky comes");
-  await click(B + "time_check");
-  await both("not m.view.sky.has('h')", "without it the sky keeps its own light");
+  await gm.ask({ do: `${B}time_from.select(0)\n\t${B}time_from.item_selected.emit(0)` });
+  await both("not m.view.sky.has('h')", "None: the sky keeps its own light");
 
   const D = (k) => `${B}distance_ui['${k}']`;
   await type(D("d"), "40");

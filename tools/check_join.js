@@ -37,7 +37,7 @@ for (const id of systems) {
     joinPlayer: async (id, type) => { sessions.set(id, { actorId: "a" + id, away: false }); sent.push({ to: id, type }); },
     bringIn: async () => {}, refreshParties: async () => {}, playCharacter: async () => {}, sendEyes: async () => {},
     partyOf: () => [], isHere: (id) => !!sessions.get(id) && !sessions.get(id).away,
-    mixMessage: (to) => ({ to, type: "mix" }), sendRollLog: (to) => sent.push({ to, type: "roll-log" }), console,
+    mixMessage: (to) => ({ to, type: "mix" }), levelsMessage: (to) => ({ to, type: "levels" }), clock: { ready: true, message: (to) => ({ to, type: "clock" }) }, sendRollLog: (to) => sent.push({ to, type: "roll-log" }), console,
   };
   const code = ["greet", "settle", "restorePlayers"].map(cut).join("\n");
   await new Function(...Object.keys(world), code + "\nreturn restorePlayers();")(...Object.values(world));
@@ -45,7 +45,7 @@ for (const id of systems) {
   const at = (type) => got.findIndex((m) => m.type === type);
   check(at("joined") >= 0, "a player who waited for the bot to start gets in");
   check(at("system") >= 0 && at("system") < at("joined") && got[at("system")].hud?.skin === "test", "... and gets the look of the screen and the rules before that");
-  check(at("mix") > at("joined") && at("roll-log") > at("joined"), "... and the music and the dice log after it");
+  check(["levels", "mix", "clock", "hush", "roll-log"].every((t) => at(t) > at("joined")), "... and the volumes, the music, the time and the dice log after it");
   check(!sessions.has("new"), "a player without a character isn't put into the scene when the bot starts");
   const join = source.slice(source.indexOf('case "join": {'), source.indexOf('case "move": {'));
   check(join.indexOf("greet(from)") >= 0 && join.indexOf("greet(from)") < join.indexOf('"joined"'), "a player who joins later gets the look first too");
