@@ -376,7 +376,7 @@ async function installRolls() {
     },
     // A line without dice, such as an Omen that is spent.
     say(text, good) {
-      window.__f3dRoll({ id: "say" + foundry.utils.randomID(), t: Date.now(), text: String(text), good: !!good, rolls: [], to: log.now?.hidden ? gms() : null });
+      window.__f3dRoll({ kept: 1, id: "say" + foundry.utils.randomID(), t: Date.now(), text: String(text), good: !!good, rolls: [], to: log.now?.hidden ? gms() : null });
     },
     // The creatures a chat message is about, for names.js: [[token id, name, its kind's name, number, name shown]].
     // The bot's messages keep it (flag c), for when a creature is gone.
@@ -2118,6 +2118,7 @@ async function checkSession() {
     isGM: !!game.user?.isGM,
     systemId: game.system?.id,
     world: game.world?.title,
+    worldId: game.world?.id,
     moduleActive: !!game.modules.get("foundry3d")?.active,
     noCanvas: (() => {
       try {

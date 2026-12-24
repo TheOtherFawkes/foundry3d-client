@@ -67,6 +67,18 @@ function install() {
     return true;
   };
 
+  // Does work, which changes things as log says: all of it or, if it is cut off anywhere, nothing.
+  const safely = async (log, work) => {
+    await game.user.setFlag("foundry3d", "trade", JSON.stringify(log));
+    try {
+      await work();
+    } catch (e) {
+      await repair(); // (if this fails too, the next trade or the next start does it)
+      throw e;
+    }
+    await game.user.unsetFlag("foundry3d", "trade");
+  };
+
   // sides: two of { ref, name, gives: { items: [[id, n]], money: [[path, n]] } }. quiet: no line in chat.
   // Returns for each side { gave: [[id, n, { name, type }]], got: [[id, n, item]], money: [[path, n]] } (n below 0 = given).
   const move = async ({ sides, quiet }) => {
@@ -135,8 +147,7 @@ function install() {
     }
     plan.forEach((p, i) => { log[i].back = [...p.quantity.keys()].map((id) => [id, who[i].items.get(id).system.quantity]); });
 
-    await game.user.setFlag("foundry3d", "trade", JSON.stringify(log));
-    try {
+    await safely(log, async () => {
       for (const [i, p] of plan.entries()) if (p.make.length) await who[i].createEmbeddedDocuments("Item", p.make, { keepId: true });
       for (const [i, p] of plan.entries()) {
         // As it is once given, before it goes: the system deletes what is in a bag along with it.
@@ -145,11 +156,7 @@ function install() {
         if (log[i].gone.length) await who[i].deleteEmbeddedDocuments("Item", log[i].gone.map((o) => o._id));
         if (p.money.size) await who[i].update(Object.fromEntries(p.money));
       }
-    } catch (e) {
-      await repair(); // (if this fails too, the next trade or the next start does it)
-      throw new Error("The trade failed, everybody has their things back: " + e.message);
-    }
-    await game.user.unsetFlag("foundry3d", "trade");
+    }).catch((e) => { throw new Error("The trade failed, everybody has their things back: " + e.message); });
     if (!quiet) {
       const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
       const lines = texts.map((t, i) => (t.length ? `${esc(sides[i].name)} gives ${esc(sides[1 - i].name)} ${esc(t.join(", "))}.` : "")).filter(Boolean);
@@ -157,7 +164,7 @@ function install() {
     }
     return done;
   };
-  globalThis.f3dTrade = { things, move, repair };
+  globalThis.f3dTrade = { things, move, repair, safely };
 }
 
 const run = ({ what, arg }) => globalThis.f3dTrade[what](arg);
