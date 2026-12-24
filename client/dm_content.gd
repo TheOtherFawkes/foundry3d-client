@@ -431,7 +431,7 @@ func _draws() -> bool:
 func _show_look() -> void:
 	var n := int(_looks.get("n", 0))
 	_random.visible = n > 0
-	_random.text = "Random look (%d in its list)" % n
+	_random.text = "Random look (%d in its list)" % n if n != 1 else "The look saved for its kind"
 	_looks_button.disabled = _looks_who().is_empty()
 	_kind.visible = not _draws()
 	_model_row.visible = not _draws() and _kind.kind == LookKind.MODEL

@@ -145,6 +145,13 @@ func _play() -> void:
 	dm._use_gm_tool("select")
 	dm._set_selection(["a"])
 	await _look("Play, picked creature")
+	dm._on_edit_look()
+	await _look("Play, Change look...", {"Character editor": m.look_editor.default_button.get_parent(), "Character editor ": m.look_editor.placed_check.get_parent()})
+	m._close_npc_edit()
+	dm._open_looks({"id": "a"}, "Skeleton")
+	_msg({"type": "looks", "who": {"id": "a"}, "name": "Skeleton", "art": "", "draw": "3d", "first": true, "last": true, "list": [{"id": "e", "w": 1, "model": "mage", "look": null}]})
+	await _look("Play, Looks of its kind...", {"Looks of its kind": dm.looks_window.get_child(0, false)})
+	dm.looks_window.hide()
 	dm._set_selection(["a", "b"])
 	await _look("Play, picked two creatures")
 	dm._set_selection(["a"])
@@ -229,12 +236,15 @@ func _windows() -> void:
 
 
 # Writes down what shows now, and checks it.
-func _look(state: String) -> void:
+# more = {name: control}: only these, which are in none of the GM's windows.
+func _look(state: String, more := {}) -> void:
 	await _wait(6)
 	var seen := {}
-	for p in [["Top bar", dm.top_bar], ["Tool strip", dm.frame.strip], ["Bottom line", dm.frame.line]]:
+	for name in more:
+		_walk(more[name], name.strip_edges(), state, seen)
+	for p in [["Top bar", dm.top_bar], ["Tool strip", dm.frame.strip], ["Bottom line", dm.frame.line]] if more.is_empty() else []:
 		_walk(p[1], p[0], state, seen)
-	for id in m.panels.panels:
+	for id in m.panels.panels if more.is_empty() else {}:
 		if str(id).begins_with("dm."):
 			_walk(m.panels.panels[id]["panel"], m.panels.panels[id]["title"], state, seen)
 	for text in seen:

@@ -172,6 +172,16 @@ static func model_for_enemy(kind: String, model := "") -> String:
 	return ENEMY_MODELS.get(kind, ENEMY_MODELS["skeleton-minion"])
 
 
+# The same as a look: what the character editor starts from for a creature without one of its own.
+static func look_of_model(kind: String, model := "") -> Dictionary:
+	var path := model_for_enemy(kind, model)
+	if path == "flat":
+		return Parts.clean({"flat": 1})
+	if ObjectFigure.is_object(path):
+		return Parts.clean(ObjectFigure.look_for(path))
+	return Parts.preset(path.get_file().get_basename())
+
+
 # Character height, 1-100 (actor flag foundry3d.height): 50 = normal, 1 = half, 100 = double.
 static func height_scale(h) -> float:
 	var v := 50.0 if not (h is float or h is int) else float(h)

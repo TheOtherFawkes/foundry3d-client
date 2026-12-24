@@ -59,6 +59,12 @@ Moving characters as the GM (Play mode, Select): drag a player's character or a 
 - Hit points of creatures are never shown above them or told to players. The GM finds them in Selection.
 - Players' characters always show their names.
 
+### What a kind of creature looks like
+
+- Pick a creature in Play mode > Selection > **Change look...**. **Save** changes only that one. **Save as default for this kind** also makes every new creature of that kind look the same: picture or model, size, height and shape. Those already placed change only if you tick the box below.
+- Several creatures picked: each gets only what you change (the size, say) and keeps its own picture.
+- **Looks of its kind...** is the list new ones draw from. Each look has its own size and height there, and **Edit...** opens it in the character editor.
+
 ### Dead characters
 
 - A dead character leaves the portraits once its player goes on to another one. In the Characters window the dead are listed apart, at the bottom.

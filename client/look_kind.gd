@@ -86,7 +86,8 @@ func show_choice(k: String, obj: String, pic := "") -> void:
 	kind = k
 	object = obj
 	picture = pic
-	(_buttons[k] as Button).set_pressed_no_signal(true)
+	for b in _buttons:
+		(_buttons[b] as Button).set_pressed_no_signal(b == k)  # (this way the group doesn't let go of the other)
 	_row.visible = k != MODEL
 	_upload.visible = k == FLAT
 	if k == FLAT:

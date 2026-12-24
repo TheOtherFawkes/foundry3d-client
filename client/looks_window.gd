@@ -9,21 +9,26 @@ const Content := preload("res://dm_content.gd")
 const LookKind := preload("res://look_kind.gd")
 const Pictures := preload("res://pictures.gd")
 const Avatar := preload("res://avatar.gd")
+const HEADS := ["", "", "How often", "", "Size", "Height", "", ""]
 const DRAWS := [["3d", "Only 3D (models and objects)"], ["2d", "Only 2D (flat pictures)"], ["both", "Both, mixed"]]
 
 var send: Callable             # to the rules bot
 var upload: Callable           # (3D file id, then): an imported model goes to Foundry first
 var picked_look: Callable      # () -> {name, model, look} of the creature picked on the map, or {}
+var edit: Callable             # (look, avatar, title, then) -> bool: the character editor on a look of the list
+var kind := ""                 # its type: what "the usual one" is
+var art := ""                  # where the kind's Foundry avatar is
 var who := {}                  # the kind, as the bot takes it
 var draw := "3d"
 var list: Array = []           # [{id, w, model, look, name}]
 
 var _draw: OptionButton
-var _rows: VBoxContainer
+var _rows: GridContainer
 var _note: Label
 var _kind: LookKind
 var _model: OptionButton
-var _shares := {}              # entry id -> Label
+var _cells := {}               # entry id -> its controls {name, often, share, size, height, all: [every one]}
+var _late := {}                # entry id -> seconds until its new size and height are sent
 var _thumbs := {}              # path -> TextureRect still without its picture
 var _shown: Array = []         # ids the rows are for
 
@@ -32,7 +37,7 @@ func _init() -> void:
 	ok_button_text = "Close"
 	exclusive = false
 	var box := VBoxContainer.new()
-	box.custom_minimum_size = Vector2(500, 0)
+	box.custom_minimum_size = Vector2(700, 0)
 	add_child(box)
 	var row := HBoxContainer.new()
 	box.add_child(row)
@@ -49,18 +54,20 @@ func _init() -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	box.add_child(scroll)
-	_rows = VBoxContainer.new()
+	_rows = GridContainer.new()
+	_rows.columns = HEADS.size()
 	_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_rows)
 	_note = _label(box, "")
 	_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_note.custom_minimum_size = Vector2(500, 0)
+	_note.custom_minimum_size = Vector2(700, 0)
 	box.add_child(HSeparator.new())
 	_label(box, "Add a look")
 	_kind = LookKind.new()
 	box.add_child(_kind)
 	_model = OptionButton.new()
 	_model.focus_mode = Control.FOCUS_NONE
+	_model.tooltip_text = "Which 3D model. The usual one: a built-in kind's own; the first skeleton for the others."
 	_model.add_item("The usual one")
 	_model.set_item_metadata(0, "")
 	row = HBoxContainer.new()
@@ -74,19 +81,32 @@ func _init() -> void:
 
 
 # kind: {type}, {ref} or {id} of a placed one.
-func open(kind: Dictionary, name: String) -> void:
-	who = kind
+func open(of: Dictionary, name: String, its_kind := "") -> void:
+	who = of
+	kind = its_kind
+	art = ""
+	_late = {}
 	list = []
 	title = "Looks of " + name
 	_fill()
 	_note.text = "Asking Foundry ..."
 	send.call({"type": "looks-get", "who": who})
-	popup_centered(Vector2i(540, 620))
+	popup_centered(Vector2i(740, 620))
+
+
+# After "Edit...": the character editor is closed again.
+func back() -> void:
+	popup_centered(Vector2i(740, 620))
+	send.call({"type": "looks-get", "who": who})
 
 
 # The rules bot's message "looks" (in parts).
 func on_message(msg: Dictionary) -> void:
-	if not visible or not same(msg.get("who"), who):
+	if not visible:
+		return
+	if not same(msg.get("who"), who):
+		if msg.get("last", false) and (msg["who"] as Dictionary).has("id"):
+			send.call({"type": "looks-get", "who": who})  # (changed for a placed one: perhaps this kind)
 		return
 	if msg.get("first", false):
 		list = []
@@ -94,6 +114,7 @@ func on_message(msg: Dictionary) -> void:
 	if not msg.get("last", false):
 		return
 	draw = str(msg.get("draw", "3d"))
+	art = str(msg.get("art", ""))
 	if str(msg.get("name", "")) != "":
 		title = "Looks of " + str(msg["name"])
 	_fill()
@@ -114,10 +135,10 @@ static func label(e: Dictionary) -> String:
 		return "Picture: " + (Pictures.label(str(l["pic"])) if l.has("pic") else "its Foundry avatar")
 	if l.has("obj"):
 		return "Object: " + Avatar.ObjectFigure.label(str(l["obj"]))
-	if not l.is_empty():
-		return "3D model: like " + str(e.get("name", "one dressed before"))
+	if e.has("name"):
+		return "3D model: like " + str(e["name"])
 	var m := str(e.get("model", ""))
-	return "3D model: " + ("the usual one" if m == "" else str(Avatar.MODEL_CHOICES[m][0]) if Avatar.MODEL_CHOICES.has(m) else m)
+	return ("3D model: " if l.is_empty() else "3D model, edited: ") + ("the usual one" if m == "" else str(Avatar.MODEL_CHOICES[m][0]) if Avatar.MODEL_CHOICES.has(m) else m)
 
 
 func _drawn_from(e: Dictionary) -> bool:
@@ -131,10 +152,12 @@ func _fill() -> void:
 	var ids := list.map(func(e): return e["id"])
 	if ids != _shown or ids.is_empty():
 		_shown = ids
-		_shares.clear()
+		_cells.clear()
 		_thumbs.clear()
 		for c in _rows.get_children():
 			c.queue_free()
+		for h in HEADS if not ids.is_empty() else []:
+			_label(_rows, h)
 		for e in list:
 			_row(e)
 	var sum := 0.0
@@ -143,9 +166,17 @@ func _fill() -> void:
 			sum += float(e["w"])
 	for e in list:
 		var on := _drawn_from(e)
-		var l: Label = _shares[e["id"]]
-		l.text = "%d%%" % roundi(100.0 * float(e["w"]) / sum) if on else "not now"
-		(l.get_parent() as Control).modulate = Color.WHITE if on else Color(1, 1, 1, 0.5)
+		var c: Dictionary = _cells[e["id"]]
+		c["name"].text = label(e)
+		c["name"].tooltip_text = label(e)
+		c["share"].text = "%d%%" % roundi(100.0 * float(e["w"]) / sum) if on else "not now"
+		if not _late.has(e["id"]):
+			var l: Dictionary = e["look"] if e.get("look") is Dictionary else {}
+			c["size"].set_value_no_signal(float(l.get("size", 1.0)))
+			c["height"].set_value_no_signal(float(l.get("height", 50)))
+			c["often"].set_value_no_signal(float(e["w"]))
+		for x in c["all"]:
+			x.modulate = Color.WHITE if on else Color(1, 1, 1, 0.5)
 	if list.is_empty():
 		_note.text = "Nothing in the list: they get the look chosen in the Creature tool. Add as many looks as you like; each new creature draws one and keeps it."
 	elif sum == 0.0:
@@ -156,8 +187,8 @@ func _fill() -> void:
 
 func _row(e: Dictionary) -> void:
 	var id: String = e["id"]
-	var row := HBoxContainer.new()
-	_rows.add_child(row)
+	var row := _rows
+	var before := row.get_child_count()
 	var pic := TextureRect.new()
 	pic.custom_minimum_size = Vector2(36, 36)
 	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -168,7 +199,6 @@ func _row(e: Dictionary) -> void:
 	var l := _label(row, label(e))
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l.clip_text = true
-	l.tooltip_text = l.text
 	l.mouse_filter = Control.MOUSE_FILTER_STOP
 	var often := SpinBox.new()
 	often.min_value = 0
@@ -183,11 +213,63 @@ func _row(e: Dictionary) -> void:
 	var share := _label(row, "")
 	share.custom_minimum_size = Vector2(64, 0)
 	share.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_shares[id] = share
+	var size_box := _number(row, id, 0.01, 0.05, "Its size, 1 = as made. New ones that draw it get it.")
+	var height_box := _number(row, id, 1, 1, "How tall: 50 = normal, 1 = half, 100 = double. New ones that draw it start with it; for one that is there, see Height in Selection.")
+	_button(row, "Edit...", _edit.bind(id)).tooltip_text = "This look in the character editor: picture or model, outfit, colours, size and shape."
 	_button(row, "Remove", func(): _change({"op": "remove", "id": id})).tooltip_text = "Takes it out of the list. Creatures that have it keep it."
+	_cells[id] = {"name": l, "often": often, "share": share, "size": size_box, "height": height_box, "all": row.get_children().slice(before)}
 
 
-func _process(_delta: float) -> void:
+func _number(row: Control, id: String, least: float, step: float, tip: String) -> SpinBox:
+	var b := SpinBox.new()
+	b.min_value = least
+	b.max_value = 100
+	b.allow_greater = true
+	b.step = minf(step, 1.0) if step >= 1.0 else 0.01
+	b.custom_arrow_step = step
+	b.tooltip_text = tip
+	b.value_changed.connect(func(_v): _late[id] = 0.3)
+	row.add_child(b)
+	return b
+
+
+func _entry(id: String) -> Dictionary:
+	for e in list:
+		if e["id"] == id:
+			return e
+	return {}
+
+
+# An entry as a whole look (one that is only a model has none yet), with the size and height shown.
+func _look(e: Dictionary) -> Dictionary:
+	var l: Dictionary = Avatar.Parts.clean(e["look"]) if e.get("look") is Dictionary else Avatar.look_of_model(kind, str(e.get("model", "")))
+	l["size"] = _cells[e["id"]]["size"].value
+	l["height"] = int(_cells[e["id"]]["height"].value)
+	return l
+
+
+func _edit(id: String) -> void:
+	var e := _entry(id)
+	if e.is_empty():
+		return
+	var to := who
+	if edit.call(_look(e), art, label(e), func(l: Dictionary):
+			send.call({"type": "looks-change", "who": to, "change": {"op": "look", "id": id, "look": l}})):
+		_late.erase(id)
+		hide()
+	else:
+		_note.text = "The character editor is already open."
+
+
+func _process(delta: float) -> void:
+	for id in _late.keys():
+		_late[id] -= delta
+		if _late[id] <= 0.0 or not visible:
+			_late.erase(id)
+			var e := _entry(id)
+			if not e.is_empty():
+				e["look"] = _look(e)
+				_change({"op": "look", "id": id, "look": e["look"]})
 	if not visible or Pictures.instance == null:
 		return
 	for pic in _thumbs.keys():

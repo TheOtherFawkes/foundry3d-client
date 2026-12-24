@@ -952,6 +952,17 @@ Build order (set 2026-12-12; one step per build):
 - The built-in kinds' actors are made by `foundry.js kindActors`, at the first placing or the first look.
 - Check: `node tools/check_looks.js` (own pictures too).
 
+### Default look of a kind, changing several at once (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "Save as default for this kind" beside Save: new creatures of the kind get the same picture or model, size, height and shape; with several looks it updates the one this creature has; placed ones only if a box is ticked. With several creatures picked only the values that were changed are applied, so each keeps its own picture.
+- The default is an entry of the kind's list of looks; a kind without a list gets one with that entry. Token flag `from` = the entry a creature drew or was saved as; it stays after Change look..., so Save as default finds the right one (`looks.js asDefault`).
+- `look_editor.gd touched` = what was changed since it opened; `over(own)` puts only that on another creature's look. A new control there has to add itself to `touched`, or it does nothing for the others picked.
+- A creature without a look of its own starts as the model it stands there as (`avatar.gd look_of_model`), no longer as a random outfit.
+- **One height for creatures:** the actor flag `foundry3d.height` (Selection > Height). A look's height goes there whenever it reaches a token (`bot.js bodyLook`), and its own is 50 from then on; the entries of a list and the editor have the whole height (`main.gd _npc_look`). Bodies of players' characters keep it in the look, as their actor is the player's.
+- Looks of its kind: size, height and "Edit..." per look (`main.gd _edit_entry_look`: a figure of its own on a free spot).
+- Messages (GM): `looks-default {save, id, look, placed, last}`, one per creature; `looks-change` op `look {id, look}`; `enemy-place` entries may carry `h`; `looks` has `art`.
+- Check: `node tools/check_looks.js`, `node tools/check_creature_looks.js`.
+
 ### GM zoom without limits (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - The wheel goes from right in front of a small object to far beyond any scene. `ZOOM_LEAST` and `ZOOM_MOST` in `dm_mode.gd` only keep the numbers sane; never add a limit or a setting for one.

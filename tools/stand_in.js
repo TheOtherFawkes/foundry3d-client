@@ -176,7 +176,7 @@ function startGame(userId, bot, bare = false) {
     }).listen(0, "127.0.0.1", () => {
       const home = path.join(tmp, "game-" + userId + ids++);
       fs.mkdirSync(home);
-      const p = spawn(godot, [...(shots ? ["--rendering-method", "gl_compatibility"] : ["--headless"]), "--path", bare ? bareClient() : path.join(root, "client"), "res://tests/creation_check.tscn", "--",
+      const p = spawn(godot, [...(shots ? ["--rendering-method", "gl_compatibility", "--audio-driver", "Dummy"] : ["--headless"]), "--path", bare ? bareClient() : path.join(root, "client"), "res://tests/creation_check.tscn", "--",
         "--port=" + line.address().port, "--user=" + userId, "--url=http://127.0.0.1:" + server.address().port],
       { env: { ...process.env, XDG_DATA_HOME: home, XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home, APPDATA: home } });
       const errors = (b) => { const t = String(b); if (process.env.LOG) process.stderr.write(t); if (/SCRIPT ERROR/.test(t)) check(false, userId + ": " + t.trim().slice(0, 600)); };

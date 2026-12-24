@@ -76,6 +76,8 @@ var panels                     # set by main: the UI panel manager (ui_panels.gd
 var enemies: Dictionary        # set by main: token id -> {node, name, kind, target, rot, hp, max_hp, dead}
 var others: Dictionary         # set by main: the players, user id -> {node, ...}
 var enemy_looks: Dictionary    # set by main: enemy id -> {lk, look} (own looks given in the character editor)
+var creature_look: Callable    # set by main: a creature's look as it stands there (its id)
+var edit_entry: Callable       # set by main: opens the character editor on a look of a kind's list
 var edit_look: Callable        # set by main: opens the character editor on NPCs / enemies (their ids)
 var open_scene: Callable       # set by main: opens a saved scene behind the loading screen
 var camera: Camera3D           # set by main: the shared camera
@@ -4329,8 +4331,9 @@ func _open_looks(who: Dictionary, name: String) -> void:
 		looks_window.send = func(m): send.call(m)
 		looks_window.upload = func(id: String, then: Callable): Avatar.Parts.CustomModels.instance.upload(id, then)
 		looks_window.picked_look = _picked_look
+		looks_window.edit = func(l: Dictionary, art: String, title: String, then: Callable) -> bool: return edit_entry.call(l, art, title, then)
 		add_child(looks_window)
-	looks_window.open(who, name)
+	looks_window.open(who, name, str(enemies[who["id"]].get("kind", "")) if enemies.has(who.get("id")) else str(who.get("type", "")))
 
 
 # World > Clean up...
@@ -4348,9 +4351,22 @@ func _picked_look() -> Dictionary:
 		return {}
 	var en: Dictionary = enemies[selected_id]
 	var out := {"model": str(en.get("model", "")), "name": str(en["name"])}
-	if str(en.get("lk", "")) != "" and enemy_looks.has(selected_id):
-		out["look"] = enemy_looks[selected_id]["look"]
+	if str(en.get("lk", "")) != "" or int(en.get("height", 50)) != 50:
+		out["look"] = creature_look.call(selected_id)
 	return out
+
+
+# A free square in view, for a figure the character editor shows.
+func free_spot() -> Vector3:
+	var c := Vector2i(roundi(focus.x), roundi(focus.z))
+	var taken := _taken_cells()
+	for r in range(0, 6):
+		for dz in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var n := c + Vector2i(dx, dz)
+				if not taken.has(n) and view.has_floor(Vector2(n), view.edit_level) and view.wall_clearance(Vector2(n), view.edit_level) > 0.4:
+					return Vector3(n.x, view.ground_at(Vector2(n), view.edit_level), n.y)
+	return Vector3(focus.x, view.ground_at(Vector2(focus.x, focus.z), view.edit_level), focus.z)
 
 
 # Animate: the picked ones do that move.
@@ -5401,7 +5417,9 @@ func _on_duplicate() -> void:
 					continue
 				var copy := {"draw": en.get("drawn", false), "type": en["kind"], "model": en.get("model", ""), "x": n.x, "z": n.y, "rot": en["rot"], "y": ey}
 				if str(en.get("lk", "")) != "" and enemy_looks.has(selected_id):
-					copy["look"] = enemy_looks[selected_id]["look"]  # a dressed NPC keeps its clothes
+					copy["look"] = creature_look.call(selected_id)  # a dressed NPC keeps its clothes
+				elif int(en.get("height", 50)) != 50:
+					copy["h"] = int(en["height"])
 				if behave.known.get(selected_id, {}).get("own") is Dictionary:
 					copy["behave"] = behave.known[selected_id]["own"]
 				_send_here({"type": "enemy-place", "enemies": [copy]})
