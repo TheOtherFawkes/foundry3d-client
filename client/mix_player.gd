@@ -57,6 +57,12 @@ func set_list(list: Array, outs := {}) -> void:
 		if c["e"].get("v") != e.get("v"):
 			c["v_rate"] = absf(_loud(e) - c["v"]) / maxf(float(e.get("g", QUICK)), 0.001)
 		c["e"] = e
+		# News can come late, never early: whoever says it began earlier is right.
+		var t0 := Time.get_ticks_msec() - int(float(e.get("at", 0.0)) * 1000.0)
+		if t0 < c["t0"] - 300:
+			c["t0"] = t0
+			if c["p"].playing:
+				_play(id, c, false)
 		_level(c)
 		if c["p"].stream != null:
 			Sounds.set_loop(c["p"].stream, bool(e.get("loop", false)))
@@ -100,7 +106,8 @@ func _load(id: String, c: Dictionary) -> void:
 			_play(id, c))
 
 
-func _play(id: String, c: Dictionary) -> void:
+# anew = false: only to another place in it.
+func _play(id: String, c: Dictionary, anew := true) -> void:
 	c["off"] = false
 	var s: AudioStream = c["p"].stream
 	var loop := bool(c["e"].get("loop", false))
@@ -110,8 +117,13 @@ func _play(id: String, c: Dictionary) -> void:
 	var length := s.get_length()
 	if at >= length:
 		if not loop:
+			if not anew:
+				c["p"].stop()
 			return
 		at = fmod(at, length) if length > 0.0 else 0.0
+	if not anew:
+		c["p"].seek(at)
+		return
 	c["rate"] = 1.0 / maxf(_short(c, float(c["e"].get("in", 0.0))), 0.001)
 	if c["rate"] >= 1000.0:
 		c["env"] = 1.0

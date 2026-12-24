@@ -68,7 +68,7 @@ function install() {
   };
 
   // sides: two of { ref, name, gives: { items: [[id, n]], money: [[path, n]] } }. quiet: no line in chat.
-  // Returns for each side { gave: [[id, n]], got: [[id, n, item]], money: [[path, n]] } (n below 0 = given).
+  // Returns for each side { gave: [[id, n, { name, type }]], got: [[id, n, item]], money: [[path, n]] } (n below 0 = given).
   const move = async ({ sides, quiet }) => {
     await repair();
     const who = sides.map((s) => actorOf(s.ref));
@@ -94,7 +94,7 @@ function install() {
         } else plan[i].quantity.set(id, have - n);
         for (const [p, v] of Object.entries(e.changes || {})) foundry.utils.setProperty(o, p, v);
         if (typeof o.system?.quantity === "number") o.system.quantity = n;
-        done[i].gave.push([id, n]);
+        done[i].gave.push([id, n, { name: o.name, type: o.type }]);
         texts[i].push((n !== 1 ? n + " x " : "") + o.name);
         parcels.push({ to: 1 - i, o, n, e });
       }
@@ -165,17 +165,21 @@ const run = ({ what, arg }) => globalThis.f3dTrade[what](arg);
 // ---------- In the bot ----------
 
 // A trade that stays although its turn is reset: the character as it was at the start of the
-// turn (foundry.js actorSnapshot), with what the trade gave and took.
+// turn (foundry.js actorSnapshot), with what the trade gave and took. Returns what it gave that they
+// didn't have at the start: { items: [{ name, type, n }], money: [[path, n]] }.
 function keepIn(snap, side) {
   const put = (o, path, v) => {
     const keys = path.split("."), last = keys.pop();
     keys.reduce((x, k) => (x[k] ??= {}), o)[last] = v;
   };
   const read = (o, path) => path.split(".").reduce((x, k) => x?.[k], o);
-  for (const [id, n] of side.gave) {
+  const more = { items: [], money: [] };
+  for (const [id, n, what] of side.gave) {
     const o = snap.items.find((i) => i._id === id);
+    const had = !o ? 0 : typeof o.system?.quantity === "number" ? o.system.quantity : n;
+    if (n > had) more.items.push({ ...what, n: n - had });
     if (!o) continue;
-    if (typeof o.system?.quantity === "number" && o.system.quantity > n) o.system.quantity -= n;
+    if (had > n) o.system.quantity -= n;
     else snap.items.splice(snap.items.indexOf(o), 1);
   }
   for (const [id, n, item] of side.got) {
@@ -183,7 +187,47 @@ function keepIn(snap, side) {
     if (o) o.system.quantity += n;
     else if (item) snap.items.push(structuredClone(item));
   }
-  for (const [path, n] of side.money) put(snap, path, Math.max(0, (Number(read(snap, path)) || 0) + n));
+  for (const [path, n] of side.money) {
+    const now = (Number(read(snap, path)) || 0) + n;
+    if (now < 0) more.money.push([path, -now]);
+    put(snap, path, Math.max(0, now));
+  }
+  return more;
+}
+
+// What they gave away for good (more: keepIn) came from what they took this turn, so it can't also go
+// back where it lay. taken: from bodies, [{ taken: { items, money } }]; loot: from the floor, [{ l }].
+function stayGone(more, taken, loot) {
+  for (const { name, type, n } of more.items) {
+    let left = n;
+    for (const { taken: t } of taken) {
+      for (const o of [...t.items]) {
+        if (!left || o.name !== name || o.type !== type) continue;
+        const has = typeof o.system?.quantity === "number" ? o.system.quantity : 1, gone = Math.min(left, has);
+        left -= gone;
+        if (gone < has) o.system.quantity -= gone;
+        else t.items.splice(t.items.indexOf(o), 1);
+      }
+    }
+    for (const one of [...loot]) {
+      if (!left || one.l.name !== name) continue;
+      const gone = Math.min(left, one.l.count);
+      left -= gone;
+      if (gone < one.l.count) one.l = { ...one.l, count: one.l.count - gone };
+      else loot.splice(loot.indexOf(one), 1);
+    }
+  }
+  for (const [path, n] of more.money) {
+    let left = n;
+    for (const { taken: t } of taken) {
+      for (const m of t.money) {
+        if (m[0] !== path) continue;
+        const gone = Math.min(left, m[1]);
+        left -= gone;
+        m[1] -= gone;
+      }
+    }
+  }
 }
 
 // The open trades. d: what it needs of the bot:
@@ -369,4 +413,4 @@ function trades(d) {
   };
 }
 
-module.exports = { install, run, keepIn, trades };
+module.exports = { install, run, keepIn, stayGone, trades };

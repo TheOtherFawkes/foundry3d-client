@@ -2113,7 +2113,7 @@ async function tradesBack(p) {
       stay.unshift(t);
     }
   }
-  for (const t of stay) Trade.keepIn(p.snap, t.result[t.i]);
+  for (const t of stay) Trade.stayGone(Trade.keepIn(p.snap, t.result[t.i]), p.bodyTaken, p.lootTaken);
 }
 
 // ---------- Gravestones ----------
@@ -2955,6 +2955,12 @@ async function handle(from, msg) {
         const scene = cleanScene(await foundry(F.loadScene, { fileName }));
         const logic = T.cleanLogic(await foundry(F.loadLogic, { fileName })).logic;
         send({ to: from, type: "scene", name: fileName, scene, logic });
+        break;
+      }
+      case "time-get": {
+        // Their game stood still when it last heard how far the music and the world's time are.
+        send(mixMessage(from));
+        if (clock.ready) send(clock.message(from));
         break;
       }
       case "scene-view": {

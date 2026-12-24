@@ -204,6 +204,9 @@ var load_pct := 0.0
 var load_saved = null              # this scene's copy on this computer, if any
 var load_accept := {}              # files the player chose to go on without
 var load_quit := false             # the window was closed while the scene was being built
+var frame_at := 0                 # msec: when this picture began, and how long the one before took
+var frame_took := 0
+var time_asked := false           # _ask_time is on its way
 var held: Array = []               # LOAD_HOLD messages that came meanwhile
 var load_looks: Array = []          # looks of creatures that came while the characters are placed
 var held_positions = null          # the newest "positions" message
@@ -934,6 +937,17 @@ func _on_users_received(list: Array) -> void:
 	_show_only(user_panel)
 
 
+# "mix" and "clock" say how far the music and the time are. If the game stood still just now
+# (reading files while joining), what they say is old, and we would stay behind the others: ask again.
+func _ask_time() -> void:
+	if maxi(frame_took, Time.get_ticks_msec() - frame_at) > 300 and not time_asked:
+		time_asked = true
+		get_tree().create_timer(0.5).timeout.connect(func():
+			time_asked = false
+			if joined:
+				_send({"type": "time-get"}))
+
+
 func _on_logged_in(_user_id: String) -> void:
 	view.tex.base_url = link.base_url  # custom textures come from this Foundry server
 	view.tex.session = link.session
@@ -1594,6 +1608,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			_answer_place(msg)
 		"clock":
 			view.clock.take(msg)
+			_ask_time()
 			if is_dm:
 				dm.builder.clock_ui.sync()
 		"weather":
@@ -1638,6 +1653,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				mix_player.set_list(msg["list"], msg["out"] if msg.get("out") is Dictionary else {})
 				for next in msg["soon"] if msg.get("soon") is Array else []:
 					sounds.fetch(str(next))
+				_ask_time()
 		"levels":
 			# The GM's volumes for everyone; this computer's own ones (Settings) count on top.
 			settings.set_everyone(clampf(float(msg.get("music", 1.0)), 0.0, 1.0), clampf(float(msg.get("ambience", 1.0)), 0.0, 1.0),
@@ -2059,6 +2075,8 @@ func _play_mine(anim_name: String) -> void:
 # ---------------- Every frame ----------------
 
 func _process(delta: float) -> void:
+	frame_took = Time.get_ticks_msec() - frame_at
+	frame_at += frame_took
 	InputActions.poll_layout()  # keyboard layout changed: key lists show the new labels
 	_load_tick()
 	if is_dm and joined and str(dm.loaded_scene) != viewed_sent:
@@ -2092,6 +2110,10 @@ func _process(delta: float) -> void:
 		if not joined or not _playing() or load_state != "" or death.active() or lies == null \
 				or (lies["node"] as Node3D).position.distance_to(token.position) > BODY_REACH + 0.6:
 			loot_window.close()
+	# Both open: side by side (unless they were moved by hand).
+	var both: bool = loot_window.is_open() and trade_window.is_open()
+	loot_window.win.middle.x = 0.01 if both else 0.5
+	trade_window.win.middle.x = 0.99 if both else 0.5
 	if trade_window.is_open() and (not joined or not _playing() or load_state != "" or death.active()):
 		trade_window.close()
 	if say_timer > 0.0:
