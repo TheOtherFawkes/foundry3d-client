@@ -94,6 +94,14 @@ func _scene_tools() -> void:
 	dm.scatter_check.button_pressed = true
 	await _look("Scene, tool Objects with Scatter")
 	dm.scatter_check.button_pressed = false
+	for down in [false, true]:  # a scene in the hand, and put down
+		dm.join.arrived({"name": "Mill", "scene": {"sky": {"k": "day"}, "rooms": [{"p": [[0, 0], [4, 0], [4, 4], [0, 4]], "h": 2.5}]}})
+		if down:
+			await dm.join.put_down()
+		await _look("Scene, a scene added" + (", put down" if down else ""))
+		if down:
+			dm.undo_step(false)
+		dm.join.let_go()
 	dm._set_tool("smooth")
 	dm.smoother.mask.mode.select(1)
 	dm.smoother.mask.mode.item_selected.emit(1)

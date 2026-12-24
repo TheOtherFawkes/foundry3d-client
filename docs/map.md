@@ -106,6 +106,9 @@ there. "Target" notes below say where a job moves a part.
   brush. Check: `tests/scatter_check.tscn`.
 - `client/brush_marker.gd`: the blue marker of what a click or drag at the mouse
   changes, for every tool that covers an area.
+- `client/dm_join.gd` (`dm.join`): File > Add a saved scene...: the list, the scene in the hand with
+  its snapping, and its part of Tool settings. `client/scene_join.gd` works out the scene data and
+  triggers with it in them; `rules-bot/joins.js` brings its creatures and laid items.
 - `client/dm_ground.gd`: the Floor and Terrain tools: their settings and strokes, and the
   brush (shape, snapping) that Surfaces uses too.
 - `client/build_grid.gd`: the see-through grid at the height the GM builds on.
