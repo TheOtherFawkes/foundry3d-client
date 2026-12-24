@@ -50,6 +50,7 @@ const SceneFog := preload("res://scene_fog.gd")
 const SceneSky := preload("res://scene_sky.gd")
 const SceneWeather := preload("res://scene_weather.gd")
 const Road := preload("res://road.gd")
+const WorldClock := preload("res://world_clock.gd")
 const Stickers := preload("res://stickers.gd")
 const WALL_HEIGHT := 2.0
 const WALL_THICK := 0.1
@@ -102,6 +103,7 @@ var _seg_door: Array = []      # per collision segment: the door key it belongs 
 const DOOR_KINDS := {"gap": "Open doorway", "door": "Door", "hidden": "Hidden door (looks like wall)"}
 var lines: Array = []          # [{a, b: Vector2, h, w: spec, b2: bump, g}] straight walls
 var roofs := {}                # "x,z" -> {node, x, z, spec}: roof squares over the grid
+var clock := WorldClock.new()      # the world's time, for scenes that follow it (sky "c")
 var sky := {"k": "dark"}
 var distance: Dictionary = SceneSky.DEFAULTS.duplicate()  # draw distance, landscape on the horizon
 var lighting := {"on": 0, "amb": "dark"}  # scene lighting (scene_fx.gd); off = evenly lit
@@ -3889,6 +3891,9 @@ func set_sky(data: Dictionary) -> void:
 	var h = data.get("h")
 	if (h is float or h is int) and h >= 0.0 and h <= 24.0:
 		sky["h"] = snappedf(float(h), 0.25)
+	if data.get("c"):  # follows the world clock
+		sky["c"] = 1
+		sky.erase("h")
 	apply_sky()
 
 
@@ -3922,9 +3927,9 @@ func set_weather_over(data, seconds := 0.0) -> void:
 		fx.weather.change(seconds)
 
 
-# How high the sun stands at the scene's time of day: 1 = noon, 0 = sunrise/sunset, -1 = midnight.
-func sun_height() -> float:
-	return sin((float(sky["h"]) - 6.0) / 12.0 * PI) if sky.has("h") else 1.0
+# The scene's time of day, -1 = none: the sky keeps its own fixed light.
+func sky_hour() -> float:
+	return clock.sky_hour() if sky.has("c") else float(sky.get("h", -1.0))
 
 
 func apply_sky() -> void:
