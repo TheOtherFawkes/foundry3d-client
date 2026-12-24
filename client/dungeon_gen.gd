@@ -721,6 +721,7 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 	var start_r := 0.0
 	var start_pts := PackedVector2Array()
 	var well := Rect2()
+	var opened := 0            # stretches added where the way was too narrow
 	for lv in levels:
 		var y := snappedf(lv * gap, 0.05)
 		var per: int = maxi(1, int(round(float(o["rooms"]) / levels)))
@@ -780,14 +781,15 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 			chambers.append({"c": c, "r": r, "pts": _blob(c, r, rng, false)})
 			lanes.append(path if not path.is_empty() else PackedVector2Array([parent["c"], c]))
 			if not path.is_empty():
-				var band := _band(path, w / 2.0)
+				# (wide ones as ever; in narrow ones what is lost at the bends counts)
+				var band := _band(path, w / 2.0) if w / 2.0 > WALK + 0.3 else _band(path, maxf(w / 2.0, WALK + 0.1), Rooms.MAX_POINTS, 10.0)
 				if band.size() >= 3:
 					tunnels.append(band)
 					halls.append({"path": path, "w": w, "pts": band, "from": pi})
 		made += chambers.size()
 		var bump := [snappedf(maxf(float(o["rough"]), 0.0), 0.05), 1.5]
 		var wall := _texture(scene, o, "wall", 0)
-		var first: int = scene["rooms"].size()
+		var first: int = scene["rooms"].size() - opened  # (they don't change which floors come next)
 		var caves: Array = []
 		for i in chambers.size():
 			var ch: Dictionary = chambers[i]
@@ -798,6 +800,14 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 		for i in tunnels.size():
 			ways.append({"p": _arr(tunnels[i]), "cut": 0, "roof": 1 if o["roofs"] else 0,
 				"f": caves[0]["f"] if halls[i]["from"] == 0 else _texture(scene, o, "floor", first + chambers.size() + i),
+				"w": wall, "r": wall, "h": h, "b": bump, "g": 0, "y": y})
+		var walked := lanes.duplicate()  # and past the foot of the slope up
+		if stairs_up:
+			var foot: Vector2 = chambers[0]["c"] + Vector2(-ramp_len / 2.0 - 0.7, aside if lv % 2 == 0 else -aside)
+			walked.append(PackedVector2Array([foot, Vector2(foot.x, chambers[0]["c"].y), chambers[0]["c"]]))
+		for band in _wide_enough(caves + ways, walked):
+			opened += 1
+			ways.append({"p": _arr(band), "cut": 0, "roof": 1 if o["roofs"] else 0, "f": caves[0]["f"],
 				"w": wall, "r": wall, "h": h, "b": bump, "g": 0, "y": y})
 		if o["floor"] is Array:
 			# A tunnel runs on into its chambers: their floors lie over its own. (The first
@@ -851,6 +861,56 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 			start_pts = chambers[0]["pts"]
 			well = Rect2(a.x - 0.3, a.y - 1.25, (b.x - 0.8) - (a.x - 0.3), 2.5)
 	return {"scene": scene, "rooms": made, "wanted": int(o["rooms"])}
+
+
+const WALK := 0.45               # squares free on each side of the ways through a cave (a body needs 0.25)
+
+
+# Outlines to add to these rooms so that one can walk along all these lines: chambers that
+# only just touch, or a wall that comes close to the way.
+static func _wide_enough(rooms: Array, lines: Array) -> Array:
+	var each: Array = rooms.map(func(r): return PackedVector2Array(r["p"].map(func(q): return Vector2(q[0], q[1]))))
+	var boxes: Array = each.map(func(p): return Areas.bbox(p))
+	var shapes = null  # all of them merged, made when one alone isn't enough
+	var out: Array = []
+	for line in lines:
+		var run := PackedVector2Array()  # the narrow stretch so far, from the last free spot on
+		var last = null
+		for i in line.size() - 1:
+			var n := ceili(line[i].distance_to(line[i + 1]) / 0.2)
+			for k in range(0 if i == 0 else 1, n + 1):
+				var q: Vector2 = line[i].lerp(line[i + 1], float(k) / maxi(n, 1))
+				var at := q + Vector2(0.0013, 0.0017)  # (Godot misjudges points level with a corner)
+				var free := false
+				for j in each.size():
+					if boxes[j].has_point(at) and Geometry2D.is_point_in_polygon(at, each[j]) and _edge_dist(at, each[j]) >= WALK:
+						free = true
+						break
+				if not free:
+					if shapes == null:
+						shapes = Rooms.merge(each.map(func(p): return {"pts": p}))
+					for s in shapes:
+						if Geometry2D.is_point_in_polygon(at, s["outer"]) and _edge_dist(at, s["outer"]) >= WALK \
+								and not s["holes"].any(func(h): return Geometry2D.is_point_in_polygon(at, h) or _edge_dist(at, h) < WALK):
+							free = true
+							break
+				if not free and run.is_empty() and last != null:
+					run.append(last)
+				if not free or not run.is_empty():
+					run.append(q)
+				if free and not run.is_empty():
+					out.append(_band(run, WALK + 0.3, Rooms.MAX_POINTS, 10.0))
+					run = PackedVector2Array()
+				last = q
+		if run.size() > 1:
+			out.append(_band(run, WALK + 0.3, Rooms.MAX_POINTS, 10.0))
+	# A small pillar of rock that reaches into such a stretch goes altogether, or splinters of it stay.
+	for shape in shapes if shapes != null else []:
+		for hole in shape["holes"]:
+			if Rooms.area(hole) < 1.0 and out.any(func(p): return not Geometry2D.intersect_polygons(p, hole).is_empty()):
+				for p in Geometry2D.offset_polygon(Rooms._ccw(hole), 0.1):
+					out.append(Areas.simplify(p, 0.02))
+	return out.filter(func(p): return p.size() >= 3)
 
 
 const LANE := 0.7                # squares kept free of stone on each side of a lane
@@ -992,11 +1052,14 @@ static func _winding(a: Vector2, b: Vector2, rng: RandomNumberGenerator) -> Pack
 
 
 # A band (tunnel) of half width hw along a line, as one outline of 64 points at most.
-static func _band(path: PackedVector2Array, hw: float, max_points := Rooms.MAX_POINTS) -> PackedVector2Array:
+# Godot cuts up to 0.25 off at round bends, whatever the width: worked out that many times
+# as big (fine), that much less is lost.
+static func _band(path: PackedVector2Array, hw: float, max_points := Rooms.MAX_POINTS, fine := 1.0) -> PackedVector2Array:
 	var best := PackedVector2Array()
-	for piece in Geometry2D.offset_polyline(path, hw, Geometry2D.JOIN_ROUND, Geometry2D.END_ROUND):
+	for piece in Geometry2D.offset_polyline(Transform2D.IDENTITY.scaled(Vector2(fine, fine)) * path, hw * fine, Geometry2D.JOIN_ROUND, Geometry2D.END_ROUND):
 		if not Geometry2D.is_polygon_clockwise(piece) and Rooms.area(piece) > Rooms.area(best):
 			best = piece
+	best = Transform2D.IDENTITY.scaled(Vector2.ONE / fine) * best
 	var tol := 0.05
 	var out := Areas.simplify(best, tol)
 	while out.size() > max_points and tol < 2.0:

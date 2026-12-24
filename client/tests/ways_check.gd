@@ -51,7 +51,7 @@ func _ready() -> void:
 			if kind in ["rooms", "cave"]:
 				o["levels"] = [3, 4, 2][i % 3]
 				o["rooms"] = [12, 24, 8][i / 3 % 3]
-				o["hall_w"] = [base["hall_w"], 1.0 if kind == "rooms" else 2.0, 3.0][i / 2 % 3]
+				o["hall_w"] = [base["hall_w"], 1.0, 3.0][i / 2 % 3]
 				o["size"] = [base["size"], 3.0, 10.0][i / 4 % 3]
 				o["round"] = [0.0, 0.4, 0.0, 1.0][i % 4]
 			else:
@@ -96,9 +96,7 @@ func _map_wrong(o: Dictionary) -> Array:
 			aims.append(["door %s level %s" % [at, d.get("y", 0.0)], side])
 	for r in data["rooms"]:
 		if r["cut"] == 0:
-			var mid := Vector2.ZERO
-			for q in r["p"]:
-				mid += Vector2(q[0], q[1]) / r["p"].size()
+			var mid := _inner(PackedVector2Array(r["p"].map(func(q): return Vector2(q[0], q[1]))))
 			aims.append(["room %s level %s" % [mid, r["y"]], Vector3(mid.x, r["y"], mid.y)])
 	for r in data["ramps"]:
 		aims.append(["top of stairs", Vector3(r["b"][0], r["y1"], r["b"][1]) + Vector3(r["b"][0] - r["a"][0], 0, r["b"][1] - r["a"][1]).normalized() * 0.6])
@@ -125,6 +123,20 @@ func _map_wrong(o: Dictionary) -> Array:
 		if not back["reached"]:
 			out.append("%s: no way back" % a[0])
 	return out
+
+
+# The place in a room farthest from its walls. (The middle of a bent tunnel's corners lies in the rock.)
+static func _inner(pts: PackedVector2Array) -> Vector2:
+	var box := Gen.Areas.bbox(pts)
+	var best := box.get_center()
+	var most := Gen._edge_dist(best, pts) if Geometry2D.is_point_in_polygon(best, pts) else -1.0
+	for x in 24:
+		for z in 24:
+			var q := box.position + box.size * Vector2(x + 0.5, z + 0.5) / 24.0
+			if Geometry2D.is_point_in_polygon(q, pts) and Gen._edge_dist(q, pts) > most + 0.01:
+				most = Gen._edge_dist(q, pts)
+				best = q
+	return best
 
 
 # Just in front of a door, on both sides.
