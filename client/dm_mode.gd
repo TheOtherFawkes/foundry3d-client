@@ -2964,6 +2964,27 @@ func _live_done() -> void:
 		next.call()
 
 
+# The connection was lost and is back: what was on its way goes again.
+func reconnected() -> void:
+	scene_uploader.cancel_all()
+	uploader.restart()
+	if save_pending != "":
+		_save_named(save_retry[0], save_retry[1])
+	elif live_id != "" or live_unstored != "":
+		live_id = ""
+		live_base = ""  # all of it
+		live_unstored = ""
+		saved_state = {}
+		unsaved = true
+		_update_title()
+	live_after = 0
+	if show_pending != "":
+		show_wait = SHOW_WAIT
+		send.call({"type": "scene-show", "name": show_pending})
+	for what in ["scene-list", "enemy-types", "texture-list", "music-list"]:
+		send.call({"type": what})
+
+
 # Runs action once every change is stored: at once, or in a moment. If that takes
 # too long, or the scene has no name yet, Save / Don't save / Cancel asks first.
 func ask_save(action: Callable) -> void:

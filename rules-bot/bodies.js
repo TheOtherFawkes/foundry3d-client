@@ -141,7 +141,8 @@ async function body({ sceneId, who, taker, near, take }) {
       });
       note = "You took " + got.join(", ") + ".";
       const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-      await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor: to }), content: `<p>${esc(to.name)} takes ${esc(got.join(", "))} from the body of ${esc(name)}.</p>` });
+      await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor: to }), content: `<p>${esc(to.name)} takes ${esc(got.join(", "))} from the body of ${esc(name)}.</p>` })
+        .catch((e) => console.warn("No chat line", e)); // (it is theirs all the same)
     } else {
       note = take.all ? "There is nothing left to take." : "That is gone: somebody was quicker.";
     }

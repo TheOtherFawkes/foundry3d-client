@@ -20,12 +20,13 @@ func _ready() -> void:
 		args[a.get_slice("=", 0).trim_prefix("--")] = a.substr(a.find("=") + 1)
 	m = load("res://main.tscn").instantiate()
 	add_child(m)
-	var link := Link.new()
-	link.out = func(d): _write({"send": d})
-	link.user_id = args["user"]
-	link.base_url = args["url"]
-	m.add_child(link)
-	m.link = link
+	if not args.has("real"):  # (then it keeps its real connection)
+		var link := Link.new()
+		link.out = func(d): _write({"send": d})
+		link.user_id = args["user"]
+		link.base_url = args["url"]
+		m.add_child(link)
+		m.link = link
 	tcp.connect_to_host("127.0.0.1", int(args["port"]))
 	while tcp.get_status() != StreamPeerTCP.STATUS_CONNECTED:
 		tcp.poll()

@@ -2,6 +2,7 @@
 // disconnects and wherever Foundry fails in the middle. The whole rules bot and two real games around
 // a small stand-in for Foundry; no real Foundry is ever touched:
 //   node tools/check_trade.js        (SHOTS=<folder>: in a window, with pictures; LOG=1: what they say)
+const Bodies = require("../rules-bot/bodies.js");
 const { wait, check, until, newId, clone, Doc, Actor, relay, newWorld, server, startBot, startGame, problems } = require("./stand_in");
 
 if (!process.env.LOG) console.warn = console.error = () => {};
@@ -48,6 +49,7 @@ Actor.prototype.update = async function (c) { await write(); return plainUpdate.
   for (const u of game.users) { const set = u.setFlag; u.setFlag = async function (...a) { await write(); return set.apply(this, a); }; }
   CONFIG.MB.itemEquipmentTypes = ["ammo", "armor", "container", "misc", "scroll", "shield", "weapon"];
   const lines = [];
+  ChatMessage.getSpeaker = () => ({});
   ChatMessage.create = async (d) => { lines.push(d.content); return d; };
   const person = async (name, user, items, silver) => {
     const a = await Actor.create({ name, type: "character", ownership: { default: 0, [user]: 3 }, system: { hp: { value: 5, max: 5 }, silver }, items });
@@ -217,6 +219,30 @@ Actor.prototype.update = async function (c) { await write(); return plainUpdate.
     await T.move({ sides: s }).catch((e) => { error = e.message; });
     check(error.includes("no longer has") && both() === was, "nobody can give " + bad[0][1] + " silver");
   }
+
+  // ---------- The same for things taken from a body ----------
+  const goblin = await Actor.create({ name: "Goblin", type: "creature", system: { hp: { value: 0, max: 4 }, silver: 7 }, items: [
+    { name: "Arrow", type: "ammo", system: { quantity: 5, description: "Sharp." } }, { name: "Knife", type: "weapon", system: { quantity: 1, equipped: true } }] });
+  const [corpse] = await game.scenes.get("sync").createEmbeddedDocuments("Token", [{ name: "Goblin", actorId: goblin.id, width: 1, x: 5250, y: 5250, elevation: 0, disposition: -1, displayName: 20,
+    flags: { foundry3d: { enemy: true, type: "actor:" + goblin.id, model: "skeleton-minion", scene: "hall", rot: 0 } } }]);
+  const loot = () => Bodies.body({ sceneId: "sync", who: { tokenId: corpse.id }, taker: { actorId: mikes.id }, near: { scene: "hall", x: 3, z: 3, y: 0 }, take: { all: true } });
+  was = all(mikes) + all(goblin);
+  failed = steps = 0;
+  for (dead of [true, false]) {
+    for (let n = 1; n < 40; n++) {
+      writes = 0;
+      failAt = n;
+      let error = null;
+      try { await loot(); } catch (e) { error = e; }
+      failAt = 0;
+      if (!error) { steps = n - 1; break; }
+      await T.repair();
+      if (all(mikes) + all(goblin) !== was || game.user.getFlag("foundry3d", "trade")) { failed++; console.log(`         step ${n}, stopped: ${dead}: ${purse(mikes)} | ${purse(goblin)}`); }
+      if (dead && n >= 5) break; // (each step once more with only that one failing, then to the end)
+    }
+  }
+  check(!failed && steps > 4 && purse(goblin) === "silver:0" && item(mikes, "Knife") && !item(mikes, "Knife").system.equipped, `a take cut off at each of its ${steps} steps: nothing lost, nothing twice: ${purse(mikes)} | ${purse(goblin)}`);
+  mikes.items.drop(item(mikes, "Knife"));
 
   // ---------- A turn that is reset ----------
   const S = bot.run("({ tradesBack, F })");

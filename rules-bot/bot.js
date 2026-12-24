@@ -56,6 +56,8 @@ if (process.env.FOUNDRY3D_CHILD) {
   process.stdin.on("error", () => process.exit(0));
   process.stdin.resume();
 }
+// Told to stop: without this the browser would close and be opened again (comeBack).
+for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => process.exit(0));
 
 // ---------- Foundry side ----------
 
@@ -335,6 +337,7 @@ async function resume() {
   peopleSent.clear();
   partySent.clear();
   for (const id of new Set([...dms.keys(), ...[...sessions.keys()].filter(isHere)])) {
+    send({ to: id, type: "back" }); // what they asked for meanwhile didn't reach us
     send(levelsMessage(id));
     send(mixMessage(id));
     send({ to: id, type: "hush", on: hushed });
@@ -690,6 +693,7 @@ function jumped(key, at) {
   if (sessions.has(key)) sessions.get(key).at = at;
 }
 const dms = new Map(); // Foundry user id -> { name } for Gamemaster users using the DM client
+const leftGms = new Map(); // the same, for those who left: a late notice of an older connection may say so of one who is here
 
 // Scenes are saved in Foundry's data folder (worlds/<world>/foundry3d-scenes/) and
 // copied to rules-bot/scenes/ on the host.
@@ -1793,6 +1797,10 @@ function onMessage(data) {
     if (dms.has(from)) music.level(data);
     return;
   }
+  if (leftGms.has(from)) {
+    if (data.type !== "join") dms.set(from, leftGms.get(from)); // the same for a GM
+    leftGms.delete(from);
+  }
   const own = sessions.get(from);
   if (own && own.away && data.type !== "join") {
     own.away = false; // they are here after all (a late notice of an older connection)
@@ -2704,6 +2712,10 @@ async function handle(from, msg) {
         const info = await foundry(F.userInfo, { userId: from });
         greet(from);
         peopleSent.delete(from);
+        if (possessed.has(from)) {
+          await flushMoves();
+          possessed.delete(from); // their client starts from nothing
+        }
         if (info.isGM) {
           // Gamemaster users get the DM layer: no character or token.
           dms.set(from, { name: info.name });
@@ -2721,10 +2733,6 @@ async function handle(from, msg) {
           flows.refresh();
           await sendEyes(from).catch((e) => console.warn("Could not read the eye heights: " + e.message));
           break;
-        }
-        if (possessed.has(from)) {
-          await flushMoves();
-          possessed.delete(from); // their client starts from nothing
         }
         const own = await ownCharacter(from, sessions.has(from) ? [sessions.get(from).actorId] : []);
         if (!own.actorId || making.has(from)) { // (asked again from the creation screen: it stays)
@@ -6241,7 +6249,11 @@ function onUserConnection(userId, connected) {
   if (connected) return;
   if (rolled.has(userId)) dropRolls(userId);
   if (making.delete(userId)) tellMaking();
-  if (dms.delete(userId)) queues.delete(userId);
+  if (dms.has(userId)) {
+    leftGms.set(userId, dms.get(userId));
+    dms.delete(userId);
+    queues.delete(userId);
+  }
   const playing = possessed.get(userId);
   if (playing && playing.ownerId && pendingMoves.has(userId)) {
     pendingMoves.set(playing.ownerId, pendingMoves.get(userId)); // a GM who left: the last steps still count
