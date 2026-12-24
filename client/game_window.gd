@@ -6,7 +6,8 @@ extends Node
 # - keep_popup(popup, id): a list that pops up under a button.
 # Both size and place are remembered on this computer (user://ui/windows.json). Until it is
 # sized by hand a window is as big as its contents, but never bigger than the screen; what
-# doesn't fit scrolls. What was sized by hand stays so, whatever its contents do.
+# doesn't fit scrolls, under the title, which stays. What was sized by hand stays so, whatever
+# its contents do.
 
 const Edges := preload("res://window_edges.gd")
 const SAVE_PATH := "user://ui/windows.json"
@@ -21,7 +22,9 @@ var least := Vector2.ZERO      # the usual size is at least this
 var middle := Vector2(0.5, 0.5)  # the usual place: this part of the free room on the left and above
 var usual_place := Callable()  # ... or what this says: () -> its corner
 var soft := {}                 # a list or text box -> the size it has in a window of the usual size. Sized by hand, the window decides
-var _scroll: ScrollContainer
+var _scroll: ScrollContainer   # everything but the title
+var _title: Control            # the title, or the row it is in with its buttons
+var _head := MarginContainer.new()  # what holds that
 var _edges: Control
 var _grab = null               # the title is held: from the mouse to the window's corner
 
@@ -48,9 +51,24 @@ func _set_up(title: Control) -> void:
 	panel.grow_horizontal = Control.GROW_DIRECTION_END
 	panel.grow_vertical = Control.GROW_DIRECTION_END
 	panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	_scroll = ScrollContainer.new()
 	var inside: Control = panel.get_child(0)
-	panel.add_child(_scroll)
+	_title = title if title.get_parent() is VBoxContainer else title.get_parent()
+	if title is Label and title.autowrap_mode == TextServer.AUTOWRAP_OFF:
+		title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var all_of_it := VBoxContainer.new()
+	all_of_it.add_theme_constant_override("separation", 0)
+	panel.add_child(all_of_it)
+	# The title keeps the window's margins, and its distance to what is under it.
+	_head.add_theme_constant_override("margin_bottom", (_title.get_parent() as Control).get_theme_constant("separation"))
+	if inside is MarginContainer:
+		for side in ["margin_left", "margin_right", "margin_top"]:
+			_head.add_theme_constant_override(side, inside.get_theme_constant(side))
+		inside.add_theme_constant_override("margin_top", 0)
+	all_of_it.add_child(_head)
+	_title.reparent(_head, false)
+	_scroll = ScrollContainer.new()
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	all_of_it.add_child(_scroll)
 	inside.reparent(_scroll, false)
 	inside.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inside.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -137,7 +155,22 @@ func fit() -> void:
 
 
 func _need(edge: Vector2) -> Vector2:
-	return (_scroll.get_child(0) as Control).get_combined_minimum_size() + edge
+	var head := _head.get_combined_minimum_size()
+	return Vector2(maxf(_title_width(), (_scroll.get_child(0) as Control).get_combined_minimum_size().x), head.y + (_scroll.get_child(0) as Control).get_combined_minimum_size().y) + edge
+
+
+# How wide the title is when nothing of it is cut off.
+func _title_width() -> float:
+	var out := _head.get_theme_constant("margin_left") + _head.get_theme_constant("margin_right") + 0.0
+	var parts: Array = _title.get_children().filter(func(c): return c is Control and c.visible) if _title is Container else [_title]
+	for c in parts:
+		if c is Label and c.autowrap_mode == TextServer.AUTOWRAP_OFF:
+			out += c.get_theme_font("font").get_multiline_string_size(c.text, HORIZONTAL_ALIGNMENT_LEFT, -1, c.get_theme_font_size("font_size")).x + 1.0
+		else:
+			out += c.get_combined_minimum_size().x
+	if parts.size() > 1:
+		out += (parts.size() - 1) * _title.get_theme_constant("h_separation" if _title is FlowContainer else "separation")
+	return out
 
 
 func _mine() -> Dictionary:

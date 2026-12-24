@@ -21,6 +21,7 @@ var _shown := ""
 func _ready() -> void:
 	var row := _row("World clock")
 	now.custom_minimum_size.x = 64
+	now.max_length = 8
 	now.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	now.tooltip_text = "The time of day in the whole Foundry world. Click it, type another time such as 18:30 and press Enter."
 	now.text_submitted.connect(func(t: String):

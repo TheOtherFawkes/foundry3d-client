@@ -112,7 +112,8 @@ name field.
 - **Contents use the room:** lists, text fields, sliders and pictures get wider with the
   window (`SIZE_EXPAND_FILL`), and at least one list or text box gets higher. A fixed
   `custom_minimum_size` is only for the usual size: hand it to `keep`, so that it gives way.
-- **Too narrow or too low: it scrolls**, or can't be made smaller. Nothing is cut off.
+- **Too narrow or too low: it scrolls**, or can't be made smaller. Nothing is cut off. The title
+  (with the buttons in its row) stays where it is while the contents scroll under it.
 - No window is see-through. (A theme doesn't pass a CanvasLayer: give a new one its background.)
 - `client/tests/windows_check.tscn` drags, sizes and measures them all. A new window needs
   its line there.

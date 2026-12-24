@@ -267,6 +267,17 @@ func _own() -> void:
 		await _shot(id + "_big")
 		GameWindow.all()[keeper.id] = {"x": 20.0, "y": 20.0, "w": 260.0, "h": 200.0}
 		await _shot(id + "_small")
+		# The title stays where it is while everything else scrolls.
+		await _wait(4)
+		var title_at: Vector2 = titles[0].get_global_rect().position
+		var inside: Control = keeper._scroll.get_child(0)
+		var inside_at := inside.global_position.y
+		keeper._scroll.scroll_vertical = 100000
+		await _wait(3)
+		_ok(id + " very small: its contents scroll", inside.global_position.y < inside_at - 5.0 or inside.size.y <= keeper._scroll.size.y + 1.0, [w.size, inside.size])
+		_ok(id + " very small: its title stays", titles[0].get_global_rect().position.is_equal_approx(title_at) and w.get_global_rect().grow(1).encloses(titles[0].get_global_rect()) \
+			and keeper._scroll.get_global_rect().position.y >= titles[0].get_global_rect().end.y - 1, [title_at, titles[0].get_global_rect(), w.get_global_rect()])
+		keeper._scroll.scroll_vertical = 0
 		GameWindow.all().erase(keeper.id)
 		if id == "settings":
 			m.settings.close()
@@ -358,6 +369,8 @@ func _growing(c: Node, out: Array) -> Array:
 	for k in c.get_children():
 		if not k is Control or not k.is_visible_in_tree() or k is SpinBox or k is ScrollBar:
 			continue
+		if k is LineEdit and k.max_length in range(1, 9):
+			continue  # (a time of day: more room is no use to it)
 		if k is Slider or k is LineEdit or k is TextEdit or k is ItemList or k is Tree or k is TabContainer:
 			out.append(k)
 			if k is TabContainer:

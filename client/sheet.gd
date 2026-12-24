@@ -48,7 +48,7 @@ func _ready() -> void:
 	panel.add_child(margin)
 	var outer := VBoxContainer.new()
 	margin.add_child(outer)
-	var top := HBoxContainer.new()
+	var top := HFlowContainer.new()  # (wraps in a narrow window)
 	outer.add_child(top)
 	title = Label.new()
 	_set_title()

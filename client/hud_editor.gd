@@ -35,8 +35,11 @@ func _ready() -> void:
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_child(box)
 	var title := Label.new()
-	InputActions.bind_text(title, "text", "EDIT HUD   ({cancel} closes)\nDrag a piece to move it. Wheel, or drag its\ncorner: size. Untick what you don't want.")
+	InputActions.bind_text(title, "text", "EDIT HUD   ({cancel} closes)")
 	box.add_child(title)
+	var help := Label.new()
+	help.text = "Drag a piece to move it. Wheel, or drag its\ncorner: size. Untick what you don't want."
+	box.add_child(help)
 	list = GridContainer.new()
 	list.columns = 2
 	box.add_child(list)
