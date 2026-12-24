@@ -71,6 +71,8 @@ func _do(o: Dictionary) -> void:
 			for on in [true, false]:
 				var e := InputEventKey.new()
 				e.unicode = ch.unicode_at(0) if on else 0
+				e.keycode = OS.find_keycode_from_string(ch.to_upper())  # (so that hotkeys would hear it too)
+				e.physical_keycode = e.keycode
 				e.pressed = on
 				get_viewport().push_input(e)
 		await _wait(2)

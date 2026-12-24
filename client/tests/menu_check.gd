@@ -202,6 +202,13 @@ func _windows() -> void:
 	m.panels.open_window("dm.world")
 	await _look("World with lighting")
 	m.panels.close_window("dm.generator")
+	m.panels.open_window("dm.chat")
+	m.roll_log.gm_chat.table_button.button_pressed = true
+	m.roll_log.gm_chat.table_button.pressed.emit()
+	await _look("Chat and dice with roll tables")
+	m.roll_log.gm_chat.table_button.button_pressed = false
+	m.roll_log.gm_chat.table_button.pressed.emit()
+	m.panels.close_window("dm.chat")
 	dm.view.set_sky({})
 	dm.builder.sync_sky()
 	await _look("World with a sky")

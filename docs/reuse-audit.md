@@ -222,6 +222,12 @@ For the implementing instance. These briefs only find and check; no code was cha
 - **DiceEngine** and **Dice Syntax** (MIT): roll or read dice notation, no pictures. Foundry does the rolling.
 - So `client/roll_log.gd` draws plain shapes with numbers, one shape per kind of die, which costs weak PCs nothing. The log itself is Foundry's chat.
 
+## Chat, dice and roll tables (checked 2026-12-24)
+
+- Used: Foundry's own chat messages, `Roll` and `RollTable.draw`, so everything also shows in Foundry's chat and its permissions count.
+- Foundry modules **Dice Tray** and **Dice Calculator** add buttons to Foundry's own page only; their habits are kept (click rolls or adds, right click the other).
+- Chat windows for Godot (several, MIT) are a text box and a line, without dice, whispers or Foundry; the log we have already does more.
+
 ## Flat pictures as characters (checked 2026-12-23)
 
 - **3D Canvas** (Foundry module, by theripper93): shows tokens as 2D standups, with an option to always face the camera. Same idea as here; it draws inside Foundry's browser, so nothing to reuse. <https://github.com/theripper93/canvas3dcompendium/wiki/Tokens>

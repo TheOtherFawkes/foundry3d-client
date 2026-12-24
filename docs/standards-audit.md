@@ -837,6 +837,15 @@ Foundry, Roll20 and Baldur's Gate 3 all show the dice, what is added, the number
 Foundry's public and GM-only rolls are kept: a hidden roll is whispered to the GMs there, and can be shown later as with its "Reveal to everyone".
 The highest and lowest side of a die are green and red, as in Foundry's chat.
 
+Chat and dice (built 2026-12-24)
+
+One window for chat and rolls, newest at the bottom, the line to write in below: Foundry and Roll20 both do it so. The GM's Combat window keeps the rolls alone.
+Whispers go to one person from a list, or with Foundry's own /w. As in Foundry, a GM doesn't see whispers between players.
+A click on a die rolls it at once (Roll20, D&D Beyond); right click adds it to the formula (Foundry's dice tray modules).
+Who sees a roll: Foundry's public, private (you and the GM) and blind (only the GM) rolls.
+While the GM hides new rolls, players' own dice go to the GM alone, like all others.
+Enter sends and keeps the line ready; Esc closes the window (player) or leaves the line (GM).
+
 Soft edges and masks (built 2026-12-23)
 
 Off by default. "Soft edges" with a width sits beside the brush settings, as brush softness does in Photoshop and Unreal's landscape tools; the click-to-smooth tool sits beside Surfaces, since it changes what is painted.

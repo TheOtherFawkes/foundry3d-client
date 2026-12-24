@@ -33,7 +33,7 @@ the player screen.
   scene: triggers, checkpoints and spawns (decision D2).
 - **Play mode** holds what happens in the world: creatures, items, combat and
   what everybody hears.
-- Tool settings, Library, Selection, Music and Keys are in both modes, with the
+- Tool settings, Library, Selection, Music, Chat and dice and Keys are in both modes, with the
   content of the mode in use. World and Generator are Scene mode only, Combat
   is Play mode only.
 
@@ -83,6 +83,7 @@ name field.
 | World | What belongs to the whole scene: sky, time of day, draw distance and horizon, lighting, weather, fog. In Play mode: the weather everybody has now, the gravestones, the names of all creatures (shown or hidden), which triggers have gone off, with their reset, and the way to Clean up (old characters, gravestones, bodies) |
 | Generator | Makes a map. Only the settings the picked kind of map uses |
 | Music | Both modes: Stop all, what plays now, Foundry's playlists with their tracks, the fade times. Scene also: what starts with this scene, and its own combat music. Play also: the world's combat music |
+| Chat and dice | Both modes: what everybody writes and rolls, a line to write in, whispers, dice, Foundry's roll tables |
 | Combat | Turn-based mode, who is in the fight, the dice log: every roll, whether players see new rolls, hide or show one, undo an attack |
 | Keys | The keys of the mode |
 
@@ -172,7 +173,7 @@ name field.
 - The mouse is captured on entering the world (decision D4). Holding Alt frees
   it while held; Tab as a toggle is an option in Settings.
 - Esc does the first of these that applies, then stops:
-  1. Close the top open window (Edit HUD, look editor, dice log, Characters, character
+  1. Close the top open window (Edit HUD, look editor, chat and dice, Characters, character
      sheet, macro editor, sheet import).
   2. Clear the target. (A left click on nothing does the same.)
   3. Open the Game menu, which frees the cursor.

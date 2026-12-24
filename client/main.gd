@@ -83,7 +83,7 @@ var bodies := {}               # scene -> {id: entry}: the dead there, told apar
 var last_looks := {}           # name -> look of a character that left: its body looks the same
 var char_creator               # "Characters..." in the Character panel (char_creator.gd)
 var roll_prompt                # rolls the rules ask somebody for, and everyone's latest rolls (roll_prompt.gd)
-var roll_log: RollLog          # T: every roll so far, with its dice (roll_log.gd)
+var roll_log: RollLog          # T: chat and dice, with every roll so far (roll_log.gd)
 var death                      # our character is down: the view from above, the reaper, YOU DIED (death_scene.gd)
 var here_ms := 0               # when we came into the character we are in
 var models                     # imported, auto-rigged character models (custom_models.gd)
@@ -297,6 +297,8 @@ func _ready() -> void:
 	view.fx.weather.gm_shows = view.fx.fog.gm_shows
 	view.fx.weather.own_only = func(): return dm != null and dm.active and dm.edit_mode
 	roll_log = RollLog.new()
+	roll_log.send = _send
+	roll_log.is_gm = func(): return is_dm
 	add_child(roll_log)
 	dm = DmMode.new()
 	dm.roll_log = roll_log
@@ -1421,7 +1423,7 @@ func _on_module_message(msg: Dictionary) -> void:
 		"prompt", "prompt-done", "waiting":
 			if joined:
 				roll_prompt.on_message(msg)
-		"roll-log", "roll-gone", "rolls-hidden":
+		"roll-log", "roll-gone", "rolls-hidden", "chat-people", "table-list":
 			roll_log.on_message(msg)
 			if is_dm:
 				dm.sync_roll_buttons()
@@ -1683,6 +1685,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			turn_waiting = false
 			party.waiting = false
 			roll_prompt.on_error()
+			roll_log.failed.emit(str(msg.get("message", "unknown")))
 			if load_state == "run" and load_step == "wait":
 				_load_fail(str(msg.get("message", "unknown")))
 			var text := "Error: " + str(msg.get("message", "unknown"))

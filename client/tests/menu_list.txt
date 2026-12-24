@@ -9,6 +9,22 @@ Bottom line | Button | Weather | (often)
 Bottom line | Button | ▲ | (often)
 Bottom line | Button | ▼ | (often)
 Bottom line | SpinBox | The floor height you build on, in metres. PageUp / PageDown: | (often)
+Chat and dice | Button | Roll on this table | Chat and dice with roll tables
+Chat and dice | Button | Roll tables | Scene, window Chat and dice; Play, window Chat and dice; Chat and dice with roll tables
+Chat and dice | Button | Roll | Scene, window Chat and dice; Play, window Chat and dice; Chat and dice with roll tables
+Chat and dice | Button | d10 | Scene, window Chat and dice; Play, window Chat and dice; Chat and dice with roll tables
+Chat and dice | Button | d100 | Scene, window Chat and dice; Play, window Chat and dice; Chat and dice with roll tables
+Chat and dice | Button | d12 | Scene, window Chat and dice; Play, window Chat and dice; Chat and dice with roll tables
+Chat and dice | Button | d20 | Scene, window Chat and dice; Play, window Chat and dice; Chat and dice with roll tables
+Chat and dice | Button | d4 | Scene, window Chat and dice; Play, window Chat and dice; Chat and dice with roll tables
+Chat and dice | Button | d6 | Scene, window Chat and dice; Play, window Chat and dice; Chat and dice with roll tables
+Chat and dice | Button | d8 | Scene, window Chat and dice; Play, window Chat and dice; Chat and dice with roll tables
+Chat and dice | ItemList | Double click rolls on a table. | Chat and dice with roll tables
+Chat and dice | LineEdit | Any dice Foundry knows, such as 2d6+3, 2d20kh or d20+@abilit | Scene, window Chat and dice; Play, window Chat and dice; Chat and dice with roll tables
+Chat and dice | LineEdit | Enter sends it. Foundry's commands work too: /w Name text, / | Scene, window Chat and dice; Play, window Chat and dice; Chat and dice with roll tables
+Chat and dice | LineEdit | Shows the tables with these words in their name or folder. E | Chat and dice with roll tables
+Chat and dice | OptionButton | Who reads what you write: everyone, or only the one you pick | Scene, window Chat and dice; Play, window Chat and dice; Chat and dice with roll tables
+Chat and dice | OptionButton | Who sees the rolls you make here. | Scene, window Chat and dice; Play, window Chat and dice; Chat and dice with roll tables
 Combat | Button | Hide from players | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
 Combat | Button | In | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Combat | Button | Initiative: party d6 | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
@@ -270,6 +286,7 @@ Tool settings | SpinBox | Wall height (m) | Scene, tool Room; Scene, tool Walls;
 Tool settings | SpinBox | Width (m) | Scene, tool Floor; Scene, tool Surfaces; Scene, tool Smooth edges; Scene, tool Smooth edges with a mask
 Tool settings | SpinBox | Width | Scene, tool Stairs; Scene, tool Stickers
 Tool settings | TextEdit | Script (type here, or add lines below) | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
+Tool strip | Button | Chat and dice | (often)
 Tool strip | Button | Checkpoint | (often)
 Tool strip | Button | Combat | (often)
 Tool strip | Button | Creature | (often)
@@ -326,7 +343,7 @@ World | CheckBox | Mountains | World with a sky; World with rain; World of a tra
 World | CheckBox | On | (often)
 World | CheckBox | Travel scene | (often)
 World | CheckBox | Trees | World with a sky; World with rain; World of a travel scene
-World | HSlider | Base light | World with lighting; World with a sky; World with rain; World of a travel scene
+World | HSlider | Base light | World with lighting; Chat and dice with roll tables; World with a sky; World with rain; World of a travel scene
 World | OptionButton | Sky | (often)
 World | OptionButton | Triggers | Play, World with triggers
 World | OptionButton | Weather | (often)

@@ -97,6 +97,7 @@ module.exports = (folk = () => []) => {
       const out = {};
       for (const [key, x] of Object.entries(v)) {
         if (key === "nn" || key === "ns" || key === "bn") continue;
+        if (v.chat && key !== "name") { out[key] = x; continue; } // what people write is theirs
         if (id && known.has(id) && !own.has(id) && HP.includes(key)) continue;
         if (key === "name" && id && known.has(id)) {
           out.name = hidden(id, own) ? alias(known.get(id)) : x;

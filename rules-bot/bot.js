@@ -10,6 +10,7 @@ const F = require("./foundry.js");
 const Stats = require("./stats.js");
 const Bodies = require("./bodies.js");
 const CleanUp = require("./cleanup.js");
+const Chat = require("./chat.js");
 const Looks = require("./looks.js");
 const T = require("./triggers.js");
 const Behave = require("./behave.js");
@@ -252,10 +253,10 @@ const rollLog = new Map(); // id -> { id, t, to: null (all) or user ids, name, w
 let hideRolls = false; // new rolls are only for the GMs, unless they say otherwise for one
 
 // Runs something of foundry.js that rolls. One at a time in the page, so each chat message gets its own dice.
-const withDice = (fn, arg, { hidden = hideRolls, name = "" } = {}) =>
-  foundryLong(`globalThis.foundry3dRolls.job(${JSON.stringify({ hidden, name })}, () => (${fn.toString()})(${JSON.stringify(arg)}))`, undefined, 60000);
+const withDice = (fn, arg, { hidden = hideRolls, name = "", as } = {}) =>
+  foundryLong(`globalThis.foundry3dRolls.job(${JSON.stringify({ hidden, name, as })}, () => (${fn.toString()})(${JSON.stringify(arg)}))`, undefined, 60000);
 
-const rollMessage = (to, list, more = {}) => ({ to, type: "roll-log", list: list.map(({ to: only, c, ...e }) => ({ ...e, hidden: !!only })), ...more });
+const rollMessage = (to, list, more = {}) => ({ to, type: "roll-log", list: list.map(({ to: only, c, ...e }) => ({ ...e, hidden: !!only, ...(only && !dms.has(to) ? { own: 1 } : {}) })), ...more }); // own: hidden, but not from them
 
 function onRoll(e) {
   const old = rollLog.get(e.id);
@@ -284,6 +285,37 @@ function sendRollLog(to, again = false) {
   }
   out.push(part);
   out.forEach((l, i) => send(rollMessage(to, l, again ? {} : { start: i === 0 })));
+}
+
+// ---------- Chat and dice of one's own (chat.js) ----------
+
+// How Foundry names whoever writes or rolls: the character they are in, or a GM by their own name.
+async function speakerOf(from) {
+  const s = actingSession(from);
+  if (!s && !dms.has(from)) throw new Error("Join first.");
+  return s ? { scene: s.sceneId, actor: s.actorId, token: s.tokenId, alias: s.character.name } : { scene: null, actor: null, token: null, alias: dms.get(from).name };
+}
+
+// fn: Chat.roll or Chat.draw. show: who sees it (Chat.SHOW); while the GM hides new rolls, only the GMs.
+async function ownDice(from, fn, arg, show) {
+  const speaker = await speakerOf(from);
+  const how = hideRolls ? "blind" : Object.values(Chat.SHOW).includes(show) ? show : "all";
+  const gms = (await foundry(Chat.people)).filter((p) => p.gm).map((p) => p.id);
+  const as = { author: from, speaker, whisper: how === "all" ? [] : how === "self" ? [from] : gms, blind: how === "blind" };
+  await withDice(fn, arg, { hidden: false, as });
+  if (how === "blind" && !dms.has(from)) send({ to: from, type: "roll", hidden: true });
+}
+
+// Whom one can whisper to: everybody in the world, with the character they are in.
+const peopleSent = new Map(); // user id -> as text
+async function tellPeople() {
+  const list = (await foundry(Chat.people)).map((p) => ({ ...p, who: p.gm ? "" : actingSession(p.id)?.character.name || "" }));
+  const text = JSON.stringify(list);
+  for (const id of [...dms.keys(), ...[...sessions.keys()].filter(isHere)]) {
+    if (peopleSent.get(id) === text) continue;
+    peopleSent.set(id, text);
+    send({ to: id, type: "chat-people", list: list.filter((p) => p.id !== id) });
+  }
 }
 
 const gmIds = () => [...dms.keys()];
@@ -2366,6 +2398,7 @@ async function handle(from, msg) {
       case "join": {
         const info = await foundry(F.userInfo, { userId: from });
         greet(from);
+        peopleSent.delete(from);
         if (info.isGM) {
           // Gamemaster users get the DM layer: no character or token.
           dms.set(from, { name: info.name });
@@ -2869,6 +2902,28 @@ async function handle(from, msg) {
         hideRolls = await foundry(F.rollsHidden, { hidden: msg.on === true });
         for (const id of dms.keys()) send({ to: id, type: "rolls-hidden", on: hideRolls });
         flows.hiddenChanged();
+        break;
+      }
+      case "chat-say": {
+        // Something typed: said to all or whispered (to: "" / "gm" / a user), or one of Foundry's commands.
+        const list = (await foundry(Chat.people)).map((p) => ({ ...p, who: sessions.get(p.id)?.character.name || "" }));
+        const what = Chat.parse(msg.text, String(msg.whom || ""), list, from);
+        if (what.formula) await ownDice(from, Chat.roll, { ...what, ...actorRef(actingSession(from) || {}) }, what.show);
+        else await foundry(Chat.say, { author: from, speaker: await speakerOf(from), ...what });
+        break;
+      }
+      case "dice-roll": {
+        await ownDice(from, Chat.roll, { ...Chat.dice(msg.formula), ...actorRef(actingSession(from) || {}) }, msg.show);
+        break;
+      }
+      case "table-list": {
+        await speakerOf(from);
+        const parts = Bodies.parts(await foundry(Chat.tables, { userId: from }), MAX_MESSAGE);
+        parts.forEach((list, i) => send({ to: from, type: "table-list", list, first: i === 0, last: i === parts.length - 1 }));
+        break;
+      }
+      case "table-roll": {
+        await ownDice(from, Chat.draw, { id: String(msg.id || ""), userId: from }, msg.show);
         break;
       }
       case "roll-hide": {
@@ -5816,6 +5871,7 @@ setInterval(async () => {
     if (making.size) await refreshMaking().catch((e) => console.warn("Could not read whose the characters are: " + e.message));
     await broadcastPositions();
     if (sessions.size || dms.size) await refreshGraves().catch((e) => console.warn("Could not read the dead characters: " + e.message));
+    if (sessions.size || dms.size) await tellPeople().catch((e) => console.warn("Could not read who is here: " + e.message));
     await refreshSheets().catch((e) => console.warn("Could not read the changed sheets: " + e.message));
   } finally {
     ticking = false;

@@ -346,7 +346,9 @@ async function hideToken({ sceneId, tokenId }) {
 // bot (__f3dRoll) with its dice, and again when its message changes or is deleted.
 // foundry3dRolls.job({ hidden, name }, run) runs something that rolls, one at a time, so
 // each message gets the dice rolled for it (some systems' cards name only the total)
-// and is whispered to the GMs when the roll is hidden.
+// and is whispered to the GMs when the roll is hidden. as: { author, speaker, whisper, blind }
+// makes messages with dice those of somebody else (chat.js).
+// What people write in Foundry's chat goes the same way (chat: 1).
 async function installRolls() {
   const gms = () => game.users.filter((u) => u.isGM).map((u) => u.id);
   const keyOf = (r) => `${r.formula}|${r.result}|${r.total}`;
@@ -360,7 +362,7 @@ async function installRolls() {
     toText,
     job(opts, run) {
       const mine = last.then(async () => {
-        const now = log.now = { hidden: !!opts.hidden, name: opts.name || "", rolls: [] };
+        const now = log.now = { hidden: !!opts.hidden, name: opts.name || "", rolls: [], as: opts.as || null };
         let timer;
         try {
           return await Promise.race([run(), new Promise((_, no) => { timer = setTimeout(() => no(new Error("Foundry took too long for this roll.")), 18000); })]);
@@ -399,8 +401,10 @@ async function installRolls() {
       const rolls = m.rolls || [];
       let card = own.roll || null;
       try { card ??= globalThis.foundry3dRules?.rollCard?.({ message: m, toText }) || null; } catch (e) { console.warn("rollCard failed", e); }
-      if (!card && !rolls.length) return null;
       const bot = m.author?.id === game.user.id;
+      // What a person says: anything they typed, and whispers. (Cards without dice are left out.)
+      const said = !card && !rolls.length && !bot && m.author && (Number(m.style) > 0 || m.whisper?.length > 0);
+      if (!card && !rolls.length && !said) return null;
       const who = m.speaker?.actor || m.speaker?.token;
       const whisper = [...(m.whisper || [])];
       const secret = whisper.length > 0 || !!m.blind;
@@ -408,6 +412,21 @@ async function installRolls() {
       if (!m.blind && !bot && m.author) to.push(m.author.id); // whoever whispers sees it too
       const c = log.creatures(m);
       const its = c.find((o) => o[0] === m.speaker?.token); // (Foundry's alias is only the name of its kind)
+      const short = (t) => (t.length > 20000 ? t.slice(0, 20000) + " ... (all of it is in Foundry)" : t); // one message has to stay small
+      if (said) {
+        const name = its?.[1] || m.speaker?.alias || m.author.name;
+        const others = game.users.filter((u) => u.id !== game.user.id && u.id !== m.author.id && whisper.includes(u.id));
+        const everyGm = others.some((u) => u.isGM) && gms().every((id) => id === game.user.id || id === m.author.id || whisper.includes(id));
+        const emote = Number(m.style) === CONST.CHAT_MESSAGE_STYLES.EMOTE;
+        const text = toText(m.content);
+        return {
+          id: m.id, t: Number(m.timestamp) || Date.now(), to: secret ? [...new Set(to)] : null, chat: 1, rolls: [],
+          name, by: m.author.name.toLowerCase() === name.toLowerCase() ? "" : m.author.name,
+          text: short(emote && text.startsWith(name + " ") ? text.slice(name.length + 1) : text), ...(emote ? { emote: 1 } : {}),
+          ...(whisper.length ? { whisper: [...(everyGm ? ["the GM"] : []), ...others.filter((u) => !everyGm || !u.isGM).map((u) => u.name)] } : {}),
+          ...(its ? { c: [its] } : {}),
+        };
+      }
       const flavor = its ? toText(m.flavor).replace(/ \(now -?\d+\/\d+\)/, "") : toText(m.flavor); // (no HP in lines of older versions)
       // Without a card: the message's own words, unless they are only the total.
       const words = card || rolls.some((r) => String(r.total) === toText(m.content)) ? [] : [flavor, ...toText(m.content).split("\n")].filter(Boolean);
@@ -415,7 +434,7 @@ async function installRolls() {
         id: m.id, t: Number(m.timestamp) || Date.now(), to: secret ? [...new Set(to)] : null,
         name: own.by || its?.[1] || (who ? m.speaker.alias || game.actors.get(m.speaker.actor)?.name || m.alias : bot ? "" : m.author?.name) || "",
         what: (toText(card?.what) || words[0] || flavor).replace(/^./, (c) => c.toUpperCase()),
-        vs: card?.vs || "", notes: card?.notes || [], text: card?.text || words.slice(1).join("\n"), dr: card?.dr ?? null, result: card?.result || "",
+        vs: card?.vs || "", notes: card?.notes || [], text: short(card?.text || words.slice(1).join("\n")), dr: card?.dr ?? null, result: card?.result || "",
         good: typeof card?.good === "boolean" ? card.good : null,
         ...(c.length ? { c } : {}),
         rolls: (rolls.length ? rolls : (card?.rolls || []).map(() => null)).map((r, i) => {
@@ -426,7 +445,7 @@ async function installRolls() {
           // What is added to the dice, if it is as simple as that.
           const plain = !/[*/(]/.test(r.formula) && dice.every((d) => d.total === undefined || d.total === sum(d));
           return { formula: r.formula, total: r.total, ...(plain ? { plus: Math.round((r.total - dice.reduce((n, d) => n + sum(d), 0)) * 100) / 100 } : {}),
-            d: dice.flatMap((d) => d.results.map((x) => [d.faces, x.result, x.active === false || x.discarded ? 0 : 1])), ...more };
+            d: dice.flatMap((d) => d.results.map((x) => [d.faces, x.result, x.active === false || x.discarded ? 0 : 1])).slice(0, 300), ...more }; // (more than that is no longer a message Godot can read)
         }),
       };
     },
@@ -460,6 +479,14 @@ async function installRolls() {
     }
     const c = log.creatures(m);
     if (c.length) flags.c = c;
+    const as = m.rolls?.length ? now.as : null;
+    if (as) {
+      Object.assign(change, { author: as.author, speaker: as.speaker, whisper: as.whisper, blind: as.blind });
+      if (as.table) {
+        const drawn = new DOMParser().parseFromString(m.content || "", "text/html").querySelector(".table-results");
+        flags.roll = { what: as.table, text: toText(drawn ? drawn.innerHTML : m.content) };
+      }
+    }
     if (Object.keys(flags).length) change.flags = { foundry3d: flags };
     if (Object.keys(change).length) m.updateSource(change);
   });

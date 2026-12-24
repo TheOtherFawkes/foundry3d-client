@@ -850,6 +850,16 @@ Build order (set 2026-12-12; one step per build):
 - Client: `client/roll_log.gd` (see `docs/map.md`); new rolls stand top centre for a moment; on the player's screen without a box, so the HUD keeps its look (owner, 2026-12-23). Words for the log come from the rules module (`systems/README.md`, "The dice log").
 - Morale rolls used to be whispered; now they follow the switch like all others.
 
+### Chat and dice (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "A dice window for everyone: buttons d4 to d100 or a typed formula, with secret rolls to the GM. Text chat, whispers, and roll tables. All through Foundry's own rolls, chat messages and roll tables."
+- `client/chat.gd` is in the player's window (T, `roll_log.gd`) and in the GM's window `dm.chat` (both modes). What people write comes through the dice log's own hooks (`foundry.js installRolls`, entries with `chat: 1`), so what is written in Foundry's browser shows too.
+- `rules-bot/chat.js`: commands (Foundry's), and what runs in Foundry's page. Messages are made in the player's name: `withDice(.., {as: {author, speaker, whisper, blind}})`.
+- Whispers only go to those Foundry names; a GM who isn't named doesn't get them. Texts people wrote aren't searched for hidden creature names, only the speaker's name is.
+- Messages: `chat-say {text, whom}`, `dice-roll {formula, show: all|gm|blind}`, `table-list` -> `table-list {list, first, last}`, `table-roll {id, show}`; bot `chat-people {list}`.
+- A text field anywhere stops all hotkeys (`_typing_in_field`); the check types all of them.
+- Check: `node tools/check_chat.js` (`SHOTS=<folder>` under `xvfb-run`). Not tested on a real Foundry: messages in another user's name, real tables' cards.
+
 ### Gizmo for everything, build grid, storeys that meet (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - **Gizmo:** on whatever Select picks. Objects, lights, sounds and stickers as before; the rest shares one stand-in (`dm_gizmo.gd`, "built"), written back through `dm_builder.gd _move_by`, which always starts from the snapshot (`_take_snapshot`). Doors and windows only slide along their wall; effects, floor squares and roofs move by whole squares and never overwrite one that doesn't move; what is built turns by 90°. Doors, windows and wall pieces go with their wall on its own level. A new thing Select can pick needs its lines in `_take_snapshot`, `_move_by` and `dm_gizmo.gd _allow`.

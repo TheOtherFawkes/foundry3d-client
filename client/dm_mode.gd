@@ -882,6 +882,7 @@ func _build_ui() -> void:
 	rolls_public.toggled.connect(func(on: bool): send.call({"type": "rolls-hide", "on": not on}))
 	box.add_child(rolls_public)
 	roll_view = RollLog.View.new(roll_log)
+	roll_view.rolls_only = true
 	roll_view.pick = true
 	roll_view.custom_minimum_size = Vector2(200, 260)
 	roll_view.tooltip_text = "Every roll and attack, newest last. Click one to pick it."
@@ -895,6 +896,10 @@ func _build_ui() -> void:
 	undo_button = _button(log_row, "Undo the attack", func(): send.call({"type": "attack-undo", "attackId": str(roll_log.find(roll_view.picked).get("attack", ""))}))
 	undo_button.tooltip_text = "Pick a line that says who hit whom: the hit points that attack took come back."
 	sync_roll_buttons()
+
+	box = _small_panel_box("dm.chat", "Chat and dice")
+	roll_log.gm_chat = load("res://chat.gd").new(roll_log)
+	box.add_child(roll_log.gm_chat)
 
 	box = _small_panel_box("dm.keys", "Keys")
 	keys_label = _label(box, "")
