@@ -161,9 +161,12 @@ static func joined(open: Dictionary, p: Dictionary, at: Vector2, turn: float, y:
 	var names := _names(out, open["logic"], p, taken)
 	var called := func(n: String) -> String: return names["beings"].get(n.to_lower(), n)
 
-	for r in src["rooms"]:
+	var quarter := turn / (PI / 2.0)
+	var wider := _touching(src["rooms"]) if absf(quarter - roundf(quarter)) > 0.0001 else {}
+	for ri in src["rooms"].size():
+		var r: Dictionary = src["rooms"][ri]
 		var n: Dictionary = paint.call(r.duplicate(true), ["f", "w", "r", "kf", "kb"])
-		n["p"] = n["p"].map(fine)
+		n["p"] = (_wider(n["p"]) if wider.has(ri) else n["p"]).map(fine)
 		if not n.has("sd"):
 			n["sd"] = [r["p"][0][0], r["p"][0][1]]  # its bumps stay as they are
 		if not (r.get("b") is Array and float(r["b"][0]) > 0.0):
@@ -369,6 +372,36 @@ static func turned_squares(cells: Dictionary, spin: Transform2D) -> Dictionary:
 			var from := square(back * Vector2(x, z))
 			if cells.has(from):
 				out[Vector2i(x, z)] = cells[from]
+	return out
+
+
+# Rooms whose sides touch are one room. Turned at an angle their corners are rounded to a
+# centimetre, which leaves gaps as thin as a hair, with walls in them: such rooms get a
+# centimetre wider all around, so that they overlap instead.
+static func _touching(rooms: Array) -> Dictionary:
+	var out := {}
+	var pts := rooms.map(func(r): return PackedVector2Array(r["p"].map(_v)))
+	var boxes := pts.map(func(p): return Areas.bbox(p).grow(0.02))
+	for i in rooms.size():
+		for k in i:
+			if absf(float(rooms[i].get("y", 0.0)) - float(rooms[k].get("y", 0.0))) > SAME or int(rooms[i].get("cut", 0)) + int(rooms[k].get("cut", 0)) > 0 \
+					or not (boxes[i] as Rect2).intersects(boxes[k]) or (out.has(i) and out.has(k)):
+				continue
+			if Geometry2D.offset_polygon(pts[i], 0.02).any(func(g): return not Geometry2D.intersect_polygons(g, pts[k]).is_empty()):
+				out[i] = true
+				out[k] = true
+	return out
+
+
+static func _wider(p: Array) -> Array:
+	var pts := PackedVector2Array(p.map(_v))
+	var side := -1.0 if Geometry2D.is_polygon_clockwise(pts) else 1.0
+	var out: Array = []
+	for i in pts.size():
+		var a := (pts[i] - pts[i - 1]).normalized().orthogonal() * side
+		var b := (pts[(i + 1) % pts.size()] - pts[i]).normalized().orthogonal() * side
+		var by := (a + b) / maxf(1.0 + a.dot(b), 0.3) * 0.01
+		out.append([pts[i].x + by.x, pts[i].y + by.y])
 	return out
 
 

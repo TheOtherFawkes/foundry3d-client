@@ -245,12 +245,14 @@ Tool settings | Button | Add line | Scene, tool Trigger zone; Scene, tool Trigge
 Tool settings | Button | Base texture | Scene, tool Walls, type 2
 Tool settings | Button | Check script | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | Button | Delete | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
+Tool settings | Button | Done | Scene, a scene added; Scene, a scene added, put down
 Tool settings | Button | Face texture | Scene, tool Walls, type 2
 Tool settings | Button | Flat picture | Play, tool Creature
 Tool settings | Button | Free place | (often)
 Tool settings | Button | Give | Play, tool Item
 Tool settings | Button | Grass: click to take it out of the mask. | Scene, tool Smooth edges with a mask
 Tool settings | Button | Its looks... | Play, tool Creature
+Tool settings | Button | Move with the mouse | Scene, a scene added, put down
 Tool settings | Button | New floors | Scene, tool Room; Scene, tool Stairs; Scene, tool Floor
 Tool settings | Button | New walls | Scene, tool Room; Scene, tool Walls; Scene, tool Roof; Scene, tool Walls, type 0; Scene, tool Walls, type 1
 Tool settings | Button | New | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
@@ -274,7 +276,9 @@ Tool settings | CheckBox | Autoroof (new rooms get a roof) | Scene, tool Room
 Tool settings | CheckBox | Blocks movement | Scene, tool Objects; Scene, tool Objects with Scatter
 Tool settings | CheckBox | Change its look after placing | Play, tool Creature
 Tool settings | CheckBox | Darkness | Scene, tool Light; Scene, tool Light with Darkness
+Tool settings | CheckBox | Its ground too | Scene, a scene added; Scene, a scene added, put down
 Tool settings | CheckBox | Keep shape | Scene, tool Stickers
+Tool settings | CheckBox | Keep walls where rooms touch | Scene, a scene added; Scene, a scene added, put down
 Tool settings | CheckBox | Locked | Scene, tool Doors / Windows
 Tool settings | CheckBox | Scatter | Scene, tool Objects; Scene, tool Objects with Scatter
 Tool settings | CheckBox | Show roofs | Scene, tool Roof
@@ -318,6 +322,7 @@ Tool settings | OptionButton | The trigger you paint and write. Squares: how big
 Tool settings | OptionButton | Wall face | Scene, tool Walls, type 2
 Tool settings | OptionButton | Which edges | Scene, tool Smooth edges; Scene, tool Smooth edges with a mask
 Tool settings | OptionButton | Which sound or playlist the line is about. More of them: the | Scene, tool Trigger zone, a music line
+Tool settings | SpinBox | At height | Scene, a scene added; Scene, a scene added, put down
 Tool settings | SpinBox | Bright | Scene, tool Light
 Tool settings | SpinBox | Brush size | Scene, tool Floor; Scene, tool Surfaces; Scene, tool Smooth edges; Scene, tool Trigger zone; Scene, tool Trigger zone, a music line; Scene, tool Objects with Scatter; Scene, tool Smooth edges with a mask
 Tool settings | SpinBox | Carries | Scene, tool Sound
@@ -327,6 +332,7 @@ Tool settings | SpinBox | Dim | Scene, tool Light
 Tool settings | SpinBox | Height | Scene, tool Stickers
 Tool settings | SpinBox | Lump size | Scene, tool Walls, type 1
 Tool settings | SpinBox | Many | Play, tool Creature
+Tool settings | SpinBox | Middle X, Z | Scene, a scene added, put down
 Tool settings | SpinBox | Opacity | Scene, tool Stickers
 Tool settings | SpinBox | Radius (m) | Scene, tool Terrain
 Tool settings | SpinBox | Radius | Scene, tool Light with Darkness
@@ -337,8 +343,10 @@ Tool settings | SpinBox | Size | Scene, tool Objects; Scene, tool Objects with S
 Tool settings | SpinBox | Stairs rise by (m) | Scene, tool Stairs
 Tool settings | SpinBox | Strength | Scene, tool Terrain
 Tool settings | SpinBox | Turn | Scene, tool Stickers
+Tool settings | SpinBox | Turned by (degrees) | Scene, a scene added; Scene, a scene added, put down
 Tool settings | SpinBox | Volume | Scene, tool Sound
 Tool settings | SpinBox | Wall height (m) | Scene, tool Room; Scene, tool Walls; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
+Tool settings | SpinBox | Where the middle of the added scene is, in squares (the othe | Scene, a scene added, put down
 Tool settings | SpinBox | Width (m) | Scene, tool Floor; Scene, tool Surfaces; Scene, tool Smooth edges; Scene, tool Smooth edges with a mask
 Tool settings | SpinBox | Width | Scene, tool Stairs; Scene, tool Stickers
 Tool settings | TextEdit | Script (type here, or add lines below) | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line

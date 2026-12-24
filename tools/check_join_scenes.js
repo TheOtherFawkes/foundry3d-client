@@ -26,7 +26,7 @@ const day = { k: "day" };
 put("hall", { format: 1, sky: day, rooms: [{ p: [[-9, -7], [9, -7], [9, 7], [-9, 7]], h: 2.5, w: 0 }], textures: [{ t: "stone", s: 1, r: 0, c: "ffffff" }], doors: [[0, -7, 1, 0, "Gate"]],
   props: [["table", 0, 4, 0, 1, -1, 0, -1, 0, "Chest"]], spawn: [3, 2, 0] });
 files.set("hall.json", files.get("worlds/w/foundry3d-scenes/hall.json"));
-const blocks = { "0,0": Array.from({ length: 1024 }, (_, k) => (k % 32 > 24 && k / 32 > 24 ? 2 : 0)) };
+const blocks = { "0,0": Buffer.from(Float32Array.from({ length: 1024 }, (_, k) => (k % 32 > 24 && k / 32 > 24 ? 2 : 0)).buffer).toString("base64") };
 put("mill", { format: 1, sky: day, textures: [{ t: "bricks", s: 1, r: 0, c: "ffffff" }, { t: "stone", s: 1, r: 0, c: "ffffff" }],
   rooms: [{ p: [[0, 0], [8, 0], [8, 6], [0, 6]], h: 3, w: 0, f: 1, g: 1, roof: 1 }, { p: [[8, 1], [12, 1], [12, 5], [8, 5]], h: 3, w: 0, g: 1 }],
   lines: [{ a: [4, 0], b: [4, 6], h: 3, w: 0, bump: [0, 1], g: 1, y: 0 }],
@@ -51,6 +51,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   const place = (name, scene, x, z, more = {}) => sync.createEmbeddedDocuments("Token", [{ name, actorId: goblin.id, width: 1, height: 1, x: 5000 + x * 100 - 50, y: 5000 + z * 100 - 50, elevation: 0, displayName: 20,
     flags: { foundry3d: { enemy: true, type: "actor:" + goblin.id, model: "skeleton-minion", scene, rot: 0, unknown: 1, ...more } } }]);
   await place("Goblin 1", "hall", -5, 0);
+  Object.getPrototypeOf(sync.tokens[0]).toObject = function () { return JSON.parse(JSON.stringify({ ...this, _id: this.id })); };
   await place("Goblin 1", "mill", 6, 4, { behave: JSON.stringify({ move: "patrol", points: [[6, 4, 0], [6, 2, 0]] }) });
   const script = 'WHEN player ENTERS\nIF open "Gate"\n  SPAWN skeleton-minion AT 6 4\nEND\nMOVE "Goblin 1" TO 6 2  # to 1 1\nTELEPORT "Camp"\nSAY "Gate"';
   const logic = { triggers: [{ id: "t1", name: "Trap", cells: [[6, 3], [7, 3]], script }], checkpoints: [{ name: "Camp", x: 2, z: 4 }] };
@@ -70,7 +71,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
 
   const text = (g, part) => g.see(`JSON.stringify(m.view.to_data().get('${part}', []))`);
   const here = () => sync.tokens.filter((t) => t.flags.foundry3d.enemy && t.flags.foundry3d.scene === "hall");
-  const spot = (t) => [(t.x + 50 - 5000) / 100, (t.y + 50 - 5000) / 100];
+  const spot = (t) => t && [(t.x + 50 - 5000) / 100, (t.y + 50 - 5000) / 100];
   const start = await gm.see("JSON.stringify(m.dm._snapshot())");
 
   await gm.ask({ do: "m.dm._on_file_menu(6)" });
@@ -126,12 +127,13 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await wait(800);
   await gm.shot("3-turned");
 
+  const was = spot(g2) || [0];
+
   // As one piece with Select.
   await gm.ask({ do: "m.dm.join.done()" });
   check((await gm.see("m.dm.tool == 'select' and m.dm.builder.sel.size() >= 10")) === true, "Done: all of it is picked");
   await gm.ask({ do: "m.dm.builder.clear_selection(); m.dm.builder._add_sel({'t': 'room', 'i': 1}); m.dm.undo_mark('Move'); m.dm.builder._take_snapshot(); m.dm.builder._move_by(Vector2(3, 0), 0.0, Vector2.ZERO); m.dm.undo_commit()" });
   await until(() => gm.see("m.dm.joins[0]['x'] == 29.0"), "Picking one part and moving it moves all");
-  const was = spot(g2);
   await until(() => { const t = here().find((q) => q.name !== "Goblin 1"); return t && Math.abs(spot(t)[0] - was[0] - 3) < 0.02; }, "... its creature too", 15);
   await gm.ask({ do: "m.dm.undo_step(false)" });
   await wait(1500);

@@ -1686,6 +1686,7 @@ const joins = new Joins.Joins({
   lootChanged,
   nextId: () => String(nextLootId++),
   moved: (name, list) => { for (const c of list) creatureJumped(stateNow(name), c.id, c); },
+  calm: (name) => { stateNow(name).calm = Date.now() + 3000; },
   removed: (ids) => removeEnemies(ids),
   positions: () => broadcastPositions(),
 });

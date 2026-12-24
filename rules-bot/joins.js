@@ -6,7 +6,7 @@
 //
 // on = what this needs from bot.js: tokens(scene name) and apply(changes) = the functions below, run in
 //   Foundry's page; lootOf(name), lootChanged(name), nextId(), moved(scene name, [{ id, x, z, y }]),
-//   removed(ids) (takes creatures away), positions() (tells everybody)
+//   calm(scene name) (creatures wait a moment before they go on by themselves), removed(ids) (takes creatures away), positions() (tells everybody)
 
 const num = (v) => typeof v === "number" && Number.isFinite(v);
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -68,6 +68,7 @@ class Joins {
     const old = new Map(was.map((j) => [j.id, j]));
     const here = new Set(now.map((j) => j.id));
     let changed = false;
+    this.on.calm(scene);
     for (const j of was) if (!here.has(j.id)) changed = (await this._remove(scene, j)) || changed;
     for (const j of now) {
       const o = old.get(j.id);
@@ -75,6 +76,7 @@ class Joins {
       else if (["x", "z", "t", "y"].some((k) => o[k] !== j[k])) changed = (await this._move(scene, o, j)) || changed;
     }
     if (changed) await this.on.positions();
+    this.on.calm(scene);
   }
 
   async _remove(scene, j) {

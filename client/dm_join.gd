@@ -44,7 +44,7 @@ func build(owner_dm, part: VBoxContainer) -> void:
 	dm = owner_dm
 	title = dm._label(part, "")
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	place_row = dm.builder._row(part, "Its middle, X and Z")
+	place_row = dm.builder._row(part, "Middle X, Z")
 	x_box = dm.builder._spin(place_row, -1000.0, 1000.0, 1.0, 0.0)
 	z_box = dm.builder._spin(place_row, -1000.0, 1000.0, 1.0, 0.0)
 	for b in [x_box, z_box]:
