@@ -1219,7 +1219,6 @@ async function enemySheet({ sceneId, id }) {
     armor: String(sys.armor || ""), attack: String(sys.attack || ""), morale: String(sys.morale ?? ""),
     held: (t.actor?.items.contents || []).filter((i) => i.system?.equipped).map((i) => i.name).join(", "),
     special: strip(sys.special), description: strip(sys.description),
-    moveSquares: Number(t.actor?.getFlag("foundry3d", "moveSquares")) || null,
   };
 }
 
@@ -1604,10 +1603,10 @@ async function changedActors() {
   if (!globalThis.f3dChanged) {
     const set = (globalThis.f3dChanged = new Set());
     const mark = (doc) => {
-      const actor = doc?.documentName === "Item" ? doc.parent : doc;
+      const actor = ["Item", "ActiveEffect"].includes(doc?.documentName) ? (doc.parent?.documentName === "Item" ? doc.parent.parent : doc.parent) : doc;
       if (actor?.documentName === "Actor") set.add(actor.isToken ? actor.token.id : actor.id);
     };
-    for (const hook of ["updateActor", "createItem", "updateItem", "deleteItem"]) Hooks.on(hook, mark);
+    for (const hook of ["updateActor", "createItem", "updateItem", "deleteItem", "createActiveEffect", "updateActiveEffect", "deleteActiveEffect"]) Hooks.on(hook, mark);
   }
   const list = [...globalThis.f3dChanged];
   globalThis.f3dChanged.clear();

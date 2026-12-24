@@ -1,0 +1,8 @@
+{
+  "move": 9,
+  "hands": 2,
+  "handsText": "1 per hand",
+  "attacks": { "creature": 1 },
+  "actions": { "character": null, "creature": null },
+  "byName": {}
+}

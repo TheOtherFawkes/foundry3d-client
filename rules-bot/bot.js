@@ -14,6 +14,7 @@ const Chat = require("./chat.js");
 const Journal = require("./journal.js");
 const Trade = require("./trade.js");
 const Clock = require("./clock.js");
+const Turns = require("./turns.js");
 const Looks = require("./looks.js");
 const Status = require("./status.js");
 const T = require("./triggers.js");
@@ -236,6 +237,8 @@ async function install() {
   await tab.evaluate(F.installRolls);
   await tab.evaluate(F.installAreas, Systems.METRES);
   await tab.evaluate(F.installCards);
+  await tab.evaluate(Turns.install, Systems.METRES);
+  turnRules = readTurnRules(await tab.evaluate(Turns.rulesKept, {}));
   await tab.evaluate(Journal.install);
   await tab.evaluate(Trade.install);
   await tab.evaluate(Clock.install);
@@ -3242,8 +3245,7 @@ async function handle(from, msg) {
         if (!s) throw new Error("Join first.");
         if (!mayAct(from)) throw new Error("Wait for your turn.");
         if (msg.area) {
-          const t = turnOf(from);
-          await startArea({ scene: s.scene, by: from, kind: "attack", itemId: String(msg.itemId || ""), msg, attacker: refOf(from, s), turnPlayer: t ? t.player || t.enemy : null });
+          await startArea({ scene: s.scene, by: from, kind: "attack", itemId: String(msg.itemId || ""), msg, attacker: refOf(from, s), turnPlayer: turnOneOf(from) });
           break;
         }
         if (s.enemy && msg.targetUserId) {
@@ -3256,11 +3258,10 @@ async function handle(from, msg) {
           break;
         }
         const target = await targetRef(s.scene, msg);
-        const turn = turnOf(from);
         await startAttack({
           scene: s.scene, by: from, itemId: String(msg.itemId || ""), light: msg.light, target,
           attacker: refOf(from, s),
-          turnPlayer: turn ? turn.player || turn.enemy : null,
+          turnPlayer: turnOneOf(from),
           face: await facing(s.scene, refOf(from, s), target),
         });
         break;
@@ -3283,14 +3284,14 @@ async function handle(from, msg) {
         const turn = turnIn(scene);
         const mine = turn && (attacker.userId ? turn.player?.userId === attacker.userId && turn.player : turn.enemy?.id === attacker.tokenId && turn.enemy);
         if (msg.area && ["attack", "use"].includes(kind)) {
-          await startArea({ scene, by: from, kind, itemId, msg, attacker, turnPlayer: kind === "attack" && mine && !mine.attacked ? mine : null });
+          await startArea({ scene, by: from, kind, itemId, msg, attacker, turnPlayer: mine || null, free: true });
           break;
         }
         const targets = await targetRefs(scene, msg.targets);
         if (kind === "test") {
           await withDice(F.rollAbility, { ...attacker, ability: itemId, light: null });
         } else if (kind === "use") {
-          await flows.begin({ kind, args: { itemId, sight: sights(msg), place: usePlace(scene, msg) }, scene, by: from, refs: { attacker, targets }, extra: { turnId: turn?.turnId || null } });
+          await startUse({ scene, by: from, itemId, msg, attacker, targets, turnPlayer: mine || null, free: true });
         } else if (kind === "attack") {
           const lights = Array.isArray(msg.light) ? msg.light : [];
           const notes = [];
@@ -3298,7 +3299,7 @@ async function handle(from, msg) {
             // The GM decides how often: a used up attack doesn't stop them.
             // One target out of reach doesn't stop the others.
             await startAttack({ scene, by: from, itemId, light: lights[i], attacker, target, face: await facing(scene, attacker, target),
-              turnPlayer: mine && !mine.attacked ? mine : null }).catch((e) => notes.push(`${target.name}: ${pageError(e)}`));
+              turnPlayer: mine || null, free: true }).catch((e) => notes.push(`${target.name}: ${pageError(e)}`));
           }
           if (notes.length) throw new Error(notes.join(" "));
         } else throw new Error("Unknown ability.");
@@ -3469,16 +3470,13 @@ async function handle(from, msg) {
         const a = msg.action && typeof msg.action === "object" ? msg.action : {};
         if (["power", "feat", "use"].includes(String(a.kind)) && gameSystem.can.includes("use")) {
           if (msg.area) {
-            await startArea({ scene: s.scene, by: from, kind: "use", itemId: String(a.itemId || ""), msg, attacker: refOf(from, s) });
+            await startArea({ scene: s.scene, by: from, kind: "use", itemId: String(a.itemId || ""), msg, attacker: refOf(from, s), turnPlayer: turnOneOf(from) });
             send({ to: from, type: "sheet-result", text: "" });
             break;
           }
           // A scroll, a feat or an item, on whoever they picked (or nobody).
-          await flows.begin({
-            kind: "use", args: { itemId: String(a.itemId || ""), sight: sights(msg), place: usePlace(s.scene, msg) }, scene: s.scene, by: from,
-            refs: { attacker: refOf(from, s), targets: await targetRefs(s.scene, msg.targets) },
-            extra: { turnId: turnIn(s.scene)?.turnId || null },
-          });
+          await startUse({ scene: s.scene, by: from, itemId: String(a.itemId || ""), msg, attacker: refOf(from, s), targets: await targetRefs(s.scene, msg.targets),
+            turnPlayer: turnOneOf(from) });
           send({ to: from, type: "sheet-result", text: "" });
           break;
         }
@@ -3512,6 +3510,32 @@ async function handle(from, msg) {
         requireDm(from);
         const scene = sceneOf(msg);
         await changeFighters(scene, await fightersOf(scene, msg.add), await fightersOf(scene, msg.remove, true));
+        break;
+      }
+      case "turn-rules-get": {
+        requireDm(from);
+        send(await turnRulesMessage(from, sceneOf(msg)));
+        break;
+      }
+      case "turn-rules-set": {
+        // The GM changes what characters or creatures have in a turn: everywhere, in this scene, or in this fight.
+        requireDm(from);
+        const scene = sceneOf(msg), key = String(msg.key || ""), value = String(msg.value ?? "").trim().slice(0, 40);
+        const where = msg.where === "fight" ? null : msg.where === "scene" ? scene : "*";
+        if (!["character", "creature"].includes(msg.kind) || !/^[\w-]{1,40}$/.test(key) || (where !== "*" && !scene)) break;
+        if (!Turns.readable(value)) {
+          send(await turnRulesMessage(from, scene)); // (the field shows what counts)
+          throw new Error(`"${value}" can't be read. Write a number, +2, -2, x2 or: no limit.`);
+        }
+        const fight = fights.get(scene);
+        if (!where && !fight) throw new Error("There is no fight in this scene any more.");
+        const all = where ? (turnRules[where] ??= {}) : (fight.rules ??= {});
+        const one = (all[msg.kind] ??= {});
+        if (value) one[key] = value;
+        else delete one[key];
+        if (where) await foundry(Turns.rulesKept, { set: JSON.stringify(turnRules) });
+        for (const turn of fights.values()) if (await readBudget(turn)) broadcastTurn(turn.scene);
+        for (const gm of dms.keys()) send(await turnRulesMessage(gm, scene));
         break;
       }
       case "initiative-mode": {
@@ -3573,8 +3597,9 @@ async function handle(from, msg) {
           pendingMoves.delete(from);
           pendingMoves.delete(uid);
           await foundry(F.moveToken, { scene: s.scene, sceneId: s.sceneId, tokenId: s.tokenId, x: p.start.x, z: p.start.z, y: p.start.y });
-          p.attacked = false;
+          p.used = [];
           p.moved = 0;
+          for (const g of p.given.splice(0)) await foundry(Turns.fade, { refs: [g.ref], ids: [g.id] }); // what they used on somebody's turns
           // Items picked up this turn go back on the floor (the restore took them away again).
           const back = new Set();
           for (const { l, scene } of p.lootTaken || []) {
@@ -4645,7 +4670,7 @@ async function handle(from, msg) {
 // ---------- Turn-based mode ----------
 // Started by the DM's hotkey (and, later, by triggers: call startTurnMode()).
 // Foundry's combat tracker keeps the order (the system's initiative roll).
-// On a player's turn they may move up to their allowance and attack once; the
+// On a player's turn they may move and act as far as their turn allows (turns.js); the
 // rest of the game is locked for them. "Reset turn" puts back their position,
 // their character (HP, items) and the HP of enemies changed during that turn.
 
@@ -4658,7 +4683,8 @@ const fights = new Map(); // scene name -> { scene, combatId, turnId, round, cur
 // asking: the open initiative rolls (flows).
 let lastTurnId = 0; // every turn of every fight gets its own number
 // spots: user id -> where they stood when they left a fight that waits
-// player: { userId, start: {x, z}, snap, enemyHp: {id: hp}, attacked, base, allowance }; base = without status effects
+// player: { userId, start: {x, z}, snap, enemyHp: {id: hp}, given, ... }, enemy: { id, ... }, both also with what they have
+// this turn (turns.js): { base, allowance, moved, counts, used }; base = squares without status effects
 let turnLock = Promise.resolve();
 function withTurnLock(fn) {
   const run = turnLock.then(fn);
@@ -4688,7 +4714,9 @@ function turnStateMessage(to, name) {
     order: orderList(turn),
     allowance: p ? p.allowance : turn.enemy ? turn.enemy.allowance : 0,
     used: Math.min((p || turn.enemy)?.moved || 0, (p || turn.enemy)?.allowance || 0), // squares walked so far
-    attacked: p ? p.attacked : turn.enemy ? turn.enemy.attacked : false,
+    // What they can do how often, as far as there is a limit: [{ id, name, n, left }].
+    counts: ((p || turn.enemy)?.counts || []).filter((c) => c.n !== null).map((c) => ({ id: c.id, name: c.name, n: c.n,
+      left: Math.max(0, c.n - (p || turn.enemy).used.reduce((sum, u) => sum + (Number(u.cost[c.id]) || 0), 0)) })),
   };
 }
 
@@ -4837,28 +4865,80 @@ async function readPositions(arg) {
   return r;
 }
 
-// Squares a character may move per turn: the actor's foundry3d.moveSquares flag
-// if set in Foundry, otherwise turnMoveSquares from config.json (default 6).
-async function moveAllowance(s) {
-  const flag = await foundry(
-    ({ actorId }) => Number(game.actors.get(actorId)?.getFlag("foundry3d", "moveSquares")),
-    { actorId: s.actorId }
-  ).catch(() => NaN);
-  if (Number.isFinite(flag) && flag > 0) return flag;
+// ---------- What everybody has in a turn (turns.js) ----------
+
+// What the GM set: { "*": rules for everybody, "<scene>": rules for that scene }, each { character: change,
+// creature: change }. Those of a single fight are on the fight (turn.rules).
+let turnRules = {};
+function readTurnRules(text) {
+  try { return JSON.parse(text) || {}; } catch { return {}; }
+}
+const NO_LIMIT = 1e6; // squares
+
+// Everything that changes a turn in this scene, the widest first.
+function turnLayers(name) {
   const c = Number(config.turnMoveSquares);
-  return Number.isFinite(c) && c > 0 ? c : 6;
+  const move = Number.isFinite(c) && c > 0 ? { move: c * Systems.METRES } : {};
+  return [{ character: move, creature: move }, turnRules["*"], turnRules[name], fights.get(name)?.rules].filter(Boolean);
 }
 
-// Squares an enemy may move per turn: its actor's foundry3d.moveSquares flag,
-// otherwise turnMoveSquares from config.json (default 6).
-async function enemyAllowance(tokenId) {
-  const flag = await foundry(
-    ({ sceneId, tokenId }) => Number(game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor?.getFlag("foundry3d", "moveSquares")),
-    { sceneId: syncSceneId, tokenId }
-  ).catch(() => NaN);
-  if (Number.isFinite(flag) && flag > 0) return flag;
-  const c = Number(config.turnMoveSquares);
-  return Number.isFinite(c) && c > 0 ? c : 6;
+// The turn that this user's character is in, if it is theirs now.
+const turnOneOf = (userId) => { const t = turnOf(userId); return t ? t.player || t.enemy : null; };
+const turnRef = (one) => (one.id ? enemyRef(one.id, "") : playerRef(one.userId));
+
+function setBudget(one, b) {
+  one.base = b.move === null ? NO_LIMIT : b.move / Systems.METRES;
+  one.counts = b.counts;
+}
+// Reads anew what whoever has the turn has (an item, an effect or the GM may have changed it).
+async function readBudget(turn) {
+  const one = turn.player || turn.enemy;
+  if (!one) return;
+  const was = JSON.stringify([one.base, one.counts]);
+  setBudget(one, await foundry(Turns.read, { ref: turnRef(one), layers: turnLayers(turn.scene) }));
+  return limitTurn(turn) || was !== JSON.stringify([one.base, one.counts]);
+}
+
+// Whoever has the turn does something ("attack" or "use"): it counts from now on, so a second click can't slip in.
+// Returns what gives it back (nothing was rolled), or throws if they can't any more. free: the GM does it, who
+// decides how often: then it only counts as long as something is left.
+async function pay(one, { scene, ref, what, itemId, free = false }) {
+  if (!one) return null;
+  const run = (one.paying || Promise.resolve()).then(async () => {
+    const used = one.used;
+    const { budget, cost } = await foundry(Turns.spend, { ref, what, itemId: itemId || "", used, layers: turnLayers(scene) });
+    setBudget(one, budget);
+    const entry = { what, itemId: itemId || "", cost };
+    used.push(entry);
+    return () => {
+      if (used.includes(entry)) used.splice(used.indexOf(entry), 1);
+      const turn = turnIn(scene);
+      if (turn && (turn.player === one || turn.enemy === one)) broadcastTurn(scene);
+    };
+  });
+  one.paying = run.catch(() => {});
+  return run.catch((e) => { if (free && !e.cut) return null; throw e; });
+}
+
+// Something worked that changes how its targets' turns are (an item with a change "when it is used").
+async function giveTurns(flow) {
+  const turn = turnIn(flow.scene);
+  if (!turn || flow.extra.gave || !flow.args?.itemId) return;
+  flow.extra.gave = true;
+  const inFight = (ref) => turn.order.some((o) => o.tokenId === (ref.tokenId || sessions.get(ref.userId)?.tokenId));
+  const to = (flow.refs.targets?.length ? flow.refs.targets : [flow.refs.attacker]).filter((r) => !r.gone && inFight(r));
+  const made = await foundry(Turns.give, { from: flow.refs.attacker, itemId: flow.args.itemId, to });
+  if (!made.length) return;
+  if (turn.player && turn.player.userId === flow.refs.attacker.userId) turn.player.given.push(...made);
+  await broadcastPositions();
+  await readBudget(turn);
+  broadcastTurn(turn.scene);
+}
+
+// For the GM's window (client/turn_rules.gd).
+async function turnRulesMessage(to, scene) {
+  return { to, type: "turn-rules", scene, usual: await foundry(Turns.usualWords), all: turnRules["*"] || {}, here: turnRules[scene] || {}, fight: fights.has(scene) ? fights.get(scene).rules || {} : null,
+    config: Number(config.turnMoveSquares) > 0 ? Number((Number(config.turnMoveSquares) * Systems.METRES).toFixed(2)) : null };
 }
 
 // ---------- Enemy orders (the DM's RTS controls) ----------
@@ -5109,10 +5189,6 @@ async function enemyAttack(sc, id, name, at, targetUserId, notes, rawLight, by) 
   const s = sessions.get(targetUserId);
   if (!s) { notes.push("That player has left."); return; }
   if (s.scene !== sc.name) { notes.push(s.character.name + " is in another scene."); return; }
-  if (turn && turn.enemy && turn.enemy.id === id && turn.enemy.attacked) {
-    notes.push(name + " already attacked this turn.");
-    return;
-  }
   await flushMoves(); // the player's latest steps
   const pos = await foundry(F.tokenPosition, { sceneId: s.sceneId, tokenId: s.tokenId });
   if (!pos) { notes.push("That player has left."); return; }
@@ -5123,7 +5199,7 @@ async function enemyAttack(sc, id, name, at, targetUserId, notes, rawLight, by) 
       face: [{ tokenId: id, rot: Math.round(Math.atan2(-(pos.x - at.x), -(pos.z - at.z)) * 100) / 100 }],
     });
   } catch (e) {
-    notes.push(name + " can't attack. " + pageError(e));
+    notes.push(name + " can't attack: " + pageError(e).replace(name + ": ", ""));
   }
 }
 
@@ -5192,20 +5268,14 @@ const flows = require("./flows.js")({
   onEnd: (flow, r) => {
     for (const ref of [flow.refs.attacker, flow.refs.target, ...(flow.refs.targets || [])]) if (ref) flowEnded.set(ref.key, Date.now());
     if (flow.extra.fight) return void initiativeDone(flow);
-    const t = flow.extra.turnPlayer;
-    if (r || flow.rolled || !t) return;
-    t.attacked = false;
-    broadcastTurn(flow.scene);
+    if (!r && !flow.rolled) flow.extra.unpay?.();
   },
 });
 
-// Somebody attacks somebody. turnPlayer: whose turn it is in turn-based mode (one attack each turn).
+// Somebody attacks somebody. turnPlayer: whose turn it is in turn-based mode (pay).
 // Returns once the first question is out (or the attack is over); throws if it can't be made.
-async function startAttack({ scene, by, attacker, target, itemId, light, face, turnPlayer }) {
-  if (turnPlayer) {
-    if (turnPlayer.attacked) throw new Error(attacker.name + " already attacked this turn.");
-    turnPlayer.attacked = true; // set first, so a second click can't slip in
-  }
+async function startAttack({ scene, by, attacker, target, itemId, light, face, turnPlayer, free }) {
+  const unpay = await pay(turnPlayer, { scene, ref: attacker, what: "attack", itemId, free });
   try {
     const vision = async (ref) => (ref.userId ? sessions.get(ref.userId)?.vision
       : foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: ref.tokenId }).catch(() => null));
@@ -5213,13 +5283,26 @@ async function startAttack({ scene, by, attacker, target, itemId, light, face, t
       kind: "attack", args: { itemId, sight: sightOf(light), place: { weather: weatherInfo(stateNow(scene)),
         attacker: { inside: yesNo(light?.in?.[0]) }, target: { inside: yesNo(light?.in?.[1]) } } }, refs: { attacker, target }, scene, by, face,
       light: lightInfo(light, await vision(attacker), await vision(target), stateNow(scene).lighting),
-      extra: { turnPlayer, turnId: turnIn(scene)?.turnId || null },
+      extra: { unpay, turnId: turnIn(scene)?.turnId || null },
     });
   } catch (e) {
-    if (turnPlayer) turnPlayer.attacked = false; // no roll was made: keep the attack
+    unpay?.(); // no roll was made: keep the attack
     throw e;
   }
-  if (turnPlayer) broadcastTurn(scene);
+  if (unpay) broadcastTurn(scene);
+}
+
+// Somebody uses a power, a feat or an item, on others or on nobody.
+async function startUse({ scene, by, itemId, msg, attacker, targets, turnPlayer, free }) {
+  const unpay = await pay(turnPlayer, { scene, ref: attacker, what: "use", itemId, free });
+  try {
+    await flows.begin({ kind: "use", args: { itemId, sight: sights(msg), place: usePlace(scene, msg) }, scene, by, refs: { attacker, targets },
+      extra: { unpay, turnId: turnIn(scene)?.turnId || null } });
+  } catch (e) {
+    unpay?.();
+    throw e;
+  }
+  if (unpay) broadcastTurn(scene);
 }
 
 // ---- Areas (client/area.gd draws and aims them) ----
@@ -5235,12 +5318,11 @@ function areaOf(raw) {
 
 // Somebody attacks, or uses something, on an area. Who is in it is worked out by the client that saw the scene
 // (msg.targets), as are the walls. The rules make one flow of it, and one for each in it after that.
-async function startArea({ scene, by, kind, attacker, itemId, msg, turnPlayer = null }) {
+async function startArea({ scene, by, kind, attacker, itemId, msg, turnPlayer = null, free }) {
   const area = areaOf(msg.area);
   if (!area) throw new Error("That area has no size.");
   if (!gameSystem.can.includes("area")) throw new Error("The rules for this game system know no areas.");
-  if (turnPlayer?.attacked) throw new Error(attacker.name + " already attacked this turn.");
-  if (turnPlayer) turnPlayer.attacked = true; // set first, so a second click can't slip in
+  const unpay = await pay(turnPlayer, { scene, ref: attacker, what: kind, itemId, free });
   try {
     const raws = Array.isArray(msg.light) ? msg.light : [];
     const targets = [], lights = [];
@@ -5257,16 +5339,16 @@ async function startArea({ scene, by, kind, attacker, itemId, msg, turnPlayer = 
     for (const [i, t] of targets.entries()) infos.push(lightInfo(lights[i], mine, await visionOf(t), stateNow(scene).lighting));
     await flows.begin({
       kind, args: { itemId, area: { ...area, ...sightOf(msg.area) }, sight: lights.map(sightOf), place: usePlace(scene, { ...msg, light: lights }) },
-      refs: { attacker, targets }, scene, by, areaLights: infos, extra: { turnPlayer, turnId: turnIn(scene)?.turnId || null },
+      refs: { attacker, targets }, scene, by, areaLights: infos, extra: { unpay, turnId: turnIn(scene)?.turnId || null },
       // Everybody sees where it went, once the rules have let it happen.
       begun: () => send({ to: "all", type: "area", scene, by: { userId: attacker.userId || "", id: attacker.enemy ? attacker.tokenId : "" }, area,
         at: [0, 1, 2].map((i) => Number(msg.area.at?.[i]) || 0), way: Number(msg.area.way) || 0, attack: kind === "attack" }),
     });
   } catch (e) {
-    if (turnPlayer) turnPlayer.attacked = false;
+    unpay?.();
     throw e;
   }
-  if (turnPlayer) broadcastTurn(scene);
+  if (unpay) broadcastTurn(scene);
 }
 
 // A hidden attack: everyone sees the blow and what it did, not what was rolled for it.
@@ -5303,6 +5385,7 @@ async function onFlowStep(flow, r) {
       list: list.map((c) => ({ ...side(c.ref), amount: c.amount, hp: c.hp, maxHp: c.maxHp, dead: c.dead })) });
     broadcastPositions();
   }
+  if (r.worked && flow.kind === "use") await giveTurns(flow).catch((e) => console.warn("Could not change a turn: " + pageError(e)));
   for (const uid of new Set([attacker, target, ...(flow.refs.targets || [])].map((ref) => ref?.userId).filter(Boolean))) await sendSheets(uid);
 }
 
@@ -5334,6 +5417,10 @@ async function sendStats(to, view, change = null, error = "") {
 async function refreshSheets() {
   const changed = new Set(await foundry(F.changedActors));
   if (!changed.size) return;
+  for (const turn of fights.values()) {
+    const id = turn.player ? sessions.get(turn.player.userId)?.actorId : turn.enemy?.id;
+    if (id && (turn.enemy || changed.has(id)) && await readBudget(turn).catch(() => false)) broadcastTurn(turn.scene);
+  }
   for (const [key, s] of sessions) {
     if (!changed.has(s.actorId)) continue;
     const art = await artOf(s.actorId);
@@ -5394,16 +5481,16 @@ async function beginTurn(turn) {
       for (const e of await shownEnemies(turn.scene)) enemyHp[e.id] = e.hp;
       turn.current = { kind: "player", userId, name: s.character.name };
       turn.enemy = null;
-      turn.player = { userId, start, snap, enemyHp, attacked: false, moved: 0, lootTaken: [], bodyTaken: [], traded: [], base: await moveAllowance(s) };
-      limitTurn(turn);
+      turn.player = { userId, start, snap, enemyHp, used: [], given: [], counts: [], moved: 0, base: 0, lootTaken: [], bodyTaken: [], traded: [] };
+      await readBudget(turn);
     } else {
       turn.player = null;
       const e = (await shownEnemies(turn.scene)).find((en) => en.id === st.current.tokenId);
       if (!e || e.dead) skip = true; // dead, removed, or a player who left
       else {
         turn.current = { kind: "enemy", id: e.id, name: e.name };
-        turn.enemy = { id: e.id, base: await enemyAllowance(e.id), moved: 0, attacked: false };
-        limitTurn(turn);
+        turn.enemy = { id: e.id, used: [], counts: [], moved: 0, base: 0 };
+        await readBudget(turn);
       }
     }
     if (!skip) {
@@ -5533,6 +5620,7 @@ async function changeFighters(name, add, remove) {
     await addFighters(turn, add);
     if (remove.length) {
       for (const id of remove) if (sessionByToken(id)[0]) turn.out.add(id);
+      await fadeTurns(remove, true);
       const r = await foundry(F.combatRemove, { combatId: turn.combatId, tokenIds: remove });
       await readOrder(turn);
       if (!r.left) {
@@ -5556,6 +5644,12 @@ async function changeFighters(name, add, remove) {
   });
 }
 
+// Changes of somebody's turns that were given for a number of turns: one of theirs is over, or (all) the fight is.
+async function fadeTurns(tokenIds, all = false) {
+  const refs = tokenIds.filter(Boolean).map((id) => { const [userId] = sessionByToken(id); return userId ? playerRef(userId) : enemyRef(id, ""); });
+  if (refs.length) await foundry(Turns.fade, { refs, all }).catch((e) => console.warn("Could not end a change of a turn: " + e.message));
+}
+
 // After a failure mid-turn-change, end the mode cleanly instead of hanging. If only the connection
 // failed, the fight waits and goes on once it is back.
 async function abortTurnMode(turn, e) {
@@ -5571,6 +5665,7 @@ async function abortTurnMode(turn, e) {
 async function endFight(turn) {
   fights.delete(turn.scene);
   for (const f of [...turn.asking]) flows.cancel(f.id);
+  await fadeTurns(turn.order.map((o) => o.tokenId), true);
   await foundry(F.combatEnd, { combatId: turn.combatId }).catch((e) => console.warn("Could not end the combat: " + e.message));
   broadcastTurn(turn.scene);
 }
@@ -5646,6 +5741,7 @@ async function nextTurn(name, userId, enemyId) {
     // Nobody may act while the turn changes. The player whose turn ends still
     // gets their last movement (already on its way) stored for a moment.
     if (turn.player) moveGrace = { userId: turn.player.userId, until: Date.now() + 1500 };
+    await fadeTurns([turn.player || turn.enemy].filter(Boolean).map((one) => (one.id ? one.id : sessions.get(one.userId)?.tokenId)));
     holdTurn(turn);
     turn.cut = false;
     await stepTurn(turn).catch((e) => abortTurnMode(turn, e));
