@@ -255,7 +255,7 @@ function trades(d) {
   const open = new Map(); // id -> { id, sides, gives, ok, v, seq, asked }
   let last = 0;
   const of = (user) => [...open.values()].find((t) => t.sides.some((s) => s.user === user));
-  const isStill = (s, t) => s.gm ? d.idle(s) && (t.asked ? d.gms().length > 0 : d.gms().includes(s.user)) : !s.user || d.side(s.user)?.tag === s.tag && d.side(s.user).scene === s.scene;
+  const isStill = (s, t) => s.gm ? d.idle(s) && (t.asked ? d.gms().length > 0 : d.gms().includes(s.user)) : !s.user ? d.idle(s) : d.side(s.user)?.tag === s.tag && d.side(s.user).scene === s.scene;
 
   function end(t, texts) {
     if (!open.delete(t.id)) return;
@@ -316,6 +316,11 @@ function trades(d) {
     });
   }
 
+  // The question once more, for GMs who didn't have it: to one of them, or to all.
+  function again(t, to = "") {
+    if (t.sides[1].gm) for (const g of to ? [to] : d.gms()) d.send({ ...t.prompt, to: g });
+  }
+
   async function ask(user, who) {
     const me = d.side(user);
     if (!me) throw new Error("Join first.");
@@ -327,7 +332,7 @@ function trades(d) {
     // They have asked us already.
     if (theirs?.asked && theirs.sides[0].tag === other.tag && theirs.sides[1].user === user) return answer(user, theirs.id, "yes");
     const mine = of(user);
-    if (mine && mine === theirs) return; // asked already
+    if (mine && mine === theirs) return void (mine.asked && again(mine)); // asked already
     if (theirs) throw new Error(`${other.name} is trading already.`);
     if (mine?.moving) return;
     if (mine) cancel(user);
@@ -348,7 +353,9 @@ function trades(d) {
     if (gone(t)) return;
     if (choice !== "yes") return end(t, [`${other.name} doesn't want to trade now.`, ""]);
     if (other.gm) {
-      if (of(user)) { // one at a time: the question stays
+      const own = of(user);
+      if (own?.asked) cancel(user); // their own question, which nobody has answered
+      else if (own) { // one at a time: the question stays
         d.send({ to: user, type: "error", message: "Finish the trade you have open first." });
         return d.send({ ...t.prompt, to: user });
       }
@@ -368,6 +375,7 @@ function trades(d) {
 
   const mine = (user, id) => {
     const t = open.get(id);
+    if (!t) d.send({ to: user, type: "trade-closed", id: Number(id) || 0, text: "" }); // it ended while they were away
     const i = t && !t.asked ? t.sides.findIndex((s) => s.user === user) : -1;
     return i < 0 || t.moving || gone(t) ? [null, -1] : [t, i];
   };
@@ -427,6 +435,8 @@ function trades(d) {
   }
 
   return {
+    // A GM came (back): the questions that wait for one.
+    gmHere: (user) => { for (const t of open.values()) if (t.asked) again(t, user); },
     ask, answer, cancel, offer, agree, has: (id) => open.has(id),
     // Once a second: whoever left, or plays somebody else now, trades no more.
     check: () => { for (const t of [...open.values()]) if (!t.moving) gone(t); },

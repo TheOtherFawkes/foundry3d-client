@@ -2770,6 +2770,7 @@ async function handle(from, msg) {
           tellMaking(from);
           flows.forget(from);
           flows.refresh();
+          trades.gmHere(from);
           await sendEyes(from).catch((e) => console.warn("Could not read the eye heights: " + e.message));
           break;
         }

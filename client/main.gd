@@ -1084,6 +1084,7 @@ func _back_in(msg: Dictionary) -> void:
 	_start_over()
 	roll_prompt.forget(true)
 	if is_dm:
+		trade_window.close()
 		if possessing:
 			_end_possession("")
 			dm.show_note("The connection was lost: you are back in the GM view.")
@@ -1427,7 +1428,7 @@ func _send(data: Dictionary) -> void:
 		return  # nobody hears us
 	if str(data.get("type", "")) in ["door-use", "move", "use", "loot-take"]:
 		data["scene"] = _scene_here()
-	if joined and _playing() and str(data.get("type", "")) in FOR_BODY:
+	if joined and _playing() and str(data.get("type", "")) in FOR_BODY and not (str(data["type"]) in ["trade-offer", "trade-agree"] and trade_window.trade.has("as")):
 		data["as"] = possess_id if possessing else ""
 	data["to"] = "bot"
 	data["from"] = link.user_id

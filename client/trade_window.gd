@@ -81,7 +81,8 @@ func forget() -> void:
 
 func on_message(msg: Dictionary) -> void:
 	if str(msg.get("type", "")) == "trade-closed":
-		forget()
+		if int(msg.get("id", id)) == id:
+			forget()
 		return
 	if int(msg.get("id", 0)) != id:
 		forget()

@@ -306,6 +306,8 @@ Actor.prototype.update = async function (c) { await write(); return plainUpdate.
   await until(() => mike2.see("'want to trade' in m.roll_label.text"), "the GM's no is told");
   await mike2.ask({ do: "m._use_nearby()" });
   await until(() => gm.see("m.roll_prompt.panel.visible"), "asked again");
+  await gm.ask({ do: "m.roll_prompt.forget(true); m._send({'type': 'join'})" }); // as after a lost connection
+  await until(() => gm.see("m.roll_prompt.panel.visible"), "a GM who comes back gets the question again");
   await reply(gm, 0);
   await until(async () => (await open(mike2)) && (await open(gm)), "a yes opens the window on both screens");
   check(await gm.see("m.trade_window.our_title.text == 'Vark gives' and m.trade_window.title.text.begins_with('Trade: Vark with Gret')"), "the GM reads who it is for");
