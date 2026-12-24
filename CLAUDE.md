@@ -900,6 +900,18 @@ Build order (set 2026-12-12; one step per build):
 - Also fixed: Light and Sound set on a plain wall did nothing until something else was changed.
 - Check: `godot --headless --path client res://tests/sight_check.tscn`.
 
+### World clock (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "Runs on Foundry's own world time, so other modules see it. The GM can set it, pause it, choose its speed, or let it follow real time. Sky and overall light change smoothly between day and night, along curves the GM can edit. Off by default and switched on per scene."
+- `rules-bot/clock.js`: the time is Foundry's `game.time`, always written with `advance` (never `set`), so what others add is kept: once a minute of the world, at most once a second, and at once when the GM changes it. How it runs and the curves = flag `foundry3d.clock` of the bot's Foundry user.
+- A scene follows it with `sky.c: 1` (World > Time of day); missing = as before. `sky.h` = a fixed hour, never both. Rules (who is seen in the dark) still go by the scene's Lighting, not by the clock.
+- Client: `view.clock` (`world_clock.gd`) carries the time on between messages and glides 1.5 s when it is set; `scene_sky.gd _process` makes the sky anew only when a difference shows (0.4 ms). Its usual curves look like the fixed hours.
+- GM: `dm_clock.gd` in World (always in Play mode, in Scene mode when the scene follows it), curves in `day_curve.gd`.
+- Triggers: `WHEN time 18:30` (every scene players are in, whether its sky follows or not; also when the GM moves the time forward past it, once however far; never backwards), `IF time 18:00 TO 6:00`.
+- Nothing here stops it in fights or while Foundry is paused. Another module that also makes time go by itself adds to it: use one of them.
+- Messages: `clock {t, hours, mins, secs, run, speed, sky, light}` to all on changes and to whoever joins; GM `clock-set {run, speed, sec | add, sky, light}` (null = the usual curve).
+- Checks: `node tools/check_clock.js`, `tests/clock_check.tscn`.
+
 ### Gizmo for everything, build grid, storeys that meet (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - **Gizmo:** on whatever Select picks. Objects, lights, sounds and stickers as before; the rest shares one stand-in (`dm_gizmo.gd`, "built"), written back through `dm_builder.gd _move_by`, which always starts from the snapshot (`_take_snapshot`). Doors and windows only slide along their wall; effects, floor squares and roofs move by whole squares and never overwrite one that doesn't move; what is built turns by 90°. Doors, windows and wall pieces go with their wall on its own level. A new thing Select can pick needs its lines in `_take_snapshot`, `_move_by` and `dm_gizmo.gd _allow`.

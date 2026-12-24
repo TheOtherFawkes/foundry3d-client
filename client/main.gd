@@ -1566,6 +1566,10 @@ func _on_module_message(msg: Dictionary) -> void:
 			_answer_route(msg)
 		"place-get":
 			_answer_place(msg)
+		"clock":
+			view.clock.take(msg)
+			if is_dm:
+				dm.builder.clock_ui.sync()
 		"weather":
 			view.set_weather_over(msg.get("weather"), maxf(0.0, float(msg.get("fade", 0.0))))
 			if is_dm:

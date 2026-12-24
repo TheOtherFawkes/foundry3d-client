@@ -186,7 +186,7 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 
 ## Sky, draw distance and horizon
 
-- **World window, Scene mode:** Sky (ten skies, your own pictures, or Dark for indoors), "Follow the time of day" with the hour, Draw distance, and what stands on the horizon: Trees, Hills, Mountains, Clouds and their height.
+- **World window, Scene mode:** Sky (ten skies, your own pictures, or Dark for indoors), Time of day (None = the sky's own light, a fixed hour, or the world clock), Draw distance, and what stands on the horizon: Trees, Hills, Mountains, Clouds and their height.
 - **Draw distance** is for players: things begin to fade a little before the middle and are gone at that many metres. The GM's view never fades. Any number can be typed.
 - **The horizon** is pictures far away. They shift a little as one walks and can't be reached. They don't show with the Dark sky.
 - **One object from far away** (a tower, a volcano): pick it and tick Always visible in Selection. "Fog on it (%)" then gives it a fixed amount of fog, the same from near and far: 0 = none, 100 = only its outline. Several picked objects can be set at once.
@@ -214,6 +214,8 @@ A scene the party walks through by itself while the players talk: an endless roa
 - **World window, Play mode:** changes the weather live for everyone in the scene. It stays until it is changed or the scene is shown again; "Back to the scene's own" ends it sooner.
 - It stays dry under a room's roof, roof squares, upper floors and objects such as trees and tables; through doors, windows and openings it is seen falling outside. A room without a roof is open to the sky: rain falling in a house or cave means its roof is off.
 - Rain is heard on the Ambience volume, dull and softer indoors, clearer near an open door or window. Snow makes no sound.
+- **World clock:** Foundry's own world time, one for the whole world. World window: type a time and press Enter, step it with the buttons (+ 8 h = a night's rest), and choose Paused, Running (with a speed: 60 = an hour in a minute) or Real time. Scenes only change with it when their Time of day says World clock. "Day and night curves..." says how sky and light change over the day. It also shows in Foundry and its modules; don't let a second module run the time as well.
+- **Time in triggers:** `WHEN time 18:30` needs no painted squares and also goes off when you move the time forward past it; `IF time 18:00 TO 6:00`.
 - **Triggers:** `WEATHER RAIN STRENGTH 150 WIND 6 FADE 10`, `WEATHER SNOW`, `WEATHER CLEAR`, `WEATHER SCENE`; `IF weather rain`, `IF outside`, `IF inside`. **Macros** can read it: `IF outside AND weather rain`, `{weather}`, `{place}`.
 - Weather has no effect on the rules by itself; a game system's rules module can give it one.
 - The GM sees no rain: check the Weather switch on the bottom line. Too slow: Settings > graphics quality; Low draws fewer drops and lamps don't light them.

@@ -72,7 +72,7 @@ All keys are optional. A minimal walkable room:
 | `floors` / `walls` | `[[x, z, i]]` / `[[x, z, "x"/"z", i]]` | old one-square grid floors and walls. Prefer rooms; loaded floor squares become `grounds`. |
 | `props` | `[[kind, x, z, facing, size, i, group, seed, y, "Name"]]` | objects (list below). size 0.25-4. i = texture or -1. Name (optional) lets scripts MOVE/PATROL it and lights/sounds follow it. Optional after the name: blocks (0/1, -1 = the kind's own), height above its floor, tilt x, tilt z, id, parent id, mount side, height stretch (1 = none), always visible (1 = neither draw distance nor fog hides it), fog on it instead (0-1, the same from near and far; missing = 0). |
 | `effects` | `[[x, z, kind, facing]]` | `fire`, `smoke`, `waterfall`, `sparkles` on a square. |
-| `sky` | `{"k": "dark"/"day"/"dusk"/"night"/"overcast", "h": hour}` or `{"k": "image", "t": "file:skies/Sunset.jpg"}` | the sky and the light it gives. Pictures: Clear day, Day with clouds, Sunrise, Sunset, Dusk, Overcast, Stormy, Misty morning, Moonlit night, Starry night, or an own one (`file:<name>`, best twice as wide as high). dark = none, for indoors. Optional `h` (0-24): sun, sky and light follow that time of day (not for "dark"). |
+| `sky` | `{"k": "dark"/"day"/"dusk"/"night"/"overcast", "h": hour}` or `{"k": "image", "t": "file:skies/Sunset.jpg"}` | the sky and the light it gives. Pictures: Clear day, Day with clouds, Sunrise, Sunset, Dusk, Overcast, Stormy, Misty morning, Moonlit night, Starry night, or an own one (`file:<name>`, best twice as wide as high). dark = none, for indoors. Optional `h` (0-24): sun, sky and light follow that time of day (not for "dark"). `"c": 1` instead: they follow the world clock (Foundry's world time), from day over dusk to night and back. |
 | `travel` | `{"on": 0/1, "path": i, "w": width, "v": squares a second, "spread": m, "dens": objects per 100 m2, "reach": m, "seed": n, "clutter": [["id", weight, [["kind", weight], ...]], ...]}` | an endless road along x = 0 towards -z, which the party walks along when the GM presses Set off. path = texture index; the shoulder is `base`. `id` = a clutter list's id or `kind:<kind>`; the kinds beside it are what is really placed |
 | `distance` | `{"on": 0/1, "d": metres, "trees": 0/1, "hills": 0/1, "mountains": 0/1, "clouds": 0/1, "size": percent}` | how far players see before things fade out (missing = 150; the GM's view never fades), and which pictures stand on the horizon and how tall. Not shown with a dark sky. Write it whenever you choose the sky: without it a scene with open land that says "dark" is taken for an older one and gets the open sky. |
 | `fog` | `{"on": 0/1, "c": "rrggbb", "dd": distance fog density, "st": metres, "md": mist density, "h": mist height, "sp": drift speed, "dir": degrees, "in": 0/1, "out": 0/1, "lo": metres, "hi": metres}` | distance fog, which starts `st` metres from the player (missing = 30, 0 = right at them), and drifting mist above the floors, in rooms and outside them, on the storeys from `lo` to `hi` (missing = all) |
@@ -157,9 +157,10 @@ Generated scenes are evenly lit; add lights by hand-writing a scene if needed.
 none). One statement per line, keywords in any case, `#` comment:
 
 - `WHEN player|enemy|anyone|"Name" ENTERS|LEAVES|USES` (USES = player presses E
-  in the zone), or `WHEN scene STARTS` (runs when the GM shows the scene).
+  in the zone), or `WHEN scene STARTS` (runs when the GM shows the scene), or `WHEN time 18:30`
+  (when the world clock gets there; no squares needed).
 - `ONCE` / `ONCE EACH` - fire once / once per character.
-- `IF cond` ... `ELSE` ... `END`; conditions: passed, failed, turn-based, inside, outside, weather rain|snow|clear,
+- `IF cond` ... `ELSE` ... `END`; conditions: passed, failed, turn-based, inside, outside, weather rain|snow|clear, time 18:00 TO 6:00,
   player, enemy, `chance 30`, `named "Name"`, `open "Door"`, `locked "Door"`,
   `NOT ...`.
 - `WEATHER RAIN|SNOW|CLEAR [STRENGTH percent] [WIND m/s] [DIRECTION degrees] [FADE s]` for everyone in the scene,

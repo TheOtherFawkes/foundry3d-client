@@ -73,6 +73,7 @@ there. "Target" notes below say where a job moves a part.
 - `client/roll_log.gd`: the dice log and the chat: keeps every roll and line this user may see, draws one (`row`, `Die`), is the player's window (T), and the list (`View`) in it and in the GM's windows.
 - `client/handouts.gd`: what the GM has shown: the player's window (N) and the page itself, for the GM too. `client/dm_handouts.gd`: the GM's Handouts window (the list, Show, Take back, New). The bot's side is `rules-bot/journal.js`. `node tools/check_handouts.js` checks all of it.
 - `client/splash.gd`: the picture behind the log-in screens; `client/dm_splash.gd`: the GM's File > Log-in picture.... Which one it is, is kept by `rules-bot/foundry.js splash`. `node tools/check_splash.js` checks all of it.
+- `rules-bot/clock.js`: the world clock (Foundry's world time); `client/world_clock.gd` = the same on every computer, `client/dm_clock.gd` = its controls in World, `client/day_curve.gd` = a curve over the day, dragged with the mouse. `node tools/check_clock.js`.
 - `client/trade_window.gd`: two characters trade (E at another player's character), made of the parts of `loot_window.gd`. The bot's side, and what moves the things in Foundry, is `rules-bot/trade.js`. `node tools/check_trade.js` checks it, also with Foundry failing at every step.
 - `client/chat.gd`: what is in the player's window (T) and the GM's Chat and dice window: the log, the line to write in, dice, roll tables. The bot's side is `rules-bot/chat.js`. `node tools/check_chat.js` checks all of it.
 - `client/death_scene.gd`: the player's own screen while their character is down: the view from above, the reaper, the black YOU DIED screen and its buttons. `client/reaper_model.gd` builds the reaper.
@@ -92,7 +93,7 @@ there. "Target" notes below say where a job moves a part.
 - `client/scene_sky.gd`: the sky, the players' draw distance and the landscape on the horizon.
 - `client/dm_builder.gd`: the structure tools and their settings, what Selection
   shows for several picked walls or wall sections and the one-side paint buttons, the World window
-  (sky, time of day, draw distance and horizon, weather, fog), and the Select tool's selection set (copy, paste,
+  (sky, time of day with the world clock of `client/dm_clock.gd`, draw distance and horizon, weather, fog), and the Select tool's selection set (copy, paste,
   duplicate, turn, group).
 - `client/wall_controls.gd`: wall type, its own settings and the height: once for
   new walls (Tool settings), once for several picked walls (Selection).

@@ -34,6 +34,8 @@ Combat | Button | Out | Play, tool Select; Play, tool Creature; Play, tool Item;
 Combat | Button | Start turn-based (T) | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
 Combat | Button | Undo the attack | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
 Combat | CheckBox | Players see new rolls | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
+Day and night | Button | Usual light | World > Day and night curves...
+Day and night | Button | Usual sky | World > Day and night curves...
 Generator | Button | Delete | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; World with lighting
 Generator | Button | Edit... | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; World with lighting
 Generator | Button | Floor texture of the rooms and hallways. | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; World with lighting
@@ -338,10 +340,16 @@ Top bar | MenuButton | Edit | (often)
 Top bar | MenuButton | File | (often)
 Top bar | MenuButton | Help | (often)
 Top bar | MenuButton | View | (often)
+World | Button | + 1 h | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
+World | Button | + 10 min | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
+World | Button | + 8 h | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
+World | Button | - 1 h | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
+World | Button | - 10 min | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
 World | Button | Another layout | World of a travel scene
 World | Button | Back to the scene's own | Play, World with other weather; Play, World with triggers
 World | Button | Clean up... | Play, window World; Play, World with other weather; Play, World with triggers
 World | Button | Clutter | World of a travel scene
+World | Button | Day and night curves... | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
 World | Button | Ground | (often)
 World | Button | Hide all names | Play, window World; Play, World with other weather; Play, World with triggers
 World | Button | Path | World of a travel scene
@@ -350,18 +358,21 @@ World | Button | Reset this trigger | Play, World with triggers
 World | Button | Shoulder | World of a travel scene
 World | Button | Show all names | Play, window World; Play, World with other weather; Play, World with triggers
 World | Button | Travel clutter: one more clutter list, or the object that is | World of a travel scene
-World | CheckBox | Clouds | World with a sky; World with rain; World of a travel scene
+World | CheckBox | Clouds | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
 World | CheckBox | Fog in this scene | (often)
-World | CheckBox | Follow the time of day | (often)
 World | CheckBox | Gravestones | Play, window World; Play, World with other weather; Play, World with triggers
-World | CheckBox | Hills | World with a sky; World with rain; World of a travel scene
+World | CheckBox | Hills | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
 World | CheckBox | Lighting on | (often)
-World | CheckBox | Mountains | World with a sky; World with rain; World of a travel scene
+World | CheckBox | Mountains | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
 World | CheckBox | On | (often)
 World | CheckBox | Travel scene | (often)
-World | CheckBox | Trees | World with a sky; World with rain; World of a travel scene
-World | HSlider | Base light | World with lighting; Chat and dice with roll tables; Handouts, for some players; World with a sky; World with rain; World of a travel scene
+World | CheckBox | Trees | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
+World | HSlider | Base light | World with lighting; Chat and dice with roll tables; Handouts, for some players; World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
+World | HSlider | Hour | World with a fixed hour
+World | LineEdit | World clock | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
+World | OptionButton | Paused: the time stands still until you change it. | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
 World | OptionButton | Sky | (often)
+World | OptionButton | Time of day | (often)
 World | OptionButton | Triggers | Play, World with triggers
 World | OptionButton | Weather | (often)
 World | SpinBox | Clutter per 10 x 10 m | World of a travel scene
@@ -369,8 +380,9 @@ World | SpinBox | Clutter reaches (m) | World of a travel scene
 World | SpinBox | Group spread (m) | World of a travel scene
 World | SpinBox | How far the players see, in metres. Things begin to fade a l | (often)
 World | SpinBox | Path width (m) | World of a travel scene
+World | SpinBox | Speed (x real time) | World with the world clock; Play, World with other weather; Play, World with triggers
 World | SpinBox | Strength (%) | World with rain; World of a travel scene; Play, World with other weather; Play, World with triggers
-World | SpinBox | Their height (%) | World with a sky; World with rain; World of a travel scene
+World | SpinBox | Their height (%) | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
 World | SpinBox | Walking speed (m/s) | World of a travel scene
 World | SpinBox | Wind (m/s) | World with rain; World of a travel scene; Play, World with other weather; Play, World with triggers
 World | SpinBox | Wind direction (°) | World with rain; World of a travel scene; Play, World with other weather; Play, World with triggers

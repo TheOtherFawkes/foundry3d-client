@@ -13,6 +13,7 @@ const CleanUp = require("./cleanup.js");
 const Chat = require("./chat.js");
 const Journal = require("./journal.js");
 const Trade = require("./trade.js");
+const Clock = require("./clock.js");
 const Looks = require("./looks.js");
 const T = require("./triggers.js");
 const Behave = require("./behave.js");
@@ -74,6 +75,7 @@ async function startFoundry() {
   await page.exposeFunction("__f3dIncoming", (data) => onMessage(data));
   await page.exposeFunction("__f3dRoll", (entry) => onRoll(entry));
   await page.exposeFunction("__f3dJournal", () => tellHandouts().catch((e) => console.warn("Could not read the journal: " + e.message)));
+  await page.exposeFunction("__f3dClock", (r) => clock.heard(r));
   await page.exposeFunction("__f3dUser", (userId, connected) => onUserConnection(userId, connected));
 
   const base = config.foundryUrl.replace(/\/+$/, "");
@@ -173,6 +175,7 @@ async function startFoundry() {
   await page.evaluate(F.installCards);
   await page.evaluate(Journal.install);
   await page.evaluate(Trade.install);
+  await page.evaluate(Clock.install);
   hideRolls = await page.evaluate(F.rollsHidden, {});
   rollLog.clear();
   for (const e of await page.evaluate(F.rollHistory, { count: ROLLS_ON_JOIN })) {
@@ -351,6 +354,22 @@ const music = new Music({
   onChange: (changed, gone) => { for (const id of dms.keys()) send({ to: id, type: "music-changed", list: changed, gone, fade: music.usual, combat: music.combat, lists: music.lists }); },
   onMix: (fades) => send(mixMessage("all", fades)),
 });
+
+// The world clock (clock.js): Foundry's world time.
+const clock = new Clock.Clock({
+  page: (what, arg) => foundry(({ what, arg }) => globalThis.f3dClock[what](arg), { what, arg }),
+  onChange: () => send(clock.message("all")),
+  onPass: (from, to) => {
+    for (const sc of states.values()) {
+      if (!isLive(sc.name)) continue;
+      for (const t of sc.logic.triggers) {
+        if (t.program.on !== "time" || !clock.passed(t.program.at, from, to)) continue;
+        fireTrigger(sc, t, "scene", { kind: "scene", name: "the clock" }, 0, 0).catch((e) => console.error(`Trigger '${t.name}' failed: ${e.message}`));
+      }
+    }
+  },
+});
+setInterval(() => clock.tick(), 1000);
 
 // "Stop all": besides the playlists, the sounds placed in scenes and the rain are silent on every
 // screen too, until the GM has them back or a scene is shown. cut = also what triggers play now.
@@ -1188,6 +1207,8 @@ function cleanScene(scene) {
     : { k: SKIES.includes(skyIn.k) ? skyIn.k : "dark" };
   // Time of day (hour 0-24); missing = the sky's own fixed light.
   if (num(skyIn.h) && skyIn.h >= 0 && skyIn.h <= 24) sky.h = Math.round(skyIn.h * 4) / 4;
+  // The sky and the light follow the world clock (clock.js).
+  if (skyIn.c) { sky.c = 1; delete sky.h; }
   // The players' draw distance and what stands on the horizon (client scene_sky.gd DEFAULTS).
   // Missing (older scenes) stays missing: the clients then choose the sky.
   const distIn = scene.distance && typeof scene.distance === "object" ? scene.distance : null;
@@ -2288,6 +2309,7 @@ function greet(from) {
 // What a player gets once they are in: music, the dice log, their characters, and on with the last one.
 async function settle(from) {
   send(mixMessage(from));
+  if (clock.ready) send(clock.message(from));
   if (hushed) send({ to: from, type: "hush", on: true });
   sendRollLog(from);
   partySent.delete(from);
@@ -2501,6 +2523,7 @@ async function handle(from, msg) {
           send({ to: from, type: "looks", list: [...sessions].map(([userId, s]) => lookOf(userId, s)) });
           send({ to: from, type: "turn-state", active: false });
           send(mixMessage(from));
+          if (clock.ready) send(clock.message(from));
           send({ to: from, type: "hush", on: hushed });
           sendRollLog(from);
           tellMaking(from);
@@ -2757,6 +2780,13 @@ async function handle(from, msg) {
         const name = sceneOf(msg);
         if (!name) throw new Error("Open or show a scene first.");
         setWeather(await stateOf(name), msg.weather && typeof msg.weather === "object" ? cleanWeather(msg.weather) : null, Number(msg.fade) || 0);
+        break;
+      }
+      case "clock-set": {
+        // The GM sets the world clock, stops it, or says how it runs (clock.js).
+        requireDm(from);
+        if (!clock.ready) throw new Error("Foundry's world time could not be read.");
+        await clock.set(msg);
         break;
       }
       case "travel-set": {
@@ -5435,6 +5465,7 @@ async function checkCondition(c, ctx) {
     case "open": r = doorsNamed(ctx.sc, c.door).some(({ key }) => ctx.sc.doorOpen.has(key)); break;
     case "locked": r = doorsNamed(ctx.sc, c.door).some(({ d }) => d.lock); break;
     case "weather": r = weatherInfo(ctx.sc).kind === c.weather; break;
+    case "time": r = clock.between(c.from, c.to); break;
     case "near": {
       r = behave.check(ctx.sc, c, ctx.key, ctx.that);
       if (r === null) return false; // nobody to measure: neither within nor beyond
@@ -6096,6 +6127,7 @@ let worldName = "";
     }
     // A trade that was cut off when the bot was stopped: everybody has their things back.
     await foundry(Trade.run, { what: "repair" }).catch((e) => console.warn("Could not put a trade back: " + e.message));
+    await clock.start().catch((e) => console.warn("Could not read Foundry's world time: " + e.message));
     await foundry(F.charDrop, {}).catch((e) => console.warn("Could not delete old rolled characters: " + e.message));
     await restorePlayers().catch((e) => console.warn("Could not bring back the disconnected characters: " + e.message));
     // Only now can players join (the game waits for this line before the GM logs in).

@@ -350,7 +350,7 @@ Priority. P3.
 
 1.13 Sky and time
 
-Current. The World panel has Sky (Dark, Open sky, Dusk, Night, Overcast or a picture), "Follow the time of day" and Hour (dm_builder.gd:389-406).
+Current. The World panel has Sky (Dark, Open sky, Dusk, Night, Overcast or a picture), Time of day (None, Fixed hour, World clock) and Hour (dm_builder.gd:389-406).
 
 Convention. Foundry's scene configuration has separate Lighting and Ambience sections.
 

@@ -51,7 +51,7 @@ The GM has two modes, switched at the top left or with Tab. **Scene** is the map
 - **Tool settings:** the settings of the tool in use, and nothing else.
 - **Library:** what the tools place. In Scene mode textures and objects with your tags; picking one switches to its tool. In Play mode creatures and items.
 - **Selection:** whatever you picked with **Select**: its settings and what you can do with it.
-- **Other windows:** World (sky, time of day, how far players see, the landscape on the horizon, lighting, weather, fog; in Play mode the weather everybody has now), Generator, Music, Combat (Play mode), Keys.
+- **Other windows:** World (sky, time of day, how far players see, the landscape on the horizon, lighting, weather, fog; in Play mode the world clock and the weather everybody has now), Generator, Music, Combat (Play mode), Keys.
 - **Up to four windows at the sides, and you pick all four:** the arrow in a window's title changes what it shows, the x closes it. If all four are full, the next one floats; drag it by its title. Nothing you click ever replaces a window.
 - **Bottom line:** messages on the left; on the right what only changes your own view: level, Hide above, Roofs, Weather, Icons, Players' light, Click through walls.
 
@@ -152,6 +152,7 @@ In Play mode the **Library** lists creatures (the game's own kinds, your Foundry
 - Press **Save**. Triggers work once the scene is shown to players. Players don't see zones or scripts.
 - **Reset:** the list says which triggers have gone off. **Reset this trigger** lets that one go off again (what it did stays). **Reset all triggers** puts the scene back to how it was when you first showed it: every trigger can go off again; doors, stickers, objects, weather and music that scripts changed go back; creatures they spawned are removed and those they moved return; a fight that a trigger started ends (it asks first); `WHEN scene STARTS` runs again. Players keep their place, hit points and items, and creatures and items you placed stay. Both buttons are in the Trigger zone tool's settings and, in Play mode, in the **World** window. Someone standing in a zone has to leave it and come back to set it off.
 - **Things players use:** start with `WHEN player USES`; players press **E** inside the zone, and the trigger's name is their hint (name it "Pull the lever"). Example: `WHEN player USES` / `TEST strength DR 12` / `IF passed` / `OPEN "Gate"` / `ELSE` / `SPAWN warrior COUNT 2 AT 4 6` / `END`
+- **Time of day:** `WHEN time 18:30` when the world clock (World window) gets there or you move it past it, `IF time 18:00 TO 6:00`.
 - **Weather:** `WEATHER RAIN`, `WEATHER SNOW STRENGTH 60 WIND 3 FADE 10`, `WEATHER CLEAR`, `WEATHER SCENE` (the scene's own again); `IF weather rain`, and `IF outside` / `IF inside` for whoever set the trigger off.
 - **World changes:** `OPEN`, `CLOSE`, `TOGGLE`, `LOCK`, `UNLOCK "Door name"`; `SPAWN type [COUNT n] [AT x z] [LEVEL y]`; `PLACE chest [AT x z]` (an object appears until the scene is shown again); `GIVE "Rope" [COUNT 2]`; `IF open "Gate"`, `IF locked "Gate"`.
 

@@ -266,3 +266,9 @@ For the implementing instance. These briefs only find and check; no code was cha
 
 - Godot endless-runner demos and chunk loaders (MIT, several): they move pieces of world past a standing player, for one player on one computer. Here everybody has to see the same, also who joins on the way, and camps, bodies and creatures have to stay in their places. So the party really walks (the ground has no end anyway) and `client/road.gd` makes the scenery from a seed.
 - Foundry modules **Tile Scroll** and **Parallaxia**: flat pictures on Foundry's own map only.
+
+## World clock (checked 2026-12-24)
+
+- **SmallTime** (MIT, Foundry module): shows and steps Foundry's world time on Foundry's own screen, which our GM doesn't look at. Followed as convention: buttons to step the time, linking the light per scene, rise and set the GM can change. It works beside ours, as both use `game.time`.
+- **Sky3D**, **Day & Night Cycle** (listed as MIT, Godot): their own skies made in shaders; ours are the scenes' pictures, which only have to fade.
+- Curve editors: Godot's is part of its editor and can't be used in a game; Easing Curve and Cubic Bezier Controls are for the editor or for one easing. So `client/day_curve.gd` is our own.
