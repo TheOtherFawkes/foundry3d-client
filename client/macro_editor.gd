@@ -8,8 +8,7 @@ extends CanvasLayer
 # Drag the "Drag to hotbar" button onto a hotbar slot to put a macro on a key.
 
 const GameWindow := preload("res://game_window.gd")
-const HELP := """ROLL name dice         ROLL kind d6   ROLL dmg {count}d6+2   ROLL hit d20+presence
-TEST name ability [DR n]   TEST control presence DR 12  (gives passed or failed)
+const HELP := """ROLL name dice         ROLL kind d6   ROLL dmg {count}d6+2%s
 PICK name value rows       PICK who kind 1-3 "skeletons" 4-6 "zombies"
 SET name value             SET ctl "You dominate them."
 IF condition ... ELSE ... END   IF control passed   IF kind <= 3 AND hit >= 12
@@ -29,6 +28,7 @@ var name_edit: LineEdit
 var script_edit: TextEdit
 var status: Label
 var drag_button: Button
+var help: Label
 var macros: Array = []         # [{id, name, script}] from the rules bot
 var example := ""
 var current_id := ""           # the macro being edited ("" = a new one)
@@ -109,8 +109,8 @@ func _ready() -> void:
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status.custom_minimum_size = Vector2(120, 0)
 	right.add_child(status)
-	var help := Label.new()
-	help.text = HELP
+	help = Label.new()
+	set_abilities(null)
 	help.add_theme_font_size_override("font_size", 12)
 	var mono := SystemFont.new()
 	mono.font_names = PackedStringArray(["Consolas", "DejaVu Sans Mono", "Liberation Mono", "monospace"])
@@ -120,6 +120,17 @@ func _ready() -> void:
 	box.add_child(help)
 	panel.visible = false
 	GameWindow.keep(panel, "player.macros", title, [list, script_edit])
+
+
+# [{id, name}] of the game system (bot "system"): the help names them.
+func set_abilities(list) -> void:
+	var ids: Array = list.filter(func(a): return a is Dictionary).map(func(a): return str(a.get("id", ""))) if list is Array else []
+	if ids.is_empty():
+		help.text = HELP % ""
+		return
+	var one: String = ids[mini(2, ids.size() - 1)]
+	help.text = HELP % ("   ROLL hit d20+%s\nTEST name ability [DR n]   TEST control %s DR 12  (gives passed or failed; abilities: %s)" % [one, one, ", ".join(PackedStringArray(ids))])
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if ids.size() > 6 else TextServer.AUTOWRAP_OFF
 
 
 func _button(parent: Node, text: String, action: Callable) -> Button:

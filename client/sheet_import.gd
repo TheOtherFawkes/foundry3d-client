@@ -1,9 +1,9 @@
 extends CanvasLayer
 # Import a character sheet onto your own character ("Import sheet..." on the
 # character sheet). Accepts:
-#   - a PDF: a fillable Mörk Borg sheet (read from its form fields) or a flat
-#     one such as Scvmbirther's, in English or Swedish (read from its text);
-#   - a JSON file: a Foundry actor export or an Alchemy RPG character export.
+#   - a PDF: a fillable sheet (read from its form fields) or a flat one (read from its text);
+#   - a JSON file, such as a Foundry actor export.
+# What is on a sheet, and so the fields shown here, is the rules module's (data/import.json).
 # The file goes to the rules bot in 40 KB pieces. The bot reads it and sends
 # back what it found; this window shows it for checking and fixing (values
 # it had to guess are marked "?"). Nothing changes until Apply, and "Undo
@@ -11,8 +11,7 @@ extends CanvasLayer
 # changed, because players are matched to their character by it.
 
 const CHUNK := 40000           # bytes per piece; Godot clients read at most 64 KB at once
-const MAX_BYTES := 4 * 1024 * 1024
-const ABILITIES := ["strength", "agility", "presence", "toughness"]
+const MAX_BYTES := 32 * 1024 * 1024
 const GUESS_COLOR := Color(1.0, 0.82, 0.35)
 
 var send: Callable             # set by main: sends a message to the rules bot
@@ -144,7 +143,7 @@ func _on_file(path: String) -> void:
 		_say("Could not read that file.")
 		return
 	if bytes.size() > MAX_BYTES:
-		_say("That file is too big (4 MB at most).")
+		_say("That file is too big (32 MB at most).")
 		return
 	_pieces.clear()
 	var i := 0
@@ -194,8 +193,8 @@ func _build_form() -> void:
 	var from_text := {"form": "the PDF's form fields", "text": "the PDF's text (check it closely)",
 		"foundry": "a Foundry actor file", "alchemy": "an Alchemy RPG file"}
 	var note := "Read from %s. Fields marked ? were guessed." % from_text.get(source, "the file")
-	if str(result.get("system", "")) == "other":
-		note += "\nThis looks like a sheet for another game; only Mörk Borg sheets can be imported for now, so most fields may be empty or wrong."
+	if str(result.get("warning", "")) != "":
+		note += "\n" + str(result["warning"])
 	var sheet_name := str(result.get("name", ""))
 	var own := str(result.get("character", ""))
 	if sheet_name != "" and sheet_name != own:
@@ -206,29 +205,26 @@ func _build_form() -> void:
 	top.columns = 4
 	top.add_theme_constant_override("h_separation", 10)
 	form.add_child(top)
-	_text_field(top, "class", "Class", 200)
-	_num_field(top, "hp", "HP now", -99, 999)
-	_num_field(top, "hpMax", "HP max", 1, 999)
-	_num_field(top, "omens", "Omens", 0, 99)
-	_num_field(top, "powers", "Powers per day", 0, 99)
-	_num_field(top, "silver", "Silver", 0, 999999)
-	_num_field(top, "miseries", "Miseries", 0, 7)
-	for a in ABILITIES:
-		_num_field(top, a, a.capitalize(), -3, 6)
-	_text_field(top, "armor", "Armor", 200)
-	var tier_label := _label(top, "Armor tier", "armor")
-	tier_label.text = "Armor tier"
-	var tier := OptionButton.new()
-	for t in ["none", "1 (-d2)", "2 (-d4)", "3 (-d6)"]:
-		tier.add_item(t)
-	tier.select(clampi(int(result.get("armorTier", 0)), 0, 3))
-	tier.focus_mode = Control.FOCUS_NONE
-	top.add_child(tier)
-	fields["armorTier"] = tier
-
-	_list_field("weapons", "Weapons, one per line (name and damage, e.g. Mace d6)", 3)
-	_list_field("scrolls", "Scrolls, one per line", 2)
-	_list_field("equipment", "Equipment, one per line (\"x4\" at the end = 4 of them)", 5)
+	var all: Array = result["form"].filter(func(f): return f is Dictionary) if result.get("form") is Array else []
+	for f in all:
+		var key := str(f.get("id", ""))
+		var text := str(f.get("label", key))
+		match str(f.get("kind", "")):
+			"text":
+				_text_field(top, key, text, 200)
+			"number":
+				_num_field(top, key, text, int(f.get("min", 0)), int(f.get("max", 999999)))
+			"choice":
+				_label(top, text, key)
+				var o := OptionButton.new()
+				for t in f.get("choices", []):
+					o.add_item(str(t))
+				o.select(clampi(int(result.get(key, 0)), 0, o.item_count - 1))
+				o.focus_mode = Control.FOCUS_NONE
+				top.add_child(o)
+				fields[key] = o
+			"list":
+				_list_field(key, text, int(f.get("rows", 3)))
 	var exact := int(result.get("exactItems", 0))
 	var replace := CheckBox.new()
 	replace.text = "Replace all my items with these"
@@ -238,12 +234,14 @@ func _build_form() -> void:
 	fields["replaceItems"] = replace
 	if exact > 0:
 		var ex := CheckBox.new()
-		ex.text = "Copy the file's %d items exactly (ignores the three lists above)" % exact
+		ex.text = "Copy the file's %d items exactly (ignores the item lists above)" % exact
 		ex.button_pressed = true
 		ex.focus_mode = Control.FOCUS_NONE
 		form.add_child(ex)
 		fields["exactItems"] = ex
-	_list_field("description", "Description", 6)
+	for f in all:
+		if str(f.get("kind", "")) == "long":
+			_list_field(str(f["id"]), str(f.get("label", "")), int(f.get("rows", 6)))
 
 
 func _label(parent: Node, text: String, key: String) -> Label:
@@ -268,7 +266,7 @@ func _num_field(parent: Node, key: String, text: String, lo: int, hi: int) -> vo
 	spin.min_value = lo
 	spin.max_value = hi
 	spin.custom_minimum_size = Vector2(110, 0)
-	var src = result.get("abilities", {}).get(key) if ABILITIES.has(key) else result.get(key)
+	var src = result.get(key)
 	keep.button_pressed = src != null
 	spin.value = float(src) if src != null else 0.0
 	spin.editable = keep.button_pressed
@@ -318,23 +316,22 @@ func _num(key: String):
 
 func collect() -> Dictionary:
 	var d := {
-		"class": (fields["class"] as LineEdit).text,
-		"armor": (fields["armor"] as LineEdit).text,
-		"armorTier": (fields["armorTier"] as OptionButton).selected,
-		"weapons": _lines("weapons"),
-		"scrolls": _lines("scrolls"),
-		"equipment": _lines("equipment"),
-		"description": (fields["description"] as TextEdit).text,
 		"replaceItems": (fields["replaceItems"] as CheckBox).button_pressed,
 		"exactItems": fields.has("exactItems") and (fields["exactItems"] as CheckBox).button_pressed,
-		"abilities": {},
 	}
-	for k in ["hp", "hpMax", "omens", "powers", "silver", "miseries"]:
-		d[k] = _num(k)
-	if d["miseries"] == null:
-		d["miseries"] = 0
-	for a in ABILITIES:
-		d["abilities"][a] = _num(a)
+	for f in result.get("form", []):
+		var key := str(f.get("id", ""))
+		match str(f.get("kind", "")):
+			"text":
+				d[key] = (fields[key] as LineEdit).text
+			"number":
+				d[key] = _num(key)
+			"choice":
+				d[key] = (fields[key] as OptionButton).selected
+			"list":
+				d[key] = _lines(key)
+			"long":
+				d[key] = (fields[key] as TextEdit).text
 	return d
 
 

@@ -210,13 +210,17 @@ func _own() -> void:
 		up.visible = true
 		if id == "player.sheet":
 			m.sheet.status.text = ""
-			m.sheet.show_data({"name": "Gret", "hp": {"value": 3, "max": 5}, "abilities": {"strength": 1}, "classText": "Raised by wolves. ".repeat(12),
-				"weapons": [{"id": "w", "name": "Zweihander", "damage": "d10", "equipped": true}], "armor": [{"id": "a", "name": "Leather", "tier": 1, "maxTier": 1}],
-				"scrolls": [{"id": "s", "name": "Grace of a Dead Saint", "scrollType": "sacred"}], "gear": range(9).map(func(i): return {"id": str(i), "name": "Rope, thing number %d" % i, "qty": 1})})
+			m.sheet.show_data({"name": "Gret", "left": [{"text": "Gret", "size": 26, "tone": "head"}, {"line": true},
+				{"row": [{"text": "HP  3 / 5", "size": 18, "width": 150}, {"button": "-1", "action": {"kind": "hp", "delta": -1}}, {"button": "+1", "action": {"kind": "hp", "delta": 1}}]},
+				{"row": [{"choice": [["short", "Short rest"], ["long", "Long rest"]], "form": "rest", "field": "length"}, {"tick": "Infected", "form": "rest", "field": "infected"}, {"button": "Rest", "action": {"kind": "rest", "length": "short"}, "form": "rest"}]},
+				{"text": "Raised by wolves. ".repeat(12), "size": 13, "wrap": true}],
+				"right": [{"section": "EQUIPMENT"}] + range(12).map(func(i): return {"row": [{"text": "Rope, thing number %d" % i, "grow": true, "tip": "A rope."}, {"button": "Use", "action": {"kind": "use", "itemId": str(i)}}]})})
 		if id == "player.look":
 			m.look_editor.open({})
 		if id == "player.import":
 			m.sheet_import.on_message({"type": "import-preview", "result": {"source": "form", "name": "Gret", "character": "Gret", "class": "Fanged Deserter", "hp": 3, "hpMax": 5,
+				"form": [{"id": "class", "label": "Class", "kind": "text"}, {"id": "hp", "label": "HP now", "kind": "number", "min": 0, "max": 9}, {"id": "hpMax", "label": "HP max", "kind": "number", "min": 1, "max": 9},
+					{"id": "weapons", "label": "Weapons", "kind": "list", "rows": 3}, {"id": "equipment", "label": "Equipment", "kind": "list", "rows": 5}, {"id": "description", "label": "Description", "kind": "long", "rows": 6}],
 				"weapons": ["Mace d6"], "equipment": ["Rope", "Torch x4"], "description": "Long text. ".repeat(40)}})
 		if id == "player.rolls":
 			m.roll_log.on_message({"type": "roll-log", "start": true, "list": range(8).map(func(i): return {"id": str(i), "who": "Gret", "what": "Attack", "vs": "Skeleton",

@@ -10,6 +10,7 @@ const Props := preload("res://props.gd")
 const GroupList := preload("res://group_list.gd")
 const ObjectFigure := preload("res://object_figure.gd")
 const SceneWarm := preload("res://scene_warm.gd")
+const PaintMask := preload("res://paint_mask.gd")
 
 const TRIES := 12              # spots looked at for each object
 const FLAT := 0.1              # squares: what is lower (a rug) is no obstacle
@@ -17,6 +18,7 @@ const FLAT := 0.1              # squares: what is lower (a rug) is no obstacle
 var dm                         # the GM layer
 var mix: Array = []            # [[clutter list or "kind:<kind>", how often], ...]; [] = the Library's pick
 var density: SpinBox
+var mask: PaintMask            # on which ground it strews
 var box: VBoxContainer
 var _what: Button
 var _list: GroupList
@@ -46,6 +48,10 @@ func build(owner_dm, part: VBoxContainer) -> void:
 	more.pressed.connect(func(): _pick(more))
 	density = dm.builder._spin(dm.builder._row(box, "Density per 10 x 10 m"), 0.01, 1000.0, 5.0, 20.0)
 	density.tooltip_text = "How many scattered objects stand on 10 x 10 metres. Brushing over a spot again only fills it up to this."
+	mask = PaintMask.new()
+	box.add_child(mask)
+	mask.setup(dm, ["Ground", ["Any", "Only chosen textures", "Never chosen textures"],
+			"On which ground Scatter puts objects.\nOnly chosen textures: just there, such as trees only on grass.\nNever chosen textures: everywhere but there.\nA clutter list can have grounds of its own; they count as well."])
 	show_mix()
 
 
@@ -64,6 +70,8 @@ func show_mix() -> void:
 	if dm.prop_block != null:
 		dm.prop_block.visible = not on() or mix.is_empty()  # in a mix every kind does what it does anyway
 	box.visible = on()
+	if not on():
+		mask.stop_picking()
 
 
 func _name(id: String) -> String:
@@ -141,15 +149,16 @@ func _is_read(kind: String) -> bool:
 	return not Models.is_kind(kind) or Models._cache.has(kind)
 
 
-# "" = there is none; with _reading: none yet.
-func _kind() -> String:
+# [object, what of the mix it came from]. "" = there is none; with _reading: none yet.
+func _kind() -> Array:
 	if mix.is_empty():
-		return dm._prop_kind()
+		return [dm._prop_kind(), ""]
 	for i in 40 if _reading else 1:
-		var k := AR.pick(mix, _rng)
+		var from := AR.pick_entry(mix, _rng)
+		var k := AR.pick([[from, 1.0]], _rng) if from != "" else ""
 		if not _reading or _is_read(k):
-			return k
-	return ""
+			return [k, from]
+	return ["", ""]
 
 
 # ---------------- Strewing ----------------
@@ -232,17 +241,18 @@ func _strew(at: Vector2, r: float, per: float) -> void:
 			_blame("this spot already has as much as Density allows.")
 			_owed = 0.0
 			return
-		var kind := _kind()
+		var drawn := _kind()
+		var kind: String = drawn[0]
 		if kind == "":
 			_blame("its objects are still being read. Try again in a moment." if _reading else "the clutter lists have no objects.")
 			_owed = 0.0
 			return
-		if _one(kind, at, r, level, near):
+		if _one(kind, at, r, level, near, drawn[1]):
 			here += 1
 
 
 # Looks for a spot for one object and places it there.
-func _one(kind: String, at: Vector2, r: float, level: float, near: Array) -> bool:
+func _one(kind: String, at: Vector2, r: float, level: float, near: Array, from := "") -> bool:
 	var view = dm.view
 	var size: float = dm.prop_size.value * _rng.randf_range(0.8, 1.25)
 	var half := _half(kind, _solid(kind)) * size
@@ -252,6 +262,12 @@ func _one(kind: String, at: Vector2, r: float, level: float, near: Array) -> boo
 		if not view.has_floor(q, level):
 			_count(why, "there is no floor at this height.")
 			continue
+		if mask.on() or AR.has_grounds(from):
+			var look = view.floor_spec_at(q, level)
+			var ground := str(look.get("t", "")) if look != null else ""
+			if not PaintMask.allows(mask.mask(), ground) or not AR.fits(from, ground):
+				_count(why, "Ground leaves out the textures here." if not PaintMask.allows(mask.mask(), ground) else "its clutter list isn't for the textures here.")
+				continue
 		if view.wall_clearance(q, level, maxf(2.0, half)) < half:
 			_count(why, "the walls are too close for this size.")
 			continue

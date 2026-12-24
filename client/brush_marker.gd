@@ -165,7 +165,7 @@ func _process(_delta: float) -> void:
 	if key == _key and not (dm.tool == "terrain" and dm.painting != 0):
 		return
 	_key = key
-	if dm.smoother.mask.picking():
+	if dm.picking_mask() != null:
 		_hide()  # the clicks choose textures now
 		return
 	var what := {}
@@ -181,7 +181,7 @@ func _gen() -> Array:
 # What a click at this spot of the screen changes:
 # {"floors": [{"rect": Rect2, "y": level, and one of
 #              "rows": [[row, first, last cell], ...] and "box" (cells) with "g": size, "shapes": [{outer, holes}] with "g", "look": 1 or 2 (round)}],
-#  "walls": [[Transform3D of a box whose z faces out, whether only that side counts]], "prop": id}. {} = nothing.
+#  "walls": [[Transform3D of a box whose z faces out, whether only that side counts]], "prop": id, "stairs": which}. {} = nothing.
 func area(screen: Vector2) -> Dictionary:
 	var y: float = view.edit_level
 	if dm.tool == "terrain":
@@ -320,6 +320,9 @@ func _smooth_area(screen: Vector2, ground: Vector3) -> Dictionary:
 	var y: float = view.edit_level
 	if target.is_empty():
 		return {}
+	var flight: int = dm.smoother.stairs_at(screen) if reach < 2 else -1
+	if flight >= 0:
+		return {"stairs": flight}
 	if reach < 2 and target["kind"] == "prop":
 		return {"prop": target["id"]} if dm.smoother.edges("prop") else {}
 	if reach < 2 and target["kind"] == "area-floor":
@@ -557,6 +560,8 @@ func _show(what: Dictionary) -> void:
 			_walls.multimesh.set_instance_transform(i, walls[i][0])
 			_walls.multimesh.set_instance_custom_data(i, Color(1.0 if walls[i][1] else 0.0, 0, 0))
 	var node: Node3D = view.props[what["prop"]]["node"] if what.has("prop") else null
+	if what.has("stairs") and what["stairs"] < view.built._ramps.size():
+		node = view.built._ramps[what["stairs"]][1]
 	if not is_instance_valid(_prop):
 		_prop = null
 	if node != _prop:

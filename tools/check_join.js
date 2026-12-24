@@ -30,7 +30,8 @@ for (const id of systems) {
   const sessions = new Map();
   const world = {
     sessions, joining: new Set(), syncSceneId: "s", initiative: "party", hideRolls: false, hushed: false, partySent: new Map(),
-    gameSystem: { id: "test", title: "Test", can: ["attack"], hud: { skin: "test" } }, F: {},
+    gameSystem: { id: "test", title: "Test", can: ["attack"], data: { hud: { skin: "test" } }, importer: null }, abilities: [{ id: "a", name: "A" }], useKinds: () => ["use"],
+    isRecord: (v) => !!v && typeof v === "object", F: {},
     send: (m) => sent.push(m),
     foundry: async () => [{ userId: "here", active: true, actors: [] }, { userId: "new", active: true, actors: [] }, { userId: "gone", active: false, actors: [] }],
     ownCharacter: async (id) => ({ actorId: id === "new" ? "" : "a" + id, blank: "" }),
@@ -39,7 +40,7 @@ for (const id of systems) {
     partyOf: () => [], isHere: (id) => !!sessions.get(id) && !sessions.get(id).away,
     mixMessage: (to) => ({ to, type: "mix" }), levelsMessage: (to) => ({ to, type: "levels" }), clock: { ready: true, message: (to) => ({ to, type: "clock" }) }, sendRollLog: (to) => sent.push({ to, type: "roll-log" }), console,
   };
-  const code = ["greet", "settle", "restorePlayers"].map(cut).join("\n");
+  const code = ["systemMessage", "greet", "settle", "restorePlayers"].map(cut).join("\n");
   await new Function(...Object.keys(world), code + "\nreturn restorePlayers();")(...Object.values(world));
   const got = sent.filter((m) => m.to === "here");
   const at = (type) => got.findIndex((m) => m.type === type);

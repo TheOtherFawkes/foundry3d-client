@@ -25,18 +25,20 @@
 // Where the character is, to read only: IF outside, IF inside, IF weather rain (snow, clear);
 // {place} and {weather} give the same words in texts.
 //
-// Abilities: strength, agility, presence, toughness (the character's scores).
+// Abilities: the game system's, such as strength or presence (the character's scores).
 
 const { parseMusic, MUSIC_WORDS } = require("./music.js");
 const { parseAct } = require("./triggers.js");
 
-const ABILITIES = ["strength", "agility", "presence", "toughness"];
-const MAX_LINES = 200;
-const MAX_SCRIPT = 4000;
-const MAX_ROLLS = 60;
-const MAX_SAY = 2000;
-const MAX_MACROS = 40;
-const MAX_TOTAL = 24000; // all of one character's scripts together (messages stay under 64 KB)
+let ABILITIES = []; // the ids of the game system's abilities, and the DR of a TEST that names none
+let TEST_DR = 12;
+const setRules = ({ abilities, dr }) => { ABILITIES = abilities; TEST_DR = dr; };
+const MAX_LINES = 5000;
+const MAX_SCRIPT = 100000;
+const MAX_ROLLS = 1000;
+const MAX_SAY = 20000;
+const MAX_MACROS = 1000;
+const MAX_TOTAL = 800000; // all of one character's scripts together (they go in one message)
 const MAX_VALUE = 300;  // longest text one variable can hold
 const MAX_DETAILS = 4000;
 const NAME = /^[a-z_][a-z0-9_]{0,23}$/i;
@@ -59,7 +61,7 @@ function varName(w, what) {
 function formula(parts) {
   const t = parts.map((w) => w.text).join("").toLowerCase();
   if (!t || t.length > 60) throw new Error("Give dice like d6, 2d4+1 or d20+presence.");
-  const term = `(\\d{0,2}d(\\d{1,3}|\\{[a-z_][a-z0-9_]*\\})|\\d{1,3}|\\{[a-z_][a-z0-9_]*\\}d\\d{1,3}|\\{[a-z_][a-z0-9_]*\\}|${ABILITIES.join("|")})`;
+  const term = `(\\d{0,2}d(\\d{1,3}|\\{[a-z_][a-z0-9_]*\\})|\\d{1,3}|\\{[a-z_][a-z0-9_]*\\}d\\d{1,3}|\\{[a-z_][a-z0-9_]*\\}${ABILITIES.map((a) => "|" + a).join("")})`;
   if (!new RegExp(`^[+-]?${term}([+*-]${term})*$`).test(t)) throw new Error(`"${t}" isn't a dice formula I know (try 2d6+1 or d20+presence).`);
   return t;
 }
@@ -134,7 +136,7 @@ function parseMacro(script) {
           const name = varName(ws[1], "TEST");
           const ability = String(ws[2]?.text || "").toLowerCase();
           if (!ABILITIES.includes(ability)) throw new Error("TEST needs an ability: " + ABILITIES.join(", ") + ".");
-          let dr = 12;
+          let dr = TEST_DR;
           if (ws[3]) {
             if (ws[3].text.toUpperCase() !== "DR" || !Number.isInteger(Number(ws[4]?.text))) throw new Error("Write the DR like: DR 12.");
             dr = Number(ws[4].text);
@@ -244,7 +246,8 @@ async function rollFormula(f, vars, abilities, dice) {
     let v;
     const d = /^(\d*)d(\d+)$/.exec(t);
     if (d) {
-      const n = Math.min(Number(d[1] || 1), 50);
+      const n = Number(d[1] || 1);
+      if (n > 1000) throw new Error(`${n}d${d[2]}: at most 1000 dice at once.`);
       const sides = Number(d[2]);
       const faces = n > 0 && sides > 0 ? await dice(n, sides) : [];
       v = faces.reduce((a, b) => a + b, 0);
@@ -368,16 +371,16 @@ function cleanMacros(list) {
   return out;
 }
 
-const EXAMPLE = `# Summon allies (an example: change anything)
+// What "Example" writes, if the rules module has none (data/system.json "macroExample").
+const EXAMPLE = `# Who is at the door (an example: change anything)
 ROLL kind d6
-PICK who kind 1-3 "skeletons" 4-6 "zombies"
+PICK who kind 1-3 "merchants" 4-6 "robbers"
 ROLL count d4
-TEST control presence DR 12
-IF control passed
-  SET ctl "You dominate them completely."
+IF count >= 3
+  SET mood "They look sure of themselves."
 ELSE
-  SET ctl "You have no control over them."
+  SET mood "They look tired."
 END
-SAY "You read the foul psychopomp and summon ({count}) ({who}). ({ctl})"`;
+SAY "You open the door: {count} {who}. {mood}"`;
 
-module.exports = { parseMacro, runMacro, cleanMacros, EXAMPLE, MAX_MACROS, MAX_TOTAL };
+module.exports = { parseMacro, runMacro, cleanMacros, EXAMPLE, setRules, MAX_MACROS, MAX_TOTAL };

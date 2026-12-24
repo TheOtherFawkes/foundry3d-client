@@ -23,6 +23,7 @@ func _ready() -> void:
 	await _sizes()
 	await _mix()
 	await _indoors()
+	await _grounds()
 	print("All good." if bad == 0 else "%d WRONG" % bad)
 	get_tree().quit(mini(bad, 1))
 
@@ -154,3 +155,57 @@ func _shot(name: String) -> void:
 	if OS.get_environment("SHOTS") != "":
 		await _wait(5)
 		get_viewport().get_texture().get_image().save_png(OS.get_environment("SHOTS").path_join("scatter_%s.png" % name))
+
+
+# Only on chosen ground, by Scatter's own mask and by that of a clutter list.
+func _grounds() -> void:
+	await _open({"format": 1, "textures": [{"t": "grass"}, {"t": "stone"}], "base": 0, "grounds": [{"p": [[0, -20], [20, -20], [20, 20], [0, 20]], "f": 1, "y": 0, "u": 1}]})
+	dm.brush_spin.value = 6.0
+	dm.scatter.density.value = 40.0
+	var mask = dm.scatter.mask
+	mask.mode.select(1)
+	mask.mode.item_selected.emit(1)
+	mask.pick_button.button_pressed = true
+	await _click(A)
+	_is("the eyedropper takes the ground clicked (%s) and strews nothing" % [mask.chosen], mask.chosen == ["grass"] and v.props.is_empty() and v.gm_mask.is_empty())
+	mask.pick_button.button_pressed = false
+	await _drag(A, B)
+	_is("only on grass (%d)" % v.props.size(), v.props.size() > 3 and v.props.values().all(func(p): return p["x"] < 0.0))
+	await _shot("grass")
+	mask.use({"m": 2, "t": ["grass"]})
+	var n: int = v.props.size()
+	await _drag(A, B)
+	_is("never on grass (%d more)" % (v.props.size() - n), v.props.size() > n + 3 and v.props.values().slice(n).all(func(p): return p["x"] > 0.0))
+	mask.use({})
+	var AR = load("res://asset_roles.gd")
+	AR.set_grounds("tree", {"m": 1, "t": ["stone"]})
+	AR.reread()
+	_is("a clutter list keeps its grounds", AR.role("tree")["on"] == {"m": 1, "t": ["stone"]})
+	n = v.props.size()
+	dm.scatter.add("tree")
+	while dm.scatter._reading:
+		await _wait(1)
+	dm.scatter.density.value = 90.0
+	await _drag(A, B)
+	_is("its objects only stand there (%d)" % (v.props.size() - n), v.props.size() > n and v.props.values().slice(n).all(func(p): return p["x"] > 0.0))
+	dm.scatter.add("")
+	var o: Dictionary = Gen.PRESETS["Town"].duplicate()
+	o["seed"] = 5
+	var lists: Array = AR.theme("village")["outside"].map(func(e): return e[0]).filter(func(i): return AR.has_role(i))
+	var stands := func(): return Gen.generate(o)["scene"]["props"].filter(func(p): return lists.any(func(i): return AR.resolve(i).has(p[0]))).size()
+	var all: int = stands.call()
+	for i in lists:
+		AR.set_grounds(i, {"m": 2, "t": ["grass"]})
+	var fewer: int = stands.call()
+	_is("the Generator too (%d of %s, then %d)" % [all, lists, fewer], all > 20 and fewer < all / 2)
+	for i in lists:
+		AR.set_grounds(i, {})
+	AR.set_grounds("tree", {"m": 2, "t": ["grass"]})
+	dm.generator._edit_clutter()
+	await _wait(5)
+	dm.generator._clutter._show("roles", "tree")
+	await _wait(5)
+	_is("shown in the Clutter window", dm.generator._clutter._grounds.mask() == {"m": 2, "t": ["grass"]})
+	await _shot("clutter")
+	dm.generator._clutter.hide()
+	AR.set_grounds("tree", {})

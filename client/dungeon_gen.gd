@@ -560,7 +560,10 @@ static func _emit_level(scene: Dictionary, o: Dictionary, rng: RandomNumberGener
 					near_door = true
 			if near_door:
 				continue
-			var kind := AR.pick(fill, rng)
+			var can := _for_ground(scene, fill, spot, y)
+			if can.is_empty() and not fill.is_empty():
+				continue
+			var kind := AR.pick(can, rng)
 			if kind == "":
 				break
 			var rot := snappedf(rng.randi_range(0, 3) * PI / 2.0, 0.01)
@@ -572,6 +575,35 @@ static func _emit_level(scene: Dictionary, o: Dictionary, rng: RandomNumberGener
 
 
 # Where players start: the first room, clear of the stairs if it has them.
+# ---------------- Clutter only on some grounds ----------------
+
+# Those of a place's entries that may stand here; all of them if none of the lists asks for a ground.
+static func _for_ground(scene: Dictionary, entries: Array, p: Vector2, y: float) -> Array:
+	if not entries.any(func(e): return AR.has_grounds(str(e[0]))):
+		return entries
+	var look := _look_under(scene, p, y)
+	return entries.filter(func(e): return AR.fits(str(e[0]), look))
+
+
+# The texture on the floor or ground at a point of the scene as far as it is made.
+static func _look_under(scene: Dictionary, p: Vector2, y: float) -> String:
+	var f := -1
+	for g in scene.get("grounds", []):
+		if absf(float(g["y"]) - y) < 0.01 and _covers(g["p"], p) and not (g.get("h", []) as Array).any(func(h): return _covers(h, p)):
+			f = g["f"]
+	if f < 0:
+		for r in scene["rooms"]:
+			if r["cut"] == 0 and absf(float(r["y"]) - y) < 0.01 and _covers(r["p"], p):
+				f = r["f"]
+	if f < 0:
+		f = int(scene.get("base", -1))
+	return str(scene["textures"][f]["t"]) if f >= 0 else ""
+
+
+static func _covers(ring: Array, p: Vector2) -> bool:
+	return Geometry2D.is_point_in_polygon(p, PackedVector2Array(ring.map(func(q): return Vector2(q[0], q[1]))))
+
+
 # ---------------- Ways through the clutter ----------------
 
 const WAY_CELL := 0.25       # squares between the points looked at
@@ -831,7 +863,10 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 					continue
 				if i == 0 and (stairs_up or (lv > 0 and well.has_area())) and absf(spot.y - ch["c"].y) < 2.0 + aside:
 					continue  # the slopes run across the middle
-				var kind := AR.pick(fill, rng)
+				var can := _for_ground(scene, fill, spot, y)
+				if can.is_empty() and not fill.is_empty():
+					continue
+				var kind := AR.pick(can, rng)
 				if kind == "":
 					break
 				var prop := [kind, snappedf(spot.x, 0.01), snappedf(spot.y, 0.01),
@@ -1245,7 +1280,7 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 			var spot := Vector2(cos(ang), sin(ang)) * plaza_r * 0.7
 			if spot.distance_to(spawn) < 1.5 or _on_path(spot, paths, 1.0):
 				continue
-			var kind := AR.pick(th["plaza"], rng)
+			var kind := AR.pick(_for_ground(scene, th["plaza"], spot, 0.0), rng)
 			if kind != "":
 				scene["props"].append([kind, snappedf(spot.x, 0.01), snappedf(spot.y, 0.01), snappedf(atan2(-spot.x, -spot.y), 0.01),
 					snappedf(rng.randf_range(psz.x, psz.y), 0.05), -1, 0, rng.randi_range(0, 99999)])
@@ -1260,7 +1295,10 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 			continue
 		if _in_any(spot, rects, keep) or _on_path(spot, paths, 0.8):
 			continue
-		var kind := AR.pick(th["outside"], rng)
+		var can := _for_ground(scene, th["outside"], spot, 0.0)
+		if can.is_empty() and not th["outside"].is_empty():
+			continue
+		var kind := AR.pick(can, rng)
 		if kind == "":
 			break
 		scene["props"].append([kind, snappedf(spot.x, 0.01), snappedf(spot.y, 0.01), snappedf(rng.randf() * TAU, 0.01),
@@ -1341,7 +1379,10 @@ static func _add_house(scene: Dictionary, o: Dictionary, rng: RandomNumberGenera
 				break
 		if near:
 			continue
-		var kind := AR.pick(th["house"], rng)
+		var can := _for_ground(scene, th["house"], spot, base)
+		if can.is_empty() and not th["house"].is_empty():
+			continue
+		var kind := AR.pick(can, rng)
 		if kind == "":
 			break
 		scene["props"].append([kind, snappedf(spot.x, 0.01), snappedf(spot.y, 0.01),
@@ -1489,7 +1530,10 @@ static func _house_outside(scene: Dictionary, o: Dictionary, rng: RandomNumberGe
 				spot = Vector2(r.position.x - d, lerpf(r.position.y, r.end.y, t))
 		if spot.distance_to(dp) < 1.6 or _on_path(spot, paths, 0.5) or _in_any(spot, others, 0.3):
 			continue
-		var kind := AR.pick(th["yard"], rng)
+		var can := _for_ground(scene, th["yard"], spot, 0.0)
+		if can.is_empty() and not th["yard"].is_empty():
+			continue
+		var kind := AR.pick(can, rng)
 		if kind == "":
 			break
 		scene["props"].append([kind, snappedf(spot.x, 0.01), snappedf(spot.y, 0.01), snappedf(rng.randi_range(0, 3) * PI / 2.0, 0.01),

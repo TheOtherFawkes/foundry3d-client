@@ -251,7 +251,7 @@ Tool settings | Button | Face texture | Scene, tool Walls, type 2
 Tool settings | Button | Flat picture | Play, tool Creature
 Tool settings | Button | Free place | (often)
 Tool settings | Button | Give | Play, tool Item
-Tool settings | Button | Grass: click to take it out of the mask. | Scene, tool Smooth edges with a mask
+Tool settings | Button | Grass: click to take it out. | Scene, tool Smooth edges with a mask
 Tool settings | Button | Its looks... | Play, tool Creature
 Tool settings | Button | Move with the mouse | Scene, a scene added, put down
 Tool settings | Button | New floors | Scene, tool Room; Scene, tool Stairs; Scene, tool Floor
@@ -284,7 +284,7 @@ Tool settings | CheckBox | Locked | Scene, tool Doors / Windows
 Tool settings | CheckBox | Scatter | Scene, tool Objects; Scene, tool Objects with Scatter
 Tool settings | CheckBox | Show roofs | Scene, tool Roof
 Tool settings | CheckBox | Snap to grid | Scene, tool Floor; Scene, tool Surfaces; Scene, tool Smooth edges; Scene, tool Smooth edges with a mask
-Tool settings | CheckBox | Soft edges | Scene, tool Floor; Scene, tool Surfaces
+Tool settings | CheckBox | Soft edges | Scene, tool Room; Scene, tool Walls; Scene, tool Stairs; Scene, tool Roof; Scene, tool Floor; Scene, tool Surfaces; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
 Tool settings | ColorPickerButton | Colour | Scene, tool Light
 Tool settings | ColorPickerButton | Colours the picture. White = unchanged. | Scene, tool Stickers
 Tool settings | ColorPickerButton | Tint: colours the picture. White = unchanged. | Scene, tool Surfaces
@@ -307,6 +307,7 @@ Tool settings | OptionButton | Door | Scene, tool Doors / Windows
 Tool settings | OptionButton | Effect | Scene, tool Effects
 Tool settings | OptionButton | Follows | Scene, tool Light; Scene, tool Sound; Scene, tool Light with Darkness
 Tool settings | OptionButton | Give to | Play, tool Item
+Tool settings | OptionButton | Ground | Scene, tool Objects with Scatter
 Tool settings | OptionButton | Kind | Scene, tool Stairs
 Tool settings | OptionButton | Looks like | Play, tool Item
 Tool settings | OptionButton | Mask | Scene, tool Floor; Scene, tool Surfaces; Scene, tool Smooth edges; Scene, tool Smooth edges with a mask

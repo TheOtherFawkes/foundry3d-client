@@ -793,6 +793,20 @@ func join_material(spec: Dictionary, flip: bool, wall: bool, kit := false, under
 	return _mats[id]
 
 
+# One plain colour going on over something: that of an object whose own picture can't be laid there.
+func colour_material(c: Color) -> ShaderMaterial:
+	var id := "colour|" + c.to_html(false)
+	if not _mats.has(id):
+		var like := StandardMaterial3D.new()
+		like.roughness = 0.92
+		like.albedo_color = Color.html(c.to_html(false))
+		var m := _make(like, true, false)
+		m.set_shader_parameter("nearer", 0.999994)
+		m.render_priority = -35
+		_mats[id] = m
+	return _mats[id]
+
+
 func _make(like: StandardMaterial3D, fade: bool, both_sides: bool) -> ShaderMaterial:
 	var depth: Texture2D = like.normal_texture if like.normal_enabled else null
 	var flags := ("#define FADE\n" if fade else "") + ("#define BUMPS\n" if depth != null else "")
