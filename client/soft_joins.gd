@@ -29,6 +29,7 @@ const PROBE := 0.15
 const TAPER := 1.8               # as in soft_edges.gd
 const THIN := 0.04               # points this near are one
 const VERTEX_CELL := 2.0
+const AT_ONCE := 200             # jobs that other threads have at a time
 
 var fx                           # soft_edges.gd
 var view
@@ -38,9 +39,12 @@ var _todo: Array = []            # [record, job] that wait
 var _props := {}                 # id -> what its band was made from
 var _props_seen := -1
 var _bumps := {}                 # shape -> its floor's noise, while looking
+var _solids := {}                # [mesh, its surfaces that count] -> [its triangles, those of these surfaces] (_solid_tris)
+var _looks := {}                 # what the sides of walls show, while looking (_side_look)
 var _scan := {}                  # the look that goes on: {r, list: [Callable, ...], at, here: keys, done: keys -> box}
 var _area := {}                  # shapes, grounds, rooms, ceilings near the stretch that is looked at
-var _cutting := {}               # what other threads are at: {id, batch, out}
+var _cutting: Array = []         # what other threads are at, in the order it is shown: {id, rec, job, out}
+var _hills: Hills = null         # for them
 
 
 # The terrain's heights as they are now, for other threads.
@@ -98,6 +102,7 @@ func clear() -> void:
 	for k in _recs.keys():
 		_drop(k)
 	_props = {}
+	_solids = {}
 	_todo = []
 	_scan = {}
 	_stale = view.EVERYWHERE
@@ -111,45 +116,43 @@ func work(ms: float) -> void:
 	if not waiting():
 		return
 	var until := Time.get_ticks_usec() + int(ms * 1000.0)
-	if not _look(until):
-		return
+	_hills = null  # as they are now
 	while true:
-		if not _cutting.is_empty():
-			if not WorkerThreadPool.is_group_task_completed(_cutting["id"]):
-				return
-			_finish()
+		var idle := true
+		while not _cutting.is_empty() and WorkerThreadPool.is_task_completed(_cutting[0]["id"]):
+			_finish(_cutting.pop_front())
+			idle = false
 			if Time.get_ticks_usec() > until:
 				return
-		if _todo.is_empty() or (not view.sticker_fx._index_ok and not view.sticker_fx._build_index(until)):
+		if _stale != null or not _scan.is_empty() or _props_seen != view.props_moved:
+			_look(0)  # one stretch, while other threads cut for the ones before
+			idle = false
+		if not _todo.is_empty() and _cutting.size() < AT_ONCE and (view.sticker_fx._index_ok or view.sticker_fx._build_index(until)):
+			_start(_todo.pop_front())
+			idle = false
+		if idle or Time.get_ticks_usec() > until:
 			return
-		var batch: Array = []
-		var hills = null
-		while batch.size() < 96 and not _todo.is_empty():
-			var x: Array = _todo.pop_front()
-			if not x[0].get("gone", false):
-				_ready(x[1])
-				batch.append(x)
-				if x[1].get("at") == fx._ground_y:
-					if hills == null:
-						hills = Hills.new(view.terrain)
-					x[1]["at"] = hills.at
-					x[1]["hills"] = hills  # (or nobody holds them)
-				if Time.get_ticks_usec() > until:
-					break
-		var out: Array = []
-		out.resize(batch.size())
-		if batch.is_empty():
-			return
-		var id := WorkerThreadPool.add_group_task(func(i): out[i] = _cut(batch[i][1]), batch.size(), -1, true)
-		_cutting = {"id": id, "batch": batch, "out": out}
 
 
-func _finish() -> void:
-	WorkerThreadPool.wait_for_group_task_completion(_cutting["id"])
-	var c := _cutting
-	_cutting = {}
-	for i in c["batch"].size():
-		_show(c["batch"][i][0], c["batch"][i][1], c["out"][i])
+# One of the waiting jobs goes to another thread.
+func _start(x: Array) -> void:
+	if x[0].get("gone", false):
+		return
+	var j: Dictionary = x[1]
+	_ready(j)
+	if j.get("at") == fx._ground_y:
+		if _hills == null:
+			_hills = Hills.new(view.terrain)
+		j["at"] = _hills.at
+		j["hills"] = _hills  # (or nobody holds them)
+	var c := {"rec": x[0], "job": j, "out": []}
+	c["id"] = WorkerThreadPool.add_task(func(): c["out"] = _cut(j), true)
+	_cutting.append(c)
+
+
+func _finish(c: Dictionary) -> void:
+	WorkerThreadPool.wait_for_task_completion(c["id"])
+	_show(c["rec"], c["job"], c["out"])
 
 
 func _drop(key) -> void:
@@ -197,6 +200,7 @@ func _look(until: int) -> bool:
 			r = r.merge(_scan["r"])
 		_stale = null
 		_bumps = {}
+		_looks = {}
 		_scan = {"r": r, "list": [], "at": 0, "here": {}, "done": done}
 		if view.soft.any(func(z): return z["k"] != ""):
 			_scan["list"] = _walls_of(r) + _openings(r)
@@ -353,16 +357,22 @@ func _amp(s: Dictionary) -> float:
 # What a side shows: [look, true if it is a village wall's own, name]. low: at its foot.
 func _side_look(s: Dictionary, n: Vector2, low: bool) -> Array:
 	var i: int = s["part"]
+	var face := 0 if n.dot(s["front"]) > 0.0 else 1
+	var id := i * 4 + face * 2 + int(low)
+	if i >= 0 and _looks.has(id):
+		return _looks[id]
 	var spec: Dictionary = s["spec"]
 	var own := false
 	var kit := false
 	if i >= 0:
-		var face := 0 if n.dot(s["front"]) > 0.0 else 1
 		var wp: Dictionary = view.wall_parts[i]
 		kit = wp.has("run")
 		spec = fx.look(i, face, -1 if not kit or face == 0 else (2 if low and _base_top(s) > 0.01 else 1))
 		own = kit and spec.is_empty()
-	return [spec, own, fx.key_of(spec) if not spec.is_empty() else ("own" if own else "wall"), kit]
+	var out := [spec, own, fx.key_of(spec) if not spec.is_empty() else ("own" if own else "wall"), kit]
+	if i >= 0:
+		_looks[id] = out
+	return out
 
 
 # How far up a village wall's base goes.
@@ -832,11 +842,17 @@ func _solid_tris(mi: MeshInstance3D) -> Dictionary:
 			keep.append(s)
 	if keep.size() == mi.mesh.get_surface_count() or all["s"].size() != mi.mesh.get_surface_count():
 		return all if not keep.is_empty() else {}
-	var out := {"s": keep.map(func(s): return all["s"][s]), "cells": {}, "size": 0.0, "wide": [], "box": all["box"], "total": 0, "sorted": false}
+	var id := [mi.mesh.get_instance_id(), keep]
+	if _solids.has(id) and is_same(_solids[id][0], all):
+		return _solids[id][1]
+	var out := {"s": keep.map(func(s): return all["s"][s]), "cells": {}, "size": 0.0, "wide": [], "box": all["box"], "total": 0, "sorted": false, "lock": Mutex.new()}
 	for s in out["s"]:
 		out["total"] += s[3]
 	out["sorted"] = out["total"] <= 300
-	return {} if keep.is_empty() else out
+	if keep.is_empty():
+		out = {}
+	_solids[id] = [all, out]
+	return out
 
 
 # ---------------- Cutting ----------------
@@ -916,13 +932,12 @@ func _ready(j: Dictionary) -> void:
 
 # The band: [points, normals, UV, UV2], three corners per triangle. Touches nothing that others change.
 static func _cut(j: Dictionary) -> Array:
-	var out := [PackedVector3Array(), PackedVector3Array(), PackedVector2Array(), PackedVector2Array()]
+	var points := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var places := PackedVector2Array()
+	var fades := PackedVector2Array()
 	if j["from_meshes"].is_empty():
-		return out
-	var cut := Cut.new()
-	var tris: Array = []
-	for e in j["from_meshes"]:
-		cut.gather(e, Transform3D.IDENTITY, j["box"], tris)
+		return [points, normals, places, fades]
 	var on: String = j["on"]
 	var by: String = j["by"]
 	var a: Vector2 = j["a"]
@@ -963,11 +978,53 @@ static func _cut(j: Dictionary) -> Array:
 	if not uneven:
 		planes.append([-side, -zero - reach])
 	steps.sort()
+	var facing: Array = {"wall": [Vector3(n.x, 0.0, n.y), 0.3], "up": [Vector3.UP, 0.35], "down": [Vector3.DOWN, 0.35], "prop": [Vector3.ZERO, 0.0]}[on]
+	var tris: Array = []
+	for e in j["from_meshes"]:
+		_gather(e, j["box"], facing[0], facing[1], planes, tris)
+	var shift := 0.5 if j["share"] == 2 else 0.0
+	var solid := j.has("solid")
 	for t in tris:
-		var tn: Vector3 = t[3]
-		if (on == "wall" and tn.x * n.x + tn.z * n.y < 0.3) or (on == "up" and tn.y < 0.35) or (on == "down" and tn.y > -0.35):
-			continue
-		var poly: Array = [[t[0], t[4]], [t[1], t[5]], [t[2], t[6]]]
+		# Most lie wholly inside: nothing to cut off.
+		if t[6]:
+			var p: Vector3 = t[0]
+			var q: Vector3 = t[1]
+			var r: Vector3 = t[2]
+			var x := PackedFloat64Array([way.dot(p) - start, way.dot(q) - start, way.dot(r) - start])
+			var whole := true
+			for s: float in steps:
+				if s > minf(x[0], minf(x[1], x[2])) + 0.001 and s < maxf(x[0], maxf(x[1], x[2])) - 0.001:
+					whole = false
+					break
+			var d: PackedFloat64Array  # how far they are from the edge
+			if uneven:
+				d = PackedFloat64Array([side.y * (p.y - at.call(Vector2(p.x, p.z))), side.y * (q.y - at.call(Vector2(q.x, q.z))), side.y * (r.y - at.call(Vector2(r.x, r.z)))])
+				whole = whole and d[0] <= reach and d[1] <= reach and d[2] <= reach
+			else:
+				d = PackedFloat64Array([side.dot(p) - zero, side.dot(q) - zero, side.dot(r) - zero])
+			if whole:
+				var mid := p / 3 + q / 3 + r / 3
+				if on == "wall":
+					if absf((mid.x - a.x) * n.x + (mid.z - a.y) * n.y - half) > past:
+						continue  # another wall's
+				elif on != "prop" and absf(mid.y - float(at.call(Vector2(mid.x, mid.z)))) > 0.08:
+					continue  # not this floor
+				for k in 3:
+					var c: Vector3 = t[k]
+					points.append(c)
+					normals.append(Vector3.UP if solid else t[k + 3])
+					places.append(Vector2(c.x, c.z))
+					if solid:
+						fades.append(Vector2(9.0, 1.0))
+						continue
+					var here := w
+					if thin[0]:
+						here = minf(here, TAPER * maxf(0.0, x[k] - from))
+					if thin[1]:
+						here = minf(here, TAPER * maxf(0.0, to - x[k]))
+					fades.append(Vector2(here * shift - d[k], here))
+				continue
+		var poly: Array = [[t[0], t[3]], [t[1], t[4]], [t[2], t[5]]]
 		for p in planes:
 			poly = _clip_plane(poly, p[0], p[1])
 			if poly.is_empty():
@@ -1008,14 +1065,74 @@ static func _cut(j: Dictionary) -> Array:
 				if thin[1]:
 					here = minf(here, TAPER * maxf(0.0, to + start - way.dot(c[0])))
 				var d: float = side.y * (c[0].y - at.call(Vector2(c[0].x, c[0].z))) if uneven else side.dot(c[0]) - zero
-				uv.append(Vector2(9.0, 1.0) if j.has("solid") else Vector2((here * 0.5 if j["share"] == 2 else 0.0) - d, here))
+				uv.append(Vector2(9.0, 1.0) if solid else Vector2(here * shift - d, here))
 			for i in range(1, q.size() - 1):
 				for k in [0, i, i + 1]:
-					out[0].append(q[k][0])
-					out[1].append(Vector3.UP if j.has("solid") else q[k][1])
-					out[2].append(Vector2(q[k][0].x, q[k][0].z))
-					out[3].append(uv[k])
-	return out
+					points.append(q[k][0])
+					normals.append(Vector3.UP if solid else q[k][1])
+					places.append(Vector2(q[k][0].x, q[k][0].z))
+					fades.append(uv[k])
+	return [points, normals, places, fades]
+
+
+# A mesh's triangles near the box: those that face `way` at least
+# `least`, and aren't all behind one of the planes [normal, distance]. Each is [its three points,
+# their normals, true if no plane cuts it].
+static func _gather(e: Dictionary, box: AABB, way: Vector3, least: float, planes: Array, out: Array) -> void:
+	var data := Cut._cells(e["data"])
+	var xf: Transform3D = e["xf"]
+	if is_zero_approx(xf.basis.determinant()):
+		return
+	var nb := xf.basis.inverse().transposed()
+	var flip := xf.basis.determinant() < 0.0
+	var local := (xf.affine_inverse() * box).grow(0.0001)
+	var refs: Array = Cut.near(data, local)
+	var si := -1
+	var v: PackedVector3Array
+	var ns: PackedVector3Array
+	var idx: PackedInt32Array
+	var smooth := false
+	for ref: Vector2i in refs:
+		if ref.x != si:  # (all threads read the same meshes: getting these for every triangle makes them wait for each other)
+			si = ref.x
+			var sf: Array = data["s"][si]
+			v = sf[0]
+			ns = sf[1]
+			idx = sf[2]
+			smooth = ns.size() == v.size()
+		var i := ref.y * 3
+		var j := i + (2 if flip else 1)
+		var k := i + (1 if flip else 2)
+		if not idx.is_empty():
+			i = idx[i]
+			j = idx[j]
+			k = idx[k]
+		var p := v[i]
+		var q := v[j]
+		var r := v[k]
+		var lo := p.min(q).min(r)
+		if not AABB(lo, p.max(q).max(r) - lo).grow(0.00001).intersects(local):
+			continue
+		p = xf * p
+		q = xf * q
+		r = xf * r
+		var n := (r - p).cross(q - p)
+		var area := n.length()
+		if area < 1e-9:
+			continue
+		n /= area
+		if way.dot(n) < least:
+			continue
+		var inside := 3
+		for c in planes:
+			var w: Vector3 = c[0]
+			var d: float = c[1]
+			var on := int(w.dot(p) >= d) + int(w.dot(q) >= d) + int(w.dot(r) >= d)
+			inside = mini(inside, on)
+			if on == 0:
+				break
+		if inside > 0 or planes.is_empty():
+			out.append([p, q, r, (nb * ns[i]).normalized() if smooth else n, (nb * ns[j]).normalized() if smooth else n, (nb * ns[k]).normalized() if smooth else n, inside == 3])
 
 
 # The part of a polygon ([point, normal] each) with k.dot(point) above d.
@@ -1050,7 +1167,7 @@ static func _clip(poly: Array, side: Callable) -> Array:
 
 
 func _show(rec: Dictionary, j: Dictionary, made: Array) -> void:
-	if rec.get("gone", false):
+	if rec.get("gone", false) or (j.has("id") and not view.props.has(j["id"])):
 		return
 	if not made[0].is_empty():
 		var parent: Node3D = view.props[j["id"]]["node"] if j.has("id") else view._level_root(j["y"])

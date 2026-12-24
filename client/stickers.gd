@@ -984,7 +984,7 @@ func _tris_of(m: Mesh) -> Dictionary:
 	var c = _mesh_cache.get(m.get_instance_id())
 	if c != null and c[0].get_ref() == m:
 		return c[1]
-	var out := {"s": [], "cells": {}, "size": 0.0, "wide": [], "box": m.get_aabb(), "total": 0, "sorted": false}
+	var out := {"s": [], "cells": {}, "size": 0.0, "wide": [], "box": m.get_aabb(), "total": 0, "sorted": false, "lock": Mutex.new()}
 	for i in m.get_surface_count():
 		if m is ArrayMesh and m.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES:
 			continue

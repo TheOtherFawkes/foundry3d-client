@@ -19,7 +19,7 @@ var result := {}               # what comes out: {groups: {key: {node, v, n, uv,
 var stop := false
 var task := -1                 # its number in the WorkerThreadPool
 var todo: Array = []           # stickers.gd: the surfaces whose triangles still have to be fetched, null = not looked for yet
-static var _sorting := Mutex.new()  # a mesh is sorted by one thread, the others wait for it
+static var _sorting := Mutex.new()  # guards "sorted" of the meshes
 var _inside := {}              # objects around the picture's middle, which hide nothing
 
 
@@ -81,13 +81,25 @@ static func axes(n: Vector3, r: float) -> Array:
 
 # ---------------- Triangles ----------------
 
-# Sorts a large mesh's triangles by place, once per mesh.
+# Sorts a large mesh's triangles by place, once per mesh: one thread does it, the others that need this one wait.
 static func _cells(out: Dictionary) -> Dictionary:
-	_sorting.lock()
-	if not out["sorted"]:
+	if _is_sorted(out):
+		return out
+	(out["lock"] as Mutex).lock()
+	if not _is_sorted(out):
 		_sort(out)
-	_sorting.unlock()
+		_sorting.lock()
+		out["sorted"] = true
+		_sorting.unlock()
+	(out["lock"] as Mutex).unlock()
 	return out
+
+
+static func _is_sorted(out: Dictionary) -> bool:
+	_sorting.lock()
+	var yes: bool = out["sorted"]
+	_sorting.unlock()
+	return yes
 
 
 static func _sort(out: Dictionary) -> void:
@@ -117,27 +129,19 @@ static func _sort(out: Dictionary) -> void:
 	out["cells"] = cells
 	out["wide"] = wide
 	out["size"] = size
-	out["sorted"] = true
 
 
-# Adds a mesh's triangles near `box` (in the sticker's space): [a, b, c, normal, na, nb, nc, box, entry].
-func gather(e: Dictionary, to_base: Transform3D, box: AABB, out: Array) -> void:
-	var data := _cells(e["data"])
-	var xf: Transform3D = to_base * (e["xf"] as Transform3D)
-	if is_zero_approx(xf.basis.determinant()):
-		return
-	var nb := xf.basis.inverse().transposed()
-	var flip := xf.basis.determinant() < 0.0
-	var local := (xf.affine_inverse() * box).grow(0.0001)
+# Which of a mesh's triangles may be near a box in its own space: [Vector2i(surface, number), ...].
+static func near(data: Dictionary, local: AABB) -> Array:
 	var refs: Array = []
 	if data["size"] > 0.0:
 		var size: float = data["size"]
 		var full := (data["box"] as AABB).grow(size * 0.01)
 		if not full.intersects(local):
-			return
-		var near := full.intersection(local)
-		var a := Vector3i((near.position / size).floor())
-		var b := Vector3i((near.end / size).floor())
+			return refs
+		var part := full.intersection(local)
+		var a := Vector3i((part.position / size).floor())
+		var b := Vector3i((part.end / size).floor())
 		var seen := {}
 		for x in range(a.x, b.x + 1):
 			for y in range(a.y, b.y + 1):
@@ -150,6 +154,19 @@ func gather(e: Dictionary, to_base: Transform3D, box: AABB, out: Array) -> void:
 		for si in data["s"].size():
 			for t in data["s"][si][3]:
 				refs.append(Vector2i(si, t))
+	return refs
+
+
+# Adds a mesh's triangles near `box` (in the sticker's space): [a, b, c, normal, na, nb, nc, box, entry].
+func gather(e: Dictionary, to_base: Transform3D, box: AABB, out: Array) -> void:
+	var data := _cells(e["data"])
+	var xf: Transform3D = to_base * (e["xf"] as Transform3D)
+	if is_zero_approx(xf.basis.determinant()):
+		return
+	var nb := xf.basis.inverse().transposed()
+	var flip := xf.basis.determinant() < 0.0
+	var local := (xf.affine_inverse() * box).grow(0.0001)
+	var refs := near(data, local)
 	for ref: Vector2i in refs:
 		if stop:
 			return
