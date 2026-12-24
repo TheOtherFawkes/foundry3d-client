@@ -1044,6 +1044,7 @@ function cleanScene(scene) {
       // Stretched in height (client "v"), 1 = not.
       const tall = num(o[17]) && o[17] > 0 ? Math.max(0.001, Math.round(o[17] * 1000) / 1000) : 1;
       const far = o[18] ? 1 : 0; // always visible: the players' draw distance doesn't hide it
+      const fog = far && num(o[19]) ? Math.min(1, Math.max(0, Math.round(o[19] * 1000) / 1000)) : 0; // ... and how much fog lies on it, near or far
       const link = uid > 0 || mnt !== "" || tall !== 1 || far === 1;
       if (oy !== 0 || name || blk >= 0 || hh || tilt || link) out.push(oy);
       if (name || blk >= 0 || hh || tilt || link) out.push(name); // a name scripts use (MOVE, PATROL) and lights/sounds attach to
@@ -1054,6 +1055,7 @@ function cleanScene(scene) {
       if (mnt || tall !== 1 || far) out.push(mnt);
       if (tall !== 1 || far) out.push(tall);
       if (far) out.push(far);
+      if (fog) out.push(fog);
       return out;
     });
   // Shape rooms (step 7): polygons drawn in order; they merge in the clients.
@@ -1254,7 +1256,7 @@ function cleanScene(scene) {
     const atLeast0 = (v, d) => (num(v) ? Math.max(0, r4(v)) : d);
     out.fog = {
       on: fg.on ? 1 : 0, c: typeof fg.c === "string" && /^[0-9a-f]{6}$/i.test(fg.c) ? fg.c.toLowerCase() : "c4ccd4",
-      dd: atLeast0(fg.dd, 0.03), md: atLeast0(fg.md, 0.6), h: atLeast0(fg.h, 1),
+      dd: atLeast0(fg.dd, 0.03), st: atLeast0(fg.st, 30), md: atLeast0(fg.md, 0.6), h: atLeast0(fg.h, 1),
       sp: num(fg.sp) ? r4(fg.sp) : 0.3, dir: num(fg.dir) ? r4(fg.dir) : 90,
       in: fg.in === 0 ? 0 : 1, out: fg.out === 0 ? 0 : 1,
       ...(num(fg.lo) ? { lo: r4(fg.lo) } : {}), ...(num(fg.hi) ? { hi: r4(fg.hi) } : {}),

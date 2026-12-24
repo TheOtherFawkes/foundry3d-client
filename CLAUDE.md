@@ -586,6 +586,14 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Client: `dm_behave.gd` (Selection, Play mode). Messages: GM `behave-set {ids, change, starts?, scene}`, `behave-go {ids, on, scene}`; bot, only to GMs, `behaviours {scene, first, list:[{id, own, doing, script}]}`.
 - Check: `node tools/check_behave.js`; 150 wandering ones: +1 ms a picture, 5 writes a second.
 
+### Fog that starts at a distance, fog on always visible objects (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** distance fog is "only supposed to populate at distance"; objects that "always appear regardless of draw distance, with a pre determined fog value".
+- Scene JSON `fog.st` = where the distance fog starts (m). Missing = 30, in older scenes too: that they fogged up right at the player was the complaint. `scene_fog.gd _set_haze` puts it and the draw distance into the one fog Godot has: clear up to where the first of them starts. `haze()` stays the one answer for shaders.
+- `cover` (how much fog hides sky and horizon) gets less the further away the fog starts, so the landscape shows with ordinary fog.
+- Object key `fa` (0-1, props index 19, only with `far`): `scene_view.gd _fog_on` mixes it into the object's own material (less albedo, the fog's colour as emission). A second see-through layer over the object flickered. `tint_far` follows the fog's colour and the light.
+- Selection of several objects has "All picked objects" (`dm_builder.gd _build_picked_objects`): the place for more settings several objects share.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

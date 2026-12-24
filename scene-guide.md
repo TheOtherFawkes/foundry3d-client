@@ -169,10 +169,10 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 - **World window, Scene mode:** Sky (ten skies, your own pictures, or Dark for indoors), "Follow the time of day" with the hour, Draw distance, and what stands on the horizon: Trees, Hills, Mountains, Clouds and their height.
 - **Draw distance** is for players: things begin to fade a little before the middle and are gone at that many metres. The GM's view never fades. Any number can be typed.
 - **The horizon** is pictures far away. They shift a little as one walks and can't be reached. They don't show with the Dark sky.
-- **One object from far away** (a tower, a volcano): pick it and tick Always visible in Selection.
+- **One object from far away** (a tower, a volcano): pick it and tick Always visible in Selection. "Fog on it (%)" then gives it a fixed amount of fog, the same from near and far: 0 = none, 100 = only its outline. Several picked objects can be set at once.
 - **Own sky:** Library > From my computer, then pick it in the Sky list ("My picture: ..."). A panorama twice as wide as high looks right; other pictures are stretched.
 - A new scene has the open sky; a dungeon or cave from the Generator has none until you pick one.
-- Fog in the scene hides the sky and the horizon as well, the thicker the more.
+- **Fog in this scene** (World window): the air is clear up to "Distance fog starts at (m)", 30 unless you change it, and thickens from there. It also hides the sky and the horizon, the more the thicker it is and the nearer it starts. The drifting mist is separate: Mist density 0 turns it off.
 - Far things look like flat shapes in the colour of the horizon instead of dissolving into the sky: that is graphics quality Low.
 
 ## Rain and snow

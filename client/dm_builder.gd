@@ -52,6 +52,9 @@ var new_walls: WallControls     # Tool settings: what new rooms and walls are ma
 var face_buttons: Array = []     # Selection, "Only one side": a Button per SceneView.FACES
 var kit_buttons: Array = []      # the same for village walls, per SceneView.KIT_PARTS
 var picked_walls: WallControls  # Selection: the same settings of several picked walls
+var far_check: CheckBox        # Selection: "Always visible" of several picked objects ...
+var far_fog: SpinBox           # ... and how much fog lies on them
+const FAR_FOG_TIP := "How much of it the fog hides, the same from near and far. 0 = none, 100 = only its outline, in the colour of the fog or the horizon."
 var picked_box: VBoxContainer   # Selection: what several picked walls and wall sections have in common
 var height_spin: SpinBox        # wall height for new walls (new_walls')
 var width_row: Control
@@ -309,6 +312,50 @@ func _row(parent: Node, t: String) -> HFlowContainer:
 	return r
 
 
+# Selection: what several picked objects share.
+func _build_picked_objects(box: VBoxContainer) -> void:
+	parts["picked_objects"] = box
+	_head(box, "ALL PICKED OBJECTS")
+	far_check = CheckBox.new()
+	far_check.text = "Always visible"
+	far_check.tooltip_text = "Players see them however far away they are: draw distance and fog don't hide them."
+	far_check.focus_mode = Control.FOCUS_NONE
+	far_check.toggled.connect(func(on: bool): _set_far("always visible", func(id): view.set_prop_far(id, on, view.props[id].get("fa", 0.0))))
+	box.add_child(far_check)
+	var row := _row(box, "Fog on them (%)")
+	far_fog = _spin(row, 0.0, 100.0, 5.0, 0.0)
+	far_fog.allow_greater = false
+	far_fog.step = 0.1
+	far_fog.custom_arrow_step = 5.0
+	far_fog.tooltip_text = FAR_FOG_TIP
+	far_fog.value_changed.connect(func(v: float): _set_far("fog on objects", func(id): view.set_prop_far(id, true, v / 100.0)))
+
+
+func _picked_objects() -> Array:
+	return sel.filter(func(r): return r["t"] == "prop" and view.props.has(r["i"])).map(func(r): return r["i"])
+
+
+func _set_far(title: String, change: Callable) -> void:
+	if not _syncing:
+		dm._inspect_edit(title, "props:" + title, func(): _picked_objects().map(change))
+
+
+# Every frame while things are picked: shows what they are now, after undo too.
+func show_picked_objects() -> void:
+	var box: Control = parts["picked_objects"]
+	var ids: Array = _picked_objects() if sel.size() > 1 and dm._inspect_one().is_empty() else []
+	box.visible = not ids.is_empty()
+	if ids.is_empty():
+		return
+	var all: bool = ids.all(func(id): return view.props[id].get("far", false))
+	far_check.set_pressed_no_signal(all)
+	(far_fog.get_parent() as Control).visible = all
+	if not far_fog.get_line_edit().has_focus():
+		_syncing = true
+		far_fog.value = view.props[ids[0]].get("fa", 0.0) * 100.0  # the first one's
+		_syncing = false
+
+
 # Selection: the settings several picked walls and wall sections share (one alone
 # has its own fields there), and the buttons that paint one side of picked walls.
 func _build_picked(box: VBoxContainer) -> void:
@@ -319,6 +366,7 @@ func _build_picked(box: VBoxContainer) -> void:
 	parts["picked_walls"].add_child(picked_walls)
 	picked_walls.setup(self, "picked")
 	picked_walls.changed.connect(_apply_look)
+	_build_picked_objects(dm._part(box))
 	var type_box: VBoxContainer = dm._part(box)
 	parts["piece"] = type_box
 	_head(type_box, "ALL PICKED WALL SECTIONS")
@@ -603,6 +651,7 @@ func _fog_controls(box: VBoxContainer) -> void:
 	_row(box, "Fog colour").add_child(c)
 	fog_ui["c"] = c
 	_fog_number(box, "dd", "Distance fog density", 0.005, "Hides what is far away. 0 = none, 0.03 = haze, 0.2 = thick. Lamps don't light this part.")
+	_fog_number(box, "st", "Distance fog starts at (m)", 5.0, "Up to this distance the air is clear. 0 = the fog begins right at the player. The nearer and thicker the fog, the more it hides the sky and the horizon.")
 	_fog_number(box, "md", "Mist density", 0.1, "The drifting mist above the floors. 0 = none, 0.6 = light, 3 = thick. Lamps light it.")
 	_fog_number(box, "h", "Mist height (m)", 0.1, "How far the mist reaches above the floor. It always stays below ceilings.")
 	_fog_number(box, "sp", "Drift speed (m/s)", 0.1, "How fast the mist moves. 0 = it stands still; below 0 = the other way.").allow_lesser = true
@@ -643,7 +692,7 @@ func sync_fog() -> void:
 	for k in ["on", "in", "out"]:
 		fog_ui[k].button_pressed = f[k] == 1
 	fog_ui["c"].color = Color(f["c"])
-	for k in ["dd", "md", "h", "sp", "dir"]:
+	for k in ["dd", "st", "md", "h", "sp", "dir"]:
 		fog_ui[k].value = f[k]
 	fog_ui["all"].button_pressed = not f.has("lo") and not f.has("hi")
 	fog_ui["lo"].value = f.get("lo", 0.0)
@@ -665,7 +714,7 @@ func _on_fog() -> void:
 	var f := {"c": (fog_ui["c"].color as Color).to_html(false)}
 	for k in ["on", "in", "out"]:
 		f[k] = 1 if fog_ui[k].button_pressed else 0
-	for k in ["dd", "md", "h", "sp", "dir"]:
+	for k in ["dd", "st", "md", "h", "sp", "dir"]:
 		f[k] = fog_ui[k].value
 	if not fog_ui["all"].button_pressed:
 		f["lo"] = fog_ui["lo"].value
@@ -2268,7 +2317,7 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 			view.paint_prop(pid, (o["spec"] as Dictionary).duplicate(true))  # add_prop() leaves models their own look
 		if o.has("m"):
 			view.props[pid]["m"] = o["m"]  # an overridden mount side goes with the copy
-		view.set_prop_far(pid, o.get("far", false))
+		view.set_prop_far(pid, o.get("far", false), o.get("fa", 0.0))
 		umap[int(o.get("u", 0))] = pid
 		var n := str(o.get("name", ""))
 		if n != "":

@@ -270,6 +270,7 @@ func clear() -> void:
 	# A new scene builds its own materials: the old ones (and the textures only
 	# they used) are let go.
 	_mats.clear()
+	_fogged.clear()
 	_waiting.clear()
 	walls.clear()
 	effects.clear()
@@ -346,6 +347,8 @@ func to_data() -> Dictionary:
 			oa.append(tall)
 		if far == 1:
 			oa.append(far)
+			if v.get("fa", 0.0) > 0.0:
+				oa.append(v["fa"])
 		o.append(oa)
 	var rm := []
 	for r in rooms:
@@ -878,7 +881,7 @@ func _load_prop(o, spec_at: Callable) -> int:
 	if pid >= 0 and o.size() >= 18 and _is_num(o[17]) and float(o[17]) > 0.0:
 		stretch_prop(pid, float(o[17]))
 	if pid >= 0 and o.size() >= 19 and _flag(o[18]):
-		set_prop_far(pid, true)
+		set_prop_far(pid, true, _far_fog(o))
 	if pid >= 0 and o.size() >= 10 and o[9] is String:
 		props[pid]["name"] = str(o[9]).strip_edges()
 	return pid
@@ -1289,8 +1292,9 @@ func _change_prop(id: int, o: Array, spec_at: Callable) -> void:
 	_links_ok = false
 	var spec: Dictionary = spec_at.call(o, 5)
 	var far := o.size() > 18 and _flag(o[18])
-	var other: bool = far != p.get("far", false)
+	var other: bool = far != p.get("far", false) or _far_fog(o) != p.get("fa", 0.0)
 	p["far"] = far
+	p["fa"] = _far_fog(o)
 	if other or (Textures.spec_key(spec) != Textures.spec_key(p["spec"]) and not Props.is_sprite_kind(p["kind"])):
 		if not Props.is_sprite_kind(p["kind"]):
 			p["spec"] = spec
@@ -3977,7 +3981,7 @@ func _build_prop(o: Dictionary) -> void:
 	n.rotation = Vector3(float(o.get("rx", 0.0)), o["rot"], float(o.get("rz", 0.0)))
 	n.scale = prop_scale(o)
 	if o.get("far", false):
-		_never_fade(n)
+		_never_fade(n, o.get("fa", 0.0))
 	add_child(n)
 	o["node"] = n
 	if fx != null and fx.dm:
@@ -4003,24 +4007,32 @@ func move_prop(id: int, x: float, z: float) -> void:
 		_follow(id)
 
 
-# Always visible: neither the players' draw distance nor fog hides it.
-func set_prop_far(id: int, on: bool) -> void:
-	if props.has(id) and props[id].get("far", false) != on:
+# Always visible: neither the players' draw distance nor fog hides it. Instead it has as much
+# fog on it as the GM says (0-1), the same from near and far.
+func set_prop_far(id: int, on: bool, fog_on := 0.0) -> void:
+	fog_on = clampf(snappedf(fog_on, 0.001), 0.0, 1.0) if on else 0.0
+	if props.has(id) and (props[id].get("far", false) != on or props[id].get("fa", 0.0) != fog_on):
 		props[id]["far"] = on
+		props[id]["fa"] = fog_on
 		_build_prop(props[id])
 
 
+# The same from an object's entry in the scene data.
+func _far_fog(o: Array) -> float:
+	return clampf(snappedf(float(o[19]), 0.001), 0.0, 1.0) if o.size() > 19 and _flag(o[18]) and _is_num(o[19]) else 0.0
+
+
 # Drawn after the veil that hides what is far (scene_sky.gd), with materials of its own.
-func _never_fade(n: Node3D) -> void:
+func _never_fade(n: Node3D, fog_on: float) -> void:
 	for mi: GeometryInstance3D in n.find_children("*", "GeometryInstance3D", true, false):
 		if mi.material_override != null:
-			mi.material_override = _unfaded(mi.material_override)
+			mi.material_override = _unfaded(mi.material_override, fog_on)
 		elif mi is MeshInstance3D and mi.mesh != null:
 			for i in mi.mesh.get_surface_count():
-				mi.set_surface_override_material(i, _unfaded(mi.get_active_material(i)))
+				mi.set_surface_override_material(i, _unfaded(mi.get_active_material(i), fog_on))
 
 
-func _unfaded(m: Material) -> Material:
+func _unfaded(m: Material, fog_on: float) -> Material:
 	if not m is BaseMaterial3D and m != null:
 		return m
 	var own: BaseMaterial3D = StandardMaterial3D.new() if m == null else m.duplicate()
@@ -4035,7 +4047,54 @@ func _unfaded(m: Material) -> Material:
 		for pair in _waiting[id].duplicate():
 			if pair[0] == m:
 				_waiting[id].append([own, pair[1]])
+	if fog_on > 0.0:
+		_fog_on(own, fog_on)
 	return own
+
+
+# The fog on always visible objects is part of their own look: that much less light comes back
+# from them, and as much of the colour of the distance from them instead.
+var _fogged: Array = []           # [weakref of the material, amount, its own light or colour (linear)]
+var _far_colour := Color.BLACK
+
+
+func _fog_on(m: BaseMaterial3D, amount: float) -> void:
+	var left := 1.0 - amount
+	var c := m.albedo_color.srgb_to_linear() * left
+	c.a = m.albedo_color.a
+	var own := c
+	if m.shading_mode != BaseMaterial3D.SHADING_MODE_UNSHADED:
+		m.albedo_color = c.linear_to_srgb()
+		m.metallic_specular *= left
+		m.emission_energy_multiplier = m.emission_energy_multiplier * left if m.emission_enabled else 1.0
+		own = m.emission.srgb_to_linear() if m.emission_enabled else Color.BLACK
+		if m.emission_energy_multiplier <= 0.0:
+			m.emission_energy_multiplier = 1.0
+			m.emission_texture = null
+			own = Color.BLACK
+		m.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
+		m.emission_enabled = true
+	var entry := [weakref(m), amount, own]
+	_fogged.append(entry)
+	_fog_colour(entry)
+
+
+func _fog_colour(entry: Array) -> void:
+	var m: BaseMaterial3D = entry[0].get_ref()
+	var add := _far_colour.srgb_to_linear() * float(entry[1])
+	if m.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
+		m.albedo_color = Color(entry[2].r + add.r, entry[2].g + add.g, entry[2].b + add.b, entry[2].a).linear_to_srgb()
+	else:
+		add /= m.emission_energy_multiplier
+		m.emission = Color(entry[2].r + add.r, entry[2].g + add.g, entry[2].b + add.b).linear_to_srgb()
+
+
+# The fog or the light changed (scene_fog.gd).
+func tint_far(c: Color) -> void:
+	if c != _far_colour:
+		_far_colour = c
+		_fogged = _fogged.filter(func(e): return e[0].get_ref() != null)
+		_fogged.map(_fog_colour)
 
 
 # The object's height above its floor (0 = on it): Free place, or Lock to surface
@@ -4669,7 +4728,7 @@ func _skin_stones(least_ms := 1.0) -> void:
 func _skin_stone(o: Dictionary) -> void:
 	if (o["spec"] as Dictionary).is_empty() and is_instance_valid(o["node"]):
 		var m := material_for(stone_spec(o))
-		((o["node"] as Node).get_child(0) as MeshInstance3D).material_override = _unfaded(m) if o.get("far", false) else m
+		((o["node"] as Node).get_child(0) as MeshInstance3D).material_override = _unfaded(m, o.get("fa", 0.0)) if o.get("far", false) else m
 
 
 var _roof_shapes: Array = []   # [[merged outline, its room], ...] of every ceiling built

@@ -23,7 +23,7 @@ globalThis.JournalEntry = class extends Doc { static async create(d) { const j =
 
 // An older scene: open land, a room, and a sky that was never chosen.
 const scene = { format: 1, rooms: [{ p: [[-9, -7], [-3, -7], [-3, -1], [-9, -1]], h: 2.5 }], grounds: [{ p: [[-3, -3], [3, -3], [3, 3], [-3, 3]], h: [], f: -1, y: 0, u: 1 }],
-  props: [["pillar", 0, -60, 0, 6, -1]], sky: { k: "dark" }, spawn: [3, 2, 0] };
+  props: [["pillar", 0, -60, 0, 6, -1], ["pillar", 4, -60, 0, 6, -1]], sky: { k: "dark" }, spawn: [3, 2, 0] };
 files.set("hall.json", Buffer.from(JSON.stringify(scene)));
 files.set("worlds/w/foundry3d-scenes/hall.json", Buffer.from(JSON.stringify(scene)));
 
@@ -113,6 +113,26 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await gm.ask({ do: "m.dm._inspect_object_set(m.view.props.keys()[0], 'far', true)" });
   await until(() => mike.see("m.view.sees_always() and m.camera.far == 4000.0"), "Always visible: the player sees that object beyond it");
   await picture("always");
+  // Several objects at once, with fog on them; and where the scene's own fog starts.
+  await gm.ask({ do: "m.dm.builder._add_sel({'t': 'prop', 'i': m.view.props.keys()[1]})" });
+  await wait(300);
+  check(await gm.see(`${B}parts['picked_objects'].visible and not ${B}far_check.button_pressed`), "two objects picked: their shared settings show");
+  await gm.ask({ do: `${B}far_check.button_pressed = true` });
+  await wait(300);
+  await gm.ask({ do: `${B}far_fog.value = 40.0` });
+  const fogged = (n) => `m.view.props.values().filter(func(o): return o.get('far', false) and is_equal_approx(o.get('fa', 0.0), ${n})).size() == 2`;
+  await both(fogged(0.4), "40 % fog on both, for the player too");
+  await wait(1000);
+  await gm.ask({ do: "m.dm.undo_step(false)" });
+  await both(fogged(0), "Undo takes the fog off both");
+  await gm.ask({ do: "m.dm.undo_step(true)" });
+  await both(fogged(0.4), "Redo puts it back");
+  await gm.ask({ do: `${B}fog_ui['on'].button_pressed = true` });
+  await both("m.view.fog.get('on') == 1 and m.view.fog['st'] == 30.0", "Fog starts 30 m away unless told otherwise");
+  await type(`${B}fog_ui['st']`, "12");
+  await both("m.view.fog['st'] == 12.0", "Distance fog starts at 12 m");
+  await until(() => mike.see(`${env}fog_depth_begin == 12.0`), "... on the player's screen");
+  await gm.ask({ do: `${B}fog_ui['on'].button_pressed = false` });
   await type(D("d"), "2500");
   await both("m.view.distance['d'] == 2500.0", "Draw distance above the arrows' range");
   await click(D("on"));

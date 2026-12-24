@@ -196,11 +196,11 @@ func _kinds() -> Dictionary:
 		"draw distance": func(): v.set_distance({"on": 1, "d": float(rng.randi_range(30, 300)), "trees": rng.randi_range(0, 1), "clouds": 1}),
 		"always visible": func():
 			var id: int = v.scene_props()[_any(v.scene_props())]
-			v.set_prop_far(id, not v.props[id].get("far", false)),
+			v.set_prop_far(id, not v.props[id].get("far", false) or rng.randf() < 0.5, 0.2 + rng.randf() * 0.8),
 		"lighting": func():
 			v.lighting = {"on": 1, "amb": rng.randi_range(0, 100)}
 			v.fx.dirty = true,
-		"mist": func(): v.set_fog({} if not v.fog.is_empty() else {"on": true}),
+		"mist": func(): v.set_fog({} if not v.fog.is_empty() else {"on": true, "st": float(rng.randi_range(0, 90))}),
 		"weather": func(): v.set_weather({"k": ["rain", "snow"][rng.randi_range(0, 1)], "a": rng.randf()}),
 		"music": func(): v.mix = [{"id": "x", "s": "a.ogg", "n": "A", "l": "music", "v": rng.randf(), "loop": 1}],
 		"mask": func(): v.gm_mask = {"m": 1, "t": ["moss", "wood"].slice(0, rng.randi_range(1, 2))},
@@ -381,7 +381,7 @@ func _all() -> Dictionary:
 		var o: Dictionary = v.props[id]
 		var tex := ""
 		for mi in ([o["node"]] if o["node"] is MeshInstance3D else []) + o["node"].find_children("*", "MeshInstance3D", true, false):
-			tex += str(v._mats.find_key(mi.material_override)) + (" far " if mi.material_override is BaseMaterial3D and mi.material_override.disable_fog else " ")
+			tex += str(v._mats.find_key(mi.material_override)) + (" far %s " % v._fogged.filter(func(f): return f[0].get_ref() == mi.material_override).map(func(f): return f[1]) if mi.material_override is BaseMaterial3D and mi.material_override.disable_fog else " ")
 		out["objects"].append([o["node"].transform, "%s vis=%s kids=%d %s" % [o["kind"], o["node"].visible, v.children_of(id).size(), tex]])
 	for list in [v.walls, v.roofs, v.effects]:
 		for k in list:
