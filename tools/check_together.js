@@ -231,7 +231,7 @@ files.set("foundry3d-sounds/Tavern.ogg", fs.readFileSync(path.join(root, "client
   await until(() => has(goblin) === "silver:0", "everything is taken from the body: " + all());
   check(has(gret) === "Arrow:15 Knife:1 Rusty key:1 silver:9", "... and Gret has it: " + has(gret));
   await until(() => mike.see("'Rusty key' in str(m.trade_window.trade)"), "the open trade lists what was just looted");
-  check(await ann.see("'(x4)' in str(m.trade_window.theirs.find_children('*', 'Label', true, false).map(func(l): return l.text))"), "... and still offers 4 arrows");
+  await until(() => ann.see("'(x4)' in str(m.trade_window.theirs.find_children('*', 'Label', true, false).map(func(l): return l.text))"), "... and still offers 4 arrows");
   await give(mike, gret, "Knife", 1);
   await agree();
   check(has(vark).startsWith("Arrow:4 Knife:1 Scroll of Fire:1") && sum() === whole, "looted things change hands, nothing is lost or doubled: " + all());
