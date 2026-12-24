@@ -1,0 +1,6 @@
+{
+  "damage": "once",
+  "byName": {
+    "Bomb": { "shape": "circle", "size": 1.4 }
+  }
+}

@@ -234,6 +234,7 @@ async function install() {
   // The rules of the world's game system: systems/<system id>/ (systems.js).
   gameSystem = await Systems.start(tab, s.systemId, config.lightRules ? { rules: { light: config.lightRules } } : {});
   await tab.evaluate(F.installRolls);
+  await tab.evaluate(F.installAreas, Systems.METRES);
   await tab.evaluate(F.installCards);
   await tab.evaluate(Journal.install);
   await tab.evaluate(Trade.install);
@@ -2067,6 +2068,7 @@ async function leaveScene(key, reason, body = true) {
   const theirs = turnIn(s.scene)?.player?.userId === key;
   sessions.delete(key);
   for (const f of flows.list()) if ([f.refs.attacker, f.refs.target].some((r) => r?.userId === key)) flows.cancel(f.id);
+  for (const f of flows.list()) for (const r of f.refs.targets || []) if (r.userId === key) r.gone = true; // (what follows leaves them out)
   pendingMoves.delete(key);
   teleportedAt.delete(key);
   stateNow(s.scene).zones.delete(playerKey(key));
@@ -3239,6 +3241,11 @@ async function handle(from, msg) {
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
         if (!mayAct(from)) throw new Error("Wait for your turn.");
+        if (msg.area) {
+          const t = turnOf(from);
+          await startArea({ scene: s.scene, by: from, kind: "attack", itemId: String(msg.itemId || ""), msg, attacker: refOf(from, s), turnPlayer: t ? t.player || t.enemy : null });
+          break;
+        }
         if (s.enemy && msg.targetUserId) {
           // A possessed enemy attacks a player the enemy way.
           const notes = [];
@@ -3275,6 +3282,10 @@ async function handle(from, msg) {
         const itemId = rest.join(":");
         const turn = turnIn(scene);
         const mine = turn && (attacker.userId ? turn.player?.userId === attacker.userId && turn.player : turn.enemy?.id === attacker.tokenId && turn.enemy);
+        if (msg.area && ["attack", "use"].includes(kind)) {
+          await startArea({ scene, by: from, kind, itemId, msg, attacker, turnPlayer: kind === "attack" && mine && !mine.attacked ? mine : null });
+          break;
+        }
         const targets = await targetRefs(scene, msg.targets);
         if (kind === "test") {
           await withDice(F.rollAbility, { ...attacker, ability: itemId, light: null });
@@ -3291,6 +3302,15 @@ async function handle(from, msg) {
           }
           if (notes.length) throw new Error(notes.join(" "));
         } else throw new Error("Unknown ability.");
+        break;
+      }
+      case "area-set": {
+        // The GM gives something a character or creature can do its area for good, or takes it away.
+        requireDm(from);
+        const ref = await targetRef(sceneOf(msg), { targetUserId: msg.by?.userId, targetId: msg.by?.id });
+        await foundry(F.setArea, { ...ref, ability: String(msg.ability || ""), area: areaOf(msg.area) || { none: true } });
+        send({ to: from, type: "abilities", userId: ref.userId || "", id: ref.enemy ? ref.tokenId : "", list: await foundry(F.abilities, ref) });
+        if (ref.userId) await sendSheets(ref.userId);
         break;
       }
       case "prompt-answer": {
@@ -3448,6 +3468,11 @@ async function handle(from, msg) {
         if (!mayAct(from)) throw new Error("Wait for your turn.");
         const a = msg.action && typeof msg.action === "object" ? msg.action : {};
         if (["power", "feat", "use"].includes(String(a.kind)) && gameSystem.can.includes("use")) {
+          if (msg.area) {
+            await startArea({ scene: s.scene, by: from, kind: "use", itemId: String(a.itemId || ""), msg, attacker: refOf(from, s) });
+            send({ to: from, type: "sheet-result", text: "" });
+            break;
+          }
           // A scroll, a feat or an item, on whoever they picked (or nobody).
           await flows.begin({
             kind: "use", args: { itemId: String(a.itemId || ""), sight: sights(msg), place: usePlace(s.scene, msg) }, scene: s.scene, by: from,
@@ -5197,8 +5222,55 @@ async function startAttack({ scene, by, attacker, target, itemId, light, face, t
   if (turnPlayer) broadcastTurn(scene);
 }
 
+// ---- Areas (client/area.gd draws and aims them) ----
+
+// An area as a client sends it, or null: its shape in squares, and what is known of the spot it was aimed at.
+function areaOf(raw) {
+  const n = (v, or) => (Number.isFinite(v) ? v : or);
+  const shape = ["circle", "cone", "line"].find((k) => k === raw?.shape);
+  if (!shape || !(n(raw.size, 0) > 0)) return null;
+  return { shape, size: raw.size, self: !!raw.self, walls: raw.walls !== false,
+    ...(shape === "cone" ? { angle: Math.max(1, Math.min(360, n(raw.angle, 53))) } : {}), ...(shape === "line" ? { width: Math.max(0, n(raw.width, 1)) } : {}) };
+}
+
+// Somebody attacks, or uses something, on an area. Who is in it is worked out by the client that saw the scene
+// (msg.targets), as are the walls. The rules make one flow of it, and one for each in it after that.
+async function startArea({ scene, by, kind, attacker, itemId, msg, turnPlayer = null }) {
+  const area = areaOf(msg.area);
+  if (!area) throw new Error("That area has no size.");
+  if (!gameSystem.can.includes("area")) throw new Error("The rules for this game system know no areas.");
+  if (turnPlayer?.attacked) throw new Error(attacker.name + " already attacked this turn.");
+  if (turnPlayer) turnPlayer.attacked = true; // set first, so a second click can't slip in
+  try {
+    const raws = Array.isArray(msg.light) ? msg.light : [];
+    const targets = [], lights = [];
+    for (const [i, o] of (Array.isArray(msg.targets) ? msg.targets : []).entries()) {
+      const ref = await targetRef(scene, { targetUserId: o?.userId, targetId: o?.id }).catch(() => null);
+      if (!ref || targets.some((t) => t.key === ref.key)) continue; // gone a moment ago
+      targets.push(ref);
+      lights.push(raws[i] || {});
+    }
+    const visionOf = async (ref) => (ref.userId ? sessions.get(ref.userId)?.vision
+      : foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: ref.tokenId }).catch(() => null));
+    const mine = await visionOf(attacker);
+    const infos = [];
+    for (const [i, t] of targets.entries()) infos.push(lightInfo(lights[i], mine, await visionOf(t), stateNow(scene).lighting));
+    await flows.begin({
+      kind, args: { itemId, area: { ...area, ...sightOf(msg.area) }, sight: lights.map(sightOf), place: usePlace(scene, { ...msg, light: lights }) },
+      refs: { attacker, targets }, scene, by, areaLights: infos, extra: { turnPlayer, turnId: turnIn(scene)?.turnId || null },
+      // Everybody sees where it went, once the rules have let it happen.
+      begun: () => send({ to: "all", type: "area", scene, by: { userId: attacker.userId || "", id: attacker.enemy ? attacker.tokenId : "" }, area,
+        at: [0, 1, 2].map((i) => Number(msg.area.at?.[i]) || 0), way: Number(msg.area.way) || 0, attack: kind === "attack" }),
+    });
+  } catch (e) {
+    if (turnPlayer) turnPlayer.attacked = false;
+    throw e;
+  }
+  if (turnPlayer) broadcastTurn(scene);
+}
+
 // A hidden attack: everyone sees the blow and what it did, not what was rolled for it.
-const whatIsSeen = ({ weapon, ranged, hit, damage, hp, maxHp, dead }) => ({ hidden: true, weapon, ranged, hit, damage, hp, maxHp, dead });
+const whatIsSeen = ({ weapon, ranged, area, hit, damage, hp, maxHp, dead }) => ({ hidden: true, weapon, ranged, area, hit, damage, hp, maxHp, dead });
 
 // After every step: sheets change (Omens, ammo, HP), and an attack may be decided.
 async function onFlowStep(flow, r) {

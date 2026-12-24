@@ -83,4 +83,4 @@ function splash(id) {
   return ["jpg", "png", "webp"].map((e) => path.join(SHIPPED, id, "splash." + e)).find((f) => fs.existsSync(f)) || null;
 }
 
-module.exports = { start, read, merge, splash };
+module.exports = { METRES, start, read, merge, splash };

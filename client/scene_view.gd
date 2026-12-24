@@ -4928,6 +4928,18 @@ func ceiling_over(p: Vector2, y: float) -> Array:
 
 
 # True when a dripstone that is thick enough where the line passes it stands between a and b.
+# How wide a stone is to each side at this height, 0 where it doesn't block sight (as below, upright).
+func stone_half(o: Dictionary, y: float) -> float:
+	var q := (o["node"] as Node3D).transform.affine_inverse() * Vector3(o["x"], y, o["z"])
+	var info := Bumpy.stone(o["kind"], int(o["seed"]))
+	var t := absf(q.y) / float(info["tall"])
+	if t > 1.0 or (q.y > 0.0) == (Props.mount(o["kind"]) == "top"):
+		return 0.0
+	var r: PackedFloat32Array = info["r"]
+	var wide := r[int(t * (r.size() - 1))] * float(o["size"])
+	return wide if wide >= STONE_SIGHT else 0.0
+
+
 func _stone_between(a: Vector3, b: Vector3) -> bool:
 	var a2 := Vector2(a.x, a.z)
 	var b2 := Vector2(b.x, b.z)
