@@ -21,6 +21,7 @@ const FAST_PAN := 3.0          # Shift+WASD speed multiplier
 const CAM_PITCH_DEFAULT := 1.28  # radians above the ground (about 73 degrees, the old fixed view)
 const CAM_PITCH_MIN := 0.15    # nearly level with the ground
 const CAM_PITCH_MAX := 1.55    # straight down
+const Pointer := preload("res://pointer.gd")
 const BRUSH_TOOLS := ["floor", "roof", "trigger", "objects"]
 const ORBIT_SPEED := 0.008     # radians per pixel dragged
 const CAM_DIST_PER_ZOOM := 1.044  # camera distance from the focus per unit of zoom
@@ -111,6 +112,7 @@ var top_bar: PanelContainer
 var tool_box: VBoxContainer    # Tool settings: a part per tool, one shows
 var tool_parts := {}           # tool id ("play:<id>" in Play mode) -> its part
 var tool_help: Label
+var pointer                    # pings and the Measure tool (pointer.gd)
 var brush_row: HBoxContainer   # Tool settings: Brush size, for the tools that paint with a brush
 var library                    # Library, Scene mode: textures and objects with their tags (asset_browser.gd)
 var library_parts := {}        # true (Scene) / false (Play) -> its part
@@ -3125,7 +3127,7 @@ func _use_tool(id: String) -> void:
 	tool = id
 	if edit_mode:
 		build_tool = id
-		if not id in ["select", "paint", "smooth"]:
+		if not id in ["select", "measure", "paint", "smooth"]:
 			build_item = id
 	if builder != null:
 		builder.cancel()
@@ -3158,6 +3160,7 @@ func _show_tool_parts() -> void:
 	panels.set_heading("dm.tool", "Tool: " + (b.text if b != null else tool))
 	tool_help.text = builder.help_text(tool) if edit_mode else {
 		"select": "Click a creature or player: pick it (Shift+click adds, drag on the ground: a box). Right click the ground: whoever is picked walks there. Right click a player with creatures picked: they go there and attack. Drag a creature or player: put them somewhere, through walls too. What you can do with it is in Selection.",
+		"measure": Pointer.HELP,
 		"place": InputActions.fmt("Pick a creature in the Library, then click where it goes. {rotate}: turn it. {cancel}: back to Select."),
 		"item": InputActions.fmt("Pick an item in the Library, then click where it lies. Players take it with {use}. {cancel}: back to Select."),
 	}.get(gm_tool, "")
@@ -3599,7 +3602,7 @@ func _update_preview(screen: Vector2) -> void:
 		prop_preview.visible = false
 	if ceil_lines != null:
 		ceil_lines.visible = false
-	if not active or not edit_mode or tool in ["paint", "smooth", "light", "sound", "select", "terrain", "stickers", "trigger", "checkpoint", "spawn"] or tool in DmBuilder.TOOLS:
+	if not active or not edit_mode or tool in ["paint", "smooth", "light", "sound", "select", "measure", "terrain", "stickers", "trigger", "checkpoint", "spawn"] or tool in DmBuilder.TOOLS:
 		preview.visible = false
 		return
 	var p = _ground_point(screen)
@@ -3693,6 +3696,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if _file_keys(event):
+		get_viewport().set_input_as_handled()
+		return
+	if pointer.input(event) or (event.is_action_pressed("cancel") and not InputActions.is_typing(self) and pointer.cancel()):
 		get_viewport().set_input_as_handled()
 		return
 	if edit_mode and _undo_input(event):
@@ -4872,6 +4878,15 @@ func _gm_input(event: InputEvent) -> bool:
 		_show_drag(_floor_point(event.position) if event.position.distance_to(drag_from) > CLICK_SLOP else null)
 		return true
 	return false
+
+
+# The left button was held still for a ping: letting go of it does nothing more.
+func held_still() -> void:
+	picker.forget()
+	box_start = null
+	box_rect.visible = false
+	dragging = false
+	_show_drag(null)
 
 
 # Exactly this creature, or this player's character.

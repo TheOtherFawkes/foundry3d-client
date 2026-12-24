@@ -2932,6 +2932,17 @@ async function handle(from, msg) {
         flows.tell(flow, [{ who: "target", text: flow.refs.attacker ? `The GM called off ${who}'s attack.` : `The GM called off ${who}'s roll.`, good: true }]);
         break;
       }
+      case "ping": {
+        // Somebody points at a spot: everybody who has that scene on the screen sees it.
+        const s = actingSession(from);
+        const scene = s ? s.scene : dms.get(from)?.view;
+        const at = [msg.x, msg.y, msg.z].map(Number);
+        if (!scene || msg.scene !== scene || !at.every(Number.isFinite)) break;
+        const { color } = await foundry(F.userInfo, { userId: from });
+        const name = dms.has(from) ? "GM" : sessions.get(from)?.character.name || "";
+        send({ to: "all", type: "ping", scene, x: at[0], y: at[1], z: at[2], name, color });
+        break;
+      }
       case "torch": {
         // Lights or douses the torch of whoever they play (any time, even off-turn).
         const s = actingSession(from);

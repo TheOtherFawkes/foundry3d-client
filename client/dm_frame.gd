@@ -9,10 +9,12 @@ extends RefCounted
 
 const InputActions := preload("res://input_actions.gd")
 
+const MEASURE := ["measure", "Measure", "How far it is from one point to another, straight through the air, in metres ({measure}). Click both, or drag. Only you see it."]
 # Per mode: [heading, [[tool id, name, tooltip], ...]]. Play mode's ids are dm_mode.gd gm_tool.
 const TOOLS := {
 	"scene": [
-		["", [["select", "Select", "Pick, move, turn, group and delete what is in the scene ({cursor_select}). {cancel} always comes back here."]]],
+		["", [["select", "Select", "Pick, move, turn, group and delete what is in the scene ({cursor_select}). {cancel} always comes back here."],
+			MEASURE]],
 		["STRUCTURE", [
 			["room", "Room", "Drag to draw a room with floor and walls. Overlapping rooms merge into one."],
 			["walls", "Walls", "Drag a straight free-standing wall ({no_snap}: no snapping)."],
@@ -36,7 +38,8 @@ const TOOLS := {
 			["checkpoint", "Checkpoint", "Click to place a named fast-travel spot; right click removes. Scripts can TELEPORT players there."],
 			["spawn", "Spawn point", "Click where players start in this scene (right click removes it)."]]]],
 	"play": [
-		["", [["select", "Select", "Select, move and command creatures. {cancel} always comes back here."]]],
+		["", [["select", "Select", "Select, move and command creatures. {cancel} always comes back here."],
+			MEASURE]],
 		["ADD", [
 			["place", "Creature", "Put creatures on the map: pick one in the Library, then click where it goes. {rotate} turns it."],
 			["item", "Item", "Lay an item in the scene, or give it to a player: pick one in the Library first."]]]],

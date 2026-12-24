@@ -607,7 +607,7 @@ async function userInfo({ userId }) {
   const user = game.users.get(userId);
   if (!user) throw new Error("Unknown Foundry user.");
   // Full Gamemasters only (role 4), matching the client's "(DM)" mark; Assistant GMs keep playing.
-  return { name: user.name, isGM: user.role >= CONST.USER_ROLES.GAMEMASTER };
+  return { name: user.name, isGM: user.role >= CONST.USER_ROLES.GAMEMASTER, color: String(user.color?.css || user.color || "") };
 }
 
 // Scenes live in this world's folder in Foundry's data folder, which the Foundry

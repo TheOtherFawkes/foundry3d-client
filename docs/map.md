@@ -52,6 +52,7 @@ there. "Target" notes below say where a job moves a part.
   with the player screen (Return to GM button, F4). Target: one Connect /
   Sign in flow where the role comes from the Foundry account (D5, J12); mouse
   captured on entering the world, Esc opens the Game menu (D4, J14).
+- `client/pointer.gd`: pings and the Measure tool, for the GM and players; check: `tools/check_pointer.js`.
 - `client/sheet.gd`: the character sheet (C).
 - `client/sheet_edit.gd`: the same window for the GM (Selection > Stats and items...): everything Foundry keeps of a
   creature or character, for the picked ones or their whole kind. The bot's side is `rules-bot/stats.js`.

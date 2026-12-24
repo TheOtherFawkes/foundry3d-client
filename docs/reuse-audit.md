@@ -250,3 +250,8 @@ For the implementing instance. These briefs only find and check; no code was cha
 
 - Godot endless-runner demos and chunk loaders (MIT, several): they move pieces of world past a standing player, for one player on one computer. Here everybody has to see the same, also who joins on the way, and camps, bodies and creatures have to stay in their places. So the party really walks (the ground has no end anyway) and `client/road.gd` makes the scenery from a seed.
 - Foundry modules **Tile Scroll** and **Parallaxia**: flat pictures on Foundry's own map only.
+
+## Pings and measuring (checked 2026-12-24)
+
+- Convention: Foundry and Roll20 ping by holding the left button still and draw it in the user's colour, with an arrow at the edge of the screen; the ruler goes from click to click or by dragging. Copied, except that a player's left button picks targets here, so they middle click.
+- Foundry modules **Pointer** and the like draw on Foundry's own map only. A line, a number and rings on the screen need no library in Godot.

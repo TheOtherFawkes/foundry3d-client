@@ -631,6 +631,16 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Brush size is the real width of the circle; ticking Scatter raises it to 4 if it is smaller.
 - Check: `tests/scatter_check.tscn` (`xvfb-run`).
 
+### Pings and measuring (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "Anyone can ping a spot that everybody in the scene sees. A measuring tool for GM and players shows true straight-line distance in metres, never squares."
+- `client/pointer.gd` (`main.pointer`, also `dm.pointer`): both, for the GM and players, drawn on a layer over the world and under every window.
+- **Ping:** the GM holds the left button still (Play mode, Select or Measure), players middle click, B for both and in Scene mode. The name (the character's, or "GM") in the user's colour from Foundry, 5 s, through walls, with an arrow at the edge while it is out of view. Message `ping {scene, x, y, z}` -> `ping {scene, x, y, z, name, color}` to all; screens showing another scene leave it out.
+- **Measure:** a tool in both modes of the GM (`measure`), U for everybody. Click and click, or drag; only on one's own screen. Distances are 3D, `Models.SQUARE` metres a square; a character counts from where it stands, as for attacks. A player reads the distance from themselves before the first click.
+- A new state in which a held left button means something else in Play mode has to be in `_may_hold`.
+- Weapon ranges and what the rules module says about them are still in squares: they belong to the game system.
+- Check: `SHOTS=<folder> node tools/check_pointer.js` (needs a screen).
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

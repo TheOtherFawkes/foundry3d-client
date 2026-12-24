@@ -28,6 +28,7 @@ const SheetImport := preload("res://sheet_import.gd")
 const CharCreator := preload("res://char_creator.gd")
 const LootWindow := preload("res://loot_window.gd")
 const Reach := preload("res://reach.gd")
+const Pointer := preload("res://pointer.gd")
 const RollPrompt := preload("res://roll_prompt.gd")
 const RollLog := preload("res://roll_log.gd")
 const DeathScene := preload("res://death_scene.gd")
@@ -179,7 +180,7 @@ const BODY_REACH := 1.6            # how near to a body to search it
 const BODY_AIM := 0.45             # and how straight at it, beside something else to use
 # What counts on the creation screen; the rest comes when we enter the world.
 const MAKING_ONLY := ["system", "making", "joined", "char-options", "char-owned", "char-rolled", "error", "load-scene", "asset-ready"]
-const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather", "travel",
+const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather", "travel", "ping",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
 	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level"]
 var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
@@ -256,6 +257,7 @@ var user_status: Label
 var hud: Hud                   # the player's screen: health, hotkeys, messages ... (hud.gd)
 var look_mode := true          # mouse-look: the mouse turns the view (Tab frees it for the UI)
 var look_pitch := 0.0          # looking up (+) or down (-); the camera's own, not synced
+var pointer                        # pings and measuring (pointer.gd)
 var reach_left := 0.0          # seconds until both are worked out again
 var roll_label                 # rolls and answers, a line in the messages (hud.gd Line)
 
@@ -310,6 +312,10 @@ func _ready() -> void:
 	dm.open_settings = func(): settings.open()
 	dm.setting = func(k: String): return settings.value(k)  # the GM camera reads its Settings values
 	dm.set_setting = func(k: String, v): settings.set_value(k, v)  # the bottom line's Fog and Icons
+	pointer = Pointer.new()
+	pointer.main = self
+	add_child(pointer)
+	dm.pointer = pointer
 	panels.help_mode = _help_mode
 	sheet = Sheet.new()
 	sheet.run_action = _run_action
@@ -1586,6 +1592,9 @@ func _on_module_message(msg: Dictionary) -> void:
 					sounds.stop_all()
 				if is_dm:
 					dm.mixer.on_message(msg)
+		"ping":
+			if joined:
+				pointer._add(msg)
 		"sound-level":
 			var i := int(msg.get("i", -1))
 			if joined and not (is_dm and not possessing) and i >= 0 and i < view.sounds.size() and view.sounds[i]["s"] == str(msg.get("s", "")):
@@ -3380,6 +3389,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_close_look_editor()
 			get_viewport().set_input_as_handled()
 		return
+	if pointer.input(event):
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if roll_prompt.handle_event(event):
 			get_viewport().set_input_as_handled()
@@ -3428,6 +3440,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if event.is_action_pressed("cancel") and hud.editor.is_open():
 			hud.editor.close()
+			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_pressed("cancel") and pointer.cancel():
 			get_viewport().set_input_as_handled()
 			return
 		if event.is_action_pressed("cancel") and not my_targets.is_empty() and not death.active():
@@ -3599,7 +3614,7 @@ func _update_use_hint() -> void:
 			text = InputActions.key_text("use") + ": search " + str(_target_entry(body).get("name", "")).left(40)
 		if text == "":
 			text = graves.text_near(token.position)
-	hud.set_hint(text)
+	hud.set_hint(pointer.hint() if pointer.measuring else text)
 
 
 # The character under the mouse as a target key ("p:<user id>" or "e:<enemy id>"), or "".

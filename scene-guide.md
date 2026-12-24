@@ -95,6 +95,12 @@ Moving characters as the GM (Play mode, Select): drag a player's character or a 
 - **Turn-based:** for everyone in the fight, movement and actions are locked until it is that character's turn. The DM decides who is in it: the Combat window has an In / Out button for everyone in the scene, before and during the fight. It starts with the players and the creatures selected on the map; creatures placed later stay out until the DM puts them in. The players roll the initiative (the first to press the button rolls for the group, or each for their own character). A trigger can start turn-based mode: `TURNS START` with only the players, `TURNS START WITH "Skeleton Minion" "Troll"` with those creatures too, `TURNS START WITH ALL` with every creature in the scene.
 - **Rolling for a player:** while a player is asked for a roll, the DM sees "Waiting for ..." with "Roll for them". It makes that roll and all that follow from it (dodge, armor and so on), spends nothing, and works for disconnected players too.
 
+## Pointing and measuring
+
+- **Ping:** shows a spot to everybody who is in the scene, with your name and an arrow for whoever looks elsewhere. GM: hold the left mouse button still on the map (Play mode), or press B. Players: middle click, or B.
+- **Measure:** U, or the Measure tool on the GM's left strip. Click one point, then another (or drag): the straight distance through the air in metres, heights included. On a character it counts from where they stand. A player sees the distance from themselves until the first click. Only you see your line. Right click (GM) or Esc takes it away; U again ends it.
+- Both keys can be changed in Settings > Controls.
+
 ## DM modes
 
 | Layer | GM mode | Scene edit mode |

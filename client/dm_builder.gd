@@ -980,6 +980,8 @@ func help_text(tool: String) -> String:
 			return "Drag: paint the squares where the picked trigger works. Right drag: take squares away. Players never see them; a USES trigger's name is their hint (\"%s: Pull the lever\")." % _KeyText.key_text("use")
 		"checkpoint":
 			return "Left click: a named spot scripts can TELEPORT players to, and where they come back. The same name again moves it. Right click: remove."
+		"measure":
+			return dm.Pointer.HELP
 		"spawn":
 			return "Left click: where players start in this scene. Right click: remove it."
 	return ""

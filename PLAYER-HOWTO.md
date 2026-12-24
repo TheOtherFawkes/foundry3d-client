@@ -5,7 +5,7 @@
 2. Press **Join as Player**, paste the Foundry address your host sent you (like `http://12.34.56.78:30000`) and press **Connect**.
 3. Pick your user, type its password if it has one, and press **Join**.
 
-Keys: mouse looks around, W/S walk, A/D step sideways, Tab frees the mouse for buttons, C character sheet, V change your look, 1–0 hotkeys, E use, X your next character (if you have several), Enter end turn, Shift+Backspace reset turn. F1 shows every key.
+Keys: mouse looks around, W/S walk, A/D step sideways, Tab frees the mouse for buttons, C character sheet, V change your look, 1–0 hotkeys, E use, middle click points out a spot to everybody, U measures distances, X your next character (if you have several), Enter end turn, Shift+Backspace reset turn. F1 shows every key.
 
 Click someone to make them your target. Esc or a click on nothing clears it; with no target, Esc opens the Game menu.
 

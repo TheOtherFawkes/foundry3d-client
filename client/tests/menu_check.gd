@@ -139,7 +139,7 @@ func _play() -> void:
 		{"id": "a", "name": "Skeleton 1", "type": "skeleton-minion", "x": 0.0, "z": 0.0, "rot": 0.0, "hp": 4, "maxHp": 4, "dead": false},
 		{"id": "b", "name": "Skeleton 2", "type": "skeleton-warrior", "x": 1.0, "z": 0.0, "rot": 0.0, "hp": 6, "maxHp": 6, "dead": false}]})
 	await _wait(10)
-	for t in [["select", "Select"], ["place", "Creature"], ["item", "Item"]]:
+	for t in [["select", "Select"], ["measure", "Measure"], ["place", "Creature"], ["item", "Item"]]:
 		dm._use_gm_tool(t[0])
 		await _look("Play, tool " + t[1])
 	dm._use_gm_tool("select")
