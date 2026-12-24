@@ -2301,6 +2301,7 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 		if o.has("m"):
 			view.props[pid]["m"] = o["m"]  # an overridden mount side goes with the copy
 		view.set_prop_far(pid, o.get("far", false), o.get("fa", 0.0))
+		view.set_prop_soft(pid, o.get("se", 0.0))
 		umap[int(o.get("u", 0))] = pid
 		var n := str(o.get("name", ""))
 		if n != "":

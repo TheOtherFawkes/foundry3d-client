@@ -237,6 +237,7 @@ func surfaces_moved(ground := false, area = null) -> void:
 	_index_left = null
 	_index = {}
 	surfaces_changed = true
+	view.soft_fx.joins.changed(view.EVERYWHERE if area == null else area)
 	for s in view.stickers:
 		if area != null:
 			var b: AABB = s.get("box", AABB())

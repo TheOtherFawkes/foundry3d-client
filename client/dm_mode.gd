@@ -6471,8 +6471,14 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 		"prop":
 			if not same:
 				view.paint_prop(target["id"], spec)
+			if view.paint_soft >= 0.0:
+				view.set_prop_soft(target["id"], view.paint_soft)
 		"wall":
 			view.paint_wall(target["x"], target["z"], target["axis"], spec)
+			var half := Vector2(0.5, 0.0) if target["axis"] == "x" else Vector2(0.0, 0.5)
+			var mid := Vector2(target["x"], target["z"])
+			for face in 2:
+				view.soft_fx.wall_painted(mid - half, mid + half, 0.0, face, view.paint_soft, spec)
 		"room-wall", "line-wall":
 			if scope == 0:
 				if not same:
@@ -6507,6 +6513,7 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 				view.set_piece_face([target["edge"]], target["face"], spec)
 			elif scope == 3:
 				view.paint_all_walls(spec, target["kit"] == 2)
+				smoother.painted(true, spec)
 				_status("Painted the base of every village wall." if target["kit"] == 2 else "Painted every wall.")
 			else:
 				# Whole room: every wall facing into the walled area on the
@@ -6520,6 +6527,8 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 					if smoother.kept(list[target["room"]].get(key, {})):
 						return
 					list[target["room"]][key] = spec
+					if target["kind"] == "room-wall":
+						smoother.painted(true, spec, [view.Regions.piece(list[target["room"]]["pts"])], list[target["room"]]["y"])
 					view.request_rebuild()
 					_status("No walled room on that side: painted the walls of that drawn room instead.")
 				else:
@@ -6534,6 +6543,7 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 			effect_placed = true
 			if scope == 3:
 				view.paint_all_floors(spec)
+				smoother.painted(false, spec)
 				sync_world_look()
 				_status("Painted every floor and all of the ground.")
 			else:

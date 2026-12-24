@@ -318,8 +318,10 @@ func _smooth_area(screen: Vector2, ground: Vector3) -> Dictionary:
 	var target: Dictionary = dm._paint_target(screen, ground)
 	var reach: int = dm.smoother.reach_list.selected
 	var y: float = view.edit_level
-	if target.is_empty() or (reach < 2 and target["kind"] in ["prop", "wall"]):
+	if target.is_empty():
 		return {}
+	if reach < 2 and target["kind"] == "prop":
+		return {"prop": target["id"]} if dm.smoother.edges("prop") else {}
 	if reach < 2 and target["kind"] == "area-floor":
 		var g := Vector2(ground.x, ground.z)
 		if reach == 0:
@@ -332,14 +334,28 @@ func _smooth_area(screen: Vector2, ground: Vector3) -> Dictionary:
 				return {"floors": [{"shapes": [sh], "g": 0.25, "y": y}]}
 		return {}
 	var out: Dictionary = _once(["floors"], _all_floors).duplicate() if reach == 2 else {}
+	if reach < 2:
+		out["walls"] = dm.smoother.wall_edges(target, screen).map(_edge)
+		if target["kind"] == "wall":
+			return out
 	if reach < 2 or view.pieces.size() > 0:
-		out["walls"] = dm.smoother.strips(target).map(func(s):
+		out["walls"] = out.get("walls", []) + dm.smoother.strips(target).map(func(s):
 			if s[2] < 0:
 				return _face(s[0], s[1], s[3], s[4])
 			var wp: Dictionary = view.wall_parts[s[0]]
 			var dir: Vector2 = ((wp["b"] - wp["a"]) as Vector2).normalized()
 			return _kit_face(s[0], s[2], wp["a"] + dir * s[3], wp["a"] + dir * s[4])).filter(func(w): return not w.is_empty())
 	return out
+
+
+# An edge along a wall (soft_joins.gd edges_of) as a box.
+func _edge(e: Dictionary) -> Array:
+	var along: Vector2 = (e["b"] as Vector2) - (e["a"] as Vector2)
+	var n: Vector2 = e["n"]
+	var deep: float = 0.15 if e["k"] == "corner" else 0.15 + dm.smoother.wide() / 2.0
+	var mid: Vector2 = ((e["a"] as Vector2) + (e["b"] as Vector2)) / 2.0 + n * deep / 2.0
+	var size := Vector3(along.length(), maxf(e["high"] - e["low"], 0.02), deep)
+	return [Transform3D(Basis(Vector3.UP, -along.angle()).scaled_local(size + Vector3.ONE * 0.04), Vector3(mid.x, (e["low"] + e["high"]) / 2.0, mid.y)), false]
 
 
 # Paint > Surfaces: the same choices as dm_mode.gd _paint.

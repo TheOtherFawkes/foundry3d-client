@@ -6,7 +6,7 @@ extends "res://tests/ground_check.gd"
 
 # Is the edge soft there?
 func soft(x: float, z: float) -> bool:
-	return dm.view.soft.any(func(s): return Rooms.inside([s], Vector2(x, z)))
+	return dm.view.soft.any(func(s): return s["k"] == "" and Rooms.inside([s], Vector2(x, z)))
 
 
 # Is a band drawn there, by the ground's tiles or a floor's?
