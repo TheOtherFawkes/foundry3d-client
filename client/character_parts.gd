@@ -10,7 +10,7 @@ extends RefCounted
 #
 # A character's look is a small dictionary, saved in Foundry and sent to every
 # player:
-#   {"v": 1,
+#   {"v": 2,                             (1: from before flat pictures could be tipped over)
 #    "parts": {slot: part id or ""},     slots: SLOTS below
 #    "tint":  {slot: "rrggbb"},           multiplies that part's colours
 #    "size":  1.0,                        overall scale (0.75 - 1.3)
@@ -124,7 +124,7 @@ static func _index_model(path: String, seen_meshes: Dictionary) -> void:
 		return
 	var root: Node = packed.instantiate()
 	var model := path.get_file().get_basename()
-	var look := {"v": 1, "parts": {}, "tint": {}, "size": 1.0, "width": 1.0}
+	var look := {"v": 2, "parts": {}, "tint": {}, "size": 1.0, "width": 1.0}
 	var groups := {}           # slot -> [mesh entries] for skinned slots
 	for m in root.find_children("*", "MeshInstance3D", true, false):
 		var mi: MeshInstance3D = m
@@ -234,7 +234,7 @@ static func parts_for(slot: String) -> Array:
 
 # Makes a look safe to use: known keys, numbers in range, colours as hex.
 static func clean(look) -> Dictionary:
-	var out := {"v": 1, "parts": {}, "tint": {}, "size": 1.0, "width": 1.0, "shape": {}, "face": FaceBuilder.defaults()}
+	var out := {"v": 2, "parts": {}, "tint": {}, "size": 1.0, "width": 1.0, "shape": {}, "face": FaceBuilder.defaults()}
 	if not look is Dictionary:
 		return out
 	var p = look.get("parts", {})
@@ -275,7 +275,7 @@ static func clean(look) -> Dictionary:
 	elif ObjectFigure.is_object(look.get("obj")):
 		out["obj"] = look["obj"]
 	for k in ["turn", "tip", "lift"]:
-		out[k] = float(look[k]) if _is_num(look.get(k)) and (k == "lift" or not out.has("flat")) else 0.0
+		out[k] = float(look[k]) if _is_num(look.get(k)) and (not out.has("flat") or k == "lift" or (k == "tip" and int(look.get("v", 1)) >= 2)) else 0.0
 	out["walk"] = str(look.get("walk", "")) if Moves.GAITS.has(str(look.get("walk", ""))) else "step"
 	if look.get("whole"):
 		out["whole"] = 1
