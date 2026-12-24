@@ -67,7 +67,6 @@ const CATCH_UP_SAMPLES := 6    # replay faster when more than this many samples 
 const MAX_QUEUED_SAMPLES := 40 # drop the oldest samples beyond this (about 4 s)
 const BOT_TIMEOUT := 60.0      # seconds to wait for the rules bot to answer a join
 const JOIN_RESEND := 6.0       # ask again this often while waiting (a busy bot can miss the first ask)
-const ABILITIES := ["strength", "agility", "presence", "toughness"]
 const ENEMY_SPEED := 4.0       # how fast enemies glide to where the DM put them
 const ATTACK_COOLDOWN := 1.0   # seconds between a player's attacks
 
@@ -240,6 +239,7 @@ var others := {}               # user id -> {node, from, to, yaw_from, yaw_to, t
 var enemies := {}              # token id -> {node, name, kind, target, rot, hp, max_hp, dead}
 var my_targets: Array = []     # whom we clicked, "p:<user id>" or "e:<enemy id>": what the sheet's buttons aim at
 var attack_wait := 0.0         # > 0 while an attack is on its way or cooling down
+var use_kinds: Array = ["use"] # the sheet's buttons that use something on somebody (bot "system")
 var can_attack := true         # the game system has attack rules (bot "system")
 
 # Turn-based mode (the rules bot runs it through Foundry's combat tracker)
@@ -524,7 +524,7 @@ func _build_world() -> void:
 	add_child(sun)
 	sun_light = sun
 
-	token = _make_avatar(Color(0.85, 0.75, 0.1))  # Mörk Borg yellow
+	token = _make_avatar(Color(0.85, 0.75, 0.1))
 	token_label = token.get_node("Label")
 	token.visible = false
 	add_child(token)
@@ -1654,11 +1654,13 @@ func _on_module_message(msg: Dictionary) -> void:
 			# Which rules the bot has for the world's game system.
 			var rule_names: Array = msg["can"] if msg.get("can") is Array else []
 			can_attack = rule_names.has("attack")
-			dm.set_rules(rule_names)
+			dm.set_rules(rule_names, msg)
 			dm.set_initiative(str(msg.get("initiative", "party")))
 			roll_log.hidden_default = bool(msg.get("hideRolls", false))
 			dm.sync_roll_buttons()
-			sheet.rules = rule_names
+			sheet.set_importable(rule_names.has("import"))
+			use_kinds = msg["useKinds"] if msg.get("useKinds") is Array else ["use"]
+			macro_editor.set_abilities(msg.get("abilities"))
 			hud.set_system(str(msg.get("id", "")), msg.get("hud"))
 		"attack-result":
 			if joined:
@@ -4106,10 +4108,6 @@ func _try_attack(item_id: String) -> void:
 		roll_label.text = "Click a character first: that is your target."
 		return
 	var key: String = my_targets[0] if all.is_empty() else ""
-	var w := {"name": "attack" if possessing and possess_enemy else "Fists", "ranged": false}
-	for i in sheet.data.get("weapons", []):
-		if item_id != "" and str(i.get("id", "")) == item_id:
-			w = i
 	if turn_active and not my_turn:
 		roll_label.text = "Wait for your turn."
 		return
@@ -4580,7 +4578,7 @@ func _held_weapon() -> Dictionary:
 	for w in sheet.data.get("weapons", []):
 		if bool(w.get("equipped", false)):
 			return w
-	return {"name": "" if possessing and possess_enemy else "Fists", "range": sheet.data.get("unarmedRange")}
+	return sheet.data["unarmed"] if sheet.data.get("unarmed") is Dictionary else {"name": "", "range": null}
 
 
 # Darkness hides this character from us.
@@ -4670,7 +4668,7 @@ func _run_action(action: Dictionary) -> void:
 		_try_attack(str(action.get("itemId", "")))
 		sheet.set_status(roll_label.text)
 		return
-	var all := _area_of("use:" + str(action.get("itemId", ""))) if str(action.get("kind", "")) in ["power", "feat", "use"] else {}
+	var all := _area_of("use:" + str(action.get("itemId", ""))) if str(action.get("kind", "")) in use_kinds else {}
 	if not all.is_empty():
 		_aim_area(all, func(at: Dictionary, who: Array): _send({"type": "sheet-action", "action": action}.merged(_on_everyone(at, who))))
 		return

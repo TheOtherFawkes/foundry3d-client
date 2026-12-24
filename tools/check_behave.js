@@ -50,6 +50,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
 
   // As much of a fight as this needs: one who has the turn.
   const F = require(path.join(root, "rules-bot/foundry.js"));
+  require(path.join(root, "rules-bot/core.js")).install({});
   globalThis.foundry3dRolls = { job: (_how, f) => f(), now: null };
   const turnOf = () => ({ tokenId: game.scenes.get("sync").tokens.find((t) => t.name === "Mike").id, name: "Mike" });
   globalThis.fightTurn = turnOf;

@@ -6,6 +6,7 @@ const path = require("path");
 const root = path.join(__dirname, "..", "rules-bot");
 const source = fs.readFileSync(path.join(root, "bot.js"), "utf8").replace(/\r\n/g, "\n");
 const F = require(path.join(root, "foundry.js"));
+require(path.join(root, "core.js")).install({});
 const Looks = require(path.join(root, "looks.js"));
 const Bodies = { parts: require(path.join(root, "bodies.js")).parts };
 let bad = 0;

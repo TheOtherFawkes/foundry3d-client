@@ -1,0 +1,43 @@
+{
+  "form": [
+    {"id": "class", "label": "Class", "kind": "text"},
+    {"id": "hp", "label": "HP now", "kind": "number", "min": -99, "max": 999},
+    {"id": "hpMax", "label": "HP max", "kind": "number", "min": 1, "max": 999},
+    {"id": "omens", "label": "Omens", "kind": "number", "min": 0, "max": 99},
+    {"id": "powers", "label": "Powers per day", "kind": "number", "min": 0, "max": 99},
+    {"id": "silver", "label": "Silver", "kind": "number", "min": 0, "max": 999999},
+    {"id": "miseries", "label": "Miseries", "kind": "number", "min": 0, "max": 7},
+    {"id": "strength", "label": "Strength", "kind": "number", "min": -3, "max": 6},
+    {"id": "agility", "label": "Agility", "kind": "number", "min": -3, "max": 6},
+    {"id": "presence", "label": "Presence", "kind": "number", "min": -3, "max": 6},
+    {"id": "toughness", "label": "Toughness", "kind": "number", "min": -3, "max": 6},
+    {"id": "armor", "label": "Armor", "kind": "text"},
+    {"id": "armorTier", "label": "Armor tier", "kind": "choice", "choices": ["none", "1 (-d2)", "2 (-d4)", "3 (-d6)"]},
+    {"id": "weapons", "label": "Weapons, one per line (name and damage, e.g. Mace d6)", "kind": "list", "rows": 3},
+    {"id": "scrolls", "label": "Scrolls, one per line", "kind": "list", "rows": 2},
+    {"id": "equipment", "label": "Equipment, one per line (\"x4\" at the end = 4 of them)", "kind": "list", "rows": 5},
+    {"id": "description", "label": "Description", "kind": "long", "rows": 6}
+  ],
+  "fields": [
+    ["name", "^(char(acter)?)?name\\d?$|^charactername|^scvm$"],
+    ["class", "^class(name)?\\d?$"],
+    ["hpMax", "(hp|hitpoints?|health)max|max(hp|hitpoints?)"],
+    ["hp", "^(hp|hitpoints?|health)(current|now|cur)?\\d?$|currenthp"],
+    ["omens", "^omens?(current|now|cur)?\\d?$"],
+    ["powers", "^(powers?uses?|uses|powerusesperday)\\d?$"],
+    ["silver", "^(silver|money|coins|sp|wealth)\\d?$"],
+    ["strength", "^(str|strength)(score|mod|bonus)?\\d?$"],
+    ["agility", "^(agi|agl|agility)(score|mod|bonus)?\\d?$"],
+    ["presence", "^(pre|prs|presence)(score|mod|bonus)?\\d?$"],
+    ["toughness", "^(tou|tgh|toughness)(score|mod|bonus)?\\d?$"],
+    ["armor", "^armou?r(name)?\\d?$"],
+    ["description", "^(description|desc|background|notes?|traits?|bio)\\d*$"]
+  ],
+  "labels": {
+    "strength": "strength|styrka|str",
+    "agility": "agility|smidighet|agi",
+    "presence": "presence|närvaro|pre",
+    "toughness": "toughness|tålighet|tou"
+  },
+  "otherGame": "This looks like a sheet for another game; only Mörk Borg sheets can be imported for now, so most fields may be empty or wrong."
+}

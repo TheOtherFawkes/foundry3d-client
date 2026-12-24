@@ -65,7 +65,9 @@
 
 const { parseMusic, MUSIC_WORDS } = require("./music.js");
 
-const ABILITIES = ["strength", "agility", "presence", "toughness"];
+let ABILITIES = []; // the ids of the game system's abilities, and the DR of a TEST that names none
+let TEST_DR = 12;
+const setRules = ({ abilities, dr }) => { ABILITIES = abilities; TEST_DR = dr; };
 const SCENE_EFFECTS = ["fire", "smoke", "waterfall", "sparkles"];
 const BURSTS = ["blood", "dust"];
 const WEATHERS = ["rain", "snow", "clear"];
@@ -248,9 +250,9 @@ function parseAction(op, w) {
       return { op: "shoot", kind, from: { x: num(a(3), -1e9, 1e9, "X"), z: num(a(4), -1e9, 1e9, "Z") } };
     }
     case "test": {
-      const ability = ABILITIES.find((x) => x.startsWith(low(1)) && low(1).length >= 3);
-      if (!ability) throw new Error("Write TEST and an ability: strength, agility, presence or toughness.");
-      let dr = 12;
+      const ability = ABILITIES.find((x) => x === low(1)) || ABILITIES.find((x) => x.startsWith(low(1)) && low(1).length >= 3);
+      if (!ability) throw new Error(ABILITIES.length ? `Write TEST and an ability: ${ABILITIES.join(", ")}.` : "This game system has no abilities to test.");
+      let dr = TEST_DR;
       if (w[2]) {
         if (low(2) !== "dr") throw new Error(`Write TEST ${ability} DR 12.`);
         dr = num(a(3), -1e9, 1e9, "The DR");
@@ -557,4 +559,4 @@ function teleportTargets(list) {
   return out;
 }
 
-module.exports = { parseScript, parseAct, cleanLogic, resolveKind, BUILTIN_SOUNDS, SCENE_EFFECTS, BURSTS };
+module.exports = { setRules, parseScript, parseAct, cleanLogic, resolveKind, BUILTIN_SOUNDS, SCENE_EFFECTS, BURSTS };
