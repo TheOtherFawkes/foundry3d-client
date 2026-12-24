@@ -66,6 +66,13 @@ class Clock {
     this.onChange();
   }
 
+  // The connection to Foundry was lost and is back: what others did to the time meanwhile.
+  async back() {
+    if (!this.ready) return this.start();
+    this.heard(await this.page("read"));
+    this.onChange();
+  }
+
   calendar(r) {
     for (const k of ["hours", "mins", "secs"]) if (r[k] > 0) this[k] = r[k];
   }

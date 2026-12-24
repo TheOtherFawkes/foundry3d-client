@@ -65,6 +65,7 @@ async function body({ sceneId, who, taker, near, take }) {
   const rules = globalThis.foundry3dRules || {};
   const get = foundry.utils.getProperty;
   const isDead = (a) => (rules.fallen ? rules.fallen({ actor: a })?.state === "dead" : Number(a.system?.hp?.max ?? 0) > 0 && Number(a.system?.hp?.value ?? 0) <= 0);
+  if (take) await globalThis.f3dTrade.repair(); // (trade.js)
   const scene = game.scenes.get(sceneId);
   const token = who.tokenId ? scene.tokens.get(who.tokenId) : null;
   const actor = who.tokenId ? token?.actor : game.actors.get(who.actorId);
@@ -99,9 +100,6 @@ async function body({ sceneId, who, taker, near, take }) {
     const got = [];
     if (items.length || money.length) {
       taken = { items: items.map((e) => actor.items.get(e.id).toObject()), money: money.map((m) => [m.path, Number(m.n)]) };
-      // First as it is once taken, such as in nobody's hand.
-      const changes = items.filter((e) => e.changes).map((e) => ({ _id: e.id, ...e.changes }));
-      if (changes.length) await actor.updateEmbeddedDocuments("Item", changes);
       const alike = (a, b) => {
         const plain = (o, e) => {
           const s = foundry.utils.deepClone(o);
@@ -113,31 +111,38 @@ async function body({ sceneId, who, taker, near, take }) {
       const make = [], more = [];
       for (const e of items) {
         const o = actor.items.get(e.id).toObject();
+        for (const [p, v] of Object.entries(e.changes || {})) foundry.utils.setProperty(o, p, v); // as it is once taken, such as in nobody's hand
         const n = o.system?.quantity;
         got.push((typeof n === "number" && n !== 1 ? n + " x " : "") + o.name);
         const have = e.stack && typeof n === "number" ? to.items.find((i) => i.type === o.type && i.name === o.name && typeof i.system?.quantity === "number" && alike(i.toObject(), o)(e)) : null;
         if (have) more.push([have, n]);
         else {
-          delete o._id;
+          o._id = foundry.utils.randomID();
           make.push(o);
         }
       }
-      const made = make.length ? await to.createEmbeddedDocuments("Item", make) : [];
-      try {
+      const of = (a) => Number(a) || 0;
+      // Never lost and never twice, wherever this is cut off (trade.js).
+      const log = [
+        { ref: who.tokenId ? { sceneId, tokenId: who.tokenId } : { actorId: who.actorId }, gone: taken.items, made: [], back: [], money: money.map((m) => [m.path, of(get(actor, m.path))]) },
+        { ref: taker, gone: [], made: make.map((o) => o._id), back: [...new Map(more.map(([have]) => [have.id, have.system.quantity]))], money: money.map((m) => [m.path, of(get(to, m.path))]) },
+      ];
+      await globalThis.f3dTrade.safely(log, async () => {
+        if (make.length) await to.createEmbeddedDocuments("Item", make, { keepId: true });
+        const changes = items.filter((e) => e.changes).map((e) => ({ _id: e.id, ...e.changes }));
+        if (changes.length) await actor.updateEmbeddedDocuments("Item", changes); // (the system may delete what is in a bag along with it)
         if (items.length) await actor.deleteEmbeddedDocuments("Item", items.map((e) => e.id));
-      } catch (e) {
-        if (made.length) await to.deleteEmbeddedDocuments("Item", made.map((i) => i.id)); // never twice
-        throw e;
-      }
-      for (const [have, n] of more) await have.update({ "system.quantity": have.system.quantity + n });
-      for (const m of money) {
-        await actor.update({ [m.path]: 0 });
-        await to.update({ [m.path]: (Number(get(to, m.path)) || 0) + Number(m.n) });
-        got.push(`${m.n} ${m.label}`);
-      }
+        for (const [have, n] of more) await have.update({ "system.quantity": have.system.quantity + n });
+        for (const m of money) {
+          await actor.update({ [m.path]: 0 });
+          await to.update({ [m.path]: of(get(to, m.path)) + Number(m.n) });
+          got.push(`${m.n} ${m.label}`);
+        }
+      });
       note = "You took " + got.join(", ") + ".";
       const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-      await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor: to }), content: `<p>${esc(to.name)} takes ${esc(got.join(", "))} from the body of ${esc(name)}.</p>` });
+      await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor: to }), content: `<p>${esc(to.name)} takes ${esc(got.join(", "))} from the body of ${esc(name)}.</p>` })
+        .catch((e) => console.warn("No chat line", e)); // (it is theirs all the same)
     } else {
       note = take.all ? "There is nothing left to take." : "That is gone: somebody was quicker.";
     }
