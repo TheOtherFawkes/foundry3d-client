@@ -20,6 +20,7 @@ var base_url := ""             # set by main: the Foundry server
 var session := ""              # set by main: our Foundry session cookie
 var cache := {}                # name -> AudioStream
 var loading := {}              # file path -> true while downloading
+var hushed := false            # Stop all (main.gd): nothing starts until the GM has the sounds back
 var _cut := 0                  # goes up with stop_all: what was still downloading then stays silent
 
 
@@ -38,7 +39,18 @@ func _ready() -> void:
 		AudioServer.add_bus_effect(w, AudioEffectLowPassFilter.new())
 
 
+# Nobody at this computer can hear that bus: its volume, or that of one it goes through, is at 0.
+static func silent(bus: String) -> bool:
+	var i := AudioServer.get_bus_index(bus)
+	while i > 0 and not AudioServer.is_bus_mute(i):
+		i = AudioServer.get_bus_index(AudioServer.get_bus_send(i))
+	return i >= 0 and AudioServer.is_bus_mute(i)
+
+
+# Once; not at all while it couldn't be heard.
 func play(sound: String) -> void:
+	if hushed or silent(BUS_EFFECTS):
+		return
 	var s = cache.get(sound)
 	if s == null and BUILT_IN.has(sound):
 		s = _builtin("res://sounds/%s.ogg" % sound, false)

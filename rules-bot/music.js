@@ -132,7 +132,7 @@ function install() {
     const at = (Date.now() - t0) / 1000;
     const left = len - (looped ? at % len : at); // a loop that was switched off plays to its end
     clearTimeout(timers.get(id));
-    timers.set(id, setTimeout(async () => {
+    timers.set(id, setTimeout(() => inLine(async () => { // in line: a Stop that comes meanwhile stops the next one too
       if (!current() || s.repeat) return;
       busy++;
       try {
@@ -145,7 +145,7 @@ function install() {
         busy--;
         look();
       }
-    }, Math.max(0, left * 1000) + 1500));
+    })(), Math.max(0, left * 1000) + 1500));
   };
 
   // Compares the playlists with what was last reported.
@@ -180,6 +180,7 @@ function install() {
   // Writes changes ({sound: fields}), one update per playlist. fade: see fades.
   const write = async (changes, fade = null) => {
     const lists = new Map();
+    if (st && !moving && changes.get(find(st.cur))?.playing === false) st.stopped = true; // however near its end it was (judge)
     for (const [s, u] of changes) {
       fades[idOf(s)] = fade;
       if (!lists.has(s.parent)) lists.set(s.parent, []);
@@ -255,7 +256,7 @@ function install() {
   let war = null; // a fight is on: {own: the scene's own list or null}
   let st = null;  // while the soundtrack has the music: {back: ids of the music it took the place of, cur: id
                   // of the track, order: paths still to come, last, soon, begun, seen, fails, len,
-                  // done: played through once, gone: who chose other music, "script" or "someone"}
+                  // done: played through once, stopped: somebody stopped its track here, gone: who chose other music, "script" or "someone"}
   let moving = false; // it is changing the music itself
   let endTimer = null;
   const LEAD = 0.05;
@@ -269,7 +270,7 @@ function install() {
     const s = find(st.cur);
     const other = sounds().some((o) => o !== s && o.playing && layerOf(o) === "music");
     if (!other && (st.done || (s && s.playing))) return;
-    if (!other && s && !s.repeat && st.len > 0 && (Date.now() - st.t0) / 1000 > st.len - 2) { goOn(); return; } // it ended in the GM's Foundry window
+    if (!other && !st.stopped && s && !s.repeat && st.len > 0 && (Date.now() - st.t0) / 1000 > st.len - 2) { goOn(); return; } // it ended in the GM's Foundry window
     st.gone = st.scripted ? "script" : "someone";
     st.cur = null;
     st.soon = "";

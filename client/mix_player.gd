@@ -4,6 +4,8 @@ extends Node
 # "mix" message, or what the GM listens to) and starts, stops and adjusts to match.
 # Nothing cuts: every sound has its own player, and one that stops fades out in
 # "leaving" while others already come in. The fade times come with the list.
+# What nobody here could hear (a volume at 0) doesn't play: it comes in where the others are
+# as soon as the volume is up.
 
 const QUICK := 0.15             # seconds: a step of a volume slider
 
@@ -20,6 +22,7 @@ var hushed := false:            # silent without losing its place (the GM listen
 			_level(c)
 # id -> {e: entry, p: AudioStreamPlayer, t0: msec when it began, env: 0 (silent) to 1 (in),
 # rate: how much env changes a second, v, v_rate: the same for its loudness,
+# off: it doesn't play (not begun yet, or its volume is at 0), loading: its file is being read,
 # waits: the music it takes the place of, which plays on until this one can begin}
 var _on := {}
 var _leaving: Array = []        # the same for those fading out
@@ -59,7 +62,7 @@ func set_list(list: Array, outs := {}) -> void:
 			Sounds.set_loop(c["p"].stream, bool(e.get("loop", false)))
 	# A track that must be downloaded first doesn't leave silence behind.
 	for c in fresh:
-		if c["p"].stream == null and not c.get("failed", false):
+		if c["loading"]:
 			c["waits"] = gone
 			for old in gone:
 				old["held"] = true
@@ -69,10 +72,22 @@ func _start(id: String, e: Dictionary) -> void:
 	var p := AudioStreamPlayer.new()
 	add_child(p)
 	var c := {"e": e, "p": p, "t0": Time.get_ticks_msec() - int(float(e.get("at", 0.0)) * 1000.0),
-		"env": 0.0, "rate": 0.0, "v": _loud(e), "v_rate": 0.0, "waits": []}
+		"env": 0.0, "rate": 0.0, "v": _loud(e), "v_rate": 0.0, "waits": [], "off": true, "loading": false}
 	_on[id] = c
 	_level(c)
-	sounds.open_stream(str(e.get("path", "")), func(s: AudioStream):
+	if not _quiet(c):
+		_load(id, c)
+
+
+# Nobody here could hear it.
+func _quiet(c: Dictionary) -> bool:
+	return Sounds.silent(c["p"].bus) or (c["v"] <= 0.0 and _loud(c["e"]) <= 0.0)
+
+
+func _load(id: String, c: Dictionary) -> void:
+	c["loading"] = true
+	sounds.open_stream(str(c["e"].get("path", "")), func(s: AudioStream):
+		c["loading"] = false
 		_let_go(c)
 		if not is_same(_on.get(id), c):
 			return  # stopped or replaced while it loaded
@@ -80,22 +95,29 @@ func _start(id: String, e: Dictionary) -> void:
 			c["failed"] = true
 			failed.emit(id)
 			return
-		var loop := bool(c["e"].get("loop", false))
-		Sounds.set_loop(s, loop)
 		c["p"].stream = s
-		# Everybody hears the same part, also who joined later or loaded slowly.
-		var at := (Time.get_ticks_msec() - int(c["t0"])) / 1000.0
-		var length := s.get_length()
-		if at >= length:
-			if not loop:
-				return
-			at = fmod(at, length) if length > 0.0 else 0.0
-		c["rate"] = 1.0 / maxf(_short(c, float(c["e"].get("in", 0.0))), 0.001)
-		if c["rate"] >= 1000.0:
-			c["env"] = 1.0
-		_level(c)
-		c["p"].play(at)
-		started.emit(id))
+		if not _quiet(c):
+			_play(id, c))
+
+
+func _play(id: String, c: Dictionary) -> void:
+	c["off"] = false
+	var s: AudioStream = c["p"].stream
+	var loop := bool(c["e"].get("loop", false))
+	Sounds.set_loop(s, loop)
+	# Everybody hears the same part, also who joined later or loaded slowly.
+	var at := (Time.get_ticks_msec() - int(c["t0"])) / 1000.0
+	var length := s.get_length()
+	if at >= length:
+		if not loop:
+			return
+		at = fmod(at, length) if length > 0.0 else 0.0
+	c["rate"] = 1.0 / maxf(_short(c, float(c["e"].get("in", 0.0))), 0.001)
+	if c["rate"] >= 1000.0:
+		c["env"] = 1.0
+	_level(c)
+	c["p"].play(at)
+	started.emit(id)
 
 
 # Fades it out; gives it back unless it is silent already.
@@ -131,7 +153,17 @@ static func _loud(e: Dictionary) -> float:
 
 
 func _process(delta: float) -> void:
-	for c in _on.values():
+	for id in _on.keys():
+		var c: Dictionary = _on[id]
+		if _quiet(c):
+			c["p"].stop()
+			c["off"] = true
+			c["env"] = 1.0  # no fade when the volume comes up: the slider does that
+		elif c["off"] and not c["loading"] and not c.get("failed", false):
+			if c["p"].stream == null:
+				_load(id, c)
+			else:
+				_play(id, c)
 		c["env"] = clampf(c["env"] + c["rate"] * delta, 0.0, 1.0)
 		c["v"] = move_toward(c["v"], _loud(c["e"]), c["v_rate"] * delta)
 		_level(c)

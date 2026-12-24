@@ -101,7 +101,7 @@ Music | Button | MUSIC | Scene, window Music; Play, window Music
 Music | Button | Music | Scene, window Music; Play, window Music
 Music | Button | Rain: click to see its tracks on the right. | Scene, window Music; Play, window Music
 Music | Button | Remove | Scene, window Music; Play, window Music
-Music | Button | Scene sounds back on | Scene, window Music; Play, window Music
+Music | Button | Scene and trigger sounds back on | Scene, window Music; Play, window Music
 Music | Button | Start now | Scene, window Music
 Music | Button | Start the scene's sound again | Play, window Music
 Music | Button | Take over what plays now | Scene, window Music

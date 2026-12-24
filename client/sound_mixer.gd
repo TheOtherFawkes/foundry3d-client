@@ -121,9 +121,9 @@ func build(owner_dm, top: VBoxContainer, scene_box: VBoxContainer, box: VBoxCont
 			if not _syncing:
 				_volume("all", kind, _loudness(v)))
 		_level_sliders[kind] = s
-	dm._button(row, "■ Stop all", _stop_all).tooltip_text = "Silence on every screen: music, ambience, sounds placed in the scene, rain, and sounds that triggers play."
-	_hush_button = dm._button(top, "Scene sounds back on", func(): _do("hush", {"on": false}))
-	_hush_button.tooltip_text = "Sounds placed in the scene and the rain are silent since Stop all. This brings them back; so does showing a scene to the players."
+	dm._button(row, "■ Stop all", _stop_all).tooltip_text = "Silence on every screen: music, ambience, sounds placed in the scene, rain, and sounds that triggers play. Nothing starts again by itself; playlists you play do."
+	_hush_button = dm._button(top, "Scene and trigger sounds back on", func(): _do("hush", {"on": false}))
+	_hush_button.tooltip_text = "Since Stop all, sounds placed in the scene and the rain are silent, and triggers, macros and fights start no sound or music. This ends that; so does showing a scene to the players."
 	_hush_button.visible = false
 	_off_row = HBoxContainer.new()
 	_off_row.visible = false

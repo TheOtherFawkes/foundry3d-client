@@ -308,11 +308,13 @@ const music = new Music({
 const levelsMessage = (to) => ({ to, type: "levels", ...music.levels }); // the GM's volumes for everyone
 
 // "Stop all": besides the playlists, the sounds placed in scenes and the rain are silent on every
-// screen too, until the GM has them back or a scene is shown. cut = also what triggers play now.
+// screen too, until the GM has them back or a scene is shown. Until then nothing starts by itself:
+// no sound or music of a trigger, macro or fight. cut = also what triggers play now.
 let hushed = false;
 function hush(on) {
   hushed = on;
   send({ to: "all", type: "hush", on, cut: on });
+  if (!on) combatMusic(); // of a fight that began meanwhile
 }
 
 // Things that happen in a scene: each says which one, so a client looking at
@@ -1496,7 +1498,7 @@ let battle = null; // the scene whose fight it plays for
 function combatMusic(same = false) {
   const on = [...fights.keys()].filter((name) => turnIn(name));
   const want = on.includes(battle) ? battle : on[0] || null;
-  if (want === battle && !(same && want)) return;
+  if ((want === battle && !(same && want)) || (want && !battle && hushed)) return;
   same = want === battle;
   battle = want;
   music.run("fight", { on: !!want, own: (want && stateNow(want).scene?.combat) || null, same })
@@ -1505,6 +1507,7 @@ function combatMusic(same = false) {
 
 // A MUSIC, AMBIENCE or MIX line of a trigger or macro in that scene.
 async function scriptMusic(a, sceneName) {
+  if (hushed && a.what !== "silence" && a.what !== "stop") return; // Stop all
   if (a.what === "silence") return music.run("mix", { list: [], fade: a.fade, script: true });
   if (a.what !== "scene") return music.run("script", a);
   const { scene } = sceneName ? await stateOf(sceneName) : {};
@@ -2170,7 +2173,7 @@ function greet(from) {
 async function settle(from) {
   send(levelsMessage(from));
   send(mixMessage(from));
-  if (hushed) send({ to: from, type: "hush", on: true });
+  send({ to: from, type: "hush", on: hushed }); // (also "off": they may have left while it was on)
   sendRollLog(from);
   partySent.delete(from);
   await refreshParties().catch((e) => console.warn("Could not read whose the characters are: " + e.message));
@@ -5083,7 +5086,7 @@ async function resetTriggers(sc) {
 
   const before = await sc.musicBefore;
   sc.musicBefore = null;
-  if (before) {
+  if (before && !hushed) {
     const list = sc.scene?.mix || before.list;
     // (shown: the music of a fight that is still on goes on, or comes back if a script had replaced it)
     const failed = await music.run("mix", { list, shown: !!battle, again: true }).catch((e) => [e.message]);

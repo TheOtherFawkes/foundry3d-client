@@ -498,11 +498,12 @@ func _hear(ear: Vector3, above: bool, delta: float) -> void:
 	if bus >= 0 and AudioServer.get_bus_effect_count(bus) > 0:
 		(AudioServer.get_bus_effect(bus, 0) as AudioEffectLowPassFilter).cutoff_hz = 500.0 * pow(40.0, _outside)
 	var deep := 0.0 if sky >= DRY else maxf(0.0, sky - ear.y - 2.0)
+	var silent: bool = fx.hushed or Sounds.silent(Sounds.BUS_WEATHER)
 	for l in _layers.values():
 		var p: AudioStreamPlayer = l["sound"]
 		if p == null or p.stream == null:
 			continue
-		if fx.hushed:
+		if silent:
 			p.stop()
 			continue
 		if l["now"] > 0.0 and not p.playing:

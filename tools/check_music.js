@@ -46,6 +46,8 @@ class Playlist extends Doc {
     return ids;
   }
   async _onSoundEnd(s) {
+    this.busy = true;
+    setTimeout(() => (this.busy = false), slow);
     if (this.mode === 0 || this.mode === 1) {
       const o = this.playbackOrder, next = o[(o.indexOf(s.id) + 1) % o.length];
       return this.update({ sounds: this.sounds.map((x) => ({ _id: x.id, playing: x.id === next, pausedTime: null })) });
@@ -53,8 +55,17 @@ class Playlist extends Doc {
     return this.update({ playing: this.sounds.some((x) => x !== s && x.playing), sounds: [{ _id: s.id, playing: false, pausedTime: null }] });
   }
 }
-const lengths = {}; // file name -> seconds
-class Audio { set src(p) { setTimeout(() => { this.duration = lengths[decodeURIComponent(p.split("/").pop())] || 600; this.onloadedmetadata(); }, 5); } removeAttribute() {} }
+const lengths = {}; // file name -> seconds, for a file that is to end sooner than it does
+// How long an .ogg file really is, as a browser finds out: a playlist that goes on later than its songs
+// end would leave silence that the game never has.
+const oggLength = (b) => (b && b.lastIndexOf("OggS") >= 0 ? Number(b.readBigInt64LE(b.lastIndexOf("OggS") + 6)) / b.readUInt32LE(b.indexOf("\x01vorbis", 0, "latin1") + 12) : NaN);
+class Audio {
+  set src(p) {
+    const file = decodeURIComponent(new URL(p).pathname.slice(1));
+    setTimeout(() => { this.duration = lengths[file.split("/").pop()] || oggLength(files.get(file)); if (this.duration) this.onloadedmetadata(); else this.onerror(); }, 5);
+  }
+  removeAttribute() {}
+}
 const folders = new Set(["foundry3d-textures"]);
 class FilePicker {
   static async browse(_s, dir) {
@@ -224,7 +235,6 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check(near(list("Tavern").getFlag("foundry3d", "level"), 0.2 ** 1.5) && near(game.user.getFlag("foundry3d", "levels").ambience, 0.4 ** 1.5), "Foundry keeps them");
   const ann = await enter("p2", bot);
   await until(() => ann.see("m.joined and m.load_state == ''"), "somebody who joins now", 30);
-  await wait(3000); console.log("DIAG", await heard(ann), await bus("Ambient", ann), await heard(), await gm.see(M + "_now.text"), JSON.stringify(relay.filter((r) => ["mix", "levels", "joined"].includes(r.d.type)).slice(-6).map((r) => [r.d.type, r.d.to, r.d.list?.length, r.d.ambience])));
   await until(async () => near(await bus("Ambient", ann), 20 * Math.log10(0.4 ** 1.5), 0.3) && (await heard(ann)).split(",").length === 3, "... hears it all, as loud as the others", 15);
   await gm.ask({ do: `for k in ${M}_level_sliders: ${M}_level_sliders[k].value = 100` });
   await gm.ask({ do: of("Tavern", "slider") + ".value = 100" });
@@ -266,11 +276,41 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await play("Cave");
   await until(async () => (await heard()) === "Dripping cave,Low hum", "▶ plays a playlist right after", 5);
   await until(() => ann.see("m.roll_label.text.contains('volume is at 0')"), "a player whose own volume is at 0 is told", 3);
+  if (shots) await ann.shot("music-player-muted");
   check(!(await placed()).includes(true), "... while the scene stays silent");
-  await gm.press("Scene sounds back on");
+  await mike.message({ type: "trigger-sound", to: "all", from: "bot", sound: "alarm", scene: "hall" });
+  await bot.run(`scriptMusic({ what: "play", layer: "music", name: "Lute" }, "hall")`);
+  await wait(1200);
+  check(!(await mike.see(shots1)) && (await heard()) === "Dripping cave,Low hum", "... and no trigger starts a sound or music: " + (await heard()));
+  await gm.press("Scene and trigger sounds back on");
   await until(async () => (await placed())[0] && (await rain()), "Scene sounds back on brings the fire and the rain back", 4);
+  await mike.message({ type: "trigger-sound", to: "all", from: "bot", sound: "alarm", scene: "hall" });
+  await until(() => mike.see(shots1), "... and triggers' sounds", 2);
   await play("Tavern");
   await until(async () => (await heard()).split(",").length === 3, "several playlists play at once", 5);
+
+  // ---------- A volume at 0: nothing starts, and it is in step with the others when it comes back ----------
+  const where = (n, g) => g.see(`m.mix_player._on.values().filter(func(c): return c['e']['name'] == '${n}')[0]['p'].get_playback_position()`);
+  await mike.ask({ do: "m.settings.set_value('vol_ambient', 0.0)" });
+  await until(async () => !/cave|hum/.test(await heard()) && !(await placed()).includes(true) && !(await rain()), "ambience at 0 on a player's computer: no ambience, fire or rain plays there", 3);
+  check((await heard()) !== "", "... the music does");
+  await play("Cave");
+  await until(async () => !(await gm.see("m.mix_player._on.values().any(func(c): return c['e']['name'] == 'Low hum')")), "(the ambience is stopped)", 5);
+  await play("Cave");
+  await until(async () => (await heard(gm)).includes("Low hum"), "(and started again)", 5);
+  await wait(1000);
+  check(!/cave|hum/.test(await heard()), "... nothing new starts there either");
+  await mike.ask({ do: "m.settings.set_value('vol_ambient', 100.0)" });
+  await until(async () => /cave.*hum/.test(await heard()) && (await placed())[0] && (await rain()), "volume up again: all of it is back", 3);
+  { const [a, b] = await Promise.all([where("Dripping cave", mike), where("Dripping cave", gm)]);
+    check(Math.abs(a - b) < 0.4, `... at the same place as for the others (${a.toFixed(2)} and ${b.toFixed(2)} s)`); }
+  await gm.ask({ do: `for k in ["music", "effects"]: ${M}_level_sliders[k].value = 0` });
+  await until(async () => (await heard()) === "Dripping cave,Low hum", "Music for everyone at 0: no music plays", 4);
+  await mike.message({ type: "trigger-sound", to: "all", from: "bot", sound: "thud", scene: "hall" });
+  await wait(200);
+  check(!(await mike.see("m.sounds.get_children().any(func(c): return c is AudioStreamPlayer and c.playing and c.stream == m.sounds.cache.get('thud'))")), "Effects for everyone at 0: a trigger's sound doesn't start");
+  await gm.ask({ do: `for k in ["music", "effects"]: ${M}_level_sliders[k].value = 100` });
+  await until(async () => (await heard()).split(",").length === 3, "... and up again: the music is back", 4);
   await play("Cave");
   await until(async () => (await heard()).split(",").length === 1, "■ stops one of them", 5);
   await quiet();
@@ -386,6 +426,35 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await bot.run(`resetTriggers(stateNow("hall"))`);
   await until(async () => { const h = (await heard()).split(","); return !h.includes("01 Drums") && (h.includes("02 Flute") || h.includes("10 Harp")); }, "Reset all triggers brings the music for fights back", 6);
   await fight(false);
+  // Stop all just before the end of a track, and while a playlist goes on to its next one.
+  Object.assign(lengths, { "10 Harp.ogg": 5, "02 Flute.ogg": 5 });
+  await quiet();
+  await fight(true);
+  await until(async () => (await heard()) !== "", "a fight's music", 5);
+  await wait(3300);
+  await gm.press("■ Stop all");
+  await wait(3000);
+  check((await heard()) === "" && !game.playlists.some((p) => p.sounds.some((s) => s.playing)), "Stop all in the last seconds of a fight's track: no next one comes " + (await heard()));
+  await fight(false);
+  await wait(500);
+  check((await heard()) === "", "... nor after the fight " + (await heard()));
+  await bot.run(`fights.set("hall", { order: [], out: new Set() }); combatMusic()`);
+  await wait(1200);
+  check((await heard()) === "", "a new fight starts no music either " + (await heard()));
+  await gm.press("Scene and trigger sounds back on");
+  await until(async () => /Flute|Harp/.test(await heard()), "... until the sounds are back on", 4);
+  await bot.run(`fights.delete("hall"); combatMusic()`);
+  await quiet();
+  lengths["10 Harp.ogg"] = 1.5;
+  slow = 700;
+  await play("Battle");
+  await until(() => list("Battle").sounds.some((s) => s.playing), "(a playlist plays)", 5);
+  await until(() => list("Battle").busy, "(it goes on to its next track)", 9);
+  await gm.press("■ Stop all");
+  await wait(5000);
+  check(!list("Battle").sounds.some((s) => s.playing) && (await heard()) === "", "Stop all while a playlist goes on to its next track: that one doesn't come " + (await heard()));
+  slow = 0;
+  await gm.press("Scene and trigger sounds back on");
   await script({ what: "play", layer: "music", name: "Battle" });
   await until(async () => (await heard()).split(",").some((h) => h === "02 Flute" || h === "10 Harp"), "a script can play a whole playlist", 5);
   await quiet();

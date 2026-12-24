@@ -1591,9 +1591,10 @@ func _on_module_message(msg: Dictionary) -> void:
 				clampf(float(msg.get("effects", 1.0)), 0.0, 1.0))
 			dm.mixer.on_message(msg)
 		"hush":
-			# Stop all: the sounds placed in scenes and the rain are silent too, until it is taken back.
+			# Stop all: the sounds placed in scenes, the rain and triggers are silent too, until it is taken back.
 			if joined:
 				view.fx.hushed = bool(msg.get("on", false))
+				sounds.hushed = view.fx.hushed
 				if bool(msg.get("cut", false)):
 					sounds.stop_all()
 				if is_dm:
