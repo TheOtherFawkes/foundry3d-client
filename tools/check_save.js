@@ -87,6 +87,15 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await gm.ask({ do: "m.dm.undo_step(true)" });
   await both("barrel,crate,chair,altar", "Redo");
 
+  const hills = (g) => g.see("JSON.stringify(m.view.to_data().get('terrain', {}).get('blocks', {})).md5_text()");
+  const flat = await hills(mike);
+  for (const n of ["Terrain shaped", "... shaped further"]) {
+    await gm.ask({ do: "m.dm.undo_mark()" });
+    await gm.ask({ do: "m.view.terrain.cover(Rect2(-6, 10, 12, 8)); m.view.terrain.brush(Vector2(0, 14), 3.0, 1.5)" });
+    await gm.ask({ do: "m.dm.undo_commit()" });
+    await until(async () => (await hills(mike)) !== flat && (await hills(mike)) === (await hills(gm)), n + ": the player has the same ground", 15);
+  }
+
   // Somebody comes in just while the GM changes things.
   const ann = await enter("p2", bot);
   for (const [k, x] of [["stool", -2], ["bench", -4], ["well", -6]]) await step(`m.dm.view.add_prop('${k}', ${x}, -3, 0, 1)`);
@@ -101,7 +110,16 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await until(async () => (await gm.see("m.load_state == ''")) && kinds(await has(gm)) === kinds("statue,coffin"), "... the GM has the new one open", 20);
   await step("m.dm.view.add_prop('rug', 0, 0, 0, 1)");
   await both("statue,coffin,rug", "... and goes on from there");
-  await until(() => JSON.parse(files.get("worlds/w/foundry3d-scenes/hall.json")).props.length === 3, "Foundry has the same", 20);
+
+  // The same while a change of the old one is on its way.
+  fs.writeFileSync(path.join(tmp, "bot", "import", "hall.json"), JSON.stringify({ name: "hall", scene: room("altar"), logic: {} }));
+  await gm.ask({ do: `m._send({"type": "scene-list"}); m.view.add_prop('well', 0, 0, 0, 1); m.dm._check_unsaved(); m.dm._live_push()` });
+  await wait(4000);
+  await both("altar", "Imported while the GM changes the old one");
+  await until(async () => (await gm.see("m.load_state == ''")) && kinds(await has(gm)) === "altar", "... the GM has the same", 20);
+  await step("m.dm.view.add_prop('rug', 0, 0, 0, 1)");
+  await both("altar,rug", "... and goes on from there");
+  await until(() => JSON.parse(files.get("worlds/w/foundry3d-scenes/hall.json")).props.length === 2, "Foundry has the same", 20);
   console.log(problems() ? `${problems()} PROBLEMS` : "ALL GOOD");
   process.exit(problems() ? 1 : 0);
 })();

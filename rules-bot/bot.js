@@ -930,9 +930,10 @@ async function storeScene(sc) {
 // the way it is now, the GM's first change reaches players without them loading it anew.
 async function storeExact(sc) {
   if (sc.version !== -1) return;
-  sc.version = Date.now();
+  const mine = (sc.version = Date.now());
   sc.dirty = true;
   await flushScene(sc.name).catch((e) => {
+    if (sc.version !== mine) return; // changed meanwhile: that still has to be stored
     sc.version = -1;
     sc.dirty = false;
     console.warn(`Could not store '${sc.name}' in today's form: ${e.message}`);
@@ -948,12 +949,16 @@ async function flushScene(name) {
   }
 }
 
+// Scenes imported anew (runImports) -> the GMs whose copy may still be the old one, until they open it again.
+const outdated = new Map();
+
 // A change from the GM's client: a patch on what it sent last, or the whole scene.
 async function liveUpdate(from, name, id, data) {
   const answer = (more) => send({ to: from, type: "scene-live", uploadId: id, ...more });
   try {
     const fileName = sceneFileName(name);
     const sc = await stateOf(fileName);
+    if (outdated.get(fileName)?.has(from)) return answer({ replaced: true });
     if (data.patch && (!sc.raw || sc.rawId !== String(data.base))) return answer({ resend: true });
     const raw = data.patch
       ? { scene: applyPatch(sc.raw.scene, data.patch.scene), logic: data.patch.logic || sc.raw.logic }
@@ -2877,6 +2882,7 @@ async function handle(from, msg) {
         requireDm(from);
         const fileName = sceneFileName(msg.name);
         // Under a new name (New, Save as) or in place of a saved scene.
+        outdated.get(fileName)?.delete(from);
         const sc = states.get(fileName) || newState(fileName);
         const errors = changeScene(sc, { scene: msg.scene, logic: msg.logic }) || [];
         states.set(fileName, sc);
@@ -3158,6 +3164,7 @@ async function handle(from, msg) {
         requireDm(from);
         const fileName = sceneFileName(msg.name);
         await flushScene(fileName);
+        outdated.get(fileName)?.delete(from);
         const scene = cleanScene(await foundry(F.loadScene, { fileName }));
         const logic = T.cleanLogic(await foundry(F.loadLogic, { fileName })).logic;
         send({ to: from, type: "scene", name: fileName, scene, logic });
@@ -6338,7 +6345,9 @@ async function runImports() {
         const json = JSON.stringify(cleanScene(raw.scene && typeof raw.scene === "object" ? raw.scene : raw));
         if (json.length > MAX_SCENE_BYTES) throw new Error("too big");
         const { logic, errors } = T.cleanLogic(raw.logic, knownKinds());
+        await stateLoads.get(fileName)?.catch(() => {});
         const sc = states.get(fileName);
+        outdated.set(fileName, new Set(dms.keys()));
         if (sc) {
           // Known here: whoever is in it gets the change like one that the GM makes.
           const scene = JSON.parse(json);
@@ -6346,11 +6355,11 @@ async function runImports() {
           sc.raw = null; // a GM's next change can't build on what they sent before
           sc.dirty = sc.logicDirty = true;
           await flushScene(fileName);
-          for (const [gm, d] of dms) if (d.view === fileName) send({ to: gm, type: "scene-replaced", name: fileName });
         } else {
           await foundry(F.saveScene, { fileName, json });
           await foundry(F.saveLogic, { fileName, logic });
         }
+        for (const gm of dms.keys()) send({ to: gm, type: "scene-replaced", name: fileName });
         console.log("Import: saved scene " + fileName + (errors.length ? " (" + errors.join("; ") + ")" : ""));
       }
       move(f, "done");
