@@ -15,9 +15,11 @@ signal logged_in(user_id: String)
 signal module_message(data: Dictionary)
 signal failed(message: String)
 signal disconnected
+signal not_sent                      # a message was too big for Foundry's server
 
 const MODULE_EVENT := "module.foundry3d"
 const GAMEMASTER_ROLE := 4
+const MOST := 900000                # bytes in one message
 
 var base_url := ""
 var session := ""
@@ -173,6 +175,7 @@ func _open_socket(mode: String) -> void:
 	_last_out = ""
 	_ws = WebSocketPeer.new()
 	_ws.inbound_buffer_size = 4 * 1024 * 1024  # the default (64 KB) drops the connection on a bigger message
+	_ws.outbound_buffer_size = 4 * 1024 * 1024  # (with the default a bigger message was never sent, without a word)
 	# FOUNDRY PROTOCOL: v14 reads the session from the cookie, v13 from the query.
 	_ws.handshake_headers = PackedStringArray([
 		"Cookie: session=" + session,
@@ -362,7 +365,11 @@ func _emit(event_name: String, args: Array, on_answer = null) -> void:
 		_next_ack += 1
 		_acks[id] = on_answer
 		prefix += str(id)
-	_ws.send_text(prefix + JSON.stringify(payload))
+	var text := prefix + JSON.stringify(payload)
+	# Foundry's server cuts the connection of whoever sends more than a megabyte at once (Socket.IO's usual limit).
+	if text.to_utf8_buffer().size() > MOST or _ws.send_text(text) != OK:
+		push_warning("Could not send '%s' (%d characters)" % [str(args[0].get("type", "")) if args.size() > 0 and args[0] is Dictionary else event_name, text.length()])
+		not_sent.emit()
 
 
 # ---------------- Helpers ----------------

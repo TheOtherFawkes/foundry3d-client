@@ -214,6 +214,11 @@ class Library {
     for (const d of dirs) this.dirsMade.add(d);
   }
 
+  // The libraries this computer doesn't have ("assets-external": only the GM's own packs).
+  lacks() {
+    return LIBS.filter((lib) => !this.allowed.has(lib + "/index.json"));
+  }
+
   // Makes sure these files ("lib/rel") are on the server. Returns {ok, missing}.
   // Jobs run one at a time.
   ensure(keys) {

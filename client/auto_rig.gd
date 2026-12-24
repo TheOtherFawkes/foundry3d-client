@@ -24,7 +24,7 @@ const KAYKIT_BODY := ["Knight_ArmLeft", "Knight_ArmRight", "Knight_Body", "Knigh
 const EXTENSIONS := ["glb", "gltf", "vrm", "fbx", "obj", "stl"]
 const MAX_TRIANGLES := 40000      # denser models are simplified to about this
 const MAX_TEXTURE := 512          # textures are shrunk to this many pixels a side
-const MAX_FILE_BYTES := 64 * 1024 * 1024
+const MAX_FILE_BYTES := 256 * 1024 * 1024  # a safety limit only, as custom_models.gd MAX_BYTES
 const ROWS := 256                 # silhouette resolution (rows over the full height)
 const BLEND := 1.5               # lower = softer bends at the joints
 
@@ -269,7 +269,7 @@ static func load_surfaces(path: String) -> Dictionary:
 	var size := f.get_length()
 	f.close()
 	if size > MAX_FILE_BYTES:
-		return {"error": "That file is too big (64 MB at most)."}
+		return {"error": "That file is too big (%d MB, %d MB at most)." % [size / 1048576, MAX_FILE_BYTES / 1048576]}
 	var surfaces := []
 	var joints := {}
 	match ext:

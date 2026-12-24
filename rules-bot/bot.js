@@ -8,6 +8,7 @@ const fs = require("fs");
 const path = require("path");
 const F = require("./foundry.js");
 const Stats = require("./stats.js");
+const Files = require("./files.js");
 const Bodies = require("./bodies.js");
 const CleanUp = require("./cleanup.js");
 const Chat = require("./chat.js");
@@ -673,7 +674,6 @@ function lightInfo(raw, attackerVision, targetVision, lighting) {
     drMod: 0, note: "", // filled in by the game system's rules (their light())
   };
 }
-const MAX_ENEMIES_PER_REQUEST = 50;
 const attackLog = new Map(); // attack id -> { changes: [{ target (ref), damage }], attacker, targetName, userId, turnId, flowId }
 let nextAttackId = 1;
 
@@ -759,7 +759,6 @@ function newState(name) {
     props: [],              // its objects (names for MOVE / PATROL)
     acts: new Map(),        // "p:<user>" / "e:<token>" -> the animation it goes on with until told to stop
     worldProps: [],         // objects that scripts placed (PLACE), until it is shown anew
-    spawned: 0,             // enemies SPAWNed by scripts
     logic: { triggers: [], checkpoints: new Map() }, // runtime form of its triggers and checkpoints
     zones: new Map(),       // entity key -> Set of trigger ids it stands in
     fired: new Set(),       // "triggerId" or "triggerId|entityKey" for ONCE / ONCE EACH
@@ -1042,9 +1041,7 @@ function doorsNamed(sc, name) {
   return [...sc.doors].filter(([, d]) => d.kind > 0 && d.name.toLowerCase() === n).map(([key, d]) => ({ key, d }));
 }
 
-const MAX_SPAWNED = Infinity;
 const usesRunning = new Set(); // "triggerId|userId" while a USES trigger runs for that player
-const MAX_WORLD_PROPS = 300;
 // Object kinds the clients know (client/props.gd KINDS); keep in step when adding objects.
 const PROP_KINDS = ["table", "chair", "stool", "bench", "bed", "chest", "barrel", "crate", "bookshelf", "cupboard", "door", "doorway",
   "pillar", "statue", "altar", "coffin", "gravestone", "well", "fence", "brazier", "rug", "rock", "boulder", "tree", "pine",
@@ -1133,8 +1130,8 @@ function sceneFileName(name) {
     .trim()
     .replace(/\s+/g, "-")
     .replace(/[^A-Za-z0-9_-]/g, "")
-    .slice(0, 60);
-  if (!clean) throw new Error("Give the scene a name made of letters, numbers, - or _.");
+    .slice(0, 120);
+  if (!clean) throw new Error("Give the scene a name made of the letters a to z, numbers, - or _.");
   return clean;
 }
 
@@ -1215,7 +1212,7 @@ function eyesOf() {
   return eyeHeights;
 }
 async function sendEyes(to) {
-  // In parts: a client reads at most 64 KB per message.
+  // In parts, so that no message gets big.
   const parts = [{}];
   let size = 0;
   for (const [k, y] of Object.entries(await eyesOf())) {
@@ -1240,9 +1237,9 @@ function cleanScene(scene) {
   const r2 = (v) => Math.round(v * 100) / 100;
   // Texture palette (step 9): [{t, s, r, c}]. Ids are checked again by the clients.
   // "file:<name>" in Foundry's folder or "file:<source>/<name>" from the asset library (client textures.gd).
-  const texId = /^(file:([a-z0-9-]{1,60}\/)?[\w .()-]{1,80}\.(png|jpe?g|webp)|_?[a-z_]{1,20})$/i;
+  const texId = (t) => (t.startsWith("file:") ? Files.isPicture(t.slice(5).replace(/^[a-z0-9-]{1,60}\//i, "")) : /^_?[a-z_]{1,20}$/i.test(t));
   const textures = (Array.isArray(scene.textures) ? scene.textures : []).map((t) =>
-    t && typeof t === "object" && typeof t.t === "string" && texId.test(t.t) && !t.t.includes("..")
+    t && typeof t === "object" && typeof t.t === "string" && texId(t.t)
       ? {
           t: t.t,
           s: num(t.s) ? Math.max(0.01, r2(t.s)) : 1,
@@ -1432,7 +1429,7 @@ function cleanScene(scene) {
   const SOUND_LOOPS = ["fire", "wind", "drip", "water", "hum", "crowd", "rain"];
   const sounds = (Array.isArray(scene.sounds) ? scene.sounds : [])
     .filter((v) => v && typeof v === "object" && num(v.x) && num(v.z) && typeof v.s === "string")
-    .filter((v) => SOUND_LOOPS.includes(v.s) || (/^[\w\-./ ]{1,200}\.(ogg|mp3|wav)$/i.test(v.s) && !v.s.includes("..") && !v.s.startsWith("/")))
+    .filter((v) => SOUND_LOOPS.includes(v.s) || Files.isSound(v.s))
     .map((v) => {
       const out = { x: coord(v.x), z: coord(v.z), y: lvl(v.y), s: v.s, r: num(v.r) ? Math.max(0.05, r2(v.r)) : 8, v: num(v.v) ? Math.max(0, r2(v.v)) : 0.8 };
       if (attach(v.on)) out.on = attach(v.on);
@@ -1676,8 +1673,8 @@ async function removeEnemies(ids, sceneName) {
 
 // ---------- Content browser helpers ----------
 const ACTOR_TYPE = /^actor:[A-Za-z0-9]{16}$/;
-const MAX_LOOT = Infinity;
-const MAX_MESSAGE = 50000; // bytes; Godot reads at most 64 KB per message
+const MAX_MESSAGE = 50000; // bytes: long lists go in parts of about this size, so that no message holds up the others
+const BIG_MESSAGE = 3000000; // bytes: what can't be sent in parts (the game reads at most 4 MB per message, client/foundry_link.gd)
 // Items lying in a scene: {id, ref, name, count, x, z, y, look} (lootOf).
 let nextLootId = 1;
 
@@ -1745,10 +1742,10 @@ async function lootChanged(name) {
 async function readLoot(fileName) {
   const list = [];
   const raw = await foundry(F.loadLoot, { fileName });
-  for (const l of (Array.isArray(raw) ? raw : []).slice(0, MAX_LOOT)) {
+  for (const l of (Array.isArray(raw) ? raw : [])) {
     const ref = cleanRef(l && l.ref);
     if (!ref || !Number.isFinite(l.x) || !Number.isFinite(l.z)) continue;
-    list.push({ id: String(nextLootId++), ref, name: cleanText(l.name, 40) || "Item", count: Math.max(1, Math.round(Number(l.count) || 1)),
+    list.push({ id: String(nextLootId++), ref, name: cleanText(l.name, 200) || "Item", count: Math.max(1, Math.round(Number(l.count) || 1)),
       x: l.x, z: l.z, y: Number.isFinite(l.y) ? l.y : 0, look: PROP_KINDS.includes(l.look) ? l.look : "chest" });
   }
   return list;
@@ -2254,7 +2251,7 @@ function openBody(from, who, take) {
 function tellBody(to, who, r, note) {
   const msg = { to, type: "body", who, name: r.name, items: r.items, money: r.money };
   // One message has to stay small: then without the texts.
-  if (Buffer.byteLength(JSON.stringify(msg)) > MAX_MESSAGE) msg.items = r.items.map((i) => ({ ...i, text: "" }));
+  if (Buffer.byteLength(JSON.stringify(msg)) > BIG_MESSAGE) msg.items = r.items.map((i) => ({ ...i, text: "" }));
   const text = JSON.stringify(msg);
   const open = looking.get(to);
   if (!note && open?.text === text) return;
@@ -2800,8 +2797,6 @@ function dropRolls(userId) {
   lockedChar(() => foundry(F.charDrop, { userId })).catch((e) => console.warn("Could not delete a rolled character: " + e.message));
 }
 
-const charMade = new Map(); // user id -> time of their last new character (1 per 10 s)
-
 async function handle(from, msg) {
   // Sent for the character they were in a moment ago (as = its token, "" = the one they joined with).
   if (typeof msg.as === "string" && msg.as !== (possessed.get(from)?.tokenId || "")) return;
@@ -2982,7 +2977,6 @@ async function handle(from, msg) {
           sc.stickerShown.clear();
           sc.weather = null;
           sc.worldProps = [];
-          sc.spawned = 0;
         }
         fillState(sc, file, logic);
         if (states.has(fileName) && states.get(fileName) !== sc) stopMovers(states.get(fileName));
@@ -3142,7 +3136,7 @@ async function handle(from, msg) {
       }
       case "door-use": {
         // A player (or the DM) opens or closes a door; locked ones only for the DM.
-        const key = String(msg.key || "").slice(0, 100);
+        const key = String(msg.key || "");
         // A GM playing a character opens doors by that character's rules.
         const isDm = dms.has(from) && !possessed.has(from);
         if (!isDm && !actingSession(from)) break;
@@ -3154,7 +3148,10 @@ async function handle(from, msg) {
           // Players must stand near the door (and on its level).
           const s = actingSession(from);
           const at = s.at || s.position;
-          if (!at || Math.hypot(at.x - d.x, at.z - d.z) > 2.5 || Math.abs((at.y || 0) - d.y) > 1.5) break;
+          if (!at || Math.hypot(at.x - d.x, at.z - d.z) > 2.5 || Math.abs((at.y || 0) - d.y) > 1.5) {
+            send({ to: from, type: "away-notice", text: "You are too far away from the door." });
+            break;
+          }
         }
         if (d.lock && !isDm) {
           send({ to: from, type: "door-locked", key });
@@ -3459,8 +3456,6 @@ async function handle(from, msg) {
         if (!s) throw new Error("Join first.");
         const look = cleanLook(msg.look);
         if (!look) throw new Error("That look is damaged.");
-        if (Date.now() - (s.lookSavedAt || 0) < 2000) throw new Error("Wait a moment before saving again.");
-        s.lookSavedAt = Date.now();
         if (JSON.stringify(look) === JSON.stringify(s.look)) {
           send({ to: from, type: "look", ...lookOf(ownerId, s) }); // nothing changed: just confirm
           break;
@@ -3642,10 +3637,8 @@ async function handle(from, msg) {
           const back = new Set();
           for (const { l, scene } of p.lootTaken || []) {
             const items = await lootOf(scene);
-            if (items.length < MAX_LOOT) {
-              items.push(l);
-              back.add(scene);
-            }
+            items.push(l);
+            back.add(scene);
           }
           p.lootTaken = [];
           for (const scene of back) await lootChanged(scene);
@@ -3812,15 +3805,11 @@ async function handle(from, msg) {
           if (making.has(from)) making.get(from).told = JSON.stringify(c);
         }
         if (!npc) r.rolled = rolled.get(from) || ""; // the roll they can still take
-        if (r.builder) r.builder.choices = r.builder.choices.slice(0, 300); // must fit one message (64 KB); Random draws from all
         send({ to: from, type: "char-options", ...r });
         break;
       }
       case "char-new": {
         if (dms.has(from)) throw new Error("The GM makes NPCs in the Content panel (Creatures).");
-        const last = charMade.get(from) || 0;
-        if (Date.now() - last < 10000) throw new Error("Wait a few seconds before making another character.");
-        charMade.set(from, Date.now());
         const name = cleanText(msg.name, 60);
         await needMaking(from);
         await enterNew(from, msg.replace !== false, (assign) => foundry(F.charCreate, {
@@ -3923,7 +3912,7 @@ async function handle(from, msg) {
           delete e.raw;
         }
         const ids = await placeEnemies(list);
-        send({ to: from, type: "enemy-placed", ids: ids.slice(0, 50) }); // the DM's New NPC opens the new one
+        send({ to: from, type: "enemy-placed", ids }); // the DM's New NPC opens the new one
         break;
       }
       case "content-list": {
@@ -3931,10 +3920,9 @@ async function handle(from, msg) {
         requireDm(from);
         const kind = msg.kind === "enemies" ? "enemies" : "items";
         const source = ["world", "packs"].includes(msg.source) ? msg.source : "all";
-        const r = await foundry(F.listContent, { kind, query: String(msg.query || "").slice(0, 40), source, limit: 150 });
-        const out = { to: from, type: "content-list", for: String(msg.for || ""), ...r };
-        while (out.list.length > 1 && Buffer.byteLength(JSON.stringify(out)) > MAX_MESSAGE) out.list = out.list.slice(0, Math.floor(out.list.length * 0.8));
-        send(out);
+        const r = await foundry(F.listContent, { kind, query: String(msg.query || ""), source });
+        const parts = Bodies.parts(r.list, MAX_MESSAGE);
+        parts.forEach((list, i) => send({ to: from, type: "content-list", for: String(msg.for || ""), ...(i ? { kind } : r), list, first: i === 0, last: i === parts.length - 1 }));
         break;
       }
       case "item-create": {
@@ -3964,11 +3952,8 @@ async function handle(from, msg) {
         const x = Number(msg.x), z = Number(msg.z);
         if (!ref || !Number.isFinite(x) || !Number.isFinite(z)) throw new Error("Pick an item and a spot.");
         const items = await lootOf(sceneName);
-        if (items.length >= MAX_LOOT || Buffer.byteLength(JSON.stringify(lootMessage("all", sceneName, items))) > MAX_MESSAGE - 400) {
-          throw new Error("No more items fit in the message that sends them to the players.");
-        }
         items.push({
-          id: String(nextLootId++), ref, name: cleanText(msg.name, 40) || "Item",
+          id: String(nextLootId++), ref, name: cleanText(msg.name, 200) || "Item",
           count: Math.max(1, Math.round(Number(msg.count) || 1)),
           x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100,
           y: Math.max(0, Math.round((Number(msg.y) || 0) * 100) / 100),
@@ -3996,10 +3981,16 @@ async function handle(from, msg) {
         if (typeof msg.scene === "string" && msg.scene !== s.scene) break;
         const items = await lootOf(s.scene);
         const i = items.findIndex((l) => l.id === String(msg.id));
-        if (i < 0) break; // someone was quicker
+        if (i < 0) {
+          send({ to: from, type: "away-notice", text: "Somebody else has taken it already." });
+          break;
+        }
         const l = items[i];
         const at = s.at || s.position;
-        if (!at || Math.hypot(at.x - l.x, at.z - l.z) > 2.0 || Math.abs((at.y || 0) - l.y) > 1.5) break;
+        if (!at || Math.hypot(at.x - l.x, at.z - l.z) > 2.0 || Math.abs((at.y || 0) - l.y) > 1.5) {
+          send({ to: from, type: "away-notice", text: "You are too far away from it." });
+          break;
+        }
         if (!mayAct(from)) throw new Error("Wait for your turn.");
         // Off the floor before anything slow, so two players can't both take it.
         // Once the give has started it never goes back (a slow Foundry could
@@ -4213,17 +4204,15 @@ async function handle(from, msg) {
       case "enemy-looks-get": {
         // A client saw a look key (positions "lk") it doesn't have yet.
         if (!sessions.has(from) && !dms.has(from)) throw new Error("Join first.");
-        const ids = (Array.isArray(msg.ids) ? msg.ids : []).map(String).filter((id) => /^[A-Za-z0-9]{1,32}$/.test(id)).slice(0, 40);
+        const ids = (Array.isArray(msg.ids) ? msg.ids : []).map(String).filter((id) => /^[A-Za-z0-9]{1,32}$/.test(id));
         if (ids.length === 0) break;
         const art = await foundry(F.artPaths, { list: ids.map((tokenId) => ({ sceneId: syncSceneId, tokenId })) }).catch(() => []);
-        const list = (await foundry(F.enemyLooks, { sceneId: syncSceneId, ids }))
+        const looks = (await foundry(F.enemyLooks, { sceneId: syncSceneId, ids }))
           .map((e, i) => {
             const look = e.look ? cleanLook(e.look) : null;
             return { id: e.id, lk: look ? e.lk : "", look, art: art[i] || "" }; // a damaged flag = no look (no re-asking)
           });
-        const out = { to: from, type: "enemy-looks", list };
-        while (out.list.length > 1 && Buffer.byteLength(JSON.stringify(out)) > MAX_MESSAGE) out.list = out.list.slice(0, Math.ceil(out.list.length / 2));
-        send(out); // the client asks again for any left out
+        for (const list of Bodies.parts(looks, MAX_MESSAGE)) send({ to: from, type: "enemy-looks", list });
         break;
       }
       case "enemy-height": {
@@ -4308,14 +4297,14 @@ async function handle(from, msg) {
         // (Also before the join is answered: clients fetch the library lists at login.
         // Only files the library's index lists are ever uploaded.)
         const req = String(msg.req || "").slice(0, 40);
-        const files = (Array.isArray(msg.files) ? msg.files : []).slice(0, 400).map(String).filter((k) => k.length < 300);
+        const files = (Array.isArray(msg.files) ? msg.files : []).map(String);
         if (!library.available()) {
-          send({ to: from, type: "asset-ready", req, ok: 0, missing: files.slice(0, 50), missingCount: files.length,
+          send({ to: from, type: "asset-ready", req, ok: 0, missing: files, missingCount: files.length,
             note: "The rules bot has no asset library next to it (start it from the GM's game folder)." });
           break;
         }
         library.ensure(files)
-          .then((r) => send({ to: from, type: "asset-ready", req, ok: r.ok, missing: r.missing.slice(0, 50), missingCount: r.missing.length }))
+          .then((r) => send({ to: from, type: "asset-ready", req, ok: r.ok, missing: r.missing, missingCount: r.missing.length, none: library.lacks() }))
           .catch((e) => send({ to: from, type: "asset-ready", req, ok: 0, missing: [], missingCount: files.length, note: e.message }));
         break;
       }
@@ -4401,7 +4390,7 @@ async function handle(from, msg) {
           const name = String(msg.name || "");
           const ext = name.split(".").pop().toLowerCase();
           const type = ASSET_TYPES[ext];
-          if (!type || (picture ? ext !== "png" : type.kind !== (own ? "texture" : msg.kind)) || !/^[\w .()-]{1,80}$/.test(name) || name.includes(".."))
+          if (!type || (picture ? ext !== "png" : type.kind !== (own ? "texture" : msg.kind)) || !Files.isFile(name))
             throw new Error("That file can't be used (pictures: png, jpg, webp; sounds: ogg, mp3, wav).");
           const total = Math.round(Number(msg.total));
           const index = Math.round(Number(msg.index));
@@ -4436,7 +4425,7 @@ async function handle(from, msg) {
         // The GM's own picture behind the log-in screens (client/dm_splash.gd), "" = none.
         requireDm(from);
         const set = msg.type === "splash-set";
-        const r = await foundryLong(F.splash, set ? { picture: String(msg.picture || "").slice(0, 500) } : {}, 60000);
+        const r = await foundryLong(F.splash, set ? { picture: String(msg.picture || "") } : {}, 60000);
         send({ to: from, type: "splash", ...r, saved: set });
         break;
       }
@@ -4679,7 +4668,7 @@ async function handle(from, msg) {
         // (other attacks and HP the DM set since then stay).
         requireDm(from);
         const a = attackLog.get(String(msg.attackId || ""));
-        if (!a) throw new Error("That attack is too old to undo.");
+        if (!a) throw new Error("That can't be undone any more: it was undone already, or the rules bot was started anew since.");
         for (const f of flows.list()) if (f.after === a.flowId) flows.cancel(f.id); // what followed from it, such as a Broken roll
         for (const { target, damage } of a.changes) {
           if (target.userId) {
@@ -5402,7 +5391,6 @@ async function onFlowStep(flow, r) {
     attackLog.set(attackId, {
       changes, attacker: attacker.name, targetName, userId: attacker.userId || "", turnId: flow.extra.turnId, flowId: flow.id,
     });
-    if (attackLog.size > 50) attackLog.delete(attackLog.keys().next().value);
     return attackId;
   };
   if (r.result) {
@@ -5447,7 +5435,7 @@ async function sendStats(to, view, change = null, error = "") {
   if (change?.op === "set" && change.p === "name" && !change.item) {
     for (const o of view.asked) if (o?.userId && sessions.has(o.userId)) sessions.get(o.userId).character.name = String(change.v);
   }
-  send(Stats.fit({ to, type: "stats", who: view.asked, changed: !!change, error, ...r }, MAX_MESSAGE));
+  send(Stats.fit({ to, type: "stats", who: view.asked, changed: !!change, error, ...r }, BIG_MESSAGE));
 }
 
 // Whoever plays a character that changed in Foundry (also by hand there) gets its sheet, so what
@@ -5892,7 +5880,6 @@ async function resetTriggers(sc) {
   sc.weather = null;
   count(sc.worldProps.length + sc.propPos.size, "object", "objects");
   sc.worldProps = [];
-  sc.spawned = 0;
   // (clients turn the front of a gliding object along its way, half a turn from how the scene keeps it)
   const home = [...sc.propPos.keys()].map((low) => sc.props.find((o) => typeof o[9] === "string" && o[9].toLowerCase() === low))
     .filter(Boolean).map((o) => [o[9], o[1], o[2], (o[3] || 0) - Math.PI]);
@@ -5956,8 +5943,7 @@ function runStarts(sc) {
 }
 
 // Squares where a player can press E (WHEN ... USES triggers), with the hint text.
-// Names are listed once; each spot is [x, z, index into names]. At most 2000
-// spots (about 30 KB), so the message stays well under the clients' 64 KB limit.
+// Names are listed once; each spot is [x, z, index into names].
 function useSpotsMessage(to, sc) {
   const names = [];
   const spots = [];
@@ -5965,7 +5951,6 @@ function useSpotsMessage(to, sc) {
     if (t.program.on !== "uses") continue;
     names.push(t.name);
     for (const c of t.cells) {
-      if (spots.length >= 2000) break;
       const [x, z] = c.split(",").map(Number);
       spots.push([x, z, names.length - 1]);
     }
@@ -6041,6 +6026,17 @@ async function fireTrigger(sc, t, key, who, x, z, that = null) {
   await runBlock(p.body, ctx);
 }
 
+// Something that nobody asked for just now went wrong: a line at the GMs' screens, the same one
+// at most every 20 seconds (a trigger can go off with every step).
+const toldGms = new Map(); // text -> when
+function tellGms(text) {
+  const now = Date.now();
+  for (const [t, at] of toldGms) if (now - at > 20000) toldGms.delete(t);
+  if (toldGms.has(text)) return;
+  toldGms.set(text, now);
+  for (const gm of dms.keys()) send({ to: gm, type: "away-notice", text });
+}
+
 async function runBlock(list, ctx) {
   for (const st of list) {
     if (ctx.stopped || ctx.logic !== ctx.sc.logic) return; // STOP, or the players left the scene
@@ -6052,7 +6048,9 @@ async function runBlock(list, ctx) {
       }
     } catch (e) {
       // One failed step (say, a player who left) doesn't stop the rest.
-      console.warn(`Trigger '${ctx.trigger.name}' line ${st.line}: ${e.message}`);
+      const text = `Trigger '${ctx.trigger.name}' line ${st.line}: ${pageError(e)}`;
+      console.warn(text);
+      tellGms(text);
     }
   }
 }
@@ -6270,8 +6268,6 @@ async function runAction(a, ctx) {
       if (!type) throw new Error(`no enemy type '${a.kind}'.`);
       const at = a.at || whereNow(ctx);
       const y = a.y != null ? a.y : ctx.y || 0;
-      if (sc.spawned + a.count > MAX_SPAWNED) throw new Error(`scripts may spawn at most ${MAX_SPAWNED} enemies per shown scene.`);
-      sc.spawned += a.count;
       const list = [];
       for (let i = 0; i < a.count; i++) {
         // The first on the spot, the rest in a ring around it.
@@ -6285,7 +6281,6 @@ async function runAction(a, ctx) {
     }
     case "place": {
       if (!PROP_KINDS.includes(a.kind)) throw new Error(`no object '${a.kind}'.`);
-      if (sc.worldProps.length >= MAX_WORLD_PROPS) throw new Error("too many placed objects in this scene.");
       const at = a.at || whereNow(ctx);
       const y = a.y != null ? a.y : ctx.y || 0;
       const o = [a.kind, Math.round(at.x * 100) / 100, Math.round(at.z * 100) / 100, 0, a.size, -1, 0, -1, y];
@@ -6540,7 +6535,7 @@ async function runImports() {
       console.warn("Could not move " + f + ": " + e.message);
     }
   };
-  for (const f of fs.readdirSync(importDir).filter((n) => n.toLowerCase().endsWith(".json")).slice(0, 50)) {
+  for (const f of fs.readdirSync(importDir).filter((n) => n.toLowerCase().endsWith(".json"))) {
     try {
       const raw = JSON.parse(fs.readFileSync(path.join(importDir, f), "utf8"));
       const fileName = sceneFileName(raw.name || f.replace(/\.json$/i, ""));
@@ -6571,14 +6566,15 @@ async function runImports() {
       move(f, "done");
     } catch (e) {
       console.warn("Import of " + f + " failed: " + e.message);
+      tellGms(`The scene file ${f} in the import folder can't be used: ${e.message}`);
       move(f, "failed", e.message);
     }
   }
   if (pendingGenerate.length) {
     const dm = [...dms.keys()][0];
     if (dm) {
-      send({ to: dm, type: "generate-request", list: pendingGenerate.slice(0, 20) });
-      pendingGenerate = pendingGenerate.slice(20);
+      send({ to: dm, type: "generate-request", list: pendingGenerate });
+      pendingGenerate = [];
     }
   }
 }

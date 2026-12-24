@@ -295,7 +295,7 @@ func walled(p: Vector2, y: float, on_floor: bool) -> Array:
 func fill(p: Vector2, spec, y: float) -> void:
 	var area := walled(p, y, false)
 	if area.is_empty():
-		dm._status("That spot isn't closed in by walls (or the area is too big to fill). Nothing filled.")
+		dm._status("That spot isn't closed in by walls. Nothing filled.")
 	elif spec == null:
 		view.erase_ground(area, y)
 		dm._status("Erased the ground in that walled area.")

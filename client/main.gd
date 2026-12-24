@@ -299,6 +299,7 @@ func _ready() -> void:
 	link.module_message.connect(_on_module_message)
 	link.failed.connect(_on_failed)
 	link.disconnected.connect(_on_disconnected)
+	link.not_sent.connect(func(): _on_module_message({"to": link.user_id, "type": "error", "message": "That was too much for one message to Foundry (0.9 MB at most), so nothing was changed. Do it in smaller parts."}))
 	panels = UiPanels.new()
 	add_child(panels)
 	sounds = Sounds.new()
@@ -1712,7 +1713,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				view.glide_prop(str(msg.get("name", "")), float(msg["x"]), float(msg["z"]), float(msg["rot"]), float(msg["dur"]))
 		"prop-moves":
 			if joined and (not is_dm or possessing) and msg.get("list") is Array:
-				for m in (msg["list"] as Array).slice(0, 300):
+				for m in msg["list"]:
 					if m is Array and m.size() >= 4 and (m[1] is float or m[1] is int) and (m[2] is float or m[2] is int) and (m[3] is float or m[3] is int):
 						view.glide_prop(str(m[0]), float(m[1]), float(m[2]), float(m[3]), 0.05)
 		"generate-request":
@@ -1933,7 +1934,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				for v in spots:
 					if v is Array and v.size() >= 3 and (v[0] is float or v[0] is int) and (v[1] is float or v[1] is int) \
 							and (v[2] is float or v[2] is int) and int(v[2]) >= 0 and int(v[2]) < names.size():
-						use_spots["%d,%d" % [int(v[0]), int(v[1])]] = str(names[int(v[2])]).left(40)
+						use_spots["%d,%d" % [int(v[0]), int(v[1])]] = str(names[int(v[2])])
 		"loot":
 			var laid := []
 			var items = msg.get("items", [])
@@ -1942,7 +1943,7 @@ func _on_module_message(msg: Dictionary) -> void:
 					var num := func(k): return l.get(k) is float or l.get(k) is int
 					if l is Dictionary and num.call("x") and num.call("z") and (not l.has("y") or num.call("y")):
 						var c = l.get("count", 1)
-						laid.append({"id": str(l.get("id", "")), "name": str(l.get("name", "Item")).left(60),
+						laid.append({"id": str(l.get("id", "")), "name": str(l.get("name", "Item")),
 								"count": maxi(int(c), 1) if (c is int or c is float) else 1,
 								"x": float(l["x"]), "z": float(l["z"]), "y": float(l.get("y", 0.0)), "look": str(l.get("look", "chest"))})
 			var loot_here := not _other_scene(msg)

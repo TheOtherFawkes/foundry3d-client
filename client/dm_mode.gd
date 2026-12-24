@@ -342,6 +342,7 @@ var face_row: HFlowContainer   # Selection: ... on one side of picked walls
 var scope_list: OptionButton   # Paint reach: one square, whole wall, whole room, whole scene
 var box_from = null            # Floor, "Fill a box": where the drag began (Vector3)
 var box_mesh: MeshInstance3D   # its outline
+var name_note := ""            # said when the scene is saved: its name isn't quite what was typed
 var undo_stack: Array = []     # [{scene, logic}] before each edit, newest last
 var redo_stack: Array = []
 var undo_pending = null        # snapshot taken when an edit began (dropped if nothing changed)
@@ -2231,8 +2232,7 @@ func _inspect_char(add: Callable, id: String) -> void:
 		else:
 			_inspect_settle_step(true)
 			undo_stack.append({"char": id + key, "back": back, "again": msg, "label": "Change " + title})
-			if undo_stack.size() > UNDO_MAX:
-				undo_stack.pop_front()
+			_undo_trim()
 			redo_stack.clear()
 		inspect_ms = Time.get_ticks_msec()
 	add.call("Name", TYPE_STRING, func(): return now.call("name", str(it.call().get("name", ""))), func(v):
@@ -3201,9 +3201,11 @@ func _on_save_as(then_show := false, new_scene := false) -> void:
 func _on_save_as_confirmed() -> void:
 	# The name as the rules bot stores it (bot.js sceneFileName), so "my inn" asks before replacing "my-inn".
 	var n := "-".join(save_edit.text.strip_edges().split(" ", false))
-	n = RegEx.create_from_string("[^A-Za-z0-9_-]").sub(n, "", true).left(60)
+	var typed := n
+	n = RegEx.create_from_string("[^A-Za-z0-9_-]").sub(n, "", true).left(120)
+	name_note = "" if n == typed else "  Its name is '%s': scene names have only the letters a to z, numbers, - and _." % n
 	if n == "":
-		_status("Type a name for the scene (File > Save as...).")
+		_status("Type a name for the scene (File > Save as...)." if typed == "" else "Scene names have only the letters a to z, numbers, - and _. Type another one.")
 		after_save = Callable()
 		return
 	if (save_new or n != loaded_scene) and scene_names.has(n):
@@ -3325,7 +3327,7 @@ func _generate_requests(list) -> void:
 	if not list is Array:
 		return
 	var made := []
-	for r in list.slice(0, 20):
+	for r in list:
 		if not r is Dictionary or not r.get("settings") is Dictionary or str(r.get("name", "")) == "":
 			continue
 		var opts := DmGenerator.Gen.clean(r["settings"])
@@ -3369,8 +3371,8 @@ func _save_named(n: String, then_show := false) -> void:
 	save_pending_state = {"scene": data, "logic": _logic_data()}  # the same form as _snapshot()
 	save_retry = [n, then_show]
 	show_after_save = then_show
-	save_note = "" if data["textures"].size() < SceneView.MAX_PALETTE else \
-		"  Note: a scene keeps at most %d texture looks (texture + size + turn + tint); the rest are saved plain." % SceneView.MAX_PALETTE
+	save_note = name_note
+	name_note = ""
 	save_upload_id = scene_uploader.save(n, JSON.stringify(save_pending_state))
 	if save_upload_id == "":
 		_save_failed(n, "It is too big to save (%d MB at most)." % (SceneUpload.MAX_BYTES / 1048576))
@@ -7393,7 +7395,45 @@ func _end_stroke(screen: Vector2) -> void:
 
 # Undo: the whole scene and its triggers are copied before each edit (mouse
 # press, builder key, Generate) and kept only if the edit changed something.
-const UNDO_MAX := 40
+const UNDO_MAX := 1000         # only so that memory can't run out: a step holds just what it changed (_undo_push)
+
+
+func _undo_push(entry: Dictionary) -> void:
+	for i in range(undo_stack.size() - 1, -1, -1):
+		if undo_stack[i].has("scene"):
+			_undo_share(entry["scene"], undo_stack[i]["scene"])
+			break
+	undo_stack.append(entry)
+	_undo_trim()
+
+
+func _undo_trim() -> void:
+	if undo_stack.size() > UNDO_MAX:
+		undo_stack.pop_front()
+
+
+# What is the same in the step before is kept once: whole lists, else their entries from both ends.
+static func _undo_share(now: Dictionary, was: Dictionary) -> void:
+	for k in now:
+		if not was.has(k) or typeof(now[k]) != typeof(was[k]):
+			continue
+		if now[k] == was[k]:
+			now[k] = was[k]
+		elif now[k] is Array:
+			var a: Array = now[k]
+			var b: Array = was[k]
+			var n := mini(a.size(), b.size())
+			var i := 0
+			while i < n:
+				if a[i] == b[i]:
+					a[i] = b[i]
+				i += 1
+			for j in range(1, n + 1 if a.size() != b.size() else 1):
+				if a[-j] != b[-j]:
+					break
+				a[-j] = b[-j]
+		elif now[k] is Dictionary:
+			_undo_share(now[k], was[k])
 
 
 func _snapshot() -> Dictionary:
@@ -7466,9 +7506,7 @@ func _record_unrecorded(cur: Dictionary) -> void:
 	if undo_last != null and not _same_state(cur, undo_last):
 		var entry: Dictionary = undo_last.duplicate()
 		entry["label"] = _unrecorded_label()
-		undo_stack.append(entry)
-		if undo_stack.size() > UNDO_MAX:
-			undo_stack.pop_front()
+		_undo_push(entry)
 		redo_stack.clear()
 	changed_controls.clear()
 
@@ -7610,9 +7648,7 @@ func undo_commit(keep_open := false) -> void:
 	dirty_timer = 0.0  # saved, and seen by players, right away
 	undo_last = cur
 	before["label"] = undo_pending_label  # Edit > "Undo <label>"
-	undo_stack.append(before)
-	if undo_stack.size() > UNDO_MAX:
-		undo_stack.pop_front()
+	_undo_push(before)
 	redo_stack.clear()
 
 

@@ -159,7 +159,7 @@ static func clean_name(file: String) -> String:
 		var c := ch.unicode_at(0)
 		var plain := (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or ch in " .-_"
 		out += ch if plain else "_"
-	out = out.strip_edges().left(60)
+	out = out.strip_edges().left(120)
 	if out == "" or out.contains(".."):
 		out = "file"
 	return out + "." + ext

@@ -63,6 +63,7 @@
 // WHEN scene STARTS runs when the DM shows the scene (needs no painted zone):
 // the place to start patrols.
 
+const Files = require("./files.js");
 const { parseMusic, MUSIC_WORDS } = require("./music.js");
 
 const ABILITIES = ["strength", "agility", "presence", "toughness"];
@@ -75,11 +76,6 @@ const BUILTIN_SOUNDS = ["bell", "chime", "thud", "alarm", "whoosh", "click"];
 const ACTS = ["attack", "shoot", "cast", "hit", "block", "use", "talk", "nod", "shake", "wave", "bow", "look", "jump", "cheer", "dance",
   "tremble", "eat", "sleep"];
 const ACT_LOOPS = ["talk", "cheer", "dance", "tremble", "eat", "sleep"];
-const MAX_LINES = Infinity;
-const MAX_SCRIPT = Infinity;
-const MAX_TRIGGERS = Infinity;
-const MAX_CELLS = Infinity;
-const MAX_CHECKPOINTS = Infinity;
 
 // Splits a line into words, keeping "quoted text" as one word.
 function words(line) {
@@ -109,7 +105,7 @@ function soundName(text) {
   const t = String(text || "").trim();
   if (BUILTIN_SOUNDS.includes(t.toLowerCase())) return t.toLowerCase();
   // A sound file in Foundry's data folder, e.g. worlds/myworld/sounds/door.ogg
-  if (/^[\w\-./ ]{1,200}\.(ogg|mp3|wav)$/i.test(t) && !t.includes("..") && !t.startsWith("/")) return t;
+  if (Files.isSound(t)) return t;
   throw new Error(`Unknown sound '${t}'. Built in: ${BUILTIN_SOUNDS.join(", ")}; or a .ogg/.mp3/.wav path in Foundry's data folder.`);
 }
 
@@ -405,9 +401,7 @@ function parseAction(op, w) {
 // Returns { who, on, once, onceEach, body } or throws "Line N: ...".
 function parseScript(text) {
   const src = String(text || "");
-  if (src.length > MAX_SCRIPT) throw new Error("The script is too long.");
   const lines = src.split(/\r?\n/);
-  if (lines.length > MAX_LINES) throw new Error("The script has too many lines.");
   const root = { body: [] };
   const stack = [{ list: root.body, node: null }];
   let when = null;
@@ -487,7 +481,7 @@ function cleanLogic(logic, known) {
   const errors = [];
   const checkpoints = [];
   const seenNames = new Set();
-  for (const c of (Array.isArray(src.checkpoints) ? src.checkpoints : []).slice(0, MAX_CHECKPOINTS)) {
+  for (const c of (Array.isArray(src.checkpoints) ? src.checkpoints : [])) {
     if (!c || typeof c !== "object" || !isNum(c.x) || !isNum(c.z)) continue;
     const name = String(c.name || "").trim();
     if (!name || seenNames.has(name.toLowerCase())) continue;
@@ -497,7 +491,7 @@ function cleanLogic(logic, known) {
   }
   const triggers = [];
   const seenIds = new Set();
-  for (const t of (Array.isArray(src.triggers) ? src.triggers : []).slice(0, MAX_TRIGGERS)) {
+  for (const t of (Array.isArray(src.triggers) ? src.triggers : [])) {
     if (!t || typeof t !== "object") continue;
     const id = String(t.id || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
     if (!id || seenIds.has(id)) continue;
@@ -505,9 +499,8 @@ function cleanLogic(logic, known) {
     const name = String(t.name || id).trim() || id;
     const cells = (Array.isArray(t.cells) ? t.cells : [])
       .filter((c) => Array.isArray(c) && isNum(c[0]) && isNum(c[1]))
-      .slice(0, MAX_CELLS)
       .map((c) => [Math.round(c[0]), Math.round(c[1])]);
-    const script = String(t.script || "").slice(0, MAX_SCRIPT);
+    const script = String(t.script || "");
     try {
       const p = parseScript(script);
       for (const name2 of teleportTargets(p.body)) {
