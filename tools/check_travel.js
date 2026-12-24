@@ -64,6 +64,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
     await gm.ask({ do: `m.dm.set("prop_kind", "${kind}")` });
     await gm.ask({ do: `${ui}._list.add.emit(${ui}._clutter)` });
     await gm.ask({ do: `${ui}._menu.index_pressed.emit(0)` });
+    await gm.ask({ do: `${ui}._menu.hide()` });
     await rowsAre(n, "one more shows at once: " + kind);
   }
   await gm.ask({ do: `${ui}._list._on_often(${ui}._list._items, ${ui}._list._items.get_root().get_child(1), 7.0)` });
@@ -108,6 +109,12 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check(Math.abs((await beast(mule))[1] + s) < 8, "the friendly creature comes along");
   check(Math.abs((await beast(wolf))[1] + 3) < 0.1 && Math.abs((await beast(hermit))[1] + 60) < 0.1, "a hostile one and one farther along the road stay");
   if (shots) { await mike.shot("travel-player"); await gm.shot("travel-gm"); }
+
+  // The GM's view, lost somewhere, back to the party, and along with it.
+  await gm.ask({ do: "m.dm.set('focus', Vector3(900, 0, 700))" });
+  await gm.ask({ key: "P" });
+  await wait(2500);
+  check(Math.abs((await gm.see("m.dm.focus.z")) + (await middle())) < 6 && Math.abs(await gm.see("m.dm.focus.x")) < 4, "the GM's view finds the party and goes along (key P)");
 
   // Within the group: keys, also while a window with a text box has them.
   const hold = (key, on) => mike.ask({ do: `Input.${on ? "action_press" : "action_release"}('${key}')` });

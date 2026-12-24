@@ -57,6 +57,7 @@ static var ACTIONS := [
 	{"id": "cam_turn_left", "mode": "gm", "pos": true, "keys": [[KEY_Q, 0]], "group": "cam_turn", "label": "turn the camera 45°", "name": "turn camera left"},
 	{"id": "cam_turn_right", "mode": "gm", "pos": true, "keys": [[KEY_E, 0]], "group": "cam_turn", "name": "turn camera right"},
 	{"id": "frame_selection", "mode": "gm", "keys": [[KEY_F, 0]], "label": "frame the selection"},
+	{"id": "find_players", "mode": "gm", "keys": [[KEY_P, 0]], "label": "go to the players"},
 	{"id": "view_reset", "mode": "gm", "keys": [[KEY_HOME, 0]], "label": "reset the view (angle and zoom)"},
 	{"id": "select_add", "mode": "gm", "keys": [[KEY_SHIFT, 0]], "label": "(hold) a click adds to the selection"},
 	{"id": "delete", "mode": "gm", "keys": [[KEY_DELETE, 0], [KEY_BACKSPACE, 0]], "label": "remove the selection"},

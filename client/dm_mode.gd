@@ -2733,6 +2733,8 @@ func _on_view_menu(id: int) -> void:
 			panels.open_all(true)
 		7:
 			panels.open_all(false)
+		8:
+			_find_players()
 
 
 func _on_help_menu(_id: int) -> void:
@@ -3980,6 +3982,8 @@ func _camera_keys(event: InputEvent) -> bool:
 		_turn_camera(-1)
 	elif k.is_action_pressed("frame_selection"):
 		_frame_selection()
+	elif k.is_action_pressed("find_players"):
+		_find_players()
 	elif k.is_action_pressed("view_reset"):
 		_reset_view()
 	else:
@@ -4017,8 +4021,25 @@ func _frame_selection() -> void:
 		else:
 			_gm_status(msg)
 		return
-	var b: AABB = box
-	var size := maxf(maxf(b.size.x, b.size.z), 2.0)  # a single object still gets room around it
+	_frame(box, 2.0)  # a single object still gets room around it
+
+
+# P: to the players' characters in the scene that is open, wherever the view was.
+func _find_players() -> void:
+	var nodes: Array = others.values().map(func(o): return o["node"])
+	if nodes.is_empty():
+		var msg := "No player's character is in this scene." if loaded_scene != "" else "No scene is open."
+		if edit_mode:
+			_status(msg)
+		else:
+			_gm_status(msg)
+		return
+	_frame(_box_of(nodes), 10.0)
+
+
+# Glides to a view with all of the box in it, and at least `least` squares.
+func _frame(b: AABB, least: float) -> void:
+	var size := maxf(maxf(b.size.x, b.size.z), least)
 	# Godot's field of view is vertical by default: at this distance the
 	# selection takes about half the view's height.
 	var dist := size / tan(deg_to_rad(camera.fov) * 0.5)
@@ -4044,6 +4065,10 @@ func _selection_box():
 			nodes.append(others[id]["node"])
 	if nodes.is_empty():
 		return null
+	return _box_of(nodes)
+
+
+func _box_of(nodes: Array) -> AABB:
 	var box := AABB((nodes[0] as Node3D).global_position, Vector3.ZERO)
 	for n in nodes:
 		box = box.expand((n as Node3D).global_position)
@@ -7046,6 +7071,8 @@ const EDIT_ITEMS := [
 	[9, "Settings...", "", "Graphics, audio, controls and interface, saved on this computer."],
 ]
 const VIEW_ITEMS := [
+	[8, "Go to the players", "find_players", "Moves your view to the players' characters, all of them in the picture. Only your view moves."],
+	[-1],
 	[6, "Open all windows", "", "Open every window of this mode; those beyond the four side windows float."],
 	[7, "Close all windows", "", "Close them all. The tool strip opens each one again."],
 	[3, "Reset layout", "", "Put every window back where it started."],
