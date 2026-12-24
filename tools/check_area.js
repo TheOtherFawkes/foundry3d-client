@@ -5,7 +5,7 @@
 const { wait, check, until, newId, Hooks, Doc, Actor, relay, newWorld, files, server, shots, startBot, startGame, problems } = require("./stand_in");
 
 const wall = { a: [-6, -3], b: [6, -3], h: 2.5, w: -1 };
-const hall = { format: 1, rooms: [{ p: [[-9, -7], [9, -7], [9, 7], [-9, 7]], h: 2.5 }], lines: [wall], spawn: [0, 4, 0] };
+const hall = { format: 1, rooms: [{ p: [[-9, -7], [9, -7], [9, 7], [-9, 7]], h: 2.5 }], lines: [wall], props: [["column_gen", -5, 1, 0, 1.5, -1]], spawn: [0, 4, 0] };
 for (const f of ["hall.json", "worlds/w/foundry3d-scenes/hall.json"]) files.set(f, Buffer.from(JSON.stringify(hall)));
 if (!process.env.LOG) console.warn = console.error = () => {};
 if (!shots) { console.log("Needs a screen: set SHOTS=<folder>."); process.exit(1); }
@@ -92,6 +92,9 @@ const rolled = [];
   await until(() => mike.see("m.others['p2']['node'].position.distance_to(Vector3(2, 0, 0)) < 0.1"), "Vark stands beside the goblins");
 
   errors.length = 0; // (the stand-in has no music)
+
+  const ways = await mike.see("[m.area.free_ways(Vector3(-5, 0, 3.5), 8.0)[192], m.view.blocks_line(Vector3(-5, 0, 3.5), Vector3(-5, 0, -1.5)), m.area.free_ways(Vector3(2, 0, 3.5), 8.0)[192]]");
+  check(Math.abs(ways[0] - 2.5) < 0.1 && ways[1] && Math.abs(ways[2] - 6.5) < 0.1, "the shape ends at a column of rock and at the wall: " + ways);
 
   // ---------- A player's bomb: a circle where they look ----------
   const look = async (yaw, pitch) => { await mike.ask({ mouse: { at: [[750, 450]], held: true, up: false } }); /* (or the click itself would turn the view) */ await mike.ask({ do: `m.token.rotation.y = ${yaw}; m.look_pitch = ${pitch}; m._update_camera()` }); await wait(350); };

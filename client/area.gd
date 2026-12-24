@@ -323,7 +323,7 @@ func free_ways(at: Vector3, size: float) -> PackedFloat32Array:
 	for o in view._stones.values():
 		var off := Vector2(o["x"], o["z"]) - here
 		if off.length() < size + float(o["size"]):
-			var half := off.normalized().orthogonal() * view.stone_half(o, y)
+			var half: Vector2 = off.normalized().orthogonal() * view.stone_half(o, y)
 			if half != Vector2.ZERO:
 				cast.call(here + off - half, here + off + half)
 	return out
