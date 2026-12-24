@@ -21,7 +21,7 @@
 //     SAY "You leap clear."
 //   END
 //
-// Actions: TURNS START [WITH ALL | WITH "Creature" "Creature" ...] | TURNS END | SOUND name-or-file | EFFECT kind [AT x z] [FOR seconds]
+// Actions: TURNS START [WITH ALL | WITH "Creature" "Creature" ...] | TURNS END | SOUND name-or-file [VOLUME 0-100] | EFFECT kind [AT x z] [FOR seconds]
 //          SHOOT arrow|bullet|stone FROM x z | TEST ability [DR n] | DAMAGE dice | HEAL dice
 //          TELEPORT "checkpoint" | SAY "text" | WAIT seconds | STOP
 //          ACT ["Name"] move [FOR seconds] [KEEP]          an animation every body can do: ACT talk, ACT "Goblin" sleep KEEP
@@ -205,6 +205,11 @@ function parseAction(op, w) {
     }
     case "sound":
       if (!w[1]) throw new Error("Write SOUND and a sound name.");
+      if (w.length > 3 && low(w.length - 2) === "volume") {
+        const n = Number(a(w.length - 1));
+        if (!Number.isFinite(n) || n < 0 || n > 100) throw new Error("Write SOUND name VOLUME 0-100.");
+        return { op: "sound", sound: soundName(w.slice(1, -2).map((x) => x.text).join(" ")), v: Math.pow(n / 100, 1.5) }; // the curve of Foundry's own sliders
+      }
       return { op: "sound", sound: soundName(w.slice(1).map((x) => x.text).join(" ")) };
     case "effect": {
       const kind = low(1);

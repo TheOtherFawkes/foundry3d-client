@@ -252,7 +252,7 @@ const TRIGGER_TEMPLATES := [
 	"MOVE \"Name\" TO x z", "PATROL \"Name\" x z, x z SPEED 1.5 WAIT 2", "PATROL \"Name\" x z, x z PINGPONG", "HALT \"Name\"",
 	"ACT \"Name\" talk FOR 6", "ACT \"Name\" sleep KEEP", "ACT \"Name\" STOP", "ACT cheer",
 	"TEST agility DR 12", "DAMAGE 1d6", "HEAL 1d4", "SAY \"Something stirs.\"",
-	"SOUND bell",
+	"SOUND bell", "SOUND bell VOLUME 50",
 	"MUSIC \"Sound\"", "MUSIC \"Sound\" VOLUME 60 FADE 5", "MUSIC STOP",
 	"AMBIENCE \"Sound\"", "AMBIENCE \"Sound\" VOLUME 60 FADE 5", "AMBIENCE STOP \"Sound\"", "AMBIENCE STOP",
 	"MIX SCENE", "MIX STOP",
@@ -5932,7 +5932,7 @@ func _template_text(i: int) -> String:
 	if t.contains("\"Sound\"") and template_sound.get_selected_metadata() != null:
 		return t.replace("\"Sound\"", template_sound.get_selected_metadata())
 	if t.begins_with("SOUND") and template_sound.get_selected_metadata() != null:
-		return "SOUND " + template_sound.get_selected_metadata()
+		return "SOUND " + template_sound.get_selected_metadata() + t.trim_prefix("SOUND bell")
 	if t.contains("\"Name\"") and template_name.get_selected_metadata() != null:
 		var at := t.rfind("\"Name\"")  # (of two, the second)
 		t = t.left(at) + "\"%s\"" % template_name.get_selected_metadata() + t.substr(at + 6)

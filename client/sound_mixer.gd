@@ -68,6 +68,8 @@ var _ask: ConfirmationDialog
 var _upload_lines: Array = []   # {box, label, bar, cancel}: how an upload goes, wherever one can start
 
 var _new_for := {}              # files that wait for the playlist made for them (on_file)
+var _scene_sliders := {}       # "music" / "ambience" / "effects" -> HSlider, for the loaded scene
+var _scene_out := {}           # the same or "weather" -> volume on its way to the players
 var _levels := {}               # place in the scene's sounds -> volume on its way to the players
 var _levels_wait := 0.0
 var _scene_rows: VBoxContainer
@@ -205,6 +207,23 @@ func _build_scene(box: VBoxContainer) -> void:
 	_start_now.tooltip_text = "The players are in this scene already: starts its music and ambience for them now, in place of what plays."
 	_scene_hint = _label(box, "")
 	_scene_hint.modulate.a = 0.6
+	row = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	box.add_child(row)
+	dm._label(row, "In this scene:")
+	for l in [["music", "Music", "How loud music is in this scene."],
+			["ambience", "Ambience", "How loud ambience is in this scene: playlists of ambience, sounds placed in it, and rain."],
+			["effects", "Effects", "How loud the sounds that triggers play are in this scene."]]:
+		var kind: String = l[0]
+		dm._label(row, l[1]).tooltip_text = l[2]
+		var s := _slider(row, l[2] + " Saved with the scene. The volumes for everyone, of playlists and of single sounds count on top.")
+		s.custom_minimum_size.x = 70
+		s.value = 100
+		s.value_changed.connect(func(v: float):
+			if not _syncing:
+				dm.view.set_vol(kind, _loudness(v))
+				scene_level(kind, _loudness(v)))
+		_scene_sliders[kind] = s
 
 	var more := _fold(box, "More for this scene", "Several playlists or single tracks, silence, and music for fights here.")
 	_silence = CheckBox.new()
@@ -485,6 +504,14 @@ func _show_now() -> void:
 	on.sort_custom(func(a, b): return (a["layer"] + a["name"]).naturalnocasecmp_to(b["layer"] + b["name"]) > 0)  # music first
 	_now.text = "Nothing plays. Press ▶ in front of a playlist." if on.is_empty() else \
 		"Playing: " + ", ".join(on.map(func(e): return e["name"] + ("" if _why_not(e["path"]) == "" else " (can't play)") + (" (fight)" if e["c"] else "")))
+	# What sounds without a playlist: else nobody finds where a sound comes from.
+	var more := []
+	if dm.view.fx != null and dm.view.fx.weather.now()["k"] == "rain":
+		more.append("rain (its volume: World, Weather)")
+	if not dm.view.sounds.is_empty():
+		more.append("%d placed sound%s (click one with Select)" % [dm.view.sounds.size(), "" if dm.view.sounds.size() == 1 else "s"])
+	if not more.is_empty() and not hushed:
+		_now.text += "\nAlso in this scene: " + ", ".join(more)
 
 
 # ---------------------------------------------------------------- volumes
@@ -573,6 +600,8 @@ func sync_scene() -> void:
 	var mix = dm.view.mix
 	var list: Array = mix if mix != null else []
 	_syncing = true
+	for k in _scene_sliders:
+		_scene_sliders[k].value = _percent(dm.view.vol.get(k, 1.0))
 	_silence.button_pressed = mix != null and list.is_empty()
 	_syncing = false
 	_silence.visible = list.is_empty()
@@ -669,6 +698,11 @@ static func _loudness(percent: float) -> float:
 
 static func _percent(loudness: float) -> float:
 	return roundf(pow(clampf(loudness, 0.0, 1.0), 1.0 / 1.5) * 100.0)
+
+
+# The same without an upper end, for number fields.
+static func percent_of(loudness: float) -> float:
+	return snappedf(pow(maxf(loudness, 0.0), 1.0 / 1.5) * 100.0, 0.01)
 
 
 func _seconds(parent: Node, tip: String) -> SpinBox:
@@ -1232,6 +1266,11 @@ func sound_level(i: int) -> void:
 	_levels[i] = float(dm.view.sounds[i]["v"])
 
 
+# The same for all of a kind in the scene, and for its rain ("weather").
+func scene_level(kind: String, v: float) -> void:
+	_scene_out[kind] = v
+
+
 func _do(what: String, more := {}) -> void:
 	_asked = Time.get_ticks_msec()
 	_say("")
@@ -1370,8 +1409,12 @@ func _process(delta: float) -> void:
 			_list_name.grab_focus()
 			_list_name.select_all()
 	_levels_wait -= delta
-	if not _levels.is_empty() and _levels_wait <= 0.0:
+	if not (_levels.is_empty() and _scene_out.is_empty()) and _levels_wait <= 0.0:
 		_levels_wait = SEND_EVERY
+		for k in _scene_out:
+			if dm.loaded_scene != "":
+				dm.send.call({"type": "scene-level", "scene": dm.loaded_scene, "kind": k, "v": _scene_out[k]})
+		_scene_out.clear()
 		for i in _levels:
 			if i < dm.view.sounds.size() and dm.loaded_scene != "":
 				dm.send.call({"type": "sound-level", "scene": dm.loaded_scene, "i": i, "s": dm.view.sounds[i]["s"], "v": _levels[i]})
@@ -1392,3 +1435,4 @@ func _process(delta: float) -> void:
 		_own_wait = 0.5
 		_check_own()
 		_fill_choices()  # the players may have come here or gone
+		_show_now()

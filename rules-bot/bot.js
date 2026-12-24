@@ -535,7 +535,7 @@ function hush(on) {
 // another scene leaves it out (client/main.gd SCENE_ONLY).
 const SCENE_EVENTS = new Set(["path", "enemy-path", "teleport", "attack-result", "hp-changed", "waiting", "door-state", "door-states",
   "sticker-state", "sticker-states", "weather", "use-spots", "loot", "world-props", "world-prop", "prop-move", "prop-moves",
-  "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level"]);
+  "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level", "scene-level"]);
 
 // Send a message to the clients through Foundry. `to` is a user id, or "all".
 // Foundry is asked to hand it only to whoever it is for; clients leave alone what isn't for them.
@@ -1035,10 +1035,10 @@ function stickerStatesMessage(to, sc) {
 }
 
 // The weather in a scene now (client scene_weather.gd). null in the message = the scene's own.
-const CLEAR = { k: "clear", a: 100, w: 1, dir: 90 };
+const CLEAR = { k: "clear", a: 100, w: 1, dir: 90, v: 1 };
 function cleanWeather(w) {
   const n = (v, d) => (Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 : d);
-  return { k: ["rain", "snow"].includes(w.k) ? w.k : "clear", a: Math.max(0, n(w.a, CLEAR.a)), w: Math.max(0, n(w.w, CLEAR.w)), dir: n(w.dir, CLEAR.dir) };
+  return { k: ["rain", "snow"].includes(w.k) ? w.k : "clear", a: Math.max(0, n(w.a, CLEAR.a)), w: Math.max(0, n(w.w, CLEAR.w)), dir: n(w.dir, CLEAR.dir), v: Math.max(0, n(w.v, CLEAR.v)) };
 }
 const ownWeather = (sc) => ({ ...CLEAR, ...(sc.scene?.weather || {}) });
 const weatherMessage = (to, sc, fade = 0) => ({ to, type: "weather", scene: sc.name, weather: sc.weather, fade });
@@ -1449,6 +1449,10 @@ function cleanScene(scene) {
   if (windows.length) out.windows = windows;
   if (spawn) out.spawn = spawn;
   if (propLights.length) out.propLights = propLights;
+  // How loud music, ambience and effects are in it (client scene_view.gd clean_vol); missing = 1.
+  const vol = {};
+  for (const k of ["music", "ambience", "effects"]) if (num(scene.vol?.[k]) && scene.vol[k] !== 1) vol[k] = Math.min(1, Math.max(0, Math.round(scene.vol[k] * 1e4) / 1e4));
+  if (Object.keys(vol).length) out.vol = vol;
   if (Array.isArray(scene.mix)) out.mix = cleanMix(scene.mix); // its music and ambience (music.js); [] = silence
   if (scene.combat && typeof scene.combat === "object") out.combat = cleanCombat(scene.combat); // its own combat music
   if (grounds.length) out.grounds = grounds;
@@ -3017,6 +3021,13 @@ async function handle(from, msg) {
         requireDm(from);
         const scene = String(msg.scene || "");
         if (Number.isInteger(msg.i) && Number.isFinite(msg.v)) send({ to: "all", type: "sound-level", scene, i: msg.i, s: String(msg.s || ""), v: Math.max(0, msg.v) });
+        break;
+      }
+      case "scene-level": {
+        // The same for how loud music, ambience or effects are in that scene, or its rain ("weather").
+        requireDm(from);
+        if (["music", "ambience", "effects", "weather"].includes(msg.kind) && Number.isFinite(msg.v))
+          send({ to: "all", type: "scene-level", scene: String(msg.scene || ""), kind: msg.kind, v: Math.max(0, msg.v) });
         break;
       }
       case "weather-set": {
@@ -5839,7 +5850,7 @@ async function runAction(a, ctx) {
       break;
     case "sound": {
       const at = whereNow(ctx);
-      send({ to: "all", type: "trigger-sound", scene: sc.name, sound: a.sound, x: at.x, z: at.z });
+      send({ to: "all", type: "trigger-sound", scene: sc.name, sound: a.sound, ...(a.v === undefined ? {} : { v: a.v }), x: at.x, z: at.z });
       break;
     }
     case "music":

@@ -604,6 +604,8 @@ func _generate() -> void:
 	data["distance"] = dm.view.distance.duplicate()
 	data["fog"] = dm.view.fog.duplicate()
 	data["weather"] = dm.view.weather.duplicate()
+	if not dm.view.vol.is_empty():
+		data["vol"] = dm.view.vol.duplicate()
 	if dm.view.mix != null:
 		data["mix"] = dm.view.mix.duplicate(true)
 	if dm.view.combat != null:
