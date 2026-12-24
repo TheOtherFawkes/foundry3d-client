@@ -27,7 +27,7 @@ const Models := preload("res://models.gd")
 const Modular := preload("res://modular_chars.gd")
 const FOLDER := "foundry3d-library"
 const PARALLEL := 4                 # downloads at a time
-const BATCH := 250                  # keys per asset-need message (Godot reads at most 64 KB a message)
+const BATCH := 250                  # keys per asset-need message
 const ASK_WAIT := 240.0             # seconds to wait for the rules bot's uploads
 const TRIES := 4                    # tries per file before it counts as failed (network errors, 5xx, 429)
 const BACKOFF := [1.0, 2.0, 4.0, 8.0]  # seconds before each new try (plus up to 50% jitter)
@@ -67,6 +67,7 @@ var _retry_at := {}                 # key -> msec time its next try may start
 var _seen := {}                     # key -> [bytes, msec]: last progress of an active download
 var _errors := {}                   # key -> why: failed after every try (the Retry button)
 var _checked := {}                  # "files/" keys compared with the server this session
+var _none := {}                     # index.json of libraries that the GM hasn't got
 var _sides := {}                    # picture key -> the side it was downloaded with (not listed: 1024, or an older version's)
 var _sides_new := false             # still to be written to _sides_file()
 var _plain := {}                    # pictures there is no small copy of
@@ -110,6 +111,7 @@ func setup(url: String, sess: String) -> void:
 	_retry_at.clear()
 	_seen.clear()
 	_errors.clear()
+	_none.clear()
 	_checked.clear()
 	_head.clear()
 	_plain.clear()
@@ -501,6 +503,9 @@ func _check_jobs() -> void:
 			if FileAccess.file_exists(local_path(k)):
 				_failed[k] = true  # no better one than the one here
 				continue
+			if _none.has(k):
+				_failed[k] = true  # the GM has no such library: nothing is missing
+				continue
 			if answered and not _failed.has(k):
 				_failed[k] = true
 				_errors[k] = "missing on the server"
@@ -527,6 +532,8 @@ func on_ready(msg: Dictionary) -> void:
 	var req := str(msg.get("req", ""))
 	if str(msg.get("note", "")) != "":
 		push_warning("Rules bot: " + str(msg["note"]))
+	for lib in msg["none"] if msg.get("none") is Array else []:
+		_none[str(lib) + "/index.json"] = true
 	for job in _jobs:
 		if job["req"] != req:
 			continue

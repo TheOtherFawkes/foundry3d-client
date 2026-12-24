@@ -9,8 +9,8 @@
 
 const path = require("path");
 
-const MAX_PDF_BYTES = 4 * 1024 * 1024; // sent in 40 KB pieces, which every client sees
-const MAX_JSON_BYTES = 2 * 1024 * 1024;
+const MAX_PDF_BYTES = 32 * 1024 * 1024; // sent in 40 KB pieces
+const MAX_JSON_BYTES = 32 * 1024 * 1024;
 
 let pdfjs = null;
 async function lib() {
@@ -23,7 +23,7 @@ async function extract(buffer) {
   if (!buffer || buffer.length < 8 || buffer.subarray(0, 5).toString("latin1") !== "%PDF-") {
     throw new Error("That file isn't a PDF.");
   }
-  if (buffer.length > MAX_PDF_BYTES) throw new Error("That PDF is too big (4 MB at most).");
+  if (buffer.length > MAX_PDF_BYTES) throw new Error("That PDF is too big (32 MB at most).");
   const pdf = await lib();
   let fontDir;
   try {
@@ -43,7 +43,7 @@ async function extract(buffer) {
   const lines = [];
   const columns = [];
   try {
-    for (let i = 1; i <= Math.min(doc.numPages, 10); i++) {
+    for (let i = 1; i <= Math.min(doc.numPages, 50); i++) {
       const page = await doc.getPage(i);
       for (const a of await page.getAnnotations()) {
         if (a.subtype !== "Widget" || !a.fieldName) continue;
@@ -133,7 +133,7 @@ const clampNum = (v, lo, hi, dflt) => { const x = Number(v); return Number.isFin
 
 // A character file as an object.
 function readJson(buffer) {
-  if (!buffer || buffer.length > MAX_JSON_BYTES) throw new Error("That file is too big (2 MB at most).");
+  if (!buffer || buffer.length > MAX_JSON_BYTES) throw new Error("That file is too big (32 MB at most).");
   let d;
   try {
     d = JSON.parse(buffer.toString("utf8").replace(/^\uFEFF/, ""));

@@ -23,6 +23,9 @@ var _adding := ""              # "foundry" or "new": the open part above the ite
 var _more := {}                # which "More" lists are open: "" = the character's, else the item's key
 var _query := ""
 var _found: Array = []
+var _packs := {}               # compendium id -> its name, for what was found
+const SOME := 150              # rows shown at first, and by each "Show more"
+var _shown := SOME
 var _found_box: VBoxContainer
 var _new_name := ""
 var _new_type := ""
@@ -103,11 +106,15 @@ func on_error(text: String) -> void:
 
 # The answer of the Foundry search (content-list "for" the sheet).
 func on_found(msg: Dictionary) -> void:
-	_found = msg["list"] if msg.get("list") is Array else []
-	var packs: Dictionary = msg["packs"] if msg.get("packs") is Dictionary else {}
-	for e in _found:
-		e["where"] = str(packs.get(str(e.get("src", "")), "World"))
-	_fill_found(int(msg.get("total", 0)))
+	if msg.get("first", true):  # (a long list comes in parts)
+		_found = []
+		_packs = msg["packs"] if msg.get("packs") is Dictionary else {}
+		_shown = SOME
+	for e in msg["list"] if msg.get("list") is Array else []:
+		e["where"] = str(_packs.get(str(e.get("src", "")), "World"))
+		_found.append(e)
+	if msg.get("last", true):
+		_fill_found()
 
 
 # ---------------- The window ----------------
@@ -459,26 +466,28 @@ func _build_search(box: VBoxContainer) -> void:
 	_found_box = VBoxContainer.new()
 	_found_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_found_box)
-	_fill_found(_found.size())
+	_fill_found()
 
 
 func _search() -> void:
 	send.call({"type": "content-list", "kind": "items", "query": _query, "source": "all", "for": "sheet"})
 
 
-func _fill_found(total: int) -> void:
+func _fill_found() -> void:
 	if not is_instance_valid(_found_box):
 		return
 	for c in _found_box.get_children():
 		c.queue_free()
-	for e in _found:
+	for e in _found.slice(0, _shown):
 		var b := _button(_found_box, "%s   (%s, %s)" % [str(e["name"]), str(e["type"]), str(e.get("where", ""))], func():
 			_change({"op": "add", "src": str(e["src"]), "id": str(e["id"])}))
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.clip_text = true
 		b.tooltip_text = "Adds it to %s." % ("each of them" if int(data.get("count", 1)) > 1 else "them")
-	if total > _found.size():
-		_label(_found_box, "%d more: type part of the name." % (total - _found.size()), 13)
+	if _found.size() > _shown:
+		_button(_found_box, "Show more (%d are left)" % (_found.size() - _shown), func():
+			_shown += SOME
+			_fill_found()).tooltip_text = "Or type part of the name above."
 	elif _found.is_empty():
 		_label(_found_box, "Nothing found.", 13)
 

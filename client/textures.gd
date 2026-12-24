@@ -49,9 +49,13 @@ static func is_valid_id(id) -> bool:
 	return id.begins_with("file:") and is_valid_file(id.substr(5))
 
 
+static var _file_name: RegEx
+
+# Any letters of any language, as in rules-bot/files.js; only what no file name can hold is refused.
 static func is_valid_file(name: String) -> bool:
-	var re := RegEx.create_from_string("^([a-z0-9-]{1,60}/)?[\\w .()-]{1,80}\\.(png|jpg|jpeg|webp)$")
-	return re.search(name.to_lower()) != null and not name.contains("..")
+	if _file_name == null:
+		_file_name = RegEx.create_from_string("^([a-z0-9-]{1,60}/)?[^/\\\\:*?\"<>|\\x00-\\x1f]+\\.(png|jpg|jpeg|webp)$")
+	return name.length() <= 255 and _file_name.search(name.to_lower()) != null and not name.contains("..")
 
 
 static func label(id: String) -> String:

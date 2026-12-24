@@ -26,6 +26,8 @@ var loot: Array = []           # set by main: items lying in the shown scene [{i
 var level := 0.0               # set by dm_mode: the level being edited
 
 var _found: Array = []         # the rules bot's last answer, as results
+var _packs := {}               # compendium id -> its name, for the list that is coming in
+var _unread: Array = []        # compendiums that Foundry could not read
 var _more := ""                # what to say when it has more than it sent
 var _picks := {"items": {}, "enemies": {}}  # the picked entry of each
 var _items_button: Button
@@ -303,7 +305,7 @@ func _fill() -> void:
 			_add({"src": "kind", "id": "", "name": "Any of these", "type": ""}, "a random built-in one each time")
 	for e in _found:
 		_add(e["entry"], e["where"])
-	_status.text = "Nothing found." if results.is_empty() else _more
+	_status.text = ("Nothing found. " if results.is_empty() else "") + _more
 
 
 func _add(entry: Dictionary, where: String) -> void:
@@ -319,19 +321,20 @@ func on_message(msg: Dictionary) -> void:
 		"content-list":
 			if str(msg.get("kind", "")) != kind:
 				return
-			_found = []
-			var packs = msg.get("packs", {})
+			if msg.get("first", true):  # (a long list comes in parts)
+				_found = []
+				_packs = msg["packs"] if msg.get("packs") is Dictionary else {}
+				_unread = msg["unread"] if msg.get("unread") is Array else []
 			for e in msg.get("list", []):
 				if not (e is Dictionary):
 					continue
 				var src := str(e.get("src", ""))
-				var where := "world" if src == "world" else str(packs.get(src, src)) if packs is Dictionary else src
+				var where := "world" if src == "world" else str(_packs.get(src, src))
 				_found.append({"entry": {"src": src, "id": str(e.get("id", "")), "name": str(e.get("name", "?")), "type": str(e.get("type", ""))},
 						"where": "%s, %s" % [e.get("type", ""), where]})
-			var tot = msg.get("total")
-			var total: int = int(tot) if (tot is int or tot is float) else _found.size()
-			_more = "%d of %d shown: search to narrow." % [_found.size(), total] if total > _found.size() else ""
-			_fill()
+			if msg.get("last", true):
+				_more = "" if _unread.is_empty() else "Foundry couldn't read: " + ", ".join(PackedStringArray(_unread))
+				_fill()
 			if kind == "items" and msg.get("itemTypes") is Array and not msg["itemTypes"].is_empty():
 				item_types = msg["itemTypes"]
 				var keep := _new_type.selected

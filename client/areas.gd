@@ -14,8 +14,6 @@ extends RefCounted
 # Shapes use the same convention as rooms.gd: {outer: counter-clockwise points,
 # holes: [clockwise or any-way points]}.
 
-const MAX_CELLS := 40000
-
 
 # ---------------- Masks ----------------
 
@@ -120,7 +118,7 @@ class Walls:
 # The cells reachable from p without crossing a wall. floors: if there are any, only cells on
 # these shapes, within `box` (a Rect2i of cells). Returns {cells: Dictionary,
 # rows: [[row, first, last], ...], box: Rect2i, open: true if it isn't closed in (then no cells)}.
-static func flood(p: Vector2, walls: Walls, floors := [], box := Rect2i(), limit := MAX_CELLS) -> Dictionary:
+static func flood(p: Vector2, walls: Walls, floors := [], box := Rect2i()) -> Dictionary:
 	var g := walls.g
 	var start := Vector2i(floori(p.x / g), floori(p.y / g))
 	var out := {"cells": {}, "rows": [], "box": Rect2i(), "open": false}
@@ -135,7 +133,7 @@ static func flood(p: Vector2, walls: Walls, floors := [], box := Rect2i(), limit
 		var at: Vector2i = todo.pop_back()
 		var s: Array = free[at.x][at.y]
 		count += s[1] - s[0] + 1
-		if count >= limit:
+		if count >= 1 << 29:  # a stretch without an end (_stretches)
 			return {"cells": {}, "rows": [], "box": Rect2i(), "open": true}
 		out["rows"].append([at.x, s[0], s[1]])
 		for d in [-1, 1]:
