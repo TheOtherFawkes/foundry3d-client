@@ -226,6 +226,34 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
   const d = scene.dimensions;
   const originX = d.sceneX + d.sceneWidth / 2;
   const originY = d.sceneY + d.sceneHeight / 2;
+  // The status effects Foundry shows on a token: fx = places in the list fxs, where equal ones are
+  // kept once. mv: what they do to walking, by the rules module (0 = can't walk).
+  const fxs = [];
+  const places = new Map();
+  const effectsOf = (actor) => {
+    if (!actor) return {};
+    const all = [...(actor.allApplicableEffects?.() ?? actor.effects ?? [])];
+    // (showIcon, Foundry 14: 0 = never, 2 = always)
+    const shown = new Set([...(actor.temporaryEffects ?? []).filter((e) => e.showIcon !== 0), ...all.filter((e) => e.showIcon === 2 && !e.disabled && !e.isSuppressed)]);
+    if (!shown.size && !actor.statuses?.size) return {};
+    let does = null;
+    try {
+      does = globalThis.foundry3dRules?.effects?.({ actor });
+    } catch (e) {
+      console.error("The rules module's effects failed: " + e.message);
+    }
+    const fx = [...shown].map((e) => {
+      const s = [...(e.statuses ?? [])];
+      const text = [...new Set([e.id, ...s].map((k) => does?.notes?.[k]).filter(Boolean))].join(" ");
+      const left = Number.isFinite(e.duration?.remaining) && typeof e.duration.label === "string" ? e.duration.label : "";
+      const one = { name: String(e.name || ""), img: String(e.img || e.icon || ""), s, ...(text ? { text } : {}), ...(left ? { left } : {}) };
+      const key = JSON.stringify(one);
+      if (!places.has(key)) places.set(key, fxs.push(one) - 1);
+      return places.get(key);
+    });
+    const mv = Number(does?.move ?? 1);
+    return { ...(fx.length ? { fx } : {}), ...(mv >= 0 && mv !== 1 ? { mv } : {}) };
+  };
   const out = [];
   for (const { userId, tokenId } of tokens) {
     const t = scene.tokens.get(tokenId);
@@ -238,6 +266,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       z: (t.y + half - originY) / size,
       y: (Number(t.elevation) || 0) / (scene.grid.distance || 1),
       lt: lightOf(t, scene),
+      ...effectsOf(t.actor),
     });
   }
   // (in getPositions and enemyLooks alike) Placed as a flat picture = a look of its own;
@@ -299,8 +328,9 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       ...(f.body ? { h: 50 } : standOf(t)), // its height (ho: its own), and how it stands by its kind
       lt: lightOf(t, scene),
     });
+    if (!enemies.at(-1).dead) Object.assign(enemies.at(-1), effectsOf(t.actor));
   }
-  return { players: out, enemies };
+  return { players: out, enemies, fxs };
 }
 
 // Lights or douses the light on a token (Foundry's own token light settings).

@@ -70,6 +70,7 @@ const TextureLook := preload("res://texture_look.gd")
 const TriggerReset := preload("res://trigger_reset.gd")
 const LooksWindow := preload("res://looks_window.gd")
 const CleanUp := preload("res://clean_up.gd")
+const StatusWindow := preload("res://status_window.gd")
 const DmSplash := preload("res://dm_splash.gd")
 const AssetUpload := preload("res://asset_upload.gd")
 const SceneUpload := preload("res://scene_upload.gd")
@@ -797,6 +798,9 @@ func on_message(msg: Dictionary) -> void:
 			content.on_looks(msg)
 			if looks_window != null:
 				looks_window.on_message(msg)
+		"status-list":
+			if status_window != null:
+				status_window.on_message(msg)
 		"cleanup":
 			if clean_up != null:
 				clean_up.on_message(msg)
@@ -1127,6 +1131,8 @@ func _show_selection_parts() -> void:
 	if ids.size() > 1 and enemies.has(selected_id):
 		var en: Dictionary = enemies[selected_id]
 		sel_label.text = "Stats and abilities of %s, %d/%d HP%s:" % [en["name"], int(en["hp"]), int(en["max_hp"]), " (dead)" if en["dead"] else ""]
+	effects_label.text = _status_text(ids, folk)
+	effects_label.visible = effects_label.text != ""
 	var alive: bool = ids.any(func(i): return not enemies[i]["dead"])
 	attack_button.disabled = not alive
 	for rule in ["morale", "reaction"]:
@@ -4277,6 +4283,10 @@ func _build_creature_box(box: VBoxContainer) -> void:
 		if selected_id != "":
 			send.call({"type": "enemy-reaction", "id": selected_id}))
 	rule_buttons["reaction"].tooltip_text = "Rolls how the picked creature takes to the players."
+	creature_buttons["status"] = _button(row, "Status effects...", open_status)
+	creature_buttons["status"].tooltip_text = "Puts Foundry's status effects, such as stunned or poisoned, on the picked creatures and characters, and takes them off."
+	effects_label = _label(creature_play, "")
+	effects_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	behave = Behave.new()
 	creature_play.add_child(behave)
 	behave.setup(self)
@@ -4372,6 +4382,28 @@ func _open_looks(who: Dictionary, name: String) -> void:
 	looks_window.open(who, name, str(enemies[who["id"]].get("kind", "")) if enemies.has(who.get("id")) else str(who.get("type", "")))
 
 
+# Selection > Status effects...
+func open_status() -> void:
+	if status_window == null:
+		status_window = StatusWindow.new()
+		status_window.send = func(m): send.call(m)
+		status_window.picked = func() -> Array:
+			return _picked_characters().map(func(w):
+				var one: Dictionary = enemies[w["id"]] if w.has("id") else others[w["userId"]]
+				return {"who": w, "name": str(one["name"]), "effects": one.get("effects", [])})
+		add_child(status_window)
+	status_window.open()
+
+
+# The status effects of the picked ones, for Selection.
+func _status_text(ids: Array, folk: Array) -> String:
+	var names := {}
+	for one in ids.map(func(i): return enemies[i]) + folk.map(func(i): return others[i]):
+		for e in one.get("effects", []):
+			names[str(e["name"]) + (" (%s)" % e["left"] if e.has("left") else "")] = true
+	return "" if names.is_empty() else "Status: " + ", ".join(PackedStringArray(names.keys()))
+
+
 # File > Log-in picture...
 func open_splash() -> void:
 	if splash == null:
@@ -4441,6 +4473,8 @@ func _on_act(i: int) -> void:
 var act_menu: MenuButton
 var looks_window: LooksWindow   # "Looks of its kind..."
 var splash: DmSplash           # "Log-in picture..."
+var status_window: StatusWindow # "Status effects..."
+var effects_label: Label
 var clean_up: CleanUp          # "Clean up..."
 var give_menu: MenuButton
 var name_check: CheckBox

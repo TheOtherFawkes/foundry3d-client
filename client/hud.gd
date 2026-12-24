@@ -12,11 +12,13 @@ extends Control
 
 const HudSkin := preload("res://hud_skin.gd")
 const Hotbar := preload("res://hotbar.gd")
+const StatusIcons := preload("res://status_icons.gd")
 const Editor := preload("res://hud_editor.gd")
 
 const LAYOUT := {
 	"health": {"ax": 0.5, "ay": 1.0, "px": 0.5, "py": 1.0, "x": 0.0, "y": -10.0},
 	"resources": {"ax": 0.5, "ay": 1.0, "px": 0.5, "py": 1.0, "x": 0.0, "y": -118.0},
+	"effects": {"ax": 0.5, "ay": 1.0, "px": 0.5, "py": 1.0, "x": 0.0, "y": -150.0},
 	"hotbar_left": {"ax": 0.5, "ay": 1.0, "px": 1.0, "py": 1.0, "x": -62.0, "y": -14.0, "slots": 3},
 	"hotbar_right": {"ax": 0.5, "ay": 1.0, "px": 0.0, "py": 1.0, "x": 62.0, "y": -14.0, "slots": 3},
 	"held_left": {"ax": 0.0, "ay": 1.0, "px": 0.0, "py": 1.0, "x": 18.0, "y": -14.0},
@@ -37,7 +39,7 @@ const LAYOUT := {
 }
 # What the editor calls them, and the size of the frame while there is nothing in them.
 const NAMES := {
-	"health": ["Health", 104, 104], "resources": ["Resources", 90, 24], "held_left": ["Left hand", 150, 24], "held_right": ["Right hand", 190, 24],
+	"health": ["Health", 104, 104], "resources": ["Resources", 90, 24], "effects": ["Status effects", 180, 36], "held_left": ["Left hand", 150, 24], "held_right": ["Right hand", 190, 24],
 	"crosshair": ["Aim mark", 20, 30], "target": ["Target and distance", 260, 24], "hint": ["Use hint", 180, 24], "turns": ["Turn order", 460, 84],
 	"rolls": ["New rolls", 320, 60], "prompt": ["Your roll", 390, 200], "messages": ["Messages", 330, 90], "you": ["Your name", 150, 24], "party": ["Your characters", 150, 90],
 	"downloads": ["Downloads", 320, 60], "return_gm": ["Return to GM", 140, 30], "abilities": ["Ability tests", 150, 150], "keys": ["Keys", 320, 300]}
@@ -60,6 +62,9 @@ var on_test: Callable          # set by main: does an action {kind, ...}
 
 var health: Health
 var resources: VBoxContainer
+var effects: HFlowContainer    # our status effects: picture, name, what it does
+var effect_list: Array = []
+var _bare := {}                # TextureRect -> path: still without its picture
 var held := {}
 var crosshair: Label
 var target_label: Label
@@ -84,6 +89,11 @@ func _ready() -> void:
 	_piece("health", health, false)
 	resources = VBoxContainer.new()
 	_piece("resources", resources, false)
+	effects = HFlowContainer.new()
+	effects.alignment = FlowContainer.ALIGNMENT_CENTER
+	effects.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	effects.add_theme_constant_override("h_separation", 14)
+	_piece("effects", effects, false)
 	for side in ["left", "right"]:
 		held[side] = _text(17)
 		held[side].horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if side == "left" else HORIZONTAL_ALIGNMENT_RIGHT
@@ -233,6 +243,10 @@ func move_to(id: String, at: Vector2, save := true) -> void:
 func _process(_delta: float) -> void:
 	if not is_visible_in_tree():
 		return
+	for r in _bare.keys():
+		r.texture = StatusIcons.texture(_bare[r])
+		if r.texture != null:
+			_bare.erase(r)
 	for id in pieces:
 		var p: Dictionary = pieces[id]
 		var node: Control = p["node"]
@@ -341,6 +355,7 @@ func _restyle() -> void:
 		skin.style(l, int(l.get_meta("size")))
 	feed.restyle()
 	set_turn_order(turn_order)
+	_fill_effects()
 	hotbar.refresh()
 	show_content(content)
 	if on_skin.is_valid():
@@ -478,6 +493,48 @@ func set_turn_order(list: Array) -> void:
 		turn_chips.add_child(chip)
 		wide += chip.get_combined_minimum_size().x + 6.0
 	turn_chips.custom_minimum_size.x = minf(wide, size.x * 0.55 / unit())
+
+
+# The status effects we have: [{name, img, text, left}] (message "positions").
+func set_effects(list: Array) -> void:
+	if list != effect_list:
+		effect_list = list
+		_fill_effects()
+
+
+func _fill_effects() -> void:
+	for c in effects.get_children():
+		effects.remove_child(c)
+		c.queue_free()
+	_bare.clear()
+	pieces["effects"]["on"] = not effect_list.is_empty()
+	var wide := 0.0
+	for e in effect_list:
+		var one := HBoxContainer.new()
+		one.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var pic := TextureRect.new()
+		pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pic.custom_minimum_size = Vector2(32, 32)
+		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		one.add_child(pic)
+		if str(e.get("img", "")) != "":
+			_bare[pic] = str(e["img"])
+		var words := VBoxContainer.new()
+		words.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		words.alignment = BoxContainer.ALIGNMENT_CENTER
+		words.add_theme_constant_override("separation", -4)
+		one.add_child(words)
+		for line in [[str(e.get("name", "")) + (" (%s)" % e["left"] if e.has("left") else ""), 15], [str(e.get("text", "")), 12]]:
+			if line[0] != "":
+				var l := _text(line[1])
+				l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+				l.text = line[0]
+				skin.style(l, line[1])
+				words.add_child(l)
+		effects.add_child(one)
+		wide += one.get_combined_minimum_size().x + 14.0
+	effects.custom_minimum_size.x = minf(wide, size.x * 0.5 / unit())
 
 
 # ---------------- Health: a round piece that fills from below ----------------

@@ -84,7 +84,7 @@ module.exports = (on) => {
         const at = where(b);
         Object.assign(e, { x: at.x, z: at.z, y: at.y });
       }
-      Object.assign(b, { name: e.name, friendly: e.dp === 1, dead: !!e.dead, body: !!e.body, at: { x: e.x, z: e.z, y: e.y || 0 }, rot: e.rot || 0 });
+      Object.assign(b, { name: e.name, friendly: e.dp === 1, dead: !!e.dead, body: !!e.body, stuck: e.mv === 0, at: { x: e.x, z: e.z, y: e.y || 0 }, rot: e.rot || 0 });
       if (b.text !== e.bh) {
         b.text = e.bh;
         b.own = parse(e.bh);
@@ -313,9 +313,9 @@ module.exports = (on) => {
   function think(sc, b, now, fight, people, asks) {
     const main = mainOf(b), flee = fleeOf(b);
     const cutscene = b.script?.move === "move"; // MOVE goes on in a fight, and whoever is near
-    const why = b.dead ? "dead" : on.playedAt(b) ? "played" : b.held ? "held" : fight && !cutscene ? "fight" : "";
+    const why = b.dead ? "dead" : on.playedAt(b) ? "played" : b.held ? "held" : fight && !cutscene ? "fight" : b.stuck && !cutscene ? "stuck" : "";
     if (why) {
-      if (b.why !== why && (why === "fight" || why === "dead")) halt(sc, [b]).catch(() => {});
+      if (b.why !== why && ["fight", "dead", "stuck"].includes(why)) halt(sc, [b]).catch(() => {});
       b.why = why;
       b.job = b.arrive = null;
       b.fleeing = false;
