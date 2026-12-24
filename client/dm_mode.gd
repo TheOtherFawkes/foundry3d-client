@@ -236,7 +236,7 @@ var ring: MeshInstance3D       # marks the selected enemy
 # Triggers and checkpoints (the scene's "logic"; saved with it)
 const TRIGGER_TEMPLATES := [
 	"WHEN player ENTERS", "WHEN enemy ENTERS", "WHEN anyone ENTERS", "WHEN player LEAVES",
-	"WHEN \"Name\" ENTERS", "WHEN player USES", "WHEN scene STARTS",
+	"WHEN \"Name\" ENTERS", "WHEN player USES", "WHEN scene STARTS", "WHEN time 18:00",
 	"WHEN player WITHIN 3 OF \"Name\"", "WHEN player BEYOND 10 OF \"Name\"", "WHEN \"Name\" WITHIN 3 OF \"Name\"", "ONCE", "ONCE EACH",
 	"IF failed", "IF passed", "IF chance 50", "IF turn-based", "IF NOT turn-based",
 	"IF player", "IF enemy", "IF WITHIN 3 OF \"Name\"", "IF BEYOND 3 OF \"Name\"", "IF player WITHIN 5 OF \"Name\"", "ELSE", "END",
@@ -256,7 +256,7 @@ const TRIGGER_TEMPLATES := [
 	"IF open \"Door\"", "IF locked \"Door\"",
 	"SHOW \"Sticker\"", "HIDE \"Sticker\"",
 	"WEATHER RAIN", "WEATHER SNOW STRENGTH 60 WIND 3 FADE 10", "WEATHER CLEAR FADE 10", "WEATHER SCENE",
-	"IF weather rain", "IF outside", "IF inside",
+	"IF weather rain", "IF time 18:00 TO 6:00", "IF outside", "IF inside",
 	"SPAWN warrior COUNT 2 AT x z", "PLACE chest AT x z", "GIVE \"Torch\"",
 ]
 var triggers: Array = []       # [{id, name, cells: {"x,z": true}, script}]
@@ -5951,11 +5951,11 @@ func _select_trigger(i: int) -> void:
 	_refresh_trigger_ui()
 
 
-# WHEN player WITHIN 3 OF "Name" and WHEN scene STARTS go off without painted squares.
+# WHEN player WITHIN 3 OF "Name" WHEN scene STARTS and WHEN time 18:00 go off without painted squares.
 static func _needs_no_zone(script: String) -> bool:
 	for l in script.to_upper().split("\n"):
 		if l.strip_edges().begins_with("WHEN"):
-			return l.contains(" WITHIN ") or l.contains(" BEYOND ") or l.contains(" STARTS")
+			return l.contains(" WITHIN ") or l.contains(" BEYOND ") or l.contains(" STARTS") or l.contains(" TIME ")
 	return false
 
 
