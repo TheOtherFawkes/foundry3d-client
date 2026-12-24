@@ -6,8 +6,11 @@ extends RefCounted
 #   "foot"    a wall and the floor or ground it stands on
 #   "corner"  two walls that meet at an angle
 #   "roof"    a wall and the ceiling on it
+#   "eave"    the outside of a wall and the roof on it, seen from outside and above
 # A wall has two sides: an area counts for the side whose line, PROBE from the wall's middle,
-# lies in it. Objects carry their own ("se" in view.props: how wide the ground climbs up on them).
+# lies in it. Objects and stairs carry their own ("se" in view.props and view.ramps: how wide what
+# they stand on climbs up on them; for objects that can be another object).
+# Shut doors count as walls: the band lies on the leaf and turns with it.
 #
 # How it is drawn: the triangles that are really there are cut out along the edge
 # (sticker_cut.gd finds them), and the other surface's texture is laid on them, fading with the
@@ -24,7 +27,8 @@ const Areas := preload("res://areas.gd")
 const Regions := preload("res://regions.gd")
 const Rooms := preload("res://rooms.gd")
 const Models := preload("res://models.gd")
-const KINDS := ["floor", "foot", "corner", "roof"]
+const Props := preload("res://props.gd")
+const KINDS := ["floor", "foot", "corner", "roof", "eave"]
 const PROBE := 0.15
 const TAPER := 1.8               # as in soft_edges.gd
 const THIN := 0.04               # points this near are one
@@ -36,8 +40,9 @@ var view
 var _stale = null                # Rect2: what there has to be looked at anew
 var _recs := {}                  # what is drawn: key -> {box, nodes, left, fresh}
 var _todo: Array = []            # [record, job] that wait
-var _props := {}                 # id -> what its band was made from
+var _props := {}                 # id, or "=" and the node of stairs -> what its band was made from
 var _props_seen := -1
+var _pictures := {}              # texture -> its Image, small (_small)
 var _bumps := {}                 # shape -> its floor's noise, while looking
 var _solids := {}                # [mesh, its surfaces that count] -> [its triangles, those of these surfaces] (_solid_tris)
 var _looks := {}                 # what the sides of walls show, while looking (_side_look)
@@ -92,16 +97,22 @@ func changed(r: Rect2) -> void:
 # The building's meshes are gone, and the bands with them.
 func forget() -> void:
 	for k in _recs.keys():
-		if k is not int:
+		if not _is_own(k):
 			_drop(k)
 	_scan = {}
 	_stale = view.EVERYWHERE
+
+
+# Keys of objects (their id) and stairs, looked after by _look_at_props.
+static func _is_own(key) -> bool:
+	return key is int or (key as String).begins_with("=")
 
 
 func clear() -> void:
 	for k in _recs.keys():
 		_drop(k)
 	_props = {}
+	_pictures = {}
 	_solids = {}
 	_todo = []
 	_scan = {}
@@ -212,7 +223,7 @@ func _look(until: int) -> bool:
 			_area = {}
 		else:
 			for key in _recs.keys():
-				if key is not int and not _scan["here"].has(key) and (_recs[key]["box"] as Rect2).intersects(_scan["r"]):
+				if not _is_own(key) and not _scan["here"].has(key) and (_recs[key]["box"] as Rect2).intersects(_scan["r"]):
 					_drop(key)
 			var all: Rect2 = _scan["r"]
 			_scan = {}
@@ -255,7 +266,29 @@ func walls_in(r: Rect2) -> Dictionary:
 		if r.has_point(at):
 			var d := Vector2(0.5, 0.0) if w["axis"] == "x" else Vector2(0.0, 0.5)
 			list.append(_stretch(at - d, at + d, 0.0, 0.0, view.WALL_HEIGHT, d.orthogonal() * 2.0, -1, w["spec"]))
+	_add_doors(r, list)
 	return _joined(list)
+
+
+# Shut leaves of doors are walls down to the floor. A hidden door shows the wall's look and is no
+# different from it; others only take a band, their own look goes on nothing else.
+func _add_doors(r: Rect2, list: Array) -> void:
+	for hinge in view._door_nodes.values():
+		if not is_instance_valid(hinge):
+			continue
+		var d: Dictionary = hinge.get_meta("leaf")
+		if not r.intersects(RoomBuild.box(d["a"], d["b"]).grow(0.01)):
+			continue
+		var part := -1
+		for s in list:  # a village wall's hidden door is a wall part as well
+			if s["part"] >= 0 and view.wall_parts[s["part"]].get("leaf", false) and (s["a"] as Vector2).distance_to(d["a"]) < 0.01:
+				s["door"] = hinge
+				part = s["part"]
+		if part < 0:
+			var s := _stretch(d["a"], d["b"], d["y"], 0.0, d["h"], d["front"], -1, d["spec"])
+			s["door"] = hinge
+			s["own"] = not d["hidden"]
+			list.append(s)
 
 
 static func _stretch(a: Vector2, b: Vector2, y: float, low: float, h: float, front: Vector2, part: int, spec: Dictionary) -> Dictionary:
@@ -356,6 +389,8 @@ func _amp(s: Dictionary) -> float:
 
 # What a side shows: [look, true if it is a village wall's own, name]. low: at its foot.
 func _side_look(s: Dictionary, n: Vector2, low: bool) -> Array:
+	if s.get("own", false):
+		return [{}, true, "door", false]
 	var i: int = s["part"]
 	var face := 0 if n.dot(s["front"]) > 0.0 else 1
 	var id := i * 4 + face * 2 + int(low)
@@ -447,9 +482,9 @@ func _ceiling_at(p: Vector2, y: float, top: float) -> Dictionary:
 		var amp := float(room["b"][0])
 		var spec: Dictionary = room["r"]
 		if amp <= 0.0:
-			return {"spec": spec, "name": _roof_name(spec), "y": y, "at": func(_p): return top, "even": true, "id": "flat"}
+			return {"spec": spec, "name": _roof_name(spec), "y": y, "at": func(_p): return top, "even": true, "id": "flat", "amp": 0.0}
 		var noise := Bumpy.noise(Bumpy.seed_of(view.seed_point(room)) + 101, float(room["b"][1]))
-		return {"spec": spec, "name": _roof_name(spec), "y": y, "even": false, "id": e[0]["id"],
+		return {"spec": spec, "name": _roof_name(spec), "y": y, "even": false, "id": e[0]["id"], "amp": amp,
 				"at": func(q: Vector2): return top - (noise.get_noise_2d(q.x, q.y) + 1.0) / 2.0 * amp}
 	var r = view.roofs.get(view.floor_key(roundi(p.x), roundi(p.y))) if y < 0.01 and absf(top - view.WALL_HEIGHT) < 0.05 else null
 	return {} if r == null else {"spec": r["spec"], "name": _roof_name(r["spec"]), "y": y, "at": func(_p): return top, "even": true, "id": "flat"}
@@ -555,8 +590,13 @@ func _look_at_wall(net: Dictionary, s: Dictionary, n: Vector2, box: Rect2) -> vo
 	if s["low"] < 0.01:
 		_foot(net, s, n, jobs)
 	_roof(net, s, n, jobs)
+	_eave(net, s, n, jobs)
 	for end in 2:
 		_corner(net, s, n, end, jobs)
+	if s.has("door"):
+		for j in jobs:
+			if j["on"] == "wall":
+				j["door"] = s["door"]
 	_put(key, box, jobs)
 
 
@@ -614,6 +654,66 @@ func _roof(net: Dictionary, s: Dictionary, n: Vector2, jobs: Array) -> void:
 				jobs.append(_job(line, "down", "across", look[0], who[1], true, true, look[3]))
 			for j in jobs.slice(-who.size()) if not who.is_empty() else []:
 				j["roof"] = j["on"] == "down"
+
+
+# The outside of a wall and the roof on it. The edge between them is the wall's outer top corner, or
+# where a rough room's roof ends that reaches over it.
+func _eave(net: Dictionary, s: Dictionary, n: Vector2, jobs: Array) -> void:
+	if not view.soft.any(func(z): return z["k"] == "eave"):
+		return
+	var a: Vector2 = s["a"] + n * PROBE
+	var soft := _soft_on("eave", s["y"], a, s["b"] + n * PROBE)
+	if soft.is_empty():
+		return
+	var top: float = s["y"] + s["h"]
+	var look := _side_look(s, n, false)
+	for sp in _spans(a, s["dir"], s["long"], roof_beyond.bind(n, s["y"], top)):
+		var ro: Dictionary = sp[2]
+		if ro["name"] == look[2]:
+			continue
+		var reaches: bool = ro["over"] > 0.0
+		var out: float = ro["over"] if reaches else _half(s, n)
+		var lies: float = ro["lies"]
+		for x in _cuts(net, s, n, "eave", s["y"], sp, soft, func(o): return absf(o["y"] + o["h"] - top) < 0.05):
+			var who := _who(look, [ro["spec"], false], x["mask"], fx.may_change)
+			var line := {"a": s["a"], "dir": s["dir"], "n": n, "half": _half(s, n), "amp": _amp(s), "y": s["y"], "at": func(_p): return top, "even": true}
+			line.merge(x)
+			if who.has(0):
+				jobs.append(_job(line, "wall", "down", ro["spec"], who[0], false, true))
+			line["at"] = func(_p): return lies
+			if who.has(0) and not reaches:  # the wall's own top shows the roof's look
+				line["half"] = 0.0
+				var j := _job(line, "up", "across", ro["spec"], 2, false, true)
+				j["mat"] = fx.join_material(ro["spec"], false, true, false, true)
+				j["reach"] = out + 0.01
+				j["solid"] = true
+				j["thin"] = [false, false]
+				j["roof"] = true
+				jobs.append(j)
+			if who.has(1):
+				line["n"] = -n
+				line["half"] = -out if who.has(0) or reaches else 0.0
+				line["back"] = 0.0
+				var j := _job(line, "up", "across", look[0], who[1], true, true, look[3])
+				j["roof"] = true
+				jobs.append(j)
+
+
+# The roof on the other side of a wall with its top at `top`, over p beside it, where that is outside: as
+# _ceiling_at, with lies: the height of its upper side, over: how far it reaches over the wall's middle. Or {}.
+func roof_beyond(p: Vector2, n: Vector2, y: float, top: float) -> Dictionary:
+	if not _ceiling_at(p, y, top).is_empty():
+		return {}
+	var q := p - n * PROBE * 2.0
+	var ro := _ceiling_at(q, y, top)
+	if not ro.has("amp"):
+		return {}
+	for sh in _area.get("shapes", view.shapes):  # another storey stands on it
+		if absf(float(sh["y"]) - top) < 0.6 and Rooms.inside([sh], q):
+			return {}
+	ro["over"] = ro["amp"] + view.WALL_THICK if ro["amp"] > 0.0 else 0.0
+	ro["lies"] = top + (0.01 if ro["amp"] > 0.0 else 0.0)
+	return ro
 
 
 # The soft stretches of one side of a wall within a span, and how each ends: at a corner on the line
@@ -802,12 +902,12 @@ func _look_at_opening(net: Dictionary, s: Dictionary, box: Rect2) -> void:
 	_put(key, box, jobs)
 
 
-# ---------------- Objects ----------------
+# ---------------- Objects and stairs ----------------
 
 func _look_at_props(r) -> void:
 	_props_seen = view.props_moved
 	for id in _props.keys():
-		if not view.props.has(id) or float(view.props[id].get("se", 0.0)) <= 0.0:
+		if id is int and (not view.props.has(id) or float(view.props[id].get("se", 0.0)) <= 0.0):
 			_props.erase(id)
 			if _recs.has(id):
 				_drop(id)
@@ -819,17 +919,166 @@ func _look_at_props(r) -> void:
 		if float(o.get("se", 0.0)) <= 0.0 or not is_instance_valid(node):
 			continue
 		var at := Vector2(o["x"], o["z"])
-		var made := [node.get_instance_id(), node.transform, o["se"]]
+		var made := [node.get_instance_id(), node.transform, o["se"], _parent_look(o)]
 		if _props.get(id) == made and not (r != null and (r as Rect2).grow(1.0).has_point(at)):
 			continue
 		_props[id] = made
-		var fl := floor_at(at, float(o["y"]))
+		var on := _under(id)
+		var w: float = o["se"]
 		var jobs: Array = []
-		if not fl.is_empty():
-			var w: float = o["se"]
-			jobs.append(_job({"id": id, "a": at, "dir": Vector2.RIGHT, "n": Vector2.DOWN, "half": 0.0, "amp": 0.0, "y": o["y"], "w": w, "at": fl["at"], "even": fl["even"],
-					"from": -INF, "to": INF, "thin": [false, false], "planes": []}, "prop", "up", fl["spec"], 2, false, false))
+		if not on.is_empty():
+			var j := _job({"id": id, "a": at, "dir": Vector2.RIGHT, "n": Vector2.DOWN, "half": 0.0, "amp": 0.0, "y": o["y"], "w": w, "at": on["at"], "even": on["even"],
+					"from": -INF, "to": INF, "thin": [false, false], "planes": []}, "prop", "up", on.get("spec", {}), 2, false, false)
+			if on.has("colour"):
+				j["mat"] = fx.colour_material(on["colour"])
+			jobs.append(j)
 		_put(id, Rect2(at, Vector2.ZERO), jobs)
+	_look_at_ramps(r)
+
+
+# What an object is attached to may be painted: part of what its band was made from.
+func _parent_look(o: Dictionary) -> String:
+	var pid: int = view.prop_by_uid(int(o["p"])) if int(o.get("p", 0)) > 0 else -1
+	return "" if pid < 0 else "%d %s" % [pid, view.props[pid]["spec"]]
+
+
+# What an object stands on, as floor_at, or {}: another object (colour instead of spec where its
+# look can't be laid on anything else), or the floor.
+func _under(id: int) -> Dictionary:
+	var o: Dictionary = view.props[id]
+	var at := Vector2(o["x"], o["z"])
+	var pid: int = view.prop_by_uid(int(o["p"])) if int(o.get("p", 0)) > 0 else -1
+	if pid < 0 and float(o.get("h", 0.0)) <= 0.05:
+		return floor_at(at, float(o["y"]))
+	var xf: Transform3D = (o["node"] as Node3D).global_transform
+	var up := xf.basis.y.normalized()
+	if up.y < 0.5:
+		return {}  # on a wall
+	var box: AABB = view.footing.bounds(o["kind"])
+	var foot: Vector3 = xf * Vector3(box.get_center().x, box.position.y, box.get_center().z)
+	var spot := AABB(foot, Vector3.ZERO).grow(0.06)
+	if pid >= 0 and view.sticker_fx._of_object(pid, spot).is_empty():
+		pid = -1
+	if pid < 0:
+		for k in view.props:
+			var q: Dictionary = view.props[k]
+			if k != id and absf(q["x"] - foot.x) + absf(q["z"] - foot.z) < 4.0 * maxf(1.0, q["size"]) and is_instance_valid(q["node"]) \
+					and int(q.get("p", 0)) != int(o["u"]) and not view.sticker_fx._of_object(k, spot).is_empty():
+				pid = k
+				break
+	if pid < 0:
+		return floor_at(at, float(o["y"]))
+	var out := {"at": func(p: Vector2): return foot.y - (up.x * (p.x - foot.x) + up.z * (p.y - foot.z)) / up.y, "even": up.y > 0.9999}
+	var under: Dictionary = view.props[pid]
+	if not under["spec"].is_empty():
+		out["spec"] = under["spec"]
+	elif Models.is_kind(under["kind"]):
+		out["colour"] = _colour_at(pid, foot)
+	else:
+		out["spec"] = view.stone_spec(under) if Props.is_stone(under["kind"]) else Props.default_spec(under["kind"], "a")
+	return out
+
+
+# The colour an object of the Library shows near a point: its picture belongs to its own shape.
+func _colour_at(id: int, p: Vector3) -> Color:
+	var best := Color(0.5, 0.45, 0.4)
+	var best_d := INF
+	for e in view.sticker_fx._of_object(id, AABB(p, Vector3.ZERO).grow(0.15)):
+		var mesh: Mesh = e["mi"].mesh
+		var xf: Transform3D = e["xf"]
+		var back := xf.affine_inverse()
+		var data: Dictionary = view.sticker_fx._tris_of(mesh)
+		if data["s"].size() != mesh.get_surface_count():
+			continue
+		for ref: Vector2i in Cut.near(Cut._cells(data), (back * AABB(p, Vector3.ZERO).grow(0.1)).grow(0.0001)):
+			var sf: Array = data["s"][ref.x]
+			var i := PackedInt32Array([ref.y * 3, ref.y * 3 + 1, ref.y * 3 + 2])
+			if not sf[2].is_empty():
+				i = PackedInt32Array([sf[2][i[0]], sf[2][i[1]], sf[2][i[2]]])
+			var v := [sf[0][i[0]], sf[0][i[1]], sf[0][i[2]]]
+			var plane := Plane(v[0], v[1], v[2])
+			var w := Geometry3D.get_triangle_barycentric_coords(plane.project(back * p), v[0], v[1], v[2]).clamp(Vector3.ZERO, Vector3.ONE)
+			var sum := w.x + w.y + w.z
+			if not is_finite(sum) or sum <= 0.0:
+				continue
+			w /= sum
+			var d: float = (xf * (v[0] * w.x + v[1] * w.y + v[2] * w.z)).distance_to(p)
+			var m = e["mi"].get_active_material(ref.x)
+			if d >= best_d or not m is BaseMaterial3D:
+				continue
+			best_d = d
+			best = m.albedo_color
+			var uvs = mesh.surface_get_arrays(ref.x)[Mesh.ARRAY_TEX_UV]
+			var img := _small(m.albedo_texture)
+			if img != null and uvs != null and not uvs.is_empty():
+				var uv: Vector2 = uvs[i[0]] * w.x + uvs[i[1]] * w.y + uvs[i[2]] * w.z
+				uv = uv.posmod(1.0) * 64.0
+				best *= img.get_pixel(mini(int(uv.x), 63), mini(int(uv.y), 63))
+	return best
+
+
+# A picture 64 pixels wide, to ask for colours. null: it has none.
+func _small(t: Texture2D) -> Image:
+	if t == null:
+		return null
+	if not _pictures.has(t):
+		var img := t.get_image()
+		if img != null:
+			if img.is_compressed():
+				img.decompress()
+			img.resize(64, 64, Image.INTERPOLATE_TRILINEAR)
+		_pictures[t] = img
+	return _pictures[t]
+
+
+# Stairs and ramps: the floor climbs up at their foot, and the upper floor goes on over their end.
+func _look_at_ramps(r) -> void:
+	var all: Array = view.built._ramps
+	if all.size() != view.ramps.size():
+		return  # they are built anew any moment
+	var here := {}
+	for i in all.size():
+		var o: Dictionary = view.ramps[i]
+		var node = all[i][1]
+		var w := float(o.get("se", 0.0))
+		if w <= 0.0 or not is_instance_valid(node):
+			continue
+		var key := "=%d" % node.get_instance_id()
+		here[key] = true
+		var a: Vector2 = o["a"]
+		var b: Vector2 = o["b"]
+		var box := RoomBuild.box(a, b).grow(maxf(o["w"], a.distance_to(b) if o["k"] == "spiral" else 0.0) + 0.5)
+		if _props.get(key) == w and not (r != null and (r as Rect2).intersects(box)):
+			continue
+		_props[key] = w
+		if o["k"] != "spiral" and o["y1"] < o["y0"]:
+			a = o["b"]
+			b = o["a"]
+		var low := minf(o["y0"], o["y1"])
+		var high := maxf(o["y0"], o["y1"])
+		var out := (b - a).normalized()
+		var jobs: Array = []
+		var line := {"ramp": node, "a": a, "dir": out.orthogonal(), "n": -out, "half": 0.0, "amp": 0.0, "y": low, "w": w, "from": -INF, "to": INF, "thin": [false, false], "planes": []}
+		var fl := floor_at(a, low)
+		if not fl.is_empty():
+			var foot := line.duplicate()
+			foot["at"] = fl["at"]
+			foot["even"] = fl["even"]
+			jobs.append(_job(foot, "prop", "up", fl["spec"], 2, false, false))
+		fl = floor_at(b + out * 0.1, high) if o["k"] != "spiral" and high - low > 0.05 else {}
+		if not fl.is_empty():
+			var end := line.duplicate()
+			end["a"] = b
+			end["even"] = true
+			end["back"] = 0.05
+			end["span"] = Vector2(high - w, high + 0.05)
+			jobs.append(_job(end, "prop", "across", fl["spec"], 2, false, false))
+		_put(key, box, jobs)
+	for key in _props.keys():
+		if key is String and not here.has(key):
+			_props.erase(key)
+			if _recs.has(key):
+				_drop(key)
 
 
 # An object's triangles without its see-through surfaces: on leaves the whole picture would show.
@@ -861,15 +1110,27 @@ func _solid_tris(mi: MeshInstance3D) -> Dictionary:
 func _ready(j: Dictionary) -> void:
 	j["from_meshes"] = []
 	if j["on"] == "prop":
-		var o: Dictionary = view.props.get(j["id"], {})
-		if o.is_empty():
-			return
 		var low := INF
-		var all: Array = view.sticker_fx._of_object(j["id"], AABB(Vector3(-1e6, -1e6, -1e6), Vector3(2e6, 2e6, 2e6)))
+		var all: Array
+		if j.has("ramp"):
+			var mi = j["ramp"]
+			if not is_instance_valid(mi) or not mi.is_inside_tree():
+				return
+			all = [{"mi": mi, "xf": mi.global_transform, "box": mi.global_transform * mi.get_aabb()}]
+		elif view.props.has(j["id"]):
+			all = view.sticker_fx._of_object(j["id"], AABB(Vector3(-1e6, -1e6, -1e6), Vector3(2e6, 2e6, 2e6)))
+		else:
+			return
 		var box := AABB()
 		for e in all:
 			low = minf(low, e["box"].position.y)
 			box = e["box"] if box.size == Vector3.ZERO else box.merge(e["box"])
+		if j.has("span"):  # the upper end of stairs
+			j["box"] = AABB(Vector3(box.position.x, j["span"].x, box.position.z), Vector3(box.size.x, j["span"].y - j["span"].x, box.size.z))
+			for e in all:
+				e["data"] = _solid_tris(e["mi"])
+				j["from_meshes"].append(e)
+			return
 		var ground: float = j["at"].call(j["a"])
 		var lowest := ground
 		var highest := ground
@@ -900,7 +1161,7 @@ func _ready(j: Dictionary) -> void:
 		if j["on"] == "wall":
 			flat = flat.grow(past)
 		else:
-			flat = flat.expand(a + dir * j["from"] + n * (j["half"] + reach)).expand(a + dir * j["to"] + n * (j["half"] + reach)).grow(0.05 + reach * 0.5)
+			flat = flat.expand(a + dir * j["from"] + n * j["half"]).expand(a + dir * j["from"] + n * (j["half"] + reach)).expand(a + dir * j["to"] + n * (j["half"] + reach)).grow(0.05 + reach * 0.5)
 	var lo := INF
 	var hi := -INF
 	if j.has("span"):
@@ -924,7 +1185,9 @@ func _ready(j: Dictionary) -> void:
 		hi += 0.05
 	j["box"] = AABB(Vector3(flat.position.x, lo, flat.position.y), Vector3(flat.size.x, hi - lo, flat.size.y))
 	for e in view.sticker_fx._near(j["box"]):
-		if is_same(e["node"], view.sticker_fx):  # (not on door leaves)
+		if is_same(e["node"], j.get("door", view.sticker_fx)):  # (on a door's leaf only what is meant for it)
+			if j.has("door"):
+				j["shut"] = e["node_xf"]
 			e = e.duplicate()
 			e["data"] = view.sticker_fx._tris_of((e["mi"] as MeshInstance3D).mesh)
 			j["from_meshes"].append(e)
@@ -972,7 +1235,7 @@ static func _cut(j: Dictionary) -> Array:
 	var uneven: bool = not j["even"] and side.x == 0.0 and side.z == 0.0
 	if by == "across" or by == "along":
 		zero = side.x * a.x + side.z * a.y + (half if by == "across" else float(j["zero"]))
-		planes.append([side, zero - (half if by == "across" else 0.05 + float(j["amp"]))])  # it goes on past the edge, hidden in the wall
+		planes.append([side, zero - (float(j.get("back", half)) if by == "across" else 0.05 + float(j["amp"]))])  # it goes on past the edge, hidden in the wall
 	elif not uneven:
 		zero = side.y * float(at.call(a))
 	if not uneven:
@@ -1167,10 +1430,10 @@ static func _clip(poly: Array, side: Callable) -> Array:
 
 
 func _show(rec: Dictionary, j: Dictionary, made: Array) -> void:
-	if rec.get("gone", false) or (j.has("id") and not view.props.has(j["id"])):
+	if rec.get("gone", false) or (j.has("id") and not view.props.has(j["id"])) or ["door", "ramp"].any(func(k): return j.has(k) and not is_instance_valid(j[k])):
 		return
 	if not made[0].is_empty():
-		var parent: Node3D = view.props[j["id"]]["node"] if j.has("id") else view._level_root(j["y"])
+		var parent: Node3D = view.props[j["id"]]["node"] if j.has("id") else (j["door"] if j.has("door") else (j["ramp"] if j.has("ramp") else view._level_root(j["y"])))
 		var node: MeshInstance3D = fx._new_node()
 		node.mesh = fx._mesh(made[0], made[1], made[2], [[j["mat"], made[3], PackedInt32Array(range(made[0].size()))]])
 		node.set_meta("join", j["on"])
@@ -1178,7 +1441,7 @@ func _show(rec: Dictionary, j: Dictionary, made: Array) -> void:
 			node.set_meta("roof", true)
 			node.visible = view.roofs_visible
 		parent.add_child(node)
-		node.transform = parent.global_transform.affine_inverse()
+		node.transform = (j["shut"] if j.has("shut") else parent.global_transform).affine_inverse()  # (a leaf may stand open)
 		rec["fresh"].append(node)
 	rec["left"] -= 1
 	if rec["left"] == 0:
@@ -1220,6 +1483,8 @@ func edges_of(a: Vector2, b: Vector2, y: float, n: Vector2, w: float, at := Vect
 					out.append({"k": "foot", "y": sp[2]["y"], "area": strip, "n": n, "a": p0, "b": p1, "low": low, "high": minf(low + w / 2.0, top)})
 		if t1 - t0 > 0.02 and (r <= 0.0 or top - at.y < r) and not _ceiling_at(mid, y, top).is_empty():
 			out.append({"k": "roof", "y": y, "area": strip, "n": n, "a": p0, "b": p1, "low": maxf(top - w / 2.0, y + s["low"]), "high": top})
+		if t1 - t0 > 0.02 and (r <= 0.0 or top - at.y < r) and not roof_beyond(mid, n, y, top).is_empty():
+			out.append({"k": "eave", "y": y, "area": strip, "n": n, "a": p0, "b": p1, "low": maxf(top - w / 2.0, y + s["low"]), "high": top})
 		for end in 2:
 			var c := corner_of(net, s, n, end)
 			if c.is_empty() or (r > 0.0 and absf((Vector2(at.x, at.z) - (c["p"] as Vector2)).dot(d)) > r):
