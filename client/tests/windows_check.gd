@@ -209,6 +209,8 @@ func _own() -> void:
 		if id == "player.sheet":
 			m.sheet.status.text = ""
 			m.sheet.show_data({"name": "Gret", "hp": {"value": 3, "max": 5}, "abilities": {}, "items": []})
+		if id == "player.body":
+			_body(12)
 		w.visible = true
 		await _wait(8)
 		var r := w.get_global_rect()
@@ -235,8 +237,25 @@ func _own() -> void:
 		w.visible = false
 		up.visible = was
 		await _wait()
+	# A body with nothing on it is lower than most: it stops at the least height, and never jumps bigger.
+	_body(0)
+	var loot: Control = m.loot_window.panel
+	loot.visible = true
+	await _wait(8)
+	var before := loot.get_global_rect()
+	await _shot("player.body_empty")
+	await _drag(before.end + Vector2(1, 1), before.end + Vector2(-400, -200))
+	_ok("an empty body's window gets as small as windows go", _near(loot.size.x, 180) and _near(loot.size.y, 90), [before.size, loot.size])
+	GameWindow.all().erase("player.body")
+	m.loot_window.forget()
 	m.dm.ui.visible = true
 	m.set_process(true)
+
+
+func _body(things: int) -> void:
+	m.loot_window.who = {"id": "x"}
+	m.loot_window.on_message({"type": "body", "who": {"id": "x"}, "name": "Skeleton Minion", "money": [{"label": "Silver", "n": 12, "path": "s"}] if things > 0 else [],
+		"items": range(things).map(func(i): return {"id": str(i), "name": "Rusty thing with a long name, number %d" % i, "type": "misc", "n": 1 + i})})
 
 
 # ---------------- Godot's own, and lists that pop up ----------------
@@ -270,7 +289,8 @@ func _godots() -> void:
 	pop.hide()
 	dm._popup_look(dm.top_bar)
 	await _wait()
-	_ok("it opens as wide", pop.size.x == size.x, [size, pop.size])
+	if DisplayServer.get_name() != "headless":  # (there Godot's popup() ignores the size it is given)
+		_ok("it opens as wide", pop.size.x == size.x, [size, pop.size])
 	pop.hide()
 	p.reset_layout()
 	_ok("Reset layout: all sizes gone", GameWindow.all().is_empty())

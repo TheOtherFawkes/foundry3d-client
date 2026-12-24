@@ -18,6 +18,7 @@ var sides: Array = ["left", "right", "top", "bottom"]
 var beyond := OUTSIDE          # 0 in a popup, which gets no mouse outside itself
 var whole: Popup               # that popup: its edges, not those of the control in it
 var least := LEAST
+var _least_now := LEAST        # what the edge being dragged can't go under
 var _over := Vector2i.ZERO     # the edge under the mouse: x -1 left, 1 right; y -1 top, 1 bottom
 var _side := Vector2i.ZERO     # the edge being dragged
 var _from := Rect2()
@@ -97,6 +98,7 @@ func _gui_input(e: InputEvent) -> void:
 				_from = Rect2(whole.position, whole.size)
 				least = whole.get_contents_minimum_size()
 			_grab = _mouse(e)
+			_least_now = least.min(_from.size)  # (one that is smaller already must not jump bigger)
 			_moved = false
 		elif busy():
 			_side = Vector2i.ZERO
@@ -111,14 +113,14 @@ func _gui_input(e: InputEvent) -> void:
 			_moved = true
 			var r := _from
 			if _side.x > 0:
-				r.size.x = maxf(r.size.x + d.x, least.x)
+				r.size.x = maxf(r.size.x + d.x, _least_now.x)
 			elif _side.x < 0:
-				r.size.x = maxf(r.size.x - d.x, least.x)
+				r.size.x = maxf(r.size.x - d.x, _least_now.x)
 				r.position.x = _from.end.x - r.size.x
 			if _side.y > 0:
-				r.size.y = maxf(r.size.y + d.y, least.y)
+				r.size.y = maxf(r.size.y + d.y, _least_now.y)
 			elif _side.y < 0:
-				r.size.y = maxf(r.size.y - d.y, least.y)
+				r.size.y = maxf(r.size.y - d.y, _least_now.y)
 				r.position.y = _from.end.y - r.size.y
 			dragged.emit(r, _side)
 		elif _edge_at(e.position) != _over:
