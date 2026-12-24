@@ -245,6 +245,7 @@ Tool settings | OptionButton | Strip between rows | Scene, tool Walls, type 2
 Tool settings | OptionButton | Support lumber | Scene, tool Walls, type 2
 Tool settings | OptionButton | The trigger you paint and write. Squares: how big its zone i | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | OptionButton | Wall face | Scene, tool Walls, type 2
+Tool settings | OptionButton | Which edges | Scene, tool Smooth edges; Scene, tool Smooth edges with a mask
 Tool settings | OptionButton | Which sound or playlist the line is about. More of them: the | Scene, tool Trigger zone, a music line
 Tool settings | SpinBox | Bright | Scene, tool Light
 Tool settings | SpinBox | Brush size | Scene, tool Floor; Scene, tool Surfaces; Scene, tool Smooth edges; Scene, tool Trigger zone; Scene, tool Trigger zone, a music line; Scene, tool Objects with Scatter; Scene, tool Smooth edges with a mask
