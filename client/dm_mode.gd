@@ -64,6 +64,7 @@ const Areas := preload("res://areas.gd")
 const TextureLook := preload("res://texture_look.gd")
 const TriggerReset := preload("res://trigger_reset.gd")
 const LooksWindow := preload("res://looks_window.gd")
+const CleanUp := preload("res://clean_up.gd")
 const AssetUpload := preload("res://asset_upload.gd")
 const SceneUpload := preload("res://scene_upload.gd")
 const InputActions := preload("res://input_actions.gd")
@@ -780,6 +781,9 @@ func on_message(msg: Dictionary) -> void:
 			content.on_looks(msg)
 			if looks_window != null:
 				looks_window.on_message(msg)
+		"cleanup":
+			if clean_up != null:
+				clean_up.on_message(msg)
 		"enemy-placed":
 			var ids = msg.get("ids", [])
 			if npc_dress == "?" and ids is Array and not ids.is_empty():
@@ -4296,6 +4300,15 @@ func _open_looks(who: Dictionary, name: String) -> void:
 	looks_window.open(who, name)
 
 
+# World > Clean up...
+func open_clean_up() -> void:
+	if clean_up == null:
+		clean_up = CleanUp.new()
+		clean_up.send = func(m): send.call(m)
+		add_child(clean_up)
+	clean_up.open()
+
+
 # The picked creature's look, as a kind's list takes it.
 func _picked_look() -> Dictionary:
 	if not enemies.has(selected_id):
@@ -4325,6 +4338,7 @@ func _on_act(i: int) -> void:
 
 var act_menu: MenuButton
 var looks_window: LooksWindow   # "Looks of its kind..."
+var clean_up: CleanUp          # "Clean up..."
 var give_menu: MenuButton
 var name_check: CheckBox
 var owners: Array = []         # [{id, name, active, on}] of the picked one, from the rules bot

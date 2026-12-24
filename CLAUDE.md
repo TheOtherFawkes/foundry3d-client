@@ -668,9 +668,17 @@ Build order (set 2026-12-12; one step per build):
 - Places: rows facing the spawn point with an aisle straight ahead, on ground one can walk to, away from doors, stairs and narrow ways; in winding places any free spot nearby; then the rooms behind doors that are not hidden or locked. Full = the rest is left out.
 - Dead = the module's `fallen` says "dead"; its optional `who` (the class) is on the stone. A stone comes when the player has left the death screen or the character; hit points again take it away.
 - Kept in Foundry: actor flag `foundry3d.grave` {n, how, gone}, bot user flag `foundry3d.graves` (off = false). `bot.js noteBlow` remembers who struck the last blow; deaths by hand in Foundry have no "Killed by".
-- Messages: `graves {on, first, last, list:[{id, n, name, what, how}]}` in parts under 60 KB; GM `graves-set {on}` or `{gone: actorId}`.
+- Messages: `graves {on, first, last, list:[{id, n, name, what, how}]}` in parts under 60 KB; GM `graves-set {on}`. Taking stones away: "Clean up".
 - The stone is the game's own object "gravestone": the bundled library has none.
 - The portraits (`party`) leave out the dead, except the one the player is in; the Characters window lists them under "Dead".
+
+### Clean up (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "How do I get rid of old tomb stones and characters? They're quickly building up." World in Play mode > Clean up...: `client/clean_up.gd` lists all characters of the player types (nobody's too), gravestones, and bodies of all scenes. Nothing is ticked at first; the living are never part of "Remove everything dead".
+- Removing a character deletes its Foundry actor for good, with its gravestone, body and any copies placed as creatures. Only ever on the GM's yes; nothing may clean up by itself.
+- `rules-bot/cleanup.js` lists and deletes; `bot.js cleanUp` first takes a character out of its scene, its fight and whoever plays it. Its connected player goes on with their assigned character or one named like them, else has to join again and gets the creation screen (`goOn`, also when the GM takes a character back). What died or came to life since the list was made is left alone.
+- Messages: GM `cleanup-get`, `cleanup-do {dead, living, graves, bodies}` (ids; a dead character that still stands in its scene is the body "p:<actorId>"); bot `cleanup {list, first, last, text}`.
+- Check: `node tools/check_cleanup.js`. Never try it on a real world.
 
 ### Combat rework, stage 1: roll prompts (owner ask, built 2026-12-22, awaiting the owner's test)
 

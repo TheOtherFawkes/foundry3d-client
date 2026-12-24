@@ -2241,7 +2241,7 @@ async function parties({ sceneId, sceneTag, rules }) {
 
 // The players' dead characters, for the gravestones (client graves.gd). busy: actors a
 // player is still in, no gravestone yet. how: actor id -> who struck the last blow.
-// set: { on } shows them or not in this world, { gone: actor id } takes one away for good.
+// set: { on } shows them or not in this world, { gone: [actor ids] } takes some away for good.
 // Flag foundry3d.grave = { n: its place, how, gone }; it goes when the character lives again.
 async function graves({ rules, busy, how, set }) {
   if (typeof set?.on === "boolean") await game.user.setFlag("foundry3d", "graves", set.on);
@@ -2272,7 +2272,7 @@ async function graves({ rules, busy, how, set }) {
       g = { n, how: how[a.id]?.how || "", by: how[a.id]?.by || "" }; // by: a creature
       await a.setFlag("foundry3d", "grave", g);
     }
-    if (set?.gone === a.id) {
+    if (set?.gone?.includes(a.id)) {
       await a.setFlag("foundry3d", "grave", { gone: true });
       continue;
     }

@@ -9,6 +9,7 @@ const path = require("path");
 const F = require("./foundry.js");
 const Stats = require("./stats.js");
 const Bodies = require("./bodies.js");
+const CleanUp = require("./cleanup.js");
 const Looks = require("./looks.js");
 const T = require("./triggers.js");
 const Behave = require("./behave.js");
@@ -1936,6 +1937,87 @@ function sendGraves(to) {
   parts.forEach((list, i) => send({ to, type: "graves", on: gravesNow.on, first: i === 0, last: i === parts.length - 1, list }));
 }
 
+// ---------- Cleaning up ----------
+// The GM's list of characters, gravestones and bodies, and removing what they ticked (cleanup.js).
+
+async function cleanupList() {
+  await refreshGraves();
+  const { characters, bodies } = await foundry(CleanUp.list, { sceneId: syncSceneId, rules: characterRules() });
+  const list = characters.map((c) => {
+    const [key, s] = [...sessions].find(([, one]) => one.actorId === c.id) || [];
+    // A dead one that still stands in its scene is its own body.
+    if (s && c.dead && !s.bodyElsewhere) bodies.push({ id: "p:" + c.id, name: c.name, scene: s.scene, actorId: c.id });
+    return { ...c, kind: "character", scene: s ? s.scene : "", by: s ? sessions.get(playerIn(key, ""))?.character.name || "" : "" };
+  });
+  return [...list, ...gravesNow.list.map((g) => ({ kind: "grave", id: g.id, name: g.name, how: g.how })), ...bodies.map((b) => ({ kind: "body", ...b }))];
+}
+async function sendCleanup(to, text = "") {
+  const parts = Bodies.parts(await cleanupList(), MAX_MESSAGE);
+  parts.forEach((list, i) => send({ to, type: "cleanup", list, first: i === 0, last: i === parts.length - 1, text }));
+}
+
+// Every id as the GM's window had it. living: characters that were alive there. What has changed
+// since (somebody lives again, or died) is left alone. Returns what was done, in words.
+let cleaning = Promise.resolve(); // one at a time
+function cleanUp(want) {
+  const run = cleaning.then(async () => {
+    const now = await cleanupList();
+    const find = (kind, ids) => now.filter((e) => e.kind === kind && ids.includes(e.id));
+    const chars = [...find("character", want.dead).filter((c) => c.dead), ...find("character", want.living).filter((c) => !c.dead)];
+    const ids = chars.map((c) => c.id);
+    const graves = now.filter((e) => e.kind === "grave" && (ids.includes(e.id) || want.graves.includes(e.id)));
+    const bodies = now.filter((e) => e.kind === "body" && (ids.includes(e.actorId) || want.bodies.includes(e.id)));
+
+    // Bodies: of creatures and characters that left, then of those that still stand in their scene.
+    const tokens = new Set(bodies.map((b) => b.id).filter((id) => !id.startsWith("p:")));
+    if (ids.length) for (const id of await foundry(CleanUp.tokensOf, { sceneId: syncSceneId, ids })) tokens.add(id);
+    if (tokens.size) await removeEnemies([...tokens], "");
+    for (const b of bodies) {
+      const s = [...sessions.values()].find((one) => one.actorId === b.actorId);
+      if (!b.id.startsWith("p:") || ids.includes(b.actorId) || !s) continue;
+      if (await foundry(Bodies.removeBody, { actorId: s.actorId })) s.bodyElsewhere = true;
+    }
+    const stones = graves.map((g) => g.id).filter((id) => !ids.includes(id));
+    if (stones.length) await refreshGraves({ gone: stones });
+
+    // Characters: first out of the scene, their fight and whoever plays them, then out of Foundry.
+    const without = []; // connected players whose own character goes
+    const failed = [];
+    let done = 0;
+    for (const c of chars) {
+      try {
+        const [key, s] = [...sessions].find(([, one]) => one.actorId === c.id) || [];
+        if (s) {
+          if (!s.extra && !s.away) without.push(key);
+          await leaveScene(key, c.name + " was deleted by the GM.", false);
+        }
+        await lockedChar(() => foundry(CleanUp.deleteCharacter, { sceneId: syncSceneId, id: c.id }));
+        done++;
+      } catch (e) {
+        console.warn(`Could not delete ${c.name}: ${e.message}`);
+        failed.push(c.name);
+      }
+    }
+    for (const player of without) if (!sessions.has(player)) await goOn(player).catch((e) => console.warn("Could not bring a player on: " + e.message));
+    await refreshParties();
+    if (done) await refreshGraves();
+    await broadcastPositions();
+
+    const n = (count, one, many) => (count ? [`${count} ${count === 1 ? one : many}`] : []);
+    const parts = [...n(done, "character", "characters"), ...n(graves.length, "gravestone", "gravestones"), ...n(bodies.length, "body", "bodies")];
+    const kept = want.dead.length + want.living.length - chars.length;
+    const text = [
+      parts.length ? "Removed: " + parts.join(", ") + "." : "Nothing was removed.",
+      ...(kept ? [`${kept} ${kept === 1 ? "character has" : "characters have"} died, come back to life or gone since the list was made, and ${kept === 1 ? "was" : "were"} left alone.`] : []),
+      ...(failed.length ? ["Foundry could not delete " + failed.join(", ") + "."] : []),
+    ].join(" ");
+    console.log("Clean up. " + text);
+    return text;
+  });
+  cleaning = run.catch(() => {});
+  return run;
+}
+
 // One at a time: each gives new graves their places.
 function refreshGraves(set) {
   const run = gravesBusy.then(async () => {
@@ -2138,6 +2220,17 @@ async function startMaking(from, name) {
     send(loadSceneMessage(from)); // its files download meanwhile
   }
   tellMaking();
+}
+
+// The character a connected player joined with is no longer theirs, or was deleted: on with another
+// of theirs, or without one to the start, where joining leads to the creation screen.
+async function goOn(player) {
+  possessed.delete(player);
+  const own = await ownCharacter(player);
+  if (own.actorId) {
+    await joinPlayer(player, "character-changed", own.actorId);
+    flows.refresh();
+  } else await startMaking(player, (await foundry(F.userInfo, { userId: player })).name);
 }
 
 // The GMs see who isn't in yet.
@@ -2531,9 +2624,23 @@ async function handle(from, msg) {
         break;
       }
       case "graves-set": {
-        // The GM shows or hides the gravestones, or takes one away (gone = the character's actor id).
+        // The GM shows or hides the gravestones.
         requireDm(from);
-        await refreshGraves(msg.gone ? { gone: String(msg.gone) } : { on: !!msg.on });
+        await refreshGraves({ on: !!msg.on });
+        break;
+      }
+      case "cleanup-get": {
+        requireDm(from);
+        await sendCleanup(from);
+        break;
+      }
+      case "cleanup-do": {
+        // The GM ticked these and said yes: characters (by actor id), gravestones and bodies.
+        requireDm(from);
+        const ids = (k) => (Array.isArray(msg[k]) ? msg[k].map(String) : []);
+        const text = await cleanUp({ dead: ids("dead"), living: ids("living"), graves: ids("graves"), bodies: ids("bodies") })
+          .catch((e) => "That didn't work: " + pageError(e));
+        await sendCleanup(from, text);
         break;
       }
       case "door-use": {
@@ -3064,10 +3171,7 @@ async function handle(from, msg) {
           await flushMoves();
           const there = isHere(player);
           rekey(player, main.actorId);
-          if (there) {
-            possessed.delete(player);
-            await joinPlayer(player, "character-changed");
-          }
+          if (there) await goOn(player);
         }
         await refreshParties();
         if (isHere(player)) send({ to: player, type: "away-notice", text: msg.on ? `${ref.name} is now yours to play.` : `${ref.name} is no longer yours.` });

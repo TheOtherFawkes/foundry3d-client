@@ -64,7 +64,8 @@ there. "Target" notes below say where a job moves a part.
 - `client/party_bar.gd`: "Your characters", the portraits of a player with two or more living characters (click, X, Shift+X). It only shows the list (message `party`); switching itself is `_go_into` and `_on_playing` in main.gd.
 - `client/dm_behave.gd`: Selection > By itself: what a creature does by itself, drawing its route, the rings and the route on the map. `client/roam.gd` finds the places it goes to; `rules-bot/behave.js` decides, and watches the distances of triggers. `tools/check_behave.js` checks all of it (`ONLY=crowd`: the timing of 150).
 - `client/loot_window.gd`: what a body carries, with Take and Take all (E next to it). The bot's side is `rules-bot/bodies.js`.
-- `client/graves.gd`: the gravestones of the players' dead characters near the spawn point, their names and the line one reads up close. Who is dead comes from the bot (message `graves`); the places are worked out here. The GM's switch and Remove: World window in Play mode (`dm_builder.gd _grave_controls`).
+- `client/graves.gd`: the gravestones of the players' dead characters near the spawn point, their names and the line one reads up close. Who is dead comes from the bot (message `graves`); the places are worked out here. The GM's switch: World window in Play mode (`dm_builder.gd _grave_controls`).
+- `client/clean_up.gd`: the GM's Clean up window (World, Play mode): old characters, gravestones and bodies. The bot's side is `rules-bot/cleanup.js`.
 - `client/macro_editor.gd`: the macro editor (M).
 - `client/reach.gd`: the "3.2 squares. Too far" line (player: under the crosshair; GM: at the mouse while aiming) and the ring for how far an ability reaches (GM, only while aiming).
 - `client/roll_prompt.gd`: the roll window (a roll the player is asked for, choices on R F G H J K), the "Waiting for ..." lines with the GM's Roll for them, Hide roll and Call off buttons, and new rolls with their dice for a moment.

@@ -103,8 +103,6 @@ const WEATHER_FADE := 3.0        # seconds the weather takes to change when the 
 var distance_ui := {}           # World panel: scene_sky.gd DEFAULTS key -> its control
 var weather_ui := {}             # World panel: "k", "a", "w", "dir" (scene_weather.gd DEFAULTS) -> its control
 var grave_check: CheckBox        # Play mode: gravestones on or off
-var grave_row: Control
-var grave_list: OptionButton
 var weather_back: Button         # Play mode: the scene's own weather again
 var _weather_timer: Timer
 var _weather_set := {}           # Play mode: what goes to everybody when the timer ends
@@ -560,30 +558,11 @@ func _grave_controls(all: VBoxContainer) -> void:
 	grave_check.focus_mode = Control.FOCUS_NONE
 	grave_check.toggled.connect(func(on): dm.send.call({"type": "graves-set", "on": on}))
 	box.add_child(grave_check)
-	grave_row = _row(box, "Grave of")
-	grave_list = OptionButton.new()
-	grave_list.focus_mode = Control.FOCUS_NONE
-	grave_list.clip_text = true
-	grave_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grave_list.tooltip_text = "Whose gravestone Remove takes away."
-	grave_row.add_child(grave_list)
-	dm._button(grave_row, "Remove", func():
-		if grave_list.selected >= 0:
-			dm.send.call({"type": "graves-set", "gone": grave_list.get_selected_metadata()})
-	).tooltip_text = "Takes this gravestone away. The character stays in Foundry; it only gets another one if it lives again and dies again."
-	grave_row.visible = false
+	dm._button(box, "Clean up...", dm.open_clean_up).tooltip_text = "Opens a list of all characters, gravestones and bodies, to remove old ones: some, or everything dead at once. It asks before anything goes."
 
 
-func sync_graves(list: Array, on: bool) -> void:
+func sync_graves(on: bool) -> void:
 	grave_check.set_pressed_no_signal(on)
-	var was = grave_list.get_selected_metadata() if grave_list.selected >= 0 else null
-	grave_list.clear()
-	for g in list:
-		grave_list.add_item(str(g["name"]))
-		grave_list.set_item_metadata(grave_list.item_count - 1, str(g["id"]))
-		if was == str(g["id"]):
-			grave_list.select(grave_list.item_count - 1)
-	grave_row.visible = on and not list.is_empty()
 
 
 # Shows the weather of the mode in use.

@@ -65,7 +65,8 @@ Moving characters as the GM (Play mode, Select): drag a player's character or a 
 - Each gets a gravestone with its name near the spawn point of every scene, for everyone to see. Up close it says who they were and what killed them. Nobody bumps into the stones, and they are never saved into a scene.
 - They stand in rows on free ground, clear of walls, doors, stairs and ways out. In a cramped place some stand further off, and when a scene is full the rest are left out there.
 - Brought back to life in Foundry (hit points above 0), the character is back in the portraits and its stone is gone.
-- The GM: World window in Play mode has **Gravestones** (on or off for everyone) and **Remove** for a single one. The character itself stays in Foundry.
+- The GM: World window in Play mode has **Gravestones** (on or off for everyone) and **Clean up...**, a list of all characters, gravestones and bodies.
+- In Clean up, tick what should go and press **Remove ticked...**, or press **Remove everything dead...**. It says how many of what will go and asks once. Removing a character deletes it from Foundry for good, with its gravestone and body; this can't be undone. A gravestone or a body can also go alone, and then the character stays in Foundry. Living characters are marked ALIVE and only go when ticked by hand. Nothing is ever cleaned up by itself.
 
 ## What happens on an attack
 

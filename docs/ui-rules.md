@@ -80,7 +80,7 @@ name field.
 | Tool settings | The settings of the tool in use, for what it makes next. Nothing of any other tool |
 | Library | Everything that can be placed or painted with. Scene: textures and objects in one list with tags. Play: creatures and items. Picking one switches to its tool |
 | Selection | The only place to change something that already exists: its fields, and buttons for what can be done with it. Only what fits the picked thing shows |
-| World | What belongs to the whole scene: sky, time of day, draw distance and horizon, lighting, weather, fog. In Play mode: the weather everybody has now, the gravestones, the names of all creatures (shown or hidden), and which triggers have gone off, with their reset |
+| World | What belongs to the whole scene: sky, time of day, draw distance and horizon, lighting, weather, fog. In Play mode: the weather everybody has now, the gravestones, the names of all creatures (shown or hidden), which triggers have gone off, with their reset, and the way to Clean up (old characters, gravestones, bodies) |
 | Generator | Makes a map. Only the settings the picked kind of map uses |
 | Music | Both modes: Stop all, what plays now, Foundry's playlists with their tracks, the fade times. Scene also: what starts with this scene, and its own combat music. Play also: the world's combat music |
 | Combat | Turn-based mode, who is in the fight, the dice log: every roll, whether players see new rolls, hide or show one, undo an attack |
