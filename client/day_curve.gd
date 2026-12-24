@@ -17,7 +17,8 @@ var _over := -1
 
 
 func _init() -> void:
-	custom_minimum_size = Vector2(460, 130)
+	custom_minimum_size = Vector2(240, 90)
+	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	mouse_exited.connect(func():
 		_over = -1
 		queue_redraw())

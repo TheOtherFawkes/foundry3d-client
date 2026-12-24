@@ -4,6 +4,7 @@ extends VBoxContainer
 
 const WorldClock := preload("res://world_clock.gd")
 const DayCurve := preload("res://day_curve.gd")
+const GameWindow := preload("res://game_window.gd")
 const RUNS := ["", "speed", "real"]
 
 var send: Callable                 # set by dm_builder.gd
@@ -121,7 +122,7 @@ func open_curves() -> void:
 	if curves_window == null:
 		_build_curves()
 	sync()
-	curves_window.popup_centered()
+	GameWindow.popup_kept(curves_window, "gm.day_curves", Vector2i(500, 480))
 
 
 func _build_curves() -> void:
@@ -135,7 +136,7 @@ func _build_curves() -> void:
 	var help := Label.new()
 	help.text = "Drag a point to move it, click beside the line to add one, right click a point to remove it. The blue line is the time now. Changes count at once, in every scene that follows the world clock."
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	help.custom_minimum_size.x = 460
+	help.custom_minimum_size.x = 200
 	box.add_child(help)
 	for c in [["sky", "Sky", ["night", "dusk", "day"], "Which sky shows. Day = the scene's own sky; in between it fades over dusk to the stars."],
 			["light", "Light", ["0 %", "50 %", "100 %"], "How bright it is outside and in. 100 % = as the scene's own sky makes it by day, 0 % = black but for lamps."]]:

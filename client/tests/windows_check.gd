@@ -201,7 +201,8 @@ func _own() -> void:
 	m.set_process(false)
 	var c: Dictionary = {"player.sheet": m.sheet.panel, "player.look": m.look_editor.panel, "player.macros": m.macro_editor.panel,
 		"player.import": m.sheet_import.panel, "player.rolls": m.roll_log.panel, "player.characters": m.char_creator.panel,
-		"gm.new_creature": m.dm.npc_dialog.panel, "settings": m.settings._settings_panel, "player.body": m.loot_window.panel, "player.hud_editor": m.hud.editor.window}
+		"gm.new_creature": m.dm.npc_dialog.panel, "settings": m.settings._settings_panel, "player.body": m.loot_window.panel, "player.hud_editor": m.hud.editor.window,
+		"player.trade": m.trade_window.panel, "player.handouts": m.handouts.panel}
 	for id in c:
 		var w: Control = c[id]
 		var up := w.get_parent()
@@ -222,6 +223,14 @@ func _own() -> void:
 				"rolls": [{"formula": "d20+1", "d": [[20, 13, 1]], "plus": 1, "total": 14}], "dr": 12, "result": "Hit", "good": true, "text": "A long note about what happened here, told in many words. ".repeat(3)})})
 		if id == "player.body":
 			_body(12)
+		if id == "player.trade":
+			var things := range(12).map(func(i): return {"id": str(i), "name": "Rusty thing with a long name, number %d" % i, "type": "misc", "n": 1 + i, "part": i > 0, "give": 0})
+			m.trade_window.on_message({"type": "trade", "id": 1, "seq": 0, "v": 1, "with": {"name": "Karva"}, "mine": {"items": things, "money": [{"label": "Silver", "path": "s", "n": 12, "give": 0}]}, "theirs": {"items": things.slice(0, 3)}})
+		if id == "player.handouts":
+			m.handouts.is_gm = func(): return false
+			m.handouts.on_message({"type": "handouts", "first": true, "last": true, "list": range(6).map(func(i): return {"id": str(i), "name": "A letter, number %d" % i, "pages": []})})
+			m.handouts._asked = "1"
+			m.handouts.on_message({"type": "handout", "id": "1", "name": "A letter found on the body of the miller", "first": true, "last": true, "list": [{"t": "Dear brother, they come at night. ".repeat(60)}]})
 		if id == "settings":
 			m.settings.open()
 		elif id == "gm.new_creature":
@@ -464,7 +473,7 @@ func _room() -> void:
 	dm._set_selection(["a"])
 	await _gm_room("dm.selection", "Selection of a creature")
 	dm._set_selection([])
-	for w in ["dm.library", "dm.combat", "dm.world"]:
+	for w in ["dm.library", "dm.combat", "dm.world", "dm.chat", "dm.handouts"]:
 		await _gm_room(w, "Play, " + w)
 	dm._set_edit_mode(true)
 	p.reset_layout()
@@ -506,6 +515,13 @@ func _godot_room() -> void:
 			dm.library.add_child(v)
 			v.open(dm.library)
 			return v,
+		"Day and night": func():
+			var c = dm.builder.clock_ui
+			c.open_curves()
+			return c.curves_window,
+		"Log-in picture": func(): dm.open_splash(); return dm.splash,
+		"New handout": func(): dm.handout_ui._open_dialog("", {"text": "Dear brother"}); return dm.handout_ui.dialog,
+		"Add sounds": func(): dm.mixer.picker.open(""); return dm.mixer.picker,
 		"Texture list": func(): dm._open_look("wall"); return dm.look_popup,
 		"Object list": func():
 			var o = load("res://object_picker.gd").new()

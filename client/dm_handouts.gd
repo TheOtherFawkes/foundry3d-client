@@ -7,6 +7,7 @@ const Pictures := preload("res://pictures.gd")
 const PicturePicker := preload("res://picture_picker.gd")
 const AssetCache := preload("res://asset_cache.gd")
 const Flat := preload("res://flat_figure.gd")
+const GameWindow := preload("res://game_window.gd")
 const PIECE := 12000           # letters of a text per message
 
 var handouts                   # handouts.gd
@@ -41,6 +42,7 @@ func _init(h, log_node) -> void:
 	handouts = h
 	roll_log = log_node
 	add_theme_constant_override("separation", 5)
+	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	search = LineEdit.new()
 	search.placeholder_text = "Search"
 	search.clear_button_enabled = true
@@ -131,18 +133,19 @@ func _build_dialog() -> void:
 	picture_view = TextureRect.new()
 	picture_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	picture_view.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	picture_view.custom_minimum_size.y = 160
+	picture_view.custom_minimum_size.y = 90
+	picture_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(picture_view)
 	text_edit = TextEdit.new()
 	text_edit.placeholder_text = "What it says"
 	text_edit.tooltip_text = "Stands under the picture, if there is one."
 	text_edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
-	text_edit.custom_minimum_size = Vector2(520, 200)
+	text_edit.custom_minimum_size = Vector2(240, 70)
 	text_edit.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(text_edit)
 	dialog_note = Label.new()
 	dialog_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	dialog_note.custom_minimum_size.x = 520
+	dialog_note.custom_minimum_size.x = 200
 	box.add_child(dialog_note)
 	dialog.confirmed.connect(_save)
 	add_child(dialog)
@@ -286,7 +289,7 @@ func _open_dialog(id: String, h: Dictionary) -> void:
 	text_edit.text = str(h.get("text", ""))
 	dialog_note.text = ""
 	_use_picture(str(h.get("img", "")))
-	dialog.popup_centered(Vector2i(560, 0))
+	GameWindow.popup_kept(dialog, "gm.handout", Vector2i(560, 520))
 	name_edit.grab_focus()
 
 

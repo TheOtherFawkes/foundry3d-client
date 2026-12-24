@@ -24,16 +24,18 @@ func _ready() -> void:
 	title = _label(box, "")
 	var sides := HBoxContainer.new()
 	sides.add_theme_constant_override("separation", 18)
+	sides.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(sides)
 	var left := VBoxContainer.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sides.add_child(left)
 	_label(left, "You give")
 	scroll = _list(left)
 	rows = scroll.get_child(0)
 	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sides.add_child(right)
 	their_title = _label(right, "")
-	their_title.custom_minimum_size.x = SIDE
 	their_scroll = _list(right)
 	theirs = their_scroll.get_child(0)
 	state = _label(box, "")
@@ -45,6 +47,7 @@ func _ready() -> void:
 	agree_button.tooltip_text = "Once both of you agree, everything changes hands. Any change takes both agreements back."
 	agree_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_button(foot, "Cancel", close).tooltip_text = "Ends the trade: everybody keeps what they have."
+	win = GameWindow.keep(panel, "player.trade", title, [scroll, their_scroll])
 
 
 func _process(delta: float) -> void:
@@ -118,7 +121,10 @@ func on_message(msg: Dictionary) -> void:
 	status.visible = status.text != ""
 	_sync_agree()
 	visible = true
-	_fit.call_deferred()
+	# As tall as the longer list, but not much over half the screen.
+	var tall := minf(maxf(rows.get_combined_minimum_size().y, theirs.get_combined_minimum_size().y), get_viewport().get_visible_rect().size.y * 0.5)
+	win.soft[scroll] = Vector2(SIDE, tall)
+	win.soft[their_scroll] = Vector2(SIDE, tall)
 
 
 func on_error(text: String) -> void:
@@ -220,12 +226,3 @@ func _named(i: Dictionary, n) -> String:
 
 func _number(n) -> String:
 	return str(int(n)) if float(n) == floorf(float(n)) else str(n)
-
-
-func _fit() -> void:
-	var tall := minf(maxf(rows.get_combined_minimum_size().y, theirs.get_combined_minimum_size().y), get_viewport().get_visible_rect().size.y * 0.5)
-	scroll.custom_minimum_size = Vector2(SIDE, tall)
-	their_scroll.custom_minimum_size = Vector2(SIDE, tall)
-	panel.reset_size()
-	await get_tree().process_frame  # (a wrapped text knows its height only now)
-	panel.reset_size()

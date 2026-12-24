@@ -4,6 +4,8 @@ extends AcceptDialog
 # Opened from the Music window (sound_mixer.gd). The rules bot looks through Foundry's data
 # folder and sends what it finds bit by bit (message "sound-files").
 
+const GameWindow := preload("res://game_window.gd")
+
 var mixer                       # sound_mixer.gd
 var list_id := ""               # the playlist that gets them
 var found := {}                 # path -> true: the sound files in Foundry's data folder
@@ -46,7 +48,7 @@ func build(owner_mixer) -> void:
 	_tree.set_column_clip_content(1, true)
 	_tree.set_column_clip_content(2, true)
 	_tree.add_theme_constant_override("item_margin", 0)
-	_tree.custom_minimum_size = Vector2(640, 380)
+	_tree.custom_minimum_size = Vector2(240, 120)
 	_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_tree.item_edited.connect(func():
 		var it := _tree.get_edited()
@@ -55,7 +57,7 @@ func build(owner_mixer) -> void:
 	box.add_child(_tree)
 	_note = Label.new()
 	_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_note.custom_minimum_size = Vector2(640, 0)
+	_note.custom_minimum_size = Vector2(200, 0)
 	box.add_child(_note)
 	mixer.upload_line(box)
 	var up := Button.new()
@@ -75,7 +77,7 @@ func open(id: String) -> void:
 	_looking = true
 	mixer.dm.send.call({"type": "sound-files"})
 	_fill()
-	popup_centered(Vector2i(700, 560))
+	GameWindow.popup_kept(self, "gm.sounds", Vector2i(700, 560))
 	_search.grab_focus()
 
 

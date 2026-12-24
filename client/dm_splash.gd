@@ -5,6 +5,7 @@ extends AcceptDialog
 const Pictures := preload("res://pictures.gd")
 const PicturePicker := preload("res://picture_picker.gd")
 const AssetCache := preload("res://asset_cache.gd")
+const GameWindow := preload("res://game_window.gd")
 const Flat := preload("res://flat_figure.gd")
 
 var send: Callable             # set by dm_mode.gd
@@ -25,7 +26,8 @@ func _ready() -> void:
 	preview = TextureRect.new()
 	preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	preview.custom_minimum_size = Vector2(480, 270)
+	preview.custom_minimum_size = Vector2(240, 135)
+	preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(preview)
 	var row := HBoxContainer.new()
 	box.add_child(row)
@@ -42,7 +44,7 @@ func _ready() -> void:
 	row.add_child(own)
 	note = Label.new()
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	note.custom_minimum_size.x = 480
+	note.custom_minimum_size.x = 200
 	box.add_child(note)
 	_picker = PicturePicker.new()
 	_picker.none = "The usual one"
@@ -55,7 +57,7 @@ func _ready() -> void:
 func open() -> void:
 	note.text = ""
 	send.call({"type": "splash-get"})
-	popup_centered()
+	GameWindow.popup_kept(self, "gm.login_picture", Vector2i(500, 400))
 
 
 func _use(path: String) -> void:

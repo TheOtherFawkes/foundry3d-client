@@ -7,6 +7,7 @@ extends CanvasLayer
 const InputActions := preload("res://input_actions.gd")
 const AssetCache := preload("res://asset_cache.gd")
 const Flat := preload("res://flat_figure.gd")
+const GameWindow := preload("res://game_window.gd")
 const PICTURE := 4096          # longest side a picture is shown with
 
 signal changed                 # the list came
@@ -15,6 +16,7 @@ signal edited(msg: Dictionary) # for dm_handouts.gd: handout-done, handout-saved
 var send := Callable()         # set by main: sends a message to the rules bot
 var is_gm := func(): return false
 var panel: PanelContainer
+var win                        # its size and place (game_window.gd)
 var entries: Array = []        # [{id, name, folder, pages: [{id, name, read}], read, plain}]
 var open_id := ""              # what is being read
 var _new_entries: Array = []
@@ -37,7 +39,6 @@ func _ready() -> void:
 	bg.set_corner_radius_all(4)
 	bg.set_content_margin_all(12)
 	panel.add_theme_stylebox_override("panel", bg)
-	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(panel)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 8)
@@ -61,6 +62,8 @@ func _ready() -> void:
 	box.add_child(row)
 	_list = ItemList.new()
 	_list.custom_minimum_size.x = 230
+	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_list.size_flags_stretch_ratio = 0.3
 	_list.focus_mode = Control.FOCUS_NONE
 	_list.tooltip_text = "Everything the GM has shown you, and whatever else you may read in Foundry's journal."
 	_list.item_selected.connect(func(i): read(str(_list.get_item_metadata(i))))
@@ -88,6 +91,8 @@ func _ready() -> void:
 	_big_picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_big_picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_big.add_child(_big_picture)
+	win = GameWindow.keep(panel, "player.handouts", _title, [_list])
+	panel.resized.connect(_size_pictures)
 	get_viewport().size_changed.connect(_fit)
 	panel.visible = false
 
@@ -173,13 +178,15 @@ func _show() -> void:
 	_fill()
 
 
-# As much of the screen as reading needs, with the game still to be seen around it.
+# Until it is sized by hand: as much of the screen as reading needs, with the game still to be seen around it.
 func _fit() -> void:
 	var room := get_viewport().get_visible_rect().size
-	var size := Vector2(minf(room.x * 0.85, 1000.0 if _list.visible else 760.0), room.y * 0.86).round()
-	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
-	panel.position = ((room - size) / 2.0).round()
-	panel.size = size
+	win.least = Vector2(minf(room.x * 0.85, 1000.0 if _list.visible else 760.0), room.y * 0.86).round()
+	win.fit()
+	_size_pictures()
+
+
+func _size_pictures() -> void:
 	for p in _page.get_children():
 		if p is TextureRect:
 			_size_picture(p)
@@ -281,7 +288,7 @@ func _size_picture(r: TextureRect) -> void:
 	if r.texture == null:
 		return
 	var has := r.texture.get_size()
-	var wide := panel.size.x - 60.0 - (_list.custom_minimum_size.x + 12.0 if _list.visible else 0.0)
+	var wide := panel.size.x - 60.0 - (_list.size.x + 12.0 if _list.visible else 0.0)
 	var k := minf(minf(1.0, wide / has.x), maxf(panel.size.y - 90.0, 100.0) / has.y)
 	r.custom_minimum_size = Vector2(0, has.y * k)
 

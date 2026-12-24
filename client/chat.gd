@@ -28,6 +28,7 @@ var _asked := 0               # ms: when we last sent something, whose error wou
 func _init(l) -> void:
 	log_node = l
 	add_theme_constant_override("separation", 5)
+	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	list = log_node.View.new(log_node)
 	list.custom_minimum_size = Vector2(200, 240)
 	list.size_flags_vertical = Control.SIZE_EXPAND_FILL
