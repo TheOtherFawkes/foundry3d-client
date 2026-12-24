@@ -551,6 +551,11 @@ func _weather_controls(box: VBoxContainer) -> void:
 		s.allow_lesser = n[0] == "dir"
 		s.value_changed.connect(func(_v): _on_weather())
 		weather_ui[n[0]] = s
+	parts["rain_loud"] = _row(more, "Volume (%)")
+	var loud := _spin(parts["rain_loud"], 0.0, 100.0, 5.0, 100.0)
+	loud.tooltip_text = "How loud this rain is, for everyone in this scene. 0 = no sound.\nThe scene's ambience volume (Music window) counts on top."
+	loud.value_changed.connect(func(_v): _on_weather())
+	weather_ui["v"] = loud
 	weather_back = dm._button(box, "Back to the scene's own", func(): _send_weather(null))
 	weather_back.tooltip_text = "Ends the weather that you or a script made: the scene has the weather that is saved with it again."
 	_weather_timer = Timer.new()
@@ -614,12 +619,15 @@ func sync_weather() -> void:
 	weather_ui["k"].select(WEATHERS.find(w["k"]))
 	for k in ["a", "w", "dir"]:
 		weather_ui[k].value = w[k]
+	weather_ui["v"].value = dm.SoundMixer.percent_of(w.get("v", 1.0))
 	_syncing = false
+	(parts["rain_loud"] as Control).visible = w["k"] == "rain"
 	(parts["weather"] as Control).visible = w["k"] != "clear"
 
 
 func _weather_shown() -> Dictionary:
-	return {"k": WEATHERS[maxi(weather_ui["k"].selected, 0)], "a": weather_ui["a"].value, "w": weather_ui["w"].value, "dir": weather_ui["dir"].value}
+	return {"k": WEATHERS[maxi(weather_ui["k"].selected, 0)], "a": weather_ui["a"].value, "w": weather_ui["w"].value, "dir": weather_ui["dir"].value,
+		"v": dm.SoundMixer._loudness(weather_ui["v"].value)}
 
 
 func _on_weather() -> void:
@@ -627,8 +635,11 @@ func _on_weather() -> void:
 		return
 	var w := _weather_shown()
 	(parts["weather"] as Control).visible = w["k"] != "clear"
+	(parts["rain_loud"] as Control).visible = w["k"] == "rain"
 	if dm.edit_mode:
 		view.set_weather(w, 1.0)
+		if w["k"] == "rain":
+			dm.mixer.scene_level("weather", w["v"])
 		return
 	view.set_weather_over(w, WEATHER_FADE)
 	weather_back.visible = true

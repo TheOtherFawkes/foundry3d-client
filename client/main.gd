@@ -203,7 +203,7 @@ const BODY_AIM := 0.45             # and how straight at it, beside something el
 const MAKING_ONLY := ["system", "making", "joined", "char-options", "char-owned", "char-rolled", "error", "load-scene", "asset-ready"]
 const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather", "travel", "ping", "area",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
-	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level"]
+	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level", "scene-level"]
 var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
 var load_step := ""
 var load_id := 0                   # every load, and every new try, gets a new number: older ones stop
@@ -317,6 +317,9 @@ func _ready() -> void:
 	graves.view = view
 	view.add_child(graves)
 	view.fx.sounds = sounds
+	view.vol_changed.connect(func():
+		if settings != null:
+			settings.set_scene(view.vol))
 	view.fx.find_character = _find_character
 	view.fx.own = token
 	view.fx.own_bodies = [my_body, my_shadow]
@@ -381,6 +384,7 @@ func _ready() -> void:
 	trade_window = TradeWindow.new()
 	trade_window.send = _send
 	add_child(trade_window)
+	dm.trade_window = trade_window
 	death = DeathScene.new()
 	death.main = self
 	add_child(death)
@@ -1106,6 +1110,7 @@ func _back_in(msg: Dictionary) -> void:
 	_start_over()
 	roll_prompt.forget(true)
 	if is_dm:
+		trade_window.close()
 		if possessing:
 			_end_possession("")
 			dm.show_note("The connection was lost: you are back in the GM view.")
@@ -1453,7 +1458,7 @@ func _send(data: Dictionary) -> void:
 		return  # nobody hears us
 	if str(data.get("type", "")) in ["door-use", "move", "use", "loot-take"]:
 		data["scene"] = _scene_here()
-	if joined and _playing() and str(data.get("type", "")) in FOR_BODY:
+	if joined and _playing() and str(data.get("type", "")) in FOR_BODY and not (str(data["type"]) in ["trade-offer", "trade-agree"] and trade_window.trade.has("as")):
 		data["as"] = possess_id if possessing else ""
 	data["to"] = "bot"
 	data["from"] = link.user_id
@@ -1614,11 +1619,15 @@ func _on_module_message(msg: Dictionary) -> void:
 				if str(msg.get("type", "")) == "body-closed":
 					roll_label.text = str(msg.get("text", ""))
 		"trade", "trade-asked", "trade-closed":
-			if joined and _playing():
+			# (a GM also answers for characters nobody plays)
+			if joined:
 				if msg["type"] != "trade-asked":
 					trade_window.on_message(msg)
 				if str(msg.get("text", "")) != "":
-					roll_label.text = str(msg["text"])
+					if _playing():
+						roll_label.text = str(msg["text"])
+					else:
+						dm._gm_status(str(msg["text"]))
 		"positions":
 			if joined:
 				if load_state != "":
@@ -1864,9 +1873,17 @@ func _on_module_message(msg: Dictionary) -> void:
 			if joined and not (is_dm and not possessing) and i >= 0 and i < view.sounds.size() and view.sounds[i]["s"] == str(msg.get("s", "")):
 				view.sounds[i]["v"] = maxf(0.0, float(msg.get("v", 0.0)))
 				view.fx.dirty = true
+		"scene-level":
+			# The GM drags how loud this scene is, or its rain; the scene itself is saved a moment later.
+			if joined and not (is_dm and not possessing) and (msg.get("v") is float or msg.get("v") is int):
+				var kind := str(msg.get("kind", ""))
+				if kind != "weather":
+					view.set_vol(kind, float(msg["v"]))
+				elif not view.weather.is_empty():
+					view.weather["v"] = maxf(0.0, float(msg["v"]))
 		"trigger-sound":
 			if joined:
-				sounds.play(str(msg.get("sound", "")))
+				sounds.play(str(msg.get("sound", "")), maxf(0.0, float(msg.get("v", 1.0))))
 		"trigger-effect":
 			if joined:
 				_trigger_effect(msg)
@@ -1977,6 +1994,8 @@ func _on_module_message(msg: Dictionary) -> void:
 				models.on_error()
 				if is_dm and look_editor.is_open():
 					look_editor.set_status(text)
+			if joined and not _playing():
+				trade_window.on_error(text)
 			if joined and _playing():
 				roll_label.text = text
 				sheet.set_status(text)
@@ -2309,7 +2328,7 @@ func _process(delta: float) -> void:
 	var both: bool = loot_window.is_open() and trade_window.is_open()
 	loot_window.win.middle.x = 0.01 if both else 0.5
 	trade_window.win.middle.x = 0.99 if both else 0.5
-	if trade_window.is_open() and (not joined or not _playing() or load_state != "" or death.active()):
+	if trade_window.is_open() and (not joined or not (_playing() or trade_window.trade.has("as")) or load_state != "" or death.active()):
 		trade_window.close()
 	if say_timer > 0.0:
 		say_timer -= delta
@@ -3872,7 +3891,7 @@ func _use_nearby() -> void:
 		trade_window.ask(target_of(_trade_near()))
 
 
-# The player's character within reach that we look at, to trade with, as a target key, or "".
+# The player's character within reach that we look at, played or not, to trade with, as a target key, or "".
 func _trade_near() -> String:
 	if death.active():
 		return ""
@@ -3880,7 +3899,7 @@ func _trade_near() -> String:
 	var best_off := BODY_AIM
 	for id in others:
 		var o: Dictionary = others[id]
-		if str(o.get("down", "")) != "" or bool(o.get("away", false)) or (possessing and id == possess_owner):
+		if str(o.get("down", "")) != "" or (possessing and id == possess_owner):
 			continue
 		var to: Vector3 = (o["node"] as Node3D).position - token.position
 		var off := absf(angle_difference(token.rotation.y, atan2(-to.x, -to.z)))

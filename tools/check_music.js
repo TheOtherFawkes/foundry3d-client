@@ -184,6 +184,72 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check((await rect("m.panels.float_frames['dm.music']['frame']"))[2] >= 640 && (await gm.see("m.panels.float_frames.has('dm.music')")), "the Music window opens by itself, as a wide window");
   await until(async () => (await placed())[0] === true && (await rain()), "the player hears the fire in the scene and the rain");
 
+  // ---------- The volumes of what isn't in a playlist, measured where it leaves the player's game ----------
+  const peak = async (b, g = mike) => {
+    let top = -200;
+    await wait(400); // what was playing before is out of the way
+    for (let i = 0; i < 25; i++) { top = Math.max(top, await g.see(`AudioServer.get_bus_peak_volume_left_db(AudioServer.get_bus_index("${b}"), 0)`)); await wait(80); }
+    return top;
+  };
+  const softer = (what, was, now, least) => check(now < was - least, `${what}: ${was.toFixed(1)} dB, then ${now.toFixed(1)} dB`);
+  const soundTo = async (v) => { await gm.ask({ do: `m.dm.view.sounds[0]['v'] = ${v}` }); await gm.ask({ do: "m.dm.mixer.sound_level(0)" }); await until(async () => near(await mike.see("m.view.sounds[0]['v']"), v, 0.001), "(the fire is at " + v + ")", 5); };
+  await gm.ask({ do: "m.dm._on_show_to_players()" }); // from the bot's own file from now on
+  await until(() => relay.some((r) => r.d.type === "load-scene" && String(r.d.path).startsWith("worlds/")), "(the scene is shown)", 8);
+  await until(() => mike.see("m.load_state == '' and m.view.sounds.size() == 1"), "(and loaded)", 15);
+  const dry = () => mike.ask({ do: "m.view.set_weather_over({'k': 'clear'})" }); // here only, to measure the fire alone
+  await mike.ask({ do: "m.token.position = Vector3(3, 0, 1.6)" });
+  await soundTo(1);
+  await dry();
+  const fire = await peak("Ambient");
+  await soundTo(0.1);
+  await dry();
+  softer("a fire right beside the player, its volume from 1 to 0.1", fire, await peak("Ambient"), 14);
+  await soundTo(0);
+  await mike.ask({ do: "m.view.set_weather_over({'k': 'rain', 'a': 100})" });
+  const rains = await peak("Ambient");
+  await mike.ask({ do: "m.view.set_weather_over(null)" });
+  await gm.ask({ do: "m.dm._set_edit_mode(true); m.dm.builder.weather_ui['a'].value = 100" });
+  await until(() => mike.see("m.view.weather['a'] == 100"), "(the scene has real rain)", 8);
+  await gm.ask({ do: "m.dm.builder.weather_ui['v'].value = 20" });
+  await until(async () => near(await mike.see("m.view.weather['v']"), 0.2 ** 1.5, 0.001), "the rain's own volume (World) reaches the player", 1);
+  softer("the rain, its volume from 100 to 20 %", rains, await peak("Ambient"), 14);
+  await gm.ask({ do: "m.dm.builder.weather_ui['v'].value = 0" });
+  await wait(600);
+  check((await peak("Ambient")) < -70, "... at 0 it is silent");
+  // The volumes of the scene, for all kinds, with the real sliders.
+  const inScene = (k) => `${M}_scene_sliders["${k}"]`;
+  await soundTo(1);
+  await mike.ask({ do: "m.token.position = Vector3(3, 0, 1.6)" });
+  const all = await peak("Ambient");
+  let at = Date.now();
+  await drag(inScene("ambience"), 0.9, 0.2);
+  await until(() => mike.see("m.view.vol.get('ambience', 1.0) < 0.2"), "the scene's ambience volume reaches the player", 1);
+  console.log(`         after ${Date.now() - at} ms`);
+  softer("fire and rain with the scene's ambience turned down", all, await peak("Ambient"), 12);
+  await gm.shot("music-scene-volumes");
+  await gm.ask({ do: inScene("effects") + ".value = 50" });
+  await until(async () => near(await mike.see("AudioServer.get_bus_volume_db(AudioServer.get_bus_index('Effects'))"), 20 * Math.log10(0.5 ** 1.5), 0.3), "... its effects volume too", 2);
+  await gm.ask({ do: inScene("music") + ".value = 50" });
+  await until(async () => near(await mike.see("AudioServer.get_bus_volume_db(AudioServer.get_bus_index('Music'))"), 20 * Math.log10(0.5 ** 1.5), 0.3), "... and its music volume", 2);
+  const amb = await mike.see("m.view.vol['ambience']");
+  await wait(3000); // it is saved
+  const late = await enter("p2", bot);
+  await until(() => late.see("m.joined and m.load_state == ''"), "a player who joins late", 30);
+  check(near(await late.see("m.view.vol.get('ambience', 1.0)"), amb, 0.001) && near(await late.see("AudioServer.get_bus_volume_db(AudioServer.get_bus_index('Ambient'))"), 20 * Math.log10(amb), 0.3) && near(await late.see("m.view.weather['v']"), 0, 0.001), "... has the scene's volumes and the rain's");
+  late.quit();
+  delete games.p2;
+  game.users.get("p2").active = false;
+  // An undo right after a change, before it is saved.
+  await gm.ask({ do: inScene("ambience") + ".value = 90" });
+  await until(() => mike.see("m.view.vol.get('ambience', 1.0) > 0.8"), "turned up again", 2);
+  await gm.ask({ do: "m.dm.undo_step(false)" });
+  const undone = await gm.see("m.view.vol.get('ambience', 1.0)");
+  await until(async () => near(await mike.see("m.view.vol.get('ambience', 1.0)"), undone, 0.001) && !near(undone, 0.9 ** 1.5), "... and undone at once: the player hears it too (" + undone + ")", 2);
+  await gm.ask({ do: "for k in ['music', 'ambience', 'effects']: " + M + "_scene_sliders[k].value = 100" });
+  await gm.ask({ do: "m.dm.builder.weather_ui['v'].value = 100; m.dm.builder.weather_ui['a'].value = 1" });
+  await until(() => mike.see("m.view.vol.is_empty() and m.view.weather['v'] == 1 and m.view.weather['a'] == 1"), "at 100 % everything is as it was", 8);
+  await soundTo(0.8);
+
   // ---------- The GM's way: playlists from sounds that are there, the scene's music and ambience, players arrive ----------
   slow = 300; // a Foundry server somewhere else
   await newList("music", "Tavern");
