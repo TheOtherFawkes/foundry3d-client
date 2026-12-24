@@ -234,6 +234,7 @@ async function install() {
   // The rules of the world's game system: systems/<system id>/ (systems.js).
   gameSystem = await Systems.start(tab, s.systemId, config.lightRules ? { rules: { light: config.lightRules } } : {});
   await tab.evaluate(F.installRolls);
+  await tab.evaluate(F.installAreas, Systems.METRES);
   await tab.evaluate(F.installCards);
   await tab.evaluate(Journal.install);
   await tab.evaluate(Trade.install);
@@ -536,7 +537,7 @@ function hush(on) {
 // another scene leaves it out (client/main.gd SCENE_ONLY).
 const SCENE_EVENTS = new Set(["path", "enemy-path", "teleport", "attack-result", "hp-changed", "waiting", "door-state", "door-states",
   "sticker-state", "sticker-states", "weather", "use-spots", "loot", "world-props", "world-prop", "prop-move", "prop-moves",
-  "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level"]);
+  "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level", "scene-level"]);
 
 // Send a message to the clients through Foundry. `to` is a user id, or "all".
 // Foundry is asked to hand it only to whoever it is for; clients leave alone what isn't for them.
@@ -926,6 +927,20 @@ async function storeScene(sc) {
   }
 }
 
+// A file of an older version, or written by hand, isn't quite the scene as we have it. Stored
+// the way it is now, the GM's first change reaches players without them loading it anew.
+async function storeExact(sc) {
+  if (sc.version !== -1) return;
+  const mine = (sc.version = Date.now());
+  sc.dirty = true;
+  await flushScene(sc.name).catch((e) => {
+    if (sc.version !== mine) return; // changed meanwhile: that still has to be stored
+    sc.version = -1;
+    sc.dirty = false;
+    console.warn(`Could not store '${sc.name}' in today's form: ${e.message}`);
+  });
+}
+
 // Waits until everything changed in this scene is stored.
 async function flushScene(name) {
   const sc = states.get(name);
@@ -935,12 +950,16 @@ async function flushScene(name) {
   }
 }
 
+// Scenes imported anew (runImports) -> the GMs whose copy may still be the old one, until they open it again.
+const outdated = new Map();
+
 // A change from the GM's client: a patch on what it sent last, or the whole scene.
 async function liveUpdate(from, name, id, data) {
   const answer = (more) => send({ to: from, type: "scene-live", uploadId: id, ...more });
   try {
     const fileName = sceneFileName(name);
     const sc = await stateOf(fileName);
+    if (outdated.get(fileName)?.has(from)) return answer({ replaced: true });
     if (data.patch && (!sc.raw || sc.rawId !== String(data.base))) return answer({ resend: true });
     const raw = data.patch
       ? { scene: applyPatch(sc.raw.scene, data.patch.scene), logic: data.patch.logic || sc.raw.logic }
@@ -1036,10 +1055,10 @@ function stickerStatesMessage(to, sc) {
 }
 
 // The weather in a scene now (client scene_weather.gd). null in the message = the scene's own.
-const CLEAR = { k: "clear", a: 100, w: 1, dir: 90 };
+const CLEAR = { k: "clear", a: 100, w: 1, dir: 90, v: 1 };
 function cleanWeather(w) {
   const n = (v, d) => (Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 : d);
-  return { k: ["rain", "snow"].includes(w.k) ? w.k : "clear", a: Math.max(0, n(w.a, CLEAR.a)), w: Math.max(0, n(w.w, CLEAR.w)), dir: n(w.dir, CLEAR.dir) };
+  return { k: ["rain", "snow"].includes(w.k) ? w.k : "clear", a: Math.max(0, n(w.a, CLEAR.a)), w: Math.max(0, n(w.w, CLEAR.w)), dir: n(w.dir, CLEAR.dir), v: Math.max(0, n(w.v, CLEAR.v)) };
 }
 const ownWeather = (sc) => ({ ...CLEAR, ...(sc.scene?.weather || {}) });
 const weatherMessage = (to, sc, fade = 0) => ({ to, type: "weather", scene: sc.name, weather: sc.weather, fade });
@@ -1452,6 +1471,10 @@ function cleanScene(scene) {
   if (windows.length) out.windows = windows;
   if (spawn) out.spawn = spawn;
   if (propLights.length) out.propLights = propLights;
+  // How loud music, ambience and effects are in it (client scene_view.gd clean_vol); missing = 1.
+  const vol = {};
+  for (const k of ["music", "ambience", "effects"]) if (num(scene.vol?.[k]) && scene.vol[k] !== 1) vol[k] = Math.min(1, Math.max(0, Math.round(scene.vol[k] * 1e4) / 1e4));
+  if (Object.keys(vol).length) out.vol = vol;
   if (Array.isArray(scene.mix)) out.mix = cleanMix(scene.mix); // its music and ambience (music.js); [] = silence
   if (scene.combat && typeof scene.combat === "object") out.combat = cleanCombat(scene.combat); // its own combat music
   if (grounds.length) out.grounds = grounds;
@@ -2045,6 +2068,7 @@ async function leaveScene(key, reason, body = true) {
   const theirs = turnIn(s.scene)?.player?.userId === key;
   sessions.delete(key);
   for (const f of flows.list()) if ([f.refs.attacker, f.refs.target].some((r) => r?.userId === key)) flows.cancel(f.id);
+  for (const f of flows.list()) for (const r of f.refs.targets || []) if (r.userId === key) r.gone = true; // (what follows leaves them out)
   pendingMoves.delete(key);
   teleportedAt.delete(key);
   stateNow(s.scene).zones.delete(playerKey(key));
@@ -2237,20 +2261,23 @@ function tradeSide(user) {
   const key = s.enemy ? "" : s.ownerId || user;
   return { user, key, ref: actorRef(s), name: s.character.name, tag: key || s.tokenId, tokenId: s.enemy ? s.tokenId : "", scene: s.scene };
 }
-// The character somebody points at, { userId } or { id }, with whoever plays it.
+// The character somebody points at, { userId } or { id }, with whoever plays it. Nobody: a GM answers for it.
 function tradeWith(from, who) {
   const at = [...possessed].find(([, p]) => (who?.userId ? p.ownerId === String(who.userId) : p.enemy && p.tokenId === String(who?.id || "")));
   if (at) return tradeSide(at[0]);
   const key = String(who?.userId || ""), s = sessions.get(key);
   if (!s) return null;
   if (isHere(key) && !possessed.has(key)) return tradeSide(key);
-  if (!playersOf(key).includes(from)) throw new Error(`Nobody is playing ${s.character.name} right now.`);
-  return { user: "", key, ref: actorRef(s), name: s.character.name, tag: key, tokenId: "", scene: s.scene };
+  const own = playersOf(key).includes(from) || dms.has(from);
+  if (!own && !dms.size) throw new Error(`Nobody is playing ${s.character.name} right now, and there is no GM here to answer for them.`);
+  return { user: "", gm: !own, key, ref: actorRef(s), name: s.character.name, tag: key, tokenId: "", scene: s.scene };
 }
 const trades = Trade.trades({
-  send, foundry, max: MAX_MESSAGE, side: tradeSide, find: tradeWith,
+  send, foundry, max: MAX_MESSAGE, side: tradeSide, find: tradeWith, gms: () => [...dms.keys()],
+  // Still there, and nobody plays it.
+  idle: (s) => sessions.get(s.key)?.scene === s.scene && !(isHere(s.key) && !possessed.has(s.key)) && ![...possessed.values()].some((p) => p.ownerId === s.key),
   // In a fight, on the turn of one of the two.
-  mayTrade: (a, b) => mayAct(a.user) || (b.user !== "" && mayAct(b.user)),
+  mayTrade: (a, b) => mayAct(a.user) || (b.user !== "" && !b.gm && mayAct(b.user)) || (b.gm && turnIn(b.scene)?.player?.userId === b.key),
   // While the other one's messages wait (using up what is just being handed over), and like the bodies one at a time.
   alone(user, work) {
     const before = user ? queues.get(user) || Promise.resolve() : Promise.resolve();
@@ -2766,6 +2793,7 @@ async function handle(from, msg) {
           tellMaking(from);
           flows.forget(from);
           flows.refresh();
+          trades.gmHere(from);
           await sendEyes(from).catch((e) => console.warn("Could not read the eye heights: " + e.message));
           break;
         }
@@ -2856,6 +2884,7 @@ async function handle(from, msg) {
         requireDm(from);
         const fileName = sceneFileName(msg.name);
         // Under a new name (New, Save as) or in place of a saved scene.
+        outdated.get(fileName)?.delete(from);
         const sc = states.get(fileName) || newState(fileName);
         const errors = changeScene(sc, { scene: msg.scene, logic: msg.logic }) || [];
         states.set(fileName, sc);
@@ -2921,6 +2950,7 @@ async function handle(from, msg) {
         fillState(sc, file, logic);
         if (states.has(fileName) && states.get(fileName) !== sc) stopMovers(states.get(fileName));
         states.set(fileName, sc);
+        await storeExact(sc);
         const left = new Set([shownName(), ...[...sessions.values()].map((s) => s.scene)]);
         if (resumed) holdTurn(resumed); // until resumeFight
         if (sceneChanged) sceneMovingUntil = Date.now() + 20000;
@@ -3020,6 +3050,13 @@ async function handle(from, msg) {
         requireDm(from);
         const scene = String(msg.scene || "");
         if (Number.isInteger(msg.i) && Number.isFinite(msg.v)) send({ to: "all", type: "sound-level", scene, i: msg.i, s: String(msg.s || ""), v: Math.max(0, msg.v) });
+        break;
+      }
+      case "scene-level": {
+        // The same for how loud music, ambience or effects are in that scene, or its rain ("weather").
+        requireDm(from);
+        if (["music", "ambience", "effects", "weather"].includes(msg.kind) && Number.isFinite(msg.v))
+          send({ to: "all", type: "scene-level", scene: String(msg.scene || ""), kind: msg.kind, v: Math.max(0, msg.v) });
         break;
       }
       case "weather-set": {
@@ -3129,6 +3166,7 @@ async function handle(from, msg) {
         requireDm(from);
         const fileName = sceneFileName(msg.name);
         await flushScene(fileName);
+        outdated.get(fileName)?.delete(from);
         const scene = cleanScene(await foundry(F.loadScene, { fileName }));
         const logic = T.cleanLogic(await foundry(F.loadLogic, { fileName })).logic;
         send({ to: from, type: "scene", name: fileName, scene, logic });
@@ -3203,6 +3241,11 @@ async function handle(from, msg) {
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
         if (!mayAct(from)) throw new Error("Wait for your turn.");
+        if (msg.area) {
+          const t = turnOf(from);
+          await startArea({ scene: s.scene, by: from, kind: "attack", itemId: String(msg.itemId || ""), msg, attacker: refOf(from, s), turnPlayer: t ? t.player || t.enemy : null });
+          break;
+        }
         if (s.enemy && msg.targetUserId) {
           // A possessed enemy attacks a player the enemy way.
           const notes = [];
@@ -3239,6 +3282,10 @@ async function handle(from, msg) {
         const itemId = rest.join(":");
         const turn = turnIn(scene);
         const mine = turn && (attacker.userId ? turn.player?.userId === attacker.userId && turn.player : turn.enemy?.id === attacker.tokenId && turn.enemy);
+        if (msg.area && ["attack", "use"].includes(kind)) {
+          await startArea({ scene, by: from, kind, itemId, msg, attacker, turnPlayer: kind === "attack" && mine && !mine.attacked ? mine : null });
+          break;
+        }
         const targets = await targetRefs(scene, msg.targets);
         if (kind === "test") {
           await withDice(F.rollAbility, { ...attacker, ability: itemId, light: null });
@@ -3255,6 +3302,15 @@ async function handle(from, msg) {
           }
           if (notes.length) throw new Error(notes.join(" "));
         } else throw new Error("Unknown ability.");
+        break;
+      }
+      case "area-set": {
+        // The GM gives something a character or creature can do its area for good, or takes it away.
+        requireDm(from);
+        const ref = await targetRef(sceneOf(msg), { targetUserId: msg.by?.userId, targetId: msg.by?.id });
+        await foundry(F.setArea, { ...ref, ability: String(msg.ability || ""), area: areaOf(msg.area) || { none: true } });
+        send({ to: from, type: "abilities", userId: ref.userId || "", id: ref.enemy ? ref.tokenId : "", list: await foundry(F.abilities, ref) });
+        if (ref.userId) await sendSheets(ref.userId);
         break;
       }
       case "prompt-answer": {
@@ -3412,6 +3468,11 @@ async function handle(from, msg) {
         if (!mayAct(from)) throw new Error("Wait for your turn.");
         const a = msg.action && typeof msg.action === "object" ? msg.action : {};
         if (["power", "feat", "use"].includes(String(a.kind)) && gameSystem.can.includes("use")) {
+          if (msg.area) {
+            await startArea({ scene: s.scene, by: from, kind: "use", itemId: String(a.itemId || ""), msg, attacker: refOf(from, s) });
+            send({ to: from, type: "sheet-result", text: "" });
+            break;
+          }
           // A scroll, a feat or an item, on whoever they picked (or nobody).
           await flows.begin({
             kind: "use", args: { itemId: String(a.itemId || ""), sight: sights(msg), place: usePlace(s.scene, msg) }, scene: s.scene, by: from,
@@ -5161,8 +5222,55 @@ async function startAttack({ scene, by, attacker, target, itemId, light, face, t
   if (turnPlayer) broadcastTurn(scene);
 }
 
+// ---- Areas (client/area.gd draws and aims them) ----
+
+// An area as a client sends it, or null: its shape in squares, and what is known of the spot it was aimed at.
+function areaOf(raw) {
+  const n = (v, or) => (Number.isFinite(v) ? v : or);
+  const shape = ["circle", "cone", "line"].find((k) => k === raw?.shape);
+  if (!shape || !(n(raw.size, 0) > 0)) return null;
+  return { shape, size: raw.size, self: !!raw.self, walls: raw.walls !== false,
+    ...(shape === "cone" ? { angle: Math.max(1, Math.min(360, n(raw.angle, 53))) } : {}), ...(shape === "line" ? { width: Math.max(0, n(raw.width, 1)) } : {}) };
+}
+
+// Somebody attacks, or uses something, on an area. Who is in it is worked out by the client that saw the scene
+// (msg.targets), as are the walls. The rules make one flow of it, and one for each in it after that.
+async function startArea({ scene, by, kind, attacker, itemId, msg, turnPlayer = null }) {
+  const area = areaOf(msg.area);
+  if (!area) throw new Error("That area has no size.");
+  if (!gameSystem.can.includes("area")) throw new Error("The rules for this game system know no areas.");
+  if (turnPlayer?.attacked) throw new Error(attacker.name + " already attacked this turn.");
+  if (turnPlayer) turnPlayer.attacked = true; // set first, so a second click can't slip in
+  try {
+    const raws = Array.isArray(msg.light) ? msg.light : [];
+    const targets = [], lights = [];
+    for (const [i, o] of (Array.isArray(msg.targets) ? msg.targets : []).entries()) {
+      const ref = await targetRef(scene, { targetUserId: o?.userId, targetId: o?.id }).catch(() => null);
+      if (!ref || targets.some((t) => t.key === ref.key)) continue; // gone a moment ago
+      targets.push(ref);
+      lights.push(raws[i] || {});
+    }
+    const visionOf = async (ref) => (ref.userId ? sessions.get(ref.userId)?.vision
+      : foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: ref.tokenId }).catch(() => null));
+    const mine = await visionOf(attacker);
+    const infos = [];
+    for (const [i, t] of targets.entries()) infos.push(lightInfo(lights[i], mine, await visionOf(t), stateNow(scene).lighting));
+    await flows.begin({
+      kind, args: { itemId, area: { ...area, ...sightOf(msg.area) }, sight: lights.map(sightOf), place: usePlace(scene, { ...msg, light: lights }) },
+      refs: { attacker, targets }, scene, by, areaLights: infos, extra: { turnPlayer, turnId: turnIn(scene)?.turnId || null },
+      // Everybody sees where it went, once the rules have let it happen.
+      begun: () => send({ to: "all", type: "area", scene, by: { userId: attacker.userId || "", id: attacker.enemy ? attacker.tokenId : "" }, area,
+        at: [0, 1, 2].map((i) => Number(msg.area.at?.[i]) || 0), way: Number(msg.area.way) || 0, attack: kind === "attack" }),
+    });
+  } catch (e) {
+    if (turnPlayer) turnPlayer.attacked = false;
+    throw e;
+  }
+  if (turnPlayer) broadcastTurn(scene);
+}
+
 // A hidden attack: everyone sees the blow and what it did, not what was rolled for it.
-const whatIsSeen = ({ weapon, ranged, hit, damage, hp, maxHp, dead }) => ({ hidden: true, weapon, ranged, hit, damage, hp, maxHp, dead });
+const whatIsSeen = ({ weapon, ranged, area, hit, damage, hp, maxHp, dead }) => ({ hidden: true, weapon, ranged, area, hit, damage, hp, maxHp, dead });
 
 // After every step: sheets change (Omens, ammo, HP), and an attack may be decided.
 async function onFlowStep(flow, r) {
@@ -5734,7 +5842,9 @@ function useSpotsMessage(to, sc) {
 async function loadShownLogic() {
   if (!currentScene) return;
   try {
-    runStarts(await stateOf(currentScene.name));
+    const sc = await stateOf(currentScene.name);
+    await storeExact(sc);
+    runStarts(sc);
   } catch (e) {
     console.warn("Could not load the shown scene's doors and triggers: " + e.message);
   }
@@ -5900,7 +6010,7 @@ async function runAction(a, ctx) {
       break;
     case "sound": {
       const at = whereNow(ctx);
-      send({ to: "all", type: "trigger-sound", scene: sc.name, sound: a.sound, x: at.x, z: at.z });
+      send({ to: "all", type: "trigger-sound", scene: sc.name, sound: a.sound, ...(a.v === undefined ? {} : { v: a.v }), x: at.x, z: at.z });
       break;
     }
     case "music":
@@ -6307,9 +6417,21 @@ async function runImports() {
         const json = JSON.stringify(cleanScene(raw.scene && typeof raw.scene === "object" ? raw.scene : raw));
         if (json.length > MAX_SCENE_BYTES) throw new Error("too big");
         const { logic, errors } = T.cleanLogic(raw.logic, knownKinds());
-        await foundry(F.saveScene, { fileName, json });
-        await foundry(F.saveLogic, { fileName, logic });
-        if (!isLive(fileName)) states.delete(fileName); // read anew when it is needed
+        await stateLoads.get(fileName)?.catch(() => {});
+        const sc = states.get(fileName);
+        outdated.set(fileName, new Set(dms.keys()));
+        if (sc) {
+          // Known here: whoever is in it gets the change like one that the GM makes.
+          const scene = JSON.parse(json);
+          changeScene(sc, { scene, logic: raw.logic });
+          sc.raw = null; // a GM's next change can't build on what they sent before
+          sc.dirty = sc.logicDirty = true;
+          await flushScene(fileName);
+        } else {
+          await foundry(F.saveScene, { fileName, json });
+          await foundry(F.saveLogic, { fileName, logic });
+        }
+        for (const gm of dms.keys()) send({ to: gm, type: "scene-replaced", name: fileName });
         console.log("Import: saved scene " + fileName + (errors.length ? " (" + errors.join("; ") + ")" : ""));
       }
       move(f, "done");

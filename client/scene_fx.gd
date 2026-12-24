@@ -361,8 +361,11 @@ func _set_muffled(e: Dictionary, on: bool) -> void:
 	e["muffled"] = on
 	var p: AudioStreamPlayer3D = e["node"]
 	p.attenuation_filter_cutoff_hz = 900.0 if on else 20500.0
-	p.volume_db = linear_to_db(maxf(0.0001, float(e["v"]))) - (9.0 if on else 0.0)
-	p.max_db = maxf(3.0, p.volume_db)  # volumes above 1 are louder close by too
+	var db := linear_to_db(maxf(0.0001, float(e["v"])))
+	p.volume_db = db - (9.0 if on else 0.0)
+	# Close by Godot makes a sound louder, up to this. It goes with the volume, or a sound turned
+	# down would stay as loud as ever for whoever stands near it.
+	p.max_db = minf(db + 3.0, maxf(3.0, db))
 
 
 # old: marks from before, the next one last.

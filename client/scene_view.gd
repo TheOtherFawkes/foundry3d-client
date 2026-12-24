@@ -115,6 +115,13 @@ var sticker_fx                 # stickers.gd: cuts and draws them
 var fog := {}                  # the scene's fog (scene_fog.gd DEFAULTS); {} = never set
 var weather := {}              # the scene's own weather (scene_weather.gd DEFAULTS); {} = never set
 var weather_over = null        # what a script or the GM made of it during play, null = nothing
+signal vol_changed
+# How loud music, ambience (rain and placed sounds too) and effects are in this scene, 0 to 1, on
+# top of all other volumes (settings.gd): {"music", "ambience", "effects"}, missing = 1.
+var vol := {}:
+	set(v):
+		vol = v
+		vol_changed.emit()
 var mix = null                 # the scene's own music and ambience: [{id, s, n, l, v, loop} or {p, n, l} for a whole playlist] (sound_mixer.gd), null = none
 var combat = null              # the scene's own combat music: {mode, list: [{id, s, n, v}]} (sound_mixer.gd), null = the world's
 var fx                         # scene_fx.gd: draws lights and plays sounds
@@ -253,6 +260,7 @@ func clear() -> void:
 	lighting = {"on": 0, "amb": "dark"}
 	lights = []
 	sounds = []
+	vol = {}
 	mix = null
 	combat = null
 	if fx != null:
@@ -484,6 +492,8 @@ func to_data() -> Dictionary:
 		out["fog"] = fog.duplicate()
 	if not weather.is_empty():
 		out["weather"] = weather.duplicate()
+	if not vol.is_empty():
+		out["vol"] = vol.duplicate()
 	if mix != null:
 		out["mix"] = mix.duplicate(true)
 	if combat != null:
@@ -521,6 +531,7 @@ static func _style(v) -> String:
 # Replaces the scene with `data`, skipping anything malformed.
 func load_data(data: Dictionary) -> bool:
 	clear()
+	vol = clean_vol(data.get("vol"))  # music plays on while it loads
 	_load_mask(data)
 	data = Ground.modern(data)
 	prop_ids = []
@@ -804,7 +815,22 @@ func _load_lights(data: Dictionary) -> void:
 		fx.moved = true
 
 
+# How loud one kind is here (the Music window).
+func set_vol(kind: String, v: float) -> void:
+	vol = clean_vol(vol.merged({kind: v}, true))
+
+
+static func clean_vol(d) -> Dictionary:
+	var out := {}
+	for k in ["music", "ambience", "effects"]:
+		var v = d.get(k) if d is Dictionary else null
+		if (v is int or v is float) and is_finite(float(v)) and float(v) != 1.0:
+			out[k] = snappedf(clampf(float(v), 0.0, 1.0), 0.0001)
+	return out
+
+
 func _load_mix(data: Dictionary) -> void:
+	vol = clean_vol(data.get("vol"))
 	mix = null
 	combat = clean_combat(data["combat"]) if data.get("combat") is Dictionary else null
 	if data.get("mix") is Array:
@@ -1006,7 +1032,7 @@ func _apply_data(old: Dictionary, data: Dictionary, undo: bool) -> void:
 	if ["lights", "sounds", "propLights"].any(func(k): return old.get(k) != data.get(k)):
 		prop_lights = AR.lights_from_data(data.get("propLights"))
 		_load_lights(data)
-	if old.get("mix") != data.get("mix") or old.get("combat") != data.get("combat"):
+	if ["mix", "combat", "vol"].any(func(k): return old.get(k) != data.get(k)):
 		_load_mix(data)
 	if old.get("fog") != data.get("fog"):
 		set_fog(data.get("fog"))
@@ -4902,6 +4928,18 @@ func ceiling_over(p: Vector2, y: float) -> Array:
 
 
 # True when a dripstone that is thick enough where the line passes it stands between a and b.
+# How wide a stone is to each side at this height, 0 where it doesn't block sight (as below, upright).
+func stone_half(o: Dictionary, y: float) -> float:
+	var q := (o["node"] as Node3D).transform.affine_inverse() * Vector3(o["x"], y, o["z"])
+	var info := Bumpy.stone(o["kind"], int(o["seed"]))
+	var t := absf(q.y) / float(info["tall"])
+	if t > 1.0 or (q.y > 0.0) == (Props.mount(o["kind"]) == "top"):
+		return 0.0
+	var r: PackedFloat32Array = info["r"]
+	var wide := r[int(t * (r.size() - 1))] * float(o["size"])
+	return wide if wide >= STONE_SIGHT else 0.0
+
+
 func _stone_between(a: Vector3, b: Vector3) -> bool:
 	var a2 := Vector2(a.x, a.z)
 	var b2 := Vector2(b.x, b.z)

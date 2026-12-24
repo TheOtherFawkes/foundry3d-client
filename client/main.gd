@@ -32,6 +32,7 @@ const LootWindow := preload("res://loot_window.gd")
 const TradeWindow := preload("res://trade_window.gd")
 const Reach := preload("res://reach.gd")
 const Pointer := preload("res://pointer.gd")
+const AreaAim := preload("res://area.gd")
 const RollPrompt := preload("res://roll_prompt.gd")
 const RollLog := preload("res://roll_log.gd")
 const Handouts := preload("res://handouts.gd")
@@ -200,9 +201,9 @@ const BODY_REACH := 1.6            # how near to a body to search it
 const BODY_AIM := 0.45             # and how straight at it, beside something else to use
 # What counts on the creation screen; the rest comes when we enter the world.
 const MAKING_ONLY := ["system", "making", "joined", "char-options", "char-owned", "char-rolled", "error", "load-scene", "asset-ready"]
-const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather", "travel", "ping",
+const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather", "travel", "ping", "area",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
-	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level"]
+	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level", "scene-level"]
 var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
 var load_step := ""
 var load_id := 0                   # every load, and every new try, gets a new number: older ones stop
@@ -281,6 +282,7 @@ var hud: Hud                   # the player's screen: health, hotkeys, messages 
 var look_mode := true          # mouse-look: the mouse turns the view (Tab frees it for the UI)
 var look_pitch := 0.0          # looking up (+) or down (-); the camera's own, not synced
 var pointer                        # pings and measuring (pointer.gd)
+var area                           # attacks and abilities on an area (area.gd)
 var reach_ring: MeshInstance3D  # on the ground: how far our weapon reaches (Settings > Interface)
 var reach_left := 0.0          # seconds until both are worked out again
 var roll_label                 # rolls and answers, a line in the messages (hud.gd Line)
@@ -315,6 +317,9 @@ func _ready() -> void:
 	graves.view = view
 	view.add_child(graves)
 	view.fx.sounds = sounds
+	view.vol_changed.connect(func():
+		if settings != null:
+			settings.set_scene(view.vol))
 	view.fx.find_character = _find_character
 	view.fx.own = token
 	view.fx.own_bodies = [my_body, my_shadow]
@@ -346,6 +351,10 @@ func _ready() -> void:
 	pointer.main = self
 	add_child(pointer)
 	dm.pointer = pointer
+	area = AreaAim.new()
+	area.main = self
+	add_child(area)
+	dm.area = area
 	panels.help_mode = _help_mode
 	sheet = Sheet.new()
 	sheet.run_action = _run_action
@@ -375,6 +384,7 @@ func _ready() -> void:
 	trade_window = TradeWindow.new()
 	trade_window.send = _send
 	add_child(trade_window)
+	dm.trade_window = trade_window
 	death = DeathScene.new()
 	death.main = self
 	add_child(death)
@@ -1100,6 +1110,7 @@ func _back_in(msg: Dictionary) -> void:
 	_start_over()
 	roll_prompt.forget(true)
 	if is_dm:
+		trade_window.close()
 		if possessing:
 			_end_possession("")
 			dm.show_note("The connection was lost: you are back in the GM view.")
@@ -1247,6 +1258,7 @@ func _help_mode() -> String:
 # "Play as": the GM plays a token in first person. The DM layer waits, untouched,
 # until the GM comes back (Return to GM or F4). is_dm stays true.
 func _start_possession(msg: Dictionary) -> void:
+	area.stop()
 	sheet.edit.close()
 	possessing = true
 	possess_id = str(msg.get("tokenId", ""))
@@ -1326,6 +1338,7 @@ func _spot_beside() -> Vector3:
 # We are in this one of our characters now: asked for, or because the one we
 # played went away (reason). main: the one we joined with.
 func _on_playing(msg: Dictionary) -> void:
+	area.stop()
 	party.waiting = false
 	if look_editor.is_open():
 		_close_look_editor()
@@ -1376,6 +1389,7 @@ func _return_to_gm() -> void:
 
 # Back to the GM view: camera, mode, tool and selection as the GM left them.
 func _end_possession(reason: String) -> void:
+	area.stop()
 	possessing = false
 	me_led = {}
 	if enemies.has(possess_id):
@@ -1444,7 +1458,7 @@ func _send(data: Dictionary) -> void:
 		return  # nobody hears us
 	if str(data.get("type", "")) in ["door-use", "move", "use", "loot-take"]:
 		data["scene"] = _scene_here()
-	if joined and _playing() and str(data.get("type", "")) in FOR_BODY:
+	if joined and _playing() and str(data.get("type", "")) in FOR_BODY and not (str(data["type"]) in ["trade-offer", "trade-agree"] and trade_window.trade.has("as")):
 		data["as"] = possess_id if possessing else ""
 	data["to"] = "bot"
 	data["from"] = link.user_id
@@ -1605,11 +1619,15 @@ func _on_module_message(msg: Dictionary) -> void:
 				if str(msg.get("type", "")) == "body-closed":
 					roll_label.text = str(msg.get("text", ""))
 		"trade", "trade-asked", "trade-closed":
-			if joined and _playing():
+			# (a GM also answers for characters nobody plays)
+			if joined:
 				if msg["type"] != "trade-asked":
 					trade_window.on_message(msg)
 				if str(msg.get("text", "")) != "":
-					roll_label.text = str(msg["text"])
+					if _playing():
+						roll_label.text = str(msg["text"])
+					else:
+						dm._gm_status(str(msg["text"]))
 		"positions":
 			if joined:
 				if load_state != "":
@@ -1681,6 +1699,10 @@ func _on_module_message(msg: Dictionary) -> void:
 			# Only the scene we asked for: a late second answer would undo the GM's work.
 			if is_dm and load_state != "" and load_step == "wait" and str(msg.get("name", "")) == load_name:
 				_show_gm_scene(msg)
+		"scene-replaced":
+			# The scene we have open was imported anew (rules-bot/import): our copy is out of date.
+			if is_dm and not possessing and load_state == "" and str(msg.get("name", "")) == dm.loaded_scene:
+				dm.reopen()
 		"prop-move":
 			# A script moves a named object (players only: the DM edits their own copy).
 			if joined and (not is_dm or possessing) and _nums(msg, ["x", "z", "rot", "dur"]):
@@ -1844,6 +1866,9 @@ func _on_module_message(msg: Dictionary) -> void:
 					sounds.stop_all()
 				if is_dm:
 					dm.mixer.on_message(msg)
+		"area":
+			if joined:
+				_on_area(msg)
 		"ping":
 			if joined:
 				pointer._add(msg)
@@ -1852,9 +1877,17 @@ func _on_module_message(msg: Dictionary) -> void:
 			if joined and not (is_dm and not possessing) and i >= 0 and i < view.sounds.size() and view.sounds[i]["s"] == str(msg.get("s", "")):
 				view.sounds[i]["v"] = maxf(0.0, float(msg.get("v", 0.0)))
 				view.fx.dirty = true
+		"scene-level":
+			# The GM drags how loud this scene is, or its rain; the scene itself is saved a moment later.
+			if joined and not (is_dm and not possessing) and (msg.get("v") is float or msg.get("v") is int):
+				var kind := str(msg.get("kind", ""))
+				if kind != "weather":
+					view.set_vol(kind, float(msg["v"]))
+				elif not view.weather.is_empty():
+					view.weather["v"] = maxf(0.0, float(msg["v"]))
 		"trigger-sound":
 			if joined:
-				sounds.play(str(msg.get("sound", "")))
+				sounds.play(str(msg.get("sound", "")), maxf(0.0, float(msg.get("v", 1.0))))
 		"trigger-effect":
 			if joined:
 				_trigger_effect(msg)
@@ -1965,6 +1998,8 @@ func _on_module_message(msg: Dictionary) -> void:
 				models.on_error()
 				if is_dm and look_editor.is_open():
 					look_editor.set_status(text)
+			if joined and not _playing():
+				trade_window.on_error(text)
 			if joined and _playing():
 				roll_label.text = text
 				sheet.set_status(text)
@@ -2297,7 +2332,7 @@ func _process(delta: float) -> void:
 	var both: bool = loot_window.is_open() and trade_window.is_open()
 	loot_window.win.middle.x = 0.01 if both else 0.5
 	trade_window.win.middle.x = 0.99 if both else 0.5
-	if trade_window.is_open() and (not joined or not _playing() or load_state != "" or death.active()):
+	if trade_window.is_open() and (not joined or not (_playing() or trade_window.trade.has("as")) or load_state != "" or death.active()):
 		trade_window.close()
 	if say_timer > 0.0:
 		say_timer -= delta
@@ -2627,7 +2662,7 @@ func _on_scene_patch(msg: Dictionary) -> void:
 			next[k] = p["set"]
 		elif p.has("del"):
 			next.erase(k)
-		elif p.has("part"):
+		elif p.has("blocks"):
 			next[k] = SceneView.Terrain.patched(next[k], p)
 		else:
 			var list: Array = next[k] if next.get(k) is Array else []
@@ -3692,7 +3727,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_close_look_editor()
 			get_viewport().set_input_as_handled()
 		return
-	if pointer.input(event):
+	if area.input(event) or pointer.input(event):
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -3860,7 +3895,7 @@ func _use_nearby() -> void:
 		trade_window.ask(target_of(_trade_near()))
 
 
-# The player's character within reach that we look at, to trade with, as a target key, or "".
+# The player's character within reach that we look at, played or not, to trade with, as a target key, or "".
 func _trade_near() -> String:
 	if death.active():
 		return ""
@@ -3868,7 +3903,7 @@ func _trade_near() -> String:
 	var best_off := BODY_AIM
 	for id in others:
 		var o: Dictionary = others[id]
-		if str(o.get("down", "")) != "" or bool(o.get("away", false)) or (possessing and id == possess_owner):
+		if str(o.get("down", "")) != "" or (possessing and id == possess_owner):
 			continue
 		var to: Vector3 = (o["node"] as Node3D).position - token.position
 		var off := absf(angle_difference(token.rotation.y, atan2(-to.x, -to.z)))
@@ -3950,7 +3985,7 @@ func _update_use_hint() -> void:
 			text = InputActions.key_text("use") + ": trade with " + str(_target_entry(_trade_near()).get("name", "")).left(40)
 		if text == "":
 			text = graves.text_near(token.position)
-	hud.set_hint(pointer.hint() if pointer.measuring else text)
+	hud.set_hint(area.hint() if area.active() else pointer.hint() if pointer.measuring else text)
 
 
 # The character under the mouse as a target key ("p:<user id>" or "e:<enemy id>"), or "".
@@ -4062,16 +4097,16 @@ func _try_attack(item_id: String) -> void:
 	if not can_attack:
 		roll_label.text = "There are no attack rules for this game system."
 		return
+	var all := _area_of("attack:" + item_id)
 	my_targets = my_targets.filter(func(k): return _target_entry(k) != null)
-	if my_targets.is_empty():
+	if my_targets.is_empty() and all.is_empty():
 		roll_label.text = "Click a character first: that is your target."
 		return
-	var key: String = my_targets[0]
+	var key: String = my_targets[0] if all.is_empty() else ""
 	var w := {"name": "attack" if possessing and possess_enemy else "Fists", "ranged": false}
 	for i in sheet.data.get("weapons", []):
 		if item_id != "" and str(i.get("id", "")) == item_id:
 			w = i
-	var entry: Dictionary = _target_entry(key)
 	if turn_active and not my_turn:
 		roll_label.text = "Wait for your turn."
 		return
@@ -4080,6 +4115,12 @@ func _try_attack(item_id: String) -> void:
 		return
 	if attack_wait > 0.0:
 		return
+	if not all.is_empty():
+		_aim_area(all, func(at: Dictionary, who: Array):
+			attack_wait = 5.0
+			_send({"type": "attack", "itemId": item_id}.merged(_on_everyone(at, who))))
+		return
+	var entry: Dictionary = _target_entry(key)
 	var me := token.position
 	var them: Vector3 = (entry["node"] as Node3D).position
 	attack_wait = 5.0  # until the result arrives (or an error)
@@ -4087,6 +4128,47 @@ func _try_attack(item_id: String) -> void:
 	var msg := {"type": "attack", "itemId": item_id, "light": light_pair(me, them)}
 	msg["targetUserId" if key.begins_with("p:") else "targetId"] = key.substr(2)
 	_send(msg)
+
+
+# The area something of ours works on, by its ability id ("attack:<item>", "use:<item>"), or {}.
+func _area_of(ability: String) -> Dictionary:
+	if ability == "attack:" and possessing and possess_enemy:
+		# A creature's attack: the weapon it holds, else its own.
+		var held: Array = sheet.data.get("weapons", []).filter(func(i): return bool(i.get("equipped", false)))
+		ability += "#0" if held.is_empty() else str(held[0].get("id", ""))
+	var all = sheet.data.get("areas")
+	var a = all.get(ability) if all is Dictionary else null
+	return a if a is Dictionary else {}
+
+
+# Lets us aim it; use(area, keys of everybody in it) once we have clicked.
+func _aim_area(a: Dictionary, use: Callable) -> void:
+	sheet.close()
+	var shape := a.duplicate()
+	shape.erase("name")
+	shape.erase("range")
+	area.start({"area": shape, "range": a.get("range"), "name": str(a.get("name", "")), "use": use, "me": _my_key(), "from": func(): return token.position,
+		"ok": func(): return _playing() and not death.active() and not look_editor.is_open() and not (turn_active and not my_turn)})
+
+
+func _my_key() -> String:
+	return "p:" + link.user_id if not possessing else "e:" + possess_id if possess_enemy else "p:" + possess_owner
+
+
+# What the rules bot gets of an area: the shape, who is in it, and the light on each.
+func _on_everyone(at: Dictionary, who: Array) -> Dictionary:
+	who = who.filter(func(k): return k == _my_key() or _target_entry(k) != null)
+	return {"area": at, "targets": who.map(target_of), "inside": view.fx.weather.inside(token.position),
+		"light": who.map(func(k): return light_pair(token.position, token.position if k == _my_key() else (_target_entry(k)["node"] as Node3D).position))}
+
+
+# Somebody used something on an area. What it does to each comes after that, on its own.
+func _on_area(msg: Dictionary) -> void:
+	area.show_used(msg)
+	var by: Dictionary = msg["by"] if msg.get("by") is Dictionary else {}
+	if _is_me(by):
+		attack_wait = minf(attack_wait, ATTACK_COOLDOWN)
+	_act(_body_of(by), _is_me(by), "1H_Ranged_Shoot")
 
 
 # Light where the attacker and target stand (0 dark, 1 dim, 2 bright) and whether
@@ -4157,7 +4239,11 @@ func _on_attack_result(msg: Dictionary) -> void:
 		# First person: from just below and right of our eyes.
 		launch = camera.global_position + camera.global_transform.basis * Vector3(0.15, -0.2, -0.3)
 		windup = 0.05
-	_act(a_node, i_attack, swing)
+	if bool(msg.get("area", false)):
+		windup = 0.05  # (they have thrown it already, once for all: _on_area)
+		ranged = false
+	else:
+		_act(a_node, i_attack, swing)
 	# The new HP counts at once; the target reacts when the blow lands.
 	var hurt_en = enemies.get(str(t.get("id", "")))
 	if hurt_en is Dictionary:
@@ -4513,6 +4599,10 @@ func _update_reach(delta: float) -> void:
 	if reach_left > 0.0:
 		return
 	reach_left = 0.1
+	if area.active():
+		hud.set_target(area.text, area.good)
+		reach_left = 0.0
+		return
 	var at: Vector2 = get_viewport().get_visible_rect().size / 2.0 \
 			if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else get_viewport().get_mouse_position()
 	var key := _char_at(at)
@@ -4554,6 +4644,7 @@ func _update_move_ring() -> void:
 # A sheet or hotbar button. Ability tests go the usual way; the rest go to the
 # rules bot as sheet actions.
 func _run_action(action: Dictionary) -> void:
+	area.stop()
 	if str(action.get("kind", "")) == "torch":
 		_toggle_torch()
 		return
@@ -4571,6 +4662,10 @@ func _run_action(action: Dictionary) -> void:
 	if str(action.get("kind", "")) == "attack":
 		_try_attack(str(action.get("itemId", "")))
 		sheet.set_status(roll_label.text)
+		return
+	var all := _area_of("use:" + str(action.get("itemId", ""))) if str(action.get("kind", "")) in ["power", "feat", "use"] else {}
+	if not all.is_empty():
+		_aim_area(all, func(at: Dictionary, who: Array): _send({"type": "sheet-action", "action": action}.merged(_on_everyone(at, who))))
 		return
 	sheet.set_status("...")
 	my_targets = my_targets.filter(func(k): return _target_entry(k) != null)

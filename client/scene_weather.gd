@@ -33,7 +33,7 @@ const Rooms := preload("res://rooms.gd")
 const Props := preload("res://props.gd")
 const Sounds := preload("res://sounds.gd")
 const FLAKE := "res://weather/circle_05.png"  # CC0, see weather/CREDITS.md
-const DEFAULTS := {"k": "clear", "a": 100.0, "w": 1.0, "dir": 90.0}
+const DEFAULTS := {"k": "clear", "a": 100.0, "w": 1.0, "dir": 90.0, "v": 1.0}  # v = how loud it is
 const KINDS := {
 	"rain": {"fall": 13.0, "size": 0.014, "stretch": 0.045, "color": Color(0.74, 0.79, 0.86, 0.6), "count": [3000, 8000, 16000], "sound": "rain"},
 	"snow": {"fall": 1.1, "size": 0.045, "stretch": 0.0, "color": Color(0.95, 0.97, 1.0, 0.9), "count": [2500, 6000, 12000], "sound": ""},
@@ -244,6 +244,7 @@ var _t_look := 0.0
 var _open: PackedFloat32Array     # per direction and distance: how open the way out is there (0-1)
 var _open_i := 0
 var _outside := 1.0               # 1 = in the open, 0 = shut in
+var _loud := 1.0                  # the weather's own volume, on its way to what it is set to
 
 
 static func clean(d) -> Dictionary:
@@ -252,7 +253,7 @@ static func clean(d) -> Dictionary:
 	var out := DEFAULTS.duplicate()
 	if KINDS.has(str(d.get("k", ""))):
 		out["k"] = str(d["k"])
-	for k in ["a", "w", "dir"]:
+	for k in ["a", "w", "dir", "v"]:
 		var v = d.get(k)
 		if (v is int or v is float) and is_finite(float(v)):
 			out[k] = snappedf(float(v) if k == "dir" else maxf(0.0, float(v)), 0.0001)
@@ -499,10 +500,14 @@ func _hear(ear: Vector3, above: bool, delta: float) -> void:
 		(AudioServer.get_bus_effect(bus, 0) as AudioEffectLowPassFilter).cutoff_hz = 500.0 * pow(40.0, _outside)
 	var deep := 0.0 if sky >= DRY else maxf(0.0, sky - ear.y - 2.0)
 	var silent: bool = fx.hushed or Sounds.silent(Sounds.BUS_WEATHER)
-	for l in _layers.values():
+	var w := now()
+	for k in _layers:
+		var l: Dictionary = _layers[k]
 		var p: AudioStreamPlayer = l["sound"]
 		if p == null or p.stream == null:
 			continue
+		if w["k"] == k:  # what ends keeps the volume it had
+			_loud = move_toward(_loud, w["v"], delta * 5.0) if p.playing else float(w["v"])
 		if silent:
 			p.stop()
 			continue
@@ -510,7 +515,7 @@ func _hear(ear: Vector3, above: bool, delta: float) -> void:
 			p.play(fmod(_time, p.stream.get_length()))
 		elif l["now"] <= 0.0:
 			p.stop()
-		p.volume_db = linear_to_db(maxf(sqrt(l["now"]), 0.0001)) - (1.0 - _outside) * (10.0 + deep * 2.0)
+		p.volume_db = linear_to_db(maxf(sqrt(l["now"]) * _loud, 0.0001)) - (1.0 - _outside) * (10.0 + deep * 2.0)
 
 
 # ---------------- Inside or outside, for the rules ----------------

@@ -247,16 +247,19 @@ function stayGone(more, taken, loot) {
 // The open trades. d: what it needs of the bot:
 //   send(message), foundry(function, argument), max (bytes of one message), alone(user, work) (while
 //   that user's messages wait), side(user) -> who they play now, or null, find(user, who) -> the
-//   side a character they point at belongs to, mayTrade(a, b), done(sides, result).
-// A side: { user ("" = nobody, one of the other's own characters), ref, name, tag, tokenId, scene }.
+//   side a character they point at belongs to, gms() -> the GMs who are here, idle(side) -> nobody
+//   plays that character, mayTrade(a, b), done(sides, result).
+// A side: { user ("" = nobody, one of the other's own characters), gm, ref, name, tag, tokenId, scene }.
+// gm: nobody plays that character. All GMs are asked, and user is the one who said yes.
 function trades(d) {
   const open = new Map(); // id -> { id, sides, gives, ok, v, seq, asked }
   let last = 0;
   const of = (user) => [...open.values()].find((t) => t.sides.some((s) => s.user === user));
-  const isStill = (s) => !s.user || d.side(s.user)?.tag === s.tag && d.side(s.user).scene === s.scene;
+  const isStill = (s, t) => s.gm ? d.idle(s) && (t.asked ? d.gms().length > 0 : d.gms().includes(s.user)) : !s.user ? d.idle(s) : d.side(s.user)?.tag === s.tag && d.side(s.user).scene === s.scene;
 
   function end(t, texts) {
     if (!open.delete(t.id)) return;
+    if (t.asked && t.sides[1].gm) for (const g of d.gms()) d.send({ to: g, type: "prompt-done", id: t.id, step: 1 });
     t.sides.forEach((s, i) => {
       if (!s.user) return;
       if (t.asked && i === 1) d.send({ to: s.user, type: "prompt-done", id: t.id, step: 1 });
@@ -264,9 +267,9 @@ function trades(d) {
     });
   }
   const gone = (t) => {
-    const i = t.sides.findIndex((s) => !isStill(s));
+    const i = t.sides.findIndex((s) => !isStill(s, t));
     if (i < 0) return false;
-    const text = `${t.sides[i].name} is no longer here: nothing was traded.`;
+    const text = t.sides[i].gm ? `The GM no longer answers for ${t.sides[i].name}: nothing was traded.` : `${t.sides[i].name} is no longer here: nothing was traded.`;
     end(t, [text, text]);
     return true;
   };
@@ -299,7 +302,7 @@ function trades(d) {
         money: h.money.filter((m) => g.money.has(m.path)).map((m) => ({ label: m.label, n: g.money.get(m.path) })),
       });
       const msg = {
-        to: s.user, type: "trade", id: t.id, v: t.v, seq: t.seq[i], note, ok: t.ok[i],
+        to: s.user, type: "trade", id: t.id, ...(s.gm ? { as: s.name } : {}), v: t.v, seq: t.seq[i], note, ok: t.ok[i],
         with: { ...(other.tokenId ? { id: other.tokenId } : { userId: other.tag }), name: other.name, ok: !other.user || t.ok[o], own: !other.user },
         mine: {
           items: have[i].items.map((e) => ({ ...e, give: t.gives[i].items.get(e.id) || 0 })),
@@ -313,6 +316,11 @@ function trades(d) {
     });
   }
 
+  // The question once more, for GMs who didn't have it: to one of them, or to all.
+  function again(t, to = "") {
+    if (t.sides[1].gm) for (const g of to ? [to] : d.gms()) d.send({ ...t.prompt, to: g });
+  }
+
   async function ask(user, who) {
     const me = d.side(user);
     if (!me) throw new Error("Join first.");
@@ -320,29 +328,41 @@ function trades(d) {
     if (!other || other.scene !== me.scene) throw new Error("They aren't here.");
     if (other.tag === me.tag) throw new Error("That is you.");
     if (!d.mayTrade(me, other)) throw new Error("Wait for your turn.");
-    const theirs = other.user ? of(other.user) : [...open.values()].find((t) => t.sides.some((s) => s.tag === other.tag));
+    const theirs = (other.user && of(other.user)) || [...open.values()].find((t) => t.sides.some((s) => s.tag === other.tag));
     // They have asked us already.
     if (theirs?.asked && theirs.sides[0].tag === other.tag && theirs.sides[1].user === user) return answer(user, theirs.id, "yes");
     const mine = of(user);
-    if (mine && mine === theirs) return; // asked already
+    if (mine && mine === theirs) return void (mine.asked && again(mine)); // asked already
     if (theirs) throw new Error(`${other.name} is trading already.`);
     if (mine?.moving) return;
     if (mine) cancel(user);
-    const t = { id: --last, sides: [me, other], gives: [0, 1].map(() => ({ items: new Map(), money: new Map() })), ok: [false, false], v: 1, seq: [0, 0], asked: !!other.user };
+    const t = { id: --last, sides: [me, other], gives: [0, 1].map(() => ({ items: new Map(), money: new Map() })), ok: [false, false], v: 1, seq: [0, 0], asked: !!other.user || !!other.gm };
     open.set(t.id, t);
     if (!t.asked) return tell(t);
-    d.send({ to: other.user, type: "prompt", id: t.id, step: 1, scene: other.scene, name: other.name, title: "Trade", text: `${me.name} wants to trade with you.`, note: "", hidden: false,
-      choices: [{ id: "yes", label: "Trade" }, { id: "no", label: "No" }] });
-    d.send({ to: user, type: "trade-asked", text: `You asked ${other.name} to trade.` });
+    const text = other.gm ? `${me.name} wants to trade with ${other.name}. Nobody plays ${other.name} right now, so you answer.` : `${me.name} wants to trade with you.`;
+    t.prompt = { type: "prompt", id: t.id, step: 1, scene: other.scene, name: other.name, title: "Trade", text, note: "", hidden: false,
+      choices: [{ id: "yes", label: "Trade" }, { id: "no", label: "No" }] };
+    for (const to of other.gm ? d.gms() : [other.user]) d.send({ ...t.prompt, to });
+    d.send({ to: user, type: "trade-asked", text: other.gm ? `You asked to trade with ${other.name}. Nobody plays them right now: the GM answers.` : `You asked ${other.name} to trade.` });
   }
 
   async function answer(user, id, choice) {
     const t = open.get(id);
-    if (!t || !t.asked || t.sides[1].user !== user) return d.send({ to: user, type: "prompt-done", id, step: 1 });
+    const other = t?.sides[1];
+    if (!t || !t.asked || (other.gm ? !d.gms().includes(user) : other.user !== user)) return d.send({ to: user, type: "prompt-done", id, step: 1 });
     if (gone(t)) return;
-    if (choice !== "yes") return end(t, [`${t.sides[1].name} doesn't want to trade now.`, ""]);
+    if (choice !== "yes") return end(t, [`${other.name} doesn't want to trade now.`, ""]);
+    if (other.gm) {
+      const own = of(user);
+      if (own?.asked) cancel(user); // their own question, which nobody has answered
+      else if (own) { // one at a time: the question stays
+        d.send({ to: user, type: "error", message: "Finish the trade you have open first." });
+        return d.send({ ...t.prompt, to: user });
+      }
+      other.user = user;
+    }
     t.asked = false;
-    d.send({ to: user, type: "prompt-done", id, step: 1 });
+    for (const to of other.gm ? d.gms() : [user]) d.send({ to, type: "prompt-done", id, step: 1 });
     await tell(t);
   }
 
@@ -355,6 +375,7 @@ function trades(d) {
 
   const mine = (user, id) => {
     const t = open.get(id);
+    if (!t) d.send({ to: user, type: "trade-closed", id: Number(id) || 0, text: "" }); // it ended while they were away
     const i = t && !t.asked ? t.sides.findIndex((s) => s.user === user) : -1;
     return i < 0 || t.moving || gone(t) ? [null, -1] : [t, i];
   };
@@ -414,6 +435,8 @@ function trades(d) {
   }
 
   return {
+    // A GM came (back): the questions that wait for one.
+    gmHere: (user) => { for (const t of open.values()) if (t.asked) again(t, user); },
     ask, answer, cancel, offer, agree, has: (id) => open.has(id),
     // Once a second: whoever left, or plays somebody else now, trades no more.
     check: () => { for (const t of [...open.values()]) if (!t.moving) gone(t); },

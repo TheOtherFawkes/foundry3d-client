@@ -53,6 +53,7 @@ var defaults := {"quality": 1, "fullscreen": false, "fov": 0.0, "mouse_sens": 1.
 	"vol_master": 100.0, "vol_music": 100.0, "vol_ambient": 100.0, "vol_effects": 100.0,
 	"gm_pan_speed": 1.0, "gm_orbit_speed": 1.0, "gm_invert_orbit": false, "reach_ring": true, "reach_ring_width": 8.0, "reach_ring_color": Color(1.0, 0.3, 0.2, 0.9), "show_fx_icons": true, "show_gm_weather": true, "show_gm_grid": true, "show_gm_names": true}
 var values := {}
+var in_scene := {}             # the same for the scene that shows (scene_view.gd vol)
 var everyone := {}             # vol_... -> 0 to 1: the GM's volumes for everyone (set_everyone)
 var _dirty := false            # changed since the file was last written
 var _root: ColorRect           # dims the game behind the window and takes its clicks
@@ -116,6 +117,16 @@ func value(key: String) -> Variant:
 func set_everyone(music: float, ambience: float, effects: float) -> void:
 	everyone = {"vol_music": music, "vol_ambient": ambience, "vol_effects": effects}
 	for key in everyone:
+		_apply(key)
+
+
+# How loud the scene that shows is, on top of both ({"music", "ambience", "effects"}, missing = 1).
+func set_scene(vol: Dictionary) -> void:
+	var now := {"vol_music": vol.get("music", 1.0), "vol_ambient": vol.get("ambience", 1.0), "vol_effects": vol.get("effects", 1.0)}
+	if now == in_scene:
+		return
+	in_scene = now
+	for key in in_scene:
 		_apply(key)
 
 
@@ -262,7 +273,7 @@ func _apply(key: String) -> void:
 			elif key == "vol_music":
 				bus = AudioServer.get_bus_index(Sounds.BUS_MUSIC)
 			if bus >= 0:
-				var lin := float(values[key]) / 100.0 * float(everyone.get(key, 1.0))
+				var lin := float(values[key]) / 100.0 * float(everyone.get(key, 1.0)) * float(in_scene.get(key, 1.0))
 				AudioServer.set_bus_mute(bus, lin <= 0.0)
 				AudioServer.set_bus_volume_db(bus, linear_to_db(maxf(lin, 0.0001)))
 

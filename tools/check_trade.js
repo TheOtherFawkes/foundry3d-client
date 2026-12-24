@@ -284,6 +284,58 @@ Actor.prototype.update = async function (c) { await write(); return plainUpdate.
   await settled(mike2);
   await mike2.press("Agree");
   await until(() => spare.system.silver === 7, "it has them at once");
+
+  // ---------- With a character nobody plays: the GM answers ----------
+  await corpse.update({ x: 9000, y: 9000 }); // out of reach: E would search it
+  const idle = `m.trade_window.ask({'userId': 'p2'})`;
+  await until(() => mike2.see("m.others.has('p2') and m.others['p2'].get('away', false)"), "another player's character stands there, nobody plays it");
+  await mike2.ask({ do: idle });
+  await until(() => mike2.see("'no GM here' in m.roll_label.text"), "without a GM it says so");
+  errors.length = 0;
+  const gm = await enter("gm", bot);
+  await until(() => gm.see("m.joined"), "a GM comes", 30);
+  await wait(500);
+  errors.length = 0; // (the music: this stand-in has none)
+  await mike2.ask({ do: "m.token.position = m.others['p2']['node'].position + Vector3(0, 0, 1); m.token.rotation.y = 0.0" });
+  await until(() => mike2.see("str(m._trade_near()) == 'p:p2'"), "E finds them");
+  await mike2.ask({ do: "m._use_nearby()" });
+  await until(() => gm.see("m.roll_prompt.panel.visible and 'with Vark' in m.roll_prompt.text_label.text"), "the GM is asked");
+  await gm.shot("trade-gm-asked");
+  check(await mike2.see("'the GM answers' in m.roll_label.text"), "and the player knows it");
+  await reply(gm, 1);
+  await until(() => mike2.see("'want to trade' in m.roll_label.text"), "the GM's no is told");
+  await mike2.ask({ do: "m._use_nearby()" });
+  await until(() => gm.see("m.roll_prompt.panel.visible"), "asked again");
+  await gm.ask({ do: "m.roll_prompt.forget(true); m._send({'type': 'join'})" }); // as after a lost connection
+  await until(() => gm.see("m.roll_prompt.panel.visible"), "a GM who comes back gets the question again");
+  await reply(gm, 0);
+  await until(async () => (await open(mike2)) && (await open(gm)), "a yes opens the window on both screens");
+  check(await gm.see("m.trade_window.our_title.text == 'Vark gives' and m.trade_window.title.text.begins_with('Trade: Vark with Gret')"), "the GM reads who it is for");
+  await gm.ask({ do: "m.trade_window.close()" });
+  await until(async () => !(await open(mike2)), "the GM can end it");
+  const [gret0, vark0] = [mikes.system.silver, anns.system.silver];
+  await mike2.ask({ do: idle });
+  await until(() => gm.see("m.roll_prompt.panel.visible"), "once more");
+  await reply(gm, 0);
+  await until(() => open(gm), "open");
+  await silver(mike2, 2);
+  await settled(mike2);
+  await silver(gm, 3);
+  await settled(gm);
+  await gm.shot("trade-gm");
+  await mike2.press("Agree");
+  await until(() => gm.see("'Gret agrees' in m.trade_window.state.text"), "the player agrees");
+  check(mikes.system.silver === gret0, "nothing moves without the GM's yes");
+  await gm.press("Agree");
+  await until(() => mikes.system.silver === gret0 + 1 && anns.system.silver === vark0 - 1, "the GM agrees: it has changed hands");
+  await until(async () => !(await open(mike2)) && !(await open(gm)), "and the windows close");
+  // The player comes back meanwhile: the GM no longer answers.
+  await mike2.ask({ do: idle });
+  await until(() => gm.see("m.roll_prompt.panel.visible"), "asked");
+  await reply(gm, 0);
+  await until(() => open(gm), "open");
+  const ann3 = await enter("p2", bot);
+  await until(async () => (await ann3.see("m.joined")) && !(await open(gm)) && !(await open(mike2)), "its player comes back: that trade ends", 30);
   check(!errors.length, "no errors: " + errors.join(" / "));
 
   for (const g of Object.values(games)) g.quit();

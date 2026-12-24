@@ -422,6 +422,7 @@ World | SpinBox | Path width (m) | World of a travel scene
 World | SpinBox | Speed (x real time) | World with the world clock; Play, World with other weather; Play, World with triggers
 World | SpinBox | Strength (%) | World with rain; World of a travel scene; Play, World with other weather; Play, World with triggers
 World | SpinBox | Their height (%) | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
+World | SpinBox | Volume (%) | World with rain; World of a travel scene
 World | SpinBox | Walking speed (m/s) | World of a travel scene
 World | SpinBox | Wind (m/s) | World with rain; World of a travel scene; Play, World with other weather; Play, World with triggers
 World | SpinBox | Wind direction (°) | World with rain; World of a travel scene; Play, World with other weather; Play, World with triggers

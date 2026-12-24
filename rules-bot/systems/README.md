@@ -33,12 +33,13 @@ Updates never touch that folder. Changes count from the next start of the bot.
     module.exports = (data) => ({
       light(light, kind) { ... },
       lightKinds({ attacker, target }) { ... },
-      attack({ attacker, target, itemId, light, sight, place }) { ... },
+      attack({ attacker, target, itemId, light, sight, place, area, lights }) { ... },
       async flow({ state, choice, attacker, target, targets, names }) { ... },
       range({ actor, itemId }) { ... },
       abilities({ actor }) { ... },
       hud({ actor }) { ... },
-      use({ attacker, itemId, sight, place }) { ... },
+      use({ attacker, itemId, sight, place, area, lights }) { ... },
+      area({ actor, itemId, ability }) { ... },
       hurt({ actor, before, hp }) { ... },
       lowestHp({ actor }) { ... },
       fallen({ actor }) { ... },
@@ -86,12 +87,13 @@ started) until the next question or the end. It returns:
 
     state     the changed state
     shows     [{ who: "attacker" | "target", text, good }], what everyone in the scene sees
+              (start: true = only says that it begins: called off after that, the attack isn't used up)
     prompt    the next question, or null when it is over:
               { who: "attacker" | "target", title, text, note, choices: [{ id, label, hint }], basic }
     result    once the attack is decided, else null: { weapon, ranged, total, dr, hit, crit,
               fumble, damage, outcome, hpBefore, hp, maxHp, dead }
     changes   hit points an ability changed: [{ target, amount, hp, maxHp, dead }]
-    next      flows that follow, such as a Broken roll: [{ state, target }]
+    next      flows that follow, such as a Broken roll: [{ state, target, attacker }]
 
 `basic` is the id of the choice that is the plain roll: the GM's "Roll for them" button takes it
 without asking anybody. Left out, it is the first choice; `""` = somebody has to decide.
@@ -152,6 +154,32 @@ Mörk Borg's distances are in `data/ranges.json`: `melee`, `ranged`, `ability` (
 feats, items: no limit), and `byName` for single weapons: `"Longspear": 3` (squares) or
 bands of its own. A flag `foundry3d.range` on the Foundry item goes before all of them.
 `rangedCreatureWords` are the words in a creature's attack that make it a ranged one.
+
+### Areas
+
+Something can work on everybody in a circle, a cone or a line. The game lets people aim it, stops it at walls, and
+finds out who is in it. The module says what has an area, and what happens to those in it.
+
+**area({ actor, itemId, ability })** returns the area of something (`ability` is its id from `abilities`), or null. A
+module without this function has no areas, and the GM isn't offered any.
+
+    { shape: "circle", size: 4 }                          a circle where one aims; size = its radius
+    { shape: "circle", size: 4, self: true }              around whoever does it, who isn't hit
+    { shape: "cone", size: 6, angle: 53 }                 from whoever does it, angle in degrees
+    { shape: "line", size: 20, width: 1 }                 the same, width from side to side
+
+in squares. `walls: false` = walls don't stop it. The data of Foundry's own templates can be returned as it is, which
+is what many systems keep on their items: `{ t: "circle" | "cone" | "ray", distance, angle, width, units: "ft" | "m" }`
+(no units = squares). What the GM sets goes before all this; it is kept in the same shape in the flag
+`foundry3d.area` of the item.
+
+**attack** and **use** then get `area` (the shape, and `dist` and `los` from whoever does it to the spot it is aimed at),
+`sight` and `lights` as lists, one per target, and no `target`. `flow` gets the `targets`. What `range` says counts for
+the spot. To let each of them defend, end the flow with one `next` for each: `{ state, target: index, attacker: true }`,
+where `attacker: true` = whoever did this is the attacker there. `result` may have `area: true`: then nothing flies from
+the attacker to each of them.
+
+Mörk Borg's are in `data/areas.json`: `byName`, and `damage`: `"once"` (one roll for all of them) or `"each"`.
 
 ### The player's screen
 

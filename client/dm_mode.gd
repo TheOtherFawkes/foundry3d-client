@@ -119,6 +119,14 @@ var tool_box: VBoxContainer    # Tool settings: a part per tool, one shows
 var tool_parts := {}           # tool id ("play:<id>" in Play mode) -> its part
 var tool_help: Label
 var pointer                    # pings and the Measure tool (pointer.gd)
+var area                       # aims what works on an area (area.gd)
+var area_box: HFlowContainer   # Selection, while an ability is aimed: its area
+var area_shape: OptionButton
+var area_size: SpinBox
+var area_part: SpinBox         # a cone's angle, a line's width
+var area_part_label: Label
+var area_self: CheckBox
+var area_walls: CheckBox
 var brush_row: HBoxContainer   # Tool settings: Brush size, for the tools that paint with a brush
 var library                    # Library, Scene mode: textures and objects with their tags (asset_browser.gd)
 var library_parts := {}        # true (Scene) / false (Play) -> its part
@@ -254,7 +262,7 @@ const TRIGGER_TEMPLATES := [
 	"MOVE \"Name\" TO x z", "PATROL \"Name\" x z, x z SPEED 1.5 WAIT 2", "PATROL \"Name\" x z, x z PINGPONG", "HALT \"Name\"",
 	"ACT \"Name\" talk FOR 6", "ACT \"Name\" sleep KEEP", "ACT \"Name\" STOP", "ACT cheer",
 	"TEST agility DR 12", "DAMAGE 1d6", "HEAL 1d4", "SAY \"Something stirs.\"",
-	"SOUND bell",
+	"SOUND bell", "SOUND bell VOLUME 50",
 	"MUSIC \"Sound\"", "MUSIC \"Sound\" VOLUME 60 FADE 5", "MUSIC STOP",
 	"AMBIENCE \"Sound\"", "AMBIENCE \"Sound\" VOLUME 60 FADE 5", "AMBIENCE STOP \"Sound\"", "AMBIENCE STOP",
 	"MIX SCENE", "MIX STOP",
@@ -344,6 +352,7 @@ var turn_label: Label
 var turn_button: Button
 var travel_ui := DmTravel.new()  # World: the road of travel scenes, and the walk along it
 var generator                  # dm_generator.gd: the Map generator panel
+var trade_window               # main's: open when we answer for a character nobody plays
 var mixer: SoundMixer          # sound_mixer.gd: the Music & Ambience panel, and the Scene Mix panel
 var mix_player                 # set by main: plays the music and ambience everybody hears
 var fx_panel                   # dm_fx.gd: the Light & sound panel
@@ -595,6 +604,7 @@ func deactivate() -> void:
 # "Play as": the GM plays a token in first person. The DM layer stops and hides,
 # but keeps its camera, mode, tool, selection and attack log for the way back.
 func suspend() -> void:
+	_stop_aiming()
 	mixer.stop_listening()
 	active = false
 	ui.visible = false
@@ -2947,6 +2957,9 @@ func _on_live(msg: Dictionary) -> void:
 	if str(msg.get("error", "")) != "":
 		_live_failed(str(msg["error"]))
 		return
+	if bool(msg.get("replaced", false)):
+		reopen()
+		return
 	if bool(msg.get("resend", false)):
 		live_base = ""
 		_live_push()
@@ -2959,6 +2972,18 @@ func _on_live(msg: Dictionary) -> void:
 		trig_result.text = "\n".join(PackedStringArray(msg["errors"]))  # triggers that won't run until fixed
 	_check_unsaved()
 	_live_push()
+
+
+# The scene we have open was imported anew (rules-bot/import): the new one takes the place of our copy.
+func reopen() -> void:
+	if save_pending != "":
+		return  # a Save as is on its way: what the GM saves wins
+	scene_uploader.cancel_all()
+	live_id = ""
+	live_base = ""
+	live_unstored = ""
+	_mark_saved()  # nothing of the old one goes out any more
+	open_scene.call(loaded_scene)
 
 
 # A change couldn't be saved: the whole scene goes again in a few seconds.
@@ -3326,7 +3351,7 @@ func _on_save() -> void:
 	if loaded_scene == "":
 		_on_save_as()
 		return
-	ask_save(func(): _status("Everything is saved (changes save by themselves)."))
+	ask_save(func(): _status("Everything is saved%s (changes save by themselves)." % (", and the players here have it" if loaded_scene == shown_scene else "")))
 
 
 # Sends the scene to the rules bot under name n, in pieces (scene_upload.gd): one
@@ -3765,6 +3790,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if not InputActions.is_typing(self) and _file_keys(event):
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("cancel") and not InputActions.is_typing(self) and trade_window != null and trade_window.is_open():
+		trade_window.close()
 		get_viewport().set_input_as_handled()
 		return
 	if pointer.input(event) or (event.is_action_pressed("cancel") and not InputActions.is_typing(self) and pointer.cancel()):
@@ -4325,6 +4354,7 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	behave.setup(self)
 	ability_box = HFlowContainer.new()
 	creature_play.add_child(ability_box)
+	_build_area_box()
 	ability_use = _button(creature_play, "Use now", func(): _use_ability(aiming.get("targets", [])))
 	ability_use.tooltip_text = "Use it on the targets picked with Shift + click, or on nobody."
 	ability_use.visible = false
@@ -4618,12 +4648,15 @@ func _aim(a: Dictionary) -> void:
 	if by.is_empty():
 		return
 	_use_gm_tool("select")
-	aiming = {"by": by, "ability": str(a.get("id", "")), "name": str(a.get("name", "")), "range": a.get("range"), "targets": []}
-	ability_use.visible = bool(a.get("many", false))
+	aiming = {"by": by, "ability": str(a.get("id", "")), "name": str(a.get("name", "")), "range": a.get("range"), "many": bool(a.get("many", false)), "targets": []}
+	_show_area(a.get("area"))
 	_aim_status()
 
 
 func _aim_status() -> void:
+	if area.active():
+		_gm_status("%s. %s." % [aiming["name"], area.hint()])
+		return
 	var names: Array = aiming["targets"].map(_side_name_of)
 	_gm_status("%s: click whoever it is for (Shift + click for several, %s cancels).%s" % [aiming["name"], InputActions.key_text("cancel"),
 		"" if names.is_empty() else "\nTargets: " + ", ".join(PackedStringArray(names))])
@@ -4641,8 +4674,127 @@ func _node_of(t: Dictionary) -> Node3D:
 
 func _stop_aiming() -> void:
 	aiming = {}
+	if area != null and area_box != null and area_box.visible:
+		area.stop()
 	if ability_use != null:
 		ability_use.visible = false
+		area_box.visible = false
+
+
+# ---- What an ability works on: whoever is clicked, or everybody in an area ----
+
+const AREA_SHAPES := ["", "circle", "cone", "line"]
+
+func _build_area_box() -> void:
+	area_box = HFlowContainer.new()
+	area_box.visible = false
+	creature_play.add_child(area_box)
+	_label(area_box, "Works on")
+	area_shape = OptionButton.new()
+	for n in ["Who you click", "Circle", "Cone", "Line"]:
+		area_shape.add_item(n)
+	area_shape.focus_mode = Control.FOCUS_NONE
+	area_shape.tooltip_text = "Everybody in the shape gets hit, each with their own defence. It lies on the ground at the mouse, and marks who is in it before you click."
+	area_shape.item_selected.connect(func(_i): _area_changed(true))
+	area_box.add_child(area_shape)
+	area_size = _area_spin("How far it goes, in metres: from the middle of a circle to its edge, or the length of a cone or line.", " m")
+	area_part_label = _label(area_box, "")
+	area_part = _area_spin("How wide it is: the angle of a cone in degrees, or a line's width in metres.", "")
+	area_self = _area_check("Around them", "The circle is around whoever does it and leaves them out. Off: it lies where you click.")
+	area_walls = _area_check("Walls stop it", "Off: it also hits whoever is behind a wall or a shut door.")
+	_button(area_box, "Keep", func():
+		if not aiming.is_empty():
+			_send_here({"type": "area-set", "by": aiming["by"], "ability": aiming["ability"], "area": _area_now()})
+			_gm_status("%s: kept for the next times." % aiming["name"])).tooltip_text = "Always use this shape for it: for this character or creature, new creatures of its kind, and in the player's own hands. Foundry keeps it on the item."
+
+
+func _area_spin(tip: String, unit: String) -> SpinBox:
+	var s := SpinBox.new()
+	s.min_value = 0.1
+	s.max_value = 30.0
+	s.step = 0.1
+	s.allow_greater = true
+	s.suffix = unit
+	s.tooltip_text = tip
+	s.value_changed.connect(func(_v): _area_changed(false))
+	area_box.add_child(s)
+	return s
+
+
+func _area_check(label: String, tip: String) -> CheckBox:
+	var c := CheckBox.new()
+	c.text = label
+	c.tooltip_text = tip
+	c.focus_mode = Control.FOCUS_NONE
+	c.toggled.connect(func(_on): _area_changed(false))
+	area_box.add_child(c)
+	return c
+
+
+# The area as the fields say, in squares, or {}.
+func _area_now() -> Dictionary:
+	var shape: String = AREA_SHAPES[maxi(area_shape.selected, 0)]
+	if shape == "":
+		return {}
+	var out := {"shape": shape, "size": area_size.value / Models.SQUARE, "self": shape != "circle" or area_self.button_pressed, "walls": area_walls.button_pressed}
+	if shape == "cone":
+		out["angle"] = area_part.value
+	elif shape == "line":
+		out["width"] = area_part.value / Models.SQUARE
+	return out
+
+
+# Puts an ability's own area (or null) in the fields, and lets it be aimed.
+func _show_area(a) -> void:
+	area_box.visible = rule_names.has("area")
+	var own: Dictionary = a if a is Dictionary else {}
+	area_shape.select(maxi(AREA_SHAPES.find(str(own.get("shape", ""))), 0))
+	area_size.set_value_no_signal(snappedf(float(own.get("size", 2.0)) * Models.SQUARE, 0.1))
+	area_self.set_pressed_no_signal(bool(own.get("self", false)) and area_shape.selected == 1)
+	area_walls.set_pressed_no_signal(bool(own.get("walls", true)))
+	_area_part_of(own)
+	_area_changed(false)
+
+
+func _area_part_of(own: Dictionary) -> void:
+	var cone := area_shape.selected == 2
+	area_part.min_value = 1.0 if cone else 0.1  # (steps count from there)
+	area_part.step = 1.0 if cone else 0.1
+	area_part.max_value = 360.0 if cone else 30.0
+	area_part.allow_greater = not cone
+	area_part.suffix = "°" if cone else " m"
+	area_part.set_value_no_signal(float(own.get("angle", 53.0)) if cone else snappedf(float(own.get("width", 1.0)) * Models.SQUARE, 0.1))
+
+
+func _area_changed(other_shape: bool) -> void:
+	if other_shape:
+		_area_part_of({})
+	var on := area_shape.selected > 0
+	area_size.visible = on
+	area_part_label.text = "Angle" if area_shape.selected == 2 else "Width"
+	area_part.visible = area_shape.selected >= 2
+	area_part_label.visible = area_part.visible
+	area_self.visible = area_shape.selected == 1
+	area_walls.visible = on
+	if aiming.is_empty():
+		return
+	if not on or not rule_names.has("area"):
+		area.stop()
+	elif area.active():
+		area.change(_area_now())
+	else:
+		var by: Dictionary = aiming["by"]
+		area.start({"area": _area_now(), "range": aiming["range"], "name": aiming["name"], "use": _use_area,
+			"me": "p:" + str(by["userId"]) if by.has("userId") else "e:" + str(by["id"]),
+			"from": func(): return _node_of(by).position if _node_of(by) != null else Vector3.ZERO,
+			"ok": func(): return not aiming.is_empty() and _node_of(by) != null})
+	ability_use.visible = not on and (aiming["many"] or not aiming["targets"].is_empty())
+	_aim_status()
+
+
+func _use_area(at: Dictionary, who: Array) -> void:
+	aiming["area"] = at
+	_use_ability(who.map(func(k): return {"userId": k.substr(2)} if k.begins_with("p:") else {"id": k.substr(2)}))
 
 
 # A click on the map while aiming.
@@ -4671,7 +4823,7 @@ func _use_ability(targets: Array) -> void:
 	var me := _node_of(aiming["by"])
 	targets = targets.filter(func(t): return _node_of(t) != null)
 	if me != null:
-		_send_here({"type": "act", "by": aiming["by"], "ability": aiming["ability"], "targets": targets,
+		_send_here({"type": "act", "by": aiming["by"], "ability": aiming["ability"], "targets": targets, "area": aiming.get("area"),
 			"inside": view.fx.weather.inside(me.position), "light": targets.map(func(t): return _light_pair(me.position, _node_of(t).position))})
 		var names := ", ".join(PackedStringArray(targets.map(_side_name_of)))
 		_gm_status("%s: %s%s ..." % [_side_name_of(aiming["by"]), aiming["name"], "" if names == "" else " on " + names])
@@ -4694,6 +4846,18 @@ func _update_reach() -> void:
 	var by: Dictionary = aiming["by"] if not aiming.is_empty() else ({"id": selected_id} if selected_id != "" else {})
 	var me := _node_of(by) if not by.is_empty() else null
 	if edit_mode or me == null or (aiming.is_empty() and not target_mode):
+		return
+	if not aiming.is_empty() and area_box.visible and area_shape.selected > 0 and not area.active():
+		_stop_aiming()  # the scene was loaded anew, or whoever does it is gone
+	if area.active():
+		var at := get_viewport().get_mouse_position()
+		if get_viewport().gui_get_hovered_control() == null:
+			reach_label.text = area.text
+			reach_label.add_theme_color_override("font_color", Reach.color({"ok": area.good}))
+			reach_label.position = at + Vector2(18, 14)
+			reach_label.visible = true
+		if not aiming.is_empty() and not bool(area.now["area"].get("self", false)):
+			Reach.size_ring(reach_ring, me.position, Reach.farthest(aiming["range"]), 0.14)
 		return
 	var reach = aiming["range"] if not aiming.is_empty() else enemy_ranges.get(selected_id)
 	Reach.size_ring(reach_ring, me.position, Reach.farthest(reach), 0.14)
@@ -4871,7 +5035,10 @@ func _gm_input(event: InputEvent) -> bool:
 		if event.pressed:
 			rmb_from = event.position
 		elif rmb_from != null:
-			if event.position.distance_to(rmb_from) < CLICK_SLOP:
+			if area.active():
+				_stop_aiming()
+				_gm_status("Cancelled.")
+			elif event.position.distance_to(rmb_from) < CLICK_SLOP:
 				_gm_right_click(event.position)
 			rmb_from = null
 		return true
@@ -4922,6 +5089,11 @@ func _gm_input(event: InputEvent) -> bool:
 				if content.dress():
 					npc_dress = "?"  # the bot answers enemy-placed with the new id
 				_send_creature({"type": "enemy-place", "npc": content.dress(), "enemies": [one]})
+				return true
+			if area.active():
+				var no: String = area.click(Input.is_action_pressed("select_add"))
+				if no != "":
+					_gm_status(no)
 				return true
 			if not aiming.is_empty():
 				_aim_click(event.position, Input.is_action_pressed("select_add"))
@@ -5978,7 +6150,7 @@ func _template_text(i: int) -> String:
 	if t.contains("\"Sound\"") and template_sound.get_selected_metadata() != null:
 		return t.replace("\"Sound\"", template_sound.get_selected_metadata())
 	if t.begins_with("SOUND") and template_sound.get_selected_metadata() != null:
-		return "SOUND " + template_sound.get_selected_metadata()
+		return "SOUND " + template_sound.get_selected_metadata() + t.trim_prefix("SOUND bell")
 	if t.contains("\"Name\"") and template_name.get_selected_metadata() != null:
 		var at := t.rfind("\"Name\"")  # (of two, the second)
 		t = t.left(at) + "\"%s\"" % template_name.get_selected_metadata() + t.substr(at + 6)
@@ -7483,6 +7655,7 @@ func undo_step(redo: bool) -> void:
 		sync_loot()  # laid items aren't part of the snapshot
 	else:
 		view.apply_data(cur["scene"], snap["scene"], true)
+	mixer.levels_again(cur["scene"], snap["scene"])
 	if cur["logic"] != snap["logic"]:
 		var open: String = str(triggers[trig_index]["id"]) if trig_index >= 0 and trig_index < triggers.size() else ""
 		_set_logic(snap["logic"])
