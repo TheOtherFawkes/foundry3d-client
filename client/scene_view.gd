@@ -329,6 +329,8 @@ func to_data() -> Dictionary:
 	var e := []
 	for v in effects.values():
 		e.append([v["x"], v["z"], v["kind"], snappedf(v["rot"], 0.00001)])
+		if int(v.get("g", 0)) > 0:
+			e[-1].append(int(v["g"]))
 	var parents := {}  # persistent ids that something is attached to
 	for v in props.values():
 		if int(v.get("p", 0)) != 0:
@@ -441,6 +443,8 @@ func to_data() -> Dictionary:
 				"fill": 1 if v["fill"] else 0})
 		if v.get("h", false):
 			rp[-1]["h"] = 1  # walkable only (a model shows the steps)
+		if int(v.get("g", 0)) > 0:
+			rp[-1]["g"] = int(v["g"])
 	var rf := []
 	for v in roofs.values():
 		var i: int = pal.call(v["spec"])
@@ -674,12 +678,15 @@ func _load_shapes(data: Dictionary, spec_at: Callable, sliced := false, ground :
 		for v in rp_list.slice(0, MAX_RAMPS):
 			if not v is Dictionary or not _pt_ok(v.get("a")) or not _pt_ok(v.get("b")):
 				continue
+			var before := ramps.size()
 			if add_ramp(Vector2(v["a"][0], v["a"][1]), Vector2(v["b"][0], v["b"][1]),
 					float(v["w"]) if _is_num(v.get("w")) else 1.5, _level(v.get("y0")), _level(v.get("y1")),
 					str(v.get("k")) if str(v.get("k")) in RAMP_KINDS else "ramp", spec_at.call([v.get("s", -1)], 0), false,
 					_flag(v["fill"]) if v.has("fill") else str(v.get("k")) != "spiral") \
 					and ((v.get("h") is bool and v["h"]) or (_is_num(v.get("h")) and int(v["h"]) == 1)):
 				ramps[-1]["h"] = true
+			if ramps.size() > before and _is_num(v.get("g")) and int(v["g"]) > 0:
+				ramps[-1]["g"] = int(v["g"])
 	if ground:
 		_replace_terrain(_read_terrain(data.get("terrain")))
 
@@ -802,6 +809,8 @@ func _load_lights(data: Dictionary) -> void:
 					lights[light_idx]["sh"] = 0  # objects cast no shadow in it
 				if light_idx >= 0 and _flag(l.get("off")):
 					lights[light_idx]["off"] = 1  # switched off
+				if light_idx >= 0 and _is_num(l.get("g")) and int(l["g"]) > 0:
+					lights[light_idx]["g"] = int(l["g"])
 	var s_list = data.get("sounds", [])
 	if s_list is Array:
 		for v in s_list:
@@ -810,6 +819,8 @@ func _load_lights(data: Dictionary) -> void:
 						float(v["r"]) if _is_num(v.get("r")) else 8.0, float(v["v"]) if _is_num(v.get("v")) else 0.8, str(v.get("on", "")))
 				if sound_idx >= 0 and _is_num(v.get("h")):
 					sounds[sound_idx]["h"] = clampf(float(v["h"]), -MAX_LEVEL, MAX_LEVEL)  # its own height above its level
+				if sound_idx >= 0 and _is_num(v.get("g")) and int(v["g"]) > 0:
+					sounds[sound_idx]["g"] = int(v["g"])
 	if fx != null:
 		fx.dirty = all
 		fx.moved = true
@@ -889,7 +900,7 @@ func _load_rest(lg: int, data: Dictionary, spec_at: Callable) -> bool:
 			if e is Array and e.size() >= 3 and _is_num(e[0]) and _is_num(e[1]) \
 					and Effects.SCENE_EFFECTS.has(str(e[2])):
 				var rot := float(e[3]) if e.size() >= 4 and _is_num(e[3]) else 0.0
-				add_effect(roundi(float(e[0])), roundi(float(e[1])), str(e[2]), rot)
+				add_effect(roundi(float(e[0])), roundi(float(e[1])), str(e[2]), rot, int(e[4]) if e.size() >= 5 and _is_num(e[4]) else 0)
 			await _slice()
 			if lg != _load_gen:
 				return false
@@ -1258,7 +1269,7 @@ func _apply_squares(old: Dictionary, data: Dictionary, was: Callable, now: Calla
 					add_roof(int(v[0]), int(v[1]), now.call(v, 2))
 				"effects":
 					if Effects.SCENE_EFFECTS.has(str(v[2])):
-						add_effect(int(v[0]), int(v[1]), str(v[2]), float(v[3]) if v.size() >= 4 and _is_num(v[3]) else 0.0)
+						add_effect(int(v[0]), int(v[1]), str(v[2]), float(v[3]) if v.size() >= 4 and _is_num(v[3]) else 0.0, int(v[4]) if v.size() >= 5 and _is_num(v[4]) else 0)
 		_in_order(built, b.keys())
 
 
@@ -5015,13 +5026,13 @@ static func effect_key(x: int, z: int, kind: String) -> String:
 
 
 # Different effects stack on a square; placing the same kind again replaces it.
-func add_effect(x: int, z: int, kind: String, rot: float) -> void:
+func add_effect(x: int, z: int, kind: String, rot: float, g := 0) -> void:
 	remove_effect(x, z, kind)
 	var n := Effects.make_scene_effect(kind)
 	n.position = Vector3(x, 0, z)
 	n.rotation.y = rot
 	add_child(n)
-	effects[effect_key(x, z, kind)] = {"node": n, "x": x, "z": z, "kind": kind, "rot": rot}
+	effects[effect_key(x, z, kind)] = {"node": n, "x": x, "z": z, "kind": kind, "rot": rot, "g": g}
 
 
 # Removes that kind from the square, or every effect there if kind is "".

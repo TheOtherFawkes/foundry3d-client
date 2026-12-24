@@ -63,6 +63,7 @@
 // WHEN scene STARTS runs when the DM shows the scene (needs no painted zone):
 // the place to start patrols.
 
+const { cleanJoins } = require("./joins.js");
 const { parseMusic, MUSIC_WORDS } = require("./music.js");
 
 let ABILITIES = []; // the ids of the game system's abilities, and the DR of a TEST that names none
@@ -495,7 +496,7 @@ function cleanLogic(logic, known) {
     if (!name || seenNames.has(name.toLowerCase())) continue;
     seenNames.add(name.toLowerCase());
     const y = isNum(c.y) ? Math.max(0, Math.round(c.y * 100) / 100) : 0;
-    checkpoints.push(y > 0 ? { name, x: Math.round(c.x), z: Math.round(c.z), y } : { name, x: Math.round(c.x), z: Math.round(c.z) });
+    checkpoints.push({ name, x: Math.round(c.x), z: Math.round(c.z), ...(y > 0 ? { y } : {}), ...(isNum(c.g) && c.g > 0 ? { g: Math.round(c.g) } : {}) });
   }
   const triggers = [];
   const seenIds = new Set();
@@ -529,9 +530,10 @@ function cleanLogic(logic, known) {
     } catch (e) {
       errors.push(`Trigger '${name}': ${e.message}`);
     }
-    triggers.push({ id, name, cells, script });
+    triggers.push({ id, name, cells, script, ...(isNum(t.g) && t.g > 0 ? { g: Math.round(t.g) } : {}) }); // g: moves with its added scene (joins.js)
   }
-  return { logic: { triggers, checkpoints }, errors };
+  const joins = cleanJoins(src.joins);
+  return { logic: { triggers, checkpoints, ...(joins.length ? { joins } : {}) }, errors };
 }
 
 function allSteps(list) {

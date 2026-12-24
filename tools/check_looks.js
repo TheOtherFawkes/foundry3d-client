@@ -32,7 +32,7 @@ const folders = list();
 Object.assign(globalThis, {
   Actor, CONST: { TOKEN_DISPOSITIONS: {} }, foundry: {}, File: class { constructor(_b, name) { this.name = name; } },
   Folder: { create: async (d) => { const f = new Doc(d); folders.push(f); return f; } },
-  game: { actors, folders, scenes: new Map([["s", scene]]), packs: new Map(), users: new Map([["p1", { name: "Mike" }]]) },
+  game: { system: { id: "test" }, documentTypes: { Actor: { hero: {}, monster: {} } }, actors, folders, scenes: new Map([["s", scene]]), packs: new Map(), users: new Map([["p1", { name: "Mike" }]]) },
   FilePicker: {
     browse: async (_s, d) => { if (!dirs.has(d)) throw new Error("no folder"); return { files: dirs.get(d), dirs: [...dirs.keys()].filter((x) => x && path.posix.dirname(x) === (d || ".")) }; },
     createDirectory: async (_s, d) => { const up = path.posix.dirname(d); if (dirs.has(d) || !dirs.has(up === "." ? "" : up)) throw new Error("can't"); dirs.set(d, []); },
@@ -49,7 +49,7 @@ const run = async (f, a) => f(a);
 const world = { F, Looks, Bodies, foundry: run, foundryLong: run, sessions: new Map([["p1", { character: { name: "Mike" } }]]), dms: new Map([["gm", {}]]), syncSceneId: "s",
   send: (m) => sent.push(m), requireDm: (id) => { if (id !== "gm") throw new Error("Only the GM."); }, pageError: (e) => e.message, sceneOf: () => "hall", stateNow: () => ({}), zoneUpdate() {}, enemyKey: (id) => id,
   broadcastPositions: async () => {}, console: { log() {}, warn: console.warn } };
-const code = [span("ENEMY_TYPES", "^};$"), span("ASSET_TYPES", "^};$"), span("MAX_ASSET_BYTES", "$"), span("MAX_MESSAGE", "$"), span("ACTOR_TYPE", "$"), span("LOOK_ID", "$"), span("LOOK_SLOTS", "$"),
+const code = [span("ENEMY_TYPES", "^};$"), span("ASSET_TYPES", "^};$"), "const characterRules = () => ({});", span("MAX_ASSET_BYTES", "$"), span("MAX_MESSAGE", "$"), span("ACTOR_TYPE", "$"), span("LOOK_ID", "$"), span("LOOK_SLOTS", "$"),
   span("MODULAR_SLOTS", "$"), span("isPicture", "$"), span("contentLock", "$"), span("looksLock", "$"), span("defaultSaves", "$"), span("bodyLook", "$"), span("drawn", "$"), span("keepHeight", "$"),
   ...["contentLocked", "cleanRef", "cleanModel", "isObjectKind", "cleanText", "cleanLook", "lookFor", "placeEnemies", "sendLooks", "saveDefault"].map(cut),
   "return { ENEMY_TYPES, placeEnemies, handle: async (from, msg) => { switch (msg.type) {", ...["enemy-place", "enemy-draw", "enemy-look", "enemy-height", "looks-default", "looks-get", "looks-change", "asset-chunk", "pictures-list"].map(cases), "} } };"].join("\n");

@@ -278,6 +278,7 @@ module.exports = (on) => {
     if (on.inFight(sc.name)) sc.pausing = false;
     const people = on.people(sc);
     watch(sc, people);
+    if ((sc.calm || 0) > now) return; // a scene was just added or moved (joins.js): the clients, who find the ways, build it first
     const fight = on.inFight(sc.name) || sc.pausing;
     const asks = [];
     let told = false;

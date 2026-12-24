@@ -130,10 +130,10 @@ function gamePage() {
       else if (data === "2") ws.send("3");
       else if (data.startsWith("40")) { socket.connected = true; tries = 0; tell("connect"); game.ready = true; }
       else if (data.startsWith("42")) {
-        const [e, d] = JSON.parse(data.slice(2));
+        const [e, d, ...more] = JSON.parse(data.slice(2));
         if (e === "active") { const u = game.users.get(d.id); if (u) { u.active = d.on; Hooks.call("userConnected", u, d.on); } }
         else if (e === "run") ws.send("42" + JSON.stringify(["ran", { n: d.n, v: await (0, eval)(d.code) }]));
-        else tell(e, d);
+        else tell(e, d, ...more);
       }
     };
     ws.onclose = () => {
@@ -163,6 +163,8 @@ class FakeFoundry {
     this.port = 0;
     this.logins = [];          // who came in through the join form
     this.asked = new Map();
+    this.names = true;         // it says who sent a message, as Foundry does (its last argument)
+    this.keeps = true;         // it hands a message only to its recipients
     this.n = 0;
   }
 
@@ -256,7 +258,7 @@ class FakeFoundry {
         const [e, d, o] = JSON.parse(t.slice(2).replace(/^\d+/, ""));
         if (e === "world") this.world = JSON.parse(d);
         else if (e === "ran") { this.asked.get(d.n)?.(d.v); this.asked.delete(d.n); }
-        else if (e === "module.foundry3d") for (const s of [...this.sockets]) if (s !== me && s.user && (!o?.recipients || o.recipients.includes(s.user))) say(s, e, d);
+        else if (e === "module.foundry3d") for (const s of [...this.sockets]) if (s !== me && s.user && (!this.keeps || !o?.recipients || o.recipients.includes(s.user))) say(s, e, d, ...(this.names ? [user] : []));
       }
     });
   }
@@ -269,4 +271,24 @@ class FakeFoundry {
     return new Promise((r) => { this.asked.set(n, r); s.ws.send("42" + JSON.stringify(["run", { n, code }])); setTimeout(() => r(undefined), 3000); });
   }
 }
-module.exports = { FakeFoundry };
+// The whole rules bot with its browser, a program of its own, in the world of F. RULES_BOT=<folder>: another version of it.
+function startBot(F) {
+  const { tmp, root } = require("./stand_in");
+  const { spawn } = require("child_process");
+  const from = process.env.RULES_BOT || path.join(root, "rules-bot"), to = fs.mkdtempSync(path.join(tmp, "rules-bot-"));
+  for (const e of fs.readdirSync(from)) {
+    if (/^(node_modules|\.|scenes$|import$|config\.json|current-scene|library-)/.test(e)) continue;
+    fs.cpSync(path.join(from, e), path.join(to, e), { recursive: true });
+  }
+  fs.symlinkSync(fs.realpathSync(path.join(root, "rules-bot/node_modules")), path.join(to, "node_modules"), "junction");
+  fs.writeFileSync(path.join(to, "current-scene.json"), JSON.stringify({ name: "hall", path: "worlds/w/foundry3d-scenes/hall.json", version: "1", worldId: "w" }));
+  const bot = { log: "" };
+  bot.p = spawn(process.execPath, ["bot.js"], { cwd: to, env: { ...process.env, FOUNDRY3D_URL: F.url, FOUNDRY3D_BOT_USER: "Bot", FOUNDRY3D_BOT_PASSWORD: "", FOUNDRY3D_LIBRARY: "" } });
+  for (const s of [bot.p.stdout, bot.p.stderr]) s.on("data", (b) => { bot.log += b; if (process.env.LOG) process.stderr.write("BOT " + b); });
+  bot.p.on("exit", (c) => { bot.ended = c ?? -1; });
+  bot.says = (t) => bot.log.includes(t);
+  bot.count = (t) => bot.log.split(t).length - 1;
+  return bot;
+}
+
+module.exports = { FakeFoundry, startBot };
