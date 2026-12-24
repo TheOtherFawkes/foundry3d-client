@@ -1120,18 +1120,20 @@ function cleanScene(scene) {
       const far = o[18] ? 1 : 0; // always visible: the players' draw distance doesn't hide it
       const fog = far && num(o[19]) ? Math.min(1, Math.max(0, Math.round(o[19] * 1000) / 1000)) : 0; // ... and how much fog lies on it, near or far
       const soft = num(o[20]) && o[20] > 0 ? Math.round(o[20] * 1000) / 1000 : 0; // how wide the ground fades up on it (client soft_joins.gd)
-      const link = uid > 0 || mnt !== "" || tall !== 1 || far === 1 || soft > 0;
+      const sit = [-1, 1, 2].includes(o[21]) ? o[21] : 0; // on uneven ground: 1 level, 2 tilted; -1 = put on the ground when loaded (client footing.gd)
+      const link = uid > 0 || mnt !== "" || tall !== 1 || far === 1 || soft > 0 || sit !== 0;
       if (oy !== 0 || name || blk >= 0 || hh || tilt || link) out.push(oy);
       if (name || blk >= 0 || hh || tilt || link) out.push(name); // a name scripts use (MOVE, PATROL) and lights/sounds attach to
       if (blk >= 0 || hh || tilt || link) out.push(blk);
       if (hh || tilt || link) out.push(hh);
       if (tilt || link) out.push(tx, tz);
       if (link) out.push(uid, par);
-      if (mnt || tall !== 1 || far || soft) out.push(mnt);
-      if (tall !== 1 || far || soft) out.push(tall);
-      if (far || soft) out.push(far);
-      if (fog || soft) out.push(fog);
-      if (soft) out.push(soft);
+      if (mnt || tall !== 1 || far || soft || sit) out.push(mnt);
+      if (tall !== 1 || far || soft || sit) out.push(tall);
+      if (far || soft || sit) out.push(far);
+      if (fog || soft || sit) out.push(fog);
+      if (soft || sit) out.push(soft);
+      if (sit) out.push(sit);
       return out;
     });
   // Shape rooms (step 7): polygons drawn in order; they merge in the clients.

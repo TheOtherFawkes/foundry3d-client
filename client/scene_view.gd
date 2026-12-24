@@ -65,6 +65,7 @@ const Models := preload("res://models.gd")
 const Rooms := preload("res://rooms.gd")
 const RoomBuild := preload("res://room_build.gd")
 const Bumpy := preload("res://bumpy.gd")
+const Footing := preload("res://footing.gd")
 const Areas := preload("res://areas.gd")
 const Terrain := preload("res://terrain.gd")
 const TerrainSheet := preload("res://terrain_sheet.gd")
@@ -149,6 +150,7 @@ var ground_gen := 0            # changes with the ground areas (_build_gen too, 
 var _filled_ramps := {}        # index in ramps -> its mesh (reaches down to the ground)
 var _door_gaps: Array = []     # [[a, b, y]] doorway openings (the Fill tool treats them as closed)
 var moving_rooms := false      # rooms or walls are being dragged (dm_builder.gd)
+var footing: Footing            # the ground as it is seen: feet, cameras and objects on it
 var built: RoomBuild          # which part of it stands, so that a change makes only what it touches anew
 var _unit: RoomBuild.Unit     # the wall being built: what is put in the scene belongs to it
 var _corner_dirs := {}         # "x,z@y" -> [directions of walls ending there] (box walls stretch only into corners)
@@ -210,6 +212,7 @@ func _init() -> void:
 	roof_mesh = BoxMesh.new()
 	roof_mesh.size = Vector3(1, FLOOR_THICK, 1)
 	built = RoomBuild.new(self)
+	footing = Footing.new(self)
 	_room_root = Node3D.new()
 	add_child(_room_root)
 	_ground_root = Node3D.new()
@@ -341,7 +344,8 @@ func to_data() -> Dictionary:
 		var tall := snappedf(float(v.get("v", 1.0)), 0.001)  # stretched in height
 		var far := 1 if v.get("far", false) else 0  # always visible: no draw distance
 		var se := snappedf(float(v.get("se", 0.0)), 0.001)  # how far the ground climbs up on it (soft_joins.gd)
-		var more := link or mnt != "" or tall != 1.0 or far == 1 or se > 0.0
+		var sit := int(v.get("sit", 0))  # how it stands on uneven ground (footing.gd)
+		var more := link or mnt != "" or tall != 1.0 or far == 1 or se > 0.0 or sit != 0
 		if str(v.get("name", "")) != "" or blk >= 0 or hh != 0.0 or tilt or more:
 			oa.append(str(v.get("name", "")))
 		if blk >= 0 or hh != 0.0 or tilt or more:
@@ -354,16 +358,18 @@ func to_data() -> Dictionary:
 		if more:
 			oa.append(int(v["u"]) if link else 0)
 			oa.append(pu)
-		if mnt != "" or tall != 1.0 or far == 1 or se > 0.0:
+		if mnt != "" or tall != 1.0 or far == 1 or se > 0.0 or sit != 0:
 			oa.append(mnt)
-		if tall != 1.0 or far == 1 or se > 0.0:
+		if tall != 1.0 or far == 1 or se > 0.0 or sit != 0:
 			oa.append(tall)
-		if far == 1 or se > 0.0:
+		if far == 1 or se > 0.0 or sit != 0:
 			oa.append(far)
-			if v.get("fa", 0.0) > 0.0 or se > 0.0:
+			if v.get("fa", 0.0) > 0.0 or se > 0.0 or sit != 0:
 				oa.append(v.get("fa", 0.0))
-		if se > 0.0:
+		if se > 0.0 or sit != 0:
 			oa.append(se)
+		if sit != 0:
+			oa.append(sit)
 		o.append(oa)
 	var rm := []
 	for r in rooms:
@@ -840,6 +846,12 @@ func _load_rest(lg: int, data: Dictionary, spec_at: Callable) -> bool:
 	await _settle_props(null, null, true)
 	if lg != _load_gen:
 		return false
+	for id in prop_ids:
+		if id >= 0 and props[id].has("sit"):
+			footing.put_new(id)
+			await _slice()
+			if lg != _load_gen:
+				return false
 	show_levels(levels_shown)
 	if fx != null:
 		fx.dirty = true
@@ -926,9 +938,17 @@ func _load_prop(o, spec_at: Callable) -> int:
 		set_prop_far(pid, true, _far_fog(o))
 	if pid >= 0 and o.size() >= 21 and _is_num(o[20]):
 		set_prop_soft(pid, float(o[20]))
+	if pid >= 0:
+		_read_sit(props[pid], o)
 	if pid >= 0 and o.size() >= 10 and o[9] is String:
 		props[pid]["name"] = str(o[9]).strip_edges()
 	return pid
+
+
+# How it stands on uneven ground (footing.gd); missing = by itself.
+func _read_sit(p: Dictionary, o: Array) -> void:
+	if o.size() >= 22 and _is_num(o[21]) and int(o[21]) in [Footing.NOT_YET, Footing.LEVEL, Footing.TILTED]:
+		p["sit"] = int(o[21])
 
 
 const SHAPE_PARTS := ["rooms", "lines", "doors", "windows", "pieces", "ramps"]
@@ -1281,6 +1301,9 @@ func _apply_props(old: Dictionary, data: Dictionary, was: Callable, now: Callabl
 		if swap and ids[i] >= 0:
 			_number_prop(ids[i], gone[left.find(i)])
 			ids[i] = gone[left.find(i)]
+	for id in ids:
+		if id >= 0:
+			footing.put_new(id)
 	prop_ids = prop_ids.slice(0, from) + ids + prop_ids.slice(prop_ids.size() - end)
 	ids = prop_ids
 	_in_order(props, ids)
@@ -1345,6 +1368,8 @@ func _change_prop(id: int, o: Array, spec_at: Callable) -> void:
 		p["m"] = str(o[16])  # an overridden mount side
 	p["v"] = num.call(17, 1.0) if num.call(17, 1.0) > 0.0 else 1.0
 	set_prop_soft(id, num.call(20, 0.0))
+	p.erase("sit")
+	_read_sit(p, o)
 	_links_ok = false
 	var spec: Dictionary = spec_at.call(o, 5)
 	var far := o.size() > 18 and _flag(o[18])
@@ -2751,7 +2776,13 @@ func _stair_mat(spec: Dictionary) -> Material:
 # The ground height at p for a body whose feet are at from_y: the highest floor,
 # ramp or stair at or below from_y + STEP_UP (so bodies climb ramps and small
 # steps, and fall off edges).
+var on_floor = null            # what it found: the merged room or ground there; null = the terrain
+var on_ramp := false           # ... or stairs
+
+
 func ground_at(p: Vector2, from_y: float) -> float:
+	on_floor = null
+	on_ramp = false
 	var best := 0.0
 	var reach := from_y + STEP_UP
 	# The terrain is solid ground: always under the feet however steep the climb,
@@ -2760,20 +2791,23 @@ func ground_at(p: Vector2, from_y: float) -> float:
 		best = terrain.height_at(p.x, p.y)
 	for sh in shapes:
 		var y: float = sh["y"]
-		if y > best and y <= reach and Rooms.inside([sh], p):
+		if y >= best and y <= reach and _shape_box(sh).has_point(p) and Rooms.inside([sh], p):
 			best = y
+			on_floor = sh
 	for g in grounds:
 		var y: float = g["y"]
 		if y < 0.01:
 			continue  # storey-0 ground lies on the terrain (counted above)
 		if y > best and y <= reach and Rooms.inside([g], p):
 			best = y
+			on_floor = g
 	for r in ramps:
 		var t := _ramp_t(r, p)
 		if t >= 0.0:
 			var h := _ramp_height(r, t) if _post_depth(r, p) <= 0.0 else maxf(r["y0"], r["y1"])
 			if h > best and h <= reach:
 				best = h
+				on_ramp = true
 	return best
 
 
@@ -4016,6 +4050,7 @@ func set_loot(list: Array) -> void:
 				clampf(float(y), 0.0, MAX_LEVEL) if (y is float or y is int) else 0.0)
 		if id >= 0:
 			props[id]["world"] = "loot"
+			footing.lay(id)
 
 
 func add_world_prop(v) -> void:
@@ -4030,6 +4065,7 @@ func add_world_prop(v) -> void:
 			float(v[8]) if v.size() > 8 else 0.0)
 	if id >= 0:
 		props[id]["world"] = "script"
+		footing.lay(id)
 
 
 func _build_prop(o: Dictionary) -> void:
@@ -4532,11 +4568,14 @@ func glide_prop(n: String, x: float, z: float, rot: float, dur: float) -> void:
 		(o["tween"] as Tween).kill()
 	var tw := create_tween()
 	o["tween"] = tw
+	var stood := footing.rests(id)
 	turn_prop(id, rot + PI)  # objects face -Z; turn the front along the way
 	tw.tween_method(func(t: float):
 		if props.has(id):
 			var q := from.lerp(Vector2(x, z), t)
-			move_prop(id, q.x, q.y), 0.0, 1.0, maxf(0.05, dur))
+			move_prop(id, q.x, q.y)
+			if stood:
+				footing.put(id), 0.0, 1.0, maxf(0.05, dur))
 	if node == null:
 		tw.kill()
 

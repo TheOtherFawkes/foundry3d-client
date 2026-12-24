@@ -36,6 +36,7 @@ var _built_wait := 0         # frames until a big selection's place is worked ou
 var _state: Array = []       # what was picked, and where, when _sync last looked
 var _key := ""               # what the stand-ins were made for
 var _start := {}             # stand-in -> its transform when the drag began
+var _stood := {}             # stand-in -> its object stood on the ground when this drag began
 var _lift_of := {}           # stand-in -> this drag lifts it instead of re-sticking
 var _no_pick: Array = []     # meshes left out of the surface test while they move
 
@@ -284,6 +285,7 @@ func _on_begin(m) -> void:
 	dm.undo_mark("Turn" if m == TransformMode.ROTATE else "Move")
 	_start.clear()
 	_lift_of.clear()
+	_stood.clear()
 	for it in _items:
 		_start[it["node"]] = (it["node"] as Node3D).global_transform
 		if it["t"] == "built":
@@ -326,6 +328,7 @@ func _on_end(_m) -> void:
 	_hide_moving(false)
 	_start.clear()
 	_lift_of.clear()
+	_stood.clear()
 	if view != null and view.fx != null:
 		view.fx.moved = true
 	dm.undo_commit()
@@ -446,6 +449,17 @@ func _apply_prop(it: Dictionary, rotating: bool) -> void:
 	var g := Transform3D(n.global_transform.basis.orthonormalized(), n.global_transform.origin)
 	var lift: bool = _lift_of.get(n, false)
 	var to_view := view.global_transform.affine_inverse()
+	# What stands on the ground goes on doing so, unless it is lifted or tilted by hand.
+	if not _stood.has(n):
+		_stood[n] = view.footing.rests(id)
+	if _stood[n] and not lift and not dm.free_place and (not rotating or absf(g.basis.y.y - (_start[n] as Transform3D).basis.orthonormalized().y.y) < 0.0005):
+		var at := to_view * g
+		view.move_prop(id, at.origin.x, at.origin.z)
+		view.turn_prop(id, at.basis.get_euler().y)
+		view.footing.put(id)
+		n.global_transform = view.global_transform * Transform3D(Basis.from_euler(Vector3(float(o.get("rx", 0.0)), o["rot"], float(o.get("rz", 0.0)))),
+				(o["node"] as Node3D).position)
+		return
 	if o.get("t", false):
 		if lift:
 			o.erase("t")  # raised: it no longer follows the ground (t is only on the ground storey)

@@ -115,6 +115,7 @@ var my_shadow: Avatar          # the same body, shadow only; the camera sits at 
 var my_body_key := ""          # what the two show now (rebuilt when it changes)
 var my_body_last := Vector3.ZERO
 var my_acts := 0               # Play as: one-off animations of the played character shown so far
+var cam_up := 0.0              # how much higher than our level the ground around us is seen (footing.gd glide)
 var cam_lag := 0.0             # a step up or a fall to the ground still to show: fades out, so the view glides
 var enemy_looks := {}          # NPC / enemy id -> {lk, look}: own looks the GM gave them (bot "enemy-looks")
 var arts := {}                 # user id or creature id -> its avatar picture in Foundry (for flat characters)
@@ -574,6 +575,16 @@ func _on_setting_changed(key: String) -> void:
 		_label_targets()
 
 
+# The camera's height over the ground around us. up: how much higher our level is than a
+# frame ago. What is a step and not a slope, the view glides over.
+func _glide(up: float, delta: float) -> void:
+	var was := cam_up
+	cam_up = view.footing.glide(Vector2(token.position.x, token.position.z), token.position.y)
+	up += cam_up - was
+	if absf(up) > MOVE_SPEED * delta * 1.5 + 0.01 and absf(up) < 1.0:
+		cam_lag -= up
+
+
 func _update_camera() -> void:
 	if death != null and death.active():
 		death.place_camera(camera)
@@ -584,9 +595,10 @@ func _update_camera() -> void:
 		# The shadow stands on the ground; the body we see hangs from the camera.
 		my_shadow.position = token.position
 		my_shadow.rotation.y = token.rotation.y
-		eye = token.position + Vector3(0, my_shadow.eye_height() + cam_lag, 0)
+		eye = token.position + Vector3(0, my_shadow.eye_height() + cam_up + cam_lag, 0)
 		my_body.rotation.y = token.rotation.y
-		my_body.hang(eye)
+		# Its feet on the bumps the camera glides over (its neck never up into the picture).
+		my_body.hang(eye + Vector3(0, clampf(my_shadow.stand.position.y * my_shadow.scale.y - cam_up, -0.3, 0.04), 0))
 	camera.position = eye
 	camera.rotation = Vector3(look_pitch, token.rotation.y, 0)
 	if view != null:
@@ -1917,6 +1929,7 @@ func _play_other(o: Dictionary, delta: float) -> void:
 		else:
 			var forward := Vector3(0, 0, -1).rotated(Vector3.UP, node.rotation.y)
 			backwards = forward.dot(dir) < -0.3
+	node.stand_on(view.footing, delta)
 	node.set_motion(ground_speed, backwards, delta)
 
 
@@ -2034,6 +2047,8 @@ func _update_my_body(delta: float) -> void:
 		my_body.set_dead(false, true)
 		my_shadow.set_dead(false, true)
 	cam_lag *= exp(-10.0 * delta)
+	_glide(0.0, delta)  # (we may stand still while the ground is made or changed)
+	my_shadow.stand_on(view.footing, delta)
 	var moved := token.position - my_body_last
 	moved.y = 0.0
 	my_body_last = token.position
@@ -2233,9 +2248,8 @@ func _process(delta: float) -> void:
 	var gy := token.position.y if view.scene_loading or load_state != "" else _follow_ground(Vector2(token.position.x, token.position.z), token.position.y, delta)
 	if along or gy != token.position.y or turn != 0.0 or walk != 0.0 or strafe != 0.0:
 		var up := gy - token.position.y
-		if up > MOVE_SPEED * delta * 1.5 + 0.01 and up < 1.0:
-			cam_lag -= up  # a step, not a slope: the view glides up
 		token.position.y = gy
+		_glide(up if up > 0.0 else maxf(up, -MOVE_SPEED * delta), delta)
 		_update_camera()
 	_update_move_ring()
 	_update_reach(delta)
@@ -3388,6 +3402,7 @@ func _move_enemy(en: Dictionary, delta: float) -> void:
 		node.position.y = g if g >= keep_y else maxf(g, keep_y - FALL_SPEED * delta)
 	else:
 		node.position.y = _follow_ground(at, keep_y, delta)
+	node.stand_on(view.footing, delta)
 	node.set_motion(speed, false, delta)
 
 

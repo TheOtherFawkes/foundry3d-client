@@ -258,6 +258,7 @@ func _lay_body(delta: float) -> void:
 		top = _headroom(here)
 		var b := Vector3(0, 0, 1).rotated(Vector3.UP, main.token.rotation.y)
 		back = Vector3.ZERO if main.view.blocks_line(here, here + b * (BACK + 0.3)) else b * BACK
+	body.stand_on(main.view.footing, delta)
 	body.set_motion(0.0, false, delta)
 
 
@@ -317,7 +318,7 @@ func _find_spot() -> bool:
 			continue
 		if not v.can_stand(p, 0.35) or v._wall_gap(p, 0.35) < (1.2 if i < 14 else 0.3) or _on_screen(p) or not _clear(p):
 			continue
-		reaper.position = p
+		reaper.position = p + Vector3(0, v.footing.foot(q, p.y), 0)
 		reaper.visible = true
 		placed = true
 		was_seen = false
