@@ -805,6 +805,7 @@ Build order (set 2026-12-12; one step per build):
 - GM messages: `music-do {what: list-play {id, with}, list-stop, list-new, list-set, list-delete, list-order, list-copy, remove, hush}`; bot `music-made {id, ask}`; `music-list` / `music-changed` carry `lists`, `music-list` also `files`. Scene `mix` entries may be `{p, n, l}` = a whole playlist.
 - Reset triggers brings combat music back if a script had replaced it (`st.gone` = "script"), not if somebody else had.
 - Godot's Tree doesn't always name the row under the mouse at a drop: work it out from `get_item_area_rect` (`_drop_on_tracks`).
+- A game that stands still while joining hears `mix` and `clock` late: it then asks again (`time-get`), and of two starts the earlier one counts (`mix_player.gd`).
 - Check: `node tools/check_music.js` (`SHOTS=<folder>` in a window: with real dragging). `tools/stand_in.js` = the stand-in for Foundry, the whole bot and the real game, shared with `check_creation.js`.
 
 ### Simple Music window, volumes for everyone (owner ask, built 2026-12-24, awaiting the owner's test)
@@ -914,7 +915,8 @@ Build order (set 2026-12-12; one step per build):
 - In a fight: on the turn of one of the two.
 - Messages: `trade-ask {who}` -> `prompt`, `trade-asked {text}`; bot `trade {id, v, seq, ok, with, mine, theirs, note}`, `trade-closed {text}`; client `trade-offer {id, seq, items: {id: n}, money: {path: n}}`, `trade-agree {id, v, on}`, `trade-close`.
 - A GM playing a creature can ask players to trade; players can't ask a creature, as their game doesn't know that somebody plays it.
-- Check: `node tools/check_trade.js`. Not tested on a real Foundry.
+- Reset turn: a trade that can't go back stays, and what it gave away of things looted that turn stays away from the body and the floor too (`trade.js stayGone`).
+- Check: `node tools/check_trade.js`. Not tested on a real Foundry. `node tools/check_together.js` checks trading with looting, a fight with chat, the clock with soft edges, and late joiners with music.
 
 ### Log-in picture (owner ask, built 2026-12-24, awaiting the owner's test)
 
