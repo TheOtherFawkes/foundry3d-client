@@ -1736,7 +1736,10 @@ async function lootChanged(name) {
   } else {
     for (const [gm, d] of dms) if (d.view === name) send(lootMessage(gm, name, list));
   }
-  await foundry(F.saveLoot, { fileName: name, loot: list }).catch((e) => console.warn("Could not save the scene's items: " + e.message));
+  await foundry(F.saveLoot, { fileName: name, loot: list }).catch((e) => {
+    console.warn("Could not save the scene's items: " + e.message);
+    tellGms(`The items lying in '${name}' could not be saved in Foundry (${pageError(e)}): they are gone when the rules bot starts anew.`);
+  });
 }
 
 async function readLoot(fileName) {
@@ -2751,6 +2754,7 @@ function characterRules() {
     return JSON.parse(fs.readFileSync(path.join(__dirname, "characters.json"), "utf8"));
   } catch (e) {
     console.warn("characters.json could not be read: " + e.message);
+    tellGms("rules-bot/characters.json could not be read, so new characters are made the plain way: " + e.message);
     return {};
   }
 }
