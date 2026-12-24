@@ -866,15 +866,18 @@ Build order (set 2026-12-12; one step per build):
 ### Soft edges and masks (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - **Owner's words:** smoothing only when switched on: while building, or by click; walls too, nothing is restricted that needn't be; masks target or protect any number of textures, by eyedropper or list.
-- Scene JSON `soft` [{p, h, y, w, mask}] (areas where edges are soft, `view.soft`), `s` and `e` on wall pieces, and `mask` {m, t} (the GM's mask, `view.gm_mask`). Missing = as before. Undo and patches need nothing extra for it; bot.js `cleanScene` has to know every key, or players don't get it.
+- Scene JSON `soft` [{p, h, y, w, mask, k}] (areas where edges are soft, `view.soft`; k = of which edges, see below), `s` and `e` on wall pieces, and `mask` {m, t} (the GM's mask, `view.gm_mask`). Missing = as before. Undo and patches need nothing extra for it; bot.js `cleanScene` has to know every key, or players don't get it.
 - `client/soft_edges.gd` lays thin bands over the hard ground, floors and walls, only along edges; the ground itself stays one skin. After a change, tiles are made anew a few milliseconds per frame (`work`), so anything that checks right after an edit has to wait a frame or two.
 - Its shader must use the same light code as the ground (`scene_fx.gd` LIGHT_CODE, no specular), or bands look paler than what is beside them.
 - `client/paint_mask.gd` (`dm.smoother.mask`) is asked through `view.paint_ok`, which `dm_smooth.gd rules()` sets only while a tool acts. A new way to paint has to ask it too (`view.may_paint`).
 - **Owner's decision:** beside a protected texture the blend lies only on the other side, the protected one stays untouched. That is what the `mask` of a soft area and `e` of a wall piece keep: the fade is moved by half its width (`soft_edges.gd _band`, `_lay_joint`). A village wall's own look can't be laid over another texture, so where that is the protected side the edge stays hard (owner agreed).
 - The mask belongs to the scene: `paint_mask.gd` writes it to `view.gm_mask`, every change is one undo step, and `view.gm_mask_loaded` brings it back into the panel. A scene without one opens with the mask off; Generate keeps it.
 - Not under the mask: placing objects (owner: "placing" means laying ground), Paint it and the side buttons in Selection, World > Ground.
-- Not covered yet (a job of its own): room floor against outside ground, wall foot, wall corners, roofs, objects, old grid walls; "Soft edges" while building in Room, Walls and Roof.
-- Check: `godot --headless --path client res://tests/soft_check.tscn`.
+- **Where different surfaces meet** (built 2026-12-24, awaiting the owner's test): `client/soft_joins.gd` (`soft_fx.joins`). `k` "floor" = room floor against outside ground, "foot" = wall against floor, "corner" = two walls, "roof" = wall against ceiling, missing = two textures side by side; an object's own width is `se` (props index 20). A new kind needs its place in KINDS, in `dm_smooth.gd EDGES` and in bot.js `cleanScene`. It cuts the triangles that are really there and lays the other texture on them, on other threads; what those threads read must not change meanwhile.
+- Smooth edges > "Which edges" picks the kind, "All edges" at first.
+- `client/soft_moves.gd` takes soft edges along when rooms, their sides or walls move, by hand or by typed numbers. A new way to move built things has to use it too.
+- Not covered: the outside edge of roofs, stairs, door leaves, objects standing on other objects; "Soft edges" while building in Room, Walls and Roof. Moving a ground area by itself, copying or deleting a room leaves the soft areas as they are.
+- Checks: `godot --headless --path client res://tests/soft_check.tscn`, also `join_check` and `move_soft_check`; `node tools/check_soft.js` = through the whole bot to Foundry and a player. A big town with every edge soft loads about 3 s longer (`load_bench.tscn -- --soft`).
 
 ### The GM moves players' characters (owner ask, built 2026-12-23, awaiting the owner's test)
 
