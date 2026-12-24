@@ -8006,6 +8006,17 @@ func _place_stamp(at: Vector2) -> void:
 		nl["g"] = group
 		nl["y"] = y
 		data["lines"].append(nl)
+	for g in stamp.get("grounds", []):  # patches on its floors
+		var ng: Dictionary = g.duplicate(true)
+		for ring in [ng["p"]] + ng.get("h", []):
+			for i in ring.size():
+				var v := _stamp_pt(ring[i], at)
+				ring[i] = [v.x, v.y]
+		ng["f"] = idx.call(g["f"])
+		ng["y"] = y
+		if not data.has("grounds"):
+			data["grounds"] = []
+		data["grounds"].append(ng)
 	for d in stamp["doors"]:
 		var nd: Array = (d as Array).duplicate()
 		var v := _stamp_pt(d, at)

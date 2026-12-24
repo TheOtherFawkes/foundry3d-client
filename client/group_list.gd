@@ -6,6 +6,7 @@ extends "res://clutter_editor.gd"
 signal often                   # a "How often" was changed
 signal add(from: Control)      # Add... was clicked: something is to be picked under it
 
+var extra: HFlowContainer       # room for more about the group, under the list
 var key := ""                  # the setting shown
 var _group: Array = []         # [[id, how often], ...], the Generator's own: changed in place
 
@@ -22,6 +23,8 @@ func setup(owner_dm) -> void:
 	var b := _button(box, "Add...", func(): pass)
 	b.pressed.connect(func(): add.emit(b))
 	b.tooltip_text = "One more to mix in."
+	extra = HFlowContainer.new()
+	box.add_child(extra)
 
 
 func show_group(text: String, head: String) -> void:

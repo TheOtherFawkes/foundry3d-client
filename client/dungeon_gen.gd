@@ -29,6 +29,8 @@ const Models := preload("res://models.gd")
 const Props := preload("res://props.gd")
 const Bumpy := preload("res://bumpy.gd")
 const Terrain := preload("res://terrain.gd")
+const GroundMix := preload("res://ground_mix.gd")
+const Regions := preload("res://regions.gd")
 
 const PARAMS := {
 	# key: [default, min, max, step]
@@ -55,7 +57,12 @@ const STYLES := ["plain", "arch", "framed", "battlement", "pillars"]
 # Settings that hold one thing (its id) or a group of them: [[id, how often], ...], and
 # their defaults. Each house draws its own from a group. "" for face and base (the
 # textures of kit walls) = the kit's own look, "theme" as a style = the theme's walls.
-const GROUPS := {"floor": "stone", "wall": "stone", "face": "", "base": "", "style": "plain"}
+const GROUPS := {"floor": "stone", "wall": "stone", "face": "", "base": "", "style": "plain", "ground": "grass", "path": "dirt"}
+# How several textures of one of them lie on the ground: [way, metres across a patch]. "even" = small
+# patches all over, "clumped" = large ones; "rooms" (floors only) = one texture for each room.
+const MIXES := {"floor": ["rooms", 3.0], "ground": ["clumped", 12.0], "path": ["clumped", 12.0]}
+const PATCH := {"rooms": 3.0, "even": 3.0, "clumped": 12.0}  # metres to start with
+const PATCH_MIN := 0.5
 
 # Themes (what goes inside, outside, by houses, on the square; textures and
 # numbers) are data in asset_roles.gd, built-in plus the DM's own.
@@ -107,14 +114,14 @@ static func clean(o: Dictionary) -> Dictionary:
 	out["roofs"] = bool(o.get("roofs", true))
 	for k in GROUPS:
 		out[k] = group(k, o.get(k))
+	for k in MIXES:
+		out[k + "_mix"] = mix_of(k, o.get(k + "_mix"))
 	# By id or by name; one the GM deleted gives way to another, or to no clutter at all.
 	var themes := AR.theme_names()
 	out["theme"] = AR.find_theme(str(o.get("theme", "castle")))
 	if out["theme"] == "" and not themes.is_empty():
 		out["theme"] = "castle" if themes.has("castle") else themes[0]
 	out["kind"] = str(o.get("kind", "rooms")) if str(o.get("kind", "")) in KINDS else "rooms"
-	out["ground"] = str(o.get("ground", "grass"))
-	out["path"] = str(o.get("path", "dirt"))
 	out["seed"] = int(o.get("seed", 1)) if (o.get("seed") is int or o.get("seed") is float) else 1
 	return out
 
@@ -143,6 +150,79 @@ static func group(key: String, v) -> Variant:
 	return out if out.size() > 1 else (GROUPS[key] if out.is_empty() else out[0][0])
 
 
+# How a setting of MIXES is spread, checked.
+static func mix_of(key: String, v) -> Array:
+	var way: String = str(v[0]) if v is Array and not v.is_empty() else str(MIXES[key][0])
+	if not PATCH.has(way) or (way == "rooms" and key != "floor"):
+		way = MIXES[key][0]
+	var size: float = float(v[1]) if v is Array and v.size() > 1 and (v[1] is float or v[1] is int) else PATCH[way]
+	return [way, maxf(size, PATCH_MIN)]
+
+
+# Does a setting of MIXES lie in patches?
+static func _in_patches(o: Dictionary, key: String) -> bool:
+	return o[key] is Array and o[key + "_mix"][0] != "rooms" and o[key].filter(func(e): return e[1] > 0.0).size() > 1
+
+
+# The texture of a setting that comes up most: patches of the others lie on it.
+static func _main(o: Dictionary, key: String) -> String:
+	if not o[key] is Array:
+		return o[key]
+	var best: Array = o[key][0]
+	for e in o[key]:
+		if e[1] > best[1]:
+			best = e
+	return best[0]
+
+
+static func _index(scene: Dictionary, id: String) -> int:
+	for i in scene["textures"].size():
+		if scene["textures"][i]["t"] == id:
+			return i
+	scene["textures"].append({"t": id, "s": 1.0, "r": 0, "c": "ffffff"})
+	return scene["textures"].size() - 1
+
+
+# Lays the other textures of a setting over the area, in patches. fade: around the box as well.
+static func _patch(scene: Dictionary, o: Dictionary, key: String, area: Array, y: float, u: int, num: int, fade := false) -> void:
+	if not _in_patches(o, key) or area.is_empty():
+		return
+	var first := _main(o, key)
+	var list: Array = [[first, 1.0]]
+	for e in o[key]:
+		if e[0] == first:
+			list[0] = e
+		else:
+			list.append(e)
+	var box := Regions.box(area)
+	var lies := GroundMix.areas(box, list.map(func(e): return e[1]), o[key + "_mix"][0], o[key + "_mix"][1], Models.SQUARE, hash([o["seed"], key + "_mix", num]), fade)
+	if not scene.has("grounds"):
+		scene["grounds"] = []
+	for i in lies.size():
+		if list[i + 1][1] <= 0.0:
+			continue
+		for s in lies[i] if fade else Regions.common(area, lies[i]):
+			if Rooms.area(s["outer"]) < 0.01:
+				continue
+			var g := {"p": _arr(s["outer"]), "f": _index(scene, list[i + 1][0]), "y": y, "u": u}
+			if not s["holes"].is_empty():
+				g["h"] = s["holes"].map(func(h): return _arr(h))
+			scene["grounds"].append(g)
+
+
+# The same on the floors of the rooms from number `first` on that are on level y.
+static func _patch_floor(scene: Dictionary, o: Dictionary, first: int, y: float) -> void:
+	if not _in_patches(o, "floor"):
+		return
+	var area: Array = []
+	for cut in [0, 1]:
+		for r in scene["rooms"].slice(first):
+			if r["cut"] == cut and absf(float(r["y"]) - y) < 0.01:
+				var p := [Regions.piece(PackedVector2Array(r["p"].map(func(q): return Vector2(q[0], q[1]))))]
+				area = Regions.add(area, p) if cut == 0 else Regions.less(area, p)
+	_patch(scene, o, "floor", area, y, 0, first)
+
+
 # What house (or room) number `num` gets of a setting of GROUPS. It has random numbers of
 # its own, so the layout stays the same whatever is in the group.
 static func _draw(o: Dictionary, key: String, num: int) -> String:
@@ -159,14 +239,8 @@ static func _draw(o: Dictionary, key: String, num: int) -> String:
 static func _texture(scene: Dictionary, o: Dictionary, key: String, num: int) -> int:
 	if key in ["floor", "wall"] and not o[key] is Array:
 		return 0 if key == "floor" else 1
-	var id := _draw(o, key, num)
-	if id == "":
-		return -1
-	for i in scene["textures"].size():
-		if scene["textures"][i]["t"] == id:
-			return i
-	scene["textures"].append({"t": id, "s": 1.0, "r": 0, "c": "ffffff"})
-	return scene["textures"].size() - 1
+	var id := _main(o, key) if key == "floor" and _in_patches(o, key) else _draw(o, key, num)
+	return -1 if id == "" else _index(scene, id)
 
 
 # The wall style of house number `num`. The theme is asked when it is one of the styles, also
@@ -476,6 +550,7 @@ static func _emit_level(scene: Dictionary, o: Dictionary, rng: RandomNumberGener
 	var rects: Array = lay["rects"]
 	var bump := [snappedf(float(o["rough"]), 0.05), 1.5]
 	var group := 0
+	var first: int = scene["rooms"].size()
 	var wall := _texture(scene, o, "wall", 0)
 	var floors: Array = []
 	for i in rects.size():
@@ -534,6 +609,7 @@ static func _emit_level(scene: Dictionary, o: Dictionary, rng: RandomNumberGener
 				var m := ((a + b) / 2.0).snapped(Vector2(0.01, 0.01))
 				scene["doors"].append([m.x, m.y, 1 if door else 0, 0, "", y])
 				door_spots.append(m)
+	_patch_floor(scene, o, first, y)
 	# Clutter in rooms (not hallways), kept off doorways and the stairs.
 	var th := AR.theme(o["theme"])
 	var fill: Array = th["inside"]
@@ -821,7 +897,8 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 		made += chambers.size()
 		var bump := [snappedf(maxf(float(o["rough"]), 0.0), 0.05), 1.5]
 		var wall := _texture(scene, o, "wall", 0)
-		var first: int = scene["rooms"].size() - opened  # (they don't change which floors come next)
+		var before: int = scene["rooms"].size()
+		var first: int = before - opened  # (they don't change which floors come next)
 		var caves: Array = []
 		for i in chambers.size():
 			var ch: Dictionary = chambers[i]
@@ -850,6 +927,7 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 		if well.has_area() and lv > 0:
 			scene["rooms"].append({"p": _arr(Rooms.rect(well.position, well.end)), "cut": 1, "roof": 0, "f": -1, "w": -1, "r": -1,
 				"h": h, "b": [0, 1], "g": 0, "y": y})
+		_patch_floor(scene, o, before, y)
 		# Clutter inside chambers, away from their walls (and the slope).
 		var th := AR.theme(o["theme"])
 		var fill: Array = th["cave"]
@@ -1137,8 +1215,8 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = o["seed"]
 	var scene := _empty_scene(o)
-	scene["textures"].append({"t": o["ground"], "s": 1.0, "r": 0, "c": "ffffff"})  # 2
-	scene["textures"].append({"t": o["path"], "s": 1.0, "r": 0, "c": "ffffff"})    # 3
+	scene["textures"].append({"t": _main(o, "ground"), "s": 1.0, "r": 0, "c": "ffffff"})  # 2
+	scene["textures"].append({"t": _main(o, "path"), "s": 1.0, "r": 0, "c": "ffffff"})    # 3
 	scene["sky"] = {"k": "day"}
 	var want: int = o["rooms"]
 	var spacing: float = maxf(2.0, float(o["hall_len"]))
@@ -1243,11 +1321,17 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 		if band.size() >= 3:
 			paths.append(band)
 			lines.append(line)
+	_patch(scene, o, "ground", [Regions.piece(Rooms.rect(bounds.position, bounds.end))], 0.0, 1, 0, true)
 	for band in paths:
 		scene["grounds"].append({"p": _arr(band), "f": 3, "y": 0.0, "u": 0})
 	scene["grounds"].append({"p": _arr(Rooms.circle(Vector2.ZERO, Vector2(plaza_r, 0))), "f": 3, "y": 0.0, "u": 0})
+	if _in_patches(o, "path"):
+		var ways: Array = [Regions.piece(Rooms.circle(Vector2.ZERO, Vector2(plaza_r, 0)))]
+		for band in paths:
+			ways = Regions.add(ways, [Regions.piece(band)])
+		_patch(scene, o, "path", ways, 0.0, 0, 0)
 	if float(o["soft"]) > 0.0:
-		var all := bounds.grow(float(o["soft"]))
+		var all := bounds.grow(float(o["soft"]) + (GroundMix.FADE if _in_patches(o, "ground") else 0.0))
 		scene["soft"] = [{"p": _arr(Rooms.rect(all.position, all.end)), "y": 0.0, "w": snappedf(float(o["soft"]) / Models.SQUARE, 0.001)}]
 	# Houses: sized first, then split into as many rooms as fit; yards around them.
 	var th := AR.theme(o["theme"])
@@ -1365,6 +1449,7 @@ static func _add_house(scene: Dictionary, o: Dictionary, rng: RandomNumberGenera
 		scene["lines"].append(line)
 		scene["doors"].append([m.x, m.y, 1 if rng.randf() < 0.5 else 0, 0, "", base])
 	var had: int = scene["props"].size()
+	_patch_floor(scene, o, num, base)
 	# Furniture: inside a room (off the inner walls), away from doorways.
 	var sz := AR.span(th, "inside_size")
 	var n := mini(int(AR.num(th, "inside_most")), int(round(r.get_area() * float(o["clutter"]) * AR.num(th, "inside_density"))))

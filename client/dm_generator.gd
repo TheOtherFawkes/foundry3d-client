@@ -61,8 +61,10 @@ var _style_menu: PopupMenu
 var _style_done: Callable       # gets the style picked there
 var _theme: OptionButton
 var _kind: OptionButton
-var _ground: Button             # texture buttons: the picked id is their meta "id"
-var _path: Button
+var _mixes := {}                # setting (Gen.MIXES) -> [way, metres across a patch]
+var _way: OptionButton          # in the group's window: the way its textures lie
+var _patch: SpinBox
+var _patch_row: Array = []      # what goes with _patch
 var _hills: SpinBox
 var _hill_size: SpinBox
 var _parts := {}                # setting -> its controls (shown when the kind uses it)
@@ -185,12 +187,8 @@ func build(owner_dm, parent: Node) -> void:
 	dm._button(crow, "Edit...", _edit_clutter).tooltip_text = "Choose what is in every clutter list, how often it comes up, and where each style puts it."
 	_fill_themes()
 	_theme.item_selected.connect(func(_i): _theme_textures())
-	var ground_label := _label(trow, "Grass")
-	_ground = _texture(trow, "Grass", "The ground between the houses.")
-	_parts["ground"] = [ground_label, _ground]
-	var path_label := _label(trow, "Paths")
-	_path = _texture(trow, "Paths", "The paths and the village square.")
-	_parts["path"] = [path_label, _path]
+	_group(trow, "ground", "Ground", "The ground between the houses.")
+	_group(trow, "path", "Paths", "The paths and the village square.")
 	_hills = _metres(trow, "Hills (m)", "hills", "Height of the hills: metres from the lowest ground to the highest (0 = flat).")
 	_hill_size = _metres(trow, "Hill size (m)", "hill_size", "About how wide one hill is, in metres.")
 	_roofs = CheckBox.new()
@@ -263,19 +261,6 @@ func _options(parent: Node, tip: String) -> OptionButton:
 	return o
 
 
-# A button that shows a texture and opens the texture list with tags to pick another.
-func _texture(parent: Node, title: String, tip: String) -> Button:
-	var b: Button = dm._button(parent, "", func(): pass)
-	b.pressed.connect(func(): dm.pick_texture(b, title, _pick(b), func(id: String): _select(b, id)))
-	b.tooltip_text = tip + " Click to pick."
-	b.clip_text = true
-	b.expand_icon = true
-	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b.custom_minimum_size = Vector2(110, 28)
-	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	return b
-
-
 # ---------------- Groups ----------------
 
 # A setting that holds one thing or several: a button that shows it, and + for one more.
@@ -303,6 +288,8 @@ func _group(parent: Node, key: String, title: String, tip: String) -> void:
 	if not key in ["floor", "wall"]:  # (every kind of map has those)
 		_parts[key] = [l, row]
 	_groups[key] = [[Gen.GROUPS[key], 1.0]]
+	if Gen.MIXES.has(key):
+		_mixes[key] = Gen.MIXES[key].duplicate()
 
 
 # Opens the list to pick from under `from`. more: beside what there is, else in its place.
@@ -393,6 +380,7 @@ func _open_group(key: String) -> void:
 		_group_list = GroupList.new()
 		panel.add_child(_group_list)
 		_group_list.setup(dm)
+		_build_mix(_group_list.extra)
 		_group_list.changed.connect(func():
 			var k: String = _group_list.key
 			if _groups[k].is_empty():
@@ -400,8 +388,47 @@ func _open_group(key: String) -> void:
 			_show_group(k))
 		_group_list.add.connect(func(from: Control): _choose(_group_list.key, from, true))
 	_group_list.key = key
+	_show_mix()
 	_group_list.show_group("%s: which, and how often" % _group_rows[key][1], "Wall style" if key == "style" else "Texture")
 	_show_group(key)
+
+
+# How the textures of a group lie on the floor or ground, in the group's window.
+func _build_mix(row: Control) -> void:
+	_label(row, "Spread")
+	_way = _options(row, "How these textures lie.\nOne per room: each room is all of one.\nEven: small patches, the same mix everywhere.\nClumped: large patches, each mostly by itself.\nSoft edges makes them fade into each other.")
+	_way.custom_minimum_size.x = 130
+	_way.size_flags_horizontal = Control.SIZE_FILL
+	_way.item_selected.connect(func(_i):
+		_mixes[_group_list.key] = Gen.mix_of(_group_list.key, [_pick(_way)])
+		_show_mix())
+	_patch_row = [_label(row, "Patches (m)")]
+	_patch = SpinBox.new()
+	_patch.min_value = Gen.PATCH_MIN
+	_patch.max_value = 100.0
+	_patch.allow_greater = true
+	_patch.step = 0.5
+	_patch.tooltip_text = "About how wide one patch is, in metres."
+	_patch.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	_patch.value_changed.connect(func(v: float): _mixes[_group_list.key][1] = v)
+	row.add_child(_patch)
+	_patch_row.append(_patch)
+
+
+func _show_mix() -> void:
+	var key: String = _group_list.key
+	_group_list.extra.visible = Gen.MIXES.has(key)
+	if not Gen.MIXES.has(key):
+		return
+	_way.clear()
+	for w in [["rooms", "One per room"], ["even", "Even"], ["clumped", "Clumped"]]:
+		if w[0] != "rooms" or key == "floor":
+			_way.add_item(w[1])
+			_way.set_item_metadata(_way.item_count - 1, w[0])
+	_select(_way, _mixes[key][0])
+	_patch.set_value_no_signal(_mixes[key][1])
+	for c in _patch_row:
+		c.visible = _mixes[key][0] != "rooms"
 
 
 # Sets a group from a setting: one id or [[id, how often], ...].
@@ -490,27 +517,22 @@ func _theme_textures() -> void:
 	if not (th["walls"] as Array).is_empty():
 		_set_group("style", "theme")
 	var tex: Dictionary = th["textures"]
-	for k in ["floor", "wall", "face", "base"]:
+	for k in ["floor", "wall", "face", "base", "ground", "path"]:
+		if Gen.MIXES.has(k) and tex.has(k):
+			_mixes[k] = Gen.mix_of(k, tex.get(k + "_mix"))
 		if tex.has(k):  # (a style that says nothing of village walls leaves theirs)
 			_set_group(k, Gen.group(k, tex[k]))
-	_select(_ground, str(tex.get("ground", "")))
-	_select(_path, str(tex.get("path", "")))
 	_show_made()
 
 
 # The textures there are changed: what is picked stays, or starts at the usual ones.
 func refresh_textures() -> void:
-	for p in [[_ground, "grass"], [_path, "dirt"]]:
-		_select(p[0], _pick(p[0]) if _pick(p[0]) != "" else p[1])
 	for k in _group_rows:
 		_show_group(k)
 
 
 # The small picture of texture `id` is ready.
 func show_textures(id: String) -> void:
-	for b in [_ground, _path]:
-		if b != null and _pick(b) == id:
-			b.icon = dm._tex_icon(id)
 	for k in _group_rows:
 		if k != "style" and _groups[k].any(func(e): return e[0] == id):
 			_show_group(k)
@@ -530,10 +552,6 @@ func _select(o: Button, id: String) -> void:
 			if str(o.get_item_metadata(i)) == id:
 				o.select(i)
 				return
-	elif Textures.BUILT_IN.has(id) or dm.tex_ids.has(id):
-		o.set_meta("id", id)
-		o.text = Textures.label(id)
-		o.icon = dm._tex_icon(id)
 
 
 func settings() -> Dictionary:
@@ -545,8 +563,8 @@ func settings() -> Dictionary:
 	out["theme"] = _pick(_theme)
 	out["roofs"] = _roofs.button_pressed
 	out["kind"] = _pick(_kind)
-	out["ground"] = _pick(_ground)
-	out["path"] = _pick(_path)
+	for k in _mixes:
+		out[k + "_mix"] = _mixes[k]
 	out["hills"] = _hills.value
 	out["hill_size"] = _hill_size.value
 	return Gen.clean(out)
@@ -561,8 +579,10 @@ func _apply(s: Dictionary) -> void:
 		_set_group(k, c[k])
 	_roofs.button_pressed = c["roofs"]
 	_select(_kind, c["kind"])
-	_select(_ground, c["ground"])
-	_select(_path, c["path"])
+	for k in Gen.MIXES:
+		_mixes[k] = c[k + "_mix"]
+	if _group_list != null and _group_list.visible:
+		_show_mix()
 	_hills.value = c["hills"]
 	_hill_size.value = c["hill_size"]
 	_show_kind()
