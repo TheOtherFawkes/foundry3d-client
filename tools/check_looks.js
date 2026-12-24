@@ -49,7 +49,7 @@ const world = { F, Looks, Bodies, foundry: run, foundryLong: run, sessions: new 
   send: (m) => sent.push(m), requireDm: (id) => { if (id !== "gm") throw new Error("Only the GM."); }, pageError: (e) => e.message, sceneOf: () => "hall", stateNow: () => ({}), zoneUpdate() {}, enemyKey: (id) => id,
   broadcastPositions: async () => {}, console: { log() {}, warn: console.warn } };
 const code = [span("ENEMY_TYPES", "^};$"), span("ASSET_TYPES", "^};$"), span("MAX_ASSET_BYTES", "$"), span("MAX_MESSAGE", "$"), span("ACTOR_TYPE", "$"), span("LOOK_ID", "$"), span("LOOK_SLOTS", "$"),
-  span("MODULAR_SLOTS", "$"), span("isPicture", "$"), span("contentLock", "$"), span("looksLock", "$"), span("defaultSaves", "$"), span("bodyLook", "$"), span("drawn", "$"),
+  span("MODULAR_SLOTS", "$"), span("isPicture", "$"), span("contentLock", "$"), span("looksLock", "$"), span("defaultSaves", "$"), span("bodyLook", "$"), span("drawn", "$"), span("keepHeight", "$"),
   ...["contentLocked", "cleanRef", "cleanModel", "isObjectKind", "cleanText", "cleanLook", "lookFor", "placeEnemies", "sendLooks", "saveDefault"].map(cut),
   "return { ENEMY_TYPES, placeEnemies, handle: async (from, msg) => { switch (msg.type) {", ...["enemy-place", "enemy-draw", "enemy-look", "enemy-height", "looks-default", "looks-get", "looks-change", "asset-chunk", "pictures-list"].map(cases), "} } };"].join("\n");
 const bot = new Function(...Object.keys(world), code)(...Object.values(world));
@@ -169,6 +169,8 @@ const refused = async (from, msg) => { sent.length = 0; try { await bot.handle(f
   await ask("gm", { type: "enemy-height", id: plainOne.id, h: 50 });
   await stand({ height: 30 });
   check((await seen(other)).startsWith("70") && (await seen(plainOne)) === "50,90,0,0.5" && (await seen(own)).startsWith("50") && (await seen(ts[0])).startsWith("30"), "the kind changes again: those placed follow, but for heights set by hand");
+  await ask("gm", { type: "enemy-draw", ids: [other.id, ts[0].id] });
+  check((await seen(other)).startsWith("70") && (await seen(ts[0])).replace("50", "30").startsWith("30"), "another random look: a height set in Selection stays");
   await ask("gm", { type: "enemy-height", id: other.id, h: 30 });
   await stand({ height: 45 });
   check((await seen(other)).startsWith("45"), "set to the same as the kind: it follows again");

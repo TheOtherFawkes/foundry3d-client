@@ -34,6 +34,7 @@ var kinds: LookKind                 # 3D model, flat picture or object: decides 
 var base_list: OptionButton        # Classic (KayKit) or a modular base (item metadata = base id)
 var flat_note: Label
 var _body_fit := {}                # size, turn ... of the body, while an object with its own shows
+var stand := {}                    # what whoever is dressed has from its kind (open)
 var fit_boxes := {}                # "turn", "tip", "lift" -> their slider
 var walk_list: OptionButton
 var own_moves: CheckBox
@@ -207,7 +208,7 @@ func _ready() -> void:
 		_body_from(saved_look)
 		for k in BODY_KEYS + ["whole"]:
 			touched.erase(k)).tooltip_text = "Everything on this tab back to the saved look."
-	_confirm_button(body_row, "Default", "Click again: all to normal", func(): _body_from(Parts.clean({}))).tooltip_text = "Everything on this tab back to normal."
+	_confirm_button(body_row, "Default", "Click again: all to normal", func(): _body_from(_plain())).tooltip_text = "Everything on this tab back to normal."
 
 	_build_import(_tab_page("Your own 3D file"))
 	box = outer
@@ -251,7 +252,9 @@ func is_open() -> bool:
 
 
 # creature: with "Save as default for this kind".
-func open(current: Dictionary, picture := "", creature := false) -> void:
+# of_kind: height, turn, tip and lift the creature has from its kind (looks_window.gd).
+func open(current: Dictionary, picture := "", creature := false, of_kind := {}) -> void:
+	stand = of_kind
 	default_button.visible = creature
 	placed_check.visible = creature
 	placed_check.button_pressed = false
@@ -433,7 +436,7 @@ func _leave_object() -> void:
 		return
 	look.erase("obj")
 	look.erase("whole")
-	var plain := Parts.clean({})
+	var plain := _plain()
 	for k in ObjectFigure.FIT_KEYS:
 		if _body_fit.has(k) or plain.has(k):
 			look[k] = _body_fit.get(k, plain.get(k))
@@ -452,7 +455,7 @@ func _use_object(kind: String) -> void:
 	look["obj"] = kind
 	touched["kind"] = true
 	for k in ["turn", "tip", "lift"]:
-		look[k] = 0.0
+		look[k] = float(stand.get(k, 0.0))
 	look.merge(ObjectFigure.look_for(kind), true)
 	look = Parts.clean(look)
 	_fill()
@@ -491,7 +494,24 @@ func _keep_body(new_look: Dictionary) -> Dictionary:
 	for k in ["size", "width", "height", "shape"]:
 		if look.has(k):
 			new_look[k] = look[k]
+	for k in ["turn", "tip", "lift"]:
+		if stand.has(k):
+			new_look[k] = stand[k]
 	return new_look
+
+
+# A look nobody changed yet, as its kind stands.
+func _plain() -> Dictionary:
+	return Parts.clean({}).merged(stand, true)
+
+
+# Without what is only its kind's: what else is to look like that, of any kind (object_figure.gd remember).
+func without_kind(l: Dictionary) -> Dictionary:
+	var out := l.duplicate()
+	for k in stand:
+		if out.has(k) and float(out[k]) == float(stand[k]):
+			out.erase(k)
+	return out
 
 
 # The part rows, extras and outfit buttons for the current body.

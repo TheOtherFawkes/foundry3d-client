@@ -418,7 +418,7 @@ func _ready() -> void:
 			_save_entry_look(l)
 			return
 		look_saving = true
-		Avatar.ObjectFigure.remember(l)
+		Avatar.ObjectFigure.remember(look_editor.without_kind(l))
 		if possessing:
 			look_saving = false
 			call_deferred("_close_look_editor")  # Play as: no answer comes to us; the character changes for everyone
@@ -3102,7 +3102,8 @@ func _update_enemies(list: Array, all := true) -> void:
 				look_requests[id] = true
 				en["want_lk"] = lk
 		en["height"] = int(e.get("h", 50))
-		en["own_height"] = bool(e.get("ho", false))  # not its kind's
+		en["own_height"] = int(e.get("ho", 0)) > 0  # not its kind's
+		en["hand_height"] = int(e.get("ho", 0)) == 2  # ... nor its look's: set in Selection
 		(en["node"] as Avatar).keep_action(str(e.get("ac", "")))
 		(en["node"] as Node3D).scale = Vector3.ONE * Avatar.height_scale(en["height"])
 		en["dead"] = dead
@@ -3212,7 +3213,7 @@ func _edit_npc_look(ids: Array) -> void:
 	var l := _npc_look(ids[0])
 	preview_pending = l
 	preview_timer = 0.0
-	look_editor.open(l, str(arts.get(ids[0], "")), not ids.any(func(i): return enemies[i].get("body", false)))
+	look_editor.open(l, str(arts.get(ids[0], "")), not ids.any(func(i): return enemies[i].get("body", false)), _of_kind(en))
 	look_editor.set_status("Dressing %d creatures. Each gets only what you change here and keeps the rest." % ids.size() if ids.size() > 1
 			else "Dressing %s. Save keeps it on this one for everyone." % str(en.get("name", "")))
 	for i in range(0, ids.size(), 10):
@@ -3232,6 +3233,14 @@ func _npc_look(id: String) -> Dictionary:
 	l = Avatar.Parts.clean(l)
 	l.merge(en.get("st", {}), true)
 	return _with_height(l, int(en.get("height", 50)))
+
+
+# What it has from its kind: turn, tip and lift, and its height.
+func _of_kind(en: Dictionary) -> Dictionary:
+	var out: Dictionary = en.get("st", {}).duplicate()
+	if not en.get("own_height", false) and not en.get("body", false):
+		out["height"] = int(en.get("height", 50))
+	return out
 
 
 # The bot keeps a creature's height beside its look (Selection > Height), and the node is scaled
@@ -3260,7 +3269,7 @@ func _save_npc_look(l: Dictionary, placed := false, as_default := false) -> void
 					else {"type": "enemy-look", "id": id, "look": list[id]})
 	if as_default:
 		dm._gm_status("Saved. New creatures of this kind look like that%s." % (", and so do those already placed" if placed else ""))
-	Avatar.ObjectFigure.remember(l)  # the next creature that looks like this starts out so
+	Avatar.ObjectFigure.remember(look_editor.without_kind(l))  # the next creature that looks like this starts out so
 	var model := _model_file(l)
 	if model == "":
 		tell.call()
@@ -3285,12 +3294,12 @@ func _save_npc_look(l: Dictionary, placed := false, as_default := false) -> void
 
 # "Edit..." in Looks of its kind: that look on a figure of its own, on a free spot in view. then
 # gets it when it is saved.
-func _edit_entry_look(l: Dictionary, art: String, title: String, then: Callable) -> bool:
+func _edit_entry_look(l: Dictionary, art: String, title: String, stand: Dictionary, then: Callable) -> bool:
 	if not is_dm or possessing or look_editor.is_open():
 		return false
 	look_then = then
 	l = _with_art(Avatar.Parts.clean(l), art)
-	look_editor.open(l, art)
+	look_editor.open(l, art, false, stand)
 	look_editor.set_status("%s. Save keeps it in the list: new ones that draw it look like this." % title)
 	preview = Avatar.new()
 	add_child(preview)
@@ -3303,7 +3312,7 @@ func _edit_entry_look(l: Dictionary, art: String, title: String, then: Callable)
 
 func _save_entry_look(l: Dictionary) -> void:
 	var then := look_then
-	Avatar.ObjectFigure.remember(l)
+	Avatar.ObjectFigure.remember(look_editor.without_kind(l))
 	assets.push(assets.look_files(l))
 	var model := _model_file(l)
 	if model == "":
@@ -4089,7 +4098,7 @@ func _open_look_editor() -> void:
 			src = others[possess_owner]["node"]
 		l = _npc_look(possess_id) if possess_enemy and enemies.has(possess_id) \
 				else src.last_look if src != null and src.last_look is Dictionary else Avatar.default_look(token_label.text)
-	look_editor.open(l, str(arts.get(who, "")))
+	look_editor.open(l, str(arts.get(who, "")), false, _of_kind(enemies[who]) if possessing and possess_enemy and enemies.has(who) else {})
 	if possessing and possess_enemy:
 		_send({"type": "enemy-looks-get", "ids": [who]})  # brings its avatar
 	hud.visible = false  # the editor takes the left side; the HUD comes back after

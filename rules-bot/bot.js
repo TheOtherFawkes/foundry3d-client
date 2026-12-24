@@ -970,7 +970,7 @@ const MODULAR_SLOTS = ["head", "body", "arms", "legs", "feet", "headwear", "hair
 const LOOK_ID = /^[\w .-]{1,40}\/[\w .-]{1,60}$/;
 function cleanLook(look) {
   if (!look || typeof look !== "object") return null;
-  const out = { v: 1, parts: {}, tint: {}, size: 1, width: 1 };
+  const out = { v: Number(look.v) >= 2 ? 2 : 1, parts: {}, tint: {}, size: 1, width: 1 };
   const parts = look.parts && typeof look.parts === "object" ? look.parts : {};
   const tint = look.tint && typeof look.tint === "object" ? look.tint : {};
   const modular = typeof look.base === "string" && LOOK_ID.test(look.base);
@@ -1384,7 +1384,7 @@ async function placeEnemies(list) {
   const looks = kinds.length ? await foundry(Looks.read, { kinds }) : [];
   for (const e of list) {
     const one = e.draw && Looks.pick(Looks.parse(looks[kinds.indexOf(e.type)]?.looks));
-    if (one) Object.assign(e, drawn(one));
+    if (one) Object.assign(e, drawn(one, e.tall && e));
   }
   const newIds = (await contentLocked(() => foundry(F.enemyPlace, { sceneId: syncSceneId, list, types: ENEMY_TYPES }))) || [];
   newIds.forEach((id, i) => list[i] && zoneUpdate(stateNow(list[i].scene), enemyKey(id), list[i].x, list[i].z, null));
@@ -1405,7 +1405,9 @@ async function lookFor(id, look, raw) {
 }
 
 // An entry of a kind's list (looks.js) as a token has it.
-const drawn = (one) => ({ model: cleanModel(one.model), h: undefined, own: [], ...bodyLook(one.look && cleanLook(one.look), one.own), drawn: true, from: one.id });
+const drawn = (one, now) => ({ model: cleanModel(one.model), h: undefined, own: [], ...bodyLook(one.look && cleanLook(one.look), one.own), drawn: true, from: one.id, ...keepHeight(one, now) });
+// now = the creature as it is ({ h, tall }): a height set by hand (Selection) stays.
+const keepHeight = (one, now) => (now?.tall ? { h: now.h, tall: true, own: [...(one.own || []).filter((k) => k !== "height"), ...(now.h === 50 ? ["height"] : [])] } : {});
 
 // Tells a GM the looks of a kind: who = as they asked, { type }, { ref } or { id } of a placed one.
 async function sendLooks(to, who, change) {
@@ -3607,6 +3609,7 @@ async function handle(from, msg) {
             attitude: ["enemy", "neutral", "friendly"].includes(e?.attitude) ? e.attitude : "",
             look: e?.look ? cleanLook(e.look) : null,
             h: Math.round(Number(e?.look ? e.look.height : e?.h)) || 0, // 0 = as its actor has it
+            tall: !!e?.tall,
             raw: e?.look || { height: e?.h },
             draw: !!e?.draw,
             behave: e?.behave ? JSON.stringify(Behave.clean({ ...e.behave, centre: [Number(e?.x), Number(e?.z), Number(e?.y) || 0] })) : "",
@@ -3915,7 +3918,7 @@ async function handle(from, msg) {
         const set = [], none = new Set();
         now.forEach((t, i) => {
           const one = Looks.pick(Looks.parse(kinds[i]?.looks), t);
-          if (one) set.push({ id: t.id, ...drawn(one) });
+          if (one) set.push({ id: t.id, ...drawn(one, t) });
           else none.add(kinds[i]?.name || t.name);
         });
         if (set.length) await foundry(Looks.tokens, { sceneId: syncSceneId, set });

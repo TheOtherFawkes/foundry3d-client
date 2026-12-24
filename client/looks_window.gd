@@ -23,7 +23,7 @@ const DRAWS := [["3d", "Only 3D (models and objects)"], ["2d", "Only 2D (flat pi
 var send: Callable             # to the rules bot
 var upload: Callable           # (3D file id, then): an imported model goes to Foundry first
 var picked_look: Callable      # () -> {name, model, look} of the creature picked on the map, or {}
-var edit: Callable             # (look, avatar, title, then) -> bool: the character editor on a look of the list
+var edit: Callable             # (look, avatar, title, what it has from its kind, then) -> bool: the character editor on a look of the list
 var kind := ""                 # its type: what "the usual one" is
 var art := ""                  # where the kind's Foundry avatar is
 var who := {}                  # the kind, as the bot takes it
@@ -198,7 +198,8 @@ func _fill() -> void:
 		if not _late.has(e["id"]):
 			var l: Dictionary = e["look"] if e.get("look") is Dictionary else {}
 			c["size"].set_value_no_signal(float(l.get("size", 1.0)))
-			c["height"].set_value_no_signal(float(_of(e, "height")))
+			c["height"].set_value_no_signal(_of(e, "height"))
+			c["showed"] = _of(e, "height")
 			c["often"].set_value_no_signal(float(e["w"]))
 		for x in c["all"]:
 			x.modulate = Color.WHITE if on else Color(1, 1, 1, 0.5)
@@ -279,7 +280,8 @@ func _look(e: Dictionary) -> Dictionary:
 	for k in ["turn", "tip", "lift"]:
 		if float(l[k]) == 0.0:
 			l[k] = _of(e, k)
-	l["height"] = int(_cells[e["id"]]["height"].value)
+	var tall: float = _cells[e["id"]]["height"].value
+	l["height"] = int(tall if tall != _cells[e["id"]].get("showed") else _of(e, "height"))  # (the whole kind's may have changed since)
 	return l
 
 
@@ -288,7 +290,7 @@ func _edit(id: String) -> void:
 	if e.is_empty():
 		return
 	var to := who
-	if edit.call(_look(e), art, label(e), func(l: Dictionary):
+	if edit.call(_look(e), art, label(e), stand, func(l: Dictionary):
 			send.call({"type": "looks-change", "who": to, "change": {"op": "look", "id": id, "look": l}})):
 		_late.erase(id)
 		hide()
@@ -305,6 +307,7 @@ func _process(delta: float) -> void:
 				for k in _stand:
 					stand[k] = _stand[k].value
 				_change({"op": "stand", "stand": stand.duplicate()})
+				_fill()  # (the looks that follow it)
 				continue
 			var e := _entry(id)
 			if not e.is_empty():

@@ -10,7 +10,8 @@
 // How the whole kind stands, whatever each one looks like: flag foundry3d.stand of the same actor,
 // JSON { height, turn, tip, lift }, only what isn't normal. It counts for everything of the kind,
 // also what is placed already, except where a look of the list or a creature has a value of its own:
-// one that isn't normal, or whose name is in its "own" (normal, but set by hand).
+// one that isn't normal, or whose name is in its "own" (normal, but set by hand). Token flag
+// "tall" = its height was set in Selection, and stays when it draws another look.
 
 const DRAW = ["3d", "2d", "both"];
 
@@ -142,12 +143,12 @@ async function write({ actorId, looks, stand }) {
 }
 
 // What these tokens (or all of that actor's) look like now: { id, model, look, drawn, from }; and
-// gives them another: set = [{ id, model, look, h, own, from }].
+// gives them another: set = [{ id, model, look, h, own, from, tall }].
 async function tokens({ sceneId, ids, actorId, set }) {
   const scene = game.scenes.get(sceneId);
   if (set) {
     await scene.updateEmbeddedDocuments("Token", set.filter((s) => scene.tokens.get(s.id)).map((s) => ({
-      _id: s.id, "flags.foundry3d.model": s.model, "flags.foundry3d.look": s.look, "flags.foundry3d.drawn": true, "flags.foundry3d.from": s.from || "", "flags.foundry3d.own": s.own || [] })));
+      _id: s.id, "flags.foundry3d.model": s.model, "flags.foundry3d.look": s.look, "flags.foundry3d.drawn": true, "flags.foundry3d.from": s.from || "", "flags.foundry3d.own": s.own || [], "flags.foundry3d.tall": !!s.tall })));
     for (const s of set) { // (a look without a height: the normal one, not that of the look before)
       const actor = scene.tokens.get(s.id)?.actor;
       if (actor && (Number(actor.getFlag("foundry3d", "height")) || 50) !== (s.h || 50)) await actor.update({ "flags.foundry3d.height": s.h || 50 });
@@ -156,7 +157,8 @@ async function tokens({ sceneId, ids, actorId, set }) {
   }
   return (ids ? ids.map((id) => scene?.tokens.get(id)) : scene.tokens.filter((t) => t.actorId === actorId)).filter((t) => t?.flags?.foundry3d?.enemy && !t.flags.foundry3d.body)
     .map((t) => ({ id: t.id, name: t.name, model: t.flags.foundry3d.model || "", look: t.flags.foundry3d.look || "",
-      drawn: !!t.flags.foundry3d.drawn, from: t.flags.foundry3d.from || "" }));
+      drawn: !!t.flags.foundry3d.drawn, from: t.flags.foundry3d.from || "",
+      h: Number(t.actor?.getFlag("foundry3d", "height")) || 50, tall: !!t.flags.foundry3d.tall }));
 }
 
 module.exports = { parseStand, changedStand, standing, pick, changed, asDefault, isLike, parse, read, write, tokens };

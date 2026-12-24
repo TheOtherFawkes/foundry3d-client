@@ -4367,7 +4367,7 @@ func _open_looks(who: Dictionary, name: String) -> void:
 		looks_window.send = func(m): send.call(m)
 		looks_window.upload = func(id: String, then: Callable): Avatar.Parts.CustomModels.instance.upload(id, then)
 		looks_window.picked_look = _picked_look
-		looks_window.edit = func(l: Dictionary, art: String, title: String, then: Callable) -> bool: return edit_entry.call(l, art, title, then)
+		looks_window.edit = func(l: Dictionary, art: String, title: String, stand: Dictionary, then: Callable) -> bool: return edit_entry.call(l, art, title, stand, then)
 		add_child(looks_window)
 	looks_window.open(who, name, str(enemies[who["id"]].get("kind", "")) if enemies.has(who.get("id")) else str(who.get("type", "")))
 
@@ -4398,7 +4398,14 @@ func _picked_look() -> Dictionary:
 	var en: Dictionary = enemies[selected_id]
 	var out := {"model": str(en.get("model", "")), "name": str(en["name"])}
 	if str(en.get("lk", "")) != "" or en.get("own_height", false):
-		out["look"] = creature_look.call(selected_id)
+		# (what is only its kind's, or normal, isn't part of its look: this may be another kind's list)
+		var l: Dictionary = creature_look.call(selected_id)
+		for k in ["turn", "tip", "lift"]:
+			if en.get("st", {}).has(k) or float(l[k]) == 0.0:
+				l.erase(k)
+		if not en.get("own_height", false):
+			l.erase("height")
+		out["look"] = l
 	return out
 
 
@@ -5476,6 +5483,8 @@ func _on_duplicate() -> void:
 					copy["look"] = creature_look.call(selected_id)  # a dressed NPC keeps its clothes
 				elif en.get("own_height", false):
 					copy["h"] = int(en["height"])
+				if en.get("hand_height", false):
+					copy.merge({"h": int(en["height"]), "tall": true}, true)
 				if behave.known.get(selected_id, {}).get("own") is Dictionary:
 					copy["behave"] = behave.known[selected_id]["own"]
 				_send_here({"type": "enemy-place", "enemies": [copy]})

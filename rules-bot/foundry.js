@@ -255,14 +255,16 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
   const stands = new Map();
   const standOf = (t) => {
     if (!stands.has(t.actorId)) stands.set(t.actorId, JSON.parse(game.actors.get(t.actorId)?.getFlag("foundry3d", "stand") || "{}"));
-    const { height = 50, ...stand } = stands.get(t.actorId);
+    const { height, ...stand } = stands.get(t.actorId);
     const own = Array.isArray(t.flags.foundry3d.own) ? t.flags.foundry3d.own : [];
     const h = Number(t.actor?.getFlag("foundry3d", "height")) || 50;
     const st = Object.keys(stand).filter((k) => !own.includes(k));
     let look = {};
     if (st.length) try { look = JSON.parse(t.flags.foundry3d.look || "{}") || {}; } catch (e) { /* damaged: none */ }
-    const mine = h !== 50 || own.includes("height");
-    return { h: mine ? h : height, ...(mine ? { ho: 1 } : {}), ...(st.some((k) => !look[k]) ? { st: Object.fromEntries(st.filter((k) => !look[k]).map((k) => [k, stand[k]])) } : {}) };
+    // (a player's character has a height as an actor: that isn't this creature's own)
+    const inherited = height !== undefined && h === Number(game.actors.get(t.actorId)?.getFlag("foundry3d", "height"));
+    const mine = (h !== 50 && !inherited) || own.includes("height");
+    return { h: mine ? h : height ?? 50, ...(mine ? { ho: t.flags.foundry3d.tall ? 2 : 1 } : {}), ...(st.some((k) => !look[k]) ? { st: Object.fromEntries(st.filter((k) => !look[k]).map((k) => [k, stand[k]])) } : {}) };
   };
   // Enemies of the 3D scene the players see.
   const enemies = [];
@@ -975,7 +977,7 @@ async function enemyPlace({ sceneId, list, types }) {
       actorLink: false,
       hidden: false,
       displayName: 20,
-      flags: { foundry3d: { enemy: true, unknown: (unknown[e.scene || ""] = (unknown[e.scene || ""] || 0) + 1), type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "", ...(e.behave ? { behave: e.behave } : {}), ...(e.spawned ? { spawned: true } : {}), ...(e.drawn ? { drawn: true, from: e.from } : {}), ...(e.own?.length ? { own: e.own } : {}) } },
+      flags: { foundry3d: { enemy: true, unknown: (unknown[e.scene || ""] = (unknown[e.scene || ""] || 0) + 1), type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "", ...(e.behave ? { behave: e.behave } : {}), ...(e.spawned ? { spawned: true } : {}), ...(e.drawn ? { drawn: true, from: e.from } : {}), ...(e.own?.length ? { own: e.own } : {}), ...(e.tall ? { tall: true } : {}) } },
     });
     // Attitude the GM picked (else the actor's own token setting). Any actor may
     // be placed, a player's character too: the token is an unlinked copy.
@@ -1205,7 +1207,7 @@ async function enemySetLook({ sceneId, id, look, h = null, own = null, from = ""
     own = null;
   }
   own ??= (t.flags.foundry3d.own || []).filter((k) => k === "height"); // (back to its model: the height stays)
-  await t.update({ "flags.foundry3d.look": look, "flags.foundry3d.own": own, "flags.foundry3d.drawn": !!from, ...(from ? { "flags.foundry3d.from": from } : {}) });
+  await t.update({ "flags.foundry3d.look": look, "flags.foundry3d.own": own, ...(h === null ? {} : { "flags.foundry3d.tall": false }), "flags.foundry3d.drawn": !!from, ...(from ? { "flags.foundry3d.from": from } : {}) });
   if (h !== null && (Number(t.actor?.getFlag("foundry3d", "height")) || 50) !== h) await t.actor.update({ "flags.foundry3d.height": h });
   return true;
 }
@@ -1284,7 +1286,7 @@ async function enemySetHeight({ sceneId, id, h }) {
   const kind = JSON.parse(game.actors.get(t.actorId)?.getFlag("foundry3d", "stand") || "{}").height || 50;
   h = Math.round(h);
   const own = (t.flags.foundry3d.own || []).filter((k) => k !== "height");
-  await t.update({ "flags.foundry3d.own": h === 50 && kind !== 50 ? [...own, "height"] : own });
+  await t.update({ "flags.foundry3d.own": h === 50 && kind !== 50 ? [...own, "height"] : own, "flags.foundry3d.tall": h !== kind });
   await t.actor.update({ "flags.foundry3d.height": h === kind ? 50 : h });
   return true;
 }
