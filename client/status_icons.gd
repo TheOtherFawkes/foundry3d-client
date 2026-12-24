@@ -84,8 +84,10 @@ static func row(paths: Array) -> Texture2D:
 	return _rows[key]
 
 
-# The effects of one entry of the message "positions": [{name, img, s, text, left}].
+# The effects of one entry of the message "positions": [{name, img, s, text, left}]. (Those of the
+# dead, message "bodies", are in the entry itself.)
 static func of(entry: Dictionary, table) -> Array:
-	if not table is Array or not entry.get("fx") is Array:
+	if not entry.get("fx") is Array:
 		return []
-	return entry["fx"].map(func(i): return table[int(i)] if int(i) >= 0 and int(i) < table.size() else null).filter(func(e): return e is Dictionary)
+	var all: Array = table if table is Array else []
+	return entry["fx"].map(func(i): return i if i is Dictionary else all[int(i)] if int(i) >= 0 and int(i) < all.size() else null).filter(func(e): return e is Dictionary)

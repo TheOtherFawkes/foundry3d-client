@@ -12,6 +12,7 @@ var picked: Callable           # () -> [{who: {id} or {userId}, name, effects}] 
 var list: Array = []           # [{id, name, img}], what Foundry has
 
 var _coming: Array = []
+var _came := false             # Foundry has answered
 var _head: Label
 var _search: LineEdit
 var _flow: HFlowContainer
@@ -62,6 +63,7 @@ func on_message(msg: Dictionary) -> void:
 		_coming.append_array(msg["list"].filter(func(e): return e is Dictionary and e.has("id")))
 	if msg.get("last", false):
 		list = _coming
+		_came = true
 		_shown = ""
 		_update()
 
@@ -84,16 +86,25 @@ func _update() -> void:
 		_asked = str(who)
 		send.call({"type": "status-list", "who": who})  # (some are only for some kinds of character)
 	var names := ", ".join(PackedStringArray(folk.map(func(f): return str(f["name"]))))
-	_head.text = "Pick creatures or players' characters on the map (Select tool)." if folk.is_empty() else "On %s:" % names if not list.is_empty() else "Asking Foundry ..."
+	_head.text = "Pick creatures or players' characters on the map (Select tool)." if folk.is_empty() else "Asking Foundry ..." if not _came else "This game system has no status effects." if list.is_empty() else "On %s:" % names
 	# The system's own effects, then whatever else they have.
 	var known := {}
 	for e in list:
-		known[str(e["id"])] = true
+		known[str(e["id"])] = str(e["name"])
 	var others := {}
+	var counts := {}  # button -> how many of the picked have it
 	for f in folk:
+		var has := {}
 		for e in f["effects"]:
-			if not _ids(e).any(func(s): return known.has(s)):
+			var ids := _ids(e).filter(func(s): return known.has(s))
+			has["name " + str(e["name"])] = true
+			for s in ids:
+				has["id " + s] = true
+			# (One that holds several, under another name than theirs, is taken off as a whole.)
+			if ids.is_empty() or (ids.size() > 1 and not ids.any(func(s): return known[s] == str(e["name"]))):
 				others[str(e["name"])] = str(e.get("img", ""))
+		for key in has:
+			counts[key] = int(counts.get(key, 0)) + 1
 	var make := str(list.size()) + str(others)
 	if make != _shown:
 		_shown = make
@@ -109,7 +120,7 @@ func _update() -> void:
 		_filter()
 	for key in _buttons:
 		var b: Button = _buttons[key]
-		var n := folk.filter(func(f): return _has(f, key)).size()
+		var n := int(counts.get(key, 0))
 		b.disabled = folk.is_empty()
 		b.set_pressed_no_signal(n > 0 and n == folk.size())
 		b.text = str(b.get_meta("name")) + (" (%d of %d)" % [n, folk.size()] if n > 0 and n < folk.size() else "")

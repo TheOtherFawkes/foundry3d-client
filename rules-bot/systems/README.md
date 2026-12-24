@@ -270,8 +270,8 @@ second for whoever has any, and must answer at once (no `await`):
 
     { move: 0.5, notes: { prone: "Half as fast, worse in a fight" } }
 
-`move`: how much of their usual way they can walk (1 = all, 0 = can't walk); it counts for walking, for the
-distance in a turn, and stops creatures that move by themselves. `notes`: status id: the line the player reads.
+`move`: how much of their usual way they can walk (1 = all, 0 = can't walk); it counts for players' walking, for
+the distance in a turn, and for creatures that move by themselves; the GM's orders outside a fight go on as usual. `notes`: status id: the line the player reads.
 Everything else is up to `attack`, `flow`, `use` and `testPenalty`, which find them in
 `actor.statuses` (a Set of ids): refuse an attack by throwing an Error, or change a difficulty.
 

@@ -2400,7 +2400,7 @@ func _process(delta: float) -> void:
 		remaining = maxf(turn_allowance - turn_used, 0.0) if my_turn and not turn_waiting else 0.0
 	if along:
 		token.rotation.y = wrapf(token.rotation.y + turn * TURN_SPEED * delta, -PI, PI)
-		token.position = view.road.walk(token.position, Vector2(strafe, -walk).limit_length(1.0).rotated(-token.rotation.y), delta, BODY_RADIUS)
+		token.position = view.road.walk(token.position, Vector2(strafe, -walk).limit_length(1.0).rotated(-token.rotation.y) * my_pace, delta, BODY_RADIUS)
 	elif turn != 0.0 or walk != 0.0 or strafe != 0.0:
 		token.rotation.y = wrapf(token.rotation.y + turn * TURN_SPEED * delta, -PI, PI)
 		var forward := Vector3(0, 0, -1).rotated(Vector3.UP, token.rotation.y)
@@ -3551,7 +3551,7 @@ func _label_enemy(en: Dictionary) -> void:
 	var said := "" if bool(en.get("unknown", false)) or _names_off() else str(en["name"])
 	label.text = "> %s <" % said if mine else said
 	label.modulate = Color(0.6, 0.6, 0.6) if en["dead"] else Color(1, 0.9, 0.2) if mine else Color(1, 0.75, 0.7)
-	(en["node"] as Avatar).show_effects(en.get("effects", []))
+	(en["node"] as Avatar).show_effects([] if en["dead"] else en.get("effects", []))
 
 
 # Another player's character. As our target it has its own colour, so nobody hits a friend by mistake.

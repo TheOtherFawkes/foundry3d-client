@@ -64,6 +64,7 @@ var health: Health
 var resources: VBoxContainer
 var effects: HFlowContainer    # our status effects: picture, name, what it does
 var effect_list: Array = []
+var _effects_wide := 0.0       # all of them in one line
 var _bare := {}                # TextureRect -> path: still without its picture
 var held := {}
 var crosshair: Label
@@ -500,6 +501,7 @@ func set_effects(list: Array) -> void:
 	if list != effect_list:
 		effect_list = list
 		_fill_effects()
+	effects.custom_minimum_size.x = minf(_effects_wide, size.x * 0.5 / unit())  # (the window may have another size by now)
 
 
 func _fill_effects() -> void:
@@ -534,7 +536,7 @@ func _fill_effects() -> void:
 				words.add_child(l)
 		effects.add_child(one)
 		wide += one.get_combined_minimum_size().x + 14.0
-	effects.custom_minimum_size.x = minf(wide, size.x * 0.5 / unit())
+	_effects_wide = wide
 
 
 # ---------------- Health: a round piece that fills from below ----------------

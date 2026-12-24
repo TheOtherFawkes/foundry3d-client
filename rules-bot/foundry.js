@@ -231,7 +231,14 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
   const fxs = [];
   const places = new Map();
   const effectsOf = (actor) => {
-    if (!actor) return {};
+    try {
+      return actor ? readEffects(actor) : {};
+    } catch (e) { // (a system's own way of keeping them)
+      console.error(`Could not read the effects of ${actor.name}: ${e.message}`);
+      return {};
+    }
+  };
+  const readEffects = (actor) => {
     const all = [...(actor.allApplicableEffects?.() ?? actor.effects ?? [])];
     // (showIcon, Foundry 14: 0 = never, 2 = always)
     const shown = new Set([...(actor.temporaryEffects ?? []).filter((e) => e.showIcon !== 0), ...all.filter((e) => e.showIcon === 2 && !e.disabled && !e.isSuppressed)]);
@@ -328,7 +335,10 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       ...(f.body ? { h: 50 } : standOf(t)), // its height (ho: its own), and how it stands by its kind
       lt: lightOf(t, scene),
     });
-    if (!enemies.at(-1).dead) Object.assign(enemies.at(-1), effectsOf(t.actor));
+    const { fx, mv } = effectsOf(t.actor);
+    // (The dead are told apart, so theirs are written out; without the time left, or they would be told all the time.)
+    if (fx) enemies.at(-1).fx = enemies.at(-1).dead ? fx.map((i) => ({ ...fxs[i], left: undefined })) : fx;
+    if (mv !== undefined) enemies.at(-1).mv = mv;
   }
   return { players: out, enemies, fxs };
 }
@@ -1279,7 +1289,7 @@ async function artPaths({ list }) {
   const known = (globalThis.f3dArt ??= new Map());
   const usable = async (img) => {
     const url = /^[a-z]+:/i.test(img) ? img : foundry.utils.getRoute(img);
-    const blob = await (await fetch(url)).blob();
+    const blob = await (await fetch(url, { signal: AbortSignal.timeout(8000) })).blob();
     const b = new Uint8Array(await blob.slice(0, 64).arrayBuffer());
     const at = (i, text) => [...text].every((c, k) => b[i + k] === c.charCodeAt(0));
     const moving = at(12, "VP8X") && (b[20] & 2) !== 0;

@@ -150,6 +150,31 @@ async function rules() {
   await until(() => ring.disabled === true, "one from an item is switched off, not deleted");
   await until(() => p1.see("m.hud.effect_list.is_empty()"), "gone from the screen");
 
+  // One that holds several isn't taken off with one of them; one switched off in Foundry comes back on.
+  const knocked = ann.addEffect({ name: "Knocked out", img: "http://127.0.0.1:9/never.svg", statuses: ["stun", "prone"] });
+  await pick([], ["p2"]);
+  await until(() => gm.see(`${W}._buttons.has("name Knocked out") and ${W}._buttons["id prone"].button_pressed`), "one that holds several has a button of its own");
+  await click("id prone");
+  await until(() => errors.some((t) => t.includes("part of Knocked out")), "taking off a part of it: the GM reads what it belongs to");
+  check(ann.effects.includes(knocked), "... and it stays");
+  await click("name Knocked out");
+  await until(() => !ann.effects.length, "its own button takes it off");
+  const asleep = ann.addEffect({ name: "Blessed", img: "icons/svg/bless.svg", statuses: ["bless"], disabled: true });
+  await wait(1200);
+  await click("id bless");
+  await until(() => !asleep.disabled && ann.effects.length === 1, "one that was switched off is switched on again, not doubled");
+  await asleep.delete();
+
+  // A picture on a server that never answers holds nothing up.
+  const silent = require("net").createServer(() => {});
+  await new Promise((r) => silent.listen(0, "127.0.0.1", r));
+  const slow = ann.addEffect({ name: "Far away", img: `http://127.0.0.1:${silent.address().port}/x.png`, statuses: ["far"] });
+  const t0 = Date.now();
+  await until(() => p2.see("m.hud.effect_list.size() == 1"), "a picture on a server that never answers: the effect shows without it");
+  check(Date.now() - t0 < 4000, "... at once (" + (Date.now() - t0) + " ms)");
+  await slow.delete();
+  await until(() => p2.see("m.hud.effect_list.is_empty()"), "... and goes again");
+
   // Whoever has the turn: how far they may walk follows their effects.
   const turn = bot.run(`(() => { const t = { player: { userId: "p1", base: 6 } }; const out = [];
     for (const f of [1, 0.5, 0]) { moveFactors.set("p:p1", f); out.push(limitTurn(t), t.player.allowance, limitTurn(t)); } moveFactors.set("p:p1", 1); return out; })()`);
@@ -167,6 +192,8 @@ async function rules() {
   await until(() => badge(p1, "enemies", a.id), "blessed");
   await a.actor.update({ "system.hp.value": 0 });
   await until(async () => !(await badge(p1, "enemies", a.id)), "dead: nothing above it any more");
+  await pick([a], []);
+  await until(() => gm.see("m.dm.effects_label.text == 'Status: Blessed'"), "... but the GM still finds it in Selection");
 
   // Only the GM.
   const before = errors.length;

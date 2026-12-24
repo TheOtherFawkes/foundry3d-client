@@ -15,7 +15,7 @@ function list({ who }) {
 }
 
 // Puts one on or takes it off. id: one of the list above; or name: any other effect they have (only
-// to take it off). Returns the names of those for whom it didn't work.
+// to take it off). Returns for whom it didn't work: ["name"] or ["name (it is part of ...)"].
 async function set({ who, id, name, on }) {
   const failed = [];
   const done = new Set();
@@ -23,17 +23,25 @@ async function set({ who, id, name, on }) {
     const actor = o.tokenId ? game.scenes.get(o.sceneId)?.tokens.get(o.tokenId)?.actor : game.actors.get(o.actorId);
     if (!actor || done.has(actor)) continue;
     done.add(actor);
-    const theirs = () => [...(actor.allApplicableEffects?.() ?? actor.effects)].filter((e) => !e.disabled && (id ? e.statuses?.has(id) : e.name === name));
+    const all = () => [...(actor.allApplicableEffects?.() ?? actor.effects)];
+    const only = (e) => e.statuses?.size === 1 && e.statuses.has(id);
+    const holding = () => all().filter((e) => !e.disabled && e.statuses?.has(id));
     const label = o.tokenId ? actor.token?.name || actor.name : actor.name;
     try {
       if (on) {
-        if (!actor.statuses?.has(id)) await actor.toggleStatusEffect(id, { active: true });
+        if (actor.statuses?.has(id)) continue;
+        const off = all().find((e) => e.parent === actor && e.disabled && only(e)); // there, but switched off in Foundry
+        if (off) await off.update({ disabled: false });
+        else await actor.toggleStatusEffect(id, { active: true });
+        if (!actor.statuses?.has(id)) failed.push(label);
         continue;
       }
       if (id && actor.statuses?.has(id)) await actor.toggleStatusEffect(id, { active: false });
-      // What Foundry leaves on: effects that hold several, and those an item gives (they stay on the item, switched off).
-      for (const e of theirs()) await (e.parent === actor ? e.delete() : e.update({ disabled: true }));
-      if (id && actor.statuses?.has(id)) failed.push(label);
+      // What Foundry leaves on: those an item gives (they stay on the item, switched off). One that holds
+      // several statuses isn't taken off for the sake of one of them: it has a button of its own.
+      const own = Object.entries(CONFIG.statusEffects || {}).map(([k, s]) => ({ id: String(s?.id || k), name: game.i18n.localize(s?.name || s?.label || "") })).find((s) => s.id === id)?.name;
+      for (const e of all().filter((e) => !e.disabled && (id ? only(e) || (e.statuses?.has(id) && e.name === own) : e.name === name))) await (e.parent === actor ? e.delete() : e.update({ disabled: true }));
+      if (id && actor.statuses?.has(id)) failed.push(label + (holding().length ? ` (it is part of ${holding().map((e) => e.name).join(", ")})` : ""));
     } catch (e) {
       console.error(e);
       failed.push(label);

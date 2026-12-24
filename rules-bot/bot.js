@@ -4515,7 +4515,8 @@ async function handle(from, msg) {
         // Foundry's status effects, for the GM's window (client/status_window.gd).
         requireDm(from);
         const list = await foundry(Status.list, { who: statusRefs(msg.who) });
-        await gameIcons(list);
+        await gameIcons(list.map((e) => ({ img: e.img })));
+        gameIcons(list);
         const parts = Bodies.parts(list, MAX_MESSAGE);
         (parts.length ? parts : [[]]).forEach((part, i, all) => send({ to: from, type: "status-list", list: part, first: i === 0, last: i === all.length - 1 }));
         break;
@@ -4738,11 +4739,18 @@ const icons = new Map(); // picture in Foundry -> where the game finds one it ca
 const statusRefs = (list) => (Array.isArray(list) ? list : []).flatMap((o) => (o?.id ? [{ sceneId: syncSceneId, tokenId: String(o.id) }]
   : sessions.has(String(o?.userId)) ? [{ actorId: sessions.get(String(o.userId)).actorId }] : []));
 
-// Pictures of effects [{ img }] as the game can read them.
-async function gameIcons(list) {
-  const fresh = [...new Set(list.map((e) => e.img))].filter((src) => src && !icons.has(src));
-  if (fresh.length) (await foundry(F.artPaths, { list: fresh.map((src) => ({ src })) })).forEach((path, i) => icons.set(fresh[i], path));
+// Pictures of effects [{ img }] as the game can read them, as far as they are known. Those that aren't
+// yet are looked up one by one meanwhile: never wait for that where positions are read, as a
+// picture can lie on a server that doesn't answer. Returns a promise for the end of the search.
+const seeking = new Map(); // picture -> promise
+function gameIcons(list) {
+  for (const { img: src } of list) {
+    if (!src || icons.has(src) || seeking.has(src)) continue;
+    seeking.set(src, foundry(F.artPaths, { list: [{ src }] }).then(([path]) => icons.set(src, path)).catch(() => {}).finally(() => seeking.delete(src)));
+  }
+  const wait = Promise.all(list.map((e) => seeking.get(e.img)));
   for (const e of list) e.img = icons.get(e.img) || "";
+  return wait;
 }
 
 // How far whoever has the turn may walk, with the effects they have now. True if that changed.
@@ -4762,7 +4770,7 @@ async function readPositions(arg) {
   if (sc) behave.learn(sc, r.enemies);
   for (const p of r.players) moveFactors.set("p:" + p.userId, p.mv ?? 1);
   for (const e of r.enemies) moveFactors.set("e:" + e.id, e.mv ?? 1);
-  if (r.fxs?.length) await gameIcons(r.fxs);
+  gameIcons([...(r.fxs || []), ...r.enemies.flatMap((e) => (e.dead && e.fx) || [])]);
   for (const e of r.enemies) { delete e.bh; delete e.dp; } // what they do by themselves is the GM's business
   if (names.learn(r.enemies, arg.sceneTag)) namesChanged = true;
   return r;
@@ -4988,7 +4996,7 @@ function planOrder(sc, order, positions, notes) {
   const length = (p) => p.reduce((sum, q, i) => sum + Math.hypot(q[0] - (i ? p[i - 1] : from)[0], q[1] - (i ? p[i - 1] : from)[1]), 0);
   let spent = 0;
   if (turn && turn.enemy) {
-    const left = turn.enemy.allowance - turn.enemy.moved;
+    const left = Math.max(0, turn.enemy.allowance - turn.enemy.moved); // (slowed on the way: less than it has walked)
     if (length(path) > left + 0.01) {
       path = cutPath(from, path, left);
       notes.push(e.name + " stopped: no movement left this turn.");
