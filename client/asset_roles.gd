@@ -37,7 +37,7 @@ const USER_FILE := "user://generator_themes.json"
 # mount "top") goes on the ceiling, a column from floor to ceiling, the rest on the floor.
 # walls: wall styles for houses (kit codes "kit:..." from models.gd, or plain style names).
 const SLOTS := ["inside", "house", "cave", "outside", "yard", "plaza", "center", "lights", "fence", "walls", "drip"]
-const TEXTURE_KEYS := ["floor", "wall", "ground", "path", "face", "base"]  # an id, or a group (dungeon_gen.gd GROUPS)
+const TEXTURE_KEYS := ["floor", "wall", "ground", "path", "face", "base", "floor_mix", "ground_mix", "path_mix"]  # an id, or a group (dungeon_gen.gd GROUPS)
 
 const ROLES := {
 	# Outside

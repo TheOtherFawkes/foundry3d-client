@@ -5,6 +5,9 @@ extends "res://tests/ground_check.gd"
 
 const Gen := preload("res://dungeon_gen.gd")
 const BEFORE := "fd8a6c4"      # the last commit without groups
+const GROUPED := "c7cf036"     # the last one without patches
+const GROUNDS := [["grass", 3], ["leaves", 1], ["moss", 1]]
+const PATHS := [["dirt", 2], ["cobble", 1]]
 const FACES := [["bricks", 2], ["moss", 1], ["", 1]]
 const BASES := [["rock", 1], ["cobble", 1]]
 const FLOORS := [["planks", 1], ["tiles", 1]]
@@ -25,8 +28,9 @@ func _ready() -> void:
 	dm = m.dm
 	_same_as_before()
 	await _check()
+	await _patches()
 	await _window()
-	ok("every part ran to its end", ended == 3, ended)  # (a script error stops one)
+	ok("every part ran to its end", ended == 4, ended)  # (a script error stops one)
 	print("GENERATOR CHECK: ", "all good" if bad == 0 else "%d wrong" % bad)
 	get_tree().quit(1 if bad else 0)
 
@@ -140,6 +144,72 @@ func _check() -> void:
 	ended += 1
 
 
+# Several textures in patches on ground, paths and floors.
+func _patches() -> void:
+	var out := []
+	var was := GDScript.new()
+	OS.execute("git", ["-C", ProjectSettings.globalize_path("res://"), "show", GROUPED + ":./dungeon_gen.gd"], out)
+	was.source_code = str(out[0])
+	ok("the generator of " + GROUPED, was.reload() == OK)
+	for kind in Gen.KINDS:
+		var a := JSON.stringify(was.generate(_settings(kind))["scene"])
+		var b := JSON.stringify(Gen.generate(_settings(kind))["scene"])
+		ok("groups without patches, %s: the map it always was" % kind, a == b)
+	for way in [["even", 3.0], ["clumped", 12.0]]:
+		var o := _settings("town")
+		o.merge({"rooms": 20, "ground": GROUNDS, "path": PATHS, "ground_mix": way, "path_mix": way, "floor_mix": ["even", 2.0], "soft": 1.0}, true)
+		var t := Time.get_ticks_msec()
+		var data: Dictionary = Gen.generate(o)["scene"]
+		t = Time.get_ticks_msec() - t
+		var plain := _settings("town")
+		plain.merge({"rooms": 20, "soft": 1.0}, true)
+		ok("%s: the houses stay where they are" % way[0], JSON.stringify(data["rooms"].map(func(r): return r["p"])) == JSON.stringify(Gen.generate(plain)["scene"]["rooms"].map(func(r): return r["p"])))
+		ok("%s: the same again" % way[0], JSON.stringify(Gen.generate(o)["scene"]) == JSON.stringify(data))
+		var t2 := Time.get_ticks_msec()
+		await dm.view.load_data(data)
+		t2 = Time.get_ticks_msec() - t2
+		var n := {}
+		var all := 0
+		for x in range(-20, 21):
+			for z in range(-20, 21):
+				var p := Vector2(x + 0.3, z + 0.4)
+				if data["rooms"].any(func(r): return Gen._covers(r["p"], p)):
+					continue
+				var spec = dm.view.floor_spec_at(p, 0.0)
+				if spec != null and spec["t"] in _ids(GROUNDS):
+					n[spec["t"]] = n.get(spec["t"], 0) + 1
+					all += 1
+		ok("%s: about as often as asked for (made in %d ms, loaded in %d ms, %d areas, %d kB)" % [way[0], t, t2, data["grounds"].size(), JSON.stringify(data).length() / 1000],
+				n.size() == 3 and absf(n["grass"] / float(all) - 0.6) < 0.15 and n["leaves"] > all * 0.08, n)
+		dm.focus = Vector3(4, 0, 4)
+		dm.zoom = 34
+		dm.cam_pitch = 1.3
+		dm._update_camera()
+		await _wait(60)
+		if OS.get_environment("SHOTS") != "":
+			get_viewport().get_texture().get_image().save_png(OS.get_environment("SHOTS").path_join("mix_%s.png" % way[0]))
+	var piece := func(p: Array) -> Dictionary: return Gen.Regions.piece(PackedVector2Array(p.map(func(q): return Vector2(q[0], q[1]))))
+	for kind in ["rooms", "cave", "building"]:
+		var o := _settings(kind)
+		o.merge({"levels": 2, "floor_mix": ["even", 2.0]}, true)
+		var data: Dictionary = Gen.generate(o)["scene"]
+		var rooms: Array = data["rooms"].filter(func(r): return r["cut"] == 0)
+		ok("%s: patches on its floors, inside" % kind, not data["grounds"].is_empty() and data["grounds"].all(func(g):
+				var left := [piece.call(g["p"])]
+				for r in rooms:
+					if absf(r["y"] - g["y"]) < 0.01:
+						left = Gen.Regions.less(left, [piece.call(r["p"])])
+				return left.all(func(x): return Gen.Rooms.area(x["outer"]) < 0.05)), data["grounds"].size())
+		if kind == "building":
+			await dm.view.load_data({"format": 1})
+			dm.stamp = data
+			dm.undo_mark("Place building")
+			await dm._place_stamp(Vector2(10, 10))
+			dm.stamp = null
+			ok("a placed building brings them along", dm.view.grounds.size() == data["grounds"].size(), dm.view.grounds.size())
+	ended += 1
+
+
 # The Generator window: what it is given comes back, old presets too.
 func _window() -> void:
 	var g = dm.generator
@@ -171,5 +241,17 @@ func _window() -> void:
 	g._open_group("face")
 	await _wait(3)
 	ok("the group's own window", g._group_list.visible and g._group_list._items.get_root().get_child_count() == FACES.size())
+	ok("walls have no Spread", not g._group_list.extra.visible)
+	g._open_group("ground")
+	await _wait(3)
+	g._group_list.hide()
+	var o := _settings("town")
+	o.merge({"ground": GROUNDS, "ground_mix": ["even", 5.0]}, true)
+	g._apply(o)
+	g._open_group("ground")
+	await _wait(3)
+	ok("ground has one, as set", g._group_list.extra.visible and g._pick(g._way) == "even" and g._patch.value == 5.0 and g.settings()["ground_mix"] == ["even", 5.0], g.settings())
+	if OS.get_environment("SHOTS") != "":
+		get_viewport().get_texture().get_image().save_png(OS.get_environment("SHOTS").path_join("mix_window.png"))
 	g._group_list.hide()
 	ended += 1

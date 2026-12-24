@@ -470,6 +470,8 @@ func _show(t: Tile) -> void:
 static func _mesh(verts: PackedVector3Array, normals: PackedVector3Array, uvs: PackedVector2Array, layers: Array) -> ArrayMesh:
 	var m := ArrayMesh.new()
 	for l in layers:
+		if l[2].is_empty():
+			continue
 		var arrays := []
 		arrays.resize(Mesh.ARRAY_MAX)
 		arrays[Mesh.ARRAY_VERTEX] = verts

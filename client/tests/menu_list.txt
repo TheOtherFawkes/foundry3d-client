@@ -48,15 +48,17 @@ Generator | Button | Edit... | Scene, window Generator; Generator, Dungeon; Gene
 Generator | Button | Floor texture of the rooms and hallways. | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; World with lighting
 Generator | Button | Floor: one more. They come up mixed; click the button beside | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; World with lighting
 Generator | Button | Generate | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; World with lighting
-Generator | Button | Grass | Generator, Town; Generator, Town, modular
+Generator | Button | Ground: one more. They come up mixed; click the button besid | Generator, Town; Generator, Town, modular
 Generator | Button | New layout | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; World with lighting
-Generator | Button | Paths | Generator, Town; Generator, Town, modular
+Generator | Button | Paths: one more. They come up mixed; click the button beside | Generator, Town; Generator, Town, modular
 Generator | Button | Roofs: one more. They come up mixed; click the button beside | Generator, Dungeon, modular; Generator, Town, modular; Generator, One building, modular
 Generator | Button | Save preset | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; World with lighting
 Generator | Button | Texture of the roofs, and of stairs and foundations. | Generator, Dungeon, modular; Generator, Town, modular; Generator, One building, modular
 Generator | Button | Texture of the strip at the foot of the walls. Only the outs | Generator, Dungeon, modular; Generator, Town, modular; Generator, One building, modular
 Generator | Button | Texture of the walls, roofs and stairs. | Scene, window Generator; Generator, Dungeon; Generator, Cave; Generator, Town; Generator, One building; World with lighting
 Generator | Button | Texture on both sides of the walls. The timber stays as it i | Generator, Dungeon, modular; Generator, Town, modular; Generator, One building, modular
+Generator | Button | The ground between the houses. | Generator, Town; Generator, Town, modular
+Generator | Button | The paths and the village square. | Generator, Town; Generator, Town, modular
 Generator | Button | Wall base: one more. They come up mixed; click the button be | Generator, Dungeon, modular; Generator, Town, modular; Generator, One building, modular
 Generator | Button | Wall style: one more. They come up mixed; click the button b | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; World with lighting
 Generator | Button | Walls: one more. They come up mixed; click the button beside | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; World with lighting
