@@ -5,30 +5,11 @@
 //   RULES_BOT=<folder>: another version of the rules bot
 const fs = require("fs");
 const path = require("path");
-const { spawn } = require("child_process");
-const { tmp, root, wait, check, until, startGame, problems } = require("./stand_in");
-const { FakeFoundry } = require("./fake_foundry");
+const { root, wait, check, until, startGame, problems } = require("./stand_in");
+const { FakeFoundry, startBot } = require("./fake_foundry");
 
 const hall = JSON.stringify({ format: 1, rooms: [{ p: [[-9, -7], [9, -7], [9, 7], [-9, 7]], h: 2.5 }], doors: [], spawn: [3, 2, 0] });
 const F = new FakeFoundry({ "worlds/w/foundry3d-scenes/hall.json": Buffer.from(hall), "sounds/crowd.ogg": fs.readFileSync(path.join(root, "client/sounds/crowd_loop.ogg")) });
-
-function startBot() {
-  const from = process.env.RULES_BOT || path.join(root, "rules-bot"), to = path.join(tmp, "rules-bot");
-  fs.mkdirSync(to);
-  for (const e of fs.readdirSync(from)) {
-    if (/^(node_modules|\.|scenes$|import$|config\.json|current-scene|library-)/.test(e)) continue;
-    fs.cpSync(path.join(from, e), path.join(to, e), { recursive: true });
-  }
-  fs.symlinkSync(fs.realpathSync(path.join(root, "rules-bot/node_modules")), path.join(to, "node_modules"), "junction");
-  fs.writeFileSync(path.join(to, "current-scene.json"), JSON.stringify({ name: "hall", path: "worlds/w/foundry3d-scenes/hall.json", version: "1", worldId: "w" }));
-  const bot = { log: "" };
-  bot.p = spawn(process.execPath, ["bot.js"], { cwd: to, env: { ...process.env, FOUNDRY3D_URL: F.url, FOUNDRY3D_BOT_USER: "Bot", FOUNDRY3D_BOT_PASSWORD: "", FOUNDRY3D_LIBRARY: "" } });
-  for (const s of [bot.p.stdout, bot.p.stderr]) s.on("data", (b) => { bot.log += b; if (process.env.LOG) process.stderr.write("BOT " + b); });
-  bot.p.on("exit", (c) => { bot.ended = c ?? -1; });
-  bot.says = (t) => bot.log.includes(t);
-  bot.count = (t) => bot.log.split(t).length - 1;
-  return bot;
-}
 
 let bot;
 const games = [];
@@ -36,7 +17,7 @@ process.on("exit", () => { bot?.p.kill(); for (const g of games) g.quit(); });
 
 (async () => {
   await F.start();
-  bot = startBot();
+  bot = startBot(F);
   await until(() => bot.says("Waiting for players") || bot.ended !== undefined, "the rules bot is in, with its browser", 60);
   if (bot.ended !== undefined) { console.log(bot.log); process.exit(1); }
   await F.run(`(async () => { const a = await Actor.create({ name: "Mike", type: "character", ownership: { default: 0, p1: 3 }, system: { hp: { value: 5, max: 5 }, silver: 3 }, items: [{ name: "Arrow", type: "ammo", system: { quantity: 9 } }] });

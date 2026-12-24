@@ -145,7 +145,7 @@ function startBot(more = "", page = {}) {
   globalThis.foundry = { ...globalThis.foundry, utils: { getRoute: (p) => (p.startsWith("systems/") ? "file://" + path.join(tmp, "generator.mjs") : `http://127.0.0.1:${server.address().port}/${p}`), deepClone: clone } };
   let source = fs.readFileSync(path.join(dir, "bot.js"), "utf8").replace(/\r\n/g, "\n");
   source = source.replace("await startFoundry();", "page = stand.page; gameSystem = await Systems.start(page, game.system.id, {}); await page.evaluate(Turns.install, Systems.METRES); worldName = 'w';" + more).replace(/^setInterval\(/gm, "stand.timer = setInterval(")
-    + "\nstand.message = onMessage; stand.user = onUserConnection; stand.sessions = sessions; stand.making = making; stand.run = (code) => eval(code);";
+    + "\nstand.message = (d, sender = d.from) => onMessage(d, sender); stand.user = onUserConnection; stand.sessions = sessions; stand.making = making; stand.run = (code) => eval(code);";
   const stand = { page: { ...page, evaluate: async (f, a) => (typeof f === "string" ? (0, eval)(f) : clone(await f(clone(a)))) } };
   process.env.FOUNDRY3D_URL = "http://stand-in";
   new Function("require", "__dirname", "stand", source)((f) => require(f.startsWith("./") ? path.join(dir, f) : f), home, stand);
@@ -176,7 +176,7 @@ function startGame(userId, bot, bare = false, real = "") {
     const line = net.createServer((s) => {
       let text = "";
       const write = (o) => s.write(JSON.stringify(o) + "\n");
-      g.message = (d) => write({ msg: d });
+      g.message = (d, by = "bot") => write({ msg: d, by }); // by = the user Foundry names as its sender
       g.ask = (cmd) => new Promise((r) => { answers.set(++g.n, r); write({ id: g.n, ...cmd }); });
       g.see = (code) => g.ask({ see: code });
       g.press = async (label) => { const e = await g.ask({ press: label }); if (e) check(false, `press "${label}": ${e}`); };
@@ -185,7 +185,7 @@ function startGame(userId, bot, bare = false, real = "") {
         text += b;
         for (let i; (i = text.indexOf("\n")) >= 0; text = text.slice(i + 1)) {
           const o = JSON.parse(text.slice(0, i));
-          if (o.send) { g.sent.push(o.send); if (g.bot && !g.deaf) g.bot.message(o.send); }
+          if (o.send) { g.sent.push(o.send); if (g.bot && !g.deaf) g.bot.message(o.send, userId); }
           else if (o.id) { answers.get(o.id)(o.v); answers.delete(o.id); }
           else ready(g);
         }
