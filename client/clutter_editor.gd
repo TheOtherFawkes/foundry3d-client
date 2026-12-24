@@ -19,7 +19,8 @@ const SHARE := 2
 const OUT := 3
 const MOST := 1000000.0        # a number box needs some end; far above any use
 const PLACES := {
-	"inside": "Dungeon rooms", "house": "Rooms in houses", "cave": "Cave chambers",
+	"inside": "Dungeon rooms", "house": "Rooms in houses",
+	"living": "Village houses: living rooms", "bedroom": "Village houses: bedrooms", "storeroom": "Village houses: storerooms", "cave": "Cave chambers",
 	"outside": "Outside, on the grass", "yard": "Around each house", "plaza": "Around the town square",
 	"center": "Middle of the town square", "lights": "Lights by house doors", "fence": "Fences round houses",
 	"walls": "Walls of houses", "drip": "Caves: stalagmites, stalactites, columns"}
@@ -531,14 +532,14 @@ func _fill_style() -> void:
 	var raw := AR.entry("themes", _id)
 	for slot in AR.SLOTS:
 		var g := _places.create_item(root)
-		var follows: bool = slot in ["house", "cave"] and not raw.has(slot)
-		g.set_text(NAME, PLACES[slot] + ("  (same as Dungeon rooms)" if follows else ""))
+		var follows: bool = AR.FOLLOWS.has(slot) and not raw.has(slot)
+		g.set_text(NAME, PLACES[slot] + ("  (same as %s)" % PLACES[AR.FOLLOWS[slot]] if follows else ""))
 		g.set_metadata(NAME, {"slot": slot})
 		g.set_custom_color(NAME, Color(0.75, 0.85, 1.0))
 		for c in [OFTEN, SHARE, OUT]:
 			g.set_selectable(c, false)
-		if slot in ["house", "cave"] and not follows:
-			g.add_button(OUT, get_theme_icon("close", "TabBar"), 0, false, "Use the same as Dungeon rooms again")
+		if AR.FOLLOWS.has(slot) and not follows:
+			g.add_button(OUT, get_theme_icon("close", "TabBar"), 0, false, "Use the same as %s again" % PLACES[AR.FOLLOWS[slot]])
 		if slot == picked:
 			g.select(NAME)
 		for e in th[slot]:
