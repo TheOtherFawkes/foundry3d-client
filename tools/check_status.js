@@ -85,6 +85,7 @@ async function rules() {
   await until(() => gm.see(`${W}.visible and ${W}.list.size() == 7`), "the window has what Foundry offers, without what it doesn't");
   await until(() => gm.see(`${W}._bare.is_empty()`), "with their pictures");
   const click = async (name) => {
+    await wait(300); // (the window has found its size and place)
     const [x, y, w, h] = await gm.see(`Rect2(${W}._buttons["${name}"].get_global_rect().position + Vector2(${W}.position), ${W}._buttons["${name}"].size)`);
     await gm.ask({ mouse: { at: [[x + w / 2, y + h / 2]] } });
   };
@@ -124,6 +125,7 @@ async function rules() {
   await wait(500);
   await p1.shot("player");
   await gm.press("Status effects...");
+  await until(() => gm.see(`${W}.visible and ${W}._buttons["id stun"].button_pressed`), "opened again: the button is down");
 
   await click("id stun");
   await until(() => !has(a.actor, "stun") && !has(b.actor, "stun") && !has(gret, "stun"), "all have it: a click takes it off");
