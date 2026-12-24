@@ -175,6 +175,19 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 - Fog in the scene hides the sky and the horizon as well, the thicker the more.
 - Far things look like flat shapes in the colour of the horizon instead of dissolving into the sky: that is graphics quality Low.
 
+## Travel scenes
+
+A scene the party walks through by itself while the players talk: an endless road with scenery going by.
+
+- **Make one:** File > New, World window in Scene mode, tick **Travel scene**. Path and Shoulder are textures; Clutter is what stands beside the path (click it for the list with "How often", + adds a clutter list or the object picked in the Library). Path width, how dense and how far out the clutter stands, walking speed and group spread are below it. Sky, hour, weather and draw distance are the scene's own, as in any scene. Save and Show to players as usual.
+- **Set off:** World window in Play mode, **Set off**. **Stop** halts the party for a camp or an encounter, Set off goes on from there. The speed can be changed on the way. The trip ends when another scene is shown.
+- **Players** walk along by themselves, also while typing or with a window open. W and S let them get a little ahead or fall back, A and D move them sideways, the mouse looks around. They stay on the path and within the group's spread.
+- Characters nobody is playing and friendly creatures within 12 squares come along. Neutral and hostile creatures stay where they are.
+- A fight stops the trip. Set off again afterwards.
+- Everybody sees the same scenery, also those who join on the way. "Another layout" places it differently. Nobody bumps into it, and none grows where a floor, a room or an object is.
+- Camps and places for encounters can be built along the road: it starts at the middle of the map and goes up. The GM's camera goes along with the party while it is near it.
+- Scenery pops up instead of fading in: Draw distance is off.
+
 ## Rain and snow
 
 - **World window, Scene mode:** Weather (Clear, Rain, Snow) with strength, wind and wind direction. It is saved with the scene.

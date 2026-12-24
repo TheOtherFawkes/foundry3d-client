@@ -1,0 +1,150 @@
+// Checks a trip along the road of a travel scene: the party walks by itself, players drift within
+// the group, whoever nobody is in and friendly creatures come along, it stops and goes on, and
+// who comes later joins the group. The whole rules bot and real games around a small stand-in for
+// Foundry:
+//   node tools/check_travel.js        (LOG=1: what they say; SHOTS=<folder>: pictures, in a window)
+const { wait, check, until, Actor, relay, newWorld, files, server, startBot, startGame, problems, shots } = require("./stand_in");
+
+const road = JSON.stringify({ format: 1, textures: [{ t: "dirt", s: 2, r: 0, c: "ffffff" }], sky: { k: "day" }, distance: { on: 1, d: 100 },
+  travel: { on: 1, path: 0, w: 3, v: 1.2, spread: 4, dens: 5, reach: 20, seed: 3, clutter: [["x", 1, [["tree_gen", 1], ["rock", 1]]]] } });
+for (const f of ["hall.json", "worlds/w/foundry3d-scenes/hall.json"]) files.set(f, Buffer.from(road));
+
+if (!process.env.LOG) console.warn = console.error = () => {};
+(async () => {
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const games = {}, errors = [];
+  let shown = 0;
+  setInterval(() => { for (; shown < relay.length; shown++) {
+    const { to, d } = relay[shown];
+    if (d.type === "error" && !/createDirectory/.test(d.message)) errors.push(d.message);
+    for (const id of to) games[id]?.message(d);
+  } }, 10);
+  const enter = async (id, bot) => { game.users.get(id).active = true; (games[id] = await startGame(id, bot)).bot = bot; await games[id].ask({ join: 1 }); return games[id]; };
+  newWorld("other");
+  const sync = game.scenes.get("sync");
+  const hero = (name, owner) => Actor.create({ name, type: "hero", ownership: { default: 0, [owner]: 3 }, system: { hp: { value: 5, max: 5 } } });
+  await game.users.get("p1").update({ character: (await hero("Mike", "p1")).id });
+  await game.users.get("p2").update({ character: (await hero("Nora", "p2")).id });
+  let made = 0;
+  const place = async (name, x, z, disposition) => {
+    const a = await Actor.create({ id: String(++made).padStart(16, "A"), name, type: "monster", system: { hp: { value: 4, max: 4 } } });
+    const [t] = await sync.createEmbeddedDocuments("Token", [{ name, actorId: a.id, width: 1, x: 4950 + x * 100, y: 4950 + z * 100, elevation: 0, disposition, displayName: 20,
+      flags: { foundry3d: { enemy: true, type: "actor:" + a.id, model: "skeleton-minion", scene: "hall", rot: 0 } } }]);
+    return t.id;
+  };
+  const mule = await place("Mule", 1, 3, 1), wolf = await place("Wolf", 2, -3, -1), hermit = await place("Hermit", 6, -60, 1);
+
+  const F = require("../rules-bot/foundry.js");
+  globalThis.foundry3dRolls = { job: (_how, f) => f(), now: null };
+  const turnOf = () => ({ tokenId: sync.tokens.find((t) => t.name === "Mike").id, name: "Mike" });
+  F.combatStart = async () => ({ combatId: "c", roll: "" });
+  F.combatState = async () => ({ round: 1, turn: 0, current: turnOf(), order: [turnOf()] });
+  F.combatEnd = async () => {};
+
+  const bot = startBot("", { exposeFunction: async (n, f) => { globalThis[n] = f; } });
+  await wait(1500);
+  const gm = await enter("gm", bot);
+  await until(() => gm.see("m.joined"), "the GM is in");
+  const mike = await enter("p1", bot);
+  await until(() => mike.see("m.joined"), "a player is in", 30);
+  await gm.ask({ do: "m._open_scene('hall')" });
+  await until(() => gm.see("m.dm.loaded_scene == 'hall' and m.load_state == ''"), "the GM has the scene open", 30);
+  await gm.ask({ do: "m.dm._set_edit_mode(false)" });
+  await until(() => mike.see("m.load_state == '' and m.view.road.on() and m.view.road.strips.size() > 3"), "the player sees the road", 40);
+  await gm.ask({ do: "m.panels.open_window('dm.world')" });
+  await until(() => gm.see("m.dm.travel_ui.play_box.is_visible_in_tree()"), "the GM has the walk's controls");
+  // Somebody who has gone: their character stays with the party.
+  const nora = await enter("p2", bot);
+  await until(() => nora.see("m.joined and m.load_state == ''"), "another player is in", 40);
+  await bot.run('sendAllToSpawn(stateNow("hall"), new Map())');
+  await wait(500);
+  const p1 = await mike.see("[m.token.position.x, m.token.position.z]"), p2 = await nora.see("[m.token.position.x, m.token.position.z]");
+  check(Math.hypot(p1[0] - p2[0], p1[1] - p2[1]) > 0.8 && Math.abs(p1[0]) < 1.5 && Math.abs(p2[0]) < 1.5, "side by side on the road when the scene is shown");
+  await nora.quit();
+  delete games.p2;
+  game.users.get("p2").active = false;
+  await bot.run('onUserConnection("p2", false)');
+  errors.length = 0;
+
+  const me = (g = mike) => g.see("[m.token.position.x, m.token.position.z]");
+  const middle = () => bot.run('travel.middle(stateNow("hall"))');
+  const spot = (key) => bot.run(`(() => { const s = sessions.get("${key}"); return [(s.at || s.position).x, (s.at || s.position).z]; })()`);
+  const beast = (id, g = gm) => g.see(`(func(p): return [p.x, p.z]).call(m.enemies["${id}"]["node"].position)`);
+  const press = () => gm.ask({ do: "m.dm.travel_ui._go.pressed.emit()" });
+
+  const from = await me();
+  await press();
+  await until(() => mike.see("true and m._travels()"), "Set off: the player walks along");
+  await wait(6000);
+  let at = await me(), s = await middle();
+  check(at[1] < from[1] - 5, `he gets on by himself (${(from[1] - at[1]).toFixed(1)} squares in 6 s)`);
+  check(Math.abs(at[1] + s) <= 4.6, `he is with the group (${(at[1] + s).toFixed(1)} from its middle)`);
+  check(Math.abs((await spot("p2"))[1] + s) < 4.6, "the character nobody is in comes along");
+  check(Math.abs((await gm.see('m.others["p2"]["node"].position.z')) + s) < 6, "... as the GM sees it");
+  check(Math.abs((await gm.see('m.others["p1"]["node"].position.z')) - at[1]) < 3, "the GM sees the player walk");
+  check((await gm.see('m.others["p1"]["node"].current')) !== (await gm.see('m.others["p1"]["node"]._clip("idle")')), "... with the walking animation");
+  check(Math.abs((await beast(mule))[1] + s) < 8, "the friendly creature comes along");
+  check(Math.abs((await beast(wolf))[1] + 3) < 0.1 && Math.abs((await beast(hermit))[1] + 60) < 0.1, "a hostile one and one farther along the road stay");
+  if (shots) await mike.shot?.("road");
+
+  // Within the group: keys, also while a window with a text box has them.
+  const hold = (key, on) => mike.ask({ do: `Input.${on ? "action_press" : "action_release"}('${key}')` });
+  const off = async () => (await me())[1] + (await mike.see("m.view.road.trip['s']"));
+  await mike.ask({ do: "m.token.rotation.y = 0.0" });
+  const o1 = await off();
+  await hold("move_forward", true); await wait(2000); await hold("move_forward", false);
+  const o2 = await off();
+  check(o2 < o1 - 0.8 && o2 > o1 - 2.5, `forward: a little ahead (${(o1 - o2).toFixed(1)})`);
+  await hold("move_forward", true); await wait(9000); await hold("move_forward", false);
+  check((await off()) > -4.3, "... but not out of the group: " + (await off()).toFixed(1));
+  await hold("move_back", true); await wait(4000); await hold("move_back", false);
+  const o3 = await off();
+  check(o3 > -2.5, `back: slower (${o3.toFixed(1)})`);
+  const x1 = (await me())[0];
+  await hold("strafe_left", true); await wait(1500); await hold("strafe_left", false);
+  check((await me())[0] < x1 - 0.5, "sideways");
+  await hold("strafe_left", true); await wait(5000); await hold("strafe_left", false);
+  check((await me())[0] > -2.1, "... but not into the woods");
+
+  // Stopped: everybody stands and walks as usual. Then on again.
+  await press();
+  await until(async () => !(await mike.see("true and m._travels()")), "Stop: he stands");
+  await wait(1500);
+  at = await me();
+  const mu = await beast(mule), no = await spot("p2");
+  await wait(1500);
+  check((await me())[1] === at[1] && Math.abs((await beast(mule))[1] - mu[1]) < 0.05 && (await spot("p2"))[1] === no[1], "nobody moves on");
+  s = await middle();
+  await press();
+  await until(() => mike.see("true and m._travels()"), "it goes on");
+  check(Math.abs((await middle()) - s) < 6, "from where they stood");
+
+  // Far along: Foundry has them there too, and who comes joins the group.
+  await bot.run('(() => { const t = stateNow("hall").trip; t.s += 5000; t.told = 0; })()');
+  await until(async () => (await middle()) > 5000 && (await mike.see("m.view.road.trip['s']")) > 5000, "far along the road");
+  await until(async () => Math.abs(await off()) < 5, "who is far behind catches up", 30);
+  await wait(2500);
+  s = await middle();
+  const token = sync.tokens.find((t) => t.name === "Mike");
+  check(Math.abs((token.y + 50 - 5000) / 100 + s) < 8, "Foundry's token is there: " + (token.y + 50 - 5000) / 100 + " " + -s);
+  check(await mike.see("m.view.road.strips.has(floori(m.camera.global_position.z / 24.0))"), "with scenery around");
+  const again = await enter("p2", bot);
+  await until(() => again.see("m.joined and m.load_state == ''"), "the other player comes back", 40);
+  await until(async () => Math.abs((await me(again))[1] + (await middle())) < 5, "... and walks with the group");
+  check((await again.see("m.view.road.plan(-10)")).toString() === (await mike.see("m.view.road.plan(-10)")).toString(), "both see the same scenery");
+
+  // Another speed, a fight.
+  await gm.ask({ do: "m.dm.travel_ui._speed.set_value(3.0)" });
+  await until(() => mike.see("is_equal_approx(m.view.road.trip['v'], 3.0)"), "another speed");
+  await bot.run('startTurnMode("hall", "test", [...sessions.values()].map((s) => s.tokenId))');
+  await until(async () => !(await mike.see("true and m._travels()")), "a fight stops them");
+  await press();
+  await until(() => errors.some((e) => /fight/.test(e)), "they can't set off in a fight");
+  await bot.run('stopTurnMode("hall")');
+  errors.splice(0, errors.length, ...errors.filter((e) => !/fight/.test(e)));
+  await press();
+  await until(() => mike.see("true and m._travels()"), "afterwards they can");
+  check(!errors.length, "no error messages" + (errors.length ? ": " + errors.join(" / ") : ""));
+  console.log(problems() ? problems() + " problems" : "All fine.");
+  process.exit(problems() ? 1 : 0);
+})().catch((e) => { console.log("PROBLEM  " + e.stack); process.exit(1); });

@@ -35,6 +35,8 @@ const Flat := preload("res://flat_figure.gd")
 const Moves := preload("res://whole_moves.gd")
 const ObjectFigure := preload("res://object_figure.gd")
 const MODEL_SCALE := 0.45      # the models are about 2.2 units tall; 1 grid square = ~1 m
+const STROLL_SPEED := 2.0      # slower than this it strolls, if the model can
+const STROLL_ANIM_SPEED := 1.1
 const WALK_ANIM_SPEED := 2.0   # squares per second at which the walk animation looks right
 const BLEND_TIME := 0.2
 const MOVING_THRESHOLD := 0.3  # squares per second; slower than this counts as standing
@@ -384,12 +386,12 @@ func _put(m: Node3D) -> void:
 	loop_clip = ""
 
 
-# This model's own animation for a move (or "walk", "back", "idle", "die"), or "".
+# This model's own animation for a move (or "walk", "stroll", "back", "idle", "die"), or "".
 func _clip(id: String) -> String:
 	if anim == null or (forced and id != "idle"):
 		return ""
 	if not _clips.has(id):
-		var what: Dictionary = {"walk": Moves.WALK, "back": Moves.BACK, "idle": Moves.IDLE, "die": Moves.DIE}.get(id, Moves.MOVES.get(id, {}))
+		var what: Dictionary = {"walk": Moves.WALK, "stroll": Moves.STROLL, "back": Moves.BACK, "idle": Moves.IDLE, "die": Moves.DIE}.get(id, Moves.MOVES.get(id, {}))
 		_clips[id] = Moves.clip(anim.get_animation_list(), what)
 	return _clips[id]
 
@@ -445,8 +447,9 @@ func set_motion(speed: float, backwards: bool, delta: float) -> void:
 		_play(loop_clip if loop_clip != "" and smoothed_speed < MOVING_THRESHOLD else _clip("idle"))
 		anim.speed_scale = 1.0
 	else:
-		_play(_clip("back") if backwards and _clip("back") != "" else _clip("walk"))
-		anim.speed_scale = clampf(smoothed_speed / WALK_ANIM_SPEED, 0.5, 2.5)
+		var stroll := not backwards and smoothed_speed < STROLL_SPEED and _clip("stroll") != ""
+		_play(_clip("back") if backwards and _clip("back") != "" else _clip("stroll" if stroll else "walk"))
+		anim.speed_scale = clampf(smoothed_speed / (STROLL_ANIM_SPEED if stroll else WALK_ANIM_SPEED), 0.5, 2.5)
 
 
 func _play(anim_name: String) -> void:

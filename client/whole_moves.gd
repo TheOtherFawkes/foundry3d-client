@@ -68,6 +68,7 @@ const GAITS := {
 # What the rest of the game calls them (the classic models' animation names).
 const NAMES := {"1H_Melee_Attack_Chop": "attack", "1H_Ranged_Shoot": "shoot", "Hit_A": "hit", "Block": "block"}
 const WALK := {"clips": ["Walking_A", "Walk", "Walking", "Walk_Loop", "Fast_Flying", "Run", "Gallop"], "words": ["walk", "run", "crawl", "slither", "fly", "move", "swim"]}
+const STROLL := {"clips": ["Strolling"]}  # (a real walk, where the usual one is a jog)
 const BACK := {"clips": ["Walking_Backwards", "Walk_Back", "Run_Back"], "words": ["backward"]}
 const IDLE := {"clips": ["Idle", "Idle_Loop", "Flying_Idle"], "words": ["idle", "stand"]}
 const DIE := {"clips": ["Death_A", "Death", "Death01", "Die"], "words": ["death", "die", "dead"]}

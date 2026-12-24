@@ -44,6 +44,7 @@ const Reach := preload("res://reach.gd")
 const STOP_EARLY := 3.0    # squares: a creature reaching farther attacks from where it first can, others go up close
 const Pathfind := preload("res://pathfind.gd")
 const Behave := preload("res://dm_behave.gd")
+const DmTravel := preload("res://dm_travel.gd")
 const DmBuilder := preload("res://dm_builder.gd")
 const DmGround := preload("res://dm_ground.gd")
 const DmSmooth := preload("res://dm_smooth.gd")
@@ -88,7 +89,7 @@ var build_tool := "select"     # the Scene mode tool, kept while in Play mode
 var tool_group := ButtonGroup.new()
 var build_item := "room"       # the placing tool used last (key 2)
 var looks := {"wall": {"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"},
-	"floor": {"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"}, "object": {}, "world": {},  # what new things look like ({} = plain / own look)
+	"floor": {"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"}, "object": {}, "world": {}, "path": {},  # what new things look like ({} = plain / own look)
 	"new_face": {}, "new_base": {}, "picked_face": {}, "picked_base": {}}  # wall_controls.gd: textures on Village kit walls
 var look_buttons := {}         # the same keys -> the button that shows and changes it
 var look_popup: PopupPanel     # picks one of them (_open_look)
@@ -327,6 +328,7 @@ var stamp_turns := 0           # quarter turns for it
 var stamp_node: MeshInstance3D # its outline under the mouse
 var turn_label: Label
 var turn_button: Button
+var travel_ui := DmTravel.new()  # World: the road of travel scenes, and the walk along it
 var generator                  # dm_generator.gd: the Map generator panel
 var mixer: SoundMixer          # sound_mixer.gd: the Music & Ambience panel, and the Scene Mix panel
 var mix_player                 # set by main: plays the music and ambience everybody hears
@@ -3833,6 +3835,9 @@ func _process(delta: float) -> void:
 		focus += dir.normalized().rotated(Vector3.UP, cam_yaw) * speed * (zoom / ZOOM_DEFAULT) * delta
 		_update_camera()
 		_update_preview(get_viewport().get_mouse_position())
+	if not edit_mode and view.road.moving() and absf(focus.z + view.road.trip["s"]) < maxf(40.0, zoom * 2.0):
+		focus.z -= view.road.trip["v"] * delta  # along with the party, unless the GM looks elsewhere
+		_update_camera()
 	_update_gm(delta)
 
 
@@ -6236,7 +6241,8 @@ func _look_button(parent: Node, slot: String, title: String) -> void:
 	b.custom_minimum_size = Vector2(134, 32)
 	b.tooltip_text = {"wall": "The texture new rooms, walls and roofs get.", "floor": "The texture new floors, ground and stairs get.",
 			"object": "The texture new objects get. Original look: the one they come with.",
-			"world": "What the ground is made of everywhere, as far as you can see, where nothing else has been laid.",
+			"world": "What the ground is made of everywhere, as far as you can see, where nothing else has been laid.\nIn a travel scene: what lies on both sides of the path.",
+			"path": "What the path of this travel scene is made of.",
 			"new_face": "The texture on both sides of new village walls, in place of the kit's own. The timber stays.\nOne side only: paint it with Surfaces.",
 			"new_base": "The texture on the base of new village walls, in place of the kit's own.",
 			"picked_face": "The texture on both sides of all picked village walls, in place of the kit's own. The timber stays.\nOne side only: pick wall sections and use Only one side, or paint it with Surfaces.",
@@ -6256,14 +6262,14 @@ func _show_look(slot: String) -> void:
 
 
 func _no_look(slot: String) -> String:
-	return {"object": "Original look", "wall": "Plain, no texture", "floor": "Plain, no texture", "world": "Plain, no texture"}.get(slot, "The kit's own")
+	return {"object": "Original look", "wall": "Plain, no texture", "floor": "Plain, no texture", "world": "Plain, no texture", "path": "Plain, no texture"}.get(slot, "The kit's own")
 
 
 # The window that picks a look: the same texture list, with its tags.
 func _open_look(slot: String) -> void:
 	_make_look_popup()
 	look_edit.visible = true
-	look_title.text = {"wall": "New walls", "floor": "New floors", "object": "New objects", "world": "The world's ground", "new_face": "Face of new village walls",
+	look_title.text = {"wall": "New walls", "floor": "New floors", "object": "New objects", "world": "The world's ground", "path": "The path", "new_face": "Face of new village walls",
 			"new_base": "Base of new village walls", "picked_face": "Face of the picked village walls", "picked_base": "Base of the picked village walls"}[slot]
 	if slot == "world":
 		sync_world_look()

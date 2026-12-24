@@ -208,6 +208,12 @@ func _windows() -> void:
 	dm.view.set_weather({"k": "rain"})
 	dm.builder.sync_weather()
 	await _look("World with rain")
+	dm.travel_ui._on.button_pressed = true
+	await _look("World of a travel scene")
+	dm._set_edit_mode(false)
+	await _look("Play, World of a travel scene")
+	dm._set_edit_mode(true)
+	dm.travel_ui._on.button_pressed = false
 	dm._set_edit_mode(false)
 	dm.view.set_weather_over({"k": "snow"})
 	dm.builder.sync_weather()

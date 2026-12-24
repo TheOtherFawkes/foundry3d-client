@@ -478,6 +478,7 @@ func _edit_clutter() -> void:
 				out[k] = s[k]
 			return out
 		_clutter.changed.connect(_fill_themes)
+		_clutter.changed.connect(dm.travel_ui.lists_changed)
 		panel.add_child(_clutter)
 		_clutter.setup(dm)
 	_clutter.open(_pick(_theme))

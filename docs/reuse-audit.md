@@ -245,3 +245,8 @@ For the implementing instance. These briefs only find and check; no code was cha
 
 - Foundry modules **Patrol** (TheRipper93) and **mookAI**: move tokens on Foundry's own map with its walls, which our blank grid doesn't have. Their habits are kept: random or along a route, stopping in fights and when the GM takes hold of them.
 - **Godot Steering AI Framework** (GDQuest, MIT): wander and flee as steering forces for bodies with physics; it knows no walls or navigation map, and every screen would have to agree on the result. So `rules-bot/behave.js` decides once for everybody, and `client/roam.gd` picks places with Godot's own `NavigationServer2D`. <https://github.com/GDQuest/godot-steering-ai-framework>
+
+## Travel scenes (checked 2026-12-24)
+
+- Godot endless-runner demos and chunk loaders (MIT, several): they move pieces of world past a standing player, for one player on one computer. Here everybody has to see the same, also who joins on the way, and camps, bodies and creatures have to stay in their places. So the party really walks (the ground has no end anyway) and `client/road.gd` makes the scenery from a seed.
+- Foundry modules **Tile Scroll** and **Parallaxia**: flat pictures on Foundry's own map only.

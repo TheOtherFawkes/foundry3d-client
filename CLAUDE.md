@@ -586,6 +586,18 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Client: `dm_behave.gd` (Selection, Play mode). Messages: GM `behave-set {ids, change, starts?, scene}`, `behave-go {ids, on, scene}`; bot, only to GMs, `behaviours {scene, first, list:[{id, own, doing, script}]}`.
 - Check: `node tools/check_behave.js`; 150 wandering ones: +1 ms a picture, 5 writes a second.
 
+### Travel scenes (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "A slow steady move with the players given the ability to slowly move within the group by increasing or decreasing speed, and strafing. The GM should be able to select the path and shoulder textures, and what clutter populates the shoulder."
+- The party really walks along an endless road (x = 0, towards -Z); nothing slides under its feet, so camps, bodies and creatures stay in their places. The middle of the group is at z = -s.
+- `client/road.gd` (`view.road`): path drawn by the ground's shader, scenery in strips made from seed + strip number (the same for everybody; it doesn't block), and `walk()`, how a client moves its own character along. Scene JSON `travel` {on, path, w, v, spread, clutter, dens, reach, seed}; the shoulder is `base`.
+- Clutter lists are the GM's own, so the scene carries the kinds they hold (`Road.kinds_of`); editing the lists renews them in the open scene.
+- `rules-bot/travel.js`: `sc.trip` is runtime state (not kept over a restart of the bot, gone when another scene is shown). It walks the characters nobody is in and friendly creatures that were near at setting off. A fight stops it.
+- Messages: GM `travel-set {scene, on, v}`; bot `travel {scene, on, s, v}` to all on changes, every 5 s, and to whoever comes.
+- Foundry tokens get their real place, far outside the sync grid; whether Foundry minds isn't tested.
+- Slow walking uses the models' real walk (`whole_moves.gd STROLL`) in place of the jog, below 2 squares a second, everywhere.
+- Checks: `tests/travel_check.tscn`, `node tools/check_travel.js`.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):
