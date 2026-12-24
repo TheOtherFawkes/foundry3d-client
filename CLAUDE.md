@@ -937,13 +937,14 @@ Build order (set 2026-12-12; one step per build):
 
 ### Undo changes only what the step changed (owner ask, built 2026-12-23, awaiting the owner's test)
 
-- **Owner's words:** "Why can't it just... Undo the last action..." Undo and redo used to load the whole scene again (1.8 s in a big town); now 20-60 ms for most steps, at most 0.3 s.
+- **Owner's words:** "Why can't it just... Undo the last action..." Undo and redo used to load the whole scene again (1.8 s in a big town); now 20-60 ms for most steps, at most 0.3 s there, 0.5 s in a big cave.
 - The undo stack still holds snapshots of the whole scene (`dm_mode.gd _snapshot`), as recording every edit by itself would need code in each tool and forget some. `undo_step` compares two of them and `scene_view.gd apply_data(old, data, true)` builds only what differs: the same way players get changes. Afterwards `to_data()` must give exactly the snapshot, the order of the lists too.
 - A new kind of thing in a scene needs its lines in `to_data`, the loading functions **and** `apply_data`, or undo and players miss it. If it can be picked: `PICK_PARTS` in `dm_mode.gd`, so it stays picked.
 - Things that only changed keep their number (`_change_prop`) and their entry in the list (`_apply_shapes`); never make them anew, or the pick, attached objects and the room builder lose them.
 - Only a step that makes most of the scene anew (a generated map) loads it with the loading screen (`_mostly_new`).
 - Snapshots are compared as they are (`_same_state`), no longer as text; that also halved the pause after every edit and once a second.
 - Objects on the ground now get their height while loading, before what is attached to them is put in its place: attached things used to rise with every load where the ground isn't at 0.
+- What is built must not depend on what was built before it, or an edit gives something else than loading the scene does: village walls make room only for their own doors (`_kit_door_end` with `_unit.ends`).
 - Check: `tests/undo_check.tscn` (`xvfb-run`): every kind of edit, long mixed chains, and what players get.
 
 ### Skies, draw distance, landscape on the horizon (owner ask, built 2026-12-23, awaiting the owner's test)
