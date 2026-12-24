@@ -614,6 +614,15 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Godot sometimes can't bake a cave level's walkable floor and makes nothing: `pathfind.gd TRIES` bakes again with a body a hair narrower.
 - Check: `godot --headless --path client res://tests/ways_check.tscn -- [--kind=rooms]` walks generated maps as a creature and as a player. Known: a few winding cave tunnels are pinched too narrow to pass, also without clutter.
 
+### Browse window with large pictures (owner ask, built 2026-12-24, awaiting the owner's test)
+
+- **Owner's words:** "a much larger texture viewer. The small examples are okay for selecting, but there needs to be a way to properly browse them without building anything."
+- "Browse..." is part of `client/asset_browser.gd`, so every small list has it, new ones too. `client/asset_viewer.gd` uses a second one of the same class at its side (`groups_only`) for search, tags and packs; "Use this" = `use()`, the same as a click in the small list.
+- `client/asset_pictures.gd` is told what is in view (`want`), reads that in the background and drops the rest; objects are photographed one per frame. The grid is one control that draws only what is in view. No limit on how many items there are.
+- While it is open `InputActions.modal_open` is on, or the arrow keys would move the map.
+- Checked for reuse: Godot addons with picture grids are editor panels or need C#.
+- Check: `tests/viewer_check.tscn` (`xvfb-run`, `SHOTS=<folder>` for pictures).
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

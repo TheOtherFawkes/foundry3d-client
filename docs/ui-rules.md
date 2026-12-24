@@ -215,6 +215,7 @@ window managers take Alt. While Alt is held in Scene mode the game holds the poi
 | Esc | GM: cancel, then Select, then deselect, then close popup. Player: close window, then clear the target, then Game menu |
 | Ctrl+Z / Ctrl+Y, Ctrl+Shift+Z | Undo / Redo (Scene mode only; disabled in Play mode, D6) |
 | F2 | Cycle graphics quality (also in Settings) |
+| Arrows, Home / End, Enter, Space, Esc | Only in the Browse window: go through the pictures, use the one shown large, open / close it large, back (then close) |
 | Ctrl+Enter | In a box of several lines: press its panel's main button (Enter adds a line) |
 
 **GM, both modes**

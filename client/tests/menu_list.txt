@@ -69,6 +69,7 @@ Generator | SpinBox | Tunnel length | Generator, Cave
 Generator | SpinBox | Tunnel width | Generator, Cave
 Library | Button | + Tag | (often)
 Library | Button | All | (often)
+Library | Button | Browse... | (often)
 Library | Button | Creatures | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Library
 Library | Button | Edit tags... | (often)
 Library | Button | From my computer... | (often)

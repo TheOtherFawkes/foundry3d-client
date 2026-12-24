@@ -6,6 +6,9 @@ extends VBoxContainer
 #
 # Click = pick (the panel uses it), Ctrl / Shift+click = pick more, drag items
 # onto a tag = give them that tag, drag a tag onto a tag = put it inside.
+#
+# "Browse..." opens the same list with large pictures (asset_viewer.gd). There this
+# list stands at the side with only its groups (`groups_only`): click one to see it.
 
 const AssetTags := preload("res://asset_tags.gd")
 const TagEditor := preload("res://tag_editor.gd")
@@ -44,6 +47,10 @@ var _icons_left: Array = []    # item keys whose picture still has to be made
 var _icons := {}               # id -> Texture2D
 var _swatches := {}            # colour -> small square of it
 var _editor                    # tag_editor.gd window
+var groups_only := false       # at the side of the viewer: tags and packs, not the items (set before setup)
+var _group_now := ""           # ... and the group picked there, "" = everything
+var _kinds := {}               # "" / "texture" / "object" -> its button (type "all")
+var _viewer                    # asset_viewer.gd, once it was opened
 var _adder: PopupPanel         # "+ Tag": type or pick a tag for what is picked
 var _adder_box: LineEdit
 var _adder_list: ItemList
@@ -66,6 +73,9 @@ func setup(item_type: String, search_hint: String, height := 260.0) -> void:
 			b.button_group = group
 			b.button_pressed = k[1] == ""
 			b.tooltip_text = k[2]
+			_kinds[k[1]] = b
+		if not groups_only:
+			_browse_button(kinds)
 	var row := HBoxContainer.new()
 	add_child(row)
 	_search = LineEdit.new()
@@ -80,8 +90,12 @@ func setup(item_type: String, search_hint: String, height := 260.0) -> void:
 	_group.add_item("By tag")
 	_group.add_item("By pack")
 	_group.tooltip_text = "How the list is grouped: by your tags, or by the pack the files came in."
-	_group.item_selected.connect(func(_i): _fill())
+	_group.item_selected.connect(func(_i):
+		_group_now = ""
+		_refilter())
 	row.add_child(_group)
+	if type != "all" and not groups_only:
+		_browse_button(row)
 	_filter_row = HBoxContainer.new()
 	add_child(_filter_row)
 	_filter_label = Label.new()
@@ -97,7 +111,7 @@ func setup(item_type: String, search_hint: String, height := 260.0) -> void:
 	_tree.focus_mode = Control.FOCUS_NONE
 	_tree.select_mode = Tree.SELECT_MULTI
 	_tree.allow_rmb_select = false
-	_tree.tooltip_text = "Click one to use it."
+	_tree.tooltip_text = "Click a tag or pack to see what is in it." if groups_only else "Click one to use it."
 	_tree.custom_minimum_size = Vector2(200, height)
 	_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_tree.set_column_expand(NAME, true)
@@ -146,6 +160,8 @@ func set_items(list: Array, of := "") -> void:
 	_picked = _picked.filter(func(k): return _items.has(k))
 	tags.register(of if of != "" else type, reg)
 	_refilter()
+	if _viewer != null and _viewer.visible:
+		_viewer.renew()
 
 
 # Marks the item the panel works with (picked somewhere else, or at the start).
@@ -166,6 +182,65 @@ func picked_ids() -> Array:
 # True when an item passes the search and the ticked tags.
 func shows(id: String, of := "") -> bool:
 	return _shown.has(_key(id, of))
+
+
+# ---------------- Large pictures (asset_viewer.gd) ----------------
+
+func _browse_button(parent: Control) -> void:
+	_button(parent, "Browse...", func():
+		if _viewer == null:
+			_viewer = load("res://asset_viewer.gd").new()  # (it needs this script: a preload would be a loop)
+			add_child(_viewer)
+		_viewer.open(self)).tooltip_text = "Large pictures of everything in this list, to look through.\nNothing in the scene changes."
+
+
+# The viewer's list starts as the small one stands: its items, search and ticks.
+func take(from) -> void:
+	_items = from._items
+	_order = from._order
+	_search.text = from._search.text
+	_group.select(from._group.selected)
+	_ticks = from._ticks.duplicate()
+	only = from.only
+	for k in _kinds:
+		_kinds[k].set_pressed_no_signal(k == only)
+	_group_now = ""
+	_refilter()
+
+
+# What the viewer shows: the picked group with the groups inside it, by name.
+func keys_here() -> Array:
+	return _order.filter(func(key): return _shown.has(key) and _in_group(key, _group_now))
+
+
+func _in_group(key: String, gid: String) -> bool:
+	if gid == "":
+		return true
+	if gid.begins_with("pack:"):
+		return "pack:" + str(_items[key]["pack"]) == gid
+	if gid == UNTAGGED:
+		return tags.tags.keys().all(func(id): return not tags.direct(id).has(key))
+	return tags.members(gid).has(key)
+
+
+# Changes when somebody searched, ticked or picked a group, not when a tag was edited.
+func looked_for() -> Array:
+	return [_search.text, _ticks.keys(), only, _group.selected, _group_now]
+
+
+# These are picked now (the tags under the list are theirs); nobody is told.
+func mark(keys: Array, current: String) -> void:
+	_picked = keys.duplicate()
+	_current = current
+	_fill_chips()
+
+
+# As if they had been clicked in the list.
+func use(keys: Array, current: String) -> void:
+	mark(keys.filter(func(k): return _items.has(k)), current)
+	_fill()
+	picked_type = "object" if current.begins_with("o:") else "texture"
+	picked.emit(str(_items[current]["id"]))
 
 
 func _button(parent: Control, text: String, cb: Callable) -> Button:
@@ -208,6 +283,8 @@ func _refilter() -> void:
 				break
 		if ok:
 			_shown[key] = true
+	if _group_now != "" and keys_here().is_empty():
+		_group_now = ""
 	_filter_row.visible = not _ticks.is_empty()
 	_filter_label.text = "%d with %s" % [_shown.size(), " + ".join(PackedStringArray(_ticks.keys().map(func(id): return str(tags.tags[id]["name"]))))]
 	_fill()
@@ -221,6 +298,8 @@ func _fill() -> void:
 	_tree.clear()
 	_icons_left.clear()
 	var root := _tree.create_item()
+	if groups_only:
+		_group_row(root, "", "Everything", _shown.size(), null)
 	if _group.selected == 1:
 		var packs := {}
 		for key in _order:
@@ -294,7 +373,9 @@ func _group_row(parent: TreeItem, gid: String, name: String, n: int, col) -> Tre
 	if col != null:
 		row.set_icon(NAME, _swatch(col))
 	row.collapsed = not _is_open(gid)
-	if n > 0:
+	if groups_only and gid == _group_now:
+		row.set_custom_bg_color(NAME, Color(0.2, 0.38, 0.6))
+	if n > 0 and (not groups_only or not tags.children(gid if tags.tags.has(gid) else "?").is_empty()):
 		_tree.create_item(row).set_metadata(NAME, {"filler": true})
 	return row
 
@@ -322,8 +403,7 @@ func _fill_row(row: TreeItem) -> void:
 	if tags.tags.has(gid):
 		for c in tags.children(gid):
 			_tag_row(row, c)
-	var keys := _keys_in(gid)
-	for key in keys:
+	for key in [] if groups_only else _keys_in(gid):
 		var it := _tree.create_item(row)
 		it.set_text(NAME, str(_items[key]["name"]))
 		it.set_metadata(NAME, {"key": key})
@@ -471,7 +551,12 @@ func _on_tree_input(e: InputEvent) -> void:
 	if not e is InputEventMouseButton or not e.pressed:
 		return
 	var m := _row_at(e.position)
-	if e.button_index == MOUSE_BUTTON_LEFT and m.has("group") and e.double_click \
+	if groups_only and e.button_index == MOUSE_BUTTON_LEFT and m.has("group") and not e.double_click \
+			and _tree.get_column_at_position(e.position) == NAME:
+		if _group_now != m["group"]:
+			_group_now = m["group"]
+			_refilter.call_deferred()  # (not while the tree is still handling the click)
+	elif e.button_index == MOUSE_BUTTON_LEFT and m.has("group") and e.double_click \
 			and _tree.get_column_at_position(e.position) == NAME:
 		var it := _tree.get_item_at_position(e.position)
 		it.collapsed = not it.collapsed

@@ -362,7 +362,7 @@ static func library() -> Dictionary:
 			if _library.has(id) or not is_valid_file(id.substr(5)) or rel.contains(".."):
 				continue
 			_library[id] = {"path": root.path_join(rel), "key": str(LIBRARIES[library_roots().find(root)]) + "/" + rel,
-					"category": str(e.get("category", "other")),
+					"category": str(e.get("category", "other")), "size": Vector2i(int(e.get("width", 0)), int(e.get("height", 0))),
 					"hidden": e.get("hidden") == true}
 	return _library
 
@@ -452,6 +452,20 @@ static func _load_library(id: String) -> Image:
 		var k := float(MAX_SIDE) / side
 		img.resize(maxi(1, int(img.get_width() * k)), maxi(1, int(img.get_height() * k)))
 	img.convert(Image.FORMAT_RGBA8)
+	return img
+
+
+# A picture to look at (asset_pictures.gd), at most `side` long; may run in the background.
+# file: where the host's own picture is on this computer, "" for the others.
+static func picture(id: String, file: String, side: int) -> Image:
+	var img := _load_library(id) if library().has(id) else (_read_own(file) if file != "" else make_image(id))
+	if img == null:
+		return null
+	img.clear_mipmaps()
+	var long := maxi(img.get_width(), img.get_height())
+	if long > side:
+		img.resize(maxi(1, img.get_width() * side / long), maxi(1, img.get_height() * side / long), Image.INTERPOLATE_LANCZOS)
+	img.generate_mipmaps()
 	return img
 
 
