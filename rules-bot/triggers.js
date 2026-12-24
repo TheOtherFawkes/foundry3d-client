@@ -63,7 +63,7 @@
 // WHEN scene STARTS runs when the DM shows the scene (needs no painted zone):
 // the place to start patrols.
 
-const { cleanJoins } = require("./joins");
+const { cleanJoins } = require("./joins.js");
 const { parseMusic, MUSIC_WORDS } = require("./music.js");
 
 const ABILITIES = ["strength", "agility", "presence", "toughness"];

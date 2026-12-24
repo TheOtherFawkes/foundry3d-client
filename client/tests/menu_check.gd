@@ -158,6 +158,12 @@ func _play() -> void:
 	_msg({"type": "status-list", "first": true, "last": true, "list": [{"id": "stun", "name": "Stunned", "img": ""}]})
 	await _look("Play, Status effects...", {"Status effects": dm.status_window.get_child(0, false)})
 	dm.status_window.hide()
+	dm.open_turn_rules()
+	_msg({"type": "turn-rules", "scene": "crypt", "all": {}, "here": {}, "fight": null, "config": null, "usual": {
+		"counts": [{"id": "attacks", "name": "Attacks", "hint": ""}, {"id": "actions", "name": "Actions", "hint": ""}],
+		"character": {"move": "9", "attacks": "1 per hand", "actions": "no limit"}, "creature": {"move": "9", "attacks": "1", "actions": "no limit"}}})
+	await _look("Play, Turn rules...", {"Turn rules": dm.turn_rules.get_child(0, false)})
+	dm.turn_rules.hide()
 	dm._on_edit_look()
 	await _look("Play, Change look...", {"Character editor": m.look_editor.default_button.get_parent(), "Character editor ": m.look_editor.placed_check.get_parent()})
 	m._close_npc_edit()

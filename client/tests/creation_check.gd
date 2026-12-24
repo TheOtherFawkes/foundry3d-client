@@ -27,6 +27,8 @@ func _ready() -> void:
 		link.base_url = args["url"]
 		m.add_child(link)
 		m.link = link
+		link.gms = {"bot": true, "gm": true, "p1": false, "p2": false}
+		link.module_message.connect(m._on_module_message)
 	tcp.connect_to_host("127.0.0.1", int(args["port"]))
 	while tcp.get_status() != StreamPeerTCP.STATUS_CONNECTED:
 		tcp.poll()
@@ -51,7 +53,7 @@ func _process(_delta: float) -> void:
 		var o: Dictionary = JSON.parse_string(text.slice(0, i).get_string_from_utf8())
 		text = text.slice(i + 1)
 		if o.has("msg"):
-			m._on_module_message(o["msg"])
+			m.link._on_event("module.foundry3d", [o["msg"], o.get("by", "bot")])  # as Foundry's server does
 		else:
 			_do(o)
 		i = text.find(10)
@@ -85,6 +87,7 @@ func _do(o: Dictionary) -> void:
 			var e := InputEventKey.new()
 			e.keycode = OS.find_keycode_from_string(o["key"])
 			e.physical_keycode = e.keycode
+			e.shift_pressed = o.get("shift", false)
 			e.pressed = on
 			get_viewport().push_input(e)
 			await _wait(2)

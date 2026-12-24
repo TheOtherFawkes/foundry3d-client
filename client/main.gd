@@ -249,7 +249,7 @@ var my_turn := false
 var turn_id := -1
 var turn_allowance := 0.0      # squares we may move this turn
 var turn_used := 0.0           # squares moved so far this turn
-var turn_attacked := false     # one attack per turn
+var turn_counts: Array = []    # what we can do how often this turn: [{id, name, n, left}] (rules-bot/turns.js)
 var turn_waiting := false      # sent "end turn" or "reset turn": hold still until the bot answers
 var move_ring: MeshInstance3D  # shows how far we can still move
 var ring_left := -1.0          # what it shows
@@ -477,6 +477,7 @@ func _ready() -> void:
 	settings = Settings.new()
 	settings.setup(camera.fov, launch.get_value("graphics", "quality", 1))  # quality: as picked before Settings existed
 	settings.changed.connect(_on_setting_changed)
+	_on_setting_changed("download")
 	settings.menu_keys = func(): panels.toggle_help()
 	settings.menu_return_gm = _return_to_gm
 	settings.menu_hud = func(): hud.editor.open()
@@ -591,6 +592,8 @@ func _set_quality(q: int, save: bool) -> void:
 func _on_setting_changed(key: String) -> void:
 	if key == "quality":
 		_set_quality(int(settings.value("quality")), false)
+	elif key == "download":
+		AssetCache.side = AssetCache.SIDES[int(settings.value("download"))]  # from the next scene loaded
 	elif key == "show_fx_icons" and is_dm:
 		view.fx.show_marks = bool(settings.value("show_fx_icons"))
 		view.fx.dirty = true  # scene_fx redraws its markers next frame
@@ -1274,7 +1277,7 @@ func _start_possession(msg: Dictionary) -> void:
 	look_mode = true
 	look_pitch = 0.0
 	turn_used = 0.0
-	turn_attacked = false
+	turn_counts = []
 	turn_waiting = false
 	attack_wait = 0.0
 	var c: Dictionary = msg["character"] if msg.get("character") is Dictionary else {}
@@ -1359,7 +1362,7 @@ func _on_playing(msg: Dictionary) -> void:
 		others.erase(link.user_id)
 	attack_wait = 0.0
 	turn_used = 0.0
-	turn_attacked = false
+	turn_counts = []
 	turn_waiting = false
 	my_turn = false
 	turn_active = false
@@ -1759,7 +1762,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				sheet.edit.on_message(msg)
 				if bool(msg.get("changed", false)):
 					dm.stats_changed()
-		"enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result",\
+		"turn-rules", "enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result",\
 				"texture-list", "asset-saved", "asset-failed", "music-list", "music-changed", "music-added", "music-made", "sound-files":
 			if str(msg.get("kind", "")) in ["picture", "handout", "splash"]:
 				if msg["type"] == "asset-failed":
@@ -4110,8 +4113,8 @@ func _try_attack(item_id: String) -> void:
 	if turn_active and not my_turn:
 		roll_label.text = "Wait for your turn."
 		return
-	if turn_active and turn_attacked:
-		roll_label.text = "You already attacked this turn. %s ends your turn." % InputActions.key_text("end_turn")
+	if turn_active and turn_counts.any(func(c): return str(c.get("id", "")) == "attacks" and int(c.get("left", 0)) < 1):
+		roll_label.text = "No attacks left this turn. %s ends your turn." % InputActions.key_text("end_turn")
 		return
 	if attack_wait > 0.0:
 		return
@@ -4474,7 +4477,7 @@ func _on_turn_state(msg: Dictionary) -> void:
 		turn_waiting = false
 	turn_id = new_id
 	turn_allowance = float(msg.get("allowance", 0.0))
-	turn_attacked = bool(msg.get("attacked", false)) if my_turn else false
+	turn_counts = msg["counts"].filter(func(c): return c is Dictionary) if my_turn and msg.get("counts") is Array else []
 	if is_dm:
 		dm.on_message(msg)
 	# With several characters it says which of ours is meant.
@@ -4517,8 +4520,10 @@ func _update_turn_label() -> void:
 		return
 	var t := _turn_text
 	if my_turn:
-		t += "   %.1f squares left%s\n" % [maxf(turn_allowance - turn_used, 0.0), ", attacked" if turn_attacked else ""] \
-			+ InputActions.fmt("{end_turn}: end turn   {reset_turn}: reset turn")
+		var have := [] if turn_allowance > NO_LIMIT else ["%.1f m left" % (maxf(turn_allowance - turn_used, 0.0) * Pointer.Models.SQUARE)]
+		for c in turn_counts:
+			have.append("%s: %d of %d" % [str(c.get("name", "")), int(c.get("left", 0)), int(c.get("n", 0))])
+		t += "   %s\n" % ", ".join(PackedStringArray(have)) + InputActions.fmt("{end_turn}: end turn   {reset_turn}: reset turn")
 	hud.set_turn_text(t)
 
 
@@ -4527,7 +4532,6 @@ func _on_turn_reset(msg: Dictionary) -> void:
 	turn_waiting = false
 	token.position = _landing(msg)
 	turn_used = 0.0
-	turn_attacked = false
 	path_buffer.clear()
 	last_sent = Vector2(token.position.x, token.position.z)
 	_update_camera()
@@ -4620,9 +4624,12 @@ func _update_reach(delta: float) -> void:
 	hud.set_target(Reach.line(str(entry["name"]), str(w.get("name", "")), dist, verdict), verdict["ok"])
 
 
+const NO_LIMIT := 100000.0  # squares: more than this = they walk as far as they like
+
+
 func _update_move_ring() -> void:
 	var left := turn_allowance - turn_used
-	var show := turn_active and my_turn and left > 0.02
+	var show := turn_active and my_turn and left > 0.02 and turn_allowance <= NO_LIMIT
 	if move_ring == null:
 		if not show:
 			return
