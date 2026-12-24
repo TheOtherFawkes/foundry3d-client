@@ -34,6 +34,7 @@ const FILE_ITEMS := [
 	[1, "Open...", "scene_open", "Open a saved scene, or delete one (asks first)."],
 	[3, "Save as...", "scene_save_as", "Save the whole scene under a new name (asks before replacing a saved scene). Changes save by themselves."],
 	[4, "Show to players", "", "Bring the players to the scene you are viewing. A scene without a name asks for one first."],
+	[5, "Log-in picture...", "", "The picture everybody sees behind the log-in screens."],
 ]
 const SceneView := preload("res://scene_view.gd")
 const Effects := preload("res://effects.gd")
@@ -66,6 +67,7 @@ const TextureLook := preload("res://texture_look.gd")
 const TriggerReset := preload("res://trigger_reset.gd")
 const LooksWindow := preload("res://looks_window.gd")
 const CleanUp := preload("res://clean_up.gd")
+const DmSplash := preload("res://dm_splash.gd")
 const AssetUpload := preload("res://asset_upload.gd")
 const SceneUpload := preload("res://scene_upload.gd")
 const InputActions := preload("res://input_actions.gd")
@@ -2575,6 +2577,8 @@ func _on_file_menu(id: int) -> void:
 			_on_save_as()
 		4:
 			_on_show_to_players()
+		5:
+			open_splash()
 
 
 # The File menu's labels with their keys, from the action registry.
@@ -4342,6 +4346,16 @@ func _open_looks(who: Dictionary, name: String) -> void:
 	looks_window.open(who, name)
 
 
+# File > Log-in picture...
+func open_splash() -> void:
+	if splash == null:
+		splash = DmSplash.new()
+		splash.send = func(m): send.call(m)
+		splash.handouts = handouts
+		add_child(splash)
+	splash.open()
+
+
 # World > Clean up...
 func open_clean_up() -> void:
 	if clean_up == null:
@@ -4380,6 +4394,7 @@ func _on_act(i: int) -> void:
 
 var act_menu: MenuButton
 var looks_window: LooksWindow   # "Looks of its kind..."
+var splash: DmSplash           # "Log-in picture..."
 var clean_up: CleanUp          # "Clean up..."
 var give_menu: MenuButton
 var name_check: CheckBox
