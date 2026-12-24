@@ -87,40 +87,48 @@ Library | LineEdit | Part of the name; Enter searches. | Play, tool Select; Play
 Library | OptionButton | How the list is grouped: by your tags, or by the pack the fi | (often)
 Library | OptionButton | Where to look. Built-in: the creature kinds that come with t | Play, tool Select; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Library
 Library | Tree | Click one to use it. | (often)
-Music | Button | Add files... | Scene, window Music; Play, window Music
+Music | Button | AMBIENCE | Scene, window Music; Play, window Music
 Music | Button | Add picked playlist to it | Scene, window Music; Play, window Music
 Music | Button | Add picked playlist | Scene, window Music
 Music | Button | Add picked tracks to it | Scene, window Music; Play, window Music
 Music | Button | Add picked tracks | Scene, window Music
+Music | Button | Add sounds... | Scene, window Music; Play, window Music
 Music | Button | Ambience | Scene, window Music; Play, window Music
-Music | Button | Delete... | Scene, window Music; Play, window Music
-Music | Button | Listen to the mix | Scene, window Music
+Music | Button | Delete this playlist... | Scene, window Music; Play, window Music
+Music | Button | Listen to all of it | Scene, window Music
 Music | Button | Listen | Scene, window Music; Play, window Music
+Music | Button | MUSIC | Scene, window Music; Play, window Music
 Music | Button | Music | Scene, window Music; Play, window Music
-Music | Button | New playlist | Scene, window Music; Play, window Music
-Music | Button | Play the scene's mix | Play, window Music
-Music | Button | Plays or stops this playlist for everyone. Other playlists g | Scene, window Music; Play, window Music
+Music | Button | Rain: click to see its tracks on the right. | Scene, window Music; Play, window Music
 Music | Button | Remove | Scene, window Music; Play, window Music
 Music | Button | Scene sounds back on | Scene, window Music; Play, window Music
-Music | Button | Stop | Scene, window Music; Play, window Music
+Music | Button | Start now | Scene, window Music
+Music | Button | Start the scene's sound again | Play, window Music
 Music | Button | Take over what plays now | Scene, window Music
+Music | Button | Tavern: click to see its tracks on the right. | Scene, window Music; Play, window Music
 Music | Button | Up | Scene, window Music; Play, window Music
 Music | Button | ■ Stop all | Scene, window Music; Play, window Music
+Music | Button | ■ | Scene, window Music; Play, window Music
+Music | Button | ▶ | Scene, window Music; Play, window Music
 Music | CheckBox | Fights have own music | Play, window Music
 Music | CheckBox | Loop | Scene, window Music; Play, window Music
-Music | CheckBox | Own combat music | Scene, window Music
-Music | CheckBox | Own mix | Scene, window Music
-Music | CheckBox | Picked tracks (s) | Scene, window Music; Play, window Music
-Music | HSlider | Volume of the picked tracks, for everyone | Scene, window Music; Play, window Music
+Music | CheckBox | Own fade (s) | Scene, window Music; Play, window Music
+Music | CheckBox | Own music for fights here | Scene, window Music
+Music | HSlider | Ambience | Scene, window Music; Play, window Music
+Music | HSlider | Effects | Scene, window Music; Play, window Music
+Music | HSlider | Music | Scene, window Music; Play, window Music
+Music | HSlider | This playlist's volume, for everyone | Scene, window Music; Play, window Music
+Music | HSlider | Volume | Scene, window Music; Play, window Music
 Music | HSlider | Volume, for everyone | Scene, window Music; Play, window Music
-Music | LineEdit | Name | Scene, window Music; Play, window Music
-Music | LineEdit | TRACKS | Scene, window Music; Play, window Music
+Music | LineEdit | The playlist's name, here and in Foundry. Type another one t | Scene, window Music; Play, window Music
 Music | MenuButton | Copy to... | Scene, window Music; Play, window Music
+Music | OptionButton | Ambience | Scene, window Music
 Music | OptionButton | Goes | Scene, window Music; Play, window Music
+Music | OptionButton | Music | Scene, window Music
 Music | OptionButton | Plays | Scene, window Music; Play, window Music
 Music | SpinBox | Seconds the picked tracks take to fade in and out. 0 = they  | Scene, window Music; Play, window Music
-Music | SpinBox | Usual fade (s) | Scene, window Music; Play, window Music
-Music | Tree | PLAYING NOW | Scene, window Music; Play, window Music
+Music | SpinBox | Usual fade (s) | Play, window Music
+Music | Tree | Click ▶ or ■ to play or stop a track for everyone, drag trac | Scene, window Music; Play, window Music
 Selection | Button | Add child... | Scene, picked object
 Selection | Button | Attach | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked door
 Selection | Button | Attack... | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped

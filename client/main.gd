@@ -127,6 +127,7 @@ var again_ms := -100000           # when we last asked for the whole scene ("sce
 var dl_bar: ProgressBar          # Downloads panel (_update_downloads): files done of total
 var dl_label: Label              # "37 / 120 files  ·  84.2 MB  ·  3.9 MB/s"
 var dl_state: Label              # Downloading / Stalled – no data for N s (amber) / waiting / failed
+var told_muted := false         # this player knows that their own volume is at 0
 var dl_busy_since := -1          # msec downloads began (0.5 s grace: no flash for one quick check)
 var dl_shown := false            # the Downloads panel is wanted
 var is_dm := false
@@ -1244,6 +1245,18 @@ func _send(data: Dictionary) -> void:
 	link.send_module(data)
 
 
+# Something plays, but this player's own volume for it is at 0: said once.
+func _tell_muted(list: Array) -> void:
+	if told_muted or is_dm:
+		return
+	for e in list:
+		var key := "vol_music" if e is Dictionary and str(e.get("layer", "")) == "music" else "vol_ambient"
+		if float(settings.value(key)) <= 0.0 or float(settings.value("vol_master")) <= 0.0:
+			told_muted = true
+			roll_label.text = "%s is playing, but its volume is at 0 on your computer (Settings > Audio)." % ("Music" if key == "vol_music" else "Ambience")
+			return
+
+
 func _on_module_message(msg: Dictionary) -> void:
 	var to := str(msg.get("to", ""))
 	if to != link.user_id and to != "all":
@@ -1486,7 +1499,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				if bool(msg.get("changed", false)):
 					dm.stats_changed()
 		"enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result",\
-				"texture-list", "asset-saved", "asset-failed", "music-list", "music-changed", "music-added", "music-made":
+				"texture-list", "asset-saved", "asset-failed", "music-list", "music-changed", "music-added", "music-made", "sound-files":
 			if str(msg.get("kind", "")) == "picture":
 				if msg["type"] == "asset-failed":
 					pictures.uploader.on_failed(msg)
@@ -1568,9 +1581,15 @@ func _on_module_message(msg: Dictionary) -> void:
 		"mix":
 			# Music and ambience: all that plays now (rules-bot/music.js).
 			if joined and msg.get("list") is Array:
+				_tell_muted(msg["list"])
 				mix_player.set_list(msg["list"], msg["out"] if msg.get("out") is Dictionary else {})
 				for next in msg["soon"] if msg.get("soon") is Array else []:
 					sounds.fetch(str(next))
+		"levels":
+			# The GM's volumes for everyone; this computer's own ones (Settings) count on top.
+			settings.set_everyone(clampf(float(msg.get("music", 1.0)), 0.0, 1.0), clampf(float(msg.get("ambience", 1.0)), 0.0, 1.0),
+				clampf(float(msg.get("effects", 1.0)), 0.0, 1.0))
+			dm.mixer.on_message(msg)
 		"hush":
 			# Stop all: the sounds placed in scenes and the rain are silent too, until it is taken back.
 			if joined:

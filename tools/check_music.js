@@ -1,4 +1,5 @@
-// Plays with every control of the GM's Music window and listens on a player's screen whether it does
+// Works with the GM's Music window the way a GM does (a playlist from sounds that are in Foundry already,
+// music and ambience for the scene, players brought there) and listens on a player's screen whether it does
 // what it says: the whole rules bot and two real games around a small stand-in for Foundry's playlists.
 //   node tools/check_music.js        (SHOTS=<folder>: in a window, with pictures and real dragging; LOG=1: what they say)
 const fs = require("fs");
@@ -12,16 +13,27 @@ class PlaylistSound extends Doc {
   documentName = "PlaylistSound";
   constructor(d, parent) { super({ playing: false, pausedTime: null, repeat: false, volume: 0.5, fade: null, sort: 0, channel: "", ...d }); this.id = newId("sound"); Object.defineProperty(this, "parent", { value: parent }); }
   async update(c) { await this.parent.updateEmbeddedDocuments("PlaylistSound", [{ _id: this.id, ...c }]); return this; }
+  // As in Foundry: a page nobody has clicked in has its audio locked, and the bot's is such a page.
+  _createSound() { if (game.audio.locked) throw new Error("You may not call PlaylistSound#_createSound until after game audio is unlocked."); return null; }
+  sync() { if (this.playing) this.sound ||= this._createSound(); }
 }
+let writes = 0;
+let slow = 0; // ms Foundry takes to answer a write
 class Playlist extends Doc {
   documentName = "Playlist";
   constructor(d) { super({ mode: 0, playing: false, sorting: "a", channel: "music", fade: null, seed: null, ...d }); this.id = newId("list"); Object.defineProperty(this, "sounds", { value: new List() }); }
   static async create(d) { const p = new Playlist(d); game.playlists.push(p); Hooks.call("createPlaylist", p); return p; }
   async delete() { game.playlists.drop(this); Hooks.call("deletePlaylist", this); }
   async createEmbeddedDocuments(_t, l) { return l.map((d) => { const s = new PlaylistSound(d, this); this.sounds.push(s); Hooks.call("createPlaylistSound", s); return s; }); }
-  async updateEmbeddedDocuments(_t, l) { for (const { _id, ...c } of l) { const s = this.sounds.get(_id); mix(s, spread(c)); Hooks.call("updatePlaylistSound", s, c); } }
+  async updateEmbeddedDocuments(_t, l) {
+    if (slow) await wait(slow);
+    writes++;
+    for (const { _id, ...c } of l) mix(this.sounds.get(_id), spread(c));
+    for (const { _id, ...c } of l) { const s = this.sounds.get(_id); s.sync(); Hooks.call("updatePlaylistSound", s, c); } // (the error comes before the hook, as there)
+  }
   async deleteEmbeddedDocuments(_t, l) { for (const id of l) { const s = this.sounds.get(id); this.sounds.drop(s); Hooks.call("deletePlaylistSound", s); } }
   async update(c) {
+    if (slow) await wait(slow);
     const { sounds, ...own } = c;
     mix(this, spread(own));
     if (sounds) await this.updateEmbeddedDocuments("PlaylistSound", sounds);
@@ -46,14 +58,17 @@ class Audio { set src(p) { setTimeout(() => { this.duration = lengths[decodeURIC
 const folders = new Set(["foundry3d-textures"]);
 class FilePicker {
   static async browse(_s, dir) {
-    if (!folders.has(dir)) throw new Error("no such folder");
-    return { files: [...files.keys()].filter((f) => path.posix.dirname(f) === dir).map((f) => encodeURI(f)), dirs: [] };
+    const all = [...files.keys()], up = (f) => (path.posix.dirname(f) === "." ? "" : path.posix.dirname(f));
+    const dirs = new Set([...folders, ...all.map(up)].flatMap((d) => d.split("/").map((_x, i, a) => a.slice(0, i + 1).join("/"))));
+    if (dir && !dirs.has(dir)) throw new Error("no such folder");
+    return { files: all.filter((f) => up(f) === dir).map((f) => encodeURI(f)), dirs: [...dirs].filter((d) => d && up(d) === dir).map((d) => encodeURI(d)) };
   }
   static async createDirectory(_s, dir) { folders.add(dir); }
   static async upload(_s, dir, file) { await wait(80); files.set(dir + "/" + file.name, Buffer.from(await file.arrayBuffer())); return { path: dir + "/" + file.name }; }
 }
 Object.assign(globalThis, { Playlist, Audio, foundry: { applications: { apps: { FilePicker: { implementation: FilePicker } } } } });
 globalThis.JournalEntry = class extends Doc { static async create(d) { const j = new JournalEntry({ id: newId("journal"), ...d }); game.journal.push(j); return j; } };
+CONFIG.PlaylistSound = { documentClass: PlaylistSound };
 CONST.PLAYLIST_MODES = { DISABLED: -1, SEQUENTIAL: 0, SHUFFLE: 1, SIMULTANEOUS: 2 };
 
 // ---------- Files on the GM's computer: the game's own recordings under other names ----------
@@ -73,6 +88,10 @@ const scene = { format: 1, rooms: [{ p: [[-9, -7], [9, -7], [9, 7], [-9, 7]], h:
 files.set("hall.json", Buffer.from(JSON.stringify(scene)));
 files.set("worlds/w/foundry3d-scenes/hall.json", Buffer.from(JSON.stringify(scene)));
 folders.add("worlds/w/foundry3d-scenes");
+// Sounds that are in Foundry already, in no playlist: sent earlier from the game, and put there by hand.
+for (const [f, from] of [["foundry3d-sounds/Tavern song.ogg", "crowd_loop"], ["foundry3d-sounds/Lute.ogg", "wind_loop"], ["music/caves/Dripping cave.ogg", "drip_loop"], ["music/caves/Low hum.ogg", "hum_loop"]])
+  files.set(f, fs.readFileSync(own(from + ".ogg")));
+files.set("music/cover.png", Buffer.from("x"));
 
 if (!process.env.LOG) console.warn = console.error = () => {};
 (async () => {
@@ -82,6 +101,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   setInterval(() => { for (; shown < relay.length; shown++) for (const id of relay[shown].to) games[id]?.message(relay[shown].d); }, 10);
   const enter = async (id, bot) => { game.users.get(id).active = true; (games[id] ??= await startGame(id, bot)).bot = bot; await games[id].ask({ join: 1 }); return games[id]; };
   newWorld("other");
+  game.audio = { locked: true };
   for (const [n, u] of [["Mike", "p1"], ["Ann", "p2"]]) {
     const a = await Actor.create({ name: n, type: "hero", ownership: { default: 0, [u]: 3 }, system: { hp: { value: 5, max: 5 } } });
     await game.users.get(u).update({ character: a.id });
@@ -113,293 +133,279 @@ if (!process.env.LOG) console.warn = console.error = () => {};
     const t = await rect(M + tree), r = await gm.see(`${M}${tree}.get_item_area_rect(${it}, ${col})`), y = await gm.see(`${M}${tree}.get_scroll().y`);
     return [t[0] + r[0] + r[2] / 2, t[1] + r[1] + r[3] / 2 - y];
   };
-  const pick = async (tree, id, o = {}) => { await gm.ask({ mouse: { at: [await row(tree, id, 1)], ...o } }); await wait(150); };
-  const play = async (tree, id) => { await gm.ask({ mouse: { at: [await row(tree, id, 0)] } }); };
-  // Without a screen Godot doesn't know where the mouse is while something is dragged.
-  const drop = async (what, tree, at, names) => { const r = await rect(M + tree); await gm.ask({ do: `${M}${what}(Vector2(${at[0] - r[0]}, ${at[1] - r[1]}), {"tracks": ${JSON.stringify(names.map((n) => tid(n, "Tavern")))}, "list": "${key(list("Tavern"))}"})` }); };
-  const key = (l) => `${l.id}`, tid = (name, l) => { const s = track(name, l); return `${s.parent.id}.${s.id}`; };
+  const key = (l) => l.id, tid = (name, l) => { const s = track(name, l); return `${s.parent.id}.${s.id}`; };
+  const of = (l, what) => `${M}_rows["list:${key(list(l))}"]["${what}"]`;
+  const play = (l) => click(of(l, "play")), open = async (l) => { await click(of(l, "name")); await wait(200); };
+  const pick = async (name, l, o = {}) => { await gm.ask({ mouse: { at: [await row("_track_tree", tid(name, l), 1)], ...o } }); await wait(150); };
+  const playTrack = async (name, l) => { await gm.ask({ mouse: { at: [await row("_track_tree", tid(name, l), 0)] } }); };
   const drag = async (expr, from, to, o = {}) => { const r = await rect(expr); const y = r[1] + r[3] / 2; await gm.ask({ mouse: { at: [[r[0] + r[2] * from, y], [r[0] + r[2] * to, y]], ...o } }); };
-  const quiet = async () => { for (const p of game.playlists) for (const s of p.sounds) if (s.playing) await s.update({ playing: false }); await wait(300); };
+  const quiet = async () => { for (const p of game.playlists) for (const s of p.sounds) if (s.playing) await bot.run(`music.run("stop", { id: "${p.id}.${s.id}" })`); await wait(300); };
   const near = (a, b, d = 0.03) => Math.abs(a - b) < d;
   const said = () => gm.see(M + "_said.text");
+  const vol = (n, g = mike) => g.see(`m.mix_player._on.values().filter(func(c): return c['e']['name'] == '${n}')[0]['v']`);
+  const bus = (b, g = mike) => g.see(`AudioServer.get_bus_volume_db(AudioServer.get_bus_index("${b}"))`);
+  const unfold = async (on = true) => { await gm.ask({ do: `for f in m.find_children("*", "FoldableContainer", true, false): f.folded = ${!on}` }); await wait(200); };
+  const newList = async (kind, name) => {
+    await click(`${M}_new_buttons["${kind}"]`);
+    await until(() => gm.see(M + "_list_name.has_focus()"), `+ New (${kind}): its name can be typed at once`, 5);
+    await gm.ask({ type: name });
+    await gm.ask({ key: "Enter" });
+    await until(() => !!list(name), "... and it is in Foundry: " + name, 5);
+  };
+  const addSounds = async (names) => {
+    await gm.press("Add sounds...");
+    await until(() => gm.see(`${M}picker.visible and not ${M}picker._looking`), "Add sounds... opens and has looked through Foundry", 8);
+    await gm.see(`${M}picker._fill()`);
+    for (const n of names) await gm.ask({ do: `for i in ${M}picker._tree.get_root().get_children(): if i.get_text(1) == "${n}": i.set_checked(1, true); ${M}picker._tick(i, true)` });
+    await gm.shot("music-add-" + names[0].replace(/ /g, "-"));
+    await gm.ask({ do: M + "picker.confirmed.emit()" });
+    await wait(300);
+  };
+  const errors = () => relay.filter((r) => r.d.type === "error").map((r) => r.d.message);
 
-  await gm.ask({ size: [1500, 1900] });
+  await gm.ask({ size: [1500, 950] });
   await gm.ask({ do: "m._open_scene('hall')" });
   await until(() => gm.see("m.dm.loaded_scene == 'hall' and m.load_state == ''"), "the GM has the scene open", 20);
   await gm.ask({ do: "m.panels.open_all(false)" });
+  await gm.ask({ do: "m.dm._set_edit_mode(true)" });
   await gm.ask({ do: "m.panels.open_window('dm.music')" });
   await wait(400);
-  check(await gm.see(M + "_track_tree.is_visible_in_tree()"), "the Music window is open");
+  check((await rect("m.panels.float_frames['dm.music']['frame']"))[2] >= 640 && (await gm.see("m.panels.float_frames.has('dm.music')")), "the Music window opens by itself, as a wide window");
   await until(async () => (await placed())[0] === true && (await rain()), "the player hears the fire in the scene and the rain");
 
-  for (const mode of ["scene", "play"]) {
-    await gm.ask({ do: `m.dm._set_edit_mode(${mode === "scene"})` });
-    await gm.ask({ do: "m.panels.open_window('dm.music')" });
-    await wait(300);
-    const T = mode === "scene" ? "Scene mode: " : "Play mode: ";
-    // ---- A new playlist
-    await gm.press("New playlist");
-    await until(() => !!list("New playlist"), T + "New playlist makes one in Foundry", 5);
-    await until(() => gm.see(M + "_list_name.has_focus()"), "... and its name can be typed at once", 5);
-    const name = mode === "scene" ? "Tavern" : "Battle";
-    await gm.ask({ type: name });
-    await gm.ask({ key: "Enter" });
-    await until(() => !!list(name), "... which renames it", 5);
-    check(list(name).mode === 0 && list(name).channel === "music", "it is music and plays in order");
-    // ---- Files
-    if (mode === "scene") {
-      await gm.press("▶ Play Tavern");
-      await until(async () => (await said()).includes("empty"), "playing an empty playlist says so", 3);
-      await gm.ask({ do: `m.dm.mixer._on_dropped(PackedStringArray(["${disk}"]))` });
-      await until(async () => (await gm.see(M + "_upload_lines[0]['label'].text")).startsWith("Uploading"), "a folder dropped on the window begins to upload, and the window says how far it is", 5);
-      check(await gm.see(M + "_upload_lines[0]['box'].is_visible_in_tree()"), "... where the GM sees it");
-      await until(() => gm.see("not m.dm.uploader.busy()"), "all of it is through", 60);
-      await wait(500);
-      check(order("Tavern") === "01 Drums,02 Flute,10 Harp,Drone,Ünïque Crowd" , "the good files are in the picked playlist, in order: " + order("Tavern"));
-      const report = await gm.see("m.dm.uploader.report()");
-      check(report.includes("03 Broken.ogg") && report.includes("5 of 6"), "the broken one is named: " + report.replace(/\n/g, " / "));
-      await gm.press("OK");
-      check(!(await gm.see(M + "_upload_lines[0]['box'].visible")), "OK takes the note away");
-      const n = files.size;
-      await gm.ask({ do: `m.dm.uploader.add("sound", ["${disk}/01 Drums.ogg", "${disk}/notes.txt"], {"list": "${key(list("Tavern"))}"})` });
-      await until(() => gm.see("not m.dm.uploader.busy()"), "the same file once more, and one that is no sound", 20);
-      await wait(300);
-      check(files.size === n && list("Tavern").sounds.length === 5, "the same file isn't stored or listed twice");
-      check((await gm.see("m.dm.uploader.report()")).includes("notes.txt"), "a file of another kind is named too");
-      await gm.press("OK");
-      await gm.ask({ do: "m.dm.mixer._add_files()" });
-      await wait(300);
-      check((await gm.see("[m.dm.uploader._dialog.file_mode, m.dm.uploader._dialog.visible]"))[0] === 1, "Add files... lets one pick many files");
-      await gm.ask({ do: "m.dm.uploader._dialog.hide()" });
-    } else {
-      await pick("_list_tree", key(list("Tavern")));
-      await pick("_track_tree", tid("02 Flute", "Tavern"));
-      await pick("_track_tree", tid("10 Harp", "Tavern"), { ctrl: true });
-      const at = await row("_list_tree", key(list("Battle")), 1);
-      if (shots) await gm.ask({ mouse: { at: [await row("_track_tree", tid("10 Harp", "Tavern"), 1), at] } });
-      else await drop("_drop_on_list", "_list_tree", at, ["02 Flute", "10 Harp"]);
-      await until(() => list("Battle").sounds.length === 2, "two tracks dragged onto another playlist are in there too: " + order("Battle"), 5);
-      check(list("Tavern").sounds.length === 5, "... and still where they were");
-      await gm.ask({ do: `m.dm.mixer._pick_list("${key(list("Battle"))}")` });
-      await wait(300);
-    }
-    // ---- Play and stop
-    await gm.press("▶ Play " + name);
-    const first = order(name).split(",")[0];
-    await until(async () => (await heard()) === first, T + "Play begins with the first track, on the player's side too: " + first, 8);
-    await until(() => gm.see(`${M}_live_rows.get_child_count() == 2 and ${M}_play_button.text == '■ Stop ${name}'`), "... it stands under Playing now, and the button stops it", 5);
-    await gm.press("■ Stop " + name);
-    await until(async () => (await heard()) === "", "... it does", 5);
-    await gm.shot(`music-${mode}`);
-  }
+  // ---------- The GM's way: playlists from sounds that are there, the scene's music and ambience, players arrive ----------
+  slow = 300; // a Foundry server somewhere else
+  await newList("music", "Tavern");
+  check(list("Tavern").mode === 0 && list("Tavern").channel === "music", "it is music and plays in order");
+  await play("Tavern");
+  await until(async () => (await said()).includes("empty"), "playing an empty playlist says so", 3);
+  await addSounds(["Tavern song", "Lute"]);
+  await until(() => list("Tavern").sounds.length === 2, "sounds uploaded earlier are in the playlist: " + order("Tavern"), 5);
+  await newList("ambience", "Cave");
+  await addSounds(["Dripping cave", "Low hum"]);
+  await until(() => list("Cave").sounds.length === 2 && list("Cave").sounds.every((s) => s.repeat && s.channel === "environment"), "sounds from another folder too, as ambience that goes on and on", 5);
+  check(list("Cave").sounds.map((s) => s.path).sort().join() === "music/caves/Dripping cave.ogg,music/caves/Low hum.ogg", "... with the right files");
+  for (const [kind, name] of [["music", "Tavern"], ["ambience", "Cave"]])
+    await gm.ask({ do: `var o = ${M}_choice["${kind}"]; for i in o.item_count: if o.get_item_text(i) == "${name}": o.select(i); o.item_selected.emit(i)` });
+  check(JSON.stringify(await gm.see("m.dm.view.mix.map(func(e): return e['n'])")) === '["Tavern","Cave"]', "the scene has its music and its ambience");
+  await wait(300);
+  await gm.shot("music-scene");
+  await gm.ask({ do: "m.dm._on_show_to_players()" });
+  await until(async () => (await heard()) === "Dripping cave,Low hum,Tavern song" || (await heard()) === "Dripping cave,Low hum,Lute", "the players come to the scene and hear both", 20);
+  check(!errors().length, "no error came up " + errors().join(" / "));
+  const db = () => mike.see("[AudioServer.get_bus_peak_volume_left_db(AudioServer.get_bus_index('Music'), 0), AudioServer.get_bus_peak_volume_left_db(AudioServer.get_bus_index('Ambient'), 0)]");
+  const loudest = [-200, -200]; // over three seconds: a tavern has its quiet moments
+  for (let i = 0; i < 30; i++) { (await db()).forEach((v, k) => (loudest[k] = Math.max(loudest[k], v))); await wait(100); }
+  check(loudest.every((v) => v > -50), "... it really comes out of the player's game: music " + Math.round(loudest[0]) + " dB, ambience " + Math.round(loudest[1]) + " dB");
+  const song = (await heard()).split(",")[2];
 
-  // ---------- Several at once; Music or Ambience ----------
-  await gm.press("New playlist");
-  await until(() => gm.see(M + "_list_name.has_focus()"), "a third playlist", 5);
-  await gm.ask({ type: "Woods" });
-  await gm.ask({ key: "Enter" });
-  await until(() => !!list("Woods"), "... with its name", 5);
-  await gm.press("Ambience");
-  await until(() => list("Woods").channel === "environment", "the Ambience switch makes it ambience", 5);
-  await pick("_list_tree", key(list("Tavern")));
-  await pick("_track_tree", tid("Drone", "Tavern"));
-  await pick("_track_tree", tid("Ünïque Crowd", "Tavern"), { ctrl: true });
-  await click(M + "_copy_button");
-  await wait(200);
-  const item = await gm.see(`range(${M}_copy_button.get_popup().item_count).filter(func(i): return ${M}_copy_button.get_popup().get_item_text(i) == 'Woods')`);
-  await gm.ask({ do: `m.dm.mixer._copy_button.get_popup().index_pressed.emit(${item[0]})` });
-  await gm.ask({ do: "m.dm.mixer._copy_button.get_popup().hide()" });
-  await until(() => list("Woods").sounds.length === 2, "Copy to... puts the picked tracks in it", 5);
-  check(list("Woods").sounds.every((s) => s.channel === "environment"), "... as ambience");
-  await pick("_list_tree", key(list("Woods")));
-  await gm.ask({ do: "m.dm.mixer._way.item_selected.emit(2)" });
-  await until(() => list("Woods").mode === 2 && list("Woods").sounds.every((s) => s.repeat), "All at once: its tracks loop", 5);
-  await play("_list_tree", key(list("Woods")));
-  await play("_list_tree", key(list("Tavern")));
-  await play("_list_tree", key(list("Battle")));
-  await until(async () => (await heard()) === "01 Drums,02 Flute,Drone,Ünïque Crowd", "three playlists play at once, two of music and one of ambience: " + (await heard()), 8);
-  await pick("_list_tree", key(list("Tavern")));
-  await play("_track_tree", tid("10 Harp", "Tavern"));
-  await until(async () => (await heard()) === "02 Flute,10 Harp,Drone,Ünïque Crowd", "the ▶ of a track takes the place of its own playlist's track only", 5);
-  await gm.shot("music-many");
-
-  // ---------- Volumes ----------
-  const vol = (n, g = mike) => g.see(`m.mix_player._on.values().filter(func(c): return c['e']['name'] == '${n}')[0]['v']`);
-  await pick("_track_tree", tid("10 Harp", "Tavern"));
-  const before = await vol("10 Harp");
-  await drag(M + "_track_slider", 0.5, 0.9, { up: false });
-  await until(async () => (await vol("10 Harp")) > before + 0.2, "a volume is heard by the player while the GM still holds the slider", 3);
-  const held = await vol("10 Harp");
-  { const r = await rect(M + "_track_slider"); const y = r[1] + r[3] / 2; await gm.ask({ mouse: { at: [[r[0] + r[2] * 0.9, y], [r[0] + r[2] * 0.2, y]], held: true } }); }
-  await until(async () => (await vol("10 Harp")) < held - 0.3, "... and further, until it is let go", 3);
-  await wait(900);
-  check(near(track("10 Harp", "Tavern").volume, await vol("10 Harp")), "... and Foundry keeps it");
-  check(near(await vol("10 Harp", gm), await vol("10 Harp")), "... the GM hears the same loudness");
-  const liveKey = `${M}_rows["live:${tid("Drone", "Woods")}"]["slider"]`;
-  await drag(liveKey, 0.5, 0.95);
-  await until(async () => (await vol("Drone")) > 0.75, "the sliders under Playing now do the same", 3);
-  await gm.ask({ do: "m.dm._set_edit_mode(true)" });
+  // ---------- Volumes: how long until the player hears them ----------
+  slow = 700; // slower still
+  const step = async (what, slider, value, ear, near0) => {
+    const from = Date.now();
+    for (let v = 100; v > value; v -= 4) { await gm.ask({ do: `${slider}.value = ${v}` }); await wait(60); } // dragged
+    await gm.ask({ do: `${slider}.value = ${value}` });
+    const let_go = Date.now();
+    await until(async () => near0(await ear()), what, 3);
+    console.log(`         ${Date.now() - let_go} ms after the GM let go (dragged for ${let_go - from} ms, Foundry takes ${slow} ms for each write)`);
+    check(Date.now() - let_go < 700, "... at once");
+  };
+  await step("the volume of a playlist reaches the player", of("Tavern", "slider"), 20, async () => (await vol(song)) / track(song, "Tavern").volume, (v) => near(v, 0.2 ** 1.5));
+  check((await heard()).split(",").length === 3, "... and everything plays on");
+  await step("Music for everyone", M + '_level_sliders["music"]', 40, () => bus("Music"), (v) => near(v, 20 * Math.log10(0.4 ** 1.5), 0.3));
+  await step("Ambience for everyone", M + '_level_sliders["ambience"]', 40, () => bus("Ambient"), (v) => near(v, 20 * Math.log10(0.4 ** 1.5), 0.3));
+  await step("Effects for everyone", M + '_level_sliders["effects"]', 40, () => bus("Effects"), (v) => near(v, 20 * Math.log10(0.4 ** 1.5), 0.3));
+  await mike.ask({ do: "m.settings.set_value('vol_music', 50.0)" });
+  check(near(await bus("Music"), 20 * Math.log10(0.5 * 0.4 ** 1.5), 0.3), "the player's own volume counts on top");
+  await gm.ask({ do: M + '_level_sliders["music"].value = 100' });
+  await until(async () => near(await bus("Music"), 20 * Math.log10(0.5), 0.3), "... and stays what it was when the GM changes theirs", 3);
+  check((await mike.see("m.settings.value('vol_music')")) === 50, "... in their settings too");
+  await wait(3500);
+  check(near(list("Tavern").getFlag("foundry3d", "level"), 0.2 ** 1.5) && near(game.user.getFlag("foundry3d", "levels").ambience, 0.4 ** 1.5), "Foundry keeps them");
+  const ann = await enter("p2", bot);
+  await until(() => ann.see("m.joined and m.load_state == ''"), "somebody who joins now", 30);
+  await wait(3000); console.log("DIAG", await heard(ann), await bus("Ambient", ann), await heard(), await gm.see(M + "_now.text"), JSON.stringify(relay.filter((r) => ["mix", "levels", "joined"].includes(r.d.type)).slice(-6).map((r) => [r.d.type, r.d.to, r.d.list?.length, r.d.ambience])));
+  await until(async () => near(await bus("Ambient", ann), 20 * Math.log10(0.4 ** 1.5), 0.3) && (await heard(ann)).split(",").length === 3, "... hears it all, as loud as the others", 15);
+  await gm.ask({ do: `for k in ${M}_level_sliders: ${M}_level_sliders[k].value = 100` });
+  await gm.ask({ do: of("Tavern", "slider") + ".value = 100" });
+  await mike.ask({ do: "m.settings.set_value('vol_music', 100.0)" });
+  await wait(300);
+  await open("Tavern");
+  await unfold();
+  await pick(song, "Tavern");
+  writes = 0;
+  await step("a single track's volume", M + "_track_slider", 30, () => vol(song), (v) => near(v, 0.3 ** 1.5));
+  await wait(2500);
+  check(near(track(song, "Tavern").volume, 0.3 ** 1.5) && writes <= 3, `... Foundry keeps it, written ${writes} time(s) for 18 steps`);
+  slow = 0;
   await gm.ask({ do: "m.dm.builder.show_pick({'t': 'sound', 'i': 0})" });
   await gm.ask({ do: "m.dm.view.sounds[0]['v'] = 0.1" });
   await gm.ask({ do: "m.dm.mixer.sound_level(0)" });
-  await until(async () => near((await mike.see("m.view.sounds[0]['v']")), 0.1) && (await mike.see("m.view.fx._players[0]['node'].volume_db")) < -15, "the volume of a sound placed in the scene reaches the player at once", 3);
-  check((await placed())[0], "... and it plays on without a break");
+  await until(async () => near((await mike.see("m.view.sounds[0]['v']")), 0.1) && (await mike.see("m.view.fx._players[0]['node'].volume_db")) < -15, "a sound placed in the scene as well", 3);
+
+  // ---------- The GM's own sound is off ----------
+  await gm.ask({ do: "m.settings.set_value('vol_music', 0.0)" });
+  await until(() => gm.see(M + "_off_row.is_visible_in_tree()"), "the window says that the GM's own music is off", 3);
+  await gm.shot("music-off");
+  await gm.press("Turn it on");
+  check((await gm.see("m.settings.value('vol_music')")) === 100 && !(await gm.see(M + "_off_row.visible")), "... and one click turns it on");
+  await ann.ask({ do: "m.settings.set_value('vol_ambient', 0.0)" });
 
   // ---------- Stop all ----------
+  await gm.ask({ do: "m.dm._set_edit_mode(false)" });
   await gm.ask({ do: "m.panels.open_window('dm.music')" });
-  await mike.message({ type: "trigger-sound", to: "all", from: "bot", sound: "alarm", scene: "hall" });
+  await wait(300);
+  await unfold(false);
+  await gm.shot("music-play");
   const shots1 = "m.sounds.get_children().any(func(c): return c is AudioStreamPlayer and c.playing and not c.is_queued_for_deletion())";
+  await mike.message({ type: "trigger-sound", to: "all", from: "bot", sound: "alarm", scene: "hall" });
   await until(() => mike.see(shots1), "a trigger's sound plays", 2);
   await gm.press("■ Stop all");
   for (const [g, who] of [[mike, "the player"], [gm, "the GM"]])
     await until(async () => (await heard(g)) === "" && !(await placed(g)).includes(true) && !(await rain(g)) && !(await g.see(shots1)), `Stop all: ${who} hears nothing any more, no playlist, fire, rain or trigger`, 4);
-  check(game.playlists.every((p) => p.sounds.every((s) => !s.playing)), "... and nothing plays in Foundry");
-  const ann = await enter("p2", bot);
-  await until(() => ann.see("m.joined and m.load_state == ''"), "somebody who joins now", 30);
-  await wait(800);
-  check(!(await placed(ann)).includes(true) && !(await rain(ann)), "... hears nothing either");
-  await play("_list_tree", key(list("Tavern")));
-  await until(async () => (await heard()) !== "", "a playlist can be played again right after", 5);
+  await play("Cave");
+  await until(async () => (await heard()) === "Dripping cave,Low hum", "▶ plays a playlist right after", 5);
+  await until(() => ann.see("m.roll_label.text.contains('volume is at 0')"), "a player whose own volume is at 0 is told", 3);
   check(!(await placed()).includes(true), "... while the scene stays silent");
   await gm.press("Scene sounds back on");
-  await until(async () => (await placed())[0] && (await rain()) && (await placed(ann))[0], "Scene sounds back on brings the fire and the rain back for everybody", 4);
-  await until(() => gm.see(`not ${M}_hush_button.visible`), "... and the button goes away", 3);
-  await gm.press("■ Stop all");
-  await until(async () => !(await placed()).includes(true), "silent again", 3);
-  bot.message({ type: "scene-show", from: "gm", to: "bot", name: "hall" });
-  await until(async () => (await placed())[0] === true, "showing a scene brings them back too", 10);
+  await until(async () => (await placed())[0] && (await rain()), "Scene sounds back on brings the fire and the rain back", 4);
+  await play("Tavern");
+  await until(async () => (await heard()).split(",").length === 3, "several playlists play at once", 5);
+  await play("Cave");
+  await until(async () => (await heard()).split(",").length === 1, "■ stops one of them", 5);
+  await quiet();
+  await unfold();
+  await gm.press("Start the scene's sound again");
+  await until(async () => (await heard()).split(",").length === 3, "the scene's sound can be started again", 5);
+
+  // ---------- Files from this computer ----------
+  await open("Tavern");
+  await gm.ask({ do: `${M}_on_dropped(PackedStringArray(["${disk}"]))` });
+  await until(async () => (await gm.see(M + "_upload_lines[1]['label'].text")).startsWith("Uploading"), "a folder dropped on the window begins to upload, and the window says how far it is", 5);
+  await until(() => gm.see("not m.dm.uploader.busy()"), "all of it is through", 60);
+  await until(() => list("Tavern").sounds.length === 7, "the good files are in the picked playlist: " + order("Tavern"), 5);
+  const report = await gm.see("m.dm.uploader.report()");
+  check(report.includes("03 Broken.ogg") && report.includes("5 of 6"), "the broken one is named: " + report.replace(/\n/g, " / "));
+  await gm.press("OK");
+  const n = files.size;
+  await gm.ask({ do: `m.dm.uploader.add("sound", ["${disk}/01 Drums.ogg", "${disk}/notes.txt"], {"list": "${key(list("Tavern"))}"})` });
+  await until(() => gm.see("not m.dm.uploader.busy()"), "the same file once more, and one that is no sound", 20);
+  await wait(300);
+  check(files.size === n && list("Tavern").sounds.length === 7 && (await gm.see("m.dm.uploader.report()")).includes("notes.txt"), "... are neither stored nor listed twice, and named");
+  await gm.press("OK");
   await quiet();
 
-  // ---------- Order, end of a track ----------
-  await pick("_list_tree", key(list("Tavern")));
-  { const a = await row("_track_tree", tid("10 Harp", "Tavern"), 1), b = await row("_track_tree", tid("01 Drums", "Tavern"), 1);
+  // ---------- Tracks: order, end, loop, listen, fade ----------
+  const now = order("Tavern").split(",").filter((x) => x !== "10 Harp");
+  { const a = await row("_track_tree", tid("10 Harp", "Tavern"), 1), b = await row("_track_tree", tid(now[0], "Tavern"), 1), r = await rect(M + "_track_tree");
     if (shots) await gm.ask({ mouse: { at: [a, [b[0], b[1] - 9]] } });
-    else await drop("_drop_on_tracks", "_track_tree", [b[0], b[1] - 9], ["10 Harp"]); }
-  await until(() => order("Tavern").startsWith("10 Harp,01 Drums,02 Flute"), "a track dragged up comes first", 4);
-  check(order("Tavern").startsWith("10 Harp,01 Drums,02 Flute"), "order now: " + order("Tavern"));
+    else await gm.ask({ do: `${M}_drop_on_tracks(Vector2(${b[0] - r[0]}, ${b[1] - 9 - r[1]}), {"tracks": ["${tid("10 Harp", "Tavern")}"], "list": "${key(list("Tavern"))}"})` }); }
+  await until(() => order("Tavern").startsWith("10 Harp," + now[0]), "a track dragged up comes first", 4);
   lengths["10 Harp.ogg"] = 1.2;
-  await play("_list_tree", key(list("Tavern")));
+  await play("Tavern");
   await until(async () => (await heard()) === "10 Harp", "the playlist begins with it", 4);
-  await until(async () => (await heard()).split(",").includes("01 Drums"), "at its end the next one follows by itself", 8);
-  await pick("_track_tree", tid("01 Drums", "Tavern"));
+  await until(async () => (await heard()).split(",").includes(now[0]), "at its end the next one follows by itself", 8);
+  await playTrack("02 Flute", "Tavern");
+  await until(async () => (await heard()) === "02 Flute", "the ▶ of a track takes the place of its playlist's track", 5);
+  await pick("01 Drums", "Tavern");
   await click(M + "_track_loop");
   await until(() => track("01 Drums", "Tavern").repeat === true, "Loop is kept", 3);
   await click(M + "_track_loop");
-  await until(() => track("01 Drums", "Tavern").repeat === false, "... and taken off", 3);
-  await gm.ask({ do: "m.dm.mixer._way.item_selected.emit(1)" });
-  await until(() => list("Tavern").mode === 1, "Shuffled is kept in Foundry", 3);
+  await click(M + "_own_fade");
+  await until(() => typeof track("01 Drums", "Tavern").fade === "number", "an own fade time too", 3);
+  await click(M + "_own_fade");
+  await until(() => track("01 Drums", "Tavern").fade === null, "... and taken off again", 3);
   await quiet();
-  await play("_list_tree", key(list("Tavern")));
-  await until(async () => (await heard()) !== "", "a shuffled playlist plays", 4);
-  await quiet();
-  await gm.ask({ do: "m.dm.mixer._way.item_selected.emit(3)" });
-  await until(() => list("Tavern").mode === -1, "Each on its own", 3);
-  await pick("_track_tree", tid("02 Flute", "Tavern"));
-  await gm.press("▶ Play Tavern");
-  await until(async () => (await heard()) === "02 Flute", "... plays the picked track", 4);
-  await play("_track_tree", tid("01 Drums", "Tavern"));
-  await until(async () => (await heard()) === "01 Drums,02 Flute", "... and others add up", 4);
-  await quiet();
-  await gm.ask({ do: "m.dm.mixer._way.item_selected.emit(0)" });
-  await wait(300);
-
-  // ---------- Search, Listen, Fades ----------
-  await click(M + "_search");
-  await gm.ask({ type: "flu" });
-  await wait(200);
-  check((await gm.see(M + "_track_tree.get_root().get_child_count()")) === 1, "Search finds a track by part of its name");
-  await gm.ask({ do: `${M}_search.clear()` });
-  await gm.ask({ do: `${M}_search.release_focus()` });
-  await gm.ask({ do: `${M}_dirty = true` });
-  await pick("_track_tree", tid("02 Flute", "Tavern"));
   await gm.press("Listen");
   await until(() => gm.see(M + "ear._on.size() == 1"), "Listen plays it for the GM", 4);
   check((await heard()) === "", "... and not for the player");
   await gm.press("Stop listening");
   check(await gm.see(M + "ear._on.is_empty()"), "Stop listening");
-  await gm.ask({ do: "for f in m.dm.mixer._track_tree.get_parent().get_parent().find_children('*', 'FoldableContainer', true, false): f.folded = false" });
-  await wait(200);
-  await click(M + "_own_fade");
-  await until(() => typeof track("02 Flute", "Tavern").fade === "number", "an own fade time is kept", 3);
-  await gm.ask({ do: M + "_fade.value = 0" });
-  await until(() => track("02 Flute", "Tavern").fade === 0, "... with its seconds", 3);
-  await click(M + "_own_fade");
-  await until(() => track("02 Flute", "Tavern").fade === null, "... and taken off again", 3);
+  await gm.ask({ do: M + "picker._listen('music/caves/Low hum.ogg')" });
+  await until(() => gm.see(M + "ear._on.values().any(func(c): return c['p'].playing)"), "a file in Foundry that is in no playlist can be listened to", 4);
+  await gm.ask({ do: M + "picker._listen('')" });
   await gm.ask({ do: M + "_usual.value = 0.5" });
-  await until(() => game.users[0].getFlag("foundry3d", "fade") === 0.5, "the usual fade time too", 3);
+  await until(() => game.users[0].getFlag("foundry3d", "fade") === 0.5, "the usual fade time is kept", 3);
+  await gm.ask({ do: `${M}_do("list-copy", {"id": "${key(list("Cave"))}", "ids": ["${tid("Drone", "Tavern")}"]})` });
+  await until(() => list("Cave").sounds.length === 3, "a track copied to another playlist", 4);
+  await pick("Drone", "Tavern");
+  await gm.press("Remove");
+  await until(() => list("Tavern").sounds.length === 6 && list("Cave").sounds.length === 3, "Remove takes a track out of this playlist only", 4);
+  for (const [i, mode, what] of [[1, 1, "Shuffled"], [3, -1, "Each on its own"], [0, 0, "In order"]]) {
+    await gm.ask({ do: M + `_way.item_selected.emit(${i})` });
+    await until(() => list("Tavern").mode === mode, what + " is kept in Foundry", 3);
+  }
 
-  // ---------- What starts with the scene ----------
-  await click(M + "_own_mix");
-  await wait(200);
-  check(JSON.stringify(await gm.see("m.dm.view.mix")) === "[]", "this scene has its own mix, empty for now");
-  await gm.press("Add picked playlist");
-  await pick("_list_tree", key(list("Woods")));
-  await pick("_track_tree", tid("Drone", "Woods"));
+  // ---------- More for this scene ----------
+  await gm.ask({ do: "m.dm._set_edit_mode(true)" });
+  await gm.ask({ do: "m.panels.open_window('dm.music')" });
+  await unfold();
+  await pick("02 Flute", "Tavern");
   await gm.press("Add picked tracks");
   await wait(200);
-  check((await gm.see("m.dm.view.mix.size()")) === 2, "a playlist and a track are in it");
-  await gm.press("Listen to the mix");
-  await until(() => gm.see(M + "ear._on.size() == 2"), "Listen to the mix", 4);
+  check((await gm.see("m.dm.view.mix.size()")) === 3 && (await gm.see(`${M}_choice["music"].text`)).startsWith("Several"), "a track on top of the two playlists: the choice says Several");
+  await gm.shot("music-scene-more");
+  await gm.press("Listen to all of it");
+  await until(() => gm.see(M + "ear._on.size() >= 4"), "Listen to all of it", 4);
   await gm.press("Stop listening");
-  await gm.shot("music-scene-mix");
-  await gm.ask({ do: "m.dm._on_show_to_players()" });
-  await until(async () => (await heard()) === "10 Harp,Drone", "showing the scene starts them for the player", 15);
-  const before2 = await vol("Drone");
-  await gm.ask({ do: `${M}_rows["scene:1"]["slider"].value = 20` });
-  await until(async () => (await vol("Drone")) < Math.min(before2, 0.15), "the mix's slider is heard while the scene is shown", 4);
-  await play("_list_tree", key(list("Battle")));
-  await until(async () => (await heard()).includes("02 Flute"), "something else as well", 4);
+  await gm.press("Start now");
+  await until(async () => (await heard()).split(",").includes("02 Flute") && (await heard()).split(",").length >= 4, "Start now plays it for the players who are there already", 6);
+  await gm.ask({ do: `${M}_choose("music", "")` });
+  await gm.ask({ do: `${M}_choose("ambience", "")` });
+  check((await gm.see("m.dm.view.mix == null")), "None twice: what plays goes on");
+  await click(M + "_silence");
+  check(JSON.stringify(await gm.see("m.dm.view.mix")) === "[]", "... or silence");
   await gm.press("Take over what plays now");
   await wait(200);
-  check((await gm.see("m.dm.view.mix.size()")) === 3, "Take over what plays now has all three: " + JSON.stringify(await gm.see("m.dm.view.mix.map(func(e): return e['n'])")));
-  await gm.ask({ do: M + "_scene_remove(2)" });
+  check((await gm.see("m.dm.view.mix.size()")) >= 2, "Take over what plays now");
+  await until(() => gm.see("m.dm.save_pending == '' and not m.dm.unsaved"), "the scene is saved", 15);
   await gm.ask({ do: "m.dm._set_edit_mode(false)" });
   await gm.ask({ do: "m.panels.open_window('dm.music')" });
-  await until(() => gm.see("m.dm.save_pending == '' and not m.dm.unsaved"), "the scene is saved", 15);
-  await quiet();
-  await gm.press("Play the scene's mix");
-  await until(async () => (await heard()).split(",").length === 2, "Play the scene's mix: " + (await heard()), 6);
 
   // ---------- Combat music ----------
   await quiet();
-  await gm.ask({ do: "m.dm._set_edit_mode(false)" });
-  await pick("_list_tree", key(list("Battle")));
+  await newList("music", "Battle");
+  await addSounds(["02 Flute", "10 Harp"]);
+  await until(() => list("Battle").sounds.length === 2, "sounds of one playlist in another too", 5);
   await gm.press("Add picked playlist to it");
-  await until(() => list("3D Combat")?.getFlag("foundry3d", "combat").list.length === 2, "the playlist is the world's combat music", 5);
-  await pick("_list_tree", key(list("Tavern")));
-  await play("_track_tree", tid("01 Drums", "Tavern"));
-  await play("_list_tree", key(list("Woods")));
-  await until(async () => (await heard()) === "01 Drums,Drone,Ünïque Crowd", "music and ambience before the fight", 5);
+  await until(() => list("3D Combat")?.getFlag("foundry3d", "combat").list.length === 2, "the playlist is the music for fights", 5);
+  await open("Tavern");
+  await playTrack("01 Drums", "Tavern");
+  await play("Cave");
+  await until(async () => (await heard()) === "01 Drums,Dripping cave,Drone,Low hum", "music and ambience before the fight", 5);
   const fight = (on) => bot.run(`battle = ${on ? '"hall"' : null}; music.run("fight", { on: ${on}, own: null, same: false })`);
   const script = (a) => bot.run(`stateNow("hall").musicBefore ??= music.run("now"); scriptMusic(${JSON.stringify(a)}, "hall")`);
   await fight(true);
-  await until(async () => { const h = (await heard()).split(","); return h.length === 3 && !h.includes("01 Drums") && h.includes("Drone"); }, "a fight: combat music in place of the music, the ambience goes on", 6);
+  await until(async () => { const h = (await heard()).split(","); return h.length === 4 && !h.includes("01 Drums") && h.includes("Drone"); }, "a fight: its music in place of the music, the ambience goes on", 6);
   await fight(false);
-  await until(async () => (await heard()) === "01 Drums,Drone,Ünïque Crowd", "after it the music from before is back", 6);
-  // A script changes the music in a fight; then the triggers are reset.
+  await until(async () => (await heard()) === "01 Drums,Dripping cave,Drone,Low hum", "after it the music from before is back", 6);
   await fight(true);
   await wait(800);
   await script({ what: "play", layer: "music", name: "01 Drums" });
   await until(async () => (await heard()).split(",").includes("01 Drums"), "a script plays its own music in the fight", 5);
-  const sc = await bot.run(`resetTriggers(stateNow("hall"))`);
-  await until(async () => { const h = (await heard()).split(","); return h.length === 1 && !h.includes("01 Drums") && (h.includes("02 Flute") || h.includes("10 Harp")); }, "Reset all triggers brings the combat music back", 6);
+  await bot.run(`resetTriggers(stateNow("hall"))`);
+  await until(async () => { const h = (await heard()).split(","); return !h.includes("01 Drums") && (h.includes("02 Flute") || h.includes("10 Harp")); }, "Reset all triggers brings the music for fights back", 6);
   await fight(false);
   await script({ what: "play", layer: "music", name: "Battle" });
-  await until(async () => (await heard()).split(",").includes("02 Flute"), "a script can play a whole playlist", 5);
+  await until(async () => (await heard()).split(",").some((h) => h === "02 Flute" || h === "10 Harp"), "a script can play a whole playlist", 5);
   await quiet();
 
-  // ---------- Remove, delete ----------
-  await pick("_list_tree", key(list("Tavern")));
-  await pick("_track_tree", tid("Drone", "Tavern"));
-  await gm.press("Remove");
-  await until(() => list("Tavern").sounds.length === 4 && list("Woods").sounds.length === 2, "Remove takes a track out of this playlist only", 4);
-  await gm.press("Delete...");
+  // ---------- Delete; errors ----------
+  await open("Battle");
+  await gm.press("Delete this playlist...");
   await wait(300);
-  check(await gm.see(M + "_ask.visible"), "Delete... asks first");
+  check(await gm.see(M + "_ask.visible"), "Delete asks first");
   await gm.ask({ do: M + "_ask.confirmed.emit()" });
   await gm.ask({ do: M + "_ask.hide()" });
-  await until(() => !list("Tavern"), "... and then deletes it", 4);
-  check(files.has("foundry3d-sounds/01 Drums.ogg"), "the files stay");
+  await until(() => !list("Battle"), "... and then deletes it", 4);
+  check(files.has("foundry3d-sounds/02 Flute.ogg"), "the files stay");
+  check(!errors().length, "still no error " + errors().join(" / "));
+  const real = Playlist.prototype.update;
+  Playlist.prototype.update = async () => { throw new Error("TypeError: Cannot read properties of undefined\n    at foundry.mjs:1"); };
+  await play("Tavern");
+  await until(async () => (await said()).startsWith("Error: Foundry couldn't do that"), "an error of Foundry's own is a plain sentence for the GM", 4);
+  check(!(await said()).includes("TypeError"), "... and nothing else: " + (await said()));
+  Playlist.prototype.update = real;
 
   // ---------- Sounds for the scene and for triggers ----------
   await gm.ask({ do: "m.dm._set_edit_mode(true)" });
@@ -423,12 +429,14 @@ if (!process.env.LOG) console.warn = console.error = () => {};
     await gm.ask({ do: `m.dm.send.call({"type": "logic-check", "checkpoints": [], "name": "T", "script": "WHEN player ENTERS\\n" + m.dm.template_line.text})` });
     await until(() => relay.some((r) => r.d.type === "logic-checked" && !r.d.seen && (r.d.seen = 1) && !(r.d.errors || []).length), "... which the rules bot understands", 4);
   }
+  await gm.ask({ do: "m.dm._set_edit_mode(true)" });
   for (const [w, h] of [[1280, 720], [1024, 600]]) {
+    await unfold(false);
     await gm.ask({ size: [w, h] });
     await gm.ask({ do: "m.panels.open_window('dm.music')" });
     await wait(400);
     await gm.shot(`music-${w}`);
-    await rect(M + "_play_button");
+    await unfold();
     await gm.shot(`music-${w}-b`);
   }
 

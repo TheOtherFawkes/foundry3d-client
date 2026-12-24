@@ -50,6 +50,7 @@ var defaults := {"quality": 1, "fullscreen": false, "fov": 0.0, "mouse_sens": 1.
 	"vol_master": 100.0, "vol_music": 100.0, "vol_ambient": 100.0, "vol_effects": 100.0,
 	"gm_pan_speed": 1.0, "gm_orbit_speed": 1.0, "gm_invert_orbit": false, "show_fx_icons": true, "show_gm_weather": true, "show_gm_grid": true, "show_gm_names": true}
 var values := {}
+var everyone := {}             # vol_... -> 0 to 1: the GM's volumes for everyone (set_everyone)
 var _dirty := false            # changed since the file was last written
 var _root: ColorRect           # dims the game behind the window and takes its clicks
 var _tabs: TabContainer
@@ -106,6 +107,13 @@ func _ready() -> void:
 
 func value(key: String) -> Variant:
 	return values.get(key, defaults.get(key))
+
+
+# The GM's volumes for everyone (0 to 1), on top of what is set here, which stays as it is.
+func set_everyone(music: float, ambience: float, effects: float) -> void:
+	everyone = {"vol_music": music, "vol_ambient": ambience, "vol_effects": effects}
+	for key in everyone:
+		_apply(key)
 
 
 # Changes one setting: takes effect at once and tells the owners (changed).
@@ -240,7 +248,7 @@ func _apply(key: String) -> void:
 			elif key == "vol_music":
 				bus = AudioServer.get_bus_index(Sounds.BUS_MUSIC)
 			if bus >= 0:
-				var lin := float(values[key]) / 100.0
+				var lin := float(values[key]) / 100.0 * float(everyone.get(key, 1.0))
 				AudioServer.set_bus_mute(bus, lin <= 0.0)
 				AudioServer.set_bus_volume_db(bus, linear_to_db(maxf(lin, 0.0001)))
 
@@ -299,10 +307,16 @@ func _build() -> void:
 		"How wide you see in first person. The GM's view from above doesn't change.")
 
 	var a := _tab("Audio")
+	var only := Label.new()
+	only.text = "These are only for this computer. What everybody hears is set by the GM, in the Music window."
+	only.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	only.custom_minimum_size = Vector2(300, 0)
+	a.get_parent().add_child(only)
+	a.get_parent().move_child(only, 0)
 	_slider(a, "vol_master", "Master volume", 0.0, 100.0, 5.0, "%d%%", "Everything you hear.")
-	_slider(a, "vol_music", "Music", 0.0, 100.0, 5.0, "%d%%", "The music the GM plays, as loud as you want it on this computer. The volumes everybody hears are in the GM's Music window.")
-	_slider(a, "vol_ambient", "Ambience", 0.0, 100.0, 5.0, "%d%%", "Background sounds (wind, rain, a crowd) and the sounds placed in the scene.")
-	_slider(a, "vol_effects", "Effects", 0.0, 100.0, 5.0, "%d%%", "Sounds that triggers play: bells, doors, alarms.")
+	_slider(a, "vol_music", "Music", 0.0, 100.0, 5.0, "%d%%", "The music the GM plays, as loud as you want it on this computer.")
+	_slider(a, "vol_ambient", "Ambience", 0.0, 100.0, 5.0, "%d%%", "Background sounds (wind, rain, a crowd) and the sounds placed in the scene, on this computer.")
+	_slider(a, "vol_effects", "Effects", 0.0, 100.0, 5.0, "%d%%", "Sounds that triggers play: bells, doors, alarms. On this computer.")
 
 	var c := _tab("Controls")
 	_slider(c, "mouse_sens", "Mouse sensitivity", SENS_RANGE[0], SENS_RANGE[1], 0.05, "×%.2f",
@@ -397,6 +411,7 @@ func _slider(g: GridContainer, key: String, text: String, lo: float, hi: float, 
 	s.custom_minimum_size = Vector2(220, 0)
 	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	s.tooltip_text = tip
+	s.scrollable = false  # scrolling past one must not change it
 	s.value_changed.connect(func(v: float): set_value(key, v))
 	g.add_child(s)
 	var l := Label.new()

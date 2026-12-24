@@ -303,7 +303,9 @@ const music = new Music({
   foundry,
   onChange: (changed, gone) => { for (const id of dms.keys()) send({ to: id, type: "music-changed", list: changed, gone, fade: music.usual, combat: music.combat, lists: music.lists }); },
   onMix: (fades) => send(mixMessage("all", fades)),
+  onLevels: () => send(levelsMessage("all")),
 });
+const levelsMessage = (to) => ({ to, type: "levels", ...music.levels }); // the GM's volumes for everyone
 
 // "Stop all": besides the playlists, the sounds placed in scenes and the rain are silent on every
 // screen too, until the GM has them back or a scene is shown. cut = also what triggers play now.
@@ -1486,7 +1488,7 @@ function reachCheckpoint(s, c) {
 async function startMix(from, list, shown = false) {
   if (hushed) hush(false);
   const failed = await music.run("mix", { list, shown }).catch((e) => [e.message]);
-  if (failed.length) send({ to: from, type: "error", message: "Part of the scene's mix didn't start. " + failed.join(" ") });
+  if (failed.length) send({ to: from, type: "error", message: "Part of the scene's music and ambience didn't start. " + failed.join(" ") });
 }
 
 // Combat music while a fight is on where players are (music.js). same: only its list has changed.
@@ -1506,9 +1508,9 @@ async function scriptMusic(a, sceneName) {
   if (a.what === "silence") return music.run("mix", { list: [], fade: a.fade, script: true });
   if (a.what !== "scene") return music.run("script", a);
   const { scene } = sceneName ? await stateOf(sceneName) : {};
-  if (!scene || !scene.mix) throw new Error("This scene has no mix of its own (Scene mode, Music).");
+  if (!scene || !scene.mix) throw new Error("This scene has no music or ambience of its own (Scene mode, Music).");
   const failed = await music.run("mix", { list: scene.mix, fade: a.fade, script: true });
-  if (failed.length) throw new Error("Part of the scene's mix didn't start. " + failed.join(" "));
+  if (failed.length) throw new Error("Part of the scene's music and ambience didn't start. " + failed.join(" "));
 }
 
 function requireDm(from) {
@@ -1537,6 +1539,10 @@ function onMessage(data) {
     if (ask && ask.who === from) ask.done(data);
     return;
   }
+  if (data.type === "music-level") { // a step of a volume slider: at once, whatever else is being done
+    if (dms.has(from)) music.level(data);
+    return;
+  }
   const own = sessions.get(from);
   if (own && own.away && data.type !== "join") {
     own.away = false; // they are here after all (a late notice of an older connection)
@@ -1547,11 +1553,12 @@ function onMessage(data) {
     joining.add(from);
     leftEarly.delete(from);
   }
-  const prev = queues.get(from) || Promise.resolve();
+  const line = data.type === "music-do" || data.type === "sound-files" ? from + " " + data.type : from; // these hold up nothing else
+  const prev = queues.get(line) || Promise.resolve();
   const next = prev.then(() => handle(from, data)).catch(() => {}).finally(() => {
     if (data.type === "join") joining.delete(from);
   });
-  queues.set(from, next);
+  queues.set(line, next);
 }
 
 // A player's character comes into the game: token placed and shown, start spot,
@@ -2161,6 +2168,7 @@ function greet(from) {
 
 // What a player gets once they are in: music, the dice log, their characters, and on with the last one.
 async function settle(from) {
+  send(levelsMessage(from));
   send(mixMessage(from));
   if (hushed) send({ to: from, type: "hush", on: true });
   sendRollLog(from);
@@ -2373,6 +2381,7 @@ async function handle(from, msg) {
           send({ to: from, type: "joined", role: "dm", name: info.name }); // what goes on in a scene comes with "scene-view"
           send({ to: from, type: "looks", list: [...sessions].map(([userId, s]) => lookOf(userId, s)) });
           send({ to: from, type: "turn-state", active: false });
+          send(levelsMessage(from));
           send(mixMessage(from));
           send({ to: from, type: "hush", on: hushed });
           sendRollLog(from);
@@ -2603,7 +2612,7 @@ async function handle(from, msg) {
           const c = cleanCombat({ ...music.combat, ...msg });
           await music.run("combat", { on: typeof msg.on === "boolean" ? msg.on : music.combat.on, ...c });
         }
-        if (!["play", "stop", "stopAll", "set", "add", "remove", "list-play", "list-stop", "list-new", "list-set", "list-delete", "list-order", "list-copy"].includes(msg.what)) break;
+        if (!["play", "stop", "stopAll", "set", "add", "remove", "list-play", "list-stop", "list-new", "list-set", "list-delete", "list-order", "list-copy", "list-add"].includes(msg.what)) break;
         const e = await music.run(msg.what, msg);
         if (msg.what === "list-new") send({ to: from, type: "music-made", id: e, ask: msg.ask });
         if (msg.what === "add") send({ to: from, type: "music-added", entry: e, ask: msg.ask });
@@ -2612,9 +2621,24 @@ async function handle(from, msg) {
       case "music-scene": {
         // Back to the mix saved with the scene that players are on.
         requireDm(from);
-        const { scene } = await stateOf(shownName());
-        if (!scene || !scene.mix) throw new Error("The scene shown to the players has no mix of its own (Scene mode, Music).");
+        const { scene } = Array.isArray(msg.mix) ? { scene: { mix: cleanMix(msg.mix) } } : await stateOf(shownName()); // (just chosen, and not saved yet)
+        if (!scene || !scene.mix) throw new Error("The scene shown to the players has no music or ambience of its own (Scene mode, Music).");
         await startMix(from, scene.mix);
+        break;
+      }
+      case "sound-files": {
+        // Every sound file in Foundry's data folder, for the GM to pick from; sent as they are found.
+        requireDm(from);
+        let dirs = [""], first = true;
+        while (dirs.length) {
+          const found = await foundry(F.browseSounds, dirs.splice(0, 12)).catch(() => ({ files: [], dirs: [] }));
+          dirs.push(...found.dirs);
+          for (let i = 0; i < found.files.length || i === 0; i += 200) {
+            if (!found.files.length && !first && dirs.length) break;
+            send({ to: from, type: "sound-files", list: found.files.slice(i, i + 200), first, last: !dirs.length && i + 200 >= found.files.length });
+            first = false;
+          }
+        }
         break;
       }
       case "sound-level": {

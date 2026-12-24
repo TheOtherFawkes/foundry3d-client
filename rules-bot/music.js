@@ -12,6 +12,11 @@
 // the GM's usual one (kept in Foundry with the rules bot's user); the fading itself is
 // done by mix_player.gd. Trigger scripts and macros: parseMusic, below.
 //
+// Volumes: a track's own (Foundry's), times its playlist's (flag "level" of the playlist), times the
+// GM's volume for everyone per layer (levels: flag of the rules bot's user), times what each player
+// sets on their own computer. While the GM moves a slider, players get it straight from
+// here (level); Foundry gets it when the slider rests: a write takes far longer than a step of a slider.
+//
 // Combat music: a list of tracks {mode, list: [{id, s, n, v}]} (cleanCombat), one for the world
 // (kept as a flag of the playlist "3D Combat", with on: the GM's switch) and scenes can have
 // their own (scene key "combat"). bot.js says when a fight is on (does.fight); steer and next
@@ -19,10 +24,16 @@
 // gets in the way. Anyone who changes the music meanwhile has it their way until the fight ends.
 
 const USUAL_FADE = 2; // seconds, until the GM sets another
+const REST = 400;     // ms without a step of a volume slider, then Foundry gets it
 
 // Runs inside the Foundry tab: window.f3dMusic does the work there. __f3dMusic
 // (exposed by start) gets {changed: [entry], gone: [id]} after every change.
 function install() {
+  // This tab makes no sound, so Foundry's own player has nothing to do here. Left alone it fails: a
+  // page nobody has clicked in may not play, and Foundry's error (_createSound) comes in the middle of an
+  // update, so neither the hooks below nor the changes after it would come.
+  Object.assign(CONFIG.PlaylistSound.documentClass.prototype, { sync() {}, _createSound() { return null; }, async load() {} });
+  const say = (text) => new Error("F3D: " + text); // for the GM to read (Music.run)
   const layerOf = (s) => ((s.channel || s.parent.channel) === "music" ? "music" : "ambience");
   const idOf = (s) => s.parent.id + "." + s.id;
   const plain = (p) => {
@@ -65,18 +76,18 @@ function install() {
   const lists = () => game.playlists.contents.filter((p) => !p.getFlag("foundry3d", "combat"));
   const list = (p) => {
     const layers = new Set(p.sounds.contents.map(layerOf));
-    return { id: p.id, name: p.name || "", way: wayOf(p), ids: tracksOf(p).map(idOf),
+    return { id: p.id, name: p.name || "", way: wayOf(p), ids: tracksOf(p).map(idOf), v: p.getFlag("foundry3d", "level") ?? 1,
       layer: layers.size > 1 ? "mixed" : [...layers][0] || (p.channel === "music" ? "music" : "ambience") };
   };
   const needList = (id) => {
     const p = game.playlists.get(id);
-    if (!p) throw new Error("That playlist is no longer in Foundry.");
+    if (!p) throw say("That playlist is no longer in Foundry.");
     return p;
   };
   // What to change for a playlist to play; from = the tracks to begin with (none: its first).
   const begin = async (p, from = []) => {
     const all = tracksOf(p), way = wayOf(p), changes = new Map();
-    if (!all.length) throw new Error(`The playlist "${p.name}" is empty.`);
+    if (!all.length) throw say(`The playlist "${p.name}" is empty.`);
     if (way === "shuffle") await p.update({ seed: Math.floor(Math.random() * 1000) }); // another order each time
     const first = way === "shuffle" && !from.length ? p.sounds.get(p.playbackOrder[0]) || all[0] : all[0];
     const on = way === "all" ? all : way === "hand" && from.length ? from : [from[0] || first];
@@ -175,15 +186,14 @@ function install() {
       lists.get(s.parent).push({ _id: s.id, ...u });
     }
     busy++;
-    try {
-      for (const [p, list] of lists) {
-        const playing = p.sounds.contents.some((s) => changes.get(s)?.playing ?? s.playing);
-        await p.update({ playing, sounds: list });
-      }
-    } finally {
-      busy--;
-      look();
+    let wrong = null; // one that fails doesn't keep the others from starting
+    for (const [p, list] of lists) {
+      const playing = p.sounds.contents.some((s) => changes.get(s)?.playing ?? s.playing);
+      await p.update({ playing, sounds: list }).catch((e) => { wrong = e; });
     }
+    busy--;
+    look();
+    if (wrong) throw wrong;
   };
 
   const LISTS = { music: ["3D Music", "music"], ambience: ["3D Ambience", "environment"] };
@@ -191,7 +201,7 @@ function install() {
   // list = the playlist it goes in, whatever others have it.
   const add = async ({ path, name, layer, v, list: into }) => {
     const want = plain(path);
-    if (!want) throw new Error("No sound file given.");
+    if (!want) throw say("No sound file given.");
     if (into) {
       const p = needList(into), there = p.sounds.contents.find((s) => plain(s.path) === want);
       return there || (await put(p, [{ name: String(name || want.split("/").pop().replace(/\.\w+$/, "")), path: want, volume: Number.isFinite(v) ? v : 0.35 }]))[0];
@@ -209,7 +219,7 @@ function install() {
       name: String(name || want.split("/").pop().replace(/\.\w+$/, "")), path: want, channel, repeat: true,
       volume: Number.isFinite(v) ? v : 0.35,
     }]);
-    if (!s) throw new Error("Foundry didn't take that sound file.");
+    if (!s) throw say("Foundry didn't take that sound file.");
     return s;
   };
 
@@ -218,7 +228,7 @@ function install() {
     const layer = list(p).layer, last = Math.max(0, ...p.sounds.contents.map((s) => s.sort || 0));
     const made = await p.createEmbeddedDocuments("PlaylistSound", tracks.map((o, i) => ({ repeat: !oneByOne(p),
       channel: layer === "mixed" ? p.channel : channelOf(layer), sort: last + (i + 1) * 100000, ...o })));
-    if (made.length < tracks.length) throw new Error("Foundry didn't take that sound file.");
+    if (made.length < tracks.length) throw say("Foundry didn't take that sound file.");
     return made;
   };
 
@@ -421,13 +431,13 @@ function install() {
 
   const need = (id) => {
     const s = find(id);
-    if (!s) throw new Error("That sound is no longer in Foundry's playlists.");
+    if (!s) throw say("That sound is no longer in Foundry's playlists.");
     return s;
   };
 
   // One after the other: two changes at once would both go by what played before.
   let line = Promise.resolve();
-  const inLine = (f) => (arg) => (line = line.catch(() => {}).then(() => f(arg)));
+  const inLine = (f) => (arg) => (line = line.catch(() => {}).then(() => f(arg)).finally(look));
 
   // A script changes the music of a fight: resetting the triggers brings the soundtrack back.
   const byScript = (layer) => { if (layer === "music" && st && !st.gone) st.scripted = true; };
@@ -479,6 +489,20 @@ function install() {
       const fresh = ids.map(find).filter((s) => s && !have.has(plain(s.path)) && have.add(plain(s.path)));
       if (fresh.length) await put(p, fresh.map((s) => ({ name: s.name, path: s.path, volume: s.volume, fade: s.fade ?? null })));
     },
+    // Sound files that lie in Foundry, whether a playlist has them or not: [{path, name}].
+    "list-add": async ({ id, files }) => {
+      const p = needList(id), have = new Set(p.sounds.contents.map((s) => plain(s.path)));
+      const fresh = files.map((f) => ({ name: String(f.name), path: plain(f.path), volume: 0.35 })).filter((f) => f.path && !have.has(f.path) && have.add(f.path));
+      if (fresh.length) await put(p, fresh);
+    },
+    // Volumes that have come to rest: {tracks: {id: v}, lists: {id: v}, all: {music, ambience, effects}}.
+    // Gives back those for everyone.
+    levels: async ({ tracks = {}, lists: own = {}, all } = {}) => {
+      for (const [id, v] of Object.entries(tracks)) if (find(id)) await does.set({ id, v });
+      for (const [id, v] of Object.entries(own)) await game.playlists.get(id)?.setFlag("foundry3d", "level", v);
+      if (all) await game.user.setFlag("foundry3d", "levels", all);
+      return game.user.getFlag("foundry3d", "levels") || null;
+    },
     remove: async ({ ids }) => {
       const from = new Map();
       for (const s of ids.map(find)) if (s) from.set(s.parent, [...(from.get(s.parent) || []), s.id]);
@@ -500,7 +524,7 @@ function install() {
       }
       let s = named(a)[0];
       if (!s && /\.(ogg|mp3|wav)$/i.test(a.name)) s = await add({ path: a.name, layer: a.layer, v: a.v });
-      if (!s) throw new Error(`No sound or playlist named "${a.name}" in Foundry's playlists${a.list ? ` "${a.list}"` : ""}.`);
+      if (!s) throw say(`No sound or playlist named "${a.name}" in Foundry's playlists${a.list ? ` "${a.list}"` : ""}.`);
       await start(s, a);
     },
     // The usual fade time; v = change it. Gives it back.
@@ -562,7 +586,7 @@ function install() {
         try {
           if (m.p) {
             const p = game.playlists.get(m.p) || lists().find((o) => o.name === m.n);
-            if (!p) throw new Error("that playlist is no longer in Foundry.");
+            if (!p) throw say("that playlist is no longer in Foundry.");
             const on = p.sounds.contents.filter((s) => s.playing);
             for (const s of on) changes.set(s, {});
             if (!on.length || wayOf(p) === "all") for (const [s, u] of await begin(p)) changes.set(s, u);
@@ -581,7 +605,8 @@ function install() {
           if (after) back.push(idOf(s));
           changes.set(s, { ...(after ? STOP : s.playing ? {} : START), ...u });
         } catch (e) {
-          failed.push(`${m.n || m.s}: ${e.message}`);
+          console.error("foundry3d | " + e.message);
+          failed.push(`${m.n || m.s}: ${e.message.startsWith("F3D: ") ? e.message.slice(5) : "Foundry couldn't start it."}`);
         }
       }
       for (const s of sounds()) if (s.playing && !changes.has(s) && !(battle && battle.cur === idOf(s))) changes.set(s, STOP);
@@ -610,10 +635,15 @@ function install() {
 
 class Music {
   // tell(entries, gone): something in the playlists changed; mix(): what plays changed.
-  constructor({ foundry, onChange, onMix }) {
+  // onLevels(): the volumes for everyone changed.
+  constructor({ foundry, onChange, onMix, onLevels }) {
     this.foundry = foundry;
     this.onChange = onChange;
     this.onMix = onMix;
+    this.onLevels = onLevels;
+    this.levels = { music: 1, ambience: 1, effects: 1 }; // for everyone, 0 to 1
+    this.moving = { tracks: {}, lists: {}, all: false }; // volumes Foundry doesn't have yet
+    this.rest = null;
     this.playing = new Map(); // id -> entry
     this.all = new Map();     // the same for every sound in Foundry's playlists
     this.usual = USUAL_FADE;
@@ -628,14 +658,51 @@ class Music {
     await page.evaluate((v) => { window.f3dUsualFade = v; }, USUAL_FADE);
     await page.evaluate(install);
     this.usual = (await this.run("usual").catch(() => null)) ?? USUAL_FADE;
+    Object.assign(this.levels, await this.run("levels").catch(() => null));
+  }
+
+  // A step of one of the GM's volume sliders: {track: id} or {list: id} or {all: "music" | "ambience" | "effects"}, v.
+  level({ track, list, all, v }) {
+    if (!Number.isFinite(v)) return;
+    v = Math.max(0, Math.min(1, v)); // Foundry keeps 0 to 1
+    if (all in this.levels) {
+      this.levels[all] = v;
+      this.moving.all = true;
+      this.onLevels();
+    } else if (this.all.has(track)) {
+      this.moving.tracks[track] = v;
+      this.all.get(track).v = v;
+      if (this.playing.has(track)) this.onMix({});
+    } else if (this.lists.some((l) => l.id === list)) {
+      this.moving.lists[list] = v;
+      this.lists.find((l) => l.id === list).v = v;
+      if ([...this.playing.values()].some((e) => e.p === list)) this.onMix({});
+    } else return;
+    clearTimeout(this.rest);
+    this.rest = setTimeout(() => this.keep(), REST);
+  }
+
+  // The sliders rest: Foundry gets what they were left at.
+  async keep() {
+    const { tracks, lists, all } = this.moving, was = { tracks: { ...tracks }, lists: { ...lists } };
+    this.moving.all = false;
+    await this.run("levels", { ...was, all: all ? { ...this.levels } : null }).catch((e) => console.warn("A volume wasn't kept: " + e.message));
+    for (const k of ["tracks", "lists"]) for (const [id, v] of Object.entries(was[k])) if (this.moving[k][id] === v) delete this.moving[k][id];
   }
 
   changes({ changed, gone, fades = {}, combat, soon = [], lists }) {
     if (combat) this.combat = combat;
-    if (lists) this.lists = lists;
-    this.soon = soon;
     let mix = false;
+    const { tracks, lists: own } = this.moving; // the GM is just changing these
+    if (lists) {
+      const was = new Map(this.lists.map((l) => [l.id, l.v]));
+      for (const l of lists) if (l.id in own) l.v = own[l.id];
+      this.lists = lists;
+      mix = [...this.playing.values()].some((e) => this.listLevel(e.p) !== (was.get(e.p) ?? 1));
+    }
+    this.soon = soon;
     for (const e of changed) {
+      if (e.id in tracks) e.v = tracks[e.id];
       this.all.set(e.id, e);
       if (e.playing || this.playing.has(e.id)) mix = true;
       if (e.playing) this.playing.set(e.id, e);
@@ -647,6 +714,10 @@ class Music {
     }
     this.onChange(changed, gone);
     if (mix) this.onMix(fades);
+  }
+
+  listLevel(id) {
+    return this.lists.find((l) => l.id === id)?.v ?? 1;
   }
 
   // The fade time the GM wants for sounds that have none in Foundry.
@@ -669,7 +740,7 @@ class Music {
   // change goes (g: the seconds until it is as it should be; out: the same for what stops).
   mix(fades = {}) {
     const list = [...this.playing.values()].map((e) => {
-      const { id, path, name, layer, v, loop, t0 } = e;
+      const { id, path, name, layer, loop, t0 } = e, v = e.v * this.listLevel(e.p);
       const fade = this.fadeOf(e);
       const m = { id, path, name, layer, v, loop, k: t0, at: Math.max(0, (Date.now() - t0) / 1000), ...fade };
       if (id in fades) {
@@ -689,8 +760,17 @@ class Music {
   }
 
   // play, stop, set {id}, list-play, list-stop, list-set {id}, stopAll and so on: see "does" above.
-  run(what, arg = {}) {
-    return this.foundry(([w, a]) => window.f3dMusic[w](a), [what, arg]);
+  // What goes wrong comes as a sentence for the GM; Foundry's own errors go to the log.
+  async run(what, arg = {}) {
+    try {
+      return await this.foundry(([w, a]) => window.f3dMusic[w](a), [what, arg]);
+    } catch (e) {
+      const own = /F3D: ([^\n]*)/.exec(e.message);
+      if (own) throw new Error(own[1]);
+      if (/^(Foundry did not|The rules bot)/.test(e.message)) throw e;
+      console.error(`Music (${what}): ${e.message}`);
+      throw new Error("Foundry couldn't do that. What it said is in rules-bot.log.");
+    }
   }
 }
 

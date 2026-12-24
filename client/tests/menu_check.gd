@@ -171,7 +171,7 @@ func _windows() -> void:
 	_msg({"type": "hush", "on": true})
 	dm.mixer._tracks = ["a.a"]
 	dm.mixer._dirty = true
-	for f in dm.mixer._track_tree.get_parent().get_parent().find_children("*", "FoldableContainer", true, false):
+	for f in dm.mixer._track_tree.get_viewport().find_children("*", "FoldableContainer", true, false):
 		f.folded = false
 	dm.view.mix = [{"p": "a", "n": "Tavern", "l": "music"}, {"id": "a.b", "s": "battle.ogg", "n": "Battle", "l": "music", "v": 0.4, "loop": 0}]
 	dm.view.combat = tracks.duplicate(true)
@@ -312,8 +312,8 @@ func _fits(state: String) -> void:
 		var r: Rect2 = s.get_global_rect()
 		if not room.encloses(r):
 			_once("%s: window %s %s is not between the bars %s" % [state, id, r, room])
-		if r.size.x > size.x * 0.25 + 1.0:
-			_once("%s: window %s is wider than a quarter of the screen (%d)" % [state, id, r.size.x])
+		if r.size.x > size.x * m.panels._share(id, size) + 20.0 * float(m.panels.WIDE.has(id)) + 1.0:
+			_once("%s: window %s is wider than it may be (%d)" % [state, id, r.size.x])
 		if p.get_combined_minimum_size().x > r.size.x + 1.0:
 			_once("window %s needs scrolling sideways at %d wide (%d > %d; %s; because of %s)" % [id, size.x, p.get_combined_minimum_size().x, r.size.x, state, _widest(p)])
 

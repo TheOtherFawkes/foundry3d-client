@@ -15,7 +15,7 @@ extends CanvasLayer
 #
 # The DM gets four side windows instead (two left, two right). The DM alone
 # decides what is in them: the arrow in a window's title, the x, or the tool
-# strip's window buttons (dm_frame.gd). Nothing else ever puts a panel in a
+# strip's window buttons (dm_frame.gd); wide ones (WIDE) float unless the DM puts them in one. Nothing else ever puts a panel in a
 # window or takes one out. A panel opened while all four are full floats: drag it
 # by its title. Saved per mode in the layout file ("slots", "floats"). Windows
 # without a panel take no room. `margins` is what the DM's bars cover.
@@ -57,6 +57,7 @@ var role := "":                # set by main: "player" or "dm"; the F1 list show
 signal windows_changed         # a DM window opened, closed or changed places
 
 const WINDOW_WIDTH := 316.0    # of a DM window column (up to 25% of the screen), so it doesn't jump as its content changes
+const WIDE := {"dm.music": 740.0}  # windows that need more room (px; 62 % of the screen if that is more). They open floating
 const SLOT_ROLES := ["dm"]     # roles that get the four windows
 const SLOT_DEFAULTS := {"dm.scene": ["dm.tool", "dm.library", "dm.selection", "dm.world"],
 		"dm.play": ["dm.tool", "dm.library", "dm.selection", "dm.combat"]}
@@ -355,10 +356,15 @@ func _id_of(c: Node) -> String:
 	return ""
 
 
+# How much of the screen's width a DM window may take.
+func _share(id: String, vp: Vector2) -> float:
+	return clampf(WIDE[id] / vp.x, 0.62, 0.9) if WIDE.has(id) else 0.25
+
+
 # Sizes a dock or a window column to fit what it holds, at most 25% of the
 # screen wide (left, right) or 60% high (top, bottom); the rest scrolls. from:
 # how far from the left, top or bottom edge it starts. least: never narrower.
-func _cap(c: Control, side: String, contents: Array, vp: Vector2, from := 0.0, least := 0.0) -> void:
+func _cap(c: Control, side: String, contents: Array, vp: Vector2, from := 0.0, least := 0.0, share := 0.25) -> void:
 	var edge: Vector2 = c.get_theme_stylebox("panel").get_minimum_size()
 	var need := least
 	for b in contents:
@@ -371,9 +377,9 @@ func _cap(c: Control, side: String, contents: Array, vp: Vector2, from := 0.0, l
 	match side:
 		"left":
 			c.offset_left = from
-			c.offset_right = from + minf(need + edge.x, vp.x * 0.25)
+			c.offset_right = from + minf(need + edge.x, vp.x * share)
 		"right":
-			c.offset_left = -minf(need + edge.x, vp.x * 0.25)
+			c.offset_left = -minf(need + edge.x, vp.x * share)
 			c.offset_right = 0.0
 		"top":
 			c.offset_top = from
@@ -411,13 +417,14 @@ func _process(_delta: float) -> void:
 		var used: Array = two.filter(func(f): return f["frame"].visible)
 		slot_cols[side].visible = dm_shown and not used.is_empty()
 		if slot_cols[side].visible:
-			_cap(slot_cols[side], side, used.map(func(f): return f["holder"]), vp, bars["left"] if side == "left" else 0.0, WINDOW_WIDTH)
+			_cap(slot_cols[side], side, used.map(func(f): return f["holder"]), vp, bars["left"] if side == "left" else 0.0, WINDOW_WIDTH,
+				(slot_ids.slice(0, 2) if side == "left" else slot_ids.slice(2, 4)).map(func(id): return _share(id, vp)).max())
 			slot_cols[side].offset_top = top
 			slot_cols[side].offset_bottom = -bottom
 	for id in float_frames:
 		var f: Dictionary = float_frames[id]
 		f["frame"].visible = dm_shown
-		var room := Vector2(vp.x * 0.25, (vp.y - top - bottom) * 0.7)
+		var room := Vector2(vp.x * _share(id, vp), (vp.y - top - bottom) * (0.92 if WIDE.has(id) else 0.7))
 		var need: Vector2 = f["holder"].get_combined_minimum_size() + Vector2(14, 4)
 		(f["scroll"] as ScrollContainer).custom_minimum_size = Vector2(minf(need.x, room.x), minf(need.y, room.y))
 		f["frame"].reset_size()
@@ -687,7 +694,7 @@ func _save() -> void:
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f != null:
 		f.store_string(JSON.stringify({
-			"v": 3, "panels": saved, "order": order, "top": dock_on["top"], "bottom": dock_on["bottom"], "slots": slots, "floats": floats,
+			"v": 4, "panels": saved, "order": order, "top": dock_on["top"], "bottom": dock_on["bottom"], "slots": slots, "floats": floats,
 		}))
 
 
@@ -722,6 +729,9 @@ func _load() -> void:
 			for r in d["floats"]:
 				if str(r).get_slice(".", 0) in SLOT_ROLES and d["floats"][r] is Array:
 					floats[str(r)] = d["floats"][r].filter(func(e): return e is Dictionary and e.get("id") is String and _num(e.get("x")) and _num(e.get("y")))
+		if int(d["v"]) < 4:  # wide windows used to be squeezed into a side
+			for r in slots:
+				slots[r] = slots[r].map(func(id): return "" if WIDE.has(id) else id)
 	else:
 		# The old layout (free positions only): keep what was hidden, dock the rest.
 		for id in d:
@@ -842,6 +852,7 @@ func _window_theme() -> Theme:
 # A window: a title row and the panel under it, which scrolls.
 func _make_frame(parent: Node) -> Dictionary:
 	var frame := VBoxContainer.new()
+	frame.draw.connect(func(): frame.draw_rect(Rect2(Vector2.ZERO, frame.size), DOCK_COLOR))  # nothing shines through it
 	parent.add_child(frame)
 	var bar := PanelContainer.new()
 	var sb := StyleBoxFlat.new()
@@ -980,12 +991,13 @@ func open_window(id: String) -> void:
 	if is_open(id):
 		return
 	var n := slot_ids.find("")
-	if n >= 0:
+	if n >= 0 and not WIDE.has(id):
 		_slot_list()[n] = id
 	else:
 		var vp := get_viewport().get_visible_rect().size
 		var k := float_frames.size() % 6
-		_float_list().append({"id": id, "x": vp.x * 0.4 + 30.0 * k, "y": vp.y * 0.2 + 30.0 * k})
+		var at := Vector2(vp.x * (0.5 - _share(id, vp) * 0.5), vp.y * 0.08) if WIDE.has(id) else Vector2(vp.x * 0.4, vp.y * 0.2) + Vector2(30, 30) * k
+		_float_list().append({"id": id, "x": at.x, "y": at.y})
 	_save()
 	_layout_slots()
 

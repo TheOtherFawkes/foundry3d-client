@@ -460,9 +460,11 @@ func _ready() -> void:
 	mixer.live = mix_player
 	add_child(mixer)
 	var music := _small_panel_box("dm.music", "Music")
+	var top := _part(music)
+	var of_scene := _part(music)
 	var both := _part(music)
-	music_parts = {true: _part(music), false: _part(music)}
-	mixer.build(self, both, music_parts[false], music_parts[true])
+	music_parts = {true: of_scene, false: _part(music)}
+	mixer.build(self, top, of_scene, both, music_parts[false])
 	mixer.upload_line(fx_panel.sound_upload)
 	mixer.upload_line(template_upload)
 	mix_player.failed.connect(mixer.on_played.bind(false))
@@ -721,7 +723,7 @@ func on_message(msg: Dictionary) -> void:
 		"hp-changed":
 			for c in msg.get("list", []):
 				roll_log.note("%s: %+d HP" % [_side_name(c), int(c.get("amount", 0))], str(msg.get("attackId", "")))
-		"music-list", "music-changed", "music-added", "music-made":
+		"music-list", "music-changed", "music-added", "music-made", "sound-files":
 			mixer.on_message(msg)
 		"asset-saved":
 			uploader.on_saved(msg)
