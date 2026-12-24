@@ -60,7 +60,7 @@ static func piece(from: String, scene: Dictionary, logic: Dictionary, creatures:
 	if has_hills:
 		var hb := _hilly(hills)
 		land = land.merge(hb) if not pts.is_empty() else hb
-	return {"name": from, "scene": s, "logic": logic, "creatures": creatures, "pivot": land.get_center().round() if pts.is_empty() else box.get_center().round(),
+	return {"name": from, "outline": outline(s), "scene": s, "logic": logic, "creatures": creatures, "pivot": land.get_center().round() if pts.is_empty() else box.get_center().round(),
 			"box": box, "land": land.grow(RIM), "hills": hills if has_hills else null, "empty": pts.is_empty() and not has_hills,
 			"ground": has_hills or str(s.get("sky", {}).get("k", "dark")) != "dark" or s["grounds"].any(func(g): return int(g.get("u", 0)) == 1)}
 
@@ -113,15 +113,16 @@ static func _walls_as_lines(walls: Array) -> Array:
 # ---------------- Joining ----------------
 
 # The open scene {scene, logic} with the piece in it. at = where its pivot goes, turn in radians (as Vector2.rotated),
-# y = the level, ground = its hills, paths and land too, id = the join's own, taken = names of the creatures there.
-static func joined(open: Dictionary, p: Dictionary, at: Vector2, turn: float, y: float, ground: bool, id: String, taken: Array) -> Dictionary:
+# y = the level, ground = its hills, paths and land too, between = keep the walls where rooms touch,
+# id = the join's own, taken = names of the creatures there.
+static func joined(open: Dictionary, p: Dictionary, at: Vector2, turn: float, y: float, ground: bool, between: bool, id: String, taken: Array) -> Dictionary:
 	var src: Dictionary = p["scene"]
 	var out: Dictionary = open["scene"].duplicate(true)
 	for k in ["grounds", "soft", "windows", "stickers", "propLights"]:
 		if not out.has(k):
 			out[k] = []
 	var pivot: Vector2 = p["pivot"]
-	var spin := Transform2D(turn, at) * Transform2D(0.0, -pivot)
+	var spin := spin_of(p, at, turn)
 	var level := y > SAME
 	ground = ground and not level  # only the lowest storey has land
 	var fine := func(q, step := 0.01) -> Array:
@@ -177,6 +178,17 @@ static func joined(open: Dictionary, p: Dictionary, at: Vector2, turn: float, y:
 		n["y"] = up.call(l.get("y"))
 		n["g"] = grp.call(l.get("g"))
 		out["lines"].append(n)
+	if between:
+		for w in walls_between(open["scene"], p, spin, y):
+			var r: Dictionary = w[3]
+			var n := {"a": [snappedf(w[0].x, 0.01), snappedf(w[0].y, 0.01)], "b": [snappedf(w[1].x, 0.01), snappedf(w[1].y, 0.01)], "h": maxf(float(r.get("h", WALL_HEIGHT)), w[4]),
+					"w": pal.call(r.get("w")), "bump": r.get("b", [0.0, 1.0]).duplicate(), "g": groups[0], "y": snappedf(w[2], 0.01)}
+			for k in ["kf", "kb"]:
+				if r.has(k):
+					n[k] = pal.call(r[k])
+			if r.has("st"):
+				n["st"] = r["st"]
+			out["lines"].append(n)
 	for r in src["ramps"]:
 		var n: Dictionary = paint.call(r.duplicate(true), ["s"])
 		n["a"] = fine.call(r["a"])
@@ -224,7 +236,7 @@ static func joined(open: Dictionary, p: Dictionary, at: Vector2, turn: float, y:
 					have[key] = out["textures"].size()
 					out["textures"].append(base)
 				i = have[key]
-			out["grounds"].append({"p": ring, "f": i, "y": 0.0, "u": 1, "g": groups[0]})
+			out["grounds"].append({"p": ring, "f": i, "y": 0.0, "u": 1})
 	for g in src["grounds"]:
 		if int(g.get("u", 0)) == 1 and not ground and float(g.get("y", 0.0)) < SAME:
 			continue
@@ -233,7 +245,6 @@ static func joined(open: Dictionary, p: Dictionary, at: Vector2, turn: float, y:
 		if g.has("h"):
 			n["h"] = g["h"].map(func(h): return h.map(fine3))
 		n["y"] = up.call(g.get("y"))
-		n["g"] = grp.call(g.get("g"))
 		out["grounds"].append(n)
 	for z in src["soft"]:
 		var n: Dictionary = z.duplicate(true)
@@ -329,6 +340,10 @@ static func joined(open: Dictionary, p: Dictionary, at: Vector2, turn: float, y:
 	return {"scene": out, "logic": logic, "left_out": left_out}
 
 
+static func spin_of(p: Dictionary, at: Vector2, turn: float) -> Transform2D:
+	return Transform2D(turn, at) * Transform2D(0.0, -(p["pivot"] as Vector2))
+
+
 static func square(q: Vector2) -> Vector2i:
 	return Vector2i(floori(q.x + 0.501), floori(q.y + 0.501))
 
@@ -365,7 +380,7 @@ static func highest_group(scene: Dictionary, logic: Dictionary) -> int:
 
 static func _groups_of(scene: Dictionary, logic: Dictionary) -> Array:
 	var out := {}
-	for k in ["rooms", "lines", "ramps", "lights", "sounds", "grounds", "stickers"]:
+	for k in ["rooms", "lines", "ramps", "lights", "sounds", "stickers"]:
 		for o in scene.get(k, []):
 			out[int(o.get("g", 0))] = true
 	for o in scene.get("props", []):
@@ -604,3 +619,97 @@ static func _place(q: Vector2, spin: Transform2D) -> String:
 static func _num(v: float) -> String:
 	v = snappedf(v, 0.01)
 	return str(int(v)) if v == roundf(v) else String.num(v, 2)
+
+
+# ---------------- Edges and corners ----------------
+
+# The outer lines of what is built, to snap to: {edges: [[a, b, y, room or null]], corners: {height: points}}.
+static func outline(scene: Dictionary) -> Dictionary:
+	var edges: Array = []
+	var ys := {}
+	for r in scene.get("rooms", []):
+		ys.get_or_add(snappedf(float(r.get("y", 0.0)), 0.01), []).append(r)
+	for y in ys:
+		var list: Array = ys[y]
+		for s in Rooms.merge(list.map(func(r): return {"pts": PackedVector2Array(r["p"].map(_v)), "cut": int(r.get("cut", 0)) == 1})):
+			for ring in [s["outer"]] + s["holes"]:
+				for i in ring.size():
+					edges.append([ring[i], ring[(i + 1) % ring.size()], y, list[s["room"]]])
+	for l in scene.get("lines", []):
+		edges.append([_v(l["a"]), _v(l["b"]), snappedf(float(l.get("y", 0.0)), 0.01), null])
+	var corners := {}
+	for e in edges:
+		for q in [e[0], e[1]]:
+			corners.get_or_add(e[2], {})[q] = true
+	return {"edges": edges, "corners": corners}
+
+
+# Edges by direction, so that those next to each other are found without looking at all:
+# whole degrees (0 to 179) -> {at: how far from the origin, sorted, e: [[a, b, y, room], ...] in that order}.
+static func by_direction(edges: Array) -> Dictionary:
+	var out := {}
+	for e in edges:
+		var d: Vector2 = e[1] - e[0]
+		if d.length() > 0.2:
+			out.get_or_add(posmod(roundi(rad_to_deg(d.angle())), 180), []).append(e)
+	for k in out:
+		var n := _normal(k)
+		var list: Array = out[k].map(func(e): return [n.dot((e[0] + e[1]) / 2.0), e])
+		list.sort_custom(func(a, b): return a[0] < b[0])
+		out[k] = {"at": PackedFloat64Array(list.map(func(x): return x[0])), "e": list.map(func(x): return x[1])}
+	return out
+
+
+static func _normal(degrees: int) -> Vector2:
+	return Vector2.from_angle(deg_to_rad(degrees)).orthogonal()
+
+
+# Edges of `there` (by_direction) that run along a-b no further away than reach: [[shift to get
+# onto it, from, to (along a-b), its entry], ...].
+static func alongside(there: Dictionary, a: Vector2, b: Vector2, y: float, reach: float) -> Array:
+	var out: Array = []
+	var long := a.distance_to(b)
+	if long < 0.2:
+		return out
+	var d := (b - a) / long
+	var deg := roundi(rad_to_deg(d.angle()))
+	for k in [posmod(deg - 1, 180), posmod(deg, 180), posmod(deg + 1, 180)]:
+		if not there.has(k):
+			continue
+		var list: Dictionary = there[k]
+		var wide := reach + long * 0.02 + 0.1  # (the direction is only known to a degree)
+		var mid := _normal(k).dot((a + b) / 2.0)
+		var at: PackedFloat64Array = list["at"]
+		var i := at.bsearch(mid - wide - 0.5)
+		while i < at.size() and at[i] <= mid + wide + 0.5:
+			var e: Array = list["e"][i]
+			i += 1
+			if absf(float(e[2]) - y) > 0.05 or absf(d.cross((e[1] - e[0]).normalized())) > 0.006:
+				continue
+			var n := d.orthogonal()
+			var off := n.dot((e[0] + e[1]) / 2.0 - a)
+			if absf(off) > reach:
+				continue
+			var p := d.dot(e[0] - a)
+			var q := d.dot(e[1] - a)
+			var from := maxf(minf(p, q), 0.0)
+			var to := minf(maxf(p, q), long)
+			if to - from > 0.1:
+				out.append([n * off, from, to, e])
+	return out
+
+
+# Where a room of the piece touches a room that is there, both become one and the wall between them
+# would go, with its doors. These straight walls keep it.
+static func walls_between(open: Dictionary, p: Dictionary, spin: Transform2D, y: float) -> Array:
+	var there := by_direction(outline(open)["edges"].filter(func(e): return e[3] != null))
+	var out: Array = []
+	for e in p["outline"]["edges"]:
+		if e[3] == null:
+			continue
+		var a: Vector2 = Rooms.snap(spin * (e[0] as Vector2))
+		var b: Vector2 = Rooms.snap(spin * (e[1] as Vector2))
+		for x in alongside(there, a, b, float(e[2]) + y, 0.03):
+			var d := (b - a).normalized()
+			out.append([a + d * x[1], a + d * x[2], float(e[2]) + y, e[3], float(x[3][3].get("h", WALL_HEIGHT))])
+	return out

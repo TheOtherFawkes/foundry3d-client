@@ -34,6 +34,7 @@ const CLICK_SLOP := 5.0        # pixels a right click may move and still give or
 const FILE_ITEMS := [
 	[0, "New", "scene_new", "Start a new, empty scene (asks for its name)."],
 	[1, "Open...", "scene_open", "Open a saved scene, or delete one (asks first)."],
+	[6, "Add a saved scene...", "", "Lay a whole saved scene into the open one, turned as you like: rooms, ground, objects, lights, sounds, triggers and creatures. The saved scene stays as it is."],
 	[3, "Save as...", "scene_save_as", "Save the whole scene under a new name (asks before replacing a saved scene). Changes save by themselves."],
 	[4, "Show to players", "", "Bring the players to the scene you are viewing. A scene without a name asks for one first."],
 	[5, "Log-in picture...", "", "The picture everybody sees behind the log-in screens."],
@@ -44,6 +45,7 @@ const Textures := preload("res://textures.gd")
 const Props := preload("res://props.gd")
 const Models := preload("res://models.gd")
 const Reach := preload("res://reach.gd")
+const DmJoin := preload("res://dm_join.gd")
 const STOP_EARLY := 3.0    # squares: a creature reaching farther attacks from where it first can, others go up close
 const Pathfind := preload("res://pathfind.gd")
 const Behave := preload("res://dm_behave.gd")
@@ -381,6 +383,8 @@ var many_box: VBoxContainer    # ... settings of several creatures at once
 var brush_spin: SpinBox        # brush size in squares
 var scatter_check: CheckBox    # Object tool scatters plants and things at random
 var scatter := Scatter.new()   # its settings and its brush
+var join := DmJoin.new()       # a saved scene laid into this one
+var joins: Array = []          # what came that way (scene_join.gd), saved with the triggers
 var link                       # set by main: foundry_link (paces file uploads)
 var stickers_ui                # dm_stickers.gd: the Stickers tool
 var uploader                   # asset_upload.gd: textures and sounds from this computer
@@ -458,6 +462,9 @@ func _ready() -> void:
 	look_changed.connect(_on_world_look)
 	builder.setup(self, view)
 	scatter.build(self, tool_parts["objects"])
+	tool_parts["join"] = _part(tool_box)
+	add_child(join)
+	join.build(self, tool_parts["join"])
 	_build_smooth_ui()
 	# The Select tool's gizmo (addons/gizmo3d, MIT), loaded at run time so a
 	# missing or broken addon leaves the rest of the GM layer working.
@@ -647,6 +654,7 @@ func on_message(msg: Dictionary) -> void:
 				scene_names.append(str(n))
 			if open_dialog != null and open_dialog.visible:
 				_fill_open_list()
+			join.fill()
 		"scene-deleted":
 			var gone := str(msg.get("name", ""))
 			_status("Deleted scene '" + gone + "'.")
@@ -722,6 +730,8 @@ func on_message(msg: Dictionary) -> void:
 				content.loot = []  # the last scene's; the rules bot sends this one's
 			sync_loot()
 			_status("Loaded scene '%s' (%d rooms, %d objects)." % [loaded, view.rooms.size(), view.props.size()])
+		"scene-piece":
+			join.arrived(msg)
 		"generate-request":
 			_generate_requests(msg.get("list", []))
 		"orders-done":
@@ -2625,6 +2635,8 @@ func _on_file_menu(id: int) -> void:
 			_on_show_to_players()
 		5:
 			open_splash()
+		6:
+			join.ask()
 
 
 # The File menu's labels with their keys, from the action registry.
@@ -3220,7 +3232,7 @@ func _use_tool(id: String) -> void:
 	tool = id
 	if edit_mode:
 		build_tool = id
-		if not id in ["select", "measure", "paint", "smooth"]:
+		if not id in ["select", "measure", "paint", "smooth", "join"]:
 			build_item = id
 	if builder != null:
 		builder.cancel()
@@ -3250,7 +3262,7 @@ func _show_tool_parts() -> void:
 	if not edit_mode:
 		brush_row.visible = false
 	var b: Button = (tool_buttons.get(tool) if edit_mode else gm_tool_buttons.get(gm_tool))
-	panels.set_heading("dm.tool", "Tool: " + (b.text if b != null else tool))
+	panels.set_heading("dm.tool", "Tool: " + (b.text if b != null else "Add a scene" if tool == "join" else tool))
 	tool_help.text = builder.help_text(tool) if edit_mode else {
 		"select": "Click a creature or player: pick it (Shift+click adds, drag on the ground: a box). Right click the ground: whoever is picked walks there. Right click a player with creatures picked: they go there and attack. Drag a creature or player: put them somewhere, through walls too. What you can do with it is in Selection.",
 		"measure": Pointer.HELP,
@@ -3696,7 +3708,7 @@ func _update_preview(screen: Vector2) -> void:
 		prop_preview.visible = false
 	if ceil_lines != null:
 		ceil_lines.visible = false
-	if not active or not edit_mode or tool in ["paint", "smooth", "light", "sound", "select", "measure", "terrain", "stickers", "trigger", "checkpoint", "spawn"] or tool in DmBuilder.TOOLS:
+	if not active or not edit_mode or tool in ["paint", "smooth", "light", "sound", "select", "measure", "terrain", "stickers", "trigger", "checkpoint", "spawn", "join"] or tool in DmBuilder.TOOLS:
 		preview.visible = false
 		return
 	var p = _ground_point(screen)
@@ -3800,6 +3812,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if edit_mode and _undo_input(event):
+		get_viewport().set_input_as_handled()
+		return
+	if edit_mode and tool == "join" and join.input(event):
 		get_viewport().set_input_as_handled()
 		return
 	if edit_mode and stamp != null and _stamp_input(event):
@@ -6387,13 +6402,21 @@ func _logic_data() -> Dictionary:
 			var xz: PackedStringArray = str(key).split(",")
 			cells.append([int(xz[0]), int(xz[1])])
 		ts.append({"id": t["id"], "name": t["name"], "cells": cells, "script": t["script"]})
-	return {"triggers": ts, "checkpoints": checkpoints.duplicate(true)}
+		if int(t.get("g", 0)) > 0:
+			ts[-1]["g"] = int(t["g"])
+	var out := {"triggers": ts, "checkpoints": checkpoints.duplicate(true)}
+	if not joins.is_empty():
+		out["joins"] = joins.duplicate(true)
+	return out
 
 
 func _set_logic(data) -> void:
 	triggers = []
 	checkpoints = []
+	joins = []
 	if data is Dictionary:
+		if data.get("joins") is Array:
+			joins = data["joins"].duplicate(true)
 		for t in data.get("triggers", []):
 			if not t is Dictionary:
 				continue
@@ -6403,10 +6426,14 @@ func _set_logic(data) -> void:
 					cells["%d,%d" % [int(c[0]), int(c[1])]] = true
 			triggers.append({"id": str(t.get("id", "")), "name": str(t.get("name", "")),
 				"cells": cells, "script": str(t.get("script", ""))})
+			if int(t.get("g", 0)) > 0:
+				triggers[-1]["g"] = int(t["g"])
 		for c in data.get("checkpoints", []):
 			if c is Dictionary:
 				checkpoints.append({"name": str(c.get("name", "")), "x": int(c.get("x", 0)), "z": int(c.get("z", 0)),
 						"y": maxf(float(c.get("y", 0.0)), 0.0) if (c.get("y") is float or c.get("y") is int) else 0.0})
+				if int(c.get("g", 0)) > 0:
+					checkpoints[-1]["g"] = int(c["g"])
 	trig_index = 0 if not triggers.is_empty() else -1
 	trig_result.text = ""
 	_refresh_trigger_ui()
@@ -7642,6 +7669,15 @@ func undo_step(redo: bool) -> void:
 		return
 	cur["label"] = snap.get("label", "Change scene")  # the step keeps its name on the other stack
 	to.append(cur)
+	if not await _go_to(cur, snap):
+		return
+	undo_last = _snapshot()
+	dirty_timer = 0.0
+	_status(("Redone: " if redo else "Undone: ") + str(snap.get("label", "Change scene")) + ". %d more step%s to undo." % [undo_stack.size(), "" if undo_stack.size() == 1 else "s"])
+
+
+# Makes the scene, which is as in the snapshot `cur`, what the snapshot `snap` says.
+func _go_to(cur: Dictionary, snap: Dictionary) -> bool:
 	var sel: Array = builder.sel.duplicate()
 	var last: Dictionary = builder.picked_last
 	var numbers: Array = view.scene_props()
@@ -7650,7 +7686,7 @@ func undo_step(redo: bool) -> void:
 		var level := view.edit_level
 		builder.clear_selection()
 		if not await view.load_data(snap["scene"]):
-			return
+			return false
 		view.edit_level = level
 		sync_loot()  # laid items aren't part of the snapshot
 	else:
@@ -7669,9 +7705,7 @@ func undo_step(redo: bool) -> void:
 	builder.sync_sky()
 	fx_panel.sync()
 	mixer.sync_scene()
-	undo_last = _snapshot()
-	dirty_timer = 0.0
-	_status(("Redone: " if redo else "Undone: ") + str(snap.get("label", "Change scene")) + ". %d more step%s to undo." % [undo_stack.size(), "" if undo_stack.size() == 1 else "s"])
+	return true
 
 
 # Whether most of scene b would have to be built anew after a (another map was generated):

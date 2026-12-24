@@ -14,6 +14,7 @@ const Chat = require("./chat.js");
 const Journal = require("./journal.js");
 const Trade = require("./trade.js");
 const Clock = require("./clock.js");
+const Joins = require("./joins");
 const Looks = require("./looks.js");
 const Status = require("./status.js");
 const T = require("./triggers.js");
@@ -890,6 +891,7 @@ function changeScene(sc, raw) {
   }
   const logicText = JSON.stringify(logic);
   if (logicText === sc.logicText) return null;
+  joins.sync(sc.name, sc.cleanLogic?.joins || [], logic.joins || []);
   sc.cleanLogic = logic;
   sc.logicText = logicText;
   setLogic(sc, logic, true);
@@ -1258,7 +1260,7 @@ function cleanScene(scene) {
   // Effects on squares: [x, z, kind, facing]. Unknown kinds are dropped.
   const effects = (Array.isArray(scene.effects) ? scene.effects : [])
     .filter((e) => Array.isArray(e) && num(e[0]) && num(e[1]) && SCENE_EFFECTS.includes(e[2]))
-    .map((e) => [Math.round(e[0]), Math.round(e[1]), e[2], num(e[3]) ? Math.round(e[3] * 1e5) / 1e5 : 0]);
+    .map((e) => [Math.round(e[0]), Math.round(e[1]), e[2], num(e[3]) ? Math.round(e[3] * 1e5) / 1e5 : 0, ...(num(e[4]) && e[4] > 0 ? [Math.round(e[4])] : [])]);
   // Objects anywhere on the map: [kind, x, z, facing, size, texture or -1].
   // Level heights (builder update 2): 0 = ground.
   const lvl = (v) => (num(v) ? Math.max(0, r2(v)) : 0);
@@ -1373,6 +1375,7 @@ function cleanScene(scene) {
       // 1 = solid down to the floor, 0 = floating; missing (older scenes) = only spirals float.
       fill: v.fill === undefined ? (v.k === "spiral" ? 0 : 1) : v.fill ? 1 : 0,
       ...(v.h ? { h: 1 } : {}), // walkable only (a model shows the steps)
+      ...(group(v.g) ? { g: group(v.g) } : {}),
     }));
   const roofs = (Array.isArray(scene.roofs) ? scene.roofs : [])
     .filter((f) => Array.isArray(f) && num(f[0]) && num(f[1]))
@@ -1413,6 +1416,7 @@ function cleanScene(scene) {
       if (num(l.e)) out.e = Math.max(0, r2(l.e)); // brightness in percent (default 100)
       if (l.sh === 0) out.sh = 0; // objects cast no shadow in it
       if (l.off) out.off = 1; // switched off
+      if (group(l.g)) out.g = group(l.g);
       return out;
     });
   // Objects that give another light than usual (client asset_roles.gd): [kind, bright, dim,
@@ -1429,6 +1433,7 @@ function cleanScene(scene) {
       const out = { x: coord(v.x), z: coord(v.z), y: lvl(v.y), s: v.s, r: num(v.r) ? Math.max(0.05, r2(v.r)) : 8, v: num(v.v) ? Math.max(0, r2(v.v)) : 0.8 };
       if (attach(v.on)) out.on = attach(v.on);
       if (num(v.h)) out.h = r2(v.h); // own height above its level (default 1.0)
+      if (group(v.g)) out.g = group(v.g);
       return out;
     });
   // Ground areas (client ground.gd): outline p, holes h, texture f, level y,
@@ -1673,6 +1678,18 @@ const MAX_MESSAGE = 50000; // bytes; Godot reads at most 64 KB per message
 // Items lying in a scene: {id, ref, name, count, x, z, y, look} (lootOf).
 let nextLootId = 1;
 
+// What scenes that were laid into others brought along.
+const joins = new Joins.Joins({
+  tokens: (name) => foundry(Joins.tokens, { sceneId: syncSceneId, name }),
+  apply: (list) => foundry(Joins.apply, { sceneId: syncSceneId, list }),
+  lootOf,
+  lootChanged,
+  nextId: () => String(nextLootId++),
+  moved: (name, list) => { for (const c of list) creatureJumped(stateNow(name), c.id, c); },
+  removed: (ids) => removeEnemies(ids),
+  positions: () => broadcastPositions(),
+});
+
 // Imports and folder creation run one at a time (two GMs at once would duplicate them).
 let contentLock = Promise.resolve();
 function contentLocked(fn) {
@@ -1741,7 +1758,7 @@ async function readLoot(fileName) {
     const ref = cleanRef(l && l.ref);
     if (!ref || !Number.isFinite(l.x) || !Number.isFinite(l.z)) continue;
     list.push({ id: String(nextLootId++), ref, name: cleanText(l.name, 40) || "Item", count: Math.max(1, Math.round(Number(l.count) || 1)),
-      x: l.x, z: l.z, y: Number.isFinite(l.y) ? l.y : 0, look: PROP_KINDS.includes(l.look) ? l.look : "chest" });
+      x: l.x, z: l.z, y: Number.isFinite(l.y) ? l.y : 0, look: PROP_KINDS.includes(l.look) ? l.look : "chest", ...(typeof l.join === "string" ? { join: l.join } : {}) });
   }
   return list;
 }
@@ -3172,6 +3189,20 @@ async function handle(from, msg) {
         send({ to: from, type: "scene", name: fileName, scene, logic });
         break;
       }
+      case "scene-piece": {
+        // A saved scene to lay into the open one (client dm_join.gd); nothing changes yet.
+        requireDm(from);
+        const fileName = sceneFileName(msg.name);
+        await flushScene(fileName);
+        const scene = cleanScene(await foundry(F.loadScene, { fileName }));
+        const logic = T.cleanLogic(await foundry(F.loadLogic, { fileName })).logic;
+        const of = async (name) => (name ? await foundry(Joins.tokens, { sceneId: syncSceneId, name }) : []);
+        const creatures = (await of(fileName)).filter((t) => !t.flags.body && !t.flags.spawned).map(({ name, x, z }) => ({ name, x, z }));
+        const items = (await lootOf(fileName)).length;
+        const taken = (await of(msg.into ? sceneFileName(msg.into) : "")).map((t) => t.name);
+        send({ to: from, type: "scene-piece", name: fileName, scene, logic, creatures, items, taken });
+        break;
+      }
       case "time-get": {
         // Their game stood still when it last heard how far the music and the world's time are.
         send(mixMessage(from));
@@ -3195,11 +3226,14 @@ async function handle(from, msg) {
         const name = sceneFileName(msg.name);
         const source = msg.source ? sceneFileName(msg.source) : "";
         if (source === name) break;
-        await foundry(async ({ sceneId, source, name }) => {
+        // What came with an added scene while this one had no name yet belongs to it already.
+        const kept = source ? [] : ((await stateOf(name)).cleanLogic?.joins || []).map((j) => j.id);
+        await joins.line;
+        await foundry(async ({ sceneId, source, name, kept }) => {
           const scene = game.scenes.get(sceneId);
           if (!scene) throw new Error("The sync scene is missing in Foundry.");
           const of = (tag) => scene.tokens.filter((t) => t.flags?.foundry3d?.enemy && (t.flags.foundry3d.scene || "") === tag);
-          const old = of(name).map((t) => t.id);
+          const old = of(name).filter((t) => !kept.includes(t.flags.foundry3d.join)).map((t) => t.id);
           const copies = (source ? of(source) : []).filter((t) => !t.flags.foundry3d.body).map((t) => { // (a player's body lies in one scene)
             const o = t.toObject();
             delete o._id;
@@ -3208,10 +3242,10 @@ async function handle(from, msg) {
           });
           if (old.length) await scene.deleteEmbeddedDocuments("Token", old);
           if (copies.length) await scene.createEmbeddedDocuments("Token", copies);
-        }, { sceneId: syncSceneId, source, name });
+        }, { sceneId: syncSceneId, source, name, kept });
         const items = source ? await lootOf(source) : [];
         const list = await lootOf(name);
-        list.splice(0, list.length, ...items.map((l) => ({ ...l, id: String(nextLootId++) })));
+        list.splice(0, list.length, ...list.filter((l) => kept.includes(l.join)), ...items.map((l) => ({ ...l, id: String(nextLootId++) })));
         await lootChanged(name);
         await broadcastPositions();
         break;
