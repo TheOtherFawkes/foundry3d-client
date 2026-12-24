@@ -46,6 +46,8 @@ var label: Label3D
 var model: Node3D              # the current model (replaced when the look changes)
 var stand: Node3D              # holds pivot and label, on the ground that is seen (stand_on)
 var stood_at := Vector3.INF    # where it was worked out last
+var stand_next := 0           # when to look again (ms), and when it did last
+var stand_last := 0
 var stand_left := 0.0          # and how far it still has to go
 var pivot: Node3D              # holds the model: moves that take all of it turn and shift this
 var moves := Moves.new()       # those moves (whole_moves.gd)
@@ -449,12 +451,16 @@ func _stand() -> Node3D:
 
 # Every frame, once it is in its place: its feet on the ground as it is drawn (footing.gd).
 # Its own position stays the level it walks on, which everything else goes by.
-func stand_on(footing, delta: float) -> void:
-	var still := position == stood_at
-	if still and (Engine.get_process_frames() + get_index()) % 30 != 0 and absf(stand_left) < 0.001:
+func stand_on(footing) -> void:
+	var now := Time.get_ticks_msec()
+	if position == stood_at and stand_left == 0.0 and now < stand_next:
 		return
+	stand_next = now + 500  # (standing still: now and then, in case the ground was changed)
 	var up: float = footing.foot(Vector2(position.x, position.z), position.y) / maxf(scale.y, 0.01)
-	stand_left = 0.0 if stood_at.distance_to(position) > 1.0 else (stand.position.y - up) * exp(-25.0 * delta)
+	stand_left = 0.0 if stood_at.distance_to(position) > 1.0 else (stand.position.y - up) * exp(-0.025 * (now - stand_last))
+	if absf(stand_left) < 0.001:
+		stand_left = 0.0
+	stand_last = now
 	stood_at = position
 	stand.position.y = up + stand_left
 

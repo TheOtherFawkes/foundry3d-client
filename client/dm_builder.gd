@@ -1501,7 +1501,6 @@ func _select_motion(p: Vector3) -> void:
 
 func _select_release(_p: Vector3) -> void:
 	moving = false
-	view.footing.finish()
 	var next: Variant = dm.picker.release(dm.get_viewport().get_mouse_position(), false)
 	if next != null:  # a second click on the same spot: the next thing behind
 		box_from = null
@@ -2348,8 +2347,6 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 		view.set_prop_soft(pid, o.get("se", 0.0))
 		if o.has("sit"):
 			view.props[pid]["sit"] = o["sit"]
-		if o.get("stood", false) and data["rooms"].is_empty():  # (with its room it stays as it is on that floor)
-			view.footing.put(pid)
 		umap[int(o.get("u", 0))] = pid
 		var n := str(o.get("name", ""))
 		if n != "":
@@ -2366,6 +2363,9 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 		var to: int = umap[pu] if umap.has(pu) else view.prop_by_uid(pu)
 		if to >= 0:
 			view.attach_prop(np, to)
+	for o in data["props"]:  # (only now: what hangs on them comes along)
+		if o.get("stood", false) and umap.has(int(o.get("u", 0))) and data["rooms"].is_empty():  # with its room it stays as it is on that floor
+			view.footing.put(umap[int(o["u"])])
 	for l in data["lights"]:
 		var on := str(l.get("on", ""))
 		if names.has(on.to_lower()):

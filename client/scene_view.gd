@@ -847,11 +847,13 @@ func _load_rest(lg: int, data: Dictionary, spec_at: Callable) -> bool:
 	if lg != _load_gen:
 		return false
 	for id in prop_ids:
-		if id >= 0 and props[id].has("sit"):
-			footing.put_new(id)
-			await _slice()
-			if lg != _load_gen:
-				return false
+		if id >= 0:
+			footing.forget(id)
+			if props[id].has("sit"):
+				footing.put_new(id)
+				await _slice()
+				if lg != _load_gen:
+					return false
 	show_levels(levels_shown)
 	if fx != null:
 		fx.dirty = true
@@ -969,6 +971,16 @@ func _reserve_uids(data: Dictionary) -> void:
 # `old` is what to_data() gives now. to_data() gives exactly `data` afterwards. What
 # only changed keeps its number, so it stays picked.
 func apply_data(old: Dictionary, data: Dictionary, undo := false) -> void:
+	applying = true
+	_apply_data(old, data, undo)
+	applying = false
+
+
+var applying := false          # apply_data is at work
+var settled_at := 0            # when _settle_props began (microseconds)
+
+
+func _apply_data(old: Dictionary, data: Dictionary, undo: bool) -> void:
 	old = Ground.modern(old)
 	data = Ground.modern(data)
 	var was := _spec_reader(old)
@@ -1120,6 +1132,8 @@ func _process(_delta: float) -> void:
 	_skin_stones()
 	if not scene_loading and not (_tri_want.is_empty() and _tri_jobs.is_empty()):
 		_tris_ahead()
+	if not scene_loading and fx != null and fx.dm:
+		footing.learn()
 	if moving_rooms and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		moving_rooms = false
 		request_rebuild()
@@ -1370,6 +1384,7 @@ func _change_prop(id: int, o: Array, spec_at: Callable) -> void:
 	set_prop_soft(id, num.call(20, 0.0))
 	p.erase("sit")
 	_read_sit(p, o)
+	footing.forget(id)
 	_links_ok = false
 	var spec: Dictionary = spec_at.call(o, 5)
 	var far := o.size() > 18 and _flag(o[18])
@@ -2315,6 +2330,11 @@ func _end_load() -> void:
 		_load_label = null
 
 
+# What was asked for, now: the objects on changed floors belong to the same undo step.
+func build_now() -> void:
+	_queued_rebuild()
+
+
 func request_rebuild() -> void:
 	if not _rebuild_queued:
 		_rebuild_queued = true
@@ -2322,6 +2342,8 @@ func request_rebuild() -> void:
 
 
 func _queued_rebuild() -> void:
+	if not _rebuild_queued:
+		return
 	_rebuild_queued = false
 	rebuild_rooms()
 
@@ -3033,9 +3055,16 @@ func _settle_props(area = null, cells = null, sliced := false) -> void:
 	if cells != null:
 		var c := RoomBuild.CELL
 		var near := built.marked_box.grow(c)
+		settled_at = Time.get_ticks_usec()
 		for id in props:
 			var o: Dictionary = props[id]
-			if near.has_point(Vector2(o["x"], o["z"])) and o.get("t", false) and cells.has(Vector2i(floori(o["x"] / c), floori(o["z"] / c))) and o["node"] != null:
+			if o.has("seat") and near.has_point(Vector2(o["x"], o["z"])) and cells.has(Vector2i(floori(o["x"] / c), floori(o["z"] / c))):
+				if o.get("t", false):
+					o["y"] = terrain_y(Vector2(o["x"], o["z"]))
+				(o["node"] as Node3D).position.y = float(o["y"]) + float(o.get("h", 0.0))
+				_follow(id)
+				footing.floor_built(id)
+			elif near.has_point(Vector2(o["x"], o["z"])) and o.get("t", false) and cells.has(Vector2i(floori(o["x"] / c), floori(o["z"] / c))) and o["node"] != null:
 				var y := terrain_y(Vector2(o["x"], o["z"]))
 				if y != float(o["y"]):
 					o["y"] = y
@@ -4020,6 +4049,8 @@ func add_prop(kind: String, x: float, z: float, rot: float, size: float, spec :=
 	if Props.is_stone(kind):
 		_stones[id] = o
 	_build_prop(o)
+	if not scene_loading:
+		footing.forget(id)
 	if fx != null and not light_of(kind).is_empty():
 		fx.moved = true
 	return id

@@ -28,6 +28,7 @@ func _ready() -> void:
 	v = dm.view
 	await _surface()
 	await _objects()
+	await _changes()
 	await _hills()
 	await _scatter()
 	await _old_scene()
@@ -268,6 +269,55 @@ func _same(what: String, a: Dictionary, b: Dictionary) -> void:
 func _is_quiet(what: String, ok: bool) -> void:
 	if not ok:
 		_is(what, false)
+
+
+# The floor under them is changed, or they are copied with what hangs on them.
+func _changes() -> void:
+	var plain := HALL.duplicate(true)
+	plain["rooms"][0]["b"] = [0.0, 1.5]
+	plain["props"] = [["chest", 5.0, 5.0, 0.0, 0.4, -1, 0, 8]]  # an older one, on the bare level
+	await _open(JSON.parse_string(JSON.stringify(plain)))
+	var chest: Dictionary = await _place("chest", MID, 0.4)
+	_is("on a smooth floor it lies flat", chest["h"] == 0.03 and chest["rx"] == 0.0)
+	await _wait(20)
+	var before: Dictionary = v.to_data()
+	dm._undo_forget()
+	dm.undo_mark("Roughness")
+	v.rooms[0]["b"] = [0.8, 1.5]
+	v.request_rebuild()
+	dm.undo_commit()
+	var id: int = chest["id"]
+	var on := func(i: int) -> float: return v.props[i].get("h", 0.0) - v.footing.top(v.shapes[0], Vector2(v.props[i]["x"], v.props[i]["z"]))
+	_is("the floor was made rough: it lies on the bumps (%.3f)" % on.call(id), absf(on.call(id)) < 0.04 and v.props[id]["h"] > 0.05)
+	_is("the older one does too", absf(on.call(v.props.keys()[0])) < 0.05)
+	await _wait(90)
+	_is("that is one step", dm.undo_stack.size() == 1)
+	await dm.undo_step(false)
+	await _wait(5)
+	_same("undone: as before", v.to_data(), before)
+	await dm.undo_step(true)
+	await _wait(5)
+	_is("redone: on the bumps again", absf(on.call(id)) < 0.04)
+	# Building something beside it moves nothing.
+	var had: Dictionary = v.to_data()
+	v.add_line(Vector2(-8, -2), Vector2(8, -2), 2.0, {}, [0.0, 1.0], "")
+	v.build_now()
+	_same("a wall is built beside them: nothing moves", v.to_data(), had)
+	# A copy with what is attached.
+	var kid: int = v.add_prop("barrel", v.props[id]["x"], v.props[id]["z"], 0.0, 0.2)
+	v.set_prop_h(kid, v.props[id]["h"] + 0.3)
+	v.attach_prop(kid, id)
+	dm._set_tool("select")
+	dm.builder._add_sel({"t": "prop", "i": id})
+	var was: float = v.props[kid]["h"] - v.props[id]["h"]
+	var ids: Array = v.props.keys()
+	dm.builder.duplicate_selection(Vector2(2.3, 3.1))
+	var new: Array = v.props.keys().filter(func(k): return not k in ids)
+	_is("both are copied", new.size() == 2)
+	if new.size() == 2:
+		var top: int = new.filter(func(k): return v.props[k]["kind"] == "barrel")[0]
+		var low: int = new.filter(func(k): return v.props[k]["kind"] != "barrel")[0]
+		_is("the copy stands on the bumps, what is on it comes along", absf(on.call(low)) < 0.05 and absf(v.props[top]["h"] - v.props[low]["h"] - was) < 0.06)
 
 
 func _hills() -> void:

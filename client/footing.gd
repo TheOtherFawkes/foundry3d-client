@@ -116,13 +116,18 @@ func under(p: Vector2, y: float) -> float:
 	return y + up
 
 
+var glide_on := ""            # what glide() found there: from one to the other its answer jumps
+
+
 # The same for a camera, without the bumps: the middle of a rough floor's, the average of
 # the ground around it on hills.
 func glide(p: Vector2, y: float) -> float:
 	var g: float = view.ground_at(p, y)
+	glide_on = "stairs" if view.on_ramp else "air"
 	if view.on_ramp or y - g > 0.02:
 		return 0.0
 	var on = view.on_floor
+	glide_on = "floor %s" % on["id"] if on != null and on.has("room") and on.has("id") else "floor" if on != null else "ground"
 	if on != null:
 		return (view.FLOOR_THICK / 2.0 + float(view.rooms[on["room"]]["b"][0]) * 0.15) if on.has("room") else 0.0
 	var sum := 0.0
@@ -255,11 +260,12 @@ func leans(kind: String, size: Vector3, sit: int, on) -> bool:
 	return maxf(size.x, maxf(size.y, size.z)) <= small
 
 
-# Whether p, where the mouse ray met something, is the floor or ground of a level.
-func is_ground(p: Vector3, y: float) -> bool:
+# Whether what a ray met (scene_view.gd surface_hit) is the floor or ground of a level.
+func is_ground(hit: Dictionary, y: float) -> bool:
+	var p: Vector3 = hit["position"]
 	var at := Vector2(p.x, p.z)
 	var on = what(at, y, y < 0.01)
-	return not on is bool and absf(top(on, at) - p.y) < 0.06
+	return not on is bool and absf(top(on, at) - p.y) < 0.06 and view.prop_of_node(hit.get("node")) < 0
 
 
 # The setting makes a difference for it.
@@ -288,6 +294,12 @@ func rests(id: int) -> bool:
 	var o: Dictionary = view.props[id]
 	if int(o.get("p", 0)) != 0 or not stands(o["kind"], str(o.get("m", ""))):
 		return false
+	if not _is_known(o):
+		_know(o, _find_out(o))
+	return o["seat"][4]
+
+
+func _find_out(o: Dictionary) -> bool:
 	var h := float(o.get("h", 0.0))
 	var up := Basis.from_euler(Vector3(float(o.get("rx", 0.0)), 0.0, float(o.get("rz", 0.0)))).y
 	if h == 0.0 and up.y > 0.99999:
@@ -297,6 +309,54 @@ func rests(id: int) -> bool:
 		return false
 	var near := 0.08 if s["uneven"] else 0.021
 	return absf(h - float(s["h"])) < near and up.angle_to(Basis.from_euler(Vector3(s["rx"], 0.0, s["rz"])).y) < near * 2.0
+
+
+# What is known of an object on the GM's screen, "seat": [h, rx, rz, the ground under its middle
+# over its level, whether it stands on it]. So one can tell when the floor under it was changed.
+func _know(o: Dictionary, stood: bool) -> void:
+	o["seat"] = [o.get("h", 0.0), o.get("rx", 0.0), o.get("rz", 0.0), _ground_of(o), stood]
+
+
+func _is_known(o: Dictionary) -> bool:
+	var k = o.get("seat")
+	return k != null and k[0] == o.get("h", 0.0) and k[1] == o.get("rx", 0.0) and k[2] == o.get("rz", 0.0)
+
+
+func _ground_of(o: Dictionary) -> float:
+	var on = what(Vector2(o["x"], o["z"]), o["y"], o.get("t", false))
+	return 0.0 if on is bool else top(on, Vector2(o["x"], o["z"])) - float(o["y"])
+
+
+var _unknown: Array = []
+
+
+# Every frame on the GM's screen: finds out about new ones, a little at a time.
+func learn() -> void:
+	var began := Time.get_ticks_usec()
+	while not _unknown.is_empty() and Time.get_ticks_usec() - began < 1500:
+		rests(_unknown.pop_back())
+
+
+func forget(id: int) -> void:
+	if view.fx != null and view.fx.dm:
+		view.props[id].erase("seat")
+		_unknown.append(id)
+
+
+# The floors near it were built anew: it stands on them as they are now. (Not one whose floor
+# is what it was.)
+func floor_built(id: int) -> void:
+	var o: Dictionary = view.props[id]
+	if view.scene_loading or not o.has("seat"):
+		return
+	var own: bool = not o.has("world")
+	if own and (view.applying or view.fx == null or not view.fx.dm):
+		forget(id)  # the scene data says how it stands
+	elif o["seat"][4] and _is_known(o) and absf(_ground_of(o) - float(o["seat"][3])) > 0.005:
+		if own:
+			put_in_time(id, view.settled_at)
+		else:
+			put(id)
 
 
 # Puts it on the ground where it is now.
@@ -309,6 +369,7 @@ func put(id: int) -> void:
 		view.set_prop_tilt(id, s["rx"], s["rz"])
 	if o.get("h", 0.0) != s["h"]:
 		view.set_prop_h(id, s["h"])
+	_know(o, true)
 
 
 # While many objects are dragged: as many as there is time for, the others when it ends.

@@ -116,6 +116,7 @@ var my_body_key := ""          # what the two show now (rebuilt when it changes)
 var my_body_last := Vector3.ZERO
 var my_acts := 0               # Play as: one-off animations of the played character shown so far
 var cam_up := 0.0              # how much higher than our level the ground around us is seen (footing.gd glide)
+var cam_on := ""
 var cam_lag := 0.0             # a step up or a fall to the ground still to show: fades out, so the view glides
 var enemy_looks := {}          # NPC / enemy id -> {lk, look}: own looks the GM gave them (bot "enemy-looks")
 var arts := {}                 # user id or creature id -> its avatar picture in Foundry (for flat characters)
@@ -580,7 +581,11 @@ func _on_setting_changed(key: String) -> void:
 func _glide(up: float, delta: float) -> void:
 	var was := cam_up
 	cam_up = view.footing.glide(Vector2(token.position.x, token.position.z), token.position.y)
-	up += cam_up - was
+	if view.footing.glide_on != cam_on:
+		cam_on = view.footing.glide_on  # onto another floor: no slope, so all of the difference
+		cam_lag -= cam_up - was
+	else:
+		up += cam_up - was
 	if absf(up) > MOVE_SPEED * delta * 1.5 + 0.01 and absf(up) < 1.0:
 		cam_lag -= up
 
@@ -1929,7 +1934,7 @@ func _play_other(o: Dictionary, delta: float) -> void:
 		else:
 			var forward := Vector3(0, 0, -1).rotated(Vector3.UP, node.rotation.y)
 			backwards = forward.dot(dir) < -0.3
-	node.stand_on(view.footing, delta)
+	node.stand_on(view.footing)
 	node.set_motion(ground_speed, backwards, delta)
 
 
@@ -2048,7 +2053,7 @@ func _update_my_body(delta: float) -> void:
 		my_shadow.set_dead(false, true)
 	cam_lag *= exp(-10.0 * delta)
 	_glide(0.0, delta)  # (we may stand still while the ground is made or changed)
-	my_shadow.stand_on(view.footing, delta)
+	my_shadow.stand_on(view.footing)
 	var moved := token.position - my_body_last
 	moved.y = 0.0
 	my_body_last = token.position
@@ -3402,7 +3407,7 @@ func _move_enemy(en: Dictionary, delta: float) -> void:
 		node.position.y = g if g >= keep_y else maxf(g, keep_y - FALL_SPEED * delta)
 	else:
 		node.position.y = _follow_ground(at, keep_y, delta)
-	node.stand_on(view.footing, delta)
+	node.stand_on(view.footing)
 	node.set_motion(speed, false, delta)
 
 

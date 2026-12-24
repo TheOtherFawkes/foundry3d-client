@@ -452,7 +452,8 @@ func _apply_prop(it: Dictionary, rotating: bool) -> void:
 	# What stands on the ground goes on doing so, unless it is lifted or tilted by hand.
 	if not _stood.has(n):
 		_stood[n] = view.footing.rests(id)
-	if _stood[n] and not lift and not dm.free_place and (not rotating or absf(g.basis.y.y - (_start[n] as Transform3D).basis.orthonormalized().y.y) < 0.0005):
+	var over := {} if rotating or o.get("t", false) else _surface_toward(g.origin, Vector3.UP)
+	if _stood[n] and (over.is_empty() or view.footing.is_ground(over, float(o["y"]))) and not lift and not dm.free_place and (not rotating or absf(g.basis.y.y - (_start[n] as Transform3D).basis.orthonormalized().y.y) < 0.0005):
 		var at := to_view * g
 		view.move_prop(id, at.origin.x, at.origin.z)
 		view.turn_prop(id, at.basis.get_euler().y)

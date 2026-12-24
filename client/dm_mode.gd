@@ -6828,7 +6828,7 @@ func _placement(screen: Vector2) -> Dictionary:
 	if ceil == null and n.dot(dir) > 0.0:
 		n = -n  # the side facing the camera
 	var p: Vector3 = hit["position"]
-	var ground := view.footing.is_ground(p, view.edit_level)  # (not some thing on it)
+	var ground := view.footing.is_ground(hit, view.edit_level)  # (not some thing on it)
 	if not Input.is_action_pressed("no_snap"):
 		var s := p.snapped(Vector3(0.25, 0.25, 0.25))
 		p = s - n * n.dot(s - p)  # the grid point, kept on the surface
@@ -7342,6 +7342,9 @@ func undo_mark(label := "Change scene") -> void:
 func undo_commit(keep_open := false) -> void:
 	if undo_pending == null:
 		return
+	if view._rebuild_queued and not view.props.is_empty():
+		view.build_now()
+	view.footing.finish()
 	var before: Dictionary = undo_pending
 	var cur := _snapshot()
 	if _same_state(cur, before):

@@ -258,7 +258,7 @@ func _lay_body(delta: float) -> void:
 		top = _headroom(here)
 		var b := Vector3(0, 0, 1).rotated(Vector3.UP, main.token.rotation.y)
 		back = Vector3.ZERO if main.view.blocks_line(here, here + b * (BACK + 0.3)) else b * BACK
-	body.stand_on(main.view.footing, delta)
+	body.stand_on(main.view.footing)
 	body.set_motion(0.0, false, delta)
 
 
