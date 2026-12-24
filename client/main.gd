@@ -268,6 +268,7 @@ var hud: Hud                   # the player's screen: health, hotkeys, messages 
 var look_mode := true          # mouse-look: the mouse turns the view (Tab frees it for the UI)
 var look_pitch := 0.0          # looking up (+) or down (-); the camera's own, not synced
 var pointer                        # pings and measuring (pointer.gd)
+var reach_ring: MeshInstance3D  # on the ground: how far our weapon reaches (Settings > Interface)
 var reach_left := 0.0          # seconds until both are worked out again
 var roll_label                 # rolls and answers, a line in the messages (hud.gd Line)
 
@@ -719,6 +720,8 @@ func _build_ui() -> void:
 	player_keys.add_theme_font_size_override("font_size", 12)
 	InputActions.on_changed(func(): player_keys.text = InputActions.help_text("player"))
 	hud.add_piece("keys", _panel_of(box), true)
+	reach_ring = Reach.make_ground_ring()
+	add_child(reach_ring)
 
 	# Big messages from triggers (SAY), top centre.
 	say_label = Label.new()
@@ -2156,6 +2159,7 @@ func _process(delta: float) -> void:
 		camera.near = lens.x
 		camera.far = lens.y
 	_update_my_body(delta)
+	reach_ring.visible = false  # until we know that it shows
 	if not joined or not _playing():
 		return  # the DM layer moves its own camera
 
@@ -2183,6 +2187,7 @@ func _process(delta: float) -> void:
 		# Writing a macro: W, A, S, D are letters. Nothing to record meanwhile.
 		sample_timer = 0.0
 		send_timer = 0.0
+		_lay_reach_ring(_held_weapon())
 		return
 
 	# Own character moves instantly on screen: the mouse (or the left/right
@@ -4284,10 +4289,16 @@ func _in_the_dark(key: String) -> bool:
 	return token.position.distance_to(them) > float(view.fx.vision["pierce"]) and view.fx.dark_between(token.position, them)
 
 
-# The distance to whoever the mouse (or the crosshair) is on, else to our target, and
-# whether our weapon reaches.
+func _lay_reach_ring(w: Dictionary) -> void:
+	Reach.lay_ground_ring(reach_ring, token.position, Reach.ring_of(w.get("range")) if bool(settings.value("reach_ring")) else 0.0,
+			float(settings.value("reach_ring_width")) / 100.0 / Pointer.Models.SQUARE, settings.value("reach_ring_color"))
+
+
+# The reach of our weapon on the ground, the distance to whoever the mouse (or the
+# crosshair) is on, else to our target, and whether our weapon reaches.
 func _update_reach(delta: float) -> void:
 	var w := _held_weapon()
+	_lay_reach_ring(w)
 	reach_left -= delta
 	if reach_left > 0.0:
 		return
