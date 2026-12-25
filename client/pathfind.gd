@@ -385,13 +385,21 @@ func _sources(list: Array) -> Array:
 		var at := SceneView.solid_middle(o, solid)
 		var oy := float(o["y"])
 		var pk := _key(at, oy)
-		var cave := _caves.sheet_at(at, oy + float(o.get("h", 0.0)))
-		if cave >= 0:
-			pk = SHEETS + cave
+		var foot := oy + float(o.get("h", 0.0))
+		var cave := _caves.sheet_at(at, foot)
 		var side := Vector2(cos(float(o["rot"])), -sin(float(o["rot"]))) * float(solid[0]) * float(o["size"])
+		var on := {}  # the parts of a cave's floor it stands on: it may stand where two meet
+		if cave >= 0:
+			on[int(SHEETS) + cave] = true
+			var deep := side.orthogonal().normalized() * (float(solid[1]) * float(o["size"]) + BODY)
+			var wide := side + side.normalized() * BODY
+			for q in [at + wide, at - wide, at + deep, at - deep, at + wide + deep, at + wide - deep, at - wide + deep, at - wide - deep]:
+				var part := _caves.sheet_at(q, foot)
+				if part >= 0:
+					on[int(SHEETS) + part] = true
 		var box := _box(at - side, at + side, float(solid[1]) * float(o["size"]), 0.0)
 		for j in list.size():
-			if list[j] == pk or cave < 0 and absf(oy - float(list[j])) <= 1.2 and (flat or not view._on_terrain(oy)):
+			if on.has(int(list[j])) or cave < 0 and list[j] == pk or cave < 0 and absf(oy - float(list[j])) <= 1.2 and (flat or not view._on_terrain(oy)):
 				out[j][1].append(box)
 	# Stairs and ramps to another level: only their links lead over them.
 	for r in view.ramps:
@@ -466,10 +474,45 @@ func _open_land() -> PackedVector2Array:
 	return PackedVector2Array([a, Vector2(b.x, a.y), b, Vector2(a.x, b.y)])
 
 
+const HASH := 4.0
+
+# What stops walking, by the squares it stands in: Vector2i -> [[middle, half its size, turn, foot], ...].
+func _solids() -> Dictionary:
+	var out := {}
+	for o in view.props.values():
+		var solid: Array = view.solid_of(o)
+		if solid.is_empty():
+			continue
+		var at := SceneView.solid_middle(o, solid)
+		var half := Vector2(solid[0], solid[1]) * float(o["size"])
+		var far := Vector2.ONE * (half.length() + BODY)
+		var low := Vector2i(((at - far) / HASH).floor())
+		var high := Vector2i(((at + far) / HASH).floor())
+		for x in range(low.x, high.x + 1):
+			for z in range(low.y, high.y + 1):
+				out.get_or_add(Vector2i(x, z), []).append([at, half, float(o["rot"]), float(o["y"]) + float(o.get("h", 0.0))])
+	return out
+
+
+# Whether one of them is in a body's way straight from a to b.
+func _stands_in(solids: Dictionary, a: Vector3, b: Vector3) -> bool:
+	var n := maxi(1, ceili(a.distance_to(b) / 0.1))
+	for i in n + 1:
+		var p := a.lerp(b, float(i) / n)
+		var q := Vector2(p.x, p.z)
+		for s in solids.get(Vector2i((q / HASH).floor()), []):
+			if absf(s[3] - p.y) < 1.2 and ((q - s[0]).rotated(s[2]).abs() - s[1]).max(Vector2.ZERO).length() < BODY + 0.05:
+				return true
+	return false
+
+
 # What joins the parts: [{pts: [Vector3, ...], ka, kb: levels of both ends, door: key or ""}].
 func _find_links() -> Array:
 	var out: Array = []
+	var solids := _solids() if not view.rock.is_empty() else {}
 	for l in _caves.links + _caves.mouths(_way_over) if not view.rock.is_empty() else []:
+		if _stands_in(solids, l[0], l[2]):
+			continue
 		var ka: float = SHEETS + l[1]
 		var kb: float = SHEETS + l[3] if l[3] >= 0 else _level_at(l[2])
 		if ka != kb:
