@@ -24,7 +24,8 @@ const STAIR_W := 0.85            # squares
 const LANDING := 0.8             # squares kept free before and behind a flight of stairs
 const WALL_IN := 0.1             # squares from a wall's line to where things can stand
 
-# Settings of village houses: key: [default, min, max, step] (dungeon_gen.gd PARAMS).
+# Settings of village houses: key: [default, min, max, step] (dungeon_gen.gd PARAMS). Only shares end
+# at their maximum; numbers and lengths may be larger.
 const PARAMS := {
 	"floors_min": [1, 1, 6, 1],       # storeys
 	"floors_max": [3, 1, 6, 1],
@@ -191,6 +192,10 @@ class Site:
 	func y(storey: int) -> float:
 		return snappedf(base + storey * h, 0.05)
 
+	# Whether a clutter list may stand at v, going by the texture there.
+	func fits(list: String, v: Vector2, storey: int) -> bool:
+		return not AR.has_grounds(list) or AR.fits(list, load("res://dungeon_gen.gd")._look_under(scene, pt(v), y(storey)))
+
 	# An object at v (squares). up = squares above that storey's floor.
 	func prop(kind: String, v: Vector2, storey: int, yaw := 0.0, up := 0.0, size := 1.0, block := -1, group := 0) -> void:
 		var q := pt(v)
@@ -242,6 +247,7 @@ static func build(scene: Dictionary, o: Dictionary, p: Dictionary, at: Vector2, 
 		var r := _main(p, k)
 		var y := s.y(k)
 		var st: String = styles[k]
+		var first: int = scene["rooms"].size()
 		var parts: Array = [[r, k == n - 1]]
 		if wing and k == 0:
 			parts.append([_wing(p), true])
@@ -275,6 +281,7 @@ static func build(scene: Dictionary, o: Dictionary, p: Dictionary, at: Vector2, 
 			keep.append(box)
 			holes.append(box)
 			stops.append(a - Vector2(0, way) * LANDING * 0.6)
+		gen._patch_floor(scene, o, first, y)
 		stops.append(r.get_center())  # the middle of a storey can always be walked to
 		# Doors and the walls inside.
 		var doors: Array = []
@@ -462,6 +469,15 @@ static func _furnish(s: Site, room: Rect2, k: int, list: Array, keep: Array, doo
 	if list.is_empty() or clutter <= 0.0:
 		return
 	var inside := room.grow(-WALL_IN)
+	# Lists that ask for a ground ("Ground" in the Clutter window) and find it nowhere in here.
+	if list.any(func(e): return AR.has_grounds(str(e[0]))):
+		var spots: Array = []
+		for x in 5:
+			for z in 5:
+				spots.append(inside.position + inside.size * Vector2(x, z) / 4.0)
+		list = list.filter(func(e): return spots.any(func(q): return s.fits(str(e[0]), q, k)))
+		if list.is_empty():
+			return
 	var taken: Array = keep.duplicate()
 	for q in stops:
 		taken.append(Rect2(q - Vector2.ONE * 0.4, Vector2.ONE * 0.8))
@@ -483,7 +499,7 @@ static func _furnish(s: Site, room: Rect2, k: int, list: Array, keep: Array, doo
 		var half: Vector2 = load("res://dungeon_gen.gd")._half(kind)
 		if entry == "rug":
 			var c := inside.get_center() + Vector2(rng.randf_range(-0.3, 0.3), rng.randf_range(-0.3, 0.3))
-			if inside.encloses(Rect2(c - half, half * 2.0)) and not keep.any(func(q): return q.intersects(Rect2(c - half, half * 2.0))):
+			if inside.encloses(Rect2(c - half, half * 2.0)) and s.fits(entry, c, k) and not keep.any(func(q): return q.intersects(Rect2(c - half, half * 2.0))):
 				s.prop(kind, c, k, 0.0)
 			continue
 		if entry == "table" and _table(s, inside, k, kind, half, taken, doors, rng):
@@ -502,7 +518,7 @@ static func _furnish(s: Site, room: Rect2, k: int, list: Array, keep: Array, doo
 			var c := wall + along * t + into * half.y
 			var ext := along * half.x + Vector2(absf(into.x), absf(into.y)) * half.y
 			var box := Rect2(c - ext, ext * 2.0)
-			if not _free(box, taken, doors):
+			if not _free(box, taken, doors) or not s.fits(entry, c, k):
 				continue
 			taken.append(box)
 			s.prop(kind, c, k, atan2(into.x, into.y))
@@ -523,11 +539,11 @@ static func _table(s: Site, inside: Rect2, k: int, kind: String, half: Vector2, 
 			continue
 		var c := room.position + room.size * Vector2(rng.randf(), rng.randf())
 		var box := Rect2(c - e, e * 2.0)
-		if not _free(box.grow(0.3), taken, doors):
+		if not _free(box.grow(0.3), taken, doors) or not s.fits("table", c, k):
 			continue
 		taken.append(box.grow(0.3))
 		s.prop(kind, c, k, yaw)
-		var seat := AR.pick([["chair", 1.0], ["stool", 1.0]], rng)
+		var seat := AR.pick([["chair", 1.0], ["stool", 1.0]].filter(func(e): return s.fits(e[0], c, k)), rng)
 		if seat != "":
 			for i in rng.randi_range(1, 4):
 				var x: float = [-0.5, 0.5, 0.5, -0.5][i] * half.x

@@ -2,7 +2,7 @@ extends "res://tests/ground_check.gd"
 # Checks that generated maps can be walked: from the spawn point to both sides of every
 # door, to every room and up and down all stairs, for creatures (pathfind.gd) and for a
 # player's body along the same way:
-#   godot --headless --path client res://tests/ways_check.tscn -- [--seeds=N] [--kind=rooms|town|cave|building] [--bare] [--layout=N]
+#   godot --headless --path client res://tests/ways_check.tscn -- [--seeds=N] [--kind=rooms|town|cave|building|land] [--bare] [--layout=N]
 
 const Gen := preload("res://dungeon_gen.gd")
 const Pathfind := preload("res://pathfind.gd")
@@ -54,6 +54,11 @@ func _ready() -> void:
 				o["hall_w"] = [base["hall_w"], 1.0, 3.0][i / 2 % 3]
 				o["size"] = [base["size"], 3.0, 10.0][i / 4 % 3]
 				o["round"] = [0.0, 0.4, 0.0, 1.0][i % 4]
+			elif kind == "land":
+				o["levels"] = 1
+				o["size"] = o["land"]
+				o["clutter"] = [0.5, 1.0][i % 2]
+				o["forest"] = [base["forest"], 1.0, 0.2][i % 3]
 			else:
 				o["clutter"] = [0.5, 1.0][i % 2]
 				o["hills"] = [0.0, 0.5, 2.0][i % 3]
@@ -70,7 +75,8 @@ func _ready() -> void:
 # What can't be reached in the map these settings make.
 func _map_wrong(o: Dictionary) -> Array:
 	var v = dm.view
-	var data: Dictionary = Gen.generate(o)["scene"]
+	var made := Gen.generate(o)
+	var data: Dictionary = made["scene"]
 	await v.load_data(data)
 	await _wait(2)
 	maps += 1
@@ -100,11 +106,23 @@ func _map_wrong(o: Dictionary) -> Array:
 			aims.append(["room %s level %s" % [mid, r["y"]], Vector3(mid.x, r["y"], mid.y)])
 	for r in data["ramps"]:
 		aims.append(["top of stairs", Vector3(r["b"][0], r["y1"], r["b"][1]) + Vector3(r["b"][0] - r["a"][0], 0, r["b"][1] - r["a"][1]).normalized() * 0.6])
+	if made.has("land"):  # all along the paths, the clearings, and out over the edge
+		for t: PackedVector2Array in made["land"].trails:
+			for i in range(0, t.size(), 12):
+				aims.append(["path at %s" % t[i].snapped(Vector2.ONE * 0.1), Vector3(t[i].x, v.ground_at(t[i], 50.0), t[i].y)])
+		for c in made["land"].clear:
+			aims.append(["clearing %s" % c[0], Vector3(c[0].x, v.ground_at(c[0], 50.0), c[0].y)])
+		var far: float = made["land"].box.size.x / 2.0 + made["land"].rim + 5.0
+		for q in [Vector2(far, 0), Vector2(-far, 0), Vector2(0, far), Vector2(0, -far)]:
+			aims.append(["outside at %s" % q, Vector3(q.x, 0, q.y)])
 	for a in aims:
 		goals += 1
 		var way: Dictionary = pf.find(start, a[1])
+		if made.has("land") and not way["reached"] and not way["points"].is_empty() and way["points"][-1].distance_to(a[1]) < 0.6:
+			way["reached"] = true  # (a rock or trunk beside the spot)
+			a[1] = way["points"][-1]
 		if not way["reached"]:
-			out.append("%s: no way for a creature" % a[0])
+			out.append("%s: no way for a creature, it ends at %s" % [a[0], [start] if way["points"].is_empty() else way["points"].slice(-1)])
 			continue
 		var end: Vector3 = way["points"][-1] if not way["points"].is_empty() else start
 		if a[0].begins_with("door") and Vector2(end.x - a[1].x, end.z - a[1].z).length() > 0.35 \
@@ -112,8 +130,10 @@ func _map_wrong(o: Dictionary) -> Array:
 			out.append("%s: something stands in it" % a[0])
 			continue
 		way = pf2.find(start, a[1])
+		if made.has("land") and not way["reached"] and not way["points"].is_empty() and way["points"][-1].distance_to(a[1]) < 0.6:
+			way["reached"] = true
 		if not way["reached"]:
-			out.append("%s: no way for a player" % a[0])
+			out.append("%s: no way for a player, it ends at %s" % [a[0], [start] if way["points"].is_empty() else way["points"].slice(-1)])
 			continue
 		var stuck = _on_foot(v, start, way["points"])
 		if stuck != null:

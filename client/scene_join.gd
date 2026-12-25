@@ -27,7 +27,7 @@ const SAME := 0.01
 # land (box of the ground that comes along), ground: is there ground worth bringing}.
 static func piece(from: String, scene: Dictionary, logic: Dictionary, creatures: Array) -> Dictionary:
 	var s := Ground.modern(scene).duplicate(true)
-	for k in ["rooms", "lines", "props", "lights", "sounds", "ramps", "effects", "doors", "windows", "pieces", "grounds", "soft", "roofs", "stickers", "textures", "propLights"]:
+	for k in ["rooms", "lines", "props", "lights", "sounds", "ramps", "effects", "doors", "windows", "pieces", "grounds", "soft", "roofs", "stickers", "textures", "propLights", "water"]:
 		if not s.get(k) is Array:
 			s[k] = []
 	s["lines"].append_array(_walls_as_lines(s.get("walls", [])))
@@ -118,7 +118,7 @@ static func _walls_as_lines(walls: Array) -> Array:
 static func joined(open: Dictionary, p: Dictionary, at: Vector2, turn: float, y: float, ground: bool, between: bool, id: String, taken: Array) -> Dictionary:
 	var src: Dictionary = p["scene"]
 	var out: Dictionary = open["scene"].duplicate(true)
-	for k in ["grounds", "soft", "windows", "stickers", "propLights"]:
+	for k in ["grounds", "soft", "windows", "stickers", "propLights", "water"]:
 		if not out.has(k):
 			out[k] = []
 	var pivot: Vector2 = p["pivot"]
@@ -256,6 +256,12 @@ static func joined(open: Dictionary, p: Dictionary, at: Vector2, turn: float, y:
 			n["h"] = z["h"].map(func(h): return h.map(fine3))
 		n["y"] = up.call(z.get("y"))
 		out["soft"].append(n)
+	for w in src["water"] if ground else []:
+		var n: Dictionary = w.duplicate(true)
+		n["p"] = w["p"].map(fine)
+		if w.has("h"):
+			n["h"] = w["h"].map(func(h): return h.map(fine))
+		out["water"].append(n)
 	var there := Terrain.new()
 	var hilly: bool = out.get("terrain") is Dictionary and there.load_dict(out["terrain"])
 	if ground and (p["hills"] != null or hilly):
@@ -333,7 +339,7 @@ static func joined(open: Dictionary, p: Dictionary, at: Vector2, turn: float, y:
 	out["propLights"].append_array(src["propLights"].filter(func(v): return not kinds.has(v[0])))
 	if not out.has("spawn") and src.get("spawn") is Array:
 		out["spawn"] = fine.call(src["spawn"]) + [up.call(src["spawn"][2] if src["spawn"].size() > 2 else 0.0)]
-	for k in ["grounds", "soft", "windows", "stickers", "propLights"]:
+	for k in ["grounds", "soft", "windows", "stickers", "propLights", "water"]:
 		if out[k].is_empty():
 			out.erase(k)
 

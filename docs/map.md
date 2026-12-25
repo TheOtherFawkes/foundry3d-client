@@ -132,6 +132,10 @@ there. "Target" notes below say where a job moves a part.
 - `client/asset_upload.gd`: sends files from this computer to Foundry, any number, one after the other.
 - `client/dm_generator.gd`: the Generator window. `client/group_list.gd`: the window of a
   group in it (several textures or wall styles, each with how often it comes up).
+- `client/land_gen.gd`: the Generator's landscapes (hills, valleys, lakes, rivers, woods, rocks,
+  paths, clearings). `client/water.gd` (`view.water`, GM and players): sheets of water; the Terrain
+  tool's Water fills hollows (`dm_ground.gd _water`). Checks: `tests/land_check.tscn`,
+  `tests/ways_check.tscn -- --kind=land`.
 - `client/bumpy.gd`: shapes from noise: cave walls, floors and ceilings, generated
   plants, stalagmites, stalactites and columns (`stone()`; placed by `_drip` in
   `dungeon_gen.gd`, their texture and sight in `scene_view.gd` "Stalagmites ...").

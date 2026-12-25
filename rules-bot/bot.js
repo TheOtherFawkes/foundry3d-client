@@ -1267,6 +1267,11 @@ function cleanLook(look) {
   };
   out.shape = small(look.shape, 20, false);
   out.face = small(look.face, 80, true);
+  // How what each hand holds sits in it (client/character_parts.gd HOLD).
+  for (const hand of ["right", "left"]) {
+    const h = small(look.hold?.[hand], 10, false);
+    if (Object.keys(h).length) (out.hold ??= {})[hand] = h;
+  }
   // An imported, auto-rigged model (client/custom_models.gd): file id = 16 hex digits.
   if (typeof look.model === "string" && /^[0-9a-f]{16}$/.test(look.model)) out.model = look.model;
   if (look.flat) out.flat = 1; // one flat picture (client/flat_figure.gd): pic, else its actor's avatar
@@ -1604,6 +1609,18 @@ function cleanScene(scene) {
     return [v];
   });
   if (stickers.length) out.stickers = stickers;
+  // Sheets of water in hollows of the terrain (client water.gd): outline p, holes h, height of the surface y, tint c.
+  const water = (Array.isArray(scene.water) ? scene.water : [])
+    .filter((v) => v && typeof v === "object" && Array.isArray(v.p) && num(v.y))
+    .map((v) => {
+      const w = { p: ring(v.p), y: r2(v.y) };
+      const holes = (Array.isArray(v.h) ? v.h : []).map(ring).filter((h) => h.length >= 3);
+      if (holes.length) w.h = holes;
+      if (typeof v.c === "string" && /^[0-9a-f]{6}$/i.test(v.c)) w.c = v.c.toLowerCase();
+      return w;
+    })
+    .filter((v) => v.p.length >= 3);
+  if (water.length) out.water = water;
   // Fog (client scene_fog.gd DEFAULTS); missing = the scene never had any. lo / hi = storeys, missing = all.
   const fg = scene.fog;
   if (fg && typeof fg === "object" && Object.keys(fg).length) {
