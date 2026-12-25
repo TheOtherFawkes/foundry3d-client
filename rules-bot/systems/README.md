@@ -350,7 +350,8 @@ The dead stay where they fell, and players take what they carry. **loot** (optio
 `items` are ids of the actor's items: leave out what isn't a thing, such as a class or a spell. `stack` (true):
 it is added to the same item the taker has. `changes` are made to the item before it goes over, such as
 `{ "system.equipped": false }`. `money` is a number on the actor (`path`) that goes to the same place on the
-taker; a taker without that place can't take it. Players can trade the same things. Without this rule: every item with a quantity, a weight or a price.
+taker. List it at 0 too, and for creatures as well: where a type of actor has no such number, the game keeps
+the money in a flag of its own (`core.js`, `moneyAt`). Players can trade the same things. Without this rule: every item with a quantity, a weight or a price.
 
 ### Fights, treasure and shops
 

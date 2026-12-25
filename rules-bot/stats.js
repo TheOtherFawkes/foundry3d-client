@@ -70,6 +70,11 @@ async function stats({ who, all, item: wanted, change, METRES = 1.5 }) {
       out.push(e);
     };
     for (const f of rules.fields?.({ doc }) || []) add({ p: f.path, l: f.label, g: f.group, k: f.kind, c: f.choices, h: f.hint, quick: f.quick });
+    // Money of somebody whose type has no place for it (core.js moneyAt).
+    if (doc.documentName === "Actor") for (const m of foundry3dCore.loot(doc).money) {
+      const p = foundry3dCore.moneyAt(doc, m.path);
+      if (p !== m.path) add({ p, l: m.label, k: "number", h: "What it carries: it can be traded, and taken from its body." });
+    }
     // What they have in a turn of a fight (turns.js), as text: "12", "+3", "x2".
     const T = globalThis.foundry3dTurns;
     if (T) {

@@ -318,6 +318,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       bh: typeof f.behave === "string" ? f.behave : "", // what it does by itself (behave.js)
       ...((o) => (o.length ? { ow: o } : {}))(players.filter((u) => t.actor?.ownership?.[u.id] === 3).map((u) => u.id)), // whose it is
       ...(typeof f.shop === "string" && f.shop.includes('"open":true') ? { sh: 1 } : {}), // sells what it carries (fill.js)
+      ...(Number(t.disposition) >= 0 && !f.body && !f.ride ? { tr: 1 } : {}), // neutral or friendly: players can ask it to trade
       ...(f.ownTurn ? { ot: 1 } : {}), // has its own place in a fight, also with a rider or as a follower
       ...(f.easy ? { eg: 1 } : {}), // difficult ground (ground.js) is nothing to it
       ride: f.ride || null, // its seats, and who is on them (riders.js)
@@ -1566,7 +1567,10 @@ async function actorSnapshot({ actorId }) {
   const actor = game.actors.get(actorId);
   if (!actor) throw new Error("Character not found in Foundry.");
   const data = actor.toObject();
-  return { system: data.system, items: data.items };
+  // Money kept in a flag (core.js moneyAt) stands where a character has it, so whatever works on this finds it there.
+  const purse = foundry3dCore.loot(actor).money.map((m) => m.path).filter((p) => foundry3dCore.moneyAt(actor, p) !== p);
+  for (const p of purse) foundry.utils.setProperty(data, p, foundry3dCore.moneyOf(actor, p));
+  return { system: data.system, items: data.items, purse };
 }
 
 async function actorRestore({ actorId, snap }) {
@@ -1582,7 +1586,13 @@ async function actorRestore({ actorId, snap }) {
     .filter((i) => !missing.includes(i))
     .map((i) => ({ _id: i._id, name: i.name, system: i.system }));
   if (present.length) await actor.updateEmbeddedDocuments("Item", present);
-  await actor.update({ system: snap.system });
+  const back = { system: foundry.utils.deepClone(snap.system) };
+  for (const p of snap.purse || []) {
+    const keys = p.split("."), last = keys.pop(), o = keys.reduce((x, k) => x?.[k], back);
+    back[foundry3dCore.moneyAt(actor, p)] = Number(o?.[last]) || 0;
+    if (o) delete o[last];
+  }
+  await actor.update(back);
   const hp = foundry3dCore.hp(actor);
   return { hp: hp.value, maxHp: hp.max };
 }

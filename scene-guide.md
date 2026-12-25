@@ -172,7 +172,7 @@ In the Generator pick the preset "Carved cave", or Kind: Cave with Caves: Carved
 
 ## Trading
 
-- **E** in front of another player's character asks that player to trade. When they say yes, the window opens on both screens: tick what you give, or set how much of it. Giving something away is a trade in which the other one gives nothing.
+- **E** in front of another player's character asks that player to trade. When they say yes, the window opens on both screens: tick what you give, or set how much of it. Giving something away is a trade in which the other one gives nothing. It also works with neutral and friendly creatures: the GM answers for them (or whoever plays them).
 - Everything changes hands at once, when both have pressed **Agree**. Any change takes both agreements back. If somebody leaves before that, everybody keeps what they have.
 - What can be traded is what can be taken from a body. A character of your own that you aren't playing needs nobody's yes.
 - In a fight, only on the turn of one of the two. Reset turn takes the trade back; if the other one has used the things up already, the trade stays.

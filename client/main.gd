@@ -4209,21 +4209,26 @@ func _shop_near() -> String:
 	return best
 
 
-# The player's character within reach that we look at, played or not, to trade with, as a target key, or "".
+# Who within reach that we look at trades with us, as a target key, or "": a player's character, played or not,
+# or a creature that is neutral or friendly (somebody has to answer for it: whoever plays it, or the GM).
 func _trade_near() -> String:
 	if death.active():
 		return ""
+	var folk := {}
+	for id in others:
+		if str(others[id].get("down", "")) == "" and not (possessing and id == possess_owner):
+			folk["p:" + str(id)] = others[id]["node"]
+	for id in enemies:
+		if not enemies[id]["dead"] and int(enemies[id]["entry"].get("tr", 0)) == 1 and not (possessing and id == possess_id):
+			folk["e:" + str(id)] = enemies[id]["node"]
 	var best := ""
 	var best_off := BODY_AIM
-	for id in others:
-		var o: Dictionary = others[id]
-		if str(o.get("down", "")) != "" or (possessing and id == possess_owner):
-			continue
-		var to: Vector3 = (o["node"] as Node3D).position - token.position
+	for key in folk:
+		var to: Vector3 = (folk[key] as Node3D).position - token.position
 		var off := absf(angle_difference(token.rotation.y, atan2(-to.x, -to.z)))
 		if Vector2(to.x, to.z).length() > BODY_REACH or absf(to.y) > 1.0 or off > best_off or view.blocks_line(token.position, token.position + to):
 			continue
-		best = "p:" + str(id)
+		best = key
 		best_off = off
 	return best
 

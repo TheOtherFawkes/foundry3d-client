@@ -693,6 +693,13 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Random places are clear of walls outdoors too (`free_cells`).
 - Check: `godot --headless --path client res://tests/stand_check.tscn` (`-- --file=<scene.json>` for a scene of one's own).
 
+### NPCs own money and trade when asked (owner reports, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** "Why can't an NPC be given or own silver?"; "Players cannot initiate trades with NPCs."
+- Money: Mörk Borg's `creature` has no silver, and Foundry drops numbers a type doesn't know. Whoever has no such place keeps it in the flag `foundry3d.purse` (`core.js` `moneyAt`, `moneyOf`, `loot`). Read and write money only through these; `path` ("system.silver") stays its name in messages. The GM sees and changes it in Stats and items; Fill the scene gives it to the creature instead of laying it at its feet.
+- Trade: E at a neutral or friendly creature (`tr` in positions); the GM answers for it, as for characters nobody plays; its owner needs no asking. Enemies aren't offered; Selection > Attitude changes that.
+- Check: `node tools/check_trade.js`.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):
@@ -960,7 +967,7 @@ Build order (set 2026-12-12; one step per build):
 - Reset turn: the same trade the other way round (`trades.back`); if that can't be done any more, the trade stays and the snapshot of the turn is changed to match (`keepIn`). After a trade an import can't be undone.
 - In a fight: on the turn of one of the two.
 - Messages: `trade-ask {who}` -> `prompt`, `trade-asked {text}`; bot `trade {id, v, seq, ok, with, mine, theirs, note}`, `trade-closed {text}`; client `trade-offer {id, seq, items: {id: n}, money: {path: n}}`, `trade-agree {id, v, on}`, `trade-close`.
-- A GM playing a creature can ask players to trade; players can't ask a creature, as their game doesn't know that somebody plays it.
+- Players can ask neutral and friendly creatures too: see "NPCs own money and trade when asked".
 - Reset turn: a trade that can't go back stays, and what it gave away of things looted that turn stays away from the body and the floor too (`trade.js stayGone`).
 - Check: `node tools/check_trade.js`. Not tested on a real Foundry. `node tools/check_together.js` checks trading with looting, a fight with chat, the clock with soft edges, and late joiners with music.
 

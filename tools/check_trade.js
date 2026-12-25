@@ -336,6 +336,40 @@ Actor.prototype.update = async function (c) { await write(); return plainUpdate.
   await until(() => open(gm), "open");
   const ann3 = await enter("p2", bot);
   await until(async () => (await ann3.see("m.joined")) && !(await open(gm)) && !(await open(mike2)), "its player comes back: that trade ends", 30);
+  // ---------- With an NPC: the GM answers, and it can own silver although its kind has no place for it ----------
+  const monk = await Actor.create({ name: "Monk", type: "creature", system: { hp: { value: 4, max: 4 } }, items: [{ name: "Candle", type: "misc", system: { quantity: 3 } }] });
+  const [nun] = await game.scenes.get("sync").createEmbeddedDocuments("Token", [{ name: "Monk", actorId: monk.id, width: 1, x: 6250, y: 4950, elevation: 0, disposition: -1, displayName: 20,
+    flags: { foundry3d: { enemy: true, type: "actor:" + monk.id, model: "skeleton-minion", scene: "hall", rot: 0 } } }]);
+  const near = () => mike2.see("str(m._trade_near())"), him = `m.enemies['${nun.id}']`;
+  await until(() => mike2.see(`m.enemies.has('${nun.id}')`), "an NPC stands there");
+  await mike2.ask({ do: `m.token.position = ${him}['node'].position + Vector3(0, 0, 1); m.token.rotation.y = 0.0` });
+  await wait(500);
+  check(await near() === "", "an enemy isn't asked to trade");
+  await nun.update({ disposition: 0 });
+  await until(async () => await near() === "e:" + nun.id, "a neutral one is: E finds it");
+  check(!/Monk/.test(await mike2.see("m.enemies.values().map(func(e): return e['name'])") + ""), "its name is still hidden");
+  await mike2.ask({ do: "m._use_nearby()" });
+  await until(() => gm.see("m.roll_prompt.panel.visible and 'with Monk' in m.roll_prompt.text_label.text"), "the GM is asked");
+  await reply(gm, 0);
+  await until(async () => (await open(mike2)) && (await open(gm)), "a yes opens the window on both screens");
+  check(!/Monk/.test(await mike2.see("m.trade_window.title.text")), "the player doesn't read its name: " + await mike2.see("m.trade_window.title.text"));
+  const had = mikes.system.silver;
+  await silver(mike2, 5);
+  await settled(mike2);
+  await gm.ask({ do: `m.trade_window._give("${monk.items.contents[0].id}", false, 2)` });
+  await settled(gm);
+  await gm.press("Agree");
+  await mike2.press("Agree");
+  await until(() => mikes.system.silver === had - 5 && item(mikes, "Candle")?.system.quantity === 2, "it is done: " + purse(mikes));
+  const C = globalThis.foundry3dCore;
+  check(C.moneyOf(nun.actor, "system.silver") === 5 && nun.actor.system.silver === undefined, "the NPC has 5 silver of its own");
+  await until(async () => !(await open(mike2)) && !(await open(gm)), "and the windows close");
+  // It gives some back, and the rest is on its body.
+  await T.move({ sides: [{ ref: { sceneId: "sync", tokenId: nun.id }, name: "Monk", gives: { items: [], money: [["system.silver", 2]] } }, { ref: { actorId: mikes.id }, name: "Gret", gives: { items: [], money: [] } }] });
+  check(C.moneyOf(nun.actor, "system.silver") === 3 && mikes.system.silver === had - 3, "it can give silver too");
+  await nun.actor.update({ "system.hp.value": 0 });
+  await Bodies.body({ sceneId: "sync", who: { tokenId: nun.id }, taker: { actorId: mikes.id }, near: { scene: "hall", x: (nun.x + 50 - 5000) / 100, z: (nun.y + 50 - 5000) / 100, y: 0 }, take: { all: true } });
+  check(C.moneyOf(nun.actor, "system.silver") === 0 && mikes.system.silver === had, "what it carries is taken from its body: " + purse(mikes));
   check(!errors.length, "no errors: " + errors.join(" / "));
 
   for (const g of Object.values(games)) g.quit();

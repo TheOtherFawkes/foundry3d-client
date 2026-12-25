@@ -9,16 +9,13 @@
 // ---------- In Foundry's page ----------
 
 function install() {
-  const get = foundry.utils.getProperty;
   const rulesOf = () => globalThis.foundry3dRules || {};
   // ref: { actorId } or { sceneId, tokenId } (a creature: its own copy)
   const actorOf = (ref) => (ref.tokenId ? game.scenes.get(ref.sceneId)?.tokens.get(ref.tokenId)?.actor : game.actors.get(ref.actorId));
   // What can change hands is the same as on a body (the module's rule "loot").
   const goods = (actor) => {
-    const r = rulesOf().loot?.({ actor }) || {
-      items: actor.items.contents.filter((i) => ["quantity", "weight", "price"].some((k) => i.system?.[k] !== undefined)).map((i) => ({ id: i.id, stack: true })),
-    };
-    return { items: (r.items || []).filter((e) => actor.items.get(e.id)), money: (r.money || []).filter((m) => Number(m.n) > 0) };
+    const r = foundry3dCore.loot(actor);
+    return { items: r.items, money: r.money.filter((m) => m.n > 0) };
   };
   const count = (o) => (typeof o.system?.quantity === "number" ? o.system.quantity : 1);
 
@@ -118,15 +115,14 @@ function install() {
       for (const [path, n] of s.gives.money) {
         const m = mine.money.find((x) => x.path === path);
         if (!(n > 0) || (!s.bank && (!m || n > Number(m.n)))) throw new Error(`${s.name} no longer has all of that.`);
-        if (!sides[1 - i].bank && get(who[1 - i], path) === undefined) throw new Error(`${sides[1 - i].name} can't have ${m?.label || "money"}.`);
         for (const [k, by] of [[i, -n], [1 - i, n]]) {
           if (sides[k].bank) {
             done[k].money.push([path, by]);
             continue;
           }
-          const was = Number(get(who[k], path)) || 0;
-          plan[k].money.set(path, (plan[k].money.get(path) ?? was) + by);
-          if (!log[k].money.some(([p]) => p === path)) log[k].money.push([path, was]);
+          const was = foundry3dCore.moneyOf(who[k], path), at = foundry3dCore.moneyAt(who[k], path);
+          plan[k].money.set(at, (plan[k].money.get(at) ?? was) + by);
+          if (!log[k].money.some(([p]) => p === at)) log[k].money.push([at, was]);
           done[k].money.push([path, by]);
         }
         texts[i].push(`${n} ${m?.label || ""}`);

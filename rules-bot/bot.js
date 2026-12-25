@@ -2699,8 +2699,7 @@ async function fillPlace(from, msg) {
         const items = things(c.items), n = Math.max(0, Math.round(Number(c.money) || 0));
         if (!made[i] || (!items.length && !n)) continue;
         await attempt(cleanText(c.label, 60) || "A creature", async () => {
-          const left = await fill("stock", { sceneId: syncSceneId, id: made[i], items, money: n && moneyPath ? [[moneyPath, n]] : [] });
-          for (const [path, k] of left) lay(c, { money: path, name: moneyName }, k, "chest"); // it has no purse: at its feet
+          await fill("stock", { sceneId: syncSceneId, id: made[i], items, money: n && moneyPath ? [[moneyPath, n]] : [] });
         });
       }
     });
@@ -2811,10 +2810,23 @@ function tradeSide(user) {
   const key = s.enemy ? "" : s.ownerId || user;
   return { user, key, ref: actorRef(s), name: s.character.name, tag: key || s.tokenId, tokenId: s.enemy ? s.tokenId : "", scene: s.scene };
 }
+// A creature that is there and lives, or undefined.
+function standing(scene, id) {
+  const b = states.get(scene)?.beings.get(id);
+  return b && !b.dead && !b.body ? b : undefined;
+}
 // The character somebody points at, { userId } or { id }, with whoever plays it. Nobody: a GM answers for it.
 function tradeWith(from, who) {
   const at = [...possessed].find(([, p]) => (who?.userId ? p.ownerId === String(who.userId) : p.enemy && p.tokenId === String(who?.id || "")));
   if (at) return tradeSide(at[0]);
+  // A creature: its owner needs no asking, for others the GM answers.
+  if (who?.id) {
+    const id = String(who.id), scene = actingSession(from)?.scene, b = standing(scene, id);
+    if (!b) return null;
+    const own = b.owners.includes(from) || dms.has(from);
+    if (!own && !dms.size) throw new Error(`There is no GM here to answer for ${b.name}.`);
+    return { user: "", gm: !own, key: "", ref: { sceneId: syncSceneId, tokenId: id }, name: b.name, tag: id, tokenId: id, scene };
+  }
   const key = String(who?.userId || ""), s = sessions.get(key);
   if (!s) return null;
   if (isHere(key) && !possessed.has(key)) return tradeSide(key);
@@ -2825,7 +2837,7 @@ function tradeWith(from, who) {
 const trades = Trade.trades({
   send, foundry, max: MAX_MESSAGE, side: tradeSide, find: tradeWith, gms: () => [...dms.keys()],
   // Still there, and nobody plays it.
-  idle: (s) => sessions.get(s.key)?.scene === s.scene && !(isHere(s.key) && !possessed.has(s.key)) && ![...possessed.values()].some((p) => p.ownerId === s.key),
+  idle: (s) => s.tokenId ? standing(s.scene, s.tokenId) && ![...possessed.values()].some((p) => p.enemy && p.tokenId === s.tokenId) : sessions.get(s.key)?.scene === s.scene && !(isHere(s.key) && !possessed.has(s.key)) && ![...possessed.values()].some((p) => p.ownerId === s.key),
   // In a fight, on the turn of one of the two.
   mayTrade: (a, b) => mayAct(a.user) || (b.user !== "" && !b.gm && mayAct(b.user)) || (b.gm && turnIn(b.scene)?.player?.userId === b.key),
   // While the other one's messages wait (using up what is just being handed over), and like the bodies one at a time.
@@ -2846,7 +2858,7 @@ const trades = Trade.trades({
       const turn = turnIn(side.scene);
       if (side.key && turn?.player?.userId === side.key) turn.player.traded.push({ sides, result, i });
       if (side.key) await sendSheets(side.key);
-      else {
+      else if (!side.gm && side.user) {
         const sheet = await foundry(F.sheetData, side.ref).catch(() => null);
         if (sheet) send({ to: side.user, type: "sheet", sheet });
       }
