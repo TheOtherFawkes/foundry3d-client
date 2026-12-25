@@ -271,6 +271,7 @@ var gm_fov := 0.0              # the camera's own field of view: the GM view kee
 var quality_pick: OptionButton   # launch screen: graphics quality (F2 cycles in game)
 var connect_panel: PanelContainer
 var url_edit: LineEdit
+var url_recent: MenuButton     # other servers that answered before; hidden while there is none
 var connect_status: Label
 var user_panel: PanelContainer
 var user_list: ItemList
@@ -672,7 +673,15 @@ func _build_ui() -> void:
 	url_edit.placeholder_text = "http://localhost:30000"
 	url_edit.custom_minimum_size = Vector2(360, 0)
 	url_edit.text_submitted.connect(func(_t): _on_connect_pressed())
-	box.add_child(url_edit)
+	var url_row := HBoxContainer.new()
+	box.add_child(url_row)
+	url_row.add_child(url_edit)
+	url_recent = MenuButton.new()
+	url_recent.text = "Recent"
+	url_recent.flat = false
+	url_recent.tooltip_text = "The servers you were on before, the last one first."
+	url_recent.get_popup().index_pressed.connect(func(i: int): url_edit.text = url_recent.get_popup().get_item_text(i))
+	url_row.add_child(url_recent)
 	_add_button(box, "Connect", _on_connect_pressed)
 	_add_button(box, "Back", func(): _show_only(start_panel))
 	connect_status = _add_label(box, "")
@@ -841,8 +850,25 @@ func _pick_role(role: String) -> void:
 	splash.reset()
 	join_role = role
 	connect_status.text = ""
+	_fill_recent()
 	_show_only(connect_panel)
 	url_edit.grab_focus()
+
+
+func _fill_recent() -> void:
+	var pop := url_recent.get_popup()
+	pop.clear()
+	for u in launch.get_value("last", "urls", []):
+		pop.add_item(str(u))
+	url_recent.visible = pop.item_count > 1
+
+
+# This server answered: it goes to the top of the recent ones.
+func _note_server() -> void:
+	var now := url_edit.text.strip_edges().trim_suffix("/")
+	var list: Array = launch.get_value("last", "urls", []).filter(func(u): return u != now)
+	launch.set_value("last", "urls", [now] + list)
+	launch.save(LAUNCH_FILE)
 
 
 func _on_connect_pressed() -> void:
@@ -856,6 +882,7 @@ func _on_back_pressed() -> void:
 	link.close()
 	splash.reset()
 	connect_status.text = ""
+	_fill_recent()
 	_show_only(connect_panel)
 
 
@@ -877,6 +904,8 @@ func _on_join_pressed() -> void:
 		user_status.text = str(u["name"]) + " is already logged in somewhere else."
 		return
 	user_status.text = "Logging in as " + str(u["name"]) + " ..."
+	launch.set_value(_launch_section(), "player", str(u["name"]))
+	launch.save(LAUNCH_FILE)
 	link.login(str(u["id"]), str(u["name"]), password_edit.text)
 
 
@@ -970,6 +999,7 @@ func _on_bot_failed(message: String) -> void:
 # ---------------- Foundry link ----------------
 
 func _on_users_received(list: Array) -> void:
+	_note_server()
 	if join_role == "gm":
 		_show_gm_login(list)
 		return
@@ -984,6 +1014,8 @@ func _on_users_received(list: Array) -> void:
 			label += "   (already logged in)"
 		var idx := user_list.add_item(label)
 		user_list.set_item_metadata(idx, i)
+		if not u["active"] and str(u["name"]) == str(launch.get_value(_launch_section(), "player", "")):
+			user_list.select(idx)  # who you were last time
 	var has_list := users.size() > 0
 	user_list.visible = has_list
 	name_label.visible = not has_list
@@ -3294,6 +3326,7 @@ func _update_enemies(list: Array, all := true) -> void:
 		en["name"] = str(e.get("name", ""))
 		en["unknown"] = bool(e.get("u", false))  # its name is hidden from us: this is "Unknown creature 2"
 		en["shown"] = bool(e.get("ns", false))   # GM: players see its name
+		en["attitude"] = int(e.get("dp", -1))    # GM: 1 friendly, 0 neutral, -1 enemy
 		var path: Array = en.get("path", [])
 		if not path.is_empty() and (path[-1] as Vector3).distance_to(target) > 0.05:
 			en["path"] = []  # moved some other way since (dragged, teleported)

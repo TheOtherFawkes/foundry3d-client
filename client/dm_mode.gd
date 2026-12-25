@@ -1172,6 +1172,10 @@ func _show_selection_parts() -> void:
 	creature_buttons["draw"].disabled = ids.is_empty()
 	creature_buttons["looks"].disabled = ids.is_empty()
 	name_check.visible = not ids.is_empty()
+	attitude_row.visible = not ids.is_empty()
+	if not ids.is_empty() and not attitude_pick.get_popup().visible:
+		var same: int = enemies[ids[0]].get("attitude", -1)
+		attitude_pick.select(same + 1 if ids.all(func(i): return enemies[i].get("attitude", -1) == same) else -1)
 	name_check.set_pressed_no_signal(ids.all(func(i): return bool(enemies[i].get("shown", false))))
 	creature_buttons["delete"].disabled = ids.is_empty() and not folk.any(_can_remove)
 
@@ -2532,6 +2536,11 @@ func _scene_keys(event: InputEvent) -> bool:
 		free_h = clampf(free_h + (step if event.is_action_pressed("place_up") else -step), -SceneView.MAX_LEVEL, SceneView.MAX_LEVEL)
 		_set_free_place(true)  # raising or lowering means placing freely
 		return true
+	for k in [["sel_level_up", 1], ["sel_level_down", -1]]:
+		if event.is_action_pressed(k[0], false, true):
+			if tool == "select":
+				builder.move_level(k[1])
+			return true
 	if event.is_action_pressed("level_up"):
 		builder.step_level(1)
 		return true
@@ -3676,6 +3685,8 @@ func _apply(screen: Vector2, erase: bool) -> void:
 		if not effect_placed:
 			effect_placed = true  # one per click
 			_status(fx_panel.place(Vector3(p.x, view.edit_level, p.z), tool, erase))
+		elif not erase:
+			fx_panel.drag(Vector2(p.x, p.z), tool)
 		return
 	if erase:
 		# Right-drag erases what the tool places; otherwise it takes an effect
@@ -4418,6 +4429,20 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	ability_use.tooltip_text = "Use it on the targets picked with Shift + click, or on nobody."
 	ability_use.visible = false
 	creature_buttons["play"] = _keys_tip(_button(creature_play, "Play as", _on_play_as), "Play the picked creature or player character in first person, in this scene. Return to GM (%s) comes back.", "return_gm")
+	attitude_row = HBoxContainer.new()
+	creature_box.add_child(attitude_row)
+	_label(attitude_row, "Attitude")
+	attitude_pick = OptionButton.new()
+	attitude_pick.focus_mode = Control.FOCUS_NONE
+	attitude_pick.allow_reselect = true
+	for a in ["Enemy", "Neutral", "Friendly"]:
+		attitude_pick.add_item(a)
+	attitude_pick.tooltip_text = "How the picked creatures stand towards the players: Foundry's own disposition of their tokens. Friendly ones near the players walk along in a travel scene."
+	attitude_pick.item_selected.connect(func(i: int):
+		for id in selection.filter(func(e): return enemies.has(e)):
+			enemies[id]["attitude"] = i - 1  # until the rules bot says so too
+		_send_here({"type": "enemy-attitude", "ids": _picked_ids(), "attitude": ["enemy", "neutral", "friendly"][i]}))
+	attitude_row.add_child(attitude_pick)
 	name_check = CheckBox.new()
 	name_check.text = "Name shown to players"
 	name_check.focus_mode = Control.FOCUS_NONE
@@ -4615,6 +4640,8 @@ var effects_label: Label
 var clean_up: CleanUp          # "Clean up..."
 var give_menu: MenuButton
 var name_check: CheckBox
+var attitude_row: HBoxContainer
+var attitude_pick: OptionButton
 var owners: Array = []         # [{id, name, active, on}] of the picked one, from the rules bot
 
 
@@ -5791,7 +5818,8 @@ func _on_duplicate() -> void:
 				var ey: float = snappedf((en["node"] as Node3D).position.y, 0.05)
 				if taken.has(n) or not view.has_floor(Vector2(n.x, n.y), ey):
 					continue
-				var copy := {"draw": en.get("drawn", false), "type": en["kind"], "model": en.get("model", ""), "x": n.x, "z": n.y, "rot": en["rot"], "y": ey}
+				var copy := {"draw": en.get("drawn", false), "type": en["kind"], "model": en.get("model", ""), "x": n.x, "z": n.y, "rot": en["rot"], "y": ey,
+					"attitude": ["enemy", "neutral", "friendly"][clampi(int(en.get("attitude", -1)), -1, 1) + 1]}
 				if str(en.get("lk", "")) != "" and enemy_looks.has(selected_id):
 					copy["look"] = creature_look.call(selected_id)  # a dressed NPC keeps its clothes
 				elif en.get("own_height", false):
