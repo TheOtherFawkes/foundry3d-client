@@ -79,6 +79,9 @@ async function stats({ who, all, item: wanted, change, METRES = 1.5 }) {
         foundry.utils.setProperty(source, TURN + "move", String(Math.round(source.flags.foundry3d.moveSquares * METRES * 100) / 100)); // from before
       }
       add({ p: TURN + "move", l: "Distance (m)", g: "Turn", k: "text", h: (item ? "What it changes about how far they walk in a turn of a fight. " : "How far they walk in a turn of a fight. ") + how });
+      for (const s of T.usual(item ? null : doc, item || doc.type === "character" ? "character" : "creature").speeds.slice(1)) {
+        add({ p: TURN + s.key, l: `${s.name || s.id} (m)`, g: "Turn", k: "text", h: `How far they get this way in a turn of a fight. ${how}` });
+      }
       for (const c of T.usual(null, "character").counts) {
         add({ p: TURN + c.id, l: c.name, g: "Turn", k: "text", h: `${item ? "What it changes about how many they have" : "How many they have"} in a turn of a fight. ${c.hint || ""} ${how}` });
       }
