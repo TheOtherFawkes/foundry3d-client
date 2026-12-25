@@ -45,12 +45,12 @@ static func make(B) -> Dictionary:
 		var edge := minf(minf(x - area.position.x, area.end.x - x), minf(z - area.position.y, area.end.y - z))
 		return y * smoothstep(0.0, 11.0, edge))
 	var low := {}
-	for z in range(floori(area.position.y), ceili(area.end.y)):
-		for x in range(floori(area.position.x), ceili(area.end.x)):
-			if wet.call(x + 0.5, z + 0.5) < 1.0 and b.ter.height_at(x + 0.5, z + 0.5) < WATER and Vector2(x, z).length() < 46 and minf(minf(x + 46, 50 - x), minf(z + 44, 44 - z)) > 9:
-				low[Vector2i(x, z)] = true
+	for i in b.ter.w * b.ter.h:
+		var q: Vector2 = b.ter.origin + Vector2(i % b.ter.w, i / b.ter.w) * b.ter.cell
+		if wet.call(q.x, q.y) < 1.0 and b.ter.heights[i] < WATER and q.length() < 46 and minf(minf(q.x + 46, 50 - q.x), minf(q.y + 44, 44 - q.y)) > 9:
+			low[i] = true
 	var Water = load("res://water.gd")
-	s["water"] = Water.outline(low, 1.0).filter(func(q): return B.Gen.Rooms.area(q["outer"]) > 6.0).map(func(q): return Water.to_data({"outer": q["outer"], "holes": q["holes"], "y": WATER, "c": "24423c"}))
+	s["water"] = Water.outline(b.ter, low).filter(func(q): return B.Gen.Rooms.area(q["outer"]) > 6.0).map(func(q): return Water.to_data({"outer": q["outer"], "holes": q["holes"], "y": WATER, "c": "24423c"}))
 	s["base"] = b.tex("Stone_08", 5.0, "6e7058")
 	var mud: int = b.tex("mud", 1.5, "6c6050")
 	b.ground(B.band(way, 1.9), mud)
@@ -58,8 +58,7 @@ static func make(B) -> Dictionary:
 	s["soft"] = [{"p": B.box(-46, -44, 50, 44), "y": 0.0, "w": 0.7}]
 
 	# ---- The camp
-	b.prop("campfire", 0.0, 0.0, 0.0, 1.1)
-	b.effect(0, 0, "fire")
+	b.fire(0, 0, 1.1, 3.2)
 	b.effect(0, 0, "smoke")
 	for q in [[1.6, -1.1, 0.9], [-0.3, 1.9, 1.57], [-1.7, -0.9, -0.8]]:
 		b.prop(O + "WoodLog.obj", q[0], q[1], q[2], 0.85)
@@ -146,13 +145,20 @@ static func make(B) -> Dictionary:
 	s["spawn"] = [-20.0, 5.2, b.land(-20, 5.2)]
 
 	# ---- Who is here
-	b.creature("anselm", -1.35, -1.75, 2.5)
-	b.creature("ysolde", 1.9, -1.5, 0.9 + PI)
-	b.creature("wenna", 1.35, 1.5, 0.75)
-	b.creature("tomas", -0.9, 2.3, 0.35)
+	b.creature("anselm", -1.7, -0.9, -2.06)
+	b.creature("ysolde", 2.6, -2.3, 0.85 + PI)
+	b.creature("wenna", 1.6, -1.1, 2.17)
+	b.creature("tomas", -0.3, 1.9, 0.16)
 	for q in [[13.0, 1.5], [14.5, -0.5], [12.5, 4.0], [15.5, 2.8]]:
 		b.creature("drowned", q[0], q[1], PI / 2.0)
 	b.item("drowned-bell-rope", sx + 1.5 * K, sz + 1.6, "chest", {"y": 0.0})
+
+	b.trigger("At the fire", [], """
+		WHEN scene STARTS
+		ACT "Brother Anselm" sit KEEP
+		ACT "Wenna" sit KEEP
+		ACT "Tomas the Cooper" sit KEEP
+		""")
 
 	# ---- The packs, and the night
 	var says := {"Anselm": "Half a loaf, a psalter with a page torn out, dry socks.", "Ysolde": "A whetstone. A man's coat, and a name sewn into it: Halvard.", "Wenna": "A knife, three turnips and a boy's shoes, too small for her.",
@@ -168,6 +174,7 @@ static func make(B) -> Dictionary:
 		SOUND bell VOLUME 30
 		SAY "You dream of a bell under water. Then of the water."
 		WAIT 2
+		ACT "Tomas the Cooper" stop
 		ACT "Tomas the Cooper" look
 		MOVE "Drowned Pilgrim 1" TO 6 1 SPEED 1.4 STRAIGHT
 		MOVE "Drowned Pilgrim 2" TO 6 -2 SPEED 1.4 STRAIGHT
@@ -179,6 +186,11 @@ static func make(B) -> Dictionary:
 		WAIT 2
 		TURNS START WITH "Drowned Pilgrim"
 		""")
+	# Way posts with lanterns lead north; far off, the windows of Tollen
+	for q in [[-14.8, -29.0], [-10.9, -34.0], [-15.2, -39.0]]:
+		b.prop(P + "Lantern_Wall.gltf", q[0], q[1] + 0.1, PI, 1.0, {"up": 1.0, "block": 0})
+		b.prop(B.TREES + "DeadBirch_7.obj", q[0], q[1] - 0.12, q[1], 0.35)
+		b.light(q[0], q[1] + 0.4, 2.6, 8.0, "ffb060")
 	b.trigger("The way to Tollen", B.cells(-15, -36, -11, -35), """
 		WHEN player ENTERS
 		ONCE

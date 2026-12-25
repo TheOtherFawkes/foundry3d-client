@@ -120,7 +120,6 @@ static func make(B) -> Dictionary:
 	for p in [[end - 0.4, 0.45], [end - 0.4, 3 * K - 0.45], [sx - 0.8, 0.4], [sx - 0.8, 3 * K - 0.4]]:
 		b.prop(P + "CandleStick_Stand.gltf", p[0], p[1], 0.0, 1.1)
 	b.prop(P + "Chandelier.gltf", sx + 0.4, axis, 0.0, 1.1, {"up": 2.2, "block": 0})
-	b.sticker("Stain_15", [sx, 1.4, 0.06], 2.4, 1.6, 0.0, [0, 0, 1], {"a": 0.7})
 	b.sticker("Floor_03", [e + 3.0, 0.0, axis], 5.4, 1.0, 0.0, [0, 1, 0], {"c": "b05040"})
 
 	# ---- The graveyard
@@ -195,6 +194,11 @@ static func make(B) -> Dictionary:
 	b.creature("risen-woman", -2.3, 3.9, -0.8)
 	b.creature("grave-rat", -1.2, 4.4, 0.4)
 	b.item("lych-coin", 12.9, 0.55, "chest")
+
+	b.trigger("Hedda writes", [], """
+		WHEN scene STARTS
+		ACT "Hedda Grole" sit KEEP
+		""")
 
 	# ---- The three saints: she weeps, he sleeps, the reaper reaps
 	b.flags(["Orla has wept", "Hob sleeps"])

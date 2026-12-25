@@ -92,7 +92,6 @@ static func make(B) -> Dictionary:
 	# Inside: the cut rope, the hole it fell through, benches, the altar
 	b.prop(P + "Rope_1.gltf", (x0 + t1) / 2.0, 0.0, 0.0, 0.28, {"y": y0, "up": 1.2, "tall": 380.0, "block": 0})
 	b.prop(P + "Rope_2.gltf", (x0 + t1) / 2.0 + 0.2, 0.2, 0.0, 1.1, {"y": y0, "block": 0})
-	b.sticker("Stain_15", [(x0 + t1) / 2.0, y0 - b.land((x0 + t1) / 2.0, -0.1), -0.1], 2.2, 2.0, 0.4)
 	for k in 4:
 		for z in [-1.05, 1.05]:
 			b.prop(P + "Bench.gltf", t1 + 1.0 + k * 0.95, z, PI / 2.0 + b.rng.randf_range(-0.06, 0.06), 0.72, {"y": y0})
