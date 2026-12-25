@@ -484,6 +484,7 @@ func _build_sky_time() -> void:
 	_weather_controls(all)
 	_name_controls(all)
 	_grave_controls(all)
+	dm.hard_ui.build_play(dm._part(all))
 	dm._trigger_reset_box(all, true)
 	box = dm._part(all)
 	parts["world_fog"] = box
@@ -617,6 +618,7 @@ func sync_weather() -> void:
 	weather_back.visible = not dm.edit_mode and view.weather_over != null
 	dm.travel_ui.sync()
 	dm._show_trigger_state()
+	dm.hard_ui._refresh_play()
 	if not dm.edit_mode and not _weather_timer.is_stopped():
 		return  # what the GM is setting right now goes first
 	var w: Dictionary = view.weather if dm.edit_mode or view.weather_over == null else view.weather_over
@@ -929,7 +931,7 @@ func _show_parts() -> void:
 	dm.ground_tools.show_parts(t, dm.scope_list.selected)
 	dm.smoother.show_parts(t)
 	dm.brush_row.visible = (t == "floor" and dm._floor_mode() == 0) or (t == "paint" and dm.scope_list.selected == 0) or (t == "smooth" and dm.smoother.brushes()) or (t == "roof" and roof_mode.selected == 1) \
-			or (t == "objects" and dm.scatter_check.button_pressed) or t == "trigger"
+			or (t == "objects" and dm.scatter_check.button_pressed) or t in ["trigger", "hard"]
 	parts["terrain"].visible = t == "terrain"
 	parts["carve"].visible = t == "carve"
 	dm.carver.show_parts()
@@ -1097,6 +1099,8 @@ func help_text(tool: String) -> String:
 			return "Left click: place one. Right click: remove the nearest one. Pick one with Select to change it in Selection."
 		"trigger":
 			return "Drag: paint the squares where the picked trigger works. Right drag: take squares away. Players never see them; a USES trigger's name is their hint (\"%s: Pull the lever\")." % _KeyText.key_text("use")
+		"hard":
+			return "Drag: paint squares of the picked area. Right drag: take squares away. In a fight, walking there uses up more movement; outside fights it changes nothing. Players don't see it unless you show it, also in the middle of a fight (Play mode: World). For whoever it doesn't slow down: Combat, Ignores difficult ground."
 		"checkpoint":
 			return "Left click: a named spot scripts can TELEPORT players to, and where they come back. The same name again moves it. Right click: remove."
 		"measure":
@@ -1762,7 +1766,7 @@ func _take_snapshot(only = null) -> void:
 			"spawn":
 				move_snap["marks"].append(["spawn", null, Vector2(view.spawn.x, view.spawn.z), view.spawn.y])
 			"zone":
-				move_snap["marks"].append(["zone", dm.triggers[r["i"]], (dm.triggers[r["i"]]["cells"] as Dictionary).keys(), 0.0])
+				move_snap["marks"].append(["zone", dm.triggers[r["i"]], (dm.triggers[r["i"]]["cells"] as Dictionary).keys(), float(dm.triggers[r["i"]].get("y", 0.0))])
 
 
 # The snapshot of the room or line wall r is (a part of).
@@ -2102,6 +2106,8 @@ func _move_marks(tf: Callable, turn: float, pivot: Vector2, d: Vector2, up: Call
 					var c := _square((Vector2(int(str(key).get_slice(",", 0)), int(str(key).get_slice(",", 1))) - pivot).rotated(quarter) + pivot + d)
 					cells["%d,%d" % [c.x, c.y]] = true
 				m[1]["cells"] = cells
+				if m[1].has("f"):
+					m[1]["y"] = up.call(m[3])
 	dm._refresh_trigger_ui()
 
 

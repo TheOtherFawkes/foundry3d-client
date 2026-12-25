@@ -10,14 +10,14 @@ function clean(list) {
   for (const a of Array.isArray(list) ? list : []) {
     if (!a || typeof a !== "object") continue;
     const id = String(a.id || "").replace(/[^\w-]/g, "").slice(0, 24), f = Number(a.f), y = Math.max(0, Number(a.y) || 0);
-    if (!id || ids.has(id) || !(f >= 0) || !Number.isFinite(f)) continue;
+    if (!id || ids.has(id) || !(f > 0) || !Number.isFinite(f)) continue;
     ids.add(id);
     const cells = new Map();
     for (const c of Array.isArray(a.cells) ? a.cells : []) {
       const x = Math.round(Number(c?.[0])), z = Math.round(Number(c?.[1])), h = r2(Number(c?.[2]));
       if (Number.isFinite(x) && Number.isFinite(z)) cells.set(x + "," + z, Number.isFinite(h) && h !== r2(y) ? [x, z, h] : [x, z]);
     }
-    out.push({ id, name: String(a.name || "").slice(0, 60), y: r2(y), f: r2(f), show: !!a.show, cells: [...cells.values()] });
+    out.push({ id, name: String(a.name || "").slice(0, 60), y: r2(y), f: r2(f), show: !!a.show, cells: [...cells.values()], ...(Number(a.g) > 0 ? { g: Math.round(a.g) } : {}) }); // g: moves with its added scene (joins.js)
   }
   return out;
 }
@@ -51,7 +51,7 @@ function pieces(map, from, path, most = Infinity) {
     if (map?.size) {
       for (const i of [0, 1]) {
         const d = b[i] - a[i];
-        for (let e = Math.floor(Math.min(a[i], b[i]) - 0.5) + 0.5; d && e < Math.max(a[i], b[i]); e++) if ((e - a[i]) / d > 0) cuts.add((e - a[i]) / d);
+        for (let e = Math.ceil(Math.min(a[i], b[i]) + 0.5) - 0.5; d && e < Math.max(a[i], b[i]); e++) if (e !== a[i] && e !== b[i]) cuts.add((e - a[i]) / d);
       }
     }
     for (let k = 1; most < Infinity && k * most < len; k++) cuts.add((k * most) / len);

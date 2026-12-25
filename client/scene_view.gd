@@ -54,6 +54,7 @@ const SceneWeather := preload("res://scene_weather.gd")
 const Road := preload("res://road.gd")
 const WorldClock := preload("res://world_clock.gd")
 const Stickers := preload("res://stickers.gd")
+const HardGround := preload("res://hard_ground.gd")
 const WALL_HEIGHT := 2.0
 const WALL_THICK := 0.1
 const FLOOR_THICK := 0.05
@@ -120,6 +121,7 @@ var water: Water              # water.gd: the sheets of water
 var rock: Carved              # carved.gd: caves dug out of solid rock
 var stickers: Array = []       # pictures lying on surfaces, later ones on top (stickers.gd)
 var sticker_fx                 # stickers.gd: cuts and draws them
+var hard: HardGround           # difficult ground: areas that use up more movement
 var fog := {}                  # the scene's fog (scene_fog.gd DEFAULTS); {} = never set
 var weather := {}              # the scene's own weather (scene_weather.gd DEFAULTS); {} = never set
 var weather_over = null        # what a script or the GM made of it during play, null = nothing
@@ -263,6 +265,8 @@ func _init() -> void:
 	sticker_fx = Stickers.new()
 	sticker_fx.view = self
 	add_child(sticker_fx)
+	hard = HardGround.new()
+	add_child(hard)
 
 
 func _ready() -> void:

@@ -128,6 +128,7 @@ var arts := {}                 # user id or creature id -> its avatar picture in
 var look_requests := {}        # enemy ids whose look key we saw but don't have yet
 var look_request_timer := 0.0
 var fx_table = null            # the status effects of the last message "positions", which its entries point into
+var my_easy := false           # difficult ground is nothing to us
 var my_pace := 1.0             # what our own do to walking (0 = we can't)
 var look_then := Callable()     # the GM edits a look of a kind's list (looks_window.gd): gets it when saved
 var npc_edit: Array = []       # the GM is dressing these NPCs / enemies in the character editor
@@ -206,7 +207,7 @@ const SHOP_REACH := 2.0            # and to somebody who sells
 const BODY_AIM := 0.45             # and how straight at it, beside something else to use
 # What counts on the creation screen; the rest comes when we enter the world.
 const MAKING_ONLY := ["system", "making", "joined", "char-options", "char-owned", "char-rolled", "error", "load-scene", "asset-ready"]
-const SCENE_ONLY := ["turn-state", "turn-moved", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather", "travel", "ping", "area",
+const SCENE_ONLY := ["turn-state", "turn-moved", "ground", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather", "travel", "ping", "area",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
 	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level", "scene-level"]
 var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
@@ -262,6 +263,7 @@ var turn_counts: Array = []    # what we can do how often this turn: [{id, name,
 var turn_waiting := false      # sent "end turn" or "reset turn": hold still until the bot answers
 var move_ring: MeshInstance3D  # shows how far we can still move
 var ring_left := -1.0          # what it shows
+var ring_laid := []             # [where, how far, over anything, which areas] the ring shows now
 
 var start_panel: PanelContainer   # first screen: Join as GM / Join as Player
 var join_role := "player"         # "gm" or "player", picked on the first screen
@@ -1863,6 +1865,9 @@ func _on_module_message(msg: Dictionary) -> void:
 			_on_turn_state(msg)
 		"turn-moved":
 			_on_turn_moved(msg)
+		"ground":
+			if not (is_dm and dm.active) and msg.get("areas") is Array:  # (the GM's tools have their own copy, dm_hard_ground.gd)
+				view.hard.set_areas(msg["areas"])
 		"turn-reset":
 			if joined and _playing():
 				area.stop()
@@ -2207,6 +2212,7 @@ func _update_others(players: Array, all := true) -> void:
 				o["yaw_to"] = NAN
 		others[id]["away"] = bool(p.get("away", false))
 		others[id]["down"] = str(p.get("down", ""))
+		others[id]["eg"] = int(p.get("eg", 0))
 		(others[id]["node"] as Avatar).set_dead(others[id]["down"] != "", new_here)
 		(others[id]["node"] as Avatar).keep_action(str(p.get("ac", "")))
 		others[id]["extra"] = bool(p.get("extra", false))
@@ -2531,6 +2537,8 @@ func _process(delta: float) -> void:
 		camera.far = lens.y
 	_update_my_body(delta)
 	reach_ring.visible = false  # until we know that it shows
+	if joined and is_dm and not _playing():
+		_update_gm_ring()
 	if not joined or not _playing():
 		return  # the DM layer moves its own camera
 
@@ -3754,6 +3762,7 @@ func _names_off() -> bool:
 func _my_effects(entry: Dictionary, table) -> void:
 	hud.set_effects(StatusIcons.of(entry, table))
 	my_pace = float(entry.get("mv", 1.0))
+	my_easy = int(entry.get("eg", 0)) == 1
 
 
 # Its name, for players only once the GM has shown it (Selection, World). Hit points stand
@@ -4802,7 +4811,13 @@ func _may_walk() -> bool:
 
 # How many metres of the movement a metre uses up where we stand.
 func _ground_here() -> float:
-	return ground_factor if ground_factor > 0.0 else 1.0
+	return ground_factor if ground_factor > 0.0 else 1.0 if _easy_ground() else view.hard.factor(token.position)
+
+
+# Difficult ground is nothing to us, or to what we ride.
+func _easy_ground() -> bool:
+	var m: Dictionary = riding.mine()
+	return my_easy if m.is_empty() else int(m["en"]["entry"].get("eg", 0)) == 1
 
 
 func _speeds() -> Array:
@@ -4946,20 +4961,44 @@ const NO_LIMIT := 100000.0  # squares: more than this = they walk as far as they
 func _update_move_ring() -> void:
 	var left := turn_allowance - turn_used
 	var show := (turn_active or _steering()) and _may_walk() and left > 0.02 and turn_allowance <= NO_LIMIT
-	if move_ring == null:
-		if not show:
-			return
-		move_ring = Reach.make_ground_ring()
-		add_child(move_ring)
-	move_ring.visible = show
 	if not show:
+		if move_ring == null:
+			return
+		move_ring.visible = false
 		_update_turn_label()
 		return
 	# The ring marks how far we can still go; it shrinks as we walk.
 	if absf(ring_left - left) > 0.01:
 		ring_left = left
 		_update_turn_label()
-	Reach.lay_ground_ring(move_ring, token.position, left, 0.06, Color(0.95, 0.8, 0.2, 0.8))
+	_lay_move_ring(token.position, left, _easy_ground())
+
+
+func _lay_move_ring(at: Vector3, left: float, easy: bool) -> void:
+	if move_ring == null:
+		move_ring = Reach.make_ground_ring()
+		add_child(move_ring)
+	move_ring.visible = left > 0.0
+	var now := [at, left, easy, view.hard.rev]
+	if left > 0.0 and now != ring_laid:
+		ring_laid = now
+		Reach.lay_ground_ring(move_ring, at, left, 0.06, Color(0.95, 0.8, 0.2, 0.8), PackedFloat32Array() if easy else view.hard.reach(at, left))
+
+
+# The GM sees how far whoever has the turn still gets, over hidden difficult ground too.
+func _update_gm_ring() -> void:
+	var left: float = dm.turn_allowance - dm.turn_used
+	var whose: String = dm.turn_key.get_slice("|", 0)
+	var who = null
+	if dm.turn_on and not dm.edit_mode and left > 0.02 and dm.turn_allowance <= NO_LIMIT:
+		who = others.get(whose.substr(2)) if whose.begins_with("p:") else enemies.get(whose.substr(2))
+	if not who is Dictionary:
+		if move_ring != null:
+			move_ring.visible = false
+		return
+	var m: Dictionary = riding.of(whose)
+	var on: Dictionary = m.get("en", who)
+	_lay_move_ring((on["node"] as Node3D).position, left, int((on["entry"] if on.has("entry") else on).get("eg", 0)) == 1)
 
 
 # ---------------- Character sheet ----------------

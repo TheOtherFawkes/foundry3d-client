@@ -219,9 +219,14 @@ Generated scenes are evenly lit; add lights by hand-writing a scene if needed.
 ```json
 "logic": {
   "triggers": [{"id": 1, "name": "Spike trap", "cells": [[3,4],[4,4]], "script": "WHEN player ENTERS\nTEST agility DR 12\nIF failed\n  DAMAGE 1d6\nEND"}],
-  "checkpoints": [{"name": "Gate", "x": 0, "z": 0}]
+  "checkpoints": [{"name": "Gate", "x": 0, "z": 0}],
+  "ground": [{"id": "g1", "name": "Bog", "f": 2, "show": false, "y": 0, "cells": [[6,4],[7,4]]}]
 }
 ```
+
+`ground` = difficult ground: in a fight each metre walked there uses up `f` metres of movement (any number over 0).
+`show` = players see it; `y` = the storey's height; a cell may have a third number, its own height (hills; the
+game works these out itself when the GM opens the scene).
 
 `cells` are the squares of the zone (a `WHEN scene STARTS` trigger may have
 none). One statement per line, keywords in any case, `#` comment:

@@ -41,13 +41,13 @@ func setup(dm_mode, with_list: bool) -> void:
 
 func refresh() -> void:
 	if list != null:
-		visible = not dm.edit_mode and not dm.triggers.is_empty()
+		visible = not dm.edit_mode and dm.trig_count() > 0
 		list.clear()
-		for i in dm.triggers.size():
+		for i in dm.trig_count():
 			list.add_item(dm._trigger_title(i))
 		if dm.trig_index >= 0 and dm.trig_index < list.item_count:
 			list.select(dm.trig_index)
-	var has: bool = dm.trig_index >= 0 and dm.trig_index < dm.triggers.size()
+	var has: bool = dm.trig_index >= 0 and dm.trig_index < dm.trig_count()
 	var ran = dm.trig_ran.get(dm.triggers[dm.trig_index]["id"]) if has else null
 	state.visible = has
 	if ran is Dictionary:

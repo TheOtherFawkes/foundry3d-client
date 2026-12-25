@@ -717,6 +717,16 @@ func _search(start: Array, goal: Vector2, through_locked: bool) -> Dictionary:
 				var n := ceili(last.distance_to(m) / 0.5)
 				for k in range(1, n):
 					pts.append(_from_map(last.lerp(m, float(k) / n)))
+			elif i > 0 and float(_levels[level]) < 0.01 and view.terrain != null and roundi(last.x / _gap) == level:
+				# Over hills too, but only where they aren't as high as a straight line: the turn's movement goes by height
+				# (difficult ground).
+				var a := _from_map(last)
+				var b := _from_map(m)
+				var n := ceili(last.distance_to(m) / 0.5)
+				for k in range(1, n):
+					var p := _from_map(last.lerp(m, float(k) / n))
+					if absf(p.y - lerpf(a.y, b.y, float(k) / n)) > 0.3:
+						pts.append(p)
 			pts.append(_from_map(m))
 		last = m
 	# Without points on the spot, and measured.

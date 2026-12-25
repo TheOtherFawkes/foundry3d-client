@@ -588,13 +588,14 @@ func _find_markers(screen: Vector2, from: Vector3, dir: Vector3, found: Array) -
 		var at: Vector3 = view.spawn + Vector3(0, 0.09, 0)
 		_disc({"t": "spawn", "i": 0}, at + Vector3(0, 0.08, 0), 0.4, screen, from, dir, found)
 		_label({"t": "spawn", "i": 0}, "Spawn", 0.012, at + Vector3(0, 0.45, 0), screen, from, found)
-	var g = Plane(Vector3.UP, 0.07).intersects_ray(from, dir)
 	for i in dm.triggers.size():
 		var cells: Dictionary = dm.triggers[i]["cells"]
-		if cells.is_empty():
+		var y := float(dm.triggers[i].get("y", 0.0))
+		if cells.is_empty() or not view._shown(y):
 			continue
+		var g = Plane(Vector3.UP, y + 0.07).intersects_ray(from, dir)
 		var xz := str(cells.keys()[0]).split(",")
-		_label({"t": "zone", "i": i}, str(dm.triggers[i]["name"]), 0.012, Vector3(int(xz[0]), 0.37, int(xz[1])), screen, from, found)
+		_label({"t": "zone", "i": i}, str(dm.triggers[i]["name"]), 0.012, Vector3(int(xz[0]), y + 0.37, int(xz[1])), screen, from, found)
 		if g != null:
 			_zone_edge(i, cells, g, screen, from, found)
 	_undrawn_walls(screen, from, dir, found)
@@ -650,7 +651,7 @@ func _zone_edge(i: int, cells: Dictionary, g: Vector3, screen: Vector2, from: Ve
 				var m := Vector2(x, z) + Vector2(side) * 0.5
 				var along := Vector2(side.y, side.x) * 0.5
 				var q := Geometry2D.get_closest_point_to_segment(Vector2(g.x, g.z), m - along, m + along)
-				var p := Vector3(q.x, 0.07, q.y)
+				var p := Vector3(q.x, g.y, q.y)
 				if not cam.is_position_behind(p) and cam.unproject_position(p).distance_to(screen) <= best:
 					best = cam.unproject_position(p).distance_to(screen)
 					pos = p
@@ -1011,7 +1012,7 @@ func outline(r: Dictionary) -> PackedVector3Array:
 		"checkpoint", "zone":
 			for s in dm.builder._outline_of(r):  # drawn at height 0 (dm_mode.gd _redraw_logic)
 				for q: Vector2 in s:
-					out.append(Vector3(q.x, 0.12, q.y))
+					out.append(Vector3(q.x, 0.12 + (float(dm.triggers[r["i"]].get("y", 0.0)) if r["t"] == "zone" else 0.0), q.y))
 		"spawn":
 			for s in dm.builder._outline_of(r):
 				for q: Vector2 in s:

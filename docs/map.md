@@ -145,6 +145,14 @@ there. "Target" notes below say where a job moves a part.
   `dungeon_gen.gd`, their texture and sight in `scene_view.gd` "Stalagmites ...").
 - `client/stairs.gd`: the shapes of stairs, spiral stairs and ramps, filled and floating;
   how bodies walk over and under them is in `scene_view.gd` "Ramps and stairs".
+- `client/dm_hard_ground.gd`: the Difficult ground tool's settings, and in World (Play mode) which areas players
+  see. The areas are entries with an `f` at the end of `dm.triggers`, so Select handles them like zones; saved
+  beside the triggers as `ground`, never in the scene file. `client/hard_ground.gd` (`view.hard`) draws them and works
+  out the ring (`main.gd _lay_move_ring`); `rules-bot/ground.js` counts them.
+- Turns of a fight: `rules-bot/turns.js` (what somebody has in a turn), `rules-bot/acts.js` (Act now, the order),
+  `bot.js` (`actNow`, `nextTurn`, `countSteps`, `walked`). The Combat window's Act now, order, Movement left and
+  Ignores difficult ground: `dm_mode.gd`; the tick Own turn in fights: `client/dm_ride.gd`. Check:
+  `node tools/check_turns.js`.
 - `client/trigger_reset.gd`: which triggers have gone off and the two reset buttons: in the
   Trigger zone tool's settings, and in the World window in Play mode.
 - `client/clutter_editor.gd`: the Clutter window ("Edit..." beside Clutter style

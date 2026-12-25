@@ -24,7 +24,7 @@ const CAM_PITCH_MIN := 0.15    # nearly level with the ground
 const CAM_PITCH_MAX := 1.55    # straight down
 const Pointer := preload("res://pointer.gd")
 const PLACING := ["objects", "pictures"]  # tools that put down objects
-const BRUSH_TOOLS := ["floor", "roof", "trigger", "objects"]
+const BRUSH_TOOLS := ["floor", "roof", "trigger", "hard", "objects"]
 const ORBIT_SPEED := 0.008     # radians per pixel dragged
 const CAM_DIST_PER_ZOOM := 1.044  # camera distance from the focus per unit of zoom
 const CAM_TURN_STEP := PI / 4.0  # Q / E turn the camera 45 degrees
@@ -73,6 +73,7 @@ const DmPictures := preload("res://dm_pictures.gd")
 const SoundMixer := preload("res://sound_mixer.gd")
 const Areas := preload("res://areas.gd")
 const TextureLook := preload("res://texture_look.gd")
+const DmHardGround := preload("res://dm_hard_ground.gd")
 const TriggerReset := preload("res://trigger_reset.gd")
 const LooksWindow := preload("res://looks_window.gd")
 const CleanUp := preload("res://clean_up.gd")
@@ -329,6 +330,7 @@ var left_speed: OptionButton
 var turn_allowance := 0.0      # squares
 var turn_used := 0.0
 var pick_box: Control          # Act now and the order's buttons
+var easy_check: CheckBox       # difficult ground is nothing to them
 var act_free: CheckBox         # Act now without the limits of a turn
 var order_buttons: Array = []  # Up, Down, One more turn, Remove turn
 var next_button: Button        # Next turn, or Done while somebody acts in between
@@ -413,6 +415,7 @@ var scatter := Scatter.new()   # its settings and its brush
 var join := DmJoin.new()       # a saved scene laid into this one
 var joins: Array = []          # what came that way (scene_join.gd), saved with the triggers
 var link                       # set by main: foundry_link (paces file uploads)
+var hard_ui := DmHardGround.new()  # the Difficult ground tool
 var stickers_ui                # dm_stickers.gd: the Stickers tool
 var pictures_ui                # dm_pictures.gd: the Pictures tool
 var uploader                   # asset_upload.gd: textures and sounds from this computer
@@ -474,6 +477,7 @@ func _ready() -> void:
 	_build_ui()
 	_build_art_ui()
 	_build_play_ui()
+	hard_ui.setup(self)
 	_build_trigger_ui()
 	_build_inspect_ui()
 	ground_tools = DmGround.new()
@@ -673,6 +677,7 @@ func suspend() -> void:
 # Back from Play as: everything as the GM left it.
 func resume() -> void:
 	active = true
+	_redraw_logic()
 	ui.visible = true
 	logic_root.visible = true
 	view.show_roofs(roofs_button.button_pressed)
@@ -1003,6 +1008,12 @@ func _build_ui() -> void:
 	order_buttons = [_button(pick_box, "Up", _on_order.bind("up")), _button(pick_box, "Down", _on_order.bind("down")), _button(pick_box, "One more turn", _on_order.bind("again")), _button(pick_box, "Remove turn", _on_order.bind("drop"))]
 	for i in 4:
 		order_buttons[i].tooltip_text = ["One place earlier in the order.", "One place later in the order.", "They get another turn in every round, at its end. Move it with Up.", "Takes away this one turn of those they have in a round."][i]
+	easy_check = CheckBox.new()
+	easy_check.text = "Ignores difficult ground"
+	easy_check.focus_mode = Control.FOCUS_NONE
+	easy_check.tooltip_text = "Flying, swimming and so on: difficult ground doesn't slow them. Who rides goes by what they ride."
+	easy_check.toggled.connect(func(on: bool): _send_here({"type": "easy-ground", "who": {("userId" if fight_pick[0].begins_with("p:") else "id"): fight_pick[0].substr(2)}, "on": on}))
+	pick_box.add_child(easy_check)
 	pick_box.visible = false
 	pick_label.visible = false
 	fight_buttons = HFlowContainer.new()
@@ -1297,7 +1308,10 @@ func _inspect_fill(r: Dictionary) -> void:
 		made = "prop:%d:%s:%s:%s:%d:%s" % [r["i"], tex != "", o.get("far", false), int(o.get("p", 0)) != 0, tex_files.size(), tex if tex.begins_with("file:") else ""]
 	elif not r.is_empty():
 		made = _inspect_shape(r)
-		if r["t"] == "zone" and trig_index != int(r["i"]):
+		if r["t"] == "zone" and triggers[r["i"]].has("f"):
+			if hard_ui.index != int(r["i"]):
+				hard_ui.pick(int(r["i"]))
+		elif r["t"] == "zone" and trig_index != int(r["i"]):
 			_select_trigger(int(r["i"]))  # the Trigger zone tool shows the same one
 	_inspect_show_links(int(r["i"]) if made.begins_with("prop:") else -1, str(r["i"]) if str(r.get("t", "")) == "char" else "",
 			int(r["i"]) if str(r.get("t", "")) == "sticker" else -1)
@@ -2332,6 +2346,17 @@ func _inspect_logic(add: Callable, r: Dictionary) -> void:
 				cells["%d,%d" % [int(str(c).get_slice(",", 0)) + by.x, int(str(c).get_slice(",", 1)) + by.y]] = true
 			triggers[i]["cells"] = cells
 			_refresh_trigger_ui(), "The zone's first square: the whole zone moves. The Trigger zone tool paints its squares.")
+	if triggers[i].has("f"):
+		add.call("A metre counts as", TYPE_FLOAT, func(): return float(triggers[i]["f"]), func(v):
+			triggers[i]["f"] = maxf(0.1, snappedf(v, 0.01))
+			_refresh_trigger_ui(), "In a fight, each metre walked here uses up this many metres of movement.")
+		add.call("Show to players", TYPE_BOOL, func(): return bool(triggers[i]["show"]), func(v):
+			triggers[i]["show"] = bool(v)
+			_refresh_trigger_ui(), "Players see the area on the ground, and their ring follows it.")
+		add.call("Height", TYPE_FLOAT, func(): return float(triggers[i]["y"]), func(v):
+			triggers[i]["y"] = maxf(0.0, snappedf(v, 0.01))
+			_refresh_trigger_ui(), "The storey it is on, in metres.")
+		return
 	add.call("Script", TYPE_STRING, func(): return str(triggers[i]["script"]), func(v):
 		triggers[i]["script"] = str(v)
 		_refresh_trigger_ui(), "What happens, line by line. The Trigger zone tool has examples and checks it.", PROPERTY_HINT_MULTILINE_TEXT)
@@ -2519,7 +2544,7 @@ func _inspect_info(r: Dictionary) -> Dictionary:
 			return {"name": "Ground area %d" % (int(r["i"]) + 1), "type": "Laid ground"}
 		"zone":
 			var n: int = triggers[r["i"]]["cells"].size()
-			return {"name": str(triggers[r["i"]]["name"]), "type": "Trigger (%d square%s)" % [n, "" if n == 1 else "s"]}
+			return {"name": str(triggers[r["i"]]["name"]), "type": "%s (%d square%s)" % ["Difficult ground" if triggers[r["i"]].has("f") else "Trigger", n, "" if n == 1 else "s"]}
 		"checkpoint":
 			return {"name": str(checkpoints[r["i"]]["name"]), "type": "Checkpoint"}
 		"spawn":
@@ -3868,6 +3893,12 @@ func _apply(screen: Vector2, erase: bool) -> void:
 		for bc in _brush_cells(c):
 			_paint_zone(bc, not erase)
 		return
+	if tool == "hard":
+		var on = _surface_point(screen)  # hills too
+		if on != null and _brush_cells(_cell_of(on)).filter(func(bc): return hard_ui.paint(bc, not erase)).size() > 0:
+			hard_ui.refresh()
+			_redraw_logic()
+		return
 	if tool == "spawn":
 		view.spawn = null if erase else Vector3(snappedf(p.x, 0.05), view.edit_level, snappedf(p.z, 0.05))
 		_redraw_logic()
@@ -3935,7 +3966,7 @@ func _update_preview(screen: Vector2) -> void:
 		prop_preview.visible = false
 	if ceil_lines != null:
 		ceil_lines.visible = false
-	if not active or not edit_mode or tool in ["paint", "smooth", "light", "sound", "select", "measure", "terrain", "carve", "stickers", "trigger", "checkpoint", "spawn", "join"] or tool in DmBuilder.TOOLS:
+	if not active or not edit_mode or tool in ["paint", "smooth", "light", "sound", "select", "measure", "terrain", "carve", "stickers", "trigger", "hard", "checkpoint", "spawn", "join"] or tool in DmBuilder.TOOLS:
 		preview.visible = false
 		return
 	var p = _ground_point(screen)
@@ -6313,6 +6344,7 @@ func _update_fight_list() -> void:
 		pick_label.text = "Picked: " + str(who.get("name", "?")) if who is Dictionary else "Pick somebody in the list or on the map to change the order or let them act now."
 		for c in pick_box.get_children():
 			c.disabled = not who is Dictionary
+		easy_check.set_pressed_no_signal(who is Dictionary and int(who.get("entry", who).get("eg", 0)) == 1)
 		for i in 4:
 			order_buttons[i].visible = fight_pick[1] != "" and (i < 3 or turn_order.filter(func(o): return _fight_key(o) == fight_pick[0]).size() > 1)
 	var now := str(rows)
@@ -6690,14 +6722,24 @@ func _on_check_script() -> void:
 		"script": trig_script.text, "checkpoints": checkpoints})
 
 
+# The areas of difficult ground come after the triggers in the list (dm_hard_ground.gd).
+func trig_count() -> int:
+	for i in triggers.size():
+		if triggers[i].has("f"):
+			return i
+	return triggers.size()
+
+
 func _on_new_trigger() -> void:
-	var n := triggers.size() + 1
-	triggers.append({
+	var n := trig_count() + 1
+	if triggers.size() >= n:
+		builder.clear_selection()
+	triggers.insert(n - 1, {
 		"id": "t%d%d" % [Time.get_unix_time_from_system(), randi() % 100000],
 		"name": "Trigger %d" % n, "cells": {},
 		"script": "WHEN player ENTERS\nSAY \"Something stirs.\"\n",
 	})
-	trig_index = triggers.size() - 1
+	trig_index = n - 1
 	_set_tool("trigger")
 	_refresh_trigger_ui()
 	trig_result.text = "Drag over the map to paint its zone, then write the script."
@@ -6707,7 +6749,8 @@ func _on_delete_trigger() -> void:
 	if trig_index < 0:
 		return
 	triggers.remove_at(trig_index)
-	trig_index = mini(trig_index, triggers.size() - 1)
+	builder.clear_selection()
+	trig_index = mini(trig_index, trig_count() - 1)
 	_refresh_trigger_ui()
 
 
@@ -6732,9 +6775,9 @@ func _trigger_title(i: int) -> String:
 
 func _refresh_trigger_ui() -> void:
 	trig_list.clear()
-	for i in triggers.size():
+	for i in trig_count():
 		trig_list.add_item(_trigger_title(i))
-	var has := trig_index >= 0 and trig_index < triggers.size()
+	var has := trig_index >= 0 and trig_index < trig_count()
 	if has:
 		trig_list.select(trig_index)
 		trig_name.text = triggers[trig_index]["name"]
@@ -6753,6 +6796,7 @@ func _refresh_trigger_ui() -> void:
 	cp_label.text = "Checkpoints: " + (", ".join(names) if not names.is_empty() else "none")
 	for r in trig_resets:
 		r.refresh()
+	hard_ui.refresh()
 	_redraw_logic()
 
 
@@ -6798,7 +6842,14 @@ func _place_checkpoint(c: Vector2i, add: bool) -> void:
 func _redraw_logic() -> void:
 	for ch in logic_root.get_children():
 		ch.queue_free()
-	for i in triggers.size():
+	if active:
+		view.hard.set_areas(hard_ui.data())
+	for t in hard_ui.areas():
+		if not t["cells"].is_empty():
+			var at: PackedStringArray = str(t["cells"].keys()[0]).split(",")
+			var tag := _tag(DmHardGround.title(t), Vector3(int(at[0]), float(t["y"]) + 0.37, int(at[1])), DmHardGround.TEXT)
+			logic_root.add_child(tag)
+	for i in trig_count():
 		var t: Dictionary = triggers[i]
 		var first := true
 		for key in t["cells"]:
@@ -6849,7 +6900,7 @@ func _tag(text: String, pos: Vector3, color: Color) -> Label3D:
 
 func _logic_data() -> Dictionary:
 	var ts := []
-	for t in triggers:
+	for t in triggers.slice(0, trig_count()):
 		var cells := []
 		for key in t["cells"]:
 			var xz: PackedStringArray = str(key).split(",")
@@ -6860,6 +6911,8 @@ func _logic_data() -> Dictionary:
 	var out := {"triggers": ts, "checkpoints": checkpoints.duplicate(true)}
 	if not joins.is_empty():
 		out["joins"] = joins.duplicate(true)
+	if triggers.size() > ts.size():
+		out["ground"] = hard_ui.data()
 	return out
 
 
@@ -6887,7 +6940,8 @@ func _set_logic(data) -> void:
 						"y": maxf(float(c.get("y", 0.0)), 0.0) if (c.get("y") is float or c.get("y") is int) else 0.0})
 				if int(c.get("g", 0)) > 0:
 					checkpoints[-1]["g"] = int(c["g"])
-	trig_index = 0 if not triggers.is_empty() else -1
+		hard_ui.load_all(data.get("ground"))
+	trig_index = 0 if trig_count() > 0 else -1
 	trig_result.text = ""
 	_refresh_trigger_ui()
 
@@ -8295,7 +8349,7 @@ func _pick_again(sel: Array, last: Dictionary, a: Dictionary, b: Dictionary, num
 		if not texts.has(part):
 			var two := []
 			for s in [a, b]:
-				var from: Dictionary = s["logic"] if part in ["triggers", "checkpoints"] else s["scene"]
+				var from: Dictionary = {"triggers": s["logic"]["triggers"] + s["logic"].get("ground", [])} if part == "triggers" else s["logic"] if part == "checkpoints" else s["scene"]
 				two.append(view.part_texts(from, part, view._spec_reader(s["scene"])))
 			texts[part] = two
 		var was: Array = texts[part][0]
