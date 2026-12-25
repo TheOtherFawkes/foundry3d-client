@@ -113,6 +113,8 @@ static var ACTIONS := [
 	{"id": "torch", "mode": "player", "keys": [[KEY_L, 0]], "label": "light or douse your torch"},
 	{"id": "next_character", "mode": "player", "keys": [[KEY_X, 0]], "group": "party", "label": "your next / previous character (in a fight: the one whose turn it is)", "name": "next character"},
 	{"id": "previous_character", "mode": "player", "keys": [[KEY_X, M_SHIFT]], "group": "party", "name": "previous character"},
+	{"id": "followers", "mode": "player", "keys": [[KEY_Z, 0]], "group": "followers", "label": "your followers: stay here or follow / go to where you look", "name": "followers: stay here / follow me"},
+	{"id": "followers_go", "mode": "player", "keys": [[KEY_Z, M_SHIFT]], "group": "followers", "name": "followers: go to where you look"},
 	{"id": "hotbar_1", "mode": "player", "pos": true, "keys": [[KEY_1, 0]], "group": "hotbar", "span": true, "label": "hotbar", "name": "hotbar slot 1"},
 	{"id": "hotbar_2", "mode": "player", "pos": true, "keys": [[KEY_2, 0]], "group": "hotbar", "name": "hotbar slot 2"},
 	{"id": "hotbar_3", "mode": "player", "pos": true, "keys": [[KEY_3, 0]], "group": "hotbar", "name": "hotbar slot 3"},

@@ -751,6 +751,10 @@ func _build_ui() -> void:
 	hud.add_piece("return_gm", gm_return_button, false)  # only while the GM plays a character
 	party = preload("res://party_bar.gd").new()
 	party.pick = _go_into
+	party.order = func(what: String, e: Dictionary, to: String): _order(what, e, to)
+	party.players = func() -> Array:
+		return others.keys().filter(func(u): return not others[u].get("away", false) and not others[u].get("extra", false)) \
+				.map(func(u): return {"id": u, "name": others[u].get("name", "?")})
 	party.body_of = func(e: Dictionary): return _body_of({"userId": e.get("userId", ""), "id": e.get("tokenId", "")})
 	party.look_of = func(e: Dictionary) -> Dictionary: return looks.get(str(e.get("userId", "")), {})
 	hud.add_piece("party", party, false)  # from two characters on (message "party")
@@ -1357,6 +1361,37 @@ func _go_into(e: Dictionary) -> void:
 	if not bool(e.get("here", true)):
 		var p := _spot_beside()
 		msg["near"] = {"x": p.x, "z": p.z, "y": p.y}
+	_send(msg)
+
+
+# What we tell our characters nobody is in: "follow", "stay", "go" (to where we look) or
+# "give" (to a player: to). One of them, or (e empty) all.
+func _order(what: String, e: Dictionary, to := "") -> void:
+	if is_dm or load_state != "" or making:
+		return
+	var who: Array = [e] if not e.is_empty() else party.entries.filter(func(x): return bool(x.get("here", false)) and not bool(x.get("current", false)) \
+			and not bool(x.get("dead", false)) and str(x.get("by", "")) == "")
+	if who.is_empty():
+		roll_label.text = "You have no followers here."
+		return
+	var list: Array = who.map(func(x): return {"tokenId": str(x["tokenId"])} if str(x.get("tokenId", "")) != "" else {"actorId": str(x.get("actorId", ""))})
+	if what == "go":
+		# (through whoever stands in the way: often the follower itself)
+		var aim: Vector2 = pointer._aim() if e.is_empty() else get_viewport().get_visible_rect().size / 2.0
+		var hit: Dictionary = view.surface_hit(camera.project_ray_origin(aim), camera.project_ray_normal(aim))
+		var spot = hit.get("position")
+		var pf := Pathfind.new(view)
+		if spot == null or not await pf.ready(get_tree()):
+			roll_label.text = "Look at the ground where they should go."
+			return
+		var places := pf.places(spot, who.size(), {})
+		for i in who.size():
+			var node = _body_of({"userId": who[i].get("userId", ""), "id": who[i].get("tokenId", "")})
+			var way := pf.find((node as Node3D).position, places[i] if i < places.size() else spot) if node != null else {"points": []}
+			list[i]["path"] = Pathfind.to_list(way["points"])
+	var msg := {"type": "party-order", "do": what, "who": list}
+	if to != "":
+		msg["player"] = to
 	_send(msg)
 
 
@@ -3690,11 +3725,15 @@ func _answer_route(msg: Dictionary) -> void:
 		var began := Time.get_ticks_usec()
 		for ask in msg["list"]:
 			var id := str(ask.get("id", ""))
-			if not enemies.has(id) or enemies[id]["dead"]:
+			var from: Vector3
+			if ask.has("userId"):
+				from = Vector3(float(ask["from"][0]), float(ask["from"][2]), float(ask["from"][1]))  # a player's character
+			elif not enemies.has(id) or enemies[id]["dead"]:
 				out.append({"id": id, "dead": true})
 				continue
-			var from: Vector3 = (enemies[id]["node"] as Node3D).position
-			var way := Roam.answer(pf, view, from, ask, _creatures_near(pf, id))
+			else:
+				from = (enemies[id]["node"] as Node3D).position
+			var way := Roam.answer(pf, view, from, ask, _creatures_near(pf, id, ask.has("follow")))
 			way["id"] = id
 			way["start"] = Pathfind.to_list([from])[0]
 			way["points"] = Pathfind.to_list(way["points"])
@@ -3705,9 +3744,13 @@ func _answer_route(msg: Dictionary) -> void:
 	_send({"type": "route", "req": msg.get("req"), "list": out})
 
 
-# Where the other living creatures stand or are going (Vector2 -> level).
-func _creatures_near(pf: Pathfind, but: String) -> Dictionary:
+# Where the other living creatures stand or are going (Vector2 -> level). people: the players' characters too.
+func _creatures_near(pf: Pathfind, but: String, people := false) -> Dictionary:
 	var out := {}
+	for uid in others if people else {}:
+		if "p:" + str(uid) != but:
+			var q: Vector3 = others[uid]["node"].position
+			out[Vector2(q.x, q.z)] = pf._level_at(q)
 	for id in enemies:
 		if id != but and not enemies[id]["dead"]:
 			var t: Vector3 = enemies[id]["target"]
@@ -3841,6 +3884,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if hud.hotbar.handle_event(event):
 			get_viewport().set_input_as_handled()
 			return
+		for a in [["followers", ""], ["followers_go", "go"]]:
+			if not is_dm and event.is_action_pressed(a[0], false, true):
+				_order(a[1] if a[1] != "" else ("stay" if party.anyone_follows() else "follow"), {})
+				get_viewport().set_input_as_handled()
+				return
 		for a in [["next_character", 1], ["previous_character", -1]]:
 			if not is_dm and event.is_action_pressed(a[0], false, true):
 				_go_into(party.next(a[1]))
@@ -4593,6 +4641,12 @@ func _on_teleport(msg: Dictionary) -> void:
 		last_sent = Vector2(token.position.x, token.position.z)
 		_update_camera()
 		return
+	if msg.has("id") and enemies.has(str(msg["id"])):
+		var en: Dictionary = enemies[str(msg["id"])]
+		en["path"] = []
+		(en["node"] as Node3D).position = _landing(msg)
+		en["target"] = Vector3(float(msg.get("x", 0.0)), 0, float(msg.get("z", 0.0)))
+		en["elev"] = float(msg.get("y", 0.0))
 	if not others.has(id):
 		return
 	var o: Dictionary = others[id]

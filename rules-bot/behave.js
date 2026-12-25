@@ -2,8 +2,10 @@
 // script), and the distances that triggers watch (WHEN player WITHIN 3 OF "Goblin").
 //
 // A creature's own behaviour is JSON in its token's flag foundry3d.behave, made by clean():
-//   { move: "" | "wander" | "patrol", centre: [x, z, y], radius, points: [[x, z, y], ...], back: 0/1,
+//   { move: "" | "stay" | "follow" | "wander" | "patrol", whom: "" = its owner, or a name, centre: [x, z, y], radius, points: [[x, z, y], ...], back: 0/1,
 //     speed, pause, through: 0/1, flee: { on: 0/1, from: "players" | "anyone" | a name, within, speed, seen: 0/1 } }
+// One that belongs to a player (Foundry's ownership) follows them unless it was told otherwise: "" is
+// "follow" for those, "stay" keeps it where it is.
 // Distances are straight lines from middle to middle, in squares (1 = the side of one), height included.
 //
 // One tick five times a second looks at every creature that has something to do. Only the clients
@@ -13,6 +15,10 @@
 const ASK_AT_ONCE = 10;   // creatures per question to a client
 const CALM = 2000;        // ms without anyone near until one that fled goes on
 const REPLAN = 500;       // ms between two looks for a better place while it flees
+const KEEP = 1.3;         // squares a follower stays behind whom it follows
+const SLACK = 0.7;        // and how much farther that one has to be before it goes on
+const JUMP = 5;           // whoever is that much farther between two looks was put there: followers go along
+const JUMP_NEAR = 12;     // those that were this near
 const r2 = (n) => Math.round(n * 100) / 100;
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 const lower = (s) => String(s ?? "").toLowerCase();
@@ -27,7 +33,41 @@ function named(list, name) {
   return exact.length ? exact : list.filter((o) => base(o.name) === low);
 }
 
-const DEFAULTS = { move: "", centre: null, radius: 5, points: [], back: 0, speed: 1, pause: 3, through: 0,
+// Follows its owner (one that nobody told anything else).
+const OWNER = { move: "follow", whom: "" };
+
+// What somebody who follows does now, for creatures (below) and characters nobody is in (bot.js).
+// f = what is remembered of it: { led: where the other one was, looked, goal, short }.
+// "jump" = it is put there too, "go" = it needs a new way, "" = it goes on as it does.
+function follows(f, at, lead, now, walking, keep = KEEP) {
+  const was = f.led;
+  f.led = { key: lead.key, x: lead.x, y: lead.y || 0, z: lead.z, t: now };
+  if (was && was.key === lead.key && now - was.t < 2000 && dist(was, lead) > JUMP && dist(was, at) < JUMP_NEAR) {
+    f.goal = null;
+    return "jump";
+  }
+  const far = dist(at, lead);
+  if (far <= keep + SLACK || now - (f.looked || 0) < REPLAN) return "";
+  const moved = !f.goal || dist(f.goal, lead) > 0.4;
+  if (!moved && (walking || now - f.looked < 4 * REPLAN)) return "";
+  f.looked = now;
+  f.goal = { x: lead.x, y: lead.y || 0, z: lead.z };
+  return "go";
+}
+// How far behind the leader each one stays: a file, so that no two make for the same spot.
+function place(sc, leadKey, id) {
+  const files = (sc.files ??= new Map());
+  for (const [k, l] of files) if (k !== leadKey && l.includes(id)) l[l.indexOf(id)] = "";
+  if (!files.has(leadKey)) files.set(leadKey, []);
+  const l = files.get(leadKey);
+  if (!l.includes(id)) l.includes("") ? (l[l.indexOf("")] = id) : l.push(id);
+  return r2(KEEP + 0.7 * l.indexOf(id));
+}
+// It hurries the more the farther it is behind (squares a second for a way that long).
+const pace = (far) => Math.min(8, Math.max(1.2, far * 2));
+const wayLength = (from, path) => path.reduce((sum, q, i) => sum + Math.hypot(q[0] - (i ? path[i - 1] : from)[0], q[1] - (i ? path[i - 1] : from)[1]), 0);
+
+const DEFAULTS = { move: "", whom: "", centre: null, radius: 5, points: [], back: 0, speed: 1, pause: 3, through: 0,
   flee: { on: 0, from: "players", within: 5, speed: 3.5, seen: 0 } };
 
 // What the GM's client sent (all of it, or changes on `was`), made safe. null = does nothing by itself.
@@ -39,7 +79,8 @@ function clean(raw, was = null) {
   const bit = (v, or) => (v === undefined ? or : v ? 1 : 0);
   const f = src.flee && typeof src.flee === "object" ? src.flee : {};
   return {
-    move: ["", "wander", "patrol"].includes(src.move) ? src.move : old.move,
+    move: ["", "stay", "follow", "wander", "patrol"].includes(src.move) ? src.move : old.move,
+    whom: typeof src.whom === "string" ? src.whom.trim() : old.whom || "",
     centre: src.centre === undefined ? old.centre : point(src.centre),
     radius: n(src.radius, old.radius, 0.1),
     points: Array.isArray(src.points) ? src.points.map(point).filter(Boolean) : old.points,
@@ -63,11 +104,13 @@ const parse = (text) => {
     return null;
   }
 };
-const does = (o) => !!o && (o.move !== "" || !!o.flee.on);
+const does = (o) => !!o && (!["", "stay"].includes(o.move) || !!o.flee.on);
 
 // on = what this needs from bot.js:
 //   isLive(name), inFight(name), playedAt(b) (where whoever plays that creature has it, else null),
-//   people(sc) [{ key, userId, name, x, z, y }], askRoutes(sc, list), write(list) (returns ids that are gone),
+//   people(sc) [{ key, userId, name, x, z, y }],
+//   leader(sc, users, last) (where the player among these is whom it follows, { key, x, z, y }, or null),
+//   bring(sc, b, at) (puts it beside there at once), askRoutes(sc, list), write(list) (returns ids that are gone),
 //   walk(sc, id, from, path, speed), lockedAt(sc, from, path) (index of the point behind a locked door, else -1),
 //   zone(sc, b, x, z), near(sc, trigger, who, that) (a distance trigger goes off), noteSpot(sc, e), tell(sc)
 module.exports = (on) => {
@@ -84,7 +127,7 @@ module.exports = (on) => {
         const at = where(b);
         Object.assign(e, { x: at.x, z: at.z, y: at.y });
       }
-      Object.assign(b, { name: e.name, friendly: e.dp === 1, dead: !!e.dead, body: !!e.body, stuck: e.mv === 0, pace: e.mv || 1, at: { x: e.x, z: e.z, y: e.y || 0 }, rot: e.rot || 0 });
+      Object.assign(b, { name: e.name, friendly: e.dp === 1, dead: !!e.dead, body: !!e.body, owners: e.ow || [], stuck: e.mv === 0, pace: e.mv || 1, at: { x: e.x, z: e.z, y: e.y || 0 }, rot: e.rot || 0 });
       if (b.text !== e.bh) {
         b.text = e.bh;
         b.own = parse(e.bh);
@@ -165,7 +208,7 @@ module.exports = (on) => {
       }
       const at = where(b);
       b.script = {
-        move: a.op, points: (a.points || []).map((p) => [p[0], p[1], null]), back: a.pingpong ? 1 : 0, speed: a.speed, pause: a.wait || 0,
+        move: a.op, whom: a.whom || "", points: (a.points || []).map((p) => [p[0], p[1], null]), back: a.pingpong ? 1 : 0, speed: a.speed, pause: a.wait || 0,
         through: a.straight ? 1 : 0, centre: a.of ? [a.of.x, a.of.z, at.y] : [at.x, at.z, at.y], radius: a.within, crowd: list.length > 1,
       };
       b.i = 0;
@@ -182,7 +225,7 @@ module.exports = (on) => {
   function stop(sc, list) {
     for (const b of list) {
       b.script = b.flee = null;
-      if (does(b.own)) hold(b);
+      if (busy(b)) hold(b);
     }
     on.tell(sc);
     return halt(sc, list);
@@ -223,7 +266,7 @@ module.exports = (on) => {
       b.again = true;
     }
     release(sc, list);
-    return halt(sc, list.filter((b) => !b.own?.move));
+    return halt(sc, list.filter((b) => !b.own?.move || b.own.move === "stay"));
   }
   // The GM put it somewhere else: the area it wanders in goes along. Returns what to keep of it.
   function moved(sc, id, at) {
@@ -262,13 +305,28 @@ module.exports = (on) => {
     await halt(sc, [...sc.beings.values()].filter((b) => busy(b)));
   }
 
-  const busy = (b) => !!b.script || !!b.flee?.on || does(b.own);
+  const ownsUp = (b) => b.owners?.length > 0 && !b.own?.move; // a player's: it follows
+  const busy = (b) => !!b.script || !!b.flee?.on || does(b.own) || ownsUp(b);
   const mainOf = (b) => {
-    if (b.script || !b.own?.move) return b.script;
+    if (b.script) return b.script;
+    if (!b.own?.move) return ownsUp(b) ? OWNER : null;
+    if (b.own.move === "stay") return null;
     if (!b.own.centre) b.own.centre = [b.at.x, b.at.z, b.at.y];
     return b.own;
   };
   const fleeOf = (b) => { const f = b.flee || b.own?.flee; return f?.on ? f : null; };
+
+  // It follows somebody now (not one that was told to stay, or that somebody plays).
+  const isFollowing = (b) => !b.dead && !b.body && !b.held && mainOf(b)?.move === "follow" && !on.playedAt(b);
+  // Whom it follows: { key, x, z, y }, or null (not here).
+  function leaderOf(sc, b, whom, people) {
+    if (!whom) return on.leader(sc, b.owners || [], b.lead);
+    const at = where(b);
+    const list = named(people.concat(all(sc).filter((o) => o !== b && !o.dead).map((o) => ({ key: "e:" + o.id, id: o.id, name: o.name, ...where(o) }))), whom);
+    return list.sort((x, y) => dist(x, at) - dist(y, at))[0] || null;
+  }
+  // Whoever it follows is the party's affair on a road (travel.js).
+  const taken = (b) => busy(b) && !(isFollowing(b) && !fleeOf(b));
 
   // ---------- The tick ----------
 
@@ -294,7 +352,7 @@ module.exports = (on) => {
       const was = b.doing;
       think(sc, b, now, fight, people, asks);
       const main = mainOf(b);
-      b.doing = b.why || (b.fleeing ? (b.cornered ? "cornered" : "flee") : b.back ? "back" : main ? main.move : "ready");
+      b.doing = b.why || (b.fleeing ? (b.cornered ? "cornered" : "flee") : b.back ? "back" : main?.move === "follow" ? (b.lone ? "alone" : b.short ? "cut off" : "follow") : main ? main.move : "ready");
       if (b.doing !== was) told = true;
     }
     for (let i = 0; i < asks.length; i += ASK_AT_ONCE) {
@@ -347,6 +405,21 @@ module.exports = (on) => {
       b.next = now;
     }
     const keep = (p) => !!flee && near(sc, { ...b, at: p, walk: null, id: "" }, { ...flee, within: flee.within + 0.5 }, people, b).length > 0;
+    if (main?.move === "follow") {
+      if (b.again && walking(b)) halt(sc, [b]).catch(() => {});
+      b.again = false;
+      b.arrive = b.back = null;
+      if (sc.trip?.on && sc.trip.pets.has(b.id)) return;
+      const lead = leaderOf(sc, b, main.whom, people);
+      b.lone = !lead;
+      if (!lead || now < b.next || keep(lead)) return;
+      const f = (b.after = b.after || {});
+      b.keep = place(sc, lead.key, b.id);
+      const what = follows(f, where(b), lead, now, walking(b), b.keep);
+      if (what === "jump") on.bring(sc, b, lead);
+      if (what === "go") ask({ follow: [r2(lead.x), r2(lead.z), r2(lead.y || 0)], what: "follow", pause: 0, through: main.through });
+      return;
+    }
     if (b.again) {
       b.again = false;
       b.arrive = null;
@@ -408,7 +481,7 @@ module.exports = (on) => {
     for (const a of asks) {
       const run = a.flee ? { flee: a.threats.map(pt), within: a.flee.within, seen: a.flee.seen } : null;
       if (mainOf(a.b)?.through || a.through) answers.set(a.b.id, straight(a));
-      else list.push({ id: a.b.id, ...(run || (a.wander ? { wander: a.wander, radius: a.radius, away: a.away.map(pt), within: a.within } : { to: a.to, crowd: a.crowd ? 1 : 0 })) });
+      else list.push({ id: a.b.id, ...(run || (a.follow ? { follow: a.follow, keep: a.b.keep } : a.wander ? { wander: a.wander, radius: a.radius, away: a.away.map(pt), within: a.within } : { to: a.to, crowd: a.crowd ? 1 : 0 })) });
     }
     if (list.length) for (const r of (await on.askRoutes(sc, list)) || []) answers.set(String(r.id), r);
     const now = Date.now();
@@ -439,9 +512,14 @@ module.exports = (on) => {
         if (cut >= 0) path = path.slice(0, cut);
       }
       b.cornered = !!a.flee && !path.length;
+      if (a.follow) {
+        b.short = !!r.short || (!path.length && dist(where(b), { x: a.follow[0], z: a.follow[1], y: a.follow[2] }) > 2 * b.keep);
+        a.speed = pace(wayLength(r.start, path));
+        if (wayLength(r.start, path) < 0.2) path = [];
+      }
       if (!path.length) {
         b.job = null;
-        if (!a.flee) b.arrive = { what: a.what, pause: Math.max(0.5, a.pause) };
+        if (!a.flee && !a.follow) b.arrive = { what: a.what, pause: Math.max(0.5, a.pause) };
         continue;
       }
       off.push({ a, b, job, path, from: r.start, puts: b.puts });
@@ -471,7 +549,7 @@ module.exports = (on) => {
       b.mine = true;
       b.runs = !!a.flee;
       b.zoneAt = { x: from[0], z: from[1] };
-      b.arrive = a.flee ? null : { what: a.what, pause: a.pause };
+      b.arrive = a.flee || a.follow ? null : { what: a.what, pause: a.pause };
     }
   }
 
@@ -489,6 +567,9 @@ module.exports = (on) => {
       }
       const l = Math.hypot(dx, dz), turn = Math.random() * 2 * Math.PI, far = a.flee.within + 1;
       to = l > 0.001 ? [at.x + (dx / l) * far, at.z + (dz / l) * far, at.y] : [at.x + Math.cos(turn) * far, at.z + Math.sin(turn) * far, at.y];
+    } else if (a.follow) {
+      const d = Math.hypot(a.follow[0] - at.x, a.follow[1] - at.z), t = d > a.b.keep ? 1 - a.b.keep / d : 0;
+      to = [at.x + (a.follow[0] - at.x) * t, at.z + (a.follow[1] - at.z) * t, a.follow[2]];
     } else if (a.wander) {
       const turn = Math.random() * 2 * Math.PI, far = Math.sqrt(Math.random()) * a.radius;
       to = [a.wander[0] + Math.cos(turn) * far, a.wander[1] + Math.sin(turn) * far, a.wander[2]];
@@ -558,8 +639,8 @@ module.exports = (on) => {
   }
 
   // For the GM's Selection window.
-  const state = (b) => ({ id: b.id, own: b.own, doing: busy(b) || b.back ? b.doing || b.why || "" : "", script: !!b.script || !!b.flee });
+  const state = (b) => ({ ...(b.owners?.length ? { owned: 1 } : {}), id: b.id, own: b.own, doing: busy(b) || b.back ? b.doing || b.why || "" : "", script: !!b.script || !!b.flee });
 
-  return { learn, where, walks, put, halt, command, stop, held, release, changed, moved, reset, pause, tick, forget, check, find, state, busy };
+  return { learn, where, walks, put, halt, command, stop, held, release, changed, moved, reset, pause, tick, forget, check, find, state, busy, taken, isFollowing };
 };
-Object.assign(module.exports, { clean, does, named });
+Object.assign(module.exports, { clean, does, named, follows, pace, wayLength, place });

@@ -5,10 +5,10 @@ extends VBoxContainer
 
 const Reach := preload("res://reach.gd")
 const Pathfind := preload("res://pathfind.gd")
-const MOVES := [["", "Stays"], ["wander", "Wanders"], ["patrol", "Patrols a route"]]
-const START := {"move": "", "radius": 5.0, "points": [], "back": 0, "speed": 1.0, "pause": 3.0, "through": 0,
+const MOVES := [["stay", "Stays"], ["follow", "Follows"], ["wander", "Wanders"], ["patrol", "Patrols a route"]]
+const START := {"move": "", "whom": "", "radius": 5.0, "points": [], "back": 0, "speed": 1.0, "pause": 3.0, "through": 0,
 	"flee": {"on": 0, "from": "players", "within": 5.0, "speed": 3.5, "seen": 0}}
-const NOW := {"wander": "wandering", "patrol": "on its route", "move": "walking where a script sent it", "flee": "running away",
+const NOW := {"follow": "following", "alone": "waiting: whoever it follows isn't here", "cut off": "following, but there is no way to them", "wander": "wandering", "patrol": "on its route", "move": "walking where a script sent it", "flee": "running away",
 	"cornered": "it wants to run away, but can't get any farther", "back": "going back to its place", "ready": "at its place, watching for whoever it runs from",
 	"held": "stays here, as you moved or stopped it. Go on lets it carry on", "fight": "waits until the fight is over", "stuck": "can't walk: a status effect holds it",
 	"played": "waits while somebody plays it", "dead": "dead"}
@@ -23,6 +23,7 @@ var starts := {}              # creature id -> where it stood when drawing began
 var filling := false          # the controls are being set, not used
 
 var move_pick: OptionButton
+var whom_pick: OptionButton   # whom it follows
 var spins := {}               # setting -> SpinBox
 var rows := {}                # setting -> its row
 var draw_button: Button
@@ -58,6 +59,10 @@ func setup(dm_mode) -> void:
 		move_pick.add_item(m[1])
 		move_pick.set_item_metadata(-1, m[0])
 	move_pick.item_selected.connect(_on_move)
+	row = _row(self, "whom", "Whom")
+	whom_pick = _pick(row, "Whom it follows. Its owner = the player it was given to (Give to player), in whichever character they play.\nCreatures that belong to a player follow them by themselves, until told otherwise.")
+	whom_pick.get_popup().about_to_popup.connect(func(): _fill_names(whom_pick, [["Its owner", ""]], str(_own().get("whom", ""))))
+	whom_pick.item_selected.connect(func(i: int): _change({"whom": whom_pick.get_item_metadata(i)}))
 	_spin("radius", "Within", "squares", 0.5, 0.1, "It wanders up to this far from the middle of its area, in a straight line (the blue ring). The middle is where it stood when you chose Wanders; dragging the creature takes the area along.")
 	row = HFlowContainer.new()
 	add_child(row)
@@ -235,16 +240,20 @@ func _on_move(i: int) -> void:
 
 # Creatures and characters it can run from: one name, or all with that name and a number.
 func _fill_from(want: String) -> void:
-	from_pick.clear()
-	for o in [["Players", "players"], ["Anyone", "anyone"]] + names():
-		from_pick.add_item(o[0])
-		from_pick.set_item_metadata(-1, o[1])
+	_fill_names(from_pick, [["Players", "players"], ["Anyone", "anyone"]], want)
+
+
+func _fill_names(pick: OptionButton, first: Array, want: String) -> void:
+	pick.clear()
+	for o in first + names():
+		pick.add_item(o[0])
+		pick.set_item_metadata(-1, o[1])
 		if str(o[1]).to_lower() == want.to_lower():
-			from_pick.select(from_pick.item_count - 1)
-	if str(from_pick.get_selected_metadata()).to_lower() != want.to_lower():
-		from_pick.add_item(want)
-		from_pick.set_item_metadata(-1, want)
-		from_pick.select(from_pick.item_count - 1)
+			pick.select(pick.item_count - 1)
+	if str(pick.get_selected_metadata()).to_lower() != want.to_lower():
+		pick.add_item(want)
+		pick.set_item_metadata(-1, want)
+		pick.select(pick.item_count - 1)
 
 
 # [what the list says, the name], also for the lines of scripts.
@@ -282,7 +291,7 @@ func on_message(msg: Dictionary) -> void:
 	for o in msg.get("list", []):
 		var id := str(o.get("id", ""))
 		var was := str(known.get(id, {}).get("doing", ""))
-		var next := {"own": o.get("own"), "doing": str(o.get("doing", "")), "script": bool(o.get("script", false))}
+		var next := {"own": o.get("own"), "doing": str(o.get("doing", "")), "script": bool(o.get("script", false)), "owned": bool(o.get("owned", false))}
 		if next["doing"] == "held" and was not in ["", "held"] and dm.enemies.has(id):
 			dm._gm_status("%s stays there now. Selection > Go on lets it carry on by itself." % dm.enemies[id]["name"])
 		if not waiting.is_empty() and waiting["ids"].has(id) and known.has(id):
@@ -300,6 +309,8 @@ func refresh() -> void:
 	var own := _own()
 	var flee: Dictionary = own["flee"]
 	var move := str(own["move"])
+	if move == "":  # nobody said: it follows if it is a player's
+		move = "follow" if known.get(dm.selected_id, {}).get("owned", false) else "stay"
 	filling = true
 	for i in MOVES.size():
 		if MOVES[i][0] == ("patrol" if drawing else move):
@@ -314,12 +325,14 @@ func refresh() -> void:
 	seen_check.button_pressed = bool(flee["seen"])
 	_fill_from(str(flee["from"]))
 	filling = false
+	_fill_names(whom_pick, [["Its owner", ""]], str(own.get("whom", "")))
+	rows["whom"].visible = move == "follow" and not drawing
 	rows["radius"].visible = move == "wander" and not drawing
 	rows["route"].visible = move == "patrol" or drawing
 	back_check.visible = rows["route"].visible
-	rows["speed"].visible = move != "" or drawing
+	rows["speed"].visible = move in ["wander", "patrol"] or drawing
 	rows["pause"].visible = rows["speed"].visible
-	through_check.visible = rows["speed"].visible
+	through_check.visible = rows["speed"].visible or move == "follow"
 	flee_box.visible = bool(flee["on"])
 	draw_button.text = "Finish route" if drawing else "Draw route..."
 	route_label.text = "%d points" % (clicks.size() + 1 if drawing else (own["points"] as Array).size())
