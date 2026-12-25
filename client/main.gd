@@ -1857,6 +1857,9 @@ func _on_module_message(msg: Dictionary) -> void:
 			var en = enemies.get(str(msg.get("id", "")))
 			var pts = msg.get("points", [])
 			if en is Dictionary and pts is Array:
+				var was = msg.get("from")  # it was too far away to be seen until now: this is where it is
+				if was is Array and was.size() >= 3:
+					en["node"].position = Vector3(float(was[0]), float(was[2]), float(was[1]))
 				var path: Array = []
 				var heights: Array = []
 				for q in pts:

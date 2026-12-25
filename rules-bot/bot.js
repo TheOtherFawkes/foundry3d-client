@@ -583,6 +583,7 @@ function send(data) {
   if (data.to === "all" && typeof data.scene === "string") {
     const all = watchers();
     only = all.filter((u) => sceneSeen(u) === data.scene);
+    if (data.type === "path" || data.type === "enemy-path") only = only.filter((u) => seesMoving(u, stateNow(data.scene), data.userId ? playerKey(data.userId) : enemyKey(data.id), !!data.led));
     if (!only.length) return;
     if (only.length === all.length) only = null;
   }
@@ -604,6 +605,42 @@ function send(data) {
 // Everybody who is in the game, and the scene each has on their screen ("" = none).
 const watchers = () => [...new Set([...dms.keys(), ...possessed.keys(), ...sessions.keys()])].filter((u) => dms.has(u) || isHere(u));
 const sceneSeen = (u) => possessed.get(u)?.scene ?? (dms.has(u) ? dms.get(u).view || "" : sessions.get(u)?.scene || "");
+
+// Who walks where goes only to the players who are near enough to see it: as far as they see at all in this scene
+// (its draw distance and fog), and some way more, so nobody pops up. Where everybody is still goes to all of them once
+// a second. GMs, who can look anywhere, get everything.
+const EARLY = 10, LATE = 16; // squares beyond what they see: from here on they hear of somebody, and here no longer
+const nearby = new Map(); // user id -> { scene, keys: whose steps they get, "p:<user>" / "e:<token>" }
+function sightRange(sc) { // squares; the client makes the same out of these (scene_fog.gd _set_haze)
+  if (!sc.scene) return Infinity;
+  const d = sc.scene.distance || { on: 1, d: 150 }, f = sc.scene.fog; // (scene_sky.gd DEFAULTS)
+  return Math.min(d.on && d.d > 0 ? d.d : Infinity, f?.on && f.dd > 0 ? (f.st > 0 ? f.st + 2.1 / f.dd : 4.6 / f.dd) : Infinity);
+}
+function seesMoving(user, sc, key, led = true) { // led: whoever it is may not know it themselves
+  if (dms.has(user)) return true;
+  const range = sightRange(sc), p = possessed.get(user);
+  const me = p?.enemy ? enemyKey(p.tokenId) : playerKey(p?.ownerId || user);
+  if (key === me) return led || !!p; // (their own steps are what they sent)
+  if (range === Infinity) return true;
+  let n = nearby.get(user);
+  if (n?.scene !== sc.name) nearby.set(user, (n = { scene: sc.name, keys: new Set() }));
+  const a = riders.vehicleOf(sc, me)?.at || whereIs(sc, me) || sessions.get(user)?.at || sessions.get(user)?.position, b = whereIs(sc, key);
+  if (!a || !b) return true;
+  const near = Math.hypot(a.x - b.x, a.z - b.z) <= range + (n.keys.has(key) ? LATE : EARLY);
+  if (near) n.keys.add(key); else n.keys.delete(key);
+  return near;
+}
+// Creatures on their way that a player has come near to meanwhile: from where they are now, with the rest of their way.
+function lookAround(user) {
+  const sc = states.get(sceneSeen(user));
+  if (!sc || dms.has(user) || !isHere(user) || sightRange(sc) === Infinity) return;
+  for (const b of sc.beings.values()) {
+    const key = enemyKey(b.id), n = nearby.get(user), knew = n?.scene === sc.name && n.keys.has(key);
+    if (knew === seesMoving(user, sc, key) || knew) continue;
+    const way = behave.rest(b);
+    if (way) send({ to: user, type: "enemy-path", scene: sc.name, id: b.id, ...way });
+  }
+}
 
 // Foundry's server may cut the connection of whoever sends more than a megabyte at once (Socket.IO's usual
 // limit), so anything longer goes in pieces; client/foundry_link.gd puts them together.
@@ -783,6 +820,7 @@ function jumped(key, at, seated = false) { // seated: they stay on what they rid
   }
   for (const [, p] of playing) p.at = at;
   if (sessions.has(key)) sessions.get(key).at = at;
+  setTimeout(() => watchers().forEach(lookAround), 50); // whoever walks near there now
 }
 const dms = new Map(); // Foundry user id -> { name } for Gamemaster users using the DM client
 const left = new Map(); // user id -> { dm, playing } of those who left: a late notice of an older connection may say so of one who is here
@@ -3093,6 +3131,7 @@ async function handle(from, msg) {
         const owner = s.ownerId ? sessions.get(s.ownerId) : null;
         countSteps(sc.name, from, s, (owner || s).at || s.position, points.concat([[x, z]]));
         s.at = { x, z, y }; // last known spot, for USES triggers and SPAWN/PLACE at the player
+        lookAround(from);
         if (owner) {
           owner.at = s.at; // the GM walks a joined player's character
           owner.rot = s.rot;
@@ -6888,17 +6927,19 @@ const behave = Behave({
   tell: tellBehave,
 });
 // Vehicles and mounts, and who is on them.
+// Where someone ("p:<user>" or "e:<token>") is now; false = dead, null = not in this scene.
+function whereIs(sc, key) {
+  const id = key.slice(2);
+  if (key[0] === "e") {
+    const b = sc.beings.get(id);
+    return !b ? null : b.dead ? false : { ...behave.where(b), rot: [...possessed.values()].find((p) => p.enemy && p.tokenId === id)?.rot ?? b.rot };
+  }
+  const s = sessions.get(id);
+  if (!s || s.scene !== sc.name || !(s.at || s.position)) return null;
+  return s.bodyElsewhere || downNow.get(id) === "dead" ? false : { y: 0, ...(s.at || s.position), rot: s.rot || 0 };
+}
 const riders = Riders({
-  place(sc, key) {
-    const id = key.slice(2);
-    if (key[0] === "e") {
-      const b = sc.beings.get(id);
-      return !b ? null : b.dead ? false : { ...behave.where(b), rot: [...possessed.values()].find((p) => p.enemy && p.tokenId === id)?.rot ?? b.rot };
-    }
-    const s = sessions.get(id);
-    if (!s || s.scene !== sc.name || !(s.at || s.position)) return null;
-    return s.bodyElsewhere || downNow.get(id) === "dead" ? false : { y: 0, ...(s.at || s.position), rot: s.rot || 0 };
-  },
+  place: whereIs,
   playedBy: (sc, key) => (key[0] === "e" ? [...possessed].find(([, p]) => p.enemy && p.tokenId === key.slice(2))?.[0] || ""
     : playerIn(key.slice(2), "") || [...possessed].find(([, p]) => p.ownerId === key.slice(2))?.[0] || (led.has(key.slice(2)) ? "led" : "")),
   set(sc, key, at) {
@@ -7312,6 +7353,7 @@ async function broadcastPositions() {
       else for (const [gm, d] of dms) if (d.view === scene) send({ to: gm, ...msg });
     }
     tellWhere();
+    watchers().forEach(lookAround);
     if (namesChanged) {
       namesChanged = false;
       tellNames();
