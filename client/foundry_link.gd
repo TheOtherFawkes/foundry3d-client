@@ -39,6 +39,8 @@ var _http: HTTPRequest = null
 var gms := {}            # user id -> Gamemaster or Assistant (the bot may be either), from the user list
 var _bot := ""           # the rules bot's user, known from its messages: ours go only to it
 var _told := false       # this server says who sent a message
+var _looking := false   # the user list is being read again; what came meanwhile: _held
+var _held: Array = []
 var _looked := 0         # when the user list was last read again (_look_again)
 var _part := {}          # a message that comes in pieces: {id, n: how many are here, data}
 var _said := {}          # what the log was told already
@@ -161,6 +163,7 @@ func close() -> void:
 	_acks.clear()
 	_bot = ""
 	_told = false
+	_held = []
 	if is_instance_valid(_http):
 		_http.cancel_request()
 		_http.queue_free()
@@ -321,7 +324,7 @@ func _is_from_bot(args: Array) -> bool:
 		_told = true
 		if not gms.get(sender, true):  # (somebody the list didn't have yet: a new user)
 			_say_once("Left out a message in the rules bot's name from user " + sender)
-			_look_again(sender)
+			_look_again(sender, args)
 			return false
 		if gms.get(sender, false):
 			_bot = sender
@@ -338,23 +341,42 @@ func _is_from_bot(args: Array) -> bool:
 
 
 # They may have become a Gamemaster since the user list was read: it is read anew, over a connection of its own.
-func _look_again(sender: String) -> void:
+# What they said waits for it, and is only heard if they really are one.
+func _look_again(sender: String, args: Array) -> void:
+	if _looking:
+		if _held.size() < 1000:
+			_held.append(args)
+		return
 	if _looked > 0 and Time.get_ticks_msec() < _looked + 20000:
 		return
-	_looked = Time.get_ticks_msec()
+	_looking = true
+	_held = [args]
 	var other: Node = (get_script() as GDScript).new()
 	add_child(other)
-	var end := func(_x = null): other.queue_free()
+	var end := func(_x = null):
+		if other.is_queued_for_deletion():
+			return
+		other.queue_free()
+		_looking = false
+		var held := _held
+		_held = []
+		if other.gms.is_empty():
+			return  # no answer: the next message asks again
+		_looked = Time.get_ticks_msec()
+		for id in other.gms:
+			if other.gms[id] and not gms.get(id, false):
+				gms[id] = true
+				print("User %s is a Gamemaster now" % id)
+		for a in held:
+			if gms.get(str(a[-1]), false):
+				_on_event(MODULE_EVENT, a)
 	other.failed.connect(end)
-	other.users_received.connect(func(_users):
-		if other.gms.get(sender, false):
-			gms[sender] = true
-			print("User %s is a Gamemaster now" % sender)
-		end.call())
+	other.users_received.connect(end)
 	other.fetch_users(base_url)
-	get_tree().create_timer(15.0).timeout.connect(func():
-		if is_instance_valid(other):
-			other.queue_free())
+	var timer := Timer.new()  # (goes with it)
+	other.add_child(timer)
+	timer.timeout.connect(end)
+	timer.start(15.0)
 
 
 func _say_once(text: String) -> void:
