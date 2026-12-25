@@ -66,6 +66,7 @@ Moving characters as the GM (Play mode, Select): drag a player's character or a 
 - Walk up to a body and press E to see what it carries. **Take** takes one thing, **Take all** everything, silver included. Esc or walking away closes it.
 - The things move to your character in Foundry. Several players can search one body; whoever is quicker gets it. During a fight you can look any time, but take only on your turn.
 - To put something on a creature beforehand, use Selection > Stats and items....
+- The Item tool (Play mode) lays an item on the floor or ground you click. With Select, in Scene or Play mode, click a laid item to pick it: drag it, or type its Position in Selection; Delete or **Take away** removes it, Ctrl+Z brings it back. Players take it with E.
 - Beside a door or a laid item, look at the body to search it; otherwise E uses the door or the item.
 
 ### Names and hit points of creatures
@@ -165,6 +166,17 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 - **Clutter lists** are sets of objects. Fill a list with tags, with parts of file names, or by hand from "All objects" (pick, then Add; or drag). The x takes an object out, and it stays out. "How often" says how much each one comes up: 2 is twice as often as 1, 0 is never.
 - **Clutter styles** say which lists, or single objects, go where: dungeon rooms, houses, caves, stalagmites and stalactites in caves, outside, round houses, the town square, lights, fences, house walls. "Amounts and sizes" sets how many and how big.
 - Lists and styles can be made, copied, renamed and deleted, also the ones that came with the game. "Restore deleted" and "Reset..." bring those back.
+
+### Caves dug out of rock
+
+In the Generator pick the preset "Carved cave", or Kind: Cave with Caves: Carved.
+
+- There are no storeys and no stairs. Chambers lie at different heights, and the tunnels between them climb, dip, wind and sometimes turn over themselves. Every slope can be walked, by players and creatures.
+- **Climb** = metres from the lowest chamber to the highest. 0 = the whole cave at one height.
+- **Loops** = how many extra tunnels lead to chambers a second way, over and under the others. 0 = one way only.
+- **Hallway length** 0 = chambers melt into each other without tunnels.
+- PgUp and PgDn go through the cave's heights in steps while you build, so you can place things at each of them. The Carve tool changes the cave by hand.
+- Caves you saved earlier stay as they are. Generate makes a new one.
 
 ### Stalagmites, stalactites and cave columns
 

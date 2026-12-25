@@ -647,6 +647,27 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Weapon ranges are decided in squares by the rules module; people read them in metres (`reach.gd metres`, `data.metresPerSquare` for the module). Only what the GM types into fields is in squares.
 - Check: `SHOTS=<folder> node tools/check_pointer.js` (needs a screen).
 
+### Items lying in the scene (owner report, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** placed items "cannot be selected, deleted, moved, or interacted with by the players". Two causes: the Item tool put them on the build level's flat plane, not on the hill or floor that was clicked, so they lay at a height no player reached; and Select left them out.
+- `client/dm_laid.gd` (`dm.laid`): picking, dragging, removing in both modes. They stay out of the scene file and of `builder.sel`; undo steps are messages (`"char": "laid"` on the undo stack), also with Ctrl+Z in Play mode. The bot keeps what was removed in `lootGone` until it stops.
+- `scene_view.gd laid_y` = the height an item really lies at. Everything that asks how far away one is has to use it, not the saved `y`: older ones have a wrong one. `LAID_MODELS` = what they look like; the Library has no coffin and no altar, so those two are still made in code.
+- Messages: GM `loot-move {scene, items:[{id,x,y,z}]}`, `loot-remove {scene, ids}`, `loot-back {scene, ids}`; bot `loot-laid {scene, id}` to the GM who laid it; `loot-take` carries `y`.
+- Check: `xvfb-run -a -s "-screen 0 1920x1200x24" node tools/check_laid.js`.
+
+### No extra initiative rolls (owner report, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** "there is immediately a chat input of the group rolling for initiative, but it doesn't count towards the real" one. With "party d6" only that d6 is a roll people see. The order within a side still comes from the system's own formula, worked out without a chat line (`acts.js quiet`), at the start and for whoever joins later. With individual initiative every roll counts and is shown.
+- Check: `node tools/check_turns.js`.
+
+### Delete in both modes, no T-pose while dressing (owner reports, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** "the delete keyboard key no longer removes them"; "the model constantly snaps between T-pose and the adjustment".
+- **Delete:** Select picks creatures in Scene mode too, but there the key only knew built things. `dm_mode.gd` asks `selection` / `picked_players` first when nothing built is picked, also for Edit > Delete.
+- Foundry throws after deleting a token when no map is drawn (`canvas` is null), which is always so in the bot's page. Every `deleteEmbeddedDocuments("Token", ..)` has to swallow that when the tokens are gone, or what follows never runs. `tools/stand_in.js` throws the same.
+- **T-pose:** a changed look is a new model, and a new skeleton is drawn once in its rest pose before its animation starts. `avatar.gd _use_model` puts it into the pose of the one before at once. Anything else that swaps a model has to do the same.
+- Checks: `tools/check_laid.js` (Delete), `tests/moves_check.tscn` (look changes).
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):
@@ -1129,3 +1150,13 @@ Build order (set 2026-12-12; one step per build):
 - **Torches:** the module's rule `torch` and `data/hands.json`. `foundry.js toggleTorch` asks only for the module's own torch; a light set on the token in Foundry (lanterns) stays as it was. `bot.js torchesOut` puts it out whenever the actor changed and no torch is held.
 - `itemChanged` and Equip share `makesRoom` in Mörk Borg's `rules.js`; a torch takes a hand for attacks per turn too.
 - Checks: `node tools/check_hauling.js` (two players), `node tools/check_vehicles.js`. `check_followers.js` failed on one step before this already.
+
+### Generated carved caves slope (owner ask, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** "Rather than having proper stairs, can we build the cave itself as slanting, sloping, and looping? No stairs, just inclining terrain? Still conveniently smooth floors for play."
+- `client/carved_gen.gd` plans the cave itself (it no longer copies the built cave's rooms): chambers at any height, tunnels as lines with a height for every point, then the rock's field from that. No slope steeper than GRADE, `CRUST` of rock between passages above each other. Of several candidates for each chamber the one with most crossings is taken. Built caves (`caves: built`) keep levels and stairs.
+- Settings `climb` (squares) and `loops`; `levels` doesn't count for carved ones, old settings with several levels get a `climb` of the same height. The same layout number now gives another carved cave than before; saved scenes hold the rock itself and stay as they are.
+- Where floors slope there are no storeys: `carved.gd levels()` starts a build level every `STOREY` (1.5 squares) of height. Whatever asks for a cave's floor or ceiling at the build level has to look up to that much higher (`stand`, `ceiling`, `scatter.gd _floor_y`).
+- Too narrow or too tightly curved tunnels come apart in the walkable map: least half width 0.75, bends limited in `_fits`. `carved_ways.gd KNEE` stays.
+- Where two parts of a cave's floor meet, `pathfind.gd` lays links every half square and leaves out those that lead through an object (`_stands_in`); an object there blocks both parts.
+- Checks: `tests/carved_check.tscn` (slopes, both ways through every tunnel, rock between passages; `SHOTS=<folder>` with `xvfb-run` for pictures), `tests/ways_check.tscn -- --kind=carved`.

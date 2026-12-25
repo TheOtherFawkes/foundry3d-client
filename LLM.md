@@ -183,12 +183,14 @@ shouldn't be grass, add paths as `grounds` (`"u": 1`), `sky: day`, and many prop
 | height | 3 | 1.5-8 | wall height |
 | hall_len | 4 | 0-20 | hallway length; 0 = rooms join wall to wall (sprawl) |
 | hall_w | 2 | 1-5 | hallway width (1.5+ for doors) |
-| levels | 1 | 1-4 | stacked floors joined by stairs |
+| levels | 1 | 1-4 | stacked floors joined by stairs (not in carved caves: they use `climb`) |
+| climb | 6 | 0-36 | carved caves only: squares from the lowest chamber to the highest; sloping tunnels join them, no stairs; 0 = all at one height |
+| loops | 0.4 | 0-1 | carved caves only: extra tunnels (share of the chambers) that join chambers a second way, over and under the others |
 | doors | 0.5 | 0-1 | chance an entrance has a door |
 | clutter | 0.4 | 0-1 | furniture and debris |
 | round | 0 | 0-1 | share of round rooms |
 | rough | 0 | 0-1 | bumpy cave walls |
-| caves | built | built, carved | caves only: built = level floors and upright walls (`rooms`); carved = dug out of solid rock with uneven floors and domed ceilings (`rock`) |
+| caves | built | built, carved | caves only: built = level floors and upright walls (`rooms`); carved = dug out of solid rock (`rock`): chambers at any height, sloping and winding tunnels over and under each other, domed ceilings |
 | roofs | true | | ceilings |
 | floor / wall | stone | texture id, or a group | plain walls and floors; stairs and roofs take the wall's |
 | face / base | "" | texture id, or a group | village kit walls (styles `kit...`): both sides, and the strip at the foot of plaster walls; "" = the kit's own look |

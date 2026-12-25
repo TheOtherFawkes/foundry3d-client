@@ -1181,7 +1181,9 @@ async function enemyDelete({ sceneId, ids, sceneTag }) {
   // A player's body that was taken away doesn't turn up again where its player is.
   const isDead = (a) => globalThis.foundry3dRules?.fallen?.({ actor: a })?.state === "dead";
   for (const t of del) if (t.flags.foundry3d.body && t.actor && isDead(t.actor)) await t.actor.setFlag("foundry3d", "bodyGone", true);
-  if (del.length) await scene.deleteEmbeddedDocuments("Token", del.map((t) => t.id));
+  const list = del.map((t) => t.id);
+  // (Foundry stumbles over the map it doesn't draw here, after they are gone)
+  if (list.length) await scene.deleteEmbeddedDocuments("Token", list).catch((e) => { if (list.some((id) => scene.tokens.get(id))) throw e; });
   return del.length;
 }
 
@@ -1446,7 +1448,7 @@ async function combatStart({ sceneId, tokenIds, initiative, ask }) {
   );
   const rules = globalThis.foundry3dRules || {};
   if (initiative === "party" && rules.partyInitiative) {
-    await combat.rollAll(); // the order within each side
+    await globalThis.foundry3dOrder.quiet(combat, combat.combatants.map((c) => c.id)); // the order within each side
     await combat.startCombat();
     return { combatId: combat.id, roll: "party" };
   }
@@ -1554,9 +1556,10 @@ async function combatAdd({ combatId, sceneId, tokenId, ask }) {
     { tokenId, sceneId, actorId: t.actorId, hidden: false },
   ]));
   const mode = combat.getFlag("foundry3d", "initiative");
-  if (ask && !(mode === "party" && globalThis.foundry3dRules?.partyInitiative)) return true;
+  const sides = mode === "party" && !!globalThis.foundry3dRules?.partyInitiative;
+  if (ask && !sides) return true;
   const own = mode === "individual" ? globalThis.foundry3dRules?.individualInitiative?.() : null;
-  if (cb) await keep(combat, () => combat.rollInitiative([cb.id], own ? { formula: own } : {}));
+  if (cb) await keep(combat, () => (sides ? globalThis.foundry3dOrder.quiet(combat, [cb.id]) : combat.rollInitiative([cb.id], own ? { formula: own } : {})));
   return false;
 }
 

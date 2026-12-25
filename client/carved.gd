@@ -24,6 +24,7 @@ const LOWEST := 0.06            # no floor lower than this: the ground storey's 
 const BIAS := 1 << 20           # makes numbers positive before they are divided
 const FEET := [0.5, 0.95]       # heights above the feet at which a body has to fit
 const LOW := 1.5                # a cave's floor up to this far above the ground belongs to the ground storey
+const STOREY := 1.5             # squares between the levels one builds on in a sloping cave (levels, cells)
 const KNEE := 0.4               # how much the floor may rise from one column to the next to be one way
 const OVER := 0.7               # outside, feet may be on a floor a cave's ceiling pokes through a little: tested from here up
 const ROUND: Array[Vector3] = [Vector3(1, 0, 0), Vector3(0.924, 0, 0.383), Vector3(0.707, 0, 0.707), Vector3(0.383, 0, 0.924),
@@ -431,8 +432,13 @@ func top(p: Vector2) -> float:
 # The ceiling over a spot on a floor at y, or -INF where no cave is.
 func ceiling(p: Vector2, y: float) -> float:
 	var q := Vector3(p.x, y + 0.6, p.y)
-	if blocks.is_empty() or at(q) <= 0.0:
+	if blocks.is_empty():
 		return -INF
+	if at(q) <= 0.0:  # (a floor that slopes: higher here than its level)
+		var on := stand(p, y, 0.0, STOREY, false)
+		if on == -INF or at(Vector3(p.x, on + 0.6, p.y)) <= 0.0:
+			return -INF
+		q.y = on + 0.6
 	while at(q) > 0.0 and q.y < _box.end.y:
 		q.y += maxf(at(q) * 0.7, 0.02)
 	return q.y
@@ -458,7 +464,8 @@ func levels() -> Array:
 	var keys: Array = bins.keys().filter(func(b): return bins[b] >= 5)  # (5 squares in a tenth of height: slopes have less)
 	keys.sort()
 	for i in keys.size():
-		if i == 0 or keys[i] - keys[i - 1] > 3:
+		# (where floors slope all the way there are no storeys: a level every STOREY of height)
+		if i == 0 or keys[i] - keys[i - 1] > 3 or keys[i] / 10.0 - 0.1 - _levels[-1] > STOREY - 0.01:
 			var y := maxf(keys[i] / 10.0 - 0.1, 0.0)  # (dug floors begin 0.12 above the level they were dug on)
 			_levels.append(0.0 if y < 0.5 else snappedf(y, 0.05))
 	return _levels

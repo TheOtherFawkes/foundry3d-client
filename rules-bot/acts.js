@@ -156,7 +156,19 @@ function install() {
   async function free(combat) {
     if (order(combat)) await combat.update({ "flags.foundry3d.order": null }, { turnEvents: false });
   }
-  globalThis.foundry3dOrder = { hold, keep, put, free };
+
+  // The order within each side, where only the d6 for the sides counts as a roll: the same numbers as Foundry's
+  // rollInitiative, without its line in the chat for everybody.
+  async function quiet(combat, ids) {
+    const updates = [];
+    for (const id of ids) {
+      const roll = combat.combatants.get(id).getInitiativeRoll();
+      await roll.evaluate();
+      updates.push({ _id: id, initiative: roll.total });
+    }
+    if (updates.length) await combat.updateEmbeddedDocuments("Combatant", updates, { turnEvents: false });
+  }
+  globalThis.foundry3dOrder = { hold, keep, put, free, quiet };
 }
 
 // The GM changes the order. how: "up" or "down" one place, "again" = one more turn in every round, at its end.

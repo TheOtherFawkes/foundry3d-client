@@ -8,7 +8,7 @@ extends RefCounted
 const Areas := preload("res://areas.gd")
 const CELL := 0.5
 const ASIDE := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
-const SPREAD := 1.0             # squares between two links along one border
+const SPREAD := 0.5             # squares between two links along one border
 
 var rock                        # carved.gd
 var sheets: Array = []          # [{Vector2i: height of the floor}, ...]

@@ -57,6 +57,7 @@ const DmGround := preload("res://dm_ground.gd")
 const DmCarve := preload("res://dm_carve.gd")
 const DmSmooth := preload("res://dm_smooth.gd")
 const Picker := preload("res://picker.gd")
+const DmLaid := preload("res://dm_laid.gd")
 const DmContent := preload("res://dm_content.gd")
 const DmNpc := preload("res://dm_npc.gd")
 const AssetBrowser := preload("res://asset_browser.gd")
@@ -356,6 +357,7 @@ var free_place := false        # Objects: Free place (G) instead of Lock to surf
 var free_h := 0.0              # Free place: height above the floor under the mouse ([ / ])
 var free_buttons: Array = []   # the Free place switches (Select and Objects tools): one value
 var gizmo                      # dm_gizmo.gd: the Select tool's move / turn gizmo (null if its addon didn't load)
+var laid: DmLaid              # the items lying in the scene: picking, moving, removing them (dm_laid.gd)
 var picker                     # picker.gd: what the mouse is on, for selection clicks and the outline before them
 var mount_pick: OptionButton   # Objects: which side touches the surface (kind's own, base, back, top)
 var _bounds_cache := {}        # kind -> its unscaled mesh bounds (AABB)
@@ -701,6 +703,7 @@ func on_message(msg: Dictionary) -> void:
 			_status("Deleted scene '" + gone + "'.")
 			if gone == loaded_scene:
 				# What is on screen stays, without a name: it must not save itself back.
+				laid.forget_steps()
 				loaded_scene = ""
 				_mark_saved({})
 				_check_unsaved()
@@ -728,6 +731,7 @@ func on_message(msg: Dictionary) -> void:
 				if save_source != saved:
 					# Save as: its creatures and items, which Foundry keeps, go along.
 					send.call({"type": "scene-copy", "source": save_source, "name": saved})
+					laid.forget_steps()  # (the copies have other numbers)
 				loaded_scene = saved
 				_mark_saved(save_pending_state)
 				_check_unsaved()  # edits made while it was saving stay unsaved
@@ -874,6 +878,8 @@ func on_message(msg: Dictionary) -> void:
 		"content-list", "content-created", "content-result":
 			if content != null:
 				content.on_message(msg)
+		"loot-laid":
+			laid.laid(msg)
 		"char-options", "npc-created":
 			if npc_dialog != null:
 				npc_dialog.on_message(msg)
@@ -1184,6 +1190,10 @@ func _build_inspect_ui() -> void:
 		box.add_child(inspect_ui)
 	else:
 		push_warning("The object-inspector add-on could not be loaded: the Selection window has no fields.")
+	laid = DmLaid.new()
+	laid.dm = self
+	add_child(laid)
+	laid.build(box)
 	inspect_links = VBoxContainer.new()
 	inspect_links.visible = false
 	box.add_child(inspect_links)
@@ -1235,7 +1245,7 @@ func _show_selection_parts() -> void:
 	var ids := selection.filter(func(i): return enemies.has(i))
 	var folk := picked_players.filter(func(i): return others.has(i))
 	var who: bool = things.is_empty() and not (ids.is_empty() and folk.is_empty())
-	inspect_none.visible = things.is_empty() and not who
+	inspect_none.visible = things.is_empty() and not who and laid.picked.is_empty()
 	thing_row.visible = not things.is_empty()
 	if thing_row.visible:
 		var props := 0
@@ -1771,10 +1781,12 @@ func _inspect_thing(r: Dictionary):
 			builder._sync_controls()  # (the settings several walls share)
 			builder._sync_piece()
 			builder._show_marks())
-		p.add_property(title, type, setter if r["t"] == "char" else change, getter, tip, hint, hint_text)
+		p.add_property(title, type, setter if r["t"] in ["char", "laid"] else change, getter, tip, hint, hint_text)
 	match r["t"]:
 		"char":
 			_inspect_char(add, str(r["i"]))
+		"laid":
+			laid.fields(add, str(r["i"]))
 		"room":
 			_inspect_room(add, int(r["i"]))
 		"seg", "edge", "line", "end":
@@ -1832,7 +1844,7 @@ func _inspect_shape(r: Dictionary) -> String:
 			out.append(view.grounds[r["i"]]["f"].get("t", ""))
 		"sticker":
 			out.append(view.stickers[r["i"]]["t"])
-		"effect", "zone", "checkpoint", "spawn", "char":
+		"effect", "zone", "checkpoint", "spawn", "char", "laid":
 			pass
 		_:
 			return ""
@@ -2443,6 +2455,7 @@ func _inspect_settle_step(at_once: bool) -> void:
 # Runs every frame, so every way the selection can change (click, box, Shift,
 # select all, undo, paste, delete) and every move shows at once.
 func _inspect_refresh() -> void:
+	laid.prune()
 	var info := {}
 	var one := {}
 	if edit_mode:
@@ -2466,6 +2479,11 @@ func _inspect_refresh() -> void:
 		elif selected_player != "" and others.has(selected_player):
 			var pl: Dictionary = others[selected_player]
 			info = {"name": str(pl.get("name", "?")), "type": "Player character", "pos": (pl["node"] as Node3D).global_position}
+		elif not laid.picked.is_empty():
+			info = {"name": laid.title()}
+			if laid.picked.size() == 1:
+				info.merge({"type": "Item lying in the scene", "pos": laid.place(laid.picked[0])})
+				one = {"t": "laid", "i": laid.picked[0]}
 	if info.get("type", "") in ["Creature", "Player character"]:  # what triggers, macros and rules get to know
 		info["type"] += ", outside" if view.fx.weather.is_open(enemies[one["i"]]["node"] if not one.is_empty() else others[selected_player]["node"]) else ", inside (under a roof)"
 	panels.set_heading("dm.selection", "Selection" + (": " + str(info["name"]) if info.has("name") else ""))
@@ -2562,6 +2580,10 @@ func _pick_character(event: InputEventMouseButton) -> bool:
 		r = picker.press(event.position, event.double_click, Input.is_action_pressed("select_add"), false)
 	else:
 		picker.forget()
+	if r.get("t", "") == "laid":
+		laid.press(r["i"], event.position, Input.is_action_pressed("select_add"))
+		return true
+	laid.clear()
 	if r.get("t", "") != "char":
 		if not selection.is_empty() or selected_player != "":
 			_set_selection([])
@@ -2572,6 +2594,10 @@ func _pick_character(event: InputEventMouseButton) -> bool:
 
 # Selects what the picker found, instead of what was selected ({} = nothing).
 func _show_pick(r: Dictionary) -> void:
+	if r.get("t", "") == "laid":
+		laid.pick(r["i"])
+		return
+	laid.clear()
 	if r.get("t", "") != "char":
 		if not selection.is_empty() or selected_player != "":
 			_set_selection([])
@@ -2856,13 +2882,17 @@ func _edit_states() -> void:
 		elif not undo_stack.is_empty():
 			can_undo = true
 			undo_name = str(undo_stack.back().get("label", ""))
+	elif laid.can_undo(false):  # (items lying in the scene are the one thing Play mode undoes)
+		can_undo = true
+		undo_name = str(undo_stack.back().get("label", ""))
+	var can_redo: bool = not redo_stack.is_empty() if edit_mode else laid.can_undo(true)
 	var redo_name := str(redo_stack.back().get("label", "")) if not redo_stack.is_empty() else ""
 	_menu_item(pop, 0, "Undo" + (" " + undo_name if undo_name != "" else ""), "undo")
 	_menu_item(pop, 1, "Redo" + (" " + redo_name if redo_name != "" else ""), "redo")
 	pop.set_item_disabled(pop.get_item_index(0), not can_undo)
-	pop.set_item_disabled(pop.get_item_index(1), not edit_mode or redo_stack.is_empty())
+	pop.set_item_disabled(pop.get_item_index(1), not can_redo)
 	for id in [0, 1]:
-		pop.set_item_tooltip(pop.get_item_index(id), EDIT_ITEMS[id][3] if edit_mode else "No undo in Play mode")
+		pop.set_item_tooltip(pop.get_item_index(id), EDIT_ITEMS[id][3] if edit_mode else "In Play mode only for items lying in the scene")
 	pop.set_item_disabled(pop.get_item_index(13), enemies.is_empty())
 	for id in [2, 3, 7, 8, 10, 11]:
 		pop.set_item_disabled(pop.get_item_index(id), not edit_mode)
@@ -2888,7 +2918,9 @@ func _on_edit_menu(id: int) -> void:
 			else:
 				_on_duplicate()
 		5:
-			if edit_mode:
+			if not laid.picked.is_empty():
+				laid.delete()
+			elif edit_mode and (not builder.sel.is_empty() or (selection.is_empty() and picked_players.is_empty())):
 				undo_mark("Delete")
 				builder.delete_selection()
 				undo_commit()
@@ -2921,6 +2953,7 @@ func _on_edit_menu(id: int) -> void:
 			builder.detach_selection()
 			undo_commit()
 		12:
+			laid.clear()
 			builder.clear_selection()
 			_set_selection([])
 		13:
@@ -3513,7 +3546,7 @@ func _show_tool_parts() -> void:
 	var b: Button = (tool_buttons.get(tool) if edit_mode else gm_tool_buttons.get(gm_tool))
 	panels.set_heading("dm.tool", "Tool: " + (b.text if b != null else "Add a scene" if tool == "join" else tool))
 	tool_help.text = builder.help_text(tool) if edit_mode else {
-		"select": "Click a creature or player: pick it (Shift+click adds, drag on the ground: a box). Right click the ground: whoever is picked walks there. Right click a player with creatures picked: they go there and attack. Drag a creature or player: put them somewhere, through walls too. What you can do with it is in Selection.",
+		"select": "Click a creature or player: pick it (Shift+click adds, drag on the ground: a box). Right click the ground: whoever is picked walks there. Right click a player with creatures picked: they go there and attack. Drag a creature, player or laid item: put it somewhere, through walls too. What you can do with it is in Selection.",
 		"measure": Pointer.HELP,
 		"place": InputActions.fmt("Pick a creature in the Library, then click where it goes. {rotate}: turn it. {cancel}: back to Select."),
 		"item": InputActions.fmt("Pick an item in the Library, then click where it lies. Players take it with {use}. {cancel}: back to Select."),
@@ -3802,8 +3835,8 @@ func _terrain_point(screen: Vector2):
 # Objects and ground: where the mouse ray first meets what stands on the build level. On
 # the ground storey that is the terrain, or a building's floor standing on it
 # (terrain_y, the same rule add_prop uses); higher up, the build level's plane.
-func _surface_point(screen: Vector2):
-	if view.edit_level > 0.01:
+func _surface_point(screen: Vector2, seen := false):
+	if view.edit_level > 0.01 and not seen:
 		return _ground_point(screen)
 	var low: float = view.terrain.bottom
 	var high: float = view.terrain.top
@@ -4074,6 +4107,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if edit_mode and _undo_input(event):
 		get_viewport().set_input_as_handled()
 		return
+	if (tool if edit_mode else gm_tool) in ["select", "item"] and laid.input(event):
+		get_viewport().set_input_as_handled()
+		return
 	if edit_mode and tool == "join" and join.input(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -4110,6 +4146,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			and (event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN):
 		_zoom_at(event.position, 0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1)
 		_update_preview(event.position)
+	elif edit_mode and event.is_action_pressed("delete") and not InputActions.is_typing(self) and builder.sel.is_empty() \
+			and (not selection.is_empty() or not picked_players.is_empty()):
+		_on_delete()  # characters are picked, which Select picks in Scene mode too
+		get_viewport().set_input_as_handled()
 	elif edit_mode and stamp == null and not InputActions.is_typing(self) and _scene_keys(event):
 		get_viewport().set_input_as_handled()
 	elif edit_mode and tool in DmBuilder.TOOLS and not InputActions.is_typing(self) \
@@ -5465,8 +5505,8 @@ func _gm_input(event: InputEvent) -> bool:
 			if gm_tool == "item":
 				if not _can_edit_enemies(true):
 					return true
-				content.level = view.edit_level
-				var cm: Dictionary = content.item_message(p)
+				var spot = _floor_point(event.position, true)  # the floor or ground seen there, not the build level's plane
+				var cm: Dictionary = content.item_message(spot if spot != null else p)
 				if not cm.is_empty():
 					_send_here(cm)
 				return true
@@ -5503,6 +5543,10 @@ func _gm_input(event: InputEvent) -> bool:
 					_gm_status("No player there. Press Attack again and click a player.")
 				return true
 			var on: Dictionary = picker.press(event.position, event.double_click, Input.is_action_pressed("select_add"), true)
+			if on.get("t", "") == "laid":
+				laid.press(on["i"], event.position, Input.is_action_pressed("select_add"))
+				return true
+			laid.clear()
 			var hit: String = "" if on.is_empty() or on["p"] else on["i"]
 			var pid: String = on["i"] if not on.is_empty() and on["p"] else ""
 			if hit == "" and pid == "":
@@ -5569,6 +5613,7 @@ func held_still() -> void:
 	box_start = null
 	box_rect.visible = false
 	dragging = false
+	laid.let_go()
 	_show_drag(null)
 
 
@@ -5672,10 +5717,11 @@ func _player_near(p: Vector3) -> String:
 
 
 # The floor seen at a screen point: the highest one that shows there, else the ground.
-func _floor_point(screen: Vector2):
+# seen: the ground itself, also while the build level is higher up.
+func _floor_point(screen: Vector2, seen := false):
 	var from := camera.project_ray_origin(screen)
 	var dir := camera.project_ray_normal(screen)
-	var ground = _surface_point(screen)
+	var ground = _surface_point(screen, seen)
 	if dir.y > -0.001:
 		return ground
 	var heights := {}

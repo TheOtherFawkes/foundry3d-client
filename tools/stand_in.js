@@ -100,6 +100,8 @@ function newWorld(system) {
   const scene = new Doc({ id: "sync", name: "3D Sync Grid", grid: { size: 100, distance: 1 }, dimensions: { sceneX: 0, sceneY: 0, sceneWidth: 10000, sceneHeight: 10000 } });
   scene.tokens = tokens;
   scene.createEmbeddedDocuments = async (_t, l) => l.map((d) => { const t = new Token({ id: newId("token"), ...d }); tokens.push(t); return t; });
+  // As Foundry without a canvas: they are gone, then it stumbles.
+  scene.deleteEmbeddedDocuments = async (_t, l) => { for (const id of l) tokens.drop(tokens.get(id)); throw new TypeError("Cannot read properties of null (reading 'clipboard')"); };
   scene.updateEmbeddedDocuments = async (_t, l) => { for (const { _id, ...c } of l) await tokens.get(_id).update(c); };
   const scenes = new List(scene);
   globalThis.game = {

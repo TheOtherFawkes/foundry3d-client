@@ -43,7 +43,7 @@ async function tokensOf({ sceneId, ids }) {
 async function deleteCharacter({ sceneId, id }) {
   const scene = game.scenes.get(sceneId);
   const left = scene.tokens.filter((t) => t.actorId === id).map((t) => t.id);
-  if (left.length) await scene.deleteEmbeddedDocuments("Token", left);
+  if (left.length) await scene.deleteEmbeddedDocuments("Token", left).catch((e) => { if (left.some((i) => scene.tokens.get(i))) throw e; }); // (as in foundry.js enemyDelete)
   await game.actors.get(id)?.delete();
 }
 

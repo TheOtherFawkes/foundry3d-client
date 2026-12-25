@@ -368,7 +368,7 @@ Tool settings | ColorPickerButton | Tint: colours the picture. White = unchanged
 Tool settings | LineEdit | Name | Scene, tool Doors / Windows; Scene, tool Trigger zone; Scene, tool Difficult ground; Scene, tool Trigger zone, a music line
 Tool settings | LineEdit | Next name | Scene, tool Checkpoint
 Tool settings | LineEdit | The line to add; change it first if you like. | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
-Tool settings | OptionButton | A click | Scene, tool Roof; Scene, tool Floor; Play, tool Item
+Tool settings | OptionButton | A click | Scene, tool Roof; Scene, tool Floor
 Tool settings | OptionButton | Add | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | OptionButton | Attitude | Play, tool Creature
 Tool settings | OptionButton | Base | Scene, tool Walls, type 2

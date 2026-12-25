@@ -32,9 +32,10 @@ class Combat extends Doc {
   static async create(d) { const c = new Combat({ id: newId("combat"), ...d }); c.combatants = new List(); game.combats.push(c); return c; }
   get turns() { return [...this.combatants].sort((a, b) => (b.initiative ?? -1) - (a.initiative ?? -1)); }
   get combatant() { return this.turn === null ? null : this.turns[this.turn]; }
-  async createEmbeddedDocuments(_t, l) { return l.map((d) => { const token = game.scenes.get("sync").tokens.get(d.tokenId); const c = { id: newId("fighter"), name: token.name, token, initiative: null, ...d }; this.combatants.push(c); return c; }); }
+  async createEmbeddedDocuments(_t, l) { return l.map((d) => { const token = game.scenes.get("sync").tokens.get(d.tokenId); const c = { id: newId("fighter"), name: token.name, token, initiative: null, get getInitiativeRoll() { const c = this; return () => ({ total: 0, async evaluate() { this.total = (c.name === "Gret" ? 6 : 2); } }); }, ...d }; this.combatants.push(c); return c; }); }
   async deleteEmbeddedDocuments(_t, l) { for (const id of l) this.combatants.drop(this.combatants.get(id)); }
   async rollInitiative(l) { for (const id of l) this.combatants.get(id).initiative = this.combatants.get(id).name === "Gret" ? 6 : 2; }
+  async updateEmbeddedDocuments(_t, l) { for (const { _id, ...c } of l) Object.assign(this.combatants.get(_id), c); }
   async rollAll() { await this.rollInitiative(this.combatants.map((c) => c.id)); }
   async startCombat() { this.started = true; this.round = 1; this.turn = 0; }
   async nextTurn() { if (++this.turn >= this.combatants.length) { this.turn = 0; this.round++; } }

@@ -50,13 +50,15 @@ const PARAMS := {
 	"doors": [0.5, 0.0, 1.0, 0.05],
 	"hills": [0.1, 0.0, 3.0, 0.05],       # town: metres from the lowest ground to the highest
 	"hill_size": [20.0, 4.0, 200.0, 1.0], # town: metres across one hill
+	"climb": [6.0, 0.0, 36.0, 0.5],       # carved caves: from the lowest floor to the highest (no levels there)
+	"loops": [0.4, 0.0, 1.0, 0.05],       # carved caves: extra tunnels, as a share of the chambers
 	"soft": [0.0, 0.0, 6.0, 0.25],        # town: metres in which paths fade into the grass (0 = sharp edges)
 }
 # Settings with no upper limit (the DM types any number; PARAMS max is only
 # where the arrows stop). Shares stay 0-1.
-const OPEN_MAX := ["rooms", "size", "height", "hall_len", "hall_w", "levels", "hills", "hill_size", "soft"]
+const OPEN_MAX := ["rooms", "size", "height", "hall_len", "hall_w", "levels", "hills", "hill_size", "soft", "climb"]
 # Kept in squares (as old settings have them) but shown and typed in metres: any length will do.
-const IN_METRES := ["size", "height", "hall_len", "hall_w"]
+const IN_METRES := ["size", "height", "hall_len", "hall_w", "climb"]
 const KINDS := ["rooms", "cave", "town", "building", "land"]
 const STYLES := ["plain", "arch", "framed", "battlement", "pillars"]
 # Settings that hold one thing (its id) or a group of them: [[id, how often], ...], and
@@ -68,7 +70,7 @@ const CAN_BE_NONE := ["face", "base", "steep", "shore", "woods"]  # "" = the kit
 # What houses look like: "simple" = one storey with a flat roof, "village" = house_gen.gd. Settings
 # that don't say are older ones: they go on making what they made.
 const HOUSES := ["simple", "village"]
-# What caves are made of: "built" = rooms with bumpy walls and level floors, "carved" = dug out of rock (carved_gen.gd).
+# What caves are made of: "built" = rooms with bumpy walls and level floors, "carved" = dug out of rock, sloping (carved_gen.gd).
 const CAVES := ["built", "carved"]
 # How several textures of one of them lie on the ground: [way, metres across a patch]. "even" = small
 # patches all over, "clumped" = large ones; "rooms" (floors only) = one texture for each room.
@@ -93,7 +95,7 @@ const PRESETS := {
 	"Cavern (no tunnels)": {"kind": "cave", "rooms": 12, "size": 9.0, "vary": 0.7, "height": 4.0, "hall_len": 0.0, "hall_w": 2.5, "levels": 1,
 		"clutter": 0.4, "round": 1.0, "rough": 0.7, "doors": 0.0, "roofs": true,
 		"floor": "mud", "wall": "rock", "theme": "cave"},
-	"Carved cave": {"kind": "cave", "caves": "carved", "rooms": 12, "size": 9.0, "vary": 0.6, "height": 4.5, "hall_len": 5.0, "hall_w": 3.0, "levels": 1,
+	"Carved cave": {"kind": "cave", "caves": "carved", "rooms": 12, "size": 9.0, "vary": 0.6, "height": 4.5, "hall_len": 5.0, "hall_w": 3.0, "levels": 1, "climb": 8.0, "loops": 0.4,
 		"clutter": 0.4, "round": 1.0, "rough": 0.8, "doors": 0.0, "roofs": true,
 		"floor": "dirt", "wall": "rock", "theme": "cave"},
 	"Town": {"kind": "town", "rooms": 12, "size": 6.0, "vary": 0.4, "height": 2.1, "hall_len": 2.0, "hall_w": 2.0, "levels": 1,
@@ -136,6 +138,8 @@ static func clean(o: Dictionary) -> Dictionary:
 		v = snappedf(v, 0.001 if k in IN_METRES else float(d[3]))
 		v = maxf(v, d[1]) if k in OPEN_MAX else clampf(v, d[1], d[2])
 		out[k] = int(v) if d[0] is int else v
+	if not o.has("climb") and out["levels"] > 1:  # (settings from when carved caves had levels)
+		out["climb"] = snappedf((out["levels"] - 1) * (out["height"] + 0.5), 0.001)
 	for k in Houses.PARAMS:
 		var d: Array = Houses.PARAMS[k]
 		var v = o.get(k, d[0])
@@ -339,7 +343,7 @@ static func _generate(o: Dictionary) -> Dictionary:
 		wr.seed = o["seed"]
 		o["style"] = _style_of(o, AR.theme(o["theme"]), 0, wr)
 	if o["kind"] == "cave":
-		return _gen_cave(o)
+		return load("res://carved_gen.gd").make(o) if o["caves"] == "carved" else _gen_cave(o)
 	if o["kind"] == "town":
 		return load("res://village_gen.gd").make(o) if o["houses"] == "village" else _gen_town(o)
 	if o["kind"] == "building":
@@ -1034,8 +1038,6 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 			start_r = chambers[0]["r"]
 			start_pts = chambers[0]["pts"]
 			well = Rect2(a.x - 0.3, a.y - 1.25, (b.x - 0.8) - (a.x - 0.3), 2.5)
-	if o["caves"] == "carved":
-		load("res://carved_gen.gd").carve(scene, float(o["rough"]), int(o["seed"]), _texture(scene, o, "wall", 0), _texture(scene, o, "floor", 0))
 	return {"scene": scene, "rooms": made, "wanted": int(o["rooms"])}
 
 

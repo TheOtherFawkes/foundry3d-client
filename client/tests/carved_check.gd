@@ -382,40 +382,105 @@ func _pits() -> void:
 
 func _generated() -> void:
 	var Gen = load("res://dungeon_gen.gd")
-	for levels in [1, 3]:
+	for climb in [0.0, 8.0, 20.0]:
 		var o: Dictionary = Gen.PRESETS["Carved cave"].duplicate()
-		o.merge({"seed": 4, "levels": levels}, true)
+		o.merge({"seed": 4, "climb": climb}, true)
 		var t := Time.get_ticks_usec()
-		var made: Dictionary = Gen.generate(o)["scene"]
+		var all: Dictionary = Gen.generate(o)
+		var made: Dictionary = all["scene"]
 		var took := (Time.get_ticks_usec() - t) / 1000.0
-		ok("a generated cave", made.has("rock") and made["rooms"].is_empty() and made["props"].size() > 20, "")
+		ok("a generated cave", made.has("rock") and made["rooms"].is_empty() and made["ramps"].is_empty() and made["props"].size() > 20, "")
+		ok("the same again", JSON.stringify(Gen.generate(o)["scene"]) == JSON.stringify(made), "")
 		dm.Footing.mark_new(made)
 		t = Time.get_ticks_usec()
 		await v.load_data(made)
 		await _done()
-		print("%d levels: made in %.0f ms, loaded in %.0f ms, %d blocks, %d objects, %.0f KB" % [levels, took, (Time.get_ticks_usec() - t) / 1000.0, v.rock.blocks.size(), v.props.size(), JSON.stringify(made["rock"]).length() / 1024.0])
-		ok("creatures at random land on its floors", _random_ok(levels), "")
-		v.lighting = {"on": 1, "amb": "dim"}
-		var sp := Vector3(made["spawn"][0], 0.3, made["spawn"][1])
-		v.lights = [{"x": sp.x + 1.5, "z": sp.z, "y": 0.0, "h": 1.8, "b": 1.5, "d": 12.0, "c": "ffb060", "neg": 0, "on": ""}]
-		v.fx.dirty = true
-		await _wait(3)
-		await _picture("gen%d above" % levels, Vector3(0, 45, 25), Vector3(0, 0, 2))
-		v.rock.see_through(false)
-		for k in 2:
-			await _picture("gen%d in%d" % [levels, k], sp + Vector3(0, 1.0, 0), sp + Vector3(cos(k * 2.2), 0.9 - 0.0, sin(k * 2.2)))
-		v.rock.see_through(true)
+		print("climb %.0f: made in %.0f ms, loaded in %.0f ms, %d blocks, %d objects, %.0f KB" % [climb, took, (Time.get_ticks_usec() - t) / 1000.0, v.rock.blocks.size(), v.props.size(), JSON.stringify(made["rock"]).length() / 1024.0])
+		_slopes(all["cave"], climb)
+		ok("creatures at random land on its floors", _random_ok(), "")
+		var c := Vector3(made["spawn"][0], made["spawn"][2], made["spawn"][1])
+		ok("one can stand at the spawn point", v.can_stand(c, 0.25) and absf(v.ground_at(Vector2(c.x, c.z), c.y) - c.y) < 0.1, str(c))
+		await _pictures(all["cave"], "climb%.0f" % climb)
+
+
+# Every tunnel is as steep as planned and no steeper, lies free of the others, and one walks
+# through it both ways; sight and light don't get from one to another above it.
+func _slopes(cave: Dictionary, climb: float) -> void:
+	var steep := 0.0
+	var stuck: Array = []
+	var above := 0
+	var through: Array = []
+	var low := INF
+	var high := -INF
+	for t in cave["tunnels"]:
+		var line: Array = []
+		for i in range(t["from"], t["to"] + 1):
+			var p: Vector2 = t["pts"][i]
+			line.append(Vector3(p.x, v.rock.near(p, t["y"][i] + 0.2, 0.8), p.y))
+			low = minf(low, line[-1].y)
+			high = maxf(high, line[-1].y)
+			if i > t["from"]:
+				steep = maxf(steep, absf(line[-1].y - line[-2].y) / Vector2(line[-1].x - line[-2].x, line[-1].z - line[-2].z).length())
+			for y in [t["y"][i] + 0.9]:
+				var up: float = v.rock.ceiling(p, line[-1].y)
+				var next: float = v.rock.floor_at(p, up + 1.5) if up > -INF else -INF
+				if next > up:
+					above += 1
+					var a := Vector3(p.x, line[-1].y, p.y)
+					var b := Vector3(p.x, next, p.y)
+					if not v.blocks_line(a, b) or not v.light_blocked(a + Vector3(0, 1, 0), b + Vector3(0, 1, 0), "l"):
+						through.append(a)
+		for way in [line, line.duplicate()]:
+			if way != line or stuck.size() % 2 == 1:
+				way.reverse()
+			var p: Vector3 = way[0]
+			for q in way.slice(1):
+				p = _walk(p, Vector2(q.x, q.z), 0.25)
+				if Vector2(p.x - q.x, p.z - q.z).length() > 0.5 or absf(p.y - q.y) > 0.5:
+					stuck.append([p, q])
+					break
+	print("steepest %.2f, floors from %.1f to %.1f, %d spots under another passage" % [steep, low, high, above])
+	ok("gentle slopes", steep < 0.6, "%.2f" % steep)
+	ok("no storeys", climb < 1.0 or high - low > climb * 0.5, "%.1f of %.1f" % [high - low, climb])
+	ok("a player walks through every tunnel, both ways", stuck.is_empty(), str(stuck.slice(0, 4)))
+	ok("rock between passages above each other", through.is_empty(), str(through.slice(0, 4)))
+
+
+func _pictures(cave: Dictionary, name: String) -> void:
+	if OS.get_environment("SHOTS") == "" or DisplayServer.get_name() == "headless":
+		return
+	v.lighting = {"on": 1, "amb": "dim"}
+	v.lights = []
+	for t in cave["tunnels"]:
+		var i := int((t["from"] + t["to"]) / 2)
+		v.lights.append({"x": t["pts"][i].x, "z": t["pts"][i].y, "y": t["y"][i], "h": 1.6, "b": 1.4, "d": 9.0, "c": "ffb060", "neg": 0, "on": ""})
+	for i in cave["chambers"].size():
+		var ch: Dictionary = cave["chambers"][i]
+		v.lights.append({"x": ch["c"].x, "z": ch["c"].y, "y": ch["y"], "h": 2.4, "b": 1.4, "d": 11.0, "c": "ffd0a0", "neg": 0, "on": ""})
+	v.fx.dirty = true
+	await _wait(3)
+	await _picture(name + " above", Vector3(0, 60, 45), Vector3(0, 0, 4))
+	v.rock.see_through(false)
+	var steepest: Array = cave["tunnels"].duplicate()
+	steepest.sort_custom(func(a, b): return absf(a["y"][a["to"]] - a["y"][a["from"]]) > absf(b["y"][b["to"]] - b["y"][b["from"]]))
+	for k in mini(3, steepest.size()):
+		var t: Dictionary = steepest[k]
+		var i: int = maxi(t["from"] - 3, 0)
+		await _picture("%s tunnel%d" % [name, k], Vector3(t["pts"][i].x, t["y"][i] + 1.2, t["pts"][i].y), Vector3(t["pts"][i + 8].x, t["y"][i + 8] + 1.0, t["pts"][i + 8].y))
+	var ch: Dictionary = cave["chambers"][0]
+	await _picture(name + " chamber", Vector3(ch["c"].x - ch["r"] * 0.7, ch["y"] + 1.6, ch["c"].y), Vector3(ch["c"].x + 2, ch["y"] + 1.0, ch["c"].y))
+	v.rock.see_through(true)
 
 
 # Squares for creatures, and Scatter with rocks and stalactites, on every level.
-func _random_ok(levels: int) -> bool:
+func _random_ok() -> bool:
 	var good := true
 	v.show_roofs(false)
 	for y in v.rock.levels():
 		dm.builder.level_spin.value = y
 		dm.builder._set_level()
 		var list: Array = dm.free_cells()
-		good = good and list.size() > 40 and list.all(func(c): return v.rock.inside(Vector2(c), v.ground_at(Vector2(c), y)))
+		good = good and list.all(func(c): return v.rock.inside(Vector2(c), v.ground_at(Vector2(c), y)))
 		if list.is_empty():
 			continue
 		var had: Array = v.props.keys()
@@ -426,14 +491,19 @@ func _random_ok(levels: int) -> bool:
 				dm.scatter.stroke(Vector2(c) + Vector2(2, 0))
 				dm.scatter.end()
 		var new: Array = v.props.keys().filter(func(id): return not had.has(id))
-		var bad_ones := new.filter(func(id): return not v.rock.inside(Vector2(v.props[id]["x"], v.props[id]["z"]), v.ground_at(Vector2(v.props[id]["x"], v.props[id]["z"]), y)))
+		var bad_ones := new.filter(func(id):
+			var q := Vector2(v.props[id]["x"], v.props[id]["z"])
+			return not v.rock.inside(q, v.ground_at(q, y)) and not v.rock.inside(q, float(v.props[id]["y"]) + float(v.props[id].get("h", 0.0))))  # (on a slope: higher than its level)
 		var hang := new.filter(func(id): return v.props[id]["kind"] == "stalactite_gen")
+		for id in bad_ones:
+			var q: Dictionary = v.props[id]
+			print("  ", q["kind"], " at ", q["x"], " ", q["z"], " y ", q["y"], " + ", q.get("h", 0.0), ", there: ", v.rock._col(roundi(q["x"] * 2.0), roundi(q["z"] * 2.0)))
 		print("level %.2f: %d squares, %d scattered (%d hang), %d in rock" % [y, list.size(), new.size(), hang.size(), bad_ones.size()])
-		good = good and bad_ones.is_empty() and new.size() > hang.size() and not hang.is_empty()
+		good = good and bad_ones.is_empty() and (list.size() < 40 or new.size() > hang.size() and not hang.is_empty())
 	dm.scatter.mix = []
 	dm.builder.level_spin.value = 0.0
 	dm.builder._set_level()
-	return good and v.rock.levels().size() == levels
+	return good
 
 
 # (In a window under Xvfb made-up mouse events don't reach the game's idea of where the mouse is.)
