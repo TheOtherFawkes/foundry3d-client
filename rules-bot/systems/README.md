@@ -52,7 +52,7 @@ Updates never touch that folder. Changes count from the next start of the bot.
       fallen({ actor }) { ... },
       loot({ actor }) { ... },
       async hands({ actor, free, itemId }) { ... },
-      space({ actor }) { ... },
+      load({ actor, riders }) { ... },
       torch({ actor }) { ... },
       testPenalty({ actor, ability, place }) { ... },
       effects({ actor }) { ... },
@@ -209,7 +209,7 @@ look like.
       hotkeys: [{ label, action }],               what the hotkey slots hold until the player changes them
       tests: [{ label, action }] }                buttons of the piece "Ability tests"
 
-`lit: true` = that line shows only while the character carries a light, `false` = only while not. `action` is what a button of the
+An attack's result may say `hand: "left"`: with a weapon in both hands, that one strikes. `lit: true` = that line shows only while the character carries a light, `false` = only while not. `action` is what a button of the
 character sheet does: `{ kind: "attack", itemId }`, `{ kind: "test", ability }`, `{ kind: "torch" }`,
 `{ kind: "use" | "feat" | "power" | "equip", itemId }`.
 
@@ -476,7 +476,12 @@ Items that aren't in the list stay items. Characters that exist already are left
 `free`: they put it away. `itemId`: they attack with this one; only what it leaves no hand for counts.
 Without it nothing is ever put away.
 
-**space** (at once) returns a line for the window of what a vehicle carries, such as "Carries 3 of 15".
+**load** (at once) returns `{ weight, most, unit }`: what an animal or vehicle has on it, with the actors in `riders`
+(their bodies and all they have), and how much it can carry (0 = nobody knows). More than that is only shown as a
+warning. The GM's own "Carries up to" goes before `most`. Without this rule the weights of the items count
+(`system.weight` times the quantity). Mörk Borg's numbers are in `data/load.json`: `body` = what a rider weighs
+(`usual`, or `byName` with a word of the name), `most` by such a word, else the container's own capacity or
+Strength + `strengthPlus`. It counts in the system's own item spaces.
 
 **torch** (at once) returns why this one can't light a torch now, or "". The torch goes out as soon as it returns
 a reason. Without this rule anybody can light one. A light that was set on the token in Foundry is no torch and
