@@ -213,6 +213,7 @@ func _show(job: Dictionary) -> void:
 	var d := MeshInstance3D.new()
 	d.mesh = mesh
 	d.set_meta("no_pick", true)
+	d.set_meta("together", true)
 	d.set_meta("dm_mark", true)  # (what looks for surfaces takes the pieces)
 	root.add_child(d)
 	c["drawn"].append(d)

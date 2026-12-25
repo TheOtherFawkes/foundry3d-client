@@ -178,11 +178,11 @@ func _sides(v, at: Vector2, y: float) -> Array:
 # A player's body along the way: where it gets stuck, or null.
 func _on_foot(v, from: Vector3, points: Array) -> Variant:
 	var p := from
+	v._near_frame = -1000  # (another map may be in the same frame; along the way it looks anew every half square)
 	for q: Vector3 in points:
 		var tries := 40 + int(Vector2(q.x - p.x, q.z - p.z).length() * 40.0)
 		while Vector2(q.x - p.x, q.z - p.z).length() > 0.12:
 			var d := Vector3(q.x - p.x, 0, q.z - p.z)
-			v._near_frame = -1000  # (many steps in one frame)
 			var got := p
 			for turn in [0.0, 0.7, -0.7, 1.3, -1.3]:  # along a corner one steers a little
 				got = v.slide_move(p, d.limit_length(0.08).rotated(Vector3.UP, turn), PLAYER)

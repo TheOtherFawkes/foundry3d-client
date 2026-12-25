@@ -138,6 +138,10 @@ func _scene_selections() -> void:
 	if not view.doors.is_empty():
 		picks["door"] = [{"t": "door", "i": 0}]
 	for what in picks:
+		for e in picks[what]:  # (an object that was gone for a while has another number)
+			if e["t"] == "prop" and not view.props.has(e["i"]):
+				e["i"] = view.props.keys()[props.find(e["i"])]
+		props = view.props.keys()
 		dm.builder.show_pick(picks[what][0])
 		dm.builder.sel = picks[what]
 		dm.builder._sync_controls()

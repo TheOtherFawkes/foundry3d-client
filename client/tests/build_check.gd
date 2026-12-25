@@ -176,6 +176,7 @@ func _state() -> Dictionary:
 		_add(out["door"], str(x))
 	for k in v._door_nodes:
 		_add(out["door"], "%s %s" % [k, is_instance_valid(v._door_nodes[k]) and v._door_nodes[k].is_inside_tree()])
+	_batches(out)
 	for n in v._room_root.find_children("*", "GeometryInstance3D", true, false):
 		if n.is_queued_for_deletion() or not n is MeshInstance3D or n.mesh == null:
 			continue
@@ -184,7 +185,7 @@ func _state() -> Dictionary:
 			if p.is_queued_for_deletion():
 				break
 			p = p.get_parent()
-		if p != v._room_root:
+		if p != v._room_root or n.has_meta("together"):
 			continue
 		var m := []
 		if v._ground_root.is_ancestor_of(n):  # its cells may be cut into other triangles, but cover the same
@@ -195,8 +196,23 @@ func _state() -> Dictionary:
 			var mt = n.get_active_material(i)
 			m.append([_mesh_hash(n.mesh, i), str(v._mats.find_key(mt)) if mt != null and mt.resource_path == "" else ""])
 		var t: Transform3D = n.global_transform
-		_add(out["node"], "%s vis=%s meta=%s %s" % [_t(t), n.is_visible_in_tree(), n.get_meta_list().filter(func(k): return k != "kit"), m])
+		_add(out["node"], "%s vis=%s meta=%s %s" % [_t(t), n.is_visible_in_tree(), n.get_meta_list().filter(func(k): return not k in ["kit", "batched"]), m])
 	return out
+
+
+# Pieces of kit walls are drawn together once they are left alone (kit_batch.gd), sooner or later:
+# that is no difference, but each has to be drawn, and only once.
+var asked := 0  # (so that two of them are never the same: each is a fault)
+
+func _batches(out: Dictionary) -> void:
+	asked += 1
+	for key in v.batch._cells:
+		var c: Dictionary = v.batch._cells[key]
+		var drawn: bool = c["drawn"].any(func(d): return is_instance_valid(d) and not d.is_queued_for_deletion() and d.is_visible_in_tree() == instance_from_id(key[0]).is_visible_in_tree())
+		for n in c["nodes"]:
+			for mi in v.KitBatch._meshes(n) if is_instance_valid(n) else []:
+				if mi.has_meta("batched") != (mi.layers == 0) or mi.has_meta("batched") and not drawn:
+					_add(out["node"], "%s %s %s" % ["UNSEEN".rpad(6 + asked, "!"), _t(mi.global_transform), mi.layers])
 
 
 func _t(t: Transform3D) -> String:
