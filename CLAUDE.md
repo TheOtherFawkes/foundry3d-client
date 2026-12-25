@@ -1124,4 +1124,5 @@ Build order (set 2026-12-12; one step per build):
 - Settings `climb` (squares) and `loops`; `levels` doesn't count for carved ones, old settings with several levels get a `climb` of the same height. The same layout number now gives another carved cave than before; saved scenes hold the rock itself and stay as they are.
 - Where floors slope there are no storeys: `carved.gd levels()` starts a build level every `STOREY` (1.5 squares) of height. Whatever asks for a cave's floor or ceiling at the build level has to look up to that much higher (`stand`, `ceiling`, `scatter.gd _floor_y`).
 - Too narrow or too tightly curved tunnels come apart in the walkable map: least half width 0.75, bends limited in `_fits`. `carved_ways.gd KNEE` stays.
+- Where two parts of a cave's floor meet, `pathfind.gd` lays links every half square and leaves out those that lead through an object (`_stands_in`); an object there blocks both parts.
 - Checks: `tests/carved_check.tscn` (slopes, both ways through every tunnel, rock between passages; `SHOTS=<folder>` with `xvfb-run` for pictures), `tests/ways_check.tscn -- --kind=carved`.
