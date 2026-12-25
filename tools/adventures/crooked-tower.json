@@ -1,0 +1,2651 @@
+{
+ "name": "crooked-tower",
+ "scene": {
+  "format": 1,
+  "textures": [
+   {
+    "t": "file:sbs-horror-texture-pack-512x512/Horror_Brick_11-512x512.png",
+    "s": 3,
+    "r": 0,
+    "c": "ffffff"
+   },
+   {
+    "t": "file:sbs-horror-texture-pack-512x512/Horror_Floor_13-512x512.png",
+    "s": 3,
+    "r": 0,
+    "c": "ffffff"
+   },
+   {
+    "t": "file:sbs-horror-texture-pack-512x512/Horror_Brick_09-512x512.png",
+    "s": 3,
+    "r": 0,
+    "c": "b8a890"
+   },
+   {
+    "t": "file:sbs-horror-texture-pack-512x512/Horror_Metal_02-512x512.png",
+    "s": 3,
+    "r": 0,
+    "c": "c09870"
+   },
+   {
+    "t": "file:sbs-horror-texture-pack-512x512/Horror_Stone_11-512x512.png",
+    "s": 3,
+    "r": 0,
+    "c": "a8a8b8"
+   },
+   {
+    "t": "file:sbs-horror-texture-pack-512x512/Horror_Floor_11-512x512.png",
+    "s": 4,
+    "r": 0,
+    "c": "8a8a90"
+   },
+   {
+    "t": "file:sbs-horror-texture-pack-512x512/Horror_Stone_01-512x512.png",
+    "s": 4,
+    "r": 0,
+    "c": "70708a"
+   },
+   {
+    "t": "file:sbs-horror-texture-pack-512x512/Horror_Brick_05-512x512.png",
+    "s": 3,
+    "r": 0,
+    "c": "c8a090"
+   },
+   {
+    "t": "file:sbs-horror-texture-pack-512x512/Horror_Floor_11-512x512.png",
+    "s": 4,
+    "r": 0,
+    "c": "ffffff"
+   },
+   {
+    "t": "file:sbs-horror-texture-pack-512x512/Horror_Brick_07-512x512.png",
+    "s": 3,
+    "r": 0,
+    "c": "a0a898"
+   },
+   {
+    "t": "file:medieval-village-megakit/T_UnevenBrick_BaseColor.png",
+    "s": 3,
+    "r": 0,
+    "c": "8c8c80"
+   },
+   {
+    "t": "file:sbs-horror-texture-pack-512x512/Horror_Stone_11-512x512.png",
+    "s": 2,
+    "r": 0,
+    "c": "b0aca4"
+   },
+   {
+    "t": "file:sbs-horror-texture-pack-512x512/Horror_Stone_01-512x512.png",
+    "s": 3,
+    "r": 0,
+    "c": "ffffff"
+   },
+   {
+    "t": "file:sbs-horror-texture-pack-512x512/Horror_Floor_03-512x512.png",
+    "s": 5,
+    "r": 0,
+    "c": "706858"
+   },
+   {
+    "t": "file:sbs-horror-texture-pack-512x512/Horror_Stone_11-512x512.png",
+    "s": 1,
+    "r": 0,
+    "c": "ffffff"
+   },
+   {
+    "t": "file:sbs-horror-texture-pack-512x512/Horror_Stone_05-512x512.png",
+    "s": 1,
+    "r": 0,
+    "c": "ffd030"
+   },
+   {
+    "t": "file:sbs-horror-texture-pack-512x512/Horror_Stone_05-512x512.png",
+    "s": 1,
+    "r": 0,
+    "c": "ff8020"
+   },
+   {
+    "t": "file:sbs-horror-texture-pack-512x512/Horror_Stone_07-512x512.png",
+    "s": 1,
+    "r": 0,
+    "c": "8a7868"
+   }
+  ],
+  "rooms": [
+   {
+    "p": [
+     [
+      -6,
+      -6
+     ],
+     [
+      6,
+      -6
+     ],
+     [
+      6,
+      6
+     ],
+     [
+      -6,
+      6
+     ]
+    ],
+    "cut": 0,
+    "roof": 0,
+    "f": 1,
+    "w": 0,
+    "r": 12,
+    "h": 4,
+    "b": [
+     0,
+     1
+    ],
+    "g": 0,
+    "y": 0
+   },
+   {
+    "p": [
+     [
+      -4,
+      6
+     ],
+     [
+      4,
+      6
+     ],
+     [
+      4,
+      11
+     ],
+     [
+      -4,
+      11
+     ]
+    ],
+    "cut": 0,
+    "roof": 1,
+    "f": 1,
+    "w": 0,
+    "r": 12,
+    "h": 4,
+    "b": [
+     0,
+     1
+    ],
+    "g": 0,
+    "y": 0
+   },
+   {
+    "p": [
+     [
+      -6,
+      11
+     ],
+     [
+      6,
+      11
+     ],
+     [
+      6,
+      19
+     ],
+     [
+      -6,
+      19
+     ]
+    ],
+    "cut": 0,
+    "roof": 0,
+    "f": 10,
+    "w": 9,
+    "r": 12,
+    "h": 2.5,
+    "b": [
+     0,
+     1
+    ],
+    "g": 0,
+    "y": 0,
+    "st": "battlement"
+   },
+   {
+    "p": [
+     [
+      -6,
+      -6
+     ],
+     [
+      6,
+      -6
+     ],
+     [
+      6,
+      6
+     ],
+     [
+      -6,
+      6
+     ]
+    ],
+    "cut": 0,
+    "roof": 0,
+    "f": 3,
+    "w": 2,
+    "r": 12,
+    "h": 4,
+    "b": [
+     0,
+     1
+    ],
+    "g": 0,
+    "y": 4
+   },
+   {
+    "p": [
+     [
+      -11,
+      -4
+     ],
+     [
+      -6,
+      -4
+     ],
+     [
+      -6,
+      4
+     ],
+     [
+      -11,
+      4
+     ]
+    ],
+    "cut": 0,
+    "roof": 1,
+    "f": 3,
+    "w": 2,
+    "r": 12,
+    "h": 4,
+    "b": [
+     0,
+     1
+    ],
+    "g": 0,
+    "y": 4
+   },
+   {
+    "p": [
+     [
+      4.15,
+      -4
+     ],
+     [
+      5.85,
+      -4
+     ],
+     [
+      5.85,
+      4
+     ],
+     [
+      4.15,
+      4
+     ]
+    ],
+    "cut": 1,
+    "roof": 0,
+    "f": 3,
+    "w": 2,
+    "r": 12,
+    "h": 4,
+    "b": [
+     0,
+     1
+    ],
+    "g": 0,
+    "y": 4
+   },
+   {
+    "p": [
+     [
+      -6,
+      -6
+     ],
+     [
+      6,
+      -6
+     ],
+     [
+      6,
+      6
+     ],
+     [
+      -6,
+      6
+     ]
+    ],
+    "cut": 0,
+    "roof": 0,
+    "f": 5,
+    "w": 4,
+    "r": 12,
+    "h": 4,
+    "b": [
+     0,
+     1
+    ],
+    "g": 0,
+    "y": 8
+   },
+   {
+    "p": [
+     [
+      6,
+      -4
+     ],
+     [
+      11,
+      -4
+     ],
+     [
+      11,
+      4
+     ],
+     [
+      6,
+      4
+     ]
+    ],
+    "cut": 0,
+    "roof": 1,
+    "f": 6,
+    "w": 4,
+    "r": 12,
+    "h": 4,
+    "b": [
+     0,
+     1
+    ],
+    "g": 0,
+    "y": 8
+   },
+   {
+    "p": [
+     [
+      -4,
+      4.15
+     ],
+     [
+      4,
+      4.15
+     ],
+     [
+      4,
+      5.85
+     ],
+     [
+      -4,
+      5.85
+     ]
+    ],
+    "cut": 1,
+    "roof": 0,
+    "f": 5,
+    "w": 4,
+    "r": 12,
+    "h": 4,
+    "b": [
+     0,
+     1
+    ],
+    "g": 0,
+    "y": 8
+   },
+   {
+    "p": [
+     [
+      -6,
+      -6
+     ],
+     [
+      6,
+      -6
+     ],
+     [
+      6,
+      6
+     ],
+     [
+      -6,
+      6
+     ]
+    ],
+    "cut": 0,
+    "roof": 1,
+    "f": 8,
+    "w": 7,
+    "r": 12,
+    "h": 4,
+    "b": [
+     0,
+     1
+    ],
+    "g": 0,
+    "y": 12
+   },
+   {
+    "p": [
+     [
+      -4,
+      -11
+     ],
+     [
+      4,
+      -11
+     ],
+     [
+      4,
+      -6
+     ],
+     [
+      -4,
+      -6
+     ]
+    ],
+    "cut": 0,
+    "roof": 1,
+    "f": 8,
+    "w": 7,
+    "r": 12,
+    "h": 4,
+    "b": [
+     0,
+     1
+    ],
+    "g": 0,
+    "y": 12
+   },
+   {
+    "p": [
+     [
+      -5.85,
+      -4
+     ],
+     [
+      -4.15,
+      -4
+     ],
+     [
+      -4.15,
+      4
+     ],
+     [
+      -5.85,
+      4
+     ]
+    ],
+    "cut": 1,
+    "roof": 0,
+    "f": 8,
+    "w": 7,
+    "r": 12,
+    "h": 4,
+    "b": [
+     0,
+     1
+    ],
+    "g": 0,
+    "y": 12
+   },
+   {
+    "p": [
+     [
+      -2,
+      29
+     ],
+     [
+      2,
+      29
+     ],
+     [
+      2,
+      31
+     ],
+     [
+      -2,
+      31
+     ]
+    ],
+    "cut": 0,
+    "roof": 1,
+    "f": 1,
+    "w": 0,
+    "r": 12,
+    "h": 4,
+    "b": [
+     0,
+     1
+    ],
+    "g": 0,
+    "y": 0
+   }
+  ],
+  "lines": [
+   {
+    "a": [
+     -4,
+     11
+    ],
+    "b": [
+     4,
+     11
+    ],
+    "h": 4,
+    "w": 0,
+    "bump": [
+     0,
+     1
+    ],
+    "g": 0,
+    "y": 0
+   },
+   {
+    "a": [
+     4,
+     -6
+    ],
+    "b": [
+     4,
+     6
+    ],
+    "h": 4,
+    "w": 0,
+    "bump": [
+     0,
+     1
+    ],
+    "g": 0,
+    "y": 0
+   },
+   {
+    "a": [
+     -6,
+     4
+    ],
+    "b": [
+     4,
+     4
+    ],
+    "h": 4,
+    "w": 2,
+    "bump": [
+     0,
+     1
+    ],
+    "g": 0,
+    "y": 4
+   },
+   {
+    "a": [
+     4,
+     4
+    ],
+    "b": [
+     4,
+     6
+    ],
+    "h": 4,
+    "w": 2,
+    "bump": [
+     0,
+     1
+    ],
+    "g": 0,
+    "y": 4
+   },
+   {
+    "a": [
+     -4,
+     -6
+    ],
+    "b": [
+     -4,
+     4
+    ],
+    "h": 4,
+    "w": 4,
+    "bump": [
+     0,
+     1
+    ],
+    "g": 0,
+    "y": 8
+   }
+  ],
+  "doors": [
+   [
+    0,
+    11,
+    1,
+    0,
+    "Tower door",
+    0
+   ],
+   [
+    4,
+    5,
+    2,
+    1,
+    "Hall passage",
+    0
+   ],
+   [
+    -5,
+    4,
+    1,
+    1,
+    "Library gate",
+    4
+   ],
+   [
+    -4,
+    -5,
+    2,
+    1,
+    "Lamp door",
+    8
+   ],
+   [
+    -2,
+    30,
+    2,
+    0,
+    "Flag crow",
+    0
+   ],
+   [
+    2,
+    30,
+    2,
+    0,
+    "Flag moon",
+    0
+   ]
+  ],
+  "ramps": [
+   {
+    "a": [
+     5,
+     4
+    ],
+    "b": [
+     5,
+     -4
+    ],
+    "w": 1.7,
+    "y0": 0,
+    "y1": 4,
+    "k": "stairs",
+    "s": 11
+   },
+   {
+    "a": [
+     -4,
+     5
+    ],
+    "b": [
+     4,
+     5
+    ],
+    "w": 1.7,
+    "y0": 4,
+    "y1": 8,
+    "k": "stairs",
+    "s": 11
+   },
+   {
+    "a": [
+     -5,
+     -4
+    ],
+    "b": [
+     -5,
+     4
+    ],
+    "w": 1.7,
+    "y0": 8,
+    "y1": 12,
+    "k": "stairs",
+    "s": 11
+   }
+  ],
+  "props": [
+   [
+    "gravestone",
+    -4.5,
+    13,
+    0.2,
+    1,
+    14,
+    0,
+    1,
+    0,
+    "",
+    -1,
+    0,
+    0,
+    0
+   ],
+   [
+    "gravestone",
+    -3,
+    15,
+    -0.15,
+    1,
+    14,
+    0,
+    2,
+    0,
+    "",
+    -1,
+    0,
+    0,
+    0
+   ],
+   [
+    "gravestone",
+    -4.6,
+    17,
+    0.1,
+    1,
+    14,
+    0,
+    3,
+    0,
+    "",
+    -1,
+    0,
+    0,
+    0
+   ],
+   [
+    "gravestone",
+    3.2,
+    13.4,
+    -0.2,
+    1,
+    14,
+    0,
+    4,
+    0,
+    "",
+    -1,
+    0,
+    0,
+    0
+   ],
+   [
+    "gravestone",
+    4.6,
+    15.4,
+    0.25,
+    1,
+    14,
+    0,
+    5,
+    0,
+    "",
+    -1,
+    0,
+    0,
+    0
+   ],
+   [
+    "gravestone",
+    3,
+    17.3,
+    0,
+    1,
+    14,
+    0,
+    6,
+    0,
+    "",
+    -1,
+    0,
+    0,
+    0
+   ],
+   [
+    "dead_tree",
+    -5,
+    14.8,
+    0,
+    1.2,
+    17,
+    0,
+    7,
+    0,
+    "",
+    -1,
+    0,
+    0,
+    0
+   ],
+   [
+    "dead_tree",
+    5,
+    18,
+    2,
+    1,
+    17,
+    0,
+    8,
+    0,
+    "",
+    -1,
+    0,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Lantern_Wall.gltf",
+    -1.7,
+    11.55,
+    0,
+    1,
+    -1,
+    0,
+    9,
+    0,
+    "",
+    0,
+    1.4,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Lantern_Wall.gltf",
+    1.7,
+    11.55,
+    0,
+    1,
+    -1,
+    0,
+    10,
+    0,
+    "",
+    0,
+    1.4,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Crate_Metal.gltf",
+    -3,
+    8.0,
+    0,
+    1,
+    -1,
+    0,
+    11,
+    0,
+    "",
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/medieval-weapons-pack/Hammer_Double.obj",
+    -3,
+    8,
+    0,
+    1.6,
+    -1,
+    0,
+    12,
+    0,
+    "",
+    0,
+    1.3,
+    2.891592653589793,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Crate_Metal.gltf",
+    0,
+    7.0,
+    0,
+    1,
+    -1,
+    0,
+    13,
+    0,
+    "",
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/medieval-weapons-pack/Hammer_Double.obj",
+    0,
+    7,
+    0,
+    1.6,
+    -1,
+    0,
+    14,
+    0,
+    "",
+    0,
+    1.3,
+    2.891592653589793,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Crate_Metal.gltf",
+    3,
+    8.0,
+    0,
+    1,
+    -1,
+    0,
+    15,
+    0,
+    "",
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/medieval-weapons-pack/Hammer_Double.obj",
+    3,
+    8,
+    0,
+    1.6,
+    -1,
+    0,
+    16,
+    0,
+    "",
+    0,
+    1.3,
+    2.891592653589793,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/CandleStick_Stand.gltf",
+    -5.2,
+    -5.2,
+    0,
+    1.2,
+    -1,
+    0,
+    17,
+    0,
+    "",
+    -1,
+    0,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/CandleStick_Stand.gltf",
+    3,
+    -5.2,
+    0,
+    1.2,
+    -1,
+    0,
+    18,
+    0,
+    "",
+    -1,
+    0,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/CandleStick_Stand.gltf",
+    -5.2,
+    5.2,
+    0,
+    1.2,
+    -1,
+    0,
+    19,
+    0,
+    "",
+    -1,
+    0,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Table_Large.gltf",
+    -2,
+    -2,
+    0.3,
+    1,
+    -1,
+    0,
+    20,
+    0,
+    "",
+    -1,
+    0,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Chair_1.gltf",
+    -2.2,
+    -0.9,
+    3.141592653589793,
+    1,
+    -1,
+    0,
+    21,
+    0,
+    "",
+    -1,
+    0,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Chair_1.gltf",
+    0.2,
+    -2.6,
+    2,
+    1,
+    -1,
+    0,
+    22,
+    0,
+    "",
+    -1,
+    0,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Cage_Small.gltf",
+    2.9,
+    1.5,
+    0.4,
+    1.4,
+    -1,
+    0,
+    23,
+    0,
+    "",
+    -1,
+    0,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Cauldron.gltf",
+    -5,
+    0,
+    0,
+    1.2,
+    -1,
+    0,
+    24,
+    0,
+    "",
+    -1,
+    0,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Skull.obj",
+    -2.4,
+    -2.1,
+    0,
+    1.6,
+    -1,
+    0,
+    25,
+    0,
+    "",
+    0,
+    0.55,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Skull.obj",
+    1,
+    -4,
+    1,
+    1.6,
+    -1,
+    0,
+    26,
+    0,
+    "",
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Skull.obj",
+    -4.4,
+    2.6,
+    2,
+    1.6,
+    -1,
+    0,
+    27,
+    0,
+    "",
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Banner_2.gltf",
+    -3,
+    -5.75,
+    0,
+    1,
+    -1,
+    0,
+    28,
+    0,
+    "",
+    0,
+    1.5,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Banner_2.gltf",
+    0,
+    -5.75,
+    0,
+    1,
+    -1,
+    0,
+    29,
+    0,
+    "",
+    0,
+    1.5,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    -10.7,
+    -3.2,
+    1.5707963267948966,
+    1.4,
+    -1,
+    0,
+    30,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    -10.7,
+    -1.7,
+    1.5707963267948966,
+    1.4,
+    -1,
+    0,
+    31,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    -10.7,
+    1.7,
+    1.5707963267948966,
+    1.4,
+    -1,
+    0,
+    32,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    -10.7,
+    3.2,
+    1.5707963267948966,
+    1.4,
+    -1,
+    0,
+    33,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    -9.8,
+    -3.7,
+    0,
+    1.4,
+    -1,
+    0,
+    34,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    -9.8,
+    3.7,
+    3.141592653589793,
+    1.4,
+    -1,
+    0,
+    35,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    -8.3,
+    -3.7,
+    0,
+    1.4,
+    -1,
+    0,
+    36,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    -8.3,
+    3.7,
+    3.141592653589793,
+    1.4,
+    -1,
+    0,
+    37,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    -5.2,
+    -5.7,
+    0,
+    1.4,
+    -1,
+    0,
+    38,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    -3.7,
+    -5.7,
+    0,
+    1.4,
+    -1,
+    0,
+    39,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    -2.2,
+    -5.7,
+    0,
+    1.4,
+    -1,
+    0,
+    40,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    -0.7,
+    -5.7,
+    0,
+    1.4,
+    -1,
+    0,
+    41,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    0.8,
+    -5.7,
+    0,
+    1.4,
+    -1,
+    0,
+    42,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    2.3,
+    -5.7,
+    0,
+    1.4,
+    -1,
+    0,
+    43,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    -2.3,
+    -1.8,
+    0,
+    1.4,
+    -1,
+    0,
+    44,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    -0.85,
+    -1.8,
+    0,
+    1.4,
+    -1,
+    0,
+    45,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    0.6,
+    -1.8,
+    0,
+    1.4,
+    -1,
+    0,
+    46,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    -2.3,
+    1.2,
+    0,
+    1.4,
+    -1,
+    0,
+    47,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    -0.85,
+    1.2,
+    0,
+    1.4,
+    -1,
+    0,
+    48,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Bookcase_2.gltf",
+    0.6,
+    1.2,
+    0,
+    1.4,
+    -1,
+    0,
+    49,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/BookStand.gltf",
+    -10,
+    0,
+    1.5707963267948966,
+    1.1,
+    -1,
+    0,
+    50,
+    4,
+    "Chained book",
+    0,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Book_Stack_1.gltf",
+    2.8,
+    2.6,
+    0.3,
+    2,
+    -1,
+    0,
+    51,
+    4,
+    "",
+    0,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Book_Stack_2.gltf",
+    -3.8,
+    2.6,
+    1.2,
+    2,
+    -1,
+    0,
+    52,
+    4,
+    "",
+    0,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Book_Stack_2.gltf",
+    3.2,
+    -1.2,
+    2,
+    2,
+    -1,
+    0,
+    53,
+    4,
+    "",
+    0,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Book_Stack_1.gltf",
+    -7,
+    -3.3,
+    1,
+    2,
+    -1,
+    0,
+    54,
+    4,
+    "",
+    0,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Book_Stack_2.gltf",
+    -4,
+    -3.4,
+    2,
+    2,
+    -1,
+    0,
+    55,
+    4,
+    "",
+    0,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/CandleStick_Stand.gltf",
+    3.2,
+    -5.2,
+    0,
+    1.2,
+    -1,
+    0,
+    56,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/CandleStick_Stand.gltf",
+    -5.4,
+    2.9,
+    0,
+    1.2,
+    -1,
+    0,
+    57,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/CandleStick_Stand.gltf",
+    2.6,
+    0.0,
+    0,
+    1.2,
+    -1,
+    0,
+    58,
+    4,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/CandleStick_Stand.gltf",
+    5.3,
+    -5.3,
+    0,
+    1.2,
+    -1,
+    0,
+    59,
+    8,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/CandleStick_Stand.gltf",
+    -3.2,
+    3.2,
+    0,
+    1.2,
+    -1,
+    0,
+    60,
+    8,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Workbench.gltf",
+    0,
+    -5.3,
+    0,
+    1,
+    -1,
+    0,
+    61,
+    8,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Workbench.gltf",
+    2.2,
+    -5.3,
+    0,
+    1,
+    -1,
+    0,
+    62,
+    8,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Potion1_Filled.obj",
+    -0.4,
+    -5.3,
+    0,
+    2,
+    -1,
+    0,
+    63,
+    8,
+    "",
+    0,
+    0.6,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Potion1_Filled.obj",
+    0.3,
+    -5.3,
+    0,
+    2,
+    -1,
+    0,
+    64,
+    8,
+    "",
+    0,
+    0.6,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Potion1_Filled.obj",
+    1.9,
+    -5.3,
+    0,
+    2,
+    -1,
+    0,
+    65,
+    8,
+    "",
+    0,
+    0.6,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Potion1_Filled.obj",
+    2.6,
+    -5.3,
+    0,
+    2,
+    -1,
+    0,
+    66,
+    8,
+    "",
+    0,
+    0.6,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Chandelier.gltf",
+    -1.5,
+    -1,
+    0,
+    1.2,
+    -1,
+    0,
+    67,
+    8,
+    "",
+    0,
+    2.6,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Chandelier.gltf",
+    1.8,
+    -1,
+    0,
+    1.2,
+    -1,
+    0,
+    68,
+    8,
+    "",
+    0,
+    2.6,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Chandelier.gltf",
+    0,
+    2,
+    0,
+    1.2,
+    -1,
+    0,
+    69,
+    8,
+    "",
+    0,
+    2.6,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Table_Large.gltf",
+    10.3,
+    0,
+    1.5707963267948966,
+    1,
+    -1,
+    0,
+    70,
+    8,
+    "",
+    0,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Potion1_Filled.obj",
+    10,
+    0,
+    0,
+    4,
+    16,
+    0,
+    71,
+    8,
+    "Bottled flame",
+    0,
+    0.55,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Crystal1.obj",
+    7,
+    -3.4,
+    -3.4,
+    5,
+    -1,
+    0,
+    72,
+    8,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Crystal3.obj",
+    7,
+    3.4,
+    3.4,
+    5,
+    -1,
+    0,
+    73,
+    8,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Crystal1.obj",
+    10.4,
+    -3.3,
+    -3.3,
+    5,
+    -1,
+    0,
+    74,
+    8,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Crystal3.obj",
+    10.4,
+    3.3,
+    3.3,
+    5,
+    -1,
+    0,
+    75,
+    8,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/CandleStick_Stand.gltf",
+    -5.3,
+    -5.3,
+    0,
+    1.2,
+    -1,
+    0,
+    76,
+    12,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/CandleStick_Stand.gltf",
+    5.3,
+    5.3,
+    0,
+    1.2,
+    -1,
+    0,
+    77,
+    12,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Crystal3.obj",
+    3,
+    3,
+    6,
+    6,
+    -1,
+    0,
+    78,
+    12,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Crystal3.obj",
+    4,
+    1,
+    5,
+    4,
+    -1,
+    0,
+    79,
+    12,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Crystal1.obj",
+    -2.6,
+    1,
+    -1.6,
+    5,
+    -1,
+    0,
+    80,
+    12,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Crystal3.obj",
+    1,
+    4.6,
+    5.6,
+    4,
+    -1,
+    0,
+    81,
+    12,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Crystal1.obj",
+    -3.3,
+    -10.3,
+    -13.600000000000001,
+    8,
+    -1,
+    0,
+    82,
+    12,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Crystal3.obj",
+    3.3,
+    -10.3,
+    -7.000000000000001,
+    8,
+    -1,
+    0,
+    83,
+    12,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Crystal1.obj",
+    -3.4,
+    -7,
+    -10.4,
+    5,
+    -1,
+    0,
+    84,
+    12,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Crystal3.obj",
+    3.4,
+    -7,
+    -3.6,
+    5,
+    -1,
+    0,
+    85,
+    12,
+    "",
+    -1,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Banner_2.gltf",
+    -3,
+    5.75,
+    3.141592653589793,
+    1,
+    -1,
+    0,
+    86,
+    12,
+    "",
+    0,
+    1.5,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Banner_2.gltf",
+    3,
+    5.75,
+    3.141592653589793,
+    1,
+    -1,
+    0,
+    87,
+    12,
+    "",
+    0,
+    1.5,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Cauldron.gltf",
+    0,
+    -10,
+    0,
+    1.2,
+    -1,
+    0,
+    88,
+    12,
+    "",
+    0,
+    0.03,
+    0,
+    0
+   ],
+   [
+    "asset:bundled/clutter/ultimate-rpg-items-pack-aug-2019/Potion1_Filled.obj",
+    0,
+    -10,
+    0,
+    9,
+    15,
+    0,
+    89,
+    12,
+    "Glass sun",
+    0,
+    0.6,
+    0,
+    0
+   ]
+  ],
+  "lights": [
+   {
+    "x": 0,
+    "z": 17.5,
+    "y": 0,
+    "b": 2,
+    "d": 7,
+    "c": "8090c0",
+    "h": 2.4,
+    "e": 60
+   },
+   {
+    "x": -3,
+    "z": 8.5,
+    "y": 0,
+    "b": 1.5,
+    "d": 4,
+    "c": "a060ff",
+    "h": 1.9,
+    "e": 100
+   },
+   {
+    "x": 0,
+    "z": 7.5,
+    "y": 0,
+    "b": 1.5,
+    "d": 4,
+    "c": "a0c8ff",
+    "h": 1.9,
+    "e": 100
+   },
+   {
+    "x": 3,
+    "z": 8.5,
+    "y": 0,
+    "b": 1.5,
+    "d": 4,
+    "c": "ff6a20",
+    "h": 1.9,
+    "e": 100
+   },
+   {
+    "x": 5,
+    "z": 5,
+    "y": 0,
+    "b": 1,
+    "d": 3,
+    "c": "ff9040",
+    "h": 2,
+    "e": 100
+   },
+   {
+    "x": -1,
+    "z": 1,
+    "y": 0,
+    "b": 1,
+    "d": 6,
+    "c": "ffb070",
+    "h": 2.6,
+    "e": 70
+   },
+   {
+    "x": -9.6,
+    "z": 0,
+    "y": 4,
+    "b": 1,
+    "d": 3.5,
+    "c": "70ff90",
+    "h": 1.7,
+    "e": 100
+   },
+   {
+    "x": 10,
+    "z": 0,
+    "y": 8,
+    "b": 2.5,
+    "d": 7,
+    "c": "ff9030",
+    "h": 1.8,
+    "e": 100,
+    "on": "Bottled flame"
+   },
+   {
+    "x": -5,
+    "z": -5,
+    "y": 8,
+    "b": 1,
+    "d": 3,
+    "c": "ffd060",
+    "h": 2,
+    "e": 100
+   },
+   {
+    "x": 0,
+    "z": 0,
+    "y": 8,
+    "b": 2,
+    "d": 8,
+    "c": "90a8ff",
+    "h": 2,
+    "e": 70
+   },
+   {
+    "x": 0,
+    "z": -4,
+    "y": 12,
+    "b": 3,
+    "d": 13,
+    "c": "ffe060",
+    "h": 2.6,
+    "e": 80
+   },
+   {
+    "x": 0,
+    "z": -10,
+    "y": 12,
+    "b": 5,
+    "d": 26,
+    "c": "ffe060",
+    "h": 2.6,
+    "e": 65,
+    "on": "Glass sun"
+   }
+  ],
+  "sounds": [
+   {
+    "x": 0,
+    "z": 15,
+    "y": 0,
+    "s": "wind",
+    "r": 10,
+    "v": 0.5
+   },
+   {
+    "x": -5,
+    "z": 0,
+    "y": 0,
+    "s": "fire",
+    "r": 6,
+    "v": 0.4
+   },
+   {
+    "x": -10,
+    "z": 0,
+    "y": 4,
+    "s": "hum",
+    "r": 6,
+    "v": 0.5
+   },
+   {
+    "x": 0,
+    "z": 0,
+    "y": 8,
+    "s": "drip",
+    "r": 8,
+    "v": 0.4
+   },
+   {
+    "x": 0,
+    "z": -10,
+    "y": 12,
+    "s": "hum",
+    "r": 12,
+    "v": 0.7
+   },
+   {
+    "x": 0,
+    "z": 2,
+    "y": 12,
+    "s": "wind",
+    "r": 9,
+    "v": 0.4
+   }
+  ],
+  "stickers": [
+   {
+    "t": "file:sbs-horror-texture-pack-512x512/Horror_Stain_01-512x512.png",
+    "p": [
+     -3.95,
+     9.3,
+     -3.4
+    ],
+    "n": [
+     1,
+     0,
+     0
+    ],
+    "r": 0,
+    "w": 2.4,
+    "h": 2.8,
+    "name": "Way up",
+    "off": 1
+   }
+  ],
+  "propLights": [
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/CandleStick_Stand.gltf",
+    2,
+    6,
+    "ffb860",
+    1.6,
+    100
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Lantern_Wall.gltf",
+    1.5,
+    4.5,
+    "ffb060",
+    0.5,
+    100
+   ],
+   [
+    "asset:bundled/clutter/fantasy-props-megakit/Chandelier.gltf"
+   ]
+  ],
+  "lighting": {
+   "on": 1,
+   "amb": 25
+  },
+  "sky": {
+   "k": "dark"
+  },
+  "spawn": [
+   0,
+   17,
+   0
+  ],
+  "weather": {
+   "k": "clear"
+  },
+  "fog": {
+   "on": 1,
+   "c": "8c8878",
+   "dd": 0.01,
+   "md": 0.3,
+   "h": 0.6,
+   "sp": 0.15,
+   "dir": 90,
+   "in": 1,
+   "out": 1
+  },
+  "effects": [],
+  "grounds": [
+   {
+    "p": [
+     [
+      -24,
+      -24
+     ],
+     [
+      24,
+      -24
+     ],
+     [
+      24,
+      34
+     ],
+     [
+      -24,
+      34
+     ]
+    ],
+    "f": 13,
+    "y": 0,
+    "u": 1
+   }
+  ]
+ },
+ "logic": {
+  "triggers": [
+   {
+    "id": "tower1",
+    "name": "The crooked tower",
+    "cells": [
+     [
+      -2,
+      10
+     ],
+     [
+      -1,
+      10
+     ],
+     [
+      0,
+      10
+     ],
+     [
+      1,
+      10
+     ],
+     [
+      2,
+      10
+     ]
+    ],
+    "script": "WHEN player ENTERS\nONCE\nSOUND thud\nSAY \"Three levers wait: left a crow, middle a moon, right an ember.\""
+   },
+   {
+    "id": "tower2",
+    "name": "Pull the crow lever",
+    "cells": [
+     [
+      -3,
+      8
+     ]
+    ],
+    "script": "WHEN player USES\nIF open \"Hall passage\"\n  STOP\nEND\nSOUND click\nCLOSE \"Flag moon\"\nOPEN \"Flag crow\"\nSAY \"The brass crow folds its wings.\""
+   },
+   {
+    "id": "tower3",
+    "name": "Pull the moon lever",
+    "cells": [
+     [
+      0,
+      7
+     ]
+    ],
+    "script": "WHEN player USES\nIF open \"Hall passage\"\n  STOP\nEND\nSOUND click\nIF open \"Flag crow\"\n  OPEN \"Flag moon\"\n  SAY \"A silver moon creaks up the wall.\"\nELSE\n  EFFECT fire FOR 2\n  DAMAGE 1d2\n  SAY \"The crow screams. Fire spits from the wall.\"\nEND"
+   },
+   {
+    "id": "tower4",
+    "name": "Pull the ember lever",
+    "cells": [
+     [
+      3,
+      8
+     ]
+    ],
+    "script": "WHEN player USES\nIF open \"Hall passage\"\n  STOP\nEND\nSOUND click\nIF open \"Flag moon\"\n  SOUND bell\n  SAY \"The ember glows. Stone grinds aside in the east wall.\"\n  OPEN \"Hall passage\"\nELSE\n  CLOSE \"Flag crow\"\n  EFFECT fire FOR 2\n  DAMAGE 1d2\n  SAY \"The levers snap back. Fire spits from the wall.\"\nEND"
+   },
+   {
+    "id": "tower5",
+    "name": "The library",
+    "cells": [
+     [
+      -7,
+      -3
+     ],
+     [
+      -7,
+      -2
+     ],
+     [
+      -7,
+      -1
+     ],
+     [
+      -7,
+      0
+     ],
+     [
+      -7,
+      1
+     ],
+     [
+      -7,
+      2
+     ],
+     [
+      -7,
+      3
+     ]
+    ],
+    "script": "WHEN player ENTERS\nONCE\nSOUND whoosh\nSAY \"Ten thousand books, all blank. One is chained, and it is breathing.\""
+   },
+   {
+    "id": "tower6",
+    "name": "Open the chained book",
+    "cells": [
+     [
+      -10,
+      -1
+     ],
+     [
+      -10,
+      0
+     ],
+     [
+      -10,
+      1
+     ]
+    ],
+    "script": "WHEN player USES\nONCE\nTEST presence DR 12\nIF passed\n  SAY \"You read faster than it can bite. The iron gate unlocks.\"\nELSE\n  SAY \"The book reads you instead. Its guards climb off the shelves.\"\n  SPAWN warrior AT -8 2 LEVEL 4\n  SPAWN mage AT -8 -2 LEVEL 4\n  TURNS START WITH \"Skeleton Warrior\" \"Skeleton Mage\"\nEND\nUNLOCK \"Library gate\"\nOPEN \"Library gate\""
+   },
+   {
+    "id": "tower7",
+    "name": "Black glass",
+    "cells": [
+     [
+      8,
+      -3
+     ],
+     [
+      8,
+      -2
+     ],
+     [
+      8,
+      -1
+     ],
+     [
+      8,
+      0
+     ],
+     [
+      8,
+      1
+     ],
+     [
+      8,
+      2
+     ],
+     [
+      8,
+      3
+     ]
+    ],
+    "script": "WHEN player ENTERS\nONCE EACH\nTEST toughness DR 10\nIF failed\n  SOUND whoosh\n  DAMAGE 1d2\n  SAY \"The glass floor swallows you and spits you out below.\"\n  TELEPORT \"Library landing\"\nEND"
+   },
+   {
+    "id": "tower8",
+    "name": "Take the bottled flame",
+    "cells": [
+     [
+      10,
+      -1
+     ],
+     [
+      10,
+      0
+     ],
+     [
+      10,
+      1
+     ]
+    ],
+    "script": "WHEN player USES\nONCE\nGIVE \"Bottled flame\"\nSOUND alarm\nSAY \"It is warm, and it whispers the names of the town.\"\nSHOW \"Way up\"\nOPEN \"Lamp door\""
+   },
+   {
+    "id": "tower9",
+    "name": "The glass sun",
+    "cells": [
+     [
+      -3,
+      -7
+     ],
+     [
+      -2,
+      -7
+     ],
+     [
+      -1,
+      -7
+     ],
+     [
+      0,
+      -7
+     ],
+     [
+      1,
+      -7
+     ],
+     [
+      2,
+      -7
+     ],
+     [
+      3,
+      -7
+     ]
+    ],
+    "script": "WHEN player ENTERS\nONCE\nSAY \"Orvane turns from a sun in a glass bell. 'My leftovers. Walking.'\"\nWAIT 5\nSPAWN minion COUNT 2 AT 2 -9 LEVEL 12\nTURNS START WITH \"Orvane\" \"Skeleton Minion\""
+   },
+   {
+    "id": "tower10",
+    "name": "Smash the glass sun",
+    "cells": [
+     [
+      -1,
+      -10
+     ],
+     [
+      0,
+      -10
+     ],
+     [
+      1,
+      -10
+     ]
+    ],
+    "script": "WHEN player USES\nTEST strength DR 12\nIF failed\n  DAMAGE 1d2\n  SAY \"It burns your hands and does not break.\"\n  STOP\nEND\nSOUND bell\nSAY \"The sun breaks. Below, one by one, the lamps of Sallow Mere come alive.\""
+   }
+  ],
+  "checkpoints": [
+   {
+    "name": "Library landing",
+    "x": 0,
+    "z": 0,
+    "y": 4
+   }
+  ]
+ }
+}

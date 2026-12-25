@@ -79,7 +79,9 @@ function install() {
     await game.user.unsetFlag("foundry3d", "trade");
   };
 
-  // sides: two of { ref, name, gives: { items: [[id, n]], money: [[path, n]] } }. quiet: no line in chat.
+  // sides: two of { ref, name, gives: { items: [[id, n]], money: [[path, n]] }, bank, endless }. quiet: no line in chat.
+  // For a shop (fill.js): bank = has all the money it needs, and none is counted; endless = its things never run out,
+  // and it doesn't get more of what it has.
   // Returns for each side { gave: [[id, n, { name, type }]], got: [[id, n, item]], money: [[path, n]] } (n below 0 = given).
   const move = async ({ sides, quiet }) => {
     await repair();
@@ -97,10 +99,10 @@ function install() {
       for (const [id, n] of s.gives.items) {
         const e = mine.items.find((x) => x.id === id), doc = actor.items.get(id);
         const have = doc ? count(doc) : 0;
-        if (!e || n > have || !(n > 0 || n === have) || (n !== have && !(e.stack && Number.isInteger(n)))) throw new Error(`${s.name} no longer has all of that.`);
+        if (!e || (n > have && !(s.endless && e.stack)) || !(n > 0 || n === have) || (n !== have && !(e.stack && Number.isInteger(n)))) throw new Error(`${s.name} no longer has all of that.`);
         const o = doc.toObject();
         const all = n === have;
-        if (all) {
+        if (s.endless) { /* it keeps them */ } else if (all) {
           log[i].gone.push(doc.toObject());
           if (e.changes) plan[i].changes.push({ _id: id, ...e.changes });
         } else plan[i].quantity.set(id, have - n);
@@ -112,15 +114,19 @@ function install() {
       }
       for (const [path, n] of s.gives.money) {
         const m = mine.money.find((x) => x.path === path);
-        if (!m || !(n > 0) || n > Number(m.n)) throw new Error(`${s.name} no longer has all of that.`);
-        if (get(who[1 - i], path) === undefined) throw new Error(`${sides[1 - i].name} can't have ${m.label}.`);
+        if (!(n > 0) || (!s.bank && (!m || n > Number(m.n)))) throw new Error(`${s.name} no longer has all of that.`);
+        if (!sides[1 - i].bank && get(who[1 - i], path) === undefined) throw new Error(`${sides[1 - i].name} can't have ${m?.label || "money"}.`);
         for (const [k, by] of [[i, -n], [1 - i, n]]) {
+          if (sides[k].bank) {
+            done[k].money.push([path, by]);
+            continue;
+          }
           const was = Number(get(who[k], path)) || 0;
           plan[k].money.set(path, (plan[k].money.get(path) ?? was) + by);
           if (!log[k].money.some(([p]) => p === path)) log[k].money.push([path, was]);
           done[k].money.push([path, by]);
         }
-        texts[i].push(`${n} ${m.label}`);
+        texts[i].push(`${n} ${m?.label || ""}`);
       }
     });
     const same = (a, b, e) => {
@@ -132,6 +138,7 @@ function install() {
       return plain(a) === plain(b);
     };
     for (const { to, o, n, e } of parcels) {
+      if (sides[to].endless && who[to].items.some((i) => i.type === o.type && i.name === o.name)) continue;
       const leaves = new Set(log[to].gone.map((x) => x._id));
       const have = e.stack && typeof o.system?.quantity === "number"
         ? who[to].items.find((i) => !leaves.has(i.id) && i.type === o.type && i.name === o.name && typeof i.system?.quantity === "number" && same(i.toObject(), o, e)) : null;
@@ -240,6 +247,13 @@ function stayGone(more, taken, loot) {
         left -= gone;
         m[1] -= gone;
       }
+    }
+    for (const one of [...loot]) {
+      if (!left || one.l.money !== path) continue;
+      const gone = Math.min(left, one.l.count);
+      left -= gone;
+      if (gone < one.l.count) one.l = { ...one.l, count: one.l.count - gone };
+      else loot.splice(loot.indexOf(one), 1);
     }
   }
 }
@@ -445,7 +459,7 @@ function trades(d) {
       for (const t of [...open.values()]) if (!t.asked && !t.moving && t.sides.some((s) => ids.has(s.ref.tokenId || s.ref.actorId))) await tell(t);
     },
     // Takes a trade back (a turn that is reset): the same trade the other way round.
-    back: (sides, result) => d.foundry(run, { what: "move", arg: { quiet: true, sides: sides.map((s, i) => ({ ref: s.ref, name: s.name, gives: {
+    back: (sides, result) => d.foundry(run, { what: "move", arg: { quiet: true, sides: sides.map((s, i) => ({ ref: s.ref, name: s.name, bank: s.bank, endless: s.endless, gives: {
       items: result[i].got.map(([id, n]) => [id, n]), money: result[i].money.filter(([, n]) => n > 0) } })) } }),
   };
 }

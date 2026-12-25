@@ -5258,7 +5258,10 @@ func _wall_gap(p: Vector3, radius: float) -> float:
 			continue
 		var sdx := maxf(ox, 0.0)
 		var sdz := maxf(oz, 0.0)
-		best = minf(best, sqrt(sdx * sdx + sdz * sdz) + minf(maxf(ox, oz), 0.0) - radius)
+		var gap := sqrt(sdx * sdx + sdz * sdz) + minf(maxf(ox, oz), 0.0) - radius
+		if gap < minf(best, 0.0) and _up_over(p, float(_seg_y[si]) + float(_seg_height[si])):
+			continue
+		best = minf(best, gap)
 	# Solid objects (tables, barrels, trees) are boxes turned with the object.
 	for o in _props_near(p):
 		var solid: Array = solid_of(o)
@@ -5277,6 +5280,17 @@ func _wall_gap(p: Vector3, radius: float) -> float:
 		var dz := maxf(oz, 0.0)
 		best = minf(best, sqrt(dx * dx + dz * dz) + minf(maxf(ox, oz), 0.0) - radius)
 	return best
+
+
+# True when a body at p is on the last steps up to the storey that begins where a wall of the one below
+# ends (top): then that wall is only the edge of the floor it steps onto.
+func _up_over(p: Vector3, top: float) -> bool:
+	if ramps.is_empty() or top - p.y > STEP_UP:
+		return false
+	var at := Vector2(p.x, p.z)
+	if ramps.any(func(r): return absf(maxf(r["y0"], r["y1"]) - top) < 0.1 and _ramp_t(r, at) >= 0.0):
+		return true
+	return shapes.any(func(sh): return absf(float(sh["y"]) - top) < 0.1 and _shape_box(sh).has_point(at) and Rooms.inside([sh], at))
 
 
 var _near_frame := -1

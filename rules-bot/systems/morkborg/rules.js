@@ -1207,6 +1207,21 @@ module.exports = (data) => {
       money: [{ path: "system.silver", label: t("MB.Silver"), n: Number(actor.system?.silver) || 0 }],
     }),
 
+    // How strong somebody is, for the GM's window "Fill the scene" (data/encounters.json): how long they last and how
+    // hard they hit. Mork Borg has no levels.
+    strength({ actor }) {
+      const how = data.encounters.strength;
+      const mean = (die) => {
+        const m = /(\d*)d(\d+)(?:\s*([+-])\s*(\d+))?/i.exec(String(die || ""));
+        return m ? ((Number(m[1]) || 1) * (Number(m[2]) + 1)) / 2 + (m[3] === "-" ? -1 : 1) * (Number(m[4]) || 0) : 0;
+      };
+      const w = weaponOf(actor, (isCharacter(actor) && heldBy(actor, "weapon")?.id) || "");
+      const armor = armorOf(actor).die || (isCharacter(actor) ? "" : plainText(actor.system?.armor));
+      return hpOf(actor).max * how.hp + mean(w.die) * how.damage + mean(armor) * how.armor;
+    },
+    // What an item costs, in silver. null = nobody has said.
+    price: ({ item }) => (Number.isFinite(parseFloat(item.system?.price)) ? parseFloat(item.system.price) : null),
+
     // Characters can go below 0 HP: that is death, exactly 0 is Broken.
     lowestHp: ({ actor }) => (isCharacter(actor) ? -Infinity : 0),
 

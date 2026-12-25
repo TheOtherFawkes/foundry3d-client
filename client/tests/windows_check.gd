@@ -202,7 +202,7 @@ func _own() -> void:
 	var c: Dictionary = {"player.sheet": m.sheet.panel, "player.look": m.look_editor.panel, "player.macros": m.macro_editor.panel,
 		"player.import": m.sheet_import.panel, "player.rolls": m.roll_log.panel, "player.characters": m.char_creator.panel,
 		"gm.new_creature": m.dm.npc_dialog.panel, "settings": m.settings._settings_panel, "player.body": m.loot_window.panel, "player.hud_editor": m.hud.editor.window,
-		"player.trade": m.trade_window.panel, "player.handouts": m.handouts.panel}
+		"player.trade": m.trade_window.panel, "player.shop": m.shop_window.panel, "player.handouts": m.handouts.panel}
 	for id in c:
 		var w: Control = c[id]
 		var up := w.get_parent()
@@ -512,6 +512,7 @@ func _godot_room() -> void:
 			return t,
 		"Clean up": func(): dm.open_clean_up(); return dm.clean_up,
 		"Status effects": func(): dm.open_status(); return dm.status_window,
+		"Fill the scene": func(): dm._set_edit_mode(false); dm.open_fill(); return dm.fill,
 		"Turn rules": func(): dm.open_turn_rules(); return dm.turn_rules,
 		"Looks": func(): dm._open_looks({"type": "skeleton-minion"}, "Skeleton Minion"); return dm.looks_window,
 		"Clutter": func(): dm.generator._edit_clutter(); return dm.generator._clutter,
