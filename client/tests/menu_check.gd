@@ -227,6 +227,11 @@ func _windows() -> void:
 			await _look("Generator, %s, %s" % [dm.generator._kind.get_item_text(i).get_slice(" (", 0), dm.generator._pick(dm.generator._made)])
 			dm.generator._select(dm.generator._made, now)
 			dm.generator._change_made()
+	dm.generator._apply(dm.generator.Gen.PRESETS["Town"])
+	await _look("Generator, village houses")
+	dm.generator._more.button_pressed = true
+	await _look("Generator, village houses, more")
+	dm.generator._more.button_pressed = false
 	dm.fx_panel.lighting_on.button_pressed = true
 	m.panels.open_window("dm.world")
 	await _look("World with lighting")

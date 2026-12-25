@@ -48,6 +48,9 @@ func _same_as_before() -> void:
 	for preset in Gen.PRESETS:
 		for i in 6:
 			var o: Dictionary = Gen.PRESETS[preset].duplicate()
+			if o.has("houses"):  # (village houses came later: the simple ones are compared)
+				o.erase("houses")
+				o["height"] = 3.0
 			o.merge({"seed": i + 1, "levels": 1 + i % 3, "hills": 0.6 * (i % 2), "round": 0.2 * (i % 3)}, true)
 			if i > 2:
 				o["style"] = ["theme", "kit_plaster", "plain"][i - 3]

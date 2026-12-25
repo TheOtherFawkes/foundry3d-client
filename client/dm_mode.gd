@@ -7991,7 +7991,7 @@ func _place_stamp(at: Vector2) -> void:
 			if r.has(k):
 				nr[k] = idx.call(r[k])
 		nr["g"] = group
-		nr["y"] = y
+		nr["y"] = y + float(r.get("y", 0.0))  # (its upper storeys)
 		data["rooms"].append(nr)
 	for l in stamp["lines"]:
 		var nl: Dictionary = l.duplicate(true)
@@ -8004,7 +8004,7 @@ func _place_stamp(at: Vector2) -> void:
 			if l.has(k):
 				nl[k] = idx.call(l[k])
 		nl["g"] = group
-		nl["y"] = y
+		nl["y"] = y + float(l.get("y", 0.0))
 		data["lines"].append(nl)
 	for g in stamp.get("grounds", []):  # patches on its floors
 		var ng: Dictionary = g.duplicate(true)
@@ -8013,7 +8013,7 @@ func _place_stamp(at: Vector2) -> void:
 				var v := _stamp_pt(ring[i], at)
 				ring[i] = [v.x, v.y]
 		ng["f"] = idx.call(g["f"])
-		ng["y"] = y
+		ng["y"] = y + float(g.get("y", 0.0))
 		if not data.has("grounds"):
 			data["grounds"] = []
 		data["grounds"].append(ng)
@@ -8024,8 +8024,25 @@ func _place_stamp(at: Vector2) -> void:
 		nd[1] = v.y
 		while nd.size() < 6:
 			nd.append([0, 0, "", 0.0][nd.size() - 2])
-		nd[5] = y
+		nd[5] = y + float(nd[5])
 		data["doors"].append(nd)
+	for d in stamp.get("windows", []):
+		var v := _stamp_pt(d, at)
+		data["windows"] = data.get("windows", []) + [[v.x, v.y, y + float(d[2]), d[3]]]
+	for k in ["pieces", "ramps"]:
+		for q in stamp.get(k, []):
+			var nq: Dictionary = q.duplicate(true)
+			for e in ["a", "b"]:
+				var v := _stamp_pt(q[e], at)
+				nq[e] = [v.x, v.y]
+			for e in ["y", "y0", "y1"]:
+				if nq.has(e):
+					nq[e] = y + float(nq[e])
+			if nq.has("s"):
+				nq["s"] = idx.call(nq["s"])
+			if k == "pieces":
+				nq["f"] = (nq["f"] as Array).map(idx)
+			data[k] = data.get(k, []) + [nq]
 	for o in stamp["props"]:
 		var no: Array = (o as Array).duplicate()
 		var v := _stamp_pt([o[1], o[2]], at)
@@ -8035,8 +8052,8 @@ func _place_stamp(at: Vector2) -> void:
 		no[5] = idx.call(o[5])
 		no[6] = group
 		while no.size() < 9:
-			no.append(-1 if no.size() == 7 else y)
-		no[8] = y
+			no.append(-1 if no.size() == 7 else 0.0)
+		no[8] = y + maxf(float(no[8]), 0.0)
 		data["props"].append(no)
 	builder.clear_selection()
 	if not await view.load_data(data):
