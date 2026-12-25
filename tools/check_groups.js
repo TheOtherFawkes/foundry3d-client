@@ -152,7 +152,9 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   // ---------- A new character in place of the old one comes to the same group ----------
   send("cave", ["p2"]);
   await until(() => ann.see("m.load_name == 'cave' and m.load_state == ''"), "Ann in the cave again", 20);
-  bot.message({ from: "p2", to: "bot", type: "char-new", name: "Nina", actorType: "hero", replace: true }, "p2");
+  bot.message({ from: "gm", to: "bot", type: "gameplay-set", set: { newCharacter: "keep" } }, "gm"); // (else she would have to ask)
+  await wait(500);
+  bot.message({ from: "p2", to: "bot", type: "char-new", name: "Nina", actorType: "hero" }, "p2");
   await until(() => bot.run("sessions.get('p2')?.character.name === 'Nina'"), "she makes a new character", 10);
   check(await bot.run("sessions.get('p2').scene") === "cave" && await bot.run(`apart["${annActor.id}"]`) === undefined, "... who is in the cave, and the old one isn't noted there");
   await until(() => ann.see("m.load_name == 'cave' and m.load_state == ''"), "... on her screen too", 20);
