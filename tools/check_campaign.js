@@ -154,7 +154,7 @@ if (!process.env.LOG) console.warn = console.error = console.info = () => {};
     }
     if (s.name === "corpse-house") check(await g.see(`m.enemies.values().all(func(e): return e.has("node"))`), "... still there");
   }
-  const real = errors.filter((e) => !/createDirectory|rules-bot.log/.test(e)) // (the stand-in has no playlists);
+  const real = errors.filter((e) => !/createDirectory|rules-bot.log/.test(e)); // (the stand-in has no playlists)
   check(!real.length, "no errors were sent" + (real.length ? ": " + [...new Set(real)].slice(0, 5).join(" | ") : ""));
   console.log(problems() ? problems() + " problems" : "All fine");
   process.exit(problems() ? 1 : 0);
