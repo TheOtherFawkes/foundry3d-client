@@ -5783,6 +5783,7 @@ async function giveTurns(flow) {
   const to = (flow.refs.targets?.length ? flow.refs.targets : [flow.refs.attacker]).filter((r) => !r.gone && inFight(r));
   const made = await foundry(Turns.give, { gift: flow.extra.gift, to });
   if (!made.length) return;
+  for (const { ref } of made) turn.given.add(ref.tokenId || sessions.get(ref.userId)?.tokenId);
   const its = turns.filter((f) => f.player && f.player.userId === flow.refs.attacker.userId);
   (its.find((f) => f.turnId === flow.extra.turnId) || its[0])?.player.given.push(...made); // for Reset turn
   await broadcastPositions();
@@ -6911,7 +6912,7 @@ async function aside({ scene, turnId }, work) {
         if (a) {
           const now = await see(f.player);
           f.was.actor = Acts.shiftActor(f.was.actor, a.actor, now.actor).snap;
-          f.was.hp = Acts.shiftHp(f.was.hp, a.hp, now.hp, now.most);
+          f.was.hp = Acts.shiftHp(f.was.hp, a.hp, now.hp); // (only to compare with later: may be above the most)
         }
         if (b) keepOthers(p, b, await see(p));
       } catch (e) {
@@ -7167,7 +7168,7 @@ async function abortTurnMode(turn, e) {
 async function endFight(turn) {
   fights.delete(turn.scene);
   for (const f of [...turn.asking]) flows.cancel(f.id);
-  await fadeTurns([...new Set([...turn.order, ...[turn, ...turn.waiting].map((f) => f.player || f.enemy)].map((o) => o?.tokenId))], true);
+  await fadeTurns([...new Set([...[...turn.order, ...[turn, ...turn.waiting].map((f) => f.player || f.enemy)].map((o) => o?.tokenId), ...turn.given])], true);
   await foundry(F.combatEnd, { combatId: turn.combatId }).catch((e) => console.warn("Could not end the combat: " + e.message));
   broadcastTurn(turn.scene);
 }
@@ -7190,6 +7191,7 @@ async function startTurnMode(name, reason, tokenIds, trigger = "") {
     const { combatId, roll } = await withDice(F.combatStart, { sceneId: syncSceneId, tokenIds, initiative, ask })
       .catch((e) => { stateNow(name).pausing = false; throw e; });
     const turn = { scene: name, trigger, combatId, spots: new Map(), order: [], round: 1, roll, toRoll: [...ask], asking: new Set(), waiting: [],
+      given: new Set(), // tokens whose turns an item changed, also of those who aren't in the fight
       out: new Set(here.map((s) => s.tokenId).filter((id) => !ask.includes(id))) };
     holdTurn(turn);
     await readOrder(turn);

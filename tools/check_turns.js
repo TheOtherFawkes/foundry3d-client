@@ -554,6 +554,37 @@ const part = process.argv[2] || "";
   check(hp(tok.id) === most, `the goblin has no more than its most: ${hp(tok.id)} of ${most}`);
   await stop();
 
+  // Healing that is answered late, after somebody else has hurt the same creature: Reset turn takes back only the healing.
+  await start([tok.id]);
+  await mike.ask({ do: `m.my_targets = ["e:${tok.id}"]; m._run_action({"kind": "use", "itemId": "${gret.items.find((i) => i.name === "Odd potion").id}"})` });
+  await until(() => mike.see("m.roll_prompt.panel.visible"), "the potion on the goblin asks something");
+  await act("p:p2");
+  await isNow("Vark < Gret", "Vark acts");
+  await sync.get(tok.id).actor.update({ "system.hp.value": most - 2 }); // Vark hurts it
+  const offers = async (re) => (await mike.see("m.roll_prompt.choice_box.get_children().map(func(b): return b.text)")).some((c) => re.test(c));
+  if (!await offers(/heal/i)) { await press(mike, /./, "Gret rolls it"); await until(() => offers(/heal/i), "what it does is asked"); }
+  await press(mike, /heal/i, "it heals, Gret answers");
+  await until(() => hp(tok.id) > most - 2, "the goblin is healed: " + hp(tok.id));
+  await gm.ask({ key: "N" }); await isNow("Gret", "back to Gret");
+  await mike.ask({ key: "Backspace", shift: true });
+  await until(() => hp(tok.id) === most - 2, "Reset turn takes back the healing and leaves what Vark did", 6);
+  await mike.ask({ do: "m.my_targets = []" });
+  await stop();
+
+  // One who isn't in the fight drinks something that changes turns: it is over with the fight.
+  await start([tok.id]);
+  await gm.ask({ do: `m.dm.send.call({"type": "turn-members", "scene": "hall", "remove": [{"userId": "p2"}]})` });
+  await until(async () => !/Vark/.test(await order()), "Vark is taken out of the fight");
+  const vark = game.users.get("p2").character;
+  vark.addItem({ name: "Quick potion", type: "misc", system: { quantity: 1, description: "Quick." }, flags: { foundry3d: { turn: { on: "use", move: "+3", turns: 2 } } } });
+  await act("p:p2");
+  await isNow("Vark < Gret", "Vark acts all the same");
+  await ann.ask({ do: `m.my_targets = []; m._run_action({"kind": "use", "itemId": "${vark.items.find((i) => i.name === "Quick potion").id}"})` });
+  await leftIs(ann, 12, "the potion works at once");
+  await gm.ask({ key: "N" }); await isNow("Gret", "back to Gret");
+  await stop();
+  await until(() => !vark.effects.some((e) => /Quick potion/.test(e.name)), "the fight is over, and so is the potion");
+
   // ---------- Speeds, buttons and distances of a module's own ----------
   const morkborg = globalThis.foundry3dRules;
   globalThis.foundry3dRules = require("./example_rules")(morkborg);
@@ -729,6 +760,17 @@ const part = process.argv[2] || "";
   await wait(900);
   check(near((sync.get(tok.id).x - 4950) / 100, -2.25, 0.1), "a creature's way through it is cut shorter: to x " + (sync.get(tok.id).x - 4950) / 100 + " with 9 m");
   await stop();
+  // Digging the floor of a carved cave under an area: its height is worked out anew.
+  await gm.ask({ do: "m.dm._set_edit_mode(true)" });
+  await gm.ask({ do: "m.view.rock.dig(Vector3(20.5, 4, 20.5), 3.0, 3.0, 0.0)" });
+  await gm.ask({ do: "m.dm.hard_ui.make()" });
+  await gm.ask({ do: "m.dm.hard_ui.areas()[-1].merge({'y': 4.0, 'cells': {'20,20': true}}, true)" });
+  const deep = async () => { const c = (await gm.see("m.dm.hard_ui.data()[-1]['cells'][0]")); return c[2] ?? 4; };
+  const d0 = await deep();
+  await gm.ask({ do: "m.view.rock.dig(Vector3(20.5, 2.5, 20.5), 3.0, 3.0, 0.0)" });
+  const d1 = await deep();
+  check(d1 < d0 - 1, `the cave's floor is dug deeper, the area goes with it: ${d0} to ${d1}`);
+  await gm.ask({ do: "m.dm._set_edit_mode(false)" });
   await place("p:p1", -4, 0);
   const s0 = await stands(mike);
   await walk(mike, 500);

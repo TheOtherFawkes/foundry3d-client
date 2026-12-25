@@ -183,7 +183,7 @@ func refresh() -> void:
 
 # The ground under them was changed: they are drawn at its new height once the mouse is let go.
 func _process(_delta: float) -> void:
-	var now := [dm.view.terrain_rev, dm.view._build_gen]
+	var now := [dm.view.terrain_rev, dm.view._build_gen, dm.view.rock.rev]
 	if now == drawn or not dm.active or Input.get_mouse_button_mask() != 0:
 		return
 	drawn = now
@@ -221,7 +221,7 @@ func _refresh_play() -> void:
 func data() -> Array:
 	return areas().map(func(t: Dictionary) -> Dictionary:
 		var y := float(t["y"])
-		var rev := [dm.view.terrain_rev, dm.view._build_gen, y]
+		var rev := [dm.view.terrain_rev, dm.view._build_gen, dm.view.rock.rev, y]
 		if t.get("_rev") != rev:
 			t["_rev"] = rev
 			t["_h"] = {}
