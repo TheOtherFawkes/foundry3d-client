@@ -68,17 +68,19 @@ static func areas(box: Rect2, often: Array, mode: String, size: float, square: f
 # Each point is the middle of a cell's side, moved a little: the same for every k.
 static func _rings(label: PackedInt32Array, nx: int, nz: int, k: int, at: Vector2, step: float, seed_: int) -> Array:
 	var next := {}  # corner -> [corners a side leads to]
-	var isin := func(x: int, z: int) -> bool: return x >= 0 and z >= 0 and x < nx and z < nz and label[z * nx + x] >= k
 	for z in nz:
 		for x in nx:
-			if label[z * nx + x] < k:
+			var i := z * nx + x
+			if label[i] < k:
 				continue
-			for side in [[0, -1, 0, 0, 1, 0], [1, 0, 1, 0, 1, 1], [0, 1, 1, 1, 0, 1], [-1, 0, 0, 1, 0, 0]]:
-				if not isin.call(x + side[0], z + side[1]):
-					var a := Vector2i(x + side[2], z + side[3])
-					if not next.has(a):
-						next[a] = []
-					next[a].append(Vector2i(x + side[4], z + side[5]))
+			if z == 0 or label[i - nx] < k:
+				_side(next, Vector2i(x, z), Vector2i(x + 1, z))
+			if x == nx - 1 or label[i + 1] < k:
+				_side(next, Vector2i(x + 1, z), Vector2i(x + 1, z + 1))
+			if z == nz - 1 or label[i + nx] < k:
+				_side(next, Vector2i(x + 1, z + 1), Vector2i(x, z + 1))
+			if x == 0 or label[i - 1] < k:
+				_side(next, Vector2i(x, z + 1), Vector2i(x, z))
 	var out := []
 	for start: Vector2i in next.keys():
 		while not next[start].is_empty():
@@ -104,3 +106,10 @@ static func _rings(label: PackedInt32Array, nx: int, nz: int, k: int, at: Vector
 				to = on
 			out.append(ring)
 	return out
+
+
+static func _side(next: Dictionary, a: Vector2i, b: Vector2i) -> void:
+	if next.has(a):
+		next[a].append(b)
+	else:
+		next[a] = [b]

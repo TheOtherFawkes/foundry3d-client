@@ -69,6 +69,7 @@ All keys are optional. A minimal walkable room:
 | `pieces` | `[{"a": [x,z], "b": [x,z], "t": type, "f": [6 palette indexes], "y": level, "lb": 0/1, "sb": 0/1, "vb": 0/1, "ws": "window.shutters"}]` | change one wall edge (a to b must match a room/line edge). t: `wall`, `none` (opening), `window`, `glass`, `force` (force field), `phantom` (walk through), `invisible` (blocks, not seen). f: texture per face [front, back, top, bottom, start, end]. `lb`/`sb`/`vb`: light/sound/sight (targeting and attacks) blocked 1 or passes 0 (missing = the type's default; sight: only `wall`, `glass` and `force` block). `vb` doesn't change walking. `ws` (windows on kit walls only): the window's own style, e.g. `"wideround.open"` (window: wideflat, wideround, thinround, slats; shutters: none, open, closed, mixed); missing = the wall style's window. `k` (kit walls only): textures [inside, outside, base]; -1 = as the rest of the wall, -2 = the kit's own. `s`: widths in squares over which its texture fades into the next piece's: [front at a, front at b, back at a, back at b], 0 = sharp. `e` (with `s`, same order): where that fade lies: 0 on both pieces, 1 only on this one, 2 only on the next one; missing = both. |
 | `ramps` | `[{"a": [x,z], "b": [x,z], "w": width, "y0": low, "y1": high, "k": "stairs"/"spiral"/"ramp", "s": i, "fill": 0/1}]` | climb from a (at y0) to b (at y1). Spiral: a = centre, b = a point on the outer edge where it starts; one full turn counter-clockwise (seen from above). `fill`: 1 = solid down to the floor, 0 = floating: only the steps or the slope with boards, beams or a post that carry them, and characters walk under it where there are 1.3 m of head room; missing = spirals float, the others are filled. |
 | `roofs` | `[[x, z, i]]` | roof squares anywhere (rooms use `"roof": 1`). |
+| `water` | `[{"p": [[x,z],...], "h": [[[x,z],...]], "y": height, "c": "rrggbb"}]` | level sheets of water at height y. They show only where the ground (`terrain`) is lower; everybody can wade through. |
 | `floors` / `walls` | `[[x, z, i]]` / `[[x, z, "x"/"z", i]]` | old one-square grid floors and walls. Prefer rooms; loaded floor squares become `grounds`. |
 | `props` | `[[kind, x, z, facing, size, i, group, seed, y, "Name"]]` | objects (list below). size 0.25-4. i = texture or -1. Name (optional) lets scripts MOVE/PATROL it and lights/sounds follow it. Optional after the name: blocks (0/1, -1 = the kind's own), height above its floor, tilt x, tilt z, id, parent id, mount side, height stretch (1 = none), always visible (1 = neither draw distance nor fog hides it), fog on it instead (0-1, the same from near and far; missing = 0), soft edge at its foot (how many squares the ground climbs up on it; missing = 0, sharp), on uneven ground (1 = level, 2 = tilted with it, -1 = put on the ground as it is there when the scene is loaded; missing = the height and tilt given). |
 | `effects` | `[[x, z, kind, facing]]` | `fire`, `smoke`, `waterfall`, `sparkles` on a square. |
@@ -115,7 +116,7 @@ shouldn't be grass, add paths as `grounds` (`"u": 1`), `sky: day`, and many prop
 
 | key | default | range | meaning |
 |---|---|---|---|
-| kind | rooms | rooms, cave, town, building | dungeon; organic cave (chambers and winding tunnels; hall_len 0 = chambers melt together); town (houses on grass with paths: hall_len = space between houses, hall_w = path width); one building of 1-2 rooms (the DM places it by hand) |
+| kind | rooms | rooms, cave, town, building, land | dungeon; organic cave (chambers and winding tunnels; hall_len 0 = chambers melt together); town (houses on grass with paths: hall_len = space between houses, hall_w = path width); one building of 1-2 rooms (the DM places it by hand); land = open country, see below |
 | rooms | 10 | 1-60 | rooms in all (over all levels); hallways don't count. Caves: chambers; towns: houses |
 | size | 6 | 3-20 | average room width/depth in squares |
 | vary | 0.3 | 0-1 | 0 all the same size, 1 wildly different |
@@ -135,6 +136,13 @@ shouldn't be grass, add paths as `grounds` (`"u": 1`), `sky: day`, and many prop
 | style | plain | plain, arch, framed, battlement, pillars, kit_plaster, kit_plaster_arch, kit_brick, kit_brick_arch, `kit:...` (scene data), theme (the clutter style's own walls), or a group | wall style |
 | theme | castle | crypt, castle, cave, ruin, storage, village, or the name of a clutter style the GM made | which clutter |
 | seed | random | number | same settings + seed = same dungeon |
+
+`"kind": "land"` makes hills, water, woods, rocks and paths, running down to flat land all around.
+Besides hills, hill_size, clutter, soft, ground, path, hall_w (path width, squares) and theme
+(wilds, autumn, blight ...) it takes, lengths in metres:
+land 90 (across), valleys 0.35, forest 0.45, wood_size 30, trees 4 (tree to tree), rocks 0.3 (0-1),
+lakes 1, lake_size 22, rivers 1, river_w 5, deep 0.6, trails 2 (paths), clearings 1, clear_size 14,
+and the textures (or groups) steep, shore, woods ("" = the ground goes on).
 
 A group mixes several: `[[id, how often], ...]`, for example
 `"face": [["bricks", 2], ["plaster", 1], ["", 1]]` (2 comes up twice as often as 1;

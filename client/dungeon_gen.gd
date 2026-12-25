@@ -21,6 +21,7 @@ extends RefCounted
 #           (hallway length = space between houses, hallway width = paths).
 #   building - one house of 1 or 2 rooms (rooms setting) for the DM to place
 #           by hand into the scene being built (no ground, centred on 0,0).
+#   land  - open country: hills, water, forests, rocks and paths (land_gen.gd).
 
 const Rooms := preload("res://rooms.gd")
 const Areas := preload("res://areas.gd")
@@ -32,6 +33,7 @@ const Terrain := preload("res://terrain.gd")
 const GroundMix := preload("res://ground_mix.gd")
 const Regions := preload("res://regions.gd")
 const Houses := preload("res://house_gen.gd")
+const LandGen := preload("res://land_gen.gd")
 
 const PARAMS := {
 	# key: [default, min, max, step]
@@ -55,18 +57,21 @@ const PARAMS := {
 const OPEN_MAX := ["rooms", "size", "height", "hall_len", "hall_w", "levels", "hills", "hill_size", "soft"]
 # Kept in squares (as old settings have them) but shown and typed in metres: any length will do.
 const IN_METRES := ["size", "height", "hall_len", "hall_w"]
-const KINDS := ["rooms", "cave", "town", "building"]
+const KINDS := ["rooms", "cave", "town", "building", "land"]
 const STYLES := ["plain", "arch", "framed", "battlement", "pillars"]
 # Settings that hold one thing (its id) or a group of them: [[id, how often], ...], and
 # their defaults. Each house draws its own from a group. "" for face and base (the
 # textures of kit walls) = the kit's own look, "theme" as a style = the theme's walls.
-const GROUPS := {"floor": "stone", "wall": "stone", "face": "", "base": "", "style": "plain", "ground": "grass", "path": "dirt"}
+const GROUPS := {"floor": "stone", "wall": "stone", "face": "", "base": "", "style": "plain", "ground": "grass", "path": "dirt",
+		"steep": "rock", "shore": "mud", "woods": "leaves"}
+const CAN_BE_NONE := ["face", "base", "steep", "shore", "woods"]  # "" = the kit's own look; for the last three (land) the ground goes on
 # What houses look like: "simple" = one storey with a flat roof, "village" = house_gen.gd. Settings
 # that don't say are older ones: they go on making what they made.
 const HOUSES := ["simple", "village"]
 # How several textures of one of them lie on the ground: [way, metres across a patch]. "even" = small
 # patches all over, "clumped" = large ones; "rooms" (floors only) = one texture for each room.
-const MIXES := {"floor": ["rooms", 3.0], "ground": ["clumped", 12.0], "path": ["clumped", 12.0]}
+const MIXES := {"floor": ["rooms", 3.0], "ground": ["clumped", 12.0], "path": ["clumped", 12.0],
+		"steep": ["clumped", 6.0], "shore": ["clumped", 6.0], "woods": ["clumped", 6.0]}
 const PATCH := {"rooms": 3.0, "even": 3.0, "clumped": 12.0}  # metres to start with
 const PATCH_MIN := 0.5
 
@@ -89,6 +94,15 @@ const PRESETS := {
 	"Town": {"kind": "town", "rooms": 12, "size": 6.0, "vary": 0.4, "height": 2.1, "hall_len": 2.0, "hall_w": 2.0, "levels": 1,
 		"clutter": 0.6, "round": 0.0, "rough": 0.0, "doors": 0.9, "roofs": true, "hills": 3.0, "hill_size": 45.0, "soft": 0.25,
 		"floor": "planks", "wall": "plaster", "theme": "village", "style": "theme", "ground": "grass", "path": "cobble", "houses": "village"},
+	"Forest": {"kind": "land", "land": 90.0, "hills": 5.0, "hill_size": 60.0, "valleys": 0.35, "forest": 0.6, "wood_size": 40.0, "trees": 3.5, "rocks": 0.3,
+		"lakes": 0, "rivers": 1, "river_w": 4.0, "deep": 0.5, "trails": 1, "clearings": 1, "clear_size": 14.0, "hall_w": 1.5, "clutter": 0.6, "soft": 1.0,
+		"theme": "wilds", "ground": [["grass", 3.0], ["moss", 1.0]], "path": "dirt"},
+	"Lake and hills": {"kind": "land", "land": 120.0, "hills": 12.0, "hill_size": 70.0, "valleys": 0.4, "forest": 0.35, "wood_size": 25.0, "trees": 4.0, "rocks": 0.5,
+		"lakes": 1, "lake_size": 40.0, "rivers": 1, "river_w": 5.0, "deep": 0.6, "trails": 2, "clearings": 1, "clear_size": 14.0, "hall_w": 1.5, "clutter": 0.5, "soft": 1.0,
+		"theme": "wilds", "ground": [["grass", 3.0], ["moss", 1.0]], "path": "dirt"},
+	"Dead marsh": {"kind": "land", "land": 90.0, "hills": 2.5, "hill_size": 35.0, "valleys": 0.55, "forest": 0.4, "wood_size": 20.0, "trees": 5.0, "rocks": 0.35,
+		"lakes": 5, "lake_size": 14.0, "rivers": 0, "deep": 0.4, "trails": 2, "clearings": 1, "clear_size": 14.0, "hall_w": 1.5, "clutter": 0.5, "soft": 1.0,
+		"theme": "blight", "ground": [["dirt", 2.0], ["moss", 1.0]], "path": "mud", "woods": "mud", "steep": "rock", "shore": "mud"},
 	"One building": {"kind": "building", "rooms": 2, "size": 6.0, "vary": 0.4, "height": 2.1, "hall_len": 5.0, "hall_w": 2.0, "levels": 1,
 		"clutter": 0.5, "round": 0.0, "rough": 0.0, "doors": 0.9, "roofs": true,
 		"floor": "planks", "wall": "plaster", "theme": "village", "style": "theme", "houses": "village"},
@@ -121,7 +135,12 @@ static func clean(o: Dictionary) -> Dictionary:
 		var d: Array = Houses.PARAMS[k]
 		var v = o.get(k, d[0])
 		v = snappedf(float(v) if v is float or v is int else float(d[0]), d[3])
-		out[k] = maxi(int(v), d[1]) if d[0] is int else clampf(v, d[1], d[2])
+		out[k] = maxi(int(v), d[1]) if d[0] is int else (clampf(v, d[1], d[2]) if d[2] == 1.0 else maxf(v, d[1]))
+	for k in LandGen.PARAMS:
+		var d: Array = LandGen.PARAMS[k]
+		var v = o.get(k, d[0])
+		v = maxf(snappedf(float(v) if v is float or v is int else float(d[0]), 0.001), d[1])
+		out[k] = int(v) if d[0] is int else (minf(v, 1.0) if d[2] == 1.0 else v)
 	out["houses"] = str(o.get("houses", "")) if str(o.get("houses", "")) in HOUSES else "simple"
 	out["roofs"] = bool(o.get("roofs", true))
 	for k in GROUPS:
@@ -143,7 +162,7 @@ static func group(key: String, v) -> Variant:
 	var fits := func(id) -> bool:
 		if key == "style":
 			return id in STYLES or id == "theme" or Models.is_kit(id)
-		return id != "" or GROUPS[key] == ""
+		return id != "" or key in CAN_BE_NONE
 	if v == null:
 		return GROUPS[key]
 	if not v is Array:
@@ -300,6 +319,8 @@ static func _generate(o: Dictionary) -> Dictionary:
 		return load("res://village_gen.gd").make(o) if o["houses"] == "village" else _gen_town(o)
 	if o["kind"] == "building":
 		return _gen_building(o)
+	if o["kind"] == "land":
+		return LandGen.make(o)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = o["seed"]
 	var h: float = o["height"]
@@ -676,7 +697,10 @@ static func _for_ground(scene: Dictionary, entries: Array, p: Vector2, y: float)
 # The texture on the floor or ground at a point of the scene as far as it is made.
 static func _look_under(scene: Dictionary, p: Vector2, y: float) -> String:
 	var f := -1
+	var room: bool = scene["rooms"].any(func(r): return r["cut"] == 0 and absf(float(r["y"]) - y) < 0.01 and _covers(r["p"], p))
 	for g in scene.get("grounds", []):
+		if room and int(g.get("u", 0)) == 1:
+			continue  # (hidden under the room's floor)
 		if absf(float(g["y"]) - y) < 0.01 and _covers(g["p"], p) and not (g.get("h", []) as Array).any(func(h): return _covers(h, p)):
 			f = g["f"]
 	if f < 0:

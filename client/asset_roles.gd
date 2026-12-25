@@ -36,15 +36,19 @@ const USER_FILE := "user://generator_themes.json"
 # drip: stalagmites, stalactites and columns in caves; what hangs by kind (props.gd
 # mount "top") goes on the ceiling, a column from floor to ceiling, the rest on the floor.
 # walls: wall styles for houses (kit codes "kit:..." from models.gd, or plain style names).
-const SLOTS := ["inside", "house", "living", "bedroom", "storeroom", "cave", "outside", "yard", "plaza", "center", "lights", "fence", "walls", "drip"]
+const SLOTS := ["inside", "house", "living", "bedroom", "storeroom", "cave", "outside", "yard", "plaza", "center", "lights", "fence", "walls", "drip",
+		"woods", "undergrowth", "rocks", "shore"]  # (landscapes: land_gen.gd)
 # Places that are the same as another one until a theme has its own.
 const FOLLOWS := {"house": "inside", "cave": "inside", "living": "house", "bedroom": "house", "storeroom": "house"}
-const TEXTURE_KEYS := ["floor", "wall", "ground", "path", "face", "base", "floor_mix", "ground_mix", "path_mix"]  # an id, or a group (dungeon_gen.gd GROUPS)
+const TEXTURE_KEYS := ["floor", "wall", "ground", "path", "face", "base", "steep", "shore", "woods",
+		"floor_mix", "ground_mix", "path_mix", "steep_mix", "shore_mix", "woods_mix"]  # an id, or a group (dungeon_gen.gd GROUPS)
 
 const ROLES := {
 	# Outside
 	"tree": {"any": ["tree_", "birch_", "willow_"], "none": ["pine", "palm", "dead", "snow", "autumn", "stump"], "fallback": "tree_gen"},
 	"pine": {"any": ["pine"], "none": ["snow", "autumn", "dead"], "fallback": "pine"},
+	"green_tree": {"any": ["commontree_", "normaltree_", "willow_"], "none": ["dead", "snow", "autumn", "stump"], "fallback": "tree_gen"},
+	"autumn_tree": {"any": ["birch", "maple", "twistedtree_"], "none": ["dead", "snow", "stump"], "fallback": "tree_gen"},
 	"dead_tree": {"any": ["deadtree", "deadbirch", "tree_dead"], "none": ["snow"], "fallback": "dead_tree"},
 	"bush": {"any": ["bush"], "none": ["snow"], "fallback": "bush_gen"},
 	"flowers": {"any": ["flower"], "none": ["cactus", "bush"], "fallback": "flowers"},
@@ -135,6 +139,13 @@ const PARAMS := {
 	"outside_size": [0.7, 1.4],
 	"yard_size": [0.85, 1.1],
 	"plaza_size": [0.9, 1.1],
+	"undergrowth_density": 0.25,  # landscapes: objects per square under trees, times clutter
+	"rocks_density": 0.02,        # groups of rocks per square, times the Generator's Rocks
+	"shore_density": 0.35,        # along the water: per square, times clutter
+	"woods_size": [0.8, 1.35],
+	"undergrowth_size": [0.7, 1.3],
+	"rocks_size": [0.8, 1.2],
+	"shore_size": [0.7, 1.2],
 }
 const TEXTURES := {"floor": "stone", "wall": "stone", "ground": "grass", "path": "dirt"}
 # Slots a theme leaves out.
@@ -148,6 +159,10 @@ const DEFAULT_SLOTS := {
 	"fence": [["fence", 1]],
 	"walls": [],
 	"drip": [["stalactite", 5], ["stalagmite", 4], ["cave_column", 1]],
+	"woods": [["tree", 3], ["pine", 2]],
+	"undergrowth": [["bush", 3], ["fern", 3], ["grass", 3], ["mushrooms", 1], ["stump", 1]],
+	"rocks": [["rock", 4], ["pebble", 1]],
+	"shore": [["grass", 3], ["fern", 2], ["pebble", 2]],
 }
 
 const THEMES := {
@@ -174,6 +189,21 @@ const THEMES := {
 		"living": [["table", 1], ["cupboard", 1], ["cauldron", 1], ["bookcase", 1], ["bench", 1], ["barrel", 1], ["rug", 1], ["chest", 1], ["stool", 1]],
 		"bedroom": [["bed", 1], ["nightstand", 1], ["chest", 1], ["cupboard", 1], ["rug", 1], ["bookcase", 1], ["stool", 1]],
 		"storeroom": [["barrel", 3], ["crate", 3], ["workbench", 1], ["sacks", 3], ["cupboard", 1], ["rack", 1]]},
+	"wilds": {"label": "Wilderness (forest, rocks)", "textures": {"ground": [["grass", 3.0], ["moss", 1.0]], "path": "dirt"},
+		"inside": [["rock", 1], ["mushrooms", 1], ["stump", 1]],
+		"woods": [["green_tree", 3], ["pine", 2]],
+		"outside": [["grass", 5], ["flowers", 3], ["bush", 2], ["green_tree", 1], ["rock", 1]]},
+	"autumn": {"label": "Autumn woods", "textures": {"ground": [["grass", 3.0], ["leaves", 1.0]], "path": "dirt"},
+		"inside": [["rock", 1], ["mushrooms", 1], ["stump", 1]],
+		"woods": [["autumn_tree", 4], ["pine", 1]],
+		"undergrowth": [["bush", 2], ["fern", 2], ["grass", 2], ["mushrooms", 2], ["stump", 1]],
+		"outside": [["grass", 5], ["bush", 2], ["autumn_tree", 1], ["rock", 1]]},
+	"blight": {"label": "Dead land (bare trees, stones)", "textures": {"ground": [["dirt", 2.0], ["moss", 1.0]], "path": "mud", "woods": "mud", "shore": "mud"},
+		"inside": [["rock", 1], ["mushrooms", 1], ["stump", 1]],
+		"woods": [["dead_tree", 1]],
+		"undergrowth": [["stump", 3], ["mushrooms", 2], ["rock", 2], ["pebble", 1]],
+		"shore": [["pebble", 2], ["stump", 1]],
+		"outside": [["stump", 2], ["rock", 2], ["pebble", 2], ["dead_tree", 1]]},
 }
 
 static var _user = null        # the DM's file, cleaned: {roles, themes, lights}
@@ -751,7 +781,7 @@ static func clean_theme(d: Dictionary) -> Dictionary:
 	if d.get("textures") is Dictionary:
 		for k in TEXTURE_KEYS:
 			var t = d["textures"].get(k)
-			if t is Array or (t is String and (t != "" or k in ["face", "base"])):
+			if t is Array or (t is String and (t != "" or k in ["face", "base", "steep", "shore", "woods"])):
 				tex[k] = t
 	out["textures"] = tex
 	for s in SLOTS:

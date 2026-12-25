@@ -5,6 +5,7 @@ extends RefCounted
 
 const Gen := preload("res://dungeon_gen.gd")
 const Houses := preload("res://house_gen.gd")
+const LandGen := preload("res://land_gen.gd")
 const SceneWarm := preload("res://scene_warm.gd")
 const SceneSky := preload("res://scene_sky.gd")
 const AR := preload("res://asset_roles.gd")
@@ -31,7 +32,7 @@ const ROWS := [
 	["clutter", "Clutter", "How much furniture and debris fills the rooms.", "%"],
 	["round", "Round rooms", "Share of rooms that are round (100% with roughness makes caves).", "%"],
 	["rough", "Roughness", "Bumpy, cave-like walls and floors.", "%"],
-	["soft", "Soft path edges (m)", "How many metres wide the paths fade into the ground beside them, with a ragged edge. 0 = sharp edges.\nThe Smooth edges tool changes them later.", ""],
+	["soft", "Soft paths (m)", "How many metres wide the paths fade into the ground beside them, with a ragged edge. 0 = sharp edges.\nThe Smooth edges tool changes them later.", ""],
 ]
 # Village houses (house_gen.gd): the settings in view, then those behind "More about the houses".
 const HOUSE_ROWS := [
@@ -50,6 +51,25 @@ const HOUSE_MORE := [
 	["stone", "Stone ground floors", "Share of the timbered houses that stand on a storey of stone.", "%"],
 	["vines", "Greenery", "How much ivy grows on the walls.", "%"],
 ]
+# Landscapes (land_gen.gd), the same way.
+const LAND_ROWS := [
+	["land", "Area, across (m)", "How many metres the landscape is wide and deep. Around it the ground runs down to the flat land outside.", ""],
+	["forest", "Forest", "Share of the land under trees.", "%"],
+	["rocks", "Rocks", "How many groups of rocks lie about, most of them on slopes.", "%"],
+	["lakes", "Lakes", "How many lakes there are.", ""],
+	["rivers", "Rivers", "How many rivers. They run into the lakes, or into a pool. Paths cross them in shallow fords.", ""],
+	["trails", "Paths, how many", "The first path crosses the whole area through the clearings, more of them branch off. Players start on the first one.", ""],
+	["clearings", "Clearings", "Level open places without trees or rocks: for a camp, a fight, a house of your own.", ""],
+]
+const LAND_MORE := [
+	["valleys", "Valleys", "Share of the land that is low and flat, between the hills.", "%"],
+	["lake_size", "Lake size (m)", "About how many metres a lake is across.", ""],
+	["river_w", "River width (m)", "About how many metres a river is wide.", ""],
+	["deep", "Water depth (m)", "How deep lakes and rivers are in the middle. Everybody can wade through them.", ""],
+	["wood_size", "Wood size (m)", "About how many metres one wood is across. Small = many small woods.", ""],
+	["trees", "Tree to tree (m)", "How far the trees of a wood stand apart. Small = thick forest; it also means many more trees to draw.", ""],
+	["clear_size", "Clearing size (m)", "How many metres a clearing is across.", ""],
+]
 const HOUSE_NAMES := {"village": "Village (storeys, tiled roofs)", "simple": "Simple (one storey, flat roof)"}
 # Clutter styles (themes) come from asset_roles.gd (shipped ones and the DM's own).
 # The settings each kind of map uses, and what they are called there. Floor, walls and clutter style: all.
@@ -58,14 +78,16 @@ const USES := {
 	"cave": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "levels", "clutter", "rough", "roofs"],
 	"town": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "doors", "clutter", "roofs", "style", "face", "base", "ground", "path", "hills", "hill_size", "soft"],
 	"building": ["rooms", "size", "vary", "height", "doors", "clutter", "roofs", "style", "face", "base"],
+	"land": ["clutter", "hall_w", "ground", "path", "hills", "hill_size", "soft"],
 }
 const TOWN_ONLY := ["towers", "plaza", "yard"]
 const CALLED := {
 	"cave": {"rooms": "Chambers", "size": "Chamber size (m)", "height": "Chamber height (m)", "hall_len": "Tunnel length (m)", "hall_w": "Tunnel width (m)"},
 	"town": {"rooms": "Houses", "size": "House size (m)", "height": "Storey height (m)", "hall_len": "House spacing (m)", "hall_w": "Path width (m)"},
 	"building": {"size": "House size (m)", "height": "Storey height (m)"},
+	"land": {"hall_w": "Path width (m)"},
 }
-const KIND_NAMES := {"rooms": "Dungeon (rooms and hallways)", "cave": "Cave (chambers and tunnels)", "town": "Town (houses, grass, paths)", "building": "One building (place it by hand)"}
+const KIND_NAMES := {"rooms": "Dungeon (rooms and hallways)", "cave": "Cave (chambers and tunnels)", "town": "Town (houses, grass, paths)", "building": "One building (place it by hand)", "land": "Landscape (hills, water, forest)"}
 
 var dm                          # dm_mode.gd
 var panel: PanelContainer
@@ -91,6 +113,7 @@ var _hills: SpinBox
 var _hill_size: SpinBox
 var _houses: OptionButton       # Gen.HOUSES
 var _more: CheckBox             # shows HOUSE_MORE
+var _more_land: CheckBox        # shows LAND_MORE
 var _parts := {}                # setting -> its controls (shown when the kind uses it)
 var _roofs: CheckBox
 var _seed: SpinBox
@@ -147,7 +170,7 @@ func build(owner_dm, parent: Node) -> void:
 	var krow := HBoxContainer.new()
 	box.add_child(krow)
 	_label(krow, "Kind")
-	_kind = _options(krow, "What to make: a dungeon of rooms and hallways, an organic cave, or a town of houses on grass.")
+	_kind = _options(krow, "What to make: a dungeon of rooms and hallways, an organic cave, a town of houses on grass, one building, or open country.")
 	for k in Gen.KINDS:
 		_kind.add_item(KIND_NAMES[k])
 		_kind.set_item_metadata(_kind.item_count - 1, k)
@@ -184,6 +207,23 @@ func build(owner_dm, parent: Node) -> void:
 	box.add_child(hgrid)
 	for row in HOUSE_MORE:
 		_row(hgrid, row)
+	hgrid = GridContainer.new()
+	hgrid.columns = 3
+	box.add_child(hgrid)
+	for row in LAND_ROWS:
+		_row(hgrid, row)
+	_more_land = CheckBox.new()
+	_more_land.text = "More about the land"
+	_more_land.focus_mode = Control.FOCUS_NONE
+	_more_land.tooltip_text = "Valleys, sizes of lakes, rivers, woods and clearings, and what slopes, shores and the forest floor are made of."
+	_more_land.toggled.connect(func(_on): _show_kind())
+	box.add_child(_more_land)
+	_parts["more_land"] = [_more_land]
+	hgrid = GridContainer.new()
+	hgrid.columns = 3
+	box.add_child(hgrid)
+	for row in LAND_MORE:
+		_row(hgrid, row)
 
 	var trow := GridContainer.new()
 	trow.columns = 2
@@ -210,6 +250,9 @@ func build(owner_dm, parent: Node) -> void:
 	_theme.item_selected.connect(func(_i): _theme_textures())
 	_group(trow, "ground", "Ground", "The ground between the houses.")
 	_group(trow, "path", "Paths", "The paths and the village square.")
+	_group(trow, "woods", "Forest floor", "The ground under the trees.")
+	_group(trow, "steep", "Slopes", "The ground where the hills are steep.")
+	_group(trow, "shore", "Shores", "The ground at the edge of lakes and rivers and under the water.")
 	_hills = _metres(trow, "Hills (m)", "hills", "Height of the hills: metres from the lowest ground to the highest (0 = flat).")
 	_hill_size = _metres(trow, "Hill size (m)", "hill_size", "About how wide one hill is, in metres.")
 	_roofs = CheckBox.new()
@@ -247,7 +290,7 @@ func build(owner_dm, parent: Node) -> void:
 # A setting's name, control and value.
 func _row(grid: Control, row: Array) -> void:
 	var key: String = row[0]
-	var p: Array = (Gen.PARAMS.get(key, Houses.PARAMS.get(key)))
+	var p: Array = (Gen.PARAMS.get(key, Houses.PARAMS.get(key, LandGen.PARAMS.get(key))))
 	var l := _label(grid, row[1])
 	l.tooltip_text = row[2]
 	l.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -350,8 +393,7 @@ func _group(parent: Node, key: String, title: String, tip: String) -> void:
 	more.custom_minimum_size = Vector2(26, 28)
 	more.set_meta("id", "")  # (several of these show at once: menu_check.gd goes by the tooltip)
 	_group_rows[key] = [b, title, tip, l, more]
-	if not key in ["floor", "wall"]:  # (every kind of map has those)
-		_parts[key] = [l, row]
+	_parts[key] = [l, row]
 	_groups[key] = [[Gen.GROUPS[key], 1.0]]
 	if Gen.MIXES.has(key):
 		_mixes[key] = Gen.MIXES[key].duplicate()
@@ -368,7 +410,7 @@ func _choose(key: String, from: Control, more: bool) -> void:
 	if key == "style":
 		_pick_style(from, done)
 	else:
-		dm.pick_texture(from, _group_rows[key][1], str(_groups[key][0][0]) if not more else "", done, OWN_LOOK if Gen.GROUPS[key] == "" else "")
+		dm.pick_texture(from, _group_rows[key][1], str(_groups[key][0][0]) if not more else "", done, _none(key) if key in Gen.CAN_BE_NONE else "")
 
 
 func _pick_style(from: Control, done: Callable) -> void:
@@ -498,7 +540,7 @@ func _show_mix() -> void:
 
 # Sets a group from a setting: one id or [[id, how often], ...].
 func _set_group(key: String, v) -> void:
-	if v is String and key != "style" and not _known(v) and not (v == "" and Gen.GROUPS[key] == ""):
+	if v is String and key != "style" and not _known(v) and not (v == "" and key in Gen.CAN_BE_NONE):
 		return  # a texture that isn't there: what is picked stays
 	_groups[key] = v.duplicate(true) if v is Array else [[str(v), 1.0]]
 	_show_group(key)
@@ -524,8 +566,13 @@ func _group_name(key: String, id: String) -> String:
 	if key == "style":
 		return STYLE_NAMES.get(id, ClutterEditor.style_name(id))
 	if id == "":
-		return OWN_LOOK
+		return _none(key)
 	return Textures.label(id) + ("" if _known(id) else "  (not in the Library)")
+
+
+# What "no texture" means for a setting.
+func _none(key: String) -> String:
+	return OWN_LOOK if Gen.GROUPS[key] == "" else "As the ground"
 
 
 func _group_icon(key: String, id: String) -> Texture2D:
@@ -582,7 +629,7 @@ func _theme_textures() -> void:
 	if not (th["walls"] as Array).is_empty():
 		_set_group("style", "theme")
 	var tex: Dictionary = th["textures"]
-	for k in ["floor", "wall", "face", "base", "ground", "path"]:
+	for k in ["floor", "wall", "face", "base", "ground", "path", "steep", "shore", "woods"]:
 		if Gen.MIXES.has(k) and tex.has(k):
 			_mixes[k] = Gen.mix_of(k, tex.get(k + "_mix"))
 		if tex.has(k):  # (a style that says nothing of village walls leaves theirs)
@@ -661,6 +708,10 @@ func _uses(key: String, kind: String) -> bool:
 	if key == "more" or Houses.PARAMS.has(key):
 		return kind in ["town", "building"] and _pick(_houses) == "village" and (kind == "town" or not key in TOWN_ONLY) \
 				and (key in ["more", "floors_min", "floors_max"] or _more.button_pressed)
+	if key == "more_land" or LandGen.PARAMS.has(key) or key in ["steep", "shore", "woods"]:
+		return kind == "land" and (key == "more_land" or LAND_ROWS.any(func(r): return r[0] == key) or _more_land.button_pressed)
+	if key in ["floor", "wall"]:
+		return kind != "land"
 	if key == "rooms" and kind == "building" and _pick(_houses) == "village":
 		return false
 	return key in USES[kind]
@@ -681,7 +732,7 @@ func _show_kind() -> void:
 # sky, dungeons and caves none.
 func _sky_for(kind: String) -> Dictionary:
 	var now: Dictionary = dm.view.sky.duplicate()
-	if kind == "town":
+	if kind in ["town", "land"]:
 		return {"k": "day"} if now["k"] == "dark" else now
 	return {"k": "dark"} if now.get("t") == SceneSky.NAMED["day"] and not now.has("h") else now
 
@@ -695,7 +746,7 @@ func _generate() -> void:
 		return
 	# The generator measures the objects it places: those not used yet are read in the background first.
 	var kinds := AR.kinds_in(s["theme"]).filter(func(k): return not Models._cache.has(k))
-	if s["kind"] in ["town", "building"] and s["houses"] == "village" and kinds.size() > 3:
+	if (s["kind"] == "land" or s["kind"] in ["town", "building"] and s["houses"] == "village") and kinds.size() > 3:
 		_reading = true
 		_status.text = "Reading the objects of this clutter style..."
 		await SceneWarm.new(dm.view).run({"props": kinds.map(func(k): return [k, 0.0, 0.0])})
@@ -729,7 +780,7 @@ func _generate() -> void:
 	dm.mixer.sync_scene()
 	dm._redraw_logic()
 	dm.undo_commit()
-	var msg := "Made %d %s" % [r["rooms"], {"cave": "chambers", "town": "houses"}.get(s["kind"], "rooms")]
+	var msg := "Made %d %s" % [r["rooms"], {"cave": "chambers", "town": "houses", "land": "trees"}.get(s["kind"], "rooms")]
 	if r["rooms"] < r["wanted"]:
 		msg += " (%d asked; no room for more with these sizes)" % r["wanted"]
 	_status.text = msg + ". Players start at the blue Spawn mark." + left

@@ -23,7 +23,8 @@ const PLACES := {
 	"living": "Village houses: living rooms", "bedroom": "Village houses: bedrooms", "storeroom": "Village houses: storerooms", "cave": "Cave chambers",
 	"outside": "Outside, on the grass", "yard": "Around each house", "plaza": "Around the town square",
 	"center": "Middle of the town square", "lights": "Lights by house doors", "fence": "Fences round houses",
-	"walls": "Walls of houses", "drip": "Caves: stalagmites, stalactites, columns"}
+	"walls": "Walls of houses", "drip": "Caves: stalagmites, stalactites, columns",
+	"woods": "Landscapes: trees of the woods", "undergrowth": "Landscapes: under the trees", "rocks": "Landscapes: rocks", "shore": "Landscapes: by the water"}
 # AR.PARAMS on screen: [heading or "", key, label, tooltip].
 const NUMBERS := [
 	["Dungeon rooms", "room_density", "Objects per square", "Times the Generator's Clutter."],
@@ -41,6 +42,13 @@ const NUMBERS := [
 	["Outside, on the grass", "outside_density", "Objects per square", "Times the Generator's Clutter."],
 	["", "outside_most", "At most on the map", ""],
 	["", "outside_size", "Size, from - to", ""],
+	["Landscapes", "undergrowth_density", "Under the trees, per square", "Times the Generator's Clutter."],
+	["", "undergrowth_size", "Size, from - to", ""],
+	["", "woods_size", "Size of the trees, from - to", ""],
+	["", "rocks_density", "Groups of rocks per square", "Times the Generator's Rocks."],
+	["", "rocks_size", "Size of the rocks, from - to", ""],
+	["", "shore_density", "By the water, per square", "Times the Generator's Clutter."],
+	["", "shore_size", "Size, from - to", ""],
 	["Around each house", "yard_items", "Objects", "Times the Generator's Clutter."],
 	["", "yard_size", "Size, from - to", ""],
 	["", "house_lights", "Lights by the door", ""],

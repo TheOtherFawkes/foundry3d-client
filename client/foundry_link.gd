@@ -332,7 +332,8 @@ func _is_from_bot(args: Array) -> bool:
 		_say_once("Left out a message without its sender")
 		return false
 	var to := str(msg.get("to", ""))
-	if user_id != "" and ((to != user_id and to != "all") or (to == "all" and msg.get("not") is Array and user_id in msg["not"])):
+	if user_id != "" and ((to != user_id and to != "all") or (to == "all" and msg.get("not") is Array and user_id in msg["not"]) \
+			or (msg.get("only") is Array and not user_id in msg["only"])):
 		if not _said.has("overheard"):
 			_said["overheard"] = true
 			send_module({"to": "bot", "from": user_id, "type": "overheard"})

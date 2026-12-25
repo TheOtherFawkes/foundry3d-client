@@ -7,12 +7,14 @@ const Areas := preload("res://areas.gd")
 const Rooms := preload("res://rooms.gd")
 const Regions := preload("res://regions.gd")
 const Models := preload("res://models.gd")
+const Water := preload("res://water.gd")
 # Terrain tools, in the order of the list.
 const RAISE := 0
 const LEVEL := 1
 const EQUALIZE := 2
 const LOWER_TO := 3
 const RAISE_TO := 4
+const WATER := 5
 
 var dm                         # dm_mode.gd
 var view
@@ -25,7 +27,9 @@ var area_row: Control
 var radius: SpinBox
 var strength: SpinBox
 var soft: SpinBox
-var _boxed := [false, false, false, true, true]  # terrain tool -> its area is a dragged box
+var depth: SpinBox             # of the water a click fills in
+var tint: ColorPickerButton
+var _boxed := [false, false, false, true, true, false]  # terrain tool -> its area is a dragged box
 # The stroke
 var _had: Array = []           # the grounds there were when it began
 var _had_soft: Array = []      # ... and where edges were soft
@@ -80,8 +84,8 @@ func build_snap(row: Node) -> void:
 
 func build_terrain(part: Node) -> void:
 	var b = dm.builder
-	terrain_list = b._options(b._row(part, "Does"), ["Raise / lower", "Level", "Equalize", "Lower to level", "Raise to level"])
-	terrain_list.tooltip_text = "Raise / lower: hold left to raise, right to lower.\nLevel: everything gets the height of the spot where you press.\nEqualize: smooths out differences in height.\nLower to level: lowers the area to its lowest point.\nRaise to level: raises the area to its highest point."
+	terrain_list = b._options(b._row(part, "Does"), ["Raise / lower", "Level", "Equalize", "Lower to level", "Raise to level", "Water"])
+	terrain_list.tooltip_text = "Raise / lower: hold left to raise, right to lower.\nLevel: everything gets the height of the spot where you press.\nEqualize: smooths out differences in height.\nLower to level: lowers the area to its lowest point.\nRaise to level: raises the area to its highest point.\nWater: click a hollow to fill it with water, right click takes the water away."
 	area_row = b._row(part, "Area")
 	area_list = b._options(area_row, ["Brush", "Box (drag)"])
 	area_list.tooltip_text = "Brush: what the round brush passes over. Lower to level and Raise to level take the lowest or highest point under the brush where you press.\nBox: drag a box; it changes when you let go."
@@ -97,6 +101,16 @@ func build_terrain(part: Node) -> void:
 	strength.tooltip_text = "How fast the ground changes while you hold the button.\nRaise / lower: metres per second in the brush's middle. Equalize: higher smooths faster."
 	soft = b._spin(b._row(part, "Soft edge (m)"), 0.0, 10.0, 0.5, 1.0)
 	soft.tooltip_text = "How wide the slope from the changed area to the ground around it is, in metres. 0: a sharp step."
+	depth = b._spin(b._row(part, "Water depth (m)"), 0.01, 20.0, 0.1, 0.6)
+	depth.tooltip_text = "How deep the water is at the spot you click. It spreads over all ground in that hollow that is lower than its surface.\nEverybody can wade through it, however deep."
+	tint = ColorPickerButton.new()
+	tint.color = Color(Water.COLOR)
+	tint.edit_alpha = false
+	tint.focus_mode = Control.FOCUS_NONE
+	tint.custom_minimum_size = Vector2(60, 28)
+	tint.tooltip_text = "Colour of the water you fill in: green for ponds, brown for swamps, blue for the sea."
+	var trow: Node = b._row(part, "Water colour")
+	trow.add_child(tint)
 
 
 # Shows the settings the chosen tool uses (dm_builder.gd _show_parts).
@@ -106,10 +120,12 @@ func show_parts(tool: String, scope: int) -> void:
 	shape_list.get_parent().visible = brush
 	snap_check.get_parent().visible = brush or (tool == "floor" and dm._floor_mode() == 2)
 	var t := terrain_list.selected
-	area_row.visible = t != RAISE
-	radius.get_parent().visible = not boxed()
+	area_row.visible = not t in [RAISE, WATER]
+	depth.get_parent().visible = t == WATER
+	tint.get_parent().visible = t == WATER
+	radius.get_parent().visible = not boxed() and t != WATER
 	strength.get_parent().visible = t == RAISE or (t == EQUALIZE and not boxed())
-	soft.get_parent().visible = t != RAISE and (t != EQUALIZE or boxed())
+	soft.get_parent().visible = not t in [RAISE, WATER] and (t != EQUALIZE or boxed())
 
 
 func state() -> Array:
@@ -337,20 +353,25 @@ func paint_area(p: Vector2, spec: Dictionary, y: float) -> void:
 # ---------------- Shaping the terrain ----------------
 
 func boxed() -> bool:
-	return terrain_list.selected != RAISE and area_list.selected == 1
+	return not terrain_list.selected in [RAISE, WATER] and area_list.selected == 1
 
 
 # What the terrain tool changes with the mouse at p, as terrain.gd's areas; {} = nothing yet.
 func terrain_mark(p: Vector2) -> Dictionary:
 	if boxed():
 		return {} if _from == null else {"rect": Rect2(_from, Vector2.ZERO).expand(p)}
-	return {"c": p, "r": radius.value / Models.SQUARE}
+	return {"c": p, "r": radius.value / Models.SQUARE if terrain_list.selected != WATER else 0.3}
 
 
 # Every frame while a button is held, with the mouse on the ground at p.
 func shape(p: Vector2, right: bool, delta: float) -> void:
 	var t = view.terrain
 	var does := terrain_list.selected
+	if does == WATER:
+		if not _begun:
+			_begun = true
+			_water(p, right)
+		return
 	if right and does != RAISE:
 		return
 	if not _begun:
@@ -391,6 +412,17 @@ func shape(p: Vector2, right: bool, delta: float) -> void:
 		view.rebuild_terrain()
 	var took := (Time.get_ticks_usec() - start) / 1000000.0
 	_rest = took if took > 0.01 else 0.0
+
+
+func _water(p: Vector2, away: bool) -> void:
+	if away:
+		dm._status("Took the water away." if view.water.take(p) else "There is no water at that spot.")
+		return
+	var y: float = view.terrain.height_at(p.x, p.y) + depth.value / Models.SQUARE
+	if view.water.fill(p, y, tint.color.to_html(false)):
+		dm._status("Filled that hollow with water.")
+	else:
+		dm._status("That spot isn't in a hollow that deep: the water would run off over the open land. Dig it deeper with Raise / lower (right button), or take less Water depth.")
 
 
 # Level goes both ways, the other two only down or only up.
