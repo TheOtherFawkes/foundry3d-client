@@ -61,7 +61,10 @@ module.exports = (on) => {
     const v = vehicleOf(sc, key);
     if (!v) return null;
     v.keys = v.keys.filter((k) => k !== key);
-    if (v.driver === key) v.driver = "";
+    if (v.driver === key) {
+      v.driver = "";
+      if (v.at) on.write(sc, ["e:" + v.id], v.at); // it stays where they left it
+    }
     on.save(v.id, v.keys);
     return v;
   }

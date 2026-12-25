@@ -1,6 +1,8 @@
 extends VBoxContainer
 # Selection, Play mode: seats that make a creature a vehicle or a mount (rules-bot/riders.js), and who is on it.
 
+const InputActions := preload("res://input_actions.gd")
+
 var dm
 var seats: SpinBox
 var pace: SpinBox
