@@ -2793,7 +2793,7 @@ async function tellCargo(to, id, note = "") {
     const look = (ref) => foundry(Trade.run, { what: "things", arg: ref });
     const [theirs, mine] = [await look({ sceneId: syncSceneId, tokenId: id }), await look(actorRef(s))];
     carriers.set(to, id);
-    const side = (a, o) => ({ items: a.items, money: a.money.filter((m) => o.purse.includes(m.path)) }); // (a cart has no purse)
+    const side = (a, o) => ({ items: a.items, money: a.money.filter((m) => o.purse.includes(m.path)) });
     const msg = { to, type: "cargo", id, name: b.name, theirs: side(theirs, mine), mine: side(mine, theirs), note };
     if (Buffer.byteLength(JSON.stringify(msg)) > BIG_MESSAGE) for (const i of [...msg.theirs.items, ...msg.mine.items]) i.text = "";
     send(msg);
