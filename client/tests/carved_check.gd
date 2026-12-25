@@ -382,6 +382,13 @@ func _pits() -> void:
 
 func _generated() -> void:
 	var Gen = load("res://dungeon_gen.gd")
+	# A column from the GM's own list of what lies about in caves (it comes without a height of its own).
+	var CG = load("res://carved_gen.gd")
+	var all0: Dictionary = Gen.generate(Gen.PRESETS["Carved cave"])
+	var c0: Vector2 = all0["cave"]["chambers"][0]["c"]
+	var with := {"props": [["column_gen", c0.x, c0.y, 0.0, 1.0, -1, 0, -1, CG._floor(all0["cave"], 0, c0)]]}
+	CG._settle(with, CG.carve(all0["cave"], 0.5, 1))
+	ok("a column from a clutter list reaches the ceiling", with["props"].size() == 1 and with["props"][0].size() == 18 and with["props"][0][17] > 0.0, str(with))
 	for climb in [0.0, 8.0, 20.0, 12.0]:
 		var o: Dictionary = Gen.PRESETS["Carved cave"].duplicate()
 		o.merge({"seed": 4, "climb": climb}, true)

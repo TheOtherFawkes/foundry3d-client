@@ -590,6 +590,8 @@ static func _settle(scene: Dictionary, rock: Carved) -> void:
 			if Props.is_stone(o[0]):
 				var s: float = o[4]
 				var tall: float = Bumpy.STONE[o[0]][0] * s
+				if o.size() < 18:  # (one from the list of what lies about in caves)
+					o.append_array(["", -1, 0.0, 0.0, 0.0, 0, 0, "", 1.0].slice(o.size() - 9))
 				if column:
 					o[17] = snappedf((top - on + 0.3) / tall, 0.001)
 				else:
