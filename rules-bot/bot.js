@@ -7148,7 +7148,8 @@ async function runAction(a, ctx) {
       // ("Skeleton Minion" is every one of them, "Skeleton Minion 2" only that one).
       const names = a.with || [];
       const named = (name) => names.includes(name.toLowerCase()) || names.includes(name.toLowerCase().replace(/ \d+$/, ""));
-      const members = [...sessions].map(([userId]) => ({ userId })).concat((await shownEnemies(sc.name))
+      const here = await shownEnemies(sc.name);
+      const members = [...sessions].map(([userId]) => ({ userId })).concat(here
         .filter((e) => names === "all" || named(String(e.name)) || (who.kind === "enemy" && who.id === e.id))
         .map((e) => ({ id: e.id })));
       const ids = await fightersOf(sc.name, members, false, !fights.has(sc.name));
@@ -7159,6 +7160,10 @@ async function runAction(a, ctx) {
       } else if (names.length) {
         await changeFighters(sc.name, ids.filter((id) => !sessionByToken(id)[0]), []); // reinforcements
       }
+      // The fight is on, but the GM has to know who is missing in it.
+      const gone = names === "all" ? [] : names.filter((n) => ![...here, ...[...sessions.values()].map((s) => s.character)]
+        .some((e) => [String(e.name).toLowerCase(), String(e.name).toLowerCase().replace(/ \d+$/, "")].includes(n)));
+      if (gone.length) throw new Error(`the fight began without "${gone.join('", "')}": nobody here is called that.`);
       break;
     }
     case "turns-end":
@@ -7241,6 +7246,7 @@ async function runAction(a, ctx) {
       }
       ctx.x = c.x;
       ctx.z = c.z;
+      ctx.y = c.y || 0; // what the script brings after this comes there
       break;
     }
     case "act": {

@@ -102,6 +102,8 @@ var scene_wait := ""           # the scene waiting for its library files, if any
 var world_environment: Environment  # the sky lives here (scene_view.set_sky)
 var sun_light: DirectionalLight3D
 var say_timer := 0.0
+const SAY_TOGETHER := 1.5  # s
+const SAY_TOP := 90.0
 
 # Character looks (character_parts.gd): saved on the actor in Foundry, sent to all.
 var looks := {}                # user id -> look (or {} for "not chosen yet")
@@ -810,7 +812,7 @@ func _build_ui() -> void:
 
 	# Big messages from triggers (SAY), top centre.
 	say_label = Label.new()
-	say_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 90)
+	say_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, int(SAY_TOP))
 	say_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	say_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	say_label.add_theme_font_size_override("font_size", 28)
@@ -2100,7 +2102,8 @@ func _on_module_message(msg: Dictionary) -> void:
 				sounds.play("click")
 		"trigger-say":
 			if joined:
-				say_label.text = str(msg.get("text", ""))
+				# Right after another one ("Gret got the lamp."): below it, or nobody could read that.
+				say_label.text = (say_label.text + "\n" if say_label.visible and say_timer > 5.0 - SAY_TOGETHER else "") + str(msg.get("text", ""))
 				say_label.visible = true
 				say_timer = 5.0
 		"error":
@@ -2473,6 +2476,12 @@ func _process(delta: float) -> void:
 		say_timer -= delta
 		if say_timer <= 0.0:
 			say_label.visible = false
+		# Below the new rolls and "Waiting for ...", where they stand in its place.
+		say_label.position.y = SAY_TOP
+		var fresh: Rect2 = roll_prompt.top.get_global_rect()
+		fresh.size.y = roll_prompt.top.get_combined_minimum_size().y * roll_prompt.top.scale.y
+		if fresh.size.y > 0.0 and fresh.intersects(Rect2(say_label.global_position, say_label.get_combined_minimum_size())):
+			say_label.position.y = fresh.end.y + 8.0
 	riding.restore()
 	for id in others:
 		if riding.rides("p:" + id):
