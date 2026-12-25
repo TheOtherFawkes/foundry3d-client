@@ -462,6 +462,7 @@ What new characters start with can come into the scene beside them. In `data/cha
     "companions": {
       "items": ["container"],        item types that can be one ("a donkey", "a small wagon")
       "inside": "system.items",      where such an item keeps the ids of what is in it (optional)
+      "vehicleType": "container",     the actor type an object becomes that the GM makes a vehicle; none = npcType
       "list": [{ "names": ["wagon", "cart"], whole words in the name of the item or actor
                  "type": "container",         the actor type made for an item
                  "vehicle": { "m": "haul", "r": 1, "n": 1 },   none = an animal that follows

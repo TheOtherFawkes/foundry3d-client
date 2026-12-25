@@ -75,7 +75,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   // ---------- Seats ----------
   await gm.ask({ do: `m.dm._set_selection(["${horse}"])` });
   await wait(300);
-  const box = `m.dm.creature_play.get_children().filter(func(c): return "box" in c)[0].box`;
+  const box = `m.dm.creature_box.get_children().filter(func(c): return "box" in c)[0].box`;
   check(!(await gm.see(box + ".more.visible")), "not a vehicle: nothing more shows");
   await gm.ask({ do: box + ".is_one.button_pressed = true" });
   await until(() => gm.see(box + ".more.visible"), "the GM gives the horse two seats");

@@ -30,13 +30,19 @@ static func label(kind: String) -> String:
 	return kind.get_file().get_basename().replace("_", " ") if Models.is_kind(kind) else Props.label(kind)
 
 
-static func build(kind: String) -> Node3D:
+# spec: a texture for all of it (scene_view.gd _build_prop does the same for objects), {} = its own look.
+static func build(kind: String, spec := {}) -> Node3D:
 	var root := Node3D.new()
 	var inner: Node3D
 	if Props.KINDS.has(kind):
-		inner = Props.build(kind, {}, material_for) if material_for.is_valid() else Node3D.new()
+		inner = Props.build(kind, spec, material_for) if material_for.is_valid() else Node3D.new()
 	else:
 		inner = Models.instance(kind)
+		if not spec.is_empty() and material_for.is_valid():
+			for mi: MeshInstance3D in inner.find_children("*", "MeshInstance3D", true, false):
+				var own: Dictionary = spec.duplicate()  # the scale in the model's own units
+				own["s"] = float(own.get("s", 1.0)) / maxf(Models._local_xf(mi, inner).basis.get_scale().x, 0.0001)
+				mi.material_override = material_for.call(own, true)
 	inner.scale /= UNIT
 	inner.position /= UNIT
 	root.add_child(inner)

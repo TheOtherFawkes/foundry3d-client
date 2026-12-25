@@ -51,6 +51,7 @@ Moving characters as the GM (Play mode, Select): drag a player's character or a 
 - **Pull:** E beside it, E again to let go. It stays where it is let go, with everything in it. A character needs both hands: what they hold is put away, and they let go when they draw something or attack. Untick "Takes both hands" to change that for one vehicle.
 - **Let an animal pull:** "Pulled by" in the settings; then your hands are free.
 - **What it carries:** I beside it. Put things on it and take them off; they move between the Foundry actors.
+- **Objects you placed in Scene mode:** pick one and tick **Vehicle or mount** in Selection. It keeps its look, place and name, can now move, and gets the same settings (seats, speed, hauled and so on). Undo makes it an object again.
 - **How you sit:** press V while riding, then the tab **Seat**: height, forward or back, right or left, turn. Save keeps it for that animal or vehicle, also next time.
 - **Weight:** everybody on it, all they have with them and what lies on it count. Too much shows an orange line and one message to the GM and the riders. It never keeps anybody from anything. The GM can set "Carries up to" under the settings; 0 = by the game system's rules. In Mörk Borg a person counts as 10, a number of ours in `rules-bot/systems/morkborg/data/load.json`.
 - The same settings are on the character sheet (C) of its player, under Animals and vehicles.

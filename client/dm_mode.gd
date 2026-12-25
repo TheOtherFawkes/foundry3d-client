@@ -408,6 +408,7 @@ var door_button: Button
 var edit_button: Callable      # set by main: opens what an ability of somebody does (macro_editor.gd): its id, name, and whose
 var edit_sheet                 # set by main: the GM's side of the sheet window (sheet_edit.gd)
 var behave: Behave              # Selection: what creatures do by themselves
+var object_ride                # Selection: picked objects as vehicles (dm_object_ride.gd)
 var creature_box: VBoxContainer  # Selection: what can be done with picked creatures and characters
 var creature_play: VBoxContainer # ... the part for Play mode
 var creature_buttons := {}
@@ -905,6 +906,8 @@ func on_message(msg: Dictionary) -> void:
 			var ids = msg.get("ids", [])
 			if npc_dress == "?" and ids is Array and not ids.is_empty():
 				npc_dress = str(ids[0])
+		"object-rode":
+			object_ride.made(msg)
 		"enemy-types":
 			var list := []
 			for k in msg.get("types", []):
@@ -1224,6 +1227,9 @@ func _build_inspect_ui() -> void:
 				InputActions.bind_text(b, "tooltip_text", e[3] + (" ({%s})" % e[2] if e[2] != "" else ""))
 		thing_buttons[it[0]] = b
 	_build_creature_box(box)
+	object_ride = preload("res://dm_object_ride.gd").new()
+	box.add_child(object_ride)
+	object_ride.setup(self)
 
 
 func _show_paint_button() -> void:
@@ -4710,7 +4716,7 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	creature_play.add_child(behave)
 	behave.setup(self)
 	var ride := preload("res://dm_ride.gd").new()
-	creature_play.add_child(ride)
+	creature_box.add_child(ride)  # (in both modes)
 	ride.setup(self)
 	ability_box = HFlowContainer.new()
 	creature_play.add_child(ability_box)
@@ -8324,12 +8330,16 @@ func undo_step(redo: bool) -> void:
 		_status(("Redone: " if redo else "Undone: ") + str(snap["label"]) + ".")
 		return
 	_undo_share(cur, snap)
+	var rode: Array = snap.get("ride", []) if not redo else []
 	cur["label"] = snap.get("label", "Change scene")  # the step keeps its name on the other stack
 	to.append(cur)
 	if not await _go_to(cur, snap):
 		return
 	undo_last = _snapshot()
 	dirty_timer = 0.0
+	if not rode.is_empty():  # objects again that had become vehicles (dm_object_ride.gd): these go
+		_send_here({"type": "enemy-delete", "ids": rode})
+		redo_stack.clear()
 	_status(("Redone: " if redo else "Undone: ") + str(snap.get("label", "Change scene")) + ". %d more step%s to undo." % [undo_stack.size(), "" if undo_stack.size() == 1 else "s"])
 
 

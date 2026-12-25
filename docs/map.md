@@ -64,6 +64,7 @@ there. "Target" notes below say where a job moves a part.
   Random (from the ticked classes), one class, or blank. A roll shows on the
   right before it is played. Also the creation screen of a player who joins without a
   character (`first`; the bot's side: `rules-bot/bot.js`, "Players without a character").
+- `client/dm_object_ride.gd`: Selection, Scene mode: makes vehicles or mounts of picked objects.
 - `client/follower_orders.gd` (`main.followers`): a follower picked by a click, then right click = go there or attack.
 - `client/mirror_clip.gd`: the left-handed version of any attack animation; `character_parts.gd in_hand` mirrors what is held. Check: `tests/either_hand_check.tscn`.
 - `client/party_bar.gd`: "Your characters", the portraits of a player with two or more living characters (click, X, Shift+X). It only shows the list (message `party`); switching itself is `_go_into` and `_on_playing` in main.gd.

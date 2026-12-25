@@ -28,6 +28,7 @@ extends RefCounted
 #                                         Foundry. The rules bot sends where that is; here it goes in "art".
 #    "obj": "asset:..."}                  an object instead (object_figure.gd): a model of the asset library, one of
 #                                         the game's own objects, or "model:<id>" = an imported model as it is
+#    "spec": {"t", "s", "r", "c"}         an object's own texture, as objects in the scene have it
 # For any of them: "turn", "tip" (degrees, to the left and forward) and "lift" (squares above the ground) make a
 # model fit that stands wrongly; "walk" = how it gets along without a walk of its own (whole_moves.gd GAITS);
 # "whole": 1 = its own animations aren't used, it moves as a whole.
@@ -358,6 +359,8 @@ static func clean(look) -> Dictionary:
 		out["art"] = str(out.get("pic", look.get("art", "")))
 	elif ObjectFigure.is_object(look.get("obj")):
 		out["obj"] = look["obj"]
+		if look.get("spec") is Dictionary and look["spec"].get("t") is String and look["spec"]["t"] != "":
+			out["spec"] = look["spec"].duplicate()
 	for k in ["turn", "tip", "lift"]:
 		out[k] = float(look[k]) if _is_num(look.get(k)) and (not out.has("flat") or k == "lift" or (k == "tip" and int(look.get("v", 1)) >= 2)) else 0.0
 	out["walk"] = str(look.get("walk", "")) if Moves.GAITS.has(str(look.get("walk", ""))) else "step"
@@ -413,7 +416,7 @@ static func build(look: Dictionary) -> Node3D:
 			if not need.is_empty():
 				ac.want_look(need)
 				return Node3D.new()
-		var figure := ObjectFigure.build(kind)
+		var figure := ObjectFigure.build(kind, look.get("spec", {}))
 		if look.get("tint", {}).has("object"):
 			_tint_object(figure, Color.from_string(str(look["tint"]["object"]), Color.WHITE))
 		return figure

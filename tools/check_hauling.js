@@ -300,7 +300,7 @@ Actor.prototype.update = async function (c) { await write(); return plainUpdate.
   errors.length = 0;
   await gm.ask({ do: `m.dm._set_selection(["${cart}"])` });
   await wait(400);
-  await gm.ask({ do: "m.dm.creature_play.get_children().filter(func(c): return \"box\" in c)[0].box.hauled.pressed.emit()" });
+  await gm.ask({ do: "m.dm.creature_box.get_children().filter(func(c): return \"box\" in c)[0].box.hauled.pressed.emit()" });
   await until(() => sync.tokens.get(cart).flags.foundry3d.ride.m === "haul", "the GM sets Hauled again");
   await gm.shot("8 selection");
   // Anything pulls anything: the monkey the wagon, from the GM's window.

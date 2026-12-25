@@ -658,7 +658,7 @@ const part = process.argv[2] || "";
   await walk(mike, 300); await wait(1200);
   check(at(htok.id)[1] < h0[1] - 0.4, "it goes along on Gret's turn");
   await gm.ask({ do: `m.dm._set_selection(["${htok.id}"])` });
-  const tick = `m.dm.creature_play.get_children().filter(func(c): return "box" in c)[0].own`;
+  const tick = `m.dm.creature_box.get_children().filter(func(c): return "box" in c)[0].own`;
   await until(() => gm.see(tick + ".is_visible_in_tree()"), "Selection has the tick");
   await gm.ask({ do: tick + ".button_pressed = true" });
   await until(async () => /Horse/.test(await order()), "in the middle of the fight it gets a turn: " + await order());

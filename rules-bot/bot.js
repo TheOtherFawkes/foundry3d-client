@@ -1394,6 +1394,9 @@ function cleanLook(look) {
   if (look.flat) out.flat = 1; // one flat picture (client/flat_figure.gd): pic, else its actor's avatar
   if (isPicture(look.pic)) out.pic = look.pic;
   if (isObjectKind(look.obj)) out.obj = look.obj; // an object instead of a body
+  if (out.obj && typeof look.spec?.t === "string" && look.spec.t) { // ... with a texture of its own
+    out.spec = { t: look.spec.t.slice(0, 300), s: clamp(look.spec.s, 0.01, Infinity), r: Math.round(clamp(look.spec.r ?? 0, 0, 3)), c: /^[0-9a-f]{6}$/i.test(look.spec.c) ? look.spec.c : "ffffff" };
+  }
   // How a body without a skeleton stands and gets along (client/character_parts.gd clean checks the values).
   for (const k of ["turn", "tip", "lift"]) if (Number(look[k])) out[k] = Math.round(clamp(look[k], -360, 360) * 100) / 100;
   if (typeof look.walk === "string" && /^[a-z]{1,20}$/.test(look.walk)) out.walk = look.walk;
@@ -4731,6 +4734,23 @@ async function handle(from, msg) {
           attitude: ["neutral", "enemy"].includes(msg.attitude) ? msg.attitude : "friendly",
         }));
         send({ to: from, type: "npc-created", item: { src: r.src, id: r.id, name: r.name, type: r.type } });
+        break;
+      }
+      case "object-ride": {
+        // Objects of the scene become vehicles: a creature that looks the same (client dm_object_ride.gd).
+        requireDm(from);
+        const scene = sceneOf(msg), rules = characterRules(), all = { ...rules.default, ...rules[gameSystem.id] };
+        const objects = (Array.isArray(msg.objects) ? msg.objects : []).filter((o) => o && cleanLook(o.look)?.obj && [o.x, o.y, o.z].every(Number.isFinite));
+        if (!scene) throw new Error("Save the scene first: animals and vehicles belong to a saved scene.");
+        if (!objects.length) throw new Error("Those objects can't be vehicles.");
+        const list = [], r2 = (v) => Math.round(v * 100) / 100;
+        for (const o of objects) {
+          const name = cleanText(o.name, 60) || "Vehicle";
+          const a = await contentLocked(() => foundry(F.charCreate, { userId: from, name, type: all.companions?.vehicleType || all.npcType || "", rules, npc: true, attitude: "neutral" }));
+          list.push({ type: "actor:" + a.id, name, known: true, attitude: "neutral", x: r2(o.x), z: r2(o.z), y: Math.max(0, r2(o.y)), rot: r2(Number(o.rot) || 0), scene,
+            ...bodyLook(cleanLook(o.look)), h: undefined, model: "", ride: Riders.clean({ m: "self", r: 1 }) });
+        }
+        send({ to: from, type: "object-rode", scene, ids: await placeEnemies(list), objects: objects.map((o) => o.u) });
         break;
       }
       case "enemy-types": {
