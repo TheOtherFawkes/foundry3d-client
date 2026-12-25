@@ -1,7 +1,7 @@
 // Checks what somebody has in a turn of a fight (rules-bot/turns.js): one attack per hand, the GM's numbers for everybody,
 // a scene, a fight, one creature, an item and something that is used; Reset turn and Call off. Real clicks and keys, the
 // whole rules bot with the Mörk Borg rules around a small stand-in for Foundry.
-//   node tools/check_turns.js        (LOG=1: what they say, SHOTS=<folder>: pictures, needs a screen)
+//   node tools/check_turns.js [acts]        (acts: only Act now and the order; LOG=1: what they say, SHOTS=<folder>: pictures, needs a screen)
 const { wait, check, until, newId, clone, List, Hooks, Doc, Actor, relay, newWorld, files, server, shots, startBot, startGame, problems } = require("./stand_in");
 
 const hall = { format: 1, rooms: [{ p: [[-9, -7], [9, -7], [9, 7], [-9, 7]], h: 2.5 }], spawn: [0, 0, 0] };
@@ -18,21 +18,24 @@ class Item extends Doc {
 }
 Actor.prototype.addItem = function (i) { const d = new Item({ system: {}, type: "misc", ...clone(i), id: i._id || i.id || newId("item") }); Object.defineProperty(d, "parent", { value: this }); this.items.push(d); return d; };
 Actor.prototype.toObject = function () { return clone({ _id: this.id, name: this.name, type: this.type, img: this.img, system: this.system, flags: this.flags, ownership: this.ownership, items: this.items.map((i) => i.toObject()) }); };
-globalThis.Combat = class extends Doc {
+globalThis.Combat = class extends Doc { // as Foundry's: turns are sorted anew at every change, the pointer doesn't follow by itself
   documentName = "Combat";
   combatants = new List();
-  round = 0; turn = null; started = false;
+  round = 0; turn = null; started = false; turns = [];
   static async create(d) { const c = new Combat({ id: newId("combat"), ...d }); c.combatants = new List(); game.combats.push(c); return c; }
-  get turns() { return [...this.combatants].sort((a, b) => (b.initiative ?? -1) - (a.initiative ?? -1)); }
+  _sortCombatants(a, b) { return (b.initiative ?? -1e9) - (a.initiative ?? -1e9); }
+  setupTurns() { return (this.turns = [...this.combatants].sort((a, b) => this._sortCombatants(a, b))); }
   get combatant() { return this.turn === null ? null : this.turns[this.turn]; }
-  async createEmbeddedDocuments(_t, l) { return l.map((d) => { const token = game.scenes.get("sync").tokens.get(d.tokenId); const c = { id: newId("fighter"), name: token.name, token, initiative: null, ...d }; this.combatants.push(c); return c; }); }
-  async deleteEmbeddedDocuments(_t, l) { for (const id of l) this.combatants.drop(this.combatants.get(id)); }
-  async rollInitiative(l) { for (const id of l) { const c = this.combatants.get(id); c.initiative = { Gret: 6, Vark: 4 }[c.name] ?? 2; } }
+  async createEmbeddedDocuments(_t, l) { const made = l.map((d) => { const token = game.scenes.get("sync").tokens.get(d.tokenId); const c = { id: newId("fighter"), name: token.name, token, initiative: null, flags: {}, ...clone(d) }; this.combatants.push(c); return c; }); this.setupTurns(); return made; }
+  async updateEmbeddedDocuments(_t, l) { for (const { _id, ...c } of l) Object.assign(this.combatants.get(_id), c); this.setupTurns(); }
+  async deleteEmbeddedDocuments(_t, l) { for (const id of l) this.combatants.drop(this.combatants.get(id)); this.setupTurns(); }
+  async rollInitiative(l) { const now = this.combatant?.id; for (const id of l) { const c = this.combatants.get(id); c.initiative = { Gret: 6, Vark: 4 }[c.name] ?? 2; } this.setupTurns(); if (now) this.turn = this.turns.findIndex((c) => c.id === now); }
   async rollAll() { await this.rollInitiative(this.combatants.map((c) => c.id)); }
   async startCombat() { this.started = true; this.round = 1; this.turn = 0; }
   async nextTurn() { if (++this.turn >= this.combatants.length) { this.turn = 0; this.round++; } }
   async delete() { game.combats.drop(this); Hooks.call("deleteCombat", this); }
 };
+const part = process.argv[2] || ""; // "acts": only what is about Act now and the order
 (async () => {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const games = {}, errors = [];
@@ -95,8 +98,11 @@ globalThis.Combat = class extends Doc {
     { name: "Dagger", type: "weapon", system: { equipped: false, weaponType: "melee", damageDie: "d4", handed: 1 } },
     { name: "Zweihander", type: "weapon", system: { equipped: false, weaponType: "melee", damageDie: "d10", handed: 2 } },
     { name: "Speed potion", type: "misc", system: { quantity: 3, description: "You are quick." }, flags: { foundry3d: { turn: { on: "use", move: "+3", attacks: "+1", turns: 2 } } } }]);
+  const vark = await person("Vark", "p2", [{ name: "Axe", type: "weapon", system: { equipped: true, weaponType: "melee", damageDie: "d6", handed: 1 } }]);
   const gob = await Actor.create({ name: "Goblin", type: "creature", system: { hp: { value: 9, max: 9 }, attack: "Bite d6", special: "" } });
   gob.getRollData = () => gob.system;
+  const wolf = await Actor.create({ name: "Wolf", type: "creature", system: { hp: { value: 9, max: 9 }, attack: "Bite d6", special: "" } });
+  wolf.getRollData = () => wolf.system;
   const tok = (await game.scenes.get("sync").createEmbeddedDocuments("Token", [{ name: "Goblin", actorId: gob.id, width: 1, x: 5050, y: 4950, elevation: 0, disposition: -1, displayName: 20,
     flags: { foundry3d: { enemy: true, unknown: 1, type: "actor:" + gob.id, model: "skeleton-minion", scene: "hall", rot: 0 } } }]))[0];
 
@@ -140,6 +146,7 @@ globalThis.Combat = class extends Doc {
     await wait(300);
   };
 
+  if (!part) {
   await gm.ask({ do: `m.dm._set_selection(["${tok.id}"])` });
   await gm.ask({ key: "T" });
   await press(mike, /Roll initiative/, "initiative is asked for");
@@ -242,6 +249,218 @@ globalThis.Combat = class extends Doc {
   await until(() => relay.some((r) => r.d.type === "stats"), "Stats and items answers");
   const fields = relay.findLast((r) => r.d.type === "stats").d.fields;
   check(["move", "attacks", "actions"].every((k) => fields.some((f) => f.p === "flags.foundry3d.turn." + k)), "it has a creature's distance, attacks and actions");
+  }
+
+  // ---------- Act now ----------
+  const sync = game.scenes.get("sync").tokens;
+  const wtok = (await game.scenes.get("sync").createEmbeddedDocuments("Token", [{ name: "Wolf", actorId: wolf.id, width: 1, x: 5250, y: 4950, elevation: 0, disposition: -1, displayName: 20,
+    flags: { foundry3d: { enemy: true, unknown: 2, type: "actor:" + wolf.id, model: "skeleton-minion", scene: "hall", rot: 0 } } }]))[0];
+  await bot.run("turnRules = {}");
+  const ann = await enter("p2");
+  await until(() => ann.see("m.joined and m.load_state == '' and m.enemies.size() == 2"), "a second player is in", 40);
+  await until(() => gm.see("m.others.size() == 2 and m.enemies.size() == 2"), "the GM sees them");
+  const E = (id) => `"e:${id}"`, ofGm = (code) => gm.see(code);
+  const pick = (key) => gm.ask({ do: `m.dm.fight_pick = ["${key}", ""]; m.dm._update_fight_list()` });
+  const act = async (key, free = false) => {
+    await pick(key);
+    if (free) await gm.ask({ do: "m.dm.act_free.button_pressed = true" });
+    await gm.press("Act now");
+  };
+  const now = () => ofGm(`str(m.turn_msg["current"].get("name", "?")) + "".join(m.turn_msg.get("waiting", []).map(func(o): return " < " + str(o["name"])))`);
+  const isNow = (want, what) => until(async () => (await now()) === want, what + ": " + want, 8).then(async () => { if ((await now()) !== want) console.log("   it is " + await now()); });
+  const walked = (g) => g.see("snappedf(m.turn_used * 1.5, 0.1)");
+  const stands = (g) => g.see("[snappedf(m.token.position.x, 0.01), snappedf(m.token.position.z, 0.01)]");
+  const walk = async (g, ms, dir = "move_forward") => { await g.ask({ do: `Input.action_press("${dir}")` }); await wait(ms); await g.ask({ do: `Input.action_release("${dir}")` }); await wait(400); };
+  const hp = (id) => sync.get(id).actor.system.hp.value;
+  await gm.ask({ do: `m.dm._set_selection(["${tok.id}"])` });
+  await gm.ask({ key: "T" });
+  await press(mike, /Roll initiative/, "Gret rolls initiative");
+
+  // Before everybody has rolled.
+  await act("e:" + wtok.id);
+  await isNow("Wolf < ", "before initiative is rolled, the wolf acts (it isn't in the fight)");
+  await press(ann, /Roll initiative/, "Vark rolls meanwhile");
+  await wait(500);
+  await isNow("Wolf < ", "that doesn't end it");
+  await gm.ask({ key: "N" });
+  await isNow("Gret", "then the first turn begins");
+  await until(() => mike.see("m.my_turn"), "Gret's player can act");
+
+  const from = await stands(mike);
+  d20 = 2;
+  check(await strike("Sword") === "rolled", "Gret strikes");
+  await walk(mike, 250);
+  const far = await walked(mike), there = await stands(mike);
+  check(far > 0.5, "... and walks: " + far + " m");
+  await has("9, 1/2 attacks", "one attack is used");
+  await act("p:p2");
+  await isNow("Vark < Gret", "in the middle of it Vark acts");
+  await until(() => ann.see("m.my_turn"), "Vark's player can act");
+  await until(() => mike.see("not m.my_turn and m.turn_active"), "Gret's can't");
+  check(/Your turn waits/.test(await mike.see("str(m._turn_text)")), "... and reads why: " + JSON.stringify(await mike.see("str(m._turn_text)")));
+  await gm.shot("act_now_gm"); await mike.shot("act_now_waiting"); await ann.shot("act_now_acting");
+  const strikeAs = async (g, on, id = "") => {
+    errors.length = 0;
+    await g.ask({ do: "m.attack_wait = 0.0" });
+    await g.ask({ do: `m.my_targets = ["${on}"]` });
+    const r = rolled.length;
+    await g.ask({ do: `m._run_action({"kind": "attack", "itemId": "${id}"})` });
+    for (let i = 0; i < 40 && rolled.length === r && !errors.length; i++) await wait(50);
+    await wait(300);
+    return rolled.length > r ? "rolled" : errors[0] || await g.see("m.roll_label.text");
+  };
+  await bot.run(`placeBeing(stateNow("hall"), "p:p2", { x: 1.2, z: 0.5, y: 0 })`);
+  await wait(700);
+  d20 = 15;
+  const before = hp(tok.id);
+  check(await strikeAs(ann, "e:" + tok.id, vark.items.find((i) => i.name === "Axe").id) === "rolled" && hp(tok.id) < before, `Vark hurts the goblin: ${before} -> ${hp(tok.id)}`);
+  const hurt = hp(tok.id);
+  await gret.update({ "system.hp.value": 7 });
+  gret.addItem({ name: "Gift", type: "misc", system: { quantity: 2 } });
+  await ann.ask({ key: "Enter" });
+  await isNow("Gret", "Vark's end of turn gives it back");
+  await until(() => mike.see("m.my_turn"), "Gret goes on");
+  await has("9, 1/2 attacks", "with what was left");
+  check(await walked(mike) === far && String(await stands(mike)) === String(there), `the way walked still counts: ${await walked(mike)} m`);
+  await mike.ask({ key: "Backspace", shift: true });
+  await has("9, 2/2 attacks", "Reset turn undoes Gret's turn");
+  await until(async () => String(await stands(mike)) === String(from), "Gret stands where the turn began");
+  check(hp(tok.id) === hurt, "but not what Vark did");
+  check(gret.system.hp.value === 7 && gret.items.find((i) => i.name === "Gift")?.system.quantity === 2, "nor what happened to Gret meanwhile");
+
+  // One inside another, Play as, a question that is answered later, Reset turn of the one that acts.
+  d20 = 15;
+  await act("e:" + tok.id);
+  await isNow("Goblin < Gret", "the goblin acts");
+  await act("p:p2");
+  await isNow("Vark < Gret < Goblin", "and Vark in the middle of that");
+  await until(() => ann.see("m.my_turn"), "Vark's player can act again");
+  await strikeAs(ann, "e:" + tok.id, vark.items.find((i) => i.name === "Axe").id);
+  check(hp(tok.id) < hurt, "Vark hurts the goblin again");
+  await ann.ask({ key: "Backspace", shift: true });
+  await until(() => hp(tok.id) === hurt, "Reset turn of Vark's turn in between");
+  await ann.ask({ key: "Enter" });
+  await isNow("Goblin < Gret", "back to the goblin");
+  await gm.press("Done (N)");
+  await isNow("Gret", "and to Gret");
+  await act("e:" + tok.id, true);
+  await until(() => ofGm(`m.turn_msg["free"] and m.turn_msg["allowance"] > 100000`), "the goblin acts without limits");
+  await gm.ask({ do: `m.dm.send.call({"type": "enemy-orders", "scene": "hall", "orders": [{"id": "${tok.id}", "from": [0.5, 0, 0], "path": [[0.5, 6, 0], [0.5, -6, 0], [1, 0, 0]]}]})` });
+  await wait(400);
+  check(Math.abs(sync.get(tok.id).x - 5050) < 20 && Math.abs(sync.get(tok.id).y - 4950) < 20, "it walks 36 m");
+  for (let i = 0; i < 2; i++) {
+    const r = rolled.length;
+    await gm.ask({ do: `m.dm.send.call({"type": "enemy-orders", "scene": "hall", "orders": [{"id": "${tok.id}", "from": [1, 0, 0], "path": [], "attack": "p1", "light": {"los": true, "dist": 1}}]})` });
+    await until(() => mike.see("m.roll_prompt.panel.is_visible_in_tree()"), "it attacks, " + (i + 1));
+    for (let k = 0; k < 5 && rolled.length === r; k++) { await press(mike, /./, "Gret dodges"); await wait(600); }
+    await wait(500);
+  }
+  // An attack whose question is still open when its turn is over.
+  gret.system.hp.value = 7;
+  d20 = 2;
+  await gm.ask({ do: `m.dm.send.call({"type": "enemy-orders", "scene": "hall", "orders": [{"id": "${tok.id}", "from": [1, 0, 0], "path": [], "attack": "p1", "light": {"los": true, "dist": 1}}]})` });
+  await until(() => mike.see("m.roll_prompt.panel.visible"), "one more attack asks Gret");
+  await gm.ask({ key: "N" });
+  await isNow("Gret", "the goblin is done, the question stands");
+  for (let i = 0; i < 3 && (await mike.see("m.roll_prompt.panel.visible")); i++) { await press(mike, /./, "Gret answers"); await wait(600); }
+  const left = gret.system.hp.value;
+  check(left < 7, "it hits: " + left);
+  await mike.ask({ key: "Backspace", shift: true });
+  await wait(900);
+  check(gret.system.hp.value === left, "Reset turn doesn't undo what the goblin began: " + gret.system.hp.value);
+
+  // They go on, wherever everybody is meanwhile.
+  await act("p:p2");
+  await isNow("Vark < Gret", "Vark acts");
+  await gret.update({ "system.hp.value": -1 });
+  await gm.ask({ key: "N" });
+  await isNow("Vark", "Gret died meanwhile: the next one's turn");
+  await gret.update({ "system.hp.value": 9 });
+  await act("e:" + tok.id);
+  await isNow("Goblin < Vark", "the goblin acts in Vark's turn");
+  await gm.ask({ do: `m.dm._set_in_fight(["e:${tok.id}"], false)` });
+  await isNow("Vark", "taken out of the fight: back to Vark");
+  await act("p:p1");
+  await isNow("Gret < Vark", "Gret acts in Vark's turn");
+  await gm.ask({ do: `m.dm._set_in_fight(["p:p2"], false)` });
+  await isNow("Gret < ", "Vark is taken out meanwhile");
+  await gm.ask({ key: "N" });
+  await isNow("Gret", "after that it is the next one's turn, in a new round");
+  await gm.ask({ do: `m.dm._set_in_fight(["p:p2", "e:${tok.id}"], true)` });
+  await press(ann, /Roll initiative/, "both are in again");
+
+  // ---------- The order ----------
+  const order = () => ofGm(`"  ".join(m.turn_msg["order"].map(func(o): return str(o["name"])))`);
+  const is = (want, what) => until(async () => (await order()) === want, what + ": " + want, 6).then(async () => { if ((await order()) !== want) console.log("   it is " + await order()); });
+  await is("Gret  Vark  Goblin", "the order");
+  await pick("e:" + tok.id);
+  await gm.press("Up");
+  await is("Gret  Goblin  Vark", "the goblin moves up");
+  await isNow("Gret", "still Gret's turn");
+  await pick("p:p1");
+  await gm.press("One more turn");
+  await is("Gret  Goblin  Vark  Gret", "Gret has two turns a round");
+  await gm.press("Up");
+  check(true, "(the first of them can't go further up)");
+  await gm.shot("order_gm"); await mike.shot("order_hud");
+  await gm.ask({ key: "N" }); await isNow("Goblin", "next");
+  await gm.ask({ key: "N" }); await isNow("Vark", "next");
+  await act("p:p1"); await isNow("Gret < Vark", "Gret acts in between");
+  await gm.ask({ key: "N" }); await isNow("Vark", "back");
+  await gm.ask({ key: "N" }); await isNow("Gret", "Gret's second turn");
+  const chips = await mike.see(`m.hud.turn_order.map(func(o): return o["now"])`);
+  check(String(chips) === "false,false,false,true", "only that one is marked: " + chips);
+  await has("9, 2/2 attacks", "a full turn");
+  await until(() => mike.see("m.my_turn and not m.turn_waiting"), "Gret's player can act");
+  await mike.ask({ key: "Enter" });
+  await until(() => ofGm(`int(m.turn_msg["round"]) == 3 or int(m.turn_msg["round"]) == 2`), "a new round");
+  await isNow("Gret", "Gret's first turn right after");
+  const round = await ofGm(`m.turn_msg["turnId"]`);
+  await mike.ask({ do: `m._send({"type": "turn-end", "turnId": ${round - 1}})` });
+  await wait(300);
+  await isNow("Gret", "a late Enter for the last turn doesn't end this one");
+  const entry = await ofGm(`str(m.turn_msg["order"][3]["entry"])`);
+  await gm.ask({ do: `m.dm.fight_pick = ["p:p1", "${entry}"]; m.dm._update_fight_list()` });
+  await gm.press("Up"); await is("Gret  Goblin  Gret  Vark", "the second one moves up");
+  await gm.press("Remove turn"); await is("Gret  Goblin  Vark", "and is taken away");
+  await gm.ask({ key: "T" });
+  await until(() => mike.see("not m.turn_active"), "the fight is over");
+
+  // Sides, as Mörk Borg rolls them: who starts is rolled every round.
+  let first = "players";
+  foundry3dRules.partyInitiative = async ({ combat }) => {
+    if (!Object.hasOwn(combat, "_sortCombatants")) {
+      const sort = combat._sortCombatants, side = (c) => ((c.token.flags.foundry3d.enemy ? "creatures" : "players") === first ? 0 : 1);
+      combat._sortCombatants = (a, b) => side(a) - side(b) || sort.call(combat, a, b);
+    }
+    combat.setupTurns();
+    await combat.update({ turn: 0 });
+    return { text: "" };
+  };
+  await bot.run('initiative = "party"');
+  await gm.ask({ do: `m.dm._set_selection(["${tok.id}", "${wtok.id}"])` });
+  await gm.ask({ key: "T" });
+  await press(mike, /Roll initiative/, "one roll for everybody");
+  await is("Gret  Vark  Goblin  Wolf", "the players' side starts");
+  await pick("e:" + wtok.id);
+  await gm.press("Up"); await is("Gret  Vark  Wolf  Goblin", "the order within a side");
+  await gm.press("Up"); await is("Gret  Wolf  Vark  Goblin", "... and between the players");
+  check(game.combats[0].flags.foundry3d.order?.length === 4, "Foundry's combat keeps that");
+  // The bot's page is opened anew: a combat without what was put on it.
+  const old = game.combats[0];
+  const again = Object.assign(await Combat.create({}), { ...old, setupTurns: Combat.prototype.setupTurns });
+  delete again.setupTurns;
+  game.combats.splice(0, 2, again);
+  await pick("p:p2");
+  await gm.press("One more turn"); await is("Gret  Wolf  Vark  Goblin  Vark", "after a new connection it still holds");
+  for (const n of ["Wolf", "Vark", "Goblin", "Vark"]) { await gm.ask({ key: "N" }); await isNow(n, "next"); }
+  first = "creatures";
+  await gm.ask({ key: "N" });
+  await press(mike, /Roll initiative/, "a new round is rolled for");
+  await is("Wolf  Goblin  Gret  Vark  Vark", "the sides are anew, the order within them stays");
+  await isNow("Wolf", "the creatures start");
+  await gm.ask({ key: "T" });
+  await until(() => mike.see("not m.turn_active"), "the fight is over");
   Object.values(games).forEach((g) => g.quit());
   console.log(problems() ? `TURNS: ${problems()} problem(s)` : "TURNS: all right");
   process.exit(problems() ? 1 : 0);

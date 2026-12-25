@@ -1449,13 +1449,16 @@ async function combatStart({ sceneId, tokenIds, initiative, ask }) {
 async function combatPartyRoll({ combatId }) {
   const combat = game.combats.get(combatId);
   if (!combat) throw new Error("Turn-based mode has ended in Foundry.");
+  globalThis.foundry3dOrder?.hold(combat);
+  await globalThis.foundry3dOrder?.free(combat); // the sides are anew
   return (await globalThis.foundry3dRules.partyInitiative({ combat }))?.text || "";
 }
 
 // One combatant's own initiative. Returns the number.
 async function combatRoll({ combatId, tokenId }) {
   const combat = game.combats.get(combatId);
-  const c = combat?.combatants.find((o) => o.tokenId === tokenId);
+  globalThis.foundry3dOrder?.hold(combat);
+  const c = combat?.combatants.find((o) => o.tokenId === tokenId && !o.flags?.foundry3d?.again);
   if (!c) throw new Error("That character isn't in the fight any more.");
   const own = combat.getFlag("foundry3d", "initiative") === "individual" ? globalThis.foundry3dRules?.individualInitiative?.() : null;
   await combat.rollInitiative([c.id], own ? { formula: own } : {});
@@ -1480,12 +1483,14 @@ async function initiativeMode({ mode }) {
 async function combatState({ combatId }) {
   const combat = game.combats.get(combatId);
   if (!combat) return null;
+  globalThis.foundry3dOrder?.hold(combat);
   const c = combat.combatant;
   return {
     round: combat.round,
     turn: combat.turn,
-    current: c ? { tokenId: c.tokenId, name: c.token?.name || c.name } : null,
-    order: combat.turns.map((t) => ({ tokenId: t.tokenId, name: t.token?.name || t.name })),
+    // entry: its place in the order; somebody can have more than one.
+    current: c ? { entry: c.id, tokenId: c.tokenId, name: c.token?.name || c.name } : null,
+    order: combat.turns.map((t) => ({ entry: t.id, tokenId: t.tokenId, name: t.token?.name || t.name })),
   };
 }
 
@@ -1493,6 +1498,7 @@ async function combatState({ combatId }) {
 async function combatNext({ combatId }) {
   const combat = game.combats.get(combatId);
   if (!combat) throw new Error("Turn-based mode has ended in Foundry.");
+  globalThis.foundry3dOrder?.hold(combat);
   const before = combat.round;
   await combat.nextTurn();
   const newRound = combat.round > before;
@@ -1500,12 +1506,13 @@ async function combatNext({ combatId }) {
   return { newRound, round: combat.round, ask: newRound && !!party };
 }
 
-// Take tokens out of the fight. If one of them had the turn, the next one in the order has it now.
+// Take tokens out of the fight, or single turns of theirs (entries). If one of them had the turn, the next one in the order has it now.
 // Returns { left, moved, newRound, round, ask } (moved: the turn passed on; the rest as combatNext).
-async function combatRemove({ combatId, tokenIds }) {
+async function combatRemove({ combatId, tokenIds, entries = [] }) {
   const combat = game.combats.get(combatId);
   if (!combat) throw new Error("Turn-based mode has ended in Foundry.");
-  const gone = (c) => tokenIds.includes(c.tokenId);
+  globalThis.foundry3dOrder?.hold(combat);
+  const gone = (c) => tokenIds.includes(c.tokenId) || entries.includes(c.id);
   const turns = [...combat.turns], at = combat.started ? combat.turn ?? 0 : -1;
   const moved = at >= 0 && !!turns[at] && gone(turns[at]);
   const later = turns.slice(Math.max(at, 0)).find((c) => !gone(c));
@@ -1527,6 +1534,7 @@ async function combatAdd({ combatId, sceneId, tokenId, ask }) {
   const combat = game.combats.get(combatId);
   const t = game.scenes.get(sceneId)?.tokens.get(tokenId);
   if (!combat || !t || combat.combatants.find((c) => c.tokenId === tokenId)) return false;
+  globalThis.foundry3dOrder?.hold(combat);
   const [cb] = await combat.createEmbeddedDocuments("Combatant", [
     { tokenId, sceneId, actorId: t.actorId, hidden: false },
   ]);
