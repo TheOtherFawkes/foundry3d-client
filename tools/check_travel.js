@@ -80,7 +80,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   // Somebody who has gone: their character stays with the party.
   const nora = await enter("p2", bot);
   await until(() => nora.see("m.joined and m.load_state == ''"), "another player is in", 40);
-  await bot.run('sendAllToSpawn(stateNow("hall"), new Map())');
+  await bot.run('sendAllToSpawn(stateNow("hall"), new Map(), [...sessions.values()])');
   await wait(500);
   const p1 = await mike.see("[m.token.position.x, m.token.position.z]"), p2 = await nora.see("[m.token.position.x, m.token.position.z]");
   check(Math.hypot(p1[0] - p2[0], p1[1] - p2[1]) > 0.8 && Math.abs(p1[0]) < 1.5 && Math.abs(p2[0]) < 1.5, "side by side on the road when the scene is shown");

@@ -37,11 +37,11 @@ tokens.get = (id) => tokens.find((t) => t.id === id);
 const scene = { grid: { size: 100, distance: 1 }, dimensions: { sceneX: 0, sceneY: 0, sceneWidth: 10000, sceneHeight: 10000 }, tokens,
   async createEmbeddedDocuments(_t, docs) { return docs.map((d) => { const t = token(d); tokens.push(t); return t; }); },
   async updateEmbeddedDocuments(_t, list) { for (const { _id, ...c } of list) put(tokens.get(_id), c); } };
-const users = ["bot", "gm", "gm2", "p1", "p2"].map((id) => ({ id, active: true }));
+const users = ["bot", "gm", "gm2", "p1", "p2"].map((id) => ({ id, active: true, role: id[0] === "p" ? 1 : 4 }));
 const hooks = {};
 const got = Object.fromEntries(users.map((u) => [u.id, []])); // what Foundry hands to whom
 Object.assign(globalThis, {
-  CONST: { TOKEN_DISPOSITIONS: {} }, Hooks: { on: (k, f) => (hooks[k] = f) }, Roll: class { async evaluate() { return this; } },
+  CONST: { TOKEN_DISPOSITIONS: {}, USER_ROLES: { PLAYER: 1, GAMEMASTER: 4 } }, Hooks: { on: (k, f) => (hooks[k] = f) }, Roll: class { async evaluate() { return this; } },
   DOMParser: class { parseFromString(t) { return { body: { textContent: t.replace(/<[^>]*>/g, "") } }; } },
   game: { actors: Object.assign([actor], { get: () => actor }), scenes: Object.assign(new Map([["s", scene]]), { contents: [scene] }), user: users[0], users: Object.assign(users, {}),
     socket: { emit(_e, d, o) { for (const u of users) if (u.id !== "bot" && (!o || o.recipients.includes(u.id))) got[u.id].push(structuredClone(d)); } } },
@@ -60,7 +60,7 @@ const world = {
   refreshFallen: async () => new Map(), audienceOf: () => ["all"], shareBodies: (_s, list) => list, turnIn: () => null, turnStateMessage: () => ({}),
   gravesNow: null, hideRolls: false, MAX_MESSAGE: 50000, console, behave: { learn() {} }, moveFactors: new Map(), gameIcons() {},
 };
-const code = [source.match(/^const SCENE_EVENTS .*?\]\);$/ms)[0], line("names"), line("rollLog"), line("ROLLS_ON_JOIN"), line("rollMessage"), line("namesChanged"), line("PIECE"), "let broadcasting = false;",
+const code = [source.match(/^const SCENE_EVENTS .*?\]\);$/ms)[0], line("names"), line("rollLog"), line("ROLLS_ON_JOIN"), line("rollMessage"), line("namesChanged"), line("PIECE"), line("watchers"), "const lookAround = () => {}, tellWhere = () => {}, soundScene = () => 'hall', heardAt = new Map(), onItsWay = () => ({}), riders = { learn() {}, entry: () => ({}) }, comesAlong = () => false;", line("sceneSeen"), line("isLive"), "function flushSoon() {}", "let broadcasting = false;",
   ...["send", "emit", "creaturesOf", "tellNames", "onRoll", "sendRollLog", "sendGraves", "readPositions", "broadcastPositions"].map(cut),
   "const flows = require('./flows.js')({ send, sessions, possessed, dms, playersOf, hiddenNow: () => false, onShow() {}, onStep: async () => {}, onEnd() {}, step: (a) => step(a) }); let step;",
   "return { send, onRoll, flows, setStep: (f) => (step = f), graves: (g) => { gravesNow = g; sendGraves('all'); }, broadcastPositions, tellNames, handle: async (from, msg) => { switch (msg.type) {", cases("enemy-names"), "} } };"].join("\n");

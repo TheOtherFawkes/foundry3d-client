@@ -30,9 +30,9 @@ const scene = { grid: { size: 100, distance: 1 }, dimensions: { sceneX: 0, scene
 const dirs = new Map([["", []]]);
 const folders = list();
 Object.assign(globalThis, {
-  Actor, CONST: { TOKEN_DISPOSITIONS: {} }, foundry: {}, File: class { constructor(_b, name) { this.name = name; } },
+  Actor, CONST: { TOKEN_DISPOSITIONS: {}, USER_ROLES: { PLAYER: 1, GAMEMASTER: 4 } }, foundry: {}, File: class { constructor(_b, name) { this.name = name; } },
   Folder: { create: async (d) => { const f = new Doc(d); folders.push(f); return f; } },
-  game: { system: { id: "test" }, documentTypes: { Actor: { hero: {}, monster: {} } }, actors, folders, scenes: new Map([["s", scene]]), packs: new Map(), users: new Map([["p1", { name: "Mike" }]]) },
+  game: { system: { id: "test" }, documentTypes: { Actor: { hero: {}, monster: {} } }, actors, folders, scenes: new Map([["s", scene]]), packs: new Map(), users: Object.assign(new Map([["p1", { name: "Mike", role: 1 }]]), { filter(f) { return [...this.values()].filter(f); } }) },
   FilePicker: {
     browse: async (_s, d) => { if (!dirs.has(d)) throw new Error("no folder"); return { files: dirs.get(d), dirs: [...dirs.keys()].filter((x) => x && path.posix.dirname(x) === (d || ".")) }; },
     createDirectory: async (_s, d) => { const up = path.posix.dirname(d); if (dirs.has(d) || !dirs.has(up === "." ? "" : up)) throw new Error("can't"); dirs.set(d, []); },

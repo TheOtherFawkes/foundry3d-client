@@ -2092,10 +2092,10 @@ function onMessage(data, sender) {
 // A player's character comes into the game: token placed and shown, start spot,
 // looks, scene and turn order. replyType: "joined" (first join) or
 // "character-changed" (they made or picked another character in the game).
-async function joinPlayer(from, replyType, actorId) {
+async function joinPlayer(from, replyType, actorId, group = "") { // group: the scene the character before was in
   const j = await lockedJoin(from, actorId);
   // Where they are: where they stood when they left, else where the GM had sent this character.
-  let place = sessions.get(from)?.scene || apart[j.actorId] || shownName(), sc = null;
+  let place = sessions.get(from)?.scene || group || apart[j.actorId] || shownName(), sc = null;
   if (place !== shownName()) sc = await openScene(place).catch((e) => void console.warn(`${place} can't be opened any more: ${e.message}`));
   if (!sc) {
     place = shownName();
@@ -2128,6 +2128,7 @@ async function joinPlayer(from, replyType, actorId) {
   j.away = leftEarly.delete(from);
   sessions.set(from, j);
   noteApart();
+  if (place !== shownName() && !sc.started) runStarts(sc); // the bot was started anew with the group elsewhere
   if (giveBack(from)) played = true;
   zoneUpdate(stateNow(j.scene), playerKey(from), j.position ? j.position.x : 0, j.position ? j.position.z : 0, null);
   console.log("Player joined as " + j.character.name);
@@ -2292,6 +2293,7 @@ async function leaveScene(key, reason, body = true) {
   for (const [u, p] of [...possessed]) if (p.ownerId === key) endPossession(u, reason);
   const theirs = turnIn(s.scene)?.player?.userId === key;
   sessions.delete(key);
+  noteApart(s.actorId);
   for (const f of flows.list()) if ([f.refs.attacker, f.refs.target].some((r) => r?.userId === key)) flows.cancel(f.id);
   for (const f of flows.list()) for (const r of f.refs.targets || []) if (r.userId === key) r.gone = true; // (what follows leaves them out)
   pendingMoves.delete(key);
@@ -3034,8 +3036,9 @@ async function enterNew(from, wantReplace, make) {
   const replace = wantReplace && !old?.enemy;
   const r = await lockedChar(() => make(replace && !old));
   if (replace && !old) {
+    const group = sessions.get(from)?.scene;
     await leaveScene(from, "That character left.");
-    await joinPlayer(from, "character-changed", r.id);
+    await joinPlayer(from, "character-changed", r.id, group);
   } else {
     await playCharacter(from, { actorId: r.id });
     if (replace && sessions.get(old.ownerId)?.extra) await leaveScene(old.ownerId, "That character left.");
@@ -6089,13 +6092,14 @@ async function addFighters(turn, tokenIds) {
   for (const tokenId of ask) await askOwnInitiative(turn, tokenId);
 }
 
-async function changeFighters(name, add, remove) {
+// stayOut: players taken out don't get in again by themselves (the GM did it; false: they went to another scene).
+async function changeFighters(name, add, remove, stayOut = true) {
   return withTurnLock(async () => {
     const turn = fights.get(name);
     if (!turn) throw new Error("Turn-based mode is off.");
     await addFighters(turn, add);
     if (remove.length) {
-      for (const id of remove) if (sessionByToken(id)[0]) turn.out.add(id);
+      if (stayOut) for (const id of remove) if (sessionByToken(id)[0]) turn.out.add(id);
       await fadeTurns(remove, true);
       const r = await foundry(F.combatRemove, { combatId: turn.combatId, tokenIds: remove });
       await readOrder(turn);
@@ -6384,6 +6388,7 @@ function noteSpot(sc, e) {
 
 // WHEN scene STARTS: run once the rest of the scene (doors, objects) is set up.
 function runStarts(sc) {
+  sc.started = true;
   const starts = sc.logic.triggers.filter((t) => t.program.on === "starts");
   if (!starts.length) return;
   const mine = sc.logic;
@@ -7204,8 +7209,8 @@ async function sendPeople(from, fileName, who) {
   const goes = ([key, s]) => !who || (s.extra ? [playerIn(key, "") || [...(s.players || [])].find((u) => sessions.get(u)?.scene === s.scene) || ""] : [key]).some((u) => who.includes(u));
   let going = [...sessions].filter((o) => goes(o) && o[1].scene !== fileName);
   if (who && !going.length) throw new Error(who.some((u) => sessions.has(u)) ? "They are in that scene already." : "Choose who is to go there.");
-  // Shown to everyone again: it is read anew.
-  const again = !who && old === fileName;
+  // Shown to everyone again, and all are there: it is read anew. Else the others come to those who are there.
+  const again = !who && old === fileName && !going.length;
   const lived = !again && (fileName === old || peopled().includes(fileName)); // others are there already: it goes on as it is
   // The players come back to a paused fight: everything there is as they left it.
   const resumed = again || lived ? null : fights.get(fileName) || null;
@@ -7257,12 +7262,12 @@ async function sendPeople(from, fileName, who) {
       stateNow(s.scene).zones.delete(playerKey(userId));
       // Those they leave behind fight on without them; else the fight waits for them (where they stand then).
       const fight = fights.get(s.scene);
-      if (fight && stay.has(s.scene)) await changeFighters(s.scene, [], [s.tokenId]).catch((e) => console.warn("Could not take somebody out of the fight: " + e.message));
+      if (fight && stay.has(s.scene)) await changeFighters(s.scene, [], [s.tokenId], false).catch((e) => console.warn("Could not take somebody out of the fight: " + e.message));
       else fight?.spots.set(userId, s.at || s.position);
       s.scene = fileName;
     }
     for (const name of left) if (states.has(name)) for (const id of mounts) riders.forget(states.get(name), id);
-    noteApart();
+    noteApart(who ? "" : "all");
     if (!peopled().includes(shownName()) && peopled().length) await showMost();
     for (const name of left) {
       if (states.has(name)) restScene(states.get(name));
@@ -7280,7 +7285,7 @@ async function sendPeople(from, fileName, who) {
         if (going.some(([key]) => key === u)) p.scene = fileName;
       } else if (moves && (p.ownerId ? going.some(([key]) => key === p.ownerId) : left.has(p.scene) && !isLive(p.scene))) endPossession(u, "The players were shown another scene.");
     }
-    if (!who) {
+    if (!who && !lived) {
       send(loadSceneMessage("all"));
       await sendSceneState("all", sc);
     } else {
@@ -7289,6 +7294,7 @@ async function sendPeople(from, fileName, who) {
         send(loadSceneMessage(key, fileName));
         await sendSceneState(key, sc);
       }
+      if (!who) for (const key of making.keys()) send(loadSceneMessage(key)); // (they fetch it ahead)
     }
     if (!resumed && !lived) runStarts(sc);
     if (moves) {
@@ -7330,8 +7336,11 @@ async function showMost() {
 }
 
 // Keeps who is in another scene than the one shown to all, for when they or the rules bot come back.
-function noteApart() {
+// gone: an actor that is out of the game; "all": everybody was called together.
+function noteApart(gone = "") {
   const was = JSON.stringify(apart);
+  if (gone === "all") apart = {};
+  else delete apart[gone];
   for (const s of sessions.values()) {
     if (s.scene && s.scene !== shownName()) apart[s.actorId] = s.scene;
     else delete apart[s.actorId];
@@ -7340,6 +7349,7 @@ function noteApart() {
 }
 
 // The GMs see who is where: { userId, name, player, scene, away, extra } of every character of the players.
+const heardAt = new Map(); // GM -> the scene whose music they hear
 const whereSent = new Map(); // GM -> what they were last told, as text
 function tellWhere() {
   const list = [...sessions].map(([userId, s]) => ({ userId, name: s.character.name, player: userNames.get(userId) || "", scene: s.scene, away: isAway(userId), ...(s.extra ? { extra: true } : {}) }))
@@ -7412,6 +7422,13 @@ function onUserConnection(userId, connected) {
 // Once a second, tell every client where all the joined players' tokens and the
 // shown scene's enemies are. Also called right after the DM changes enemies.
 let broadcasting = false;
+// Foundry has a walking creature at the end of its way already. Where it is now is for those who
+// weren't told the way (seesMoving, or they came later).
+function onItsWay(scene, id) {
+  const b = states.get(scene)?.beings.get(id), way = b && behave.rest(b);
+  return way ? { w: way.from.map((n) => Math.round(n * 100) / 100) } : {};
+}
+
 async function broadcastPositions() {
   if (broadcasting || !page || !syncSceneId) return;
   if (sessions.size === 0 && dms.size === 0) return;
@@ -7429,13 +7446,18 @@ async function broadcastPositions() {
       const msg = { type: "positions", players: r.players.filter((p) => !sessions.get(p.userId)?.bodyElsewhere).map((p) => {
         const s = sessions.get(p.userId);
         return { ...p, away: !!s && isAway(p.userId) && (!s.extra || s.players.size > 0), extra: !!s?.extra, rot: s?.rot, down: down.get(p.userId) || "", ac: states.get(scene)?.acts.get("p:" + p.userId) };
-      }), enemies: living.map((e) => ({ ...e, ...(states.has(scene) ? riders.entry(states.get(scene), e) : {}), ...(e.ow && comesAlong(scene, e.id) ? { fo: 1 } : {}), ac: states.get(scene)?.acts.get("e:" + e.id) })), ...(r.fxs?.length ? { fxs: r.fxs } : {}), scene };
+      }), enemies: living.map((e) => ({ ...e, ...(states.has(scene) ? riders.entry(states.get(scene), e) : {}), ...onItsWay(scene, e.id), ...(e.ow && comesAlong(scene, e.id) ? { fo: 1 } : {}), ac: states.get(scene)?.acts.get("e:" + e.id) })), ...(r.fxs?.length ? { fxs: r.fxs } : {}), scene };
       const turn = turnIn(scene);
       if (turn && limitTurn(turn)) broadcastTurn(scene);
       if (isLive(scene)) send({ to: "all", ...msg });
       else for (const [gm, d] of dms) if (d.view === scene) send({ to: gm, ...msg });
     }
     tellWhere();
+    for (const gm of dms.keys()) { // one who looks at another scene now hears what is heard there
+      const at = soundScene(gm);
+      if (heardAt.has(gm) && heardAt.get(gm) !== at) send(mixMessage(gm));
+      heardAt.set(gm, at);
+    }
     watchers().forEach(lookAround);
     if (namesChanged) {
       namesChanged = false;
