@@ -149,6 +149,17 @@ What it strews about is yours to decide: **Edit...** beside **Clutter style** in
 - **Clutter styles** say which lists, or single objects, go where: dungeon rooms, houses, caves, stalagmites and stalactites in caves, outside, round houses, the town square, lights, fences, house walls. "Amounts and sizes" sets how many and how big.
 - Lists and styles can be made, copied, renamed and deleted, also the ones that came with the game. "Restore deleted" and "Reset..." bring those back.
 
+### Caves dug out of rock
+
+In the Generator pick the preset "Carved cave", or Kind: Cave with Caves: Carved.
+
+- There are no storeys and no stairs. Chambers lie at different heights, and the tunnels between them climb, dip, wind and sometimes turn over themselves. Every slope can be walked, by players and creatures.
+- **Climb** = metres from the lowest chamber to the highest. 0 = the whole cave at one height.
+- **Loops** = how many extra tunnels lead to chambers a second way, over and under the others. 0 = one way only.
+- **Hallway length** 0 = chambers melt into each other without tunnels.
+- PgUp and PgDn go through the cave's heights in steps while you build, so you can place things at each of them. The Carve tool changes the cave by hand.
+- Caves you saved earlier stay as they are. Generate makes a new one.
+
 ### Stalagmites, stalactites and cave columns
 
 - The cave generator puts them in by itself. How many, how big and how high: **Edit...** beside Clutter style > the style > Amounts and sizes > "Stalagmites, stalactites, columns" (the number per square counts times the Generator's Clutter). Which ones: "What goes where" > "Caves: stalagmites, stalactites, columns".

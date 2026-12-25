@@ -28,6 +28,8 @@ const ROWS := [
 	["hall_len", "Hallway length (m)", "Average hallway length in metres. 0 = no hallways: rooms join wall to wall in a sprawl.\nCave: 0 = chambers melt together.", ""],
 	["hall_w", "Hallway width (m)", "Hallway width in metres (doors need 2.25 or more).", ""],
 	["levels", "Levels", "Floors stacked above each other, joined by stairs.", ""],
+	["climb", "Climb (m)", "Metres from the lowest chamber to the highest. The tunnels between them slope, there are no stairs.\n0 = the whole cave lies at one height, tunnels only dip a little.", ""],
+	["loops", "Loops", "How many extra tunnels join chambers a second way, over and under the others.\n0 = one way only to every chamber.", "%"],
 	["doors", "Doors", "Chance that a room's entrance gets a door instead of an open doorway.", "%"],
 	["clutter", "Clutter", "How much furniture and debris fills the rooms.", "%"],
 	["round", "Round rooms", "Share of rooms that are round (100% with roughness makes caves).", "%"],
@@ -75,7 +77,7 @@ const HOUSE_NAMES := {"village": "Village (storeys, tiled roofs)", "simple": "Si
 # The settings each kind of map uses, and what they are called there. Floor, walls and clutter style: all.
 const USES := {
 	"rooms": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "levels", "doors", "clutter", "round", "rough", "roofs", "style", "face", "base"],
-	"cave": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "levels", "clutter", "rough", "roofs"],
+	"cave": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "levels", "climb", "loops", "clutter", "rough", "roofs"],
 	"town": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "doors", "clutter", "roofs", "style", "face", "base", "ground", "path", "hills", "hill_size", "soft"],
 	"building": ["rooms", "size", "vary", "height", "doors", "clutter", "roofs", "style", "face", "base"],
 	"land": ["clutter", "hall_w", "ground", "path", "hills", "hill_size", "soft"],
@@ -192,9 +194,9 @@ func build(owner_dm, parent: Node) -> void:
 	_houses.item_selected.connect(func(_i): _show_kind())
 	_parts["houses"] = [hl, _houses]
 	var cl := _label(hrow, "Caves")
-	_caves = _options(hrow, "Built: rooms with bumpy walls and level floors, which the Structure tools change.\nCarved: hollowed out of solid rock, with uneven floors and domed ceilings, which the Carve tool changes.")
+	_caves = _options(hrow, "Built: rooms with bumpy walls and level floors, which the Structure tools change.\nCarved: hollowed out of solid rock, with sloping floors, winding tunnels over and under each other and domed ceilings, which the Carve tool changes.")
 	for k in Gen.CAVES:
-		_caves.add_item({"built": "Built (level floors)", "carved": "Carved (uneven rock)"}[k])
+		_caves.add_item({"built": "Built (level floors)", "carved": "Carved (sloping rock)"}[k])
 		_caves.set_item_metadata(_caves.item_count - 1, k)
 	_caves.item_selected.connect(func(_i): _show_kind())
 	_parts["caves"] = [cl, _caves]
@@ -719,6 +721,8 @@ func _uses(key: String, kind: String) -> bool:
 		return kind == "cave"
 	if key == "roofs" and kind == "cave" and _pick(_caves) == "carved":
 		return false  # (solid rock always has a ceiling)
+	if kind == "cave" and key in ["levels", "climb", "loops"]:
+		return (key == "levels") != (_pick(_caves) == "carved")
 	if key == "more" or Houses.PARAMS.has(key):
 		return kind in ["town", "building"] and _pick(_houses) == "village" and (kind == "town" or not key in TOWN_ONLY) \
 				and (key in ["more", "floors_min", "floors_max"] or _more.button_pressed)
