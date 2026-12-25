@@ -11,6 +11,7 @@ const PLAYER := 0.25  # main.gd BODY_RADIUS
 var wider: GDScript   # pathfind.gd for a body as wide as a player
 var maps := 0
 var goals := 0
+var narrow := 0        # places a player only gets to along a creature's way
 
 
 func _ready() -> void:
@@ -73,7 +74,7 @@ func _ready() -> void:
 			for w in await _map_wrong(o):
 				wrong.append("layout %d (%d levels, size %s): %s" % [i + 1, o["levels"], o["size"], w])
 		ok(preset + ": everything can be reached", wrong.is_empty(), "%d wrong\n    " % wrong.size() + "\n    ".join(wrong.slice(0, 40)))
-	print("%d maps, %d places" % [maps, goals])
+	print("%d maps, %d places, %d of them along a creature's way" % [maps, goals, narrow])
 	print("WAYS CHECK: ", "all good" if bad == 0 else "%d wrong" % bad)
 	get_tree().quit(1 if bad else 0)
 
@@ -156,6 +157,12 @@ func _map_wrong(o: Dictionary) -> Array:
 		way = pf2.find(start, a[1])
 		if made.has("land") and not way["reached"] and not way["points"].is_empty() and way["points"][-1].distance_to(a[1]) < 0.6:
 			way["reached"] = true
+		if not way["reached"] and made.has("cave"):
+			# (Godot sometimes can't divide such a floor up for this one width; players use no map)
+			var walked: Array = pf.find(start, a[1])["points"]
+			if _on_foot(v, start, walked) == null:
+				narrow += 1
+				continue
 		if not way["reached"]:
 			out.append("%s: no way for a player, it ends at %s" % [a[0], [start] if way["points"].is_empty() else way["points"].slice(-1)])
 			continue
