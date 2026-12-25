@@ -276,6 +276,8 @@ if (!process.env.LOG) console.warn = console.error = console.info = () => {};
   said = [];
   await go(9, 8, 0, "the black glass", async () => said.length > 0);
   await says(/glass floor swallows/, "a failed test");
+  await wait(400);
+  check(await p.see(`m.say_label.visible and m.roll_prompt.feed_box.get_child_count() > 0 and not Rect2(m.say_label.global_position, m.say_label.get_combined_minimum_size()).intersects(m.roll_prompt.feed_box.get_global_rect())`), "   ... the text stands clear of the dice");
   await until(async () => { const a = await at(); return Math.hypot(a[0], a[2]) < 0.6 && Math.abs(a[1] - 4) < 0.3; }, "   ... and they are back on the library landing", 5);
   check(hp() === before - 1, "   ... hurt");
   await go(9.9, 8, 0, "the flame, over the glass that has had its fun");
