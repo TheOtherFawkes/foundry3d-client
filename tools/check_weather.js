@@ -50,6 +50,8 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   const W = "m.view.fx.weather.", UI = "m.dm.builder.weather_ui";
   const stand = (x, z, yaw) => mike.ask({ do: `m.token.position = Vector3(${x}, 0, ${z}); m.token.rotation.y = ${yaw}` });
 
+  await gm.ask({ size: [1500, 900] });
+
   // Inside and outside.
   await until(() => place()?.inside === false, "the token knows that he is outside", 8);
   await stand(-2, -2, 0.9);
