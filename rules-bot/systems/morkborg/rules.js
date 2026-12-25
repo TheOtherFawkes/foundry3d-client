@@ -1207,6 +1207,21 @@ module.exports = (data) => {
       money: [{ path: "system.silver", label: t("MB.Silver"), n: Number(actor.system?.silver) || 0 }],
     }),
 
+    // How full a cart or an animal is, only to read: nothing is refused.
+    space({ actor }) {
+      const max = Number(actor.system?.capacity?.max);
+      if (actor.type !== "container" || !(max > 0)) return "";
+      return `Carries ${actor.containerSpace?.() ?? actor.items.size} of ${max}`;
+    },
+
+    // What a character holds (README, "Vehicles and animals"); free: they put it away. Creatures pull with their bodies.
+    async hands({ actor, free }) {
+      if (!isCharacter(actor)) return null;
+      const held = actor.items.contents.filter((i) => ["weapon", "shield"].includes(i.type) && i.system?.equipped);
+      if (free && held.length) await actor.updateEmbeddedDocuments("Item", held.map((i) => ({ _id: i.id, "system.equipped": false })));
+      return held.map((i) => i.name);
+    },
+
     // How strong somebody is, for the GM's window "Fill the scene" (data/encounters.json): how long they last and how
     // hard they hit. Mork Borg has no levels.
     strength({ actor }) {

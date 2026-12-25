@@ -86,6 +86,7 @@ var macro_editor               # M: the player's macros (macro_editor.gd)
 var sheet_import               # "Import sheet..." on the sheet (sheet_import.gd)
 var splash                     # the picture behind the log-in screens (splash.gd)
 var loot_window                # what a body carries (loot_window.gd)
+var cargo_window               # what a vehicle or an animal carries (cargo_window.gd)
 var shop_window                # somebody who sells what they carry (shop_window.gd)
 var trade_window               # two characters trade (trade_window.gd)
 var bodies := {}               # scene -> {id: entry}: the dead there, told apart from "positions"
@@ -200,7 +201,7 @@ const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatur
 const LOAD_HOLD := ["handout-shown", "loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch", "route-get", "place-get", "weather", "travel"]
 # These happen in one scene: left out while this screen shows another one (_other_scene).
 # Sent for the character we are in: they don't count for the next one after a switch.
-const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "trade-ask", "trade-offer", "trade-agree", "shop-look", "shop-deal", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
+const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "trade-ask", "trade-offer", "trade-agree", "shop-look", "shop-deal", "haul-set", "ride-set", "cargo-look", "cargo-move", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
 	"macro-list", "macro-save", "macro-check", "macro-run", "macro-aimed", "button-get", "button-save", "stats-get", "stats-set", "turn-end", "turn-reset", "turn-speed", "import-apply", "import-undo"]
 const BODY_REACH := 1.6            # how near to a body to search it
 const SHOP_REACH := 2.0            # and to somebody who sells
@@ -346,6 +347,7 @@ func _ready() -> void:
 	roll_log.is_gm = func(): return is_dm
 	add_child(roll_log)
 	dm = DmMode.new()
+	dm.main = self
 	dm.roll_log = roll_log
 	handouts.send = _send
 	handouts.is_gm = func(): return is_dm and not _playing()
@@ -371,6 +373,7 @@ func _ready() -> void:
 	panels.help_mode = _help_mode
 	sheet = Sheet.new()
 	sheet.run_action = _run_action
+	sheet.main = self
 	sheet.panels = panels
 	add_child(sheet)
 	sheet.edit.send = func(m: Dictionary):
@@ -417,6 +420,10 @@ func _ready() -> void:
 	trade_window.send = _send
 	add_child(trade_window)
 	dm.trade_window = trade_window
+	cargo_window = preload("res://cargo_window.gd").new()
+	cargo_window.main = self
+	cargo_window.send = _send
+	add_child(cargo_window)
 	shop_window = ShopWindow.new()
 	shop_window.send = _send
 	add_child(shop_window)
@@ -1258,6 +1265,7 @@ func _leave_game(message: String) -> void:
 	bodies.clear()
 	loot_window.forget()
 	shop_window.forget()
+	cargo_window.forget()
 	trade_window.forget()
 	for id in enemies.keys():
 		enemies[id]["node"].queue_free()
@@ -1290,6 +1298,7 @@ func _setup_player(c: Dictionary, pos: Dictionary, hotbar: String, light) -> voi
 		char_creator.close()
 	loot_window.close()
 	shop_window.close()
+	cargo_window.close()
 	trade_window.close()
 	death.reset()  # the rules bot says it again if this one is down
 	here_ms = Time.get_ticks_msec()
@@ -1737,6 +1746,11 @@ func _on_module_message(msg: Dictionary) -> void:
 				if msg["type"] == "shop-closed" and str(msg.get("text", "")) != "":
 					roll_label.text = str(msg.get("text", ""))
 				shop_window.on_message(msg)
+		"cargo", "cargo-closed":
+			if joined and _playing():
+				if str(msg.get("text", "")) != "":
+					roll_label.text = str(msg["text"])
+				cargo_window.on_message(msg)
 		"trade", "trade-asked", "trade-closed":
 			# (a GM also answers for characters nobody plays)
 			if joined:
@@ -2149,6 +2163,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				loot_window.on_error(text)
 				trade_window.on_error(text)
 				shop_window.on_error(text)
+				cargo_window.on_error(text)
 				if not is_dm:
 					char_creator.on_error(text)
 				if look_saving:
@@ -2478,6 +2493,8 @@ func _process(delta: float) -> void:
 		if not joined or not _playing() or load_state != "" or death.active() or keeper == null or keeper["dead"] \
 				or (keeper["node"] as Node3D).position.distance_to(token.position) > SHOP_REACH + 0.6:
 			shop_window.close()
+	if cargo_window.is_open() and (not joined or not _playing() or load_state != "" or death.active() or not cargo_window.in_reach()):
+		cargo_window.close()
 	# Both open: side by side (unless they were moved by hand).
 	var both: bool = loot_window.is_open() and trade_window.is_open()
 	loot_window.win.middle.x = 0.01 if both else 0.5
@@ -2613,7 +2630,7 @@ func _process(delta: float) -> void:
 		token.rotation.y = wrapf(token.rotation.y + turn * TURN_SPEED * delta, -PI, PI)
 		var forward := Vector3(0, 0, -1).rotated(Vector3.UP, token.rotation.y)
 		var right := Vector3(1, 0, 0).rotated(Vector3.UP, token.rotation.y)
-		var motion: Vector3 = (forward * walk + right * strafe).limit_length(1.0) * (riding.speed() if riding.driving() else MOVE_SPEED * my_pace) * delta
+		var motion: Vector3 = (forward * walk + right * strafe).limit_length(1.0) * riding.slowed(riding.speed() if riding.driving() else MOVE_SPEED * my_pace) * delta
 		if motion.length() > remaining:
 			motion = motion.normalized() * remaining
 		if motion != Vector3.ZERO:
@@ -3978,6 +3995,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			trade_window.close()
 			get_viewport().set_input_as_handled()
 			return
+		if event.is_action_pressed("cancel") and cargo_window.is_open():
+			cargo_window.close()
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("cancel") and shop_window.is_open():
 			shop_window.close()
 			get_viewport().set_input_as_handled()
@@ -4036,6 +4057,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				_go_into(party.next(a[1]))
 				get_viewport().set_input_as_handled()
 				return
+		if event.is_action_pressed("cargo") and (cargo_window.is_open() or riding.cargo() != ""):
+			if cargo_window.is_open():
+				cargo_window.close()
+			else:
+				cargo_window.look(riding.cargo())
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("torch"):
 			_toggle_torch()
 			get_viewport().set_input_as_handled()
@@ -4114,6 +4142,9 @@ func _use_nearby() -> void:
 		return
 	if shop_window.is_open():
 		shop_window.close()
+		return
+	if cargo_window.is_open():
+		cargo_window.close()
 		return
 	if trade_window.is_open():
 		return
@@ -4250,6 +4281,8 @@ func _update_use_hint() -> void:
 			text = InputActions.key_text("use") + ": " + riding.hint()
 		if text == "" and not trade_window.is_open() and _trade_near() != "":
 			text = InputActions.key_text("use") + ": trade with " + str(_target_entry(_trade_near()).get("name", "")).left(40)
+		if riding.cargo() != "" and not cargo_window.is_open() and text.length() < 90:
+			text += ("     " if text != "" else "") + InputActions.key_text("cargo") + ": what it carries"
 		if text == "":
 			text = graves.text_near(token.position)
 	hud.set_hint(area.hint() if area.active() else pointer.hint() if pointer.measuring else text)
@@ -5078,10 +5111,10 @@ func _dress_ui() -> void:
 	var on := making or joined and _playing()
 	var t: Theme = hud.skin.theme() if on else null
 	# (A theme doesn't pass through a CanvasLayer, so each of them gets it.)
-	for c in [hud, hud.hotbar.pop, settings._root, sheet.panel, char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
+	for c in [hud, hud.hotbar.pop, settings._root, sheet.panel, char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, cargo_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
 		c.theme = t
 	sheet.panel.add_theme_stylebox_override("panel", hud.skin.box("window"))
-	for w in [char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
+	for w in [char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, cargo_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
 		if not w.has_meta("plain"):
 			w.set_meta("plain", w.get_theme_stylebox("panel"))
 		w.add_theme_stylebox_override("panel", hud.skin.box("window") if t != null else w.get_meta("plain"))
@@ -5142,7 +5175,7 @@ func _look_input(event: InputEvent) -> bool:
 func _update_mouse_capture() -> void:
 	var want: bool = joined and _playing() and look_mode and load_state == "" and not look_editor.is_open() and not sheet.is_open() and not _warning_open() \
 			and not roll_log.is_open() and not handouts.is_open() and not macro_editor.is_open() and not sheet_import.is_open() and not hud.editor.is_open() and not hud.hotbar.pop.visible \
-			and not char_creator.is_open() and not loot_window.is_open() and not trade_window.is_open() and not shop_window.is_open() and not dm.prompt_open() and not death.wants_mouse() \
+			and not char_creator.is_open() and not loot_window.is_open() and not trade_window.is_open() and not shop_window.is_open() and not cargo_window.is_open() and not dm.prompt_open() and not death.wants_mouse() \
 			and get_window().has_focus()
 	if InputActions.is_typing(self):
 		want = false

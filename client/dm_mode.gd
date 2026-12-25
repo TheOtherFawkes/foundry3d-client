@@ -87,6 +87,7 @@ const InputActions := preload("res://input_actions.gd")
 const SoftMoves := preload("res://soft_moves.gd")
 
 var send: Callable             # set by main: sends a message to the rules bot
+var main                       # set by main: the game itself
 var panels                     # set by main: the UI panel manager (ui_panels.gd)
 var enemies: Dictionary        # set by main: token id -> {node, name, kind, target, rot, hp, max_hp, dead}
 var others: Dictionary         # set by main: the players, user id -> {node, ...}

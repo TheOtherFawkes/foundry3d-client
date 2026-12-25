@@ -75,10 +75,12 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   // ---------- Seats ----------
   await gm.ask({ do: `m.dm._set_selection(["${horse}"])` });
   await wait(300);
-  const box = `m.dm.creature_play.get_children().filter(func(c): return "pace" in c)[0]`;
-  check(!(await gm.see(box + ".more.visible")), "no seats: speed and seat height don't show");
-  await gm.ask({ do: box + ".seats.value = 2" });
+  const box = `m.dm.creature_play.get_children().filter(func(c): return "box" in c)[0].box`;
+  check(!(await gm.see(box + ".more.visible")), "not a vehicle: nothing more shows");
+  await gm.ask({ do: box + ".is_one.button_pressed = true" });
   await until(() => gm.see(box + ".more.visible"), "the GM gives the horse two seats");
+  await gm.ask({ do: box + ".seats.value = 2" });
+  await until(() => sync.tokens.get(horse).flags.foundry3d.ride.n === 2, "... two seats");
   await gm.shot("1 selection");
   check(sync.tokens.get(horse).flags.foundry3d.ride.n === 2, "... kept on its token");
   check((await mike.see("m.riding.hint()")) === "", "too far away: no hint");

@@ -27,6 +27,7 @@ const Status = require("./status.js");
 const T = require("./triggers.js");
 const Behave = require("./behave.js");
 const Riders = require("./riders.js");
+const Companions = require("./companions.js");
 const Travel = require("./travel.js");
 const Mac = require("./macros.js");
 const Buttons = require("./buttons.js");
@@ -2332,7 +2333,8 @@ function partyOf(userId) {
   const me = sessions.get(userId);
   const p = possessed.get(userId);
   const all = parties.get(userId) || [];
-  const list = all.filter((c) => c.enemy || c.actorId !== me.actorId);
+  // (a cart is nobody to be: it is in the world and on the sheet, not among the characters)
+  const list = all.filter((c) => (c.enemy ? !states.has(c.scene) || !riders.isHauled(states.get(c.scene), c.tokenId) : c.actorId !== me.actorId));
   list.unshift({ actorId: me.actorId, tokenId: me.tokenId, enemy: false, name: me.character.name, type: "", dead: false,
     ...all.find((c) => !c.enemy && c.actorId === me.actorId) });
   return list.map((c) => {
@@ -2369,6 +2371,7 @@ function rekey(from, to) {
     pendingMoves.delete(from);
   }
   for (const sc of states.values()) {
+    riders.rekey(sc, playerKey(from), playerKey(to));
     if (!sc.zones.has(playerKey(from))) continue;
     sc.zones.set(playerKey(to), sc.zones.get(playerKey(from)));
     sc.zones.delete(playerKey(from));
@@ -2435,6 +2438,8 @@ async function leaveScene(key, reason, body = true) {
   pendingMoves.delete(key);
   teleportedAt.delete(key);
   stateNow(s.scene).zones.delete(playerKey(key));
+  const pulls = riders.hauls(stateNow(s.scene), playerKey(key));
+  if (pulls) riders.unhook(stateNow(s.scene), pulls.id);
   await foundry(F.hideToken, { sceneId: s.sceneId, tokenId: s.tokenId });
   await broadcastPositions();
   if (fights.has(s.scene)) await changeFighters(s.scene, [], [s.tokenId]);
@@ -2603,6 +2608,10 @@ async function refreshBodies(changed) {
       send({ to, type: "body-closed", text: pageError(e) });
     }
   }
+  for (const [to, id] of [...carriers]) {
+    const s = actingSession(to);
+    if (changed.has(id) || changed.has(s?.enemy ? s.tokenId : s?.actorId)) await tellCargo(to, id);
+  }
   for (const [to, id] of [...shoppers]) {
     const s = actingSession(to);
     if (changed.has(id) || changed.has(s?.enemy ? s.tokenId : s?.actorId)) await tellShop(to, id);
@@ -2747,6 +2756,64 @@ async function tellShop(to, id, note = "") {
     shoppers.delete(to);
     send({ to, type: "shop-closed", id, text: pageError(e) });
   }
+}
+
+// ---------- What a vehicle or an animal carries ----------
+// Anybody beside it can put things on it and take them off; they move as in a trade.
+
+const carriers = new Map(); // Foundry user id -> the token id of the one they have open
+function atCarrier(from, id) {
+  const s = actingSession(from);
+  if (!s) throw new Error("Join first.");
+  const sc = stateNow(s.scene), b = sc.beings.get(id);
+  if (!b || b.dead || !riders.get(sc, id)) throw new Error("It isn't here any more.");
+  if (s.enemy && s.tokenId === id) throw new Error("That is you.");
+  const at = behave.where(b), me = s.at || s.position;
+  if (flatly(at, me) > 6) throw new Error("It is too far away.");
+  return { s, b };
+}
+async function tellCargo(to, id, note = "") {
+  try {
+    const { s, b } = atCarrier(to, id);
+    const look = (ref) => foundry(Trade.run, { what: "things", arg: ref });
+    const [theirs, mine] = [await look({ sceneId: syncSceneId, tokenId: id }), await look(actorRef(s))];
+    carriers.set(to, id);
+    const side = (a, o) => ({ items: a.items, money: a.money.filter((m) => o.purse.includes(m.path)) }); // (a cart has no purse)
+    const msg = { to, type: "cargo", id, name: b.name, space: theirs.space, theirs: side(theirs, mine), mine: side(mine, theirs), note };
+    if (Buffer.byteLength(JSON.stringify(msg)) > BIG_MESSAGE) for (const i of [...msg.theirs.items, ...msg.mine.items]) i.text = "";
+    send(msg);
+  } catch (e) {
+    carriers.delete(to);
+    send({ to, type: "cargo-closed", id, text: pageError(e) });
+  }
+}
+async function cargoMove(from, msg) {
+  const id = String(msg.id || ""), { s, b } = atCarrier(from, id);
+  if (!mayAct(from)) throw new Error("Wait for your turn.");
+  const n = Number(msg.n), gives = { items: msg.item ? [[String(msg.item), n]] : [], money: msg.money ? [[String(msg.money), n]] : [] }, none = { items: [], money: [] };
+  const key = s.enemy ? "" : s.ownerId || from;
+  const sides = [
+    { ref: actorRef(s), name: s.character.name, key, tokenId: s.tokenId, scene: s.scene, gives: msg.way === "in" ? gives : none },
+    { ref: { sceneId: syncSceneId, tokenId: id }, name: b.name, key: "", tokenId: id, scene: s.scene, gives: msg.way === "in" ? none : gives },
+  ];
+  const run = bodyLock.then(() => foundry(Trade.run, { what: "move", arg: { sides, quiet: true } }));
+  bodyLock = run.catch(() => {});
+  let result;
+  try {
+    result = await run;
+  } catch (e) {
+    return tellCargo(from, id, pageError(e));
+  }
+  if (key) {
+    sessions.get(key).importSnap = null; // undoing an import would bring back what was put on it
+    const turn = turnIn(s.scene);
+    if (turn?.player?.userId === key) turn.player.traded.push({ sides, result, i: 0 });
+    await sendSheets(key);
+  } else {
+    const sheet = await foundry(F.sheetData, actorRef(s)).catch(() => null);
+    if (sheet) send({ to: from, type: "sheet", sheet });
+  }
+  for (const [to, at] of [...carriers]) if (at === id) await tellCargo(to, id);
 }
 
 async function shopDeal(from, msg) {
@@ -3057,10 +3124,26 @@ function tellPlaying(userId, reason) {
 
 // Creatures of players go along to the scene the players are shown.
 // What players' characters are on in these scenes, and the creatures on it with them.
-const ridden = (left, keys) => [...left].flatMap((n) => (states.has(n) ? [...riders.list(states.get(n)).values()] : [])).filter((v) => v.keys.some((k) => k[0] === "p" && keys.includes(k.slice(2))))
-  .flatMap((v) => [v.id, ...v.keys.filter((k) => k[0] === "e").map((k) => k.slice(2))]);
-// users = whose creatures (null: everybody's).
-// also = what they ride, and who is on it with them (ridden).
+// So does what they or their creatures pull, with whoever is on that.
+function ridden(left, keys, users) {
+  const out = new Set();
+  for (const name of left) {
+    if (!states.has(name)) continue;
+    const sc = states.get(name), all = [...riders.list(sc).values()];
+    const goes = (k) => (k[0] === "p" ? keys.includes(k.slice(2)) : out.has(k.slice(2))
+      || (!riders.isHauled(sc, k.slice(2)) && !sc.beings.get(k.slice(2))?.dead && (sc.beings.get(k.slice(2))?.owners || []).some((u) => !users || users.includes(u))));
+    for (let n = -1; n !== out.size;) {
+      n = out.size;
+      for (const v of all) {
+        if (!v.keys.some((k) => k[0] === "p" && goes(k)) && !(v.by && goes(v.by))) continue;
+        for (const id of [v.id, ...v.keys.filter((k) => k[0] === "e").map((k) => k.slice(2))]) out.add(id);
+      }
+    }
+  }
+  return [...out];
+}
+// users = whose creatures (null: everybody's). A vehicle that has to be pulled stays where it was left.
+// also = what they ride or pull, and who is on it with them (ridden).
 async function moveCreatures(left, sc, spots, users, also) {
   const list = await foundry(F.ownedCreatures, { sceneId: syncSceneId, scenes: [...left], also, users });
   for (const c of list) {
@@ -3084,6 +3167,90 @@ function forgetCreatures(scenes, ids) {
   }
 }
 
+// ... and once they are back where they stood, what they pulled is behind them again.
+async function pullsBack(sc, key, p) {
+  const v = p?.hauls && riders.get(sc, p.hauls.id);
+  if (!v || (v.by && v.by !== key)) return; // (somebody else has it by now)
+  const { id, gap, at } = p.hauls;
+  await placeBeing(sc, enemyKey(id), at);
+  riders.hook(sc, id, key, gap, at);
+}
+
+// Somebody takes up a vehicle or lets go of it: { id, by: "me", "e:<token id>", "p:<character>" or "" = nobody,
+// gap (squares from whoever pulls it to its middle), at { x, z, y, rot } (letting go: where they see it) }.
+async function haulSet(from, msg) {
+  const gm = dms.has(from) && !(possessed.has(from) && msg.by === "me"), s = actingSession(from);
+  if (!gm && !s) throw new Error("Join first.");
+  const sc = await stateOf(gm ? sceneOf(msg) : s.scene), id = String(msg.id || ""), b = sc.beings.get(id), v = riders.get(sc, id);
+  if (!b || !v) throw new Error("It isn't here any more.");
+  const me = gm ? "" : actorKey(from, s);
+  const mine = (key) => gm || key === me || (key[0] === "e" && !!sc.beings.get(key.slice(2))?.owners.includes(from));
+  const key = msg.by === "me" ? me : String(msg.by || "");
+  if (!gm && !mayMove(from)) throw new Error("Wait for your turn.");
+  await flushMoves();
+  if (!key) {
+    if (!v.by) return;
+    if (!mine(v.by) && !b.owners.includes(from)) throw new Error("Somebody else pulls it.");
+    const p = msg.at, nums = p && ["x", "z", "y", "rot"].every((k) => Number.isFinite(p[k]));
+    const turn = turnOneOf(from), at = { ...(v.at || behave.where(b)) };
+    if (turn?.rode && !turn.rode.has(id) && turn.hauls?.id !== id) turn.rode.set(id, at);
+    riders.unhook(sc, id, nums ? { x: p.x, z: p.z, y: Math.max(0, p.y), rot: p.rot } : null);
+    return ridesChanged(sc);
+  }
+  if (!mine(key)) throw new Error("That isn't yours to tell.");
+  const at = behave.where(b), who = whereIs(sc, key);
+  if (!who) throw new Error("They can't pull it now.");
+  if (!gm && s) {
+    const here = s.at || s.position;
+    if (flatly(at, here) > 6 || flatly(at, who) > 6) throw new Error("It is too far away.");
+  }
+  riders.checkHook(sc, id, key);
+  // Both hands free, by the game system's rules.
+  const away = v.f ? await foundry(F.freeHands, { ...bodyRefOf(sc, key), free: true }) : null;
+  await stayHere(id);
+  const turn = turnOneOf(from);
+  if (turn?.rode && !turn.rode.has(id)) turn.rode.set(id, { ...at, rot: b.rot || 0 }); // (Reset turn: it goes back there)
+  riders.hook(sc, id, key, Number(msg.gap), { x: at.x, z: at.z, y: at.y || 0, rot: b.rot || 0 });
+  riders.tick(sc);
+  await ridesChanged(sc);
+  if (away?.length) {
+    const text = `${nameOfKey(sc, key)} put away ${away.join(" and ")} to pull ${b.name}.`;
+    send({ to: from, type: "away-notice", text });
+    if (key[0] === "p") await sendSheets(key.slice(2));
+  }
+}
+const flatly = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+const bodyRefOf = (sc, key) => (key[0] === "e" ? { sceneId: syncSceneId, tokenId: key.slice(2) } : { actorId: sessions.get(key.slice(2)).actorId });
+const nameOfKey = (sc, key) => (key[0] === "e" ? sc.beings.get(key.slice(2))?.name : sessions.get(key.slice(2))?.character.name) || "Somebody";
+
+// Something in their hands after all, or an attack: a character lets go of what they pull with both hands.
+async function letsGo(sc, key) {
+  const v = sc && riders.hauls(sc, key);
+  if (!v || !v.f) return;
+  riders.unhook(sc, v.id);
+  await ridesChanged(sc);
+  const text = `${nameOfKey(sc, key)} let go of ${sc.beings.get(v.id)?.name || "it"}.`;
+  if (key[0] === "p") sendTo(key.slice(2), { type: "away-notice", text });
+  else for (const [u, p] of possessed) if (p.tokenId === key.slice(2)) send({ to: u, type: "away-notice", text });
+}
+// Nobody fights with both hands on a cart. ref: who attacks.
+async function dropsIt(scene, ref) {
+  const sc = stateNow(scene), key = ref.userId ? playerKey(ref.userId) : enemyKey(ref.tokenId);
+  if (riders.hauls(sc, key) && await foundry(F.freeHands, bodyRefOf(sc, key))) await letsGo(sc, key);
+}
+// The same for everybody who changed in Foundry (ids of actors and tokens).
+async function handsFull(changed) {
+  for (const sc of states.values()) {
+    for (const v of [...riders.list(sc).values()]) {
+      if (!v.by || !v.f) continue;
+      const id = v.by.slice(2), s = v.by[0] === "p" ? sessions.get(id) : null;
+      if (v.by[0] === "p" ? !s || !changed.has(s.actorId) : !changed.has(id)) continue;
+      const held = await foundry(F.freeHands, bodyRefOf(sc, v.by)).catch(() => null);
+      if (held?.length) await letsGo(sc, v.by);
+    }
+  }
+}
+
 // Somebody (their key) is put at a place at once, and everybody sees it.
 async function placeBeing(sc, key, at) {
   const id = key.slice(2), to = { x: Number(at.x), z: Number(at.z), y: Number(at.y) || 0 };
@@ -3100,10 +3267,12 @@ async function placeBeing(sc, key, at) {
 }
 // Reset turn: what they got on this turn goes back where it stood, and they sit again where they sat (p = their turn).
 async function ridesBack(sc, key, p) {
+  const pulls = riders.hauls(sc, key);
+  if (pulls && pulls.id !== p.hauls?.id) riders.unhook(sc, pulls.id);
   const now = riders.vehicleOf(sc, key);
   if (now && now.id !== p.rides?.id) riders.getOff(sc, key);
   for (const [id, at] of p.rode) {
-    if (id === p.rides?.id || riders.driverOf(sc, id) || !sc.beings.has(id)) continue; // (somebody else drives it by now)
+    if (id === p.rides?.id || id === p.hauls?.id || riders.driverOf(sc, id) || riders.get(sc, id)?.by || !sc.beings.has(id)) continue; // (somebody else has it by now)
     sc.beings.get(id).rot = at.rot;
     await placeBeing(sc, "e:" + id, at);
   }
@@ -3117,10 +3286,17 @@ function fallsOff(key, scene) {
   if (sc && riders.carried(sc, key)) riders.getOff(sc, key);
 }
 
+// What they pull right now, for Reset turn.
+function pulledBy(sc, key) {
+  const v = riders.hauls(sc, key);
+  return v && { id: v.id, gap: v.gap, at: { ...(v.at || behave.where(sc.beings.get(v.id))) } };
+}
+
 // A creature was put somewhere else: whoever plays it goes with it.
 function creatureJumped(sc, id, at) {
   soon.delete(id);
   fallsOff(enemyKey(id), sc.name);
+  riders.unhook(sc, id, false);
   behave.put(sc, id, at);
   const driver = riders.driverOf(sc, id);
   if (driver) placeBeing(sc, driver, at).catch((e) => console.warn("Could not move a driver: " + e.message));
@@ -3335,6 +3511,7 @@ function sheetSession(from) {
 async function enterNew(from, wantReplace, make) {
   if (making.has(from)) {
     const r = await enterWorld(from, () => lockedChar(() => make(true)));
+    r.note = [r.note, await bringCompanions(from, r.id)].filter(Boolean).join(" ");
     console.log(`Player made their first character: ${r.name}`);
     send({ to: from, type: "char-result", text: `You now play ${r.name}.${r.note ? " " + r.note : ""}` });
     return;
@@ -3350,9 +3527,39 @@ async function enterNew(from, wantReplace, make) {
     await playCharacter(from, { actorId: r.id });
     if (replace && sessions.get(old.ownerId)?.extra) await leaveScene(old.ownerId, "That character left.");
   }
+  r.note = [r.note, await bringCompanions(from, r.id)].filter(Boolean).join(" ");
   await refreshParties();
   console.log(`Player made a new character: ${r.name}`);
   send({ to: from, type: "char-result", text: `You now play ${r.name}.${r.note ? " " + r.note : ""}` });
+}
+
+// The animals and vehicles a new character starts with (companions.js) come into the scene beside it, as
+// its player's own. Returns what to tell them.
+async function bringCompanions(from, actorId) {
+  try {
+    const s = [...sessions.values()].find((o) => o.actorId === actorId);
+    if (!s) return "";
+    const rules = characterRules(), all = { ...rules.default, ...rules[gameSystem.id] }, c = all.companions;
+    const { items, types } = await foundry(Companions.startingItems, { actorId });
+    const turned = items.filter((i) => c?.items?.includes(i.type)).map((i) => ({ id: i.id, type: Companions.entryFor(c, i.name)?.type }))
+      .filter((i) => types.includes(i.type));
+    const made = await contentLocked(() => foundry(Companions.take, { actorId, userId: from, items: turned, inside: c?.inside || "" }));
+    // (what the generator makes besides may be no creature at all)
+    const list = made.map((m) => ({ ...m, is: Companions.entryFor(c, m.kind) })).filter((m) => m.is || !(all.notCreatures || []).includes(m.type));
+    if (!list.length) return "";
+    const at = s.at || s.position;
+    await placeEnemies(list.map((m, i) => ({
+      type: "actor:" + m.id, name: m.name, known: true, attitude: "friendly", ...besideOf(at, i), rot: s.rot || 0, scene: s.scene,
+      // Without a model of the game's own: its picture in Foundry.
+      ...bodyLook(cleanLook(m.is?.look || { flat: 1 })), h: undefined, model: "",
+      ...(m.is?.vehicle ? { ride: Riders.clean(m.is.vehicle) } : {}),
+    })));
+    await refreshParties();
+    return `With you: ${list.map((m) => m.name).join(", ")}.`;
+  } catch (e) {
+    console.warn("Could not bring what a new character starts with: " + e.message);
+    return "Its animals or vehicles could not be brought in: " + e.message;
+  }
 }
 
 // Characters players rolled and haven't taken yet. They are in Foundry (the system's
@@ -4255,6 +4462,7 @@ async function handle(from, msg) {
           return p.start;
         });
         jumped(uid, start, !!riders.vehicleOf(stateNow(s.scene), playerKey(uid)));
+        await pullsBack(stateNow(s.scene), playerKey(uid), turnIn(s.scene)?.player).catch((e) => console.warn("Could not hook it up again: " + e.message));
         zoneUpdate(stateNow(s.scene), playerKey(uid), start.x, start.z, null);
         send({ to: "all", type: "teleport", scene: s.scene, userId: uid, x: start.x, z: start.z, y: start.y || 0 });
         send({ to: from, type: "turn-reset", x: start.x, z: start.z, y: start.y || 0 });
@@ -4388,6 +4596,8 @@ async function handle(from, msg) {
           const turn = turnOneOf(from);
           if (turn?.rode && !turn.rode.has(id)) turn.rode.set(id, { ...at, rot: b.rot || 0 }); // (Reset turn: it goes back there)
           if (free) await stayHere(id);
+          const pulls = riders.hauls(sc, key);
+          if (pulls) riders.unhook(sc, pulls.id); // (its reins, or its own seat, take the hands)
           riders.getOn(sc, id, key);
         } else {
           const v = riders.getOff(sc, key);
@@ -4401,18 +4611,24 @@ async function handle(from, msg) {
         break;
       }
       case "ride-set": {
-        // The GM gives creatures seats (change: { n, s, h }), or takes everybody off (empty).
-        requireDm(from);
-        const sc = await stateOf(sceneOf(msg));
+        // What kind of vehicle or mount creatures are (change: riders.js clean), or everybody gets off (empty).
+        // The GM for any, players for their own.
+        const sc = await stateOf(dms.has(from) ? sceneOf(msg) : actingSession(from)?.scene || shownName());
         await shownEnemies(sc.name);
-        for (const id of (Array.isArray(msg.ids) ? msg.ids : []).map(String).filter((o) => sc.beings.has(o))) {
+        const ids = (Array.isArray(msg.ids) ? msg.ids : []).map(String).filter((o) => sc.beings.has(o));
+        if (!ids.every((id) => dms.has(from) || sc.beings.get(id).owners.includes(from))) requireDm(from);
+        for (const id of ids) {
           if (msg.empty) for (const k of [...(riders.get(sc, id)?.keys || [])]) riders.getOff(sc, k);
           else {
             const v = riders.get(sc, id);
-            await foundry(F.setRide, { sceneId: syncSceneId, list: [{ id, ride: Riders.clean(msg.change, v && { n: v.n, s: v.s, h: v.h }) }] });
+            await foundry(F.setRide, { sceneId: syncSceneId, list: [{ id, ride: Riders.clean(msg.change, v && { m: v.m, r: v.r, n: v.n, s: v.s, h: v.h, f: v.f }) }] });
           }
         }
         await ridesChanged(sc);
+        break;
+      }
+      case "haul-set": {
+        await haulSet(from, msg);
         break;
       }
       case "party-order": {
@@ -4561,6 +4777,20 @@ async function handle(from, msg) {
         await broadcastPositions();
         await tellGmShop(from, id);
         for (const [to, at] of [...shoppers]) if (at === id) await tellShop(to, id);
+        break;
+      }
+      case "cargo-look": {
+        // What the vehicle or animal beside them carries.
+        await tellCargo(from, String(msg.id || ""));
+        break;
+      }
+      case "cargo-move": {
+        // { id, way: "in" or "out", item or money, n }
+        await cargoMove(from, msg);
+        break;
+      }
+      case "cargo-close": {
+        carriers.delete(from);
         break;
       }
       case "shop-look": {
@@ -4722,6 +4952,7 @@ async function handle(from, msg) {
         // It stays there, and the area it wanders in goes along.
         if (b && !msg.turn) {
           fallsOff(enemyKey(id), home.name);
+          riders.unhook(home, id, false);
           const driver = riders.driverOf(home, id);
           if (driver) await placeBeing(home, driver, { x, z, y: y ?? b.at.y });
         }
@@ -5283,7 +5514,12 @@ async function handle(from, msg) {
           if (driver[0] !== "p") continue;
           Object.assign(o, { speed: riders.get(sc, String(o.id)).s, ...(hasOwnTurn(sc.name, String(o.id)) ? { lead: driver.slice(2) } : { userId: driver.slice(2) }) });
         }
-        const orders = all.filter((o) => !o.userId);
+        const orders = all.filter((o) => {
+          if (o.userId) return false;
+          if (!riders.isHauled(sc, String(o.id))) return true;
+          notes.push(`${sc.beings.get(String(o.id))?.name || "It"} has to be pulled.`);
+          return false;
+        });
         for (const o of all) if (o.userId) leadPlayer(sc, String(o.userId), o, notes);
         if (orders.length) {
           const positions = await foundry(F.getPositions, {
@@ -5874,6 +6110,7 @@ function doorsOn(sc, from, path) {
 const doorTimers = new Map(); // enemy id -> timers of the doors on its way
 function walkEnemy(sc, id, from, path, speed) {
   (doorTimers.get(id) || []).forEach(clearTimeout); // it goes another way now
+  speed = riders.slowed(sc, enemyKey(id), speed);
   behave.walks(sc, id, from, path, speed);
   send({ to: "all", type: "enemy-path", scene: sc.name, id, points: path, speed });
   doorTimers.set(id, doorsOn(sc, from, path).filter((o) => !o.d.lock).map((o) => setTimeout(() => {
@@ -5933,7 +6170,7 @@ function leadPlayer(sc, key, order, notes) {
     if (!path.length) return;
   }
   jumped(key, { x: from[0], z: from[1], y: from[2] });
-  const speed = order.speed || ENEMY_WALK_SPEED;
+  const speed = riders.slowed(sc, playerKey(key), order.speed || ENEMY_WALK_SPEED);
   const points = walkSamples(from, path, speed), who = whoOf(key, s), me = { follow: !!order.follow }, began = Date.now();
   led.set(key, me);
   let done = 0, written = began;
@@ -6311,6 +6548,7 @@ async function startAttack({ scene, by, attacker, target, itemId, light, face, t
   try {
     const vision = async (ref) => (ref.userId ? sessions.get(ref.userId)?.vision
       : foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: ref.tokenId }).catch(() => null));
+    await dropsIt(scene, attacker);
     flow = await flows.begin({
       kind: "attack", args: { itemId, sight: sightOf(light), place: { weather: weatherInfo(stateNow(scene)),
         attacker: { inside: yesNo(light?.in?.[0]) }, target: { inside: yesNo(light?.in?.[1]) } } }, refs: { attacker, target }, scene, by, face,
@@ -6370,6 +6608,7 @@ async function startArea({ scene, by, kind, attacker, itemId, msg, turnPlayer = 
     }
     const visionOf = async (ref) => (ref.userId ? sessions.get(ref.userId)?.vision
       : foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: ref.tokenId }).catch(() => null));
+    if (kind === "attack") await dropsIt(scene, attacker);
     const mine = await visionOf(attacker);
     const infos = [];
     for (const [i, t] of targets.entries()) infos.push(lightInfo(lights[i], mine, await visionOf(t), stateNow(scene).lighting));
@@ -6764,6 +7003,7 @@ async function refreshSheets() {
     send({ to: "all", type: "look", ...lookOf(key, s) });
   }
   for (const [key, s] of sessions) if (changed.has(s.actorId)) await sendSheets(key);
+  await handsFull(changed);
   await refreshBodies(changed);
   await trades.changed(changed);
   for (const [from, p] of possessed) {
@@ -6800,7 +7040,7 @@ async function turnOfToken(turn, tokenId) {
     for (const e of await shownEnemies(turn.scene)) enemyHp[e.id] = e.hp;
     return { dead, current: { kind: "player", userId, name: s.character.name }, enemy: null,
       player: { userId, tokenId, start, snap, enemyHp, used: [], given: [], counts: [], moved: 0, base: 0, lootTaken: [], bodyTaken: [], traded: [],
-        rides: riders.seatOf(stateNow(turn.scene), playerKey(userId)), rode: new Map() } }; // what they sit on; what they got on this turn -> where it stood
+        rides: riders.seatOf(stateNow(turn.scene), playerKey(userId)), hauls: pulledBy(stateNow(turn.scene), playerKey(userId)), rode: new Map() } }; // what they sit on; what they pull; what they got on or took up this turn -> where it stood
   }
   const e = (await shownEnemies(turn.scene)).find((en) => en.id === tokenId);
   if (!e) return null; // removed, or a player who left
@@ -6881,7 +7121,7 @@ async function howIs(turn, p) {
   await flushMoves();
   for (const e of await shownEnemies(turn.scene)) [hp[e.id], most[e.id]] = [e.hp, e.maxHp];
   for (const id of p.rode.keys()) if (sc.beings.has(id)) rode[id] = { ...behave.where(sc.beings.get(id)), rot: sc.beings.get(id).rot || 0 };
-  return { actor: await foundry(F.actorSnapshot, { actorId: s.actorId }), hp, most, rode, seat: riders.seatOf(sc, playerKey(p.userId)), at: { ...(s.at || s.position) } };
+  return { actor: await foundry(F.actorSnapshot, { actorId: s.actorId }), hp, most, rode, seat: riders.seatOf(sc, playerKey(p.userId)), pulls: pulledBy(sc, playerKey(p.userId)), at: { ...(s.at || s.position) } };
 }
 
 // What others did between a and b (howIs) stays when this player's turn is reset later.
@@ -6946,6 +7186,7 @@ async function goBack(turn) {
     keepOthers(p, f.was, now);
     if (far(now.at, f.was.at)) p.start = { ...now.at }; // somebody moved them: that is where they begin now
     if (now.seat?.id !== f.was.seat?.id) p.rides = now.seat;
+    if (now.pulls?.id !== f.was.pulls?.id) p.hauls = now.pulls;
     for (const [id, at] of Object.entries(now.rode)) if (f.was.rode[id] && far(at, f.was.rode[id])) p.rode.set(id, at);
   }
   console.log(`${turn.current.name}'s turn goes on.`);
@@ -7970,6 +8211,7 @@ let lastGone = [];
 
 const behave = Behave({
   isLive,
+  idle: (sc, b) => riders.isHauled(sc, b.id), // a vehicle that has to be pulled
   inFight: (name) => !!turnIn(name),
   playedAt: (b) => {
     const ride = ridePlace(b.id);
@@ -8025,6 +8267,7 @@ const riders = Riders({
     }
   },
   save: (id, keys) => foundry(F.setRide, { sceneId: syncSceneId, list: [{ id, riders: keys }] }).catch((e) => console.warn("Could not store who rides: " + e.message)),
+  hook: (id, hauler) => foundry(F.setRide, { sceneId: syncSceneId, list: [{ id, hauler }] }).catch((e) => console.warn("Could not store who pulls it: " + e.message)),
   changed: (sc) => ridesChanged(sc).catch(() => {}),
   zone(sc, key, x, z) {
     const id = key.slice(2);
@@ -8037,7 +8280,7 @@ function ridePlace(id) {
   for (const sc of states.values()) {
     if (!sc.beings.has(id)) continue;
     const v = riders.vehicleOf(sc, enemyKey(id));
-    return v && v.driver !== enemyKey(id) ? v.at : riders.driverOf(sc, id) ? riders.get(sc, id).at : null;
+    return v && v.driver !== enemyKey(id) ? v.at : riders.driverOf(sc, id) || riders.get(sc, id)?.by ? riders.get(sc, id).at : null;
   }
   return null;
 }
@@ -8345,7 +8588,8 @@ async function sendPeople(from, fileName, who) {
     }
     const spots = resumed ? resumed.spots : new Map();
     const stay = who ? new Set([...sessions.values()].filter((s) => !going.some(([, g]) => g === s)).map((s) => s.scene)) : new Set();
-    const mounts = ridden(left, going.map(([key]) => key));
+    const users = who ? going.filter(([, s]) => !s.extra).map(([key]) => key) : null; // whose creatures go too
+    const mounts = ridden(left, going.map(([key]) => key), users);
     for (const [userId, s] of going) {
       led.delete(userId); // the GM's walk ends here
       stateNow(s.scene).zones.delete(playerKey(userId));
@@ -8388,7 +8632,6 @@ async function sendPeople(from, fileName, who) {
     if (!resumed && !lived) runStarts(sc);
     if (moves) {
       await sendAllToSpawn(sc, spots, going.map(([, s]) => s));
-      const users = who ? going.filter(([, s]) => !s.extra).map(([key]) => key) : null;
       const moved = left.size ? await moveCreatures(left, sc, spots, users, mounts) : [];
       for (const [u, p] of [...possessed]) {
         if (!p.enemy) continue;
@@ -8493,6 +8736,7 @@ function onUserConnection(userId, connected) {
   possessed.delete(userId);
   looking.delete(userId);
   shoppers.delete(userId);
+  carriers.delete(userId);
   const before = new Map([...sessions.keys()].map((key) => [key, isAway(key)]));
   if (joining.has(userId)) leftEarly.add(userId);
   flows.forget(userId);

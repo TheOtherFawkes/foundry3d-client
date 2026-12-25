@@ -120,6 +120,7 @@ export async function findAllowedClasses() { return globalThis.classes; }
 export async function scvmifyActor(actor, cls) {
   await actor.update({ name: "Rolled " + cls.name, "system.hp": { value: 5, max: 5 } });
   actor.addItem({ type: "weapon", name: "Sword", system: { equipped: true, damageDie: "d6", weaponType: "melee" } });
+  for (const c of globalThis.companions || []) await Actor.create(c); // (and what comes along with them)
 }`);
 globalThis.classes = ["Fanged Deserter", "Gutterborn Scum"].map((name, i) => ({ uuid: "class" + i, name }));
 globalThis.fromUuid = async (id) => globalThis.classes.find((c) => c.uuid === id);

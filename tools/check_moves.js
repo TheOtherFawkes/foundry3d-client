@@ -52,7 +52,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     sessions, possessed: new Map(), pendingMoves: new Map(), teleportedAt: new Map(), dms: new Map([["gm", {}]]), F, syncSceneId: "s", fights: new Map([["hall", turn]]),
     foundry: async (f, a) => { if (f === F.moveToken) written.push(a); return { players: [], enemies: [] }; },
     send: (m) => sent.push({ t: Date.now(), msg: m }), requireDm: () => {}, sceneOf: (m) => m.scene, stateNow: () => sc, stateOf: async () => sc,
-    states: new Map([["hall", sc]]), Ground: require("../rules-bot/ground.js"), Systems: { METRES: 1.5 }, gameSystem: { can: [] }, easy: new Set(), riders: { carried: () => false, drives: () => null, driverOf: () => "" }, watchers: () => [], lookAround() {}, // (nobody rides here, nobody is told who is near)
+    states: new Map([["hall", sc]]), Ground: require("../rules-bot/ground.js"), Systems: { METRES: 1.5 }, gameSystem: { can: [] }, easy: new Set(), riders: { carried: () => false, drives: () => null, driverOf: () => "", slowed: (_sc, _k, v) => v, hauls: () => null, unhook() {} }, watchers: () => [], lookAround() {}, // (nobody rides here, nobody is told who is near)
     isLive: () => true, broadcastPositions: async () => {}, broadcastTurn: () => {}, moveGrace: null,
     fireTrigger: async (_s, t, key) => fired.push(key + " " + t.id), setDoor: (_s, key) => { doors.push(key); sc.doorOpen.add(key); }, console,
   };
