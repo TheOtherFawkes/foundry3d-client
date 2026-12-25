@@ -45,7 +45,7 @@ func _same_as_before() -> void:
 		ok("the generator of " + BEFORE + " can be read from git", false, out)
 		return
 	var other := []
-	for preset in Gen.PRESETS.keys().filter(func(k): return Gen.PRESETS[k].get("kind", "") != "land"):
+	for preset in Gen.PRESETS.keys().filter(func(k): return Gen.PRESETS[k].get("kind", "") != "land" and not Gen.PRESETS[k].has("caves")):
 		for i in 6:
 			var o: Dictionary = Gen.PRESETS[preset].duplicate()
 			if o.has("houses"):  # (village houses came later: the simple ones are compared)

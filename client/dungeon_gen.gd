@@ -68,6 +68,8 @@ const CAN_BE_NONE := ["face", "base", "steep", "shore", "woods"]  # "" = the kit
 # What houses look like: "simple" = one storey with a flat roof, "village" = house_gen.gd. Settings
 # that don't say are older ones: they go on making what they made.
 const HOUSES := ["simple", "village"]
+# What caves are made of: "built" = rooms with bumpy walls and level floors, "carved" = dug out of rock (carved_gen.gd).
+const CAVES := ["built", "carved"]
 # How several textures of one of them lie on the ground: [way, metres across a patch]. "even" = small
 # patches all over, "clumped" = large ones; "rooms" (floors only) = one texture for each room.
 const MIXES := {"floor": ["rooms", 3.0], "ground": ["clumped", 12.0], "path": ["clumped", 12.0],
@@ -91,6 +93,9 @@ const PRESETS := {
 	"Cavern (no tunnels)": {"kind": "cave", "rooms": 12, "size": 9.0, "vary": 0.7, "height": 4.0, "hall_len": 0.0, "hall_w": 2.5, "levels": 1,
 		"clutter": 0.4, "round": 1.0, "rough": 0.7, "doors": 0.0, "roofs": true,
 		"floor": "mud", "wall": "rock", "theme": "cave"},
+	"Carved cave": {"kind": "cave", "caves": "carved", "rooms": 12, "size": 9.0, "vary": 0.6, "height": 4.5, "hall_len": 5.0, "hall_w": 3.0, "levels": 1,
+		"clutter": 0.4, "round": 1.0, "rough": 0.8, "doors": 0.0, "roofs": true,
+		"floor": "dirt", "wall": "rock", "theme": "cave"},
 	"Town": {"kind": "town", "rooms": 12, "size": 6.0, "vary": 0.4, "height": 2.1, "hall_len": 2.0, "hall_w": 2.0, "levels": 1,
 		"clutter": 0.6, "round": 0.0, "rough": 0.0, "doors": 0.9, "roofs": true, "hills": 3.0, "hill_size": 45.0, "soft": 0.25,
 		"floor": "planks", "wall": "plaster", "theme": "village", "style": "theme", "ground": "grass", "path": "cobble", "houses": "village"},
@@ -142,7 +147,8 @@ static func clean(o: Dictionary) -> Dictionary:
 		v = maxf(snappedf(float(v) if v is float or v is int else float(d[0]), 0.001), d[1])
 		out[k] = int(v) if d[0] is int else (minf(v, 1.0) if d[2] == 1.0 else v)
 	out["houses"] = str(o.get("houses", "")) if str(o.get("houses", "")) in HOUSES else "simple"
-	out["roofs"] = bool(o.get("roofs", true))
+	out["caves"] = str(o.get("caves", "")) if str(o.get("caves", "")) in CAVES else "built"
+	out["roofs"] = bool(o.get("roofs", true)) or (out["caves"] == "carved" and str(o.get("kind", "")) == "cave")
 	for k in GROUPS:
 		out[k] = group(k, o.get(k))
 	for k in MIXES:
@@ -1028,6 +1034,8 @@ static func _gen_cave(o: Dictionary) -> Dictionary:
 			start_r = chambers[0]["r"]
 			start_pts = chambers[0]["pts"]
 			well = Rect2(a.x - 0.3, a.y - 1.25, (b.x - 0.8) - (a.x - 0.3), 2.5)
+	if o["caves"] == "carved":
+		load("res://carved_gen.gd").carve(scene, float(o["rough"]), int(o["seed"]), _texture(scene, o, "wall", 0), _texture(scene, o, "floor", 0))
 	return {"scene": scene, "rooms": made, "wanted": int(o["rooms"])}
 
 

@@ -2,7 +2,7 @@ extends "res://tests/ground_check.gd"
 # Checks that generated maps can be walked: from the spawn point to both sides of every
 # door, to every room and up and down all stairs, for creatures (pathfind.gd) and for a
 # player's body along the same way:
-#   godot --headless --path client res://tests/ways_check.tscn -- [--seeds=N] [--kind=rooms|town|cave|building|land] [--bare] [--layout=N]
+#   godot --headless --path client res://tests/ways_check.tscn -- [--seeds=N] [--kind=rooms|town|cave|carved|building|land] [--bare] [--layout=N]
 
 const Gen := preload("res://dungeon_gen.gd")
 const Pathfind := preload("res://pathfind.gd")
@@ -40,11 +40,13 @@ func _ready() -> void:
 	for preset in Gen.PRESETS:
 		var base: Dictionary = Gen.PRESETS[preset]
 		var kind: String = base.get("kind", "rooms")
-		if only != "" and kind != only:
+		if only != "" and kind != ("cave" if only == "carved" else only):
 			continue
 		var wrong: Array = []
 		for i in seeds:
 			if one > 0 and i + 1 != one:
+				continue
+			if (base.get("caves", "") == "carved") != (only == "carved" or only == "") and only != "":
 				continue
 			var o := base.duplicate()
 			o["seed"] = i + 1
@@ -100,7 +102,10 @@ func _map_wrong(o: Dictionary) -> Array:
 		var at: Vector2 = v.doors[i]
 		for side in _sides(v, at, float(d.get("y", 0.0))):
 			aims.append(["door %s level %s" % [at, d.get("y", 0.0)], side])
-	for r in data["rooms"]:
+	var rooms: Array = data["rooms"]
+	if data.has("rock"):  # (the same layout as built rooms says where the chambers are)
+		rooms = Gen.generate(o.merged({"caves": "built"}, true))["scene"]["rooms"]
+	for r in rooms:
 		if r["cut"] == 0:
 			var mid := _inner(PackedVector2Array(r["p"].map(func(q): return Vector2(q[0], q[1]))))
 			aims.append(["room %s level %s" % [mid, r["y"]], Vector3(mid.x, r["y"], mid.y)])
