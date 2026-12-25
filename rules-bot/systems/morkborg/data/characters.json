@@ -13,5 +13,78 @@
     "module": "systems/morkborg/module/scvm/scvmfactory.js",
     "choices": "findAllowedClasses",
     "apply": "scvmifyActor"
+  },
+  "companions": {
+    "vehicleType": "container",
+    "items": [
+      "container"
+    ],
+    "inside": "system.items",
+    "list": [
+      {
+        "names": [
+          "donkey",
+          "mule"
+        ],
+        "type": "container",
+        "vehicle": {
+          "m": "self",
+          "r": 1,
+          "n": 1
+        },
+        "look": {
+          "obj": "asset:bundled/characters/ultimate-animated-animals-july-2021/Donkey.gltf"
+        }
+      },
+      {
+        "names": [
+          "horse",
+          "pony"
+        ],
+        "type": "container",
+        "vehicle": {
+          "m": "self",
+          "r": 1,
+          "n": 1
+        },
+        "look": {
+          "obj": "asset:bundled/characters/ultimate-animated-animals-july-2021/Horse.gltf"
+        }
+      },
+      {
+        "names": [
+          "wagon",
+          "cart",
+          "wheelbarrow",
+          "sled"
+        ],
+        "type": "container",
+        "vehicle": {
+          "m": "haul",
+          "r": 1,
+          "n": 1
+        },
+        "look": {
+          "obj": "asset:bundled/clutter/medieval-village-megakit/Prop_Wagon.gltf"
+        }
+      },
+      {
+        "names": [
+          "dog"
+        ],
+        "look": {
+          "obj": "asset:bundled/characters/ultimate-animated-animals-july-2021/Husky.gltf"
+        }
+      },
+      {
+        "names": [
+          "hound",
+          "wolf"
+        ],
+        "look": {
+          "obj": "asset:bundled/characters/ultimate-animated-animals-july-2021/Wolf.gltf"
+        }
+      }
+    ]
   }
 }

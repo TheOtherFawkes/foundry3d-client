@@ -86,6 +86,7 @@ var macro_editor               # M: the player's macros (macro_editor.gd)
 var sheet_import               # "Import sheet..." on the sheet (sheet_import.gd)
 var splash                     # the picture behind the log-in screens (splash.gd)
 var loot_window                # what a body carries (loot_window.gd)
+var cargo_window               # what a vehicle or an animal carries (cargo_window.gd)
 var shop_window                # somebody who sells what they carry (shop_window.gd)
 var trade_window               # two characters trade (trade_window.gd)
 var bodies := {}               # scene -> {id: entry}: the dead there, told apart from "positions"
@@ -162,6 +163,7 @@ var possess_owner := ""        # that character's key in `others`, "" for an ene
 var graves                     # the gravestones of dead characters (graves.gd)
 var graves_in: Array = []      # ... as far as the message has come
 var riding                     # vehicles and who is on them (riding.gd)
+var followers                  # telling one's followers where to go and whom to attack (follower_orders.gd)
 var party                      # the player's own characters as portraits (party_bar.gd)
 var gm_scene_copy = null       # Play as: the GM's working copy of the scene, restored on return
 var gm_scene_level := 0.0      # and the level the GM was building on
@@ -202,7 +204,7 @@ const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatur
 const LOAD_HOLD := ["handout-shown", "loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch", "route-get", "place-get", "weather", "travel"]
 # These happen in one scene: left out while this screen shows another one (_other_scene).
 # Sent for the character we are in: they don't count for the next one after a switch.
-const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "my-act", "trade-ask", "trade-offer", "trade-agree", "shop-look", "shop-deal", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
+const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "my-act", "trade-ask", "trade-offer", "trade-agree", "shop-look", "shop-deal", "haul-set", "ride-set", "seat-set", "cargo-look", "cargo-move", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
 	"macro-list", "macro-save", "macro-check", "macro-run", "macro-aimed", "button-get", "button-save", "stats-get", "stats-set", "turn-end", "turn-reset", "turn-speed", "import-apply", "import-undo"]
 const BODY_REACH := 1.6            # how near to a body to search it
 const SHOP_REACH := 2.0            # and to somebody who sells
@@ -348,6 +350,7 @@ func _ready() -> void:
 	roll_log.is_gm = func(): return is_dm
 	add_child(roll_log)
 	dm = DmMode.new()
+	dm.main = self
 	dm.roll_log = roll_log
 	handouts.send = _send
 	handouts.is_gm = func(): return is_dm and not _playing()
@@ -374,6 +377,7 @@ func _ready() -> void:
 	panels.help_mode = _help_mode
 	sheet = Sheet.new()
 	sheet.run_action = _run_action
+	sheet.main = self
 	sheet.panels = panels
 	add_child(sheet)
 	sheet.edit.send = func(m: Dictionary):
@@ -420,6 +424,10 @@ func _ready() -> void:
 	trade_window.send = _send
 	add_child(trade_window)
 	dm.trade_window = trade_window
+	cargo_window = preload("res://cargo_window.gd").new()
+	cargo_window.main = self
+	cargo_window.send = _send
+	add_child(cargo_window)
 	shop_window = ShopWindow.new()
 	shop_window.send = _send
 	add_child(shop_window)
@@ -471,6 +479,7 @@ func _ready() -> void:
 		if is_dm:
 			dm._gm_status(text))
 	look_editor.changed.connect(func(l: Dictionary): preview_pending = l)
+	look_editor.seat_changed.connect(func(at: Array): riding.trial = at)
 	look_editor.saved.connect(func(l: Dictionary):
 		if not npc_edit.is_empty():
 			_save_npc_look(l)
@@ -479,6 +488,7 @@ func _ready() -> void:
 			_save_entry_look(l)
 			return
 		look_saving = true
+		riding.keep_seat()
 		Avatar.ObjectFigure.remember(look_editor.without_kind(l))
 		if possessing:
 			look_saving = false
@@ -672,9 +682,9 @@ func _update_camera() -> void:
 	if my_shadow != null and my_shadow.model != null:
 		# The shadow stands on the ground; the body we see hangs from the camera.
 		my_shadow.position = stands
-		my_shadow.rotation.y = token.rotation.y
+		my_shadow.rotation.y = token.rotation.y + riding.my_turn
 		eye = stands + Vector3(0, my_shadow.eye_height() + cam_up + cam_lag, 0)
-		my_body.rotation.y = token.rotation.y
+		my_body.rotation.y = token.rotation.y + riding.my_turn
 		# Its feet on the bumps the camera glides over (its neck never up into the picture).
 		my_body.hang(eye + Vector3(0, clampf(my_shadow.ground.position.y * my_shadow.scale.y - cam_up, -0.3, 0.04), 0))
 	camera.position = eye
@@ -801,6 +811,9 @@ func _build_ui() -> void:
 	riding = preload("res://riding.gd").new()
 	riding.main = self
 	add_child(riding)
+	followers = preload("res://follower_orders.gd").new()
+	followers.main = self
+	add_child(followers)
 	party = preload("res://party_bar.gd").new()
 	party.pick = _go_into
 	party.order = func(what: String, e: Dictionary, to: String): _order(what, e, to)
@@ -1293,6 +1306,7 @@ func _leave_game(message: String) -> void:
 	bodies.clear()
 	loot_window.forget()
 	shop_window.forget()
+	cargo_window.forget()
 	trade_window.forget()
 	for id in enemies.keys():
 		enemies[id]["node"].queue_free()
@@ -1325,6 +1339,7 @@ func _setup_player(c: Dictionary, pos: Dictionary, hotbar: String, light) -> voi
 		char_creator.close()
 	loot_window.close()
 	shop_window.close()
+	cargo_window.close()
 	trade_window.close()
 	death.reset()  # the rules bot says it again if this one is down
 	here_ms = Time.get_ticks_msec()
@@ -1442,10 +1457,11 @@ func _go_into(e: Dictionary) -> void:
 
 # What we tell our characters nobody is in: "follow", "stay", "go" (to where we look) or
 # "give" (to a player: to). One of them, or (e empty) all.
-func _order(what: String, e: Dictionary, to := "") -> void:
+# picked, at: a right click with these followers picked (follower_orders.gd).
+func _order(what: String, e: Dictionary, to := "", picked := [], at = null) -> void:
 	if is_dm or load_state != "" or making:
 		return
-	var who: Array = [e] if not e.is_empty() else party.entries.filter(func(x): return bool(x.get("here", false)) and not bool(x.get("current", false)) \
+	var who: Array = picked if not picked.is_empty() else [e] if not e.is_empty() else party.entries.filter(func(x): return bool(x.get("here", false)) and not bool(x.get("current", false)) \
 			and not bool(x.get("dead", false)) and str(x.get("by", "")) == "")
 	if who.is_empty():
 		roll_label.text = "You have no followers here."
@@ -1453,7 +1469,7 @@ func _order(what: String, e: Dictionary, to := "") -> void:
 	var list: Array = who.map(func(x): return {"tokenId": str(x["tokenId"])} if str(x.get("tokenId", "")) != "" else {"actorId": str(x.get("actorId", ""))})
 	if what == "go":
 		# (through whoever stands in the way: often the follower itself)
-		var aim: Vector2 = pointer._aim() if e.is_empty() else get_viewport().get_visible_rect().size / 2.0
+		var aim: Vector2 = at if at != null else pointer._aim() if e.is_empty() else get_viewport().get_visible_rect().size / 2.0
 		var hit: Dictionary = view.surface_hit(camera.project_ray_origin(aim), camera.project_ray_normal(aim))
 		var spot = hit.get("position")
 		var pf := Pathfind.new(view)
@@ -1757,7 +1773,7 @@ func _on_module_message(msg: Dictionary) -> void:
 					_send_path(true)
 				death.set_down(msg.get("down"), fresh)
 				_update_camera()
-		"npc-created", "enemy-placed", "char-owners", "behaviours", "cleanup", "status-list":
+		"npc-created", "enemy-placed", "object-rode", "char-owners", "behaviours", "cleanup", "status-list":
 			if is_dm:
 				dm.on_message(msg)
 		"away-notice":
@@ -1784,6 +1800,11 @@ func _on_module_message(msg: Dictionary) -> void:
 				if msg["type"] == "shop-closed" and str(msg.get("text", "")) != "":
 					roll_label.text = str(msg.get("text", ""))
 				shop_window.on_message(msg)
+		"cargo", "cargo-closed":
+			if joined and _playing():
+				if str(msg.get("text", "")) != "":
+					roll_label.text = str(msg["text"])
+				cargo_window.on_message(msg)
 		"trade", "trade-asked", "trade-closed":
 			# (a GM also answers for characters nobody plays)
 			if joined:
@@ -1960,6 +1981,9 @@ func _on_module_message(msg: Dictionary) -> void:
 		"import-preview", "import-done":
 			if joined and not is_dm:
 				sheet_import.on_message(msg)
+		"party-ranges":
+			for r in msg.get("list", []):
+				followers.ranges[str(r.get("id", ""))] = r.get("range")
 		"enemy-path":
 			# An enemy was sent somewhere: it walks this way (its final place comes
 			# with the next "positions"). Points are [x, z, height].
@@ -2207,6 +2231,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				loot_window.on_error(text)
 				trade_window.on_error(text)
 				shop_window.on_error(text)
+				cargo_window.on_error(text)
 				if not is_dm:
 					char_creator.on_error(text)
 				if look_saving:
@@ -2487,9 +2512,9 @@ func dress_like_me(b: Avatar) -> bool:
 
 
 # A one-off animation (attack, hit) on our own body and its shadow.
-func _play_mine(anim_name: String) -> void:
+func _play_mine(anim_name: String, hand := "") -> void:
 	for b in [my_body, my_shadow]:
-		b.play_action(anim_name)
+		b.play_action(anim_name, 0.0, hand)
 
 
 # ---------------- Every frame ----------------
@@ -2538,6 +2563,8 @@ func _process(delta: float) -> void:
 		if not joined or not _playing() or load_state != "" or death.active() or keeper == null or keeper["dead"] \
 				or (keeper["node"] as Node3D).position.distance_to(token.position) > SHOP_REACH + 0.6:
 			shop_window.close()
+	if cargo_window.is_open() and (not joined or not _playing() or load_state != "" or death.active() or not cargo_window.in_reach()):
+		cargo_window.close()
 	# Both open: side by side (unless they were moved by hand).
 	var both: bool = loot_window.is_open() and trade_window.is_open()
 	loot_window.win.middle.x = 0.01 if both else 0.5
@@ -2673,7 +2700,7 @@ func _process(delta: float) -> void:
 		token.rotation.y = wrapf(token.rotation.y + turn * TURN_SPEED * delta, -PI, PI)
 		var forward := Vector3(0, 0, -1).rotated(Vector3.UP, token.rotation.y)
 		var right := Vector3(1, 0, 0).rotated(Vector3.UP, token.rotation.y)
-		var motion: Vector3 = (forward * walk + right * strafe).limit_length(1.0) * (riding.speed() if riding.driving() else MOVE_SPEED * my_pace) * delta
+		var motion: Vector3 = (forward * walk + right * strafe).limit_length(1.0) * riding.slowed(riding.speed() if riding.driving() else MOVE_SPEED * my_pace) * delta
 		if motion.length() > remaining:
 			motion = motion.normalized() * remaining
 		if motion != Vector3.ZERO:
@@ -4038,6 +4065,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			trade_window.close()
 			get_viewport().set_input_as_handled()
 			return
+		if event.is_action_pressed("cancel") and cargo_window.is_open():
+			cargo_window.close()
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("cancel") and shop_window.is_open():
 			shop_window.close()
 			get_viewport().set_input_as_handled()
@@ -4096,6 +4127,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				_go_into(party.next(a[1]))
 				get_viewport().set_input_as_handled()
 				return
+		if event.is_action_pressed("cargo") and (cargo_window.is_open() or riding.cargo() != ""):
+			if cargo_window.is_open():
+				cargo_window.close()
+			else:
+				cargo_window.look(riding.cargo())
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("animate"):
 			_open_acts()
 			get_viewport().set_input_as_handled()
@@ -4131,6 +4169,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_send({"type": "turn-reset"})
 			get_viewport().set_input_as_handled()
 			return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT and not is_dm:
+		if followers.command(_mouse_aim()):
+			get_viewport().set_input_as_handled()
+		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		# With mouse-look on, aim with the centre of the screen.
 		var at: Vector2 = get_viewport().get_visible_rect().size / 2.0 \
@@ -4150,6 +4192,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			# a miss of its buttons; nor with Shift: that was a miss while adding one.)
 			_clear_targets()
 			get_viewport().set_input_as_handled()
+
+
+# Where clicks go: the middle of the screen while looking around, else the mouse.
+func _mouse_aim() -> Vector2:
+	return get_viewport().get_visible_rect().size / 2.0 if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else get_viewport().get_mouse_position()
 
 
 # ---------------- Animations of our own character ----------------
@@ -4213,6 +4260,9 @@ func _use_nearby() -> void:
 		return
 	if shop_window.is_open():
 		shop_window.close()
+		return
+	if cargo_window.is_open():
+		cargo_window.close()
 		return
 	if trade_window.is_open():
 		return
@@ -4355,6 +4405,11 @@ func _update_use_hint() -> void:
 			text = InputActions.key_text("use") + ": " + riding.hint()
 		if text == "" and not trade_window.is_open() and _trade_near() != "":
 			text = InputActions.key_text("use") + ": trade with " + str(_target_entry(_trade_near()).get("name", "")).left(40)
+		if riding.cargo() != "" and not cargo_window.is_open() and text.length() < 90:
+			text += ("     " if text != "" else "") + InputActions.key_text("cargo") + ": what it carries"
+		var order: String = followers.hint(_mouse_aim())
+		if order != "" and text.length() < 90:
+			text += ("     " if text != "" else "") + order
 		if text == "":
 			text = graves.text_near(token.position)
 	hud.set_hint(area.hint() if area.active() else pointer.hint() if pointer.measuring else text)
@@ -4432,6 +4487,7 @@ func _pick_target(key: String, add: bool) -> void:
 	_label_targets()
 	var names := _target_names()
 	roll_label.text = "No target." if names == "" else "Target: " + names
+	followers.on_picked()
 
 
 # Esc or a click on nothing: no target any more. What is already under way (an attack, a roll) goes on.
@@ -4605,13 +4661,13 @@ func _on_attack_result(msg: Dictionary) -> void:
 		launch = from + Vector3(0, 0.6, 0) + Vector3(d.x, 0, d.z).normalized() * 0.25
 	if i_attack:
 		# First person: from just below and right of our eyes.
-		launch = camera.global_position + camera.global_transform.basis * Vector3(0.15, -0.2, -0.3)
+		launch = camera.global_position + camera.global_transform.basis * Vector3(-0.15 if my_body.strikes_left(str(msg.get("hand", ""))) else 0.15, -0.2, -0.3)
 		windup = 0.05
 	if bool(msg.get("area", false)):
 		windup = 0.05  # (they have thrown it already, once for all: _on_area)
 		ranged = false
 	else:
-		_act(a_node, i_attack, swing)
+		_act(a_node, i_attack, swing, str(msg.get("hand", "")))
 	# The new HP counts at once; the target reacts when the blow lands.
 	var hurt_en = enemies.get(str(t.get("id", "")))
 	if hurt_en is Dictionary:
@@ -4676,11 +4732,11 @@ func _on_hp_changed(msg: Dictionary) -> void:
 
 # A one-off animation of somebody. A GM who plays them sees it through their body in
 # the scene (_update_body copies it); a player's own body has no other.
-func _act(node, mine: bool, anim: String) -> void:
+func _act(node, mine: bool, anim: String, hand := "") -> void:
 	if is_instance_valid(node):
-		node.play_action(anim)
+		node.play_action(anim, 0.0, hand)
 	elif mine:
-		_play_mine(anim)
+		_play_mine(anim, hand)
 
 
 # Somebody talks, waves, dances ... (whole_moves.gd MOVES), told by the GM or a script; "" = stops.
@@ -4744,6 +4800,8 @@ func _open_look_editor() -> void:
 	look_editor.open(l, str(arts.get(who, "")), false, _of_kind(enemies[who]) if possessing and possess_enemy and enemies.has(who) else {})
 	if possessing and possess_enemy:
 		_send({"type": "enemy-looks-get", "ids": [who]})  # brings its avatar
+	if not riding.mine().is_empty():
+		look_editor.show_seat(riding.own_seat(riding.mine()["en"], riding.my_key()))
 	hud.visible = false  # the editor takes the left side; the HUD comes back after
 	if preview != null:
 		preview.queue_free()  # never two previews: an old one would stay in the world
@@ -4758,6 +4816,7 @@ func _open_look_editor() -> void:
 
 func _close_look_editor() -> void:
 	look_editor.close()
+	riding.trial = null
 	look_saving = false
 	if look_then.is_valid():
 		look_then = Callable()
@@ -5189,10 +5248,10 @@ func _dress_ui() -> void:
 	var on := making or joined and _playing()
 	var t: Theme = hud.skin.theme() if on else null
 	# (A theme doesn't pass through a CanvasLayer, so each of them gets it.)
-	for c in [hud, hud.hotbar.pop, acts_menu, settings._root, sheet.panel, char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
+	for c in [hud, hud.hotbar.pop, acts_menu, settings._root, sheet.panel, char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, cargo_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
 		c.theme = t
 	sheet.panel.add_theme_stylebox_override("panel", hud.skin.box("window"))
-	for w in [char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
+	for w in [char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, cargo_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
 		if not w.has_meta("plain"):
 			w.set_meta("plain", w.get_theme_stylebox("panel"))
 		w.add_theme_stylebox_override("panel", hud.skin.box("window") if t != null else w.get_meta("plain"))
@@ -5253,7 +5312,7 @@ func _look_input(event: InputEvent) -> bool:
 func _update_mouse_capture() -> void:
 	var want: bool = joined and _playing() and look_mode and load_state == "" and not look_editor.is_open() and not sheet.is_open() and not _warning_open() \
 			and not roll_log.is_open() and not handouts.is_open() and not macro_editor.is_open() and not sheet_import.is_open() and not hud.editor.is_open() and not hud.hotbar.pop.visible and not acts_menu.visible \
-			and not char_creator.is_open() and not loot_window.is_open() and not trade_window.is_open() and not shop_window.is_open() and not dm.prompt_open() and not death.wants_mouse() \
+			and not char_creator.is_open() and not loot_window.is_open() and not trade_window.is_open() and not shop_window.is_open() and not cargo_window.is_open() and not dm.prompt_open() and not death.wants_mouse() \
 			and get_window().has_focus()
 	if InputActions.is_typing(self):
 		want = false

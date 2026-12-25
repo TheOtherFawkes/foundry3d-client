@@ -64,6 +64,9 @@ there. "Target" notes below say where a job moves a part.
   Random (from the ticked classes), one class, or blank. A roll shows on the
   right before it is played. Also the creation screen of a player who joins without a
   character (`first`; the bot's side: `rules-bot/bot.js`, "Players without a character").
+- `client/dm_object_ride.gd`: Selection, Scene mode: makes vehicles or mounts of picked objects.
+- `client/follower_orders.gd` (`main.followers`): a follower picked by a click, then right click = go there or attack.
+- `client/mirror_clip.gd`: the left-handed version of any attack animation; `character_parts.gd in_hand` mirrors what is held. Check: `tests/either_hand_check.tscn`.
 - `client/party_bar.gd`: "Your characters", the portraits of a player with two or more living characters (click, X, Shift+X). It only shows the list (message `party`); switching itself is `_go_into` and `_on_playing` in main.gd.
 - `client/dm_behave.gd`: Selection > By itself: what a creature does by itself, drawing its route, the rings and the route on the map. `client/roam.gd` finds the places it goes to; `rules-bot/behave.js` decides, and watches the distances of triggers. `tools/check_behave.js` checks all of it (`ONLY=crowd`: the timing of 150).
 - `client/road.gd` (`view.road`): the road of a travel scene, the scenery beside it and how one walks along. `client/dm_travel.gd` (`dm.travel_ui`): its settings and Set off / Stop in the World window. `rules-bot/travel.js`: where the party is, and who comes along without a player. Checks: `tests/travel_check.tscn`, `tools/check_travel.js`.
@@ -153,6 +156,10 @@ there. "Target" notes below say where a job moves a part.
   `bot.js` (`actNow`, `nextTurn`, `countSteps`, `walked`). The Combat window's Act now, order, Movement left and
   Ignores difficult ground: `dm_mode.gd`; the tick Own turn in fights: `client/dm_ride.gd`. Check:
   `node tools/check_turns.js`.
+- Vehicles: `client/riding.gd` (`main.riding`: riding, pulling, the hints for E and I), `client/vehicle_box.gd` (their
+  settings, the same in Selection through `client/dm_ride.gd` and on the character sheet through `client/pets.gd`),
+  `client/cargo_window.gd` (what they carry). Bot: `riders.js`, `companions.js`, `bot.js` ("What a vehicle or an animal
+  carries"). Check: `node tools/check_hauling.js`, `node tools/check_vehicles.js`.
 - `client/trigger_reset.gd`: which triggers have gone off and the two reset buttons: in the
   Trigger zone tool's settings, and in the World window in Play mode.
 - `client/clutter_editor.gd`: the Clutter window ("Edit..." beside Clutter style

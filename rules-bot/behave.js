@@ -318,16 +318,16 @@ module.exports = (on) => {
     await halt(sc, [...sc.beings.values()].filter((b) => busy(b)));
   }
 
-  const ownsUp = (b) => b.owners?.length > 0 && !b.own?.move; // a player's: it follows
-  const busy = (b) => !!b.script || !!b.flee?.on || does(b.own) || ownsUp(b);
+  const ownsUp = (b) => !b.idle && b.owners?.length > 0 && !b.own?.move; // a player's: it follows
+  const busy = (b) => !!b.script || !b.idle && (!!b.flee?.on || does(b.own)) || ownsUp(b);
   const mainOf = (b) => {
-    if (b.script) return b.script;
+    if (b.script || b.idle) return b.script;
     if (!b.own?.move) return ownsUp(b) ? OWNER : null;
     if (b.own.move === "stay") return null;
     if (!b.own.centre) b.own.centre = [b.at.x, b.at.z, b.at.y];
     return b.own;
   };
-  const fleeOf = (b) => { const f = b.flee || b.own?.flee; return f?.on ? f : null; };
+  const fleeOf = (b) => { const f = b.flee || (!b.idle && b.own?.flee); return f?.on ? f : null; };
 
   // It follows somebody now (not one that was told to stay, or that somebody plays).
   const isFollowing = (b) => !b.dead && !b.body && !b.held && mainOf(b)?.move === "follow" && !on.playedAt(b);
@@ -339,7 +339,7 @@ module.exports = (on) => {
     return list.sort((x, y) => dist(x, at) - dist(y, at))[0] || null;
   }
   // Whoever it follows is the party's affair on a road (travel.js).
-  const taken = (b) => busy(b) && !(isFollowing(b) && !fleeOf(b));
+  const taken = (b) => !!b.idle || busy(b) && !(isFollowing(b) && !fleeOf(b));
 
   // ---------- The tick ----------
 
@@ -354,6 +354,7 @@ module.exports = (on) => {
     const asks = [];
     let told = false;
     for (const b of sc.beings.values()) {
+      b.idle = on.idle(sc, b); // it does nothing by itself, only what a script tells it
       if (b.mine) {
         step(sc, b);
         b.mine = walking(b);

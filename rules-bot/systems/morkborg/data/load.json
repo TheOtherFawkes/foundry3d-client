@@ -1,0 +1,9 @@
+{
+  "unit": "",
+  "strengthPlus": 8,
+  "body": {
+    "usual": 10,
+    "byName": { "monkey": 2, "owl": 1, "hawk": 1, "dog": 4, "hound": 6, "donkey": 20, "horse": 30 }
+  },
+  "most": { "horse": 30 }
+}

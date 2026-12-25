@@ -18,7 +18,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
     if (d.type === "error" && !/createDirectory/.test(d.message)) errors.push(d.message);
     for (const id of to) games[id]?.message(d);
   } }, 10);
-  const enter = async (id, bot) => { game.users.get(id).active = true; (games[id] = await startGame(id, bot)).bot = bot; await games[id].ask({ join: 1 }); return games[id]; };
+  const enter = async (id, bot) => { game.users.get(id).active = true; (games[id] = await startGame(id, bot)).bot = bot; await games[id].ask({ size: [1280, 720] }); await games[id].ask({ join: 1 }); return games[id]; };
   newWorld("other");
   const sync = game.scenes.get("sync");
   const hero = async (name, p) => Actor.create({ name, type: "hero", ownership: { default: 0, [p]: 3 }, system: { hp: { value: 5, max: 5 } } });
@@ -75,10 +75,12 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   // ---------- Seats ----------
   await gm.ask({ do: `m.dm._set_selection(["${horse}"])` });
   await wait(300);
-  const box = `m.dm.creature_play.get_children().filter(func(c): return "pace" in c)[0]`;
-  check(!(await gm.see(box + ".more.visible")), "no seats: speed and seat height don't show");
-  await gm.ask({ do: box + ".seats.value = 2" });
+  const box = `m.dm.creature_box.get_children().filter(func(c): return "box" in c)[0].box`;
+  check(!(await gm.see(box + ".more.visible")), "not a vehicle: nothing more shows");
+  await gm.ask({ do: box + ".is_one.button_pressed = true" });
   await until(() => gm.see(box + ".more.visible"), "the GM gives the horse two seats");
+  await gm.ask({ do: box + ".seats.value = 2" });
+  await until(() => sync.tokens.get(horse).flags.foundry3d.ride.n === 2, "... two seats");
   await gm.shot("1 selection");
   check(sync.tokens.get(horse).flags.foundry3d.ride.n === 2, "... kept on its token");
   check((await mike.see("m.riding.hint()")) === "", "too far away: no hint");
@@ -108,7 +110,64 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await until(async () => apart(await at("m.token", ann), [3, 5]) < 0.1, "... and goes along");
   check(apart(JSON.parse(await bot.run(`JSON.stringify([sessions.get("p2").at.x, sessions.get("p2").at.z])`)), [3, 5]) < 0.3, "... for the rules bot too");
   await ann.shot("5 behind Mike");
+  // V while riding: the editor's camera has the picture alone.
+  for (const [g, who] of [[mike, "the driver"], [ann, "a passenger"]]) {
+    await g.ask({ key: "V" });
+    await until(() => g.see("m.look_editor.is_open() and m.preview != null"), "V opens the character editor for " + who);
+    await wait(1200);
+    const seen = [];
+    for (let i = 0; i < 25; i++) { seen.push(await g.see("[m.camera.global_position.distance_to(m.preview.global_position), m.camera.global_position.x, m.camera.global_position.z]")); await wait(23); }
+    check(seen.every((c) => c[0] > 1 && apart(c.slice(1), seen[0].slice(1)) < 0.2), "... and the picture stands still: " + [...new Set(seen.map((c) => c.map((n) => n.toFixed(2)).join("/")))].slice(0, 5).join("  "));
+    check((await g.see("m.preview.position.y")) > 0.1, "... it shows them on their seat: " + (await g.see("m.preview.position.y")));
+    await g.shot("5b V for " + who);
+    await g.ask({ key: "V" });
+    await until(async () => !(await g.see("m.look_editor.is_open()")), "... V closes it");
+  }
   check((await riders(horse)) === '[["p:p1","p:p2"],"p:p1"]' && sync.tokens.get(horse).flags.foundry3d.riders.length === 2, "who is on it is kept: " + (await riders(horse)));
+
+  // ---------- An own seat, kept for this horse ----------
+  const eyes = await ann.see("m.camera.position.y");
+  await ann.ask({ key: "V" });
+  await until(() => ann.see("m.look_editor.is_open() and not m.look_editor.tabs.is_tab_hidden(4)"), "the editor has a tab Seat while she rides");
+  const sat = await other("p2", mike);
+  await ann.ask({ do: "m.look_editor.tabs.current_tab = 4" });
+  await ann.ask({ do: "m.look_editor.seat_sliders[0].value = 0.75" });
+  await ann.ask({ do: "m.look_editor.seat_sliders[2].value = 0.6" });
+  await ann.ask({ do: "m.look_editor.seat_sliders[3].value = 90" });
+  await wait(600);
+  await ann.shot("5c her seat");
+  check(Math.abs((await other("p2", mike))[2] - sat[2]) < 0.02, "trying it out changes nothing for others");
+  await ann.press("Save");
+  await until(async () => Math.abs((await other("p2", mike))[2] - sat[2] - 0.5) < 0.03, "Save: Mike sees her sit half a square higher");
+  await until(async () => !(await ann.see("m.look_editor.is_open()")), "the editor closes");
+  await until(async () => Math.abs((await ann.see("m.camera.position.y")) - eyes - 0.5) < 0.05, "she looks down from higher up");
+  check(Math.abs((await mike.see(`angle_difference(m.others["p2"]["node"].rotation.y, m.enemies["${horse}"]["node"].rotation.y)`)) + Math.PI / 2) < 0.05, "... and sideways: " + (await mike.see(`angle_difference(m.others["p2"]["node"].rotation.y, m.enemies["${horse}"]["node"].rotation.y)`)));
+  await mike.shot("5d Ann sits sideways");
+  await until(() => sync.tokens.get(horse).flags.foundry3d.seats?.[annActor.id]?.[1] === 0.5, "Foundry keeps it on the horse");
+  await ann.ask({ key: "E" });
+  await until(async () => (await riders(horse)) === '[["p:p1"],"p:p1"]', "she gets off");
+  await wait(600);
+  await face(ann, 3, 5);
+  await ann.ask({ key: "E" });
+  await until(() => ann.see("m.riding.carried()"), "... and on again");
+  await until(async () => Math.abs((await other("p2", mike))[2] - sat[2] - 0.5) < 0.03, "she sits as before");
+  await ann.ask({ key: "V" }); await wait(300);
+  await ann.ask({ do: "m.look_editor.seat_sliders[0].value = 3" }); await wait(200);
+  await ann.press("Cancel"); await wait(500);
+  check(Math.abs((await other("p2", mike))[2] - sat[2] - 0.5) < 0.03 && (await ann.see("m.riding.trial == null")), "Cancel leaves it");
+
+  // ---------- Too much ----------
+  const news = () => relay.filter((r) => r.d.type === "away-notice" && /carries too much/.test(r.d.text)).map((r) => r.d.text);
+  bot.message({ from: "gm", to: "bot", type: "ride-set", scene: "hall", ids: [horse], change: { c: 10 } }, "gm");
+  await until(() => mike.see(`m.riding.info(m.enemies["${horse}"]).get("c") == 10`), "the GM says how much the horse can carry");
+  check(!news().length, "nothing is too much yet");
+  annActor.addItem({ name: "Anvil", type: "misc", system: { weight: 12.5, quantity: 2 } }); Hooks.call("updateActor", annActor);
+  await until(() => news().some((t) => /25 of 10/.test(t)), "Ann has an anvil or two: " + news().join());
+  await until(async () => /too much: 25 of 10/.test(await mike.see("m.riding.hint()")), "... the hint says so: " + (await mike.see("m.riding.hint()")));
+  await gm.shot("5e too much");
+  await walk("p1", 3, 4.5);
+  await until(async () => apart(await horseOn(ann), [3, 4.5]) < 0.1, "it carries them all the same");
+  annActor.items.drop(annActor.items.find((i) => i.name === "Anvil"));
 
   // ---------- The GM ----------
   await gm.ask({ do: `m.dm._send_move("${horse}", Vector2i(8, -3), 0.0, 0.0)` });

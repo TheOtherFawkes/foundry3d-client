@@ -30,6 +30,7 @@ const KEEP_IN_HANDS := {
 }
 
 const Parts := preload("res://character_parts.gd")
+const MirrorClip := preload("res://mirror_clip.gd")
 const Eyes := preload("res://eyes.gd")
 const Flat := preload("res://flat_figure.gd")
 const StatusIcons := preload("res://status_icons.gd")
@@ -452,7 +453,7 @@ func _clip(id: String) -> String:
 		return ""
 	if not _clips.has(id):
 		var what: Dictionary = {"walk": Moves.WALK, "stroll": Moves.STROLL, "back": Moves.BACK, "idle": Moves.IDLE, "die": Moves.DIE}.get(id, Moves.MOVES.get(id, {}))
-		_clips[id] = Moves.clip(anim.get_animation_list(), what)
+		_clips[id] = Moves.clip(Array(anim.get_animation_list()).filter(func(n): return not n.begins_with(MirrorClip.LIB + "/")), what)
 	return _clips[id]
 
 
@@ -562,16 +563,27 @@ func _play(anim_name: String) -> void:
 	anim.play(anim_name, BLEND_TIME)
 
 
+# Attacks come from the hand that has a weapon to be seen; with one in both, or none, from the one the rules say.
+func strikes_left(hand := "") -> bool:
+	var p = last_look.get("parts", {}) if last_look is Dictionary else {}
+	var left := Parts.is_weapon(str(p.get("left", "")))
+	var right := Parts.is_weapon(str(p.get("right", "")))
+	return left if left != right else hand == "left"
+
+
 # One move, such as an attack or a hit (whole_moves.gd MOVES, or the classic models' name
 # for it), or for a while one that goes on, such as talking (seconds: 0 = its usual time).
 # With its own animation if the model has one, else as a whole; walking resumes after it.
-func play_action(what: String, seconds := 0.0) -> void:
+# hand: "left" or "right" = the one it attacks with, if it could be either.
+func play_action(what: String, seconds := 0.0, hand := "") -> void:
 	if dead:
 		return
 	var id := Moves.id_of(what)
 	if id == "" and (anim == null or not anim.has_animation(what)):
 		return
 	var anim_name := what if id == "" or (anim != null and not forced and anim.has_animation(what)) else _clip(id)
+	if anim_name != "" and id in ["attack", "shoot"] and strikes_left(hand):
+		anim_name = MirrorClip.of(anim, anim_name)
 	if id != "" and Moves.MOVES[id].has("loop"):
 		if anim_name == "":
 			moves.start(id, seconds)

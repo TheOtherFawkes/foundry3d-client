@@ -108,6 +108,7 @@ static var ACTIONS := [
 	{"id": "look", "mode": "player", "keys": [[KEY_V, 0]], "label": "change your look"},
 	{"id": "macros", "mode": "player", "keys": [[KEY_M, 0]], "label": "macros"},
 	{"id": "use", "mode": "player", "pos": true, "keys": [[KEY_E, 0]], "label": "use or open what is near"},
+	{"id": "cargo", "mode": "player", "keys": [[KEY_I, 0]], "label": "what the cart or animal beside you carries, and who pulls it"},
 	{"id": "roll_log", "mode": "player", "keys": [[KEY_T, 0]], "label": "chat and dice: write, roll, and read every roll so far"},
 	{"id": "handouts", "mode": "player", "keys": [[KEY_N, 0]], "label": "handouts: what the GM has shown you"},
 	{"id": "animate", "mode": "player", "keys": [[KEY_Q, 0]], "label": "animations: wave, bow, sit, dance ..."},

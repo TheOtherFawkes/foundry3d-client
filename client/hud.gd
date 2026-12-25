@@ -436,13 +436,13 @@ func _add_resource(title: String, value: int, most: int, n: int) -> void:
 	resources.add_child(row)
 
 
-# What is in our hands. "lit": only while the character carries a light.
+# What is in our hands. "lit": true = only while the character carries a light, false = only while not.
 func _show_held() -> void:
 	var all: Dictionary = content["held"] if content.get("held") is Dictionary else {}
 	for side in held:
 		var lines := PackedStringArray()
 		for e in _list(all.get(side)):
-			if lit or not bool(e.get("lit", false)):
+			if not e.has("lit") or bool(e["lit"]) == lit:
 				lines.append(str(e.get("text", "")))
 		held[side].text = "\n".join(lines)
 		pieces["held_" + side]["on"] = not lines.is_empty()

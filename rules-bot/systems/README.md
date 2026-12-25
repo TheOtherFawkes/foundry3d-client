@@ -51,6 +51,9 @@ Updates never touch that folder. Changes count from the next start of the bot.
       lowestHp({ actor }) { ... },
       fallen({ actor }) { ... },
       loot({ actor }) { ... },
+      async hands({ actor, free, itemId }) { ... },
+      load({ actor, riders }) { ... },
+      torch({ actor }) { ... },
       testPenalty({ actor, ability, place }) { ... },
       effects({ actor }) { ... },
       turn({ actor, kind, used, place }) { ... },
@@ -207,7 +210,7 @@ look like.
       hotkeys: [{ label, action }],               what the hotkey slots hold until the player changes them
       tests: [{ label, action }] }                buttons of the piece "Ability tests"
 
-`lit: true` = that line shows only while the character carries a light. `action` is what a button of the
+An attack's result may say `hand: "left"`: with a weapon in both hands, that one strikes. `lit: true` = that line shows only while the character carries a light, `false` = only while not. `action` is what a button of the
 character sheet does: `{ kind: "attack", itemId }`, `{ kind: "test", ability }`, `{ kind: "torch" }`,
 `{ kind: "use" | "feat" | "power" | "equip", itemId }`.
 
@@ -453,6 +456,43 @@ the GM) pressed the button.
 themselves, creatures by themselves
 (for Mörk Borg `individualInitiative` in `data/rules.json`). Without
 partyInitiative there is no such choice: Foundry's own initiative is used.
+
+### Vehicles and animals
+
+What new characters start with can come into the scene beside them. In `data/characters.json`:
+
+    "companions": {
+      "items": ["container"],        item types that can be one ("a donkey", "a small wagon")
+      "inside": "system.items",      where such an item keeps the ids of what is in it (optional)
+      "vehicleType": "container",     the actor type an object becomes that the GM makes a vehicle; none = npcType
+      "list": [{ "names": ["wagon", "cart"], whole words in the name of the item or actor
+                 "type": "container",         the actor type made for an item
+                 "vehicle": { "m": "haul", "r": 1, "n": 1 },   none = an animal that follows
+                 "look": { "obj": "asset:..." } }] }           none = its picture in Foundry
+
+`vehicle`: `m` "haul" (it has to be pulled) or "self", `r` 1 = rideable, `n` seats, `s` speed in squares a second,
+`f` 1 = whoever pulls it needs both hands (usual for "haul"). The GM and its player can change all of it later.
+Actors that the system's own generator makes along with a character come too: as a vehicle if the list says so, else as a follower.
+Items that aren't in the list stay items. Characters that exist already are left as they are.
+
+**hands** returns the names of what a character holds, or null for somebody who needs no hands to pull (creatures).
+`free`: they put it away. `itemId`: they attack with this one; only what it leaves no hand for counts.
+Without it nothing is ever put away.
+
+**load** (at once) returns `{ weight, most, unit }`: what an animal or vehicle has on it, with the actors in `riders`
+(their bodies and all they have), and how much it can carry (0 = nobody knows). More than that is only shown as a
+warning. The GM's own "Carries up to" goes before `most`. Without this rule the weights of the items count
+(`system.weight` times the quantity). Mörk Borg's numbers are in `data/load.json`: `body` = what a rider weighs
+(`usual`, or `byName` with a word of the name), `most` by such a word, else the container's own capacity or
+Strength + `strengthPlus`. It counts in the system's own item spaces.
+
+**torch** (at once) returns why this one can't light a torch now, or "". The torch goes out as soon as it returns
+a reason. Without this rule anybody can light one. A light that was set on the token in Foundry is no torch and
+isn't asked about.
+
+For Mörk Borg `data/hands.json`: `torches` = words that make an item a torch, `byName` = `{ "<item>": hands }` where it
+isn't what the item says (weapons have their own "Hands" in Foundry; all else takes one). How many hands there are is
+`hands` in `data/turn.json`.
 
 ## A module for another system
 

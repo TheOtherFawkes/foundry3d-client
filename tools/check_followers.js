@@ -130,6 +130,37 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await order_(mike, "follow", entry(dog));
   await until(async () => apart(await seenAt(dog), spot.p1) < 2.2, "Follow me", 8);
 
+  // ---------- Click it, then right click ----------
+  // He turns to a place, so that it is under the crosshair.
+  const face = async (x, z, y) => mike.ask({ do: `m.token.rotation.y = atan2(-(${x} - m.token.position.x), -(${z} - m.token.position.z)); m.look_pitch = atan2(${y} - 0.85, Vector2(${x} - m.token.position.x, ${z} - m.token.position.z).length()); m._update_camera()` });
+  const middle = "m.get_viewport().get_visible_rect().size / 2.0";
+  const strikes = (globalThis.strikes = []);
+  F.flowStep = async ({ kind, attacker, target }) => { globalThis.strikes.push([kind, attacker.name, target.name]); throw new Error("only a test"); };
+  await mike.ask({ do: `m._pick_target("e:${dog}", false)` });
+  await wait(400);
+  await face(9, 5, 0);
+  await wait(200);
+  if (shots) check(/Right click: Dog goes there/.test(await mike.see(`m.followers.hint(${middle})`)), "Dog picked: " + await mike.see(`m.followers.hint(${middle})`));
+  await mike.ask({ do: `m.followers.command(${middle})` });
+  if (shots) await until(async () => apart(await seenAt(dog), [9, 5]) < 1, "right click on the ground: it goes there", 10);
+  else await wait(1000);
+  if (shots) await until(async () => (await doing(dog)) === "", "... and stays"); // (without drawing no ground is hit)
+  await face(12, -5, 0.5);
+  await wait(200);
+  check(/Right click: Dog attacks/.test(await mike.see(`m.followers.hint(${middle})`)), "over a creature: " + await mike.see(`m.followers.hint(${middle})`));
+  await mike.shot("3b attack hint");
+  await mike.ask({ do: `m.followers.command(${middle})` });
+  await until(async () => apart(await seenAt(dog), [12, -5]) < 1.8, "right click on it: it goes there", 12);
+  check(strikes.length === 1 && strikes[0].join() === "attack,Dog,Foe", "... and attacks once: " + JSON.stringify(strikes));
+  bot.message({ from: "p2", to: "bot", type: "party-order", do: "attack", who: [{ tokenId: dog }], target: { id: foe } }, "p2");
+  await wait(600);
+  check(strikes.length === 1 && /isn't yours/.test(errors.splice(0).join()), "Ann can't tell his dog");
+  await mike.ask({ do: "m._clear_targets()" });
+  check((await mike.see(`m.followers.command(${middle})`)) === false, "nothing picked: a right click does nothing");
+  await order_(mike, "follow", entry(dog));
+  await until(async () => apart(await seenAt(dog), spot.p1) < 2.2, "Follow me", 10);
+  errors.length = 0;
+
   // ---------- Another character of his ----------
   await mike.ask({ do: `m._go_into(${entry(second.id)})` });
   await until(() => mike.see("m.possessing"), "Mike plays his second character");
@@ -167,6 +198,9 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await wait(700);
   check(apart(stood, await seenAt(dog)) < 0.2, "nobody follows in a fight");
   for (let i = 0; i < 6 && fight.order[fight.at].name !== "Dog"; i++) { bot.message({ from: "gm", to: "bot", type: "turn-next", scene: "hall" }, "gm"); await wait(500); }
+  const was = await seenAt(dog);
+  bot.message({ from: "p1", to: "bot", type: "party-order", do: "go", who: [{ tokenId: dog, path: [[was[0] + 1, was[1], 0]] }] }, "p1");
+  await until(async () => Math.abs((await seenAt(dog))[0] - was[0]) > 0.7, "on its own turn he sends it a square without playing it", 5);
   await mike.ask({ key: "X" });
   await until(() => mike.see("m.possess_enemy and m.my_turn"), "X: he plays it on its own turn");
   await mike.ask({ key: "Enter" });

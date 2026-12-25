@@ -274,6 +274,8 @@ func look_files(look) -> Array:
 			_with_deps(key_of(str(path)), out)
 	if look is Dictionary and Models.is_kind(look.get("obj")):
 		_with_deps(Models.kind_key(look["obj"]), out)
+	if look is Dictionary and look.has("obj") and look.get("spec") is Dictionary:
+		_walk(look["spec"], out, [true])
 	if look is Dictionary and look.get("flat") and str(look.get("pic", "")).begins_with(FOLDER + "/"):
 		out[str(look["pic"]).trim_prefix(FOLDER + "/")] = true
 	return out.keys()

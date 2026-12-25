@@ -323,6 +323,8 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       ...(f.easy ? { eg: 1 } : {}), // difficult ground (ground.js) is nothing to it
       ride: f.ride || null, // its seats, and who is on them (riders.js)
       on: f.riders || null,
+      hl: f.hauler || null,
+      seats: f.seats || null,
       hp,
       maxHp,
       // Actors without HP in this system (or with none set) never count as dead.
@@ -345,7 +347,9 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
 // torch: { bright, dim } in grid squares and color, for a token without a light of
 // its own. A light that isn't that torch is remembered in flag foundry3d.torch when
 // doused. Returns the light as the clients get it (see lightOf), or null.
-async function toggleTorch({ sceneId, tokenId, torch }) {
+// The torch itself needs one in the hand, if the rules module says so (rule "torch"); a light somebody
+// gave the token in Foundry doesn't. check: only put it out if it burns without one; returns whether it did.
+async function toggleTorch({ sceneId, tokenId, torch, check = false }) {
   const scene = game.scenes.get(sceneId);
   const t = scene?.tokens.get(tokenId);
   if (!t) throw new Error("Your token no longer exists in Foundry.");
@@ -353,14 +357,18 @@ async function toggleTorch({ sceneId, tokenId, torch }) {
   const plain = { bright: torch.bright * per, dim: torch.dim * per, color: torch.color };
   const l = t.light || {};
   const color = typeof l.color === "string" ? l.color : l.color?.css || "";
+  const why = () => (t.actor && globalThis.foundry3dRules?.torch?.({ actor: t.actor })) || "";
   const now = { bright: Math.max(0, Number(l.bright) || 0), dim: Math.max(0, Number(l.dim) || 0), color: /^#[0-9a-f]{6}$/i.test(color) ? color : null };
   if (now.bright > 0 || now.dim > 0) {
     const same = now.bright === plain.bright && now.dim === plain.dim && String(now.color).toLowerCase() === plain.color.toLowerCase();
+    if (check && (!same || !why())) return false;
     await t.update({ "light.bright": 0, "light.dim": 0, "flags.foundry3d.torch": same ? null : now });
-    return null;
+    return check ? true : null;
   }
+  if (check) return false;
   const kept = t.getFlag("foundry3d", "torch");
   const next = kept && (Number(kept.bright) > 0 || Number(kept.dim) > 0) ? kept : plain;
+  if (next === plain && why()) throw new Error(why());
   await t.update({ "light.bright": next.bright, "light.dim": next.dim, "light.color": next.color });
   const r2 = (v) => Math.round((v / per) * 100) / 100;
   const negative = t.light?.negative || Number(t.light?.luminosity) < 0 ? 1 : 0;
@@ -1023,7 +1031,7 @@ async function enemyPlace({ sceneId, list, types }) {
       actorLink: false,
       hidden: false,
       displayName: e.known ? 30 : 20,
-      flags: { foundry3d: { enemy: true, unknown: (unknown[e.scene || ""] = (unknown[e.scene || ""] || 0) + 1), type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "", ...(e.behave ? { behave: e.behave } : {}), ...(e.spawned ? { spawned: true } : {}), ...(e.drawn ? { drawn: true, from: e.from } : {}), ...(e.own?.length ? { own: e.own } : {}), ...(e.tall ? { tall: true } : {}) } },
+      flags: { foundry3d: { enemy: true, unknown: (unknown[e.scene || ""] = (unknown[e.scene || ""] || 0) + 1), type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "", ...(e.behave ? { behave: e.behave } : {}), ...(e.ride ? { ride: e.ride } : {}), ...(e.spawned ? { spawned: true } : {}), ...(e.drawn ? { drawn: true, from: e.from } : {}), ...(e.own?.length ? { own: e.own } : {}), ...(e.tall ? { tall: true } : {}) } },
     });
     // Attitude the GM picked (else the actor's own token setting). Any actor may
     // be placed, a player's character too: the token is an unlinked copy.
@@ -2210,8 +2218,8 @@ async function charCreate({ userId, name, type, choice, rules, npc, attitude, as
     const dice3d = game.dice3d; // Dice So Nice can stall the headless page
     if (dice3d) game.dice3d = undefined;
     // (Actors with a flag of ours are the bot's other work, not the generator's.)
-    const hook = draft && Hooks.on("preCreateActor", (a) => {
-      if (!a.flags?.foundry3d) a.updateSource({ "flags.foundry3d.draft": draft });
+    const hook = Hooks.on("preCreateActor", (a) => {
+      if (!a.flags?.foundry3d) a.updateSource({ "flags.foundry3d.companionOf": actor.id, ...(draft ? { "flags.foundry3d.draft": draft } : {}) }); // (companions.js)
     });
     try {
       const doc = await fromUuid(String(choice));
@@ -2226,7 +2234,7 @@ async function charCreate({ userId, name, type, choice, rules, npc, attitude, as
       }
       note = "The system's generator failed (" + e.message + "), so the character starts blank.";
     } finally {
-      if (draft) Hooks.off("preCreateActor", hook);
+      Hooks.off("preCreateActor", hook);
       if (dice3d) game.dice3d = dice3d;
     }
   }
@@ -2377,21 +2385,45 @@ async function setFollow({ actorId, on }) {
   await game.actors.get(actorId)?.update({ "flags.foundry3d.follow": !!on });
 }
 
-// Seats of a creature (riders.js clean; null = none), and who is on them.
 // A tick box of tokens (creatures or players' characters), such as ownTurn: kept in flags.foundry3d.
 async function setTick({ sceneId, ids, key, on }) {
   const scene = game.scenes.get(sceneId);
   await scene.updateEmbeddedDocuments("Token", ids.filter((id) => scene.tokens.get(id)).map((id) => ({ _id: id, [`flags.foundry3d.${key}`]: on })));
 }
 
+// What kind of vehicle a creature is (riders.js clean; null = none), who is on it, and who pulls it.
 async function setRide({ sceneId, list }) {
   const scene = game.scenes.get(sceneId);
-  for (const { id, ride, riders } of list) {
+  for (const { id, ride, riders, hauler, seats } of list) {
     const t = scene.tokens.get(id);
     if (!t) continue;
     if (ride !== undefined) await t.update({ "flags.foundry3d.ride": ride });
     if (riders !== undefined) await t.update({ "flags.foundry3d.riders": riders });
+    if (hauler !== undefined) await t.update({ "flags.foundry3d.hauler": hauler });
+    if (seats !== undefined) await t.update({ "flags.foundry3d.seats": seats });
   }
+}
+
+// What vehicles and creatures carry, with everybody on them and what those have with them:
+// list = [{ id (token), riders: [{ actorId } or { tokenId }] }] -> { id: [weight, most (0 = nobody knows), unit] }.
+// The module's rule "load"; without one, the weights of the items as most systems keep them.
+async function loads({ sceneId, list }) {
+  const scene = game.scenes.get(sceneId), out = {};
+  const num = (v) => Number(v?.value ?? v) || 0;
+  const items = (actor) => actor.items.contents.reduce((n, i) => n + num(i.system?.weight) * Number(i.system?.quantity ?? 1), 0);
+  for (const { id, riders } of list) {
+    const actor = scene.tokens.get(id)?.actor;
+    if (!actor) continue;
+    const on = riders.map((r) => (r.tokenId ? scene.tokens.get(r.tokenId)?.actor : game.actors.get(r.actorId))).filter(Boolean);
+    let r = null;
+    try {
+      r = globalThis.foundry3dRules?.load ? globalThis.foundry3dRules.load({ actor, riders: on }) : { weight: [actor, ...on].reduce((n, a) => n + items(a), 0) };
+    } catch (e) {
+      console.warn("load failed", e);
+    }
+    if (r) out[id] = [Math.round((Number(r.weight) || 0) * 10) / 10, Number(r.most) || 0, String(r.unit || "")];
+  }
+  return out;
 }
 
 // The character a player was in last ("" = the one they join with), for their next join.
@@ -2407,7 +2439,7 @@ async function ownedCreatures({ sceneId, scenes, also = [], users = null }) {
   const d = scene.dimensions;
   const players = game.users.filter((u) => u.role < CONST.USER_ROLES.GAMEMASTER && (!users || users.includes(u.id)));
   return scene.tokens
-    .filter((t) => t.flags?.foundry3d?.enemy && !t.flags.foundry3d.body && !t.hidden && !dead(t.actor) && scenes.includes(t.flags.foundry3d.scene || "") && (also.includes(t.id) || players.some((u) => t.actor?.ownership?.[u.id] === 3)))
+    .filter((t) => t.flags?.foundry3d?.enemy && !t.flags.foundry3d.body && !t.hidden && !dead(t.actor) && scenes.includes(t.flags.foundry3d.scene || "") && (also.includes(t.id) || t.flags.foundry3d.ride?.m !== "haul" && players.some((u) => t.actor?.ownership?.[u.id] === 3)))
     .map((t) => ({
       id: t.id, scene: t.flags.foundry3d.scene || "", rot: Number(t.flags.foundry3d.rot) || 0,
       x: (t.x + (t.width * size) / 2 - d.sceneX - d.sceneWidth / 2) / size,
@@ -2425,6 +2457,14 @@ async function enemyScene({ sceneId, id, scene }) {
   await tokens?.get(id)?.update({ "flags.foundry3d.scene": scene, ...(clash ? { "flags.foundry3d.unknown": Math.max(...there) + 1 } : {}) });
 }
 
+// What this one has in their hands, by the rules module: names, or null when hands don't matter for it.
+// free: they put it away.
+// itemId: they attack with that, and put away what they can't hold beside it.
+async function freeHands({ actorId, sceneId, tokenId, free = false, itemId = "" }) {
+  const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
+  return (actor && (await globalThis.foundry3dRules?.hands?.({ actor, free, itemId }))) || null;
+}
+
 async function disableCanvas() {
   // The bot never needs to draw the map; skipping it saves a lot of CPU.
   await game.settings.set("core", "noCanvas", true);
@@ -2432,6 +2472,8 @@ async function disableCanvas() {
 
 module.exports = {
   setRide,
+  loads,
+  freeHands,
   setTick,
   setFollow,
   installRolls,

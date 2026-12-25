@@ -14,6 +14,7 @@ const USUAL := Vector2(820, 560)
 const SheetEdit := preload("res://sheet_edit.gd")
 const GameWindow := preload("res://game_window.gd")
 
+var main                       # set by main
 var run_action: Callable       # set by main: does an action {kind, ...}
 var panels                     # set by main: the UI panel manager (ui_panels.gd), may be null
 var open_characters: Callable  # set by main: the Characters window
@@ -231,6 +232,10 @@ func show_data(sheet: Dictionary) -> void:
 		_add_block(left, block)
 	for block in _blocks(sheet, "right"):
 		_add_block(right, block)
+	if main != null:
+		var pets := preload("res://pets.gd").new()
+		pets.main = main
+		right.add_child(pets)
 	status.text = ""
 
 

@@ -36,6 +36,9 @@ function install() {
         .map(([i, stack]) => ({ id: i.id, name: i.name, type: label(i.type), n: count(i), part: !!stack && Number.isInteger(count(i)) && count(i) > 1, text: strip(i.system?.description?.value ?? i.system?.description) }))
         .sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name)),
       money: g.money.map((m) => ({ path: m.path, label: m.label, n: Number(m.n) })),
+      name: ref.tokenId ? game.scenes.get(ref.sceneId).tokens.get(ref.tokenId).name : actor.name,
+      // Money it could have.
+      purse: foundry3dCore.loot(actor).money.map((m) => m.path),
     };
   };
 
