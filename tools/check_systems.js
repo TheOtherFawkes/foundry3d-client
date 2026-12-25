@@ -227,6 +227,30 @@ globalThis.Combat = class extends Doc {
     await until(async () => (await words()).some((t) => t.includes("d12")), "Esc goes back to the sheet");
     await mike.ask({ do: "m.sheet.close()" });
     errors.length = 0;
+    // Two of the same name: the script of the second presses the second.
+    const second = await gret.addItem({ name: "Rope", type: "misc", system: { quantity: 5 }, flags: { foundry3d: {} } });
+    await bot.run(`(async () => foundry(Buttons.kept, { actorId: "${gret.id}", set: { key: "use:${second.id}", entry: { s: 'PRESS "Rope"\\nSAY "Coiled"' } } }))()`);
+    const ropes = () => gret.items.filter((i) => i.name === "Rope").map((i) => i.system.quantity).join();
+    const before = ropes().split(",").map(Number);
+    const uses = await bot.run(`(async () => (await buttonsOf({ actorId: "${gret.id}", key: "p1" })).buttons.filter((b) => /^rope/i.test(b.name)))()`);
+    check(uses.length === 2 && uses[1].name.endsWith("(2)"), "both ropes have a name for PRESS: " + uses.map((u) => u.name));
+    await mike.ask({ do: `m._send({"type": "macro-run", "button": "use:${second.id}"})` });
+    await until(() => cards().includes("Coiled"), "the second rope's own script runs");
+    check(ropes() === [before[0], before[1] - 1].join(), "... and uses up the second one: " + before + " -> " + ropes());
+    gret.items.drop(second);
+    // Two scripts of one player that each want an area put somewhere: the first is called off, the second gets its place.
+    const aimed = await bot.run(`(async () => {
+      const ask = (id) => aimFor({ from: "p1", id }, {}).catch((e) => e instanceof CalledOff ? "off" : e.message);
+      const one = ask("a"), two = ask("b");
+      const first = await one;
+      await new Promise((r) => setTimeout(r, 50));
+      const waits = aims.get("p1")?.id;
+      aims.get("p1")?.done({ x: 1 });
+      return [first, waits, (await Promise.race([two, new Promise((r) => setTimeout(r, 1000, "lost"))])).x, aims.size];
+    })()`);
+    check(JSON.stringify(aimed) === '["off","b",1,0]', "two areas to put somewhere: " + JSON.stringify(aimed));
+    await mike.ask({ do: "m.area.stop()" });
+    errors.length = 0;
   }
   // The GM: what an ability of a creature does.
   async function abilities(tok) {
