@@ -31,6 +31,7 @@ func setup(m, sender: Callable, for_gm: bool) -> void:
 	main = m
 	send = sender
 	gm = for_gm
+	filling = true  # (the fields get their first values)
 	is_one = _tick(self, "Vehicle or mount", "It can be pulled or ridden, and %s opens what it carries. Works for any creature, whatever it looks like." % InputActions.key_text("cargo"),
 		func(on: bool): _change({"m": "self", "r": 1} if on else {"off": true}))
 	more = VBoxContainer.new()
@@ -68,6 +69,7 @@ func setup(m, sender: Callable, for_gm: bool) -> void:
 	off.tooltip_text = "Takes everybody off it."
 	off.pressed.connect(func(): send.call({"type": "ride-set", "ids": ids, "empty": true}))
 	line.add_child(off)
+	filling = false
 
 
 func _change(change: Dictionary) -> void:

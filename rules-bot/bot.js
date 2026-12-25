@@ -3198,6 +3198,8 @@ async function haulSet(from, msg) {
     return ridesChanged(sc);
   }
   if (!mine(key)) throw new Error("That isn't yours to tell.");
+  if (v.by === key) return;
+  if (v.by && !mine(v.by) && !b.owners.includes(from)) throw new Error("Somebody else pulls it.");
   const at = behave.where(b), who = whereIs(sc, key);
   if (!who) throw new Error("They can't pull it now.");
   if (!gm && s) {

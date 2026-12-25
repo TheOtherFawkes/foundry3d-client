@@ -10,7 +10,7 @@ var shown := "-"
 
 func _process(_delta: float) -> void:
 	var ids: Array = main.riding.own()
-	var text := str(ids.map(func(id): return [id, main.enemies[id]["name"]]))
+	var text := str(ids.map(func(id): return [id, main.enemies[id]["name"], main.riding.info(main.enemies[id]).is_empty()]))
 	if text == shown:
 		return
 	shown = text
@@ -32,6 +32,7 @@ func _process(_delta: float) -> void:
 		look.pressed.connect(func():
 			main.sheet.close()
 			main.cargo_window.look(id))
+		look.visible = not main.riding.info(main.enemies[id]).is_empty()
 		row.add_child(look)
 		var box := Box.new()
 		box.ids = [id]

@@ -137,12 +137,13 @@ module.exports = (on) => {
     if (v?.m !== "haul") throw new Error("That can't be pulled.");
     if (key === "e:" + id || train(sc, "e:" + id).some((o) => "e:" + o.id === key)) throw new Error("It can't pull itself.");
     if (vehicleOf(sc, key)) throw new Error("Not while sitting on something.");
-    if (v.by) throw new Error("Somebody pulls it already.");
     return v;
   }
   // Whoever pulls something already takes it behind that.
   function hook(sc, id, key, gap, at) {
-    const v = checkHook(sc, id, key), last = train(sc, key).at(-1);
+    const v = checkHook(sc, id, key);
+    v.by = ""; // (from whoever pulled it so far)
+    const last = train(sc, key).at(-1);
     Object.assign(v, { by: last ? "e:" + last.id : key, gap: gap > 0.2 && gap < 20 ? r2(gap) : GAP, trail: [], at: { y: 0, rot: 0, ...at } });
     v.gone.clear();
     on.hook(id, { k: v.by, g: v.gap });

@@ -21,7 +21,7 @@ func _ready() -> void:
 	title = _label(box, "")
 	pulled = HBoxContainer.new()
 	box.add_child(pulled)
-	_label(pulled, "Pulled by")
+	_label(pulled, "Pulled by").text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING  # (it would shrink to nothing)
 	by = OptionButton.new()
 	by.focus_mode = Control.FOCUS_NONE
 	by.tooltip_text = "Who pulls it: you, or an animal of yours that is near."
