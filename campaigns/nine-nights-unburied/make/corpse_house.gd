@@ -196,6 +196,11 @@ static func make(B) -> Dictionary:
 	b.creature("grave-rat", -1.2, 4.4, 0.4)
 	b.item("lych-coin", 12.9, 0.55, "chest")
 
+	b.trigger("Hedda writes", [], """
+		WHEN scene STARTS
+		ACT "Hedda Grole" sit KEEP
+		""")
+
 	# ---- The three saints: she weeps, he sleeps, the reaper reaps
 	b.flags(["Orla has wept", "Hob sleeps"])
 	b.trigger("Touch Saint Orla, who weeps", B.cells(roundi(sx) - 1, 1, roundi(sx), 1), """
