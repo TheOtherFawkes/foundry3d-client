@@ -15,7 +15,7 @@ func _ready() -> void:
 	var shots: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("shots.json"))).get(d["name"], {})
 	var m = load("res://main.tscn").instantiate()
 	add_child(m)
-	get_window().size = Vector2i(1280, 720)
+	get_window().size = Vector2i(960, 540)
 	await _frames(20)
 	m.set_process(false)
 	m._show_only(null)
@@ -57,7 +57,7 @@ func _ready() -> void:
 		if player:
 			at.y += v.ground_at(Vector2(at.x, at.z), at.y - 0.5)
 		m.camera.look_at_from_position(at, Vector3(s[2][0], s[2][1], s[2][2]))
-		await _frames(25)
+		await _frames(14)
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png(a[1].path_join(d["name"] + "_" + k + ".png"))
 	get_tree().quit()

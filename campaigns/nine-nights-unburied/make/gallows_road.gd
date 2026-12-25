@@ -165,7 +165,7 @@ static func make(B) -> Dictionary:
 		""")
 
 	# ---- Light, air, sound
-	s["lighting"] = {"on": 1, "amb": 66}
+	s["lighting"] = {"on": 1, "amb": 78}
 	s["sky"] = {"k": "image", "t": "file:skies/Stormy.jpg"}
 	s["distance"] = {"on": 1, "d": 62, "trees": 1, "hills": 1, "mountains": 1, "clouds": 0, "size": 110}
 	s["fog"] = {"on": 1, "c": "74787a", "dd": 0.025, "st": 12, "md": 0.25, "h": 0.5, "sp": 0.5, "dir": 60, "in": 0, "out": 1}

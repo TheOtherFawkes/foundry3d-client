@@ -24,10 +24,28 @@ var creatures := []
 var loot := []
 var rng := RandomNumberGenerator.new()
 var uid := 1
+var ter = null                  # client/terrain.gd: hills, if the scene has any
 
 
 func _init(seed_ := 1) -> void:
 	rng.seed = seed_
+
+
+# Hills: height(x, z) is asked for every point of the area.
+func hills(area: Rect2, height: Callable, cell := 1.0) -> void:
+	ter = load("res://terrain.gd").new()
+	ter.setup(area, cell)
+	for j in ter.h:
+		for i in ter.w:
+			if i > 0 and j > 0 and i < ter.w - 1 and j < ter.h - 1:
+				ter.heights[j * ter.w + i] = snappedf(maxf(height.call(ter.origin.x + i * cell, ter.origin.y + j * cell), 0.0), 0.001)
+	ter._changed()
+	s["terrain"] = ter.to_data()
+
+
+# How high the ground is there.
+func land(x: float, z: float) -> float:
+	return 0.0 if ter == null else snappedf(ter.height_at(x, z), 0.01)
 
 
 # ---------------- Looks ----------------
@@ -109,7 +127,7 @@ static func ring(x: float, z: float, rad: float, n := 24, rough := 0.0, seed_ :=
 # more: y (storey), up (above its floor), name, block 0/1, tx / tz (tilt), tall (stretch), i (texture), seed, far, g (1 = level, 2 = tilted, -1 = on the ground).
 func prop(kind: String, x: float, z: float, turn := 0.0, size := 1.0, more := {}) -> Array:
 	var p := [kind, snappedf(x, 0.001), snappedf(z, 0.001), snappedf(wrapf(turn, -PI, PI), 0.0001), size, more.get("i", -1), more.get("group", 0), more.get("seed", -1),
-			more.get("y", 0.0), more.get("name", ""), more.get("block", -1), snappedf(more.get("up", 0.0), 0.001), more.get("tx", 0.0), more.get("tz", 0.0)]
+			more.get("y", 0.0 if ter == null else -1.0), more.get("name", ""), more.get("block", -1), snappedf(more.get("up", 0.0), 0.001), more.get("tx", 0.0), more.get("tz", 0.0)]
 	if more.has("tall") or more.has("far") or more.has("g"):
 		p.append_array([uid, 0, "", more.get("tall", 1), more.get("far", 0)])
 		uid += 1
@@ -168,18 +186,20 @@ func strew(kinds: Array, count: int, area: Rect2, apart: float, spot: Callable, 
 
 
 func light(x: float, z: float, b: float, d: float, colour := "ffb060", y := 0.0, more := {}) -> void:
-	var o := {"x": r(x), "z": r(z), "y": r(maxf(y, 0.0)), "h": 1.5 + minf(y, 0.0), "b": b, "d": d, "c": colour}
+	var o := {"x": r(x), "z": r(z), "y": r(maxf(y, 0.0) + land(x, z)), "h": 1.5 + minf(y, 0.0), "b": b, "d": d, "c": colour}
 	o.merge(more, true)
 	s["lights"].append(o)
 
 
 func sound(x: float, z: float, what: String, reach: float, vol := 0.6) -> void:
-	s["sounds"].append({"x": r(x), "z": r(z), "y": 0.0, "s": what, "r": reach, "v": vol})
+	s["sounds"].append({"x": r(x), "z": r(z), "y": land(x, z), "s": what, "r": reach, "v": vol})
 
 
 # Lies on a floor; on a wall with n = the way the wall faces.
 func sticker(t: String, p: Array, w: float, h: float, turn := 0.0, n := [0, 1, 0], more := {}) -> void:
 	var i := tex(t)
+	if n[1] == 1:
+		p = [p[0], p[1] + land(p[0], p[2]), p[2]]
 	var o := {"t": s["textures"][i]["t"], "p": p, "n": n, "r": turn, "w": w, "h": h}
 	o.merge(more, true)
 	s["stickers"].append(o)
@@ -200,18 +220,18 @@ func trigger(name: String, area: Array, script: String) -> void:
 
 
 func checkpoint(name: String, x: float, z: float, y := 0.0) -> void:
-	logic["checkpoints"].append({"name": name, "x": x, "z": z, "y": y})
+	logic["checkpoints"].append({"name": name, "x": x, "z": z, "y": y + land(x, z)})
 
 
 # who = the key of an actor in the campaign's actors.json
 func creature(who: String, x: float, z: float, rot := 0.0, more := {}) -> void:
-	var o := {"actor": who, "x": r(x), "z": r(z), "rot": snappedf(rot, 0.01)}
+	var o := {"actor": who, "x": r(x), "z": r(z), "rot": snappedf(rot, 0.01), "y": land(x, z)}
 	o.merge(more, true)
 	creatures.append(o)
 
 
 func item(what: String, x: float, z: float, look := "chest", more := {}) -> void:
-	var o := {"item": what, "x": r(x), "z": r(z), "look": look}
+	var o := {"item": what, "x": r(x), "z": r(z), "y": land(x, z), "look": look}
 	o.merge(more, true)
 	loot.append(o)
 
@@ -246,3 +266,22 @@ func upper(x0: float, z0: float, x1: float, z1: float, style: String, more := {}
 
 func effect(x: float, z: float, kind: String, turn := 0.0) -> void:
 	s["effects"].append([roundi(x), roundi(z), kind, turn])
+
+
+# Goes on from a scene of the Generator.
+func take(scene: Dictionary) -> void:
+	for k in s:
+		if not scene.has(k):
+			scene[k] = s[k]
+	s = scene
+	if s.has("terrain"):
+		ter = load("res://terrain.gd").new()
+		ter.load_dict(s["terrain"])
+
+
+# Shapes the hills further: how(point, height) gives the new height.
+func shape(area: Rect2, how: Callable) -> void:
+	ter.cover(area)
+	load("res://village_gen.gd")._shape(ter, area, how)
+	ter._changed()
+	s["terrain"] = ter.to_data()

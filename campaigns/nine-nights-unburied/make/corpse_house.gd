@@ -113,7 +113,7 @@ static func make(B) -> Dictionary:
 	b.prop(P + "Vase_2.gltf", sx + 0.05, 1.15, 0.0, 0.7, {"i": saint})
 	b.prop(B.WEAPONS + "Scythe.obj", sx + 0.42, 3 * K - 0.75, PI, 1.5, {"up": 0.4, "block": 0})
 	b.prop("altar", end - 0.75, axis, PI / 2.0, 1.2, {"i": saint})
-	b.prop("asset:bundled/characters/ultimate-modular-men-feb-2022/King.gltf", end - 0.75, axis - 0.75, 0.0, 1.15, {"i": saint, "up": 1.1, "tx": PI / 2.0, "name": "Saint Hob", "block": 0})
+	b.prop("asset:bundled/characters/ultimate-modular-men-feb-2022/King.gltf", end - 0.75, axis - 0.75, 0.0, 1.15, {"i": saint, "up": 1.32, "tx": PI / 2.0, "name": "Saint Hob", "block": 0})
 	b.prop(P + "Banner_2.gltf", end - 0.12, axis, -PI / 2.0, 1.3, {"up": 1.9, "block": 0})
 	for x in [0.75, 1.35]:
 		b.prop(P + "Bench.gltf", e + x + 2.6, 0.62, 0.0, 0.62) if x < 1.0 else null
