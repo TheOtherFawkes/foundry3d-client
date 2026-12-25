@@ -161,7 +161,20 @@ if (!process.env.LOG) console.warn = console.error = console.info = () => {};
   const go = async (x, y, z, label, end = () => false) => {
     const from = await at(), way = await plan(from, [x, y, z]);
     let ok = way.r && !way.l, stuck = "";
-    for (const q of ok ? way.p : []) {
+    if (shots) {
+      // (drawing without a graphics card is too slow to steer: along the way in steps)
+      let [px, py, pz] = from;
+      for (const q of ok ? way.p : []) {
+        const n = Math.max(1, Math.ceil(Math.hypot(q[0] - px, q[2] - pz) / 0.8)), [ax, ay, az] = [px, py, pz];
+        for (let i = 1; i <= n && !(await end()); i++) {
+          [px, py, pz] = [ax + ((q[0] - ax) * i) / n, ay + ((q[1] - ay) * i) / n, az + ((q[2] - az) * i) / n];
+          await p.ask({ do: `m.token.position = Vector3(${px}, m.view.ground_at(Vector2(${px}, ${pz}), ${py} + 0.3), ${pz}); m.token.rotation.y = ${Math.atan2(ax - q[0], az - q[2])}` });
+          await door();
+        }
+      }
+      await wait(800);
+    }
+    for (const q of ok && !shots ? way.p : []) {
       let best = Infinity, still = Date.now();
       for (;;) {
         if (await end()) break;
@@ -268,6 +281,7 @@ if (!process.env.LOG) console.warn = console.error = console.info = () => {};
   await go(9.9, 8, 0, "the flame, over the glass that has had its fun");
   await use("Take the bottled flame", /whispers the names/);
   check(gret.items.some((i) => i.name === "Bottled flame"), "   the bottled flame is theirs");
+  if (!shots) check(await p.see(`m.say_label.text.contains("Gret got Bottled flame.") and m.say_label.text.contains("whispers")`), "   both lines can be read");
   check(await p.see(`m.view.sticker_fx.states.get("way up", false)`), "   the way up shows");
   await until(() => open("Lamp door"), "   the lamp door is open", 3);
   console.log("-- the glass sun");
