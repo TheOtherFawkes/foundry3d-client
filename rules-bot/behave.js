@@ -127,7 +127,7 @@ module.exports = (on) => {
         const at = where(b);
         Object.assign(e, { x: at.x, z: at.z, y: at.y });
       }
-      Object.assign(b, { name: e.name, friendly: e.dp === 1, dead: !!e.dead, body: !!e.body, owners: e.ow || [], stuck: e.mv === 0, pace: e.mv || 1, at: { x: e.x, z: e.z, y: e.y || 0 }, rot: e.rot || 0 });
+      Object.assign(b, { name: e.name, friendly: e.dp === 1, dead: !!e.dead, body: !!e.body, owners: e.ow || [], stuck: e.mv === 0, pace: e.mv || 1, ownTurn: !!e.ot, at: { x: e.x, z: e.z, y: e.y || 0 }, rot: e.rot || 0 });
       if (b.text !== e.bh) {
         b.text = e.bh;
         b.own = parse(e.bh);

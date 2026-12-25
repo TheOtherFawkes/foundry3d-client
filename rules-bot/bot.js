@@ -21,6 +21,7 @@ const Fill = require("./fill.js");
 const Joins = require("./joins.js");
 const Turns = require("./turns.js");
 const Acts = require("./acts.js");
+const Ground = require("./ground.js");
 const Looks = require("./looks.js");
 const Status = require("./status.js");
 const T = require("./triggers.js");
@@ -1949,6 +1950,11 @@ async function removeEnemies(ids, sceneName) {
     }
     for (const k of [...sc.acts.keys()]) if (k.startsWith("e:") && gone(k.slice(2), sc.name)) sc.acts.delete(k);
   }
+  // First out of their fights, so that the turn goes on to the right one.
+  for (const turn of [...fights.values()]) {
+    const list = [...new Set([...turn.order, ...[turn, ...turn.waiting].map((f) => f.enemy)].map((o) => o?.tokenId))].filter((id) => id && !sessionByToken(id)[0] && gone(id, turn.scene));
+    if (list.length) await changeFighters(turn.scene, [], list).catch((e) => console.warn("Could not take somebody out of the fight: " + e.message));
+  }
   await foundry(F.enemyDelete, { sceneId: syncSceneId, ids, sceneTag: sceneName });
   for (const [gm, p] of [...possessed]) {
     if (p.enemy && gone(p.tokenId, p.scene)) endPossession(gm, "That enemy was removed.");
@@ -3410,7 +3416,8 @@ async function handle(from, msg) {
         const sc = stateNow(s.scene);
         if (!s.enemy && led.has(s.ownerId || from)) break; // the GM walks this character (leadPlayer)
         if (riders.carried(sc, actorKey(from, s))) break; // whoever drives takes them along
-        if (!mayMove(from)) break; // not their turn: their character stays put
+        const mount = ownTurnMount(from); // on a mount with its own turn it is that turn that counts
+        if (mount ? !maySteer(from, mount) : !mayMove(from)) break; // not their turn: their character stays put
         if (teleportedAt.has(from) && Date.now() - teleportedAt.get(from) < 600) break; // steps from before a jump
         // The client records its path 10 times a second and sends it 5 times a second.
         // Pass it straight on so other clients can replay the exact movement; only
@@ -3433,7 +3440,7 @@ async function handle(from, msg) {
         if (last && last.length >= 3) s.rot = last[2]; // which way a possessed enemy faces
         pendingMoves.set(from, { x, z, y });
         const owner = s.ownerId ? sessions.get(s.ownerId) : null;
-        countSteps(sc.name, from, s, (owner || s).at || s.position, points.concat([[x, z]]));
+        countSteps(sc, from, s, mount, (owner || s).at || s.position, points.concat([[x, z, 0, y]]), msg);
         s.at = { x, z, y }; // last known spot, for USES triggers and SPAWN/PLACE at the player
         lookAround(from);
         if (owner) {
@@ -3840,7 +3847,7 @@ async function handle(from, msg) {
         }
         const targets = await targetRefs(scene, msg.targets);
         if (kind === "test") {
-          await withDice(F.rollAbility, { ...attacker, ability: itemId, light: null });
+          await payButton(mine, { ref: attacker, action: { kind, ability: itemId }, free: true }, () => withDice(F.rollAbility, { ...attacker, ability: itemId, light: null }));
         } else if (kind === "use") {
           await startUse({ scene, by: from, itemId, msg, attacker, targets, turnPlayer: mine || null, free: true });
         } else if (kind === "attack") {
@@ -3853,7 +3860,7 @@ async function handle(from, msg) {
               turnPlayer: mine || null, free: true }).catch((e) => notes.push(`${target.name}: ${pageError(e)}`));
           }
           if (notes.length) throw new Error(notes.join(" "));
-        } else throw new Error("Unknown ability.");
+        } else await sheetButton(from, attacker, { kind, id: itemId }, mine, true); // (a button of the module's own)
         break;
       }
       case "area-set": {
@@ -4025,7 +4032,7 @@ async function handle(from, msg) {
           send({ to: from, type: "sheet-result", text: "" });
           break;
         }
-        const result = await sheetButton(from, refOf(from, s), a);
+        const result = await sheetButton(from, refOf(from, s), a, turnOneOf(from));
         const secret = hideRolls && !dms.has(from) && result.rolled;
         send({ to: from, type: "sheet-result", text: secret ? "Only the GM sees this roll." : result.text });
         break;
@@ -4088,13 +4095,61 @@ async function handle(from, msg) {
         requireDm(from);
         const rolling = turnIn(sceneOf(msg));
         if (rolling?.roll && !rolling.current) for (const f of [...rolling.asking]) await flows.push(f.id, from); // on past the initiative: the GM rolls it
-        else await nextTurn(sceneOf(msg), null);
+        else {
+          const saw = Number(msg.turnId) || 0; // (Done pressed twice ends one turn, not two)
+          if (rolling && saw) await rollsDone(rolling, from);
+          await nextTurn(sceneOf(msg), null, null, saw);
+        }
         break;
       }
       case "turn-act": {
         // The GM lets somebody act now; whoever's turn it is waits. free: without the limits of a turn.
         requireDm(from);
-        await actNow(sceneOf(msg), msg.who, !!msg.free);
+        await actNow(sceneOf(msg), msg.who, !!msg.free, from);
+        break;
+      }
+      case "turn-left": {
+        // The GM sets how far whoever has the turn can still go: left (metres), or without a limit (off true / false).
+        requireDm(from);
+        const turn = turnIn(sceneOf(msg)), one = turn?.player || turn?.enemy;
+        if (!one || (msg.turnId && Number(msg.turnId) !== turn.turnId)) break;
+        if (typeof msg.off === "boolean") one.noLimit = msg.off;
+        else {
+          const left = Number(msg.left) / Systems.METRES;
+          if (!(left >= 0)) throw new Error("Write how many metres they have left.");
+          one.noLimit = false;
+          if (one.base >= NO_LIMIT) one.fixed = one.moved + left;
+          else one.adjust = one.moved + left - one.base * moveFactor(turn);
+        }
+        limitTurn(turn);
+        broadcastTurn(turn.scene);
+        break;
+      }
+      case "turn-speed": {
+        // Which of their ways to move they use (walk, fly): a player on their own turn, the GM for anybody's.
+        const s = actingSession(from), mount = ownTurnMount(from), gm = dms.has(from);
+        const turn = turnIn(gm ? sceneOf(msg) : s?.scene), one = turn?.player || turn?.enemy;
+        if (!one || !(gm || (mount ? maySteer(from, mount) : mayAct(from)))) throw new Error("Wait for your turn.");
+        if (!one.speeds?.some((v) => v.id === String(msg.id))) break;
+        one.speed = String(msg.id);
+        await readBudget(turn);
+        broadcastTurn(turn.scene);
+        break;
+      }
+      case "own-turn": {
+        // The GM gives creatures their own turn in fights (a mount, a follower), or not. In a fight that is on at once.
+        requireDm(from);
+        const scene = sceneOf(msg), ids = (Array.isArray(msg.ids) ? msg.ids : []).map(String);
+        await foundry(F.setTick, { sceneId: syncSceneId, ids, key: "ownTurn", on: !!msg.on });
+        const alive = (await shownEnemies(scene)).filter((e) => ids.includes(e.id) && !e.dead).map((e) => e.id);
+        const turn = fights.get(scene), inIt = (id) => turn.order.some((o) => o.tokenId === id);
+        if (turn) {
+          const add = msg.on ? alive.filter((id) => !inIt(id)) : [];
+          const out = msg.on ? [] : ids.filter((id) => inIt(id) && riders.driverOf(stateNow(scene), id)); // it goes with its rider again
+          if (add.length || out.length) await changeFighters(scene, add, out);
+          if (turnIn(scene)?.current && (await readBudget(turn))) broadcastTurn(scene);
+        }
+        await broadcastPositions();
         break;
       }
       case "turn-order": {
@@ -4106,16 +4161,22 @@ async function handle(from, msg) {
       case "turn-end": {
         // A player ends their own turn (or the GM the turn of what they play). turnId: which one they saw.
         const p = possessed.get(from);
-        const turn = turnOf(from);
-        if (turn?.current && msg.turnId && Number(msg.turnId) !== turn.turnId) break; // over already
+        const mount = ownTurnMount(from);
+        const turn = mount ? turnIn(actingSession(from).scene) : turnOf(from);
+        const saw = Number(msg.turnId) || 0;
+        if (turn?.current && saw && saw !== turn.turnId) break; // over already
+        if (mount && turn?.enemy?.id === mount.id) { // whoever drives ends the mount's turn
+          await nextTurn(turn.scene, null, mount.id, saw);
+          break;
+        }
         if (p && p.enemy) {
           if (!turn || !turn.enemy || turn.enemy.id !== p.tokenId) throw new Error("It isn't your turn.");
-          await nextTurn(turn.scene, null, p.tokenId);
+          await nextTurn(turn.scene, null, p.tokenId, saw);
           break;
         }
         const uid = p ? p.ownerId : from;
         if (!turn || !turn.player || turn.player.userId !== uid) throw new Error("It isn't your turn.");
-        await nextTurn(turn.scene, uid);
+        await nextTurn(turn.scene, uid, null, saw);
         break;
       }
       case "here":
@@ -4146,7 +4207,8 @@ async function handle(from, msg) {
           await ridesBack(stateNow(s.scene), playerKey(uid), p);
           await foundry(F.moveToken, { scene: s.scene, sceneId: s.sceneId, tokenId: s.tokenId, x: p.start.x, z: p.start.z, y: p.start.y });
           p.used = [];
-          p.moved = 0;
+          Object.assign(p, { moved: 0, extra: 0, parts: [], seen: null });
+          await readBudget(turn); // (what they did may have changed how far they get)
           for (const g of p.given.splice(0)) await foundry(Turns.fade, { refs: [g.ref], ids: [g.id] }); // what they used on somebody's turns
           // Items picked up this turn go back on the floor (the restore took them away again).
           const back = new Set();
@@ -5208,7 +5270,8 @@ async function handle(from, msg) {
         const notes = [];
         for (const o of all) { // one that somebody drives: the driver goes
           const driver = o.id ? riders.driverOf(sc, String(o.id)) : "";
-          if (driver[0] === "p") Object.assign(o, { userId: driver.slice(2), speed: riders.get(sc, String(o.id)).s });
+          if (driver[0] !== "p") continue;
+          Object.assign(o, { speed: riders.get(sc, String(o.id)).s, ...(hasOwnTurn(sc.name, String(o.id)) ? { lead: driver.slice(2) } : { userId: driver.slice(2) }) });
         }
         const orders = all.filter((o) => !o.userId);
         for (const o of all) if (o.userId) leadPlayer(sc, String(o.userId), o, notes);
@@ -5396,6 +5459,9 @@ function turnStateMessage(to, name) {
     // What they can do how often, as far as there is a limit: [{ id, name, n, left }].
     // Whose turns wait while this one acts in between, the first one first.
     waiting: turn.waiting.map((f) => f.current || { name: "" }),
+    // Ways to move, if there are several: [{ id, name, move (squares) }]; speed = the one in use.
+    ...(((p || turn.enemy)?.speeds || []).length > 1 ? { speeds: (p || turn.enemy).speeds, speed: (p || turn.enemy).speed } : {}),
+    noLimit: !!(p || turn.enemy)?.noLimit,
     free: !!(p || turn.enemy)?.free,
     counts: ((p || turn.enemy)?.counts || []).filter((c) => c.n !== null).map((c) => ({ id: c.id, name: c.name, n: c.n,
       left: Math.max(0, c.n - (p || turn.enemy).used.reduce((sum, u) => sum + (Number(u.cost[c.id]) || 0), 0)) })),
@@ -5448,21 +5514,70 @@ function tellAwayTurn(userId, s) {
 
 // Squares walked this turn, whoever plays the character: its player back again, or the
 // GM, goes on with what is left.
-function countSteps(name, userId, s, from, points) {
-  const turn = turnIn(name);
+// mount: the one they drive, if it has its own turn. told: what their client believes: { u: used, r: a count of its
+// own that only grows, f: factor of the ground } (tellSteps).
+function countSteps(sc, userId, s, mount, from, points, told) {
+  const turn = turnIn(sc.name);
   if (!turn || !from) return;
-  const mine = (f) => (s.enemy ? f.enemy?.id === s.tokenId : f.player?.userId === (s.ownerId || userId));
+  const mine = (f) => (mount ? f.enemy?.id === mount.id : s.enemy ? f.enemy?.id === s.tokenId : f.player?.userId === (s.ownerId || userId));
   // (somebody acts in between: their last steps before that)
   const f = mine(turn) ? turn : turn.waiting.findLast(mine);
   if (!f) return;
   const t = f.player || f.enemy;
   if (f.was && points.length) Object.assign(f.was.at, { x: points.at(-1)[0], z: points.at(-1)[1] });
-  let { x, z } = from;
-  for (const p of points) {
-    t.moved += Math.hypot(p[0] - x, p[1] - z);
-    x = p[0];
-    z = p[1];
+  const key = riders.drives(sc, actorKey(userId, s)) ? enemyKey(riders.drives(sc, actorKey(userId, s)).id) : actorKey(userId, s);
+  const map = groundFor(sc, key), y = from.y || 0;
+  walked(t, map, [from.x, from.z, y], points.map((p) => [p[0], p[1], p[3] ?? y]));
+  if (f !== turn) return;
+  const [x, z, , h] = points.at(-1), at = Ground.factor(map, x, z, h ?? y);
+  t.f = map && at !== Ground.factor(map, x, z, h ?? y, true) ? at : 0;
+  if (Number.isFinite(told.r)) t.seen = { user: userId, used: Number(told.u) || 0, raw: told.r, f: Number(told.f) || 0 };
+  tellSteps(turn, t);
+  measureWay(turn, t);
+}
+
+// Difficult ground (ground.js) for whoever this is: null = none, or it is nothing to them.
+const easy = new Set(); // keys of those
+const groundFor = (sc, key) => (sc.ground?.size && !easy.has(key) ? sc.ground : null);
+
+// They went this way: moved = squares used up, extra = what the ground added to it, parts = their ways this turn, for
+// a rules module that counts distance its own way.
+function walked(t, map, from, path) {
+  for (const { len, cost } of Ground.pieces(map, from, path)) {
+    t.moved += cost;
+    t.extra = (t.extra || 0) + cost - len;
   }
+  if (!gameSystem.can.includes("distance")) return;
+  const last = (t.parts ??= []).at(-1)?.at(-1);
+  if (!last || Math.hypot(last[0] - from[0], last[1] - from[1]) > 0.02) t.parts.push([from]);
+  t.parts.at(-1).push(...path);
+}
+const inMetres = (points) => points.map((p) => p.map((n) => n * Systems.METRES));
+async function measureWay(turn, t) {
+  if (!gameSystem.can.includes("distance") || t.measuring) return void (t.again = true);
+  t.measuring = true;
+  try {
+    do {
+      t.again = false;
+      const parts = t.parts || [], n = parts.flat().length, extra = t.extra || 0;
+      const metres = await foundry(Turns.measure, { ref: turnRef(t), parts: parts.map(inMetres), speed: t.speed });
+      if (parts === t.parts && n === parts.flat().length) t.moved = metres / Systems.METRES + extra;
+      else t.again = true;
+    } while (t.again);
+    if ((turn.player || turn.enemy) === t) tellSteps(turn, t);
+  } catch (e) {
+    console.warn("The rules module couldn't count a distance: " + e.message);
+  } finally {
+    t.measuring = false;
+  }
+}
+
+// How much of the movement is used up: to the GMs, and to whoever walks if their screen counts something else (there
+// is ground they don't know of, or the module counts its own way).
+function tellSteps(turn, t) {
+  const m = { type: "turn-moved", scene: turn.scene, turnId: turn.turnId, used: t.moved }, w = t.seen;
+  for (const gm of dms.keys()) if (gm !== w?.user) send({ to: gm, ...m });
+  if (w && (Math.abs(t.moved - w.used) > 0.05 || w.f !== t.f)) send({ to: w.user, ...m, raw: w.raw, f: t.f });
 }
 
 function sessionByToken(tokenId) {
@@ -5532,11 +5647,13 @@ function gameIcons(list) {
   return wait;
 }
 
-// How far whoever has the turn may walk, with the effects they have now. True if that changed.
+const moveFactor = (turn) => moveFactors.get(turn.player ? "p:" + turn.player.userId : "e:" + turn.enemy.id) ?? 1;
+// How far whoever has the turn may walk, with the effects they have now. True if that changed. The GM may have
+// changed it (turn-left): noLimit, adjust = squares more or less, fixed = squares where there was no limit.
 function limitTurn(turn) {
   const one = turn.player || turn.enemy;
   if (!one) return false;
-  const squares = one.free ? NO_LIMIT : one.base * (moveFactors.get(turn.player ? "p:" + one.userId : "e:" + one.id) ?? 1);
+  const squares = one.noLimit ? NO_LIMIT : one.base >= NO_LIMIT ? one.fixed ?? NO_LIMIT : Math.max(0, one.base * moveFactor(turn) + (one.adjust || 0));
   if (squares === one.allowance) return false;
   one.allowance = squares;
   return true;
@@ -5550,6 +5667,7 @@ async function readPositions(arg) {
   if (sc) riders.learn(sc, r.enemies);
   for (const p of r.players) moveFactors.set("p:" + p.userId, p.mv ?? 1);
   for (const e of r.enemies) moveFactors.set("e:" + e.id, e.mv ?? 1);
+  for (const [key, on] of [...r.players.map((p) => ["p:" + p.userId, p.eg]), ...r.enemies.map((e) => ["e:" + e.id, e.eg])]) easy[on ? "add" : "delete"](key);
   gameIcons([...(r.fxs || []), ...r.enemies.flatMap((e) => (e.dead && e.fx) || [])]);
   for (const e of r.enemies) delete e.bh; // what they do by themselves is the GM's business
   if (names.learn(r.enemies, arg.sceneTag)) namesChanged = true;
@@ -5578,33 +5696,35 @@ const turnOneOf = (userId) => { const t = turnOf(userId); return t ? t.player ||
 const turnRef = (one) => (one.id ? enemyRef(one.id, "") : playerRef(one.userId));
 
 function setBudget(one, b) {
-  one.base = one.free || b.move === null ? NO_LIMIT : b.move / Systems.METRES;
+  one.base = b.move === null ? NO_LIMIT : b.move / Systems.METRES;
+  one.speeds = b.speeds.map((s) => ({ ...s, move: s.move === null ? NO_LIMIT : s.move / Systems.METRES }));
+  one.speed = b.speed;
   one.counts = one.free ? b.counts.map((c) => ({ ...c, n: null })) : b.counts;
 }
 // Reads anew what whoever has the turn has (an item, an effect or the GM may have changed it).
 async function readBudget(turn) {
   const one = turn.player || turn.enemy;
   if (!one) return;
-  const was = JSON.stringify([one.base, one.counts]);
-  setBudget(one, await foundry(Turns.read, { ref: turnRef(one), layers: turnLayers(turn.scene), used: one.used }));
+  const now = () => JSON.stringify([one.base, one.counts, one.speeds, one.speed]), was = now(), speed = one.speed;
+  setBudget(one, await foundry(Turns.read, { ref: turnRef(one), layers: turnLayers(turn.scene), used: one.used, speed }));
   const sc = stateNow(turn.scene), v = riders.drives(sc, one.id ? enemyKey(one.id) : playerKey(one.userId));
-  if (v && !one.free) { // who drives gets as far as the vehicle does
-    const its = await foundry(Turns.read, { ref: enemyRef(v.id, ""), layers: turnLayers(turn.scene), used: [] });
-    one.base = its.move === null ? NO_LIMIT : its.move / Systems.METRES;
+  if (v && !hasOwnTurn(turn.scene, v.id)) { // who drives gets as far as the vehicle does
+    const its = await foundry(Turns.read, { ref: enemyRef(v.id, ""), layers: turnLayers(turn.scene), used: [], speed });
+    setBudget(one, { ...its, counts: one.counts });
   }
-  return limitTurn(turn) || was !== JSON.stringify([one.base, one.counts]);
+  return limitTurn(turn) || was !== now();
 }
 
 // Whoever has the turn does something ("attack" or "use"): it counts from now on, so a second click can't slip in.
 // Returns what gives it back (nothing was rolled), or throws if they can't any more. free: the GM does it, who
 // decides how often: then it only counts as long as something is left.
-async function pay(one, { scene, ref, what, itemId, free = false }) {
+async function pay(one, { scene, ref, what, itemId, action = null, free = false }) {
   if (!one) return null;
   const run = (one.paying || Promise.resolve()).then(async () => {
     const used = one.used;
-    const { budget, cost } = await foundry(Turns.spend, { ref, what, itemId: itemId || "", used, layers: turnLayers(scene) });
+    const { budget, cost } = await foundry(Turns.spend, { ref, what, itemId: itemId || "", action: action || { kind: what, itemId: itemId || "" }, used, layers: turnLayers(scene), speed: one.speed });
     setBudget(one, budget);
-    const entry = { what, itemId: itemId || "", cost };
+    const entry = { what, itemId: itemId || "", action: action || { kind: what, itemId: itemId || "" }, cost };
     used.push(entry);
     return () => {
       if (used.includes(entry)) used.splice(used.indexOf(entry), 1);
@@ -5614,6 +5734,23 @@ async function pay(one, { scene, ref, what, itemId, free = false }) {
   });
   one.paying = run.catch(() => {});
   return run.catch((e) => { if ((free || one.free) && !e.cut) return null; throw e; });
+}
+
+// Any other button of the sheet (an ability test, one of the module's own such as Dash): the module says whether it
+// takes something, and may give more movement for it in the same turn.
+async function payButton(one, { ref, action, free = false }, work) {
+  const scene = [...fights.values()].find((t) => [t, ...t.waiting].some((f) => one && (f.player || f.enemy) === one))?.scene;
+  if (!scene) return work();
+  const unpay = await pay(one, { scene, ref, what: "button", itemId: action.itemId, action, free });
+  try {
+    return await work();
+  } catch (e) {
+    unpay?.();
+    throw e;
+  } finally {
+    const turn = turnIn(scene);
+    if (turn && (turn.player || turn.enemy) === one && (await readBudget(turn).catch(() => false) || one.used.at(-1)?.what === "button")) broadcastTurn(scene);
+  }
 }
 
 // What using this item would change about turns, in a fight.
@@ -5646,6 +5783,30 @@ async function turnRulesMessage(to, scene) {
 // is cut at the enemy's turn distance in turn-based mode, shut doors on it open as the
 // creature gets there (a locked one stops it), the tokens move, and attacks at the end
 // of a way run.
+
+// This one's way as far as the movement left goes, or null if all of it does.
+async function reachable(t, map, from, path) {
+  const own = gameSystem.can.includes("distance"), left = Math.max(0, t.allowance - t.moved); // (slowed on the way: less than it has walked)
+  const list = Ground.pieces(map, from, path, own ? 0.25 : Infinity);
+  let sum = 0;
+  for (const p of list) p.sum = sum += p.cost;
+  if (own && list.length) {
+    const parts = t.parts || [], last = parts.at(-1)?.at(-1), goesOn = last && Math.hypot(last[0] - from[0], last[1] - from[1]) <= 0.02;
+    const all = await foundry(Turns.measure, { ref: turnRef(t), parts: [...parts, ...(goesOn ? [] : [[from]])].map(inMetres), speed: t.speed, tail: inMetres(list.map((p) => p.p)) });
+    const base = t.moved - (t.extra || 0);
+    let extra = 0;
+    list.forEach((p, i) => { extra += p.cost - p.len; p.sum = all[i] / Systems.METRES - base + extra; });
+  }
+  const at = list.findIndex((p) => p.sum > left + 0.01);
+  if (at < 0) return null;
+  const a = at ? list[at - 1] : { p: from, sum: 0 }, b = list[at];
+  const part = own ? 0 : Math.max(0, (left - a.sum) / (b.sum - a.sum));
+  const out = list.slice(0, at).filter((p) => p.corner).map((p) => p.p);
+  const end = a.p.map((n, i) => Math.round((n + (b.p[i] - n) * part) * 100) / 100), prev = out.at(-1) || from;
+  if (Math.hypot(end[0] - prev[0], end[1] - prev[1]) > 0.05) out.push(end);
+  return out;
+}
+
 const DOOR_REACH = 0.15; // ways lead through the middle of a door: this close to it = through it
 const ENEMY_WALK_SPEED = 4; // squares a second, as the clients' ENEMY_SPEED (main.gd)
 const DOOR_AHEAD = 0.35; // seconds a door opens before the creature is in it
@@ -5688,22 +5849,6 @@ function doorsOn(sc, from, path) {
 }
 
 // The first `far` squares of a way.
-function cutPath(from, path, far) {
-  const out = [];
-  let [px, pz, py] = from, left = far;
-  for (const [x, z, y] of path) {
-    const step = Math.hypot(x - px, z - pz);
-    if (step > left) {
-      const t = left / step;
-      if (left > 0.05) out.push([px, pz, py].map((v, i) => Math.round((v + ([x, z, y][i] - v) * t) * 100) / 100));
-      return out;
-    }
-    out.push([x, z, y]);
-    left -= step;
-    px = x; pz = z; py = y;
-  }
-  return out;
-}
 
 // Everybody sees the creature walk; doors open and triggers go off on the way.
 const doorTimers = new Map(); // enemy id -> timers of the doors on its way
@@ -5813,7 +5958,7 @@ function leadPlayer(sc, key, order, notes) {
 }
 
 // What an order comes to: { path, from, end, spent, short } or null (then notes say why).
-function planOrder(sc, order, positions, notes) {
+async function planOrder(sc, order, positions, notes) {
   const id = String(order.id || "");
   const turn = turnFor(sc.name, id); // one that isn't in the fight goes where it likes
   const e = positions.enemies.find((en) => en.id === id);
@@ -5834,21 +5979,18 @@ function planOrder(sc, order, positions, notes) {
     path = path.slice(0, locked.i);
     short = true;
   }
-  const length = (p) => p.reduce((sum, q, i) => sum + Math.hypot(q[0] - (i ? p[i - 1] : from)[0], q[1] - (i ? p[i - 1] : from)[1]), 0);
-  let spent = 0;
   if (turn && turn.enemy) {
-    const left = Math.max(0, turn.enemy.allowance - turn.enemy.moved); // (slowed on the way: less than it has walked)
-    if (length(path) > left + 0.01) {
-      path = cutPath(from, path, left);
+    const cut = await reachable(turn.enemy, groundFor(sc, enemyKey(id)), from, path);
+    if (cut) {
+      path = cut;
       notes.push(e.name + " stopped: no movement left this turn.");
       short = true;
     }
-    spent = length(path);
   }
   const at = path.length ? path[path.length - 1] : [e.x, e.z, e.y || 0];
   const prev = path.length > 1 ? path[path.length - 2] : from;
   const rot = path.length ? Math.round(Math.atan2(-(at[0] - prev[0]), -(at[1] - prev[1])) * 100) / 100 : Number(e.rot) || 0;
-  return { id, e, order, turn, from, path, at, rot, spent, short };
+  return { id, e, order, turn, from, path, at, rot, short };
 }
 
 // ---------- Followers ----------
@@ -6003,8 +6145,15 @@ async function partyOrder(from, msg) {
 }
 
 async function runEnemyOrders(sc, orders, positions, notes) {
-  const plans = orders.map((o) => (o && typeof o === "object" ? planOrder(sc, o, positions, notes) : null)).filter(Boolean);
-  const walks = plans.filter((p) => p.path.length);
+  const plans = [];
+  for (const o of orders) plans.push(await planOrder(sc, o, positions, notes));
+  for (const p of plans.splice(0)) if (p) plans.push(p);
+  for (const p of plans) { // a mount on its own turn: its rider is taken along
+    if (!p.order.lead || !p.path.length) continue;
+    if (p.turn?.enemy) walked(p.turn.enemy, groundFor(sc, enemyKey(p.id)), p.from, p.path);
+    leadPlayer(sc, p.order.lead, { from: p.from, path: p.path, speed: p.order.speed }, notes);
+  }
+  const walks = plans.filter((p) => p.path.length && !p.order.lead);
   for (const p of plans) soon.delete(p.id);
   await behave.halt(sc, plans.filter((p) => !p.path.length).map((p) => sc.beings.get(p.id)).filter(Boolean));
   for (const p of plans) behave.held(sc, p.id); // the GM leads it now
@@ -6015,7 +6164,10 @@ async function runEnemyOrders(sc, orders, positions, notes) {
     for (const p of walks) {
       if (gone.includes(p.id)) { notes.push(p.e.name + " no longer exists."); p.gone = true; continue; }
       riders.getOff(sc, enemyKey(p.id)); // it walks: off its seat
-      if (p.turn && p.turn.enemy) p.turn.enemy.moved += p.spent; // paid once the move worked
+      if (p.turn && p.turn.enemy) { // paid once the move worked
+        walked(p.turn.enemy, groundFor(sc, enemyKey(p.id)), p.from, p.path);
+        measureWay(p.turn, p.turn.enemy);
+      }
       sc.movedFrom.delete(p.id); // the GM's own place for it counts now
       walkEnemy(sc, p.id, p.from, p.path, ENEMY_WALK_SPEED);
       // Trigger zones go by square: count every square the way passes.
@@ -6260,6 +6412,9 @@ function turnOfRef(scene, ref) {
 }
 
 async function testAbility(from, s, ability, light) {
+  return payButton(turnOneOf(from), { ref: refOf(from, s), action: { kind: "test", ability } }, () => rollTest(from, s, ability, light));
+}
+async function rollTest(from, s, ability, light) {
   const lt = light && typeof light === "object" ? lightInfo({ a: light.a, b: light.a, los: true, dist: 0 }, s.vision, s.vision, stateNow(s.scene).lighting) : null;
   const r = await withDice(F.rollAbility, { ...actorRef(s), ability,
     light: lt ? { lighting: lt.lighting, self: { light: lt.attacker.light }, place: { weather: weatherInfo(stateNow(s.scene)), inside: yesNo(light.in?.[0]) } } : null });
@@ -6276,9 +6431,9 @@ async function toggleTorch(from, s) {
 }
 
 // A button of the sheet that is no attack, test or use.
-async function sheetButton(from, ref, a) {
+async function sheetButton(from, ref, a, one = null, free = false) {
   const action = {
-    kind: String(a.kind || ""),
+    kind: String(a.kind || ""), id: String(a.id || "").slice(0, 80),
     itemId: a.itemId ? String(a.itemId) : null,
     delta: Number(a.delta) || 0,
     ammoId: String(a.ammoId || ""),
@@ -6286,7 +6441,7 @@ async function sheetButton(from, ref, a) {
   };
   let result;
   try {
-    result = await withDice(F.sheetAction, { ...ref, action });
+    result = await payButton(one, { ref, action, free }, () => withDice(F.sheetAction, { ...ref, action }));
   } finally {
     // The sheet changes either way (or shows why not): send it fresh.
     if (ref.userId) await sendSheets(ref.userId);
@@ -6346,7 +6501,7 @@ async function startScript({ from, ref, scene, free = false, what, script, key =
     const t = await targetRef(scene, { targetUserId: o?.userId, targetId: o?.id }).catch(() => null);
     if (t && !refs.some((r) => r.key === t.key)) { refs.push(t); light.push((Array.isArray(msg.light) ? msg.light : [])[i] || {}); }
   }
-  const job = { id, from, ref, scene, free, msg, refs, light, off: false, presses: 0 };
+  const job = { id, from, ref, scene, free, msg, refs, light, off: false, presses: 0, turnId: turnIn(scene)?.turnId || null };
   jobs.add(job);
   scripts.set(id, doScript(job, prog, what, key ? [key] : [])
     .catch((e) => { if (!(e instanceof CalledOff)) send({ to: from, type: "error", message: pageError(e) }); })
@@ -6377,9 +6532,12 @@ async function doScript(job, prog, what, stack) {
     run = `${from}-${Date.now()}-${++scriptRuns}`;
   };
   // They may have been given somebody else to play, or their turn may be over, since it began.
-  const may = () => {
-    if (job.off) throw new CalledOff();
+  const may = async () => {
+    const off = () => { if (job.off) throw new CalledOff(); };
+    off();
     if (job.free) return requireDm(from);
+    while (turnIn(scene)?.waiting.some((f) => f.turnId === job.turnId)) await new Promise((r) => setTimeout(r, 250)); // somebody acts in between
+    off();
     const s = actingSession(from);
     if (!s || refOf(from, s).key !== ref.key) throw new CalledOff();
     if (!mayAct(from)) throw new Error(`"${what}" stopped: it isn't your turn any more.`);
@@ -6404,17 +6562,17 @@ async function doScript(job, prog, what, stack) {
     targets: job.refs.map((r) => r.name),
     post,
     press: async (name, withs) => {
-      may();
+      await may();
       const r = await pressButton(job, name, withs, stack);
       if (job.off) throw new CalledOff();
       did.push(r);
       hurt += r.damage;
       return r;
     },
-    hp: async (amount, me) => { may(); hurt += await scriptHp(job, amount, me); },
+    hp: async (amount, me) => { await may(); hurt += await scriptHp(job, amount, me); },
     get: async (name, of) => { const { f } = await field(name, of); return f.k === "bool" ? (f.v ? "yes" : "no") : f.v ?? ""; },
     change: async (name, of, how, value) => {
-      may();
+      await may();
       const { who, item, f } = await field(name, of);
       const v = how === "by" ? (Number(f.v) || 0) + Number(value) : f.k === "bool" ? /^(yes|on|true|1)$/i.test(value) : value;
       if (how === "by" && !Number.isFinite(v)) throw new Error(`"${name}" can't be changed by "${value}".`);
@@ -6457,7 +6615,7 @@ async function pressButton(job, name, withs, stack) {
   const kind = useKinds().includes(action.kind) ? "use" : action.kind;
   const itemId = String(action.itemId || "");
   if (kind === "test") {
-    const r = free ? await withDice(F.rollAbility, { ...ref, ability: action.ability, light: null })
+    const r = free ? await payButton(turnOfRef(scene, ref), { ref, action, free }, () => withDice(F.rollAbility, { ...ref, ability: action.ability, light: null }))
       : await testAbility(from, actingSession(from), action.ability, job.msg.self);
     // Unless the rules say it: as a TEST that names no DR.
     const { penalty } = await foundry(F.actorAbilities, { ...ref, place: { weather: weatherInfo(stateNow(scene)), inside: yesNo(job.msg.inside) } });
@@ -6470,7 +6628,7 @@ async function pressButton(job, name, withs, stack) {
     return { key, ok: true, damage: 0 };
   }
   if (kind !== "attack" && !(kind === "use" && gameSystem.can.includes("use"))) {
-    const result = await sheetButton(from, ref, action);
+    const result = await sheetButton(from, ref, action, turnOfRef(scene, ref), free);
     if (result.text && !free) send({ to: from, type: "sheet-result", text: hideRolls && !dms.has(from) && result.rolled ? "Only the GM sees this roll." : result.text });
     return { key, ok: true, damage: 0 };
   }
@@ -6518,7 +6676,7 @@ async function scriptHp(job, amount, me) {
   const { ref, scene } = job;
   const refs = me || (amount >= 0 && !job.refs.length) ? [ref] : job.refs;
   if (!refs.length) throw new Error("Click a character first: that is your target.");
-  const done = await foundry(Buttons.hitPoints, { who: refs, delta: amount });
+  const done = await aside(job, () => foundry(Buttons.hitPoints, { who: refs, delta: amount }));
   if (!done.length) return 0;
   const side = (r) => ({ userId: r.userId || "", id: r.enemy ? r.tokenId : "", name: r.name });
   const list = done.map((d) => ({ ...d, ref: refs[d.i], amount: d.hp - d.before }));
@@ -6526,7 +6684,7 @@ async function scriptHp(job, amount, me) {
   for (const c of list) if (c.amount < 0) noteBlow(c.ref, c.hp, ref);
   const attackId = String(nextAttackId++);
   attackLog.set(attackId, { changes: list.map((c) => ({ target: c.ref, damage: -c.amount })), attacker: ref.name, targetName: names, userId: ref.userId || "",
-    turnId: turnIn(scene)?.turnId || null, flowId: -1 });
+    scene, turnId: job.turnId, flowId: -1 });
   send({ to: "all", type: "hp-changed", scene, attackId, attacker: side(ref), names, list: list.map((c) => ({ ...side(c.ref), amount: c.amount, hp: c.hp, maxHp: c.maxHp, dead: c.dead })) });
   await broadcastPositions();
   for (const c of list) {
@@ -6634,7 +6792,21 @@ function takeTurn(turn, { current, player, enemy }, entry = "") {
 
 const tokenOf = (o) => (o?.userId ? sessions.get(String(o.userId))?.tokenId : o?.id && String(o.id)) || "";
 
-async function actNow(name, who, free) {
+// What whoever has the turn has already begun (an attack, taking something) is carried out first. by: whose
+// message this is; it can't wait for itself.
+async function rollsDone(turn, by) {
+  const users = [...new Set([...sessions.keys(), ...possessed.keys()])].filter((u) => u !== by && (actingSession(u)?.tokenId === (turn.player || turn.enemy)?.tokenId || (turn.enemy && ownTurnMount(u)?.id === turn.enemy.id)));
+  await Promise.race([Promise.all([asideLock, ...users.map((u) => queues.get(u))]), new Promise((r) => setTimeout(r, 4000))]);
+}
+
+async function actNow(name, who, free, by = "") {
+  const on = turnIn(name);
+  if (on?.current) {
+    // Nothing new from them now, but their last steps.
+    lastSteps(on, 6000);
+    on.hold = true;
+    await rollsDone(on, by).finally(() => { on.hold = false; });
+  }
   return withTurnLock(async () => {
     const turn = turnIn(name);
     if (!turn) throw new Error(fights.has(name) ? "This fight is paused until players are back in the scene." : "Turn-based mode is off.");
@@ -6648,9 +6820,9 @@ async function actNow(name, who, free) {
     const s = was && sessions.get(turn.player.userId);
     if (s) was.at = { ...(s.at || s.position) }; // (they walked on meanwhile)
     const f = { turnId: turn.turnId, current: turn.current, player: turn.player, enemy: turn.enemy, was, dead };
-    if (f.player) moveGrace = { userId: f.player.userId, until: Date.now() + 1500 }; // their last steps are on the way
+    lastSteps(f, 1500); // on the way
     turn.waiting.push(f);
-    (made.player || made.enemy).free = free;
+    Object.assign(made.player || made.enemy, { free, noLimit: free });
     takeTurn(turn, made);
     (turn.mixed ??= new Set()).add(f.turnId).add(turn.turnId);
     try {
@@ -6701,8 +6873,9 @@ function keepOthers(p, a, b) {
 let asideLock = Promise.resolve();
 async function aside({ scene, turnId }, work) {
   const turn = fights.get(scene);
-  if (!turnId || !turn?.mixed?.has(turnId) || turnId === turn.turnId) return work();
-  const run = asideLock.then(async () => {
+  if (!turn?.mixed) return work();
+  const run = asideLock.then(async () => { // (one at a time, or one would be counted to the other)
+    if (!turnId || !turn.mixed.has(turnId) || turnId === turn.turnId) return work();
     const f = turn.waiting.find((o) => o.turnId === turnId && o.was), p = turn.player;
     const see = async (one) => (one && sessions.has(one.userId) ? howIs(turn, one) : null);
     const a = await see(f?.player), b = await see(p);
@@ -6749,9 +6922,8 @@ async function goBack(turn) {
     if (now.seat?.id !== f.was.seat?.id) p.rides = now.seat;
     for (const [id, at] of Object.entries(now.rode)) if (f.was.rode[id] && far(at, f.was.rode[id])) p.rode.set(id, at);
   }
-  await readBudget(turn);
   console.log(`${turn.current.name}'s turn goes on.`);
-  broadcastTurn(turn.scene);
+  await readBudget(turn).finally(() => broadcastTurn(turn.scene));
   if (turn.player && isAway(turn.player.userId)) tellAwayTurn(turn.player.userId, sessions.get(turn.player.userId));
 }
 
@@ -6782,6 +6954,7 @@ async function beginTurn(turn) {
     if (!st || !st.current) throw new Error("Turn-based mode has ended in Foundry.");
     turn.round = st.round;
     turn.order = st.order;
+    turn.entry = st.current.entry;
     const made = await turnOfToken(turn, st.current.tokenId);
     if (made && !made.dead) {
       takeTurn(turn, made, st.current.entry);
@@ -6801,7 +6974,7 @@ async function beginTurn(turn) {
 
 // On to the next in Foundry's order. True if that starts a new round.
 async function stepTurn(turn) {
-  const r = await foundry(F.combatNext, { combatId: turn.combatId });
+  const r = await foundry(F.combatNext, { combatId: turn.combatId, after: turn.entry, round: turn.round });
   turn.round = r.round;
   if (r.ask) turn.roll = "party";
   return r.newRound;
@@ -6881,7 +7054,7 @@ function initiativeDone(flow) {
 
 // Tokens of [{ userId } or { id }] that are in this scene. all: dead ones and leftovers too.
 // followers: the players' creatures that are with them too (a trigger starts the fight; the GM's list has them already).
-const comesAlong = (scene, id) => { const b = stateNow(scene).beings.get(id); return !!b?.owners?.length && !b.dead && !riders.driverOf(stateNow(scene), id) && (behave.isFollowing(b) || !!playerIn("", id)); };
+const comesAlong = (scene, id) => { const b = stateNow(scene).beings.get(id); return (!!b?.ownTurn && !b.dead) || !!b?.owners?.length && !b.dead && !riders.driverOf(stateNow(scene), id) && (behave.isFollowing(b) || !!playerIn("", id)); };
 async function fightersOf(scene, list, all = false, followers = false) {
   if (!Array.isArray(list)) return [];
   const enemies = await shownEnemies(scene);
@@ -7036,16 +7209,17 @@ async function goOnFights() {
 
 // Move on to the next turn. With `userId`, only if it is still that player's
 // turn (checked inside the lock), so a late "end turn" can't skip the next one.
-async function nextTurn(name, userId, enemyId) {
+async function nextTurn(name, userId, enemyId, turnId = 0) {
   return withTurnLock(async () => {
     const turn = turnIn(name);
     if (!turn) throw new Error(fights.has(name) ? "This fight is paused until players are back in the scene." : "Turn-based mode is off.");
     if (userId != null && !(turn.player && turn.player.userId === userId)) return;
     if (enemyId != null && !(turn.enemy && turn.enemy.id === enemyId)) return;
+    if (turnId && turn.current && turn.turnId !== turnId) return;
     if (turn.roll && !turn.waiting.length) return; // initiative first
     // Nobody may act while the turn changes. The player whose turn ends still
     // gets their last movement (already on its way) stored for a moment.
-    if (turn.player) moveGrace = { userId: turn.player.userId, until: Date.now() + 1500 };
+    lastSteps(turn, 1500);
     if (turn.waiting.length) return goBack(turn);
     await fadeTurns([(turn.player || turn.enemy)?.tokenId]);
     holdTurn(turn);
@@ -7059,6 +7233,7 @@ async function nextTurn(name, userId, enemyId) {
 function mayAct(userId) {
   const turn = turnOf(userId);
   if (!turn) return true;
+  if (turn.hold) return false; // the GM is just letting somebody else act
   // The GM playing a token acts on that token's turn: an enemy's, or its player's.
   const p = possessed.get(userId);
   if (p) return p.enemy ? !!(turn.enemy && turn.enemy.id === p.tokenId) : !!(turn.player && turn.player.userId === p.ownerId);
@@ -7066,7 +7241,22 @@ function mayAct(userId) {
 }
 
 // Movement also counts briefly after a player's turn ended (see nextTurn).
-let moveGrace = null;
+let moveGrace = null; // { userId, until }, or { mount: id, until } for whoever steers one on its own turn
+function lastSteps(turn, ms) {
+  if (turn.player) moveGrace = { userId: turn.player.userId, until: Date.now() + ms };
+  else if (turn.enemy && riders.driverOf(stateNow(turn.scene), turn.enemy.id)) moveGrace = { mount: turn.enemy.id, until: Date.now() + ms };
+}
+// A creature with its own place in the fight that is on, though it has a rider or follows somebody.
+const hasOwnTurn = (scene, id) => !!stateNow(scene).beings.get(id)?.ownTurn && !!turnFor(scene, id);
+// The mount or vehicle this user drives, if it has its own turn: then they steer it on that one, not on theirs.
+function ownTurnMount(userId) {
+  const s = actingSession(userId), v = s && riders.drives(stateNow(s.scene), actorKey(userId, s));
+  return v && hasOwnTurn(s.scene, v.id) ? v : null;
+}
+function maySteer(userId, v) {
+  const turn = turnIn(actingSession(userId).scene);
+  return !!turn && ((turn.enemy?.id === v.id && !turn.hold) || !!(moveGrace && moveGrace.mount === v.id && Date.now() < moveGrace.until));
+}
 function mayMove(userId) {
   const uid = possessed.get(userId)?.ownerId || userId;
   return mayAct(userId) || !!(moveGrace && moveGrace.userId === uid && Date.now() < moveGrace.until);
@@ -8307,7 +8497,7 @@ async function broadcastPositions() {
       const msg = { type: "positions", players: r.players.filter((p) => !sessions.get(p.userId)?.bodyElsewhere).map((p) => {
         const s = sessions.get(p.userId);
         return { ...p, away: !!s && isAway(p.userId) && (!s.extra || s.players.size > 0), extra: !!s?.extra, rot: s?.rot, down: down.get(p.userId) || "", ac: states.get(scene)?.acts.get("p:" + p.userId) };
-      }), enemies: living.map((e) => ({ ...e, ...(states.has(scene) ? riders.entry(states.get(scene), e) : {}), ...onItsWay(scene, e.id), ...(e.ow && comesAlong(scene, e.id) ? { fo: 1 } : {}), ac: states.get(scene)?.acts.get("e:" + e.id) })), ...(r.fxs?.length ? { fxs: r.fxs } : {}), scene };
+      }), enemies: living.map((e) => ({ ...e, ...(states.has(scene) ? riders.entry(states.get(scene), e) : {}), ...onItsWay(scene, e.id), ...((e.ow || e.ot) && comesAlong(scene, e.id) ? { fo: 1 } : {}), ac: states.get(scene)?.acts.get("e:" + e.id) })), ...(r.fxs?.length ? { fxs: r.fxs } : {}), scene };
       const turn = turnIn(scene);
       if (turn && limitTurn(turn)) broadcastTurn(scene);
       if (isLive(scene)) send({ to: "all", ...msg });

@@ -200,13 +200,13 @@ const LOAD_HOLD := ["handout-shown", "loot", "world-props", "world-prop", "prop-
 # These happen in one scene: left out while this screen shows another one (_other_scene).
 # Sent for the character we are in: they don't count for the next one after a switch.
 const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "trade-ask", "trade-offer", "trade-agree", "shop-look", "shop-deal", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
-	"macro-list", "macro-save", "macro-check", "macro-run", "macro-aimed", "button-get", "button-save", "stats-get", "stats-set", "turn-end", "turn-reset", "import-apply", "import-undo"]
+	"macro-list", "macro-save", "macro-check", "macro-run", "macro-aimed", "button-get", "button-save", "stats-get", "stats-set", "turn-end", "turn-reset", "turn-speed", "import-apply", "import-undo"]
 const BODY_REACH := 1.6            # how near to a body to search it
 const SHOP_REACH := 2.0            # and to somebody who sells
 const BODY_AIM := 0.45             # and how straight at it, beside something else to use
 # What counts on the creation screen; the rest comes when we enter the world.
 const MAKING_ONLY := ["system", "making", "joined", "char-options", "char-owned", "char-rolled", "error", "load-scene", "asset-ready"]
-const SCENE_ONLY := ["turn-state", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather", "travel", "ping", "area",
+const SCENE_ONLY := ["turn-state", "turn-moved", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather", "travel", "ping", "area",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
 	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level", "scene-level"]
 var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
@@ -254,7 +254,10 @@ var turn_active := false       # a fight is on and we are in it: we act only on 
 var my_turn := false
 var turn_id := -1
 var turn_allowance := 0.0      # squares we may move this turn
-var turn_used := 0.0           # squares moved so far this turn
+var turn_used := 0.0           # squares used up so far this turn
+var turn_walked := 0.0         # the same as far as this screen can tell; only grows, so the rules bot's word can be set against it
+var turn_walker := false       # it is our turn, or that of the mount we steer
+var ground_factor := 0.0       # the rules bot says that a metre here uses up this many (0 = nothing special)
 var turn_counts: Array = []    # what we can do how often this turn: [{id, name, n, left}] (rules-bot/turns.js)
 var turn_waiting := false      # sent "end turn" or "reset turn": hold still until the bot answers
 var move_ring: MeshInstance3D  # shows how far we can still move
@@ -1858,6 +1861,8 @@ func _on_module_message(msg: Dictionary) -> void:
 				sheet.set_status(str(msg.get("text", "")))
 		"turn-state":
 			_on_turn_state(msg)
+		"turn-moved":
+			_on_turn_moved(msg)
 		"turn-reset":
 			if joined and _playing():
 				area.stop()
@@ -2590,8 +2595,9 @@ func _process(delta: float) -> void:
 	# Turn-based: no walking on others' turns (looking around is fine), and on
 	# ours only as far as the allowance reaches.
 	var remaining := INF
-	if turn_active:
-		remaining = maxf(turn_allowance - turn_used, 0.0) if my_turn and not turn_waiting else 0.0
+	var bound := turn_active or _own_mount() != ""
+	if bound:
+		remaining = maxf(turn_allowance - turn_used, 0.0) / maxf(_ground_here(), 0.01) if _may_walk() and not turn_waiting else 0.0
 	if along:
 		token.rotation.y = wrapf(token.rotation.y + turn * TURN_SPEED * delta, -PI, PI)
 		token.position = view.road.walk(token.position, Vector2(strafe, -walk).limit_length(1.0).rotated(-token.rotation.y) * my_pace, delta, BODY_RADIUS)
@@ -2606,8 +2612,10 @@ func _process(delta: float) -> void:
 			# Walls in the scene stop us; we slide along them.
 			var before := token.position
 			token.position = view.slide_move(token.position, motion, BODY_RADIUS)
-			if turn_active:
-				turn_used += Vector2(before.x, before.z).distance_to(Vector2(token.position.x, token.position.z))
+			if bound:
+				var used: float = Vector2(before.x, before.z).distance_to(Vector2(token.position.x, token.position.z)) * _ground_here()
+				turn_used += used
+				turn_walked += used
 	# Feet on the ground: floors of levels, ramps and stairs (or falling).
 	var gy := token.position.y if view.scene_loading or load_state != "" else _follow_ground(Vector2(token.position.x, token.position.z), token.position.y, delta)
 	if along or gy != token.position.y or turn != 0.0 or walk != 0.0 or strafe != 0.0:
@@ -2672,7 +2680,10 @@ func _send_path(now: bool) -> void:
 		last_sent_yaw = token.rotation.y
 		last_sent_y = token.position.y
 		# x/z is the final position (what Foundry stores); path is the replay.
-		_send({"type": "move", "x": pos.x, "z": pos.y, "y": snappedf(token.position.y, 0.01), "path": path_buffer.duplicate()})
+		var step := {"type": "move", "x": pos.x, "z": pos.y, "y": snappedf(token.position.y, 0.01), "path": path_buffer.duplicate()}
+		if turn_walker:
+			step.merge({"u": snappedf(turn_used, 0.001), "r": snappedf(turn_walked, 0.001), "f": ground_factor})
+		_send(step)
 	path_buffer.clear()
 
 
@@ -4023,8 +4034,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			_use_nearby()
 			get_viewport().set_input_as_handled()
 			return
-	if event is InputEventKey and event.pressed and not event.echo and turn_active and my_turn:
+	if event is InputEventKey and event.pressed and not event.echo and ((turn_active and my_turn) or _steering()):
 		if turn_waiting:
+			return
+		if event.is_action_pressed("next_speed") and _speeds().size() > 1:
+			var ids := _speeds().map(func(s): return str(s.get("id", "")))
+			_send_path(true)
+			_send({"type": "turn-speed", "id": ids[(ids.find(str(turn_msg.get("speed", ""))) + 1) % ids.size()]})
+			get_viewport().set_input_as_handled()
 			return
 		if event.is_action_pressed("end_turn"):
 			# Our last steps go first, so they count before the turn moves on.
@@ -4033,7 +4050,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_send({"type": "turn-end", "turnId": turn_id})
 			get_viewport().set_input_as_handled()
 			return
-		if event.is_action_pressed("reset_turn"):
+		if event.is_action_pressed("reset_turn") and my_turn:
 			roll_label.text = "Resetting your turn ..."
 			_send_path(true)
 			turn_waiting = true
@@ -4703,11 +4720,14 @@ func _on_turn_state(msg: Dictionary) -> void:
 	# Those whose turns wait while somebody acts in between; they and that one may stand outside the order.
 	var held: Array = (msg["waiting"] if msg.get("waiting") is Array else []).filter(func(o): return o is Dictionary)
 	turn_active = bool(msg.get("active", false)) and msg.get("order") is Array and (msg["order"] + held + [cur]).any(func(o): return o is Dictionary and _is_us(o))
-	var was_mine := my_turn
+	var was_ours := turn_walker
 	my_turn = turn_active and _is_us(cur)
+	turn_walker = my_turn or _steering()
 	var new_id := int(msg.get("turnId", -1))
-	if my_turn and (new_id != turn_id or not was_mine):
+	if turn_walker and (new_id != turn_id or not was_ours):
 		turn_used = float(msg.get("used", 0.0))  # a fresh turn, or one that another played so far
+		turn_walked = turn_used
+		ground_factor = 0.0
 	if new_id != turn_id or not turn_active:
 		turn_waiting = false
 	turn_id = new_id
@@ -4730,7 +4750,9 @@ func _on_turn_state(msg: Dictionary) -> void:
 				_turn_text += "\nYour turn waits. It goes on after this."
 			elif not names.is_empty():
 				_turn_text += "\nAfter this: %s again." % names[-1]
-		if not turn_active:
+		if _steering():
+			_turn_text += ": you steer it"
+		elif not turn_active:
 			_turn_text += "\n%s not in this fight." % (token_label.text + " is" if several else "You are")
 	var order := []
 	if on and msg.get("order") is Array:
@@ -4747,6 +4769,46 @@ func _on_turn_state(msg: Dictionary) -> void:
 var _turn_text := ""
 
 
+# How much of the movement is really used up, when the rules bot counts something else than this screen.
+func _on_turn_moved(msg: Dictionary) -> void:
+	if int(msg.get("turnId", -1)) != turn_id:
+		return
+	if is_dm:
+		dm.on_message(msg)
+	if msg.has("raw") and turn_walker:
+		turn_used = float(msg.get("used", 0.0)) + maxf(turn_walked - float(msg["raw"]), 0.0)
+		ground_factor = float(msg.get("f", 0.0))
+
+
+# The mount or vehicle we drive if it has its own turn in the fight that is on, else "": then it goes on that turn, not on ours.
+func _own_mount() -> String:
+	if not bool(turn_msg.get("active", false)) or not turn_msg.get("order") is Array:
+		return ""
+	var m: Dictionary = riding.mine()
+	if m.is_empty() or str(m["v"].get("d", "")) != riding.my_key() or int(m["en"]["entry"].get("ot", 0)) == 0:
+		return ""
+	var there: Array = turn_msg["order"] + (turn_msg["waiting"] if turn_msg.get("waiting") is Array else []) + [turn_msg.get("current", {})]
+	return m["id"] if there.any(func(o): return o is Dictionary and str(o.get("id", "")) == m["id"]) else ""
+
+
+func _steering() -> bool:
+	var id := _own_mount()
+	return id != "" and turn_msg.get("current") is Dictionary and str(turn_msg["current"].get("id", "")) == id
+
+
+func _may_walk() -> bool:
+	return _steering() if _own_mount() != "" else my_turn
+
+
+# How many metres of the movement a metre uses up where we stand.
+func _ground_here() -> float:
+	return ground_factor if ground_factor > 0.0 else 1.0
+
+
+func _speeds() -> Array:
+	return turn_msg["speeds"].filter(func(s): return s is Dictionary) if turn_msg.get("speeds") is Array else []
+
+
 # Whether this one of turn-state ({userId} or {id}) is us: our character, or the token the GM plays.
 func _is_us(cur: Dictionary) -> bool:
 	if possessing:
@@ -4761,11 +4823,15 @@ func _update_turn_label() -> void:
 		hud.set_turn_text("")
 		return
 	var t := _turn_text
-	if my_turn:
-		var have := [] if turn_allowance > NO_LIMIT else ["%.1f m left" % (maxf(turn_allowance - turn_used, 0.0) * Pointer.Models.SQUARE)]
+	if my_turn or _steering():
+		var have := [] if turn_allowance > NO_LIMIT or not _may_walk() else ["%.1f m left" % (maxf(turn_allowance - turn_used, 0.0) * Pointer.Models.SQUARE)]
+		var ways := _speeds()
+		for s in ways:
+			if str(s.get("id", "")) == str(turn_msg.get("speed", "")) and _may_walk():
+				have = ["%s: %s" % [str(s.get("name", "")), have[0] if not have.is_empty() else "no limit"]]
 		for c in turn_counts:
 			have.append("%s: %d of %d" % [str(c.get("name", "")), int(c.get("left", 0)), int(c.get("n", 0))])
-		t += "   %s\n" % ", ".join(PackedStringArray(have)) + InputActions.fmt("{end_turn}: end turn   {reset_turn}: reset turn")
+		t += "   %s\n" % ", ".join(PackedStringArray(have)) + InputActions.fmt("{end_turn}: end turn" + ("   {reset_turn}: reset turn" if my_turn else "") + ("   {next_speed}: move another way" if ways.size() > 1 else ""))
 	hud.set_turn_text(t)
 
 
@@ -4774,6 +4840,8 @@ func _on_turn_reset(msg: Dictionary) -> void:
 	turn_waiting = false
 	token.position = _landing(msg)
 	turn_used = 0.0
+	turn_walked = 0.0
+	ground_factor = 0.0
 	path_buffer.clear()
 	last_sent = Vector2(token.position.x, token.position.z)
 	_update_camera()
@@ -4877,7 +4945,7 @@ const NO_LIMIT := 100000.0  # squares: more than this = they walk as far as they
 
 func _update_move_ring() -> void:
 	var left := turn_allowance - turn_used
-	var show := turn_active and my_turn and left > 0.02 and turn_allowance <= NO_LIMIT
+	var show := (turn_active or _steering()) and _may_walk() and left > 0.02 and turn_allowance <= NO_LIMIT
 	if move_ring == null:
 		if not show:
 			return

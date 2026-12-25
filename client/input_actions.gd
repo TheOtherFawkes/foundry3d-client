@@ -132,6 +132,7 @@ static var ACTIONS := [
 	{"id": "prompt_5", "mode": "player", "keys": [[KEY_J, 0]], "group": "prompt", "name": "roll window: choice 5"},
 	{"id": "prompt_6", "mode": "player", "keys": [[KEY_K, 0]], "group": "prompt", "name": "roll window: choice 6"},
 	{"id": "end_turn", "mode": "player", "keys": [[KEY_ENTER, 0], [KEY_KP_ENTER, 0]], "label": "end your turn"},
+	{"id": "next_speed", "mode": "player", "keys": [[KEY_Y, 0]], "label": "in a fight: move another way (walk, fly), if your game system has several"},
 	{"id": "reset_turn", "mode": "player", "keys": [[KEY_BACKSPACE, M_SHIFT]], "label": "reset your turn"},
 	{"id": "return_gm", "mode": "player", "keys": [[KEY_F4, 0]], "label": "back to the GM view (when the GM plays a character)"},
 ]

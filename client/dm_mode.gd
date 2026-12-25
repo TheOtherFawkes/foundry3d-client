@@ -314,6 +314,7 @@ var checkpoint_placed := false
 # Turn-based mode
 var turn_on := false
 var turn_order: Array = []     # who is in the fight, in order: [{userId or id, name}]
+var turn_id := 0               # which turn that is
 var turn_key := ""            # whose turn it is, as _fight_key gives it
 var fight_out := {}            # players, and creatures that are with them, left out of the next fight: id -> true
 var fight_box: VBoxContainer   # the Combat window's list: everyone here, In or Out
@@ -321,6 +322,12 @@ var fight_buttons: Control     # Add / Take out selected, while a fight runs
 var fight_pick := ["", ""]     # who is picked in it: [key, which of their turns in the order]
 var fight_map_pick := ""       # the one selected on the map when that was last looked at
 var pick_label: Label          # who that is
+var left_box: Control          # how far whoever has the turn can still go
+var left_spin: SpinBox
+var left_off: CheckBox
+var left_speed: OptionButton
+var turn_allowance := 0.0      # squares
+var turn_used := 0.0
 var pick_box: Control          # Act now and the order's buttons
 var act_free: CheckBox         # Act now without the limits of a turn
 var order_buttons: Array = []  # Up, Down, One more turn, Remove turn
@@ -827,6 +834,7 @@ func on_message(msg: Dictionary) -> void:
 			var acting: bool = turn_on and msg.get("waiting") is Array and not msg["waiting"].is_empty()
 			next_button.text = ("Done (%s)" if acting else "Next turn (%s)") % InputActions.key_text("turn_next")
 			turn_trigger = str(msg.get("trigger", ""))
+			turn_id = int(msg.get("turnId", 0))
 			turn_paused = bool(msg.get("paused", false))
 			var tc = msg.get("current", {})
 			turn_enemy = str(tc.get("id", "")) if turn_on and tc is Dictionary and str(tc.get("kind", "")) == "enemy" else ""
@@ -845,9 +853,13 @@ func on_message(msg: Dictionary) -> void:
 			else:
 				turn_text = "Turn-based mode: off"
 			turn_label.text = turn_text
+			_show_left(msg)
 			turn_order = msg["order"] if msg.get("order") is Array else []
 			turn_key = _fight_key(tc) + "|" + str(tc.get("entry", "")) if turn_on and tc is Dictionary else ""
 			_update_fight_list()
+		"turn-moved":
+			turn_used = float(msg.get("used", 0.0))
+			_fill_left()
 		"logic-checked":
 			var errs = msg.get("errors", [])
 			trig_result.text = "Script OK." if not errs is Array or errs.is_empty() \
@@ -946,6 +958,31 @@ func _build_ui() -> void:
 	turn_button.tooltip_text = "Everyone acts in Foundry's combat order, with limited movement per turn. %s toggles." % InputActions.key_text("turn_toggle")
 	next_button = _keys_text(_button(trow, "", _on_turn_next), "Next turn (%s)", "turn_next")
 	next_button.tooltip_text = "End the current turn and pass to the next in order. While somebody acts in between: they are done, and the turn that waited goes on."
+	left_box = HFlowContainer.new()
+	box.add_child(left_box)
+	_label(left_box, "Movement left")
+	left_spin = SpinBox.new()
+	left_spin.step = 0.1
+	left_spin.max_value = 100
+	left_spin.allow_greater = true
+	left_spin.custom_arrow_step = 1.5
+	left_spin.suffix = "m"
+	left_spin.tooltip_text = "How far whoever has the turn can still go. Type another number at any moment; it counts at once, for this turn."
+	left_spin.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	left_spin.value_changed.connect(func(v: float): _send_here({"type": "turn-left", "turnId": turn_id, "left": v}))
+	left_box.add_child(left_spin)
+	left_off = CheckBox.new()
+	left_off.text = "No limit"
+	left_off.focus_mode = Control.FOCUS_NONE
+	left_off.tooltip_text = "They walk as far as they like for the rest of this turn."
+	left_off.toggled.connect(func(on: bool): _send_here({"type": "turn-left", "turnId": turn_id, "off": on}))
+	left_box.add_child(left_off)
+	left_speed = OptionButton.new()
+	left_speed.focus_mode = Control.FOCUS_NONE
+	left_speed.tooltip_text = "Which of their ways to move they use now. What they have walked already counts for all of them."
+	left_speed.item_selected.connect(func(i: int): _send_here({"type": "turn-speed", "id": str(left_speed.get_item_metadata(i))}))
+	left_box.add_child(left_speed)
+	left_box.visible = false
 	var who := _label(box, "WHO IS IN THE FIGHT")
 	who.add_theme_font_size_override("font_size", 12)
 	who.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -6322,6 +6359,29 @@ func _on_fight_selected(on: bool) -> void:
 	_set_in_fight(keys, on)
 
 
+# The movement left of whoever has the turn (turn-state).
+func _show_left(msg: Dictionary) -> void:
+	var cur = msg.get("current")
+	left_box.visible = turn_on and cur is Dictionary and not (cur as Dictionary).is_empty()
+	turn_allowance = float(msg.get("allowance", 0.0))
+	turn_used = float(msg.get("used", 0.0))
+	left_off.set_pressed_no_signal(turn_allowance > 100000.0)
+	left_spin.editable = not left_off.button_pressed
+	left_speed.clear()
+	for s in msg.get("speeds", []):
+		left_speed.add_item(str(s.get("name", "")))
+		left_speed.set_item_metadata(-1, str(s.get("id", "")))
+		if str(s.get("id", "")) == str(msg.get("speed", "")):
+			left_speed.select(left_speed.item_count - 1)
+	left_speed.visible = left_speed.item_count > 1
+	_fill_left()
+
+
+func _fill_left() -> void:
+	if not left_spin.get_line_edit().has_focus():
+		left_spin.set_value_no_signal(0.0 if left_off.button_pressed else maxf(turn_allowance - turn_used, 0.0) * Models.SQUARE)
+
+
 func _on_act_now() -> void:
 	if fight_pick[0] == "":
 		return
@@ -6342,7 +6402,7 @@ func _on_turn_next() -> void:
 	if not turn_on:
 		_status("Turn-based mode is off (%s starts it)." % InputActions.key_text("turn_toggle"))
 		return
-	_send_here({"type": "turn-next"})
+	_send_here({"type": "turn-next", "turnId": turn_id})
 
 
 # Right-drag takes the last effect placed on a square (they stack).
