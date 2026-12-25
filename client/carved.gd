@@ -26,6 +26,10 @@ const FEET := [0.5, 0.95]       # heights above the feet at which a body has to 
 const LOW := 1.5                # a cave's floor up to this far above the ground belongs to the ground storey
 const KNEE := 0.4               # how much the floor may rise from one column to the next to be one way
 const OVER := 0.7               # outside, feet may be on a floor a cave's ceiling pokes through a little: tested from here up
+const ROUND: Array[Vector3] = [Vector3(1, 0, 0), Vector3(0.924, 0, 0.383), Vector3(0.707, 0, 0.707), Vector3(0.383, 0, 0.924),
+		Vector3(0, 0, 1), Vector3(-0.383, 0, 0.924), Vector3(-0.707, 0, 0.707), Vector3(-0.924, 0, 0.383),
+		Vector3(-1, 0, 0), Vector3(-0.924, 0, -0.383), Vector3(-0.707, 0, -0.707), Vector3(-0.383, 0, -0.924),
+		Vector3(0, 0, -1), Vector3(0.383, 0, -0.924), Vector3(0.707, 0, -0.707), Vector3(0.924, 0, -0.383)]
 const FLAT := 0.6               # normals steeper up than this are floor: openings leave it
 const SHEETS := 1.0e7           # pathfind.gd: levels from here on are floors of a cave
 const Areas := preload("res://areas.gd")
@@ -244,8 +248,9 @@ func floor_at(p: Vector2, from_y: float) -> float:
 	if blocks.is_empty():
 		return -INF
 	var y := _floor(p, from_y - 1000.0, from_y + view.STEP_UP, from_y)
-	if y == -INF:
-		y = _floor(p, from_y + view.STEP_UP, from_y + 1.5, from_y + 1.0)  # (it stands in the rock: up)
+	if y > -INF and inside(p, y):
+		return y
+	y = _floor(p, from_y + view.STEP_UP, from_y + 1.5, from_y + 1.0)  # (it stands in the rock: up)
 	return y if y > -INF and inside(p, y) else -INF
 
 
@@ -281,8 +286,9 @@ func _floor(p: Vector2, lo: float, hi: float, under: float) -> float:
 	var z := floori(q.y)
 	var u := q.x - x
 	var t := q.y - z
-	var sum := 0.0
-	var all := 0.0
+	var got := PackedFloat32Array()
+	var parts := PackedFloat32Array()
+	var first := -1  # the closest one: passages of other heights beside it don't count
 	for k in 4:
 		var c := _col(x + (k & 1), z + (k >> 1))
 		var best := -INF
@@ -290,9 +296,16 @@ func _floor(p: Vector2, lo: float, hi: float, under: float) -> float:
 			if c[i] >= lo and c[i] <= hi and c[i + 1] > under:
 				best = c[i]
 		if best > -INF:
-			var part := ((u if k & 1 else 1.0 - u) * (t if k >> 1 else 1.0 - t)) + 0.0001
-			sum += best * part
-			all += part
+			got.append(best)
+			parts.append(((u if k & 1 else 1.0 - u) * (t if k >> 1 else 1.0 - t)) + 0.0001)
+			if first < 0 or parts[-1] > parts[first]:
+				first = parts.size() - 1
+	var sum := 0.0
+	var all := 0.0
+	for i in got.size():
+		if absf(got[i] - got[first]) < 1.0:
+			sum += got[i] * parts[i]
+			all += parts[i]
 	return sum / all if all > 0.02 else -INF
 
 
@@ -307,13 +320,18 @@ func gap(p: Vector3, radius: float) -> float:
 		if v < 0.0 and h < OVER:
 			q.y = p.y + OVER
 			v = at(q)
-		v = absf(v)
-		if v < 0.99 and not _is_open(q):
-			if v < radius:  # (bumps make the field flatter than true distance in places)
-				var g := Vector3(at(q + Vector3(0.2, 0, 0)) - at(q - Vector3(0.2, 0, 0)), at(q + Vector3(0, 0.2, 0)) - at(q - Vector3(0, 0.2, 0)),
-						at(q + Vector3(0, 0, 0.2)) - at(q - Vector3(0, 0, 0.2))) / 0.4
-				v /= clampf(g.length(), 0.6, 1.0)
-			best = minf(best, v - radius)
+		if absf(v) >= 0.99 or _is_open(q):
+			continue
+		var free := absf(v) - radius
+		if free < 0.0:  # so close it is measured: the field is flatter than true distance in places
+			free = 0.0
+			for d in ROUND:
+				var w := at(q + d * radius)
+				if (w > 0.0) != (v > 0.0):
+					var far := radius * v / (v - w)
+					if far - radius < free and not _is_open(q + d * far):
+						free = far - radius
+		best = minf(best, free)
 	return best
 
 
