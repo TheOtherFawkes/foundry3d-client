@@ -316,6 +316,8 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       dp: Number(t.disposition) || 0, // 1 friendly, 0 neutral, -1 hostile (travel.js)
       bh: typeof f.behave === "string" ? f.behave : "", // what it does by itself (behave.js)
       ...((o) => (o.length ? { ow: o } : {}))(players.filter((u) => t.actor?.ownership?.[u.id] === 3).map((u) => u.id)), // whose it is
+      ride: f.ride || null, // its seats, and who is on them (riders.js)
+      on: f.riders || null,
       hp,
       maxHp,
       // Actors without HP in this system (or with none set) never count as dead.
@@ -2326,20 +2328,31 @@ async function setFollow({ actorId, on }) {
   await game.actors.get(actorId)?.update({ "flags.foundry3d.follow": !!on });
 }
 
+// Seats of a creature (riders.js clean; null = none), and who is on them.
+async function setRide({ sceneId, list }) {
+  const scene = game.scenes.get(sceneId);
+  for (const { id, ride, riders } of list) {
+    const t = scene.tokens.get(id);
+    if (!t) continue;
+    if (ride !== undefined) await t.update({ "flags.foundry3d.ride": ride });
+    if (riders !== undefined) await t.update({ "flags.foundry3d.riders": riders });
+  }
+}
+
 // The character a player was in last ("" = the one they join with), for their next join.
 async function setPlaying({ userId, id }) {
   await game.users.get(userId)?.update({ "flags.foundry3d.playing": id });
 }
 
 // Living creatures in these 3D scenes that belong to a player. (The dead stay where they are.)
-async function ownedCreatures({ sceneId, scenes }) {
+async function ownedCreatures({ sceneId, scenes, also = [] }) {
   const dead = foundry3dCore.noHp;
   const scene = game.scenes.get(sceneId);
   const size = scene.grid.size;
   const d = scene.dimensions;
   const players = game.users.filter((u) => u.role < CONST.USER_ROLES.GAMEMASTER);
   return scene.tokens
-    .filter((t) => t.flags?.foundry3d?.enemy && !t.flags.foundry3d.body && !t.hidden && !dead(t.actor) && scenes.includes(t.flags.foundry3d.scene || "") && players.some((u) => t.actor?.ownership?.[u.id] === 3))
+    .filter((t) => t.flags?.foundry3d?.enemy && !t.flags.foundry3d.body && !t.hidden && !dead(t.actor) && scenes.includes(t.flags.foundry3d.scene || "") && (also.includes(t.id) || players.some((u) => t.actor?.ownership?.[u.id] === 3)))
     .map((t) => ({
       id: t.id, scene: t.flags.foundry3d.scene || "", rot: Number(t.flags.foundry3d.rot) || 0,
       x: (t.x + (t.width * size) / 2 - d.sceneX - d.sceneWidth / 2) / size,
@@ -2363,6 +2376,7 @@ async function disableCanvas() {
 }
 
 module.exports = {
+  setRide,
   setFollow,
   installRolls,
   installAreas,

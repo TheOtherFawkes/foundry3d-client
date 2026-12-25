@@ -21,6 +21,7 @@ const Looks = require("./looks.js");
 const Status = require("./status.js");
 const T = require("./triggers.js");
 const Behave = require("./behave.js");
+const Riders = require("./riders.js");
 const Travel = require("./travel.js");
 const Mac = require("./macros.js");
 const Imp = require("./sheet_import.js");
@@ -739,6 +740,7 @@ function sendTo(key, data) {
 }
 // A character was put somewhere else: steps of whoever plays it that are still on their way don't count.
 function jumped(key, at) {
+  fallsOff(playerKey(key), sessions.get(key)?.scene);
   led.delete(key); // nor does the walk the GM sent it on
   const playing = [...possessed].filter(([, p]) => p.ownerId === key);
   for (const u of new Set([...(possessed.has(key) ? [] : [key]), ...playing.map(([id]) => id)])) {
@@ -2616,8 +2618,11 @@ function tellPlaying(userId, reason) {
 }
 
 // Creatures of players go along to the scene the players are shown.
+// What players' characters are on in these scenes, and the creatures on it with them.
+const ridden = (left) => [...left].flatMap((n) => (states.has(n) ? [...riders.list(states.get(n)).values()] : [])).filter((v) => v.keys.some((k) => k[0] === "p"))
+  .flatMap((v) => [v.id, ...v.keys.filter((k) => k[0] === "e").map((k) => k.slice(2))]);
 async function moveCreatures(left, sc, spots) {
-  const list = await foundry(F.ownedCreatures, { sceneId: syncSceneId, scenes: [...left] });
+  const list = await foundry(F.ownedCreatures, { sceneId: syncSceneId, scenes: [...left], also: ridden(left) });
   for (const c of list) {
     fights.get(c.scene)?.spots.set(enemyKey(c.id), { x: c.x, z: c.z, y: c.y });
     if (states.has(c.scene)) states.get(c.scene).zones.delete(enemyKey(c.id));
@@ -2629,9 +2634,32 @@ async function moveCreatures(left, sc, spots) {
   return list.map((c) => c.id);
 }
 
+// Somebody (their key) is put at a place at once, and everybody sees it.
+async function placeBeing(sc, key, at) {
+  const id = key.slice(2), to = { x: Number(at.x), z: Number(at.z), y: Number(at.y) || 0 };
+  if (key[0] === "e") {
+    creatureJumped(sc, id, to);
+    send({ to: "all", type: "teleport", scene: sc.name, id, ...to });
+    await writeTokens([{ id, ...to, rot: sc.beings.get(id)?.rot || 0 }]);
+    return;
+  }
+  const s = sessions.get(id);
+  jumped(id, to);
+  send({ to: "all", type: "teleport", scene: s.scene, userId: id, ...to });
+  await foundry(F.moveToken, { scene: s.scene, sceneId: s.sceneId, tokenId: s.tokenId, ...to, rot: s.rot });
+}
+// One who was carried is somewhere else now (teleported, dragged by the GM).
+function fallsOff(key, scene) {
+  const sc = states.get(scene);
+  if (sc && riders.carried(sc, key)) riders.getOff(sc, key);
+}
+
 // A creature was put somewhere else: whoever plays it goes with it.
 function creatureJumped(sc, id, at) {
+  fallsOff(enemyKey(id), sc.name);
   behave.put(sc, id, at);
+  const driver = riders.driverOf(sc, id);
+  if (driver) placeBeing(sc, driver, at).catch((e) => console.warn("Could not move a driver: " + e.message));
   for (const [u, p] of possessed) {
     if (p.tokenId !== id) continue;
     pendingMoves.delete(u);
@@ -2922,6 +2950,7 @@ async function handle(from, msg) {
         if (typeof msg.scene === "string" && msg.scene !== s.scene) break; // a step from the scene they just left
         const sc = stateNow(s.scene);
         if (!s.enemy && led.has(s.ownerId || from)) break; // the GM walks this character (leadPlayer)
+        if (riders.carried(sc, actorKey(from, s))) break; // whoever drives takes them along
         if (!mayMove(from)) break; // not their turn: their character stays put
         if (teleportedAt.has(from) && Date.now() - teleportedAt.get(from) < 600) break; // steps from before a jump
         // The client records its path 10 times a second and sends it 5 times a second.
@@ -3721,6 +3750,8 @@ async function handle(from, msg) {
           // Back to where they stood.
           pendingMoves.delete(from);
           pendingMoves.delete(uid);
+          if (p.rode) riders.getOff(stateNow(s.scene), playerKey(uid));
+          p.rode = false;
           await foundry(F.moveToken, { scene: s.scene, sceneId: s.sceneId, tokenId: s.tokenId, x: p.start.x, z: p.start.z, y: p.start.y });
           p.used = [];
           p.moved = 0;
@@ -3874,6 +3905,50 @@ async function handle(from, msg) {
         const c = await playCharacter(from, { actorId: String(msg.actorId || ""), tokenId: String(msg.tokenId || "") },
           n && Number.isFinite(n.x) && Number.isFinite(n.z) ? n : null);
         send({ to: from, type: "char-result", text: `You now play ${c.name}.` });
+        break;
+      }
+      case "ride-on":
+      case "ride-off": {
+        // E at a vehicle or mount: get on (the first one on it drives), or off, to { x, z, y } beside it.
+        const s = actingSession(from);
+        if (!s) throw new Error("Join first.");
+        if (!mayMove(from)) throw new Error("Wait for your turn.");
+        const sc = stateNow(s.scene), key = actorKey(from, s);
+        await flushMoves();
+        if (msg.type === "ride-on") {
+          const id = String(msg.id || ""), b = sc.beings.get(id), at = b && behave.where(b), me = s.at || s.position;
+          if (!at) throw new Error("It isn't here any more.");
+          if (me && Math.hypot(at.x - me.x, at.z - me.z) > 6) throw new Error("It is too far away.");
+          const free = !riders.check(sc, id, key).keys.length;
+          await placeBeing(sc, key, at);
+          const turn = turnOneOf(from);
+          if (turn) turn.rode = true; // (Reset turn: they stand where they began)
+          if (free) await stayHere(id);
+          riders.getOn(sc, id, key);
+        } else {
+          const v = riders.getOff(sc, key);
+          if (!v) break;
+          const x = Number(msg.x), z = Number(msg.z), y = Number(msg.y) || 0, at = v.at || s.at || s.position;
+          const good = Number.isFinite(x) && Number.isFinite(z) && Math.hypot(x - at.x, z - at.z) < 6;
+          await placeBeing(sc, key, good ? { x, z, y } : at);
+        }
+        riders.tick(sc);
+        await ridesChanged(sc);
+        break;
+      }
+      case "ride-set": {
+        // The GM gives creatures seats (change: { n, s, h }), or takes everybody off (empty).
+        requireDm(from);
+        const sc = await stateOf(sceneOf(msg));
+        await shownEnemies(sc.name);
+        for (const id of (Array.isArray(msg.ids) ? msg.ids : []).map(String).filter((o) => sc.beings.has(o))) {
+          if (msg.empty) for (const k of [...(riders.get(sc, id)?.keys || [])]) riders.getOff(sc, k);
+          else {
+            const v = riders.get(sc, id);
+            await foundry(F.setRide, { sceneId: syncSceneId, list: [{ id, ride: Riders.clean(msg.change, v && { n: v.n, s: v.s, h: v.h }) }] });
+          }
+        }
+        await ridesChanged(sc);
         break;
       }
       case "party-order": {
@@ -4157,6 +4232,11 @@ async function handle(from, msg) {
         if (msg.turn && b?.walk) ({ x, z, y } = behave.where(b)); // only turned: it stays where it is seen
         const its = await foundry(F.enemyMove, { sceneId: syncSceneId, id, x, z, rot, y });
         // It stays there, and the area it wanders in goes along.
+        if (b && !msg.turn) {
+          fallsOff(enemyKey(id), home.name);
+          const driver = riders.driverOf(home, id);
+          if (driver) await placeBeing(home, driver, { x, z, y: y ?? b.at.y });
+        }
         const own = b && (msg.turn ? behave.held(home, id) && null : behave.moved(home, id, { x, z, y: y ?? b.at.y }));
         if (own) await foundry(F.behaveSet, { sceneId: syncSceneId, list: [{ id, behave: JSON.stringify(own) }] });
         stateNow(its).movedFrom.delete(String(msg.id || "")); // the GM's own place for it counts now
@@ -4678,9 +4758,13 @@ async function handle(from, msg) {
         requireDm(from);
         // { id } = a creature, { userId } = a player's character.
         const all = (Array.isArray(msg.orders) ? msg.orders : []).filter((o) => o && typeof o === "object");
-        const orders = all.filter((o) => !o.userId);
         const sc = await stateOf(sceneOf(msg));
         const notes = [];
+        for (const o of all) { // one that somebody drives: the driver goes
+          const driver = o.id ? riders.driverOf(sc, String(o.id)) : "";
+          if (driver[0] === "p") Object.assign(o, { userId: driver.slice(2), speed: riders.get(sc, String(o.id)).s });
+        }
+        const orders = all.filter((o) => !o.userId);
         for (const o of all) if (o.userId) leadPlayer(sc, String(o.userId), o, notes);
         if (orders.length) {
           const positions = await foundry(F.getPositions, {
@@ -4990,6 +5074,7 @@ async function readPositions(arg) {
   const r = await foundry(F.getPositions, arg);
   const sc = states.get(arg.sceneTag);
   if (sc) behave.learn(sc, r.enemies);
+  if (sc) riders.learn(sc, r.enemies);
   for (const p of r.players) moveFactors.set("p:" + p.userId, p.mv ?? 1);
   for (const e of r.enemies) moveFactors.set("e:" + e.id, e.mv ?? 1);
   gameIcons([...(r.fxs || []), ...r.enemies.flatMap((e) => (e.dead && e.fx) || [])]);
@@ -5029,6 +5114,11 @@ async function readBudget(turn) {
   if (!one) return;
   const was = JSON.stringify([one.base, one.counts]);
   setBudget(one, await foundry(Turns.read, { ref: turnRef(one), layers: turnLayers(turn.scene), used: one.used }));
+  const sc = stateNow(turn.scene), v = riders.drives(sc, one.id ? enemyKey(one.id) : playerKey(one.userId));
+  if (v) { // who drives gets as far as the vehicle does
+    const its = await foundry(Turns.read, { ref: enemyRef(v.id, ""), layers: turnLayers(turn.scene), used: [] });
+    one.base = its.move === null ? NO_LIMIT : its.move / Systems.METRES;
+  }
   return limitTurn(turn) || was !== JSON.stringify([one.base, one.counts]);
 }
 
@@ -5324,7 +5414,7 @@ async function followTick(sc) {
   if (!isLive(sc.name) || turnIn(sc.name) || sc.pausing || sc.trip?.on || (sc.calm || 0) > Date.now()) return;
   const asks = [];
   for (const [key, s] of sessions) {
-    if (!s.follow || s.scene !== sc.name || s.asking || s.bodyElsewhere || downNow.get(key) || playerIn(key, "") || [...possessed.values()].some((p) => p.ownerId === key)) continue;
+    if (!s.follow || s.scene !== sc.name || riders.vehicleOf(sc, playerKey(key)) || s.asking || s.bodyElsewhere || downNow.get(key) || playerIn(key, "") || [...possessed.values()].some((p) => p.ownerId === key)) continue;
     const walk = led.get(key);
     if (walk && !walk.follow) continue; // the GM walks it
     const lead = leaderAmong(sc, s.extra ? s.players || [] : [key], s.lead, playerKey(key));
@@ -5873,7 +5963,7 @@ function initiativeDone(flow) {
 
 // Tokens of [{ userId } or { id }] that are in this scene. all: dead ones and leftovers too.
 // followers: the players' creatures that are with them too (a trigger starts the fight; the GM's list has them already).
-const comesAlong = (scene, id) => { const b = stateNow(scene).beings.get(id); return !!b?.owners?.length && !b.dead && (behave.isFollowing(b) || !!playerIn("", id)); };
+const comesAlong = (scene, id) => { const b = stateNow(scene).beings.get(id); return !!b?.owners?.length && !b.dead && !riders.driverOf(stateNow(scene), id) && (behave.isFollowing(b) || !!playerIn("", id)); };
 async function fightersOf(scene, list, all = false, followers = false) {
   if (!Array.isArray(list)) return [];
   const enemies = await shownEnemies(scene);
@@ -6710,6 +6800,8 @@ const behave = Behave({
   isLive,
   inFight: (name) => !!turnIn(name),
   playedAt: (b) => {
+    const ride = ridePlace(b.id);
+    if (ride) return ride;
     for (const p of possessed.values()) if (p.enemy && p.tokenId === b.id) return p.at || b.at;
     return null;
   },
@@ -6728,14 +6820,67 @@ const behave = Behave({
   noteSpot,
   tell: tellBehave,
 });
+// Vehicles and mounts, and who is on them.
+const riders = Riders({
+  place(sc, key) {
+    const id = key.slice(2);
+    if (key[0] === "e") {
+      const b = sc.beings.get(id);
+      return !b ? null : b.dead ? false : { ...behave.where(b), rot: [...possessed.values()].find((p) => p.enemy && p.tokenId === id)?.rot ?? b.rot };
+    }
+    const s = sessions.get(id);
+    if (!s || s.scene !== sc.name || !(s.at || s.position)) return null;
+    return s.bodyElsewhere || downNow.get(id) === "dead" ? false : { y: 0, ...(s.at || s.position), rot: s.rot || 0 };
+  },
+  playedBy: (sc, key) => (key[0] === "e" ? [...possessed].find(([, p]) => p.enemy && p.tokenId === key.slice(2))?.[0] || ""
+    : playerIn(key.slice(2), "") || [...possessed].find(([, p]) => p.ownerId === key.slice(2))?.[0] || (led.has(key.slice(2)) ? "led" : "")),
+  set(sc, key, at) {
+    const id = key.slice(2), to = { x: at.x, z: at.z, y: at.y };
+    for (const p of possessed.values()) if (key[0] === "e" ? p.enemy && p.tokenId === id : p.ownerId === id) Object.assign(p, { at: to, rot: p.rot });
+    if (key[0] === "e") Object.assign(sc.beings.get(id) || {}, { at: to, rot: at.rot, walk: null });
+    else if (sessions.has(id)) sessions.get(id).at = to;
+  },
+  write(sc, keys, at) {
+    const bad = (e) => console.warn("Could not store where riders are: " + e.message);
+    const tokens = keys.filter((k) => k[0] === "e").map((k) => ({ id: k.slice(2), x: at.x, z: at.z, y: at.y, rot: at.rot }));
+    if (tokens.length) writeTokens(tokens).catch(bad);
+    for (const k of keys) {
+      const s = k[0] === "p" && sessions.get(k.slice(2));
+      if (s) foundry(F.moveToken, { scene: s.scene, sceneId: s.sceneId, tokenId: s.tokenId, x: at.x, z: at.z, y: at.y, rot: at.rot }).catch(bad);
+    }
+  },
+  save: (id, keys) => foundry(F.setRide, { sceneId: syncSceneId, list: [{ id, riders: keys }] }).catch((e) => console.warn("Could not store who rides: " + e.message)),
+  changed: (sc) => ridesChanged(sc).catch(() => {}),
+  zone(sc, key, x, z) {
+    const id = key.slice(2);
+    if (key[0] === "e") zoneUpdate(sc, key, x, z, { kind: "enemy", id, name: sc.beings.get(id)?.name || null });
+    else zoneUpdate(sc, key, x, z, whoOf(id, sessions.get(id)));
+  },
+});
+// Where a creature is that goes along with others: on somebody's back, or with a driver.
+function ridePlace(id) {
+  for (const sc of states.values()) {
+    if (!sc.beings.has(id)) continue;
+    const v = riders.vehicleOf(sc, enemyKey(id));
+    return v && v.driver !== enemyKey(id) ? v.at : riders.driverOf(sc, id) ? riders.get(sc, id).at : null;
+  }
+  return null;
+}
+// Somebody got on or off, or another one drives: all screens, and the turn's distance.
+async function ridesChanged(sc) {
+  for (let i = 0; broadcasting && i < 20; i++) await new Promise((ok) => setTimeout(ok, 50));
+  await broadcastPositions();
+  const turn = turnIn(sc.name);
+  if (turn && await readBudget(turn)) broadcastTurn(sc.name);
+}
 // The party on the road of a travel scene.
 const travel = Travel({
   send,
   behave,
   walk: walkEnemy,
   write: writeTokens,
-  playedAt: (b) => [...possessed.values()].some((p) => p.enemy && p.tokenId === b.id),
-  walkers: (sc) => [...sessions].filter(([key, s]) => s.scene === sc.name && !s.bodyElsewhere && !downNow.get(key) && (s.at || s.position))
+  playedAt: (b) => !!ridePlace(b.id) || [...possessed.values()].some((p) => p.enemy && p.tokenId === b.id),
+  walkers: (sc) => [...sessions].filter(([key, s]) => s.scene === sc.name && !s.bodyElsewhere && !downNow.get(key) && (s.at || s.position) && !riders.carried(sc, playerKey(key)))
     .map(([key, s]) => ({ key, s, alone: !led.has(key) && !playerIn(key, "") && ![...possessed.values()].some((p) => p.ownerId === key) })),
   // A character nobody is in walks along; doors aside, like one the GM leads.
   step(sc, key, s, points, write) {
@@ -6761,6 +6906,7 @@ setInterval(() => {
     if (sessions.size) followTick(sc).catch((e) => console.warn("Followers could not go on: " + e.message));
     if (sc.beings.size || sc.near.size || sessions.size) behave.tick(sc);
     travel.tick(sc);
+    riders.tick(sc);
   }
 }, 200);
 
@@ -6930,7 +7076,7 @@ async function broadcastPositions() {
       const msg = { type: "positions", players: r.players.filter((p) => !sessions.get(p.userId)?.bodyElsewhere).map((p) => {
         const s = sessions.get(p.userId);
         return { ...p, away: !!s && isAway(p.userId) && (!s.extra || s.players.size > 0), extra: !!s?.extra, rot: s?.rot, down: down.get(p.userId) || "", ac: states.get(scene)?.acts.get("p:" + p.userId) };
-      }), enemies: living.map((e) => ({ ...e, ...(e.ow && comesAlong(scene, e.id) ? { fo: 1 } : {}), ac: states.get(scene)?.acts.get("e:" + e.id) })), ...(r.fxs?.length ? { fxs: r.fxs } : {}), scene, playersScene: shownName() };
+      }), enemies: living.map((e) => ({ ...e, ...(states.has(scene) ? riders.entry(states.get(scene), e) : {}), ...(e.ow && comesAlong(scene, e.id) ? { fo: 1 } : {}), ac: states.get(scene)?.acts.get("e:" + e.id) })), ...(r.fxs?.length ? { fxs: r.fxs } : {}), scene, playersScene: shownName() };
       const turn = turnIn(scene);
       if (turn && limitTurn(turn)) broadcastTurn(scene);
       if (tokens.length || scene === shownName()) send({ to: "all", ...msg });

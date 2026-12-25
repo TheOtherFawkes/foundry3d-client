@@ -52,6 +52,8 @@ const MOVES := {
 		"side": [0, 0, 0.25, 0.02, 0.75, -0.02, 1, 0], "tall": [0, -0.06, 1, -0.06]},
 	"eat": {"label": "Eat", "time": 1.4, "loop": true, "still": true, "clips": ["Eating", "Eat"], "words": ["eating"],
 		"pitch": [0, 0.3, 0.25, 0.42, 0.5, 0.3, 0.75, 0.42, 1, 0.3]},
+	"sit": {"label": "Sit", "time": 3.0, "loop": true, "still": true, "clips": ["Sit_Chair_Idle", "Sitting_Idle_Loop", "Sitting_Idle", "Sit_Idle"], "words": ["sitting"],
+		"tall": [0, 0, 1, 0]},
 	"sleep": {"label": "Sleep", "time": 3.6, "loop": true, "still": true, "clips": ["Lie_Idle", "Sleep"], "words": ["sleep"],
 		"lie": [0, 1, 1, 1], "tall": [0, 0, 0.45, 0.05, 1, 0]},
 }
