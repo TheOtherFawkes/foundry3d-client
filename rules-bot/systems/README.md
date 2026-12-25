@@ -238,6 +238,7 @@ exist already stay as they are.
 `data/characters.json`: which actor types are players' characters, and the system's own generator, as `rules-bot/characters.json`.
 
 **test** rolls an ability test the system's own way and returns `{ ability, total, text }`; null = d20 and the score.
+`passed` (true / false) may say how it went, for macros that press the test's button; without it, passed = `total` is at least `testDR`.
 **about** returns lines about a creature for the GM's Selection.
 
 ### The character sheet

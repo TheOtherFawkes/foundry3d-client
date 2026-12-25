@@ -131,7 +131,7 @@ func update() -> bool:
 	var start := Time.get_ticks_usec()
 	var redrawn := false
 	var doors := hash(fx.view.door_open.keys())
-	var darks: Array = fx._dark_volumes()
+	var darks: Array = fx._dark_volumes().filter(func(d): return not d.smoke)  # (smoke stops no light)
 	for n: OmniLight3D in shining:
 		var p := n.global_position
 		var c := n.light_color.srgb_to_linear() * n.light_energy

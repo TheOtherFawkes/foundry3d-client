@@ -1860,6 +1860,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			_on_turn_state(msg)
 		"turn-reset":
 			if joined and _playing():
+				area.stop()
 				_on_turn_reset(msg)
 		"teleport":
 			if joined:
@@ -3854,7 +3855,18 @@ func _creatures_near(pf: Pathfind, but: String, people := false) -> Dictionary:
 
 # The bot asks whether characters are inside: only the clients know the roofs. One, or a whole list.
 func _answer_place(msg: Dictionary) -> void:
-	if msg.get("list") is Array:
+	if msg.get("to") is Array:
+		# How a script's character sees those it was started for, now.
+		var me = _place_of(msg)
+		if me == null:
+			_send({"type": "place", "req": msg.get("req")})
+			return
+		var inside: bool = view.fx.weather.inside(me)
+		_send({"type": "place", "req": msg.get("req"), "inside": inside, "self": {"a": view.fx.light_at(me), "in": [inside]},
+			"light": msg["to"].map(func(w):
+				var them = _place_of(w) if w is Dictionary else null
+				return light_pair(me, them) if them != null else null)})
+	elif msg.get("list") is Array:
 		_send({"type": "place", "req": msg.get("req"), "list": msg["list"].map(func(w): return _is_inside(w) if w is Dictionary else null)})
 	else:
 		_send({"type": "place", "req": msg.get("req"), "inside": _is_inside(msg)})
@@ -3862,14 +3874,17 @@ func _answer_place(msg: Dictionary) -> void:
 
 # who = {userId} or {id}; null = not known here.
 func _is_inside(who: Dictionary):
-	var where = null
+	var where = _place_of(who)
+	return view.fx.weather.inside(where) if where != null else null
+
+
+# Where it stands on this screen, or null.
+func _place_of(who: Dictionary):
 	var uid := str(who.get("userId", ""))
 	var node = _body_of({"userId": uid, "id": str(who.get("id", ""))})
 	if (possessing and _is_me({"userId": uid, "id": str(who.get("id", ""))})) or (not is_dm and not possessing and uid == link.user_id):
-		where = token.position
-	elif node != null:
-		where = (node as Node3D).position
-	return view.fx.weather.inside(where) if where != null else null
+		return token.position
+	return (node as Node3D).position if node != null else null
 
 
 # The height a body at y stands at next: up steps and ramps at once, down

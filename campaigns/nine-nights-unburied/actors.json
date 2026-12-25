@@ -944,7 +944,7 @@
 				"walk": "hop",
 				"size": 30.0,
 				"tint": {
-					"body": "ff9ec8"
+					"object": "ff9ec8"
 				}
 			},
 			"height": 100

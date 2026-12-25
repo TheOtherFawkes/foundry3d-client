@@ -968,7 +968,7 @@ module.exports = (data) => {
       if (typeof run !== "function") return null;
       const { text, messages } = await globalThis.foundry3dCards(actor, () => run.call(game.exporter, actor, ability));
       if (messages[0] && light) await messages[0].setFlag("foundry3d", "light", light).catch(() => {});
-      return { ability, total: null, formula: "1d20 + " + ability, text };
+      return { ability, total: messages[0]?.rolls?.[0]?.total ?? null, formula: "1d20 + " + ability, text };
     },
 
     // What the GM reads about a creature in Selection.

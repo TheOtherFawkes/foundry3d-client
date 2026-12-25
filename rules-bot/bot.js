@@ -1332,7 +1332,7 @@ function cleanLook(look) {
     const id = String(parts[slot] || "");
     out.parts[slot] = LOOK_ID.test(id) ? id : "";
   }
-  for (const slot of modular ? [...MODULAR_SLOTS, "skin", "extras"] : LOOK_SLOTS) {
+  for (const slot of [...(modular ? [...MODULAR_SLOTS, "skin", "extras"] : LOOK_SLOTS), "object"]) {
     const c = String(tint[slot] || "").toLowerCase();
     if (/^[0-9a-f]{6}$/.test(c)) out.tint[slot] = c;
   }
@@ -4081,6 +4081,7 @@ async function handle(from, msg) {
           const turn = turnIn(s.scene);
           if (!turn || !turn.player || turn.player.userId !== uid) throw new Error("It isn't your turn.");
           const p = turn.player;
+          endScripts(playerRef(uid));
           // Their character: HP, items, everything as at the start of the turn.
           await tradesBack(p);
           await foundry(F.actorRestore, { actorId: s.actorId, snap: p.snap });
@@ -6195,9 +6196,10 @@ function turnOfRef(scene, ref) {
 
 async function testAbility(from, s, ability, light) {
   const lt = light && typeof light === "object" ? lightInfo({ a: light.a, b: light.a, los: true, dist: 0 }, s.vision, s.vision, stateNow(s.scene).lighting) : null;
-  await withDice(F.rollAbility, { ...actorRef(s), ability,
+  const r = await withDice(F.rollAbility, { ...actorRef(s), ability,
     light: lt ? { lighting: lt.lighting, self: { light: lt.attacker.light }, place: { weather: weatherInfo(stateNow(s.scene)), inside: yesNo(light.in?.[0]) } } : null });
   tellHidden(from);
+  return r;
 }
 
 async function toggleTorch(from, s) {
@@ -6258,6 +6260,7 @@ function checkScript(script, names) {
 
 const scripts = new Map(); // who and which script -> the ones that are running
 const aims = new Map(); // user id -> { run, done }: a script waits until they have put its area somewhere
+const jobs = new Set(); // the scripts that are running, as startScript made them
 let scriptRuns = 0;
 class CalledOff extends Error {}
 
@@ -6278,13 +6281,24 @@ async function startScript({ from, ref, scene, free = false, what, script, key =
     const t = await targetRef(scene, { targetUserId: o?.userId, targetId: o?.id }).catch(() => null);
     if (t && !refs.some((r) => r.key === t.key)) { refs.push(t); light.push((Array.isArray(msg.light) ? msg.light : [])[i] || {}); }
   }
-  const job = { id, from, ref, scene, free, msg, refs, light };
+  const job = { id, from, ref, scene, free, msg, refs, light, off: false, presses: 0 };
+  jobs.add(job);
   scripts.set(id, doScript(job, prog, what, key ? [key] : [])
     .catch((e) => { if (!(e instanceof CalledOff)) send({ to: from, type: "error", message: pageError(e) }); })
-    .finally(() => scripts.delete(id)));
+    .finally(() => { scripts.delete(id); jobs.delete(job); }));
+}
+
+// Ends what a character's scripts still have to do (Reset turn takes back what they did).
+function endScripts(ref) {
+  for (const job of jobs) {
+    if (job.ref.key !== ref.key) continue;
+    job.off = true;
+    if (aims.get(job.from)?.id === job.id) aims.get(job.from).done(null);
+  }
 }
 
 // stack: the buttons whose scripts are running, which PRESS presses as they are by themselves.
+// Returns what it did, as pressButton does: whether its own button hit or worked, if it pressed that, else any of those it pressed.
 async function doScript(job, prog, what, stack) {
   const { from, ref, scene } = job;
   const sc = stateNow(scene);
@@ -6299,6 +6313,7 @@ async function doScript(job, prog, what, stack) {
   };
   // They may have been given somebody else to play, or their turn may be over, since it began.
   const may = () => {
+    if (job.off) throw new CalledOff();
     if (job.free) return requireDm(from);
     const s = actingSession(from);
     if (!s || refOf(from, s).key !== ref.key) throw new CalledOff();
@@ -6318,11 +6333,20 @@ async function doScript(job, prog, what, stack) {
     if (!f) throw new Error(`${of || ref.name} has no field "${name}" (their names are in Edit...).`);
     return { who, item, f };
   };
+  const did = [];
+  let hurt = 0;
   const can = {
     targets: job.refs.map((r) => r.name),
     post,
-    press: (name, withs) => { may(); return pressButton(job, name, withs, stack); },
-    hp: (amount, me) => { may(); return scriptHp(job, amount, me); },
+    press: async (name, withs) => {
+      may();
+      const r = await pressButton(job, name, withs, stack);
+      if (job.off) throw new CalledOff();
+      did.push(r);
+      hurt += r.damage;
+      return r;
+    },
+    hp: async (amount, me) => { may(); hurt += await scriptHp(job, amount, me); },
     get: async (name, of) => { const { f } = await field(name, of); return f.k === "bool" ? (f.v ? "yes" : "no") : f.v ?? ""; },
     change: async (name, of, how, value) => {
       may();
@@ -6336,39 +6360,54 @@ async function doScript(job, prog, what, stack) {
   const r = await Mac.runMacro(prog, abilities, (count, sides) => foundry(F.rollDice, { count, sides, run }),
     (a) => a.op === "act" ? act(sc, [ref.enemy ? { id: ref.tokenId } : { userId: ref.userId }], a.act, a.seconds, false) : scriptMusic(a, scene), place, can);
   await post(r.lines, r.details);
+  const mine = did.filter((d) => d.key === stack.at(-1));
+  return { ok: !did.length || (mine.length ? mine : did).some((d) => d.ok), damage: hurt };
 }
 
-// PRESS: { ok: it hit or worked, damage: hit points it changed }, once every roll it asks for is over.
+// What the client saw when the script was started may have changed while it waited for a roll: who stands where, light, walls.
+async function lookAgain(job) {
+  if (!job.presses++) return;
+  const side = (r) => (r.userId ? { userId: r.userId } : { id: r.tokenId });
+  const msg = await askClient(stateNow(job.scene), { type: "place-get", ...side(job.ref), to: job.refs.map(side) }, 3000, job.from);
+  if (!Array.isArray(msg?.light)) return;
+  job.light = job.light.map((l, i) => msg.light[i] || l);
+  job.msg = { ...job.msg, inside: msg.inside, self: msg.self };
+}
+
+// PRESS: { key, ok: it hit or worked, damage: hit points it changed }, once every roll it asks for is over.
 async function pressButton(job, name, withs, stack) {
   const { from, ref, scene, free } = job;
+  await lookAgain(job);
   const { sheet, buttons } = await buttonsOf(ref);
-  let { action } = Buttons.find(buttons, name, withs);
+  let { action } = Buttons.find(buttons, name, withs, (a) => stack.at(-1) === Buttons.keyOf(a, useKinds()));
   const key = Buttons.keyOf(action, useKinds());
   if (!stack.includes(key)) {
     const own = (await foundry(Buttons.kept, ref))[key];
     if (own?.s) {
       const p = Mac.parseMacro(own.s);
       if (!p.ok) throw new Error(`"${name}" has errors: ${p.errors[0]}`);
-      await doScript(job, p.prog, own.n || name, [...stack, key]);
-      return { ok: true, damage: 0 };
+      return { ...(await doScript(job, p.prog, own.n || name, [...stack, key])), key };
     }
   } else if (stack[0] === key && !withs.length && job.msg.action?.kind === action.kind) action = { ...action, ...job.msg.action }; // (what was picked beside it)
   const kind = useKinds().includes(action.kind) ? "use" : action.kind;
   const itemId = String(action.itemId || "");
   if (kind === "test") {
-    if (free) await withDice(F.rollAbility, { ...ref, ability: action.ability, light: null });
-    else await testAbility(from, actingSession(from), action.ability, job.msg.self);
-    return { ok: true, damage: 0 };
+    const r = free ? await withDice(F.rollAbility, { ...ref, ability: action.ability, light: null })
+      : await testAbility(from, actingSession(from), action.ability, job.msg.self);
+    // Unless the rules say it: as a TEST that names no DR.
+    const { penalty } = await foundry(F.actorAbilities, { ...ref, place: { weather: weatherInfo(stateNow(scene)), inside: yesNo(job.msg.inside) } });
+    const ok = typeof r?.passed === "boolean" ? r.passed : !Number.isFinite(r?.total) || r.total >= systemMessage().testDR + (Number(penalty?.[action.ability]) || 0);
+    return { key, ok, damage: 0 };
   }
   if (kind === "torch") {
     if (free) throw new Error("PRESS \"Torch\" is for whoever plays them.");
     await toggleTorch(from, actingSession(from));
-    return { ok: true, damage: 0 };
+    return { key, ok: true, damage: 0 };
   }
   if (kind !== "attack" && !(kind === "use" && gameSystem.can.includes("use"))) {
     const result = await sheetButton(from, ref, action);
     if (result.text && !free) send({ to: from, type: "sheet-result", text: hideRolls && !dms.has(from) && result.rolled ? "Only the GM sees this roll." : result.text });
-    return { ok: true, damage: 0 };
+    return { key, ok: true, damage: 0 };
   }
   const turnPlayer = turnOfRef(scene, ref);
   // A creature's plain attack is the weapon it holds, else its own.
@@ -6389,7 +6428,10 @@ async function pressButton(job, name, withs, stack) {
   }
   const over = await Promise.all(going.map((f) => f.done));
   if (over.includes(false)) throw new CalledOff();
-  return { ok: going.some((f) => (f.hit === undefined ? !!f.worked || (!!area && kind === "attack") : f.hit)), damage: going.reduce((n, f) => n + (f.damage || 0), 0) };
+  // An area: one flow for each in it came after its own.
+  const hit = (f) => f.hit ?? (kind === "attack" ? f.strikes.some((s) => s.hit) : !!f.worked);
+  const damage = (f) => (f.damage || 0) + f.strikes.reduce((n, s) => n + (s.damage || 0), 0);
+  return { key, ok: going.some(hit), damage: going.reduce((n, f) => n + damage(f), 0) };
 }
 
 // The player puts the area of something where they want it (client/area.gd).
@@ -6401,18 +6443,18 @@ async function aimFor(job, area) {
     aims.set(job.from, { run, id: job.id, done });
     send({ to: job.from, type: "macro-aim", run, area });
   });
-  aims.delete(job.from);
+  if (aims.get(job.from)?.run === run) aims.delete(job.from); // (else another script waits for its area now)
   if (!where) throw new CalledOff();
   return where;
 }
 
-// DAMAGE and HEAL: as with an ability, the GM can undo it, and so does Reset turn.
+// DAMAGE and HEAL: as with an ability, the GM can undo it, and so does Reset turn. Returns the hit points it changed.
 async function scriptHp(job, amount, me) {
   const { ref, scene } = job;
   const refs = me || (amount >= 0 && !job.refs.length) ? [ref] : job.refs;
   if (!refs.length) throw new Error("Click a character first: that is your target.");
   const done = await foundry(Buttons.hitPoints, { who: refs, delta: amount });
-  if (!done.length) return;
+  if (!done.length) return 0;
   const side = (r) => ({ userId: r.userId || "", id: r.enemy ? r.tokenId : "", name: r.name });
   const list = done.map((d) => ({ ...d, ref: refs[d.i], amount: d.hp - d.before }));
   const names = list.map((c) => c.ref.name).join(", ");
@@ -6427,6 +6469,7 @@ async function scriptHp(job, amount, me) {
     await sendSheets(c.ref.userId);
     await afterHurt(c.ref.userId, c.before, c.hp);
   }
+  return list.reduce((n, c) => n + Math.abs(c.amount), 0);
 }
 
 // A character's sheet, fresh, to whoever is in it.
@@ -7180,7 +7223,7 @@ async function runAction(a, ctx) {
       break;
     case "weather":
       // What the line doesn't say stays as the scene has it.
-      setWeather(sc, a.kind ? cleanWeather({ ...ownWeather(sc), k: a.kind, ...a.set }) : null, a.fade);
+      setWeather(sc, a.kind ? cleanWeather({ ...ownWeather(sc), k: a.kind, ...(a.kind === "clear" ? { w: CLEAR.w } : {}), ...a.set }) : null, a.fade);
       break;
     case "effect": {
       const at = a.at || whereNow(ctx);
@@ -7694,24 +7737,60 @@ async function importPlaced(raw, fileName, folder) {
   return placeNow.length + lay.length;
 }
 
-async function runImports() {
+// One at a time: a second GM who asks meanwhile waits for the same one.
+let importing = null;
+const runImports = () => (importing ??= readImports().finally(() => { importing = null; }));
+
+// What was read but couldn't be moved away (on Windows a program that has the folder open is enough): never read
+// again, or it would overwrite what the GM has changed since. Kept over restarts: { what it is: where it belongs }.
+const stuckFile = path.join(importDir, "already-imported.txt");
+function readStuck() {
+  try { return JSON.parse(fs.readFileSync(stuckFile, "utf8")) || {}; } catch { return {}; }
+}
+let stuck = null;
+// This very file or folder, as it is now: a changed or newly copied one counts as new.
+function importId(f) {
+  const at = path.join(importDir, f), one = fs.statSync(at);
+  const files = one.isDirectory() ? fs.readdirSync(at).filter((n) => n.toLowerCase().endsWith(".json")).sort().map((n) => [n, fs.statSync(path.join(at, n))]) : [["", one]];
+  return [one.ino, ...files.map(([n, s]) => `${n}:${s.size}:${Math.round(s.mtimeMs)}`)].join("|");
+}
+
+async function readImports() {
   try {
     fs.mkdirSync(importDir, { recursive: true });
   } catch {
     return;
   }
+  stuck ??= readStuck();
   const move = (f, sub, note) => {
+    let id = "";
     try {
+      id = importId(f);
       fs.mkdirSync(path.join(importDir, sub), { recursive: true });
-      fs.renameSync(path.join(importDir, f), path.join(importDir, sub, f));
-      if (note) fs.writeFileSync(path.join(importDir, sub, f + ".error.txt"), note);
+      let name = f;
+      if (fs.statSync(path.join(importDir, f)).isDirectory()) for (let n = 2; ["done", "failed"].some((s) => fs.existsSync(path.join(importDir, s, name))); n++) name = `${f} (${n})`;
+      fs.renameSync(path.join(importDir, f), path.join(importDir, sub, name));
+      if (note) fs.writeFileSync(path.join(importDir, sub, name + ".error.txt"), note);
+      if (!(id in stuck)) return;
+      delete stuck[id];
     } catch (e) {
+      if (id in stuck) return;
       console.warn("Could not move " + f + ": " + e.message);
+      stuck[id || f] = sub;
+      tellGms(`${f} was read, but can't be moved out of the import folder (is it open in another program?). It won't be read again unless it changes.`);
     }
+    try { fs.writeFileSync(stuckFile, JSON.stringify(stuck)); } catch { /* until the bot ends, then */ }
+  };
+  // Read before, and still there: only try to move it.
+  const wasRead = (f) => {
+    const sub = stuck[importId(f)];
+    if (sub) move(f, sub);
+    return !!sub;
   };
   const jsons = (dir) => fs.readdirSync(dir).filter((n) => n.toLowerCase().endsWith(".json"));
   const read = (...at) => JSON.parse(fs.readFileSync(path.join(importDir, ...at), "utf8"));
   for (const f of jsons(importDir)) {
+    if (wasRead(f)) continue;
     try {
       const raw = read(f);
       if (Campaign.hasContent(raw)) await importContent(raw);
@@ -7726,6 +7805,7 @@ async function runImports() {
   // A folder = a campaign: first who and what is in it, then its scenes.
   for (const dir of fs.readdirSync(importDir, { withFileTypes: true }).filter((d) => d.isDirectory() && !["done", "failed"].includes(d.name)).map((d) => d.name)) {
     if (!jsons(path.join(importDir, dir)).length) continue; // (still being copied, or something else)
+    if (wasRead(dir)) continue;
     const wrong = [], scenes = [], sum = { actors: 0, items: 0, journal: 0 };
     let folder = "", placed = 0;
     for (const f of jsons(path.join(importDir, dir))) {
@@ -7749,16 +7829,7 @@ async function runImports() {
       }
     }
     for (const w of wrong) console.warn("Import of " + dir + ": " + w);
-    let name = dir;
-    for (let n = 2; ["done", "failed"].some((sub) => fs.existsSync(path.join(importDir, sub, name))); n++) name = `${dir} (${n})`;
-    if (name !== dir) {
-      try {
-        fs.renameSync(path.join(importDir, dir), path.join(importDir, name));
-      } catch {
-        name = dir;
-      }
-    }
-    move(name, wrong.length ? "failed" : "done", wrong.join("\n"));
+    move(dir, wrong.length ? "failed" : "done", wrong.join("\n"));
     tellGms(wrong.length ? `The import of ${dir} went wrong in part: ${wrong.join("; ")}`
       : `${dir} is imported: ${scenes.length} scenes, ${sum.actors} new actors, ${sum.items} new items, ${sum.journal} new journal entries, ${placed} placed.`);
   }
