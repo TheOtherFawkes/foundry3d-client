@@ -156,6 +156,7 @@ var possess_enemy := false     # true: an enemy token; false: a joined player's 
 var possess_owner := ""        # that character's key in `others`, "" for an enemy
 var graves                     # the gravestones of dead characters (graves.gd)
 var graves_in: Array = []      # ... as far as the message has come
+var riding                     # vehicles and who is on them (riding.gd)
 var party                      # the player's own characters as portraits (party_bar.gd)
 var gm_scene_copy = null       # Play as: the GM's working copy of the scene, restored on return
 var gm_scene_level := 0.0      # and the level the GM was building on
@@ -622,12 +623,13 @@ func _update_camera() -> void:
 		death.place_camera(camera)
 		view.fx.set_eyes(camera.position)
 		return
-	var eye := token.position + Vector3(0, EYE_HEIGHT, 0)
+	var stands: Vector3 = token.position + (riding.my_seat if riding != null else Vector3.ZERO)
+	var eye := stands + Vector3(0, EYE_HEIGHT, 0)
 	if my_shadow != null and my_shadow.model != null:
 		# The shadow stands on the ground; the body we see hangs from the camera.
-		my_shadow.position = token.position
+		my_shadow.position = stands
 		my_shadow.rotation.y = token.rotation.y
-		eye = token.position + Vector3(0, my_shadow.eye_height() + cam_up + cam_lag, 0)
+		eye = stands + Vector3(0, my_shadow.eye_height() + cam_up + cam_lag, 0)
 		my_body.rotation.y = token.rotation.y
 		# Its feet on the bumps the camera glides over (its neck never up into the picture).
 		my_body.hang(eye + Vector3(0, clampf(my_shadow.ground.position.y * my_shadow.scale.y - cam_up, -0.3, 0.04), 0))
@@ -749,6 +751,9 @@ func _build_ui() -> void:
 	InputActions.bind_text(gm_return_button, "text", "Return to GM ({return_gm})")
 	gm_return_button.tooltip_text = "Back to the GM view, as you left it."
 	hud.add_piece("return_gm", gm_return_button, false)  # only while the GM plays a character
+	riding = preload("res://riding.gd").new()
+	riding.main = self
+	add_child(riding)
 	party = preload("res://party_bar.gd").new()
 	party.pick = _go_into
 	party.order = func(what: String, e: Dictionary, to: String): _order(what, e, to)
@@ -2411,13 +2416,19 @@ func _process(delta: float) -> void:
 		say_timer -= delta
 		if say_timer <= 0.0:
 			say_label.visible = false
+	riding.restore()
 	for id in others:
-		_play_other(others[id], delta)
+		if riding.rides("p:" + id):
+			_replay(others[id], delta)
+		else:
+			_play_other(others[id], delta)
 	if load_state == "" and not view.scene_loading:  # no floors to stand on yet: they would fall
 		var nth := Engine.get_process_frames()
 		for id in enemies:
 			nth += 1
 			var en: Dictionary = enemies[id]
+			if riding.moves(id):
+				continue
 			if int(en.get("still", 0)) > 3:
 				# A body at rest: now and then is enough, in case the ground under it changed.
 				if nth % 30 != 0:
@@ -2469,6 +2480,14 @@ func _process(delta: float) -> void:
 		_update_move_ring()
 		_update_reach(delta)
 		return  # the GM walks us: no steps of our own until we are there
+	if riding.carried():
+		# Somebody else drives, or it goes by itself: we only look around.
+		path_buffer.clear()
+		sample_timer = 0.0
+		send_timer = 0.0
+		_update_move_ring()
+		_update_reach(delta)
+		return
 	var typing := InputActions.is_typing(self)
 	var along := _travels()
 	if typing and not along:
@@ -2513,7 +2532,7 @@ func _process(delta: float) -> void:
 		token.rotation.y = wrapf(token.rotation.y + turn * TURN_SPEED * delta, -PI, PI)
 		var forward := Vector3(0, 0, -1).rotated(Vector3.UP, token.rotation.y)
 		var right := Vector3(1, 0, 0).rotated(Vector3.UP, token.rotation.y)
-		var motion := (forward * walk + right * strafe).limit_length(1.0) * MOVE_SPEED * my_pace * delta
+		var motion: Vector3 = (forward * walk + right * strafe).limit_length(1.0) * (riding.speed() if riding.driving() else MOVE_SPEED * my_pace) * delta
 		if motion.length() > remaining:
 			motion = motion.normalized() * remaining
 		if motion != Vector3.ZERO:
@@ -3968,6 +3987,9 @@ func _use_nearby() -> void:
 		return
 	var p := Vector2(token.position.x, token.position.z)
 	var di := view.usable_door_near(p, 1.6, token.position.y)
+	if riding.rides(riding.my_key()) and (di < 0 or view.door_open.has(view.door_key(di))):
+		riding.use()  # (a shut door in its way opens first)
+		return
 	var body := _body_near(di >= 0 or _loot_near() >= 0 or _use_spot_here() != "")
 	if body != "":
 		loot_window.look(target_of(body))
@@ -3978,6 +4000,8 @@ func _use_nearby() -> void:
 	elif _use_spot_here() != "" and Time.get_ticks_msec() - _last_use_ms > 700:
 		_last_use_ms = Time.get_ticks_msec()
 		_send({"type": "use"})
+	elif riding.use():
+		pass
 	elif _trade_near() != "":
 		trade_window.ask(target_of(_trade_near()))
 
@@ -4068,6 +4092,8 @@ func _update_use_hint() -> void:
 		var body := _body_near(text != "")
 		if body != "" and not loot_window.is_open():
 			text = InputActions.key_text("use") + ": search " + str(_target_entry(body).get("name", "")).left(40)
+		if riding.hint() != "" and (text == "" or (riding.rides(riding.my_key()) and (di < 0 or view.door_open.has(view.door_key(di))))):
+			text = InputActions.key_text("use") + ": " + riding.hint()
 		if text == "" and not trade_window.is_open() and _trade_near() != "":
 			text = InputActions.key_text("use") + ": trade with " + str(_target_entry(_trade_near()).get("name", "")).left(40)
 		if text == "":

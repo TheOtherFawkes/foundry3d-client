@@ -78,8 +78,8 @@ const PROJECTILES = ["arrow", "bullet", "stone"];
 const BUILTIN_SOUNDS = ["bell", "chime", "thud", "alarm", "whoosh", "click"];
 // The moves of client/whole_moves.gd MOVES, and which of them can go on and on; keep in step.
 const ACTS = ["attack", "shoot", "cast", "hit", "block", "use", "talk", "nod", "shake", "wave", "bow", "look", "jump", "cheer", "dance",
-  "tremble", "eat", "sleep"];
-const ACT_LOOPS = ["talk", "cheer", "dance", "tremble", "eat", "sleep"];
+  "tremble", "eat", "sit", "sleep"];
+const ACT_LOOPS = ["talk", "cheer", "dance", "tremble", "eat", "sit", "sleep"];
 
 // Splits a line into words, keeping "quoted text" as one word.
 function words(line) {
