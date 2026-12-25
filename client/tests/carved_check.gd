@@ -79,6 +79,19 @@ func _field() -> void:
 	await _picture("tunnel", Vector3(5, 1.0, 0), Vector3(12, 0.8, 0))
 	await _picture("outside", Vector3(-12, 2.0, 10), Vector3(2, 1, 0))
 	r.see_through(true)
+	var wrong := 0
+	for n: MeshInstance3D in r._nodes.values():
+		for i in n.mesh.get_surface_count():
+			var a: Array = n.mesh.surface_get_arrays(i)
+			var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX]
+			for k in range(0, idx.size(), 3):
+				var p0: Vector3 = a[0][idx[k]]
+				var face := (a[0][idx[k + 2]] - p0).cross(a[0][idx[k + 1]] - p0).normalized()
+				if [0, 1, 2].any(func(q): return face.dot(a[1][idx[k + q]]) < -0.05):
+					wrong += 1
+					if wrong < 6:
+						print("  ", n.position + p0, " face ", face, " ", a[1][idx[k]], a[1][idx[k + 1]], a[1][idx[k + 2]])
+	ok("all faces look into the cave", wrong == 0, "%d don't" % wrong)
 	# Walking as a player does.
 	var at := _walk(Vector3(0, 0.2, 0), Vector2(15, 0))
 	ok("through the tunnel", at.distance_to(Vector3(15, at.y, 0)) < 0.5, str(at))
