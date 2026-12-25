@@ -247,7 +247,8 @@ exist already stay as they are.
 - `{ line: true }`, `{ section: "WEAPONS" }`, `{ text, size, tone: "head" | "warn" | "soft", wrap, tip }`
 - `{ row: [...] }` of texts (also `width`, or `grow: true`) and
   - `{ button: "Wear", action: { kind: "equip", itemId }, key: "Wear Leather" }`; `key` = its name on a hotkey. `ask: { title, text }` asks first.
-  - `{ choice: [[value, text], ...], value, action, field }`: runs `action` with `field` set to what is picked.
+  - `{ choice: [[value, text], ...], value, action, field }`: runs `action` with `field` set to what is picked. `key`: its name for
+    `PRESS "Ammo of Bow" WITH "Arrows"` in macros. Buttons are pressed by their `key` too (else their `button`), so give each its own.
   - with `form: "rest"` a choice or `{ tick: "Infected" }` only sets `field` in the action of the button with the same `form`.
 
 `weapons: [{ id, name, equipped, range }]` and `unarmed: { name, range }` say what they attack with and how far it reaches.

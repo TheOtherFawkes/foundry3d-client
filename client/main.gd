@@ -383,7 +383,10 @@ func _ready() -> void:
 			if Sheet.key_of(a["action"], use_kinds) == key:
 				_run_action(a["action"])
 				return
-	dm.edit_button = macro_editor.open_button
+	dm.edit_button = func(key: String, label: String, by: Dictionary):
+		macro_editor.panel.theme = panels._window_theme()  # like the GM's other windows
+		macro_editor.panel.add_theme_stylebox_override("panel", get_window().theme.get_stylebox("panel", "PanelContainer"))
+		macro_editor.open_button(key, label, by)
 	add_child(macro_editor)
 	sheet_import = SheetImport.new()
 	sheet_import.send = _send
