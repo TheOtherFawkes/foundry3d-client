@@ -70,7 +70,7 @@ class Actor extends Doc {
   addItem(i) { this.items.push(new Doc({ id: newId("item"), type: "misc", system: {}, _stats: { createdTime: Date.now() }, ...i })); this.items.at(-1).getRollData = () => ({}); }
   testUserPermission(u, level) { return (this.ownership[u.id] ?? this.ownership.default) >= { OWNER: 3 }[level]; }
   toObject() { const { id, name, type, img, system, flags, ownership, items } = this; return clone({ _id: id, name, type, img, system, flags, ownership, items: items.map((i) => ({ ...i, getRollData: null })) }); }
-  async getTokenDocument(d) { return { updateSource() {}, toObject: () => ({ name: this.name, actorId: this.id, width: 1, elevation: 0, flags: {}, ...d }) }; }
+  async getTokenDocument(d) { const more = {}; return { updateSource(c) { Object.assign(more, c); }, toObject: () => ({ name: this.name, actorId: this.id, width: 1, elevation: 0, flags: {}, ...d, ...more }) }; }
   async delete() { game.actors.drop(this); }
   static async create(d) {
     const a = new Actor({ id: newId("actor"), _stats: { createdTime: Date.now() }, ...d });
