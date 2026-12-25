@@ -52,10 +52,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     sessions, possessed: new Map(), pendingMoves: new Map(), teleportedAt: new Map(), dms: new Map([["gm", {}]]), F, syncSceneId: "s", fights: new Map([["hall", turn]]),
     foundry: async (f, a) => { if (f === F.moveToken) written.push(a); return { players: [], enemies: [] }; },
     send: (m) => sent.push({ t: Date.now(), msg: m }), requireDm: () => {}, sceneOf: (m) => m.scene, stateNow: () => sc, stateOf: async () => sc,
+    states: new Map([["hall", sc]]), riders: { carried: () => false }, watchers: () => [], lookAround() {}, // (nobody rides here, nobody is told who is near)
     isLive: () => true, broadcastPositions: async () => {}, broadcastTurn: () => {}, moveGrace: null,
     fireTrigger: async (_s, t, key) => fired.push(key + " " + t.id), setDoor: (_s, key) => { doors.push(key); sc.doorOpen.add(key); }, console,
   };
-  const names = ["jumped", "cleanPath", "segDist", "doorsOn", "zoneUpdate", "checkpointAt", "reachCheckpoint", "whoOf", "actorKey", "actingSession", "countSteps", "mayAct", "mayMove",
+  const names = ["jumped", "fallsOff", "cleanPath", "segDist", "doorsOn", "zoneUpdate", "checkpointAt", "reachCheckpoint", "whoOf", "actorKey", "actingSession", "countSteps", "mayAct", "mayMove",
     "walkSamples", "turnStartsAt", "leadPlayer"];
   const code = ["DOOR_REACH", "ENEMY_WALK_SPEED", "DOOR_AHEAD", "led", "LED_SEND", "playerKey", "enemyKey", "turnIn"].map(line).join("\n")
     + "\n" + source.match(/^const turnFor = .*?^};$/ms)[0] + "\n" + source.match(/^const turnOf = .*?^};$/ms)[0]

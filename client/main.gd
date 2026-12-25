@@ -1869,6 +1869,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				en["path"] = path
 				en["path_y"] = heights
 				if not path.is_empty():
+					en["way_end"] = path[-1]
 					en["target"] = path[-1]  # (a short way ends before the next "positions")
 				en["leg"] = (en["node"] as Node3D).position
 				en["speed"] = maxf(float(msg.get("speed", ENEMY_SPEED)), 0.01)
@@ -3350,6 +3351,15 @@ func _update_enemies(list: Array, all := true) -> void:
 			continue
 		var target := Vector3(float(e.get("x", 0.0)), 0, float(e.get("z", 0.0)))
 		var elev := float(e.get("y", 0.0))
+		# On its way, and we weren't told the way (it was too far off to be seen): it is there, not at the end yet.
+		var there = e.get("w")
+		if there is Array and there.size() >= 3:
+			if not (known.get("way_end") is Vector3 and (known["way_end"] as Vector3).distance_to(target) < 0.06):
+				target = Vector3(float(there[0]), 0, float(there[1]))
+				elev = float(there[2])
+				known.erase("way_end")
+		else:
+			known.erase("way_end")
 		var dead := bool(e.get("dead", false))
 		var en: Dictionary
 		if not enemies.has(id):
