@@ -349,6 +349,20 @@ it is added to the same item the taker has. `changes` are made to the item befor
 `{ "system.equipped": false }`. `money` is a number on the actor (`path`) that goes to the same place on the
 taker; a taker without that place can't take it. Players can trade the same things. Without this rule: every item with a quantity, a weight or a price.
 
+### Fights, treasure and shops
+
+For the GM's window "Fill the scene", and for shops. All of it is optional.
+
+- **strength**`({ actor })`: how strong somebody is, as a number: a level, a challenge rating, or worked out. It is
+  only compared with others'. Without it: the most hit points they can have.
+- **price**`({ item })`: what one of it usually costs, `null` = nobody has said. Without it: `system.price` (or its `value`).
+- **budget**`({ actors, level, what })`: how strong a fight (`what` "fight") or how valuable a treasure ("treasure") of
+  that level is right for these characters. Without it: their strengths together, times the level's own factor.
+- `data/encounters.json`, `levels`: `[{ id, name, fight, treasure }]`, the difficulties the GM can choose, with those factors.
+- `data/system.json`, `itemTypes`: the types that are things (for the lists of items to draw from).
+
+Shops take the first `money` of the rule `loot` (Bodies); without it nobody can buy.
+
 ### Status effects
 
 The GM puts Foundry's own status effects (`CONFIG.statusEffects` of the game system) on characters and

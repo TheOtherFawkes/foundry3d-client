@@ -55,7 +55,7 @@ function install(levels) {
     const types = foundry3dCore.system.itemTypes;
     return types ? types.includes(i.type) : ["quantity", "weight", "price"].some((k) => i.system?.[k] !== undefined);
   };
-  const entry = (src, d) => (d.documentName === "Actor" ? { ref: { src, id: d.id }, name: d.name, type: d.type, strength: strengthOf(d) }
+  const entry = (src, d) => (d.documentName === "Actor" ? { ref: { src, id: d.id }, name: d.name, type: d.type, strength: strengthOf(d), ...(src === "world" && d.getFlag("foundry3d", "enemyType") ? { kind: d.getFlag("foundry3d", "enemyType") } : {}) }
     : { ref: { src, id: d.id }, name: d.name, type: d.type, price: priceOf(d) });
 
   // Everything there is to draw from: [{ id, of: "Actor" | "Item" | "", kind, name }]; of "" = a table that can hold both.
@@ -131,7 +131,7 @@ function install(levels) {
       if (!name) continue;
       const low = name.toLowerCase().replace(/[.,;:]+$/, "");
       const money = of === "Item" ? moneyOf() : null;
-      if (money && m && (low.startsWith(money.label.toLowerCase()) || low === "coins")) {
+      if (money && m && (low.startsWith(money.label.toLowerCase()) || low === "coins" || low === money.path.split(".").pop().toLowerCase())) {
         out.push({ money: true, name: money.label, n: await many() });
         continue;
       }

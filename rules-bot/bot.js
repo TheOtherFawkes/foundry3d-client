@@ -2643,7 +2643,7 @@ async function fillPlace(from, msg) {
       for (const [i, c] of creatures.entries()) {
         const items = things(c.items), n = Math.max(0, Math.round(Number(c.money) || 0));
         if (!made[i] || (!items.length && !n)) continue;
-        await attempt(cleanText(c.name, 60) || "A creature", async () => {
+        await attempt(cleanText(c.label, 60) || "A creature", async () => {
           const left = await fill("stock", { sceneId: syncSceneId, id: made[i], items, money: n && moneyPath ? [[moneyPath, n]] : [] });
           for (const [path, k] of left) lay(c, { money: path, name: moneyName }, k, "chest"); // it has no purse: at its feet
         });
