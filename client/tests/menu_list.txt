@@ -43,6 +43,27 @@ Combat | Button | Undo the attack | Play, tool Select; Play, tool Measure; Play,
 Combat | CheckBox | Players see new rolls | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
 Day and night | Button | Usual light | World > Day and night curves...
 Day and night | Button | Usual sky | World > Day and night curves...
+Fill the scene | Button | Add from Library | Play, Fill the scene..., Fight; Play, Fill the scene..., Treasure; Play, Fill the scene..., Shop
+Fill the scene | Button | Empty the list | Play, Fill the scene..., Fight; Play, Fill the scene..., Treasure; Play, Fill the scene..., Shop
+Fill the scene | Button | Other places | Play, Fill the scene..., Fight; Play, Fill the scene..., Treasure; Play, Fill the scene..., Shop
+Fill the scene | Button | Place | Play, Fill the scene..., Fight; Play, Fill the scene..., Treasure; Play, Fill the scene..., Shop
+Fill the scene | Button | Suggest | Play, Fill the scene..., Fight; Play, Fill the scene..., Treasure; Play, Fill the scene..., Shop
+Fill the scene | Button | Take back | Play, Fill the scene..., Fight; Play, Fill the scene..., Treasure; Play, Fill the scene..., Shop
+Fill the scene | CheckBox | Never runs out | Play, Fill the scene..., Shop
+Fill the scene | CheckBox | Open | Play, Fill the scene..., Shop
+Fill the scene | LineEdit | Shopkeeper | Play, Fill the scene..., Shop
+Fill the scene | LineEdit | Shows only lists with this in their name. | Play, Fill the scene..., Fight; Play, Fill the scene..., Treasure; Play, Fill the scene..., Shop
+Fill the scene | OptionButton | How hard | Play, Fill the scene..., Fight
+Fill the scene | OptionButton | How much | Play, Fill the scene..., Treasure
+Fill the scene | OptionButton | How they stand towards the players. | Play, Fill the scene..., Fight
+Fill the scene | OptionButton | Where | Play, Fill the scene..., Fight; Play, Fill the scene..., Treasure; Play, Fill the scene..., Shop
+Fill the scene | OptionButton | looks like | Play, Fill the scene..., Shop
+Fill the scene | SpinBox | How many | Play, Fill the scene..., Fight; Play, Fill the scene..., Treasure; Play, Fill the scene..., Shop
+Fill the scene | SpinBox | How strong all of them together may be. Type any number. | Play, Fill the scene..., Fight
+Fill the scene | SpinBox | Sells at | Play, Fill the scene..., Shop
+Fill the scene | SpinBox | What all of it together may be worth. Type any number. | Play, Fill the scene..., Treasure
+Fill the scene | SpinBox | buys at | Play, Fill the scene..., Shop
+Fill the scene | Tree | Where it comes from: folders of the world, compendiums and r | Play, Fill the scene..., Fight; Play, Fill the scene..., Treasure; Play, Fill the scene..., Shop
 Generator | Button | Delete | (often)
 Generator | Button | Edit... | (often)
 Generator | Button | Floor texture of the rooms and hallways. | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
@@ -144,6 +165,7 @@ Library | Button | All | (often)
 Library | Button | Browse... | (often)
 Library | Button | Creatures | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Library
 Library | Button | Edit tags... | (often)
+Library | Button | Fill the scene... | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Library
 Library | Button | From my computer... | (often)
 Library | Button | Items | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Library
 Library | Button | New creature... | Play, tool Select; Play, tool Measure; Play, tool Creature
@@ -246,6 +268,7 @@ Selection | Button | Reaction | Play, picked creature; Play, picked two creature
 Selection | Button | Rough (cave) | Scene, picked two walls; Scene, picked two wall sections
 Selection | Button | Set for all | Play, picked two creatures
 Selection | Button | Set parent... | Scene, picked object
+Selection | Button | Shop... | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | Button | Start | Scene, picked wall section; Scene, picked two wall sections
 Selection | Button | Stats and items... | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | Button | Status effects... | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
