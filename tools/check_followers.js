@@ -144,7 +144,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await mike.ask({ do: `m.followers.command(${middle})` });
   if (shots) await until(async () => apart(await seenAt(dog), [9, 5]) < 1, "right click on the ground: it goes there", 10);
   else await wait(1000);
-  await until(async () => (await doing(dog)) === "", "... and stays");
+  if (shots) await until(async () => (await doing(dog)) === "", "... and stays"); // (without drawing no ground is hit)
   await face(12, -5, 0.5);
   await wait(200);
   check(/Right click: Dog attacks/.test(await mike.see(`m.followers.hint(${middle})`)), "over a creature: " + await mike.see(`m.followers.hint(${middle})`));

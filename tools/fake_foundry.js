@@ -286,7 +286,7 @@ function startBot(F) {
   }
   fs.symlinkSync(fs.realpathSync(path.join(root, "rules-bot/node_modules")), path.join(to, "node_modules"), "junction");
   fs.writeFileSync(path.join(to, "current-scene.json"), JSON.stringify({ name: "hall", path: "worlds/w/foundry3d-scenes/hall.json", version: "1", worldId: "w" }));
-  const bot = { log: "" };
+  const bot = { log: "", dir: to };
   bot.p = spawn(process.execPath, ["bot.js"], { cwd: to, env: { ...process.env, FOUNDRY3D_URL: F.url, FOUNDRY3D_BOT_USER: "Bot", FOUNDRY3D_BOT_PASSWORD: "", FOUNDRY3D_LIBRARY: "" } });
   for (const s of [bot.p.stdout, bot.p.stderr]) s.on("data", (b) => { bot.log += b; if (process.env.LOG) process.stderr.write("BOT " + b); });
   bot.p.on("exit", (c) => { bot.ended = c ?? -1; });

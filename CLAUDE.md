@@ -668,6 +668,49 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - **T-pose:** a changed look is a new model, and a new skeleton is drawn once in its rest pose before its animation starts. `avatar.gd _use_model` puts it into the pose of the one before at once. Anything else that swaps a model has to do the same.
 - Checks: `tools/check_laid.js` (Delete), `tests/moves_check.tscn` (look changes).
 
+### Attacks on characters, order of rolls (owner report, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** "In Morkborg, all attacks on players automatically hit, and players must roll Dodge to prevent taking damage entirely. Then their armor"; "Hit always rolls before damage."
+- `rules.js hasHitRoll`: only attacks on creatures have a roll to hit. Whoever attacks a character (also an NPC that is a character in Foundry, and other players) rolls nothing before the dodge.
+- Areas: everybody dodges or is rolled for first; the damage is rolled for the first one hit and counts for all (`blasts`). A bomb or power used on an area asks what its die is for (damage, heal) before it is rolled.
+- Check: `tools/check_area.js` (needs a screen).
+
+### The rules bot comes back by itself (owner report, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** "I get the banner, but the rules bot never restarts automatically. There's also no escape - relog option for the DM"; "The GM client is constantly losing Foundry connection ... Meanwhile, the Player client runs happily on."
+- **The false alarm:** a GM in a scene without a name gets no positions, so nothing was heard for 8 s. The bot now answers every `here` at once (`onMessage`, outside the queues). Silence alone must never be taken for a lost bot without having asked.
+- `bot_runner.gd` keeps the bot running once it was in Foundry (`starting_again`, 2 to 30 s between tries; not after exit code 3 = another world). After 90 s without an answer, while Foundry itself is heard, `main.gd` restarts it.
+- Every start of the bot has an id (`BOOT`, in the message `system`). `started {boot}` goes to all when it is ready, and to whoever says `here` without having joined; clients that joined an older one join again (`_join_anew`) and stay in their scene.
+- `comeBack`: what was asked of Foundry's page just before a drop is never answered, so `install` can be cut short.
+- Fights live in the bot: they go on after a lost connection, not after the bot was started anew.
+- GM: File > Leave game...
+- Check: `node tools/check_reconnect.js` (`ONLY=quiet` = only the false alarm).
+
+### Creatures on the floor, not under it (owner report, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** creatures from Fill the scene "are often placed under the world". Houses on a hill stand at heights of their own; `ground_at(p, 0)` finds nothing below their floor and answers 0.
+- `dm_mode.gd floor_for(p, level)` is the height for whatever is put down without having been seen there; `_creature_spot` = the floor seen under the mouse. New ways to place creatures use one of them, never `view.edit_level`.
+- Random places are clear of walls outdoors too (`free_cells`).
+- Check: `godot --headless --path client res://tests/stand_check.tscn` (`-- --file=<scene.json>` for a scene of one's own).
+
+### NPCs own money and trade when asked (owner reports, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** "Why can't an NPC be given or own silver?"; "Players cannot initiate trades with NPCs."
+- Money: Mörk Borg's `creature` has no silver, and Foundry drops numbers a type doesn't know. Whoever has no such place keeps it in the flag `foundry3d.purse` (`core.js` `moneyAt`, `moneyOf`, `loot`). Read and write money only through these; `path` ("system.silver") stays its name in messages. The GM sees and changes it in Stats and items; Fill the scene gives it to the creature instead of laying it at its feet.
+- Trade: E at a neutral or friendly creature (`tr` in positions); the GM answers for it, as for characters nobody plays; its owner needs no asking. Enemies aren't offered; Selection > Attitude changes that.
+- Check: `node tools/check_trade.js`.
+
+### Ten hotkey slots (owner ask, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** "hotkeys should go up to 0. No reason for them to stop at 6." Five on each side of the hit points, in `hud.gd` LAYOUT and Mörk Borg's `hud.json`. On a narrow screen the weapon, messages and roll question move above them (`UPWARDS`), unless the player placed those.
+
+### Players choose animations (owner ask, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** "There should also be an animation selection, so players can manually choose an animation for their character to do." Q opens the list (`main.gd _open_acts`), and every entry can go on a hotkey (action kind `animate`). The list is `whole_moves.gd` MOVES, so new ones come by themselves.
+- Only for show: also off-turn, never an attack. Those that go on (sit, dance ...) end when the character walks away, or the same one is chosen again.
+- Message: client `my-act {act}` ("" = stop), for whoever they play; the rest is the GM's `animate`.
+- Check: `node tools/check_animate.js`.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):
@@ -935,7 +978,7 @@ Build order (set 2026-12-12; one step per build):
 - Reset turn: the same trade the other way round (`trades.back`); if that can't be done any more, the trade stays and the snapshot of the turn is changed to match (`keepIn`). After a trade an import can't be undone.
 - In a fight: on the turn of one of the two.
 - Messages: `trade-ask {who}` -> `prompt`, `trade-asked {text}`; bot `trade {id, v, seq, ok, with, mine, theirs, note}`, `trade-closed {text}`; client `trade-offer {id, seq, items: {id: n}, money: {path: n}}`, `trade-agree {id, v, on}`, `trade-close`.
-- A GM playing a creature can ask players to trade; players can't ask a creature, as their game doesn't know that somebody plays it.
+- Players can ask neutral and friendly creatures too: see "NPCs own money and trade when asked".
 - Reset turn: a trade that can't go back stays, and what it gave away of things looted that turn stays away from the body and the floor too (`trade.js stayGone`).
 - Check: `node tools/check_trade.js`. Not tested on a real Foundry. `node tools/check_together.js` checks trading with looting, a fight with chat, the clock with soft edges, and late joiners with music.
 

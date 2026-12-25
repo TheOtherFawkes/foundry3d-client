@@ -29,7 +29,7 @@ for (const id of systems) {
   const sent = [];
   const sessions = new Map();
   const world = {
-    sessions, joining: new Set(), syncSceneId: "s", initiative: "party", hideRolls: false, hushed: false, partySent: new Map(),
+    BOOT: "b", sessions, joining: new Set(), syncSceneId: "s", initiative: "party", hideRolls: false, hushed: false, partySent: new Map(),
     gameSystem: { id: "test", title: "Test", can: ["attack"], data: { hud: { skin: "test" } }, importer: null }, abilities: [{ id: "a", name: "A" }], useKinds: () => ["use"],
     isRecord: (v) => !!v && typeof v === "object", F: {},
     send: (m) => sent.push(m),

@@ -232,10 +232,10 @@ function install(levels) {
     if (!s?.open || foundry3dCore.isDead(tk.actor)) throw new Error(`${tk.name} isn't selling anything.`);
     const me = actorOf(customer), money = moneyOf();
     if (!me) throw new Error("Character not found in Foundry.");
-    if (!money || get(me, money.path) === undefined) throw new Error("This game system's rules module doesn't say where characters keep their money, so nothing can be bought.");
+    if (!money) throw new Error("This game system's rules module doesn't say where characters keep their money, so nothing can be bought.");
     const sort = (a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name);
     return {
-      name: tk.name, endless: !!s.endless, money: { ...money, n: Number(get(me, money.path)) || 0 },
+      name: tk.name, endless: !!s.endless, money: { ...money, n: foundry3dCore.moneyOf(me, money.path) },
       wares: goods(tk.actor).map((e) => line(e, asked(s, e.item))).filter((l) => l.price !== null).sort(sort),
       mine: s.buy > 0 ? goods(me).map((e) => line(e, priceOf(e.item) === null ? null : Math.floor(priceOf(e.item) * s.buy))).filter((l) => l.price !== null).sort(sort) : [],
     };
@@ -285,7 +285,7 @@ function install(levels) {
   // What a creature carries: items [{ id (one it has) or ref or name, n, price, was }], money [[path, n]]. gone: ids of what
   // the GM took out. was = how many the GM saw: only what they changed counts, so what customers bought and sold meanwhile
   // stays bought and sold. save = the same for every try of one save (its answer may be late or lost), k = the row in it:
-  // what an earlier try did isn't done again. Returns the money it has no place for.
+  // what an earlier try did isn't done again.
   const stock = async ({ sceneId, id, items = [], money = [], shop: s, gone: out = [], save }) => {
     const tk = token(sceneId, id), actor = tk.actor;
     const have = goods(actor).map((e) => e.item);
@@ -324,13 +324,9 @@ function install(levels) {
     if (change.length) await actor.updateEmbeddedDocuments("Item", change);
     if (past) for (const [k, r] of did) past.rows.set(k, r);
     if (gone.length) await actor.deleteEmbeddedDocuments("Item", gone);
-    const left = [];
-    for (const [path, n] of money) {
-      if (get(actor, path) === undefined) left.push([path, n]);
-      else await actor.update({ [path]: (Number(get(actor, path)) || 0) + n });
-    }
+    for (const [path, n] of money) await actor.update({ [foundry3dCore.moneyAt(actor, path)]: foundry3dCore.moneyOf(actor, path) + n });
     if (s) await tk.update({ "flags.foundry3d.shop": JSON.stringify(s) });
-    return left;
+    return true;
   };
   // Only words from a table: a plain item of that name in the world (folder "3D Items"), once.
   const named = async ({ name }) => {
@@ -343,8 +339,8 @@ function install(levels) {
   };
   const pay = async ({ actorId, path, n }) => {
     const actor = game.actors.get(actorId);
-    if (!actor || get(actor, path) === undefined) throw new Error("This character has no place for money.");
-    await actor.update({ [path]: (Number(get(actor, path)) || 0) + n });
+    if (!actor) throw new Error("Character not found in Foundry.");
+    await actor.update({ [foundry3dCore.moneyAt(actor, path)]: foundry3dCore.moneyOf(actor, path) + n });
     return true;
   };
   globalThis.f3dFill = { info, draw, one, shop, deal, shopFor, stock, named, pay };

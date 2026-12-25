@@ -63,8 +63,7 @@ async function risen({ sceneId }) {
 // Returns { name, items, money, note, taken }; taken = what putBack needs, or null.
 async function body({ sceneId, who, taker, near, take }) {
   const rules = globalThis.foundry3dRules || {};
-  const get = foundry.utils.getProperty;
-  const { isDead } = foundry3dCore;
+  const { isDead, moneyAt, moneyOf } = foundry3dCore;
   if (take) await globalThis.f3dTrade.repair(); // (trade.js)
   const scene = game.scenes.get(sceneId);
   const token = who.tokenId ? scene.tokens.get(who.tokenId) : null;
@@ -81,12 +80,9 @@ async function body({ sceneId, who, taker, near, take }) {
   } : who.at;
   if (Math.hypot(at.x - near.x, at.z - near.z) > 3 || Math.abs((at.y || 0) - (near.y || 0)) > 1.5) throw new Error(`${name} is too far away.`);
 
-  // Without the rule: every item that has a number, a weight or a price.
   const loot = () => {
-    const r = rules.loot?.({ actor }) || {
-      items: actor.items.contents.filter((i) => ["quantity", "weight", "price"].some((k) => i.system?.[k] !== undefined)).map((i) => ({ id: i.id, stack: true })),
-    };
-    return { items: r.items || [], money: (r.money || []).filter((m) => Number(m.n) > 0) };
+    const r = foundry3dCore.loot(actor);
+    return { items: r.items, money: r.money.filter((m) => m.n > 0) };
   };
   let note = "", taken = null;
   if (take) {
@@ -96,7 +92,7 @@ async function body({ sceneId, who, taker, near, take }) {
     if (rules.fallen?.({ actor: to })) throw new Error("You can't do that now.");
     const now = loot();
     const items = now.items.filter((e) => take.all || (take.items || []).includes(e.id)).filter((e) => actor.items.get(e.id));
-    const money = now.money.filter((m) => (take.all || (take.money || []).includes(m.path)) && get(to, m.path) !== undefined);
+    const money = now.money.filter((m) => (take.all || (take.money || []).includes(m.path)));
     const got = [];
     if (items.length || money.length) {
       taken = { items: items.map((e) => actor.items.get(e.id).toObject()), money: money.map((m) => [m.path, Number(m.n)]) };
@@ -121,11 +117,10 @@ async function body({ sceneId, who, taker, near, take }) {
           make.push(o);
         }
       }
-      const of = (a) => Number(a) || 0;
       // Never lost and never twice, wherever this is cut off (trade.js).
       const log = [
-        { ref: who.tokenId ? { sceneId, tokenId: who.tokenId } : { actorId: who.actorId }, gone: taken.items, made: [], back: [], money: money.map((m) => [m.path, of(get(actor, m.path))]) },
-        { ref: taker, gone: [], made: make.map((o) => o._id), back: [...new Map(more.map(([have]) => [have.id, have.system.quantity]))], money: money.map((m) => [m.path, of(get(to, m.path))]) },
+        { ref: who.tokenId ? { sceneId, tokenId: who.tokenId } : { actorId: who.actorId }, gone: taken.items, made: [], back: [], money: money.map((m) => [moneyAt(actor, m.path), moneyOf(actor, m.path)]) },
+        { ref: taker, gone: [], made: make.map((o) => o._id), back: [...new Map(more.map(([have]) => [have.id, have.system.quantity]))], money: money.map((m) => [moneyAt(to, m.path), moneyOf(to, m.path)]) },
       ];
       await globalThis.f3dTrade.safely(log, async () => {
         if (make.length) await to.createEmbeddedDocuments("Item", make, { keepId: true });
@@ -134,8 +129,8 @@ async function body({ sceneId, who, taker, near, take }) {
         if (items.length) await actor.deleteEmbeddedDocuments("Item", items.map((e) => e.id));
         for (const [have, n] of more) await have.update({ "system.quantity": have.system.quantity + n });
         for (const m of money) {
-          await actor.update({ [m.path]: 0 });
-          await to.update({ [m.path]: of(get(to, m.path)) + Number(m.n) });
+          await actor.update({ [moneyAt(actor, m.path)]: 0 });
+          await to.update({ [moneyAt(to, m.path)]: moneyOf(to, m.path) + m.n });
           got.push(`${m.n} ${m.label}`);
         }
       });
@@ -170,7 +165,7 @@ async function putBack({ sceneId, who, taken }) {
   if (!actor) return false; // the GM removed it meanwhile
   const items = taken.items.filter((i) => !actor.items.get(i._id));
   if (items.length) await actor.createEmbeddedDocuments("Item", items, { keepId: true });
-  for (const [path, n] of taken.money) await actor.update({ [path]: (Number(foundry.utils.getProperty(actor, path)) || 0) + n });
+  for (const [path, n] of taken.money) await actor.update({ [foundry3dCore.moneyAt(actor, path)]: foundry3dCore.moneyOf(actor, path) + n });
   return true;
 }
 

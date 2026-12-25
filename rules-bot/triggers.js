@@ -565,4 +565,4 @@ function teleportTargets(list) {
   return out;
 }
 
-module.exports = { setRules, parseScript, parseAct, cleanLogic, resolveKind, BUILTIN_SOUNDS, SCENE_EFFECTS, BURSTS };
+module.exports = { ACTS, ACT_LOOPS, setRules, parseScript, parseAct, cleanLogic, resolveKind, BUILTIN_SOUNDS, SCENE_EFFECTS, BURSTS };

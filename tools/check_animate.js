@@ -108,6 +108,37 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await animate("keep");
   check(!errors.length, "no error " + errors.splice(0).join(" "));
 
+  // ---------- The player's own choice: Q, and a hotkey ----------
+  const onAll = [[mike, own, "on their own screen"], [mike, ownToo, "on their own, looking down"], [ann, body("p1"), "on another player's"], [gm, body("p1"), "on the GM's"]];
+  const choose = (id) => mike.ask({ do: `m._open_acts(); for i in m.acts_menu.item_count: if str(m.acts_menu.get_item_metadata(i)) == "${id}" and not m.acts_menu.is_item_disabled(i): m.acts_menu.index_pressed.emit(i); m.acts_menu.hide()` });
+  await mike.ask({ key: "Q" });
+  await until(() => mike.see("m.acts_menu.visible"), "Q opens the list of animations");
+  const offered = await mike.see(`m.dm.Avatar.Moves.MOVES.keys().all(func(k): return range(m.acts_menu.item_count).any(func(i): return str(m.acts_menu.get_item_metadata(i)) == k))`);
+  check(offered, "with every one of them");
+  await mike.shot("animate-menu");
+  await mike.ask({ do: "m.acts_menu.hide()" });
+  await rest(onAll);
+  await choose(once);
+  await seen(onAll, `a player chooses ${once}`);
+  await wait(1500);
+  const goesOn = async (what) => { for (const [g, b, where] of onAll) await until(async () => (await kept(g, b)) === what, `${what || "nothing"} goes on ${where}`, 6); };
+  await mike.ask({ do: "m.hud.hotbar.set_slot(9, m._slot_choices().filter(func(c): return c.has('action') and str(c['action'].get('id', '')) == 'dance')[0])" });
+  await mike.ask({ key: "0" });
+  await goesOn("dance");
+  await mike.ask({ key: "0" });
+  await goesOn("");
+  await wait(400);
+  await choose("sit");
+  await goesOn("sit");
+  await mike.ask({ do: "m.token.position += Vector3(0.6, 0, 0)" });
+  await goesOn("");
+  await wait(400);
+  await choose("sleep");
+  await goesOn("sleep");
+  await choose("");
+  await goesOn("");
+  check(!errors.length, "no error " + errors.splice(0).join(" "));
+
   // ---------- Macros and triggers ----------
   await rest([[mike, own], [ann, body("p1")]]);
   await people[0].setFlag("foundry3d", "macros", JSON.stringify([{ id: "wave", name: "Wave", script: `ACT ${once}` }]));

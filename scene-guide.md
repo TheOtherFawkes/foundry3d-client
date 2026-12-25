@@ -31,6 +31,8 @@ The asset library (library objects, wall kits, library textures, modular charact
 
 Disconnected characters stay where they stand in the 3D scene, marked "(disconnected)"; the GM can play them (Play as) or remove them (Delete), and they survive a restart of the GM's game. Reconnecting shows the user list again.
 
+**When the connection drops:** the game stays on the screen, says so at the top, and goes back in by itself, players and GM alike. If the rules bot stops or hangs, the GM's game starts it again and everybody joins it again by themselves; a fight that was on has to be started anew then. You never have to close the game for it: the GM leaves with **File > Leave game...**, players with the Game menu (Esc).
+
 Moving characters as the GM (Play mode, Select): drag a player's character or a creature to put it somewhere at once, through walls too; right click the ground and whoever is selected walks there. Shift + click or a box selects several, players and creatures together. It works on anybody's turn and for disconnected players. While the GM walks a character its player can look around, but not walk.
 
 ### Several characters for one player
@@ -193,7 +195,7 @@ In the Generator pick the preset "Carved cave", or Kind: Cave with Caves: Carved
 
 ## Trading
 
-- **E** in front of another player's character asks that player to trade. When they say yes, the window opens on both screens: tick what you give, or set how much of it. Giving something away is a trade in which the other one gives nothing.
+- **E** in front of another player's character asks that player to trade. When they say yes, the window opens on both screens: tick what you give, or set how much of it. Giving something away is a trade in which the other one gives nothing. It also works with neutral and friendly creatures: the GM answers for them (or whoever plays them).
 - Everything changes hands at once, when both have pressed **Agree**. Any change takes both agreements back. If somebody leaves before that, everybody keeps what they have.
 - What can be traded is what can be taken from a body. A character of your own that you aren't playing needs nobody's yes.
 - In a fight, only on the turn of one of the two. Reset turn takes the trade back; if the other one has used the things up already, the trade stays.

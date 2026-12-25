@@ -53,6 +53,16 @@ process.on("exit", () => { bot?.p.kill(); for (const g of games) g.quit(); });
     check(await mike.see("m.load_state == '' and m.view.rooms.size() == 1 and not m.user_panel.visible"), text + ": the scene is still on the screen");
   };
   await walks(1, 1, "at first");
+  // A GM who builds a new scene without a name hears nothing of any scene. The rules bot is there all the same.
+  await gm.ask({ do: "m.dm._set_edit_mode(true); m.dm.loaded_scene = ''" });
+  let silent = 0;
+  for (let i = 0; i < 26; i++) { await wait(500); if (await gm.see("m.lost_panel.visible")) silent++; }
+  check(!silent, "a GM in a scene without a name isn't told that the rules bot is gone");
+  if (process.env.ONLY === "quiet") process.exit(problems() ? 1 : 0);
+  await gm.ask({ do: "m._open_scene('hall')" });
+  await wait(1500);
+  await until(() => gm.see("m.dm.loaded_scene == 'hall' and m.load_state == '' and m.others.has('p1') and m.enemies.size() == 1"), "back in the scene");
+  await gm.ask({ do: "m.dm._set_edit_mode(false)" });
 
   if (process.env.RULES_BOT) { // the old one: what it does
     await F.stop();
@@ -166,6 +176,44 @@ process.on("exit", () => { bot?.p.kill(); for (const g of games) g.quit(); });
   bot.p.kill();
   await until(() => mike.see("m.lost_panel.visible and 'rules bot' in m.lost_label.text"), "without a rules bot the game says so", 15);
   await mike.shot("no bot");
+  // The GM's game starts one, as "Join as GM" does: whoever was in the game is in it again by itself.
+  const joined = () => F.run(`game.scenes.get("sync").tokens.filter((t) => t.name === "Mike").length`);
+  const back = async (text) => {
+    await until(async () => (await gm.see("m.joined_boot")) !== last && (await mike.see("m.joined_boot")) !== last, text + ": both have joined it", 60);
+    last = await gm.see("m.joined_boot");
+    await everything(text);
+    await walks(1, 1, text);
+    await walks(2, 1, text);
+    check((await joined()) === 1, text + ": there is one of them");
+  };
+  let last = await gm.see("m.joined_boot");
+  await gm.ask({ do: `m.bot.bot_dir = ${JSON.stringify(bot.dir)}; m.bot.start("${F.url}", "Bot", "")` });
+  await back("a new rules bot");
+  // It breaks down: it is started again without anybody doing anything.
+  await gm.ask({ do: "OS.kill(m.bot._pid)" });
+  await until(() => gm.see("m.lost_panel.visible and 'again' in m.lost_label.text"), "the GM reads that it is started again", 5);
+  await gm.shot("bot stopped");
+  await back("a rules bot that broke down");
+  // It hangs: the GM's game notices (after 90 seconds; not waited for here).
+  const pid = await gm.see("m.bot._pid");
+  process.kill(pid, "SIGSTOP");
+  await until(() => gm.see("m.quiet > 8.0"), "it hangs: nothing is heard of it", 15);
+  await gm.ask({ do: "m.quiet = 91.0" });
+  await until(() => gm.see(`m.bot._pid != ${pid}`), "the GM's game ends it", 5);
+  await back("a rules bot that hung");
+  // The GM leaves with the File menu and joins again; the players notice nothing.
+  await gm.ask({ do: "m.dm._on_file_menu(7)" });
+  await until(() => gm.see("not m.joined and m.connect_panel.visible or m.start_panel.visible"), "the GM can leave the game", 5);
+  await gm.shot("gm left");
+  await wait(1500);
+  check(await mike.see("m.joined and m.rejoin.is_empty() and not m.lost_panel.visible"), "the player stays in");
+  await gm.ask({ do: `m.link.base_url = "${F.url}"; m.link._get_join(func(): m.link.login("gm", "GM", ""))` });
+  await until(() => gm.see("m.joined and m.is_dm and m.load_state == ''"), "and the GM comes in again", 40);
+  // Leaving without a rules bot.
+  await gm.ask({ do: "m.bot.stop()" });
+  await until(() => mike.see("m.lost_panel.visible"), "it is stopped", 15);
+  await gm.ask({ do: "m.dm._on_file_menu(7)" });
+  await until(() => gm.see("not m.joined and not m.lost_panel.visible"), "the GM can leave without it too", 8);
   // Leaving still works, and entering again.
   await mike.ask({ do: "m._leave_game('')" });
   check(await mike.see("not m.joined and not m.lost_panel.visible and m.rejoin.is_empty()"), "one can leave the game meanwhile");

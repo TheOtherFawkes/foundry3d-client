@@ -130,9 +130,11 @@ const rolled = [];
     await until(async () => { const l = await g.see("m.roll_prompt.choice_box.get_children().map(func(b): return [b.text, b.get_global_rect().get_center().x, b.get_global_rect().get_center().y]) if m.roll_prompt.panel.is_visible_in_tree() else []"); at = l.find((b) => re.test(b[0])); return !!at; }, text, 8);
     if (at) await g.ask({ mouse: { at: [[at[1], at[2]]] } });
   };
+  rolled.length = 0;
   await pick(mike, /Roll d10/, "the d10 can be rolled");
-  await pick(mike, /3 MB\.Damage to /, "it hurts those in it");
-  await pick(ann, /MB\.Dodge/, "Vark is asked to dodge");
+  await pick(mike, /d10 MB\.Damage to /, "it hurts those in it");
+  await until(() => ann.see("m.roll_prompt.panel.visible"), "Vark is asked to dodge");
+  await pick(ann, /MB\.Dodge/, "... and does");
   await until(() => hp() === "9,6,9,6,9", "everybody in it lost what was rolled once: " + hp());
   check(rolled.filter((f) => f === "d10").length === 1 && rolled.filter((f) => f.startsWith("d20")).length === 1, "one roll of damage, one dodge: " + rolled.join(" "));
   check(gret.items.find((i) => i.name === "Bomb").system.quantity === 2, "one bomb is used up");
@@ -155,7 +157,7 @@ const rolled = [];
   d20 = 15;
   await click(mike);
   await until(() => hp() === "9,6,6,3,9", "both goblins are hit: " + hp(), 8);
-  check(rolled.filter((f) => f === "d6").length === 1 && rolled.filter((f) => f.startsWith("d20")).length === 2, "the damage once, a roll to hit for each: " + rolled.join(" "));
+  check(rolled[0].startsWith("d20") && rolled.filter((f) => f === "d6").length === 1 && rolled.filter((f) => f.startsWith("d20")).length === 2, "to hit goes first, the damage once, a roll to hit for each: " + rolled.join(" "));
 
   // ---------- The GM's creature: any ability can get an area ----------
   await gm.ask({ do: `m.dm._set_selection(["${one.t.id}"])` });
@@ -199,6 +201,17 @@ const rolled = [];
   await gm.shot("area_gm_through");
   await gm.ask({ mouse: { at: [at], button: "right" } });
   check(!(await gm.see("m.area.active()")) && await gm.see("m.dm.aiming.is_empty()"), "a right click takes it back");
+
+  // ---------- Whoever attacks a character, only that one rolls to dodge ----------
+  rolled.length = 0;
+  d20 = 5;
+  const before = vark.system.hp.value;
+  await gm.ask({ do: "m.dm.send.call({'type': 'act', 'scene': 'hall', 'by': {'userId': 'p1'}, 'ability': 'attack:', 'targets': [{'userId': 'p2'}], 'light': [{'los': true, 'dist': 1.0}]})" });
+  await until(() => ann.see("m.roll_prompt.panel.visible"), "a character attacks Vark: Vark is asked to dodge", 8);
+  check(rolled.length === 0 && vark.system.hp.value === before, "nothing was rolled and nobody hurt before that: " + rolled.join(" "));
+  await pick(ann, /MB\.Dodge/, "Vark dodges");
+  await until(() => vark.system.hp.value === before - 3, "hit: " + vark.system.hp.value, 8);
+  check(rolled[0].startsWith("d20") && rolled[1] === "1d2" && rolled.length === 2, "the dodge, then the damage: " + rolled.join(" "));
   check(errors.length === 0, "no errors: " + errors.join(" | "));
   Object.values(games).forEach((g) => g.quit());
   console.log(problems() ? `AREA: ${problems()} problem(s)` : "AREA: all right");

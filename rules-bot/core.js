@@ -62,7 +62,20 @@ function install(system) {
     const rule = globalThis.foundry3dRules?.fallen;
     return rule ? rule({ actor })?.state === "dead" : noHp(actor);
   };
-  globalThis.foundry3dCore = { system, hpPath, hp, setHp, abilityList, abilityOf, usable, noHp, isDead };
+
+  // Money: the module's rule "loot" says where a character keeps it (path). Somebody whose type has no such
+  // place, as creatures often don't, keeps it in a flag. path stays its name everywhere; moneyAt is where it really is.
+  const moneyAt = (actor, path) => (at(actor, path) !== undefined ? path : "flags.foundry3d.purse." + String(path).replace(/\./g, "_"));
+  const moneyOf = (actor, path) => Number(at(actor, moneyAt(actor, path))) || 0;
+  // What somebody has that can change hands: { items: [{ id, stack, changes }], money: [{ path, label, n }] }, money also at 0.
+  // Without the rule: every item that has a number, a weight or a price.
+  const loot = (actor) => {
+    const r = globalThis.foundry3dRules?.loot?.({ actor }) || {
+      items: actor.items.contents.filter((i) => ["quantity", "weight", "price"].some((k) => i.system?.[k] !== undefined)).map((i) => ({ id: i.id, stack: true })),
+    };
+    return { items: (r.items || []).filter((e) => actor.items.get(e.id)), money: (r.money || []).map((m) => ({ ...m, n: moneyOf(actor, m.path) })) };
+  };
+  globalThis.foundry3dCore = { system, hpPath, hp, setHp, abilityList, abilityOf, usable, noHp, isDead, moneyAt, moneyOf, loot };
 }
 
 module.exports = { install };

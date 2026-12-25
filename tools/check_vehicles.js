@@ -18,7 +18,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
     if (d.type === "error" && !/createDirectory/.test(d.message)) errors.push(d.message);
     for (const id of to) games[id]?.message(d);
   } }, 10);
-  const enter = async (id, bot) => { game.users.get(id).active = true; (games[id] = await startGame(id, bot)).bot = bot; await games[id].ask({ join: 1 }); return games[id]; };
+  const enter = async (id, bot) => { game.users.get(id).active = true; (games[id] = await startGame(id, bot)).bot = bot; await games[id].ask({ size: [1280, 720] }); await games[id].ask({ join: 1 }); return games[id]; };
   newWorld("other");
   const sync = game.scenes.get("sync");
   const hero = async (name, p) => Actor.create({ name, type: "hero", ownership: { default: 0, [p]: 3 }, system: { hp: { value: 5, max: 5 } } });

@@ -180,6 +180,8 @@ var quiet := 0.0               # seconds since the rules bot was last heard
 var lost_panel: PanelContainer # says so
 var lost_label: Label
 var waiting_for_bot := -1.0    # counts down while waiting for "joined"; -1 = not waiting
+var boot := ""                 # which start of the rules bot spoke to us last, and which we joined
+var joined_boot := ""
 var join_resend := 0.0         # counts down to asking the rules bot again
 var send_timer := 0.0
 var last_sent := Vector2(INF, INF)
@@ -202,13 +204,13 @@ const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatur
 const LOAD_HOLD := ["handout-shown", "loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch", "route-get", "place-get", "weather", "travel"]
 # These happen in one scene: left out while this screen shows another one (_other_scene).
 # Sent for the character we are in: they don't count for the next one after a switch.
-const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "trade-ask", "trade-offer", "trade-agree", "shop-look", "shop-deal", "haul-set", "ride-set", "seat-set", "cargo-look", "cargo-move", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
+const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "my-act", "trade-ask", "trade-offer", "trade-agree", "shop-look", "shop-deal", "haul-set", "ride-set", "seat-set", "cargo-look", "cargo-move", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
 	"macro-list", "macro-save", "macro-check", "macro-run", "macro-aimed", "button-get", "button-save", "stats-get", "stats-set", "turn-end", "turn-reset", "turn-speed", "import-apply", "import-undo"]
 const BODY_REACH := 1.6            # how near to a body to search it
 const SHOP_REACH := 2.0            # and to somebody who sells
 const BODY_AIM := 0.45             # and how straight at it, beside something else to use
 # What counts on the creation screen; the rest comes when we enter the world.
-const MAKING_ONLY := ["system", "making", "joined", "char-options", "char-owned", "char-rolled", "error", "load-scene", "asset-ready"]
+const MAKING_ONLY := ["system", "making", "joined", "char-options", "char-owned", "char-rolled", "error", "load-scene", "asset-ready", "started"]
 const SCENE_ONLY := ["turn-state", "turn-moved", "ground", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather", "travel", "ping", "area",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
 	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level", "scene-level"]
@@ -361,6 +363,7 @@ func _ready() -> void:
 	dm.link = link
 	dm.mix_player = mix_player
 	dm.open_settings = func(): settings.open()
+	dm.leave = _ask_leave
 	dm.setting = func(k: String): return settings.value(k)  # the GM camera reads its Settings values
 	dm.set_setting = func(k: String, v): settings.set_value(k, v)  # the bottom line's Fog and Icons
 	pointer = Pointer.new()
@@ -516,6 +519,9 @@ func _ready() -> void:
 	bot.status.connect(func(t: String): gm_status.text = t)
 	bot.ready_to_join.connect(_on_bot_ready)
 	bot.failed.connect(_on_bot_failed)
+	bot.starting_again.connect(func():
+		if joined:
+			_say_lost("The rules bot stopped. Starting it again ..."))
 	launch.load(LAUNCH_FILE)
 	url_edit.text = str(launch.get_value("last", "url", ""))
 	gm_fov = camera.fov
@@ -527,16 +533,22 @@ func _ready() -> void:
 	settings.menu_return_gm = _return_to_gm
 	settings.menu_hud = func(): hud.editor.open()
 	settings.menu_characters = func(): char_creator.toggle()
-	settings.menu_leave = func():
-		if is_dm:
-			dm.ask_save(func(): _leave_game("You left the game."))  # unsaved scene changes ask first
-		else:
-			_leave_game("You left the game.")
+	settings.menu_leave = _ask_leave
 	settings.menu_can_return = func(): return possessing and is_dm
 	add_child(settings)
 	_set_quality(int(settings.value("quality")), false)
 	_build_load_screen()
 	_show_only(start_panel)
+
+
+# The Game menu, and the GM's File menu.
+func _ask_leave() -> void:
+	if is_dm:
+		dm.ask_save(func(): _leave_game("You left the game."))  # unsaved scene changes ask first
+		if lost_panel.visible:
+			dm.live_left = 1.0  # nobody stores them now: ask at once
+	else:
+		_leave_game("You left the game.")
 
 
 # Closing the window waits until the GM's last changes are stored (dm_mode.gd ask_save).
@@ -782,6 +794,9 @@ func _build_ui() -> void:
 	# What the player sees while playing: pieces to move, resize and hide (hud.gd).
 	hud = Hud.new()
 	hud.hotbar.run_action = _run_action
+	acts_menu.index_pressed.connect(func(i: int): _act_mine(str(acts_menu.get_item_metadata(i))))
+	acts_menu.max_size = Vector2i(420, 560)
+	add_child(acts_menu)
 	hud.hotbar.choices = _slot_choices
 	hud.on_test = _run_action
 	hud.on_skin = _dress_ui
@@ -1043,7 +1058,9 @@ func _on_bot_ready() -> void:
 
 func _on_bot_failed(message: String) -> void:
 	gm_target = {}
-	if hud.visible:
+	if joined:
+		_say_lost(message)
+	elif hud.visible:
 		roll_label.text = message
 	else:
 		gm_status.text = message
@@ -1147,6 +1164,18 @@ const REJOIN_GIVE := 40.0  # seconds one try may take
 const QUIET := 8.0         # seconds without a word from the rules bot (it says something every second)
 
 
+const BOT_GIVE := 90.0     # and then the GM's game starts it anew
+
+
+# The rules bot was started anew and doesn't know us: we join again, and stay where we are meanwhile.
+func _join_anew() -> void:
+	link.lost = true
+	rejoin = {"tries": 0, "in": true}
+	join_resend = JOIN_RESEND
+	_say_lost("The rules bot is back. Joining again ...")
+	_send({"type": "join"})
+
+
 func _rejoin_later() -> void:
 	link.close()
 	rejoin.erase("in")
@@ -1162,7 +1191,11 @@ func _rejoin_tick(delta: float) -> void:
 		if int(quiet / 3.0) > int(was / 3.0):
 			_send({"type": "here"})  # it may think we have left
 		if quiet > QUIET and not lost_panel.visible:
-			_say_lost("The rules bot isn't answering. If it lost Foundry, it goes back in by itself ...")
+			_say_lost("The rules bot isn't answering. It comes back by itself: just wait ...")
+		link.doubt = quiet > QUIET
+		if quiet > BOT_GIVE and is_dm and bot.running() and link.server_heard():
+			quiet = 0.0  # (the next look at it in as long again)
+			bot.restart()
 		return
 	var now := Time.get_ticks_msec()
 	if rejoin.get("in", false):
@@ -1187,7 +1220,7 @@ func _end_rejoin() -> void:
 
 
 func _say_lost(text: String) -> void:
-	lost_label.text = text + "\nThe Game menu (%s) has Leave game." % InputActions.key_text("cancel")
+	lost_label.text = text + ("\nFile > Leave game... takes you to the start screen." if is_dm and not possessing else "\nThe Game menu (%s) has Leave game." % InputActions.key_text("cancel"))
 	lost_panel.visible = true
 
 
@@ -1229,6 +1262,8 @@ func _start_over() -> void:
 
 
 func _leave_game(message: String) -> void:
+	if is_dm and quiet > QUIET and bot.running():
+		bot.stop()  # it doesn't answer: joining again starts it anew
 	_load_cancel()
 	load_name = ""
 	load_accept.clear()
@@ -1325,6 +1360,7 @@ func _setup_player(c: Dictionary, pos: Dictionary, hotbar: String, light) -> voi
 	last_sent_yaw = 0.0
 	panels.role = "player"
 	hud.hotbar.start(hotbar)
+	my_act = ""
 	_send({"type": "sheet-get"})
 	_send({"type": "macro-list"})  # for the hotkey slots
 	send_timer = 0.0
@@ -1626,12 +1662,20 @@ func _on_module_message(msg: Dictionary) -> void:
 	if str(msg.get("type", "")) in SCENE_ONLY and _other_scene(msg):
 		return
 	match str(msg.get("type", "")):
+		"started":
+			if str(msg.get("boot", "")) == joined_boot:
+				return
+			if joined and rejoin.is_empty():
+				_join_anew()
+			elif making:
+				_send({"type": "join"})
 		"making":
 			# We have no character: the creation screen, in place of the world.
 			if joined:
 				_leave_game("Your character is no longer in Foundry. Join again to make a new one.")
 				return
 			_end_rejoin()
+			joined_boot = boot
 			waiting_for_bot = -1.0
 			making = true
 			making_wait = 0.0
@@ -1641,6 +1685,7 @@ func _on_module_message(msg: Dictionary) -> void:
 		"joined":
 			if joined and rejoin.is_empty():
 				return  # an answer to a repeated ask: we are in already
+			joined_boot = boot
 			_end_rejoin()
 			if joined:
 				_back_in(msg)
@@ -1782,6 +1827,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				dm.on_message(msg)
 		"system":
 			# Which rules the bot has for the world's game system.
+			boot = str(msg.get("boot", boot))
 			var rule_names: Array = msg["can"] if msg.get("can") is Array else []
 			can_attack = rule_names.has("attack")
 			dm.set_rules(rule_names, msg)
@@ -1860,7 +1906,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				if is_dm and not possessing:
 					_send({"type": "unpossess"})
 		"load-scene":
-			if same_scene:
+			if same_scene or (joined and not making and boot != joined_boot):  # (a new rules bot, before we joined it)
 				same_scene = false
 				if load_state == "" and str(msg.get("name", "")) == str(last_scene[0]) and str(last_scene[0]) == load_name \
 						and str(msg.get("version", "")) == scene_version:
@@ -2480,6 +2526,8 @@ func _process(delta: float) -> void:
 		_send({"type": "scene-view", "scene": viewed_sent})
 	_update_npc_looks(delta)
 	_rejoin_tick(delta)
+	if my_act != "" and joined and _playing() and token.position.distance_to(my_act_at) > 0.3 and not riding.rides(riding.my_key()):
+		_act_mine("")  # we walk away from it
 	if waiting_for_bot >= 0.0:
 		waiting_for_bot -= delta
 		if waiting_for_bot < 0.0:
@@ -4082,6 +4130,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				cargo_window.look(riding.cargo())
 			get_viewport().set_input_as_handled()
 			return
+		if event.is_action_pressed("animate"):
+			_open_acts()
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("torch"):
 			_toggle_torch()
 			get_viewport().set_input_as_handled()
@@ -4141,6 +4193,41 @@ func _unhandled_input(event: InputEvent) -> void:
 # Where clicks go: the middle of the screen while looking around, else the mouse.
 func _mouse_aim() -> Vector2:
 	return get_viewport().get_visible_rect().size / 2.0 if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else get_viewport().get_mouse_position()
+
+
+# ---------------- Animations of our own character ----------------
+
+var acts_menu := PopupMenu.new()
+var my_act := ""               # what it goes on with (talking, sitting ...) until we walk away or stop it
+var my_act_at := Vector3.ZERO
+
+
+# Q: everything a character can do for show (whole_moves.gd MOVES).
+func _open_acts() -> void:
+	acts_menu.clear()
+	acts_menu.add_item("Stop")
+	acts_menu.set_item_metadata(0, "")
+	acts_menu.set_item_disabled(0, my_act == "")
+	for part in [["Once", false], ["Until you walk, or stop it", true]]:
+		acts_menu.add_separator(part[0])
+		for id in Avatar.Moves.MOVES:
+			if Avatar.Moves.MOVES[id].has("loop") == part[1]:
+				acts_menu.add_item(str(Avatar.Moves.MOVES[id]["label"]))
+				acts_menu.set_item_metadata(-1, id)
+	acts_menu.reset_size()
+	acts_menu.popup(Rect2i(Vector2i((get_viewport().get_visible_rect().size - Vector2(acts_menu.size)) / 2.0), Vector2i.ZERO))
+
+
+# Everybody sees it. One that goes on ends when it is chosen again ("" = stop).
+func _act_mine(id: String) -> void:
+	if not joined or not _playing() or death.active():
+		return
+	var goes_on: bool = Avatar.Moves.MOVES.has(id) and Avatar.Moves.MOVES[id].has("loop")
+	if goes_on and id == my_act:
+		id = ""
+	my_act = id if goes_on else "" if id == "" else my_act
+	my_act_at = token.position
+	_send({"type": "my-act", "act": id})
 
 
 # L or the Torch button: the rules bot changes the light on our token in Foundry.
@@ -4217,21 +4304,26 @@ func _shop_near() -> String:
 	return best
 
 
-# The player's character within reach that we look at, played or not, to trade with, as a target key, or "".
+# Who within reach that we look at trades with us, as a target key, or "": a player's character, played or not,
+# or a creature that is neutral or friendly (somebody has to answer for it: whoever plays it, or the GM).
 func _trade_near() -> String:
 	if death.active():
 		return ""
+	var folk := {}
+	for id in others:
+		if str(others[id].get("down", "")) == "" and not (possessing and id == possess_owner):
+			folk["p:" + str(id)] = others[id]["node"]
+	for id in enemies:
+		if not enemies[id]["dead"] and int(enemies[id]["entry"].get("tr", 0)) == 1 and not (possessing and id == possess_id):
+			folk["e:" + str(id)] = enemies[id]["node"]
 	var best := ""
 	var best_off := BODY_AIM
-	for id in others:
-		var o: Dictionary = others[id]
-		if str(o.get("down", "")) != "" or (possessing and id == possess_owner):
-			continue
-		var to: Vector3 = (o["node"] as Node3D).position - token.position
+	for key in folk:
+		var to: Vector3 = (folk[key] as Node3D).position - token.position
 		var off := absf(angle_difference(token.rotation.y, atan2(-to.x, -to.z)))
 		if Vector2(to.x, to.z).length() > BODY_REACH or absf(to.y) > 1.0 or off > best_off or view.blocks_line(token.position, token.position + to):
 			continue
-		best = "p:" + str(id)
+		best = key
 		best_off = off
 	return best
 
@@ -5076,6 +5168,9 @@ func _update_gm_ring() -> void:
 # rules bot as sheet actions.
 func _run_action(action: Dictionary) -> void:
 	area.stop()
+	if str(action.get("kind", "")) == "animate":
+		_act_mine(str(action.get("id", "")))
+		return
 	if str(action.get("kind", "")) == "torch":
 		_toggle_torch()
 		return
@@ -5135,6 +5230,9 @@ func _slot_choices() -> Array:
 	var out: Array = sheet.actions + [{"label": "Torch", "action": {"kind": "torch"}}]
 	for m in macro_editor.macros:
 		out.append({"label": str(m["name"]), "action": {"kind": "macro", "id": str(m["id"])}})
+	out.append({"label": "Animations"})
+	for id in Avatar.Moves.MOVES:
+		out.append({"label": str(Avatar.Moves.MOVES[id]["label"]), "action": {"kind": "animate", "id": id}})
 	return out
 
 
@@ -5146,7 +5244,7 @@ func _dress_ui() -> void:
 	var on := making or joined and _playing()
 	var t: Theme = hud.skin.theme() if on else null
 	# (A theme doesn't pass through a CanvasLayer, so each of them gets it.)
-	for c in [hud, hud.hotbar.pop, settings._root, sheet.panel, char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, cargo_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
+	for c in [hud, hud.hotbar.pop, acts_menu, settings._root, sheet.panel, char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, cargo_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
 		c.theme = t
 	sheet.panel.add_theme_stylebox_override("panel", hud.skin.box("window"))
 	for w in [char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, cargo_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
@@ -5209,7 +5307,7 @@ func _look_input(event: InputEvent) -> bool:
 # needs it: no window open, no typing, the panel menu shut.
 func _update_mouse_capture() -> void:
 	var want: bool = joined and _playing() and look_mode and load_state == "" and not look_editor.is_open() and not sheet.is_open() and not _warning_open() \
-			and not roll_log.is_open() and not handouts.is_open() and not macro_editor.is_open() and not sheet_import.is_open() and not hud.editor.is_open() and not hud.hotbar.pop.visible \
+			and not roll_log.is_open() and not handouts.is_open() and not macro_editor.is_open() and not sheet_import.is_open() and not hud.editor.is_open() and not hud.hotbar.pop.visible and not acts_menu.visible \
 			and not char_creator.is_open() and not loot_window.is_open() and not trade_window.is_open() and not shop_window.is_open() and not cargo_window.is_open() and not dm.prompt_open() and not death.wants_mouse() \
 			and get_window().has_focus()
 	if InputActions.is_typing(self):

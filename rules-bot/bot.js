@@ -234,7 +234,7 @@ async function install() {
   if (worldId && s.worldId !== worldId) {
     // Everything we know belongs to the world we were in.
     console.error(`Foundry runs another world now ('${s.world}'). Join as GM again.`);
-    process.exit(1);
+    process.exit(3); // (the game starts us again after anything else)
   }
   worldId = s.worldId;
   await tab.evaluate(({ n }) => {
@@ -325,6 +325,7 @@ async function waitForGame() {
 
 let visit = 0;       // counts the times we came into Foundry
 let entering = false; // install is at work
+let cutShort = null;  // ends waiting for it (comeBack)
 let broke = false;    // ... and the connection was lost again meanwhile
 let worldId = "";
 let away = null;     // while the connection is lost: { since, back: a promise, done }
@@ -333,7 +334,11 @@ function lost(why) {
   visit++; // what the old page still says doesn't count
   if (!page) return; // known already
   page = null;
-  if (entering) return void (broke = true); // install notices
+  if (entering) { // install notices
+    broke = true;
+    cutShort?.(new Error("The connection to Foundry was lost again."));
+    return;
+  }
   let done;
   away = { since: Date.now(), back: new Promise((r) => { done = r; }), done };
   console.warn(`Lost the connection to Foundry (${why}). Going back in as soon as it answers.`);
@@ -347,7 +352,12 @@ async function comeBack() {
       if (!tab) await openTab();
       await goto(foundryBase() + "/game");
       await logIn();
-      await install();
+      // Something asked of Foundry just before the connection broke is never answered: don't wait for it.
+      let over;
+      await Promise.race([install(), new Promise((_, no) => {
+        cutShort = no;
+        over = setTimeout(() => { visit++; no(new Error("Foundry's page didn't get ready in time.")); }, 120000);
+      })]).finally(() => { clearTimeout(over); cutShort = null; });
       break;
     } catch (e) {
       page = null;
@@ -2200,6 +2210,8 @@ function onMessage(data, sender) {
     if (ask && ask.who === from) ask.done(data);
     return;
   }
+  // They haven't heard from us for a while: a GM in a scene without a name isn't told anything, for one. At once, whatever we do.
+  if (data.type === "here") send({ to: from, type: "here" });
   if (data.type === "music-level") { // a step of a volume slider: at once, whatever else is being done
     if (dms.has(from)) music.level(data);
     return;
@@ -2699,8 +2711,7 @@ async function fillPlace(from, msg) {
         const items = things(c.items), n = Math.max(0, Math.round(Number(c.money) || 0));
         if (!made[i] || (!items.length && !n)) continue;
         await attempt(cleanText(c.label, 60) || "A creature", async () => {
-          const left = await fill("stock", { sceneId: syncSceneId, id: made[i], items, money: n && moneyPath ? [[moneyPath, n]] : [] });
-          for (const [path, k] of left) lay(c, { money: path, name: moneyName }, k, "chest"); // it has no purse: at its feet
+          await fill("stock", { sceneId: syncSceneId, id: made[i], items, money: n && moneyPath ? [[moneyPath, n]] : [] });
         });
       }
     });
@@ -2869,10 +2880,23 @@ function tradeSide(user) {
   const key = s.enemy ? "" : s.ownerId || user;
   return { user, key, ref: actorRef(s), name: s.character.name, tag: key || s.tokenId, tokenId: s.enemy ? s.tokenId : "", scene: s.scene };
 }
+// A creature that is there and lives, or undefined.
+function standing(scene, id) {
+  const b = states.get(scene)?.beings.get(id);
+  return b && !b.dead && !b.body ? b : undefined;
+}
 // The character somebody points at, { userId } or { id }, with whoever plays it. Nobody: a GM answers for it.
 function tradeWith(from, who) {
   const at = [...possessed].find(([, p]) => (who?.userId ? p.ownerId === String(who.userId) : p.enemy && p.tokenId === String(who?.id || "")));
   if (at) return tradeSide(at[0]);
+  // A creature: its owner needs no asking, for others the GM answers.
+  if (who?.id) {
+    const id = String(who.id), scene = actingSession(from)?.scene, b = standing(scene, id);
+    if (!b) return null;
+    const own = b.owners.includes(from) || dms.has(from);
+    if (!own && !dms.size) throw new Error(`There is no GM here to answer for ${b.name}.`);
+    return { user: "", gm: !own, key: "", ref: { sceneId: syncSceneId, tokenId: id }, name: b.name, tag: id, tokenId: id, scene };
+  }
   const key = String(who?.userId || ""), s = sessions.get(key);
   if (!s) return null;
   if (isHere(key) && !possessed.has(key)) return tradeSide(key);
@@ -2883,7 +2907,7 @@ function tradeWith(from, who) {
 const trades = Trade.trades({
   send, foundry, max: MAX_MESSAGE, side: tradeSide, find: tradeWith, gms: () => [...dms.keys()],
   // Still there, and nobody plays it.
-  idle: (s) => sessions.get(s.key)?.scene === s.scene && !(isHere(s.key) && !possessed.has(s.key)) && ![...possessed.values()].some((p) => p.ownerId === s.key),
+  idle: (s) => s.tokenId ? standing(s.scene, s.tokenId) && ![...possessed.values()].some((p) => p.enemy && p.tokenId === s.tokenId) : sessions.get(s.key)?.scene === s.scene && !(isHere(s.key) && !possessed.has(s.key)) && ![...possessed.values()].some((p) => p.ownerId === s.key),
   // In a fight, on the turn of one of the two.
   mayTrade: (a, b) => mayAct(a.user) || (b.user !== "" && !b.gm && mayAct(b.user)) || (b.gm && turnIn(b.scene)?.player?.userId === b.key),
   // While the other one's messages wait (using up what is just being handed over), and like the bodies one at a time.
@@ -2904,7 +2928,7 @@ const trades = Trade.trades({
       const turn = turnIn(side.scene);
       if (side.key && turn?.player?.userId === side.key) turn.player.traded.push({ sides, result, i });
       if (side.key) await sendSheets(side.key);
-      else {
+      else if (!side.gm && side.user) {
         const sheet = await foundry(F.sheetData, side.ref).catch(() => null);
         if (sheet) send({ to: side.user, type: "sheet", sheet });
       }
@@ -3336,7 +3360,7 @@ function giveBack(userId) {
 // The first thing any client gets, always before "joined": the game system, its rules and the look
 // of the player's screen (its skin).
 function greet(from) {
-  send({ to: from, ...systemMessage() });
+  send({ to: from, ...systemMessage(), boot: BOOT });
   // Without a module the abilities are read off the characters: the first one may only just have been made.
   if (gameSystem.data.system?.abilities) return;
   const was = JSON.stringify(abilities);
@@ -4409,7 +4433,9 @@ async function handle(from, msg) {
         break;
       }
       case "here":
-        break; // (hearing from them is enough: they are back)
+        // Hearing from them is enough: they are back. Unless they joined with a rules bot before this one.
+        if (ready && !sessions.has(from) && !dms.has(from) && !making.has(from)) send({ to: from, type: "started", boot: BOOT });
+        break;
       case "turn-reset": {
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
@@ -5273,6 +5299,16 @@ async function handle(from, msg) {
         const who = (Array.isArray(msg.who) ? msg.who : []).map((w) => (w?.userId ? { userId: String(w.userId) } : { id: String(w?.id || "") }))
           .filter((w) => w.userId || w.id);
         act(stateNow(sceneOf(msg)), who, move, 0, !!msg.keep && move !== "");
+        break;
+      }
+      case "my-act": { // an animation of whoever they play, for show: any time, also off-turn. Those that go on do so until "".
+        const s = actingSession(from);
+        if (!s) throw new Error("Join first.");
+        const move = String(msg.act || "");
+        if (move !== "" && !T.ACTS.includes(move)) throw new Error("There is no such animation.");
+        if (move !== "" && Date.now() - (s.actAt || 0) < 300) break;
+        s.actAt = Date.now();
+        act(stateNow(s.scene), [s.enemy ? { id: s.tokenId } : { userId: s.ownerId || from }], move, 0, T.ACT_LOOPS.includes(move));
         break;
       }
       case "macro-run": {
@@ -8993,6 +9029,8 @@ setInterval(async () => {
 }, 1000);
 
 let worldName = "";
+let ready = false; // players can join
+const BOOT = Date.now().toString(36) + Math.random().toString(36).slice(2, 8); // which start of the rules bot this is
 
 (async () => {
   // The whole start is tried up to 3 times: a slow or busy Foundry (page load
@@ -9032,6 +9070,8 @@ let worldName = "";
     await clock.start().catch((e) => console.warn("Could not read Foundry's world time: " + e.message));
     await foundry(F.charDrop, {}).catch((e) => console.warn("Could not delete old rolled characters: " + e.message));
     await restorePlayers().catch((e) => console.warn("Could not bring back the disconnected characters: " + e.message));
+    ready = true;
+    send({ to: "all", type: "started", boot: BOOT }); // whoever was in the game with a rules bot before us joins again
     // Only now can players join (the game waits for this line before the GM logs in).
     console.log("Logged into world '" + worldName + "' as " + config.botUser + ". Waiting for players.");
   } catch (e) {

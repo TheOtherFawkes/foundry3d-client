@@ -39,6 +39,7 @@ const FILE_ITEMS := [
 	[3, "Save as...", "scene_save_as", "Save the whole scene under a new name (asks before replacing a saved scene). Changes save by themselves."],
 	[4, "Show to players", "", "Bring the players to the scene you are viewing. A scene without a name asks for one first."],
 	[5, "Log-in picture...", "", "The picture everybody sees behind the log-in screens."],
+	[7, "Leave game...", "", "Log out and go back to the start screen, where you can join again. The players stay in the game."],
 ]
 const SceneView := preload("res://scene_view.gd")
 const Effects := preload("res://effects.gd")
@@ -181,6 +182,7 @@ var live_id := ""               # the change on its way to the rules bot, "" = n
 var live_sent := {}             # the scene as sent with it
 var live_unstored := ""         # the last change that isn't in Foundry yet
 var live_after := 0             # msec: no new try before this (after an error)
+var leave := Callable()         # File > Leave game... (main.gd)
 var live_action := Callable()   # runs once everything is stored (Open, Leave game, closing the window, ...)
 var live_left := 0.0            # seconds it waits for that
 const LIVE_WAIT := 20.0
@@ -2770,7 +2772,7 @@ func _build_top_bar() -> void:
 	file_menu.focus_mode = Control.FOCUS_NONE
 	var pop := file_menu.get_popup()
 	for it in FILE_ITEMS:
-		if it[0] == 4:
+		if it[0] in [4, 7]:
 			pop.add_separator()
 		pop.add_item(it[1], it[0])
 		pop.set_item_tooltip(pop.item_count - 1, it[3])
@@ -2826,6 +2828,8 @@ func _on_file_menu(id: int) -> void:
 			_on_show_to_players()
 		5:
 			open_splash()
+		7:
+			leave.call()
 		6:
 			join.ask()
 
@@ -5505,7 +5509,8 @@ func _gm_input(event: InputEvent) -> bool:
 				if a.get("dress", false):
 					npc_dress = "?"  # the bot answers enemy-placed with the new id
 				_gm_status("Placing %s ..." % str(a.get("name", "")))
-				_send_creature(npc_dialog.place_message(p, place_rot, view.edit_level))
+				var on := _creature_spot(event.position, p)
+				_send_creature(npc_dialog.place_message(on, place_rot, on.y))
 				_use_gm_tool("select")
 				return true
 			if gm_tool == "item":
@@ -5526,8 +5531,8 @@ func _gm_input(event: InputEvent) -> bool:
 				if content.look_missing():
 					_gm_status("Choose which object it looks like first (Tool settings).")
 					return true
-				var c := _cell_of(p)
-				one.merge({"x": c.x, "z": c.y, "rot": place_rot, "y": view.edit_level})
+				var on := _creature_spot(event.position, p)
+				one.merge({"x": on.x, "z": on.z, "rot": place_rot, "y": on.y})
 				if content.dress():
 					npc_dress = "?"  # the bot answers enemy-placed with the new id
 				_send_creature({"type": "enemy-place", "npc": content.dress(), "enemies": [one]})
@@ -6250,6 +6255,23 @@ func _on_set_height() -> void:
 		send.call({"type": "enemy-height", "id": id, "h": int(height_spin.value)})
 
 
+# The height of the floor somebody put down at p stands on, for the build level lv. Houses on a hill stand
+# at heights of their own: on the ground storey it is their floor, not the emptiness below it.
+func floor_for(p: Vector2, lv: float) -> float:
+	var y := view.ground_at(p, lv)
+	if view.on_floor == null and not view.on_ramp and view._on_terrain(lv):
+		y = view.ground_at(p, maxf(y, view.terrain_y(p)))  # (with the steps and slopes that lie on it)
+	return snappedf(y, 0.01)
+
+
+# The square a creature is put on with the mouse at a screen point, on the floor that is seen there.
+func _creature_spot(screen: Vector2, plane: Vector3) -> Vector3:
+	var seen = _floor_point(screen, true)
+	var at: Vector3 = seen if seen != null else plane
+	var c := _cell_of(at)
+	return Vector3(c.x, floor_for(Vector2(c), maxf(at.y, 0.0)), c.y)
+
+
 # The free squares of the level in shuffled order: inside its rooms and carved caves, or around the view centre where there are none
 # (in_view: always near the view centre).
 func free_cells(in_view := false) -> Array:
@@ -6258,11 +6280,14 @@ func free_cells(in_view := false) -> Array:
 	var lv := view.edit_level
 	if not view.rock.is_empty():
 		free = view.rock.cells(lv)
-	if free.is_empty() and view.shapes_at(lv).is_empty() and lv < 0.01:
+	if free.is_empty() and view.shapes_at(lv).is_empty() and (lv < 0.01 or view._on_terrain(lv)):
 		var c := _cell_of(focus)
 		for dz in range(-6, 7):
 			for dx in range(-6, 7):
-				free.append(c + Vector2i(dx, dz))
+				var q := c + Vector2i(dx, dz)
+				var y := floor_for(Vector2(q), lv)
+				if view.is_free(Vector2(q), y) and y > view.terrain_y(Vector2(q)) - 0.1:  # (not on the very edge of a house, with nothing below)
+					free.append(q)
 	else:
 		var had := {}  # (rooms and caves can overlap)
 		for q in free:
@@ -6307,7 +6332,7 @@ func _on_generate() -> void:
 	for i in n:
 		var c: Vector2i = free[i]
 		var one: Dictionary = content.creature()  # (a random kind is drawn anew each time)
-		one.merge({"x": c.x, "z": c.y, "rot": randf_range(-PI, PI), "y": lv})
+		one.merge({"x": c.x, "z": c.y, "rot": randf_range(-PI, PI), "y": floor_for(Vector2(c), lv)})
 		list.append(one)
 	_send_creature({"type": "enemy-place", "enemies": list})
 	_gm_status("Placing %d creatures ..." % n)

@@ -48,7 +48,7 @@ Always visible, never in a window (`client/dm_frame.gd`, top bar in
   lists who is where, to tick and send some of them to the scene being viewed.
   Only when they are on another scene: **Go to players** and one blue
   **Show <scene> to players** (all of them; also shown while they are apart).
-- **File menu:** New, Open..., Save, Save as..., Show to players, Log-in picture.... Open... lists
+- **File menu:** New, Open..., Save, Save as..., Show to players, Log-in picture..., Leave game.... Open... lists
   the saved scenes; its Delete button asks first and refuses the scene shown to
   players. Save, and Show to players, on a scene that was never saved ask for a
   name first. Save as... asks before replacing a saved scene.
@@ -303,6 +303,7 @@ window managers take Alt. While Alt is held in Scene mode the game holds the poi
 | C / V / M | Sheet / Appearance / Macros |
 | T / N | Chat and dice / Handouts |
 | L | Light or douse the torch |
+| Q | Animations of your own character (wave, bow, sit ...) |
 | R, F, G, H, J, K | The choices of a roll that waits for an answer |
 | X / Shift+X | Your next / previous character (in a fight: the one whose turn it is) |
 | Enter / Shift+Backspace | End turn / Reset turn |

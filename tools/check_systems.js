@@ -131,7 +131,7 @@ globalThis.Combat = class extends Doc {
   const imp = await mike.see("m.sheet.buttons[0].visible");
   check(imp === module, "Import sheet... is " + (module ? "there" : "left out"));
   if (module) {
-    check(w.includes("Omens  0 / 0") && w.includes("Silver  0") && w.includes("* Sword   d6 ") && w.includes("Leather   tier 1/1") && w.includes("Fists"), "Mork Borg's own things are on it");
+    check(w.includes("Omens  0 / 0") && w.includes("Silver  0") && w.includes("* (right) Sword   d6 ") && w.includes("Leather   tier 1/1") && w.includes("Fists"), "Mork Borg's own things are on it");
     await wait(1500);
     await mike.press("Wear");
     await until(() => gret.items.find((i) => i.name === "Leather").system.equipped, "Wear");
