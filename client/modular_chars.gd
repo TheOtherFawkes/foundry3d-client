@@ -875,6 +875,7 @@ static func _add_mesh(sk: Skeleton3D, file: String, mesh_name: String, tint, gro
 					_mats.clear()  # dragging a colour picker makes many
 				var mat: StandardMaterial3D = base.duplicate() if base is StandardMaterial3D else StandardMaterial3D.new()
 				mat.albedo_color = mat.albedo_color * c
+				mat.set_meta("tint", c)  # (head_shape.gd)
 				if grow > 0.0:
 					mat.grow = true
 					mat.grow_amount = grow

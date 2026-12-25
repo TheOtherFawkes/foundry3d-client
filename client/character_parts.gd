@@ -511,6 +511,7 @@ static func _tinted_surface(mesh: Mesh, surface: int, tint: Color) -> Material:
 	var base := mesh.surface_get_material(surface)
 	var m: StandardMaterial3D = (base.duplicate() if base is StandardMaterial3D else StandardMaterial3D.new())
 	m.albedo_color = m.albedo_color * tint
+	m.set_meta("tint", tint)  # (head_shape.gd)
 	return m
 
 
