@@ -53,7 +53,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await gm.ask({ do: "m._open_scene('hall')" });
   await until(() => gm.see("m.dm.loaded_scene == 'hall' and m.load_state == ''"), "the GM looks at the hall", 20);
   await gm.ask({ do: "m.dm._set_edit_mode(false)" });
-  await until(async () => /this scene$/.test(await gm.see("m.dm.chip_label.text")), "the top bar says where they are: " + (await gm.see("m.dm.chip_label.text")));
+  await until(async () => /this scene  ▾$/.test(await gm.see("m.dm.chip_label.text")), "the top bar says where they are: " + (await gm.see("m.dm.chip_label.text")));
   bot.message({ from: "gm", to: "bot", type: "ride-set", ids: [horse], change: { n: 2 }, scene: "hall" }, "gm");
   await until(() => mike.see(`not m.riding.info(m.enemies["${horse}"]).is_empty()`), "a horse with two seats");
   const door = (scene) => bot.run(`setDoor(stateNow("${scene}"), "1.00,1.00,0.00", true)`);
@@ -67,7 +67,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   const menu = () => gm.see("range(m.dm.chip_label.get_popup().item_count).map(func(i): return m.dm.chip_label.get_popup().get_item_text(i))");
   await gm.ask({ do: "m.dm.chip_label.show_popup()" });
   await wait(300);
-  check((await menu()).join("|") === "hall|Greta (Ann)|Mikael (Mike)|Open hall||Send the ticked to cave", "its menu: " + (await menu()).join("|"));
+  check((await menu()).join("|") === "hall|Greta (Ann)|Mikael (Mike)||Send the ticked to cave", "its menu: " + (await menu()).join("|"));
   const pick = async (text) => gm.ask({ do: `m.dm.chip_label.get_popup().id_pressed.emit(m.dm.chip_label.get_popup().get_item_id(range(m.dm.chip_label.get_popup().item_count).filter(func(i): return m.dm.chip_label.get_popup().get_item_text(i) == "${text}")[0]))` });
   await pick("Greta (Ann)");
   await wait(200);
@@ -123,7 +123,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   // ---------- One after the other: the last one takes the scene for newcomers along ----------
   for (const u of ["p2", "p1"]) { bot.message({ from: "gm", to: "bot", type: "scene-show", name: "cave", who: [u] }, "gm"); await until(() => games[u].see("m.load_name == 'cave' and m.load_state == ''"), u + " goes to the cave", 20); }
   await until(async () => (await bot.run("shownName()")) === "cave" && (await gm.see("m.dm.shown_scene")) === "cave", "it is the players' scene now");
-  await until(async () => (await gm.see("m.dm.chip_label.text")) === "Players are on: this scene", "the top bar: " + (await gm.see("m.dm.chip_label.text")));
+  await until(async () => (await gm.see("m.dm.chip_label.text")) === "Players are on: this scene  ▾", "the top bar: " + (await gm.see("m.dm.chip_label.text")));
   await wait(500);
   check(!errors.length, "no errors " + errors.splice(0).join(" "));
   Object.values(games).forEach((g) => g.quit());

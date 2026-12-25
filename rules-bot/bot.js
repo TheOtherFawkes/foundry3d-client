@@ -3755,6 +3755,8 @@ async function handle(from, msg) {
         await nextTurn(turn.scene, uid);
         break;
       }
+      case "here":
+        break; // (hearing from them is enough: they are back)
       case "turn-reset": {
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");

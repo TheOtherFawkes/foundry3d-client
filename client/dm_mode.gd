@@ -2896,6 +2896,7 @@ func _update_chip() -> void:
 	var tip := "Who is where. Click: send some of them to the scene you are viewing; the others stay where they are."
 	for n in groups:
 		tip += "\n%s: %s" % [n, ", ".join(PackedStringArray(groups[n].map(_player_text)))]
+	chip_label.text += "  ▾"
 	chip_label.tooltip_text = tip + "\nAmber: nobody is in the scene you are viewing."
 	if chip_label.get_popup().visible:
 		_fill_groups()
@@ -2948,7 +2949,7 @@ func _fill_groups() -> void:
 			pop.set_item_checked(-1, chip_ticked.has(str(e["userId"])))
 			pop.set_item_tooltip(-1, "Tick whoever is to go to the scene you are viewing.")
 			n += int(chip_ticked.has(str(e["userId"])) and scene != loaded_scene)
-		if scene != loaded_scene:
+		if scene != loaded_scene and not (scene == shown_scene and chip_go.visible):  # (that is "Go to players")
 			pop.add_item("Open %s" % scene, 100 + groups.keys().find(scene))
 			pop.set_item_tooltip(-1, "Look at that scene yourself; nobody moves.")
 	pop.add_separator()
