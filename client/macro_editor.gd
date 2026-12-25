@@ -17,8 +17,8 @@ SET name value             SET ctl "You dominate them."
 IF condition ... ELSE ... END   IF control passed   IF kind <= 3 AND hit >= 12
 SAY "text"                 SAY "You summon ({count}) ({who})."   {name} = a value; {target} = who you picked
 PRESS "button"             any button of the sheet (Insert button...)   PRESS "Rest" WITH "Long rest"
-PRESS blow "Sword"         then: IF blow passed   and {blow_damage}
-DAMAGE 2d6   HEAL d4 ME    hit points of who you picked, or your own (ME); nobody defends against it
+PRESS blow "Sword"         then: IF blow passed   and {blow_damage}   (a test passes at the usual DR; TEST takes another one)
+DAMAGE 2d6   HEAL d4 ME    hit points of who you picked, or your own (ME); nobody defends, and only PRESS takes an attack or action
 GET coins "Silver"   CHANGE "Silver" BY -5   CHANGE "Quantity" OF "Rope" TO 2   (names as in the sheet's Edit...)
 ACT wave   or ACT talk FOR 5   your character does it: attack cast use talk nod shake wave bow look jump cheer dance tremble eat sleep
 MUSIC "name" [VOLUME 60] [FADE 5]   for everyone, from Foundry's playlists; or MUSIC STOP

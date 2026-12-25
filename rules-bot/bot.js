@@ -20,6 +20,7 @@ const Campaign = require("./campaign.js");
 const Fill = require("./fill.js");
 const Joins = require("./joins.js");
 const Turns = require("./turns.js");
+const Acts = require("./acts.js");
 const Looks = require("./looks.js");
 const Status = require("./status.js");
 const T = require("./triggers.js");
@@ -246,6 +247,7 @@ async function install() {
   await tab.evaluate(F.installAreas, Systems.METRES);
   await tab.evaluate(F.installCards);
   await tab.evaluate(Turns.install, Systems.METRES);
+  await tab.evaluate(Acts.install);
   turnRules = readTurnRules(await tab.evaluate(Turns.rulesKept, {}));
   if (!fights.size) await tab.evaluate(Turns.sweep).catch((e) => console.warn("Could not end old changes of turns: " + e.message));
   await tab.evaluate(Journal.install);
@@ -1354,7 +1356,7 @@ function cleanLook(look) {
     const id = String(parts[slot] || "");
     out.parts[slot] = LOOK_ID.test(id) ? id : "";
   }
-  for (const slot of modular ? [...MODULAR_SLOTS, "skin", "extras"] : LOOK_SLOTS) {
+  for (const slot of [...(modular ? [...MODULAR_SLOTS, "skin", "extras"] : LOOK_SLOTS), "object"]) {
     const c = String(tint[slot] || "").toLowerCase();
     if (/^[0-9a-f]{6}$/.test(c)) out.tint[slot] = c;
   }
@@ -2375,7 +2377,7 @@ function rekey(from, to) {
     if (a.userId === from) a.userId = to;
   }
   for (const turn of fights.values()) {
-    if (turn.player?.userId === from) turn.player.userId = turn.current.userId = to;
+    for (const one of [turn, ...turn.waiting]) if (one.player?.userId === from) one.player.userId = one.current.userId = to;
     if (turn.spots.has(from)) {
       turn.spots.set(to, turn.spots.get(from));
       turn.spots.delete(from);
@@ -4085,14 +4087,27 @@ async function handle(from, msg) {
         // The DM moves on at any time (also ends enemies' turns).
         requireDm(from);
         const rolling = turnIn(sceneOf(msg));
-        if (rolling?.roll) for (const f of [...rolling.asking]) await flows.push(f.id, from); // on past the initiative: the GM rolls it
+        if (rolling?.roll && !rolling.current) for (const f of [...rolling.asking]) await flows.push(f.id, from); // on past the initiative: the GM rolls it
         else await nextTurn(sceneOf(msg), null);
         break;
       }
+      case "turn-act": {
+        // The GM lets somebody act now; whoever's turn it is waits. free: without the limits of a turn.
+        requireDm(from);
+        await actNow(sceneOf(msg), msg.who, !!msg.free);
+        break;
+      }
+      case "turn-order": {
+        // The GM moves an entry of the order up or down, gives one more turn a round (again) or takes a turn out (drop).
+        requireDm(from);
+        await changeOrder(sceneOf(msg), String(msg.entry || ""), String(msg.how || ""));
+        break;
+      }
       case "turn-end": {
-        // A player ends their own turn (or the GM the turn of what they play).
+        // A player ends their own turn (or the GM the turn of what they play). turnId: which one they saw.
         const p = possessed.get(from);
         const turn = turnOf(from);
+        if (turn?.current && msg.turnId && Number(msg.turnId) !== turn.turnId) break; // over already
         if (p && p.enemy) {
           if (!turn || !turn.enemy || turn.enemy.id !== p.tokenId) throw new Error("It isn't your turn.");
           await nextTurn(turn.scene, null, p.tokenId);
@@ -4114,6 +4129,7 @@ async function handle(from, msg) {
           const turn = turnIn(s.scene);
           if (!turn || !turn.player || turn.player.userId !== uid) throw new Error("It isn't your turn.");
           const p = turn.player;
+          endScripts(playerRef(uid));
           // Their character: HP, items, everything as at the start of the turn.
           await tradesBack(p);
           await foundry(F.actorRestore, { actorId: s.actorId, snap: p.snap });
@@ -4465,9 +4481,9 @@ async function handle(from, msg) {
         // The GM changed a shop: its prices, and everything it has.
         requireDm(from);
         const id = String(msg.id || "");
-        const items = (Array.isArray(msg.stock) ? msg.stock : []).filter(isRecord).map((l) => ({ ...(l.id ? { id: String(l.id) } : {}), ref: cleanRef(l.ref), name: cleanText(l.name, 200) || "Item",
+        const items = (Array.isArray(msg.stock) ? msg.stock : []).filter(isRecord).map((l) => ({ ...(l.id ? { id: String(l.id), was: Number(l.was) || 1 } : {}), ref: cleanRef(l.ref), name: cleanText(l.name, 200) || "Item",
           n: Math.max(1, Math.round(Number(l.n) || 1)), price: l.price === null || l.price === undefined ? null : Math.max(0, Number(l.price) || 0) }));
-        const run = bodyLock.then(() => fill("stock", { sceneId: syncSceneId, id, items, shop: cleanShop(msg.shop), only: true }));
+        const run = bodyLock.then(() => fill("stock", { sceneId: syncSceneId, id, items, shop: cleanShop(msg.shop), gone: (Array.isArray(msg.gone) ? msg.gone : []).map(String) }));
         bodyLock = run.catch(() => {});
         await run;
         await broadcastPositions();
@@ -5300,12 +5316,14 @@ async function handle(from, msg) {
         const a = attackLog.get(String(msg.attackId || ""));
         if (!a) throw new Error("That can't be undone any more: it was undone already, or the rules bot was started anew since.");
         for (const f of flows.list()) if (f.after === a.flowId) flows.cancel(f.id); // what followed from it, such as a Broken roll
-        for (const { target, damage } of a.changes) {
-          if (target.userId) {
-            await foundry(F.actorAdjustHp, { actorId: target.actorId, delta: damage });
-            await sendSheets(target.userId);
-          } else await foundry(F.enemyAdjustHp, { sceneId: syncSceneId, id: target.tokenId, delta: damage });
-        }
+        await aside({ scene: a.scene, turnId: a.turnId }, async () => {
+          for (const { target, damage } of a.changes) {
+            if (target.userId) {
+              await foundry(F.actorAdjustHp, { actorId: target.actorId, delta: damage });
+              await sendSheets(target.userId);
+            } else await foundry(F.enemyAdjustHp, { sceneId: syncSceneId, id: target.tokenId, delta: damage });
+          }
+        });
         attackLog.delete(String(msg.attackId));
         await foundry(
           ({ text }) => ChatMessage.create({ content: `<p>${text}</p>` }),
@@ -5333,15 +5351,19 @@ async function handle(from, msg) {
 
 // Each scene has its own fight. It goes on while players are in the scene; when
 // they leave it waits (paused), and goes on when they are back (resumeFight).
-const fights = new Map(); // scene name -> { scene, combatId, turnId, round, current, order, player, enemy, spots, out, roll, asking }
+const fights = new Map(); // scene name -> { scene, combatId, turnId, round, current, order, player, enemy, spots, out, roll, asking, waiting }
 // Only the characters in the order are in the fight; everyone else in the scene is free.
 // out: tokens of players the GM took out: they don't come back in by joining again.
 // roll: initiative that has to be rolled before anyone's turn ("party" or "each"), else null;
 // asking: the open initiative rolls (flows).
+// waiting: turns that were interrupted ("Act now"), the last one at the end: { turnId, current, player, enemy, was, dead }.
+// The first is the one that has the turn in Foundry; its current is null if nobody had (initiative is still rolled).
+// was: how things were when it was interrupted (howIs), dead: that one was dead already.
 let lastTurnId = 0; // every turn of every fight gets its own number
 // spots: user id -> where they stood when they left a fight that waits
 // player: { userId, start: {x, z}, snap, enemyHp: {id: hp}, given, ... }, enemy: { id, ... }, both also with what they have
-// this turn (turns.js): { base, allowance, moved, counts, used }; base = squares without status effects
+// this turn (turns.js): { tokenId, base, allowance, moved, counts, used }; base = squares without status effects;
+// free = the GM lifted the limits for this one
 let turnLock = Promise.resolve();
 function withTurnLock(fn) {
   const run = turnLock.then(fn);
@@ -5372,6 +5394,9 @@ function turnStateMessage(to, name) {
     allowance: p ? p.allowance : turn.enemy ? turn.enemy.allowance : 0,
     used: Math.min((p || turn.enemy)?.moved || 0, (p || turn.enemy)?.allowance || 0), // squares walked so far
     // What they can do how often, as far as there is a limit: [{ id, name, n, left }].
+    // Whose turns wait while this one acts in between, the first one first.
+    waiting: turn.waiting.map((f) => f.current || { name: "" }),
+    free: !!(p || turn.enemy)?.free,
     counts: ((p || turn.enemy)?.counts || []).filter((c) => c.n !== null).map((c) => ({ id: c.id, name: c.name, n: c.n,
       left: Math.max(0, c.n - (p || turn.enemy).used.reduce((sum, u) => sum + (Number(u.cost[c.id]) || 0), 0)) })),
   };
@@ -5382,7 +5407,9 @@ const turnIn = (name) => (isLive(name) && fights.get(name)) || null;
 // The fight this token is in (null: none, or it stands outside it).
 const turnFor = (scene, tokenId) => {
   const turn = turnIn(scene);
-  return turn && turn.order.some((o) => o.tokenId === tokenId) ? turn : null;
+  if (!turn) return null;
+  // (also one from outside that acts now, or waits)
+  return turn.order.some((o) => o.tokenId === tokenId) || [turn, ...turn.waiting].some((f) => (f.player || f.enemy)?.tokenId === tokenId) ? turn : null;
 };
 // The fight that this user's character (or the token the GM plays) is in.
 const turnOf = (userId) => {
@@ -5392,7 +5419,7 @@ const turnOf = (userId) => {
 // Who is in it, in order, as the clients know them: [{ userId or id, name }].
 const orderList = (turn) => turn.order.map((o) => {
   const [userId] = sessionByToken(o.tokenId);
-  return { ...(userId ? { userId } : { id: o.tokenId }), name: o.name };
+  return { ...(userId ? { userId } : { id: o.tokenId }), name: o.name, entry: o.entry };
 });
 
 // Nobody's turn for now: nobody in this fight can act.
@@ -5400,6 +5427,7 @@ function holdTurn(turn) {
   turn.player = null;
   turn.current = null;
   turn.enemy = null;
+  turn.waiting = [];
 }
 
 function broadcastTurn(name) {
@@ -5422,8 +5450,13 @@ function tellAwayTurn(userId, s) {
 // GM, goes on with what is left.
 function countSteps(name, userId, s, from, points) {
   const turn = turnIn(name);
-  const t = !turn ? null : s.enemy ? turn.enemy : turn.player;
-  if (!t || !from || (s.enemy ? t.id !== s.tokenId : t.userId !== (s.ownerId || userId))) return;
+  if (!turn || !from) return;
+  const mine = (f) => (s.enemy ? f.enemy?.id === s.tokenId : f.player?.userId === (s.ownerId || userId));
+  // (somebody acts in between: their last steps before that)
+  const f = mine(turn) ? turn : turn.waiting.findLast(mine);
+  if (!f) return;
+  const t = f.player || f.enemy;
+  if (f.was && points.length) Object.assign(f.was.at, { x: points.at(-1)[0], z: points.at(-1)[1] });
   let { x, z } = from;
   for (const p of points) {
     t.moved += Math.hypot(p[0] - x, p[1] - z);
@@ -5503,7 +5536,7 @@ function gameIcons(list) {
 function limitTurn(turn) {
   const one = turn.player || turn.enemy;
   if (!one) return false;
-  const squares = one.base * (moveFactors.get(turn.player ? "p:" + one.userId : "e:" + one.id) ?? 1);
+  const squares = one.free ? NO_LIMIT : one.base * (moveFactors.get(turn.player ? "p:" + one.userId : "e:" + one.id) ?? 1);
   if (squares === one.allowance) return false;
   one.allowance = squares;
   return true;
@@ -5545,8 +5578,8 @@ const turnOneOf = (userId) => { const t = turnOf(userId); return t ? t.player ||
 const turnRef = (one) => (one.id ? enemyRef(one.id, "") : playerRef(one.userId));
 
 function setBudget(one, b) {
-  one.base = b.move === null ? NO_LIMIT : b.move / Systems.METRES;
-  one.counts = b.counts;
+  one.base = one.free || b.move === null ? NO_LIMIT : b.move / Systems.METRES;
+  one.counts = one.free ? b.counts.map((c) => ({ ...c, n: null })) : b.counts;
 }
 // Reads anew what whoever has the turn has (an item, an effect or the GM may have changed it).
 async function readBudget(turn) {
@@ -5555,7 +5588,7 @@ async function readBudget(turn) {
   const was = JSON.stringify([one.base, one.counts]);
   setBudget(one, await foundry(Turns.read, { ref: turnRef(one), layers: turnLayers(turn.scene), used: one.used }));
   const sc = stateNow(turn.scene), v = riders.drives(sc, one.id ? enemyKey(one.id) : playerKey(one.userId));
-  if (v) { // who drives gets as far as the vehicle does
+  if (v && !one.free) { // who drives gets as far as the vehicle does
     const its = await foundry(Turns.read, { ref: enemyRef(v.id, ""), layers: turnLayers(turn.scene), used: [] });
     one.base = its.move === null ? NO_LIMIT : its.move / Systems.METRES;
   }
@@ -5580,7 +5613,7 @@ async function pay(one, { scene, ref, what, itemId, free = false }) {
     };
   });
   one.paying = run.catch(() => {});
-  return run.catch((e) => { if (free && !e.cut) return null; throw e; });
+  return run.catch((e) => { if ((free || one.free) && !e.cut) return null; throw e; });
 }
 
 // What using this item would change about turns, in a fight.
@@ -5785,7 +5818,7 @@ function planOrder(sc, order, positions, notes) {
   const turn = turnFor(sc.name, id); // one that isn't in the fight goes where it likes
   const e = positions.enemies.find((en) => en.id === id);
   if (!e) { notes.push("That creature isn't in this scene."); return null; }
-  if (e.dead) { notes.push(e.name + " is dead."); return null; }
+  if (e.dead && !(turn?.waiting.length && turn.enemy?.id === id)) { notes.push(e.name + " is dead."); return null; } // (the GM may let it act now)
   if (turn && !(turn.enemy && turn.enemy.id === id)) {
     notes.push("It isn't " + e.name + "'s turn.");
     return null;
@@ -6082,7 +6115,7 @@ const flows = require("./flows.js")({
   send, sessions, possessed, dms, playersOf,
   hiddenNow: () => hideRolls,
   onShow: (s, hidden) => logLine(s.text, !!s.good, hidden),
-  step: ({ hidden, name, ...arg }) => withDice(F.flowStep, arg, { hidden, name }),
+  step: ({ hidden, name, of, ...arg }) => aside(of, () => withDice(F.flowStep, arg, { hidden, name })),
   onStep: onFlowStep,
   // Called off before anything was rolled: the attack isn't used up.
   onEnd: (flow, r) => {
@@ -6192,7 +6225,7 @@ async function onFlowStep(flow, r) {
   const log = (changes, targetName) => {
     const attackId = String(nextAttackId++);
     attackLog.set(attackId, {
-      changes, attacker: attacker.name, targetName, userId: attacker.userId || "", turnId: flow.extra.turnId, flowId: flow.id,
+      changes, attacker: attacker.name, targetName, userId: attacker.userId || "", scene: flow.scene, turnId: flow.extra.turnId, flowId: flow.id,
     });
     return attackId;
   };
@@ -6228,9 +6261,10 @@ function turnOfRef(scene, ref) {
 
 async function testAbility(from, s, ability, light) {
   const lt = light && typeof light === "object" ? lightInfo({ a: light.a, b: light.a, los: true, dist: 0 }, s.vision, s.vision, stateNow(s.scene).lighting) : null;
-  await withDice(F.rollAbility, { ...actorRef(s), ability,
+  const r = await withDice(F.rollAbility, { ...actorRef(s), ability,
     light: lt ? { lighting: lt.lighting, self: { light: lt.attacker.light }, place: { weather: weatherInfo(stateNow(s.scene)), inside: yesNo(light.in?.[0]) } } : null });
   tellHidden(from);
+  return r;
 }
 
 async function toggleTorch(from, s) {
@@ -6291,6 +6325,7 @@ function checkScript(script, names) {
 
 const scripts = new Map(); // who and which script -> the ones that are running
 const aims = new Map(); // user id -> { run, done }: a script waits until they have put its area somewhere
+const jobs = new Set(); // the scripts that are running, as startScript made them
 let scriptRuns = 0;
 class CalledOff extends Error {}
 
@@ -6311,13 +6346,24 @@ async function startScript({ from, ref, scene, free = false, what, script, key =
     const t = await targetRef(scene, { targetUserId: o?.userId, targetId: o?.id }).catch(() => null);
     if (t && !refs.some((r) => r.key === t.key)) { refs.push(t); light.push((Array.isArray(msg.light) ? msg.light : [])[i] || {}); }
   }
-  const job = { id, from, ref, scene, free, msg, refs, light };
+  const job = { id, from, ref, scene, free, msg, refs, light, off: false, presses: 0 };
+  jobs.add(job);
   scripts.set(id, doScript(job, prog, what, key ? [key] : [])
     .catch((e) => { if (!(e instanceof CalledOff)) send({ to: from, type: "error", message: pageError(e) }); })
-    .finally(() => scripts.delete(id)));
+    .finally(() => { scripts.delete(id); jobs.delete(job); }));
+}
+
+// Ends what a character's scripts still have to do (Reset turn takes back what they did).
+function endScripts(ref) {
+  for (const job of jobs) {
+    if (job.ref.key !== ref.key) continue;
+    job.off = true;
+    if (aims.get(job.from)?.id === job.id) aims.get(job.from).done(null);
+  }
 }
 
 // stack: the buttons whose scripts are running, which PRESS presses as they are by themselves.
+// Returns what it did, as pressButton does: whether its own button hit or worked, if it pressed that, else any of those it pressed.
 async function doScript(job, prog, what, stack) {
   const { from, ref, scene } = job;
   const sc = stateNow(scene);
@@ -6332,6 +6378,7 @@ async function doScript(job, prog, what, stack) {
   };
   // They may have been given somebody else to play, or their turn may be over, since it began.
   const may = () => {
+    if (job.off) throw new CalledOff();
     if (job.free) return requireDm(from);
     const s = actingSession(from);
     if (!s || refOf(from, s).key !== ref.key) throw new CalledOff();
@@ -6351,11 +6398,20 @@ async function doScript(job, prog, what, stack) {
     if (!f) throw new Error(`${of || ref.name} has no field "${name}" (their names are in Edit...).`);
     return { who, item, f };
   };
+  const did = [];
+  let hurt = 0;
   const can = {
     targets: job.refs.map((r) => r.name),
     post,
-    press: (name, withs) => { may(); return pressButton(job, name, withs, stack); },
-    hp: (amount, me) => { may(); return scriptHp(job, amount, me); },
+    press: async (name, withs) => {
+      may();
+      const r = await pressButton(job, name, withs, stack);
+      if (job.off) throw new CalledOff();
+      did.push(r);
+      hurt += r.damage;
+      return r;
+    },
+    hp: async (amount, me) => { may(); hurt += await scriptHp(job, amount, me); },
     get: async (name, of) => { const { f } = await field(name, of); return f.k === "bool" ? (f.v ? "yes" : "no") : f.v ?? ""; },
     change: async (name, of, how, value) => {
       may();
@@ -6369,39 +6425,54 @@ async function doScript(job, prog, what, stack) {
   const r = await Mac.runMacro(prog, abilities, (count, sides) => foundry(F.rollDice, { count, sides, run }),
     (a) => a.op === "act" ? act(sc, [ref.enemy ? { id: ref.tokenId } : { userId: ref.userId }], a.act, a.seconds, false) : scriptMusic(a, scene), place, can);
   await post(r.lines, r.details);
+  const mine = did.filter((d) => d.key === stack.at(-1));
+  return { ok: !did.length || (mine.length ? mine : did).some((d) => d.ok), damage: hurt };
 }
 
-// PRESS: { ok: it hit or worked, damage: hit points it changed }, once every roll it asks for is over.
+// What the client saw when the script was started may have changed while it waited for a roll: who stands where, light, walls.
+async function lookAgain(job) {
+  if (!job.presses++) return;
+  const side = (r) => (r.userId ? { userId: r.userId } : { id: r.tokenId });
+  const msg = await askClient(stateNow(job.scene), { type: "place-get", ...side(job.ref), to: job.refs.map(side) }, 3000, job.from);
+  if (!Array.isArray(msg?.light)) return;
+  job.light = job.light.map((l, i) => msg.light[i] || l);
+  job.msg = { ...job.msg, inside: msg.inside, self: msg.self };
+}
+
+// PRESS: { key, ok: it hit or worked, damage: hit points it changed }, once every roll it asks for is over.
 async function pressButton(job, name, withs, stack) {
   const { from, ref, scene, free } = job;
+  await lookAgain(job);
   const { sheet, buttons } = await buttonsOf(ref);
-  let { action } = Buttons.find(buttons, name, withs);
+  let { action } = Buttons.find(buttons, name, withs, (a) => stack.at(-1) === Buttons.keyOf(a, useKinds()));
   const key = Buttons.keyOf(action, useKinds());
   if (!stack.includes(key)) {
     const own = (await foundry(Buttons.kept, ref))[key];
     if (own?.s) {
       const p = Mac.parseMacro(own.s);
       if (!p.ok) throw new Error(`"${name}" has errors: ${p.errors[0]}`);
-      await doScript(job, p.prog, own.n || name, [...stack, key]);
-      return { ok: true, damage: 0 };
+      return { ...(await doScript(job, p.prog, own.n || name, [...stack, key])), key };
     }
   } else if (stack[0] === key && !withs.length && job.msg.action?.kind === action.kind) action = { ...action, ...job.msg.action }; // (what was picked beside it)
   const kind = useKinds().includes(action.kind) ? "use" : action.kind;
   const itemId = String(action.itemId || "");
   if (kind === "test") {
-    if (free) await withDice(F.rollAbility, { ...ref, ability: action.ability, light: null });
-    else await testAbility(from, actingSession(from), action.ability, job.msg.self);
-    return { ok: true, damage: 0 };
+    const r = free ? await withDice(F.rollAbility, { ...ref, ability: action.ability, light: null })
+      : await testAbility(from, actingSession(from), action.ability, job.msg.self);
+    // Unless the rules say it: as a TEST that names no DR.
+    const { penalty } = await foundry(F.actorAbilities, { ...ref, place: { weather: weatherInfo(stateNow(scene)), inside: yesNo(job.msg.inside) } });
+    const ok = typeof r?.passed === "boolean" ? r.passed : !Number.isFinite(r?.total) || r.total >= systemMessage().testDR + (Number(penalty?.[action.ability]) || 0);
+    return { key, ok, damage: 0 };
   }
   if (kind === "torch") {
     if (free) throw new Error("PRESS \"Torch\" is for whoever plays them.");
     await toggleTorch(from, actingSession(from));
-    return { ok: true, damage: 0 };
+    return { key, ok: true, damage: 0 };
   }
   if (kind !== "attack" && !(kind === "use" && gameSystem.can.includes("use"))) {
     const result = await sheetButton(from, ref, action);
     if (result.text && !free) send({ to: from, type: "sheet-result", text: hideRolls && !dms.has(from) && result.rolled ? "Only the GM sees this roll." : result.text });
-    return { ok: true, damage: 0 };
+    return { key, ok: true, damage: 0 };
   }
   const turnPlayer = turnOfRef(scene, ref);
   // A creature's plain attack is the weapon it holds, else its own.
@@ -6422,7 +6493,10 @@ async function pressButton(job, name, withs, stack) {
   }
   const over = await Promise.all(going.map((f) => f.done));
   if (over.includes(false)) throw new CalledOff();
-  return { ok: going.some((f) => (f.hit === undefined ? !!f.worked || (!!area && kind === "attack") : f.hit)), damage: going.reduce((n, f) => n + (f.damage || 0), 0) };
+  // An area: one flow for each in it came after its own.
+  const hit = (f) => f.hit ?? (kind === "attack" ? f.strikes.some((s) => s.hit) : !!f.worked);
+  const damage = (f) => (f.damage || 0) + f.strikes.reduce((n, s) => n + (s.damage || 0), 0);
+  return { key, ok: going.some(hit), damage: going.reduce((n, f) => n + damage(f), 0) };
 }
 
 // The player puts the area of something where they want it (client/area.gd).
@@ -6434,18 +6508,18 @@ async function aimFor(job, area) {
     aims.set(job.from, { run, id: job.id, done });
     send({ to: job.from, type: "macro-aim", run, area });
   });
-  aims.delete(job.from);
+  if (aims.get(job.from)?.run === run) aims.delete(job.from); // (else another script waits for its area now)
   if (!where) throw new CalledOff();
   return where;
 }
 
-// DAMAGE and HEAL: as with an ability, the GM can undo it, and so does Reset turn.
+// DAMAGE and HEAL: as with an ability, the GM can undo it, and so does Reset turn. Returns the hit points it changed.
 async function scriptHp(job, amount, me) {
   const { ref, scene } = job;
   const refs = me || (amount >= 0 && !job.refs.length) ? [ref] : job.refs;
   if (!refs.length) throw new Error("Click a character first: that is your target.");
   const done = await foundry(Buttons.hitPoints, { who: refs, delta: amount });
-  if (!done.length) return;
+  if (!done.length) return 0;
   const side = (r) => ({ userId: r.userId || "", id: r.enemy ? r.tokenId : "", name: r.name });
   const list = done.map((d) => ({ ...d, ref: refs[d.i], amount: d.hp - d.before }));
   const names = list.map((c) => c.ref.name).join(", ");
@@ -6460,6 +6534,7 @@ async function scriptHp(job, amount, me) {
     await sendSheets(c.ref.userId);
     await afterHurt(c.ref.userId, c.before, c.hp);
   }
+  return list.reduce((n, c) => n + Math.abs(c.amount), 0);
 }
 
 // A character's sheet, fresh, to whoever is in it.
@@ -6529,6 +6604,171 @@ async function afterHurt(userId, before, hp) {
   if (r.flow && !askedFor(refs.target.key, r.flow.kind)) await flows.begin({ kind: r.flow.kind, state: r.flow, refs, scene: s.scene });
 }
 
+// What a new turn of this character or creature starts with: { current, player, enemy, dead }. Null: it isn't here.
+async function turnOfToken(turn, tokenId) {
+  const [userId, s] = sessionByToken(tokenId);
+  if (userId && s.scene === turn.scene) {
+    const dead = (await readFallen([{ actorId: s.actorId }]))[0]?.state === "dead";
+    await flushMoves();
+    const start = (await foundry(F.tokenPosition, { sceneId: s.sceneId, tokenId })) || { x: 0, z: 0 };
+    const snap = await foundry(F.actorSnapshot, { actorId: s.actorId });
+    const enemyHp = {};
+    for (const e of await shownEnemies(turn.scene)) enemyHp[e.id] = e.hp;
+    return { dead, current: { kind: "player", userId, name: s.character.name }, enemy: null,
+      player: { userId, tokenId, start, snap, enemyHp, used: [], given: [], counts: [], moved: 0, base: 0, lootTaken: [], bodyTaken: [], traded: [],
+        rides: riders.seatOf(stateNow(turn.scene), playerKey(userId)), rode: new Map() } }; // what they sit on; what they got on this turn -> where it stood
+  }
+  const e = (await shownEnemies(turn.scene)).find((en) => en.id === tokenId);
+  if (!e) return null; // removed, or a player who left
+  return { dead: !!e.dead, current: { kind: "enemy", id: e.id, name: e.name }, player: null, enemy: { id: e.id, tokenId, used: [], counts: [], moved: 0, base: 0 } };
+}
+
+// From now on it is this one's turn (made: turnOfToken). entry: which one of the order.
+function takeTurn(turn, { current, player, enemy }, entry = "") {
+  turn.turnId = ++lastTurnId;
+  Object.assign(turn, { current: entry ? { ...current, entry } : current, player, enemy });
+}
+
+// ---- Act now: the GM lets somebody act in between. The turn that is on waits (turn.waiting) and
+// goes on where it was. In Foundry's order nothing changes meanwhile.
+
+const tokenOf = (o) => (o?.userId ? sessions.get(String(o.userId))?.tokenId : o?.id && String(o.id)) || "";
+
+async function actNow(name, who, free) {
+  return withTurnLock(async () => {
+    const turn = turnIn(name);
+    if (!turn) throw new Error(fights.has(name) ? "This fight is paused until players are back in the scene." : "Turn-based mode is off.");
+    if (turn.cut || (!turn.current && !turn.roll)) throw new Error("The connection to Foundry is gone right now. Try again in a moment.");
+    const tokenId = tokenOf(who);
+    if (tokenId && (turn.player || turn.enemy)?.tokenId === tokenId) throw new Error(`It is ${turn.current.name}'s turn already.`);
+    const made = tokenId && (await turnOfToken(turn, tokenId));
+    if (!made) throw new Error("They aren't in this scene any more.");
+    const dead = !!turn.current && (await isGone(turn, turn)) !== "";
+    const was = turn.player ? await howIs(turn, turn.player) : null;
+    const s = was && sessions.get(turn.player.userId);
+    if (s) was.at = { ...(s.at || s.position) }; // (they walked on meanwhile)
+    const f = { turnId: turn.turnId, current: turn.current, player: turn.player, enemy: turn.enemy, was, dead };
+    if (f.player) moveGrace = { userId: f.player.userId, until: Date.now() + 1500 }; // their last steps are on the way
+    turn.waiting.push(f);
+    (made.player || made.enemy).free = free;
+    takeTurn(turn, made);
+    (turn.mixed ??= new Set()).add(f.turnId).add(turn.turnId);
+    try {
+      await readBudget(turn);
+    } catch (e) {
+      turn.waiting.pop();
+      Object.assign(turn, { turnId: f.turnId, current: f.current, player: f.player, enemy: f.enemy });
+      throw e;
+    }
+    console.log(`${turn.current.name} acts now${f.current ? ", " + f.current.name + " waits" : ""}.`);
+    broadcastTurn(name);
+    if (turn.player && isAway(turn.player.userId)) tellAwayTurn(turn.player.userId, sessions.get(turn.player.userId));
+  });
+}
+
+// Why whoever has this turn can't go on with it ("gone", "dead"), or "".
+async function isGone(turn, f) {
+  if (f.player) {
+    const s = sessions.get(f.player.userId);
+    if (s?.scene !== turn.scene || s.tokenId !== f.player.tokenId) return "gone";
+    return (await readFallen([{ actorId: s.actorId }]))[0]?.state === "dead" ? "dead" : "";
+  }
+  const e = (await shownEnemies(turn.scene)).find((en) => en.id === f.enemy?.id);
+  return !e ? "gone" : e.dead ? "dead" : "";
+}
+
+// How the things are that Reset turn of this player (p = their turn) puts back.
+async function howIs(turn, p) {
+  const s = sessions.get(p.userId), sc = stateNow(turn.scene), hp = {}, rode = {};
+  await flushMoves();
+  for (const e of await shownEnemies(turn.scene)) hp[e.id] = e.hp;
+  for (const id of p.rode.keys()) if (sc.beings.has(id)) rode[id] = { ...behave.where(sc.beings.get(id)), rot: sc.beings.get(id).rot || 0 };
+  return { actor: await foundry(F.actorSnapshot, { actorId: s.actorId }), hp, rode, seat: riders.seatOf(sc, playerKey(p.userId)), at: { ...(s.at || s.position) } };
+}
+
+// What others did between a and b (howIs) stays when this player's turn is reset later.
+function keepOthers(p, a, b) {
+  const money = [...p.bodyTaken.flatMap((t) => t.taken.money.map((m) => m[0])), ...p.lootTaken.map((t) => t.l.money).filter(Boolean)];
+  const { snap, more } = Acts.shiftActor(p.snap, a.actor, b.actor, money);
+  p.snap = snap;
+  Trade.stayGone(more, p.bodyTaken, p.lootTaken);
+  p.enemyHp = Acts.shiftHp(p.enemyHp, a.hp, b.hp);
+}
+
+// Work that belongs to a turn that isn't the one going on: a question that is answered late, or an attack that the GM
+// takes back. For Reset turn it counts as part of the turn it began in, and of no other. Only in fights where
+// somebody acted in between; else everything counts to the turn that is on.
+let asideLock = Promise.resolve();
+async function aside({ scene, turnId }, work) {
+  const turn = fights.get(scene);
+  if (!turnId || !turn?.mixed?.has(turnId) || turnId === turn.turnId) return work();
+  const run = asideLock.then(async () => {
+    const f = turn.waiting.find((o) => o.turnId === turnId && o.was), p = turn.player;
+    const see = async (one) => (one && sessions.has(one.userId) ? howIs(turn, one) : null);
+    const a = await see(f?.player), b = await see(p);
+    try {
+      return await work();
+    } finally {
+      try {
+        if (a) {
+          const now = await see(f.player);
+          f.was.actor = Acts.shiftActor(f.was.actor, a.actor, now.actor).snap;
+          f.was.hp = Acts.shiftHp(f.was.hp, a.hp, now.hp);
+        }
+        if (b) keepOthers(p, b, await see(p));
+      } catch (e) {
+        console.warn("Reset turn may put back too much: " + e.message);
+      }
+    }
+  });
+  asideLock = run.catch(() => {});
+  return run;
+}
+
+// Whoever acted in between is done: the turn that waited goes on (inside the turn lock).
+async function goBack(turn) {
+  const f = turn.waiting.at(-1);
+  // First everything that needs Foundry: if that fails, nothing has changed.
+  const why = f.current ? await isGone(turn, f) : "gone";
+  const now = f.was && why !== "gone" ? await howIs(turn, f.player) : null;
+  turn.waiting.pop();
+  Object.assign(turn, { turnId: f.turnId, current: f.current, player: f.player, enemy: f.enemy });
+  if (why && (why === "gone" || !f.dead)) { // it left or died meanwhile
+    if (turn.waiting.length) return goBack(turn);
+    holdTurn(turn);
+    if (f.current) {
+      await fadeTurns([(f.player || f.enemy).tokenId]);
+      await stepTurn(turn).catch((e) => abortTurnMode(turn, e));
+    }
+    return beginTurn(turn).catch((e) => abortTurnMode(turn, e));
+  }
+  if (now) {
+    const p = f.player, far = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) > 0.05 || Math.abs((a.y || 0) - (b.y || 0)) > 0.05;
+    keepOthers(p, f.was, now);
+    if (far(now.at, f.was.at)) p.start = { ...now.at }; // somebody moved them: that is where they begin now
+    if (now.seat?.id !== f.was.seat?.id) p.rides = now.seat;
+    for (const [id, at] of Object.entries(now.rode)) if (f.was.rode[id] && far(at, f.was.rode[id])) p.rode.set(id, at);
+  }
+  await readBudget(turn);
+  console.log(`${turn.current.name}'s turn goes on.`);
+  broadcastTurn(turn.scene);
+  if (turn.player && isAway(turn.player.userId)) tellAwayTurn(turn.player.userId, sessions.get(turn.player.userId));
+}
+
+// The GM changes the order (turn-order).
+async function changeOrder(name, entry, how) {
+  if (how === "drop") return changeFighters(name, [], [], true, [entry]);
+  if (!["up", "down", "again"].includes(how)) return;
+  return withTurnLock(async () => {
+    const turn = fights.get(name);
+    if (!turn) throw new Error("Turn-based mode is off.");
+    if (turn.roll) throw new Error("Wait until initiative is rolled.");
+    await foundry(Acts.change, { combatId: turn.combatId, id: entry, how });
+    await readOrder(turn);
+    broadcastTurn(name);
+  });
+}
+
 // Read whose turn it is from Foundry and set it up. Skips dead enemies and
 // characters the GM removed; a disconnected player's turn waits for the GM.
 async function beginTurn(turn) {
@@ -6542,40 +6782,17 @@ async function beginTurn(turn) {
     if (!st || !st.current) throw new Error("Turn-based mode has ended in Foundry.");
     turn.round = st.round;
     turn.order = st.order;
-    turn.turnId = ++lastTurnId;
-    const [userId, s] = sessionByToken(st.current.tokenId);
-    let skip = false;
-    if (userId && s.scene === turn.scene && (await readFallen([{ actorId: s.actorId }]))[0]?.state === "dead") {
-      skip = true;
-      turn.player = null;
-      turn.enemy = null;
-    } else if (userId && s.scene === turn.scene) {
-      await flushMoves();
-      const start = (await foundry(F.tokenPosition, { sceneId: s.sceneId, tokenId: s.tokenId })) || { x: 0, z: 0 };
-      const snap = await foundry(F.actorSnapshot, { actorId: s.actorId });
-      const enemyHp = {};
-      for (const e of await shownEnemies(turn.scene)) enemyHp[e.id] = e.hp;
-      turn.current = { kind: "player", userId, name: s.character.name };
-      turn.enemy = null;
-      turn.player = { userId, start, snap, enemyHp, used: [], given: [], counts: [], moved: 0, base: 0, lootTaken: [], bodyTaken: [], traded: [],
-        rides: riders.seatOf(stateNow(turn.scene), playerKey(userId)), rode: new Map() }; // what they sit on; what they got on this turn -> where it stood
+    const made = await turnOfToken(turn, st.current.tokenId);
+    if (made && !made.dead) {
+      takeTurn(turn, made, st.current.entry);
       await readBudget(turn);
-    } else {
-      turn.player = null;
-      const e = (await shownEnemies(turn.scene)).find((en) => en.id === st.current.tokenId);
-      if (!e || e.dead) skip = true; // dead, removed, or a player who left
-      else {
-        turn.current = { kind: "enemy", id: e.id, name: e.name };
-        turn.enemy = { id: e.id, used: [], counts: [], moved: 0, base: 0 };
-        await readBudget(turn);
-      }
-    }
-    if (!skip) {
       console.log(`Round ${turn.round}: ${turn.current.name}'s turn.`);
       broadcastTurn(turn.scene);
-      if (turn.player && isAway(userId)) tellAwayTurn(userId, s);
+      if (turn.player && isAway(turn.player.userId)) tellAwayTurn(turn.player.userId, sessions.get(turn.player.userId));
       return;
     }
+    turn.player = null;
+    turn.enemy = null;
     // A whole round without anyone: stop, don't keep rolling for the next.
     if ((await stepTurn(turn)) && ++rounds > 1) break;
   }
@@ -6694,15 +6911,16 @@ async function addFighters(turn, tokenIds) {
 }
 
 // stayOut: players taken out don't get in again by themselves (the GM did it; false: they went to another scene).
-async function changeFighters(name, add, remove, stayOut = true) {
+// entries: single turns that are taken out of the order, of those who have several.
+async function changeFighters(name, add, remove, stayOut = true, entries = []) {
   return withTurnLock(async () => {
     const turn = fights.get(name);
     if (!turn) throw new Error("Turn-based mode is off.");
     await addFighters(turn, add);
-    if (remove.length) {
+    if (remove.length || entries.length) {
       if (stayOut) for (const id of remove) if (sessionByToken(id)[0]) turn.out.add(id);
       await fadeTurns(remove, true);
-      const r = await foundry(F.combatRemove, { combatId: turn.combatId, tokenIds: remove });
+      const r = await foundry(F.combatRemove, { combatId: turn.combatId, tokenIds: remove, entries });
       await readOrder(turn);
       if (!r.left) {
         await endFight(turn);
@@ -6711,14 +6929,19 @@ async function changeFighters(name, add, remove, stayOut = true) {
       if (r.moved) {
         turn.round = r.round;
         if (r.ask) turn.roll = "party";
-        holdTurn(turn);
+        // Somebody acts now: the next one's turn begins after that.
+        if (turn.waiting.length) Object.assign(turn.waiting[0], { current: null, player: null, enemy: null, was: null });
+        else holdTurn(turn);
       }
+      turn.waiting = turn.waiting.filter((f, i) => !i || !remove.includes((f.player || f.enemy).tokenId));
       // Initiative nobody needs any more: theirs, or the party's without players.
       for (const f of [...turn.asking]) {
         const ref = f.refs.target;
         if (ref.group ? !ref.group().length : !turn.order.some((o) => o.tokenId === sessions.get(ref.userId)?.tokenId)) flows.cancel(f.id);
       }
-      if (r.moved && turnIn(name)) await beginTurn(turn).catch((e) => abortTurnMode(turn, e));
+      if (turn.waiting.length) {
+        if (remove.includes((turn.player || turn.enemy).tokenId)) await goBack(turn);
+      } else if (r.moved && turnIn(name)) await beginTurn(turn).catch((e) => abortTurnMode(turn, e));
     }
     broadcastTurn(name);
     flows.refresh();
@@ -6746,7 +6969,7 @@ async function abortTurnMode(turn, e) {
 async function endFight(turn) {
   fights.delete(turn.scene);
   for (const f of [...turn.asking]) flows.cancel(f.id);
-  await fadeTurns(turn.order.map((o) => o.tokenId), true);
+  await fadeTurns([...new Set([...turn.order, ...[turn, ...turn.waiting].map((f) => f.player || f.enemy)].map((o) => o?.tokenId))], true);
   await foundry(F.combatEnd, { combatId: turn.combatId }).catch((e) => console.warn("Could not end the combat: " + e.message));
   broadcastTurn(turn.scene);
 }
@@ -6768,7 +6991,7 @@ async function startTurnMode(name, reason, tokenIds, trigger = "") {
     await behave.pause(stateNow(name)); // those that move by themselves stop where they are
     const { combatId, roll } = await withDice(F.combatStart, { sceneId: syncSceneId, tokenIds, initiative, ask })
       .catch((e) => { stateNow(name).pausing = false; throw e; });
-    const turn = { scene: name, trigger, combatId, spots: new Map(), order: [], round: 1, roll, toRoll: [...ask], asking: new Set(),
+    const turn = { scene: name, trigger, combatId, spots: new Map(), order: [], round: 1, roll, toRoll: [...ask], asking: new Set(), waiting: [],
       out: new Set(here.map((s) => s.tokenId).filter((id) => !ask.includes(id))) };
     holdTurn(turn);
     await readOrder(turn);
@@ -6819,11 +7042,12 @@ async function nextTurn(name, userId, enemyId) {
     if (!turn) throw new Error(fights.has(name) ? "This fight is paused until players are back in the scene." : "Turn-based mode is off.");
     if (userId != null && !(turn.player && turn.player.userId === userId)) return;
     if (enemyId != null && !(turn.enemy && turn.enemy.id === enemyId)) return;
-    if (turn.roll) return; // initiative first
+    if (turn.roll && !turn.waiting.length) return; // initiative first
     // Nobody may act while the turn changes. The player whose turn ends still
     // gets their last movement (already on its way) stored for a moment.
     if (turn.player) moveGrace = { userId: turn.player.userId, until: Date.now() + 1500 };
-    await fadeTurns([turn.player || turn.enemy].filter(Boolean).map((one) => (one.id ? one.id : sessions.get(one.userId)?.tokenId)));
+    if (turn.waiting.length) return goBack(turn);
+    await fadeTurns([(turn.player || turn.enemy)?.tokenId]);
     holdTurn(turn);
     turn.cut = false;
     await stepTurn(turn).catch((e) => abortTurnMode(turn, e));
@@ -7213,7 +7437,7 @@ async function runAction(a, ctx) {
       break;
     case "weather":
       // What the line doesn't say stays as the scene has it.
-      setWeather(sc, a.kind ? cleanWeather({ ...ownWeather(sc), k: a.kind, ...a.set }) : null, a.fade);
+      setWeather(sc, a.kind ? cleanWeather({ ...ownWeather(sc), k: a.kind, ...(a.kind === "clear" ? { w: CLEAR.w } : {}), ...a.set }) : null, a.fade);
       break;
     case "effect": {
       const at = a.at || whereNow(ctx);
@@ -7727,24 +7951,60 @@ async function importPlaced(raw, fileName, folder) {
   return placeNow.length + lay.length;
 }
 
-async function runImports() {
+// One at a time: a second GM who asks meanwhile waits for the same one.
+let importing = null;
+const runImports = () => (importing ??= readImports().finally(() => { importing = null; }));
+
+// What was read but couldn't be moved away (on Windows a program that has the folder open is enough): never read
+// again, or it would overwrite what the GM has changed since. Kept over restarts: { what it is: where it belongs }.
+const stuckFile = path.join(importDir, "already-imported.txt");
+function readStuck() {
+  try { return JSON.parse(fs.readFileSync(stuckFile, "utf8")) || {}; } catch { return {}; }
+}
+let stuck = null;
+// This very file or folder, as it is now: a changed or newly copied one counts as new.
+function importId(f) {
+  const at = path.join(importDir, f), one = fs.statSync(at);
+  const files = one.isDirectory() ? fs.readdirSync(at).filter((n) => n.toLowerCase().endsWith(".json")).sort().map((n) => [n, fs.statSync(path.join(at, n))]) : [["", one]];
+  return [one.ino, ...files.map(([n, s]) => `${n}:${s.size}:${Math.round(s.mtimeMs)}`)].join("|");
+}
+
+async function readImports() {
   try {
     fs.mkdirSync(importDir, { recursive: true });
   } catch {
     return;
   }
+  stuck ??= readStuck();
   const move = (f, sub, note) => {
+    let id = "";
     try {
+      id = importId(f);
       fs.mkdirSync(path.join(importDir, sub), { recursive: true });
-      fs.renameSync(path.join(importDir, f), path.join(importDir, sub, f));
-      if (note) fs.writeFileSync(path.join(importDir, sub, f + ".error.txt"), note);
+      let name = f;
+      if (fs.statSync(path.join(importDir, f)).isDirectory()) for (let n = 2; ["done", "failed"].some((s) => fs.existsSync(path.join(importDir, s, name))); n++) name = `${f} (${n})`;
+      fs.renameSync(path.join(importDir, f), path.join(importDir, sub, name));
+      if (note) fs.writeFileSync(path.join(importDir, sub, name + ".error.txt"), note);
+      if (!(id in stuck)) return;
+      delete stuck[id];
     } catch (e) {
+      if (id in stuck) return;
       console.warn("Could not move " + f + ": " + e.message);
+      stuck[id || f] = sub;
+      tellGms(`${f} was read, but can't be moved out of the import folder (is it open in another program?). It won't be read again unless it changes.`);
     }
+    try { fs.writeFileSync(stuckFile, JSON.stringify(stuck)); } catch { /* until the bot ends, then */ }
+  };
+  // Read before, and still there: only try to move it.
+  const wasRead = (f) => {
+    const sub = stuck[importId(f)];
+    if (sub) move(f, sub);
+    return !!sub;
   };
   const jsons = (dir) => fs.readdirSync(dir).filter((n) => n.toLowerCase().endsWith(".json"));
   const read = (...at) => JSON.parse(fs.readFileSync(path.join(importDir, ...at), "utf8"));
   for (const f of jsons(importDir)) {
+    if (wasRead(f)) continue;
     try {
       const raw = read(f);
       if (Campaign.hasContent(raw)) await importContent(raw);
@@ -7759,6 +8019,7 @@ async function runImports() {
   // A folder = a campaign: first who and what is in it, then its scenes.
   for (const dir of fs.readdirSync(importDir, { withFileTypes: true }).filter((d) => d.isDirectory() && !["done", "failed"].includes(d.name)).map((d) => d.name)) {
     if (!jsons(path.join(importDir, dir)).length) continue; // (still being copied, or something else)
+    if (wasRead(dir)) continue;
     const wrong = [], scenes = [], sum = { actors: 0, items: 0, journal: 0 };
     let folder = "", placed = 0;
     for (const f of jsons(path.join(importDir, dir))) {
@@ -7782,16 +8043,7 @@ async function runImports() {
       }
     }
     for (const w of wrong) console.warn("Import of " + dir + ": " + w);
-    let name = dir;
-    for (let n = 2; ["done", "failed"].some((sub) => fs.existsSync(path.join(importDir, sub, name))); n++) name = `${dir} (${n})`;
-    if (name !== dir) {
-      try {
-        fs.renameSync(path.join(importDir, dir), path.join(importDir, name));
-      } catch {
-        name = dir;
-      }
-    }
-    move(name, wrong.length ? "failed" : "done", wrong.join("\n"));
+    move(dir, wrong.length ? "failed" : "done", wrong.join("\n"));
     tellGms(wrong.length ? `The import of ${dir} went wrong in part: ${wrong.join("; ")}`
       : `${dir} is imported: ${scenes.length} scenes, ${sum.actors} new actors, ${sum.items} new items, ${sum.journal} new journal entries, ${placed} placed.`);
   }

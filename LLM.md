@@ -62,7 +62,7 @@ first, whatever the files are called, then the scenes that use them:
 
 - `look` is what the character editor makes: `{"v": 1, "base", "parts", "extras", "tint",
   "size", "width", ...}` for people, `{"v": 1, "obj": "asset:...", "size", "turn", "tip", "lift",
-  "walk", "tint": {"body": "rrggbb"}}` for any object or animal model. The
+  "walk", "tint": {"object": "rrggbb"}}` for any object or animal model. The
   easiest way to get one is to make it in the game and copy the flag
   `foundry3d.look` of the token. Size multiplies the model as it was made: look at
   the result, animal models come in any size.
@@ -234,7 +234,7 @@ none). One statement per line, keywords in any case, `#` comment:
   player, enemy, `chance 30`, `named "Name"`, `open "Door"`, `locked "Door"`,
   `NOT ...`.
 - `WEATHER RAIN|SNOW|CLEAR [STRENGTH percent] [WIND m/s] [DIRECTION degrees] [FADE s]` for everyone in the scene,
-  `WEATHER SCENE [FADE s]` = the scene's own `weather` again.
+  `WEATHER SCENE [FADE s]` = the scene's own `weather` again. CLEAR without WIND is calm.
 - Actions: `TURNS START` (only the players are in the fight; `TURNS START WITH ALL` or
   `TURNS START WITH "Name" "Name"` adds creatures, also to a fight that is on), `TURNS END`, `SOUND name-or-file [VOLUME 0-100]`, `EFFECT kind [AT x z] [FOR s]`,
   music and ambience for everyone: `MUSIC "Name" [FROM "Playlist"] [VOLUME 0-100] [FADE s]` (in place of the music that plays),

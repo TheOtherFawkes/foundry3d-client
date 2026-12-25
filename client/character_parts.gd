@@ -265,8 +265,8 @@ static func clean(look) -> Dictionary:
 			for e in ex:
 				if e is String and _ID.search(e) != null and not out["extras"].has(e) and out["extras"].size() < Modular.MAX_EXTRAS:
 					out["extras"].append(e)
-	for slot in slots:
-		if not slot in ["skin", "extras"]:
+	for slot in slots + ["object"]:
+		if not slot in ["skin", "extras", "object"]:
 			out["parts"][slot] = str(p.get(slot, "")) if p is Dictionary else ""
 		var c = t.get(slot, "") if t is Dictionary else ""
 		if c is String and c.is_valid_html_color() and c.length() == 6:
@@ -358,8 +358,8 @@ static func build(look: Dictionary) -> Node3D:
 				ac.want_look(need)
 				return Node3D.new()
 		var figure := ObjectFigure.build(kind)
-		if look.get("tint", {}).has("body"):
-			_tint_object(figure, Color.from_string(str(look["tint"]["body"]), Color.WHITE))
+		if look.get("tint", {}).has("object"):
+			_tint_object(figure, Color.from_string(str(look["tint"]["object"]), Color.WHITE))
 		return figure
 	var p: Dictionary = look.get("parts", {})
 	var custom_id := str(look.get("model", ""))
@@ -518,7 +518,7 @@ static func _tinted_surface(mesh: Mesh, surface: int, tint: Color) -> Material:
 	return m
 
 
-# An object as a body: "tint": {"body": "rrggbb"} colours all of it.
+# An object as a body: "tint": {"object": "rrggbb"} colours all of it (not "body": that is the clothes' own).
 static func _tint_object(figure: Node, tint: Color) -> void:
 	for n: MeshInstance3D in figure.find_children("*", "MeshInstance3D", true, false):
 		for i in n.mesh.get_surface_count() if n.mesh != null else 0:

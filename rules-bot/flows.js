@@ -124,7 +124,7 @@ module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onE
     for (const u of [...flow.sentTo]) unsend(flow, u);
     let r;
     try {
-      r = await (flow.own || step)({ hidden: isHidden(flow), name: (flow.refs[asked?.who] || flow.refs.attacker || flow.refs.target)?.name || "", from, kind: flow.kind, args: flow.args, state: flow.state, choice, light: flow.light, areaLights: flow.areaLights, face: flow.face,
+      r = await (flow.own || step)({ hidden: isHidden(flow), name: (flow.refs[asked?.who] || flow.refs.attacker || flow.refs.target)?.name || "", from, of: { scene: flow.scene, turnId: flow.extra.turnId }, kind: flow.kind, args: flow.args, state: flow.state, choice, light: flow.light, areaLights: flow.areaLights, face: flow.face,
         attacker: flow.refs.attacker || null, target: flow.refs.target || null, targets: flow.refs.targets || [] });
     } catch (e) {
       flow.busy = false;
@@ -150,8 +150,7 @@ module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onE
       r.next = (flow.later || []).concat(r.next || []);
       flows.delete(flow.id);
       onEnd(flow, r);
-      flow.finish(true);
-      follow(flow, r.next);
+      Promise.all(follow(flow, r.next)).then(() => flow.finish(true)); // (what comes after it is part of it)
       return;
     }
     if (flow.push && basic(r.prompt)) return run(flow, basic(r.prompt), flow.push);
@@ -160,14 +159,18 @@ module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onE
 
   // What comes after a flow, such as a Broken roll: [{ state, target, attacker }], target = which of its targets (-1: whoever
   // acted), attacker = whoever acted is the attacker in it (an area: one attack for each in it).
+  // Returns a promise for each of them, done when it is over. Those of whoever acted are kept in flow.strikes.
   function follow(flow, list) {
-    if (!list?.length) return refresh();
-    for (const n of list) {
+    const all = [];
+    if (!list?.length) refresh();
+    for (const n of list || []) {
       if (n.target >= 0 && flow.refs.targets[n.target]?.gone) continue; // left the scene meanwhile
       const target = n.target === undefined ? flow.refs.target : n.target < 0 ? flow.refs.attacker : flow.refs.targets[n.target];
-      begin({ kind: n.state.kind, state: n.state, refs: n.attacker ? { attacker: flow.refs.attacker, target } : { target }, scene: flow.scene, extra: { turnId: flow.extra.turnId }, by: flow.by, push: flow.push, hidden: flow.hidden, order: flow.order, after: flow.id })
-        .catch((e) => console.error("Could not go on after a roll: " + e.message));
+      all.push(begin({ kind: n.state.kind, state: n.state, refs: n.attacker ? { attacker: flow.refs.attacker, target } : { target }, scene: flow.scene, extra: { turnId: flow.extra.turnId }, by: flow.by, push: flow.push, hidden: flow.hidden, order: flow.order, after: flow.id })
+        .then((f) => { if (n.attacker) flow.strikes.push(f); return f.done; })
+        .catch((e) => console.error("Could not go on after a roll: " + e.message)));
     }
+    return all;
   }
 
   // Lines for the log that the rules didn't put there themselves.
@@ -181,8 +184,8 @@ module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onE
   function begin({ kind, args, state = null, refs, scene, by = "", light = null, face = [], order, after = 0, extra = {}, push = "", own = null, keep = false, hidden, areaLights = null, begun = null }) {
     const id = nextId++;
     const flow = { id, kind, args, state, refs, scene, by, light, face, order: order || id, after, extra, push, own, keep, hidden, areaLights, begun,
-      step: 1, prompt: null, sentTo: new Set(), busy: false, rolled: false };
-    flow.done = new Promise((r) => { flow.finish = r; }); // true once it is over, false when it was called off
+      step: 1, prompt: null, sentTo: new Set(), busy: false, rolled: false, strikes: [] };
+    flow.done = new Promise((r) => { flow.finish = r; }); // true once it and what follows it are over, false when it was called off
     flows.set(id, flow);
     return run(flow, null).then(() => flow);
   }
