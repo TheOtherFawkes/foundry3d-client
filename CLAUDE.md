@@ -675,6 +675,17 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Areas: everybody dodges or is rolled for first; the damage is rolled for the first one hit and counts for all (`blasts`). A bomb or power used on an area asks what its die is for (damage, heal) before it is rolled.
 - Check: `tools/check_area.js` (needs a screen).
 
+### The rules bot comes back by itself (owner report, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** "I get the banner, but the rules bot never restarts automatically. There's also no escape - relog option for the DM"; "The GM client is constantly losing Foundry connection ... Meanwhile, the Player client runs happily on."
+- **The false alarm:** a GM in a scene without a name gets no positions, so nothing was heard for 8 s. The bot now answers every `here` at once (`onMessage`, outside the queues). Silence alone must never be taken for a lost bot without having asked.
+- `bot_runner.gd` keeps the bot running once it was in Foundry (`starting_again`, 2 to 30 s between tries; not after exit code 3 = another world). After 90 s without an answer, while Foundry itself is heard, `main.gd` restarts it.
+- Every start of the bot has an id (`BOOT`, in the message `system`). `started {boot}` goes to all when it is ready, and to whoever says `here` without having joined; clients that joined an older one join again (`_join_anew`) and stay in their scene.
+- `comeBack`: what was asked of Foundry's page just before a drop is never answered, so `install` can be cut short.
+- Fights live in the bot: they go on after a lost connection, not after the bot was started anew.
+- GM: File > Leave game...
+- Check: `node tools/check_reconnect.js` (`ONLY=quiet` = only the false alarm).
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

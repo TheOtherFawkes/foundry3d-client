@@ -14,6 +14,7 @@ extends Node
 signal status(text: String)   # a line worth showing the GM
 signal ready_to_join          # the bot is logged into Foundry
 signal failed(message: String)
+signal starting_again         # it had been in Foundry and stopped: it is started anew, until it is in again
 
 const Textures := preload("res://textures.gd")
 const READY_TEXT := "Logged into world"
@@ -29,6 +30,12 @@ var _step_optional := false
 var _log: FileAccess
 var _last_line := ""
 var _bot_ready := false
+var _was_in := false          # it was in Foundry since the GM joined: from then on it is kept running
+var _login := []              # url, user, password
+var _again := 0               # tries since it stopped
+var _again_at := 0            # msec of the next one, 0 = none
+
+const OTHER_WORLD := 3        # its exit code when Foundry runs another world now: starting it again is no use
 
 
 func running() -> bool:
@@ -39,8 +46,33 @@ func running() -> bool:
 # given server and login (passed in environment variables, not on the command line).
 func start(url: String, bot_user: String, bot_password: String) -> void:
 	stop()
+	_was_in = false
+	_login = [url, bot_user, bot_password]
+	_launch(FileAccess.WRITE)
+
+
+# Starts it anew although it may still run: it says nothing any more.
+func restart() -> void:
+	if _login.is_empty():
+		return
+	stop()
+	_was_in = true
+	_start_later()
+
+
+func _start_later() -> void:
+	_again += 1
+	_again_at = Time.get_ticks_msec() + mini(30, 2 + 4 * (_again - 1)) * 1000
+	starting_again.emit()
+
+
+func _launch(log_mode: FileAccess.ModeFlags) -> void:
+	var url: String = _login[0]
+	var bot_user: String = _login[1]
+	var bot_password: String = _login[2]
 	_bot_ready = false
-	bot_dir = _find_bot_dir()
+	if bot_dir == "":
+		bot_dir = _find_bot_dir()
 	if bot_dir == "":
 		failed.emit("Can't find the rules-bot folder. Put it next to the game (see README).")
 		return
@@ -48,7 +80,9 @@ func start(url: String, bot_user: String, bot_password: String) -> void:
 	if node_path == "":
 		failed.emit("Node.js is not installed. Install it from nodejs.org (or unpack a portable Node into a 'node' folder next to the game), then try again.")
 		return
-	_log = FileAccess.open("user://rules-bot.log", FileAccess.WRITE)
+	_log = FileAccess.open("user://rules-bot.log", log_mode)
+	if _log != null:
+		_log.seek_end()
 	OS.set_environment("FOUNDRY3D_URL", url)
 	OS.set_environment("FOUNDRY3D_BOT_USER", bot_user)
 	OS.set_environment("FOUNDRY3D_BOT_PASSWORD", bot_password)
@@ -71,6 +105,9 @@ func start(url: String, bot_user: String, bot_password: String) -> void:
 
 func stop() -> void:
 	_steps.clear()
+	_was_in = false
+	_again = 0
+	_again_at = 0
 	if _pid > 0 and OS.is_process_running(_pid):
 		OS.kill(_pid)
 	_pid = -1
@@ -101,6 +138,9 @@ func _next_step() -> void:
 
 func _process(_delta: float) -> void:
 	if _pid <= 0:
+		if _again_at > 0 and Time.get_ticks_msec() >= _again_at:
+			_again_at = 0
+			_launch(FileAccess.READ_WRITE)
 		return
 	for p in _pipes:
 		_drain(p)
@@ -117,6 +157,11 @@ func _process(_delta: float) -> void:
 	if _steps.is_empty():
 		# That was the bot itself.
 		var why := _last_line if _last_line != "" else "it stopped"
+		_write_log("The rules bot ended with code %d." % code)
+		if _was_in and code != OTHER_WORLD:
+			_start_later()
+			return
+		_was_in = false
 		failed.emit("The rules bot stopped: " + why + " (log: " + ProjectSettings.globalize_path("user://rules-bot.log") + ")")
 	elif code != 0 and not _step_optional:
 		_steps.clear()
@@ -143,6 +188,8 @@ func _drain(p: FileAccess) -> void:
 		_write_log(line)
 		if not _bot_ready and line.contains(READY_TEXT):
 			_bot_ready = true
+			_was_in = true
+			_again = 0
 			ready_to_join.emit()
 
 

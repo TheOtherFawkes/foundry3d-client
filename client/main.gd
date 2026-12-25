@@ -178,6 +178,8 @@ var quiet := 0.0               # seconds since the rules bot was last heard
 var lost_panel: PanelContainer # says so
 var lost_label: Label
 var waiting_for_bot := -1.0    # counts down while waiting for "joined"; -1 = not waiting
+var boot := ""                 # which start of the rules bot spoke to us last, and which we joined
+var joined_boot := ""
 var join_resend := 0.0         # counts down to asking the rules bot again
 var send_timer := 0.0
 var last_sent := Vector2(INF, INF)
@@ -206,7 +208,7 @@ const BODY_REACH := 1.6            # how near to a body to search it
 const SHOP_REACH := 2.0            # and to somebody who sells
 const BODY_AIM := 0.45             # and how straight at it, beside something else to use
 # What counts on the creation screen; the rest comes when we enter the world.
-const MAKING_ONLY := ["system", "making", "joined", "char-options", "char-owned", "char-rolled", "error", "load-scene", "asset-ready"]
+const MAKING_ONLY := ["system", "making", "joined", "char-options", "char-owned", "char-rolled", "error", "load-scene", "asset-ready", "started"]
 const SCENE_ONLY := ["turn-state", "turn-moved", "ground", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather", "travel", "ping", "area",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
 	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level", "scene-level"]
@@ -358,6 +360,7 @@ func _ready() -> void:
 	dm.link = link
 	dm.mix_player = mix_player
 	dm.open_settings = func(): settings.open()
+	dm.leave = _ask_leave
 	dm.setting = func(k: String): return settings.value(k)  # the GM camera reads its Settings values
 	dm.set_setting = func(k: String, v): settings.set_value(k, v)  # the bottom line's Fog and Icons
 	pointer = Pointer.new()
@@ -506,6 +509,9 @@ func _ready() -> void:
 	bot.status.connect(func(t: String): gm_status.text = t)
 	bot.ready_to_join.connect(_on_bot_ready)
 	bot.failed.connect(_on_bot_failed)
+	bot.starting_again.connect(func():
+		if joined:
+			_say_lost("The rules bot stopped. Starting it again ..."))
 	launch.load(LAUNCH_FILE)
 	url_edit.text = str(launch.get_value("last", "url", ""))
 	gm_fov = camera.fov
@@ -517,16 +523,22 @@ func _ready() -> void:
 	settings.menu_return_gm = _return_to_gm
 	settings.menu_hud = func(): hud.editor.open()
 	settings.menu_characters = func(): char_creator.toggle()
-	settings.menu_leave = func():
-		if is_dm:
-			dm.ask_save(func(): _leave_game("You left the game."))  # unsaved scene changes ask first
-		else:
-			_leave_game("You left the game.")
+	settings.menu_leave = _ask_leave
 	settings.menu_can_return = func(): return possessing and is_dm
 	add_child(settings)
 	_set_quality(int(settings.value("quality")), false)
 	_build_load_screen()
 	_show_only(start_panel)
+
+
+# The Game menu, and the GM's File menu.
+func _ask_leave() -> void:
+	if is_dm:
+		dm.ask_save(func(): _leave_game("You left the game."))  # unsaved scene changes ask first
+		if lost_panel.visible:
+			dm.live_left = 1.0  # nobody stores them now: ask at once
+	else:
+		_leave_game("You left the game.")
 
 
 # Closing the window waits until the GM's last changes are stored (dm_mode.gd ask_save).
@@ -1030,7 +1042,9 @@ func _on_bot_ready() -> void:
 
 func _on_bot_failed(message: String) -> void:
 	gm_target = {}
-	if hud.visible:
+	if joined:
+		_say_lost(message)
+	elif hud.visible:
 		roll_label.text = message
 	else:
 		gm_status.text = message
@@ -1134,6 +1148,18 @@ const REJOIN_GIVE := 40.0  # seconds one try may take
 const QUIET := 8.0         # seconds without a word from the rules bot (it says something every second)
 
 
+const BOT_GIVE := 90.0     # and then the GM's game starts it anew
+
+
+# The rules bot was started anew and doesn't know us: we join again, and stay where we are meanwhile.
+func _join_anew() -> void:
+	link.lost = true
+	rejoin = {"tries": 0, "in": true}
+	join_resend = JOIN_RESEND
+	_say_lost("The rules bot is back. Joining again ...")
+	_send({"type": "join"})
+
+
 func _rejoin_later() -> void:
 	link.close()
 	rejoin.erase("in")
@@ -1149,7 +1175,11 @@ func _rejoin_tick(delta: float) -> void:
 		if int(quiet / 3.0) > int(was / 3.0):
 			_send({"type": "here"})  # it may think we have left
 		if quiet > QUIET and not lost_panel.visible:
-			_say_lost("The rules bot isn't answering. If it lost Foundry, it goes back in by itself ...")
+			_say_lost("The rules bot isn't answering. It comes back by itself: just wait ...")
+		link.doubt = quiet > QUIET
+		if quiet > BOT_GIVE and is_dm and bot.running() and link.server_heard():
+			quiet = 0.0  # (the next look at it in as long again)
+			bot.restart()
 		return
 	var now := Time.get_ticks_msec()
 	if rejoin.get("in", false):
@@ -1174,7 +1204,7 @@ func _end_rejoin() -> void:
 
 
 func _say_lost(text: String) -> void:
-	lost_label.text = text + "\nThe Game menu (%s) has Leave game." % InputActions.key_text("cancel")
+	lost_label.text = text + ("\nFile > Leave game... takes you to the start screen." if is_dm and not possessing else "\nThe Game menu (%s) has Leave game." % InputActions.key_text("cancel"))
 	lost_panel.visible = true
 
 
@@ -1216,6 +1246,8 @@ func _start_over() -> void:
 
 
 func _leave_game(message: String) -> void:
+	if is_dm and quiet > QUIET and bot.running():
+		bot.stop()  # it doesn't answer: joining again starts it anew
 	_load_cancel()
 	load_name = ""
 	load_accept.clear()
@@ -1610,12 +1642,20 @@ func _on_module_message(msg: Dictionary) -> void:
 	if str(msg.get("type", "")) in SCENE_ONLY and _other_scene(msg):
 		return
 	match str(msg.get("type", "")):
+		"started":
+			if str(msg.get("boot", "")) == joined_boot:
+				return
+			if joined and rejoin.is_empty():
+				_join_anew()
+			elif making:
+				_send({"type": "join"})
 		"making":
 			# We have no character: the creation screen, in place of the world.
 			if joined:
 				_leave_game("Your character is no longer in Foundry. Join again to make a new one.")
 				return
 			_end_rejoin()
+			joined_boot = boot
 			waiting_for_bot = -1.0
 			making = true
 			making_wait = 0.0
@@ -1625,6 +1665,7 @@ func _on_module_message(msg: Dictionary) -> void:
 		"joined":
 			if joined and rejoin.is_empty():
 				return  # an answer to a repeated ask: we are in already
+			joined_boot = boot
 			_end_rejoin()
 			if joined:
 				_back_in(msg)
@@ -1761,6 +1802,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				dm.on_message(msg)
 		"system":
 			# Which rules the bot has for the world's game system.
+			boot = str(msg.get("boot", boot))
 			var rule_names: Array = msg["can"] if msg.get("can") is Array else []
 			can_attack = rule_names.has("attack")
 			dm.set_rules(rule_names, msg)
@@ -1839,7 +1881,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				if is_dm and not possessing:
 					_send({"type": "unpossess"})
 		"load-scene":
-			if same_scene:
+			if same_scene or (joined and not making and boot != joined_boot):  # (a new rules bot, before we joined it)
 				same_scene = false
 				if load_state == "" and str(msg.get("name", "")) == str(last_scene[0]) and str(last_scene[0]) == load_name \
 						and str(msg.get("version", "")) == scene_version:

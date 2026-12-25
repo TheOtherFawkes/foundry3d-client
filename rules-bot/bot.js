@@ -233,7 +233,7 @@ async function install() {
   if (worldId && s.worldId !== worldId) {
     // Everything we know belongs to the world we were in.
     console.error(`Foundry runs another world now ('${s.world}'). Join as GM again.`);
-    process.exit(1);
+    process.exit(3); // (the game starts us again after anything else)
   }
   worldId = s.worldId;
   await tab.evaluate(({ n }) => {
@@ -324,6 +324,7 @@ async function waitForGame() {
 
 let visit = 0;       // counts the times we came into Foundry
 let entering = false; // install is at work
+let cutShort = null;  // ends waiting for it (comeBack)
 let broke = false;    // ... and the connection was lost again meanwhile
 let worldId = "";
 let away = null;     // while the connection is lost: { since, back: a promise, done }
@@ -332,7 +333,11 @@ function lost(why) {
   visit++; // what the old page still says doesn't count
   if (!page) return; // known already
   page = null;
-  if (entering) return void (broke = true); // install notices
+  if (entering) { // install notices
+    broke = true;
+    cutShort?.(new Error("The connection to Foundry was lost again."));
+    return;
+  }
   let done;
   away = { since: Date.now(), back: new Promise((r) => { done = r; }), done };
   console.warn(`Lost the connection to Foundry (${why}). Going back in as soon as it answers.`);
@@ -346,7 +351,12 @@ async function comeBack() {
       if (!tab) await openTab();
       await goto(foundryBase() + "/game");
       await logIn();
-      await install();
+      // Something asked of Foundry just before the connection broke is never answered: don't wait for it.
+      let over;
+      await Promise.race([install(), new Promise((_, no) => {
+        cutShort = no;
+        over = setTimeout(() => { visit++; no(new Error("Foundry's page didn't get ready in time.")); }, 120000);
+      })]).finally(() => { clearTimeout(over); cutShort = null; });
       break;
     } catch (e) {
       page = null;
@@ -2196,6 +2206,8 @@ function onMessage(data, sender) {
     if (ask && ask.who === from) ask.done(data);
     return;
   }
+  // They haven't heard from us for a while: a GM in a scene without a name isn't told anything, for one. At once, whatever we do.
+  if (data.type === "here") send({ to: from, type: "here" });
   if (data.type === "music-level") { // a step of a volume slider: at once, whatever else is being done
     if (dms.has(from)) music.level(data);
     return;
@@ -3151,7 +3163,7 @@ function giveBack(userId) {
 // The first thing any client gets, always before "joined": the game system, its rules and the look
 // of the player's screen (its skin).
 function greet(from) {
-  send({ to: from, ...systemMessage() });
+  send({ to: from, ...systemMessage(), boot: BOOT });
   // Without a module the abilities are read off the characters: the first one may only just have been made.
   if (gameSystem.data.system?.abilities) return;
   const was = JSON.stringify(abilities);
@@ -4192,7 +4204,9 @@ async function handle(from, msg) {
         break;
       }
       case "here":
-        break; // (hearing from them is enough: they are back)
+        // Hearing from them is enough: they are back. Unless they joined with a rules bot before this one.
+        if (ready && !sessions.has(from) && !dms.has(from) && !making.has(from)) send({ to: from, type: "started", boot: BOOT });
+        break;
       case "turn-reset": {
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
@@ -8642,6 +8656,8 @@ setInterval(async () => {
 }, 1000);
 
 let worldName = "";
+let ready = false; // players can join
+const BOOT = Date.now().toString(36) + Math.random().toString(36).slice(2, 8); // which start of the rules bot this is
 
 (async () => {
   // The whole start is tried up to 3 times: a slow or busy Foundry (page load
@@ -8681,6 +8697,8 @@ let worldName = "";
     await clock.start().catch((e) => console.warn("Could not read Foundry's world time: " + e.message));
     await foundry(F.charDrop, {}).catch((e) => console.warn("Could not delete old rolled characters: " + e.message));
     await restorePlayers().catch((e) => console.warn("Could not bring back the disconnected characters: " + e.message));
+    ready = true;
+    send({ to: "all", type: "started", boot: BOOT }); // whoever was in the game with a rules bot before us joins again
     // Only now can players join (the game waits for this line before the GM logs in).
     console.log("Logged into world '" + worldName + "' as " + config.botUser + ". Waiting for players.");
   } catch (e) {

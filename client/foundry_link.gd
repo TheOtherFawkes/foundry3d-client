@@ -45,6 +45,8 @@ var _looked := 0         # when the user list was last read again (_look_again)
 var _part := {}          # a message that comes in pieces: {id, n: how many are here, data}
 var _said := {}          # what the log was told already
 var _silence := 0.0      # seconds without anything from the server
+var doubt := false       # set by main: the rules bot is silent too, so a missing ping is enough
+var _ping_max := 60.0
 var _silence_max := 60.0 # more than that, and nobody is there any more (the server says how often it is heard)
 
 
@@ -148,6 +150,11 @@ func send_module(data: Dictionary) -> void:
 		_emit(MODULE_EVENT, [data])
 
 
+# Whether the server itself was heard within the time in which it always says something.
+func server_heard() -> bool:
+	return _ws != null and _was_open and _silence < _ping_max
+
+
 # Bytes still waiting to go out (big uploads are sent a piece at a time).
 func outbound_buffered() -> int:
 	return _ws.get_current_outbound_buffered_amount() if _ws != null else 0
@@ -201,7 +208,7 @@ func _process(delta: float) -> void:
 	if state == WebSocketPeer.STATE_OPEN:
 		_was_open = true
 		_silence += minf(delta, 1.0)  # (a frame that took long says nothing about the server)
-		if _silence > _silence_max:
+		if _silence > (_silence_max if not doubt else _ping_max):
 			print("Foundry connection: nothing came for %d seconds" % int(_silence))
 			_ws.close()
 			_ws = null
@@ -235,6 +242,7 @@ func _on_packet(text: String) -> void:
 		var info = JSON.parse_string(text.substr(1))
 		if info is Dictionary and float(info.get("pingInterval", 0)) > 0.0:
 			_silence_max = (float(info["pingInterval"]) + float(info.get("pingTimeout", 20000))) / 1000.0 + 10.0
+			_ping_max = float(info["pingInterval"]) / 1000.0 + 5.0
 		_ws.send_text("40")
 	elif text == "2":                  # Engine.IO ping -> pong
 		_ws.send_text("3")

@@ -39,6 +39,7 @@ const FILE_ITEMS := [
 	[3, "Save as...", "scene_save_as", "Save the whole scene under a new name (asks before replacing a saved scene). Changes save by themselves."],
 	[4, "Show to players", "", "Bring the players to the scene you are viewing. A scene without a name asks for one first."],
 	[5, "Log-in picture...", "", "The picture everybody sees behind the log-in screens."],
+	[7, "Leave game...", "", "Log out and go back to the start screen, where you can join again. The players stay in the game."],
 ]
 const SceneView := preload("res://scene_view.gd")
 const Effects := preload("res://effects.gd")
@@ -180,6 +181,7 @@ var live_id := ""               # the change on its way to the rules bot, "" = n
 var live_sent := {}             # the scene as sent with it
 var live_unstored := ""         # the last change that isn't in Foundry yet
 var live_after := 0             # msec: no new try before this (after an error)
+var leave := Callable()         # File > Leave game... (main.gd)
 var live_action := Callable()   # runs once everything is stored (Open, Leave game, closing the window, ...)
 var live_left := 0.0            # seconds it waits for that
 const LIVE_WAIT := 20.0
@@ -2763,7 +2765,7 @@ func _build_top_bar() -> void:
 	file_menu.focus_mode = Control.FOCUS_NONE
 	var pop := file_menu.get_popup()
 	for it in FILE_ITEMS:
-		if it[0] == 4:
+		if it[0] in [4, 7]:
 			pop.add_separator()
 		pop.add_item(it[1], it[0])
 		pop.set_item_tooltip(pop.item_count - 1, it[3])
@@ -2819,6 +2821,8 @@ func _on_file_menu(id: int) -> void:
 			_on_show_to_players()
 		5:
 			open_splash()
+		7:
+			leave.call()
 		6:
 			join.ask()
 

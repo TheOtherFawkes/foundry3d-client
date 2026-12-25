@@ -31,6 +31,8 @@ The asset library (library objects, wall kits, library textures, modular charact
 
 Disconnected characters stay where they stand in the 3D scene, marked "(disconnected)"; the GM can play them (Play as) or remove them (Delete), and they survive a restart of the GM's game. Reconnecting shows the user list again.
 
+**When the connection drops:** the game stays on the screen, says so at the top, and goes back in by itself, players and GM alike. If the rules bot stops or hangs, the GM's game starts it again and everybody joins it again by themselves; a fight that was on has to be started anew then. You never have to close the game for it: the GM leaves with **File > Leave game...**, players with the Game menu (Esc).
+
 Moving characters as the GM (Play mode, Select): drag a player's character or a creature to put it somewhere at once, through walls too; right click the ground and whoever is selected walks there. Shift + click or a box selects several, players and creatures together. It works on anybody's turn and for disconnected players. While the GM walks a character its player can look around, but not walk.
 
 ### Several characters for one player
