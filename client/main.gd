@@ -28,6 +28,7 @@ const MacroEditor := preload("res://macro_editor.gd")
 const SheetImport := preload("res://sheet_import.gd")
 const CharCreator := preload("res://char_creator.gd")
 const Splash := preload("res://splash.gd")
+const Opening := preload("res://opening_look.gd")
 const LootWindow := preload("res://loot_window.gd")
 const TradeWindow := preload("res://trade_window.gd")
 const ShopWindow := preload("res://shop_window.gd")
@@ -152,6 +153,7 @@ var dl_shown := false            # the Downloads panel is wanted
 var is_dm := false
 var joined := false
 var making := false            # we have no character yet: on the creation screen (char_creator.gd "first")
+var in_scene := false          # (players) a scene has been on the screen since we joined
 var making_wait := 0.0         # how long it has waited for an answer
 var me_led := {}               # the GM walks our character: its way, as in `others`; {} = we walk ourselves
 var resend_left := 0.0         # after a jump: when to say once more where we are
@@ -236,6 +238,7 @@ var load_looks: Array = []          # looks of creatures that came while the cha
 var held_positions = null          # the newest "positions" message
 var dl_stats := {}                 # the last assets.stats()
 var load_layer: CanvasLayer
+var load_picture: TextureRect  # the log-in picture, dark, behind a player's first scene
 var runner: GraveRunner            # the little game on it
 var load_title: Label
 var load_text: Label
@@ -289,6 +292,7 @@ var url_edit: LineEdit
 var url_recent: MenuButton     # other servers that answered before; hidden while there is none
 var connect_status: Label
 var user_panel: PanelContainer
+var user_side: Control            # its left half, the list
 var user_list: ItemList
 var name_label: Label
 var name_edit: LineEdit
@@ -539,6 +543,7 @@ func _ready() -> void:
 	_set_quality(int(settings.value("quality")), false)
 	_build_load_screen()
 	_show_only(start_panel)
+	_dress_ui()
 
 
 # The Game menu, and the GM's File menu.
@@ -702,32 +707,30 @@ func _build_ui() -> void:
 	layer.add_child(splash)
 	link.world_known.connect(func(w): splash.find(link.base_url, w))
 
-	# First screen: GM or player
-	var box := _make_panel(layer, true)
+	# The opening screens (opening_look.gd). First: GM or player
+	var box := _opening_panel(layer)
 	start_panel = _panel_of(box)
-	_add_label(box, "3D Foundry")
-	_add_button(box, "Join as GM", func(): _pick_role("gm"))
-	_add_button(box, "Join as Player", func(): _pick_role("player"))
-	var qrow := HBoxContainer.new()
-	box.add_child(qrow)
-	var ql := Label.new()
-	ql.text = "Graphics"
-	qrow.add_child(ql)
+	var row := _add_row(box)
+	Opening.main_button(_add_button(row, "Join as GM", func(): _pick_role("gm")), 250, 26)
+	Opening.main_button(_add_button(row, "Join as Player", func(): _pick_role("player")), 250, 26)
+	row = _add_row(box)
+	Opening.heading(_add_label(row, "Graphics"))
 	quality_pick = OptionButton.new()
 	for q in ["Low (weak PCs)", "Medium", "High"]:
 		quality_pick.add_item(q)
 	InputActions.bind_text(quality_pick, "tooltip_text", "How many lights shine and cast shadows at once, and how sharp model textures are (low 512, medium 1024, high 2048 pixels; from the next scene). {quality} changes it in the game.")
 	quality_pick.item_selected.connect(func(i): _set_quality(i, true))
-	qrow.add_child(quality_pick)
-	_add_button(box, "Settings", func(): settings.open()).tooltip_text = "Graphics, controls and interface, saved on this computer."
+	row.add_child(quality_pick)
+	_add_button(row, "Settings", func(): settings.open()).tooltip_text = "Graphics, controls and interface, saved on this computer."
 
 	# Connect screen
-	box = _make_panel(layer, true)
+	box = _opening_panel(layer)
 	connect_panel = _panel_of(box)
-	_add_label(box, "Foundry server URL")
+	Opening.heading(_add_label(box, "Foundry server URL"))
 	url_edit = LineEdit.new()
 	url_edit.placeholder_text = "http://localhost:30000"
-	url_edit.custom_minimum_size = Vector2(360, 0)
+	url_edit.custom_minimum_size = Vector2(420, 0)
+	url_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	url_edit.text_submitted.connect(func(_t): _on_connect_pressed())
 	var url_row := HBoxContainer.new()
 	box.add_child(url_row)
@@ -738,58 +741,70 @@ func _build_ui() -> void:
 	url_recent.tooltip_text = "The servers you were on before, the last one first."
 	url_recent.get_popup().index_pressed.connect(func(i: int): url_edit.text = url_recent.get_popup().get_item_text(i))
 	url_row.add_child(url_recent)
-	_add_button(box, "Connect", _on_connect_pressed)
-	_add_button(box, "Back", func(): _show_only(start_panel))
-	connect_status = _add_label(box, "")
+	row = _add_row(box)
+	_add_button(row, "Back", func(): _show_only(start_panel))
+	Opening.main_button(_add_button(row, "Connect", _on_connect_pressed))
+	connect_status = Opening.Status.new()
+	box.add_child(connect_status)
 
 	# GM screen: the rules bot's user and your own GM user. Filled in from Foundry's
 	# Gamemaster users; skipped next time once both passwords are remembered.
-	box = _make_panel(layer, true)
+	box = _opening_panel(layer)
 	gm_panel = _panel_of(box)
-	_add_label(box, "Rules bot user (a second Gamemaster user)")
-	gm_bot_pick = OptionButton.new()
-	box.add_child(gm_bot_pick)
-	gm_bot_password = LineEdit.new()
-	gm_bot_password.secret = true
-	gm_bot_password.placeholder_text = "Bot password (empty if none)"
-	box.add_child(gm_bot_password)
-	_add_label(box, "Your GM user")
+	var sides := _add_row(box)
+	sides.add_theme_constant_override("separation", 28)
+	var side := _add_side(sides, "Your GM user")
 	gm_user_pick = OptionButton.new()
-	box.add_child(gm_user_pick)
+	side.add_child(gm_user_pick)
 	gm_password = LineEdit.new()
 	gm_password.secret = true
 	gm_password.placeholder_text = "Your password (empty if none)"
 	gm_password.text_submitted.connect(func(_t): _on_gm_join_pressed())
-	box.add_child(gm_password)
-	_add_label(box, "Passwords are remembered on this computer.")
-	_add_button(box, "Start bot and join", _on_gm_join_pressed)
-	_add_button(box, "Back", _on_back_pressed)
-	gm_status = _add_label(box, "")
-	gm_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	gm_status.custom_minimum_size = Vector2(360, 0)
+	side.add_child(gm_password)
+	side = _add_side(sides, "Rules bot user (a second Gamemaster)")
+	gm_bot_pick = OptionButton.new()
+	side.add_child(gm_bot_pick)
+	gm_bot_password = LineEdit.new()
+	gm_bot_password.secret = true
+	gm_bot_password.placeholder_text = "Bot password (empty if none)"
+	side.add_child(gm_bot_password)
+	row = _add_row(box)
+	_add_button(row, "Back", _on_back_pressed)
+	Opening.main_button(_add_button(row, "Start bot and join", _on_gm_join_pressed)).tooltip_text = "Passwords are remembered on this computer."
+	_add_label(box, "Passwords are remembered on this computer.").horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	gm_status = Opening.Status.new()
+	box.add_child(gm_status)
 
 	# User screen: pick your pre-made Foundry user
-	box = _make_panel(layer, true)
+	box = _opening_panel(layer)
 	user_panel = _panel_of(box)
-	_add_label(box, "Pick your Foundry user")
+	sides = _add_row(box)
+	sides.add_theme_constant_override("separation", 28)
+	side = _add_side(sides, "Pick your Foundry user")
 	user_list = ItemList.new()
-	user_list.custom_minimum_size = Vector2(360, 200)
+	user_list.custom_minimum_size = Vector2(320, 170)
 	user_list.item_activated.connect(func(_i): _on_join_pressed())
-	box.add_child(user_list)
+	side.add_child(user_list)
+	user_side = side
+	side = _add_side(sides, "")
 	# Shown only if Foundry doesn't send its user list: type the name instead.
-	name_label = _add_label(box, "Your Foundry user name")
+	name_label = Opening.heading(_add_label(side, "Your Foundry user name"))
 	name_edit = LineEdit.new()
 	name_edit.text_submitted.connect(func(_t): _on_join_pressed())
-	box.add_child(name_edit)
-	_add_label(box, "Password (leave empty if it has none)")
+	side.add_child(name_edit)
+	Opening.heading(_add_label(side, "Password"))
 	password_edit = LineEdit.new()
 	password_edit.secret = true
+	password_edit.placeholder_text = "Empty if it has none"
 	password_edit.text_submitted.connect(func(_t): _on_join_pressed())
-	box.add_child(password_edit)
-	_add_button(box, "Join", _on_join_pressed)
-	_add_button(box, "Back", _on_back_pressed)
-	user_status = _add_label(box, "")
+	side.add_child(password_edit)
+	row = _add_row(side)
+	_add_button(row, "Back", _on_back_pressed)
+	Opening.main_button(_add_button(row, "Join", _on_join_pressed))
+	user_status = Opening.Status.new()
+	side.add_child(user_status)
 	splash.screens = [start_panel, connect_panel, gm_panel, user_panel]
+	splash.hold = _not_there_yet
 
 	# What the player sees while playing: pieces to move, resize and hide (hud.gd).
 	hud = Hud.new()
@@ -823,7 +838,7 @@ func _build_ui() -> void:
 	party.body_of = func(e: Dictionary): return _body_of({"userId": e.get("userId", ""), "id": e.get("tokenId", "")})
 	party.look_of = func(e: Dictionary) -> Dictionary: return looks.get(str(e.get("userId", "")), {})
 	hud.add_piece("party", party, false)  # from two characters on (message "party")
-	box = _make_panel(hud, false)
+	box = _make_panel(hud)
 	box.custom_minimum_size = Vector2(320, 0)
 	dl_state = _add_label(box, "")
 	dl_bar = ProgressBar.new()
@@ -835,7 +850,7 @@ func _build_ui() -> void:
 	asset_retry.focus_mode = Control.FOCUS_NONE
 	asset_retry.visible = false
 	hud.add_piece("downloads", _panel_of(box), false)  # while files download or failed (_update_downloads)
-	box = _make_panel(hud, false)
+	box = _make_panel(hud)
 	var player_keys := _add_label(box, InputActions.help_text("player"))  # from the action registry (F1 shows the same)
 	player_keys.add_theme_font_size_override("font_size", 12)
 	InputActions.on_changed(func(): player_keys.text = InputActions.help_text("player"))
@@ -869,14 +884,9 @@ func _build_ui() -> void:
 	lost_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 
-func _make_panel(parent: Node, centered: bool) -> VBoxContainer:
+func _make_panel(parent: Node) -> VBoxContainer:
 	var panel := PanelContainer.new()
-	if centered:
-		panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
-		panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-		panel.grow_vertical = Control.GROW_DIRECTION_BOTH
-	else:
-		panel.position = Vector2(12, 12)
+	panel.position = Vector2(12, 12)
 	parent.add_child(panel)
 	var margin := MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
@@ -886,6 +896,31 @@ func _make_panel(parent: Node, centered: bool) -> VBoxContainer:
 	box.add_theme_constant_override("separation", 8)
 	margin.add_child(box)
 	return box
+
+
+func _opening_panel(parent: Node) -> VBoxContainer:
+	var box := _make_panel(parent)
+	Opening.place(_panel_of(box))
+	return box
+
+
+func _add_row(parent: Node) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 12)
+	parent.add_child(row)
+	return row
+
+
+# One half of an opening screen.
+func _add_side(parent: Node, title: String) -> VBoxContainer:
+	var side := VBoxContainer.new()
+	side.custom_minimum_size.x = 320
+	side.add_theme_constant_override("separation", 8)
+	parent.add_child(side)
+	if title != "":
+		Opening.heading(_add_label(side, title))
+	return side
 
 
 func _add_label(parent: Node, text: String) -> Label:
@@ -901,6 +936,11 @@ func _add_button(parent: Node, text: String, action: Callable) -> Button:
 	b.pressed.connect(action)
 	parent.add_child(b)
 	return b
+
+
+# A player who doesn't stand in a scene yet: the log-in picture stays, never the empty world.
+func _not_there_yet() -> bool:
+	return making or joined and not is_dm and not in_scene
 
 
 func _show_only(panel: Control) -> void:
@@ -1088,7 +1128,7 @@ func _on_users_received(list: Array) -> void:
 		if not u["active"] and str(u["name"]) == str(launch.get_value(_launch_section(), "player", "")):
 			user_list.select(idx)  # who you were last time
 	var has_list := users.size() > 0
-	user_list.visible = has_list
+	user_side.visible = has_list
 	name_label.visible = not has_list
 	name_edit.visible = not has_list
 	name_edit.text = ""
@@ -1271,6 +1311,7 @@ func _leave_game(message: String) -> void:
 	same_scene = false
 	joined = false
 	making = false
+	in_scene = false
 	char_creator.end_first()
 	is_dm = false
 	pictures.gm = false
@@ -1709,6 +1750,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				if dm.loaded_scene == "":
 					view.set_sky({})  # nothing is open yet: the empty world has the open sky
 				view.fx.apply_env()
+				_dress_ui()
 				dm.activate(str(msg.get("name", "")))
 				return
 			var fb = msg.get("fallbacks", [])
@@ -1722,6 +1764,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			token.rotation.y = float(msg.get("rot", 0.0))  # as they stood when they left
 			last_sent_yaw = token.rotation.y
 			_update_camera()
+			scene_label.text = "Waiting for the GM to show a scene ..."
 		"character-changed":
 			# The player made or picked another character: play that one now.
 			if joined and not is_dm:
@@ -1908,6 +1951,10 @@ func _on_module_message(msg: Dictionary) -> void:
 				if is_dm and not possessing:
 					_send({"type": "unpossess"})
 		"load-scene":
+			if msg.get("reload", false):
+				if joined and _playing() and not is_dm:
+					_reload_scene(msg)
+				return
 			if same_scene or (joined and not making and boot != joined_boot):  # (a new rules bot, before we joined it)
 				same_scene = false
 				if load_state == "" and str(msg.get("name", "")) == str(last_scene[0]) and str(last_scene[0]) == load_name \
@@ -2813,6 +2860,19 @@ func _fetch_ahead(msg: Dictionary) -> void:
 		http.queue_free()
 
 
+# The GM's "Reload scene": the scene and everybody in it are made anew, as after joining. Where we
+# stand, the fight and open windows stay; how things are in the scene comes right after this.
+func _reload_scene(msg: Dictionary) -> void:
+	assets.retry_failed()
+	load_accept.clear()
+	_update_others([])
+	_update_enemies([])
+	view.door_open.clear()
+	view.door_locks = {}
+	view.sticker_fx.states = {}
+	_fetch_scene(msg)
+
+
 # The rules bot names a scene file in Foundry's data folder; Foundry serves it at
 # its own address, so we download it with plain HTTP and keep a local copy.
 # If the download fails, the last local copy of that scene is used.
@@ -2836,7 +2896,7 @@ func _fetch_scene(msg: Dictionary, again := false) -> void:
 	var cached = _read_cached_scene(scene_name)
 	load_saved = cached["scene"] if cached is Dictionary and cached.get("scene") is Dictionary else null
 	if cached is Dictionary and str(cached.get("version", "")) == version \
-			and cached.get("scene") is Dictionary:
+			and cached.get("scene") is Dictionary and not msg.get("reload", false):
 		_show_scene(scene_name, cached["scene"])
 		return
 	scene_label.text = "Downloading scene '" + scene_name + "' ..."
@@ -2984,6 +3044,13 @@ func _build_load_screen() -> void:
 	back.set_anchors_preset(Control.PRESET_FULL_RECT)
 	back.mouse_filter = Control.MOUSE_FILTER_STOP
 	load_layer.add_child(back)
+	load_picture = TextureRect.new()
+	load_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	load_picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	load_picture.modulate = Color(0.3, 0.3, 0.3)
+	load_picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	load_picture.set_anchors_preset(Control.PRESET_FULL_RECT)
+	back.add_child(load_picture)
 	var box := VBoxContainer.new()
 	box.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
 	box.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -3044,6 +3111,8 @@ func _load_begin(scene_name: String) -> void:
 	held_positions = null
 	view.quiet_load = true
 	load_title.text = "Loading" if scene_name == "" else "Loading: " + scene_name
+	load_picture.visible = _not_there_yet()
+	load_picture.texture = splash.texture
 	load_layer.visible = true
 	get_viewport().disable_3d = true  # nobody sees the half-built scene: not drawing it keeps the picture smooth
 	runner.begin()
@@ -3281,6 +3350,7 @@ func _load_finish(id: int) -> void:
 		await get_tree().create_timer(0.15).timeout  # the lights settle (scene_fx.gd)
 	if id != load_id:
 		return
+	in_scene = not is_dm
 	_load_end()
 	if start_check and joined and not is_dm:
 		_check_start()
@@ -5250,6 +5320,8 @@ func _dress_ui() -> void:
 	# (A theme doesn't pass through a CanvasLayer, so each of them gets it.)
 	for c in [hud, hud.hotbar.pop, acts_menu, settings._root, sheet.panel, char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, cargo_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
 		c.theme = t
+	if not on and not joined:
+		settings._root.theme = Opening.theme()
 	sheet.panel.add_theme_stylebox_override("panel", hud.skin.box("window"))
 	for w in [char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, cargo_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
 		if not w.has_meta("plain"):

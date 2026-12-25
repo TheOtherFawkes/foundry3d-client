@@ -39,7 +39,28 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   };
   await mike.ask({ do: "m.link.world_known.connect(func(w): m.splash.find(m.link.base_url, w))" });
   check((await screen(mike)) === "" && (await mike.see("m.splash.visible and m.splash.size == m.get_viewport().get_visible_rect().size")), "our own picture fills the first screen: " + (await mike.see("str(m.splash.visible, m.splash.size, m.get_viewport().get_visible_rect().size)")));
-  await mike.shot("splash-default");
+  // The opening screens: on the screen, below the die of our own picture (its lower edge at 0.52 of the height).
+  const screens = async (name, panel, code) => {
+    if (code) await mike.ask({ do: code });
+    for (const [w, h] of [[1280, 720], [1024, 600], [1920, 1080]]) {
+      await mike.ask({ size: [w, h] });
+      const r = await mike.see(`m.${panel}.get_global_rect()`);
+      check((await mike.see(`m.${panel}.visible`)) && r[0] >= 0 && r[0] + r[2] <= w && r[1] + r[3] <= h && r[1] >= h * 0.52, `${name} at ${w}x${h}: ` + r.map(Math.round));
+      await mike.shot(`opening-${name}-${w}`);
+    }
+    await mike.ask({ size: [1280, 720] });
+  };
+  await screens("start", "start_panel");
+  await screens("server", "connect_panel", "m._pick_role('player')");
+  await screens("user", "user_panel", `m._on_users_received([{"id": "p1", "name": "Mike", "role": 1, "active": false}, {"id": "p2", "name": "Ann", "role": 1, "active": true}])`);
+  await screens("name", "user_panel", "m._on_users_received([])");
+  await screens("gm", "gm_panel", `m._show_gm_login([{"id": "bot", "name": "RulesBot", "gm": true, "active": false}, {"id": "gm", "name": "GM", "gm": true, "active": false}])`);
+  await mike.ask({ do: "m.gm_status.text = \"The rules bot couldn't start: there is no answer from Foundry at http://localhost:30000. Is it running?\"" });
+  await screens("gm-status", "gm_panel");
+  await mike.ask({ do: "m._show_only(m.start_panel)" });
+  await mike.press("Settings");
+  await mike.shot("opening-settings");
+  await mike.ask({ key: "Escape" });
   await look(mike, { id: "w" }, "", "a server without the module's folder: our own stays");
   files.set("maps/my world.png", OTHER);
   await look(mike, { id: "w", background: "maps/my%20world.png" }, "maps/my%20world.png", "the world's own from Foundry shows");
@@ -98,6 +119,34 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await mike.ask({ do: "m.splash.reset()" });
   await wait(600);
   check((await screen(mike)) === "", "an answer that comes late changes nothing");
+
+  // ---------- Until the player stands in the scene ----------
+  await look(mike, { id: "w" }, "foundry3d-splash/morkborg.jpg", "the picture is there again");
+  await wait(1200); // (as Foundry would, the bot sees them come)
+  mike.bot = bot;
+  games.p1 = mike;
+  game.users.get("p1").active = true;
+  await mike.ask({ join: 1 });
+  await until(() => mike.see("m.making and m.char_creator.is_open()"), "a player without a character makes one");
+  check(await mike.see("m.splash.visible and m.splash.shown == 'foundry3d-splash/morkborg.jpg'"), "the log-in picture stays behind it");
+  await wait(400);
+  await mike.shot("splash-making");
+  await until(() => mike.see("m.char_creator.types.size() == 1"), "there is something to make");
+  await mike.press("Roll a random character");
+  await until(() => mike.see("m.char_creator.roll_box.visible"), "they roll one");
+  await mike.ask({ do: "m.load_layer.visibility_changed.connect(func(): if m.load_layer.visible: m.set_meta('behind', m.load_picture.visible and m.load_picture.texture == m.splash.texture))" });
+  await mike.ask({ do: "m.get_tree().process_frame.connect(func(): if not m.splash.visible and not m.load_layer.visible and not m.in_scene: m.set_meta('grass', true))" });
+  await mike.press("Play " + (await mike.see("m.char_creator.roll_name.text")));
+  await until(() => mike.see("m.joined and m.load_state == '' and m.in_scene and not m.splash.visible"), "the picture goes once they stand in the scene", 40);
+  check(await mike.see("m.get_meta('behind', false)"), "it is also behind the loading screen of the first scene");
+  check(!(await mike.see("m.has_meta('grass')")), "the empty world never shows");
+  await mike.ask({ do: "m.in_scene = false" });
+  await mike.ask({ do: "m._load_begin('hall')" });
+  await mike.shot("splash-loading");
+  await mike.ask({ do: "m._load_end()" });
+  await mike.ask({ do: "m.in_scene = true" });
+  await mike.ask({ do: "m._load_begin('cave')" });
+  check(!(await mike.see("m.load_picture.visible or m.splash.visible")), "the next scenes load without it");
 
   // ---------- A system without one ----------
   check(require("../rules-bot/systems.js").splash("dnd5e") === null && require("../rules-bot/systems.js").splash("../x") === null, "a system without a picture has none");

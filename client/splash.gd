@@ -3,7 +3,7 @@ extends TextureRect
 # that can be shown: the GM's (File > Log-in picture...), the one the world has in Foundry for its own
 # log-in page, the game system's (the rules module's splash.jpg), our own. The rules bot keeps which
 # they are in Foundry's folder foundry3d-splash/ (<world id>.json), where they can be read before
-# anybody has logged in. Shown while one of `screens` is.
+# anybody has logged in. Shown while one of `screens` is, and until the player stands in a scene (`hold`).
 
 const Flat := preload("res://flat_figure.gd")
 const OWN := preload("res://splash/default.jpg")
@@ -11,6 +11,7 @@ const LARGEST := 2560          # pixels: more isn't seen on a screen
 const FOLDER := "foundry3d-splash/"
 
 var screens: Array = []        # set by main
+var hold: Callable             # also show it now? (making a character, no scene yet)
 var shown := ""                # which picture it is, "" = our own
 var _run := 0                  # a new server: answers of the last one don't count
 
@@ -24,7 +25,7 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	var on := screens.any(func(p): return p.visible)
+	var on: bool = screens.any(func(p): return p.visible) or hold.is_valid() and hold.call()
 	if on != visible:
 		visible = on
 

@@ -200,6 +200,10 @@ In the Generator pick the preset "Carved cave", or Kind: Cave with Caves: Carved
 - What can be traded is what can be taken from a body. A character of your own that you aren't playing needs nobody's yes.
 - In a fight, only on the turn of one of the two. Reset turn takes the trade back; if the other one has used the things up already, the trade stays.
 
+## Reload scene
+
+- **Reload scene** (top bar) makes the scene anew on your screen and for every player in it, as if everybody had left and come back. Use it when something looks wrong on somebody's screen. Where everybody stands, a running fight, opened doors and triggers that have gone off stay as they are.
+
 ## Log-in picture
 
 - **File > Log-in picture...** sets what everybody sees behind the log-in screens, for the whole Foundry world. Pick one of the pictures in Foundry, or send your own with **From my computer...**; 1920 x 1080 or larger looks best. "The usual one" takes it back.
@@ -225,12 +229,12 @@ In the Generator pick the preset "Carved cave", or Kind: Cave with Caves: Carved
 - **Rain and wind** of the scene's weather belong to no playlist. Their volume stands under AMBIENCE while they can be heard; you can type more than 100 %. If you still hear rain with a rain playlist turned down, it is the weather's.
 - If your own volume is at 0, the window says so and **Turn it on** sets it to 100 %; a player gets a line on their screen.
 - **Stop all** silences every screen: playlists, sounds placed in the scene, rain and what triggers play. After that nothing starts by itself, no trigger, macro or music for fights. Playlists you play do. "Scene and trigger sounds back on" ends it, and so does showing a scene.
-- **When players come to this scene, play** (Music window, Scene mode): one playlist for music and one for ambience. They are saved with the scene and take the place of what plays when it is shown. If the players are there already, press **Start now**. Several playlists, single tracks or silence are under "More for this scene". Nothing chosen: the sound goes on.
+- **When players come to this scene, play** (Music window, in both modes; the heading names the scene): one playlist for music and one for ambience. They are saved with the scene and take the place of what plays when it is shown. If the players are there already, press **Start now**. Several playlists, single tracks or silence are under "More for this scene". Nothing chosen: the sound goes on.
 - **Music for fights** (Music window, "More"): pick a playlist or tracks and add them. They start by themselves when turns begin, whoever started the fight, and the music from before comes back at the end, from where it was.
   - Play: Shuffle, In order over and over, In order once, or Only the first track over and over. Up moves a track earlier.
-  - Play mode has the list for the whole world, and the tick box that switches combat music on or off. In Scene mode a scene can have its own list, for a boss for example. An empty one leaves the music alone.
+  - "Fights have own music" is the list for the whole world and its switch. Under "More for this scene" the scene you are viewing can have its own list, for a boss for example. An empty one leaves the music alone.
   - Start other music during a fight (you or a trigger) and it stays until the fight ends; what played before the fight doesn't come back then. Stopping the music works the same way.
-- **Fades:** starting, stopping and changing sounds fades, and music crossfades. "Usual fade" (Music window in Play mode, "More") is the time for every sound; "More about the picked track" gives the picked ones their own. A fade duration set in Foundry on a sound or its playlist is used, the sound's before the playlist's. Ambience that plays once starts at once, unless it has a fade of its own.
+- **Fades:** starting, stopping and changing sounds fades, and music crossfades. "Usual fade" (Music window, "More") is the time for every sound; "More about the picked track" gives the picked ones their own. A fade duration set in Foundry on a sound or its playlist is used, the sound's before the playlist's. Ambience that plays once starts at once, unless it has a fade of its own.
 - **Triggers and macros** can do it too: `MUSIC "Battle" FADE 5`, `AMBIENCE "Rain" VOLUME 40`, `MUSIC STOP`, `AMBIENCE STOP "Rain"`, `MIX SCENE` (the scene's own mix), `MIX STOP` (silence). The name can also be a whole playlist. A script's `MUSIC` line takes the place of the music that plays.
 - The game plays .ogg (Vorbis), .mp3 and .wav. Foundry's other formats (flac, m4a, aac, opus, webm, midi) stay silent in the game and are marked in the list: convert them.
 - A GM who also has Foundry open in a browser hears everything twice; turn the volume down there.

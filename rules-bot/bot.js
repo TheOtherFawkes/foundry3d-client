@@ -2158,7 +2158,7 @@ async function scriptMusic(a, sceneName) {
   if (a.what === "silence") return music.run("mix", { list: [], fade: a.fade, script: true, where });
   if (a.what !== "scene") return music.run("script", { ...a, where });
   const { scene } = sceneName ? await stateOf(sceneName) : {};
-  if (!scene || !scene.mix) throw new Error("This scene has no music or ambience of its own (Scene mode, Music).");
+  if (!scene || !scene.mix) throw new Error("This scene has no music or ambience of its own (Music window).");
   const failed = await music.run("mix", { list: scene.mix, fade: a.fade, script: true, where });
   if (failed.length) throw new Error("Part of the scene's music and ambience didn't start. " + failed.join(" "));
 }
@@ -3810,7 +3810,7 @@ async function handle(from, msg) {
         requireDm(from);
         const at = isLive(sceneSeen(from)) ? sceneSeen(from) : shownName();
         const { scene } = Array.isArray(msg.mix) ? { scene: { mix: cleanMix(msg.mix) } } : await stateOf(at); // (just chosen, and not saved yet)
-        if (!scene || !scene.mix) throw new Error("The scene the players are on has no music or ambience of its own (Scene mode, Music).");
+        if (!scene || !scene.mix) throw new Error("The scene the players are on has no music or ambience of its own (Music window).");
         await startMix(from, scene.mix, at);
         break;
       }
@@ -3948,6 +3948,21 @@ async function handle(from, msg) {
         await openScene(s.scene);
         send(loadSceneMessage(from, s.scene));
         await sendSceneState(from, stateNow(s.scene));
+        break;
+      }
+      case "scene-reload": {
+        // The scene anew for all players in it; the GM's own screen asks for it itself. Nothing in it changes.
+        requireDm(from);
+        const fileName = sceneFileName(msg.name);
+        if (!isLive(fileName)) break; // nobody is there
+        await flushScene(fileName);
+        const sc = await openScene(fileName);
+        for (const id of [...sessions.keys()].filter((key) => isHere(key) && !sessions.get(key).extra && actingSession(key).scene === fileName)) {
+          send({ ...loadSceneMessage(id, fileName), reload: true });
+          send({ to: id, type: "looks", list: [...sessions].filter(([key]) => key !== id).map(([key, s]) => lookOf(key, s)) });
+          await sendSceneState(id, sc);
+          send(mixMessage(id));
+        }
         break;
       }
       case "scene-load": {

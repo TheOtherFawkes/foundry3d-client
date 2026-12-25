@@ -141,7 +141,6 @@ var area_walls: CheckBox
 var brush_row: HBoxContainer   # Tool settings: Brush size, for the tools that paint with a brush
 var library                    # Library, Scene mode: textures and objects with their tags (asset_browser.gd)
 var library_parts := {}        # true (Scene) / false (Play) -> its part
-var music_parts := {}          # the same for the Music window
 var world_light: VBoxContainer # World: where dm_fx.gd puts the scene's lighting
 var effect_list: OptionButton  # which effect the Effect tool places
 var effect_rot := 0.0          # facing for new effects (R turns it)
@@ -209,6 +208,8 @@ var save_prompt: ConfirmationDialog  # Save / Don't save / Cancel before changes
 var prompt_action := Callable() # what the prompt guards (New, Open, closing the window, Leave game)
 var base_title := ""            # the window's own title, put back when the GM layer stops
 var chip_label: MenuButton      # top bar: "Players are on: crypt" (amber when that is another scene); its menu sends some of them elsewhere
+var reload_button: Button       # top bar
+var reload_keep := {}           # while our scene loads anew: what the GM goes on with after it
 var chip_show: Button           # top bar: shows the edited scene to the players in one click
 var chip_go: Button             # top bar: opens the scene the players are on
 var where_list: Array = []      # the players' characters: {userId, name, player, scene, away, extra} (rules bot, "where")
@@ -536,10 +537,7 @@ func _ready() -> void:
 	add_child(mixer)
 	var music := _small_panel_box("dm.music", "Music")
 	var top := _part(music)
-	var of_scene := _part(music)
-	var both := _part(music)
-	music_parts = {true: of_scene, false: _part(music)}
-	mixer.build(self, top, of_scene, both, music_parts[false])
+	mixer.build(self, top, _part(music))
 	mixer.upload_line(fx_panel.sound_upload)
 	mixer.upload_line(template_upload)
 	mix_player.failed.connect(mixer.on_played.bind(false))
@@ -764,12 +762,21 @@ func on_message(msg: Dictionary) -> void:
 			var loaded := str(msg.get("name", ""))
 			if not await view.load_data(data):
 				return
-			trig_ran = {}  # the rules bot says what has gone off here
+			if loaded != loaded_scene:  # (the same one anew: it has said so already)
+				trig_ran = {}  # the rules bot says what has gone off here
 			_set_logic(msg.get("logic", {}))
 			loaded_scene = loaded
 			_mark_saved()  # the opened scene is the saved state
 			_undo_forget()
 			builder.clear_selection()
+			var keep := reload_keep
+			reload_keep = {}
+			if str(keep.get("name", "")) == loaded:
+				view.edit_level = keep["level"]
+				focus = keep["focus"]
+				if _same_state(keep["state"], undo_last):
+					undo_stack = keep["undo"]
+					redo_stack = keep["redo"]
 			builder.sync_sky()
 			fx_panel.sync()
 			mixer.sync_scene()
@@ -2795,6 +2802,8 @@ func _build_top_bar() -> void:
 	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_label.clip_text = true
 	title_label.tooltip_text = "The scene you are editing (Untitled until it has a name). * = the last change is still being saved."
+	reload_button = _button(row, "Reload scene", _reload_scene)
+	reload_button.tooltip_text = "Loads this scene anew for you and every player in it, as if all had left and come back. Nothing else changes: places, fights, doors and triggers stay as they are."
 	chip_label = MenuButton.new()
 	chip_label.flat = true
 	chip_label.focus_mode = Control.FOCUS_NONE
@@ -3148,6 +3157,18 @@ func _send_show(n: String) -> void:
 # Opens the scene the players are on (Save / Don't save / Cancel first).
 func _go_to_shown() -> void:
 	_open_scene_of(shown_scene)
+
+
+# The scene we view, anew, for us and for everybody in it; the rules bot tells the players.
+func _reload_scene() -> void:
+	if loaded_scene == "":
+		_status("This scene has no name yet: File > Save as... first.")
+		return
+	ask_save(func():
+		_status("Loading '" + loaded_scene + "' anew ...")
+		send.call({"type": "scene-reload", "name": loaded_scene})
+		reload_keep = {"name": loaded_scene, "undo": undo_stack.duplicate(), "redo": redo_stack.duplicate(), "state": _snapshot(), "level": view.edit_level, "focus": focus}
+		open_scene.call(loaded_scene))
 
 
 func _open_scene_of(n: String) -> void:
@@ -3573,14 +3594,10 @@ func _tool_panels() -> void:
 	for on in [true, false]:
 		if library_parts.has(on):
 			(library_parts[on] as Control).visible = on == edit_mode
-		if music_parts.has(on):
-			(music_parts[on] as Control).visible = on == edit_mode
 	builder.sync_weather()
 
 
 func _set_edit_mode(on: bool) -> void:
-	if on != edit_mode:
-		mixer.stop_listening()
 	edit_mode = on
 	view.hide_hanging = not on
 	view._show_hanging()
