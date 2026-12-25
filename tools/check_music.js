@@ -373,6 +373,16 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check((await mike.see("m.view.weather['v']")) === sceneRain, "... while the scene's own keeps its");
   await gm.ask({ do: "m.dm.builder.weather_back.pressed.emit()" });
   await until(() => mike.see("m.view.weather_over == null"), "(the scene's own weather)", 3);
+  // Above 100 %, typed; and it stays when the scene is loaded anew.
+  await click(M + "_rain_pct.get_line_edit()", { double: true });
+  await gm.ask({ do: M + "_rain_pct.get_line_edit().select_all()" });
+  await gm.ask({ type: "150" });
+  await gm.ask({ key: "Enter" });
+  await until(async () => near(await mike.see("m.view.weather['v']"), 1.5 ** 1.5, 0.001), "150 % can be typed for the rain, and the player hears it", 2);
+  await until(() => [...files].some(([f, b]) => f.endsWith("hall.json") && near(JSON.parse(b).weather?.v, 1.5 ** 1.5, 0.001)), "... it is saved like that", 15);
+  await wait(1500);
+  check((await gm.see(`[${M}_rain_slider.value, ${M}_rain_pct.value]`)).join() === "150,150" && near(await gm.see("m.dm.view.weather['v']"), 1.5 ** 1.5, 0.001), "... and the window shows it and leaves it alone");
+  await gm.shot("music-rain-150");
   await gm.ask({ do: M + "_rain_slider.value = 100" });
   const shots1 = "m.sounds.get_children().any(func(c): return c is AudioStreamPlayer and c.playing and not c.is_queued_for_deletion())";
   await mike.message({ type: "trigger-sound", to: "all", from: "bot", sound: "alarm", scene: "hall" });

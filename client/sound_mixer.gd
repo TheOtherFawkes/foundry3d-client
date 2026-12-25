@@ -76,7 +76,7 @@ var _scene_rows: VBoxContainer
 var _rain_row: HBoxContainer    # the rain and wind of the scene's weather, among the ambience
 var _rain_name: Label
 var _rain_slider: HSlider
-var _rain_pct: Label
+var _rain_pct: SpinBox          # the same as a number, which may be above 100
 var _rows := {}                 # "list:<id>", "scene:<n>" or "combat ..:<n>" -> {slider, pct, loop, name}
 var _shape := {}                # "list" / "scene" / .. -> which rows are there, as text
 var _out := {}                  # volumes on their way to the players: "<what> <id>" -> [what, id, loudness]
@@ -273,14 +273,23 @@ func _build_lists(box: VBoxContainer) -> void:
 	_rain_row = HBoxContainer.new()
 	box.add_child(_rain_row)
 	_rain_name = _label(_rain_row, "")
-	_rain_name.custom_minimum_size = Vector2(156, 0)
+	_rain_name.custom_minimum_size = Vector2(110, 0)
 	_rain_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_rain_slider = _slider(_rain_row, "How loud the rain and the wind of this scene's weather are, for everyone in it. They belong to no playlist: the weather itself is set in World.")
 	_rain_slider.size_flags_horizontal = Control.SIZE_FILL
-	_rain_pct = _pct(_rain_row)
-	_rain_slider.value_changed.connect(func(v: float):
-		_rain_pct.text = "%d %%" % int(v)
-		dm.builder.set_weather_loud(_loudness(v)))
+	_rain_pct = SpinBox.new()
+	_rain_pct.max_value = 100
+	_rain_pct.allow_greater = true  # any number can be typed
+	_rain_pct.custom_arrow_step = 5
+	_rain_pct.suffix = "%"
+	_rain_pct.tooltip_text = _rain_slider.tooltip_text + "\nA number above 100 makes them louder than they are by themselves."
+	_rain_pct.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	_rain_row.add_child(_rain_pct)
+	for r in [_rain_slider, _rain_pct]:
+		r.value_changed.connect(func(v: float):
+			if not _syncing:
+				dm.builder.set_weather_loud(_loudness(v))
+				_show_rain())
 
 
 func _build_tracks(box: VBoxContainer) -> void:
@@ -557,9 +566,13 @@ func _show_rain() -> void:
 		return
 	_rain_name.text = _weather_name() + " (weather)"
 	var v := roundf(percent_of(dm.view.fx.weather.now()["v"]))
-	_rain_slider.max_value = maxf(100.0, v)  # scenes from before can have it louder
-	_rain_slider.set_value_no_signal(v)
-	_rain_pct.text = "%d %%" % int(v)
+	_syncing = true
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):  # (it doesn't change under the mouse)
+		_rain_slider.max_value = maxf(100.0, v)
+	_rain_slider.value = v
+	if not _rain_pct.get_line_edit().has_focus():
+		_rain_pct.value = v
+	_syncing = false
 
 
 # ---- The volume of each track, in the last column of their list. It is drawn, as a real slider for
