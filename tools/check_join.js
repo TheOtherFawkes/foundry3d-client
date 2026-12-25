@@ -36,7 +36,7 @@ for (const id of systems) {
     foundry: async () => [{ userId: "here", active: true, actors: [] }, { userId: "new", active: true, actors: [] }, { userId: "gone", active: false, actors: [] }],
     ownCharacter: async (id) => ({ actorId: id === "new" ? "" : "a" + id, blank: "" }),
     joinPlayer: async (id, type) => { sessions.set(id, { actorId: "a" + id, away: false }); sent.push({ to: id, type }); },
-    bringIn: async () => {}, refreshParties: async () => {}, playCharacter: async () => {}, sendEyes: async () => {},
+    learnSystem: async () => {}, bringIn: async () => {}, refreshParties: async () => {}, playCharacter: async () => {}, sendEyes: async () => {},
     partyOf: () => [], isHere: (id) => !!sessions.get(id) && !sessions.get(id).away,
     mixMessage: (to) => ({ to, type: "mix" }), levelsMessage: (to) => ({ to, type: "levels" }), clock: { ready: true, message: (to) => ({ to, type: "clock" }) }, sendRollLog: (to) => sent.push({ to, type: "roll-log" }), console,
   };
