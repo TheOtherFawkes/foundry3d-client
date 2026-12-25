@@ -22,7 +22,8 @@ const TOOLS := {
 			["stairs", "Stairs", "Drag from bottom to top for straight stairs or a ramp; for spiral stairs drag from the centre outwards."],
 			["roof", "Roof", "Fill: click inside a room to put its roof on or off. Tile: drag over squares."],
 			["floor", "Floor", "Lay ground (grass, dirt, tiles, paths) with a brush, in a walled area or in a box, or erase it. What is laid replaces what was there."],
-			["terrain", "Terrain", "Shape the ground: raise, lower, level or smooth it, as far out as you like (level 0)."]]],
+			["terrain", "Terrain", "Shape the ground: raise, lower, level or smooth it, as far out as you like (level 0)."],
+			["carve", "Carve", "Dig caves out of solid rock: hold left to dig, right to fill up again. Floors and ceilings can be any shape, and passages can cross over each other."]]],
 		["PAINT", [
 			["paint", "Surfaces", "Paint walls, floors, roofs and objects ({cursor_paint}): what you click gets the texture picked in the Library. Right click copies the texture under the mouse. {no_snap}+click paints the whole wall, {paint_room}+click the whole room."],
 			["smooth", "Smooth edges", "Click or drag where two textures meet, or where walls meet floors, roofs and each other: one fades into the other. Click an object to let the ground climb up on it. The right button makes the edge sharp again."],

@@ -1,0 +1,262 @@
+extends "res://tests/ground_check.gd"
+# Checks caves carved out of rock (carved.gd): digging, walking, sight, light, creatures' ways,
+# saving, undo, patches, openings and generated ones:
+#   godot --headless --path client res://tests/carved_check.tscn     (SHOTS=<folder> under xvfb-run: pictures)
+
+const Pathfind := preload("res://pathfind.gd")
+const Carved := preload("res://carved.gd")
+var v
+
+
+func _ready() -> void:
+	m = load("res://main.tscn").instantiate()
+	add_child(m)
+	await _wait(20)
+	_msg({"type": "joined", "role": "dm", "name": "GM"})
+	_msg({"type": "system", "can": [], "initiative": "party"})
+	await _wait(20)
+	dm = m.dm
+	v = dm.view
+	await v.load_data({"format": 1, "spawn": [0, 0, 0]})
+	await _wait(3)
+	await _field()
+	await _edits()
+	await _with_mouse()
+	print("CARVED CHECK: ", "all good" if bad == 0 else "%d wrong" % bad)
+	get_tree().quit(1 if bad else 0)
+
+
+func _done() -> void:
+	while not v.rock.work():
+		await get_tree().process_frame
+	await _wait(2)
+
+
+# Two chambers, a tunnel between them, and one that climbs over it.
+func _field() -> void:
+	var r = v.rock
+	var t := Time.get_ticks_usec()
+	r.dig(Vector3(0, 0, 0), 4.0, 3.0, 0.5)
+	print("one dig of 4 squares: %.1f ms" % ((Time.get_ticks_usec() - t) / 1000.0))
+	for i in 13:
+		r.dig(Vector3(i, 0, 0), 1.6, 2.2, 0.4)
+	r.dig(Vector3(15, 0, 0), 3.5, 2.5, 0.5)
+	# Round and up, over the tunnel.
+	for i in 40:
+		var a := PI * 0.5 - i / 39.0 * PI
+		r.dig(Vector3(6.5 + cos(a) * 8.0 - 4.0, minf(i / 19.0, 1.0) * 4.5, 8.0 * sin(a) + 1.0), 1.5, 2.2, 0.3)
+	for i in 12:
+		r.dig(Vector3(i * 0.22, 0, 2.0 + i * 0.6), 1.5, 2.2, 0.3)
+	for i in 14:
+		r.dig(Vector3(2.5 - i * 0.0, 4.5, -7.0 + i), 1.5, 2.2, 0.3)
+	t = Time.get_ticks_usec()
+	r.set_looks({"t": "rock", "s": 1.0, "r": 0, "c": "ffffff"}, {"t": "dirt", "s": 1.0, "r": 0, "c": "ffffff"})
+	await _done()
+	print("%d blocks, meshes in %.0f ms" % [r.blocks.size(), (Time.get_ticks_usec() - t) / 1000.0])
+	ok("the floor is a little above 0", r.floor_at(Vector2(0, 0), 0.0) > 0.05 and r.floor_at(Vector2(0, 0), 0.0) < 0.6, str(r.floor_at(Vector2(0, 0), 0.0)))
+	var most := 0.0
+	var low := INF
+	var high := -INF
+	for i in 200:
+		var p := Vector2(randf_range(-2, 2), randf_range(-2, 2))
+		var y: float = r.floor_at(p, 0.5)
+		low = minf(low, y)
+		high = maxf(high, y)
+		var tm: float = -INF
+		for n: MeshInstance3D in r._nodes.values():
+			var hit: Dictionary = v._tri_mesh(n.mesh).intersect_ray(Vector3(p.x, 1.2, p.y) - n.position, Vector3.DOWN)
+			if not hit.is_empty():
+				tm = maxf(tm, hit["position"].y + n.position.y)
+		most = maxf(most, absf(tm - y))
+	ok("feet are on what is drawn", most < 0.08, "off by %.3f at most" % most)
+	ok("the floor is uneven", high - low > 0.03, "%.2f to %.2f" % [low, high])
+	v.lights = [{"x": 0.0, "z": 1.0, "y": 0.0, "h": 1.6, "b": 1.4, "d": 9.0, "c": "ffb060", "neg": 0, "on": ""}, {"x": 9.0, "z": 0.0, "y": 0.0, "h": 1.2, "b": 1.0, "d": 7.0, "c": "ffb060", "neg": 0, "on": ""}]
+	v.lighting = {"on": 1, "amb": "dim"}
+	v.fx.dirty = true
+	await _wait(3)
+	await _picture("above", Vector3(4, 22, 12), Vector3(5, 0, 0))
+	r.see_through(false)
+	await _picture("inside", Vector3(-2.5, 1.0, 1.5), Vector3(9, 0.9, -0.5))
+	await _picture("tunnel", Vector3(5, 1.0, 0), Vector3(12, 0.8, 0))
+	await _picture("outside", Vector3(-12, 2.0, 10), Vector3(2, 1, 0))
+	r.see_through(true)
+	var wrong := 0
+	for n: MeshInstance3D in r._nodes.values():
+		for i in n.mesh.get_surface_count():
+			var a: Array = n.mesh.surface_get_arrays(i)
+			var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX]
+			for k in range(0, idx.size(), 3):
+				var p0: Vector3 = a[0][idx[k]]
+				var face: Vector3 = (a[0][idx[k + 2]] - p0).cross(a[0][idx[k + 1]] - p0).normalized()
+				if [0, 1, 2].any(func(q): return face.dot(a[1][idx[k + q]]) < -0.05):
+					wrong += 1
+					if wrong < 6:
+						print("  ", n.position + p0, " face ", face, " ", a[1][idx[k]], a[1][idx[k + 1]], a[1][idx[k + 2]])
+	ok("all faces look into the cave", wrong == 0, "%d don't" % wrong)
+	# Walking as a player does.
+	var at := _walk(Vector3(0, 0.2, 0), Vector2(15, 0))
+	ok("through the tunnel", at.distance_to(Vector3(15, at.y, 0)) < 0.5, str(at))
+	at = _walk(Vector3(0, 0.2, 0), Vector2(0, 12))
+	ok("walls stop", absf(at.z) < 6.0 and at.z > 2.0, str(at))
+	ok("sight along the tunnel", not v.blocks_line(Vector3(0, 0.2, 0), Vector3(15, 0.2, 0)), "")
+	ok("sight stops at rock", v.blocks_line(Vector3(0, 0.2, 0), Vector3(0, 0.2, 12)), "")
+	ok("sight stops between passages", v.blocks_line(Vector3(2.5, 0.2, 0), Vector3(2.5, 4.7, 0)), "")
+	ok("light", v.light_blocked(Vector3(2.5, 1.2, 0), Vector3(2.5, 5.5, 0), "l") and not v.light_blocked(Vector3(0, 1.2, 0), Vector3(3, 1.2, 0), "l"), "")
+	ok("inside", v.fx.weather.inside(Vector3(0, 0.2, 0)) and not v.fx.weather.inside(Vector3(0, 0.2, 30)), "")
+	await _ways()
+
+
+func _walk(from: Vector3, to: Vector2, wide := 0.25) -> Vector3:
+	var p := from
+	p.y = v.ground_at(Vector2(p.x, p.z), p.y)
+	for i in 600:
+		var d := to - Vector2(p.x, p.z)
+		if d.length() < 0.1:
+			break
+		d = d.limit_length(0.07)
+		p = v.slide_move(p, Vector3(d.x, 0, d.y), wide)
+		p.y = v.ground_at(Vector2(p.x, p.z), p.y)
+	return p
+
+
+func _along(from: Vector3, way: Array) -> Vector3:
+	var p := from
+	for q in way:
+		p = _walk(p, Vector2(q.x, q.z), 0.15)  # (creatures are a little narrower, and don't bump into things)
+		if Vector2(p.x - q.x, p.z - q.z).length() > 0.3:
+			print("  stuck at ", p, " before ", q, " gap ", v.rock.gap(p, 0.25), " there ", v.rock.gap(q, 0.25))
+			return p
+	return p
+
+
+func _ways() -> void:
+	var pf := Pathfind.new(v)
+	var t := Time.get_ticks_usec()
+	var made: bool = await pf.ready(get_tree())
+	print("ways: %.0f ms, %d sheets, %d links" % [(Time.get_ticks_usec() - t) / 1000.0, pf._caves.sheets.size(), pf._caves.links.size()])
+	ok("a map", made, "")
+	for goal in [Vector3(15, 0.2, 0), Vector3(2.5, 4.7, 4.0)]:
+		var way: Dictionary = pf.find(Vector3(-1, 0.2, 0), goal)
+		var end := _along(Vector3(-1, 0.2, 0), way["points"])
+		ok("a creature's way to %s" % goal, way["reached"] and end.distance_to(goal) < 1.0, "reached %s, length %.1f, a body gets to %s" % [way["reached"], way["length"], end])
+	var out: Dictionary = pf.find(Vector3(-1, 0.2, 0), Vector3(-15, 0, 0))
+	ok("no way through rock", not out["reached"], "")
+	v.rock.add_open(Vector3(-4.0, 1.0, 0), 2.2)
+	await _done()
+	await pf.ready(get_tree())
+	out = pf.find(Vector3(-1, 0.2, 0), Vector3(-15, 0, 0))
+	var end := _along(Vector3(-1, 0.2, 0), out["points"])
+	ok("out through an opening", out["reached"] and end.distance_to(Vector3(-15, 0, 0)) < 1.0, "%s %s" % [out["reached"], end])
+	out = pf.find(Vector3(-15, 0, 0), Vector3(15, 0.2, 0))
+	end = _along(Vector3(-15, 0, 0), out["points"])
+	ok("and in again", out["reached"] and end.distance_to(Vector3(15, end.y, 0)) < 1.0, "%s %s" % [out["reached"], end])
+
+
+func _edits() -> void:
+	await v.load_data(JSON.parse_string(JSON.stringify(v.to_data())))
+	var data = JSON.parse_string(JSON.stringify(v.to_data()))
+	print("saved: %.1f KB" % (JSON.stringify(data["rock"]).length() / 1024.0))
+	var t := Time.get_ticks_usec()
+	await v.load_data(data)
+	var back = JSON.parse_string(JSON.stringify(v.to_data()))
+	for k in back:
+		if back[k] != data.get(k):
+			print("  other: ", k, " ", str(back[k]).left(200), " / ", str(data.get(k)).left(200))
+	print("loaded in %.0f ms" % ((Time.get_ticks_usec() - t) / 1000.0))
+	ok("saved and loaded", JSON.parse_string(JSON.stringify(v.to_data())) == data, "")
+	dm.undo_mark("Dig")
+	v.rock.dig(Vector3(0, 0, -6), 2.0, 2.0, 0.2)
+	dm.undo_commit()
+	await _done()
+	var now = JSON.parse_string(JSON.stringify(v.to_data()))
+	var patch: Dictionary = dm._scene_diff(data, now)
+	ok("only what changed is sent", patch.keys() == ["rock"] and patch["rock"]["blocks"].size() <= 8, "%d of %d blocks" % [patch["rock"]["blocks"].size(), v.rock.blocks.size()])
+	ok("dug", v.rock.near(Vector2(0, -6), 0.0) > -INF, "")
+	dm.undo_step(false)
+	await _done()
+	ok("undone", JSON.parse_string(JSON.stringify(v.to_data())) == data, "")
+	dm.undo_step(true)
+	await _done()
+	ok("done again", JSON.parse_string(JSON.stringify(v.to_data())) == now, "")
+	v.rock.fill(Vector3(6.5, 0, 0), 2.5, 2.5, 0.2)
+	await _done()
+	var at := _walk(Vector3(0, 0.2, 0), Vector2(15, 0))
+	ok("filled up again", at.x < 8.0, str(at))
+
+
+# (In a window under Xvfb made-up mouse events don't reach the game's idea of where the mouse is.)
+func _drag(from: Vector2, to: Vector2, button := MOUSE_BUTTON_LEFT) -> void:
+	if DisplayServer.get_name() == "headless":
+		await super(from, to, button)
+		return
+	dm.undo_mark(dm.carver.label(button == MOUSE_BUTTON_RIGHT))
+	dm.carver.press()
+	for i in 14:
+		dm.carver.stroke(_screen(from.lerp(to, i / 13.0)), button == MOUSE_BUTTON_RIGHT, 1 / 60.0)
+	dm.carver.stroke_end()
+	dm.undo_commit()
+
+
+# The Carve tool, with the mouse.
+func _with_mouse() -> void:
+	get_window().size = Vector2i(1920, 1080)
+	await v.load_data({"format": 1, "spawn": [0, 0, 0]})
+	dm.focus = Vector3.ZERO
+	dm.cam_pitch = 1.5
+	dm.zoom = 40.0
+	dm._update_camera()
+	await _wait(3)
+	dm._set_tool("carve")
+	await _wait(3)
+	ok("its settings show", dm.carver.does.is_visible_in_tree(), "")
+	await _drag(Vector2(-6, 0), Vector2(6, 0))
+	await _done()
+	ok("... all of it", range(-6, 7).all(func(x): return v.rock.near(Vector2(x, 0), 0.2) > -INF), "")
+	ok("a drag digs a passage", _walk(Vector3(-5, 0.2, 0), Vector2(5.5, 0)).x > 5.3, str(_walk(Vector3(-5, 0.2, 0), Vector2(5.5, 0))))
+	ok("its looks", str(v.rock.w.get("t")) == "rock" and str(v.rock.f.get("t")) == "dirt", "")
+	var steps: int = dm.undo_stack.size()
+	await _drag(Vector2(0, -2), Vector2(0, 2), MOUSE_BUTTON_RIGHT)
+	await _done()
+	ok("the right button fills it up", _walk(Vector3(-5, 0.2, 0), Vector2(5.5, 0)).x < 0.0, "")
+	ok("one undo step", dm.undo_stack.size() == steps + 1, "%d" % (dm.undo_stack.size() - steps))
+	dm.undo_step(false)
+	await _done()
+	ok("undone", _walk(Vector3(-5, 0.2, 0), Vector2(5.5, 0)).x > 5.3, "")
+	dm.carver.where.select(1)
+	var was: float = v.rock.top(Vector2(-4, 0))
+	var y: float = v.rock.near(Vector2(-4, 0), 0.2)
+	await _drag(Vector2(-4, 0), Vector2(-4, 0.01), MOUSE_BUTTON_RIGHT)
+	await _done()
+	ok("filling where one points raises the floor", v.rock.near(Vector2(-4, 0), y, 3.0) > y + 0.3, "%s to %s, top %s" % [y, v.rock.near(Vector2(-4, 0), y, 3.0), was])
+	dm.carver.does.select(2)
+	await _drag(Vector2(7, 0), Vector2(7, 0))
+	await _done()
+	ok("an opening", v.rock.open.size() == 1, "")
+	if DisplayServer.get_name() != "headless" and OS.get_environment("SHOTS") != "":
+		dm.zoom = 25.0
+		dm.cam_pitch = 1.0
+		dm._update_camera()
+		await _wait(10)
+		get_viewport().get_texture().get_image().save_png(OS.get_environment("SHOTS") + "/tool.png")
+
+
+func _picture(name: String, from: Vector3, to: Vector3) -> void:
+	var dir := OS.get_environment("SHOTS")
+	if dir == "" or DisplayServer.get_name() == "headless":
+		return
+	var cam := Camera3D.new()
+	cam.position = from
+	add_child(cam)
+	cam.look_at(to)
+	cam.fov = 70
+	var was := get_viewport().get_camera_3d()
+	cam.make_current()
+	var hid: Array = m.find_children("*", "CanvasLayer", true, false).filter(func(c): return c.visible)
+	for c in hid:
+		c.visible = false
+	await _wait(12)
+	get_viewport().get_texture().get_image().save_png(dir + "/" + name + ".png")
+	for c in hid:
+		c.visible = true
+	was.make_current()
+	cam.queue_free()

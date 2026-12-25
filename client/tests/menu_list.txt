@@ -308,6 +308,8 @@ Tool settings | Button | 3D model | Play, tool Creature
 Tool settings | Button | Add from the list... | Scene, tool Smooth edges with a mask
 Tool settings | Button | Add line | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | Button | Base texture | Scene, tool Walls, type 2
+Tool settings | Button | Cave floor | Scene, tool Carve
+Tool settings | Button | Cave walls | Scene, tool Carve
 Tool settings | Button | Check script | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | Button | Clouds | Scene, tool Pictures
 Tool settings | Button | Delete | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
@@ -369,7 +371,8 @@ Tool settings | OptionButton | Body | Scene, tool Stairs
 Tool settings | OptionButton | Brush | Scene, tool Floor; Scene, tool Surfaces; Scene, tool Smooth edges; Scene, tool Smooth edges with a mask
 Tool settings | OptionButton | Corners | Scene, tool Walls, type 2
 Tool settings | OptionButton | Cut a hole removes floor and walls where you draw (for pilla | Scene, tool Room
-Tool settings | OptionButton | Does | Scene, tool Floor; Scene, tool Terrain
+Tool settings | OptionButton | Digs | Scene, tool Carve
+Tool settings | OptionButton | Does | Scene, tool Floor; Scene, tool Terrain; Scene, tool Carve
 Tool settings | OptionButton | Door frame | Scene, tool Doors / Windows
 Tool settings | OptionButton | Door shape | Scene, tool Doors / Windows
 Tool settings | OptionButton | Door type | Scene, tool Doors / Windows
@@ -402,7 +405,7 @@ Tool settings | SpinBox | Carries | Scene, tool Sound
 Tool settings | SpinBox | Count | Play, tool Item
 Tool settings | SpinBox | Density per 10 x 10 m | Scene, tool Objects with Scatter
 Tool settings | SpinBox | Dim | Scene, tool Light
-Tool settings | SpinBox | Height (m) | Scene, tool Pictures
+Tool settings | SpinBox | Height (m) | Scene, tool Carve; Scene, tool Pictures
 Tool settings | SpinBox | Height | Scene, tool Stickers
 Tool settings | SpinBox | Lump size | Scene, tool Walls, type 1
 Tool settings | SpinBox | Many | Play, tool Creature
@@ -411,6 +414,7 @@ Tool settings | SpinBox | Opacity | Scene, tool Stickers
 Tool settings | SpinBox | Radius (m) | Scene, tool Terrain
 Tool settings | SpinBox | Radius | Scene, tool Light with Darkness; Scene, tool Light with Smoke or fog
 Tool settings | SpinBox | Repeat | Scene, tool Pictures
+Tool settings | SpinBox | Roughness (m) | Scene, tool Carve
 Tool settings | SpinBox | Roughness | Scene, tool Walls, type 1
 Tool settings | SpinBox | Scale | Scene, tool Surfaces
 Tool settings | SpinBox | Segment size | (often)
@@ -423,9 +427,10 @@ Tool settings | SpinBox | Turned by (degrees) | Scene, a scene added; Scene, a s
 Tool settings | SpinBox | Volume | Scene, tool Sound
 Tool settings | SpinBox | Wall height (m) | Scene, tool Room; Scene, tool Walls; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
 Tool settings | SpinBox | Where the middle of the added scene is, in squares (the othe | Scene, a scene added, put down
-Tool settings | SpinBox | Width (m) | Scene, tool Floor; Scene, tool Surfaces; Scene, tool Smooth edges; Scene, tool Smooth edges with a mask
+Tool settings | SpinBox | Width (m) | Scene, tool Floor; Scene, tool Carve; Scene, tool Surfaces; Scene, tool Smooth edges; Scene, tool Smooth edges with a mask
 Tool settings | SpinBox | Width | Scene, tool Stairs; Scene, tool Stickers
 Tool settings | TextEdit | Script (type here, or add lines below) | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
+Tool strip | Button | Carve | (often)
 Tool strip | Button | Chat and dice | (often)
 Tool strip | Button | Checkpoint | (often)
 Tool strip | Button | Combat | (often)

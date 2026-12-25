@@ -14,6 +14,7 @@ extends Node3D
 #   "props": [[kind, x, z, facing, size, i], ...]  objects from props.gd,
 #   anywhere (not on the grid), i = palette entry or -1 for their own look.
 #   "water": [{"p", "h", "y", "c"}, ...]  sheets of water in hollows of the terrain, see water.gd.
+#   "rock": {"blocks", "w", "f", "open"}  caves dug out of solid rock, see carved.gd.
 #   "stickers": [{t, p, n, r, w, h, ...}]  pictures on any surface, see stickers.gd.
 # Shape rooms, roofs and sky (step 7), also optional:
 #   "rooms": [{"p": [[x,z],...], "cut": 0|1, "roof": 0|1, "f": i, "w": i, "r": i,
@@ -75,6 +76,7 @@ const Ground := preload("res://ground.gd")
 const IndoorRange := preload("res://indoor_range.gd")
 const KitBatch := preload("res://kit_batch.gd")
 const Water := preload("res://water.gd")
+const Carved := preload("res://carved.gd")
 const SoftEdges := preload("res://soft_edges.gd")
 const Stairs := preload("res://stairs.gd")
 const MAX_LINES := 1000000000  # these counts have no limit
@@ -115,6 +117,7 @@ var lighting := {"on": 0, "amb": "dark"}  # scene lighting (scene_fx.gd); off = 
 var lights: Array = []         # [{x, z, y, b, d, c, neg, on}] light and darkness sources
 var sounds: Array = []         # [{x, z, y, s, r, v, on}] sound sources
 var water: Water              # water.gd: the sheets of water
+var rock: Carved              # carved.gd: caves dug out of solid rock
 var stickers: Array = []       # pictures lying on surfaces, later ones on top (stickers.gd)
 var sticker_fx                 # stickers.gd: cuts and draws them
 var fog := {}                  # the scene's fog (scene_fog.gd DEFAULTS); {} = never set
@@ -254,6 +257,9 @@ func _init() -> void:
 	water = Water.new()
 	water.setup(self)
 	add_child(water)
+	rock = Carved.new()
+	rock.setup(self)
+	add_child(rock)
 	sticker_fx = Stickers.new()
 	sticker_fx.view = self
 	add_child(sticker_fx)
@@ -271,6 +277,7 @@ func clear() -> void:
 		_warm = null
 	sticker_fx.clear()
 	water.clear()
+	rock.clear()
 	spawn = null
 	lighting = {"on": 0, "amb": "dark"}
 	lights = []
@@ -526,6 +533,8 @@ func to_data() -> Dictionary:
 	if not travel.is_empty():
 		out["travel"] = travel.duplicate(true)
 		out["travel"]["path"] = pal.call(travel["path"])
+	if not rock.is_empty():
+		out["rock"] = rock.to_data(pal)
 	if base != WORLD_GROUND:
 		out["base"] = pal.call(base)  # (last: the other texture numbers stay as they are)
 	return out
@@ -693,6 +702,7 @@ func _load_shapes(data: Dictionary, spec_at: Callable, sliced := false, ground :
 	if ground:
 		_load_grounds(data, spec_at)
 		water.load_list(data)
+		rock.load_data(data.get("rock"), spec_at)
 	var rp_list = data.get("ramps", [])
 	if rp_list is Array:
 		for v in rp_list.slice(0, MAX_RAMPS):
@@ -890,6 +900,10 @@ func _load_rest(lg: int, data: Dictionary, spec_at: Callable) -> bool:
 	await _load_shapes(data, spec_at, true)
 	if lg != _load_gen:
 		return false
+	while not rock.work():
+		await get_tree().process_frame
+		if lg != _load_gen:
+			return false
 	await rebuild_rooms(true)
 	if lg != _load_gen:
 		return false
@@ -1052,6 +1066,9 @@ func _apply_data(old: Dictionary, data: Dictionary, undo: bool) -> void:
 	_apply_shapes(old, data, was, now)
 	apply_grounds(old, data)
 	water.apply(old, data)
+	if rock.differs(old, data):
+		rock.load_data(data.get("rock"), now)
+		rock_changed(EVERYWHERE)
 	if old.get("sky") != data.get("sky") or old.get("distance") != data.get("distance"):
 		distance = SceneSky.clean(data.get("distance"))
 		set_sky(SceneSky.sky_of(data))
@@ -2182,20 +2199,21 @@ func show_roofs(on: bool) -> void:
 	for n in _room_root.find_children("*", "MeshInstance3D", true, false):
 		if n.has_meta("roof"):
 			n.visible = on
+	rock.see_through(not on)
 	_show_hanging()
 	sticker_fx.levels_changed()
 
 
 # True when there is a floor at p on level y. The ground storey is ground everywhere.
 func has_floor(p: Vector2, y := 0.0) -> bool:
-	return y <= 0.01 or _on_terrain(y) or Rooms.inside(shapes_at(y), p) or ground_index_at(p, y) >= 0
+	return y <= 0.01 or _on_terrain(y) or Rooms.inside(shapes_at(y), p) or ground_index_at(p, y) >= 0 or rock.near(p, y, 1.0) > -INF
 
 
 # True when a body can stand at p (x, ground height, z): a floor under it and
 # no wall through it. Used to check where a rejoining player lands.
 func can_stand(p: Vector3, radius: float) -> bool:
 	var q := Vector2(p.x, p.z)
-	return has_floor(q, p.y) and wall_clearance(q, p.y) >= radius * 0.9
+	return has_floor(q, p.y) and wall_clearance(q, p.y) >= radius * 0.9 and rock.gap(p, radius * 0.9) >= 0.0
 
 
 # Distance from p to the nearest room wall (INF if there are none).
@@ -2873,7 +2891,11 @@ func ground_at(p: Vector2, from_y: float) -> float:
 	var reach := from_y + STEP_UP
 	# The terrain is solid ground: always under the feet however steep the climb,
 	# except inside buildings standing on it (cut away there).
-	if not Rooms.inside(_terrain_shapes(), p):
+	var cave := rock.floor_at(p, from_y)
+	if cave > -INF:
+		best = cave
+		on_floor = {"rock": true, "y": cave}
+	elif not Rooms.inside(_terrain_shapes(), p):
 		best = terrain.height_at(p.x, p.y)
 	for sh in shapes:
 		var y: float = sh["y"]
@@ -2970,6 +2992,9 @@ func _overlap(a: Dictionary, b: Dictionary) -> bool:
 
 # Where something on storey 0 stands at p: a building's floor there, else the terrain.
 func terrain_y(p: Vector2, near = null) -> float:  # near: the only ones of _terrain_shapes() to look at
+	var cave := rock.low(p)
+	if cave > -INF:
+		return cave
 	if near == null:
 		_terrain_shapes()
 		near = _on_cells.get(Vector2i(floori(p.x / ON_CELL), floori(p.y / ON_CELL)), [])
@@ -3110,6 +3135,12 @@ func _build_foundation(s: Dictionary, sliced := false) -> void:
 func _drop_node(n: Node) -> void:
 	n.get_parent().remove_child(n)
 	n.queue_free()
+
+
+# A carved cave was changed there: what stands on its floors comes along.
+func rock_changed(area: Rect2) -> void:
+	_settle_props(area)
+	fx.weather.ground_changed(area)
 
 
 # Objects without their own height sit on the ground again (rooms or terrain changed).
@@ -4521,7 +4552,7 @@ func surface_hit(from: Vector3, dir: Vector3) -> Dictionary:
 	# The engine's culling finds the few meshes along the ray.
 	for id in RenderingServer.instances_cull_ray(from, from + dir * maxf(4000.0, from.length() * 8.0), get_world_3d().scenario):
 		var mi := instance_from_id(id) as MeshInstance3D
-		if mi == null or not is_ancestor_of(mi) or mi.mesh == null or not mi.is_visible_in_tree() or mi.has_meta("dm_mark") or mi.has_meta("no_pick"):
+		if mi == null or not is_ancestor_of(mi) or mi.mesh == null or not mi.is_visible_in_tree() or mi.has_meta("dm_mark") or mi.has_meta("no_pick") or mi.has_meta("rock"):
 			continue
 		var xf := Models.Pic.place(mi, get_viewport().get_camera_3d())
 		if (xf * mi.get_aabb()).intersects_ray(from, dir) == null:
@@ -4538,7 +4569,8 @@ func surface_hit(from: Vector3, dir: Vector3) -> Dictionary:
 		if d < best_d:
 			best_d = d
 			best = {"position": pos, "normal": (xf.basis.inverse().transposed() * (r["normal"] as Vector3)).normalized(), "node": mi}
-	return best
+	var cave := rock.ray(from, dir, best_d)
+	return best if cave.is_empty() or from.distance_to(cave["position"]) > best_d else cave
 
 
 # A mesh's triangles for ray tests, built once per mesh and kept.
@@ -4836,6 +4868,8 @@ func light_blocked(a: Vector3, b: Vector3, kind: String) -> bool:
 				and Geometry2D.segment_intersects_segment(a2, b2, segments[i][0], segments[i][1]) != null:
 			return true
 	if kind == "l" and not _stones.is_empty() and _stone_between(a, b):
+		return true
+	if rock.between(a, b):
 		return true
 	if not walls.is_empty() and hy < WALL_HEIGHT and blocks_line(Vector3(a.x, 0.0, a.z), Vector3(b.x, 0.0, b.z), false):
 		return true
@@ -5165,7 +5199,7 @@ func _remove(dict: Dictionary, key) -> bool:
 # thin wall. A body already touching a wall (say, a scene loaded on top of it)
 # may still move, as long as it doesn't go deeper.
 func slide_move(pos: Vector3, motion: Vector3, radius: float) -> Vector3:
-	if walls.is_empty() and props.is_empty() and _seg_boxes.is_empty() and ramps.is_empty():
+	if walls.is_empty() and props.is_empty() and _seg_boxes.is_empty() and ramps.is_empty() and rock.is_empty():
 		return pos + motion
 	var steps := maxi(1, ceili(motion.length() / 0.1))
 	var step := motion / steps
@@ -5194,7 +5228,7 @@ func _can_stand(from: Vector3, to: Vector3, radius: float) -> bool:
 
 # Distance from the body's edge to the nearest wall; negative means overlapping.
 func _wall_gap(p: Vector3, radius: float) -> float:
-	var best := INF
+	var best := rock.gap(p, radius)
 	var half_long := (1.0 + WALL_THICK) / 2.0
 	var half_thin := WALL_THICK / 2.0
 	for w in walls.values():
@@ -5224,7 +5258,10 @@ func _wall_gap(p: Vector3, radius: float) -> float:
 			continue
 		var sdx := maxf(ox, 0.0)
 		var sdz := maxf(oz, 0.0)
-		best = minf(best, sqrt(sdx * sdx + sdz * sdz) + minf(maxf(ox, oz), 0.0) - radius)
+		var gap := sqrt(sdx * sdx + sdz * sdz) + minf(maxf(ox, oz), 0.0) - radius
+		if gap < minf(best, 0.0) and _up_over(p, float(_seg_y[si]) + float(_seg_height[si])):
+			continue
+		best = minf(best, gap)
 	# Solid objects (tables, barrels, trees) are boxes turned with the object.
 	for o in _props_near(p):
 		var solid: Array = solid_of(o)
@@ -5243,6 +5280,17 @@ func _wall_gap(p: Vector3, radius: float) -> float:
 		var dz := maxf(oz, 0.0)
 		best = minf(best, sqrt(dx * dx + dz * dz) + minf(maxf(ox, oz), 0.0) - radius)
 	return best
+
+
+# True when a body at p is on the last steps up to the storey that begins where a wall of the one below
+# ends (top): then that wall is only the edge of the floor it steps onto.
+func _up_over(p: Vector3, top: float) -> bool:
+	if ramps.is_empty() or top - p.y > STEP_UP:
+		return false
+	var at := Vector2(p.x, p.z)
+	if ramps.any(func(r): return absf(maxf(r["y0"], r["y1"]) - top) < 0.1 and _ramp_t(r, at) >= 0.0):
+		return true
+	return shapes.any(func(sh): return absf(float(sh["y"]) - top) < 0.1 and _shape_box(sh).has_point(at) and Rooms.inside([sh], at))
 
 
 var _near_frame := -1
@@ -5301,6 +5349,8 @@ func blocks_line(a: Vector3, b: Vector3, stones := true) -> bool:
 			if fy > minf(ya, yb) and fy < maxf(ya, yb) and Rooms.inside([sh], a2.lerp(b2, (fy - ya) / (yb - ya))):
 				return true
 	if stones and not _stones.is_empty() and _stone_between(Vector3(a.x, ya, a.z), Vector3(b.x, yb, b.z)):
+		return true
+	if rock.between(Vector3(a.x, ya, a.z), Vector3(b.x, yb, b.z)):
 		return true
 	var half_long := (1.0 + WALL_THICK) / 2.0
 	var half_thin := WALL_THICK / 2.0
