@@ -7008,6 +7008,9 @@ func _on_tex_icon(id: String) -> void:
 	library.icon_ready(id)
 	stickers_ui.icon_ready(id)
 	pictures_ui.icon_ready(id)
+	if tool == "pictures" and prop_preview_kind == _prop_kind() and prop_preview_kind.ends_with("|" + id):
+		prop_preview_kind = ""  # what is at the mouse was made without it
+		_update_preview(get_viewport().get_mouse_position())
 	for m in masks:
 		m.icon_loaded(id)
 	if generator != null:
@@ -7576,8 +7579,9 @@ func _scatter_spot(kind: String, q: Vector2, size: float, rot: float) -> Diction
 # What add_prop() doesn't set of a new object's place (_placement(), _scatter_spot()).
 func _dress_prop(id: int, pl: Dictionary) -> void:
 	var kind: String = view.props[id]["kind"]
-	if pl.get("m", _mount(kind)) != Props.mount(kind):
-		view.props[id]["m"] = pl.get("m", _mount(kind))  # the overridden mount side is kept (the gizmo re-sticks on it)
+	var side: String = pl.get("m", "base" if tool == "pictures" else _mount(kind))  # (the choice of a side is the Objects tool's)
+	if side != Props.mount(kind):
+		view.props[id]["m"] = side  # the overridden mount side is kept (the gizmo re-sticks on it)
 	view.set_prop_h(id, pl["h"])
 	view.set_prop_tilt(id, pl["rx"], pl["rz"])
 	if pl.has("v"):

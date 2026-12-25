@@ -47,6 +47,7 @@ class Land:
 	var rim: float           # squares around it in which it runs down to flat land
 	var lift := 0.0          # height of the lowest dry land
 	var shore: PackedFloat32Array  # squares to the nearest water's edge, below 0 in the water
+	var bed: PackedFloat32Array    # how deep the water is there, 0 - 1 of what was asked for
 	var wet: Array = []      # lakes and rivers: {"c", "r", "wob"} or {"line", "w"}
 	var clear: Array = []    # clearings: [middle, radius]
 	var trails: Array = []   # PackedVector2Array each
@@ -127,13 +128,10 @@ static func make(o: Dictionary) -> Dictionary:
 	if land.lift > 0.0:
 		var y := land.lift - FREEBOARD
 		var low := {}
-		var g := 0.5
-		for z in range(floori(land.box.position.y / g), ceili(land.box.end.y / g)):
-			for x in range(floori(land.box.position.x / g), ceili(land.box.end.x / g)):
-				var p := Vector2(x + 0.5, z + 0.5) * g
-				if land.to_shore(p) < 1.0 and land.ter.height_at(p.x, p.y) < y:
-					low[Vector2i(x, z)] = true
-		scene["water"] = Water.outline(low, g).filter(func(s): return Rooms.area(s["outer"]) > 6.0).map(func(s): return Water.to_data({"outer": s["outer"], "holes": s["holes"], "y": y, "c": Water.COLOR}))
+		for k in land.shore.size():
+			if land.shore[k] < 1.0 and land.ter.heights[k] < y and land.box.has_point(land.spot(k)):
+				low[k] = true
+		scene["water"] = Water.outline(land.ter, low).map(func(s): return Water.to_data({"outer": s["outer"], "holes": s["holes"], "y": y, "c": Water.COLOR}))
 
 	var spawn := _spawn(land)
 	land.taken[Vector2i((spawn / 2.0).floor())] = [[spawn, 1.5]]
@@ -223,7 +221,12 @@ static func _heights(o: Dictionary, rng: RandomNumberGenerator, land: Land) -> v
 	var S := Models.SQUARE
 	var high: float = o["hills"] / S
 	var ter := Terrain.new()
-	ter.setup(land.box.grow(land.rim + 2.0), 0.5 if land.box.size.x <= 80.0 else 1.0)
+	# A narrow river needs finer samples; on very wide land it becomes wider instead (_find_shores).
+	var all := land.box.grow(land.rim + 2.0)
+	var cell := 0.5 if land.box.size.x <= 80.0 else 1.0
+	while o["rivers"] > 0 and cell > 0.25 and o["river_w"] / S < cell * 2.6 and all.get_area() * 4.0 / (cell * cell) < 300000.0:
+		cell /= 2.0
+	ter.setup(all, cell)
 	land.ter = ter
 	var bank := maxf(high * 1.6, 4.0)     # squares from the shore to the full height of the hills
 	_find_shores(land, bank)
@@ -244,7 +247,7 @@ static func _heights(o: Dictionary, rng: RandomNumberGenerator, land: Land) -> v
 					y = lerpf(level[c], y, smoothstep(-1.0, 6.0, far))
 			y += land.lift
 			if d < 0.0:
-				y = land.lift * (1.0 - smoothstep(0.0, 1.0 + land.lift * 1.5, -d))
+				y = land.lift * (1.0 - land.bed[k])
 			var out := p.distance_to(p.clamp(land.box.position, land.box.end))
 			ter.heights[k] = maxf(y * (1.0 - smoothstep(0.0, land.rim, out)), 0.0)
 
@@ -254,28 +257,41 @@ static func _hill(n: float, flat: float) -> float:
 	return v * v * (3.0 - 2.0 * v)
 
 
-# For every sample how far it is to the nearest water's edge, up to `most`.
+# For every sample how far it is to the nearest water's edge, up to `most`, and how deep the water is.
 static func _find_shores(land: Land, most: float) -> void:
 	var ter: Terrain = land.ter
 	land.shore.resize(ter.w * ter.h)
 	land.shore.fill(most)
+	land.bed.resize(ter.w * ter.h)
+	# The narrowest these samples can show in one piece, with a smooth edge.
+	var least := ter.cell * 1.3
+	var slope := 1.0 + land.lift * 1.5    # squares from the shore to the full depth, where there is room
 	for w in land.wet:
 		var wob := FastNoiseLite.new()
 		wob.seed = w.get("wob", 5)
 		wob.frequency = 0.45 / maxf(w.get("r", w.get("w", 1.0) * 5.0), 1.0)
-		var spots: PackedVector2Array = w.get("line", PackedVector2Array([w.get("c", Vector2.ZERO)]))
+		var spots: PackedVector2Array = w.get("line", PackedVector2Array([w.get("c", Vector2.ZERO)] if w.has("c") else []))
 		var r: float = w.get("r", w.get("w", 1.0))
-		var reach := r * 1.5 + most
-		for q in spots:
-			var a := ((q - Vector2(reach, reach) - ter.origin) / ter.cell).ceil().max(Vector2.ZERO)
-			var b := ((q + Vector2(reach, reach) - ter.origin) / ter.cell).floor().min(Vector2(ter.w - 1, ter.h - 1))
+		var reach := maxf(r * 1.5, least) + most
+		var far := {}    # sample -> how far from the middle
+		for n in maxi(spots.size() - 1, 1):
+			var s := spots[n]
+			var e := spots[mini(n + 1, spots.size() - 1)]
+			var a := ((s.min(e) - Vector2(reach, reach) - ter.origin) / ter.cell).ceil().max(Vector2.ZERO)
+			var b := ((s.max(e) + Vector2(reach, reach) - ter.origin) / ter.cell).floor().min(Vector2(ter.w - 1, ter.h - 1))
 			for j in range(int(a.y), int(b.y) + 1):
 				for i in range(int(a.x), int(b.x) + 1):
 					var p := ter.origin + Vector2(i, j) * ter.cell
-					var d := p.distance_to(q) - r * (1.0 + 0.45 * wob.get_noise_2dv(p))
+					var d := p.distance_to(Geometry2D.get_closest_point_to_segment(p, s, e) if s != e else s)
 					var k := j * ter.w + i
-					if d < land.shore[k]:
-						land.shore[k] = d
+					if d < far.get(k, INF):
+						far[k] = d
+		for k: int in far:
+			var half := maxf(r * (1.0 + 0.45 * wob.get_noise_2dv(land.spot(k))), least)
+			var d: float = far[k] - half
+			land.shore[k] = minf(land.shore[k], d)
+			if d < 0.0:  # (the middle always gets all of the depth)
+				land.bed[k] = maxf(land.bed[k], smoothstep(0.0, minf(slope, minf(half * 0.75, half - ter.cell * 0.5)), -d))
 
 
 # ---------------- Paths ----------------
@@ -395,7 +411,10 @@ static func _bed(land: Land, line: PackedVector2Array, pw: float) -> void:
 	for at in near:
 		var far := smoothstep(half, half + soft, near[at][0])
 		if near[at][0] < half + soft:
-			ter.heights[at] = lerpf(near[at][1], ter.heights[at], far)
+			var old: float = ter.heights[at]
+			ter.heights[at] = lerpf(near[at][1], old, far)
+			if land.shore[at] < 0.0:  # (the average of a narrow river and its banks would dam it)
+				ter.heights[at] = minf(ter.heights[at], maxf(old, low))
 
 
 # Where players start: on the first path a little way in, else in a clearing, else on dry ground.
@@ -461,8 +480,9 @@ static func _cover(scene: Dictionary, o: Dictionary, land: Land, key: String, nu
 				label[z * nx + x] = 1
 	var area := Regions._pieces(GroundMix._rings(label, nx, nz, 1, at, step, hash([o["seed"], key])))
 	area = area.filter(func(s): return Rooms.area(s["outer"]) > 3.0)
-	_lay(scene, o, key, area)
-	Gen._patch(scene, o, key, area, 0.0, 1, num)
+	var laid := Gen._less_bare(o, key, area, num)
+	_lay(scene, o, key, laid)
+	Gen._patch(scene, o, key, laid, 0.0, 1, num, false, area)
 
 
 static func _lay(scene: Dictionary, o: Dictionary, key: String, area: Array) -> void:

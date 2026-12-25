@@ -170,12 +170,12 @@ func ready(tree: SceneTree) -> bool:
 
 # Changes whenever floors, walls, stairs, objects or the ground do.
 func _scene_state() -> int:
-	var parts: Array = [view.get_instance_id(), view._build_gen, view.walls.keys(),
+	var parts: Array = [view.get_instance_id(), view._build_gen, view.shapes_known, view.walls.keys(),
 			view.terrain.origin, view.terrain.w, view.terrain.heights]
 	var list := PackedFloat32Array()
 	for id in view.props:
 		var o: Dictionary = view.props[id]
-		list.append_array([id, o["x"], o["y"], o["z"], o["rot"], o["size"], o.get("v", 1.0), o.get("b", -1)])
+		list.append_array([id, o["x"], o["y"], o["z"], o["rot"], o["size"], o.get("v", 1.0), o.get("b", -1), str(o["kind"]).hash() % 1000003])
 	parts.append(list)
 	return parts.hash()
 

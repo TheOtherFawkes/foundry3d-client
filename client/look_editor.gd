@@ -64,6 +64,7 @@ var own_box: VBoxContainer         # the model's own head: sliders and its colou
 var made_box: VBoxContainer        # the head made in code (face_builder.gd)
 var head_sliders := {}             # HeadShape.NUMBERS key -> HSlider
 var head_colors: VBoxContainer
+var _shown: WeakRef                # the character in the preview
 var _own_colors := []              # the colours that head has as made
 var _own_head := ""                # the head to go back to from the one made in code
 var tabs: TabContainer
@@ -300,10 +301,8 @@ func set_art(path: String) -> void:
 # The character as shown now: where its eye height comes from. Eyes that can't be
 # found ask for a click, once per model.
 func show_eyes(model: Node3D) -> void:
-	var colors := HeadShape.colors_of(model) if model != null else []
-	if colors != _own_colors:   # (not while one of them is being picked)
-		_own_colors = colors
-		_show_head_colors()
+	_shown = weakref(model) if model != null else null
+	_find_colors()
 	var key := Eyes.key_of(model)
 	if model == null or key == "":
 		eye_label.text = ""
@@ -315,6 +314,17 @@ func show_eyes(model: Node3D) -> void:
 	elif missing and not _eye_asked.has(key):
 		_eye_asked[key] = true
 		eye_picker.open(look)
+
+
+# Only once the Face tab shows them: on a big model it takes a moment.
+func _find_colors() -> void:
+	if not head_colors.is_visible_in_tree():
+		return
+	var model = _shown.get_ref() if _shown != null else null
+	var colors := HeadShape.colors_of(model) if model != null else []
+	if colors != _own_colors:   # (not while one of them is being picked)
+		_own_colors = colors
+		_show_head_colors()
 
 
 func set_status(text: String) -> void:
@@ -385,6 +395,12 @@ func _touch_figure() -> void:
 			touched.erase(k)
 	touched["figure"] = true
 	touched["kind"] = true
+
+
+# The head's shape and colours and what was fitted into the hands were made for the figure before.
+func _forget_head() -> void:
+	for k in ["head", "colors", "hold"]:
+		look[k] = {}
 
 
 func _use_preset(model: String) -> void:
@@ -806,6 +822,7 @@ func _build_own_head(box: VBoxContainer) -> void:
 		head_sliders[k] = s
 	head_colors = VBoxContainer.new()
 	box.add_child(head_colors)
+	head_colors.visibility_changed.connect(_find_colors)
 
 
 func _random_own_head() -> void:
@@ -997,6 +1014,8 @@ func _build_import(box: VBoxContainer) -> void:
 	import_redo = _button(row, "Redo", func(): _start_import(_import_path))
 	import_redo.tooltip_text = "Import the same file again with the settings below"
 	import_clear = _button(row, "Use parts", func():
+		if look.has("model"):
+			_forget_head()
 		look.erase("model")
 		_touch_figure()
 		_fill()
@@ -1074,6 +1093,8 @@ func on_import_done(r: Dictionary) -> void:
 		import_info.text = "%s, %.1f MB to share. Wrong size, or facing the wrong way? See Size & shape. Save shares it with everyone." % [r["info"]["file"], r["info"]["bytes"] / 1048576.0]
 		return
 	_leave_object()
+	if str(look.get("model", "")) != str(r["id"]):
+		_forget_head()
 	look["model"] = r["id"]
 	_touch_figure()
 	look.erase("flat")

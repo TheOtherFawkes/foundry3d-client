@@ -55,6 +55,11 @@ func _check() -> void:
 	ui.height.value = 2.0
 	var a: int = await _put(Vector3(0, 0, 2))
 	ok("stands and faces the GM", a >= 0 and _front(a).dot(Vector3.BACK) > 0.99, v.props.get(a))
+	dm.mount_pick.select(2)  # (of the Objects tool)
+	var b: int = await _put(Vector3(-3, 0, 2))
+	dm.mount_pick.select(0)
+	ok("the Objects tool's surface side doesn't count", b >= 0 and not v.props[b].has("m"), v.props.get(b))
+	v.remove_prop(b)
 	ok("as high as set", a >= 0 and absf(float(v.props[a]["size"]) * 1.5 - 2.0) < 0.01)
 	ok("one walks through it", a >= 0 and not v.blocks(a))
 	var w: int = await _put(Vector3(1.5, 1.2, -4))
@@ -76,6 +81,8 @@ func _check() -> void:
 	await _shot("near")
 	await _aim(Vector3(0, 0, 0), 0.8, 0.5, 14.0)
 	await _shot("near_side")
+	var side: Vector3 = v.props[t]["node"].global_position + dm.camera.global_basis.x * 0.35 * Pic.aspect(Pic.parse(v.props[t]["kind"])["t"]) * float(v.props[t]["size"]) + Vector3.UP * 0.5 * float(v.props[t]["size"])
+	ok("one that turns is found where it shows, from the side too", dm.picker.prop_at(dm.camera.unproject_position(side)) == t, dm.picker.prop_at(dm.camera.unproject_position(side)))
 	# Selection
 	var before := JSON.stringify(v.to_data())
 	dm.builder.sel = [{"t": "prop", "i": a}]
