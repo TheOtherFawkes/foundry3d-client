@@ -16,7 +16,7 @@
 // refs: { attacker, target, targets: [] }, each { key, userId, actorId, sceneId, tokenId, enemy, name }.
 // A target can also be several players at once: { key, name, group: () => user ids }; the first answer counts.
 
-module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onEnd, onShow, hiddenNow, onChange }) => {
+module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onEnd, onShow, hiddenNow, onChange = () => {} }) => {
   const flows = new Map(); // id -> flow
   const asking = new Map(); // character key -> id of the flow that is asking it
   let nextId = 1;

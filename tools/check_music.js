@@ -509,7 +509,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await fight(false);
   await wait(500);
   check((await heard()) === "", "... nor after the fight " + (await heard()));
-  await bot.run(`fights.set("hall", { order: [], out: new Set() }); combatMusic()`);
+  await bot.run(`fights.set("hall", { scene: "hall", order: [], out: new Set(), asking: new Set(), waiting: [] }); combatMusic()`);
   await wait(1200);
   check((await heard()) === "", "a new fight starts no music either " + (await heard()));
   await gm.press("Scene and trigger sounds back on");
