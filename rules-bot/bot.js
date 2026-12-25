@@ -1213,6 +1213,11 @@ function cleanLook(look) {
   };
   out.shape = small(look.shape, 20, false);
   out.face = small(look.face, 80, true);
+  // How what each hand holds sits in it (client/character_parts.gd HOLD).
+  for (const hand of ["right", "left"]) {
+    const h = small(look.hold?.[hand], 10, false);
+    if (Object.keys(h).length) (out.hold ??= {})[hand] = h;
+  }
   // An imported, auto-rigged model (client/custom_models.gd): file id = 16 hex digits.
   if (typeof look.model === "string" && /^[0-9a-f]{16}$/.test(look.model)) out.model = look.model;
   if (look.flat) out.flat = 1; // one flat picture (client/flat_figure.gd): pic, else its actor's avatar

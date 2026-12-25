@@ -48,6 +48,9 @@ var slot_box: VBoxContainer         # the part rows (rebuilt when the kind chang
 var extras_box: VBoxContainer       # modular add-ons, one tick box each
 var extra_checks := {}              # part id -> CheckBox
 var _rows_for := "-"                # the base the rows were built for
+var hold_boxes := {}               # hand -> what unfolds under its row: how the item sits in it (Parts.HOLD)
+var hold_sliders := {}             # "right:x" ... -> HSlider
+var hold_buttons := {}             # hand -> the button that unfolds it
 var color_buttons := {}            # slot -> ColorPickerButton
 var size_slider: HSlider
 var width_slider: HSlider
@@ -329,7 +332,7 @@ func over(own: Dictionary) -> Dictionary:
 				if look.has(k):
 					out[k] = look[k]
 	if touched.has("figure"):
-		for k in ["base", "parts", "tint", "extras", "face", "model"]:
+		for k in ["base", "parts", "tint", "extras", "face", "hold", "model"]:
 			out.erase(k)
 			if look.has(k):
 				out[k] = look[k].duplicate(true) if look[k] is Dictionary or look[k] is Array else look[k]
@@ -524,6 +527,9 @@ func _build_rows() -> void:
 		c.queue_free()
 	part_lists.clear()
 	color_buttons.clear()
+	hold_sliders.clear()
+	hold_boxes.clear()
+	hold_buttons.clear()
 	extra_checks.clear()
 	var modular := base_id != ""
 	if modular:
@@ -593,6 +599,44 @@ func _slot_row(slot: String, title: String, ids: Array) -> void:
 	color_buttons[slot] = cb
 	var reset := _button(row, "x", func(): _set_tint(slot, Color.WHITE, true))
 	reset.tooltip_text = "Original colours"
+	if slot in Modular.HAND_SLOTS:
+		_hold_rows(row, slot)
+
+
+# How the item sits in this hand: unfolds under its row.
+func _hold_rows(row: Control, hand: String) -> void:
+	var box := VBoxContainer.new()
+	box.visible = false
+	var b := _button(row, "Fit...", func(): box.visible = not box.visible)
+	b.tooltip_text = "It doesn't sit right in the hand? Move, turn and size it here. Kept with the look, for everyone."
+	slot_box.add_child(box)
+	for k in Parts.HOLD:
+		var key: String = k
+		var h: Array = Parts.HOLD[k]
+		var s := _slider(box, "   " + h[0], h[1], h[2], func(v: float): _set_hold(hand, key, v))
+		s.step = 0.05 if key == "s" else 0.5 if key in ["x", "y", "z"] else 1.0
+		s.tooltip_text = h[4]
+		(s.get_parent().get_child(0) as Label).custom_minimum_size = Vector2(200, 0)
+		hold_sliders[hand + ":" + key] = s
+	var back := _button(box, "Back in the hand as made", func():
+		(look["hold"] as Dictionary).erase(hand)
+		touched["hold:" + hand] = true
+		_fill()
+		changed.emit(look.duplicate(true)))
+	back.tooltip_text = "Forgets the numbers above."
+	box.add_child(HSeparator.new())
+	hold_boxes[hand] = box
+	hold_buttons[hand] = b
+
+
+func _set_hold(hand: String, key: String, v: float) -> void:
+	if _updating:
+		return
+	if not (look["hold"] as Dictionary).has(hand):
+		look["hold"][hand] = {}
+	look["hold"][hand][key] = snappedf(v, 0.01)
+	touched["hold:" + hand] = true
+	changed.emit(look.duplicate(true))
 
 
 func _set_extra(id: String, on: bool) -> void:
@@ -613,7 +657,17 @@ func _set_part(slot: String, id: String) -> void:
 		return
 	look["parts"][slot] = id
 	touched["parts:" + slot] = true
+	_show_holds()
 	changed.emit(look.duplicate(true))
+
+
+# An empty hand has nothing to fit.
+func _show_holds() -> void:
+	for hand in hold_buttons:
+		var has: bool = str(look["parts"].get(hand, "")) != ""
+		hold_buttons[hand].visible = has
+		if not has:
+			hold_boxes[hand].visible = false
 
 
 func _set_tint(slot: String, c: Color, refill := false) -> void:
@@ -954,6 +1008,10 @@ func _fill() -> void:
 	for slot in color_buttons:
 		var t = look["tint"].get(slot, "")
 		(color_buttons[slot] as ColorPickerButton).color = Color.html(t) if str(t) != "" else Color.WHITE
+	for k in hold_sliders:
+		var key := str(k).get_slice(":", 1)
+		(hold_sliders[k] as HSlider).value = float(look["hold"].get(str(k).get_slice(":", 0), {}).get(key, Parts.HOLD[key][3]))
+	_show_holds()
 	var ex: Array = look.get("extras", [])
 	for id in extra_checks:
 		(extra_checks[id] as CheckBox).button_pressed = ex.has(id)
