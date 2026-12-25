@@ -237,7 +237,8 @@ func _outline(tree: SceneTree, m: Dictionary) -> Array:
 			for z in range(-1, 2):
 				var q: Vector2i = at + Vector2i(x, z)
 				if not vals.has(q):
-					out[q] = minf(out.get(q, INF), minf(_free(q, m[at]), -0.02))
+					var v := _free(q, m[at])  # (open there: a ledge, one stays half a step from it)
+					out[q] = minf(out.get(q, INF), minf(v, -0.02) if v < 0.0 else -0.4)
 	return _loops(vals, out).map(func(l): return Areas.simplify(l, 0.03))
 
 

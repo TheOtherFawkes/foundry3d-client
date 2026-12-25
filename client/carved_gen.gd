@@ -11,6 +11,7 @@ const Areas := preload("res://areas.gd")
 const N := Carved.N
 const CELL := Carved.CELL
 const REACH := 2.5              # squares beside an edge in which distances are worked out exactly
+const CRUST := 0.45             # squares of rock at least between a ceiling and the level above
 const HEAD := 1.5               # squares free over the way
 const SLOPE_HEAD := 2.2         # ... over a slope
 
@@ -29,12 +30,12 @@ static func carve(scene: Dictionary, rough: float, seed: int, wall: int, floors:
 	noise.frequency = 0.12
 	var cols := {}    # Vector2i -> [[level, how far inside, floor, ceiling], ...]
 	var tops := {}    # height -> its highest ceiling
+	var slopes: Array = scene["ramps"].map(func(s): return [Vector2(s["a"][0], s["a"][1]), Vector2(s["b"][0], s["b"][1]), float(s["w"]) / 2.0, float(s["y0"]) + 0.15, float(s["y1"]) + 0.15])
 	for y in levels:
 		tops[y] = 0.0
 		for r in levels[y]:
 			tops[y] = maxf(tops[y], float(r["h"]))
-		_columns(levels[y], y, rough, noise, cols)
-	var slopes: Array = scene["ramps"].map(func(s): return [Vector2(s["a"][0], s["a"][1]), Vector2(s["b"][0], s["b"][1]), float(s["w"]) / 2.0, float(s["y0"]) + 0.15, float(s["y1"]) + 0.15])
+		_columns(levels[y], y, slopes, rough, noise, cols)
 	var want := {}
 	for c: Vector2i in cols:
 		for l in cols[c]:
@@ -61,7 +62,7 @@ static func carve(scene: Dictionary, rough: float, seed: int, wall: int, floors:
 
 
 # How far inside the chambers and tunnels of one level every spot is, its floor and its ceiling.
-static func _columns(rooms: Array, y: float, rough: float, noise: FastNoiseLite, cols: Dictionary) -> void:
+static func _columns(rooms: Array, y: float, slopes: Array, rough: float, noise: FastNoiseLite, cols: Dictionary) -> void:
 	var high := {}  # the tall chamber round a slope up
 	for r in rooms:
 		if r["roof"] == 0 or r["h"] > rooms[-1]["h"]:
@@ -94,8 +95,11 @@ static func _columns(rooms: Array, y: float, rough: float, noise: FastNoiseLite,
 					continue
 				var up := h * (0.86 + 0.14 * clampf(noise.get_noise_2d(p.x + 500.0, p.y) * 2.0, -1.0, 1.0))
 				if not tall.is_empty() and Geometry2D.is_point_in_polygon(p, tall):
-					up = maxf(up, float(high["h"]))
+					up = maxf(up, float(high["h"]) - CRUST)
 				var low := 0.12 + clampf(noise.get_noise_2d(p.x, p.y - 300.0) + 0.5, 0.0, 1.0) * rough * 0.5
+				for s in slopes:  # level round their feet and tops, so that one walks on and off
+					var off := p.distance_to(Geometry2D.get_closest_point_to_segment(p, s[0], s[1]))
+					low = lerpf(0.15, low, smoothstep(2.0, 4.0, off))
 				cols.get_or_add(c, []).append([y, d, y + low, y + maxf(up, minf(h, low + HEAD))])
 
 
@@ -113,8 +117,8 @@ static func _block(b: Vector3i, cols: Dictionary, slopes: Array, rough: float, n
 				var to: Vector2 = s[1] - s[0]
 				var t: float = (p - s[0]).dot(to) / to.length_squared()
 				var aside: float = absf((p - s[0]).cross(to.normalized()))
-				if t > -0.1 and t < 1.0 and aside < s[2] + 3.0:
-					ways.append([lerpf(s[3], s[4], maxf(t, 0.0)) - maxf(aside - s[2], 0.0) * 2.5, s[2] + 0.25 - aside, s[3]])
+				if t > -0.1 and t < 1.0 and aside < s[2] + 1.5:
+					ways.append([lerpf(s[3], s[4], maxf(t, 0.0)) - maxf(aside - s[2], 0.0) * 6.0, s[2] + 0.25 - aside, s[3]])
 			if here.is_empty() and ways.is_empty():
 				continue
 			for y in N:
