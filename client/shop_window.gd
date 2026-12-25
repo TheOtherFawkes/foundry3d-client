@@ -100,7 +100,7 @@ func _fill(list: VBoxContainer, things: Array, coins: String, sell: bool, have: 
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.mouse_filter = Control.MOUSE_FILTER_PASS
 		l.tooltip_text = "\n".join(PackedStringArray([str(i.get("name", "")), str(i.get("type", "")), str(i.get("text", "")).left(600)].filter(func(t): return t != "")))
-		_label(row, "%s %s" % [_number(price), coins])
+		_label(row, "%s %s" % [_number(price), coins]).text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 		var many: SpinBox = null
 		if bool(i.get("stack", false)) and (n > 1 or endless):
 			many = SpinBox.new()

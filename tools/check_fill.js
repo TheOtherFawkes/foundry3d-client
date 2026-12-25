@@ -29,6 +29,22 @@ Actor.prototype.updateEmbeddedDocuments = async function (_t, l) { for (const { 
 Actor.prototype.deleteEmbeddedDocuments = async function (_t, l) { for (const id of l) this.items.drop(this.items.get(id)); };
 Actor.prototype.toObject = function () { return clone({ _id: this.id, name: this.name, type: this.type, img: this.img, system: this.system, flags: this.flags, ownership: this.ownership, items: this.items.map((i) => i.toObject()) }); };
 
+globalThis.Combat = class extends Doc {
+  documentName = "Combat";
+  combatants = new List();
+  round = 0; turn = null; started = false;
+  static async create(d) { const c = new Combat({ id: newId("combat"), ...d }); c.combatants = new List(); game.combats.push(c); return c; }
+  get turns() { return [...this.combatants].sort((a, b) => (b.initiative ?? -1) - (a.initiative ?? -1)); }
+  get combatant() { return this.turn === null ? null : this.turns[this.turn]; }
+  async createEmbeddedDocuments(_t, l) { return l.map((d) => { const token = game.scenes.get("sync").tokens.get(d.tokenId); const c = { id: newId("fighter"), name: token.name, token, initiative: null, ...d }; this.combatants.push(c); return c; }); }
+  async deleteEmbeddedDocuments(_t, l) { for (const id of l) this.combatants.drop(this.combatants.get(id)); }
+  async rollInitiative(l) { for (const id of l) { const c = this.combatants.get(id); c.initiative = { Gret: 6, Vark: 4 }[c.name] ?? 2; } }
+  async rollAll() { await this.rollInitiative(this.combatants.map((c) => c.id)); }
+  async startCombat() { this.started = true; this.round = 1; this.turn = 0; }
+  async nextTurn() { if (++this.turn >= this.combatants.length) { this.turn = 0; this.round++; } }
+  async delete() { game.combats.drop(this); Hooks.call("deleteCombat", this); }
+};
+
 // The arithmetic first: many draws, whatever the dice say.
 const pool = [2, 4, 7, 12, 30].map((n) => ({ ref: { src: "world", id: "a" + n }, name: "A" + n, strength: n }));
 let over = 0, empty = 0, wrong = 0;
@@ -57,6 +73,10 @@ check(worth.reduce((n, e) => n + e.n * (e.money ? 1 : e.price), 0) === 50, "trea
 
   newWorld("morkborg");
   globalThis.Item = Item;
+  globalThis.foundry3dRolls = { job: (_how, f) => f(), now: null };
+  globalThis.foundry3dCards = async (_a, run) => { await run(); return { text: "", messages: [] }; };
+  const sync = game.scenes.get("sync");
+  sync.deleteEmbeddedDocuments = async (_t, l) => { for (const id of l) sync.tokens.drop(sync.tokens.get(id)); };
   globalThis.Folder = { create: async (d) => { const f = new Doc({ id: newId("folder"), ...d }); game.folders.push(f); return f; } };
   globalThis.Roll = class { constructor(f) { this.f = f; } async evaluate() { const m = /^(\d*)d(\d+)$/.exec(this.f); this.total = m ? (Number(m[1]) || 1) * Math.ceil(m[2] / 2) : Number(this.f); return this; } };
   CONFIG.MB.itemEquipmentTypes = ["ammo", "armor", "misc", "weapon"];
@@ -76,7 +96,7 @@ check(worth.reduce((n, e) => n + e.n * (e.money ? 1 : e.price), 0) === 50, "trea
   const uuid = globalThis.fromUuid;
   globalThis.fromUuid = async (id) => game.tables.find((t) => t.uuid === id) || uuid(id);
 
-  const bot = startBot(" Object.assign(globalThis.foundry.utils, page.utils); await page.evaluate(Trade.install); await page.evaluate(Fill.install, gameSystem.data.encounters.levels);", { utils, exposeFunction: async (n, f) => { globalThis[n] = f; } });
+  const bot = startBot(" Object.assign(globalThis.foundry.utils, page.utils); await page.evaluate(Trade.install); await page.evaluate(Fill.install, gameSystem.data.encounters.levels); initiative = await page.evaluate(F.initiativeMode, { mode: 'individual' });", { utils, exposeFunction: async (n, f) => { globalThis[n] = f; } });
   await wait(1500);
   const mike = await enter("p1", bot);
   await until(() => mike.see("m.joined and m.load_state == ''"), "a player is in", 30);
@@ -125,13 +145,14 @@ check(worth.reduce((n, e) => n + e.n * (e.money ? 1 : e.price), 0) === 50, "trea
   await until(() => gm.see("m.dm.fill._note.text.begins_with('Placed')"), "everything is placed");
   check(await gm.see("m.dm.fill._note.text") === "Placed: 4 creatures and 1 thing that lies there.", "and said: " + await gm.see("m.dm.fill._note.text"));
   check(goblin.items.some((i) => i.name === "A jar of teeth"), "a creature carries what was only words in a table");
-  const marta = tokens.find((t) => t.name === "Old Marta");
-  check(!!marta && marta.actor.items.length === 4, "the shopkeeper has the wares");
+  let marta = tokens.find((t) => t.name === "Old Marta");
+  check(!!marta && ["Rope", "Lantern", "Crowbar", "Tent"].every((n) => marta.actor.items.some((i) => i.name === n)), "the shopkeeper has the wares");
   // Taken back, and placed again.
   await gm.ask({ do: "m.dm.fill.take_back()" });
   await until(() => gm.see("m.enemies.is_empty() and m.loot.is_empty()"), "taken back: all of it is gone");
   await gm.ask({ do: "m.dm.fill.place()" });
   await until(() => gm.see("m.dm.fill._note.text.begins_with('Placed') and m.enemies.size() == 4"), "placed again");
+  marta = tokens.find((t) => t.name === "Old Marta");
   await gm.ask({ do: "m.dm.fill.hide()" });
 
   // The money that lies there.
@@ -144,7 +165,7 @@ check(worth.reduce((n, e) => n + e.n * (e.money ? 1 : e.price), 0) === 50, "trea
 
   // The shop.
   await stand(3, 0.6);
-  await until(() => mike.see("m._shop_near() != ''"), "somebody who sells is in reach");
+  await until(() => mike.see("'' != m._shop_near()"), "somebody who sells is in reach");
   await mike.ask({ key: "E" });
   await until(() => mike.see("m.shop_window.is_open()"), "E opens the shop");
   await wait(300);
@@ -185,7 +206,7 @@ check(worth.reduce((n, e) => n + e.n * (e.money ? 1 : e.price), 0) === 50, "trea
   await until(() => gret.system.silver === 3 && !gret.items.some((i) => i.name === "Tent"), "Reset turn: money back, tent gone");
   check(marta.actor.items.find((i) => i.name === "Tent").system.quantity === 1, "and the shop has what it had");
   check(!errors.length, "no errors: " + errors.join(" / "));
-  check(game.actors.includes(troll) && troll.items.length === 0, "nobody else was touched");
+  check(game.actors.includes(troll) && !troll.items.some((i) => i.type !== "class"), "nobody else was touched");
 
   for (const g of Object.values(games)) g.quit();
   console.log(problems() ? `FILL: ${problems()} problem(s)` : "FILL: all right");

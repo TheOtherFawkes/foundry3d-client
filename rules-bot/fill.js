@@ -346,7 +346,9 @@ function together(list) {
 function fight({ pool, rolls, budget, count, size }) {
   const list = [];
   let left = budget;
-  const known = pool.filter((e) => e.strength > 0);
+  let known = pool.filter((e) => e.strength > 0);
+  const able = known.filter((e) => e.strength <= budget * 1.05); // (never only a few that are far too strong)
+  if (able.length) known = able;
   if (rolls.length) {
     // A table says how many come. Each further roll only while there is room.
     for (const roll of rolls) {
@@ -368,7 +370,7 @@ function fight({ pool, rolls, budget, count, size }) {
     while (kinds.size < Math.min(some.length, want, 1 + Math.floor(Math.random() * 3))) kinds.add(pick(some));
     for (let i = 0; i < (count ? want : Math.max(want, size * 2)); i++) {
       const fits = [...kinds].filter((e) => e.strength <= left * 1.05);
-      if (!fits.length && !count && list.length) break;
+      if (!fits.length && !count && list.length && (left < budget * 0.25 || !near.some((e) => e.strength <= left * 1.05))) break;
       const e = fits.length ? pick(fits) : near.filter((x) => x.strength <= left * 1.05).sort((a, b) => b.strength - a.strength)[0] || [...known].sort((a, b) => a.strength - b.strength)[0];
       list.push(e);
       left -= e.strength;

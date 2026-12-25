@@ -162,7 +162,7 @@ func _build_page(parent: Control, p: String) -> void:
 	_finds[p] = find
 	var tree := Tree.new()
 	tree.hide_root = true
-	tree.custom_minimum_size = Vector2(210, 230)
+	tree.custom_minimum_size = Vector2(210, 130)
 	tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	tree.focus_mode = Control.FOCUS_NONE
 	tree.tooltip_text = "Where it comes from: folders of the world, compendiums and roll tables in Foundry. Tick any number."
@@ -174,7 +174,7 @@ func _build_page(parent: Control, p: String) -> void:
 	right.size_flags_stretch_ratio = 2.2
 	split.add_child(right)
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(330, 230)
+	scroll.custom_minimum_size = Vector2(330, 130)
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right.add_child(scroll)
 	_rows[p] = VBoxContainer.new()
@@ -188,11 +188,14 @@ func _build_page(parent: Control, p: String) -> void:
 		_changed(p), "Takes everything out of this list.")
 	_sums[p] = _label(right, "")
 	_sums[p].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sums[p].custom_minimum_size = Vector2(330, 0)
 
 
 # ---------------- Opening ----------------
 
 func open() -> void:
+	if shop_id != "":
+		drafts["shop"] = []  # (those were another shop's)
 	shop_id = ""
 	title = "Fill the scene"
 	_begin()
@@ -466,7 +469,8 @@ func _row(box: VBoxContainer, p: String, e: Dictionary) -> void:
 		_sum(p)
 		_show())
 	if p == "shop":
-		var price := _spin(row, 0, str(money["label"]) if money is Dictionary else "", "The price of one. Typed here, it stays, whatever \"Sells at\" says.")
+		var price := _spin(row, 0, "", "The price of one%s. Typed here, it stays, whatever \"Sells at\" says." % (", in " + str(money["label"]) if money is Dictionary else ""))
+		price.prefix = "for"
 		price.set_value_no_signal(_asking(e))
 		price.value_changed.connect(func(v: float): e["ask"] = v)
 	if p == "treasure":
