@@ -202,7 +202,7 @@ const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatur
 const LOAD_HOLD := ["handout-shown", "loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch", "route-get", "place-get", "weather", "travel"]
 # These happen in one scene: left out while this screen shows another one (_other_scene).
 # Sent for the character we are in: they don't count for the next one after a switch.
-const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "trade-ask", "trade-offer", "trade-agree", "shop-look", "shop-deal", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
+const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "my-act", "trade-ask", "trade-offer", "trade-agree", "shop-look", "shop-deal", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
 	"macro-list", "macro-save", "macro-check", "macro-run", "macro-aimed", "button-get", "button-save", "stats-get", "stats-set", "turn-end", "turn-reset", "turn-speed", "import-apply", "import-undo"]
 const BODY_REACH := 1.6            # how near to a body to search it
 const SHOP_REACH := 2.0            # and to somebody who sells
@@ -784,6 +784,9 @@ func _build_ui() -> void:
 	# What the player sees while playing: pieces to move, resize and hide (hud.gd).
 	hud = Hud.new()
 	hud.hotbar.run_action = _run_action
+	acts_menu.index_pressed.connect(func(i: int): _act_mine(str(acts_menu.get_item_metadata(i))))
+	acts_menu.max_size = Vector2i(420, 560)
+	add_child(acts_menu)
 	hud.hotbar.choices = _slot_choices
 	hud.on_test = _run_action
 	hud.on_skin = _dress_ui
@@ -1342,6 +1345,7 @@ func _setup_player(c: Dictionary, pos: Dictionary, hotbar: String, light) -> voi
 	last_sent_yaw = 0.0
 	panels.role = "player"
 	hud.hotbar.start(hotbar)
+	my_act = ""
 	_send({"type": "sheet-get"})
 	_send({"type": "macro-list"})  # for the hotkey slots
 	send_timer = 0.0
@@ -2497,6 +2501,8 @@ func _process(delta: float) -> void:
 		_send({"type": "scene-view", "scene": viewed_sent})
 	_update_npc_looks(delta)
 	_rejoin_tick(delta)
+	if my_act != "" and joined and _playing() and token.position.distance_to(my_act_at) > 0.3 and not riding.rides(riding.my_key()):
+		_act_mine("")  # we walk away from it
 	if waiting_for_bot >= 0.0:
 		waiting_for_bot -= delta
 		if waiting_for_bot < 0.0:
@@ -4086,6 +4092,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_go_into(party.next(a[1]))
 				get_viewport().set_input_as_handled()
 				return
+		if event.is_action_pressed("animate"):
+			_open_acts()
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("torch"):
 			_toggle_torch()
 			get_viewport().set_input_as_handled()
@@ -4136,6 +4146,41 @@ func _unhandled_input(event: InputEvent) -> void:
 			# a miss of its buttons; nor with Shift: that was a miss while adding one.)
 			_clear_targets()
 			get_viewport().set_input_as_handled()
+
+
+# ---------------- Animations of our own character ----------------
+
+var acts_menu := PopupMenu.new()
+var my_act := ""               # what it goes on with (talking, sitting ...) until we walk away or stop it
+var my_act_at := Vector3.ZERO
+
+
+# Q: everything a character can do for show (whole_moves.gd MOVES).
+func _open_acts() -> void:
+	acts_menu.clear()
+	acts_menu.add_item("Stop")
+	acts_menu.set_item_metadata(0, "")
+	acts_menu.set_item_disabled(0, my_act == "")
+	for part in [["Once", false], ["Until you walk, or stop it", true]]:
+		acts_menu.add_separator(part[0])
+		for id in Avatar.Moves.MOVES:
+			if Avatar.Moves.MOVES[id].has("loop") == part[1]:
+				acts_menu.add_item(str(Avatar.Moves.MOVES[id]["label"]))
+				acts_menu.set_item_metadata(-1, id)
+	acts_menu.reset_size()
+	acts_menu.popup(Rect2i(Vector2i((get_viewport().get_visible_rect().size - Vector2(acts_menu.size)) / 2.0), Vector2i.ZERO))
+
+
+# Everybody sees it. One that goes on ends when it is chosen again ("" = stop).
+func _act_mine(id: String) -> void:
+	if not joined or not _playing() or death.active():
+		return
+	var goes_on: bool = Avatar.Moves.MOVES.has(id) and Avatar.Moves.MOVES[id].has("loop")
+	if goes_on and id == my_act:
+		id = ""
+	my_act = id if goes_on else "" if id == "" else my_act
+	my_act_at = token.position
+	_send({"type": "my-act", "act": id})
 
 
 # L or the Torch button: the rules bot changes the light on our token in Foundry.
@@ -5064,6 +5109,9 @@ func _update_gm_ring() -> void:
 # rules bot as sheet actions.
 func _run_action(action: Dictionary) -> void:
 	area.stop()
+	if str(action.get("kind", "")) == "animate":
+		_act_mine(str(action.get("id", "")))
+		return
 	if str(action.get("kind", "")) == "torch":
 		_toggle_torch()
 		return
@@ -5123,6 +5171,9 @@ func _slot_choices() -> Array:
 	var out: Array = sheet.actions + [{"label": "Torch", "action": {"kind": "torch"}}]
 	for m in macro_editor.macros:
 		out.append({"label": str(m["name"]), "action": {"kind": "macro", "id": str(m["id"])}})
+	out.append({"label": "Animations"})
+	for id in Avatar.Moves.MOVES:
+		out.append({"label": str(Avatar.Moves.MOVES[id]["label"]), "action": {"kind": "animate", "id": id}})
 	return out
 
 
@@ -5134,7 +5185,7 @@ func _dress_ui() -> void:
 	var on := making or joined and _playing()
 	var t: Theme = hud.skin.theme() if on else null
 	# (A theme doesn't pass through a CanvasLayer, so each of them gets it.)
-	for c in [hud, hud.hotbar.pop, settings._root, sheet.panel, char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
+	for c in [hud, hud.hotbar.pop, acts_menu, settings._root, sheet.panel, char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
 		c.theme = t
 	sheet.panel.add_theme_stylebox_override("panel", hud.skin.box("window"))
 	for w in [char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
@@ -5197,7 +5248,7 @@ func _look_input(event: InputEvent) -> bool:
 # needs it: no window open, no typing, the panel menu shut.
 func _update_mouse_capture() -> void:
 	var want: bool = joined and _playing() and look_mode and load_state == "" and not look_editor.is_open() and not sheet.is_open() and not _warning_open() \
-			and not roll_log.is_open() and not handouts.is_open() and not macro_editor.is_open() and not sheet_import.is_open() and not hud.editor.is_open() and not hud.hotbar.pop.visible \
+			and not roll_log.is_open() and not handouts.is_open() and not macro_editor.is_open() and not sheet_import.is_open() and not hud.editor.is_open() and not hud.hotbar.pop.visible and not acts_menu.visible \
 			and not char_creator.is_open() and not loot_window.is_open() and not trade_window.is_open() and not shop_window.is_open() and not dm.prompt_open() and not death.wants_mouse() \
 			and get_window().has_focus()
 	if InputActions.is_typing(self):

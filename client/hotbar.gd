@@ -193,7 +193,10 @@ func _choose(i: int) -> void:
 	pop_list = choices.call()
 	pop.clear()
 	for c in pop_list:
-		pop.add_item(str(c["label"]))
+		if c.has("action"):
+			pop.add_item(str(c["label"]))
+		else:
+			pop.add_separator(str(c["label"]))
 	if pop_list.is_empty():
 		return
 	pop.reset_size()

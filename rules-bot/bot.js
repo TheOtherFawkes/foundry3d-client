@@ -5035,6 +5035,16 @@ async function handle(from, msg) {
         act(stateNow(sceneOf(msg)), who, move, 0, !!msg.keep && move !== "");
         break;
       }
+      case "my-act": { // an animation of whoever they play, for show: any time, also off-turn. Those that go on do so until "".
+        const s = actingSession(from);
+        if (!s) throw new Error("Join first.");
+        const move = String(msg.act || "");
+        if (move !== "" && !T.ACTS.includes(move)) throw new Error("There is no such animation.");
+        if (move !== "" && Date.now() - (s.actAt || 0) < 300) break;
+        s.actAt = Date.now();
+        act(stateNow(s.scene), [s.enemy ? { id: s.tokenId } : { userId: s.ownerId || from }], move, 0, T.ACT_LOOPS.includes(move));
+        break;
+      }
       case "macro-run": {
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");

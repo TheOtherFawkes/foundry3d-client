@@ -704,6 +704,13 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 
 - **Owner's words:** "hotkeys should go up to 0. No reason for them to stop at 6." Five on each side of the hit points, in `hud.gd` LAYOUT and Mörk Borg's `hud.json`. On a narrow screen the weapon, messages and roll question move above them (`UPWARDS`), unless the player placed those.
 
+### Players choose animations (owner ask, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** "There should also be an animation selection, so players can manually choose an animation for their character to do." Q opens the list (`main.gd _open_acts`), and every entry can go on a hotkey (action kind `animate`). The list is `whole_moves.gd` MOVES, so new ones come by themselves.
+- Only for show: also off-turn, never an attack. Those that go on (sit, dance ...) end when the character walks away, or the same one is chosen again.
+- Message: client `my-act {act}` ("" = stop), for whoever they play; the rest is the GM's `animate`.
+- Check: `node tools/check_animate.js`.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):
