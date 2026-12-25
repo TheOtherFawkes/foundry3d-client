@@ -8082,6 +8082,8 @@ func _place_stamp(at: Vector2) -> void:
 				nq["s"] = idx.call(nq["s"])
 			if k == "pieces":
 				nq["f"] = (nq["f"] as Array).map(idx)
+			else:
+				nq["g"] = group
 			data[k] = data.get(k, []) + [nq]
 	for o in stamp["props"]:
 		var no: Array = (o as Array).duplicate()
