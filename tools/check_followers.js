@@ -93,7 +93,16 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check(Math.max(...lag) < 6, "it keeps up on the way: " + lag.map((n) => n.toFixed(1)));
   await until(async () => apart(await seenAt(dog), spot.p1) < 2.2, "round the wall, and it stops beside him", 8);
   check(apart(await seenAt(dog), await seenAt(dog, ann)) < 0.7, "... in the same place on Ann's screen");
-  await wait(1500); const still = await seenAt(dog); await wait(1500);
+  // Still again soon, however slow the computer: it doesn't take one more step later.
+  let still = [99, 99];
+  await until(async () => { const was = still; await wait(500); still = await seenAt(dog); return apart(was, still) < 0.02; }, "it stands", 10);
+  // On the GM's screen Mike is a little behind where he really is: often just where the dog will stop. That is no reason to stop farther back.
+  gm.sent.length = 0;
+  await gm.ask({ do: `m.others["p1"]["node"].position = Vector3(6.3, 0, -5); m._answer_route({"req": -1, "list": [{"id": "${foe}", "follow": [5, -5, 0], "lead": "p:p1", "keep": 1.3}, {"id": "${foe}", "follow": [5, -5, 0], "lead": "p:p2", "keep": 1.3}]})` });
+  let ends = [];
+  await until(() => (ends = gm.sent.find((m) => m.type === "route" && m.req === -1)?.list.map((r) => apart(r.points.at(-1), [5, -5])) || []).length === 2, "ways to follow");
+  check(ends[0] < 1.4 && ends[1] > 1.9, "a follower stops beside its leader, wherever the GM's screen has him, but not in somebody else: " + ends.map((n) => n.toFixed(2)));
+  await wait(3000);
   check(apart(still, await seenAt(dog)) < 0.1, "... and stands while he stands");
   await gm.ask({ do: `m.dm._set_selection(["${dog}"])` }); await wait(300);
   check(/following/.test(await gm.see("m.dm.behave.state.text")) && (await gm.see("m.dm.behave.move_pick.text")) === "Follows", "the GM's Selection says so: " + (await gm.see("m.dm.behave.state.text")));

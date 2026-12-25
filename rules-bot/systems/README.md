@@ -405,14 +405,15 @@ and what was walked already counts for all of them:
 A change `move: "+3"`, `"-3"`, `"x2"`, `"0"` or `"no limit"` is for all of them, a plain number for the first; `move_fly` is
 for that one alone.
 
-**cost** (optional) says what something takes of that: `what` is `"attack"`, `"use"` or, for every other button of the
-sheet (an ability test, one of the module's own), `"button"`. `action` is the button: `{ kind, itemId, id, ability }`, also when
+**cost** (optional) says what something takes of that: `what` is `"attack"` or `"use"`. A module that also has
+the rule **buttons** (`buttons: () => true`) is asked about every other button of the sheet (an ability test, one of the module's
+own) as well, with `"button"`; without it they cost nothing. `action` is the button: `{ kind, itemId, id, ability }`, also when
 there is no item. `used` is what they did this turn (`[{ what, itemId, action, cost }]`), `counts` by id `{ n, base, left }` (`base` = without the GM's and items' changes).
 It returns `{ attacks: 1 }`, or throws an Error when it isn't possible. Without it an attack costs one of `attacks`,
-a use one of `actions` and a button nothing; ids that aren't counted don't matter, and `turn` gets `used` too: so a module can note
+a use one of `actions`; ids that aren't counted don't matter, and `turn` gets `used` too: so a module can note
 something there for later in the same turn (Mörk Borg: how many hands there were).
 
-So a module can offer Dash or Stride: a button `{ kind: "basic", id: "dash" }` on its **sheet** or in the `hotkeys` of its
+So a module can offer Dash or Stride: **buttons**, and a button `{ kind: "basic", id: "dash" }` on its **sheet** or in the `hotkeys` of its
 **hud**, which its **act** carries out (a line in the chat); **cost** returns `{ actions: 1 }` for it, and **turn** a change
 `{ move: "+9" }` for every `used` entry with that `action`. The longer way counts at once. Listed in **abilities** as
 `"basic:dash"` with `alone: true`, the GM can press it for a creature. `tools/example_rules.js` does just that, for the tests.

@@ -91,7 +91,7 @@ const part = process.argv[2] || "";
     await game.users.get(user).update({ character: a.id });
     return a;
   };
-  Actor.prototype.createEmbeddedDocuments = async function (_t, l) { return l.map((d) => { const e = this.addEffect(d); e.documentName = "ActiveEffect"; Hooks.call("createActiveEffect", e); return e; }); };
+  Actor.prototype.createEmbeddedDocuments = async function (type, l) { return l.map((d) => { if (type === "Item") { this.addItem(d._id ? { ...d, id: d._id } : d); return this.items.at(-1); } const e = this.addEffect(d); e.documentName = "ActiveEffect"; Hooks.call("createActiveEffect", e); return e; }); };
   Actor.prototype.updateEmbeddedDocuments = async function (_t, l) { for (const { _id, ...c } of l) await this.items.get(_id).update(c); };
   Actor.prototype.deleteEmbeddedDocuments = async function (_t, l) { for (const id of l) this.items.drop(this.items.get(id)); };
   const gret = await person("Gret", "p1", [
@@ -526,6 +526,34 @@ const part = process.argv[2] || "";
   await leftIs(ann, 9, "it counted for that turn only");
   await stop();
 
+  // ---------- What happens to a turn that waits ----------
+  const odd = gret.addItem({ name: "Odd potion", type: "misc", system: { quantity: 1, description: "Something happens: d4." }, flags: { foundry3d: { turn: { on: "use", move: "+3", turns: 2 } } } })?.id || gret.items.find((i) => i.name === "Odd potion").id;
+  const most = sync.get(tok.id).actor.system.hp.max;
+  sync.get(tok.id).actor.system.hp.value = most;
+  await place("p:p1", 0, 0);
+  await bot.run(`placeBeing(stateNow("hall"), "e:${tok.id}", { x: 0.8, z: 0, y: 0 })`);
+  gret.system.hp.value = 5;
+  await start([tok.id]);
+  d20 = 15;
+  await strikeAs(mike, "e:" + tok.id, gret.items.find((i) => i.name === "Sword").id);
+  check(hp(tok.id) < most, "Gret hurts the goblin: " + hp(tok.id));
+  await mike.ask({ do: `m.my_targets = []; m._run_action({"kind": "use", "itemId": "${odd}"})` });
+  await until(() => mike.see("m.roll_prompt.panel.visible"), "a potion asks something");
+  await act("p:p2");
+  await isNow("Vark < Gret", "Vark acts before the answer");
+  const choices = await mike.see("m.roll_prompt.choice_box.get_children().map(func(b): return b.text)");
+  if (!choices.some((c) => /only a number/.test(c))) { await press(mike, /./, "Gret rolls it"); await wait(500); }
+  await press(mike, /only a number/, "it neither hurts nor heals");
+  await until(() => gret.effects.some((e) => /Odd potion/.test(e.name)), "the potion works while Gret waits");
+  await sync.get(tok.id).actor.update({ "system.hp.value": most }); // healed meanwhile
+  await gm.ask({ key: "N" }); await isNow("Gret", "back to Gret");
+  await leftIs(mike, 12, "with 3 m more from it");
+  await mike.ask({ key: "Backspace", shift: true });
+  await leftIs(mike, 9, "Reset turn takes that back");
+  check(!gret.effects.some((e) => /Odd potion/.test(e.name)) && gret.items.some((i) => i.name === "Odd potion"), "the potion is there again and its effect gone: " + gret.effects.map((e) => e.name));
+  check(hp(tok.id) === most, `the goblin has no more than its most: ${hp(tok.id)} of ${most}`);
+  await stop();
+
   // ---------- Speeds, buttons and distances of a module's own ----------
   const morkborg = globalThis.foundry3dRules;
   globalThis.foundry3dRules = require("./example_rules")(morkborg);
@@ -533,6 +561,19 @@ const part = process.argv[2] || "";
   await place("p:p1", -4, 0);
   await start([tok.id]);
   await has("9, 1/1 attacks, 3/3 actions", "the example module's turn");
+  const cost = foundry3dRules.cost, asked = [];
+  foundry3dRules.cost = (o) => { asked.push(o.what); return { actions: 1 }; };
+  await mike.ask({ do: `m._run_action({"kind": "test", "ability": "agility"})` });
+  await wait(700);
+  check(!asked.length, "a module without `buttons` isn't asked about a test, which stays free: " + asked);
+  foundry3dRules.cost = cost;
+  await bot.run('gameSystem.can.push("buttons")');
+  gret.addItem({ name: "Dash boots", type: "misc", system: { quantity: 1, description: "Off you go." } });
+  await mike.ask({ do: `m._run_action({"kind": "use", "itemId": "${gret.items.find((i) => i.name === "Dash boots").id}"})` });
+  await has("18, 1/1 attacks, 2/3 actions", "an item that gives a Dash: 9 m more at once");
+  await wait(500);
+  await mike.ask({ key: "Backspace", shift: true });
+  await has("9, 1/1 attacks, 3/3 actions", "... taken back");
   check(/Walk: 9.0 m left/.test(await mike.see("m.hud.turn_label.text")), "the player reads which speed is in use: " + JSON.stringify(await mike.see("m.hud.turn_label.text")));
   await mike.ask({ key: "Y" });
   await has("18, 1/1 attacks, 3/3 actions", "Y: flying");
@@ -659,6 +700,7 @@ const part = process.argv[2] || "";
   await until(async () => near(await spin(), 9 - used, 0.15), "... and for the GM: " + await spin());
   check(!secret(), "still nothing of it for the player");
   await gm.shot("ground_ring_gm"); await mike.shot("ground_ring_hidden");
+  await gm.ask({ do: "m.dm._set_logic(m.dm._logic_data())" }); // as undo does
   await gm.ask({ do: "m.dm.hard_ui.play_list.get_child(0).button_pressed = true" });
   await until(async () => (await mike.see("m.view.hard.map.size()")) === 12, "shown in the middle of the fight: the player has it", 15);
   if (await left(mike) > 0.3) await until(() => mike.see("m.move_ring.material_override.get_shader_parameter('uneven')"), "... and the ring follows it");

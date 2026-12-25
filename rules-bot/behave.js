@@ -430,7 +430,7 @@ module.exports = (on) => {
       b.keep = place(sc, lead.key, b.id);
       const what = follows(f, where(b), lead, now, walking(b), b.keep);
       if (what === "jump") on.bring(sc, b, lead);
-      if (what === "go") ask({ follow: [r2(lead.x), r2(lead.z), r2(lead.y || 0)], what: "follow", pause: 0, through: main.through });
+      if (what === "go") ask({ follow: [r2(lead.x), r2(lead.z), r2(lead.y || 0)], lead: lead.key, what: "follow", pause: 0, through: main.through });
       return;
     }
     if (b.again) {
@@ -494,7 +494,7 @@ module.exports = (on) => {
     for (const a of asks) {
       const run = a.flee ? { flee: a.threats.map(pt), within: a.flee.within, seen: a.flee.seen } : null;
       if (mainOf(a.b)?.through || a.through) answers.set(a.b.id, straight(a));
-      else list.push({ id: a.b.id, ...(run || (a.follow ? { follow: a.follow, keep: a.b.keep } : a.wander ? { wander: a.wander, radius: a.radius, away: a.away.map(pt), within: a.within } : { to: a.to, crowd: a.crowd ? 1 : 0 })) });
+      else list.push({ id: a.b.id, ...(run || (a.follow ? { follow: a.follow, lead: a.lead, keep: a.b.keep } : a.wander ? { wander: a.wander, radius: a.radius, away: a.away.map(pt), within: a.within } : { to: a.to, crowd: a.crowd ? 1 : 0 })) });
     }
     if (list.length) for (const r of (await on.askRoutes(sc, list)) || []) answers.set(String(r.id), r);
     const now = Date.now();

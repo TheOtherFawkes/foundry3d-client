@@ -3,14 +3,16 @@
 // grid. Laid over the Mörk Borg rules. No real game system: never shipped.
 module.exports = (base) => ({
   ...base,
+  buttons: () => true, // cost is asked about buttons too
   turn({ used }) {
     return {
       speeds: [{ id: "walk", name: "Walk", move: 9 }, { id: "fly", name: "Fly", move: 18 }],
       counts: [{ id: "attacks", name: "Attacks", n: 1 }, { id: "actions", name: "Actions", n: 3 }],
-      changes: used.filter((u) => u.action?.id === "dash").map(() => ({ move: "+9" })), // each Dash of this turn
+      changes: used.filter((u) => u.action?.id === "dash" || u.cost?.dash).map(() => ({ move: "+9" })), // each Dash of this turn
     };
   },
-  cost({ what, action }) {
+  cost({ actor, what, itemId, action }) {
+    if (what === "use" && actor?.items.get(itemId)?.name === "Dash boots") return { actions: 1, dash: 1 }; // the same as an item
     if (what === "button") return action.id === "dash" ? { actions: 1 } : {};
     return what === "attack" ? { attacks: 1, actions: 1 } : { actions: 1 };
   },

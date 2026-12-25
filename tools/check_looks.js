@@ -51,7 +51,7 @@ const world = { F, Files: require(path.join(root, "files.js")), Looks, Bodies, f
   broadcastPositions: async () => {}, console: { log() {}, warn: console.warn } };
 const code = [span("ENEMY_TYPES", "^};$"), span("ASSET_TYPES", "^};$"), "const characterRules = () => ({});", span("MAX_ASSET_BYTES", "$"), span("MAX_MESSAGE", "$"), span("ACTOR_TYPE", "$"), span("LOOK_ID", "$"), span("LOOK_SLOTS", "$"),
   span("MODULAR_SLOTS", "$"), span("isPicture", "$"), span("contentLock", "$"), span("looksLock", "$"), span("defaultSaves", "$"), span("bodyLook", "$"), span("drawn", "$"), span("keepHeight", "$"),
-  ...["contentLocked", "cleanRef", "cleanModel", "isObjectKind", "cleanText", "cleanLook", "lookFor", "placeEnemies", "sendLooks", "saveDefault"].map(cut),
+  ...["contentLocked", "cleanRef", "cleanModel", "isObjectKind", "cleanText", "cleanLook", "lookFor", "placeFor", "placeEnemies", "sendLooks", "saveDefault"].map(cut),
   "return { ENEMY_TYPES, placeEnemies, handle: async (from, msg) => { switch (msg.type) {", ...["enemy-place", "enemy-draw", "enemy-look", "enemy-height", "looks-default", "looks-get", "looks-change", "asset-chunk", "pictures-list"].map(cases), "} } };"].join("\n");
 const bot = new Function(...Object.keys(world), code)(...Object.values(world));
 const ask = async (from, msg) => { sent.length = 0; await bot.handle(from, msg); if (msg.type === "asset-chunk") await new Promise((r) => setTimeout(r, 100)); return sent[0]; }; // (files are saved while the rest goes on)
