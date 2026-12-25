@@ -4,6 +4,7 @@ extends "res://tests/ground_check.gd"
 #   godot --headless --path client res://tests/land_check.tscn      (xvfb-run and SHOTS=<folder>: pictures)
 
 const Gen := preload("res://dungeon_gen.gd")
+const Water := preload("res://water.gd")
 const Models := preload("res://models.gd")
 var shots := OS.get_environment("SHOTS")
 
@@ -35,6 +36,8 @@ func _check() -> void:
 			ok("its %d paths are dry or wade fords (steepest %.2f)" % [land.trails.size(), steep], wet <= 24 and not land.trails.is_empty(), wet)
 			var at := Vector2(s["spawn"][0], s["spawn"][1])
 			ok("spawn on dry land", land.to_shore(at) > 0.5 and absf(land.ter.height_at(at.x, at.y) - s["spawn"][2]) < 0.02, s["spawn"])
+	_rivers()
+	_bare()
 	# Through the window, with undo.
 	for preset in ["Forest", "Lake and hills", "Dead marsh"]:
 		await v.load_data({"format": 1})
@@ -150,7 +153,8 @@ func _water_tool() -> void:
 	v.apply_data(full, less)
 	ok("a change that takes it", v.water.list.is_empty())
 	v.apply_data(less, full)
-	ok("a change that brings it", v.water.list.size() == 1 and v.water.list[0]["node"].mesh != null)
+	ok("a change that brings it", v.water.list.size() == 1 and v.water.list[0]["node"].get_child(0).mesh != null)
+	await _ditch()
 
 
 func _click(p: Vector2, button := MOUSE_BUTTON_LEFT) -> void:
@@ -160,3 +164,74 @@ func _click(p: Vector2, button := MOUSE_BUTTON_LEFT) -> void:
 	await _wait(3)
 	_press(p, button, false)
 	await _wait(6)
+
+
+# Every river has the depth asked for and is one piece from its spring to its end.
+func _rivers() -> void:
+	for t in [[1.0, 0.6, 90.0], [2.0, 0.6, 90.0], [1.0, 0.1, 60.0], [1.5, 10.0, 90.0], [5.0, 0.6, 200.0], [1.0, 0.6, 420.0]]:
+		var o: Dictionary = Gen.PRESETS["Forest"].duplicate(true)
+		o.merge({"seed": 4, "rivers": 1, "lakes": 0, "river_w": t[0], "deep": t[1], "land": t[2], "forest": 0.0, "rocks": 0.0, "clutter": 0.0}, true)
+		var r := Gen.generate(o)
+		var land = r["land"]
+		var y: float = land.lift - 0.08
+		var most := 0.0
+		var line: PackedVector2Array = land.wet.filter(func(w): return w.has("line"))[0]["line"]
+		var parts: Array = r["scene"]["water"]
+		for q in line:
+			most = maxf(most, y - land.ter.drawn_at(q))
+		var area: Array = Water.hollow(land.ter, line[2], y)
+		var dry := Array(line).filter(func(q): return not Water.Regions.inside(area, q)).size()
+		ok("a river %s m wide, %s m deep on %s m of land: %.2f m deep, whole" % [t[0], t[1], t[2], most * Models.SQUARE],
+				absf(most * Models.SQUARE - t[1]) < maxf(t[1] * 0.12, 0.03) and dry == 0 and parts.size() == 1, [dry, parts.size()])
+
+
+# "As the ground" among the textures of a setting lays nothing there, and the others still show.
+func _bare() -> void:
+	for often in [1.0, 5.0]:
+		var o: Dictionary = Gen.PRESETS["Lake and hills"].duplicate(true)
+		o.merge({"seed": 2, "shore": [["mud", 1.0], ["", often]], "shore_mix": ["even", 4.0]}, true)
+		var s: Dictionary = Gen.generate(o)["scene"]
+		var mud: int = s["textures"].map(func(t): return t["t"]).find("mud")
+		var size := func(sc: Dictionary, i: int) -> float: return sc["grounds"].filter(func(g): return g["f"] == i).reduce(func(sum, g): return sum + absf(Water.Rooms.area(PackedVector2Array(g["p"].map(func(q): return Vector2(q[0], q[1]))))), 0.0)
+		o["shore"] = "mud"
+		var full: Dictionary = Gen.generate(o)["scene"]
+		var share: float = size.call(s, mud) / size.call(full, full["textures"].map(func(t): return t["t"]).find("mud"))
+		ok("shores of mud and as the ground (%s): %.2f of them mud, no empty texture" % [often, share],
+				s["textures"].all(func(t): return t["t"] != "") and mud >= 0 and absf(share - 1.0 / (1.0 + often)) < 0.2, s["textures"])
+
+
+# A narrow ditch fills as a whole; shaping the ground elsewhere leaves water alone.
+func _ditch() -> void:
+	var v = dm.view
+	for cell in [0.5, 1.0]:
+		await v.load_data({"format": 1})
+		var ter = load("res://terrain.gd").new()
+		ter.setup(Rect2(-60, -60, 120, 120), cell)
+		v._replace_terrain(ter)
+		await v.rebuild_rooms()
+		for i in ter.heights.size():
+			ter.heights[i] = 0.0
+		ter._changed()
+		var a := Vector2(-7.3, -4.1)
+		var b := Vector2(8.2, 5.4)
+		for i in 60:
+			v.terrain.brush(a.lerp(b, i / 59.0), maxf(0.36, cell * 0.75), -0.5)
+		v.rebuild_terrain()
+		ok("fill the ditch (samples every %s)" % cell, v.water.fill(a, -0.15))
+		var gaps := 0
+		for i in 60:
+			gaps += int(v.water.depth(a.lerp(b, i / 59.0)) <= 0.0)
+		var sheet: Dictionary = v.water.list[0]
+		var tris := 0
+		for t in sheet["tiles"].values():
+			tris += t.mesh.get_faces().size() / 3 if t.mesh != null else 0
+		ok("water all along it, drawn: %d triangles" % tris, v.water.list.size() == 1 and gaps == 0 and tris > 40, gaps)
+		var before: Array = sheet["tiles"].values().map(func(t): return t.mesh)
+		v.terrain.brush(Vector2(45, 45), 4.0, 2.0)
+		v.rebuild_terrain()
+		await _wait(20)
+		ok("shaping far away leaves it as it is", before == sheet["tiles"].values().map(func(t): return t.mesh))
+		v.terrain.brush(a.lerp(b, 0.5), 2.0, 2.0)
+		v.rebuild_terrain()
+		await _wait(20)
+		ok("shaping at it shows", before != sheet["tiles"].values().map(func(t): return t.mesh) and v.water.depth(a.lerp(b, 0.5)) == 0.0)

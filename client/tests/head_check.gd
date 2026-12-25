@@ -51,6 +51,7 @@ func _ready() -> void:
 	for l in looks:
 		if only == "" or str(l).contains(only):
 			await _check(str(l), looks[l])
+	_tints(looks)
 	print("HEAD CHECK: ", "all good" if bad == 0 else "%d wrong" % bad)
 	get_tree().quit(1 if bad else 0)
 
@@ -169,3 +170,45 @@ func _shoot(what: String, look: Dictionary, at: Dictionary, colors: Array) -> vo
 func _wrong(what: String, text: String) -> void:
 	bad += 1
 	print("PROBLEM ", what, ": ", text)
+
+
+# Tints from the Parts tab beside shapes and colours from the Face tab: none stays on others with
+# the same head, and a colour picked on a tinted model shows.
+func _tints(looks: Dictionary) -> void:
+	for l in looks:
+		if only != "" and not str(l).contains(only):
+			continue
+		var plain: Dictionary = looks[l].duplicate(true)
+		plain["head"] = {"nose_size": 0.5}
+		var grey: Dictionary = plain.duplicate(true)
+		grey["tint"] = {"head": "808080", "body": "808080", "skin": "808080"}
+		var made := _albedos(looks[l])
+		_albedos(grey)
+		if str(_albedos(plain)) != str(made):
+			_wrong(l, "a tint stays on others with this head")
+		var root := Parts.build(plain)
+		var has: Array = Head.colors_of(root)
+		root.free()
+		if has.is_empty():
+			continue
+		var before := _albedos(grey)
+		grey["colors"] = {has[0]: "00ff00"}
+		if str(_albedos(grey)) == str(before):
+			_wrong(l, "a colour picked on a tinted model doesn't show")
+		var left := _albedos(grey).filter(func(c): return c.is_equal_approx(Color.WHITE)).size()
+		var was := before.filter(func(c): return c.is_equal_approx(Color.WHITE)).size()
+		if left > was:
+			_wrong(l, "a part lost its tint")
+
+
+# The colours of all surfaces as they are drawn.
+func _albedos(look: Dictionary) -> Array:
+	var root := Parts.build(Parts.clean(look))
+	var out := []
+	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		for s in mi.mesh.get_surface_count():
+			var m = mi.material_override if mi.material_override != null else mi.get_surface_override_material(s) if s < mi.get_surface_override_material_count() and mi.get_surface_override_material(s) != null else mi.mesh.surface_get_material(s)
+			if m is BaseMaterial3D:
+				out.append(m.albedo_color)
+	root.free()
+	return out

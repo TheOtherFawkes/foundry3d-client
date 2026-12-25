@@ -97,6 +97,22 @@ static func info(kind: String) -> Dictionary:
 			"height": 1.0, "foot": []}
 
 
+# Where a mesh is as this camera sees it: one that turns to the viewer is turned by its material
+# only, so whoever asks what the mouse is on has to turn it the same way (Godot's "fixed Y").
+static func place(mi: MeshInstance3D, cam: Camera3D) -> Transform3D:
+	var xf := mi.global_transform
+	if cam == null or mi.mesh == null or mi.mesh.get_surface_count() != 1:
+		return xf
+	var m := mi.mesh.surface_get_material(0) as BaseMaterial3D
+	if m == null or m.billboard_mode != BaseMaterial3D.BILLBOARD_FIXED_Y:
+		return xf
+	var x := Vector3.UP.cross(cam.global_basis.z)
+	if x.length() < 0.0001:
+		return xf
+	x = x.normalized()
+	return Transform3D(Basis(x, Vector3.UP, x.cross(Vector3.UP)) * Basis.from_scale(xf.basis.get_scale()), xf.origin)
+
+
 static func _material(d: Dictionary, t: Texture2D) -> Material:
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = t

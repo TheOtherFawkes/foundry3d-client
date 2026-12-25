@@ -199,11 +199,36 @@ static func _in_patches(o: Dictionary, key: String) -> bool:
 static func _main(o: Dictionary, key: String) -> String:
 	if not o[key] is Array:
 		return o[key]
-	var best: Array = o[key][0]
-	for e in o[key]:
+	var some: Array = o[key].filter(func(e): return e[0] != "" and e[1] > 0.0)  # ("" = nothing is laid, see _less_bare)
+	var best: Array = some[0] if not some.is_empty() else o[key][0]
+	for e in some if not some.is_empty() else o[key]:
 		if e[1] > best[1]:
 			best = e
 	return best[0]
+
+
+# How much each texture of a setting in patches comes up, the main one first and "as the ground" last.
+static func _shares(o: Dictionary, key: String) -> Array:
+	var first := _main(o, key)
+	var list: Array = [[first, 1.0]]
+	for e in o[key]:
+		if e[0] == first:
+			list[0] = e
+		elif e[0] != "":
+			list.append(e)
+	return list + o[key].filter(func(e): return e[0] == "" and first != "")
+
+
+static func _patches(o: Dictionary, key: String, area: Array, num: int, fade := false) -> Array:
+	return GroundMix.areas(Regions.box(area), _shares(o, key).map(func(e): return e[1]), o[key + "_mix"][0], o[key + "_mix"][1], Models.SQUARE, hash([o["seed"], key + "_mix", num]), fade)
+
+
+# The area without the patches in which a setting leaves the ground as it is.
+static func _less_bare(o: Dictionary, key: String, area: Array, num: int) -> Array:
+	if not _in_patches(o, key) or area.is_empty():
+		return area
+	var last: Array = _shares(o, key)[-1]
+	return Regions.less(area, _patches(o, key, area, num)[-1]) if last[0] == "" and last[1] > 0.0 else area
 
 
 static func _index(scene: Dictionary, id: String) -> int:
@@ -215,22 +240,16 @@ static func _index(scene: Dictionary, id: String) -> int:
 
 
 # Lays the other textures of a setting over the area, in patches. fade: around the box as well.
-static func _patch(scene: Dictionary, o: Dictionary, key: String, area: Array, y: float, u: int, num: int, fade := false) -> void:
+# whole: the area the patches are worked out for, if `area` is what _less_bare left of it.
+static func _patch(scene: Dictionary, o: Dictionary, key: String, area: Array, y: float, u: int, num: int, fade := false, whole := []) -> void:
 	if not _in_patches(o, key) or area.is_empty():
 		return
-	var first := _main(o, key)
-	var list: Array = [[first, 1.0]]
-	for e in o[key]:
-		if e[0] == first:
-			list[0] = e
-		else:
-			list.append(e)
-	var box := Regions.box(area)
-	var lies := GroundMix.areas(box, list.map(func(e): return e[1]), o[key + "_mix"][0], o[key + "_mix"][1], Models.SQUARE, hash([o["seed"], key + "_mix", num]), fade)
+	var list := _shares(o, key)
+	var lies := _patches(o, key, area if whole.is_empty() else whole, num, fade)
 	if not scene.has("grounds"):
 		scene["grounds"] = []
 	for i in lies.size():
-		if list[i + 1][1] <= 0.0:
+		if list[i + 1][1] <= 0.0 or list[i + 1][0] == "":
 			continue
 		for s in lies[i] if fade else Regions.common(area, lies[i]):
 			if Rooms.area(s["outer"]) < 0.01:

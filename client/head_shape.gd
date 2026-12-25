@@ -84,7 +84,12 @@ static func apply(model: Node3D, look: Dictionary) -> void:
 		if mi.material_override is StandardMaterial3D:
 			tint = mi.material_override.albedo_color
 		var recolor: bool = not colors.is_empty() and e[1]
-		var full := "%s|%s|%s" % [key, say, tint.to_html() if recolor else ""]
+		var own := []   # tinted surface by surface (imported and modular models): [tint, grown] for each
+		if recolor:
+			for s in mi.get_surface_override_material_count():
+				var m = mi.get_surface_override_material(s)
+				own.append([m.get_meta("tint"), m.grow_amount if m.grow else 0.0] if m is BaseMaterial3D and m.has_meta("tint") else null)
+		var full := "%s|%s|%s" % [key, say, [tint.to_html(), own] if recolor else ""]
 		if not _made.has(full):
 			if _made.size() > 120:
 				_made.clear()  # dragging a slider makes many; those in use stay with their models
@@ -92,10 +97,12 @@ static func apply(model: Node3D, look: Dictionary) -> void:
 				if _moves.size() > 200:
 					_moves.clear()
 				_moves[key] = _read(mi, model, at)
-			_made[full] = _make(_moves[key], at, set, colors if recolor else {}, tint)
+			_made[full] = _make(_moves[key], at, set, colors if recolor else {}, tint if recolor else Color.WHITE, own)
 		if _made[full] == null:
 			continue   # nothing of it is on the head
 		mi.set_meta("as_made", src)
+		for s in own.size():  # (its surfaces are others now, with the tint in them)
+			mi.set_surface_override_material(s, null)
 		mi.mesh = _made[full]
 		if recolor:
 			mi.material_override = null
@@ -559,12 +566,14 @@ static func _by(s: Dictionary, k: String, at: Dictionary) -> Array:
 	return s["by"][k]
 
 
-static func _make(read: Dictionary, at: Dictionary, set: Dictionary, colors: Dictionary, tint: Color):
+static func _make(read: Dictionary, at: Dictionary, set: Dictionary, colors: Dictionary, tint: Color, own := []):
 	if not read["any"]:
 		return null
 	var out := ArrayMesh.new()
 	out.resource_name = (read["mesh"] as Mesh).resource_name
-	for s in read["surfaces"]:
+	for si in read["surfaces"].size():
+		var s: Dictionary = read["surfaces"][si]
+		var mine = own[si] if si < own.size() else null
 		var arr: Array = (s["arr"] as Array).duplicate()
 		var ids: PackedInt32Array = s["ids"]
 		if not ids.is_empty() and not set.is_empty():
@@ -597,11 +606,18 @@ static func _make(read: Dictionary, at: Dictionary, set: Dictionary, colors: Dic
 			var n := out.get_surface_count() - 1
 			out.surface_set_name(n, s["name"])
 			var mat: Material = s["mat"]
-			if mat is BaseMaterial3D and (c != "" or tint != Color.WHITE):
+			if mine != null and not mat is BaseMaterial3D:
+				mat = StandardMaterial3D.new()
+			if mat is BaseMaterial3D and (c != "" or tint != Color.WHITE or mine != null):
 				mat = mat.duplicate()
 				if c != "":
 					_paint(mat, Color.html(c.get_slice(">", 0)), Color.html(c.get_slice(">", 1)))
 				mat.albedo_color *= tint
+				if mine != null:
+					mat.albedo_color *= mine[0]
+					if mine[1] > 0.0:
+						mat.grow = true
+						mat.grow_amount = mine[1]
 			out.surface_set_material(n, mat)
 	return out
 
