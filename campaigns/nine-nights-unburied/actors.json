@@ -146,8 +146,9 @@
 			},
 			"look": {
 				"v": 1,
-				"obj": "asset:bundled/clutter/animals/Rat.obj",
-				"walk": "waddle"
+				"obj": "asset:bundled/clutter/easy-animated-enemy-pack-jan-2019/Rat.obj",
+				"walk": "waddle",
+				"size": 3.2
 			}
 		},
 		{
@@ -215,7 +216,8 @@
 			},
 			"look": {
 				"v": 1,
-				"obj": "asset:bundled/characters/ultimate-animated-animals/Wolf.gltf"
+				"obj": "asset:bundled/characters/ultimate-animated-animals-july-2021/Wolf.gltf",
+				"size": 0.36
 			}
 		},
 		{
@@ -852,7 +854,30 @@
 				"special": "<p>Their mouths move, but nothing is heard within 3 m of them: no spoken spells there.</p>",
 				"description": "<p>Choir of those whose toll was swallowed. They sing with great feeling.</p>"
 			},
-			"model": "skeleton-minion"
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Female_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Female_Peasant_Body",
+					"arms": "modular-character-outfits-fantasy/Female_Peasant_Arms",
+					"legs": "modular-character-outfits-fantasy/Female_Peasant_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Female_Peasant_Feet",
+					"hair": "universal-base-characters/Hair_Long"
+				},
+				"extras": [],
+				"tint": {
+					"skin": "7f8c80",
+					"body": "8a8678",
+					"arms": "8a8678",
+					"legs": "7a7668",
+					"feet": "4a3a30",
+					"hair": "3a3c3a",
+					"beard": "3a3c3a",
+					"brows": "3a3c3a",
+					"headwear": "8a8678"
+				}
+			}
 		},
 		{
 			"key": "cantor",
@@ -870,7 +895,32 @@
 				"special": "<p>While it stands, the Unrung get back d3 HP each round.</p>",
 				"description": "<p>Beats time for a choir nobody can hear.</p>"
 			},
-			"model": "skeleton-mage"
+			"height": 60,
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Male_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Male_Peasant_Body",
+					"arms": "modular-character-outfits-fantasy/Male_Peasant_Arms",
+					"legs": "modular-character-outfits-fantasy/Male_Peasant_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Male_Peasant_Feet",
+					"beard": "universal-base-characters/Hair_Beard",
+					"headwear": "modular-character-outfits-fantasy/Male_Ranger_Head_Hood"
+				},
+				"extras": [],
+				"tint": {
+					"skin": "74807a",
+					"body": "3a2024",
+					"arms": "3a2024",
+					"legs": "2a181c",
+					"feet": "4a3a30",
+					"hair": "2a2c2a",
+					"beard": "2a2c2a",
+					"brows": "2a2c2a",
+					"headwear": "3a2024"
+				}
+			}
 		},
 		{
 			"key": "quiet-mouth",
@@ -890,9 +940,9 @@
 			},
 			"look": {
 				"v": 1,
-				"obj": "asset:bundled/clutter/animals/Frog.obj",
+				"obj": "asset:bundled/clutter/easy-animated-enemy-pack-jan-2019/Frog.obj",
 				"walk": "hop",
-				"size": 1.3,
+				"size": 30.0,
 				"tint": {
 					"body": "b8b0a4"
 				}

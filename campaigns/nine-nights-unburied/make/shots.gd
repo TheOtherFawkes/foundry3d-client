@@ -54,7 +54,7 @@ func _ready() -> void:
 		m.camera.far = v.fx.sky.far_plane() if player else 4000.0
 		m.camera.fov = 75
 		var at := Vector3(s[1][0], s[1][1], s[1][2])
-		if player:
+		if player and at.y < 1.6:  # (higher: as it is)
 			at.y += v.ground_at(Vector2(at.x, at.z), at.y - 0.5)
 		m.camera.look_at_from_position(at, Vector3(s[2][0], s[2][1], s[2][2]))
 		await _frames(14)

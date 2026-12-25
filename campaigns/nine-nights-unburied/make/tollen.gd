@@ -90,7 +90,7 @@ static func make(B) -> Dictionary:
 	q.prop(kind, Vector2.ZERO, 4, 0.0, -B.Houses.ROOF_SINK * B.Models.UNIT - (B.Models._load(kind)["offset"] as Vector3).y, 1.0, 0)
 	b.roof((n1 + c1) / 2.0 + 0.4, 0, 4, 4, 1, 1, y0)
 	# Inside: the cut rope, the hole it fell through, benches, the altar
-	b.prop(P + "Rope_1.gltf", (x0 + t1) / 2.0, 0.0, 0.0, 0.8, {"y": y0, "up": 1.6, "tall": 60.0, "block": 0})
+	b.prop(P + "Rope_1.gltf", (x0 + t1) / 2.0, 0.0, 0.0, 0.28, {"y": y0, "up": 1.2, "tall": 380.0, "block": 0})
 	b.prop(P + "Rope_2.gltf", (x0 + t1) / 2.0 + 0.2, 0.2, 0.0, 1.1, {"y": y0, "block": 0})
 	b.sticker("Stain_15", [(x0 + t1) / 2.0, y0 - b.land((x0 + t1) / 2.0, -0.1), -0.1], 2.2, 2.0, 0.4)
 	for k in 4:
@@ -102,7 +102,7 @@ static func make(B) -> Dictionary:
 	b.prop(P + "Chandelier.gltf", (t1 + n1) / 2.0, 0.0, 0.0, 1.1, {"y": y0, "up": 2.2, "block": 0})
 	for z in [-1.7, 1.7]:
 		b.prop(P + "CandleStick_Stand.gltf", t1 + 0.4, z, 0.0, 1.1, {"y": y0})
-	b.sticker("Floor_03", [(t1 + n1) / 2.0, y0 - b.land((t1 + n1) / 2.0, 0), 0], 5.6, 0.9, 0.0, [0, 1, 0], {"c": "a05048"})
+	b.sticker("cloth", [(t1 + n1) / 2.0, y0 - b.land((t1 + n1) / 2.0, 0), 0], 5.6, 0.9, 0.0, [0, 1, 0], {"c": "a05048"})
 	# The crypt: the hole the bell made
 	var cx := (n1 + c1) / 2.0
 	b.sticker("Misc_05", [cx + 0.25, y0 - b.land(cx + 0.25, 0.1), 0.1], 1.9, 1.9, 0.0, [0, 1, 0], {"c": "101014"})
@@ -156,6 +156,10 @@ static func make(B) -> Dictionary:
 	b.prop("coffin", 3.2, -2.6, 0.7, 0.9, {"i": box_tex})
 	b.prop("coffin", 4.0, -1.9, 0.9, 0.9, {"i": box_tex})
 	b.prop(KT + "Prop_Wagon.gltf", -3.0, -3.0, 0.8, 1.0)
+
+	for t in s["textures"]:
+		if str(t["t"]).contains("Stone_08"):
+			t.merge({"s": 5.0, "c": "77745e"}, true)
 
 	# ---- Light, air, sound
 	s["lighting"] = {"on": 1, "amb": 74}

@@ -99,10 +99,10 @@ static func make(B) -> Dictionary:
 	var kf: int = b.tex("Brick_13", 3.0, "a8b0a4")
 	var sx := 12.0
 	var sz := -10.0
-	var c := B.box(sx, sz, sx + 3 * K, sz + 5 * K)
+	var cs: Array = B.box(sx, sz, sx + 3 * K, sz + 5 * K)
 	for y in [0.0, B.H]:  # walls alone: the water goes on inside
 		for i in 4:
-			b.line(c[i], c[(i + 1) % 4], st, {"kf": kf, "y": y})
+			b.line(cs[i], cs[(i + 1) % 4], st, {"kf": kf, "y": y})
 		for i in 5:
 			b.window(sx, sz + (i + 0.5) * K, "wideround.none", y)
 			b.window(sx + 3 * K, sz + (i + 0.5) * K, "wideround.none", y)
@@ -132,7 +132,7 @@ static func make(B) -> Dictionary:
 	b.prop(KT + "Prop_Wagon.gltf", 8.6, 4.4, 2.2, 1.0, {"tz": 0.35, "tx": 0.2})
 
 	# ---- Light, air, sound
-	s["lighting"] = {"on": 1, "amb": 100}
+	s["lighting"] = {"on": 1, "amb": 130}
 	s["sky"] = {"k": "image", "t": "file:skies/Moonlit night.jpg"}
 	s["distance"] = {"on": 1, "d": 60, "trees": 1, "hills": 1, "mountains": 0, "clouds": 0, "size": 90}
 	s["fog"] = {"on": 1, "c": "3c4a4c", "dd": 0.02, "st": 16, "md": 0.45, "h": 0.55, "sp": 0.25, "dir": 270, "in": 0, "out": 1}

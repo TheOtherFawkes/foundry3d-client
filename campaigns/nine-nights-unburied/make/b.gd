@@ -216,7 +216,7 @@ static func cells(x0: int, z0: int, x1: int, z1: int) -> Array:
 
 
 func trigger(name: String, area: Array, script: String) -> void:
-	logic["triggers"].append({"id": "t%d" % (logic["triggers"].size() + 1), "name": name, "cells": area, "script": script.strip_edges().dedent()})
+	logic["triggers"].append({"id": "t%d" % (logic["triggers"].size() + 1), "name": name, "cells": area, "script": script.dedent().strip_edges()})
 
 
 func checkpoint(name: String, x: float, z: float, y := 0.0) -> void:

@@ -48,12 +48,12 @@ static func make() -> Dictionary:
 		actor("risen-woman", "The Unburied", 5, "", "Cold hands d4", 12, "Falls at 0 HP and gets up again after d6 rounds, unless its name is said over it.", "She was buried in her good dress.",
 				{"look": person("Female", "Peasant", dead, "Hair_Long", "5a5248", "8a8478", "5c584e")}),
 		actor("grave-rat", "Grave Rat", 2, "", "Bite d3", 7, "Its bite festers: test Toughness DR 8 or lose 1 HP at dawn.", "Fat, unafraid, and fond of candles.",
-				{"look": beast("clutter/animals/Rat.obj", {"walk": "waddle"})}),
+				{"look": beast("clutter/easy-animated-enemy-pack-jan-2019/Rat.obj", {"walk": "waddle", "size": 3.2})}),
 		# 2 The gallows road
 		actor("ketil", "Ketil One-Shoe", 5, "", "Boot d3", 7, "Sells what the dead no longer need. Never says where he got it.", "A pedlar with one good shoe and an eye for yours.",
 				{"attitude": F, "known": true, "height": 45, "look": person("Male", "Ranger", "c8a184", "Hair_SimpleParted", "6a3c22", "6c5a34", "3e3424", {"beard": true, "extras": [OF + "Male_Ranger_Body_Belts"]})}),
 		actor("gallows-dog", "Gallows Dog", 6, "-d2", "Bite d6", 8, "Smells fear: attacks whoever has the fewest HP.", "It learned to wait under the rope.",
-				{"look": beast("characters/ultimate-animated-animals/Wolf.gltf")}),
+				{"look": beast("characters/ultimate-animated-animals-july-2021/Wolf.gltf", {"size": 0.36})}),
 		actor("corpse-thief", "Corpse Thief", 7, "-d2", "Hook and knife d6", 6, "Flees when the first of them falls.", "They stopped waiting for people to die by themselves.",
 				{"look": person("Male", "Ranger", "b89a80", "", "2a2420", "4a4238", "302a24", {"hood": "3a3630", "extras": [OF + "Male_Ranger_Body_Belts", OF + "Male_Ranger_Arms_Bracer"]})}),
 		actor("toll-keeper", "Old Marrow", 12, "-d4", "Halberd d8", 10, "Cannot be bribed, only answered.", "Keeper of the toll at Tollen Water for longer than anyone has lived.",
@@ -86,10 +86,10 @@ static func make() -> Dictionary:
 		actor("orm", "Orm Veil", 8, "", "Bell hammer d6", 9, "Will not fight anyone who says Liv's name.", "Sexton of Tollen. He has been down here for nine nights, holding a rope that goes into the dark.",
 				{"attitude": N, "known": true, "height": 55, "look": person("Male", "Peasant", "b89c88", "Hair_Long", "6a625a", "3c3e44", "2e3034", {"beard": true})}),
 		actor("unrung", "The Unrung", 5, "", "Bone claw d4", 12, "Their mouths move, but nothing is heard within 3 m of them: no spoken spells there.", "Choir of those whose toll was swallowed. They sing with great feeling.",
-				{"model": "skeleton-minion"}),
+				{"look": person("Female", "Peasant", "7f8c80", "Hair_Long", "3a3c3a", "8a8678", "7a7668")}),
 		actor("cantor", "The Cantor", 9, "-d2", "Hymnal d6", 12, "While it stands, the Unrung get back d3 HP each round.", "Beats time for a choir nobody can hear.",
-				{"model": "skeleton-mage"}),
+				{"height": 60, "look": person("Male", "Peasant", "74807a", "", "2a2c2a", "3a2024", "2a181c", {"hood": "3a2024", "beard": true})}),
 		actor("quiet-mouth", "The Quiet Mouth", 40, "-d6", "Swallow d10", 10, "Swallowed on a natural 1 to defend: d6 a round, cut free with 8 damage. Every toll of the bell inside it costs it d8 HP and one step of armor (d6, d4, d2, none), and it loses its next turn.", "It is mostly mouth. It came up for the sound, and it has never been so full.",
-				{"look": beast("clutter/animals/Frog.obj", {"walk": "hop", "size": 1.3, "tint": {"body": "b8b0a4"}}), "height": 100}),
+				{"look": beast("clutter/easy-animated-enemy-pack-jan-2019/Frog.obj", {"walk": "hop", "size": 30.0, "tint": {"body": "b8b0a4"}}), "height": 100}),
 	]
 	return {"system": "morkborg", "folder": "Nine Nights Unburied", "actors": list}
