@@ -297,7 +297,7 @@ func _still(r: Dictionary, n: Node) -> bool:
 func _ray(mi: MeshInstance3D, from: Vector3, dir: Vector3) -> Dictionary:
 	if mi.mesh == null:
 		return {}
-	var xf := mi.global_transform
+	var xf := SceneView.Models.Pic.place(mi, dm.camera)
 	if (xf * mi.get_aabb()).intersects_ray(from, dir) == null:
 		return {}
 	var tm := view._tri_mesh(mi.mesh)
@@ -450,7 +450,7 @@ func _find_near(screen: Vector2, from: Vector3, rest: Dictionary, through: bool)
 func _thin_gap(mi: MeshInstance3D, screen: Vector2) -> float:
 	var cam: Camera3D = dm.camera
 	var pts := PackedVector2Array()
-	for q in _box_points(mi.get_aabb(), mi.global_transform):
+	for q in _box_points(mi.get_aabb(), SceneView.Models.Pic.place(mi, cam)):
 		if cam.is_position_behind(q):
 			return INF
 		pts.append(cam.unproject_position(q))

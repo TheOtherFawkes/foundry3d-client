@@ -154,6 +154,7 @@ var terrain: Terrain           # the heights of the ground storey (terrain.gd); 
 var sheet: TerrainSheet        # draws the ground storey's ground
 var _ground_root: Node3D       # its meshes; they stay when rooms are built anew
 var _cutting := {}             # index in shapes -> true: buildings standing on the terrain (it is cut away there)
+var shapes_known := 0         # changes when an object's picture came, so its size is known now
 var terrain_rev := 0           # changes with every change of the heights
 var cutting_gen := 0           # changes when _cutting does while shaping
 var _upper_grounds: Array = [] # meshes of the ground areas on upper levels
@@ -3208,10 +3209,13 @@ func _replace_terrain(t: Terrain) -> void:
 # DM shapes the ground.
 func rebuild_terrain() -> void:
 	var d := terrain.take_dirty()
-	if not d.has_area() or sheet == null:
+	if not d.has_area():
+		return
+	var area := terrain.area_of(d).grow(0.01)
+	water.ground_moved(area)
+	if sheet == null:
 		return
 	terrain_rev += 1
-	var area := terrain.area_of(d).grow(0.01)
 	_ground_levels = {}
 	for sh in shapes:
 		if _shape_box(sh).grow(0.01).intersects(area):
@@ -4201,6 +4205,7 @@ func _build_prop(o: Dictionary) -> void:
 # The picture of these objects has come: they are built, and what was measured without it is forgotten.
 func _shape_known(kind: String) -> void:
 	footing._bounds.erase(kind)
+	shapes_known += 1
 	for id in props:
 		if props[id]["kind"] == kind:
 			_build_prop(props[id])
@@ -4518,7 +4523,7 @@ func surface_hit(from: Vector3, dir: Vector3) -> Dictionary:
 		var mi := instance_from_id(id) as MeshInstance3D
 		if mi == null or not is_ancestor_of(mi) or mi.mesh == null or not mi.is_visible_in_tree() or mi.has_meta("dm_mark") or mi.has_meta("no_pick"):
 			continue
-		var xf := mi.global_transform
+		var xf := Models.Pic.place(mi, get_viewport().get_camera_3d())
 		if (xf * mi.get_aabb()).intersects_ray(from, dir) == null:
 			continue
 		var tm := _tri_mesh(mi.mesh)

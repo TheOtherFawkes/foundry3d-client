@@ -418,7 +418,7 @@ func _water(p: Vector2, away: bool) -> void:
 	if away:
 		dm._status("Took the water away." if view.water.take(p) else "There is no water at that spot.")
 		return
-	var y: float = view.terrain.height_at(p.x, p.y) + depth.value / Models.SQUARE
+	var y: float = view.terrain.drawn_at(p) + depth.value / Models.SQUARE
 	if view.water.fill(p, y, tint.color.to_html(false)):
 		dm._status("Filled that hollow with water.")
 	else:
