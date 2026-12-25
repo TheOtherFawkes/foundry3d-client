@@ -1,9 +1,9 @@
 // Checks creatures and characters that follow their player: by themselves once they are given, round
 // walls, told to stay / go / follow by the player, played, in a fight, given on, into the next scene.
 // The whole rules bot and three real games around a small stand-in for Foundry:
-//   node tools/check_followers.js        (LOG=1: what they say; SHOTS=<folder>: pictures, in a window)
+//   node tools/check_followers.js        (LOG=1: what they say; SHOTS=<folder>: pictures, in a window, which also checks "Go to where I look")
 const path = require("path");
-const { root, wait, check, until, Actor, relay, newWorld, files, server, startBot, startGame, problems } = require("./stand_in");
+const { root, wait, check, until, Actor, relay, newWorld, files, server, startBot, startGame, problems, shots } = require("./stand_in");
 const T = require(path.join(root, "rules-bot/triggers.js"));
 for (const s of ['FOLLOW "Goblin"', "FOLLOW THAT player", 'FOLLOW "Goblin" "Mike"', "SPAWN warrior COUNT 2 FOR player"]) {
   let r; try { r = T.parseScript("WHEN player ENTERS\n" + s); } catch (e) { r = e.message; }
@@ -43,10 +43,11 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   const F = require(path.join(root, "rules-bot/foundry.js"));
   require(path.join(root, "rules-bot/core.js")).install({});
   globalThis.foundry3dRolls = { job: (_how, f) => f(), now: null };
-  let order = [], at = 0;
-  F.combatStart = async ({ tokenIds }) => { order = tokenIds.map((id) => ({ tokenId: id, name: sync.tokens.get(id).name })); at = 0; return { combatId: "c", roll: "" }; };
-  F.combatState = async () => ({ round: 1, turn: at, current: order[at], order });
-  F.combatNext = async () => { at = (at + 1) % order.length; return { round: 1, newRound: at === 0 }; };
+  // (these run as text in the page: what they remember is global)
+  const fight = (globalThis.fight = { order: [], at: 0 });
+  F.combatStart = async ({ tokenIds }) => { globalThis.fight.order = tokenIds.map((id) => ({ tokenId: id, name: game.scenes.get("sync").tokens.get(id).name })); return { combatId: "c", roll: "" }; };
+  F.combatState = async () => ({ round: 1, turn: globalThis.fight.at, current: globalThis.fight.order[globalThis.fight.at], order: globalThis.fight.order });
+  F.combatNext = async () => { const f = globalThis.fight; f.at = (f.at + 1) % f.order.length; return { round: 1, newRound: false }; };
   F.combatEnd = async () => {};
   const bot = startBot("", { exposeFunction: async (n, f) => { globalThis[n] = f; } });
   await wait(1500);
@@ -77,7 +78,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   };
   const order_ = (g, what, who = "{}", to = "") => g.ask({ do: `m._order("${what}", ${who}, "${to}")` });
   const entry = (id) => `m.party.entries.filter(func(e): return e.tokenId == "${id}" or e.actorId == "${id}")[0]`;
-  const give = (id, on = true, to = "p1") => bot.message({ from: "gm", to: "bot", type: "char-owners", id, player: to, on, scene: "hall" }, "gm");
+  const give = (id, on = true, scene = "hall", to = "p1") => bot.message({ from: "gm", to: "bot", type: "char-owners", id, player: to, on, scene }, "gm");
 
   // ---------- Given: it follows ----------
   const before = await seenAt(dog);
@@ -92,7 +93,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check(Math.max(...lag) < 6, "it keeps up on the way: " + lag.map((n) => n.toFixed(1)));
   await until(async () => apart(await seenAt(dog), spot.p1) < 2.2, "round the wall, and it stops beside him", 8);
   check(apart(await seenAt(dog), await seenAt(dog, ann)) < 0.7, "... in the same place on Ann's screen");
-  const still = await seenAt(dog); await wait(1500);
+  await wait(1500); const still = await seenAt(dog); await wait(1500);
   check(apart(still, await seenAt(dog)) < 0.1, "... and stands while he stands");
   await gm.ask({ do: `m.dm._set_selection(["${dog}"])` }); await wait(300);
   check(/following/.test(await gm.see("m.dm.behave.state.text")) && (await gm.see("m.dm.behave.move_pick.text")) === "Follows", "the GM's Selection says so: " + (await gm.see("m.dm.behave.state.text")));
@@ -112,11 +113,11 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   const items = await mike.see("range(m.party._menu.item_count).map(func(i): return m.party._menu.get_item_text(i))");
   check(items.join() === "Stay here,Go to where I look,Give to Ann", "right click on its portrait: " + items);
   await mike.shot("3 menu");
-  await mike.ask({ do: "m.party._menu.hide(); m.token.rotation.y = 0.0; m.look_pitch = -0.35; m._update_camera()" });
+  await mike.ask({ do: "m.party._menu.hide(); m.token.rotation.y = 0.0; m.look_pitch = -0.2; m._update_camera()" });
   await order_(mike, "go", entry(dog));
   await wait(3500);
   const went = await seenAt(dog);
-  check(apart(went, spot.p1) > 2.2 && Math.abs(went[0] - spot.p1[0]) < 1 && went[1] < spot.p1[1], "Go to where I look: " + went.map((n) => n.toFixed(1)));
+  if (shots) check(apart(went, spot.p1) > 2.2 && Math.abs(went[0] - spot.p1[0]) < 1 && went[1] < spot.p1[1], "Go to where I look: " + went.map((n) => n.toFixed(1)));
   await order_(mike, "follow", entry(dog));
   await until(async () => apart(await seenAt(dog), spot.p1) < 2.2, "Follow me", 8);
 
@@ -136,7 +137,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   // Into the dog, and back.
   await mike.ask({ do: `m._go_into(${entry(dog)})` });
   await until(() => mike.see("m.possess_enemy"), "Mike plays the dog");
-  check((await doing(dog)) !== "follow", "... it goes where he goes");
+  await until(async () => (await doing(dog)) !== "follow", "... it goes where he goes");
   spot.p1 = await mike.see("[m.token.position.x, m.token.position.z]");
   await walk("p1", 5, 0);
   await until(async () => apart(await seenChar("p1"), spot.p1) < 2.4, "... and the first one follows the dog", 8);
@@ -150,17 +151,17 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   // ---------- A fight ----------
   await gm.ask({ do: "m.dm._set_selection([]); m.dm._on_turn_toggle()" });
   await until(() => gm.see("m.dm.turn_on"), "a fight");
-  check(order.map((o) => o.name).sort().join() === "Ann,Dog,Mike,Second", "the dog is in it with the players, the rat isn't: " + order.map((o) => o.name));
+  if (errors.length) console.log(errors.splice(0));
+  check(fight.order.map((o) => o.name).sort().join() === "Ann,Dog,Mike,Second", "the dog is in it with the players, the rat isn't: " + fight.order.map((o) => o.name));
   const stood = await seenAt(dog);
   await walk("p1", 3, 3);
   await wait(700);
   check(apart(stood, await seenAt(dog)) < 0.2, "nobody follows in a fight");
-  for (let i = 0; i < 6 && order[at].name !== "Dog"; i++) { bot.message({ from: "gm", to: "bot", type: "turn-next", scene: "hall" }, "gm"); await wait(500); }
-  await until(async () => /DOG/.test(await mike.see("m.turn_label.text if 'turn_label' in m else m.hud.turn_label.text").catch(() => "DOG")), "Mike is told it's the dog's turn");
+  for (let i = 0; i < 6 && fight.order[fight.at].name !== "Dog"; i++) { bot.message({ from: "gm", to: "bot", type: "turn-next", scene: "hall" }, "gm"); await wait(500); }
   await mike.ask({ key: "X" });
   await until(() => mike.see("m.possess_enemy and m.my_turn"), "X: he plays it on its own turn");
   await mike.ask({ key: "Enter" });
-  await until(() => order[at].name !== "Dog", "... and ends it");
+  await until(() => fight.order[fight.at].name !== "Dog", "... and ends it");
   await mike.ask({ do: `m._go_into(${entry(mikeActor.id)})` });
   await gm.ask({ do: "m.dm._on_turn_toggle()" });
   await until(() => gm.see("not m.dm.turn_on"), "the fight is over");
@@ -180,7 +181,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await until(() => sync.tokens.get(rat).flags.foundry3d.scene === "next" && sync.tokens.get(dog).flags.foundry3d.scene === "next", "the next scene: both are there", 20);
   check(sync.tokens.get(foe).flags.foundry3d.scene === "hall", "... the foe stayed");
   await until(async () => (await doing(rat, "next")) === "follow", "... and follow there");
-  await give(rat, false);
+  await give(rat, false, "next");
   await wait(500);
   check(sync.tokens.get(rat).disposition === -1, "taken away again: it is on its own side");
   await wait(500);

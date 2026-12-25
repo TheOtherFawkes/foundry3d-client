@@ -54,9 +54,18 @@ function follows(f, at, lead, now, walking, keep = KEEP) {
   f.goal = { x: lead.x, y: lead.y || 0, z: lead.z };
   return "go";
 }
+// How far behind the leader each one stays: a file, so that no two make for the same spot.
+function place(sc, leadKey, id) {
+  const files = (sc.files ??= new Map());
+  for (const [k, l] of files) if (k !== leadKey && l.includes(id)) l[l.indexOf(id)] = "";
+  if (!files.has(leadKey)) files.set(leadKey, []);
+  const l = files.get(leadKey);
+  if (!l.includes(id)) l.includes("") ? (l[l.indexOf("")] = id) : l.push(id);
+  return r2(KEEP + 0.7 * l.indexOf(id));
+}
 // It hurries the more the farther it is behind (squares a second for a way that long).
-const pace = (far) => Math.min(8, Math.max(1.2, far * 1.4));
-const length = (from, path) => path.reduce((sum, q, i) => sum + Math.hypot(q[0] - (i ? path[i - 1] : from)[0], q[1] - (i ? path[i - 1] : from)[1]), 0);
+const pace = (far) => Math.min(8, Math.max(1.2, far * 2));
+const wayLength = (from, path) => path.reduce((sum, q, i) => sum + Math.hypot(q[0] - (i ? path[i - 1] : from)[0], q[1] - (i ? path[i - 1] : from)[1]), 0);
 
 const DEFAULTS = { move: "", whom: "", centre: null, radius: 5, points: [], back: 0, speed: 1, pause: 3, through: 0,
   flee: { on: 0, from: "players", within: 5, speed: 3.5, seen: 0 } };
@@ -405,7 +414,8 @@ module.exports = (on) => {
       b.lone = !lead;
       if (!lead || now < b.next || keep(lead)) return;
       const f = (b.after = b.after || {});
-      const what = follows(f, where(b), lead, now, walking(b));
+      b.keep = place(sc, lead.key, b.id);
+      const what = follows(f, where(b), lead, now, walking(b), b.keep);
       if (what === "jump") on.bring(sc, b, lead);
       if (what === "go") ask({ follow: [r2(lead.x), r2(lead.z), r2(lead.y || 0)], what: "follow", pause: 0, through: main.through });
       return;
@@ -471,7 +481,7 @@ module.exports = (on) => {
     for (const a of asks) {
       const run = a.flee ? { flee: a.threats.map(pt), within: a.flee.within, seen: a.flee.seen } : null;
       if (mainOf(a.b)?.through || a.through) answers.set(a.b.id, straight(a));
-      else list.push({ id: a.b.id, ...(run || (a.follow ? { follow: a.follow, keep: KEEP } : a.wander ? { wander: a.wander, radius: a.radius, away: a.away.map(pt), within: a.within } : { to: a.to, crowd: a.crowd ? 1 : 0 })) });
+      else list.push({ id: a.b.id, ...(run || (a.follow ? { follow: a.follow, keep: a.b.keep } : a.wander ? { wander: a.wander, radius: a.radius, away: a.away.map(pt), within: a.within } : { to: a.to, crowd: a.crowd ? 1 : 0 })) });
     }
     if (list.length) for (const r of (await on.askRoutes(sc, list)) || []) answers.set(String(r.id), r);
     const now = Date.now();
@@ -503,9 +513,9 @@ module.exports = (on) => {
       }
       b.cornered = !!a.flee && !path.length;
       if (a.follow) {
-        b.short = !!r.short || (!path.length && dist(where(b), { x: a.follow[0], z: a.follow[1], y: a.follow[2] }) > 2 * KEEP);
-        a.speed = pace(length(r.start, path));
-        if (length(r.start, path) < 0.2) path = [];
+        b.short = !!r.short || (!path.length && dist(where(b), { x: a.follow[0], z: a.follow[1], y: a.follow[2] }) > 2 * b.keep);
+        a.speed = pace(wayLength(r.start, path));
+        if (wayLength(r.start, path) < 0.2) path = [];
       }
       if (!path.length) {
         b.job = null;
@@ -558,7 +568,7 @@ module.exports = (on) => {
       const l = Math.hypot(dx, dz), turn = Math.random() * 2 * Math.PI, far = a.flee.within + 1;
       to = l > 0.001 ? [at.x + (dx / l) * far, at.z + (dz / l) * far, at.y] : [at.x + Math.cos(turn) * far, at.z + Math.sin(turn) * far, at.y];
     } else if (a.follow) {
-      const d = Math.hypot(a.follow[0] - at.x, a.follow[1] - at.z), t = d > KEEP ? 1 - KEEP / d : 0;
+      const d = Math.hypot(a.follow[0] - at.x, a.follow[1] - at.z), t = d > a.b.keep ? 1 - a.b.keep / d : 0;
       to = [at.x + (a.follow[0] - at.x) * t, at.z + (a.follow[1] - at.z) * t, a.follow[2]];
     } else if (a.wander) {
       const turn = Math.random() * 2 * Math.PI, far = Math.sqrt(Math.random()) * a.radius;
@@ -633,4 +643,4 @@ module.exports = (on) => {
 
   return { learn, where, walks, put, halt, command, stop, held, release, changed, moved, reset, pause, tick, forget, check, find, state, busy, taken, isFollowing };
 };
-Object.assign(module.exports, { clean, does, named, follows, pace, length, KEEP });
+Object.assign(module.exports, { clean, does, named, follows, pace, wayLength, place });

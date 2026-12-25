@@ -1344,7 +1344,10 @@ func _order(what: String, e: Dictionary, to := "") -> void:
 		return
 	var list: Array = who.map(func(x): return {"tokenId": str(x["tokenId"])} if str(x.get("tokenId", "")) != "" else {"actorId": str(x.get("actorId", ""))})
 	if what == "go":
-		var spot = pointer.spot(pointer._aim() if e.is_empty() else get_viewport().get_visible_rect().size / 2.0)
+		# (through whoever stands in the way: often the follower itself)
+		var aim: Vector2 = pointer._aim() if e.is_empty() else get_viewport().get_visible_rect().size / 2.0
+		var hit: Dictionary = view.surface_hit(camera.project_ray_origin(aim), camera.project_ray_normal(aim))
+		var spot = hit.get("position")
 		var pf := Pathfind.new(view)
 		if spot == null or not await pf.ready(get_tree()):
 			roll_label.text = "Look at the ground where they should go."
@@ -1356,7 +1359,7 @@ func _order(what: String, e: Dictionary, to := "") -> void:
 			list[i]["path"] = Pathfind.to_list(way["points"])
 	var msg := {"type": "party-order", "do": what, "who": list}
 	if to != "":
-		msg["to"] = to
+		msg["player"] = to
 	_send(msg)
 
 

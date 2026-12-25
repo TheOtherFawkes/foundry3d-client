@@ -5323,7 +5323,7 @@ async function followTick(sc) {
     const lead = leaderAmong(sc, s.extra ? s.players || [] : [key], s.lead, playerKey(key));
     const at = s.at || s.position;
     if (!lead || !at) continue;
-    const what = Behave.follows((s.after = s.after || {}), { ...at, y: at.y || 0 }, lead, Date.now(), !!walk);
+    const what = Behave.follows((s.after = s.after || {}), { ...at, y: at.y || 0 }, lead, Date.now(), !!walk, (s.keep = Behave.place(sc, lead.key, playerKey(key))));
     if (what === "jump") {
       const to = besideOf(lead, ++brought);
       jumped(key, to);
@@ -5336,12 +5336,12 @@ async function followTick(sc) {
   if (!asks.length) return;
   for (const a of asks) a.s.asking = true;
   const r2 = (n) => Math.round(n * 100) / 100;
-  const list = await askRoutes(sc, asks.map(({ key, lead, at }) => ({ id: "p:" + key, userId: key, from: [r2(at.x), r2(at.z), r2(at.y || 0)], follow: [r2(lead.x), r2(lead.z), r2(lead.y)], keep: Behave.KEEP })))
+  const list = await askRoutes(sc, asks.map(({ key, s, lead, at }) => ({ id: "p:" + key, userId: key, from: [r2(at.x), r2(at.z), r2(at.y || 0)], follow: [r2(lead.x), r2(lead.z), r2(lead.y)], keep: s.keep })))
     .finally(() => { for (const a of asks) a.s.asking = false; });
   for (const { key, s } of asks) {
     const r = list.find((o) => o.id === "p:" + key);
     if (!r?.start || !r.points.length || sessions.get(key) !== s || !s.follow || turnIn(sc.name) || playerIn(key, "") || (led.has(key) && !led.get(key).follow)) continue;
-    const far = Behave.length(r.start, r.points);
+    const far = Behave.wayLength(r.start, r.points);
     if (far >= 0.2) leadPlayer(sc, key, { from: r.start, path: r.points, speed: Behave.pace(far), follow: true }, []);
   }
 }
@@ -5372,7 +5372,7 @@ async function followAnew(tokenId, userId) {
   }
 }
 
-// msg: { do: follow | stay | go | give, who: [{ tokenId } or { actorId, path? }] (none = all of them), to: a player's user id }
+// msg: { do: follow | stay | go | give, who: [{ tokenId } or { actorId, path? }] (none = all of them), player: a user id }
 async function partyOrder(from, msg) {
   await refreshParties();
   const sc = stateNow(shownName());
@@ -5381,7 +5381,7 @@ async function partyOrder(from, msg) {
   const mine = partyOf(from).filter((c) => c.here && !c.dead && (want ? !c.by && want.some((w) => (c.tokenId ? w?.tokenId === c.tokenId : !w?.tokenId && w?.actorId === c.actorId)) : !c.current && !c.by));
   if (!mine.length) throw new Error(want ? "That character isn't yours to tell, or isn't in this scene." : "You have no followers here.");
   if (what === "give") {
-    const to = String(msg.to || "");
+    const to = String(msg.player || "");
     if (!isHere(to) || to === from) throw new Error("That player isn't here.");
     const notes = [];
     for (const c of mine) {
