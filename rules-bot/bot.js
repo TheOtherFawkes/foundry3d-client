@@ -21,6 +21,7 @@ const Fill = require("./fill.js");
 const Joins = require("./joins.js");
 const Turns = require("./turns.js");
 const Acts = require("./acts.js");
+const { Keep } = require("./keep.js");
 const Ground = require("./ground.js");
 const Looks = require("./looks.js");
 const Status = require("./status.js");
@@ -250,7 +251,11 @@ async function install() {
   await tab.evaluate(Turns.install, Systems.METRES);
   await tab.evaluate(Acts.install);
   turnRules = readTurnRules(await tab.evaluate(Turns.rulesKept, {}));
-  if (!fights.size) await tab.evaluate(Turns.sweep).catch((e) => console.warn("Could not end old changes of turns: " + e.message));
+  if (!ready && !kept) { // fights that were on when the rules bot was last stopped (takeUpFights)
+    kept = keep.read(worldId);
+    if (kept?.battle) [battle, music.war] = [kept.battle, kept.war]; // its music plays on
+  }
+  if (!fights.size && !kept) await tab.evaluate(Turns.sweep).catch((e) => console.warn("Could not end old changes of turns: " + e.message));
   await tab.evaluate(Journal.install);
   await tab.evaluate(Trade.install);
   await tab.evaluate(Fill.install, Array.isArray(gameSystem.data.encounters?.levels) ? gameSystem.data.encounters.levels : Fill.LEVELS);
@@ -327,6 +332,7 @@ let entering = false; // install is at work
 let cutShort = null;  // ends waiting for it (comeBack)
 let broke = false;    // ... and the connection was lost again meanwhile
 let worldId = "";
+let kept = null; // what was kept of the fights that were on when the rules bot was last stopped, until takeUpFights
 let away = null;     // while the connection is lost: { since, back: a promise, done }
 
 function lost(why) {
@@ -924,6 +930,8 @@ function fillState(sc, file, clean) {
   sc.version = Object.keys(diffScene(rest, sc.scene)).length ? -1 : Number(version) || 0;
   sc.cleanLogic = clean;
   sc.logicText = JSON.stringify(clean);
+  const was = kept?.scenes[sc.name]; // a fight is on in it since before the rules bot was started
+  if (was) Object.assign(sc, was, { started: true });
   applyScene(sc, sc.scene);
   setLogic(sc, clean);
 }
@@ -3024,6 +3032,7 @@ const flowEnded = new Map(); // character key -> when a flow of theirs last ende
 const calledOff = new Set(); // character keys whose roll the GM called off, for as long as they are down
 const askedFor = (key, kind) => flows.list().find((f) => f.kind === kind && f.refs.target?.key === key);
 function askFallen(ref, flow, scene, by, readAt) {
+  if (!ready) return; // the questions that were open may still come back (takeUpFights)
   if (!flow) {
     calledOff.delete(ref.key);
     // Up again, dead, or rolled on the sheet meanwhile: the question is out of date.
@@ -5581,6 +5590,7 @@ function holdTurn(turn) {
 function broadcastTurn(name) {
   send(turnStateMessage("all", name));
   combatMusic();
+  keepFights();
 }
 
 // The turn of a character whose player is gone waits for the GM, whatever scene they view.
@@ -6364,6 +6374,7 @@ async function facing(scene, a, b) {
 const flows = require("./flows.js")({
   send, sessions, possessed, dms, playersOf,
   hiddenNow: () => hideRolls,
+  onChange: () => keepFights(),
   onShow: (s, hidden) => logLine(s.text, !!s.good, hidden),
   step: ({ hidden, name, of, ...arg }) => aside(of, () => withDice(F.flowStep, arg, { hidden, name })),
   onStep: onFlowStep,
@@ -7306,6 +7317,101 @@ async function goOnFights() {
   }
 }
 
+// ---- Fights go on when the rules bot is started anew (it broke down, or the game was closed). All that makes up a
+// fight is kept in a file: whose turn it is and what they have used of it, what Reset turn puts back, open questions,
+// what the GM can undo, and what scripts and players changed in the scene (doors, sprung traps).
+
+const keep = new Keep(path.join(__dirname, "fights.json"));
+// Of a scene's state (newState). The rest is read from Foundry anyway.
+const KEPT_OF_SCENE = ["doorOpen", "lockChanged", "stickerShown", "weather", "worldProps", "propPos", "fired", "ran", "movedFrom"];
+
+// After every change of a fight, and once a second for what has no moment of its own (steps, things taken).
+function keepFights() {
+  if (!ready) return; // what was kept isn't taken up yet
+  const names = [...fights.keys()];
+  keep.write(worldId, !names.length ? null : {
+    lastTurnId, nextAttackId, battle, war: battle ? music.war : null,
+    // (unrolled: tokens whose question for their own initiative is open)
+    fights: [...fights.values()].map((t) => ({ ...t, unrolled: [...t.asking].map((f) => sessions.get(f.refs.target.userId)?.tokenId).filter(Boolean) })),
+    flows: flows.save(names),
+    attacks: [...attackLog].filter(([, a]) => names.includes(a.scene)).slice(-50),
+    scenes: Object.fromEntries(names.filter((n) => states.has(n)).map((n) => [n, Object.fromEntries(KEPT_OF_SCENE.map((k) => [k, states.get(n)[k]]))])),
+  });
+}
+setInterval(keepFights, 1000);
+process.on("exit", keepFights);
+
+// At the start, once the characters are back in their scenes.
+async function takeUpFights() {
+  if (!kept) return;
+  const was = kept;
+  lastTurnId = was.lastTurnId;
+  nextAttackId = was.nextAttackId;
+  // A character may be known by another key than before (the one its player joined with, or a further one).
+  const keyOf = (actorId) => [...sessions].find(([, s]) => s.actorId === actorId)?.[0];
+  const fix = (ref) => {
+    const key = ref?.userId && keyOf(ref.actorId);
+    if (key) Object.assign(ref, { userId: key, key: "p:" + key });
+  };
+  const on = [];
+  for (const { unrolled, ...t } of was.fights) {
+    await stateOf(t.scene).catch((e) => console.warn(`${t.scene} can't be opened: ${e.message}`)); // (with what was kept of it: fillState)
+    await withTurnLock(async () => {
+      const st = await foundry(F.combatState, { combatId: t.combatId });
+      if (!st) return void console.log(`The fight in ${t.scene} was ended in Foundry meanwhile.`);
+      const turn = { ...t, asking: new Set(), order: st.order };
+      for (const one of [turn, ...turn.waiting]) {
+        const [key] = one.player ? sessionByToken(one.player.tokenId) : [];
+        if (key) one.player.userId = one.current.userId = key;
+      }
+      fights.set(turn.scene, turn);
+      on.push(turn.scene);
+      if (!turnIn(turn.scene)) return; // it waits for its players (resumeFight)
+      console.log(`The fight in ${turn.scene} goes on: round ${turn.round}${turn.current ? ", " + turn.current.name + "'s turn" : ""}.`);
+      try {
+        if (turn.roll) turn.toRoll = [...new Set([...turn.toRoll, ...unrolled])];
+        else for (const id of unrolled) await askOwnInitiative(turn, id);
+        // Somebody went on with it in Foundry meanwhile, or whoever had the turn is gone.
+        if (turn.current && !turn.roll && st.current?.entry !== turn.entry) holdTurn(turn);
+        if (turn.current && (await isGone(turn, turn)) === "gone") {
+          if (turn.waiting.length) return await goBack(turn);
+          holdTurn(turn);
+        }
+        if (!turn.current) return await beginTurn(turn);
+        await readBudget(turn);
+      } catch (e) {
+        if (!e.cut) await endFight(turn);
+        else if (!turn.current) turn.cut = true; // goOnFights
+        console.warn(`The fight in ${turn.scene} can't go on${e.cut ? " yet" : ""}: ${e.message}`);
+      }
+    });
+  }
+  for (const f of was.flows) {
+    if (!on.includes(f.scene)) continue;
+    for (const ref of [f.refs.attacker, f.refs.target, ...(f.refs.targets || [])]) fix(ref);
+    // Called off before anything was rolled: it isn't used up.
+    const turn = fights.get(f.scene), one = [turn, ...(turn?.waiting || [])].find((o) => o?.turnId === f.extra.turnId);
+    const paid = (one?.player || one?.enemy)?.used.findLast((u) => u.what === f.kind && u.itemId === (f.args?.itemId || ""));
+    if (paid) {
+      const its = one.player || one.enemy;
+      f.extra.unpay = () => {
+        if (its.used.includes(paid)) its.used.splice(its.used.indexOf(paid), 1);
+        tellPaid(its, f.scene);
+      };
+    }
+  }
+  flows.restore(was.flows.filter((f) => on.includes(f.scene)));
+  for (const [id, a] of was.attacks) {
+    if (!on.includes(a.scene)) continue;
+    for (const c of a.changes) fix(c.target);
+    attackLog.set(id, a);
+  }
+  kept = null;
+  if (!fights.size) await foundry(Turns.sweep).catch((e) => console.warn("Could not end old changes of turns: " + e.message));
+  for (const name of on) if (turnIn(name)) send(turnStateMessage("all", name));
+  combatMusic(true);
+}
+
 // Move on to the next turn. With `userId`, only if it is still that player's
 // turn (checked inside the lock), so a late "end turn" can't skip the next one.
 async function nextTurn(name, userId, enemyId, turnId = 0) {
@@ -7546,7 +7652,7 @@ async function loadShownLogic() {
   try {
     const sc = await stateOf(currentScene.name);
     await storeExact(sc);
-    runStarts(sc);
+    if (!sc.started) runStarts(sc);
   } catch (e) {
     console.warn("Could not load the shown scene's doors and triggers: " + e.message);
   }
@@ -8042,7 +8148,7 @@ let lastGone = [];
 
 const behave = Behave({
   isLive,
-  inFight: (name) => !!turnIn(name),
+  inFight: (name) => !!turnIn(name) || !!kept?.fights.some((t) => t.scene === name), // (one that is about to go on)
   playedAt: (b) => {
     const ride = ridePlace(b.id);
     if (ride) return ride;
@@ -8719,7 +8825,10 @@ const BOOT = Date.now().toString(36) + Math.random().toString(36).slice(2, 8); /
     await clock.start().catch((e) => console.warn("Could not read Foundry's world time: " + e.message));
     await foundry(F.charDrop, {}).catch((e) => console.warn("Could not delete old rolled characters: " + e.message));
     await restorePlayers().catch((e) => console.warn("Could not bring back the disconnected characters: " + e.message));
+    await takeUpFights().catch((e) => console.error("Could not go on with a fight: " + e.message));
+    kept = null;
     ready = true;
+    flows.refresh();
     send({ to: "all", type: "started", boot: BOOT }); // whoever was in the game with a rules bot before us joins again
     // Only now can players join (the game waits for this line before the GM logs in).
     console.log("Logged into world '" + worldName + "' as " + config.botUser + ". Waiting for players.");

@@ -153,7 +153,7 @@ if [ "$PLAYER" = 0 ]; then
 
 	# Keep the host's own bot data (scenes, settings) from the previous build.
 	if [ -n "$PREV" ]; then
-		for f in scenes import config.json current-scene.json library-uploaded.json library-catalog-cache.json systems-local; do
+		for f in scenes import config.json current-scene.json fights.json library-uploaded.json library-catalog-cache.json systems-local; do
 			[ -e "$PREV/rules-bot/$f" ] && cp -a "$PREV/rules-bot/$f" "$BUILD/rules-bot/"
 		done
 		# Rules modules that were dropped into the previous build.
@@ -173,7 +173,7 @@ if [ "$PACK" = 1 ]; then
 	step "Packing $(basename "$ARCHIVE") (takes a few minutes)"
 	# Never shared: the host's own bot data (and an external library put there by hand).
 	EXCLUDES=("$NAME/rules-bot/scenes/*" "$NAME/rules-bot/import/*" "$NAME/rules-bot/config.json"
-		"$NAME/rules-bot/current-scene.json" "$NAME/rules-bot/library-uploaded.json"
+		"$NAME/rules-bot/current-scene.json" "$NAME/rules-bot/fights.json" "$NAME/rules-bot/library-uploaded.json"
 		"$NAME/rules-bot/library-catalog-cache.json" "$NAME/rules-bot/systems-local/*" "$NAME/rules-bot/.browser-profile/*" "$NAME/assets-external/*")
 	if [ "$PLATFORM" = linux ]; then
 		args=(); for e in "${EXCLUDES[@]}"; do args+=("--exclude=$e"); done

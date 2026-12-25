@@ -1389,6 +1389,7 @@ func _start_possession(msg: Dictionary) -> void:
 	look_mode = true
 	look_pitch = 0.0
 	turn_used = 0.0
+	turn_walker = false  # (what is used up comes with the next turn-state)
 	turn_counts = []
 	turn_waiting = false
 	attack_wait = 0.0
@@ -1507,6 +1508,7 @@ func _on_playing(msg: Dictionary) -> void:
 		others.erase(link.user_id)
 	attack_wait = 0.0
 	turn_used = 0.0
+	turn_walker = false  # (what is used up comes with the next turn-state)
 	turn_counts = []
 	turn_waiting = false
 	my_turn = false

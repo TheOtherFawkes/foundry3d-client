@@ -46,6 +46,8 @@ function gamePage() {
     async deleteEmbeddedDocuments(_t, l) { for (const id of l) this.combatants.drop(this.combatants.get(id)); }
     async rollInitiative(l) { for (const id of l) { const c = this.combatants.get(id); c.initiative = c.name === "Mike" ? 6 : 2; } }
     async updateEmbeddedDocuments(_t, l) { for (const { _id, ...c } of l) Object.assign(this.combatants.get(_id), c); }
+    _sortCombatants(a, b) { return (b.initiative ?? -1) - (a.initiative ?? -1); }
+    isFriendlyCombatant(c) { return c.token?.disposition === 1; }
     async rollAll() { await this.rollInitiative(this.combatants.map((c) => c.id)); }
     async startCombat() { this.started = true; this.round = 1; this.turn = 0; }
     async nextTurn() { if (++this.turn >= this.combatants.length) { this.turn = 0; this.round++; } }
@@ -54,7 +56,7 @@ function gamePage() {
   class Roll {
     constructor(formula) { this.formula = formula; this.dice = []; this.terms = []; }
     static validate() { return true; }
-    async evaluate() { const [, n, f] = this.formula.match(/^(\d*)d(\d+)/); const results = Array.from({ length: Number(n) || 1 }, () => ({ result: 1 + Math.floor(Math.random() * f), active: true })); this.dice.push({ faces: Number(f), results }); this.total = results.reduce((m, r) => m + r.result, 0); this.result = String(this.total); return this; }
+    async evaluate() { const [, n, f] = this.formula.match(/^(\d*)d(\d+)/); const results = Array.from({ length: Number(n) || 1 }, () => ({ result: 1 + Math.floor(Math.random() * f), active: true })); this.dice.push({ faces: Number(f), results }); this.terms = this.dice; this.total = results.reduce((m, r) => m + r.result, 0); this.result = String(this.total); return this; }
     toJSON() { return { formula: this.formula, total: this.total }; }
   }
   class ChatMessage extends Doc {
@@ -76,7 +78,7 @@ function gamePage() {
 
   Object.assign(globalThis, {
     Hooks, Actor, Combat, Roll, ChatMessage, JournalEntry,
-    foundry: { utils, applications: { apps: { FilePicker: { implementation: FilePicker } } } },
+    foundry: { utils, applications: { apps: { FilePicker: { implementation: FilePicker } }, handlebars: { renderTemplate: async (_f, d) => "<p>" + d.cardTitle + "</p>" } } },
     CONST: { USER_ROLES: { GAMEMASTER: 4 }, DOCUMENT_OWNERSHIP_LEVELS: { OBSERVER: 2, OWNER: 3 }, TOKEN_DISPOSITIONS: { HOSTILE: -1, NEUTRAL: 0, FRIENDLY: 1 }, CHAT_MESSAGE_STYLES: { OTHER: 0, OOC: 1, IC: 2, EMOTE: 3 }, PLAYLIST_MODES: { DISABLED: -1, SEQUENTIAL: 0, SHUFFLE: 1, SIMULTANEOUS: 2 } },
     CONFIG: { Actor: { typeLabels: {} }, PlaylistSound: { documentClass: PlaylistSound }, sounds: {}, Canvas: { detectionModes: {} },
       MB: { abilitySheetOrder: ["strength", "agility", "presence", "toughness"], armorTiers: {}, itemEquipmentTypes: ["ammo", "armor", "container", "misc", "scroll", "shield", "weapon"], handed: {}, weaponTypes: {} } },
@@ -227,7 +229,7 @@ class FakeFoundry {
       if (!user) return res.writeHead(302, { Location: "/join" }).end();
       return html(`<!DOCTYPE html><script>const START = ${JSON.stringify({ user, active: [...this.active(), user], world: this.world }).replace(/</g, "\\u003c")};\n${foundry}\n(${gamePage})();</script>`);
     }
-    if (p.startsWith("/systems/")) return res.writeHead(200, { "Content-Type": "text/javascript" }).end(`export async function findAllowedClasses() { return globalThis.classes; }\nexport async function scvmifyActor() {}`);
+    if (p.startsWith("/systems/")) return res.writeHead(200, { "Content-Type": "text/javascript" }).end(`export async function findAllowedClasses() { return globalThis.classes; }\nexport async function scvmifyActor() {}\nexport async function rollPartyInitiative() { const r = await new Roll("1d6").evaluate(); await ChatMessage.create({ content: "initiative", rolls: [r] }); }`);
     if (p === "/browse") {
       const dir = decodeURIComponent(url.search.slice(1));
       return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ files: [...this.files.keys()].filter((f) => path.posix.dirname(f) === dir).map((f) => encodeURI(f)), dirs: [] }));
@@ -276,16 +278,16 @@ class FakeFoundry {
   }
 }
 // The whole rules bot with its browser, a program of its own, in the world of F. RULES_BOT=<folder>: another version of it.
-function startBot(F) {
+function startBot(F, again = "") { // again: the folder of an earlier one, with all it kept
   const { tmp, root } = require("./stand_in");
   const { spawn } = require("child_process");
-  const from = process.env.RULES_BOT || path.join(root, "rules-bot"), to = fs.mkdtempSync(path.join(tmp, "rules-bot-"));
-  for (const e of fs.readdirSync(from)) {
-    if (/^(node_modules|\.|scenes$|import$|config\.json|current-scene|library-)/.test(e)) continue;
+  const from = process.env.RULES_BOT || path.join(root, "rules-bot"), to = again || fs.mkdtempSync(path.join(tmp, "rules-bot-"));
+  for (const e of again ? [] : fs.readdirSync(from)) {
+    if (/^(node_modules|\.|scenes$|import$|config\.json|current-scene|fights|library-)/.test(e)) continue;
     fs.cpSync(path.join(from, e), path.join(to, e), { recursive: true });
   }
-  fs.symlinkSync(fs.realpathSync(path.join(root, "rules-bot/node_modules")), path.join(to, "node_modules"), "junction");
-  fs.writeFileSync(path.join(to, "current-scene.json"), JSON.stringify({ name: "hall", path: "worlds/w/foundry3d-scenes/hall.json", version: "1", worldId: "w" }));
+  if (!again) fs.symlinkSync(fs.realpathSync(path.join(root, "rules-bot/node_modules")), path.join(to, "node_modules"), "junction");
+  if (!again) fs.writeFileSync(path.join(to, "current-scene.json"), JSON.stringify({ name: "hall", path: "worlds/w/foundry3d-scenes/hall.json", version: "1", worldId: "w" }));
   const bot = { log: "", dir: to };
   bot.p = spawn(process.execPath, ["bot.js"], { cwd: to, env: { ...process.env, FOUNDRY3D_URL: F.url, FOUNDRY3D_BOT_USER: "Bot", FOUNDRY3D_BOT_PASSWORD: "", FOUNDRY3D_LIBRARY: "" } });
   for (const s of [bot.p.stdout, bot.p.stderr]) s.on("data", (b) => { bot.log += b; if (process.env.LOG) process.stderr.write("BOT " + b); });

@@ -682,7 +682,7 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - `bot_runner.gd` keeps the bot running once it was in Foundry (`starting_again`, 2 to 30 s between tries; not after exit code 3 = another world). After 90 s without an answer, while Foundry itself is heard, `main.gd` restarts it.
 - Every start of the bot has an id (`BOOT`, in the message `system`). `started {boot}` goes to all when it is ready, and to whoever says `here` without having joined; clients that joined an older one join again (`_join_anew`) and stay in their scene.
 - `comeBack`: what was asked of Foundry's page just before a drop is never answered, so `install` can be cut short.
-- Fights live in the bot: they go on after a lost connection, not after the bot was started anew.
+- Fights go on too, see "Fights go on after the bot is started anew".
 - GM: File > Leave game...
 - Check: `node tools/check_reconnect.js` (`ONLY=quiet` = only the false alarm).
 
@@ -710,6 +710,15 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Only for show: also off-turn, never an attack. Those that go on (sit, dance ...) end when the character walks away, or the same one is chosen again.
 - Message: client `my-act {act}` ("" = stop), for whoever they play; the rest is the GM's `animate`.
 - Check: `node tools/check_animate.js`.
+
+### Fights go on after the bot is started anew (owner report, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** "A fight restarting on a lost connection is a BIG problem". Two causes: the bot had fights only in its memory, so every new start of it lost them; and a player who dropped on their own turn got their squares back (`main.gd`, `turn_walker` at joining).
+- `rules-bot/keep.js` writes them to `fights.json` (per world) after every change and once a second (`bot.js keepFights`); `takeUpFights` brings them back once the characters are in: whose turn, what is used up, what Reset turn puts back, waiting turns, initiative still to be rolled, open questions (`flows.js save` / `restore`), attacks the GM can undo, and of the scene what scripts and players changed (`KEPT_OF_SCENE`: doors, sprung traps ...). So a fight also waits when the game is closed in the middle of it.
+- Everything put on a `turn` is kept as it is, Maps and Sets too: keep it plain data. Promises and the like go into `PASSING`; a flow's own functions have to be made anew in `takeUpFights`.
+- A fight ended in Foundry's tracker meanwhile doesn't come back.
+- Known: a roll that was being carried out in the very moment the bot was killed is lost.
+- Check: `node tools/check_fight_restart.js`.
 
 ## 14. Roadmap
 

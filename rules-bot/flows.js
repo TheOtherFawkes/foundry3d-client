@@ -16,7 +16,7 @@
 // refs: { attacker, target, targets: [] }, each { key, userId, actorId, sceneId, tokenId, enemy, name }.
 // A target can also be several players at once: { key, name, group: () => user ids }; the first answer counts.
 
-module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onEnd, onShow, hiddenNow }) => {
+module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onEnd, onShow, hiddenNow, onChange }) => {
   const flows = new Map(); // id -> flow
   const asking = new Map(); // character key -> id of the flow that is asking it
   let nextId = 1;
@@ -90,6 +90,7 @@ module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onE
       else waitingSent.delete(scene);
       sendWaiting("all", scene, list);
     }
+    onChange();
   }
 
   // What a hidden roll is about is only for the GMs, who get the whole list after the others.
@@ -121,6 +122,7 @@ module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onE
     flow.busy = true;
     const asked = flow.prompt;
     flow.prompt = null;
+    onChange();
     for (const u of [...flow.sentTo]) unsend(flow, u);
     let r;
     try {
@@ -224,7 +226,22 @@ module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onE
     return flow;
   }
 
+  // The open questions in these scenes, to go on with after the rules bot was started anew. Not those that are
+  // being carried out this moment, nor initiative, which the fight asks for again.
+  const KEPT = ["id", "kind", "args", "state", "refs", "scene", "by", "light", "face", "order", "after", "hidden", "areaLights", "step", "prompt", "rolled", "later", "hit", "worked", "damage", "fall"];
+  const save = (scenes) => [...flows.values()].filter((f) => f.prompt && !f.busy && !f.own && scenes.includes(f.scene))
+    .map((f) => ({ ...Object.fromEntries(KEPT.map((k) => [k, f[k]])), extra: { turnId: f.extra.turnId || null, gift: f.extra.gift || null } }));
+  function restore(list) {
+    for (const f of list) {
+      const flow = { ...f, push: "", own: null, keep: false, begun: null, sentTo: new Set(), busy: false, strikes: [] };
+      flow.done = new Promise((r) => { flow.finish = r; });
+      flows.set(flow.id, flow);
+      nextId = Math.max(nextId, flow.id + 1);
+    }
+  }
+
   return {
+    save, restore,
     begin, answer, push, cancel, refresh, tell, hide, hiddenChanged, isHidden,
     list: () => [...flows.values()],
     // This user's client starts from nothing (joined again) or is gone: forget what it was sent.
