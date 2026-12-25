@@ -1497,10 +1497,10 @@ function cleanScene(scene) {
   const walls = (Array.isArray(scene.walls) ? scene.walls : [])
     .filter((w) => Array.isArray(w) && num(w[0]) && num(w[1]) && (w[2] === "x" || w[2] === "z"))
     .map((w) => withTex([Math.round(w[0] * 2) / 2, Math.round(w[1] * 2) / 2, w[2]], w[3]));
-  // Effects on squares: [x, z, kind, facing]. Unknown kinds are dropped.
+  // Effects on squares: [x, z, kind, facing, group, height of the cave floor]. Unknown kinds are dropped.
   const effects = (Array.isArray(scene.effects) ? scene.effects : [])
     .filter((e) => Array.isArray(e) && num(e[0]) && num(e[1]) && SCENE_EFFECTS.includes(e[2]))
-    .map((e) => [Math.round(e[0]), Math.round(e[1]), e[2], num(e[3]) ? Math.round(e[3] * 1e5) / 1e5 : 0, ...(num(e[4]) && e[4] > 0 ? [Math.round(e[4])] : [])]);
+    .map((e) => [Math.round(e[0]), Math.round(e[1]), e[2], num(e[3]) ? Math.round(e[3] * 1e5) / 1e5 : 0, ...(num(e[5]) && e[5] > 0 ? [num(e[4]) ? Math.max(0, Math.round(e[4])) : 0, Math.round(e[5] * 100) / 100] : num(e[4]) && e[4] > 0 ? [Math.round(e[4])] : [])]);
   // Objects anywhere on the map: [kind, x, z, facing, size, texture or -1].
   // Level heights (builder update 2): 0 = ground.
   const lvl = (v) => (num(v) ? Math.max(0, r2(v)) : 0);
@@ -1833,7 +1833,7 @@ async function placeEnemies(list) {
     if (one) Object.assign(e, drawn(one, e.tall && e));
   }
   const newIds = (await contentLocked(() => foundry(F.enemyPlace, { sceneId: syncSceneId, list, types: ENEMY_TYPES }))) || [];
-  newIds.forEach((id, i) => list[i] && zoneUpdate(stateNow(list[i].scene), enemyKey(id), list[i].x, list[i].z, null));
+  newIds.forEach((id, i) => list[i] && zoneUpdate(stateNow(list[i].scene), enemyKey(id), list[i].x, list[i].z, list[i].y, null));
   await broadcastPositions();
   return newIds;
 }
@@ -2293,7 +2293,7 @@ async function joinPlayer(from, replyType, actorId, group = "") { // group: the 
   noteApart();
   if (place !== shownName() && !sc.started) runStarts(sc); // the bot was started anew with the group elsewhere
   if (giveBack(from)) played = true;
-  zoneUpdate(stateNow(j.scene), playerKey(from), j.position ? j.position.x : 0, j.position ? j.position.z : 0, null);
+  zoneUpdate(stateNow(j.scene), playerKey(from), j.position ? j.position.x : 0, j.position ? j.position.z : 0, j.position?.y, null);
   console.log("Player joined as " + j.character.name);
   fallenSent.delete(from);
   send({ to: from, type: replyType, character: j.character, position: j.position, fallbacks: start.fallbacks,
@@ -2468,7 +2468,7 @@ async function bringIn(userId, actorId, near = null) {
   j.players = new Set([userId]);
   sessions.set(actorId, j);
   noteApart();
-  zoneUpdate(sc, playerKey(actorId), at.x, at.z, null);
+  zoneUpdate(sc, playerKey(actorId), at.x, at.z, at.y, null);
   send({ to: "all", type: "look", ...lookOf(actorId, j) });
   await joinFight(j);
   await broadcastPositions();
@@ -3772,9 +3772,9 @@ async function handle(from, msg) {
         const key = actorKey(from, s);
         // A trigger that teleports them stops the rest of this batch counting.
         const jumped = teleportedAt.get(from);
-        for (const p of points.concat([[x, z]])) {
+        for (const p of points.concat([[x, z, 0, y]])) {
           if (teleportedAt.get(from) !== jumped) break;
-          zoneUpdate(sc, key, p[0], p[1], who);
+          zoneUpdate(sc, key, p[0], p[1], p[3] ?? y, who);
         }
         break;
       }
@@ -4595,7 +4595,7 @@ async function handle(from, msg) {
         });
         jumped(uid, start, !!riders.vehicleOf(stateNow(s.scene), playerKey(uid)));
         await pullsBack(stateNow(s.scene), playerKey(uid), turnIn(s.scene)?.player).catch((e) => console.warn("Could not hook it up again: " + e.message));
-        zoneUpdate(stateNow(s.scene), playerKey(uid), start.x, start.z, null);
+        zoneUpdate(stateNow(s.scene), playerKey(uid), start.x, start.z, start.y || 0, null);
         send({ to: "all", type: "teleport", scene: s.scene, userId: uid, x: start.x, z: start.z, y: start.y || 0 });
         send({ to: from, type: "turn-reset", x: start.x, z: start.z, y: start.y || 0 });
         broadcastTurn(s.scene);
@@ -5178,7 +5178,7 @@ async function handle(from, msg) {
         stateNow(its).movedFrom.delete(String(msg.id || "")); // the GM's own place for it counts now
         await broadcastPositions();
         // Triggers run only in the scene the players are on.
-        zoneUpdate(stateNow(its), enemyKey(String(msg.id || "")), x, z, { kind: "enemy", id: String(msg.id || ""), name: null });
+        zoneUpdate(stateNow(its), enemyKey(String(msg.id || "")), x, z, y ?? b?.at.y, { kind: "enemy", id: String(msg.id || ""), name: null });
         break;
       }
       case "player-move": {
@@ -5196,7 +5196,7 @@ async function handle(from, msg) {
         await foundry(F.moveToken, { scene: s.scene, sceneId: s.sceneId, tokenId: s.tokenId, x, z, y, rot: s.rot });
         send({ to: "all", type: "teleport", scene: s.scene, userId: key, x, z, y });
         reachCheckpoint(s, checkpointAt(sc, x, z, y));
-        zoneUpdate(sc, playerKey(key), x, z, whoOf(key, s));
+        zoneUpdate(sc, playerKey(key), x, z, y, whoOf(key, s));
         await broadcastPositions();
         break;
       }
@@ -6422,7 +6422,7 @@ function leadPlayer(sc, key, order, notes) {
     for (const [x, z, face, y] of part) {
       s.at = { x, z, y };
       s.rot = face;
-      zoneUpdate(sc, playerKey(key), x, z, who);
+      zoneUpdate(sc, playerKey(key), x, z, y, who);
       if (led.get(key) !== me) return clearInterval(timer); // a trigger put them elsewhere
     }
     for (const p of possessed.values()) if (p.ownerId === key) { p.at = s.at; p.rot = s.rot; }
@@ -6511,7 +6511,7 @@ function bringAlong(sc, b, lead) {
   const at = besideOf(lead, ++brought);
   creatureJumped(sc, b.id, at);
   send({ to: "all", type: "teleport", scene: sc.name, id: b.id, ...at });
-  zoneUpdate(sc, enemyKey(b.id), at.x, at.z, null);
+  zoneUpdate(sc, enemyKey(b.id), at.x, at.z, at.y, null);
   writeTokens([{ id: b.id, ...at, rot: b.rot }]).then(broadcastPositions).catch((e) => console.warn(b.name + " could not go along: " + e.message));
 }
 
@@ -6530,7 +6530,7 @@ async function followTick(sc) {
     if (what === "jump") {
       const to = besideOf(lead, ++brought);
       jumped(key, to);
-      zoneUpdate(sc, playerKey(key), to.x, to.z, null);
+      zoneUpdate(sc, playerKey(key), to.x, to.z, to.y, null);
       foundry(F.moveToken, { scene: s.scene, sceneId: s.sceneId, tokenId: s.tokenId, ...to, rot: s.rot }).catch(() => {});
       send({ to: "all", type: "teleport", scene: s.scene, userId: key, ...to });
     }
@@ -6688,13 +6688,13 @@ async function runEnemyOrders(sc, orders, positions, notes) {
       sc.movedFrom.delete(p.id); // the GM's own place for it counts now
       walkEnemy(sc, p.id, p.from, p.path, ENEMY_WALK_SPEED);
       // Trigger zones go by square: count every square the way passes.
-      let [zx, zz] = p.from;
-      for (const [x, z] of p.path) {
+      let [zx, zz, zy = p.path[0]?.[2]] = p.from;
+      for (const [x, z, y] of p.path) {
         const n = Math.max(1, Math.ceil(Math.hypot(x - zx, z - zz) / 0.25));
         for (let k = 1; k <= n; k++) {
-          zoneUpdate(sc, enemyKey(p.id), zx + ((x - zx) * k) / n, zz + ((z - zz) * k) / n, { kind: "enemy", id: p.id, name: null });
+          zoneUpdate(sc, enemyKey(p.id), zx + ((x - zx) * k) / n, zz + ((z - zz) * k) / n, zy + ((y - zy) * k) / n, { kind: "enemy", id: p.id, name: null });
         }
-        zx = x; zz = z;
+        zx = x; zz = z; zy = y;
       }
     }
   }
@@ -7922,7 +7922,7 @@ function setLogic(sc, clean, live = false) {
       console.warn(`Trigger '${t.name}' is off: ${e.message}`);
       continue;
     }
-    triggers.push({ id: t.id, name: t.name, cells: new Set(t.cells.map((c) => c[0] + "," + c[1])), program });
+    triggers.push({ id: t.id, name: t.name, cells: new Map(t.cells.map((c) => [c[0] + "," + c[1], c[2]])), program });
   }
   const checkpoints = new Map();
   for (const c of clean.checkpoints || []) checkpoints.set(c.name.toLowerCase(), { x: c.x, z: c.z, y: c.y || 0, name: c.name });
@@ -8023,7 +8023,7 @@ async function resetTriggers(sc) {
     await foundry(F.enemiesMove, { sceneId: syncSceneId, list: back });
     for (const c of back) {
       creatureJumped(sc, c.id, c);
-      zoneUpdate(sc, enemyKey(c.id), c.x, c.z, null);
+      zoneUpdate(sc, enemyKey(c.id), c.x, c.z, c.y, null);
     }
     count(back.length, "creature back in place", "creatures back in place");
   }
@@ -8060,16 +8060,16 @@ function runStarts(sc) {
 }
 
 // Squares where a player can press E (WHEN ... USES triggers), with the hint text.
-// Names are listed once; each spot is [x, z, index into names].
+// Names are listed once; each spot is [x, z, index into names, height in a carved cave].
 function useSpotsMessage(to, sc) {
   const names = [];
   const spots = [];
   for (const t of sc.logic.triggers) {
     if (t.program.on !== "uses") continue;
     names.push(t.name);
-    for (const c of t.cells) {
+    for (const [c, h] of t.cells) {
       const [x, z] = c.split(",").map(Number);
-      spots.push([x, z, names.length - 1]);
+      spots.push([x, z, names.length - 1, ...(h === undefined ? [] : [h])]);
     }
   }
   return { to, type: "use-spots", scene: sc.name, names, spots };
@@ -8092,14 +8092,18 @@ function distanceTrigger(sc, t, w, that) {
   fireTrigger(sc, t, w.key, who, w.x, w.z, that).catch((e) => console.error(`Trigger '${t.name}' failed: ${e.message}`));
 }
 
-// Someone stands at (x, z). `who` = { kind: "player"|"enemy", userId|id, name }, or
+// A square painted in a carved cave has a height: whoever passes above or below it isn't in the zone.
+const ZONE_NEAR = 1.2;
+const inZone = (t, cell, y) => t.cells.has(cell) && (t.cells.get(cell) === undefined || !Number.isFinite(y) || Math.abs(t.cells.get(cell) - y) < ZONE_NEAR);
+
+// Someone stands at (x, z), at height y. `who` = { kind: "player"|"enemy", userId|id, name }, or
 // null to update silently (joining, being placed, jumping): no trigger fires.
 // Triggers run only in scenes players are on.
-function zoneUpdate(sc, key, x, z, who) {
+function zoneUpdate(sc, key, x, z, y, who) {
   if (!who) behave.forget(sc, key);
   if (!Number.isFinite(x) || !Number.isFinite(z)) return;
   const cell = Math.round(x) + "," + Math.round(z);
-  const now = new Set(sc.logic.triggers.filter((t) => t.cells.has(cell)).map((t) => t.id));
+  const now = new Set(sc.logic.triggers.filter((t) => inZone(t, cell, y)).map((t) => t.id));
   const before = sc.zones.get(key);
   sc.zones.set(key, now);
   if (!who || !before || !isLive(sc.name)) return;
@@ -8325,14 +8329,14 @@ async function runAction(a, ctx) {
         if (!s) throw new Error("that player left.");
         jumped(who.userId, { x: c.x, z: c.z, y: c.y || 0 });
         reachCheckpoint(s, c);
-        zoneUpdate(sc, ctx.key, c.x, c.z, null);
+        zoneUpdate(sc, ctx.key, c.x, c.z, c.y || 0, null);
         await foundry(F.moveToken, { scene: sc.name, sceneId: s.sceneId, tokenId: s.tokenId, x: c.x, z: c.z, y: c.y || 0 });
         send({ to: "all", type: "teleport", scene: sc.name, userId: who.userId, x: c.x, z: c.z, y: c.y || 0 });
       } else {
         const e = (await shownEnemies(sc.name)).find((en) => en.id === who.id);
         if (!e) throw new Error("that enemy is gone.");
         noteSpot(sc, e);
-        zoneUpdate(sc, ctx.key, c.x, c.z, null);
+        zoneUpdate(sc, ctx.key, c.x, c.z, c.y || 0, null);
         await foundry(F.enemyMove, { sceneId: syncSceneId, id: who.id, x: c.x, z: c.z, rot: e.rot || 0 });
         creatureJumped(sc, who.id, { x: c.x, z: c.z, y: c.y || 0 });
         await broadcastPositions();
@@ -8595,7 +8599,7 @@ const behave = Behave({
   writeSoon: (list) => list.forEach((o) => soon.set(o.id, o)),
   walk: walkEnemy,
   lockedAt: (sc, from, path) => doorsOn(sc, from, path).find((o) => o.d.lock)?.i ?? -1,
-  zone: (sc, b, x, z) => zoneUpdate(sc, enemyKey(b.id), x, z, { kind: "enemy", id: b.id, name: b.name }),
+  zone: (sc, b, x, z, y) => zoneUpdate(sc, enemyKey(b.id), x, z, y, { kind: "enemy", id: b.id, name: b.name }),
   near: distanceTrigger,
   noteSpot,
   tell: tellBehave,
@@ -8636,10 +8640,10 @@ const riders = Riders({
   seats: (id, seats) => foundry(F.setRide, { sceneId: syncSceneId, list: [{ id, seats }] }).catch((e) => console.warn("Could not store how they sit: " + e.message)),
   hook: (id, hauler) => foundry(F.setRide, { sceneId: syncSceneId, list: [{ id, hauler }] }).catch((e) => console.warn("Could not store who pulls it: " + e.message)),
   changed: (sc) => ridesChanged(sc).catch(() => {}),
-  zone(sc, key, x, z) {
+  zone(sc, key, x, z, y) {
     const id = key.slice(2);
-    if (key[0] === "e") zoneUpdate(sc, key, x, z, { kind: "enemy", id, name: sc.beings.get(id)?.name || null });
-    else zoneUpdate(sc, key, x, z, whoOf(id, sessions.get(id)));
+    if (key[0] === "e") zoneUpdate(sc, key, x, z, y, { kind: "enemy", id, name: sc.beings.get(id)?.name || null });
+    else zoneUpdate(sc, key, x, z, y, whoOf(id, sessions.get(id)));
   },
 });
 // Where a creature is that goes along with others: on somebody's back, or with a driver.
@@ -8709,7 +8713,7 @@ const travel = Travel({
     for (const [x, z, face, y] of points) {
       s.at = { x, z, y };
       s.rot = face;
-      zoneUpdate(sc, playerKey(key), x, z, who);
+      zoneUpdate(sc, playerKey(key), x, z, y, who);
       if (teleportedAt.get(key) !== jumps) break; // a trigger put them elsewhere
     }
     if (write && s.at) {

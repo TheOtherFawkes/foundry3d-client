@@ -512,7 +512,7 @@ function cleanLogic(logic, known) {
     const name = String(t.name || id).trim() || id;
     const cells = (Array.isArray(t.cells) ? t.cells : [])
       .filter((c) => Array.isArray(c) && isNum(c[0]) && isNum(c[1]))
-      .map((c) => [Math.round(c[0]), Math.round(c[1])]);
+      .map((c) => [Math.round(c[0]), Math.round(c[1]), ...(isNum(c[2]) ? [Math.round(c[2] * 100) / 100] : [])]); // height: in a carved cave
     const script = String(t.script || "");
     try {
       const p = parseScript(script);

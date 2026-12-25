@@ -380,7 +380,7 @@ module.exports = (on) => {
   function step(sc, b) {
     const at = where(b), last = b.zoneAt || at;
     const n = Math.min(400, Math.max(1, Math.ceil(Math.hypot(at.x - last.x, at.z - last.z) / 0.25)));
-    for (let k = 1; k <= n; k++) on.zone(sc, b, last.x + ((at.x - last.x) * k) / n, last.z + ((at.z - last.z) * k) / n);
+    for (let k = 1; k <= n; k++) on.zone(sc, b, last.x + ((at.x - last.x) * k) / n, last.z + ((at.z - last.z) * k) / n, last.y + ((at.y - last.y) * k) / n);
     b.zoneAt = at;
   }
 
@@ -566,7 +566,7 @@ module.exports = (on) => {
       on.walk(sc, b.id, from, path, (a.flee ? a.flee.speed : a.speed) * (b.pace || 1));
       b.mine = true;
       b.runs = !!a.flee;
-      b.zoneAt = { x: from[0], z: from[1] };
+      b.zoneAt = { x: from[0], z: from[1], y: from[2] ?? y };
       b.arrive = a.flee || a.follow ? null : { what: a.what, pause: a.pause };
     }
   }

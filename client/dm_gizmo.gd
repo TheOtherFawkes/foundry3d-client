@@ -225,6 +225,7 @@ func _built_place() -> Transform3D:
 				var f: Dictionary = view.effects[r["i"]]
 				pts = [Vector2(f["x"], f["z"])]
 				turn = f["rot"]
+				y = (f["node"] as Node3D).position.y
 			"checkpoint":
 				var c: Dictionary = dm.checkpoints[r["i"]]
 				pts = [Vector2(c["x"], c["z"])]

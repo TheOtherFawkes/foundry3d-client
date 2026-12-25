@@ -512,7 +512,10 @@ func _find_links() -> Array:
 	var solids := _solids() if not view.rock.is_empty() else {}
 	for l in _caves.links + _caves.mouths(_way_over) if not view.rock.is_empty() else []:
 		if _stands_in(solids, l[0], l[2]):
-			continue
+			var short: Array = (l[5] if l.size() > 5 else []).filter(func(s): return not _stands_in(solids, s[0], s[1]))
+			if short.is_empty():
+				continue
+			l = [short[0][0], l[1], short[0][1], l[3], ""]
 		var ka: float = SHEETS + l[1]
 		var kb: float = SHEETS + l[3] if l[3] >= 0 else _level_at(l[2])
 		if ka != kb:

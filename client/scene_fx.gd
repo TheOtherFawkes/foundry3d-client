@@ -668,7 +668,7 @@ func _pick_lights() -> void:
 	var list: Array = []
 	for s in _sources:
 		if int(s["neg"]) > 0:
-			(s["node"] as Node3D).visible = not dm or view._shown(s["level"])
+			(s["node"] as Node3D).visible = not dm or view.shown_at((s["node"] as Node3D).global_position, s["level"])
 			continue
 		var n: OmniLight3D = s["node"]
 		if not on:  # lamps would wash out the even light

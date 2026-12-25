@@ -382,9 +382,18 @@ func _pits() -> void:
 
 func _generated() -> void:
 	var Gen = load("res://dungeon_gen.gd")
-	for climb in [0.0, 8.0, 20.0]:
+	# A column from the GM's own list of what lies about in caves (it comes without a height of its own).
+	var CG = load("res://carved_gen.gd")
+	var all0: Dictionary = Gen.generate(Gen.PRESETS["Carved cave"])
+	var c0: Vector2 = all0["cave"]["chambers"][0]["c"]
+	var with := {"props": [["column_gen", c0.x, c0.y, 0.0, 1.0, -1, 0, -1, CG._floor(all0["cave"], 0, c0)]]}
+	CG._settle(with, CG.carve(all0["cave"], 0.5, 1))
+	ok("a column from a clutter list reaches the ceiling", with["props"].size() == 1 and with["props"][0].size() == 18 and with["props"][0][17] > 0.0, str(with))
+	for climb in [0.0, 8.0, 20.0, 12.0]:
 		var o: Dictionary = Gen.PRESETS["Carved cave"].duplicate()
 		o.merge({"seed": 4, "climb": climb}, true)
+		if climb == 12.0:  # as different as it gets
+			o.merge({"h_vary": 1.0, "w_vary": 1.0}, true)
 		var t := Time.get_ticks_usec()
 		var all: Dictionary = Gen.generate(o)
 		var made: Dictionary = all["scene"]
@@ -397,10 +406,26 @@ func _generated() -> void:
 		await _done()
 		print("climb %.0f: made in %.0f ms, loaded in %.0f ms, %d blocks, %d objects, %.0f KB" % [climb, took, (Time.get_ticks_usec() - t) / 1000.0, v.rock.blocks.size(), v.props.size(), JSON.stringify(made["rock"]).length() / 1024.0])
 		_slopes(all["cave"], climb)
+		_heights(all["cave"], o)
 		ok("creatures at random land on its floors", _random_ok(), "")
 		var c := Vector3(made["spawn"][0], made["spawn"][2], made["spawn"][1])
 		ok("one can stand at the spawn point", v.can_stand(c, 0.25) and absf(v.ground_at(Vector2(c.x, c.z), c.y) - c.y) < 0.1, str(c))
 		await _pictures(all["cave"], "climb%.0f" % climb)
+
+
+# Low and vaulted chambers, narrow and wide tunnels in one cave; room for the head everywhere.
+func _heights(cave: Dictionary, o: Dictionary) -> void:
+	var tall: Array = cave["chambers"].map(func(c): return v.rock.ceiling(c["c"], load("res://carved_gen.gd")._floor(cave, cave["chambers"].find(c), c["c"]) + 0.3) - c["y"])
+	var wide: Array = cave["tunnels"].map(func(t): return t["hw"] * 2.0)
+	var least := INF
+	for t in cave["tunnels"]:
+		for i in range(t["from"], t["to"] + 1):
+			var on: float = v.rock.near(t["pts"][i], t["y"][i] + 0.2, 0.8)
+			least = minf(least, v.rock.ceiling(t["pts"][i], on) - on)
+	print("chambers %.1f to %.1f high, tunnels %.1f to %.1f wide, lowest passage %.2f" % [tall.min(), tall.max(), wide.min(), wide.max(), least])
+	ok("low and vaulted chambers", tall.max() - tall.min() > o["height"] * o["h_vary"] * 0.8, str(tall))
+	ok("narrow and wide tunnels", wide.max() - wide.min() > o["hall_w"] * o["w_vary"] * 0.6, str(wide))
+	ok("room for the head", least > 1.25, "%.2f" % least)
 
 
 # Every tunnel is as steep as planned and no steeper, lies free of the others, and one walks

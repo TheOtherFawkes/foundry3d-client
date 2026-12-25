@@ -1761,7 +1761,7 @@ func _take_snapshot(only = null) -> void:
 					move_snap[r["t"] + "s"].append([r["i"], q, y, wall])
 			"effect":
 				var e: Dictionary = view.effects[r["i"]]
-				move_snap["effects"].append([r, str(r["i"]), Vector2(e["x"], e["z"]), float(e["rot"])])
+				move_snap["effects"].append([r, str(r["i"]), Vector2(e["x"], e["z"]), float(e["rot"]), float(e["y"])])
 			"ground":
 				var g: Dictionary = view.grounds[r["i"]]
 				move_snap["grounds"].append([g, r])
@@ -1776,7 +1776,7 @@ func _take_snapshot(only = null) -> void:
 			"spawn":
 				move_snap["marks"].append(["spawn", null, Vector2(view.spawn.x, view.spawn.z), view.spawn.y])
 			"zone":
-				move_snap["marks"].append(["zone", dm.triggers[r["i"]], (dm.triggers[r["i"]]["cells"] as Dictionary).keys(), float(dm.triggers[r["i"]].get("y", 0.0))])
+				move_snap["marks"].append(["zone", dm.triggers[r["i"]], (dm.triggers[r["i"]]["cells"] as Dictionary).duplicate(), float(dm.triggers[r["i"]].get("y", 0.0))])
 
 
 # The snapshot of the room or line wall r is (a part of).
@@ -2068,8 +2068,9 @@ func _move_squares(tf: Callable, turn: float) -> void:
 	var goes := {}  # the keys then
 	for x in list:
 		var c := _square(tf.call(x[2]))
-		var key := SceneView.effect_key(c.x, c.y, all[x[1]]["kind"])
-		to[x[1]] = [c, key, x]
+		var y := _on_cave(Vector2(c), x[4]) if x[4] > 0.0 else 0.0
+		var key := SceneView.effect_key(c.x, c.y, all[x[1]]["kind"], y)
+		to[x[1]] = [c, key, x, y]
 		goes[key] = true
 	if goes.size() < to.size() or goes.keys().any(func(k): return all.has(k) and not to.has(k)):
 		return
@@ -2082,14 +2083,24 @@ func _move_squares(tf: Callable, turn: float) -> void:
 			e["x"] = c.x
 			e["z"] = c.y
 			e["rot"] = wrapf(float(to[k][2][3]) - turn, -PI, PI)
+			e["y"] = to[k][3]
 			(e["node"] as Node3D).position.x = c.x
 			(e["node"] as Node3D).position.z = c.y
+			if e["y"] > 0.0:
+				(e["node"] as Node3D).position.y = view._effect_y(e)
+				to[k][2][4] = e["y"]
 			(e["node"] as Node3D).rotation.y = e["rot"]
 		all[to[k][1] if to.has(k) else k] = e
 	for k in to:
 		var x: Array = to[k][2]
 		x[1] = to[k][1]
 		x[0]["i"] = x[1]
+
+
+# The height of the carved cave's floor at p for what stood on one at y and is moved along it; else y.
+func _on_cave(p: Vector2, y: float) -> float:
+	var on: float = view.rock.near(p, y, 1.5)
+	return snappedf(on, 0.01) if on > -INF else y
 
 
 # Checkpoints, the spawn point and trigger zones (whole squares; zones turn by 90° only).
@@ -2102,19 +2113,26 @@ func _move_marks(tf: Callable, turn: float, pivot: Vector2, d: Vector2, up: Call
 			"checkpoint":
 				var c := _square(tf.call(m[2]))
 				var y: float = up.call(m[3])
+				if is_equal_approx(y, m[3]):
+					m[3] = _on_cave(Vector2(c), y)
+					y = m[3]
 				if not dm.checkpoints.any(func(o): return not is_same(o, m[1]) and int(o["x"]) == c.x and int(o["z"]) == c.y and absf(float(o["y"]) - y) < 0.01):
 					m[1]["x"] = c.x
 					m[1]["z"] = c.y
 					m[1]["y"] = y
 			"spawn":
 				var q: Vector2 = tf.call(m[2])
+				if is_equal_approx(up.call(m[3]), m[3]):
+					m[3] = _on_cave(q, m[3])
 				view.spawn = Vector3(q.x, up.call(m[3]), q.y)
 			"zone":
 				var quarter := roundf(turn / (PI / 2.0)) * PI / 2.0
 				var cells := {}
 				for key in m[2]:
 					var c := _square((Vector2(int(str(key).get_slice(",", 0)), int(str(key).get_slice(",", 1))) - pivot).rotated(quarter) + pivot + d)
-					cells["%d,%d" % [c.x, c.y]] = true
+					if m[2][key] is float:
+						m[2][key] = _on_cave(Vector2(c), m[2][key])
+					cells["%d,%d" % [c.x, c.y]] = m[2][key]
 				m[1]["cells"] = cells
 				if m[1].has("f"):
 					m[1]["y"] = up.call(m[3])
@@ -2372,7 +2390,9 @@ func _gather() -> Dictionary:
 				levels.append(float(rmp["y0"]))
 			"effect":
 				var fx: Dictionary = view.effects[r["i"]]
-				data["effects"].append({"x": fx["x"], "z": fx["z"], "kind": fx["kind"], "rot": fx["rot"]})
+				data["effects"].append({"x": fx["x"], "z": fx["z"], "kind": fx["kind"], "rot": fx["rot"], "y": fx["y"]})
+				if fx["y"] > 0.0:
+					levels.append(fx["y"])
 				pts.append(Vector2(fx["x"], fx["z"]))
 				levels.append(0.0)
 			"sticker":
@@ -2577,13 +2597,15 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 			view.sounds[si]["h"] = s["h"]
 		new_sel.append({"t": "sound", "i": si})
 	for fx in data["effects"]:
-		if absf(shift) > 0.01:
-			skipped += 1  # effects live on level 0 only
+		var ey := float(fx.get("y", 0.0))
+		if absf(shift) > 0.01 and ey <= 0.0:
+			skipped += 1  # effects live on level 0 only, except in carved caves
 			continue
+		ey = maxf(0.01, ey + shift) if ey > 0.0 else 0.0
 		var ex := roundi(float(fx["x"]) + d.x)
 		var ez := roundi(float(fx["z"]) + d.y)
-		view.add_effect(ex, ez, str(fx["kind"]), float(fx["rot"]))
-		new_sel.append({"t": "effect", "i": SceneView.effect_key(ex, ez, str(fx["kind"]))})
+		view.add_effect(ex, ez, str(fx["kind"]), float(fx["rot"]), 0, ey)
+		new_sel.append({"t": "effect", "i": SceneView.effect_key(ex, ez, str(fx["kind"]), ey)})
 	if view.fx != null:
 		view.fx.moved = true
 	view.rebuild_rooms()
@@ -2757,7 +2779,7 @@ func delete_selection() -> void:
 				view.spawn = null
 			"effect":
 				var fx: Dictionary = view.effects[r["i"]]
-				view.remove_effect(int(fx["x"]), int(fx["z"]), str(fx["kind"]))
+				view.remove_effect(int(fx["x"]), int(fx["z"]), str(fx["kind"]), float(fx["y"]))
 			"seg":
 				# A whole line wall goes; a stretch of a room's outline becomes an opening.
 				var li := int(r["owner"][1])

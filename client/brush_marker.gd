@@ -203,11 +203,16 @@ func area(screen: Vector2) -> Dictionary:
 		var on = dm._surface_point(screen)
 		return _smooth_area(screen, on) if on != null else {}
 	if dm.tool == "objects":
-		var on = dm._surface_point(screen)
-		if on == null or not dm.scatter_check.button_pressed:
+		if not dm.scatter_check.button_pressed:
 			return {}
-		return _spot(Vector2(on.x, on.z), dm.scatter.reach(), y, 1)
-	var p = dm._surface_point(screen) if dm.tool in ["floor", "hard"] else dm._ground_point(screen)
+		var cave = dm._cave_point(screen)
+		var on = cave if cave != null else dm._surface_point(screen)
+		return _spot(Vector2(on.x, on.z), dm.scatter.reach(), cave.y if cave != null else y, 1) if on != null else {}
+	var p = dm._place_point(screen) if dm.tool in ["trigger", "checkpoint", "spawn"] else dm._cave_point(screen) if dm.tool == "hard" else null
+	if p != null:
+		y = p.y
+	else:
+		p = dm._surface_point(screen) if dm.tool in ["floor", "hard"] else dm._ground_point(screen)
 	if p == null:
 		return {}
 	var at := Vector2(p.x, p.z)
@@ -225,7 +230,7 @@ func area(screen: Vector2) -> Dictionary:
 				return {"floors": [{"rect": r, "y": y}]} if r.has_area() else {}
 			return _ground_brush(at, y, false)
 		"trigger", "hard":
-			return _brush(dm._cell_of(p), y)  # a zone counts on every level
+			return _brush(dm._cell_of(p), y)
 		"checkpoint":
 			return _cells_rect(dm._cell_of(p), 0, 1, y)
 		"spawn":

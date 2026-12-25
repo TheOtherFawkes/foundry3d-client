@@ -309,15 +309,16 @@ static func joined(open: Dictionary, p: Dictionary, at: Vector2, turn: float, y:
 	# Whole squares.
 	var taken_squares := {}
 	for e in out["effects"]:
-		taken_squares["%d,%d,%s" % [e[0], e[1], e[2]]] = true
+		taken_squares["%d,%d,%s,%s" % [e[0], e[1], e[2], e[5] if e.size() > 5 else 0.0]] = true
 	for e in src["effects"]:
 		var c := square(spin * _v(e))
-		var key := "%d,%d,%s" % [c.x, c.y, e[2]]
-		if level or taken_squares.has(key):
+		var high: float = up.call(e[5]) if e.size() > 5 else 0.0  # (in a carved cave)
+		var key := "%d,%d,%s,%s" % [c.x, c.y, e[2], high]
+		if level and high <= 0.0 or taken_squares.has(key):
 			left_out += 1
 			continue
 		taken_squares[key] = true
-		out["effects"].append([c.x, c.y, e[2], snappedf(wrapf(float(e[3]) - turn, -PI, PI), 0.00001), grp.call(e[4] if e.size() > 4 else 0)])
+		out["effects"].append([c.x, c.y, e[2], snappedf(wrapf(float(e[3]) - turn, -PI, PI), 0.00001), grp.call(e[4] if e.size() > 4 else 0)] + ([high] if high > 0.0 else []))
 	var roofs := {}
 	for f in src["roofs"]:
 		roofs[Vector2i(roundi(f[0]), roundi(f[1]))] = int(f[2]) if f.size() > 2 else -1
@@ -554,15 +555,17 @@ static func _logic(open: Dictionary, p: Dictionary, spin: Transform2D, y: float,
 		i += 1
 		var cells := {}
 		for c in t["cells"]:
-			cells[Vector2i(roundi(c[0]), roundi(c[1]))] = true
-		out["triggers"].append({"id": "%s_%d" % [id, i], "name": t["name"], "cells": turned_squares(cells, spin).keys().map(func(c): return [c.x, c.y]),
+			cells[Vector2i(roundi(c[0]), roundi(c[1]))] = [float(c[2]) + y] if c.size() > 2 else []  # (its height in a carved cave)
+		var turned := turned_squares(cells, spin)
+		out["triggers"].append({"id": "%s_%d" % [id, i], "name": t["name"], "cells": turned.keys().map(func(c): return [c.x, c.y] + turned[c]),
 				"script": rewritten(str(t["script"]), names, spin, y), "g": grp.call(t.get("g"))})
 	for a in p["logic"].get("ground", []):  # (its heights are worked out anew, dm_hard_ground.gd)
 		i += 1
 		var cells := {}
 		for c in a["cells"]:
-			cells[Vector2i(roundi(c[0]), roundi(c[1]))] = true
-		out["ground"].append(a.merged({"id": "%s_%d" % [id, i], "cells": turned_squares(cells, spin).keys().map(func(c): return [c.x, c.y]), "y": float(a.get("y", 0.0)) + y, "g": grp.call(a.get("g"))}, true))
+			cells[Vector2i(roundi(c[0]), roundi(c[1]))] = [float(c[2]) + y] if c.size() > 2 else []
+		var turned := turned_squares(cells, spin)
+		out["ground"].append(a.merged({"id": "%s_%d" % [id, i], "cells": turned.keys().map(func(c): return [c.x, c.y] + turned[c]), "y": float(a.get("y", 0.0)) + y, "g": grp.call(a.get("g"))}, true))
 	for c in p["logic"].get("checkpoints", []):
 		var q := square(spin * Vector2(c["x"], c["z"]))
 		out["checkpoints"].append({"name": names["checkpoints"].get(str(c["name"]).to_lower(), c["name"]), "x": q.x, "z": q.y, "y": float(c.get("y", 0.0)) + y, "g": grp.call(c.get("g"))})

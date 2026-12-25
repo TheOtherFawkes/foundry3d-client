@@ -78,7 +78,7 @@ var panels: UiPanels           # movable, hideable UI panels (F1 lists them)
 var sounds: Sounds             # sounds that triggers play
 var mix_player: MixPlayer      # music and ambience, the same for everyone
 var say_label: Label           # big text from triggers (SAY)
-var use_spots := {}            # "x,z" square -> hint text, from WHEN player USES triggers
+var use_spots := {}            # "x,z" square -> [[hint text, its height in a carved cave or null], ...], from WHEN player USES triggers
 var world_props := []          # objects scripts placed in the shown scene (PLACE)
 var loot := []                 # items the DM laid in the shown scene: [{id, name, count, x, z, y, look}]
 var _last_use_ms := 0
@@ -2198,7 +2198,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				for v in spots:
 					if v is Array and v.size() >= 3 and (v[0] is float or v[0] is int) and (v[1] is float or v[1] is int) \
 							and (v[2] is float or v[2] is int) and int(v[2]) >= 0 and int(v[2]) < names.size():
-						use_spots["%d,%d" % [int(v[0]), int(v[1])]] = str(names[int(v[2])])
+						use_spots.get_or_add("%d,%d" % [int(v[0]), int(v[1])], []).append([str(names[int(v[2])]), float(v[3]) if v.size() > 3 else null])
 		"loot":
 			var laid := []
 			var items = msg.get("items", [])
@@ -4457,7 +4457,10 @@ func _loot_near() -> int:
 
 # The hint of the USES trigger on the square the player stands on, or "".
 func _use_spot_here() -> String:
-	return use_spots.get("%d,%d" % [roundi(token.position.x), roundi(token.position.z)], "")
+	for s in use_spots.get("%d,%d" % [roundi(token.position.x), roundi(token.position.z)], []):
+		if s[1] == null or absf(s[1] - token.position.y) < 1.2:  # (bot.js ZONE_NEAR)
+			return s[0]
+	return ""
 
 
 func _update_use_hint() -> void:

@@ -51,6 +51,8 @@ const PARAMS := {
 	"hills": [0.1, 0.0, 3.0, 0.05],       # town: metres from the lowest ground to the highest
 	"hill_size": [20.0, 4.0, 200.0, 1.0], # town: metres across one hill
 	"climb": [6.0, 0.0, 36.0, 0.5],       # carved caves: from the lowest floor to the highest (no levels there)
+	"h_vary": [0.5, 0.0, 1.0, 0.05],      # carved caves: how much higher or lower than height chambers are (tunnels: than usual for their width)
+	"w_vary": [0.3, 0.0, 1.0, 0.05],      # carved caves: how much wider or narrower than hall_w tunnels are
 	"loops": [0.4, 0.0, 1.0, 0.05],       # carved caves: extra tunnels, as a share of the chambers
 	"soft": [0.0, 0.0, 6.0, 0.25],        # town: metres in which paths fade into the grass (0 = sharp edges)
 }
@@ -95,7 +97,7 @@ const PRESETS := {
 	"Cavern (no tunnels)": {"kind": "cave", "rooms": 12, "size": 9.0, "vary": 0.7, "height": 4.0, "hall_len": 0.0, "hall_w": 2.5, "levels": 1,
 		"clutter": 0.4, "round": 1.0, "rough": 0.7, "doors": 0.0, "roofs": true,
 		"floor": "mud", "wall": "rock", "theme": "cave"},
-	"Carved cave": {"kind": "cave", "caves": "carved", "rooms": 12, "size": 9.0, "vary": 0.6, "height": 4.5, "hall_len": 5.0, "hall_w": 3.0, "levels": 1, "climb": 8.0, "loops": 0.4,
+	"Carved cave": {"kind": "cave", "caves": "carved", "rooms": 12, "size": 9.0, "vary": 0.6, "height": 4.5, "hall_len": 5.0, "hall_w": 3.0, "levels": 1, "climb": 8.0, "loops": 0.4, "h_vary": 0.6, "w_vary": 0.5,
 		"clutter": 0.4, "round": 1.0, "rough": 0.8, "doors": 0.0, "roofs": true,
 		"floor": "dirt", "wall": "rock", "theme": "cave"},
 	"Town": {"kind": "town", "rooms": 12, "size": 6.0, "vary": 0.4, "height": 2.1, "hall_len": 2.0, "hall_w": 2.0, "levels": 1,

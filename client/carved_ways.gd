@@ -13,7 +13,7 @@ const SPREAD := 0.5             # squares between two links along one border
 var rock                        # carved.gd
 var sheets: Array = []          # [{Vector2i: height of the floor}, ...]
 var outlines: Array = []        # per sheet: its loops, the outer ones turning the other way than the holes
-var links: Array = []           # [[Vector3, sheet or -1 (outside), Vector3, sheet or -1], ...]
+var links: Array = []           # [[Vector3, sheet or -1 (outside), Vector3, sheet or -1, door, shorter ones: [[Vector3, Vector3], ...]], ...]
 var _of := {}                   # Vector2i -> [[height, sheet], ...]
 var _blocked := {}              # height of a level -> outlines of the crust there
 var _rev := -1
@@ -93,7 +93,12 @@ func _work(tree: SceneTree) -> void:
 				continue
 			had.append(p)
 			# (a step further in on each side: the edges are cut off by a body's width)
-			links.append([_inner(b[0], b[0] - b[2], b[1]), b[1][2], _inner(b[2], b[2] - b[0], b[3]), b[3][2]])
+			# (where that ends in an object, a shorter one may do)
+			var a := _inner(b[0], b[0] - b[2], b[1])
+			var e := _inner(b[2], b[2] - b[0], b[3])
+			var a0 := Vector3(b[0].x * CELL, b[1][0], b[0].y * CELL)
+			var e0 := Vector3(b[2].x * CELL, b[3][0], b[2].y * CELL)
+			links.append([a, b[1][2], e, b[3][2], "", [[a0, e], [a, e0], [a0, e0]]])
 
 
 # Beside a floor of another height it would be one outline with it.

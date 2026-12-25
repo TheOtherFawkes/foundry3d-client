@@ -183,8 +183,10 @@ In the Generator pick the preset "Carved cave", or Kind: Cave with Caves: Carved
 
 - There are no storeys and no stairs. Chambers lie at different heights, and the tunnels between them climb, dip, wind and sometimes turn over themselves. Every slope can be walked, by players and creatures.
 - **Climb** = metres from the lowest chamber to the highest. 0 = the whole cave at one height.
+- **Chamber height** is the average. **Height variation** makes some chambers low and others high vaults, and tunnels lower and higher too; 0 = all the same. **Tunnel width variation** does it for the width of tunnels. Nothing gets too low or too narrow to walk through.
 - **Loops** = how many extra tunnels lead to chambers a second way, over and under the others. 0 = one way only.
 - **Hallway length** 0 = chambers melt into each other without tunnels.
+- Whatever you place by clicking (spawn points, checkpoints, trigger zones, lights, creatures ...) lands on the cave floor you see under the mouse, at any height. Zones painted in one passage don't count in another above or below it. Spawn points placed wrongly before have to be placed again.
 - PgUp and PgDn go through the cave's heights in steps while you build, so you can place things at each of them. The Carve tool changes the cave by hand.
 - Caves you saved earlier stay as they are. Generate makes a new one.
 

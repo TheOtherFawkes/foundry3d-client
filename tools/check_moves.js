@@ -43,8 +43,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const sent = [], fired = [], doors = [], written = [], fails = [];
   const character = (name, x, z) => ({ character: { name }, scene: "hall", sceneId: "s", tokenId: "t" + name, position: { x, z, y: 0 }, at: { x, z, y: 0 }, players: new Set() });
   const sessions = new Map([["p1", character("Mike", -3.6, -2.2)], ["p2", { ...character("Ann", -4.3, 2.4), away: true }]]);
-  const trap = { id: "t1", cells: new Set(["3,2"]), program: { on: "enters" } };
-  const sc = { name: "hall", zones: new Map([["p:p1", new Set()], ["p:p2", new Set()]]), logic: { triggers: [trap], checkpoints: new Map() }, doorOpen: new Set(),
+  const trap = { id: "t1", cells: new Map([["3,2", 0.2]]), program: { on: "enters" } };
+  const above = { ...trap, id: "t2", cells: new Map([["3,2", 6]]) }; // in a passage over that one: never set off here
+  const sc = { name: "hall", zones: new Map([["p:p1", new Set()], ["p:p2", new Set()]]), logic: { triggers: [trap, above], checkpoints: new Map() }, doorOpen: new Set(),
     doors: new Map([["0,0,0", { kind: 1, x: 0, z: 0, y: 0, lock: false, name: "gate" }]]), movedFrom: new Map() };
   const turn = { order: [{ tokenId: "tMike" }, { tokenId: "tAnn" }], player: { userId: "p2", moved: 0, start: { x: 0, z: 0, y: 0 } } };
   const F = { moveToken: "moveToken", getPositions: "getPositions" };
@@ -58,7 +59,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   };
   const names = ["jumped", "fallsOff", "cleanPath", "segDist", "doorsOn", "zoneUpdate", "checkpointAt", "reachCheckpoint", "whoOf", "actorKey", "actingSession", "countSteps", "walked", "measureWay", "tellSteps", "ownTurnMount", "maySteer", "mayAct", "mayMove",
     "walkSamples", "turnStartsAt", "leadPlayer"];
-  const code = ["DOOR_REACH", "ENEMY_WALK_SPEED", "DOOR_AHEAD", "led", "LED_SEND", "playerKey", "enemyKey", "turnIn", "groundFor", "hasOwnTurn"].map(line).join("\n")
+  const code = ["DOOR_REACH", "ENEMY_WALK_SPEED", "DOOR_AHEAD", "led", "LED_SEND", "playerKey", "enemyKey", "turnIn", "ZONE_NEAR", "inZone", "groundFor", "hasOwnTurn"].map(line).join("\n")
     + "\n" + source.match(/^const turnFor = .*?^};$/ms)[0] + "\n" + source.match(/^const turnOf = .*?^};$/ms)[0]
     + "\n" + names.map(cut).join("\n")
     + "\nreturn async (from, msg) => { switch (msg.type) {\n" + ["move", "player-move", "enemy-orders"].map(cases).join("\n") + "\n} };";
@@ -79,7 +80,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   check(Math.hypot(s.at.x - 4, s.at.z - 3) < 0.01 && mine.at(-1).msg.led === 2, `the bot walks them there, off turn (${took.toFixed(1)} s)`);
   check(!fails.length && mine.every((m) => m.msg.led && m.msg.points.every((p) => p[0] > -4)), "... whatever the player's own game sends meanwhile");
   check(doors.join() === "0,0,0", "... the door on the way opens");
-  check(fired.join() === "p:p1 t1", "... and a trigger on it goes off, once");
+  check(fired.join() === "p:p1 t1", "... and a trigger on it goes off, once, and none in a passage above it");
   check(written.some((w) => w.tokenId === "tMike" && w.x === 4 && w.z === 3), "... and Foundry has the place");
   check(sessions.get("p2").at.x === -6 && sessions.get("p2").at.z === 4 && turn.player.moved === 0 && turn.player.start.x === -6, "a disconnected player's character walks too, and it costs no movement");
   const start = sent[0].t;
