@@ -48,6 +48,7 @@ Moving characters as the GM (Play mode, Select): drag a player's character or a 
 - Walk up to a body and press E to see what it carries. **Take** takes one thing, **Take all** everything, silver included. Esc or walking away closes it.
 - The things move to your character in Foundry. Several players can search one body; whoever is quicker gets it. During a fight you can look any time, but take only on your turn.
 - To put something on a creature beforehand, use Selection > Stats and items....
+- The Item tool (Play mode) lays an item on the floor or ground you click. With Select, in Scene or Play mode, click a laid item to pick it: drag it, or type its Position in Selection; Delete or **Take away** removes it, Ctrl+Z brings it back. Players take it with E.
 - Beside a door or a laid item, look at the body to search it; otherwise E uses the door or the item.
 
 ### Names and hit points of creatures

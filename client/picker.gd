@@ -109,7 +109,9 @@ func _key(r) -> String:
 func _is_selected(r: Dictionary) -> bool:
 	var b = dm.builder
 	if r.is_empty():
-		return b.sel.is_empty() and dm.selection.is_empty() and dm.selected_player == ""
+		return b.sel.is_empty() and dm.laid.picked.is_empty() and dm.selection.is_empty() and dm.selected_player == ""
+	if r["t"] == "laid":
+		return dm.laid.picked == [r["i"]]
 	if r["t"] == "char":
 		return dm.selection.is_empty() and dm.picked_players == [r["i"]] if r["p"] else dm.selection == [r["i"]] and dm.picked_players.is_empty()
 	b._validate()
@@ -163,7 +165,7 @@ func char_at(screen: Vector2) -> Dictionary:
 
 # Everything a click at this point can pick, in the order repeated clicks pick it. {} = nothing.
 func stack(screen: Vector2, play := false) -> Array:
-	var f := _find(screen, play, ignore_surfaces)
+	var f := _find(screen, play, ignore_surfaces, true)
 	var seen: Array = f["seen"].map(func(e): return e["r"])
 	var hidden: Array = f["hidden"].map(func(e): return e["r"])
 	var surfaces: Array = f["surfaces"]
@@ -180,7 +182,8 @@ func stack(screen: Vector2, play := false) -> Array:
 
 
 # {"seen": [...], "hidden": [...], "surfaces": [...]}; seen and hidden hold {"r": entry, "d": distance, "gap": pixels}.
-func _find(screen: Vector2, play: bool, through: bool) -> Dictionary:
+# laid: in Play mode the items lying in the scene too.
+func _find(screen: Vector2, play: bool, through: bool, laid := false) -> Dictionary:
 	var cam: Camera3D = dm.camera
 	var from := cam.project_ray_origin(screen)
 	var dir := cam.project_ray_normal(screen)
@@ -189,6 +192,9 @@ func _find(screen: Vector2, play: bool, through: bool) -> Dictionary:
 	_find_creatures(screen, from, found)
 	if not play:
 		_find_meshes(screen, from, dir, found, rest)
+	elif laid and not view.laid.is_empty():
+		_find_meshes(screen, from, dir, found, rest, false, true)
+	if not play:
 		_find_doors(from, dir, found)
 		_find_markers(screen, from, dir, found)
 		var near := 0.0
@@ -365,7 +371,7 @@ func _behind(from: Vector3, e: Dictionary) -> bool:
 
 # ---------------- Things ----------------
 
-func _find_meshes(screen: Vector2, from: Vector3, dir: Vector3, found: Array, rest: Dictionary, direct := false) -> void:
+func _find_meshes(screen: Vector2, from: Vector3, dir: Vector3, found: Array, rest: Dictionary, direct := false, only_laid := false) -> void:
 	var things := {}  # root -> [entry, meshes, particles?]
 	var doors := {}   # key -> number
 	# direct: only objects exactly under the mouse.
@@ -376,7 +382,7 @@ func _find_meshes(screen: Vector2, from: Vector3, dir: Vector3, found: Array, re
 		var root: Node = n
 		var r := {}
 		if door != "":
-			if direct:
+			if direct or only_laid:
 				continue
 			root = view._door_nodes[door]
 			if doors.is_empty():
@@ -388,8 +394,10 @@ func _find_meshes(screen: Vector2, from: Vector3, dir: Vector3, found: Array, re
 			var x := _root_of(n)
 			root = x[0]
 			r = x[1]
-		if not r.get("t", "") in ["prop", "effect", "door"] or (r["t"] == "prop" and view.props[r["i"]].has("world")):
-			continue  # a surface, or not part of the scene (script objects, laid items)
+		if r.get("t", "") == "prop" and view.props[r["i"]].has("laid"):
+			r = {"t": "laid", "i": view.props[r["i"]]["laid"]}
+		elif only_laid or not r.get("t", "") in ["prop", "effect", "door"] or (r["t"] == "prop" and view.props[r["i"]].has("world")):
+			continue  # a surface, or not part of the scene (script objects)
 		if not things.has(root):
 			things[root] = [r, []]
 		if n is MeshInstance3D:
@@ -940,6 +948,10 @@ func outline(r: Dictionary) -> PackedVector3Array:
 			var n: Node3D = view.props[r["i"]]["node"]
 			if n != null:
 				box.call(_bounds(n), n.global_transform)
+		"laid":
+			var id: int = view.laid.get(r["i"], -1)
+			if view.props.has(id) and view.props[id]["node"] != null:
+				box.call(_bounds(view.props[id]["node"]), (view.props[id]["node"] as Node3D).global_transform)
 		"char":
 			var list: Dictionary = dm.others if r["p"] else dm.enemies
 			if list.has(r["i"]):

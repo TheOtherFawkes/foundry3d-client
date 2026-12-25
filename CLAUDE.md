@@ -647,6 +647,14 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Weapon ranges are decided in squares by the rules module; people read them in metres (`reach.gd metres`, `data.metresPerSquare` for the module). Only what the GM types into fields is in squares.
 - Check: `SHOTS=<folder> node tools/check_pointer.js` (needs a screen).
 
+### Items lying in the scene (owner report, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** placed items "cannot be selected, deleted, moved, or interacted with by the players". Two causes: the Item tool put them on the build level's flat plane, not on the hill or floor that was clicked, so they lay at a height no player reached; and Select left them out.
+- `client/dm_laid.gd` (`dm.laid`): picking, dragging, removing in both modes. They stay out of the scene file and of `builder.sel`; undo steps are messages (`"char": "laid"` on the undo stack), also with Ctrl+Z in Play mode. The bot keeps what was removed in `lootGone` until it stops.
+- `scene_view.gd laid_y` = the height an item really lies at. Everything that asks how far away one is has to use it, not the saved `y`: older ones have a wrong one. `LAID_MODELS` = what they look like; the Library has no coffin and no altar, so those two are still made in code.
+- Messages: GM `loot-move {scene, items:[{id,x,y,z}]}`, `loot-remove {scene, ids}`, `loot-back {scene, ids}`; bot `loot-laid {scene, id}` to the GM who laid it; `loot-take` carries `y`.
+- Check: `xvfb-run -a -s "-screen 0 1920x1200x24" node tools/check_laid.js`.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

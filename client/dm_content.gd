@@ -24,7 +24,6 @@ var kinds: Array = []          # the game's own creature kinds [{id, name}], fro
 var results: Array = []        # what the list shows: [{src, id, name, type}]; src "kind" = one of `kinds` (id "" = random)
 var item_types: Array = []
 var loot: Array = []           # set by main: items lying in the shown scene [{id, name, x, z, y, ...}]
-var level := 0.0               # set by dm_mode: the level being edited
 
 var _found: Array = []         # the rules bot's last answer, as results
 var _packs := {}               # compendium id -> its name, for the list that is coming in
@@ -46,7 +45,6 @@ var _player: OptionButton
 var _player_ids: Array = []
 var _count: SpinBox
 var _look: OptionButton
-var _click: OptionButton       # Item tool: a click lays the item, or picks one up
 var _kind: LookKind
 var _model: OptionButton
 var _model_row: Control
@@ -208,13 +206,6 @@ static func with_model(entry: Dictionary, model: String) -> Dictionary:
 func build_item_tool(box: VBoxContainer) -> void:
 	_item_now = _label(box, "")
 	_item_now.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_click = OptionButton.new()
-	_click.focus_mode = Control.FOCUS_NONE
-	_click.add_item("Lays the item")
-	_click.add_item("Picks an item up")
-	_click.tooltip_text = "What a click on the map does. Picks an item up: takes away the laid item you click."
-	_click.item_selected.connect(func(_i): on_picked.call("item"))
-	_row(box, "A click").add_child(_click)
 	_look = OptionButton.new()
 	_look.focus_mode = Control.FOCUS_NONE
 	for l in LOOKS:
@@ -448,23 +439,13 @@ func dress() -> bool:
 
 # The Item tool's map click: the message to send, or {} (dm_mode sends it).
 func item_message(p: Vector3) -> Dictionary:
-	if _click.selected == 1:
-		var best := ""
-		var best_d := 1.5
-		for l in loot:
-			var d := Vector2(float(l.get("x", 0.0)), float(l.get("z", 0.0))).distance_to(Vector2(p.x, p.z))
-			if d < best_d and absf(float(l.get("y", 0.0)) - level) < 1.0:
-				best_d = d
-				best = str(l.get("id", ""))
-		_say("Taken away." if best != "" else "No laid item there.")
-		return {"type": "loot-remove", "id": best} if best != "" else {}
 	var e := picked("items")
 	if e.is_empty():
 		_say("Pick an item in the Library first.")
 		return {}
 	_say("Laid '%s' in the scene." % e["name"])
 	return {"type": "loot-place", "ref": {"src": e["src"], "id": e["id"]}, "name": e["name"], "count": int(_count.value),
-			"look": LOOKS[maxi(_look.selected, 0)], "x": snappedf(p.x, 0.01), "z": snappedf(p.z, 0.01), "y": level}
+			"look": LOOKS[maxi(_look.selected, 0)], "x": snappedf(p.x, 0.01), "z": snappedf(p.z, 0.01), "y": snappedf(maxf(p.y, 0.0), 0.01)}
 
 
 func _say(text: String) -> void:

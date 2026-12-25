@@ -4206,20 +4206,48 @@ func set_world_props(list: Array) -> void:
 
 
 # Items the DM laid in the shown scene: [{id, name, count, x, z, y, look}], drawn
-# small with the object they look like (a chest by default). Never saved.
+# small with the object they look like (a chest by default). Never saved with the scene.
+var laid := {}                 # item id -> its object
+
+# The models they are shown with; the game's own shapes stand in while one isn't here.
+# (Our library has no coffin and no altar.)
+const LAID_MODELS := {
+	"chest": ["asset:bundled/characters/fantasy-props-megakit/Chest_Wood.gltf", 0.5],
+	"crate": ["asset:bundled/clutter/fantasy-props-megakit/Crate_Wooden.gltf", 0.6],
+	"barrel": ["asset:bundled/clutter/fantasy-props-megakit/Barrel.gltf", 0.6],
+	"table": ["asset:bundled/clutter/fantasy-props-megakit/Table_Large.gltf", 0.5],
+	"rock": ["asset:bundled/clutter/stylized-nature-megakit/Rock_Medium_1.gltf", 0.3],
+}
+
+
+# The models a list of laid items needs (for asset_cache.gd).
+static func laid_models(list: Array) -> Array:
+	return list.map(func(l): return LAID_MODELS.get(str(l.get("look", "chest")), [""])[0]).filter(func(k): return k != "")
+
+
+# The height a laid item lies at: on the floor under the place it was given, or on the ground
+# if that place is inside a hill. Items laid before the GM's click found the floor are there.
+func laid_y(l: Dictionary) -> float:
+	return clampf(ground_at(Vector2(l["x"], l["z"]), float(l.get("y", 0.0))), 0.0, MAX_LEVEL)
+
+
 func set_loot(list: Array) -> void:
 	for id in props.keys():
 		if props[id].get("world", "") == "loot":
 			remove_prop(id)
+	laid = {}
 	for v in list:
 		if not (v is Dictionary) or not (v.get("x") is float or v.get("x") is int) or not (v.get("z") is float or v.get("z") is int):
 			continue
 		var look := str(v.get("look", "chest"))
-		var y = v.get("y", 0.0)
-		var id := add_prop(look if Props.KINDS.has(look) else "chest", float(v["x"]), float(v["z"]), 0.0, 0.6, {}, 0, -1,
-				clampf(float(y), 0.0, MAX_LEVEL) if (y is float or y is int) else 0.0)
+		var model: Array = LAID_MODELS.get(look, ["", 0.6])
+		if model[0] == "" or Models._load(model[0]).is_empty():
+			model = [look if Props.KINDS.has(look) else "chest", 0.6]
+		var id := add_prop(model[0], float(v["x"]), float(v["z"]), 0.0, model[1], {}, 0, -1, laid_y(v))
 		if id >= 0:
 			props[id]["world"] = "loot"
+			props[id]["laid"] = str(v.get("id", ""))
+			laid[props[id]["laid"]] = id
 			footing.lay(id)
 
 

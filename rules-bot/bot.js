@@ -1968,6 +1968,7 @@ const MAX_MESSAGE = 50000; // bytes: long lists go in parts of about this size, 
 const BIG_MESSAGE = 3000000; // bytes: more than that the game can't take at once (client/foundry_link.gd: 4 MB)
 // Items lying in a scene: {id, ref, name, count, x, z, y, look} (lootOf).
 let nextLootId = 1;
+const lootGone = new Map(); // item id -> { l, scene }: what a GM took away, for undo
 
 // What scenes that were laid into others brought along.
 const joins = new Joins.Joins({
@@ -4613,14 +4614,45 @@ async function handle(from, msg) {
         const ref = cleanRef(msg.ref);
         const x = Number(msg.x), z = Number(msg.z);
         if (!ref || !Number.isFinite(x) || !Number.isFinite(z)) throw new Error("Pick an item and a spot.");
-        const items = await lootOf(sceneName);
+        const items = await lootOf(sceneName), id = String(nextLootId++);
         items.push({
-          id: String(nextLootId++), ref, name: cleanText(msg.name, 200) || "Item",
+          id, ref, name: cleanText(msg.name, 200) || "Item",
           count: Math.max(1, Math.round(Number(msg.count) || 1)),
           x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100,
           y: Math.max(0, Math.round((Number(msg.y) || 0) * 100) / 100),
           look: PROP_KINDS.includes(msg.look) ? msg.look : "chest",
         });
+        await lootChanged(sceneName);
+        send({ to: from, type: "loot-laid", scene: sceneName, id }); // (so that the GM's game can undo it)
+        break;
+      }
+      case "loot-move": {
+        requireDm(from);
+        const sceneName = sceneOf(msg);
+        if (!sceneName) break;
+        const items = await lootOf(sceneName), round = (n) => Math.round(Number(n) * 100) / 100;
+        let moved = false;
+        for (const to of Array.isArray(msg.items) ? msg.items : []) {
+          const l = items.find((i) => i.id === String(to?.id)), at = [to?.x, to?.z, to?.y].map(round);
+          if (!l || !at.every(Number.isFinite)) continue;
+          Object.assign(l, { x: at[0], z: at[1], y: Math.max(0, at[2]) });
+          moved = true;
+        }
+        if (moved) await lootChanged(sceneName);
+        break;
+      }
+      case "loot-back": {
+        // Undo: what the GM took away lies there again, under its old number.
+        requireDm(from);
+        const sceneName = sceneOf(msg);
+        const back = (Array.isArray(msg.ids) ? msg.ids : []).map(String).filter((id) => lootGone.get(id)?.scene === sceneName);
+        if (!back.length) break;
+        const items = await lootOf(sceneName);
+        for (const id of back) {
+          if (!lootGone.has(id)) continue; // (asked twice)
+          items.push(lootGone.get(id).l);
+          lootGone.delete(id);
+        }
         await lootChanged(sceneName);
         break;
       }
@@ -4628,11 +4660,14 @@ async function handle(from, msg) {
         requireDm(from);
         const sceneName = sceneOf(msg);
         const items = sceneName ? await lootOf(sceneName) : [];
-        const i = items.findIndex((l) => l.id === String(msg.id));
-        if (i >= 0) {
-          items.splice(i, 1);
-          await lootChanged(sceneName);
+        let gone = false;
+        for (const id of (Array.isArray(msg.ids) ? msg.ids : [msg.id]).map(String)) {
+          const i = items.findIndex((l) => l.id === id);
+          if (i < 0) continue;
+          lootGone.set(id, { l: items.splice(i, 1)[0], scene: sceneName });
+          gone = true;
         }
+        if (gone) await lootChanged(sceneName);
         break;
       }
       case "loot-take": {
@@ -4649,7 +4684,7 @@ async function handle(from, msg) {
         }
         const l = items[i];
         const at = s.at || s.position;
-        if (!at || Math.hypot(at.x - l.x, at.z - l.z) > 2.0 || Math.abs((at.y || 0) - l.y) > 1.5) {
+        if (!at || Math.hypot(at.x - l.x, at.z - l.z) > 2.0 || Math.abs((at.y || 0) - (Number.isFinite(msg.y) ? msg.y : l.y)) > 1.5) { // (y: the floor it lies on, which only games know)
           send({ to: from, type: "away-notice", text: "You are too far away from it." });
           break;
         }

@@ -1883,7 +1883,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				sheet.edit.on_message(msg)
 				if bool(msg.get("changed", false)):
 					dm.stats_changed()
-		"turn-rules", "enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result", "fill-info", "fill-list", "fill-placed", "shop-stock",\
+		"turn-rules", "enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result", "loot-laid", "fill-info", "fill-list", "fill-placed", "shop-stock",\
 				"texture-list", "asset-saved", "asset-failed", "music-list", "music-changed", "music-added", "music-made", "sound-files":
 			if str(msg.get("kind", "")) in ["picture", "handout", "splash"]:
 				if msg["type"] == "asset-failed":
@@ -2089,6 +2089,14 @@ func _on_module_message(msg: Dictionary) -> void:
 					dm.sync_loot()
 			if _playing() and loot_here:
 				view.set_loot(loot)
+			var models := {}  # what they look like, if it isn't here yet
+			for k in SceneView.laid_models(laid):
+				assets._with_deps(SceneView.Models.kind_key(k), models)
+			assets.ensure(models.keys(), func():
+				if _playing():
+					view.set_loot(loot)
+				elif is_dm:
+					dm.sync_loot())
 		"world-props":
 			# The DM edits their own copy of a scene, so only players show these.
 			world_props = msg.get("props", []) if msg.get("props") is Array else []
@@ -4128,7 +4136,8 @@ func _use_nearby() -> void:
 	elif di >= 0:
 		_send({"type": "door-use", "key": view.door_key(di)})
 	elif _loot_near() >= 0:
-		_send({"type": "loot-take", "id": str(loot[_loot_near()].get("id", ""))})
+		var l: Dictionary = loot[_loot_near()]
+		_send({"type": "loot-take", "id": str(l.get("id", "")), "y": view.laid_y(l)})
 	elif _use_spot_here() != "" and Time.get_ticks_msec() - _last_use_ms > 700:
 		_last_use_ms = Time.get_ticks_msec()
 		_send({"type": "use"})
@@ -4212,7 +4221,7 @@ func _loot_near() -> int:
 	var p := Vector2(token.position.x, token.position.z)
 	for i in loot.size():
 		var l = loot[i]
-		if not (l is Dictionary) or absf(float(l.get("y", 0.0)) - token.position.y) > 1.0:
+		if not (l is Dictionary) or absf(view.laid_y(l) - token.position.y) > 1.0:
 			continue
 		var d := Vector2(float(l.get("x", 0.0)), float(l.get("z", 0.0))).distance_to(p)
 		if d < best_d:
