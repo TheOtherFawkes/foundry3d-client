@@ -2459,7 +2459,7 @@ func _process(delta: float) -> void:
 			say_label.visible = false
 		# Below the new rolls and "Waiting for ...", where they stand in its place.
 		say_label.position.y = SAY_TOP
-		var fresh := roll_prompt.top.get_global_rect()
+		var fresh: Rect2 = roll_prompt.top.get_global_rect()
 		fresh.size.y = roll_prompt.top.get_combined_minimum_size().y * roll_prompt.top.scale.y
 		if fresh.size.y > 0.0 and fresh.intersects(Rect2(say_label.global_position, say_label.get_combined_minimum_size())):
 			say_label.position.y = fresh.end.y + 8.0
