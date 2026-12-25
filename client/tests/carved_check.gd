@@ -22,6 +22,7 @@ func _ready() -> void:
 	await _field()
 	await _edits()
 	await _with_mouse()
+	await _beside()
 	await _generated()
 	print("CARVED CHECK: ", "all good" if bad == 0 else "%d wrong" % bad)
 	get_tree().quit(1 if bad else 0)
@@ -102,6 +103,7 @@ func _field() -> void:
 	ok("sight along the tunnel", not v.blocks_line(Vector3(0, 0.2, 0), Vector3(15, 0.2, 0)), "")
 	ok("sight stops at rock", v.blocks_line(Vector3(0, 0.2, 0), Vector3(0, 0.2, 12)), "")
 	ok("sight stops between passages", v.blocks_line(Vector3(2.5, 0.2, 0), Vector3(2.5, 4.7, 0)), "")
+	ok("the wall's own column is covered", range(200).all(func(i): return _covered(i)), "")
 	ok("light", v.light_blocked(Vector3(2.5, 1.2, 0), Vector3(2.5, 5.5, 0), "l") and not v.light_blocked(Vector3(0, 1.2, 0), Vector3(3, 1.2, 0), "l"), "")
 	ok("inside", v.fx.weather.inside(Vector3(0, 0.2, 0)) and not v.fx.weather.inside(Vector3(0, 0.2, 30)), "")
 	await _ways()
@@ -118,6 +120,15 @@ func _walk(from: Vector3, to: Vector2, wide := 0.25) -> Vector3:
 		p = v.slide_move(p, Vector3(d.x, 0, d.y), wide)
 		p.y = v.ground_at(Vector2(p.x, p.z), p.y)
 	return p
+
+
+# Rain stays off every spot in a cave, right beside its walls too.
+func _covered(i: int) -> bool:
+	var p := Vector2(0, 0) + Vector2.from_angle(i * 0.7) * (i * 0.03)
+	if v.rock.inside(p, 0.2, 0.0) and v.rock.top(p) < 0.6:
+		print("  not covered: ", p, " ", v.rock.top(p), " ", v.rock.at(Vector3(p.x, 0.65, p.y)))
+		return false
+	return true
 
 
 func _along(from: Vector3, way: Array) -> Vector3:
@@ -185,6 +196,96 @@ func _edits() -> void:
 	ok("filled up again", at.x < 8.0, str(at))
 
 
+func _box(x0: float, z0: float, x1: float, z1: float, y: float) -> Dictionary:
+	return {"p": [[x0, z0], [x1, z0], [x1, z1], [x0, z1]], "cut": 0, "roof": 1, "f": -1, "w": -1, "r": 0, "h": 2.0, "b": [0, 1], "g": 0, "y": y}
+
+
+# Rooms and open ground right beside, above and below caves; openings and doorways.
+func _beside() -> void:
+	# A cave with a room on top, one 0.3 squares beside it, and a furnished one below an upper cave.
+	await v.load_data({"format": 1, "spawn": [0, 0, 0], "rooms": [_box(-6, -6, 6, 6, 2.0), _box(5.3, -3, 10.3, 3, 0.0), _box(-6, 20, 6, 30, 0.0)],
+			"props": [["table", 0, 25, 0, 1, -1], ["tree", 3, 34, 0, 1, -1]]})
+	await _wait(3)
+	var r = v.rock
+	for i in 11:
+		r.dig(Vector3(i - 5, 0, 0), 2.0, 2.0, 0.33)
+	for z in range(20, 40):
+		for x in [-3, 0, 3]:
+			r.dig(Vector3(x, 2.0, z), 2.5, 2.0, 0.33)
+	v.rock_changed(Rect2(-100, -100, 200, 200))
+	await _done()
+	var edge := 0.0  # where the cave ends in x
+	while r.inside(Vector2(edge, 0), 0.2):
+		edge += 0.05
+	print("the cave ends at %.2f, its ceiling is at %.2f" % [edge, r.ceiling(Vector2(0, 0), 0.2)])
+	var at := _walk(Vector3(-5.5, 2.0, 0), Vector2(5.5, 0))
+	ok("across a room above a cave", at.distance_to(Vector3(5.5, 2.0, 0)) < 0.2, str(at))
+	ok("sight in the room above", not v.blocks_line(Vector3(-5, 2, 0), Vector3(5, 2, 0)), "")
+	ok("not down into the cave", v.blocks_line(Vector3(-3, 2, 0), Vector3(3, 0.2, 0)), "")
+	at = _walk(Vector3(9.5, 0, 0), Vector2(edge + 0.3, 0))
+	ok("up to the wall of a room beside a cave", at.x < maxf(edge + 0.45, 5.75), str(at))
+	at = _walk(Vector3(9.5, 0, 2.6), Vector2(5.8, 2.6))
+	ok("all through that room", at.x < 5.95, str(at))
+	ok("sight in the room beside", not v.blocks_line(Vector3(9.5, 0, -2.5), Vector3(5.7, 0, 2.5)), "")
+	at = _walk(Vector3(-5, 0, 3.2), Vector2(5, 3.2))
+	ok("open ground beside it", at.x > 4.8 and at.y < 0.05, str(at))
+	at = _walk(Vector3(0, 0, 5), Vector2(0, 0))
+	ok("but not in", at.z > 1.8 and not r.inside(Vector2(at.x, at.z), at.y), str(at))
+	at = _walk(Vector3(0, 0.2, 0), Vector2(0, 5))
+	ok("nor out", at.z < 2.3 and r.inside(Vector2(at.x, at.z), at.y), str(at))
+	for id in v.props:
+		ok("%s below an upper cave stays" % v.props[id]["kind"], float(v.props[id]["y"]) < 0.1, str(v.props[id]["y"]))
+	var pf := Pathfind.new(v)
+	await pf.ready(get_tree())
+	for way in [[Vector3(-5.5, 2, 0), Vector3(5.5, 2, 0)], [Vector3(9.5, 0, 0), Vector3(5.9, 0, -2.5)], [Vector3(-4.5, 0, 25), Vector3(5, 0, 21)], [Vector3(-3, 2.2, 22), Vector3(3, 2.2, 38)]]:
+		var got: Dictionary = pf.find(way[0], way[1])
+		ok("a creature's way %s to %s" % way, got["reached"] and got["length"] < way[0].distance_to(way[1]) * 1.5, "%s %.1f" % [got["reached"], got["length"]])
+	ok("levels for PgUp", r.levels() == [0.0, 2.0], str(r.levels()))
+	# Out through an opening of 2 m, and into the room next door once it has a doorway.
+	dm._set_tool("carve")
+	dm.carver.width.value = 2.0
+	var hit: Dictionary = r.ray(Vector3(-2, 1.0, 0), Vector3(0, 0, 1))
+	dm.carver._open_at(hit["position"], false)
+	await _done()
+	at = _walk(Vector3(-2, 0.2, 0), Vector2(-2, 4))
+	ok("a player gets out through 2 m", at.z > 3.8, "%s, ball %s" % [at, r.open])
+	at = _walk(Vector3(-2, 0, 4), Vector2(-2, 0))
+	ok("... and in", at.z < 0.2, str(at))
+	ok("the tool says so", dm.status.text.contains("One can walk through") if dm.get("status") != null else true, "")
+	ok("sight through it", not v.blocks_line(Vector3(-2, 0.2, 0), Vector3(-2, 0, 4)), "")
+	ok("the floor in it is there", not r.ray(Vector3(-2, 1.0, hit["position"].z - 0.3), Vector3.DOWN).is_empty(), "")
+	await pf.ready(get_tree())
+	var out: Dictionary = pf.find(Vector3(-4, 0.2, 0), Vector3(-2, 0, 4))
+	ok("a creature gets out through it", out["reached"] and _along(Vector3(-4, 0.2, 0), out["points"]).z > 3.7, str(out["reached"]))
+	hit = r.ray(Vector3(3, 1.0, 0), Vector3(1, 0, 0))
+	dm.carver._open_at(hit["position"], false)
+	await _done()
+	await pf.ready(get_tree())
+	ok("no way through a house wall", not pf.find(Vector3(0, 0.2, 0), Vector3(9, 0, 0))["reached"], "")
+	v.add_door(Vector2(5.3, 0))
+	await _wait(5)
+	await pf.ready(get_tree())
+	out = pf.find(Vector3(0, 0.2, 0), Vector3(9, 0, 0))
+	ok("the doorway cut later links the ways", out["reached"], "doors %s" % v.doors.size())
+	at = _along(Vector3(0, 0.2, 0), out["points"])
+	ok("... one can walk it", at.x > 8.7, str(at))
+	# Stickers, and what is placed at random.
+	r.set_looks({"t": "moss", "s": 1.0, "r": 0, "c": "ffffff"}, r.f)
+	dm._set_tool("select")
+	dm.focus = Vector3.ZERO
+	v.edit_level = 0.0
+	var wrong: Array = dm.free_cells().filter(func(c): return not r.inside(Vector2(c), 0.2) and not v.Rooms.inside(v.shapes_at(0.0), Vector2(c)))
+	ok("free squares are in caves and rooms", wrong.is_empty() and dm.free_cells().size() > 20, "%d wrong of %d" % [wrong.size(), dm.free_cells().size()])
+	# A ring of tunnels round a place in the open.
+	await v.load_data({"format": 1, "spawn": [0, 0, 0]})
+	for i in 60:
+		v.rock.dig(Vector3(cos(i * TAU / 60.0), 0, sin(i * TAU / 60.0)) * 9.0, 1.5, 2.0, 0.2)
+	await _done()
+	await pf.ready(get_tree())
+	ok("a creature in a ring of tunnels", pf.find(Vector3(-4, 0, 0), Vector3(4, 0, 2))["reached"], "")
+	ok("... doesn't get out of it", not pf.find(Vector3(0, 0, 0), Vector3(20, 0, 0))["reached"], "")
+
+
 func _generated() -> void:
 	var Gen = load("res://dungeon_gen.gd")
 	for levels in [1, 3]:
@@ -199,6 +300,7 @@ func _generated() -> void:
 		await v.load_data(made)
 		await _done()
 		print("%d levels: made in %.0f ms, loaded in %.0f ms, %d blocks, %d objects, %.0f KB" % [levels, took, (Time.get_ticks_usec() - t) / 1000.0, v.rock.blocks.size(), v.props.size(), JSON.stringify(made["rock"]).length() / 1024.0])
+		ok("creatures at random land on its floors", _random_ok(levels), "")
 		v.lighting = {"on": 1, "amb": "dim"}
 		var sp := Vector3(made["spawn"][0], 0.3, made["spawn"][1])
 		v.lights = [{"x": sp.x + 1.5, "z": sp.z, "y": 0.0, "h": 1.8, "b": 1.5, "d": 12.0, "c": "ffb060", "neg": 0, "on": ""}]
@@ -209,6 +311,35 @@ func _generated() -> void:
 		for k in 2:
 			await _picture("gen%d in%d" % [levels, k], sp + Vector3(0, 1.0, 0), sp + Vector3(cos(k * 2.2), 0.9 - 0.0, sin(k * 2.2)))
 		v.rock.see_through(true)
+
+
+# Squares for creatures, and Scatter with rocks and stalactites, on every level.
+func _random_ok(levels: int) -> bool:
+	var good := true
+	v.show_roofs(false)
+	for y in v.rock.levels():
+		dm.builder.level_spin.value = y
+		dm.builder._set_level()
+		var list: Array = dm.free_cells()
+		good = good and list.size() > 40 and list.all(func(c): return v.rock.inside(Vector2(c), v.ground_at(Vector2(c), y)))
+		if list.is_empty():
+			continue
+		var had: Array = v.props.keys()
+		for kind in ["rock", "stalactite_gen"]:
+			dm.scatter.mix = [["kind:" + kind, 1.0]]
+			for c in list.slice(0, 12):
+				dm.scatter.stroke(Vector2(c))
+				dm.scatter.stroke(Vector2(c) + Vector2(2, 0))
+				dm.scatter.end()
+		var new: Array = v.props.keys().filter(func(id): return not had.has(id))
+		var bad_ones := new.filter(func(id): return not v.rock.inside(Vector2(v.props[id]["x"], v.props[id]["z"]), v.ground_at(Vector2(v.props[id]["x"], v.props[id]["z"]), y)))
+		var hang := new.filter(func(id): return v.props[id]["kind"] == "stalactite_gen")
+		print("level %.2f: %d squares, %d scattered (%d hang), %d in rock" % [y, list.size(), new.size(), hang.size(), bad_ones.size()])
+		good = good and bad_ones.is_empty() and new.size() > hang.size() and not hang.is_empty()
+	dm.scatter.mix = []
+	dm.builder.level_spin.value = 0.0
+	dm.builder._set_level()
+	return good and v.rock.levels().size() == levels
 
 
 # (In a window under Xvfb made-up mouse events don't reach the game's idea of where the mouse is.)

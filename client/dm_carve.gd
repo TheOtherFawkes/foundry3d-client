@@ -190,8 +190,41 @@ func _open_at(p: Vector3, right: bool) -> void:
 	if right:
 		dm._status("Closed that opening." if view.rock.take_open(p) else "There is no opening at that spot.")
 	else:
-		view.rock.add_open(p + Vector3(0, minf(_r() * 0.5, 0.6), 0) if view.rock.normal(p).y > 0.5 else p, _r())
-		dm._status("Opened the rock there. One can walk through where the ground outside is about as high as the cave's floor.")
+		var n: Vector3 = view.rock.normal(p)
+		var into := Vector2(n.x, n.z).normalized()
+		var foot := Vector2(p.x, p.z) + into * 0.4
+		var y: float = view.rock.near(foot, p.y, 2.0)
+		if y > -INF and n.y > -0.5:  # as high as whoever walks there
+			var free := maxf(_r() - 0.45, 0.0)
+			p.y = clampf(p.y, y + 0.72 - free, y + 0.72 + free)
+		view.rock.add_open(p, _r())
+		var text := "Opened the rock there."
+		if y > -INF and n.y > -0.5:
+			text += " One can walk through." if _walks(p, y) else " Nobody can walk through: it is too narrow, or outside is something in the way or ground of another height."
+		dm._status(text)
+
+
+# Whether a player's body gets from the cave out through a new opening round p, and in again.
+func _walks(p: Vector3, y: float) -> bool:
+	for i in 16:
+		var d := Vector2.from_angle(TAU * i / 16.0)
+		var a := Vector2(p.x, p.z) - d * (_r() * 0.3 + 0.5)
+		var b := Vector2(p.x, p.z) + d * (_r() * 0.3 + 1.0)
+		if view.rock.inside(a, y) and not view.rock.inside(b, y) and view.has_floor(b, y) and _walk(a, b, y) and _walk(b, a, y):
+			return true
+	return false
+
+
+func _walk(a: Vector2, b: Vector2, y: float) -> bool:
+	var q := Vector3(a.x, view.ground_at(a, y), a.y)
+	for i in 80:
+		var d := b - Vector2(q.x, q.z)
+		if d.length() < 0.15:
+			return true
+		d = d.limit_length(0.08)
+		q = view.slide_move(q, Vector3(d.x, 0, d.y), 0.25)
+		q.y = view.ground_at(Vector2(q.x, q.z), q.y)
+	return false
 
 
 func stroke_end() -> void:

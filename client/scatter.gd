@@ -30,6 +30,7 @@ var _reading := false
 var _last = null               # Vector2, where the brush was
 var _owed := 0.0               # objects still to come for the ground covered
 var _placed := 0
+var _in_cave := false          # it began in a carved cave: it stays in there, else outside
 var _why := {}                 # what kept objects away: reason -> how often
 
 
@@ -183,6 +184,7 @@ func stroke(p: Vector2) -> void:
 	if _last == null:
 		_rng.randomize()
 		_owed = maxf(1.0, PI * r * r * per)
+		_in_cave = dm.view.rock.inside(p, _floor_y(p))
 		_strew(p, r, per)
 		if _placed == 0:
 			_tell()
@@ -269,7 +271,7 @@ func _one(kind: String, at: Vector2, r: float, level: float, near: Array, from :
 			if not PaintMask.allows(mask.mask(), ground) or not AR.fits(from, ground):
 				_count(why, "Ground leaves out the textures here." if not PaintMask.allows(mask.mask(), ground) else "its clutter list isn't for the textures here.")
 				continue
-		if view.wall_clearance(q, level, maxf(2.0, half)) < half:
+		if view.wall_clearance(q, level, maxf(2.0, half)) < half or not _clear_of_rock(q, half):
 			_count(why, "the walls are too close for this size.")
 			continue
 		var pl: Dictionary = dm._scatter_spot(kind, q, size, _rng.randf_range(-PI, PI))
@@ -294,6 +296,18 @@ func _one(kind: String, at: Vector2, r: float, level: float, near: Array, from :
 	for w in why:
 		_why[w] = maxi(_why[w], why[w])
 	return false
+
+
+# Its whole foot on one side of a carved cave's walls: the side where the brush began.
+func _clear_of_rock(q: Vector2, half: float) -> bool:
+	var rock = dm.view.rock
+	if rock.is_empty():
+		return true
+	for i in 9:
+		var p := q + (Vector2.from_angle(TAU * i / 8.0) * half if i > 0 else Vector2.ZERO)
+		if rock.inside(p, _floor_y(p), 0.0) != _in_cave:
+			return false
+	return true
 
 
 func _count(why: Dictionary, text: String) -> void:

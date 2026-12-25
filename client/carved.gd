@@ -4,8 +4,9 @@ extends Node3D
 #
 # The rock is a field: for every half square (CELL) one byte says how far that point is from
 # the rock's surface, above 128 = air, up to one square each way. Rock nobody dug near is not
-# kept at all. Only the surface between air and rock is drawn, so a cave is a hollow with a
-# crust of rock about a square thick; from above one looks in (faces are seen from inside,
+# kept at all. Only the surface between air and rock is drawn, and only that surface stops
+# bodies, sight and light, from both sides: rooms and open ground right beside, above or below
+# a cave stay as they are, and an opening is a hole in a skin. From above one looks in (faces are seen from inside,
 # scene_view.gd show_roofs). Kept in blocks of 16 x 16 x 16; a change makes only the meshes
 # of the blocks it touches anew, on other threads ("surface nets").
 # Walking, sight, light and creatures' ways ask the field, never the mesh.
@@ -22,8 +23,10 @@ const ZERO := 128               # the surface; above it is air
 const LOWEST := 0.06            # no floor lower than this: the ground storey's ground lies at 0
 const BIAS := 1 << 20           # makes numbers positive before they are divided
 const FEET := [0.5, 0.95]       # heights above the feet at which a body has to fit
+const LOW := 1.5                # a cave's floor up to this far above the ground belongs to the ground storey
 const KNEE := 0.4               # how much the floor may rise from one column to the next to be one way
-const CRUST := -0.96            # rock deeper than this from any air stops nothing: it isn't there
+const OVER := 0.7               # outside, feet may be on a floor a cave's ceiling pokes through a little: tested from here up
+const FLAT := 0.6               # normals steeper up than this are floor: openings leave it
 const SHEETS := 1.0e7           # pathfind.gd: levels from here on are floors of a cave
 const Areas := preload("res://areas.gd")
 
@@ -241,7 +244,23 @@ func floor_at(p: Vector2, from_y: float) -> float:
 	if blocks.is_empty():
 		return -INF
 	var y := _floor(p, from_y - 1000.0, from_y + view.STEP_UP, from_y)
-	return y if y > -INF else _floor(p, from_y + view.STEP_UP, from_y + 1.5, from_y + 1.0)  # (it stands in the rock: up)
+	if y == -INF:
+		y = _floor(p, from_y + view.STEP_UP, from_y + 1.5, from_y + 1.0)  # (it stands in the rock: up)
+	return y if y > -INF and inside(p, y) else -INF
+
+
+# In a cave's air, just over a floor at y? (deep: how far in; less than 0 = the foot of its walls counts too.)
+func inside(p: Vector2, y: float, deep := -0.05) -> bool:
+	return not blocks.is_empty() and at(Vector3(p.x, y + 0.45, p.y)) > deep
+
+
+# The cave's floor that something at p on a floor at y stands on instead, or -INF: one at most
+# `down` lower and `up` higher, whose air is there. strict: there is a room's floor too.
+func stand(p: Vector2, y: float, down: float, up: float, strict: bool) -> float:
+	if blocks.is_empty():
+		return -INF
+	var got := _floor(p, y - down, y + up, y - down)
+	return got if got > -INF and inside(p, maxf(got, y), 0.0 if strict else -0.25) else -INF
 
 
 # The floor nearest to y at p, no further away than `far`, or -INF.
@@ -249,15 +268,14 @@ func near(p: Vector2, y: float, far := 1.5) -> float:
 	return _floor(p, y - far, y + far, y - far) if not blocks.is_empty() else -INF
 
 
-# The lowest floor there, if it belongs to the ground storey: what lies on the ground lies on it.
-func low(p: Vector2) -> float:
-	if blocks.is_empty():
-		return -INF
-	return _floor(p, -INF, 2.5, -INF, true)
+# The floor there if it belongs to the ground storey, whose own ground (a room's floor, room, or the
+# terrain) is at y: what lies on the ground lies on it. Not a passage above it or deep below a hill.
+func low(p: Vector2, y: float, room: bool) -> float:
+	return stand(p, y, 0.6, LOW, room)
 
 
 # Between the four columns around p: of each the highest floor from lo to hi whose ceiling is above `under`.
-func _floor(p: Vector2, lo: float, hi: float, under: float, lowest := false) -> float:
+func _floor(p: Vector2, lo: float, hi: float, under: float) -> float:
 	var q := p / CELL
 	var x := floori(q.x)
 	var z := floori(q.y)
@@ -271,8 +289,6 @@ func _floor(p: Vector2, lo: float, hi: float, under: float, lowest := false) -> 
 		for i in range(0, c.size(), 2):
 			if c[i] >= lo and c[i] <= hi and c[i + 1] > under:
 				best = c[i]
-				if lowest:
-					break
 		if best > -INF:
 			var part := ((u if k & 1 else 1.0 - u) * (t if k >> 1 else 1.0 - t)) + 0.0001
 			sum += best * part
@@ -280,7 +296,7 @@ func _floor(p: Vector2, lo: float, hi: float, under: float, lowest := false) -> 
 	return sum / all if all > 0.02 else -INF
 
 
-# Room between a body and the rock, for scene_view.gd _wall_gap; negative = in it.
+# Room between a body and the rock's surface, for scene_view.gd _wall_gap; negative = in it.
 func gap(p: Vector3, radius: float) -> float:
 	var best := INF
 	if not _box.grow(1.0).has_point(p + Vector3(0, 0.5, 0)):
@@ -288,8 +304,12 @@ func gap(p: Vector3, radius: float) -> float:
 	for h in FEET:
 		var q := p + Vector3(0, h, 0)
 		var v := at(q)
-		if v > CRUST and v < 0.99 and not _is_open(q):
-			if v > 0.0 and v < radius:  # (bumps make the field flatter than true distance in places)
+		if v < 0.0 and h < OVER:
+			q.y = p.y + OVER
+			v = at(q)
+		v = absf(v)
+		if v < 0.99 and not _is_open(q):
+			if v < radius:  # (bumps make the field flatter than true distance in places)
 				var g := Vector3(at(q + Vector3(0.2, 0, 0)) - at(q - Vector3(0.2, 0, 0)), at(q + Vector3(0, 0.2, 0)) - at(q - Vector3(0, 0.2, 0)),
 						at(q + Vector3(0, 0, 0.2)) - at(q - Vector3(0, 0, 0.2))) / 0.4
 				v /= clampf(g.length(), 0.6, 1.0)
@@ -297,24 +317,42 @@ func gap(p: Vector3, radius: float) -> float:
 	return best
 
 
-# Rock between two points (at their real heights)?
+# The rock's surface between two points (at their real heights)?
 func between(a: Vector3, b: Vector3) -> bool:
 	if blocks.is_empty() or not _box.intersects_segment(a, b) and not _box.has_point(a):
 		return false
 	var far := a.distance_to(b)
 	var dir := (b - a) / maxf(far, 0.0001)
-	var d := 0.05
-	while d < far - 0.05:
-		var q := a + dir * d
-		var v := at(q)
-		if v > CRUST and v < -0.02 and not _is_open(q):
-			return true
-		d += maxf(0.1, v * 0.9) if v > CRUST else 0.4
+	var v := at(a)
+	var d := 0.0
+	while d < far:
+		var had := d
+		d = minf(d + maxf(0.1, absf(v) * 0.7), far)
+		var now := at(a + dir * d)
+		if (now > 0.0) != (v > 0.0):
+			var lo := had
+			var hi := d
+			for i in 6:
+				var m := (lo + hi) / 2.0
+				if (at(a + dir * m) > 0.0) == (now > 0.0):
+					hi = m
+				else:
+					lo = m
+			if not _gone(a + dir * hi):
+				return true
+		v = now
 	return false
+
+
+# Is the surface at p cut away by an opening? Floors never are: one walks on them.
+func _gone(p: Vector3) -> bool:
+	return _is_open(p) and normal(p).y < FLAT
 
 
 # A ceiling of rock over p? The highest air there (-INF = none): what falls from the sky lies on that.
 func over(p: Vector3) -> bool:
+	if inside(Vector2(p.x, p.z), p.y, 0.0):
+		return true
 	var c := _col(roundi(p.x / CELL), roundi(p.z / CELL)) if not blocks.is_empty() else PackedFloat32Array()
 	for i in range(1, c.size(), 2):
 		if c[i] > p.y + 0.5:
@@ -323,12 +361,74 @@ func over(p: Vector3) -> bool:
 
 
 func top(p: Vector2) -> float:
-	var c := _col(roundi(p.x / CELL), roundi(p.y / CELL)) if not blocks.is_empty() else PackedFloat32Array()
-	return c[-1] + 0.2 if not c.is_empty() else -INF
+	if blocks.is_empty():
+		return -INF
+	var c := _col(roundi(p.x / CELL), roundi(p.y / CELL))
+	if not c.is_empty():
+		return c[-1] + 0.2
+	# Close to a wall that column can be rock all the way up: one beside it, if its air reaches p.
+	var a := Vector2i((p / CELL).floor())
+	var best := -INF
+	for k in 4:
+		c = _col(a.x + (k & 1), a.y + (k >> 1))
+		for i in range(0, c.size(), 2):
+			if c[i + 1] > best and range(1, 4).any(func(n): return at(Vector3(p.x, lerpf(c[i], c[i + 1], n / 4.0), p.y)) > 0.0):
+				best = c[i + 1]
+	return best + 0.2
+
+
+# The ceiling over a spot on a floor at y, or -INF where no cave is.
+func ceiling(p: Vector2, y: float) -> float:
+	var q := Vector3(p.x, y + 0.6, p.y)
+	if blocks.is_empty() or at(q) <= 0.0:
+		return -INF
+	while at(q) > 0.0 and q.y < _box.end.y:
+		q.y += maxf(at(q) * 0.7, 0.02)
+	return q.y
+
+
+# The heights of its storeys, from below: heights at which a good part of its floor lies.
+var _levels: Array = []
+var _levels_rev := -1
+func levels() -> Array:
+	if _levels_rev == rev:
+		return _levels
+	_levels_rev = rev
+	_levels = []
+	var bins := {}
+	for c: Vector2i in _span:
+		for z in range(0, 16, 2):
+			for x in range(0, 16, 2):
+				var col := _col(c.x * 16 + x, c.y * 16 + z)
+				for i in range(0, col.size(), 2):
+					if col[i + 1] - col[i] > 1.0:
+						var b := floori(col[i] * 10.0)
+						bins[b] = bins.get(b, 0) + 1
+	var keys: Array = bins.keys().filter(func(b): return bins[b] >= 5)  # (5 squares in a tenth of height: slopes have less)
+	keys.sort()
+	for i in keys.size():
+		if i == 0 or keys[i] - keys[i - 1] > 3:
+			var y := maxf(keys[i] / 10.0 - 0.1, 0.0)  # (dug floors begin 0.12 above the level they were dug on)
+			_levels.append(0.0 if y < 0.5 else snappedf(y, 0.05))
+	return _levels
+
+
+# The free squares on its floors at level y: clear of the rock, for whatever is placed at random.
+func cells(y: float) -> Array:
+	var out: Array = []
+	for c: Vector2i in _span:
+		for z in range(0, 16, 2):
+			for x in range(0, 16, 2):
+				var p := Vector2(c * 16 + Vector2i(x, z)) * CELL
+				var on := stand(p, y, 0.6, 1.0, true)
+				if on > -INF and gap(Vector3(p.x, on, p.y), 0.3) >= 0.0:
+					out.append(Vector2i(p))
+	return out
 
 
 # Where a ray meets the rock's surface: {position, normal, node}, or {}.
-func ray(from: Vector3, dir: Vector3, far := 4000.0) -> Dictionary:
+# floors: as if one always looked in from above.
+func ray(from: Vector3, dir: Vector3, far := 4000.0, floors := false) -> Dictionary:
 	if blocks.is_empty():
 		return {}
 	var d := 0.0
@@ -347,7 +447,7 @@ func ray(from: Vector3, dir: Vector3, far := 4000.0) -> Dictionary:
 		if not end.has_point(q):
 			return {}
 		var now := at(q)
-		if (now > 0.0) != (v > 0.0) and (not _through or now <= 0.0):
+		if (now > 0.0) != (v > 0.0) and (not (_through or floors) or now <= 0.0):
 			var a := had
 			var b := d
 			for i in 8:
@@ -357,7 +457,7 @@ func ray(from: Vector3, dir: Vector3, far := 4000.0) -> Dictionary:
 				else:
 					a = m
 			var hit := from + dir * b
-			if not _is_open(hit):
+			if not _gone(hit):
 				var n := normal(hit)
 				return {"position": hit, "normal": -n if n.dot(dir) > 0.0 else n, "node": _nodes.get(_block_of(hit))}
 		v = now
@@ -609,6 +709,7 @@ func set_looks(rock: Dictionary, floors: Dictionary) -> void:
 		set_process(true)
 	for n in _nodes.values():
 		_dress(n)
+	view.skin_stones()
 
 
 func _material(part: String) -> StandardMaterial3D:
@@ -810,7 +911,7 @@ static func make_mesh(around: Array, mouths: Array, two: bool, out: Array) -> vo
 					var mid := (pts[a] + pts[b] + pts[c] + pts[d]) / 4.0
 					var gone := false
 					for m in mouths:
-						if mid.distance_squared_to(m[0]) < m[1] * m[1]:
+						if mid.distance_squared_to(m[0]) < m[1] * m[1] and (normals[a].y + normals[b].y + normals[c].y + normals[d].y) / 4.0 < FLAT:
 							gone = true
 							break
 					if gone:

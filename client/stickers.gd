@@ -888,7 +888,7 @@ func _build_index(until := -1) -> bool:
 		for list in [view.walls, view.roofs]:
 			for v in list.values():
 				_index_left.append([v["node"], is_same(list, view.roofs)])
-		for root in view._room_root.get_children():
+		for root in view._room_root.get_children() + view.rock.get_children():
 			_index_left.append([root])
 		_index_left.reverse()
 	while not _index_left.is_empty():
