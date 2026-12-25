@@ -186,6 +186,11 @@ static func make(B) -> Dictionary:
 		WAIT 2
 		TURNS START WITH "Drowned Pilgrim"
 		""")
+	# Way posts with lanterns lead north; far off, the windows of Tollen
+	for q in [[-14.8, -29.0], [-10.9, -34.0], [-15.2, -39.0]]:
+		b.prop(P + "Lantern_Wall.gltf", q[0], q[1] + 0.1, PI, 1.0, {"up": 1.0, "block": 0})
+		b.prop(B.TREES + "DeadBirch_7.obj", q[0], q[1] - 0.12, q[1], 0.35)
+		b.light(q[0], q[1] + 0.4, 2.6, 8.0, "ffb060")
 	b.trigger("The way to Tollen", B.cells(-15, -36, -11, -35), """
 		WHEN player ENTERS
 		ONCE
