@@ -22,6 +22,7 @@ func _ready() -> void:
 	await _field()
 	await _edits()
 	await _with_mouse()
+	await _generated()
 	print("CARVED CHECK: ", "all good" if bad == 0 else "%d wrong" % bad)
 	get_tree().quit(1 if bad else 0)
 
@@ -182,6 +183,32 @@ func _edits() -> void:
 	await _done()
 	var at := _walk(Vector3(0, 0.2, 0), Vector2(15, 0))
 	ok("filled up again", at.x < 8.0, str(at))
+
+
+func _generated() -> void:
+	var Gen = load("res://dungeon_gen.gd")
+	for levels in [1, 3]:
+		var o: Dictionary = Gen.PRESETS["Carved cave"].duplicate()
+		o.merge({"seed": 4, "levels": levels}, true)
+		var t := Time.get_ticks_usec()
+		var made: Dictionary = Gen.generate(o)["scene"]
+		var took := (Time.get_ticks_usec() - t) / 1000.0
+		ok("a generated cave", made.has("rock") and made["rooms"].is_empty() and made["props"].size() > 20, "")
+		dm.Footing.mark_new(made)
+		t = Time.get_ticks_usec()
+		await v.load_data(made)
+		await _done()
+		print("%d levels: made in %.0f ms, loaded in %.0f ms, %d blocks, %d objects, %.0f KB" % [levels, took, (Time.get_ticks_usec() - t) / 1000.0, v.rock.blocks.size(), v.props.size(), JSON.stringify(made["rock"]).length() / 1024.0])
+		v.lighting = {"on": 1, "amb": "dim"}
+		var sp := Vector3(made["spawn"][0], 0.3, made["spawn"][1])
+		v.lights = [{"x": sp.x + 1.5, "z": sp.z, "y": 0.0, "h": 1.8, "b": 1.5, "d": 12.0, "c": "ffb060", "neg": 0, "on": ""}]
+		v.fx.dirty = true
+		await _wait(3)
+		await _picture("gen%d above" % levels, Vector3(0, 45, 25), Vector3(0, 0, 2))
+		v.rock.see_through(false)
+		for k in 2:
+			await _picture("gen%d in%d" % [levels, k], sp + Vector3(0, 1.0, 0), sp + Vector3(cos(k * 2.2), 0.9 - 0.0, sin(k * 2.2)))
+		v.rock.see_through(true)
 
 
 # (In a window under Xvfb made-up mouse events don't reach the game's idea of where the mouse is.)

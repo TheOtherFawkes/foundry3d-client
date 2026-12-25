@@ -111,6 +111,7 @@ Generator | HSlider | Stone ground floors | Generator, village houses, more
 Generator | HSlider | Valleys | Generator, Landscape, more
 Generator | HSlider | Windows | Generator, village houses, more
 Generator | LineEdit | The name Save preset saves the settings under. | (often)
+Generator | OptionButton | Caves | Generator, Cave
 Generator | OptionButton | Construction | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | OptionButton | Houses | Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | OptionButton | Kind | (often)
