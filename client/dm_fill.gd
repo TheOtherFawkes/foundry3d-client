@@ -608,7 +608,7 @@ func _give_spots() -> void:
 			best = free[0]
 		free.erase(best)
 		away.erase(best)
-		return Vector3(best.x, lv, best.y)
+		return Vector3(best.x, dm.floor_for(Vector2(best), lv), best.y)
 	var heart = null
 	for e in drafts["fight"]:
 		if heart == null and not e.get("spots", []).is_empty():
@@ -715,7 +715,7 @@ func map_input(event: InputEvent) -> bool:
 	if event is InputEventMouseMotion and _drag != null:
 		var q = dm._ground_point(event.position)
 		if q != null:
-			var to := Vector3(roundf(q.x), dm.view.edit_level, roundf(q.z))
+			var to: Vector3 = dm._creature_spot(event.position, q)
 			if _drag[0] == "shop":
 				shop_spot = to
 			else:

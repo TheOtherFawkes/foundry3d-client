@@ -686,6 +686,13 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - GM: File > Leave game...
 - Check: `node tools/check_reconnect.js` (`ONLY=quiet` = only the false alarm).
 
+### Creatures on the floor, not under it (owner report, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** creatures from Fill the scene "are often placed under the world". Houses on a hill stand at heights of their own; `ground_at(p, 0)` finds nothing below their floor and answers 0.
+- `dm_mode.gd floor_for(p, level)` is the height for whatever is put down without having been seen there; `_creature_spot` = the floor seen under the mouse. New ways to place creatures use one of them, never `view.edit_level`.
+- Random places are clear of walls outdoors too (`free_cells`).
+- Check: `godot --headless --path client res://tests/stand_check.tscn` (`-- --file=<scene.json>` for a scene of one's own).
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):
