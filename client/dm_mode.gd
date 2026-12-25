@@ -383,6 +383,7 @@ var picked_walls_box: VBoxContainer  # Selection: what several picked walls shar
 var thing_row: HFlowContainer  # Selection: what can be done with picked things
 var thing_buttons := {}        # Edit menu id -> its button there
 var door_button: Button
+var edit_button: Callable      # set by main: opens what an ability of somebody does (macro_editor.gd): its id, name, and whose
 var edit_sheet                 # set by main: the GM's side of the sheet window (sheet_edit.gd)
 var behave: Behave              # Selection: what creatures do by themselves
 var creature_box: VBoxContainer  # Selection: what can be done with picked creatures and characters
@@ -4865,12 +4866,30 @@ func _show_abilities(list: Array) -> void:
 		if not a is Dictionary:
 			continue
 		if bool(a.get("alone", false)):  # a test: for nobody else, so it is rolled at once
-			_button(ability_box, str(a.get("name", "")).left(40), func():
+			var t := _button(ability_box, _ability_name(a), func():
 				_stop_aiming()
-				_send_here({"type": "act", "by": _actor(), "ability": str(a.get("id", ""))})).tooltip_text = "Rolls it now. Everyone sees the result."
+				_send_here({"type": "act", "by": _actor(), "ability": str(a.get("id", "")), "name": str(a.get("name", ""))}))
+			t.tooltip_text = "Rolls it now. Everyone sees the result."
+			_can_change(t, a)
 			continue
-		var b := _button(ability_box, str(a.get("name", "")).left(40), func(): _aim(a))
+		var b := _button(ability_box, _ability_name(a), func(): _aim(a))
 		b.tooltip_text = "%s\n%s\nThen click whoever it is for. Shift + click picks several." % [str(a.get("group", "")), str(a.get("hint", "")).left(400)]
+		_can_change(b, a)
+
+
+func _ability_name(a: Dictionary) -> String:
+	return str(a["label"] if str(a.get("label", "")) != "" else a.get("name", "")).left(40)
+
+
+# A right click changes what an ability does; one that was changed is yellow.
+func _can_change(b: Button, a: Dictionary) -> void:
+	b.tooltip_text += "\nRight click: change what it does."
+	if int(a.get("changed", 0)) == 1:
+		b.add_theme_color_override("font_color", Color(0.95, 0.85, 0.2))
+		b.tooltip_text += " (It was changed.)"
+	b.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_RIGHT:
+			edit_button.call(str(a.get("id", "")), str(a.get("name", "")), _actor()))
 
 
 func _aim(a: Dictionary) -> void:
@@ -5053,7 +5072,7 @@ func _use_ability(targets: Array) -> void:
 	var me := _node_of(aiming["by"])
 	targets = targets.filter(func(t): return _node_of(t) != null)
 	if me != null:
-		_send_here({"type": "act", "by": aiming["by"], "ability": aiming["ability"], "targets": targets, "area": aiming.get("area"),
+		_send_here({"type": "act", "by": aiming["by"], "ability": aiming["ability"], "name": aiming["name"], "targets": targets, "area": aiming.get("area"),
 			"inside": view.fx.weather.inside(me.position), "light": targets.map(func(t): return _light_pair(me.position, _node_of(t).position))})
 		var names := ", ".join(PackedStringArray(targets.map(_side_name_of)))
 		_gm_status("%s: %s%s ..." % [_side_name_of(aiming["by"]), aiming["name"], "" if names == "" else " on " + names])

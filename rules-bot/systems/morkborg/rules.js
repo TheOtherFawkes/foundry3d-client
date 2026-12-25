@@ -880,7 +880,7 @@ module.exports = (data) => {
         const row = [wide(`${i.system?.equipped ? "* " : ""}${i.name}   ${i.system?.damageDie || ""} ${i.system?.weaponType === "ranged" ? "(ranged)" : ""}`)];
         if (i.system?.usesAmmo && setting("trackAmmo")) {
           row.push({ choice: [["", "No ammo"], ...mine("ammo").map((a) => [a.id, `${a.name} x${num(a.system?.quantity ?? 1)}`])], value: String(i.system?.ammoId || ""),
-            action: { kind: "ammo", itemId: i.id }, field: "ammoId" });
+            action: { kind: "ammo", itemId: i.id }, field: "ammoId", key: "Ammo of " + i.name });
         }
         row.push(button("Attack", { kind: "attack", itemId: i.id }, i.name), button(i.system?.equipped ? "Put away" : "Equip", { kind: "equip", itemId: i.id }, "Equip " + i.name));
         right.push({ row });

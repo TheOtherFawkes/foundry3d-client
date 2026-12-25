@@ -6,7 +6,7 @@ extends CanvasLayer
 # items. Its buttons do things through the rules bot, by the system's own rules in Foundry.
 #
 # Any sheet button can be dragged onto a hotkey slot (hotbar.gd), and `actions`
-# lists them all for a click on an empty slot.
+# lists them all for a click on an empty slot. A right click on one changes what it does (button_menu).
 #
 # For the GM the same window is the editor of any creature or character (sheet_edit.gd, `edit`).
 
@@ -17,6 +17,11 @@ const GameWindow := preload("res://game_window.gd")
 var run_action: Callable       # set by main: does an action {kind, ...}
 var panels                     # set by main: the UI panel manager (ui_panels.gd), may be null
 var open_characters: Callable  # set by main: the Characters window
+var edit_button: Callable      # set by main: opens what a button does (macro_editor.gd): its key and name
+var reset_button: Callable     # set by main: puts a button (its key) back to the usual
+var use_kinds: Array = ["use"] # set by main: the kinds of buttons that use something on somebody
+var own_edit := false          # `edit` shows the player's own character
+var menu: PopupMenu            # of a right click on a button
 var actions: Array = []        # every button of the sheet as {label, action}
 var open_import: Callable      # set by main: opens the sheet importer (PDF or JSON)
 
@@ -72,14 +77,20 @@ func _ready() -> void:
 	var torch := _action_button(top, "Torch", {"kind": "torch"}, "Torch")
 	torch.tooltip_text = "Light or douse your torch. Everyone sees its light. Drag it onto a hotkey slot to put it on a key."
 	actions.clear()  # (the sheet itself fills them)
+	var change := Button.new()
+	change.text = "Edit..."
+	change.tooltip_text = "Everything Foundry keeps of this character: abilities, hit points, items and what they do.\nTo change what a button does, right click it."
+	change.focus_mode = Control.FOCUS_NONE
+	change.pressed.connect(func(): open_own_edit())
+	top.add_child(change)
 	var close := Button.new()
 	close.text = "Close"
 	close.focus_mode = Control.FOCUS_NONE
 	close.pressed.connect(func():
-		panel.visible = false
+		panel.visible = own_edit  # (from the editor of one's own character back to the sheet)
 		edit.close())
 	top.add_child(close)
-	buttons = [imp, torch]
+	buttons = [imp, torch, change]
 	status = Label.new()
 	status.text = "Loading ..."
 	outer.add_child(status)
@@ -96,6 +107,9 @@ func _ready() -> void:
 	ask_dialog = ConfirmationDialog.new()
 	ask_dialog.confirmed.connect(func(): run_action.call(ask_action))
 	add_child(ask_dialog)
+	menu = PopupMenu.new()
+	menu.id_pressed.connect(_on_menu)
+	add_child(menu)
 
 	win = GameWindow.keep(panel, "player.sheet", title)
 
@@ -107,11 +121,22 @@ func is_open() -> bool:
 
 
 func toggle() -> void:
-	panel.visible = not panel.visible
+	var on := not panel.visible
+	if own_edit:
+		edit.close()
+	panel.visible = on
 
 
 func close() -> void:
+	if own_edit:
+		edit.close()
 	panel.visible = false
+
+
+# The player changes their own character's data in Foundry. item: the id of the item to open there.
+func open_own_edit(item := "") -> void:
+	own_edit = true
+	edit.open([{"me": true}], item)
 
 
 func set_importable(on: bool) -> void:
@@ -125,6 +150,7 @@ func set_status(text: String) -> void:
 
 func stop() -> void:
 	edit.close()
+	menu.hide()
 	panel.visible = false
 	data = {}
 	for c in body.get_children():
@@ -134,7 +160,7 @@ func stop() -> void:
 # ---------------- The GM's editor in this window ----------------
 
 func _set_title() -> void:
-	preload("res://input_actions.gd").bind_text(title, "text", "EDIT IN FOUNDRY   ({cancel} closes)" if edit.is_open()
+	preload("res://input_actions.gd").bind_text(title, "text", "EDIT IN FOUNDRY   ({cancel} %s)" % ("goes back to the sheet" if own_edit else "closes") if edit.is_open()
 		else "CHARACTER SHEET   ({sheet} or {cancel} closes; drag any button to a hotkey)")
 
 
@@ -146,9 +172,12 @@ func begin_edit() -> void:
 	_set_title()
 	if edit_look.is_empty():
 		edit_look = [panel.theme, panel.get_theme_stylebox("panel"), panel.has_theme_stylebox_override("panel")]
-	if panels != null:  # it looks like the GM's other windows
+	if panels != null and not own_edit:  # it looks like the GM's other windows
 		panel.theme = panels._window_theme()
 		panel.add_theme_stylebox_override("panel", get_window().theme.get_stylebox("panel", "PanelContainer"))
+	if own_edit:
+		panel.visible = true
+		return
 	win.use("gm.stats", Vector2(700, 540), func(): return Vector2(134, 44) if panels == null else Vector2(panels.margins["left"], panels.margins["top"]) + Vector2(6, 6))  # beside the tool strip, so that Selection and Combat stay in sight
 	panel.visible = true
 
@@ -167,6 +196,10 @@ func end_edit() -> void:
 		else:
 			panel.remove_theme_stylebox_override("panel")
 		edit_look = []
+	if own_edit:
+		own_edit = false
+		show_data(data)
+		return
 	panel.visible = false
 	win.use("player.sheet", USUAL)
 
@@ -175,6 +208,8 @@ func end_edit() -> void:
 
 func show_data(sheet: Dictionary) -> void:
 	data = sheet
+	if edit.is_open():
+		return  # (shown when the editor is closed)
 	actions.clear()
 	for c in body.get_children():
 		c.queue_free()
@@ -255,6 +290,7 @@ func _add_part(row: Node, p: Dictionary) -> void:
 				ask_dialog.title = str(p["ask"].get("title", ""))
 				ask_dialog.dialog_text = str(p["ask"].get("text", ""))
 				ask_dialog.popup_centered())
+			_can_change(b, action, str(p.get("key", p["button"])))
 			row.add_child(b)
 		else:
 			_action_button(row, str(p["button"]), form if form is Dictionary else action, str(p.get("key", p["button"])))
@@ -317,6 +353,67 @@ func _action_button(parent: Node, text: String, action: Dictionary, hotbar_label
 		b.set_drag_preview(p)
 		return {"f3d_action": action.duplicate(), "label": hotbar_label, "from_slot": -1}
 		, Callable(), Callable())
+	_can_change(b, action, hotbar_label)
 	parent.add_child(b)
 	return b
+
+
+# ---------------- What a button does ----------------
+
+# Which button an action is of: rules-bot/buttons.js keyOf makes the same.
+static func key_of(action: Dictionary, kinds: Array) -> String:
+	var kind := "use" if str(action.get("kind", "")) in kinds else str(action.get("kind", ""))
+	var which = action.get("itemId")
+	if which == null or str(which) == "":
+		which = action.get("ability", "")
+	var delta := int(float(action.get("delta", 0)))
+	return "%s:%s%s" % [kind, which, ":%d" % delta if delta != 0 else ""]
+
+
+# Has it a script of its own?
+func is_changed(action: Dictionary) -> bool:
+	var all = data.get("buttons")
+	var e = all.get(key_of(action, use_kinds)) if all is Dictionary else null
+	return e is Dictionary and int(e.get("c", 0)) == 1
+
+
+# A right click changes what the button does. One that was changed is yellow, and has its new name.
+func _can_change(b: Button, action: Dictionary, label: String) -> void:
+	if str(action.get("kind", "")) == "torch":
+		return
+	var all = data.get("buttons")
+	var e = all.get(key_of(action, use_kinds)) if all is Dictionary else null
+	b.tooltip_text = (b.tooltip_text + "\nRight click: change what it does").strip_edges()
+	if e is Dictionary:
+		if str(e.get("n", "")) != "":
+			b.text = str(e["n"])
+		if int(e.get("c", 0)) == 1:
+			b.add_theme_color_override("font_color", TONES["head"])
+			b.tooltip_text += " (it was changed)"
+	b.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_RIGHT:
+			button_menu(action, label, e is Dictionary))
+
+
+func button_menu(action: Dictionary, label: String, changed: bool) -> void:
+	menu.set_meta("for", {"key": key_of(action, use_kinds), "label": label, "item": str(action["itemId"]) if action.get("itemId") != null else ""})
+	menu.clear()
+	menu.add_item("Change what it does...", 0)
+	if changed:
+		menu.add_item("Back to the usual", 1)
+	if str(menu.get_meta("for")["item"]) != "":
+		menu.add_item("Edit the item...", 2)
+	menu.reset_size()
+	menu.popup(Rect2i(Vector2i(panel.get_viewport().get_mouse_position()), Vector2i.ZERO))
+
+
+func _on_menu(id: int) -> void:
+	var of: Dictionary = menu.get_meta("for")
+	match id:
+		0:
+			edit_button.call(of["key"], of["label"])
+		1:
+			reset_button.call(of["key"])
+		2:
+			open_own_edit(of["item"])
 

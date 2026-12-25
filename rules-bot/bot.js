@@ -25,6 +25,7 @@ const Behave = require("./behave.js");
 const Riders = require("./riders.js");
 const Travel = require("./travel.js");
 const Mac = require("./macros.js");
+const Buttons = require("./buttons.js");
 const Imp = require("./sheet_import.js");
 const { Library } = require("./library.js");
 const Systems = require("./systems.js");
@@ -3198,10 +3199,7 @@ async function handle(from, msg) {
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
         if (!mayAct(from)) throw new Error("Wait for your turn.");
-        const lt = msg.light && typeof msg.light === "object" ? lightInfo({ a: msg.light.a, b: msg.light.a, los: true, dist: 0 }, s.vision, s.vision, stateNow(s.scene).lighting) : null;
-        await withDice(F.rollAbility, { ...actorRef(s), ability: String(msg.ability),
-          light: lt ? { lighting: lt.lighting, self: { light: lt.attacker.light }, place: { weather: weatherInfo(stateNow(s.scene)), inside: yesNo(msg.light.in?.[0]) } } : null });
-        tellHidden(from);
+        await testAbility(from, s, String(msg.ability), msg.light);
         break;
       }
       case "scene-list": {
@@ -3573,8 +3571,12 @@ async function handle(from, msg) {
         const attacker = await targetRef(scene, { targetUserId: by.userId, targetId: by.id });
         const [kind, ...rest] = String(msg.ability || "").split(":");
         const itemId = rest.join(":");
-        const turn = turnIn(scene);
-        const mine = turn && (attacker.userId ? turn.player?.userId === attacker.userId && turn.player : turn.enemy?.id === attacker.tokenId && turn.enemy);
+        const mine = turnOfRef(scene, attacker);
+        const own = (await foundry(Buttons.kept, attacker))[String(msg.ability || "")];
+        if (own?.s) {
+          await startScript({ from, ref: attacker, scene, free: true, what: own.n || String(msg.name || "That ability"), script: own.s, key: String(msg.ability), msg });
+          break;
+        }
         if (msg.area && ["attack", "use"].includes(kind)) {
           await startArea({ scene, by: from, kind, itemId, msg, attacker, turnPlayer: mine || null, free: true });
           break;
@@ -3690,11 +3692,7 @@ async function handle(from, msg) {
         // Lights or douses the torch of whoever they play (any time, even off-turn).
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
-        s.light = await foundry(F.toggleTorch, { sceneId: s.sceneId, tokenId: s.tokenId, torch: TORCH });
-        const owner = s.ownerId ? sessions.get(s.ownerId) : null;
-        if (owner) owner.light = s.light;
-        send({ to: from, type: "torch", light: s.light });
-        await broadcastPositions();
+        await toggleTorch(from, s);
         break;
       }
       case "look-set": {
@@ -3770,24 +3768,9 @@ async function handle(from, msg) {
           send({ to: from, type: "sheet-result", text: "" });
           break;
         }
-        const action = {
-          kind: String(a.kind || ""),
-          itemId: a.itemId ? String(a.itemId) : null,
-          delta: Number(a.delta) || 0,
-          ammoId: String(a.ammoId || ""),
-          length: String(a.length || ""), food: String(a.food || ""), infected: a.infected === true, // a rest
-        };
-        let result;
-        try {
-          result = await withDice(F.sheetAction, { ...actorRef(s), action });
-        } finally {
-          // The sheet changes either way (or shows why not): send it fresh.
-          const sheet = await foundry(F.sheetData, actorRef(s)).catch(() => null);
-          if (sheet) send({ to: from, type: "sheet", sheet });
-        }
+        const result = await sheetButton(from, refOf(from, s), a);
         const secret = hideRolls && !dms.has(from) && result.rolled;
         send({ to: from, type: "sheet-result", text: secret ? "Only the GM sees this roll." : result.text });
-        if (!s.enemy && Number.isFinite(result.hp)) await afterHurt(s.ownerId || from, result.before, result.hp);
         break;
       }
       case "turn-start": {
@@ -4553,12 +4536,12 @@ async function handle(from, msg) {
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
         const macros = Mac.cleanMacros(await foundry(F.getMacros, actorRef(s)));
-        send({ to: from, type: "macro-list", macros, example: macroExample() });
+        send({ to: from, type: "macro-list", macros, example: macroExample(), names: await buttonNames(refOf(from, s)) });
         break;
       }
       case "macro-check": {
-        const r = Mac.parseMacro(String(msg.script || ""));
-        send({ to: from, type: "macro-checked", errors: r.errors });
+        const ref = await buttonOwner(from, msg);
+        send({ to: from, type: "macro-checked", ...checkScript(String(msg.script || ""), await buttonNames(ref)) });
         break;
       }
       case "macro-save": {
@@ -4570,7 +4553,8 @@ async function handle(from, msg) {
         let macros = Mac.cleanMacros(await foundry(F.getMacros, actorRef(s)));
         const m = Mac.cleanMacros([msg.macro])[0];
         if (!m) throw new Error("A macro needs a name.");
-        const errors = msg.delete ? [] : Mac.parseMacro(m.script).errors;
+        const names = await buttonNames(refOf(from, s));
+        const { errors, notes } = msg.delete ? { errors: [], notes: [] } : checkScript(m.script, names);
         if (msg.delete) macros = macros.filter((x) => x.id !== m.id);
         else {
           const i = macros.findIndex((x) => x.id === m.id);
@@ -4582,7 +4566,35 @@ async function handle(from, msg) {
           }
         }
         await foundry(F.setMacros, { ...actorRef(s), macros });
-        send({ to: from, type: "macro-list", macros, example: macroExample(), saved: msg.delete ? "" : m.id, deleted: !!msg.delete, errors });
+        send({ to: from, type: "macro-list", macros, example: macroExample(), saved: msg.delete ? "" : m.id, deleted: !!msg.delete, errors, notes, names });
+        break;
+      }
+      case "button-get": {
+        // What a button of the sheet, or an ability of whoever the GM picked, does (buttons.js).
+        const ref = await buttonOwner(from, msg);
+        const key = String(msg.key || "");
+        const e = (await foundry(Buttons.kept, ref))[key];
+        send({ to: from, type: "button", key, by: msg.by || null, label: e?.n || "", script: e?.s || "", names: await buttonNames(ref) });
+        break;
+      }
+      case "button-save": {
+        // Another name and a script for it, or (both empty) as it was.
+        const ref = await buttonOwner(from, msg);
+        const key = String(msg.key || ""), script = String(msg.script || ""), label = cleanText(msg.label, 60);
+        if (script.length > Mac.MAX_SCRIPT) throw new Error(`A script can be at most ${Mac.MAX_SCRIPT} characters.`);
+        const entry = script.trim() || label ? { n: label, s: script.trim() ? script : "" } : null;
+        await foundry(Buttons.kept, { ...ref, kind: dms.has(from), set: { key, entry } });
+        const names = await buttonNames(ref);
+        send({ to: from, type: "button", key, by: msg.by || null, label, script, names, saved: true, ...(entry?.s ? checkScript(script, names) : { errors: [], notes: [] }) });
+        if (msg.by) send({ to: from, type: "abilities", userId: ref.userId || "", id: ref.enemy ? ref.tokenId : "", list: await foundry(F.abilities, ref) });
+        if (ref.userId) await sendSheets(ref.userId);
+        else if (!msg.by) send({ to: from, type: "sheet", sheet: await foundry(F.sheetData, ref) });
+        break;
+      }
+      case "macro-aimed": {
+        // Where the player put the area that a script asked for (area null = nowhere).
+        const a = aims.get(from);
+        if (a && a.run === String(msg.run || "")) a.done(msg.area ? msg : null);
         break;
       }
       case "animate": { // the GM's Animate menu ("act" is an ability, above)
@@ -4598,22 +4610,23 @@ async function handle(from, msg) {
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
         if (!mayAct(from)) throw new Error("Wait for your turn.");
+        const ref = refOf(from, s);
+        if (msg.button) {
+          // A button of the sheet that has a script of its own.
+          const key = String(msg.button);
+          const own = (await foundry(Buttons.kept, ref))[key];
+          if (!own?.s) {
+            send({ to: from, type: "sheet", sheet: await foundry(F.sheetData, actorRef(s)) });
+            throw new Error("That button does the usual again. Press it once more.");
+          }
+          await startScript({ from, ref, scene: s.scene, what: own.n || String(msg.name || "That button").slice(0, 60), script: own.s, key, msg });
+          break;
+        }
         if (Date.now() - (s.macroRanAt || 0) < 1000) throw new Error("Wait a moment before the next macro.");
         s.macroRanAt = Date.now();
-        const macros = Mac.cleanMacros(await foundry(F.getMacros, actorRef(s)));
-        const m = macros.find((x) => x.id === String(msg.id || ""));
+        const m = Mac.cleanMacros(await foundry(F.getMacros, actorRef(s))).find((x) => x.id === String(msg.id || ""));
         if (!m) throw new Error("That macro no longer exists.");
-        const p = Mac.parseMacro(m.script);
-        if (!p.ok) throw new Error(`Macro "${m.name}" has errors: ${p.errors[0]}`);
-        const sc = stateNow(s.scene);
-        const place = { weather: weatherInfo(sc), inside: await isInside(sc, refOf(from, s), from) };
-        const abilities = await foundry(F.actorAbilities, { ...actorRef(s), place });
-        const run = `${from}-${Date.now()}`;
-        const r = await Mac.runMacro(p.prog, abilities, (count, sides) => foundry(F.rollDice, { count, sides, run }),
-          (a) => a.op === "act" ? act(sc, [s.enemy ? { id: s.tokenId } : { userId: s.ownerId || from }], a.act, a.seconds, false) : scriptMusic(a, s.scene), place);
-        if (!r.lines.length && !r.details.length) break; // it only played something
-        await withDice(F.macroChat, { ...actorRef(s), title: `${s.character.name}: ${m.name}`, what: m.name, lines: r.lines, details: r.details, run });
-        tellHidden(from);
+        await startScript({ from, ref, scene: s.scene, what: m.name, script: m.script, msg });
         break;
       }
       case "asset-need": {
@@ -4932,15 +4945,21 @@ async function handle(from, msg) {
       case "stats-get":
       case "stats-set": {
         // The GM's editor of everything Foundry keeps of a character or creature (stats.js).
-        requireDm(from);
-        const refOne = (o) => (o?.userId ? { actorId: playerRef(String(o.userId)).actorId } : { sceneId: syncSceneId, tokenId: String(o?.id || "") });
-        const view = { asked: msg.who, all: msg.all === true, item: String(msg.item || ""), who: (Array.isArray(msg.who) ? msg.who : []).map(refOne) };
+        // A player has it for the character they are in ({ me: true }); in a fight on their own turn, as with the sheet.
+        const mine = Array.isArray(msg.who) && msg.who.length === 1 && msg.who[0]?.me ? actingSession(from) : null;
+        if (!mine) requireDm(from);
+        else if (msg.type === "stats-set" && !mayAct(from)) throw new Error("Wait for your turn.");
+        const refOne = (o) => (o?.me && mine ? actorRef(mine) : o?.userId ? { actorId: playerRef(String(o.userId)).actorId } : { sceneId: syncSceneId, tokenId: String(o?.id || "") });
+        const view = { asked: msg.who, all: msg.all === true && !mine, item: String(msg.item || ""), who: (Array.isArray(msg.who) ? msg.who : []).map(refOne) };
         let change = null, error = "";
         if (msg.type === "stats-set") {
           const c = msg.change && typeof msg.change === "object" ? msg.change : {};
           change = { ...c, item: String(c.item || ""), ...(c.to ? { to: refOne(c.to) } : {}) };
           if (c.op === "new") change.name = cleanText(c.name, 200);
           if (c.op === "add") Object.assign(change, cleanRef(c) || {});
+          if (!dms.has(from) && !["set", "new", "delete"].includes(c.op)) throw new Error("Only a GM can do that.");
+          // A player finds their character by its name, unless Foundry has it as theirs.
+          if (mine && !mine.enemy && c.op === "set" && c.p === "name" && !c.item) await foundry(({ userId, actorId }) => { const u = game.users.get(userId); return u && !u.character ? u.update({ character: actorId }).then(() => 1) : 0; }, { userId: mine.ownerId || from, actorId: mine.actorId });
         }
         try {
           await sendStats(from, view, change);
@@ -4951,6 +4970,10 @@ async function handle(from, msg) {
         if (error) await sendStats(from, view, null, error); // it shows what is true again
         if (change) {
           for (const o of [...view.asked, change.to && msg.change.to]) if (o?.userId) await sendSheets(String(o.userId));
+          if (mine) {
+            if (mine.enemy) send({ to: from, type: "sheet", sheet: await foundry(F.sheetData, actorRef(mine)) });
+            else await sendSheets(mine.ownerId || from);
+          }
           await broadcastPositions();
         }
         break;
@@ -5794,10 +5817,11 @@ const flows = require("./flows.js")({
 // Returns once the first question is out (or the attack is over); throws if it can't be made.
 async function startAttack({ scene, by, attacker, target, itemId, light, face, turnPlayer, free }) {
   const unpay = await pay(turnPlayer, { scene, ref: attacker, what: "attack", itemId, free });
+  let flow;
   try {
     const vision = async (ref) => (ref.userId ? sessions.get(ref.userId)?.vision
       : foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: ref.tokenId }).catch(() => null));
-    await flows.begin({
+    flow = await flows.begin({
       kind: "attack", args: { itemId, sight: sightOf(light), place: { weather: weatherInfo(stateNow(scene)),
         attacker: { inside: yesNo(light?.in?.[0]) }, target: { inside: yesNo(light?.in?.[1]) } } }, refs: { attacker, target }, scene, by, face,
       light: lightInfo(light, await vision(attacker), await vision(target), stateNow(scene).lighting),
@@ -5808,19 +5832,22 @@ async function startAttack({ scene, by, attacker, target, itemId, light, face, t
     throw e;
   }
   if (unpay) broadcastTurn(scene);
+  return flow;
 }
 
 // Somebody uses a power, a feat or an item, on others or on nobody.
 async function startUse({ scene, by, itemId, msg, attacker, targets, turnPlayer, free }) {
   const unpay = await pay(turnPlayer, { scene, ref: attacker, what: "use", itemId, free });
+  let flow;
   try {
-    await flows.begin({ kind: "use", args: { itemId, sight: sights(msg), place: usePlace(scene, msg) }, scene, by, refs: { attacker, targets },
+    flow = await flows.begin({ kind: "use", args: { itemId, sight: sights(msg), place: usePlace(scene, msg) }, scene, by, refs: { attacker, targets },
       extra: { unpay, gift: await giftOf(scene, attacker, itemId), turnId: turnIn(scene)?.turnId || null } });
   } catch (e) {
     unpay?.();
     throw e;
   }
   if (unpay) broadcastTurn(scene);
+  return flow;
 }
 
 // ---- Areas (client/area.gd draws and aims them) ----
@@ -5841,6 +5868,7 @@ async function startArea({ scene, by, kind, attacker, itemId, msg, turnPlayer = 
   if (!area) throw new Error("That area has no size.");
   if (!gameSystem.can.includes("area")) throw new Error("The rules for this game system know no areas.");
   const unpay = await pay(turnPlayer, { scene, ref: attacker, what: kind, itemId, free });
+  let flow;
   try {
     const raws = Array.isArray(msg.light) ? msg.light : [];
     const targets = [], lights = [];
@@ -5855,7 +5883,7 @@ async function startArea({ scene, by, kind, attacker, itemId, msg, turnPlayer = 
     const mine = await visionOf(attacker);
     const infos = [];
     for (const [i, t] of targets.entries()) infos.push(lightInfo(lights[i], mine, await visionOf(t), stateNow(scene).lighting));
-    await flows.begin({
+    flow = await flows.begin({
       kind, args: { itemId, area: { ...area, ...sightOf(msg.area) }, sight: lights.map(sightOf), place: usePlace(scene, { ...msg, light: lights }) },
       refs: { attacker, targets }, scene, by, areaLights: infos, extra: { unpay, gift: kind === "use" ? await giftOf(scene, attacker, itemId) : null, turnId: turnIn(scene)?.turnId || null },
       // Everybody sees where it went, once the rules have let it happen.
@@ -5867,6 +5895,7 @@ async function startArea({ scene, by, kind, attacker, itemId, msg, turnPlayer = 
     throw e;
   }
   if (unpay) broadcastTurn(scene);
+  return flow;
 }
 
 // A hidden attack: everyone sees the blow and what it did, not what was rolled for it.
@@ -5875,6 +5904,10 @@ const whatIsSeen = ({ weapon, ranged, area, hit, damage, hp, maxHp, dead }) => (
 // After every step: sheets change (Omens, ammo, HP), and an attack may be decided.
 async function onFlowStep(flow, r) {
   if (flow.own) return; // initiative
+  // For a script that waits for it (startScript).
+  if (r.result) flow.hit = !!r.result.hit;
+  if (r.worked) flow.worked = true;
+  flow.damage = (flow.damage || 0) + (Number(r.result?.damage) || 0) + (r.changes || []).reduce((n, c) => n + Math.abs(c.amount), 0);
   const { attacker, target } = flow.refs;
   const side = (ref) => ({ userId: ref.userId || "", id: ref.enemy ? ref.tokenId : "", name: ref.name });
   const log = (changes, targetName) => {
@@ -5906,6 +5939,250 @@ async function onFlowStep(flow, r) {
   for (const uid of new Set([attacker, target, ...(flow.refs.targets || [])].map((ref) => ref?.userId).filter(Boolean))) await sendSheets(uid);
 }
 
+// ---------- Macros, and buttons with a script of their own (macros.js, buttons.js) ----------
+
+// Whether it is this character's or creature's turn: whoever has the turn, or null.
+function turnOfRef(scene, ref) {
+  const turn = turnIn(scene);
+  return (turn && (ref.userId ? turn.player?.userId === ref.userId && turn.player : turn.enemy?.id === ref.tokenId && turn.enemy)) || null;
+}
+
+async function testAbility(from, s, ability, light) {
+  const lt = light && typeof light === "object" ? lightInfo({ a: light.a, b: light.a, los: true, dist: 0 }, s.vision, s.vision, stateNow(s.scene).lighting) : null;
+  await withDice(F.rollAbility, { ...actorRef(s), ability,
+    light: lt ? { lighting: lt.lighting, self: { light: lt.attacker.light }, place: { weather: weatherInfo(stateNow(s.scene)), inside: yesNo(light.in?.[0]) } } : null });
+  tellHidden(from);
+}
+
+async function toggleTorch(from, s) {
+  s.light = await foundry(F.toggleTorch, { sceneId: s.sceneId, tokenId: s.tokenId, torch: TORCH });
+  const owner = s.ownerId ? sessions.get(s.ownerId) : null;
+  if (owner) owner.light = s.light;
+  send({ to: from, type: "torch", light: s.light });
+  await broadcastPositions();
+}
+
+// A button of the sheet that is no attack, test or use.
+async function sheetButton(from, ref, a) {
+  const action = {
+    kind: String(a.kind || ""),
+    itemId: a.itemId ? String(a.itemId) : null,
+    delta: Number(a.delta) || 0,
+    ammoId: String(a.ammoId || ""),
+    length: String(a.length || ""), food: String(a.food || ""), infected: a.infected === true, // a rest
+  };
+  let result;
+  try {
+    result = await withDice(F.sheetAction, { ...ref, action });
+  } finally {
+    // The sheet changes either way (or shows why not): send it fresh.
+    if (ref.userId) await sendSheets(ref.userId);
+    else if (possessed.get(from)?.tokenId === ref.tokenId) {
+      const sheet = await foundry(F.sheetData, ref).catch(() => null);
+      if (sheet) send({ to: from, type: "sheet", sheet });
+    }
+  }
+  if (ref.userId && Number.isFinite(result.hp)) await afterHurt(ref.userId, result.before, result.hp);
+  return result;
+}
+
+// Whose buttons a message is about: whoever the GM picked (by), else the character this user is in.
+async function buttonOwner(from, msg) {
+  if (msg.by && typeof msg.by === "object") {
+    requireDm(from);
+    return targetRef(sceneOf(msg), { targetUserId: msg.by.userId, targetId: msg.by.id });
+  }
+  const s = actingSession(from);
+  if (!s) throw new Error("Join first.");
+  return refOf(from, s);
+}
+
+const buttonsOf = async (ref) => {
+  const sheet = await foundry(F.sheetData, ref);
+  return { sheet, buttons: Buttons.list(sheet, await foundry(F.abilities, ref)) };
+};
+const buttonNames = async (ref) => (await buttonsOf(ref)).buttons.map((b) => ({ name: b.name, key: Buttons.keyOf(b.action, useKinds()) }));
+
+// errors: it can't run. notes: what the sheet doesn't have right now.
+function checkScript(script, names) {
+  const { errors, prog } = Mac.parseMacro(script);
+  const gone = [...new Set(Mac.pressed(prog))].filter((n) => !names.some((b) => Buttons.plain(b.name) === Buttons.plain(n)));
+  return { errors, notes: gone.map((n) => `There is no button "${n}" on the sheet now.`) };
+}
+
+const scripts = new Map(); // who and which script -> the ones that are running
+const aims = new Map(); // user id -> { run, done }: a script waits until they have put its area somewhere
+let scriptRuns = 0;
+class CalledOff extends Error {}
+
+// Starts a script as a character or creature. It goes on by itself, as it may have to wait for somebody's roll, and their
+// messages must get through meanwhile. msg: what the client saw when it was pressed (targets, light, inside, self, area,
+// action). free: the GM does it from Selection, on anybody's turn. key: the button it belongs to.
+async function startScript({ from, ref, scene, free = false, what, script, key = "", msg }) {
+  const { ok, errors, prog } = Mac.parseMacro(script);
+  if (!ok) throw new Error(`"${what}" has errors: ${errors[0]}`);
+  const id = `${from} ${ref.key} ${key || what}`;
+  if (scripts.has(id)) {
+    if (aims.get(from)?.id !== id) throw new Error(`"${what}" isn't over yet: somebody still has to roll.`);
+    aims.get(from).done(null);
+    await scripts.get(id);
+  }
+  const refs = [], light = [];
+  for (const [i, o] of (Array.isArray(msg.targets) ? msg.targets : []).entries()) {
+    const t = await targetRef(scene, { targetUserId: o?.userId, targetId: o?.id }).catch(() => null);
+    if (t && !refs.some((r) => r.key === t.key)) { refs.push(t); light.push((Array.isArray(msg.light) ? msg.light : [])[i] || {}); }
+  }
+  const job = { id, from, ref, scene, free, msg, refs, light };
+  scripts.set(id, doScript(job, prog, what, key ? [key] : [])
+    .catch((e) => { if (!(e instanceof CalledOff)) send({ to: from, type: "error", message: pageError(e) }); })
+    .finally(() => scripts.delete(id)));
+}
+
+// stack: the buttons whose scripts are running, which PRESS presses as they are by themselves.
+async function doScript(job, prog, what, stack) {
+  const { from, ref, scene } = job;
+  const sc = stateNow(scene);
+  const place = { weather: weatherInfo(sc), inside: await isInside(sc, ref, from) };
+  const abilities = await foundry(F.actorAbilities, { ...ref, place });
+  let run = `${from}-${Date.now()}-${++scriptRuns}`;
+  const post = async (lines, details) => {
+    if (!lines.length && !details.length) return;
+    await withDice(F.macroChat, { ...ref, title: `${ref.name}: ${what}`, what, lines, details, run });
+    tellHidden(from);
+    run = `${from}-${Date.now()}-${++scriptRuns}`;
+  };
+  // They may have been given somebody else to play, or their turn may be over, since it began.
+  const may = () => {
+    if (job.free) return requireDm(from);
+    const s = actingSession(from);
+    if (!s || refOf(from, s).key !== ref.key) throw new CalledOff();
+    if (!mayAct(from)) throw new Error(`"${what}" stopped: it isn't your turn any more.`);
+  };
+  const field = async (name, of) => {
+    const who = [ref.enemy ? { sceneId: ref.sceneId, tokenId: ref.tokenId } : { actorId: ref.actorId }];
+    let r = await foundry(Stats.stats, { who, all: false, item: "", change: null });
+    let item = "";
+    if (of) {
+      item = r.items.find((i) => Buttons.plain(i.name) === Buttons.plain(of))?.key;
+      if (!item) throw new Error(`${ref.name} has no "${of}".`);
+      r = await foundry(Stats.stats, { who, all: false, item, change: null });
+    }
+    const list = (item ? r.item?.fields || [] : r.fields).filter((f) => item || f.p !== "name");
+    const f = list.find((e) => Buttons.plain(e.l) === Buttons.plain(name)) || list.find((e) => [e.p, e.p.replace(/^system\./, "")].some((p) => Buttons.plain(p) === Buttons.plain(name)));
+    if (!f) throw new Error(`${of || ref.name} has no field "${name}" (their names are in Edit...).`);
+    return { who, item, f };
+  };
+  const can = {
+    targets: job.refs.map((r) => r.name),
+    post,
+    press: (name, withs) => { may(); return pressButton(job, name, withs, stack); },
+    hp: (amount, me) => { may(); return scriptHp(job, amount, me); },
+    get: async (name, of) => { const { f } = await field(name, of); return f.k === "bool" ? (f.v ? "yes" : "no") : f.v ?? ""; },
+    change: async (name, of, how, value) => {
+      may();
+      const { who, item, f } = await field(name, of);
+      const v = how === "by" ? (Number(f.v) || 0) + Number(value) : f.k === "bool" ? /^(yes|on|true|1)$/i.test(value) : value;
+      if (how === "by" && !Number.isFinite(v)) throw new Error(`"${name}" can't be changed by "${value}".`);
+      await foundry(Stats.stats, { who, all: false, item, change: { op: "set", item, p: f.p, v, raw: false } });
+      if (ref.userId) await sendSheets(ref.userId);
+    },
+  };
+  const r = await Mac.runMacro(prog, abilities, (count, sides) => foundry(F.rollDice, { count, sides, run }),
+    (a) => a.op === "act" ? act(sc, [ref.enemy ? { id: ref.tokenId } : { userId: ref.userId }], a.act, a.seconds, false) : scriptMusic(a, scene), place, can);
+  await post(r.lines, r.details);
+}
+
+// PRESS: { ok: it hit or worked, damage: hit points it changed }, once every roll it asks for is over.
+async function pressButton(job, name, withs, stack) {
+  const { from, ref, scene, free } = job;
+  const { sheet, buttons } = await buttonsOf(ref);
+  let { action } = Buttons.find(buttons, name, withs);
+  const key = Buttons.keyOf(action, useKinds());
+  if (!stack.includes(key)) {
+    const own = (await foundry(Buttons.kept, ref))[key];
+    if (own?.s) {
+      const p = Mac.parseMacro(own.s);
+      if (!p.ok) throw new Error(`"${name}" has errors: ${p.errors[0]}`);
+      await doScript(job, p.prog, own.n || name, [...stack, key]);
+      return { ok: true, damage: 0 };
+    }
+  } else if (stack[0] === key && !withs.length && job.msg.action?.kind === action.kind) action = { ...action, ...job.msg.action }; // (what was picked beside it)
+  const kind = useKinds().includes(action.kind) ? "use" : action.kind;
+  const itemId = String(action.itemId || "");
+  if (kind === "test") {
+    if (free) await withDice(F.rollAbility, { ...ref, ability: action.ability, light: null });
+    else await testAbility(from, actingSession(from), action.ability, job.msg.self);
+    return { ok: true, damage: 0 };
+  }
+  if (kind === "torch") {
+    if (free) throw new Error("PRESS \"Torch\" is for whoever plays them.");
+    await toggleTorch(from, actingSession(from));
+    return { ok: true, damage: 0 };
+  }
+  if (kind !== "attack" && !(kind === "use" && gameSystem.can.includes("use"))) {
+    const result = await sheetButton(from, ref, action);
+    if (result.text && !free) send({ to: from, type: "sheet-result", text: hideRolls && !dms.has(from) && result.rolled ? "Only the GM sees this roll." : result.text });
+    return { ok: true, damage: 0 };
+  }
+  const turnPlayer = turnOfRef(scene, ref);
+  // A creature's plain attack is the weapon it holds, else its own.
+  const which = kind === "attack" && !itemId && ref.enemy ? sheet.weapons?.find((w) => w.equipped)?.id || "#0" : itemId;
+  const area = sheet.areas?.[`${kind}:${which}`];
+  const going = [];
+  if (area) {
+    const msg = job.msg.area ? job.msg : await aimFor(job, area);
+    going.push(await startArea({ scene, by: from, kind, itemId, msg, attacker: ref, turnPlayer, free }));
+  } else if (kind === "use") {
+    going.push(await startUse({ scene, by: from, itemId, msg: { inside: job.msg.inside, light: job.light }, attacker: ref, targets: job.refs, turnPlayer, free }));
+  } else {
+    if (!job.refs.length) throw new Error("Click a character first: that is your target.");
+    for (const [i, target] of job.refs.entries()) {
+      if (i && !free) break; // (a player's attack is for the first of them)
+      going.push(await startAttack({ scene, by: from, itemId, light: job.light[i], attacker: ref, target, face: await facing(scene, ref, target), turnPlayer, free }));
+    }
+  }
+  const over = await Promise.all(going.map((f) => f.done));
+  if (over.includes(false)) throw new CalledOff();
+  return { ok: going.some((f) => (f.hit === undefined ? !!f.worked || (!!area && kind === "attack") : f.hit)), damage: going.reduce((n, f) => n + (f.damage || 0), 0) };
+}
+
+// The player puts the area of something where they want it (client/area.gd).
+async function aimFor(job, area) {
+  if (job.free) throw new Error("It works on an area: play them (Play as) to put it somewhere.");
+  aims.get(job.from)?.done(null);
+  const run = String(++scriptRuns);
+  const where = await new Promise((done) => {
+    aims.set(job.from, { run, id: job.id, done });
+    send({ to: job.from, type: "macro-aim", run, area });
+  });
+  aims.delete(job.from);
+  if (!where) throw new CalledOff();
+  return where;
+}
+
+// DAMAGE and HEAL: as with an ability, the GM can undo it, and so does Reset turn.
+async function scriptHp(job, amount, me) {
+  const { ref, scene } = job;
+  const refs = me || (amount >= 0 && !job.refs.length) ? [ref] : job.refs;
+  if (!refs.length) throw new Error("Click a character first: that is your target.");
+  const done = await foundry(Buttons.hitPoints, { who: refs, delta: amount });
+  if (!done.length) return;
+  const side = (r) => ({ userId: r.userId || "", id: r.enemy ? r.tokenId : "", name: r.name });
+  const list = done.map((d) => ({ ...d, ref: refs[d.i], amount: d.hp - d.before }));
+  const names = list.map((c) => c.ref.name).join(", ");
+  for (const c of list) if (c.amount < 0) noteBlow(c.ref, c.hp, ref);
+  const attackId = String(nextAttackId++);
+  attackLog.set(attackId, { changes: list.map((c) => ({ target: c.ref, damage: -c.amount })), attacker: ref.name, targetName: names, userId: ref.userId || "",
+    turnId: turnIn(scene)?.turnId || null, flowId: -1 });
+  send({ to: "all", type: "hp-changed", scene, attackId, attacker: side(ref), names, list: list.map((c) => ({ ...side(c.ref), amount: c.amount, hp: c.hp, maxHp: c.maxHp, dead: c.dead })) });
+  await broadcastPositions();
+  for (const c of list) {
+    if (!c.ref.userId) continue;
+    await sendSheets(c.ref.userId);
+    await afterHurt(c.ref.userId, c.before, c.hp);
+  }
+}
+
 // A character's sheet, fresh, to whoever is in it.
 async function sendSheets(userId) {
   const s = sessions.get(userId);
@@ -5924,7 +6201,10 @@ async function sendStats(to, view, change = null, error = "") {
   if (live && statViews.get(to) !== view) return; // something else was opened meanwhile
   view.item = r.item?.key || "";
   if (change?.op === "set" && change.p === "name" && !change.item) {
-    for (const o of view.asked) if (o?.userId && sessions.has(o.userId)) sessions.get(o.userId).character.name = String(change.v);
+    for (const o of view.asked) {
+      const s = o?.me ? actingSession(to) : sessions.get(o?.userId);
+      if (s) s.character.name = String(change.v);
+    }
   }
   send(Stats.fit({ to, type: "stats", who: view.asked, changed: !!change, error, ...r }, BIG_MESSAGE));
 }
@@ -5954,7 +6234,7 @@ async function refreshSheets() {
     if (sheet && possessed.get(from) === p) send({ to: from, type: "sheet", sheet });
   }
   for (const [gm, view] of statViews) {
-    if (!dms.has(gm)) statViews.delete(gm);
+    if (!dms.has(gm) && !sessions.has(gm)) statViews.delete(gm);
     // (creatures of a kind that changed can't be told from here: any change of an actor counts)
     else if (view.who.some((r) => r.tokenId || changed.has(r.actorId))) await sendStats(gm, view).catch(() => statViews.get(gm) === view && statViews.delete(gm));
   }
@@ -7429,6 +7709,7 @@ async function sendAllToSpawn(sc, spots, going) {
 // until they rejoin or the GM removes it. A GM may play it meanwhile ("Play as").
 function onUserConnection(userId, connected) {
   if (connected) return;
+  aims.get(userId)?.done(null);
   if (rolled.has(userId)) dropRolls(userId);
   if (making.delete(userId)) tellMaking();
   const playing = possessed.get(userId);

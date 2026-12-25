@@ -196,7 +196,7 @@ const LOAD_HOLD := ["handout-shown", "loot", "world-props", "world-prop", "prop-
 # These happen in one scene: left out while this screen shows another one (_other_scene).
 # Sent for the character we are in: they don't count for the next one after a switch.
 const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "trade-ask", "trade-offer", "trade-agree", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
-	"macro-list", "macro-save", "macro-run", "turn-end", "turn-reset", "import-apply", "import-undo"]
+	"macro-list", "macro-save", "macro-check", "macro-run", "macro-aimed", "button-get", "button-save", "stats-get", "stats-set", "turn-end", "turn-reset", "import-apply", "import-undo"]
 const BODY_REACH := 1.6            # how near to a body to search it
 const BODY_AIM := 0.45             # and how straight at it, beside something else to use
 # What counts on the creation screen; the rest comes when we enter the world.
@@ -363,11 +363,30 @@ func _ready() -> void:
 	sheet.run_action = _run_action
 	sheet.panels = panels
 	add_child(sheet)
-	sheet.edit.send = func(m: Dictionary): dm._send_here(m)
+	sheet.edit.send = func(m: Dictionary):
+		if sheet.own_edit:
+			_send(m)
+		else:
+			dm._send_here(m)
+	sheet.edit_button = func(key: String, label: String): macro_editor.open_button(key, label)
+	sheet.reset_button = func(key: String): _send({"type": "button-save", "key": key, "label": "", "script": ""})
 	sheet.edit.people = func() -> Array: return dm.everybody()
 	dm.edit_sheet = sheet.edit
 	macro_editor = MacroEditor.new()
-	macro_editor.send = _send
+	macro_editor.send = func(m: Dictionary):
+		if m.has("by"):
+			dm._send_here(m)  # (of whoever the GM picked)
+		else:
+			_send(m.merged(_seen_now()) if m["type"] == "macro-run" else m)
+	macro_editor.try_button = func(key: String):
+		for a in sheet.actions:
+			if Sheet.key_of(a["action"], use_kinds) == key:
+				_run_action(a["action"])
+				return
+	dm.edit_button = func(key: String, label: String, by: Dictionary):
+		macro_editor.panel.theme = panels._window_theme()  # like the GM's other windows
+		macro_editor.panel.add_theme_stylebox_override("panel", get_window().theme.get_stylebox("panel", "PanelContainer"))
+		macro_editor.open_button(key, label, by)
 	add_child(macro_editor)
 	sheet_import = SheetImport.new()
 	sheet_import.send = _send
@@ -1418,6 +1437,8 @@ func _on_playing(msg: Dictionary) -> void:
 	party.waiting = false
 	if look_editor.is_open():
 		_close_look_editor()
+	if sheet.own_edit:
+		sheet.close()
 	if not msg.has("again"):
 		macro_editor.close()
 		roll_log.close()
@@ -1728,6 +1749,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			dm.sync_roll_buttons()
 			sheet.set_importable(rule_names.has("import"))
 			use_kinds = msg["useKinds"] if msg.get("useKinds") is Array else ["use"]
+			sheet.use_kinds = use_kinds
 			macro_editor.set_abilities(msg.get("abilities"))
 			hud.set_system(str(msg.get("id", "")), msg.get("hud"))
 		"attack-result":
@@ -1828,7 +1850,10 @@ func _on_module_message(msg: Dictionary) -> void:
 			if joined:
 				_on_teleport(msg)
 		"stats":
-			if is_dm and joined and not possessing:
+			if sheet.own_edit:
+				if joined and _playing():
+					sheet.edit.on_message(msg)
+			elif is_dm and joined and not possessing:
 				sheet.edit.on_message(msg)
 				if bool(msg.get("changed", false)):
 					dm.stats_changed()
@@ -1845,9 +1870,19 @@ func _on_module_message(msg: Dictionary) -> void:
 				dm.on_message(msg)
 		"pictures":
 			pictures.listed.emit(msg)
-		"macro-list", "macro-checked":
-			if joined and _playing():
+		"macro-list", "macro-checked", "button":
+			if joined and (_playing() or macro_editor.is_open()):
 				macro_editor.on_message(msg)
+		"macro-aim":
+			# A script does something that works on an area: we say where.
+			var run := str(msg.get("run", ""))
+			var nowhere := func(): _send({"type": "macro-aimed", "run": run, "area": null})
+			if joined and _playing() and msg.get("area") is Dictionary:
+				macro_editor.close()
+				_aim_area(msg["area"], func(at: Dictionary, who: Array): _send({"type": "macro-aimed", "run": run}.merged(_on_everyone(at, who))))
+				area.now["off"] = nowhere
+			else:
+				nowhere.call()
 		"import-preview", "import-done":
 			if joined and not is_dm:
 				sheet_import.on_message(msg)
@@ -2075,6 +2110,9 @@ func _on_module_message(msg: Dictionary) -> void:
 				models.on_error()
 				if is_dm and look_editor.is_open():
 					look_editor.set_status(text)
+			macro_editor.on_error(text)
+			if sheet.own_edit:
+				sheet.edit.on_error(text)
 			if joined and not _playing():
 				trade_window.on_error(text)
 			if joined and _playing():
@@ -2085,7 +2123,6 @@ func _on_module_message(msg: Dictionary) -> void:
 				trade_window.on_error(text)
 				if not is_dm:
 					char_creator.on_error(text)
-				macro_editor.on_error()
 				if look_saving:
 					look_saving = false
 					look_editor.set_status(text)
@@ -4789,12 +4826,16 @@ func _run_action(action: Dictionary) -> void:
 		roll_label.text = "Wait for your turn."
 		sheet.set_status("Wait for your turn.")
 		return
+	if sheet.is_changed(action):
+		roll_label.text = "..."
+		_send({"type": "macro-run", "button": Sheet.key_of(action, use_kinds), "action": action}.merged(_seen_now()))
+		return
 	if str(action.get("kind", "")) == "test":
 		_roll(str(action.get("ability", "")))
 		return
 	if str(action.get("kind", "")) == "macro":
 		roll_label.text = "..."
-		_send({"type": "macro-run", "id": str(action.get("id", ""))})
+		_send({"type": "macro-run", "id": str(action.get("id", ""))}.merged(_seen_now()))
 		return
 	if str(action.get("kind", "")) == "attack":
 		_try_attack(str(action.get("itemId", "")))
@@ -4805,9 +4846,15 @@ func _run_action(action: Dictionary) -> void:
 		_aim_area(all, func(at: Dictionary, who: Array): _send({"type": "sheet-action", "action": action}.merged(_on_everyone(at, who))))
 		return
 	sheet.set_status("...")
+	_send({"type": "sheet-action", "action": action}.merged(_seen_now()))
+
+
+# What the rules bot has to know of our targets, and of where we stand.
+func _seen_now() -> Dictionary:
 	my_targets = my_targets.filter(func(k): return _target_entry(k) != null)
-	_send({"type": "sheet-action", "action": action, "targets": my_targets.map(target_of), "inside": view.fx.weather.inside(token.position),
-		"light": my_targets.map(func(k): return light_pair(token.position, (_target_entry(k)["node"] as Node3D).position))})
+	var inside: bool = view.fx.weather.inside(token.position)
+	return {"targets": my_targets.map(target_of), "inside": inside, "self": {"a": view.fx.light_at(token.position), "in": [inside]},
+		"light": my_targets.map(func(k): return light_pair(token.position, (_target_entry(k)["node"] as Node3D).position))}
 
 
 func _on_sheet(data: Dictionary) -> void:
@@ -4858,7 +4905,11 @@ func _dress_ui() -> void:
 # Tab switches mouse-look on and off. Caught here, before the buttons: Godot
 # would otherwise spend Tab on moving keyboard focus between controls.
 func _input(event: InputEvent) -> void:
-	if is_dm and sheet.edit.is_open() and look_editor != null and not look_editor.is_open() and event.is_action_pressed("cancel"):
+	if not _playing() and macro_editor != null and macro_editor.is_open() and event.is_action_pressed("cancel"):
+		macro_editor.close()  # what an ability of a creature does
+		get_viewport().set_input_as_handled()
+		return
+	if sheet.edit.is_open() and not (macro_editor != null and macro_editor.is_open()) and look_editor != null and not look_editor.is_open() and event.is_action_pressed("cancel"):
 		if not sheet.edit.cancel_typing():
 			sheet.edit.close()
 		get_viewport().set_input_as_handled()
