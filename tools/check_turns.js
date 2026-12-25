@@ -1,7 +1,7 @@
 // Checks what somebody has in a turn of a fight (rules-bot/turns.js): one attack per hand, the GM's numbers for everybody,
 // a scene, a fight, one creature, an item and something that is used; Reset turn and Call off. Real clicks and keys, the
 // whole rules bot with the Mörk Borg rules around a small stand-in for Foundry.
-//   node tools/check_turns.js [acts|moves]  (acts: only Act now and the order, moves: only movement left, speeds, buttons and mounts; LOG=1: what they say, SHOTS=<folder>: pictures, needs a screen)
+//   node tools/check_turns.js [acts|moves|ground]  (acts: only Act now and the order, moves: movement left, speeds, buttons and mounts, ground: difficult ground; LOG=1: what they say, SHOTS=<folder>: pictures, needs a screen)
 const { wait, check, until, newId, clone, List, Hooks, Doc, Actor, relay, newWorld, files, server, shots, startBot, startGame, problems } = require("./stand_in");
 
 const hall = { format: 1, rooms: [{ p: [[-9, -7], [9, -7], [9, 7], [-9, 7]], h: 2.5 }], spawn: [0, 0, 0] };
@@ -285,7 +285,7 @@ const part = process.argv[2] || "";
     await wait(300);
     return rolled.length > r ? "rolled" : errors[0] || await g.see("m.roll_label.text");
   };
-  if (part !== "moves") {
+  if (!part || part === "acts") {
   await gm.ask({ do: `m.dm._set_selection(["${tok.id}"])` });
   await gm.ask({ key: "T" });
   await press(mike, /Roll initiative/, "Gret rolls initiative");
@@ -501,6 +501,7 @@ const part = process.argv[2] || "";
     await until(() => mike.see("m.my_turn"), "Gret's turn");
   };
   const stop = async () => { await gm.ask({ key: "T" }); await until(() => mike.see("not m.turn_active"), "the fight is over"); };
+  if (part !== "ground") {
   await start([tok.id]);
   await walk(mike, 300);
   const gone = await walked(mike);
@@ -612,6 +613,78 @@ const part = process.argv[2] || "";
   await gm.ask({ do: tick + ".button_pressed = false" });
   await until(async () => !/Horse/.test(await order()), "without the tick it is out again: " + await order());
   await stop();
+  }
+
+  // ---------- Difficult ground ----------
+  await bot.run('initiative = "individual"');
+  await place("p:p1", -4, 0); await place("p:p2", -7, 5);
+  await bot.run(`placeBeing(stateNow("hall"), "e:${tok.id}", { x: 5, z: 5, y: 0 })`);
+  const from0 = relay.length;
+  const toP = (type) => relay.slice(from0).filter((r) => r.to.includes("p1") && (!r.d.not || !r.d.not.includes("p1")) && (!type || r.d.type === type)).map((r) => r.d);
+  await gm.ask({ do: "m.dm._set_edit_mode(true)" });
+  await gm.ask({ do: "m.dm.hard_ui.make()" });
+  await gm.ask({ do: "m.dm.hard_ui.name_edit.text = 'Secret bog'" });
+  await gm.ask({ do: "m.dm.hard_ui.name_edit.text_changed.emit('Secret bog')" });
+  await gm.ask({ do: "range(-1, 2).map(func(z): return range(-3, 1).map(func(x): return m.dm.hard_ui.paint(Vector2i(x, z), true)))" });
+  await gm.ask({ do: "m.dm._refresh_trigger_ui()" });
+  await until(async () => (await bot.run('stateNow("hall").ground?.size')) === 12, "the painted squares are saved by themselves", 15);
+  await gm.shot("ground_tool");
+  await gm.ask({ do: "m.dm._set_edit_mode(false)" });
+  const secret = () => JSON.stringify(toP()).includes("Secret bog") || toP("ground").some((d) => d.areas.length);
+  check(!secret(), "nothing of it goes to a player");
+  await wait(1500);
+  check(!(await bot.run('JSON.stringify(stateNow("hall").scene)')).includes("Secret bog") && ![...files].some(([, v]) => v.toString().includes("Secret bog")) && !toP("scene-patch").some((d) => JSON.stringify(d).includes('"cells"')), "... nor is it in the scene file or a patch");
+  check(await mike.see("m.view.hard.map.size()") === 0, "the player's game knows of none");
+
+  await start([tok.id]);
+  await mike.ask({ do: "m.token.rotation.y = -PI / 2" }); // towards +x
+  await until(() => gm.see("m.move_ring != null and m.move_ring.visible"), "the GM has a ring for whoever has the turn");
+  check(await gm.see("m.move_ring.material_override.get_shader_parameter('uneven')") === true, "... that follows the hidden area");
+  await gm.ask({ do: "m.dm.zoom = 9.0" }); await gm.ask({ do: "m.dm._update_camera()" }); await gm.shot("ground_ring_start");
+  check(await mike.see("m.move_ring.visible and not m.move_ring.material_override.get_shader_parameter('uneven')") === true, "the player's is a plain circle");
+  const g = await stands(mike);
+  await walk(mike, 600);
+  await wait(600);
+  const h = await stands(mike), plain = Math.max(0, Math.min(h[0], -3.5) - g[0]), hard = Math.max(0, h[0] + 3.5);
+  check(hard > 0.8, "Gret walks into it: " + h);
+  const used = 1.5 * (plain + 2 * hard);
+  await until(async () => near(9 - await left(mike), used, 0.35), `x2: ${((plain + hard) * 1.5).toFixed(1)} m use up ${used.toFixed(1)} m on Gret's screen: ` + (9 - await left(mike)).toFixed(2));
+  check(near(await bot.run('turnIn("hall").player.moved') * 1.5, used, 0.05), "... and for the bot: " + await bot.run('turnIn("hall").player.moved') * 1.5);
+  await until(async () => near(await spin(), 9 - used, 0.15), "... and for the GM: " + await spin());
+  check(!secret(), "still nothing of it for the player");
+  await gm.shot("ground_ring_gm"); await mike.shot("ground_ring_hidden");
+  await gm.ask({ do: "m.dm.hard_ui.play_list.get_child(0).button_pressed = true" });
+  await until(async () => (await mike.see("m.view.hard.map.size()")) === 12, "shown in the middle of the fight: the player has it", 15);
+  await until(() => mike.see("m.move_ring.material_override.get_shader_parameter('uneven')"), "... and the ring follows it");
+  check(!JSON.stringify(toP()).includes("Secret bog"), "... without its name");
+  await mike.shot("ground_ring_shown"); await gm.shot("ground_shown_gm");
+  const l0 = await left(mike), p0 = await stands(mike);
+  await walk(mike, 250); await wait(500);
+  const p1 = await stands(mike), inIt = Math.max(0, Math.min(p1[0], 0.5) - p0[0]), after = p1[0] - p0[0] - inIt;
+  check(near(l0 - await left(mike), 1.5 * (2 * inIt + after), 0.1), "walking on in what is shown counts at once: " + (l0 - await left(mike)).toFixed(2) + " m");
+  await gm.ask({ do: "m.dm.hard_ui.play_list.get_child(0).button_pressed = false" });
+  await until(async () => (await mike.see("m.view.hard.map.size()")) === 0, "hidden again", 15);
+  await mike.ask({ key: "Backspace", shift: true });
+  await leftIs(mike, 9, "Reset turn gives all of it back");
+  await gm.ask({ do: `m.dm.fight_pick = ["p:p1", ""]` });
+  await gm.ask({ do: "m.dm.easy_check.button_pressed = true" });
+  await until(() => mike.see("m.my_easy"), "Gret flies: it is nothing to them");
+  await walk(mike, 600); await wait(500);
+  const q = await stands(mike);
+  check(near(9 - await left(mike), 1.5 * (q[0] - g[0]), 0.1), "... " + (9 - await left(mike)).toFixed(2) + " m used");
+  check(near(await bot.run('turnIn("hall").player.moved') * 1.5, 1.5 * (q[0] - g[0]), 0.05), "... for the bot too");
+  await place("p:p1", -7, -5);
+  await gm.ask({ key: "N" }); await isNow("Vark", "next"); await wait(300);
+  await bot.run(`placeBeing(stateNow("hall"), "e:${tok.id}", { x: 1, z: 0, y: 0 })`); await wait(600);
+  await gm.ask({ key: "N" }); await isNow("Goblin", "next"); await wait(300);
+  await gm.ask({ do: `m.dm.send.call({"type": "enemy-orders", "scene": "hall", "orders": [{"id": "${tok.id}", "from": [1, 0, 0], "path": [[-8, 0, 0]]}]})` });
+  await wait(900);
+  check(near((sync.get(tok.id).x - 4950) / 100, -2.25, 0.1), "a creature's way through it is cut shorter: to x " + (sync.get(tok.id).x - 4950) / 100 + " with 9 m");
+  await stop();
+  await place("p:p1", -4, 0);
+  const s0 = await stands(mike);
+  await walk(mike, 500);
+  check((await stands(mike))[0] - s0[0] > 1.5, "outside a fight it changes nothing");
   }
   Object.values(games).forEach((g) => g.quit());
   console.log(problems() ? `TURNS: ${problems()} problem(s)` : "TURNS: all right");

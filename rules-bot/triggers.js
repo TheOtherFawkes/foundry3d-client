@@ -66,6 +66,7 @@
 
 const Files = require("./files.js");
 const { cleanJoins } = require("./joins.js");
+const Ground = require("./ground.js");
 const { parseMusic, MUSIC_WORDS } = require("./music.js");
 
 let ABILITIES = []; // the ids of the game system's abilities, and the DR of a TEST that names none
@@ -535,7 +536,8 @@ function cleanLogic(logic, known) {
     triggers.push({ id, name, cells, script, ...(isNum(t.g) && t.g > 0 ? { g: Math.round(t.g) } : {}) }); // g: moves with its added scene (joins.js)
   }
   const joins = cleanJoins(src.joins);
-  return { logic: { triggers, checkpoints, ...(joins.length ? { joins } : {}) }, errors };
+  const ground = Ground.clean(src.ground);
+  return { logic: { triggers, checkpoints, ...(ground.length ? { ground } : {}), ...(joins.length ? { joins } : {}) }, errors };
 }
 
 function allSteps(list) {

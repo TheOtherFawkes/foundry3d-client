@@ -14,6 +14,8 @@ uniform sampler2D depth_tex : hint_depth_texture, filter_nearest, repeat_disable
 uniform vec4 color : source_color;
 uniform float far;
 uniform float width;
+uniform bool uneven = false;
+uniform float fars[180];  // uneven: how far in each direction (hard_ground.gd reach)
 varying flat vec3 feet;
 void vertex() {
 	feet = MODEL_MATRIX[3].xyz;
@@ -24,8 +26,18 @@ void fragment() {
 	vec3 n = normalize(cross(dFdx(p), dFdy(p)));
 	vec3 off = p - feet;
 	float d = length(off);
+	float to = far;
+	float wide = width;
+	if (uneven) {
+		float at = fract(atan(off.z, off.x) / TAU + 1.0) * 180.0;
+		int i = int(at) % 180;
+		float a0 = fars[i];
+		float a1 = fars[(i + 1) % 180];
+		to = mix(a0, a1, fract(at));
+		wide *= sqrt(1.0 + pow((a1 - a0) / (TAU / 180.0 * max(d, 0.05)), 2.0)); // where it runs outwards it stays as thick
+	}
 	float soft = fwidth(d);
-	float a = smoothstep(far - width - soft, far - width, d) * (1.0 - smoothstep(far, far + soft, d));
+	float a = smoothstep(to - wide - soft, to - wide, d) * (1.0 - smoothstep(to, to + soft, d));
 	if (a <= 0.0 || abs(n.y) < 0.35 || abs(off.y) > 0.6 * length(off.xz) + 0.1) {
 		discard;
 	}
@@ -132,15 +144,20 @@ static func make_ground_ring() -> MeshInstance3D:
 	return ring
 
 
-# Around these feet, far and width in squares; far 0 = hidden.
-static func lay_ground_ring(ring: MeshInstance3D, feet: Vector3, far: float, width: float, tint: Color) -> void:
+# Around these feet, far and width in squares; far 0 = hidden. fars: not as far in every direction (hard_ground.gd reach).
+static func lay_ground_ring(ring: MeshInstance3D, feet: Vector3, far: float, width: float, tint: Color, fars := PackedFloat32Array()) -> void:
 	ring.visible = far > 0.0
 	if not ring.visible:
 		return
+	for f in fars:
+		far = maxf(far, f)
 	var out := (far + 0.1) * 2.0
 	(ring.mesh as BoxMesh).size = Vector3(out, far * 1.1 + 0.2, out)
 	var m := ring.material_override as ShaderMaterial
 	m.set_shader_parameter("far", far)
+	m.set_shader_parameter("uneven", not fars.is_empty())
+	if not fars.is_empty():
+		m.set_shader_parameter("fars", fars)
 	m.set_shader_parameter("width", minf(width, far))
 	m.set_shader_parameter("color", tint)
 	ring.position = feet

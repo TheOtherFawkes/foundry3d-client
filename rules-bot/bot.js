@@ -1296,6 +1296,7 @@ async function sendSceneState(to, sc) {
   send(useSpotsMessage(to, sc));
   send(lootMessage(to, sc.name, await lootOf(sc.name).catch(() => [])));
   await sendBodies(to, sc.name).catch((e) => console.warn("Could not read the bodies: " + e.message));
+  tellGround(to, sc);
   send(turnStateMessage(to, sc.name));
   tellTriggers(sc);
   if (to !== "all") sendGraves(to);
@@ -4152,6 +4153,15 @@ async function handle(from, msg) {
         await broadcastPositions();
         break;
       }
+      case "easy-ground": {
+        // Difficult ground is nothing to them (flying, swimming ...), or it is again.
+        requireDm(from);
+        const tokenId = tokenOf(msg.who);
+        if (!tokenId) break;
+        await foundry(F.setTick, { sceneId: syncSceneId, ids: [tokenId], key: "easy", on: !!msg.on });
+        await broadcastPositions();
+        break;
+      }
       case "turn-order": {
         // The GM moves an entry of the order up or down, gives one more turn a round (again) or takes a turn out (drop).
         requireDm(from);
@@ -5530,7 +5540,7 @@ function countSteps(sc, userId, s, mount, from, points, told) {
   walked(t, map, [from.x, from.z, y], points.map((p) => [p[0], p[1], p[3] ?? y]));
   if (f !== turn) return;
   const [x, z, , h] = points.at(-1), at = Ground.factor(map, x, z, h ?? y);
-  t.f = map && at !== Ground.factor(map, x, z, h ?? y, true) ? at : 0;
+  t.f = map && at !== Ground.factor(map, x, z, h ?? y, !dms.has(userId)) ? at : 0; // (what they know of, they count themselves)
   if (Number.isFinite(told.r)) t.seen = { user: userId, used: Number(told.u) || 0, raw: told.r, f: Number(told.f) || 0 };
   tellSteps(turn, t);
   measureWay(turn, t);
@@ -7272,6 +7282,13 @@ const playerKey = (userId) => "p:" + userId;
 const enemyKey = (id) => "e:" + id;
 
 // live: the GM edits the scene that is being played; running scripts and movers go on.
+// Difficult ground: the GMs get every area, players only those that are shown.
+function tellGround(to, sc) {
+  const list = sc.cleanLogic?.ground || [];
+  const shown = list.filter((a) => a.show).map(({ f, y, cells }) => ({ f, y, cells, show: true }));
+  for (const u of to === "all" ? watchers().filter((u) => sceneSeen(u) === sc.name) : [to]) send({ to: u, type: "ground", scene: sc.name, areas: dms.has(u) ? list : shown });
+}
+
 function setLogic(sc, clean, live = false) {
   const triggers = [];
   for (const t of clean.triggers || []) {
@@ -7296,6 +7313,12 @@ function setLogic(sc, clean, live = false) {
   const ids = new Set(triggers.map((t) => t.id));
   for (const k of [...sc.fired]) if (!ids.has(k.split("|")[0])) sc.fired.delete(k);
   for (const id of [...sc.ran.keys()]) if (!ids.has(id)) sc.ran.delete(id);
+  const ground = JSON.stringify(clean.ground || []);
+  if (ground !== sc.groundText) {
+    sc.groundText = ground;
+    sc.ground = Ground.index(clean.ground || []);
+    tellGround("all", sc);
+  }
   tellTriggers(sc);
   if (triggers.length) console.log(`Triggers of ${sc.name}: ${triggers.map((t) => t.name).join(", ")}`);
 }

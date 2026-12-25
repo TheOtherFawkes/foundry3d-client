@@ -32,7 +32,11 @@ static func info(en: Dictionary) -> Dictionary:
 
 # The vehicle we are on: {id, en, v (n seats, s speed, h, k keys, d driver)}, or {}.
 func mine() -> Dictionary:
-	var o = on.get(my_key())
+	return of(my_key())
+
+
+func of(key: String) -> Dictionary:
+	var o = on.get(key)
 	if o == null or not main.enemies.has(o[0]):
 		return {}
 	return {"id": o[0], "en": main.enemies[o[0]], "v": info(main.enemies[o[0]])}

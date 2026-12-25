@@ -207,7 +207,7 @@ func area(screen: Vector2) -> Dictionary:
 		if on == null or not dm.scatter_check.button_pressed:
 			return {}
 		return _spot(Vector2(on.x, on.z), dm.scatter.reach(), y, 1)
-	var p = dm._surface_point(screen) if dm.tool == "floor" else dm._ground_point(screen)
+	var p = dm._surface_point(screen) if dm.tool in ["floor", "hard"] else dm._ground_point(screen)
 	if p == null:
 		return {}
 	var at := Vector2(p.x, p.z)
@@ -224,7 +224,7 @@ func area(screen: Vector2) -> Dictionary:
 					return _masked([Regions.piece(Rooms.rect(r.position, r.end))], y)
 				return {"floors": [{"rect": r, "y": y}]} if r.has_area() else {}
 			return _ground_brush(at, y, false)
-		"trigger":
+		"trigger", "hard":
 			return _brush(dm._cell_of(p), y)  # a zone counts on every level
 		"checkpoint":
 			return _cells_rect(dm._cell_of(p), 0, 1, y)

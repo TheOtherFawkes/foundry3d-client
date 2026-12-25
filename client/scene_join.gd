@@ -47,7 +47,7 @@ static func piece(from: String, scene: Dictionary, logic: Dictionary, creatures:
 	for o in s["stickers"]:
 		if int(o.get("u", 0)) == 0:
 			pts.append([o["p"][0], o["p"][2]])
-	for t in logic.get("triggers", []):
+	for t in logic.get("triggers", []) + logic.get("ground", []):
 		pts.append_array(t["cells"])
 	for c in logic.get("checkpoints", []):
 		pts.append([c["x"], c["z"]])
@@ -426,7 +426,7 @@ static func _groups_of(scene: Dictionary, logic: Dictionary) -> Array:
 		out[int(o[6]) if o.size() > 6 else 0] = true
 	for e in scene.get("effects", []):
 		out[int(e[4]) if e.size() > 4 else 0] = true
-	for k in ["triggers", "checkpoints"]:
+	for k in ["triggers", "checkpoints", "ground"]:
 		for o in logic.get(k, []):
 			out[int(o.get("g", 0))] = true
 	for j in logic.get("joins", []):
@@ -548,7 +548,7 @@ static func _renamed(mine: Array, theirs: Array) -> Dictionary:
 
 
 static func _logic(open: Dictionary, p: Dictionary, spin: Transform2D, y: float, names: Dictionary, id: String, grp: Callable) -> Dictionary:
-	var out := {"triggers": open.get("triggers", []).duplicate(true), "checkpoints": open.get("checkpoints", []).duplicate(true), "joins": open.get("joins", []).duplicate(true)}
+	var out := {"triggers": open.get("triggers", []).duplicate(true), "checkpoints": open.get("checkpoints", []).duplicate(true), "joins": open.get("joins", []).duplicate(true), "ground": open.get("ground", []).duplicate(true)}
 	var i := 0
 	for t in p["logic"].get("triggers", []):
 		i += 1
@@ -557,6 +557,12 @@ static func _logic(open: Dictionary, p: Dictionary, spin: Transform2D, y: float,
 			cells[Vector2i(roundi(c[0]), roundi(c[1]))] = true
 		out["triggers"].append({"id": "%s_%d" % [id, i], "name": t["name"], "cells": turned_squares(cells, spin).keys().map(func(c): return [c.x, c.y]),
 				"script": rewritten(str(t["script"]), names, spin, y), "g": grp.call(t.get("g"))})
+	for a in p["logic"].get("ground", []):  # (its heights are worked out anew, dm_hard_ground.gd)
+		i += 1
+		var cells := {}
+		for c in a["cells"]:
+			cells[Vector2i(roundi(c[0]), roundi(c[1]))] = true
+		out["ground"].append(a.merged({"id": "%s_%d" % [id, i], "cells": turned_squares(cells, spin).keys().map(func(c): return [c.x, c.y]), "y": float(a.get("y", 0.0)) + y, "g": grp.call(a.get("g"))}, true))
 	for c in p["logic"].get("checkpoints", []):
 		var q := square(spin * Vector2(c["x"], c["z"]))
 		out["checkpoints"].append({"name": names["checkpoints"].get(str(c["name"]).to_lower(), c["name"]), "x": q.x, "z": q.y, "y": float(c.get("y", 0.0)) + y, "g": grp.call(c.get("g"))})
