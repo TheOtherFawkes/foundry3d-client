@@ -26,7 +26,7 @@ static func make(B) -> Dictionary:
 	var N: String = B.NATURE
 	var MEN := "asset:bundled/characters/ultimate-modular-men-feb-2022/"
 	s["base"] = b.tex("Stone_08", 5.0, "8a8468")
-	var path: int = b.tex("mud", 1.5, "8c7c68")
+	var path: int = b.tex("mud", 1.5, "c4b094")
 	var box_tex: int = b.tex("wood", 1.0, "7a6656")
 	var one := func(k: String, w: float): return ["kind:" + k, w, [[k, 1]]]
 	s["travel"] = {"on": 1, "path": path, "w": 3.2, "v": 1.2, "spread": 4, "dens": 9, "reach": 34, "seed": 9, "clutter": [
@@ -48,7 +48,7 @@ static func make(B) -> Dictionary:
 	var cart: Array = b.prop(P + "Stall_Cart_Empty.gltf", 4.3, kz - 1.3, -1.25, 1.0)
 	for i in 5:
 		b.prop([B.RPG + "Skull.obj", P + "Pot_1.gltf", P + "Potion_2.gltf", P + "Book_Stack_1.gltf", P + "Chalice.gltf"][i], 4.12 + 0.16 * i - 0.05, kz - 1.75 + 0.32 * i - 0.2, 0.5 * i, 1.1, {"up": 0.62, "block": 0})
-	b.prop("campfire", 4.9, kz + 0.9, 0.0, 0.8)
+	b.fire(5, roundi(kz) + 1, 0.9)
 	b.effect(5, kz + 1, "smoke")
 	b.prop(P + "Bag.gltf", 6.2, kz - 0.1, 0.6)
 	b.prop(P + "Crate_Wooden.gltf", 6.5, kz + 0.9, 0.3)
