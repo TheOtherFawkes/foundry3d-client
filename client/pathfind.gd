@@ -27,6 +27,8 @@ const RING := 0.9              # places to stop at are looked for in rings this 
 const AROUND := 0.7            # one that stands in the way is passed at this distance
 const OPEN := 1                # navigation layers: everything but locked doors,
 const LOCKED := 2              # locked doors
+const SHEETS := SceneView.Carved.SHEETS  # levels from here on are floors in carved caves (carved_ways.gd)
+const CarvedWays := preload("res://carved_ways.gd")
 
 # The current bake, shared by all orders.
 static var _map := RID()
@@ -41,11 +43,14 @@ static var _land := Rect2()      # the ground storey's part of the map; beyond i
 static var _storeys: Array = []  # [lowest, highest] floor heights walked as one level
 
 var view: SceneView
+static var _caves: CarvedWays   # kept from order to order, as the bake is
 var _own := {}                 # room or line -> its level (_level_of_wall)
 
 
 func _init(v: SceneView) -> void:
 	view = v
+	if _caves == null or _caves.rock != view.rock:
+		_caves = CarvedWays.new(view.rock)
 
 
 # ---------------- Levels ----------------
@@ -85,6 +90,9 @@ func _key(p: Vector2, y: float) -> float:
 # The level a body at q stands on: that of the highest floor its feet can be on.
 func _level_at(q: Vector3) -> float:
 	var at := Vector2(q.x, q.z)
+	var cave := _caves.sheet_at(at, q.y)
+	if cave >= 0:
+		return SHEETS + cave
 	var best := -INF
 	for sh in view.shapes + view.grounds:
 		var y := float(sh["y"])
@@ -121,6 +129,8 @@ func _wall_key(i: int) -> float:
 
 # The height of the ground at p on level k: its highest floor there, else the terrain.
 func _floor_y(p: Vector2, k: float) -> float:
+	if k >= SHEETS:
+		return _caves.floor_of(int(k - SHEETS), p)
 	var best := -INF
 	for sh in view.shapes + view.grounds:
 		var y := float(sh["y"])
@@ -145,6 +155,10 @@ func _floor_y(p: Vector2, k: float) -> float:
 func ready(tree: SceneTree) -> bool:
 	while _baking or view.scene_loading or view._rebuild_queued:
 		await tree.process_frame
+	if not view.rock.is_empty():
+		_baking = true
+		await _caves.update(tree)
+		_baking = false
 	var state := _scene_state()
 	if not _map.is_valid() or state != _state:
 		_baking = true
@@ -170,7 +184,7 @@ func ready(tree: SceneTree) -> bool:
 
 # Changes whenever floors, walls, stairs, objects or the ground do.
 func _scene_state() -> int:
-	var parts: Array = [view.get_instance_id(), view._build_gen, view.shapes_known, view.walls.keys(),
+	var parts: Array = [view.get_instance_id(), view._build_gen, view.rock.rev, view.shapes_known, view.walls.keys(),
 			view.terrain.origin, view.terrain.w, view.terrain.heights]
 	var list := PackedFloat32Array()
 	for id in view.props:
@@ -186,6 +200,8 @@ func _update(tree: SceneTree) -> void:
 	var keys := {0.0: true}
 	for sh in view.shapes + view.grounds:
 		keys[_shape_key(sh)] = true
+	for i in _caves.sheets.size() if not view.rock.is_empty() else 0:
+		keys[SHEETS + i] = true
 	var list: Array = keys.keys()
 	list.sort()
 	var src := _sources(list)
@@ -336,6 +352,15 @@ func _sources(list: Array) -> Array:
 					next.append_array([q] if Geometry2D.is_polygon_clockwise(q) else Geometry2D.clip_polygons(q, o))
 				left = next
 			out[i][1].append_array(left)
+	# Carved caves: their floors, and for those outside the rock round them.
+	for i in list.size():
+		if float(list[i]) >= SHEETS:
+			for l in _caves.outlines[int(list[i] - SHEETS)]:
+				out[i][1 if CarvedWays.is_hole(l) else 0].append(_ring(l))
+		elif not view.rock.is_empty():
+			for l in _caves.blocked(list[i]):
+				if not CarvedWays.is_hole(l):  # (nobody walks in a gap inside)
+					out[i][1].append(_ring(l))
 	# Walls: room and line walls with their doors, and old grid walls.
 	var half := SceneView.WALL_THICK / 2.0
 	for i in view.segments.size():
@@ -344,7 +369,7 @@ func _sources(list: Array) -> Array:
 		for j in list.size():
 			var k: float = list[j]
 			# (a wall higher than its storey stands on the next one too)
-			if wk == k or (wk < k and view._seg_meets(i, k) and _wall_reaches(i, k)):
+			if wk == k or (wk < k and k < SHEETS and view._seg_meets(i, k) and _wall_reaches(i, k)) or (k >= SHEETS and _wall_in(i, k)):
 				out[j][1].append(box)
 	for w in view.walls.values():
 		var c := Vector2(float(w["x"]), float(w["z"]))
@@ -359,10 +384,13 @@ func _sources(list: Array) -> Array:
 		var at := SceneView.solid_middle(o, solid)
 		var oy := float(o["y"])
 		var pk := _key(at, oy)
+		var cave := _caves.sheet_at(at, oy + float(o.get("h", 0.0)))
+		if cave >= 0:
+			pk = SHEETS + cave
 		var side := Vector2(cos(float(o["rot"])), -sin(float(o["rot"]))) * float(solid[0]) * float(o["size"])
 		var box := _box(at - side, at + side, float(solid[1]) * float(o["size"]), 0.0)
 		for j in list.size():
-			if list[j] == pk or absf(oy - float(list[j])) <= 1.2 and (flat or not view._on_terrain(oy)):
+			if list[j] == pk or cave < 0 and absf(oy - float(list[j])) <= 1.2 and (flat or not view._on_terrain(oy)):
 				out[j][1].append(box)
 	# Stairs and ramps to another level: only their links lead over them.
 	for r in view.ramps:
@@ -393,6 +421,15 @@ func _sources(list: Array) -> Array:
 	return out
 
 
+# Does wall i stand in this part of a carved cave?
+func _wall_in(i: int, k: float) -> bool:
+	for t in [0.02, 0.5, 0.98]:
+		var p: Vector2 = view.segments[i][0].lerp(view.segments[i][1], t)
+		if _caves.sheet_at(p, view._seg_y[i]) == int(k - SHEETS):
+			return true
+	return false
+
+
 # Does wall i stand up through the floor of level k beside it? (Houses on hills: their storeys are one
 # level although some lie a little higher, and the walls below end at the higher floor.)
 func _wall_reaches(i: int, k: float) -> bool:
@@ -420,6 +457,8 @@ func _open_land() -> PackedVector2Array:
 	for w in view.walls.values():
 		r = r.expand(Vector2(float(w["x"]), float(w["z"])))
 	r = r.merge(view.terrain.box())
+	if not view.rock.is_empty():
+		r = r.merge(Rect2(view.rock._box.position.x, view.rock._box.position.z, view.rock._box.size.x, view.rock._box.size.z))
 	r = r.grow(OPEN_RANGE)
 	var a := (r.position / 64.0).floor() * 64.0
 	var b := (r.end / 64.0).ceil() * 64.0
@@ -429,6 +468,11 @@ func _open_land() -> PackedVector2Array:
 # What joins the parts: [{pts: [Vector3, ...], ka, kb: levels of both ends, door: key or ""}].
 func _find_links() -> Array:
 	var out: Array = []
+	for l in _caves.links if not view.rock.is_empty() else []:
+		var ka: float = SHEETS + l[1]
+		var kb: float = SHEETS + l[3] if l[3] >= 0 else _level_at(l[2])
+		if ka != kb:
+			out.append({"pts": [l[0], l[2]], "ka": ka, "kb": kb, "door": ""})
 	for i in view.segments.size():
 		if view._seg_door[i] == "":
 			continue
@@ -666,6 +710,12 @@ func _search(start: Array, goal: Vector2, through_locked: bool) -> Dictionary:
 				cut = pts.size() + 1
 			pts.append_array(on)
 		else:
+			# Over a cave's floor in short steps: it goes up and down on the way.
+			var level := clampi(roundi(m.x / _gap), 0, _levels.size() - 1)
+			if i > 0 and float(_levels[level]) >= SHEETS and roundi(last.x / _gap) == level:
+				var n := ceili(last.distance_to(m) / 0.5)
+				for k in range(1, n):
+					pts.append(_from_map(last.lerp(m, float(k) / n)))
 			pts.append(_from_map(m))
 		last = m
 	# Without points on the spot, and measured.

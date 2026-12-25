@@ -54,6 +54,7 @@ const DmTravel := preload("res://dm_travel.gd")
 const Scatter := preload("res://scatter.gd")
 const DmBuilder := preload("res://dm_builder.gd")
 const DmGround := preload("res://dm_ground.gd")
+const DmCarve := preload("res://dm_carve.gd")
 const DmSmooth := preload("res://dm_smooth.gd")
 const Picker := preload("res://picker.gd")
 const DmContent := preload("res://dm_content.gd")
@@ -106,7 +107,7 @@ var build_tool := "select"     # the Scene mode tool, kept while in Play mode
 var tool_group := ButtonGroup.new()
 var build_item := "room"       # the placing tool used last (key 2)
 var looks := {"wall": {"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"},
-	"floor": {"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"}, "object": {}, "world": {}, "path": {},  # what new things look like ({} = plain / own look)
+	"floor": {"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"}, "object": {}, "world": {}, "path": {}, "cave": {"t": "rock", "s": 1.0, "r": 0, "c": "ffffff"}, "cave_floor": {"t": "dirt", "s": 1.0, "r": 0, "c": "ffffff"},  # what new things look like ({} = plain / own look)
 	"new_face": {}, "new_base": {}, "picked_face": {}, "picked_base": {}}  # wall_controls.gd: textures on Village kit walls
 var look_buttons := {}         # the same keys -> the button that shows and changes it
 var look_popup: PopupPanel     # picks one of them (_open_look)
@@ -317,6 +318,13 @@ var turn_key := ""            # whose turn it is, as _fight_key gives it
 var fight_out := {}            # players, and creatures that are with them, left out of the next fight: id -> true
 var fight_box: VBoxContainer   # the Combat window's list: everyone here, In or Out
 var fight_buttons: Control     # Add / Take out selected, while a fight runs
+var fight_pick := ["", ""]     # who is picked in it: [key, which of their turns in the order]
+var fight_map_pick := ""       # the one selected on the map when that was last looked at
+var pick_label: Label          # who that is
+var pick_box: Control          # Act now and the order's buttons
+var act_free: CheckBox         # Act now without the limits of a turn
+var order_buttons: Array = []  # Up, Down, One more turn, Remove turn
+var next_button: Button        # Next turn, or Done while somebody acts in between
 var fight_shown := ""          # what the list shows now (rebuilt when that changes)
 var turn_paused := false       # a fight here waits until players are back in this scene
 var turn_text := "Turn-based mode: off"
@@ -343,6 +351,7 @@ var mount_pick: OptionButton   # Objects: which side touches the surface (kind's
 var _bounds_cache := {}        # kind -> its unscaled mesh bounds (AABB)
 var ceil_lines: MeshInstance3D # faint outline of the hidden ceiling an object hangs from
 var floor_mode_list: OptionButton  # Floor tool: brush, fill a walled area, fill a box
+var carver                     # dm_carve.gd: caves dug out of rock
 var ground_tools               # dm_ground.gd: the ground brush, erasing, shaping the terrain
 var masks: Array = []          # every paint_mask.gd there is
 var smoother                   # dm_smooth.gd: soft edges, and the mask
@@ -462,6 +471,9 @@ func _ready() -> void:
 	_build_inspect_ui()
 	ground_tools = DmGround.new()
 	ground_tools.setup(self)
+	carver = DmCarve.new()
+	add_child(carver)
+	carver.setup(self)
 	smoother = DmSmooth.new()
 	smoother.setup(self)
 	_build_ground_rows()
@@ -812,6 +824,8 @@ func on_message(msg: Dictionary) -> void:
 			_status(str(msg.get("text", "")))
 		"turn-state":
 			turn_on = bool(msg.get("active", false))
+			var acting: bool = turn_on and msg.get("waiting") is Array and not msg["waiting"].is_empty()
+			next_button.text = ("Done (%s)" if acting else "Next turn (%s)") % InputActions.key_text("turn_next")
 			turn_trigger = str(msg.get("trigger", ""))
 			turn_paused = bool(msg.get("paused", false))
 			var tc = msg.get("current", {})
@@ -822,14 +836,17 @@ func on_message(msg: Dictionary) -> void:
 				var who := str(cur.get("name", "?")) if cur is Dictionary else "?"
 				var kind := str(cur.get("kind", "")) if cur is Dictionary else ""
 				turn_text = "Round %d: %s" % [int(msg.get("round", 1)), "initiative is being rolled (Next turn rolls it for the players)"] if bool(msg.get("rolling", false)) else "Round %d: %s's turn%s" % [int(msg.get("round", 1)), who,
-					"\n(enemy: move it, then Next turn)" if kind == "enemy" else ("\n(player disconnected: Play as, or Next turn)" if cur is Dictionary and bool(cur.get("away", false)) else "")]
+					("\n(it acts now: move it, then Done)" if acting else "\n(enemy: move it, then Next turn)") if kind == "enemy" else ("\n(player disconnected: Play as, or Next turn)" if cur is Dictionary and bool(cur.get("away", false)) else "")]
+				if acting:
+					var behind := str(msg["waiting"][-1].get("name", ""))
+					turn_text += "\nIn between%s. After it: %s." % [", without limits" if bool(msg.get("free", false)) else "", behind + "'s turn goes on" if behind != "" else "initiative"]
 			elif turn_paused:
 				turn_text = "Fight paused in round %d. It goes on when players are back in this scene." % int(msg.get("round", 1))
 			else:
 				turn_text = "Turn-based mode: off"
 			turn_label.text = turn_text
 			turn_order = msg["order"] if msg.get("order") is Array else []
-			turn_key = _fight_key(tc) if turn_on and tc is Dictionary else ""
+			turn_key = _fight_key(tc) + "|" + str(tc.get("entry", "")) if turn_on and tc is Dictionary else ""
 			_update_fight_list()
 		"logic-checked":
 			var errs = msg.get("errors", [])
@@ -927,7 +944,8 @@ func _build_ui() -> void:
 	box.add_child(trow)
 	turn_button = _button(trow, "Start turn-based (%s)" % InputActions.key_text("turn_toggle"), _on_turn_toggle)
 	turn_button.tooltip_text = "Everyone acts in Foundry's combat order, with limited movement per turn. %s toggles." % InputActions.key_text("turn_toggle")
-	_keys_text(_button(trow, "", _on_turn_next), "Next turn (%s)", "turn_next").tooltip_text = "End the current turn and pass to the next in order."
+	next_button = _keys_text(_button(trow, "", _on_turn_next), "Next turn (%s)", "turn_next")
+	next_button.tooltip_text = "End the current turn and pass to the next in order. While somebody acts in between: they are done, and the turn that waited goes on."
 	var who := _label(box, "WHO IS IN THE FIGHT")
 	who.add_theme_font_size_override("font_size", 12)
 	who.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -935,6 +953,21 @@ func _build_ui() -> void:
 	fight_box = VBoxContainer.new()
 	fight_box.add_theme_constant_override("separation", 0)
 	box.add_child(fight_box)
+	pick_label = _label(box, "")
+	pick_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pick_box = HFlowContainer.new()
+	box.add_child(pick_box)
+	_button(pick_box, "Act now", _on_act_now).tooltip_text = "Lets them act at once, whoever's turn it is, also when they are not in the fight or dead. That turn waits, and goes on where it was once they are done."
+	act_free = CheckBox.new()
+	act_free.text = "No limits"
+	act_free.focus_mode = Control.FOCUS_NONE
+	act_free.tooltip_text = "For Act now: this one time they walk as far and attack as often as they like. Off: as in a turn of theirs."
+	pick_box.add_child(act_free)
+	order_buttons = [_button(pick_box, "Up", _on_order.bind("up")), _button(pick_box, "Down", _on_order.bind("down")), _button(pick_box, "One more turn", _on_order.bind("again")), _button(pick_box, "Remove turn", _on_order.bind("drop"))]
+	for i in 4:
+		order_buttons[i].tooltip_text = ["One place earlier in the order.", "One place later in the order.", "They get another turn in every round, at its end. Move it with Up.", "Takes away this one turn of those they have in a round."][i]
+	pick_box.visible = false
+	pick_label.visible = false
 	fight_buttons = HFlowContainer.new()
 	box.add_child(fight_buttons)
 	_button(fight_buttons, "Add selected", _on_fight_selected.bind(true)).tooltip_text = "Put everyone selected on the map in the fight."
@@ -3091,7 +3124,8 @@ func _scene_diff(a: Dictionary, b: Dictionary) -> Dictionary:
 			out[k] = {"set": b[k]}
 		elif not (a[k] is Array and b[k] is Array):
 			if JSON.stringify(a[k]) != JSON.stringify(b[k]):
-				var part: Dictionary = SceneView.Terrain.difference(a[k], b[k]) if k == "terrain" else {}
+				var part: Dictionary = SceneView.Terrain.difference(a[k], b[k]) if k == "terrain" \
+						else SceneView.Carved.difference(a[k], b[k]) if k == "rock" else {}
 				out[k] = part if not part.is_empty() else {"set": b[k]}
 		else:
 			var x: Array = a[k]
@@ -3712,6 +3746,8 @@ func _surface_point(screen: Vector2):
 	for sh in view._terrain_shapes():
 		low = minf(low, sh["y"])
 		high = maxf(high, sh["y"])
+	if not view.rock.is_empty():
+		high = maxf(high, 2.5)  # (rock.low: the cave floors of the ground storey)
 	return _ray_down(screen, func(x: float, z: float) -> float: return view.terrain_y(Vector2(x, z)), low, high)
 
 
@@ -3773,8 +3809,8 @@ func _edge_of(p: Vector3) -> Dictionary:
 
 
 func _apply(screen: Vector2, erase: bool) -> void:
-	if tool == "terrain":
-		return  # shaped in _process while the button is held (_terrain_stroke)
+	if tool in ["terrain", "carve"]:
+		return  # in _process while the button is held (_terrain_stroke, dm_carve.gd)
 	if tool == "stickers":
 		if not effect_placed:
 			effect_placed = true  # one per click
@@ -3862,7 +3898,7 @@ func _update_preview(screen: Vector2) -> void:
 		prop_preview.visible = false
 	if ceil_lines != null:
 		ceil_lines.visible = false
-	if not active or not edit_mode or tool in ["paint", "smooth", "light", "sound", "select", "measure", "terrain", "stickers", "trigger", "checkpoint", "spawn", "join"] or tool in DmBuilder.TOOLS:
+	if not active or not edit_mode or tool in ["paint", "smooth", "light", "sound", "select", "measure", "terrain", "carve", "stickers", "trigger", "checkpoint", "spawn", "join"] or tool in DmBuilder.TOOLS:
 		preview.visible = false
 		return
 	var p = _ground_point(screen)
@@ -4053,6 +4089,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				effect_placed = false
 				checkpoint_placed = false
 				ground_tools.press()
+				carver.press()
 				scatter.begin()
 				undo_mark(_edit_label(painting == 2))
 				smoother.rules(tool, _apply.bind(event.position, painting == 2))
@@ -4081,7 +4118,7 @@ func _process(delta: float) -> void:
 			show_pending = ""
 			_fail_dialog("Show failed", "Couldn't show scene '%s' to the players. The rules bot didn't answer; check that it is running and connected to Foundry." % n)
 	dirty_timer -= delta
-	if dirty_timer <= 0.0 and not (painting != 0 and tool in ["terrain", "floor", "paint", "smooth", "objects"]):  # (nothing is sent during a stroke)
+	if dirty_timer <= 0.0 and not (painting != 0 and tool in ["terrain", "carve", "floor", "paint", "smooth", "objects"]):  # (nothing is sent during a stroke)
 		dirty_timer = DIRTY_CHECK
 		_check_unsaved()
 		_live_push()
@@ -4103,6 +4140,11 @@ func _process(delta: float) -> void:
 		edit_look.call([id])
 	if edit_mode and tool == "terrain" and painting != 0:
 		_terrain_stroke(delta)
+	if edit_mode and tool == "carve" and painting != 0:
+		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT if painting == 1 else MOUSE_BUTTON_RIGHT):
+			carver.stroke(get_viewport().get_mouse_position(), painting == 2, delta)
+		else:
+			_end_drag(get_viewport().get_mouse_position())
 	_glide_step(delta)
 	# Don't pan while the DM is typing (a scene name, a script, a number), nor
 	# while Ctrl is held (Ctrl+S, Ctrl+D and Ctrl+A are shortcuts, not panning).
@@ -5875,7 +5917,7 @@ func _ids_level(ids: Array) -> float:
 func _orderable() -> Array:
 	if not _can_edit_enemies():
 		return []
-	var ids := selection.filter(func(i): return enemies.has(i) and not enemies[i]["dead"])
+	var ids := selection.filter(func(i): return enemies.has(i) and (i == turn_enemy or not enemies[i]["dead"]))
 	if ids.is_empty():
 		_gm_status("Select enemies first (click one, or drag a box).")
 	elif turn_on:
@@ -6182,22 +6224,42 @@ func _update_fight_list() -> void:
 	if fight_box == null or not fight_box.is_visible_in_tree():
 		return
 	var running := turn_on or turn_paused
-	var rows := []  # [key, name, in, selected]
+	var rows := []  # [key, name, in, entry in the order, picked, selected]
 	if running:
 		for o in turn_order:
 			var k := _fight_key(o)
 			if (others if k.begins_with("p:") else enemies).has(k.substr(2)):
-				rows.append([k, ("> " if k == turn_key else "") + str(o.get("name", "?")), true])
+				var entry := str(o.get("entry", ""))
+				rows.append([k, ("> " if turn_key == k + "|" + entry or turn_key == k + "|" else "") + str(o.get("name", "?")), true, entry])
 	for uid in others:
 		if not running or not _in_fight("p:" + uid):
-			rows.append(["p:" + uid, str(others[uid].get("name", "?")), not running and not fight_out.has(uid)])
+			rows.append(["p:" + uid, str(others[uid].get("name", "?")), not running and not fight_out.has(uid), ""])
 	for id in enemies:
 		if not enemies[id]["dead"] and (not running or not _in_fight("e:" + id)):
-			rows.append(["e:" + id, str(enemies[id]["name"]), not running and (selection.has(id) or _with_player(id))])
+			rows.append(["e:" + id, str(enemies[id]["name"]), not running and (selection.has(id) or _with_player(id)), ""])
+	# Whoever is selected on the map by themselves is picked here too.
+	var one := "e:" + str(selection[0]) if selection.size() == 1 and picked_players.is_empty() else "p:" + str(picked_players[0]) if picked_players.size() == 1 and selection.is_empty() else ""
+	if one != fight_map_pick:
+		fight_map_pick = one
+		if one != "" and one != fight_pick[0]:
+			fight_pick = [one, ""]
+	if fight_pick[0] != "" and not rows.any(func(r): return r[0] == fight_pick[0] and r[3] == fight_pick[1]):  # (its first turn, or it left)
+		var first := rows.filter(func(r): return r[0] == fight_pick[0])
+		fight_pick = [fight_pick[0], first[0][3]] if not first.is_empty() else [one, ""]
 	for r in rows:
 		var id: String = r[0].substr(2)
+		r.append(r[0] == fight_pick[0] and r[3] == fight_pick[1])
 		r.append(selection.has(id) or picked_players.has(id))
 	fight_buttons.visible = running
+	pick_box.visible = turn_on
+	pick_label.visible = turn_on
+	if turn_on:
+		var who = (others if fight_pick[0].begins_with("p:") else enemies).get(fight_pick[0].substr(2)) if fight_pick[0] != "" else null
+		pick_label.text = "Picked: " + str(who.get("name", "?")) if who is Dictionary else "Pick somebody in the list or on the map to change the order or let them act now."
+		for c in pick_box.get_children():
+			c.disabled = not who is Dictionary
+		for i in 4:
+			order_buttons[i].visible = fight_pick[1] != "" and (i < 3 or turn_order.filter(func(o): return _fight_key(o) == fight_pick[0]).size() > 1)
 	var now := str(rows)
 	if now == fight_shown:
 		return
@@ -6214,8 +6276,15 @@ func _update_fight_list() -> void:
 		b.set_pressed_no_signal(r[2])
 		b.custom_minimum_size.x = 46
 		b.tooltip_text = "Click to take them out of the fight." if r[2] else "Click to put them in the fight."
-		var l := _label(row, r[1])
-		if r[3]:
+		var l := _button(row, r[1], func():
+			fight_pick = [key, r[3]]
+			_update_fight_list())
+		l.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		l.flat = not r[4]
+		l.tooltip_text = "Click to pick them, for the buttons below."
+		if r[5]:
 			l.modulate = Color(1, 0.9, 0.5)  # selected on the map
 
 
@@ -6251,6 +6320,19 @@ func _on_fight_selected(on: bool) -> void:
 		_gm_status("Select somebody on the map first.")
 		return
 	_set_in_fight(keys, on)
+
+
+func _on_act_now() -> void:
+	if fight_pick[0] == "":
+		return
+	_send_here({"type": "turn-act", "who": {("userId" if fight_pick[0].begins_with("p:") else "id"): fight_pick[0].substr(2)}, "free": act_free.button_pressed})
+	act_free.button_pressed = false
+
+
+# Up, down, again (one more turn a round) or drop, for the turn that is picked in the list.
+func _on_order(how: String) -> void:
+	if fight_pick[1] != "":
+		_send_here({"type": "turn-order", "entry": fight_pick[1], "how": how})
 
 
 func _on_turn_next() -> void:
@@ -6946,6 +7028,7 @@ func _look_button(parent: Node, slot: String, title: String) -> void:
 	b.tooltip_text = {"wall": "The texture new rooms, walls and roofs get.", "floor": "The texture new floors, ground and stairs get.",
 			"object": "The texture new objects get. Original look: the one they come with.",
 			"world": "What the ground is made of everywhere, as far as you can see, where nothing else has been laid.\nIn a travel scene: what lies on both sides of the path.",
+			"cave": "The rock of all carved caves in this scene: walls and ceilings.", "cave_floor": "The floors of all carved caves in this scene.",
 			"path": "What the path of this travel scene is made of.",
 			"new_face": "The texture on both sides of new village walls, in place of the kit's own. The timber stays.\nOne side only: paint it with Surfaces.",
 			"new_base": "The texture on the base of new village walls, in place of the kit's own.",
@@ -6966,14 +7049,14 @@ func _show_look(slot: String) -> void:
 
 
 func _no_look(slot: String) -> String:
-	return {"object": "Original look", "wall": "Plain, no texture", "floor": "Plain, no texture", "world": "Plain, no texture", "path": "Plain, no texture"}.get(slot, "The kit's own")
+	return {"object": "Original look", "wall": "Plain, no texture", "floor": "Plain, no texture", "world": "Plain, no texture", "path": "Plain, no texture", "cave": "Plain, no texture", "cave_floor": "Plain, no texture"}.get(slot, "The kit's own")
 
 
 # The window that picks a look: the same texture list, with its tags.
 func _open_look(slot: String) -> void:
 	_make_look_popup()
 	look_edit.visible = true
-	look_title.text = {"wall": "New walls", "floor": "New floors", "object": "New objects", "world": "The world's ground", "path": "The path", "new_face": "Face of new village walls",
+	look_title.text = {"wall": "New walls", "floor": "New floors", "object": "New objects", "world": "The world's ground", "path": "The path", "cave": "Walls of carved caves", "cave_floor": "Floors of carved caves", "new_face": "Face of new village walls",
 			"new_base": "Base of new village walls", "picked_face": "Face of the picked village walls", "picked_base": "Base of the picked village walls"}[slot]
 	if slot == "world":
 		sync_world_look()
@@ -7094,6 +7177,7 @@ func _on_tex_icon(id: String) -> void:
 func sync_world_look() -> void:
 	looks["world"] = view.base.duplicate()
 	_show_look("world")
+	carver.sync_look()
 
 
 func _on_world_look(slot: String) -> void:
@@ -7736,6 +7820,8 @@ func _end_stroke(screen: Vector2) -> void:
 		ground_tools.stroke_end(null, view.edit_level)
 	elif painting != 0 and tool == "terrain":
 		ground_tools.shape_end()
+	elif painting != 0 and tool == "carve":
+		carver.stroke_end()
 
 
 # Undo: the whole scene and its triggers are copied before each edit (mouse
@@ -7955,6 +8041,8 @@ func _edit_label(right: bool) -> String:
 		return "Paint"
 	if tool == "terrain":
 		return "Shape Terrain"
+	if tool == "carve":
+		return carver.label(right)
 	if tool == "smooth":
 		return "Sharpen Edges" if right else "Smooth Edges"
 	if tool == "floor":

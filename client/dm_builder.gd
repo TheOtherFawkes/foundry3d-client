@@ -149,7 +149,7 @@ func setup(owner_dm, v: SceneView) -> void:
 # The settings of the structure tools and of Select, in the Tool settings window.
 func _build_panel() -> void:
 	var box: VBoxContainer = dm._part(dm.tool_box)
-	for id in ["room", "stairs", "roof", "floor", "terrain", "walls", "looks", "doors", "select", "grid"]:
+	for id in ["room", "stairs", "roof", "floor", "terrain", "carve", "walls", "looks", "doors", "select", "grid"]:
 		parts[id] = dm._part(box)
 	_build_tool_parts()
 	_head(parts["walls"], "NEW ROOMS AND WALLS")
@@ -218,6 +218,7 @@ func _build_tool_parts() -> void:
 	roof_mode.item_selected.connect(func(_i): dm._set_tool("roof"))
 	dm.ground_tools.build_floor(parts["floor"])
 	dm.ground_tools.build_terrain(parts["terrain"])
+	dm.carver.build(parts["carve"])
 	var roofs := CheckBox.new()
 	roofs.text = "Show roofs"
 	roofs.tooltip_text = dm.roofs_button.tooltip_text + " The same switch as Roofs at the bottom of the screen and in the View menu."
@@ -895,7 +896,7 @@ func _process(_delta: float) -> void:
 func _show_parts() -> void:
 	var now := [dm.tool, dm.edit_mode, sel, op_list.selected, ramp_kind.selected, roof_mode.selected, dm._floor_mode(), dw_place.selected,
 			door_kind.selected, dm.scatter_check.button_pressed, view._build_gen, new_walls.wall_type,
-			dm.scope_list.selected, dm.ground_tools.state(), dm.smoother.state()]
+			dm.scope_list.selected, dm.ground_tools.state(), dm.smoother.state(), dm.carver.state()]
 	if now == _shown:
 		return
 	now[2] = sel.duplicate(true)
@@ -913,6 +914,8 @@ func _show_parts() -> void:
 	dm.brush_row.visible = (t == "floor" and dm._floor_mode() == 0) or (t == "paint" and dm.scope_list.selected == 0) or (t == "smooth" and dm.smoother.brushes()) or (t == "roof" and roof_mode.selected == 1) \
 			or (t == "objects" and dm.scatter_check.button_pressed) or t == "trigger"
 	parts["terrain"].visible = t == "terrain"
+	parts["carve"].visible = t == "carve"
+	dm.carver.show_parts()
 	parts["walls"].visible = t in ["room", "walls"] and adds
 	new_walls.room = t == "room"
 	new_walls.show_used()
@@ -1055,6 +1058,8 @@ func help_text(tool: String) -> String:
 			return "Lays ground: what you lay replaces the ground that was there, on open land, hills and floors alike. Does: Erase ground, or dragging with the right button, takes it away. What the world is made of everywhere else is Ground in World."
 		"terrain":
 			return _KeyText.fmt("Shapes the ground anywhere on level 0. Raise / lower: hold left to raise, right to lower. Level: press where the height is right and drag over what should get it. Boxes change when you let go. {undo} undoes a stroke.")
+		"carve":
+			return dm.carver.help()
 		"select":
 			return _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs, sticker or effect ({select_add} adds). A sticker slides over whatever surface you drag it to; Shift+wheel resizes it. Drag on empty ground: box. Drag: move (hold {no_snap}: no snapping). What is picked gets a gizmo: its arrows and squares move it, its rings turn it, snapped (hold {no_snap}: free). Doors and windows slide along their wall. {gizmo_space}: the thing's own axes or the world's; {free_place}: Free place (off: moved objects re-stick to the surface toward them). {rotate} / {rotate_back}: turn 90° either way; Ctrl+wheel: turn picked objects, lights and sounds 15°. {delete}: delete. {group}: group. {sel_level_up} / {sel_level_down}: one storey up or down. {select_all}: everything on this level. {copy} / {paste}: copy, paste at the mouse. {duplicate}: duplicate.")
 		"paint":
