@@ -12,6 +12,7 @@ const Parts := preload("res://character_parts.gd")
 const Modular := preload("res://modular_chars.gd")
 const AssetUpload := preload("res://asset_upload.gd")
 const Face := preload("res://face_builder.gd")
+const HeadShape := Parts.HeadShape
 const AutoRigRef := preload("res://auto_rig.gd")
 const EyePicker := preload("res://eye_picker.gd")
 const Eyes := preload("res://eyes.gd")
@@ -57,6 +58,14 @@ var width_slider: HSlider
 var height_slider: HSlider
 var shape_sliders := {}            # body proportion -> HSlider
 var face_controls := {}            # face key -> OptionButton, HSlider or ColorPickerButton
+var head_choice := {}              # "own" / "made" -> Button: which head the Face tab is about
+var head_choice_row: Control
+var own_box: VBoxContainer         # the model's own head: sliders and its colours (head_shape.gd)
+var made_box: VBoxContainer        # the head made in code (face_builder.gd)
+var head_sliders := {}             # HeadShape.NUMBERS key -> HSlider
+var head_colors: VBoxContainer
+var _own_colors := []              # the colours that head has as made
+var _own_head := ""                # the head to go back to from the one made in code
 var tabs: TabContainer
 var face_view := false             # the Face tab is open: look_camera.gd moves closer
 var saved_look := {}               # the look as opened (Reset goes back to its body sliders)
@@ -291,6 +300,10 @@ func set_art(path: String) -> void:
 # The character as shown now: where its eye height comes from. Eyes that can't be
 # found ask for a click, once per model.
 func show_eyes(model: Node3D) -> void:
+	var colors := HeadShape.colors_of(model) if model != null else []
+	if colors != _own_colors:   # (not while one of them is being picked)
+		_own_colors = colors
+		_show_head_colors()
 	var key := Eyes.key_of(model)
 	if model == null or key == "":
 		eye_label.text = ""
@@ -332,7 +345,7 @@ func over(own: Dictionary) -> Dictionary:
 				if look.has(k):
 					out[k] = look[k]
 	if touched.has("figure"):
-		for k in ["base", "parts", "tint", "extras", "face", "hold", "model"]:
+		for k in ["base", "parts", "tint", "extras", "face", "head", "colors", "hold", "model"]:
 			out.erase(k)
 			if look.has(k):
 				out[k] = look[k].duplicate(true) if look[k] is Dictionary or look[k] is Array else look[k]
@@ -368,7 +381,7 @@ func over(own: Dictionary) -> Dictionary:
 # Another figure altogether, instead of a picture or an object.
 func _touch_figure() -> void:
 	for k in touched.keys():
-		if str(k).get_slice(":", 0) in ["parts", "tint", "extras", "face"]:
+		if str(k).get_slice(":", 0) in ["parts", "tint", "extras", "face", "head", "colors"]:
 			touched.erase(k)
 	touched["figure"] = true
 	touched["kind"] = true
@@ -474,8 +487,7 @@ func _show_kind() -> void:
 	tabs.set_tab_hidden(0, not figure)
 	tabs.set_tab_hidden(1, not figure)
 	tabs.set_tab_hidden(3, flat)
-	tabs.set_tab_disabled(1, str(look.get("base", "")) != "")
-	if tabs.is_tab_hidden(now) or tabs.is_tab_disabled(now):
+	if tabs.is_tab_hidden(now):
 		now = 0 if figure else 2
 	tabs.current_tab = now
 	for row in turn_rows:
@@ -658,6 +670,7 @@ func _set_part(slot: String, id: String) -> void:
 	look["parts"][slot] = id
 	touched["parts:" + slot] = true
 	_show_holds()
+	_show_head()
 	changed.emit(look.duplicate(true))
 
 
@@ -704,14 +717,26 @@ func _set_face(key: String, v) -> void:
 
 
 func _build_face_tab(box: VBoxContainer) -> void:
-	var row := HBoxContainer.new()
-	box.add_child(row)
-	_button(row, "Use a custom face", func():
-		_use_custom_head()
-		_fill()
-		changed.emit(look.duplicate(true)))
-	_button(row, "Random face", _random_face)
-	_label(box, "Any change here puts the custom face on.")
+	head_choice_row = HBoxContainer.new()
+	box.add_child(head_choice_row)
+	var group := ButtonGroup.new()
+	for c in [["own", "The model's own head", "Shapes and colours the head it has."],
+			["made", "A head made of shapes", "Another head: eyes, hair, beard, horns and more to choose from."]]:
+		var b := _button(head_choice_row, c[1], _choose_head.bind(c[0]))
+		b.toggle_mode = true
+		b.button_group = group
+		b.tooltip_text = c[2]
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		for state in ["pressed", "hover_pressed"]:
+			b.add_theme_stylebox_override(state, (kinds._buttons[LookKind.MODEL] as Button).get_theme_stylebox("pressed"))
+		head_choice[c[0]] = b
+	own_box = VBoxContainer.new()
+	box.add_child(own_box)
+	_build_own_head(own_box)
+	made_box = VBoxContainer.new()
+	box.add_child(made_box)
+	box = made_box
+	_button(box, "Random face", _random_face)
 	for k in Face.COLORS:
 		var key: String = k
 		var r := HBoxContainer.new()
@@ -750,6 +775,97 @@ func _build_face_tab(box: VBoxContainer) -> void:
 			var key: String = n
 			face_controls[n] = _slider(box, Face.NUMBERS[n][0], Face.NUMBERS[n][1], Face.NUMBERS[n][2],
 				func(v: float): _set_face(key, snappedf(v, 0.01)))
+
+
+func _build_own_head(box: VBoxContainer) -> void:
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	_button(row, "Random face", _random_own_head)
+	_button(row, "As made", func():
+		for k in look["head"]:
+			touched["head:" + k] = true
+		for k in look["colors"]:
+			touched["colors:" + k] = true
+		look["head"] = {}
+		look["colors"] = {}
+		_fill()
+		changed.emit(look.duplicate(true))).tooltip_text = "Forgets the shape and colours below."
+	for k in HeadShape.NUMBERS:
+		var key: String = k
+		var n: Array = HeadShape.NUMBERS[k]
+		var s := _slider(box, n[0], n[1], n[2], func(v: float):
+			if _updating:
+				return
+			touched["head:" + key] = true
+			if absf(v) < 0.005:
+				(look["head"] as Dictionary).erase(key)
+			else:
+				look["head"][key] = snappedf(v, 0.01)
+			changed.emit(look.duplicate(true)))
+		s.tooltip_text = n[3]
+		head_sliders[k] = s
+	head_colors = VBoxContainer.new()
+	box.add_child(head_colors)
+
+
+func _random_own_head() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	for k in HeadShape.NUMBERS:
+		look["head"][k] = snappedf(clampf(rng.randfn(0.0, 0.4), HeadShape.NUMBERS[k][1], HeadShape.NUMBERS[k][2]), 0.01)
+		touched["head:" + k] = true
+	_fill()
+	changed.emit(look.duplicate(true))
+
+
+# "own" or "made" was clicked at the top of the Face tab.
+func _choose_head(which: String) -> void:
+	var now := str(look["parts"].get("head", ""))
+	if which == "made":
+		_use_custom_head()
+	elif now == Parts.CUSTOM_HEAD:
+		look["parts"]["head"] = _own_head if _own_head != "" else str(Parts.preset("Knight")["parts"]["head"])
+		touched["parts:head"] = true
+	_fill()
+	changed.emit(look.duplicate(true))
+
+
+# Only what belongs to the head in use.
+func _show_head() -> void:
+	var classic: bool = str(look.get("base", "")) == "" and str(look.get("model", "")) == ""
+	var now := str(look["parts"].get("head", ""))
+	var made := classic and now == Parts.CUSTOM_HEAD
+	if classic and not made and now != "":
+		_own_head = now
+	head_choice_row.visible = classic
+	head_choice["made" if made else "own"].set_pressed_no_signal(true)
+	own_box.visible = not made
+	made_box.visible = made
+
+
+# A button for each colour the head has as made. None where its texture is painted.
+func _show_head_colors() -> void:
+	for c in head_colors.get_children():
+		head_colors.remove_child(c)
+		c.queue_free()
+	if _own_colors.is_empty():
+		return
+	_label(head_colors, "Colours of this head: click one to change it.")
+	var row := HFlowContainer.new()
+	head_colors.add_child(row)
+	for k in _own_colors:
+		var key: String = k
+		var cb := ColorPickerButton.new()
+		cb.custom_minimum_size = Vector2(60, 26)
+		cb.focus_mode = Control.FOCUS_NONE
+		cb.edit_alpha = false
+		cb.color = Color.html(str(look["colors"].get(key, key)))
+		cb.tooltip_text = "Another colour wherever the head has this one."
+		cb.color_changed.connect(func(c: Color):
+			look["colors"][key] = c.to_html(false)
+			touched["colors:" + key] = true
+			changed.emit(look.duplicate(true)))
+		row.add_child(cb)
 
 
 # Puts the custom head on. A helmet that hides the face comes off (it can go
@@ -1012,6 +1128,10 @@ func _fill() -> void:
 		var key := str(k).get_slice(":", 1)
 		(hold_sliders[k] as HSlider).value = float(look["hold"].get(str(k).get_slice(":", 0), {}).get(key, Parts.HOLD[key][3]))
 	_show_holds()
+	for k in head_sliders:
+		(head_sliders[k] as HSlider).value = float(look["head"].get(k, 0.0))
+	_show_head()
+	_show_head_colors()
 	var ex: Array = look.get("extras", [])
 	for id in extra_checks:
 		(extra_checks[id] as CheckBox).button_pressed = ex.has(id)

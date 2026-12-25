@@ -1267,6 +1267,12 @@ function cleanLook(look) {
   };
   out.shape = small(look.shape, 20, false);
   out.face = small(look.face, 80, true);
+  // The model's own head, shaped and coloured (client/head_shape.gd).
+  const head = small(look.head, 40, false);
+  const hex = (c) => typeof c === "string" && /^[0-9a-f]{6}$/i.test(c);
+  const colors = Object.fromEntries(Object.entries(look.colors ?? {}).filter(([k, v]) => hex(k) && hex(v)));
+  if (Object.keys(head).length) out.head = head;
+  if (Object.keys(colors).length) out.colors = colors;
   // How what each hand holds sits in it (client/character_parts.gd HOLD).
   for (const hand of ["right", "left"]) {
     const h = small(look.hold?.[hand], 10, false);
