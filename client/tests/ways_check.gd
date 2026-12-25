@@ -56,6 +56,10 @@ func _ready() -> void:
 				o["hall_w"] = [base["hall_w"], 1.0, 3.0][i / 2 % 3]
 				o["size"] = [base["size"], 3.0, 10.0][i / 4 % 3]
 				o["round"] = [0.0, 0.4, 0.0, 1.0][i % 4]
+				o["climb"] = [base.get("climb", 0.0), 14.0, 0.0, 4.0][i % 4]
+				o["loops"] = [0.4, 1.0, 0.0][i % 3]
+				if base.get("caves", "") == "carved" and i % 6 == 5:
+					o["hall_len"] = 0.0
 			elif kind == "land":
 				o["levels"] = 1
 				o["size"] = o["land"]
@@ -103,13 +107,26 @@ func _map_wrong(o: Dictionary) -> Array:
 		for side in _sides(v, at, float(d.get("y", 0.0))):
 			aims.append(["door %s level %s" % [at, d.get("y", 0.0)], side])
 	var rooms: Array = data["rooms"]
-	if data.has("rock"):  # (the same layout as built rooms says where the chambers are)
-		rooms = Gen.generate(o.merged({"caves": "built"}, true))["scene"]["rooms"]
+	if made.has("cave"):  # every chamber, and all along every tunnel
+		var CG = load("res://carved_gen.gd")
+		var cave: Dictionary = made["cave"]
+		for i in cave["chambers"].size():
+			var c: Vector2 = cave["chambers"][i]["c"]
+			aims.append(["chamber %d" % i, Vector3(c.x, CG._floor(cave, i, c), c.y)])
+		for i in cave["tunnels"].size():
+			var t: Dictionary = cave["tunnels"][i]
+			for part in [0.25, 0.5, 0.75]:
+				var k := int(lerpf(t["from"], t["to"], part))
+				aims.append(["tunnel %d (%d to %d) at %.2f" % [i, t["a"], t["b"], part], Vector3(t["pts"][k].x, t["y"][k], t["pts"][k].y)])
+		for a in aims:
+			var on: float = v.rock.near(Vector2(a[1].x, a[1].z), a[1].y + 0.2, 0.8)
+			if on == -INF:
+				out.append("%s: no floor there" % a[0])
+			else:
+				a[1].y = on
 	for r in rooms:
 		if r["cut"] == 0:
 			var mid := _inner(PackedVector2Array(r["p"].map(func(q): return Vector2(q[0], q[1]))))
-			if data.has("rock") and v.rock.near(mid, r["y"] + 0.2, 0.8) == -INF:
-				continue  # (under a slope of rock)
 			aims.append(["room %s level %s" % [mid, r["y"]], Vector3(mid.x, r["y"], mid.y)])
 	for r in data["ramps"]:
 		aims.append(["top of stairs", Vector3(r["b"][0], r["y1"], r["b"][1]) + Vector3(r["b"][0] - r["a"][0], 0, r["b"][1] - r["a"][1]).normalized() * 0.6])

@@ -330,7 +330,9 @@ func _kinds() -> Dictionary:
 
 
 func _floor_y(q: Vector2) -> float:
-	return dm.view.terrain_y(q) if dm.view.edit_level < 0.01 else dm.view.edit_level
+	var y: float = dm.view.terrain_y(q) if dm.view.edit_level < 0.01 else dm.view.edit_level
+	var cave: float = dm.view.rock.stand(q, y, 0.0, dm.view.rock.STOREY, false)  # (its floors slope)
+	return maxf(y, cave)
 
 
 func _solid(kind: String) -> Array:

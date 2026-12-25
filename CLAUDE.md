@@ -1116,3 +1116,12 @@ Build order (set 2026-12-12; one step per build):
 - `rules-bot/library.js`: sky and landscape pictures aren't shrunk for players, and file names may have spaces (they were refused).
 - World window: each change of sky, hour and distance is one undo step (`dm._inspect_edit`).
 - Checks: `node tools/check_sky.js` (every control, on the GM's and on a bare player's screen: `startGame(.., true)` = a game without the asset library) and `godot --headless --path client res://tests/sky_check.tscn`; both take pictures with `SHOTS=<folder>`.
+
+### Generated carved caves slope (owner ask, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** "Rather than having proper stairs, can we build the cave itself as slanting, sloping, and looping? No stairs, just inclining terrain? Still conveniently smooth floors for play."
+- `client/carved_gen.gd` plans the cave itself (it no longer copies the built cave's rooms): chambers at any height, tunnels as lines with a height for every point, then the rock's field from that. No slope steeper than GRADE, `CRUST` of rock between passages above each other. Of several candidates for each chamber the one with most crossings is taken. Built caves (`caves: built`) keep levels and stairs.
+- Settings `climb` (squares) and `loops`; `levels` doesn't count for carved ones, old settings with several levels get a `climb` of the same height. The same layout number now gives another carved cave than before; saved scenes hold the rock itself and stay as they are.
+- Where floors slope there are no storeys: `carved.gd levels()` starts a build level every `STOREY` (1.5 squares) of height. Whatever asks for a cave's floor or ceiling at the build level has to look up to that much higher (`stand`, `ceiling`, `scatter.gd _floor_y`).
+- Too narrow or too tightly curved tunnels come apart in the walkable map: least half width 0.75, bends limited in `_fits`. `carved_ways.gd KNEE` stays.
+- Checks: `tests/carved_check.tscn` (slopes, both ways through every tunnel, rock between passages; `SHOTS=<folder>` with `xvfb-run` for pictures), `tests/ways_check.tscn -- --kind=carved`.
