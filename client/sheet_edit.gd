@@ -3,7 +3,7 @@ extends RefCounted
 # character, to change: fields, items, equipment. For the picked ones only, or for all of their
 # kind (the actor they were placed from, so later ones too). The rules bot reads and writes
 # Foundry's own data (rules-bot/stats.js) and says which fields there are, so nothing here
-# knows a game system.
+# knows a game system. A player has it for their own character (sheet.gd open_own_edit).
 
 const DIFFERS := "(not the same)"
 const GOLD := Color(0.95, 0.85, 0.2)
@@ -36,10 +36,10 @@ func is_open() -> bool:
 	return not who.is_empty()
 
 
-func open(picked: Array) -> void:
+func open(picked: Array, open_item := "") -> void:
 	who = picked.duplicate(true)
 	all = false
-	item = ""
+	item = open_item
 	_adding = ""
 	_found = []
 	_more = {}
@@ -48,7 +48,7 @@ func open(picked: Array) -> void:
 
 # The GM picked somebody else on the map: the window goes along.
 func follow(picked: Array) -> void:
-	if is_open() and not picked.is_empty() and picked != who:
+	if is_open() and not sheet.own_edit and not picked.is_empty() and picked != who:
 		sheet.panel.get_viewport().gui_release_focus()  # what was being typed belongs to the last one
 		open(picked)
 
@@ -364,7 +364,8 @@ func _build_items(box: VBoxContainer) -> void:
 	_label(box, "ITEMS AND ABILITIES", 14).modulate = GOLD
 	var row := HFlowContainer.new()
 	box.add_child(row)
-	_toggle(row, "Add from Foundry", null, _adding == "foundry", func(): _set_adding("foundry")).tooltip_text = \
+	if not sheet.own_edit:
+		_toggle(row, "Add from Foundry", null, _adding == "foundry", func(): _set_adding("foundry")).tooltip_text = \
 		"Any item of your world or its compendiums: weapons, armor, abilities, scrolls ..."
 	_toggle(row, "Make a new one", null, _adding == "new", func(): _set_adding("new")).tooltip_text = "An item of your own, only for whoever is shown here."
 	if _adding == "foundry":
@@ -426,6 +427,7 @@ func _build_row(box: VBoxContainer, r: Dictionary) -> void:
 	give.text = "Give to"
 	give.flat = false
 	give.focus_mode = Control.FOCUS_NONE
+	give.visible = not sheet.own_edit  # (players trade)
 	give.tooltip_text = "Hands it over: it leaves here and goes to them."
 	var list: Array = []
 	give.about_to_popup.connect(func():

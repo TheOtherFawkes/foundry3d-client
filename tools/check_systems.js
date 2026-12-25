@@ -49,6 +49,7 @@ globalThis.Combat = class extends Doc {
   Object.assign(CONST, { CHAT_MESSAGE_STYLES: { OTHER: 0, OOC: 1, IC: 2, EMOTE: 3 } });
   CONFIG.sounds = { dice: "dice.wav" };
   CONFIG.MB.itemEquipmentTypes = ["weapon"];
+  for (const k of ["armorTiers", "scrollTypes", "weaponTypes", "handed"]) CONFIG.MB[k] ??= {};
   globalThis.DOMParser = class { parseFromString(t) { return { body: { textContent: t.replace(/<[^>]*>/g, "") }, querySelector: () => null }; } };
   globalThis.Roll = class { // a d20 shows what is set here, any other die 3
     constructor(formula, data) { this.formula = formula.replace(/@([\w.]+)/g, (_, k) => k.split(".").reduce((o, p) => o?.[p], data) ?? 0); this.dice = []; this.terms = []; }
@@ -140,6 +141,114 @@ globalThis.Combat = class extends Doc {
     await until(() => gret.items.find((i) => i.name === "Leather").system.tier.value === 0, "Tier -");
   }
   await mike.ask({ do: "m.sheet.close()" });
+  // Buttons that do something else, and scripts that press them.
+  const item = (n) => gret.items.find((i) => i.name === n);
+  const status = (g) => g.see("m.macro_editor.status.text");
+  const write = (g, text) => g.ask({ do: `m.macro_editor.script_edit.text = ${JSON.stringify(text)}` });
+  async function menu(label, n) { // right click on a button of the sheet, then the n-th line
+    const at = await mike.see(`(func(): var b = m.sheet.body.find_children("*", "Button", true, false).filter(func(x): return x.text == "${label}")[0]; m.sheet.body.get_parent().ensure_control_visible(b); return [b.global_position.x + 8, b.global_position.y + 8]).call()`);
+    await mike.ask({ mouse: { at: [at], button: "right" } });
+    await until(() => mike.see("m.sheet.menu.visible"), `a right click on "${label}" opens its menu`, 4);
+    await mike.shot("button_menu");
+    await mike.ask({ do: `m.sheet.menu.hide()` });
+    await mike.ask({ do: `m.sheet.menu.id_pressed.emit(${n})` });
+  }
+  async function buttons() {
+    const cards = () => game.messages.map((c) => c.content).join("\n");
+    gret.system.silver = 20;
+    gret.system.omens = { value: 1, max: 2 };
+    await mike.ask({ key: "C" });
+    await until(async () => (await words()).includes("Silver  20"), "the sheet is open");
+    await menu("Read", 0);
+    await until(() => mike.see(`m.macro_editor.script_edit.text == 'PRESS "Grace of a Dead Saint"'`), "it says what the button does by itself");
+    await write(mike, 'GET coins "Silver"\nIF coins >= 5\n  CHANGE "Silver" BY -5\n  CHANGE "Quantity" OF "Rope" TO 4\n  HEAL 2 ME\n  PRESS "Spend Omen"\n  SAY "Paid {coins}, {target} watches."\nEND');
+    await mike.ask({ do: "m.macro_editor.name_edit.text = 'Pray'" });
+    await mike.shot("button_editor");
+    gret.system.hp.value = 2;
+    await mike.press("Save");
+    await until(async () => (await status(mike)).startsWith("Saved."), "saved: " + (await status(mike)));
+    check(JSON.parse(item("Grace of a Dead Saint").flags.foundry3d.buttons).use.n === "Pray", "Foundry keeps it on the scroll");
+    await mike.ask({ do: "m.macro_editor.close()" });
+    await until(() => mike.see(`m.sheet.body.find_children("*", "Button", true, false).any(func(b): return b.text == "Pray")`), "the button has its new name");
+    await mike.shot("sheet_changed");
+    await mike.press("Pray");
+    await until(() => gret.system.hp.value === 4 && gret.system.silver === 15 && item("Rope").system.quantity === 4 && gret.system.omens.value === 0, "it heals, costs silver, changes the rope and spends an Omen");
+    await until(() => cards().includes("Paid 20, nobody watches."), "and says so");
+    // Its usual thing, with something before it; the script waits for the rolls.
+    await menu("Pray", 0);
+    await until(() => mike.see("m.macro_editor.script_edit.text.begins_with('GET coins')"), "the script is there again");
+    await write(mike, 'SAY "Hear me"\nPRESS pray "Grace of a Dead Saint"\nIF pray passed\n  SAY "Heard"\nELSE\n  SAY "Silence"\nEND');
+    d20 = 15;
+    await mike.press("Save and press");
+    await until(() => cards().includes("Hear me"), "what is said before it comes before it");
+    await until(() => mike.see("m.roll_prompt.panel.visible"), "then the power asks its question");
+    check(!cards().includes("Heard"), "the script waits");
+    for (let i = 0; i < 6 && !cards().includes("Heard"); i++) {
+      const f = await bot.run("(() => { const f = flows.list()[0]; return f && f.prompt ? { id: f.id, step: f.step, c: (f.prompt.choices.find((c) => c.id === 'keep') || f.prompt.choices[0]).id } : null; })()");
+      if (f) await mike.ask({ do: `m._send({"type": "prompt-answer", "id": ${f.id}, "step": ${f.step}, "choice": "${f.c}"})` });
+      await wait(400);
+    }
+    await until(() => cards().includes("Heard"), "and goes on once it is over: it worked");
+    d20 = 2;
+    // Something that isn't there, and a mistake.
+    await write(mike, 'PRESS "Trebuchet"');
+    await mike.press("Check");
+    await until(async () => (await status(mike)).includes('no button "Trebuchet"'), "a button that isn't there is told");
+    await write(mike, "PRESS Sword");
+    await mike.press("Check");
+    await until(async () => (await status(mike)).includes("PRESS needs a button"), "and a mistake");
+    await mike.press("Back to the usual");
+    await until(() => item("Grace of a Dead Saint").flags.foundry3d.buttons === "{}", "back to the usual");
+    await mike.ask({ do: "m.macro_editor.close()" });
+    // Every button of the sheet can be pressed by its name.
+    const names = await mike.see("m.macro_editor.names.map(func(n): return n['name'])");
+    const all = await mike.see("m.sheet.actions.map(func(a): return a['label'])");
+    check(all.every((n) => names.includes(n)), "PRESS knows every button: " + all.filter((n) => !names.includes(n)));
+    await mike.ask({ key: "M" });
+    await until(() => mike.see("m.macro_editor.is_open() and m.macro_editor.left.visible"), "the macros as before");
+    await mike.ask({ do: "m.macro_editor.name_edit.text = 'All'" });
+    await write(mike, 'PRESS "HP -1"\nPRESS "Wear Leather"\nPRESS "Test AGI"\nPRESS "Torch"\nSAY "All done"');
+    await mike.press("Save and run");
+    await until(() => cards().includes("All done"), "a macro presses four of them");
+    check(gret.system.hp.value === 3 && !item("Leather").system.equipped, "... and they did it: " + gret.system.hp.value);
+    await mike.ask({ do: "m.macro_editor.close()" });
+    // The player changes the sword itself.
+    await wait(1500);
+    await menu("Attack", 2);
+    await until(() => mike.see("m.sheet.edit.is_open() and not m.sheet.edit.data.is_empty()"), "Edit the item... opens the character's data");
+    await mike.ask({ do: `m.sheet.edit._change({"op": "set", "item": "${item("Sword").id}", "p": "system.damageDie", "v": "d12"})` });
+    await until(() => item("Sword").system.damageDie === "d12", "the sword does d12 now");
+    await mike.shot("own_edit");
+    await mike.ask({ do: `m.sheet.edit._change({"op": "give", "item": "${item("Sword").id}", "to": {"userId": "p1"}})` });
+    await until(() => errors.some((e) => e.includes("Only a GM")) || mike.see("m.sheet.edit.sheet.status.text.contains('Only a GM')"), "handing things over is trading");
+    errors.length = 0;
+    await mike.ask({ key: "Escape" });
+    await until(async () => (await words()).some((t) => t.includes("d12")), "Esc goes back to the sheet");
+    await mike.ask({ do: "m.sheet.close()" });
+    errors.length = 0;
+  }
+  // The GM: what an ability of a creature does.
+  async function abilities(tok) {
+    await gm.ask({ do: `m.dm.send.call({"type": "enemy-place", "scene": "hall", "enemies": [{"type": "skeleton-warrior", "x": 2, "z": 2, "rot": 0}]})` });
+    let two;
+    await until(() => (two = game.scenes.get("sync").tokens.find((t) => t.flags.foundry3d?.enemy && t.id !== tok.id)), "another warrior");
+    two.actor.system.hp = { value: 8, max: 8 };
+    await until(() => gm.see(`m.enemies.has("${two.id}")`), "it stands there");
+    await gm.ask({ do: `m.dm._set_selection(["${two.id}"])` });
+    await until(() => gm.see("m.dm.ability_box.get_child_count() > 0"), "its abilities show");
+    const first = await gm.see("m.dm.ability_box.get_child(0).text");
+    await gm.ask({ do: `m.dm.edit_button.call("attack:#0", "${first}", {"id": "${two.id}"})` });
+    await until(() => gm.see(`m.macro_editor.script_edit.text == 'PRESS "${first}"'`), "the GM sees what it does: " + first);
+    await gm.shot("gm_button");
+    await write(gm, 'DAMAGE 3\nSAY "It bites {target}"');
+    await gm.press("Save");
+    await until(async () => (await status(gm)).startsWith("Saved."), "saved");
+    await gm.ask({ do: "m.macro_editor.close()" });
+    const hp = gret.system.hp.value;
+    await gm.ask({ do: `m.dm._send_here({"type": "act", "by": {"id": "${two.id}"}, "ability": "attack:#0", "targets": [{"userId": "p1"}], "light": [{}]})` });
+    await until(() => gret.system.hp.value === hp - 3, "its attack takes 3 hit points now, without a defence");
+    await until(() => game.messages.some((c) => c.content.includes("It bites Gret")), "and says so");
+  }
   // Tests, macros, triggers.
   const said = () => rolled.length;
   if (!module) {
@@ -153,6 +262,7 @@ globalThis.Combat = class extends Doc {
   check((await bot.run(`Mac.parseMacro("ROLL hit d20+presence\\nTEST a strength\\nSAY \\"{a}\\"")`)).ok, "macros too");
   check((await bot.run("Mac.parseMacro(macroExample())")).ok, "the example macro is right");
   check((await gm.see("m.dm.trigger_templates.filter(func(t): return t.begins_with('TEST'))"))[0] === "TEST agility DR 12", "the trigger editor's line");
+  if (module) await buttons();
   // Creatures and the GM's rolls.
   await gm.ask({ do: `m.dm.send.call({"type": "enemy-place", "scene": "hall", "enemies": [{"type": "skeleton-warrior", "x": 2, "z": 0, "rot": 0}]})` });
   await until(() => gm.see("m.enemies.size() == 1"), "a Skeleton Warrior is placed");
@@ -167,6 +277,7 @@ globalThis.Combat = class extends Doc {
   check(await gm.see("m.can_attack") === module, "attacks are " + (module ? "on" : "off"));
   await bot.run(`foundry(F.enemyAdjustHp, { sceneId: "sync", id: "${tok.id}", delta: -99 })`);
   await until(() => gm.see(`m.enemies.size() == 0 or m.enemies["${tok.id}"].get("dead", false)`), "at 0 HP it is dead", 6);
+  if (module) await abilities(tok);
   check(errors.length === 0, "no errors: " + errors.join(" | "));
   Object.values(games).forEach((g) => g.quit());
   const what = module ? "SYSTEMS (Mork Borg)" : "SYSTEMS (no module)";
