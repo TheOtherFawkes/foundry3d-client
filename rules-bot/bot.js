@@ -4634,6 +4634,14 @@ async function handle(from, msg) {
         await ridesChanged(sc);
         break;
       }
+      case "seat-set": {
+        // How they sit on what they ride: at = [right, up, back, turn].
+        const s = actingSession(from);
+        if (!s) throw new Error("Join first.");
+        riders.setSeat(stateNow(s.scene), actorKey(from, s), msg.at);
+        await broadcastPositions();
+        break;
+      }
       case "haul-set": {
         await haulSet(from, msg);
         break;
@@ -8287,6 +8295,8 @@ const riders = Riders({
     }
   },
   save: (id, keys) => foundry(F.setRide, { sceneId: syncSceneId, list: [{ id, riders: keys }] }).catch((e) => console.warn("Could not store who rides: " + e.message)),
+  who: (sc, key) => (key[0] === "e" ? key.slice(2) : sessions.get(key.slice(2))?.actorId || ""),
+  seats: (id, seats) => foundry(F.setRide, { sceneId: syncSceneId, list: [{ id, seats }] }).catch((e) => console.warn("Could not store how they sit: " + e.message)),
   hook: (id, hauler) => foundry(F.setRide, { sceneId: syncSceneId, list: [{ id, hauler }] }).catch((e) => console.warn("Could not store who pulls it: " + e.message)),
   changed: (sc) => ridesChanged(sc).catch(() => {}),
   zone(sc, key, x, z) {

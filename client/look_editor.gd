@@ -20,11 +20,13 @@ const ObjectFigure := preload("res://object_figure.gd")
 const LookKind := preload("res://look_kind.gd")
 const Moves := preload("res://whole_moves.gd")
 
+const SQUARE := preload("res://models.gd").SQUARE
 signal changed(look: Dictionary)   # live preview
 signal saved(look: Dictionary)
 signal saved_default(look: Dictionary, placed: bool)  # the same for new creatures of its kind; placed: also for those already there
 signal cancelled
 signal reset_view
+signal seat_changed(at: Array)      # how they sit on what they ride (riding.gd own_seat), while trying it out
 signal eye_picked(key: String, y)   # an eye height was clicked (null = automatic again): saved at once, for the model
 
 var panels                         # set by main: the UI panel manager, may be null
@@ -73,6 +75,7 @@ var saved_look := {}               # the look as opened (Reset goes back to its 
 var touched := {}                  # what was changed since: with several creatures picked only that goes to the others (over)
 var default_button: Button         # only for creatures
 var placed_check: CheckBox
+var seat_sliders: Array = []        # height, forward, right, turn
 var eye_label: Label
 var eye_picker: EyePicker         # click the eyes on a front view
 var _eye_asked := {}               # models whose picker already opened by itself
@@ -224,6 +227,7 @@ func _ready() -> void:
 	_confirm_button(body_row, "Default", "Click again: all to normal", func(): _body_from(_plain())).tooltip_text = "Everything on this tab back to normal."
 
 	_build_import(_tab_page("Your own 3D file"))
+	_build_seat(_tab_page("Seat"))
 	box = outer
 	var row := HBoxContainer.new()
 	box.add_child(row)
@@ -281,6 +285,7 @@ func open(current: Dictionary, picture := "", creature := false, of_kind := {}) 
 	tabs.current_tab = 0
 	status.text = HANDS
 	_fill()
+	show_seat([])
 	panel.visible = true
 
 
@@ -936,6 +941,36 @@ func _random_face() -> void:
 	_use_custom_head()
 	_fill()
 	changed.emit(look.duplicate(true))
+
+
+# How we sit on the animal or vehicle we are on. Kept for that one, for everybody to see.
+func _build_seat(box: VBoxContainer) -> void:
+	for row in [["Height (m)", -1.0, 1.0], ["Forward / back (m)", -1.5, 1.5], ["Right / left (m)", -1.0, 1.0], ["Turn (°)", -180.0, 180.0]]:
+		seat_sliders.append(_slider(box, row[0], row[1], row[2], _on_seat))
+	seat_sliders[3].step = 1.0
+	_button(box, "Usual seat", func():
+		show_seat([0.0, 0.0, 0.0, 0.0])
+		_on_seat(0.0)).tooltip_text = "Back to where everybody sits on it."
+
+
+func _on_seat(_v: float) -> void:
+	if _updating or seat_sliders.size() < 4:
+		return
+	var n: Array = seat_sliders.map(func(s): return s.value)
+	seat_changed.emit([n[2] / SQUARE, n[0] / SQUARE, -n[1] / SQUARE, deg_to_rad(n[3])])
+
+
+# at: our seat now, [] = we ride nothing.
+func show_seat(at: Array) -> void:
+	tabs.set_tab_hidden(4, at.is_empty())
+	if at.is_empty():
+		return
+	_updating = true
+	seat_sliders[0].value = float(at[1]) * SQUARE
+	seat_sliders[1].value = -float(at[2]) * SQUARE
+	seat_sliders[2].value = float(at[0]) * SQUARE
+	seat_sliders[3].value = rad_to_deg(float(at[3]))
+	_updating = false
 
 
 func _tab_page(title: String) -> VBoxContainer:

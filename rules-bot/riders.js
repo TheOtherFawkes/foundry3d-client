@@ -56,7 +56,8 @@ function tow(v, to) {
 }
 
 // on = { place(sc, key) (where that one is, { x, z, y, rot }, or null = not here or dead), playedBy(sc, key) (user id or ""),
-//   set(sc, key, at) (its place from now on; nothing is sent), write(list) (tokens), save(id, keys), hook(id, { k, g } or null) (who pulls it, for Foundry), changed(sc), zone(sc, key, x, z) }
+//   set(sc, key, at) (its place from now on; nothing is sent), write(list) (tokens), save(id, keys), hook(id, { k, g } or null) (who pulls it, for Foundry), changed(sc), zone(sc, key, x, z),
+//   who(sc, key) (what stays the same of them: their actor's or token's id), seats(id, seats) (for Foundry) }
 module.exports = (on) => {
   const all = (sc) => (sc.rides ??= new Map()); // vehicle id -> { id, m, r, n, s, h, f, keys, gone: Map, driver, at, by, gap, trail }
 
@@ -70,7 +71,7 @@ module.exports = (on) => {
         seen.add(e.id);
         if (v) Object.assign(v, ride);
         else all(sc).set(e.id, { id: e.id, ...ride, keys: Array.isArray(e.on) ? e.on.map(String) : [], gone: new Map(), driver: "", at: null, text: "",
-          by: String(e.hl?.k || ""), gap: Number(e.hl?.g) || GAP, trail: [] });
+          by: String(e.hl?.k || ""), gap: Number(e.hl?.g) || GAP, trail: [], seats: { ...e.seats } });
         const now = all(sc).get(e.id);
         if (now.by && now.m !== "haul") unhook(sc, e.id);
         if (!now.r) for (const k of [...now.keys]) getOff(sc, k);
@@ -81,6 +82,7 @@ module.exports = (on) => {
       delete e.ride;
       delete e.on;
       delete e.hl;
+      delete e.seats;
     }
     for (const id of [...all(sc).keys()]) if (!seen.has(id)) all(sc).delete(id);
   }
@@ -116,6 +118,20 @@ module.exports = (on) => {
     }
     on.save(v.id, v.keys);
     return v;
+  }
+
+  // How somebody sits on what they ride, from the usual seat: [right, up, back, turn], squares. Kept on the
+  // vehicle's token by who they are (on.who), so they sit like that again next time.
+  function setSeat(sc, key, at) {
+    const v = vehicleOf(sc, key), who = on.who(sc, key);
+    if (!v || !who) throw new Error("You are on nothing.");
+    if (!Array.isArray(at) || at.length !== 4 || !at.every((n) => Number.isFinite(n))) throw new Error("That is no seat.");
+    v.seats[who] = at.map((n) => Math.round(n * 1000) / 1000);
+    on.seats(v.id, v.seats);
+  }
+  function ownSeats(sc, v) {
+    const p = Object.fromEntries(v.keys.map((k) => [k, v.seats[on.who(sc, k)]]).filter(([, at]) => Array.isArray(at) && at.some((n) => n)));
+    return Object.keys(p).length ? { p } : {};
   }
 
   // ---------- Pulling ----------
@@ -250,7 +266,7 @@ module.exports = (on) => {
     const v = all(sc).get(e.id);
     if (!v) return {};
     const at = (v.driver || v.by) && v.at ? { x: v.at.x, z: v.at.z, y: v.at.y, rot: v.at.rot } : {};
-    return { ...at, rv: { m: v.m, r: v.r, n: v.n, s: v.s, h: v.h, f: v.f, k: v.keys, d: v.driver, ...(v.by ? { by: v.by, g: v.gap } : {}) } };
+    return { ...at, rv: { m: v.m, r: v.r, n: v.n, s: v.s, h: v.h, f: v.f, c: v.c, k: v.keys, d: v.driver, ...ownSeats(sc, v), ...(v.by ? { by: v.by, g: v.gap } : {}) } };
   }
 
   // It is in another scene now, with whoever is on it (Foundry's token knows).
@@ -265,7 +281,7 @@ module.exports = (on) => {
     }
   }
 
-  return { hauls, train, isHauled, slowed, checkHook, hook, unhook, rekey, learn, forget, tick, check, getOn, getOff, seatOf, sitBack, vehicleOf, carried, drives, driverOf, entry, get: (sc, id) => all(sc).get(id), list: all };
+  return { setSeat, hauls, train, isHauled, slowed, checkHook, hook, unhook, rekey, learn, forget, tick, check, getOn, getOff, seatOf, sitBack, vehicleOf, carried, drives, driverOf, entry, get: (sc, id) => all(sc).get(id), list: all };
 };
 module.exports.clean = clean;
 module.exports.SPEED = SPEED;

@@ -475,6 +475,7 @@ func _ready() -> void:
 		if is_dm:
 			dm._gm_status(text))
 	look_editor.changed.connect(func(l: Dictionary): preview_pending = l)
+	look_editor.seat_changed.connect(func(at: Array): riding.trial = at)
 	look_editor.saved.connect(func(l: Dictionary):
 		if not npc_edit.is_empty():
 			_save_npc_look(l)
@@ -483,6 +484,7 @@ func _ready() -> void:
 			_save_entry_look(l)
 			return
 		look_saving = true
+		riding.keep_seat()
 		Avatar.ObjectFigure.remember(look_editor.without_kind(l))
 		if possessing:
 			look_saving = false
@@ -667,9 +669,9 @@ func _update_camera() -> void:
 	if my_shadow != null and my_shadow.model != null:
 		# The shadow stands on the ground; the body we see hangs from the camera.
 		my_shadow.position = stands
-		my_shadow.rotation.y = token.rotation.y
+		my_shadow.rotation.y = token.rotation.y + riding.my_turn
 		eye = stands + Vector3(0, my_shadow.eye_height() + cam_up + cam_lag, 0)
-		my_body.rotation.y = token.rotation.y
+		my_body.rotation.y = token.rotation.y + riding.my_turn
 		# Its feet on the bumps the camera glides over (its neck never up into the picture).
 		my_body.hang(eye + Vector3(0, clampf(my_shadow.ground.position.y * my_shadow.scale.y - cam_up, -0.3, 0.04), 0))
 	camera.position = eye
@@ -4672,6 +4674,8 @@ func _open_look_editor() -> void:
 	look_editor.open(l, str(arts.get(who, "")), false, _of_kind(enemies[who]) if possessing and possess_enemy and enemies.has(who) else {})
 	if possessing and possess_enemy:
 		_send({"type": "enemy-looks-get", "ids": [who]})  # brings its avatar
+	if not riding.mine().is_empty():
+		look_editor.show_seat(riding.own_seat(riding.mine()["en"], riding.my_key()))
 	hud.visible = false  # the editor takes the left side; the HUD comes back after
 	if preview != null:
 		preview.queue_free()  # never two previews: an old one would stay in the world
@@ -4686,6 +4690,7 @@ func _open_look_editor() -> void:
 
 func _close_look_editor() -> void:
 	look_editor.close()
+	riding.trial = null
 	look_saving = false
 	if look_then.is_valid():
 		look_then = Callable()

@@ -13,8 +13,10 @@ const NEAR := 6.0          # squares: as far as the rules bot lets us hook someb
 
 var main
 var on := {}               # character key -> [vehicle id, seat]
-var was := {}              # key -> where the replay has them, while they show on a seat
+var was := {}              # key -> [where the replay has them, which way], while they show on a seat
 var my_seat := Vector3.ZERO  # from our place on the ground to our seat
+var my_turn := 0.0         # how far our body is turned on it
+var trial = null           # our own seat while we try it out (character editor): [right, up, back, turn], squares
 var sent_ms := 0
 
 
@@ -104,7 +106,7 @@ func _spot(key: String):
 	if key == my_key():
 		return [main.token.position, main.token.rotation.y]
 	var node = _node(key)
-	return null if node == null else [was.get(key, node.position), node.rotation.y]
+	return null if node == null else was.get(key, [node.position, node.rotation.y])
 
 
 func name_of(key: String) -> String:
@@ -240,7 +242,8 @@ func restore() -> void:
 	for key in was:
 		var node = _node(key)
 		if node != null:
-			node.position = was[key]
+			node.position = was[key][0]
+			node.rotation.y = was[key][1]
 	was.clear()
 
 
@@ -266,6 +269,7 @@ func _process(delta: float) -> void:
 		elif _node(key) != null:
 			_node(key).keep_action("")
 	my_seat = Vector3.ZERO
+	my_turn = 0.0
 	if not main.joined:
 		return
 	var turned := {}
@@ -289,26 +293,82 @@ func _process(delta: float) -> void:
 				if driver != me:
 					main.token.position = node.position
 					main.token.rotation.y = wrapf(main.token.rotation.y + angle_difference(turned[id], node.rotation.y), -PI, PI)
+				my_turn = float(own_seat(en, key)[3])
 				for b in [main.my_body, main.my_shadow]:
 					b.keep_action("sit")
-				main._update_camera()
+				if not main.look_editor.is_open():
+					main._update_camera()
+				elif main.preview != null:  # (look_camera.gd has the camera)
+					main.preview.position = node.position + up
+					main.preview.rotation.y = (main.token if driver == me else node).rotation.y + my_turn
+					main.preview.keep_action("sit")
 				if not main.possessing:
 					continue
 			var body = _node(key)
 			if body == null:
 				continue
-			was[key] = body.position
+			was[key] = [body.position, body.rotation.y]
 			body.position = node.position + up
-			if key != driver:
-				body.rotation.y = node.rotation.y
+			body.rotation.y = (body if key == driver else node).rotation.y + float(own_seat(en, key)[3])
 			body.keep_action("sit")
 			body.set_motion(0.0, false, delta)
 
 
 func _i_got_off() -> void:
-	for b in [main.my_body, main.my_shadow]:
+	trial = null
+	main.look_editor.show_seat([])
+	for b in [main.my_body, main.my_shadow] + ([main.preview] if main.preview != null else []):
 		b.keep_action("")
 	main.last_sent = Vector2.INF
+
+
+# How somebody sits on this one, from the usual seat: [right, up, back, turn].
+func own_seat(en: Dictionary, key: String) -> Array:
+	if trial != null and key == my_key():
+		return trial
+	var at = info(en).get("p", {}).get(key)
+	return at if at is Array and at.size() == 4 else [0.0, 0.0, 0.0, 0.0]
+
+
+# Our own seat as tried out is what everybody sees from now on (kept for this vehicle).
+func keep_seat() -> void:
+	var m := mine()
+	if trial == null or m.is_empty():
+		return
+	var v: Dictionary = m["v"]
+	v["p"] = v.get("p", {}).merged({my_key(): trial}, true)
+	main._send({"type": "seat-set", "at": trial})
+	trial = null
+
+
+# What this one weighs down, in words: "23 of 15 lb", or "" when nothing is known about it.
+func load_text(id: String) -> String:
+	var l := _load(id)
+	if l.is_empty():
+		return ""
+	return _short(l[0]) + (" of " + _short(l[1]) if float(l[1]) > 0.0 else "") + (" " + str(l[2]) if str(l[2]) != "" else "")
+
+
+func too_much(id: String) -> bool:
+	var l := _load(id)
+	return not l.is_empty() and float(l[1]) > 0.0 and float(l[0]) > float(l[1])
+
+
+func _load(id: String) -> Array:
+	var l = main.enemies[id].get("entry", {}).get("ld") if main.enemies.has(id) else null
+	return l if l is Array and l.size() == 3 and (float(l[0]) > 0.0 or float(l[1]) > 0.0) else []
+
+
+static func _short(n) -> String:
+	return String.num(float(n), 1).trim_suffix(".0")
+
+
+# The same as a line in a window; orange when it is too much. It never keeps anybody from anything.
+func show_load(l: Label, id: String) -> void:
+	var text := load_text(id)
+	l.visible = text != ""
+	l.text = "Carries %s%s" % [text, ": too much" if too_much(id) else ""]
+	l.modulate = Color(1.0, 0.62, 0.3) if too_much(id) else Color.WHITE
 
 
 # Seat i of a vehicle, from its middle on the ground: in rows from the front, two beside each other on a wide one.
@@ -328,7 +388,9 @@ func seat(en: Dictionary, i: int) -> Vector3:
 	var h := float(v.get("h", 0.0))
 	if h <= 0.0:
 		h = size.y * (0.5 if node.is_object() else 0.62)
-	return Vector3(x, node.ground.position.y * node.scale.y + maxf(h - HIP, 0.0), z).rotated(Vector3.UP, node.rotation.y)
+	var keys: Array = v.get("k", [])
+	var own := own_seat(en, str(keys[i]) if i < keys.size() else "")
+	return Vector3(x + float(own[0]), node.ground.position.y * node.scale.y + maxf(h - HIP, 0.0) + float(own[1]), z + float(own[2])).rotated(Vector3.UP, node.rotation.y)
 
 
 # The nearest vehicle beside us that we look at and can use this way: "ride" (a free seat), "pull"
@@ -385,7 +447,7 @@ func hint() -> String:
 		return ""
 	var en: Dictionary = main.enemies[does[1]]
 	var called := "it" if bool(en.get("unknown", false)) else str(en["name"]).left(40)
-	return {"off": "get off", "drop": "let go of " + called, "pull": "pull " + called, "ride": ("ride " if info(en)["k"].is_empty() else "get on ") + called}[does[0]]
+	return {"off": "get off", "drop": "let go of " + called, "pull": "pull " + called, "ride": ("ride " if info(en).get("k", []).is_empty() else "get on ") + called}[does[0]] + (" (carries too much: %s)" % load_text(does[1]) if too_much(does[1]) else "")
 
 
 func use() -> bool:

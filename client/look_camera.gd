@@ -96,7 +96,7 @@ func reset(at_once := false) -> void:
 	# From the front. With a wall right in front of it our own character turns to where
 	# there is room (only the one shown in the editor: nobody else sees it turn), a
 	# creature stays as it stands and is seen a little from the side.
-	var mine: bool = who == main.preview
+	var mine: bool = who == main.preview and main.riding.mine().is_empty()  # (on a seat we stay as we sit)
 	if mine:
 		who.rotation.y = main.token.rotation.y
 	yaw = who.global_rotation.y + PI

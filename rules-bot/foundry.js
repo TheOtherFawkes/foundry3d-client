@@ -323,6 +323,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       ride: f.ride || null, // its seats, and who is on them (riders.js)
       on: f.riders || null,
       hl: f.hauler || null,
+      seats: f.seats || null,
       hp,
       maxHp,
       // Actors without HP in this system (or with none set) never count as dead.
@@ -2380,12 +2381,34 @@ async function setTick({ sceneId, ids, key, on }) {
 // What kind of vehicle a creature is (riders.js clean; null = none), who is on it, and who pulls it.
 async function setRide({ sceneId, list }) {
   const scene = game.scenes.get(sceneId);
-  for (const { id, ride, riders, hauler } of list) {
+  for (const { id, ride, riders, hauler, seats } of list) {
     const t = scene.tokens.get(id);
     if (!t) continue;
     if (ride !== undefined) await t.update({ "flags.foundry3d.ride": ride });
     if (riders !== undefined) await t.update({ "flags.foundry3d.riders": riders });
     if (hauler !== undefined) await t.update({ "flags.foundry3d.hauler": hauler });
+    if (seats !== undefined) await t.update({ "flags.foundry3d.seats": seats });
+  }
+}
+
+// What vehicles and creatures carry, with everybody on them and what those have with them:
+// list = [{ id (token), riders: [{ actorId } or { tokenId }] }] -> { id: [weight, most (0 = nobody knows), unit] }.
+// The module's rule "load"; without one, the weights of the items as most systems keep them.
+async function loads({ sceneId, list }) {
+  const scene = game.scenes.get(sceneId), out = {};
+  const num = (v) => Number(v?.value ?? v) || 0;
+  const items = (actor) => actor.items.contents.reduce((n, i) => n + num(i.system?.weight) * Number(i.system?.quantity ?? 1), 0);
+  for (const { id, riders } of list) {
+    const actor = scene.tokens.get(id)?.actor;
+    if (!actor) continue;
+    const on = riders.map((r) => (r.tokenId ? scene.tokens.get(r.tokenId)?.actor : game.actors.get(r.actorId))).filter(Boolean);
+    let r = null;
+    try {
+      r = globalThis.foundry3dRules?.load ? globalThis.foundry3dRules.load({ actor, riders: on }) : { weight: [actor, ...on].reduce((n, a) => n + items(a), 0) };
+    } catch (e) {
+      console.warn("load failed", e);
+    }
+    if (r) out[id] = [Math.round((Number(r.weight) || 0) * 10) / 10, Number(r.most) || 0, String(r.unit || "")];
   }
 }
 
