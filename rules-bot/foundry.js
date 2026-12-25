@@ -1438,7 +1438,7 @@ async function combatStart({ sceneId, tokenIds, initiative, ask }) {
   );
   const rules = globalThis.foundry3dRules || {};
   if (initiative === "party" && rules.partyInitiative) {
-    await combat.rollAll(); // the order within each side
+    await globalThis.foundry3dOrder.quiet(combat, combat.combatants.map((c) => c.id)); // the order within each side
     await combat.startCombat();
     return { combatId: combat.id, roll: "party" };
   }
@@ -1546,9 +1546,10 @@ async function combatAdd({ combatId, sceneId, tokenId, ask }) {
     { tokenId, sceneId, actorId: t.actorId, hidden: false },
   ]));
   const mode = combat.getFlag("foundry3d", "initiative");
-  if (ask && !(mode === "party" && globalThis.foundry3dRules?.partyInitiative)) return true;
+  const sides = mode === "party" && !!globalThis.foundry3dRules?.partyInitiative;
+  if (ask && !sides) return true;
   const own = mode === "individual" ? globalThis.foundry3dRules?.individualInitiative?.() : null;
-  if (cb) await keep(combat, () => combat.rollInitiative([cb.id], own ? { formula: own } : {}));
+  if (cb) await keep(combat, () => (sides ? globalThis.foundry3dOrder.quiet(combat, [cb.id]) : combat.rollInitiative([cb.id], own ? { formula: own } : {})));
   return false;
 }
 

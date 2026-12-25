@@ -26,10 +26,10 @@ globalThis.Combat = class extends Doc { // as Foundry's: turns are sorted anew a
   _sortCombatants(a, b) { return (b.initiative ?? -1e9) - (a.initiative ?? -1e9); }
   setupTurns() { return (this.turns = [...this.combatants].sort((a, b) => this._sortCombatants(a, b))); }
   get combatant() { return this.turn === null ? null : this.turns[this.turn]; }
-  async createEmbeddedDocuments(_t, l) { const made = l.map((d) => { const token = game.scenes.get("sync").tokens.get(d.tokenId); const c = { id: newId("fighter"), name: token.name, token, initiative: null, flags: {}, ...clone(d) }; this.combatants.push(c); return c; }); this.setupTurns(); return made; }
+  async createEmbeddedDocuments(_t, l) { const made = l.map((d) => { const token = game.scenes.get("sync").tokens.get(d.tokenId); const c = { id: newId("fighter"), name: token.name, token, initiative: null, flags: {}, get getInitiativeRoll() { const c = this; return () => ({ total: 0, async evaluate() { this.total = ({ Gret: 6, Vark: 4 }[c.name] ?? 2); } }); }, ...clone(d) }; this.combatants.push(c); return c; }); this.setupTurns(); return made; }
   async updateEmbeddedDocuments(_t, l) { for (const { _id, ...c } of l) Object.assign(this.combatants.get(_id), c); this.setupTurns(); }
   async deleteEmbeddedDocuments(_t, l) { for (const id of l) this.combatants.drop(this.combatants.get(id)); this.setupTurns(); }
-  async rollInitiative(l) { const now = this.combatant?.id; for (const id of l) { const c = this.combatants.get(id); c.initiative = { Gret: 6, Vark: 4 }[c.name] ?? 2; } this.setupTurns(); if (now) this.turn = this.turns.findIndex((c) => c.id === now); }
+  async rollInitiative(l) { Combat.told = (Combat.told || 0) + l.length; const now = this.combatant?.id; for (const id of l) { const c = this.combatants.get(id); c.initiative = { Gret: 6, Vark: 4 }[c.name] ?? 2; } this.setupTurns(); if (now) this.turn = this.turns.findIndex((c) => c.id === now); }
   async rollAll() { await this.rollInitiative(this.combatants.map((c) => c.id)); }
   async startCombat() { this.started = true; this.round = 1; this.turn = 0; }
   async nextTurn() { if (++this.turn >= this.combatants.length) { this.turn = 0; this.round++; } }
@@ -441,10 +441,12 @@ const part = process.argv[2] || "";
     return { text: "" };
   };
   await bot.run('initiative = "party"');
+  const told = Combat.told; // Foundry's own rolls, each with a line in the chat
   await gm.ask({ do: `m.dm._set_selection(["${tok.id}", "${wtok.id}"])` });
   await gm.ask({ key: "T" });
   await press(mike, /Roll initiative/, "one roll for everybody");
   await is("Gret  Vark  Goblin  Wolf", "the players' side starts");
+  check(Combat.told === told, "only that one roll is told, none for the order within the sides");
   await pick("e:" + wtok.id);
   await gm.press("Up"); await is("Gret  Vark  Wolf  Goblin", "the order within a side");
   await gm.press("Up"); await is("Gret  Wolf  Vark  Goblin", "... and between the players");

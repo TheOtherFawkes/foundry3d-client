@@ -655,6 +655,11 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Messages: GM `loot-move {scene, items:[{id,x,y,z}]}`, `loot-remove {scene, ids}`, `loot-back {scene, ids}`; bot `loot-laid {scene, id}` to the GM who laid it; `loot-take` carries `y`.
 - Check: `xvfb-run -a -s "-screen 0 1920x1200x24" node tools/check_laid.js`.
 
+### No extra initiative rolls (owner report, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** "there is immediately a chat input of the group rolling for initiative, but it doesn't count towards the real" one. With "party d6" only that d6 is a roll people see. The order within a side still comes from the system's own formula, worked out without a chat line (`acts.js quiet`), at the start and for whoever joins later. With individual initiative every roll counts and is shown.
+- Check: `node tools/check_turns.js`.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):
