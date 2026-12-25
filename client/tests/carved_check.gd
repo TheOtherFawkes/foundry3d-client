@@ -23,6 +23,7 @@ func _ready() -> void:
 	await _edits()
 	await _with_mouse()
 	await _beside()
+	await _pits()
 	await _generated()
 	print("CARVED CHECK: ", "all good" if bad == 0 else "%d wrong" % bad)
 	get_tree().quit(1 if bad else 0)
@@ -262,7 +263,7 @@ func _beside() -> void:
 	ok("a player gets out through 2 m", at.z > 3.8, "%s, ball %s" % [at, r.open])
 	at = _walk(Vector3(-2, 0, 4), Vector2(-2, 0))
 	ok("... and in", at.z < 0.2, str(at))
-	ok("the tool says so", dm.status.text.contains("One can walk through") if dm.get("status") != null else true, "")
+	ok("the tool says so", dm.status_label.text.contains("One can walk through"), dm.status_label.text)
 	ok("sight through it", not v.blocks_line(Vector3(-2, 0.2, 0), Vector3(-2, 0, 4)), "")
 	ok("the floor in it is there", not r.ray(Vector3(-2, 1.0, hit["position"].z - 0.3), Vector3.DOWN).is_empty(), "")
 	await pf.ready(get_tree())
@@ -305,6 +306,78 @@ func _beside() -> void:
 	await pf.ready(get_tree())
 	ok("a creature in a ring of tunnels", pf.find(Vector3(-4, 0, 0), Vector3(4, 0, 2))["reached"], "")
 	ok("... doesn't get out of it", not pf.find(Vector3(0, 0, 0), Vector3(20, 0, 0))["reached"], "")
+
+
+# Many walks at random round pits in an upper cave's floor, with frames of every length.
+func _pits() -> void:
+	await v.load_data({"format": 1, "spawn": [0, 0, 0], "rooms": [_box(5.2, -20, 12, -14, 4.0)]})
+	var r = v.rock
+	for x in range(-8, 9):
+		for z in range(-8, 9, 2):
+			r.dig(Vector3(x, 4.0, z), 2.0, 2.5, 0.33)
+	for q in [Vector3(-5, 2.0, -5), Vector3(5, 3.0, -4), Vector3(0, 1.0, 4), Vector3(-5, 3.4, 5)]:
+		for i in 3:
+			r.dig(q + Vector3(i * 0.4, 0, 0), [1.0, 1.5, 2.0][i], 3.0, [0.0, 0.33, 0.6][i])
+	for x in range(-2, 4):
+		r.dig(Vector3(x, 4.0, -17), 2.0, 2.0, 0.0)
+	v.rock_changed(Rect2(-100, -100, 200, 200))
+	await _done()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var bad := []
+	var low := INF
+	var steps := 0
+	var worst := 0.0
+	for walk in 400:
+		var p := Vector3(rng.randf_range(-7, 7), 4.2, rng.randf_range(-7, 7))
+		p.y = v.ground_at(Vector2(p.x, p.z), p.y)
+		var turn := rng.randf() * TAU
+		for i in 120:
+			var dt: float = [0.016, 0.05, 0.12, 0.3][rng.randi() % 4]
+			turn += rng.randf_range(-0.5, 0.5)
+			var was := p
+			p = v.slide_move(p, Vector3(cos(turn), 0, sin(turn)) * 4.0 * dt, 0.25)
+			var g: float = v.ground_at(Vector2(p.x, p.z), p.y)
+			p.y = g if g >= p.y else maxf(g, p.y - 7.0 * dt)
+			steps += 1
+			low = minf(low, p.y)
+			worst = maxf(worst, p.y - was.y)
+			if v.on_floor == null or not v.on_floor.has("rock") or r.at(p + Vector3(0, 0.5, 0)) <= 0.0:
+				bad.append([was, p, g, dt])
+				break
+	print("%d steps, lowest %.2f, highest step up %.2f" % [steps, low, worst])
+	ok("nobody sinks into the rock at a pit", bad.is_empty() and low > 0.05 and low < 3.0, "%d of 400: %s" % [bad.size(), bad.slice(0, 5)])
+	var top: float = r.near(Vector2(7, 7), 4.2)
+	ok("out of the rock again", absf(v.ground_at(Vector2(7, 7), top - 1.2) - top) < 0.1, "%s, floor %s" % [v.ground_at(Vector2(7, 7), top - 1.2), top])
+	ok("nobody joins deep in it", not v.can_stand(Vector3(7, top - 2.2, 7), 0.25) and v.can_stand(Vector3(7, top, 7), 0.25), "")
+	# An opening that a gap parts from the room outside, and one that reaches it.
+	dm._set_tool("carve")
+	dm.carver.width.value = 3.0
+	var pf := Pathfind.new(v)
+	dm.builder.level_spin.value = 4.0
+	dm.builder._set_level()
+	ok("a doorway", v.add_door(Vector2(5.2, -17)), "")
+	await _wait(3)
+	for near in [false, true]:
+		if near:
+			r.dig(Vector3(3.6, 4.0, -17), 2.0, 2.0, 0.0)
+			v.rock_changed(Rect2(-100, -100, 200, 200))
+			await _done()
+			r.open.clear()
+		var hit: Dictionary = r.ray(Vector3(2, 5.0, -17), Vector3(1, 0, 0))
+		dm.carver._open_at(hit["position"], false)
+		await _done()
+		await pf.ready(get_tree())
+		print("wall at %.2f: %s" % [hit["position"].x, dm.status_label.text])
+		var way: Dictionary = pf.find(Vector3(0, 4.2, -17), Vector3(9, 4, -17))
+		var text: String = dm.status_label.text
+		ok("reaching the room" if near else "a gap before the room is told", text.contains("One can walk through") if near else text.contains("gap"), text)
+		ok("... and for creatures", way["reached"] == near, str(way["points"].slice(-1)))
+		if near:
+			var at := _walk(Vector3(0, 4.2, -17), Vector2(9, -17))
+			ok("... and on foot", at.x > 8.8 and absf(at.y - 4.0) < 0.1, str(at))
+	dm.builder.level_spin.value = 0.0
+	dm.builder._set_level()
 
 
 func _generated() -> void:

@@ -2217,7 +2217,8 @@ func has_floor(p: Vector2, y := 0.0) -> bool:
 # no wall through it. Used to check where a rejoining player lands.
 func can_stand(p: Vector3, radius: float) -> bool:
 	var q := Vector2(p.x, p.z)
-	return has_floor(q, p.y) and wall_clearance(q, p.y) >= radius * 0.9 and rock.gap(p, radius * 0.9) >= 0.0
+	return has_floor(q, p.y) and wall_clearance(q, p.y) >= radius * 0.9 and rock.gap(p, radius * 0.9) >= 0.0 \
+			and (rock.is_empty() or absf(ground_at(q, p.y) - p.y) < 0.6)  # (not somewhere inside the rock)
 
 
 # True where a body fits on the floor of level y, and on the same side of a cave's walls as `like` (if given).
@@ -2228,6 +2229,17 @@ func is_free(p: Vector2, y: float, like = null) -> bool:
 		return true
 	var q := Vector3(p.x, ground_at(p, y), p.y)
 	return rock.gap(q, 0.3) >= 0.0 and (like == null or rock.inside(p, q.y) == rock.inside(Vector2(like.x, like.z), like.y))
+
+
+# A floor all the way straight from a to b, for feet at height y at a: no gap one falls into, no step too high.
+func floor_between(a: Vector2, b: Vector2, y: float) -> bool:
+	var n := maxi(ceili(a.distance_to(b) / 0.07), 1)
+	for i in n + 1:
+		var g := ground_at(a.lerp(b, float(i) / n), y)
+		if absf(g - y) > STEP_UP + 0.01:
+			return false
+		y = g
+	return true
 
 
 # Distance from p to the nearest room wall (INF if there are none).

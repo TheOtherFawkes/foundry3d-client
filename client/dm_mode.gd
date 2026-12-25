@@ -6211,6 +6211,9 @@ func free_cells(in_view := false) -> Array:
 			for dx in range(-6, 7):
 				free.append(c + Vector2i(dx, dz))
 	else:
+		var had := {}  # (rooms and caves can overlap)
+		for q in free:
+			had[q] = true
 		# Squares inside rooms of this level (their centre on the floor, clear of the walls).
 		for sh in view.shapes_at(lv):
 			var r := Rect2(sh["outer"][0], Vector2.ZERO)
@@ -6218,7 +6221,7 @@ func free_cells(in_view := false) -> Array:
 				r = r.expand(q)
 			for z in range(ceili(r.position.y), floori(r.end.y) + 1):
 				for x in range(ceili(r.position.x), floori(r.end.x) + 1):
-					if view.is_free(Vector2(x, z), lv) and not free.has(Vector2i(x, z)):
+					if view.is_free(Vector2(x, z), lv) and (had.is_empty() or not had.has(Vector2i(x, z))):
 						free.append(Vector2i(x, z))
 	free = free.filter(func(c): return not taken.has(c))
 	if in_view:

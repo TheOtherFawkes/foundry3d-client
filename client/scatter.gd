@@ -223,7 +223,7 @@ func _strew(at: Vector2, r: float, per: float) -> void:
 	# What stands around here: [middle, half its width, foot, top, whether it is of the mix]
 	var ours := _kinds()
 	var near := []
-	var here := 0
+	var here := 0  # (_one() rounds places to 0.05, so some lie a hair outside the circle: they count too)
 	for o in view.props.values():
 		var half := _half(o["kind"], view.solid_of(o)) * float(o["size"])
 		var mid := Vector2(o["x"], o["z"])
@@ -232,7 +232,7 @@ func _strew(at: Vector2, r: float, per: float) -> void:
 			continue
 		var tall: float = dm._kind_bounds(o["kind"]).size.y * float(o["size"]) * float(o.get("v", 1.0))
 		var foot := float(o["y"]) + float(o.get("h", 0.0))
-		if far <= r and ours.has(o["kind"]) and absf(float(o["y"]) - _floor_y(mid)) < 1.0:
+		if far <= r + 0.04 and ours.has(o["kind"]) and absf(float(o["y"]) - _floor_y(mid)) < 1.0:
 			here += 1
 		if tall >= FLAT:
 			near.append([mid, half, foot, foot + tall])
