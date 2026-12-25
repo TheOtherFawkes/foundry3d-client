@@ -1,6 +1,6 @@
 // Vehicles and mounts: a creature with seats (token flag foundry3d.ride = { n seats, s squares a second,
 // h height of the seats }) carries riders (flag foundry3d.riders = their keys "p:<user or actor id>" /
-// "e:<token id>", in the order they got on). The first one drives, if somebody plays them: the vehicle is
+// "e:<token id>", in the order they got on). The first one that somebody plays drives: the vehicle is
 // then wherever they walk, and everybody else on it goes along. Without a driver it is a creature like any
 // other (behave.js, the GM's orders), with its riders. Clients put the bodies on their seats (riding.gd).
 const SPEED = 6; // squares a second with a driver, unless the GM says otherwise
@@ -69,6 +69,16 @@ module.exports = (on) => {
     return v;
   }
 
+  // Where they sit, and the same seat again (Reset turn).
+  const seatOf = (sc, key) => { const v = vehicleOf(sc, key); return v && { id: v.id, i: v.keys.indexOf(key) }; };
+  function sitBack(sc, key, { id, i }) {
+    const v = all(sc).get(id);
+    if (!v || v.keys.length >= v.n) return;
+    v.keys.splice(i, 0, key);
+    v.driver = "";
+    on.save(id, v.keys);
+  }
+
   // Five times a second: who drives, where the vehicle is, and its riders with it.
   function tick(sc) {
     for (const v of all(sc).values()) {
@@ -79,8 +89,9 @@ module.exports = (on) => {
         else if (!v.gone.has(k)) v.gone.set(k, now);
         else if (now - v.gone.get(k) > GONE) getOff(sc, k);
       }
-      const first = v.keys[0] || "";
-      v.driver = first && !v.gone.has(first) && !on.playedBy(sc, "e:" + v.id) && on.playedBy(sc, first) ? first : "";
+      // Whoever drives goes on, else the first one that somebody plays.
+      const may = (k) => k && v.keys.includes(k) && !v.gone.has(k) && on.playedBy(sc, k);
+      v.driver = on.playedBy(sc, "e:" + v.id) ? "" : may(v.driver) ? v.driver : v.keys.find(may) || "";
       const at = v.driver ? on.place(sc, v.driver) : on.place(sc, "e:" + v.id);
       if (!at) continue;
       const last = v.at;
@@ -115,7 +126,10 @@ module.exports = (on) => {
     return { ...at, rv: { n: v.n, s: v.s, h: v.h, k: v.keys, d: v.driver } };
   }
 
-  return { learn, tick, check, getOn, getOff, vehicleOf, carried, drives, driverOf, entry, get: (sc, id) => all(sc).get(id), list: all };
+  // It is in another scene now, with whoever is on it (Foundry's token knows).
+  const forget = (sc, id) => all(sc).delete(id);
+
+  return { learn, forget, tick, check, getOn, getOff, seatOf, sitBack, vehicleOf, carried, drives, driverOf, entry, get: (sc, id) => all(sc).get(id), list: all };
 };
 module.exports.clean = clean;
 module.exports.SPEED = SPEED;

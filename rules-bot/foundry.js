@@ -2234,7 +2234,7 @@ async function charDrop({ userId = "", keep = "" }) {
 // Every player and what they own: characters of the world, and creatures in this 3D scene.
 // Foundry's own ownership decides, so what is shared there counts here. (A creature
 // needs the player's own entry: one that is open to everybody is nobody's.)
-async function parties({ sceneId, sceneTag, rules }) {
+async function parties({ sceneId, sceneTags, rules }) {
   const r = { ...(rules?.default || {}), ...(rules?.[game.system.id] || {}) };
   const own = (doc, user) => Number(doc?.ownership?.[user.id] ?? -1);
   const rule = globalThis.foundry3dRules?.fallen;
@@ -2245,14 +2245,14 @@ async function parties({ sceneId, sceneTag, rules }) {
   const named = [r.playerType || "character", ...(r.playerTypes || [])].filter((t) => types.includes(t));
   const playable = named.length ? named : types.slice(0, 1);
   const actors = game.actors.filter((a) => playable.includes(a.type) && !flag(a, "npc") && !flag(a, "enemyType") && !flag(a, "sourceId"));
-  const tokens = (game.scenes.get(sceneId)?.tokens || []).filter((t) => t.flags?.foundry3d?.enemy && !t.flags.foundry3d.body && !t.hidden && t.actor && (t.flags.foundry3d.scene || "") === sceneTag);
+  const tokens = (game.scenes.get(sceneId)?.tokens || []).filter((t) => t.flags?.foundry3d?.enemy && !t.flags.foundry3d.body && !t.hidden && t.actor && sceneTags.includes(t.flags.foundry3d.scene || ""));
   return game.users.filter((u) => u.role < CONST.USER_ROLES.GAMEMASTER).map((u) => ({
     userId: u.id,
     list: [
       ...actors.filter((a) => (own(a, u) >= 0 ? own(a, u) : Number(a.ownership?.default ?? 0)) >= 3)
         .map((a) => ({ actorId: a.id, tokenId: "", enemy: false, name: a.name, type: a.type, dead: dead(a) })),
       ...tokens.filter((t) => own(t.actor, u) >= 3)
-        .map((t) => ({ actorId: t.actorId, tokenId: t.id, enemy: true, name: t.name, type: t.actor.type, dead: dead(t.actor) })),
+        .map((t) => ({ actorId: t.actorId, tokenId: t.id, enemy: true, scene: t.flags.foundry3d.scene || "", name: t.name, type: t.actor.type, dead: dead(t.actor) })),
     ],
   }));
 }
@@ -2345,12 +2345,12 @@ async function setPlaying({ userId, id }) {
 }
 
 // Living creatures in these 3D scenes that belong to a player. (The dead stay where they are.)
-async function ownedCreatures({ sceneId, scenes, also = [] }) {
+async function ownedCreatures({ sceneId, scenes, also = [], users = null }) {
   const dead = foundry3dCore.noHp;
   const scene = game.scenes.get(sceneId);
   const size = scene.grid.size;
   const d = scene.dimensions;
-  const players = game.users.filter((u) => u.role < CONST.USER_ROLES.GAMEMASTER);
+  const players = game.users.filter((u) => u.role < CONST.USER_ROLES.GAMEMASTER && (!users || users.includes(u.id)));
   return scene.tokens
     .filter((t) => t.flags?.foundry3d?.enemy && !t.flags.foundry3d.body && !t.hidden && !dead(t.actor) && scenes.includes(t.flags.foundry3d.scene || "") && (also.includes(t.id) || players.some((u) => t.actor?.ownership?.[u.id] === 3)))
     .map((t) => ({

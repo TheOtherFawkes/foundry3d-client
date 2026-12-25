@@ -530,6 +530,26 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await until(async () => (await heard()).split(",").some((h) => h === "02 Flute" || h === "10 Harp"), "a script can play a whole playlist", 5);
   await quiet();
 
+  // ---------- Players in two scenes ----------
+  files.set("attic.json", files.get("hall.json"));
+  files.set("worlds/w/foundry3d-scenes/attic.json", files.get("hall.json"));
+  bot.message({ from: "gm", to: "bot", type: "scene-show", name: "attic", who: ["p2"] }, "gm");
+  await until(() => ann.see("m.load_name == 'attic' and m.load_state == ''"), "Ann alone is sent to the attic", 20);
+  await ann.ask({ do: "m.settings.set_value('vol_ambient', 100.0)" });
+  Object.assign(lengths, { "10 Harp.ogg": 90, "02 Flute.ogg": 90 });
+  bot.message({ from: "gm", to: "bot", type: "music-do", what: "play", id: tid("10 Harp", "Tavern") }, "gm");
+  await until(async () => (await heard()).includes("10 Harp"), "what the GM plays while looking at the hall is heard there", 5);
+  await wait(500);
+  check(!(await heard(ann)).includes("10 Harp"), "... and not in the attic: " + (await heard(ann)));
+  await bot.run(`scriptMusic({ what: "play", layer: "ambience", name: "Dripping cave" }, "attic")`);
+  await until(async () => (await heard(ann)).includes("Dripping cave"), "a script in the attic plays there", 5);
+  check((await heard()) === "10 Harp", "... and the harp goes on in the hall: " + (await heard()));
+  bot.message({ from: "gm", to: "bot", type: "scene-show", name: "attic" }, "gm");
+  await until(async () => (await mike.see("m.load_name")) === "attic" && (await heard()) === (await heard(ann)), "together again they hear the same", 20);
+  bot.message({ from: "gm", to: "bot", type: "scene-show", name: "hall" }, "gm");
+  await until(async () => (await mike.see("m.load_name == 'hall' and m.load_state == ''")), "back in the hall", 20);
+  await quiet();
+
   // ---------- Delete; errors ----------
   await open("Battle");
   await gm.press("Delete this playlist...");
