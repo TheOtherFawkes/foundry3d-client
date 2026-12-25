@@ -993,6 +993,8 @@ func _tris_of(m: Mesh) -> Dictionary:
 	for i in m.get_surface_count():
 		if m is ArrayMesh and m.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES:
 			continue
+		if m is ArrayMesh and m.surface_get_name(i) == "m":
+			continue  # (carved.gd: lies over triangles that are there already)
 		var arr := m.surface_get_arrays(i)
 		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 		var nn = arr[Mesh.ARRAY_NORMAL]

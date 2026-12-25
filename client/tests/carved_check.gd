@@ -241,6 +241,17 @@ func _beside() -> void:
 		var got: Dictionary = pf.find(way[0], way[1])
 		ok("a creature's way %s to %s" % way, got["reached"] and got["length"] < way[0].distance_to(way[1]) * 1.5, "%s %.1f" % [got["reached"], got["length"]])
 	ok("levels for PgUp", r.levels() == [0.0, 2.0], str(r.levels()))
+	dm._set_tool("select")
+	dm.builder.level_spin.value = 0.0
+	dm.builder.step_level(1)
+	ok("PgUp goes there", absf(dm.builder.level_spin.value - 2.0) < 0.01, str(dm.builder.level_spin.value))
+	dm.focus = Vector3(3, 2, 30)
+	dm._update_camera()
+	await _wait(3)
+	var pointed = dm._floor_point(get_viewport().get_camera_3d().unproject_position(Vector3(3, r.near(Vector2(3, 30), 2.2), 30)))
+	ok("the mouse finds a cave's floor", pointed != null and pointed.distance_to(Vector3(3, r.near(Vector2(3, 30), 2.2), 30)) < 0.15, str(pointed))
+	dm.builder.step_level(-1)
+	ok("PgDn back", dm.builder.level_spin.value < 0.01, str(dm.builder.level_spin.value))
 	# Out through an opening of 2 m, and into the room next door once it has a doorway.
 	dm._set_tool("carve")
 	dm.carver.width.value = 2.0
@@ -269,8 +280,18 @@ func _beside() -> void:
 	ok("the doorway cut later links the ways", out["reached"], "doors %s" % v.doors.size())
 	at = _along(Vector3(0, 0.2, 0), out["points"])
 	ok("... one can walk it", at.x > 8.7, str(at))
-	# Stickers, and what is placed at random.
+	# Stickers, a stone's looks, the levels and what is placed at random.
+	hit = r.ray(Vector3(-2, 1.0, 0), Vector3(0, 0, -1))
+	v.sticker_fx.add({"t": "wood", "p": hit["position"], "n": hit["normal"], "r": 0.0, "w": 1.0, "h": 1.0, "c": "ffffff", "a": 1.0, "name": "", "off": 0, "o": 1.0, "g": 0, "u": 0, "on": true})
+	await _wait(20)
+	ok("a sticker on a cave's wall stays", v.sticker_fx.has_surface(v.stickers[-1]) and v.sticker_fx.prune() == 0, "")
+	var stone: int = v.add_prop("stalagmite_gen", 1.0, 0.5, 0.0, 1.0)
+	await _wait(5)
+	var before = v.stone_spec(v.props[stone])
 	r.set_looks({"t": "moss", "s": 1.0, "r": 0, "c": "ffffff"}, r.f)
+	ok("its stones are to be dressed anew", v._stone_moved.has(stone), "")
+	await _wait(5)
+	ok("... like the rock", before != v.stone_spec(v.props[stone]) and str(v.stone_spec(v.props[stone]).get("t")) == "moss", str(v.stone_spec(v.props[stone])))
 	dm._set_tool("select")
 	dm.focus = Vector3.ZERO
 	v.edit_level = 0.0
