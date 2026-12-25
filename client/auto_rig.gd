@@ -238,7 +238,7 @@ static func _bone_name(n: String) -> String:
 static func dress_rig(rig_root: Node3D, rigged: Dictionary) -> Skeleton3D:
 	var sk: Skeleton3D = rig_root.find_children("*", "Skeleton3D", true, false)[0]
 	var rests: Dictionary = rigged["rests"]
-	var body := retarget(sk, rests)
+	var body := retarget(sk, _straight_arms(sk, rests))
 	var skin := Skin.new()
 	for bn in rigged["bind_order"]:
 		skin.add_named_bind(bn, rigged["binds"][bn])
@@ -249,6 +249,35 @@ static func dress_rig(rig_root: Node3D, rigged: Dictionary) -> Skeleton3D:
 	body.add_child(mi)
 	mi.skeleton = NodePath("..")
 	return body
+
+
+# The rests with the arms along the rig's own T-pose. The animations turn the arms away from their
+# rest, so a model made in an A-pose would lower them twice, into its body. (The mesh stays in its
+# own pose: that is in the binds.) Works on bones that are drawn elsewhere, too: only directions count.
+static func _straight_arms(rig: Skeleton3D, rests: Dictionary) -> Dictionary:
+	var sk: Skeleton3D = Skeleton3D.new()
+	for i in rig.get_bone_count():
+		sk.add_bone(rig.get_bone_name(i))
+	for i in rig.get_bone_count():
+		sk.set_bone_parent(i, rig.get_bone_parent(i))
+		sk.set_bone_rest(i, rests.get(rig.get_bone_name(i), rig.get_bone_rest(i)))
+	var out := rests.duplicate()
+	for side in ["l", "r"]:
+		for pair in [["upperarm.", "lowerarm."], ["lowerarm.", "hand."]]:
+			var a := sk.find_bone(pair[0] + side)
+			var b := sk.find_bone(pair[1] + side)
+			if a < 0 or b < 0:
+				continue
+			var g := sk.get_bone_global_rest(a)
+			var now := (sk.get_bone_global_rest(b).origin - g.origin).normalized()
+			var want := (rig.get_bone_global_rest(b).origin - rig.get_bone_global_rest(a).origin).normalized()
+			if now.dot(want) < -0.999 or now == Vector3.ZERO:
+				continue
+			g.basis = Basis(Quaternion(now, want)) * g.basis
+			sk.set_bone_rest(a, sk.get_bone_global_rest(sk.get_bone_parent(a)).affine_inverse() * g)
+			out[pair[0] + side] = sk.get_bone_rest(a)
+	sk.free()
+	return out
 
 
 # File extension check for the file dialog and drag-and-drop.
@@ -728,26 +757,42 @@ static func _compact(s: Dictionary) -> void:
 	s["idx"] = idx
 
 
+# Which way it faces. Toes stick out ahead of the ankles; the arms of a T- or A-pose say which way
+# is sideways (else a stance with one foot ahead passes for toes, and the arms end up front and back,
+# with the weapons at the shoulders).
 static func _guess_turn(surfaces: Array, height: float) -> int:
-	# Mean x/z of the feet (bottom 4 %) against the shins (12-30 %).
-	var feet := Vector3.ZERO
-	var nf := 0
-	var shin := Vector3.ZERO
-	var ns := 0
-	for s in surfaces:
-		for p in s["pos"]:
-			if p.y < height * 0.04:
-				feet += p
-				nf += 1
-			elif p.y > height * 0.12 and p.y < height * 0.3:
-				shin += p
-				ns += 1
-	if nf == 0 or ns == 0:
+	var feet := _band(surfaces, 0.0, height * 0.05)
+	var ankle := _band(surfaces, height * 0.08, height * 0.14)
+	var upper := _band(surfaces, height * 0.35, height * 0.95)
+	if feet["n"] == 0 or ankle["n"] == 0:
 		return 0
-	var d := feet / nf - shin / ns
-	if absf(d.x) > absf(d.z) * 1.5:
-		return 270 if d.x > 0.0 else 90
-	return 180 if d.z < 0.0 else 0
+	var toes: Vector3 = (feet["box"] as AABB).get_center() - (ankle["box"] as AABB).get_center()
+	var size: Vector3 = (upper["box"] as AABB).size
+	var sideways := absf(toes.x) * size.z > absf(toes.z) * size.x * 1.3
+	if size.x > size.z * 1.2 or size.z > size.x * 1.2:
+		sideways = size.z > size.x
+	if absf(toes.x if sideways else toes.z) < height * 0.01:
+		# No toes to go by (a cape or robe down to the ground): the feet against the shins.
+		toes = feet["mean"] - _band(surfaces, height * 0.12, height * 0.3)["mean"]
+	if sideways:
+		return 270 if toes.x > 0.0 else 90
+	return 180 if toes.z < 0.0 else 0
+
+
+# The box and the mean point of the vertices between two heights.
+static func _band(surfaces: Array, lo: float, hi: float) -> Dictionary:
+	var a := Vector3.INF
+	var b := -Vector3.INF
+	var sum := Vector3.ZERO
+	var n := 0
+	for s in surfaces:
+		for p: Vector3 in s["pos"]:
+			if p.y >= lo and p.y < hi:
+				a = a.min(p)
+				b = b.max(p)
+				sum += p
+				n += 1
+	return {"n": n, "box": AABB(a, b - a) if n > 0 else AABB(), "mean": sum / maxi(n, 1)}
 
 
 # Vertex clustering: snap vertices to a grid and merge each cell into one.
@@ -965,7 +1010,14 @@ static func landmarks(surfaces: Array) -> Dictionary:
 		var key := "l" if side == 1 else "r"
 		if arm.is_empty():
 			warnings.append("Couldn't find the %s arm: hold the arms away from the body (T- or A-pose)." % ("left" if side == 1 else "right"))
-			arm = {"tip": Vector2(h * 0.4 * side, h * 0.5), "edge": Vector2(h * 0.12 * side, h * 0.5), "thick": h * 0.04}
+			# Arms against the body: hanging down, the hands at the widest place beside the hips.
+			var out_x := 0
+			for r in range(int(crotch_row * 0.9), int(crotch_row * 1.15)):
+				for c in half_cols:
+					if filled.call(half_cols + c if side == 1 else half_cols - 1 - c, r):
+						out_x = maxi(out_x, c)
+			var x := maxf(out_x * px - h * 0.03, h * 0.08)
+			arm = {"tip": Vector2(x * side, crotch_row * px * 0.95), "edge": Vector2(x * 0.85 * side, lerpf(crotch_row * px, h, 0.6)), "thick": h * 0.06}
 		else:
 			arm["tip"] = Vector2((arm["tip"].x - half_cols + 0.5) * px, (arm["tip"].y + 0.5) * px)
 			arm["edge"] = Vector2((arm["edge"].x - half_cols + 0.5) * px, (arm["edge"].y + 0.5) * px)
@@ -1098,6 +1150,7 @@ static func _trace_arm(grid: PackedByteArray, cols: int, mid: int, crotch_row: i
 	var cols_seen := []
 	c = tip_col
 	var edge := Vector2(-1, -1)
+	var streak := []              # past something as thick as a body: is it an arm again?
 	while true:
 		c -= side
 		if c == mid or c < 0 or c >= cols:
@@ -1114,13 +1167,33 @@ static func _trace_arm(grid: PackedByteArray, cols: int, mid: int, crotch_row: i
 			var sorted := thick.duplicate()
 			sorted.sort()
 			var med: float = sorted[sorted.size() / 2]
-			if t > med * 2.4 + 2 and t > ROWS * 0.17:   # the body, not a sleeve or a glove
-				edge = Vector2(c + side, centres[centres.size() - 1])
-				break
+			if t > med * 2.4 + 2 and t > ROWS * 0.17:
+				# The body, or a broad sleeve hanging down: behind a sleeve there is a good piece of
+				# thin arm before the body comes.
+				if edge.x < 0 or streak.size() >= ROWS * 0.05:
+					for k in streak:
+						thick.append(k[0])
+						centres.append(k[1])
+						cols_seen.append(k[2])
+					edge = Vector2(c + side, centres[centres.size() - 1])
+				streak = []
+				continue
+		if edge.x >= 0:
+			streak.append([t, (best.x + best.y) * 0.5, c])
+			continue
 		thick.append(t)
 		centres.append((best.x + best.y) * 0.5)
 		cols_seen.append(c)
 		run = best
+	if edge.x < 0 and c != mid and thick.size() >= 4:
+		# Steep arms end in a sliver over the shoulder instead of running into the body.
+		var med1 := thick.duplicate()
+		med1.sort()
+		while thick.size() > 4 and thick[thick.size() - 1] < med1[med1.size() / 2] * 0.4:
+			thick.pop_back()
+			centres.pop_back()
+			cols_seen.pop_back()
+		edge = Vector2(cols_seen[cols_seen.size() - 1], centres[centres.size() - 1])
 	if edge.x < 0 or thick.size() < 4:
 		return {}
 	var sorted2 := thick.duplicate()
@@ -1146,6 +1219,7 @@ static func _trace_arm(grid: PackedByteArray, cols: int, mid: int, crotch_row: i
 		var icept := (sy - slope * sx) / n
 		edge.y = icept + slope * edge.x
 		tip.y = icept + slope * tip.x
+		med2 = maxf(med2 / sqrt(1.0 + slope * slope), 2.0)   # measured straight up: a slanted arm is thinner than that
 	return {"tip": tip, "edge": edge, "thick": med2}
 
 
@@ -1334,7 +1408,9 @@ static func _skin(surfaces: Array, joints: Dictionary, lm: Dictionary) -> void:
 			var arm_frac := 0.0
 			var reach: float = ar["reach"] + lm["top"] * 0.06 * (1.0 - clampf(along / ar["len"], 0.0, 1.0))   # sleeves are wider
 			if along > ar["len"] * 0.6:
-				reach = maxf(reach, ar["len"] * 0.15)   # spread fingers and thumbs
+				reach = maxf(reach, ar["len"] * 0.2)   # spread fingers and thumbs
+			if absf(ar["dir"].y) > 0.8 and absf(p.x) < absf(ar["e"].x + ar["dir"].x * along):
+				reach = minf(reach, maxf(ar["reach"] * 1.4, ar["len"] * 0.15 if along > ar["len"] * 0.75 else 0.0))   # arms hanging down: the hip beside the hand isn't theirs
 			if perp < reach and along < ar["len"] + ar["reach"] and absf(p.x) > absf(ar["e"].x) - ar["band"] * 2.0:
 				arm_frac = smoothstep(-ar["band"], ar["band"], along)
 			var d := PackedFloat32Array()

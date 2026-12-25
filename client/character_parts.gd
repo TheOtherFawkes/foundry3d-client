@@ -19,6 +19,7 @@ extends RefCounted
 #    "width": 1.0,                        stockier or slimmer (0.8 - 1.25)
 #    "shape": {key: 1.0},                 body proportions, SHAPES below (bone scales)
 #    "face": {...},                       the custom head's settings (face_builder.gd)
+#    "hold": {"right" or "left": {...}},  how what that hand holds sits in it, HOLD below (0 and 1 left out)
 #    "base": "<pack>/<name>",             a modular character (modular_chars.gd): parts then use
 #                                         its slots (Modular.SLOTS) and ids, plus
 #    "extras": [part ids],                its add-ons (bracers, belts, backpacks ...)
@@ -83,6 +84,18 @@ const SHAPES := {
 	"legs": ["Leg length", 0.7, 1.35],
 	"feet": ["Foot size", 0.7, 1.5],
 }
+# How an item sits in its hand, corrected by hand: [name, min, max, as made, tooltip]. Centimetres on a
+# person of normal height, and degrees.
+const HOLD := {
+	"x": ["To the fingertips (cm)", -30, 30, 0.0, "From the wrist towards the fingertips; less than 0 = back up the arm."],
+	"y": ["Along the grip (cm)", -30, 30, 0.0, "Forward, the way a blade points; less than 0 = back."],
+	"z": ["To the back of the hand (cm)", -30, 30, 0.0, "Out of the palm on the back of the hand; less than 0 = out of the palm."],
+	"a": ["Tip up or down (degrees)", -180, 180, 0.0, "Where a blade points: up or down."],
+	"b": ["Turn round the grip (degrees)", -180, 180, 0.0, "Which side of it faces out."],
+	"c": ["Swing in or out (degrees)", -180, 180, 0.0, "Where a blade points: across the body or away from it."],
+	"s": ["Size", 0.25, 3.0, 1.0, "Only of what this hand holds."],
+}
+const CM := 1.0 / 67.5   # a KayKit unit is 0.45 squares of 1.5 m
 const MIN_SIZE := 0.75
 const MAX_SIZE := 1.3
 const MIN_WIDTH := 0.8
@@ -262,6 +275,17 @@ static func clean(look) -> Dictionary:
 		var v = sh.get(k) if sh is Dictionary else null
 		if _is_num(v) and absf(float(v) - 1.0) > 0.005:
 			out["shape"][k] = maxf(snappedf(float(v), 0.01), 0.01)
+	out["hold"] = {}
+	var ho = look.get("hold", {})
+	for hand in Modular.HAND_SLOTS:
+		var h = ho.get(hand) if ho is Dictionary else null
+		var kept := {}
+		for k in HOLD:
+			var v = h.get(k) if h is Dictionary else null
+			if _is_num(v) and absf(float(v) - HOLD[k][3]) > 0.004:
+				kept[k] = maxf(snappedf(float(v), 0.01), 0.01) if k == "s" else snappedf(float(v), 0.01)
+		if not kept.is_empty():
+			out["hold"][hand] = kept
 	out["face"] = FaceBuilder.clean(look.get("face", {}))
 	var model := str(look.get("model", ""))
 	if CustomModels.is_valid_id(model):
@@ -283,6 +307,18 @@ static func clean(look) -> Dictionary:
 	out["width"] = maxf(float(look.get("width", 1.0)) if _is_num(look.get("width")) else 1.0, 0.01)
 	out["height"] = roundi(float(look.get("height", 50))) if _is_num(look.get("height")) else 50
 	return out
+
+
+# How a look's item is moved in the KayKit hand slot (HOLD). There, Y is the way a blade points,
+# Z the back of the hand, and X runs along the arm: outwards on the right, inwards on the left.
+static func hold_of(look: Dictionary, hand: String) -> Transform3D:
+	var h: Dictionary = look.get("hold", {}).get(hand, {})
+	if h.is_empty():
+		return Transform3D.IDENTITY
+	var side := 1.0 if hand == "right" else -1.0
+	var turn := Vector3(float(h.get("a", 0.0)), float(h.get("b", 0.0)) * side, float(h.get("c", 0.0)) * side) * PI / 180.0
+	return Transform3D(Basis.from_euler(turn).scaled(Vector3.ONE * float(h.get("s", 1.0))),
+			Vector3(float(h.get("x", 0.0)) * side, float(h.get("y", 0.0)), float(h.get("z", 0.0))) * CM)
 
 
 # A picture in Foundry's data folder (pictures.gd); rules-bot/bot.js isPicture.
@@ -334,7 +370,8 @@ static func build(look: Dictionary) -> Node3D:
 			for slot in Modular.HAND_SLOTS:
 				var id := str(p.get(slot, ""))
 				if parts.has(id) and parts[id]["slot"] == slot:
-					hands[slot] = parts[id]["meshes"]
+					var at := hold_of(look, slot)
+					hands[slot] = parts[id]["meshes"].map(func(e): return {"mesh": e["mesh"], "transform": at * (e["transform"] as Transform3D)})
 			var m := Modular.build(look, hands)
 			if m != null:
 				return m
@@ -387,6 +424,11 @@ static func build(look: Dictionary) -> Node3D:
 		var holder: Node3D = skel
 		if SLOT_BONES.has(slot):
 			holder = _attachment(skel, SLOT_BONES[slot])
+			if look.get("hold", {}).has(slot):
+				var moved := Node3D.new()
+				moved.transform = hold_of(look, slot)
+				holder.add_child(moved)
+				holder = moved
 		for e in parts[id]["meshes"]:
 			var mi := MeshInstance3D.new()
 			mi.mesh = e["mesh"]
