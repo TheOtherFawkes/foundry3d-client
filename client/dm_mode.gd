@@ -3084,7 +3084,8 @@ func _scene_diff(a: Dictionary, b: Dictionary) -> Dictionary:
 			out[k] = {"set": b[k]}
 		elif not (a[k] is Array and b[k] is Array):
 			if JSON.stringify(a[k]) != JSON.stringify(b[k]):
-				var part: Dictionary = SceneView.Terrain.difference(a[k], b[k]) if k == "terrain" else {}
+				var part: Dictionary = SceneView.Terrain.difference(a[k], b[k]) if k == "terrain" \
+						else SceneView.Carved.difference(a[k], b[k]) if k == "rock" else {}
 				out[k] = part if not part.is_empty() else {"set": b[k]}
 		else:
 			var x: Array = a[k]
@@ -3705,6 +3706,8 @@ func _surface_point(screen: Vector2):
 	for sh in view._terrain_shapes():
 		low = minf(low, sh["y"])
 		high = maxf(high, sh["y"])
+	if not view.rock.is_empty():
+		high = maxf(high, 2.5)  # (rock.low: the cave floors of the ground storey)
 	return _ray_down(screen, func(x: float, z: float) -> float: return view.terrain_y(Vector2(x, z)), low, high)
 
 

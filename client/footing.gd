@@ -38,6 +38,9 @@ func _init(v) -> void:
 # What lies there: a merged room, a ground area, or the terrain (null). follows: the object
 # stands on whatever the ground storey has there; else what is on level y (false = nothing).
 func what(p: Vector2, y: float, follows := false):
+	var cave: float = view.rock.low(p) if follows else view.rock.near(p, y)
+	if cave > -INF:
+		return {"rock": true, "y": cave}
 	if follows:
 		view._terrain_shapes()
 		var cell := Vector2i(floori(p.x / view.ON_CELL), floori(p.y / view.ON_CELL))
@@ -63,6 +66,9 @@ func top(on, p: Vector2) -> float:
 	if on == null:
 		return view.terrain.drawn_at(p)
 	var y := float(on["y"])
+	if on.has("rock"):
+		var got: float = view.rock.near(p, y)
+		return got if got > -INF else y
 	if not on.has("room"):
 		return y + 0.012  # (scene_view.gd _build_upper_grounds)
 	var b: Array = view.rooms[on["room"]]["b"]
@@ -127,6 +133,13 @@ func glide(p: Vector2, y: float) -> float:
 	if view.on_ramp or y - g > 0.02:
 		return 0.0
 	var on = view.on_floor
+	if on != null and on.has("rock"):
+		glide_on = "rock"
+		var all := 0.0
+		for i in 7:
+			var h: float = view.rock.near(p + (Vector2.from_angle(i * TAU / 6.0) * AROUND * 0.6 if i > 0 else Vector2.ZERO), y, 0.6)
+			all += h - y if h > -INF else 0.0
+		return clampf(all / 7.0, -0.3, 0.3)
 	glide_on = "floor %s" % on["id"] if on != null and on.has("room") and on.has("id") else "floor" if on != null else "ground"
 	if on != null:
 		return (view.FLOOR_THICK / 2.0 + float(view.rooms[on["room"]]["b"][0]) * 0.15) if on.has("room") else 0.0
@@ -170,7 +183,7 @@ func seat(kind: String, x: float, z: float, y: float, follows: bool, rot: float,
 	if not Props.is_stone(kind) and (not follows or -box.position.y > box.size.y * 0.35):
 		under = -box.position.y * size * v
 	var even: bool = (view.terrain.flat_in(Rect2(at, Vector2.ZERO).grow(0.1 + box.size.length() * size))) if on == null \
-			else not on.has("room") or float(view.rooms[on["room"]]["b"][0]) <= 0.0
+			else not on.has("rock") and (not on.has("room") or float(view.rooms[on["room"]]["b"][0]) <= 0.0)
 	if even:
 		out["h"] = _tidy(top(on, at) - y + under)
 		return out
@@ -194,7 +207,7 @@ func seat(kind: String, x: float, z: float, y: float, follows: bool, rot: float,
 		for i in range(-nx, nx + 1):
 			var q := mid + Vector2(half.x * i / nx, half.y * j / nz)
 			var g := at + q.rotated(-rot)
-			if on != null and not (i == 0 and j == 0) and not Rooms.inside([on], g):
+			if on != null and not (i == 0 and j == 0) and (view.rock.near(g, on["y"]) == -INF if on.has("rock") else not Rooms.inside([on], g)):
 				continue  # (beyond the wall it stands at)
 			var h := top(on, g) - y
 			spots.append(q)
@@ -255,7 +268,7 @@ func leans(kind: String, size: Vector3, sit: int, on) -> bool:
 	if sit == TILTED:
 		return true
 	var small := SMALL
-	if on != null:
+	if on != null and on.has("room"):
 		small = clampf(float(view.rooms[on["room"]]["b"][1]) * 0.5, 0.4, 1.0)
 	return maxf(size.x, maxf(size.y, size.z)) <= small
 
