@@ -100,6 +100,16 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await until(() => [a, b, c, d, t].every((x) => own(x).size === 0.8 && own(x).pic.endsWith("b.png") && tall(x) === 50), "ticked: all placed ones too");
   check(list().length === 1, "still one look for the kind");
 
+  // How the sword sits in the hand.
+  await dress(d);
+  await gm.ask({ do: `${E}.look.erase("flat"); ${E}._set_part("right", "Knight/1H_Sword"); ${E}._fill()` });
+  await gm.ask({ do: `${E}.hold_buttons["right"].pressed.emit(); ${E}.hold_sliders["right:a"].value = 40; ${E}.hold_sliders["right:s"].value = 1.5` });
+  await gm.press("Save");
+  await until(() => own(d)?.hold?.right?.a === 40 && own(d).hold.right.s === 1.5, "how an item sits in the hand is kept");
+  await dress(d);
+  check((await gm.see(`${E}.hold_sliders["right:a"].value`)) === 40, "... and is there when opened again");
+  await gm.press("Cancel");
+
   // The list.
   await pick(b);
   await gm.ask({ do: "m.dm.creature_buttons['looks'].pressed.emit()" });
