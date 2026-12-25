@@ -1,5 +1,6 @@
 // Vehicles and mounts: a creature with the token flag foundry3d.ride = { m "haul" (it has to be pulled) or
 // "self" (it goes by itself), r 1 = rideable, n seats, s squares a second, h height of the seats,
+// c what it can carry (0 = by the rules module; more only shows a warning),
 // f 1 = a character needs both hands free to pull it }.
 // Riders (flag foundry3d.riders = their keys "p:<user or actor id>" / "e:<token id>", in the order they got
 // on): the first one that somebody plays drives, and the vehicle is then wherever they walk, with everybody
@@ -26,6 +27,7 @@ function clean(raw, was = null) {
     m: haul ? "haul" : "self", r: (o.r === undefined ? n > 0 : o.r) ? 1 : 0, n: Math.max(1, n),
     s: num(o.s, haul ? 0 : 0.01, haul ? 0 : SPEED), // pulled: 0 = as fast as whoever pulls it
     h: num(o.h, 0, 0), // 0 = worked out from the model
+    c: num(o.c, 0, 0),
     f: o.f === undefined || o.f ? 1 : 0,
   };
 }

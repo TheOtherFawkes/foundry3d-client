@@ -2779,7 +2779,7 @@ async function tellCargo(to, id, note = "") {
     const [theirs, mine] = [await look({ sceneId: syncSceneId, tokenId: id }), await look(actorRef(s))];
     carriers.set(to, id);
     const side = (a, o) => ({ items: a.items, money: a.money.filter((m) => o.purse.includes(m.path)) }); // (a cart has no purse)
-    const msg = { to, type: "cargo", id, name: b.name, space: theirs.space, theirs: side(theirs, mine), mine: side(mine, theirs), note };
+    const msg = { to, type: "cargo", id, name: b.name, theirs: side(theirs, mine), mine: side(mine, theirs), note };
     if (Buffer.byteLength(JSON.stringify(msg)) > BIG_MESSAGE) for (const i of [...msg.theirs.items, ...msg.mine.items]) i.text = "";
     send(msg);
   } catch (e) {
@@ -4628,7 +4628,7 @@ async function handle(from, msg) {
           if (msg.empty) for (const k of [...(riders.get(sc, id)?.keys || [])]) riders.getOff(sc, k);
           else {
             const v = riders.get(sc, id);
-            await foundry(F.setRide, { sceneId: syncSceneId, list: [{ id, ride: Riders.clean(msg.change, v && { m: v.m, r: v.r, n: v.n, s: v.s, h: v.h, f: v.f }) }] });
+            await foundry(F.setRide, { sceneId: syncSceneId, list: [{ id, ride: Riders.clean(msg.change, v && { m: v.m, r: v.r, n: v.n, s: v.s, h: v.h, f: v.f, c: v.c }) }] });
           }
         }
         await ridesChanged(sc);
@@ -7017,6 +7017,7 @@ async function sendStats(to, view, change = null, error = "") {
 // their screen shows of it is always true.
 async function refreshSheets() {
   const changed = new Set(await foundry(F.changedActors));
+  await weigh(changed).catch((e) => console.warn("Could not weigh what they carry: " + e.message));
   if (!changed.size) return;
   for (const turn of fights.values()) {
     const id = turn.player ? sessions.get(turn.player.userId)?.actorId : turn.enemy?.id;
@@ -8321,6 +8322,41 @@ async function ridesChanged(sc) {
   const turn = turnIn(sc.name);
   if (turn && await readBudget(turn)) broadcastTurn(sc.name);
 }
+
+// ---------- What they carry, all in all ----------
+// Vehicles and players' creatures with whoever is on them: weighed again when somebody gets on or off, or anything
+// they have changes. Too much is only told, it never keeps anybody from anything.
+const loadOf = new Map(); // token id -> [weight, most (0 = nobody knows), unit]
+let weighed = "";
+const tooMuch = (l) => l[1] > 0 && l[0] > l[1];
+const withOwn = (l, v) => (v?.c ? [l[0], v.c, l[2]] : l); // the GM's own number goes before the rules'
+async function weigh(changed) {
+  const list = [], where = new Map();
+  for (const sc of states.values()) for (const b of sc.beings.values()) {
+    const v = riders.get(sc, b.id);
+    if (b.dead || !(v || b.owners?.length)) continue;
+    where.set(b.id, { b, v });
+    list.push({ id: b.id, riders: (v?.keys || []).map((k) => (k[0] === "e" ? { tokenId: k.slice(2) } : { actorId: sessions.get(k.slice(2))?.actorId })).filter((r) => r.tokenId || r.actorId) });
+  }
+  const now = JSON.stringify(list);
+  if (now === weighed && !changed.size) return;
+  const all = list.length ? await foundry(F.loads, { sceneId: syncSceneId, list }) : {};
+  weighed = now;
+  for (const id of [...loadOf.keys()]) if (!all[id]) loadOf.delete(id);
+  for (const [id, l] of Object.entries(all)) {
+    const { b, v } = where.get(id), was = loadOf.get(id), is = withOwn(l, v);
+    loadOf.set(id, l);
+    if (!was || !tooMuch(is) || tooMuch(withOwn(was, v))) continue;
+    const to = new Set([...dms.keys(), ...(b.owners || []).filter((u) => isHere(u))]);
+    for (const k of v?.keys || []) if (k[0] === "p") for (const u of playersOf(k.slice(2))) to.add(u);
+    for (const u of to) send({ to: u, type: "away-notice", text: `${b.name} carries too much: ${is[0]} of ${is[1]}${is[2] ? " " + is[2] : ""}.` });
+  }
+}
+function loadEntry(scene, id) {
+  const l = loadOf.get(id);
+  return l && states.has(scene) ? { ld: withOwn(l, riders.get(states.get(scene), id)) } : {};
+}
+
 // The party on the road of a travel scene.
 const travel = Travel({
   send,
@@ -8811,7 +8847,7 @@ async function broadcastPositions() {
       const msg = { type: "positions", players: r.players.filter((p) => !sessions.get(p.userId)?.bodyElsewhere).map((p) => {
         const s = sessions.get(p.userId);
         return { ...p, away: !!s && isAway(p.userId) && (!s.extra || s.players.size > 0), extra: !!s?.extra, rot: s?.rot, down: down.get(p.userId) || "", ac: states.get(scene)?.acts.get("p:" + p.userId) };
-      }), enemies: living.map((e) => ({ ...e, ...(states.has(scene) ? riders.entry(states.get(scene), e) : {}), ...onItsWay(scene, e.id), ...((e.ow || e.ot) && comesAlong(scene, e.id) ? { fo: 1 } : {}), ac: states.get(scene)?.acts.get("e:" + e.id) })), ...(r.fxs?.length ? { fxs: r.fxs } : {}), scene };
+      }), enemies: living.map((e) => ({ ...e, ...(states.has(scene) ? riders.entry(states.get(scene), e) : {}), ...loadEntry(scene, e.id), ...onItsWay(scene, e.id), ...((e.ow || e.ot) && comesAlong(scene, e.id) ? { fo: 1 } : {}), ac: states.get(scene)?.acts.get("e:" + e.id) })), ...(r.fxs?.length ? { fxs: r.fxs } : {}), scene };
       const turn = turnIn(scene);
       if (turn && limitTurn(turn)) broadcastTurn(scene);
       if (isLive(scene)) send({ to: "all", ...msg });

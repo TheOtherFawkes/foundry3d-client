@@ -2410,6 +2410,7 @@ async function loads({ sceneId, list }) {
     }
     if (r) out[id] = [Math.round((Number(r.weight) || 0) * 10) / 10, Number(r.most) || 0, String(r.unit || "")];
   }
+  return out;
 }
 
 // The character a player was in last ("" = the one they join with), for their next join.
@@ -2458,6 +2459,7 @@ async function disableCanvas() {
 
 module.exports = {
   setRide,
+  loads,
   freeHands,
   setTick,
   setFollow,

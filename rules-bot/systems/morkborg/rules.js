@@ -1263,10 +1263,16 @@ module.exports = (data) => {
     }),
 
     // How full a cart or an animal is, only to read: nothing is refused.
-    space({ actor }) {
-      const max = Number(actor.system?.capacity?.max);
-      if (actor.type !== "container" || !(max > 0)) return "";
-      return `Carries ${actor.containerSpace?.() ?? actor.items.size} of ${max}`;
+    load({ actor, riders }) {
+      const d = data.load || {};
+      const named = (list, a) => Object.entries(list || {}).find(([n]) => ` ${a.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ")} `.includes(` ${n.toLowerCase()} `))?.[1];
+      const has = (a) => (a.type === "container" ? a.containerSpace?.() : a.carryingWeight?.()) ?? a.items.contents.reduce((n, i) => n + Number(i.system?.quantity ?? 1), 0);
+      const strength = Number(actor.system?.abilities?.strength?.value) || 0;
+      return {
+        weight: has(actor) + riders.reduce((n, a) => n + Number(named(d.body?.byName, a) ?? d.body?.usual ?? 0) + has(a), 0),
+        most: named(d.most, actor) ?? (actor.type === "container" ? Number(actor.system?.capacity?.max) || 0 : strength + (d.strengthPlus ?? 8)),
+        unit: d.unit,
+      };
     },
 
     // What a character holds (README, "Vehicles and animals"); free: they put it away;

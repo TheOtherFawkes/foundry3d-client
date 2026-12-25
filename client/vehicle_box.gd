@@ -15,6 +15,8 @@ var hauled: Button
 var itself: Button
 var ride: CheckBox
 var hands: CheckBox
+var weight: Label              # what it carries, all in all
+var most: SpinBox
 var pace: SpinBox
 var seats: SpinBox
 var height: SpinBox
@@ -61,6 +63,10 @@ func setup(m, sender: Callable, for_gm: bool) -> void:
 	by.item_selected.connect(func(i: int): send.call(main.riding.haul(ids[0], str(by.get_item_metadata(i)))))
 	by.get_popup().about_to_popup.connect(_fill_by)
 	pull.add_child(by)
+	row = _row(more)
+	_label(row, "Carries up to")
+	most = _spin(row, 1.0, "", "More than this, with everybody on it and all they have with them, shows a warning. It never keeps anybody from anything.\n0 = by the game system's rules, if it has any for this one.", "c", 1.0)
+	weight = _label(self, "")
 	line = _row(more)
 	who = _label(line, "")
 	var off := Button.new()
@@ -147,6 +153,7 @@ func _process(_delta: float) -> void:
 	if ids.is_empty() or not is_visible_in_tree():
 		return
 	var v := _value()
+	main.riding.show_load(weight, ids[0] if ids.size() == 1 else "")
 	var text := str([ids, v, _name(str(v.get("by", "")))])
 	if text == shown:
 		return
@@ -161,6 +168,7 @@ func _process(_delta: float) -> void:
 	hands.set_pressed_no_signal(int(v.get("f", 1)) == 1)
 	pace.set_value_no_signal(float(v.get("s", 0.0)) * SQUARE)
 	seats.set_value_no_signal(int(v.get("n", 1)))
+	most.set_value_no_signal(float(v.get("c", 0.0)))
 	height.set_value_no_signal(float(v.get("h", 0.0)) * SQUARE)
 	for c in for_seats:
 		c.visible = seat

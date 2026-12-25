@@ -40,9 +40,8 @@ function install() {
         .sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name)),
       money: g.money.map((m) => ({ path: m.path, label: m.label, n: Number(m.n) })),
       name: ref.tokenId ? game.scenes.get(ref.sceneId).tokens.get(ref.tokenId).name : actor.name,
-      // Money it could have, and how full it is (the module's rule "space").
+      // Money it could have.
       purse: (rulesOf().loot?.({ actor })?.money || []).map((m) => m.path).filter((p) => get(actor, p) !== undefined),
-      space: String(rulesOf().space?.({ actor }) || ""),
     };
   };
 

@@ -88,6 +88,7 @@ func _process(_delta: float) -> void:
 	if not visible or not main.enemies.has(id):
 		return
 	var v: Dictionary = main.riding.info(main.enemies[id])
+	main.riding.show_load(space, id)
 	pulled.visible = v.get("m", "") == "haul"
 	seat.visible = int(v.get("r", 0)) == 1 and v["k"].size() < int(v["n"]) and main.riding.mine().is_empty()
 	var now := str(v.get("by", ""))
@@ -111,8 +112,6 @@ func on_message(msg: Dictionary) -> void:
 		forget()
 		return
 	title.text = "%s   (%s closes)" % [str(msg.get("name", "")), InputActions.key_text("cancel")]
-	space.text = str(msg.get("space", ""))
-	space.visible = space.text != ""
 	_fill(rows, msg.get("theirs", {}), "Take", "out", "Nothing.")
 	_fill(ours, msg.get("mine", {}), "Put on", "in", "You have nothing to put on it.")
 	var note := str(msg.get("note", ""))

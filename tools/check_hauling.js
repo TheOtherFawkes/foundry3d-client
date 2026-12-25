@@ -285,6 +285,12 @@ Actor.prototype.update = async function (c) { await write(); return plainUpdate.
   await until(async () => (await by(cart)) === "", "... nobody pulls it any more");
   await mike.ask({ do: box(mike, monkey, "m.sheet") + ".is_one.button_pressed = true" });
   await until(() => sync.tokens.get(monkey).flags.foundry3d.ride?.m === "self", "any creature can be one: the monkey");
+  bot.message({ from: "gm", to: "bot", type: "ride-set", scene: "hall", ids: [monkey], change: { n: 9 } }, "gm");
+  await until(() => mike.see(`m.riding.load_text("${monkey}") != "" and not m.riding.too_much("${monkey}")`), "... it carries little: " + (await mike.see(`m.riding.load_text("${monkey}")`)));
+  await bot.run(`riders.getOn(stateNow(sessions.get("p1").scene), "${monkey}", "p:p1")`);
+  await until(() => mike.see(`m.riding.too_much("${monkey}")`), "the baby monkey with him on it: too much, and it carries him");
+  await mike.shot("8b on the monkey");
+  await bot.run(`riders.getOff(stateNow(sessions.get("p1").scene), "p:p1")`);
   await mike.ask({ do: box(mike, monkey, "m.sheet") + ".is_one.button_pressed = false" });
   await until(() => !sync.tokens.get(monkey).flags.foundry3d.ride?.m, "... and no longer");
   await mike.ask({ key: "Escape" });
