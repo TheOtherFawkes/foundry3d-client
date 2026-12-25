@@ -108,6 +108,7 @@ static var parts := {}
 static var presets := {}       # model name -> look
 static var preset_order: Array = []
 static var _loaded := false
+static var _mirrors := {}      # mesh -> the same mirrored in X, for the other hand
 static var _tinted := {}       # "material id|colour" -> material, shared
 static var _ID := RegEx.create_from_string("^[\\w .-]{1,40}/[\\w .-]{1,60}$")   # a part or base id (as the bot keeps them)
 
@@ -229,19 +230,74 @@ static func find_part(slot: String, mesh_name: String) -> String:
 static func canonical(id: String) -> String:
 	ensure_loaded()
 	if not parts.has(id) or not parts[id].has("alias"):
-		return id
+		return _main_hand(id)
 	for other in parts:
 		if not parts[other].has("alias") and parts[other]["slot"] == parts[id]["slot"] \
 				and parts[other]["key"] == parts[id]["key"]:
-			return other
+			return _main_hand(other)
 	return id
+
+
+# The packs have some weapons twice, once for each hand: listed once, as any item goes in either.
+static func _main_hand(id: String) -> String:
+	if not id.ends_with("_Offhand"):
+		return id
+	var twin := find_part("right", id.get_slice("/", 1).trim_suffix("_Offhand"))
+	return canonical(twin) if twin != "" else id
+
+
+# Whether a part can go there: what is made for one hand can also be held in the other.
+static func goes_in(id: String, slot: String) -> bool:
+	return parts.has(id) and (parts[id]["slot"] == slot or (slot in Modular.HAND_SLOTS and parts[id]["slot"] in Modular.HAND_SLOTS))
+
+
+# The meshes of a part in that place: mirrored in the hand it isn't made for (the hand slots mirror each other in
+# X). The mesh itself is, as Godot doesn't light one with a mirrored transform.
+static func in_hand(id: String, hand: String) -> Array:
+	if not hand in Modular.HAND_SLOTS or parts[id]["slot"] == hand:
+		return parts[id]["meshes"]
+	var m := Transform3D(Basis.from_scale(Vector3(-1, 1, 1)), Vector3.ZERO)
+	return parts[id]["meshes"].map(func(e): return {"mesh": _mirrored(e["mesh"]), "skin": null, "transform": m * (e["transform"] as Transform3D) * m})
+
+
+static func _mirrored(mesh: Mesh) -> Mesh:
+	if not _mirrors.has(mesh):
+		var out := ArrayMesh.new()
+		for s in mesh.get_surface_count():
+			var a := mesh.surface_get_arrays(s)
+			for k in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL]:
+				var v: PackedVector3Array = a[k]
+				for i in v.size():
+					v[i].x = -v[i].x
+				a[k] = v
+			if a[Mesh.ARRAY_TANGENT] != null:
+				var t: PackedFloat32Array = a[Mesh.ARRAY_TANGENT]
+				for i in range(0, t.size(), 4):
+					t[i] = -t[i]
+					t[i + 3] = -t[i + 3]
+				a[Mesh.ARRAY_TANGENT] = t
+			var index: PackedInt32Array = a[Mesh.ARRAY_INDEX] if a[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range((a[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()))
+			for i in range(0, index.size(), 3):
+				var was := index[i]
+				index[i] = index[i + 1]
+				index[i + 1] = was
+			a[Mesh.ARRAY_INDEX] = index
+			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+			out.surface_set_material(s, mesh.surface_get_material(s))
+		_mirrors[mesh] = out
+	return _mirrors[mesh]
+
+
+# Something to strike or shoot with, by the pack's name for it.
+static func is_weapon(id: String) -> bool:
+	return parts.has(id) and parts[id]["slot"] in Modular.HAND_SLOTS and not ["Shield", "Spellbook", "Mug"].any(func(w): return id.contains(w))
 
 
 static func parts_for(slot: String) -> Array:
 	ensure_loaded()
 	var out := []
 	for id in parts:
-		if parts[id]["slot"] == slot and not parts[id].has("alias"):
+		if goes_in(id, slot) and not parts[id].has("alias") and _main_hand(id) == id:
 			out.append(id)
 	out.sort()
 	return out
@@ -376,9 +432,9 @@ static func build(look: Dictionary) -> Node3D:
 			var hands := {}
 			for slot in Modular.HAND_SLOTS:
 				var id := str(p.get(slot, ""))
-				if parts.has(id) and parts[id]["slot"] == slot:
+				if goes_in(id, slot):
 					var at := hold_of(look, slot)
-					hands[slot] = parts[id]["meshes"].map(func(e): return {"mesh": e["mesh"], "transform": at * (e["transform"] as Transform3D)})
+					hands[slot] = in_hand(id, slot).map(func(e): return {"mesh": e["mesh"], "transform": at * (e["transform"] as Transform3D)})
 			var m := Modular.build(look, hands)
 			if m != null:
 				HeadShape.apply(m, look)
@@ -420,7 +476,7 @@ static func build(look: Dictionary) -> Node3D:
 		var id: String = str(p.get(slot, ""))
 		if (id == "" or not parts.has(id)) and (slot == "head" or slot == "body"):
 			id = "Knight/" + slot  # nobody walks around invisible
-		if id == "" or not parts.has(id) or parts[id]["slot"] != slot:
+		if not goes_in(id, slot):
 			continue
 		var tint := Color.WHITE
 		if tints.has(slot):
@@ -439,7 +495,7 @@ static func build(look: Dictionary) -> Node3D:
 				moved.transform = hold_of(look, slot)
 				holder.add_child(moved)
 				holder = moved
-		for e in parts[id]["meshes"]:
+		for e in in_hand(id, slot):
 			var mi := MeshInstance3D.new()
 			mi.mesh = e["mesh"]
 			if e.has("name"):

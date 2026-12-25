@@ -70,7 +70,11 @@ module.exports = (data) => {
   // [[id, name]]: its attacks from that text, which may be empty when it has a weapon.
   const ownAttacks = (actor) => creatureAttacks(actor).map((text, i) => ["#" + i, text || t("MB.Attack")])
     .filter(([, name], i) => i || plainText(actor.system?.attack) || !actor.items.contents.some((o) => o.type === "weapon"));
-  const heldBy = (actor, type) => actor.items.contents.find((i) => i.type === type && i.system?.equipped);
+  // (Of two weapons the one in the right hand.)
+  const heldBy = (actor, type) => {
+    const all = actor.items.contents.filter((i) => i.type === type && i.system?.equipped);
+    return all.find((i) => handOf(i) === "right") || all[0];
+  };
   // What they attack with, as plain data. itemId "" = bare hands; for a creature the weapon it holds, else its own
   // attack ("#0", "#1" its second one).
   function weaponOf(actor, itemId) {
@@ -87,7 +91,7 @@ module.exports = (data) => {
     if (!item) return { id: "", name: "Fists", ranged: false, die: data.rules.unarmedDie, critOn: 20, fumbleOn: 1 };
     const sys = item.getRollData();
     return { id: item.id, name: item.name, ranged: sys.weaponType === "ranged", die: String(sys.damageDie || data.rules.unarmedDie),
-      critOn: Number(sys.critOn ?? 20), fumbleOn: Number(sys.fumbleOn ?? 1) };
+      critOn: Number(sys.critOn ?? 20), fumbleOn: Number(sys.fumbleOn ?? 1), hand: handOf(item) };
   }
 
   // The system's own chat card for one roll, with its dice. log: what the dice log says
@@ -111,20 +115,34 @@ module.exports = (data) => {
   };
   const isHeld = (i) => !!i.system?.equipped && (i.type === "weapon" || i.type === "shield" || isTorch(i));
   const torchOf = (actor) => actor.items.contents.find((i) => i.system?.equipped && isTorch(i));
-  // What has to go when this one is taken in the hand (or worn): others of its sort, and with a torch whatever
-  // the hands don't have room for: a two-handed weapon, else the shield.
-  function makesRoom(actor, item) {
-    const all = data.turn?.hands ?? 2, sort = (i) => (isTorch(i) ? "torch" : i.type);
-    const out = actor.items.contents.filter((i) => i.id !== item.id && i.system?.equipped && sort(i) === sort(item));
-    const held = () => actor.items.contents.filter((i) => i.id !== item.id && isHeld(i) && !out.includes(i));
-    const full = () => handsFor(item) + held().reduce((n, i) => n + handsFor(i), 0) > all;
-    if (sort(item) === "armor") return out;
-    const torch = held().find(isTorch);
-    if (torch && full()) out.push(torch);
-    if (isTorch(item)) for (const next of [(i) => i.type === "weapon" && handsFor(i) > 1, (i) => i.type === "shield", (i) => i.type === "weapon"]) {
-      if (full()) out.push(...held().filter(next));
-    }
-    return out;
+  // Anything goes in either hand: item flag foundry3d.hand, else weapons right, shields and torches left.
+  const usualHand = (i) => (i.type === "weapon" ? "right" : "left");
+  const otherHand = (hand) => (hand === "left" ? "right" : "left");
+  const handOf = (i) => (["left", "right"].includes(i.flags?.foundry3d?.hand) ? i.flags.foundry3d.hand : usualHand(i));
+  // Which hand takes it when nobody has said: the one it was in last, or the free one if something of another sort is in that.
+  function handFor(actor, item) {
+    const sort = (i) => (isTorch(i) ? "torch" : i.type);
+    const inHand = (hand) => actor.items.contents.filter((i) => i.id !== item.id && isHeld(i) && handOf(i) === hand);
+    const usual = handOf(item);
+    return inHand(usual).some((i) => sort(i) !== sort(item)) && !inHand(otherHand(usual)).length ? otherHand(usual) : usual;
+  }
+  // What has to go when this one is taken in that hand (or worn): another armor, or what is in the hand. Something
+  // two-handed and a shield go together, as in the system itself; with a torch or a weapon it doesn't.
+  function makesRoom(actor, item, hand = handFor(actor, item)) {
+    const others = actor.items.contents.filter((i) => i.id !== item.id && i.system?.equipped);
+    if (item.type === "armor") return others.filter((i) => i.type === "armor");
+    const both = (a, b) => handsFor(a) > 1 && b.type !== "shield";
+    return others.filter((i) => isHeld(i) && handsFor(i) && handsFor(item) && (both(item, i) || both(i, item) || (handsFor(i) < 2 && handsFor(item) < 2 && handOf(i) === hand)));
+  }
+  // Taken in the hand (or worn): what changes, for itself and what makes room.
+  function takes(actor, item, hand = handFor(actor, item)) {
+    return [...makesRoom(actor, item, hand).map((i) => ({ _id: i.id, "system.equipped": false })),
+      { _id: item.id, "system.equipped": true, ...(item.type === "armor" ? {} : { "flags.foundry3d.hand": hand }) }];
+  }
+  // Held in the other hand from now on; what is there changes places with it.
+  function swaps(actor, item, hand = otherHand(handOf(item))) {
+    return [...actor.items.contents.filter((i) => i.id !== item.id && isHeld(i) && isHeld(item) && handsFor(i) < 2 && handOf(i) === hand), item]
+      .map((i) => ({ _id: i.id, "flags.foundry3d.hand": i === item ? hand : otherHand(hand) }));
   }
 
   // The hands a character can strike with.
@@ -748,7 +766,7 @@ module.exports = (data) => {
     const light = s.light.attack || s.light.enemyAttack || null;
     await tell(`<b>${esc(x.names.attacker)}</b> attacks <b>${esc(x.names.target)}</b>${s.w.name ? ` (${esc(s.w.name)})` : ""}. ` +
       (isCharacter(target) ? `${esc(x.names.target)}: ${hp} HP left${dead ? " (dead)" : ""}.` : `${esc(x.names.target)}: ${r.damage > 0 ? `-${r.damage} HP` : "unhurt"}${dead ? " (dead)" : ""}.`), light, attacker);
-    out.result = { weapon: s.w.name, ranged: s.w.ranged, ...(s.area ? { area: true } : {}), ...r, hpBefore: before.value, hp, maxHp: before.max, dead };
+    out.result = { weapon: s.w.name, ranged: s.w.ranged, hand: s.w.hand || "", ...(s.area ? { area: true } : {}), ...r, hpBefore: before.value, hp, maxHp: before.max, dead };
     if (r.damage > 0 && isCharacter(target) && before.value > 0 && hp === 0) out.next.push({ state: { kind: "broken", at: "brokenAsk", easier: {} } });
     return "end";
   }
@@ -828,19 +846,19 @@ module.exports = (data) => {
       const words = data.hud?.words || {};
       const say = (key, more = {}) => String(words[key] || "").replace(/\{(\w+)\}/g, (_, k) => more[k] ?? "");
       const mine = (type) => actor.items.contents.filter((i) => i.type === type);
-      const inHand = (type) => mine(type).find((i) => i.system?.equipped);
-      const weapon = inHand("weapon");
+      const weapon = heldBy(actor, "weapon");
       const w = weaponOf(actor, weapon?.id || "");
       const far = Math.max(0, ...(weaponRange(actor, w)?.bands || []).filter((b) => b.ok !== false).map((b) => Number(b.to) || 0));
       const name = weapon ? weapon.name : isCharacter(actor) ? say("fists") : w.name || t("MB.Attack");
       const out = {
         health: hpOf(actor), resources: [], tests: [], hotkeys: [],
-        held: { left: [{ text: say("torch"), lit: true }], right: [{ text: far ? say(w.ranged ? "range" : "reach", { name, metres: metres(far), squares: far, unit: say(far === 1 ? "square" : "squares") }) : name }] },
+        held: { left: [], right: [] },
       };
-      const shield = inHand("shield");
-      if (shield) out.held.left.unshift({ text: shield.name });
       const torch = torchOf(actor);
-      if (torch) out.held.left.push({ text: torch.name, lit: false });
+      out.held[weapon ? handOf(weapon) : "right"].push({ text: far ? say(w.ranged ? "range" : "reach", { name, metres: metres(far), squares: far, unit: say(far === 1 ? "square" : "squares") }) : name });
+      for (const i of actor.items.contents) if (i !== weapon && isHeld(i) && !isTorch(i)) out.held[handOf(i)].push({ text: i.name });
+      out.held[torch ? handOf(torch) : "left"].push({ text: say("torch"), lit: true });
+      if (torch) out.held[handOf(torch)].push({ text: torch.name, lit: false });
       const attack = (id, label) => out.hotkeys.push({ label, action: { kind: "attack", itemId: id } });
       if (!isCharacter(actor)) {
         for (const i of mine("weapon")) if (i === weapon) attack(i.id, i.name);
@@ -875,6 +893,9 @@ module.exports = (data) => {
       const cls = mine("class")[0];
       const left = [], right = [];
       const label = (text) => ({ text, size: 16, width: 150 });
+      // For what is held in one hand: the other one, please.
+      const hand = (i) => (isHeld(i) && handsFor(i) === 1 ? [button(`To ${otherHand(handOf(i))} hand`, { kind: "hand", itemId: i.id }, "Other hand " + i.name)] : []);
+      const mark = (i) => (!i.system?.equipped || (!isHeld(i) && i.type !== "armor") ? "" : isHeld(i) && handsFor(i) === 1 ? `* (${handOf(i)}) ` : "* ");
       const wide = (text, tip) => ({ text, size: 15, grow: true, ...(tip === undefined ? {} : { tip: plainText(tip).slice(0, 300) }) });
       const button = (text, action, key) => ({ button: text, action, key });
 
@@ -904,12 +925,12 @@ module.exports = (data) => {
 
       right.push({ section: "WEAPONS (click an enemy to target it, then Attack; * = equipped)" });
       for (const i of mine("weapon")) {
-        const row = [wide(`${i.system?.equipped ? "* " : ""}${i.name}   ${i.system?.damageDie || ""} ${i.system?.weaponType === "ranged" ? "(ranged)" : ""}`)];
+        const row = [wide(`${mark(i)}${i.name}   ${i.system?.damageDie || ""} ${i.system?.weaponType === "ranged" ? "(ranged)" : ""}`)];
         if (i.system?.usesAmmo && setting("trackAmmo")) {
           row.push({ choice: [["", "No ammo"], ...mine("ammo").map((a) => [a.id, `${a.name} x${num(a.system?.quantity ?? 1)}`])], value: String(i.system?.ammoId || ""),
             action: { kind: "ammo", itemId: i.id }, field: "ammoId", key: "Ammo of " + i.name });
         }
-        row.push(button("Attack", { kind: "attack", itemId: i.id }, i.name), button(i.system?.equipped ? "Put away" : "Equip", { kind: "equip", itemId: i.id }, "Equip " + i.name));
+        row.push(button("Attack", { kind: "attack", itemId: i.id }, i.name), ...hand(i), button(i.system?.equipped ? "Put away" : "Equip", { kind: "equip", itemId: i.id }, "Equip " + i.name));
         right.push({ row });
       }
       right.push({ row: [wide("Fists"), button("Attack", { kind: "attack", itemId: "" }, "Fists")] });
@@ -918,7 +939,7 @@ module.exports = (data) => {
       right.push({ section: "ARMOR AND SHIELDS" });
       for (const i of mine("armor", "shield")) {
         const tier = i.type === "armor" ? `   tier ${num(i.system?.tier?.value)}/${num(i.system?.tier?.max)}` : "";
-        right.push({ row: [wide(`${i.system?.equipped ? "* " : ""}${i.name}${tier}`),
+        right.push({ row: [wide(`${mark(i)}${i.name}${tier}`), ...hand(i),
           ...(tier ? [button("Tier -", { kind: "tier", itemId: i.id, delta: -1 }, "Tier - " + i.name), button("Tier +", { kind: "tier", itemId: i.id, delta: 1 }, "Tier + " + i.name)] : []),
           button(i.system?.equipped ? "Take off" : "Wear", { kind: "equip", itemId: i.id }, "Wear " + i.name)] });
       }
@@ -930,8 +951,8 @@ module.exports = (data) => {
       for (const i of mine("feat")) right.push({ row: [wide(i.name, i.system?.description), ...(i.system?.rollLabel ? [button(String(i.system.rollLabel), { kind: "feat", itemId: i.id }, i.name)] : [])] });
       right.push({ section: "EQUIPMENT" });
       const gear = mine("misc", "ammo", "container");
-      for (const i of gear) right.push({ row: [wide(`${isHeld(i) ? "* " : ""}${i.name}  x${num(i.system?.quantity ?? 1)}`),
-        ...(isTorch(i) ? [button(i.system?.equipped ? "Put away" : "Equip", { kind: "equip", itemId: i.id }, "Equip " + i.name)] : []), ...(i.type === "container" ? [] : [button("Use", { kind: "use", itemId: i.id }, "Use " + i.name)])] });
+      for (const i of gear) right.push({ row: [wide(`${mark(i)}${i.name}  x${num(i.system?.quantity ?? 1)}`),
+        ...(isTorch(i) ? [...hand(i), button(i.system?.equipped ? "Put away" : "Equip", { kind: "equip", itemId: i.id }, "Equip " + i.name)] : []), ...(i.type === "container" ? [] : [button("Use", { kind: "use", itemId: i.id }, "Use " + i.name)])] });
       none(gear, "Nothing.");
 
       return { left, right, unarmed: { name: isCharacter(actor) ? "Fists" : "", range: range("") }, // bare hands, or a creature's own attack
@@ -944,13 +965,13 @@ module.exports = (data) => {
         case "equip": {
           if (!["weapon", "armor", "shield"].includes(item?.type) && !isTorch(item)) throw new Error("That can't be equipped.");
           const on = !item.system?.equipped;
-          if (on) {
-            // One weapon in hand (it's what attacks use), one armor, one shield, one torch.
-            const others = makesRoom(actor, item);
-            if (others.length) await actor.updateEmbeddedDocuments("Item", others.map((i) => ({ _id: i.id, "system.equipped": false })));
-          }
-          await item.update({ "system.equipped": on });
+          await actor.updateEmbeddedDocuments("Item", on ? takes(actor, item) : [{ _id: item.id, "system.equipped": false }]);
           return { text: (on ? "Equipped " : "Put away ") + item.name + "." };
+        }
+        case "hand": {
+          if (!item || !isHeld(item)) throw new Error("You don't hold that.");
+          await actor.updateEmbeddedDocuments("Item", swaps(actor, item));
+          return { text: `${item.name}: ${handOf(item)} hand.` };
         }
         case "omen": {
           const v = Number(actor.system?.omens?.value ?? 0);
@@ -1113,6 +1134,7 @@ module.exports = (data) => {
         if (["weapon", "armor", "shield"].includes(type)) {
           add("equipped", type === "weapon" ? "Held" : "Worn", { kind: "bool", quick: true, hint: "Only what is held or worn counts in a fight." });
         }
+        if (["weapon", "shield"].includes(type) || isTorch(doc)) out.push({ path: "flags.foundry3d.hand", label: "In hand", choices: [["", "Usual"], ["right", "Right"], ["left", "Left"]] });
         if (type === "weapon") {
           add("damageDie", "Damage die", { hint: "Such as d6 or 2d4+1." });
           add("weaponType", "Melee or ranged", { choices: of(CONFIG.MB.weaponTypes) });
@@ -1166,7 +1188,10 @@ module.exports = (data) => {
     },
 
     // One weapon in the hand, one armor and one shield on the body, one torch: the others are put away.
-    itemChanged: ({ actor, item, path, value }) => (path !== "system.equipped" || !value ? [] : makesRoom(actor, item).map((i) => ({ id: i.id, changes: { "system.equipped": false } }))),
+    itemChanged: ({ actor, item, path, value }) => {
+      const list = path === "system.equipped" && value ? takes(actor, item) : path === "flags.foundry3d.hand" && isHeld(item) ? swaps(actor, item, handOf(item)) : [];
+      return list.filter((c) => c._id !== item.id || path === "system.equipped").map(({ _id, ...changes }) => ({ id: _id, changes }));
+    },
 
     // Why this one can't have a torch burning, or "" (README, "Vehicles and animals").
     torch: ({ actor }) => (!isCharacter(actor) || torchOf(actor) ? "" : actor.items.contents.some(isTorch) ? "Take a torch in your hand first: Equip on the character sheet." : "You have no torch."),

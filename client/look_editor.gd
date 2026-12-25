@@ -629,6 +629,8 @@ func _slot_row(slot: String, title: String, ids: Array) -> void:
 	reset.tooltip_text = "Original colours"
 	if slot in Modular.HAND_SLOTS:
 		_hold_rows(row, slot)
+	if slot == "left":
+		_button(slot_box, "Swap hands", _swap_hands).tooltip_text = "What the right hand holds goes in the left one, and the other way round."
 
 
 # How the item sits in this hand: unfolds under its row.
@@ -655,6 +657,20 @@ func _hold_rows(row: Control, hand: String) -> void:
 	box.add_child(HSeparator.new())
 	hold_boxes[hand] = box
 	hold_buttons[hand] = b
+
+
+func _swap_hands() -> void:
+	for k in ["parts", "tint", "hold"]:
+		var d: Dictionary = look[k]
+		var was := [d.get("right"), d.get("left")]
+		for i in 2:
+			var hand: String = ["left", "right"][i]
+			d.erase(hand)
+			if was[i] != null:
+				d[hand] = was[i]
+			touched[k + ":" + hand] = true
+	_fill()
+	changed.emit(look.duplicate(true))
 
 
 func _set_hold(hand: String, key: String, v: float) -> void:
@@ -942,6 +958,11 @@ func _set_num(key: String, v: float) -> void:
 	changed.emit(look.duplicate(true))
 
 
+# What is made for that place (a random character has its weapon in the right hand).
+func _usual(slot: String) -> Array:
+	return Parts.parts_for(slot).filter(func(id): return Parts.parts[id]["slot"] == slot)
+
+
 # Any mix of parts, the odd colour, a random size.
 func _randomize() -> void:
 	var rng := RandomNumberGenerator.new()
@@ -958,7 +979,7 @@ func _randomize() -> void:
 	look = Parts.clean({})
 	look["height"] = keep_height
 	for slot in Parts.SLOTS:
-		var ids: Array = Parts.parts_for(slot)
+		var ids: Array = _usual(slot)
 		var optional: bool = slot in ["hat", "back", "left"]
 		if ids.is_empty() or (optional and rng.randf() < 0.35):
 			look["parts"][slot] = ""
@@ -983,7 +1004,7 @@ func _random_modular(rng: RandomNumberGenerator, base_id: String) -> void:
 	var outfits := Modular.presets_for(base_id)
 	look = _keep_body(Parts.clean(Modular.base_look(base_id, outfits[rng.randi() % outfits.size()] if not outfits.is_empty() else "")))
 	for slot in Modular.SLOTS:
-		var ids: Array = Parts.parts_for(slot) if slot in Modular.HAND_SLOTS else Modular.parts_for(base_id, slot)
+		var ids: Array = _usual(slot) if slot in Modular.HAND_SLOTS else Modular.parts_for(base_id, slot)
 		if not slot in Modular.HAND_SLOTS:
 			ids = ids.filter(func(id): return not Modular.parts[id]["external"])  # local-only packs: others may lack them
 		if ids.is_empty() or rng.randf() < 0.5:

@@ -201,7 +201,7 @@ const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatur
 const LOAD_HOLD := ["handout-shown", "loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch", "route-get", "place-get", "weather", "travel"]
 # These happen in one scene: left out while this screen shows another one (_other_scene).
 # Sent for the character we are in: they don't count for the next one after a switch.
-const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "trade-ask", "trade-offer", "trade-agree", "shop-look", "shop-deal", "haul-set", "ride-set", "cargo-look", "cargo-move", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
+const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "trade-ask", "trade-offer", "trade-agree", "shop-look", "shop-deal", "haul-set", "ride-set", "seat-set", "cargo-look", "cargo-move", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
 	"macro-list", "macro-save", "macro-check", "macro-run", "macro-aimed", "button-get", "button-save", "stats-get", "stats-set", "turn-end", "turn-reset", "turn-speed", "import-apply", "import-undo"]
 const BODY_REACH := 1.6            # how near to a body to search it
 const SHOP_REACH := 2.0            # and to somebody who sells
@@ -2444,9 +2444,9 @@ func dress_like_me(b: Avatar) -> bool:
 
 
 # A one-off animation (attack, hit) on our own body and its shadow.
-func _play_mine(anim_name: String) -> void:
+func _play_mine(anim_name: String, hand := "") -> void:
 	for b in [my_body, my_shadow]:
-		b.play_action(anim_name)
+		b.play_action(anim_name, 0.0, hand)
 
 
 # ---------------- Every frame ----------------
@@ -4533,13 +4533,13 @@ func _on_attack_result(msg: Dictionary) -> void:
 		launch = from + Vector3(0, 0.6, 0) + Vector3(d.x, 0, d.z).normalized() * 0.25
 	if i_attack:
 		# First person: from just below and right of our eyes.
-		launch = camera.global_position + camera.global_transform.basis * Vector3(0.15, -0.2, -0.3)
+		launch = camera.global_position + camera.global_transform.basis * Vector3(-0.15 if my_body.strikes_left(str(msg.get("hand", ""))) else 0.15, -0.2, -0.3)
 		windup = 0.05
 	if bool(msg.get("area", false)):
 		windup = 0.05  # (they have thrown it already, once for all: _on_area)
 		ranged = false
 	else:
-		_act(a_node, i_attack, swing)
+		_act(a_node, i_attack, swing, str(msg.get("hand", "")))
 	# The new HP counts at once; the target reacts when the blow lands.
 	var hurt_en = enemies.get(str(t.get("id", "")))
 	if hurt_en is Dictionary:
@@ -4604,11 +4604,11 @@ func _on_hp_changed(msg: Dictionary) -> void:
 
 # A one-off animation of somebody. A GM who plays them sees it through their body in
 # the scene (_update_body copies it); a player's own body has no other.
-func _act(node, mine: bool, anim: String) -> void:
+func _act(node, mine: bool, anim: String, hand := "") -> void:
 	if is_instance_valid(node):
-		node.play_action(anim)
+		node.play_action(anim, 0.0, hand)
 	elif mine:
-		_play_mine(anim)
+		_play_mine(anim, hand)
 
 
 # Somebody talks, waves, dances ... (whole_moves.gd MOVES), told by the GM or a script; "" = stops.

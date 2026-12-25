@@ -335,6 +335,21 @@ Actor.prototype.update = async function (c) { await write(); return plainUpdate.
   await until(() => held("Shield") && !held("Torch") && held("Sword"), "a shield takes the torch's hand");
   equip("Torch");
   await until(() => held("Torch") && !held("Shield"), "... and the other way round");
+  // Anything in either hand.
+  const inHand = (side) => ann.see(`"\\n".join(m.hud.content["held"]["${side}"].map(func(e): return str(e["text"])))`);
+  const swapHand = (name) => bot.message({ from: "p2", to: "bot", type: "sheet-action", action: { kind: "hand", itemId: has(name).id } }, "p2");
+  await until(async () => /Sword/.test(await inHand("right")) && /Torch/.test(await inHand("left")), "sword right, torch left");
+  swapHand("Sword");
+  await until(async () => /Sword/.test(await inHand("left")) && /Torch/.test(await inHand("right")), "the sword goes in the left hand, the torch in the right one");
+  await ann.ask({ key: "C" });
+  await until(() => ann.see("m.sheet.is_open() and str(m.sheet.find_children('*', 'Button', true, false).map(func(b): return b.text)).contains('To right hand')"), "the sheet has a button for the other hand");
+  await ann.shot("9b either hand");
+  await ann.ask({ key: "C" });
+  anns.addItem({ name: "Knife", type: "weapon", system: { quantity: 1, handed: 1, weaponType: "melee", damageDie: "d4" } });
+  equip("Knife");
+  await until(() => held("Knife") && held("Sword") && !held("Torch"), "a weapon in each hand");
+  equip("Torch");
+  await until(() => held("Torch") && held("Sword") && !held("Knife"), "the torch again, in the hand it was in");
   await wait(600);
   await ann.ask({ key: "L" });
   await until(burns, "it burns");
