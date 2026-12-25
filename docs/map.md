@@ -119,6 +119,9 @@ there. "Target" notes below say where a job moves a part.
   under the mouse, and a sticker's fields in the Selection window.
   `client/stickers.gd` (GM and players) keeps and draws the stickers;
   `client/sticker_cut.gd` cuts them out of the surfaces, on other threads.
+- `client/dm_pictures.gd`: the Pictures tool's settings and a picture's fields in Selection.
+  `client/picture_piece.gd` makes pictures as scenery; they are objects whose kind starts with
+  `pic:` (`models.gd is_kind` knows them), placed by the Objects tool's code in `dm_mode.gd`.
 - `client/dm_fx.gd`: the Light and Sound tools' settings, and the scene's lighting
   in the World window.
 - `client/scene_weather.gd` (GM and players, made by `scene_fx.gd`): rain and snow, their

@@ -10,6 +10,7 @@ extends RefCounted
 # on the floor. Animated models stand still for now.
 
 const Textures := preload("res://textures.gd")
+const Pic := preload("res://picture_piece.gd")
 const AutoRig := preload("res://auto_rig.gd")
 const PREFIX := "asset:"
 const LIBS := {"bundled": "assets", "external": "assets-external"}
@@ -136,6 +137,8 @@ static func is_roof(kind: String) -> bool:
 
 # True for a well-formed model kind ("asset:<library>/<path>").
 static func is_kind(kind) -> bool:
+	if Pic.is_pic(kind):
+		return true  # a picture as scenery
 	if not kind is String or not kind.begins_with(PREFIX) or kind.contains(".."):
 		return false
 	if _re == null:
@@ -147,7 +150,7 @@ static func is_kind(kind) -> bool:
 static func file_path(kind: String) -> String:
 	if is_import(kind):
 		return "user://models/" + kind.substr(6) + ".glb"
-	if not is_kind(kind):
+	if not is_kind(kind) or Pic.is_pic(kind):
 		return ""
 	var rest := kind.substr(PREFIX.length())
 	var lib := rest.get_slice("/", 0)
@@ -160,7 +163,7 @@ static func file_path(kind: String) -> String:
 
 # The asset cache key ("<library folder>/<path>", asset_cache.gd) of a model kind, or "".
 static func kind_key(kind: String) -> String:
-	if not is_kind(kind):
+	if not is_kind(kind) or Pic.is_pic(kind):
 		return ""
 	var rest := kind.substr(PREFIX.length())
 	var lib := rest.get_slice("/", 0)
@@ -400,6 +403,8 @@ static func list() -> Array:
 static func instance(kind: String) -> Node3D:
 	var root := Node3D.new()
 	var info := _load(kind)
+	if info.is_empty() and Pic.is_pic(kind):
+		return root  # still on its way
 	if info.is_empty():
 		# Missing file (not downloaded, or not on the server): a plain purple box.
 		var box := MeshInstance3D.new()
@@ -872,6 +877,11 @@ static func target_size(name: String) -> float:
 static func _load(kind: String) -> Dictionary:
 	if _cache.has(kind):
 		return _cache[kind]
+	if Pic.is_pic(kind):
+		var made := Pic.info(kind)
+		if not made.is_empty():
+			_cache[kind] = made
+		return made
 	var path := file_path(kind)
 	_cache[kind] = _info(kind, _read(path) if path != "" and FileAccess.file_exists(path) else null)
 	return _cache[kind]

@@ -25,6 +25,8 @@ static func label(kind: String) -> String:
 	if Models.is_import(kind):
 		var fit = _read().get(kind)
 		return str(fit["file"]) if fit is Dictionary and fit.has("file") else "Imported model"
+	if Models.Pic.is_pic(kind):
+		return Models.Pic.label(kind)
 	return kind.get_file().get_basename().replace("_", " ") if Models.is_kind(kind) else Props.label(kind)
 
 
