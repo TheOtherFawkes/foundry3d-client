@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Makes the two pictures behind the log-in screens, only from openly licensed pictures of the
-asset library: client/splash/default.jpg is a part of a Poly Haven sky (CC0), and
-rules-bot/systems/morkborg/splash.jpg is laid out of textures of the Horror Texture Pack
-(Screaming Brain Studios, CC0). Needs Pillow. Run it from the project folder."""
+"""Makes Mörk Borg's picture behind the log-in screens, rules-bot/systems/morkborg/splash.jpg, out of
+textures of the Horror Texture Pack (Screaming Brain Studios, CC0). Our own, client/splash/default.jpg,
+is the owner's picture and isn't made here. Needs Pillow. Run it from the project folder."""
 from PIL import Image, ImageChops, ImageEnhance, ImageOps
 
 LIB = "client/assets/textures/"
@@ -25,10 +24,6 @@ def lay(under, name, size, at, strength=1.0, color=(14, 12, 6), repeat=False):
     for x in range(at[0], W if repeat else at[0] + 1, size[0]):
         under.paste(Image.new("RGB", size, color), (x, at[1]), a)
 
-
-# A stretch of the sunset, a little darker, so that windows in front of it can be read.
-sky = Image.open(LIB + "skies/Sunset.jpg").convert("RGB").crop((896, 0, 896 + 2240, 1260)).resize((W, H), Image.LANCZOS)
-ImageEnhance.Brightness(sky).enhance(0.75).save("client/splash/default.jpg", quality=88, optimize=True)
 
 # Sulphur yellow plaster, black running down it, soot below, and one stain.
 wall = ImageOps.colorize(ImageOps.autocontrast(ImageOps.grayscale(tiled("Wall_06", 960))), (120, 92, 0), (250, 214, 24))

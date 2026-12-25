@@ -998,7 +998,7 @@ Build order (set 2026-12-12; one step per build):
 - **Owner's words:** "A default picture on the log-in screen until the server is known. After the Foundry address is entered: the GM's own picture, else the system module's, else the default. The GM can replace it inside the game, and players get it from Foundry automatically."
 - `client/splash.gd` (`main.splash`) shows it behind the log-in panels. The world's own log-in picture set in Foundry (`background`) counts as the GM's too, after the one set in the game.
 - The bot keeps `foundry3d-splash/<world id>.json` {picture, system} in Foundry's data folder, because players read it before they have logged in; the rules module's picture is uploaded beside it at every start (`shareSplash`). The bot never started for a world = only Foundry's own or the default.
-- A system module's picture is simply `splash.jpg` (.png, .webp) in its folder. Both of ours are made by `tools/make_splash.py` from CC0 pictures, credits beside them.
+- A system module's picture is simply `splash.jpg` (.png, .webp) in its folder. Mörk Borg's is made by `tools/make_splash.py` from CC0 pictures. Our own (`client/splash/default.jpg`) is the owner's picture (2026-12-25): never make or change it.
 - GM: File > Log-in picture... (`dm_splash.gd`). Messages: `splash-get`, `splash-set {picture}` -> `splash {picture, usual, saved}`; uploads have the kind "splash" and aren't shrunk.
 - Check: `node tools/check_splash.js`.
 
