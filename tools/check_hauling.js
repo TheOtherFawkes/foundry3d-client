@@ -75,6 +75,8 @@ Actor.prototype.update = async function (c) { await write(); return plainUpdate.
   // (the wagon comes as a thing with a rope in it)
   Actor.prototype.addItem = function (i) { const r = add.call(this, i); if (i.name === "Sword") { add.call(this, { id: "wagonitem", name: "Small Wagon", type: "container", system: { quantity: 1, items: ["rope1"] } }); add.call(this, { id: "rope1", name: "Rope", type: "misc", system: { quantity: 1 } }); } return r; };
   await until(() => mike.see("m.making and m.char_creator.types.size() == 1"), "Mike makes a character", 30);
+  await gm.ask({ do: 'm._send({"type": "gameplay-set", "set": {"rerolls": true}})' }); // (Mörk Borg has none)
+  await until(() => mike.see("m.char_creator.rules.get('again') == true"), "the GM allows re-rolls");
   await mike.press("Roll a random character");
   await until(() => mike.see("m.char_creator.roll_box.visible"), "a roll shows");
   check(!sync.tokens.some((t) => /Donkey/.test(t.name)), "nothing of a mere roll stands in the scene");

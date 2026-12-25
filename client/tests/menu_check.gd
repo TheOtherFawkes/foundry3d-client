@@ -43,7 +43,7 @@ func _ready() -> void:
 			get_window().size = Vector2i(int(xy[0]), int(xy[1]))
 	await _wait(20)
 	_msg({"type": "joined", "role": "dm", "name": "GM"})
-	_msg({"type": "system", "can": ["attack", "abilities", "morale", "reaction", "partyInitiative", "misery"], "initiative": "party",
+	_msg({"type": "system", "can": ["attack", "abilities", "morale", "reaction", "partyInitiative", "misery", "graves"], "initiative": "party",
 		"initiativeWords": {"party": "party d6", "individual": "individual d20", "hint": "Click to switch."},
 		"gmRolls": [{"rule": "misery", "name": "Misery check", "hint": "The daily roll."}],
 		"creatureRolls": [{"rule": "morale", "name": "Morale check", "hint": "Whether it flees."}, {"rule": "reaction", "name": "Reaction", "hint": "How it takes to the players."}]})

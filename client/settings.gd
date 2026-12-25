@@ -34,6 +34,10 @@ extends CanvasLayer
 #   vol_master, vol_music, vol_ambient, vol_effects   0-100 %: the master bus, music,
 #               ambience (with the scene's placed sounds) and trigger sounds (applied here; buses: sounds.gd)
 
+# Gameplay (only for the GM in a world): the rules for everybody, such as whether players may make a new character
+# while they play one. They aren't on this computer but in Foundry (rules-bot/new_characters.js); a change
+# goes out at once and comes back as the message "gameplay" (set_gameplay).
+
 signal changed(key: String)
 
 const InputActions := preload("res://input_actions.gd")
@@ -49,7 +53,9 @@ const GM_SPEED_RANGE := [0.25, 3.0]
 const RING_WIDTHS := [1.0, 50.0]  # cm
 # The settings each tab's "Reset this tab" puts back, in tab order.
 const TAB_KEYS := [["quality", "download", "fullscreen", "fov"], ["vol_master", "vol_music", "vol_ambient", "vol_effects"],
-	["mouse_sens", "invert_y", "gm_pan_speed", "gm_orbit_speed", "gm_invert_orbit"], ["ui_scale", "reach_ring", "reach_ring_width", "reach_ring_color", "show_fx_icons", "show_gm_weather", "show_gm_grid", "show_gm_names"]]
+	["mouse_sens", "invert_y", "gm_pan_speed", "gm_orbit_speed", "gm_invert_orbit"], ["ui_scale", "reach_ring", "reach_ring_width", "reach_ring_color", "show_fx_icons", "show_gm_weather", "show_gm_grid", "show_gm_names"], []]
+const GAMEPLAY := 4              # that tab
+const NEW_CHARACTER := [["ask", "Ask me each time"], ["allow", "Always allowed: the old one dies"], ["keep", "Always allowed: the old one is kept"], ["forbid", "Not allowed"]]
 
 # "fov" is set by setup() from the camera's own field of view.
 var defaults := {"quality": 1, "download": 1, "fullscreen": false, "fov": 0.0, "mouse_sens": 1.0, "invert_y": false, "ui_scale": 1.0,
@@ -83,6 +89,11 @@ var menu_return_gm: Callable   # set by main: back to the GM view (Play as)
 var menu_leave: Callable       # set by main: leaves the game
 var menu_hud: Callable         # set by main: opens the HUD editor
 var menu_characters: Callable  # set by main: opens the Characters window
+var send: Callable             # set by main: to the rules bot
+var is_gm: Callable            # set by main: true for the GM, in a world
+var _new_character: OptionButton
+var _no_rerolls: CheckBox
+var _again_box: VBoxContainer  # who may roll once more
 var menu_can_return: Callable  # set by main: true while the GM plays a character
 
 
@@ -163,6 +174,12 @@ func open() -> void:
 	for k in values:
 		_show(k)
 	_refresh_keys_list()
+	var gm: bool = is_gm.is_valid() and bool(is_gm.call())
+	_tabs.set_tab_hidden(GAMEPLAY, not gm)
+	if gm:
+		send.call({"type": "gameplay-get"})
+	elif _tabs.current_tab == GAMEPLAY:
+		_tabs.current_tab = 0
 	_from_menu = false
 	_menu_panel.visible = false
 	_settings_panel.visible = true
@@ -292,6 +309,8 @@ func _reset_tab() -> void:
 		return
 	_reset_armed = 0
 	_reset_button.text = "Reset this tab"
+	if t == GAMEPLAY:
+		send.call({"type": "gameplay-set", "set": null})
 	for k in TAB_KEYS[t]:
 		set_value(k, defaults[k])
 	if controls:
@@ -369,6 +388,8 @@ func _build() -> void:
 	_check(i, "show_fx_icons", "Show light/sound icons", "GM: markers on free lights and sounds. Players never see them. Also at the bottom of the GM's screen.")
 	_check(i, "show_gm_weather", "Show weather to me (GM)", "GM: fog, rain and snow in your view from above, and the sound of the rain. Players always get them. Also at the bottom of the GM's screen.")
 
+	_build_gameplay()
+
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	_reset_button = Button.new()
@@ -386,6 +407,60 @@ func _build() -> void:
 	row.add_child(done)
 	preload("res://game_window.gd").keep(_settings_panel, "settings", title, [_tabs])
 	_build_menu()
+
+
+func _build_gameplay() -> void:
+	var g := _tab("Gameplay")
+	g.columns = 2
+	var box := g.get_parent()
+	var note := Label.new()
+	note.text = "These count for everybody in this world, and are kept in Foundry."
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size = Vector2(300, 0)
+	box.add_child(note)
+	box.move_child(note, 0)
+	var tip := "When a player wants to make a new character while the one they play is alive.\nThe old one dies once the new one is finished, and its equipment is deleted for good, unless you let it live.\nFirst characters, and new ones after a death, are always allowed."
+	_row_label(g, "New character while playing one", tip)
+	_new_character = OptionButton.new()
+	_new_character.tooltip_text = tip
+	for m in NEW_CHARACTER:
+		_new_character.add_item(m[1])
+	_new_character.item_selected.connect(func(i: int): send.call({"type": "gameplay-set", "set": {"newCharacter": NEW_CHARACTER[i][0]}}))
+	g.add_child(_new_character)
+	tip = "On: a player's first random character stands. It is kept for them until they play it, also when they leave.\nOff: they can roll as often as they like."
+	_row_label(g, "No re-rolls", tip)
+	_no_rerolls = CheckBox.new()
+	_no_rerolls.tooltip_text = tip
+	_no_rerolls.toggled.connect(func(on: bool): send.call({"type": "gameplay-set", "set": {"rerolls": not on}}))
+	g.add_child(_no_rerolls)
+	_again_box = VBoxContainer.new()
+	box.add_child(_again_box)
+
+
+# The rules bot says how it is now.
+func set_gameplay(msg: Dictionary) -> void:
+	for i in NEW_CHARACTER.size():
+		if NEW_CHARACTER[i][0] == str(msg.get("newCharacter", "")):
+			_new_character.select(i)
+	var none := not bool(msg.get("rerolls", true))
+	_no_rerolls.set_pressed_no_signal(none)
+	for c in _again_box.get_children():
+		_again_box.remove_child(c)
+		c.queue_free()
+	var players: Array = msg["players"] if msg.get("players") is Array else []
+	_again_box.visible = none and not players.is_empty()
+	var head := Label.new()
+	head.text = "May roll once more:"
+	_again_box.add_child(head)
+	for p in players:
+		if not p is Dictionary:
+			continue
+		var b := CheckBox.new()
+		b.text = str(p.get("name", "?"))
+		b.tooltip_text = "Lets this player throw away their random character and roll another, one time."
+		b.set_pressed_no_signal(bool(p.get("on", false)))
+		b.toggled.connect(func(on: bool): send.call({"type": "gameplay-set", "player": str(p.get("id", "")), "on": on}))
+		_again_box.add_child(b)
 
 
 func _tab(title: String) -> GridContainer:

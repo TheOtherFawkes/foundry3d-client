@@ -210,7 +210,7 @@ const BODY_REACH := 1.6            # how near to a body to search it
 const SHOP_REACH := 2.0            # and to somebody who sells
 const BODY_AIM := 0.45             # and how straight at it, beside something else to use
 # What counts on the creation screen; the rest comes when we enter the world.
-const MAKING_ONLY := ["system", "making", "joined", "char-options", "char-owned", "char-rolled", "error", "load-scene", "asset-ready", "started"]
+const MAKING_ONLY := ["system", "making", "joined", "char-options", "char-owned", "char-rolled", "char-rules", "error", "load-scene", "asset-ready", "started"]
 const SCENE_ONLY := ["turn-state", "turn-moved", "ground", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather", "travel", "ping", "area",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
 	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level", "scene-level"]
@@ -534,6 +534,8 @@ func _ready() -> void:
 	settings.menu_hud = func(): hud.editor.open()
 	settings.menu_characters = func(): char_creator.toggle()
 	settings.menu_leave = _ask_leave
+	settings.send = _send
+	settings.is_gm = func(): return joined and is_dm
 	settings.menu_can_return = func(): return possessing and is_dm
 	add_child(settings)
 	_set_quality(int(settings.value("quality")), false)
@@ -1736,6 +1738,13 @@ func _on_module_message(msg: Dictionary) -> void:
 				char_creator.on_message(msg)
 		"char-owned":
 			char_creator.on_message(msg)
+		"char-rules":
+			char_creator.on_message(msg)
+			if joined and not is_dm and str(msg.get("text", "")) != "":
+				roll_label.text = str(msg["text"])
+		"gameplay":
+			if is_dm:
+				settings.set_gameplay(msg)
 		"making-list":
 			if is_dm:
 				roll_prompt.on_message(msg)

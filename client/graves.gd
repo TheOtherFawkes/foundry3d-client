@@ -1,7 +1,8 @@
 extends Node3D
 # Gravestones for the dead characters of the players, near the spawn point of the
 # scene, with their names on them. The rules bot sends who is dead (message
-# "graves"); nothing of it is saved with the scene. Every computer works out the
+# "graves"), if the game system's rules module has gravestones at all (Mörk Borg's does:
+# its rule "graves"); this only draws them. Nothing of it is saved with the scene. Every computer works out the
 # places by itself, the same way: grave number n always gets place n.
 # They are only to look at: nobody bumps into them.
 #

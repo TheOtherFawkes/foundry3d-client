@@ -134,6 +134,7 @@ func _set_theme() -> void:
 	sb.set_corner_radius_all(3)
 	sb.set_content_margin_all(2)
 	t.set_stylebox("panel", "PanelContainer", sb)
+	_light_boxes(t)
 	w.theme = t
 
 
@@ -940,14 +941,18 @@ func _window_theme() -> Theme:
 		for type in ["CheckBox", "CheckButton"]:
 			window_theme.set_stylebox(state, type, StyleBoxEmpty.new())
 	window_theme.set_color("checkbox_checked_color", "CheckBox", Color(0.45, 0.75, 1.0))
+	_light_boxes(window_theme)
+	return window_theme
+
+
+func _light_boxes(to: Theme) -> void:
 	# Godot's own unticked box is nearly as dark as the window: draw one with a light edge.
 	for s in [["unchecked", Color(0.62, 0.66, 0.74)], ["unchecked_disabled", Color(0.36, 0.38, 0.43)]]:
 		var box := Image.create(16, 16, false, Image.FORMAT_RGBA8)
 		box.fill_rect(Rect2i(1, 1, 14, 14), s[1])
 		box.fill_rect(Rect2i(2, 2, 12, 12), Color(0.09, 0.1, 0.12))
-		window_theme.set_icon(s[0], "CheckBox", ImageTexture.create_from_image(box))
-	window_theme.set_color("checkbox_unchecked_color", "CheckBox", Color.WHITE)
-	return window_theme
+		to.set_icon(s[0], "CheckBox", ImageTexture.create_from_image(box))
+	to.set_color("checkbox_unchecked_color", "CheckBox", Color.WHITE)
 
 
 # A window: a title row and the panel under it, which scrolls.

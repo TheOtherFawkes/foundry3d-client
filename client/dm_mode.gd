@@ -4581,6 +4581,7 @@ var can_defend := true         # the game system has rules for enemies' attacks 
 # Which rules the bot has for the world's game system (from main); its message "system" says the rest.
 func set_rules(names: Array, system: Dictionary) -> void:
 	rule_names = names
+	builder.grave_check.visible = names.has("graves")
 	initiative_words = system["initiativeWords"] if system.get("initiativeWords") is Dictionary else {}
 	if rule_buttons.has("partyInitiative"):
 		rule_buttons["partyInitiative"].tooltip_text = str(initiative_words.get("hint", "Click to switch between one roll for each side and one for everybody. Counts from the next fight on."))
@@ -8141,7 +8142,7 @@ const EDIT_ITEMS := [
 	[-1],
 	[13, "Remove all enemies...", "", "Take every creature out of this scene (asks first)."],
 	[-1],
-	[9, "Settings...", "", "Graphics, audio, controls and interface, saved on this computer."],
+	[9, "Settings...", "", "Graphics, audio, controls and interface, saved on this computer. Gameplay: the rules for everybody in this world."],
 ]
 const VIEW_ITEMS := [
 	[8, "Go to the players", "find_players", "Moves your view to the players' characters, all of them in the picture. Only your view moves."],

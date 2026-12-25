@@ -1276,6 +1276,39 @@ module.exports = (data) => {
         ...(isCharacter(actor) && value === 0 && fate === undefined ? { flow: { kind: "broken", at: "brokenAsk", easier: {} } } : {}) };
     },
 
+    // A character is killed for good (README, "Down and dead"): below 0, so no Broken roll.
+    die: ({ actor }) => ({ "system.hp.value": -1, "system.hp.max": hpOf(actor).max || 1 }),
+
+    // Gravestones for the players' dead characters (README, "Gravestones").
+    // Flag foundry3d.grave = { n: its place, how, by, gone }; it goes when the character lives again.
+    async graves({ actors, set }) {
+      const flag = (doc, k) => doc.getFlag("foundry3d", k);
+      if (typeof set.on === "boolean") await game.user.setFlag("foundry3d", "graves", set.on);
+      const used = new Set(actors.map((a) => flag(a.actor, "grave")).filter((g) => g && !g.gone).map((g) => g.n));
+      const list = [];
+      for (const { actor, state, who, busy, how } of actors) {
+        let g = flag(actor, "grave");
+        if (state !== "dead") {
+          if (g) await actor.unsetFlag("foundry3d", "grave");
+          continue;
+        }
+        if (busy) continue;
+        if (!g) {
+          let n = 0;
+          while (used.has(n)) n++;
+          used.add(n);
+          g = { n, how: how?.how || "", by: how?.by || "" }; // by: a creature
+          await actor.setFlag("foundry3d", "grave", g);
+        }
+        if (set.gone?.includes(actor.id)) {
+          await actor.setFlag("foundry3d", "grave", { gone: true });
+          continue;
+        }
+        if (!g.gone) list.push({ id: actor.id, n: g.n, name: actor.name, what: who, how: g.how || "", ...(g.by ? { by: g.by } : {}) });
+      }
+      return { on: flag(game.user, "graves") !== false, list: list.sort((a, b) => a.n - b.n) };
+    },
+
     // What can be taken from a body (README, "Bodies"): everything but the class and the feats, and the silver.
     // Out of the hand first, and out of its bag: the system deletes what is in a container along with it.
     loot: ({ actor }) => ({

@@ -4,6 +4,7 @@
     "character"
   ],
   "npcType": "follower",
+  "rerolls": false,
   "notCreatures": [
     "container",
     "misery-tracker"

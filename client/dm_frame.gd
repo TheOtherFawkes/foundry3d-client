@@ -64,7 +64,7 @@ const WINDOWS := {
 		["dm.library", "Library", "Creatures and items."],
 		["dm.selection", "Selection", "Who is picked: hit points, attacks, abilities, looks."],
 		["dm.combat", "Combat", "Turn-based mode, who is in the fight, and the dice log with every roll and attack."],
-		["dm.world", "World", "The weather everybody has now, the gravestones, the difficult ground players see, and which triggers have gone off, with their reset."],
+		["dm.world", "World", "The weather everybody has now, the difficult ground players see, and which triggers have gone off, with their reset."],
 		["dm.music", "Music", "Play and stop playlists for everyone, and set the volumes for everyone."],
 		["dm.chat", "Chat and dice", "Write to everyone or whisper, roll dice, and draw from Foundry's roll tables."],
 		["dm.handouts", "Handouts", "Foundry's journal: show players a picture or a text, and make new ones."],

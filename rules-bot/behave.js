@@ -109,7 +109,8 @@ const does = (o) => !!o && (!["", "stay"].includes(o.move) || !!o.flee.on);
 // on = what this needs from bot.js:
 //   isLive(name), inFight(name), playedAt(b) (where whoever plays that creature has it, else null),
 //   people(sc) [{ key, userId, name, x, z, y }],
-//   leader(sc, users, last) (where the player among these is whom it follows, { key, x, z, y }, or null),
+//   leader(sc, users, last, of) (where the player among these is whom it follows, { key, x, z, y }, or null;
+//   of = which character of theirs it belongs to, followers.js),
 //   bring(sc, b, at) (puts it beside there at once), askRoutes(sc, list), write(list) (returns ids that are gone),
 //   walk(sc, id, from, path, speed), lockedAt(sc, from, path) (index of the point behind a locked door, else -1),
 //   zone(sc, b, x, z), near(sc, trigger, who, that) (a distance trigger goes off), noteSpot(sc, e), tell(sc)
@@ -127,7 +128,7 @@ module.exports = (on) => {
         const at = where(b);
         Object.assign(e, { x: at.x, z: at.z, y: at.y });
       }
-      Object.assign(b, { name: e.name, friendly: e.dp === 1, dead: !!e.dead, body: !!e.body, owners: e.ow || [], stuck: e.mv === 0, pace: e.mv || 1, ownTurn: !!e.ot, at: { x: e.x, z: e.z, y: e.y || 0 }, rot: e.rot || 0 });
+      Object.assign(b, { name: e.name, friendly: e.dp === 1, dead: !!e.dead, body: !!e.body, owners: e.ow || [], of: e.of || "", stuck: e.mv === 0, pace: e.mv || 1, ownTurn: !!e.ot, at: { x: e.x, z: e.z, y: e.y || 0 }, rot: e.rot || 0 });
       if (b.text !== e.bh) {
         b.text = e.bh;
         b.own = parse(e.bh);
@@ -333,7 +334,7 @@ module.exports = (on) => {
   const isFollowing = (b) => !b.dead && !b.body && !b.held && mainOf(b)?.move === "follow" && !on.playedAt(b);
   // Whom it follows: { key, x, z, y }, or null (not here).
   function leaderOf(sc, b, whom, people) {
-    if (!whom) return on.leader(sc, b.owners || [], b.lead);
+    if (!whom) return on.leader(sc, b.owners || [], b.lead, b.of);
     const at = where(b);
     const list = named(people.concat(all(sc).filter((o) => o !== b && !o.dead).map((o) => ({ key: "e:" + o.id, id: o.id, name: o.name, ...where(o) }))), whom);
     return list.sort((x, y) => dist(x, at) - dist(y, at))[0] || null;

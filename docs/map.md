@@ -23,7 +23,8 @@ there. "Target" notes below say where a job moves a part.
   come in with their backtraces (Logger); scripts add events with DebugLog.event().
 - `client/settings.gd` (J2): the Settings screen (Graphics, Audio, Controls
   with rebinding, Interface; saved in `user://settings.cfg`), opened from
-  the launch screen, the GM top bar and the Game menu; and the Game menu
+  the launch screen, the GM top bar and the Game menu; its tab Gameplay (GM, in a
+  world) is kept in Foundry by `rules-bot/new_characters.js`; and the Game menu
   (Esc) for the player and the GM in Play as. `client/sounds.gd` makes the
   Music, Ambience ("Ambient") and Effects audio buses its volumes set, and loads sound files.
 - `client/terrain_sheet.gd`: draws the ground of the ground storey in chunks: the terrain,
@@ -64,6 +65,9 @@ there. "Target" notes below say where a job moves a part.
   Random (from the ticked classes), one class, or blank. A roll shows on the
   right before it is played. Also the creation screen of a player who joins without a
   character (`first`; the bot's side: `rules-bot/bot.js`, "Players without a character").
+  The warning before a new one replaces a living one (`_may`), the GM's yes and re-rolls:
+  `rules-bot/new_characters.js`. Check: `tools/check_new_character.js`.
+- `rules-bot/followers.js`: which character a player's creature belongs to; nobody's once that one is dead.
 - `client/dm_object_ride.gd`: Selection, Scene mode: makes vehicles or mounts of picked objects.
 - `client/follower_orders.gd` (`main.followers`): a follower picked by a click, then right click = go there or attack.
 - `client/mirror_clip.gd`: the left-handed version of any attack animation; `character_parts.gd in_hand` mirrors what is held. Check: `tests/either_hand_check.tscn`.
@@ -72,7 +76,7 @@ there. "Target" notes below say where a job moves a part.
 - `client/road.gd` (`view.road`): the road of a travel scene, the scenery beside it and how one walks along. `client/dm_travel.gd` (`dm.travel_ui`): its settings and Set off / Stop in the World window. `rules-bot/travel.js`: where the party is, and who comes along without a player. Checks: `tests/travel_check.tscn`, `tools/check_travel.js`.
 - `client/game_window.gd`: size and place of every window that isn't one of the GM's side windows; `client/window_edges.gd`: the edges to drag, for all of them. Checked by `client/tests/windows_check.gd`.
 - `client/loot_window.gd`: what a body carries, with Take and Take all (E next to it). The bot's side is `rules-bot/bodies.js`.
-- `client/graves.gd`: the gravestones of the players' dead characters near the spawn point, their names and the line one reads up close. Who is dead comes from the bot (message `graves`); the places are worked out here. The GM's switch: World window in Play mode (`dm_builder.gd _grave_controls`).
+- `client/graves.gd`: the gravestones of the players' dead characters near the spawn point, their names and the line one reads up close. Which there are comes from the bot (message `graves`, the game system's own rule `graves`); the places are worked out here. The GM's switch: World window in Play mode (`dm_builder.gd _grave_controls`).
 - `client/dm_fill.gd`: the GM's window "Fill the scene" (Library, Play mode): suggests fights, treasure and a shop, which the GM changes and places; also a creature's own shop (Selection > Shop...). `client/shop_window.gd`: what a player sees of a shop. The bot's side is `rules-bot/fill.js`.
 - `client/clean_up.gd`: the GM's Clean up window (World, Play mode): old characters, gravestones and bodies. The bot's side is `rules-bot/cleanup.js`.
 - `client/status_window.gd`: the GM's Status effects window (Selection, Play mode): puts Foundry's status effects on the picked creatures and characters. The bot's side is `rules-bot/status.js`; who has which comes with the message `positions` (`fxs`, `fx`, `mv`; `foundry.js getPositions`). `client/status_icons.gd` = their pictures, above heads (`avatar.gd show_effects`) and in the HUD piece "effects" (`hud.gd set_effects`).

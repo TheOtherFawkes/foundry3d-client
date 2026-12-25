@@ -583,7 +583,8 @@ func _name_controls(all: VBoxContainer) -> void:
 		dm._button(row, b[0], func(): dm._send_here({"type": "enemy-names", "on": b[1]})).tooltip_text = b[2]
 
 
-# Play mode: the gravestones of the players' dead characters (graves.gd), in every scene of this world.
+# Play mode: the gravestones of the players' dead characters (graves.gd), in every scene of this world. Only
+# where the game system's rules module has them (dm_mode.gd set_rules).
 func _grave_controls(all: VBoxContainer) -> void:
 	var box: VBoxContainer = dm._part(all)
 	parts["graves"] = box
@@ -595,7 +596,7 @@ func _grave_controls(all: VBoxContainer) -> void:
 	grave_check.focus_mode = Control.FOCUS_NONE
 	grave_check.toggled.connect(func(on): dm.send.call({"type": "graves-set", "on": on}))
 	box.add_child(grave_check)
-	dm._button(box, "Clean up...", dm.open_clean_up).tooltip_text = "Opens a list of all characters, gravestones and bodies, to remove old ones: some, or everything dead at once. It asks before anything goes."
+	dm._button(box, "Clean up...", dm.open_clean_up).tooltip_text = "Opens a list of all old characters and bodies, to remove old ones: some, or everything dead at once. It asks before anything goes."
 
 
 func sync_graves(on: bool) -> void:
