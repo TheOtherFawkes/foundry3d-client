@@ -12,6 +12,7 @@ class Link extends "res://foundry_link.gd":
 	func send_module(data: Dictionary) -> void:
 		sent.append(data)
 
+const InputActions := preload("res://input_actions.gd")
 const SKIP := ["Quit", "Quit game"]
 # Values that change by themselves or say nothing.
 const NOISE := ["quiet", "status_time", "undo_last", "undo_check", "frame_took", "now_state", "undo_pending_label", "undo_floors", "undo_grounds", "changed_controls", "_t_dark"]
@@ -21,6 +22,7 @@ const HERE := [Vector2(900, 480), Vector2(1010, 560)]
 var out: FileAccess
 var used := {}
 var only := ""
+var only_state := ""           # --state=<part of its name>: only those
 var home := {}                 # the scene everything starts from
 var gestures := {}             # state -> what the tool makes there with its settings as they are
 var nothing := 0
@@ -34,6 +36,8 @@ func _ready() -> void:
 			out = FileAccess.open(a.trim_prefix("--out="), FileAccess.WRITE)
 		elif a.begins_with("--only="):
 			only = a.trim_prefix("--only=")
+		elif a.begins_with("--state="):
+			only_state = a.trim_prefix("--state=")
 	get_window().size = Vector2i(1920, 1200)
 	get_window().gui_embed_subwindows = true
 	RenderingServer.render_loop_enabled = false
@@ -82,10 +86,20 @@ func _start() -> void:
 	await _wait(20)
 
 
+func _play() -> void:
+	dm.content._picks["items"] = {"src": "world", "id": "i1", "name": "Rope", "type": "misc"}
+	dm.content._show_picks()
+	await super()
+
+
 # ---------------- Every state: all controls in it that were not used yet ----------------
 
 func _look(state: String, more := {}) -> void:
+	if only_state != "" and not state.contains(only_state):
+		return
 	state_now = state
+	if state == "Play, tool Item":
+		_msg({"type": "content-list", "kind": "items", "packs": {}, "itemTypes": ["misc", "weapon"], "list": [{"src": "world", "id": "i1", "name": "Rope", "type": "misc"}, {"src": "world", "id": "i2", "name": "Axe", "type": "weapon"}]})
 	await _wait(6)
 	var places: Array = more.keys().map(func(n): return [str(n).strip_edges(), more[n]])
 	if more.is_empty():
@@ -159,6 +173,8 @@ func _say(key: String, what: String, changed: String) -> void:
 
 # Opens one with `open` and uses everything in the window that came (or in what `open` returns).
 func _one(state: String, open: Callable) -> void:
+	if only_state != "" and not state.contains(only_state):
+		return
 	opener = func():
 		var before := _open_windows()
 		var got = await open.call()
@@ -174,9 +190,11 @@ func _one(state: String, open: Callable) -> void:
 		_say(state + " | Window | -", "open", "NOTHING opened")
 	else:
 		overlay = root is Control and root.get_window() == get_window()
+		root_now = root
 		await _look(state, {state: root})
 	opener = Callable()
 	overlay = false
+	root_now = null
 	keep = []
 	await _close()
 
@@ -285,10 +303,10 @@ func _use(key: String, c: Control, where: String) -> void:
 		return
 	if not is_instance_valid(c) or not c.is_visible_in_tree():
 		return
-	var makes: bool = where == "Tool settings" and dm.edit_mode
+	var makes: bool = where == "Tool settings" and (dm.edit_mode or dm.gm_tool in ["place", "item"]) or where == "Generator"
 	if makes and not gestures.has(state_now):
 		gestures[state_now] = await _gesture()
-		_say("Tool settings | The tool | -", "drag on the map", "makes " + ", ".join(_diff_text({}, gestures[state_now])) if gestures[state_now] != {} else "NOTHING made")
+		_say("Tool settings | The tool | -", "drag on the map", "makes " + ", ".join(_diff_text({}, gestures[state_now])) if gestures[state_now] != {} else "NOTHING made (%s)" % why)
 		await _wait(2)
 		if is_instance_valid(c):
 			await _show(c)
@@ -329,6 +347,8 @@ func _use(key: String, c: Control, where: String) -> void:
 		await _step(key, "type %s (was %s)" % [snappedf(next, 0.01), was], c, func(): await _type(c.get_line_edit(), str(snappedf(next, maxf(c.step, 0.01)))), makes)
 		if is_instance_valid(c) and c.is_visible_in_tree():
 			await _type(c.get_line_edit(), str(was))
+			if c.value != was:
+				c.value = was
 	elif c is Range:
 		var was: float = c.value
 		var r: float = (was - c.min_value) / (c.max_value - c.min_value)
@@ -364,6 +384,10 @@ func _tree(key: String, c: Tree, makes: bool) -> void:
 		_say(key, "-", "empty list")
 		return
 	it = it.get_first_child()
+	for n in 4:  # (tags with things in them are shut at first)
+		if it.get_first_child() != null:
+			it.collapsed = false
+			it = it.get_first_child()
 	for n in 40:
 		if it == null or it.is_selectable(0) and not it.is_selected(0) and it.get_first_child() == null:
 			break
@@ -410,7 +434,7 @@ func _step(key: String, what: String, c: Control, act: Callable, makes: bool) ->
 			said.append("%s: %s%s" % [part, ", ".join(diff.slice(0, 6)), "" if diff.size() < 7 else " (+%d)" % (diff.size() - 6)])
 	if makes and gestures.get(state_now) != null:
 		if before["scene"] != after["scene"]:
-			_scene_back()
+			await _scene_back()
 		if _open_windows().is_empty():
 			var made = await _gesture()
 			if made != gestures[state_now]:
@@ -447,7 +471,7 @@ func _screen(not_this) -> Dictionary:
 
 func _read(n: Node, not_this, d: Dictionary) -> void:
 	for c in n.get_children():
-		if c == not_this:
+		if c == not_this or (c is CanvasLayer or c is Window) and not c.visible:
 			continue
 		if c is Control:
 			if not c.visible:
@@ -463,10 +487,17 @@ func _read(n: Node, not_this, d: Dictionary) -> void:
 			if c is ItemList:
 				t = str(range(c.item_count).map(func(i): return c.get_item_text(i)).hash()) + str(c.get_selected_items())
 			if c is Tree and c.get_root() != null:
-				t = str(c.get_root().get_child_count()) + str(c.get_selected())
+				t = "%s %s" % [_rows(c.get_root()), c.get_selected()]
 			if t != "":
 				d["%s \"%s\"" % [c.get_class(), t.left(40)]] = true
 		_read(c, not_this, d)
+
+
+func _rows(it: TreeItem) -> int:
+	var h := hash([it.get_text(0), it.collapsed, it.is_checked(0)])
+	for k in it.get_children():
+		h = hash([h, _rows(k)])
+	return h
 
 
 # The variables of the game's own scripts.
@@ -496,6 +527,8 @@ func _values() -> Dictionary:
 				d[name] = v
 		if o[1] is Camera3D:
 			d[o[0]] = o[1].transform
+	if dm != null and dm.generator != null:
+		d["the generator's settings"] = dm.generator.settings().hash()
 	d["camera"] = m.camera.transform if "camera" in m else null
 	return d
 
@@ -517,13 +550,26 @@ func _scene_keys(a: Dictionary, b: Dictionary) -> Array:
 	return keys
 
 
+# With SHOTS: of what each tool makes; if the folder's name has "clicks" in it, of every click.
+func _picture(name: String) -> void:
+	RenderingServer.render_loop_enabled = true
+	await _wait(3)
+	await RenderingServer.frame_post_draw
+	RenderingServer.render_loop_enabled = false
+	get_viewport().get_texture().get_image().save_png(shots.path_join(name.validate_filename() + ".png"))
+
+
 # ---------------- What the tool makes ----------------
 
 # Drags with the tool in use across the map, and says what came of it.
 func _gesture() -> Dictionary:
+	if dm.edit_mode and state_now.contains("enerator"):
+		return {"map": str(load("res://dungeon_gen.gd").generate(dm.generator.settings())["scene"]).hash()}
 	if not _open_windows().is_empty():
+		why = "open: %s" % [_windows_text().keys()]
 		return {}
 	var was: Dictionary = dm._snapshot()
+	m.link.sent.clear()
 	if dm.tool == "stickers" and str(dm.stickers_ui.picture) == "":
 		dm.stickers_ui.use("grass")
 	seed(1)
@@ -538,14 +584,18 @@ func _gesture() -> Dictionary:
 			await _mouse(at.lerp(to, (i + 1) / 4.0))
 	if dm.tool == "terrain":
 		await get_tree().create_timer(0.3).timeout
+	var on := get_viewport().gui_get_hovered_control()
+	why = "windows %s, under the mouse %s, camera %s, level %s, modal %s, mode %s" % [_windows_text().keys(), on, m.camera.position, dm.view.edit_level, InputActions.modal_open, Input.mouse_mode]
 	await _mouse(to, false)
 	await _wait(3)
 	if shots != "" and not gestures.has(state_now):
-		RenderingServer.render_loop_enabled = true
-		await _wait(3)
-		await RenderingServer.frame_post_draw
-		RenderingServer.render_loop_enabled = false
-		get_viewport().get_texture().get_image().save_png(shots.path_join("tool_%s.png" % state_now.validate_filename()))
+		await _picture("tool_" + state_now)
+	if not dm.edit_mode:
+		var sent := {}
+		for d in m.link.sent:
+			if not str(d.get("type", "")) in ["here", "scene-view"]:
+				sent[d["type"]] = str(d)
+		return sent
 	var now: Dictionary = dm._snapshot()
 	var made := {}
 	for part in ["scene", "logic"]:
@@ -557,7 +607,7 @@ func _gesture() -> Dictionary:
 				made[k] = now[part][k]
 				if before is Array and now[part][k] is Array:
 					made[k] = now[part][k].filter(func(e): return not e in before)
-	_scene_back()
+	await _scene_back()
 	return JSON.parse_string(RegEx.create_from_string("\"(t|join)[0-9]{12,}\"").sub(JSON.stringify(made), "\"id\"", true))
 
 
@@ -572,12 +622,10 @@ func _diff_text(a: Dictionary, b: Dictionary) -> Array:
 	return list
 
 
-func _scene_back() -> void:
+func _scene_back() -> void:  # (as an undo does)
 	var now: Dictionary = dm._snapshot()
-	if now["scene"] != home["scene"]:
-		dm.view.apply_data(now["scene"], home["scene"], true)
-	if now["logic"] != home["logic"]:
-		dm._set_logic(home["logic"])
+	if not dm._same_state(now, home):
+		await dm._go_to(now, home)
 	dm._undo_forget()
 
 
@@ -585,7 +633,7 @@ func _scene_back() -> void:
 
 func _hold() -> Dictionary:
 	home = dm._snapshot()
-	return {"edit": dm.edit_mode, "tool": dm.tool, "gm": dm.gm_tool, "sel": dm.builder.sel.duplicate(true), "picked": dm.selection.duplicate(),
+	return {"edit": dm.edit_mode, "tool": dm.tool, "gm": dm.gm_tool, "sel": dm.builder.sel.duplicate(true), "ids": dm.view.props.keys(), "picked": dm.selection.duplicate(),
 		"panels": [m.panels.slots.duplicate(true), m.panels.floats.duplicate(true)], "focus": dm.focus, "zoom": dm.zoom, "yaw": dm.cam_yaw, "pitch": dm.cam_pitch,
 		"level": dm.view.edit_level, "loaded": dm.loaded_scene, "shown": dm.shown_scene}
 
@@ -593,14 +641,15 @@ func _hold() -> Dictionary:
 func _close() -> void:
 	for w in _open_windows():
 		if not w in keep:
-			w.hide()
+			if w.has_method("close"):
+				w.close()
+			else:
+				w.hide()
 	for w in keep:
 		if is_instance_valid(w) and not w.visible and not opener.is_valid():
 			w.show()
-	if overlay:
-		return
-	for o in [m.settings, m.look_editor, m.char_creator, m.macro_editor, dm.npc_dialog]:
-		if o != null and o.is_open():
+	for o in [m.settings, m.look_editor, m.char_creator, m.macro_editor, dm.npc_dialog, m.hud.editor, m.sheet, m.roll_log, m.handouts, m.loot_window, m.sheet_import]:
+		if o != null and o.is_open() and not (overlay and root_now is Control and (o == m.settings and m.settings.is_ancestor_of(root_now) or o.get("panel") == root_now or o.get("window") == root_now)):
 			o.close()
 	if m.panels.help_open():
 		m.panels.toggle_help()
@@ -611,13 +660,17 @@ func _back(was: Dictionary) -> void:
 	await _close()
 	if not dm.active:
 		m._return_to_gm()
-	_scene_back()
+	await _scene_back()
 	if dm.edit_mode != was["edit"]:
 		dm._set_edit_mode(was["edit"])
 	if was["edit"] and dm.tool != was["tool"]:
 		dm._set_tool(was["tool"])
 	if not was["edit"] and dm.gm_tool != was["gm"]:
 		dm._use_gm_tool(was["gm"])
+	for e in was["sel"]:  # (an object that was gone for a while has another number)
+		if e["t"] == "prop" and not dm.view.props.has(e["i"]):
+			e["i"] = dm.view.props.keys()[was["ids"].find(e["i"])]
+	was["ids"] = dm.view.props.keys()
 	if was["edit"] and str(dm.builder.sel) != str(was["sel"]):
 		dm.builder.sel = was["sel"].duplicate(true)
 		if not dm.builder.sel.is_empty():
@@ -632,6 +685,11 @@ func _back(was: Dictionary) -> void:
 		m.panels._layout_slots()
 	for k in [["focus", "focus"], ["zoom", "zoom"], ["yaw", "cam_yaw"], ["pitch", "cam_pitch"], ["loaded", "loaded_scene"], ["shown", "shown_scene"]]:
 		dm.set(k[1], was[k[0]])
+	if dm.level_spin.value != was["level"]:
+		dm.level_spin.value = was["level"]
+	if InputActions.modal_open and not overlay and keep.is_empty():
+		_say("- | - | -", "back to the map", "NOTHING: the map still takes no keys (modal_open)")
+		InputActions.modal_open = false
 	dm.cam_glide = {} if dm.cam_glide is Dictionary else null
 	dm._update_camera()
 	get_viewport().gui_release_focus()
@@ -642,8 +700,10 @@ func _back(was: Dictionary) -> void:
 
 var held := false
 var covered := ""
+var why := ""                  # the tool made nothing: how things stood
 var keep: Array = []           # windows that belong to this state
 var opener := Callable()       # opens the window this state is about, returns what is in it
+var root_now = null
 var overlay := false           # it is one of our own, drawn over the map
 
 func _mouse(at: Vector2, press = null) -> void:
@@ -658,7 +718,8 @@ func _mouse(at: Vector2, press = null) -> void:
 	e.button_mask = MOUSE_BUTTON_MASK_LEFT if held else 0
 	e.position = at
 	e.global_position = at
-	get_viewport().push_input(e, true)
+	Input.parse_input_event(e)  # (lists that open have to know that the button is held)
+	Input.flush_buffered_events()
 	await _wait(2)
 
 
@@ -688,6 +749,8 @@ func _click_at(c: Control, at: Vector2) -> void:
 	await _show(c)
 	var spot := _corner(c) + at
 	await _mouse(spot)
+	if shots != "" and shots.contains("clicks"):
+		await _picture("%03d %s" % [actions, _label(c)])
 	var on: Control = c.get_window().gui_get_hovered_control()
 	if on != c and (on == null or not c.is_ancestor_of(on)):
 		covered = "nothing (%s)" % spot if on == null else "%s \"%s\"" % [on.get_class(), on.get("text") if "text" in on else on.name]
@@ -716,6 +779,8 @@ func _type(c: LineEdit, text: String) -> void:
 		covered += " (no typing in it)"
 		return
 	c.select_all()
+	if text == "":
+		await _key(KEY_DELETE)
 	await _keys(text)
 	await _key(KEY_ENTER)
 

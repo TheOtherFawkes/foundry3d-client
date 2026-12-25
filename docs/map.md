@@ -158,6 +158,10 @@ there. "Target" notes below say where a job moves a part.
   pictures, only of what is in view. Checked by `client/tests/viewer_check.tscn`.
 - `client/tests/menu_check.gd`, run by `tools/check_menus.sh`: checks every GM
   control against `client/tests/menu_list.txt` and the rules in `docs/ui-rules.md`.
+- `client/tests/controls_check.gd`, run by `tools/check_controls.sh <report> [--only=part] [--state=name]`:
+  presses, picks, types and drags every one of those controls (players' windows too) with
+  real input and writes down what each changed: scene, messages, windows, texts, and what a
+  tool makes afterwards. "NOTHING" and "COVERED" lines are the ones to look at.
 - `rules-bot/names.js`: what players may know of a creature: takes names and hit points out of everything the bot sends them. `tools/check_names.js` (`node tools/check_names.js`): checks it, every switch, and what stands on a player's and the GM's screen (`client/tests/names_check.gd`).
 - `tools/check_looks.js` (`node tools/check_looks.js`): the bot's side of looks: own pictures, and the lists creatures draw from (`rules-bot/looks.js`; the GM's window is `client/looks_window.gd`), and Save as default for this kind.
 - `tools/check_creature_looks.js`: Change look..., Save as default for this kind and Looks of its kind... in the real game.

@@ -289,6 +289,7 @@ var zone_mat_sel: StandardMaterial3D
 
 var trig_list: OptionButton
 var trig_name: LineEdit
+var trig_needs: Array = []        # its buttons that need a trigger
 var trig_script: TextEdit
 var template_list: OptionButton
 var template_line: LineEdit
@@ -4442,15 +4443,16 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	creature_buttons["stats"].tooltip_text = "Everything Foundry keeps of them: hit points, abilities, armor, attack, weapons and other items. For the picked ones, or for all of their kind."
 	creature_buttons["look"] = _button(row, "Change look...", _on_edit_look)
 	creature_buttons["look"].tooltip_text = "What the picked creatures look like, in the character editor: a 3D model with outfit, colours and items, the flat picture of their Foundry avatar, or any object or animal. Saved on them for everyone."
-	creature_buttons["draw"] = _button(row, "Random look", func():
+	var more_box := HFlowContainer.new()  # seldom needed
+	creature_buttons["draw"] = _button(more_box, "Random look", func():
 		if _can_edit_enemies():
 			_send_here({"type": "enemy-draw", "ids": _picked_ids()}))
 	creature_buttons["draw"].tooltip_text = "Each picked creature draws another look from its kind's list (Looks of its kind...)."
-	creature_buttons["looks"] = _button(row, "Looks of its kind...", func():
+	creature_buttons["looks"] = _button(more_box, "Looks of its kind...", func():
 		if enemies.has(selected_id):
 			_open_looks({"id": selected_id}, str(enemies[selected_id]["name"])))
 	creature_buttons["looks"].tooltip_text = "How tall this kind is and how it stands, and any number of looks for it, from which new ones draw at random: models, objects and pictures, how often each comes up, and 3D, 2D or both."
-	creature_buttons["model"] = _button(row, "Back to model", _on_reset_look)
+	creature_buttons["model"] = _button(more_box, "Back to model", _on_reset_look)
 	creature_buttons["model"].tooltip_text = "Drop its own look: it shows the model it was placed with again."
 	act_menu = MenuButton.new()
 	act_menu.text = "Animate"
@@ -4473,6 +4475,7 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	creature_buttons["copy"].tooltip_text = "Puts another one on the nearest free square."
 	creature_buttons["delete"] = _button(row, "Delete", _on_delete)
 	creature_buttons["delete"].tooltip_text = "Remove the picked creatures, the picked character of a disconnected player (it comes back when they rejoin), or a player's further character (it comes back when they play it). Bodies only ever go this way."
+	SoundMixer._fold(creature_box, "More about looks", "Several looks for its kind, drawing another one, and going back to the model.").add_child(more_box)
 
 
 # Places a creature. A model imported on this computer goes to Foundry first.
@@ -6061,7 +6064,9 @@ func _build_trigger_ui() -> void:
 	trig_list.item_selected.connect(func(i: int): _select_trigger(i))
 	row.add_child(trig_list)
 	_button(row, "New", _on_new_trigger).tooltip_text = "A new trigger, with a starting script."
-	_button(row, "Delete", _on_delete_trigger).tooltip_text = "Delete this trigger."
+	var remove := _button(row, "Delete", _on_delete_trigger)
+	remove.tooltip_text = "Delete this trigger."
+	trig_needs = [remove]
 	row = HBoxContainer.new()
 	box.add_child(row)
 	_label(row, "Name")
@@ -6106,7 +6111,8 @@ func _build_trigger_ui() -> void:
 	template_line.tooltip_text = "The line to add; change it first if you like."
 	template_line.text_submitted.connect(func(_t): _on_add_line())
 	row.add_child(template_line)
-	_button(row, "Add line", _on_add_line).tooltip_text = "Puts it under the line the cursor is on."
+	trig_needs.append(_button(row, "Add line", _on_add_line))
+	trig_needs[-1].tooltip_text = "Puts it under the line the cursor is on."
 	template_name = OptionButton.new()
 	template_name.focus_mode = Control.FOCUS_NONE
 	template_name.fit_to_longest_item = false
@@ -6133,6 +6139,7 @@ func _build_trigger_ui() -> void:
 	row = HBoxContainer.new()
 	box.add_child(row)
 	var check := _button(row, "Check script", _on_check_script)
+	trig_needs.append(check)
 	check.tooltip_text = "Looks for mistakes."
 	trig_script.set_meta("submit_button", check)
 	trig_result = _label(box, "")
@@ -6345,6 +6352,8 @@ func _refresh_trigger_ui() -> void:
 		trig_script.text = ""
 	trig_name.editable = has
 	trig_script.editable = has
+	for b in trig_needs:
+		b.disabled = not has
 	var names := PackedStringArray()
 	for c in checkpoints:
 		names.append("%s (%d, %d)" % [c["name"], c["x"], c["z"]])
