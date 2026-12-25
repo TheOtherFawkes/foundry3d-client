@@ -32,7 +32,7 @@ const TOOLS := {
 			["pictures", "Pictures", "Place a picture as scenery: a standing cutout, a piece of wall, floor or ceiling, or a wide strip of trees, hills or mountains far away. Right click removes. {rotate} turns, Ctrl+wheel turns 15°, Shift+wheel resizes the one in hand."],
 			["effect", "Effects", "Place fire, smoke, waterfalls and other effects. {rotate} turns."]]],
 		["LIGHT & SOUND", [
-			["light", "Light", "Click to place a light or a darkness. Right click removes the nearest."],
+			["light", "Light", "Click to place a light, a darkness, smoke or fog. Right click removes the nearest."],
 			["sound", "Sound", "Click to place a looping sound that fades with distance and is muffled by walls. Right click removes."]]],
 		["MARKERS", [
 			["trigger", "Trigger zone", "Paint where the picked trigger works, and write what it does (right drag removes)."],

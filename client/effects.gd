@@ -7,6 +7,7 @@ extends RefCounted
 #  - Scene effects the DM places: fire, smoke, waterfall, sparkles.
 
 const SCENE_EFFECTS := ["fire", "smoke", "waterfall", "sparkles"]
+const IN_WIND := "in_wind"       # group: particles the wind carries along (scene_weather.gd)
 const PROJECTILE_SPEED := 18.0   # grid squares per second
 
 const WATER_SHADER := """
@@ -94,6 +95,9 @@ static func make_scene_effect(kind: String) -> Node3D:
 	for c in root.get_children():
 		if c is CPUParticles3D:
 			c.preprocess = c.lifetime
+			if kind in ["fire", "smoke"]:
+				c.set_meta("gravity", c.gravity)
+				c.add_to_group(IN_WIND)
 	return root
 
 

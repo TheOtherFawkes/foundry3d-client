@@ -7,6 +7,11 @@ const Sounds := preload("res://sounds.gd")
 const Models := preload("res://models.gd")
 const DARK_TIP := "A cloud of darkness instead of a light: no light and no sight gets into it or through it, also in evenly lit scenes. Walls and shut doors stop it. You see through it while \"Players' light\" is off."
 
+const SMOKE_TIP := "Smoke or fog: it fills the space around it from the floor up to the ceiling, also of a room under a roof. Walls and shut doors stop it, open doors and windows let it out. Lamps light it, the wind outside carries it along. Who can't be seen through it can't be seen for the rules either."
+const KINDS := ["Light", "Darkness", "Smoke or fog"]  # the place = "neg" of a light
+const SMOKE_COLOUR := "a0a0a0"
+const THICK_TIP := "How thick it is. 100 = one sees about 3 m far in it, 20 = a haze."
+
 const DIM_TIP := "From the bright radius on, the light fades evenly and is gone this many squares from it."
 
 var dm                          # dm_mode.gd
@@ -17,7 +22,9 @@ var amb_label: Label
 var bright: SpinBox
 var dim: SpinBox
 var colour: ColorPickerButton
-var darkness: CheckBox
+var kind: OptionButton          # KINDS
+var thick: SpinBox
+var thick_row: Control
 var bright_row: Control
 var dim_row: Control
 var colour_row: Control
@@ -57,6 +64,13 @@ func build_world(owner_dm, box: VBoxContainer) -> void:
 
 
 func build_light(box: VBoxContainer) -> void:
+	kind = OptionButton.new()
+	kind.focus_mode = Control.FOCUS_NONE
+	for k in KINDS:
+		kind.add_item(k)
+	kind.tooltip_text = "What a click places.\nDarkness: " + DARK_TIP + "\nSmoke or fog: " + SMOKE_TIP
+	kind.item_selected.connect(_pick_kind)
+	_row(box, "Kind").add_child(kind)
 	bright_row = _row(box, "Bright")
 	bright = _spin(bright_row, 0, 60, 0.5, 2, "Full brightness up to this many squares from the light.")
 	dim_row = _row(box, "Dim")
@@ -66,24 +80,33 @@ func build_light(box: VBoxContainer) -> void:
 	colour.color = Color("ffcc88")
 	colour.edit_alpha = false
 	colour.focus_mode = Control.FOCUS_NONE
-	colour.tooltip_text = "The colour of the next light."
+	colour.tooltip_text = "The colour of the next one."
 	colour.custom_minimum_size = Vector2(40, 24)
 	colour_row.add_child(colour)
-	darkness = CheckBox.new()
-	darkness.text = "Darkness"
-	darkness.tooltip_text = DARK_TIP
-	darkness.focus_mode = Control.FOCUS_NONE
-	darkness.toggled.connect(_show_light_rows)
-	box.add_child(darkness)
+	thick_row = _row(box, "Thickness (%)")
+	thick = _spin(thick_row, 0, 200, 10, 100, THICK_TIP)
 	light_on = _follow_list(box, "light")
+	_show_light_rows()
 
 
-# Darkness has one radius and no colour.
-func _show_light_rows(dark: bool) -> void:
-	bright_row.visible = not dark
-	colour_row.visible = not dark
-	(dim_row.get_child(0) as Label).text = "Radius" if dark else "Dim"
-	dim.tooltip_text = "The darkness reaches this many squares, or up to the nearest wall." if dark else DIM_TIP
+# Another kind: smoke starts grey, a light in its warm colour. Each keeps the colour picked for it.
+var _colours := {0: Color("ffcc88"), 2: Color(SMOKE_COLOUR)}
+var _was := 0
+func _pick_kind(k: int) -> void:
+	_colours[_was] = colour.color
+	_was = k
+	colour.color = _colours.get(k, colour.color)
+	_show_light_rows()
+
+
+# Darkness has one radius and no colour, smoke no bright part.
+func _show_light_rows() -> void:
+	var k := kind.selected
+	bright_row.visible = k == 0
+	colour_row.visible = k != 1
+	thick_row.visible = k == 2
+	(dim_row.get_child(0) as Label).text = "Dim" if k == 0 else "Radius"
+	dim.tooltip_text = DIM_TIP if k == 0 else "It reaches this many squares, or up to the nearest wall."
 
 
 func build_sound(box: VBoxContainer) -> void:
@@ -172,10 +195,12 @@ func place(p: Vector3, tool: String, erase: bool) -> String:
 	if erase:
 		return "Removed." if dm.view.remove_fx_near(p, list) else "Nothing of that kind near there."
 	if tool == "light":
-		_placed = dm.view.add_light(p, minf(bright.value, dim.value) if darkness.button_pressed else bright.value, dim.value, colour.color.to_html(false), 1 if darkness.button_pressed else 0, _follow_name(light_on))
+		_placed = dm.view.add_light(p, bright.value if kind.selected == 0 else minf(bright.value, dim.value), dim.value, colour.color.to_html(false), kind.selected, _follow_name(light_on))
 		var l: Dictionary = dm.view.lights[_placed]
 		_share = float(l["b"]) / float(l["d"]) if float(l["d"]) > 0.0 else 0.5
-		return "Darkness placed." if darkness.button_pressed else "Light placed."
+		if kind.selected == 2 and thick.value != 100.0:
+			l["e"] = thick.value
+		return "%s placed." % KINDS[kind.selected]
 	var s: String = sound_file.text.strip_edges() if _sound() == "" else _sound()
 	if s == "":
 		return "Type the sound file's path first."

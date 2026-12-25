@@ -1101,6 +1101,14 @@ async function behaveSet({ sceneId, list }) {
   if (updates.length) await scene.updateEmbeddedDocuments("Token", updates);
 }
 
+// Whether they are inside, and their weather, for everything that runs in Foundry (bot.js notePlaces).
+async function placesSet({ sceneId, list }) {
+  const scene = game.scenes.get(sceneId);
+  const updates = list.filter(({ id, place }) => scene.tokens.get(id) && JSON.stringify(scene.tokens.get(id).flags?.foundry3d?.place) !== JSON.stringify(place))
+    .map(({ id, place }) => ({ _id: id, "flags.foundry3d.place": place }));
+  if (updates.length) await scene.updateEmbeddedDocuments("Token", updates);
+}
+
 // Several creatures in one write. Returns the ids of those that no longer exist.
 async function enemiesMove({ sceneId, list }) {
   const scene = game.scenes.get(sceneId);
@@ -1381,7 +1389,9 @@ async function enemyRanges({ sceneId, ids }) {
 async function abilities({ actorId, sceneId, tokenId, enemy }) {
   const actor = enemy ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
   const list = (actor && globalThis.foundry3dRules?.abilities?.({ actor })) || [];
-  return list.map((a) => (a.alone ? a : { ...a, ...globalThis.foundry3dArea?.(actor, a.id) }));
+  const own = (doc) => { try { return JSON.parse(doc?.getFlag?.("foundry3d", "buttons") || "{}") || {}; } catch { return {}; } };
+  const changed = (id) => own(actor)[id] || own(actor.items.get(id.replace(/^\w+:/, "")))[id.replace(/:.*/, "")]; // (buttons.js)
+  return list.map((a) => ({ ...(a.alone ? a : { ...a, ...globalThis.foundry3dArea?.(actor, a.id) }), ...(changed(a.id) ? { changed: changed(a.id).s ? 1 : 0, label: changed(a.id).n || "" } : {}) }));
 }
 
 // The area the GM gives something a character or creature can do, for every use from now on. area:
@@ -1611,7 +1621,17 @@ async function sheetData({ actorId, sceneId, tokenId }) {
     if (area) areas[a.id] = { ...area, name: a.name, range: a.range || null };
   }
   const core = foundry3dCore, health = core.hpPath(actor) ? core.hp(actor) : null;
-  const out = { hud: by("hud"), areas, name: actor.name, hp: health, weapons: [], ...(by("sheet") || {}) };
+  // Buttons that were changed (buttons.js): key -> { n: another name, c: 1 = a script of its own }.
+  const buttons = {};
+  for (const doc of [actor, ...actor.items]) {
+    let own = {};
+    try { own = JSON.parse(doc.getFlag?.("foundry3d", "buttons") || "{}") || {}; } catch { /* damaged: as if there were none */ }
+    for (const [k, e] of Object.entries(own)) {
+      const [what, delta] = k.split(":");
+      buttons[doc === actor ? k : `${what}:${doc.id}${delta ? ":" + delta : ""}`] = { n: e.n || "", c: e.s ? 1 : 0 };
+    }
+  }
+  const out = { hud: by("hud"), areas, buttons, name: actor.name, hp: health, weapons: [], ...(by("sheet") || {}) };
   if (out.left) return out;
   // Any system: hit points, abilities, and everything they carry.
   const strip = (html) => String(html?.value ?? (typeof html === "string" ? html : "")).replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
@@ -2409,6 +2429,7 @@ module.exports = {
   startNames,
   showNames,
   enemiesMove,
+  placesSet,
   possessInfo,
   enemyDelete,
   spawnedEnemies,

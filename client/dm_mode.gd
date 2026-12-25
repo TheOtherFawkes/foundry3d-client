@@ -280,7 +280,7 @@ var trigger_templates := [
 	"OPEN \"Door\"", "CLOSE \"Door\"", "TOGGLE \"Door\"", "LOCK \"Door\"", "UNLOCK \"Door\"",
 	"IF open \"Door\"", "IF locked \"Door\"",
 	"SHOW \"Sticker\"", "HIDE \"Sticker\"",
-	"WEATHER RAIN", "WEATHER SNOW STRENGTH 60 WIND 3 FADE 10", "WEATHER CLEAR FADE 10", "WEATHER SCENE",
+	"WEATHER RAIN", "WEATHER SNOW STRENGTH 60 WIND 3 FADE 10", "WEATHER CLEAR FADE 10", "WEATHER CLEAR WIND 9 FADE 10", "WEATHER SCENE",
 	"IF weather rain", "IF time 18:00 TO 6:00", "IF outside", "IF inside",
 	"SPAWN warrior COUNT 2 AT x z", "SPAWN warrior FOR player", "PLACE chest AT x z", "GIVE \"Torch\"",
 ]
@@ -383,6 +383,7 @@ var picked_walls_box: VBoxContainer  # Selection: what several picked walls shar
 var thing_row: HFlowContainer  # Selection: what can be done with picked things
 var thing_buttons := {}        # Edit menu id -> its button there
 var door_button: Button
+var edit_button: Callable      # set by main: opens what an ability of somebody does (macro_editor.gd): its id, name, and whose
 var edit_sheet                 # set by main: the GM's side of the sheet window (sheet_edit.gd)
 var behave: Behave              # Selection: what creatures do by themselves
 var creature_box: VBoxContainer  # Selection: what can be done with picked creatures and characters
@@ -1586,8 +1587,13 @@ func _inspect_light(i: int):
 	var add := func(title: String, type: int, key: String, getter: Callable, tip: String, hint := PROPERTY_HINT_NONE, hint_text := "") -> void:
 		p.add_property(title, type, func(v): _inspect_light_set(i, key, v), getter, tip, hint, hint_text)
 	add.call("Switched on", TYPE_BOOL, "off", func(): return int(l.call().get("off", 0)) == 0, "Off: it does nothing, for players and for the rules.")
-	var dark := int(l.call().get("neg", 0)) == 1
-	if dark:
+	var what := int(l.call().get("neg", 0))
+	add.call("Kind", TYPE_INT, "neg", func(): return int(l.call().get("neg", 0)), "Darkness: %s\nSmoke or fog: %s" % [DmFx.DARK_TIP, DmFx.SMOKE_TIP], PROPERTY_HINT_ENUM, ",".join(DmFx.KINDS))
+	if what == 2:
+		add.call("Radius", TYPE_FLOAT, "d", func(): return float(l.call().get("d", 0.0)), "It reaches this many squares, or up to the nearest wall.")
+		add.call("Thickness", TYPE_FLOAT, "e", func(): return float(l.call().get("e", 100.0)) / 100.0, "How thick it is. 1 = one sees about 3 m far in it, 0.2 = a haze.")
+		add.call("Colour", TYPE_COLOR, "c", func(): return Color(str(l.call().get("c", DmFx.SMOKE_COLOUR))), "The colour of the smoke or fog.", PROPERTY_HINT_COLOR_NO_ALPHA)
+	elif what == 1:
 		add.call("Radius", TYPE_FLOAT, "d", func(): return float(l.call().get("d", 0.0)), "The darkness reaches this many squares, or up to the nearest wall.")
 	else:
 		add.call("Brightness", TYPE_FLOAT, "e", func(): return float(l.call().get("e", 100.0)) / 100.0, "How strong the light is, with no upper limit. A new light has 1; 2 is twice as strong.")
@@ -1595,7 +1601,6 @@ func _inspect_light(i: int):
 		add.call("Dim radius", TYPE_FLOAT, "d", func(): return float(l.call().get("d", 0.0)), "The light fades out and is gone this many squares from it.")
 		add.call("Colour", TYPE_COLOR, "c", func(): return Color(str(l.call().get("c", "ffcc88"))), "The light's colour.", PROPERTY_HINT_COLOR_NO_ALPHA)
 		add.call("Shadows", TYPE_BOOL, "sh", func(): return int(l.call().get("sh", 1)) == 1, "Objects and characters cast shadows in this light (how many lights do so at once depends on Graphics quality). Walls always block light.")
-	add.call("Darkness", TYPE_BOOL, "neg", func(): return int(l.call().get("neg", 0)) == 1, DmFx.DARK_TIP)
 	var titles := PackedStringArray()
 	for k in names.size():
 		titles.append("%s:%d" % [str(names[k]).replace(",", " ").replace(":", " ") if k > 0 else "Nothing", k])
@@ -1617,7 +1622,7 @@ func _inspect_light_set(i: int, key: String, v) -> void:
 	if i >= view.lights.size():
 		return
 	var titles := {"off": "light on / off", "e": "light brightness", "b": "light radius", "d": "light radius", "c": "light colour",
-		"sh": "light shadows", "neg": "light darkness", "on": "light attachment", "pos": "light position"}
+		"sh": "light shadows", "neg": "kind of light", "on": "light attachment", "pos": "light position"}
 	_inspect_edit(titles[key], "light:%d:%s" % [i, key], func():
 		var l: Dictionary = view.lights[i]
 		match key:
@@ -1644,7 +1649,9 @@ func _inspect_light_set(i: int, key: String, v) -> void:
 			"c":
 				l["c"] = (v as Color).to_html(false)
 			"neg":
-				l["neg"] = 1 if v else 0
+				l["neg"] = clampi(int(v), 0, 2)
+				if l["neg"] == 2 and l["c"] == "ffcc88":
+					l["c"] = DmFx.SMOKE_COLOUR  # not the colour of a lamp
 			"on":
 				if int(v) > 0 and int(v) < inspect_follow.size():
 					l["on"] = inspect_follow[int(v)]
@@ -2355,6 +2362,8 @@ func _inspect_refresh() -> void:
 		elif selected_player != "" and others.has(selected_player):
 			var pl: Dictionary = others[selected_player]
 			info = {"name": str(pl.get("name", "?")), "type": "Player character", "pos": (pl["node"] as Node3D).global_position}
+	if info.get("type", "") in ["Creature", "Player character"]:  # what triggers, macros and rules get to know
+		info["type"] += ", outside" if view.fx.weather.is_open(enemies[one["i"]]["node"] if not one.is_empty() else others[selected_player]["node"]) else ", inside (under a roof)"
 	panels.set_heading("dm.selection", "Selection" + (": " + str(info["name"]) if info.has("name") else ""))
 	inspect_type.text = "Type: " + str(info["type"]) if info.has("type") else ""
 	inspect_type.visible = inspect_type.text != ""
@@ -2381,7 +2390,7 @@ func _inspect_info(r: Dictionary) -> Dictionary:
 			var pos := Vector3(float(e["x"]), float(e["y"]) + h, float(e["z"]))
 			if r["t"] == "sound":
 				return {"name": str(e["s"]).get_file().get_basename().capitalize(), "type": "Sound", "pos": pos}
-			var kind := "Darkness" if int(e.get("neg", 0)) == 1 else "Light"
+			var kind: String = DmFx.KINDS[int(e.get("neg", 0))]
 			if str(e.get("on", "")) != "":
 				return {"name": "%s %d" % [kind, int(r["i"]) + 1], "type": kind, "with": e["on"]}
 			return {"name": "%s %d" % [kind, int(r["i"]) + 1], "type": kind, "pos": pos}
@@ -4857,12 +4866,30 @@ func _show_abilities(list: Array) -> void:
 		if not a is Dictionary:
 			continue
 		if bool(a.get("alone", false)):  # a test: for nobody else, so it is rolled at once
-			_button(ability_box, str(a.get("name", "")).left(40), func():
+			var t := _button(ability_box, _ability_name(a), func():
 				_stop_aiming()
-				_send_here({"type": "act", "by": _actor(), "ability": str(a.get("id", ""))})).tooltip_text = "Rolls it now. Everyone sees the result."
+				_send_here({"type": "act", "by": _actor(), "ability": str(a.get("id", "")), "name": str(a.get("name", ""))}))
+			t.tooltip_text = "Rolls it now. Everyone sees the result."
+			_can_change(t, a)
 			continue
-		var b := _button(ability_box, str(a.get("name", "")).left(40), func(): _aim(a))
+		var b := _button(ability_box, _ability_name(a), func(): _aim(a))
 		b.tooltip_text = "%s\n%s\nThen click whoever it is for. Shift + click picks several." % [str(a.get("group", "")), str(a.get("hint", "")).left(400)]
+		_can_change(b, a)
+
+
+func _ability_name(a: Dictionary) -> String:
+	return str(a["label"] if str(a.get("label", "")) != "" else a.get("name", "")).left(40)
+
+
+# A right click changes what an ability does; one that was changed is yellow.
+func _can_change(b: Button, a: Dictionary) -> void:
+	b.tooltip_text += "\nRight click: change what it does."
+	if int(a.get("changed", 0)) == 1:
+		b.add_theme_color_override("font_color", Color(0.95, 0.85, 0.2))
+		b.tooltip_text += " (It was changed.)"
+	b.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_RIGHT:
+			edit_button.call(str(a.get("id", "")), str(a.get("name", "")), _actor()))
 
 
 func _aim(a: Dictionary) -> void:
@@ -5045,7 +5072,7 @@ func _use_ability(targets: Array) -> void:
 	var me := _node_of(aiming["by"])
 	targets = targets.filter(func(t): return _node_of(t) != null)
 	if me != null:
-		_send_here({"type": "act", "by": aiming["by"], "ability": aiming["ability"], "targets": targets, "area": aiming.get("area"),
+		_send_here({"type": "act", "by": aiming["by"], "ability": aiming["ability"], "name": aiming["name"], "targets": targets, "area": aiming.get("area"),
 			"inside": view.fx.weather.inside(me.position), "light": targets.map(func(t): return _light_pair(me.position, _node_of(t).position))})
 		var names := ", ".join(PackedStringArray(targets.map(_side_name_of)))
 		_gm_status("%s: %s%s ..." % [_side_name_of(aiming["by"]), aiming["name"], "" if names == "" else " on " + names])
