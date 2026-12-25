@@ -18,6 +18,7 @@ var others: Dictionary         # set by dm_mode: user id -> {name, ...}
 var on_picked: Callable        # set by dm_mode: ("place" or "item") something was picked in the list
 var on_status: Callable        # set by dm_mode: a message for the bottom line
 var open_npc: Callable         # set by dm_mode: opens "New creature..."
+var open_fill: Callable        # set by dm_mode: opens "Fill the scene..."
 var kind := "enemies"          # "items" or "enemies"
 var kinds: Array = []          # the game's own creature kinds [{id, name}], from the rules bot
 var results: Array = []        # what the list shows: [{src, id, name, type}]; src "kind" = one of `kinds` (id "" = random)
@@ -104,6 +105,7 @@ func build(box: VBoxContainer) -> void:
 	_status = _label(box, "")
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
+	_button(box, "Fill the scene...", func(): open_fill.call()).tooltip_text = "Suggests a fight, treasure or a shop that suits the characters here, drawn from Foundry's creatures, items, compendiums and roll tables. You change it as you like before anything is placed."
 	_new_creature = _button(box, "New creature...", func(): open_npc.call())
 	_new_creature.tooltip_text = "Make a character of your own: name, type, attitude, model; then click the map to place it and dress it."
 	_new_item = _button(box, "New item...", func(): _form.visible = _new_item.button_pressed)

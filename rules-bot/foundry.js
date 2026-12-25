@@ -316,6 +316,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       dp: Number(t.disposition) || 0, // 1 friendly, 0 neutral, -1 hostile (travel.js)
       bh: typeof f.behave === "string" ? f.behave : "", // what it does by itself (behave.js)
       ...((o) => (o.length ? { ow: o } : {}))(players.filter((u) => t.actor?.ownership?.[u.id] === 3).map((u) => u.id)), // whose it is
+      ...(typeof f.shop === "string" && f.shop.includes('"open":true') ? { sh: 1 } : {}), // sells what it carries (fill.js)
       ride: f.ride || null, // its seats, and who is on them (riders.js)
       on: f.riders || null,
       hp,
