@@ -230,6 +230,11 @@ func _own() -> void:
 		if id == "player.trade":
 			var things := range(12).map(func(i): return {"id": str(i), "name": "Rusty thing with a long name, number %d" % i, "type": "misc", "n": 1 + i, "part": i > 0, "give": 0})
 			m.trade_window.on_message({"type": "trade", "id": 1, "seq": 0, "v": 1, "with": {"name": "Karva"}, "mine": {"items": things, "money": [{"label": "Silver", "path": "s", "n": 12, "give": 0}]}, "theirs": {"items": things.slice(0, 3)}})
+		if id == "player.shop":
+			m.shop_window.id = "x"
+			m.shop_window.on_message({"type": "shop", "id": "x", "name": "Old Karva", "money": {"label": "Silver", "path": "s", "n": 40},
+				"wares": range(12).map(func(i): return {"id": str(i), "name": "Rusty thing with a long name, number %d" % i, "type": "misc", "n": 1 + i, "stack": i > 0, "price": 5 * i}),
+				"mine": range(3).map(func(i): return {"id": "m%d" % i, "name": "Rope, thing number %d" % i, "type": "misc", "n": 1, "price": 2})})
 		if id == "player.handouts":
 			m.handouts.is_gm = func(): return false
 			m.handouts.on_message({"type": "handouts", "first": true, "last": true, "list": range(6).map(func(i): return {"id": str(i), "name": "A letter, number %d" % i, "pages": []})})
@@ -294,6 +299,8 @@ func _own() -> void:
 		GameWindow.all().erase(keeper.id)
 		if id == "settings":
 			m.settings.close()
+		if id == "player.shop":
+			m.shop_window.forget()
 		w.visible = false
 		up.visible = was
 		await _wait()
@@ -512,7 +519,7 @@ func _godot_room() -> void:
 			return t,
 		"Clean up": func(): dm.open_clean_up(); return dm.clean_up,
 		"Status effects": func(): dm.open_status(); return dm.status_window,
-		"Fill the scene": func(): dm._set_edit_mode(false); dm.open_fill(); return dm.fill,
+		"Fill the scene": func(): dm.loaded_scene = "crypt"; dm._set_edit_mode(false); dm.open_fill(); return dm.fill,
 		"Turn rules": func(): dm.open_turn_rules(); return dm.turn_rules,
 		"Looks": func(): dm._open_looks({"type": "skeleton-minion"}, "Skeleton Minion"); return dm.looks_window,
 		"Clutter": func(): dm.generator._edit_clutter(); return dm.generator._clutter,
@@ -560,3 +567,4 @@ func _godot_room() -> void:
 		await _shot("godot_" + what.replace(" ", "_") + "_small")
 		w.hide()
 		await _wait(3)
+	dm._set_edit_mode(true)  # (Fill the scene is a window of Play mode)
