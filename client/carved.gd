@@ -22,7 +22,7 @@ const ZERO := 128               # the surface; above it is air
 const LOWEST := 0.06            # no floor lower than this: the ground storey's ground lies at 0
 const BIAS := 1 << 20           # makes numbers positive before they are divided
 const FEET := [0.5, 0.95]       # heights above the feet at which a body has to fit
-const KNEE := 0.35              # how much the floor may rise from one column to the next to be one way
+const KNEE := 0.4               # how much the floor may rise from one column to the next to be one way
 const CRUST := -0.96            # rock deeper than this from any air stops nothing: it isn't there
 const SHEETS := 1.0e7           # pathfind.gd: levels from here on are floors of a cave
 const Areas := preload("res://areas.gd")
@@ -289,6 +289,10 @@ func gap(p: Vector3, radius: float) -> float:
 		var q := p + Vector3(0, h, 0)
 		var v := at(q)
 		if v > CRUST and v < 0.99 and not _is_open(q):
+			if v > 0.0 and v < radius:  # (bumps make the field flatter than true distance in places)
+				var g := Vector3(at(q + Vector3(0.2, 0, 0)) - at(q - Vector3(0.2, 0, 0)), at(q + Vector3(0, 0.2, 0)) - at(q - Vector3(0, 0.2, 0)),
+						at(q + Vector3(0, 0, 0.2)) - at(q - Vector3(0, 0, 0.2))) / 0.4
+				v /= clampf(g.length(), 0.6, 1.0)
 			best = minf(best, v - radius)
 	return best
 

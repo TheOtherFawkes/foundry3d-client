@@ -102,7 +102,7 @@ func _fits(mine: Dictionary, at: Vector2i, y: float) -> bool:
 	for x in range(-1, 2):
 		for z in range(-1, 2):
 			var q := at + Vector2i(x, z)
-			if mine.has(q) and absf(mine[q] - y) > rock.KNEE * 1.5:
+			if mine.has(q) and absf(mine[q] - y) > rock.KNEE:
 				return false
 	return true
 
@@ -237,8 +237,12 @@ func _outline(tree: SceneTree, m: Dictionary) -> Array:
 			for z in range(-1, 2):
 				var q: Vector2i = at + Vector2i(x, z)
 				if not vals.has(q):
-					var v := _free(q, m[at])  # (open there: a ledge, one stays half a step from it)
-					out[q] = minf(out.get(q, INF), minf(v, -0.02) if v < 0.0 else -0.4)
+					var v := _free(q, m[at])  # (open there: another sheet, or a ledge to stay off)
+					if v < 0.0:
+						v = minf(v, -0.02)
+					else:
+						v = -0.4 if _of.get(q, []).any(func(s): return absf(s[0] - m[at]) <= rock.KNEE) else -20.0
+					out[q] = minf(out.get(q, INF), v)
 	return _loops(vals, out).map(func(l): return Areas.simplify(l, 0.03))
 
 

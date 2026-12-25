@@ -108,6 +108,8 @@ func _map_wrong(o: Dictionary) -> Array:
 	for r in rooms:
 		if r["cut"] == 0:
 			var mid := _inner(PackedVector2Array(r["p"].map(func(q): return Vector2(q[0], q[1]))))
+			if data.has("rock") and v.rock.near(mid, r["y"] + 0.2, 0.8) == -INF:
+				continue  # (under a slope of rock)
 			aims.append(["room %s level %s" % [mid, r["y"]], Vector3(mid.x, r["y"], mid.y)])
 	for r in data["ramps"]:
 		aims.append(["top of stairs", Vector3(r["b"][0], r["y1"], r["b"][1]) + Vector3(r["b"][0] - r["a"][0], 0, r["b"][1] - r["a"][1]).normalized() * 0.6])

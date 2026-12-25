@@ -380,7 +380,8 @@ func put_down() -> void:
 	busy = false
 	_put_node()
 	_show()
-	dm._status("Added '%s'. %s takes it away again.%s" % [piece["name"], InputActions.key_text("undo"),
+	dm._status("Added '%s'. %s takes it away again.%s%s" % [piece["name"], InputActions.key_text("undo"),
+			" Its carved caves stay out: they can't be moved into another scene yet." if piece["scene"].has("rock") else "",
 			"" if r["left_out"] == 0 else " %d things that lie on squares had no place at that height or on that square." % r["left_out"]])
 
 
