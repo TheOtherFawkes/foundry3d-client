@@ -1014,10 +1014,10 @@ async function enemyPlace({ sceneId, list, types }) {
     if (!actor) throw new Error("That creature is no longer in Foundry.");
     used[e.type] = (used[e.type] || 0) + 1;
     const td = await actor.getTokenDocument({
-      name: actor.name + " " + used[e.type],
+      name: e.name || actor.name + " " + used[e.type],
       actorLink: false,
       hidden: false,
-      displayName: 20,
+      displayName: e.known ? 30 : 20,
       flags: { foundry3d: { enemy: true, unknown: (unknown[e.scene || ""] = (unknown[e.scene || ""] || 0) + 1), type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "", ...(e.behave ? { behave: e.behave } : {}), ...(e.spawned ? { spawned: true } : {}), ...(e.drawn ? { drawn: true, from: e.from } : {}), ...(e.own?.length ? { own: e.own } : {}), ...(e.tall ? { tall: true } : {}) } },
     });
     // Attitude the GM picked (else the actor's own token setting). Any actor may
@@ -1837,7 +1837,7 @@ async function deleteScene({ fileName }) {
       flags: { foundry3d: { logicFor: fileName } },
     });
   }
-  await entry.update({ "flags.foundry3d.deleted": true, "flags.foundry3d.logic": JSON.stringify({ triggers: [], checkpoints: [] }) });
+  await entry.update({ "flags.foundry3d.deleted": true, "flags.foundry3d.imported": "[]", "flags.foundry3d.logic": JSON.stringify({ triggers: [], checkpoints: [] }) });
   return true;
 }
 

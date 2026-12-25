@@ -1,0 +1,953 @@
+{
+	"system": "morkborg",
+	"folder": "Nine Nights Unburied",
+	"actors": [
+		{
+			"key": "hedda",
+			"name": "Hedda Grole",
+			"type": "creature",
+			"hp": 9,
+			"system": {
+				"hp": {
+					"value": 9,
+					"max": 9
+				},
+				"armor": "",
+				"attack": "Bone saw d6",
+				"morale": 9,
+				"special": "<p>Knows every corpse by its feet.</p>",
+				"description": "<p>Undertaker of Crow's Rest. Dry, tired, exact. Has laid out four hundred dead and never yet had to feed one.</p>"
+			},
+			"attitude": "friendly",
+			"known": true,
+			"height": 47,
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Female_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Female_Peasant_Body",
+					"arms": "modular-character-outfits-fantasy/Female_Peasant_Arms",
+					"legs": "modular-character-outfits-fantasy/Female_Peasant_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Female_Peasant_Feet",
+					"hair": "universal-base-characters/Hair_Buns"
+				},
+				"extras": [],
+				"tint": {
+					"skin": "d8b8a4",
+					"body": "3c3a40",
+					"arms": "3c3a40",
+					"legs": "2c2a30",
+					"feet": "4a3a30",
+					"hair": "8c8a86",
+					"beard": "8c8a86",
+					"brows": "8c8a86",
+					"headwear": "3c3a40"
+				}
+			}
+		},
+		{
+			"key": "risen",
+			"name": "The Unburied",
+			"type": "creature",
+			"hp": 6,
+			"system": {
+				"hp": {
+					"value": 6,
+					"max": 6
+				},
+				"armor": "",
+				"attack": "Cold hands d4",
+				"morale": 12,
+				"special": "<p>Falls at 0 HP and gets up again after d6 rounds, unless its name is said over it.</p>",
+				"description": "<p>Somebody's father. The feet still have the tag on.</p>"
+			},
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Male_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Male_Peasant_Body",
+					"arms": "modular-character-outfits-fantasy/Male_Peasant_Arms",
+					"legs": "modular-character-outfits-fantasy/Male_Peasant_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Male_Peasant_Feet",
+					"hair": "universal-base-characters/Hair_Buzzed"
+				},
+				"extras": [],
+				"tint": {
+					"skin": "8f9c84",
+					"body": "7c7868",
+					"arms": "7c7868",
+					"legs": "5a5648",
+					"feet": "4a3a30",
+					"hair": "4c4a44",
+					"beard": "4c4a44",
+					"brows": "4c4a44",
+					"headwear": "7c7868"
+				}
+			}
+		},
+		{
+			"key": "risen-woman",
+			"name": "The Unburied",
+			"type": "creature",
+			"hp": 5,
+			"system": {
+				"hp": {
+					"value": 5,
+					"max": 5
+				},
+				"armor": "",
+				"attack": "Cold hands d4",
+				"morale": 12,
+				"special": "<p>Falls at 0 HP and gets up again after d6 rounds, unless its name is said over it.</p>",
+				"description": "<p>She was buried in her good dress.</p>"
+			},
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Female_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Female_Peasant_Body",
+					"arms": "modular-character-outfits-fantasy/Female_Peasant_Arms",
+					"legs": "modular-character-outfits-fantasy/Female_Peasant_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Female_Peasant_Feet",
+					"hair": "universal-base-characters/Hair_Long"
+				},
+				"extras": [],
+				"tint": {
+					"skin": "8f9c84",
+					"body": "8a8478",
+					"arms": "8a8478",
+					"legs": "5c584e",
+					"feet": "4a3a30",
+					"hair": "5a5248",
+					"beard": "5a5248",
+					"brows": "5a5248",
+					"headwear": "8a8478"
+				}
+			}
+		},
+		{
+			"key": "grave-rat",
+			"name": "Grave Rat",
+			"type": "creature",
+			"hp": 2,
+			"system": {
+				"hp": {
+					"value": 2,
+					"max": 2
+				},
+				"armor": "",
+				"attack": "Bite d3",
+				"morale": 7,
+				"special": "<p>Its bite festers: test Toughness DR 8 or lose 1 HP at dawn.</p>",
+				"description": "<p>Fat, unafraid, and fond of candles.</p>"
+			},
+			"look": {
+				"v": 1,
+				"obj": "asset:bundled/clutter/easy-animated-enemy-pack-jan-2019/Rat.obj",
+				"walk": "waddle",
+				"size": 3.2
+			}
+		},
+		{
+			"key": "ketil",
+			"name": "Ketil One-Shoe",
+			"type": "creature",
+			"hp": 5,
+			"system": {
+				"hp": {
+					"value": 5,
+					"max": 5
+				},
+				"armor": "",
+				"attack": "Boot d3",
+				"morale": 7,
+				"special": "<p>Sells what the dead no longer need. Never says where he got it.</p>",
+				"description": "<p>A pedlar with one good shoe and an eye for yours.</p>"
+			},
+			"attitude": "friendly",
+			"known": true,
+			"height": 45,
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Male_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Male_Ranger_Body",
+					"arms": "modular-character-outfits-fantasy/Male_Ranger_Arms",
+					"legs": "modular-character-outfits-fantasy/Male_Ranger_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Male_Peasant_Feet",
+					"hair": "universal-base-characters/Hair_SimpleParted",
+					"beard": "universal-base-characters/Hair_Beard"
+				},
+				"extras": [
+					"modular-character-outfits-fantasy/Male_Ranger_Body_Belts"
+				],
+				"tint": {
+					"skin": "c8a184",
+					"body": "6c5a34",
+					"arms": "6c5a34",
+					"legs": "3e3424",
+					"feet": "4a3a30",
+					"hair": "6a3c22",
+					"beard": "6a3c22",
+					"brows": "6a3c22",
+					"headwear": "6c5a34"
+				}
+			}
+		},
+		{
+			"key": "gallows-dog",
+			"name": "Gallows Dog",
+			"type": "creature",
+			"hp": 6,
+			"system": {
+				"hp": {
+					"value": 6,
+					"max": 6
+				},
+				"armor": "-d2",
+				"attack": "Bite d6",
+				"morale": 8,
+				"special": "<p>Smells fear: attacks whoever has the fewest HP.</p>",
+				"description": "<p>It learned to wait under the rope.</p>"
+			},
+			"look": {
+				"v": 1,
+				"obj": "asset:bundled/characters/ultimate-animated-animals-july-2021/Wolf.gltf",
+				"size": 0.36
+			}
+		},
+		{
+			"key": "corpse-thief",
+			"name": "Corpse Thief",
+			"type": "creature",
+			"hp": 7,
+			"system": {
+				"hp": {
+					"value": 7,
+					"max": 7
+				},
+				"armor": "-d2",
+				"attack": "Hook and knife d6",
+				"morale": 6,
+				"special": "<p>Flees when the first of them falls.</p>",
+				"description": "<p>They stopped waiting for people to die by themselves.</p>"
+			},
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Male_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Male_Ranger_Body",
+					"arms": "modular-character-outfits-fantasy/Male_Ranger_Arms",
+					"legs": "modular-character-outfits-fantasy/Male_Ranger_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Male_Peasant_Feet",
+					"headwear": "modular-character-outfits-fantasy/Male_Ranger_Head_Hood"
+				},
+				"extras": [
+					"modular-character-outfits-fantasy/Male_Ranger_Body_Belts",
+					"modular-character-outfits-fantasy/Male_Ranger_Arms_Bracer"
+				],
+				"tint": {
+					"skin": "b89a80",
+					"body": "4a4238",
+					"arms": "4a4238",
+					"legs": "302a24",
+					"feet": "4a3a30",
+					"hair": "2a2420",
+					"beard": "2a2420",
+					"brows": "2a2420",
+					"headwear": "3a3630"
+				}
+			}
+		},
+		{
+			"key": "toll-keeper",
+			"name": "Old Marrow",
+			"type": "creature",
+			"hp": 12,
+			"system": {
+				"hp": {
+					"value": 12,
+					"max": 12
+				},
+				"armor": "-d4",
+				"attack": "Halberd d8",
+				"morale": 10,
+				"special": "<p>Cannot be bribed, only answered.</p>",
+				"description": "<p>Keeper of the toll at Tollen Water for longer than anyone has lived.</p>"
+			},
+			"attitude": "neutral",
+			"known": true,
+			"height": 58,
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Male_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Male_Ranger_Body",
+					"arms": "modular-character-outfits-fantasy/Male_Ranger_Arms",
+					"legs": "modular-character-outfits-fantasy/Male_Ranger_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Male_Peasant_Feet",
+					"hair": "universal-base-characters/Hair_Long",
+					"beard": "universal-base-characters/Hair_Beard",
+					"headwear": "modular-character-outfits-fantasy/Male_Ranger_Head_Hood"
+				},
+				"extras": [
+					"modular-character-outfits-fantasy/Male_Ranger_Acc_Pauldron",
+					"modular-character-outfits-fantasy/Male_Ranger_Body_Belts"
+				],
+				"tint": {
+					"skin": "a89c90",
+					"body": "2e3034",
+					"arms": "2e3034",
+					"legs": "24262a",
+					"feet": "4a3a30",
+					"hair": "c8c4bc",
+					"beard": "c8c4bc",
+					"brows": "c8c4bc",
+					"headwear": "26282c"
+				}
+			}
+		},
+		{
+			"key": "anselm",
+			"name": "Brother Anselm",
+			"type": "creature",
+			"hp": 6,
+			"system": {
+				"hp": {
+					"value": 6,
+					"max": 6
+				},
+				"armor": "",
+				"attack": "Staff d4",
+				"morale": 8,
+				"special": "<p>Prays aloud, and gets the words a little wrong.</p>",
+				"description": "<p>Pilgrim, was a monk. Shares his bread with everyone and notices who doesn't eat.</p>"
+			},
+			"attitude": "friendly",
+			"known": true,
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Male_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Male_Peasant_Body",
+					"arms": "modular-character-outfits-fantasy/Male_Peasant_Arms",
+					"legs": "modular-character-outfits-fantasy/Male_Peasant_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Male_Peasant_Feet",
+					"hair": "universal-base-characters/Hair_Buzzed",
+					"beard": "universal-base-characters/Hair_Beard"
+				},
+				"extras": [],
+				"tint": {
+					"skin": "caa88e",
+					"body": "5c4632",
+					"arms": "5c4632",
+					"legs": "46362a",
+					"feet": "4a3a30",
+					"hair": "7a6a58",
+					"beard": "7a6a58",
+					"brows": "7a6a58",
+					"headwear": "5c4632"
+				}
+			}
+		},
+		{
+			"key": "ysolde",
+			"name": "Dame Ysolde",
+			"type": "creature",
+			"hp": 10,
+			"system": {
+				"hp": {
+					"value": 10,
+					"max": 10
+				},
+				"armor": "-d2",
+				"attack": "Sword d6",
+				"morale": 9,
+				"special": "<p>Sworn to see the others to Tollen.</p>",
+				"description": "<p>An old soldier with her husband's name sewn into her coat. She wants it rung for.</p>"
+			},
+			"attitude": "friendly",
+			"known": true,
+			"height": 53,
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Female_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Female_Ranger_Body",
+					"arms": "modular-character-outfits-fantasy/Female_Ranger_Arms",
+					"legs": "modular-character-outfits-fantasy/Female_Ranger_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Female_Peasant_Feet",
+					"hair": "universal-base-characters/Hair_Buzzed"
+				},
+				"extras": [
+					"modular-character-outfits-fantasy/Female_Ranger_Body_Belts",
+					"modular-character-outfits-fantasy/Female_Ranger_Acc_Pauldrons"
+				],
+				"tint": {
+					"skin": "b88f74",
+					"body": "5c2e2a",
+					"arms": "5c2e2a",
+					"legs": "33282a",
+					"feet": "4a3a30",
+					"hair": "b8b4ac",
+					"beard": "b8b4ac",
+					"brows": "b8b4ac",
+					"headwear": "5c2e2a"
+				}
+			}
+		},
+		{
+			"key": "wenna",
+			"name": "Wenna",
+			"type": "creature",
+			"hp": 4,
+			"system": {
+				"hp": {
+					"value": 4,
+					"max": 4
+				},
+				"armor": "",
+				"attack": "Kitchen knife d4",
+				"morale": 6,
+				"special": "<p>Has the sharpest ears in the camp.</p>",
+				"description": "<p>Fourteen, or says so. Carries her brother's shoes.</p>"
+			},
+			"attitude": "friendly",
+			"known": true,
+			"height": 32,
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Female_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Female_Peasant_Body",
+					"arms": "modular-character-outfits-fantasy/Female_Peasant_Arms",
+					"legs": "modular-character-outfits-fantasy/Female_Peasant_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Female_Peasant_Feet",
+					"hair": "universal-base-characters/Hair_SimpleParted"
+				},
+				"extras": [],
+				"tint": {
+					"skin": "d6b096",
+					"body": "7a7450",
+					"arms": "7a7450",
+					"legs": "4c4a38",
+					"feet": "4a3a30",
+					"hair": "9a5a30",
+					"beard": "9a5a30",
+					"brows": "9a5a30",
+					"headwear": "7a7450"
+				}
+			}
+		},
+		{
+			"key": "tomas",
+			"name": "Tomas the Cooper",
+			"type": "creature",
+			"hp": 6,
+			"system": {
+				"hp": {
+					"value": 6,
+					"max": 6
+				},
+				"armor": "",
+				"attack": "Fists d2",
+				"morale": 12,
+				"special": "<p>Has been dead for nine days. If told so kindly he sits down and stays; if told cruelly he screams, and the mere hears.</p>",
+				"description": "<p>Quiet. Wet to the knees though it hasn't rained at the camp. Never eats, never blinks at the smoke.</p>"
+			},
+			"attitude": "friendly",
+			"known": true,
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Male_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Male_Peasant_Body",
+					"arms": "modular-character-outfits-fantasy/Male_Peasant_Arms",
+					"legs": "modular-character-outfits-fantasy/Male_Peasant_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Male_Peasant_Feet",
+					"hair": "universal-base-characters/Hair_SimpleParted"
+				},
+				"extras": [],
+				"tint": {
+					"skin": "b4b49c",
+					"body": "586064",
+					"arms": "586064",
+					"legs": "3c4246",
+					"feet": "4a3a30",
+					"hair": "4a4034",
+					"beard": "4a4034",
+					"brows": "4a4034",
+					"headwear": "586064"
+				}
+			}
+		},
+		{
+			"key": "drowned",
+			"name": "Drowned Pilgrim",
+			"type": "creature",
+			"hp": 7,
+			"system": {
+				"hp": {
+					"value": 7,
+					"max": 7
+				},
+				"armor": "",
+				"attack": "Drags under d6",
+				"morale": 10,
+				"special": "<p>On a hit: test Strength DR 12 or be pulled one step nearer to the water.</p>",
+				"description": "<p>The mere keeps what falls into it, and since the bell fell it gives some back.</p>"
+			},
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Male_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Male_Peasant_Body",
+					"arms": "modular-character-outfits-fantasy/Male_Peasant_Arms",
+					"legs": "modular-character-outfits-fantasy/Male_Peasant_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Male_Peasant_Feet",
+					"hair": "universal-base-characters/Hair_Long"
+				},
+				"extras": [],
+				"tint": {
+					"skin": "7c958e",
+					"body": "465650",
+					"arms": "465650",
+					"legs": "38443f",
+					"feet": "4a3a30",
+					"hair": "2c3a34",
+					"beard": "2c3a34",
+					"brows": "2c3a34",
+					"headwear": "465650"
+				}
+			}
+		},
+		{
+			"key": "krane",
+			"name": "Reeve Aldous Krane",
+			"type": "creature",
+			"hp": 8,
+			"system": {
+				"hp": {
+					"value": 8,
+					"max": 8
+				},
+				"armor": "",
+				"attack": "Silver-topped cane d4",
+				"morale": 7,
+				"special": "<p>Lies with his hands folded.</p>",
+				"description": "<p>Head of Tollen. Sold the bell-metal in his head already, for what it would fetch.</p>"
+			},
+			"attitude": "neutral",
+			"known": true,
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Male_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Male_Ranger_Body",
+					"arms": "modular-character-outfits-fantasy/Male_Ranger_Arms",
+					"legs": "modular-character-outfits-fantasy/Male_Ranger_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Male_Peasant_Feet",
+					"hair": "universal-base-characters/Hair_SimpleParted"
+				},
+				"extras": [
+					"modular-character-outfits-fantasy/Male_Ranger_Body_Belts"
+				],
+				"tint": {
+					"skin": "d2a890",
+					"body": "3a2c4a",
+					"arms": "3a2c4a",
+					"legs": "2a2430",
+					"feet": "4a3a30",
+					"hair": "3a3634",
+					"beard": "3a3634",
+					"brows": "3a3634",
+					"headwear": "3a2c4a"
+				},
+				"width": 1.2
+			}
+		},
+		{
+			"key": "brida",
+			"name": "Brida of the Ninth Bell",
+			"type": "creature",
+			"hp": 7,
+			"system": {
+				"hp": {
+					"value": 7,
+					"max": 7
+				},
+				"armor": "",
+				"attack": "Cleaver d6",
+				"morale": 8,
+				"special": "<p>Keeps a tally of strangers.</p>",
+				"description": "<p>Innkeeper. Loud, warm, frightened. Her cellar door is nailed shut and something knocks from inside in the evenings.</p>"
+			},
+			"attitude": "friendly",
+			"known": true,
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Female_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Female_Peasant_Body",
+					"arms": "modular-character-outfits-fantasy/Female_Peasant_Arms",
+					"legs": "modular-character-outfits-fantasy/Female_Peasant_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Female_Peasant_Feet",
+					"hair": "universal-base-characters/Hair_Buns"
+				},
+				"extras": [],
+				"tint": {
+					"skin": "d4a486",
+					"body": "8c3a30",
+					"arms": "8c3a30",
+					"legs": "4a3a34",
+					"feet": "4a3a30",
+					"hair": "a0481e",
+					"beard": "a0481e",
+					"brows": "a0481e",
+					"headwear": "8c3a30"
+				},
+				"width": 1.15
+			}
+		},
+		{
+			"key": "marta",
+			"name": "Marta Veil",
+			"type": "creature",
+			"hp": 4,
+			"system": {
+				"hp": {
+					"value": 4,
+					"max": 4
+				},
+				"armor": "",
+				"attack": "None",
+				"morale": 10,
+				"special": "<p>Will answer any question that has Liv's name in it.</p>",
+				"description": "<p>The sexton's wife. Sits by a small grave and hums, so that it is not silent there.</p>"
+			},
+			"attitude": "friendly",
+			"known": true,
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Female_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Female_Peasant_Body",
+					"arms": "modular-character-outfits-fantasy/Female_Peasant_Arms",
+					"legs": "modular-character-outfits-fantasy/Female_Peasant_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Female_Peasant_Feet",
+					"hair": "universal-base-characters/Hair_Long"
+				},
+				"extras": [],
+				"tint": {
+					"skin": "cfb8a8",
+					"body": "2a2c34",
+					"arms": "2a2c34",
+					"legs": "20222a",
+					"feet": "4a3a30",
+					"hair": "56504a",
+					"beard": "56504a",
+					"brows": "56504a",
+					"headwear": "2a2c34"
+				}
+			}
+		},
+		{
+			"key": "pim",
+			"name": "Old Pim",
+			"type": "creature",
+			"hp": 5,
+			"system": {
+				"hp": {
+					"value": 5,
+					"max": 5
+				},
+				"armor": "",
+				"attack": "Spade d6",
+				"morale": 8,
+				"special": "<p>Counts under his breath. Never gets past nine.</p>",
+				"description": "<p>Gravedigger. Has dug the same six graves every morning for nine days.</p>"
+			},
+			"attitude": "friendly",
+			"known": true,
+			"height": 44,
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Male_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Male_Peasant_Body",
+					"arms": "modular-character-outfits-fantasy/Male_Peasant_Arms",
+					"legs": "modular-character-outfits-fantasy/Male_Peasant_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Male_Peasant_Feet",
+					"beard": "universal-base-characters/Hair_Beard"
+				},
+				"extras": [],
+				"tint": {
+					"skin": "b8947a",
+					"body": "6a6248",
+					"arms": "6a6248",
+					"legs": "4a4434",
+					"feet": "4a3a30",
+					"hair": "d8d4cc",
+					"beard": "d8d4cc",
+					"brows": "d8d4cc",
+					"headwear": "6a6248"
+				}
+			}
+		},
+		{
+			"key": "villager",
+			"name": "Villager of Tollen",
+			"type": "creature",
+			"hp": 4,
+			"system": {
+				"hp": {
+					"value": 4,
+					"max": 4
+				},
+				"armor": "",
+				"attack": "Pitchfork d4",
+				"morale": 5,
+				"special": "<p>Hides at the first sign of the dead.</p>",
+				"description": "<p>Hasn't slept.</p>"
+			},
+			"attitude": "neutral",
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Male_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Male_Peasant_Body",
+					"arms": "modular-character-outfits-fantasy/Male_Peasant_Arms",
+					"legs": "modular-character-outfits-fantasy/Male_Peasant_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Male_Peasant_Feet",
+					"hair": "universal-base-characters/Hair_SimpleParted"
+				},
+				"extras": [],
+				"tint": {
+					"skin": "c8a088",
+					"body": "746a54",
+					"arms": "746a54",
+					"legs": "4a4438",
+					"feet": "4a3a30",
+					"hair": "5a4632",
+					"beard": "5a4632",
+					"brows": "5a4632",
+					"headwear": "746a54"
+				}
+			}
+		},
+		{
+			"key": "village-woman",
+			"name": "Woman of Tollen",
+			"type": "creature",
+			"hp": 4,
+			"system": {
+				"hp": {
+					"value": 4,
+					"max": 4
+				},
+				"armor": "",
+				"attack": "Broom d3",
+				"morale": 5,
+				"special": "<p>Hides at the first sign of the dead.</p>",
+				"description": "<p>Hasn't slept.</p>"
+			},
+			"attitude": "neutral",
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Female_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Female_Peasant_Body",
+					"arms": "modular-character-outfits-fantasy/Female_Peasant_Arms",
+					"legs": "modular-character-outfits-fantasy/Female_Peasant_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Female_Peasant_Feet",
+					"hair": "universal-base-characters/Hair_Buns"
+				},
+				"extras": [],
+				"tint": {
+					"skin": "d0ac94",
+					"body": "5c6a5c",
+					"arms": "5c6a5c",
+					"legs": "464a40",
+					"feet": "4a3a30",
+					"hair": "6a4a30",
+					"beard": "6a4a30",
+					"brows": "6a4a30",
+					"headwear": "5c6a5c"
+				}
+			}
+		},
+		{
+			"key": "orm",
+			"name": "Orm Veil",
+			"type": "creature",
+			"hp": 8,
+			"system": {
+				"hp": {
+					"value": 8,
+					"max": 8
+				},
+				"armor": "",
+				"attack": "Bell hammer d6",
+				"morale": 9,
+				"special": "<p>Will not fight anyone who says Liv's name.</p>",
+				"description": "<p>Sexton of Tollen. He has been down here for nine nights, holding a rope that goes into the dark.</p>"
+			},
+			"attitude": "neutral",
+			"known": true,
+			"height": 55,
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Male_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Male_Peasant_Body",
+					"arms": "modular-character-outfits-fantasy/Male_Peasant_Arms",
+					"legs": "modular-character-outfits-fantasy/Male_Peasant_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Male_Peasant_Feet",
+					"hair": "universal-base-characters/Hair_Long",
+					"beard": "universal-base-characters/Hair_Beard"
+				},
+				"extras": [],
+				"tint": {
+					"skin": "b89c88",
+					"body": "3c3e44",
+					"arms": "3c3e44",
+					"legs": "2e3034",
+					"feet": "4a3a30",
+					"hair": "6a625a",
+					"beard": "6a625a",
+					"brows": "6a625a",
+					"headwear": "3c3e44"
+				}
+			}
+		},
+		{
+			"key": "unrung",
+			"name": "The Unrung",
+			"type": "creature",
+			"hp": 5,
+			"system": {
+				"hp": {
+					"value": 5,
+					"max": 5
+				},
+				"armor": "",
+				"attack": "Bone claw d4",
+				"morale": 12,
+				"special": "<p>Their mouths move, but nothing is heard within 3 m of them: no spoken spells there.</p>",
+				"description": "<p>Choir of those whose toll was swallowed. They sing with great feeling.</p>"
+			},
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Female_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Female_Peasant_Body",
+					"arms": "modular-character-outfits-fantasy/Female_Peasant_Arms",
+					"legs": "modular-character-outfits-fantasy/Female_Peasant_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Female_Peasant_Feet",
+					"hair": "universal-base-characters/Hair_Long"
+				},
+				"extras": [],
+				"tint": {
+					"skin": "7f8c80",
+					"body": "8a8678",
+					"arms": "8a8678",
+					"legs": "7a7668",
+					"feet": "4a3a30",
+					"hair": "3a3c3a",
+					"beard": "3a3c3a",
+					"brows": "3a3c3a",
+					"headwear": "8a8678"
+				}
+			}
+		},
+		{
+			"key": "cantor",
+			"name": "The Cantor",
+			"type": "creature",
+			"hp": 9,
+			"system": {
+				"hp": {
+					"value": 9,
+					"max": 9
+				},
+				"armor": "-d2",
+				"attack": "Hymnal d6",
+				"morale": 12,
+				"special": "<p>While it stands, the Unrung get back d3 HP each round.</p>",
+				"description": "<p>Beats time for a choir nobody can hear.</p>"
+			},
+			"height": 60,
+			"look": {
+				"v": 1,
+				"base": "universal-base-characters/Superhero_Male_FullBody",
+				"parts": {
+					"body": "modular-character-outfits-fantasy/Male_Peasant_Body",
+					"arms": "modular-character-outfits-fantasy/Male_Peasant_Arms",
+					"legs": "modular-character-outfits-fantasy/Male_Peasant_Legs",
+					"brows": "universal-base-characters/Eyebrows",
+					"feet": "modular-character-outfits-fantasy/Male_Peasant_Feet",
+					"beard": "universal-base-characters/Hair_Beard",
+					"headwear": "modular-character-outfits-fantasy/Male_Ranger_Head_Hood"
+				},
+				"extras": [],
+				"tint": {
+					"skin": "74807a",
+					"body": "3a2024",
+					"arms": "3a2024",
+					"legs": "2a181c",
+					"feet": "4a3a30",
+					"hair": "2a2c2a",
+					"beard": "2a2c2a",
+					"brows": "2a2c2a",
+					"headwear": "3a2024"
+				}
+			}
+		},
+		{
+			"key": "quiet-mouth",
+			"name": "The Quiet Mouth",
+			"type": "creature",
+			"hp": 40,
+			"system": {
+				"hp": {
+					"value": 40,
+					"max": 40
+				},
+				"armor": "-d6",
+				"attack": "Swallow d10",
+				"morale": 10,
+				"special": "<p>Swallowed on a natural 1 to defend: d6 a round, cut free with 8 damage. Every toll of the bell inside it costs it d8 HP and one step of armor (d6, d4, d2, none), and it loses its next turn.</p>",
+				"description": "<p>It is mostly mouth. It came up for the sound, and it has never been so full.</p>"
+			},
+			"look": {
+				"v": 1,
+				"obj": "asset:bundled/clutter/easy-animated-enemy-pack-jan-2019/Frog.obj",
+				"walk": "hop",
+				"size": 30.0,
+				"tint": {
+					"body": "ff9ec8"
+				}
+			},
+			"height": 100
+		}
+	]
+}

@@ -31,6 +31,65 @@ Import file shapes:
 Names: letters, digits, `-` and `_` (others are replaced). An existing scene
 with the same name is overwritten.
 
+## Campaigns: a folder of files
+
+A **folder** in `rules-bot/import/` is imported as one: every `*.json` directly in
+it (folders inside it are ignored). It moves to `import/done/` as a whole, or to
+`failed/` if a file couldn't be used (the others are imported all the same).
+`campaigns/nine-nights-unburied/` is a complete example.
+
+Besides scenes, a file may bring people, things and papers. Who and what comes
+first, whatever the files are called, then the scenes that use them:
+
+```json
+{
+  "system": "morkborg",             // the Foundry game system "type" and "system" below are written for
+  "folder": "My Campaign",          // Foundry folders for all of it; keep it the same in every file and later versions
+  "actors": [{
+    "key": "hedda",                 // what the scenes call it; never change it
+    "name": "Hedda Grole",
+    "type": "creature", "system": {"hp": {"value": 9, "max": 9}, "armor": "", "attack": "Bone saw d6", "morale": 9, "special": "<p>..</p>", "description": "<p>..</p>"},
+    "hp": 9, "description": "Undertaker.",      // used instead with any other game system
+    "attitude": "friendly",         // enemy (usual), neutral, friendly
+    "known": true,                  // players see its name from the start
+    "height": 50,                   // 1-100 and more, 50 = as made, 100 = twice
+    "look": { ... }                 // or "model": "skeleton-minion", "asset:..."
+  }],
+  "items": [{"key": "old-key", "name": "Old Key", "type": "misc", "system": { ... }, "description": "Iron, warm."}],
+  "journal": [{"key": "letter", "name": "The letter", "text": "Paragraphs with an empty line between them.", "img": "path in Foundry's data folder"}]
+}
+```
+
+- `look` is what the character editor makes: `{"v": 1, "base", "parts", "extras", "tint",
+  "size", "width", ...}` for people, `{"v": 1, "obj": "asset:...", "size", "turn", "tip", "lift",
+  "walk", "tint": {"body": "rrggbb"}}` for any object or animal model. The
+  easiest way to get one is to make it in the game and copy the flag
+  `foundry3d.look` of the token. Size multiplies the model as it was made: look at
+  the result, animal models come in any size.
+- Journal entries are hidden from players until the GM shows them (Handouts).
+- The GM finds the actors in the Library with their looks, like any other creature.
+
+A scene file places them with two more keys beside `scene` and `logic`:
+
+```json
+"creatures": [{"actor": "hedda", "x": 7.7, "z": 4.5, "y": 0, "rot": 0,
+               "behave": {"move": "wander", "radius": 4, "speed": 0.8, "pause": 8}}],
+"loot": [{"item": "old-key", "x": 2, "z": 3, "y": 0, "count": 1, "look": "chest"}]
+```
+
+- `rot` in radians, 0 = looking to -z. Optional per creature: `name`, `known`,
+  `attitude`, `look`, `behave` (`move`: stay, wander, patrol with `points`
+  [[x, z, y]], follow; `flee`: {"on": 1, "from": "player", "within": 4}).
+- A creature that stands in a scene once has its actor's name ("Hedda Grole"), several
+  of a kind get numbers ("Risen 1", "Risen 2"). Scripts call them by these names;
+  "Risen" means all of them.
+- An item's `look` is one of the built-in objects (chest, crate, barrel ...).
+
+Importing the same campaign again is harmless: the scenes are overwritten, actors,
+items and papers that are there already stay as the GM has changed them, and
+creatures and items that were placed once aren't placed again, even if the GM
+has removed them. Delete the scene in the game to get them back with the next import.
+
 ## Coordinates and units
 
 - One grid square = 1 unit = Foundry's grid size. x goes east, z goes south
