@@ -4,9 +4,12 @@ extends RefCounted
 # its size. Not for objects that are "always visible", nor while the GM looks inside (roofs or
 # upper levels hidden). Things under the open sky are never left out.
 
+const Areas := preload("res://areas.gd")
+
 const NEAR := 14.0         # squares: how far off the smallest are drawn ...
-const PER_SIZE := 12.0     # ... and this much farther for every square of size
+const PER_SIZE := 12.0     # ... and this much farther for every square of size; farther in rooms larger than that
 const TALLEST := 3.0       # larger ones are always drawn
+const OPEN_PER_SIZE := 90.0  # squares for every square of size, where there is a clear view
 const QUIET := 0.6         # seconds without changes, before it is worked out anew
 const BUDGET_US := 800     # a frame
 
@@ -46,9 +49,19 @@ func _range(o: Dictionary) -> float:
 		return 0.0
 	var half: Array = view.Models.footprint(kind)
 	var size: float = maxf(maxf(half[0], half[1]) * 2.0, view.Models.height(kind)) * float(o["size"]) * maxf(1.0, float(o.get("v", 1.0)))
-	if size > TALLEST or not _covered(Vector2(o["x"], o["z"]), float(o["y"])):
+	var at := Vector2(o["x"], o["z"])
+	var lamp: bool = not view.light_of(kind).is_empty()
+	var tiny := maxf(size * OPEN_PER_SIZE, 20.0)  # a few pixels high from there
+	if size > TALLEST:
 		return 0.0
-	return NEAR + size * PER_SIZE
+	if not _covered(at, float(o["y"])):
+		return 0.0
+	# In a large hall or cave one can see it from the other end.
+	var across := 0.0
+	for s in view.shapes_at(float(o["y"])):
+		if view.Rooms.inside([s], at):
+			across = maxf(across, Areas.bbox(s["outer"]).size.length())
+	return maxf(NEAR + size * PER_SIZE, across if lamp else minf(across, tiny))
 
 
 # In a room with a ceiling, or with a floor above.

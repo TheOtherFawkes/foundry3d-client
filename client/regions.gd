@@ -141,13 +141,24 @@ static func _pieces(polys: Array) -> Array:
 	if out.size() == 1:
 		out[0]["holes"] = holes
 		return out
+	var boxes: Array = out.map(func(e): return Areas.bbox(e["outer"]))
+	var sizes: Array = out.map(func(e): return Rooms.area(e["outer"]))
+	# With very many pieces only those near a hole are looked at: by strips along x.
+	var wide := 0.0
+	for b in boxes:
+		wide += b.size.x / boxes.size()
+	wide = maxf(wide * 2.0, 0.5)
+	var strips := {}
+	for i in boxes.size():
+		for x in range(floori(boxes[i].position.x / wide), floori(boxes[i].end.x / wide) + 1):
+			(strips.get_or_add(x, []) as Array).append(i)
 	for h in holes:
 		var best := -1
 		var small := INF
 		var q := Areas._inner_point(h)
-		for i in out.size():
-			var size := Rooms.area(out[i]["outer"])
-			if size < small and Geometry2D.is_point_in_polygon(q, out[i]["outer"]):
+		for i in strips.get(floori(q.x / wide), []):
+			var size: float = sizes[i]
+			if size < small and boxes[i].grow(0.001).has_point(q) and Geometry2D.is_point_in_polygon(q, out[i]["outer"]):
 				best = i
 				small = size
 		if best >= 0:

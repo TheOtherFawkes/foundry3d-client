@@ -121,7 +121,7 @@ static func clean(o: Dictionary) -> Dictionary:
 		var d: Array = Houses.PARAMS[k]
 		var v = o.get(k, d[0])
 		v = snappedf(float(v) if v is float or v is int else float(d[0]), d[3])
-		out[k] = maxi(int(v), d[1]) if d[0] is int else clampf(v, d[1], d[2])
+		out[k] = maxi(int(v), d[1]) if d[0] is int else (clampf(v, d[1], d[2]) if d[2] == 1.0 else maxf(v, d[1]))
 	out["houses"] = str(o.get("houses", "")) if str(o.get("houses", "")) in HOUSES else "simple"
 	out["roofs"] = bool(o.get("roofs", true))
 	for k in GROUPS:
@@ -676,7 +676,10 @@ static func _for_ground(scene: Dictionary, entries: Array, p: Vector2, y: float)
 # The texture on the floor or ground at a point of the scene as far as it is made.
 static func _look_under(scene: Dictionary, p: Vector2, y: float) -> String:
 	var f := -1
+	var room: bool = scene["rooms"].any(func(r): return r["cut"] == 0 and absf(float(r["y"]) - y) < 0.01 and _covers(r["p"], p))
 	for g in scene.get("grounds", []):
+		if room and int(g.get("u", 0)) == 1:
+			continue  # (hidden under the room's floor)
 		if absf(float(g["y"]) - y) < 0.01 and _covers(g["p"], p) and not (g.get("h", []) as Array).any(func(h): return _covers(h, p)):
 			f = g["f"]
 	if f < 0:
