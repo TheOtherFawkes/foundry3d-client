@@ -25,6 +25,7 @@ extends Node
 # settings for new rooms and walls are kept between games in LOOK_FILE; picked
 # walls have their own in Selection. The World window (sky, time, fog) is built here too.
 
+const SceneJoin := preload("res://scene_join.gd")
 const SceneView := preload("res://scene_view.gd")
 const Textures := preload("res://textures.gd")
 const Rooms := preload("res://rooms.gd")
@@ -80,6 +81,7 @@ var moving := false
 var move_from := Vector2.ZERO
 var move_snap: Dictionary = {}  # copies of what moves, taken when the drag starts
 var join_snap: Array = []      # the added scenes that move: [entry, as it was]
+var moved_joins: Array = []    # the same, as the scripts in them know it (settle_joins)
 var box_from = null             # screen point where a selection box began
 var marks: MeshInstance3D       # outlines of the selection
 var box_marks: MultiMeshInstance3D  # ... of the objects in it: one cube of lines, fitted to each
@@ -1498,7 +1500,8 @@ func _select_press(p: Vector3, right: bool) -> void:
 	var hit := found
 	picked_last = hit
 	if shift and _has(hit):
-		sel = sel.filter(func(x): return _key_of(x) != _key_of(hit))
+		var whole: Array = _join_of(_group_of(hit)).get("g", [])  # an added scene is let go of as it is picked: all of it
+		sel = sel.filter(func(x): return _key_of(x) != _key_of(hit) and (whole.is_empty() or not whole.any(func(g): return int(g) == _group_of(x))))
 		_show_marks()
 		return
 	if not _has(hit) and not (hit["t"] in ["edge", "end"] and _covered(hit)):
@@ -1608,7 +1611,7 @@ func _take_snapshot(only = null) -> void:
 	_validate()
 	var list: Array = sel if only == null else only
 	last_move = []
-	join_snap = _picked_joins().map(func(j): return [j, j.duplicate()]) if only == null else []
+	join_snap = snap_joins() if only == null else []
 	move_snap = {"walls": {}, "props": {}, "fx": {}, "ramps": {}, "stickers": [], "movers": list.map(_mover),
 			"segs": [], "doors": [], "windows": [], "effects": [], "grounds": [], "marks": []}
 	# Stickers on them go along too; one on an object goes with that object.
@@ -1741,6 +1744,30 @@ func wall_under(q: Vector2, y: float) -> Array:
 			best = d
 			out = e
 	return out
+
+
+# The added scenes that are about to move with the selection: [entry, as it is now] each.
+func snap_joins() -> Array:
+	settle_joins()
+	moved_joins = _picked_joins().map(func(j): return [j, j.duplicate()])
+	return moved_joins.map(func(x): return [x[0], x[1]])
+
+
+# The places in the scripts of added scenes that were moved come along (once they are let go: dm_mode.gd _snapshot).
+func settle_joins() -> void:
+	for x in moved_joins:
+		var now: Dictionary = x[0]
+		var was: Dictionary = x[1]
+		if not dm.joins.any(func(j): return is_same(j, now)) or ["x", "z", "t", "y"].all(func(k): return float(now[k]) == float(was[k])):
+			continue
+		x[1] = now.duplicate()
+		var spin := Transform2D(float(now["t"]) - float(was["t"]), Vector2(now["x"], now["z"])) * Transform2D(0.0, -Vector2(was["x"], was["z"]))
+		for i in dm.triggers.size():
+			var t: Dictionary = dm.triggers[i]
+			if now["g"].any(func(g): return int(g) == int(t.get("g", 0)) and int(g) > 0):
+				t["script"] = SceneJoin.rewritten(str(t["script"]), {"doors": {}, "stickers": {}, "checkpoints": {}, "beings": {}}, spin, float(now["y"]) - float(was["y"]))
+				if i == dm.trig_index:
+					dm.trig_script.text = t["script"]
 
 
 var last_move: Array = []      # [d, turn, lift] of the last _move_by
@@ -2121,6 +2148,8 @@ func select_all() -> void:
 	if lv < 0.01:
 		for key in view.effects:
 			sel.append({"t": "effect", "i": key})
+	for j in _picked_joins():
+		add_groups(j["g"])  # an added scene only ever as a whole
 	_show_marks()
 	_sync_controls()
 	dm._status("%d selected on this level." % sel.size())
@@ -2765,8 +2794,9 @@ func unlock_selection() -> void:
 
 func _set_group(g: int) -> void:
 	_validate()
-	for j in _picked_joins():
-		j["g"] = []
+	for j in _picked_joins():  # (its creatures and laid items stay with the new group)
+		j["g"] = [g]
+		j["l"] = g
 	for r in sel:
 		var t: String = {"edge": "room", "end": "line"}.get(r["t"], r["t"])
 		if t in ["room", "line", "prop", "sticker"] or (t in ["light", "sound", "ramp", "effect", "zone", "checkpoint"] and _group_of(r) > 0):

@@ -58,6 +58,12 @@ func open() -> void:
 	GameWindow.popup_kept(self, "gm.turn_rules", Vector2i(460, 260))
 
 
+# Another scene was opened: its numbers.
+func refresh() -> void:
+	if visible:
+		send.call({"type": "turn-rules-get"})
+
+
 func on_message(msg: Dictionary) -> void:
 	rules = msg
 	_show()
@@ -126,4 +132,4 @@ func _on_typed(f: LineEdit, kind: String, key: String) -> void:
 	var had = rules.get(where)
 	var was := str((had.get(kind, {}) as Dictionary).get(key, "")) if had is Dictionary and had.get(kind) is Dictionary else ""
 	if f.text.strip_edges() != was:
-		send.call({"type": "turn-rules-set", "where": {"here": "scene"}.get(where, where), "kind": kind, "key": key, "value": f.text.strip_edges()})
+		send.call({"type": "turn-rules-set", "scene": str(rules.get("scene", "")), "where": {"here": "scene"}.get(where, where), "kind": kind, "key": key, "value": f.text.strip_edges()})

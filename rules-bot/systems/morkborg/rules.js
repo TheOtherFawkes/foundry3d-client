@@ -772,13 +772,15 @@ module.exports = (data) => {
 
     // What they have in a turn (README, "Turns"): data/turn.json. A character attacks once with each hand:
     // a shield takes one, a two-handed weapon both.
-    turn({ actor, kind }) {
+    turn({ actor, kind, used = [] }) {
       const d = data.turn || {};
       const mine = actor ? isCharacter(actor) : kind === "character";
       const hands = d.attacks?.character === undefined && mine;
+      // (hands that struck stay used when something is put away or taken up after that)
+      const free = hands ? Math.min(handsOf(actor), ...used.map((u) => u.cost?.hands ?? Infinity)) : 0;
       const changes = Object.entries(d.byName || {}).filter(([n]) => actor?.items.contents.some((i) => i.system?.equipped !== false && i.name.toLowerCase() === n.toLowerCase())).map(([, c]) => c);
       return { move: d.move, changes, counts: [
-        { id: "attacks", name: "Attacks", n: hands ? handsOf(actor) : d.attacks?.[mine ? "character" : "creature"], ...(hands ? { text: d.handsText } : {}), hint: "With weapons, bare hands or a creature's own attacks." },
+        { id: "attacks", name: "Attacks", n: hands ? free : d.attacks?.[mine ? "character" : "creature"], ...(hands ? { text: d.handsText } : {}), hint: "With weapons, bare hands or a creature's own attacks." },
         { id: "actions", name: "Actions", n: d.actions?.[mine ? "character" : "creature"] ?? null, hint: "Using powers, feats, items and specials." },
       ] };
     },
@@ -790,7 +792,7 @@ module.exports = (data) => {
       const w = itemId ? actor.items.get(itemId) : null;
       const times = used.filter((u) => u.what === "attack" && u.itemId === (itemId || "")).length;
       if (w && counts.attacks.left > 0 && times > Math.max(0, n - base)) throw new Error(`${w.name} has struck already this turn. Your other hand can still attack.`);
-      return { attacks: w && isTwoHanded(w) ? Math.max(1, Math.min(base, n)) : 1 };
+      return { attacks: w && isTwoHanded(w) ? Math.max(1, Math.min(base, n)) : 1, hands: base };
     },
 
     // How far a weapon reaches ("" = bare hands or a creature's own attack).

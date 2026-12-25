@@ -31,8 +31,9 @@ async function world(set) {
   const enter = async (id, name) => {
     const g = await startGame(id, null, false, F.url);
     games.push(g);
+    // (Mike's was read before the bot's user was made a Gamemaster: his game has to find out by itself.)
     // Through the join page's user list, as in the game: it says who is a Gamemaster.
-    await g.ask({ do: `m.link._on_join_data([{"users": [{"_id": "bot", "name": "Bot", "role": 4}, {"_id": "gm", "name": "GM", "role": 4}, {"_id": "p1", "name": "Mike", "role": 1}, {"_id": "p2", "name": "Ann", "role": 1}]}])` });
+    await g.ask({ do: `m.link._on_join_data([{"users": [{"_id": "bot", "name": "Bot", "role": ${id === "p1" ? 1 : 4}}, {"_id": "gm", "name": "GM", "role": 4}, {"_id": "p1", "name": "Mike", "role": 1}, {"_id": "p2", "name": "Ann", "role": 1}]}])` });
     await g.ask({ do: `m.link.base_url = "${F.url}"; m.link._get_join(func(): m.link.login("${id}", "${name}", ""))` });
     return g;
   };

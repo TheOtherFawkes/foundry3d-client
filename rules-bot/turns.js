@@ -32,14 +32,14 @@ function install(metres) {
 
   // The rules module's numbers: { move (metres), counts: [{ id, name, n, hint, text }] }. actor null = the usual
   // for any of that kind; text = said in place of n where it depends on the character.
-  function usual(actor, kind) {
-    const r = rules().turn?.({ actor, kind }) || {};
+  function usual(actor, kind, used = []) {
+    const r = rules().turn?.({ actor, kind, used }) || {};
     return { move: r.move === null ? null : r.move ?? 9, moveText: r.moveText, changes: r.changes || [],
       counts: (r.counts || [{ id: "attacks", name: "Attacks", n: 1 }, { id: "actions", name: "Actions", n: null, hint: "Using powers, abilities and items." }]).map((c) => ({ ...c })) };
   }
 
-  function budget(actor, kind, layers) {
-    const out = usual(actor, kind);
+  function budget(actor, kind, layers, used) {
+    const out = usual(actor, kind, used);
     const vals = { move: out.move, ...Object.fromEntries(out.counts.map((c) => [c.id, c.n ?? null])) };
     const base = { ...vals };
     const put = (change) => { for (const k of Object.keys(vals)) { const c = parse(change?.[k]); if (c) vals[k] = apply(vals[k], c); } };
@@ -64,9 +64,9 @@ function install(metres) {
 }
 
 // What they have now: { move, counts: [{ id, name, n, base }] }.
-function read({ ref, layers }) {
+function read({ ref, layers, used }) {
   const T = globalThis.foundry3dTurns;
-  return T.budget(T.actorOf(ref), T.kindOf(ref), layers);
+  return T.budget(T.actorOf(ref), T.kindOf(ref), layers, used);
 }
 
 // They want to do something (what = "attack" or "use", itemId as in the rules). used: [{ what, itemId, cost }]
@@ -74,7 +74,7 @@ function read({ ref, layers }) {
 function spend({ ref, what, itemId, used, layers }) {
   const T = globalThis.foundry3dTurns;
   const actor = T.actorOf(ref);
-  const budget = T.budget(actor, T.kindOf(ref), layers);
+  const budget = T.budget(actor, T.kindOf(ref), layers, used);
   const counts = Object.fromEntries(T.left(budget, used).map((c) => [c.id, c]));
   const cost = globalThis.foundry3dRules?.cost?.({ actor, what, itemId, used, counts }) || (what === "attack" ? { attacks: 1 } : { actions: 1 });
   for (const [id, n] of Object.entries(cost)) {
@@ -85,24 +85,30 @@ function spend({ ref, what, itemId, used, layers }) {
   return { budget, cost };
 }
 
-// An item worked on these characters: whatever it changes about their turns starts. Returns
-// [{ ref, id }], the effects that were made.
-async function give({ from, itemId, to }) {
+// What an item changes about turns when it is used: { name, img, turns, what }, or null. Read before it is
+// used, as the last one is gone afterwards.
+function gift({ from, itemId }) {
   const T = globalThis.foundry3dTurns;
   const item = T.actorOf(from)?.items.get(itemId);
   const change = item?.flags?.foundry3d?.turn;
-  if (change?.on !== "use") return [];
+  if (change?.on !== "use") return null;
   const { on, turns, ...rest } = change;
   const what = Object.fromEntries(Object.entries(rest).filter(([, v]) => T.parse(v)));
-  if (!Object.keys(what).length) return [];
+  if (!Object.keys(what).length) return null;
+  return { name: item.name, img: item.img, turns: Math.max(1, Math.round(Number(turns)) || 1), what };
+}
+
+// It worked on these characters: that starts. Returns [{ ref, id }], the effects that were made.
+async function give({ gift: { name, img, turns, what }, to }) {
+  const T = globalThis.foundry3dTurns;
   const out = [];
   for (const ref of to) {
     const actor = T.actorOf(ref);
     if (!actor) continue;
     const names = Object.fromEntries(T.usual(actor, T.kindOf(ref)).counts.map((c) => [c.id, c.name.toLowerCase()]));
     const text = Object.entries(what).map(([k, v]) => (k === "move" ? `${v} m` : `${v} ${names[k] || k}`)).join(", ");
-    const [e] = await actor.createEmbeddedDocuments("ActiveEffect", [{ name: `${item.name} (${text})`, img: item.img, statuses: ["foundry3d-turn"],
-      flags: { foundry3d: { turn: what, turns: Math.max(1, Math.round(Number(turns)) || 1) } } }]);
+    const [e] = await actor.createEmbeddedDocuments("ActiveEffect", [{ name: `${name} (${text})`, img, statuses: ["foundry3d-turn"],
+      flags: { foundry3d: { turn: what, turns } } }]);
     if (e) out.push({ ref, id: e.id });
   }
   return out;
@@ -119,6 +125,12 @@ async function fade({ refs, all = false, ids = null }) {
       else await e.update({ "flags.foundry3d.turns": n - 1 });
     }
   }
+}
+
+// No fight is on: whatever one of an earlier evening left behind (the game was closed in it) ends.
+async function sweep() {
+  const actors = [...game.actors, ...[...game.scenes].flatMap((s) => [...s.tokens].filter((t) => !t.actorLink).map((t) => t.actor))];
+  for (const a of actors) for (const e of [...(a?.effects || [])]) if (Number(e.flags?.foundry3d?.turns)) await e.delete();
 }
 
 // What the GM set for everybody ("*") and for single scenes, as JSON text in a flag of the bot's user. set: text to keep.
@@ -138,4 +150,4 @@ function usualWords() {
 // A value the GM typed, or null if it can't be read. Also used outside the page.
 const readable = (v) => /^\s*$|^\s*(no limit|unlimited)\s*$|^\s*[+\-x*]?\s*\d+([.,]\d+)?\s*m?\s*$/i.test(String(v ?? ""));
 
-module.exports = { install, read, spend, give, fade, rulesKept, usualWords, readable };
+module.exports = { install, read, spend, gift, give, fade, sweep, rulesKept, usualWords, readable };
