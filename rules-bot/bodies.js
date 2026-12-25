@@ -148,7 +148,8 @@ async function body({ sceneId, who, taker, near, take }) {
     }
   }
 
-  const strip = (html) => String(html || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+  // Without what only the GM is to read (Foundry's secret blocks).
+  const strip = (html) => String(html || "").replace(/<section\b[^>]*\bclass="(?![^"]*\brevealed\b)[^"]*\bsecret\b[^"]*"[^>]*>[\s\S]*?<\/section>/gi, " ").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
   const label = (type) => {
     const t = game.i18n.localize(CONFIG.Item?.typeLabels?.[type] || "");
     return t && !/^[A-Z]\w*\.\S+$/.test(t) ? t : type.replace(/^./, (c) => c.toUpperCase());

@@ -4433,9 +4433,9 @@ async function handle(from, msg) {
         // The GM changed a shop: its prices, and everything it has.
         requireDm(from);
         const id = String(msg.id || "");
-        const items = (Array.isArray(msg.stock) ? msg.stock : []).filter(isRecord).map((l) => ({ ...(l.id ? { id: String(l.id) } : {}), ref: cleanRef(l.ref), name: cleanText(l.name, 200) || "Item",
+        const items = (Array.isArray(msg.stock) ? msg.stock : []).filter(isRecord).map((l) => ({ ...(l.id ? { id: String(l.id), was: Number(l.was) || 1 } : {}), ref: cleanRef(l.ref), name: cleanText(l.name, 200) || "Item",
           n: Math.max(1, Math.round(Number(l.n) || 1)), price: l.price === null || l.price === undefined ? null : Math.max(0, Number(l.price) || 0) }));
-        const run = bodyLock.then(() => fill("stock", { sceneId: syncSceneId, id, items, shop: cleanShop(msg.shop), only: true }));
+        const run = bodyLock.then(() => fill("stock", { sceneId: syncSceneId, id, items, shop: cleanShop(msg.shop), gone: (Array.isArray(msg.gone) ? msg.gone : []).map(String) }));
         bodyLock = run.catch(() => {});
         await run;
         await broadcastPositions();

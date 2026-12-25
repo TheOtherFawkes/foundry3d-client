@@ -115,14 +115,14 @@ func _fill(list: VBoxContainer, things: Array, coins: String, sell: bool, have: 
 		var b := _button(row, "Sell" if sell else "Buy", func():
 			if many != null:
 				many.apply()  # (a number still being typed)
-			_deal(key, int(many.value) if many != null else 1 if bool(i.get("stack", false)) else n, i["price"], sell))
-		b.tooltip_text = "They pay you this for it." if sell else "Your character pays and gets it."
+			_deal(key, int(many.value) if many != null else 1 if float(i.get("n", 1)) == float(n) and n > 0 else i["n"], i["price"], sell))
+		b.tooltip_text = "They pay you this for one." if sell else "Your character pays for one and gets it."
 		if not sell and price > have:
 			b.disabled = true
 			b.tooltip_text = "You don't have enough %s." % coins
 
 
-func _deal(item: String, n: int, price, sell: bool) -> void:
+func _deal(item: String, n, price, sell: bool) -> void:
 	if _wait or id == "":
 		return
 	_wait = true

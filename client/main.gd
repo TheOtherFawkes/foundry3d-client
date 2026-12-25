@@ -1729,7 +1729,7 @@ func _on_module_message(msg: Dictionary) -> void:
 					roll_label.text = str(msg.get("text", ""))
 		"shop", "shop-closed":
 			if joined and _playing():
-				if msg["type"] == "shop-closed" and shop_window.is_open():
+				if msg["type"] == "shop-closed" and str(msg.get("text", "")) != "":
 					roll_label.text = str(msg.get("text", ""))
 				shop_window.on_message(msg)
 		"trade", "trade-asked", "trade-closed":
