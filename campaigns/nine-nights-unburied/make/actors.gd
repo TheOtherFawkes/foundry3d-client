@@ -90,6 +90,6 @@ static func make() -> Dictionary:
 		actor("cantor", "The Cantor", 9, "-d2", "Hymnal d6", 12, "While it stands, the Unrung get back d3 HP each round.", "Beats time for a choir nobody can hear.",
 				{"height": 60, "look": person("Male", "Peasant", "74807a", "", "2a2c2a", "3a2024", "2a181c", {"hood": "3a2024", "beard": true})}),
 		actor("quiet-mouth", "The Quiet Mouth", 40, "-d6", "Swallow d10", 10, "Swallowed on a natural 1 to defend: d6 a round, cut free with 8 damage. Every toll of the bell inside it costs it d8 HP and one step of armor (d6, d4, d2, none), and it loses its next turn.", "It is mostly mouth. It came up for the sound, and it has never been so full.",
-				{"look": beast("clutter/easy-animated-enemy-pack-jan-2019/Frog.obj", {"walk": "hop", "size": 30.0, "tint": {"body": "b8b0a4"}}), "height": 100}),
+				{"look": beast("clutter/easy-animated-enemy-pack-jan-2019/Frog.obj", {"walk": "hop", "size": 30.0, "tint": {"body": "ff9ec8"}}), "height": 100}),
 	]
 	return {"system": "morkborg", "folder": "Nine Nights Unburied", "actors": list}

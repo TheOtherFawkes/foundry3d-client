@@ -82,7 +82,7 @@ static func make(B) -> Dictionary:
 		b.prop(P + "Rope_2.gltf", q[0] - 0.2, q[1] + 0.2, 0.0, 1.0, {"block": 0})
 		b.prop(P + "CandleStick_Stand.gltf", q[0] + 0.9, q[1] + 0.5, 0.0, 1.1)
 		b.light(q[0], q[1], 2.5, 6.0, "ffb060")
-	b.light(34.0, 0.6, 6.0, 12.0, "9fe8b8", 2.6)
+	b.light(34.0, 0.6, 6.0, 12.0, "d8e4d8", 2.6)
 	b.light(41.5, 5.0, 3.0, 9.0, "8fd8a8", 2.0)
 	b.light(41.0, -5.5, 3.0, 9.0, "8fd8a8", 2.0)
 	# What it ate: bells' worth of bones, coffins, a boat

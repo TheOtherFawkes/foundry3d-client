@@ -132,6 +132,9 @@ static func make(B) -> Dictionary:
 	b.prop(KT + "Prop_Wagon.gltf", 8.6, 4.4, 2.2, 1.0, {"tz": 0.35, "tx": 0.2})
 
 	# ---- Light, air, sound
+	b.light(15.0, 3.0, 3.0, 17.0, "8aa4cc", 5.0)   # the moon on the mere, and on the road
+	b.light(-16.0, 5.0, 2.2, 14.0, "8aa4cc", 5.0)
+	b.light(-10.0, -18.0, 2.2, 14.0, "8aa4cc", 5.0)
 	s["lighting"] = {"on": 1, "amb": 130}
 	s["sky"] = {"k": "image", "t": "file:skies/Moonlit night.jpg"}
 	s["distance"] = {"on": 1, "d": 60, "trees": 1, "hills": 1, "mountains": 0, "clouds": 0, "size": 90}

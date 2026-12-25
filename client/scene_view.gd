@@ -3115,6 +3115,8 @@ func _drop_node(n: Node) -> void:
 # area: only the ground there changed; cells (room_build.gd marked_flat): only the rooms there.
 func _settle_props(area = null, cells = null, sliced := false) -> void:
 	var lg := _load_gen
+	for e in effects.values():  # effects stand on the ground too
+		(e["node"] as Node3D).position.y = terrain_y(Vector2(e["x"], e["z"]))
 	if cells != null:
 		var c := RoomBuild.CELL
 		var near := built.marked_box.grow(c)
@@ -5106,7 +5108,7 @@ static func effect_key(x: int, z: int, kind: String) -> String:
 func add_effect(x: int, z: int, kind: String, rot: float, g := 0) -> void:
 	remove_effect(x, z, kind)
 	var n := Effects.make_scene_effect(kind)
-	n.position = Vector3(x, 0, z)
+	n.position = Vector3(x, terrain_y(Vector2(x, z)), z)
 	n.rotation.y = rot
 	add_child(n)
 	effects[effect_key(x, z, kind)] = {"node": n, "x": x, "z": z, "kind": kind, "rot": rot, "g": g}
