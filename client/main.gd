@@ -102,7 +102,7 @@ var scene_wait := ""           # the scene waiting for its library files, if any
 var world_environment: Environment  # the sky lives here (scene_view.set_sky)
 var sun_light: DirectionalLight3D
 var say_timer := 0.0
-const SAY_TOGETHER := 1.5  # s
+const SAY_TOGETHER := 0.6  # s; less than WAIT 1, so that a countdown shows one number at a time
 const SAY_TOP := 90.0
 
 # Character looks (character_parts.gd): saved on the actor in Foundry, sent to all.
@@ -3866,7 +3866,7 @@ func _creatures_near(pf: Pathfind, but: String, people := false) -> Dictionary:
 
 # The bot asks whether characters are inside: only the clients know the roofs. One, or a whole list.
 func _answer_place(msg: Dictionary) -> void:
-	if msg.get("to") is Array:
+	if msg.get("them") is Array:
 		# How a script's character sees those it was started for, now.
 		var me = _place_of(msg)
 		if me == null:
@@ -3874,7 +3874,7 @@ func _answer_place(msg: Dictionary) -> void:
 			return
 		var inside: bool = view.fx.weather.inside(me)
 		_send({"type": "place", "req": msg.get("req"), "inside": inside, "self": {"a": view.fx.light_at(me), "in": [inside]},
-			"light": msg["to"].map(func(w):
+			"light": msg["them"].map(func(w):
 				var them = _place_of(w) if w is Dictionary else null
 				return light_pair(me, them) if them != null else null)})
 	elif msg.get("list") is Array:
