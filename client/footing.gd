@@ -38,14 +38,20 @@ func _init(v) -> void:
 # What lies there: a merged room, a ground area, or the terrain (null). follows: the object
 # stands on whatever the ground storey has there; else what is on level y (false = nothing).
 func what(p: Vector2, y: float, follows := false):
-	var cave: float = view.rock.low(p) if follows else view.rock.near(p, y)
-	if cave > -INF:
-		return {"rock": true, "y": cave}
+	var sh
 	if follows:
 		view._terrain_shapes()
 		var cell := Vector2i(floori(p.x / view.ON_CELL), floori(p.y / view.ON_CELL))
-		return _first(view._on_cells.get(cell, []), p)
-	var sh = _first(view.shapes_at(y), p)
+		sh = _first(view._on_cells.get(cell, []), p)
+	else:
+		sh = _first(view.shapes_at(y), p)
+	if not view.rock.is_empty():
+		var ground: float = (view.terrain.height_at(p.x, p.y) if sh == null else float(sh["y"])) if follows else y
+		var cave: float = view.rock.low(p, ground, sh != null) if follows else view.rock.stand(p, y, 1.5, 1.5, sh != null)
+		if cave > -INF:
+			return {"rock": true, "y": cave}
+	if follows:
+		return sh
 	if sh != null:
 		return sh
 	if y < 0.01:

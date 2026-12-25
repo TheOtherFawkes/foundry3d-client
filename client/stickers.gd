@@ -888,7 +888,7 @@ func _build_index(until := -1) -> bool:
 		for list in [view.walls, view.roofs]:
 			for v in list.values():
 				_index_left.append([v["node"], is_same(list, view.roofs)])
-		for root in view._room_root.get_children():
+		for root in view._room_root.get_children() + view.rock.get_children():
 			_index_left.append([root])
 		_index_left.reverse()
 	while not _index_left.is_empty():
@@ -993,6 +993,8 @@ func _tris_of(m: Mesh) -> Dictionary:
 	for i in m.get_surface_count():
 		if m is ArrayMesh and m.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES:
 			continue
+		if m is ArrayMesh and m.surface_get_name(i) == "m":
+			continue  # (carved.gd: lies over triangles that are there already)
 		var arr := m.surface_get_arrays(i)
 		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 		var nn = arr[Mesh.ARRAY_NORMAL]

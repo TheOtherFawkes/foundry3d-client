@@ -2216,6 +2216,16 @@ func can_stand(p: Vector3, radius: float) -> bool:
 	return has_floor(q, p.y) and wall_clearance(q, p.y) >= radius * 0.9 and rock.gap(p, radius * 0.9) >= 0.0
 
 
+# True where a body fits on the floor of level y, and on the same side of a cave's walls as `like` (if given).
+func is_free(p: Vector2, y: float, like = null) -> bool:
+	if not has_floor(p, y) or wall_clearance(p, y) <= 0.3:
+		return false
+	if rock.is_empty():
+		return true
+	var q := Vector3(p.x, ground_at(p, y), p.y)
+	return rock.gap(q, 0.3) >= 0.0 and (like == null or rock.inside(p, q.y) == rock.inside(Vector2(like.x, like.z), like.y))
+
+
 # Distance from p to the nearest room wall (INF if there are none).
 # (Only walls within about `far` squares count; further ones give INF.)
 func wall_clearance(p: Vector2, y := 0.0, far := 2.0) -> float:
@@ -2992,14 +3002,24 @@ func _overlap(a: Dictionary, b: Dictionary) -> bool:
 
 # Where something on storey 0 stands at p: a building's floor there, else the terrain.
 func terrain_y(p: Vector2, near = null) -> float:  # near: the only ones of _terrain_shapes() to look at
-	var cave := rock.low(p)
-	if cave > -INF:
-		return cave
+	if rock.is_empty():
+		return _bare_y(p, near)
+	var y := _bare_y(p, near)
+	var cave := rock.low(p, y, _in_house)
+	return cave if cave > -INF else y
+
+
+var _in_house := false         # what _bare_y() found: a building's floor
+
+
+func _bare_y(p: Vector2, near) -> float:
+	_in_house = false
 	if near == null:
 		_terrain_shapes()
 		near = _on_cells.get(Vector2i(floori(p.x / ON_CELL), floori(p.y / ON_CELL)), [])
 	for sh in near:
 		if _shape_box(sh).has_point(p) and Rooms.inside([sh], p):
+			_in_house = true
 			return float(sh["y"])
 	return terrain.height_at(p.x, p.y)
 
@@ -5034,6 +5054,12 @@ func _skin_stones(least_ms := 1.0) -> void:
 			_skin_stone(_stones[id])
 	while not _stone_todo.is_empty() and Time.get_ticks_usec() - t < least_ms * 1000.0:
 		_skin_stone(_stone_todo.pop_back())
+
+
+# The rock got another texture: those in its caves have it too.
+func skin_stones() -> void:
+	for id in _stones:
+		_stone_moved[id] = true
 
 
 func _skin_stone(o: Dictionary) -> void:
