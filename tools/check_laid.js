@@ -169,6 +169,21 @@ Actor.prototype.toObject = function () { return clone({ _id: this.id, name: this
   }
   await take([34, 3, 36], "... and a player can take it");
   check(await mike.see("m.view.laid.is_empty()"), "nothing is left lying");
+  // Delete removes a picked creature too, in both modes, and nothing else.
+  const gob = await Actor.create({ name: "Goblin", type: "creature", system: { hp: { value: 5, max: 5 }, attack: "Knife d4", special: "" } });
+  for (const scene of [false, true]) {
+    const [tok] = await game.scenes.get("sync").createEmbeddedDocuments("Token", [{ name: "Goblin", actorId: gob.id, width: 1, x: 5250, y: 4950, elevation: 0, disposition: -1, displayName: 20,
+      flags: { foundry3d: { enemy: true, unknown: 1, type: "actor:" + gob.id, model: "skeleton-minion", scene: "hall", rot: 0 } } }]);
+    const where = scene ? "Scene mode" : "Play mode";
+    await until(() => gm.see(`m.enemies.has('${tok.id}')`), where + ": a creature", 8);
+    await mode(scene, "select");
+    await look([3, 0, 0]);
+    await wait(500);
+    await click([3, 0.5, 0]);
+    check((await gm.see("m.dm.selection")).join() === tok.id, where + ": a click picks the creature");
+    await gm.ask({ key: "Delete" });
+    await until(() => !game.scenes.get("sync").tokens.get(tok.id), where + ": Delete removes it", 5);
+  }
   check(!errors.length, "no errors: " + errors.join(" / "));
   for (const g of Object.values(games)) g.quit();
   console.log(problems() ? `LAID ITEMS: ${problems()} problem(s)` : "LAID ITEMS: all right");

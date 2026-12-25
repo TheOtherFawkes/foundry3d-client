@@ -1173,7 +1173,9 @@ async function enemyDelete({ sceneId, ids, sceneTag }) {
   // A player's body that was taken away doesn't turn up again where its player is.
   const isDead = (a) => globalThis.foundry3dRules?.fallen?.({ actor: a })?.state === "dead";
   for (const t of del) if (t.flags.foundry3d.body && t.actor && isDead(t.actor)) await t.actor.setFlag("foundry3d", "bodyGone", true);
-  if (del.length) await scene.deleteEmbeddedDocuments("Token", del.map((t) => t.id));
+  const list = del.map((t) => t.id);
+  // (Foundry stumbles over the map it doesn't draw here, after they are gone)
+  if (list.length) await scene.deleteEmbeddedDocuments("Token", list).catch((e) => { if (list.some((id) => scene.tokens.get(id))) throw e; });
   return del.length;
 }
 

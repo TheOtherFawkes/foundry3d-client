@@ -3761,7 +3761,7 @@ async function handle(from, msg) {
             o.flags.foundry3d.scene = name;
             return o;
           });
-          if (old.length) await scene.deleteEmbeddedDocuments("Token", old);
+          if (old.length) await scene.deleteEmbeddedDocuments("Token", old).catch((e) => { if (old.some((id) => scene.tokens.get(id))) throw e; }); // (as in foundry.js enemyDelete)
           if (copies.length) await scene.createEmbeddedDocuments("Token", copies);
         }, { sceneId: syncSceneId, source, name, kept });
         const items = source ? await lootOf(source) : [];

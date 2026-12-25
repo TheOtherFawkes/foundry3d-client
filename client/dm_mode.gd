@@ -2919,7 +2919,7 @@ func _on_edit_menu(id: int) -> void:
 		5:
 			if not laid.picked.is_empty():
 				laid.delete()
-			elif edit_mode:
+			elif edit_mode and (not builder.sel.is_empty() or (selection.is_empty() and picked_players.is_empty())):
 				undo_mark("Delete")
 				builder.delete_selection()
 				undo_commit()
@@ -4145,6 +4145,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			and (event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN):
 		_zoom_at(event.position, 0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1)
 		_update_preview(event.position)
+	elif edit_mode and event.is_action_pressed("delete") and not InputActions.is_typing(self) and builder.sel.is_empty() \
+			and (not selection.is_empty() or not picked_players.is_empty()):
+		_on_delete()  # characters are picked, which Select picks in Scene mode too
+		get_viewport().set_input_as_handled()
 	elif edit_mode and stamp == null and not InputActions.is_typing(self) and _scene_keys(event):
 		get_viewport().set_input_as_handled()
 	elif edit_mode and tool in DmBuilder.TOOLS and not InputActions.is_typing(self) \
