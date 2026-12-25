@@ -210,10 +210,10 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await mike.ask({ do: "m.view.set_weather_over(null)" });
   await gm.ask({ do: "m.dm._set_edit_mode(true); m.dm.builder.weather_ui['a'].value = 100" });
   await until(() => mike.see("m.view.weather['a'] == 100"), "(the scene has real rain)", 8);
-  await gm.ask({ do: "m.dm.builder.weather_ui['v'].value = 20" });
-  await until(async () => near(await mike.see("m.view.weather['v']"), 0.2 ** 1.5, 0.001), "the rain's own volume (World) reaches the player", 1);
+  await gm.ask({ do: "m.dm.mixer._rain_slider.value = 20" });
+  await until(async () => near(await mike.see("m.view.weather['v']"), 0.2 ** 1.5, 0.001), "the rain's own volume (Music window, AMBIENCE) reaches the player", 1);
   softer("the rain, its volume from 100 to 20 %", rains, await peak("Ambient"), 14);
-  await gm.ask({ do: "m.dm.builder.weather_ui['v'].value = 0" });
+  await gm.ask({ do: "m.dm.mixer._rain_slider.value = 0" });
   await wait(600);
   check((await peak("Ambient")) < -70, "... at 0 it is silent");
   // The volumes of the scene, for all kinds, with the real sliders.
@@ -246,7 +246,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   const undone = await gm.see("m.view.vol.get('ambience', 1.0)");
   await until(async () => near(await mike.see("m.view.vol.get('ambience', 1.0)"), undone, 0.001) && !near(undone, 0.9 ** 1.5), "... and undone at once: the player hears it too (" + undone + ")", 2);
   await gm.ask({ do: "for k in ['music', 'ambience', 'effects']: " + M + "_scene_sliders[k].value = 100" });
-  await gm.ask({ do: "m.dm.builder.weather_ui['v'].value = 100; m.dm.builder.weather_ui['a'].value = 1" });
+  await gm.ask({ do: "m.dm.mixer._rain_slider.value = 100; m.dm.builder.weather_ui['a'].value = 1" });
   await until(() => mike.see("m.view.vol.is_empty() and m.view.weather['v'] == 1 and m.view.weather['a'] == 1"), "at 100 % everything is as it was", 8);
   await soundTo(0.8);
 
@@ -315,9 +315,27 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   song = (await heard()).split(",")[2];
   await pick(song, "Tavern");
   writes = 0;
-  await step("a single track's volume", M + "_track_slider", 30, () => vol(song), (v) => near(v, 0.3 ** 1.5));
+  // Its slider is drawn in the list: dragged with the mouse.
+  const slide = async (name, l, from, to) => { const y = (await row("_track_tree", tid(name, l), 2))[1], t = await rect(M + "_track_tree");
+    const c = await gm.see(`${M}_level_rect(${M}_track_tree.get_item_area_rect(${M}_track_tree.get_root().get_first_child(), 2))`);
+    await gm.ask({ mouse: { at: [[t[0] + c[0] + c[2] * from, y], [t[0] + c[0] + c[2] * to, y]] } }); };
+  const other = list("Tavern").sounds.find((s) => s.name !== song).name, had = track(other, "Tavern").volume;
+  await slide(song, "Tavern", 0.9, 0.3);
+  await until(async () => near(await vol(song), 0.3 ** 1.5), "a single track's volume, dragged in the list, reaches the player", 1);
   await wait(2500);
-  check(near(track(song, "Tavern").volume, 0.3 ** 1.5) && writes <= 3, `... Foundry keeps it, written ${writes} time(s) for 18 steps`);
+  check(near(track(song, "Tavern").volume, 0.3 ** 1.5) && writes <= 3, `... Foundry keeps it, written ${writes} time(s)`);
+  check(track(other, "Tavern").volume === had && order("Tavern").split(",").length === 2, "... the other track keeps its own, and nothing was moved");
+  await gm.shot("music-track-volumes");
+  await pick(other, "Tavern", { ctrl: true });
+  check((await gm.see(M + "_tracks.size()")) === 2, "(both tracks are picked)");
+  await slide(song, "Tavern", 0.3, 0.6);
+  await until(() => near(track(song, "Tavern").volume, 0.6 ** 1.5) && near(track(other, "Tavern").volume, 0.6 ** 1.5), "with both picked, both get it", 4);
+  // All of them together: global x scene x playlist x track x the player's own.
+  await gm.ask({ do: M + '_level_sliders["music"].value = 80; ' + M + '_scene_sliders["music"].value = 70; ' + of("Tavern", "slider") + ".value = 50" });
+  await mike.ask({ do: "m.settings.set_value('vol_music', 90.0)" });
+  await until(async () => near((await vol(song)) * 10 ** ((await bus("Music")) / 20), 0.9 * (0.8 * 0.7 * 0.5 * 0.6) ** 1.5, 0.002), "the player hears global x scene x playlist x track x their own volume", 3);
+  await gm.ask({ do: M + '_level_sliders["music"].value = 100; ' + M + '_scene_sliders["music"].value = 100; ' + of("Tavern", "slider") + ".value = 100" });
+  await mike.ask({ do: "m.settings.set_value('vol_music', 100.0)" });
   slow = 0;
   await gm.ask({ do: "m.dm.builder.show_pick({'t': 'sound', 'i': 0})" });
   await gm.ask({ do: "m.dm.view.sounds[0]['v'] = 0.1" });
@@ -338,6 +356,24 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await wait(300);
   await unfold(false);
   await gm.shot("music-play");
+  // Play mode has the volumes of the scene and of its rain too, and they are kept.
+  await drag(`${M}_scene_sliders["ambience"]`, 0.95, 0.4);
+  await until(() => mike.see("m.view.vol.get('ambience', 1.0) < 0.4"), "in Play mode the scene's ambience volume reaches the player", 1);
+  { const want = await gm.see("m.dm.view.vol['ambience']");
+    await until(() => [...files].some(([f, b]) => f.endsWith("hall.json") && near(JSON.parse(b).vol?.ambience, want, 0.001)), "... and is saved with the scene in Foundry", 15); }
+  await gm.ask({ do: M + '_scene_sliders["ambience"].value = 100' });
+  check(await gm.see(M + "_rain_row.is_visible_in_tree()"), "the scene's rain stands among the ambience");
+  await drag(M + "_rain_slider", 0.95, 0.3);
+  await until(() => mike.see("m.view.weather['v'] < 0.3 and m.view.weather_over == null"), "its volume reaches the player", 1);
+  await gm.ask({ do: "m.dm.builder.weather_ui['a'].value = 60" }); // Play mode: other weather for now
+  await until(() => mike.see("m.view.weather_over != null and m.view.weather_over['v'] < 0.3"), "rain that the GM makes in Play mode is as loud", 3);
+  const sceneRain = await mike.see("m.view.weather['v']");
+  await gm.ask({ do: M + "_rain_slider.value = 80" });
+  await until(async () => near(await mike.see("m.view.weather_over['v']"), 0.8 ** 1.5, 0.001), "... and has its volume here", 1);
+  check((await mike.see("m.view.weather['v']")) === sceneRain, "... while the scene's own keeps its");
+  await gm.ask({ do: "m.dm.builder.weather_back.pressed.emit()" });
+  await until(() => mike.see("m.view.weather_over == null"), "(the scene's own weather)", 3);
+  await gm.ask({ do: M + "_rain_slider.value = 100" });
   const shots1 = "m.sounds.get_children().any(func(c): return c is AudioStreamPlayer and c.playing and not c.is_queued_for_deletion())";
   await mike.message({ type: "trigger-sound", to: "all", from: "bot", sound: "alarm", scene: "hall" });
   await until(() => mike.see(shots1), "a trigger's sound plays", 2);
