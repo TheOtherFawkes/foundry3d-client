@@ -668,6 +668,13 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - **T-pose:** a changed look is a new model, and a new skeleton is drawn once in its rest pose before its animation starts. `avatar.gd _use_model` puts it into the pose of the one before at once. Anything else that swaps a model has to do the same.
 - Checks: `tools/check_laid.js` (Delete), `tests/moves_check.tscn` (look changes).
 
+### Attacks on characters, order of rolls (owner report, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** "In Morkborg, all attacks on players automatically hit, and players must roll Dodge to prevent taking damage entirely. Then their armor"; "Hit always rolls before damage."
+- `rules.js hasHitRoll`: only attacks on creatures have a roll to hit. Whoever attacks a character (also an NPC that is a character in Foundry, and other players) rolls nothing before the dodge.
+- Areas: everybody dodges or is rolled for first; the damage is rolled for the first one hit and counts for all (`blasts`). A bomb or power used on an area asks what its die is for (damage, heal) before it is rolled.
+- Check: `tools/check_area.js` (needs a screen).
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

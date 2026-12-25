@@ -190,7 +190,8 @@ the spot. To let each of them defend, end the flow with one `next` for each: `{ 
 where `attacker: true` = whoever did this is the attacker there. `result` may have `area: true`: then nothing flies from
 the attacker to each of them.
 
-Mörk Borg's are in `data/areas.json`: `byName`, and `damage`: `"once"` (one roll for all of them) or `"each"`.
+Mörk Borg's are in `data/areas.json`: `byName`, and `damage`: `"once"` (one roll for all of them, made for
+the first who is hit) or `"each"`.
 
 ### The player's screen
 

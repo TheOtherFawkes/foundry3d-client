@@ -53,7 +53,9 @@ module.exports = (data) => {
 
   const isCharacter = (actor) => actor?.type === "character";
   const t = (key) => game.i18n.localize(key);
-  const hasHitRoll = (attacker, target) => isCharacter(attacker) || !isCharacter(target);
+  // Whoever attacks a character doesn't roll for it, not even another character: the one attacked rolls to
+  // dodge. (The owner's word: "all attacks on players automatically hit, and players must roll Dodge".)
+  const hasHitRoll = (target) => !isCharacter(target);
   const signedHp = (n) => (n > 0 ? "+" : "") + n;
   const signed = (n) => (n < 0 ? ` - ${-n}` : n > 0 ? ` + ${n}` : "");
   const evaluate = (formula, from = {}) => new Roll(formula, from).evaluate();
@@ -152,13 +154,19 @@ module.exports = (data) => {
   }
   // Who it is on, for everyone to read. In an area only those that whoever does it can see.
   const namesOf = (x, none) => x.targets.filter((o) => Object.values(x.s.lights?.[o.index] || {})[0]?.attacker?.sees !== false).map((o) => o.name).join(", ") || none;
-  // Everybody in the area defends against this, each for themselves. base = the damage that is rolled
-  // already, if it is. sure = there is no roll to hit (a power): creatures only have their armor.
-  function strikeAll(x, w, base, sure) {
+  // One roll of damage for everybody a blast hits (data/areas.json "damage"), made for the first of them:
+  // whether somebody is hit always comes before the damage. id -> what was rolled.
+  const blasts = new Map();
+  let lastBlast = 0;
+  // Everybody in the area defends against this, each for themselves.
+  // sure = there is no roll to hit (a power): creatures only have their armor.
+  function strikeAll(x, w, sure) {
+    const blast = data.areas?.damage === "each" ? 0 : ++lastBlast;
+    if (blast) blasts.delete(blast - 100);
     for (const o of x.targets) {
-      const at = !sure && hasHitRoll(x.attacker, o.actor) ? "hitAsk" : isCharacter(o.actor) ? "dodgeAsk" : "armorAsk";
+      const at = isCharacter(o.actor) ? "dodgeAsk" : sure ? "damageAsk" : "hitAsk";
       x.out.next.push({ target: o.index, attacker: true, state: { kind: "attack", at, w, light: x.s.lights?.[o.index] || {}, easier: {}, soak: 0,
-        shot: true, area: true, ...(base === undefined ? {} : { base }) } });
+        shot: true, area: true, blast } });
     }
     if (!x.targets.length) x.say("attacker", `${w.name || x.names.attacker}: nobody is hit`, null);
   }
@@ -226,7 +234,7 @@ module.exports = (data) => {
     if (target.isEncumbered?.()) mods.push([t("MB.Encumbered"), 2]);
     byAbility(mods, x.attacker, x.s.w.ranged ? "presence" : "strength", x.names.attacker);
     byStatus(mods, target, "defend", 1);
-    if (!hasHitRoll(x.attacker, target)) byStatus(mods, x.attacker, "attack", -1, x.names.attacker);
+    byStatus(mods, x.attacker, "attack", -1, x.names.attacker);
     return test(x, target, "dodge", "agility", data.rules.defendDR, mods, x.s.light.enemyAttack);
   }
   function test({ s }, actor, name, ability, base, mods, light) {
@@ -261,7 +269,7 @@ module.exports = (data) => {
   // Each step returns the name of the next one, a question, or "end".
   // The second argument is the answer to that step's own question.
   const nodes = {
-    // An attack on everybody in an area. data/areas.json "damage": "once" = one roll for all of them, first.
+    // An attack on everybody in an area.
     async areaStart(x) {
       const { s, attacker } = x;
       const at = namesOf(x, "");
@@ -269,11 +277,11 @@ module.exports = (data) => {
       await tell(esc(text), null, attacker);
       x.say("attacker", text, true);
       x.out.shows.at(-1).start = true; // nothing is rolled yet
-      return s.once ? "damageAsk" : "areaGo";
+      return "areaGo";
     },
     async areaGo(x) {
       if (!x.s.shot) await useAmmo(x.attacker, x.s.w.id);
-      strikeAll(x, x.s.w, x.s.once ? x.s.base : undefined);
+      strikeAll(x, x.s.w);
       return "end";
     },
 
@@ -384,7 +392,8 @@ module.exports = (data) => {
 
     // The damage is the attacker's roll. It is only asked for when they could spend an Omen on it.
     async damageAsk(x, c) {
-      const { s, attacker, target } = x;
+      const { s, attacker } = x;
+      if (blasts.has(s.blast)) return "damageRoll";
       if (c === "omen:max") {
         await spend(x, "attacker", "max");
         s.max = true;
@@ -392,17 +401,21 @@ module.exports = (data) => {
       }
       const omens = omenChoices(attacker, "before", [["max", `The most ${s.w.die} can do`]]);
       if (c === "roll" || !omens.length) return "damageRoll";
-      return ask(x, "attacker", s.all ? s.w.name || t("MB.Attack") : `You hit ${x.names.target}!`, `${s.crit ? t("MB.AttackCritText") + "\n" : ""}${s.w.name}: ${s.w.die} ${t("MB.Damage")}.`,
+      return ask(x, "attacker", `You hit ${x.names.target}!`, `${s.crit ? t("MB.AttackCritText") + "\n" : ""}${s.w.name}: ${s.w.die} ${t("MB.Damage")}.`,
         [{ id: "roll", label: `Roll ${s.w.die}` }, ...omens]);
     },
     async damageRoll(x) {
-      const { s, attacker, target } = x;
+      const { s, attacker } = x;
+      if (blasts.has(s.blast) && !s.again) {
+        s.base = blasts.get(s.blast);
+        x.say("attacker", `${x.names.target}: ${damageNow(s)} ${t("MB.Damage")}`, true);
+        return "armorAsk";
+      }
       const roll = s.max ? await new Roll(s.w.die).evaluate({ maximize: true }) : await evaluate(s.w.die);
       s.base = Math.max(roll.total, 0);
+      if (s.blast) blasts.set(s.blast, s.base);
       s.most = !!s.max;
       s.rolled = true;
-      if (s.all && !s.shot) await useAmmo(attacker, s.w.id);
-      s.shot = true;
       s.max = false;
       const n = damageNow(s);
       await post(attacker, `${t("MB.Damage")}: ${x.names.target}`, s.w.die + (n !== s.base ? ` x${n / s.base}` : ""), roll,
@@ -414,12 +427,12 @@ module.exports = (data) => {
       if (c === "omen:reroll" || c === "omen:max") {
         await spend(x, "attacker", c.slice(5));
         s.max = c === "omen:max";
+        s.again = true;
         return "damageRoll";
       }
-      const then = s.all ? "areaGo" : "armorAsk";
-      if (c === "keep") return then;
+      if (c === "keep") return "armorAsk";
       const omens = s.most ? [] : omenChoices(attacker, "after", [["reroll", "Roll the damage again"], ["max", `The most ${s.w.die} can do`]]);
-      if (!omens.length) return then;
+      if (!omens.length) return "armorAsk";
       return ask(x, "attacker", `${damageNow(s)} ${t("MB.Damage")}`, `${s.w.name} against ${x.names.target}.`, [{ id: "keep", label: "Keep it" }, ...omens]);
     },
 
@@ -525,7 +538,7 @@ module.exports = (data) => {
       }
       if (item?.system?.rollFormula) {
         s.die = String(item.system.rollFormula);
-        return "effectRoll";
+        return s.area ? "effectKind" : "effectRoll";
       }
       return "effectAsk";
     },
@@ -586,13 +599,33 @@ module.exports = (data) => {
       if (c === "keep") return "end";
       if (c?.startsWith("roll:")) {
         s.die = s.dice[Number(c.slice(5))];
-        return "effectRoll";
+        return s.area ? "effectKind" : "effectRoll";
       }
       if (!s.dice.length) {
         if (s.text) x.say("attacker", s.text, true);
         return "end";
       }
       return { ...ask(x, "attacker", s.name, s.text, [...s.dice.map((d, i) => ({ id: "roll:" + i, label: `Roll ${d}` })), { id: "keep", label: "Done" }]), basic: "" };
+    },
+    // On an area they are asked first: if it hurts, whoever is in it gets out of the way, or takes it on
+    // their armor, as with any attack, and the damage is only rolled after that.
+    async effectKind(x, c) {
+      const { s } = x;
+      if (c === "damage") {
+        strikeAll(x, { id: "", name: s.name, ranged: true, die: s.die, critOn: 20, fumbleOn: 1 }, true);
+        s.dice = s.dice.filter((d) => d !== s.die);
+        return s.dice.length ? "effectAsk" : "end"; // (they are asked when this is over)
+      }
+      if (c) {
+        s.heals = c === "heal";
+        return "effectRoll";
+      }
+      const whom = namesOf(x, "nobody you can see");
+      return { ...ask(x, "attacker", `${s.name}: ${s.die}`, s.text, [
+        { id: "damage", label: `${s.die} ${t("MB.Damage")} to ${whom}` },
+        { id: "heal", label: `Heal ${whom} by ${s.die}` },
+        { id: "keep", label: "Neither: it is only a number" },
+      ]), basic: "" };
     },
     async effectRoll(x) {
       const { s, attacker } = x;
@@ -608,23 +641,19 @@ module.exports = (data) => {
         await spend(x, "attacker", "reroll");
         return "effectRoll";
       }
+      const omens = omenChoices(attacker, "after", [["reroll", "Roll it again"]]);
+      if (s.area && !c && !omens.length) c = s.heals ? "heal" : "keep"; // (they said what it is for before it was rolled)
       if (c === "damage" || c === "heal") {
-        if (s.area && c === "damage") {
-          // Whoever is in the area gets out of the way or takes it on their armor, as with any attack.
-          strikeAll(x, { id: "", name: s.name, ranged: true, die: s.die, critOn: 20, fumbleOn: 1 }, s.amount, true);
-          s.dice = s.dice.filter((d) => d !== s.die);
-          return s.dice.length ? "effectAsk" : "end"; // (they are asked when this is over)
-        }
         if (!x.targets.length && !s.area) await change(x, -1, c === "heal" ? s.amount : -s.amount);
         for (const o of x.targets) await change(x, o.index, c === "heal" ? s.amount : -s.amount);
       }
       if (c) return s.dice.length ? "effectAsk" : "end";
       const whom = namesOf(x, s.area ? "nobody you can see" : "yourself");
       return { ...ask(x, "attacker", `${s.name}: ${s.amount}`, "", [
-        { id: "damage", label: `${s.amount} ${t("MB.Damage")} to ${whom}` },
-        { id: "heal", label: `Heal ${whom} by ${s.amount}` },
-        { id: "keep", label: "Neither: it is only a number" },
-        ...omenChoices(attacker, "after", [["reroll", "Roll it again"]]),
+        ...(s.area ? [] : [{ id: "damage", label: `${s.amount} ${t("MB.Damage")} to ${whom}` }]),
+        ...(!s.area || s.heals ? [{ id: "heal", label: `Heal ${whom} by ${s.amount}` }] : []),
+        { id: "keep", label: s.heals ? "Leave it" : "Neither: it is only a number" },
+        ...omens,
       ]), basic: "" };
     },
 
@@ -693,7 +722,7 @@ module.exports = (data) => {
     if (isCharacter(o.actor) && before.value > 0 && hp === 0) x.out.next.push({ target: index, state: { kind: "broken", at: "brokenAsk", easier: {} } });
   }
 
-  const hitGoes = (x) => (isCharacter(x.target) ? "dodgeAsk" : x.s.base === undefined ? "damageAsk" : "armorAsk"); // (an area's damage is rolled already)
+  const hitGoes = (x) => (x.s.base === undefined ? "damageAsk" : "armorAsk"); // (rolled again: that damage is known already)
   const drHint = (total, dr, what) => (total >= dr - Number(uses.easier?.dr ?? 4) ? `Turns this into ${what}` : "Not enough on its own");
 
   async function soak(x) {
@@ -747,9 +776,8 @@ module.exports = (data) => {
     },
 
     // Which of the two rolls of an attack the light counts for.
-    lightKinds: ({ attacker, target }) => [
-      ...(isCharacter(attacker) || !isCharacter(target) ? ["attack"] : []),
-      ...(isCharacter(target) ? ["enemyAttack"] : []),
+    lightKinds: ({ target }) => [
+      hasHitRoll(target) ? "attack" : "enemyAttack",
     ],
 
     // Somebody attacks somebody: the start of the flow "attack".
@@ -758,10 +786,10 @@ module.exports = (data) => {
       const w = weaponOf(attacker, itemId);
       if (area) {
         mustReachAll(w.name, weaponRange(attacker, w), null, area);
-        return { kind: "attack", at: "areaStart", w, all: true, once: data.areas?.damage !== "each", lights, easier: {}, soak: 0 };
+        return { kind: "attack", at: "areaStart", w, lights, easier: {}, soak: 0 };
       }
       const far = mustReach(w.name, weaponRange(attacker, w), sight);
-      return { kind: "attack", at: hasHitRoll(attacker, target) ? "hitAsk" : "dodgeAsk", w, light: light || {}, far, easier: {}, soak: 0 };
+      return { kind: "attack", at: hasHitRoll(target) ? "hitAsk" : "dodgeAsk", w, light: light || {}, far, easier: {}, soak: 0 };
     },
 
     // What Foundry's status effects do (README, "Status effects"): data/effects.json.
