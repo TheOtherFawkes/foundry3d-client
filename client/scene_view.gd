@@ -4228,7 +4228,7 @@ static func laid_models(list: Array) -> Array:
 # The height a laid item lies at: on the floor under the place it was given, or on the ground
 # if that place is inside a hill. Items laid before the GM's click found the floor are there.
 func laid_y(l: Dictionary) -> float:
-	return clampf(ground_at(Vector2(l["x"], l["z"]), float(l.get("y", 0.0))), 0.0, MAX_LEVEL)
+	return minf(ground_at(Vector2(l["x"], l["z"]), float(l.get("y", 0.0))), MAX_LEVEL)
 
 
 func set_loot(list: Array) -> void:
@@ -4243,8 +4243,10 @@ func set_loot(list: Array) -> void:
 		var model: Array = LAID_MODELS.get(look, ["", 0.6])
 		if model[0] == "" or Models._load(model[0]).is_empty():
 			model = [look if Props.KINDS.has(look) else "chest", 0.6]
-		var id := add_prop(model[0], float(v["x"]), float(v["z"]), 0.0, model[1], {}, 0, -1, laid_y(v))
+		var id := add_prop(model[0], float(v["x"]), float(v["z"]), 0.0, model[1], {}, 0, -1, maxf(laid_y(v), 0.0))
 		if id >= 0:
+			props[id]["y"] = laid_y(v)  # (below 0 in dug-out ground)
+			move_prop(id, float(v["x"]), float(v["z"]))
 			props[id]["world"] = "loot"
 			props[id]["laid"] = str(v.get("id", ""))
 			laid[props[id]["laid"]] = id

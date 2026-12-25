@@ -3786,6 +3786,7 @@ async function handle(from, msg) {
         }
         states.delete(fileName);
         (await lootOf(fileName)).length = 0;
+        for (const [id, g] of lootGone) if (g.scene === fileName) lootGone.delete(id);
         await lootChanged(fileName);
         try {
           fs.rmSync(path.join(localScenesDir, fileName + ".json"), { force: true });
@@ -4619,11 +4620,11 @@ async function handle(from, msg) {
           id, ref, name: cleanText(msg.name, 200) || "Item",
           count: Math.max(1, Math.round(Number(msg.count) || 1)),
           x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100,
-          y: Math.max(0, Math.round((Number(msg.y) || 0) * 100) / 100),
+          y: Math.round((Number(msg.y) || 0) * 100) / 100, // (below 0 in dug-out ground)
           look: PROP_KINDS.includes(msg.look) ? msg.look : "chest",
         });
-        await lootChanged(sceneName);
         send({ to: from, type: "loot-laid", scene: sceneName, id }); // (so that the GM's game can undo it)
+        await lootChanged(sceneName);
         break;
       }
       case "loot-move": {
@@ -4635,7 +4636,7 @@ async function handle(from, msg) {
         for (const to of Array.isArray(msg.items) ? msg.items : []) {
           const l = items.find((i) => i.id === String(to?.id)), at = [to?.x, to?.z, to?.y].map(round);
           if (!l || !at.every(Number.isFinite)) continue;
-          Object.assign(l, { x: at[0], z: at[1], y: Math.max(0, at[2]) });
+          Object.assign(l, { x: at[0], z: at[1], y: at[2] });
           moved = true;
         }
         if (moved) await lootChanged(sceneName);
@@ -4684,7 +4685,7 @@ async function handle(from, msg) {
         }
         const l = items[i];
         const at = s.at || s.position;
-        if (!at || Math.hypot(at.x - l.x, at.z - l.z) > 2.0 || Math.abs((at.y || 0) - (Number.isFinite(msg.y) ? msg.y : l.y)) > 1.5) { // (y: the floor it lies on, which only games know)
+        if (!at || Math.hypot(at.x - l.x, at.z - l.z) > 2.0 || Math.abs((at.y || 0) - Math.max(0, Number.isFinite(msg.y) ? msg.y : l.y)) > 1.5) { // (y: the floor it lies on, which only games know)
           send({ to: from, type: "away-notice", text: "You are too far away from it." });
           break;
         }

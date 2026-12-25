@@ -445,7 +445,7 @@ func item_message(p: Vector3) -> Dictionary:
 		return {}
 	_say("Laid '%s' in the scene." % e["name"])
 	return {"type": "loot-place", "ref": {"src": e["src"], "id": e["id"]}, "name": e["name"], "count": int(_count.value),
-			"look": LOOKS[maxi(_look.selected, 0)], "x": snappedf(p.x, 0.01), "z": snappedf(p.z, 0.01), "y": snappedf(maxf(p.y, 0.0), 0.01)}
+			"look": LOOKS[maxi(_look.selected, 0)], "x": snappedf(p.x, 0.01), "z": snappedf(p.z, 0.01), "y": snappedf(p.y, 0.01)}
 
 
 func _say(text: String) -> void:

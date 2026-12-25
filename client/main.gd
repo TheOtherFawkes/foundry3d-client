@@ -4221,10 +4221,10 @@ func _loot_near() -> int:
 	var p := Vector2(token.position.x, token.position.z)
 	for i in loot.size():
 		var l = loot[i]
-		if not (l is Dictionary) or absf(view.laid_y(l) - token.position.y) > 1.0:
+		if not (l is Dictionary):
 			continue
 		var d := Vector2(float(l.get("x", 0.0)), float(l.get("z", 0.0))).distance_to(p)
-		if d < best_d:
+		if d < best_d and absf(view.laid_y(l) - token.position.y) <= 1.0:  # (the height last: it takes work)
 			best_d = d
 			best = i
 	return best

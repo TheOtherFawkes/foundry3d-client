@@ -1,4 +1,4 @@
-// Checks items lying in a scene: laid with a click on flat ground, on a hill and on an upper floor, picked,
+// Checks items lying in a scene: laid with a click on flat ground, on a hill, in a pit and on an upper floor, picked,
 // moved and removed by the GM in both modes, undone, and taken by a player with E. The whole rules bot and two
 // real games around a small stand-in for Foundry; picking needs a screen:
 //   xvfb-run -a -s "-screen 0 1920x1200x24" node tools/check_laid.js        (SHOTS=<folder>: with pictures; LOG=1: what they say)
@@ -6,11 +6,11 @@ process.env.SHOTS ||= require("fs").mkdtempSync(require("path").join(require("os
 const { wait, check, until, newId, clone, List, Doc, Actor, relay, newWorld, files, server, startBot, startGame, problems } = require("./stand_in");
 
 if (!process.env.LOG) console.warn = console.error = () => {};
-// A flat ground, a hill 3 high around (36, 36), and a house whose upper floor is at 3.
+// A flat ground, a hill 3 high around (36, 36), a pit 2 deep around (36, 68), and a house whose upper floor is at 3.
 const heights = new Float32Array(32 * 32);
 for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) heights[z * 32 + x] = 3 * Math.min(1, Math.max(0, Math.min(x, z, 31 - x, 31 - z) - 1) / 5);
 const box = (x, z, r, y) => ({ p: [[x - r, z - r], [x + r, z - r], [x + r, z + r], [x - r, z + r]], h: 2.5, y });
-const hall = JSON.stringify({ format: 1, rooms: [box(0, 0, 8, 0), box(-30, 0, 5, 0), box(-30, 0, 5, 3)], terrain: { at: [20, 20], cell: 1, blocks: { "0,0": Buffer.from(heights.buffer).toString("base64") } }, spawn: [-6, 5, 0] });
+const hall = JSON.stringify({ format: 1, rooms: [box(0, 0, 8, 0), box(-30, 0, 5, 0), box(-30, 0, 5, 3)], terrain: { at: [20, 20], cell: 1, blocks: { "0,0": Buffer.from(heights.buffer).toString("base64"), "0,1": Buffer.from(heights.map((h) => h * -2 / 3).buffer).toString("base64") } }, spawn: [-6, 5, 0] });
 for (const f of ["hall.json", "worlds/w/foundry3d-scenes/hall.json"]) files.set(f, Buffer.from(hall));
 const utils = {
   randomID: () => newId("new"),
@@ -65,7 +65,7 @@ Actor.prototype.toObject = function () { return clone({ _id: this.id, name: this
   await until(() => gm.see("m.load_state == '' and m.dm.loaded_scene == 'hall'"), "the GM is in", 60);
   if (problems()) process.exit(1);
 
-  const spots = { "flat ground": [2, 0, 2], "a hill": [36, 3, 36], "an upper floor": [-30, 3, 0] };
+  const spots = { "flat ground": [2, 0, 2], "a hill": [36, 3, 36], "a pit": [36, -2, 68], "an upper floor": [-30, 3, 0] };
   const at = async (p) => gm.see(`(func(): var q = m.dm.camera.unproject_position(Vector3(${p})); return [q.x, q.y]).call()`);
   const look = async (p) => { await gm.ask({ do: `m.dm.focus = Vector3(${p})\n\tm.dm.zoom = 9.0\n\tm.dm._update_camera()` }); await wait(500); };
   const mode = async (scene, tool) => { await gm.ask({ do: `m.dm._set_edit_mode(${scene})\n\tm.dm.${scene ? "_use_tool" : "_use_gm_tool"}('${tool}')` }); await wait(300); };
@@ -107,7 +107,6 @@ Actor.prototype.toObject = function () { return clone({ _id: this.id, name: this
     await wait(600);
     const top = [l.x, l.y + 0.15, l.z];
     await click(top);
-    if (process.env.LOG && !(await picked()).length) console.log("dbg", l, await at(top), await gm.see("[m.dm.focus, m.dm.view.levels_shown, m.dm.view.edit_level, m.dm.picker.pressed]"), await gm.see(`m.dm.view.props[m.dm.view.laid.values()[0]]['node'].visible`), await gm.see(`m.dm.picker.stack(Vector2(${await at(top)}), ${!scene})`));
     check((await picked()).join() === l.id, where + "a click picks it");
     await wait(400);
     await gm.shot("picked-" + (scene ? "scene-" : "play-") + name.replace(/ /g, "-"));
@@ -125,6 +124,31 @@ Actor.prototype.toObject = function () { return clone({ _id: this.id, name: this
     await until(() => near(to), where + "undo brings it back", 5);
     await take(to, where + "and a player takes it");
   }
+  // The build level is higher up than the ground one clicks; typed places are one step; the scene's own steps come in between.
+  await gm.ask({ do: "m.dm.view.edit_level = 3.0" });
+  const low = await lay(spots["flat ground"]);
+  check(Math.hypot(low.x - 2, low.z - 2) < 0.1 && low.y === 0, "with a higher build level it still lies where the GM clicked: " + JSON.stringify(low));
+  await gm.ask({ do: "m.dm.view.edit_level = 0.0" });
+  await mode(true, "select");
+  await wait(400);
+  await click([low.x, 0.15, low.z]);
+  check((await picked()).length === 1, "it is picked");
+  const steps = Number(await gm.see("m.dm.undo_stack.size()"));
+  for (const x of [2.5, 3, 3.5]) await gm.ask({ do: `m.dm.laid.move([['${low.id}', m.dm.laid._spot(Vector3(${x}, 0, 2), 0.0)]], true)` });
+  await until(() => near([3.5, 0, 2]), "typed", 5);
+  check(Number(await gm.see("m.dm.undo_stack.size()")) === steps + 1, "typing a place is one step");
+  await undo();
+  await until(() => near([2, 0, 2]), "undone at once", 5);
+  await gm.ask({ do: "m.dm.view.base = {'t': 'sand', 's': 2.0, 'r': 0, 'c': 'ffffff'}" }); // a change without a step of its own
+  await gm.ask({ key: "Delete" });
+  await until(count(0), "taken away after a change of the scene", 5);
+  await mode(false, "select");
+  await undo();
+  await until(() => near([2, 0, 2]), "Ctrl+Z in Play mode brings the item back, not the scene's change", 5);
+  check(String(await gm.see("m.dm.view.base['t']")) === "sand", "... and the scene stays");
+  await click([2, 0.15, 2]);
+  await gm.ask({ do: "m.dm._on_edit_menu(5)" });
+  await until(count(0), "Edit > Delete", 5);
   // One that was laid before the click found the floor: inside the hill, at height 0.
   const old = (look, x) => gm.ask({ do: `m._send({'type': 'loot-place', 'scene': 'hall', 'ref': {'src': 'world', 'id': '${rope.id}'}, 'name': 'Rope', 'count': 1, 'look': '${look}', 'x': ${x}, 'y': 0, 'z': 36})` });
   await old("chest", 34);

@@ -702,6 +702,7 @@ func on_message(msg: Dictionary) -> void:
 			_status("Deleted scene '" + gone + "'.")
 			if gone == loaded_scene:
 				# What is on screen stays, without a name: it must not save itself back.
+				laid.forget_steps()
 				loaded_scene = ""
 				_mark_saved({})
 				_check_unsaved()
@@ -729,6 +730,7 @@ func on_message(msg: Dictionary) -> void:
 				if save_source != saved:
 					# Save as: its creatures and items, which Foundry keeps, go along.
 					send.call({"type": "scene-copy", "source": save_source, "name": saved})
+					laid.forget_steps()  # (the copies have other numbers)
 				loaded_scene = saved
 				_mark_saved(save_pending_state)
 				_check_unsaved()  # edits made while it was saving stay unsaved
@@ -2879,13 +2881,17 @@ func _edit_states() -> void:
 		elif not undo_stack.is_empty():
 			can_undo = true
 			undo_name = str(undo_stack.back().get("label", ""))
+	elif laid.can_undo(false):  # (items lying in the scene are the one thing Play mode undoes)
+		can_undo = true
+		undo_name = str(undo_stack.back().get("label", ""))
+	var can_redo: bool = not redo_stack.is_empty() if edit_mode else laid.can_undo(true)
 	var redo_name := str(redo_stack.back().get("label", "")) if not redo_stack.is_empty() else ""
 	_menu_item(pop, 0, "Undo" + (" " + undo_name if undo_name != "" else ""), "undo")
 	_menu_item(pop, 1, "Redo" + (" " + redo_name if redo_name != "" else ""), "redo")
 	pop.set_item_disabled(pop.get_item_index(0), not can_undo)
-	pop.set_item_disabled(pop.get_item_index(1), not edit_mode or redo_stack.is_empty())
+	pop.set_item_disabled(pop.get_item_index(1), not can_redo)
 	for id in [0, 1]:
-		pop.set_item_tooltip(pop.get_item_index(id), EDIT_ITEMS[id][3] if edit_mode else "No undo in Play mode")
+		pop.set_item_tooltip(pop.get_item_index(id), EDIT_ITEMS[id][3] if edit_mode else "In Play mode only for items lying in the scene")
 	pop.set_item_disabled(pop.get_item_index(13), enemies.is_empty())
 	for id in [2, 3, 7, 8, 10, 11]:
 		pop.set_item_disabled(pop.get_item_index(id), not edit_mode)
@@ -2911,7 +2917,9 @@ func _on_edit_menu(id: int) -> void:
 			else:
 				_on_duplicate()
 		5:
-			if edit_mode:
+			if not laid.picked.is_empty():
+				laid.delete()
+			elif edit_mode:
 				undo_mark("Delete")
 				builder.delete_selection()
 				undo_commit()
@@ -2944,6 +2952,7 @@ func _on_edit_menu(id: int) -> void:
 			builder.detach_selection()
 			undo_commit()
 		12:
+			laid.clear()
 			builder.clear_selection()
 			_set_selection([])
 		13:
@@ -3825,8 +3834,8 @@ func _terrain_point(screen: Vector2):
 # Objects and ground: where the mouse ray first meets what stands on the build level. On
 # the ground storey that is the terrain, or a building's floor standing on it
 # (terrain_y, the same rule add_prop uses); higher up, the build level's plane.
-func _surface_point(screen: Vector2):
-	if view.edit_level > 0.01:
+func _surface_point(screen: Vector2, seen := false):
+	if view.edit_level > 0.01 and not seen:
 		return _ground_point(screen)
 	var low: float = view.terrain.bottom
 	var high: float = view.terrain.top
@@ -5491,7 +5500,7 @@ func _gm_input(event: InputEvent) -> bool:
 			if gm_tool == "item":
 				if not _can_edit_enemies(true):
 					return true
-				var spot = _floor_point(event.position)  # the floor or ground seen there, not the build level's plane
+				var spot = _floor_point(event.position, true)  # the floor or ground seen there, not the build level's plane
 				var cm: Dictionary = content.item_message(spot if spot != null else p)
 				if not cm.is_empty():
 					_send_here(cm)
@@ -5703,10 +5712,11 @@ func _player_near(p: Vector3) -> String:
 
 
 # The floor seen at a screen point: the highest one that shows there, else the ground.
-func _floor_point(screen: Vector2):
+# seen: the ground itself, also while the build level is higher up.
+func _floor_point(screen: Vector2, seen := false):
 	var from := camera.project_ray_origin(screen)
 	var dir := camera.project_ray_normal(screen)
-	var ground = _surface_point(screen)
+	var ground = _surface_point(screen, seen)
 	if dir.y > -0.001:
 		return ground
 	var heights := {}

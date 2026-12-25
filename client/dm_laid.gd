@@ -14,6 +14,7 @@ var row: HFlowContainer      # its part of the Selection window
 var _from = null             # where the mouse went down on one, or null
 var _marks: MeshInstance3D
 var _drawn := 0
+var _typed_ms := -1000
 
 
 func _ready() -> void:
@@ -47,6 +48,9 @@ func entry(id: String) -> Dictionary:
 # Where it lies, on the floor it is drawn on.
 func place(id: String) -> Vector3:
 	var l := entry(id)
+	var w: Array = dm.inspect_wait.get(id + "laid", [])
+	if not w.is_empty() and Time.get_ticks_msec() < w[1]:
+		return w[0]  # moved a moment ago: the bot's answer is on its way
 	return Vector3.ZERO if l.is_empty() else Vector3(l["x"], dm.view.laid_y(l), l["z"])
 
 
@@ -63,8 +67,8 @@ func title() -> String:
 # ---------------- Picking and dragging ----------------
 
 func clear() -> void:
+	let_go()
 	picked = []
-	_from = null
 
 
 # Those a player has taken meanwhile are no longer picked.
@@ -89,7 +93,7 @@ func press(id: String, screen: Vector2, add: bool) -> void:
 		return
 	if not picked.has(id):
 		pick(id)
-	var floor_at = dm._floor_point(screen)
+	var floor_at = dm._floor_point(screen, true)
 	if floor_at == null:
 		return
 	_from = screen
@@ -109,15 +113,16 @@ func input(event: InputEvent) -> bool:
 		if not event.button_mask & MOUSE_BUTTON_MASK_LEFT:
 			let_go()  # released over a window, where we never saw it
 		else:
-			dm._show_drag(dm._floor_point(event.position) if event.position.distance_to(_from) > CLICK_SLOP else null)
+			dm._show_drag(dm._floor_point(event.position, true) if event.position.distance_to(_from) > CLICK_SLOP else null)
 		return true
 	if _from != null and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
 		var moved: bool = event.position.distance_to(_from) > CLICK_SLOP
-		var to = dm._floor_point(event.position)
+		var to = dm._floor_point(event.position, true)
 		let_go()
 		if moved:
+			dm.picker.forget()  # (or the next click on that spot would be the second one there)
 			if to != null:
-				move(dm.drag_group.map(func(o): return [o["id"], dm._drop_spot(o, to)]))
+				move(dm.drag_group.map(func(o): return [o["id"], _spot(o["from"] + to - dm.drag_floor, to.y)]))
 			return true
 		var next = dm.picker.release(event.position, not dm.edit_mode)  # a second click on the spot: what is behind
 		if next != null:
@@ -128,11 +133,9 @@ func input(event: InputEvent) -> bool:
 	# Play mode has no undo of the scene; the items' own steps are undone there too.
 	if not dm.edit_mode:
 		var redo: bool = event.is_action_pressed("redo", true)
-		if redo or event.is_action_pressed("undo", true):
-			var list: Array = dm.redo_stack if redo else dm.undo_stack
-			if not list.is_empty() and str(list.back().get("char", "")).begins_with("laid"):
-				dm.undo_step(redo)
-				return true
+		if (redo or event.is_action_pressed("undo", true)) and can_undo(redo):
+			dm.undo_step(redo)
+			return true
 	if picked.is_empty() or event.echo:
 		return false
 	if event.is_action_pressed("delete"):
@@ -147,16 +150,56 @@ func input(event: InputEvent) -> bool:
 # ---------------- Changes ----------------
 
 func _items(list: Array) -> Array:
-	return list.map(func(e): return {"id": e[0], "x": snappedf(e[1].x, 0.01), "y": snappedf(maxf(e[1].y, 0.0), 0.01), "z": snappedf(e[1].z, 0.01)})
+	return list.map(func(e): return {"id": e[0], "x": snappedf(e[1].x, 0.01), "y": snappedf(e[1].y, 0.01), "z": snappedf(e[1].z, 0.01)})
 
 
-# list: [[id, Vector3], ...]
-func move(list: Array) -> void:
+# The floor there, seen from height y.
+func _spot(p: Vector3, y: float) -> Vector3:
+	return Vector3(p.x, dm.view.laid_y({"x": p.x, "z": p.z, "y": y}), p.z)
+
+
+# Is the next undo (redo) step one of ours? Changes of the scene without a step of their own get theirs first.
+func can_undo(redo: bool) -> bool:
+	_note_scene()
+	var list: Array = dm.redo_stack if redo else dm.undo_stack
+	return not list.is_empty() and list.back().get("char", "") == "laid"
+
+
+func _note_scene() -> void:
+	if dm.active and dm.undo_pending == null:
+		dm._inspect_settle_step(true)
+		var cur: Dictionary = dm._snapshot()
+		dm._record_unrecorded(cur)
+		dm.undo_last = cur
+
+
+# The scene has another name now, or is gone: our steps were about the old one.
+func forget_steps() -> void:
+	for list: Array in [dm.undo_stack, dm.redo_stack]:
+		list.assign(list.filter(func(s): return s.get("char", "") != "laid"))
+
+
+# list: [[id, Vector3], ...]. typed: from the Position fields, where quick changes are one step.
+func move(list: Array, typed := false) -> void:
 	list = list.filter(func(e): return not entry(e[0]).is_empty())
 	if list.is_empty():
 		return
 	var back := {"type": "loot-move", "items": _items(list.map(func(e): return [e[0], place(e[0])]))}
-	_step("Move item", {"type": "loot-move", "items": _items(list)}, back)
+	for e in list:
+		dm.inspect_wait[e[0] + "laid"] = [e[1], Time.get_ticks_msec() + 2000]
+	var msg := {"type": "loot-move", "items": _items(list)}
+	var last: Dictionary = dm.undo_stack.back() if not dm.undo_stack.is_empty() else {}
+	var now := Time.get_ticks_msec()
+	if typed and now - _typed_ms < 800 and last.get("typed", "") == list[0][0]:
+		msg["scene"] = dm.loaded_scene
+		dm.send.call(msg)
+		last["again"] = msg
+	else:
+		_step("Move item", msg, back)
+		if typed:
+			dm.undo_stack.back()["typed"] = list[0][0]
+	if typed:
+		_typed_ms = now
 
 
 func delete() -> void:
@@ -181,7 +224,7 @@ func _step(label: String, msg: Dictionary, back: Dictionary, now := true) -> voi
 	back["scene"] = dm.loaded_scene
 	if now:
 		dm.send.call(msg)
-	dm._inspect_settle_step(true)
+	_note_scene()
 	dm.undo_stack.append({"char": "laid", "back": back, "again": msg, "label": label})
 	dm._undo_trim()
 	dm.redo_stack.clear()
@@ -189,7 +232,7 @@ func _step(label: String, msg: Dictionary, back: Dictionary, now := true) -> voi
 
 # The fields in the Selection window.
 func fields(add: Callable, id: String) -> void:
-	add.call("Position", TYPE_VECTOR3, func(): return place(id).snapped(Vector3.ONE * 0.01), func(v): move([[id, v]]), "In metres; Y is the height.")
+	add.call("Position", TYPE_VECTOR3, func(): return place(id).snapped(Vector3.ONE * 0.01), func(v): move([[id, _spot(v, v.y)]], true), "In metres; Y is the height.")
 
 
 # ---------------- Marks ----------------
