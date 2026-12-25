@@ -157,6 +157,19 @@ module.exports = (on) => {
     if (left / w.speed > 2.5) b.walk = null;
     return { x: px, z: pz, y: py };
   }
+  // The rest of its way: { from, points, speed }, or null.
+  function rest(b) {
+    if (!b.walk || Date.now() >= b.walk.ends) return null;
+    const at = where(b), w = b.walk;
+    let left = ((Date.now() - w.began) / 1000) * w.speed, [px, pz] = w.from, i = 0;
+    for (; i < w.path.length - 1; i++) {
+      const l = Math.hypot(w.path[i][0] - px, w.path[i][1] - pz);
+      if (left < l) break;
+      left -= l;
+      [px, pz] = w.path[i];
+    }
+    return { from: [at.x, at.z, at.y || 0], points: w.path.slice(i), speed: w.speed };
+  }
   const walking = (b) => !!b.walk && Date.now() < b.walk.ends;
 
   // A creature was sent along a way, by whomever (bot.js walkEnemy).
@@ -644,6 +657,6 @@ module.exports = (on) => {
   // For the GM's Selection window.
   const state = (b) => ({ ...(b.owners?.length ? { owned: 1 } : {}), id: b.id, own: b.own, doing: busy(b) || b.back ? b.doing || b.why || "" : "", script: !!b.script || !!b.flee });
 
-  return { learn, where, walks, put, halt, command, stop, held, release, changed, moved, reset, pause, tick, forget, check, find, state, busy, taken, isFollowing };
+  return { learn, where, rest, walks, put, halt, command, stop, held, release, changed, moved, reset, pause, tick, forget, check, find, state, busy, taken, isFollowing };
 };
 Object.assign(module.exports, { clean, does, named, follows, pace, wayLength, place });

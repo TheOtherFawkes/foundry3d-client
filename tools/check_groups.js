@@ -1,12 +1,13 @@
 // Checks groups in different scenes: the GM ticks players at "Players are on" and sends them elsewhere; what
 // happens in one scene stays there (walking, SAY, doors, pings, fights); who leaves comes back where they were.
-// The whole rules bot and three real games around a small stand-in for Foundry:
+// At the end: players far from each other on a big map. The whole rules bot and three real games around a small stand-in for Foundry:
 //   node tools/check_groups.js        (LOG=1: what they say; SHOTS=<folder>: pictures, in a window)
 const path = require("path");
 const { root, wait, check, until, Actor, relay, newWorld, files, server, startBot, startGame, problems } = require("./stand_in");
 
 const hall = { format: 1, rooms: [{ p: [[-15, -7], [15, -7], [15, 7], [-15, 7]], h: 2.5 }], spawn: [-10, 5, 0] };
-for (const [name, s] of [["hall", hall], ["cave", { ...hall, spawn: [5, 5, 0] }]])
+for (const [name, s] of [["hall", hall], ["cave", { ...hall, spawn: [5, 5, 0] }],
+  ["plain", { format: 1, rooms: [], spawn: [0, 0, 0], sky: { k: "day" }, distance: { on: 1, d: 40 } }]])
   for (const f of [name + ".json", `worlds/w/foundry3d-scenes/${name}.json`]) files.set(f, Buffer.from(JSON.stringify(s)));
 
 if (!process.env.LOG) console.warn = console.error = () => {};
@@ -91,7 +92,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   const here = async (type, user = "p1", other = "p2", more = () => true) => { await wait(400); return got[user].some((d) => d.type === type && more(d)) && !got[other].some((d) => d.type === type && more(d)); };
   const steps = async (g) => { for (let i = 0; i < 12; i++) { await g.ask({ do: "m.token.position.x += 0.3" }); await wait(100); } };
   await steps(mike);
-  check(await here("path"), "Mike's steps go only to the hall");
+  check(got.p2.every((d) => d.type !== "path") && Math.abs(await bot.run("sessions.get('p1').at.x") - (await mike.see("m.token.position.x"))) < 0.5, "Mike's steps stay in the hall");
   check(!got.gm.some((d) => d.type === "path"), "... not to the GM, who looks at the cave");
   await bot.run('runBlock(T.parseScript("WHEN player ENTERS\\nSAY \\"Drip\\"\\nSOUND bell").body, { sc: stateNow("cave"), trigger: { name: "T" }, key: "p:p2", who: { kind: "player", userId: "p2", name: "Greta" }, that: null, x: 0, z: 0, test: null, stopped: false, logic: stateNow("cave").logic })');
   check(await here("trigger-say", "p2", "p1") && await here("trigger-sound", "p2", "p1"), "a script in the cave speaks and sounds only there");
@@ -124,6 +125,28 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   for (const u of ["p2", "p1"]) { bot.message({ from: "gm", to: "bot", type: "scene-show", name: "cave", who: [u] }, "gm"); await until(() => games[u].see("m.load_name == 'cave' and m.load_state == ''"), u + " goes to the cave", 20); }
   await until(async () => (await bot.run("shownName()")) === "cave" && (await gm.see("m.dm.shown_scene")) === "cave", "it is the players' scene now");
   await until(async () => (await gm.see("m.dm.chip_label.text")) === "Players are on: this scene  ▾", "the top bar: " + (await gm.see("m.dm.chip_label.text")));
+  // ---------- A big map: what is too far away to be seen isn't sent (seesMoving) ----------
+  bot.message({ from: "gm", to: "bot", type: "scene-show", name: "plain" }, "gm");
+  for (const u of ["p1", "p2"]) await until(() => games[u].see("m.load_name == 'plain' and m.load_state == ''"), u + " comes to the plain", 20);
+  await gm.ask({ do: "m._open_scene('plain')" });
+  await until(() => gm.see("m.dm.loaded_scene == 'plain' and m.load_state == ''"), "so does the GM", 20);
+  const put = (id, x) => bot.message({ from: "gm", to: "bot", type: "player-move", userId: id, x, z: 0, y: 0, scene: "plain" }, "gm");
+  put("p1", -120); put("p2", 0);
+  await wait(1500);
+  const walkDog = async (x) => { const from = await bot.run(`(({ x, z }) => [x, z, 0])(behave.where(stateNow("plain").beings.get("${dog}")))`); await bot.run(`behave.held(stateNow("plain"), "${dog}"); walkEnemy(stateNow("plain"), "${dog}", ${JSON.stringify(from)}, [[${x}, 3, 0]], 3)`); };
+  for (const l of Object.values(got)) l.length = 0;
+  await walkDog(60);
+  await steps(ann);
+  check(await here("path", "gm", "p1") && await here("enemy-path", "p2", "p1"), "Mike, far away, gets neither Ann's steps nor the dog's way");
+  put("p1", 10);
+  await wait(400);
+  const screen = await mike.see(`[m.enemies["${dog}"]["node"].position.x, m.enemies["${dog}"]["node"].position.z]`), real = await bot.run(`behave.where(stateNow("plain").beings.get("${dog}"))`);
+  check(Math.hypot(screen[0] - real.x, screen[1] - real.z) < 1.5, `beside them at once he sees the dog where it is: ${screen.map((n) => n.toFixed(1))} / ${real.x.toFixed(1)},${real.z.toFixed(1)}`);
+  for (const l of Object.values(got)) l.length = 0;
+  await steps(ann);
+  check(got.p1.some((d) => d.type === "path") && !got.p2.some((d) => d.userId === "p2" && d.type === "path"), "... and gets Ann's steps, which she doesn't get back herself: " + ["p1", "p2"].map((u) => u + " " + got[u].filter((d) => d.type === "path").map((d) => d.userId + (d.led ? " led" : ""))));
+  const [there, hers] = [await mike.see("m.others['p2']['node'].position.x"), await ann.see("m.token.position.x")];
+  check(Math.abs(there - hers) < 1.5, `she is where she is: ${there.toFixed(1)} / ${hers.toFixed(1)}`);
   await wait(500);
   check(!errors.length, "no errors " + errors.splice(0).join(" "));
   Object.values(games).forEach((g) => g.quit());
