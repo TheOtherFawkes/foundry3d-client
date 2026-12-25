@@ -107,8 +107,8 @@ async function make({ system, folder, actors, items, journal, rules }) {
 // if it has them, else of any import; and what was already placed in that scene.
 async function find({ folder, actors, items, fileName }) {
   const by = (all, key) => {
-    const mine = all.filter((d) => String(d.getFlag("foundry3d", "importKey") || "").split("/").slice(1).join("/") === key);
-    return mine.find((d) => d.getFlag("foundry3d", "importKey") === folder + "/" + key) || mine.at(-1);
+    const mark = (d) => String(d.getFlag("foundry3d", "importKey") || "");
+    return all.find((d) => mark(d) === folder + "/" + key) || all.filter((d) => mark(d).endsWith("/" + key)).at(-1); // (a folder's name may have a slash, too)
   };
   const out = { actors: {}, items: {}, done: [] };
   for (const k of actors) {

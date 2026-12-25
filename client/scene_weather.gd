@@ -256,6 +256,8 @@ var _loud := 1.0                  # the weather's own volume, on its way to what
 var _t_carry := 0.0
 var _roofy_ids: Array = []
 var _roofy_gen := -1
+var _roofy_sum := 0               # changes when other objects are roofs
+var _roof_spots := {}             # id of such an object -> [its node, where it was, _spot_of]
 var _t_roofy := 0
 var _turn := 0                    # whose shelter _carry looks up next
 
@@ -370,7 +372,8 @@ static func heard(w: Dictionary) -> bool:
 # Whether something is outside, where the wind gets at it.
 func is_open(n: Node3D) -> bool:
 	var v = fx.view
-	var key := hash([v._load_gen, v._build_gen, v.roofs.size(), v.props.size(), v.props_moved, n.global_position.snappedf(0.1)])
+	_roofs_of_objects()  # (their list may be a second old: the answer goes with it)
+	var key := hash([v._load_gen, v._build_gen, v.roofs.size(), v.props.size(), _roofy_sum, v.props_moved, n.global_position.snappedf(0.1)])
 	if n.get_meta("open_key", 0) != key:
 		n.set_meta("open_key", key)
 		n.set_meta("open", not inside(n.global_position))
@@ -513,8 +516,16 @@ func _carry(delta: float) -> void:
 	var list := get_tree().get_nodes_in_group(Effects.IN_WIND)
 	if list.is_empty():
 		return
-	_turn = (_turn + 1) % list.size()
-	is_open(list[_turn])  # one at a time: a big scene has many roofs
+	# One at a time: a big scene has many roofs. New ones at once, a few ms of them.
+	var fresh := list.filter(func(p): return not p.has_meta("open_key"))
+	var start := Time.get_ticks_usec()
+	for p in fresh:
+		is_open(p)
+		if Time.get_ticks_usec() - start > 3000:
+			break
+	if fresh.is_empty():
+		_turn = (_turn + 1) % list.size()
+		is_open(list[_turn])
 	var push := wind_now() * 0.12
 	for p: CPUParticles3D in list:
 		p.gravity = p.get_meta("gravity") + (Vector3(push.x, 0, push.y) if p.get_meta("open", false) else Vector3.ZERO)
@@ -607,8 +618,14 @@ func inside(p: Vector3) -> bool:
 		var o = v.props.get(id)
 		if o == null or not is_instance_valid(o["node"]):
 			continue
-		var spot := _spot_of(o)
-		if spot["box"].end.y > p.y + HEAD and _top(spot, p.x, p.z) > p.y + HEAD:
+		# Many ask, and roofs hardly ever move: what is worked out for each is kept.
+		var at: Transform3D = (o["node"] as Node3D).global_transform
+		var known = _roof_spots.get(id)
+		if known == null or known[0] != o["node"] or known[1] != at:
+			known = [o["node"], at, _spot_of(o)]
+			_roof_spots[id] = known
+		var box: AABB = known[2]["box"]
+		if box.end.y > p.y + HEAD and p.x >= box.position.x and p.x <= box.end.x and p.z >= box.position.z and p.z <= box.end.z and _top(known[2], p.x, p.z) > p.y + HEAD:
 			return true
 	return false
 
@@ -618,6 +635,8 @@ func _roofs_of_objects() -> Array:
 	if Time.get_ticks_msec() - _t_roofy < 1000 and _roofy_gen == fx.view._load_gen:
 		return _roofy_ids
 	_t_roofy = Time.get_ticks_msec()
+	if _roofy_gen != fx.view._load_gen:
+		_roof_spots.clear()
 	_roofy_gen = fx.view._load_gen
 	if _roofy == null:
 		_roofy = RegEx.create_from_string("(?i)roof|overhang|canopy|awning|tent(?![a-z])")
@@ -628,6 +647,7 @@ func _roofs_of_objects() -> Array:
 			_roofy_kinds[kind] = _roofy.search(kind.get_file()) != null
 		if _roofy_kinds[kind]:
 			_roofy_ids.append(id)
+	_roofy_sum = hash(_roofy_ids)
 	return _roofy_ids
 
 
@@ -701,6 +721,7 @@ func watching() -> bool:
 
 # An object came, moved, changed or went.
 func object_changed(id: int) -> void:
+	_roof_spots.erase(id)
 	if watching():
 		_todo[id] = true
 

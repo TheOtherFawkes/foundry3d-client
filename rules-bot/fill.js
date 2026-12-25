@@ -55,6 +55,8 @@ function install(levels) {
     const types = foundry3dCore.system.itemTypes;
     return types ? types.includes(i.type) : ["quantity", "weight", "price"].some((k) => i.system?.[k] !== undefined);
   };
+  // Shopkeepers and other friendly or neutral people made in the game: only from a folder the GM ticks, not from "all".
+  const isFolk = (a) => a.documentName === "Actor" && !!a.getFlag("foundry3d", "npc") && a.prototypeToken?.disposition !== CONST.TOKEN_DISPOSITIONS.HOSTILE;
   const entry = (src, d) => (d.documentName === "Actor" ? { ref: { src, id: d.id }, name: d.name, type: d.type, strength: strengthOf(d), ...(src === "world" && d.getFlag("foundry3d", "enemyType") ? { kind: d.getFlag("foundry3d", "enemyType") } : {}) }
     : { ref: { src, id: d.id }, name: d.name, type: d.type, price: priceOf(d) });
 
@@ -63,7 +65,7 @@ function install(levels) {
     const out = [];
     for (const of of ["Actor", "Item"]) {
       const all = [...(of === "Actor" ? game.actors : game.items)].filter((d) => (of === "Actor" ? fights(d) : isThing(d) && !isDraft(d)));
-      if (all.length) out.push({ id: "world:" + of, of, kind: "world", name: of === "Actor" ? "All creatures of this world" : "All items of this world" });
+      if (all.length) out.push({ id: "world:" + of, of, kind: "world", name: of === "Actor" ? "All creatures of this world (no friendly NPCs)" : "All items of this world" });
       for (const f of game.folders.filter((x) => x.type === of)) if (all.some((d) => within(d.folder, f))) out.push({ id: "folder:" + f.id, of, kind: "folder", name: f.name });
     }
     for (const p of game.packs) {
@@ -93,7 +95,7 @@ function install(levels) {
     const good = (d) => (of === "Actor" ? fights(d) : isThing(d) && !isDraft(d));
     if (kind === "world" || kind === "folder") {
       const f = kind === "folder" ? game.folders.get(key) : null;
-      return [...(of === "Actor" ? game.actors : game.items)].filter((d) => good(d) && (!f || within(d.folder, f))).map((d) => entry("world", d));
+      return [...(of === "Actor" ? game.actors : game.items)].filter((d) => good(d) && (f ? within(d.folder, f) : !isFolk(d))).map((d) => entry("world", d));
     }
     if (kind !== "pack") return [];
     const p = game.packs.get(key);
@@ -115,7 +117,9 @@ function install(levels) {
     for (const r of (await table.roll()).results || []) {
       const plain = textOf(r).replace(/@UUID\[[^\]]*\]\{([^}]*)\}/g, "$1").replace(/\[\[\/?\w*\s*([^\]]*?)\]\](\{[^}]*\})?/g, "$1").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
       // "2d4 wolves", "3 x Torch", "d6 x 10 silver"
-      const m = /^(\d*d\d+(?:\s*[+-]\s*\d+)?|\d+)(?:\s*[x×*]\s*(\d+))?\s*(?:x\s+)?(.*)$/i.exec(plain);
+      // but not "10-foot pole", "50 feet of rope", or what is called like that.
+      const own = /^\d/.test(plain) ? await byName(plain.toLowerCase(), of) : null;
+      const m = own ? null : /^(\d*d\d+(?:\s*[+-]\s*\d+)?|\d+)(?![\d_a-wyz-]|x[a-z]|\s*(?:feet|foot|ft|met(?:er|re)s?|yards?|miles?|pounds?|lbs?|kg|days?|hours?|minutes?)\b)(?:\s*[x×*]\s*(\d+))?\s*(?:x\s+)?(.*)$/i.exec(plain);
       const many = async () => {
         if (!m) return 1;
         const dice = new Roll(/^\d+$/.test(m[1]) ? m[1] : m[1].replace(/\s/g, ""));
@@ -135,7 +139,7 @@ function install(levels) {
         out.push({ money: true, name: money.label, n: await many() });
         continue;
       }
-      const hit = await byName(low, of);
+      const hit = own || await byName(low, of);
       if (hit) out.push({ ...hit, n: await many() });
       else if (of === "Item" && !linkOf(r)) out.push({ name: (m ? m[3] : plain).slice(0, 200), type: "", price: null, n: await many() }); // only words: made when it is placed
     }
@@ -204,7 +208,8 @@ function install(levels) {
     return r ? (r.items || []).map((e) => ({ ...e, item: actor.items.get(e.id) })).filter((e) => e.item)
       : [...actor.items].filter(isThing).map((i) => ({ id: i.id, stack: true, item: i }));
   };
-  const strip = (html) => String(html || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+  // Without what only the GM is to read (Foundry's secret blocks).
+  const strip = (html) => String(html || "").replace(/<section\b[^>]*\bclass="(?![^"]*\brevealed\b)[^"]*\bsecret\b[^"]*"[^>]*>[\s\S]*?<\/section>/gi, " ").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
   const label = (type) => {
     const t = game.i18n.localize(CONFIG.Item?.typeLabels?.[type] || "");
     return t && !/^[A-Z]\w*\.\S+$/.test(t) ? t : String(type).replace(/^./, (c) => c.toUpperCase());
@@ -240,7 +245,7 @@ function install(levels) {
     const now = await shop({ sceneId, id, customer });
     const l = (sell ? now.mine : now.wares).find((e) => e.id === item);
     const more = !sell && now.endless && l?.stack;
-    if (!l || !(n > 0) || (n > l.n && !more) || (n !== l.n && !(l.stack && Number.isInteger(n)))) throw new Error(sell ? "You no longer have that." : "That is sold out.");
+    if (!l || !(n > 0) || (n > l.n && !more) || (n !== l.n && !((l.stack || (n === 1 && Number.isInteger(l.n))) && Number.isInteger(n)))) throw new Error(sell ? "You no longer have that." : "That is sold out.");
     if (l.price !== price) throw new Error("The price has changed: look again.");
     const cost = l.price * n;
     if (!sell && cost > now.money.n) throw new Error(`You need ${cost} ${now.money.label}, and have ${now.money.n}.`);
@@ -274,18 +279,20 @@ function install(levels) {
     const plain = [foundry3dCore.system.plainItem, "item", "loot", "equipment", "gear"].find((t) => types.includes(t)) || types[0];
     return { name, type: plain, system: {} };
   };
-  // What a creature carries: items [{ id (one it has) or ref or name, n, price }], money [[path, n]]. only: everything
-  // else goes (its shop as the GM left it). Returns the money it has no place for.
-  const stock = async ({ sceneId, id, items = [], money = [], shop: s, only }) => {
+  // What a creature carries: items [{ id (one it has) or ref or name, n, price, was }], money [[path, n]]. gone: ids of what
+  // the GM took out. was = how many the GM saw: only what they changed counts, so what customers bought and sold meanwhile
+  // stays bought and sold. Returns the money it has no place for.
+  const stock = async ({ sceneId, id, items = [], money = [], shop: s, gone: out = [] }) => {
     const tk = token(sceneId, id), actor = tk.actor;
     const have = goods(actor).map((e) => e.item);
-    const make = [], change = [], keep = new Set();
+    const make = [], change = [];
     for (const l of items) {
       const old = l.id && have.find((i) => i.id === l.id);
       const set = { ...(l.price !== undefined ? { "flags.foundry3d.price": l.price } : {}) };
       if (old) {
-        keep.add(old.id);
-        change.push({ _id: old.id, ...set, ...(typeof old.system?.quantity === "number" ? { "system.quantity": l.n } : {}) });
+        const now = old.system?.quantity, was = l.was ?? l.n;
+        const n = l.n > was ? now + l.n - was : l.n < was ? Math.min(now, l.n) : now;
+        change.push({ _id: old.id, ...set, ...(typeof now === "number" ? { "system.quantity": n } : {}) });
         continue;
       }
       if (l.id) continue; // sold meanwhile
@@ -295,7 +302,7 @@ function install(levels) {
       if (l.price !== undefined && l.price !== null) o.flags = { ...o.flags, foundry3d: { ...o.flags?.foundry3d, price: l.price } };
       for (let i = 0; i < (counts ? 1 : l.n); i++) make.push(foundry.utils.deepClone(o));
     }
-    const gone = only ? have.filter((i) => !keep.has(i.id)).map((i) => i.id) : [];
+    const gone = have.filter((i) => out.includes(i.id)).map((i) => i.id);
     if (make.length) await actor.createEmbeddedDocuments("Item", make);
     if (change.length) await actor.updateEmbeddedDocuments("Item", change);
     if (gone.length) await actor.deleteEmbeddedDocuments("Item", gone);

@@ -22,7 +22,8 @@
 //                                    the hotkeys: Sword, HP -1, Equip Sword, Use Rope, Test STR, Rest ... Targets and
 //                                    areas as always. The script waits until its rolls are over.
 //   PRESS "Rest" WITH "Long rest" "Infected"   what is picked beside the button
-//   PRESS blow "Sword"               also: IF blow passed (it hit, it worked), {blow_damage} = hit points it changed
+//   PRESS blow "Sword"               also: IF blow passed (it hit, it worked; a test: at least the DR of a TEST that
+//                                    names none), {blow_damage} = hit points it changed
 //   DAMAGE 2d6    HEAL d4 ME         hit points of the picked targets (heal with no target: your own), ME = your own;
 //                                    nobody defends: PRESS an attack for that
 //   GET coins "Silver"               what the sheet's Edit... window shows, by its name there; GET n "Quantity" OF "Rope"
@@ -419,7 +420,8 @@ async function runMacro(prog, abilities, dice, music, place, can = {}) {
           vars[s.name] = String(await can.get(fill(s.field, vars), fill(s.of, vars))).slice(0, MAX_VALUE);
           break;
         case "change":
-          await can.change(fill(s.field, vars), fill(s.of, vars), s.how, fill(s.value, vars).replace(/^--/, "").replace(/^-\+/, "-").replace(/^\+/, ""));
+          await can.change(fill(s.field, vars), fill(s.of, vars), s.how,
+            s.how === "by" ? fill(s.value, vars).replace(/^--/, "").replace(/^-\+/, "-").replace(/^\+/, "") : fill(s.value, vars)); // ("+3" TO a field can mean 3 more)
           break;
         case "act":
           await music(s); // (the bot does both)

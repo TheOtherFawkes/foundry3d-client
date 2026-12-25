@@ -25,7 +25,8 @@ function install() {
   const things = (ref) => {
     const actor = actorOf(ref);
     if (!actor) throw new Error("Character not found in Foundry.");
-    const strip = (html) => String(html || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+    // Without what only the GM is to read (Foundry's secret blocks).
+    const strip = (html) => String(html || "").replace(/<section\b[^>]*\bclass="(?![^"]*\brevealed\b)[^"]*\bsecret\b[^"]*"[^>]*>[\s\S]*?<\/section>/gi, " ").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
     const label = (type) => {
       const t = game.i18n.localize(CONFIG.Item?.typeLabels?.[type] || "");
       return t && !/^[A-Z]\w*\.\S+$/.test(t) ? t : type.replace(/^./, (c) => c.toUpperCase());
@@ -81,7 +82,8 @@ function install() {
 
   // sides: two of { ref, name, gives: { items: [[id, n]], money: [[path, n]] }, bank, endless }. quiet: no line in chat.
   // For a shop (fill.js): bank = has all the money it needs, and none is counted; endless = its things never run out,
-  // and it doesn't get more of what it has.
+  // and it doesn't get more of what it has; back = this undoes a trade, so it does lose what it got then.
+  // Of a pile that isn't a stack (three swords) a shop takes and gives one at a time.
   // Returns for each side { gave: [[id, n, { name, type }]], got: [[id, n, item]], money: [[path, n]] } (n below 0 = given).
   const move = async ({ sides, quiet }) => {
     await repair();
@@ -91,6 +93,7 @@ function install() {
     const log = sides.map((s) => ({ ref: s.ref, gone: [], made: [], back: [], money: [] }));
     const done = sides.map(() => ({ gave: [], got: [], money: [] }));
     const texts = [[], []];
+    const shop = sides.some((s) => s.bank), keeps = (s) => s.endless && !s.back;
     const plan = who.map(() => ({ changes: [], make: [], quantity: new Map(), money: new Map() }));
     // First everything is worked out, nothing is changed yet.
     const parcels = [];
@@ -99,10 +102,10 @@ function install() {
       for (const [id, n] of s.gives.items) {
         const e = mine.items.find((x) => x.id === id), doc = actor.items.get(id);
         const have = doc ? count(doc) : 0;
-        if (!e || (n > have && !(s.endless && e.stack)) || !(n > 0 || n === have) || (n !== have && !(e.stack && Number.isInteger(n)))) throw new Error(`${s.name} no longer has all of that.`);
+        if (!e || (n > have && !(keeps(s) && e.stack)) || !(n > 0 || n === have) || (n !== have && !((e.stack || shop) && Number.isInteger(n)))) throw new Error(`${s.name} no longer has all of that.`);
         const o = doc.toObject();
         const all = n === have;
-        if (s.endless) { /* it keeps them */ } else if (all) {
+        if (keeps(s)) { /* it keeps them */ } else if (all) {
           log[i].gone.push(doc.toObject());
           if (e.changes) plan[i].changes.push({ _id: id, ...e.changes });
         } else plan[i].quantity.set(id, have - n);
@@ -140,8 +143,9 @@ function install() {
     for (const { to, o, n, e } of parcels) {
       if (sides[to].endless && who[to].items.some((i) => i.type === o.type && i.name === o.name)) continue;
       const leaves = new Set(log[to].gone.map((x) => x._id));
-      const have = e.stack && typeof o.system?.quantity === "number"
-        ? who[to].items.find((i) => !leaves.has(i.id) && i.type === o.type && i.name === o.name && typeof i.system?.quantity === "number" && same(i.toObject(), o, e)) : null;
+      const alike = (i) => e.stack || (sides[to].bank && JSON.stringify(i.toObject().flags || {}) === JSON.stringify(o.flags || {}));
+      const have = (e.stack || sides[to].bank) && typeof o.system?.quantity === "number"
+        ? who[to].items.find((i) => alike(i) && !leaves.has(i.id) && i.type === o.type && i.name === o.name && typeof i.system?.quantity === "number" && same(i.toObject(), o, e)) : null;
       if (have) {
         plan[to].quantity.set(have.id, (plan[to].quantity.get(have.id) ?? have.system.quantity) + n);
         done[to].got.push([have.id, n, null]);
@@ -459,7 +463,7 @@ function trades(d) {
       for (const t of [...open.values()]) if (!t.asked && !t.moving && t.sides.some((s) => ids.has(s.ref.tokenId || s.ref.actorId))) await tell(t);
     },
     // Takes a trade back (a turn that is reset): the same trade the other way round.
-    back: (sides, result) => d.foundry(run, { what: "move", arg: { quiet: true, sides: sides.map((s, i) => ({ ref: s.ref, name: s.name, bank: s.bank, endless: s.endless, gives: {
+    back: (sides, result) => d.foundry(run, { what: "move", arg: { quiet: true, sides: sides.map((s, i) => ({ ref: s.ref, name: s.name, bank: s.bank, endless: s.endless, back: true, gives: {
       items: result[i].got.map(([id, n]) => [id, n]), money: result[i].money.filter(([, n]) => n > 0) } })) } }),
   };
 }
