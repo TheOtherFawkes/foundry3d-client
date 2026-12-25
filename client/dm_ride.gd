@@ -10,6 +10,7 @@ var height: SpinBox
 var more: HFlowContainer
 var who: Label
 var off: Button
+var own: CheckBox
 var filling := false
 var shown := ""
 
@@ -26,6 +27,12 @@ func setup(d) -> void:
 	pace = _spin(more, 0.5, "m/s", "How fast it goes when somebody drives. In a fight it goes as far as its own turn allows, on the driver's turn.")
 	dm._label(more, "Seat height")
 	height = _spin(more, 0.05, "m", "How high the seats are. 0 = worked out from its size.")
+	own = CheckBox.new()
+	own.text = "Own turn in fights"
+	own.focus_mode = Control.FOCUS_NONE
+	own.tooltip_text = "Its own place in the order of a fight. For a mount or vehicle: it goes on its own turn (whoever drives steers it), not on its rider's. For a follower: it always gets a turn. Off: as usual, a mount goes on its rider's turn."
+	own.toggled.connect(func(on: bool): dm._send_here({"type": "own-turn", "ids": _ids(), "on": on}))
+	add_child(own)
 	var line := HFlowContainer.new()
 	add_child(line)
 	who = dm._label(line, "")
@@ -60,7 +67,8 @@ func _process(_delta: float) -> void:
 	if dm.enemies.has(dm.selected_id):
 		var got = dm.enemies[dm.selected_id].get("entry", {}).get("rv")
 		v = got if got is Dictionary else {}
-	var text := str([ids, v])
+	var has: bool = not ids.is_empty() and ids.all(func(i): return int(dm.enemies[i].get("entry", {}).get("ot", 0)) == 1)
+	var text := str([ids, v, has])
 	if text == shown:
 		return
 	shown = text
@@ -69,6 +77,7 @@ func _process(_delta: float) -> void:
 	seats.set_value_no_signal(int(v.get("n", 0)))
 	pace.set_value_no_signal(float(v.get("s", 6.0)) * dm.Models.SQUARE)
 	height.set_value_no_signal(float(v.get("h", 0.0)) * dm.Models.SQUARE)
+	own.set_pressed_no_signal(has)
 	filling = false
 	more.visible = not v.is_empty()
 	var on: Array = v.get("k", [])

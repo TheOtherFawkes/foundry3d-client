@@ -3,6 +3,10 @@
 // `cost`, systems/README.md "Turns"); the GM, items and effects change them. Nothing in this file
 // knows a game system.
 //
+// Who can move in several ways (walk, fly: the module's `speeds`) has a distance for each; the first is the usual
+// one. A change of `move` that adds, takes or multiplies is for all of them, a plain number for the usual one, and
+// move_<id> is for one of the others.
+//
 // A change is { move, <count id> }, each a text or number: "12" = that much, "+3", "-3", "x2",
 // "no limit"; empty = nothing. Distances are in metres. In this order, each on what the ones before made:
 //   1. the rules module's own numbers for this character or creature
@@ -36,15 +40,24 @@ function install(metres) {
   // for any of that kind; text = said in place of n where it depends on the character.
   function usual(actor, kind, used = []) {
     const r = rules().turn?.({ actor, kind, used, place: placeOf(actor) }) || {};
-    return { move: r.move === null ? null : r.move ?? 9, moveText: r.moveText, changes: r.changes || [],
+    const several = (Array.isArray(r.speeds) ? r.speeds : []).filter((s) => s && /^[\w-]{1,30}$/.test(s.id));
+    const speeds = (several.length ? several : [{ id: "move", move: r.move }]).map((s, i) => ({ id: s.id, name: String(s.name || ""), key: i ? "move_" + s.id : "move", n: s.move === null ? null : s.move ?? 9 }));
+    return { move: speeds[0].n, speeds, moveText: r.moveText, changes: r.changes || [],
       counts: (r.counts || [{ id: "attacks", name: "Attacks", n: 1 }, { id: "actions", name: "Actions", n: null, hint: "Using powers, abilities and items." }]).map((c) => ({ ...c })) };
   }
 
-  function budget(actor, kind, layers, used) {
+  function budget(actor, kind, layers, used, speed = "") {
     const out = usual(actor, kind, used);
-    const vals = { move: out.move, ...Object.fromEntries(out.counts.map((c) => [c.id, c.n ?? null])) };
+    const vals = { ...Object.fromEntries(out.speeds.map((s) => [s.key, s.n])), ...Object.fromEntries(out.counts.map((c) => [c.id, c.n ?? null])) };
     const base = { ...vals };
-    const put = (change) => { for (const k of Object.keys(vals)) { const c = parse(change?.[k]); if (c) vals[k] = apply(vals[k], c); } };
+    const put = (change) => {
+      const all = parse(change?.move);
+      for (const k of Object.keys(vals)) {
+        const c = parse(change?.[k]);
+        if (k.startsWith("move_") && all && (all.op !== "set" || !all.n)) vals[k] = apply(vals[k], all);
+        if (c) vals[k] = apply(vals[k], c);
+      }
+    };
     for (const l of layers || []) put(l?.[kind]);
     const mine = own(actor) || {}, squares = Number(actor?.flags?.foundry3d?.moveSquares);
     put(parse(mine.move) || !(squares > 0) ? mine : { ...mine, move: squares * metres });
@@ -57,7 +70,8 @@ function install(metres) {
     for (const ops of [["set"], ["mul"], ["add", "sub"]]) {
       for (const c of more) put(Object.fromEntries(Object.entries(c).filter(([, v]) => ops.includes(parse(v)?.op))));
     }
-    return { move: vals.move, counts: out.counts.map((c) => ({ id: c.id, name: c.name, n: vals[c.id], base: base[c.id] })) };
+    const now = out.speeds.find((s) => s.id === speed) || out.speeds[0];
+    return { move: vals[now.key], speed: now.id, speeds: out.speeds.map((s) => ({ id: s.id, name: s.name, move: vals[s.key] })), counts: out.counts.map((c) => ({ id: c.id, name: c.name, n: vals[c.id], base: base[c.id] })) };
   }
 
   const left = (b, used) => b.counts.map((c) => ({ ...c, left: c.n === null ? null : Math.max(0, c.n - used.reduce((sum, u) => sum + (Number(u.cost[c.id]) || 0), 0)) }));
@@ -66,19 +80,31 @@ function install(metres) {
 }
 
 // What they have now: { move, counts: [{ id, name, n, base }] }.
-function read({ ref, layers, used }) {
+function read({ ref, layers, used, speed }) {
   const T = globalThis.foundry3dTurns;
-  return T.budget(T.actorOf(ref), T.kindOf(ref), layers, used);
+  return T.budget(T.actorOf(ref), T.kindOf(ref), layers, used, speed);
 }
 
-// They want to do something (what = "attack" or "use", itemId as in the rules). used: [{ what, itemId, cost }]
+// How far these ways count, for a module that counts its own way: parts = [[[x, z, y] ...] ...] in metres, one for each
+// time they set off anew. Returns metres. tail = points that would follow on the last part: then a list, one for each.
+function measure({ ref, parts, speed, tail }) {
+  const T = globalThis.foundry3dTurns, actor = T.actorOf(ref), kind = T.kindOf(ref);
+  const of = (points) => (points.length < 2 ? 0 : Math.max(0, Number(globalThis.foundry3dRules.distance({ actor, kind, points, speed })) || 0));
+  const sum = (list) => list.reduce((n, p) => n + of(p), 0);
+  if (!tail) return sum(parts);
+  const before = sum(parts.slice(0, -1)), last = parts.at(-1) || [];
+  return tail.map((_, i) => before + of([...last, ...tail.slice(0, i + 1)]));
+}
+
+// They want to do something (what = "attack", "use" or, for any other button of the sheet, "button"; itemId as in the
+// rules, action = the button: { kind, itemId, ... }). used: [{ what, itemId, action, cost }]
 // = what they did this turn. Returns { budget, cost }; throws if it isn't possible any more.
-function spend({ ref, what, itemId, used, layers }) {
+function spend({ ref, what, itemId, action, used, layers, speed }) {
   const T = globalThis.foundry3dTurns;
   const actor = T.actorOf(ref);
-  const budget = T.budget(actor, T.kindOf(ref), layers, used);
+  const budget = T.budget(actor, T.kindOf(ref), layers, used, speed);
   const counts = Object.fromEntries(T.left(budget, used).map((c) => [c.id, c]));
-  const cost = globalThis.foundry3dRules?.cost?.({ actor, what, itemId, used, counts, place: T.placeOf(actor) }) || (what === "attack" ? { attacks: 1 } : { actions: 1 });
+  const cost = globalThis.foundry3dRules?.cost?.({ actor, what, itemId, action, used, counts, place: T.placeOf(actor) }) || { attack: { attacks: 1 }, use: { actions: 1 } }[what] || {};
   for (const [id, n] of Object.entries(cost)) {
     const c = counts[id];
     if (!c || c.left === null || !(n > c.left)) continue;
@@ -145,11 +171,12 @@ async function rulesKept({ set }) {
 function usualWords() {
   const T = globalThis.foundry3dTurns;
   const word = (n, text) => text || (n === null || n === undefined ? "no limit" : String(n));
-  const of = (kind) => { const u = T.usual(null, kind); return { move: word(u.move, u.moveText), ...Object.fromEntries(u.counts.map((c) => [c.id, word(c.n, c.text)])) }; };
-  return { counts: T.usual(null, "character").counts.map(({ id, name, hint }) => ({ id, name, hint: hint || "" })), character: of("character"), creature: of("creature") };
+  const of = (kind) => { const u = T.usual(null, kind); return { ...Object.fromEntries(u.speeds.map((s) => [s.key, word(s.n, s.key === "move" ? u.moveText : "")])), ...Object.fromEntries(u.counts.map((c) => [c.id, word(c.n, c.text)])) }; };
+  const more = new Map(["character", "creature"].flatMap((k) => T.usual(null, k).speeds.slice(1)).map((s) => [s.key, { id: s.key, name: `${s.name || s.id} (m)`, hint: "How far they get in a turn this way." }]));
+  return { counts: [...more.values(), ...T.usual(null, "character").counts.map(({ id, name, hint }) => ({ id, name, hint: hint || "" }))], character: of("character"), creature: of("creature") };
 }
 
 // A value the GM typed, or null if it can't be read. Also used outside the page.
 const readable = (v) => /^\s*$|^\s*(no limit|unlimited)\s*$|^\s*[+\-x*]?\s*\d+([.,]\d+)?\s*m?\s*$/i.test(String(v ?? ""));
 
-module.exports = { install, read, spend, gift, give, fade, sweep, rulesKept, usualWords, readable };
+module.exports = { install, read, measure, spend, gift, give, fade, sweep, rulesKept, usualWords, readable };

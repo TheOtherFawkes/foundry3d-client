@@ -1,7 +1,7 @@
 // Checks what somebody has in a turn of a fight (rules-bot/turns.js): one attack per hand, the GM's numbers for everybody,
 // a scene, a fight, one creature, an item and something that is used; Reset turn and Call off. Real clicks and keys, the
 // whole rules bot with the Mörk Borg rules around a small stand-in for Foundry.
-//   node tools/check_turns.js [acts]        (acts: only Act now and the order; LOG=1: what they say, SHOTS=<folder>: pictures, needs a screen)
+//   node tools/check_turns.js [acts|moves]  (acts: only Act now and the order, moves: only movement left, speeds, buttons and mounts; LOG=1: what they say, SHOTS=<folder>: pictures, needs a screen)
 const { wait, check, until, newId, clone, List, Hooks, Doc, Actor, relay, newWorld, files, server, shots, startBot, startGame, problems } = require("./stand_in");
 
 const hall = { format: 1, rooms: [{ p: [[-9, -7], [9, -7], [9, 7], [-9, 7]], h: 2.5 }], spawn: [0, 0, 0] };
@@ -35,7 +35,7 @@ globalThis.Combat = class extends Doc { // as Foundry's: turns are sorted anew a
   async nextTurn() { if (++this.turn >= this.combatants.length) { this.turn = 0; this.round++; } }
   async delete() { game.combats.drop(this); Hooks.call("deleteCombat", this); }
 };
-const part = process.argv[2] || ""; // "acts": only what is about Act now and the order
+const part = process.argv[2] || "";
 (async () => {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const games = {}, errors = [];
@@ -70,6 +70,7 @@ const part = process.argv[2] || ""; // "acts": only what is about Act now and th
     }
     toJSON() { return { formula: this.formula, total: this.total }; }
   };
+  Roll.prototype.toMessage = async () => {};
   for (const u of game.users) u.isGM = u.role >= 3;
   globalThis.ChatMessage = class extends Doc {
     documentName = "ChatMessage";
@@ -272,6 +273,19 @@ const part = process.argv[2] || ""; // "acts": only what is about Act now and th
   const stands = (g) => g.see("[snappedf(m.token.position.x, 0.01), snappedf(m.token.position.z, 0.01)]");
   const walk = async (g, ms, dir = "move_forward") => { await g.ask({ do: `Input.action_press("${dir}")` }); await wait(ms); await g.ask({ do: `Input.action_release("${dir}")` }); await wait(400); };
   const hp = (id) => sync.get(id).actor.system.hp.value;
+  const order = () => ofGm(`"  ".join(m.turn_msg["order"].map(func(o): return str(o["name"])))`);
+  const is = (want, what) => until(async () => (await order()) === want, what + ": " + want, 6).then(async () => { if ((await order()) !== want) console.log("   it is " + await order()); });
+  const strikeAs = async (g, on, id = "") => {
+    errors.length = 0;
+    await g.ask({ do: "m.attack_wait = 0.0" });
+    await g.ask({ do: `m.my_targets = ["${on}"]` });
+    const r = rolled.length;
+    await g.ask({ do: `m._run_action({"kind": "attack", "itemId": "${id}"})` });
+    for (let i = 0; i < 40 && rolled.length === r && !errors.length; i++) await wait(50);
+    await wait(300);
+    return rolled.length > r ? "rolled" : errors[0] || await g.see("m.roll_label.text");
+  };
+  if (part !== "moves") {
   await gm.ask({ do: `m.dm._set_selection(["${tok.id}"])` });
   await gm.ask({ key: "T" });
   await press(mike, /Roll initiative/, "Gret rolls initiative");
@@ -299,16 +313,6 @@ const part = process.argv[2] || ""; // "acts": only what is about Act now and th
   await until(() => mike.see("not m.my_turn and m.turn_active"), "Gret's can't");
   check(/Your turn waits/.test(await mike.see("str(m._turn_text)")), "... and reads why: " + JSON.stringify(await mike.see("str(m._turn_text)")));
   await gm.shot("act_now_gm"); await mike.shot("act_now_waiting"); await ann.shot("act_now_acting");
-  const strikeAs = async (g, on, id = "") => {
-    errors.length = 0;
-    await g.ask({ do: "m.attack_wait = 0.0" });
-    await g.ask({ do: `m.my_targets = ["${on}"]` });
-    const r = rolled.length;
-    await g.ask({ do: `m._run_action({"kind": "attack", "itemId": "${id}"})` });
-    for (let i = 0; i < 40 && rolled.length === r && !errors.length; i++) await wait(50);
-    await wait(300);
-    return rolled.length > r ? "rolled" : errors[0] || await g.see("m.roll_label.text");
-  };
   await bot.run(`placeBeing(stateNow("hall"), "p:p2", { x: 1.2, z: 0.5, y: 0 })`);
   await wait(700);
   d20 = 15;
@@ -390,8 +394,6 @@ const part = process.argv[2] || ""; // "acts": only what is about Act now and th
   await press(ann, /Roll initiative/, "both are in again");
 
   // ---------- The order ----------
-  const order = () => ofGm(`"  ".join(m.turn_msg["order"].map(func(o): return str(o["name"])))`);
-  const is = (want, what) => until(async () => (await order()) === want, what + ": " + want, 6).then(async () => { if ((await order()) !== want) console.log("   it is " + await order()); });
   await is("Gret  Vark  Goblin", "the order");
   await pick("e:" + tok.id);
   await gm.press("Up");
@@ -473,6 +475,144 @@ const part = process.argv[2] || ""; // "acts": only what is about Act now and th
   await isNow("Goblin", "the creatures start");
   await gm.ask({ key: "T" });
   await until(() => mike.see("not m.turn_active"), "the fight is over");
+  }
+
+  if (part !== "acts") {
+  // ---------- Movement left ----------
+  await bot.run('initiative = "individual"');
+  const horse = await Actor.create({ name: "Horse", type: "creature", system: { hp: { value: 9, max: 9 }, attack: "Kick d4", special: "" } });
+  horse.getRollData = () => horse.system;
+  const htok = (await game.scenes.get("sync").createEmbeddedDocuments("Token", [{ name: "Horse", actorId: horse.id, width: 1, x: 4950, y: 5250, elevation: 0, disposition: 1, displayName: 50,
+    flags: { foundry3d: { enemy: true, unknown: 3, type: "actor:" + horse.id, model: "skeleton-minion", scene: "hall", rot: 0, ride: { n: 2, s: 6, h: 0.6 } } } }]))[0];
+  const place = async (key, x, z) => { await bot.run(`placeBeing(stateNow("hall"), "${key}", { x: ${x}, z: ${z}, y: 0 })`); await wait(800); };
+  for (const a of [gret, vark]) a.system.hp.value = 9;
+  await gret.update({ "flags.foundry3d.moveSquares": null, "flags.foundry3d.turn": {} });
+  await place("p:p1", -4, 0); await place("p:p2", -7, 4);
+  await until(() => gm.see(`m.enemies.has("${htok.id}")`), "a horse");
+  const near = (a, b, d = 0.15) => Math.abs(a - b) <= d;
+  const left = async (g) => (await g.see("(m.turn_allowance - m.turn_used) * 1.5"));
+  const leftIs = (g, n, what, d) => until(async () => near(await left(g), n, d), what + ": " + n + " m left", 6).then(async () => { if (!near(await left(g), n, d)) console.log("   it is " + await left(g)); });
+  const spin = () => gm.see("m.dm.left_spin.value");
+  const start = async (ids) => {
+    await gm.ask({ do: `m.dm._set_selection(${JSON.stringify(ids)})` });
+    await gm.ask({ key: "T" });
+    await press(mike, /Roll initiative/, "Gret rolls"); await press(ann, /Roll initiative/, "Vark rolls");
+    await isNow("Gret", "the fight begins");
+    await until(() => mike.see("m.my_turn"), "Gret's turn");
+  };
+  const stop = async () => { await gm.ask({ key: "T" }); await until(() => mike.see("not m.turn_active"), "the fight is over"); };
+  await start([tok.id]);
+  await walk(mike, 300);
+  const gone = await walked(mike);
+  check(gone > 0.8, "Gret walks " + gone + " m");
+  await until(async () => near(await spin(), 9 - gone), "the GM sees what is left, live: " + await spin());
+  await gm.ask({ do: "m.dm.left_spin.value = 12" });
+  await leftIs(mike, 12, "the GM makes it more in the middle of the turn");
+  await gm.shot("left_gm"); await mike.shot("left_ring");
+  await gm.ask({ do: "m.dm.left_off.button_pressed = true" });
+  await until(() => mike.see("m.turn_allowance > 100000"), "... or lifts the limit");
+  await gm.ask({ do: "m.dm.left_off.button_pressed = false" });
+  await leftIs(mike, 12, "... and puts it back");
+  await gm.ask({ do: "m.dm.left_spin.value = 0.6" });
+  await leftIs(mike, 0.6, "less is possible too");
+  await walk(mike, 700);
+  await leftIs(mike, 0, "then it stops there", 0.02);
+  await mike.ask({ key: "Backspace", shift: true });
+  await leftIs(mike, 0.6 + gone, "Reset turn: the GM's number stays");
+  await gm.ask({ key: "N" }); await isNow("Vark", "next");
+  await until(() => ann.see("m.my_turn"), "Vark's turn");
+  await leftIs(ann, 9, "it counted for that turn only");
+  await stop();
+
+  // ---------- Speeds, buttons and distances of a module's own ----------
+  const morkborg = globalThis.foundry3dRules;
+  globalThis.foundry3dRules = require("./example_rules")(morkborg);
+  await bot.run('gameSystem.can.push("distance")');
+  await place("p:p1", -4, 0);
+  await start([tok.id]);
+  await has("9, 1/1 attacks, 3/3 actions", "the example module's turn");
+  check(/Walk: 9.0 m left/.test(await mike.see("m.hud.turn_label.text")), "the player reads which speed is in use: " + JSON.stringify(await mike.see("m.hud.turn_label.text")));
+  await mike.ask({ key: "Y" });
+  await has("18, 1/1 attacks, 3/3 actions", "Y: flying");
+  await gm.ask({ do: "m.dm.left_speed.item_selected.emit(0)" });
+  await has("9, 1/1 attacks, 3/3 actions", "the GM changes it back to walking");
+  await mike.ask({ do: `m._run_action({"kind": "basic", "id": "dash"})` });
+  await has("18, 1/1 attacks, 2/3 actions", "Dash: an action for 9 m more, at once");
+  await mike.ask({ do: `m._run_action({"kind": "test", "ability": "agility"})` });
+  await wait(700);
+  await has("18, 1/1 attacks, 2/3 actions", "a test costs nothing in it");
+  await mike.ask({ do: "m.token.rotation.y = PI / 4 * 3" });
+  const a0 = await stands(mike);
+  await walk(mike, 700);
+  const a1 = await stands(mike), way = Math.hypot(a1[0] - a0[0], a1[1] - a0[1]) * 1.5, side = Math.max(Math.abs(a1[0] - a0[0]), Math.abs(a1[1] - a0[1])) * 1.5;
+  await until(async () => near(await walked(mike), side, 0.2), `it counts distance its own way: ${way.toFixed(1)} m slantwise are ${side.toFixed(1)} m`);
+  await mike.ask({ do: `m._run_action({"kind": "basic", "id": "dash"})` });
+  await mike.ask({ do: `m._run_action({"kind": "basic", "id": "dash"})` });
+  await has("36, 1/1 attacks, 0/3 actions", "twice more");
+  errors.length = 0;
+  await mike.ask({ do: `m._run_action({"kind": "basic", "id": "dash"})` });
+  await until(() => /no actions left/.test(errors[0] || ""), "then there are no actions left: " + errors[0]);
+  await mike.ask({ key: "Backspace", shift: true });
+  await has("9, 1/1 attacks, 3/3 actions", "Reset turn takes the Dash back too");
+  await mike.ask({ key: "Enter" }); await isNow("Vark", "next");
+  await gm.ask({ key: "N" }); await isNow("Goblin", "next");
+  await gm.ask({ do: `m.dm.send.call({"type": "act", "scene": "hall", "by": {"id": "${tok.id}"}, "ability": "basic:dash", "targets": []})` });
+  await until(() => ofGm(`m.turn_msg["allowance"] == 12.0`), "the GM lets the goblin dash");
+  const g0 = [(sync.get(tok.id).x - 4950) / 100, (sync.get(tok.id).y - 4950) / 100];
+  await gm.ask({ do: `m.dm.send.call({"type": "enemy-orders", "scene": "hall", "orders": [{"id": "${tok.id}", "from": [${g0[0]}, ${g0[1]}, 0], "path": [[${g0[0] - 30}, ${g0[1] + 30}, 0]]}]})` });
+  await wait(700);
+  const g1 = [(sync.get(tok.id).x - 4950) / 100, (sync.get(tok.id).y - 4950) / 100];
+  check(near(g0[0] - g1[0], 12, 0.3) && near(g1[1] - g0[1], 12, 0.3), "its way is cut by that count: " + g1);
+  await bot.run(`placeBeing(stateNow("hall"), "e:${tok.id}", { x: 1, z: 0, y: 0 })`);
+  await stop();
+  globalThis.foundry3dRules = morkborg;
+  await bot.run('gameSystem.can.splice(gameSystem.can.indexOf("distance"), 1)');
+
+  // ---------- A mount without and with its own turn ----------
+  const at = (id) => [(sync.get(id).x - 4950) / 100, (sync.get(id).y - 4950) / 100];
+  await place("p:p1", -1, 3); await place("p:p2", 5, 5);
+  await mike.ask({ do: "m.token.rotation.y = -PI / 2" });
+  await until(async () => /ride/.test(await mike.see("m.riding.hint()")), "Gret beside the horse");
+  await mike.ask({ key: "E" });
+  await until(() => mike.see("m.riding.driving()"), "Gret rides");
+  await start([tok.id]);
+  await is("Gret  Vark  Goblin", "without the tick it has no turn");
+  await mike.ask({ do: "m.token.rotation.y = 0.0" });
+  let h0 = at(htok.id);
+  await walk(mike, 300); await wait(1200);
+  check(at(htok.id)[1] < h0[1] - 0.4, "it goes along on Gret's turn");
+  await gm.ask({ do: `m.dm._set_selection(["${htok.id}"])` });
+  const tick = `m.dm.creature_play.get_children().filter(func(c): return "pace" in c)[0].own`;
+  await until(() => gm.see(tick + ".is_visible_in_tree()"), "Selection has the tick");
+  await gm.ask({ do: tick + ".button_pressed = true" });
+  await until(async () => /Horse/.test(await order()), "in the middle of the fight it gets a turn: " + await order());
+  await gm.shot("own_turn_gm");
+  h0 = await stands(mike);
+  await walk(mike, 400);
+  check(String(await stands(mike)) === String(h0), "on Gret's own turn it stands now");
+  check(await strikeAs(mike, "e:" + tok.id, item("Sword").id) !== "Wait for your turn.", "... but Gret can still act");
+  await mike.ask({ key: "Enter" });
+  for (const n of ["Vark", "Goblin"]) if ((await now()) !== "Horse") { await isNow(n, "next"); await wait(200); await gm.ask({ key: "N" }); await wait(200); }
+  await isNow("Horse", "the horse's turn");
+  await until(() => mike.see("str(m._steering()) == 'true'"), "Gret steers it");
+  check(/you steer it/.test(await mike.see("m.hud.turn_label.text")), "... and reads that: " + JSON.stringify(await mike.see("m.hud.turn_label.text")));
+  await mike.shot("steer_hud");
+  await leftIs(mike, 9, "a turn of its own");
+  await mike.ask({ do: "m.token.rotation.y = 0.0" });
+  await walk(mike, 300);
+  const rode = await walked(mike);
+  check(rode > 1, "it walks " + rode + " m");
+  await until(async () => near(await spin(), 9 - rode, 0.2), "the GM sees it: " + await spin());
+  check(/Wait for your turn/.test(await strikeAs(mike, "e:" + tok.id, item("Sword").id)), "no attack of Gret's on its turn");
+  h0 = await stands(mike);
+  await gm.ask({ do: `m.dm.send.call({"type": "enemy-orders", "scene": "hall", "orders": [{"id": "${htok.id}", "from": [${h0[0]}, ${h0[1]}, 0], "path": [[${h0[0]}, ${h0[1] + 40}, 0]]}]})` });
+  await until(async () => near((await stands(mike))[1] - h0[1], (9 - rode) / 1.5, 0.15), "the GM sends it: it goes as far as it still can, Gret on it", 12);
+  await mike.ask({ key: "Enter" });
+  await until(async () => (await now()) !== "Horse", "Enter ends its turn: " + await now());
+  await gm.ask({ do: tick + ".button_pressed = false" });
+  await until(async () => !/Horse/.test(await order()), "without the tick it is out again: " + await order());
+  await stop();
+  }
   Object.values(games).forEach((g) => g.quit());
   console.log(problems() ? `TURNS: ${problems()} problem(s)` : "TURNS: all right");
   process.exit(problems() ? 1 : 0);

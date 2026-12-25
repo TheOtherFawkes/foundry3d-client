@@ -262,6 +262,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       z: (t.y + half - originY) / size,
       y: (Number(t.elevation) || 0) / (scene.grid.distance || 1),
       lt: lightOf(t, scene),
+      ...(t.flags?.foundry3d?.easy ? { eg: 1 } : {}),
       ...effectsOf(t.actor),
     });
   }
@@ -317,6 +318,8 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       bh: typeof f.behave === "string" ? f.behave : "", // what it does by itself (behave.js)
       ...((o) => (o.length ? { ow: o } : {}))(players.filter((u) => t.actor?.ownership?.[u.id] === 3).map((u) => u.id)), // whose it is
       ...(typeof f.shop === "string" && f.shop.includes('"open":true') ? { sh: 1 } : {}), // sells what it carries (fill.js)
+      ...(f.ownTurn ? { ot: 1 } : {}), // has its own place in a fight, also with a rider or as a follower
+      ...(f.easy ? { eg: 1 } : {}), // difficult ground (ground.js) is nothing to it
       ride: f.ride || null, // its seats, and who is on them (riders.js)
       on: f.riders || null,
       hp,
@@ -2362,6 +2365,12 @@ async function setFollow({ actorId, on }) {
 }
 
 // Seats of a creature (riders.js clean; null = none), and who is on them.
+// A tick box of tokens (creatures or players' characters), such as ownTurn: kept in flags.foundry3d.
+async function setTick({ sceneId, ids, key, on }) {
+  const scene = game.scenes.get(sceneId);
+  await scene.updateEmbeddedDocuments("Token", ids.filter((id) => scene.tokens.get(id)).map((id) => ({ _id: id, [`flags.foundry3d.${key}`]: on })));
+}
+
 async function setRide({ sceneId, list }) {
   const scene = game.scenes.get(sceneId);
   for (const { id, ride, riders } of list) {
@@ -2410,6 +2419,7 @@ async function disableCanvas() {
 
 module.exports = {
   setRide,
+  setTick,
   setFollow,
   installRolls,
   installAreas,

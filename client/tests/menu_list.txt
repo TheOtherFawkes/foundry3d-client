@@ -283,6 +283,7 @@ Selection | CheckBox | Back the same way | Play, a creature that patrols, stoppe
 Selection | CheckBox | Goes through walls | Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | CheckBox | Name shown to players | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | CheckBox | Only from those it can see | Play, a creature that wanders and runs away
+Selection | CheckBox | Own turn in fights | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | CheckBox | Runs away | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | MenuButton | Animate | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | MenuButton | Give to player | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped

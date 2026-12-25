@@ -54,7 +54,8 @@ Updates never touch that folder. Changes count from the next start of the bot.
       testPenalty({ actor, ability, place }) { ... },
       effects({ actor }) { ... },
       turn({ actor, kind, used, place }) { ... },
-      cost({ actor, what, itemId, used, counts, place }) { ... },
+      cost({ actor, what, itemId, action, used, counts, place }) { ... },
+      distance({ actor, kind, points, speed }) { ... },
       async rest({ actor, length, food, infected }) { ... },
       async omens({ actor }) { ... },
       async broken({ actor }) { ... },
@@ -395,13 +396,32 @@ usual for any `kind` ("character" or "creature"), shown in the GM's window; `tex
 number that depends on the character. `changes` = what this one has on it, such as a feat. Without this rule: 9 m, one attack, any
 number of actions. Another system can count whatever it knows ("Bonus actions").
 
-**cost** (optional) says what something takes of that: `what` is `"attack"` or `"use"`, `used` what they did
-this turn (`[{ what, itemId, cost }]`), `counts` by id `{ n, base, left }` (`base` = without the GM's and items' changes).
-It returns `{ attacks: 1 }`, or throws an Error when it isn't possible. Without it an attack costs one of `attacks` and
-anything else one of `actions`; ids that aren't counted don't matter, and `turn` gets `used` too: so a module can note
+Instead of `move` it may return several ways to move, the usual one first; the player (Y) or the GM picks the one in use,
+and what was walked already counts for all of them:
+
+    speeds: [{ id: "walk", name: "Walk", move: 9 }, { id: "fly", name: "Fly", move: 18 }]
+
+A change `move: "+3"`, `"-3"`, `"x2"`, `"0"` or `"no limit"` is for all of them, a plain number for the first; `move_fly` is
+for that one alone.
+
+**cost** (optional) says what something takes of that: `what` is `"attack"`, `"use"` or, for every other button of the
+sheet (an ability test, one of the module's own), `"button"`. `action` is the button: `{ kind, itemId, id, ability }`, also when
+there is no item. `used` is what they did this turn (`[{ what, itemId, action, cost }]`), `counts` by id `{ n, base, left }` (`base` = without the GM's and items' changes).
+It returns `{ attacks: 1 }`, or throws an Error when it isn't possible. Without it an attack costs one of `attacks`,
+a use one of `actions` and a button nothing; ids that aren't counted don't matter, and `turn` gets `used` too: so a module can note
 something there for later in the same turn (Mörk Borg: how many hands there were).
 
-The GM changes all that in the game: Combat > Turn rules... (everywhere, one scene, one fight) and Stats and
+So a module can offer Dash or Stride: a button `{ kind: "basic", id: "dash" }` on its **sheet** or in the `hotkeys` of its
+**hud**, which its **act** carries out (a line in the chat); **cost** returns `{ actions: 1 }` for it, and **turn** a change
+`{ move: "+9" }` for every `used` entry with that `action`. The longer way counts at once. Listed in **abilities** as
+`"basic:dash"` with `alone: true`, the GM can press it for a creature. `tools/example_rules.js` does just that, for the tests.
+
+**distance** (optional) counts a way instead of its true length, such as on a grid: `points` = `[[x, z, y], ...]` in metres,
+where they were ten times a second since they set off this turn, `speed` = the id of the way to move in use. It returns metres and
+must answer at once. While somebody walks, their screen counts the true length and is put right five times a second, and
+the ring on the ground is always drawn with true distances. What difficult ground adds comes on top.
+
+The GM changes all that in the game: Combat > Turn rules... (everywhere, one scene, one fight), Combat > Movement left (the turn that is on) and Stats and
 items... (one character or creature, all of a kind, an item: while it is held, or when it is used on somebody). A change is
 `"12"`, `"+3"`, `"-3"`, `"x2"` or `"no limit"`, kept in the flag `foundry3d.turn` of the actor, item or active effect. `effects`
 may return them too (`turn: [{ attacks: "-1" }]`). For `use` a flow says `worked: true` in the step in which it

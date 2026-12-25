@@ -786,6 +786,7 @@ module.exports = (data) => {
     },
     // What it takes of that. Each hand strikes once; more attacks than hands can be made with any of them.
     cost({ actor, what, itemId, used, counts }) {
+      if (what === "button") return {}; // (tests, equipping and so on are free)
       if (what !== "attack") return { actions: 1 };
       const { n, base } = counts.attacks;
       if (!isCharacter(actor) || n === null || data.turn?.attacks?.character !== undefined) return { attacks: 1 };
