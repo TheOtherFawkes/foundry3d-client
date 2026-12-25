@@ -2645,6 +2645,7 @@ func clear_selection() -> void:
 func delete_selection() -> void:
 	_validate()
 	if sel.is_empty():
+		dm._status("Pick something first, then delete it.")
 		return
 	for j in _picked_joins():
 		dm.joins.erase(j)  # the rules bot takes its creatures away
@@ -2773,6 +2774,9 @@ func lock_selection() -> void:
 
 func unlock_selection() -> void:
 	_validate()
+	if sel.is_empty():
+		dm._status("Pick a locked group first, then unlock it.")
+		return
 	var whole := _picked_joins()
 	if whole.is_empty():
 		_set_group(0)
