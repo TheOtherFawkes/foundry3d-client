@@ -39,7 +39,10 @@ Moving characters as the GM (Play mode, Select): drag a player's character or a 
 
 - The GM picks a character or creature in Play mode and opens **Give to player** in the Selection window. Ticked players can play it, besides their own; another click takes it back. This is Foundry's own ownership, so a character shared in Foundry works the same.
 - A player with two or more characters gets their portraits at the top left. A click, or X / Shift+X, puts them into that character; the view goes along. One that isn't in the scene yet comes in beside them.
-- **New character:** in the Characters window (Game menu or the sheet), **Roll a random character** draws from all classes the game system's generator offers, classless included; untick classes to leave them out, or pick one class in the list above. The finished character shows first: **Play** it or **Roll again**, as often as you like. Rolls nobody plays are deleted from Foundry.
+- **New character:** in the Characters window (Game menu or the sheet), **Roll a random character** draws from all classes the game system's generator offers, classless included; untick classes to leave them out, or pick one class in the list above. The finished character shows first: **Play** it or **Roll again**. In Mörk Borg there is no rolling again: the first roll stands, and still waits there after leaving the game.
+- **While the old character lives,** a warning comes first, and the GM has to say yes: Allow, Allow and keep the old one, or Forbid. Once the new one is finished, the old one dies and all its equipment is deleted for good, unless the GM keeps it. Until then nothing happens to it, so a player can still back out. A first character, and a new one after a death, needs no permission.
+- **The GM's rules for this:** File > Settings > **Gameplay**. New character while playing one: ask me each time, always allowed (the old one dies, or is kept), or not allowed. **No re-rolls:** on or off; while it is on, ticking a player's name lets them roll once more.
+- **Creatures belong to the character, not to the player.** A creature given to a player belongs to the character they are in at that moment, and stays with that one when they play another. When that character dies or is deleted, the creature is nobody's again and stays where it stands, until the GM gives it to somebody. If the character comes back to life, so do its creatures.
 - The characters a player isn't in stand still. In a fight each has its own turn, movement and attacks. Rolls for any of them come to the player, whoever they are in. X goes straight to the one whose turn it is.
 - All of them come along when the GM shows another scene, and a player who rejoins is back in the one they played last.
 - The GM can take a further character out of the scene with Delete; it comes back when its player clicks its portrait.
@@ -94,7 +97,7 @@ Moving characters as the GM (Play mode, Select): drag a player's character or a 
 ### Dead characters
 
 - A dead character leaves the portraits once its player goes on to another one. In the Characters window the dead are listed apart, at the bottom.
-- Each gets a gravestone with its name near the spawn point of every scene, for everyone to see. Up close it says who they were and what killed them. Nobody bumps into the stones, and they are never saved into a scene.
+- In Mörk Borg each gets a gravestone with its name near the spawn point of every scene, for everyone to see. Up close it says who they were and what killed them. Nobody bumps into the stones, and they are never saved into a scene.
 - They stand in rows on free ground, clear of walls, doors, stairs and ways out. In a cramped place some stand further off, and when a scene is full the rest are left out there.
 - Brought back to life in Foundry (hit points above 0), the character is back in the portraits and its stone is gone.
 - The GM: World window in Play mode has **Gravestones** (on or off for everyone) and **Clean up...**, a list of all characters, gravestones and bodies.

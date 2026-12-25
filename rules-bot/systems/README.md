@@ -241,6 +241,7 @@ character sheet does: `{ kind: "attack", itemId }`, `{ kind: "test", ability }`,
 (`skeleton-minion`, `skeleton-warrior`, `skeleton-rogue`, `skeleton-mage`): `{ "type", "system", "name" }`. Actors that
 exist already stay as they are.
 `data/characters.json`: which actor types are players' characters, and the system's own generator, as `rules-bot/characters.json`.
+`"rerolls": false` in it = players' first random character stands, unless the GM allows re-rolls (Settings > Gameplay).
 
 **test** rolls an ability test the system's own way and returns `{ ability, total, text }`; null = d20 and the score.
 `passed` (true / false) may say how it went, for macros that press the test's button; without it, passed = `total` is at least `testDR`.
@@ -336,7 +337,21 @@ passed over. Without this rule nobody falls.
 asked on the player's screen, however they fell, once for each fall. Leave it out as soon as the roll is
 made; a question nobody answered yet is then taken back.
 
-`who` (optional) is what the character was, such as its class: it is on the gravestone.
+`who` (optional) is what the character was, such as its class: a gravestone can say it.
+
+**die** says how a character dies at once, when a new one takes its place: `die({ actor })` returns the
+changes for `actor.update`. Without it: 0 hit points. (Its equipment is what `loot` names.)
+
+**graves** gives the dead of the players gravestones, near the spawn point of every scene. Without it
+this game system has none, and no "Gravestones" tick. It is asked when something about them may have
+changed, and keeps what it needs in Foundry itself:
+
+    graves({ actors: [{ actor, state, who, busy, how: { how, by } }], set: { on, gone } })
+      -> { on, list: [{ id, n, name, what, how, by }] }
+
+`state` and `who` are from `fallen`; `busy`: its player still sees it dying, so its stone comes later;
+`how`: what killed it, in words, and `by` which creature. `set.on` = the GM's tick, `set.gone` = actor ids whose
+stones the GM took away. Stone number `n` always stands at the same place. Mörk Borg's can be copied.
 
 For Mörk Borg `data/death.json` holds the texts, `after`, and what each number of the Broken table
 means (`"out"`, `"dead"`, anything else = gets up at 0 HP, such as a haemorrhage). Below 0 HP is dead.

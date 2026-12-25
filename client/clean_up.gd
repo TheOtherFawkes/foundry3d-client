@@ -1,5 +1,5 @@
 extends AcceptDialog
-# "Clean up": all characters of the game, the gravestones and the bodies, for the GM to remove what
+# "Clean up": all characters of the game, the bodies and (if the game system has them) the gravestones, for the GM to remove what
 # has piled up. The rules bot makes the list and does the removing (rules-bot/cleanup.js). Nothing
 # is ticked at first, nothing goes without a yes, and nothing is ever removed by itself.
 # Opened from the World window in Play mode (dm_builder.gd).
@@ -7,7 +7,7 @@ extends AcceptDialog
 # id, heading, tooltip
 const GameWindow := preload("res://game_window.gd")
 const GROUPS := [
-	["dead", "Dead characters", "Removing one deletes the character from Foundry for good, with its gravestone and its body."],
+	["dead", "Dead characters", "Removing one deletes the character from Foundry for good, with its body."],
 	["graves", "Gravestones", "Removing one only takes the stone away. The character stays in Foundry."],
 	["bodies", "Bodies", "Removing one takes the body out of its scene, with whatever it still carries. Of a player's character, only the body goes."],
 	["living", "Living characters", "Removing one deletes a character that is still alive from Foundry for good. \"Everything dead\" never touches these."],
@@ -54,7 +54,7 @@ func _init() -> void:
 	_ticked_button = _button(row, "Remove ticked...", func(): _question(_ticked_ones()),
 		"Removes what is ticked above. Asks first.")
 	_all_button = _button(row, "Remove everything dead...", func(): _question(_everything_dead()),
-		"Removes all dead characters, gravestones and bodies at once, in all scenes. Living characters stay. Asks first.")
+		"Removes all dead characters and everything left of them at once, in all scenes. Living characters stay. Asks first.")
 	_ask = ConfirmationDialog.new()
 	_ask.title = "Clean up"
 	_ask.dialog_autowrap = true
@@ -102,7 +102,7 @@ func on_message(msg: Dictionary) -> void:
 	_fill()
 	_note.text = str(msg.get("text", ""))
 	if _note.text == "":
-		_note.text = "Characters are deleted from Foundry for good, with their gravestone and body. Gravestones and bodies can also go by themselves."
+		_note.text = "Characters are deleted from Foundry for good, with everything left of them. Bodies%s can also go by themselves." % ("" if groups["graves"].is_empty() else " and gravestones")
 
 
 static func _key(group: String, e: Dictionary) -> String:

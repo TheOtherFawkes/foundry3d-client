@@ -761,14 +761,15 @@ Build order (set 2026-12-12; one step per build):
 - **Players:** Character panel "Characters..." (`client/char_creator.gd`, Esc closes, frees the mouse): your characters (owned actors of the player type, plus the one named like your user) with "Play this character", and New character (name, any actor type of the system, "Start blank" or the system generator's choices). New = `Actor.create` from the system template, owner = the player, then `user.character` is set. Join now prefers Foundry's assigned character (if the user owns it), else the old name match; the token is found by linked actor id, then by actor name.
 - **Switching:** see "Several characters per player". One new character per 10 s.
 - **GM NPCs** (redone after the owner found it unintuitive; follows the usual VTT/editor pattern: Foundry's Create Actor dialog, TaleSpire's pick-then-click placing, then an inspector): **New NPC...** button in Main (Play) and at the top of the Enemies panel opens one dialog (`client/dm_npc.gd`): name, type (default `npcType`), attitude Friendly/Neutral (= token disposition), model, "Open the character editor after placing". Create and place makes the actor (folder "3D NPCs", flag `foundry3d.npc`), the next map click places it (Esc cancels), the bot answers `enemy-placed {ids}` and the character editor opens on it. If the edited scene isn't the shown one, the button reads "Show scene, create and place" and saves + shows it first (NPCs still belong to the shown scene). Placing still needs numeric `system.hp.max` (existing enemy rule).
-- **Messages:** `char-options {npc?}` -> `char-options {npc, system, systemTitle, types:[{id,label}], defaultType, builder:{label, choices:[{id,name,group}]}|null, owned: the `party` list}`; player `char-new {name, actorType, choice?, replace?}` -> `char-result {text}` + `character-changed` or `playing`; DM `npc-new {name, actorType, attitude}` -> `npc-created {item}`; `enemy-place` -> `enemy-placed {ids}` to the DM.
+- **Messages:** `char-options {npc?}` -> `char-options {npc, system, systemTitle, types:[{id,label}], defaultType, builder:{label, choices:[{id,name,group}]}|null, owned: the `party` list}`; player `char-new {name, actorType, choice?}` -> `char-result {text}` + `character-changed` or `playing`; DM `npc-new {name, actorType, attitude}` -> `npc-created {item}`; `enemy-place` -> `enemy-placed {ids}` to the DM.
 
 ### Random starting characters (owner ask, built 2026-12-23, awaiting the owner's test)
 
-- Characters window, New character: the list starts on Random (drawn from the ticked choices of the system's generator, all at first), then every single choice, then Start blank. Mörk Borg's classless Adventurer is one of the choices, as in its own scvm dialog. No limit on rolls.
+- (Re-rolls and replacing a living character: see "New characters, re-rolls, whose the creatures are".)
+- Characters window, New character: the list starts on Random (drawn from the ticked choices of the system's generator, all at first), then every single choice, then Start blank. Mörk Borg's classless Adventurer is one of the choices, as in its own scvm dialog.
 - A roll is a real actor (the system's generator needs one) with the flag `foundry3d.draft` = "<user id> <roll id>", also on companions the generator makes (hook `preCreateActor`). It belongs to nobody until the player takes it. The next roll, the player leaving, and the bot's start delete it.
 - Players only get the actor types in `playerTypes` (characters.json; else `playerType`), no type choice when there is one; the bot refuses others. `notCreatures` = types left out of the GM's New creature.
-- Messages: `char-roll {actorType, pool:[choice ids]}` ([] = all; the bot draws) -> `char-rolled {id, name, choice, health, tests, resources, items, companions, text}` (from the rules module's `hud` and the actor); `char-keep {id, name, replace}` -> as `char-new`. `char-options` has `rolled` = the roll still open. Never name a message field `from`: it is the sender.
+- Messages: `char-roll {actorType, pool:[choice ids]}` ([] = all; the bot draws) -> `char-rolled {id, name, choice, health, tests, resources, items, companions, text}` (from the rules module's `hud` and the actor); `char-keep {id, name}` -> as `char-new`. `char-options` has `rolled` = the roll still open. Never name a message field `from`: it is the sender.
 
 ### Several characters per player (owner ask, built 2026-12-23, awaiting the owner's test)
 
@@ -1223,6 +1224,16 @@ Build order (set 2026-12-12; one step per build):
 - `scene-reload {name}` (GM) -> each player in that scene gets `load-scene` with `reload: true` and downloads it again, without the kept copy. Nothing about the scene's state is sent anew except what everybody gets on coming in.
 - Naming rule: `docs/ui-rules.md` 1. The list of new names waits for the owner; rename nothing before.
 - Checks: `node tools/check_splash.js`, `check_reload.js`, `check_music.js`.
+
+### New characters, re-rolls, whose the creatures are (owner asks, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** "When the CHARACTER an NPC is assigned to dies or is deleted, that NPC must become unassigned"; "I shouldn't be allowed to create a new character while playing an existing character"; "Old characters should be automatically killed with their equipment being deleted by default. Unless the GM explicitly allows otherwise"; "Players shouldn't be rerolling characters in MorkBorg"; gravestones are "a MorkBorg function, not a built-in function".
+- **Creatures** belong to a character: token flag `foundry3d.of` (JSON user id -> actor id) beside Foundry's ownership; `rules-bot/followers.js sweep` runs every second and frees those of the dead, `lost` brings them back when the death is undone. Whoever calls `charOwners` with `on: true` has to pass `character`.
+- **New character** (`rules-bot/new_characters.js`): settings in the bot user's flag `foundry3d.gameplay` {newCharacter: ask|allow|keep|forbid, rerolls}. The bot enforces it (`need` in char-roll, char-new, char-keep). The old one is ended only in `enterNew`, once the new one exists. A new way to make a character has to go through `enterNew`.
+- **No re-rolls:** the first roll is kept in Foundry (flags `draft`, `draftChoice`) until it is played. The usual setting is the module's (`rerolls` in `data/characters.json`), the core's is allowed.
+- **Gravestones:** the module's rule `graves`; without it there are none and no tick.
+- Messages: player `char-ask`; bot `char-rules {rules: {state, name, keep, rerolls, again}, text}`, also in `char-options`; the GM's question is an ordinary `prompt` with an id below -1e8; GM `gameplay-get`, `gameplay-set {set, player, on}` -> `gameplay`.
+- Check: `node tools/check_new_character.js`.
 
 ### Generated carved caves slope (owner ask, built 2026-12-25, awaiting the owner's test)
 

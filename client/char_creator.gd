@@ -6,7 +6,12 @@ extends CanvasLayer
 # character: Random (drawn from the ticked choices, all of them at first), one
 # choice, or a blank sheet instead. A roll shows on the right (char-roll,
 # char-rolled) and is only yours once you play it (char-keep); the next roll
-# replaces it. Nothing here knows a game system: the bot sends the types and
+# replaces it, if the GM allows re-rolls: else the first one stands.
+#
+# While you play a living character, a new one costs that one its life: a warning comes first, and
+# the GM says yes or no (char-ask), as they set it in Settings > Gameplay. The bot says how it is
+# (rules, message char-rules; rules-bot/new_characters.js) and refuses what isn't allowed.
+# Nothing here knows a game system: the bot sends the types and
 # choices (char-options).
 #
 # first: the creation screen of a player who has no character yet. It takes the place of
@@ -29,7 +34,13 @@ var owned_list: ItemList
 var name_edit: LineEdit
 var type_pick: OptionButton
 var gen_pick: OptionButton
-var replace_check: CheckBox
+var rules := {}                # the bot's: {state, name, keep, rerolls, again}
+var accepted := ""             # the character (name) they accepted the warning for
+var warn_box: VBoxContainer    # the warning, in place of what was pressed
+var warn_label: Label
+var warn_yes: Button
+var cost_label: Label          # what the new character costs, once it is accepted
+var _after := Callable()       # what was pressed, when nobody has to be asked
 var owned: Array = []          # party_bar.gd entries
 var types: Array = []          # [{id, label}]
 var choices: Array = []        # [{id, name, group}]
@@ -121,13 +132,22 @@ func _ready() -> void:
 	ticks.columns = 2
 	ticks.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(ticks)
-	replace_check = CheckBox.new()
-	replace_check.text = "The character I play now leaves the scene"
-	replace_check.tooltip_text = "On: the new character takes its place. The old one stays yours and comes back when you play it.\nOff: both are in the scene, and you switch between them."
-	replace_check.button_pressed = true
-	replace_check.focus_mode = Control.FOCUS_NONE
-	box.add_child(replace_check)
+	cost_label = _label(box, "")
+	cost_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cost_label.custom_minimum_size = Vector2(380, 0)
+	cost_label.add_theme_color_override("font_color", Color(1.0, 0.65, 0.4))
 	make_button = _button(box, "", _create)
+	warn_box = VBoxContainer.new()
+	warn_box.visible = false
+	box.add_child(warn_box)
+	warn_label = _label(warn_box, "")
+	warn_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	warn_label.custom_minimum_size = Vector2(380, 0)
+	warn_label.add_theme_color_override("font_color", Color(1.0, 0.65, 0.4))
+	var answers := HBoxContainer.new()
+	warn_box.add_child(answers)
+	_button(answers, "Cancel", _warned.bind(false)).tooltip_text = "Nothing happens."
+	warn_yes = _button(answers, "Accept", _warned.bind(true))
 
 	status = _label(box, "")
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -167,7 +187,6 @@ func _show_kind() -> void:
 		else preload("res://input_actions.gd").fmt("CHARACTERS   ({cancel} closes)")
 	owned_box.visible = not first or not owned.is_empty()
 	new_label.visible = owned_box.visible
-	replace_check.visible = not first
 	close_button.text = "Leave game" if first else "Close"
 	close_button.tooltip_text = "Back to the start screen. You come back here the next time you join." if first else ""
 
@@ -204,6 +223,8 @@ func start_first() -> void:
 		owned_list.clear()
 		name_edit.text = ""
 		_show_roll({})
+		rules = {}
+		accepted = ""
 	_show_kind()
 	open()
 
@@ -225,6 +246,7 @@ func is_busy() -> bool:
 func open() -> void:
 	panel.visible = true
 	_busy = false
+	warn_box.visible = false
 	status.text = "Asking Foundry..."
 	send.call({"type": "char-options"})
 
@@ -262,9 +284,14 @@ func on_message(msg: Dictionary) -> void:
 		"char-rolled":
 			_busy = false
 			_show_roll(msg)
-			status.text = "Play this one, or roll again."
+			status.text = "Play this one, or roll again." if bool(rules.get("rerolls", true)) else ""
+		"char-rules":
+			_set_rules(msg.get("rules"))
+			if str(msg.get("text", "")) != "":
+				status.text = str(msg["text"])
 		"char-result":
 			_busy = false
+			accepted = ""
 			_show_roll({})
 			status.text = str(msg.get("text", ""))
 			name_edit.text = ""
@@ -277,6 +304,8 @@ func on_error(text: String) -> void:
 	if _busy or panel.visible:
 		_busy = false
 		status.text = text
+		if panel.visible:
+			_refresh()
 
 
 # ready: the character the GM assigned to us meanwhile. It is picked in the list.
@@ -346,8 +375,8 @@ func _fill(msg: Dictionary) -> void:
 	_pick_item(BLANK, "Start blank (fill in the sheet)")
 	gen_pick.select(maxi(0, picks.find(picked)))
 	if str(roll.get("id", "")) != str(msg.get("rolled", "")):
-		_show_roll({})  # it is gone in Foundry (we left the game since)
-	_refresh()
+		_show_roll(msg["roll"] if msg.get("roll") is Dictionary else {})  # it is gone in Foundry, or still there from before
+	_set_rules(msg.get("rules"))
 	status.text = "" if first else "Game system: %s. %d character(s) of yours." % [msg.get("systemTitle", msg.get("system", "?")), count]
 
 
@@ -379,8 +408,17 @@ func _ticked() -> Array:
 
 func _refresh() -> void:
 	var p := _picked()
-	draw_box.visible = p == RANDOM
-	roll_again.disabled = p == BLANK
+	var stands := not roll.is_empty() and not bool(rules.get("again", true))  # the first roll is what they get
+	var warning := warn_box.visible
+	gen_pick.visible = not stands
+	draw_box.visible = p == RANDOM and not stands
+	make_button.visible = not stands and not warning
+	roll_again.visible = not stands
+	roll_again.disabled = p == BLANK or warning
+	roll_play.disabled = warning
+	var who := str(rules.get("name", ""))
+	cost_label.visible = not warning and (accepted == who or str(rules.get("state", "")) == "yes") and str(rules.get("state", "free")) in ["yes", "tell"]
+	cost_label.text = _cost()
 	draw_label.text = "Drawn from %d of %d:" % [_ticked().size(), choices.size()]
 	make_button.text = "Create and play" if p == BLANK else "Roll a random character" if p == RANDOM else "Roll this character"
 
@@ -410,14 +448,68 @@ func _show_roll(r: Dictionary) -> void:
 	parts.append(str(r.get("text", "")))
 	roll_text.text = "\n\n".join(parts.filter(func(s): return s != ""))
 	roll_scroll.scroll_vertical = 0
+	_refresh()
+
+
+func _set_rules(r) -> void:
+	if r is Dictionary:
+		rules = r
+	if warn_box.visible and not str(rules.get("state", "free")) in ["ask", "tell"]:
+		warn_box.visible = false
+	_refresh()
+
+
+# What a new character means for the one they play.
+func _cost() -> String:
+	var who := str(rules.get("name", ""))
+	if bool(rules.get("keep", false)):
+		return "Once the new character is finished, %s leaves the scene. %s stays yours." % [who, who]
+	return "Once the new character is finished, %s dies and all of %s's equipment is deleted for good." % [who, who]
+
+
+# May they go on making a new character now? If not, it says why or shows the warning. then = what they pressed.
+func _may(then: Callable) -> bool:
+	var who := str(rules.get("name", ""))
+	match str(rules.get("state", "free")):
+		"no":
+			status.text = "The GM allows no new character while %s is alive." % who
+			return false
+		"waiting":
+			status.text = "The GM hasn't answered yet."
+			return false
+		"ask", "tell":
+			if str(rules["state"]) == "tell" and accepted == who:
+				return true
+			_after = then
+			warn_label.text = "You are playing %s. " % who + (_cost() if str(rules["state"]) == "tell"
+				else "%s The GM has to allow it first, and can let %s live." % [_cost(), who])
+			warn_yes.text = "Accept" if str(rules["state"]) == "tell" else "Accept and ask the GM"
+			warn_box.visible = true
+			status.text = ""
+			_refresh()
+			return false
+	return true
+
+
+func _warned(yes: bool) -> void:
+	warn_box.visible = false
+	_refresh()
+	if not yes:
+		return
+	if str(rules.get("state", "")) == "ask":
+		send.call({"type": "char-ask"})
+	else:
+		accepted = str(rules.get("name", ""))
+		_refresh()
+		_after.call()
 
 
 func _keep() -> void:
-	if _busy or roll.is_empty():
+	if _busy or roll.is_empty() or not _may(_keep):
 		return
 	_busy = true
 	status.text = "Putting %s in the scene..." % roll_name.text
-	send.call({"type": "char-keep", "id": str(roll.get("id", "")), "name": name_edit.text.strip_edges(), "replace": replace_check.button_pressed})
+	send.call({"type": "char-keep", "id": str(roll.get("id", "")), "name": name_edit.text.strip_edges()})
 
 
 func _play() -> void:
@@ -439,6 +531,8 @@ func _create() -> void:
 	if type_pick.selected < 0 or type_pick.selected >= types.size():
 		status.text = "Wait for Foundry's list of character types."
 		return
+	if not _may(_create):
+		return
 	var p := _picked()
 	if p != BLANK:
 		var pool: Array = [p]
@@ -453,8 +547,7 @@ func _create() -> void:
 		status.text = "Rolling..."
 		send.call({"type": "char-roll", "actorType": str(types[type_pick.selected].get("id", "")), "pool": pool})
 		return
-	var msg := {"type": "char-new", "name": name_edit.text.strip_edges(), "actorType": str(types[type_pick.selected].get("id", "")),
-		"replace": replace_check.button_pressed}
+	var msg := {"type": "char-new", "name": name_edit.text.strip_edges(), "actorType": str(types[type_pick.selected].get("id", ""))}
 	_busy = true
 	status.text = "Making the character in Foundry..."
 	send.call(msg)

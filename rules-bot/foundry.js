@@ -317,6 +317,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       dp: Number(t.disposition) || 0, // 1 friendly, 0 neutral, -1 hostile (travel.js)
       bh: typeof f.behave === "string" ? f.behave : "", // what it does by itself (behave.js)
       ...((o) => (o.length ? { ow: o } : {}))(players.filter((u) => t.actor?.ownership?.[u.id] === 3).map((u) => u.id)), // whose it is
+      ...(typeof f.of === "string" && f.of.length > 2 ? { of: f.of } : {}), // ... and of which of their characters (followers.js)
       ...(typeof f.shop === "string" && f.shop.includes('"open":true') ? { sh: 1 } : {}), // sells what it carries (fill.js)
       ...(Number(t.disposition) >= 0 && !f.body && !f.ride ? { tr: 1 } : {}), // neutral or friendly: players can ask it to trade
       ...(f.ownTurn ? { ot: 1 } : {}), // has its own place in a fight, also with a rider or as a follower
@@ -2187,8 +2188,9 @@ async function charOptions({ userId, rules, npc }) {
 //
 // draft: a rolled character the player is still looking at. It belongs to nobody yet
 // (flag foundry3d.draft = "<user id> <roll id>", also on companions the generator makes),
-// until charKeep hands it over or charDrop throws it away. Returns what to show of it.
-async function charCreate({ userId, name, type, choice, rules, npc, attitude, assign, draft }) {
+// until charKeep hands it over or charDrop throws it away. Once it is finished it has the flag
+// foundry3d.draftChoice = what it was rolled from, and charShow says what to show of it.
+async function charCreate({ userId, name, type, choice, rules, npc, attitude, assign, draft, what }) {
   const user = game.users.get(userId);
   if (!user) throw new Error("Unknown Foundry user.");
   const types = (globalThis.Actor?.TYPES || Object.keys(game.documentTypes?.Actor || {})).filter((t) => t !== "base");
@@ -2240,7 +2242,15 @@ async function charCreate({ userId, name, type, choice, rules, npc, attitude, as
   }
   if (!npc && assign) await user.update({ character: actor.id });
   const made = { src: "world", id: actor.id, name: actor.name, type: actor.type, note };
-  if (!draft) return made;
+  if (draft) await actor.setFlag("foundry3d", "draftChoice", String(what || "?"));
+  return made;
+}
+
+// The finished roll a player hasn't taken yet, with what to show of it, or null.
+async function charShow({ userId }) {
+  const actor = game.actors.find((a) => a.getFlag("foundry3d", "draftChoice") && String(a.getFlag("foundry3d", "draft") || "").startsWith(userId + " "));
+  if (!actor) return null;
+  const draft = actor.getFlag("foundry3d", "draft");
   let hud = null; // hit points, tests and resources, by the game system's rules
   try {
     hud = globalThis.foundry3dRules?.hud?.({ actor }) || null;
@@ -2254,7 +2264,7 @@ async function charCreate({ userId, name, type, choice, rules, npc, attitude, as
   };
   const text = actor.system?.description;
   return {
-    ...made,
+    id: actor.id, name: actor.name, type: actor.type, choice: actor.getFlag("foundry3d", "draftChoice"),
     health: hud?.health || null,
     tests: (hud?.tests || []).map((x) => String(x.label)),
     resources: (hud?.resources || []).map((x) => `${x.name} ${x.value}`),
@@ -2274,16 +2284,18 @@ async function charKeep({ userId, id, name, assign }) {
     ...(name ? { name, "prototypeToken.name": name } : {}),
   });
   for (const a of game.actors.filter((x) => x.getFlag("foundry3d", "draft") === draft)) await a.unsetFlag("foundry3d", "draft");
+  await actor.unsetFlag("foundry3d", "draftChoice");
   if (assign) await game.users.get(userId).update({ character: id });
   return { id, name: actor.name, note: "" };
 }
 
 // Throws away rolled characters nobody took: of one player (userId), or all of them;
-// keep = the roll that stays.
-async function charDrop({ userId = "", keep = "" }) {
+// keep = the roll that stays; finished: only those that were cut off in the middle go.
+async function charDrop({ userId = "", keep = "", finished = false }) {
+  const whole = finished ? game.actors.filter((a) => a.getFlag("foundry3d", "draftChoice")).map((a) => a.getFlag("foundry3d", "draft")) : [];
   const old = game.actors.filter((a) => {
     const draft = String(a.getFlag("foundry3d", "draft") || "");
-    return draft && draft !== keep && (!userId || draft.startsWith(userId + " "));
+    return draft && draft !== keep && !whole.includes(draft) && (!userId || draft.startsWith(userId + " "));
   });
   for (const a of old) await a.delete();
 }
@@ -2314,50 +2326,30 @@ async function parties({ sceneId, sceneTags, rules }) {
   }));
 }
 
-// The players' dead characters, for the gravestones (client graves.gd). busy: actors a
-// player is still in, no gravestone yet. how: actor id -> who struck the last blow.
-// set: { on } shows them or not in this world, { gone: [actor ids] } takes some away for good.
-// Flag foundry3d.grave = { n: its place, how, gone }; it goes when the character lives again.
+// Gravestones for the players' dead characters, if the rules module has them (its rule "graves", systems/README.md):
+// { on, list, down } for the clients (graves.gd). busy: actors a player is still in, no gravestone yet.
+// how: actor id -> who struck the last blow. set: { on } shows them or not in this world, { gone: [actor ids] }
+// takes some away for good. down: who is down or dead.
 async function graves({ rules, busy, how, set }) {
-  if (typeof set?.on === "boolean") await game.user.setFlag("foundry3d", "graves", set.on);
   const r = { ...(rules?.default || {}), ...(rules?.[game.system.id] || {}) };
-  const rule = globalThis.foundry3dRules?.fallen;
+  const { fallen, graves: rule } = globalThis.foundry3dRules || {};
   const flag = (a, k) => a.getFlag("foundry3d", k);
   const players = game.users.filter((u) => u.role < CONST.USER_ROLES.GAMEMASTER);
   const actors = game.actors.filter((a) => [r.playerType || "character", ...(r.playerTypes || [])].includes(a.type)
     && !flag(a, "npc") && !flag(a, "enemyType") && !flag(a, "sourceId") && !flag(a, "draft")
-    && players.some((u) => Number(a.ownership?.[u.id] ?? a.ownership?.default ?? 0) >= 3));
-  const used = new Set(actors.map((a) => flag(a, "grave")).filter((g) => g && !g.gone).map((g) => g.n));
-  const list = [];
-  const down = [];
-  for (const a of actors) {
-    const f = rule ? rule({ actor: a }) : foundry3dCore.noHp(a) ? { state: "dead" } : null;
-    if (f) down.push(a.id);
-    let g = flag(a, "grave");
-    if (f?.state !== "dead") {
-      if (g) await a.unsetFlag("foundry3d", "grave");
-      continue;
-    }
-    if (busy.includes(a.id)) continue;
-    if (!g) {
-      let n = 0;
-      while (used.has(n)) n++;
-      used.add(n);
-      g = { n, how: how[a.id]?.how || "", by: how[a.id]?.by || "" }; // by: a creature
-      await a.setFlag("foundry3d", "grave", g);
-    }
-    if (set?.gone?.includes(a.id)) {
-      await a.setFlag("foundry3d", "grave", { gone: true });
-      continue;
-    }
-    if (!g.gone) list.push({ id: a.id, n: g.n, name: a.name, what: String(f.who || ""), how: g.how || "", ...(g.by ? { by: g.by } : {}) });
-  }
-  return { on: flag(game.user, "graves") !== false, list: list.sort((a, b) => a.n - b.n), down };
+    && players.some((u) => Number(a.ownership?.[u.id] ?? a.ownership?.default ?? 0) >= 3))
+    .map((actor) => {
+      const f = fallen ? fallen({ actor }) : foundry3dCore.noHp(actor) ? { state: "dead" } : null;
+      return { actor, state: f?.state || "", who: String(f?.who || ""), busy: busy.includes(actor.id), how: how[actor.id] || null };
+    });
+  return { ...(await rule({ actors, set: set || {} })), down: actors.filter((a) => a.state).map((a) => a.actor.id) };
 }
 
 // Whose a character (actorId) or a creature in the scene (tokenId: its own copy of the actor)
 // is: every player with { id, name, active, on }. With userId, first gives it to them or takes it back.
-async function charOwners({ sceneId, actorId, tokenId, userId, on }) {
+// A creature belongs to one of their characters (followers.js): character = the actor id of that one (dead or
+// "" = the next they play); lost = whose death takes it away.
+async function charOwners({ sceneId, actorId, tokenId, userId, on, character = "", lost = "" }) {
   const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
   if (!actor) throw new Error("That character is no longer in Foundry.");
   if (userId) {
@@ -2366,6 +2358,15 @@ async function charOwners({ sceneId, actorId, tokenId, userId, on }) {
     await actor.update({ ownership: { ...actor.ownership, [userId]: on ? CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER : 0 } });
     // A creature of a player is on the players' side; one that is nobody's any more is what it was before.
     const token = tokenId && game.scenes.get(sceneId).tokens.get(tokenId);
+    if (token) {
+      const kept = (key) => { try { return JSON.parse(token.flags?.foundry3d?.[key] || "{}") || {}; } catch { return {}; } };
+      const { [userId]: _of, ...of } = kept("of"), { [userId]: _lost, ...gone } = kept("lost");
+      const its = game.actors.get(character);
+      if (on) of[userId] = its && !foundry3dCore.isDead(its) ? character : "";
+      else if (lost) gone[userId] = lost;
+      // (given to somebody: no death that is undone takes it back from them)
+      await token.update({ "flags.foundry3d.of": JSON.stringify(of), "flags.foundry3d.lost": on || !Object.keys(gone).length ? "" : JSON.stringify(gone) });
+    }
     const was = token?.flags?.foundry3d?.side;
     const owned = game.users.some((u) => u.role < CONST.USER_ROLES.GAMEMASTER && actor.ownership?.[u.id] === 3);
     if (token && owned && was === undefined) await token.update({ disposition: CONST.TOKEN_DISPOSITIONS.FRIENDLY, "flags.foundry3d.side": token.disposition });
@@ -2489,6 +2490,7 @@ module.exports = {
   charCreate,
   charKeep,
   charDrop,
+  charShow,
   parties,
   charOwners,
   graves,

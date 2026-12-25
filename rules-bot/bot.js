@@ -29,6 +29,8 @@ const T = require("./triggers.js");
 const Behave = require("./behave.js");
 const Riders = require("./riders.js");
 const Companions = require("./companions.js");
+const NewCharacters = require("./new_characters.js");
+const Followers = require("./followers.js");
 const Travel = require("./travel.js");
 const Mac = require("./macros.js");
 const Buttons = require("./buttons.js");
@@ -2330,9 +2332,33 @@ let parties = new Map(); // user id -> [{ actorId, tokenId, enemy, name, type, d
 const partySent = new Map(); // user id -> what their client was last told, as text
 let sceneMovingUntil = 0; // the players are on their way to another scene: their creatures aren't there yet
 
+// The character a player is in ("" = none): what they are given belongs to that one.
+function characterNow(userId) {
+  const p = possessed.get(userId);
+  return (p && !p.enemy ? p.actorId : sessions.get(userId)?.actorId) || "";
+}
+
+// Creatures whose character died or was deleted are nobody's again (followers.js).
+let sweeping = null;
+function sweepFollowers() {
+  return (sweeping ??= (async () => {
+    const now = Object.fromEntries([...sessions].filter(([, s]) => !s.extra).map(([u]) => [u, characterNow(u)]));
+    const { free, back } = await foundry(Followers.sweep, { sceneId: syncSceneId, now, rules: characterRules() });
+    for (const [list, on] of [[free, false], [back, true]]) {
+      for (const f of list) {
+        await foundry(F.charOwners, { sceneId: syncSceneId, actorId: "", tokenId: f.tokenId, userId: f.userId, on, ...(on ? { character: f.actorId } : { lost: f.actorId }) });
+        const text = on ? `${f.name} belongs to ${f.whose} again.` : `${f.name} is nobody's any more: ${f.whose ? f.whose + " is dead" : "its character is dead or deleted"}.`;
+        console.log(text);
+        for (const gm of dms.keys()) send({ to: gm, type: "away-notice", text });
+      }
+    }
+  })().catch((e) => console.warn("Could not read whose the creatures are: " + e.message)).finally(() => { sweeping = null; }));
+}
+
 // Reads who owns what, tells the players, and ends what somebody may no longer play.
 async function refreshParties() {
   if (!syncSceneId) return;
+  await sweepFollowers();
   const raw = await foundry(F.parties, { sceneId: syncSceneId, sceneTags: [...new Set([shownName(), ...peopled()])], rules: characterRules() });
   if (Date.now() < sceneMovingUntil) return;
   // (a creature counts where its player is)
@@ -2961,6 +2987,7 @@ async function tradesBack(p) {
 }
 
 // ---------- Gravestones ----------
+// Only for game systems whose rules module has them (rule "graves").
 // The players' dead characters, once their player has gone on to another one (or their body
 // was taken away). Every client puts the stones near the scene's spawn point (graves.gd).
 
@@ -2976,7 +3003,7 @@ function noteBlow(ref, hp, by) {
 }
 
 function sendGraves(to) {
-  if (!gravesNow) return;
+  if (!gravesNow || !gameSystem.can.includes("graves")) return;
   // In parts: a message has to stay small.
   const parts = [[]];
   let size = 0;
@@ -3074,6 +3101,10 @@ function cleanUp(want) {
 
 // One at a time: each gives new graves their places.
 function refreshGraves(set) {
+  if (!gameSystem.can.includes("graves")) { // this game system has none
+    gravesNow = { on: false, list: [] };
+    return Promise.resolve();
+  }
   const run = gravesBusy.then(async () => {
     // The one a player joined with, while they are in no other; and whoever is played right now.
     const busy = [...sessions].filter(([key, s]) => (!s.extra && !possessed.has(key)) || [...possessed.values()].some((p) => p.ownerId === key)).map(([, s]) => s.actorId);
@@ -3120,10 +3151,11 @@ function askFallen(ref, flow, scene, by, readAt) {
   });
 }
 
+const passing = new Set(); // characters that die for a new one right now: no death screen for them
 // Reads who is down and tells the players. Returns Map: key in `sessions` -> its state.
 async function refreshFallen() {
   const readAt = Date.now();
-  const list = [...sessions].map(([key, s]) => ({ key, actorId: s.actorId, id: s.tokenId, user: playerIn(key, "") }));
+  const list = [...sessions].filter(([key]) => !passing.has(key)).map(([key, s]) => ({ key, actorId: s.actorId, id: s.tokenId, user: playerIn(key, "") }));
   for (const [u, p] of possessed) if (p.enemy && !dms.has(u)) list.push({ key: "", actorId: p.actorId, tokenId: p.tokenId, id: p.tokenId, user: u });
   const read = await readFallen(list.map(({ actorId, tokenId }) => ({ actorId, tokenId })));
   const states = read.map((r) => r && { ...r, flow: undefined, gone: undefined });
@@ -3550,9 +3582,27 @@ function sheetSession(from) {
   return s;
 }
 
-// A new character (make(assign) makes it) enters the scene, with its player in it.
-// replace: the character they are in leaves the scene (Foundry keeps it); a creature always stays.
-async function enterNew(from, wantReplace, make) {
+// Whom a new character of theirs replaces: the one they are in, or while they play a creature (which stays) or
+// somebody else's character, the one they joined with. Its key in `sessions`.
+function replacedBy(from) {
+  const p = possessed.get(from);
+  return p && !p.enemy && sessions.get(p.ownerId)?.extra ? p.ownerId : from;
+}
+const newChars = NewCharacters({
+  foundry,
+  send,
+  gms: () => [...dms.keys()],
+  usualRerolls: () => { const r = characterRules(); return ({ ...r.default, ...r[gameSystem.id] }).rerolls !== false; },
+  playing: (user) => { const s = making.has(user) ? null : sessions.get(replacedBy(user)); return s ? { actorId: s.actorId, name: s.character.name } : null; },
+  who: (user) => userNames.get(user) || sessions.get(user)?.character.name || "A player",
+  here: isHere,
+  busy: () => [...making.keys(), ...[...sessions.keys()].filter(isHere)],
+});
+
+// A new character (make(assign) makes it) enters the scene, with its player in it, in place of the one they
+// had. That one, if it lives, dies for it, unless the GM lets it live (new_characters.js): then it leaves the
+// scene and stays theirs.
+async function enterNew(from, make) {
   if (making.has(from)) {
     const r = await enterWorld(from, () => lockedChar(() => make(true)));
     r.note = [r.note, await bringCompanions(from, r.id)].filter(Boolean).join(" ");
@@ -3560,16 +3610,30 @@ async function enterNew(from, wantReplace, make) {
     send({ to: from, type: "char-result", text: `You now play ${r.name}.${r.note ? " " + r.note : ""}` });
     return;
   }
-  const old = possessed.get(from);
-  const replace = wantReplace && !old?.enemy;
-  const r = await lockedChar(() => make(replace && !old));
-  if (replace && !old) {
-    const group = sessions.get(from)?.scene;
-    await leaveScene(from, "That character left.");
-    await joinPlayer(from, "character-changed", r.id, group);
-  } else {
-    await playCharacter(from, { actorId: r.id });
-    if (replace && sessions.get(old.ownerId)?.extra) await leaveScene(old.ownerId, "That character left.");
+  const { old, keep } = await newChars.need(from);
+  const key = replacedBy(from), main = key === from;
+  const r = await lockedChar(() => make(main));
+  newChars.used(from);
+  passing.add(key);
+  try {
+    if (old && !keep) {
+      await foundry(NewCharacters.end, { actorId: old.actorId }).catch((e) => {
+        console.error(`${old.name} could not be ended: ${e.message}`);
+        r.note = [r.note, `${old.name} could not be ended: ${pageError(e)}`].filter(Boolean).join(" ");
+      });
+      console.log(`${old.name} died for a new character.`);
+    }
+    if (main) {
+      const group = sessions.get(from)?.scene;
+      if (possessed.delete(from)) await foundry(F.setPlaying, { userId: from, id: "" });
+      await leaveScene(from, "That character left.");
+      await joinPlayer(from, "character-changed", r.id, group);
+    } else {
+      await playCharacter(from, { actorId: r.id });
+      await leaveScene(key, "That character left.");
+    }
+  } finally {
+    passing.delete(key);
   }
   r.note = [r.note, await bringCompanions(from, r.id)].filter(Boolean).join(" ");
   await refreshParties();
@@ -3610,8 +3674,10 @@ async function bringCompanions(from, actorId) {
 // generator needs that) and are deleted by the next roll, when the player leaves, and
 // when the bot starts.
 const rolled = new Map(); // user id -> actor id
+// Without re-rolls the first one stands: then it is kept until they play it.
 function dropRolls(userId) {
   rolled.delete(userId);
+  if (!newChars.rerolls()) return;
   lockedChar(() => foundry(F.charDrop, { userId })).catch((e) => console.warn("Could not delete a rolled character: " + e.message));
 }
 
@@ -3645,6 +3711,7 @@ async function handle(from, msg) {
           flows.forget(from);
           flows.refresh();
           trades.gmHere(from);
+          newChars.gmHere(from);
           await sendEyes(from).catch((e) => console.warn("Could not read the eye heights: " + e.message));
           break;
         }
@@ -4141,7 +4208,10 @@ async function handle(from, msg) {
         break;
       }
       case "prompt-answer": {
-        if (Number(msg.id) < 0) await trades.answer(from, Number(msg.id), String(msg.choice || ""));
+        if (newChars.has(Number(msg.id))) {
+          requireDm(from);
+          await newChars.answer(Number(msg.id), String(msg.choice || ""));
+        } else if (Number(msg.id) < 0) await trades.answer(from, Number(msg.id), String(msg.choice || ""));
         else await flows.answer(from, Number(msg.id), Number(msg.step), String(msg.choice || ""));
         break;
       }
@@ -4598,7 +4668,7 @@ async function handle(from, msg) {
         const ref = await targetRef(sceneOf(msg), { targetUserId: msg.userId, targetId: msg.id });
         const player = String(msg.player || "");
         const key = ref.userId || "";
-        const r = await foundry(F.charOwners, { sceneId: syncSceneId, actorId: ref.enemy ? "" : ref.actorId, tokenId: ref.tokenId || "", userId: player, on: !!msg.on });
+        const r = await foundry(F.charOwners, { sceneId: syncSceneId, actorId: ref.enemy ? "" : ref.actorId, tokenId: ref.tokenId || "", userId: player, on: !!msg.on, character: characterNow(player) });
         send({ to: from, type: "char-owners", userId: key, id: ref.enemy ? ref.tokenId : "", list: r.list });
         if (!player) break;
         if (msg.on && ref.enemy) await followAnew(ref.tokenId, player);
@@ -4728,7 +4798,13 @@ async function handle(from, msg) {
           Object.assign(r, c);
           if (making.has(from)) making.get(from).told = JSON.stringify(c);
         }
-        if (!npc) r.rolled = rolled.get(from) || ""; // the roll they can still take
+        if (!npc) {
+          r.roll = await foundry(F.charShow, { userId: from }); // the one they can still take
+          r.rolled = r.roll?.id || "";
+          if (r.roll) rolled.set(from, r.roll.id);
+          const { old: _old, ...own } = await newChars.rules(from);
+          r.rules = own;
+        }
         send({ to: from, type: "char-options", ...r });
         break;
       }
@@ -4736,8 +4812,10 @@ async function handle(from, msg) {
         if (dms.has(from)) throw new Error("The GM makes NPCs in the Content panel (Creatures).");
         const name = cleanText(msg.name, 60);
         await needMaking(from);
-        await enterNew(from, msg.replace !== false, (assign) => foundry(F.charCreate, {
-          userId: from, name, type: String(msg.actorType || ""), choice: String(msg.choice || "").slice(0, 200),
+        await newChars.need(from);
+        if (!newChars.mayAgain(from) && (await foundry(F.charShow, { userId: from }))) throw new Error("Your roll stands: play that one.");
+        await enterNew(from, (assign) => foundry(F.charCreate, {
+          userId: from, name, type: String(msg.actorType || ""),
           rules: characterRules(), npc: false, assign,
         }));
         break;
@@ -4747,6 +4825,9 @@ async function handle(from, msg) {
         // (none given = all there are). The player sees it first: char-keep plays it.
         if (dms.has(from)) throw new Error("Players roll characters.");
         await needMaking(from);
+        await newChars.need(from);
+        const before = await foundry(F.charShow, { userId: from });
+        if (before && !newChars.mayAgain(from)) throw new Error("Your roll stands. Only the GM can let you roll again.");
         const rules = characterRules();
         const want = (Array.isArray(msg.pool) ? msg.pool : []).map(String);
         const roll = await lockedChar(async () => {
@@ -4755,23 +4836,38 @@ async function handle(from, msg) {
           if (pool.length === 0) throw new Error("There is nothing to draw from.");
           const pick = pool[Math.floor(Math.random() * pool.length)];
           const draft = from + " " + crypto.randomUUID();
-          const made = await foundry(F.charCreate, { userId: from, name: "", type: String(msg.actorType || ""), choice: pick.id, rules, npc: false, draft });
+          const made = await foundry(F.charCreate, { userId: from, name: "", type: String(msg.actorType || ""), choice: pick.id, rules, npc: false, draft, what: pick.name });
           await foundry(F.charDrop, { userId: from, keep: draft }); // the roll before this one
-          return { ...made, choice: pick.name };
+          return { ...(await foundry(F.charShow, { userId: from })), note: made.note };
         });
+        if (before) await newChars.rolledAgain(from);
         if (!isHere(from) && !making.has(from)) {
           dropRolls(from); // left while it was rolled
           break;
         }
         rolled.set(from, roll.id);
         send({ ...roll, to: from, type: "char-rolled" });
+        await newChars.tell(from);
         break;
       }
       case "char-keep": {
         const id = String(msg.id || "");
         if (!id || rolled.get(from) !== id) throw new Error("That roll is gone. Roll again.");
-        await enterNew(from, msg.replace !== false, (assign) => foundry(F.charKeep, { userId: from, id, name: cleanText(msg.name, 60), assign }));
+        await enterNew(from, (assign) => foundry(F.charKeep, { userId: from, id, name: cleanText(msg.name, 60), assign }));
         rolled.delete(from);
+        break;
+      }
+      case "char-ask": {
+        // They have read what a new character does to the one they play, and want it: the GM says.
+        if (dms.has(from) || !isHere(from)) break;
+        await newChars.ask(from);
+        break;
+      }
+      case "gameplay-get":
+      case "gameplay-set": {
+        // Settings > Gameplay: { set: { newCharacter, rerolls } or null (the usual) } or { player, on } (one more roll).
+        requireDm(from);
+        await newChars.gm(from, msg.type === "gameplay-set" ? msg : {});
         break;
       }
       case "npc-new": {
@@ -6388,12 +6484,18 @@ async function planOrder(sc, order, positions, notes) {
 
 // Where the player among `users` is whom a creature or character of theirs follows: in whoever they
 // play right now. A character whose player is gone is followed while a GM plays it. last goes first.
-function leaderAmong(sc, users, last, but = "") {
+// of: the characters it belongs to (followers.js). While its player is in another character it stays with its own.
+function leaderAmong(sc, users, last, but = "", of = "") {
+  const its = of ? JSON.parse(of) : {};
   for (const u of [...users].sort((a, b) => (b === last) - (a === last))) {
-    const s = isHere(u) ? actingSession(u) : [...possessed.values()].some((p) => p.ownerId === u) ? sessions.get(u) : null;
+    let s = isHere(u) ? actingSession(u) : [...possessed.values()].some((p) => p.ownerId === u) ? sessions.get(u) : null;
+    let own = "";
+    if (its[u] && s && !s.enemy && s.actorId !== its[u]) {
+      [own, s] = [...sessions].find(([, o]) => o.actorId === its[u] && !o.bodyElsewhere) || ["", null];
+    }
     const at = s && s.scene === sc.name && (s.at || s.position);
     if (at) {
-      const key = isHere(u) ? actorKey(u, s) : playerKey(u);
+      const key = own ? playerKey(own) : isHere(u) ? actorKey(u, s) : playerKey(u);
       return key === but ? null : { key, x: at.x, z: at.z, y: at.y || 0 };
     }
   }
@@ -6489,7 +6591,7 @@ async function partyOrder(from, msg) {
     for (const c of mine) {
       if (!c.tokenId) throw new Error("A player's character can only be given away by the GM.");
       if (c.current) throw new Error("Go back to your own character first.");
-      await foundry(F.charOwners, { sceneId: syncSceneId, actorId: "", tokenId: c.tokenId, userId: to, on: true });
+      await foundry(F.charOwners, { sceneId: syncSceneId, actorId: "", tokenId: c.tokenId, userId: to, on: true, character: characterNow(to) });
       await foundry(F.charOwners, { sceneId: syncSceneId, actorId: "", tokenId: c.tokenId, userId: from, on: false });
       await followAnew(c.tokenId, to);
       notes.push(c.name);
@@ -8301,7 +8403,7 @@ async function runAction(a, ctx) {
       if (a.mine) {
         const player = who.kind === "player" && (sessions.get(who.userId)?.extra ? playersOf(who.userId)[0] : who.userId);
         if (!player) throw new Error("FOR player needs a player who sets it off.");
-        for (const tokenId of ids) await foundry(F.charOwners, { sceneId: syncSceneId, actorId: "", tokenId, userId: player, on: true });
+        for (const tokenId of ids) await foundry(F.charOwners, { sceneId: syncSceneId, actorId: "", tokenId, userId: player, on: true, character: characterNow(player) });
         await refreshParties();
         await broadcastPositions();
       }
@@ -8484,7 +8586,7 @@ const behave = Behave({
   },
   people: (sc) => [...sessions].filter(([key, s]) => s.scene === sc.name && !s.bodyElsewhere && downNow.get(key) !== "dead" && (s.at || s.position))
     .map(([key, s]) => ({ key: playerKey(key), userId: key, name: s.character.name, y: 0, ...(s.at || s.position) })),
-  leader: (sc, users, last) => leaderAmong(sc, users, last),
+  leader: (sc, users, last, of) => leaderAmong(sc, users, last, "", of),
   bring: bringAlong,
   places: (sc) => sc.props.filter((o) => typeof o[9] === "string" && o[9]).map((o) => objectNamed(sc, o[9]))
     .concat([...sc.logic.checkpoints].map(([low, c]) => ({ kind: "place", key: "c:" + low, name: c.name, x: c.x, z: c.z, y: c.y || 0 }))),
@@ -9137,10 +9239,11 @@ setInterval(async () => {
   try {
     await flushMoves();
     if (sessions.size || dms.size) await raiseBodies().catch((e) => console.warn("Could not read who lives again: " + e.message));
-    if (making.size || [...sessions.keys()].some(isHere)) await refreshParties().catch((e) => console.warn("Could not read whose the characters are: " + e.message));
+    if (making.size || dms.size || [...sessions.keys()].some(isHere)) await refreshParties().catch((e) => console.warn("Could not read whose the characters are: " + e.message));
     if (making.size) await refreshMaking().catch((e) => console.warn("Could not read whose the characters are: " + e.message));
     await broadcastPositions();
     trades.check();
+    await newChars.check().catch((e) => console.warn("Could not look after a question for the GM: " + e.message));
     if (sessions.size || dms.size) await refreshGraves().catch((e) => console.warn("Could not read the dead characters: " + e.message));
     if (sessions.size || dms.size) await tellPeople().catch((e) => console.warn("Could not read who is here: " + e.message));
     await refreshSheets().catch((e) => console.warn("Could not read the changed sheets: " + e.message));
@@ -9189,7 +9292,8 @@ const BOOT = Date.now().toString(36) + Math.random().toString(36).slice(2, 8); /
       console.warn("No asset library next to the rules bot: players will see placeholders for library objects.");
     }
     await clock.start().catch((e) => console.warn("Could not read Foundry's world time: " + e.message));
-    await foundry(F.charDrop, {}).catch((e) => console.warn("Could not delete old rolled characters: " + e.message));
+    await newChars.load().catch((e) => console.warn("Could not read the settings for new characters: " + e.message));
+    await foundry(F.charDrop, { finished: !newChars.rerolls() }).catch((e) => console.warn("Could not delete old rolled characters: " + e.message));
     await restorePlayers().catch((e) => console.warn("Could not bring back the disconnected characters: " + e.message));
     await takeUpFights().catch((e) => console.error("Could not go on with a fight: " + e.message));
     kept = null;

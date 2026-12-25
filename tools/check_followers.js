@@ -164,10 +164,11 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   // ---------- Another character of his ----------
   await mike.ask({ do: `m._go_into(${entry(second.id)})` });
   await until(() => mike.see("m.possessing"), "Mike plays his second character");
-  await until(async () => (await doing(dog)) === "follow", "... the dog goes with whoever he plays");
+  const dogStood = await seenAt(dog);
   spot.p1 = await mike.see("[m.token.position.x, m.token.position.z]");
   await walk("p1", 10, 4);
-  await until(async () => apart(await seenAt(dog), spot.p1) < 2.2, "... there", 8);
+  await wait(1500);
+  check(apart(await seenAt(dog), dogStood) < 1, "... the dog stays with the first one, whose it is");
   check(apart(await seenChar("p1"), spot.p1) > 3, "the first one stands where he left it");
   await order_(mike, "follow", entry(mikeActor.id));
   await until(async () => apart(await seenChar("p1"), spot.p1) < 2.2, "... until it is told to follow", 10);

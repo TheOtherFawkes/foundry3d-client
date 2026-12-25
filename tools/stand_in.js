@@ -1,5 +1,5 @@
 // A small stand-in for Foundry with the whole rules bot and the real game around it, for the checks
-// that play the game with mouse clicks (check_creation.js, check_music.js).
+// that play the game with mouse clicks (check_creation.js, check_music.js).  STOP=1: ends at the first problem.
 const fs = require("fs");
 const http = require("http");
 const net = require("net");
@@ -11,7 +11,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "foundry3d-check-"));
 const shots = process.env.SHOTS || "";
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let bad = 0;
-const check = (ok, text) => { console.log((ok ? "ok       " : "PROBLEM  ") + text); if (!ok) bad++; };
+const check = (ok, text) => { console.log((ok ? "ok       " : "PROBLEM  ") + text); if (!ok) { bad++; if (process.env.STOP) process.exit(1); } };
 async function until(fn, text, seconds = 15) {
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await wait(60)) if (await fn()) return check(true, text);
   check(false, text);
@@ -72,6 +72,7 @@ class Actor extends Doc {
   toObject() { const { id, name, type, img, system, flags, ownership, items } = this; return clone({ _id: id, name, type, img, system, flags, ownership, items: items.map((i) => ({ ...i, getRollData: null })) }); }
   async getTokenDocument(d) { const more = {}; return { updateSource(c) { Object.assign(more, c); }, toObject: () => ({ name: this.name, actorId: this.id, width: 1, elevation: 0, flags: {}, ...d, ...more }) }; }
   async delete() { game.actors.drop(this); }
+  async deleteEmbeddedDocuments(_t, l) { for (const id of l) this.items.drop(this.items.get(id)); }
   static async create(d) {
     const a = new Actor({ id: newId("actor"), _stats: { createdTime: Date.now() }, ...d });
     a.ownership = { ...a.ownership, bot: 3 };
@@ -83,6 +84,7 @@ class Actor extends Doc {
 }
 class Token extends Doc {
   get actor() { return game.actors.get(this.actorId); }
+  toObject() { const { documentName, ...d } = this; return clone(d); }
 }
 const user = (id, name, role) => new Doc({ id, name, role, active: false, character: null });
 const world = { system: "" };
@@ -204,6 +206,7 @@ function startGame(userId, bot, bare = false, real = "") {
       p.stdout.on("data", errors);
       p.stderr.on("data", errors);
       g.quit = () => { p.kill(); line.close(); };
+      process.on("exit", () => p.kill());
     });
     g.bot = bot;
   });
