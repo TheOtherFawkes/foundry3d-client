@@ -581,6 +581,7 @@ func _away(n: Node3D) -> void:
 	if n.has_meta("rough"):
 		_meshes[n.get_meta("rough")] = (n as MeshInstance3D).mesh
 	if n.has_meta("kit"):
+		view.batch.away(n)
 		pool.get_or_add(n.get_meta("kit"), []).append(n)
 	else:
 		view._drop_node(n)

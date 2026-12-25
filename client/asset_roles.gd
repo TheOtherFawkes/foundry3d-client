@@ -404,6 +404,18 @@ static func pick(entries: Array, rng: RandomNumberGenerator) -> String:
 	return str(c["k"][rng.rand_weighted(PackedFloat32Array(c["w"]))])
 
 
+# Every object a theme can place.
+static func kinds_in(theme_id: String) -> Array:
+	var out := {}
+	var th := theme(theme_id)
+	for slot in SLOTS:
+		if slot != "walls":
+			for e in th[slot]:
+				for kind in resolve(str(e[0])):
+					out[kind] = true
+	return out.keys()
+
+
 # The same for wall styles, which are used as they are.
 static func pick_wall(entries: Array, rng: RandomNumberGenerator) -> String:
 	var out := _pick_entry(entries, rng, func(_x): return true)

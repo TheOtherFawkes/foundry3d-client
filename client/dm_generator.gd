@@ -5,6 +5,7 @@ extends RefCounted
 
 const Gen := preload("res://dungeon_gen.gd")
 const Houses := preload("res://house_gen.gd")
+const SceneWarm := preload("res://scene_warm.gd")
 const SceneSky := preload("res://scene_sky.gd")
 const AR := preload("res://asset_roles.gd")
 const ClutterEditor := preload("res://clutter_editor.gd")
@@ -94,6 +95,7 @@ var _parts := {}                # setting -> its controls (shown when the kind u
 var _roofs: CheckBox
 var _seed: SpinBox
 var _status: Label
+var _reading := false           # Generate waits for objects
 var _clutter                    # clutter_editor.gd, made when first opened
 var _own := {}                  # name -> settings, the DM's saved presets
 
@@ -680,6 +682,15 @@ func _generate() -> void:
 	s["seed"] = int(_seed.value)
 	var gone := _leave_out(s)
 	var left := "" if gone.is_empty() else " Not in the Library, so left out: %s." % ", ".join(PackedStringArray(gone))
+	if _reading:
+		return
+	# The generator measures the objects it places: those not used yet are read in the background first.
+	var kinds := AR.kinds_in(s["theme"]).filter(func(k): return not Models._cache.has(k))
+	if s["kind"] in ["town", "building"] and s["houses"] == "village" and kinds.size() > 3:
+		_reading = true
+		_status.text = "Reading the objects of this clutter style..."
+		await SceneWarm.new(dm.view).run({"props": kinds.map(func(k): return [k, 0.0, 0.0])})
+		_reading = false
 	var r: Dictionary = Gen.generate(s)
 	var data: Dictionary = r["scene"]
 	dm.Footing.mark_new(data)

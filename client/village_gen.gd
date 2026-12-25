@@ -113,7 +113,7 @@ static func make(o: Dictionary) -> Dictionary:
 	if ter != null:
 		scene["terrain"] = ter.to_data()
 	scene["spawn"] = [0.0, snappedf(plaza_r - 0.8, 0.05), snappedf(ter.height_at(0.0, plaza_r - 0.8), 0.05) if ter != null else 0.0]
-	return {"scene": scene, "rooms": made, "wanted": want}
+	return {"scene": scene, "rooms": made, "wanted": want, "houses": houses}
 
 
 # ---------------- Streets and houses ----------------

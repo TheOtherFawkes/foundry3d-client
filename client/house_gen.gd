@@ -78,7 +78,8 @@ static func plan(o: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
 			p["jut"] = "sides"
 		elif p["front"] == "gable":
 			p["jut"] = "front"
-	p["balcony"] = p["n"] > 1 and p["jut"] != "front" and not (p["front"] == "side" and p["jut"] == "sides") and rng.randf() < o["balconies"]
+	# (on a long side only where no stairs go up beside it)
+	p["balcony"] = p["n"] > 1 and p["jut"] != "front" and not (p["front"] == "side" and (p["jut"] == "sides" or p["n"] > 2)) and rng.randf() < o["balconies"]
 	p["chimney"] = rng.randf() < o["chimneys"]
 	return p
 
@@ -299,6 +300,8 @@ static func build(scene: Dictionary, o: Dictionary, p: Dictionary, at: Vector2, 
 			w[1] = "bedroom" if k > 0 else ("living" if _on_rim(w[0], doors[0]) else ["storeroom", "bedroom", "living"][rng.randi_range(0, 2)])
 		if k > 0 and rooms.size() > 1 and rng.randf() < 0.4:
 			rooms[rng.randi_range(0, rooms.size() - 1)][1] = "storeroom"
+		if wing and k == 0:
+			stops.append(_wing(p).get_center())
 		if n == 1 and rooms.size() == 1:
 			rooms[0][1] = "home"
 		if wing and k == 0:
