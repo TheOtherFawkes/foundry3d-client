@@ -86,7 +86,7 @@ func _field() -> void:
 			var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX]
 			for k in range(0, idx.size(), 3):
 				var p0: Vector3 = a[0][idx[k]]
-				var face := (a[0][idx[k + 2]] - p0).cross(a[0][idx[k + 1]] - p0).normalized()
+				var face: Vector3 = (a[0][idx[k + 2]] - p0).cross(a[0][idx[k + 1]] - p0).normalized()
 				if [0, 1, 2].any(func(q): return face.dot(a[1][idx[k + q]]) < -0.05):
 					wrong += 1
 					if wrong < 6:
