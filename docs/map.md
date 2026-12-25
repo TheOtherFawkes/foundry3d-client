@@ -158,6 +158,7 @@ there. "Target" notes below say where a job moves a part.
   pictures, only of what is in view. Checked by `client/tests/viewer_check.tscn`.
 - `client/tests/menu_check.gd`, run by `tools/check_menus.sh`: checks every GM
   control against `client/tests/menu_list.txt` and the rules in `docs/ui-rules.md`.
+- `client/tests/storey_check.tscn`: Shift+PgUp / PgDn, dragging out a light's reach, Recently used, recent servers.
 - `client/tests/controls_check.gd`, run by `tools/check_controls.sh <report> [--only=part] [--state=name]`:
   presses, picks, types and drags every one of those controls (players' windows too) with
   real input and writes down what each changed: scene, messages, windows, texts, and what a

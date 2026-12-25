@@ -775,7 +775,14 @@ func _set_level() -> void:
 # floor up to 0.55 m from there (the generator and older scenes leave 0.5 m between
 # storeys), it goes to that floor.
 func step_level(dir: int) -> void:
-	var now: float = level_spin.value
+	var to := _next_level(level_spin.value, dir)
+	if is_equal_approx(to, level_spin.value):
+		dm._status("Already on the %s level." % ("highest" if dir > 0 else "lowest"))
+		return
+	level_spin.value = to
+
+
+func _next_level(now: float, dir: int) -> float:
 	var to := clampf(now + dir * _storey(now, dir), 0.0, SceneView.MAX_LEVEL)
 	var near := 0.551
 	var aim := to
@@ -785,10 +792,48 @@ func step_level(dir: int) -> void:
 			if (y - now) * dir > 0.01 and absf(y - aim) < near:
 				near = absf(y - aim)
 				to = y
-	if is_equal_approx(to, level_spin.value):
+	return to
+
+
+# Shift+PgUp / Shift+PgDn: everything picked goes one storey up or down, and the build
+# level with it. The lowest of it says from which storey.
+func move_level(dir: int) -> void:
+	_validate()
+	var low := INF
+	var stay := 0
+	for r in sel:
+		match r["t"]:
+			"room":
+				low = minf(low, view.rooms[r["i"]]["y"])
+			"line":
+				low = minf(low, view.lines[r["i"]]["y"])
+			"ramp":
+				low = minf(low, minf(view.ramps[r["i"]]["y0"], view.ramps[r["i"]]["y1"]))
+			"ground":
+				low = minf(low, view.grounds[r["i"]]["y"])
+			"prop":
+				low = minf(low, 0.0 if view.props[r["i"]].get("t", false) else float(view.props[r["i"]]["y"]))
+			"light", "sound":
+				low = minf(low, (view.lights if r["t"] == "light" else view.sounds)[r["i"]]["y"])
+			"seg":  # a stretch of a line wall is that wall
+				if _mover(r).get("t", "") == "line":
+					low = minf(low, view.lines[_mover(r)["i"]]["y"])
+				else:
+					stay += 1
+			"sticker", "door", "window", "checkpoint":
+				pass  # with what they are on; a checkpoint alone has its height in Selection
+			_:
+				stay += 1
+	if low == INF:
+		dm._status("Pick rooms, walls, stairs, objects, lights or sounds first: those can go to another level.")
+		return
+	var to := _next_level(low, dir)
+	if is_equal_approx(to, low):
 		dm._status("Already on the %s level." % ("highest" if dir > 0 else "lowest"))
 		return
+	dm.gizmo.shift(to - low)
 	level_spin.value = to
+	dm._status("Moved to level %.1f m." % to + (" %d stay%s: effects, zones and single sides of rooms don't change level." % [stay, "s" if stay == 1 else ""] if stay > 0 else ""))
 
 
 # How high the storey above height y (dir 1) or the one below it (-1) is: the walls of its
@@ -1003,7 +1048,7 @@ func help_text(tool: String) -> String:
 		"terrain":
 			return _KeyText.fmt("Shapes the ground anywhere on level 0. Raise / lower: hold left to raise, right to lower. Level: press where the height is right and drag over what should get it. Boxes change when you let go. {undo} undoes a stroke.")
 		"select":
-			return _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs, sticker or effect ({select_add} adds). A sticker slides over whatever surface you drag it to; Shift+wheel resizes it. Drag on empty ground: box. Drag: move (hold {no_snap}: no snapping). What is picked gets a gizmo: its arrows and squares move it, its rings turn it, snapped (hold {no_snap}: free). Doors and windows slide along their wall. {gizmo_space}: the thing's own axes or the world's; {free_place}: Free place (off: moved objects re-stick to the surface toward them). {rotate} / {rotate_back}: turn 90° either way; Ctrl+wheel: turn picked objects, lights and sounds 15°. {delete}: delete. {group}: group. {select_all}: everything on this level. {copy} / {paste}: copy, paste at the mouse. {duplicate}: duplicate.")
+			return _KeyText.fmt("Click anything you built: a wall segment, room floor, wall end, object, light, sound, door, stairs, sticker or effect ({select_add} adds). A sticker slides over whatever surface you drag it to; Shift+wheel resizes it. Drag on empty ground: box. Drag: move (hold {no_snap}: no snapping). What is picked gets a gizmo: its arrows and squares move it, its rings turn it, snapped (hold {no_snap}: free). Doors and windows slide along their wall. {gizmo_space}: the thing's own axes or the world's; {free_place}: Free place (off: moved objects re-stick to the surface toward them). {rotate} / {rotate_back}: turn 90° either way; Ctrl+wheel: turn picked objects, lights and sounds 15°. {delete}: delete. {group}: group. {sel_level_up} / {sel_level_down}: one storey up or down. {select_all}: everything on this level. {copy} / {paste}: copy, paste at the mouse. {duplicate}: duplicate.")
 		"paint":
 			return _KeyText.fmt("Pick a texture in the Library, then click or drag over walls, floors, roofs and objects. Right click copies the texture under the mouse. {no_snap}+click paints the whole wall, {paint_room}+click the whole room.")
 		"smooth":

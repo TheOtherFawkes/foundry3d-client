@@ -347,6 +347,52 @@ func _on_end(_m) -> void:
 	dm.builder._show_marks()
 
 
+# Everything picked goes up by this much, with what is attached to it (dm_builder.gd move_level).
+func shift(up: float) -> void:
+	_sync()
+	_on_begin(TransformMode.NONE)
+	var built := _items.any(func(it): return it["t"] == "built")
+	for it in _items:
+		var n: Node3D = it["node"]
+		match it["t"]:
+			"built", "join":
+				n.global_position.y += up
+				if it["t"] == "built":
+					_apply_built(n)
+				else:
+					_apply_join(it)
+			"light", "sound":
+				_fx(it)["y"] = snappedf(maxf(0.0, float(_fx(it)["y"]) + up), 0.01)
+			"prop":
+				if view.props.has(it["i"]) and view.props[it["i"]]["node"] != null:
+					_raise_prop(int(it["i"]), up, built)
+	_on_end(null)
+
+
+# On its new storey an object stands on the floor there, if it stood on one before; with a
+# floor or room that goes along it just keeps its place on that.
+func _raise_prop(id: int, up: float, built: bool) -> void:
+	var o: Dictionary = view.props[id]
+	var stood: bool = view.footing.rests(id)
+	if o.get("t", false):
+		o.erase("t")
+		o["h"] = _tidy(float(o.get("h", 0.0)) + float(o["y"]))
+		o["y"] = 0.0
+	(o["node"] as Node3D).position.y += up
+	view._follow(id)
+	var ids: Array = []
+	_with_children(id, ids)
+	for k in ids:  # what hangs on it is on that storey too
+		var c: Dictionary = view.props[k]
+		c["y"] = snappedf(float(c["y"]) + up, 0.01)
+		if k != id:
+			c["h"] = _tidy(float(c.get("h", 0.0)) - up)
+	view._rel_update(id)
+	if stood and not built:
+		view.footing.lay(id)
+		view._follow(id)
+
+
 # The built things follow their stand-in: how far it has moved, risen and turned since the drag began.
 func _apply_built(n: Node3D) -> void:
 	var to_view := view.global_transform.affine_inverse()

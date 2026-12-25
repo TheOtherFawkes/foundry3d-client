@@ -91,6 +91,8 @@ static var ACTIONS := [
 	{"id": "cursor_paint", "mode": "gm_scene", "pos": true, "keys": [[KEY_3, 0]], "group": "cursor", "name": "Surfaces tool"},
 	{"id": "level_up", "mode": "gm_scene", "keys": [[KEY_PAGEUP, 0]], "group": "level", "label": "build one storey up / down", "name": "build level up"},
 	{"id": "level_down", "mode": "gm_scene", "keys": [[KEY_PAGEDOWN, 0]], "group": "level", "name": "build level down"},
+	{"id": "sel_level_up", "mode": "gm_scene", "keys": [[KEY_PAGEUP, M_SHIFT]], "group": "sel_level", "label": "Select: the picked things one storey up / down", "name": "picked things up a storey"},
+	{"id": "sel_level_down", "mode": "gm_scene", "keys": [[KEY_PAGEDOWN, M_SHIFT]], "group": "sel_level", "name": "picked things down a storey"},
 	{"id": "no_snap", "mode": "gm_scene", "keys": [[KEY_ALT, 0]], "label": "(hold) no snapping (room corners, walls, stairs, objects, moving, the gizmo)"},
 	{"id": "paint_room", "mode": "gm_scene", "keys": [[KEY_CTRL, 0]], "label": "(hold) Paint the whole room"},
 	{"id": "turn_toggle", "mode": "gm_play", "keys": [[KEY_T, 0]], "label": "turn-based on/off"},

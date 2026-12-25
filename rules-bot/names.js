@@ -96,7 +96,7 @@ module.exports = (folk = () => []) => {
       const id = typeof v.id === "string" && known.has(v.id) ? v.id : typeof v.who?.id === "string" ? v.who.id : "";
       const out = {};
       for (const [key, x] of Object.entries(v)) {
-        if (key === "nn" || key === "ns" || key === "bn") continue;
+        if (key === "nn" || key === "ns" || key === "bn" || key === "dp") continue;
         if (v.chat && key !== "name") { out[key] = x; continue; } // what people write is theirs
         if (id && known.has(id) && !own.has(id) && HP.includes(key)) continue;
         if (key === "name" && id && known.has(id)) {

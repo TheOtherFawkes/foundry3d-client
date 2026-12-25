@@ -1064,6 +1064,15 @@ async function showNames({ sceneId, ids, sceneTag, on }) {
   if (updates.length) await scene.updateEmbeddedDocuments("Token", updates);
 }
 
+async function setAttitude({ sceneId, ids, attitude }) {
+  const scene = game.scenes.get(sceneId);
+  const D = CONST.TOKEN_DISPOSITIONS;
+  const disposition = { enemy: D.HOSTILE, neutral: D.NEUTRAL, friendly: D.FRIENDLY }[attitude];
+  if (disposition === undefined) throw new Error("Pick enemy, neutral or friendly.");
+  const updates = scene.tokens.filter((t) => t.flags?.foundry3d?.enemy && ids.includes(t.id)).map((t) => ({ _id: t.id, disposition }));
+  if (updates.length) await scene.updateEmbeddedDocuments("Token", updates);
+}
+
 async function enemyMove({ sceneId, id, x, z, rot, y }) {
   const scene = game.scenes.get(sceneId);
   const t = scene?.tokens.get(id);
@@ -2399,6 +2408,7 @@ module.exports = {
   saveLogic,
   getLook,
   enemySetHeight,
+  setAttitude,
   enemySetLook,
   enemyLooks,
   artPaths,
