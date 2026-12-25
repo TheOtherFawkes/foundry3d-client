@@ -43,71 +43,92 @@ Combat | Button | Undo the attack | Play, tool Select; Play, tool Measure; Play,
 Combat | CheckBox | Players see new rolls | Play, tool Select; Play, tool Measure; Play, tool Creature; Play, tool Item; Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped; Play, window Combat
 Day and night | Button | Usual light | World > Day and night curves...
 Day and night | Button | Usual sky | World > Day and night curves...
-Generator | Button | Delete | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
-Generator | Button | Edit... | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
+Generator | Button | Delete | (often)
+Generator | Button | Edit... | (often)
 Generator | Button | Floor texture of the rooms and hallways. | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | Button | Floor: one more. They come up mixed; click the button beside | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
-Generator | Button | Generate | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
-Generator | Button | Ground: one more. They come up mixed; click the button besid | Generator, Town; Generator, Town, modular; Generator, village houses; Generator, village houses, more; World with lighting
-Generator | Button | New layout | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
-Generator | Button | Paths: one more. They come up mixed; click the button beside | Generator, Town; Generator, Town, modular; Generator, village houses; Generator, village houses, more; World with lighting
+Generator | Button | Forest floor: one more. They come up mixed; click the button | Generator, Landscape, more
+Generator | Button | Generate | (often)
+Generator | Button | Ground: one more. They come up mixed; click the button besid | Generator, Town; Generator, Town, modular; Generator, Landscape; Generator, village houses; Generator, village houses, more; Generator, Landscape, more; World with lighting
+Generator | Button | New layout | (often)
+Generator | Button | Paths: one more. They come up mixed; click the button beside | Generator, Town; Generator, Town, modular; Generator, Landscape; Generator, village houses; Generator, village houses, more; Generator, Landscape, more; World with lighting
 Generator | Button | Roofs: one more. They come up mixed; click the button beside | Generator, Dungeon, modular; Generator, Town, modular; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
-Generator | Button | Save preset | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
+Generator | Button | Save preset | (often)
+Generator | Button | Shores: one more. They come up mixed; click the button besid | Generator, Landscape, more
+Generator | Button | Slopes: one more. They come up mixed; click the button besid | Generator, Landscape, more
 Generator | Button | Texture of the roofs, and of stairs and foundations. | Generator, Dungeon, modular; Generator, Town, modular; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | Button | Texture of the strip at the foot of the walls. Only the outs | Generator, Dungeon, modular; Generator, Town, modular; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | Button | Texture of the walls, roofs and stairs. | Scene, window Generator; Generator, Dungeon; Generator, Cave; Generator, Town; Generator, One building
 Generator | Button | Texture on both sides of the walls. The timber stays as it i | Generator, Dungeon, modular; Generator, Town, modular; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
-Generator | Button | The ground between the houses. | Generator, Town; Generator, Town, modular; Generator, village houses; Generator, village houses, more; World with lighting
-Generator | Button | The paths and the village square. | Generator, Town; Generator, Town, modular; Generator, village houses; Generator, village houses, more; World with lighting
+Generator | Button | The ground at the edge of lakes and rivers and under the wat | Generator, Landscape, more
+Generator | Button | The ground between the houses. | Generator, Town; Generator, Town, modular; Generator, Landscape; Generator, village houses; Generator, village houses, more; Generator, Landscape, more; World with lighting
+Generator | Button | The ground under the trees. | Generator, Landscape, more
+Generator | Button | The ground where the hills are steep. | Generator, Landscape, more
+Generator | Button | The paths and the village square. | Generator, Town; Generator, Town, modular; Generator, Landscape; Generator, village houses; Generator, village houses, more; Generator, Landscape, more; World with lighting
 Generator | Button | Wall base: one more. They come up mixed; click the button be | Generator, Dungeon, modular; Generator, Town, modular; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | Button | Wall style: one more. They come up mixed; click the button b | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | Button | Walls: one more. They come up mixed; click the button beside | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | Button | What the walls look like. | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | CheckBox | More about the houses | Generator, village houses; Generator, village houses, more; World with lighting
+Generator | CheckBox | More about the land | Generator, Landscape; Generator, Landscape, more
 Generator | CheckBox | Roofs on rooms | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | HSlider | Balconies | Generator, village houses, more
 Generator | HSlider | Chimneys | Generator, village houses, more
-Generator | HSlider | Clutter | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
+Generator | HSlider | Clutter | (often)
 Generator | HSlider | Doors | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
+Generator | HSlider | Forest | Generator, Landscape; Generator, Landscape, more
 Generator | HSlider | Greenery | Generator, village houses, more
 Generator | HSlider | Overhangs | Generator, village houses, more
+Generator | HSlider | Rocks | Generator, Landscape; Generator, Landscape, more
 Generator | HSlider | Roughness | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave
 Generator | HSlider | Round rooms | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular
 Generator | HSlider | Side wings | Generator, village houses, more
 Generator | HSlider | Size variation | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | HSlider | Stone ground floors | Generator, village houses, more
+Generator | HSlider | Valleys | Generator, Landscape, more
 Generator | HSlider | Windows | Generator, village houses, more
-Generator | LineEdit | The name Save preset saves the settings under. | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
+Generator | LineEdit | The name Save preset saves the settings under. | (often)
 Generator | OptionButton | Construction | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | OptionButton | Houses | Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
-Generator | OptionButton | Kind | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
-Generator | OptionButton | Preset | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
-Generator | OptionButton | What fills the rooms and the town around them. Picking one s | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
+Generator | OptionButton | Kind | (often)
+Generator | OptionButton | Preset | (often)
+Generator | OptionButton | What fills the rooms and the town around them. Picking one s | (often)
+Generator | SpinBox | Area, across (m) | Generator, Landscape; Generator, Landscape, more
 Generator | SpinBox | Chamber height (m) | Generator, Cave
 Generator | SpinBox | Chamber size (m) | Generator, Cave
 Generator | SpinBox | Chambers | Generator, Cave
+Generator | SpinBox | Clearing size (m) | Generator, Landscape, more
+Generator | SpinBox | Clearings | Generator, Landscape; Generator, Landscape, more
 Generator | SpinBox | Front yards (m) | Generator, village houses, more
 Generator | SpinBox | Hallway length (m) | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular
 Generator | SpinBox | Hallway width (m) | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular
-Generator | SpinBox | Hill size (m) | Generator, Town; Generator, Town, modular; Generator, village houses; Generator, village houses, more; World with lighting
-Generator | SpinBox | Hills (m) | Generator, Town; Generator, Town, modular; Generator, village houses; Generator, village houses, more; World with lighting
+Generator | SpinBox | Hill size (m) | Generator, Town; Generator, Town, modular; Generator, Landscape; Generator, village houses; Generator, village houses, more; Generator, Landscape, more; World with lighting
+Generator | SpinBox | Hills (m) | Generator, Town; Generator, Town, modular; Generator, Landscape; Generator, village houses; Generator, village houses, more; Generator, Landscape, more; World with lighting
 Generator | SpinBox | House size (m) | Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | SpinBox | House spacing (m) | Generator, Town; Generator, Town, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | SpinBox | Houses | Generator, Town; Generator, Town, modular; Generator, village houses; Generator, village houses, more; World with lighting
-Generator | SpinBox | Layout number | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
+Generator | SpinBox | Lake size (m) | Generator, Landscape, more
+Generator | SpinBox | Lakes | Generator, Landscape; Generator, Landscape, more
+Generator | SpinBox | Layout number | (often)
 Generator | SpinBox | Levels | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave
-Generator | SpinBox | Path width (m) | Generator, Town; Generator, Town, modular; Generator, village houses; Generator, village houses, more; World with lighting
+Generator | SpinBox | Path width (m) | Generator, Town; Generator, Town, modular; Generator, Landscape; Generator, village houses; Generator, village houses, more; Generator, Landscape, more; World with lighting
+Generator | SpinBox | Paths, how many | Generator, Landscape; Generator, Landscape, more
+Generator | SpinBox | River width (m) | Generator, Landscape, more
+Generator | SpinBox | Rivers | Generator, Landscape; Generator, Landscape, more
 Generator | SpinBox | Room height (m) | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular
 Generator | SpinBox | Room size (m) | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular
 Generator | SpinBox | Rooms | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, One building; Generator, One building, modular
-Generator | SpinBox | Soft path edges (m) | Generator, Town; Generator, Town, modular; Generator, village houses; Generator, village houses, more; World with lighting
+Generator | SpinBox | Soft paths (m) | Generator, Town; Generator, Town, modular; Generator, Landscape; Generator, village houses; Generator, village houses, more; Generator, Landscape, more; World with lighting
 Generator | SpinBox | Square, across (m) | Generator, village houses, more
 Generator | SpinBox | Storey height (m) | Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | SpinBox | Storeys, from | Generator, village houses; Generator, village houses, more; World with lighting
 Generator | SpinBox | Storeys, to | Generator, village houses; Generator, village houses, more; World with lighting
 Generator | SpinBox | Towers | Generator, village houses, more
+Generator | SpinBox | Tree to tree (m) | Generator, Landscape, more
 Generator | SpinBox | Tunnel length (m) | Generator, Cave
 Generator | SpinBox | Tunnel width (m) | Generator, Cave
+Generator | SpinBox | Water depth (m) | Generator, Landscape, more
+Generator | SpinBox | Wood size (m) | Generator, Landscape, more
 Handouts | Button | Delete... | Scene, window Handouts; Play, window Handouts; Handouts, for some players
 Handouts | Button | Edit... | Scene, window Handouts; Play, window Handouts; Handouts, for some players
 Handouts | Button | New... | Scene, window Handouts; Play, window Handouts; Handouts, for some players

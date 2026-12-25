@@ -13,6 +13,7 @@ extends Node3D
 #   a wall [x,z,axis,i] uses palette entry i (none = plain);
 #   "props": [[kind, x, z, facing, size, i], ...]  objects from props.gd,
 #   anywhere (not on the grid), i = palette entry or -1 for their own look.
+#   "water": [{"p", "h", "y", "c"}, ...]  sheets of water in hollows of the terrain, see water.gd.
 #   "stickers": [{t, p, n, r, w, h, ...}]  pictures on any surface, see stickers.gd.
 # Shape rooms, roofs and sky (step 7), also optional:
 #   "rooms": [{"p": [[x,z],...], "cut": 0|1, "roof": 0|1, "f": i, "w": i, "r": i,
@@ -73,6 +74,7 @@ const Regions := preload("res://regions.gd")
 const Ground := preload("res://ground.gd")
 const IndoorRange := preload("res://indoor_range.gd")
 const KitBatch := preload("res://kit_batch.gd")
+const Water := preload("res://water.gd")
 const SoftEdges := preload("res://soft_edges.gd")
 const Stairs := preload("res://stairs.gd")
 const MAX_LINES := 1000000000  # these counts have no limit
@@ -112,6 +114,7 @@ var distance: Dictionary = SceneSky.DEFAULTS.duplicate()  # draw distance, lands
 var lighting := {"on": 0, "amb": "dark"}  # scene lighting (scene_fx.gd); off = evenly lit
 var lights: Array = []         # [{x, z, y, b, d, c, neg, on}] light and darkness sources
 var sounds: Array = []         # [{x, z, y, s, r, v, on}] sound sources
+var water: Water              # water.gd: the sheets of water
 var stickers: Array = []       # pictures lying on surfaces, later ones on top (stickers.gd)
 var sticker_fx                 # stickers.gd: cuts and draws them
 var fog := {}                  # the scene's fog (scene_fog.gd DEFAULTS); {} = never set
@@ -246,6 +249,9 @@ func _init() -> void:
 	road = Road.new()
 	road.view = self
 	add_child(road)
+	water = Water.new()
+	water.setup(self)
+	add_child(water)
 	sticker_fx = Stickers.new()
 	sticker_fx.view = self
 	add_child(sticker_fx)
@@ -262,6 +268,7 @@ func clear() -> void:
 		_warm.stop()
 		_warm = null
 	sticker_fx.clear()
+	water.clear()
 	spawn = null
 	lighting = {"on": 0, "amb": "dark"}
 	lights = []
@@ -498,6 +505,8 @@ func to_data() -> Dictionary:
 	var glow := AR.lights_to_data(props.values().filter(func(v): return not v.has("world")).map(func(v): return v["kind"]), light_of)
 	if not glow.is_empty():
 		out["propLights"] = glow
+	if not water.list.is_empty():
+		out["water"] = water.list.map(Water.to_data)
 	if not stickers.is_empty():
 		out["stickers"] = stickers.map(Stickers.to_data)
 	if not fog.is_empty():
@@ -681,6 +690,7 @@ func _load_shapes(data: Dictionary, spec_at: Callable, sliced := false, ground :
 				pieces[-1]["k"] = _kit_specs(v["k"], spec_at)
 	if ground:
 		_load_grounds(data, spec_at)
+		water.load_list(data)
 	var rp_list = data.get("ramps", [])
 	if rp_list is Array:
 		for v in rp_list.slice(0, MAX_RAMPS):
@@ -1039,6 +1049,7 @@ func _apply_data(old: Dictionary, data: Dictionary, undo: bool) -> void:
 		set_terrain(data.get("terrain"))
 	_apply_shapes(old, data, was, now)
 	apply_grounds(old, data)
+	water.apply(old, data)
 	if old.get("sky") != data.get("sky") or old.get("distance") != data.get("distance"):
 		distance = SceneSky.clean(data.get("distance"))
 		set_sky(SceneSky.sky_of(data))
