@@ -259,8 +259,11 @@ function install(levels) {
     return { sides, result, text };
   };
   // For the GM: the shop as it is, with everything it carries, also what has no price.
+  const seen = new Map();  // token id -> Map(item id -> the item), as the GM's window last got it: to bring back what sold out
+  const saves = new Map(); // token id -> { save, rows: Map(row -> { id, n, made: ids }) }: what the GM's last save did
   const shopFor = async ({ sceneId, id }) => {
     const tk = token(sceneId, id);
+    seen.set(id, new Map(goods(tk.actor).map((e) => [e.item.id, e.item.toObject()])));
     return { name: tk.name, shop: shopOf(tk) || { open: true, sell: 1, buy: 0.5, endless: false },
       stock: goods(tk.actor).map((e) => ({ ...line(e, e.item.flags?.foundry3d?.price ?? null), id: e.item.id, usual: priceOf(e.item), text: "" })) };
   };
@@ -281,30 +284,45 @@ function install(levels) {
   };
   // What a creature carries: items [{ id (one it has) or ref or name, n, price, was }], money [[path, n]]. gone: ids of what
   // the GM took out. was = how many the GM saw: only what they changed counts, so what customers bought and sold meanwhile
-  // stays bought and sold. Returns the money it has no place for.
-  const stock = async ({ sceneId, id, items = [], money = [], shop: s, gone: out = [] }) => {
+  // stays bought and sold. save = the same for every try of one save (its answer may be late or lost), k = the row in it:
+  // what an earlier try did isn't done again. Returns the money it has no place for.
+  const stock = async ({ sceneId, id, items = [], money = [], shop: s, gone: out = [], save }) => {
     const tk = token(sceneId, id), actor = tk.actor;
     const have = goods(actor).map((e) => e.item);
-    const make = [], change = [];
-    for (const l of items) {
+    const make = [], change = [], did = [];
+    let past = save ? saves.get(id) : null;
+    if (save && past?.save !== save) saves.set(id, past = { save, rows: new Map() });
+    // (a row an earlier try made, and the GM took out since)
+    const undone = past ? [...past.rows].filter(([k, r]) => r.made && !items.some((l) => l.k === k)).flatMap(([, r]) => r.made) : [];
+    for (const row of items) {
+      const before = row.k ? past?.rows.get(row.k) : null;
+      const l = before ? { ...row, id: before.id, was: before.n } : row;
       const old = l.id && have.find((i) => i.id === l.id);
       const set = { ...(l.price !== undefined ? { "flags.foundry3d.price": l.price } : {}) };
       if (old) {
         const now = old.system?.quantity, was = l.was ?? l.n;
         const n = l.n > was ? now + l.n - was : l.n < was ? Math.min(now, l.n) : now;
         change.push({ _id: old.id, ...set, ...(typeof now === "number" ? { "system.quantity": n } : {}) });
+        did.push([l.k, { id: old.id, n: l.n, made: before?.made }]);
         continue;
       }
-      if (l.id) continue; // sold meanwhile
-      const o = await itemData(l);
+      // Sold out meanwhile: only what the GM put there on top comes.
+      const more = l.id ? l.n - (l.was ?? l.n) : l.n;
+      if (more <= 0) continue;
+      const last = l.id && seen.get(id)?.get(l.id);
+      const o = last ? foundry.utils.deepClone(last) : await itemData(l);
       const counts = typeof o.system?.quantity === "number";
-      if (counts) o.system.quantity = l.n;
-      if (l.price !== undefined && l.price !== null) o.flags = { ...o.flags, foundry3d: { ...o.flags?.foundry3d, price: l.price } };
-      for (let i = 0; i < (counts ? 1 : l.n); i++) make.push(foundry.utils.deepClone(o));
+      if (counts) o.system.quantity = more;
+      if (l.price !== undefined && (l.price !== null || last)) o.flags = { ...o.flags, foundry3d: { ...o.flags?.foundry3d, price: l.price } };
+      for (let i = 0; i < (counts ? 1 : more); i++) make.push({ ...foundry.utils.deepClone(o), _id: foundry.utils.randomID() });
+      const made = make.slice(counts ? -1 : -more).map((i) => i._id);
+      did.push([l.k, { id: made[0], n: l.n, made }]);
     }
-    const gone = have.filter((i) => out.includes(i.id)).map((i) => i.id);
-    if (make.length) await actor.createEmbeddedDocuments("Item", make);
+    const gone = have.filter((i) => out.includes(i.id) || undone.includes(i.id)).map((i) => i.id);
+    if (make.length) await actor.createEmbeddedDocuments("Item", make, { keepId: true });
+    if (past) for (const [k, r] of did) if (r.made) past.rows.set(k, r);
     if (change.length) await actor.updateEmbeddedDocuments("Item", change);
+    if (past) for (const [k, r] of did) past.rows.set(k, r);
     if (gone.length) await actor.deleteEmbeddedDocuments("Item", gone);
     const left = [];
     for (const [path, n] of money) {

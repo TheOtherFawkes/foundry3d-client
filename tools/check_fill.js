@@ -221,6 +221,25 @@ check(worth.reduce((n, e) => n + e.n * (e.money ? 1 : e.price), 0) === 50, "trea
   check(axes(marta.actor) === "2" && marta.actor.items.some((i) => i.name === "Ring"), "the axe stays sold, the ring stays: " + axes(marta.actor));
   await gm.ask({ do: "m.dm.fill._note.text = ''\n\tm.dm.fill.drafts['shop'] = m.dm.fill.drafts['shop'].filter(func(e): return e['name'] != 'Ring')\n\tfor e in m.dm.fill.drafts['shop']:\n\t\tif e['name'] == 'Axe': e['n'] = 5\n\tm.dm.fill._save_shop()" });
   await until(() => axes(marta.actor) === "5" && !marta.actor.items.some((i) => i.name === "Ring"), "more axes, and the ring taken out by the GM");
+  // Save pressed twice before the answer: once more and a new row, only once. Then the new row taken out again before it.
+  await until(() => gm.see("m.dm.fill._note.text == 'Saved.'"), "saved");
+  const rows = (n) => marta.actor.items.filter((i) => i.name === n).map((i) => i.system.quantity).join();
+  const candles = () => marta.actor.items.filter((i) => i.name === "Candle").length; // (one by one: a plain item has no count here)
+  await gm.ask({ do: "m.dm.fill._note.text = ''\n\tm.dm.fill.drafts['shop'].append({'name': 'Candle', 'n': 10, 'ask': 2.0})\n\tfor e in m.dm.fill.drafts['shop']:\n\t\tif e['name'] == 'Axe': e['n'] = 8\n\tm.dm.fill._save_shop()\n\tm.dm.fill._save_shop()" });
+  await until(() => gm.see("m.dm.fill._note.text == 'Saved.'"), "saved twice");
+  await wait(1000);
+  check(rows("Axe") === "8" && candles() === 10, `... counts once: axes ${rows("Axe")}, candles ${candles()}`);
+  await gm.ask({ do: "m.dm.fill._note.text = ''\n\tm.dm.fill.drafts['shop'].append({'name': 'Bell', 'n': 2, 'ask': 2.0})\n\tm.dm.fill._save_shop()\n\tm.dm.fill.drafts['shop'].pop_back()\n\tm.dm.fill._save_shop()" });
+  await until(() => gm.see("m.dm.fill._note.text == 'Saved.'"), "a new row taken out again before the answer");
+  await wait(1000);
+  check(!marta.actor.items.some((i) => i.name === "Bell"), "... is not there");
+  // Restocked while the last ones are sold: what the GM added is there, as the thing it was.
+  const axe = marta.actor.items.find((i) => i.name === "Axe");
+  marta.actor.items.drop(axe);
+  await gm.ask({ do: "m.dm.fill._note.text = ''\n\tfor e in m.dm.fill.drafts['shop']:\n\t\tif e['name'] == 'Axe': e['n'] = 12\n\tm.dm.fill._save_shop()\n\tm.dm.fill._save_shop()" });
+  await until(() => gm.see("m.dm.fill._note.text == 'Saved.'"), "restocked");
+  await wait(1000);
+  check(rows("Axe") === "4" && marta.actor.items.find((i) => i.name === "Axe").type === "weapon" && await gm.see("m.dm.fill.drafts['shop'].any(func(e): return e['name'] == 'Axe')"), "eight sold, four put on top: " + rows("Axe"));
   await gret.update({ "system.silver": 3 });
   await gm.ask({ do: "m.dm.fill._endless.button_pressed = true\n\tfor e in m.dm.fill.drafts['shop']:\n\t\tif e['name'] == 'Tent': e['ask'] = 1.0\n\tm.dm.fill._save_shop()" });
   await until(() => last().endless && last().wares.find((w) => w.name === "Tent")?.price === 1, "the player's window follows");

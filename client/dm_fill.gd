@@ -38,6 +38,8 @@ var _levels := {}              # page -> OptionButton
 var _budgets := {}             # page -> SpinBox
 var _counts := {}              # page -> SpinBox
 var _from_level := {}          # page -> the number its level gave, until another is typed
+var _saving := ""              # the save that has no answer yet
+var _row_count := 0
 var _stocked: Array = []       # ids of what the shop had when we were told
 var _attitude: OptionButton
 var _name: LineEdit
@@ -206,6 +208,7 @@ func open() -> void:
 # Selection > Shop...: a creature that is, or becomes, a shop.
 func open_shop(id: String, who: String) -> void:
 	shop_id = id
+	_saving = ""
 	title = "Shop: " + who
 	drafts["shop"] = []
 	_tabs.current_tab = 2
@@ -280,6 +283,7 @@ func on_message(msg: Dictionary) -> void:
 			if str(msg.get("id", "")) != shop_id:
 				return
 			var s: Dictionary = msg.get("shop", {})
+			_saving = ""
 			_stocked = msg.get("stock", []).map(func(l): return l["id"])
 			_open_box.button_pressed = bool(s.get("open", true))
 			_sell.set_value_no_signal(roundf(float(s.get("sell", 1.0)) * 100.0))
@@ -797,15 +801,22 @@ func _stock() -> Array:
 		var out := {"name": e["name"], "n": e["n"], "price": e.get("ask")}
 		if out["price"] == null and e.get("price") == null:
 			out["price"] = 0  # it has no usual price
-		for k in ["id", "ref", "was"]:
+		for k in ["id", "ref", "was", "k"]:
 			if e.has(k):
 				out[k] = e[k]
 		return out)
 
 
 func _save_shop() -> void:
+	# Pressed again before the answer came, it is the same save (fill.js stock): nothing is added twice.
+	if _saving == "":
+		_saving = "%d-%d" % [Time.get_ticks_usec(), randi()]
+	for e in drafts["shop"]:
+		if not e.has("k"):
+			_row_count += 1
+			e["k"] = _row_count
 	_note.text = "Saving ..."
-	dm._send_here({"type": "shop-set", "id": shop_id, "shop": _shop(), "stock": _stock(),
+	dm._send_here({"type": "shop-set", "id": shop_id, "save": _saving, "shop": _shop(), "stock": _stock(),
 		"gone": _stocked.filter(func(i): return not drafts["shop"].any(func(e): return e.get("id") == i))})
 
 
