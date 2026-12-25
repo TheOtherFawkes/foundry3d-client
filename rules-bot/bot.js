@@ -3839,7 +3839,7 @@ async function handle(from, msg) {
       case "scene-level": {
         // The same for how loud music, ambience or effects are in that scene, or its rain ("weather").
         requireDm(from);
-        if (["music", "ambience", "effects", "weather"].includes(msg.kind) && Number.isFinite(msg.v))
+        if (["music", "ambience", "effects", "weather", "weather-now"].includes(msg.kind) && Number.isFinite(msg.v))
           send({ to: "all", type: "scene-level", scene: String(msg.scene || ""), kind: msg.kind, v: Math.max(0, msg.v) });
         break;
       }

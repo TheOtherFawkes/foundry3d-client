@@ -1,7 +1,8 @@
 extends Node
 # The Music window, as in other virtual tabletops: playlists on the left (▶, name, volume), the
-# picked one's tracks on the right. Scene mode has on top which playlists start when the scene is
-# shown (scene_view.gd mix). In both modes the volumes for everyone and Stop all. What is rarely
+# picked one's tracks on the right, each with its volume. Scene mode has on top which playlists start
+# when the scene is shown (scene_view.gd mix). In both modes the global volumes, those of the scene, and
+# Stop all. Everybody hears: global x scene x playlist x track x their own Settings. What is rarely
 # needed is folded away under a "More" of the thing it belongs to: nothing else belongs in sight.
 # Any number of playlists play at the same time; they are Foundry's own (rules-bot/music.js).
 # Files from this computer: asset_upload.gd sends them one after the other, on_file puts
@@ -57,8 +58,7 @@ var _remove_button: Button
 var _copy_button: MenuButton
 var _track_box: VBoxContainer   # what belongs to the picked tracks
 var _track_name: Label
-var _track_slider: HSlider
-var _track_pct: Label
+var _sliding: Array = []        # the tracks whose volume is being dragged in the list
 var _track_loop: CheckBox
 var _own_fade: CheckBox
 var _fade: SpinBox
@@ -73,6 +73,10 @@ var _scene_out := {}           # the same or "weather" -> volume on its way to t
 var _levels := {}               # place in the scene's sounds -> volume on its way to the players
 var _levels_wait := 0.0
 var _scene_rows: VBoxContainer
+var _rain_row: HBoxContainer    # the rain and wind of the scene's weather, among the ambience
+var _rain_name: Label
+var _rain_slider: HSlider
+var _rain_pct: SpinBox          # the same as a number, which may be above 100
 var _rows := {}                 # "list:<id>", "scene:<n>" or "combat ..:<n>" -> {slider, pct, loop, name}
 var _shape := {}                # "list" / "scene" / .. -> which rows are there, as text
 var _out := {}                  # volumes on their way to the players: "<what> <id>" -> [what, id, loudness]
@@ -106,23 +110,15 @@ func build(owner_dm, top: VBoxContainer, scene_box: VBoxContainer, box: VBoxCont
 	picker.build(self)
 	get_window().files_dropped.connect(_on_dropped)
 
-	# For everyone, right now
+	# The volumes for all sounds of a kind: everywhere, and in this scene
+	_level_sliders = _level_row(top, "Global", "How loud everybody hears %s, in every scene. The volumes of the scene, of playlists and of tracks, and what players set for themselves (Settings > Audio), count on top.",
+		func(kind: String, v: float): _volume("all", kind, v))
+	_scene_sliders = _level_row(top, "This scene", "How loud %s is in the scene you are viewing. Saved with the scene, and heard at once by the players in it. All other volumes count on top.",
+		func(kind: String, v: float):
+			dm.view.set_vol(kind, v)
+			scene_level(kind, v))
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
 	top.add_child(row)
-	dm._label(row, "For everyone:")
-	for l in [["music", "Music", "How loud everybody hears music."],
-			["ambience", "Ambience", "How loud everybody hears ambience: playlists of ambience, sounds placed in the scene, and rain."],
-			["effects", "Effects", "How loud everybody hears the sounds that triggers play."]]:
-		var kind: String = l[0]
-		dm._label(row, l[1]).tooltip_text = l[2]
-		var s := _slider(row, l[2] + " Players' own volumes (their Settings > Audio) count on top.")
-		s.custom_minimum_size.x = 70
-		s.value = 100
-		s.value_changed.connect(func(v: float):
-			if not _syncing:
-				_volume("all", kind, _loudness(v)))
-		_level_sliders[kind] = s
 	dm._button(row, "■ Stop all", _stop_all).tooltip_text = "Silence on every screen: music, ambience, sounds placed in the scene, rain, and sounds that triggers play. Nothing starts again by itself; playlists you play do."
 	_hush_button = dm._button(top, "Scene and trigger sounds back on", func(): _do("hush", {"on": false}))
 	_hush_button.tooltip_text = "Since Stop all, sounds placed in the scene and the rain are silent, and triggers, macros and fights start no sound or music. This ends that; so does showing a scene to the players."
@@ -177,6 +173,7 @@ func build(owner_dm, top: VBoxContainer, scene_box: VBoxContainer, box: VBoxCont
 		func(on: bool): _set_world({"on": on}))
 	sync_scene()
 	_show_now()
+	_show_rain()
 	_dirty = true
 
 
@@ -207,23 +204,6 @@ func _build_scene(box: VBoxContainer) -> void:
 	_start_now.tooltip_text = "The players are in this scene already: starts its music and ambience for them now, in place of what plays."
 	_scene_hint = _label(box, "")
 	_scene_hint.modulate.a = 0.6
-	row = HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
-	box.add_child(row)
-	dm._label(row, "In this scene:")
-	for l in [["music", "Music", "How loud music is in this scene."],
-			["ambience", "Ambience", "How loud ambience is in this scene: playlists of ambience, sounds placed in it, and rain."],
-			["effects", "Effects", "How loud the sounds that triggers play are in this scene."]]:
-		var kind: String = l[0]
-		dm._label(row, l[1]).tooltip_text = l[2]
-		var s := _slider(row, l[2] + " Saved with the scene. The volumes for everyone, of playlists and of single sounds count on top.")
-		s.custom_minimum_size.x = 70
-		s.value = 100
-		s.value_changed.connect(func(v: float):
-			if not _syncing:
-				dm.view.set_vol(kind, _loudness(v))
-				scene_level(kind, _loudness(v)))
-		_scene_sliders[kind] = s
 
 	var more := _fold(box, "More for this scene", "Several playlists or single tracks, silence, and music for fights here.")
 	_silence = CheckBox.new()
@@ -252,6 +232,28 @@ func _build_scene(box: VBoxContainer) -> void:
 	box.add_child(HSeparator.new())
 
 
+# A slider for music, ambience and effects each. change(kind, loudness).
+func _level_row(box: Node, title: String, tip: String, change: Callable) -> Dictionary:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	box.add_child(row)
+	dm._label(row, title).custom_minimum_size.x = 80  # the sliders of both rows stand below each other
+	var out := {}
+	for l in [["music", "Music", "music"], ["ambience", "Ambience", "ambience (playlists, sounds placed in the scene, rain and wind)"],
+			["effects", "Effects", "the sound of effects (what triggers play)"]]:
+		var kind: String = l[0]
+		var text := tip % l[2]
+		dm._label(row, l[1]).tooltip_text = text
+		var s := _slider(row, text)
+		s.custom_minimum_size.x = 70
+		s.value = 100
+		s.value_changed.connect(func(v: float):
+			if not _syncing:
+				change.call(kind, _loudness(v)))
+		out[kind] = s
+	return out
+
+
 func _build_lists(box: VBoxContainer) -> void:
 	for l in [["music", "MUSIC", "Makes an empty playlist for music: its tracks play one after the other. Give it a name, then add sounds."],
 			["ambience", "AMBIENCE", "Makes an empty playlist for ambience: its sounds play all at once, over and over. Give it a name, then add sounds."]]:
@@ -267,6 +269,27 @@ func _build_lists(box: VBoxContainer) -> void:
 		_new_buttons[kind] = b
 		_list_rows[kind] = VBoxContainer.new()
 		box.add_child(_list_rows[kind])
+	# It sounds like ambience, so its volume is here, though it comes from the weather and no playlist.
+	_rain_row = HBoxContainer.new()
+	box.add_child(_rain_row)
+	_rain_name = _label(_rain_row, "")
+	_rain_name.custom_minimum_size = Vector2(110, 0)
+	_rain_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_rain_slider = _slider(_rain_row, "How loud the rain and the wind of this scene's weather are, for everyone in it. They belong to no playlist: the weather itself is set in World.")
+	_rain_slider.size_flags_horizontal = Control.SIZE_FILL
+	_rain_pct = SpinBox.new()
+	_rain_pct.max_value = 100
+	_rain_pct.allow_greater = true  # any number can be typed
+	_rain_pct.custom_arrow_step = 5
+	_rain_pct.suffix = "%"
+	_rain_pct.tooltip_text = _rain_slider.tooltip_text + "\nA number above 100 makes them louder than they are by themselves."
+	_rain_pct.get_line_edit().focus_mode = Control.FOCUS_CLICK
+	_rain_row.add_child(_rain_pct)
+	for r in [_rain_slider, _rain_pct]:
+		r.value_changed.connect(func(v: float):
+			if not _syncing:
+				dm.builder.set_weather_loud(_loudness(v))
+				_show_rain())
 
 
 func _build_tracks(box: VBoxContainer) -> void:
@@ -280,13 +303,18 @@ func _build_tracks(box: VBoxContainer) -> void:
 	_list_name.focus_exited.connect(_rename)
 	_list_box.add_child(_list_name)
 	_track_tree = _tree(_list_box, 200, "Click ▶ or ■ to play or stop a track for everyone, drag tracks to change their order or onto another playlist. Ctrl or Shift picks several.")
+	_track_tree.columns = 3  # the last one is the volume
+	_track_tree.set_column_expand(2, false)
+	_track_tree.set_column_custom_minimum_width(2, 150)
 	_track_tree.select_mode = Tree.SELECT_MULTI
 	_track_tree.multi_selected.connect(func(_i, _c, _s): _on_tracks_picked.call_deferred())
 	_track_tree.item_activated.connect(func():
 		if not _tracks.is_empty():
 			_toggle_track(_tracks[0]))
 	_track_tree.gui_input.connect(func(e: InputEvent):
-		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
+		if _slide_tracks(e):
+			_track_tree.accept_event()
+		elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
 			var it := _track_tree.get_item_at_position(e.position)
 			if it != null and _track_tree.get_column_at_position(e.position) == 0:
 				_toggle_track(str(it.get_metadata(1))))
@@ -301,18 +329,8 @@ func _build_tracks(box: VBoxContainer) -> void:
 	_remove_button = dm._button(row, "Remove", func(): _do("remove", {"ids": _tracks}))
 	_remove_button.tooltip_text = "Takes the picked tracks out of this playlist. The files stay in Foundry."
 
-	_track_box = _fold(_list_box, "More about the picked track", "Its volume, loop and fade, listening to it alone, and copying it.")
+	_track_box = _fold(_list_box, "More about the picked track", "Its loop and fade, listening to it alone, and copying it.")
 	_track_name = _label(_track_box, "")
-	row = HBoxContainer.new()
-	_track_box.add_child(row)
-	dm._label(row, "Volume")
-	_track_slider = _slider(row, "Volume of the picked tracks within their playlist, for everyone")
-	_track_pct = _pct(row)
-	_track_slider.value_changed.connect(func(v: float):
-		_track_pct.text = "%d %%" % int(v)
-		if not _syncing:
-			for id in _tracks:
-				_volume("track", id, _loudness(v)))
 	row = HFlowContainer.new()
 	_track_box.add_child(row)
 	_track_loop = CheckBox.new()
@@ -428,12 +446,14 @@ func _fill_rows() -> void:
 			name_button.set_drag_forwarding(func(_at): return null,
 				func(_at, data): return data is Dictionary and data.has("tracks") and data["list"] != id,
 				func(_at, data): _do("list-copy", {"id": id, "ids": data["tracks"]}))
-			var slider := _slider(row, "This playlist's volume, for everyone")
+			var slider := _slider(row, "This playlist's volume, for everyone. The volumes of its tracks count on top.")
 			slider.size_flags_horizontal = Control.SIZE_FILL
+			var pct := _pct(row)
 			slider.value_changed.connect(func(v: float):
+				pct.text = "%d %%" % int(v)
 				if not _syncing:
 					_volume("list", id, _loudness(v)))
-			_rows["list:" + id] = {"play": play, "name": name_button, "slider": slider}
+			_rows["list:" + id] = {"play": play, "name": name_button, "slider": slider, "pct": pct}
 		for k in _list_rows:
 			if _list_rows[k].get_child_count() == 0:
 				_label(_list_rows[k], "No playlists yet.").modulate.a = 0.6
@@ -448,6 +468,7 @@ func _fill_rows() -> void:
 		r["name"].modulate = Color(0.65, 1.0, 0.65) if plays else Color.WHITE
 		if _free("list", l["id"]):
 			r["slider"].set_value_no_signal(_percent(l["v"]))
+		r["pct"].text = "%d %%" % int(r["slider"].value)
 
 
 func _fill_lists() -> void:
@@ -486,6 +507,11 @@ func _fill_lists() -> void:
 		it.set_metadata(1, e["id"])
 		it.set_text(1, "%d. %s" % [i + 1, e["name"]] + ("  (loops)" if l["way"] in ["order", "shuffle"] and e["loop"] else "") + ("" if why == "" else "  (can't play)"))
 		it.set_tooltip_text(1, e["name"] + "\n" + e["path"] + ("" if why == "" else "\n" + why))
+		it.set_selectable(2, false)
+		it.set_metadata(2, e["id"])
+		it.set_cell_mode(2, TreeItem.CELL_MODE_CUSTOM)
+		it.set_custom_draw_callback(2, _draw_track_level)
+		it.set_tooltip_text(2, "This track's volume within its playlist, for everyone.\nWith several tracks picked, all of them get it.")
 		if why != "":
 			it.set_custom_color(1, Color(0.9, 0.6, 0.4))
 		elif e["playing"]:
@@ -507,7 +533,7 @@ func _show_now() -> void:
 	# What sounds without a playlist: else nobody finds where a sound comes from.
 	var more := []
 	if dm.view.fx != null and dm.view.SceneWeather.heard(dm.view.fx.weather.now()):
-		more.append("%s (its volume: World, Weather)" % ("rain" if dm.view.fx.weather.now()["k"] == "rain" else "wind"))
+		more.append(_weather_name().to_lower())
 	if not dm.view.sounds.is_empty():
 		more.append("%d placed sound%s (click one with Select)" % [dm.view.sounds.size(), "" if dm.view.sounds.size() == 1 else "s"])
 	if not more.is_empty() and not hushed:
@@ -523,8 +549,83 @@ func _volume(what: String, id: String, v: float) -> void:
 	_held[what + " " + id] = Time.get_ticks_msec() + 1500
 	if what == "track" and entries.has(id):
 		entries[id]["v"] = v
+		_track_tree.queue_redraw()
 	elif what == "list":
 		_list_of(id)["v"] = v
+
+
+# What is heard of the scene's weather.
+func _weather_name() -> String:
+	var w: Dictionary = dm.view.fx.weather.now()
+	return "Wind" if w["k"] != "rain" else "Rain and wind" if float(w["w"]) > dm.view.SceneWeather.CALM else "Rain"
+
+
+func _show_rain() -> void:
+	_rain_row.visible = dm.view.fx != null and dm.view.SceneWeather.heard(dm.view.fx.weather.now())
+	if not _rain_row.visible:
+		return
+	_rain_name.text = _weather_name() + " (weather)"
+	var v := roundf(percent_of(dm.view.fx.weather.now()["v"]))
+	_syncing = true
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):  # (it doesn't change under the mouse)
+		_rain_slider.max_value = maxf(100.0, v)
+	_rain_slider.value = v
+	if not _rain_pct.get_line_edit().has_focus():
+		_rain_pct.value = v
+	_syncing = false
+
+
+# ---- The volume of each track, in the last column of their list. It is drawn, as a real slider for
+# every one of hundreds of tracks would be slow.
+
+# The slider's part of that cell.
+static func _level_rect(cell: Rect2) -> Rect2:
+	return Rect2(cell.position.x + 8, cell.position.y, maxf(cell.size.x - 60, 1), cell.size.y)
+
+
+func _draw_track_level(it: TreeItem, cell: Rect2) -> void:
+	var e: Dictionary = entries.get(str(it.get_metadata(2)), {})
+	if e.is_empty():
+		return
+	var t := _track_tree
+	var percent := _percent(e["v"])
+	var r := _level_rect(cell)
+	var y := r.get_center().y
+	var x := r.position.x + r.size.x * percent / 100.0
+	var line := t.get_theme_stylebox("slider", "HSlider")
+	var thick := maxf(line.get_minimum_size().y, 4.0)
+	t.draw_style_box(line, Rect2(r.position.x, y - thick / 2.0, r.size.x, thick))
+	t.draw_style_box(t.get_theme_stylebox("grabber_area", "HSlider"), Rect2(r.position.x, y - thick / 2.0, x - r.position.x, thick))
+	var knob := t.get_theme_icon("grabber", "HSlider")
+	t.draw_texture(knob, Vector2(x, y) - knob.get_size() / 2.0)
+	var font := t.get_theme_font("font")
+	var font_size := t.get_theme_font_size("font_size")
+	t.draw_string(font, Vector2(r.end.x + 10, y + (font.get_ascent(font_size) - font.get_descent(font_size)) / 2.0), "%d %%" % int(percent),
+		HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, t.get_theme_color("font_color"))
+
+
+# The mouse on those sliders: true if this was for them.
+func _slide_tracks(e: InputEvent) -> bool:
+	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+		if not e.pressed:
+			var was := not _sliding.is_empty()
+			_sliding = []
+			return was
+		var it := _track_tree.get_item_at_position(e.position)
+		if it == null or _track_tree.get_column_at_position(e.position) != 2:
+			return false
+		var id := str(it.get_metadata(2))
+		_sliding = _tracks.duplicate() if id in _tracks else [id]
+	elif not e is InputEventMouseMotion or _sliding.is_empty():
+		return false
+	var row := _track_tree.get_root().get_first_child()
+	if row == null:
+		return true
+	var r := _level_rect(_track_tree.get_item_area_rect(row, 2))  # (they all begin and end at the same place)
+	var v := _loudness(clampf(roundf((e.position.x - r.position.x) / r.size.x * 100.0), 0.0, 100.0))
+	for id in _sliding:
+		_volume("track", id, v)
+	return true
 
 
 # Nobody is moving that slider here: it may follow what the rules bot says.
@@ -832,9 +933,6 @@ func _show_tracks_picked() -> void:
 	if not none:
 		var e: Dictionary = entries[_tracks[0]]
 		_track_name.text = e["name"] if _tracks.size() == 1 else "%d tracks" % _tracks.size()
-		if _free("track", e["id"]):
-			_track_slider.value = _percent(e["v"])
-			_track_pct.text = "%d %%" % int(_track_slider.value)
 		_track_loop.button_pressed = e["loop"]
 		_own_fade.button_pressed = e["f"] != null
 		for f in [e["f"], e["lf"], _usual.value]:
@@ -864,7 +962,7 @@ static func _scroll_back(tree: Tree, v: float) -> void:
 
 func _drag_tracks(at: Vector2) -> Variant:
 	var it := _track_tree.get_item_at_position(at)
-	if it == null or _track_tree.get_column_at_position(at) == 0:
+	if it == null or _track_tree.get_column_at_position(at) != 1:
 		return null
 	var id := str(it.get_metadata(1))
 	var ids: Array = _shown_tracks().filter(func(i): return i in _tracks) if id in _tracks else [id]
@@ -1266,7 +1364,8 @@ func sound_level(i: int) -> void:
 	_levels[i] = float(dm.view.sounds[i]["v"])
 
 
-# The same for all of a kind in the scene, and for its rain ("weather").
+# The same for all of a kind in the scene, and for its rain and wind: "weather" = the scene's own,
+# "weather-now" = what a script or the GM made of it for now.
 func scene_level(kind: String, v: float) -> void:
 	_scene_out[kind] = v
 
@@ -1362,6 +1461,8 @@ func sync_scene_names() -> void:
 func _take(list) -> void:
 	for e in list if list is Array else []:
 		if e is Dictionary and str(e.get("id", "")) != "":
+			if entries.has(str(e["id"])) and not _free("track", str(e["id"])):
+				e["v"] = entries[str(e["id"])]["v"]  # it is being moved here
 			entries[str(e["id"])] = {"id": str(e["id"]), "p": str(e.get("p", "")), "path": str(e.get("path", "")), "name": str(e.get("name", "")), "list": str(e.get("list", "")),
 				"layer": "music" if str(e.get("layer", "")) == "music" else "ambience", "v": float(e.get("v", 0.0)),
 				"loop": bool(e.get("loop", false)), "playing": bool(e.get("playing", false)), "c": bool(e.get("c", false)), "f": e.get("f"), "lf": e.get("lf")}
@@ -1448,5 +1549,6 @@ func _process(delta: float) -> void:
 	if _own_wait <= 0.0:
 		_own_wait = 0.5
 		_check_own()
+		_show_rain()
 		_fill_choices()  # the players may have come here or gone
 		_show_now()
