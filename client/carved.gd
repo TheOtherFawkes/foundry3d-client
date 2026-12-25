@@ -419,7 +419,31 @@ func _alter(box: AABB, what: int, c: Vector3, r: float, h: float, rough: float) 
 			blocks[b] = l[2]
 			if l[1] == null:
 				_known(b)
+	if what != DIG:
+		_drop_solid(list.map(func(l): return l[0]))
 	_changed(s)
+
+
+# Blocks with no air in them nor in any beside them are solid rock again.
+func _drop_solid(list: Array) -> void:
+	var airy := {}
+	var has_air := func(b: Vector3i) -> bool:
+		if not airy.has(b):
+			airy[b] = blocks.has(b) and Array(blocks[b]).max() > ZERO
+		return airy[b]
+	for b: Vector3i in list:
+		if not blocks.has(b):
+			continue
+		var any := false
+		for i in 27:
+			if has_air.call(b + Vector3i(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1)):
+				any = true
+				break
+		if not any:
+			blocks.erase(b)
+			_text.erase(b)
+	if blocks.is_empty():
+		open = []
 
 
 # (On any thread.) One block after a change to its samples from a to e, or null: it is the same.
