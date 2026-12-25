@@ -73,7 +73,7 @@ module.exports = (on) => {
   }
 
   function join(sc, b) {
-    if (b.dead || b.body || !b.friendly || on.behave.busy(b) || on.playedAt(b)) return sc.trip.pets.delete(b.id);
+    if (b.dead || b.body || !(b.friendly || b.owners?.length) || on.behave.taken(b) || on.playedAt(b)) return sc.trip.pets.delete(b.id);
     const at = on.behave.where(b), z = at.z + middle(sc);
     if (Math.hypot(at.x, z) > NEAR) return sc.trip.pets.delete(b.id);
     sc.trip.pets.set(b.id, { x: at.x, z, puts: b.puts });
@@ -86,7 +86,7 @@ module.exports = (on) => {
 
   // Everybody the bot walks stops where they are.
   async function halt(sc) {
-    const list = [...sc.trip.pets.keys()].map((id) => sc.beings.get(id)).filter((b) => b && !on.behave.busy(b));
+    const list = [...sc.trip.pets.keys()].map((id) => sc.beings.get(id)).filter((b) => b && !on.behave.taken(b));
     for (const { key, s, alone } of on.walkers(sc)) if (alone && sc.trip.spots.has(key)) on.step(sc, key, s, [], true);
     sc.trip.spots.clear();
     await on.behave.halt(sc, list);
@@ -99,7 +99,7 @@ module.exports = (on) => {
     const now = Date.now(), off = [];
     for (const [id, p] of [...trip.pets]) {
       const b = sc.beings.get(id);
-      if (!b || b.dead || on.behave.busy(b) || on.playedAt(b)) { trip.pets.delete(id); continue; }
+      if (!b || b.dead || on.behave.taken(b) || on.playedAt(b)) { trip.pets.delete(id); continue; }
       if (b.puts !== p.puts) { join(sc, b); continue; } // the GM put it elsewhere: its new place in the group, or it stays there
       if (!anew && b.walk && b.walk.ends - now > 4000) continue;
       const at = on.behave.where(b);

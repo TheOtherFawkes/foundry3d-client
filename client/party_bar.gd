@@ -3,13 +3,16 @@ extends VBoxContainer
 # other. Shows only with two or more. It knows nothing about switching: main.gd
 # gives it the list (message "party" of the rules bot), what each one looks like,
 # and what to do with a click, so another HUD can take its place.
-# entry: {actorId, tokenId, userId, name, type, dead, here, current, by}
+# entry: {actorId, tokenId, userId, name, type, dead, here, current, by, follow: goes along with us}
+# A right click tells one what to do: follow, stay, go, or belong to another player.
 
 const InputActions := preload("res://input_actions.gd")
 const Avatar := preload("res://avatar.gd")
 const SIZE := 60
 
 var pick: Callable            # set by main: play this entry
+var order: Callable           # set by main: ("follow" | "stay" | "go" | "give", entry, player's user id)
+var players: Callable         # set by main: () -> the other players here [{id, name}]
 var body_of: Callable         # set by main: entry -> its Avatar in the scene, or null
 var look_of: Callable         # set by main: entry -> its look ({} = the one from its name)
 
@@ -19,11 +22,17 @@ var turn_key := ""            # whose turn it is ("p:<user id>" or "e:<token id>
 var row: HFlowContainer
 var tiles: Array = []         # per entry: {button, name, port, avatar, camera, shown}
 var _wait := 0.0
+var _menu := PopupMenu.new()
+var _of := {}                 # whose menu is open
 
 
 func _ready() -> void:
 	row = HFlowContainer.new()
 	add_child(row)
+	add_child(_menu)
+	_menu.index_pressed.connect(func(i: int):
+		var a: Array = _menu.get_item_metadata(i)
+		order.call(a[0], _of, a[1]))
 	InputActions.on_changed(_tips)
 
 
@@ -81,6 +90,10 @@ func _add_tile(e: Dictionary) -> void:
 	b.custom_minimum_size = Vector2(SIZE + 8, SIZE + 24)
 	b.focus_mode = Control.FOCUS_NONE
 	b.pressed.connect(func(): pick.call(e))
+	b.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_RIGHT:
+			b.accept_event()
+			open_menu(e, b))
 	row.add_child(b)
 	var port := SubViewport.new()
 	port.size = Vector2i(SIZE, SIZE)
@@ -119,6 +132,31 @@ func _add_tile(e: Dictionary) -> void:
 	tiles.append({"button": b, "name": l, "port": port, "avatar": null, "camera": cam, "shown": ""})
 
 
+func anyone_follows() -> bool:
+	return entries.any(func(e): return bool(e.get("follow", false)) and not bool(e.get("current", false)))
+
+
+func open_menu(e: Dictionary, at: Control) -> void:
+	_menu.clear()
+	_of = e
+	var mine := str(e.get("by", "")) == "" and bool(e.get("here", false)) and not bool(e.get("dead", false)) and not bool(e.get("current", false))
+	if mine:
+		var now := bool(e.get("follow", false))
+		_item("Stay here" if now else "Follow me", "stay" if now else "follow")
+		_item("Go to where I look", "go")
+		for p in players.call() if str(e.get("tokenId", "")) != "" else []:
+			_item("Give to " + str(p["name"]), "give", str(p["id"]))
+	if _menu.item_count == 0:
+		return
+	_menu.reset_size()
+	_menu.popup(Rect2i(Vector2i(at.get_screen_position() + Vector2(0, at.size.y)), Vector2i.ZERO))
+
+
+func _item(text: String, what: String, to := "") -> void:
+	_menu.add_item(text)
+	_menu.set_item_metadata(-1, [what, to])
+
+
 func _tips() -> void:
 	for i in tiles.size():
 		var e: Dictionary = entries[i]
@@ -132,8 +170,8 @@ func _tips() -> void:
 		elif not bool(e.get("here", false)):
 			t += "\nNot in the scene. Click to bring this character in, beside you, and play it."
 		else:
-			t += "\nClick to play this character."
-		tiles[i]["button"].tooltip_text = t + "\n" + InputActions.fmt("{next_character}: next character   {previous_character}: previous")
+			t += ("\nFollows you." if bool(e.get("follow", false)) else "\nStays where it is.") + "\nClick to play this character, right click to tell it what to do."
+		tiles[i]["button"].tooltip_text = t + "\n" + InputActions.fmt("{next_character}: next character   {previous_character}: previous\n{followers}: all stay here or follow you   {followers_go}: all go to where you look")
 
 
 # Yellow frame: the one we play. Green name: the one whose turn it is.

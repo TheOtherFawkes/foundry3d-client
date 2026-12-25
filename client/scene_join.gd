@@ -595,7 +595,7 @@ static func _line(line: String, names: Dictionary, spin: Transform2D, y: float) 
 			rename.call(1, words.size() - 1, names["stickers"])
 		"teleport":
 			rename.call(1, words.size() - 1, names["checkpoints"])
-		"when", "if", "move", "patrol", "wander", "halt", "flee", "act", "turns":
+		"when", "if", "move", "patrol", "wander", "halt", "flee", "follow", "act", "turns":
 			for i in range(1, words.size()):
 				if op == "if" and low.call(i - 1) in ["open", "locked"]:
 					rename.call(i, i, names["doors"])

@@ -6,6 +6,7 @@ extends RefCounted
 #    away: [[x, z, y], ...], within}     `within` from all of `away`
 #   {flee: [[x, z, y], ...], within,     away from those, till they are farther than `within`;
 #    seen}                               seen: only from those it can see
+#   {follow: [x, z, y], keep}            after that one, up to `keep` squares behind (short: no way there)
 # The answer: {points: [Vector3, ...]}, empty = it stays; {unseen: true} = it sees none of them.
 
 const Pathfind := preload("res://pathfind.gd")
@@ -21,6 +22,8 @@ static func answer(pf: Pathfind, view, from: Vector3, ask: Dictionary, others: D
 			if from_whom.is_empty():
 				return {"points": [], "unseen": true}
 		return {"points": _flee(pf, from, from_whom, float(ask["within"]), others)}
+	if ask.has("follow"):
+		return _follow(pf, from, _point(ask["follow"], from.y), float(ask["keep"]), others)
 	if ask.has("wander"):
 		return {"points": _wander(pf, from, _point(ask["wander"], from.y), float(ask["radius"]), _points(ask.get("away")), float(ask.get("within", 0.0)), others)}
 	var to := _point(ask["to"], from.y)
@@ -44,6 +47,34 @@ static func _nearest(q: Vector3, list: Array) -> float:
 	for t in list:
 		d = minf(d, q.distance_to(t))
 	return d
+
+
+# The way to whom it follows, cut off a little before; farther back while others stand there.
+static func _follow(pf: Pathfind, from: Vector3, lead: Vector3, keep: float, others: Dictionary) -> Dictionary:
+	var way := pf.find(from, lead)
+	var pts: Array = way["points"]
+	if not way["reached"]:
+		return {"points": pts, "short": true}
+	var k := pf._level_at(lead)
+	for i in 6:
+		pts = _cut(from, pts, keep if i == 0 else Pathfind.SPACE)
+		if pts.is_empty() or not Pathfind._crowded(Vector2(pts[-1].x, pts[-1].z), others, k, Pathfind.SPACE * 0.8):
+			break
+	return {"points": pts}
+
+
+# A way without its last `far` squares.
+static func _cut(from: Vector3, pts: Array, far: float) -> Array:
+	var out := pts.duplicate()
+	while not out.is_empty():
+		var a: Vector3 = out[-2] if out.size() > 1 else from
+		var d := Vector2(out[-1].x - a.x, out[-1].z - a.z).length()
+		if d > far:
+			out[-1] = out[-1].lerp(a, far / d)
+			return out
+		far -= d
+		out.pop_back()
+	return out
 
 
 static func _wander(pf: Pathfind, from: Vector3, centre: Vector3, radius: float, away: Array, within: float, others: Dictionary) -> Array:

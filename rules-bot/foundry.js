@@ -115,6 +115,7 @@ async function joinCharacter({ userId, actorId, sceneName }) {
     vision: visionOf(token, scene),
     light: lightOf(token, scene),
     checkpoint: actor.getFlag("foundry3d", "checkpoint") || null, // last checkpoint reached
+    follow: !!actor.getFlag("foundry3d", "follow"), // follows its player while nobody is in it (setFollow)
     playing: user.getFlag("foundry3d", "playing") || "", // the character they were in last (setPlaying)
   };
 }
@@ -293,6 +294,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
   // Enemies of the 3D scene the players see.
   const enemies = [];
   const rule = globalThis.foundry3dRules?.fallen;
+  const players = game.users.filter((u) => u.role < CONST.USER_ROLES.GAMEMASTER);
   for (const t of scene.tokens) {
     const f = t.flags?.foundry3d;
     if (!f?.enemy || t.hidden || (f.scene || "") !== sceneTag) continue;
@@ -313,6 +315,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       lk: lookKey(t),
       dp: Number(t.disposition) || 0, // 1 friendly, 0 neutral, -1 hostile (travel.js)
       bh: typeof f.behave === "string" ? f.behave : "", // what it does by itself (behave.js)
+      ...((o) => (o.length ? { ow: o } : {}))(players.filter((u) => t.actor?.ownership?.[u.id] === 3).map((u) => u.id)), // whose it is
       hp,
       maxHp,
       // Actors without HP in this system (or with none set) never count as dead.
@@ -2293,11 +2296,25 @@ async function charOwners({ sceneId, actorId, tokenId, userId, on }) {
     if (!game.users.get(userId)) throw new Error("Unknown Foundry user.");
     // The whole list: a creature's copy starts without one of its own.
     await actor.update({ ownership: { ...actor.ownership, [userId]: on ? CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER : 0 } });
+    // A creature of a player is on the players' side; one that is nobody's any more is what it was before.
+    const token = tokenId && game.scenes.get(sceneId).tokens.get(tokenId);
+    const was = token?.flags?.foundry3d?.side;
+    const owned = game.users.some((u) => u.role < CONST.USER_ROLES.GAMEMASTER && actor.ownership?.[u.id] === 3);
+    if (token && owned && was === undefined) await token.update({ disposition: CONST.TOKEN_DISPOSITIONS.FRIENDLY, "flags.foundry3d.side": token.disposition });
+    else if (token && !owned && was !== undefined) {
+      await token.update({ disposition: was });
+      await token.unsetFlag("foundry3d", "side");
+    }
   }
   return {
     list: game.users.filter((u) => u.role < CONST.USER_ROLES.GAMEMASTER)
       .map((u) => ({ id: u.id, name: u.name, active: !!u.active, on: Number(actor.ownership?.[u.id] ?? actor.ownership?.default ?? 0) >= 3 })),
   };
+}
+
+// A player's character follows them while nobody is in it, or stands where they leave it.
+async function setFollow({ actorId, on }) {
+  await game.actors.get(actorId)?.update({ "flags.foundry3d.follow": !!on });
 }
 
 // The character a player was in last ("" = the one they join with), for their next join.
@@ -2337,6 +2354,7 @@ async function disableCanvas() {
 }
 
 module.exports = {
+  setFollow,
   installRolls,
   installAreas,
   setArea,
