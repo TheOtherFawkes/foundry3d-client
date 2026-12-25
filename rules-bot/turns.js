@@ -27,13 +27,15 @@ function install(metres) {
   // n: a number, null = no limit.
   const apply = (n, c) => (c.op === "set" ? c.n : n === null ? null : Math.max(0, c.op === "add" ? n + c.n : c.op === "sub" ? n - c.n : n * c.n));
   const own = (doc) => doc?.flags?.foundry3d?.turn;
+  // Whether they are inside, and the weather there (bot.js notePlaces); null = not known.
+  const placeOf = (actor) => (actor?.token?.flags || [...game.scenes].flatMap((s) => [...s.tokens]).find((t) => t.actorId === actor?.id && t.flags?.foundry3d?.place)?.flags)?.foundry3d?.place || null;
   const actorOf = (r) => (r.enemy ? game.scenes.get(r.sceneId)?.tokens.get(r.tokenId)?.actor : game.actors.get(r.actorId));
   const kindOf = (r) => (r.enemy ? "creature" : "character");
 
   // The rules module's numbers: { move (metres), counts: [{ id, name, n, hint, text }] }. actor null = the usual
   // for any of that kind; text = said in place of n where it depends on the character.
   function usual(actor, kind, used = []) {
-    const r = rules().turn?.({ actor, kind, used }) || {};
+    const r = rules().turn?.({ actor, kind, used, place: placeOf(actor) }) || {};
     return { move: r.move === null ? null : r.move ?? 9, moveText: r.moveText, changes: r.changes || [],
       counts: (r.counts || [{ id: "attacks", name: "Attacks", n: 1 }, { id: "actions", name: "Actions", n: null, hint: "Using powers, abilities and items." }]).map((c) => ({ ...c })) };
   }
@@ -60,7 +62,7 @@ function install(metres) {
 
   const left = (b, used) => b.counts.map((c) => ({ ...c, left: c.n === null ? null : Math.max(0, c.n - used.reduce((sum, u) => sum + (Number(u.cost[c.id]) || 0), 0)) }));
 
-  globalThis.foundry3dTurns = { parse, usual, budget, left, actorOf, kindOf };
+  globalThis.foundry3dTurns = { parse, usual, budget, left, actorOf, kindOf, placeOf };
 }
 
 // What they have now: { move, counts: [{ id, name, n, base }] }.
@@ -76,7 +78,7 @@ function spend({ ref, what, itemId, used, layers }) {
   const actor = T.actorOf(ref);
   const budget = T.budget(actor, T.kindOf(ref), layers, used);
   const counts = Object.fromEntries(T.left(budget, used).map((c) => [c.id, c]));
-  const cost = globalThis.foundry3dRules?.cost?.({ actor, what, itemId, used, counts }) || (what === "attack" ? { attacks: 1 } : { actions: 1 });
+  const cost = globalThis.foundry3dRules?.cost?.({ actor, what, itemId, used, counts, place: T.placeOf(actor) }) || (what === "attack" ? { attacks: 1 } : { actions: 1 });
   for (const [id, n] of Object.entries(cost)) {
     const c = counts[id];
     if (!c || c.left === null || !(n > c.left)) continue;

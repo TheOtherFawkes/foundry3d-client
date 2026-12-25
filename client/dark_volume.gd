@@ -11,6 +11,8 @@ extends Node3D
 # - Light: an unseen mesh of the same shape casts shadows on its own visual layer (LAYER).
 # - Rules: covers() and thickness() use the same shape and numbers as the shader, so what
 #   counts as hidden is what looks hidden.
+# With `smoke` (lights with "neg" 2) it is smoke or fog of a colour instead: thinner, lit by the
+# lamps near it, blown along by the wind outside, and it stops no light.
 
 const Rooms := preload("res://rooms.gd")
 const LAYER := 4            # visual layer 3: only this, so a light can leave it out
@@ -22,6 +24,8 @@ const HIDDEN := 1.6         # sight that has lost this much (5 times less light)
 const MIN_DOWN := 2.0       # it reaches at least this far below its source
 const GM_MOST := 0.45       # the GM sees through it while building
 const STEPS := [14, 22, 32] # by graphics quality
+const SMOKE := 0.9          # the same as SIGMA for smoke of 100 %
+const LAMPS := 4            # the nearest lamps light smoke
 const SHADER := """
 shader_type spatial;
 render_mode unshaded, cull_front, depth_draw_never, depth_test_disabled, fog_disabled, shadows_disabled;
@@ -40,6 +44,13 @@ uniform float pierce = 0.0;    // senses that work in it reach this far
 uniform float most = 1.0;
 uniform vec3 fog_tint : source_color = vec3(0.0);
 uniform vec4 haze = vec4(0.0);  // the distance fog (scene_fog.gd haze)
+uniform bool smoke = false;
+uniform vec3 colour = vec3(0.5);    // of the smoke, linear, as are the lights
+uniform vec3 even_light = vec3(1.0);
+uniform int lamps = 0;
+uniform vec4 lamp_at[4];            // from the centre; w = how far it shines
+uniform vec4 lamp_light[4];         // its light; w = how far at full brightness
+uniform vec2 blown = vec2(0.0);     // how far the wind has carried it
 varying vec3 world;
 
 void vertex() {
@@ -74,7 +85,7 @@ vec2 both(vec2 a, vec2 b) {
 }
 
 float amount(vec3 p) {
-	vec2 q = p.xz + centre.xz;
+	vec2 q = p.xz + centre.xz - blown;
 	float t = TIME * 0.12;
 	float n = texture(noise_tex, q / 9.0 + vec2(t * 0.3, p.y * 0.13 - t * 0.4)).r * 0.6
 			+ texture(noise_tex, q.yx / 4.0 + vec2(p.y * 0.21 + t * 0.5, t * 0.2)).r * 0.4;
@@ -84,7 +95,7 @@ float amount(vec3 p) {
 	if (walled && length(p.xz) > texture(wall_tex, vec2(atan(p.z, p.x) / 6.2831853, 0.5)).r) {
 		s = 0.0;
 	}
-	return s;
+	return smoke ? s * (0.45 + 1.1 * smoothstep(0.25, 0.55, n)) : s;
 }
 
 void fragment() {
@@ -105,15 +116,31 @@ void fragment() {
 	float len = (t1 - t0) / float(steps);
 	float at = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));
 	float sum = 0.0;
+	vec3 seen = vec3(0.0);
 	for (int i = 0; i < steps; i++) {
-		sum += amount(o + dir * (t0 + (float(i) + at) * len)) * len * sigma;
+		vec3 p = o + dir * (t0 + (float(i) + at) * len);
+		float more = amount(p) * len * sigma;
+		if (smoke && more > 0.0) {
+			vec3 light = even_light;
+			for (int k = 0; k < lamps; k++) {
+				float x = clamp((lamp_at[k].w - distance(p, lamp_at[k].xyz)) / max(lamp_at[k].w - lamp_light[k].w, 0.01), 0.0, 1.0);
+				light += lamp_light[k].rgb * pow(x, 2.2);
+			}
+			seen += light * exp(-sum) * (1.0 - exp(-more));
+		}
+		sum += more;
 		if (sum > 7.0) {
 			break;
 		}
 	}
 	// Seen through the scene's distance fog.
 	float away = max(part.x, 0.0);
-	ALBEDO = fog_tint * (haze.z > 0.0 ? pow(smoothstep(haze.y, haze.z, away), haze.w) : 1.0 - exp(-haze.x * away));
+	float far = haze.z > 0.0 ? pow(smoothstep(haze.y, haze.z, away), haze.w) : 1.0 - exp(-haze.x * away);
+	ALBEDO = fog_tint * far;
+	if (smoke) {
+		vec3 c = min(colour * seen / max(1.0 - exp(-sum), 0.0001), vec3(1.0));
+		ALBEDO += mix(c * 12.92, pow(c, vec3(1.0 / 2.4)) * 1.055 - 0.055, step(vec3(0.0031308), c)) * (1.0 - far);  // nothing else makes screen colours of it
+	}
 	ALPHA = (1.0 - exp(-sum)) * most;
 }
 """
@@ -122,6 +149,9 @@ static var _shader: Shader
 
 var fx                      # scene_fx.gd
 var radius := 4.0
+var smoke := false
+var colour := Color.GRAY
+var thick := 1.0            # of smoke: 1 = 100 %
 var _box: MeshInstance3D    # what the shader draws on
 var _caster: MeshInstance3D
 var _mat: ShaderMaterial
@@ -132,6 +162,8 @@ var _walls := PackedFloat32Array()  # direction -> metres to the nearest wall
 var _low := -MIN_DOWN
 var _high := 4.0
 var _soft := SOFT
+var _blown := Vector2.ZERO
+var _t_lamps := 0           # msec when its lamps were last looked up
 
 
 func _ready() -> void:
@@ -146,6 +178,8 @@ func _ready() -> void:
 	_box.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_box.set_meta("no_pick", true)
 	add_child(_box)
+	if smoke:
+		return
 	_caster = MeshInstance3D.new()
 	_caster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 	_caster.layers = LAYER
@@ -167,6 +201,37 @@ func show_as(most: float, pierce: float, quality: int, noise, tint: Color, haze:
 	_mat.set_shader_parameter("noise_tex", noise)
 	_mat.set_shader_parameter("fog_tint", tint)
 	_mat.set_shader_parameter("haze", haze)
+
+
+# Smoke: the light on it, and how the wind carries it (m/s). Its lamps are looked up twice a second.
+func light_smoke(even: Color, wind: Vector2, delta: float) -> void:
+	_blown += wind * delta
+	_mat.set_shader_parameter("blown", _blown)
+	_mat.set_shader_parameter("even_light", Vector3(even.r, even.g, even.b))
+	if Time.get_ticks_msec() - _t_lamps < 500:
+		return
+	_t_lamps = Time.get_ticks_msec()
+	var c := colour.srgb_to_linear()
+	_mat.set_shader_parameter("colour", Vector3(c.r, c.g, c.b))
+	var list: Array = fx.shining().filter(func(n): return n.light_energy > 0.0 and n.global_position.distance_to(_at) < radius + n.omni_range \
+			and not fx.view.light_blocked(n.global_position, _at, "l"))
+	list.sort_custom(func(a, b): return a.global_position.distance_squared_to(_at) < b.global_position.distance_squared_to(_at))
+	var at := PackedVector4Array()
+	var light := PackedVector4Array()
+	for n in list.slice(0, LAMPS):
+		var p: Vector3 = n.global_position - _at
+		var l: Color = n.light_color.srgb_to_linear() * n.light_energy
+		at.append(Vector4(p.x, p.y, p.z, n.omni_range))
+		light.append(Vector4(l.r, l.g, l.b, n.light_specular * n.omni_range))
+	_mat.set_shader_parameter("lamps", at.size())
+	at.resize(LAMPS)
+	light.resize(LAMPS)
+	_mat.set_shader_parameter("lamp_at", at)
+	_mat.set_shader_parameter("lamp_light", light)
+
+
+func _sigma() -> float:
+	return SMOKE * thick if smoke else SIGMA
 
 
 # ---------------- Rules ----------------
@@ -200,7 +265,7 @@ func thickness(a: Vector3, b: Vector3) -> float:
 	var step := a.distance_to(b) / n
 	var sum := 0.0
 	for i in n:
-		sum += amount(a.lerp(b, (i + 0.5) / n)) * step * SIGMA
+		sum += amount(a.lerp(b, (i + 0.5) / n)) * step * _sigma()
 		if sum >= HIDDEN:
 			break
 	return sum
@@ -217,16 +282,17 @@ func update_shape() -> void:
 		return
 	_sig = sig
 	_at = here
-	_soft = minf(SOFT, radius * 0.3)
+	_soft = radius * 0.4 if smoke else minf(SOFT, radius * 0.3)
 	_find_floors(view)
 	_find_walls(view)
-	_make_caster()
+	if not smoke:
+		_make_caster()
 	var up := minf(_high, radius)
 	(_box.mesh as BoxMesh).size = Vector3(radius * 2.0, up - _low, radius * 2.0)
 	_box.position = Vector3(0, (up + _low) / 2.0, 0)
 	# Drawn over everything see-through behind its near side, and under what is in front of it.
 	_box.sorting_offset = radius
-	for p in [["centre", _at], ["radius", radius], ["low", _low], ["high", _high], ["walled", _walled], ["sigma", SIGMA], ["soft", _soft]]:
+	for p in [["centre", _at], ["radius", radius], ["low", _low], ["high", _high], ["walled", _walled], ["sigma", _sigma()], ["smoke", smoke], ["soft", _soft]]:
 		_mat.set_shader_parameter(p[0], p[1])
 
 
@@ -255,7 +321,7 @@ func _find_walls(view) -> void:
 	_walls.fill(radius * 2.0)
 	_walled = false
 	var c := Vector2(_at.x, _at.z)
-	for w in view.light_walls(_at.y, _at.y + minf(radius, 1.0) * 0.5):
+	for w in view.light_walls(_at.y, _at.y + minf(radius, 1.0) * 0.5, smoke):
 		var a: Vector2 = w[0] - c
 		var b: Vector2 = w[1] - c
 		if Geometry2D.get_closest_point_to_segment(Vector2.ZERO, a, b).length() >= radius:

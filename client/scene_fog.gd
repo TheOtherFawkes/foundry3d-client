@@ -43,6 +43,7 @@ uniform float density = 0.6;
 uniform float height = 1.0;
 uniform float sheets = 7.0;
 uniform vec2 drift = vec2(0.0);
+uniform vec2 blown = vec2(0.0);  // the same by the wind, for mist under the open sky
 uniform vec2 centre = vec2(0.0);
 uniform float reach = 36.0;
 uniform float inside = 0.0;      // 1 = the eyes are in the mist
@@ -54,6 +55,7 @@ uniform vec2 ahead = vec2(0.0, -1.0);
 varying vec3 world;
 varying float level;   // 0 at the floor, 1 at the top of the mist
 varying float slab;    // metres of mist this sheet stands for
+varying float open;    // 1 = nothing is above it
 
 float cloud(vec2 p) {
 	return clamp((texture(noise_tex, p).r - 0.18) / 0.42, 0.0, 1.0);  // the picture's own range
@@ -73,14 +75,16 @@ void vertex() {
 		slab = top / sheets;
 		VERTEX.y += level * top;
 	}
+	open = step(900000.0, upright ? room : UV.x);
 	NORMAL = vec3(0.0, 1.0, 0.0);
 	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 void fragment() {
 	// Two layers of cloud at different sizes, turned and moving at different speeds.
-	vec2 p = world.xz - drift * (0.8 + 0.4 * level);
-	vec2 q = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8)) * (world.xz - drift * 0.45);
+	vec2 gone = drift + blown * open;
+	vec2 p = world.xz - gone * (0.8 + 0.4 * level);
+	vec2 q = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8)) * (world.xz - gone * 0.45);
 	if (upright) {
 		p += world.y * vec2(1.3, 0.9);
 		q += world.y * vec2(0.9, 1.4);
@@ -150,6 +154,7 @@ var _areas: Array = []            # rooms: {outer, holes, y, cap, bb, ground: st
 var _squares: Array = []          # roof squares in rows (Rect2)
 var _balconies: Array = []        # floors without walls above the ground
 var _drift := Vector2.ZERO
+var _blown := Vector2.ZERO
 var _above := false
 var _quality := -1
 var _shown := true
@@ -371,6 +376,9 @@ func _process(delta: float) -> void:
 	var a := deg_to_rad(f["dir"])
 	_drift += Vector2(sin(a), -cos(a)) * f["sp"] * delta
 	_both("drift", _drift)
+	var wind: Vector2 = fx.weather.wind_now()
+	_blown += (wind - wind.limit_length(1.0)) * 0.3 * delta  # up to 1 m/s, a scene's usual breeze, only its own drift
+	_both("blown", _blown)
 	_both("centre", Vector2(at.x, at.z))
 	_both("reach", reach)
 	_t_look -= delta

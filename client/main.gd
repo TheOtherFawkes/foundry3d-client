@@ -3787,16 +3787,24 @@ func _creatures_near(pf: Pathfind, but: String, people := false) -> Dictionary:
 	return out
 
 
-# A script or macro asks whether a character is inside: only the clients know the roofs.
+# The bot asks whether characters are inside: only the clients know the roofs. One, or a whole list.
 func _answer_place(msg: Dictionary) -> void:
+	if msg.get("list") is Array:
+		_send({"type": "place", "req": msg.get("req"), "list": msg["list"].map(func(w): return _is_inside(w) if w is Dictionary else null)})
+	else:
+		_send({"type": "place", "req": msg.get("req"), "inside": _is_inside(msg)})
+
+
+# who = {userId} or {id}; null = not known here.
+func _is_inside(who: Dictionary):
 	var where = null
-	var uid := str(msg.get("userId", ""))
-	var node = _body_of({"userId": uid, "id": str(msg.get("id", ""))})
-	if (possessing and _is_me({"userId": uid, "id": str(msg.get("id", ""))})) or (not is_dm and not possessing and uid == link.user_id):
+	var uid := str(who.get("userId", ""))
+	var node = _body_of({"userId": uid, "id": str(who.get("id", ""))})
+	if (possessing and _is_me({"userId": uid, "id": str(who.get("id", ""))})) or (not is_dm and not possessing and uid == link.user_id):
 		where = token.position
 	elif node != null:
 		where = (node as Node3D).position
-	_send({"type": "place", "req": msg.get("req"), "inside": view.fx.weather.inside(where) if where != null else null})
+	return view.fx.weather.inside(where) if where != null else null
 
 
 # The height a body at y stands at next: up steps and ramps at once, down

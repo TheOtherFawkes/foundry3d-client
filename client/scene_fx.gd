@@ -87,7 +87,7 @@ var sounds: Sounds                # set by main: loads sound files from Foundry
 var sky := SceneSky.new()         # the sky, the players' draw distance, the landscape far away
 var strength := 1.0               # how bright the scene's light is for whoever looks (0-1)
 var fog := SceneFog.new()         # draws the scene's fog (scene_view.fog)
-var weather := SceneWeather.new() # rain and snow (scene_view.weather), and who is inside
+var weather := SceneWeather.new() # rain, snow and wind (scene_view.weather), and who is inside
 var quality := 1
 var dm := false                   # the DM's client: sees in the dark unless previewing
 var preview_dark := false         # DM: show the darkness players see
@@ -118,6 +118,7 @@ var _t_attach := 0.0
 var _t_sound := 0.0
 var _t_pick := 0.0
 var _t_dark := 0.0
+var _dark_at := 0                 # msec when _update_dark last ran
 
 
 func _ready() -> void:
@@ -263,7 +264,7 @@ func rebuild() -> void:
 			_add_source(Vector3(l["x"], float(l["y"]) + float(l.get("h", 1.5)), l["z"]), l["b"], l["d"], Color(str(l["c"])), l["neg"], -1, str(l.get("on", "")),
 					0.0, float(l.get("e", 100.0)) / 100.0, int(l.get("sh", 1)) == 1, float(l["y"]))
 		if show_marks:
-			_mark(marks, Vector3(l["x"], float(l["y"]) + 0.3, l["z"]), ("darkness" if l["neg"] else "light") + ("" if lit else " (off)"), Color(0.3, 0.3, 0.4) if l["neg"] else Color(1, 0.85, 0.4))
+			_mark(marks, Vector3(l["x"], float(l["y"]) + 0.3, l["z"]), ["light", "darkness", "smoke"][int(l["neg"])] + ("" if lit else " (off)"), [Color(1, 0.85, 0.4), Color(0.3, 0.3, 0.4), Color(0.7, 0.7, 0.7)][int(l["neg"])])
 	var shine := {}  # kind -> its light
 	for id in view.props:
 		var o: Dictionary = view.props[id]
@@ -310,8 +311,11 @@ func _add_source(at: Vector3, b: float, d: float, c: Color, neg: int, prop: int,
 	if not same.is_empty():
 		var k := same.find_custom(func(e): return e["prop"] == prop and (prop >= 0 or (e["pos"] as Vector3).is_equal_approx(at)))
 		n = same.pop_at(k)["node"]  # (none in its place: the last one)
-	elif neg == 1:
+	elif neg > 0:
 		n = _new_dark(d)
+		n.smoke = neg == 2
+		n.colour = c
+		n.thick = strength
 	else:
 		n = OmniLight3D.new()
 		n.light_color = c
@@ -486,10 +490,11 @@ func _new_dark(d: float) -> Node3D:
 	return n
 
 
+# Darkness and smoke.
 func _dark_volumes() -> Array:
 	var out: Array = []
 	for s in _sources + _carried.values():
-		if int(s["neg"]) == 1 and is_instance_valid(s["node"]) and (s["node"] as Node).is_inside_tree():
+		if int(s["neg"]) > 0 and is_instance_valid(s["node"]) and (s["node"] as Node).is_inside_tree():
 			out.append(s["node"])
 	return out
 
@@ -503,13 +508,18 @@ func _update_dark() -> void:
 		return
 	var haze: Vector4 = Vector4.ZERO if fog.from_above.is_valid() and fog.from_above.call() else fog.haze()
 	var building := dm and not preview_dark
+	var delta := minf((Time.get_ticks_msec() - _dark_at) / 1000.0, 0.5)
+	_dark_at = Time.get_ticks_msec()
 	for n in list:
 		n.update_shape()
 		n.show_as(DarkVolume.GM_MOST if building else 1.0, 0.0 if dm else float(vision["pierce"]), clampi(quality, 0, 2), fog.noise(),
 				view.env.fog_light_color if view.env != null else Color.BLACK, haze)
+		if n.smoke:
+			var out: bool = weather.is_open(n)
+			n.light_smoke(weather.even_light(out), weather.wind_now() * 0.4 if out else Vector2.ZERO, delta)
 
 
-# True when darkness hides one of two characters from the other (a, b: where their feet are).
+# True when darkness or smoke hides one of two characters from the other (a, b: where their feet are).
 func dark_between(a: Vector3, b: Vector3) -> bool:
 	if dirty or moved:
 		rebuild()
@@ -517,9 +527,12 @@ func dark_between(a: Vector3, b: Vector3) -> bool:
 	return _dark_on(a + up, b + up)
 
 
-func _dark_on(a: Vector3, b: Vector3) -> bool:
+# light = whether it stops light: smoke doesn't.
+func _dark_on(a: Vector3, b: Vector3, light := false) -> bool:
 	var sum := 0.0
 	for n in _dark_volumes():
+		if light and n.smoke:
+			continue
 		sum += n.thickness(a, b)
 		if sum >= DarkVolume.HIDDEN:
 			return true
@@ -534,7 +547,7 @@ func light_at(p: Vector3) -> int:
 		rebuild()
 	var at := p + Vector3(0, 1.0, 0)
 	for n in _dark_volumes():
-		if n.covers(at):
+		if not n.smoke and n.covers(at):
 			return 0
 	var level := 2
 	if lighting_on():
@@ -545,7 +558,7 @@ func light_at(p: Vector3) -> int:
 	for s in _all_sources():
 		var pos: Vector3 = s["pos"]
 		var dist := pos.distance_to(at)
-		if int(s["neg"]) == 1 or dist > float(s["d"]) or view.light_blocked(pos, at, "l") or _dark_on(pos, at):
+		if int(s["neg"]) > 0 or dist > float(s["d"]) or view.light_blocked(pos, at, "l") or _dark_on(pos, at, true):
 			continue
 		level = maxi(level, 2 if dist <= float(s["b"]) else 1)
 	return level
@@ -654,7 +667,7 @@ func _pick_lights() -> void:
 	var on := lighting_on()
 	var list: Array = []
 	for s in _sources:
-		if int(s["neg"]) == 1:
+		if int(s["neg"]) > 0:
 			(s["node"] as Node3D).visible = not dm or view._shown(s["level"])
 			continue
 		var n: OmniLight3D = s["node"]

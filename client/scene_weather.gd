@@ -1,9 +1,11 @@
 extends Node3D
-# Rain and snow of a SceneView (a child of scene_fx.gd).
+# Rain, snow and wind of a SceneView (a child of scene_fx.gd).
 #
 # Scene data (scene_view.gd keeps it, this draws it); {} = this scene never had any:
 #   "weather": {k "clear" | "rain" | "snow", a = strength in percent (100 = steady),
 #               w = wind (m/s), dir = where it blows to in degrees (0 = up on the map, 90 = right)}
+# The wind blows without rain or snow too: from about 2 m/s on it is heard, from 4 m/s on thin streaks
+# of dust fly by, and it carries smoke, flames and the mist outside along.
 # scene_view.weather_over = what a script or the GM in Play mode made of it, for now.
 #
 # No physics and no particle nodes: the shader works out where every drop is from its
@@ -32,12 +34,17 @@ extends Node3D
 const Rooms := preload("res://rooms.gd")
 const Props := preload("res://props.gd")
 const Sounds := preload("res://sounds.gd")
+const Effects := preload("res://effects.gd")
 const FLAKE := "res://weather/circle_05.png"  # CC0, see weather/CREDITS.md
 const DEFAULTS := {"k": "clear", "a": 100.0, "w": 1.0, "dir": 90.0, "v": 1.0}  # v = how loud it is
 const KINDS := {
 	"rain": {"fall": 13.0, "size": 0.014, "stretch": 0.045, "color": Color(0.74, 0.79, 0.86, 0.6), "count": [3000, 8000, 16000], "sound": "rain"},
 	"snow": {"fall": 1.1, "size": 0.045, "stretch": 0.0, "color": Color(0.95, 0.97, 1.0, 0.9), "count": [2500, 6000, 12000], "sound": ""},
 }
+# The wind itself; it falls as rain does, only hardly.
+const WIND := {"fall": 0.5, "size": 0.022, "stretch": 0.11, "color": Color(0.9, 0.88, 0.82, 0.6), "count": [600, 1200, 2400], "sound": "wind"}
+const CALM := 2.0                    # m/s: up to here nobody hears it
+const STORM := 10.0                  # m/s: here it is as loud as steady rain
 const SPLASHES := [500, 1200, 2400]   # by quality
 const REACH := [11.0, 14.0, 18.0]    # squares of weather around the eyes, by quality
 const HEIGHT := 14.0                 # of the box the drops are in
@@ -210,6 +217,7 @@ void fragment() {
 static var _shaders := {}
 static var _meshes := {}
 static var _roofy: RegEx
+static var _roofy_kinds := {}     # kind -> whether it is a roof
 
 var fx                            # scene_fx.gd
 var from_above := Callable()      # set by main: true while the GM looks from above
@@ -245,6 +253,11 @@ var _open: PackedFloat32Array     # per direction and distance: how open the way
 var _open_i := 0
 var _outside := 1.0               # 1 = in the open, 0 = shut in
 var _loud := 1.0                  # the weather's own volume, on its way to what it is set to
+var _t_carry := 0.0
+var _roofy_ids: Array = []
+var _roofy_gen := -1
+var _t_roofy := 0
+var _turn := 0                    # whose shelter _carry looks up next
 
 
 static func clean(d) -> Dictionary:
@@ -333,6 +346,8 @@ func change(seconds := 0.0) -> void:
 
 func _wanted(kind: String) -> float:
 	var w := now()
+	if kind == "wind":
+		return maxf(0.0, float(w["w"]) - CALM) / (STORM - CALM)
 	return float(w["a"]) / 100.0 if w["k"] == kind else 0.0
 
 
@@ -342,14 +357,42 @@ func _wanted_wind() -> Vector2:
 	return Vector2(sin(a), -cos(a)) * float(w["w"])
 
 
+# The wind on its way to what it is set to, in m/s, with its gusts.
+func wind_now() -> Vector2:
+	return _wind * (1.0 + 0.25 * sin(_time * 0.9) * sin(_time * 0.37 + 1.0))
+
+
+# Whether this weather can be heard.
+static func heard(w: Dictionary) -> bool:
+	return w.get("k", "clear") == "rain" or float(w.get("w", 0.0)) > CALM
+
+
+# Whether something is outside, where the wind gets at it.
+func is_open(n: Node3D) -> bool:
+	var v = fx.view
+	var key := hash([v._load_gen, v._build_gen, v.roofs.size(), v.props.size(), v.props_moved, n.global_position.snappedf(0.1)])
+	if n.get_meta("open_key", 0) != key:
+		n.set_meta("open_key", key)
+		n.set_meta("open", not inside(n.global_position))
+	return n.get_meta("open")
+
+
+# The even light, without lamps: what all sides of a thing get (linear).
+func even_light(outside: bool) -> Color:
+	var env: Environment = fx.view.env
+	if env == null:
+		return Color.WHITE
+	var light: Color = env.ambient_light_color.srgb_to_linear()
+	if outside and fx.view.sun != null:
+		light += fx.view.sun.light_color.srgb_to_linear() * fx.view.sun.light_energy * 0.5
+	return Color(minf(light.r, 1.0), minf(light.g, 1.0), minf(light.b, 1.0))
+
+
 # The scene's light changed. Only for low quality: else the lights do it.
 func refresh() -> void:
 	if fx == null or fx.view.env == null:
 		return
-	var light: Color = fx.view.env.ambient_light_color.srgb_to_linear()
-	if fx.view.sun != null:
-		light += fx.view.sun.light_color.srgb_to_linear() * fx.view.sun.light_energy * 0.5
-	_tint = Color(minf(light.r, 1.0), minf(light.g, 1.0), minf(light.b, 1.0)).linear_to_srgb()
+	_tint = even_light(true).linear_to_srgb()
 	_q = -1
 
 
@@ -360,16 +403,20 @@ func behind_darkness(on: bool) -> void:
 	_splash_mat.render_priority = -1 if on else 0
 
 
+static func _of(kind: String) -> Dictionary:
+	return WIND if kind == "wind" else KINDS[kind]
+
+
 func _layer(kind: String) -> Dictionary:
 	if not _layers.has(kind):
 		var n := _new_node()
 		var player: AudioStreamPlayer = null
-		if KINDS[kind]["sound"] != "" and fx.sounds != null:
+		if _of(kind)["sound"] != "" and fx.sounds != null:
 			player = AudioStreamPlayer.new()
 			player.bus = Sounds.BUS_WEATHER
 			player.volume_db = -80.0
 			add_child(player)
-			fx.sounds.fetch_loop(KINDS[kind]["sound"], func(s: AudioStream): player.stream = s)
+			fx.sounds.fetch_loop(_of(kind)["sound"], func(s: AudioStream): player.stream = s)
 		_layers[kind] = {"node": n, "mat": n.material_override, "now": 0.0 if _fade > 0.0 else _wanted(kind), "moved": Vector3.ZERO, "sound": player}
 		_q = -1
 	return _layers[kind]
@@ -381,11 +428,16 @@ func _process(delta: float) -> void:
 	var want: String = now()["k"]
 	if KINDS.has(want):
 		_layer(want)
+	if _wanted("wind") > 0.0:
+		_layer("wind")
 	var any := false
 	for k in _layers:
 		var l: Dictionary = _layers[k]
 		l["now"] = move_toward(l["now"], _wanted(k), delta * maxf(1.0, maxf(l["now"], _wanted(k))) / maxf(_fade, 0.001))
 		any = any or l["now"] > 0.0
+	_wind = _wind.lerp(_wanted_wind(), 1.0 if _fade <= 0.0 else minf(1.0, delta * 3.0 / _fade))
+	_time += delta
+	_carry(delta)
 	var above: bool = from_above.is_valid() and from_above.call()
 	var shown: bool = any and (not above or not gm_shows.is_valid() or gm_shows.call())
 	var cam := get_viewport().get_camera_3d()
@@ -398,8 +450,6 @@ func _process(delta: float) -> void:
 		if not any and not _held.is_empty():
 			forget()
 		return
-	_wind = _wind.lerp(_wanted_wind(), 1.0 if _fade <= 0.0 else minf(1.0, delta * 3.0 / _fade))
-	_time += delta
 	var q := clampi(fx.quality, 0, 2)
 	var eye := cam.global_position
 	var centre := eye + Vector3(0, 2.0, 0)
@@ -424,12 +474,12 @@ func _process(delta: float) -> void:
 		n.visible = l["now"] > 0.0
 		if not n.visible:
 			continue
-		var many: int = KINDS[k]["count"][q] * maxi(1, ceili(l["now"])) * (2 if above else 1)  # it is a bigger box
+		var many: int = _of(k)["count"][q] * maxi(1, ceili(l["now"])) * (2 if above else 1)  # it is a bigger box
 		var mesh := _quads(many)
 		if n.mesh != mesh:
 			n.mesh = mesh
 		n.custom_aabb = aabb
-		var v := Vector3(_wind.x, -float(KINDS[k]["fall"]), _wind.y)
+		var v := Vector3(_wind.x, -float(_of(k)["fall"]), _wind.y)
 		l["moved"] = (l["moved"] as Vector3) + v * delta
 		if (l["moved"] as Vector3).length() > 20000.0:
 			l["moved"] = Vector3.ZERO  # keeps the numbers exact
@@ -438,7 +488,7 @@ func _process(delta: float) -> void:
 		m.set_shader_parameter("box", box)
 		m.set_shader_parameter("moved", l["moved"])
 		m.set_shader_parameter("velocity", v)
-		m.set_shader_parameter("amount", l["now"] / maxi(1, ceili(l["now"])))
+		m.set_shader_parameter("amount", l["now"] / maxi(1, ceili(l["now"])) if k != "wind" else minf(1.0, maxf(0.0, l["now"] - 0.25)))
 		m.set_shader_parameter("time", _time)
 	var rain: float = _layers["rain"]["now"] if _layers.has("rain") else 0.0
 	_splash.visible = rain > 0.0
@@ -454,15 +504,31 @@ func _process(delta: float) -> void:
 	_hear(eye, above, delta)
 
 
+# The wind carries what burns and smokes along, unless it stands inside.
+func _carry(delta: float) -> void:
+	_t_carry -= delta
+	if _t_carry > 0.0:
+		return
+	_t_carry = 0.2
+	var list := get_tree().get_nodes_in_group(Effects.IN_WIND)
+	if list.is_empty():
+		return
+	_turn = (_turn + 1) % list.size()
+	is_open(list[_turn])  # one at a time: a big scene has many roofs
+	var push := wind_now() * 0.12
+	for p: CPUParticles3D in list:
+		p.gravity = p.get_meta("gravity") + (Vector3(push.x, 0, push.y) if p.get_meta("open", false) else Vector3.ZERO)
+
+
 func _set_quality(q: int) -> void:
 	_q = q
 	var lit := q > 0
 	for k in _layers:
 		var m: ShaderMaterial = _layers[k]["mat"]
 		m.shader = _shader(DROPS, lit)
-		m.set_shader_parameter("size", KINDS[k]["size"])
-		m.set_shader_parameter("stretch", KINDS[k]["stretch"])
-		m.set_shader_parameter("color", _shade(KINDS[k]["color"], lit))
+		m.set_shader_parameter("size", _of(k)["size"])
+		m.set_shader_parameter("stretch", _of(k)["stretch"])
+		m.set_shader_parameter("color", _shade(_of(k)["color"], lit))
 		m.set_shader_parameter("cover", _texture)
 		if k == "snow" and ResourceLoader.exists(FLAKE):
 			m.set_shader_parameter("flake", load(FLAKE))
@@ -501,13 +567,14 @@ func _hear(ear: Vector3, above: bool, delta: float) -> void:
 	var deep := 0.0 if sky >= DRY else maxf(0.0, sky - ear.y - 2.0)
 	var silent: bool = fx.hushed or Sounds.silent(Sounds.BUS_WEATHER)
 	var w := now()
+	var sounding: bool = _layers.values().any(func(l): return l["sound"] != null and l["sound"].playing)
+	if heard(w):  # what ends keeps the volume it had
+		_loud = move_toward(_loud, w["v"], delta * 5.0) if sounding else float(w["v"])
 	for k in _layers:
 		var l: Dictionary = _layers[k]
 		var p: AudioStreamPlayer = l["sound"]
 		if p == null or p.stream == null:
 			continue
-		if w["k"] == k:  # what ends keeps the volume it had
-			_loud = move_toward(_loud, w["v"], delta * 5.0) if p.playing else float(w["v"])
 		if silent:
 			p.stop()
 			continue
@@ -515,7 +582,7 @@ func _hear(ear: Vector3, above: bool, delta: float) -> void:
 			p.play(fmod(_time, p.stream.get_length()))
 		elif l["now"] <= 0.0:
 			p.stop()
-		p.volume_db = linear_to_db(maxf(sqrt(l["now"]) * _loud, 0.0001)) - (1.0 - _outside) * (10.0 + deep * 2.0)
+		p.volume_db = linear_to_db(maxf(sqrt(l["now"]) * _loud * (wind_now().length() / maxf(_wind.length(), 0.01) if k == "wind" else 1.0), 0.0001)) - (1.0 - _outside) * (10.0 + deep * 2.0)
 
 
 # ---------------- Inside or outside, for the rules ----------------
@@ -534,15 +601,32 @@ func inside(p: Vector3) -> bool:
 				return true
 	if v.WALL_HEIGHT > p.y + HEAD and v.roofs.has(v.floor_key(roundi(p.x), roundi(p.z))):
 		return true
-	if _roofy == null:
-		_roofy = RegEx.create_from_string("(?i)roof|overhang|canopy|awning|tent(?![a-z])")
-	for o in v.props.values():
-		if not is_instance_valid(o["node"]) or _roofy.search(str(o["kind"]).get_file()) == null:
+	for id in _roofs_of_objects():
+		var o = v.props.get(id)
+		if o == null or not is_instance_valid(o["node"]):
 			continue
 		var spot := _spot_of(o)
 		if spot["box"].end.y > p.y + HEAD and _top(spot, p.x, p.z) > p.y + HEAD:
 			return true
 	return false
+
+
+# The objects that are roofs; looked up anew at most once a second.
+func _roofs_of_objects() -> Array:
+	if Time.get_ticks_msec() - _t_roofy < 1000 and _roofy_gen == fx.view._load_gen:
+		return _roofy_ids
+	_t_roofy = Time.get_ticks_msec()
+	_roofy_gen = fx.view._load_gen
+	if _roofy == null:
+		_roofy = RegEx.create_from_string("(?i)roof|overhang|canopy|awning|tent(?![a-z])")
+	_roofy_ids = []
+	for id in fx.view.props:
+		var kind: String = fx.view.props[id]["kind"]
+		if not _roofy_kinds.has(kind):
+			_roofy_kinds[kind] = _roofy.search(kind.get_file()) != null
+		if _roofy_kinds[kind]:
+			_roofy_ids.append(id)
+	return _roofy_ids
 
 
 # ---------------- The cover map ----------------

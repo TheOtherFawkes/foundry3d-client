@@ -572,7 +572,7 @@ func _find_markers(screen: Vector2, from: Vector3, dir: Vector3, found: Array) -
 				continue
 			var text := ""
 			if view.fx.show_marks:  # the words scene_fx.gd writes there
-				text = "sound: " + str(e["s"]).get_file() if kind == "sound" else ("darkness" if e["neg"] else "light")
+				text = "sound: " + str(e["s"]).get_file() if kind == "sound" else ["light", "darkness", "smoke"][int(e["neg"])]
 			_label({"t": kind, "i": i}, text, 0.01, at, screen, from, found)
 	if not dm.logic_root.visible:
 		return
