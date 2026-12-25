@@ -280,7 +280,7 @@ var trigger_templates := [
 	"OPEN \"Door\"", "CLOSE \"Door\"", "TOGGLE \"Door\"", "LOCK \"Door\"", "UNLOCK \"Door\"",
 	"IF open \"Door\"", "IF locked \"Door\"",
 	"SHOW \"Sticker\"", "HIDE \"Sticker\"",
-	"WEATHER RAIN", "WEATHER SNOW STRENGTH 60 WIND 3 FADE 10", "WEATHER CLEAR FADE 10", "WEATHER SCENE",
+	"WEATHER RAIN", "WEATHER SNOW STRENGTH 60 WIND 3 FADE 10", "WEATHER CLEAR FADE 10", "WEATHER CLEAR WIND 9 FADE 10", "WEATHER SCENE",
 	"IF weather rain", "IF time 18:00 TO 6:00", "IF outside", "IF inside",
 	"SPAWN warrior COUNT 2 AT x z", "SPAWN warrior FOR player", "PLACE chest AT x z", "GIVE \"Torch\"",
 ]
@@ -1587,8 +1587,13 @@ func _inspect_light(i: int):
 	var add := func(title: String, type: int, key: String, getter: Callable, tip: String, hint := PROPERTY_HINT_NONE, hint_text := "") -> void:
 		p.add_property(title, type, func(v): _inspect_light_set(i, key, v), getter, tip, hint, hint_text)
 	add.call("Switched on", TYPE_BOOL, "off", func(): return int(l.call().get("off", 0)) == 0, "Off: it does nothing, for players and for the rules.")
-	var dark := int(l.call().get("neg", 0)) == 1
-	if dark:
+	var what := int(l.call().get("neg", 0))
+	add.call("Kind", TYPE_INT, "neg", func(): return int(l.call().get("neg", 0)), "Darkness: %s\nSmoke or fog: %s" % [DmFx.DARK_TIP, DmFx.SMOKE_TIP], PROPERTY_HINT_ENUM, ",".join(DmFx.KINDS))
+	if what == 2:
+		add.call("Radius", TYPE_FLOAT, "d", func(): return float(l.call().get("d", 0.0)), "It reaches this many squares, or up to the nearest wall.")
+		add.call("Thickness", TYPE_FLOAT, "e", func(): return float(l.call().get("e", 100.0)) / 100.0, "How thick it is. 1 = one sees about 3 m far in it, 0.2 = a haze.")
+		add.call("Colour", TYPE_COLOR, "c", func(): return Color(str(l.call().get("c", DmFx.SMOKE_COLOUR))), "The colour of the smoke or fog.", PROPERTY_HINT_COLOR_NO_ALPHA)
+	elif what == 1:
 		add.call("Radius", TYPE_FLOAT, "d", func(): return float(l.call().get("d", 0.0)), "The darkness reaches this many squares, or up to the nearest wall.")
 	else:
 		add.call("Brightness", TYPE_FLOAT, "e", func(): return float(l.call().get("e", 100.0)) / 100.0, "How strong the light is, with no upper limit. A new light has 1; 2 is twice as strong.")
@@ -1596,7 +1601,6 @@ func _inspect_light(i: int):
 		add.call("Dim radius", TYPE_FLOAT, "d", func(): return float(l.call().get("d", 0.0)), "The light fades out and is gone this many squares from it.")
 		add.call("Colour", TYPE_COLOR, "c", func(): return Color(str(l.call().get("c", "ffcc88"))), "The light's colour.", PROPERTY_HINT_COLOR_NO_ALPHA)
 		add.call("Shadows", TYPE_BOOL, "sh", func(): return int(l.call().get("sh", 1)) == 1, "Objects and characters cast shadows in this light (how many lights do so at once depends on Graphics quality). Walls always block light.")
-	add.call("Darkness", TYPE_BOOL, "neg", func(): return int(l.call().get("neg", 0)) == 1, DmFx.DARK_TIP)
 	var titles := PackedStringArray()
 	for k in names.size():
 		titles.append("%s:%d" % [str(names[k]).replace(",", " ").replace(":", " ") if k > 0 else "Nothing", k])
@@ -1618,7 +1622,7 @@ func _inspect_light_set(i: int, key: String, v) -> void:
 	if i >= view.lights.size():
 		return
 	var titles := {"off": "light on / off", "e": "light brightness", "b": "light radius", "d": "light radius", "c": "light colour",
-		"sh": "light shadows", "neg": "light darkness", "on": "light attachment", "pos": "light position"}
+		"sh": "light shadows", "neg": "kind of light", "on": "light attachment", "pos": "light position"}
 	_inspect_edit(titles[key], "light:%d:%s" % [i, key], func():
 		var l: Dictionary = view.lights[i]
 		match key:
@@ -1645,7 +1649,9 @@ func _inspect_light_set(i: int, key: String, v) -> void:
 			"c":
 				l["c"] = (v as Color).to_html(false)
 			"neg":
-				l["neg"] = 1 if v else 0
+				l["neg"] = clampi(int(v), 0, 2)
+				if l["neg"] == 2 and l["c"] == "ffcc88":
+					l["c"] = DmFx.SMOKE_COLOUR  # not the colour of a lamp
 			"on":
 				if int(v) > 0 and int(v) < inspect_follow.size():
 					l["on"] = inspect_follow[int(v)]
@@ -2356,6 +2362,8 @@ func _inspect_refresh() -> void:
 		elif selected_player != "" and others.has(selected_player):
 			var pl: Dictionary = others[selected_player]
 			info = {"name": str(pl.get("name", "?")), "type": "Player character", "pos": (pl["node"] as Node3D).global_position}
+	if info.get("type", "") in ["Creature", "Player character"]:  # what triggers, macros and rules get to know
+		info["type"] += ", outside" if view.fx.weather.is_open(enemies[one["i"]]["node"] if not one.is_empty() else others[selected_player]["node"]) else ", inside (under a roof)"
 	panels.set_heading("dm.selection", "Selection" + (": " + str(info["name"]) if info.has("name") else ""))
 	inspect_type.text = "Type: " + str(info["type"]) if info.has("type") else ""
 	inspect_type.visible = inspect_type.text != ""
@@ -2382,7 +2390,7 @@ func _inspect_info(r: Dictionary) -> Dictionary:
 			var pos := Vector3(float(e["x"]), float(e["y"]) + h, float(e["z"]))
 			if r["t"] == "sound":
 				return {"name": str(e["s"]).get_file().get_basename().capitalize(), "type": "Sound", "pos": pos}
-			var kind := "Darkness" if int(e.get("neg", 0)) == 1 else "Light"
+			var kind: String = DmFx.KINDS[int(e.get("neg", 0))]
 			if str(e.get("on", "")) != "":
 				return {"name": "%s %d" % [kind, int(r["i"]) + 1], "type": kind, "with": e["on"]}
 			return {"name": "%s %d" % [kind, int(r["i"]) + 1], "type": kind, "pos": pos}

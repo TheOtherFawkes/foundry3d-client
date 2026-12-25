@@ -53,8 +53,8 @@ Updates never touch that folder. Changes count from the next start of the bot.
       loot({ actor }) { ... },
       testPenalty({ actor, ability, place }) { ... },
       effects({ actor }) { ... },
-      turn({ actor, kind, used }) { ... },
-      cost({ actor, what, itemId, used, counts }) { ... },
+      turn({ actor, kind, used, place }) { ... },
+      cost({ actor, what, itemId, used, counts, place }) { ... },
       async rest({ actor, length, food, infected }) { ... },
       async omens({ actor }) { ... },
       async broken({ actor }) { ... },
@@ -285,6 +285,11 @@ degrees (0 = up on the map, 90 = right). `inside` = under a ceiling, a roof or a
 null = no screen could say. **testPenalty** gets `place: { weather, inside }`. For ability tests the
 Foundry system rolls itself, the same is in `light.place` of the `foundry3d.lightCheck` hook
 (kind `"abilityTest"`). Keep what a flow needs later in its `state`.
+
+The same is kept, up to a second old, on every token in a scene, for anything else that runs in Foundry
+(macros, other modules): the flag `foundry3d.place` =
+`{ inside: true | false, weather: "rain" | "snow" | "clear", strength, wind, direction }`.
+**turn** and **cost** get it as `place` (null = not known yet), so snow outside can slow walking.
 
 **hurt** is told when a player's character lost hit points in another way (a trap, the
 sheet). It returns null, `{ flow: state }` for a flow to start or `{ shows }`.

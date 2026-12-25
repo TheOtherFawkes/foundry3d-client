@@ -883,6 +883,7 @@ function newState(name) {
     ran: new Map(),         // trigger id -> { n: how often it went off, who: names (ONCE EACH) }, for the GM's list
     movedFrom: new Map(),   // creature id -> where it stood before scripts moved it { x, z, y, rot }
     musicBefore: null,      // what played before a script changed the music: promise of { list, fight } (Music "now")
+    places: new Map(),      // token id -> whether it is inside, and what its token was told (notePlaces)
     beings: new Map(),      // its creatures: where they are, what they do by themselves (behave.js)
     trip: null,             // the party on the road of a travel scene (travel.js)
     near: new Map(),        // distance triggers: trigger id -> who was within that distance at the last look (behave.js)
@@ -1208,6 +1209,47 @@ async function isInside(sc, ref, from = "") {
   const own = from || (isHere(ref.userId) ? ref.userId : "");
   const msg = await askClient(sc, { type: "place-get", userId: ref.userId || "", id: ref.userId ? "" : ref.tokenId }, 3000, own);
   return msg ? yesNo(msg.inside) : null;
+}
+
+// The same kept for whatever runs in Foundry (rules modules, macros, other modules): the flag foundry3d.place
+// of every token in a scene, { inside, weather, strength, wind, direction }. Once a second, only for who moved
+// since, or for all when the scene changed; written only where it is different.
+async function notePlaces() {
+  for (const sc of states.values()) {
+    if (!isLive(sc.name)) continue;
+    const who = [...sessions].filter(([, s]) => s.scene === sc.name && s.tokenId && !s.bodyElsewhere && (s.at || s.position))
+      .map(([key, s]) => ({ id: s.tokenId, ask: { userId: key }, at: s.at || s.position }))
+      .concat([...sc.beings.values()].filter((b) => !b.body && b.at).map((b) => ({ id: b.id, ask: { id: b.id }, at: behave.where(b) })));
+    const settled = sc.placeVersion === sc.version; // while the GM builds, not at every change
+    sc.placeVersion = sc.version;
+    const asks = [];
+    for (const w of who) {
+      const now = [w.at.x, w.at.z, w.at.y || 0].map((v) => Math.round(v * 10)).join(), p = sc.places.get(w.id) || { inside: null, told: "" };
+      sc.places.set(w.id, p);
+      // (once more after the last step: the screens show it a moment later)
+      if (p.at !== now || p.again || (settled && p.version !== sc.version)) asks.push([w, p, p.at !== now]);
+      p.at = now;
+    }
+    for (const id of sc.places.keys()) if (!who.some((w) => w.id === id)) sc.places.delete(id);
+    if (asks.length) {
+      const msg = await askClient(sc, { type: "place-get", list: asks.map(([w]) => w.ask) }, 3000);
+      asks.forEach(([, p, moved], i) => {
+        const inside = yesNo(msg?.list?.[i]);
+        p.again = moved || inside === null;
+        if (inside === null) return;
+        p.inside = inside;
+        p.version = sc.version;
+      });
+    }
+    const { kind, ...rest } = weatherInfo(sc), list = [];
+    for (const [id, p] of sc.places) {
+      const place = { inside: p.inside, weather: kind, ...rest }, text = JSON.stringify(place);
+      if (p.inside === null || p.told === text) continue;
+      p.told = text;
+      list.push({ id, place });
+    }
+    if (list.length) await foundry(F.placesSet, { sceneId: syncSceneId, list });
+  }
 }
 
 function setDoor(sc, key, open) {
@@ -1554,12 +1596,12 @@ function cleanScene(scene) {
   const lighting = { on: li.on ? 1 : 0, amb };
   const attach = (v) => (typeof v === "string" ? v.replace(/[\u0000-\u001f"]/g, "").trim() : "");
   const colour = (v) => (typeof v === "string" && /^[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : "ffcc88");
-  // Lights: bright and dim radius in squares; neg = darkness; on = an object's name (follows it).
+  // Lights: bright and dim radius in squares; neg = 1 darkness, 2 smoke; on = an object's name (follows it).
   const lights = (Array.isArray(scene.lights) ? scene.lights : [])
     .filter((l) => l && typeof l === "object" && num(l.x) && num(l.z))
     .map((l) => {
       const b = num(l.b) ? Math.max(0, r2(l.b)) : 2;
-      const out = { x: r2(l.x), z: r2(l.z), y: lvl(l.y), b, d: num(l.d) ? Math.max(b, r2(l.d)) : b * 2, c: colour(l.c), neg: l.neg ? 1 : 0 };
+      const out = { x: r2(l.x), z: r2(l.z), y: lvl(l.y), b, d: num(l.d) ? Math.max(b, r2(l.d)) : b * 2, c: colour(l.c), neg: l.neg === 2 ? 2 : l.neg ? 1 : 0 };
       if (attach(l.on)) out.on = attach(l.on);
       if (num(l.h)) out.h = r2(l.h); // own height above its level (default 1.5)
       if (num(l.e)) out.e = Math.max(0, r2(l.e)); // brightness in percent (default 100)
@@ -7768,6 +7810,13 @@ async function flushMoves() {
     }
   }
 }
+
+let noting = false;
+setInterval(() => {
+  if (noting || !page || !(sessions.size || dms.size)) return;
+  noting = true;
+  notePlaces().catch((e) => console.warn("Could not note who is inside: " + e.message)).finally(() => (noting = false));
+}, 1000);
 
 let ticking = false;
 setInterval(async () => {

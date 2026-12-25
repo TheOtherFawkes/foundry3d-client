@@ -506,8 +506,8 @@ func _show_now() -> void:
 		"Playing: " + ", ".join(on.map(func(e): return e["name"] + ("" if _why_not(e["path"]) == "" else " (can't play)") + (" (fight)" if e["c"] else "")))
 	# What sounds without a playlist: else nobody finds where a sound comes from.
 	var more := []
-	if dm.view.fx != null and dm.view.fx.weather.now()["k"] == "rain":
-		more.append("rain (its volume: World, Weather)")
+	if dm.view.fx != null and dm.view.SceneWeather.heard(dm.view.fx.weather.now()):
+		more.append("%s (its volume: World, Weather)" % ("rain" if dm.view.fx.weather.now()["k"] == "rain" else "wind"))
 	if not dm.view.sounds.is_empty():
 		more.append("%d placed sound%s (click one with Select)" % [dm.view.sounds.size(), "" if dm.view.sounds.size() == 1 else "s"])
 	if not more.is_empty() and not hushed:

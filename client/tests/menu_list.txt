@@ -320,7 +320,6 @@ Tool settings | CheckBox | Always visible | Scene, tool Pictures
 Tool settings | CheckBox | Autoroof (new rooms get a roof) | Scene, tool Room
 Tool settings | CheckBox | Blocks movement | Scene, tool Objects; Scene, tool Objects with Scatter
 Tool settings | CheckBox | Change its look after placing | Play, tool Creature
-Tool settings | CheckBox | Darkness | Scene, tool Light; Scene, tool Light with Darkness
 Tool settings | CheckBox | Its ground too | Scene, a scene added; Scene, a scene added, put down
 Tool settings | CheckBox | Keep shape | Scene, tool Stickers
 Tool settings | CheckBox | Keep walls where rooms touch | Scene, a scene added; Scene, a scene added, put down
@@ -330,7 +329,7 @@ Tool settings | CheckBox | Show roofs | Scene, tool Roof
 Tool settings | CheckBox | Snap to grid | Scene, tool Floor; Scene, tool Surfaces; Scene, tool Smooth edges; Scene, tool Smooth edges with a mask
 Tool settings | CheckBox | Soft edges | Scene, tool Room; Scene, tool Walls; Scene, tool Stairs; Scene, tool Roof; Scene, tool Floor; Scene, tool Surfaces; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
 Tool settings | CheckBox | Turns to whoever looks | Scene, tool Pictures
-Tool settings | ColorPickerButton | Colour | Scene, tool Light
+Tool settings | ColorPickerButton | Colour | Scene, tool Light; Scene, tool Light with Smoke or fog
 Tool settings | ColorPickerButton | Colours the picture. White = unchanged. | Scene, tool Stickers
 Tool settings | ColorPickerButton | Tint | Scene, tool Pictures
 Tool settings | ColorPickerButton | Tint: colours the picture. White = unchanged. | Scene, tool Surfaces
@@ -351,10 +350,10 @@ Tool settings | OptionButton | Door shape | Scene, tool Doors / Windows
 Tool settings | OptionButton | Door type | Scene, tool Doors / Windows
 Tool settings | OptionButton | Door | Scene, tool Doors / Windows
 Tool settings | OptionButton | Effect | Scene, tool Effects
-Tool settings | OptionButton | Follows | Scene, tool Light; Scene, tool Sound; Scene, tool Light with Darkness
+Tool settings | OptionButton | Follows | Scene, tool Light; Scene, tool Sound; Scene, tool Light with Darkness; Scene, tool Light with Smoke or fog
 Tool settings | OptionButton | Give to | Play, tool Item
 Tool settings | OptionButton | Ground | Scene, tool Objects with Scatter
-Tool settings | OptionButton | Kind | Scene, tool Stairs
+Tool settings | OptionButton | Kind | Scene, tool Stairs; Scene, tool Light; Scene, tool Light with Darkness; Scene, tool Light with Smoke or fog
 Tool settings | OptionButton | Looks like | Play, tool Item
 Tool settings | OptionButton | Mask | Scene, tool Floor; Scene, tool Surfaces; Scene, tool Smooth edges; Scene, tool Smooth edges with a mask
 Tool settings | OptionButton | Model | Play, tool Creature
@@ -385,7 +384,7 @@ Tool settings | SpinBox | Many | Play, tool Creature
 Tool settings | SpinBox | Middle X, Z | Scene, a scene added, put down
 Tool settings | SpinBox | Opacity | Scene, tool Stickers
 Tool settings | SpinBox | Radius (m) | Scene, tool Terrain
-Tool settings | SpinBox | Radius | Scene, tool Light with Darkness
+Tool settings | SpinBox | Radius | Scene, tool Light with Darkness; Scene, tool Light with Smoke or fog
 Tool settings | SpinBox | Repeat | Scene, tool Pictures
 Tool settings | SpinBox | Roughness | Scene, tool Walls, type 1
 Tool settings | SpinBox | Scale | Scene, tool Surfaces
@@ -393,6 +392,7 @@ Tool settings | SpinBox | Segment size | (often)
 Tool settings | SpinBox | Size | Scene, tool Objects; Scene, tool Objects with Scatter
 Tool settings | SpinBox | Stairs rise by (m) | Scene, tool Stairs
 Tool settings | SpinBox | Strength | Scene, tool Terrain
+Tool settings | SpinBox | Thickness (%) | Scene, tool Light with Smoke or fog
 Tool settings | SpinBox | Turn | Scene, tool Stickers
 Tool settings | SpinBox | Turned by (degrees) | Scene, a scene added; Scene, a scene added, put down
 Tool settings | SpinBox | Volume | Scene, tool Sound
@@ -491,5 +491,5 @@ World | SpinBox | Strength (%) | World with rain; World of a travel scene; Play,
 World | SpinBox | Their height (%) | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
 World | SpinBox | Volume (%) | World with rain; World of a travel scene
 World | SpinBox | Walking speed (m/s) | World of a travel scene
-World | SpinBox | Wind (m/s) | World with rain; World of a travel scene; Play, World with other weather; Play, World with triggers
-World | SpinBox | Wind direction (°) | World with rain; World of a travel scene; Play, World with other weather; Play, World with triggers
+World | SpinBox | Wind (m/s) | (often)
+World | SpinBox | Wind direction (°) | (often)

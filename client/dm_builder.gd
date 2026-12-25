@@ -535,28 +535,28 @@ func _on_distance() -> void:
 	dm._inspect_edit("draw distance or horizon", "world:" + changed, func(): view.set_distance(d))
 
 
-# Rain and snow (scene_weather.gd draws them). Scene mode: the scene's own, saved with
+# Rain, snow and wind (scene_weather.gd draws them). Scene mode: the scene's own, saved with
 # it. Play mode: what everybody has now, until it is changed or the scene is shown again.
 func _weather_controls(box: VBoxContainer) -> void:
 	parts["weather_line"] = HSeparator.new()
 	box.add_child(parts["weather_line"])
 	var o := _options(_row(box, "Weather"), ["Clear", "Rain", "Snow"])
-	o.tooltip_text = "Rain or snow, for everyone in this scene. It stays dry under roofs, upper floors and objects."
+	o.tooltip_text = "Rain or snow, for everyone in this scene. It stays dry under roofs, upper floors and objects, and is heard duller inside."
 	o.item_selected.connect(func(_i): _on_weather())
 	weather_ui["k"] = o
 	var more: VBoxContainer = dm._part(box)
-	parts["weather"] = more
 	for n in [["a", "Strength (%)", 10.0, "How much falls. 100 = steady, 20 = a drizzle, 200 = a downpour."],
-			["w", "Wind (m/s)", 1.0, "How far the wind blows it sideways. 0 = it falls straight down, 10 = a storm."],
+			["w", "Wind (m/s)", 1.0, "How hard it blows outside, with rain or snow or without. 10 = a storm.\nIt drives rain and snow, smoke, flames and mist along, and is heard from about 2 on."],
 			["dir", "Wind direction (°)", 15.0, "Where the wind blows to: 0 = up on the map, 90 = right, 180 = down, 270 = left."]]:
-		var s := _spin(_row(more, n[1]), 0.0, 100.0, n[2], 0.0)
+		parts["weather_" + n[0]] = _row(more, n[1])
+		var s := _spin(parts["weather_" + n[0]], 0.0, 100.0, n[2], 0.0)
 		s.tooltip_text = n[3]
 		s.allow_lesser = n[0] == "dir"
 		s.value_changed.connect(func(_v): _on_weather())
 		weather_ui[n[0]] = s
-	parts["rain_loud"] = _row(more, "Volume (%)")
-	var loud := _spin(parts["rain_loud"], 0.0, 100.0, 5.0, 100.0)
-	loud.tooltip_text = "How loud this rain is, for everyone in this scene. 0 = no sound.\nThe scene's ambience volume (Music window) counts on top."
+	parts["weather_v"] = _row(more, "Volume (%)")
+	var loud := _spin(parts["weather_v"], 0.0, 100.0, 5.0, 100.0)
+	loud.tooltip_text = "How loud the rain and the wind are, for everyone in this scene. 0 = no sound.\nThe scene's ambience volume (Music window) counts on top."
 	loud.value_changed.connect(func(_v): _on_weather())
 	weather_ui["v"] = loud
 	weather_back = dm._button(box, "Back to the scene's own", func(): _send_weather(null))
@@ -624,8 +624,14 @@ func sync_weather() -> void:
 		weather_ui[k].value = w[k]
 	weather_ui["v"].value = dm.SoundMixer.percent_of(w.get("v", 1.0))
 	_syncing = false
-	(parts["rain_loud"] as Control).visible = w["k"] == "rain"
-	(parts["weather"] as Control).visible = w["k"] != "clear"
+	_show_weather_rows(w)
+
+
+# Only the settings that do something in this weather.
+func _show_weather_rows(w: Dictionary) -> void:
+	(parts["weather_a"] as Control).visible = w["k"] != "clear"
+	(parts["weather_dir"] as Control).visible = float(w["w"]) > 0.0
+	(parts["weather_v"] as Control).visible = view.SceneWeather.heard(w)
 
 
 func _weather_shown() -> Dictionary:
@@ -637,11 +643,10 @@ func _on_weather() -> void:
 	if _syncing:
 		return
 	var w := _weather_shown()
-	(parts["weather"] as Control).visible = w["k"] != "clear"
-	(parts["rain_loud"] as Control).visible = w["k"] == "rain"
+	_show_weather_rows(w)
 	if dm.edit_mode:
 		view.set_weather(w, 1.0)
-		if w["k"] == "rain":
+		if view.SceneWeather.heard(w):
 			dm.mixer.scene_level("weather", w["v"])
 		return
 	view.set_weather_over(w, WEATHER_FADE)

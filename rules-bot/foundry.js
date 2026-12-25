@@ -1101,6 +1101,14 @@ async function behaveSet({ sceneId, list }) {
   if (updates.length) await scene.updateEmbeddedDocuments("Token", updates);
 }
 
+// Whether they are inside, and their weather, for everything that runs in Foundry (bot.js notePlaces).
+async function placesSet({ sceneId, list }) {
+  const scene = game.scenes.get(sceneId);
+  const updates = list.filter(({ id, place }) => scene.tokens.get(id) && JSON.stringify(scene.tokens.get(id).flags?.foundry3d?.place) !== JSON.stringify(place))
+    .map(({ id, place }) => ({ _id: id, "flags.foundry3d.place": place }));
+  if (updates.length) await scene.updateEmbeddedDocuments("Token", updates);
+}
+
 // Several creatures in one write. Returns the ids of those that no longer exist.
 async function enemiesMove({ sceneId, list }) {
   const scene = game.scenes.get(sceneId);
@@ -2421,6 +2429,7 @@ module.exports = {
   startNames,
   showNames,
   enemiesMove,
+  placesSet,
   possessInfo,
   enemyDelete,
   spawnedEnemies,

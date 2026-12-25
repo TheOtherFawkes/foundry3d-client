@@ -90,9 +90,11 @@ func _scene_tools() -> void:
 	await _look("Scene, tool Trigger zone, a music line")
 	dm._on_template(0)
 	dm._set_tool("light")
-	dm.fx_panel.darkness.button_pressed = true
-	await _look("Scene, tool Light with Darkness")
-	dm.fx_panel.darkness.button_pressed = false
+	for k in [1, 2, 0]:
+		dm.fx_panel.kind.select(k)
+		dm.fx_panel._pick_kind(k)
+		if k > 0:
+			await _look("Scene, tool Light with " + ["Darkness", "Smoke or fog"][k - 1])
 	dm._set_tool("objects")
 	dm.scatter_check.button_pressed = true
 	await _look("Scene, tool Objects with Scatter")

@@ -822,7 +822,7 @@ func _load_lights(data: Dictionary) -> void:
 		for l in lt_list:
 			if l is Dictionary and _is_num(l.get("x")) and _is_num(l.get("z")):
 				var light_idx := add_light(Vector3(float(l["x"]), _level(l.get("y")), float(l["z"])), float(l.get("b", 2.0)) if _is_num(l.get("b")) else 2.0,
-						float(l.get("d", 4.0)) if _is_num(l.get("d")) else 4.0, str(l.get("c", "ffcc88")), 1 if l.get("neg") else 0, str(l.get("on", "")))
+						float(l.get("d", 4.0)) if _is_num(l.get("d")) else 4.0, str(l.get("c", "ffcc88")), int(l["neg"]) if _is_num(l.get("neg")) else (1 if l.get("neg") else 0), str(l.get("on", "")))
 				if light_idx >= 0 and _is_num(l.get("h")):
 					lights[light_idx]["h"] = float(l["h"])  # its own height above its level
 				if light_idx >= 0 and _is_num(l.get("e")):
@@ -4746,7 +4746,7 @@ const SIGHT_PASS := {"wall": false, "none": true, "window": true, "glass": false
 func add_light(at: Vector3, b: float, d: float, c: String, neg: int, on := "") -> int:
 	b = maxf(b, 0.0)
 	var l := {"x": snappedf(at.x, 0.01), "z": snappedf(at.z, 0.01), "y": snappedf(at.y, 0.05), "b": snappedf(b, 0.01),
-		"d": snappedf(maxf(d, b), 0.01), "c": c.to_lower() if c.is_valid_html_color() and c.length() == 6 else "ffcc88", "neg": 1 if neg == 1 else 0}
+		"d": snappedf(maxf(d, b), 0.01), "c": c.to_lower() if c.is_valid_html_color() and c.length() == 6 else "ffcc88", "neg": clampi(neg, 0, 2)}
 	if on.strip_edges() != "":
 		l["on"] = on.strip_edges()
 	lights.append(l)
@@ -4799,11 +4799,11 @@ func _wall_passes(wp: Dictionary, pass_table: Dictionary, key: String) -> bool:
 
 
 # Every wall and shut door that stops light and stands at all heights from y0 to y1: [[a, b], ...].
-func light_walls(y0: float, y1: float) -> Array:
+func light_walls(y0: float, y1: float, smoke := false) -> Array:
 	var out: Array = []
 	for wp in wall_parts:
 		var y: float = wp["y"]
-		if y + float(wp.get("y0", 0.0)) <= y0 and y + float(wp["h"]) >= y1 and not _wall_passes(wp, LIGHT_PASS, "lb"):
+		if y + float(wp.get("y0", 0.0)) <= y0 and y + float(wp["h"]) >= y1 and not _wall_passes(wp, SOUND_PASS if smoke else LIGHT_PASS, "" if smoke else "lb"):
 			out.append([wp["a"], wp["b"]])
 	for i in segments.size():
 		if _seg_door[i] != "" and not _seg_open(i) and _seg_y[i] <= y0 and _seg_y[i] + _seg_height[i] >= y1:
