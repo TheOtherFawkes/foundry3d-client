@@ -199,9 +199,12 @@ var after_save := Callable()    # runs once that save succeeds (the prompt's Sav
 var save_prompt: ConfirmationDialog  # Save / Don't save / Cancel before changes are thrown away
 var prompt_action := Callable() # what the prompt guards (New, Open, closing the window, Leave game)
 var base_title := ""            # the window's own title, put back when the GM layer stops
-var chip_label: Label           # top bar: "Players are on: crypt" (amber when that is another scene)
+var chip_label: MenuButton      # top bar: "Players are on: crypt" (amber when that is another scene); its menu sends some of them elsewhere
 var chip_show: Button           # top bar: shows the edited scene to the players in one click
 var chip_go: Button             # top bar: opens the scene the players are on
+var where_list: Array = []      # the players' characters: {userId, name, player, scene, away, extra} (rules bot, "where")
+var chip_ticked := {}           # user ids ticked in the menu of chip_label
+var show_who: Array = []        # who "Show to players" is for (user ids, empty = everyone)
 var chip_state := ""            # what these last showed (redrawn only when it changes)
 const CHIP_AMBER := Color(1.0, 0.72, 0.2)
 var status_label: Label
@@ -700,7 +703,7 @@ func on_message(msg: Dictionary) -> void:
 					showing = true
 					show_pending = saved
 					show_wait = SHOW_WAIT
-					send.call({"type": "scene-show", "name": saved})
+					_send_show(saved)
 				if after_save.is_valid():
 					var next := after_save
 					after_save = Callable()
@@ -775,11 +778,24 @@ func on_message(msg: Dictionary) -> void:
 			if generator != null:
 				generator.refresh_textures()
 		"scene-shown":
-			shown_scene = str(msg.get("name", ""))
 			show_pending = ""
+			show_who = []
+			if not msg.get("who") is Array:
+				shown_scene = str(msg.get("name", ""))
+				_status("Players now see scene '" + str(msg.get("name", "")) + "'.")
+			else:
+				_status("%s: now in '%s'." % [", ".join(PackedStringArray(msg["who"])), str(msg.get("name", ""))])
 			_update_chip()
 			sync_loot()
-			_status("Players now see scene '" + str(msg.get("name", "")) + "'.")
+		"where":
+			shown_scene = str(msg.get("shown", ""))
+			where_list = msg["list"] if msg.get("list") is Array else []
+			_update_chip()
+			if content != null:  # items can be given to every player, whatever scene is open
+				var everyone := {}
+				for e in where_list:
+					everyone[str(e["userId"])] = {"name": str(e["name"])}
+				content.others = everyone
 		"trigger-state":
 			if str(msg.get("scene", "")) == loaded_scene:
 				trig_ran = msg["ran"] if msg.get("ran") is Dictionary else {}
@@ -2621,13 +2637,17 @@ func _build_top_bar() -> void:
 	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_label.clip_text = true
 	title_label.tooltip_text = "The scene you are editing (Untitled until it has a name). * = the last change is still being saved."
-	chip_label = _label(row, "")
-	chip_label.mouse_filter = Control.MOUSE_FILTER_STOP  # for its tooltip
-	chip_label.tooltip_text = "The scene the players see. Amber: not the one you are on. Turn-based mode runs only where the players are."
+	chip_label = MenuButton.new()
+	chip_label.flat = true
+	chip_label.focus_mode = Control.FOCUS_NONE
+	chip_label.about_to_popup.connect(_fill_groups)
+	chip_label.get_popup().hide_on_checkable_item_selection = false
+	chip_label.get_popup().id_pressed.connect(_on_groups)
+	row.add_child(chip_label)
 	chip_go = _button(row, "Go to players", _go_to_shown)
 	chip_go.tooltip_text = "Open the scene the players are on."
 	chip_show = _button(row, "Show to players", _on_show_to_players)
-	chip_show.tooltip_text = "Bring the players to the scene you are viewing (the same as File > Show to players)."
+	chip_show.tooltip_text = "Bring all players to the scene you are viewing (the same as File > Show to players). For only some of them: the list beside this button."
 	for state in ["normal", "hover", "pressed"]:
 		var sb := DmFrame.box_style(Color(0.16, 0.42, 0.75) if state != "hover" else Color(0.22, 0.5, 0.85))
 		sb.set_corner_radius_all(3)
@@ -2862,24 +2882,108 @@ func _update_title() -> void:
 func _update_chip() -> void:
 	if chip_label == null:
 		return
-	var state := "%s|%s" % [loaded_scene, shown_scene]
+	var state := "%s|%s|%s" % [loaded_scene, shown_scene, where_list]
 	if state == chip_state:
 		return
 	chip_state = state
-	var same := loaded_scene != "" and loaded_scene == shown_scene
-	chip_label.text = "Players are on: " + ("this scene" if same else (shown_scene if shown_scene != "" else "no scene yet"))
+	var groups := _groups()
+	var same := players_on(loaded_scene)
+	var called := func(n: String) -> String: return "this scene" if n == loaded_scene else n
+	if groups.size() > 1:
+		chip_label.text = "Players are on: " + ", ".join(PackedStringArray(groups.keys().map(func(n): return "%s (%d)" % [called.call(n), groups[n].size()])))
+	else:
+		chip_label.text = "Players are on: " + (called.call(shown_scene) if shown_scene != "" else "no scene yet")
+	var tip := "Who is where. Click: send some of them to the scene you are viewing; the others stay where they are."
+	for n in groups:
+		tip += "\n%s: %s" % [n, ", ".join(PackedStringArray(groups[n].map(_player_text)))]
+	chip_label.text += "  ▾"
+	chip_label.tooltip_text = tip + "\nAmber: nobody is in the scene you are viewing."
+	if chip_label.get_popup().visible:
+		_fill_groups()
 	if same:
 		chip_label.remove_theme_color_override("font_color")
 	else:
 		chip_label.add_theme_color_override("font_color", CHIP_AMBER)
-	chip_show.visible = not same
+	chip_show.visible = not same or groups.size() > 1
 	chip_show.text = "Show %s to players" % (loaded_scene if loaded_scene != "" else "this scene")
 	chip_go.visible = not same and shown_scene != ""
 
 
+# The scenes with players in them -> their entries in where_list, the scene shown to all first.
+func _groups() -> Dictionary:
+	var out := {}
+	for e in where_list:
+		if str(e["scene"]) == shown_scene and not e.get("extra", false):
+			out.get_or_add(shown_scene, []).append(e)
+	for e in where_list:
+		if str(e["scene"]) != shown_scene and not e.get("extra", false):
+			out.get_or_add(str(e["scene"]), []).append(e)
+	return out
+
+
+# Whether players are in that scene (or come there when they join).
+func players_on(n: String) -> bool:
+	return n != "" and (n == shown_scene or where_list.any(func(e): return str(e["scene"]) == n))
+
+
+# "Greta (Ann)": the character and who plays it.
+func _player_text(e: Dictionary) -> String:
+	var who := str(e.get("player", ""))
+	return str(e["name"]) + (" (%s)" % who if who != "" and who != str(e["name"]) else "") + (", disconnected" if e.get("away", false) else "")
+
+
+# The menu of "Players are on": everybody under their scene, to be ticked and sent.
+func _fill_groups() -> void:
+	var pop := chip_label.get_popup()
+	pop.clear()
+	var groups := _groups()
+	var n := 0
+	if groups.is_empty():
+		pop.add_item("No players in the game yet", 1)
+		pop.set_item_disabled(0, true)
+		return
+	for scene in groups:
+		pop.add_separator(scene + (" (this scene)" if scene == loaded_scene else ""))
+		for e in groups[scene]:
+			pop.add_check_item(_player_text(e), 1000 + where_list.find(e))
+			pop.set_item_checked(-1, chip_ticked.has(str(e["userId"])))
+			pop.set_item_tooltip(-1, "Tick whoever is to go to the scene you are viewing.")
+			n += int(chip_ticked.has(str(e["userId"])) and scene != loaded_scene)
+		if scene != loaded_scene and not (scene == shown_scene and chip_go.visible):  # (that is "Go to players")
+			pop.add_item("Open %s" % scene, 100 + groups.keys().find(scene))
+			pop.set_item_tooltip(-1, "Look at that scene yourself; nobody moves.")
+	pop.add_separator()
+	pop.add_item("Send the ticked to %s" % (loaded_scene if loaded_scene != "" else "this scene"), 2)
+	pop.set_item_disabled(-1, n == 0)
+	pop.set_item_tooltip(-1, "They go to the scene you are viewing, with their creatures and further characters. Everybody else stays, and sees and hears nothing of it.")
+
+
+func _on_groups(id: int) -> void:
+	if id >= 1000 and id - 1000 < where_list.size():
+		var user := str(where_list[id - 1000]["userId"])
+		if not chip_ticked.erase(user):
+			chip_ticked[user] = true
+		_fill_groups()
+	elif id == 2:
+		var who := chip_ticked.keys()
+		chip_ticked = {}
+		var all := where_list.filter(func(e): return not e.get("extra", false)).all(func(e): return str(e["userId"]) in who or str(e["scene"]) == loaded_scene)
+		_on_show_to_players([] if all else who)
+	elif id >= 100:
+		_open_scene_of(str(_groups().keys()[id - 100]))
+
+
+# The rules bot is to bring the players in show_who (none = all) to scene n.
+func _send_show(n: String) -> void:
+	send.call({"type": "scene-show", "name": n}.merged({} if show_who.is_empty() else {"who": show_who}))
+
+
 # Opens the scene the players are on (Save / Don't save / Cancel first).
 func _go_to_shown() -> void:
-	var n := shown_scene
+	_open_scene_of(shown_scene)
+
+
+func _open_scene_of(n: String) -> void:
 	if n == "":
 		return
 	ask_save(func():
@@ -3051,7 +3155,7 @@ func reconnected() -> void:
 	live_after = 0
 	if show_pending != "":
 		show_wait = SHOW_WAIT
-		send.call({"type": "scene-show", "name": show_pending})
+		_send_show(show_pending)
 	for what in ["scene-list", "enemy-types", "texture-list", "music-list"]:
 		send.call({"type": what})
 
@@ -3142,7 +3246,7 @@ func _fill_open_list() -> void:
 	for n in scene_names:
 		if f != "" and not str(n).to_lower().contains(f):
 			continue
-		var i := open_list.add_item(str(n) + ("   (shown to players)" if n == shown_scene else ""))
+		var i := open_list.add_item(str(n) + ("   (players are here)" if players_on(str(n)) else ""))
 		open_list.set_item_metadata(i, n)
 	if scene_names.is_empty():
 		open_note.text = "No saved scenes yet."
@@ -3173,8 +3277,8 @@ func _on_open_delete() -> void:
 	if n == "":
 		open_note.text = "Pick the scene to delete first."
 		return
-	if n == shown_scene:
-		open_note.text = "That scene is shown to the players. Show another scene before deleting it."
+	if players_on(n):
+		open_note.text = "Players are in that scene. Show them another scene before deleting it."
 		return
 	if delete_dialog == null:
 		delete_dialog = ConfirmationDialog.new()
@@ -3381,7 +3485,7 @@ func _on_save() -> void:
 	if loaded_scene == "":
 		_on_save_as()
 		return
-	ask_save(func(): _status("Everything is saved%s (changes save by themselves)." % (", and the players here have it" if loaded_scene == shown_scene else "")))
+	ask_save(func(): _status("Everything is saved%s (changes save by themselves)." % (", and the players here have it" if players_on(loaded_scene) else "")))
 
 
 # Sends the scene to the rules bot under name n, in pieces (scene_upload.gd): one
@@ -3450,7 +3554,8 @@ func _fail_dialog(title: String, text: String) -> void:
 
 # File > Show to players: save the scene being edited, then show it (a scene
 # that was never saved asks for its name first).
-func _on_show_to_players() -> void:
+func _on_show_to_players(who: Array = []) -> void:
+	show_who = who
 	if loaded_scene == "":
 		_on_save_as(true)
 		return
@@ -3459,8 +3564,8 @@ func _on_show_to_players() -> void:
 	ask_save(func():
 		show_pending = n
 		show_wait = SHOW_WAIT
-		_status("Showing '%s' to the players ..." % n)
-		send.call({"type": "scene-show", "name": n}))
+		_status(("Showing '%s' to the players ..." if show_who.is_empty() else "Sending them to '%s' ...") % n)
+		_send_show(n))
 
 
 # File > New: asks Save / Don't save / Cancel first when there are unsaved changes.
@@ -4368,7 +4473,7 @@ func _build_play_ui() -> void:
 	npc_dialog.send = send
 	npc_dialog.scene_state = func() -> Dictionary:
 		var n := loaded_scene
-		return {"name": n, "shown": n != "" and shown_scene == n}
+		return {"name": n, "shown": players_on(n)}
 	npc_dialog.show_scene = _on_show_to_players
 	npc_dialog.build(ui)
 

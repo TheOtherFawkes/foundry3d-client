@@ -427,6 +427,7 @@ Top bar | Button | Scene | (often)
 Top bar | MenuButton | Edit | (often)
 Top bar | MenuButton | File | (often)
 Top bar | MenuButton | Help | (often)
+Top bar | MenuButton | Players are on: this scene  ▾ | (often)
 Top bar | MenuButton | View | (often)
 Turn rules | LineEdit | Actions | Play, Turn rules...
 Turn rules | LineEdit | Attacks | Play, Turn rules...

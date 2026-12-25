@@ -527,10 +527,13 @@ module.exports = (on) => {
     if (!off.length) return;
     let gone = [];
     try {
-      gone = await on.write(off.map(({ b, path, from }) => {
+      const ends = (list) => list.map(({ b, path, from }) => {
         const [x, z, y] = path.at(-1), [px, pz] = path.at(-2) || from;
         return { id: b.id, x, z, y, rot: facing(x - px, z - pz) };
-      }));
+      });
+      on.writeSoon(ends(off.filter((o) => o.a.follow))); // (theirs changes twice a second)
+      const rest = ends(off.filter((o) => !o.a.follow));
+      if (rest.length) gone = await on.write(rest);
     } catch (e) {
       for (const { b, job } of off) if (b.job === job) { b.job = null; b.next = Date.now() + 1000; }
       throw e;
