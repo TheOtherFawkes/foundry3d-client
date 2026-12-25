@@ -357,7 +357,10 @@ static func build(look: Dictionary) -> Node3D:
 			if not need.is_empty():
 				ac.want_look(need)
 				return Node3D.new()
-		return ObjectFigure.build(kind)
+		var figure := ObjectFigure.build(kind)
+		if look.get("tint", {}).has("body"):
+			_tint_object(figure, Color.from_string(str(look["tint"]["body"]), Color.WHITE))
+		return figure
 	var p: Dictionary = look.get("parts", {})
 	var custom_id := str(look.get("model", ""))
 	if look.has("base") and (custom_id == "" or CustomModels.get_rigged(custom_id).is_empty()):
@@ -513,6 +516,17 @@ static func _tinted_surface(mesh: Mesh, surface: int, tint: Color) -> Material:
 	m.albedo_color = m.albedo_color * tint
 	m.set_meta("tint", tint)  # (head_shape.gd)
 	return m
+
+
+# An object as a body: "tint": {"body": "rrggbb"} colours all of it.
+static func _tint_object(figure: Node, tint: Color) -> void:
+	for n: MeshInstance3D in figure.find_children("*", "MeshInstance3D", true, false):
+		for i in n.mesh.get_surface_count() if n.mesh != null else 0:
+			var base := n.get_active_material(i)
+			if base is StandardMaterial3D:
+				var m: StandardMaterial3D = base.duplicate()
+				m.albedo_color = m.albedo_color * tint
+				n.set_surface_override_material(i, m)
 
 
 static func _tinted_material(mesh: Mesh, tint: Color) -> Material:
