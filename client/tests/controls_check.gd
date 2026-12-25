@@ -13,7 +13,7 @@ class Link extends "res://foundry_link.gd":
 		sent.append(data)
 
 const InputActions := preload("res://input_actions.gd")
-const SKIP := ["Quit", "Quit game"]
+const SKIP := ["Quit", "Quit game", "Leave game...", "Reload scene"]  # (the last one waits for the rules bot: tools/check_reload.js)
 # Values that change by themselves or say nothing.
 const NOISE := ["quiet", "status_time", "undo_last", "undo_check", "frame_took", "now_state", "undo_pending_label", "undo_floors", "undo_grounds", "changed_controls", "_t_dark"]
 const NOISY := ["marker", "picker", "assets", "link", "gizmo", "splash"]  # scripts

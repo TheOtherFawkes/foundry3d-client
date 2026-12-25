@@ -140,7 +140,7 @@ func paint(c: Vector2i, add: bool, high = true) -> bool:
 		if not add:
 			return false
 		make()
-	if not high is float and absf(float(dm.triggers[index]["y"]) - dm.view.edit_level) > 0.01:
+	if not high is float and (not has() or absf(float(dm.triggers[index]["y"]) - dm.view.edit_level) > 0.01):
 		if not add:
 			return false
 		var same: Array = range(dm.trig_count(), dm.triggers.size()).filter(func(i): return absf(float(dm.triggers[i]["y"]) - dm.view.edit_level) < 0.01 and float(dm.triggers[i]["f"]) == factor.value)
