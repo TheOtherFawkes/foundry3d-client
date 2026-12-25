@@ -61,7 +61,7 @@ void fragment() {
 """
 
 var main
-var now := {}            # what is aimed: {area, range, name, me (key), from (-> its place), use (area, keys), ok (-> still allowed)}
+var now := {}            # what is aimed: {area, range, name, me (key), from (-> its place), use (area, keys), ok (-> still allowed), off (called if it is put nowhere)}
 var hit: Array = []      # who is in it: "p:<user id>" or "e:<enemy id>"
 var text := ""           # what one reads about it
 var good := false        # it can be used there
@@ -87,6 +87,7 @@ func start(what: Dictionary) -> void:
 
 
 func stop() -> void:
+	var off = now.get("off")
 	now = {}
 	hit = []
 	text = ""
@@ -96,6 +97,8 @@ func stop() -> void:
 	if _shape != null:
 		_shape.visible = false
 	_mark([])
+	if off is Callable:
+		off.call()
 
 
 # Another shape for what is being aimed.
@@ -142,6 +145,7 @@ func click(spare: bool) -> String:
 	var area: Dictionary = (now["area"] as Dictionary).merged({"at": [snappedf(_at.x, 0.01), snappedf(_at.y, 0.01), snappedf(_at.z, 0.01)], "way": snappedf(_way, 0.001)}).merged(_reach)
 	var use: Callable = now["use"]
 	var who := hit
+	now.erase("off")
 	stop()
 	use.call(area, who)
 	return ""

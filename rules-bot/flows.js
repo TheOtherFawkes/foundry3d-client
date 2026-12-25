@@ -150,6 +150,7 @@ module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onE
       r.next = (flow.later || []).concat(r.next || []);
       flows.delete(flow.id);
       onEnd(flow, r);
+      flow.finish(true);
       follow(flow, r.next);
       return;
     }
@@ -181,6 +182,7 @@ module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onE
     const id = nextId++;
     const flow = { id, kind, args, state, refs, scene, by, light, face, order: order || id, after, extra, push, own, keep, hidden, areaLights, begun,
       step: 1, prompt: null, sentTo: new Set(), busy: false, rolled: false };
+    flow.done = new Promise((r) => { flow.finish = r; }); // true once it is over, false when it was called off
     flows.set(id, flow);
     return run(flow, null).then(() => flow);
   }
@@ -214,6 +216,7 @@ module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onE
     flow.prompt = null;
     for (const u of [...flow.sentTo]) unsend(flow, u);
     onEnd(flow, null);
+    flow.finish(false);
     follow(flow, flow.later);
     return flow;
   }

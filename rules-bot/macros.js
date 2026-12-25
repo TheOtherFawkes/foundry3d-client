@@ -18,12 +18,21 @@
 //   END
 //   ACT talk FOR 5               your character does it, for everyone to see (triggers.js ACTS), or ACT STOP
 //   SAY "You read the foul psychopomp and summon ({count}) ({who}). ({ctl})"
+//   PRESS "Sword"                    a button of the character's sheet (or an ability of a creature), by its name on
+//                                    the hotkeys: Sword, HP -1, Equip Sword, Use Rope, Test STR, Rest ... Targets and
+//                                    areas as always. The script waits until its rolls are over.
+//   PRESS "Rest" WITH "Long rest" "Infected"   what is picked beside the button
+//   PRESS blow "Sword"               also: IF blow passed (it hit, it worked), {blow_damage} = hit points it changed
+//   DAMAGE 2d6    HEAL d4 ME         hit points of the picked targets (heal with no target: your own), ME = your own;
+//                                    nobody defends: PRESS an attack for that
+//   GET coins "Silver"               what the sheet's Edit... window shows, by its name there; GET n "Quantity" OF "Rope"
+//   CHANGE "Silver" BY -5            and changes it: BY a number, or TO a value; also OF "Rope". {names} work.
 //   MUSIC "Battle" FADE 5            music and ambience for everyone, the same lines as in
 //   AMBIENCE STOP "Rain"             trigger scripts (music.js parseMusic); {names} work in the name
 //   MIX SCENE
 //
 // Where the character is, to read only: IF outside, IF inside, IF weather rain (snow, clear);
-// {place} and {weather} give the same words in texts.
+// {place} and {weather} give the same words in texts. {target} = who is picked (the first), {targets} = how many are.
 //
 // Abilities: the game system's, such as strength or presence (the character's scores).
 
@@ -108,8 +117,9 @@ function parseMacro(script) {
   if (lines.length > MAX_LINES) return { ok: false, errors: [`A macro can be at most ${MAX_LINES} lines.`], prog: [] };
   const root = [];
   const stack = [{ list: root }];
-  const assigned = new Set(["weather", "place"]); // runMacro fills these in
+  const assigned = new Set(["weather", "place", "target", "targets"]); // runMacro fills these in
   const used = [];
+  const uses = (t, i) => { for (const m of String(t ?? "").matchAll(/\{([a-z0-9_]+)\}/gi)) used.push([m[1].toLowerCase(), i]); };
   lines.forEach((raw, i) => {
     // A # starts a note, except inside quotes.
     const line = raw.replace(/^((?:[^"#]|"[^"]*")*)#.*$/, "$1").trim();
@@ -185,6 +195,47 @@ function parseMacro(script) {
           top.list.push({ ...act, line: i + 1 });
           break;
         }
+        case "PRESS": {
+          const name = ws[1] && !ws[1].quoted ? varName(ws[1], "PRESS") : "";
+          const at = name ? 2 : 1;
+          const more = ws.slice(at + 1);
+          if (!ws[at]?.quoted || (more.length && (more[0].quoted || more[0].text.toUpperCase() !== "WITH" || more.length < 2 || !more.slice(1).every((w) => w.quoted)))) {
+            throw new Error('PRESS needs a button of the sheet in quotes: PRESS "Sword", or PRESS "Rest" WITH "Long rest".');
+          }
+          uses(ws[at].text, i);
+          if (name) { assigned.add(name); assigned.add(name + "_damage"); }
+          top.list.push({ op: "press", name, button: ws[at].text, withs: more.slice(1).map((w) => w.text), line: i + 1 });
+          break;
+        }
+        case "DAMAGE":
+        case "HEAL": {
+          const last = ws[ws.length - 1].text.toUpperCase();
+          const me = last === "ME";
+          const f = formula(ws.slice(1, me || /^TARGETS?$/.test(last) ? -1 : undefined));
+          uses(f, i);
+          top.list.push({ op: "hp", sign: kw === "HEAL" ? 1 : -1, me, formula: f, line: i + 1 });
+          break;
+        }
+        case "GET":
+        case "CHANGE": {
+          const get = kw === "GET";
+          const name = get ? varName(ws[1], "GET") : "";
+          const rest = ws.slice(get ? 2 : 1);
+          const is = (w, t) => w && !w.quoted && w.text.toUpperCase() === t;
+          const field = rest.shift();
+          let of = "", how = "", value = "", ok = !!field?.quoted;
+          while (rest.length && ok) {
+            const w = rest.shift(), v = rest.shift();
+            if (is(w, "OF") && v?.quoted && !of) of = v.text;
+            else if (!get && (is(w, "BY") || is(w, "TO")) && v && !how) { how = w.text.toLowerCase(); value = v.text; } else ok = false;
+          }
+          if (!ok || (!get && !how)) throw new Error(get ? 'GET looks like: GET coins "Silver", or GET n "Quantity" OF "Rope".' : 'CHANGE looks like: CHANGE "Silver" BY -5, CHANGE "Quantity" OF "Rope" TO 2.');
+          if (how === "by" && !/^([+-]?\d+(\.\d+)?|[+-]?\{\w+\})$/.test(value)) throw new Error("BY needs a number, such as BY -5 or BY {n}.");
+          for (const t of [field.text, of, value]) uses(t, i);
+          if (get) assigned.add(name);
+          top.list.push({ op: get ? "get" : "change", name, field: field.text, of, how, value, line: i + 1 });
+          break;
+        }
         case "IF": {
           const cond = parseCond(ws.slice(1));
           for (const c of cond) if (typeof c !== "string") used.push([c.name, i]);
@@ -205,7 +256,7 @@ function parseMacro(script) {
           break;
         }
         default:
-          throw new Error(`Unknown word "${ws[0].text}" (use ROLL, TEST, PICK, SET, IF, ELSE, END, SAY, ACT, MUSIC, AMBIENCE, MIX).`);
+          throw new Error(`Unknown word "${ws[0].text}" (use ROLL, TEST, PICK, SET, IF, ELSE, END, SAY, ACT, PRESS, DAMAGE, HEAL, GET, CHANGE, MUSIC, AMBIENCE, MIX).`);
       }
     } catch (e) {
       errors.push(`Line ${i + 1}: ${e.message}`);
@@ -213,10 +264,10 @@ function parseMacro(script) {
   });
   if (stack.length > 1) errors.push("An IF is missing its END.");
   for (const [name, i] of used) {
-    if (!assigned.has(name)) errors.push(`Line ${i + 1}: "${name}" is never set (ROLL, TEST, PICK or SET it first).`);
+    if (!assigned.has(name)) errors.push(`Line ${i + 1}: "${name}" is never set (ROLL, TEST, PICK, GET or SET it first).`);
   }
-  if (!errors.length && !root.some(function hasSay(s) { return s.op === "say" || s.op === "act" || s.op === "music" || (s.op === "if" && (s.then.some(hasSay) || s.else.some(hasSay))); })) {
-    errors.push("The macro never SAYs, does (ACT) or plays anything.");
+  if (!errors.length && !root.some(function hasSay(s) { return ["say", "act", "music", "press", "hp", "change"].includes(s.op) || (s.op === "if" && (s.then.some(hasSay) || s.else.some(hasSay))); })) {
+    errors.push("It never SAYs, does or plays anything.");
   }
   return { ok: errors.length === 0, errors, prog: root };
 }
@@ -287,11 +338,15 @@ function check(cond, vars) {
 
 // Runs a parsed macro. abilities = {strength: n, ..., penalty: {strength: n, ...}},
 // dice as in rollFormula, music(step) does a MUSIC, AMBIENCE or MIX line, place = {weather: {kind}, inside}.
-// Returns { lines, details }.
-async function runMacro(prog, abilities, dice, music, place) {
+// can = what the character does: { targets: [names], press(button, withs) -> {ok, damage}, hp(amount, me),
+// get(field, of), change(field, of, how, value), post(lines, details) }.
+// Returns { lines, details } that weren't posted yet.
+async function runMacro(prog, abilities, dice, music, place, can = {}) {
   const vars = Object.create(null);
   vars.weather = place?.weather?.kind || "clear";
   vars.place = place?.inside === true ? "inside" : place?.inside === false ? "outside" : "unknown";
+  vars.targets = can.targets?.length || 0;
+  vars.target = can.targets?.[0] || "nobody";
   const lines = [];
   const details = [];
   let rolls = 0;
@@ -342,6 +397,30 @@ async function runMacro(prog, abilities, dice, music, place) {
           lines.push(t);
           break;
         }
+        case "press": {
+          if (++rolls > MAX_ROLLS) throw new Error("Too many rolls in one macro.");
+          if (lines.length || details.length) await can.post(lines.splice(0), details.splice(0)); // (what was said comes before it)
+          detailSize = 0;
+          const r = await can.press(fill(s.button, vars), s.withs);
+          if (s.name) {
+            vars[s.name] = r.ok ? "passed" : "failed";
+            vars[s.name + "_damage"] = r.damage || 0;
+          }
+          break;
+        }
+        case "hp": {
+          if (++rolls > MAX_ROLLS) throw new Error("Too many rolls in one macro.");
+          const r = await rollFormula(s.formula, vars, abilities, dice);
+          detail(`${s.sign > 0 ? "heal" : "damage"}: ${s.formula} = ${r.shown} → ${r.total}`);
+          await can.hp(s.sign * Math.max(0, Math.round(r.total)), s.me);
+          break;
+        }
+        case "get":
+          vars[s.name] = String(await can.get(fill(s.field, vars), fill(s.of, vars))).slice(0, MAX_VALUE);
+          break;
+        case "change":
+          await can.change(fill(s.field, vars), fill(s.of, vars), s.how, fill(s.value, vars).replace(/^--/, "").replace(/^-\+/, "-").replace(/^\+/, ""));
+          break;
         case "act":
           await music(s); // (the bot does both)
           break;
@@ -357,6 +436,9 @@ async function runMacro(prog, abilities, dice, music, place) {
   await run(prog);
   return { lines, details };
 }
+
+// The buttons a script presses by a fixed name.
+const pressed = (prog) => prog.flatMap((s) => (s.op === "if" ? [...pressed(s.then), ...pressed(s.else)] : s.op === "press" && !s.button.includes("{") ? [s.button] : []));
 
 // A player's saved macros: [{id, name, script}], checked when saved.
 function cleanMacros(list) {
@@ -390,4 +472,4 @@ ELSE
 END
 SAY "You open the door: {count} {who}. {mood}"`;
 
-module.exports = { parseMacro, runMacro, cleanMacros, EXAMPLE, setRules, MAX_MACROS, MAX_TOTAL };
+module.exports = { MAX_SCRIPT, pressed, parseMacro, runMacro, cleanMacros, EXAMPLE, setRules, MAX_MACROS, MAX_TOTAL };
