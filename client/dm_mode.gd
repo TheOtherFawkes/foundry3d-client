@@ -3809,7 +3809,7 @@ func _surface_point(screen: Vector2):
 		low = minf(low, sh["y"])
 		high = maxf(high, sh["y"])
 	if not view.rock.is_empty():
-		high = maxf(high, 2.5)  # (rock.low: the cave floors of the ground storey)
+		high += SceneView.Carved.LOW  # (rock.low: the cave floors of the ground storey)
 	return _ray_down(screen, func(x: float, z: float) -> float: return view.terrain_y(Vector2(x, z)), low, high)
 
 
@@ -4872,13 +4872,21 @@ func _picked_look() -> Dictionary:
 func free_spot() -> Vector3:
 	var c := Vector2i(roundi(focus.x), roundi(focus.z))
 	var taken := _taken_cells()
+	# (in a cave rather than beside it)
+	var cave := {}
+	for q in view.rock.cells(view.edit_level) if not view.rock.is_empty() else []:
+		cave[q] = true
 	for r in range(0, 6):
 		for dz in range(-r, r + 1):
 			for dx in range(-r, r + 1):
 				var n := c + Vector2i(dx, dz)
-				if not taken.has(n) and view.has_floor(Vector2(n), view.edit_level) and view.wall_clearance(Vector2(n), view.edit_level) > 0.4:
+				if not taken.has(n) and view.is_free(Vector2(n), view.edit_level) and (cave.is_empty() or cave.has(n) or _in_room(Vector2(n))):
 					return Vector3(n.x, view.ground_at(Vector2(n), view.edit_level), n.y)
 	return Vector3(focus.x, view.ground_at(Vector2(focus.x, focus.z), view.edit_level), focus.z)
+
+
+func _in_room(p: Vector2) -> bool:
+	return SceneView.Rooms.inside(view.shapes_at(view.edit_level), p)
 
 
 # Animate: the picked ones do that move.
@@ -5681,7 +5689,15 @@ func _floor_point(screen: Vector2):
 		if y > from.y or (ground != null and q.y < ground.y - 0.01):
 			continue
 		if SceneView.Rooms.inside(view.shapes_at(y), at) or view.ground_index_at(at, y) >= 0:
-			return q
+			ground = q
+			break
+	# A carved cave's floor, if nothing lies over it: right there, or at the foot of the wall one points at.
+	var hit := view.rock.ray(from, dir, 4000.0, true)
+	if not hit.is_empty() and view._shown(hit["position"].y - 1.5):
+		var q: Vector3 = hit["position"] + hit["normal"] * (0.0 if hit["normal"].y > 0.6 else 0.35)
+		var y := view.rock.floor_at(Vector2(q.x, q.z), q.y)
+		if y > -INF and (ground == null or y > ground.y - 0.01):
+			return Vector3(q.x, y, q.z)
 	return ground
 
 
@@ -6101,7 +6117,7 @@ func _on_duplicate() -> void:
 			for dx in range(-r, r + 1):
 				var n := c + Vector2i(dx, dz)
 				var ey: float = snappedf((en["node"] as Node3D).position.y, 0.05)
-				if taken.has(n) or not view.has_floor(Vector2(n.x, n.y), ey):
+				if taken.has(n) or not (view.has_floor(Vector2(n), ey) if view.rock.is_empty() else view.is_free(Vector2(n), ey, (en["node"] as Node3D).position)):
 					continue
 				var copy := {"draw": en.get("drawn", false), "type": en["kind"], "model": en.get("model", ""), "x": n.x, "z": n.y, "rot": en["rot"], "y": ey,
 					"attitude": ["enemy", "neutral", "friendly"][clampi(int(en.get("attitude", -1)), -1, 1) + 1]}
@@ -6180,13 +6196,15 @@ func _on_set_height() -> void:
 		send.call({"type": "enemy-height", "id": id, "h": int(height_spin.value)})
 
 
-# The free squares of the level in shuffled order: inside its rooms, or around the view centre where there are none
+# The free squares of the level in shuffled order: inside its rooms and carved caves, or around the view centre where there are none
 # (in_view: always near the view centre).
 func free_cells(in_view := false) -> Array:
 	var taken := _taken_cells()
 	var free: Array = []
 	var lv := view.edit_level
-	if view.shapes_at(lv).is_empty() and lv < 0.01:
+	if not view.rock.is_empty():
+		free = view.rock.cells(lv)
+	if free.is_empty() and view.shapes_at(lv).is_empty() and lv < 0.01:
 		var c := _cell_of(focus)
 		for dz in range(-6, 7):
 			for dx in range(-6, 7):
@@ -6199,7 +6217,7 @@ func free_cells(in_view := false) -> Array:
 				r = r.expand(q)
 			for z in range(ceili(r.position.y), floori(r.end.y) + 1):
 				for x in range(ceili(r.position.x), floori(r.end.x) + 1):
-					if view.has_floor(Vector2(x, z), lv) and view.wall_clearance(Vector2(x, z), lv) > 0.3:
+					if view.is_free(Vector2(x, z), lv) and not free.has(Vector2i(x, z)):
 						free.append(Vector2i(x, z))
 	free = free.filter(func(c): return not taken.has(c))
 	if in_view:
@@ -7595,6 +7613,7 @@ func _placement(screen: Vector2) -> Dictionary:
 	var dir := camera.project_ray_normal(screen)
 	var hit := view.surface_hit(from, dir)
 	var ceil = null  # the room whose hidden ceiling the object goes on
+	var cave := view.rock.ceiling(Vector2(sp.x, sp.z), sp.y) if view.rock._through and _mount() == "top" and not pic else -INF
 	if view.levels_shown < INF:  # Hide above: the build level's own ceilings still take objects
 		if dir.y > 0.0:
 			# Seen from below (the camera inside the room): its ceiling, if nearer.
@@ -7610,10 +7629,12 @@ func _placement(screen: Vector2) -> Dictionary:
 			ceil = _ceiling_shape(Vector2(sp.x, sp.z))
 			if ceil != null:
 				hit = {"position": Vector3(sp.x, _ceiling_y(ceil) - _bumps_down(Vector2(sp.x, sp.z)), sp.z), "normal": Vector3.DOWN}
+	if ceil == null and cave > -INF:  # (one looks into carved caves from above)
+		hit = {"position": Vector3(sp.x, cave, sp.z), "normal": Vector3.DOWN}
 	if hit.is_empty():
 		return flat
 	var n: Vector3 = hit["normal"]
-	if ceil == null and n.dot(dir) > 0.0:
+	if ceil == null and cave == -INF and n.dot(dir) > 0.0:
 		n = -n  # the side facing the camera
 	var p: Vector3 = hit["position"]
 	var ground := view.footing.is_ground(hit, view.edit_level)  # (not some thing on it)
@@ -7624,10 +7645,10 @@ func _placement(screen: Vector2) -> Dictionary:
 	var turn: float = pictures_ui.facing() if pic and absf(n.y) > 0.5 else 0.0
 	if _prop_kind() == "column_gen" and n.y > 0.5:
 		# A cave column reaches the ceiling above it, where there is one.
-		var over = _ceiling_shape(Vector2(p.x, p.z))
-		if over != null and _ceiling_y(over) > p.y + 0.1:
+		var top := _ceiling_at(Vector2(p.x, p.z), p.y)
+		if top > p.y + 0.1:
 			return {"x": p.x, "z": p.z, "y": view.edit_level, "h": p.y - view.edit_level, "rot": prop_rot, "rx": 0.0, "rz": 0.0,
-					"v": (_ceiling_y(over) - p.y) / (_own_height("column_gen") * _prop_size())}
+					"v": (top - p.y) / (_own_height("column_gen") * _prop_size())}
 	if mount == "base" and n.y > 0.5 and ground:
 		return _seated({"x": p.x, "z": p.z, "y": -1.0, "h": 0.0, "rot": wrapf(prop_rot + turn, -PI, PI), "rx": 0.0, "rz": 0.0}, _prop_kind(), _prop_size())
 	var off := mount_offset(_prop_kind(), mount, _prop_size(), 1.0, p)
@@ -7670,6 +7691,15 @@ func _ceiling_shape(p: Vector2):
 		if SceneView.Rooms.inside([sh], p):
 			return sh
 	return null
+
+
+# The ceiling over a spot on the build level whose floor is at y, a room's or a carved cave's, or -INF.
+func _ceiling_at(p: Vector2, y: float) -> float:
+	var cave := view.rock.ceiling(p, y)
+	if cave > -INF:
+		return cave
+	var sh = _ceiling_shape(p)
+	return _ceiling_y(sh) if sh != null else -INF
 
 
 # A room shape's own ceiling: its level plus its room's wall height.
@@ -7818,24 +7848,24 @@ func _name_prop(id: int) -> void:
 # _placement(), {} = it hangs and there is no ceiling.
 func _scatter_spot(kind: String, q: Vector2, size: float, rot: float) -> Dictionary:
 	var mount := _mount(kind)
-	var over = _ceiling_shape(q) if mount == "top" or kind == "column_gen" else null
+	var ground := view.terrain_y(q) if view.edit_level < 0.01 else view.edit_level
+	var top := _ceiling_at(q, ground) if mount == "top" or kind == "column_gen" else -INF
 	var up := Vector3(snappedf(q.x, 0.05), 0.0, snappedf(q.y, 0.05))
 	var out := {"x": up.x, "z": up.z, "y": -1.0, "h": free_h if free_place else 0.0, "rot": rot, "rx": 0.0, "rz": 0.0}
 	if free_place:
 		return out
 	if mount == "top":
-		if over == null:
+		if top == -INF:
 			return {}
 		out["y"] = view.edit_level
-		out["h"] = _ceiling_y(over) - _bumps_down(q) - mount_offset(kind, mount, size, 1.0, up) - view.edit_level
+		out["h"] = top - _bumps_down(q) - mount_offset(kind, mount, size, 1.0, up) - view.edit_level
 	elif mount == "back":
 		out["h"] = mount_offset(kind, mount, size, 1.0, up)
 		var e := (_arc(Vector3.FORWARD, Vector3.UP) * Basis(Vector3.BACK, rot)).get_euler()
 		out.merge({"rot": e.y, "rx": e.x, "rz": e.z}, true)
 	else:
-		var y := view.terrain_y(q) if view.edit_level < 0.01 else view.edit_level
-		if kind == "column_gen" and over != null and _ceiling_y(over) > y + 0.1:
-			out["v"] = (_ceiling_y(over) - y) / (_own_height(kind) * size)
+		if kind == "column_gen" and top > ground + 0.1:
+			out["v"] = (top - ground) / (_own_height(kind) * size)
 		return _seated(out, kind, size)
 	return out
 

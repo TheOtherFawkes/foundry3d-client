@@ -794,6 +794,23 @@ func step_level(dir: int) -> void:
 
 
 func _next_level(now: float, dir: int) -> float:
+	# From one storey of a carved cave to the next, unless something else is built in between.
+	var cave := INF
+	if not view.rock.is_empty():
+		var here := false
+		for y: float in view.rock.levels():
+			here = here or absf(y - now) < 0.551
+			if (y - now) * dir > 0.551:
+				cave = minf(cave, (y - now) * dir)
+		if not here:
+			cave = INF if cave > _storey(now, dir) + 0.551 else cave
+	var to := _next_built(now, dir)
+	if cave < INF and not [view.rooms, view.lines, view.grounds].any(func(l): return l.any(func(it): return is_equal_approx(float(it["y"]), to) and not is_equal_approx(to, now))):
+		return now + dir * cave
+	return to
+
+
+func _next_built(now: float, dir: int) -> float:
 	var to := clampf(now + dir * _storey(now, dir), 0.0, SceneView.MAX_LEVEL)
 	var near := 0.551
 	var aim := to

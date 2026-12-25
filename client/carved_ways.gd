@@ -94,7 +94,6 @@ func _work(tree: SceneTree) -> void:
 			had.append(p)
 			# (a step further in on each side: the edges are cut off by a body's width)
 			links.append([_inner(b[0], b[0] - b[2], b[1]), b[1][2], _inner(b[2], b[2] - b[0], b[3]), b[3][2]])
-	_find_mouths()
 
 
 # Beside a floor of another height it would be one outline with it.
@@ -124,32 +123,64 @@ func _free(at: Vector2i, y: float) -> float:
 	return best - 0.06  # (the field is a little steeper than true distance in places)
 
 
-# One goes in and out where the crust is open: from the cave's floor to a free spot beyond it.
-func _find_mouths() -> void:
+# One goes in and out where the rock is open: from the cave's floor to a free spot beyond it, as
+# [Vector3, sheet, Vector3, -1, door on the way or ""]. Asked anew with every map: it depends on
+# the walls and doors there too. door_between: pathfind.gd _way_over.
+func mouths(door_between: Callable) -> Array:
 	var view = rock.view
+	var out: Array = []
 	for o in rock.open:
 		var c := Vector2(o[0].x, o[0].z)
-		var n := ceili(o[1] / CELL)
+		var n := ceili((o[1] + 1.0) / CELL)
 		var mid := Vector2i((c / CELL).round())
-		var had: Array = []
+		var spots: Array = []  # [how good, spot, its sheet]
 		for x in range(-n, n + 1):
 			for z in range(-n, n + 1):
 				var at := mid + Vector2i(x, z)
 				for s in _of.get(at, []):
 					var p := Vector3(at.x * CELL, s[0], at.y * CELL)
-					if p.distance_to(o[0]) > o[1] or had.any(func(q): return q.distance_to(p) < SPREAD):
+					var d := p.distance_to(o[0])
+					if d < o[1] + 1.2:
+						spots.append([d + (0.0 if _free(at, s[0]) > 0.2 else 10.0), p, s[1]])
+		spots.sort_custom(func(a, b): return a[0] < b[0])
+		var had: Array = []
+		for s in spots:
+			var p: Vector3 = s[1]
+			if had.any(func(q): return q.distance_to(p) < SPREAD):
+				continue
+			var found := false
+			for far in [1.0, 1.5, 2.0]:
+				for i in 16:
+					var q2: Vector2 = Vector2(p.x, p.z) + Vector2.from_angle(TAU * i / 16.0) * far
+					if rock.inside(q2, p.y):
 						continue
-					for i in 16:
-						var q2: Vector2 = Vector2(p.x, p.z) + Vector2.from_angle(TAU * i / 16.0) * 1.0
-						if rock.near(q2, p.y, 1.0) > -INF:
-							continue
-						var g: float = view.ground_at(q2, p.y)
-						var q := Vector3(q2.x, g, q2.y)
-						if absf(g - p.y) < view.STEP_UP and view.has_floor(q2, g) and view._wall_gap(q, 0.25) >= 0.0 \
-								and not view.room_wall_between(Vector2(p.x, p.z), q2, g):
-							links.append([p, s[1], q, -1])
-							had.append(p)
-							break
+					var g: float = view.ground_at(q2, p.y)
+					var q := Vector3(q2.x, g, q2.y)
+					if absf(g - p.y) >= view.STEP_UP or not view.has_floor(q2, g) or view._wall_gap(q, 0.25) < 0.0 or not _fits_through(p, q):
+						continue
+					var door = door_between.call([p, q])
+					if door != null:
+						out.append([p, s[2], q, -1, door])
+						had.append(p)
+						found = true
+						break
+				if found:
+					break
+	return out
+
+
+# A body gets straight from p to q, as far as the rock goes?
+func _fits_through(p: Vector3, q: Vector3) -> bool:
+	for h in rock.FEET + [rock.OVER]:
+		if rock.between(p + Vector3(0, h, 0), q + Vector3(0, h, 0)):
+			return false
+	var n := ceili(p.distance_to(q) / 0.1)
+	for i in n:
+		var at := p.lerp(q, float(i) / n)
+		for y in [p.y, q.y]:  # (one steps from one floor to the other somewhere on the way)
+			if rock.gap(Vector3(at.x, y, at.z), 0.2) < 0.0:
+				return false
+	return true
 
 
 # ---------------- Asked by pathfind.gd ----------------
@@ -196,11 +227,19 @@ func floor_of(i: int, p: Vector2) -> float:
 	return got if got > -INF else y
 
 
-# What is in the way of those outside on a level at height y: the crust and all it holds.
+# What is in the way of those outside on a level at height y: the hollows there, as outlines.
 func blocked(y: float) -> Array:
-	var key := snappedf(y, 0.01)
-	if _blocked.has(key):
-		return _blocked[key]
+	return _blocked.get(snappedf(y, 0.01), [])
+
+
+# Works that out for all these levels; before the map is made.
+func block(tree: SceneTree, levels: Array) -> void:
+	for y in levels:
+		if not _blocked.has(snappedf(y, 0.01)):
+			_blocked[snappedf(y, 0.01)] = await _block(tree, y)
+
+
+func _block(tree: SceneTree, y: float) -> Array:
 	var vals := {}
 	if y + 1.0 > rock._box.position.y and y < rock._box.end.y:
 		for c: Vector2i in rock._span:
@@ -208,16 +247,57 @@ func blocked(y: float) -> Array:
 				for x in 16:
 					var at := Vector2i(c.x * 16 + x, c.y * 16 + z)
 					var v := -1.0
-					for h in rock.FEET:
+					for h in [rock.OVER, rock.FEET[-1]]:
 						var p := Vector3(at.x * CELL, y + h, at.y * CELL)
 						v = maxf(v, rock.at(p))
 						if rock._is_open(p):
 							v = -INF
 							break
-					if v > rock.CRUST:
-						vals[at] = minf(v - rock.CRUST, 0.5)
-	_blocked[key] = _loops(vals, {}).map(func(l): return Areas.simplify(l, 0.03))
-	return _blocked[key]
+					if v > 0.0:
+						vals[at] = minf(v, 0.5)
+			await _breathe(tree)
+	var out: Array = []
+	var holes: Array = []
+	for l in _loops(vals, {}).map(func(l): return Areas.simplify(l, 0.03)):
+		(holes if is_hole(l) else out).append(l)
+	# (rings of passages go round places one can stand in)
+	holes = holes.filter(func(l): return absf(_area(l)) > 1.0)
+	var parts: Array = []
+	for l in out:
+		parts.append_array(_without(l, holes))
+		await _breathe(tree)
+	return parts
+
+
+static func _area(l: PackedVector2Array) -> float:
+	var sum := 0.0
+	for i in l.size():
+		sum += l[i].cross(l[(i + 1) % l.size()])
+	return sum / 2.0
+
+
+# An outline less the holes in it, in parts without holes.
+static func _without(l: PackedVector2Array, holes: Array) -> Array:
+	for h in holes:
+		var left := Geometry2D.clip_polygons(l, h)
+		if left.size() == 1 and left[0].size() == l.size() and is_equal_approx(absf(_area(left[0])), absf(_area(l))):
+			continue  # it isn't in this one
+		if left.any(func(q): return Geometry2D.is_polygon_clockwise(q)):
+			# Right inside: two halves, cut through the middle of the hole.
+			var box: Rect2 = Areas.bbox(l).grow(1.0)
+			var x: float = Areas.bbox(h).get_center().x
+			var half := PackedVector2Array([box.position, Vector2(x, box.position.y), Vector2(x, box.end.y), Vector2(box.position.x, box.end.y)])
+			left = Geometry2D.intersect_polygons(l, half) + Geometry2D.clip_polygons(l, half)
+			var out: Array = []
+			for q in left:
+				out.append_array(_without(q, holes))
+			return out
+		var rest := holes.slice(holes.find(h) + 1)
+		var parts: Array = []
+		for q in left:
+			parts.append_array(_without(q, rest))
+		return parts
+	return [l]
 
 
 # ---------------- Outlines ----------------

@@ -204,6 +204,8 @@ func _update(tree: SceneTree) -> void:
 		keys[SHEETS + i] = true
 	var list: Array = keys.keys()
 	list.sort()
+	if not view.rock.is_empty():
+		await _caves.block(tree, list.filter(func(k): return k < SHEETS))
 	var src := _sources(list)
 	var links := _find_links()
 	var sig := [list, src, links].hash()
@@ -359,8 +361,7 @@ func _sources(list: Array) -> Array:
 				out[i][1 if CarvedWays.is_hole(l) else 0].append(_ring(l))
 		elif not view.rock.is_empty():
 			for l in _caves.blocked(list[i]):
-				if not CarvedWays.is_hole(l):  # (nobody walks in a gap inside)
-					out[i][1].append(_ring(l))
+				out[i][1].append(_ring(l))
 	# Walls: room and line walls with their doors, and old grid walls.
 	var half := SceneView.WALL_THICK / 2.0
 	for i in view.segments.size():
@@ -468,11 +469,11 @@ func _open_land() -> PackedVector2Array:
 # What joins the parts: [{pts: [Vector3, ...], ka, kb: levels of both ends, door: key or ""}].
 func _find_links() -> Array:
 	var out: Array = []
-	for l in _caves.links if not view.rock.is_empty() else []:
+	for l in _caves.links + _caves.mouths(_way_over) if not view.rock.is_empty() else []:
 		var ka: float = SHEETS + l[1]
 		var kb: float = SHEETS + l[3] if l[3] >= 0 else _level_at(l[2])
 		if ka != kb:
-			out.append({"pts": [l[0], l[2]], "ka": ka, "kb": kb, "door": ""})
+			out.append({"pts": [l[0], l[2]], "ka": ka, "kb": kb, "door": l[4] if l.size() > 4 else ""})
 	for i in view.segments.size():
 		if view._seg_door[i] == "":
 			continue
