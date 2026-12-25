@@ -19,6 +19,7 @@ extends RefCounted
 #    "width": 1.0,                        stockier or slimmer (0.8 - 1.25)
 #    "shape": {key: 1.0},                 body proportions, SHAPES below (bone scales)
 #    "face": {...},                       the custom head's settings (face_builder.gd)
+#    "head": {key: 0.0}, "colors": {...}  the model's own head shaped and coloured (head_shape.gd)
 #    "hold": {"right" or "left": {...}},  how what that hand holds sits in it, HOLD below (0 and 1 left out)
 #    "base": "<pack>/<name>",             a modular character (modular_chars.gd): parts then use
 #                                         its slots (Modular.SLOTS) and ids, plus
@@ -35,6 +36,7 @@ extends RefCounted
 # New slots and keys can be added later; old looks keep working.
 
 const FaceBuilder := preload("res://face_builder.gd")
+const HeadShape := preload("res://head_shape.gd")
 const CustomModels := preload("res://custom_models.gd")
 const AutoRig := preload("res://auto_rig.gd")
 const Modular := preload("res://modular_chars.gd")
@@ -287,6 +289,8 @@ static func clean(look) -> Dictionary:
 		if not kept.is_empty():
 			out["hold"][hand] = kept
 	out["face"] = FaceBuilder.clean(look.get("face", {}))
+	out["head"] = HeadShape.clean(look.get("head"))
+	out["colors"] = HeadShape.clean_colors(look.get("colors"))
 	var model := str(look.get("model", ""))
 	if CustomModels.is_valid_id(model):
 		out["model"] = model
@@ -374,10 +378,13 @@ static func build(look: Dictionary) -> Node3D:
 					hands[slot] = parts[id]["meshes"].map(func(e): return {"mesh": e["mesh"], "transform": at * (e["transform"] as Transform3D)})
 			var m := Modular.build(look, hands)
 			if m != null:
+				HeadShape.apply(m, look)
 				return m
 		# A base this computer doesn't have: a classic character instead.
 		var fallback := preset(preset_order[absi(str(look["base"]).hash()) % preset_order.size()] if not preset_order.is_empty() else "")
 		fallback["tint"] = {}
+		for k in ["head", "colors"]:
+			fallback[k] = {}  # made for the other head
 		look = fallback
 		p = look.get("parts", {})
 	var packed = load(RIG_MODEL)
@@ -441,6 +448,7 @@ static func build(look: Dictionary) -> Node3D:
 			if tint != Color.WHITE:
 				mi.material_override = _tinted_material(e["mesh"], tint)
 			holder.add_child(mi)
+	HeadShape.apply(root, look)
 	return root
 
 

@@ -103,9 +103,11 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   // How the sword sits in the hand.
   await dress(d);
   await gm.ask({ do: `${E}.look.erase("flat"); ${E}._set_part("right", "Knight/1H_Sword"); ${E}._fill()` });
+  await gm.ask({ do: `${E}.head_sliders["nose_size"].value = 0.8` });
   await gm.ask({ do: `${E}.hold_buttons["right"].pressed.emit(); ${E}.hold_sliders["right:a"].value = 40; ${E}.hold_sliders["right:s"].value = 1.5` });
   await gm.press("Save");
   await until(() => own(d)?.hold?.right?.a === 40 && own(d).hold.right.s === 1.5, "how an item sits in the hand is kept");
+  check(own(d)?.head?.nose_size === 0.8, "the shape of its own head is kept");
   await dress(d);
   check((await gm.see(`${E}.hold_sliders["right:a"].value`)) === 40, "... and is there when opened again");
   await gm.press("Cancel");
