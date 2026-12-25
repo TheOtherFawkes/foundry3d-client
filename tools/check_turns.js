@@ -618,6 +618,8 @@ const part = process.argv[2] || "";
 
   // ---------- Difficult ground ----------
   await bot.run('initiative = "individual"');
+  await bot.run('riders.getOff(stateNow("hall"), "p:p1")'); // from the part before
+  await until(() => mike.see("m.riding.mine().is_empty()"), "Gret is on foot");
   await place("p:p1", -4, 0); await place("p:p2", -7, 5);
   await bot.run(`placeBeing(stateNow("hall"), "e:${tok.id}", { x: 5, z: 5, y: 0 })`);
   const from0 = relay.length;
