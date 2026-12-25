@@ -264,6 +264,18 @@ func upper(x0: float, z0: float, x1: float, z1: float, style: String, more := {}
 		s["pieces"].append({"a": hole[i], "b": hole[(i + 1) % 4], "t": "none", "f": [-1, -1, -1, -1, -1, -1], "y": y})
 
 
+# An open fire: stones, burnt logs, flames. On whole squares, like the flames.
+func fire(x: int, z: int, big := 1.0, bright := 2.6) -> void:
+	for k in 9:
+		var a := TAU * k / 9.0
+		prop(NATURE + "Pebble_Round_%d.gltf" % (1 + k % 3), x + cos(a) * 0.42 * big, z + sin(a) * 0.42 * big, a * 2.0, 1.5 * big, {"block": 1 if k % 3 == 0 else 0, "i": tex("Stone_02", 1.0, "8a8078")})
+	for k in 4:
+		var a := TAU * k / 4.0 + 0.4
+		prop(OLD + "WoodLog.obj", x + cos(a) * 0.14 * big, z + sin(a) * 0.14 * big, -a, 0.24 * big, {"block": 0, "tz": 0.25, "i": tex("bark", 1.0, "4a3a30")})
+	effect(x, z, "fire")
+	light(x, z, bright, 6.5, "ff9c4c", 0.0, {"h": 0.9})
+
+
 func effect(x: float, z: float, kind: String, turn := 0.0) -> void:
 	s["effects"].append([roundi(x), roundi(z), kind, turn])
 

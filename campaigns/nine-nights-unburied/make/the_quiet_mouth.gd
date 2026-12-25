@@ -62,7 +62,7 @@ static func make(B) -> Dictionary:
 		b.prop("gravestone", q[0], q[1], q[2], 1.1, {"i": stone, "tx": 0.12, "tz": q[2] * 0.4})
 
 	# ---- 3. Orm's ledge: nine nights of a man with a rope
-	b.prop("campfire", 16.6, 12.4, 0.0, 0.8)
+	b.fire(17, 12, 0.8, 2.0)
 	b.prop(P + "Bed_Twin1.gltf" if false else B.OLD + "WoodLog.obj", 17.7, 13.4, 0.6, 0.7)
 	b.sticker("Wall_03", [15.0, 0.0, 13.6], 1.5, 0.8, 0.5, [0, 1, 0], {"c": "5a4a3a"})
 	b.prop(B.RPG + "Backpack.obj", 15.0, 12.4, 0.4, 1.8)
@@ -147,16 +147,23 @@ static func make(B) -> Dictionary:
 	# ---- Who is here
 	b.creature("orm", 16.0, 13.3, 2.6)
 	b.creature("cantor", 17.6, -1.2, PI / 2.0)
-	for q in [[11.6, -2.2], [12.9, 0.7], [14.3, -2.1], [11.6, 0.6], [14.2, 0.9]]:
+	for q in [[12.4, -2.3], [13.75, 0.7], [15.1, -2.0], [12.4, 0.3], [15.1, 0.9]]:
 		b.creature("unrung", q[0], q[1], -PI / 2.0)
 	b.creature("quiet-mouth", 39.0, 0.4, PI / 2.0)
 
 	# ---- The choir, the three ropes, the bell
 	b.flags(["First toll", "Second toll", "Bell is free"])
+	b.trigger("The choir sits", [], """
+		WHEN scene STARTS
+		ACT "The Unrung" sit KEEP
+		ACT "The Cantor" cast
+		""")
 	b.trigger("The choir turns", B.cells(9, -3, 10, 3), """
 		WHEN player ENTERS
 		ONCE
 		SAY "Their mouths open. You hear nothing. You hear nothing at all."
+		ACT "The Unrung" stop
+		WAIT 0.5
 		ACT "The Unrung" tremble
 		""")
 	var names := ["Pull the first rope you see", "Pull the rope", "Pull the wet rope"]
