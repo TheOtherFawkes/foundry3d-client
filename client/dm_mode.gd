@@ -54,6 +54,7 @@ const DmTravel := preload("res://dm_travel.gd")
 const Scatter := preload("res://scatter.gd")
 const DmBuilder := preload("res://dm_builder.gd")
 const DmGround := preload("res://dm_ground.gd")
+const DmCarve := preload("res://dm_carve.gd")
 const DmSmooth := preload("res://dm_smooth.gd")
 const Picker := preload("res://picker.gd")
 const DmContent := preload("res://dm_content.gd")
@@ -106,7 +107,7 @@ var build_tool := "select"     # the Scene mode tool, kept while in Play mode
 var tool_group := ButtonGroup.new()
 var build_item := "room"       # the placing tool used last (key 2)
 var looks := {"wall": {"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"},
-	"floor": {"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"}, "object": {}, "world": {}, "path": {},  # what new things look like ({} = plain / own look)
+	"floor": {"t": "stone", "s": 1.0, "r": 0, "c": "ffffff"}, "object": {}, "world": {}, "path": {}, "cave": {"t": "rock", "s": 1.0, "r": 0, "c": "ffffff"}, "cave_floor": {"t": "dirt", "s": 1.0, "r": 0, "c": "ffffff"},  # what new things look like ({} = plain / own look)
 	"new_face": {}, "new_base": {}, "picked_face": {}, "picked_base": {}}  # wall_controls.gd: textures on Village kit walls
 var look_buttons := {}         # the same keys -> the button that shows and changes it
 var look_popup: PopupPanel     # picks one of them (_open_look)
@@ -343,6 +344,7 @@ var mount_pick: OptionButton   # Objects: which side touches the surface (kind's
 var _bounds_cache := {}        # kind -> its unscaled mesh bounds (AABB)
 var ceil_lines: MeshInstance3D # faint outline of the hidden ceiling an object hangs from
 var floor_mode_list: OptionButton  # Floor tool: brush, fill a walled area, fill a box
+var carver                     # dm_carve.gd: caves dug out of rock
 var ground_tools               # dm_ground.gd: the ground brush, erasing, shaping the terrain
 var masks: Array = []          # every paint_mask.gd there is
 var smoother                   # dm_smooth.gd: soft edges, and the mask
@@ -462,6 +464,9 @@ func _ready() -> void:
 	_build_inspect_ui()
 	ground_tools = DmGround.new()
 	ground_tools.setup(self)
+	carver = DmCarve.new()
+	add_child(carver)
+	carver.setup(self)
 	smoother = DmSmooth.new()
 	smoother.setup(self)
 	_build_ground_rows()
@@ -3091,7 +3096,8 @@ func _scene_diff(a: Dictionary, b: Dictionary) -> Dictionary:
 			out[k] = {"set": b[k]}
 		elif not (a[k] is Array and b[k] is Array):
 			if JSON.stringify(a[k]) != JSON.stringify(b[k]):
-				var part: Dictionary = SceneView.Terrain.difference(a[k], b[k]) if k == "terrain" else {}
+				var part: Dictionary = SceneView.Terrain.difference(a[k], b[k]) if k == "terrain" \
+						else SceneView.Carved.difference(a[k], b[k]) if k == "rock" else {}
 				out[k] = part if not part.is_empty() else {"set": b[k]}
 		else:
 			var x: Array = a[k]
@@ -3712,6 +3718,8 @@ func _surface_point(screen: Vector2):
 	for sh in view._terrain_shapes():
 		low = minf(low, sh["y"])
 		high = maxf(high, sh["y"])
+	if not view.rock.is_empty():
+		high = maxf(high, 2.5)  # (rock.low: the cave floors of the ground storey)
 	return _ray_down(screen, func(x: float, z: float) -> float: return view.terrain_y(Vector2(x, z)), low, high)
 
 
@@ -3773,8 +3781,8 @@ func _edge_of(p: Vector3) -> Dictionary:
 
 
 func _apply(screen: Vector2, erase: bool) -> void:
-	if tool == "terrain":
-		return  # shaped in _process while the button is held (_terrain_stroke)
+	if tool in ["terrain", "carve"]:
+		return  # in _process while the button is held (_terrain_stroke, dm_carve.gd)
 	if tool == "stickers":
 		if not effect_placed:
 			effect_placed = true  # one per click
@@ -3862,7 +3870,7 @@ func _update_preview(screen: Vector2) -> void:
 		prop_preview.visible = false
 	if ceil_lines != null:
 		ceil_lines.visible = false
-	if not active or not edit_mode or tool in ["paint", "smooth", "light", "sound", "select", "measure", "terrain", "stickers", "trigger", "checkpoint", "spawn", "join"] or tool in DmBuilder.TOOLS:
+	if not active or not edit_mode or tool in ["paint", "smooth", "light", "sound", "select", "measure", "terrain", "carve", "stickers", "trigger", "checkpoint", "spawn", "join"] or tool in DmBuilder.TOOLS:
 		preview.visible = false
 		return
 	var p = _ground_point(screen)
@@ -4053,6 +4061,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				effect_placed = false
 				checkpoint_placed = false
 				ground_tools.press()
+				carver.press()
 				scatter.begin()
 				undo_mark(_edit_label(painting == 2))
 				smoother.rules(tool, _apply.bind(event.position, painting == 2))
@@ -4081,7 +4090,7 @@ func _process(delta: float) -> void:
 			show_pending = ""
 			_fail_dialog("Show failed", "Couldn't show scene '%s' to the players. The rules bot didn't answer; check that it is running and connected to Foundry." % n)
 	dirty_timer -= delta
-	if dirty_timer <= 0.0 and not (painting != 0 and tool in ["terrain", "floor", "paint", "smooth", "objects"]):  # (nothing is sent during a stroke)
+	if dirty_timer <= 0.0 and not (painting != 0 and tool in ["terrain", "carve", "floor", "paint", "smooth", "objects"]):  # (nothing is sent during a stroke)
 		dirty_timer = DIRTY_CHECK
 		_check_unsaved()
 		_live_push()
@@ -4103,6 +4112,11 @@ func _process(delta: float) -> void:
 		edit_look.call([id])
 	if edit_mode and tool == "terrain" and painting != 0:
 		_terrain_stroke(delta)
+	if edit_mode and tool == "carve" and painting != 0:
+		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT if painting == 1 else MOUSE_BUTTON_RIGHT):
+			carver.stroke(get_viewport().get_mouse_position(), painting == 2, delta)
+		else:
+			_end_drag(get_viewport().get_mouse_position())
 	_glide_step(delta)
 	# Don't pan while the DM is typing (a scene name, a script, a number), nor
 	# while Ctrl is held (Ctrl+S, Ctrl+D and Ctrl+A are shortcuts, not panning).
@@ -6946,6 +6960,7 @@ func _look_button(parent: Node, slot: String, title: String) -> void:
 	b.tooltip_text = {"wall": "The texture new rooms, walls and roofs get.", "floor": "The texture new floors, ground and stairs get.",
 			"object": "The texture new objects get. Original look: the one they come with.",
 			"world": "What the ground is made of everywhere, as far as you can see, where nothing else has been laid.\nIn a travel scene: what lies on both sides of the path.",
+			"cave": "The rock of all carved caves in this scene: walls and ceilings.", "cave_floor": "The floors of all carved caves in this scene.",
 			"path": "What the path of this travel scene is made of.",
 			"new_face": "The texture on both sides of new village walls, in place of the kit's own. The timber stays.\nOne side only: paint it with Surfaces.",
 			"new_base": "The texture on the base of new village walls, in place of the kit's own.",
@@ -6966,14 +6981,14 @@ func _show_look(slot: String) -> void:
 
 
 func _no_look(slot: String) -> String:
-	return {"object": "Original look", "wall": "Plain, no texture", "floor": "Plain, no texture", "world": "Plain, no texture", "path": "Plain, no texture"}.get(slot, "The kit's own")
+	return {"object": "Original look", "wall": "Plain, no texture", "floor": "Plain, no texture", "world": "Plain, no texture", "path": "Plain, no texture", "cave": "Plain, no texture", "cave_floor": "Plain, no texture"}.get(slot, "The kit's own")
 
 
 # The window that picks a look: the same texture list, with its tags.
 func _open_look(slot: String) -> void:
 	_make_look_popup()
 	look_edit.visible = true
-	look_title.text = {"wall": "New walls", "floor": "New floors", "object": "New objects", "world": "The world's ground", "path": "The path", "new_face": "Face of new village walls",
+	look_title.text = {"wall": "New walls", "floor": "New floors", "object": "New objects", "world": "The world's ground", "path": "The path", "cave": "Walls of carved caves", "cave_floor": "Floors of carved caves", "new_face": "Face of new village walls",
 			"new_base": "Base of new village walls", "picked_face": "Face of the picked village walls", "picked_base": "Base of the picked village walls"}[slot]
 	if slot == "world":
 		sync_world_look()
@@ -7094,6 +7109,7 @@ func _on_tex_icon(id: String) -> void:
 func sync_world_look() -> void:
 	looks["world"] = view.base.duplicate()
 	_show_look("world")
+	carver.sync_look()
 
 
 func _on_world_look(slot: String) -> void:
@@ -7736,6 +7752,8 @@ func _end_stroke(screen: Vector2) -> void:
 		ground_tools.stroke_end(null, view.edit_level)
 	elif painting != 0 and tool == "terrain":
 		ground_tools.shape_end()
+	elif painting != 0 and tool == "carve":
+		carver.stroke_end()
 
 
 # Undo: the whole scene and its triggers are copied before each edit (mouse
@@ -7955,6 +7973,8 @@ func _edit_label(right: bool) -> String:
 		return "Paint"
 	if tool == "terrain":
 		return "Shape Terrain"
+	if tool == "carve":
+		return carver.label(right)
 	if tool == "smooth":
 		return "Sharpen Edges" if right else "Smooth Edges"
 	if tool == "floor":

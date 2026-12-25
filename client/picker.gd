@@ -344,6 +344,9 @@ func _behind(from: Vector3, e: Dictionary) -> bool:
 	if d < 0.05:
 		return false
 	var dir := (to - from) / d
+	var cave: Dictionary = view.rock.ray(from, dir, d)
+	if not cave.is_empty() and from.distance_to(cave["position"]) < d - 0.3:
+		return true
 	var h := _surface(from, dir, d, true)
 	if h.is_empty() or h["d"] >= d - 0.01:
 		return false

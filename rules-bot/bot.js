@@ -6,6 +6,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const zlib = require("zlib");
 const F = require("./foundry.js");
 const Stats = require("./stats.js");
 const Files = require("./files.js");
@@ -921,7 +922,7 @@ function diffScene(a, b) {
   for (const k of Object.keys(b)) {
     if (!(k in a)) { patch[k] = { set: b[k] }; continue; }
     if (!Array.isArray(a[k]) || !Array.isArray(b[k])) {
-      if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) patch[k] = (k === "terrain" && terrainDifference(a[k], b[k])) || { set: b[k] };
+      if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) patch[k] = (k === "terrain" && terrainDifference(a[k], b[k])) || (k === "rock" && rockDifference(a[k], b[k])) || { set: b[k] };
       continue;
     }
     const x = a[k].map((v) => JSON.stringify(v)), y = b[k].map((v) => JSON.stringify(v));
@@ -943,6 +944,27 @@ function terrainDifference(a, b) {
   for (const [k, v] of Object.entries(b.blocks)) if (a.blocks[k] !== v) blocks[k] = v;
   for (const k of Object.keys(a.blocks)) if (!(k in b.blocks)) blocks[k] = null;
   return { blocks };
+}
+
+// The same for a carved cave (client carved.gd), whose blocks are kept the same way.
+function rockDifference(a, b) {
+  const { blocks: x, ...restA } = a || {}, { blocks: y, ...restB } = b || {};
+  if (!x || !y || JSON.stringify(restA) !== JSON.stringify(restB)) return null;
+  return { blocks: Object.fromEntries([...new Set([...Object.keys(x), ...Object.keys(y)])].filter((k) => x[k] !== y[k]).map((k) => [k, y[k] ?? null])) };
+}
+
+const rockChecked = new Set(); // blocks known to be good: a cave has hundreds, and most stay as they are
+function rockBlock(text) {
+  if (typeof text !== "string" || text.length > 8192) return false;
+  if (rockChecked.has(text)) return true;
+  try {
+    if (zlib.inflateSync(Buffer.from(text, "base64"), { maxOutputLength: 4096 }).length !== 4096) return false;
+  } catch {
+    return false;
+  }
+  if (rockChecked.size > 5000) rockChecked.clear();
+  rockChecked.add(text);
+  return true;
 }
 
 function terrainPatched(a, p) {
@@ -1713,6 +1735,17 @@ function cleanScene(scene) {
     })
     .filter((v) => v.p.length >= 3);
   if (water.length) out.water = water;
+  // Caves dug out of solid rock (client carved.gd): blocks "i,j,k" of 16 * 16 * 16 bytes, deflated;
+  // textures w (walls, ceilings) and f (floors); open: [x, y, z, radius] where the crust is open.
+  if (scene.rock && typeof scene.rock === "object" && scene.rock.blocks && typeof scene.rock.blocks === "object") {
+    const blocks = {};
+    for (const [k, v] of Object.entries(scene.rock.blocks)) if (/^-?\d{1,6},-?\d{1,6},-?\d{1,6}$/.test(k) && rockBlock(v)) blocks[k] = v;
+    if (Object.keys(blocks).length)
+      out.rock = {
+        blocks, w: pal(scene.rock.w), f: pal(scene.rock.f),
+        open: (Array.isArray(scene.rock.open) ? scene.rock.open : []).filter((o) => Array.isArray(o) && o.length >= 4 && o.every(num)).map((o) => [r2(o[0]), r2(o[1]), r2(o[2]), Math.max(0.05, r2(o[3]))]),
+      };
+  }
   // Fog (client scene_fog.gd DEFAULTS); missing = the scene never had any. lo / hi = storeys, missing = all.
   const fg = scene.fog;
   if (fg && typeof fg === "object" && Object.keys(fg).length) {
