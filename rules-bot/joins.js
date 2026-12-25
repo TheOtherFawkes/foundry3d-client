@@ -4,8 +4,8 @@
 // is gone (undo, deleted) takes them away, one that moved moves them along. The saved scene they come
 // from is only read.
 //
-// on = what this needs from bot.js: tokens(scene name) and apply(changes) = the functions below, run in
-//   Foundry's page; lootOf(name), lootChanged(name), nextId(), moved(scene name, [{ id, x, z, y }]),
+// on = what this needs from bot.js: tokens(scene name), whole(ids) and apply(changes) = the functions below, run
+//   in Foundry's page; lootOf(name), lootChanged(name), nextId(), moved(scene name, [{ id, x, z, y }]),
 //   calm(scene name) (creatures wait a moment before they go on by themselves), removed(ids) (takes creatures away), positions() (tells everybody)
 
 const num = (v) => typeof v === "number" && Number.isFinite(v);
@@ -50,10 +50,17 @@ function behaviour(text, to, names) {
   return JSON.stringify(b);
 }
 
+// A creature of an added scene that goes along with it.
+function carried(t, to) {
+  const [x, z, y] = to.at([t.x, t.z, t.y]);
+  return { id: t.id, x, z, y, flags: { rot: (Number(t.flags.rot) || 0) - to.turn, ...(t.flags.behave ? { behave: behaviour(t.flags.behave, to, {}) } : {}) } };
+}
+
 class Joins {
   constructor(on) {
     this.on = on;
     this.line = Promise.resolve();
+    this.gone = new Map(); // what was taken away, as it was: an undo brings it back so. "<scene>/<entry id>" -> { j, tokens, items }
   }
 
   // The entries of a scene were `was` and are `now`. One change after the other.
@@ -80,9 +87,12 @@ class Joins {
   }
 
   async _remove(scene, j) {
-    const ids = (await this.on.tokens(scene)).filter((t) => t.flags.join === j.id).map((t) => t.id);
-    if (ids.length) await this.on.removed(ids);
+    const mine = (await this.on.tokens(scene)).filter((t) => t.flags.join === j.id);
+    const ids = mine.map((t) => t.id);
+    const whole = ids.length ? await this.on.whole(ids) : {};
     const list = await this.on.lootOf(scene);
+    this.gone.set(scene + "/" + j.id, { j, tokens: mine.filter((t) => whole[t.id]).map((t) => ({ ...t, whole: whole[t.id] })), items: list.filter((l) => l.join === j.id).map((l) => ({ ...l })) });
+    if (ids.length) await this.on.removed(ids);
     const left = list.filter((l) => l.join !== j.id);
     if (left.length !== list.length) {
       list.splice(0, list.length, ...left);
@@ -92,6 +102,11 @@ class Joins {
   }
 
   async _add(scene, j) {
+    const was = this.gone.get(scene + "/" + j.id);
+    if (was) {
+      this.gone.delete(scene + "/" + j.id);
+      return this._back(scene, was, j);
+    }
     const to = way(j);
     const there = await this.on.tokens(scene);
     let any = false;
@@ -120,12 +135,24 @@ class Joins {
     return any;
   }
 
+  // An undo of taking it away: everything as it was then, only where its entry says now.
+  async _back(scene, was, j) {
+    const to = between(was.j, j);
+    const changes = was.tokens.map((t) => ({ ...carried(t, to), copy: true, whole: t.whole, name: t.name }));
+    if (changes.length) await this.on.apply(changes);
+    if (was.items.length) {
+      (await this.on.lootOf(scene)).push(...was.items.map((l) => {
+        const [x, z, y] = to.at([l.x, l.z, l.y]);
+        return { ...l, x, z, y };
+      }));
+      await this.on.lootChanged(scene);
+    }
+    return changes.length > 0;
+  }
+
   async _move(scene, o, j) {
     const to = between(o, j);
-    const changes = (await this.on.tokens(scene)).filter((t) => t.flags.join === j.id && !t.flags.body).map((t) => {
-      const [x, z, y] = to.at([t.x, t.z, t.y]);
-      return { id: t.id, x, z, y, flags: { rot: (Number(t.flags.rot) || 0) - to.turn, ...(t.flags.behave ? { behave: behaviour(t.flags.behave, to, {}) } : {}) } };
-    });
+    const changes = (await this.on.tokens(scene)).filter((t) => t.flags.join === j.id && !t.flags.body).map((t) => carried(t, to));
     if (changes.length) {
       await this.on.apply(changes);
       this.on.moved(scene, changes);
@@ -150,13 +177,19 @@ function tokens({ sceneId, name }) {
   }));
 }
 
-// Changes these creatures, or (copy) makes others like them.
+// All of these creatures' tokens, to make them again: { id: data }.
+function whole({ sceneId, ids }) {
+  const scene = game.scenes.get(sceneId);
+  return Object.fromEntries(ids.map((id) => [id, scene.tokens.get(id)?.toObject()]).filter(([, o]) => o));
+}
+
+// Changes these creatures, or (copy) makes others like them; whole = the token's data if it is gone.
 async function apply({ sceneId, list }) {
   const scene = game.scenes.get(sceneId);
   const d = scene.dimensions, size = scene.grid.size;
   const make = [], change = [];
   for (const c of list) {
-    const t = scene.tokens.get(c.id);
+    const t = c.whole || scene.tokens.get(c.id);
     if (!t) continue;
     const place = {
       x: Math.round(d.sceneX + d.sceneWidth / 2 + c.x * size - ((t.width || 1) * size) / 2),
@@ -164,7 +197,7 @@ async function apply({ sceneId, list }) {
       elevation: Math.round(c.y * (scene.grid.distance || 1) * 100) / 100,
     };
     if (c.copy) {
-      const o = t.toObject();
+      const o = c.whole || t.toObject();
       delete o._id;
       delete o.id;
       Object.assign(o, place, { name: c.name });
@@ -176,4 +209,4 @@ async function apply({ sceneId, list }) {
   if (make.length) await scene.createEmbeddedDocuments("Token", make);
 }
 
-module.exports = { Joins, cleanJoins, tokens, apply };
+module.exports = { Joins, cleanJoins, tokens, whole, apply };

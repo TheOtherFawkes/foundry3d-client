@@ -146,6 +146,30 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await until(async () => (await mike.see("m.view.rooms.size()")) === 1, "... for the player too", 15);
   await gm.ask({ do: "m.dm.undo_step(true)" });
   await until(() => here().length === 2, "Redo brings it back", 15);
+
+  // With the gizmo; what is said in its scripts, and what happened to its creatures.
+  const mine = () => here().find((t) => t.flags.foundry3d.join);
+  const goes = () => gm.see("m.dm.triggers[0]['script'].get_slice('AT ', 1).get_slice('\n', 0)");
+  const b0 = spot(mine()), at0 = (await goes()).split(" ").map(Number);
+  await gm.ask({ do: "m.dm.builder.clear_selection(); m.dm.builder._add_sel({'t': 'room', 'i': 1}); m.dm.builder._show_marks()" });
+  await wait(300);
+  await gm.ask({ do: "m.dm.gizmo._on_begin(2); m.dm.gizmo._items.map(func(it): it['node'].global_position += Vector3(4, 0, 0)); m.dm.gizmo._on_changed(2, Vector3.ZERO); m.dm.gizmo._on_end(2)" }); // TransformMode.TRANSLATE
+  await until(() => Math.hypot(spot(mine())[0] - b0[0] - 4, spot(mine())[1] - b0[1]) < 0.03, "The gizmo takes its creature along", 15);
+  const at1 = (await goes()).split(" ").map(Number);
+  check(Math.hypot(at1[0] - at0[0] - 4, at1[1] - at0[1]) < 0.03, `... and the places in its scripts: ${at0} -> ${at1}`);
+  await mine().update({ name: "Chief" });
+  await gm.ask({ do: "m.dm.builder.clear_selection(); m.dm.builder.select_all()" });
+  check(await gm.see("m.dm.builder.sel.any(func(r): return r['t'] == 'zone') and m.dm.builder.sel.any(func(r): return r['t'] == 'checkpoint')"), "Select all takes its trigger zones and checkpoints too");
+  await gm.ask({ do: "m.dm.undo_mark('Group'); m.dm.builder.lock_selection(); m.dm.undo_commit()" });
+  check((await gm.see("m.dm.joins[0]['g'].size() == 1 and m.dm.builder._picked_joins().size() == 1")) === true, "Grouped with other things it stays an added scene");
+  await gm.ask({ do: "m.dm.undo_step(false)" });
+  await wait(500);
+  await gm.ask({ do: "m.dm.builder.clear_selection(); m.dm.builder._add_sel({'t': 'room', 'i': 1}); m.dm.undo_mark('Delete'); m.dm.builder.delete_selection(); m.dm.undo_commit()" });
+  await until(() => here().length === 1, "Deleted", 15);
+  await gm.ask({ do: "m.dm.undo_step(false)" });
+  await until(() => mine()?.name === "Chief" && Math.hypot(spot(mine())[0] - b0[0] - 4, spot(mine())[1] - b0[1]) < 0.03, "Undo brings its creature back as it was", 15);
+  check(await gm.see("m.dm.redo_stack.size() == 1"), "... in one step");
+
   await gm.ask({ do: "m.dm.builder.clear_selection(); m.dm.builder._add_sel({'t': 'room', 'i': 1}); m.dm.undo_mark('Delete'); m.dm.builder.delete_selection(); m.dm.undo_commit()" });
   await until(async () => here().length === 1 && (await gm.see("m.view.rooms.size() == 1 and not m.dm.joins.size() and not m.dm.triggers.size()")), "Deleting it takes its creature and triggers along", 15);
   check(String(files.get("worlds/w/foundry3d-scenes/mill.json")) === original && sync.tokens.filter((t) => t.flags.foundry3d.scene === "mill").length === 1, "The saved mill is as it was");

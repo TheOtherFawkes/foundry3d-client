@@ -386,7 +386,7 @@ func put_down() -> void:
 
 # Somewhere else: as if it had never been where it is, in the same undo step.
 func _put_again() -> void:
-	if not _is_last():
+	if not _still_last():
 		return
 	busy = true
 	await dm.undo_step(false)
@@ -397,8 +397,21 @@ func _is_last() -> bool:
 	return step != null and not dm.undo_stack.is_empty() and is_same(dm.undo_stack.back(), step)
 
 
+# Whether undo would take just this away. Something may have been changed without a step so far (the
+# scene's music): it gets its step now, and what was put down is Select's from then on.
+func _still_last() -> bool:
+	var cur: Dictionary = dm._snapshot()
+	dm._record_unrecorded(cur)
+	dm.undo_last = cur
+	if _is_last():
+		return true
+	done()
+	dm._status("Something else in the scene was changed since, so it stays where it is. It is picked: move and turn it with Select.")
+	return false
+
+
 func take_up() -> void:
-	if not _is_last() or busy:
+	if busy or not _still_last():
 		return
 	busy = true
 	await dm.undo_step(false)

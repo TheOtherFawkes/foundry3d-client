@@ -53,6 +53,15 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check(JSON.stringify(got).includes("Wände (alt), 2.png") && JSON.stringify(got).includes("Tröpfeln, leise (2).ogg"), "the texture and the sound reach the player");
   check(await p1.see("m.assets._errors.is_empty()"), "no failed download without the GM's own packs " + (await p1.see("JSON.stringify(m.assets._errors)")));
 
+  // More than Foundry's server lets through at once: in pieces, and whole again in the game.
+  const before = relay.length, long = "Wörter 😀 ".repeat(200000);
+  await bot.run(`send({ to: "all", type: "trigger-say", scene: "hall", text: ${JSON.stringify("many")}, more: ${JSON.stringify(long)} })`);
+  await until(() => p1.see(`m.find_children('*', 'Label', true, false).any(func(l): return l.text == "many")`), "a very long message arrives");
+  check(relay.slice(before).every((r) => JSON.stringify(r.d).length < 1000000) && relay.slice(before).filter((r) => r.d.type === "part").length > 3, "... in pieces under a megabyte");
+  const macro = (n) => JSON.stringify([...Array.from({ length: n }, (_, i) => `ROLL a${i} 99d6`), 'SAY "ok"'].join("\n"));
+  const dice = (n) => bot.run(`Mac.runMacro(Mac.parseMacro(${macro(n)}).prog, {}, async (c) => Array(c).fill(1)).then(() => "ok", (e) => e.message)`);
+  check((await dice(202)) === "ok" && /Too many dice/.test(await dice(203)), "a macro with more dice than Foundry's chat holds says so");
+
   if (problems()) console.log(await gm.see("m.dm.status_label.text"), relay.filter((r) => r.d.type === "error").map((r) => r.d.message).slice(0, 5));
   for (const g of Object.values(games)) g.quit();
   process.exit(problems() ? 1 : 0);

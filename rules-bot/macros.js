@@ -36,6 +36,7 @@ const setRules = ({ abilities, dr }) => { ABILITIES = abilities; TEST_DR = dr; }
 const MAX_LINES = 5000;
 const MAX_SCRIPT = 100000;
 const MAX_ROLLS = 1000;
+const MAX_DICE = 20000; // of one macro, all together: Foundry keeps every one of them in its chat message
 const MAX_SAY = 20000;
 const MAX_MACROS = 1000;
 const MAX_TOTAL = 800000; // all of one character's scripts together (they go in one message)
@@ -294,6 +295,12 @@ async function runMacro(prog, abilities, dice, music, place) {
   const lines = [];
   const details = [];
   let rolls = 0;
+  let thrown = 0;
+  const throwDice = dice;
+  dice = (count, sides) => {
+    if ((thrown += count) > MAX_DICE) throw new Error(`Too many dice in one macro (at most ${MAX_DICE} together).`);
+    return throwDice(count, sides);
+  };
   let detailSize = 0;
   const detail = (t) => {
     detailSize += t.length;

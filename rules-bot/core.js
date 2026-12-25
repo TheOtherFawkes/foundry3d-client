@@ -30,9 +30,12 @@ function install(system) {
   const abilityList = () => {
     if (system.abilities) return system.abilities;
     const names = (globalThis.CONFIG || {})[String(game.system?.id || "").toUpperCase()]?.abilities || {};
-    // The world's characters, else what the game system says an empty one looks like.
-    const blank = Object.values(game.model?.Actor || {}).map((o) => ({ system: o }));
-    for (const a of [...(game.actors || []), ...blank]) {
+    // The players' characters, else what the game system says an empty one looks like. Other actors only
+    // where they have ability scores by that name: a hazard's or vehicle's numbers aren't abilities.
+    const mine = (a) => a.hasPlayerOwner || /^(pc|player|character|hero|adventurer|investigator)/i.test(a.type);
+    const blank = Object.entries(game.model?.Actor || {}).map(([type, o]) => ({ type, system: o }));
+    const all = [...(game.actors || [])], played = [...(game.users || [])].map((u) => u.character).filter(Boolean);
+    for (const a of [...played, ...all.filter(mine), ...blank.filter(mine), ...[...all, ...blank].filter((a) => scoresAt(a) === "system.abilities")]) {
       const p = scoresAt(a);
       if (!p) continue;
       return Object.entries(at(a, p)).filter(([k, v]) => k !== "hp" && /^[a-z_]\w*$/i.test(k) && isNumber(v?.mod ?? v?.value)).map(([id]) => {
@@ -49,6 +52,8 @@ function install(system) {
     const key = all && Object.keys(all).find((k) => k.toLowerCase() === String(id).toLowerCase());
     return Number(score(key ? all[key] : null) ?? 0) || 0;
   };
+  // Can one of these be used up? Only what is made for it: a sword or a backpack has a number too.
+  const usable = (item) => typeof item?.system?.quantity === "number" && /consum|potion|ammo|ammunition|misc|food|drug/i.test(item.type) && !(Number(item.system.uses?.max) > 1);
   const noHp = (actor) => {
     const h = hp(actor);
     return h.max > 0 && h.value <= 0; // (without hit points in this system, or none set: never)
@@ -57,7 +62,7 @@ function install(system) {
     const rule = globalThis.foundry3dRules?.fallen;
     return rule ? rule({ actor })?.state === "dead" : noHp(actor);
   };
-  globalThis.foundry3dCore = { system, hpPath, hp, setHp, abilityList, abilityOf, noHp, isDead };
+  globalThis.foundry3dCore = { system, hpPath, hp, setHp, abilityList, abilityOf, usable, noHp, isDead };
 }
 
 module.exports = { install };
