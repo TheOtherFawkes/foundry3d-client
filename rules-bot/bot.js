@@ -1305,6 +1305,12 @@ function cleanLook(look) {
   };
   out.shape = small(look.shape, 20, false);
   out.face = small(look.face, 80, true);
+  // The model's own head, shaped and coloured (client/head_shape.gd).
+  const head = small(look.head, 40, false);
+  const hex = (c) => typeof c === "string" && /^[0-9a-f]{6}$/i.test(c);
+  const colors = Object.fromEntries(Object.entries(look.colors ?? {}).filter(([k, v]) => hex(k) && hex(v)));
+  if (Object.keys(head).length) out.head = head;
+  if (Object.keys(colors).length) out.colors = colors;
   // How what each hand holds sits in it (client/character_parts.gd HOLD).
   for (const hand of ["right", "left"]) {
     const h = small(look.hold?.[hand], 10, false);
@@ -1404,8 +1410,10 @@ function cleanScene(scene) {
   const lvl = (v) => (num(v) ? Math.max(0, r2(v)) : 0);
   // A model from the asset library (client/models.gd): "asset:<library>/<path>".
   const assetKind = (k) => /^asset:(bundled|external)\/[A-Za-z0-9_.\/-]{1,200}\.(gltf|glb|obj|fbx)$/i.test(k) && !k.includes("..");
+  // A picture as scenery (client/picture_piece.gd).
+  const pictureKind = (k) => /^pic:[0-9.]{1,9},-?[0-9.]{1,7},[v-],[0-9a-f]{6}\|(file:)?[^|"\\<>\x00-\x1f]{1,300}$/.test(k) && !k.includes("..");
   const props = (Array.isArray(scene.props) ? scene.props : [])
-    .filter((o) => Array.isArray(o) && typeof o[0] === "string" && (/^[a-z_]{1,24}$/.test(o[0]) || assetKind(o[0])) && num(o[1]) && num(o[2]))
+    .filter((o) => Array.isArray(o) && typeof o[0] === "string" && (/^[a-z_]{1,24}$/.test(o[0]) || assetKind(o[0]) || pictureKind(o[0])) && num(o[1]) && num(o[2]))
     .map((o) => {
       const out = [o[0], r2(o[1]), r2(o[2]), num(o[3]) ? Math.round(o[3] * 1e5) / 1e5 : 0, num(o[4]) ? Math.max(0.01, r2(o[4])) : 1, pal(o[5]),
         group(o[6]), num(o[7]) && o[7] >= 0 ? Math.min(2147483647, Math.round(o[7])) : -1];

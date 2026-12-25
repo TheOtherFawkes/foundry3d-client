@@ -252,7 +252,9 @@ func _walk(v, out: Dictionary, kit: Array) -> void:
 		for x in v:
 			_walk(x, out, kit)
 	elif v is String:
-		if Models.is_kind(v):
+		if Models.Pic.is_pic(v):
+			_walk(Models.Pic.parse(v)["t"], out, kit)
+		elif Models.is_kind(v):
 			_with_deps(Models.kind_key(v), out)
 		elif v.begins_with("file:"):
 			var e: Dictionary = Textures.library().get(v, {})

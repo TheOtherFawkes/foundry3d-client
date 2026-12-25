@@ -29,6 +29,7 @@ const TOOLS := {
 			["stickers", "Stickers", "Lay a picture from the Library on top of any surface: stains, signs, runes. It wraps around corners and bumps. Left click places, right click removes. {rotate} turns, Ctrl+wheel turns 15°, Shift+wheel resizes."]]],
 		["OBJECTS", [
 			["objects", "Objects", "Place furniture, trees and other objects from the Library on whatever is under the mouse: floors, walls, ceilings, other objects. Right click removes. {rotate} turns, Ctrl+wheel turns 15°, Shift+wheel resizes the one in hand, {free_place} places freely, hold {no_snap} for no snapping."],
+			["pictures", "Pictures", "Place a picture as scenery: a standing cutout, a piece of wall, floor or ceiling, or a wide strip of trees, hills or mountains far away. Right click removes. {rotate} turns, Ctrl+wheel turns 15°, Shift+wheel resizes the one in hand."],
 			["effect", "Effects", "Place fire, smoke, waterfalls and other effects. {rotate} turns."]]],
 		["LIGHT & SOUND", [
 			["light", "Light", "Click to place a light or a darkness. Right click removes the nearest."],
