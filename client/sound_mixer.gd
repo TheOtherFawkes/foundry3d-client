@@ -576,7 +576,7 @@ func _fill_choices() -> void:
 		for i in o.item_count:
 			if not o.is_item_separator(i) and o.get_item_metadata(i) == want:
 				o.select(i)
-	var here: bool = dm.loaded_scene != "" and dm.loaded_scene == dm.shown_scene
+	var here: bool = dm.players_on(dm.loaded_scene)
 	_start_now.visible = here and dm.view.mix != null
 	_scene_hint.text = "Nothing chosen: " + ("silence." if dm.view.mix != null else "what plays when they arrive goes on.") if mix.is_empty() else \
 		"The players are here already: press Start now. After that it starts by itself whenever you show this scene." if here else "Starts by itself when you show this scene to the players."
@@ -1139,7 +1139,7 @@ func _change_combat(which: String, change: Callable) -> void:
 
 func _combat_volume(which: String, i: int, v: float) -> void:
 	_change_combat(which, func(k): k["list"][i]["v"] = v)
-	if which == "own" and dm.loaded_scene == dm.shown_scene:  # it may be playing now
+	if which == "own" and dm.players_on(dm.loaded_scene):  # it may be playing now
 		for e in entries.values():
 			if e["c"] and e["playing"] and e["path"].uri_decode() == str(_combat_of(which)["list"][i]["s"]).uri_decode():
 				_volume("track", e["id"], v)
@@ -1166,7 +1166,7 @@ func _scene_set(i: int, key: String, v) -> void:
 		dm.view.mix[i][key] = v
 		# The players are on this scene and it plays: they hear the change at once.
 		var id := str(dm.view.mix[i].get("id", ""))  # (a whole playlist has none)
-		if key == "v" and dm.loaded_scene != "" and dm.loaded_scene == dm.shown_scene and entries.get(id, {}).get("playing", false):
+		if key == "v" and dm.players_on(dm.loaded_scene) and entries.get(id, {}).get("playing", false):
 			_volume("track", id, v)
 		if _listen == "mix":
 			_listen_to("mix")

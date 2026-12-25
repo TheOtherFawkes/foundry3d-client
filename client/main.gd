@@ -1562,6 +1562,8 @@ func _on_module_message(msg: Dictionary) -> void:
 		lost_panel.visible = false
 	if to == "all" and msg.get("not") is Array and link.user_id in msg["not"]:
 		return  # we get our own version (rules-bot/names.js)
+	if msg.get("only") is Array and not link.user_id in msg["only"]:
+		return  # for those in another scene
 	if making and not str(msg.get("type", "")) in MAKING_ONLY:
 		return
 	if load_state != "" and str(msg.get("type", "")) in LOAD_HOLD:
@@ -1712,17 +1714,10 @@ func _on_module_message(msg: Dictionary) -> void:
 						held_positions = msg
 				else:
 					_place_characters(msg)
-				if is_dm:
-					dm.shown_scene = str(msg.get("playersScene", msg.get("scene", "")))
-					if dm.content != null and str(msg.get("scene", "")) == dm.shown_scene:
-						# Items can be given to every player, whatever scene the GM views.
-						var everyone := {}
-						var in_game = msg.get("players", [])
-						if in_game is Array:
-							for pl in in_game:
-								if pl is Dictionary:
-									everyone[str(pl.get("userId", ""))] = {"name": str(pl.get("name", "?"))}
-						dm.content.others = everyone
+		"where":
+			# Who is in which scene.
+			if is_dm:
+				dm.on_message(msg)
 		"system":
 			# Which rules the bot has for the world's game system.
 			var rule_names: Array = msg["can"] if msg.get("can") is Array else []
@@ -2333,6 +2328,8 @@ func _update_my_body(delta: float) -> void:
 	my_body_last = token.position
 	var speed := moved.length() / maxf(delta, 0.0001)
 	var backwards := speed > 0.05 and Vector3(0, 0, -1).rotated(Vector3.UP, token.rotation.y).dot(moved.normalized()) < -0.3
+	if not riding.mine().is_empty():
+		speed = 0.0  # we sit, however fast it goes
 	for b in [my_body, my_shadow]:
 		b.set_motion(speed, backwards, delta)
 	_update_camera()

@@ -22,6 +22,10 @@
 // their own (scene key "combat"). bot.js says when a fight is on (does.fight); steer and next
 // play it. The tracks play from copies in "3D Combat", so that no other playlist's own order
 // gets in the way. Anyone who changes the music meanwhile has it their way until the fight ends.
+//
+// Groups in different scenes: a sound that plays can be for some scenes only (`w`: their names, none =
+// everybody hears it). A change made for one scene (arg.where = { here, others: the other scenes that
+// players are on }) leaves alone what the others hear. Foundry knows nothing of it: there it just plays.
 
 const USUAL_FADE = 2; // seconds, until the GM sets another
 const REST = 400;     // ms without a step of a volume slider, then Foundry gets it
@@ -48,6 +52,7 @@ function install() {
   let wait = null;
   let told = "";             // the world's combat music as last reported, as text
   let toldLists = "";        // the same for the playlists
+  const heard = new Map();   // id -> the scenes it plays for (missing = everywhere)
   let fades = {};            // id -> how fast the changes not yet reported go, in seconds (null = the sound's own time)
 
   const sounds = () => game.playlists.contents.flatMap((p) => p.sounds.contents);
@@ -62,9 +67,25 @@ function install() {
     const id = idOf(s);
     return { id, p: s.parent.id, path: s.path || "", name: s.name || "", list: s.parent.name || "", layer: layerOf(s), c: isCombat(s),
       v: Number(s.volume) || 0, loop: !!s.repeat, playing: !!s.playing, t0: s.playing ? started.get(id) : 0,
-      f: seconds(s.fade), lf: seconds(s.parent.fade) || null };
+      w: (s.playing && heard.get(id)) || null, f: seconds(s.fade), lf: seconds(s.parent.fade) || null };
   };
   const seconds = (ms) => (Number.isFinite(ms) ? ms / 1000 : null); // null = not set in Foundry
+
+  // ---- For one of several groups (where; without it, or with no other group, everybody is meant)
+  const split = (where) => !!where?.here && where.others.length > 0;
+  const hears = (s, where) => !split(where) || !heard.get(idOf(s)) || heard.get(idOf(s)).includes(where.here);
+  // What to change so that `where` no longer hears a sound: it goes on if others still do.
+  const less = (s, where, stop = STOP) => {
+    const rest = split(where) ? (heard.get(idOf(s)) || [where.here, ...where.others]).filter((n) => n !== where.here && where.others.includes(n)) : [];
+    return rest.length ? { w: rest } : stop;
+  };
+  // ... and so that it does. u = what else changes when it starts; one that plays for others stays as it is.
+  const more = (s, where, u) => {
+    if (!split(where)) return s.playing && heard.has(idOf(s)) ? { ...u, w: null } : u;
+    if (!s.playing) return { ...u, w: [where.here] };
+    const w = heard.get(idOf(s));
+    return !w ? {} : w.includes(where.here) ? (w.length === 1 ? u : {}) : { w: [...w, where.here] };
+  };
 
   // ---- Playlists
   const WAYS = { hand: -1, order: 0, shuffle: 1, all: 2 }; // CONST.PLAYLIST_MODES
@@ -85,14 +106,14 @@ function install() {
     return p;
   };
   // What to change for a playlist to play; from = the tracks to begin with (none: its first).
-  const begin = async (p, from = []) => {
+  const begin = async (p, from = [], where = null) => {
     const all = tracksOf(p), way = wayOf(p), changes = new Map();
     if (!all.length) throw say(`The playlist "${p.name}" is empty.`);
     if (way === "shuffle") await p.update({ seed: Math.floor(Math.random() * 1000) }); // another order each time
     const first = way === "shuffle" && !from.length ? p.sounds.get(p.playbackOrder[0]) || all[0] : all[0];
     const on = way === "all" ? all : way === "hand" && from.length ? from : [from[0] || first];
     for (const s of all) {
-      const u = on.includes(s) ? (s.playing ? {} : { ...START }) : s.playing && oneByOne(p) ? { ...STOP } : {};
+      const u = on.includes(s) ? { ...more(s, where, s.playing ? {} : START) } : s.playing && oneByOne(p) ? { ...STOP } : {};
       const loop = s.getFlag("foundry3d", "loop"); // as it was before a scene's mix changed it
       if (oneByOne(p) && typeof loop === "boolean") Object.assign(u, { repeat: loop, flags: { foundry3d: { loop: null } } });
       if (Object.keys(u).length) changes.set(s, u);
@@ -153,10 +174,18 @@ function install() {
     wait = null;
     if (busy) return;
     const now = new Map(), changed = [];
+    // The next track of a playlist is for whoever heard the one before.
+    for (const s of sounds()) {
+      if (!s.playing || known.get(idOf(s))?.[1].playing || heard.has(idOf(s)) || !oneByOne(s.parent)) continue;
+      const was = s.parent.sounds.contents.map((o) => (o.playing ? null : known.get(idOf(o))?.[1])).find((e) => e?.playing && e.w);
+      if (was) heard.set(idOf(s), was.w);
+    }
     for (const s of sounds()) {
       const id = idOf(s);
-      if (!s.playing) started.delete(id);
-      else if (!started.has(id)) started.set(id, Date.now() - (Number(s.pausedTime) || 0) * 1000);
+      if (!s.playing) {
+        started.delete(id);
+        heard.delete(id);
+      } else if (!started.has(id)) started.set(id, Date.now() - (Number(s.pausedTime) || 0) * 1000);
       const e = entry(s), text = JSON.stringify(e), was = known.get(id);
       now.set(id, [text, e]);
       if (was && was[0] === text) continue;
@@ -181,8 +210,11 @@ function install() {
   const write = async (changes, fade = null) => {
     const lists = new Map();
     if (st && !moving && changes.get(find(st.cur))?.playing === false) st.stopped = true; // however near its end it was (judge)
-    for (const [s, u] of changes) {
+    for (const [s, { w, ...u }] of changes) {
       fades[idOf(s)] = fade;
+      if (w) heard.set(idOf(s), w);
+      else if (w === null || u.playing) heard.delete(idOf(s));
+      if (w !== undefined && !Object.keys(u).length) continue;
       if (!lists.has(s.parent)) lists.set(s.parent, []);
       lists.get(s.parent).push({ _id: s.id, ...u });
     }
@@ -235,10 +267,10 @@ function install() {
 
   const START = { playing: true, pausedTime: null }, STOP = { playing: false, pausedTime: null };
   // For scripts: starting a music track stops the other music; ambience adds up.
-  const start = async (s, { fade, v } = {}) => {
-    const changes = oneByOne(s.parent) && !s.playing ? await begin(s.parent, [s]) : new Map();
-    if (layerOf(s) === "music") for (const o of sounds()) if (o !== s && o.playing && layerOf(o) === "music") changes.set(o, STOP);
-    const u = { ...changes.get(s), ...(s.playing ? {} : START), ...(Number.isFinite(v) && v !== s.volume ? { volume: v } : {}) };
+  const start = async (s, { fade, v, where } = {}) => {
+    const changes = oneByOne(s.parent) && !s.playing ? await begin(s.parent, [s], where) : new Map();
+    if (layerOf(s) === "music") for (const o of sounds()) if (o !== s && o.playing && hears(o, where) && layerOf(o) === "music") changes.set(o, less(o, where));
+    const u = { ...changes.get(s), ...more(s, where, { ...(s.playing ? {} : START), ...(Number.isFinite(v) && v !== s.volume ? { volume: v } : {}) }) };
     if (Object.keys(u).length) changes.set(s, u);
     await write(changes, fade);
   };
@@ -268,7 +300,7 @@ function install() {
   const judge = () => {
     if (!st || st.gone || moving) return;
     const s = find(st.cur);
-    const other = sounds().some((o) => o !== s && o.playing && layerOf(o) === "music");
+    const other = sounds().some((o) => o !== s && o.playing && layerOf(o) === "music" && hears(o, war?.where));
     if (!other && (st.done || (s && s.playing))) return;
     if (!other && !st.stopped && s && !s.repeat && st.len > 0 && (Date.now() - st.t0) / 1000 > st.len - 2) { goOn(); return; } // it ended in the GM's Foundry window
     st.gone = st.scripted ? "script" : "someone";
@@ -356,16 +388,16 @@ function install() {
         st.seen.add(key);
       }
       for (const o of sounds()) {
-        if (o === s || !o.playing || layerOf(o) !== "music") continue;
-        if (st.begun) { changes.set(o, STOP); continue; }
+        if (o === s || !o.playing || layerOf(o) !== "music" || !hears(o, war.where)) continue;
+        if (st.begun) { changes.set(o, less(o, war.where)); continue; }
         // The first track: the music it takes the place of goes on from here afterwards.
         const len = await lengthOf(o.path), at = Math.max(0, (Date.now() - started.get(idOf(o))) / 1000);
-        changes.set(o, { playing: false, pausedTime: len > 0 ? at % len : at });
+        changes.set(o, less(o, war.where, { playing: false, pausedTime: len > 0 ? at % len : at }));
         st.back.push(idOf(o));
       }
       if (!st.begun) await keepBack(st.back);
       if (s.playing) started.set(id, Date.now()); // the same one again, from its beginning
-      changes.set(s, u);
+      changes.set(s, { ...u, w: split(war.where) ? [war.where.here] : null });
       st.begun = true;
       st.done = false;
       st.cur = id;
@@ -383,12 +415,12 @@ function install() {
   // The fight, or the soundtrack in it, is over: the music from before comes back.
   const finish = async (ids) => {
     clearTimeout(endTimer);
-    const back = st ? (st.gone ? null : st.back) : ids;
+    const back = st ? (st.gone ? null : st.back) : ids, where = st?.where;
     st = null;
     if (!back) return;
     const changes = new Map();
     for (const s of combatList()?.sounds.contents || []) if (s.playing) changes.set(s, STOP);
-    for (const s of back.map(find)) if (s && !s.playing) changes.set(s, { playing: true });
+    for (const s of back.map(find)) if (s) changes.set(s, more(s, where, s.playing ? {} : { playing: true }));
     await write(changes);
     await keepBack(null);
   };
@@ -403,9 +435,11 @@ function install() {
   // Brings the soundtrack in line with the fight and the lists.
   const steer = async (anew) => {
     if (!war || !world().on || !tracks().length) return finish();
+    if (st) st.where = war.where; // others may have come or gone
     if (st && st.gone) return;
     if (!st || anew) {
       st = st || fresh();
+      st.where = war.where;
       st.order = fill(true);
       st.fails = 0;
       remember();
@@ -445,16 +479,16 @@ function install() {
 
   const does = {
     // One track. In a playlist that plays one by one it takes the place of the one that plays there.
-    play: async ({ id }) => {
+    play: async ({ id, where }) => {
       const s = need(id);
-      await write(oneByOne(s.parent) ? await begin(s.parent, [s]) : new Map([[s, s.playing ? {} : START]]));
+      await write(oneByOne(s.parent) ? await begin(s.parent, [s], where) : new Map([[s, more(s, where, s.playing ? {} : START)]]));
     },
     stop: ({ id }) => write(new Map([[need(id), STOP]])),
     stopAll: () => write(new Map(sounds().filter((s) => s.playing).map((s) => [s, STOP])), 0.3),
     // Whole playlists.
-    "list-play": async ({ id, with: picked = [] }) => {
+    "list-play": async ({ id, with: picked = [], where }) => {
       const p = needList(id);
-      await write(await begin(p, picked.map(find).filter((s) => s && s.parent === p)));
+      await write(await begin(p, picked.map(find).filter((s) => s && s.parent === p), where));
     },
     "list-stop": ({ id }) => write(new Map(needList(id).sounds.contents.filter((s) => s.playing).map((s) => [s, STOP]))),
     "list-new": async ({ name, layer }) => {
@@ -514,12 +548,12 @@ function install() {
       const p = a.name && !named(a).length ? namedList(a) : null;
       byScript(a.layer);
       if (a.what === "stop") {
-        const on = (p ? p.sounds.contents : a.name ? named(a) : sounds().filter((s) => layerOf(s) === a.layer)).filter((s) => s.playing);
-        return write(new Map(on.map((s) => [s, STOP])), a.fade);
+        const on = (p ? p.sounds.contents : a.name ? named(a) : sounds().filter((s) => layerOf(s) === a.layer)).filter((s) => s.playing && hears(s, a.where));
+        return write(new Map(on.map((s) => [s, less(s, a.where)])), a.fade);
       }
       if (p) { // a whole playlist
-        const changes = await begin(p);
-        if (a.layer === "music") for (const o of sounds()) if (o.parent !== p && o.playing && layerOf(o) === "music") changes.set(o, STOP);
+        const changes = await begin(p, [], a.where);
+        if (a.layer === "music") for (const o of sounds()) if (o.parent !== p && o.playing && layerOf(o) === "music" && hears(o, a.where)) changes.set(o, less(o, a.where));
         if (Number.isFinite(a.v)) for (const s of p.sounds.contents) changes.set(s, { ...changes.get(s), volume: a.v });
         return write(changes, a.fade);
       }
@@ -527,6 +561,22 @@ function install() {
       if (!s && /\.(ogg|mp3|wav)$/i.test(a.name)) s = await add({ path: a.name, layer: a.layer, v: a.v });
       if (!s) throw say(`No sound or playlist named "${a.name}" in Foundry's playlists${a.list ? ` "${a.list}"` : ""}.`);
       await start(s, a);
+    },
+    // Where players are has changed: names = the scenes they are on. here = the only one (they are together
+    // again) or the one some have just gone to, from = where from: what they heard there goes on for them
+    // (its own mix comes after this).
+    groups: async ({ names, here, from }) => {
+      const changes = new Map();
+      for (const s of sounds()) {
+        if (!s.playing) continue;
+        const was = heard.get(idOf(s)) || (names.length > 1 && isCombat(s) && war?.where ? [war.where.here, ...names] : null);
+        if (!was) continue;
+        const now = isCombat(s) && war?.where ? names.filter((n) => n === war.where.here) : names.filter((n) => was.includes(n) || (n === here && was.includes(from)));
+        if (names.length < 2 && now.length) changes.set(s, { w: null });
+        else if (!now.length) changes.set(s, STOP);
+        else if (now.join() !== was.join()) changes.set(s, { w: now });
+      }
+      if (changes.size) await write(changes);
     },
     // The usual fade time; v = change it. Gives it back.
     usual: async ({ v } = {}) => {
@@ -549,7 +599,7 @@ function install() {
     },
     add: async (o) => {
       const s = await add(o);
-      if (o.play) await start(s);
+      if (o.play) await start(s, { where: o.where });
       look();
       return entry(s);
     },
@@ -560,37 +610,39 @@ function install() {
       await steer();
     },
     // A fight begins, ends (on = false) or goes on in a scene (own = its own combat music); same = the lists changed.
-    fight: async ({ on, own, same }) => {
-      war = on ? { own } : null;
+    fight: async ({ on, own, same, where }) => {
+      war = on ? { own, where } : null;
       await steer(!same);
     },
     // What plays, for a mix that brings it back later. In a fight: the music from before it, and
     // fight = combat music is on.
-    now: () => {
-      const fight = !!st && !st.gone;
-      const on = sounds().filter((s) => (s.playing && !isCombat(s)) || (fight && st.back.includes(idOf(s))));
+    now: ({ where } = {}) => {
+      const fight = !!st && !st.gone && (!split(where) || st.where?.here === where.here);
+      const on = sounds().filter((s) => (s.playing && !isCombat(s) && hears(s, where)) || (fight && st.back.includes(idOf(s))));
       return { fight, list: on.map((s) => ({ id: idOf(s), s: s.path || "", n: s.name || "", l: layerOf(s), v: Number(s.volume) || 0, loop: !!s.repeat })) };
     },
     // A scene's mix takes the place of everything that plays. Sounds in both go on.
     // shown = the scene was just shown: combat music goes on, and the mix's music comes after it.
     // again = combat music also comes back if other music had taken its place in this fight.
     // An entry {p, n} is a whole playlist. script = a trigger or macro asked for it.
-    mix: async ({ list, fade, shown, again, script }) => {
-      if (script) byScript("music");
-      again = !!(again && war && st && st.gone === "script" && world().on && tracks().length);
+    // where = the scene it is for, as with everything here.
+    mix: async ({ list, fade, shown, again, script, where }) => {
+      const mine = !split(where) || war?.where?.here === where.here; // the fight is in that scene
+      if (script && mine) byScript("music");
+      again = !!(again && mine && war && st && st.gone === "script" && world().on && tracks().length);
       if (again) {
         st = { ...fresh(), begun: true };
         moving = true; // until its track plays (next)
       }
-      const changes = new Map(), failed = [], battle = shown && st && !st.gone ? st : null, back = [];
+      const changes = new Map(), failed = [], battle = shown && mine && st && !st.gone ? st : null, back = [];
       for (const m of list) {
         try {
           if (m.p) {
             const p = game.playlists.get(m.p) || lists().find((o) => o.name === m.n);
             if (!p) throw say("that playlist is no longer in Foundry.");
             const on = p.sounds.contents.filter((s) => s.playing);
-            for (const s of on) changes.set(s, {});
-            if (!on.length || wayOf(p) === "all") for (const [s, u] of await begin(p)) changes.set(s, u);
+            for (const s of on) changes.set(s, more(s, where, {}));
+            if (!on.length || wayOf(p) === "all") for (const [s, u] of await begin(p, [], where)) changes.set(s, u);
             if (battle) for (const s of p.sounds.contents) {
               if (layerOf(s) !== "music" || !(changes.get(s)?.playing ?? (s.playing && changes.has(s)))) continue;
               back.push(idOf(s));
@@ -604,13 +656,13 @@ function install() {
           if (oneByOne(s.parent) && u.repeat !== s.repeat && typeof s.getFlag("foundry3d", "loop") !== "boolean") u.flags = { foundry3d: { loop: !!s.repeat } }; // its playlist has it back later (begin)
           const after = battle && layerOf(s) === "music";
           if (after) back.push(idOf(s));
-          changes.set(s, { ...(after ? STOP : s.playing ? {} : START), ...u });
+          changes.set(s, after ? { ...STOP, ...u } : more(s, where, { ...(s.playing ? {} : START), ...u }));
         } catch (e) {
           console.error("foundry3d | " + e.message);
           failed.push(`${m.n || m.s}: ${e.message.startsWith("F3D: ") ? e.message.slice(5) : "Foundry couldn't start it."}`);
         }
       }
-      for (const s of sounds()) if (s.playing && !changes.has(s) && !(battle && battle.cur === idOf(s))) changes.set(s, STOP);
+      for (const s of sounds()) if (s.playing && !changes.has(s) && hears(s, where) && !(battle && battle.cur === idOf(s))) changes.set(s, less(s, where));
       if (battle) {
         battle.back = back;
         await keepBack(back);
@@ -631,6 +683,7 @@ function install() {
   // The connection to Foundry was lost and this page is a new one: everything plays on from where it is.
   const before = window.f3dBefore || {};
   const left = combatList()?.getFlag("foundry3d", "fight");
+  for (const [id, w] of before.heard || []) if (find(id)?.playing) heard.set(id, w);
   for (const [id, t0] of before.started || []) if (find(id)?.playing) started.set(id, t0);
   if (before.war) {
     war = before.war;
@@ -675,6 +728,7 @@ class Music {
     if (this.page !== page) await page.exposeFunction("__f3dMusic", (d) => this.changes(d));
     this.page = page;
     const before = this.before = { started: [...(this.before?.started || []), ...[...this.playing.values()].map((e) => [e.id, e.t0])], war: this.war }; // (kept until one start has worked)
+    before.heard = this.playing.size ? [...this.playing.values()].filter((e) => e.w).map((e) => [e.id, e.w]) : this.heard || before.heard; // (heard: from before the bot was started, bot.js)
     this.all.clear(); // Foundry's page is new, and reports everything
     this.playing.clear();
     await page.evaluate(({ v, before }) => { window.f3dUsualFade = v; window.f3dBefore = before; }, { v: USUAL_FADE, before });
@@ -682,7 +736,7 @@ class Music {
     this.usual = (await this.run("usual").catch(() => null)) ?? USUAL_FADE;
     const levels = await this.run("levels").catch(() => null);
     Object.assign(this.levels, levels);
-    if (levels) this.before = null;
+    if (levels) this.before = this.heard = null;
   }
 
   // A step of one of the GM's volume sliders: {track: id} or {list: id} or {all: "music" | "ambience" | "effects"}, v.
@@ -762,8 +816,10 @@ class Music {
 
   // What plays now, for the clients: at = seconds since it began. fades = how fast this
   // change goes (g: the seconds until it is as it should be; out: the same for what stops).
-  mix(fades = {}) {
-    const list = [...this.playing.values()].map((e) => {
+  // scene = where they are ("" = no scene).
+  mix(fades = {}, scene = "") {
+    const here = [...this.playing.values()].filter((e) => !e.w || e.w.includes(scene));
+    const list = here.map((e) => {
       const { id, path, name, layer, loop, t0 } = e, v = e.v * this.listLevel(e.p);
       const fade = this.fadeOf(e);
       const m = { id, path, name, layer, v, loop, k: t0, at: Math.max(0, (Date.now() - t0) / 1000), ...fade };
@@ -773,7 +829,7 @@ class Music {
       }
       return m;
     });
-    const out = Object.fromEntries(Object.entries(fades).filter(([id, s]) => s !== null && !this.playing.has(id)));
+    const out = Object.fromEntries(Object.entries(fades).filter(([id, s]) => s !== null && !here.some((e) => e.id === id)));
     return { list, out, soon: this.soon };
   }
 
@@ -788,7 +844,7 @@ class Music {
   async run(what, arg = {}) {
     try {
       const r = await this.foundry(([w, a]) => window.f3dMusic[w](a), [what, arg]);
-      if (what === "fight") this.war = arg.on ? { own: arg.own } : null;
+      if (what === "fight") this.war = arg.on ? { own: arg.own, where: arg.where } : null;
       return r;
     } catch (e) {
       const own = /F3D: ([^\n]*)/.exec(e.message);
