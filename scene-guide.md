@@ -287,6 +287,12 @@ A `ONCE` trigger that has gone off stays used up, even when the same scene is sh
 - Placing an object: R turns the one in hand 90°, Ctrl+wheel 15°, Shift+wheel resizes it; what is already in the scene stays as it is (use Select to change that). Hold Alt to place it off the grid.
 - Furniture is built from simple low-poly shapes with a texture on each face (a table is about five boxes). Foliage and small clutter use crossed flat images.
 
+### Pictures as scenery
+
+- **Place:** the Pictures tool: pick a picture in the Library ("From my computer..." adds your own), then click the ground or a wall. Upright it stands facing you, or hangs flat on the wall you click. "Lying flat" makes it a piece of floor, or a ceiling with Free place on. Shift+wheel or "Height (m)" sets the size; see-through parts stay see-through.
+- **Far views:** Trees, Hills, Mountains and Clouds are wide strips that players always see, a little paler the further away they are meant to be. Put them behind your scene, one behind the other. "Repeat" makes a strip longer, "Bend" curves it around the scene. The landscape in World > On the horizon is something else: it goes all around and can never be reached.
+- **Walking:** players walk through pictures unless you pick one with Select and tick "Blocks movement". A bent one then blocks everything inside its curve; put an invisible wall there instead.
+
 ### Stickers
 
 - A sticker is a picture on top of a surface: a stain, rune, sign or poster. It follows the surface's shape: round corners, over terrain, from the floor up the wall. See-through parts stay see-through.

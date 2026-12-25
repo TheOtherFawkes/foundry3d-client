@@ -242,6 +242,7 @@ func _init() -> void:
 	_cur_root = _room_root
 	tex = Textures.new()
 	add_child(tex)
+	Models.Pic.tex = tex
 	tex.texture_loaded.connect(_on_texture_loaded)
 	fx = SceneFx.new()
 	fx.view = self
@@ -4181,6 +4182,8 @@ func _build_prop(o: Dictionary) -> void:
 	n.scale = prop_scale(o)
 	if o.get("far", false):
 		_never_fade(n, o.get("fa", 0.0))
+		if Models.Pic.is_pic(o["kind"]):
+			_far_picture(n)
 	add_child(n)
 	o["node"] = n
 	if fx != null and fx.dm:
@@ -4191,6 +4194,23 @@ func _build_prop(o: Dictionary) -> void:
 		var key = props.find_key(o)
 		if key != null:
 			fx.weather.object_changed(key)
+
+
+# The picture of these objects has come: they are built, and what was measured without it is forgotten.
+func _shape_known(kind: String) -> void:
+	footing._bounds.erase(kind)
+	for id in props:
+		if props[id]["kind"] == kind:
+			_build_prop(props[id])
+			footing.forget(id)
+
+
+# Another look for a picture that stands in the scene (picture_piece.gd parse()).
+func set_picture(id: int, d: Dictionary) -> void:
+	if props.has(id) and props[id]["kind"] != Models.Pic.code(d):
+		props[id]["kind"] = Models.Pic.code(d)
+		_build_prop(props[id])
+		footing.forget(id)
 
 
 func move_prop(id: int, x: float, z: float) -> void:
@@ -4249,6 +4269,14 @@ func _never_fade(n: Node3D, fog_on: float) -> void:
 		elif mi is MeshInstance3D and mi.mesh != null:
 			for i in mi.mesh.get_surface_count():
 				mi.set_surface_override_material(i, _unfaded(mi.get_active_material(i), fog_on))
+
+
+# A far picture throws no shadow into the scene, and its empty parts hide nothing.
+func _far_picture(n: Node3D) -> void:
+	for mi: MeshInstance3D in n.find_children("*", "MeshInstance3D", true, false):
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		for i in mi.mesh.get_surface_count():
+			(mi.get_active_material(i) as BaseMaterial3D).depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 
 
 func _unfaded(m: Material, fog_on: float) -> Material:
@@ -4632,7 +4660,10 @@ func prop_scale(o: Dictionary) -> Vector3:
 
 
 func paint_prop(id: int, spec: Dictionary) -> void:
-	if props.has(id) and not Props.is_sprite_kind(props[id]["kind"]):
+	if props.has(id) and Models.Pic.is_pic(props[id]["kind"]):
+		if spec.get("t", "") != "":  # another picture
+			set_picture(id, Models.Pic.parse(props[id]["kind"]).merged({"t": spec["t"], "c": spec.get("c", "ffffff")}, true))
+	elif props.has(id) and not Props.is_sprite_kind(props[id]["kind"]):
 		props[id]["spec"] = spec
 		_build_prop(props[id])
 
@@ -4835,6 +4866,8 @@ func _own_solid(o: Dictionary) -> Array:
 	if Props.is_stone(o["kind"]):
 		# Hanging ones and those low enough to step over stop nobody.
 		return [] if Props.mount(o["kind"]) == "top" or stone_height(o) < STEP_UP else _stone_box(o)
+	if Models.Pic.is_pic(o["kind"]):
+		return []  # one walks through a picture, unless the GM says no
 	if Models.is_kind(o["kind"]):
 		return Models.foot(o["kind"])
 	return Props.KINDS[o["kind"]]["solid"]
@@ -4846,6 +4879,8 @@ func solid_of(o: Dictionary) -> Array:
 	if b == 0:
 		return []
 	var s := _own_solid(o)
+	if b == 1 and Models.Pic.is_pic(o["kind"]):
+		return Models.footprint(o["kind"])
 	return s if not s.is_empty() or b != 1 else (_stone_box(o) if Props.is_stone(o["kind"]) else [0.3, 0.3])
 
 
@@ -4859,7 +4894,7 @@ static func solid_middle(o: Dictionary, solid: Array) -> Vector2:
 
 # Whether a kind stops walking when the DM hasn't said: models do, props.gd as listed.
 func default_block(kind: String) -> bool:
-	return Models.is_kind(kind) or (Props.KINDS.has(kind) and (Props.KINDS[kind]["solid"] as Array).size() == 2)
+	return (Models.is_kind(kind) and not Models.Pic.is_pic(kind)) or (Props.KINDS.has(kind) and (Props.KINDS[kind]["solid"] as Array).size() == 2)
 
 
 func blocks(id: int) -> bool:
@@ -5055,6 +5090,10 @@ func _on_texture_loaded(id: String) -> void:
 	for pair in _waiting.get(id, []):
 		(pair[0] as StandardMaterial3D).albedo_texture = tex.get_texture(id, pair[1])
 	_waiting.erase(id)
+	for key in props:
+		var o: Dictionary = props[key]
+		if Models.Pic.is_pic(o["kind"]) and Models.Pic.parse(o["kind"])["t"] == id and not Models._cache.has(o["kind"]):
+			_shape_known(o["kind"])
 	soft_fx.texture_loaded()
 	road.texture_loaded()
 

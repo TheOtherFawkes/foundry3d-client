@@ -517,7 +517,7 @@ static func shipped_light(kind: String) -> Array:
 
 
 static func _light_by_name(kind: String, lights: Array) -> Array:
-	if lights.is_empty() or not Models.is_kind(kind):
+	if lights.is_empty() or not Models.is_kind(kind) or Models.Pic.is_pic(kind):
 		return []
 	var low := kind.get_file().get_basename().to_lower()
 	for l in lights:

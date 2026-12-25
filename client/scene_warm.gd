@@ -260,7 +260,7 @@ func _objects(data: Dictionary) -> Array:
 func _models(data: Dictionary) -> Array:
 	var out := {}
 	for o in _objects(data):
-		if o is Array and not o.is_empty() and Models.is_kind(str(o[0])) and not Models._cache.has(str(o[0])):
+		if o is Array and not o.is_empty() and Models.is_kind(str(o[0])) and not Models.Pic.is_pic(str(o[0])) and not Models._cache.has(str(o[0])):
 			out[str(o[0])] = false
 	var styles := {}
 	var windows := {}

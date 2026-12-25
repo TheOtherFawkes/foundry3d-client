@@ -284,6 +284,7 @@ Tool settings | Button | Add from the list... | Scene, tool Smooth edges with a 
 Tool settings | Button | Add line | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | Button | Base texture | Scene, tool Walls, type 2
 Tool settings | Button | Check script | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
+Tool settings | Button | Clouds | Scene, tool Pictures
 Tool settings | Button | Delete | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | Button | Done | Scene, a scene added; Scene, a scene added, put down
 Tool settings | Button | Face texture | Scene, tool Walls, type 2
@@ -291,7 +292,9 @@ Tool settings | Button | Flat picture | Play, tool Creature
 Tool settings | Button | Free place | (often)
 Tool settings | Button | Give | Play, tool Item
 Tool settings | Button | Grass: click to take it out. | Scene, tool Smooth edges with a mask
+Tool settings | Button | Hills | Scene, tool Pictures
 Tool settings | Button | Its looks... | Play, tool Creature
+Tool settings | Button | Mountains | Scene, tool Pictures
 Tool settings | Button | Move with the mouse | Scene, a scene added, put down
 Tool settings | Button | New floors | Scene, tool Room; Scene, tool Stairs; Scene, tool Floor
 Tool settings | Button | New walls | Scene, tool Room; Scene, tool Walls; Scene, tool Roof; Scene, tool Walls, type 0; Scene, tool Walls, type 1
@@ -309,9 +312,11 @@ Tool settings | Button | Rotate 0° | Scene, tool Surfaces
 Tool settings | Button | Rough (cave) | Scene, tool Room; Scene, tool Walls; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
 Tool settings | Button | Scatter: mix in one more clutter list, or the object that is | Scene, tool Objects with Scatter
 Tool settings | Button | Texture | Scene, tool Objects; Scene, tool Objects with Scatter
+Tool settings | Button | Trees | Scene, tool Pictures
 Tool settings | Button | Upload sound files... | Scene, tool Sound; Scene, tool Trigger zone, a music line
 Tool settings | Button | Village kit | Scene, tool Room; Scene, tool Walls; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
 Tool settings | CheckBox | Also over objects it touches | Scene, tool Stickers
+Tool settings | CheckBox | Always visible | Scene, tool Pictures
 Tool settings | CheckBox | Autoroof (new rooms get a roof) | Scene, tool Room
 Tool settings | CheckBox | Blocks movement | Scene, tool Objects; Scene, tool Objects with Scatter
 Tool settings | CheckBox | Change its look after placing | Play, tool Creature
@@ -324,8 +329,10 @@ Tool settings | CheckBox | Scatter | Scene, tool Objects; Scene, tool Objects wi
 Tool settings | CheckBox | Show roofs | Scene, tool Roof
 Tool settings | CheckBox | Snap to grid | Scene, tool Floor; Scene, tool Surfaces; Scene, tool Smooth edges; Scene, tool Smooth edges with a mask
 Tool settings | CheckBox | Soft edges | Scene, tool Room; Scene, tool Walls; Scene, tool Stairs; Scene, tool Roof; Scene, tool Floor; Scene, tool Surfaces; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
+Tool settings | CheckBox | Turns to whoever looks | Scene, tool Pictures
 Tool settings | ColorPickerButton | Colour | Scene, tool Light
 Tool settings | ColorPickerButton | Colours the picture. White = unchanged. | Scene, tool Stickers
+Tool settings | ColorPickerButton | Tint | Scene, tool Pictures
 Tool settings | ColorPickerButton | Tint: colours the picture. White = unchanged. | Scene, tool Surfaces
 Tool settings | LineEdit | Name | Scene, tool Doors / Windows; Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | LineEdit | Next name | Scene, tool Checkpoint
@@ -354,7 +361,7 @@ Tool settings | OptionButton | Model | Play, tool Creature
 Tool settings | OptionButton | Mount | Scene, tool Objects; Scene, tool Objects with Scatter
 Tool settings | OptionButton | One click paints | Scene, tool Surfaces
 Tool settings | OptionButton | One click smooths | Scene, tool Smooth edges; Scene, tool Smooth edges with a mask
-Tool settings | OptionButton | Place | Scene, tool Doors / Windows
+Tool settings | OptionButton | Place | Scene, tool Doors / Windows; Scene, tool Pictures
 Tool settings | OptionButton | Polygon: click each corner, then click the first corner agai | Scene, tool Room
 Tool settings | OptionButton | Sound | Scene, tool Sound
 Tool settings | OptionButton | Strip between rows | Scene, tool Walls, type 2
@@ -364,12 +371,14 @@ Tool settings | OptionButton | Wall face | Scene, tool Walls, type 2
 Tool settings | OptionButton | Which edges | Scene, tool Smooth edges; Scene, tool Smooth edges with a mask
 Tool settings | OptionButton | Which sound or playlist the line is about. More of them: the | Scene, tool Trigger zone, a music line
 Tool settings | SpinBox | At height | Scene, a scene added; Scene, a scene added, put down
+Tool settings | SpinBox | Bend (°) | Scene, tool Pictures
 Tool settings | SpinBox | Bright | Scene, tool Light
 Tool settings | SpinBox | Brush size | Scene, tool Floor; Scene, tool Surfaces; Scene, tool Smooth edges; Scene, tool Trigger zone; Scene, tool Trigger zone, a music line; Scene, tool Objects with Scatter; Scene, tool Smooth edges with a mask
 Tool settings | SpinBox | Carries | Scene, tool Sound
 Tool settings | SpinBox | Count | Play, tool Item
 Tool settings | SpinBox | Density per 10 x 10 m | Scene, tool Objects with Scatter
 Tool settings | SpinBox | Dim | Scene, tool Light
+Tool settings | SpinBox | Height (m) | Scene, tool Pictures
 Tool settings | SpinBox | Height | Scene, tool Stickers
 Tool settings | SpinBox | Lump size | Scene, tool Walls, type 1
 Tool settings | SpinBox | Many | Play, tool Creature
@@ -377,6 +386,7 @@ Tool settings | SpinBox | Middle X, Z | Scene, a scene added, put down
 Tool settings | SpinBox | Opacity | Scene, tool Stickers
 Tool settings | SpinBox | Radius (m) | Scene, tool Terrain
 Tool settings | SpinBox | Radius | Scene, tool Light with Darkness
+Tool settings | SpinBox | Repeat | Scene, tool Pictures
 Tool settings | SpinBox | Roughness | Scene, tool Walls, type 1
 Tool settings | SpinBox | Scale | Scene, tool Surfaces
 Tool settings | SpinBox | Segment size | (often)
@@ -407,6 +417,7 @@ Tool strip | Button | Light | (often)
 Tool strip | Button | Measure | (often)
 Tool strip | Button | Music | (often)
 Tool strip | Button | Objects | (often)
+Tool strip | Button | Pictures | (often)
 Tool strip | Button | Roof | (often)
 Tool strip | Button | Room | (often)
 Tool strip | Button | Select | (often)

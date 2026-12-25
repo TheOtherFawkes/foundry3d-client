@@ -23,6 +23,7 @@ const CAM_PITCH_DEFAULT := 1.28  # radians above the ground (about 73 degrees, t
 const CAM_PITCH_MIN := 0.15    # nearly level with the ground
 const CAM_PITCH_MAX := 1.55    # straight down
 const Pointer := preload("res://pointer.gd")
+const PLACING := ["objects", "pictures"]  # tools that put down objects
 const BRUSH_TOOLS := ["floor", "roof", "trigger", "objects"]
 const ORBIT_SPEED := 0.008     # radians per pixel dragged
 const CAM_DIST_PER_ZOOM := 1.044  # camera distance from the focus per unit of zoom
@@ -67,6 +68,7 @@ const Footing := preload("res://footing.gd")
 const BrushMarker := preload("res://brush_marker.gd")
 const BuildGrid := preload("res://build_grid.gd")
 const DmStickers := preload("res://dm_stickers.gd")
+const DmPictures := preload("res://dm_pictures.gd")
 const SoundMixer := preload("res://sound_mixer.gd")
 const Areas := preload("res://areas.gd")
 const TextureLook := preload("res://texture_look.gd")
@@ -391,6 +393,7 @@ var join := DmJoin.new()       # a saved scene laid into this one
 var joins: Array = []          # what came that way (scene_join.gd), saved with the triggers
 var link                       # set by main: foundry_link (paces file uploads)
 var stickers_ui                # dm_stickers.gd: the Stickers tool
+var pictures_ui                # dm_pictures.gd: the Pictures tool
 var uploader                   # asset_upload.gd: textures and sounds from this computer
 var pending_texture := ""      # a texture just uploaded: pick it once the list has it
 
@@ -438,6 +441,9 @@ func _ready() -> void:
 	stickers_ui = DmStickers.new()
 	add_child(stickers_ui)
 	stickers_ui.setup(self)
+	pictures_ui = DmPictures.new()
+	add_child(pictures_ui)
+	pictures_ui.setup(self)
 	marker = BrushMarker.new()
 	view.add_child(marker)
 	marker.setup(self)
@@ -1316,9 +1322,11 @@ func _inspect_object(id: int):
 		return Vector3(snappedf(rad_to_deg(float(d.get("rx", 0.0))), 0.01), snappedf(rad_to_deg(float(d.get("rot", 0.0))), 0.01),
 				snappedf(rad_to_deg(float(d.get("rz", 0.0))), 0.01)), "In degrees; Y turns it on the spot, X and Z tilt it.")
 	add.call("Size", TYPE_FLOAT, "size", func(): return snappedf(float(o.call().get("size", 1.0)), 0.001), "1 = its own size. No upper limit.")
-	add.call("Height", TYPE_FLOAT, "v", func(): return snappedf(_own_height(kind) * float(o.call().get("size", 1.0)) * float(o.call().get("v", 1.0)), 0.01),
+	add.call("Height", TYPE_FLOAT, "v", func(): return snappedf(_own_height(kind) * float(o.call().get("size", 1.0)) * float(o.call().get("v", 1.0)) * Models.SQUARE, 0.01),
 			"In metres. Makes it taller or flatter without making it wider. No upper limit.")
-	if not Props.is_sprite_kind(kind):  # plants made of flat pictures have no surface to texture
+	if Models.Pic.is_pic(kind):
+		pictures_ui.fields(p, add, o)
+	elif not Props.is_sprite_kind(kind):  # plants made of flat pictures have no surface to texture
 		var spec := func() -> Dictionary: return _inspect_object_spec(o.call())
 		var ids: Array = [""]
 		ids.append_array(Textures.BUILT_IN.keys())
@@ -1358,7 +1366,7 @@ func _inspect_object_pos(o: Dictionary) -> Vector3:
 	return Vector3(snappedf(float(o.get("x", 0.0)), 0.01), snappedf(float(o.get("y", 0.0)) + float(o.get("h", 0.0)), 0.01), snappedf(float(o.get("z", 0.0)), 0.01))
 
 
-# How high a kind is at size 1, in metres.
+# How high a kind is at size 1, in squares.
 func _own_height(kind: String) -> float:
 	if Props.is_stone(kind):
 		return SceneView.Bumpy.STONE[kind][0]
@@ -1380,7 +1388,8 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 	if not view.props.has(id):
 		return
 	var titles := {"name": "object name", "pos": "object position", "rot": "object rotation", "size": "object size", "t": "object texture",
-		"s": "texture scale", "r": "texture turn", "c": "object tint", "b": "object blocking", "ground": "object on ground", "m": "surface side", "seed": "object shape", "v": "object height", "far": "always visible", "fa": "fog on it", "sit": "on uneven ground"}
+		"s": "texture scale", "r": "texture turn", "c": "object tint", "b": "object blocking", "ground": "object on ground", "m": "surface side", "seed": "object shape", "v": "object height", "far": "always visible", "fa": "fog on it", "sit": "on uneven ground",
+		"pt": "picture", "pn": "picture repeat", "pbend": "picture bend", "pface": "picture turning", "pc": "picture tint"}
 	var ids: Array = inspect_props.get_meta("textures", [])
 	_inspect_edit(titles[key], "prop:%d:%s" % [id, key], func():
 		var o: Dictionary = view.props[id]
@@ -1402,7 +1411,7 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 			"size":
 				view.footing.keep(id, func(): view.size_prop(id, v))
 			"v":
-				view.footing.keep(id, func(): view.stretch_prop(id, float(v) / (_own_height(str(o["kind"])) * float(o["size"]))))
+				view.footing.keep(id, func(): view.stretch_prop(id, float(v) / Models.SQUARE / (_own_height(str(o["kind"])) * float(o["size"]))))
 			"sit":
 				view.footing.set_sit(id, int(v))
 			"t", "s", "r", "c":
@@ -1416,6 +1425,8 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 				else:
 					spec["c"] = (v as Color).to_html(false)
 				view.paint_prop(id, spec if spec["t"] != "" else {})
+			"pt", "pn", "pbend", "pface", "pc":
+				pictures_ui.set_field(id, key, v, ids)
 			"b":
 				view.set_prop_block(id, v)
 			"far":
@@ -2361,8 +2372,8 @@ func _inspect_info(r: Dictionary) -> Dictionary:
 		"prop":
 			var o: Dictionary = view.props[r["i"]]
 			var k := str(o["kind"])
-			var label := str(Props.KINDS[k].get("label", k)) if Props.KINDS.has(k) else k.get_file().get_basename().capitalize()
-			return {"name": str(o["name"]) if str(o.get("name", "")) != "" else label, "type": "Object (%s)" % label,
+			var label := str(Props.KINDS[k].get("label", k)) if Props.KINDS.has(k) else (Models.Pic.label(k) if Models.Pic.is_pic(k) else k.get_file().get_basename().capitalize())
+			return {"name": str(o["name"]) if str(o.get("name", "")) != "" else label, "type": ("Picture (%s)" if Models.Pic.is_pic(k) else "Object (%s)") % label,
 				"pos": Vector3(float(o["x"]), float(o["y"]) + float(o.get("h", 0.0)), float(o["z"]))}
 		"seg":
 			var pi := view.piece_for(r["edge"])
@@ -2478,7 +2489,7 @@ func _wheel_turn(dir: int) -> void:
 	if InputActions.is_typing(self):
 		return
 	undo_mark("Turn")
-	if tool == "objects":
+	if tool in PLACING:
 		_turn_object(dir, PI / 12.0)
 	elif tool == "stickers":
 		stickers_ui.turn_next(dir * 15.0)
@@ -2525,13 +2536,13 @@ func _scene_keys(event: InputEvent) -> bool:
 		if event.is_action_pressed(k[0]):
 			_set_tool(k[1])
 			return true
-	if tool in ["objects", "select"] and event.is_action_pressed("free_place", false, true):
+	if tool in ["objects", "pictures", "select"] and event.is_action_pressed("free_place", false, true):
 		_set_free_place(not free_place)
 		return true
 	if tool == "select" and gizmo != null and event.is_action_pressed("gizmo_space", false, true):
 		gizmo.set_local(not gizmo.own_axes)
 		return true
-	if tool == "objects" and (event.is_action_pressed("place_up") or event.is_action_pressed("place_down")):
+	if tool in PLACING and (event.is_action_pressed("place_up") or event.is_action_pressed("place_down")):
 		var step := 0.05 if Input.is_action_pressed("no_snap") else 0.25
 		free_h = clampf(free_h + (step if event.is_action_pressed("place_up") else -step), -SceneView.MAX_LEVEL, SceneView.MAX_LEVEL)
 		_set_free_place(true)  # raising or lowering means placing freely
@@ -3267,6 +3278,8 @@ func _use_tool(id: String) -> void:
 			library.set_current(stickers_ui.picture, "texture")
 		"objects":
 			library.set_current(prop_kind, "object")
+		"pictures":
+			library.set_current(pictures_ui.picture, "texture")
 	_show_tool_parts()
 	_update_preview(get_viewport().get_mouse_position())
 
@@ -3676,7 +3689,7 @@ func _apply(screen: Vector2, erase: bool) -> void:
 		if on != null:
 			_paint(screen, on, erase)
 		return
-	if tool == "objects":
+	if tool in PLACING:
 		var sp = _surface_point(screen)
 		if sp != null:
 			_object_click(sp, erase, screen)
@@ -3742,9 +3755,9 @@ func _update_preview(screen: Vector2) -> void:
 			if p != null:
 				_show_box(_flat(box_from), _flat(p))
 		return
-	if tool == "objects":
+	if tool in PLACING:
 		preview.visible = false
-		if prop_drag < 0 and not scatter_check.button_pressed:  # scattering: brush_marker.gd shows the area
+		if prop_drag < 0 and _prop_kind() != "" and not (tool == "objects" and scatter_check.button_pressed):  # scattering: brush_marker.gd shows the area
 			var pl := _placement(screen)
 			if not pl.is_empty():
 				_show_prop_preview(pl)
@@ -3848,7 +3861,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_on_turn_next()
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.pressed and edit_mode and event.shift_pressed \
-			and (tool in ["objects", "stickers"] or (tool == "select" and builder.only_stickers())) \
+			and (tool in ["objects", "pictures", "stickers"] or (tool == "select" and builder.only_stickers())) \
 			and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]:
 		# (macOS turns Shift+wheel into sideways scrolling)
 		var grow := 1.1 if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_LEFT] else 1.0 / 1.1
@@ -3890,7 +3903,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			_set_tool("select")
 		get_viewport().set_input_as_handled()
-	elif edit_mode and tool in ["objects", "effect", "stickers"] and event.is_action_pressed("rotate") and not InputActions.is_typing(self):
+	elif edit_mode and tool in ["objects", "pictures", "effect", "stickers"] and event.is_action_pressed("rotate") and not InputActions.is_typing(self):
 		# R turns the next object or effect (Select turns the picked things above).
 		# Shift+R (rotate_back) also matches rotate: it turns the other way.
 		var step := -PI / 2.0 if event.is_action_pressed("rotate_back") else PI / 2.0
@@ -3898,7 +3911,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			stickers_ui.turn_next(rad_to_deg(step))
 			get_viewport().set_input_as_handled()
 			return
-		if tool == "objects":
+		if tool in PLACING:
 			_turn_object(-1 if step < 0.0 else 1)
 			get_viewport().set_input_as_handled()
 			return
@@ -6575,7 +6588,7 @@ func _build_art_ui() -> void:
 			_on_prop_picked(id)
 		else:
 			_on_texture_picked(id))
-	_button(library_parts[true], "From my computer...", func(): _upload_for("sticker" if tool == "stickers" else "paint")).tooltip_text = \
+	_button(library_parts[true], "From my computer...", func(): _upload_for({"stickers": "sticker", "pictures": "picture"}.get(tool, "paint"))).tooltip_text = \
 			"Copies a picture into Foundry's folder foundry3d-textures and picks it.\nFiles put in that folder by hand show in the list each time you enter Scene mode."
 
 	# Tool settings: Surfaces
@@ -6598,6 +6611,9 @@ func _build_art_ui() -> void:
 	# Stickers
 	tool_parts["stickers"] = _part(tool_box)
 	stickers_ui.build(tool_parts["stickers"])
+	# Pictures
+	tool_parts["pictures"] = _part(tool_box)
+	pictures_ui.build(tool_parts["pictures"])
 	# Objects
 	part = _part(tool_box)
 	tool_parts["objects"] = part
@@ -6704,6 +6720,8 @@ func _fill_textures(files) -> void:
 		match pending_slot:
 			"sticker":
 				stickers_ui.use(pending_texture)
+			"picture":
+				pictures_ui.use(pending_texture)
 			"paint":
 				paint_look.use(pending_texture)
 			_:
@@ -6729,6 +6747,9 @@ func _part(box: Node) -> VBoxContainer:
 func _on_texture_picked(id: String) -> void:
 	if edit_mode and tool == "stickers":
 		stickers_ui.use(id)
+		return
+	if edit_mode and tool == "pictures":
+		pictures_ui.use(id)
 		return
 	paint_look.use(id)
 	if edit_mode and tool != "paint":
@@ -6881,6 +6902,7 @@ func _tex_icon(id: String) -> Texture2D:
 func _on_tex_icon(id: String) -> void:
 	library.icon_ready(id)
 	stickers_ui.icon_ready(id)
+	pictures_ui.icon_ready(id)
 	for m in masks:
 		m.icon_loaded(id)
 	if generator != null:
@@ -7187,7 +7209,15 @@ func _placement(screen: Vector2) -> Dictionary:
 		return {}
 	var at := _prop_snap(sp)
 	var flat := {"x": at.x, "z": at.z, "y": -1.0, "h": free_h if free_place else 0.0, "rot": prop_rot, "rx": 0.0, "rz": 0.0}
+	var pic: bool = tool == "pictures"
+	if pic and _prop_kind() == "":
+		return {}
 	if free_place:
+		if pic and pictures_ui.flat():
+			var lying := _mount_basis(Vector3.UP, "back", pictures_ui.facing()).get_euler()
+			flat.merge({"rot": lying.y, "rx": lying.x, "rz": lying.z, "m": "back"}, true)
+		elif pic:
+			flat["rot"] = wrapf(prop_rot + pictures_ui.facing(), -PI, PI)
 		return flat
 	var from := camera.project_ray_origin(screen)
 	var dir := camera.project_ray_normal(screen)
@@ -7203,7 +7233,7 @@ func _placement(screen: Vector2) -> Dictionary:
 					if SceneView.Rooms.inside([sh], Vector2(q.x, q.z)) and (hit.is_empty() or from.distance_to(q) < from.distance_to(hit["position"])):
 						hit = {"position": q, "normal": Vector3.DOWN}
 						ceil = sh
-		elif _mount() == "top":
+		elif _mount() == "top" and not pic:
 			# Hanging things: from the ceiling above the floor spot pointed at.
 			ceil = _ceiling_shape(Vector2(sp.x, sp.z))
 			if ceil != null:
@@ -7218,19 +7248,20 @@ func _placement(screen: Vector2) -> Dictionary:
 	if not Input.is_action_pressed("no_snap"):
 		var s := p.snapped(Vector3(0.25, 0.25, 0.25))
 		p = s - n * n.dot(s - p)  # the grid point, kept on the surface
-	var mount := _mount()
+	var mount: String = pictures_ui.mount(n) if pic else _mount()
+	var turn: float = pictures_ui.facing() if pic and absf(n.y) > 0.5 else 0.0
 	if _prop_kind() == "column_gen" and n.y > 0.5:
 		# A cave column reaches the ceiling above it, where there is one.
 		var over = _ceiling_shape(Vector2(p.x, p.z))
 		if over != null and _ceiling_y(over) > p.y + 0.1:
 			return {"x": p.x, "z": p.z, "y": view.edit_level, "h": p.y - view.edit_level, "rot": prop_rot, "rx": 0.0, "rz": 0.0,
-					"v": (_ceiling_y(over) - p.y) / (_own_height("column_gen") * prop_size.value)}
+					"v": (_ceiling_y(over) - p.y) / (_own_height("column_gen") * _prop_size())}
 	if mount == "base" and n.y > 0.5 and ground:
-		return _seated({"x": p.x, "z": p.z, "y": -1.0, "h": 0.0, "rot": prop_rot, "rx": 0.0, "rz": 0.0}, _prop_kind(), prop_size.value)
-	var off := mount_offset(_prop_kind(), mount, prop_size.value, 1.0, p)
+		return _seated({"x": p.x, "z": p.z, "y": -1.0, "h": 0.0, "rot": wrapf(prop_rot + turn, -PI, PI), "rx": 0.0, "rz": 0.0}, _prop_kind(), _prop_size())
+	var off := mount_offset(_prop_kind(), mount, _prop_size(), 1.0, p)
 	var o := p + n * off  # the mount side touches the surface
-	var e := _mount_basis(n, mount).get_euler()
-	return {"x": o.x, "z": o.z, "y": view.edit_level, "h": o.y - view.edit_level, "rot": e.y, "rx": e.x, "rz": e.z, "ceil": ceil,
+	var e := _mount_basis(n, mount, turn).get_euler()
+	return {"x": o.x, "z": o.z, "y": view.edit_level, "h": o.y - view.edit_level, "rot": e.y, "rx": e.x, "rz": e.z, "ceil": ceil, "m": mount,
 			"on": view.prop_of_node(hit.get("node"))}
 
 
@@ -7250,6 +7281,8 @@ func mount_offset(kind: String, mount: String, size: float, stretch: float, p: V
 			# Its root goes into the ceiling as deep as the bumps there leave room for.
 			return maxf(0.0, SceneView.Bumpy.ROOT * size * stretch - _bumps_down(Vector2(p.x, p.z)))
 		return 0.0  # its foot lies in the floor
+	if mount == "back" and Models.Pic.is_pic(kind):
+		return bb.end.z * size + 0.01  # flat on the surface, but not in it
 	return bb.end.z * size if mount == "back" else (bb.end.y if mount == "top" else -bb.position.y) * size * stretch
 
 
@@ -7310,10 +7343,12 @@ func _mount(kind := _prop_kind()) -> String:
 # The turn of an object whose mount side lies on a surface facing n; R (prop_rot)
 # spins it about n. Base stays upright on floors and slopes up to 60°, top on
 # ceilings likewise.
-func _mount_basis(n: Vector3, mount: String) -> Basis:
-	var spin := Basis(Vector3.UP, prop_rot)
+func _mount_basis(n: Vector3, mount: String, more := 0.0) -> Basis:
+	var spin := Basis(Vector3.UP, prop_rot + more)
 	if mount == "back":
-		return _arc(Vector3.FORWARD, n) * Basis(Vector3.BACK, prop_rot)  # objects face -Z
+		if n.z > 0.9999:
+			return Basis(Vector3.UP, PI) * Basis(Vector3.BACK, prop_rot + more)  # (_arc would put it there head down)
+		return _arc(Vector3.FORWARD, n) * Basis(Vector3.BACK, prop_rot + (more if n.y < 0.0 else -more))  # objects face -Z
 	if mount == "top":
 		return spin if n.y < -0.5 else _arc(Vector3.UP, -n) * spin
 	return spin if n.y > 0.5 else _arc(Vector3.UP, n) * spin
@@ -7331,6 +7366,8 @@ func _arc(a: Vector3, b: Vector3) -> Basis:
 
 # A kind's mesh bounds at size 1, so a placed object touches its surface.
 func _kind_bounds(kind: String) -> AABB:
+	if Models.Pic.is_pic(kind) and Models._load(kind).is_empty():
+		return AABB(Vector3(-0.5, 0, 0), Vector3(1, 1, 0))  # (not here yet)
 	if not _bounds_cache.has(kind):
 		var n := Models.instance(kind) if Models.is_kind(kind) else Props.build(kind, {}, func(_spec, _local): return preview_mat)
 		_bounds_cache[kind] = Models._bounds(n)
@@ -7339,7 +7376,11 @@ func _kind_bounds(kind: String) -> AABB:
 
 
 func _prop_kind() -> String:
-	return prop_kind
+	return pictures_ui.kind() if tool == "pictures" else prop_kind
+
+
+func _prop_size() -> float:
+	return pictures_ui.size() if tool == "pictures" else prop_size.value
 
 
 # A pick in the object list: the Objects tool places that next.
@@ -7358,7 +7399,7 @@ func _fill_prop_list() -> void:
 # The Blocks movement tick for a new object: -1 when it is what the kind does anyway.
 func _block_choice() -> int:
 	var on := prop_block.button_pressed
-	return -1 if on == view.default_block(_prop_kind()) else int(on)
+	return -1 if tool == "pictures" or on == view.default_block(_prop_kind()) else int(on)
 
 
 # Left click: drag the object under the mouse, or place a new one. Right: remove.
@@ -7371,7 +7412,7 @@ func _object_click(p: Vector3, erase: bool, screen: Vector2) -> void:
 			var to := _prop_snap(p + prop_drag_off)
 			view.footing.keep(prop_drag, func(): view.move_prop(prop_drag, to.x, to.z))
 		return
-	if scatter.on():
+	if tool == "objects" and scatter.on():
 		scatter.stroke(_flat(p))
 		return
 	if effect_placed:
@@ -7381,9 +7422,11 @@ func _object_click(p: Vector3, erase: bool, screen: Vector2) -> void:
 	var pl := _placement(screen)
 	if pl.is_empty():
 		return
-	var nid := view.add_prop(_prop_kind(), pl["x"], pl["z"], pl["rot"], prop_size.value, _new_spec("object"), 0, -1, pl["y"], _block_choice())
+	var nid := view.add_prop(_prop_kind(), pl["x"], pl["z"], pl["rot"], _prop_size(), _new_spec("object"), 0, -1, pl["y"], _block_choice())
 	if nid >= 0:
 		_dress_prop(nid, pl)
+		if tool == "pictures":
+			pictures_ui.dress(nid)
 		if int(pl.get("on", -1)) >= 0:
 			view.attach_prop(nid, int(pl["on"]))  # placed on an object: attached to it
 	if nid < 0:
@@ -7428,8 +7471,8 @@ func _scatter_spot(kind: String, q: Vector2, size: float, rot: float) -> Diction
 # What add_prop() doesn't set of a new object's place (_placement(), _scatter_spot()).
 func _dress_prop(id: int, pl: Dictionary) -> void:
 	var kind: String = view.props[id]["kind"]
-	if _mount(kind) != Props.mount(kind):
-		view.props[id]["m"] = _mount(kind)  # the overridden mount side is kept (the gizmo re-sticks on it)
+	if pl.get("m", _mount(kind)) != Props.mount(kind):
+		view.props[id]["m"] = pl.get("m", _mount(kind))  # the overridden mount side is kept (the gizmo re-sticks on it)
 	view.set_prop_h(id, pl["h"])
 	view.set_prop_tilt(id, pl["rx"], pl["rz"])
 	if pl.has("v"):
@@ -7446,7 +7489,10 @@ func _turn_object(dir := 1, angle := PI / 2.0) -> void:
 
 
 func _resize_object(k: float) -> void:
-	prop_size.value = prop_size.value * k
+	if tool == "pictures":
+		pictures_ui.resize(k)
+	else:
+		prop_size.value = prop_size.value * k
 	_update_preview(get_viewport().get_mouse_position())
 
 
@@ -7469,7 +7515,7 @@ func _show_prop_preview(pl: Dictionary) -> void:
 	var base: float = float(pl["y"]) if float(pl["y"]) >= 0.0 else (view.terrain_y(Vector2(pl["x"], pl["z"])) if view.edit_level < 0.01 else view.edit_level)
 	prop_preview.position = Vector3(pl["x"], base + float(pl["h"]), pl["z"])
 	prop_preview.rotation = Vector3(pl["rx"], pl["rot"], pl["rz"])
-	prop_preview.scale = Vector3(1.0, float(pl.get("v", 1.0)), 1.0) * prop_size.value
+	prop_preview.scale = Vector3(1.0, float(pl.get("v", 1.0)), 1.0) * _prop_size()
 	prop_preview.visible = true
 
 
