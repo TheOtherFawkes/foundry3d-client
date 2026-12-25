@@ -4481,9 +4481,9 @@ async function handle(from, msg) {
         // The GM changed a shop: its prices, and everything it has.
         requireDm(from);
         const id = String(msg.id || "");
-        const items = (Array.isArray(msg.stock) ? msg.stock : []).filter(isRecord).map((l) => ({ ...(l.id ? { id: String(l.id), was: Number(l.was) || 1 } : {}), ref: cleanRef(l.ref), name: cleanText(l.name, 200) || "Item",
+        const items = (Array.isArray(msg.stock) ? msg.stock : []).filter(isRecord).map((l) => ({ k: Number(l.k) || 0, ...(l.id ? { id: String(l.id), was: Number(l.was) || 1 } : {}), ref: cleanRef(l.ref), name: cleanText(l.name, 200) || "Item",
           n: Math.max(1, Math.round(Number(l.n) || 1)), price: l.price === null || l.price === undefined ? null : Math.max(0, Number(l.price) || 0) }));
-        const run = bodyLock.then(() => fill("stock", { sceneId: syncSceneId, id, items, shop: cleanShop(msg.shop), gone: (Array.isArray(msg.gone) ? msg.gone : []).map(String) }));
+        const run = bodyLock.then(() => fill("stock", { sceneId: syncSceneId, id, items, shop: cleanShop(msg.shop), save: String(msg.save || ""), gone: (Array.isArray(msg.gone) ? msg.gone : []).map(String) }));
         bodyLock = run.catch(() => {});
         await run;
         await broadcastPositions();
@@ -6433,7 +6433,7 @@ async function doScript(job, prog, what, stack) {
 async function lookAgain(job) {
   if (!job.presses++) return;
   const side = (r) => (r.userId ? { userId: r.userId } : { id: r.tokenId });
-  const msg = await askClient(stateNow(job.scene), { type: "place-get", ...side(job.ref), to: job.refs.map(side) }, 3000, job.from);
+  const msg = await askClient(stateNow(job.scene), { type: "place-get", ...side(job.ref), them: job.refs.map(side) }, 3000, job.from);
   if (!Array.isArray(msg?.light)) return;
   job.light = job.light.map((l, i) => msg.light[i] || l);
   job.msg = { ...job.msg, inside: msg.inside, self: msg.self };
@@ -7642,7 +7642,7 @@ function askClient(sc, question, wait, first = "") {
     };
     const timer = setTimeout(done, wait, null);
     routeAsks.set(req, { who, done });
-    send({ to: who, scene: sc.name, req, ...question });
+    send({ ...question, to: who, scene: sc.name, req });
   });
 }
 

@@ -273,6 +273,29 @@ globalThis.Combat = class extends Doc {
     await gm.ask({ do: `m.dm._send_here({"type": "act", "by": {"id": "${two.id}"}, "ability": "attack:#0", "targets": [{"userId": "p1"}], "light": [{}]})` });
     await until(() => gret.system.hp.value === hp - 3, "its attack takes 3 hit points now, without a defence");
     await until(() => game.messages.some((c) => c.content.includes("It bites Gret")), "and says so");
+    // A script's second PRESS is quick, and judged by where they stand then: the message says they are far away, next to it they are.
+    await wait(1500);
+    const rope = gret.items.find((i) => i.name === "Rope");
+    await bot.run(`(async () => foundry(Buttons.kept, { actorId: "${gret.id}", set: { key: "use:${rope.id}", entry: { s: 'PRESS "HP +1"\\nPRESS "Sword"\\nSAY "Struck"' } } }))()`);
+    const blows = [];
+    for (const [near, told] of [[true, 50], [false, 1]]) {
+      errors.length = 0;
+      await mike.ask({ do: `m.token.position = m.enemies["${two.id}"]["node"].position + Vector3(${near ? 0.9 : 6}, 0, 0)` });
+      await wait(700);
+      await bot.run(`(globalThis.asked = [], globalThis.look = globalThis.look || lookAgain, lookAgain = async (job) => { const t = Date.now(); await look(job); asked.push([Date.now() - t, job.light[0]?.dist]); })`);
+      await mike.ask({ do: `m._send({"type": "macro-run", "button": "use:${rope.id}", "targets": [{"id": "${two.id}"}], "light": [{"los": true, "dist": ${told}}]})` });
+      await until(() => globalThis.asked.length === 2, "two presses", 6);
+      await wait(600);
+      blows.push([...globalThis.asked[1], errors.join()]);
+      for (let i = 0; i < 6; i++) {
+        const f = await bot.run("(() => { const f = flows.list()[0]; return f && f.prompt ? { id: f.id, step: f.step, c: f.prompt.choices[0].id } : null; })()");
+        if (f) await mike.ask({ do: `m._send({"type": "prompt-answer", "id": ${f.id}, "step": ${f.step}, "choice": "${f.c}"})` });
+        await wait(300);
+      }
+    }
+    check(blows.every((b) => b[0] < 1000), "the second PRESS comes at once: " + blows.map((b) => b[0] + " ms"));
+    check(blows[0][1] < 1.5 && !blows[0][2] && blows[1][1] > 5 && blows[1][2], "... and goes by where they stand now: " + JSON.stringify(blows));
+    errors.length = 0;
   }
   // Tests, macros, triggers.
   const said = () => rolled.length;
@@ -287,6 +310,14 @@ globalThis.Combat = class extends Doc {
   check((await bot.run(`Mac.parseMacro("ROLL hit d20+presence\\nTEST a strength\\nSAY \\"{a}\\"")`)).ok, "macros too");
   check((await bot.run("Mac.parseMacro(macroExample())")).ok, "the example macro is right");
   check((await gm.see("m.dm.trigger_templates.filter(func(t): return t.begins_with('TEST'))"))[0] === "TEST agility DR 12", "the trigger editor's line");
+  // SAY: lines of the same moment stand below each other, a countdown shows one number at a time.
+  const say = (text) => bot.run(`send({ to: "all", type: "trigger-say", scene: "hall", text: "${text}" })`);
+  const reads = () => mike.see("m.say_label.text");
+  await say("five"); await say("and go");
+  await until(async () => (await reads()) === "five\nand go", "two lines at once can both be read");
+  await wait(1000);
+  await say("four");
+  await until(async () => (await reads()) === "four", "a second later the next one takes their place", 3);
   if (module) await buttons();
   // Creatures and the GM's rolls.
   await gm.ask({ do: `m.dm.send.call({"type": "enemy-place", "scene": "hall", "enemies": [{"type": "skeleton-warrior", "x": 2, "z": 0, "rot": 0}]})` });
