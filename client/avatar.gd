@@ -382,7 +382,17 @@ func use_fixed_model(model_path: String) -> void:
 		label.position.y = 1.25 + float(stand.get("lift", 0.0))
 
 
+# It goes on in the pose of the one before: a new skeleton begins in its rest pose, which showed
+# at every change while somebody was being dressed.
 func _use_model(m: Node3D, as_whole := false) -> void:
+	var was := ""
+	var was_at := 0.0
+	var was_speed := 1.0
+	var was_acting := acting
+	if anim != null and is_instance_valid(anim) and anim.is_playing():
+		was = anim.current_animation
+		was_at = anim.current_animation_position
+		was_speed = anim.speed_scale
 	_put(m)
 	_apply_view_mode()
 	acting = false
@@ -404,9 +414,20 @@ func _use_model(m: Node3D, as_whole := false) -> void:
 			anim.seek(anim.current_animation_length, true)
 			current = _clip("die")
 		else:
-			_play(_clip("idle"))
+			var go_on := was != "" and anim.has_animation(was) and not forced
+			current = was if go_on else _clip("idle")
+			if current != "":
+				acting = was_acting and go_on
+				anim.speed_scale = was_speed if go_on else 1.0
+				anim.play(current, 0.0)
+				anim.seek(minf(was_at, anim.current_animation_length) if go_on else 0.0, true)
 	moves.set_dead(dead, _clip("die") == "", true)
 	_keep()
+	if m is Flat:
+		if is_inside_tree():
+			m._process(0.0)  # it faces the viewer from its first picture on
+	elif view_mode != 1:
+		pivot.transform = moves.transform(body_box())
 
 
 # The model hangs from the pivot in place of the one before.

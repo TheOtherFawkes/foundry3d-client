@@ -12,6 +12,7 @@ const PICTURE := "moves_check.png"
 const SceneView := preload("res://scene_view.gd")
 
 var bad := 0
+var _todo := Callable()  # done in the middle of a picture, as the game does it
 
 
 func _ready() -> void:
@@ -34,9 +35,79 @@ func _ready() -> void:
 	var whole := Avatar.default_look("x")
 	whole["whole"] = 1
 	await _check("classic, as a whole", whole)
+	await _steady("classic", Avatar.default_look("x") if Avatar.default_look("x").get("base", "") == "" else Avatar.Parts.preset("Knight"))
+	await _steady("modular", Avatar.default_look("x"))
+	await _steady_flat()
 	view.free()
 	print("MOVES CHECK: ", "all good" if bad == 0 else "%d wrong" % bad)
 	get_tree().quit(1 if bad else 0)
+
+
+func _process(_delta: float) -> void:
+	if _todo.is_valid():
+		_todo.call()
+		_todo = Callable()
+
+
+# Changing the look again and again, as the sliders do: the body goes on in its pose and never shows its rest pose.
+func _steady(name: String, look: Dictionary) -> void:
+	var a := Avatar.new()
+	add_child(a)
+	a.setup_look(look, "x")
+	for i in 20:
+		a.set_motion(0.0, false, 1.0 / 60.0)
+		await get_tree().process_frame
+	var most := 0.0
+	var rest := 0.0
+	var last := _hands(a, false)
+	for i in 40:
+		if i % 4 == 0:
+			look = look.duplicate(true)
+			look["size"] = 1.0 + 0.001 * i
+			_todo = a.apply_look.bind(look)
+		a.set_motion(0.0, false, 1.0 / 60.0)
+		await get_tree().process_frame  # (as it was drawn: some skeletons get their pose at the end of a picture)
+		var now := _hands(a, false)
+		most = maxf(most, now.distance_to(last))
+		rest = maxf(rest, now.distance_to(_hands(a, true)))
+		last = now
+	print("%s: the hand jumps %.3f at most, %.3f away from the rest pose" % [name, most, rest])
+	if rest < 0.1:
+		_wrong(name, "this check says nothing: idle is the rest pose")
+	elif most > rest * 0.25:
+		_wrong(name, "snaps while its look is changed")
+	a.queue_free()
+
+
+# The same for a picture: it faces the viewer from the first picture on.
+func _steady_flat() -> void:
+	var cam := Camera3D.new()
+	add_child(cam)
+	cam.position = Vector3(3, 1, 2)
+	cam.look_at(Vector3(0, 0.6, 0))
+	cam.make_current()
+	var look := {"v": 1, "flat": 1, "art": PICTURE}
+	var a := Avatar.new()
+	add_child(a)
+	a.setup_look(look, "x")
+	for i in 5:
+		await get_tree().process_frame
+	var was: Basis = a.model._quad.global_basis
+	_todo = a.apply_look.bind(look)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var turned := was.x.normalized().distance_to(a.model._quad.global_basis.x.normalized())
+	print("flat: turned by %.3f after a change" % turned)
+	if turned > 0.01 or was.is_equal_approx(Basis.IDENTITY):
+		_wrong("flat", "turns away while its look is changed")
+	a.queue_free()
+	cam.queue_free()
+
+
+func _hands(a: Avatar, rest: bool) -> Vector3:
+	var sk: Skeleton3D = Avatar.Parts.AutoRig.body_skeleton(a.model)
+	var i: int = Avatar.Parts.AutoRig.find_role(sk, "hand.r")
+	return (sk.get_bone_global_rest(i) if rest else sk.get_bone_global_pose(i)).origin
 
 
 # How far the body is out of its rest pose, or what clip shows.

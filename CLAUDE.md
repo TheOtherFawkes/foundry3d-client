@@ -660,6 +660,14 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - **Owner's words:** "there is immediately a chat input of the group rolling for initiative, but it doesn't count towards the real" one. With "party d6" only that d6 is a roll people see. The order within a side still comes from the system's own formula, worked out without a chat line (`acts.js quiet`), at the start and for whoever joins later. With individual initiative every roll counts and is shown.
 - Check: `node tools/check_turns.js`.
 
+### Delete in both modes, no T-pose while dressing (owner reports, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** "the delete keyboard key no longer removes them"; "the model constantly snaps between T-pose and the adjustment".
+- **Delete:** Select picks creatures in Scene mode too, but there the key only knew built things. `dm_mode.gd` asks `selection` / `picked_players` first when nothing built is picked, also for Edit > Delete.
+- Foundry throws after deleting a token when no map is drawn (`canvas` is null), which is always so in the bot's page. Every `deleteEmbeddedDocuments("Token", ..)` has to swallow that when the tokens are gone, or what follows never runs. `tools/stand_in.js` throws the same.
+- **T-pose:** a changed look is a new model, and a new skeleton is drawn once in its rest pose before its animation starts. `avatar.gd _use_model` puts it into the pose of the one before at once. Anything else that swaps a model has to do the same.
+- Checks: `tools/check_laid.js` (Delete), `tests/moves_check.tscn` (look changes).
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):
