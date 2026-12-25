@@ -16,6 +16,7 @@ const Journal = require("./journal.js");
 const Trade = require("./trade.js");
 const Clock = require("./clock.js");
 const Campaign = require("./campaign.js");
+const Fill = require("./fill.js");
 const Joins = require("./joins.js");
 const Turns = require("./turns.js");
 const Looks = require("./looks.js");
@@ -248,6 +249,7 @@ async function install() {
   if (!fights.size) await tab.evaluate(Turns.sweep).catch((e) => console.warn("Could not end old changes of turns: " + e.message));
   await tab.evaluate(Journal.install);
   await tab.evaluate(Trade.install);
+  await tab.evaluate(Fill.install, Array.isArray(gameSystem.data.encounters?.levels) ? gameSystem.data.encounters.levels : Fill.LEVELS);
   await tab.evaluate(Clock.install);
   // A trade, or things taken from a body, cut off halfway: everybody has their things back, before anybody looks.
   await tab.evaluate(Trade.run, { what: "repair" }).catch((e) => console.warn("Could not put a trade back: " + e.message));
@@ -1859,6 +1861,50 @@ async function saveDefault(from, msg) {
   for (const k of s.kinds.values()) await sendLooks(from, { id: k.id });
 }
 
+// Creatures as a GM's client sends them (enemy-place, fill-place). Returns the ids of their tokens, in the same order.
+async function placeFor(enemies, sceneName) {
+  const list = (Array.isArray(enemies) ? enemies : [])
+    .map((e) => ({
+      type: String(e?.type || ""),
+      ref: cleanRef(e?.ref),
+      model: cleanModel(e?.model),
+      attitude: ["enemy", "neutral", "friendly"].includes(e?.attitude) ? e.attitude : "",
+      look: e?.look ? cleanLook(e.look) : null,
+      h: Math.round(Number(e?.look ? e.look.height : e?.h)) || 0, // 0 = as its actor has it
+      tall: !!e?.tall,
+      raw: e?.look || { height: e?.h },
+      draw: !!e?.draw,
+      ...(e?.name ? { name: cleanText(e.name, 200) } : {}),
+      ...(e?.known ? { known: true } : {}),
+      behave: e?.behave ? JSON.stringify(Behave.clean({ ...e.behave, centre: [Number(e?.x), Number(e?.z), Number(e?.y) || 0] })) : "",
+      x: Math.round(Number(e?.x) * 100) / 100,
+      z: Math.round(Number(e?.z) * 100) / 100,
+      rot: Math.round((Number(e?.rot) || 0) * 100) / 100,
+      y: Math.max(0, Math.round((Number(e?.y) || 0) * 100) / 100),
+      scene: sceneName,
+    }))
+    .filter((e) => (ENEMY_TYPES[e.type] || ACTOR_TYPE.test(e.type) || e.ref) && Number.isFinite(e.x) && Number.isFinite(e.z));
+  if (!sceneName) throw new Error("Save the scene first: creatures belong to a saved scene.");
+  if (list.length === 0) throw new Error("Nothing to place.");
+  // Creatures from the content browser: a compendium one is copied into the world once.
+  const resolved = new Map();
+  for (const e of list) {
+    if (!e.ref) continue;
+    const k = e.ref.src + "|" + e.ref.id;
+    if (!resolved.has(k)) resolved.set(k, (await contentLocked(() => foundry(F.contentEnemy, e.ref))).id);
+    e.type = "actor:" + resolved.get(k);
+  }
+  const kinds = [...new Set(list.map((e) => e.type))];
+  const stands = (await foundry(Looks.read, { kinds })).map((k) => Looks.parseStand(k?.stand));
+  for (const e of list) {
+    const s = Looks.standing(e.look || { height: e.h || 50 }, e.raw, stands[kinds.indexOf(e.type)]);
+    Object.assign(e, { look: e.look ? bodyLook(s.look).look : "", h: e.h && s.look.height, own: s.own });
+    delete e.ref;
+    delete e.raw;
+  }
+  return placeEnemies(list);
+}
+
 // Takes creatures out of the game (ids null = all of that scene).
 async function removeEnemies(ids, sceneName) {
   const gone = (id, name) => (ids ? ids.includes(id) : sceneName === name);
@@ -1963,16 +2009,21 @@ async function readLoot(fileName) {
   const list = [];
   const raw = await foundry(F.loadLoot, { fileName });
   for (const l of (Array.isArray(raw) ? raw : [])) {
-    const ref = cleanRef(l && l.ref);
-    if (!ref || !Number.isFinite(l.x) || !Number.isFinite(l.z)) continue;
-    list.push({ id: String(nextLootId++), ref, name: cleanText(l.name, 200) || "Item", count: Math.max(1, Math.round(Number(l.count) || 1)),
+    const ref = cleanRef(l && l.ref), money = l && typeof l.money === "string" ? l.money : ""; // money: where it goes on a character
+    if (!(ref || money) || !Number.isFinite(l.x) || !Number.isFinite(l.z)) continue;
+    list.push({ id: String(nextLootId++), ...(money ? { money } : { ref }), name: cleanText(l.name, 200) || "Item", count: Math.max(1, Math.round(Number(l.count) || 1)),
       x: l.x, z: l.z, y: Number.isFinite(l.y) ? l.y : 0, look: PROP_KINDS.includes(l.look) ? l.look : "chest", ...(typeof l.join === "string" ? { join: l.join } : {}) });
   }
   return list;
 }
 
 // Gives a character (its key) an item (content browser ref) and tells them.
-async function giveTo(userId, s, ref, count, label) {
+async function giveTo(userId, s, ref, count, label, money = null) {
+  if (money) { // { path, name }
+    await foundry(Fill.run, { what: "pay", arg: { actorId: s.actorId, path: money.path, n: count } });
+    sendTo(userId, { type: "trigger-say", text: `${s.character.name} got ${count} ${money.name}.` });
+    return sendSheets(userId);
+  }
   const r = await foundry(F.giveItem, { actorId: s.actorId, ref, count, label: escapeHtml(label) });
   sendTo(userId, { type: "trigger-say", text: `${s.character.name} got ${count > 1 ? count + " x " : ""}${r.name}.` });
   await sendSheets(userId);
@@ -2510,6 +2561,177 @@ async function refreshBodies(changed) {
       send({ to, type: "body-closed", text: pageError(e) });
     }
   }
+  for (const [to, id] of [...shoppers]) {
+    const s = actingSession(to);
+    if (changed.has(id) || changed.has(s?.enemy ? s.tokenId : s?.actorId)) await tellShop(to, id);
+  }
+}
+
+// ---------- Fights, treasure and shops (fill.js) ----------
+
+const fill = (what, arg = {}, ms = 120000) => foundryLong(Fill.run, { what, arg }, ms); // (a big compendium takes a while the first time)
+const KINDS_SOURCE = "kinds"; // the game's own creatures
+
+// What one GM's window asks for, of the scene they view.
+async function fillInfo(to, scene) {
+  const here = [...sessions.values()].filter((s) => s.scene === scene);
+  const actorIds = [...new Set(here.map((s) => s.actorId))];
+  const r = await fill("info", { actorIds });
+  if (Object.keys(ENEMY_TYPES).length) r.sources.unshift({ id: KINDS_SOURCE, of: "Actor", kind: "built-in", name: "The game's own creatures" });
+  const parts = Bodies.parts(r.sources, MAX_MESSAGE);
+  if (!parts.length) parts.push([]);
+  parts.forEach((sources, i) => send({ to, type: "fill-info", scene, ...(i ? {} : { party: r.party, strength: r.strength, money: r.money, levels: r.levels }), sources, first: i === 0, last: i === parts.length - 1 }));
+}
+
+async function fillSuggest(msg) {
+  const what = ["fight", "treasure", "shop"].includes(msg.what) ? msg.what : "fight", of = what === "fight" ? "Actor" : "Item";
+  const ids = [...new Set((Array.isArray(msg.sources) ? msg.sources : []).map(String))];
+  const budget = Math.max(0, Number(msg.budget) || 0), count = Math.max(0, Math.round(Number(msg.count) || 0));
+  if (ids.includes(KINDS_SOURCE)) await contentLocked(() => foundry(F.kindActors, { types: ENEMY_TYPES, rules: characterRules() }));
+  const kinds = ids.includes(KINDS_SOURCE) ? (await foundry(Looks.read, { kinds: Object.keys(ENEMY_TYPES) })).filter(Boolean).map((k) => k.actorId) : [];
+  const { pool, rolls } = await fill("draw", { ids: ids.filter((i) => i !== KINDS_SOURCE), of, rolls: what === "shop" ? count : what === "fight" ? 12 : count || 3 });
+  for (const id of kinds) if (!pool.some((e) => e.ref.id === id)) pool.push(await fill("one", { ref: { src: "world", id }, of }));
+  const all = [...pool, ...rolls.flat()];
+  if (!all.length) return { what, list: [], note: ids.length ? `There is nothing to draw from in what is ticked${of === "Actor" ? ": no creatures with hit points." : "."}` : "Tick where it should come from first." };
+  let list, note = "";
+  if (what === "fight") {
+    list = Fill.fight({ pool, rolls, budget, count, size: Math.max(1, Math.round(Number(msg.size) || 1)) });
+    const weakest = Math.min(...all.map((e) => e.strength).filter((n) => n > 0));
+    if (list.length && weakest > budget * 1.05) note = "Even the weakest of them is stronger than what you asked for.";
+  } else if (what === "treasure") {
+    list = Fill.treasure({ pool, rolls, budget, count, money: msg.money });
+    if (pool.length && pool.every((e) => e.price === null)) note = "None of these items has a price, so their worth is not counted.";
+  } else {
+    list = Fill.wares({ pool, rolls, count: count || 8 });
+    if (list.length < count) note = `Only ${list.length} different things are to be had there.`;
+  }
+  return { what, list, note };
+}
+
+// What the GM left of the suggestions goes into the scene: creatures (some carry things), what lies about, shopkeepers.
+async function fillPlace(from, msg) {
+  const scene = sceneOf(msg);
+  if (!scene) throw new Error("Save the scene first: its creatures and items are kept with it.");
+  const records = (v) => (Array.isArray(v) ? v.filter(isRecord) : []);
+  const spot = (e) => [e.x, e.z].every((n) => Number.isFinite(Number(n)));
+  const creatures = records(msg.creatures).filter(spot), shops = records(msg.shops).filter(spot), laid = records(msg.loot).filter(spot);
+  if (!creatures.length && !shops.length && !laid.length) throw new Error("There is nothing to place.");
+  const things = (list) => records(list).map((l) => ({ ...(l.id ? { id: String(l.id) } : {}), ref: cleanRef(l.ref), name: cleanText(l.name, 200) || "Item", n: Math.max(1, Math.round(Number(l.n) || 1)),
+    ...(l.price === undefined ? {} : { price: l.price === null ? null : Math.max(0, Number(l.price) || 0) }) }));
+  const moneyPath = msg.money && typeof msg.money.path === "string" && /^system(\.\w+)+$/.test(msg.money.path) ? msg.money.path : "";
+  const moneyName = cleanText(msg.money?.label, 60) || "Coins";
+  const ids = [], lootIds = [], troubles = [];
+  const loot = await lootOf(scene);
+  const lay = (at, what, count, look) => {
+    const l = { id: String(nextLootId++), ...what, count, x: Math.round(Number(at.x) * 100) / 100, z: Math.round(Number(at.z) * 100) / 100,
+      y: Math.max(0, Math.round((Number(at.y) || 0) * 100) / 100), look: PROP_KINDS.includes(look) ? look : "chest" };
+    loot.push(l);
+    lootIds.push(l.id);
+  };
+  // Whatever goes wrong with one of them, the others are still put up, and the GM is told.
+  const attempt = async (name, work) => {
+    try {
+      await work();
+    } catch (e) {
+      troubles.push(`${name}: ${pageError(e)}`);
+    }
+  };
+  if (creatures.length) {
+    await attempt("The creatures", async () => {
+      const made = await placeFor(creatures, scene);
+      ids.push(...made);
+      for (const [i, c] of creatures.entries()) {
+        const items = things(c.items), n = Math.max(0, Math.round(Number(c.money) || 0));
+        if (!made[i] || (!items.length && !n)) continue;
+        await attempt(cleanText(c.name, 60) || "A creature", async () => {
+          const left = await fill("stock", { sceneId: syncSceneId, id: made[i], items, money: n && moneyPath ? [[moneyPath, n]] : [] });
+          for (const [path, k] of left) lay(c, { money: path, name: moneyName }, k, "chest"); // it has no purse: at its feet
+        });
+      }
+    });
+  }
+  for (const s of shops) {
+    await attempt(cleanText(s.name, 60) || "The shop", async () => {
+      const rules = characterRules();
+      const { defaultType } = await foundry(F.charOptions, { userId: from, rules, npc: true });
+      const name = cleanText(s.name, 60) || "Shopkeeper";
+      const npc = await contentLocked(() => foundry(F.charCreate, { userId: from, name, type: defaultType, rules, npc: true, attitude: "friendly" }));
+      const [id] = await placeFor([{ ref: { src: "world", id: npc.id }, name, known: true, model: s.model, look: s.look, attitude: "friendly", x: s.x, z: s.z, y: s.y, rot: s.rot }], scene);
+      ids.push(id);
+      await fill("stock", { sceneId: syncSceneId, id, items: things(s.stock), shop: cleanShop(s.shop) });
+    });
+  }
+  for (const l of laid) {
+    const name = cleanText(l.name, 200) || "Item", n = Math.max(1, Math.round(Number(l.n) || 1));
+    await attempt(name, async () => {
+      if (l.money) {
+        if (!moneyPath) throw new Error("the rules module doesn't say where characters keep money.");
+        return lay(l, { money: moneyPath, name: moneyName }, n, l.look);
+      }
+      lay(l, { ref: cleanRef(l.ref) || await contentLocked(() => fill("named", { name })), name }, n, l.look);
+    });
+  }
+  if (lootIds.length) await lootChanged(scene);
+  await broadcastPositions();
+  send({ to: from, type: "fill-placed", scene, ids, loot: lootIds, troubles });
+}
+
+const cleanShop = (s) => {
+  const share = (v, d) => (Number.isFinite(Number(v)) && v !== null ? Math.max(0, Math.round(Number(v) * 100) / 100) : d);
+  return { open: s?.open !== false, sell: share(s?.sell, 1), buy: share(s?.buy, 0.5), endless: !!s?.endless };
+};
+
+const shoppers = new Map(); // Foundry user id -> the token id of the shop they have open
+
+// Who somebody is and whether the shop is in reach: { s, id }.
+function atShop(user, id) {
+  const s = actingSession(user);
+  if (!s) throw new Error("Join first.");
+  const b = states.get(s.scene)?.beings.get(id), at = b && behave.where(b), me = s.at || s.position;
+  if (!at || !me) throw new Error("They are gone.");
+  if (Math.hypot(at.x - me.x, at.z - me.z) > 3 || Math.abs((at.y || 0) - (me.y || 0)) > 1.5) throw new Error("You are too far away.");
+  return s;
+}
+
+async function tellShop(to, id, note = "") {
+  try {
+    const s = atShop(to, id);
+    const r = await fill("shop", { sceneId: syncSceneId, id, customer: actorRef(s) }, 20000);
+    shoppers.set(to, id);
+    const msg = { to, type: "shop", id, ...r, note };
+    if (Buffer.byteLength(JSON.stringify(msg)) > BIG_MESSAGE) for (const l of [...r.wares, ...r.mine]) l.text = "";
+    send(msg);
+  } catch (e) {
+    shoppers.delete(to);
+    send({ to, type: "shop-closed", id, text: pageError(e) });
+  }
+}
+
+async function shopDeal(from, msg) {
+  const id = String(msg.id || "");
+  const s = atShop(from, id);
+  if (!mayAct(from)) throw new Error("Wait for your turn.");
+  const run = bodyLock.then(() => fill("deal", { sceneId: syncSceneId, id, customer: actorRef(s), item: String(msg.item || ""), n: Number(msg.n) || 0, price: Number(msg.price), sell: !!msg.sell }));
+  bodyLock = run.catch(() => {});
+  let done;
+  try {
+    done = await run;
+  } catch (e) {
+    return tellShop(from, id, pageError(e));
+  }
+  const key = s.enemy ? "" : s.ownerId || from;
+  const own = key && sessions.get(key);
+  if (own) own.importSnap = null; // undoing an import would bring back what was sold
+  const turn = turnIn(s.scene);
+  if (key && turn?.player?.userId === key) turn.player.traded.push({ sides: done.sides, result: done.result, i: 0 });
+  if (key) await sendSheets(key);
+  await tellShop(from, id, done.text);
+  for (const [to, at] of [...shoppers]) if (at === id && to !== from) await tellShop(to, id);
+}
+
+async function tellGmShop(to, id) {
+  const r = await fill("shopFor", { sceneId: syncSceneId, id });
+  send({ to, type: "shop-stock", id, ...r });
 }
 
 // ---------- The log-in picture ----------
@@ -4168,46 +4390,70 @@ async function handle(from, msg) {
       }
       case "enemy-place": {
         requireDm(from);
-        const sceneName = sceneOf(msg);
-        const list = (Array.isArray(msg.enemies) ? msg.enemies : [])
-          .map((e) => ({
-            type: String(e?.type || ""),
-            ref: cleanRef(e?.ref),
-            model: cleanModel(e?.model),
-            attitude: ["enemy", "neutral", "friendly"].includes(e?.attitude) ? e.attitude : "",
-            look: e?.look ? cleanLook(e.look) : null,
-            h: Math.round(Number(e?.look ? e.look.height : e?.h)) || 0, // 0 = as its actor has it
-            tall: !!e?.tall,
-            raw: e?.look || { height: e?.h },
-            draw: !!e?.draw,
-            behave: e?.behave ? JSON.stringify(Behave.clean({ ...e.behave, centre: [Number(e?.x), Number(e?.z), Number(e?.y) || 0] })) : "",
-            x: Math.round(Number(e?.x) * 100) / 100,
-            z: Math.round(Number(e?.z) * 100) / 100,
-            rot: Math.round((Number(e?.rot) || 0) * 100) / 100,
-            y: Math.max(0, Math.round((Number(e?.y) || 0) * 100) / 100),
-            scene: sceneName,
-          }))
-          .filter((e) => (ENEMY_TYPES[e.type] || ACTOR_TYPE.test(e.type) || e.ref) && Number.isFinite(e.x) && Number.isFinite(e.z));
-        if (!sceneName) throw new Error("Save the scene first: creatures belong to a saved scene.");
-        if (list.length === 0) throw new Error("Nothing to place.");
-        // Creatures from the content browser: a compendium one is copied into the world once.
-        const resolved = new Map();
-        for (const e of list) {
-          if (!e.ref) continue;
-          const k = e.ref.src + "|" + e.ref.id;
-          if (!resolved.has(k)) resolved.set(k, (await contentLocked(() => foundry(F.contentEnemy, e.ref))).id);
-          e.type = "actor:" + resolved.get(k);
-        }
-        const kinds = [...new Set(list.map((e) => e.type))];
-        const stands = (await foundry(Looks.read, { kinds })).map((k) => Looks.parseStand(k?.stand));
-        for (const e of list) {
-          const s = Looks.standing(e.look || { height: e.h || 50 }, e.raw, stands[kinds.indexOf(e.type)]);
-          Object.assign(e, { look: e.look ? bodyLook(s.look).look : "", h: e.h && s.look.height, own: s.own });
-          delete e.ref;
-          delete e.raw;
-        }
-        const ids = await placeEnemies(list);
+        const ids = await placeFor(msg.enemies, sceneOf(msg));
         send({ to: from, type: "enemy-placed", ids }); // the DM's New NPC opens the new one
+        break;
+      }
+      case "fill-info": {
+        // The GM's window "Fill the scene": the party's strength, and what there is to draw from.
+        requireDm(from);
+        await fillInfo(from, sceneOf(msg));
+        break;
+      }
+      case "fill-suggest": {
+        requireDm(from);
+        send({ to: from, type: "fill-list", ask: msg.ask, ...await fillSuggest(msg) });
+        break;
+      }
+      case "fill-one": {
+        // Something picked in the Library: { ref } or the id of one of the game's own creatures.
+        requireDm(from);
+        const of = msg.of === "Actor" ? "Actor" : "Item", kind = String(msg.kind || "");
+        let ref = cleanRef(msg.ref);
+        if (of === "Actor" && ENEMY_TYPES[kind]) {
+          await contentLocked(() => foundry(F.kindActors, { types: { [kind]: ENEMY_TYPES[kind] }, rules: characterRules() }));
+          ref = { src: "world", id: (await foundry(Looks.read, { kinds: [kind] }))[0].actorId };
+        }
+        if (!ref) throw new Error("Pick something in the Library first.");
+        send({ to: from, type: "fill-list", ask: msg.ask, add: true, list: [await fill("one", { ref, of })], note: "" });
+        break;
+      }
+      case "fill-place": {
+        requireDm(from);
+        await fillPlace(from, msg);
+        break;
+      }
+      case "shop-get": {
+        requireDm(from);
+        await tellGmShop(from, String(msg.id || ""));
+        break;
+      }
+      case "shop-set": {
+        // The GM changed a shop: its prices, and everything it has.
+        requireDm(from);
+        const id = String(msg.id || "");
+        const items = (Array.isArray(msg.stock) ? msg.stock : []).filter(isRecord).map((l) => ({ ...(l.id ? { id: String(l.id) } : {}), ref: cleanRef(l.ref), name: cleanText(l.name, 200) || "Item",
+          n: Math.max(1, Math.round(Number(l.n) || 1)), price: l.price === null || l.price === undefined ? null : Math.max(0, Number(l.price) || 0) }));
+        const run = bodyLock.then(() => fill("stock", { sceneId: syncSceneId, id, items, shop: cleanShop(msg.shop), only: true }));
+        bodyLock = run.catch(() => {});
+        await run;
+        await broadcastPositions();
+        await tellGmShop(from, id);
+        for (const [to, at] of [...shoppers]) if (at === id) await tellShop(to, id);
+        break;
+      }
+      case "shop-look": {
+        // E at somebody who sells what they carry.
+        atShop(from, String(msg.id || ""));
+        await tellShop(from, String(msg.id || ""));
+        break;
+      }
+      case "shop-deal": {
+        await shopDeal(from, msg);
+        break;
+      }
+      case "shop-close": {
+        shoppers.delete(from);
         break;
       }
       case "content-list": {
@@ -4295,7 +4541,7 @@ async function handle(from, msg) {
         await lootChanged(s.scene);
         const turn = turnIn(s.scene);
         if (turn && turn.player && turn.player.userId === (s.ownerId || from)) turn.player.lootTaken.push({ l, scene: s.scene });
-        await giveTo(s.ownerId || from, s, l.ref, l.count, "Picked up");
+        await giveTo(s.ownerId || from, s, l.ref, l.count, "Picked up", l.money ? { path: l.money, name: l.name } : null);
         break;
       }
       case "body-look": {
@@ -7725,6 +7971,7 @@ function onUserConnection(userId, connected) {
   if (playing) pendingMoves.delete(userId);
   possessed.delete(userId);
   looking.delete(userId);
+  shoppers.delete(userId);
   const before = new Map([...sessions.keys()].map((key) => [key, isAway(key)]));
   if (joining.has(userId)) leftEarly.add(userId);
   flows.forget(userId);

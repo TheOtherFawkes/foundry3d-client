@@ -9,7 +9,7 @@
 
 // Messages that can hold creatures or texts about them.
 const TYPES = new Set(["positions", "bodies", "turn-state", "attack-result", "hp-changed", "trigger-hp", "waiting", "prompt",
-  "roll-log", "body", "body-closed", "trade", "trade-asked", "trade-closed", "error", "roll", "graves", "ping"]);
+  "roll-log", "body", "body-closed", "trade", "trade-asked", "trade-closed", "shop", "shop-closed", "error", "roll", "graves", "ping"]);
 // Texts in them in which a creature's name can stand.
 const TEXTS = new Set(["name", "names", "title", "text", "note", "notes", "message", "what", "vs", "result", "label", "how"]);
 const HP = ["hp", "maxHp", "hpBefore"];

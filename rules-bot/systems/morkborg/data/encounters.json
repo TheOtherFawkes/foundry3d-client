@@ -1,0 +1,9 @@
+{
+  "strength": { "hp": 1, "damage": 2, "armor": 2 },
+  "levels": [
+    { "id": "easy", "name": "Easy", "fight": 0.5, "treasure": 1 },
+    { "id": "normal", "name": "Normal", "fight": 0.75, "treasure": 2 },
+    { "id": "hard", "name": "Hard", "fight": 1, "treasure": 3 },
+    { "id": "deadly", "name": "Deadly", "fight": 1.5, "treasure": 5 }
+  ]
+}
