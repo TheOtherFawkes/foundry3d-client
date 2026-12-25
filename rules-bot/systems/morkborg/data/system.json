@@ -10,6 +10,7 @@
   "testDR": 12,
   "creatureTypes": ["creature", "follower"],
   "plainItem": "misc",
+  "itemTypes": ["ammo", "armor", "container", "misc", "scroll", "shield", "weapon"],
   "useKinds": ["power", "feat", "use"],
   "initiative": {
     "party": "party d6",

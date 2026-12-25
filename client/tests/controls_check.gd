@@ -217,6 +217,10 @@ func _dialogs() -> void:
 		dm.open_clean_up()
 		_msg({"type": "cleanup", "first": true, "last": true, "list": [{"id": "x", "name": "Old Gret", "kind": "character", "dead": true}]}))
 	dm._set_edit_mode(false)
+	await _one("Fill the scene", func():
+		dm.open_fill()
+		_msg({"type": "fill-info", "first": true, "last": true, "strength": 20, "party": [{"name": "Gret", "strength": 20}], "money": {"path": "system.silver", "label": "Silver"},
+			"levels": [{"id": "easy", "name": "Easy", "fight": 10, "treasure": 20}], "sources": [{"id": "world:Actor", "of": "Actor", "kind": "world", "name": "All creatures of this world"}]}))
 	await _one("New creature", func():
 		dm.npc_dialog.open()
 		_msg({"type": "char-options", "npc": true, "system": "morkborg", "systemTitle": "MB", "types": [{"id": "creature", "label": "Creature"}, {"id": "follower", "label": "Follower"}], "defaultType": "creature", "builder": null, "owned": []})

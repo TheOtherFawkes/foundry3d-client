@@ -175,6 +175,13 @@ func _play() -> void:
 		"character": {"move": "9", "attacks": "1 per hand", "actions": "no limit"}, "creature": {"move": "9", "attacks": "1", "actions": "no limit"}}})
 	await _look("Play, Turn rules...", {"Turn rules": dm.turn_rules.get_child(0, false)})
 	dm.turn_rules.hide()
+	dm.open_fill()
+	_msg({"type": "fill-info", "first": true, "last": true, "strength": 20, "party": [{"name": "Gret", "strength": 20}], "money": {"path": "system.silver", "label": "Silver"},
+		"levels": [{"id": "easy", "name": "Easy", "fight": 10, "treasure": 20}], "sources": [{"id": "world:Actor", "of": "Actor", "kind": "world", "name": "All creatures of this world"}]})
+	for i in 3:
+		dm.fill._tabs.current_tab = i
+		await _look("Play, Fill the scene..., " + dm.fill._tabs.get_tab_title(i), {"Fill the scene": dm.fill.get_child(0, false)})
+	dm.fill.hide()
 	dm._on_edit_look()
 	await _look("Play, Change look...", {"Character editor": m.look_editor.default_button.get_parent(), "Character editor ": m.look_editor.placed_check.get_parent()})
 	m._close_npc_edit()

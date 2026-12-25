@@ -75,6 +75,7 @@ const TextureLook := preload("res://texture_look.gd")
 const TriggerReset := preload("res://trigger_reset.gd")
 const LooksWindow := preload("res://looks_window.gd")
 const CleanUp := preload("res://clean_up.gd")
+const DmFill := preload("res://dm_fill.gd")
 const StatusWindow := preload("res://status_window.gd")
 const TurnRules := preload("res://turn_rules.gd")
 const DmSplash := preload("res://dm_splash.gd")
@@ -852,6 +853,9 @@ func on_message(msg: Dictionary) -> void:
 		"status-list":
 			if status_window != null:
 				status_window.on_message(msg)
+		"fill-info", "fill-list", "fill-placed", "shop-stock":
+			if fill != null:
+				fill.on_message(msg)
 		"cleanup":
 			if clean_up != null:
 				clean_up.on_message(msg)
@@ -897,6 +901,8 @@ func show_error(text: String) -> void:
 	mixer.show_error(text)
 	if npc_dialog != null:
 		npc_dialog.on_error(text)
+	if fill != null:
+		fill.on_error(text)
 	if npc_dress == "?":
 		npc_dress = ""
 	if turn_label.text.ends_with("..."):  # a start/end that failed
@@ -1194,6 +1200,7 @@ func _show_selection_parts() -> void:
 	creature_buttons["model"].disabled = ids.is_empty()
 	creature_buttons["draw"].disabled = ids.is_empty()
 	creature_buttons["looks"].disabled = ids.is_empty()
+	creature_buttons["shop"].disabled = ids.size() != 1
 	name_check.visible = not ids.is_empty()
 	attitude_row.visible = not ids.is_empty()
 	if not ids.is_empty() and not attitude_pick.get_popup().visible:
@@ -4472,6 +4479,7 @@ func _build_play_ui() -> void:
 	content.on_status = _status
 	content.on_picked = _use_gm_tool
 	content.open_npc = _open_npc_dialog
+	content.open_fill = open_fill
 	content.open_looks = _open_looks
 	content.build(library_parts[false])
 	tool_parts["play:select"] = _part(tool_box)
@@ -4598,6 +4606,10 @@ func _build_creature_box(box: VBoxContainer) -> void:
 			return
 		edit_sheet.open(_picked_characters()))
 	creature_buttons["stats"].tooltip_text = "Everything Foundry keeps of them: hit points, abilities, armor, attack, weapons and other items. For the picked ones, or for all of their kind."
+	creature_buttons["shop"] = _button(row, "Shop...", func():
+		if enemies.has(selected_id):
+			open_fill(selected_id))
+	creature_buttons["shop"].tooltip_text = InputActions.fmt("The picked creature sells what it carries: what it has, its prices, whether it buys, and whether it is open. Players press {use} in front of it.")
 	creature_buttons["look"] = _button(row, "Change look...", _on_edit_look)
 	creature_buttons["look"].tooltip_text = "What the picked creatures look like, in the character editor: a 3D model with outfit, colours and items, the flat picture of their Foundry avatar, or any object or animal. Saved on them for everyone."
 	var more_box := HFlowContainer.new()  # seldom needed
@@ -4714,6 +4726,20 @@ func open_clean_up() -> void:
 	clean_up.open()
 
 
+# Library > Fill the scene...; shop = a creature's token id: only its shop (Selection > Shop...).
+func open_fill(shop := "") -> void:
+	if not _can_edit_enemies(true):
+		return
+	if fill == null:
+		fill = DmFill.new()
+		fill.dm = self
+		add_child(fill)
+	if shop == "":
+		fill.open()
+	else:
+		fill.open_shop(shop, str(enemies[shop]["name"]))
+
+
 # The picked creature's look, as a kind's list takes it.
 func _picked_look() -> Dictionary:
 	if not enemies.has(selected_id):
@@ -4768,6 +4794,7 @@ var status_window: StatusWindow # "Status effects..."
 var turn_rules: TurnRules       # "Turn rules..."
 var effects_label: Label
 var clean_up: CleanUp          # "Clean up..."
+var fill: DmFill               # "Fill the scene...", and "Shop..." of a creature
 var give_menu: MenuButton
 var name_check: CheckBox
 var attitude_row: HBoxContainer
@@ -5225,7 +5252,7 @@ func _on_play_as() -> void:
 
 # Mouse and keys on the map in GM mode, like a strategy game. Returns true if used.
 func _gm_input(event: InputEvent) -> bool:
-	if behave.input(event):
+	if behave.input(event) or (fill != null and fill.map_input(event)):
 		return true
 	if event is InputEventKey and event.pressed and not event.echo:
 		if InputActions.is_typing(self):
@@ -6043,18 +6070,9 @@ func _on_set_height() -> void:
 		send.call({"type": "enemy-height", "id": id, "h": int(height_spin.value)})
 
 
-# Scatter enemies over the free floor squares of the scene's rooms (or around the view
-# centre if it has none).
-func _on_generate() -> void:
-	get_viewport().gui_release_focus()
-	if not _can_edit_enemies(true):
-		return
-	if content.creature().is_empty():
-		_gm_status("Pick a creature in the Library first.")
-		return
-	if content.look_missing():
-		_gm_status("Choose which object they look like first (Tool settings).")
-		return
+# The free squares of the level in shuffled order: inside its rooms, or around the view centre where there are none
+# (in_view: always near the view centre).
+func free_cells(in_view := false) -> Array:
 	var taken := _taken_cells()
 	var free: Array = []
 	var lv := view.edit_level
@@ -6074,7 +6092,28 @@ func _on_generate() -> void:
 					if view.has_floor(Vector2(x, z), lv) and view.wall_clearance(Vector2(x, z), lv) > 0.3:
 						free.append(Vector2i(x, z))
 	free = free.filter(func(c): return not taken.has(c))
+	if in_view:
+		var near := free.filter(func(q): return Vector2(q.x - focus.x, q.y - focus.z).length() < 8.0)
+		if not near.is_empty():
+			free = near
 	free.shuffle()
+	return free
+
+
+# Scatter enemies over the free floor squares of the scene's rooms (or around the view
+# centre if it has none).
+func _on_generate() -> void:
+	get_viewport().gui_release_focus()
+	if not _can_edit_enemies(true):
+		return
+	if content.creature().is_empty():
+		_gm_status("Pick a creature in the Library first.")
+		return
+	if content.look_missing():
+		_gm_status("Choose which object they look like first (Tool settings).")
+		return
+	var free := free_cells()
+	var lv := view.edit_level
 	var n := mini(int(count_spin.value), free.size())
 	if n == 0:
 		_gm_status("No free squares left.")
