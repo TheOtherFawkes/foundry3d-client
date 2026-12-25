@@ -454,11 +454,23 @@ const part = process.argv[2] || ""; // "acts": only what is about Act now and th
   await pick("p:p2");
   await gm.press("One more turn"); await is("Gret  Wolf  Vark  Goblin  Vark", "after a new connection it still holds");
   for (const n of ["Wolf", "Vark", "Goblin", "Vark"]) { await gm.ask({ key: "N" }); await isNow(n, "next"); }
+  // The one whose turn waits is deleted; Done is pressed twice.
+  await gm.ask({ key: "N" });
+  await press(mike, /Roll initiative/, "a new round is rolled for");
+  await is("Gret  Vark  Vark  Wolf  Goblin", "the same side starts again");
+  for (const n of ["Gret", "Vark", "Vark", "Wolf"]) { await isNow(n, "next"); if (n !== "Wolf") { await wait(200); await gm.ask({ key: "N" }); await wait(200); } }
+  await act("p:p1"); await isNow("Gret < Wolf", "Gret acts in the wolf's turn");
+  await gm.ask({ do: `m.dm.send.call({"type": "enemy-delete", "ids": ["${wtok.id}"], "scene": "hall"})` });
+  await is("Gret  Vark  Vark  Goblin", "the wolf is deleted");
+  await gm.ask({ do: `m.dm._on_turn_next(); m.dm._on_turn_next()` });
+  await isNow("Goblin", "it goes on with the next one");
+  await wait(400);
+  await isNow("Goblin", "... once, though Done was pressed twice");
   first = "creatures";
   await gm.ask({ key: "N" });
   await press(mike, /Roll initiative/, "a new round is rolled for");
-  await is("Wolf  Goblin  Gret  Vark  Vark", "the sides are anew, the order within them stays");
-  await isNow("Wolf", "the creatures start");
+  await is("Goblin  Gret  Vark  Vark", "the sides are anew, the order within them stays");
+  await isNow("Goblin", "the creatures start");
   await gm.ask({ key: "T" });
   await until(() => mike.see("not m.turn_active"), "the fight is over");
   Object.values(games).forEach((g) => g.quit());

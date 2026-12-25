@@ -314,6 +314,7 @@ var checkpoint_placed := false
 # Turn-based mode
 var turn_on := false
 var turn_order: Array = []     # who is in the fight, in order: [{userId or id, name}]
+var turn_id := 0               # which turn that is
 var turn_key := ""            # whose turn it is, as _fight_key gives it
 var fight_out := {}            # players, and creatures that are with them, left out of the next fight: id -> true
 var fight_box: VBoxContainer   # the Combat window's list: everyone here, In or Out
@@ -827,6 +828,7 @@ func on_message(msg: Dictionary) -> void:
 			var acting: bool = turn_on and msg.get("waiting") is Array and not msg["waiting"].is_empty()
 			next_button.text = ("Done (%s)" if acting else "Next turn (%s)") % InputActions.key_text("turn_next")
 			turn_trigger = str(msg.get("trigger", ""))
+			turn_id = int(msg.get("turnId", 0))
 			turn_paused = bool(msg.get("paused", false))
 			var tc = msg.get("current", {})
 			turn_enemy = str(tc.get("id", "")) if turn_on and tc is Dictionary and str(tc.get("kind", "")) == "enemy" else ""
@@ -6342,7 +6344,7 @@ func _on_turn_next() -> void:
 	if not turn_on:
 		_status("Turn-based mode is off (%s starts it)." % InputActions.key_text("turn_toggle"))
 		return
-	_send_here({"type": "turn-next"})
+	_send_here({"type": "turn-next", "turnId": turn_id})
 
 
 # Right-drag takes the last effect placed on a square (they stack).

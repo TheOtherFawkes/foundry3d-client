@@ -105,6 +105,19 @@ function install() {
     return combat;
   }
 
+  // Runs a change to who is in it; whoever has the turn keeps it (Foundry works that out by its own order).
+  async function keep(combat, work) {
+    hold(combat);
+    const at = combat?.started ? combat.combatant?.id : null;
+    const r = await work();
+    if (at) {
+      combat.setupTurns?.();
+      const turn = combat.turns.findIndex((c) => c.id === at);
+      if (turn >= 0 && turn !== combat.turn) await combat.update({ turn }, { turnEvents: false });
+    }
+    return r;
+  }
+
   // Puts the combat in this order (ids of all its Combatants); whoever has the turn keeps it.
   async function put(combat, ids) {
     const at = combat.started ? combat.combatant?.id : null;
@@ -143,7 +156,7 @@ function install() {
   async function free(combat) {
     if (order(combat)) await combat.update({ "flags.foundry3d.order": null }, { turnEvents: false });
   }
-  globalThis.foundry3dOrder = { hold, put, free };
+  globalThis.foundry3dOrder = { hold, keep, put, free };
 }
 
 // The GM changes the order. how: "up" or "down" one place, "again" = one more turn in every round, at its end.
@@ -153,11 +166,8 @@ async function change({ combatId, id, how }) {
   const ids = combat.turns.map((c) => c.id), i = ids.indexOf(id);
   if (i < 0) throw new Error("They aren't in the fight any more.");
   if (how === "again") {
-    const c = combat.combatants.get(id), at = combat.combatant?.id;
-    const [made] = await combat.createEmbeddedDocuments("Combatant", [{ tokenId: c.tokenId, sceneId: c.sceneId, actorId: c.actorId, hidden: false, flags: { foundry3d: { again: true } } }], { turnEvents: false });
-    combat.setupTurns?.();
-    const turn = combat.turns.findIndex((o) => o.id === at);
-    if (combat.started && turn >= 0 && turn !== combat.turn) await combat.update({ turn }, { turnEvents: false });
+    const c = combat.combatants.get(id);
+    const [made] = await globalThis.foundry3dOrder.keep(combat, () => combat.createEmbeddedDocuments("Combatant", [{ tokenId: c.tokenId, sceneId: c.sceneId, actorId: c.actorId, hidden: false, flags: { foundry3d: { again: true } } }], { turnEvents: false }));
     return globalThis.foundry3dOrder.put(combat, [...ids, made.id]);
   }
   const j = how === "up" ? i - 1 : i + 1;

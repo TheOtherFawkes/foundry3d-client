@@ -1458,10 +1458,11 @@ async function combatPartyRoll({ combatId }) {
 async function combatRoll({ combatId, tokenId }) {
   const combat = game.combats.get(combatId);
   globalThis.foundry3dOrder?.hold(combat);
-  const c = combat?.combatants.find((o) => o.tokenId === tokenId && !o.flags?.foundry3d?.again);
+  const all = [...(combat?.combatants || [])].filter((o) => o.tokenId === tokenId);
+  const c = all.find((o) => !o.flags?.foundry3d?.again) || all[0];
   if (!c) throw new Error("That character isn't in the fight any more.");
   const own = combat.getFlag("foundry3d", "initiative") === "individual" ? globalThis.foundry3dRules?.individualInitiative?.() : null;
-  await combat.rollInitiative([c.id], own ? { formula: own } : {});
+  await (globalThis.foundry3dOrder?.keep || ((_c, f) => f()))(combat, () => combat.rollInitiative([c.id], own ? { formula: own } : {}));
   return combat.combatants.get(c.id)?.initiative ?? null;
 }
 
@@ -1494,13 +1495,16 @@ async function combatState({ combatId }) {
   };
 }
 
+// After whose turn it was (their entry; if that is gone, Foundry has gone on to the next one already), in which round.
 // Returns { newRound, round, ask }: ask = somebody has to roll for who starts the new round.
-async function combatNext({ combatId }) {
+async function combatNext({ combatId, after = "", round = 0 }) {
   const combat = game.combats.get(combatId);
   if (!combat) throw new Error("Turn-based mode has ended in Foundry.");
   globalThis.foundry3dOrder?.hold(combat);
-  const before = combat.round;
-  await combat.nextTurn();
+  const at = combat.turns.findIndex((c) => c.id === after);
+  const before = after && at < 0 ? round : combat.round;
+  if (at >= 0 && at !== combat.turn) await combat.update({ turn: at });
+  if (!after || at >= 0) await combat.nextTurn();
   const newRound = combat.round > before;
   const party = combat.getFlag("foundry3d", "initiative") === "party" && globalThis.foundry3dRules?.partyInitiative;
   return { newRound, round: combat.round, ask: newRound && !!party };
@@ -1513,7 +1517,7 @@ async function combatRemove({ combatId, tokenIds, entries = [] }) {
   if (!combat) throw new Error("Turn-based mode has ended in Foundry.");
   globalThis.foundry3dOrder?.hold(combat);
   const gone = (c) => tokenIds.includes(c.tokenId) || entries.includes(c.id);
-  const turns = [...combat.turns], at = combat.started ? combat.turn ?? 0 : -1;
+  const turns = [...combat.turns], round = combat.round, at = combat.started ? combat.turn ?? 0 : -1;
   const moved = at >= 0 && !!turns[at] && gone(turns[at]);
   const later = turns.slice(Math.max(at, 0)).find((c) => !gone(c));
   const next = later || turns.find((c) => !gone(c));
@@ -1521,7 +1525,7 @@ async function combatRemove({ combatId, tokenIds, entries = [] }) {
   const newRound = moved && !later && !!next;
   if (at >= 0 && next) {
     const turn = newRound ? 0 : Math.max(combat.turns.findIndex((c) => c.id === next.id), 0);
-    if (newRound) await combat.update({ round: combat.round + 1, turn });
+    if (newRound) await combat.update({ round: round + 1, turn });
     else if (combat.turn !== turn) await combat.update({ turn });
   }
   const party = combat.getFlag("foundry3d", "initiative") === "party" && globalThis.foundry3dRules?.partyInitiative;
@@ -1534,14 +1538,14 @@ async function combatAdd({ combatId, sceneId, tokenId, ask }) {
   const combat = game.combats.get(combatId);
   const t = game.scenes.get(sceneId)?.tokens.get(tokenId);
   if (!combat || !t || combat.combatants.find((c) => c.tokenId === tokenId)) return false;
-  globalThis.foundry3dOrder?.hold(combat);
-  const [cb] = await combat.createEmbeddedDocuments("Combatant", [
+  const keep = globalThis.foundry3dOrder?.keep || ((_c, f) => f());
+  const [cb] = await keep(combat, () => combat.createEmbeddedDocuments("Combatant", [
     { tokenId, sceneId, actorId: t.actorId, hidden: false },
-  ]);
+  ]));
   const mode = combat.getFlag("foundry3d", "initiative");
   if (ask && !(mode === "party" && globalThis.foundry3dRules?.partyInitiative)) return true;
   const own = mode === "individual" ? globalThis.foundry3dRules?.individualInitiative?.() : null;
-  if (cb) await combat.rollInitiative([cb.id], own ? { formula: own } : {});
+  if (cb) await keep(combat, () => combat.rollInitiative([cb.id], own ? { formula: own } : {}));
   return false;
 }
 

@@ -1949,6 +1949,11 @@ async function removeEnemies(ids, sceneName) {
     }
     for (const k of [...sc.acts.keys()]) if (k.startsWith("e:") && gone(k.slice(2), sc.name)) sc.acts.delete(k);
   }
+  // First out of their fights, so that the turn goes on to the right one.
+  for (const turn of [...fights.values()]) {
+    const list = [...new Set([...turn.order, ...[turn, ...turn.waiting].map((f) => f.enemy)].map((o) => o?.tokenId))].filter((id) => id && !sessionByToken(id)[0] && gone(id, turn.scene));
+    if (list.length) await changeFighters(turn.scene, [], list).catch((e) => console.warn("Could not take somebody out of the fight: " + e.message));
+  }
   await foundry(F.enemyDelete, { sceneId: syncSceneId, ids, sceneTag: sceneName });
   for (const [gm, p] of [...possessed]) {
     if (p.enemy && gone(p.tokenId, p.scene)) endPossession(gm, "That enemy was removed.");
@@ -4088,13 +4093,17 @@ async function handle(from, msg) {
         requireDm(from);
         const rolling = turnIn(sceneOf(msg));
         if (rolling?.roll && !rolling.current) for (const f of [...rolling.asking]) await flows.push(f.id, from); // on past the initiative: the GM rolls it
-        else await nextTurn(sceneOf(msg), null);
+        else {
+          const saw = Number(msg.turnId) || 0; // (Done pressed twice ends one turn, not two)
+          if (rolling && saw) await settle(rolling, from);
+          await nextTurn(sceneOf(msg), null, null, saw);
+        }
         break;
       }
       case "turn-act": {
         // The GM lets somebody act now; whoever's turn it is waits. free: without the limits of a turn.
         requireDm(from);
-        await actNow(sceneOf(msg), msg.who, !!msg.free);
+        await actNow(sceneOf(msg), msg.who, !!msg.free, from);
         break;
       }
       case "turn-order": {
@@ -4107,15 +4116,16 @@ async function handle(from, msg) {
         // A player ends their own turn (or the GM the turn of what they play). turnId: which one they saw.
         const p = possessed.get(from);
         const turn = turnOf(from);
-        if (turn?.current && msg.turnId && Number(msg.turnId) !== turn.turnId) break; // over already
+        const saw = Number(msg.turnId) || 0;
+        if (turn?.current && saw && saw !== turn.turnId) break; // over already
         if (p && p.enemy) {
           if (!turn || !turn.enemy || turn.enemy.id !== p.tokenId) throw new Error("It isn't your turn.");
-          await nextTurn(turn.scene, null, p.tokenId);
+          await nextTurn(turn.scene, null, p.tokenId, saw);
           break;
         }
         const uid = p ? p.ownerId : from;
         if (!turn || !turn.player || turn.player.userId !== uid) throw new Error("It isn't your turn.");
-        await nextTurn(turn.scene, uid);
+        await nextTurn(turn.scene, uid, null, saw);
         break;
       }
       case "here":
@@ -6343,7 +6353,7 @@ async function startScript({ from, ref, scene, free = false, what, script, key =
     const t = await targetRef(scene, { targetUserId: o?.userId, targetId: o?.id }).catch(() => null);
     if (t && !refs.some((r) => r.key === t.key)) { refs.push(t); light.push((Array.isArray(msg.light) ? msg.light : [])[i] || {}); }
   }
-  const job = { id, from, ref, scene, free, msg, refs, light };
+  const job = { id, from, ref, scene, free, msg, refs, light, turnId: turnIn(scene)?.turnId || null };
   scripts.set(id, doScript(job, prog, what, key ? [key] : [])
     .catch((e) => { if (!(e instanceof CalledOff)) send({ to: from, type: "error", message: pageError(e) }); })
     .finally(() => scripts.delete(id)));
@@ -6363,8 +6373,9 @@ async function doScript(job, prog, what, stack) {
     run = `${from}-${Date.now()}-${++scriptRuns}`;
   };
   // They may have been given somebody else to play, or their turn may be over, since it began.
-  const may = () => {
+  const may = async () => {
     if (job.free) return requireDm(from);
+    while (turnIn(scene)?.waiting.some((f) => f.turnId === job.turnId)) await new Promise((r) => setTimeout(r, 250)); // somebody acts in between
     const s = actingSession(from);
     if (!s || refOf(from, s).key !== ref.key) throw new CalledOff();
     if (!mayAct(from)) throw new Error(`"${what}" stopped: it isn't your turn any more.`);
@@ -6386,11 +6397,11 @@ async function doScript(job, prog, what, stack) {
   const can = {
     targets: job.refs.map((r) => r.name),
     post,
-    press: (name, withs) => { may(); return pressButton(job, name, withs, stack); },
-    hp: (amount, me) => { may(); return scriptHp(job, amount, me); },
+    press: async (name, withs) => { await may(); return pressButton(job, name, withs, stack); },
+    hp: async (amount, me) => { await may(); return scriptHp(job, amount, me); },
     get: async (name, of) => { const { f } = await field(name, of); return f.k === "bool" ? (f.v ? "yes" : "no") : f.v ?? ""; },
     change: async (name, of, how, value) => {
-      may();
+      await may();
       const { who, item, f } = await field(name, of);
       const v = how === "by" ? (Number(f.v) || 0) + Number(value) : f.k === "bool" ? /^(yes|on|true|1)$/i.test(value) : value;
       if (how === "by" && !Number.isFinite(v)) throw new Error(`"${name}" can't be changed by "${value}".`);
@@ -6476,7 +6487,7 @@ async function scriptHp(job, amount, me) {
   const { ref, scene } = job;
   const refs = me || (amount >= 0 && !job.refs.length) ? [ref] : job.refs;
   if (!refs.length) throw new Error("Click a character first: that is your target.");
-  const done = await foundry(Buttons.hitPoints, { who: refs, delta: amount });
+  const done = await aside(job, () => foundry(Buttons.hitPoints, { who: refs, delta: amount }));
   if (!done.length) return;
   const side = (r) => ({ userId: r.userId || "", id: r.enemy ? r.tokenId : "", name: r.name });
   const list = done.map((d) => ({ ...d, ref: refs[d.i], amount: d.hp - d.before }));
@@ -6484,7 +6495,7 @@ async function scriptHp(job, amount, me) {
   for (const c of list) if (c.amount < 0) noteBlow(c.ref, c.hp, ref);
   const attackId = String(nextAttackId++);
   attackLog.set(attackId, { changes: list.map((c) => ({ target: c.ref, damage: -c.amount })), attacker: ref.name, targetName: names, userId: ref.userId || "",
-    turnId: turnIn(scene)?.turnId || null, flowId: -1 });
+    scene, turnId: job.turnId, flowId: -1 });
   send({ to: "all", type: "hp-changed", scene, attackId, attacker: side(ref), names, list: list.map((c) => ({ ...side(c.ref), amount: c.amount, hp: c.hp, maxHp: c.maxHp, dead: c.dead })) });
   await broadcastPositions();
   for (const c of list) {
@@ -6591,7 +6602,21 @@ function takeTurn(turn, { current, player, enemy }, entry = "") {
 
 const tokenOf = (o) => (o?.userId ? sessions.get(String(o.userId))?.tokenId : o?.id && String(o.id)) || "";
 
-async function actNow(name, who, free) {
+// What whoever has the turn has already begun (an attack, taking something) is carried out first. by: whose
+// message this is; it can't wait for itself.
+async function settle(turn, by) {
+  const users = [...new Set([...sessions.keys(), ...possessed.keys()])].filter((u) => u !== by && actingSession(u)?.tokenId === (turn.player || turn.enemy)?.tokenId);
+  await Promise.race([Promise.all([asideLock, ...users.map((u) => queues.get(u))]), new Promise((r) => setTimeout(r, 4000))]);
+}
+
+async function actNow(name, who, free, by = "") {
+  const on = turnIn(name);
+  if (on?.current) {
+    // Nothing new from them now, but their last steps.
+    if (on.player) moveGrace = { userId: on.player.userId, until: Date.now() + 6000 };
+    on.hold = true;
+    await settle(on, by).finally(() => { on.hold = false; });
+  }
   return withTurnLock(async () => {
     const turn = turnIn(name);
     if (!turn) throw new Error(fights.has(name) ? "This fight is paused until players are back in the scene." : "Turn-based mode is off.");
@@ -6658,8 +6683,9 @@ function keepOthers(p, a, b) {
 let asideLock = Promise.resolve();
 async function aside({ scene, turnId }, work) {
   const turn = fights.get(scene);
-  if (!turnId || !turn?.mixed?.has(turnId) || turnId === turn.turnId) return work();
-  const run = asideLock.then(async () => {
+  if (!turn?.mixed) return work();
+  const run = asideLock.then(async () => { // (one at a time, or one would be counted to the other)
+    if (!turnId || !turn.mixed.has(turnId) || turnId === turn.turnId) return work();
     const f = turn.waiting.find((o) => o.turnId === turnId && o.was), p = turn.player;
     const see = async (one) => (one && sessions.has(one.userId) ? howIs(turn, one) : null);
     const a = await see(f?.player), b = await see(p);
@@ -6706,9 +6732,8 @@ async function goBack(turn) {
     if (now.seat?.id !== f.was.seat?.id) p.rides = now.seat;
     for (const [id, at] of Object.entries(now.rode)) if (f.was.rode[id] && far(at, f.was.rode[id])) p.rode.set(id, at);
   }
-  await readBudget(turn);
   console.log(`${turn.current.name}'s turn goes on.`);
-  broadcastTurn(turn.scene);
+  await readBudget(turn).finally(() => broadcastTurn(turn.scene));
   if (turn.player && isAway(turn.player.userId)) tellAwayTurn(turn.player.userId, sessions.get(turn.player.userId));
 }
 
@@ -6739,6 +6764,7 @@ async function beginTurn(turn) {
     if (!st || !st.current) throw new Error("Turn-based mode has ended in Foundry.");
     turn.round = st.round;
     turn.order = st.order;
+    turn.entry = st.current.entry;
     const made = await turnOfToken(turn, st.current.tokenId);
     if (made && !made.dead) {
       takeTurn(turn, made, st.current.entry);
@@ -6758,7 +6784,7 @@ async function beginTurn(turn) {
 
 // On to the next in Foundry's order. True if that starts a new round.
 async function stepTurn(turn) {
-  const r = await foundry(F.combatNext, { combatId: turn.combatId });
+  const r = await foundry(F.combatNext, { combatId: turn.combatId, after: turn.entry, round: turn.round });
   turn.round = r.round;
   if (r.ask) turn.roll = "party";
   return r.newRound;
@@ -6993,12 +7019,13 @@ async function goOnFights() {
 
 // Move on to the next turn. With `userId`, only if it is still that player's
 // turn (checked inside the lock), so a late "end turn" can't skip the next one.
-async function nextTurn(name, userId, enemyId) {
+async function nextTurn(name, userId, enemyId, turnId = 0) {
   return withTurnLock(async () => {
     const turn = turnIn(name);
     if (!turn) throw new Error(fights.has(name) ? "This fight is paused until players are back in the scene." : "Turn-based mode is off.");
     if (userId != null && !(turn.player && turn.player.userId === userId)) return;
     if (enemyId != null && !(turn.enemy && turn.enemy.id === enemyId)) return;
+    if (turnId && turn.current && turn.turnId !== turnId) return;
     if (turn.roll && !turn.waiting.length) return; // initiative first
     // Nobody may act while the turn changes. The player whose turn ends still
     // gets their last movement (already on its way) stored for a moment.
@@ -7016,6 +7043,7 @@ async function nextTurn(name, userId, enemyId) {
 function mayAct(userId) {
   const turn = turnOf(userId);
   if (!turn) return true;
+  if (turn.hold) return false; // the GM is just letting somebody else act
   // The GM playing a token acts on that token's turn: an enemy's, or its player's.
   const p = possessed.get(userId);
   if (p) return p.enemy ? !!(turn.enemy && turn.enemy.id === p.tokenId) : !!(turn.player && turn.player.userId === p.ownerId);
