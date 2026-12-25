@@ -156,6 +156,7 @@ var possess_enemy := false     # true: an enemy token; false: a joined player's 
 var possess_owner := ""        # that character's key in `others`, "" for an enemy
 var graves                     # the gravestones of dead characters (graves.gd)
 var graves_in: Array = []      # ... as far as the message has come
+var riding                     # vehicles and who is on them (riding.gd)
 var party                      # the player's own characters as portraits (party_bar.gd)
 var gm_scene_copy = null       # Play as: the GM's working copy of the scene, restored on return
 var gm_scene_level := 0.0      # and the level the GM was building on
@@ -622,12 +623,13 @@ func _update_camera() -> void:
 		death.place_camera(camera)
 		view.fx.set_eyes(camera.position)
 		return
-	var eye := token.position + Vector3(0, EYE_HEIGHT, 0)
+	var stands: Vector3 = token.position + (riding.my_seat if riding != null else Vector3.ZERO)
+	var eye := stands + Vector3(0, EYE_HEIGHT, 0)
 	if my_shadow != null and my_shadow.model != null:
 		# The shadow stands on the ground; the body we see hangs from the camera.
-		my_shadow.position = token.position
+		my_shadow.position = stands
 		my_shadow.rotation.y = token.rotation.y
-		eye = token.position + Vector3(0, my_shadow.eye_height() + cam_up + cam_lag, 0)
+		eye = stands + Vector3(0, my_shadow.eye_height() + cam_up + cam_lag, 0)
 		my_body.rotation.y = token.rotation.y
 		# Its feet on the bumps the camera glides over (its neck never up into the picture).
 		my_body.hang(eye + Vector3(0, clampf(my_shadow.ground.position.y * my_shadow.scale.y - cam_up, -0.3, 0.04), 0))
@@ -749,8 +751,15 @@ func _build_ui() -> void:
 	InputActions.bind_text(gm_return_button, "text", "Return to GM ({return_gm})")
 	gm_return_button.tooltip_text = "Back to the GM view, as you left it."
 	hud.add_piece("return_gm", gm_return_button, false)  # only while the GM plays a character
+	riding = preload("res://riding.gd").new()
+	riding.main = self
+	add_child(riding)
 	party = preload("res://party_bar.gd").new()
 	party.pick = _go_into
+	party.order = func(what: String, e: Dictionary, to: String): _order(what, e, to)
+	party.players = func() -> Array:
+		return others.keys().filter(func(u): return not others[u].get("away", false) and not others[u].get("extra", false)) \
+				.map(func(u): return {"id": u, "name": others[u].get("name", "?")})
 	party.body_of = func(e: Dictionary): return _body_of({"userId": e.get("userId", ""), "id": e.get("tokenId", "")})
 	party.look_of = func(e: Dictionary) -> Dictionary: return looks.get(str(e.get("userId", "")), {})
 	hud.add_piece("party", party, false)  # from two characters on (message "party")
@@ -1357,6 +1366,37 @@ func _go_into(e: Dictionary) -> void:
 	if not bool(e.get("here", true)):
 		var p := _spot_beside()
 		msg["near"] = {"x": p.x, "z": p.z, "y": p.y}
+	_send(msg)
+
+
+# What we tell our characters nobody is in: "follow", "stay", "go" (to where we look) or
+# "give" (to a player: to). One of them, or (e empty) all.
+func _order(what: String, e: Dictionary, to := "") -> void:
+	if is_dm or load_state != "" or making:
+		return
+	var who: Array = [e] if not e.is_empty() else party.entries.filter(func(x): return bool(x.get("here", false)) and not bool(x.get("current", false)) \
+			and not bool(x.get("dead", false)) and str(x.get("by", "")) == "")
+	if who.is_empty():
+		roll_label.text = "You have no followers here."
+		return
+	var list: Array = who.map(func(x): return {"tokenId": str(x["tokenId"])} if str(x.get("tokenId", "")) != "" else {"actorId": str(x.get("actorId", ""))})
+	if what == "go":
+		# (through whoever stands in the way: often the follower itself)
+		var aim: Vector2 = pointer._aim() if e.is_empty() else get_viewport().get_visible_rect().size / 2.0
+		var hit: Dictionary = view.surface_hit(camera.project_ray_origin(aim), camera.project_ray_normal(aim))
+		var spot = hit.get("position")
+		var pf := Pathfind.new(view)
+		if spot == null or not await pf.ready(get_tree()):
+			roll_label.text = "Look at the ground where they should go."
+			return
+		var places := pf.places(spot, who.size(), {})
+		for i in who.size():
+			var node = _body_of({"userId": who[i].get("userId", ""), "id": who[i].get("tokenId", "")})
+			var way := pf.find((node as Node3D).position, places[i] if i < places.size() else spot) if node != null else {"points": []}
+			list[i]["path"] = Pathfind.to_list(way["points"])
+	var msg := {"type": "party-order", "do": what, "who": list}
+	if to != "":
+		msg["player"] = to
 	_send(msg)
 
 
@@ -2376,13 +2416,19 @@ func _process(delta: float) -> void:
 		say_timer -= delta
 		if say_timer <= 0.0:
 			say_label.visible = false
+	riding.restore()
 	for id in others:
-		_play_other(others[id], delta)
+		if riding.rides("p:" + id):
+			_replay(others[id], delta)
+		else:
+			_play_other(others[id], delta)
 	if load_state == "" and not view.scene_loading:  # no floors to stand on yet: they would fall
 		var nth := Engine.get_process_frames()
 		for id in enemies:
 			nth += 1
 			var en: Dictionary = enemies[id]
+			if riding.moves(id):
+				continue
 			if int(en.get("still", 0)) > 3:
 				# A body at rest: now and then is enough, in case the ground under it changed.
 				if nth % 30 != 0:
@@ -2434,6 +2480,14 @@ func _process(delta: float) -> void:
 		_update_move_ring()
 		_update_reach(delta)
 		return  # the GM walks us: no steps of our own until we are there
+	if riding.carried():
+		# Somebody else drives, or it goes by itself: we only look around.
+		path_buffer.clear()
+		sample_timer = 0.0
+		send_timer = 0.0
+		_update_move_ring()
+		_update_reach(delta)
+		return
 	var typing := InputActions.is_typing(self)
 	var along := _travels()
 	if typing and not along:
@@ -2478,7 +2532,7 @@ func _process(delta: float) -> void:
 		token.rotation.y = wrapf(token.rotation.y + turn * TURN_SPEED * delta, -PI, PI)
 		var forward := Vector3(0, 0, -1).rotated(Vector3.UP, token.rotation.y)
 		var right := Vector3(1, 0, 0).rotated(Vector3.UP, token.rotation.y)
-		var motion := (forward * walk + right * strafe).limit_length(1.0) * MOVE_SPEED * my_pace * delta
+		var motion: Vector3 = (forward * walk + right * strafe).limit_length(1.0) * (riding.speed() if riding.driving() else MOVE_SPEED * my_pace) * delta
 		if motion.length() > remaining:
 			motion = motion.normalized() * remaining
 		if motion != Vector3.ZERO:
@@ -3690,11 +3744,15 @@ func _answer_route(msg: Dictionary) -> void:
 		var began := Time.get_ticks_usec()
 		for ask in msg["list"]:
 			var id := str(ask.get("id", ""))
-			if not enemies.has(id) or enemies[id]["dead"]:
+			var from: Vector3
+			if ask.has("userId"):
+				from = Vector3(float(ask["from"][0]), float(ask["from"][2]), float(ask["from"][1]))  # a player's character
+			elif not enemies.has(id) or enemies[id]["dead"]:
 				out.append({"id": id, "dead": true})
 				continue
-			var from: Vector3 = (enemies[id]["node"] as Node3D).position
-			var way := Roam.answer(pf, view, from, ask, _creatures_near(pf, id))
+			else:
+				from = (enemies[id]["node"] as Node3D).position
+			var way := Roam.answer(pf, view, from, ask, _creatures_near(pf, id, ask.has("follow")))
 			way["id"] = id
 			way["start"] = Pathfind.to_list([from])[0]
 			way["points"] = Pathfind.to_list(way["points"])
@@ -3705,9 +3763,13 @@ func _answer_route(msg: Dictionary) -> void:
 	_send({"type": "route", "req": msg.get("req"), "list": out})
 
 
-# Where the other living creatures stand or are going (Vector2 -> level).
-func _creatures_near(pf: Pathfind, but: String) -> Dictionary:
+# Where the other living creatures stand or are going (Vector2 -> level). people: the players' characters too.
+func _creatures_near(pf: Pathfind, but: String, people := false) -> Dictionary:
 	var out := {}
+	for uid in others if people else {}:
+		if "p:" + str(uid) != but:
+			var q: Vector3 = others[uid]["node"].position
+			out[Vector2(q.x, q.z)] = pf._level_at(q)
 	for id in enemies:
 		if id != but and not enemies[id]["dead"]:
 			var t: Vector3 = enemies[id]["target"]
@@ -3841,6 +3903,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if hud.hotbar.handle_event(event):
 			get_viewport().set_input_as_handled()
 			return
+		for a in [["followers", ""], ["followers_go", "go"]]:
+			if not is_dm and event.is_action_pressed(a[0], false, true):
+				_order(a[1] if a[1] != "" else ("stay" if party.anyone_follows() else "follow"), {})
+				get_viewport().set_input_as_handled()
+				return
 		for a in [["next_character", 1], ["previous_character", -1]]:
 			if not is_dm and event.is_action_pressed(a[0], false, true):
 				_go_into(party.next(a[1]))
@@ -3920,6 +3987,9 @@ func _use_nearby() -> void:
 		return
 	var p := Vector2(token.position.x, token.position.z)
 	var di := view.usable_door_near(p, 1.6, token.position.y)
+	if riding.rides(riding.my_key()) and (di < 0 or view.door_open.has(view.door_key(di))):
+		riding.use()  # (a shut door in its way opens first)
+		return
 	var body := _body_near(di >= 0 or _loot_near() >= 0 or _use_spot_here() != "")
 	if body != "":
 		loot_window.look(target_of(body))
@@ -3930,6 +4000,8 @@ func _use_nearby() -> void:
 	elif _use_spot_here() != "" and Time.get_ticks_msec() - _last_use_ms > 700:
 		_last_use_ms = Time.get_ticks_msec()
 		_send({"type": "use"})
+	elif riding.use():
+		pass
 	elif _trade_near() != "":
 		trade_window.ask(target_of(_trade_near()))
 
@@ -4020,6 +4092,8 @@ func _update_use_hint() -> void:
 		var body := _body_near(text != "")
 		if body != "" and not loot_window.is_open():
 			text = InputActions.key_text("use") + ": search " + str(_target_entry(body).get("name", "")).left(40)
+		if riding.hint() != "" and (text == "" or (riding.rides(riding.my_key()) and (di < 0 or view.door_open.has(view.door_key(di))))):
+			text = InputActions.key_text("use") + ": " + riding.hint()
 		if text == "" and not trade_window.is_open() and _trade_near() != "":
 			text = InputActions.key_text("use") + ": trade with " + str(_target_entry(_trade_near()).get("name", "")).left(40)
 		if text == "":
@@ -4593,6 +4667,12 @@ func _on_teleport(msg: Dictionary) -> void:
 		last_sent = Vector2(token.position.x, token.position.z)
 		_update_camera()
 		return
+	if msg.has("id") and enemies.has(str(msg["id"])):
+		var en: Dictionary = enemies[str(msg["id"])]
+		en["path"] = []
+		(en["node"] as Node3D).position = _landing(msg)
+		en["target"] = Vector3(float(msg.get("x", 0.0)), 0, float(msg.get("z", 0.0)))
+		en["elev"] = float(msg.get("y", 0.0))
 	if not others.has(id):
 		return
 	var o: Dictionary = others[id]

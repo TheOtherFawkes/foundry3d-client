@@ -210,6 +210,12 @@ func _patches() -> void:
 			dm.undo_mark("Place building")
 			await dm._place_stamp(Vector2(10, 10))
 			dm.stamp = null
+			dm.undo_mark("Place building")
+			dm.stamp = Gen.generate(Gen.clean(Gen.PRESETS["One building"].merged({"floors_min": 2, "floors_max": 2, "seed": 3})))["scene"]
+			await dm._place_stamp(Vector2(40, 10))
+			dm.stamp = null
+			ok("a placed building's stairs are locked to it", not dm.view.ramps.is_empty() and dm.view.ramps.all(func(r): return int(r.get("g", 0)) == int(dm.view.rooms[-1]["g"]) and int(r.get("g", 0)) > 0), dm.view.ramps)
+			dm.undo_step(false)
 			ok("a placed building brings them along", dm.view.grounds.size() == data["grounds"].size(), dm.view.grounds.size())
 	ended += 1
 

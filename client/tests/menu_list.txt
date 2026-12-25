@@ -83,31 +83,31 @@ Generator | OptionButton | Houses | Generator, Town; Generator, Town, modular; G
 Generator | OptionButton | Kind | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | OptionButton | Preset | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | OptionButton | What fills the rooms and the town around them. Picking one s | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
-Generator | SpinBox | Chamber height | Generator, Cave
-Generator | SpinBox | Chamber size | Generator, Cave
+Generator | SpinBox | Chamber height (m) | Generator, Cave
+Generator | SpinBox | Chamber size (m) | Generator, Cave
 Generator | SpinBox | Chambers | Generator, Cave
 Generator | SpinBox | Front yards (m) | Generator, village houses, more
-Generator | SpinBox | Hallway length | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular
-Generator | SpinBox | Hallway width | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular
+Generator | SpinBox | Hallway length (m) | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular
+Generator | SpinBox | Hallway width (m) | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular
 Generator | SpinBox | Hill size (m) | Generator, Town; Generator, Town, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | SpinBox | Hills (m) | Generator, Town; Generator, Town, modular; Generator, village houses; Generator, village houses, more; World with lighting
-Generator | SpinBox | House size | Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
-Generator | SpinBox | House spacing | Generator, Town; Generator, Town, modular; Generator, village houses; Generator, village houses, more; World with lighting
+Generator | SpinBox | House size (m) | Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
+Generator | SpinBox | House spacing (m) | Generator, Town; Generator, Town, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | SpinBox | Houses | Generator, Town; Generator, Town, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | SpinBox | Layout number | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave; Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | SpinBox | Levels | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, Cave
-Generator | SpinBox | Path width | Generator, Town; Generator, Town, modular; Generator, village houses; Generator, village houses, more; World with lighting
-Generator | SpinBox | Room height | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular
-Generator | SpinBox | Room size | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular
+Generator | SpinBox | Path width (m) | Generator, Town; Generator, Town, modular; Generator, village houses; Generator, village houses, more; World with lighting
+Generator | SpinBox | Room height (m) | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular
+Generator | SpinBox | Room size (m) | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular
 Generator | SpinBox | Rooms | Scene, window Generator; Generator, Dungeon; Generator, Dungeon, modular; Generator, One building; Generator, One building, modular
 Generator | SpinBox | Soft path edges (m) | Generator, Town; Generator, Town, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | SpinBox | Square, across (m) | Generator, village houses, more
-Generator | SpinBox | Storey height | Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
+Generator | SpinBox | Storey height (m) | Generator, Town; Generator, Town, modular; Generator, One building; Generator, One building, modular; Generator, village houses; Generator, village houses, more; World with lighting
 Generator | SpinBox | Storeys, from | Generator, village houses; Generator, village houses, more; World with lighting
 Generator | SpinBox | Storeys, to | Generator, village houses; Generator, village houses, more; World with lighting
 Generator | SpinBox | Towers | Generator, village houses, more
-Generator | SpinBox | Tunnel length | Generator, Cave
-Generator | SpinBox | Tunnel width | Generator, Cave
+Generator | SpinBox | Tunnel length (m) | Generator, Cave
+Generator | SpinBox | Tunnel width (m) | Generator, Cave
 Handouts | Button | Delete... | Scene, window Handouts; Play, window Handouts; Handouts, for some players
 Handouts | Button | Edit... | Scene, window Handouts; Play, window Handouts; Handouts, for some players
 Handouts | Button | New... | Scene, window Handouts; Play, window Handouts; Handouts, for some players
@@ -252,6 +252,7 @@ Selection | SpinBox | Height | Play, picked two creatures
 Selection | SpinBox | Hit points | Play, picked two creatures
 Selection | SpinBox | Nearer than | Play, a creature that wanders and runs away
 Selection | SpinBox | Pause | Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
+Selection | SpinBox | Seats | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | SpinBox | Speed | Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | SpinBox | Wall height (m) | Scene, picked two walls; Scene, picked two wall sections
 Selection | SpinBox | Within | Play, a creature that wanders and runs away

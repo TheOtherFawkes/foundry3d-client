@@ -261,7 +261,7 @@ var trigger_templates := [
 	"IF failed", "IF passed", "IF chance 50", "IF turn-based", "IF NOT turn-based",
 	"IF player", "IF enemy", "IF WITHIN 3 OF \"Name\"", "IF BEYOND 3 OF \"Name\"", "IF player WITHIN 5 OF \"Name\"", "ELSE", "END",
 	"WANDER \"Name\" WITHIN 5", "WANDER \"Name\" WITHIN 5 OF x z SPEED 1 WAIT 3",
-	"FLEE \"Name\" WITHIN 5", "FLEE \"Name\" FROM anyone WITHIN 5 SPEED 3.5 SEEN", "FLEE \"Name\" STOP",
+	"FOLLOW \"Name\"", "FLEE \"Name\" WITHIN 5", "FLEE \"Name\" FROM anyone WITHIN 5 SPEED 3.5 SEEN", "FLEE \"Name\" STOP",
 	"MOVE \"Name\" TO x z", "PATROL \"Name\" x z, x z SPEED 1.5 WAIT 2", "PATROL \"Name\" x z, x z PINGPONG", "HALT \"Name\"",
 	"ACT \"Name\" talk FOR 6", "ACT \"Name\" sleep KEEP", "ACT \"Name\" STOP", "ACT cheer",
 	"TEST agility DR 12", "DAMAGE 1d6", "HEAL 1d4", "SAY \"Something stirs.\"",
@@ -277,7 +277,7 @@ var trigger_templates := [
 	"SHOW \"Sticker\"", "HIDE \"Sticker\"",
 	"WEATHER RAIN", "WEATHER SNOW STRENGTH 60 WIND 3 FADE 10", "WEATHER CLEAR FADE 10", "WEATHER SCENE",
 	"IF weather rain", "IF time 18:00 TO 6:00", "IF outside", "IF inside",
-	"SPAWN warrior COUNT 2 AT x z", "PLACE chest AT x z", "GIVE \"Torch\"",
+	"SPAWN warrior COUNT 2 AT x z", "SPAWN warrior FOR player", "PLACE chest AT x z", "GIVE \"Torch\"",
 ]
 var triggers: Array = []       # [{id, name, cells: {"x,z": true}, script}]
 var checkpoints: Array = []    # [{name, x, z}]
@@ -308,7 +308,7 @@ var checkpoint_placed := false
 var turn_on := false
 var turn_order: Array = []     # who is in the fight, in order: [{userId or id, name}]
 var turn_key := ""            # whose turn it is, as _fight_key gives it
-var fight_out := {}            # players left out of the next fight: user id -> true
+var fight_out := {}            # players, and creatures that are with them, left out of the next fight: id -> true
 var fight_box: VBoxContainer   # the Combat window's list: everyone here, In or Out
 var fight_buttons: Control     # Add / Take out selected, while a fight runs
 var fight_shown := ""          # what the list shows now (rebuilt when that changes)
@@ -4422,6 +4422,9 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	behave = Behave.new()
 	creature_play.add_child(behave)
 	behave.setup(self)
+	var ride := preload("res://dm_ride.gd").new()
+	creature_play.add_child(ride)
+	ride.setup(self)
 	ability_box = HFlowContainer.new()
 	creature_play.add_child(ability_box)
 	_build_area_box()
@@ -5967,6 +5970,7 @@ func _on_turn_toggle() -> void:
 		return
 	var members: Array = others.keys().filter(func(u): return not fight_out.has(u)).map(func(u): return {"userId": u})
 	var picked := selection.filter(func(i): return enemies.has(i) and not enemies[i]["dead"])
+	members += enemies.keys().filter(func(i): return _with_player(i) and not picked.has(i)).map(func(i): return {"id": i})
 	if picked.is_empty():
 		_gm_status("No creature is selected, so only the players are in the fight. Put creatures in with the Combat window.")
 	_send_here({"type": "turn-start", "members": members + picked.map(func(i): return {"id": i})})
@@ -5977,6 +5981,11 @@ func _on_turn_toggle() -> void:
 # "p:<user id>" or "e:<token id>", for {userId} or {id}.
 func _fight_key(o: Dictionary) -> String:
 	return "p:" + str(o["userId"]) if str(o.get("userId", "")) != "" else "e:" + str(o.get("id", ""))
+
+
+# A player's creature that follows them, or that they play: in the next fight, unless taken out.
+func _with_player(id: String) -> bool:
+	return bool(enemies[id].get("entry", {}).get("fo", 0)) and not enemies[id]["dead"] and not fight_out.has(id)
 
 
 func _in_fight(key: String) -> bool:
@@ -6000,7 +6009,7 @@ func _update_fight_list() -> void:
 			rows.append(["p:" + uid, str(others[uid].get("name", "?")), not running and not fight_out.has(uid)])
 	for id in enemies:
 		if not enemies[id]["dead"] and (not running or not _in_fight("e:" + id)):
-			rows.append(["e:" + id, str(enemies[id]["name"]), not running and selection.has(id)])
+			rows.append(["e:" + id, str(enemies[id]["name"]), not running and (selection.has(id) or _with_player(id))])
 	for r in rows:
 		var id: String = r[0].substr(2)
 		r.append(selection.has(id) or picked_players.has(id))
@@ -6034,6 +6043,13 @@ func _set_in_fight(keys: Array, on: bool) -> void:
 	for k in keys:
 		var id: String = k.substr(2)
 		if k.begins_with("e:"):
+			var its: bool = enemies.has(id) and bool(enemies[id].get("entry", {}).get("fo", 0))
+			if on:
+				fight_out.erase(id)
+			elif its:
+				fight_out[id] = true
+			if on and its:
+				continue
 			var sel := selection.duplicate()
 			sel.erase(id)
 			if on:
@@ -8082,6 +8098,8 @@ func _place_stamp(at: Vector2) -> void:
 				nq["s"] = idx.call(nq["s"])
 			if k == "pieces":
 				nq["f"] = (nq["f"] as Array).map(idx)
+			else:
+				nq["g"] = group
 			data[k] = data.get(k, []) + [nq]
 	for o in stamp["props"]:
 		var no: Array = (o as Array).duplicate()

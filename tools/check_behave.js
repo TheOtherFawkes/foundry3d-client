@@ -262,9 +262,9 @@ if (!process.env.LOG) console.warn = console.error = () => {};
     const here = await at(guard);
     check(apart(here, await at(guard, mike)) < 0.3, "... where it was seen: " + here.map((n) => n.toFixed(1)));
     // A route
-    await choose("move_pick", "");
+    await choose("move_pick", "stay");
     await wait(300);
-    check(saved(guard).move === "" && !(await seen("go_button")), "Stays: nothing left to go on with");
+    check(saved(guard).move === "stay" && !(await seen("go_button")), "Stays: nothing left to go on with");
     await teleported(guard, -4, -3);
     await wait(5000);
     await choose("move_pick", "patrol");
@@ -302,7 +302,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
     check(saved(guard).through === 1, "Goes through walls");
     t = await tour(guard, 6000);
     check(t.some((p, i) => i && p[0] * t[i - 1][0] < 0 && p[1] < 2), "... it does");
-    await choose("move_pick", "");
+    await choose("move_pick", "stay");
     // Runs away
     await wait(300);
     await pick(goblin);

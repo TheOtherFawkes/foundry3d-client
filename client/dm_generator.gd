@@ -21,11 +21,11 @@ const PRESET_FILE := "user://generator_presets.json"
 # key: [label, tooltip, shows as]
 const ROWS := [
 	["rooms", "Rooms", "How many rooms in all (spread over the levels). Hallways don't count.", ""],
-	["size", "Room size", "Average room width and depth, in squares.", ""],
+	["size", "Room size (m)", "Average room width and depth, in metres.", ""],
 	["vary", "Size variation", "0 = every room exactly the room size; high = some tiny, some huge.", "%"],
-	["height", "Room height", "Wall height, in squares. Levels stack this high (plus a floor).", ""],
-	["hall_len", "Hallway length", "Average hallway length in squares. 0 = no hallways: rooms join wall to wall in a sprawl.\nCave: 0 = chambers melt together.", ""],
-	["hall_w", "Hallway width", "Hallway width in squares (doors need 1.5 or more).", ""],
+	["height", "Room height (m)", "Wall height, in metres. Levels stack this high (plus a floor).", ""],
+	["hall_len", "Hallway length (m)", "Average hallway length in metres. 0 = no hallways: rooms join wall to wall in a sprawl.\nCave: 0 = chambers melt together.", ""],
+	["hall_w", "Hallway width (m)", "Hallway width in metres (doors need 2.25 or more).", ""],
 	["levels", "Levels", "Floors stacked above each other, joined by stairs.", ""],
 	["doors", "Doors", "Chance that a room's entrance gets a door instead of an open doorway.", "%"],
 	["clutter", "Clutter", "How much furniture and debris fills the rooms.", "%"],
@@ -61,9 +61,9 @@ const USES := {
 }
 const TOWN_ONLY := ["towers", "plaza", "yard"]
 const CALLED := {
-	"cave": {"rooms": "Chambers", "size": "Chamber size", "height": "Chamber height", "hall_len": "Tunnel length", "hall_w": "Tunnel width"},
-	"town": {"rooms": "Houses", "size": "House size", "height": "Storey height", "hall_len": "House spacing", "hall_w": "Path width"},
-	"building": {"size": "House size", "height": "Storey height"},
+	"cave": {"rooms": "Chambers", "size": "Chamber size (m)", "height": "Chamber height (m)", "hall_len": "Tunnel length (m)", "hall_w": "Tunnel width (m)"},
+	"town": {"rooms": "Houses", "size": "House size (m)", "height": "Storey height (m)", "hall_len": "House spacing (m)", "hall_w": "Path width (m)"},
+	"building": {"size": "House size (m)", "height": "Storey height (m)"},
 }
 const KIND_NAMES := {"rooms": "Dungeon (rooms and hallways)", "cave": "Cave (chambers and tunnels)", "town": "Town (houses, grass, paths)", "building": "One building (place it by hand)"}
 
@@ -261,11 +261,15 @@ func _row(grid: Control, row: Array) -> void:
 	else:
 		s = SpinBox.new()
 		(s as SpinBox).get_line_edit().focus_mode = Control.FOCUS_CLICK
-	s.min_value = p[1]
-	s.max_value = p[2]
+	var m := _unit(key)
+	s.min_value = p[1] * m
+	s.max_value = p[2] * m
 	s.allow_greater = key in Gen.OPEN_MAX or not pct
 	s.step = p[3]
-	s.value = p[0]
+	if key in Gen.IN_METRES:
+		s.step = 0.01
+		(s as SpinBox).custom_arrow_step = 0.05 if key == "height" else 0.5
+	s.value = p[0] * m
 	s.custom_minimum_size = Vector2(80, 0)
 	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s.tooltip_text = row[2]
@@ -277,6 +281,11 @@ func _row(grid: Control, row: Array) -> void:
 	_parts[key] = [l, s, v]
 	s.value_changed.connect(func(val: float): v.text = ("%d%%" % roundi(val * 100.0)) if pct else "")
 	s.value_changed.emit(s.value)
+
+
+# What one of a setting's own units is on screen: lengths are kept in squares and shown in metres.
+func _unit(key: String) -> float:
+	return Models.SQUARE if key in Gen.IN_METRES else 1.0
 
 
 func _label(parent: Node, t: String) -> Label:
@@ -613,7 +622,7 @@ func _select(o: Button, id: String) -> void:
 func settings() -> Dictionary:
 	var out := {}
 	for k in _sliders:
-		out[k] = (_sliders[k] as Range).value
+		out[k] = (_sliders[k] as Range).value / _unit(k)
 	for k in _groups:
 		out[k] = _groups[k]
 	out["theme"] = _pick(_theme)
@@ -630,7 +639,7 @@ func settings() -> Dictionary:
 func _apply(s: Dictionary) -> void:
 	var c := Gen.clean(s)
 	for k in _sliders:
-		(_sliders[k] as Range).value = c[k]
+		(_sliders[k] as Range).value = c[k] * _unit(k)
 	_select(_theme, c["theme"])
 	for k in Gen.GROUPS:
 		_set_group(k, c[k])

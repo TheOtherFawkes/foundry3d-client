@@ -29,7 +29,7 @@
 // World changes (doors by the name the DM gave them with the Door tool):
 //          OPEN "Door" | CLOSE "Door" | TOGGLE "Door" | LOCK "Door" | UNLOCK "Door"
 //          SHOW "Sticker" | HIDE "Sticker"                 every sticker with that name (until the scene is shown again)
-//          SPAWN enemy-type [COUNT n] [AT x z] [LEVEL y]   e.g. SPAWN warrior COUNT 3 AT 4 6
+//          SPAWN enemy-type [COUNT n] [AT x z] [LEVEL y] [FOR player]   FOR player: they belong to whoever set it off, and follow; e.g. SPAWN warrior COUNT 3 AT 4 6
 //          PLACE object-kind [AT x z] [LEVEL y] [SIZE s]   an object appears (until the scene is shown again)
 //          GIVE "Item name" [COUNT n]                      to the player who set it off
 // Weather, for everyone in the scene (until it is shown again); what isn't given stays as the scene has it:
@@ -59,6 +59,7 @@
 //                                                       creatures: run from whoever comes that near (default players,
 //                                                       5, 3.5 squares a second; SEEN: not through walls), then go on
 //          FLEE "Name" STOP                             no longer
+//          FOLLOW "Name" [player|"Whom"]                creatures: go along with whoever set it off, or with that one
 //          HALT "Name"                                  stop it where it is; it does nothing more by itself
 // WHEN scene STARTS runs when the DM shows the scene (needs no painted zone):
 // the place to start patrols.
@@ -77,8 +78,8 @@ const PROJECTILES = ["arrow", "bullet", "stone"];
 const BUILTIN_SOUNDS = ["bell", "chime", "thud", "alarm", "whoosh", "click"];
 // The moves of client/whole_moves.gd MOVES, and which of them can go on and on; keep in step.
 const ACTS = ["attack", "shoot", "cast", "hit", "block", "use", "talk", "nod", "shake", "wave", "bow", "look", "jump", "cheer", "dance",
-  "tremble", "eat", "sleep"];
-const ACT_LOOPS = ["talk", "cheer", "dance", "tremble", "eat", "sleep"];
+  "tremble", "eat", "sit", "sleep"];
+const ACT_LOOPS = ["talk", "cheer", "dance", "tremble", "eat", "sit", "sleep"];
 
 // Splits a line into words, keeping "quoted text" as one word.
 function words(line) {
@@ -302,10 +303,13 @@ function parseAction(op, w) {
         } else if (k2 === "count" && op === "spawn") {
           out.count = Math.round(num(a(i + 1), 1, 1e9, "The count"));
           i += 2;
+        } else if (k2 === "for" && low(i + 1) === "player" && op === "spawn") {
+          out.mine = true;
+          i += 2;
         } else if (k2 === "size" && op === "place") {
           out.size = num(a(i + 1), 0.01, 1e9, "The size");
           i += 2;
-        } else throw new Error(op === "spawn" ? "Write SPAWN type [COUNT n] [AT x z] [LEVEL y]." : "Write PLACE object [AT x z] [LEVEL y] [SIZE s].");
+        } else throw new Error(op === "spawn" ? "Write SPAWN type [COUNT n] [AT x z] [LEVEL y] [FOR player]." : "Write PLACE object [AT x z] [LEVEL y] [SIZE s].");
       }
       return out;
     }
@@ -359,6 +363,11 @@ function parseAction(op, w) {
         else throw new Error(how);
       }
       return out;
+    }
+    case "follow": {
+      const how = 'Write FOLLOW "Name", FOLLOW "Name" player or FOLLOW "Name" "Whom".';
+      if (!w[1] || !(w[1].quoted || isThat(w[1])) || w.length > 3 || (w[2] && !w[2].quoted && low(2) !== "player")) throw new Error(how);
+      return { op, ...target(w[1]), whom: w[2]?.quoted ? w[2].text : "" };
     }
     case "flee": {
       const how = 'Write FLEE "Name" [FROM players | FROM anyone | FROM "Name"] [WITHIN n] [SPEED s] [SEEN], or FLEE "Name" STOP.';

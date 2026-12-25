@@ -53,6 +53,8 @@ const PARAMS := {
 # Settings with no upper limit (the DM types any number; PARAMS max is only
 # where the arrows stop). Shares stay 0-1.
 const OPEN_MAX := ["rooms", "size", "height", "hall_len", "hall_w", "levels", "hills", "hill_size", "soft"]
+# Kept in squares (as old settings have them) but shown and typed in metres: any length will do.
+const IN_METRES := ["size", "height", "hall_len", "hall_w"]
 const KINDS := ["rooms", "cave", "town", "building"]
 const STYLES := ["plain", "arch", "framed", "battlement", "pillars"]
 # Settings that hold one thing (its id) or a group of them: [[id, how often], ...], and
@@ -112,7 +114,7 @@ static func clean(o: Dictionary) -> Dictionary:
 		var d: Array = PARAMS[k]
 		var v = o.get(k, d[0])
 		v = float(v) if (v is float or v is int) else float(d[0])
-		v = snappedf(v, d[3])
+		v = snappedf(v, 0.001 if k in IN_METRES else float(d[3]))
 		v = maxf(v, d[1]) if k in OPEN_MAX else clampf(v, d[1], d[2])
 		out[k] = int(v) if d[0] is int else v
 	for k in Houses.PARAMS:
