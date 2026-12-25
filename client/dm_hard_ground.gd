@@ -17,6 +17,7 @@ var needs: Array = []          # controls that need an area
 var play_box: VBoxContainer    # World, Play mode
 var play_list: VBoxContainer
 var shown := ""
+var drawn := []                # the terrain and buildings they were last drawn on
 
 
 func setup(d) -> void:
@@ -180,6 +181,16 @@ func refresh() -> void:
 	_refresh_play()
 
 
+# The ground under them was changed: they are drawn at its new height once the mouse is let go.
+func _process(_delta: float) -> void:
+	var now := [dm.view.terrain_rev, dm.view._build_gen, dm.view.rock.rev]
+	if now == drawn or not dm.active or Input.get_mouse_button_mask() != 0:
+		return
+	drawn = now
+	if not areas().is_empty():
+		dm.view.hard.set_areas(data())
+
+
 func _refresh_play() -> void:
 	if play_box == null:
 		return
@@ -196,8 +207,11 @@ func _refresh_play() -> void:
 		b.button_pressed = bool(t["show"])
 		b.focus_mode = Control.FOCUS_NONE
 		b.tooltip_text = "Players see this area on the ground, and their ring follows it."
+		var id: String = t["id"]
 		b.toggled.connect(func(on: bool):
-			t["show"] = on
+			for a in areas():  # (undo makes them anew)
+				if a["id"] == id:
+					a["show"] = on
 			refresh()
 			dm._redraw_logic())
 		play_list.add_child(b)
@@ -205,9 +219,9 @@ func _refresh_play() -> void:
 
 # As the rules bot keeps them. The ground may go up and down under an area: each square has its own height.
 func data() -> Array:
-	var rev := [dm.view.terrain_rev, dm.view._build_gen]
 	return areas().map(func(t: Dictionary) -> Dictionary:
 		var y := float(t["y"])
+		var rev := [dm.view.terrain_rev, dm.view._build_gen, dm.view.rock.rev, y]
 		if t.get("_rev") != rev:
 			t["_rev"] = rev
 			t["_h"] = {}

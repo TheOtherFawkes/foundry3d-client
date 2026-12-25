@@ -6,7 +6,7 @@ extends RefCounted
 #    away: [[x, z, y], ...], within}     `within` from all of `away`
 #   {flee: [[x, z, y], ...], within,     away from those, till they are farther than `within`;
 #    seen}                               seen: only from those it can see
-#   {follow: [x, z, y], keep}            after that one, up to `keep` squares behind (short: no way there)
+#   {follow: [x, z, y], lead, keep}      after that one (lead: its key), up to `keep` squares behind (short: no way there)
 # The answer: {points: [Vector3, ...]}, empty = it stays; {unseen: true} = it sees none of them.
 
 const Pathfind := preload("res://pathfind.gd")

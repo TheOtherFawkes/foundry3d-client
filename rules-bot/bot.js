@@ -5534,7 +5534,7 @@ function countSteps(sc, userId, s, mount, from, points, told) {
   const f = mine(turn) ? turn : turn.waiting.findLast(mine);
   if (!f) return;
   const t = f.player || f.enemy;
-  if (f.was && points.length) Object.assign(f.was.at, { x: points.at(-1)[0], z: points.at(-1)[1] });
+  if (f.was && points.length) Object.assign(f.was.at, { x: points.at(-1)[0], z: points.at(-1)[1], y: points.at(-1)[3] ?? f.was.at.y });
   const key = riders.drives(sc, actorKey(userId, s)) ? enemyKey(riders.drives(sc, actorKey(userId, s)).id) : actorKey(userId, s);
   const map = groundFor(sc, key), y = from.y || 0;
   walked(t, map, [from.x, from.z, y], points.map((p) => [p[0], p[1], p[3] ?? y]));
@@ -5738,19 +5738,26 @@ async function pay(one, { scene, ref, what, itemId, action = null, free = false 
     used.push(entry);
     return () => {
       if (used.includes(entry)) used.splice(used.indexOf(entry), 1);
-      const turn = turnIn(scene);
-      if (turn && (turn.player === one || turn.enemy === one)) broadcastTurn(scene);
+      tellPaid(one, scene);
     };
   });
   one.paying = run.catch(() => {});
   return run.catch((e) => { if ((free || one.free) && !e.cut) return null; throw e; });
 }
 
+// What was done may give more movement in the same turn, or no longer does.
+async function tellPaid(one, scene) {
+  const turn = turnIn(scene);
+  if (!turn || (turn.player || turn.enemy) !== one) return;
+  await readBudget(turn).catch(() => false);
+  if ((turn.player || turn.enemy) === one) broadcastTurn(scene);
+}
+
 // Any other button of the sheet (an ability test, one of the module's own such as Dash): the module says whether it
-// takes something, and may give more movement for it in the same turn.
+// takes something, and may give more movement for it in the same turn. Only modules that ask for it (`buttons`).
 async function payButton(one, { ref, action, free = false }, work) {
   const scene = [...fights.values()].find((t) => [t, ...t.waiting].some((f) => one && (f.player || f.enemy) === one))?.scene;
-  if (!scene) return work();
+  if (!scene || !gameSystem.can.includes("buttons")) return work();
   const unpay = await pay(one, { scene, ref, what: "button", itemId: action.itemId, action, free });
   try {
     return await work();
@@ -5771,11 +5778,14 @@ async function giveTurns(flow) {
   const turn = turnIn(flow.scene);
   if (!turn || flow.extra.gave || !flow.extra.gift) return;
   flow.extra.gave = true;
-  const inFight = (ref) => turn.order.some((o) => o.tokenId === (ref.tokenId || sessions.get(ref.userId)?.tokenId));
+  const turns = [turn, ...turn.waiting.toReversed()]; // (Act now: one who isn't in the fight, or whose turn waits)
+  const inFight = (ref) => [...turn.order, ...turns.map((f) => f.player || f.enemy)].some((o) => o && o.tokenId === (ref.tokenId || sessions.get(ref.userId)?.tokenId));
   const to = (flow.refs.targets?.length ? flow.refs.targets : [flow.refs.attacker]).filter((r) => !r.gone && inFight(r));
   const made = await foundry(Turns.give, { gift: flow.extra.gift, to });
   if (!made.length) return;
-  if (turn.player && turn.player.userId === flow.refs.attacker.userId) turn.player.given.push(...made);
+  for (const { ref } of made) turn.given.add(ref.tokenId || sessions.get(ref.userId)?.tokenId);
+  const its = turns.filter((f) => f.player && f.player.userId === flow.refs.attacker.userId);
+  (its.find((f) => f.turnId === flow.extra.turnId) || its[0])?.player.given.push(...made); // for Reset turn
   await broadcastPositions();
   await readBudget(turn);
   broadcastTurn(turn.scene);
@@ -6058,7 +6068,7 @@ async function followTick(sc) {
   if (!asks.length) return;
   for (const a of asks) a.s.asking = true;
   const r2 = (n) => Math.round(n * 100) / 100;
-  const list = await askRoutes(sc, asks.map(({ key, s, lead, at }) => ({ id: "p:" + key, userId: key, from: [r2(at.x), r2(at.z), r2(at.y || 0)], follow: [r2(lead.x), r2(lead.z), r2(lead.y)], keep: s.keep })))
+  const list = await askRoutes(sc, asks.map(({ key, s, lead, at }) => ({ id: "p:" + key, userId: key, from: [r2(at.x), r2(at.z), r2(at.y || 0)], follow: [r2(lead.x), r2(lead.z), r2(lead.y)], lead: lead.key, keep: s.keep })))
     .finally(() => { for (const a of asks) a.s.asking = false; });
   for (const { key, s } of asks) {
     const r = list.find((o) => o.id === "p:" + key);
@@ -6311,7 +6321,7 @@ async function startAttack({ scene, by, attacker, target, itemId, light, face, t
     unpay?.(); // no roll was made: keep the attack
     throw e;
   }
-  if (unpay) broadcastTurn(scene);
+  if (unpay) await tellPaid(turnPlayer, scene);
   return flow;
 }
 
@@ -6326,7 +6336,7 @@ async function startUse({ scene, by, itemId, msg, attacker, targets, turnPlayer,
     unpay?.();
     throw e;
   }
-  if (unpay) broadcastTurn(scene);
+  if (unpay) await tellPaid(turnPlayer, scene);
   return flow;
 }
 
@@ -6374,7 +6384,7 @@ async function startArea({ scene, by, kind, attacker, itemId, msg, turnPlayer = 
     unpay?.();
     throw e;
   }
-  if (unpay) broadcastTurn(scene);
+  if (unpay) await tellPaid(turnPlayer, scene);
   return flow;
 }
 
@@ -6867,11 +6877,11 @@ async function isGone(turn, f) {
 
 // How the things are that Reset turn of this player (p = their turn) puts back.
 async function howIs(turn, p) {
-  const s = sessions.get(p.userId), sc = stateNow(turn.scene), hp = {}, rode = {};
+  const s = sessions.get(p.userId), sc = stateNow(turn.scene), hp = {}, most = {}, rode = {};
   await flushMoves();
-  for (const e of await shownEnemies(turn.scene)) hp[e.id] = e.hp;
+  for (const e of await shownEnemies(turn.scene)) [hp[e.id], most[e.id]] = [e.hp, e.maxHp];
   for (const id of p.rode.keys()) if (sc.beings.has(id)) rode[id] = { ...behave.where(sc.beings.get(id)), rot: sc.beings.get(id).rot || 0 };
-  return { actor: await foundry(F.actorSnapshot, { actorId: s.actorId }), hp, rode, seat: riders.seatOf(sc, playerKey(p.userId)), at: { ...(s.at || s.position) } };
+  return { actor: await foundry(F.actorSnapshot, { actorId: s.actorId }), hp, most, rode, seat: riders.seatOf(sc, playerKey(p.userId)), at: { ...(s.at || s.position) } };
 }
 
 // What others did between a and b (howIs) stays when this player's turn is reset later.
@@ -6880,7 +6890,7 @@ function keepOthers(p, a, b) {
   const { snap, more } = Acts.shiftActor(p.snap, a.actor, b.actor, money);
   p.snap = snap;
   Trade.stayGone(more, p.bodyTaken, p.lootTaken);
-  p.enemyHp = Acts.shiftHp(p.enemyHp, a.hp, b.hp);
+  p.enemyHp = Acts.shiftHp(p.enemyHp, a.hp, b.hp, b.most);
 }
 
 // Work that belongs to a turn that isn't the one going on: a question that is answered late, or an attack that the GM
@@ -6902,7 +6912,7 @@ async function aside({ scene, turnId }, work) {
         if (a) {
           const now = await see(f.player);
           f.was.actor = Acts.shiftActor(f.was.actor, a.actor, now.actor).snap;
-          f.was.hp = Acts.shiftHp(f.was.hp, a.hp, now.hp);
+          f.was.hp = Acts.shiftHp(f.was.hp, a.hp, now.hp); // (only to compare with later: may be above the most)
         }
         if (b) keepOthers(p, b, await see(p));
       } catch (e) {
@@ -7158,7 +7168,7 @@ async function abortTurnMode(turn, e) {
 async function endFight(turn) {
   fights.delete(turn.scene);
   for (const f of [...turn.asking]) flows.cancel(f.id);
-  await fadeTurns([...new Set([...turn.order, ...[turn, ...turn.waiting].map((f) => f.player || f.enemy)].map((o) => o?.tokenId))], true);
+  await fadeTurns([...new Set([...[...turn.order, ...[turn, ...turn.waiting].map((f) => f.player || f.enemy)].map((o) => o?.tokenId), ...turn.given])], true);
   await foundry(F.combatEnd, { combatId: turn.combatId }).catch((e) => console.warn("Could not end the combat: " + e.message));
   broadcastTurn(turn.scene);
 }
@@ -7181,6 +7191,7 @@ async function startTurnMode(name, reason, tokenIds, trigger = "") {
     const { combatId, roll } = await withDice(F.combatStart, { sceneId: syncSceneId, tokenIds, initiative, ask })
       .catch((e) => { stateNow(name).pausing = false; throw e; });
     const turn = { scene: name, trigger, combatId, spots: new Map(), order: [], round: 1, roll, toRoll: [...ask], asking: new Set(), waiting: [],
+      given: new Set(), // tokens whose turns an item changed, also of those who aren't in the fight
       out: new Set(here.map((s) => s.tokenId).filter((id) => !ask.includes(id))) };
     holdTurn(turn);
     await readOrder(turn);

@@ -66,12 +66,12 @@ function shiftActor(s, a, b, money = []) {
   return { snap: { system, items }, more };
 }
 
-// The same for creatures' hit points, { id: hp }. One that was killed meanwhile stays dead.
-function shiftHp(s, a, b) {
+// The same for creatures' hit points, { id: hp }. One that was killed meanwhile stays dead. most: { id: the most it has }.
+function shiftHp(s, a, b, most = {}) {
   const out = { ...s };
   for (const id of Object.keys(s)) {
     if (!(id in a) || !(id in b) || a[id] === b[id]) continue;
-    out[id] = b[id] <= 0 && a[id] > 0 ? b[id] : shift(s[id], a[id], b[id]);
+    out[id] = b[id] <= 0 && a[id] > 0 ? b[id] : Math.min(shift(s[id], a[id], b[id]), Math.max(most[id] ?? Infinity, s[id], b[id]));
   }
   return out;
 }

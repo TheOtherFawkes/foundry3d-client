@@ -478,6 +478,7 @@ func _ready() -> void:
 	_build_art_ui()
 	_build_play_ui()
 	hard_ui.setup(self)
+	add_child(hard_ui)
 	_build_trigger_ui()
 	_build_inspect_ui()
 	ground_tools = DmGround.new()

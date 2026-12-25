@@ -3848,7 +3848,7 @@ func _answer_route(msg: Dictionary) -> void:
 				continue
 			else:
 				from = (enemies[id]["node"] as Node3D).position
-			var way := Roam.answer(pf, view, from, ask, _creatures_near(pf, id, ask.has("follow")))
+			var way := Roam.answer(pf, view, from, ask, _creatures_near(pf, id, ask.has("follow"), str(ask.get("lead", ""))))
 			way["id"] = id
 			way["start"] = Pathfind.to_list([from])[0]
 			way["points"] = Pathfind.to_list(way["points"])
@@ -3860,14 +3860,15 @@ func _answer_route(msg: Dictionary) -> void:
 
 
 # Where the other living creatures stand or are going (Vector2 -> level). people: the players' characters too.
-func _creatures_near(pf: Pathfind, but: String, people := false) -> Dictionary:
+# lead: not the one who is followed: on this screen they are a little behind, often just where the follower will stop.
+func _creatures_near(pf: Pathfind, but: String, people := false, lead := "") -> Dictionary:
 	var out := {}
 	for uid in others if people else {}:
-		if "p:" + str(uid) != but:
+		if "p:" + str(uid) != but and "p:" + str(uid) != lead:
 			var q: Vector3 = others[uid]["node"].position
 			out[Vector2(q.x, q.z)] = pf._level_at(q)
 	for id in enemies:
-		if id != but and not enemies[id]["dead"]:
+		if id != but and "e:" + str(id) != lead and not enemies[id]["dead"]:
 			var t: Vector3 = enemies[id]["target"]
 			out[Vector2(t.x, t.z)] = pf._level_at(Vector3(t.x, float(enemies[id].get("elev", 0.0)), t.z))
 	return out
