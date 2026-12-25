@@ -132,7 +132,7 @@ All keys are optional. A minimal walkable room:
 | `water` | `[{"p": [[x,z],...], "h": [[[x,z],...]], "y": height, "c": "rrggbb"}]` | level sheets of water at height y. They show only where the ground (`terrain`) is lower; everybody can wade through. |
 | `floors` / `walls` | `[[x, z, i]]` / `[[x, z, "x"/"z", i]]` | old one-square grid floors and walls. Prefer rooms; loaded floor squares become `grounds`. |
 | `props` | `[[kind, x, z, facing, size, i, group, seed, y, "Name"]]` | objects (list below). size 0.25-4. i = texture or -1. Name (optional) lets scripts MOVE/PATROL it and lights/sounds follow it. Optional after the name: blocks (0/1, -1 = the kind's own), height above its floor, tilt x, tilt z, id, parent id, mount side, height stretch (1 = none), always visible (1 = neither draw distance nor fog hides it), fog on it instead (0-1, the same from near and far; missing = 0), soft edge at its foot (how many squares the ground climbs up on it; missing = 0, sharp), on uneven ground (1 = level, 2 = tilted with it, -1 = put on the ground as it is there when the scene is loaded; missing = the height and tilt given). A picture as scenery is an object too, with the kind `pic:<repeat>,<bend in degrees>,<v or ->,<tint rrggbb>\|<texture id>`, such as `pic:1,0,-,ffffff\|file:backdrops/Trees.png` (also Hills, Mountains, Clouds): v = always turns to whoever looks; size = its height in squares, the width follows from the picture; its front faces like other objects'; tilt x = pi/2 lays it flat; nobody is stopped by it unless blocks = 1. In JSON the \| is a plain vertical bar. |
-| `effects` | `[[x, z, kind, facing]]` | `fire`, `smoke`, `waterfall`, `sparkles` on a square. |
+| `effects` | `[[x, z, kind, facing, group, height]]` | `fire`, `smoke`, `waterfall`, `sparkles` on a square. height (optional, with group 0 before it): only for the floor of a carved cave; missing = on the ground. |
 | `sky` | `{"k": "dark"/"day"/"dusk"/"night"/"overcast", "h": hour}` or `{"k": "image", "t": "file:skies/Sunset.jpg"}` | the sky and the light it gives. Pictures: Clear day, Day with clouds, Sunrise, Sunset, Dusk, Overcast, Stormy, Misty morning, Moonlit night, Starry night, or an own one (`file:<name>`, best twice as wide as high). dark = none, for indoors. Optional `h` (0-24): sun, sky and light follow that time of day (not for "dark"). `"c": 1` instead: they follow the world clock (Foundry's world time), from day over dusk to night and back. |
 | `travel` | `{"on": 0/1, "path": i, "w": width, "v": squares a second, "spread": m, "dens": objects per 100 m2, "reach": m, "seed": n, "clutter": [["id", weight, [["kind", weight], ...]], ...]}` | an endless road along x = 0 towards -z, which the party walks along when the GM presses Set off. path = texture index; the shoulder is `base`. `id` = a clutter list's id or `kind:<kind>`; the kinds beside it are what is really placed |
 | `distance` | `{"on": 0/1, "d": metres, "trees": 0/1, "hills": 0/1, "mountains": 0/1, "clouds": 0/1, "size": percent}` | how far players see before things fade out (missing = 150; the GM's view never fades), and which pictures stand on the horizon and how tall. Not shown with a dark sky. Write it whenever you choose the sky: without it a scene with open land that says "dark" is taken for an older one and gets the open sky. |
@@ -180,9 +180,11 @@ shouldn't be grass, add paths as `grounds` (`"u": 1`), `sky: day`, and many prop
 | rooms | 10 | 1-60 | rooms in all (over all levels); hallways don't count. Caves: chambers; towns: houses |
 | size | 6 | 3-20 | average room width/depth in squares |
 | vary | 0.3 | 0-1 | 0 all the same size, 1 wildly different |
-| height | 3 | 1.5-8 | wall height |
+| height | 3 | 1.5-8 | wall height; carved caves: average height of a chamber |
+| h_vary | 0.5 | 0-1 | carved caves only: 0 = every chamber exactly `height`, 1 = from very low to twice as high; tunnels vary too |
 | hall_len | 4 | 0-20 | hallway length; 0 = rooms join wall to wall (sprawl) |
 | hall_w | 2 | 1-5 | hallway width (1.5+ for doors) |
+| w_vary | 0.3 | 0-1 | carved caves only: 0 = every tunnel exactly `hall_w` wide, 1 = from narrow to twice as wide |
 | levels | 1 | 1-4 | stacked floors joined by stairs (not in carved caves: they use `climb`) |
 | climb | 6 | 0-36 | carved caves only: squares from the lowest chamber to the highest; sloping tunnels join them, no stairs; 0 = all at one height |
 | loops | 0.4 | 0-1 | carved caves only: extra tunnels (share of the chambers) that join chambers a second way, over and under the others |
@@ -230,8 +232,9 @@ Generated scenes are evenly lit; add lights by hand-writing a scene if needed.
 `show` = players see it; `y` = the storey's height; a cell may have a third number, its own height (hills; the
 game works these out itself when the GM opens the scene).
 
-`cells` are the squares of the zone (a `WHEN scene STARTS` trigger may have
-none). One statement per line, keywords in any case, `#` comment:
+`cells` are the squares of the zone (a `WHEN scene STARTS` trigger may have none):
+`[x, z]`, or `[x, z, height]` on the floor of a carved cave, so that passages above
+each other are told apart. One statement per line, keywords in any case, `#` comment:
 
 - `WHEN player|enemy|anyone|"Name" ENTERS|LEAVES|USES` (USES = player presses E
   in the zone), or `WHEN scene STARTS` (runs when the GM shows the scene), or `WHEN time 18:30`

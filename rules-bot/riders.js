@@ -58,7 +58,7 @@ function tow(v, to) {
 }
 
 // on = { place(sc, key) (where that one is, { x, z, y, rot }, or null = not here or dead), playedBy(sc, key) (user id or ""),
-//   set(sc, key, at) (its place from now on; nothing is sent), write(list) (tokens), save(id, keys), hook(id, { k, g } or null) (who pulls it, for Foundry), changed(sc), zone(sc, key, x, z),
+//   set(sc, key, at) (its place from now on; nothing is sent), write(list) (tokens), save(id, keys), hook(id, { k, g } or null) (who pulls it, for Foundry), changed(sc), zone(sc, key, x, z, y),
 //   who(sc, key) (what stays the same of them: their actor's or token's id), seats(id, seats) (for Foundry) }
 module.exports = (on) => {
   const all = (sc) => (sc.rides ??= new Map()); // vehicle id -> { id, m, r, n, s, h, f, keys, gone: Map, driver, at, by, gap, trail }
@@ -212,7 +212,7 @@ module.exports = (on) => {
     tow(v, to);
     if (flat(was, v.at) < 0.005 && Math.abs(was.y - v.at.y) < 0.01) return;
     on.set(sc, "e:" + v.id, v.at);
-    on.zone(sc, "e:" + v.id, v.at.x, v.at.z);
+    on.zone(sc, "e:" + v.id, v.at.x, v.at.z, v.at.y);
     v.fresh = true;
   }
 
@@ -243,10 +243,10 @@ module.exports = (on) => {
         const p = on.place(sc, k);
         if (moved || Math.hypot(p.x - at.x, p.z - at.z) > 0.01) {
           on.set(sc, k, v.at);
-          on.zone(sc, k, at.x, at.z);
+          on.zone(sc, k, at.x, at.z, at.y);
         }
       }
-      if (v.driver && moved) on.zone(sc, "e:" + v.id, at.x, at.z);
+      if (v.driver && moved) on.zone(sc, "e:" + v.id, at.x, at.z, at.y);
       const text = JSON.stringify([v.keys, v.at]);
       if (text !== v.text && now - (v.wrote || 0) >= 1000) { // Foundry has it once a second, all together
         v.text = text;

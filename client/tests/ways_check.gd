@@ -59,6 +59,8 @@ func _ready() -> void:
 				o["round"] = [0.0, 0.4, 0.0, 1.0][i % 4]
 				o["climb"] = [base.get("climb", 0.0), 14.0, 0.0, 4.0][i % 4]
 				o["loops"] = [0.4, 1.0, 0.0][i % 3]
+				o["h_vary"] = [0.6, 1.0, 0.0][i % 3]
+				o["w_vary"] = [0.5, 0.0, 1.0][i % 3]
 				if base.get("caves", "") == "carved" and i % 6 == 5:
 					o["hall_len"] = 0.0
 			elif kind == "land":

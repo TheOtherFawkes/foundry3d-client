@@ -5,7 +5,7 @@ extends Node3D
 # Grid squares are centred on whole Godot units, so a wall sits on the edge between
 # two squares. The world is ground everywhere (terrain.gd, terrain_sheet.gd).
 # Scene file: {"format":1, "walls":[[x,z,"x"|"z"],...],
-#              "effects":[[x,z,kind,facing],...]}
+#              "effects":[[x,z,kind,facing,group,height],...]}  (height: only on the floor of a carved cave)
 # where axis "x" means the wall runs along X. Effects (fire, smoke, waterfall,
 # sparkles) sit on a square; facing turns them (a waterfall's back is at -Z).
 # Textures and objects (step 9) add, all optional so older files still load:
@@ -100,7 +100,7 @@ var prop_ids: Array = []       # the ids of the scene data's objects, in its ord
 var tex: Textures              # textures (main sets its server and cookie)
 var _mats := {}                # spec key (+ "|local") -> material
 var _waiting := {}             # file texture id -> [[material, turns]] until it downloads
-var effects := {}              # "x,z,kind" -> {node, x, z, kind, rot}
+var effects := {}              # effect_key() -> {node, x, z, kind, rot, g, y (0 = on the ground storey's ground)}
 var rooms: Array = []          # [{pts: PackedVector2Array, cut, roof, f, w, r}] (specs)
 var doors: Array = []          # [Vector2] gaps in room and line walls
 var door_info: Array = []      # per door: {k: "gap"|"door"|"hidden", lock: bool, name: String}
@@ -355,8 +355,10 @@ func to_data() -> Dictionary:
 	var e := []
 	for v in effects.values():
 		e.append([v["x"], v["z"], v["kind"], snappedf(v["rot"], 0.00001)])
-		if int(v.get("g", 0)) > 0:
-			e[-1].append(int(v["g"]))
+		if int(v.get("g", 0)) > 0 or v["y"] > 0.0:
+			e[-1].append(int(v.get("g", 0)))
+		if v["y"] > 0.0:
+			e[-1].append(v["y"])
 	var parents := {}  # persistent ids that something is attached to
 	for v in props.values():
 		if int(v.get("p", 0)) != 0:
@@ -940,7 +942,7 @@ func _load_rest(lg: int, data: Dictionary, spec_at: Callable) -> bool:
 			if e is Array and e.size() >= 3 and _is_num(e[0]) and _is_num(e[1]) \
 					and Effects.SCENE_EFFECTS.has(str(e[2])):
 				var rot := float(e[3]) if e.size() >= 4 and _is_num(e[3]) else 0.0
-				add_effect(roundi(float(e[0])), roundi(float(e[1])), str(e[2]), rot, int(e[4]) if e.size() >= 5 and _is_num(e[4]) else 0)
+				add_effect(roundi(float(e[0])), roundi(float(e[1])), str(e[2]), rot, int(e[4]) if e.size() >= 5 and _is_num(e[4]) else 0, _effect_height(e))
 			await _slice()
 			if lg != _load_gen:
 				return false
@@ -1316,7 +1318,7 @@ func _apply_squares(old: Dictionary, data: Dictionary, was: Callable, now: Calla
 					add_roof(int(v[0]), int(v[1]), now.call(v, 2))
 				"effects":
 					if Effects.SCENE_EFFECTS.has(str(v[2])):
-						add_effect(int(v[0]), int(v[1]), str(v[2]), float(v[3]) if v.size() >= 4 and _is_num(v[3]) else 0.0, int(v[4]) if v.size() >= 5 and _is_num(v[4]) else 0)
+						add_effect(int(v[0]), int(v[1]), str(v[2]), float(v[3]) if v.size() >= 4 and _is_num(v[3]) else 0.0, int(v[4]) if v.size() >= 5 and _is_num(v[4]) else 0, _effect_height(v))
 		_in_order(built, b.keys())
 
 
@@ -1343,7 +1345,7 @@ func _squares(data: Dictionary, part: String, spec_at: Callable) -> Dictionary:
 		if part == "walls" and v.size() >= 3:
 			out[wall_key(float(v[0]), float(v[1]), str(v[2]))] = {"v": v, "look": Textures.spec_key(spec_at.call(v, 3))}
 		elif part == "effects" and v.size() >= 3:
-			out[effect_key(int(v[0]), int(v[1]), str(v[2]))] = {"v": v, "look": str(v.slice(3))}
+			out[effect_key(int(v[0]), int(v[1]), str(v[2]), _effect_height(v))] = {"v": v, "look": str(v.slice(3))}
 		elif part == "roofs":
 			out[floor_key(int(v[0]), int(v[1]))] = {"v": v, "look": Textures.spec_key(spec_at.call(v, 2))}
 	return out
@@ -2769,6 +2771,11 @@ func _shown(y: float) -> bool:
 	return y <= levels_shown + 0.01 or (levels_shown >= -0.01 and _on_terrain(y) and _ground_level(y))
 
 
+# The same for one thing at p, whose level is y: carved caves are never hidden, so what is in them shows too.
+func shown_at(p: Vector3, y := p.y) -> bool:
+	return _shown(y) or not rock.is_empty() and (rock.at(p + Vector3(0, 0.45, 0)) > -0.05 or rock.at(p - Vector3(0, 0.45, 0)) > -0.05)
+
+
 var _ground_levels := {}       # level y -> false when all its rooms are upper storeys
 
 
@@ -3184,7 +3191,7 @@ func rock_changed(area: Rect2) -> void:
 func _settle_props(area = null, cells = null, sliced := false) -> void:
 	var lg := _load_gen
 	for e in effects.values():  # effects stand on the ground too
-		(e["node"] as Node3D).position.y = terrain_y(Vector2(e["x"], e["z"]))
+		(e["node"] as Node3D).position.y = _effect_y(e)
 	if cells != null:
 		var c := RoomBuild.CELL
 		var near := built.marked_box.grow(c)
@@ -5033,7 +5040,7 @@ func _stone_box(o: Dictionary) -> Array:
 
 
 func _prop_shown(o: Dictionary) -> bool:
-	return _shown(float(o["y"])) and (roofs_visible or not (Models.is_roof(o["kind"]) or hide_hanging and o["kind"] == "stalactite_gen"))
+	return shown_at(Vector3(o["x"], float(o["y"]) + float(o.get("h", 0.0)), o["z"]), float(o["y"])) and (roofs_visible or not (Models.is_roof(o["kind"]) or hide_hanging and o["kind"] == "stalactite_gen"))
 
 
 func _show_hanging() -> void:
@@ -5213,24 +5220,41 @@ func _on_texture_loaded(id: String) -> void:
 	road.texture_loaded()
 
 
-static func effect_key(x: int, z: int, kind: String) -> String:
-	return "%d,%d,%s" % [x, z, kind]
+static func effect_key(x: int, z: int, kind: String, y := 0.0) -> String:
+	return "%d,%d,%s" % [x, z, kind] + (",%.2f" % y if y > 0.0 else "")
+
+
+# The height saved with an effect (0 = none).
+func _effect_height(e: Array) -> float:
+	return snappedf(maxf(float(e[5]), 0.0), 0.01) if e.size() >= 6 and _is_num(e[5]) else 0.0
+
+
+# How high it stands: on its cave floor, or on the ground storey's ground.
+func _effect_y(e: Dictionary) -> float:
+	var p := Vector2(e["x"], e["z"])
+	if e["y"] <= 0.0:
+		return terrain_y(p)
+	var cave := rock.near(p, e["y"], 1.0)
+	return cave if cave > -INF else e["y"]
 
 
 # Different effects stack on a square; placing the same kind again replaces it.
-func add_effect(x: int, z: int, kind: String, rot: float, g := 0) -> void:
-	remove_effect(x, z, kind)
+# y: the height of the cave floor it stands on, 0 = on the ground.
+func add_effect(x: int, z: int, kind: String, rot: float, g := 0, y := 0.0) -> void:
+	y = snappedf(y, 0.01)
+	remove_effect(x, z, kind, y)
 	var n := Effects.make_scene_effect(kind)
-	n.position = Vector3(x, terrain_y(Vector2(x, z)), z)
 	n.rotation.y = rot
 	add_child(n)
-	effects[effect_key(x, z, kind)] = {"node": n, "x": x, "z": z, "kind": kind, "rot": rot, "g": g}
+	var e := {"node": n, "x": x, "z": z, "kind": kind, "rot": rot, "g": g, "y": y}
+	n.position = Vector3(x, _effect_y(e), z)
+	effects[effect_key(x, z, kind, y)] = e
 
 
 # Removes that kind from the square, or every effect there if kind is "".
-func remove_effect(x: int, z: int, kind := "") -> bool:
+func remove_effect(x: int, z: int, kind := "", y := 0.0) -> bool:
 	if kind != "":
-		return _remove(effects, effect_key(x, z, kind))
+		return _remove(effects, effect_key(x, z, kind, y))
 	var any := false
 	for key in effects_at(x, z):
 		any = _remove(effects, key) or any

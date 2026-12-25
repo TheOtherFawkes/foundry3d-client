@@ -24,9 +24,11 @@ const ROWS := [
 	["rooms", "Rooms", "How many rooms in all (spread over the levels). Hallways don't count.", ""],
 	["size", "Room size (m)", "Average room width and depth, in metres.", ""],
 	["vary", "Size variation", "0 = every room exactly the room size; high = some tiny, some huge.", "%"],
-	["height", "Room height (m)", "Wall height, in metres. Levels stack this high (plus a floor).", ""],
+	["height", "Room height (m)", "Wall height, in metres. Levels stack this high (plus a floor).\nCarved cave: the average height of a chamber.", ""],
+	["h_vary", "Height variation", "0 = every chamber exactly the chamber height; high = some low, some with a high vault. Tunnels too.\nNothing gets too low to walk through.", "%"],
 	["hall_len", "Hallway length (m)", "Average hallway length in metres. 0 = no hallways: rooms join wall to wall in a sprawl.\nCave: 0 = chambers melt together.", ""],
-	["hall_w", "Hallway width (m)", "Hallway width in metres (doors need 2.25 or more).", ""],
+	["hall_w", "Hallway width (m)", "Hallway width in metres (doors need 2.25 or more).\nCarved cave: the average width.", ""],
+	["w_vary", "Tunnel width variation", "0 = every tunnel exactly the tunnel width; high = some narrow, some wide.\nNothing gets too narrow to walk through.", "%"],
 	["levels", "Levels", "Floors stacked above each other, joined by stairs.", ""],
 	["climb", "Climb (m)", "Metres from the lowest chamber to the highest. The tunnels between them slope, there are no stairs.\n0 = the whole cave lies at one height, tunnels only dip a little.", ""],
 	["loops", "Loops", "How many extra tunnels join chambers a second way, over and under the others.\n0 = one way only to every chamber.", "%"],
@@ -77,7 +79,7 @@ const HOUSE_NAMES := {"village": "Village (storeys, tiled roofs)", "simple": "Si
 # The settings each kind of map uses, and what they are called there. Floor, walls and clutter style: all.
 const USES := {
 	"rooms": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "levels", "doors", "clutter", "round", "rough", "roofs", "style", "face", "base"],
-	"cave": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "levels", "climb", "loops", "clutter", "rough", "roofs"],
+	"cave": ["rooms", "size", "vary", "height", "h_vary", "hall_len", "hall_w", "w_vary", "levels", "climb", "loops", "clutter", "rough", "roofs"],
 	"town": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "doors", "clutter", "roofs", "style", "face", "base", "ground", "path", "hills", "hill_size", "soft"],
 	"building": ["rooms", "size", "vary", "height", "doors", "clutter", "roofs", "style", "face", "base"],
 	"land": ["clutter", "hall_w", "ground", "path", "hills", "hill_size", "soft"],
@@ -721,7 +723,7 @@ func _uses(key: String, kind: String) -> bool:
 		return kind == "cave"
 	if key == "roofs" and kind == "cave" and _pick(_caves) == "carved":
 		return false  # (solid rock always has a ceiling)
-	if kind == "cave" and key in ["levels", "climb", "loops"]:
+	if kind == "cave" and key in ["levels", "climb", "loops", "h_vary", "w_vary"]:
 		return (key == "levels") != (_pick(_caves) == "carved")
 	if key == "more" or Houses.PARAMS.has(key):
 		return kind in ["town", "building"] and _pick(_houses) == "village" and (kind == "town" or not key in TOWN_ONLY) \

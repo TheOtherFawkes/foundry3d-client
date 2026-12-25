@@ -576,7 +576,7 @@ func _find_markers(screen: Vector2, from: Vector3, dir: Vector3, found: Array) -
 		var list: Array = view.lights if kind == "light" else view.sounds
 		for i in list.size():
 			var e: Dictionary = list[i]
-			if not view._shown(float(e["y"])):
+			if not view.shown_at(Vector3(e["x"], e["y"], e["z"])):
 				continue
 			var at := _icon_at(e)
 			if (at - from).cross(dir).length_squared() > 16.0:
@@ -589,20 +589,24 @@ func _find_markers(screen: Vector2, from: Vector3, dir: Vector3, found: Array) -
 		return
 	for i in dm.checkpoints.size():
 		var c: Dictionary = dm.checkpoints[i]
-		var at := Vector3(c["x"], 0.08, c["z"])
+		var at := Vector3(c["x"], dm.checkpoint_height(c) + 0.08, c["z"])
 		_disc({"t": "checkpoint", "i": i}, at + Vector3(0, 0.06, 0), 0.3, screen, from, dir, found)
 		_label({"t": "checkpoint", "i": i}, "@ " + str(c["name"]), 0.012, at + Vector3(0, 0.4, 0), screen, from, found)
-	if view.spawn != null and view._shown(view.spawn.y):
+	if view.spawn != null and view.shown_at(view.spawn):
 		var at: Vector3 = view.spawn + Vector3(0, 0.09, 0)
 		_disc({"t": "spawn", "i": 0}, at + Vector3(0, 0.08, 0), 0.4, screen, from, dir, found)
 		_label({"t": "spawn", "i": 0}, "Spawn", 0.012, at + Vector3(0, 0.45, 0), screen, from, found)
 	for i in dm.triggers.size():
 		var cells: Dictionary = dm.triggers[i]["cells"]
-		var y := float(dm.triggers[i].get("y", 0.0))
-		if cells.is_empty() or not view._shown(y):
+		if cells.is_empty():
+			continue
+		var y: float = dm.zone_height(dm.triggers[i], cells.keys()[0])
+		var xz := str(cells.keys()[0]).split(",")
+		if not view.shown_at(Vector3(int(xz[0]), y, int(xz[1]))):
 			continue
 		var g = Plane(Vector3.UP, y + 0.07).intersects_ray(from, dir)
-		var xz := str(cells.keys()[0]).split(",")
+		if cells.values()[0] is float:  # (up and down with a cave's floor)
+			g = dm._cave_point(screen)
 		_label({"t": "zone", "i": i}, str(dm.triggers[i]["name"]), 0.012, Vector3(int(xz[0]), y + 0.37, int(xz[1])), screen, from, found)
 		if g != null:
 			_zone_edge(i, cells, g, screen, from, found)
@@ -651,7 +655,8 @@ func _zone_edge(i: int, cells: Dictionary, g: Vector3, screen: Vector2, from: Ve
 	var c := Vector2i(roundi(g.x), roundi(g.z))
 	for x in range(c.x - 1, c.x + 2):
 		for z in range(c.y - 1, c.y + 2):
-			if not cells.has("%d,%d" % [x, z]):
+			var high = cells.get("%d,%d" % [x, z])
+			if high == null or high is float and absf(high - g.y) > 1.0:
 				continue
 			for side: Vector2i in [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]:
 				if cells.has("%d,%d" % [x + side.x, z + side.y]):
@@ -1021,10 +1026,19 @@ func outline(r: Dictionary) -> PackedVector3Array:
 		"effect":
 			var n: Node3D = view.effects[r["i"]]["node"]
 			post.call(n.global_position, 0.45, 1.0)
-		"checkpoint", "zone":
-			for s in dm.builder._outline_of(r):  # drawn at height 0 (dm_mode.gd _redraw_logic)
+		"checkpoint", "zone":  # where dm_mode.gd _redraw_logic draws them
+			var on := func(q: Vector2) -> float:
+				if r["t"] == "checkpoint":
+					return dm.checkpoint_height(dm.checkpoints[r["i"]])
+				var t: Dictionary = dm.triggers[r["i"]]
+				var near := ""
+				for d in [Vector2(0.1, 0.1), Vector2(-0.1, 0.1), Vector2(0.1, -0.1), Vector2(-0.1, -0.1)]:
+					var key := "%d,%d" % [roundi(q.x + d.x), roundi(q.y + d.y)]
+					near = key if t["cells"].has(key) else near
+				return dm.zone_height(t, near)
+			for s in dm.builder._outline_of(r):
 				for q: Vector2 in s:
-					out.append(Vector3(q.x, 0.12 + (float(dm.triggers[r["i"]].get("y", 0.0)) if r["t"] == "zone" else 0.0), q.y))
+					out.append(Vector3(q.x, 0.12 + on.call(q), q.y))
 		"spawn":
 			for s in dm.builder._outline_of(r):
 				for q: Vector2 in s:

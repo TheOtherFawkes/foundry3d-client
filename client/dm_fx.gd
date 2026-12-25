@@ -208,6 +208,12 @@ func place(p: Vector3, tool: String, erase: bool) -> String:
 	return "Sound placed." + (" It is silent since Stop all: Music > Scene sounds back on." if dm.view.fx.hushed else "")
 
 
+# Where a mouse ray meets the height of the one just placed, or null.
+func level_point(from: Vector3, dir: Vector3, tool: String):
+	var list: Array = dm.view.lights if tool == "light" else dm.view.sounds
+	return Plane(Vector3.UP, float(list[_placed]["y"])).intersects_ray(from, dir) if _placed >= 0 and _placed < list.size() else null
+
+
 # Dragging on after the click that placed it says how far it reaches, as in Foundry (bright
 # keeps its share of a light). Only this one: the next has the numbers of the window again.
 func drag(to: Vector2, tool: String) -> void:

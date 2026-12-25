@@ -7,7 +7,8 @@ extends RefCounted
 # First the plan: outlines on the map with a height for every spot, each clear of all others
 # sideways or by CRUST of rock in height (_plan). Then the rock's field from it (carve), and what
 # lies about in it (_furnish). dungeon_gen.gd has the settings: climb = squares from the lowest
-# floor to the highest, loops = extra tunnels per chamber.
+# floor to the highest, loops = extra tunnels per chamber, h_vary and w_vary = how much heights
+# (chambers and tunnels) and the width of tunnels differ, as vary does for the size of chambers.
 
 const Carved := preload("res://carved.gd")
 const Props := preload("res://props.gd")
@@ -17,6 +18,7 @@ const N := Carved.N
 const CELL := Carved.CELL
 const CRUST := 0.7              # squares of rock at least between a ceiling and the floor above
 const HEAD := 1.5               # squares free over the way
+const LEAST := 1.7              # squares from floor to ceiling at least, whatever the settings
 const GRADE := 0.36              # height per square of way at most (about 20 degrees)
 const TILT := 0.09              # ... of a chamber's floor
 const STEP := 0.5               # squares between two points of a tunnel's line
@@ -168,7 +170,12 @@ static func _chamber(o: Dictionary, rng: RandomNumberGenerator, c: Vector2) -> D
 		var q := Vector2.from_angle(TAU * i / TURNS) * 1.6
 		out.append(r * clampf(1.0 + n.get_noise_2dv(q) * 0.6, 0.65, 1.4))
 	return {"c": c, "r": r, "y": 0.0, "tilt": Vector2.from_angle(rng.randf() * TAU) * rng.randf() * (TILT if float(o["climb"]) > 0.0 else 0.0),
-			"h": minf(o["height"], (1.8 + r * 0.7) * rng.randf_range(0.85, 1.15)), "out": out}
+			"h": maxf(_varied(o["height"], o["h_vary"], rng), LEAST), "out": out}
+
+
+# A length give or take a share of it.
+static func _varied(v: float, share: float, rng: RandomNumberGenerator) -> float:
+	return v * rng.randf_range(1.0 - share, 1.0 + share)
 
 
 # How far p is inside a chamber's outline.
@@ -227,9 +234,9 @@ static func _ease(run: float) -> float:
 # A line from chamber to chamber: a bend, two, or once round a corkscrew when it has far to climb.
 # {} = it turns too sharply for its width.
 static func _tunnel(o: Dictionary, rng: RandomNumberGenerator, a: Dictionary, b: Dictionary, climb: float, wild := 0.3) -> Dictionary:
-	var w: float = float(o["hall_w"]) * rng.randf_range(0.8, 1.3)
+	var w := _varied(o["hall_w"], o["w_vary"], rng)
 	var hw := maxf(w / 2.0, 0.75)
-	var h := minf(o["height"], maxf(w * 0.6 + 0.6, 1.9) * rng.randf_range(0.9, 1.15))
+	var h := maxf(_varied(minf(o["height"], maxf(w * 0.6 + 0.6, 1.9)), o["h_vary"], rng), LEAST)
 	var d: Vector2 = b["c"] - a["c"]
 	var dir := d.normalized()
 	var side := dir.orthogonal() * (1.0 if rng.randf() < 0.5 else -1.0)
@@ -473,8 +480,9 @@ static func _block(b: Vector3i, cols: Dictionary, rough: float, noise: FastNoise
 				for l in here:
 					if q.y < l[1] - 1.0 or q.y > l[2] + 1.0:
 						continue
-					# A round corner between wall and ceiling.
-					var big := minf((l[2] - l[1]) * 0.5, 1.5)
+					# A round corner between wall and ceiling; high ones are vaults.
+					var tall: float = l[2] - l[1]
+					var big := minf(tall * 0.5, 1.5) + maxf(tall - 3.0, 0.0) * 0.5
 					var side: float = l[0] + (noise.get_noise_3dv(q * 2.0) * 0.5 + 0.5) * rough * 0.6
 					var i := maxf(big - side, 0.0)
 					var k := maxf(q.y - (l[2] - big), 0.0)
