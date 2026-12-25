@@ -317,7 +317,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
     check((await doing(goblin)) === "ready", "... it watches");
     await walk(2.6, 0);
     await doingIs(goblin, ["flee"], "... and runs");
-    check(/running/.test(await gm.see("m.dm.behave.state.text")), "it says so");
+    await until(async () => /running/.test(await gm.see("m.dm.behave.state.text")), "it says so", 3); // (the bot has to tell the GM first)
     await walk(1, 6); await walk(-5, 6);
     await until(async () => apart(await at(goblin), [5, 0]) < 0.3, "... and comes back", 15);
     const names = await gm.see("m.dm.behave.names()");
