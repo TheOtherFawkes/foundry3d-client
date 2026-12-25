@@ -4983,6 +4983,8 @@ func stone_spec(o: Dictionary) -> Dictionary:
 		return o["spec"]
 	var p := Vector2(o["x"], o["z"])
 	var y := float(o["y"])
+	if not rock.w.is_empty() and rock.near(p, y + (float(o.get("h", 0.0)) - 2.0 if Props.mount(o["kind"]) == "top" else 0.0), 2.5) > -INF:
+		return rock.w
 	for sh in shapes:
 		if absf(float(sh["y"]) - y) < 0.3 and Rooms.inside([sh], p):
 			var own := _painted_wall(p, y)

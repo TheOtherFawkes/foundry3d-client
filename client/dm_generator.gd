@@ -112,6 +112,7 @@ var _patch_row: Array = []      # what goes with _patch
 var _hills: SpinBox
 var _hill_size: SpinBox
 var _houses: OptionButton       # Gen.HOUSES
+var _caves: OptionButton        # Gen.CAVES
 var _more: CheckBox             # shows HOUSE_MORE
 var _more_land: CheckBox        # shows LAND_MORE
 var _parts := {}                # setting -> its controls (shown when the kind uses it)
@@ -190,6 +191,13 @@ func build(owner_dm, parent: Node) -> void:
 		_houses.set_item_metadata(_houses.item_count - 1, k)
 	_houses.item_selected.connect(func(_i): _show_kind())
 	_parts["houses"] = [hl, _houses]
+	var cl := _label(hrow, "Caves")
+	_caves = _options(hrow, "Built: rooms with bumpy walls and level floors, which the Structure tools change.\nCarved: hollowed out of solid rock, with uneven floors and domed ceilings, which the Carve tool changes.")
+	for k in Gen.CAVES:
+		_caves.add_item({"built": "Built (level floors)", "carved": "Carved (uneven rock)"}[k])
+		_caves.set_item_metadata(_caves.item_count - 1, k)
+	_caves.item_selected.connect(func(_i): _show_kind())
+	_parts["caves"] = [cl, _caves]
 	var hgrid := GridContainer.new()
 	hgrid.columns = 3
 	box.add_child(hgrid)
@@ -676,6 +684,7 @@ func settings() -> Dictionary:
 	out["roofs"] = _roofs.button_pressed
 	out["kind"] = _pick(_kind)
 	out["houses"] = _pick(_houses)
+	out["caves"] = _pick(_caves)
 	for k in _mixes:
 		out[k + "_mix"] = _mixes[k]
 	out["hills"] = _hills.value
@@ -693,6 +702,7 @@ func _apply(s: Dictionary) -> void:
 	_roofs.button_pressed = c["roofs"]
 	_select(_kind, c["kind"])
 	_select(_houses, c["houses"])
+	_select(_caves, c["caves"])
 	for k in Gen.MIXES:
 		_mixes[k] = c[k + "_mix"]
 	if _group_list != null and _group_list.visible:
@@ -705,6 +715,10 @@ func _apply(s: Dictionary) -> void:
 func _uses(key: String, kind: String) -> bool:
 	if key == "houses":
 		return kind in ["town", "building"]
+	if key == "caves":
+		return kind == "cave"
+	if key == "roofs" and kind == "cave" and _pick(_caves) == "carved":
+		return false  # (solid rock always has a ceiling)
 	if key == "more" or Houses.PARAMS.has(key):
 		return kind in ["town", "building"] and _pick(_houses) == "village" and (kind == "town" or not key in TOWN_ONLY) \
 				and (key in ["more", "floors_min", "floors_max"] or _more.button_pressed)

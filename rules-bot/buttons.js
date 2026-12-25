@@ -17,6 +17,7 @@ const keyOf = (a, useKinds) => {
 const plain = (t) => String(t ?? "").replace(/["“”]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 
 // Everything one can press: [{ name, action, choices }]. choices = [[text, { field: value }]] of what is picked beside it.
+// The second of two items with the same name is "Dagger (2)" here; its base is "Dagger".
 function list(sheet, abilities) {
   const parts = [...(sheet?.left || []), ...(sheet?.right || [])].flatMap((b) => b.row || []);
   const forms = new Map(); // the action of a form's button
@@ -24,7 +25,12 @@ function list(sheet, abilities) {
   const picks = (form) => parts.filter((p) => p.form === form && !p.button).flatMap((p) => (p.choice
     ? p.choice.map(([value, text]) => [text, { [p.field]: value }]) : p.tick ? [[p.tick, { [p.field]: true }]] : []));
   const out = [{ name: "Torch", action: { kind: "torch" }, choices: [] }];
-  const add = (b) => { if (!out.some((o) => plain(o.name) === plain(b.name))) out.push(b); };
+  const add = (b) => {
+    const same = out.filter((o) => plain(o.base || o.name) === plain(b.name));
+    const id = b.action.itemId;
+    if (!same.length) out.push(b);
+    else if (id && same.every((o) => o.action.itemId && o.action.itemId !== id)) out.push({ ...b, base: b.name, name: `${b.name} (${same.length + 1})` });
+  };
   for (const p of parts) {
     if (p.button) add({ name: String(p.key || p.button), action: p.form ? forms.get(p.form) : p.action || {}, choices: p.form ? picks(p.form) : [] });
     else if (p.choice && p.action && p.key) add({ name: String(p.key), action: p.action, choices: p.choice.map(([value, text]) => [text, { [p.field]: value }]) });
@@ -36,9 +42,11 @@ function list(sheet, abilities) {
   return out;
 }
 
-// The action of the button with this name. withs = the texts of what is picked beside it.
-function find(buttons, name, withs = []) {
-  const b = buttons.find((o) => plain(o.name) === plain(name));
+// The action of the button with this name. withs = the texts of what is picked beside it. mine(action) = it is a button whose
+// own script presses it: of several with that name it is the one that is meant.
+function find(buttons, name, withs = [], mine = () => false) {
+  const bare = (n) => plain(n).replace(/ \(\d+\)$/, ""); // (its number changes when the other one is gone)
+  const b = buttons.find((o) => bare(o.base || o.name) === bare(name) && mine(o.action)) || buttons.find((o) => plain(o.name) === plain(name));
   if (!b) throw new Error(`There is no button "${name}" on the sheet.`);
   const action = { ...b.action };
   for (const w of withs) {

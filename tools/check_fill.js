@@ -92,7 +92,8 @@ check(worth.reduce((n, e) => n + e.n * (e.money ? 1 : e.price), 0) === 50, "trea
   const packed = [["Lantern", 10], ["Crowbar", 8], ["Tent", 12]].map(([name, price]) => Object.assign(new Item({ id: long("item"), name, type: "misc", system: { quantity: 1, price } }), { pack: "mb.gear" }));
   game.packs.push(Object.assign({ id: "mb.gear", collection: "mb.gear", title: "Gear", documentName: "Item", getIndex: async () => packed.map((i) => ({ _id: i.id, name: i.name })), getDocuments: async () => packed, getDocument: async (id) => packed.find((i) => i.id === id) }));
   const table = (id, name, results) => Object.assign(new Doc({ id, name, uuid: "RollTable." + id }), { documentName: "RollTable", results, roll: async () => ({ results: [results[Math.floor(Math.random() * results.length)]] }) });
-  game.tables = new List(table("t1", "Who comes", [{ description: "2d4 goblins" }, { description: "A bad smell" }]), table("t2", "Loot", [{ description: "3d6 silver" }, { description: "2 x Rope" }, { description: "A jar of teeth" }]));
+  game.tables = new List(table("t1", "Who comes", [{ description: "2d4 goblins" }, { description: "A bad smell" }]), table("t2", "Loot", [{ description: "3d6 silver" }, { description: "2 x Rope" }, { description: "A jar of teeth" }]),
+    table("t3", "Odds", [{ description: "10-foot pole" }]), table("t4", "Ends", [{ description: "50 feet of rope" }]), table("t5", "More", [{ description: "3x Torch" }]));
   const uuid = globalThis.fromUuid;
   globalThis.fromUuid = async (id) => game.tables.find((t) => t.uuid === id) || uuid(id);
 
@@ -126,6 +127,16 @@ check(worth.reduce((n, e) => n + e.n * (e.money ? 1 : e.price), 0) === 50, "trea
   await gm.ask({ do: "m.dm.fill._tabs.current_tab = 1; m.dm.fill._budgets['treasure'].value = 45" });
   l = await ask("treasure");
   check(l.length > 0, "treasure from a compendium and a table: " + JSON.stringify(l));
+  for (const [t, name, n] of [["t3", "10-foot pole", 1], ["t4", "50 feet of rope", 1], ["t5", "Torch", 3]]) {
+    await sources("treasure", ["table:RollTable." + t]);
+    await gm.ask({ do: "m.dm.fill._counts['treasure'].value = 1" });
+    l = await ask("treasure");
+    check(l[0][0] === name && l[0][1] === n, `a table's "${name}": ` + JSON.stringify(l));
+  }
+  await gm.ask({ do: "m.dm.fill._counts['treasure'].value = 0" });
+  // Its carrier leaves the fight: it lies in the scene, with a place.
+  await gm.ask({ do: "m.dm.fill.drafts['treasure'] = [{'name': 'Silver', 'money': true, 'n': 5}]; m.dm.fill.drafts['treasure'][0]['who'] = m.dm.fill.drafts['fight'][0]; m.dm.fill._changed('treasure'); m.dm.fill._other('fight', m.dm.fill.drafts['fight'][0])" });
+  await until(() => gm.see("m.dm.fill._lies(m.dm.fill.drafts['treasure'][0]) and m.dm.fill.drafts['treasure'][0].get('spots', []).size() == 1"), "treasure whose carrier is gone has a place on the map");
   // What is placed is what the GM made of it.
   await gm.ask({ do: "m.dm.fill.drafts['treasure'] = [{'name': 'Silver', 'money': true, 'n': 25}, {'name': 'A jar of teeth', 'n': 1, 'price': null, 'who': 1}]; m.dm.fill._changed('treasure')" });
   await sources("shop", ["world:Item", "pack:mb.gear"]);
@@ -190,20 +201,48 @@ check(worth.reduce((n, e) => n + e.n * (e.money ? 1 : e.price), 0) === 50, "trea
   // The GM changes it while it is open.
   await gm.ask({ do: `m.dm.open_fill('${marta.id}')` });
   await until(() => gm.see("not m.dm.fill.drafts['shop'].is_empty()"), "the GM sees what it has");
+  // Bought and sold while the GM has the window open: it stays so, and what the GM typed counts too.
+  await gret.update({ "system.silver": 50 });
+  await gret.addItem({ name: "Ring", type: "misc", system: { quantity: 1, price: 8, description: 'Shiny.<section class="secret">Cursed!</section>' } });
+  await marta.actor.addItem({ name: "Axe", type: "weapon", system: { quantity: 3, price: 10 } });
+  await gm.ask({ do: "m.dm.fill._note.text = ''" });
+  await gm.ask({ do: `m.dm.fill.open_shop('${marta.id}', 'Old Marta')` });
+  await until(() => gm.see("m.dm.fill.drafts['shop'].any(func(e): return e['name'] == 'Axe')"), "the GM's window knows three axes");
+  await mike.ask({ do: "m.shop_window.enter(m.shop_window.id)" });
+  await until(() => last().wares.some((w) => w.name === "Axe"), "the player's too");
+  await until(() => mike.see("m.shop_window.rows.get_children().any(func(r): return r.get_child(0).text == 'Axe (x3)')"), "... in the list");
+  await mike.ask({ do: `(func(): for r in m.shop_window.rows.get_children(): if r.get_child(0).text == 'Axe (x3)': r.get_child(-1).pressed.emit()).call()` });
+  const axes = (a) => a.items.filter((i) => i.name === "Axe").map((i) => i.system.quantity).join();
+  await until(() => axes(gret) === "1" && axes(marta.actor) === "2" && gret.system.silver === 35, "one axe of three can be bought, for the price of one");
+  check(last().mine.find((w) => w.name === "Ring").text === "Shiny.", "what only the GM is to read isn't told");
+  await deal(last().mine.find((w) => w.name === "Ring").id, 1, 4, true);
+  await gm.ask({ do: "m.dm.fill._save_shop()" });
+  await until(() => gm.see("m.dm.fill._note.text == 'Saved.'"), "the GM saves the shop as they had it on screen");
+  check(axes(marta.actor) === "2" && marta.actor.items.some((i) => i.name === "Ring"), "the axe stays sold, the ring stays: " + axes(marta.actor));
+  await gm.ask({ do: "m.dm.fill._note.text = ''\n\tm.dm.fill.drafts['shop'] = m.dm.fill.drafts['shop'].filter(func(e): return e['name'] != 'Ring')\n\tfor e in m.dm.fill.drafts['shop']:\n\t\tif e['name'] == 'Axe': e['n'] = 5\n\tm.dm.fill._save_shop()" });
+  await until(() => axes(marta.actor) === "5" && !marta.actor.items.some((i) => i.name === "Ring"), "more axes, and the ring taken out by the GM");
+  await gret.update({ "system.silver": 3 });
   await gm.ask({ do: "m.dm.fill._endless.button_pressed = true\n\tfor e in m.dm.fill.drafts['shop']:\n\t\tif e['name'] == 'Tent': e['ask'] = 1.0\n\tm.dm.fill._save_shop()" });
   await until(() => last().endless && last().wares.find((w) => w.name === "Tent")?.price === 1, "the player's window follows");
   await gm.shot("fill-own-shop");
   await gm.ask({ do: "m.dm.fill.hide()" });
+  await gret.addItem({ name: "Heirloom", type: "weapon", system: { quantity: 1, price: 2 } });
   // In a fight: Reset turn gives the money back and the thing too.
   await gm.ask({ do: "m._send({'type': 'turn-start', 'scene': 'hall', 'members': [{'userId': 'p1'}]})" });
   await until(() => mike.see("m.roll_prompt.panel.visible or m.my_turn"), "a fight");
   if (!(await mike.see("m.my_turn"))) await gm.ask({ do: "m._send({'type': 'turn-next'})" });
   await until(() => mike.see("m.my_turn"), "the player's turn");
   if (!(await mike.see("m.shop_window.is_open()"))) { await mike.ask({ key: "E" }); await until(() => mike.see("m.shop_window.is_open()"), "open again"); }
+  await mike.ask({ do: "m.shop_window.enter(m.shop_window.id)" });
+  await until(() => last().mine.some((w) => w.name === "Heirloom"), "something of one's own");
+  await deal(last().mine.find((w) => w.name === "Heirloom").id, 1, 1, true);
+  check(marta.actor.items.some((i) => i.name === "Heirloom") && gret.system.silver === 4, "... sold to a shop that never runs out");
   await deal(last().wares.find((w) => w.name === "Tent").id, 2, 1, false);
-  check(gret.system.silver === 1 && gret.items.find((i) => i.name === "Tent")?.system.quantity === 2 && marta.actor.items.find((i) => i.name === "Tent").system.quantity === 1, "never runs out: two bought of one, and it still has it");
+  check(gret.system.silver === 2 && gret.items.find((i) => i.name === "Tent")?.system.quantity === 2 && marta.actor.items.find((i) => i.name === "Tent").system.quantity === 1, "never runs out: two bought of one, and it still has it");
   await mike.ask({ do: "m._send({'type': 'turn-reset'})" });
   await until(() => gret.system.silver === 3 && !gret.items.some((i) => i.name === "Tent"), "Reset turn: money back, tent gone");
+  await until(() => gret.items.some((i) => i.name === "Heirloom"), "what was sold is theirs again");
+  check(!marta.actor.items.some((i) => i.name === "Heirloom"), "... and the shop no longer has it");
   check(marta.actor.items.find((i) => i.name === "Tent").system.quantity === 1, "and the shop has what it had");
   check(!errors.length, "no errors: " + errors.join(" / "));
   check(game.actors.includes(troll) && !troll.items.some((i) => i.type !== "class"), "nobody else was touched");

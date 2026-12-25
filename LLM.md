@@ -62,7 +62,7 @@ first, whatever the files are called, then the scenes that use them:
 
 - `look` is what the character editor makes: `{"v": 1, "base", "parts", "extras", "tint",
   "size", "width", ...}` for people, `{"v": 1, "obj": "asset:...", "size", "turn", "tip", "lift",
-  "walk", "tint": {"body": "rrggbb"}}` for any object or animal model. The
+  "walk", "tint": {"object": "rrggbb"}}` for any object or animal model. The
   easiest way to get one is to make it in the game and copy the flag
   `foundry3d.look` of the token. Size multiplies the model as it was made: look at
   the result, animal models come in any size.
@@ -121,6 +121,7 @@ All keys are optional. A minimal walkable room:
 | `grounds` | `[{"p": [[x,z],...], "h": [[[x,z],...]], "f": i, "y": level, "u": 0/1}]` | ground laid over the world's own (paths, a square, painted patches). `h` = holes. Where areas overlap only the later one shows. `u: 1` = ground outside: rooms built on it show their own floor. `u: 0` lies on room floors too (a painted part of a room). On level 0 all of it follows the terrain. |
 | `base` | `i` | what the world is made of everywhere else on level 0, out to the horizon. Missing = grass, -1 = plain. |
 | `terrain` | `{"at": [x, z], "cell": m, "blocks": {"i,j": base64}}` | hills. Each block holds the heights of 32 x 32 points `cell` apart (little-endian 32-bit floats, x fastest), the first point at `at + (i, j) * 32 * cell`. Blocks that aren't listed are flat at 0. Leave it out when writing scenes by hand; older scenes have one sheet instead (`origin`, `cell`, `w`, `h`, `heights`). |
+| `rock` | `{"blocks": {"i,j,k": base64}, "w": wall look, "f": floor look, "open": [[x, y, z, radius], ...]}` | caves dug out of solid rock (Carve tool). Each block holds 16 x 16 x 16 samples half a square apart (deflated bytes: 128 = the surface, more = air, less = rock); a block that is missing is solid. `open` = ways in from outside. Better made with the tool or the generator than by hand |
 | `doors` | `[[x, z]]` or `[x, z, kind, locked, "Name", y]` | a gap in the nearest room or line wall at that point. kind 0 open doorway, 1 door, 2 hidden door (looks like wall). locked 0/1. Name lets scripts OPEN/LOCK it. Max 400. |
 | `windows` | `[[x, z, level, "window.shutters"], ...]` | kit windows, one per kit wall section (the point snaps to the section's middle; only kit walls show them). Styles: window wideflat, wideround, thinround, slats; shutters none, open, closed, mixed. |
 | `soft` | `[{"p": [[x,z],...], "h": [holes], "y": level, "w": width, "mask": as below, "k": kind}]` | where edges are soft: inside these areas one texture fades raggedly into the other over `w` squares. `k` = of which edges: missing = between two ground or room floor textures, `floor` = a room's floor and the ground outside it, `foot` = walls and the floor they stand on, `corner` = two walls that meet, `roof` = walls and the ceiling. An area counts for the side of a wall that lies in it. Missing = sharp everywhere. Later ones win. `mask` (optional): the textures it protects stay whole there, the fade lies on the other side of the edge only. |
@@ -187,6 +188,7 @@ shouldn't be grass, add paths as `grounds` (`"u": 1`), `sky: day`, and many prop
 | clutter | 0.4 | 0-1 | furniture and debris |
 | round | 0 | 0-1 | share of round rooms |
 | rough | 0 | 0-1 | bumpy cave walls |
+| caves | built | built, carved | caves only: built = level floors and upright walls (`rooms`); carved = dug out of solid rock with uneven floors and domed ceilings (`rock`) |
 | roofs | true | | ceilings |
 | floor / wall | stone | texture id, or a group | plain walls and floors; stairs and roofs take the wall's |
 | face / base | "" | texture id, or a group | village kit walls (styles `kit...`): both sides, and the strip at the foot of plaster walls; "" = the kit's own look |
@@ -232,7 +234,7 @@ none). One statement per line, keywords in any case, `#` comment:
   player, enemy, `chance 30`, `named "Name"`, `open "Door"`, `locked "Door"`,
   `NOT ...`.
 - `WEATHER RAIN|SNOW|CLEAR [STRENGTH percent] [WIND m/s] [DIRECTION degrees] [FADE s]` for everyone in the scene,
-  `WEATHER SCENE [FADE s]` = the scene's own `weather` again.
+  `WEATHER SCENE [FADE s]` = the scene's own `weather` again. CLEAR without WIND is calm.
 - Actions: `TURNS START` (only the players are in the fight; `TURNS START WITH ALL` or
   `TURNS START WITH "Name" "Name"` adds creatures, also to a fight that is on), `TURNS END`, `SOUND name-or-file [VOLUME 0-100]`, `EFFECT kind [AT x z] [FOR s]`,
   music and ambience for everyone: `MUSIC "Name" [FROM "Playlist"] [VOLUME 0-100] [FADE s]` (in place of the music that plays),

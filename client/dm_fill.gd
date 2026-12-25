@@ -37,6 +37,8 @@ var _sums := {}                # page -> Label
 var _levels := {}              # page -> OptionButton
 var _budgets := {}             # page -> SpinBox
 var _counts := {}              # page -> SpinBox
+var _from_level := {}          # page -> the number its level gave, until another is typed
+var _stocked: Array = []       # ids of what the shop had when we were told
 var _attitude: OptionButton
 var _name: LineEdit
 var _model: OptionButton
@@ -248,7 +250,7 @@ func on_message(msg: Dictionary) -> void:
 					o.add_item(str(l["name"]))
 				if not levels.is_empty():
 					o.select(clampi(was if was >= 0 else 1, 0, levels.size() - 1))
-					if was < 0 or float(_budgets[p].value) == 0.0:
+					if was < 0 or float(_budgets[p].value) in [0.0, float(_from_level.get(p, -1.0))]:  # (a number typed by hand stays)
 						_use_level(p)
 			for p in PAGES:
 				_fill_sources(p[0])
@@ -278,11 +280,12 @@ func on_message(msg: Dictionary) -> void:
 			if str(msg.get("id", "")) != shop_id:
 				return
 			var s: Dictionary = msg.get("shop", {})
+			_stocked = msg.get("stock", []).map(func(l): return l["id"])
 			_open_box.button_pressed = bool(s.get("open", true))
 			_sell.set_value_no_signal(roundf(float(s.get("sell", 1.0)) * 100.0))
 			_buy.set_value_no_signal(roundf(float(s.get("buy", 0.5)) * 100.0))
 			_endless.button_pressed = bool(s.get("endless", false))
-			drafts["shop"] = msg.get("stock", []).map(func(l): return {"id": l["id"], "name": l["name"], "type": l.get("type", ""), "n": int(l["n"]),
+			drafts["shop"] = msg.get("stock", []).map(func(l): return {"id": l["id"], "name": l["name"], "type": l.get("type", ""), "n": int(l["n"]), "was": int(l["n"]),
 				"price": l.get("usual"), "ask": l.get("price")})
 			if _note.text.begins_with("Saving"):
 				_note.text = "Saved."
@@ -365,6 +368,7 @@ func _use_level(p: String) -> void:
 	var i: int = _levels[p].selected
 	if i >= 0 and i < levels.size():
 		_budgets[p].value = float(levels[i].get(p, 0))
+		_from_level[p] = _budgets[p].value
 
 
 # ---------------- The lists ----------------
@@ -425,6 +429,12 @@ func _value(p: String, e: Dictionary) -> float:
 
 
 func _changed(p: String) -> void:
+	# What somebody carried who is no longer in the fight lies in the scene again.
+	var kinds: Array = drafts["fight"]
+	for e in drafts["treasure"]:
+		var who = e.get("who", 0)
+		if kinds.is_empty() or (who is Dictionary and not kinds.any(func(c): return is_same(c, who))):
+			e["who"] = 0
 	_give_spots()
 	_show_rows(p)
 	if p == "fight":
@@ -482,8 +492,6 @@ func _row(box: VBoxContainer, p: String, e: Dictionary) -> void:
 		o.clip_text = true
 		var who = e.get("who", 0)
 		var at: int = kinds.find_custom(func(c): return is_same(c, who)) if who is Dictionary else -1
-		if who is Dictionary and at < 0 or (kinds.is_empty() and who is int):
-			e["who"] = 0  # that one is no longer in the fight
 		o.select(at + LIES.size() if at >= 0 else int(e.get("who", 0)))
 		o.item_selected.connect(func(i: int):
 			e["who"] = i if i < LIES.size() else drafts["fight"][i - LIES.size()]
@@ -789,7 +797,7 @@ func _stock() -> Array:
 		var out := {"name": e["name"], "n": e["n"], "price": e.get("ask")}
 		if out["price"] == null and e.get("price") == null:
 			out["price"] = 0  # it has no usual price
-		for k in ["id", "ref"]:
+		for k in ["id", "ref", "was"]:
 			if e.has(k):
 				out[k] = e[k]
 		return out)
@@ -797,7 +805,8 @@ func _stock() -> Array:
 
 func _save_shop() -> void:
 	_note.text = "Saving ..."
-	dm._send_here({"type": "shop-set", "id": shop_id, "shop": _shop(), "stock": _stock()})
+	dm._send_here({"type": "shop-set", "id": shop_id, "shop": _shop(), "stock": _stock(),
+		"gone": _stocked.filter(func(i): return not drafts["shop"].any(func(e): return e.get("id") == i))})
 
 
 # ---------------- Small parts ----------------

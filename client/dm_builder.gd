@@ -543,7 +543,10 @@ func _weather_controls(box: VBoxContainer) -> void:
 	box.add_child(parts["weather_line"])
 	var o := _options(_row(box, "Weather"), ["Clear", "Rain", "Snow"])
 	o.tooltip_text = "Rain or snow, for everyone in this scene. It stays dry under roofs, upper floors and objects, and is heard duller inside."
-	o.item_selected.connect(func(_i): _on_weather())
+	o.item_selected.connect(func(i: int):
+		if WEATHERS[i] == "clear":  # a storm ends with its wind; then the wind can be set
+			weather_ui["w"].set_value_no_signal(view.SceneWeather.DEFAULTS["w"])
+		_on_weather())
 	weather_ui["k"] = o
 	var more: VBoxContainer = dm._part(box)
 	for n in [["a", "Strength (%)", 10.0, "How much falls. 100 = steady, 20 = a drizzle, 200 = a downpour."],
