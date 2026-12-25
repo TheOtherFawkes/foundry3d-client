@@ -19,8 +19,8 @@ const LAYOUT := {
 	"health": {"ax": 0.5, "ay": 1.0, "px": 0.5, "py": 1.0, "x": 0.0, "y": -10.0},
 	"resources": {"ax": 0.5, "ay": 1.0, "px": 0.5, "py": 1.0, "x": 0.0, "y": -118.0},
 	"effects": {"ax": 0.5, "ay": 1.0, "px": 0.5, "py": 1.0, "x": 0.0, "y": -150.0},
-	"hotbar_left": {"ax": 0.5, "ay": 1.0, "px": 1.0, "py": 1.0, "x": -62.0, "y": -14.0, "slots": 3},
-	"hotbar_right": {"ax": 0.5, "ay": 1.0, "px": 0.0, "py": 1.0, "x": 62.0, "y": -14.0, "slots": 3},
+	"hotbar_left": {"ax": 0.5, "ay": 1.0, "px": 1.0, "py": 1.0, "x": -62.0, "y": -14.0, "slots": 5},
+	"hotbar_right": {"ax": 0.5, "ay": 1.0, "px": 0.0, "py": 1.0, "x": 62.0, "y": -14.0, "slots": 5},
 	"held_left": {"ax": 0.0, "ay": 1.0, "px": 0.0, "py": 1.0, "x": 18.0, "y": -14.0},
 	"held_right": {"ax": 1.0, "ay": 1.0, "px": 1.0, "py": 1.0, "x": -18.0, "y": -14.0},
 	"crosshair": {"ax": 0.5, "ay": 0.5, "px": 0.5, "py": 0.5, "x": 0.0, "y": 0.0},
@@ -212,8 +212,12 @@ func _spot(d: Dictionary, s: Vector2) -> Vector2:
 	return at.clamp(Vector2.ZERO, (size - s).max(Vector2.ZERO)).round()
 
 
-# "You are" goes below the turn order or the downloads if they need its place, unless the
-# player put it there.
+# On a narrow screen the hotkeys need the corners too: what is in the hands goes above them, and the
+# messages and the roll question above that.
+const UPWARDS := {"held_left": ["hotbar_left"], "held_right": ["hotbar_right"], "messages": ["hotbar_left", "held_left"], "prompt": ["hotbar_right", "held_right"]}
+
+# "You are" goes below the turn order or the downloads if they need its place. None of this for
+# what the player put there.
 func _make_way(id: String, r: Rect2) -> Vector2:
 	if id == "you" and not (own.get(id) is Dictionary and own[id].has("y")):
 		for other in ["turns", "downloads"]:
@@ -222,6 +226,13 @@ func _make_way(id: String, r: Rect2) -> Vector2:
 				var o := Rect2(node.position, node.size * node.scale)
 				if o.intersects(r):
 					r.position.y = o.end.y + 4.0 * unit()
+	elif UPWARDS.has(id) and not (own.get(id) is Dictionary and own[id].has("y")):
+		for other in UPWARDS[id]:
+			var node = pieces[other]["node"] if pieces.has(other) else null
+			if node != null and node.is_visible_in_tree():
+				var o := Rect2(node.position, node.size * node.scale)
+				if o.intersects(r):
+					r.position.y = maxf(o.position.y - 4.0 * unit() - r.size.y, 0.0)
 	return r.position
 
 
@@ -321,7 +332,7 @@ func add_bar() -> String:
 	while pieces.has("hotbar_%d" % n):
 		n += 1
 	var id := "hotbar_%d" % n
-	change(id, {"slots": 3, "y": -80.0 - 60.0 * (n - 3)})
+	change(id, {"slots": 5, "y": -80.0 - 60.0 * (n - 3)})
 	return id
 
 

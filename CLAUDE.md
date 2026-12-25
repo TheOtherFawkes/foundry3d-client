@@ -700,6 +700,10 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Trade: E at a neutral or friendly creature (`tr` in positions); the GM answers for it, as for characters nobody plays; its owner needs no asking. Enemies aren't offered; Selection > Attitude changes that.
 - Check: `node tools/check_trade.js`.
 
+### Ten hotkey slots (owner ask, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** "hotkeys should go up to 0. No reason for them to stop at 6." Five on each side of the hit points, in `hud.gd` LAYOUT and Mörk Borg's `hud.json`. On a narrow screen the weapon, messages and roll question move above them (`UPWARDS`), unless the player placed those.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):
