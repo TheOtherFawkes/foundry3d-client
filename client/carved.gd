@@ -244,14 +244,47 @@ func _col(x: int, z: int) -> PackedFloat32Array:
 
 
 # The cave's floor under a body at p whose feet are at from_y, or -INF: it isn't in a cave.
+# Straight down through the rock's own field: whoever is in the air of a cave always has a floor,
+# on a ledge and beside a steep drop too.
 func floor_at(p: Vector2, from_y: float) -> float:
-	if blocks.is_empty():
+	if blocks.is_empty() or not Rect2(_box.position.x, _box.position.z, _box.size.x, _box.size.z).has_point(p):
 		return -INF
-	var y := _floor(p, from_y - 1000.0, from_y + view.STEP_UP, from_y)
-	if y > -INF and inside(p, y):
-		return y
-	y = _floor(p, from_y + view.STEP_UP, from_y + 1.5, from_y + 1.0)  # (it stands in the rock: up)
-	return y if y > -INF and inside(p, y) else -INF
+	var y: float = from_y + view.STEP_UP
+	if at(Vector3(p.x, y, p.y)) <= 0.0:
+		# It stands in the rock: up, if a floor with room for a body is close.
+		while y < from_y + 1.5:
+			y += 0.1
+			if at(Vector3(p.x, y, p.y)) > 0.0:
+				y = _cross(p, y - 0.1, y)
+				return y if at(Vector3(p.x, y + 0.8, p.y)) > 0.0 and normal(Vector3(p.x, y, p.y)).y > 0.5 else -INF
+		return -INF
+	# On a hill whose ground the ceiling of a cave below pokes through a little?
+	if at(Vector3(p.x, from_y + OVER, p.y)) <= 0.0 and absf(view.terrain.height_at(p.x, p.y) - from_y) < 0.3:
+		return -INF
+	while true:
+		var lower := y - maxf(at(Vector3(p.x, y, p.y)) * 0.7, 0.05)
+		if at(Vector3(p.x, lower, p.y)) <= 0.0:
+			y = _cross(p, lower, y)
+			break
+		y = lower
+		if y < _box.position.y - 1.0:
+			return -INF
+	if _gone(Vector3(p.x, y, p.y)):  # the foot of a wall that an opening took away: as high as the floor beside it
+		var beside := _floor(p, from_y - 1.0, from_y + view.STEP_UP, from_y)
+		if beside > -INF:
+			y = minf(y, beside)
+	return y
+
+
+# Where the field changes between rock at height lo and air at hi.
+func _cross(p: Vector2, lo: float, hi: float) -> float:
+	for i in 7:
+		var m := (lo + hi) / 2.0
+		if at(Vector3(p.x, m, p.y)) > 0.0:
+			hi = m
+		else:
+			lo = m
+	return hi
 
 
 # In a cave's air, just over a floor at y? (deep: how far in; less than 0 = the foot of its walls counts too.)

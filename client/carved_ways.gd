@@ -180,7 +180,7 @@ func _fits_through(p: Vector3, q: Vector3) -> bool:
 		for y in [p.y, q.y]:  # (one steps from one floor to the other somewhere on the way)
 			if rock.gap(Vector3(at.x, y, at.z), 0.2) < 0.0:
 				return false
-	return true
+	return rock.view.floor_between(Vector2(p.x, p.z), Vector2(q.x, q.z), p.y)
 
 
 # ---------------- Asked by pathfind.gd ----------------
@@ -203,7 +203,9 @@ func sheet_at(p: Vector2, y: float) -> int:
 						best_d = d
 						best = s[1]
 	if best >= 0 and rock.floor_at(p, y) == -INF:
-		return -1  # beside it, outside
+		var view = rock.view
+		if absf(view.terrain.height_at(p.x, p.y) - y) < 0.6 or view.Rooms.inside(view.shapes_at(y), p) or view.ground_index_at(p, y) >= 0:
+			return -1  # beside it, on a floor outside
 	return best
 
 
