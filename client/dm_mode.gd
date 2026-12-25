@@ -318,6 +318,13 @@ var turn_key := ""            # whose turn it is, as _fight_key gives it
 var fight_out := {}            # players, and creatures that are with them, left out of the next fight: id -> true
 var fight_box: VBoxContainer   # the Combat window's list: everyone here, In or Out
 var fight_buttons: Control     # Add / Take out selected, while a fight runs
+var fight_pick := ["", ""]     # who is picked in it: [key, which of their turns in the order]
+var fight_map_pick := ""       # the one selected on the map when that was last looked at
+var pick_label: Label          # who that is
+var pick_box: Control          # Act now and the order's buttons
+var act_free: CheckBox         # Act now without the limits of a turn
+var order_buttons: Array = []  # Up, Down, One more turn, Remove turn
+var next_button: Button        # Next turn, or Done while somebody acts in between
 var fight_shown := ""          # what the list shows now (rebuilt when that changes)
 var turn_paused := false       # a fight here waits until players are back in this scene
 var turn_text := "Turn-based mode: off"
@@ -817,6 +824,8 @@ func on_message(msg: Dictionary) -> void:
 			_status(str(msg.get("text", "")))
 		"turn-state":
 			turn_on = bool(msg.get("active", false))
+			var acting: bool = turn_on and msg.get("waiting") is Array and not msg["waiting"].is_empty()
+			next_button.text = ("Done (%s)" if acting else "Next turn (%s)") % InputActions.key_text("turn_next")
 			turn_trigger = str(msg.get("trigger", ""))
 			turn_paused = bool(msg.get("paused", false))
 			var tc = msg.get("current", {})
@@ -827,14 +836,17 @@ func on_message(msg: Dictionary) -> void:
 				var who := str(cur.get("name", "?")) if cur is Dictionary else "?"
 				var kind := str(cur.get("kind", "")) if cur is Dictionary else ""
 				turn_text = "Round %d: %s" % [int(msg.get("round", 1)), "initiative is being rolled (Next turn rolls it for the players)"] if bool(msg.get("rolling", false)) else "Round %d: %s's turn%s" % [int(msg.get("round", 1)), who,
-					"\n(enemy: move it, then Next turn)" if kind == "enemy" else ("\n(player disconnected: Play as, or Next turn)" if cur is Dictionary and bool(cur.get("away", false)) else "")]
+					("\n(it acts now: move it, then Done)" if acting else "\n(enemy: move it, then Next turn)") if kind == "enemy" else ("\n(player disconnected: Play as, or Next turn)" if cur is Dictionary and bool(cur.get("away", false)) else "")]
+				if acting:
+					var behind := str(msg["waiting"][-1].get("name", ""))
+					turn_text += "\nIn between%s. After it: %s." % [", without limits" if bool(msg.get("free", false)) else "", behind + "'s turn goes on" if behind != "" else "initiative"]
 			elif turn_paused:
 				turn_text = "Fight paused in round %d. It goes on when players are back in this scene." % int(msg.get("round", 1))
 			else:
 				turn_text = "Turn-based mode: off"
 			turn_label.text = turn_text
 			turn_order = msg["order"] if msg.get("order") is Array else []
-			turn_key = _fight_key(tc) if turn_on and tc is Dictionary else ""
+			turn_key = _fight_key(tc) + "|" + str(tc.get("entry", "")) if turn_on and tc is Dictionary else ""
 			_update_fight_list()
 		"logic-checked":
 			var errs = msg.get("errors", [])
@@ -932,7 +944,8 @@ func _build_ui() -> void:
 	box.add_child(trow)
 	turn_button = _button(trow, "Start turn-based (%s)" % InputActions.key_text("turn_toggle"), _on_turn_toggle)
 	turn_button.tooltip_text = "Everyone acts in Foundry's combat order, with limited movement per turn. %s toggles." % InputActions.key_text("turn_toggle")
-	_keys_text(_button(trow, "", _on_turn_next), "Next turn (%s)", "turn_next").tooltip_text = "End the current turn and pass to the next in order."
+	next_button = _keys_text(_button(trow, "", _on_turn_next), "Next turn (%s)", "turn_next")
+	next_button.tooltip_text = "End the current turn and pass to the next in order. While somebody acts in between: they are done, and the turn that waited goes on."
 	var who := _label(box, "WHO IS IN THE FIGHT")
 	who.add_theme_font_size_override("font_size", 12)
 	who.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -940,6 +953,21 @@ func _build_ui() -> void:
 	fight_box = VBoxContainer.new()
 	fight_box.add_theme_constant_override("separation", 0)
 	box.add_child(fight_box)
+	pick_label = _label(box, "")
+	pick_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pick_box = HFlowContainer.new()
+	box.add_child(pick_box)
+	_button(pick_box, "Act now", _on_act_now).tooltip_text = "Lets them act at once, whoever's turn it is, also when they are not in the fight or dead. That turn waits, and goes on where it was once they are done."
+	act_free = CheckBox.new()
+	act_free.text = "No limits"
+	act_free.focus_mode = Control.FOCUS_NONE
+	act_free.tooltip_text = "For Act now: this one time they walk as far and attack as often as they like. Off: as in a turn of theirs."
+	pick_box.add_child(act_free)
+	order_buttons = [_button(pick_box, "Up", _on_order.bind("up")), _button(pick_box, "Down", _on_order.bind("down")), _button(pick_box, "One more turn", _on_order.bind("again")), _button(pick_box, "Remove turn", _on_order.bind("drop"))]
+	for i in 4:
+		order_buttons[i].tooltip_text = ["One place earlier in the order.", "One place later in the order.", "They get another turn in every round, at its end. Move it with Up.", "Takes away this one turn of those they have in a round."][i]
+	pick_box.visible = false
+	pick_label.visible = false
 	fight_buttons = HFlowContainer.new()
 	box.add_child(fight_buttons)
 	_button(fight_buttons, "Add selected", _on_fight_selected.bind(true)).tooltip_text = "Put everyone selected on the map in the fight."
@@ -5889,7 +5917,7 @@ func _ids_level(ids: Array) -> float:
 func _orderable() -> Array:
 	if not _can_edit_enemies():
 		return []
-	var ids := selection.filter(func(i): return enemies.has(i) and not enemies[i]["dead"])
+	var ids := selection.filter(func(i): return enemies.has(i) and (i == turn_enemy or not enemies[i]["dead"]))
 	if ids.is_empty():
 		_gm_status("Select enemies first (click one, or drag a box).")
 	elif turn_on:
@@ -6196,22 +6224,42 @@ func _update_fight_list() -> void:
 	if fight_box == null or not fight_box.is_visible_in_tree():
 		return
 	var running := turn_on or turn_paused
-	var rows := []  # [key, name, in, selected]
+	var rows := []  # [key, name, in, entry in the order, picked, selected]
 	if running:
 		for o in turn_order:
 			var k := _fight_key(o)
 			if (others if k.begins_with("p:") else enemies).has(k.substr(2)):
-				rows.append([k, ("> " if k == turn_key else "") + str(o.get("name", "?")), true])
+				var entry := str(o.get("entry", ""))
+				rows.append([k, ("> " if turn_key == k + "|" + entry or turn_key == k + "|" else "") + str(o.get("name", "?")), true, entry])
 	for uid in others:
 		if not running or not _in_fight("p:" + uid):
-			rows.append(["p:" + uid, str(others[uid].get("name", "?")), not running and not fight_out.has(uid)])
+			rows.append(["p:" + uid, str(others[uid].get("name", "?")), not running and not fight_out.has(uid), ""])
 	for id in enemies:
 		if not enemies[id]["dead"] and (not running or not _in_fight("e:" + id)):
-			rows.append(["e:" + id, str(enemies[id]["name"]), not running and (selection.has(id) or _with_player(id))])
+			rows.append(["e:" + id, str(enemies[id]["name"]), not running and (selection.has(id) or _with_player(id)), ""])
+	# Whoever is selected on the map by themselves is picked here too.
+	var one := "e:" + str(selection[0]) if selection.size() == 1 and picked_players.is_empty() else "p:" + str(picked_players[0]) if picked_players.size() == 1 and selection.is_empty() else ""
+	if one != fight_map_pick:
+		fight_map_pick = one
+		if one != "" and one != fight_pick[0]:
+			fight_pick = [one, ""]
+	if fight_pick[0] != "" and not rows.any(func(r): return r[0] == fight_pick[0] and r[3] == fight_pick[1]):  # (its first turn, or it left)
+		var first := rows.filter(func(r): return r[0] == fight_pick[0])
+		fight_pick = [fight_pick[0], first[0][3]] if not first.is_empty() else [one, ""]
 	for r in rows:
 		var id: String = r[0].substr(2)
+		r.append(r[0] == fight_pick[0] and r[3] == fight_pick[1])
 		r.append(selection.has(id) or picked_players.has(id))
 	fight_buttons.visible = running
+	pick_box.visible = turn_on
+	pick_label.visible = turn_on
+	if turn_on:
+		var who = (others if fight_pick[0].begins_with("p:") else enemies).get(fight_pick[0].substr(2)) if fight_pick[0] != "" else null
+		pick_label.text = "Picked: " + str(who.get("name", "?")) if who is Dictionary else "Pick somebody in the list or on the map to change the order or let them act now."
+		for c in pick_box.get_children():
+			c.disabled = not who is Dictionary
+		for i in 4:
+			order_buttons[i].visible = fight_pick[1] != "" and (i < 3 or turn_order.filter(func(o): return _fight_key(o) == fight_pick[0]).size() > 1)
 	var now := str(rows)
 	if now == fight_shown:
 		return
@@ -6228,8 +6276,15 @@ func _update_fight_list() -> void:
 		b.set_pressed_no_signal(r[2])
 		b.custom_minimum_size.x = 46
 		b.tooltip_text = "Click to take them out of the fight." if r[2] else "Click to put them in the fight."
-		var l := _label(row, r[1])
-		if r[3]:
+		var l := _button(row, r[1], func():
+			fight_pick = [key, r[3]]
+			_update_fight_list())
+		l.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		l.flat = not r[4]
+		l.tooltip_text = "Click to pick them, for the buttons below."
+		if r[5]:
 			l.modulate = Color(1, 0.9, 0.5)  # selected on the map
 
 
@@ -6265,6 +6320,19 @@ func _on_fight_selected(on: bool) -> void:
 		_gm_status("Select somebody on the map first.")
 		return
 	_set_in_fight(keys, on)
+
+
+func _on_act_now() -> void:
+	if fight_pick[0] == "":
+		return
+	_send_here({"type": "turn-act", "who": {("userId" if fight_pick[0].begins_with("p:") else "id"): fight_pick[0].substr(2)}, "free": act_free.button_pressed})
+	act_free.button_pressed = false
+
+
+# Up, down, again (one more turn a round) or drop, for the turn that is picked in the list.
+func _on_order(how: String) -> void:
+	if fight_pick[1] != "":
+		_send_here({"type": "turn-order", "entry": fight_pick[1], "how": how})
 
 
 func _on_turn_next() -> void:

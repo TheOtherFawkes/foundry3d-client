@@ -124,7 +124,7 @@ module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onE
     for (const u of [...flow.sentTo]) unsend(flow, u);
     let r;
     try {
-      r = await (flow.own || step)({ hidden: isHidden(flow), name: (flow.refs[asked?.who] || flow.refs.attacker || flow.refs.target)?.name || "", from, kind: flow.kind, args: flow.args, state: flow.state, choice, light: flow.light, areaLights: flow.areaLights, face: flow.face,
+      r = await (flow.own || step)({ hidden: isHidden(flow), name: (flow.refs[asked?.who] || flow.refs.attacker || flow.refs.target)?.name || "", from, of: { scene: flow.scene, turnId: flow.extra.turnId }, kind: flow.kind, args: flow.args, state: flow.state, choice, light: flow.light, areaLights: flow.areaLights, face: flow.face,
         attacker: flow.refs.attacker || null, target: flow.refs.target || null, targets: flow.refs.targets || [] });
     } catch (e) {
       flow.busy = false;

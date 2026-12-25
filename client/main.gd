@@ -4015,7 +4015,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			# Our last steps go first, so they count before the turn moves on.
 			_send_path(true)
 			turn_waiting = true
-			_send({"type": "turn-end"})
+			_send({"type": "turn-end", "turnId": turn_id})
 			get_viewport().set_input_as_handled()
 			return
 		if event.is_action_pressed("reset_turn"):
@@ -4682,10 +4682,12 @@ func _roll(ability: String) -> void:
 
 func _on_turn_state(msg: Dictionary) -> void:
 	turn_msg = msg
-	turn_active = bool(msg.get("active", false)) and msg.get("order") is Array and msg["order"].any(func(o): return o is Dictionary and _is_us(o))
 	var cur = msg.get("current", {})
 	if not cur is Dictionary:
 		cur = {}
+	# Those whose turns wait while somebody acts in between; they and that one may stand outside the order.
+	var held: Array = (msg["waiting"] if msg.get("waiting") is Array else []).filter(func(o): return o is Dictionary)
+	turn_active = bool(msg.get("active", false)) and msg.get("order") is Array and (msg["order"] + held + [cur]).any(func(o): return o is Dictionary and _is_us(o))
 	var was_mine := my_turn
 	my_turn = turn_active and _is_us(cur)
 	var new_id := int(msg.get("turnId", -1))
@@ -4707,14 +4709,21 @@ func _on_turn_state(msg: Dictionary) -> void:
 		_turn_text = "Initiative is being rolled" if bool(msg.get("rolling", false)) else ("YOUR TURN" + (": " + token_label.text if several else "")) if my_turn else \
 			"YOUR %s'S TURN: %s plays them" % [str(ours.get("name", "?")).to_upper(), InputActions.key_text("next_character")] if not ours.is_empty() else "%s's turn%s" % [str(cur.get("name", "?")), " (disconnected)" if bool(cur.get("away", false)) else ""]
 		_turn_text = "Round %d   %s" % [int(msg.get("round", 1)), _turn_text]
+		if not held.is_empty():
+			var names := held.filter(func(o): return str(o.get("name", "")) != "").map(func(o): return "you" if _is_us(o) else str(o["name"]))
+			if names.has("you"):
+				_turn_text += "\nYour turn waits. It goes on after this."
+			elif not names.is_empty():
+				_turn_text += "\nAfter this: %s again." % names[-1]
 		if not turn_active:
 			_turn_text += "\n%s not in this fight." % (token_label.text + " is" if several else "You are")
 	var order := []
 	if on and msg.get("order") is Array:
-		var key_of := func(o: Dictionary): return str(o.get("userId", "")) + "|" + str(o.get("id", ""))
+		var key_of := func(o: Dictionary): return str(o.get("userId", "")) + "|" + str(o.get("id", "")) + "|" + str(o.get("entry", ""))  # (one can have several turns)
+		var place := str(cur.get("entry", ""))
 		for o in msg["order"]:
 			if o is Dictionary:
-				order.append({"name": str(o.get("name", "?")), "now": not cur.is_empty() and key_of.call(o) == key_of.call(cur),
+				order.append({"name": str(o.get("name", "?")), "now": not cur.is_empty() and key_of.call(o if place != "" else o.merged({"entry": ""}, true)) == key_of.call(cur),
 					"mine": _is_us(o) or (not is_dm and not party.find(o).is_empty())})
 	hud.set_turn_order(order)
 	_update_turn_label()
