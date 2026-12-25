@@ -175,6 +175,7 @@ globalThis.Combat = class extends Doc {
     await until(() => gret.system.hp.value === 4 && gret.system.silver === 15 && item("Rope").system.quantity === 4 && gret.system.omens.value === 0, "it heals, costs silver, changes the rope and spends an Omen");
     await until(() => cards().includes("Paid 20, nobody watches."), "and says so");
     // Its usual thing, with something before it; the script waits for the rolls.
+    await wait(1500); // (the sheet is drawn anew after a change)
     await menu("Pray", 0);
     await until(() => mike.see("m.macro_editor.script_edit.text.begins_with('GET coins')"), "the script is there again");
     await write(mike, 'SAY "Hear me"\nPRESS pray "Grace of a Dead Saint"\nIF pray passed\n  SAY "Heard"\nELSE\n  SAY "Silence"\nEND');

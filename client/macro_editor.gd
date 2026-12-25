@@ -262,7 +262,7 @@ func _on_button(msg: Dictionary) -> void:
 	var run := _run_after_save
 	_run_after_save = false
 	if not msg.has("saved"):
-		_set_status("This is what it does now." if changed else "The line below is what it does by itself. Write steps before or after it, or something else in its place.")
+		_set_status("This is what it does now." if changed else "This is what it does by itself. Write steps before or after it, or something else in its place.")
 		return
 	var trouble := _trouble(msg)
 	_set_status("Saved." + ("" if changed else " It does the usual.") + ("" if trouble == "" else "\n" + trouble))
