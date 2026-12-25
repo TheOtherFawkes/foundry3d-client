@@ -45,7 +45,7 @@ func _same_as_before() -> void:
 		ok("the generator of " + BEFORE + " can be read from git", false, out)
 		return
 	var other := []
-	for preset in Gen.PRESETS:
+	for preset in Gen.PRESETS.keys().filter(func(k): return Gen.PRESETS[k].get("kind", "") != "land"):
 		for i in 6:
 			var o: Dictionary = Gen.PRESETS[preset].duplicate()
 			if o.has("houses"):  # (village houses came later: the simple ones are compared)
@@ -155,7 +155,7 @@ func _patches() -> void:
 	OS.execute("git", ["-C", ProjectSettings.globalize_path("res://"), "show", GROUPED + ":./dungeon_gen.gd"], out)
 	was.source_code = str(out[0])
 	ok("the generator of " + GROUPED, was.reload() == OK)
-	for kind in Gen.KINDS:
+	for kind in ["rooms", "cave", "town", "building"]:
 		var a := JSON.stringify(was.generate(_settings(kind))["scene"])
 		var b := JSON.stringify(Gen.generate(_settings(kind))["scene"])
 		ok("groups without patches, %s: the map it always was" % kind, a == b)

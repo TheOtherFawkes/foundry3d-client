@@ -2,14 +2,16 @@ extends RefCounted
 # Furniture inside houses is only drawn when the camera is near (scene_view.gd "indoor"): from afar
 # it stands behind walls and roofs, and a town has hundreds of pieces of it. How near depends on
 # its size. Not for objects that are "always visible", nor while the GM looks inside (roofs or
-# upper levels hidden). Things under the open sky are never left out.
+# upper levels hidden). Small things under the open sky (grass, flowers, pebbles) are left out only
+# where they are a few pixels high; trees and rocks never.
 
 const Areas := preload("res://areas.gd")
 
 const NEAR := 14.0         # squares: how far off the smallest are drawn ...
 const PER_SIZE := 12.0     # ... and this much farther for every square of size; farther in rooms larger than that
 const TALLEST := 3.0       # larger ones are always drawn
-const OPEN_PER_SIZE := 90.0  # squares for every square of size, where there is a clear view
+const OPEN_PER_SIZE := 90.0  # squares for every square of size, under the open sky
+const OPEN_TALLEST := 0.8
 const QUIET := 0.6         # seconds without changes, before it is worked out anew
 const BUDGET_US := 800     # a frame
 
@@ -55,7 +57,7 @@ func _range(o: Dictionary) -> float:
 	if size > TALLEST:
 		return 0.0
 	if not _covered(at, float(o["y"])):
-		return 0.0
+		return tiny if size <= OPEN_TALLEST and not lamp else 0.0
 	# In a large hall or cave one can see it from the other end.
 	var across := 0.0
 	for s in view.shapes_at(float(o["y"])):

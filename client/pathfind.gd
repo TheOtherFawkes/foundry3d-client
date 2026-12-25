@@ -17,6 +17,7 @@ const SceneView := preload("res://scene_view.gd")
 const BODY := 0.22             # a creature's radius, a little under a player's: it fits wherever they do
 const CELL := 0.01             # navigation cell size: small, or edges in rough caves fall together and part the map
 const TRIES := [0.0, 0.003, 0.007, 0.012, 0.02]  # Godot can't always divide a cave's floor up, and then makes nothing: again with a hair less
+const SMALLEST := 4.0          # squares: parts this small aren't divided further when that fails
 const OPEN_RANGE := 60.0       # the ground storey is open ground this far around everything
 const DOOR_OUT := 0.4          # a door's link ends this far to each side of the wall
 const STAIR_OUT := 0.6         # a stair's link starts this far beyond the foot and the top
@@ -231,21 +232,25 @@ func _bake(tree: SceneTree, list: Array, src: Array, links: Array) -> void:
 			data.add_traversable_outline(_moved(o, shift))
 		for o in src[i][1]:
 			data.add_obstruction_outline(_moved(o, shift))
-		var poly: NavigationPolygon
-		for less in TRIES:
-			poly = NavigationPolygon.new()
-			poly.agent_radius = BODY - less
-			poly.cell_size = CELL
-			NavigationServer2D.bake_from_source_geometry_data_async(poly, data)
-			while NavigationServer2D.is_baking_navigation_polygon(poly):
-				await tree.process_frame
-			if poly.get_polygon_count() > 0 or src[i][0].is_empty():
-				break
-		var region := NavigationServer2D.region_create()
-		NavigationServer2D.region_set_use_async_iterations(region, false)
-		NavigationServer2D.region_set_map(region, _map)
-		NavigationServer2D.region_set_navigation_polygon(region, poly)
-		_regions.append(region)
+		var poly := await _divide(tree, data, Rect2())
+		if poly.get_polygon_count() > 0 or src[i][0].is_empty():
+			_add_region(poly)
+			continue
+		# Not with a hair less either (big land with many trees): piece by piece.
+		NavigationServer2D.map_set_edge_connection_margin(_map, 2.0 * CELL)
+		var box := Rect2(src[i][0][0][0], Vector2.ZERO)
+		for o in src[i][0]:
+			for p in o:
+				box = box.expand(p)
+		box.position += shift
+		var parts: Array = _quarters(box.grow(1.0))
+		while not parts.is_empty():
+			var part: Rect2 = parts.pop_back()
+			poly = await _divide(tree, data, part)
+			if poly.get_polygon_count() > 0:
+				_add_region(poly)
+			elif part.size.x > SMALLEST:  # (nothing to walk on there, or it failed again)
+				parts.append_array(_quarters(part))
 	for l in links:
 		var link := NavigationServer2D.link_create()
 		var a := _on_map(l["pts"][0], l["ka"])
@@ -256,6 +261,41 @@ func _bake(tree: SceneTree, list: Array, src: Array, links: Array) -> void:
 		NavigationServer2D.link_set_end_position(link, b)
 		_links[link] = {"a": a, "b": b, "pts": l["pts"], "door": l["door"], "locked": false}
 	await _synced(tree)
+
+
+func _add_region(poly: NavigationPolygon) -> void:
+	var region := NavigationServer2D.region_create()
+	NavigationServer2D.region_set_use_async_iterations(region, false)
+	NavigationServer2D.region_set_map(region, _map)
+	NavigationServer2D.region_set_navigation_polygon(region, poly)
+	_regions.append(region)
+
+
+# The walkable floor of a level, or of the part of it in `part`; without polygons if Godot can't make it.
+func _divide(tree: SceneTree, data: NavigationMeshSourceGeometryData2D, part: Rect2) -> NavigationPolygon:
+	var poly: NavigationPolygon
+	for less in TRIES if part.has_area() else TRIES.slice(0, 2):
+		poly = NavigationPolygon.new()
+		poly.agent_radius = BODY - less
+		poly.cell_size = CELL
+		if part.has_area():  # with a border that is cut off again, or a gap as wide as a body stays between parts
+			poly.border_size = 1.0
+			poly.baking_rect = part.grow(1.0)
+		NavigationServer2D.bake_from_source_geometry_data_async(poly, data)
+		while NavigationServer2D.is_baking_navigation_polygon(poly):
+			await tree.process_frame
+		if poly.get_polygon_count() > 0:
+			break
+	return poly
+
+
+static func _quarters(r: Rect2) -> Array:
+	var half := (r.size / 2.0).snappedf(CELL)
+	var out := []
+	for x in 2:
+		for y in 2:
+			out.append(Rect2(r.position + half * Vector2(x, y), r.size - half if x + y == 2 else Vector2(r.size.x - half.x if x == 1 else half.x, r.size.y - half.y if y == 1 else half.y)))
+	return out
 
 
 # Per level: [walkable outlines, obstruction outlines]. Outlines turn one way, holes

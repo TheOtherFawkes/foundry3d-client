@@ -1548,6 +1548,18 @@ function cleanScene(scene) {
     return [v];
   });
   if (stickers.length) out.stickers = stickers;
+  // Sheets of water in hollows of the terrain (client water.gd): outline p, holes h, height of the surface y, tint c.
+  const water = (Array.isArray(scene.water) ? scene.water : [])
+    .filter((v) => v && typeof v === "object" && Array.isArray(v.p) && num(v.y))
+    .map((v) => {
+      const w = { p: ring(v.p), y: r2(v.y) };
+      const holes = (Array.isArray(v.h) ? v.h : []).map(ring).filter((h) => h.length >= 3);
+      if (holes.length) w.h = holes;
+      if (typeof v.c === "string" && /^[0-9a-f]{6}$/i.test(v.c)) w.c = v.c.toLowerCase();
+      return w;
+    })
+    .filter((v) => v.p.length >= 3);
+  if (water.length) out.water = water;
   // Fog (client scene_fog.gd DEFAULTS); missing = the scene never had any. lo / hi = storeys, missing = all.
   const fg = scene.fog;
   if (fg && typeof fg === "object" && Object.keys(fg).length) {
