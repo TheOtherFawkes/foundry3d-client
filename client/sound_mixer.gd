@@ -1,8 +1,8 @@
 extends Node
 # The Music window, as in other virtual tabletops: playlists on the left (▶, name, volume), the
-# picked one's tracks on the right, each with its volume. Scene mode has on top which playlists start
-# when the scene is shown (scene_view.gd mix). In both modes the global volumes, those of the scene, and
-# Stop all. Everybody hears: global x scene x playlist x track x their own Settings. What is rarely
+# picked one's tracks on the right, each with its volume. On top the global volumes, those of the scene,
+# Stop all, and which playlists start when the scene is shown (scene_view.gd mix). The same in Scene and
+# Play mode; "this scene" is the one the GM is viewing (dm.loaded_scene), which the window names. Everybody hears: global x scene x playlist x track x their own Settings. What is rarely
 # needed is folded away under a "More" of the thing it belongs to: nothing else belongs in sight.
 # Any number of playlists play at the same time; they are Foundry's own (rules-bot/music.js).
 # Files from this computer: asset_upload.gd sends them one after the other, on_file puts
@@ -43,6 +43,7 @@ var _own_wait := 0.0
 var _now: Label                 # what plays
 var _choice := {}               # "music" / "ambience" -> OptionButton: what starts with the scene
 var _start_now: Button
+var _scene_title: Label         # which scene that is
 var _scene_hint: Label
 var _silence: CheckBox
 var _list_rows := {}            # "music" / "ambience" -> VBoxContainer
@@ -94,7 +95,7 @@ var _syncing := false
 var _usual: SpinBox             # the fade time of sounds without their own
 
 
-func build(owner_dm, top: VBoxContainer, scene_box: VBoxContainer, box: VBoxContainer, play_box: VBoxContainer) -> void:
+func build(owner_dm, top: VBoxContainer, box: VBoxContainer) -> void:
 	dm = owner_dm
 	ear = MixPlayer.new()
 	add_child(ear)
@@ -140,7 +141,7 @@ func build(owner_dm, top: VBoxContainer, scene_box: VBoxContainer, box: VBoxCont
 	_now = _label(top, "")
 	top.add_child(HSeparator.new())
 
-	_build_scene(scene_box)
+	_build_scene(top)
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 14)
 	box.add_child(cols)
@@ -155,7 +156,7 @@ func build(owner_dm, top: VBoxContainer, scene_box: VBoxContainer, box: VBoxCont
 	_build_lists(left)
 	_build_tracks(right)
 
-	var more := _fold(play_box, "More: fades, music for fights", "How sounds come in and go out, and music that starts by itself when turns begin.")
+	var more := _fold(box, "More: fades, music for fights", "How sounds come in and go out, and music that starts by itself when turns begin.")
 	row = HBoxContainer.new()
 	more.add_child(row)
 	var l: Label = dm._label(row, "Usual fade (s)")
@@ -164,12 +165,8 @@ func build(owner_dm, top: VBoxContainer, scene_box: VBoxContainer, box: VBoxCont
 	_usual.value_changed.connect(func(v: float):
 		if not _syncing:
 			_do("usual", {"v": v}))
-	dm._button(row, "Start the scene's sound again", func():
-		_asked = Time.get_ticks_msec()
-		dm.send.call({"type": "music-scene"})).tooltip_text = \
-		"In place of what plays: the music and ambience of the scene the players are on (chosen in Scene mode, Music)."
 	_combat_part(more, "world", "Fights have own music",
-		"On: these tracks start by themselves when turns begin, in place of the music that plays; it comes back when the fight ends.\nOther music started during a fight, by you or a script, plays instead of them until it ends.\nA scene can have its own tracks (Scene mode, Music). Off: fights leave the music alone, in every scene.",
+		"On: these tracks start by themselves when turns begin, in place of the music that plays; it comes back when the fight ends.\nOther music started during a fight, by you or a script, plays instead of them until it ends.\nA scene can have its own tracks (More for this scene). Off: fights leave the music alone, in every scene.",
 		func(on: bool): _set_world({"on": on}))
 	sync_scene()
 	_show_now()
@@ -177,9 +174,11 @@ func build(owner_dm, top: VBoxContainer, scene_box: VBoxContainer, box: VBoxCont
 	_dirty = true
 
 
-# Scene mode: a playlist for music and one for ambience, which start when the scene is shown.
+# This scene: a playlist for music and one for ambience, which start when the scene is shown.
 func _build_scene(box: VBoxContainer) -> void:
-	dm._label(box, "WHEN PLAYERS COME TO THIS SCENE, PLAY")
+	_scene_title = dm._label(box, "")
+	_scene_title.tooltip_text = "This scene is the one you are viewing, in both modes. What you choose here is saved with it."
+	_scene_title.mouse_filter = Control.MOUSE_FILTER_STOP
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	box.add_child(row)
@@ -225,7 +224,7 @@ func _build_scene(box: VBoxContainer) -> void:
 	_listen_mix = dm._button(row, "Listen to all of it", func(): _listen_to("" if _listen == "mix" else "mix"))
 	_listen_mix.tooltip_text = "Only you hear it, in place of what the players hear."
 	_combat_part(more, "own", "Own music for fights here",
-		"On: a fight in this scene plays these tracks instead of the world's (an empty list: the music goes on as it is).\nOff: the world's (Play mode, Music).",
+		"On: a fight in this scene plays these tracks instead of the world's (an empty list: the music goes on as it is).\nOff: the world's (at the bottom of this window).",
 		func(on: bool):
 			dm.view.combat = {"mode": "shuffle", "list": []} if on else null
 			sync_scene())
@@ -344,7 +343,7 @@ func _build_tracks(box: VBoxContainer) -> void:
 	_own_fade = CheckBox.new()
 	_own_fade.text = "Own fade (s)"
 	_own_fade.focus_mode = Control.FOCUS_NONE
-	_own_fade.tooltip_text = "On: the picked tracks fade in and out in their own time, also into their end when they don't loop.\nOff: in the time of their playlist in Foundry, or else in the usual one (Play mode, More).\nKept in Foundry as the sound's fade duration."
+	_own_fade.tooltip_text = "On: the picked tracks fade in and out in their own time, also into their end when they don't loop.\nOff: in the time of their playlist in Foundry, or else in the usual one (at the bottom of this window).\nKept in Foundry as the sound's fade duration."
 	row.add_child(_own_fade)
 	_fade = _seconds(row, "Seconds the picked tracks take to fade in and out. 0 = they cut.")
 	_own_fade.toggled.connect(func(on: bool):
@@ -678,9 +677,13 @@ func _fill_choices() -> void:
 			if not o.is_item_separator(i) and o.get_item_metadata(i) == want:
 				o.select(i)
 	var here: bool = dm.players_on(dm.loaded_scene)
+	_scene_title.text = "WHEN PLAYERS COME TO THIS SCENE (%s), PLAY" % (dm.loaded_scene if dm.loaded_scene != "" else "Untitled")
 	_start_now.visible = here and dm.view.mix != null
 	_scene_hint.text = "Nothing chosen: " + ("silence." if dm.view.mix != null else "what plays when they arrive goes on.") if mix.is_empty() else \
 		"The players are here already: press Start now. After that it starts by itself whenever you show this scene." if here else "Starts by itself when you show this scene to the players."
+	var others: Array = dm._groups().keys().filter(func(n): return n != dm.loaded_scene)
+	if not others.is_empty() and not here:
+		_scene_hint.text += " (They are in %s now.)" % ", ".join(others)
 
 
 func _choose(kind: String, id) -> void:
@@ -1187,9 +1190,10 @@ func _combat_part(box: VBoxContainer, which: String, title: String, tip: String,
 	body.add_child(rows)
 	row = HFlowContainer.new()
 	box.add_child(row)
-	dm._button(row, "Add picked tracks to it", func(): _with_tracks(_add_to_combat.bind(which))).tooltip_text = \
+	var where := "all fights" if which == "world" else "fights here"
+	dm._button(row, "Add picked tracks to " + where, func(): _with_tracks(_add_to_combat.bind(which))).tooltip_text = \
 		"The tracks picked in a playlist. They can also play outside fights."
-	dm._button(row, "Add picked playlist to it", func(): _with_list(func(e): _add_to_combat(e, which))).tooltip_text = "All tracks of the playlist picked in this window."
+	dm._button(row, "Add picked playlist to " + where, func(): _with_list(func(e): _add_to_combat(e, which))).tooltip_text = "All tracks of the playlist picked in this window."
 	_combat[which] = {"on": on, "body": body, "mode": mode, "rows": rows}
 	_fill_combat(which)
 

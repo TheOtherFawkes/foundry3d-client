@@ -1215,6 +1215,15 @@ Build order (set 2026-12-12; one step per build):
 - `itemChanged` and Equip share `takes` and `makesRoom` in Mörk Borg's `rules.js`; a torch takes a hand for attacks per turn too.
 - Checks: `node tools/check_hauling.js` (two players), `node tools/check_vehicles.js`. `check_followers.js` failed on one step before this already.
 
+### Opening screens, Reload scene, one Music window (owner asks, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** the opening options should "match the style of that opening page"; before a player has made a character the picture "should remain ... until they properly join the game"; "The music menu should be identical on both"; reload "just refreshes it as though the GM and players left then came back"; "Buttons labeled the same should have all the same views regardless of mode."
+- `client/opening_look.gd` = the look of everything before the game. `splash/boot.png` has to be made anew from `default.jpg` if the owner changes that picture.
+- `splash.hold`: the picture stays while a player has no character or no scene. An own scene picture for loading comes after that.
+- `scene-reload {name}` (GM) -> each player in that scene gets `load-scene` with `reload: true` and downloads it again, without the kept copy. Nothing about the scene's state is sent anew except what everybody gets on coming in.
+- Naming rule: `docs/ui-rules.md` 1. The list of new names waits for the owner; rename nothing before.
+- Checks: `node tools/check_splash.js`, `check_reload.js`, `check_music.js`.
+
 ### Generated carved caves slope (owner ask, built 2026-12-25, awaiting the owner's test)
 
 - **Owner's words:** "Rather than having proper stairs, can we build the cave itself as slanting, sloping, and looping? No stairs, just inclining terrain? Still conveniently smooth floors for play."

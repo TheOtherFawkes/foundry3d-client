@@ -356,6 +356,15 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await wait(300);
   await unfold(false);
   await gm.shot("music-play");
+  // The same window in both modes, for the scene the GM is viewing.
+  const inWindow = () => gm.see("m.dm.mixer._scene_title.get_parent().get_parent().find_children('*', 'Control', true, false).filter(func(c): return c.is_visible_in_tree() and (c is Button or c is Label or c is Range or c is Tree or c is LineEdit)).map(func(c): return c.get_class() + ' ' + str(c.get('text')))");
+  const inPlay = await inWindow();
+  await gm.ask({ do: "m.dm._set_edit_mode(true)" });
+  await wait(700);
+  const sceneHas = await inWindow();
+  check(inPlay.length > 20 && JSON.stringify(inPlay) === JSON.stringify(sceneHas), `the Music window is the same in both modes: ${inPlay.length} / ${sceneHas.length} ` + inPlay.filter((t) => !sceneHas.includes(t)).concat(sceneHas.filter((t) => !inPlay.includes(t))));
+  await gm.ask({ do: "m.dm._set_edit_mode(false)" });
+  check((await gm.see("m.dm.mixer._scene_title.text")).includes("(hall)"), "it says which scene is meant");
   // Play mode has the volumes of the scene and of its rain too, and they are kept.
   await drag(`${M}_scene_sliders["ambience"]`, 0.95, 0.4);
   await until(() => mike.see("m.view.vol.get('ambience', 1.0) < 0.4"), "in Play mode the scene's ambience volume reaches the player", 1);
@@ -432,7 +441,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await until(async () => (await heard()).split(",").length === 1, "■ stops one of them", 5);
   await quiet();
   await unfold();
-  await gm.press("Start the scene's sound again");
+  await gm.press("Start now");
   await until(async () => (await heard()).split(",").length === 3, "the scene's sound can be started again", 5);
 
   // ---------- Files from this computer ----------
@@ -486,7 +495,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await gm.ask({ do: `${M}_do("list-copy", {"id": "${key(list("Cave"))}", "ids": ["${tid("Drone", "Tavern")}"]})` });
   await until(() => list("Cave").sounds.length === 3, "a track copied to another playlist", 4);
   await pick("Drone", "Tavern");
-  await gm.press("Remove");
+  await click(M + "_remove_button");
   await until(() => list("Tavern").sounds.length === 6 && list("Cave").sounds.length === 3, "Remove takes a track out of this playlist only", 4);
   for (const [i, mode, what] of [[1, 1, "Shuffled"], [3, -1, "Each on its own"], [0, 0, "In order"]]) {
     await gm.ask({ do: M + `_way.item_selected.emit(${i})` });
@@ -518,13 +527,18 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await until(() => gm.see("m.dm.save_pending == '' and not m.dm.unsaved"), "the scene is saved", 15);
   await gm.ask({ do: "m.dm._set_edit_mode(false)" });
   await gm.ask({ do: "m.panels.open_window('dm.music')" });
+  { const mix = await gm.see("m.dm.view.mix");
+    const saved = () => [...files].filter(([f]) => f.endsWith("hall.json")).map(([, b]) => JSON.stringify(JSON.parse(b).mix)).join();
+    await gm.ask({ do: `${M}_choose("music", ${M}lists.filter(func(l): return l["name"] == "Tavern")[0]["id"])` });
+    await until(() => saved().includes('"Tavern"'), "a playlist chosen for the scene in Play mode is saved with it", 15);
+    await gm.ask({ do: `m.dm.view.mix = ${JSON.stringify(mix)}; ${M}sync_scene()` }); }
 
   // ---------- Combat music ----------
   await quiet();
   await newList("music", "Battle");
   await addSounds(["02 Flute", "10 Harp"]);
   await until(() => list("Battle").sounds.length === 2, "sounds of one playlist in another too", 5);
-  await gm.press("Add picked playlist to it");
+  await gm.press("Add picked playlist to all fights");
   await until(() => list("3D Combat")?.getFlag("foundry3d", "combat").list.length === 2, "the playlist is the music for fights", 5);
   await open("Tavern");
   await playTrack("01 Drums", "Tavern");

@@ -25,6 +25,13 @@ the player screen.
   mode or help text.
 - The two GM modes are named "Scene" and "Play".
 - When something is renamed, its label, id and every help text change together.
+- **Same name = same view (owner, 2026-12-25).** What has the same name in Scene and in
+  Play mode shows the same things in both. What would look different gets another name:
+  the fix is a second name, or one content for both, never one name with two contents.
+  A button for what a mode can't do right now is greyed out, not left out. What only
+  follows the picked thing or the tool in use (Selection, Tool settings) is judged by
+  whether the same pick or tool gives the same view in both modes.
+  Music already follows this. The other windows wait for the names the owner chooses.
 
 ## 2. Two modes, each with its own content
 
@@ -33,9 +40,10 @@ the player screen.
   scene: triggers, checkpoints and spawns (decision D2).
 - **Play mode** holds what happens in the world: creatures, items, combat and
   what everybody hears.
-- Tool settings, Library, Selection, Music, Chat and dice, Handouts and Keys are in both modes, with the
-  content of the mode in use. World and Generator are Scene mode only, Combat
-  is Play mode only.
+- Tool settings, Library, Selection, World, Music, Chat and dice, Handouts and Keys are in
+  both modes. Music, Chat and dice and Handouts are the same in both; the others still
+  change with the mode (see the last point of rule 1). Generator is Scene mode only, Combat is
+  Play mode only.
 
 ## 3. The fixed frame
 
@@ -48,6 +56,8 @@ Always visible, never in a window (`client/dm_frame.gd`, top bar in
   lists who is where, to tick and send some of them to the scene being viewed.
   Only when they are on another scene: **Go to players** and one blue
   **Show <scene> to players** (all of them; also shown while they are apart).
+  **Reload scene** makes the scene anew on the GM's screen and for the players in it, as
+  if everybody had left and come back. It changes nothing in the scene.
 - **File menu:** New, Open..., Save, Save as..., Show to players, Log-in picture..., Leave game.... Open... lists
   the saved scenes; its Delete button asks first and refuses the scene shown to
   players. Save, and Show to players, on a scene that was never saved ask for a
@@ -84,7 +94,7 @@ name field.
 | Selection | The only place to change something that already exists: its fields, and buttons for what can be done with it. Only what fits the picked thing shows |
 | World | What belongs to the whole scene: sky, time of day, draw distance and horizon, lighting, weather, fog. In Play mode: the world clock, the weather everybody has now, the gravestones, the names of all creatures (shown or hidden), which triggers have gone off, with their reset, and the way to Clean up (old characters, gravestones, bodies) |
 | Generator | Makes a map. Only the settings the picked kind of map uses |
-| Music | Both modes: the global volumes, those of this scene and of its rain and wind, Stop all, what plays now, Foundry's playlists with their tracks, each with its volume. Scene also: what plays when players come to this scene, and its own music for fights. Play also: the usual fade and the world's music for fights. What is rarely needed is folded under a "More" of what it belongs to |
+| Music | Both modes: the global volumes, those of this scene and of its rain and wind, Stop all, what plays now, Foundry's playlists with their tracks, each with its volume; what plays when players come to the scene being viewed (named in the heading) and its own music for fights, saved with that scene in either mode; the usual fade and the music for all fights. The same in both modes. What is rarely needed is folded under a "More" of what it belongs to |
 | Chat and dice | Both modes: what everybody writes and rolls, a line to write in, whispers, dice, Foundry's roll tables |
 | Handouts | Both modes: Foundry's journal: show an entry or a page to players, take it back, make simple ones |
 | Combat | Turn-based mode, who is in the fight, the dice log: every roll, whether players see new rolls, hide or show one, undo an attack |

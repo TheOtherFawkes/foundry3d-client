@@ -22,6 +22,7 @@ const TWICE := {
 	"Objects": "the tool; in the Library, show only objects",
 	"Set for all": "one for hit points, one for height, each beside its number",
 	"Remove": "in Music: the picked tracks out of their playlist, and one for each row of a scene's mix or combat music",
+	"Up": "in Music: one for each row of the fights' tracks, here and everywhere",
 	"Loop": "in Music: one for the picked tracks, one for each row of a scene's mix",
 	"Music": "the window's button; in it, what a playlist is",
 	"In": "one for each character", "Out": "one for each character",
