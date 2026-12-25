@@ -48,6 +48,10 @@ func _same_as_before() -> void:
 	for preset in Gen.PRESETS:
 		for i in 6:
 			var o: Dictionary = Gen.PRESETS[preset].duplicate()
+			if o.has("houses"):  # (village houses came later: the simple ones are compared)
+				o.erase("houses")
+				o["height"] = 3.0
+				o.erase("soft")
 			o.merge({"seed": i + 1, "levels": 1 + i % 3, "hills": 0.6 * (i % 2), "round": 0.2 * (i % 3)}, true)
 			if i > 2:
 				o["style"] = ["theme", "kit_plaster", "plain"][i - 3]
@@ -206,6 +210,12 @@ func _patches() -> void:
 			dm.undo_mark("Place building")
 			await dm._place_stamp(Vector2(10, 10))
 			dm.stamp = null
+			dm.undo_mark("Place building")
+			dm.stamp = Gen.generate(Gen.clean(Gen.PRESETS["One building"].merged({"floors_min": 2, "floors_max": 2, "seed": 3})))["scene"]
+			await dm._place_stamp(Vector2(40, 10))
+			dm.stamp = null
+			ok("a placed building's stairs are locked to it", not dm.view.ramps.is_empty() and dm.view.ramps.all(func(r): return int(r.get("g", 0)) == int(dm.view.rooms[-1]["g"]) and int(r.get("g", 0)) > 0), dm.view.ramps)
+			dm.undo_step(false)
 			ok("a placed building brings them along", dm.view.grounds.size() == data["grounds"].size(), dm.view.grounds.size())
 	ended += 1
 

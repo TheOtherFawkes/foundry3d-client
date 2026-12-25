@@ -69,6 +69,8 @@ func _process(delta: float) -> void:
 	if w == null:
 		stop()
 		return
+	if main.view.batch.on:
+		main.view.batch.set_on(false)  # single walls are looked at and hidden here
 	_arrange()
 	_measure(w)
 	if w != who:
@@ -118,6 +120,7 @@ func stop() -> void:
 		return
 	who = null
 	visible = false
+	main.view.batch.set_on(true)
 	_drag = 0
 	_hide({})
 	main.camera.projection = Camera3D.PROJECTION_PERSPECTIVE

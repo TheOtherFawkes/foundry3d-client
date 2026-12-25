@@ -179,6 +179,15 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await until(() => gm.see(`not m.enemies["${d.id}"]["drawn"]`), "not from the list");
   await gm.ask({ do: "m.dm._on_duplicate()" });
   await until(() => scene.tokens.length > n && tall(scene.tokens.at(-1)) === 90 && own(scene.tokens.at(-1)).pic.endsWith("b.png"), "Duplicate copies look and height");
+
+  // Attitude in Selection: Foundry's own disposition of the token; a copy has it too.
+  await pick(d);
+  await gm.ask({ do: "m.dm.attitude_pick.select(2); m.dm.attitude_pick.item_selected.emit(2)" });
+  await until(() => d.disposition === 1, "Attitude: Friendly");
+  await until(() => gm.see(`m.enemies["${d.id}"]["attitude"] == 1`), "... and the GM's game knows");
+  const count = scene.tokens.length;
+  await gm.ask({ do: "m.dm._on_duplicate()" });
+  await until(() => scene.tokens.length > count && scene.tokens.at(-1).disposition === 1, "Duplicate is friendly too");
   gm.quit();
   console.log(problems() ? `CREATURE LOOKS: ${problems()} problem(s)` : "CREATURE LOOKS: all right");
   process.exit(problems() ? 1 : 0);

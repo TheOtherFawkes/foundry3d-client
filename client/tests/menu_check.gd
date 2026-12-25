@@ -156,6 +156,8 @@ func _play() -> void:
 		await _look("Play, tool " + t[1])
 	dm._use_gm_tool("select")
 	dm._set_selection(["a"])
+	for f in dm.creature_box.find_children("*", "FoldableContainer", true, false):
+		f.folded = false  # what is under "More" counts too
 	await _look("Play, picked creature")
 	dm.open_status()
 	_msg({"type": "status-list", "first": true, "last": true, "list": [{"id": "stun", "name": "Stunned", "img": ""}]})
@@ -227,6 +229,11 @@ func _windows() -> void:
 			await _look("Generator, %s, %s" % [dm.generator._kind.get_item_text(i).get_slice(" (", 0), dm.generator._pick(dm.generator._made)])
 			dm.generator._select(dm.generator._made, now)
 			dm.generator._change_made()
+	dm.generator._apply(dm.generator.Gen.PRESETS["Town"])
+	await _look("Generator, village houses")
+	dm.generator._more.button_pressed = true
+	await _look("Generator, village houses, more")
+	dm.generator._more.button_pressed = false
 	dm.fx_panel.lighting_on.button_pressed = true
 	m.panels.open_window("dm.world")
 	await _look("World with lighting")

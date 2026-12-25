@@ -289,6 +289,7 @@ var zone_mat_sel: StandardMaterial3D
 
 var trig_list: OptionButton
 var trig_name: LineEdit
+var trig_needs: Array = []        # its buttons that need a trigger
 var trig_script: TextEdit
 var template_list: OptionButton
 var template_line: LineEdit
@@ -1171,6 +1172,10 @@ func _show_selection_parts() -> void:
 	creature_buttons["draw"].disabled = ids.is_empty()
 	creature_buttons["looks"].disabled = ids.is_empty()
 	name_check.visible = not ids.is_empty()
+	attitude_row.visible = not ids.is_empty()
+	if not ids.is_empty() and not attitude_pick.get_popup().visible:
+		var same: int = enemies[ids[0]].get("attitude", -1)
+		attitude_pick.select(same + 1 if ids.all(func(i): return enemies[i].get("attitude", -1) == same) else -1)
 	name_check.set_pressed_no_signal(ids.all(func(i): return bool(enemies[i].get("shown", false))))
 	creature_buttons["delete"].disabled = ids.is_empty() and not folk.any(_can_remove)
 
@@ -2531,6 +2536,11 @@ func _scene_keys(event: InputEvent) -> bool:
 		free_h = clampf(free_h + (step if event.is_action_pressed("place_up") else -step), -SceneView.MAX_LEVEL, SceneView.MAX_LEVEL)
 		_set_free_place(true)  # raising or lowering means placing freely
 		return true
+	for k in [["sel_level_up", 1], ["sel_level_down", -1]]:
+		if event.is_action_pressed(k[0], false, true):
+			if tool == "select":
+				builder.move_level(k[1])
+			return true
 	if event.is_action_pressed("level_up"):
 		builder.step_level(1)
 		return true
@@ -3675,6 +3685,8 @@ func _apply(screen: Vector2, erase: bool) -> void:
 		if not effect_placed:
 			effect_placed = true  # one per click
 			_status(fx_panel.place(Vector3(p.x, view.edit_level, p.z), tool, erase))
+		elif not erase:
+			fx_panel.drag(Vector2(p.x, p.z), tool)
 		return
 	if erase:
 		# Right-drag erases what the tool places; otherwise it takes an effect
@@ -4417,6 +4429,20 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	ability_use.tooltip_text = "Use it on the targets picked with Shift + click, or on nobody."
 	ability_use.visible = false
 	creature_buttons["play"] = _keys_tip(_button(creature_play, "Play as", _on_play_as), "Play the picked creature or player character in first person, in this scene. Return to GM (%s) comes back.", "return_gm")
+	attitude_row = HBoxContainer.new()
+	creature_box.add_child(attitude_row)
+	_label(attitude_row, "Attitude")
+	attitude_pick = OptionButton.new()
+	attitude_pick.focus_mode = Control.FOCUS_NONE
+	attitude_pick.allow_reselect = true
+	for a in ["Enemy", "Neutral", "Friendly"]:
+		attitude_pick.add_item(a)
+	attitude_pick.tooltip_text = "How the picked creatures stand towards the players: Foundry's own disposition of their tokens. Friendly ones near the players walk along in a travel scene."
+	attitude_pick.item_selected.connect(func(i: int):
+		for id in selection.filter(func(e): return enemies.has(e)):
+			enemies[id]["attitude"] = i - 1  # until the rules bot says so too
+		_send_here({"type": "enemy-attitude", "ids": _picked_ids(), "attitude": ["enemy", "neutral", "friendly"][i]}))
+	attitude_row.add_child(attitude_pick)
 	name_check = CheckBox.new()
 	name_check.text = "Name shown to players"
 	name_check.focus_mode = Control.FOCUS_NONE
@@ -4444,15 +4470,16 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	creature_buttons["stats"].tooltip_text = "Everything Foundry keeps of them: hit points, abilities, armor, attack, weapons and other items. For the picked ones, or for all of their kind."
 	creature_buttons["look"] = _button(row, "Change look...", _on_edit_look)
 	creature_buttons["look"].tooltip_text = "What the picked creatures look like, in the character editor: a 3D model with outfit, colours and items, the flat picture of their Foundry avatar, or any object or animal. Saved on them for everyone."
-	creature_buttons["draw"] = _button(row, "Random look", func():
+	var more_box := HFlowContainer.new()  # seldom needed
+	creature_buttons["draw"] = _button(more_box, "Random look", func():
 		if _can_edit_enemies():
 			_send_here({"type": "enemy-draw", "ids": _picked_ids()}))
 	creature_buttons["draw"].tooltip_text = "Each picked creature draws another look from its kind's list (Looks of its kind...)."
-	creature_buttons["looks"] = _button(row, "Looks of its kind...", func():
+	creature_buttons["looks"] = _button(more_box, "Looks of its kind...", func():
 		if enemies.has(selected_id):
 			_open_looks({"id": selected_id}, str(enemies[selected_id]["name"])))
 	creature_buttons["looks"].tooltip_text = "How tall this kind is and how it stands, and any number of looks for it, from which new ones draw at random: models, objects and pictures, how often each comes up, and 3D, 2D or both."
-	creature_buttons["model"] = _button(row, "Back to model", _on_reset_look)
+	creature_buttons["model"] = _button(more_box, "Back to model", _on_reset_look)
 	creature_buttons["model"].tooltip_text = "Drop its own look: it shows the model it was placed with again."
 	act_menu = MenuButton.new()
 	act_menu.text = "Animate"
@@ -4475,6 +4502,7 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	creature_buttons["copy"].tooltip_text = "Puts another one on the nearest free square."
 	creature_buttons["delete"] = _button(row, "Delete", _on_delete)
 	creature_buttons["delete"].tooltip_text = "Remove the picked creatures, the picked character of a disconnected player (it comes back when they rejoin), or a player's further character (it comes back when they play it). Bodies only ever go this way."
+	SoundMixer._fold(creature_box, "More about looks", "Several looks for its kind, drawing another one, and going back to the model.").add_child(more_box)
 
 
 # Places a creature. A model imported on this computer goes to Foundry first.
@@ -4612,6 +4640,8 @@ var effects_label: Label
 var clean_up: CleanUp          # "Clean up..."
 var give_menu: MenuButton
 var name_check: CheckBox
+var attitude_row: HBoxContainer
+var attitude_pick: OptionButton
 var owners: Array = []         # [{id, name, active, on}] of the picked one, from the rules bot
 
 
@@ -5788,7 +5818,8 @@ func _on_duplicate() -> void:
 				var ey: float = snappedf((en["node"] as Node3D).position.y, 0.05)
 				if taken.has(n) or not view.has_floor(Vector2(n.x, n.y), ey):
 					continue
-				var copy := {"draw": en.get("drawn", false), "type": en["kind"], "model": en.get("model", ""), "x": n.x, "z": n.y, "rot": en["rot"], "y": ey}
+				var copy := {"draw": en.get("drawn", false), "type": en["kind"], "model": en.get("model", ""), "x": n.x, "z": n.y, "rot": en["rot"], "y": ey,
+					"attitude": ["enemy", "neutral", "friendly"][clampi(int(en.get("attitude", -1)), -1, 1) + 1]}
 				if str(en.get("lk", "")) != "" and enemy_looks.has(selected_id):
 					copy["look"] = creature_look.call(selected_id)  # a dressed NPC keeps its clothes
 				elif en.get("own_height", false):
@@ -6079,7 +6110,9 @@ func _build_trigger_ui() -> void:
 	trig_list.item_selected.connect(func(i: int): _select_trigger(i))
 	row.add_child(trig_list)
 	_button(row, "New", _on_new_trigger).tooltip_text = "A new trigger, with a starting script."
-	_button(row, "Delete", _on_delete_trigger).tooltip_text = "Delete this trigger."
+	var remove := _button(row, "Delete", _on_delete_trigger)
+	remove.tooltip_text = "Delete this trigger."
+	trig_needs = [remove]
 	row = HBoxContainer.new()
 	box.add_child(row)
 	_label(row, "Name")
@@ -6124,7 +6157,8 @@ func _build_trigger_ui() -> void:
 	template_line.tooltip_text = "The line to add; change it first if you like."
 	template_line.text_submitted.connect(func(_t): _on_add_line())
 	row.add_child(template_line)
-	_button(row, "Add line", _on_add_line).tooltip_text = "Puts it under the line the cursor is on."
+	trig_needs.append(_button(row, "Add line", _on_add_line))
+	trig_needs[-1].tooltip_text = "Puts it under the line the cursor is on."
 	template_name = OptionButton.new()
 	template_name.focus_mode = Control.FOCUS_NONE
 	template_name.fit_to_longest_item = false
@@ -6151,6 +6185,7 @@ func _build_trigger_ui() -> void:
 	row = HBoxContainer.new()
 	box.add_child(row)
 	var check := _button(row, "Check script", _on_check_script)
+	trig_needs.append(check)
 	check.tooltip_text = "Looks for mistakes."
 	trig_script.set_meta("submit_button", check)
 	trig_result = _label(box, "")
@@ -6363,6 +6398,8 @@ func _refresh_trigger_ui() -> void:
 		trig_script.text = ""
 	trig_name.editable = has
 	trig_script.editable = has
+	for b in trig_needs:
+		b.disabled = not has
 	var names := PackedStringArray()
 	for c in checkpoints:
 		names.append("%s (%d, %d)" % [c["name"], c["x"], c["z"]])
@@ -8007,7 +8044,7 @@ func _place_stamp(at: Vector2) -> void:
 			if r.has(k):
 				nr[k] = idx.call(r[k])
 		nr["g"] = group
-		nr["y"] = y
+		nr["y"] = y + float(r.get("y", 0.0))  # (its upper storeys)
 		data["rooms"].append(nr)
 	for l in stamp["lines"]:
 		var nl: Dictionary = l.duplicate(true)
@@ -8020,7 +8057,7 @@ func _place_stamp(at: Vector2) -> void:
 			if l.has(k):
 				nl[k] = idx.call(l[k])
 		nl["g"] = group
-		nl["y"] = y
+		nl["y"] = y + float(l.get("y", 0.0))
 		data["lines"].append(nl)
 	for g in stamp.get("grounds", []):  # patches on its floors
 		var ng: Dictionary = g.duplicate(true)
@@ -8029,7 +8066,7 @@ func _place_stamp(at: Vector2) -> void:
 				var v := _stamp_pt(ring[i], at)
 				ring[i] = [v.x, v.y]
 		ng["f"] = idx.call(g["f"])
-		ng["y"] = y
+		ng["y"] = y + float(g.get("y", 0.0))
 		if not data.has("grounds"):
 			data["grounds"] = []
 		data["grounds"].append(ng)
@@ -8040,8 +8077,27 @@ func _place_stamp(at: Vector2) -> void:
 		nd[1] = v.y
 		while nd.size() < 6:
 			nd.append([0, 0, "", 0.0][nd.size() - 2])
-		nd[5] = y
+		nd[5] = y + float(nd[5])
 		data["doors"].append(nd)
+	for d in stamp.get("windows", []):
+		var v := _stamp_pt(d, at)
+		data["windows"] = data.get("windows", []) + [[v.x, v.y, y + float(d[2]), d[3]]]
+	for k in ["pieces", "ramps"]:
+		for q in stamp.get(k, []):
+			var nq: Dictionary = q.duplicate(true)
+			for e in ["a", "b"]:
+				var v := _stamp_pt(q[e], at)
+				nq[e] = [v.x, v.y]
+			for e in ["y", "y0", "y1"]:
+				if nq.has(e):
+					nq[e] = y + float(nq[e])
+			if nq.has("s"):
+				nq["s"] = idx.call(nq["s"])
+			if k == "pieces":
+				nq["f"] = (nq["f"] as Array).map(idx)
+			else:
+				nq["g"] = group
+			data[k] = data.get(k, []) + [nq]
 	for o in stamp["props"]:
 		var no: Array = (o as Array).duplicate()
 		var v := _stamp_pt([o[1], o[2]], at)
@@ -8051,8 +8107,8 @@ func _place_stamp(at: Vector2) -> void:
 		no[5] = idx.call(o[5])
 		no[6] = group
 		while no.size() < 9:
-			no.append(-1 if no.size() == 7 else y)
-		no[8] = y
+			no.append(-1 if no.size() == 7 else 0.0)
+		no[8] = y + maxf(float(no[8]), 0.0)
 		data["props"].append(no)
 	builder.clear_selection()
 	if not await view.load_data(data):

@@ -4,6 +4,8 @@ extends RefCounted
 # settings that the picked kind of map uses show.
 
 const Gen := preload("res://dungeon_gen.gd")
+const Houses := preload("res://house_gen.gd")
+const SceneWarm := preload("res://scene_warm.gd")
 const SceneSky := preload("res://scene_sky.gd")
 const AR := preload("res://asset_roles.gd")
 const ClutterEditor := preload("res://clutter_editor.gd")
@@ -19,11 +21,11 @@ const PRESET_FILE := "user://generator_presets.json"
 # key: [label, tooltip, shows as]
 const ROWS := [
 	["rooms", "Rooms", "How many rooms in all (spread over the levels). Hallways don't count.", ""],
-	["size", "Room size", "Average room width and depth, in squares.", ""],
+	["size", "Room size (m)", "Average room width and depth, in metres.", ""],
 	["vary", "Size variation", "0 = every room exactly the room size; high = some tiny, some huge.", "%"],
-	["height", "Room height", "Wall height, in squares. Levels stack this high (plus a floor).", ""],
-	["hall_len", "Hallway length", "Average hallway length in squares. 0 = no hallways: rooms join wall to wall in a sprawl.\nCave: 0 = chambers melt together.", ""],
-	["hall_w", "Hallway width", "Hallway width in squares (doors need 1.5 or more).", ""],
+	["height", "Room height (m)", "Wall height, in metres. Levels stack this high (plus a floor).", ""],
+	["hall_len", "Hallway length (m)", "Average hallway length in metres. 0 = no hallways: rooms join wall to wall in a sprawl.\nCave: 0 = chambers melt together.", ""],
+	["hall_w", "Hallway width (m)", "Hallway width in metres (doors need 2.25 or more).", ""],
 	["levels", "Levels", "Floors stacked above each other, joined by stairs.", ""],
 	["doors", "Doors", "Chance that a room's entrance gets a door instead of an open doorway.", "%"],
 	["clutter", "Clutter", "How much furniture and debris fills the rooms.", "%"],
@@ -31,6 +33,24 @@ const ROWS := [
 	["rough", "Roughness", "Bumpy, cave-like walls and floors.", "%"],
 	["soft", "Soft path edges (m)", "How many metres wide the paths fade into the ground beside them, with a ragged edge. 0 = sharp edges.\nThe Smooth edges tool changes them later.", ""],
 ]
+# Village houses (house_gen.gd): the settings in view, then those behind "More about the houses".
+const HOUSE_ROWS := [
+	["floors_min", "Storeys, from", "Every house has at least this many storeys.", ""],
+	["floors_max", "Storeys, to", "Every house has at most this many storeys.", ""],
+]
+const HOUSE_MORE := [
+	["towers", "Towers", "How many of the houses are stone towers, a storey higher than the rest.", ""],
+	["plaza", "Square, across (m)", "Metres across the town square.", ""],
+	["yard", "Front yards (m)", "How many metres houses stand back from the street at most.", ""],
+	["overhang", "Overhangs", "Share of the houses whose upper storeys stick out over the one below.", "%"],
+	["wings", "Side wings", "Share of the larger houses with a lower part at the side.", "%"],
+	["balconies", "Balconies", "Share of the houses of two storeys or more with a balcony one can walk on.", "%"],
+	["chimneys", "Chimneys", "Share of the houses with a chimney.", "%"],
+	["windows", "Windows", "Share of the wall sections with a window.", "%"],
+	["stone", "Stone ground floors", "Share of the timbered houses that stand on a storey of stone.", "%"],
+	["vines", "Greenery", "How much ivy grows on the walls.", "%"],
+]
+const HOUSE_NAMES := {"village": "Village (storeys, tiled roofs)", "simple": "Simple (one storey, flat roof)"}
 # Clutter styles (themes) come from asset_roles.gd (shipped ones and the DM's own).
 # The settings each kind of map uses, and what they are called there. Floor, walls and clutter style: all.
 const USES := {
@@ -39,9 +59,11 @@ const USES := {
 	"town": ["rooms", "size", "vary", "height", "hall_len", "hall_w", "doors", "clutter", "roofs", "style", "face", "base", "ground", "path", "hills", "hill_size", "soft"],
 	"building": ["rooms", "size", "vary", "height", "doors", "clutter", "roofs", "style", "face", "base"],
 }
+const TOWN_ONLY := ["towers", "plaza", "yard"]
 const CALLED := {
-	"cave": {"rooms": "Chambers", "size": "Chamber size", "height": "Chamber height", "hall_len": "Tunnel length", "hall_w": "Tunnel width"},
-	"town": {"rooms": "Houses", "size": "House size", "height": "House height", "hall_len": "House spacing", "hall_w": "Path width"},
+	"cave": {"rooms": "Chambers", "size": "Chamber size (m)", "height": "Chamber height (m)", "hall_len": "Tunnel length (m)", "hall_w": "Tunnel width (m)"},
+	"town": {"rooms": "Houses", "size": "House size (m)", "height": "Storey height (m)", "hall_len": "House spacing (m)", "hall_w": "Path width (m)"},
+	"building": {"size": "House size (m)", "height": "Storey height (m)"},
 }
 const KIND_NAMES := {"rooms": "Dungeon (rooms and hallways)", "cave": "Cave (chambers and tunnels)", "town": "Town (houses, grass, paths)", "building": "One building (place it by hand)"}
 
@@ -67,10 +89,13 @@ var _patch: SpinBox
 var _patch_row: Array = []      # what goes with _patch
 var _hills: SpinBox
 var _hill_size: SpinBox
+var _houses: OptionButton       # Gen.HOUSES
+var _more: CheckBox             # shows HOUSE_MORE
 var _parts := {}                # setting -> its controls (shown when the kind uses it)
 var _roofs: CheckBox
 var _seed: SpinBox
 var _status: Label
+var _reading := false           # Generate waits for objects
 var _clutter                    # clutter_editor.gd, made when first opened
 var _own := {}                  # name -> settings, the DM's saved presets
 
@@ -132,37 +157,33 @@ func build(owner_dm, parent: Node) -> void:
 	grid.columns = 3
 	box.add_child(grid)
 	for row in ROWS:
-		var key: String = row[0]
-		var p: Array = Gen.PARAMS[key]
-		var l := _label(grid, row[1])
-		l.tooltip_text = row[2]
-		l.mouse_filter = Control.MOUSE_FILTER_PASS
-		var pct: bool = row[3] == "%"
-		# Shares (%) are sliders 0-100 %; every other number is typed, with no
-		# upper limit (Gen.OPEN_MAX; p[2] only sets how far the arrows go).
-		var s: Range
-		if pct:
-			s = HSlider.new()
-			s.focus_mode = Control.FOCUS_NONE
-		else:
-			s = SpinBox.new()
-			(s as SpinBox).get_line_edit().focus_mode = Control.FOCUS_CLICK
-		s.min_value = p[1]
-		s.max_value = p[2]
-		s.allow_greater = key in Gen.OPEN_MAX
-		s.step = p[3]
-		s.value = p[0]
-		s.custom_minimum_size = Vector2(80, 0)
-		s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		s.tooltip_text = row[2]
-		grid.add_child(s)
-		var v := _label(grid, "")
-		v.custom_minimum_size = Vector2(44, 0)
-		_sliders[key] = s
-		_values[key] = v
-		_parts[key] = [l, s, v]
-		s.value_changed.connect(func(val: float): v.text = ("%d%%" % roundi(val * 100.0)) if pct else "")
-		s.value_changed.emit(s.value)
+		_row(grid, row)
+	var hrow := HBoxContainer.new()
+	box.add_child(hrow)
+	var hl := _label(hrow, "Houses")
+	_houses = _options(hrow, "Village: houses of several storeys with tiled roofs, stairs and furnished rooms, along winding streets.\nSimple: one storey with a flat roof.")
+	for k in ["village", "simple"]:
+		_houses.add_item(HOUSE_NAMES[k])
+		_houses.set_item_metadata(_houses.item_count - 1, k)
+	_houses.item_selected.connect(func(_i): _show_kind())
+	_parts["houses"] = [hl, _houses]
+	var hgrid := GridContainer.new()
+	hgrid.columns = 3
+	box.add_child(hgrid)
+	for row in HOUSE_ROWS:
+		_row(hgrid, row)
+	_more = CheckBox.new()
+	_more.text = "More about the houses"
+	_more.focus_mode = Control.FOCUS_NONE
+	_more.tooltip_text = "Towers, the square, yards, overhangs, wings, balconies, chimneys, windows, stone and greenery."
+	_more.toggled.connect(func(_on): _show_kind())
+	box.add_child(_more)
+	_parts["more"] = [_more]
+	hgrid = GridContainer.new()
+	hgrid.columns = 3
+	box.add_child(hgrid)
+	for row in HOUSE_MORE:
+		_row(hgrid, row)
 
 	var trow := GridContainer.new()
 	trow.columns = 2
@@ -221,6 +242,50 @@ func build(owner_dm, parent: Node) -> void:
 	_load_presets()
 	_fill_presets(Gen.PRESETS.keys()[0])
 	_apply(Gen.PRESETS[Gen.PRESETS.keys()[0]])
+
+
+# A setting's name, control and value.
+func _row(grid: Control, row: Array) -> void:
+	var key: String = row[0]
+	var p: Array = (Gen.PARAMS.get(key, Houses.PARAMS.get(key)))
+	var l := _label(grid, row[1])
+	l.tooltip_text = row[2]
+	l.mouse_filter = Control.MOUSE_FILTER_PASS
+	var pct: bool = row[3] == "%"
+	# Shares (%) are sliders 0-100 %; every other number is typed, with no
+	# upper limit (Gen.OPEN_MAX; p[2] only sets how far the arrows go).
+	var s: Range
+	if pct:
+		s = HSlider.new()
+		s.focus_mode = Control.FOCUS_NONE
+	else:
+		s = SpinBox.new()
+		(s as SpinBox).get_line_edit().focus_mode = Control.FOCUS_CLICK
+	var m := _unit(key)
+	s.min_value = p[1] * m
+	s.max_value = p[2] * m
+	s.allow_greater = key in Gen.OPEN_MAX or not pct
+	s.step = p[3]
+	if key in Gen.IN_METRES:
+		s.step = 0.01
+		(s as SpinBox).custom_arrow_step = 0.05 if key == "height" else 0.5
+	s.value = p[0] * m
+	s.custom_minimum_size = Vector2(80, 0)
+	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	s.tooltip_text = row[2]
+	grid.add_child(s)
+	var v := _label(grid, "")
+	v.custom_minimum_size = Vector2(44, 0)
+	_sliders[key] = s
+	_values[key] = v
+	_parts[key] = [l, s, v]
+	s.value_changed.connect(func(val: float): v.text = ("%d%%" % roundi(val * 100.0)) if pct else "")
+	s.value_changed.emit(s.value)
+
+
+# What one of a setting's own units is on screen: lengths are kept in squares and shown in metres.
+func _unit(key: String) -> float:
+	return Models.SQUARE if key in Gen.IN_METRES else 1.0
 
 
 func _label(parent: Node, t: String) -> Label:
@@ -557,12 +622,13 @@ func _select(o: Button, id: String) -> void:
 func settings() -> Dictionary:
 	var out := {}
 	for k in _sliders:
-		out[k] = (_sliders[k] as Range).value
+		out[k] = (_sliders[k] as Range).value / _unit(k)
 	for k in _groups:
 		out[k] = _groups[k]
 	out["theme"] = _pick(_theme)
 	out["roofs"] = _roofs.button_pressed
 	out["kind"] = _pick(_kind)
+	out["houses"] = _pick(_houses)
 	for k in _mixes:
 		out[k + "_mix"] = _mixes[k]
 	out["hills"] = _hills.value
@@ -573,12 +639,13 @@ func settings() -> Dictionary:
 func _apply(s: Dictionary) -> void:
 	var c := Gen.clean(s)
 	for k in _sliders:
-		(_sliders[k] as Range).value = c[k]
+		(_sliders[k] as Range).value = c[k] * _unit(k)
 	_select(_theme, c["theme"])
 	for k in Gen.GROUPS:
 		_set_group(k, c[k])
 	_roofs.button_pressed = c["roofs"]
 	_select(_kind, c["kind"])
+	_select(_houses, c["houses"])
 	for k in Gen.MIXES:
 		_mixes[k] = c[k + "_mix"]
 	if _group_list != null and _group_list.visible:
@@ -588,11 +655,22 @@ func _apply(s: Dictionary) -> void:
 	_show_kind()
 
 
+func _uses(key: String, kind: String) -> bool:
+	if key == "houses":
+		return kind in ["town", "building"]
+	if key == "more" or Houses.PARAMS.has(key):
+		return kind in ["town", "building"] and _pick(_houses) == "village" and (kind == "town" or not key in TOWN_ONLY) \
+				and (key in ["more", "floors_min", "floors_max"] or _more.button_pressed)
+	if key == "rooms" and kind == "building" and _pick(_houses) == "village":
+		return false
+	return key in USES[kind]
+
+
 func _show_kind() -> void:
 	var k := _pick(_kind)
 	for key in _parts:
 		for c in _parts[key]:
-			(c as Control).visible = key in USES[k]
+			(c as Control).visible = _uses(key, k)
 	_show_made()
 	for row in ROWS:
 		(_parts[row[0]][0] as Label).text = CALLED.get(k, {}).get(row[0], row[1])
@@ -613,6 +691,15 @@ func _generate() -> void:
 	s["seed"] = int(_seed.value)
 	var gone := _leave_out(s)
 	var left := "" if gone.is_empty() else " Not in the Library, so left out: %s." % ", ".join(PackedStringArray(gone))
+	if _reading:
+		return
+	# The generator measures the objects it places: those not used yet are read in the background first.
+	var kinds := AR.kinds_in(s["theme"]).filter(func(k): return not Models._cache.has(k))
+	if s["kind"] in ["town", "building"] and s["houses"] == "village" and kinds.size() > 3:
+		_reading = true
+		_status.text = "Reading the objects of this clutter style..."
+		await SceneWarm.new(dm.view).run({"props": kinds.map(func(k): return [k, 0.0, 0.0])})
+		_reading = false
 	var r: Dictionary = Gen.generate(s)
 	var data: Dictionary = r["scene"]
 	dm.Footing.mark_new(data)

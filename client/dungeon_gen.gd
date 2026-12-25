@@ -31,13 +31,14 @@ const Bumpy := preload("res://bumpy.gd")
 const Terrain := preload("res://terrain.gd")
 const GroundMix := preload("res://ground_mix.gd")
 const Regions := preload("res://regions.gd")
+const Houses := preload("res://house_gen.gd")
 
 const PARAMS := {
 	# key: [default, min, max, step]
 	"rooms": [10, 1, 60, 1],
 	"size": [6.0, 3.0, 20.0, 0.5],
 	"vary": [0.3, 0.0, 1.0, 0.05],
-	"height": [3.0, 1.5, 8.0, 0.25],
+	"height": [3.0, 1.5, 8.0, 0.05],
 	"hall_len": [4.0, 0.0, 20.0, 0.5],
 	"hall_w": [2.0, 1.0, 5.0, 0.5],
 	"levels": [1, 1, 4, 1],
@@ -52,12 +53,17 @@ const PARAMS := {
 # Settings with no upper limit (the DM types any number; PARAMS max is only
 # where the arrows stop). Shares stay 0-1.
 const OPEN_MAX := ["rooms", "size", "height", "hall_len", "hall_w", "levels", "hills", "hill_size", "soft"]
+# Kept in squares (as old settings have them) but shown and typed in metres: any length will do.
+const IN_METRES := ["size", "height", "hall_len", "hall_w"]
 const KINDS := ["rooms", "cave", "town", "building"]
 const STYLES := ["plain", "arch", "framed", "battlement", "pillars"]
 # Settings that hold one thing (its id) or a group of them: [[id, how often], ...], and
 # their defaults. Each house draws its own from a group. "" for face and base (the
 # textures of kit walls) = the kit's own look, "theme" as a style = the theme's walls.
 const GROUPS := {"floor": "stone", "wall": "stone", "face": "", "base": "", "style": "plain", "ground": "grass", "path": "dirt"}
+# What houses look like: "simple" = one storey with a flat roof, "village" = house_gen.gd. Settings
+# that don't say are older ones: they go on making what they made.
+const HOUSES := ["simple", "village"]
 # How several textures of one of them lie on the ground: [way, metres across a patch]. "even" = small
 # patches all over, "clumped" = large ones; "rooms" (floors only) = one texture for each room.
 const MIXES := {"floor": ["rooms", 3.0], "ground": ["clumped", 12.0], "path": ["clumped", 12.0]}
@@ -80,12 +86,12 @@ const PRESETS := {
 	"Cavern (no tunnels)": {"kind": "cave", "rooms": 12, "size": 9.0, "vary": 0.7, "height": 4.0, "hall_len": 0.0, "hall_w": 2.5, "levels": 1,
 		"clutter": 0.4, "round": 1.0, "rough": 0.7, "doors": 0.0, "roofs": true,
 		"floor": "mud", "wall": "rock", "theme": "cave"},
-	"Town": {"kind": "town", "rooms": 12, "size": 7.0, "vary": 0.5, "height": 3.0, "hall_len": 5.0, "hall_w": 2.0, "levels": 1,
+	"Town": {"kind": "town", "rooms": 12, "size": 6.0, "vary": 0.4, "height": 2.1, "hall_len": 2.0, "hall_w": 2.0, "levels": 1,
+		"clutter": 0.6, "round": 0.0, "rough": 0.0, "doors": 0.9, "roofs": true, "hills": 3.0, "hill_size": 45.0, "soft": 0.25,
+		"floor": "planks", "wall": "plaster", "theme": "village", "style": "theme", "ground": "grass", "path": "cobble", "houses": "village"},
+	"One building": {"kind": "building", "rooms": 2, "size": 6.0, "vary": 0.4, "height": 2.1, "hall_len": 5.0, "hall_w": 2.0, "levels": 1,
 		"clutter": 0.5, "round": 0.0, "rough": 0.0, "doors": 0.9, "roofs": true,
-		"floor": "planks", "wall": "plaster", "theme": "village", "style": "theme", "ground": "grass", "path": "dirt"},
-	"One building": {"kind": "building", "rooms": 2, "size": 5.0, "vary": 0.4, "height": 3.0, "hall_len": 5.0, "hall_w": 2.0, "levels": 1,
-		"clutter": 0.5, "round": 0.0, "rough": 0.0, "doors": 0.9, "roofs": true,
-		"floor": "planks", "wall": "plaster", "theme": "village", "style": "theme"},
+		"floor": "planks", "wall": "plaster", "theme": "village", "style": "theme", "houses": "village"},
 	"Sprawl (no hallways)": {"rooms": 16, "size": 6.0, "vary": 0.5, "height": 3.0, "hall_len": 0.0, "hall_w": 2.0, "levels": 1,
 		"clutter": 0.5, "round": 0.0, "rough": 0.0, "doors": 0.5, "roofs": true,
 		"floor": "planks", "wall": "plaster", "theme": "storage"},
@@ -108,9 +114,15 @@ static func clean(o: Dictionary) -> Dictionary:
 		var d: Array = PARAMS[k]
 		var v = o.get(k, d[0])
 		v = float(v) if (v is float or v is int) else float(d[0])
-		v = snappedf(v, d[3])
+		v = snappedf(v, 0.001 if k in IN_METRES else float(d[3]))
 		v = maxf(v, d[1]) if k in OPEN_MAX else clampf(v, d[1], d[2])
 		out[k] = int(v) if d[0] is int else v
+	for k in Houses.PARAMS:
+		var d: Array = Houses.PARAMS[k]
+		var v = o.get(k, d[0])
+		v = snappedf(float(v) if v is float or v is int else float(d[0]), d[3])
+		out[k] = maxi(int(v), d[1]) if d[0] is int else clampf(v, d[1], d[2])
+	out["houses"] = str(o.get("houses", "")) if str(o.get("houses", "")) in HOUSES else "simple"
 	out["roofs"] = bool(o.get("roofs", true))
 	for k in GROUPS:
 		out[k] = group(k, o.get(k))
@@ -285,7 +297,7 @@ static func _generate(o: Dictionary) -> Dictionary:
 	if o["kind"] == "cave":
 		return _gen_cave(o)
 	if o["kind"] == "town":
-		return _gen_town(o)
+		return load("res://village_gen.gd").make(o) if o["houses"] == "village" else _gen_town(o)
 	if o["kind"] == "building":
 		return _gen_building(o)
 	var rng := RandomNumberGenerator.new()
@@ -1394,6 +1406,18 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 	return {"scene": scene, "rooms": houses.size(), "wanted": want}
 
 
+# One village house (house_gen.gd) with its middle at `at`, turned by t quarter turns.
+static func _village_house(scene: Dictionary, o: Dictionary, rng: RandomNumberGenerator, th: Dictionary, p: Dictionary, at: Vector2, t: int, base: float) -> int:
+	var num: int = scene["rooms"].size()
+	var looks := {"st": _style_of(o, th, num, rng), "w": _texture(scene, o, "wall", num), "stairs": _index(scene, "planks"),
+			"f": func(): return _texture(scene, o, "floor", scene["rooms"].size()),
+			"dress": func(wall: Dictionary, st: String): _dress(wall, scene, o, st, num)}
+	var group := 1
+	for q in scene["props"]:
+		group = maxi(group, int(q[6]) + 1)
+	return Houses.build(scene, o, p, at, t, base, looks, th, group)
+
+
 # One house inside r: an outline with corners cut away (_house_shape), its door
 # at dp, wings parted by walls with doorways, each wing split into rooms no
 # narrower than the theme's room_min. want = rooms wanted (fewer when they don't
@@ -1745,6 +1769,9 @@ static func _gen_building(o: Dictionary) -> Dictionary:
 	rng.seed = o["seed"]
 	var scene := _empty_scene(o)
 	var th := AR.theme(o["theme"])
+	if o["houses"] == "village":
+		var p := Houses.plan(o, rng)
+		return {"scene": scene, "rooms": _village_house(scene, o, rng, th, p, Vector2.ZERO, 0, 0.0), "wanted": 1}
 	var w := maxf(_side(o, rng), 3.0)
 	var d := maxf(_side(o, rng), 3.0)
 	w = snappedf(w, 1.0)

@@ -280,7 +280,7 @@ Priority. P3.
 
 1.10 Object/clutter placement and asset browser
 
-Built 2026-12-22: both lists (objects, textures) now group by editable, nested tags, with search and combining (asset_browser.gd). Thumbnails for objects, recent items and favourites are still open.
+Built 2026-12-22: both lists (objects, textures) now group by editable, nested tags, with search and combining (asset_browser.gd). Large pictures: Browse... (2026-12-24). "Recently used" stands first in every list (2026-12-25). Favourites: a tag of one's own.
 
 Current.
 
@@ -321,7 +321,7 @@ Convention. Foundry creates an ambient sound by clicking a point and dragging ou
 Target.
 
 Music and ambience (built 2026-12-22). Convention: Foundry plays playlists for everyone, each sound with its own volume and loop, in the Music or Environment channel; each user has a volume per channel; a scene can start a playlist. Mixer modules save several layers as a preset per scene. Ours (since 2026-12-24): one Music window over those same playlists, with playlists on the left and tracks on the right, a volume for everyone per kind, and per scene one playlist for music and one for ambience.
-Click-drag sets the radius for both lights and sounds.
+Click-drag sets the radius for both lights and sounds. (Built 2026-12-25.)
 Double-click opens the light or sound in the Inspector.
 View ▾ gets "Show light/sound icons".
 
@@ -745,7 +745,7 @@ J2	Done. Settings screen and Game menu (Esc); rebinding saved to a file; sensiti
 J3	Done. GM camera standard (§1.2): middle-drag orbit only, right button never moves the camera, zoom toward the cursor, Q/E 45° turns, F frame selection, Home reset view, GM camera settings	J1	dm_mode.gd, dm_builder.gd (sel_rect), input_actions.gd, settings.gd, main.gd
 J4	Done. Tool activation fix (picking a tool switches to Place and starts it) and 1/2/3 cursors; levels on PgUp/PgDn (one storey: wall height; + 0.5 m until 2026-12-23); Alt (hold) for no snapping of room corners, walls, stairs, objects and moves	J1	dm_mode.gd (_set_tool, _set_cursor, _scene_keys, _prop_snap), dm_builder.gd (_snap, _select_motion, step_level), input_actions.gd
 J5	Done. Selection set: Ctrl+A (this build level; Play: the enemies on it), Ctrl+C / Ctrl+V (session clipboard, paste at the mouse on the build level), Ctrl+D (one square toward the screen's bottom right; Play: the Duplicate button), R / Shift+R 90° everywhere (Place too), Ctrl+wheel 15° (objects, lights, sounds), F frames doors and effects, R in Select turns around the selection's middle	J1, J3	dm_builder.gd (select_all, copy_selection, paste_at, duplicate_selection, turn_picked, _gather, _paste_data, _centre, sel_rect), dm_mode.gd (_scene_keys, _wheel_turn, _turn_object, _gm_input), input_actions.gd
-J5b	Height handle for the selection (D7) and Shift+PgUp / Shift+PgDn to move the selection one level	J5	dm_builder.gd (_select_*, _move_by, _show_marks), dm_mode.gd (_scene_keys), input_actions.gd
+J5b	Done (the gizmo; Shift+PgUp/PgDn 2026-12-25, `dm_builder.gd move_level`). Height handle for the selection (D7) and Shift+PgUp / Shift+PgDn to move the selection one level	J5	dm_builder.gd (_select_*, _move_by, _show_marks), dm_mode.gd (_scene_keys), input_actions.gd
 J6	File/Edit/View/Help menus, Open dialog, unsaved-changes prompt, undo labels, editing/shown status chip and banner	J1	dm_mode.gd (_build_top_bar, _on_*, undo), ui_panels.gd
 J7	Panel layout: tool palette, Inspector, Library slot, status hints; remove Main panel	J4, J6	ui_panels.gd (DEFAULTS, SLOT_DEFAULTS, menu), dm_mode.gd (_build_ui), dm_builder.gd, dm_fx.gd, dm_generator.gd
 J8	Merge creatures into one library + Inspector + context menu	J7	dm_mode.gd (_build_enemy_ui, _open_npc_dialog), dm_npc.gd, dm_content.gd, main.gd (_edit_npc_look)

@@ -49,6 +49,11 @@ var _swatches := {}            # colour -> small square of it
 var _editor                    # tag_editor.gd window
 var groups_only := false       # at the side of the viewer: tags and packs, not the items (set before setup)
 var _group_now := ""           # ... and the group picked there, "" = everything
+const RECENT := "recent:"      # the group of what was used last
+const RECENT_FILE := "user://recent_assets.json"
+const RECENT_MOST := 30
+static var _recent = null      # item keys, the last used first; the same for every list
+var _recent_shown: Array = []  # ... as this list shows them
 var _kinds := {}               # "" / "texture" / "object" -> its button (type "all")
 var _viewer                    # asset_viewer.gd, once it was opened
 var _adder: PopupPanel         # "+ Tag": type or pick a tag for what is picked
@@ -123,6 +128,8 @@ func setup(item_type: String, search_hint: String, height := 260.0) -> void:
 	_tree.item_edited.connect(_on_ticked)
 	_tree.item_collapsed.connect(_on_collapsed)
 	_tree.gui_input.connect(_on_tree_input)
+	_tree.mouse_exited.connect(_show_recent)
+	visibility_changed.connect(_show_recent)
 	_tree.set_drag_forwarding(_drag, _can_drop, _drop)
 	_tree.add_theme_constant_override("scroll_border", 0)  # (TagEditor.drag_scroll does it)
 	add_child(_tree)
@@ -216,6 +223,8 @@ func keys_here() -> Array:
 func _in_group(key: String, gid: String) -> bool:
 	if gid == "":
 		return true
+	if gid == RECENT:
+		return _recents().has(key)
 	if gid.begins_with("pack:"):
 		return "pack:" + str(_items[key]["pack"]) == gid
 	if gid == UNTAGGED:
@@ -241,6 +250,8 @@ func use(keys: Array, current: String) -> void:
 	_fill()
 	picked_type = "object" if current.begins_with("o:") else "texture"
 	picked.emit(str(_items[current]["id"]))
+	_used(current)
+	_show_recent()
 
 
 func _button(parent: Control, text: String, cb: Callable) -> Button:
@@ -250,6 +261,34 @@ func _button(parent: Control, text: String, cb: Callable) -> Button:
 	b.pressed.connect(cb)
 	parent.add_child(b)
 	return b
+
+
+# ---------------- Recently used ----------------
+
+static func _recents() -> Array:
+	if _recent == null:
+		var got = JSON.parse_string(FileAccess.get_file_as_string(RECENT_FILE)) if FileAccess.file_exists(RECENT_FILE) else null
+		_recent = got if got is Array else []
+	return _recent
+
+
+static func _used(key: String) -> void:
+	var list := _recents()
+	if not list.is_empty() and list[0] == key:
+		return
+	list.erase(key)
+	list.push_front(key)
+	if list.size() > RECENT_MOST:
+		list.resize(RECENT_MOST)
+	var f := FileAccess.open(RECENT_FILE, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(list))
+
+
+# Once the mouse has left the list, so that no row moves away under it.
+func _show_recent() -> void:
+	if is_visible_in_tree() and _recent_shown != _keys_in(RECENT):
+		_fill()
 
 
 # ---------------- The list ----------------
@@ -300,6 +339,9 @@ func _fill() -> void:
 	var root := _tree.create_item()
 	if groups_only:
 		_group_row(root, "", "Everything", _shown.size(), null)
+	_recent_shown = _keys_in(RECENT)
+	if not _recent_shown.is_empty() and _search.text.strip_edges() == "":
+		_fill_row(_group_row(root, RECENT, "Recently used", _recent_shown.size(), null))
 	if _group.selected == 1:
 		var packs := {}
 		for key in _order:
@@ -382,6 +424,8 @@ func _group_row(parent: TreeItem, gid: String, name: String, n: int, col) -> Tre
 
 # The items straight in a group (not those of the tags inside it).
 func _keys_in(gid: String) -> Array:
+	if gid == RECENT:
+		return _recents().filter(func(key): return _shown.has(key))
 	if gid.begins_with("pack:"):
 		return _order.filter(func(key): return _shown.has(key) and "pack:" + str(_items[key]["pack"]) == gid)
 	if gid == UNTAGGED:
@@ -504,6 +548,7 @@ func _read_selection() -> void:
 	if pick and not _picked.is_empty():
 		picked_type = "object" if _current.begins_with("o:") else "texture"
 		picked.emit(str(_items[_current]["id"]))
+		_used(_current)
 
 
 func _on_ticked() -> void:

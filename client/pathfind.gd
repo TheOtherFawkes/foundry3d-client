@@ -304,7 +304,7 @@ func _sources(list: Array) -> Array:
 		for j in list.size():
 			var k: float = list[j]
 			# (a wall higher than its storey stands on the next one too)
-			if wk == k or (wk < k and view._seg_meets(i, k)):
+			if wk == k or (wk < k and view._seg_meets(i, k) and _wall_reaches(i, k)):
 				out[j][1].append(box)
 	for w in view.walls.values():
 		var c := Vector2(float(w["x"]), float(w["z"]))
@@ -351,6 +351,15 @@ func _sources(list: Array) -> Array:
 			var post := (b - a).normalized() * SceneView.Stairs.post(a.distance_to(b))
 			out[j][1].append(_ring(SceneView.Rooms.circle(a, a + post)))
 	return out
+
+
+# Does wall i stand up through the floor of level k beside it? (Houses on hills: their storeys are one
+# level although some lie a little higher, and the walls below end at the higher floor.)
+func _wall_reaches(i: int, k: float) -> bool:
+	var a: Vector2 = view.segments[i][0]
+	var b: Vector2 = view.segments[i][1]
+	var n := (b - a).orthogonal().normalized() * 0.15
+	return view._seg_meets(i, maxf(_floor_y((a + b) / 2.0 + n, k), _floor_y((a + b) / 2.0 - n, k)))
 
 
 # Low enough to step on from any side.

@@ -4257,6 +4257,13 @@ async function handle(from, msg) {
         await broadcastPositions();
         break;
       }
+      case "enemy-attitude": {
+        // How creatures stand towards the players: Foundry's own disposition of their tokens.
+        requireDm(from);
+        await foundry(F.setAttitude, { sceneId: syncSceneId, ids: (Array.isArray(msg.ids) ? msg.ids : []).map(String), attitude: String(msg.attitude) });
+        await broadcastPositions();
+        break;
+      }
       case "enemy-look": {
         // The GM dresses an NPC / enemy in the character editor (null = back to its model).
         requireDm(from);
@@ -4986,7 +4993,7 @@ async function readPositions(arg) {
   for (const p of r.players) moveFactors.set("p:" + p.userId, p.mv ?? 1);
   for (const e of r.enemies) moveFactors.set("e:" + e.id, e.mv ?? 1);
   gameIcons([...(r.fxs || []), ...r.enemies.flatMap((e) => (e.dead && e.fx) || [])]);
-  for (const e of r.enemies) { delete e.bh; delete e.dp; } // what they do by themselves is the GM's business
+  for (const e of r.enemies) delete e.bh; // what they do by themselves is the GM's business
   if (names.learn(r.enemies, arg.sceneTag)) namesChanged = true;
   return r;
 }

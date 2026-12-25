@@ -512,7 +512,9 @@ static func _load_mtl(path: String, obj_text: String, picture := Callable()) -> 
 	if not FileAccess.file_exists(mtl):
 		return out
 	var cur: StandardMaterial3D = null
-	for line in FileAccess.get_file_as_string(mtl).split("\n"):
+	var text := FileAccess.get_file_as_string(mtl)
+	var linear := text.begins_with("# Blender")  # it writes light amounts, not screen colours: far too dark as they are
+	for line in text.split("\n"):
 		var l := line.strip_edges()
 		var p := l.split(" ", false)
 		if p.is_empty():
@@ -522,6 +524,8 @@ static func _load_mtl(path: String, obj_text: String, picture := Callable()) -> 
 			out[p[1]] = cur
 		elif cur != null and p[0] == "Kd" and p.size() >= 4:
 			cur.albedo_color = Color(float(p[1]), float(p[2]), float(p[3]))
+			if linear:
+				cur.albedo_color = cur.albedo_color.linear_to_srgb()
 		elif cur != null and p[0] == "map_Kd" and p.size() > 1:
 			var file := l.substr(7).strip_edges().replace("\\", "/")
 			if not FileAccess.file_exists(path.get_base_dir().path_join(file)):

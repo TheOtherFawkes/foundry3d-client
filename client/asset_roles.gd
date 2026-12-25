@@ -30,13 +30,15 @@ const AssetTags := preload("res://asset_tags.gd")
 const PaintMask := preload("res://paint_mask.gd")
 const USER_FILE := "user://generator_themes.json"
 
-# Where things go: in dungeon rooms, houses, cave chambers (these two: the same as
-# "inside" until a theme has its own), scattered outside, by each house, around the
+# Where things go: in dungeon rooms, houses, the rooms of village houses by their use, cave
+# chambers (all these: the same as another one until a theme has its own, FOLLOWS), scattered outside, by each house, around the
 # square, in the square's middle, lights on houses, fence pieces round yards.
 # drip: stalagmites, stalactites and columns in caves; what hangs by kind (props.gd
 # mount "top") goes on the ceiling, a column from floor to ceiling, the rest on the floor.
 # walls: wall styles for houses (kit codes "kit:..." from models.gd, or plain style names).
-const SLOTS := ["inside", "house", "cave", "outside", "yard", "plaza", "center", "lights", "fence", "walls", "drip"]
+const SLOTS := ["inside", "house", "living", "bedroom", "storeroom", "cave", "outside", "yard", "plaza", "center", "lights", "fence", "walls", "drip"]
+# Places that are the same as another one until a theme has its own.
+const FOLLOWS := {"house": "inside", "cave": "inside", "living": "house", "bedroom": "house", "storeroom": "house"}
 const TEXTURE_KEYS := ["floor", "wall", "ground", "path", "face", "base", "floor_mix", "ground_mix", "path_mix"]  # an id, or a group (dungeon_gen.gd GROUPS)
 
 const ROLES := {
@@ -79,6 +81,10 @@ const ROLES := {
 	"cupboard": {"any": ["cabinet"], "none": [], "fallback": "cupboard"},
 	"nightstand": {"any": ["nightstand"], "none": [], "fallback": "cupboard"},
 	"rug": {"any": ["rug"], "none": [], "fallback": "rug"},
+	"cauldron": {"any": ["cauldron"], "none": [], "fallback": "brazier"},
+	"sacks": {"any": ["bag", "farmcrate"], "none": ["bagel"], "fallback": "crate"},
+	"bookcase": {"any": ["bookcase"], "none": [], "fallback": "bookshelf"},
+	"rack": {"any": ["weaponstand", "anvil_log", "barrel_holder"], "none": [], "fallback": ""},
 	# Crypts, ruins
 	"coffin": {"any": ["coffin"], "none": [], "fallback": "coffin"},
 	"gravestone": {"any": ["gravestone"], "none": [], "fallback": "gravestone"},
@@ -164,7 +170,10 @@ const THEMES := {
 			["kit:brick.stone.none.on.flat.stone.2.wideflat.open.widestone.on", 1],
 			["kit:redbrick.stone.none.on.round.wood.8.thinround.mixed.stone.on", 1]],
 		"inside": [["table", 1], ["chair", 2], ["bed", 1], ["chest", 1], ["cupboard", 1], ["barrel", 1], ["crate", 1],
-			["bookshelf", 1], ["rug", 1], ["candles", 1], ["stool", 1]]},
+			["bookshelf", 1], ["rug", 1], ["candles", 1], ["stool", 1]],
+		"living": [["table", 1], ["cupboard", 1], ["cauldron", 1], ["bookcase", 1], ["bench", 1], ["barrel", 1], ["rug", 1], ["chest", 1], ["stool", 1]],
+		"bedroom": [["bed", 1], ["nightstand", 1], ["chest", 1], ["cupboard", 1], ["rug", 1], ["bookcase", 1], ["stool", 1]],
+		"storeroom": [["barrel", 3], ["crate", 3], ["workbench", 1], ["sacks", 3], ["cupboard", 1], ["rack", 1]]},
 }
 
 static var _user = null        # the DM's file, cleaned: {roles, themes, lights}
@@ -270,7 +279,7 @@ static func theme(name: String) -> Dictionary:
 	out["label"] = label("themes", name)
 	for s in SLOTS:
 		if not out.get(s) is Array:
-			out[s] = [] if t.is_empty() else (out["inside"] if s in ["house", "cave"] else DEFAULT_SLOTS[s] as Array).duplicate(true)
+			out[s] = [] if t.is_empty() else (out[FOLLOWS[s]] if FOLLOWS.has(s) else DEFAULT_SLOTS[s] as Array).duplicate(true)
 	var tex := TEXTURES.duplicate()
 	tex.merge(t.get("textures", {}), true)
 	out["textures"] = tex
@@ -393,6 +402,18 @@ static func pick(entries: Array, rng: RandomNumberGenerator) -> String:
 	if c["even"]:
 		return str(c["k"][rng.randi_range(0, c["k"].size() - 1)])
 	return str(c["k"][rng.rand_weighted(PackedFloat32Array(c["w"]))])
+
+
+# Every object a theme can place.
+static func kinds_in(theme_id: String) -> Array:
+	var out := {}
+	var th := theme(theme_id)
+	for slot in SLOTS:
+		if slot != "walls":
+			for e in th[slot]:
+				for kind in resolve(str(e[0])):
+					out[kind] = true
+	return out.keys()
 
 
 # The same for wall styles, which are used as they are.

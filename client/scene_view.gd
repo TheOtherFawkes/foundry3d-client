@@ -71,6 +71,8 @@ const Terrain := preload("res://terrain.gd")
 const TerrainSheet := preload("res://terrain_sheet.gd")
 const Regions := preload("res://regions.gd")
 const Ground := preload("res://ground.gd")
+const IndoorRange := preload("res://indoor_range.gd")
+const KitBatch := preload("res://kit_batch.gd")
 const SoftEdges := preload("res://soft_edges.gd")
 const Stairs := preload("res://stairs.gd")
 const MAX_LINES := 1000000000  # these counts have no limit
@@ -195,6 +197,8 @@ const MAX_WINDOWS := 1000000000
 var _seg_boxes: Array = []     # per segment: [centre, half length, dir] for collision
 var _seg_height: Array = []    # per segment: wall height
 var _seg_room: Array = []      # per segment: ["room", i] (merged shape's first room) or ["line", i]
+var batch: KitBatch           # draws the pieces of kit walls together
+var indoor: IndoorRange       # furniture in houses is drawn only from near
 var _room_root: Node3D         # floors, walls and roofs of the rooms
 var roofs_visible := true      # the DM hides roofs to see inside
 var env: Environment           # set by main: for the sky
@@ -227,6 +231,8 @@ func _init() -> void:
 	ground = Ground.new()
 	ground.view = self
 	soft_fx = SoftEdges.new(self)
+	batch = KitBatch.new(self)
+	indoor = IndoorRange.new(self)
 	soft_fx.ground.parent = _ground_root
 	terrain = Terrain.new()
 	terrain.setup(Rect2(), 1.0)
@@ -1167,6 +1173,9 @@ static func _ground_text(g: Dictionary) -> Array:
 
 
 func _process(_delta: float) -> void:
+	if not scene_loading:
+		batch.work()
+		indoor.work()
 	if _warm == null:  # (a load does them itself: rebuild_rooms)
 		soft_fx.work()
 		soft_fx.joins.work(4.0)
@@ -2654,6 +2663,7 @@ func rebuild_rooms(sliced := false) -> void:
 
 # Everything that was built goes, but the ground.
 func _forget_built() -> void:
+	batch.clear()
 	for n in _room_root.get_children():
 		if n != _ground_root:
 			_room_root.remove_child(n)
@@ -3670,6 +3680,7 @@ func _kit_place(n: Node3D, c: Vector2, dir: Vector2, out: Vector2, y0: float, sx
 	n.transform = Transform3D(Basis(Vector3(xa.x, 0, xa.y) * k * sx, Vector3.UP * k * sy, o3 * k),
 			Vector3(c.x, _build_y + y0, c.y) + (o3 * Models.KIT_CORE * k if core else Vector3.ZERO))
 	_put(n)
+	batch.put(n)
 	return true
 
 
@@ -4854,7 +4865,7 @@ func set_prop_block(id: int, on: bool) -> void:
 var _stones := {}              # id -> its entry in props, for the ones made of dripstone
 var _stone_walls := {}         # cell -> wall parts with a texture of their own near it
 var _stone_walls_gen := -1     # _build_gen they were collected for
-var hide_hanging := false      # the GM in Play mode with roofs off: stalactites go with the roofs
+var hide_hanging := false      # the GM in Play mode with roofs off: stalactites go with the roofs (tiled ones always do)
 const STONE_CELL := 4.0
 const STONE_SIGHT := 0.2       # half a width (squares) from which one hides what is behind it
 
@@ -4869,12 +4880,13 @@ func _stone_box(o: Dictionary) -> Array:
 
 
 func _prop_shown(o: Dictionary) -> bool:
-	return _shown(float(o["y"])) and (roofs_visible or not hide_hanging or o["kind"] != "stalactite_gen")
+	return _shown(float(o["y"])) and (roofs_visible or not (Models.is_roof(o["kind"]) or hide_hanging and o["kind"] == "stalactite_gen"))
 
 
 func _show_hanging() -> void:
-	for o in _stones.values():
-		(o["node"] as Node3D).visible = _prop_shown(o)
+	for o in props.values():
+		if Models.is_roof(o["kind"]) or o["kind"] == "stalactite_gen":
+			(o["node"] as Node3D).visible = _prop_shown(o)
 
 
 # The look of a dripstone nobody gave one: that of the cave wall it belongs to, the

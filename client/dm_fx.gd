@@ -4,6 +4,7 @@ extends RefCounted
 # keeps them in the scene data.
 
 const Sounds := preload("res://sounds.gd")
+const Models := preload("res://models.gd")
 const DARK_TIP := "A cloud of darkness instead of a light: no light and no sight gets into it or through it, also in evenly lit scenes. Walls and shut doors stop it. You see through it while \"Players' light\" is off."
 
 const DIM_TIP := "From the bright radius on, the light fades evenly and is gone this many squares from it."
@@ -22,7 +23,9 @@ var dim_row: Control
 var colour_row: Control
 var light_on: OptionButton      # who or what the next light follows
 var sound: OptionButton
+var _share := 0.5              # how much of the light just placed is bright
 var sound_file: LineEdit
+var _placed := -1              # the light or sound of this click: dragging on sets how far it reaches
 var sound_upload: VBoxContainer  # how an upload goes (sound_mixer.gd upload_line)
 var radius: SpinBox
 var volume: SpinBox
@@ -165,16 +168,39 @@ func _follow_name(o: OptionButton) -> String:
 
 func place(p: Vector3, tool: String, erase: bool) -> String:
 	var list := "lights" if tool == "light" else "sounds"
+	_placed = -1
 	if erase:
 		return "Removed." if dm.view.remove_fx_near(p, list) else "Nothing of that kind near there."
 	if tool == "light":
-		dm.view.add_light(p, minf(bright.value, dim.value) if darkness.button_pressed else bright.value, dim.value, colour.color.to_html(false), 1 if darkness.button_pressed else 0, _follow_name(light_on))
+		_placed = dm.view.add_light(p, minf(bright.value, dim.value) if darkness.button_pressed else bright.value, dim.value, colour.color.to_html(false), 1 if darkness.button_pressed else 0, _follow_name(light_on))
+		var l: Dictionary = dm.view.lights[_placed]
+		_share = float(l["b"]) / float(l["d"]) if float(l["d"]) > 0.0 else 0.5
 		return "Darkness placed." if darkness.button_pressed else "Light placed."
 	var s: String = sound_file.text.strip_edges() if _sound() == "" else _sound()
 	if s == "":
 		return "Type the sound file's path first."
-	dm.view.add_sound(p, s, radius.value, volume.value, _follow_name(sound_on))
+	_placed = dm.view.add_sound(p, s, radius.value, volume.value, _follow_name(sound_on))
 	return "Sound placed." + (" It is silent since Stop all: Music > Scene sounds back on." if dm.view.fx.hushed else "")
+
+
+# Dragging on after the click that placed it says how far it reaches, as in Foundry (bright
+# keeps its share of a light). Only this one: the next has the numbers of the window again.
+func drag(to: Vector2, tool: String) -> void:
+	var list: Array = dm.view.lights if tool == "light" else dm.view.sounds
+	if _placed < 0 or _placed >= list.size():
+		return
+	var e: Dictionary = list[_placed]
+	var r := snappedf(to.distance_to(Vector2(e["x"], e["z"])), 0.01 if Input.is_action_pressed("no_snap") else 0.25)
+	var now := float(e["d"] if tool == "light" else e["r"])
+	if r < 0.5 or is_equal_approx(r, now):
+		return  # a hand that shakes a little while clicking
+	if tool == "light":
+		e["b"] = snappedf(r * _share, 0.01)
+		e["d"] = r
+	else:
+		e["r"] = r
+	dm.view.fx.moved = true
+	dm._status("Reaches %.1f m." % (r * Models.SQUARE))
 
 
 func _label(parent: Node, t: String) -> Label:

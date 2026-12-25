@@ -60,7 +60,7 @@ const world = {
   refreshFallen: async () => new Map(), audienceOf: () => ["all"], shareBodies: (_s, list) => list, turnIn: () => null, turnStateMessage: () => ({}),
   gravesNow: null, hideRolls: false, MAX_MESSAGE: 50000, console, behave: { learn() {} }, moveFactors: new Map(), gameIcons() {},
 };
-const code = [source.match(/^const SCENE_EVENTS .*?\]\);$/ms)[0], line("names"), line("rollLog"), line("ROLLS_ON_JOIN"), line("rollMessage"), line("namesChanged"), "let broadcasting = false;",
+const code = [source.match(/^const SCENE_EVENTS .*?\]\);$/ms)[0], line("names"), line("rollLog"), line("ROLLS_ON_JOIN"), line("rollMessage"), line("namesChanged"), line("PIECE"), "let broadcasting = false;",
   ...["send", "emit", "creaturesOf", "tellNames", "onRoll", "sendRollLog", "sendGraves", "readPositions", "broadcastPositions"].map(cut),
   "const flows = require('./flows.js')({ send, sessions, possessed, dms, playersOf, hiddenNow: () => false, onShow() {}, onStep: async () => {}, onEnd() {}, step: (a) => step(a) }); let step;",
   "return { send, onRoll, flows, setStep: (f) => (step = f), graves: (g) => { gravesNow = g; sendGraves('all'); }, broadcastPositions, tellNames, handle: async (from, msg) => { switch (msg.type) {", cases("enemy-names"), "} } };"].join("\n");
