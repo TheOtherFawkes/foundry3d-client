@@ -1068,7 +1068,7 @@ func _apply_data(old: Dictionary, data: Dictionary, undo: bool) -> void:
 	water.apply(old, data)
 	if rock.differs(old, data):
 		rock.load_data(data.get("rock"), now)
-		_settle_props(EVERYWHERE)
+		rock_changed(EVERYWHERE)
 	if old.get("sky") != data.get("sky") or old.get("distance") != data.get("distance"):
 		distance = SceneSky.clean(data.get("distance"))
 		set_sky(SceneSky.sky_of(data))
@@ -3135,6 +3135,12 @@ func _build_foundation(s: Dictionary, sliced := false) -> void:
 func _drop_node(n: Node) -> void:
 	n.get_parent().remove_child(n)
 	n.queue_free()
+
+
+# A carved cave was changed there: what stands on its floors comes along.
+func rock_changed(area: Rect2) -> void:
+	_settle_props(area)
+	fx.weather.ground_changed(area)
 
 
 # Objects without their own height sit on the ground again (rooms or terrain changed).

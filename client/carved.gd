@@ -426,7 +426,7 @@ func _alter(box: AABB, what: int, c: Vector3, r: float, h: float, rough: float) 
 static func _block_with(had, b: Vector3i, a: Vector3i, e: Vector3i, what: int, c: Vector3, r: float, h: float, rough: float, before: Dictionary) -> Variant:
 	var list := PackedByteArray()
 	if had != null:
-		list = had
+		list = (had as PackedByteArray).duplicate()  # (a mesh may be made from it on another thread)
 	else:
 		list.resize(N * N * N)
 	var o := b * N

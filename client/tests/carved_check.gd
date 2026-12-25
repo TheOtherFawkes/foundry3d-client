@@ -21,6 +21,7 @@ func _ready() -> void:
 	await _wait(3)
 	await _field()
 	await _edits()
+	await _with_mouse()
 	print("CARVED CHECK: ", "all good" if bad == 0 else "%d wrong" % bad)
 	get_tree().quit(1 if bad else 0)
 
@@ -57,7 +58,7 @@ func _field() -> void:
 	var low := INF
 	var high := -INF
 	for i in 200:
-		var p := Vector2(randf_range(-2.5, 2.5), randf_range(-2.5, 2.5))
+		var p := Vector2(randf_range(-2, 2), randf_range(-2, 2))
 		var y: float = r.floor_at(p, 0.5)
 		low = minf(low, y)
 		high = maxf(high, y)
@@ -107,6 +108,7 @@ func _field() -> void:
 
 func _walk(from: Vector3, to: Vector2, wide := 0.25) -> Vector3:
 	var p := from
+	p.y = v.ground_at(Vector2(p.x, p.z), p.y)
 	for i in 600:
 		var d := to - Vector2(p.x, p.z)
 		if d.length() < 0.1:
@@ -182,6 +184,62 @@ func _edits() -> void:
 	ok("filled up again", at.x < 8.0, str(at))
 
 
+# (In a window under Xvfb made-up mouse events don't reach the game's idea of where the mouse is.)
+func _drag(from: Vector2, to: Vector2, button := MOUSE_BUTTON_LEFT) -> void:
+	if DisplayServer.get_name() == "headless":
+		await super(from, to, button)
+		return
+	dm.undo_mark(dm.carver.label(button == MOUSE_BUTTON_RIGHT))
+	dm.carver.press()
+	for i in 14:
+		dm.carver.stroke(_screen(from.lerp(to, i / 13.0)), button == MOUSE_BUTTON_RIGHT, 1 / 60.0)
+	dm.carver.stroke_end()
+	dm.undo_commit()
+
+
+# The Carve tool, with the mouse.
+func _with_mouse() -> void:
+	get_window().size = Vector2i(1920, 1080)
+	await v.load_data({"format": 1, "spawn": [0, 0, 0]})
+	dm.focus = Vector3.ZERO
+	dm.cam_pitch = 1.5
+	dm.zoom = 40.0
+	dm._update_camera()
+	await _wait(3)
+	dm._set_tool("carve")
+	await _wait(3)
+	ok("its settings show", dm.carver.does.is_visible_in_tree(), "")
+	await _drag(Vector2(-6, 0), Vector2(6, 0))
+	await _done()
+	ok("... all of it", range(-6, 7).all(func(x): return v.rock.near(Vector2(x, 0), 0.2) > -INF), "")
+	ok("a drag digs a passage", _walk(Vector3(-5, 0.2, 0), Vector2(5.5, 0)).x > 5.3, str(_walk(Vector3(-5, 0.2, 0), Vector2(5.5, 0))))
+	ok("its looks", str(v.rock.w.get("t")) == "rock" and str(v.rock.f.get("t")) == "dirt", "")
+	var steps: int = dm.undo_stack.size()
+	await _drag(Vector2(0, -2), Vector2(0, 2), MOUSE_BUTTON_RIGHT)
+	await _done()
+	ok("the right button fills it up", _walk(Vector3(-5, 0.2, 0), Vector2(5.5, 0)).x < 0.0, "")
+	ok("one undo step", dm.undo_stack.size() == steps + 1, "%d" % (dm.undo_stack.size() - steps))
+	dm.undo_step(false)
+	await _done()
+	ok("undone", _walk(Vector3(-5, 0.2, 0), Vector2(5.5, 0)).x > 5.3, "")
+	dm.carver.where.select(1)
+	var was: float = v.rock.top(Vector2(-4, 0))
+	var y: float = v.rock.near(Vector2(-4, 0), 0.2)
+	await _drag(Vector2(-4, 0), Vector2(-4, 0.01), MOUSE_BUTTON_RIGHT)
+	await _done()
+	ok("filling where one points raises the floor", v.rock.near(Vector2(-4, 0), y, 3.0) > y + 0.3, "%s to %s, top %s" % [y, v.rock.near(Vector2(-4, 0), y, 3.0), was])
+	dm.carver.does.select(2)
+	await _drag(Vector2(7, 0), Vector2(7, 0))
+	await _done()
+	ok("an opening", v.rock.open.size() == 1, "")
+	if DisplayServer.get_name() != "headless" and OS.get_environment("SHOTS") != "":
+		dm.zoom = 25.0
+		dm.cam_pitch = 1.0
+		dm._update_camera()
+		await _wait(10)
+		get_viewport().get_texture().get_image().save_png(OS.get_environment("SHOTS") + "/tool.png")
+
+
 func _picture(name: String, from: Vector3, to: Vector3) -> void:
 	var dir := OS.get_environment("SHOTS")
 	if dir == "" or DisplayServer.get_name() == "headless":
@@ -193,9 +251,12 @@ func _picture(name: String, from: Vector3, to: Vector3) -> void:
 	cam.fov = 70
 	var was := get_viewport().get_camera_3d()
 	cam.make_current()
-	for c in m.find_children("*", "CanvasLayer", true, false):
+	var hid: Array = m.find_children("*", "CanvasLayer", true, false).filter(func(c): return c.visible)
+	for c in hid:
 		c.visible = false
 	await _wait(12)
 	get_viewport().get_texture().get_image().save_png(dir + "/" + name + ".png")
+	for c in hid:
+		c.visible = true
 	was.make_current()
 	cam.queue_free()
