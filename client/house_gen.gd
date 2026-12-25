@@ -194,6 +194,8 @@ class Site:
 	# An object at v (squares). up = squares above that storey's floor.
 	func prop(kind: String, v: Vector2, storey: int, yaw := 0.0, up := 0.0, size := 1.0, block := -1, group := 0) -> void:
 		var q := pt(v)
+		if up == 0.0 and block < 0 and storey > 0:
+			up = 0.03  # on the floor's top, not in it: its underside would show in the ceiling below
 		var p := [kind, snappedf(q.x, 0.001), snappedf(q.y, 0.001), snappedf(wrapf(yaw + t * PI / 2.0, -PI, PI), 0.0001), size, -1, group, -1, y(storey)]
 		if block >= 0 or up != 0.0:
 			p.append_array(["", block, snappedf(up, 0.001)])

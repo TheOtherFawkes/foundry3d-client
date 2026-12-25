@@ -71,6 +71,7 @@ const Terrain := preload("res://terrain.gd")
 const TerrainSheet := preload("res://terrain_sheet.gd")
 const Regions := preload("res://regions.gd")
 const Ground := preload("res://ground.gd")
+const IndoorRange := preload("res://indoor_range.gd")
 const KitBatch := preload("res://kit_batch.gd")
 const SoftEdges := preload("res://soft_edges.gd")
 const Stairs := preload("res://stairs.gd")
@@ -197,6 +198,7 @@ var _seg_boxes: Array = []     # per segment: [centre, half length, dir] for col
 var _seg_height: Array = []    # per segment: wall height
 var _seg_room: Array = []      # per segment: ["room", i] (merged shape's first room) or ["line", i]
 var batch: KitBatch           # draws the pieces of kit walls together
+var indoor: IndoorRange       # furniture in houses is drawn only from near
 var _room_root: Node3D         # floors, walls and roofs of the rooms
 var roofs_visible := true      # the DM hides roofs to see inside
 var env: Environment           # set by main: for the sky
@@ -230,6 +232,7 @@ func _init() -> void:
 	ground.view = self
 	soft_fx = SoftEdges.new(self)
 	batch = KitBatch.new(self)
+	indoor = IndoorRange.new(self)
 	soft_fx.ground.parent = _ground_root
 	terrain = Terrain.new()
 	terrain.setup(Rect2(), 1.0)
@@ -1172,6 +1175,7 @@ static func _ground_text(g: Dictionary) -> Array:
 func _process(_delta: float) -> void:
 	if not scene_loading:
 		batch.work()
+		indoor.work()
 	if _warm == null:  # (a load does them itself: rebuild_rooms)
 		soft_fx.work()
 		soft_fx.joins.work(4.0)
