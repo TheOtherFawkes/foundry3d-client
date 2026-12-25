@@ -28,7 +28,7 @@ const STICK_REACH := 1.5  # how far behind a moved object a surface may be to re
 var dm                       # dm_mode.gd (set before add_child)
 var view: SceneView
 var _holder: Node3D          # the stand-ins
-var _items: Array = []       # [{"t": "prop" | "light" | "sound" | "sticker" | "built", "i": id or index, "node": stand-in}]
+var _items: Array = []       # [{"t": "prop" | "light" | "sound" | "sticker" | "built" | "join", "i": id or index, "node": stand-in}]
 const SQUARES := ["effect", "zone", "checkpoint"]   # sit on whole squares
 const OPENINGS := ["door", "window"]
 var own_axes := false        # T: the picked thing's own axes, not the world's
@@ -38,6 +38,7 @@ var _key := ""               # what the stand-ins were made for
 var _start := {}             # stand-in -> its transform when the drag began
 var _stood := {}             # stand-in -> its object stood on the ground when this drag began
 var _lift_of := {}           # stand-in -> this drag lifts it instead of re-sticking
+var _joins: Array = []       # the added scenes that move in this drag: [entry, as it was]
 var _no_pick: Array = []     # meshes left out of the surface test while they move
 
 
@@ -120,6 +121,8 @@ func _sync() -> void:
 				want.append({"t": "sticker", "i": int(r["i"])})
 		if not built.is_empty():
 			want.append({"t": "built", "i": built.map(func(r): return [r["t"], r["i"], r.get("e", 0)])})
+		for j in dm.builder._picked_joins():
+			want.append({"t": "join", "i": j["id"]})
 		_allow(want, built)
 	var key := "%d %d" % [want.size(), hash(want)]
 	if key != _key:
@@ -169,6 +172,8 @@ func _allow(want: Array, built: Array) -> void:
 			move_axes = AxisMode.X  # along its wall
 		elif alone and built.all(flat):
 			move_axes = AxisMode.X | AxisMode.Z
+	if want.any(func(w): return w["t"] == "join"):
+		rotation_axes = AxisMode.Y
 	var turns: bool = built.is_empty() or not alone or not (built.all(part) or (built.size() == 1 and built[0]["t"] in ["checkpoint", "spawn"]))
 	mode = ToolMode.MOVE | ToolMode.ROTATE if turns else ToolMode.MOVE
 	use_local_space = slides or (own_axes and alone)
@@ -266,6 +271,10 @@ func _place(it: Dictionary) -> void:
 			return
 		var g: Transform3D = (view.props[it["i"]]["node"] as Node3D).global_transform
 		n.global_transform = Transform3D(g.basis.orthonormalized(), g.origin)
+	elif it["t"] == "join":
+		for j in dm.joins:
+			if j["id"] == it["i"]:
+				n.global_transform = view.global_transform * Transform3D(Basis(Vector3.UP, -float(j["t"])), Vector3(j["x"], j["y"], j["z"]))
 	elif it["t"] == "built":
 		_built_wait -= 1
 		if _built_wait <= 0:
@@ -286,6 +295,7 @@ func _on_begin(m) -> void:
 	_start.clear()
 	_lift_of.clear()
 	_stood.clear()
+	_joins = dm.builder.snap_joins()
 	for it in _items:
 		_start[it["node"]] = (it["node"] as Node3D).global_transform
 		if it["t"] == "built":
@@ -308,6 +318,8 @@ func _on_changed(m, _value) -> void:
 			_apply_prop(it, m == TransformMode.ROTATE)
 		elif it["t"] == "built":
 			_apply_built(n)
+		elif it["t"] == "join":
+			_apply_join(it)
 		elif it["t"] == "sticker":
 			if int(it["i"]) < view.stickers.size():
 				var s: Dictionary = view.stickers[it["i"]]
@@ -343,6 +355,20 @@ func _apply_built(n: Node3D) -> void:
 	var by := now.origin - was.origin
 	var turn := -(now.basis * was.basis.inverse()).get_euler().y  # seen from above, clockwise as on the map
 	dm.builder._move_by(Vector2(_tidy(by.x), _tidy(by.z)), _tidy(turn), Vector2(was.origin.x, was.origin.z), _tidy(by.y))
+
+
+# An added scene's entry goes with its things: its creatures and laid items follow that (rules-bot/joins.js).
+func _apply_join(it: Dictionary) -> void:
+	var n: Node3D = it["node"]
+	var to_view := view.global_transform.affine_inverse()
+	var was: Transform3D = to_view * (_start[n] as Transform3D)
+	var now: Transform3D = to_view * n.global_transform
+	for x in _joins:
+		if x[0]["id"] == it["i"]:
+			x[0]["x"] = snappedf(now.origin.x, 0.01)
+			x[0]["z"] = snappedf(now.origin.z, 0.01)
+			x[0]["y"] = maxf(0.0, snappedf(float(x[1]["y"]) + now.origin.y - was.origin.y, 0.01))
+			x[0]["t"] = snappedf(wrapf(float(x[1]["t"]) - (now.basis * was.basis.inverse()).get_euler().y, -PI, PI), 0.00001)
 
 
 # A drag along the object's outward direction (an arrow off its surface, or a

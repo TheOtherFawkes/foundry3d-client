@@ -75,8 +75,11 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await wait(400);
   await both("m.view.sky.get('t', '').ends_with('Day with clouds.jpg')", "an older scene with open land has the open sky");
   await until(() => mike.see(`${S}_held.size() == 5`), "the player has its pictures", 20);
-  const lib = "foundry3d-library/assets/textures/skies/Day with clouds.jpg";
-  check(files.has(lib) && files.get(lib).equals(require("fs").readFileSync(path.join(root, "client/assets/textures/skies/Day with clouds.jpg"))), "... from Foundry, in full size");
+  // As WebP, which is smaller, but not shrunk as other pictures are.
+  const own = require("fs").readFileSync(path.join(root, "client/assets/textures/skies/Day with clouds.jpg"));
+  const lib = [...files.keys()].find((f) => /^foundry3d-library\/webp-\d+\/assets\/textures\/skies\/Day with clouds\.jpg\.webp$/.test(f));
+  const sharp = require(path.join(root, "rules-bot/node_modules/sharp"));
+  check(lib && files.get(lib).length < own.length && (await sharp(files.get(lib)).metadata()).width === (await sharp(own).metadata()).width, "... from Foundry, in full size: " + lib);
   check(await mike.see(`load('res://textures.gd').library()['file:skies/Dusk.jpg']['path'].contains('library/')`), "... and none of its own");
   check(await gm.see(`${B}sky_list.text == 'Day with clouds'`), "the list says so");
   check(await mike.see(`${env}fog_enabled and ${env}fog_depth_end == 150.0`), "the player's view fades out at 150 m");
@@ -158,8 +161,8 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check(await gm.see("m.view.sky['k'] == 'image' and m.view.distance['clouds'] == 1"), "a new scene has the open sky and everything on the horizon");
   await gm.ask({ do: "m._open_scene('hall')" });
   await until(() => gm.see("m.dm.loaded_scene == 'hall' and m.view.distance['clouds'] == 0"), "opened again it is as it was", 20);
-  // No red ring: nothing in the player's scene draws one, and no script fails.
-  check(await mike.see("m.get('reach_ring') == null"), "no reach ring on the player's screen");
+  // No red line in the far distance: the ring of the weapon's reach only shows for short reaches.
+  check(await mike.see("not m.reach_ring.visible or m.get_script().get_script_constant_map()['Reach'].RING_MOST <= 8.0"), "no ring far away on the player's screen");
   console.log(problems() ? `SKY: ${problems()} problem(s)` : "SKY: all right");
   process.exit(problems() ? 1 : 0);
 })().catch((e) => { console.log(e); process.exit(1); });

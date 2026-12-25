@@ -289,6 +289,7 @@ var zone_mat_sel: StandardMaterial3D
 
 var trig_list: OptionButton
 var trig_name: LineEdit
+var trig_needs: Array = []        # its buttons that need a trigger
 var trig_script: TextEdit
 var template_list: OptionButton
 var template_line: LineEdit
@@ -743,7 +744,7 @@ func on_message(msg: Dictionary) -> void:
 				_gm_status(" ".join(PackedStringArray(notes)))  # where the DM is looking
 				roll_log.note(" ".join(PackedStringArray(notes)))
 		"turn-rules":
-			if turn_rules != null:
+			if turn_rules != null and str(msg.get("scene", "")) == loaded_scene:
 				turn_rules.on_message(msg)
 		"enemy-sheet":
 			var sh = msg.get("sheet")
@@ -2885,6 +2886,8 @@ func _mark_saved(state = null) -> void:
 	live_id = ""
 	live_unstored = ""
 	_update_title()
+	if turn_rules != null:
+		turn_rules.refresh()
 
 
 # Compares the scene with the saved state. While the GM plays a character the
@@ -4442,15 +4445,16 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	creature_buttons["stats"].tooltip_text = "Everything Foundry keeps of them: hit points, abilities, armor, attack, weapons and other items. For the picked ones, or for all of their kind."
 	creature_buttons["look"] = _button(row, "Change look...", _on_edit_look)
 	creature_buttons["look"].tooltip_text = "What the picked creatures look like, in the character editor: a 3D model with outfit, colours and items, the flat picture of their Foundry avatar, or any object or animal. Saved on them for everyone."
-	creature_buttons["draw"] = _button(row, "Random look", func():
+	var more_box := HFlowContainer.new()  # seldom needed
+	creature_buttons["draw"] = _button(more_box, "Random look", func():
 		if _can_edit_enemies():
 			_send_here({"type": "enemy-draw", "ids": _picked_ids()}))
 	creature_buttons["draw"].tooltip_text = "Each picked creature draws another look from its kind's list (Looks of its kind...)."
-	creature_buttons["looks"] = _button(row, "Looks of its kind...", func():
+	creature_buttons["looks"] = _button(more_box, "Looks of its kind...", func():
 		if enemies.has(selected_id):
 			_open_looks({"id": selected_id}, str(enemies[selected_id]["name"])))
 	creature_buttons["looks"].tooltip_text = "How tall this kind is and how it stands, and any number of looks for it, from which new ones draw at random: models, objects and pictures, how often each comes up, and 3D, 2D or both."
-	creature_buttons["model"] = _button(row, "Back to model", _on_reset_look)
+	creature_buttons["model"] = _button(more_box, "Back to model", _on_reset_look)
 	creature_buttons["model"].tooltip_text = "Drop its own look: it shows the model it was placed with again."
 	act_menu = MenuButton.new()
 	act_menu.text = "Animate"
@@ -4473,6 +4477,7 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	creature_buttons["copy"].tooltip_text = "Puts another one on the nearest free square."
 	creature_buttons["delete"] = _button(row, "Delete", _on_delete)
 	creature_buttons["delete"].tooltip_text = "Remove the picked creatures, the picked character of a disconnected player (it comes back when they rejoin), or a player's further character (it comes back when they play it). Bodies only ever go this way."
+	SoundMixer._fold(creature_box, "More about looks", "Several looks for its kind, drawing another one, and going back to the model.").add_child(more_box)
 
 
 # Places a creature. A model imported on this computer goes to Foundry first.
@@ -4505,7 +4510,10 @@ func _open_looks(who: Dictionary, name: String) -> void:
 func open_turn_rules() -> void:
 	if turn_rules == null:
 		turn_rules = TurnRules.new()
-		turn_rules.send = func(m): _send_here(m)
+		turn_rules.send = func(m):
+			if not m.has("scene"):
+				m["scene"] = loaded_scene
+			send.call(m)
 		add_child(turn_rules)
 	turn_rules.open()
 
@@ -6061,7 +6069,9 @@ func _build_trigger_ui() -> void:
 	trig_list.item_selected.connect(func(i: int): _select_trigger(i))
 	row.add_child(trig_list)
 	_button(row, "New", _on_new_trigger).tooltip_text = "A new trigger, with a starting script."
-	_button(row, "Delete", _on_delete_trigger).tooltip_text = "Delete this trigger."
+	var remove := _button(row, "Delete", _on_delete_trigger)
+	remove.tooltip_text = "Delete this trigger."
+	trig_needs = [remove]
 	row = HBoxContainer.new()
 	box.add_child(row)
 	_label(row, "Name")
@@ -6106,7 +6116,8 @@ func _build_trigger_ui() -> void:
 	template_line.tooltip_text = "The line to add; change it first if you like."
 	template_line.text_submitted.connect(func(_t): _on_add_line())
 	row.add_child(template_line)
-	_button(row, "Add line", _on_add_line).tooltip_text = "Puts it under the line the cursor is on."
+	trig_needs.append(_button(row, "Add line", _on_add_line))
+	trig_needs[-1].tooltip_text = "Puts it under the line the cursor is on."
 	template_name = OptionButton.new()
 	template_name.focus_mode = Control.FOCUS_NONE
 	template_name.fit_to_longest_item = false
@@ -6133,6 +6144,7 @@ func _build_trigger_ui() -> void:
 	row = HBoxContainer.new()
 	box.add_child(row)
 	var check := _button(row, "Check script", _on_check_script)
+	trig_needs.append(check)
 	check.tooltip_text = "Looks for mistakes."
 	trig_script.set_meta("submit_button", check)
 	trig_result = _label(box, "")
@@ -6345,6 +6357,8 @@ func _refresh_trigger_ui() -> void:
 		trig_script.text = ""
 	trig_name.editable = has
 	trig_script.editable = has
+	for b in trig_needs:
+		b.disabled = not has
 	var names := PackedStringArray()
 	for c in checkpoints:
 		names.append("%s (%d, %d)" % [c["name"], c["x"], c["z"]])
@@ -7467,7 +7481,7 @@ const UNDO_MAX := 1000         # only so that memory can't run out: a step holds
 func _undo_push(entry: Dictionary) -> void:
 	for i in range(undo_stack.size() - 1, -1, -1):
 		if undo_stack[i].has("scene"):
-			_undo_share(entry["scene"], undo_stack[i]["scene"])
+			_undo_share(entry, undo_stack[i])
 			break
 	undo_stack.append(entry)
 	_undo_trim()
@@ -7493,6 +7507,8 @@ static func _undo_share(now: Dictionary, was: Dictionary) -> void:
 			while i < n:
 				if a[i] == b[i]:
 					a[i] = b[i]
+				elif a[i] is Dictionary and b[i] is Dictionary:
+					_undo_share(a[i], b[i])
 				i += 1
 			for j in range(1, n + 1 if a.size() != b.size() else 1):
 				if a[-j] != b[-j]:
@@ -7504,6 +7520,8 @@ static func _undo_share(now: Dictionary, was: Dictionary) -> void:
 
 func _snapshot() -> Dictionary:
 	stickers_ui.prune()
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		builder.settle_joins()
 	return {"scene": view.to_data(), "logic": _logic_data()}
 
 
@@ -7757,6 +7775,7 @@ func undo_step(redo: bool) -> void:
 		to.append(snap)
 		_status(("Redone: " if redo else "Undone: ") + str(snap["label"]) + ".")
 		return
+	_undo_share(cur, snap)
 	cur["label"] = snap.get("label", "Change scene")  # the step keeps its name on the other stack
 	to.append(cur)
 	if not await _go_to(cur, snap):
@@ -7967,14 +7986,7 @@ func _place_stamp(at: Vector2) -> void:
 	var data := view.to_data()
 	var base: int = data["textures"].size()
 	data["textures"].append_array(stamp["textures"])
-	var group := 0
-	for r in data["rooms"]:
-		group = maxi(group, int(r["g"]))
-	for l in data["lines"]:
-		group = maxi(group, int(l["g"]))
-	for o in data["props"]:
-		group = maxi(group, int(o[6]))
-	group += 1
+	var group: int = builder._next_group()
 	var y := view.edit_level
 	var idx := func(v) -> int: return int(v) + base if (v is int or v is float) and int(v) >= 0 else -1
 	var turn := stamp_turns * PI / 2.0

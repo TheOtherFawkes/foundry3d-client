@@ -156,6 +156,8 @@ func _play() -> void:
 		await _look("Play, tool " + t[1])
 	dm._use_gm_tool("select")
 	dm._set_selection(["a"])
+	for f in dm.creature_box.find_children("*", "FoldableContainer", true, false):
+		f.folded = false  # what is under "More" counts too
 	await _look("Play, picked creature")
 	dm.open_status()
 	_msg({"type": "status-list", "first": true, "last": true, "list": [{"id": "stun", "name": "Stunned", "img": ""}]})

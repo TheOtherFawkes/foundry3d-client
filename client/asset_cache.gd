@@ -69,6 +69,8 @@ var _errors := {}                   # key -> why: failed after every try (the Re
 var _checked := {}                  # "files/" keys compared with the server this session
 var _none := {}                     # index.json of libraries that the GM hasn't got
 var _sides := {}                    # picture key -> the side it was downloaded with (not listed: 1024, or an older version's)
+var _sides_path := ""              # where they belong (another server may be next)
+var _sides_wait := 0                # seconds since they were written
 var _sides_new := false             # still to be written to _sides_file()
 var _plain := {}                    # pictures there is no small copy of
 var _head := {}                     # key -> true while a HEAD request checks a cached copy
@@ -79,6 +81,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_keep_sides()
 	if instance == self:
 		instance = null
 
@@ -115,6 +118,7 @@ func setup(url: String, sess: String) -> void:
 	_checked.clear()
 	_head.clear()
 	_plain.clear()
+	_keep_sides()
 	_sides = {}
 	var kept = JSON.parse_string(FileAccess.get_file_as_string(_sides_file())) if FileAccess.file_exists(_sides_file()) else null
 	if kept is Dictionary:
@@ -429,6 +433,7 @@ func _done(result: int, code: int, headers: PackedStringArray, _body: PackedByte
 		if _is_picture(key):
 			_sides[key] = http.get_meta("side")
 			_sides_new = true
+			_sides_path = _sides_file()
 		_absent.erase(key)
 		_tries.erase(key)
 		_retry_at.erase(key)
@@ -556,16 +561,25 @@ func _process(delta: float) -> void:
 	_tick += delta
 	if _tick >= 1.0:
 		_tick = 0.0
-		if _sides_new and _active.is_empty():
-			_sides_new = false
-			var f := FileAccess.open(_sides_file(), FileAccess.WRITE)
-			if f != null:
-				f.store_string(JSON.stringify(_sides))
+		_sides_wait += 1
+		if _active.is_empty() or _sides_wait >= 10:
+			_keep_sides()
 		_check_stalls()
 		if not _queue.is_empty():
 			_pump()  # tries whose wait is over
 		if not _jobs.is_empty() and _active.is_empty() and _queue.is_empty():
 			_check_jobs()  # a wait for the bot ran out
+
+
+# In which size each picture came: written when a download is over, every 10 seconds of a long one, and at the end.
+func _keep_sides() -> void:
+	_sides_wait = 0
+	if not _sides_new or _sides_path == "":
+		return
+	_sides_new = false
+	var f := FileAccess.open(_sides_path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(_sides))
 
 
 # Active downloads that got no new bytes for STALL seconds are cancelled and tried again.

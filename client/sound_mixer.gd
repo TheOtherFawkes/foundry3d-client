@@ -665,7 +665,7 @@ func _tree(box: Node, height: float, tip: String) -> Tree:
 	return t
 
 
-func _fold(box: Node, title: String, tip: String) -> VBoxContainer:
+static func _fold(box: Node, title: String, tip: String) -> VBoxContainer:
 	var f := FoldableContainer.new()
 	f.title = title
 	f.folded = true
@@ -1165,7 +1165,7 @@ func _scene_set(i: int, key: String, v) -> void:
 	if dm.view.mix != null and i < dm.view.mix.size():
 		dm.view.mix[i][key] = v
 		# The players are on this scene and it plays: they hear the change at once.
-		var id: String = dm.view.mix[i]["id"]
+		var id := str(dm.view.mix[i].get("id", ""))  # (a whole playlist has none)
 		if key == "v" and dm.loaded_scene != "" and dm.loaded_scene == dm.shown_scene and entries.get(id, {}).get("playing", false):
 			_volume("track", id, v)
 		if _listen == "mix":

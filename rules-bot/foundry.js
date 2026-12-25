@@ -473,6 +473,7 @@ async function installRolls() {
       const flavor = its ? toText(m.flavor).replace(/ \(now -?\d+\/\d+\)/, "") : toText(m.flavor); // (no HP in lines of older versions)
       // Without a card: the message's own words, unless they are only the total.
       const words = card || rolls.some((r) => String(r.total) === toText(m.content)) ? [] : [flavor, ...toText(m.content).split("\n")].filter(Boolean);
+      let room = 5000; // dice shown of one entry; the totals count all
       return {
         id: m.id, t: Number(m.timestamp) || Date.now(), to: secret ? [...new Set(to)] : null,
         name: own.by || its?.[1] || (who ? m.speaker.alias || game.actors.get(m.speaker.actor)?.name || m.alias : bot ? "" : m.author?.name) || "",
@@ -488,7 +489,7 @@ async function installRolls() {
           // What is added to the dice, if it is as simple as that.
           const plain = !/[*/(]/.test(r.formula) && dice.every((d) => d.total === undefined || d.total === sum(d));
           return { formula: r.formula, total: r.total, ...(plain ? { plus: Math.round((r.total - dice.reduce((n, d) => n + sum(d), 0)) * 100) / 100 } : {}),
-            d: dice.flatMap((d) => d.results.map((x) => [d.faces, x.result, x.active === false || x.discarded ? 0 : 1])), ...more };
+            d: dice.flatMap((d) => d.results.slice(0, Math.max(0, (room -= d.results.length) + d.results.length)).map((x) => [d.faces, x.result, x.active === false || x.discarded ? 0 : 1])), ...more };
         }),
       };
     },
@@ -1619,7 +1620,7 @@ async function sheetData({ actorId, sceneId, tokenId }) {
     for (const i of items) {
       const n = i.system?.quantity;
       right.push({ row: [{ text: i.name + (typeof n === "number" ? `  x${n}` : ""), size: 15, grow: true, tip: strip(i.system?.description) },
-        ...(typeof n === "number" ? [{ button: "Use", action: { kind: "use", itemId: i.id }, key: "Use " + i.name }] : [])] });
+        ...(foundry3dCore.usable(i) ? [{ button: "Use", action: { kind: "use", itemId: i.id }, key: "Use " + i.name }] : [])] });
     }
   }
   if (!right.length) right.push({ section: "ITEMS" }, { text: "Nothing.", size: 14, tone: "soft" });
@@ -1644,7 +1645,7 @@ async function sheetAction({ actorId, sceneId, tokenId, action }) {
     if (done) return done;
     if (kind === "use") {
       const qty = item?.system?.quantity;
-      if (typeof qty !== "number") throw new Error("That can't be used.");
+      if (!item || !foundry3dCore.usable(item)) throw new Error("That can't be used.");
       if (qty <= 1) await item.delete();
       else await item.update({ "system.quantity": qty - 1 });
       await say(`${actor.name} uses ${item.name}.`);

@@ -53,7 +53,7 @@ Updates never touch that folder. Changes count from the next start of the bot.
       loot({ actor }) { ... },
       testPenalty({ actor, ability, place }) { ... },
       effects({ actor }) { ... },
-      turn({ actor, kind }) { ... },
+      turn({ actor, kind, used }) { ... },
       cost({ actor, what, itemId, used, counts }) { ... },
       async rest({ actor, length, food, infected }) { ... },
       async omens({ actor }) { ... },
@@ -378,7 +378,8 @@ number of actions. Another system can count whatever it knows ("Bonus actions").
 **cost** (optional) says what something takes of that: `what` is `"attack"` or `"use"`, `used` what they did
 this turn (`[{ what, itemId, cost }]`), `counts` by id `{ n, base, left }` (`base` = without the GM's and items' changes).
 It returns `{ attacks: 1 }`, or throws an Error when it isn't possible. Without it an attack costs one of `attacks` and
-anything else one of `actions`; ids that aren't counted don't matter.
+anything else one of `actions`; ids that aren't counted don't matter, and `turn` gets `used` too: so a module can note
+something there for later in the same turn (Mörk Borg: how many hands there were).
 
 The GM changes all that in the game: Combat > Turn rules... (everywhere, one scene, one fight) and Stats and
 items... (one character or creature, all of a kind, an item: while it is held, or when it is used on somebody). A change is
