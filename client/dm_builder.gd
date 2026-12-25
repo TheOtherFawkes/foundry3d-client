@@ -113,6 +113,7 @@ var weather_ui := {}             # World panel: "k", "a", "w", "dir" (scene_weat
 var grave_check: CheckBox        # Play mode: gravestones on or off
 var weather_back: Button         # Play mode: the scene's own weather again
 var _weather_timer: Timer
+var weather_loud := 1.0          # how loud it is: set in the Music window
 var _weather_set := {}           # Play mode: what goes to everybody when the timer ends
 var fog_ui := {}                # World panel: fog setting (scene_fog.gd DEFAULTS, "all", "lo", "hi") -> its control
 const LOOK_FILE := "user://new_walls.json"  # the last wall type, height and roughness for new walls
@@ -543,7 +544,7 @@ func _weather_controls(box: VBoxContainer) -> void:
 	parts["weather_line"] = HSeparator.new()
 	box.add_child(parts["weather_line"])
 	var o := _options(_row(box, "Weather"), ["Clear", "Rain", "Snow"])
-	o.tooltip_text = "Rain or snow, for everyone in this scene. It stays dry under roofs, upper floors and objects, and is heard duller inside."
+	o.tooltip_text = "Rain or snow, for everyone in this scene. It stays dry under roofs, upper floors and objects, and is heard duller inside.\nHow loud it is: Music window, under AMBIENCE."
 	o.item_selected.connect(func(i: int):
 		if WEATHERS[i] == "clear":  # a storm ends with its wind; then the wind can be set
 			weather_ui["w"].set_value_no_signal(view.SceneWeather.DEFAULTS["w"])
@@ -559,11 +560,6 @@ func _weather_controls(box: VBoxContainer) -> void:
 		s.allow_lesser = n[0] == "dir"
 		s.value_changed.connect(func(_v): _on_weather())
 		weather_ui[n[0]] = s
-	parts["weather_v"] = _row(more, "Volume (%)")
-	var loud := _spin(parts["weather_v"], 0.0, 100.0, 5.0, 100.0)
-	loud.tooltip_text = "How loud the rain and the wind are, for everyone in this scene. 0 = no sound.\nThe scene's ambience volume (Music window) counts on top."
-	loud.value_changed.connect(func(_v): _on_weather())
-	weather_ui["v"] = loud
 	weather_back = dm._button(box, "Back to the scene's own", func(): _send_weather(null))
 	weather_back.tooltip_text = "Ends the weather that you or a script made: the scene has the weather that is saved with it again."
 	_weather_timer = Timer.new()
@@ -628,7 +624,7 @@ func sync_weather() -> void:
 	weather_ui["k"].select(WEATHERS.find(w["k"]))
 	for k in ["a", "w", "dir"]:
 		weather_ui[k].value = w[k]
-	weather_ui["v"].value = dm.SoundMixer.percent_of(w.get("v", 1.0))
+	weather_loud = w.get("v", 1.0)
 	_syncing = false
 	_show_weather_rows(w)
 
@@ -637,12 +633,27 @@ func sync_weather() -> void:
 func _show_weather_rows(w: Dictionary) -> void:
 	(parts["weather_a"] as Control).visible = w["k"] != "clear"
 	(parts["weather_dir"] as Control).visible = float(w["w"]) > 0.0
-	(parts["weather_v"] as Control).visible = view.SceneWeather.heard(w)
 
 
 func _weather_shown() -> Dictionary:
 	return {"k": WEATHERS[maxi(weather_ui["k"].selected, 0)], "a": weather_ui["a"].value, "w": weather_ui["w"].value, "dir": weather_ui["dir"].value,
-		"v": dm.SoundMixer._loudness(weather_ui["v"].value)}
+		"v": weather_loud}
+
+
+# How loud rain and wind are (the Music window), of the weather there is now: heard at once. The
+# scene's own is saved with the scene.
+func set_weather_loud(v: float) -> void:
+	v = snappedf(v, 0.0001)  # as SceneWeather.clean keeps it
+	weather_loud = v
+	var over: bool = not dm.edit_mode and view.weather_over != null
+	var w: Dictionary = view.weather_over if over else view.weather
+	if w.is_empty():
+		return
+	w["v"] = v
+	dm.mixer.scene_level("weather-now" if over else "weather", v)
+	if over:
+		_weather_set = w.duplicate()
+		_weather_timer.start(0.3)  # for who comes later
 
 
 func _on_weather() -> void:
@@ -652,8 +663,6 @@ func _on_weather() -> void:
 	_show_weather_rows(w)
 	if dm.edit_mode:
 		view.set_weather(w, 1.0)
-		if view.SceneWeather.heard(w):
-			dm.mixer.scene_level("weather", w["v"])
 		return
 	view.set_weather_over(w, WEATHER_FADE)
 	weather_back.visible = true

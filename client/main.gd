@@ -2067,10 +2067,12 @@ func _on_module_message(msg: Dictionary) -> void:
 			# The GM drags how loud this scene is, or its rain; the scene itself is saved a moment later.
 			if joined and not (is_dm and not possessing) and (msg.get("v") is float or msg.get("v") is int):
 				var kind := str(msg.get("kind", ""))
-				if kind != "weather":
+				if not kind.begins_with("weather"):
 					view.set_vol(kind, float(msg["v"]))
-				elif not view.weather.is_empty():
-					view.weather["v"] = maxf(0.0, float(msg["v"]))
+				else:
+					var w = view.weather if kind == "weather" else view.weather_over
+					if w is Dictionary and not w.is_empty():
+						w["v"] = maxf(0.0, float(msg["v"]))
 		"trigger-sound":
 			if joined:
 				sounds.play(str(msg.get("sound", "")), maxf(0.0, float(msg.get("v", 1.0))))
