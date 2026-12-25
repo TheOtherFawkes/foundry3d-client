@@ -303,6 +303,56 @@ Actor.prototype.update = async function (c) { await write(); return plainUpdate.
   await gm.ask({ do: `m.dm._send_here(m.riding.haul("${cart}", ""))` });
   await until(async () => (await by(cart)) === "", "the GM unhitches it");
 
+  // ---------- Torches are held ----------
+  const has = (name) => anns.items.find((i) => i.name === name), held = (name) => !!has(name).system.equipped;
+  const equip = (name) => bot.message({ from: "p2", to: "bot", type: "sheet-action", action: { kind: "equip", itemId: has(name).id } }, "p2");
+  const burns = () => ann.see("m.hud.lit");
+  anns.addItem({ name: "Bow", type: "weapon", system: { quantity: 1, handed: 2, weaponType: "ranged", damageDie: "d6" } });
+  anns.addItem({ name: "Shield", type: "shield", system: { quantity: 1 } });
+  errors.length = 0;
+  await ann.ask({ key: "L" });
+  await until(() => errors.length === 1, "L without a torch in the hand: " + errors.join());
+  check(!(await burns()), "... no light");
+  errors.length = 0;
+  equip("Torch");
+  await until(() => held("Torch"), "she takes the torch in her hand");
+  await wait(600);
+  await ann.ask({ key: "L" });
+  await until(burns, "L lights it");
+  await ann.shot("9 torch");
+  equip("Sword");
+  await until(() => held("Sword"), "a sword goes with it");
+  await wait(1500);
+  check(held("Torch") && await burns(), "... it burns on");
+  equip("Bow");
+  await until(() => held("Bow") && !held("Torch") && !held("Sword"), "a bow needs both hands: sword and torch are put away");
+  await until(async () => !(await burns()) && !(sync.tokens.find((t) => t.actorId === anns.id).light?.dim > 0), "... and the light is out", 5);
+  equip("Torch");
+  await until(() => held("Torch") && !held("Bow"), "the torch again: the bow is put away");
+  equip("Sword");
+  await until(() => held("Sword"), "sword and torch");
+  equip("Shield");
+  await until(() => held("Shield") && !held("Torch") && held("Sword"), "a shield takes the torch's hand");
+  equip("Torch");
+  await until(() => held("Torch") && !held("Shield"), "... and the other way round");
+  await wait(600);
+  await ann.ask({ key: "L" });
+  await until(burns, "it burns");
+  // Shooting with the bow from the sheet, without taking it up first.
+  bot.message({ from: "p2", to: "bot", type: "attack", itemId: has("Bow").id, target: { id: monkey }, targetId: monkey, light: { a: 2, b: 2, los: true, dist: 3 } }, "p2");
+  await until(() => !held("Torch"), "shooting a bow puts it away too", 5);
+  await until(async () => !(await burns()), "... and out", 5);
+  await wait(500);
+  equip("Torch"); await wait(600);
+  await ann.ask({ key: "L" });
+  await until(burns, "it burns once more");
+  bot.message({ from: "gm", to: "bot", type: "haul-set", scene: "hall", id: cart, by: "p:p2", gap: 1.5 }, "gm");
+  await until(async () => (await by(cart)) === "p:p2" && !held("Torch"), "pulling the wagon takes both hands");
+  await until(async () => !(await burns()), "... the light is out", 5);
+  await gm.ask({ do: `m.dm._send_here(m.riding.haul("${cart}", ""))` });
+  await until(async () => (await by(cart)) === "", "she lets go");
+  errors.length = 0;
+
   // ---------- Leaving and coming back ----------
   await wait(500);
   await beside("p1", cart);

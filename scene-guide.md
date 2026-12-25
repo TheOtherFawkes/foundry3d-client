@@ -42,6 +42,24 @@ Moving characters as the GM (Play mode, Select): drag a player's character or a 
 - All of them come along when the GM shows another scene, and a player who rejoins is back in the one they played last.
 - The GM can take a further character out of the scene with Delete; it comes back when its player clicks its portrait.
 
+### Animals and vehicles
+
+- **Starting animals:** when a new character starts with a donkey, monkey, dog and so on, the animal comes into the scene, follows its player and can be played by them (portraits at the top left). Characters made before this, and imported ones, keep theirs as items.
+- **Starting carts** come as vehicles. Any creature can be made one: pick it in Play mode, then Selection > **Vehicle or mount**.
+- **Hauled / Self-propelled:** a hauled one only moves when somebody pulls it. Any character or creature can pull any hauled one, whatever its size. **Rideable** is a separate tick.
+- **Pull:** E beside it, E again to let go. It stays where it is let go, with everything in it. A character needs both hands: what they hold is put away, and they let go when they draw something or attack. Untick "Takes both hands" to change that for one vehicle.
+- **Let an animal pull:** "Pulled by" in the settings; then your hands are free.
+- **What it carries:** I beside it. Put things on it and take them off; they move between the Foundry actors.
+- The same settings are on the character sheet (C) of its player, under Animals and vehicles.
+- When the GM shows another scene, what somebody pulls comes along. A parked cart stays behind.
+
+### Torches
+
+- A torch is held in one hand: **Equip** on the character sheet. L lights it, and works only while one is held. Put away, traded or left on a cart, it goes out.
+- It goes with a one-handed weapon, not with a shield beside that weapon, a bow or another two-handed weapon: taking up one puts the other away. Shooting a bow from the sheet puts the torch away too.
+- In a fight a torch takes the second hand, so there is one attack less, as with a shield.
+- Lanterns and lights the GM set on a token in Foundry work as before, without anything in the hand.
+
 ### Bodies
 
 - The dead stay where they fell, creatures and characters, also when the players come back to the scene later. Only the GM removes one: pick it in Play mode and press Delete.

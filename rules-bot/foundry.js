@@ -345,7 +345,9 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
 // torch: { bright, dim } in grid squares and color, for a token without a light of
 // its own. A light that isn't that torch is remembered in flag foundry3d.torch when
 // doused. Returns the light as the clients get it (see lightOf), or null.
-async function toggleTorch({ sceneId, tokenId, torch }) {
+// The torch itself needs one in the hand, if the rules module says so (rule "torch"); a light somebody
+// gave the token in Foundry doesn't. check: only put it out if it burns without one; returns whether it did.
+async function toggleTorch({ sceneId, tokenId, torch, check = false }) {
   const scene = game.scenes.get(sceneId);
   const t = scene?.tokens.get(tokenId);
   if (!t) throw new Error("Your token no longer exists in Foundry.");
@@ -353,14 +355,18 @@ async function toggleTorch({ sceneId, tokenId, torch }) {
   const plain = { bright: torch.bright * per, dim: torch.dim * per, color: torch.color };
   const l = t.light || {};
   const color = typeof l.color === "string" ? l.color : l.color?.css || "";
+  const why = () => (t.actor && globalThis.foundry3dRules?.torch?.({ actor: t.actor })) || "";
   const now = { bright: Math.max(0, Number(l.bright) || 0), dim: Math.max(0, Number(l.dim) || 0), color: /^#[0-9a-f]{6}$/i.test(color) ? color : null };
   if (now.bright > 0 || now.dim > 0) {
     const same = now.bright === plain.bright && now.dim === plain.dim && String(now.color).toLowerCase() === plain.color.toLowerCase();
+    if (check && (!same || !why())) return false;
     await t.update({ "light.bright": 0, "light.dim": 0, "flags.foundry3d.torch": same ? null : now });
-    return null;
+    return check ? true : null;
   }
+  if (check) return false;
   const kept = t.getFlag("foundry3d", "torch");
   const next = kept && (Number(kept.bright) > 0 || Number(kept.dim) > 0) ? kept : plain;
+  if (next === plain && why()) throw new Error(why());
   await t.update({ "light.bright": next.bright, "light.dim": next.dim, "light.color": next.color });
   const r2 = (v) => Math.round((v / per) * 100) / 100;
   const negative = t.light?.negative || Number(t.light?.luminosity) < 0 ? 1 : 0;
@@ -2416,9 +2422,10 @@ async function enemyScene({ sceneId, id, scene }) {
 
 // What this one has in their hands, by the rules module: names, or null when hands don't matter for it.
 // free: they put it away.
-async function freeHands({ actorId, sceneId, tokenId, free = false }) {
+// itemId: they attack with that, and put away what they can't hold beside it.
+async function freeHands({ actorId, sceneId, tokenId, free = false, itemId = "" }) {
   const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
-  return (actor && (await globalThis.foundry3dRules?.hands?.({ actor, free }))) || null;
+  return (actor && (await globalThis.foundry3dRules?.hands?.({ actor, free, itemId }))) || null;
 }
 
 async function disableCanvas() {

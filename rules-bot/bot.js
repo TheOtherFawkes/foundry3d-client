@@ -3236,9 +3236,13 @@ async function letsGo(sc, key) {
   else for (const [u, p] of possessed) if (p.tokenId === key.slice(2)) send({ to: u, type: "away-notice", text });
 }
 // Nobody fights with both hands on a cart. ref: who attacks.
-async function dropsIt(scene, ref) {
+// itemId: the weapon. What it leaves no hand for (a torch beside a bow) is put away.
+async function dropsIt(scene, ref, itemId) {
   const sc = stateNow(scene), key = ref.userId ? playerKey(ref.userId) : enemyKey(ref.tokenId);
   if (riders.hauls(sc, key) && await foundry(F.freeHands, bodyRefOf(sc, key))) await letsGo(sc, key);
+  if (!itemId || itemId === "special" || !whereIs(sc, key)) return;
+  const away = await foundry(F.freeHands, { ...bodyRefOf(sc, key), itemId, free: true });
+  if (away?.length && key[0] === "p") sendTo(key.slice(2), { type: "away-notice", text: `${nameOfKey(sc, key)} put away ${away.join(" and ")}.` });
 }
 // The same for everybody who changed in Foundry (ids of actors and tokens).
 async function handsFull(changed) {
@@ -3349,6 +3353,7 @@ async function settle(from) {
   const mine = last && isHere(from) && partyOf(from).find((c) => (c.tokenId ? "t:" + c.tokenId : c.actorId) === last && !c.by && !c.current);
   if (mine) await playCharacter(from, mine).catch((e) => console.warn("Could not go on with another character: " + e.message));
   await sendEyes(from).catch((e) => console.warn("Could not read the eye heights: " + e.message));
+  await torchesOut([from]); // (lit before torches had to be held)
 }
 
 // The bot starts: the characters that were in the scene when it last stopped come back,
@@ -6550,7 +6555,7 @@ async function startAttack({ scene, by, attacker, target, itemId, light, face, t
   try {
     const vision = async (ref) => (ref.userId ? sessions.get(ref.userId)?.vision
       : foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: ref.tokenId }).catch(() => null));
-    await dropsIt(scene, attacker);
+    await dropsIt(scene, attacker, itemId);
     flow = await flows.begin({
       kind: "attack", args: { itemId, sight: sightOf(light), place: { weather: weatherInfo(stateNow(scene)),
         attacker: { inside: yesNo(light?.in?.[0]) }, target: { inside: yesNo(light?.in?.[1]) } } }, refs: { attacker, target }, scene, by, face,
@@ -6610,7 +6615,7 @@ async function startArea({ scene, by, kind, attacker, itemId, msg, turnPlayer = 
     }
     const visionOf = async (ref) => (ref.userId ? sessions.get(ref.userId)?.vision
       : foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: ref.tokenId }).catch(() => null));
-    if (kind === "attack") await dropsIt(scene, attacker);
+    if (kind === "attack") await dropsIt(scene, attacker, itemId);
     const mine = await visionOf(attacker);
     const infos = [];
     for (const [i, t] of targets.entries()) infos.push(lightInfo(lights[i], mine, await visionOf(t), stateNow(scene).lighting));
@@ -6695,6 +6700,18 @@ async function toggleTorch(from, s) {
   if (owner) owner.light = s.light;
   send({ to: from, type: "torch", light: s.light });
   await broadcastPositions();
+}
+
+// The torch of these characters goes out if it is no longer in their hand (keys of sessions).
+async function torchesOut(keys) {
+  for (const key of keys) {
+    const s = sessions.get(key);
+    if (!s?.light || !(await foundry(F.toggleTorch, { sceneId: s.sceneId, tokenId: s.tokenId, torch: TORCH, check: true }).catch(() => false))) continue;
+    s.light = null;
+    for (const p of possessed.values()) if (!p.enemy && p.ownerId === key) p.light = null;
+    sendTo(key, { type: "torch", light: null });
+    await broadcastPositions();
+  }
 }
 
 // A button of the sheet that is no attack, test or use.
@@ -7006,6 +7023,7 @@ async function refreshSheets() {
   }
   for (const [key, s] of sessions) if (changed.has(s.actorId)) await sendSheets(key);
   await handsFull(changed);
+  await torchesOut([...sessions].filter(([, s]) => changed.has(s.actorId)).map(([key]) => key));
   await refreshBodies(changed);
   await trades.changed(changed);
   for (const [from, p] of possessed) {

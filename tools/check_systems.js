@@ -95,7 +95,7 @@ globalThis.Combat = class extends Doc {
     { name: "Sword", type: "weapon", system: { equipped: true, weaponType: "melee", damageDie: "d6", handed: 1 } },
     { name: "Leather", type: "armor", system: { equipped: false, tier: { value: 1, max: 1 } } },
     { name: "Grace of a Dead Saint", type: "scroll", system: { scrollType: "sacred", description: "Heals d4." } },
-    { name: "Rope", type: "misc", system: { quantity: 2 } }] : [{ name: "Longsword", type: "weapon", system: { quantity: 1 } }, { name: "Rope", type: "consumable", system: { quantity: 2, description: "Ten metres." } }, { name: "Lucky charm", type: "trinket", system: {} }];
+    { name: "Rope", type: "misc", system: { quantity: 2 } }, { name: "Torch", type: "misc", system: { equipped: true, quantity: 1 } }] : [{ name: "Longsword", type: "weapon", system: { quantity: 1 } }, { name: "Rope", type: "consumable", system: { quantity: 2, description: "Ten metres." } }, { name: "Lucky charm", type: "trinket", system: {} }];
   Roll.prototype.toMessage = async () => {};
   globalThis.Folder = { create: async (d) => { const f = new Doc({ id: newId("folder"), ...d }); game.folders.push(f); return f; } };
   if (!module) await Actor.create({ name: "Pit", type: "hazard", system: { attributes: { ac: { value: 12 }, stealth: { value: 3 } } } }); // no abilities, though it looks like it

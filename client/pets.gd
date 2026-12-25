@@ -8,6 +8,10 @@ var main
 var shown := "-"
 
 
+func _ready() -> void:
+	_process(0.0)
+
+
 func _process(_delta: float) -> void:
 	var ids: Array = main.riding.own()
 	var text := str(ids.map(func(id): return [id, main.enemies[id]["name"], main.riding.info(main.enemies[id]).is_empty()]))
