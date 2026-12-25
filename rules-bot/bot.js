@@ -4097,7 +4097,7 @@ async function handle(from, msg) {
         if (rolling?.roll && !rolling.current) for (const f of [...rolling.asking]) await flows.push(f.id, from); // on past the initiative: the GM rolls it
         else {
           const saw = Number(msg.turnId) || 0; // (Done pressed twice ends one turn, not two)
-          if (rolling && saw) await settle(rolling, from);
+          if (rolling && saw) await rollsDone(rolling, from);
           await nextTurn(sceneOf(msg), null, null, saw);
         }
         break;
@@ -6794,7 +6794,7 @@ const tokenOf = (o) => (o?.userId ? sessions.get(String(o.userId))?.tokenId : o?
 
 // What whoever has the turn has already begun (an attack, taking something) is carried out first. by: whose
 // message this is; it can't wait for itself.
-async function settle(turn, by) {
+async function rollsDone(turn, by) {
   const users = [...new Set([...sessions.keys(), ...possessed.keys()])].filter((u) => u !== by && (actingSession(u)?.tokenId === (turn.player || turn.enemy)?.tokenId || (turn.enemy && ownTurnMount(u)?.id === turn.enemy.id)));
   await Promise.race([Promise.all([asideLock, ...users.map((u) => queues.get(u))]), new Promise((r) => setTimeout(r, 4000))]);
 }
@@ -6805,7 +6805,7 @@ async function actNow(name, who, free, by = "") {
     // Nothing new from them now, but their last steps.
     lastSteps(on, 6000);
     on.hold = true;
-    await settle(on, by).finally(() => { on.hold = false; });
+    await rollsDone(on, by).finally(() => { on.hold = false; });
   }
   return withTurnLock(async () => {
     const turn = turnIn(name);
