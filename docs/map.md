@@ -64,6 +64,8 @@ there. "Target" notes below say where a job moves a part.
   Random (from the ticked classes), one class, or blank. A roll shows on the
   right before it is played. Also the creation screen of a player who joins without a
   character (`first`; the bot's side: `rules-bot/bot.js`, "Players without a character").
+- `client/follower_orders.gd` (`main.followers`): a follower picked by a click, then right click = go there or attack.
+- `client/mirror_clip.gd`: the left-handed version of any attack animation; `character_parts.gd in_hand` mirrors what is held. Check: `tests/either_hand_check.tscn`.
 - `client/party_bar.gd`: "Your characters", the portraits of a player with two or more living characters (click, X, Shift+X). It only shows the list (message `party`); switching itself is `_go_into` and `_on_playing` in main.gd.
 - `client/dm_behave.gd`: Selection > By itself: what a creature does by itself, drawing its route, the rings and the route on the map. `client/roam.gd` finds the places it goes to; `rules-bot/behave.js` decides, and watches the distances of triggers. `tools/check_behave.js` checks all of it (`ONLY=crowd`: the timing of 150).
 - `client/road.gd` (`view.road`): the road of a travel scene, the scenery beside it and how one walks along. `client/dm_travel.gd` (`dm.travel_ui`): its settings and Set off / Stop in the World window. `rules-bot/travel.js`: where the party is, and who comes along without a player. Checks: `tests/travel_check.tscn`, `tools/check_travel.js`.

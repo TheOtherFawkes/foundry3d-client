@@ -1138,6 +1138,12 @@ Build order (set 2026-12-12; one step per build):
 - World window: each change of sky, hour and distance is one undo step (`dm._inspect_edit`).
 - Checks: `node tools/check_sky.js` (every control, on the GM's and on a bare player's screen: `startGame(.., true)` = a game without the asset library) and `godot --headless --path client res://tests/sky_check.tscn`; both take pictures with `SHOTS=<folder>`.
 
+### Orders for followers by mouse (owner ask, built 2026-12-25, awaiting the owner's test)
+
+- **Owner's words:** "Click to select your follower, then right click to move/attack. Advanced controls will still require direct control." So no more orders than these two.
+- `client/follower_orders.gd` (`main.followers`): a follower picked is simply a target that is one's own. Message `party-order {do: "go" | "attack" | "ranges", who: [{tokenId or actorId, path, reached, light}], target}`; answer `party-ranges`. In a fight only creatures on their own turn; what they do by themselves afterwards isn't changed then.
+- Check: `tools/check_followers.js`.
+
 ### Hauling, starting animals and carts, torches (owner ask, built 2026-12-25, awaiting the owner's test)
 
 - **Owner's words:** "Each vehicle needs to have 1 state toggle, and one state check. Hauled/Self Propelled, Rideable. Then ANY creature can haul any vehicle with that state." No size or strength checks, ever. A torch is a held item: no light without one equipped, never together with a bow.
@@ -1148,7 +1154,10 @@ Build order (set 2026-12-12; one step per build):
 - Messages: `ride-set {ids, change}` from the GM or its owner, `haul-set {scene, id, by, gap}` (by "" = let go); positions carry `hl`.
 - `vehicle_box.gd` is one set of controls for Selection and the sheet: never make a second one.
 - **Torches:** the module's rule `torch` and `data/hands.json`. `foundry.js toggleTorch` asks only for the module's own torch; a light set on the token in Foundry (lanterns) stays as it was. `bot.js torchesOut` puts it out whenever the actor changed and no torch is held.
-- `itemChanged` and Equip share `makesRoom` in Mörk Borg's `rules.js`; a torch takes a hand for attacks per turn too.
+- **Own seats (owner ask, 2026-12-25):** V > Seat while riding (`look_editor.gd _build_seat`), `seat-set {at: [right, up, back, turn]}`, kept in the vehicle's token flag `foundry3d.seats` by who they are, so it is remembered for each animal or vehicle; positions `rv.p`. While the character editor is open the camera is its own: nothing else may call `main._update_camera()` then (riding.gd did, and the picture jumped).
+- **Weight:** a warning only, it never refuses anything ("the entire party mount an ultra-strong baby monkey"). `bot.js weigh` asks the module's rule `load` (riders' bodies, all they have, the cargo); the GM's "Carries up to" (`ride.c`) goes first. Positions `ld` [weight, most, unit]. Mörk Borg has no weights for bodies: those in `data/load.json` are ours.
+- **Either hand (owner, 2026-12-25: "They should be mirrored and allowed in any hand"):** nothing may tie an item to one hand. Item flag `foundry3d.hand`, else the usual one; two one-handed weapons are fine. `character_parts.gd in_hand` mirrors the mesh itself (Godot doesn't light a mirrored transform); `mirror_clip.gd` makes the left-handed attack from the usual one, on any skeleton. Check: `tests/either_hand_check.tscn`.
+- `itemChanged` and Equip share `takes` and `makesRoom` in Mörk Borg's `rules.js`; a torch takes a hand for attacks per turn too.
 - Checks: `node tools/check_hauling.js` (two players), `node tools/check_vehicles.js`. `check_followers.js` failed on one step before this already.
 
 ### Generated carved caves slope (owner ask, built 2026-12-25, awaiting the owner's test)

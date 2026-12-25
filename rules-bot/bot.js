@@ -6279,7 +6279,7 @@ async function planOrder(sc, order, positions, notes) {
   // From where the DM sees it: it may still be on its way somewhere.
   const from = cleanPath([order.from])[0] || [e.x, e.z, e.y || 0];
   let path = cleanPath(order.path);
-  if (!path.length && !order.attack) { notes.push(e.name + " got no usable way."); return null; }
+  if (!path.length && !order.attack && !order.strike) { notes.push(e.name + " got no usable way."); return null; }
   let short = false;
   const locked = doorsOn(sc, from, path).find((o) => o.d.lock);
   if (locked) {
@@ -6422,15 +6422,32 @@ async function partyOrder(from, msg) {
     await broadcastPositions();
     return;
   }
-  if (!["follow", "stay", "go"].includes(what)) return;
-  if (what === "go" && turnIn(sc.name)) throw new Error("In a fight they walk on their own turn: play them then.");
+  if (what === "ranges") { // how far the picked ones can attack: their player's game finds them a spot
+    const list = await foundry(F.enemyRanges, { sceneId: syncSceneId, ids: mine.map((c) => c.tokenId || c.actorId) });
+    send({ to: from, type: "party-ranges", list });
+    return;
+  }
+  if (!["follow", "stay", "go", "attack"].includes(what)) return;
+  const goes = what === "go" || what === "attack", fight = goes && turnIn(sc.name);
+  const asked = (c) => want?.find((w) => (c.tokenId ? w.tokenId === c.tokenId : w.actorId === c.actorId)) || {};
+  // In a fight a creature goes and attacks on its own turn, as far as it can; a character has to be played.
+  if (fight) for (const c of mine) if (!c.tokenId || !turnFor(sc.name, c.tokenId)) throw new Error(c.name + " can't be told that in a fight: play them on their turn.");
+  const target = what === "attack" ? await targetRef(sc.name, { targetUserId: msg.target?.userId, targetId: msg.target?.id }) : null;
+  const strike = (c, attacker, turnPlayer) => async () => {
+    if (asked(c).reached !== true) { notes.push(c.name + " can't get close enough."); return; }
+    try {
+      await startAttack({ scene: sc.name, by: from, itemId: "", light: asked(c).light, attacker, target, turnPlayer, face: await facing(sc.name, attacker, target) });
+    } catch (e) {
+      notes.push(c.name + " can't attack: " + pageError(e).replace(c.name + ": ", ""));
+    }
+  };
   const notes = [], orders = [];
   for (const c of mine) {
     const b = c.tokenId ? sc.beings.get(c.tokenId) : null;
     const s = c.tokenId ? null : sessions.get(c.userId);
     if (b) {
       b.lead = from;
-      await setBehave(sc, b, what === "follow" ? { move: "follow", whom: "" } : { move: "stay" });
+      if (!fight) await setBehave(sc, b, what === "follow" ? { move: "follow", whom: "" } : { move: "stay" });
     } else if (s) {
       s.lead = from;
       s.after = null;
@@ -6440,15 +6457,18 @@ async function partyOrder(from, msg) {
       }
       if (!s.follow) haltFollower(c.userId);
     }
-    if (what === "go") {
-      const path = (want.find((w) => (c.tokenId ? w.tokenId === c.tokenId : w.actorId === c.actorId)) || {}).path;
-      if (b) orders.push({ id: b.id, path, from: (({ x, z, y }) => [x, z, y || 0])(behave.where(b)) });
-      else if (s) leadPlayer(sc, c.userId, { path, from: [] }, notes);
+    if (goes) {
+      const path = asked(c).path || [];
+      if (b) orders.push({ id: b.id, path, from: (({ x, z, y }) => [x, z, y || 0])(behave.where(b)), strike: target && strike(c, enemyRef(b.id, c.name), turnFor(sc.name, b.id)?.enemy) });
+      else if (s) {
+        if (path.length) leadPlayer(sc, c.userId, { path, from: [] }, notes);
+        if (target) await strike(c, playerRef(c.userId), null)();
+      }
     }
   }
   if (orders.length) await runEnemyOrders(sc, orders, await readPositions({ sceneId: syncSceneId, tokens: [], sceneTag: sc.name }), notes);
   const names = mine.map((c) => c.name).join(", ");
-  send({ to: from, type: "char-result", text: notes.length ? notes.join(" ") : names + (what === "follow" ? (mine.length > 1 ? " follow you." : " follows you.") : what === "stay" ? (mine.length > 1 ? " stay here." : " stays here.") : " on the way there.") });
+  send({ to: from, type: "char-result", text: notes.length ? notes.join(" ") : names + (what === "follow" ? (mine.length > 1 ? " follow you." : " follows you.") : what === "stay" ? (mine.length > 1 ? " stay here." : " stays here.") : target ? (mine.length > 1 ? " attack." : " attacks.") : " on the way there.") });
   for (const u of [...sessions.keys()]) if (isHere(u)) tellParty(u);
 }
 
@@ -6496,9 +6516,10 @@ async function runEnemyOrders(sc, orders, positions, notes) {
     }
   }
   for (const p of plans) {
-    if (!p.order.attack || p.gone) continue;
+    if (!(p.order.attack || p.order.strike) || p.gone) continue;
     // Stopped short: what was measured for the end of the way doesn't hold there.
     if (p.short) notes.push(p.e.name + " didn't get there, so no attack yet.");
+    else if (p.order.strike) await p.order.strike();
     else await enemyAttack(sc, p.id, p.e.name, { x: p.at[0], z: p.at[1] }, String(p.order.attack), notes, p.order.light);
   }
 }

@@ -163,6 +163,7 @@ var possess_owner := ""        # that character's key in `others`, "" for an ene
 var graves                     # the gravestones of dead characters (graves.gd)
 var graves_in: Array = []      # ... as far as the message has come
 var riding                     # vehicles and who is on them (riding.gd)
+var followers                  # telling one's followers where to go and whom to attack (follower_orders.gd)
 var party                      # the player's own characters as portraits (party_bar.gd)
 var gm_scene_copy = null       # Play as: the GM's working copy of the scene, restored on return
 var gm_scene_level := 0.0      # and the level the GM was building on
@@ -795,6 +796,9 @@ func _build_ui() -> void:
 	riding = preload("res://riding.gd").new()
 	riding.main = self
 	add_child(riding)
+	followers = preload("res://follower_orders.gd").new()
+	followers.main = self
+	add_child(followers)
 	party = preload("res://party_bar.gd").new()
 	party.pick = _go_into
 	party.order = func(what: String, e: Dictionary, to: String): _order(what, e, to)
@@ -1416,10 +1420,11 @@ func _go_into(e: Dictionary) -> void:
 
 # What we tell our characters nobody is in: "follow", "stay", "go" (to where we look) or
 # "give" (to a player: to). One of them, or (e empty) all.
-func _order(what: String, e: Dictionary, to := "") -> void:
+# picked, at: a right click with these followers picked (follower_orders.gd).
+func _order(what: String, e: Dictionary, to := "", picked := [], at = null) -> void:
 	if is_dm or load_state != "" or making:
 		return
-	var who: Array = [e] if not e.is_empty() else party.entries.filter(func(x): return bool(x.get("here", false)) and not bool(x.get("current", false)) \
+	var who: Array = picked if not picked.is_empty() else [e] if not e.is_empty() else party.entries.filter(func(x): return bool(x.get("here", false)) and not bool(x.get("current", false)) \
 			and not bool(x.get("dead", false)) and str(x.get("by", "")) == "")
 	if who.is_empty():
 		roll_label.text = "You have no followers here."
@@ -1427,7 +1432,7 @@ func _order(what: String, e: Dictionary, to := "") -> void:
 	var list: Array = who.map(func(x): return {"tokenId": str(x["tokenId"])} if str(x.get("tokenId", "")) != "" else {"actorId": str(x.get("actorId", ""))})
 	if what == "go":
 		# (through whoever stands in the way: often the follower itself)
-		var aim: Vector2 = pointer._aim() if e.is_empty() else get_viewport().get_visible_rect().size / 2.0
+		var aim: Vector2 = at if at != null else pointer._aim() if e.is_empty() else get_viewport().get_visible_rect().size / 2.0
 		var hit: Dictionary = view.surface_hit(camera.project_ray_origin(aim), camera.project_ray_normal(aim))
 		var spot = hit.get("position")
 		var pf := Pathfind.new(view)
@@ -1928,6 +1933,9 @@ func _on_module_message(msg: Dictionary) -> void:
 		"import-preview", "import-done":
 			if joined and not is_dm:
 				sheet_import.on_message(msg)
+		"party-ranges":
+			for r in msg.get("list", []):
+				followers.ranges[str(r.get("id", ""))] = r.get("range")
 		"enemy-path":
 			# An enemy was sent somewhere: it walks this way (its final place comes
 			# with the next "positions"). Points are [x, z, height].
@@ -4105,6 +4113,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_send({"type": "turn-reset"})
 			get_viewport().set_input_as_handled()
 			return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT and not is_dm:
+		if followers.command(_mouse_aim()):
+			get_viewport().set_input_as_handled()
+		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		# With mouse-look on, aim with the centre of the screen.
 		var at: Vector2 = get_viewport().get_visible_rect().size / 2.0 \
@@ -4124,6 +4136,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			# a miss of its buttons; nor with Shift: that was a miss while adding one.)
 			_clear_targets()
 			get_viewport().set_input_as_handled()
+
+
+# Where clicks go: the middle of the screen while looking around, else the mouse.
+func _mouse_aim() -> Vector2:
+	return get_viewport().get_visible_rect().size / 2.0 if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else get_viewport().get_mouse_position()
 
 
 # L or the Torch button: the rules bot changes the light on our token in Foundry.
@@ -4294,6 +4311,9 @@ func _update_use_hint() -> void:
 			text = InputActions.key_text("use") + ": trade with " + str(_target_entry(_trade_near()).get("name", "")).left(40)
 		if riding.cargo() != "" and not cargo_window.is_open() and text.length() < 90:
 			text += ("     " if text != "" else "") + InputActions.key_text("cargo") + ": what it carries"
+		var order: String = followers.hint(_mouse_aim())
+		if order != "" and text.length() < 90:
+			text += ("     " if text != "" else "") + order
 		if text == "":
 			text = graves.text_near(token.position)
 	hud.set_hint(area.hint() if area.active() else pointer.hint() if pointer.measuring else text)
@@ -4371,6 +4391,7 @@ func _pick_target(key: String, add: bool) -> void:
 	_label_targets()
 	var names := _target_names()
 	roll_label.text = "No target." if names == "" else "Target: " + names
+	followers.on_picked()
 
 
 # Esc or a click on nothing: no target any more. What is already under way (an attack, a roll) goes on.
