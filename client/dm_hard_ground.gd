@@ -8,6 +8,7 @@ const TEXT := Color(0.9, 0.75, 1.0)
 
 var dm
 var index := -1                # the area being painted, in dm.triggers
+var picked := ""              # its id: its number changes when triggers come and go
 var list: OptionButton
 var name_edit: LineEdit
 var factor: SpinBox
@@ -32,7 +33,9 @@ func setup(d) -> void:
 	list.tooltip_text = "The area you paint. Players see only those marked as shown."
 	list.item_selected.connect(func(i: int): pick(dm.trig_count() + i))
 	row.add_child(list)
-	dm._button(row, "New", make).tooltip_text = "Another area, on the storey you build on."
+	dm._button(row, "New", func():
+		make()
+		dm._set_tool("hard")).tooltip_text = "Another area, on the storey you build on."
 	var remove: Button = dm._button(row, "Delete", _delete)
 	remove.tooltip_text = "Delete this area."
 	row = HBoxContainer.new()
@@ -99,26 +102,25 @@ static func title(t: Dictionary) -> String:
 func make() -> void:
 	dm.triggers.append({"id": "g%d%d" % [Time.get_unix_time_from_system(), randi() % 100000], "name": "Difficult ground %d" % (areas().size() + 1),
 			"cells": {}, "script": "", "f": factor.value, "show": false, "y": dm.view.edit_level})
-	index = dm.triggers.size() - 1
-	dm._set_tool("hard")
-	refresh()
+	pick(dm.triggers.size() - 1)
 
 
 func _delete() -> void:
 	if has():
 		dm.triggers.remove_at(index)
 		dm.builder.clear_selection()
-		index = mini(index, dm.triggers.size() - 1)
+		picked = dm.triggers[mini(index, dm.triggers.size() - 1)]["id"]
 		refresh()
 		dm._redraw_logic()
 
 
 func has() -> bool:
-	return index >= dm.trig_count() and index < dm.triggers.size()
+	return index >= dm.trig_count() and index < dm.triggers.size() and dm.triggers[index]["id"] == picked
 
 
 func pick(i: int) -> void:
 	index = i
+	picked = dm.triggers[i]["id"]
 	refresh()
 
 
@@ -152,8 +154,11 @@ func paint(c: Vector2i, add: bool) -> bool:
 
 
 func refresh() -> void:
-	if not has():
-		index = dm.trig_count() if dm.triggers.size() > dm.trig_count() else -1
+	index = -1
+	for i in range(dm.trig_count(), dm.triggers.size()):
+		if index < 0 or dm.triggers[i]["id"] == picked:
+			index = i
+	picked = dm.triggers[index]["id"] if index >= 0 else ""
 	list.clear()
 	for t in areas():
 		list.add_item("%s (%d sq)%s" % [title(t), t["cells"].size(), ", shown" if t["show"] else ""])

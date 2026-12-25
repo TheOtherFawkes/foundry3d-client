@@ -5733,7 +5733,7 @@ async function pay(one, { scene, ref, what, itemId, action = null, free = false 
   const run = (one.paying || Promise.resolve()).then(async () => {
     const used = one.used;
     const { budget, cost } = await foundry(Turns.spend, { ref, what, itemId: itemId || "", action: action || { kind: what, itemId: itemId || "" }, used, layers: turnLayers(scene), speed: one.speed });
-    setBudget(one, budget);
+    one.counts = one.free ? budget.counts.map((c) => ({ ...c, n: null })) : budget.counts; // (the movement may be a mount's: readBudget)
     const entry = { what, itemId: itemId || "", action: action || { kind: what, itemId: itemId || "" }, cost };
     used.push(entry);
     return () => {
@@ -6160,7 +6160,13 @@ async function runEnemyOrders(sc, orders, positions, notes) {
   for (const p of plans.splice(0)) if (p) plans.push(p);
   for (const p of plans) { // a mount on its own turn: its rider is taken along
     if (!p.order.lead || !p.path.length) continue;
-    if (p.turn?.enemy) walked(p.turn.enemy, groundFor(sc, enemyKey(p.id)), p.from, p.path);
+    if (p.turn?.enemy) {
+      const t = p.turn.enemy, w = t.seen?.user === p.order.lead ? t.seen : { user: p.order.lead, raw: 0 };
+      walked(t, groundFor(sc, enemyKey(p.id)), p.from, p.path);
+      t.seen = { ...w, used: -1 }; // their screen doesn't know of these steps
+      tellSteps(p.turn, t);
+      measureWay(p.turn, t);
+    }
     leadPlayer(sc, p.order.lead, { from: p.from, path: p.path, speed: p.order.speed }, notes);
   }
   const walks = plans.filter((p) => p.path.length && !p.order.lead);
