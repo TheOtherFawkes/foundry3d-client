@@ -1361,3 +1361,9 @@ Build order (set 2026-12-12; one step per build):
 - **Owner's words:** "There should also be a player option to "Head off." that the GM can enable or disable." Tick "Players can set off too" under Set off in World (Play mode); off at first; for the whole world (flag `foundry3d.playersSetOff` of the bot's user).
 - Players press O while the party stands (`main.gd _may_set_off`); the hint on their screen says so. They can't stop it or change the speed.
 - Messages: GM `travel-players {on}`; `travel` carries `p`; `travel-set {on: true}` also from players.
+
+### Skies for day, dusk and night (owner ask, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "I need to be able to decide what the different skies are for the 3 times, night, dusk, and day." World > Sky (the day), Sky at dusk, Sky at night; the two show only with a fixed hour or the world clock.
+- Per scene: scene JSON `sky.dusk`, `sky.night` = "file:..."; missing = the usual ones (`scene_sky.gd NAMED`, `at_time`). Whatever picture is used at night is evened out around the horizon (`_evened`).
+- Check: `SHOTS=<folder> node tools/check_sky.js`.

@@ -4163,6 +4163,9 @@ func set_sky(data: Dictionary) -> void:
 	if data.get("c"):  # follows the world clock
 		sky["c"] = 1
 		sky.erase("h")
+	for time in ["dusk", "night"]:  # its own pictures for those, else the usual ones
+		if sky["k"] != "dark" and str(data.get(time, "")).begins_with("file:"):
+			sky[time] = str(data[time])
 	apply_sky()
 
 

@@ -62,11 +62,11 @@ if (!process.env.LOG) console.warn = console.error = () => {};
     await gm.ask({ key: "Enter" });
   };
   // Chosen in the picture browser, as the button in World opens it.
-  const sky = async (name) => {
-    await gm.ask({ do: `${B}sky_button.pressed.emit()` });
+  const sky = async (name, button = "sky_button") => {
+    await gm.ask({ do: `${B}${button}.pressed.emit()` });
     const v = "m.dm._browsers['sky']._viewer";
     check(await gm.see(`${v}.visible`), "the skies open as pictures");
-    if (name.startsWith("Dark")) return gm.ask({ do: `${v}._none.pressed.emit()` });
+    if (/^(Dark|The usual)/.test(name)) return gm.ask({ do: `${v}._none.pressed.emit()` });
     const at = await gm.see(`${v}._keys.map(func(k): return ${v}._list._items[k]["name"]).find("${name.replace("My picture: ", "")}")`);
     check(at >= 0, `... with ${name}`);
     await gm.ask({ do: `${v}._show_alone(${at})` });
@@ -112,8 +112,30 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await both("m.view.sky.get('h') == 12.0", "Time of day: Fixed hour");
   await gm.ask({ do: `${B}time_slider.value = 21` });
   await both(`m.view.sky.get('h') == 21.0 and ${S}_held.has('file:skies/Starry night.jpg')`, "at 21:00 the night sky comes");
+  // Another picture for the night, and for dusk.
+  await picture("night-usual");
+  check(await gm.see(`${B}parts['sky_times'].visible and ${B}sky_times['night'].text == 'Starry night' and ${B}sky_times['dusk'].text == 'Dusk'`), "with an hour, dusk and night show their usual skies");
+  await sky("Moonlit night", "sky_times['night']");
+  await both(`m.view.sky.get('night') == 'file:skies/Moonlit night.jpg' and ${S}_held.has('file:skies/Moonlit night.jpg') and not ${S}_held.has('file:skies/Starry night.jpg') and ${S}_sky_mat.get_shader_parameter('has_a')`, "the night's sky is another one");
+  check(await gm.see(`${B}sky_times['night'].text == 'Moonlit night'`), "... as its button says");
+  await picture("night-moon");
+  await sky("Sunset", "sky_times['dusk']");
+  await gm.ask({ do: `${B}time_slider.value = 18` });
+  await both(`m.view.sky.get('dusk') == 'file:skies/Sunset.jpg' and ${S}_held.has('file:skies/Sunset.jpg') and not ${S}_held.has('file:skies/Dusk.jpg')`, "so is the one at dusk");
+  await picture("dusk-sunset");
+  await sky("Stormy");
+  await both("m.view.sky.get('night') == 'file:skies/Moonlit night.jpg' and m.view.sky.get('t') == 'file:skies/Stormy.jpg'", "another sky for the day leaves them");
+  await gm.ask({ do: `${B}time_from.select(2)\n\t${B}time_from.item_selected.emit(2)` });
+  await both("m.view.sky.get('c') == 1 and m.view.sky.get('dusk') == 'file:skies/Sunset.jpg' and m.view.sky.get('night') == 'file:skies/Moonlit night.jpg'", "the world clock uses them too");
+  await until(() => { const s = JSON.parse(files.get("worlds/w/foundry3d-scenes/hall.json")).sky; return s.night === "file:skies/Moonlit night.jpg" && s.dusk === "file:skies/Sunset.jpg"; }, "they are saved with the scene", 15);
+  await sky("The usual one", "sky_times['night']");
+  await both("not m.view.sky.has('night') and m.view.sky.has('dusk')", "back to the usual night");
+  await gm.ask({ do: "m.dm.undo_step(false)" });
+  await both("m.view.sky.get('night') == 'file:skies/Moonlit night.jpg'", "undo");
+  await sky("Day with clouds");
   await gm.ask({ do: `${B}time_from.select(0)\n\t${B}time_from.item_selected.emit(0)` });
   await both("not m.view.sky.has('h')", "None: the sky keeps its own light");
+  check(await gm.see(`not ${B}parts['sky_times'].visible`), "... and no dusk or night to choose");
 
   const D = (k) => `${B}distance_ui['${k}']`;
   await type(D("d"), "40");

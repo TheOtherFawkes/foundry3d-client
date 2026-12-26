@@ -1748,13 +1748,16 @@ function cleanScene(scene) {
     .map((f) => withTex([Math.round(f[0]), Math.round(f[1])], f[2]));
   const skyIn = scene.sky && typeof scene.sky === "object" ? scene.sky : {};
   const SKIES = ["dark", "day", "dusk", "night", "overcast"];
-  const sky = skyIn.k === "image" && typeof skyIn.t === "string" && texId(skyIn.t) && skyIn.t.startsWith("file:") && !skyIn.t.includes("..")
+  const skyPicture = (t) => typeof t === "string" && texId(t) && t.startsWith("file:") && !t.includes("..");
+  const sky = skyIn.k === "image" && skyPicture(skyIn.t)
     ? { k: "image", t: skyIn.t }
     : { k: SKIES.includes(skyIn.k) ? skyIn.k : "dark" };
   // Time of day (hour 0-24); missing = the sky's own fixed light.
   if (num(skyIn.h) && skyIn.h >= 0 && skyIn.h <= 24) sky.h = Math.round(skyIn.h * 4) / 4;
   // The sky and the light follow the world clock (clock.js).
   if (skyIn.c) { sky.c = 1; delete sky.h; }
+  // Its own pictures for dusk and night; missing = the usual ones.
+  if (sky.k !== "dark") for (const time of ["dusk", "night"]) if (skyPicture(skyIn[time])) sky[time] = skyIn[time];
   // The players' draw distance and what stands on the horizon (client scene_sky.gd DEFAULTS).
   // Missing (older scenes) stays missing: the clients then choose the sky.
   const distIn = scene.distance && typeof scene.distance === "object" ? scene.distance : null;

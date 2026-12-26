@@ -27,6 +27,7 @@ extends Node
 
 const SceneJoin := preload("res://scene_join.gd")
 const SceneView := preload("res://scene_view.gd")
+const SceneSky := preload("res://scene_sky.gd")
 const Textures := preload("res://textures.gd")
 const Rooms := preload("res://rooms.gd")
 const Regions := preload("res://regions.gd")
@@ -42,7 +43,9 @@ var shape_list: OptionButton    # rectangle / circle / polygon
 var op_list: OptionButton       # add / cut
 var roof_check: CheckBox
 const DARK := "Dark (no sky, indoors)"
+const USUAL_SKY := "The usual one (%s)"
 var sky_button: Button         # shows the sky; a click opens them as pictures
+var sky_times := {}            # "dusk" / "night" -> the same for the sky at that time
 const _KeyText := preload("res://input_actions.gd")  # key names in help texts (fmt)
 var space_button: Button        # Select: gizmo on the object's own axes (on) or the world's (off)
 
@@ -445,16 +448,10 @@ func _build_sky_time() -> void:
 	var box: VBoxContainer = dm._part(all)
 	parts["world"] = box
 	var srow := _row(box, "Sky")
-	sky_button = dm._button(srow, "", func():
+	sky_button = _sky_button(srow, "sky", func():
 		var now := str(view.sky.get("t", ""))
 		dm.browse("sky", "Sky", now, _on_sky, DARK))
-	sky_button.tooltip_text = "The sky and light of the whole scene: opens the skies as pictures. Your own pictures (Library > From my computer) can be skies too, best as panoramas twice as wide as high."
-	sky_button.expand_icon = true
-	sky_button.clip_text = true
-	sky_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	sky_button.custom_minimum_size = Vector2(134, 32)
-	sky_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sky_button.set_meta("id", "sky")  # (its text changes)
+	sky_button.tooltip_text = "The sky and light of the whole scene: opens the skies as pictures. With a time of day it is the sky by day. Your own pictures (Library > From my computer) can be skies too, best as panoramas twice as wide as high."
 	var ground := _row(box, "")
 	dm._look_button(ground, "world", "Ground")
 	var road_part: VBoxContainer = dm._part(box)
@@ -476,6 +473,12 @@ func _build_sky_time() -> void:
 	trow.add_child(time_slider)
 	time_label = Label.new()
 	trow.add_child(time_label)
+	var more: VBoxContainer = dm._part(box)
+	parts["sky_times"] = more
+	for time in ["dusk", "night"]:
+		sky_times[time] = _sky_button(_row(more, "Sky at " + time), "sky_" + time, func():
+			dm.browse("sky", "Sky at " + time, str(view.sky.get(time, "")), _on_sky_time.bind(time), USUAL_SKY % _sky_name(SceneSky.NAMED[time])))
+		sky_times[time].tooltip_text = "The sky that shows at %s: opens the skies as pictures. The usual one is %s.\nWhen it comes: by the hour of the sun, with the world clock by its curves." % [time, _sky_name(SceneSky.NAMED[time])]
 	clock_ui = DmClock.new()
 	clock_ui.clock = view.clock
 	clock_ui.send = func(m): dm.send.call(m)
@@ -1023,6 +1026,17 @@ func _options(parent: Node, items: Array) -> OptionButton:
 	return o
 
 
+func _sky_button(row: Node, id: String, what: Callable) -> Button:
+	var b: Button = dm._button(row, "", what)
+	b.expand_icon = true
+	b.clip_text = true
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.custom_minimum_size = Vector2(134, 32)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.set_meta("id", id)  # (its text changes)
+	return b
+
+
 # Shows the loaded scene's sky on its button.
 func sync_sky() -> void:
 	dm.sync_world_look()
@@ -1045,11 +1059,28 @@ func sync_sky() -> void:
 func show_sky() -> void:
 	var id := str(view.sky.get("t", ""))
 	sky_button.icon = dm._tex_icon(id) if id != "" else null
-	sky_button.text = DARK
+	sky_button.text = _sky_name(id) if id != "" else DARK
+	(parts["sky_times"] as Control).visible = id != "" and (view.sky.has("h") or view.sky.has("c"))
+	for time in sky_times:
+		var pic: String = SceneSky.at_time(view.sky, time)
+		sky_times[time].icon = dm._tex_icon(pic)
+		sky_times[time].text = _sky_name(pic)
+
+
+func _sky_name(id: String) -> String:
+	var known := Textures.library().has(id)
+	return ("" if known or not id in dm.tex_ids else "My picture: ") + id.substr(5).get_file().get_basename() \
+			+ ("" if known or id in dm.tex_ids else " (not on this computer)")
+
+
+# The sky at dusk or at night; id "" = the usual one.
+func _on_sky_time(id: String, time: String) -> void:
+	var d: Dictionary = view.sky.duplicate()
+	d.erase(time)
 	if id != "":
-		var known := Textures.library().has(id)
-		sky_button.text = ("" if known or not id in dm.tex_ids else "My picture: ") + id.substr(5).get_file().get_basename() \
-				+ ("" if known or id in dm.tex_ids else " (not on this computer)")
+		d[time] = id
+	dm._inspect_edit("sky at " + time, "world:sky:" + time, func(): view.set_sky(d))
+	show_sky()
 
 
 # id "" = the dark indoor one.
@@ -1059,6 +1090,9 @@ func _on_sky(id: String) -> void:
 		d["h"] = view.sky["h"]
 	if view.sky.has("c"):
 		d["c"] = 1
+	for time in sky_times:
+		if view.sky.has(time):
+			d[time] = view.sky[time]
 	dm._inspect_edit("sky", "world:sky", func(): view.set_sky(d))
 	(parts["horizon"] as Control).visible = id != ""
 	show_sky()
@@ -1126,6 +1160,7 @@ func _on_time() -> void:
 	elif time_from.selected == 2:
 		d["c"] = 1
 	dm._inspect_edit("time of day", "world:hour", func(): view.set_sky(d))
+	show_sky()
 
 
 func _on_time_label() -> void:

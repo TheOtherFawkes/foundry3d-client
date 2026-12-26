@@ -267,6 +267,7 @@ In the Generator pick the preset "Carved cave", or Kind: Cave with Caves: Carved
 - **Draw distance** is for players: things begin to fade a little before the middle and are gone at that many metres. The GM's view never fades. Any number can be typed.
 - **The horizon** is pictures far away. They shift a little as one walks and can't be reached. They don't show with the Dark sky.
 - **One object from far away** (a tower, a volcano): pick it and tick Always visible in Selection. "Fog on it (%)" then gives it a fixed amount of fog, the same from near and far: 0 = none, 100 = only its outline. Several picked objects can be set at once.
+- **Day, dusk and night:** with a fixed hour or the world clock, World shows two more buttons under Sky: **Sky at dusk** and **Sky at night**. Sky itself is the one by day. Each opens the skies as pictures, your own too; "The usual one" takes it back.
 - **Own sky:** Library > From my computer, then World > Sky opens all skies as pictures, yours among them. A panorama twice as wide as high looks right; other pictures are stretched.
 - A new scene has the open sky; a dungeon or cave from the Generator has none until you pick one.
 - **Fog in this scene** (World window): the air is clear up to "Distance fog starts at (m)", 30 unless you change it, and thickens from there. It also hides the sky and the horizon, the more the thicker it is and the nearer it starts. The drifting mist is separate: Mist density 0 turns it off.

@@ -505,6 +505,8 @@ World | Button | Reset all triggers | Play, World with triggers
 World | Button | Reset this trigger | Play, World with triggers
 World | Button | Shoulder | World of a travel scene
 World | Button | Show all names | Play, window World; Play, World with other weather; Play, World with triggers
+World | Button | Sky at dusk | World with a fixed hour; World with the world clock
+World | Button | Sky at night | World with a fixed hour; World with the world clock
 World | Button | Sky | (often)
 World | Button | Travel clutter: one more clutter list, or the object that is | World of a travel scene
 World | CheckBox | Clouds | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
