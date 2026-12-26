@@ -53,12 +53,7 @@ static func far(p: Vector3, at: Vector3) -> float:
 
 # ---------------- Which do we look at ----------------
 
-# Did a player put this laid item (entry of main.loot) down? Then every player may move it. The GM's can only be taken.
-func placed(l: Dictionary) -> bool:
-	return l.has("by")
-
-
-# One of those that we look at, within reach: its entry of main.loot, or {}.
+# The laid item that we look at, within reach: its entry of main.loot, or {}.
 func looked_at() -> Dictionary:
 	var best := {}
 	var near := INF
@@ -66,8 +61,6 @@ func looked_at() -> Dictionary:
 	var from: Vector3 = main.camera.project_ray_origin(screen)
 	var dir: Vector3 = main.camera.project_ray_normal(screen)
 	for l in main.loot:
-		if not placed(l):
-			continue
 		var o: Dictionary = main.view.props.get(main.view.laid.get(str(l["id"]), -1), {})
 		if o.get("node") == null:
 			continue
@@ -327,7 +320,7 @@ func _entry() -> Dictionary:
 func _while_moving() -> void:
 	var l := _entry()
 	var o: Dictionary = main.view.props.get(main.view.laid.get(picked[0], -1), {})
-	if l.is_empty() or not placed(l) or o.get("node") == null or not main._may_act_now():
+	if l.is_empty() or o.get("node") == null or not main._may_act_now():
 		stop()
 		return
 	if not _gizmo.editing and far(main.token.position, (o["node"] as Node3D).position) > main.place_reach + SLACK:
@@ -365,7 +358,7 @@ func build_bar(parent: Node) -> void:
 	_lit.tooltip_text = "Whether it burns. Everybody sees its light."
 	_lit.toggled.connect(func(on: bool): if moving(): main._send({"type": "loot-lit", "id": picked[0], "lit": on}))
 	row.add_child(_lit)
-	for b in [["Take back", "It is yours again and no longer lies here.", func():
+	for b in [["Take", "Your character takes it, and it no longer lies here.", func():
 				main._send({"type": "loot-take", "id": picked[0], "y": float(_entry().get("y", 0.0))})
 				stop()], ["Done", "It stays where it is.", stop]]:
 		var button := Button.new()

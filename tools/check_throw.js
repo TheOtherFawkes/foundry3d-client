@@ -162,7 +162,7 @@ const rolled = [];
     if (what !== undefined) {
       await until(() => mike.see("m.throwing._asking and m.roll_prompt.panel.visible"), name + ": hurt them or pass it, that is asked", 5);
       if (what === "hurt" && !go.shot) { go.shot = true; await mike.shot("question"); }
-      await mike.ask({ do: `m.roll_prompt._pick('${what}')` });
+      await mike.ask({ do: `m.roll_prompt._pick(m.roll_prompt.HERE, 1, '${what}')` });
     }
     await until(() => relay.filter((r) => r.d.type === "thrown").length > n, name + " flies (d20 = " + die + "): " + errors.join(" | "), 6);
     await settle(1800);
@@ -174,7 +174,7 @@ const rolled = [];
   await stand(mike, [0, 0, 0]);
   await aim("Rope", [-3, 0, -1]);
   check((await mike.see("[m.throwing._line.visible, m.throwing._ring.visible, m.throwing._zone.visible, m.throwing.why]")).join() === "true,true,true,", "the line, the spot and the zone around it show");
-  check(/Rope/.test(await hint()) && /of 9 m/.test(await hint()), "how far: " + (await hint()));
+  check(/Rope/.test(await hint()) && /of 9.0 m/.test(await hint()), "how far: " + (await hint()));
   await mike.shot("aim");
   await click(mike, { button: "right" });
   check(!(await mike.see("m.throwing.busy() or m.throwing._line.visible")) && count(karg, "Rope") === 1, "a right click keeps it");
@@ -192,7 +192,7 @@ const rolled = [];
   await until(() => count(vark, "Rope") === 1, "beside it she can", 5);
   await stand(ann, [8, 0, 8]);
   const offs = { 5: [], 1: [] };
-  for (const die of [5, 5, 5, 1, 1, 1]) { await go("Stone", to, die); offs[die].push(flat(await last(), to)); }
+  for (const die of [5, 5, 5, 1, 1, 1]) { await go("Stone", to, die); offs[die].push(flat(await last(), mike.sent.findLast((m) => m.type === "item-throw").at)); }
   check(offs[5].every((d) => d > 0.001 && d <= 1.03), "a miss: up to 1 square off: " + offs[5].map((d) => d.toFixed(2)));
   check(offs[1].every((d) => d > 0.001 && d <= 2.03), "a fumble: up to 2 squares off: " + offs[1].map((d) => d.toFixed(2)));
 
@@ -228,25 +228,25 @@ const rolled = [];
   check((await last()).lit === 0, "from the bag: not burning");
   await mike.ask({ do: "m._run_action({'kind': 'torch'})" });
   await wait(1500);
-  t = await go("Torch", [3, 0, 2.5], 15);
+  t = await go("Torch", [3, 0, 3], 15);
   l = await last();
   check(l.lit === 1 && t.lt, "from the hand: it burns: " + JSON.stringify(l));
-  await until(async () => (await light(ann, [3, 0, 2.5])) === 2, "and gives light for Ann", 5);
+  await until(async () => (await light(ann, [3, 0, 3])) === 2, "and gives light for Ann", 5);
   await mike.shot("torch");
 
   // ---------- At a creature ----------
-  const hp = () => foe.actor.system.hp.value, spot = [2.5, 0, -0.5];
+  const hp = () => foe.actor.system.hp.value, spot = [3, 0, 0];
   check((await mike.see("m.enemies.size()")) === 1, "a goblin stands there");
   rolled.length = 0;
-  t = await go("Stone", [2.5, 0.6, -0.5], 15, "hurt");
+  t = await go("Stone", [3, 0.6, 0], 15, "hurt");
   check(hp() === 96 && rolled.some((f) => /^1?d4/.test(f)), "a stone thrown at it: d4 as an improvised weapon: " + hp() + " " + rolled);
   l = await last();
   check(flat(l, spot) < 0.6, "the stone lies at its feet: " + [l.x, l.z]);
   rolled.length = 0;
-  await go("Knife", [2.5, 0.6, -0.5], 15, "hurt");
+  await go("Knife", [3, 0.6, 0], 15, "hurt");
   check(hp() === 93 && rolled.some((f) => /^1?d6/.test(f)), "a knife does its own damage: " + hp() + " " + rolled);
   rolled.length = 0;
-  t = await go("Stone", [2.5, 0.6, -0.5], 5, "hurt");
+  t = await go("Stone", [3, 0.6, 0], 5, "hurt");
   check(hp() === 93 && t.missed, "a miss does it no harm: " + hp());
 
   // ---------- To another player ----------
@@ -263,7 +263,7 @@ const rolled = [];
   await aim("Torch", [0, 0.6, 3]);
   await click(mike);
   await until(() => mike.see("m.throwing._asking"), "aimed at her", 5);
-  await mike.ask({ do: "m.roll_prompt._pick('')" });
+  await mike.ask({ do: "m.roll_prompt._pick(m.roll_prompt.HERE, 1, '')" });
   check(!(await mike.see("m.throwing.busy() or m.roll_prompt.panel.visible")), "Don't throw: nothing happens");
 
   // ---------- Whoever stands where it comes down is hit, whatever was meant ----------
@@ -304,10 +304,10 @@ const rolled = [];
   await settle(2500);
   if (await mike.see("m.turn_active and m.my_turn")) {
     const had = hp(), stones = count(karg, "Stone"), lies = (await loot()).length;
-    await go("Stone", [2.5, 0.6, -0.5], 15, "hurt");
+    await go("Stone", [3, 0.6, 0], 15, "hurt");
     check(hp() === had - 3 && count(karg, "Stone") === stones - 1, "thrown on his turn: " + hp());
     errors.length = 0;
-    bot.message({ from: "p1", to: "bot", type: "item-throw", scene: "hall", itemId: it(karg, "Stone").id, at: [2.5, 0, -0.5], who: { id: foe.id }, what: "hurt", light: { los: true, dist: 3 } }, "p1");
+    bot.message({ from: "p1", to: "bot", type: "item-throw", scene: "hall", itemId: it(karg, "Stone").id, at: [3, 0, 0], who: { id: foe.id }, what: "hurt", light: { los: true, dist: 3 } }, "p1");
     await until(() => errors.length > 0, "that was his attack: " + errors, 5);
     await mike.ask({ key: "Backspace", shift: true });
     await until(async () => count(karg, "Stone") === stones && hp() === had && (await loot()).length === lies, "Reset turn: he has it again, and the goblin its hit points", 8);

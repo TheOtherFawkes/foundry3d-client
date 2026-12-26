@@ -61,6 +61,14 @@
 //          FLEE "Name" STOP                             no longer
 //          FOLLOW "Name" [player|"Whom"]                creatures: go along with whoever set it off, or with that one
 //          HALT "Name"                                  stop it where it is; it does nothing more by itself
+// Groups the GM made (Selection > Groups). Wherever player, enemy, anyone or a "Name" stands:
+//          player|enemy|anyone IN "Rats"                only those of them in that group;  ... NOT IN "Rats" = all of
+//                                                       them but those;  GROUP "Rats" = anyone IN "Rats"
+//          IN "Rats" OR "Bats"                          several groups: in any of them (NOT IN: in none of them)
+//          WHEN anyone NOT IN "Rats" WITHIN 3 OF GROUP "Rats"
+//          FLEE GROUP "Rats" FROM anyone NOT IN "Rats" WITHIN 5 | HALT GROUP "Rats" | ACT GROUP "Rats" eat
+//          IF [NOT] IN "Rats"                           whoever set it off;  IF enemy IN "Rats" WITHIN 5 OF "Goblin"
+//          TURNS START WITH GROUP "Rats" "Goblin" | SPAWN rat COUNT 3 IN "Rats"
 // WHEN scene STARTS runs when the DM shows the scene (needs no painted zone):
 // the place to start patrols.
 
@@ -120,12 +128,48 @@ const NEAR = ["within", "beyond"];
 const isThat = (x) => !!x && !x.quoted && x.text.toLowerCase() === "that";
 const target = (x) => (isThat(x) ? { that: true, name: "that" } : { name: x.text });
 
+const word = (w, i) => (w[i] && !w[i].quoted ? w[i].text.toLowerCase() : "");
+// Group names from word i on: "Rats" OR "Bats". Returns { groups, next }.
+function groupNames(w, i, between = ["or", ","]) {
+  const groups = [];
+  while (w[i]?.quoted) {
+    groups.push(w[i++].text);
+    if (!between.includes(word(w, i)) || !w[i + 1]?.quoted) break;
+    i++;
+  }
+  if (!groups.length) throw new Error('Write the group\'s name in quotes, such as IN "Rats".');
+  return { groups, next: i };
+}
+// GROUP "Rats", or player|enemy|anyone [NOT] IN "Rats", from word i on: { sel: { kind, groups, not, name }, next }.
+// null = no groups there. (name = how it reads, for messages.)
+function subject(w, i) {
+  let kind = "anyone", not = false, k = i;
+  if (word(w, i) === "group") k = i + 1;
+  else {
+    if (["player", "players", "enemy", "anyone"].includes(word(w, k))) kind = word(w, k++).replace(/s$/, "");
+    if (word(w, k) === "not") { not = true; k++; }
+    if (word(w, k) !== "in") return null;
+    k++;
+  }
+  const { groups, next } = groupNames(w, k);
+  return { sel: { kind, groups, not, name: w.slice(i, next).map((x) => (x.quoted ? `"${x.text}"` : x.text)).join(" ") }, next };
+}
+// Whom an action is about, after its first word: a "Name", THAT or groups. The rest of the line then starts
+// at word 2, as it does behind a name. null = nobody is named.
+function actors(w) {
+  const s = subject(w, 1);
+  if (s) return { who: s.sel, w: [w[0], w[1], ...w.slice(s.next)] };
+  return w[1] && (w[1].quoted || isThat(w[1])) ? { who: target(w[1]), w } : null;
+}
+
 // WITHIN 3 OF "Name", from word i on.
 function distance(w, i, that) {
   const what = w[i].text.toUpperCase();
   const how = `Write ${what} 3 OF "Name".`;
   const d = num(w[i + 1]?.text, 0, 1e9, "The distance");
   const of = w[i + 3];
+  const s = word(w, i + 2) === "of" ? subject(w, i + 3) : null;
+  if (s && s.next === w.length) return { d, of: s.sel };
   if ((w[i + 2]?.text || "").toLowerCase() !== "of" || !of || w.length > i + 4 || !(of.quoted || (that && isThat(of)))) throw new Error(how);
   return { d, of: target(of) };
 }
@@ -147,7 +191,13 @@ function parseCondition(w) {
   const k = (w[i]?.text || "").toLowerCase();
   const isNear = (n) => !!w[n] && !w[n].quoted && NEAR.includes(w[n].text.toLowerCase());
   let cond;
-  if (isNear(i) || isNear(i + 1)) {
+  const s = subject(w, i);
+  if (s && isNear(s.next)) {
+    cond = { kind: "near", who: s.sel, beyond: word(w, s.next) === "beyond", ...distance(w, s.next, true) };
+  } else if (s) {
+    if (s.next < w.length) throw new Error('Write IF IN "Group", or IF anyone IN "Group" WITHIN 3 OF "Name".');
+    cond = { kind: "in", who: s.sel };
+  } else if (isNear(i) || isNear(i + 1)) {
     const who = isNear(i) ? null : w[i].quoted ? { name: w[i].text } : ["player", "enemy", "anyone"].includes(k) ? { kind: k } : undefined;
     if (who === undefined) throw new Error('Write IF WITHIN 3 OF "Name", or with player, enemy, anyone or a "Name" in front of WITHIN.');
     const n = isNear(i) ? i : i + 1;
@@ -167,19 +217,21 @@ function parseCondition(w) {
   } else if (k === "named") {
     if (!w[i + 1]) throw new Error('Write IF named "Name".');
     cond = { kind: "named", name: w[i + 1].text };
-  } else throw new Error("Unknown condition '" + (w[i]?.text || "") + "'. Use passed, failed, turn-based, player, enemy, inside, outside, weather rain, time 18:00 to 6:00, chance N, named \"Name\", within 3 of \"Name\", open \"Door\" or locked \"Door\".");
+  } else throw new Error("Unknown condition '" + (w[i]?.text || "") + "'. Use passed, failed, turn-based, player, enemy, inside, outside, in \"Group\", weather rain, time 18:00 to 6:00, chance N, named \"Name\", within 3 of \"Name\", open \"Door\" or locked \"Door\".");
   return { ...cond, not };
 }
 
 // ACT ["Name"] move|STOP [FOR seconds] [KEEP]; macros.js has it too, for the player's own character.
-function parseAct(w) {
+function parseAct(line) {
+  const s = subject(line, 1);
+  const w = s ? [line[0], line[1], ...line.slice(s.next)] : line;
   const low = (i) => (w[i]?.text || "").toLowerCase();
   const isMove = (i) => low(i) === "stop" || ACTS.includes(low(i));
-  const named = !(isMove(1) && !isMove(2));
+  const named = !!s || !(isMove(1) && !isMove(2));
   let i = named ? 2 : 1;
   if (!isMove(i)) throw new Error(`Write ACT "Name" and one of: ${ACTS.join(", ")}, stop.`);
   const out = { op: "act", act: low(i) === "stop" ? "" : low(i), seconds: 0, keep: false };
-  if (named) Object.assign(out, target(w[1]));
+  if (named) Object.assign(out, s ? s.sel : target(w[1]));
   for (i++; i < w.length; i++) {
     if (low(i) === "for") out.seconds = num(w[++i]?.text, 0.1, Infinity, "FOR");
     else if (low(i) === "keep") out.keep = true;
@@ -189,7 +241,9 @@ function parseAct(w) {
   return out;
 }
 
-function parseAction(op, w) {
+function parseAction(op, line) {
+  const whom = ["move", "patrol", "wander", "follow", "flee", "halt"].includes(op) ? actors(line) : null;
+  const w = whom ? whom.w : line;
   const a = (i) => w[i]?.text;
   const low = (i) => (w[i]?.text || "").toLowerCase();
   if (MUSIC_WORDS.includes(op)) return parseMusic(w);
@@ -198,7 +252,14 @@ function parseAction(op, w) {
       if (low(1) === "start") {
         if (w.length === 2) return { op: "turns-start" };
         if (low(2) !== "with" || w.length < 4) throw new Error('Write TURNS START, TURNS START WITH ALL or TURNS START WITH "Creature name".');
-        const names = w.slice(3).map((x) => x.text.replace(/,$/, "").toLowerCase()).filter(Boolean);
+        const names = [], groups = [];
+        for (let i = 3; i < w.length; ) {
+          const s = subject(w, i);
+          if (s) groups.push(s.sel);
+          else names.push(w[i].text.replace(/,$/, "").toLowerCase());
+          i = s ? s.next : i + 1;
+        }
+        if (groups.length) return { op: "turns-start", with: names.filter(Boolean), also: groups };
         return { op: "turns-start", with: names.length === 1 && names[0] === "all" ? "all" : names };
       }
       if (low(1) === "end") return { op: "turns-end" };
@@ -307,18 +368,20 @@ function parseAction(op, w) {
         } else if (k2 === "for" && low(i + 1) === "player" && op === "spawn") {
           out.mine = true;
           i += 2;
+        } else if (k2 === "in" && op === "spawn") {
+          ({ groups: out.groups, next: i } = groupNames(w, i + 1, ["or", "and", ","]));
         } else if (k2 === "size" && op === "place") {
           out.size = num(a(i + 1), 0.01, 1e9, "The size");
           i += 2;
-        } else throw new Error(op === "spawn" ? "Write SPAWN type [COUNT n] [AT x z] [LEVEL y] [FOR player]." : "Write PLACE object [AT x z] [LEVEL y] [SIZE s].");
+        } else throw new Error(op === "spawn" ? "Write SPAWN type [COUNT n] [AT x z] [LEVEL y] [FOR player] [IN \"Group\"]." : "Write PLACE object [AT x z] [LEVEL y] [SIZE s].");
       }
       return out;
     }
     case "move": {
       // MOVE "Name" TO x z [SPEED s] [STRAIGHT]
       const how = 'Write MOVE "Name" TO x z [SPEED s] [STRAIGHT].';
-      if (!w[1] || !(w[1].quoted || isThat(w[1])) || low(2) !== "to") throw new Error(how);
-      const out = { op, ...target(w[1]), points: [[num(a(3), -1e9, 1e9, "X"), num(a(4), -1e9, 1e9, "Z")]], speed: 1.5 };
+      if (!whom || low(2) !== "to") throw new Error(how);
+      const out = { op, ...whom.who, points: [[num(a(3), -1e9, 1e9, "X"), num(a(4), -1e9, 1e9, "Z")]], speed: 1.5 };
       let i = 5;
       while (i < w.length) {
         if (low(i) === "speed") { out.speed = num(a(i + 1), 0.01, 1000, "The speed"); i += 2; }
@@ -329,8 +392,8 @@ function parseAction(op, w) {
     }
     case "patrol": {
       // PATROL "Name" x z, x z, ... [SPEED s] [PINGPONG] [WAIT s] [STRAIGHT]
-      if (!w[1] || !(w[1].quoted || isThat(w[1]))) throw new Error('Write PATROL "Name" x z, x z [SPEED s] [PINGPONG] [WAIT s] [STRAIGHT].');
-      const out = { op, ...target(w[1]), points: [], speed: 1.5, pingpong: false, wait: 0 };
+      if (!whom) throw new Error('Write PATROL "Name" x z, x z [SPEED s] [PINGPONG] [WAIT s] [STRAIGHT].');
+      const out = { op, ...whom.who, points: [], speed: 1.5, pingpong: false, wait: 0 };
       const nums = [];
       let i = 2;
       for (; i < w.length; i++) {
@@ -353,8 +416,8 @@ function parseAction(op, w) {
     }
     case "wander": {
       const how = 'Write WANDER "Name" [WITHIN n] [OF x z] [SPEED s] [WAIT s] [STRAIGHT].';
-      if (!w[1] || !(w[1].quoted || isThat(w[1]))) throw new Error(how);
-      const out = { op, ...target(w[1]), within: 5, speed: 1, wait: 3 };
+      if (!whom) throw new Error(how);
+      const out = { op, ...whom.who, within: 5, speed: 1, wait: 3 };
       for (let i = 2; i < w.length; i += 2) {
         if (low(i) === "within") out.within = num(a(i + 1), 0.1, 1e9, "The distance");
         else if (low(i) === "of") out.of = { x: num(a(i + 1), -1e9, 1e9, "X"), z: num(a(++i + 1), -1e9, 1e9, "Z") };
@@ -367,16 +430,20 @@ function parseAction(op, w) {
     }
     case "follow": {
       const how = 'Write FOLLOW "Name", FOLLOW "Name" player or FOLLOW "Name" "Whom".';
-      if (!w[1] || !(w[1].quoted || isThat(w[1])) || w.length > 3 || (w[2] && !w[2].quoted && low(2) !== "player")) throw new Error(how);
-      return { op, ...target(w[1]), whom: w[2]?.quoted ? w[2].text : "" };
+      if (!whom || w.length > 3 || (w[2] && !w[2].quoted && low(2) !== "player")) throw new Error(how);
+      return { op, ...whom.who, whom: w[2]?.quoted ? w[2].text : "" };
     }
     case "flee": {
       const how = 'Write FLEE "Name" [FROM players | FROM anyone | FROM "Name"] [WITHIN n] [SPEED s] [SEEN], or FLEE "Name" STOP.';
-      if (!w[1] || !(w[1].quoted || isThat(w[1]))) throw new Error(how);
-      if (w.length === 3 && low(2) === "stop") return { op, ...target(w[1]), stop: true };
-      const out = { op, ...target(w[1]), from: "players", within: 5, speed: 3.5, seen: false };
+      if (!whom) throw new Error(how);
+      if (w.length === 3 && low(2) === "stop") return { op, ...whom.who, stop: true };
+      const out = { op, ...whom.who, from: "players", within: 5, speed: 3.5, seen: false };
       for (let i = 2; i < w.length; i += 2) {
-        if (low(i) === "from") {
+        const s = low(i) === "from" && subject(w, i + 1);
+        if (s) {
+          out.sel = s.sel;
+          i = s.next - 2;
+        } else if (low(i) === "from") {
           if (!w[i + 1] || !(w[i + 1].quoted || ["player", "players", "anyone"].includes(low(i + 1)))) throw new Error(how);
           out.from = w[i + 1].quoted ? a(i + 1) : low(i + 1) === "anyone" ? "anyone" : "players";
         } else if (low(i) === "within") out.within = num(a(i + 1), 0.1, 1e9, "The distance");
@@ -387,8 +454,8 @@ function parseAction(op, w) {
       return out;
     }
     case "halt": {
-      if (!w[1] || !(w[1].quoted || isThat(w[1])) || w.length > 2) throw new Error('Write HALT "Name".');
-      return { op, ...target(w[1]) };
+      if (!whom || w.length > 2) throw new Error('Write HALT "Name".');
+      return { op, ...whom.who };
     }
     case "give": {
       const parts = w.slice(1);
@@ -442,11 +509,13 @@ function parseScript(text) {
           when = { who: { kind: "scene" }, on: "starts" };
           return;
         }
+        const s = subject(w, 1);
+        if (s) w.splice(1, s.next - 1, w[1]); // (the rest of the line as behind a name)
         const whoWord = w[1];
         const whoLow = whoWord.text.toLowerCase();
-        const who = whoWord.quoted ? { name: whoWord.text } : ["player", "enemy", "anyone"].includes(whoLow) ? { kind: whoLow } : null;
-        if (!who) throw new Error('WHEN who? Use player, enemy, anyone or a "Name" in quotes.');
-        const on = w[2].text.toLowerCase();
+        const who = s ? s.sel : whoWord.quoted ? { name: whoWord.text } : ["player", "enemy", "anyone"].includes(whoLow) ? { kind: whoLow } : null;
+        if (!who) throw new Error('WHEN who? Use player, enemy, anyone, a "Name" in quotes or GROUP "Name".');
+        const on = word(w, 2);
         if (NEAR.includes(on)) {
           when = { who, on, near: distance(w, 2, false) };
           return;
@@ -487,7 +556,7 @@ function parseScript(text) {
 // Checks the logic part of a scene (triggers and checkpoints) from the DM client.
 // Returns { logic, errors }: logic keeps only well-formed parts; errors names
 // each trigger whose script doesn't read.
-// `known` (optional) = { enemies: [type ids], objects: [kinds], sound: (step) => is it there } to flag unknown names.
+// `known` (optional) = { enemies: [type ids], objects: [kinds], sound: (step) => is it there, groups: (name) => is it missing } to flag unknown names.
 function cleanLogic(logic, known) {
   const src = logic && typeof logic === "object" ? logic : {};
   const isNum = (v) => typeof v === "number" && Number.isFinite(v);
@@ -519,6 +588,8 @@ function cleanLogic(logic, known) {
       for (const name2 of teleportTargets(p.body)) {
         if (!seenNames.has(name2.toLowerCase())) throw new Error(`no checkpoint named "${name2}".`);
       }
+      const nobody = known && known.groups ? groupsOf(p).find((g) => known.groups(g.name)) : null;
+      if (nobody) throw new Error(`${nobody.line ? `line ${nobody.line}: ` : ""}no group named "${nobody.name}" (Selection > Groups).`);
       for (const st of allSteps(p.body)) {
         if (st.op === "spawn" && known && known.enemies && !resolveKind(st.kind, known.enemies)) {
           throw new Error(`line ${st.line}: no enemy type '${st.kind}'. Known: ${known.enemies.join(", ")}.`);
@@ -546,6 +617,19 @@ function allSteps(list) {
     if (s.op === "if") out.push(...allSteps(s.then), ...allSteps(s.else || []));
     else out.push(s);
   }
+  return out;
+}
+
+// Every group a script names: [{ name, line }].
+function groupsOf(program) {
+  const out = [];
+  const look = (o, line) => {
+    if (!o || typeof o !== "object") return;
+    const at = o.line || line;
+    if (Array.isArray(o.groups)) out.push(...o.groups.map((name) => ({ name, line: at })));
+    for (const v of Object.values(o)) look(v, at);
+  };
+  look(program, 0);
   return out;
 }
 

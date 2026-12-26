@@ -84,6 +84,7 @@ const LooksWindow := preload("res://looks_window.gd")
 const CleanUp := preload("res://clean_up.gd")
 const DmFill := preload("res://dm_fill.gd")
 const StatusWindow := preload("res://status_window.gd")
+const GroupsWindow := preload("res://groups_window.gd")
 const TurnRules := preload("res://turn_rules.gd")
 const DmSplash := preload("res://dm_splash.gd")
 const AssetUpload := preload("res://asset_upload.gd")
@@ -287,9 +288,12 @@ var trigger_templates := [
 	"WHEN \"Name\" ENTERS", "WHEN player USES", "WHEN scene STARTS", "WHEN time 18:00",
 	"WHEN player WITHIN 3 OF \"Name\"", "WHEN player BEYOND 10 OF \"Name\"", "WHEN \"Name\" WITHIN 3 OF \"Name\"", "ONCE", "ONCE EACH",
 	"IF failed", "IF passed", "IF chance 50", "IF turn-based", "IF NOT turn-based",
+	"WHEN enemy IN \"Group\" ENTERS", "WHEN anyone NOT IN \"Group\" ENTERS", "WHEN anyone NOT IN \"Group\" WITHIN 3 OF GROUP \"Group\"",
+	"IF IN \"Group\"", "IF NOT IN \"Group\"",
 	"IF player", "IF enemy", "IF WITHIN 3 OF \"Name\"", "IF BEYOND 3 OF \"Name\"", "IF player WITHIN 5 OF \"Name\"", "ELSE", "END",
 	"WANDER \"Name\" WITHIN 5", "WANDER \"Name\" WITHIN 5 OF x z SPEED 1 WAIT 3",
 	"FOLLOW \"Name\"", "FLEE \"Name\" WITHIN 5", "FLEE \"Name\" FROM anyone WITHIN 5 SPEED 3.5 SEEN", "FLEE \"Name\" STOP",
+	"FLEE GROUP \"Group\" FROM anyone NOT IN \"Group\" WITHIN 5", "WANDER GROUP \"Group\" WITHIN 5", "HALT GROUP \"Group\"",
 	"MOVE \"Name\" TO x z", "PATROL \"Name\" x z, x z SPEED 1.5 WAIT 2", "PATROL \"Name\" x z, x z PINGPONG", "HALT \"Name\"",
 	"ACT \"Name\" talk FOR 6", "ACT \"Name\" sleep KEEP", "ACT \"Name\" STOP", "ACT cheer",
 	"TEST agility DR 12", "DAMAGE 1d6", "HEAL 1d4", "SAY \"Something stirs.\"",
@@ -298,14 +302,14 @@ var trigger_templates := [
 	"AMBIENCE \"Sound\"", "AMBIENCE \"Sound\" VOLUME 60 FADE 5", "AMBIENCE STOP \"Sound\"", "AMBIENCE STOP",
 	"MIX SCENE", "MIX STOP",
 	"EFFECT fire FOR 5", "EFFECT smoke FOR 10", "EFFECT blood",
-	"SHOOT arrow FROM x z", "TELEPORT \"checkpoint\"", "TURNS START", "TURNS END",
+	"SHOOT arrow FROM x z", "TELEPORT \"checkpoint\"", "TURNS START", "TURNS START WITH GROUP \"Group\"", "TURNS END",
 	"WAIT 1", "STOP",
 	"OPEN \"Door\"", "CLOSE \"Door\"", "TOGGLE \"Door\"", "LOCK \"Door\"", "UNLOCK \"Door\"",
 	"IF open \"Door\"", "IF locked \"Door\"",
 	"SHOW \"Sticker\"", "HIDE \"Sticker\"",
 	"WEATHER RAIN", "WEATHER SNOW STRENGTH 60 WIND 3 FADE 10", "WEATHER CLEAR FADE 10", "WEATHER CLEAR WIND 9 FADE 10", "WEATHER SCENE",
 	"IF weather rain", "IF time 18:00 TO 6:00", "IF outside", "IF inside",
-	"SPAWN warrior COUNT 2 AT x z", "SPAWN warrior FOR player", "PLACE chest AT x z", "GIVE \"Torch\"",
+	"SPAWN warrior COUNT 2 AT x z", "SPAWN warrior FOR player", "SPAWN warrior COUNT 2 AT x z IN \"Group\"", "PLACE chest AT x z", "GIVE \"Torch\"",
 ]
 var triggers: Array = []       # [{id, name, cells: {"x,z": true, or its height in a carved cave}, script}]
 var checkpoints: Array = []    # [{name, x, z}]
@@ -322,6 +326,7 @@ var trig_script: TextEdit
 var template_list: OptionButton
 var template_line: LineEdit
 var template_name: OptionButton   # who a line with a "Name" is about
+var template_group: OptionButton  # the groups a line with a "Group" can name
 var template_sound: OptionButton  # the sounds a MUSIC, AMBIENCE or SOUND line can name
 var template_upload: VBoxContainer  # sends more of them
 var trig_result: Label
@@ -936,6 +941,15 @@ func on_message(msg: Dictionary) -> void:
 					_gm_status("Click the map to place %s (%s cancels)." % [str(npc_dialog.armed.get("name", "")), InputActions.key_text("cancel")])
 		"behaviours":
 			behave.on_message(msg)
+		"groups":
+			if msg.get("first", false):
+				groups = msg["list"] if msg.get("list") is Array else []
+				groups_of = {}
+			for w in msg.get("who", []):
+				groups_of[str(w[0])] = w[1]
+			if template_group.visible:
+				_on_template(template_list.selected)
+			behave.refresh()
 		"looks":
 			content.on_looks(msg)
 			if looks_window != null:
@@ -1365,6 +1379,7 @@ func _show_selection_parts() -> void:
 			b.disabled = ids.is_empty() and not b.get_meta("creature")
 	creature_buttons["play"].disabled = ids.size() + folk.size() > 1
 	creature_buttons["copy"].disabled = ids.is_empty()
+	creature_buttons["groups"].text = _groups_text()
 	creature_buttons["look"].disabled = ids.is_empty()
 	creature_buttons["model"].disabled = ids.is_empty()
 	creature_buttons["draw"].disabled = ids.is_empty()
@@ -5202,6 +5217,8 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	give_menu.about_to_popup.connect(_ask_owners)
 	give_menu.get_popup().index_pressed.connect(_on_give)
 	row.add_child(give_menu)
+	creature_buttons["groups"] = _button(row, "Groups...", open_groups)
+	creature_buttons["groups"].tooltip_text = "Groups you make, such as \"Rats\": which of them the picked creatures and characters are in. By itself > Runs away can be for or against groups, and so can triggers."
 	creature_buttons["stats"] = _button(row, "Stats and items...", func():
 		if edit_mode and not _can_edit_enemies():
 			return
@@ -5284,6 +5301,41 @@ func open_turn_rules() -> void:
 			send.call(m)
 		add_child(turn_rules)
 	turn_rules.open()
+
+
+# Selection > Groups...
+func open_groups() -> void:
+	if groups_window == null:
+		groups_window = GroupsWindow.new()
+		groups_window.send = _send_here
+		groups_window.all = func() -> Array: return groups
+		groups_window.picked = func() -> Array:
+			return _picked_characters().map(func(w):
+				return {"who": w, "name": str((enemies[w["id"]] if w.has("id") else others[w["userId"]]).get("name", "?")), "groups": _groups_in(w)})
+		add_child(groups_window)
+	groups_window.open()
+
+
+func _groups_in(who: Dictionary) -> Array:
+	return groups_of.get("e:" + who["id"] if who.has("id") else "p:" + who["userId"], []).filter(func(g): return group_name(g) != "")
+
+
+func group_name(id: String) -> String:
+	for g in groups:
+		if str(g[0]) == id:
+			return str(g[1])
+	return ""
+
+
+# What Selection's button says: "Groups: Rats", of all the picked ones.
+func _groups_text() -> String:
+	var said := []
+	var who := _picked_characters()
+	for g in groups:
+		var n := who.filter(func(w): return _groups_in(w).has(str(g[0]))).size()
+		if n > 0:
+			said.append(str(g[1]) + (" (%d of %d)" % [n, who.size()] if n < who.size() else ""))
+	return "Groups..." if said.is_empty() else "Groups: " + ", ".join(PackedStringArray(said)) + "..."
 
 
 # Selection > Status effects...
@@ -5523,6 +5575,9 @@ var act_menu: MenuButton
 var looks_window: LooksWindow   # "Looks of its kind..."
 var splash: DmSplash           # "Log-in picture..."
 var status_window: StatusWindow # "Status effects..."
+var groups_window: GroupsWindow # "Groups..."
+var groups: Array = []         # [[id, name], ...]: all there are (from the rules bot, groups.js)
+var groups_of := {}            # "e:<creature>" or "p:<user>" -> the ids of the groups they are in
 var turn_rules: TurnRules       # "Turn rules..."
 var effects_label: Label
 var light_label: Label         # how well lit the picked ones are, by the rules (scene_fx.gd light_at)
@@ -6395,7 +6450,7 @@ func _order_move(goal: Vector3) -> void:
 	var here := loaded_scene
 	var no := _new_order(ids)
 	var pf := Pathfind.new(view)
-	var ok := await pf.ready(get_tree())
+	var ok := await pf.ready(get_tree(), not ids.all(_opens_doors))
 	ids = ids.filter(func(i): return (enemies.has(i) or others.has(i)) and _order_of.get(i) == no)
 	if not ok or here != loaded_scene or ids.is_empty():
 		return
@@ -6407,6 +6462,7 @@ func _order_move(goal: Vector3) -> void:
 		from[id] = _node_pos(id)
 		centre += from[id] / ids.size()
 	var standing := _standing(pf, ids)
+	pf.doors = ids.any(_opens_doors)
 	# A few more places than needed, so the group can keep its shape.
 	var free := pf.places(goal, ids.size() * 2 if ids.size() > 1 else 1, standing)
 	ids.sort_custom(func(a, b): return from[a].distance_squared_to(goal) < from[b].distance_squared_to(goal))
@@ -6420,6 +6476,7 @@ func _order_move(goal: Vector3) -> void:
 		if dest == null:
 			stops["No room there"] = int(stops.get("No room there", 0)) + 1
 			continue
+		pf.doors = _opens_doors(id)
 		var way := pf.find(from[id], dest, standing)
 		if not way["reached"]:
 			var why := pf.why(way)
@@ -6452,6 +6509,11 @@ func _beside(pf: Pathfind, from: Vector3, way: Dictionary, ends: Dictionary, sta
 		return way
 	var free := pf.places(way["points"][-1], 1, ends)
 	return pf.find(from, free[0], standing) if not free.is_empty() else way
+
+
+# Off in By itself: shut doors are walls to it.
+func _opens_doors(id: String) -> bool:
+	return not (enemies.has(id) and enemies[id].get("entry", {}).get("nd", 0))
 
 
 func _order(id: String, from: Vector3, points: Array) -> Dictionary:
@@ -6532,7 +6594,7 @@ func _order_attack(uid: String) -> void:
 	var here := loaded_scene
 	var no := _new_order(ids)
 	var pf := Pathfind.new(view)
-	var ok := await pf.ready(get_tree())
+	var ok := await pf.ready(get_tree(), not walk.all(_opens_doors))
 	walk = walk.filter(func(i): return enemies.has(i))
 	if not ok or here != loaded_scene or not others.has(uid):
 		return
@@ -6540,6 +6602,7 @@ func _order_attack(uid: String) -> void:
 	_work_from = Time.get_ticks_msec()
 	q = (others[uid]["node"] as Node3D).position
 	var standing := _standing(pf, walk)
+	pf.doors = walk.any(_opens_doors)
 	var free := pf.places(q, walk.size() * 2 + 8, standing)
 	var ends := standing.duplicate()
 	var stops := {}
@@ -6555,6 +6618,7 @@ func _order_attack(uid: String) -> void:
 			stops["No room there"] = int(stops.get("No room there", 0)) + 1
 			continue
 		free.erase(dest)
+		pf.doors = _opens_doors(id)
 		var way := pf.find(from, dest, standing)
 		var path: Array = way["points"]
 		if good.is_empty():
@@ -6766,6 +6830,7 @@ func _on_duplicate() -> void:
 				if en.get("hand_height", false):
 					copy.merge({"h": int(en["height"]), "tall": true}, true)
 				copy["lively"] = en["node"].lively
+				copy["groups"] = _groups_in({"id": selected_id})
 				if behave.known.get(selected_id, {}).get("own") is Dictionary:
 					copy["behave"] = behave.known[selected_id]["own"]
 				_send_here({"type": "enemy-place", "enemies": [copy]})
@@ -7227,6 +7292,14 @@ func _build_trigger_ui() -> void:
 	template_name.visible = false
 	template_name.item_selected.connect(func(_i): template_line.text = _template_text(template_list.selected))
 	box.add_child(template_name)
+	template_group = OptionButton.new()
+	template_group.focus_mode = Control.FOCUS_NONE
+	template_group.fit_to_longest_item = false
+	template_group.clip_text = true
+	template_group.tooltip_text = "Which group the line is about. IN = those in it, NOT IN = everyone but those. Several: IN \"Rats\" OR \"Bats\".\nPick creatures or characters, then Selection > Groups... to make groups."
+	template_group.visible = false
+	template_group.item_selected.connect(func(_i): template_line.text = _template_text(template_list.selected))
+	box.add_child(template_group)
 	template_sound = OptionButton.new()
 	template_sound.focus_mode = Control.FOCUS_NONE
 	template_sound.fit_to_longest_item = false
@@ -7282,6 +7355,18 @@ func _on_template(i: int, pick := "") -> void:
 		template_sound.disabled = template_sound.item_count == 0
 		if template_sound.disabled:
 			template_sound.add_item("No sounds in Foundry's playlists yet.")
+	template_group.visible = t.contains("\"Group\"")
+	if template_group.visible:
+		var was = template_group.get_selected_metadata()
+		template_group.clear()
+		for g in groups:
+			template_group.add_item(str(g[1]))
+			template_group.set_item_metadata(-1, str(g[1]))
+			if str(g[1]) == was:
+				template_group.select(template_group.item_count - 1)
+		template_group.disabled = groups.is_empty()
+		if groups.is_empty():
+			template_group.add_item("No groups yet: Selection > Groups...")
 	template_name.visible = t.contains("\"Name\"")
 	if template_name.visible:
 		var was = template_name.get_selected_metadata()
@@ -7320,6 +7405,8 @@ func refresh_template(pick := "") -> void:
 # The builder's line, with real names filled in where it can.
 func _template_text(i: int) -> String:
 	var t: String = trigger_templates[i]
+	if t.contains("\"Group\"") and template_group.get_selected_metadata() != null:
+		t = t.replace("\"Group\"", "\"%s\"" % template_group.get_selected_metadata())
 	if t.begins_with("TELEPORT") and not checkpoints.is_empty():
 		return "TELEPORT \"%s\"" % checkpoints[0]["name"]
 	if t.contains("\"Door\""):

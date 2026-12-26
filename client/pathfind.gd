@@ -6,7 +6,7 @@ extends RefCounted
 # parts are links: through every door, and up and down stairs and ramps. A locked
 # door's link is on a layer of its own (LOCKED): ways normally leave it out, and one
 # search with it says which locked door is in the way. The rules bot opens shut doors
-# as a creature reaches them.
+# as a creature reaches them; those that open none (`doors` off) only use what is open now (CLEAR).
 # A bake is kept, for every order, until floors, walls, stairs or objects change;
 # locking a door only changes its link.
 #
@@ -26,14 +26,15 @@ const SPACE := 0.8             # how close a creature may stop to another one or
 const RING := 0.9              # places to stop at are looked for in rings this far apart
 const AROUND := 0.7            # one that stands in the way is passed at this distance
 const OPEN := 1                # navigation layers: everything but locked doors,
-const LOCKED := 2              # locked doors
+const LOCKED := 2              # locked doors,
+const CLEAR := 4               # everything but shut doors
 const SHEETS := SceneView.Carved.SHEETS  # levels from here on are floors in carved caves (carved_ways.gd)
 const CarvedWays := preload("res://carved_ways.gd")
 
 # The current bake, shared by all orders.
 static var _map := RID()
 static var _regions: Array = []
-static var _links := {}        # link -> {a, b: map points, pts: [Vector3 from a to b], door: key or "", locked}
+static var _links := {}        # link -> {a, b: map points, pts: [Vector3 from a to b], door: key or "", layers}
 static var _state := 0         # the scene it was made for (_scene_state)
 static var _sig := 0           # the outlines and links it was made from
 static var _baking := false
@@ -43,6 +44,7 @@ static var _land := Rect2()      # the ground storey's part of the map; beyond i
 static var _storeys: Array = []  # [lowest, highest] floor heights walked as one level
 
 var view: SceneView
+var doors := true              # false: for a creature that opens none, a shut one is a wall
 static var _caves: CarvedWays   # kept from order to order, as the bake is
 var _own := {}                 # room or line -> its level (_level_of_wall)
 
@@ -151,8 +153,8 @@ func _floor_y(p: Vector2, k: float) -> float:
 # ---------------- The map ----------------
 
 # Makes the map if the scene changed since the last time, and waits until it can be
-# used. False if there is nothing to walk on.
-func ready(tree: SceneTree) -> bool:
+# used. False if there is nothing to walk on. shut: someone who opens no doors is asked for too.
+func ready(tree: SceneTree, shut := false) -> bool:
 	while _baking or view.scene_loading or view._rebuild_queued:
 		await tree.process_frame
 	if not view.rock.is_empty():
@@ -173,9 +175,14 @@ func ready(tree: SceneTree) -> bool:
 	var changed := false
 	for l in _links:
 		var d: String = _links[l]["door"]
-		if d != "" and locked.has(d) != _links[l]["locked"]:
-			_links[l]["locked"] = locked.has(d)
-			NavigationServer2D.link_set_navigation_layers(l, LOCKED if locked.has(d) else OPEN)
+		if d == "":
+			continue
+		# (which doors stand open only matters to those who open none: nobody else waits for it)
+		var clear := (CLEAR if view.door_open.has(d) else 0) if shut else int(_links[l]["layers"]) & CLEAR
+		var layers := LOCKED if locked.has(d) else OPEN | clear
+		if layers != _links[l]["layers"]:
+			_links[l]["layers"] = layers
+			NavigationServer2D.link_set_navigation_layers(l, layers)
 			changed = true
 	if changed:
 		await _synced(tree)
@@ -277,7 +284,8 @@ func _bake(tree: SceneTree, list: Array, src: Array, links: Array) -> void:
 		NavigationServer2D.link_set_bidirectional(link, true)
 		NavigationServer2D.link_set_start_position(link, a)
 		NavigationServer2D.link_set_end_position(link, b)
-		_links[link] = {"a": a, "b": b, "pts": l["pts"], "door": l["door"], "locked": false}
+		NavigationServer2D.link_set_navigation_layers(link, OPEN | CLEAR)
+		_links[link] = {"a": a, "b": b, "pts": l["pts"], "door": l["door"], "layers": OPEN | CLEAR}
 	await _synced(tree)
 
 
@@ -285,6 +293,7 @@ func _add_region(poly: NavigationPolygon) -> void:
 	var region := NavigationServer2D.region_create()
 	NavigationServer2D.region_set_use_async_iterations(region, false)
 	NavigationServer2D.region_set_map(region, _map)
+	NavigationServer2D.region_set_navigation_layers(region, OPEN | CLEAR)
 	NavigationServer2D.region_set_navigation_polygon(region, poly)
 	_regions.append(region)
 
@@ -649,8 +658,8 @@ func nearest(q: Vector3, k: float) -> Vector3:
 #   points   what to walk along (Vector3, without the start); stairs and floors at their height
 #   length   how far that is on the ground
 #   reached  whether it ends at `to` (else it ends as near as there is a way)
-#   locked   key of the locked door that is in the way, "" if it isn't one: then it
-#            ends in front of that door
+#   locked   key of the door that is in the way (locked, or shut for one who opens none), "" if
+#            it isn't one: then it ends in front of that door
 # around: Vector2 -> level of those who stand still; they are walked round where there is room.
 func find(from: Vector3, to: Vector3, around := {}) -> Dictionary:
 	# Beyond the map a way goes straight, to or from the map's edge.
@@ -733,7 +742,7 @@ func _search(start: Array, goal: Vector2, through_locked: bool) -> Dictionary:
 	ask.map = _map
 	ask.start_position = start[0]
 	ask.target_position = goal
-	ask.navigation_layers = OPEN | LOCKED if through_locked else OPEN
+	ask.navigation_layers = OPEN | LOCKED | CLEAR if through_locked else _mine()
 	ask.path_search_max_polygons = 0  # search the whole map, however big
 	ask.path_search_max_distance = 0.0
 	var res := NavigationPathQueryResult2D.new()
@@ -752,7 +761,7 @@ func _search(start: Array, goal: Vector2, through_locked: bool) -> Dictionary:
 			var on: Array = l["pts"].duplicate()
 			if over[1]:
 				on.reverse()
-			if l["locked"] and locked == "":
+			if not (l["layers"] & _mine()) and locked == "":
 				locked = l["door"]
 				cut = pts.size() + 1
 			pts.append_array(on)
@@ -805,6 +814,11 @@ static func _link_between(a: Vector2, b: Vector2, rid: RID) -> Variant:
 	return null
 
 
+# The doors it can go through.
+func _mine() -> int:
+	return OPEN if doors else CLEAR
+
+
 # Whether a body can go straight from a to b on level k.
 func _clear(a: Vector2, b: Vector2, k: float) -> bool:
 	var ma := _on_map(a, k)
@@ -812,7 +826,7 @@ func _clear(a: Vector2, b: Vector2, k: float) -> bool:
 	if NavigationServer2D.map_get_closest_point(_map, mb).distance_to(mb) > 0.05 \
 			or NavigationServer2D.map_get_closest_point(_map, ma).distance_to(ma) > 0.05:
 		return false
-	var way := NavigationServer2D.map_get_path(_map, ma, mb, true, OPEN)
+	var way := NavigationServer2D.map_get_path(_map, ma, mb, true, _mine())
 	var length := 0.0
 	for i in range(1, way.size()):
 		length += way[i - 1].distance_to(way[i])
@@ -916,8 +930,8 @@ static func _is_full(full: Dictionary, p: Vector2) -> bool:
 
 
 # Whether q is only a short walk from g (not behind a wall).
-static func _near_by(g: Vector2, q: Vector2) -> bool:
-	var way := NavigationServer2D.map_get_path(_map, g, q, true, OPEN)
+func _near_by(g: Vector2, q: Vector2) -> bool:
+	var way := NavigationServer2D.map_get_path(_map, g, q, true, _mine())
 	if way.is_empty() or way[-1].distance_to(q) > 0.1:
 		return false
 	var length := 0.0
@@ -933,8 +947,10 @@ func why(way: Dictionary) -> String:
 	if way["locked"] == "":
 		return "No way on"
 	for i in view.doors.size():
-		if view.door_key(i) == way["locked"] and str(view.door_info[i].get("name", "")) != "":
-			return "Locked door \"%s\"" % view.door_info[i]["name"]
+		if view.door_key(i) == way["locked"]:
+			var info: Dictionary = view.door_info[i]
+			var what := "Locked door" if bool(view.door_locks.get(way["locked"], info.get("lock", false))) else "Shut door"
+			return what + (" \"%s\"" % info["name"] if str(info.get("name", "")) != "" else "")
 	return "Locked door"
 
 

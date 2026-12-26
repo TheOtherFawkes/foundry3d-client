@@ -868,3 +868,8 @@ Soft edges and masks (built 2026-12-23)
 Off by default. "Soft edges" with a width sits beside the brush settings, as brush softness does in Photoshop and Unreal's landscape tools; the click-to-smooth tool sits beside Surfaces, since it changes what is painted.
 Left does, right undoes it (sharp again), like Raise / lower.
 The mask has the three states of Unreal's paint restriction: off, only these, never these. It is one mask for all painting tools, so it can't be on in one and forgotten in another.
+
+Groups of creatures and characters (built 2026-12-26)
+
+As with Tagger for Foundry and Godot's own groups: a group is only a name, anybody can be in any number of them, and whoever uses one names it. No attitudes between groups, as Unreal's teams have: whom somebody runs from is set on the creature.
+A tick that only some of the picked ones have shows "2 of 5"; a click puts all of them in.

@@ -611,7 +611,12 @@ static func _line(line: String, names: Dictionary, spin: Transform2D, y: float) 
 		"teleport":
 			rename.call(1, words.size() - 1, names["checkpoints"])
 		"when", "if", "move", "patrol", "wander", "halt", "flee", "follow", "act", "turns":
+			var group := false  # (names of groups stay: IN "Rats" OR "Bats", GROUP "Rats")
 			for i in range(1, words.size()):
+				if not words[i][1]:
+					group = low.call(i) in ["in", "group"] or (group and low.call(i) == "or")
+				if group:
+					continue
 				if op == "if" and low.call(i - 1) in ["open", "locked"]:
 					rename.call(i, i, names["doors"])
 				elif words[i][1] or low.call(i - 1) == "named":

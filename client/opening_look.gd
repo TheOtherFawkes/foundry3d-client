@@ -145,3 +145,14 @@ static func main_button(b: Button, width := 200.0, size := 22) -> Button:
 	b.custom_minimum_size.x = width
 	b.add_theme_font_size_override("font_size", size)
 	return b
+
+
+# Which version this is (project.godot, application/config/version), top right on the picture.
+static func version(picture: Control) -> void:
+	var l := heading(Label.new(), 16)
+	l.name = "Version"
+	l.text = str(ProjectSettings.get_setting("application/config/version", ""))
+	l.add_theme_stylebox_override("normal", _plate(Color("100e10c0"), Color("5b4a34"), 1, 4))
+	picture.add_child(l)
+	l.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
+	l.grow_horizontal = Control.GROW_DIRECTION_BEGIN

@@ -81,7 +81,8 @@ A scene file places them with two more keys beside `scene` and `logic`:
   model of the asset library in its own size.
 - `rot` in radians, 0 = looking to -z. Optional per creature: `name`, `known`,
   `attitude`, `look`, `behave` (`move`: stay, wander, patrol with `points`
-  [[x, z, y]], follow; `flee`: {"on": 1, "from": "player", "within": 4}).
+  [[x, z, y]], follow; `flee`: {"on": 1, "from": "player", "within": 4};
+  `doors`: 0 = it opens no doors: a shut one is a wall to it).
 - A creature that stands in a scene once has its actor's name ("Hedda Grole"), several
   of a kind get numbers ("Risen 1", "Risen 2"). Scripts call them by these names;
   "Risen" means all of them.
@@ -268,12 +269,18 @@ each other are told apart. One statement per line, keywords in any case, `#` com
   `HALT "Name"`. Speed in squares a second (default 1.5). "Goblin" = the one called exactly that, else every
   "Goblin" with a number; "Goblin 2" = that one. `THAT` (no quotes) instead of a name = whoever or whatever the
   trigger's distance was measured to.
+- Groups the GM made (Selection > Groups...; they must exist): `IN "Rats"` = those in it, `NOT IN "Rats"` = everyone but
+  those, several with OR (`IN "Rats" OR "Bats"`). After player, enemy or anyone wherever a line says who:
+  `WHEN anyone NOT IN "Rats" WITHIN 3 OF GROUP "Rats"`, `IF [NOT] IN "Rats"` (whoever set the trigger off).
+  `GROUP "Rats"` in place of a name = everyone in it: `MOVE|PATROL|WANDER|FLEE|HALT|ACT GROUP "Rats" ...`,
+  `FLEE GROUP "Rats" FROM anyone NOT IN "Rats" WITHIN 5`, `TURNS START WITH GROUP "Rats"`.
+  `SPAWN warrior COUNT 2 IN "Rats"` puts the new ones in it.
 - Distances: `WHEN player|enemy|anyone|"Name" WITHIN n OF "Name"` (comes that near) and `... BEYOND n OF "Name"` (gets
   farther away than that), to a creature, character, named object or checkpoint, wherever it is at that moment, in a
   straight line in squares. They need no `cells`. `IF [NOT] [player|enemy|anyone|"Name"] WITHIN|BEYOND n OF "Name"|THAT`:
   nobody named = whoever set the trigger off.
   Creatures find their own way between the points: around walls and objects, through
-  unlocked doors (they open them), up and down stairs. At a locked door they stop.
+  unlocked doors (they open them, unless the GM set that they open none), up and down stairs. At a locked door they stop.
   With `STRAIGHT` they go through everything in a straight line, as objects always do.
 
 Example: a guard walks the hall and a cart rolls along when the scene opens.

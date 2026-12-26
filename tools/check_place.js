@@ -201,6 +201,19 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   for (const m of ["{'type': 'item-place', 'itemId': '" + karg.items.find((i) => i.name === "Rope").id + "', 'x': 7.0, 'y': 0.0, 'z': 7.0, 'lit': true}", `{'type': 'item-move', 'id': '${one.id}', 'x': -7.0, 'y': 0.0, 'z': 7.0}`]) await mike.ask({ do: `m._send(${m})` });
   await until(() => errors.length === 2 && errors.every((e) => /reach/.test(e)), "and him beyond his reach: " + errors.join(" | "), 5);
   check(count(karg, "Rope") === 1, "the rope is still his");
+  // What the GM laid there: players move it too.
+  const book = new Item({ id: "bookbookbookbook", name: "Book", type: "misc", system: {} });
+  game.items.push(book);
+  await gm.ask({ do: `m.dm.send.call({'type': 'loot-place', 'scene': 'hall', 'ref': {'src': 'world', 'id': '${book.id}'}, 'name': 'Book', 'count': 1, 'look': 'chest', 'x': -1.5, 'y': 0.0, 'z': -1.5})` });
+  await until(async () => (await loot()).some((l) => l.name === "Book"), "the GM lays a book there", 5);
+  const its = async () => (await loot(ann)).find((l) => l.name === "Book");
+  await stand(mike, [0, 0, 0]);
+  await look(mike, [-1.5, 0.2, -1.5]);
+  check(/P: move it/.test(await hint()), "Mike is offered to move it: " + (await hint()));
+  await mike.ask({ do: `m._send({'type': 'item-move', 'id': '${(await its()).id}', 'x': -2.0, 'y': 0.0, 'z': -1.0})` });
+  await until(async () => { const l = await its(); return l.x === -2 && l.z === -1; }, "he moves it, everybody sees it", 5);
+  await gm.ask({ do: `m.dm.send.call({'type': 'loot-remove', 'scene': 'hall', 'ids': ['${(await its()).id}']})` });
+  await until(async () => !(await its()), "gone again", 5);
   // The GM: no limits.
   await gm.ask({ do: `m.dm.send.call({'type': 'loot-move', 'scene': 'hall', 'items': [{'id': '${one.id}', 'x': -6.0, 'y': 0.0, 'z': -6.0, 'lies': true}]})` });
   await until(async () => (await loot()).some((l) => l.id === one.id && l.x === -6), "the GM moves it anywhere", 5);

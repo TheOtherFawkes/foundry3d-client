@@ -895,6 +895,7 @@ func _build_ui() -> void:
 	user_status = Opening.Status.new()
 	side.add_child(user_status)
 	splash.screens = [start_panel, connect_panel, gm_panel, user_panel]
+	Opening.version(splash)
 	splash.hold = _not_there_yet
 
 	# What the player sees while playing: pieces to move, resize and hide (hud.gd).
@@ -2058,7 +2059,7 @@ func _on_module_message(msg: Dictionary) -> void:
 					_send_path(true)
 				death.set_down(msg.get("down"), fresh)
 				_update_camera()
-		"npc-created", "enemy-placed", "object-rode", "char-owners", "behaviours", "cleanup", "status-list":
+		"npc-created", "enemy-placed", "object-rode", "char-owners", "behaviours", "groups", "cleanup", "status-list":
 			if is_dm:
 				dm.on_message(msg)
 		"away-notice":
@@ -4298,9 +4299,10 @@ func _answer_route(msg: Dictionary) -> void:
 	var out: Array = []
 	var pf := Pathfind.new(view)
 	var here = view
-	if await pf.ready(get_tree()) and here == view and msg.get("list") is Array:
+	var list: Array = msg["list"] if msg.get("list") is Array else []
+	if await pf.ready(get_tree(), list.any(func(a): return a.get("nd"))) and here == view:
 		var began := Time.get_ticks_usec()
-		for ask in msg["list"]:
+		for ask in list:
 			var id := str(ask.get("id", ""))
 			var from: Vector3
 			if ask.has("userId"):
