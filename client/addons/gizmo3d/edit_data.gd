@@ -10,6 +10,10 @@ var click_ray : Vector3
 var click_ray_pos : Vector3
 var center : Vector3
 var mouse_pos : Vector2
+## Added for this game: the mouse, the camera and the gizmo's size at the click.
+var click_pos : Vector2
+var click_camera : Transform3D
+var click_scale : float
 
 ## Rotation arc
 var rotation_axis : Vector3
