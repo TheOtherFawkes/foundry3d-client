@@ -335,7 +335,7 @@ func _find_out(o: Dictionary) -> bool:
 
 # Lying, not only at a slant: it stays as it was turned and touches the ground with its lowest point.
 func _is_tipped(o: Dictionary) -> bool:
-	return Basis.from_euler(Vector3(float(o.get("rx", 0.0)), 0.0, float(o.get("rz", 0.0)))).y.y < 0.8 and not _is_seat(o)
+	return view.resting.is_laid(o) or Basis.from_euler(Vector3(float(o.get("rx", 0.0)), 0.0, float(o.get("rz", 0.0)))).y.y < 0.8 and not _is_seat(o)
 
 
 # Tilted like this by the steep ground it stands on.
@@ -346,14 +346,14 @@ func _is_seat(o: Dictionary) -> bool:
 	return not s.is_empty() and absf(float(o.get("rx", 0.0)) - s["rx"]) < 0.02 and absf(float(o.get("rz", 0.0)) - s["rz"]) < 0.02
 
 
-# How far its lowest point is above its foot (mostly below: < 0) as it is turned now.
+# How far its lowest point is above its foot (mostly below: < 0) as it is turned now. (With the
+# distance to the floor the GM set for lying like this, resting.gd.)
 func _lowest(o: Dictionary) -> float:
 	var b := Basis.from_euler(Vector3(float(o.get("rx", 0.0)), 0.0, float(o.get("rz", 0.0))))
-	var box := bounds(o["kind"])
 	var low := INF
-	for i in 8:
-		low = minf(low, (b * (box.get_endpoint(i) * view.prop_scale(o))).y)
-	return low
+	for p in view.resting.hull(o["kind"]):
+		low = minf(low, (b * (p * view.prop_scale(o))).y)
+	return low - view.resting.lift(o["kind"], b.inverse() * Vector3.UP) * float(o["size"]) if low < INF else 0.0
 
 
 func tipped(id: int) -> bool:
@@ -492,6 +492,17 @@ func finish() -> void:
 		if view.props.has(id):
 			put(id)
 	_late = {}
+
+
+# On its side, or as the GM set it for its kind: its tilt is its own, not the ground's.
+func lies_flat(o: Dictionary) -> bool:
+	return _is_tipped(o)
+
+
+# It lies there as it was turned (resting.gd): on the floor or ground under it.
+func lie(id: int) -> void:
+	_know(view.props[id], true)
+	put(id)
 
 
 # Does something to an object (move, turn, resize); if it stood on the ground, it does after it too.

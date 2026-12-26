@@ -147,6 +147,23 @@ Actor.prototype.toObject = function () { return clone({ _id: this.id, name: this
   await undo();
   await until(() => near([2, 0, 2]), "Ctrl+Z in Play mode brings the item back, not the scene's change", 5);
   check(String(await gm.see("m.dm.view.base['t']")) === "sand", "... and the scene stays");
+  // Place surface: saved for the kind, the picked one lies like that on both screens, also hung in the air and bigger.
+  await click([2, 0.15, 2]);
+  await wait(300);
+  const kind = await gm.see("m.dm._picked_kind()[0]");
+  await gm.ask({ do: "m.dm.open_place_surface(m.dm._picked_kind()[0], m.dm._picked_kind()[1])\n\tm.dm.place_surface.lay_on(m.dm.place_surface._sides.filter(func(s): return absf(s['n'].y) < 0.1)[0])\n\tm.dm.place_surface.get_ok_button().pressed.emit()\n\tm.dm.place_surface.hide()" });
+  const stands = (g, v) => g.see(`(func(): var n = ${v}.props[${v}.laid['${low.id}']]['node'].transform; return [n.origin, n.basis.x, n.basis.y, n.basis.z].map(func(q): return "%.2f %.2f %.2f" % [q.x + 0.001, q.y + 0.001, q.z + 0.001])).call()`);
+  const both = async () => JSON.stringify(await stands(gm, "m.dm.view")) === JSON.stringify(await stands(mike, "m.view"));
+  const up = async () => Number(String((await stands(mike, "m.view"))[2]).split(" ")[1]);
+  await until(async () => (await mike.see(`m.view.resting.list.has('${kind}')`)) && Math.abs(await up()) < 0.05, "Place surface: it lies on its side for the player", 8);
+  check(await both(), "... exactly as for the GM");
+  check((game.user.flags?.foundry3d?.resting || "").includes(kind), "... and Foundry keeps it");
+  await gm.ask({ do: `m.dm.laid._place_at('${low.id}', Vector3(2, 1.5, 2))` });
+  await until(async () => (await laid()).some((l) => l.id === low.id && l.h === 1.5 && l.r && l.y === 0), "hung in the air", 5);
+  await wait(500);
+  check(await both(), "... for both");
+  await gm.ask({ do: `m.dm.laid._place_at('${low.id}', Vector3(2, 0, 2))` });
+  await until(async () => (await laid()).some((l) => l.id === low.id && !l.h), "and down again", 5);
   await click([2, 0.15, 2]);
   await gm.ask({ do: "m.dm._on_edit_menu(5)" });
   await until(count(0), "Edit > Delete", 5);

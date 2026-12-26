@@ -291,6 +291,7 @@ async function install() {
   page = tab;
   music.state ??= musicKeep.read(worldId); // what played when the rules bot was last stopped
   await music.start(page);
+  resting = await foundry(F.resting);
   if (page !== tab) throw new Error("The connection to Foundry was lost again.");
   worldName = s.world;
   entering = false;
@@ -396,6 +397,7 @@ async function resume() {
   for (const id of new Set([...dms.keys(), ...[...sessions.keys()].filter(isHere)])) {
     send({ to: id, type: "back" }); // what they asked for meanwhile didn't reach us
     send(levelsMessage(id));
+    sendResting(id);
     send(mixMessage(id));
     send({ to: id, type: "hush", on: hushed });
     sendRollLog(id);
@@ -566,6 +568,13 @@ const music = new Music({
   onLevels: () => send(levelsMessage("all")),
   onState: (state) => musicKeep.write(worldId, state),
 });
+
+// How things lie on floors, walls and ceilings (client resting.gd): kind -> { floor, wall, ceiling }.
+let resting = {};
+function sendResting(to) {
+  const all = Object.entries(resting);
+  for (let i = 0; i === 0 || i < all.length; i += 100) send({ to, type: "resting", first: i === 0, kinds: Object.fromEntries(all.slice(i, i + 100)) });
+}
 const levelsMessage = (to) => ({ to, type: "levels", ...music.levels }); // the GM's volumes for everyone
 
 // The world clock (clock.js): Foundry's world time.
@@ -1524,26 +1533,28 @@ function cleanScene(scene) {
       const uid = Number.isInteger(o[14]) && o[14] > 0 ? Math.min(2147483647, o[14]) : 0;
       const par = Number.isInteger(o[15]) && o[15] > 0 ? Math.min(2147483647, o[15]) : 0;
       // Mount side (client "m"): kept only when the DM overrode the kind's own.
-      const mnt = ["base", "back", "top"].includes(o[16]) ? o[16] : "";
+      const mnt = isSide(o[16]) ? o[16] : "";
       // Stretched in height (client "v"), 1 = not.
       const tall = num(o[17]) && o[17] > 0 ? Math.max(0.001, Math.round(o[17] * 1000) / 1000) : 1;
       const far = o[18] ? 1 : 0; // always visible: the players' draw distance doesn't hide it
       const fog = far && num(o[19]) ? Math.min(1, Math.max(0, Math.round(o[19] * 1000) / 1000)) : 0; // ... and how much fog lies on it, near or far
       const soft = num(o[20]) && o[20] > 0 ? Math.round(o[20] * 1000) / 1000 : 0; // how wide the ground fades up on it (client soft_joins.gd)
       const sit = [-1, 1, 2].includes(o[21]) ? o[21] : 0; // on uneven ground: 1 level, 2 tilted; -1 = put on the ground when loaded (client footing.gd)
-      const link = uid > 0 || mnt !== "" || tall !== 1 || far === 1 || soft > 0 || sit !== 0;
+      const like = [1, 2, 3].includes(o[22]) ? o[22] : 0; // a floor, wall or ceiling for what is put on it (client resting.gd)
+      const link = uid > 0 || mnt !== "" || tall !== 1 || far === 1 || soft > 0 || sit !== 0 || like > 0;
       if (oy !== 0 || name || blk >= 0 || hh || tilt || link) out.push(oy);
       if (name || blk >= 0 || hh || tilt || link) out.push(name); // a name scripts use (MOVE, PATROL) and lights/sounds attach to
       if (blk >= 0 || hh || tilt || link) out.push(blk);
       if (hh || tilt || link) out.push(hh);
       if (tilt || link) out.push(tx, tz);
       if (link) out.push(uid, par);
-      if (mnt || tall !== 1 || far || soft || sit) out.push(mnt);
-      if (tall !== 1 || far || soft || sit) out.push(tall);
-      if (far || soft || sit) out.push(far);
-      if (fog || soft || sit) out.push(fog);
-      if (soft || sit) out.push(soft);
-      if (sit) out.push(sit);
+      if (mnt || tall !== 1 || far || soft || sit || like) out.push(mnt);
+      if (tall !== 1 || far || soft || sit || like) out.push(tall);
+      if (far || soft || sit || like) out.push(far);
+      if (fog || soft || sit || like) out.push(fog);
+      if (soft || sit || like) out.push(soft);
+      if (sit || like) out.push(sit);
+      if (like) out.push(like);
       return out;
     });
   // Shape rooms (step 7): polygons drawn in order; they merge in the clients.
@@ -2034,6 +2045,19 @@ function isObjectKind(m) {
     || /^model:[0-9a-f]{16}$/.test(m) || /^[a-z0-9_]{1,30}$/.test(m));
 }
 
+// Which side of a thing lies on the surface: a name, or the direction away from it (client resting.gd).
+const isSide = (m) => ["base", "back", "top"].includes(m) || (typeof m === "string" && /^-?\d(\.\d{1,3})?(,-?\d(\.\d{1,3})?){2}$/.test(m));
+
+// How a laid item lies, if not as usual: turned, how high over the floor, its size, on which side.
+function lies(l) {
+  const out = {};
+  if (Array.isArray(l.r) && l.r.length === 3 && l.r.every(Number.isFinite)) out.r = l.r.map((n) => Math.round(n * 1e5) / 1e5);
+  if (Number.isFinite(l.h)) out.h = Math.round(l.h * 1000) / 1000;
+  if (Number.isFinite(l.s) && l.s > 0 && l.s !== 1) out.s = Math.max(0.001, Math.round(l.s * 1000) / 1000);
+  if (isSide(l.m)) out.m = l.m;
+  return out;
+}
+
 // What a laid item looks like: an object of the game, or a model of the asset library.
 function laidLook(k) {
   return PROP_KINDS.includes(k) || (isObjectKind(k) && k.startsWith("asset:")) ? k : "chest";
@@ -2047,7 +2071,7 @@ function cleanText(t, max, multiline) {
 // shown: these lie in the players' scene (else in one that only a GM views).
 function lootMessage(to, scene, list) {
   return { to, type: "loot", scene, shown: isLive(scene),
-    items: list.map(({ id, name, count, x, z, y, look }) => ({ id, name, count, x, z, y, look })) };
+    items: list.map((l) => ({ id: l.id, name: l.name, count: l.count, x: l.x, z: l.z, y: l.y, look: l.look, ...lies(l) })) };
 }
 
 // Every scene's items, read from Foundry once.
@@ -2082,7 +2106,7 @@ async function readLoot(fileName) {
     const ref = cleanRef(l && l.ref), money = l && typeof l.money === "string" ? l.money : ""; // money: where it goes on a character
     if (!(ref || money) || !Number.isFinite(l.x) || !Number.isFinite(l.z)) continue;
     list.push({ id: String(nextLootId++), ...(money ? { money } : { ref }), name: cleanText(l.name, 200) || "Item", count: Math.max(1, Math.round(Number(l.count) || 1)),
-      x: l.x, z: l.z, y: Number.isFinite(l.y) ? l.y : 0, look: laidLook(l.look), ...(typeof l.join === "string" ? { join: l.join } : {}) });
+      x: l.x, z: l.z, y: Number.isFinite(l.y) ? l.y : 0, look: laidLook(l.look), ...lies(l), ...(typeof l.join === "string" ? { join: l.join } : {}) });
   }
   return list;
 }
@@ -3413,6 +3437,7 @@ function greet(from) {
 // What a player gets once they are in: music, the dice log, their characters, and on with the last one.
 async function settle(from) {
   send(levelsMessage(from));
+  sendResting(from);
   send(mixMessage(from));
   if (clock.ready) send(clock.message(from));
   send({ to: from, type: "hush", on: hushed }); // (also "off": they may have left while it was on)
@@ -3706,6 +3731,7 @@ async function handle(from, msg) {
           send({ to: from, type: "looks", list: [...sessions].map(([userId, s]) => lookOf(userId, s)) });
           send({ to: from, type: "turn-state", active: false });
           send(levelsMessage(from));
+          sendResting(from);
           send(mixMessage(from));
           if (clock.ready) send(clock.message(from));
           send({ to: from, type: "hush", on: hushed });
@@ -5078,6 +5104,22 @@ async function handle(from, msg) {
         if (l) await lightsChanged();
         break;
       }
+      case "resting-set": {
+        // The GM's Place surface window. set: null = as usual again.
+        requireDm(from);
+        const kind = String(msg.kind);
+        if (!isObjectKind(kind)) throw new Error("No such object.");
+        const set = {};
+        for (const k of ["floor", "wall", "ceiling"]) {
+          const e = isRecord(msg.set) ? msg.set[k] : null;
+          if (Array.isArray(e) && e.length === 5 && e.every(Number.isFinite) && Math.hypot(...e.slice(0, 4)) > 0.5) set[k] = e;
+        }
+        if (Object.keys(set).length) resting[kind] = set;
+        else delete resting[kind];
+        send({ to: "all", type: "resting", kinds: { [kind]: set } });
+        await foundry(F.resting, { list: resting });
+        break;
+      }
       case "loot-place": {
         requireDm(from);
         const sceneName = sceneOf(msg);
@@ -5091,7 +5133,7 @@ async function handle(from, msg) {
           count: Math.max(1, Math.round(Number(msg.count) || 1)),
           x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100,
           y: Math.round((Number(msg.y) || 0) * 100) / 100, // (below 0 in dug-out ground)
-          look: laidLook(msg.look),
+          look: laidLook(msg.look), ...lies(msg),
         });
         send({ to: from, type: "loot-laid", scene: sceneName, id }); // (so that the GM's game can undo it)
         await lootChanged(sceneName);
@@ -5106,7 +5148,8 @@ async function handle(from, msg) {
         for (const to of Array.isArray(msg.items) ? msg.items : []) {
           const l = items.find((i) => i.id === String(to?.id)), at = [to?.x, to?.z, to?.y].map(round);
           if (!l || !at.every(Number.isFinite)) continue;
-          Object.assign(l, { x: at[0], z: at[1], y: at[2] });
+          if (to.lies === true) for (const k of ["r", "h", "s", "m"]) delete l[k]; // (all of it comes along)
+          Object.assign(l, { x: at[0], z: at[1], y: at[2] }, to.lies === true ? lies(to) : {});
           moved = true;
         }
         if (moved) await lootChanged(sceneName);

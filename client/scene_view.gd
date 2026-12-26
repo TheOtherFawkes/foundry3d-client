@@ -69,6 +69,7 @@ const Rooms := preload("res://rooms.gd")
 const RoomBuild := preload("res://room_build.gd")
 const Bumpy := preload("res://bumpy.gd")
 const Footing := preload("res://footing.gd")
+const Resting := preload("res://resting.gd")
 const Areas := preload("res://areas.gd")
 const Terrain := preload("res://terrain.gd")
 const TerrainSheet := preload("res://terrain_sheet.gd")
@@ -168,6 +169,7 @@ var ground_gen := 0            # changes with the ground areas (_build_gen too, 
 var _filled_ramps := {}        # index in ramps -> its mesh (reaches down to the ground)
 var _door_gaps: Array = []     # [[a, b, y]] doorway openings (the Fill tool treats them as closed)
 var moving_rooms := false      # rooms or walls are being dragged (dm_builder.gd)
+var resting: Resting            # how things lie on floors, walls and ceilings, as the GM set it
 var footing: Footing            # the ground as it is seen: feet, cameras and objects on it
 var built: RoomBuild          # which part of it stands, so that a change makes only what it touches anew
 var _unit: RoomBuild.Unit     # the wall being built: what is put in the scene belongs to it
@@ -233,6 +235,7 @@ func _init() -> void:
 	roof_mesh.size = Vector3(1, FLOOR_THICK, 1)
 	built = RoomBuild.new(self)
 	footing = Footing.new(self)
+	resting = Resting.new(self)
 	_room_root = Node3D.new()
 	add_child(_room_root)
 	_ground_root = Node3D.new()
@@ -383,7 +386,8 @@ func to_data() -> Dictionary:
 		var far := 1 if v.get("far", false) else 0  # always visible: no draw distance
 		var se := snappedf(float(v.get("se", 0.0)), 0.001)  # how far the ground climbs up on it (soft_joins.gd)
 		var sit := int(v.get("sit", 0))  # how it stands on uneven ground (footing.gd)
-		var more := link or mnt != "" or tall != 1.0 or far == 1 or se > 0.0 or sit != 0
+		var like := int(v.get("as", 0))  # floor, wall or ceiling for what is put on it (resting.gd)
+		var more := link or mnt != "" or tall != 1.0 or far == 1 or se > 0.0 or sit != 0 or like != 0
 		if str(v.get("name", "")) != "" or blk >= 0 or hh != 0.0 or tilt or more:
 			oa.append(str(v.get("name", "")))
 		if blk >= 0 or hh != 0.0 or tilt or more:
@@ -396,18 +400,20 @@ func to_data() -> Dictionary:
 		if more:
 			oa.append(int(v["u"]) if link else 0)
 			oa.append(pu)
-		if mnt != "" or tall != 1.0 or far == 1 or se > 0.0 or sit != 0:
+		if mnt != "" or tall != 1.0 or far == 1 or se > 0.0 or sit != 0 or like != 0:
 			oa.append(mnt)
-		if tall != 1.0 or far == 1 or se > 0.0 or sit != 0:
+		if tall != 1.0 or far == 1 or se > 0.0 or sit != 0 or like != 0:
 			oa.append(tall)
-		if far == 1 or se > 0.0 or sit != 0:
+		if far == 1 or se > 0.0 or sit != 0 or like != 0:
 			oa.append(far)
-			if v.get("fa", 0.0) > 0.0 or se > 0.0 or sit != 0:
+			if v.get("fa", 0.0) > 0.0 or se > 0.0 or sit != 0 or like != 0:
 				oa.append(v.get("fa", 0.0))
-		if se > 0.0 or sit != 0:
+		if se > 0.0 or sit != 0 or like != 0:
 			oa.append(se)
-		if sit != 0:
+		if sit != 0 or like != 0:
 			oa.append(sit)
+		if like != 0:
+			oa.append(like)
 		o.append(oa)
 	var rm := []
 	for r in rooms:
@@ -1011,7 +1017,7 @@ func _load_prop(o, spec_at: Callable) -> int:
 		next_uid = maxi(next_uid, u + 1)
 		if on > 0:
 			props[pid]["p"] = on
-	if pid >= 0 and o.size() >= 17 and str(o[16]) in ["base", "back", "top"]:
+	if pid >= 0 and o.size() >= 17 and Resting.is_side(o[16]):
 		props[pid]["m"] = str(o[16])  # an overridden mount side
 	if pid >= 0 and o.size() >= 18 and _is_num(o[17]) and float(o[17]) > 0.0:
 		stretch_prop(pid, float(o[17]))
@@ -1030,6 +1036,8 @@ func _load_prop(o, spec_at: Callable) -> int:
 func _read_sit(p: Dictionary, o: Array) -> void:
 	if o.size() >= 22 and _is_num(o[21]) and int(o[21]) in [Footing.NOT_YET, Footing.LEVEL, Footing.TILTED]:
 		p["sit"] = int(o[21])
+	if o.size() >= 23 and _is_num(o[22]) and int(o[22]) in [1, 2, 3]:
+		p["as"] = int(o[22])  # what it counts as for what is put on it (resting.gd)
 
 
 const SHAPE_PARTS := ["rooms", "lines", "doors", "windows", "pieces", "ramps"]
@@ -1464,11 +1472,12 @@ func _change_prop(id: int, o: Array, spec_at: Callable) -> void:
 	if num.call(15, 0.0) > 0.0:
 		p["p"] = int(o[15])
 	p.erase("m")
-	if o.size() > 16 and str(o[16]) in ["base", "back", "top"]:
+	if o.size() > 16 and Resting.is_side(o[16]):
 		p["m"] = str(o[16])  # an overridden mount side
 	p["v"] = num.call(17, 1.0) if num.call(17, 1.0) > 0.0 else 1.0
 	set_prop_soft(id, num.call(20, 0.0))
 	p.erase("sit")
+	p.erase("as")
 	_read_sit(p, o)
 	footing.forget(id)
 	_links_ok = false
@@ -4272,6 +4281,14 @@ static func laid_models(list: Array) -> Array:
 	return list.map(func(l): return _laid_model(str(l.get("look", "chest")))[0]).filter(func(k): return k != "")
 
 
+# The object an item that looks like this is shown as: [kind, size].
+func laid_model(look: String) -> Array:
+	var model := _laid_model(look)
+	if model[0] == "" or Models._load(model[0]).is_empty():
+		model = [look if Props.KINDS.has(look) else "chest", 0.6]
+	return model
+
+
 # [model, size]: of the short names above, or an object of the Library in its own size.
 static func _laid_model(look: String) -> Array:
 	return [look, 1.0] if look.begins_with("asset:") else LAID_MODELS.get(look, ["", 0.6])
@@ -4283,18 +4300,28 @@ func laid_y(l: Dictionary) -> float:
 	return minf(floor_under(Vector2(l["x"], l["z"]), float(l.get("y", 0.0))), MAX_LEVEL)
 
 
+# r = how it is turned [rx, y, rz], h = how high over the floor (missing: it lies on it), s = its size
+# (1 = as usual), m = the side it lies on (props "m").
 func set_loot(list: Array) -> void:
+	var was := {}
 	for id in props.keys():
 		if props[id].get("world", "") == "loot":
-			remove_prop(id)
+			was[props[id]["laid"]] = id
 	laid = {}
+	for v in list:
+		var old: int = was.get(str(v.get("id", "")), -1) if v is Dictionary else -1
+		if old >= 0 and props[old].get("told") == v and not props[old].get("moved", false):
+			laid[props[old]["laid"]] = old  # nothing about it is new (the GM may be moving it just now)
+			was.erase(props[old]["laid"])
+	for id in was.values():
+		remove_prop(id)
 	for v in list:
 		if not (v is Dictionary) or not (v.get("x") is float or v.get("x") is int) or not (v.get("z") is float or v.get("z") is int):
 			continue
+		if laid.has(str(v.get("id", ""))):
+			continue
 		var look := str(v.get("look", "chest"))
-		var model := _laid_model(look)
-		if model[0] == "" or Models._load(model[0]).is_empty():
-			model = [look if Props.KINDS.has(look) else "chest", 0.6]
+		var model := laid_model(look)
 		var id := add_prop(model[0], float(v["x"]), float(v["z"]), 0.0, model[1], {}, 0, -1, maxf(laid_y(v), 0.0))
 		if id >= 0:
 			props[id]["y"] = laid_y(v)  # (below 0 in dug-out ground)
@@ -4302,7 +4329,26 @@ func set_loot(list: Array) -> void:
 			props[id]["world"] = "loot"
 			props[id]["laid"] = str(v.get("id", ""))
 			laid[props[id]["laid"]] = id
-			footing.lay(id)
+			props[id]["told"] = v
+			lay_loot(id, v)
+
+
+func lay_loot(id: int, v: Dictionary) -> void:
+	var o: Dictionary = props[id]
+	if float(v.get("s", 1.0)) != 1.0:
+		size_prop(id, float(o["size"]) * float(v["s"]))
+	if Resting.is_side(v.get("m")):
+		o["m"] = v["m"]
+	var r = v.get("r")
+	if r is Array and r.size() == 3:
+		turn_prop(id, r[1])
+		set_prop_tilt(id, r[0], r[2])
+	if v.has("h"):
+		set_prop_h(id, float(v["h"]))
+	elif r is Array:
+		footing.lie(id)
+	else:
+		footing.lay(id)
 
 
 func add_world_prop(v) -> void:

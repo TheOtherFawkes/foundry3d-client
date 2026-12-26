@@ -16,6 +16,7 @@ var _from = null             # where the mouse went down on one, or null
 var _marks: MeshInstance3D
 var _drawn := 0
 var _typed_ms := -1000
+var _by_hand := false        # a field of Selection is changed
 
 
 func _ready() -> void:
@@ -57,7 +58,58 @@ func place(id: String) -> Vector3:
 	var w: Array = dm.inspect_wait.get(id + "laid", [])
 	if not w.is_empty() and Time.get_ticks_msec() < w[1]:
 		return w[0]  # moved a moment ago: the bot's answer is on its way
-	return Vector3.ZERO if l.is_empty() else Vector3(l["x"], dm.view.laid_y(l), l["z"])
+	return Vector3.ZERO if l.is_empty() else Vector3(l["x"], dm.view.laid_y(l) + float(l.get("h", 0.0)), l["z"])
+
+
+# How it lies, as the rules bot keeps it: {r, h, s, m}, each only if it isn't as usual (bot.js lies).
+func lie(id: String) -> Dictionary:
+	var l := entry(id)
+	var w: Array = dm.inspect_wait.get(id + "laid", [])
+	if w.size() > 2 and Time.get_ticks_msec() < w[1]:
+		l = w[2]
+	var out := {}
+	for k in ["r", "h", "s", "m"]:
+		if l.has(k):
+			out[k] = l[k]
+	return out
+
+
+# ... and how it lies as an object of the scene, which was moved by the gizmo or laid anew.
+func _lie_of(o: Dictionary) -> Dictionary:
+	var out := {}
+	var usual: float = dm.view.laid_model(str(entry(o["laid"]).get("look", "chest")))[1]
+	var s := snappedf(float(o["size"]) / usual, 0.001)
+	if s != 1.0:
+		out["s"] = s
+	var r := [snappedf(float(o.get("rx", 0.0)), 0.00001), snappedf(float(o["rot"]), 0.00001), snappedf(float(o.get("rz", 0.0)), 0.00001)]
+	if dm.view.footing.rests(dm.view.laid[o["laid"]]):
+		if not dm.view.footing.lies_flat(o):
+			r = [0.0, r[1], 0.0]  # (only the ground tilts it)
+	else:
+		out["h"] = snappedf(float(o.get("h", 0.0)), 0.001)
+	if r != [0.0, 0.0, 0.0]:
+		out["r"] = r
+	if str(o.get("m", "")) != "":
+		out["m"] = o["m"]
+	return out
+
+
+# These objects of the scene (view.props), all laid items, were moved: the rules bot is told, as one step.
+func put_objects(ids: Array) -> void:
+	var list := []
+	for id in ids:
+		var o: Dictionary = dm.view.props[id]
+		o["moved"] = true  # (what is known of it from the rules bot no longer holds)
+		var p := Vector3(o["x"], float(o["y"]) + float(o.get("h", 0.0)), o["z"])
+		var how := _lie_of(o)
+		if how.has("h"):  # over the floor that is under it now
+			var y: float = dm.view.laid_y({"x": p.x, "z": p.z, "y": p.y + 0.05})
+			how["h"] = snappedf(p.y - y, 0.001)
+			p.y = y
+		else:
+			p.y = o["y"]
+		list.append([o["laid"], p, how])
+	move(list, _by_hand)
 
 
 func title() -> String:
@@ -128,7 +180,7 @@ func input(event: InputEvent) -> bool:
 		if moved:
 			dm.picker.forget()  # (or the next click on that spot would be the second one there)
 			if to != null:
-				move(dm.drag_group.map(func(o): return [o["id"], _spot(o["from"] + to - dm.drag_floor, to.y)]))
+				move(dm.drag_group.map(func(o): return [o["id"], _spot(o["from"] + to - dm.drag_floor, to.y), _dropped(o["id"])]))
 			return true
 		var next = dm.picker.release(event.position, not dm.edit_mode)  # a second click on the spot: what is behind
 		if next != null:
@@ -156,7 +208,21 @@ func input(event: InputEvent) -> bool:
 # ---------------- Changes ----------------
 
 func _items(list: Array) -> Array:
-	return list.map(func(e): return {"id": e[0], "x": snappedf(e[1].x, 0.01), "y": snappedf(e[1].y, 0.01), "z": snappedf(e[1].z, 0.01)})
+	return list.map(func(e): return {"id": e[0], "x": snappedf(e[1].x, 0.01), "y": snappedf(e[1].y, 0.01), "z": snappedf(e[1].z, 0.01), "lies": true}.merged(e[2]))
+
+
+# Dragged over the floor: what hung on a wall or stood on something lies on the floor there now.
+func _dropped(id: String) -> Dictionary:
+	var how := lie(id)
+	if how.has("h"):
+		var kind: String = dm.view.laid_model(str(entry(id).get("look", "chest")))[0]
+		var on: Array = dm.view.resting.of(kind, "floor")
+		for k in ["h", "m", "r"]:
+			how.erase(k)
+		if not on.is_empty():
+			var e := (on[0] as Basis).get_euler()
+			how["r"] = [e.x, e.y, e.z]
+	return how
 
 
 # The floor there, seen from height y.
@@ -185,14 +251,14 @@ func forget_steps() -> void:
 		list.assign(list.filter(func(s): return s.get("char", "") != "laid"))
 
 
-# list: [[id, Vector3], ...]. typed: from the Position fields, where quick changes are one step.
+# list: [[id, its place on the floor, how it lies (missing: as before)], ...]. typed: from the Position fields, where quick changes are one step.
 func move(list: Array, typed := false) -> void:
-	list = list.filter(func(e): return not entry(e[0]).is_empty())
+	list = list.filter(func(e): return not entry(e[0]).is_empty()).map(func(e): return e if e.size() > 2 else [e[0], e[1], lie(e[0])])
 	if list.is_empty():
 		return
-	var back := {"type": "loot-move", "items": _items(list.map(func(e): return [e[0], place(e[0])]))}
+	var back := {"type": "loot-move", "items": _items(list.map(func(e): return [e[0], place(e[0]) - Vector3(0, float(lie(e[0]).get("h", 0.0)), 0), lie(e[0])]))}
 	for e in list:
-		dm.inspect_wait[e[0] + "laid"] = [e[1], Time.get_ticks_msec() + 2000]
+		dm.inspect_wait[e[0] + "laid"] = [e[1] + Vector3(0, float(e[2].get("h", 0.0)), 0), Time.get_ticks_msec() + 2000, e[2]]
 	var msg := {"type": "loot-move", "items": _items(list)}
 	var last: Dictionary = dm.undo_stack.back() if not dm.undo_stack.is_empty() else {}
 	var now := Time.get_ticks_msec()
@@ -238,7 +304,46 @@ func _step(label: String, msg: Dictionary, back: Dictionary, now := true) -> voi
 
 # The fields in the Selection window.
 func fields(add: Callable, id: String) -> void:
-	add.call("Position", TYPE_VECTOR3, func(): return place(id).snapped(Vector3.ONE * 0.01), func(v): move([[id, _spot(v, v.y)]], true), "In metres; Y is the height.")
+	add.call("Position", TYPE_VECTOR3, func(): return place(id).snapped(Vector3.ONE * 0.01), func(v): _place_at(id, v), "In metres; Y is the height.")
+	add.call("Rotation", TYPE_VECTOR3, func():
+		var o := _object(id)
+		return Vector3(rad_to_deg(float(o.get("rx", 0.0))), rad_to_deg(float(o.get("rot", 0.0))), rad_to_deg(float(o.get("rz", 0.0)))).snapped(Vector3.ONE * 0.01),
+			func(v):
+				var o := _object(id)
+				if not o.is_empty():
+					var n: int = dm.view.laid[id]
+					var stood: bool = dm.view.footing.rests(n)
+					dm.view.turn_prop(n, deg_to_rad(v.y))
+					dm.view.set_prop_tilt(n, deg_to_rad(v.x), deg_to_rad(v.z))
+					if stood:
+						dm.view.footing.lie(n)
+					_typed(n), "In degrees; Y turns it on the spot, X and Z tilt it.")
+	add.call("Size", TYPE_FLOAT, func(): return float(lie(id).get("s", 1.0)), func(v):
+		var o := _object(id)
+		if not o.is_empty():
+			var n: int = dm.view.laid[id]
+			var usual: float = dm.view.laid_model(str(entry(id).get("look", "chest")))[1]
+			dm.view.footing.keep(n, func(): dm.view.size_prop(n, maxf(snappedf(v, 0.001), 0.001) * usual))
+			_typed(n), "1 = its usual size. No upper limit.")
+
+
+func _object(id: String) -> Dictionary:
+	return dm.view.props.get(dm.view.laid.get(id, -1), {})
+
+
+func _typed(n: int) -> void:
+	_by_hand = true
+	put_objects([n])
+	_by_hand = false
+
+
+# Typed: at that height, on the floor there if it is as good as on it.
+func _place_at(id: String, v: Vector3) -> void:
+	var how := lie(id)
+	var y := _spot(v, v.y).y
+	if how.has("h") or v.y - y > 0.02:
+		how["h"] = snappedf(v.y - y, 0.001)
+	move([[id, Vector3(v.x, y, v.z), how]], true)
 
 
 # ---------------- Marks ----------------

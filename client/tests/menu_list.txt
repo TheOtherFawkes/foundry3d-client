@@ -265,6 +265,7 @@ Selection | Button | Looks of its kind... | Play, picked creature; Play, picked 
 Selection | Button | Morale check | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | Button | Open / close it now | Scene, picked door
 Selection | Button | Paint it: Stone | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked two wall sections
+Selection | Button | Place surface... | Scene, picked object
 Selection | Button | Plain | Scene, picked two walls; Scene, picked two wall sections
 Selection | Button | Play as | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | Button | Random look | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
@@ -339,6 +340,7 @@ Tool settings | Button | Object | Play, tool Creature
 Tool settings | Button | Objects | Scene, tool Objects with Scatter
 Tool settings | Button | Pick on the map | Scene, tool Smooth edges with a mask
 Tool settings | Button | Place at random | Play, tool Creature
+Tool settings | Button | Place surface... | Scene, tool Objects; Scene, tool Objects with Scatter; Play, tool Item
 Tool settings | Button | Plain | Scene, tool Room; Scene, tool Walls; Scene, tool Walls, type 0; Scene, tool Walls, type 1; Scene, tool Walls, type 2
 Tool settings | Button | Reset all triggers | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line
 Tool settings | Button | Reset this trigger | Scene, tool Trigger zone; Scene, tool Trigger zone, a music line

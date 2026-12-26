@@ -68,6 +68,7 @@ const DmFrame := preload("res://dm_frame.gd")
 const DmGenerator := preload("res://dm_generator.gd")
 const DmFx := preload("res://dm_fx.gd")
 const Footing := preload("res://footing.gd")
+const Resting := preload("res://resting.gd")
 const BrushMarker := preload("res://brush_marker.gd")
 const BuildGrid := preload("res://build_grid.gd")
 const DmStickers := preload("res://dm_stickers.gd")
@@ -1249,6 +1250,7 @@ func _build_inspect_ui() -> void:
 			if e[0] == it[0]:
 				InputActions.bind_text(b, "tooltip_text", e[3] + (" ({%s})" % e[2] if e[2] != "" else ""))
 		thing_buttons[it[0]] = b
+	place_button = _place_button(box, _picked_kind)
 	_build_creature_box(box)
 	object_ride = preload("res://dm_object_ride.gd").new()
 	box.add_child(object_ride)
@@ -1268,7 +1270,6 @@ func _picked_door() -> int:
 	return -1
 
 
-# Shows what can be done with what is picked, and nothing else (every frame).
 func _show_light() -> void:
 	if light_label == null or not light_label.get_parent().is_visible_in_tree():
 		return
@@ -1287,6 +1288,7 @@ func _show_light() -> void:
 	light_label.visible = not said.is_empty()
 
 
+# Shows what can be done with what is picked, and nothing else (every frame).
 func _show_selection_parts() -> void:
 	var things: Array = builder.sel if edit_mode else []
 	var ids := selection.filter(func(i): return enemies.has(i))
@@ -1294,6 +1296,7 @@ func _show_selection_parts() -> void:
 	var who: bool = things.is_empty() and not (ids.is_empty() and folk.is_empty())
 	inspect_none.visible = things.is_empty() and not who and laid.picked.is_empty()
 	thing_row.visible = not things.is_empty()
+	place_button.visible = Resting.can(_picked_kind()[0])
 	if thing_row.visible:
 		var props := 0
 		var hung := false
@@ -1520,8 +1523,12 @@ func _inspect_object(id: int):
 		add.call("Follows ground", TYPE_BOOL, "ground", func(): return bool(o.call().get("t", false)), "Rises and sinks with the terrain under it.")
 	if view.footing.can_sit(id):
 		add.call("Uneven ground", TYPE_INT, "sit", func(): return int(o.call().get("sit", 0)), SIT_TIP, PROPERTY_HINT_ENUM, "Automatic:0,Level:1,Tilted:2")
-	add.call("Surface side", TYPE_INT, "m", func(): return maxi(0, ["", "base", "back", "top"].find(str(o.call().get("m", "")))),
-			"Which side sticks to a surface when you move it with the arrows.", PROPERTY_HINT_ENUM, "Kind's own:0,Base:1,Back:2,Top:3")
+	var lying := str(view.props[id].get("m", "")).contains(",")
+	add.call("Surface side", TYPE_INT, "m", func(): return 4 if str(o.call().get("m", "")).contains(",") else maxi(0, ["", "base", "back", "top"].find(str(o.call().get("m", "")))),
+			"Which side sticks to a surface when you move it with the arrows.", PROPERTY_HINT_ENUM, "Kind's own:0,Base:1,Back:2,Top:3" + (",As it lies:4" if lying else ""))
+	if not Models.Pic.is_pic(kind):
+		add.call("Counts as", TYPE_INT, "as", func(): return int(o.call().get("as", 0)),
+				"What it is for the things put on it: they lie on it as set for that surface with Place surface.\nAutomatic: the same as what it stands or hangs on itself.", PROPERTY_HINT_ENUM, "Automatic:0,Floor:1,Wall:2,Ceiling:3")
 	if kind.ends_with("_gen"):
 		add.call("Shape number", TYPE_INT, "seed", func(): return int(o.call().get("seed", 0)), "Every number makes a different shape.")
 	return p
@@ -1565,7 +1572,7 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 			load("res://clutter_editor.gd").keep_lights(self, {of: l})
 		return
 	var titles := {"name": "object name", "pos": "object position", "rot": "object rotation", "size": "object size", "t": "object texture",
-		"s": "texture scale", "r": "texture turn", "c": "object tint", "b": "object blocking", "ground": "object on ground", "m": "surface side", "seed": "object shape", "v": "object height", "far": "always visible", "fa": "fog on it", "sit": "on uneven ground",
+		"s": "texture scale", "r": "texture turn", "c": "object tint", "b": "object blocking", "ground": "object on ground", "m": "surface side", "seed": "object shape", "as": "counts as", "v": "object height", "far": "always visible", "fa": "fog on it", "sit": "on uneven ground",
 		"pt": "picture", "pn": "picture repeat", "pbend": "picture bend", "pface": "picture turning", "pc": "picture tint"}
 	_inspect_edit(titles[key], "prop:%d:%s" % [id, key], func():
 		var o: Dictionary = view.props[id]
@@ -1622,10 +1629,17 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 					o["y"] = 0.0
 				view.set_prop_h(id, top - float(o["y"]))
 			"m":
+				if int(v) == 4:
+					return
 				if int(v) > 0:
 					o["m"] = ["base", "back", "top"][int(v) - 1]
 				else:
 					o.erase("m")
+			"as":
+				if int(v) > 0:
+					o["as"] = int(v)
+				else:
+					o.erase("as")
 			"seed":
 				o["seed"] = clampi(int(v), 0, 0x7fffffff)  # what a scene file can hold
 				view._build_prop(o)
@@ -3618,7 +3632,7 @@ func _show_tool_parts() -> void:
 	var b: Button = (tool_buttons.get(tool) if edit_mode else gm_tool_buttons.get(gm_tool))
 	panels.set_heading("dm.tool", "Tool: " + (b.text if b != null else "Add a scene" if tool == "join" else tool))
 	tool_help.text = builder.help_text(tool) if edit_mode else {
-		"select": "Click a creature or player: pick it (Shift+click adds, drag on the ground: a box). Right click the ground: whoever is picked walks there. Right click a player with creatures picked: they go there and attack. Drag a creature, player or laid item: put it somewhere, through walls too. What you can do with it is in Selection.",
+		"select": "Click a creature or player: pick it (Shift+click adds, drag on the ground: a box). Right click the ground: whoever is picked walks there. Right click a player with creatures picked: they go there and attack. Drag a creature, player or laid item: put it somewhere, through walls too. A picked item has arrows and rings to move and turn it precisely. What you can do with it is in Selection.",
 		"measure": Pointer.HELP,
 		"place": InputActions.fmt("Pick a creature in the Library, then click where it goes. {rotate}: turn it. {cancel}: back to Select."),
 		"item": InputActions.fmt("Pick an item in the Library, then click where it lies. Players take it with {use}. {cancel}: back to Select."),
@@ -4767,6 +4781,7 @@ func _build_play_ui() -> void:
 	content.open_fill = open_fill
 	content.open_looks = _open_looks
 	content.browse = browse
+	content.place_surface = func(look: String): open_place_surface(view.laid_model(look)[0], [])
 	content.build(library_parts[false])
 	tool_parts["play:select"] = _part(tool_box)
 	var part := _part(tool_box)
@@ -5008,6 +5023,133 @@ func open_splash() -> void:
 
 
 # World > Clean up...
+# Where the Item tool's next item goes for the mouse there: {x, y, z of the floor under it, and how it
+# lies (bot.js lies)}: on the floor or ground seen there, on top of an object, or on a wall or ceiling
+# if the GM has set how such things lie (Place surface).
+func _item_spot(screen: Vector2, p: Vector3) -> Dictionary:
+	var spot = _floor_point(screen, true)  # not the build level's plane
+	var at: Vector3 = spot if spot != null else p
+	var model := view.laid_model(content.look_kind())
+	var kind: String = model[0]
+	var hit := view.surface_hit(camera.project_ray_origin(screen), camera.project_ray_normal(screen))
+	var on: int = view.prop_of_node(hit.get("node")) if not hit.is_empty() else -1
+	if on >= 0 and view.props[on].has("laid"):
+		on = -1
+	var n: Vector3 = hit.get("normal", Vector3.UP)
+	if n.dot(camera.project_ray_normal(screen)) > 0.0:
+		n = -n
+	if not hit.is_empty() and Resting.can(kind) and ((on >= 0 and (n.y > 0.5 or view.resting.has(kind))) or (on < 0 and n.y <= 0.5 and view.resting.has(kind))):
+		var surface := view.resting.status(on) if on >= 0 else Resting.surface_of(n)
+		var how := view.resting.of(kind, surface)
+		var put := Resting.place(view.resting.hull(kind), how if not how.is_empty() else Resting.usual(kind, surface), hit["position"], n, 0.0, model[1])
+		var o: Vector3 = put["pos"]
+		var e: Vector3 = (put["turn"] as Basis).get_euler()
+		var y := view.laid_y({"x": o.x, "z": o.z, "y": (hit["position"] as Vector3).y})
+		return {"x": o.x, "y": y, "z": o.z, "h": o.y - y, "r": [e.x, e.y, e.z], "m": put["m"]}
+	var out := {"x": at.x, "y": at.y, "z": at.z}
+	var how := view.resting.of(kind, "floor")
+	if not how.is_empty():
+		var put := view.resting.put(kind, "floor", at, Vector3.UP, 0.0, model[1])
+		var e: Vector3 = (put["turn"] as Basis).get_euler()
+		out.merge({"x": put["pos"].x, "z": put["pos"].z, "r": [e.x, e.y, e.z]}, true)
+	return out
+
+
+# The Place surface window for objects that look like this (place_surface.gd).
+var place_surface: ConfirmationDialog
+var place_button: Button       # Selection: opens it for what is picked
+
+
+func open_place_surface(kind: String, ids: Array) -> void:
+	if place_surface == null:
+		place_surface = load("res://place_surface.gd").new()
+		place_surface.dm = self
+		add_child(place_surface)
+	place_surface.open(kind, ids, view.resting.status(ids[0]) if not ids.is_empty() else "")
+
+
+# what: () -> [kind, the picked objects of it].
+func _place_button(into: Control, what: Callable) -> Button:
+	var b := _button(into, "Place surface...", func():
+		var w: Array = what.call()
+		open_place_surface(w[0], w[1]))
+	b.tooltip_text = "Sets how this kind of object lies on floors, walls and ceilings: click the side that goes on the surface, or turn it by hand. It counts for every one placed from then on, laid items too."
+	return b
+
+
+# The picked objects that all look alike: [kind, their numbers], or ["", []].
+func _picked_kind() -> Array:
+	var ids: Array = builder._picked_objects() if edit_mode else []
+	if ids.is_empty() and not laid.picked.is_empty():
+		ids = laid.picked.map(func(i): return view.laid.get(i, -1)).filter(func(id): return view.props.has(id))
+	if ids.is_empty() or ids.any(func(id): return view.props[id]["kind"] != view.props[ids[0]]["kind"]):
+		return ["", []]
+	return [view.props[ids[0]]["kind"], ids]
+
+
+# These objects lie where they are as it is set for their kind now.
+func lay_again(ids: Array) -> void:
+	var own: Array = ids.filter(func(id): return not view.props[id].has("laid"))
+	if not own.is_empty():
+		undo_mark("Place surface")
+		own.map(_lie_again)
+		undo_commit()
+		builder._show_marks()
+	var items: Array = ids.filter(func(id): return view.props[id].has("laid"))
+	items.map(_lie_again)
+	if not items.is_empty():
+		laid.put_objects(items)
+
+
+func _lie_again(id: int) -> void:
+	var o: Dictionary = view.props[id]
+	var surface: String = view.resting.status(id)
+	var how: Array = view.resting.of(o["kind"], surface)
+	if how.is_empty():
+		return
+	var g := (o["node"] as Node3D).transform.orthonormalized()
+	var stood: bool = view.footing.rests(id)
+	var m := str(o.get("m", ""))
+	var out := (g.basis * Resting.side(m if m != "" else Props.mount(o["kind"]))).normalized()
+	var p := Vector3(o["x"], o["y"], o["z"])
+	if stood:
+		out = Vector3.UP
+	else:
+		var hit := {}
+		var was := {}
+		for mi in (o["node"] as Node).find_children("*", "MeshInstance3D", true, false):
+			if not mi.has_meta("no_pick"):
+				mi.set_meta("no_pick", true)
+				was[mi] = true
+		hit = view.surface_hit(view.global_transform * (g.origin + out * 0.5), view.global_transform.basis * -out)
+		for mi in was:
+			mi.remove_meta("no_pick")
+		if hit.is_empty() or (hit["position"] as Vector3).distance_to(g.origin) > 2.0:
+			return  # it hangs in the air
+		p = view.to_local(hit["position"])
+		out = hit["normal"] if (hit["normal"] as Vector3).dot(out) > 0.0 else -hit["normal"]
+	var rot := float(o["rot"]) if g.basis.y.y > 0.99 else 0.0
+	if stood and Resting.upright(how):
+		view.turn_prop(id, rot + (how[0] as Basis).get_euler().y)
+		o.erase("seat")
+		view.footing.put(id)
+		return
+	var at: Dictionary = view.resting.put(o["kind"], surface, p, out, rot, o["size"], float(o.get("v", 1.0)))
+	var e: Vector3 = (at["turn"] as Basis).get_euler()
+	view.move_prop(id, at["pos"].x, at["pos"].z)
+	view.turn_prop(id, e.y)
+	view.set_prop_tilt(id, e.x, e.z)
+	if stood:
+		if Props.mount(o["kind"]) == "base":
+			o.erase("m")
+		else:
+			o["m"] = "base"
+		view.footing.lie(id)
+	else:
+		o["m"] = at["m"]
+		view.set_prop_h(id, at["pos"].y - float(o["y"]))
+
+
 func open_clean_up() -> void:
 	if clean_up == null:
 		clean_up = CleanUp.new()
@@ -5663,8 +5805,7 @@ func _gm_input(event: InputEvent) -> bool:
 			if gm_tool == "item":
 				if not _can_edit_enemies(true):
 					return true
-				var spot = _floor_point(event.position, true)  # the floor or ground seen there, not the build level's plane
-				var cm: Dictionary = content.item_message(spot if spot != null else p)
+				var cm: Dictionary = content.item_message(_item_spot(event.position, p))
 				if not cm.is_empty():
 					_send_here(cm)
 				return true
@@ -7279,9 +7420,10 @@ func _build_art_ui() -> void:
 	mount_pick.focus_mode = Control.FOCUS_NONE
 	for t in ["Kind's own", "Base", "Back", "Top"]:
 		mount_pick.add_item(t)
-	mount_pick.tooltip_text = "Which side of the next object touches the surface under the mouse.\nBase: it stands (sticks out of a wall, hangs upside down from a ceiling).\nBack: it hangs on a wall facing out.\nTop: it hangs from a ceiling.\nKind's own: what the object kind says (base unless set)."
+	mount_pick.tooltip_text = "Which side of the next object touches the surface under the mouse.\nBase: it stands (sticks out of a wall, hangs upside down from a ceiling).\nBack: it hangs on a wall facing out.\nTop: it hangs from a ceiling.\nKind's own: as set with Place surface, else what the object kind says (base unless set)."
 	mount_pick.item_selected.connect(func(_i): _update_preview(get_viewport().get_mouse_position()))
 	row.add_child(mount_pick)
+	_place_button(row, func(): return [prop_kind, []])
 	prop_block = CheckBox.new()
 	prop_block.text = "Blocks movement"
 	prop_block.tooltip_text = "Whether the next object, and the last placed or clicked one, stops walking."
@@ -7888,7 +8030,7 @@ func _placement(screen: Vector2) -> Dictionary:
 	var dir := camera.project_ray_normal(screen)
 	var hit := view.surface_hit(from, dir)
 	var ceil = null  # the room whose hidden ceiling the object goes on
-	var cave := view.rock.ceiling(Vector2(sp.x, sp.z), sp.y) if view.rock._through and _mount() == "top" and not pic else -INF
+	var cave := view.rock.ceiling(Vector2(sp.x, sp.z), sp.y) if view.rock._through and _hangs(_prop_kind()) and not pic else -INF
 	if view.levels_shown < INF:  # Hide above: the build level's own ceilings still take objects
 		if dir.y > 0.0:
 			# Seen from below (the camera inside the room): its ceiling, if nearer.
@@ -7899,7 +8041,7 @@ func _placement(screen: Vector2) -> Dictionary:
 					if SceneView.Rooms.inside([sh], Vector2(q.x, q.z)) and (hit.is_empty() or from.distance_to(q) < from.distance_to(hit["position"])):
 						hit = {"position": q, "normal": Vector3.DOWN}
 						ceil = sh
-		elif _mount() == "top" and not pic:
+		elif _hangs(_prop_kind()) and not pic:
 			# Hanging things: from the ceiling above the floor spot pointed at.
 			ceil = _ceiling_shape(Vector2(sp.x, sp.z))
 			if ceil != null:
@@ -7924,6 +8066,9 @@ func _placement(screen: Vector2) -> Dictionary:
 		if top > p.y + 0.1:
 			return {"x": p.x, "z": p.z, "y": view.edit_level, "h": p.y - view.edit_level, "rot": prop_rot, "rx": 0.0, "rz": 0.0,
 					"v": (top - p.y) / (_own_height("column_gen") * _prop_size())}
+	if not pic and mount_pick.selected <= 0 and view.resting.has(_prop_kind()):
+		var on := -1 if ground else view.prop_of_node(hit.get("node"))
+		return _lying(_prop_kind(), view.resting.status(on) if on >= 0 else Resting.surface_of(n), p, n, prop_rot, _prop_size(), ground).merged({"ceil": ceil, "on": on})
 	if mount == "base" and n.y > 0.5 and ground:
 		return _seated({"x": p.x, "z": p.z, "y": -1.0, "h": 0.0, "rot": wrapf(prop_rot + turn, -PI, PI), "rx": 0.0, "rz": 0.0}, _prop_kind(), _prop_size())
 	var off := mount_offset(_prop_kind(), mount, _prop_size(), 1.0, p)
@@ -7934,15 +8079,35 @@ func _placement(screen: Vector2) -> Dictionary:
 
 
 # A place on the floor or ground of the build level: standing on it as it is there, bumps and all.
-func _seated(pl: Dictionary, kind: String, size: float) -> Dictionary:
+func _seated(pl: Dictionary, kind: String, size: float, mount := "") -> Dictionary:
 	var low := view.edit_level < 0.01
-	if Footing.stands(kind, _mount(kind)):
+	if Footing.stands(kind, mount if mount != "" else _mount(kind)):
 		pl.merge(view.footing.seat(kind, pl["x"], pl["z"], view.terrain_y(Vector2(pl["x"], pl["z"])) if low else view.edit_level, low, pl["rot"], size, pl.get("v", 1.0)), true)
 	return pl
 
 
+# A place on something facing n at p, for a kind the GM has set with Place surface (resting.gd).
+func _lying(kind: String, surface: String, p: Vector3, n: Vector3, rot: float, size: float, ground: bool) -> Dictionary:
+	var how: Array = view.resting.of(kind, surface)
+	if ground and Resting.upright(how):
+		return _seated({"x": p.x, "z": p.z, "y": -1.0, "h": 0.0, "rot": wrapf(rot + (how[0] as Basis).get_euler().y, -PI, PI), "rx": 0.0, "rz": 0.0, "m": "base"}, kind, size, "base")
+	var at: Dictionary = view.resting.put(kind, surface, p, n, rot, size)
+	var e: Vector3 = (at["turn"] as Basis).get_euler()
+	var o: Vector3 = at["pos"]
+	var out := {"x": o.x, "z": o.z, "y": view.edit_level, "h": o.y - view.edit_level, "rot": e.y, "rx": e.x, "rz": e.z, "m": at["m"]}
+	if ground:
+		out["m"] = "base"
+		out["lie"] = true
+		if view.edit_level < 0.01:
+			out["y"] = -1.0
+			out["h"] = o.y - view.terrain_y(Vector2(o.x, o.z))
+	return out
+
+
 # How far an object's own middle lies from the surface at p its mount side touches.
 func mount_offset(kind: String, mount: String, size: float, stretch: float, p: Vector3) -> float:
+	if mount.contains(","):  # (resting.gd)
+		return view.resting.offset(kind, mount, size, stretch)
 	var bb := _kind_bounds(kind)
 	if Props.is_stone(kind):
 		if mount == "top":
@@ -8015,6 +8180,12 @@ func _show_ceiling(sh) -> void:
 func _mount(kind := _prop_kind()) -> String:
 	var i := mount_pick.selected if mount_pick != null else 0
 	return Props.mount(kind) if i <= 0 else ["base", "back", "top"][i - 1]
+
+
+# Whether the next object of this kind goes on ceilings, also those one looks at from above.
+func _hangs(kind: String) -> bool:
+	return _mount(kind) == "top" if mount_pick != null and mount_pick.selected > 0 or not view.resting.has(kind) \
+			else view.resting.list[kind].keys() == ["ceiling"]
 
 
 # The turn of an object whose mount side lies on a surface facing n; R (prop_rot)
@@ -8124,11 +8295,17 @@ func _name_prop(id: int) -> void:
 func _scatter_spot(kind: String, q: Vector2, size: float, rot: float) -> Dictionary:
 	var mount := _mount(kind)
 	var ground := view.terrain_y(q) if view.edit_level < 0.01 else view.edit_level
-	var top := _ceiling_at(q, ground) if mount == "top" or kind == "column_gen" else -INF
+	var top := _ceiling_at(q, ground) if mount == "top" or _hangs(kind) or kind == "column_gen" else -INF
 	var up := Vector3(snappedf(q.x, 0.05), 0.0, snappedf(q.y, 0.05))
 	var out := {"x": up.x, "z": up.z, "y": -1.0, "h": free_h if free_place else 0.0, "rot": rot, "rx": 0.0, "rz": 0.0}
 	if free_place:
 		return out
+	if mount_pick.selected <= 0 and view.resting.has(kind):
+		if not _hangs(kind):
+			return _lying(kind, "floor", Vector3(up.x, ground, up.z), Vector3.UP, rot, size, true)
+		if top == -INF:
+			return {}
+		return _lying(kind, "ceiling", Vector3(up.x, top - _bumps_down(q), up.z), Vector3.DOWN, rot, size, false)
 	if mount == "top":
 		if top == -INF:
 			return {}
@@ -8153,6 +8330,8 @@ func _dress_prop(id: int, pl: Dictionary) -> void:
 		view.props[id]["m"] = side  # the overridden mount side is kept (the gizmo re-sticks on it)
 	view.set_prop_h(id, pl["h"])
 	view.set_prop_tilt(id, pl["rx"], pl["rz"])
+	if pl.get("lie", false):
+		view.footing.lie(id)
 	if pl.has("v"):
 		view.stretch_prop(id, pl["v"])
 

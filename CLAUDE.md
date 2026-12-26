@@ -1341,3 +1341,12 @@ Build order (set 2026-12-12; one step per build):
 - **Tipped objects and creatures** (`footing.gd`): what lies on its side rests on the ground with its real lowest side and follows slopes; the gizmo's arrows turn with it.
 - **Night horizon:** sky pictures are evened out around the horizon (`scene_sky.gd _evened`), so no glow of the photographed place is left. Check: `tests/night_check.tscn`.
 - **Light levels** are the rules' own three (`scene_fx.gd light_at`: darkness, low light, fully lit), by each light's bright and dim range. Floors between storeys stop light too. The GM reads them in Selection > Light (Play mode). Check: `tests/light_check.tscn`.
+
+### Place surface, gizmo for laid items (owner asks, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** the GM is to "determine precisely how an object lays in the world"; "If only one is selected, for example wall, it will use that positioning on any designated surface"; "Objects will adopt the status of their parent"; "If a player wants to use a cart as a wall to build a makeshift lean-to, let them."
+- Set per kind of object for all scenes: flag `foundry3d.resting` of the bot's user, message `resting` to everybody (GM: `resting-set {kind, set}`). `client/resting.gd` is the one place that works out how something lies on a surface; it knows nothing of the builder, so that players' placing (not built yet) uses the same. Kinds without a setting lie as always.
+- Props: `m` may be a direction ("x,y,z", away from the surface), `as` (index 22) = what it counts as for things on it.
+- Laid items: `r` [tilt x, turn, tilt z], `h` (over the floor, only if not on it), `s`, `m`, each only if not as usual (`bot.js lies`). `loot-move` with `lies: true` replaces all of them. `set_loot` leaves unchanged items alone.
+- The gizmo is there for laid items in both modes; their steps are messages (`dm_laid.gd put_objects`), and the middle of an item (18 pixels) stays for dragging it over the floor.
+- Checks: `tests/resting_check.tscn` (`xvfb-run`), `tools/check_laid.js`.

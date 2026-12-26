@@ -49,6 +49,7 @@ var _player_ids: Array = []
 var _count: SpinBox
 var light_box                  # the light of the picked item (item_light_box.gd)
 var _look: Button              # what a laid item looks like
+var place_surface: Callable    # opens that window (dm_mode.gd): kind ->
 var _look_kind := "chest"      # ... an object's kind
 var browse: Callable           # set by dm_mode: the picture browser
 var _kind: LookKind
@@ -221,6 +222,7 @@ func build_item_tool(box: VBoxContainer) -> void:
 	_look.clip_text = true
 	_look.custom_minimum_size = Vector2(134, 0)
 	_look.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_button(box, "Place surface...", func(): place_surface.call(_look_kind)).tooltip_text = "Sets how things that look like this lie on floors, walls and ceilings: click the side that goes on the surface, or turn it by hand. It counts for every one placed from then on."
 	light_box = LightBox.new()
 	light_box.send = func(m: Dictionary): send.call(m)
 	box.add_child(light_box)
@@ -457,14 +459,18 @@ func dress() -> bool:
 
 
 # The Item tool's map click: the message to send, or {} (dm_mode sends it).
-func item_message(p: Vector3) -> Dictionary:
+func item_message(at: Dictionary) -> Dictionary:
 	var e := picked("items")
 	if e.is_empty():
 		_say("Pick an item in the Library first.")
 		return {}
 	_say("Laid '%s' in the scene." % e["name"])
 	return {"type": "loot-place", "ref": {"src": e["src"], "id": e["id"]}, "name": e["name"], "count": int(_count.value),
-			"look": _look_kind, "x": snappedf(p.x, 0.01), "z": snappedf(p.z, 0.01), "y": snappedf(p.y, 0.01)}
+			"look": _look_kind}.merged(at)
+
+
+func look_kind() -> String:
+	return _look_kind
 
 
 func _say(text: String) -> void:

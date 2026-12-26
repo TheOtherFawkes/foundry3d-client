@@ -2081,6 +2081,12 @@ async function listContent({ kind, query, source, rules }) {
 
 // The light of an item in the world or a compendium (core.js lightSettings) and what it counts under; light null: it can't be held. light: from now on
 // the light of every item of its name, wherever it is, but for those that were given another one by themselves.
+// How things lie on floors, walls and ceilings, for all scenes (flag foundry3d.resting of the bot's user). With a list: keeps it.
+async function resting({ list = null } = {}) {
+  if (list) await game.user.setFlag("foundry3d", "resting", JSON.stringify(list));
+  try { return JSON.parse(game.user.flags?.foundry3d?.resting || "{}") || {}; } catch { return {}; }
+}
+
 async function itemLight({ src, id, light = null }) {
   const item = src === "world" ? game.items.get(id) : await game.packs.get(src)?.getDocument(id);
   if (!item || item.documentName !== "Item") throw new Error("That item is no longer in Foundry.");
@@ -2625,6 +2631,7 @@ module.exports = {
   getPositions,
   hideToken,
   itemLight,
+  resting,
   tokenTorch,
   rollAbility,
   installCards,

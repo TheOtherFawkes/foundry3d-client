@@ -2162,6 +2162,8 @@ func _on_module_message(msg: Dictionary) -> void:
 			var v := ["master", "music", "ambience", "effects"].map(func(k): return clampf(float(msg.get(k, 1.0)), 0.0, 1.0))
 			settings.set_everyone(v[0], v[1], v[2], v[3])
 			dm.mixer.on_message(msg)
+		"resting":
+			view.resting.on_message(msg)
 		"hush":
 			# Stop all: the sounds placed in scenes, the rain and triggers are silent too, until it is taken back.
 			if joined:
@@ -2249,6 +2251,13 @@ func _on_module_message(msg: Dictionary) -> void:
 						laid.append({"id": str(l.get("id", "")), "name": str(l.get("name", "Item")),
 								"count": maxi(int(c), 1) if (c is int or c is float) else 1,
 								"x": float(l["x"]), "z": float(l["z"]), "y": float(l.get("y", 0.0)), "look": str(l.get("look", "chest"))})
+						for k in ["h", "s"]:
+							if num.call(k):
+								laid[-1][k] = float(l[k])
+						if l.get("r") is Array and l["r"].size() == 3 and l["r"].all(func(n): return n is float or n is int):
+							laid[-1]["r"] = l["r"]
+						if l.get("m") is String:
+							laid[-1]["m"] = l["m"]
 			var loot_here := not _other_scene(msg)
 			if loot_here:
 				loot = laid

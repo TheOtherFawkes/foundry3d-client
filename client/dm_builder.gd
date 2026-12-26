@@ -2637,6 +2637,8 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 			view.paint_prop(pid, (o["spec"] as Dictionary).duplicate(true))  # add_prop() leaves models their own look
 		if o.has("m"):
 			view.props[pid]["m"] = o["m"]  # an overridden mount side goes with the copy
+		if o.has("as"):
+			view.props[pid]["as"] = o["as"]
 		view.set_prop_far(pid, o.get("far", false), o.get("fa", 0.0))
 		view.set_prop_soft(pid, o.get("se", 0.0))
 		if o.has("sit"):

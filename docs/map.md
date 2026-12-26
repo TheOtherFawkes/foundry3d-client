@@ -177,6 +177,9 @@ there. "Target" notes below say where a job moves a part.
   starting data plus the GM's own file) and picks from them.
 - `client/dm_laid.gd`: the items lying in the scene, picked, dragged and taken away with Select in both
   modes, with undo (`rules-bot/bot.js` keeps them: `loot-place`, `loot-move`, `loot-remove`, `loot-back`).
+- `client/place_surface.gd`: the "Place surface" window (Objects and Item tools, Selection): how a kind of object lies on
+  floors, walls and ceilings. `client/resting.gd` (`view.resting`) knows it on every computer and works out places
+  (`resting-set`, `resting`); check: `tests/resting_check.tscn`.
 - `client/item_light_box.gd`: the light an item gives when it is held, in the Item tool and in Selection of a laid item
   (`item-light-get`, `item-light-set`, `item-light`); check: `tools/check_laid.js`. What counts: `rules-bot/core.js lightSettings`.
 - `client/dm_content.gd`: the Library in Play mode (creatures: the game's own
