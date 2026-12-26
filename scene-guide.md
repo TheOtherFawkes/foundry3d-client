@@ -216,13 +216,16 @@ In the Generator pick the preset "Carved cave", or Kind: Cave with Caves: Carved
 - What can be traded is what can be taken from a body. A character of your own that you aren't playing needs nobody's yes.
 - In a fight, only on the turn of one of the two. Reset turn takes the trade back; if the other one has used the things up already, the trade stays.
 
+## Rename a scene
+
+- **File > Rename...** gives the open scene another name; **File > Open...** has Rename... for any other. Everything in the scene stays with it, and you can do it while players are in it.
+
 ## Reload scene
 
 - **Reload scene** (top bar) makes the scene anew on your screen and for every player in it, as if everybody had left and come back. Use it when something looks wrong on somebody's screen. Where everybody stands, a running fight, opened doors and triggers that have gone off stay as they are.
 
 ## Log-in picture
 
-- **File > Rename...** gives the open scene another name; **File > Open...** has Rename... for any other. Everything in the scene stays with it, and you can do it while players are in it.
 - **File > Log-in picture...** sets what everybody sees behind the log-in screens, for the whole Foundry world. Pick one of the pictures in Foundry, or send your own with **From my computer...**; 1920 x 1080 or larger looks best. "The usual one" takes it back.
 - Without one, the picture set for the world in Foundry shows (Setup, Edit World, Background), else the game system's, else the game's own.
 - Players need nothing for it: it comes from Foundry once they have entered the address.
@@ -272,7 +275,7 @@ In the Generator pick the preset "Carved cave", or Kind: Cave with Caves: Carved
 A scene the party walks through by itself while the players talk: an endless road with scenery going by.
 
 - **Make one:** File > New, World window in Scene mode, tick **Travel scene**. Path and Shoulder are textures; Clutter is what stands beside the path (click it for the list with "How often", + adds a clutter list or the object picked in the Library). Path width, how dense and how far out the clutter stands, walking speed and group spread are below it. Sky, hour, weather and draw distance are the scene's own, as in any scene. Save and Show to players as usual.
-- **Set off:** World window in Play mode, **Set off**. **Stop** halts the party for a camp or an encounter, Set off goes on from there. The speed can be changed on the way. The trip ends when another scene is shown.
+- **Set off:** World window in Play mode, **Set off**. It first brings everybody back onto the road, wherever they ran, also characters nobody is playing and creatures that follow a player. **Stop** halts the party for a camp or an encounter, Set off goes on from there. The speed can be changed on the way. The trip ends when another scene is shown.
 - **Players** walk along by themselves, also while typing or with a window open. W and S let them get a little ahead or fall back, A and D move them sideways, the mouse looks around. They stay on the path and within the group's spread.
 - Characters nobody is playing and friendly creatures within 12 squares come along. Neutral and hostile creatures stay where they are.
 - A fight stops the trip. Set off again afterwards.

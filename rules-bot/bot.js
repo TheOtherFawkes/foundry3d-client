@@ -8930,6 +8930,13 @@ const travel = Travel({
   behave,
   walk: walkEnemy,
   write: writeTokens,
+  follows: (sc, b) => !!b.owners?.length && !b.dead && !b.body && !riders.driverOf(sc, b.id) && !riders.carried(sc, enemyKey(b.id)) && (behave.isFollowing(b) || !!playerIn("", b.id)),
+  put(sc, key, id, at) {
+    const who = key ? playerKey(key) : enemyKey(id);
+    const moved = placeBeing(sc, who, at);
+    zoneUpdate(sc, who, at.x, at.z, at.y, null); // (nothing goes off because of it)
+    return moved;
+  },
   playedAt: (b) => !!ridePlace(b.id) || [...possessed.values()].some((p) => p.enemy && p.tokenId === b.id),
   walkers: (sc) => [...sessions].filter(([key, s]) => s.scene === sc.name && !s.bodyElsewhere && !downNow.get(key) && (s.at || s.position) && !riders.carried(sc, playerKey(key)))
     .map(([key, s]) => ({ key, s, alone: !led.has(key) && !playerIn(key, "") && ![...possessed.values()].some((p) => p.ownerId === key) })),

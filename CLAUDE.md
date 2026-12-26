@@ -1338,3 +1338,9 @@ Build order (set 2026-12-12; one step per build):
 - Foundry can't delete files: the old one stays, marked as deleted, and its name is free again. Messages that still say the old name count for the new one (`renamed`, until another scene gets that name).
 - Messages: GM `scene-rename {name, to_name}`; bot `scene-renamed {was, name}` to all.
 - Check: `node tools/check_rename.js`.
+
+### Set off gathers everybody (owner ask, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "If players run off in totally random directions during a travel scene, they should all be coralled back to the road when the GM selects, "Head off"."
+- `travel.js gather`: at Set off, whoever isn't with the group on the road is put beside it at once, connected or not, also creatures that follow a player or that one plays. The group is where those on the road are, else where most are. Other creatures stay (friendly ones within 12 squares come along, as before).
+- Check: `node tools/check_travel.js`.

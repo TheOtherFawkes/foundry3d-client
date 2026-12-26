@@ -242,7 +242,7 @@ func sync() -> void:
 		var going := bool(trip.get("on", false))
 		_go.text = "Stop" if going else "Set off"
 		_go.tooltip_text = "The party stops where it is: for a camp or an encounter. Set off goes on from there." if going else \
-				"The party walks along the road by itself, from where it stands. Players can drift within the group. Friendly creatures beside them come along; a fight stops the walk."
+				"Brings everybody onto the road, wherever they ran, and the party walks along it by itself. Players can drift within the group. Friendly creatures beside them come along; a fight stops the walk."
 		if _spoken != dm.loaded_scene:
 			_speed.value = float(t["v"]) if not trip.has("v") or not going else float(trip["v"])
 	elif _list != null:
