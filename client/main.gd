@@ -2573,6 +2573,7 @@ func _update_my_body(delta: float) -> void:
 	if not riding.mine().is_empty():
 		speed = 0.0  # we sit, however fast it goes
 	for b in [my_body, my_shadow]:
+		b.lively = src == null or src.lively
 		b.set_motion(speed, backwards, delta)
 	_update_camera()
 
@@ -3711,6 +3712,7 @@ func _update_enemies(list: Array, all := true) -> void:
 		en["own_height"] = int(e.get("ho", 0)) > 0  # not its kind's
 		en["hand_height"] = int(e.get("ho", 0)) == 2  # ... nor its look's: set in Selection
 		(en["node"] as Avatar).keep_action(str(e.get("ac", "")))
+		(en["node"] as Avatar).lively = int(e.get("nb", 0)) == 0
 		(en["node"] as Node3D).scale = Vector3.ONE * Avatar.height_scale(en["height"])
 		en["dead"] = dead
 		en["effects"] = StatusIcons.of(e, fx_table)
@@ -3822,6 +3824,7 @@ func _edit_npc_look(ids: Array) -> void:
 	preview_pending = l
 	preview_timer = 0.0
 	look_editor.open(l, str(arts.get(ids[0], "")), not ids.any(func(i): return enemies[i].get("body", false)), _of_kind(en))
+	look_editor.set_lively(ids.any(func(i): return (enemies[i]["node"] as Avatar).lively))
 	look_editor.set_status("Dressing %d creatures. Each gets only what you change here and keeps the rest." % ids.size() if ids.size() > 1
 			else "Dressing %s. Save keeps it on this one for everyone." % str(en.get("name", "")))
 	for i in range(0, ids.size(), 10):
@@ -3908,6 +3911,7 @@ func _edit_entry_look(l: Dictionary, art: String, title: String, stand: Dictiona
 	look_then = then
 	l = _with_art(Avatar.Parts.clean(l), art)
 	look_editor.open(l, art, false, stand)
+	look_editor.set_lively(true)
 	look_editor.set_status("%s. Save keeps it in the list: new ones that draw it look like this." % title)
 	preview = Avatar.new()
 	add_child(preview)
@@ -4953,6 +4957,7 @@ func _open_look_editor() -> void:
 		l = _npc_look(possess_id) if possess_enemy and enemies.has(possess_id) \
 				else src.last_look if src != null and src.last_look is Dictionary else Avatar.default_look(token_label.text)
 	look_editor.open(l, str(arts.get(who, "")), false, _of_kind(enemies[who]) if possessing and possess_enemy and enemies.has(who) else {}, sheet.tab_names())
+	look_editor.set_lively(not possessing or my_source() == null or my_source().lively)
 	if possessing and possess_enemy:
 		_send({"type": "enemy-looks-get", "ids": [who]})  # brings its avatar
 	if not riding.mine().is_empty():
@@ -4963,6 +4968,7 @@ func _open_look_editor() -> void:
 	preview = Avatar.new()
 	add_child(preview)
 	preview.setup_look(l, "")
+	preview.lively = not possessing or my_source() == null or my_source().lively
 	look_editor.show_eyes(preview.model)
 	preview.position = token.position
 	preview_pending = null

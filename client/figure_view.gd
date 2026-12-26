@@ -77,6 +77,7 @@ func _process(delta: float) -> void:
 			zoom = 1.0
 		main._dress(body, src)
 	body.process_mode = Node.PROCESS_MODE_INHERIT
+	body.lively = src == null or src.lively
 	body.set_motion(0.0, false, delta)
 	# All of it in the picture; coming closer goes for the face.
 	var has: Vector2 = LookCamera.extent(body)

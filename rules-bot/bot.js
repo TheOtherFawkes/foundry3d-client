@@ -1939,6 +1939,7 @@ async function placeFor(enemies, sceneName) {
       draw: !!e?.draw,
       ...(e?.name ? { name: cleanText(e.name, 200) } : {}),
       ...(e?.known ? { known: true } : {}),
+      ...(typeof e?.lively === "boolean" ? { lively: e.lively } : {}),
       behave: e?.behave ? JSON.stringify(Behave.clean({ ...e.behave, centre: [Number(e?.x), Number(e?.z), Number(e?.y) || 0] })) : "",
       x: Math.round(Number(e?.x) * 100) / 100,
       z: Math.round(Number(e?.z) * 100) / 100,
@@ -4527,6 +4528,13 @@ async function handle(from, msg) {
           if (add.length || out.length) await changeFighters(scene, add, out);
           if (turnIn(scene)?.current && (await readBudget(turn))) broadcastTurn(scene);
         }
+        await broadcastPositions();
+        break;
+      }
+      case "lively-set": {
+        // Creatures breathe and walk as a whole, or not (kind: all of their kinds).
+        requireDm(from);
+        await foundry(F.setLively, { sceneId: syncSceneId, ids: (Array.isArray(msg.ids) ? msg.ids : []).map(String), kind: !!msg.kind, on: !!msg.on });
         await broadcastPositions();
         break;
       }

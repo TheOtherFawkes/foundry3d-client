@@ -55,6 +55,7 @@ Moving characters as the GM (Play mode, Select): drag a player's character or a 
 - **Hauled / Self-propelled:** a hauled one only moves when somebody pulls it. Any character or creature can pull any hauled one, whatever its size. **Rideable** is a separate tick.
 - **Pull:** E beside it, E again to let go. It stays where it is let go, with everything in it. A character needs both hands: what they hold is put away, and they let go when they draw something or attack. Untick "Takes both hands" to change that for one vehicle.
 - **Let an animal pull:** "Pulled by" in the settings; then your hands are free.
+- **Breathing and walking:** a model without animations of its own breathes and steps along as a whole. Carts and other vehicles don't: they stand still and glide. Pick one or several and tick or untick **Breathes and walks** in Selection (GM); **Set for its kind** does the same for all creatures of that kind, placed already or new.
 - **What it carries:** I beside it. Put things on it and take them off; they move between the Foundry actors.
 - **Objects you placed in Scene mode:** pick one and tick **Vehicle or mount** in Selection. It keeps its look, place and name, can now move, and gets the same settings (seats, speed, hauled and so on). Undo makes it an object again.
 - **How you sit:** press V while riding, then the tab **Seat**: height, forward or back, right or left, turn. Save keeps it for that animal or vehicle, also next time.

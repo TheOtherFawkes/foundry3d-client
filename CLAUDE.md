@@ -1287,3 +1287,10 @@ Build order (set 2026-12-12; one step per build):
 - Kept as they were, with Browse... in them: New walls / floors / objects (scale, turn and tint are there too), and the object list for creatures (it shows each one on the creature while you look).
 - A laid item can look like any object: `look` = a built-in kind (as before) or `asset:...`, that one in its own size (`scene_view.gd _laid_model`, `bot.js laidLook`).
 - Check: `tests/viewer_check.tscn` (`-- --only=fields`).
+
+### Breathing and walking can be switched off (owner report, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "The dynamic "breathing" animation is terrific for the unanimated models, but there's no way to disable it. Now I have carts that walk and breathe too."
+- Selection > Breathes and walks, only for those that move by `whole_moves.gd`; Set for its kind = all of the same actor, new ones too. `rules-bot/core.js lively` decides: token flag `foundry3d.lively`, else the kind's actor flag, else on, but off for vehicles that are pulled or look like an object. Only what differs from the kind is kept on the token.
+- Off = no breathing, no steps or hops, whatever "Gets along" says; attacks, falling over and Animate still show. Positions carry `nb: 1`. Messages (GM): `lively-set {ids, on, kind?}`; `enemy-place` entries may carry `lively`.
+- Check: `node tools/check_vehicles.js`.
