@@ -104,8 +104,9 @@ Actor.prototype.toObject = function () { return clone({ _id: this.id, name: this
   await mike.ask({ mouse: { at: [[640, 360]], button: "wheel" } });
   await wait(300);
   check(/2 of 2/.test(await mike.see("m.hud.hint_label.text")), "the wheel goes to the other");
+  const meant = (await mike.see("m.in_reach.chosen")).replace("loot:", ""); // (the one looked at comes first)
   await mike.ask({ key: "E" });
-  await until(async () => (await laid()).map((l) => l.id).join() === one.id, "E takes that one", 5);
+  await until(async () => (await laid()).map((l) => l.id).join() === [one.id, two.id].filter((i) => i !== meant).join(), "E takes that one", 5);
   await mike.ask({ key: "E" });
   await until(count(0), "... then the one that is left", 5);
   await mike.ask({ do: "m.token.position = Vector3(-6, 0, 5)" }); // (out of the way of the GM's clicks)

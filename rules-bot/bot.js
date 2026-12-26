@@ -2285,7 +2285,7 @@ async function readLoot(fileName) {
     if (!(ref || money || isRecord(l?.doc)) || !Number.isFinite(l.x) || !Number.isFinite(l.z)) continue;
     list.push({ id: String(nextLootId++), ...(money ? { money } : ref ? { ref } : {}), name: cleanText(l.name, 200) || "Item", count: Math.max(1, Math.round(Number(l.count) || 1)),
       x: l.x, z: l.z, y: Number.isFinite(l.y) ? l.y : 0, look: laidLook(l.look), ...(l.own === 1 ? { own: 1 } : {}), ...(Placing.cleanAct(l.act) ? { act: Placing.cleanAct(l.act) } : {}), ...lies(l), ...(typeof l.join === "string" ? { join: l.join } : {}),
-      ...(isRecord(l.doc) && typeof l.k === "string" ? { k: l.k, doc: l.doc, by: String(l.by || ""), who: cleanText(l.who, 200) } : {}), ...(l.lit === 0 || l.lit === 1 ? { lit: l.lit } : {}) });
+      ...(isRecord(l.doc) ? { doc: l.doc, by: String(l.by || ""), who: cleanText(l.who, 200) } : {}), ...(typeof l.k === "string" ? { k: l.k } : {}), ...(l.lit === 0 || l.lit === 1 ? { lit: l.lit } : {}) });
   }
   await placed.shine(list).catch((e) => console.warn("Could not read what light the items give: " + e.message));
   return list;
@@ -5472,7 +5472,7 @@ async function handle(from, msg) {
           await placed.take(from, { s, ref: actorRef(s), key: s.enemy ? "" : s.ownerId || from, by: s.actorId }, l.id);
           break;
         }
-        if (!at || Math.hypot(at.x - l.x, at.z - l.z) > 2.0 || Math.abs((at.y || 0) - Math.max(0, Number.isFinite(msg.y) ? msg.y : l.y)) > 1.5) { // (y: the floor it lies on, which only games know)
+        if (!at || Math.hypot(at.x - l.x, at.z - l.z) > Math.max(2, placed.reach()) || Math.abs((at.y || 0) - Math.max(0, Number.isFinite(msg.y) ? msg.y : l.y)) > 1.5) { // (y: the floor it lies on, which only games know)
           send({ to: from, type: "away-notice", text: "You are too far away from it." });
           break;
         }

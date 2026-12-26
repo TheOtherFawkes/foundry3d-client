@@ -1,6 +1,6 @@
 // Items that characters put down in the world themselves: a torch on a wall, a rope on the floor. They lie in the
 // same list as what the GM laid there (bot.js lootOf) and carry more:
-//   k    a key that stays (the numbers of that list are new at every start)
+//   k    a key that stays (the numbers of that list are new at every start). The GM's get one once a player moves them.
 //   doc  the item itself, as it was on the character. Clients never get it.
 //   by   the actor who put it down (who = their name): where it goes when the scene is deleted. Everybody within reach
 //        may move it or take it.
@@ -165,13 +165,16 @@ function placing(on) {
   const near = (from, b, l) => {
     if (!on.gm(from) && far(b.s.at || b.s.position, l) > reach() + LAG) throw new Error("That is out of your reach.");
   };
-  // One of the items here that a player put down.
+  // One of the items here, whoever laid it.
   const placedOne = async (from, b, id) => {
     const l = (await list(b.s.scene)).find((o) => o.id === String(id));
     if (!l) throw new Error("Somebody else has taken it already.");
-    if (!l.doc) throw new Error("The GM laid that there: you can take it, but not move it.");
+    l.k ||= newKey(); // (what the GM laid has none yet: Reset turn finds it again by this)
     return l;
   };
+  const newKey = () => "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  // (Older ones of the GM's have a wrong height: only games know the floor they lie on.)
+  const asSeen = (b, l) => (l.doc ? l : { ...l, y: (b.s.at || b.s.position).y, h: 0 });
   const saves = new Map(); // scene -> timer: moves that came without a last one
 
   return {
@@ -187,7 +190,7 @@ function placing(on) {
       const b = on.body(from), scene = b.s.scene;
       if (msg.scene !== scene) return; // (they are in another one by now)
       if (!on.may(from)) throw new Error("Wait for your turn.");
-      const l = { id: on.nextId(), k: "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), by: b.by, who: b.s.character.name, ...spot(msg), ...on.lies(msg) };
+      const l = { id: on.nextId(), k: newKey(), by: b.by, who: b.s.character.name, ...spot(msg), ...on.lies(msg) };
       near(from, b, l);
       await on.one(async () => {
         const i = await page("info", { ref: b.ref, itemId: String(msg.itemId || "") });
@@ -212,7 +215,7 @@ function placing(on) {
       if (!on.may(from)) throw new Error("Wait for your turn.");
       const was = Object.fromEntries(["x", "z", "y", "r", "h", "s", "m", "lit"].map((k) => [k, l[k]]));
       const to = { ...spot(msg), ...on.lies(msg) };
-      near(from, b, l);
+      near(from, b, asSeen(b, l));
       near(from, b, to);
       const turn = on.turn(from);
       if (turn && !(turn.placed || []).some((p) => p.k === l.k) && !(turn.lootMoved ||= []).some((p) => p.k === l.k)) turn.lootMoved.push({ k: l.k, scene, was });
@@ -240,7 +243,7 @@ function placing(on) {
         const l = b ? await placedOne(from, b, id) : items.find((o) => o.id === id);
         if (!l) continue;
         if (b) {
-          near(from, b, l);
+          near(from, b, asSeen(b, l));
           if (!on.may(from)) throw new Error("Wait for your turn.");
           const turn = on.turn(from);
           if (turn && !(turn.placed || []).some((p) => p.k === l.k) && !(turn.lootMoved ||= []).some((p) => p.k === l.k)) {
