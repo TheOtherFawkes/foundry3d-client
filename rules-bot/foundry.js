@@ -252,6 +252,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
     const mv = Number(does?.move ?? 1);
     return { ...(fx.length ? { fx } : {}), ...(mv >= 0 && mv !== 1 ? { mv } : {}) };
   };
+  const groupsOf = (doc) => (Array.isArray(doc?.flags?.foundry3d?.groups) ? doc.flags.foundry3d.groups : []); // groups.js
   const out = [];
   for (const { userId, tokenId } of tokens) {
     const t = scene.tokens.get(tokenId);
@@ -264,6 +265,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       z: (t.y + half - originY) / size,
       y: (Number(t.elevation) || 0) / (scene.grid.distance || 1),
       lt: lightOf(t, scene),
+      gr: groupsOf(t.actor),
       ...(t.flags?.foundry3d?.easy ? { eg: 1 } : {}),
       ...effectsOf(t.actor),
     });
@@ -318,6 +320,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       lk: lookKey(t),
       dp: Number(t.disposition) || 0, // 1 friendly, 0 neutral, -1 hostile (travel.js)
       bh: typeof f.behave === "string" ? f.behave : "", // what it does by itself (behave.js)
+      gr: groupsOf(t),
       ...((o) => (o.length ? { ow: o } : {}))(players.filter((u) => t.actor?.ownership?.[u.id] === 3).map((u) => u.id)), // whose it is
       ...(typeof f.of === "string" && f.of.length > 2 ? { of: f.of } : {}), // ... and of which of their characters (followers.js)
       ...(typeof f.shop === "string" && f.shop.includes('"open":true') ? { sh: 1 } : {}), // sells what it carries (fill.js)
@@ -1049,7 +1052,7 @@ async function enemyPlace({ sceneId, list, types }) {
       actorLink: false,
       hidden: false,
       displayName: e.known ? 30 : 20,
-      flags: { foundry3d: { enemy: true, unknown: (unknown[e.scene || ""] = (unknown[e.scene || ""] || 0) + 1), type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "", ...(e.behave ? { behave: e.behave } : {}), ...(e.ride ? { ride: e.ride } : {}), ...(e.spawned ? { spawned: true } : {}), ...(e.drawn ? { drawn: true, from: e.from } : {}), ...(e.own?.length ? { own: e.own } : {}), ...(e.tall ? { tall: true } : {}) } },
+      flags: { foundry3d: { enemy: true, unknown: (unknown[e.scene || ""] = (unknown[e.scene || ""] || 0) + 1), type: e.type, scene: e.scene, rot: e.rot, model: e.model || "", look: e.look || "", ...(e.behave ? { behave: e.behave } : {}), ...(e.groups?.length ? { groups: e.groups } : {}), ...(e.ride ? { ride: e.ride } : {}), ...(e.spawned ? { spawned: true } : {}), ...(e.drawn ? { drawn: true, from: e.from } : {}), ...(e.own?.length ? { own: e.own } : {}), ...(e.tall ? { tall: true } : {}) } },
     });
     // Attitude the GM picked (else the actor's own token setting). Any actor may
     // be placed, a player's character too: the token is an unlinked copy.

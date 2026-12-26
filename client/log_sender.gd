@@ -112,7 +112,7 @@ func _process(delta: float) -> void:
 		_errors += 1
 		_due = now + NEXT_WAIT
 		_jobs.append({"kind": "error", "session": DebugLog.instance.stamp, "n": _errors,
-			"text": "%s\n\n%s" % ["\n".join(_why), DebugLog.instance.recent()]})
+			"text": "Version %s\n%s\n\n%s" % [ProjectSettings.get_setting("application/config/version", ""), "\n".join(_why), DebugLog.instance.recent()]})
 		_why.clear()
 	_look -= delta
 	if _look <= 0.0 and not closing:

@@ -7,6 +7,7 @@ extends RefCounted
 #   {flee: [[x, z, y], ...], within,     away from those, till they are farther than `within`;
 #    seen}                               seen: only from those it can see
 #   {follow: [x, z, y], lead, keep}      after that one (lead: its key), up to `keep` squares behind (short: no way there)
+# With `nd` it opens no doors: shut ones are walls to it.
 # The answer: {points: [Vector3, ...]}, empty = it stays; {unseen: true} = it sees none of them.
 
 const Pathfind := preload("res://pathfind.gd")
@@ -15,6 +16,7 @@ const WAYS := 6                # ways worked out for one flight
 
 
 static func answer(pf: Pathfind, view, from: Vector3, ask: Dictionary, others: Dictionary) -> Dictionary:
+	pf.doors = not ask.get("nd")
 	if ask.has("flee"):
 		var from_whom := _points(ask["flee"])
 		if ask.get("seen"):

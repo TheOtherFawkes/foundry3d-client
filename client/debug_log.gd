@@ -450,6 +450,7 @@ static func _remove_dir(path: String) -> void:
 func _header() -> void:
 	var v := Engine.get_version_info()
 	_event("session", "start", {
+		"version": str(ProjectSettings.get_setting("application/config/version", "")),
 		"folder": ProjectSettings.globalize_path(folder),
 		"engine": str(v.get("string", "")),
 		"os": "%s %s" % [OS.get_name(), OS.get_version()],

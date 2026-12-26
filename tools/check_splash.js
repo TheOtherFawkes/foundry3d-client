@@ -46,6 +46,8 @@ if (!process.env.LOG) console.warn = console.error = () => {};
       await mike.ask({ size: [w, h] });
       const r = await mike.see(`m.${panel}.get_global_rect()`);
       check((await mike.see(`m.${panel}.visible`)) && r[0] >= 0 && r[0] + r[2] <= w && r[1] + r[3] <= h && r[1] >= h * 0.52, `${name} at ${w}x${h}: ` + r.map(Math.round));
+      const v = await mike.see("m.splash.get_node('Version').get_global_rect()");
+      check((await mike.see("m.splash.get_node('Version').is_visible_in_tree()")) && v[0] + v[2] <= w && v[0] + v[2] >= w - 20 && v[1] >= 0 && v[1] <= 20 && v[1] + v[3] < r[1], `the version is top right (${v.map(Math.round)})`);
       await mike.shot(`opening-${name}-${w}`);
     }
     await mike.ask({ size: [1280, 720] });

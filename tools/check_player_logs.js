@@ -25,6 +25,7 @@ let bot;
 process.on("exit", () => { bot?.p.kill(); for (const g of games) g.quit(); });
 const list = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).sort() : []);
 const read = (...p) => fs.readFileSync(path.join(...p), "utf8");
+const version = /config\/version="(.*)"/.exec(fs.readFileSync(path.join(root, "client/project.godot"), "utf8"))[1];
 const PASSWORD = "Rabenfels77";
 
 (async () => {
@@ -100,6 +101,7 @@ const PASSWORD = "Rabenfels77";
   check(list(mike.logs).length === 1, "the full log is in " + path.relative(tmp, mike.logs));
   const own = read(mike.logs, list(mike.logs)[0]);
   const sees = /script error/.test(own);
+  check(own.slice(0, 1500).includes(version), "the version is at its top");
   check(sees, "it has the script error" + (built ? " (needs a build with the debug templates)" : ""));
   check(/session +end/.test(own) && own.includes("==== Frame rate"), "its end, and the frame rates");
 
@@ -119,6 +121,7 @@ const PASSWORD = "Rabenfels77";
   await wait(10000);
   check(list(mikes).length === 1, "the same error in every frame is sent once");
   const part = read(mikes, list(mikes)[0]);
+  check(part.startsWith("Version " + version + "\n"), "and the version before them");
   check(/ error 1\.log$/.test(list(mikes)[0]) && part.length < 200000, `only the last lines (${part.length} characters)`);
   await Promise.all([close(mike), close(ann)]);
   await until(() => list(mikes).length === 2 && list(anns).length === 1, "both players' full logs came, apart", 5);

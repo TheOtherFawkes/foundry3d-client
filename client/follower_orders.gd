@@ -69,7 +69,7 @@ func command(screen: Vector2) -> bool:
 
 func _attack(who: Array, foe: String) -> void:
 	var pf := Pathfind.new(main.view)
-	if not await pf.ready(get_tree()):
+	if not await pf.ready(get_tree(), true):
 		return
 	var t = main._target_entry(foe)
 	if t == null:
@@ -92,6 +92,7 @@ func _attack(who: Array, foe: String) -> void:
 			good.sort_custom(func(a, b): return from.distance_squared_to(a) < from.distance_squared_to(b))
 			var dest: Vector3 = good[0] if not good.is_empty() else q
 			free.erase(dest)
+			pf.doors = not body.get("entry", {}).get("nd", 0)
 			var way: Array = pf.find(from, dest)["points"]
 			if good.is_empty() or Reach.farthest(reach) > 2.0:
 				way = _until(from, way, ok)  # one that shoots stops as soon as it can

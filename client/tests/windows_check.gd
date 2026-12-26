@@ -521,6 +521,7 @@ func _godot_room() -> void:
 			return t,
 		"Clean up": func(): dm.open_clean_up(); return dm.clean_up,
 		"Status effects": func(): dm.open_status(); return dm.status_window,
+		"Groups": func(): dm.open_groups(); return dm.groups_window,
 		"Fill the scene": func(): dm.loaded_scene = "crypt"; dm._set_edit_mode(false); dm.open_fill(); return dm.fill,
 		"Turn rules": func(): dm.open_turn_rules(); return dm.turn_rules,
 		"Looks": func(): dm._open_looks({"type": "skeleton-minion"}, "Skeleton Minion"); return dm.looks_window,
