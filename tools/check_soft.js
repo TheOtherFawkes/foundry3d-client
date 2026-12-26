@@ -51,7 +51,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
 
   // What each of them has: the areas, the mask, and what the objects carry.
   const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
-  const pick = (d) => JSON.stringify(sorted([d.soft || [], d.mask || null, d.props.map((o) => [o[0], ...[17, 18, 19, 20, 21].map((i) => o[i] || 0)]), (d.pieces || []).map((p) => [p.a, p.b, p.s || 0, p.e || 0]).sort()]));
+  const pick = (d) => JSON.stringify(sorted([d.soft || [], d.mask || null, d.props.map((o) => [o[0], ...[17, 18, 19, 20, 21, 23].map((i) => o[i] || 0)]), (d.pieces || []).map((p) => [p.a, p.b, p.s || 0, p.e || 0]).sort()]));
   const has = async (g) => pick(JSON.parse(await g.see("JSON.stringify(m.view.to_data())")));
   const kept = () => pick(JSON.parse(files.get("worlds/w/foundry3d-scenes/hall.json")));
   const same = async (text) => {
@@ -73,7 +73,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   let d = await same("Every edge softened");
   const kinds = new Set(d[0].map((z) => z.k || ""));
   check(["", "floor", "foot", "corner", "roof"].every((k) => kinds.has(k)), "... all five kinds are there: " + [...kinds].map((k) => k || "textures").join(", "));
-  check(d[2].every((o) => o[4] === 0.4) && d[2][2].join() === "pillar,1.5,1,0.4,0.4,0" && d[2][3].join() === "barrel,1,0,0,0.4,2", "... the objects' own too, beside height, always visible, fog and how they stand on bumps");
+  check(d[2].every((o) => o[4] === 0.4) && d[2][2].join() === "pillar,1.5,1,0.4,0.4,0,0" && d[2][3].join() === "barrel,1,0,0,0.4,2,0", "... the objects' own too, beside height, always visible, fog and how they stand on bumps");
   await until(async () => (await mike.see(drawn)) > 0 && (await mike.see(drawn)) === (await gm.see(drawn)), "... and the player sees as many of them as the GM", 20);
 
   await step(`m.view.ground.smooth([m.view.Regions.piece(PackedVector2Array([Vector2(-7, -5), Vector2(-5, -5), Vector2(-5, -3), Vector2(-7, -3)]))], 0.0, 0.0, ["", "foot"])`);
@@ -83,6 +83,19 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await step(`m.view.gm_mask = {"m": 2, "t": ["planks", ""]}; m.view.gm_mask_loaded.emit(); ${S}rules("smooth", func(): ${S}_all(0.7))`);
   d = await same("With a mask");
   check(d[1]?.m === 2 && d[0].some((z) => z.mask?.m === 2 && z.mask.t.join() === "planks,"), "... which the areas keep");
+
+  const second = "m.view.props.keys()[1]";
+  await step(`m.dm._inspect_object_set(${second}, "ns", false)`);
+  d = await same("An object without a shadow");
+  check(d[2][1][6] === 1 && d[2][0][6] === 0, "... just that one");
+  check(await mike.see(`m.view.props[${second}]["node"].find_children("*", "GeometryInstance3D", true, false).all(func(g): return g.cast_shadow == 0)`), "... and on the player's screen it casts none");
+  await gm.ask({ do: "m.dm.undo_step(false)" });
+  await wait(300);
+  check((await same("... undone"))[2][1][6] === 0, "... it casts one again");
+  await gm.ask({ do: "m.dm.undo_step(true)" });
+  await wait(300);
+  await gm.ask({ do: "m.dm.undo_step(false)" });
+  await wait(300);
 
   await gm.ask({ do: "m.dm.undo_step(false)" });
   await wait(300);
