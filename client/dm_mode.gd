@@ -1534,6 +1534,7 @@ func _inspect_object(id: int):
 		add.call("Light colour", TYPE_COLOR, "l2", func(): return Color(str(glow.call()[2])) if not glow.call().is_empty() else Color.WHITE, "The light's colour." + ALL, PROPERTY_HINT_COLOR_NO_ALPHA)
 		add.call("Light strength (%)", TYPE_FLOAT, "l4", func(): return float(glow.call()[4]) if not glow.call().is_empty() else 0.0, "100 = normal, with no upper limit." + ALL)
 	add.call("Blocks movement", TYPE_BOOL, "b", func(): return view.blocks(id), "Whether it stops walking.")
+	add.call("Casts shadows", TYPE_BOOL, "ns", func(): return not o.call().get("ns", false), builder.SHADOW_TIP)
 	add.call("Always visible", TYPE_BOOL, "far", func(): return bool(o.call().get("far", false)), "Players see it however far away it is: draw distance and fog don't hide it.")
 	if view.props[id].get("far", false):
 		add.call("Fog on it (%)", TYPE_FLOAT, "fa", func(): return snappedf(float(o.call().get("fa", 0.0)) * 100.0, 0.1), builder.FAR_FOG_TIP, PROPERTY_HINT_RANGE, "0,100,0.1")
@@ -1590,7 +1591,7 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 			load("res://clutter_editor.gd").keep_lights(self, {of: l})
 		return
 	var titles := {"name": "object name", "pos": "object position", "rot": "object rotation", "size": "object size", "t": "object texture",
-		"s": "texture scale", "r": "texture turn", "c": "object tint", "b": "object blocking", "ground": "object on ground", "m": "surface side", "seed": "object shape", "as": "counts as", "v": "object height", "far": "always visible", "fa": "fog on it", "sit": "on uneven ground",
+		"s": "texture scale", "r": "texture turn", "c": "object tint", "b": "object blocking", "ground": "object on ground", "m": "surface side", "seed": "object shape", "as": "counts as", "v": "object height", "far": "always visible", "ns": "shadow of an object", "fa": "fog on it", "sit": "on uneven ground",
 		"pt": "picture", "pn": "picture repeat", "pbend": "picture bend", "pface": "picture turning", "pc": "picture tint"}
 	_inspect_edit(titles[key], "prop:%d:%s" % [id, key], func():
 		var o: Dictionary = view.props[id]
@@ -1633,6 +1634,8 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 				pictures_ui.set_field(id, key, v)
 			"b":
 				view.set_prop_block(id, v)
+			"ns":
+				view.set_prop_shadow(id, v)
 			"far":
 				view.set_prop_far(id, v)
 			"fa":

@@ -3,7 +3,7 @@ extends RefCounted
 #
 # The mist is many sheets above each other. With Godot's own shadows every sheet showed
 # its own sharp copy of the shadow of everything near a lamp, so the lamps leave the mist
-# out (LAYER) and its second pass adds them all at once, with CODE. Shadows of objects and
+# out (LAYER) and its second pass works them out all at once, with CODE. Shadows of objects and
 # characters stay on the ground. Walls, shut doors, floors, roofs and darkness still stop
 # the light: for each lamp and each storey its light can reach, a row of a picture says
 # from where to where it gets in each direction. Edges (beside a doorway) are soft.
@@ -29,7 +29,7 @@ vec3 encoded(vec3 c) {
 }
 
 vec3 lamps(vec3 p, vec3 colour) {
-	vec3 sum = vec3(0.0);
+	vec3 most = vec3(0.0);
 	for (int i = 0; i < lamp_count; i++) {
 		vec3 d = p - lamp_at[i].xyz;
 		float x = length(d) / lamp_at[i].w;
@@ -55,11 +55,11 @@ vec3 lamps(vec3 p, vec3 colour) {
 		open = smoothstep(0.5, 1.0, open / all);  // soft on the lit side only: nothing gets through a wall
 		// The same falloff as every other material (scene_fx.gd LIGHT_CODE), lit from every side.
 		float level = clamp((1.0 - x) / max(1.0 - lamp_look[i].w * 0.5, 0.001), 0.0, 1.0);
-		// Lamps add up as they do on everything else, where each is drawn on its own. (What
-		// this pass gives goes to the screen as it is: Godot doesn't encode it.)
-		sum += encoded(min(lamp_look[i].rgb * colour * pow(level, 2.2) * open, vec3(1.0)));
+		// The brightest lamp counts, as everywhere (lamp_share.gd). (What this pass gives goes
+		// to the screen as it is: Godot doesn't encode it.)
+		most = max(most, encoded(min(lamp_look[i].rgb * colour * pow(level, 2.2) * open, vec3(1.0))));
 	}
-	return sum;
+	return most;
 }
 """
 
@@ -136,7 +136,7 @@ func update() -> bool:
 		var p := n.global_position
 		var c := n.light_color.srgb_to_linear() * n.light_energy
 		at.append(Vector4(p.x, p.y, p.z, n.omni_range))
-		look.append(Vector4(c.r, c.g, c.b, n.light_specular))
+		look.append(Vector4(c.r, c.g, c.b, fog.fx.LampShare.bright_of(n)))
 		var id := n.get_instance_id()
 		ids[id] = true
 		var near := darks.filter(func(d): return d.global_position.distance_to(p) < d.radius * 2.0 + n.omni_range)

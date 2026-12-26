@@ -815,7 +815,7 @@ func _make(like: StandardMaterial3D, fade: bool, both_sides: bool) -> ShaderMate
 	var cull := "cull_disabled" if both_sides else "cull_back"
 	if not _shaders.has(flags + cull):
 		var sh := Shader.new()
-		sh.code = SHADER.replace("shader_type spatial;", "shader_type spatial;\n" + flags).replace("CULL", cull) + SceneFx.LIGHT_CODE.replace("instance uniform float holds_light", "const float holds_light")
+		sh.code = SceneFx.with_light(SHADER.replace("shader_type spatial;", "shader_type spatial;\n" + flags).replace("CULL", cull))
 		_shaders[flags + cull] = sh
 	var m := ShaderMaterial.new()
 	m.shader = _shaders[flags + cull]

@@ -27,6 +27,11 @@ func _ready() -> void:
 	_lit("in its dim range", Vector3(4, 0, 0), 1)
 	_lit("beyond it", Vector3(9, 0, 0), 0)
 	_lit("beside a lamp that only gives dim light", Vector3(-9, 0, -10), 1)
+	v.lights.append({"x": 8.0, "z": 0.0, "y": 0.0, "b": 2.0, "d": 6.0, "c": "ffcc88", "neg": 0})
+	v.fx.dirty = true
+	_lit("in the dim range of two torches", Vector3(4, 0, 0), 1)
+	v.lights.pop_back()
+	v.fx.dirty = true
 	_lit("behind a wall", Vector3(0, 0, 3), 0)
 	_lit("around the wall's end, still behind it", Vector3(-3, 0, 3.5), 0)
 	_lit("on the floor above", Vector3(0, 3, 0), 0)

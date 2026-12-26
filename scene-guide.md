@@ -277,6 +277,7 @@ In the Generator pick the preset "Carved cave", or Kind: Cave with Caves: Carved
 - **World window, Scene mode:** Sky (ten skies, your own pictures, or Dark for indoors), Time of day (None = the sky's own light, a fixed hour, or the world clock), Draw distance, and what stands on the horizon: Trees, Hills, Mountains, Clouds and their height.
 - **Draw distance** is for players: things begin to fade a little before the middle and are gone at that many metres. The GM's view never fades. Any number can be typed.
 - **The horizon** is pictures far away. They shift a little as one walks and can't be reached. They don't show with the Dark sky.
+- **An object without a shadow:** pick it (or several) and untick Casts shadows in Selection
 - **One object from far away** (a tower, a volcano): pick it and tick Always visible in Selection. "Fog on it (%)" then gives it a fixed amount of fog, the same from near and far: 0 = none, 100 = only its outline. Several picked objects can be set at once.
 - **Day, dusk and night:** with a fixed hour or the world clock, World shows two more buttons under Sky: **Sky at dusk** and **Sky at night**. Sky itself is the one by day. Each opens the skies as pictures, your own too; "The usual one" takes it back.
 - **Own sky:** Library > From my computer, then World > Sky opens all skies as pictures, yours among them. A panorama twice as wide as high looks right; other pictures are stretched.

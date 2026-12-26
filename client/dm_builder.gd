@@ -60,10 +60,12 @@ var face_buttons: Array = []     # Selection, "Only one side": a Button per Scen
 var kit_buttons: Array = []      # the same for village walls, per SceneView.KIT_PARTS
 var picked_walls: WallControls  # Selection: the same settings of several picked walls
 var far_check: CheckBox        # Selection: "Always visible" of several picked objects ...
+var shadow_check: CheckBox
 var sit_row: Control           # ... how those that stand on the ground do so on bumps
 var sit_pick: OptionButton
 var far_fog: SpinBox           # ... and how much fog lies on them
 const FAR_FOG_TIP := "How much of it the fog hides, the same from near and far. 0 = none, 100 = only its outline, in the colour of the fog or the horizon."
+const SHADOW_TIP := "Untick it and light from lamps, torches and the sun passes through it."
 var picked_box: VBoxContainer   # Selection: what several picked walls and wall sections have in common
 var height_spin: SpinBox        # wall height for new walls (new_walls')
 var width_row: Control
@@ -335,6 +337,12 @@ func _build_picked_objects(box: VBoxContainer) -> void:
 	far_check.focus_mode = Control.FOCUS_NONE
 	far_check.toggled.connect(func(on: bool): _set_far("always visible", func(id): view.set_prop_far(id, on, view.props[id].get("fa", 0.0))))
 	box.add_child(far_check)
+	shadow_check = CheckBox.new()
+	shadow_check.text = "Casts shadows"
+	shadow_check.tooltip_text = SHADOW_TIP
+	shadow_check.focus_mode = Control.FOCUS_NONE
+	shadow_check.toggled.connect(func(on: bool): _set_far("shadows of objects", func(id): view.set_prop_shadow(id, on)))
+	box.add_child(shadow_check)
 	sit_row = _row(box, "Uneven ground")
 	sit_pick = OptionButton.new()
 	sit_pick.focus_mode = Control.FOCUS_NONE
@@ -372,6 +380,7 @@ func show_picked_objects() -> void:
 		return
 	var all: bool = ids.all(func(id): return view.props[id].get("far", false))
 	far_check.set_pressed_no_signal(all)
+	shadow_check.set_pressed_no_signal(ids.all(func(id): return not view.props[id].get("ns", false)))
 	var sit: Array = ids.filter(view.footing.can_sit)
 	sit_row.visible = not sit.is_empty()
 	if not sit.is_empty():
@@ -2676,6 +2685,7 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 			view.props[pid]["as"] = o["as"]
 		view.set_prop_far(pid, o.get("far", false), o.get("fa", 0.0))
 		view.set_prop_soft(pid, o.get("se", 0.0))
+		view.set_prop_shadow(pid, not o.get("ns", false))
 		if o.has("sit"):
 			view.props[pid]["sit"] = o["sit"]
 		umap[int(o.get("u", 0))] = pid

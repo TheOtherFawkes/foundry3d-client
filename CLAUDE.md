@@ -1294,6 +1294,16 @@ Build order (set 2026-12-12; one step per build):
 - Where two parts of a cave's floor meet, `pathfind.gd` lays links every half square and leaves out those that lead through an object (`_stands_in`); an object there blocks both parts.
 - Checks: `tests/carved_check.tscn` (slopes, both ways through every tunnel, rock between passages; `SHOTS=<folder>` with `xvfb-run` for pictures), `tests/ways_check.tscn -- --kind=carved`.
 
+### Lights don't add up, objects without shadows (owner asks, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "Light stacks, and it shouldn't. Just because you have two campfires within 10 feet of each other, doesn't mean the point between them is as bright as day."; "I need to be able to select individual objects to NOT cast shadows."
+- The brightest light counts, on screen as in the rules (`light_at` always did). Godot draws each lamp on its own and can only add them, so each gives just its share: `client/lamp_share.gd` explains how. Red, green and blue are compared on their own.
+- `light_specular` is the number of a lamp now; its bright radius is `LampShare.bright_of(lamp)`. A shader of our own that lamps shine on is made with `scene_fx.gd with_light()`.
+- Each lamp near another has a small picture of how far it sees, made on another thread. A new thing that stops light has to be added in `lamp_share.gd _look_around`, or lamps behind it take light away on this side.
+- The scene's base light and the sun still add to a lamp's light.
+- Object key `ns` (props index 23) = casts no shadow, for lamps, torches and the sun. Selection > Casts shadows, for one or several.
+- Check: `tests/lamp_check.tscn` (`xvfb-run`; `-- --time` = frame times).
+
 ### Which floor something is on (owner reports, built 2026-12-26, awaiting the owner's test)
 
 - **Owner's words:** in carved caves creatures and items "are always on the bottom of the world. X and Y position are perfect. It's the Z position that constantly breaks"; "When GM moving an creature or vehicle using the left mouse button, it shouldn't walk there like with the right mouse button, it should teleport there."
