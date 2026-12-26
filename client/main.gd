@@ -2934,9 +2934,10 @@ func _process(delta: float) -> void:
 
 	if not me_led.is_empty():
 		_follow_lead(delta)
-	if look_editor.is_open():
+	var dressing: bool = look_editor.is_open()
+	if dressing and (not _travels() or death.active() or not me_led.is_empty() or riding.carried()):
 		_update_preview(delta)
-		return  # no walking while dressing up
+		return  # no walking while dressing up, but for the party's own walk along a road
 	if death.active():
 		# Our character is down: no walking, the view floats above the body.
 		sample_timer = 0.0
@@ -2958,7 +2959,7 @@ func _process(delta: float) -> void:
 		_update_move_ring()
 		_update_reach(delta)
 		return
-	var typing := InputActions.is_typing(self)
+	var typing := dressing or InputActions.is_typing(self)
 	var along := _travels()
 	if typing and not along:
 		# Writing a macro: W, A, S, D are letters. Nothing to record meanwhile.
@@ -3020,9 +3021,13 @@ func _process(delta: float) -> void:
 		var up := gy - token.position.y
 		token.position.y = gy
 		_glide(up if up > 0.0 else maxf(up, -MOVE_SPEED * delta), delta)
-		_update_camera()
-	_update_move_ring()
-	_update_reach(delta)
+		if not dressing:
+			_update_camera()
+	if dressing:
+		_update_preview(delta)  # (look_camera.gd has the camera)
+	else:
+		_update_move_ring()
+		_update_reach(delta)
 
 	# Record where we are 10 times a second; send the recording once a second,
 	# only if we moved. Other players replay it, so they see our exact path.
@@ -5303,6 +5308,11 @@ func _update_preview(delta: float) -> void:
 		preview_timer = 0.12
 	if not look_then.is_valid():
 		preview.position = token.position
+		if _travels() and riding.mine().is_empty():
+			# It walks along with the party, facing the way the others see it walk.
+			preview.rotation.y = lerp_angle(preview.rotation.y, _path_point()[2], minf(8.0 * delta, 1.0))
+			preview.set_motion(view.road.trip["v"], false, delta)
+			return
 	preview.set_motion(0.0, false, delta)
 
 

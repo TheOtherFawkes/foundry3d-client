@@ -1444,3 +1444,10 @@ Build order (set 2026-12-12; one step per build):
 - Messages: `log-hello` -> `log-ready`; `log-part {id, i, of, kind, session, n, data}` -> `log-got` / `log-again`; only to the bot's user (`recipients`).
 - **Builds use Godot's debug templates** (`build.sh`): release ones say nothing at all about script errors, so logs would miss them. About a tenth slower to work out a picture, drawing is the same. `RELEASE=1` = the old kind. Without the debug templates installed it builds the old kind and says so.
 - Check: `node tools/check_player_logs.js` (`BUILT=<folder of a build>`).
+
+### Editing the avatar while travelling (owner report, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "When a player enters the avatar editing menu while actively travelling, their character stops. They should continue to follow the group and they can edit while walking."
+- While the party walks along a road (`main.gd _travels`), no window stops one's own character: only its own keys rest. A new window that ends `_process` early has to let the walk through, as `dressing` does.
+- The figure in the editor walks too, facing as the others see it.
+- Check: `node tools/check_travel.js` opens every player window on the way; add new ones there.

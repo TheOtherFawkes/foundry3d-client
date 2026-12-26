@@ -99,6 +99,9 @@ func reset(at_once := false) -> void:
 	var mine: bool = who == main.preview and main.riding.mine().is_empty()  # (on a seat we stay as we sit)
 	if mine:
 		who.rotation.y = main.token.rotation.y
+	if mine and main._travels():
+		who.rotation.y = main._path_point()[2]  # it goes on walking along the road
+		mine = false
 	yaw = who.global_rotation.y + PI
 	for turn in ([0.0, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4, PI] if mine else [0.0, 0.5, -0.5, 1.0, -1.0]):
 		if _room(_middle(), yaw + turn, pitch, _need)[0] >= _need - 0.01:
