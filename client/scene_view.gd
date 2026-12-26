@@ -1418,7 +1418,7 @@ func _apply_props(old: Dictionary, data: Dictionary, was: Callable, now: Callabl
 	gone.sort()
 	var swap := gone.size() == left.size()  # each became another object: it keeps its number
 	for id in gone:
-		if not light_of(props[id]["kind"]).is_empty() and fx != null:
+		if gives_light(id) and fx != null:
 			fx.moved = true
 		_remove(props, id)
 	for i in left:
@@ -1519,7 +1519,7 @@ func _change_prop(id: int, o: Array, spec_at: Callable) -> void:
 	sticker_fx.object_moved(id)
 	if fx != null:
 		fx.weather.object_changed(id)
-		if not light_of(p["kind"]).is_empty():
+		if gives_light(id):
 			fx.moved = true
 
 
@@ -4408,6 +4408,9 @@ func laid_y(l: Dictionary) -> float:
 
 # r = how it is turned [rx, y, rz], h = how high over the floor (missing: it lies on it), s = its size
 # (1 = as usual), m = the side it lies on (props "m").
+var held := {}                 # laid items (id -> true) that are being moved on this screen: they stay as they are
+
+
 func set_loot(list: Array) -> void:
 	var was := {}
 	for id in props.keys():
@@ -4416,7 +4419,7 @@ func set_loot(list: Array) -> void:
 	laid = {}
 	for v in list:
 		var old: int = was.get(str(v.get("id", "")), -1) if v is Dictionary else -1
-		if old >= 0 and props[old].get("told") == v and not props[old].get("moved", false):
+		if old >= 0 and (props[old].get("told") == v and not props[old].get("moved", false) or held.has(props[old]["laid"])):
 			laid[props[old]["laid"]] = old  # nothing about it is new (the GM may be moving it just now)
 			was.erase(props[old]["laid"])
 	for id in was.values():
@@ -4445,6 +4448,7 @@ func lay_loot(id: int, v: Dictionary) -> void:
 		size_prop(id, float(o["size"]) * float(v["s"]))
 	if Resting.is_side(v.get("m")):
 		o["m"] = v["m"]
+	_set_shine(id, v)
 	var r = v.get("r")
 	if r is Array and r.size() == 3:
 		turn_prop(id, r[1])
@@ -4455,6 +4459,107 @@ func lay_loot(id: int, v: Dictionary) -> void:
 		footing.lie(id)
 	else:
 		footing.lay(id)
+
+
+# The light of a laid item: lt = [bright, dim, colour] in squares, what it gives; lit = 1 or 0 as somebody
+# set it. Without "lit" it shines like any object that looks like that.
+func _set_shine(id: int, v: Dictionary) -> void:
+	if not v.has("lit"):
+		return
+	var o: Dictionary = props[id]
+	var lt = v.get("lt")
+	var on: bool = int(v["lit"]) == 1 and lt is Array and lt.size() >= 3
+	var tip := shine_tip(o["kind"])
+	o["shine"] = [float(lt[0]), float(lt[1]), str(lt[2]), tip] if on else []
+	for mi: MeshInstance3D in (o["node"] as Node).find_children("*", "MeshInstance3D", true, false):
+		if mi.material_override == Props.glow_material() or (mi.mesh != null and mi.mesh.get_surface_count() > 0 and mi.mesh.surface_get_material(0) == Props.glow_material()):
+			mi.visible = on
+	if on and has_flame(o["kind"]):
+		var f := Effects.flame()
+		f.position = tip
+		(o["node"] as Node3D).add_child(f)
+	if fx != null:
+		fx.moved = true
+
+
+# A model of a torch has no flame of its own.
+static func has_flame(kind: String) -> bool:
+	return Models.is_kind(kind) and "torch" in kind.get_file().to_lower()
+
+
+# Where in an object its light sits: at the top, in the middle of what is up there.
+func shine_tip(kind: String) -> Vector3:
+	var own := AR.shipped_light(kind)
+	if Props.KINDS.has(kind) and not own.is_empty():
+		return Vector3(0, own[3], 0)
+	var pts := resting.hull(kind)
+	var box := AABB(pts[0], Vector3.ZERO) if not pts.is_empty() else AABB()
+	for p in pts:
+		box = box.expand(p)
+	var up := AABB()
+	for p in pts:
+		if p.y > box.end.y - box.size.y * 0.2:
+			up = up.expand(p) if up.has_surface() or up.position != Vector3.ZERO else AABB(p, Vector3.ZERO)
+	return Vector3(up.get_center().x, box.end.y, up.get_center().z)
+
+
+# How a laid item lies now, as the rules bot keeps it (bot.js lies): {x, y (the floor under it), z, r, h, s, m},
+# the last four only if it isn't as usual.
+func lie_of(id: int) -> Dictionary:
+	var o: Dictionary = props[id]
+	var out := {}
+	var s := snappedf(float(o["size"]) / float(laid_model(str(o.get("told", {}).get("look", "chest")))[1]), 0.001)
+	if s != 1.0:
+		out["s"] = s
+	var r := [snappedf(float(o.get("rx", 0.0)), 0.00001), snappedf(float(o["rot"]), 0.00001), snappedf(float(o.get("rz", 0.0)), 0.00001)]
+	var y := float(o["y"])
+	if footing.rests(id):
+		if not footing.lies_flat(o):
+			r = [0.0, r[1], 0.0]  # (only the ground tilts it)
+	else:  # over the floor that is under it now
+		var top := y + float(o.get("h", 0.0))
+		y = laid_y({"x": o["x"], "z": o["z"], "y": top + 0.05})
+		out["h"] = snappedf(top - y, 0.001)
+	if r != [0.0, 0.0, 0.0]:
+		out["r"] = r
+	if str(o.get("m", "")) != "":
+		out["m"] = o["m"]
+	return out.merged({"x": snappedf(o["x"], 0.01), "y": snappedf(y, 0.01), "z": snappedf(o["z"], 0.01)})
+
+
+# Somebody is moving laid items just now (message loot-at): they glide there. list: as in set_loot, only their places.
+func shift_loot(list: Array) -> void:
+	for v in list:
+		var id: int = laid.get(str(v["id"]), -1)
+		if not props.has(id) or held.has(str(v["id"])):
+			continue
+		var o: Dictionary = props[id]
+		var node: Node3D = o["node"]
+		var was := node.transform
+		var told: Dictionary = o.get("told", {}).duplicate()
+		for k in ["r", "h", "s", "m"]:
+			told.erase(k)
+		told.merge(v, true)
+		for k in ["m", "h", "rx", "rz", "t", "seat"]:
+			o.erase(k)
+		o["y"] = laid_y(told)
+		o["size"] = laid_model(str(told.get("look", "chest")))[1] * float(told.get("s", 1.0))
+		node.scale = prop_scale(o)
+		turn_prop(id, 0.0)
+		set_prop_tilt(id, 0.0, 0.0)
+		move_prop(id, told["x"], told["z"])
+		var plain := told.duplicate()
+		plain.erase("s")
+		plain.erase("lit")
+		lay_loot(id, plain)
+		o["told"] = told
+		var to := node.transform
+		if o.has("glide"):
+			(o["glide"] as Tween).kill()
+		node.transform = was
+		var tw := node.create_tween()
+		tw.tween_property(node, "transform", to, 0.2)
+		o["glide"] = tw
 
 
 func add_world_prop(v) -> void:
@@ -4995,7 +5100,7 @@ func remove_prop(id: int) -> bool:
 		on_it.reverse()
 		for i in on_it:
 			sticker_fx.remove(i)
-	if fx != null and props.has(id) and not light_of(props[id]["kind"]).is_empty():
+	if fx != null and props.has(id) and gives_light(id):
 		fx.moved = true
 	return _remove(props, id)
 
@@ -5047,6 +5152,11 @@ func light_of(kind: String) -> Array:
 	if fx != null and fx.dm and AR.has_own_light(kind):
 		return AR.light_of(kind)
 	return prop_lights[kind] if prop_lights.has(kind) else AR.shipped_light(kind)
+
+
+# ... this very object. "shine" = the light of a laid item: [bright, dim, colour, where in it], [] = it is out.
+func gives_light(id: int) -> bool:
+	return not props[id]["shine"].is_empty() if props[id].has("shine") else not light_of(props[id]["kind"]).is_empty()
 
 
 # Which wall types let light / sound / sight (targeting and attacks) through, unless a piece says otherwise (lb / sb / vb).

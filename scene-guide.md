@@ -69,6 +69,9 @@ Moving characters as the GM (Play mode, Select): drag a player's character, a cr
 
 - A torch burns while it is held. **L** takes your torch in the hand, and puts it away again. What was in that hand is put away for it and comes back afterwards.
 - **Which torch, which hand:** at the top of the tab Items of the Character window (C). The left hand at first.
+- **Putting it down:** **P** takes your torch to where you look: on the floor, a wall, a ceiling, a table, up to 5 squares (7.5 m) away. The mouse wheel turns it, a click puts it there, a right click keeps it. It burns there for everybody, and is gone from your inventory. **Place** in the Character window does the same with any item you carry, and goes on a hotkey too; Shift + click puts down the whole stack.
+- **Moving it, putting it out, taking it back:** look at it and press **P**: arrows move it, rings turn it, and a small bar has Lit, Take back and Done. **E** takes it back at once. Only its owner and the GM can move or take it. Once its owner is dead, everybody can.
+- What lies in a scene stays there when the party goes on. The GM picks it with Select like any laid item (Lit is in Selection); if the scene is deleted, everybody gets their things back.
 - **Every item has a light of its own**, so a lamp shines differently from a torch. Items that give light say how far in the list ("light 3 m, dim 6 m"), with a dot in the light's colour. Whatever gives light can be your torch.
 - **The GM sets the light:** pick an item with the Item tool, or one that lies in the scene, and change bright, dim and colour. It counts for every item of that name. "Gives light when held" makes any item shine. For a single item of somebody: Stats and items, under Light.
 - Lamps, candles and other objects of the scene show their light in Selection too. It counts for every object of that kind.

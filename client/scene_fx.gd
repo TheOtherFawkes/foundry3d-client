@@ -335,6 +335,12 @@ func rebuild() -> void:
 		var kind: String = o["kind"]
 		if not shine.has(kind):
 			shine[kind] = view.light_of(kind)
+		if o.has("shine"):  # a laid item: the light of the item, not of what it looks like
+			var own: Array = o["shine"]
+			if not own.is_empty() and o["node"] != null:
+				_add_source((o["node"] as Node3D).global_transform * (own[3] as Vector3), own[0], own[1], Color(str(own[2])), 0, id, "")
+				_sources[-1]["tip"] = own[3]
+			continue
 		var li: Array = shine[kind]
 		if not li.is_empty() and li[4] > 0.0:
 			_add_source(Vector3(o["x"], float(o["y"]) + float(li[3]) * float(o["size"]), o["z"]), li[0], li[1], Color(str(li[2])), 0, id, "", float(li[3]), li[4] / 100.0)
@@ -693,7 +699,7 @@ func _ride() -> void:
 		if s["person"]:
 			s["pos"] = _hand(h)
 		elif s["prop"] >= 0:
-			s["pos"] = h.global_transform * Vector3(0, s["h"], 0)
+			s["pos"] = h.global_transform * (s["tip"] if s.has("tip") else Vector3(0, s["h"], 0))
 		else:
 			s["pos"] = h.global_position + Vector3(0, OBJECT_HEIGHT, 0)
 		(s["node"] as Node3D).global_position = s["pos"]

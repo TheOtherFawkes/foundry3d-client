@@ -5331,11 +5331,7 @@ func _item_spot(screen: Vector2, p: Vector3) -> Dictionary:
 	if not hit.is_empty() and Resting.can(kind) and ((on >= 0 and (n.y > 0.5 or view.resting.has(kind))) or (on < 0 and n.y <= 0.5 and view.resting.has(kind))):
 		var surface := view.resting.status(on) if on >= 0 else Resting.surface_of(n)
 		var how := view.resting.of(kind, surface)
-		var put := Resting.place(view.resting.hull(kind), how if not how.is_empty() else Resting.usual(kind, surface), hit["position"], n, 0.0, model[1])
-		var o: Vector3 = put["pos"]
-		var e: Vector3 = (put["turn"] as Basis).get_euler()
-		var y := view.laid_y({"x": o.x, "z": o.z, "y": (hit["position"] as Vector3).y})
-		return {"x": o.x, "y": y, "z": o.z, "h": o.y - y, "r": [e.x, e.y, e.z], "m": put["m"]}
+		return view.resting.lie_on(kind, how if not how.is_empty() else Resting.usual(kind, surface), hit["position"], n, 0.0, model[1])
 	var out := {"x": at.x, "y": at.y, "z": at.z}
 	var how := view.resting.of(kind, "floor")
 	if not how.is_empty():

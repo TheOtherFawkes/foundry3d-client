@@ -101,6 +101,23 @@ static func make_scene_effect(kind: String) -> Node3D:
 	return root
 
 
+# The small flame of a torch that stands or hangs somewhere (scene_view.gd _set_shine).
+static func flame() -> CPUParticles3D:
+	var p := _particles(12, 0.5, 0.16, true)
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 0.03
+	p.direction = Vector3.UP
+	p.spread = 8.0
+	p.gravity = Vector3(0, 0.7, 0)
+	p.initial_velocity_min = 0.15
+	p.initial_velocity_max = 0.35
+	p.scale_amount_min = 0.7
+	p.scale_amount_max = 1.2
+	p.scale_amount_curve = _shrink_curve()
+	p.color_ramp = _ramp([Color(1, 0.85, 0.3, 0.9), Color(1, 0.45, 0.1, 0.8), Color(0.6, 0.1, 0.05, 0.0)])
+	return p
+
+
 static func _build_scene_effect(root: Node3D, kind: String) -> void:
 	match kind:
 		"fire":

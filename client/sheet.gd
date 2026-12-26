@@ -558,7 +558,7 @@ func is_changed(action: Dictionary) -> bool:
 
 # A right click changes what the button does. One that was changed is yellow, and has its new name.
 func _can_change(b: Button, action: Dictionary, label: String) -> void:
-	if str(action.get("kind", "")) == "torch":
+	if str(action.get("kind", "")) in ["torch", "place"]:
 		return
 	var all = data.get("buttons")
 	var e = all.get(key_of(action, use_kinds)) if all is Dictionary else null

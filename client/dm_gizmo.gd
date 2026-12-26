@@ -76,7 +76,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	_snapping = not Input.is_action_pressed("no_snap")
 	_shift_snap = false
 	# A laid item's middle is for dragging the item itself over the floor (dm_laid.gd).
-	if not editing and event is InputEventMouse and visible and _only_laid() \
+	if not editing and event is InputEventMouse and visible and _only_laid() and dm.laid.has_method("press") \
 			and _items.any(func(it): return is_instance_valid(it["node"]) and dm.camera.unproject_position(it["node"].global_position).distance_to(event.position) < MIDDLE):
 		_hovering = false
 		return
@@ -288,6 +288,13 @@ func _fx(r: Dictionary) -> Dictionary:
 	return view.lights[r["i"]] if r["t"] == "light" else view.sounds[r["i"]]
 
 
+# Object id was put somewhere else during a drag: its stand-in is there too.
+func follow(id: int) -> void:
+	for it in _items:
+		if it["t"] == "prop" and it["i"] == id:
+			_place(it)
+
+
 # Puts a stand-in where its object, light or sound is now.
 func _place(it: Dictionary) -> void:
 	var n: Node3D = it["node"]
@@ -346,7 +353,10 @@ func _on_begin(m) -> void:
 		if it["t"] == "built":
 			dm.builder._take_snapshot(dm.builder.sel.filter(_is_built))
 	_hide_moving(true)
+	view.held = {}  # what others do with laid items meanwhile doesn't touch these
 	for it in _items:
+		if it.has("laid"):
+			view.held[it["laid"]] = true
 		if it["t"] == "prop" and view.props.has(it["i"]):
 			_loose[it["i"]] = _is_loose(it["i"])
 			_stood[it["node"]] = view.footing.rests(it["i"])
@@ -385,6 +395,9 @@ func _on_changed(m, _value) -> void:
 			fx_moved = true
 	if fx_moved and view.fx != null:
 		view.fx.moved = true
+	var laid := _items.filter(func(it): return it.has("laid") and view.props.has(it["i"]))
+	if not laid.is_empty():
+		dm.laid.moving_objects(laid.map(func(it): return it["i"]))
 	dm.builder._show_marks()
 
 
@@ -399,6 +412,8 @@ func _on_end(m) -> void:
 	_start.clear()
 	_lift_of.clear()
 	_stood.clear()
+	if view != null:
+		view.held = {}
 	if view != null and view.fx != null:
 		view.fx.moved = true
 	var laid := _items.filter(func(it): return it.has("laid") and view.props.has(it["i"]))

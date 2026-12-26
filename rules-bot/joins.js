@@ -123,7 +123,7 @@ class Joins {
     }
     const list = await this.on.lootOf(scene);
     if (!list.some((l) => l.join === j.id)) {
-      const items = (await this.on.lootOf(j.from)).map((l) => {
+      const items = (await this.on.lootOf(j.from)).filter((l) => !l.doc).map((l) => { // (not what players put down there)
         const [x, z, y] = to.at([l.x, l.z, l.y]);
         return { ...l, id: this.on.nextId(), x, z, y, join: j.id };
       });
