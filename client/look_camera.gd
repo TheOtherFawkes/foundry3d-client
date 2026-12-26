@@ -310,6 +310,19 @@ func _room(focus: Vector3, y: float, p: float, far: float) -> Array:
 	return [best, ground]
 
 
+# How far a camera can go on the straight way between two points (also death_scene.gd).
+func free_way(from: Vector3, to: Vector3) -> float:
+	var far := from.distance_to(to)
+	var dir := (to - from) / maxf(far, 0.001)
+	var x := dir.cross(Vector3.RIGHT if absf(dir.x) < 0.7 else Vector3.UP).normalized()
+	var best := far
+	for o in [Vector3.ZERO, x, -x, dir.cross(x), -dir.cross(x)]:
+		var h := _nearest(from, to + (dir + o) * MARGIN)
+		if not h.is_empty():
+			best = minf(best, maxf(float(h["d"]) - MARGIN, 0.0))
+	return best
+
+
 # ---------------- What is in the way ----------------
 
 # The scene's meshes the line meets: [{d, y, node, up (a floor or the ground), big}]
@@ -322,8 +335,9 @@ func _hits(from: Vector3, to: Vector3) -> Array:
 	var dir := (to - from) / far
 	for id in RenderingServer.instances_cull_ray(from, to, view.get_world_3d().scenario):
 		var mi := instance_from_id(id) as MeshInstance3D
+		# ("batched": a piece of a kit wall, drawn together with others)
 		if mi == null or mi.mesh == null or not view.is_ancestor_of(mi) or not mi.is_visible_in_tree() \
-				or mi.has_meta("dm_mark") or mi.has_meta("no_pick") or mi.layers & main.camera.cull_mask == 0:
+				or mi.has_meta("dm_mark") or mi.has_meta("no_pick") or (mi.layers & main.camera.cull_mask == 0 and not mi.has_meta("batched")):
 			continue
 		var xf := mi.global_transform
 		var box := xf * mi.get_aabb()
