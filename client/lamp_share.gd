@@ -17,11 +17,12 @@ extends RefCounted
 const Rooms := preload("res://rooms.gd")
 const Carved := preload("res://carved.gd")
 const LAMPS := 32          # as many as scene_fx.gd ever lets shine, with the darkvision light
-const ROWS := 11           # of lamps_info: place + reach, colour + bright share, how many others + seen, others (4 each)
+const ROWS := 11           # of lamps_info: place + reach, screen colour + bright share, how many others, others (4 each)
 const WIDE := 256          # directions around ...
 const HIGH := 32           # ... and from straight down to straight up
-const ROCK := 4            # rock is asked for every so many of them, each way
+const ROCK := 2            # rock is asked for every so many of them, each way
 const MOVED := 0.08        # a lamp that moved this far gets a new picture
+const DEEP := 0.4          # so far into the rock counts as seen: it is lumpy, and never this thin
 const THICK := 0.1         # half of a wall
 const CHECK := 0.1         # seconds between looks at what may stand in the way
 # Goes before a shader's fragment(); scene_fx.gd with_light() puts it there.
@@ -36,12 +37,15 @@ vec3 lamp_encoded(vec3 c) {
 vec3 lamp_linear(vec3 c) {
 	return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
 }
-// x = distance / reach: full light to the bright radius, then evenly down to nothing.
-float lamp_level(float x, float bright) {
-	return pow(clamp((1.0 - x) / max(1.0 - bright, 0.001), 0.0, 1.0), 2.2);
+// x = distance / reach: full light to the bright radius, then evenly down to nothing
+// (for the eye; the light itself is that to the power of 2.2).
+float lamp_even(float x, float bright) {
+	return clamp((1.0 - x) / max(1.0 - bright, 0.001), 0.0, 1.0);
 }
-// How much of a lamp's light gets to a spot (d = from the lamp to it, far = how long that is).
-float lamp_seen(int lamp, vec3 d, float far) {
+// How much of a lamp's light gets to a spot (d = from the lamp to it). Asked for a
+// little off the surface: along a floor seen from very low, a small error of the picture is far.
+float lamp_seen(int lamp, vec3 d) {
+	float far = length(d);
 	float up = clamp(asin(clamp(d.y / max(far, 0.001), -1.0, 1.0)) / 3.14159265 + 0.5, 0.5 / 32.0, 31.5 / 32.0);
 	float near = textureLod(lamps_sight, vec2(atan(d.z, d.x) / 6.2831853, (float(lamp) + up) / 32.0), 0.0).r;
 	return near <= 0.0 ? 1.0 : 1.0 - smoothstep(0.05, 0.25, far - 1.0 / near);
@@ -132,13 +136,14 @@ func update(shining: Array, delta: float) -> void:
 	for i in here.size():
 		var s: int = here[i][0]
 		var p: Vector3 = here[i][2]
-		var c: Color = here[i][1].light_color.srgb_to_linear() * here[i][1].light_energy
+		var c: Color = here[i][1].light_color
+		var e := pow(here[i][1].light_energy, 1.0 / 2.2)
 		_put(info, s, 0, [p.x, p.y, p.z, here[i][3]])
-		_put(info, s, 1, [c.r, c.g, c.b, bright_of(here[i][1])])
+		_put(info, s, 1, [c.r * e, c.g * e, c.b * e, bright_of(here[i][1])])
 		if not others.has(i):
 			continue
-		var list: Array = others[i]
-		_put(info, s, 2, [list.size(), 0.0 if _seen[s] == null else 1.0])
+		var list: Array = others[i].filter(func(k): return _seen[k] != null)  # (its picture is ready)
+		info[(2 * LAMPS + s) * 4] = list.size()
 		for k in list.size():
 			info[((3 + k / 4) * LAMPS + s) * 4 + k % 4] = list[k]
 		_ask(s, p, here[i][3])
@@ -331,7 +336,7 @@ static func _look_at_rock(p: Vector3, reach: float, rock: Node, around: Array[Ve
 		for i in w:
 			var flat := Vector2.from_angle((i + 0.5) * TAU / w) * cos(a)
 			var hit: Dictionary = rock.ray(p, Vector3(flat.x, sin(a), flat.y), reach)
-			few.append(0.0 if hit.is_empty() else 1.0 / maxf(p.distance_to(hit["position"]), 0.001))
+			few.append(0.0 if hit.is_empty() else 1.0 / (p.distance_to(hit["position"]) * 1.05 + DEEP))
 	for j in HIGH:
 		var y := clampf((j + 0.5) / ROCK - 0.5, 0.0, h - 1.0)
 		var y0 := mini(int(y), h - 2)

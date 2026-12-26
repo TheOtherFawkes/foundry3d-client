@@ -63,36 +63,43 @@ void light() {
 		vec4 look = texelFetch(lamps_info, ivec2(me, 1), 0);
 		float x = distance(lamp_spot, at.xyz) / max(at.w, 0.001);
 		float all_sides = holds_light * 0.7;
-		float amount = lamp_level(x, look.w) * max(smoothstep(0.0, 0.15, dot(NORMAL, LIGHT)), all_sides);
+		float side = max(smoothstep(0.0, 0.15, dot(NORMAL, LIGHT)), all_sides);
+		float amount = pow(lamp_even(x, look.w), 2.2) * side;
 		if (amount > 0.0) {
 			// ATTENUATION without Godot's own falloff = the shadow.
 			float x4 = x * x * x * x;
 			float shadow = clamp(ATTENUATION / max((1.0 - x4) * (1.0 - x4), 0.0001), 0.0, 1.0);
-			vec3 colour = max(ALBEDO, vec3(0.002));
-			vec3 mine = colour * look.rgb * amount;
-			vec3 own = lamp_encoded(mine);
-			vec3 sum = own;
-			vec3 most = own;
+			vec3 share = vec3(1.0);
 			int others = int(texelFetch(lamps_info, ivec2(me, 2), 0).r);
-			vec3 normal = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;
-			for (int i = 0; i < others; i++) {
-				int k = int(texelFetch(lamps_info, ivec2(me, 3 + i / 4), 0)[i % 4]);
-				vec4 its = texelFetch(lamps_info, ivec2(k, 0), 0);
-				vec3 d = lamp_spot - its.xyz;
-				float far = length(d);
-				if (far >= its.w || texelFetch(lamps_info, ivec2(k, 2), 0).g == 0.0) {
-					continue;
+			if (others > 0) {
+				// How bright each lamp looks here, in even steps for the eye (hence no pow 2.2).
+				vec3 own = look.rgb * lamp_even(x, look.w) * sqrt(side);
+				vec3 sum = own;
+				vec3 most = own;
+				vec3 normal = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;
+				ivec4 four;
+				for (int i = 0; i < others; i++) {
+					if (i % 4 == 0) {
+						four = ivec4(texelFetch(lamps_info, ivec2(me, 3 + i / 4), 0));
+					}
+					int k = four[i % 4];
+					vec4 its = texelFetch(lamps_info, ivec2(k, 0), 0);
+					vec3 d = lamp_spot - its.xyz;
+					float far = length(d);
+					float face = max(smoothstep(0.0, 0.15, dot(normal, -d) / max(far, 0.001)), all_sides);
+					if (far >= its.w || face <= 0.0) {
+						continue;
+					}
+					vec4 shine = texelFetch(lamps_info, ivec2(k, 1), 0);
+					vec3 gives = shine.rgb * lamp_even(far / its.w, shine.w) * sqrt(face * lamp_seen(k, d + normal * 0.2));
+					sum += gives;
+					most = max(most, gives);
 				}
-				float face = max(smoothstep(0.0, 0.15, dot(normal, -d / max(far, 0.001))), all_sides);
-				if (face <= 0.0) {
-					continue;
+				if (sum != own) {
+					vec3 mine = max(ALBEDO, vec3(0.002)) * LIGHT_COLOR / PI * amount;
+					share = lamp_linear(lamp_encoded(mine) * most / max(sum, vec3(0.00001))) / max(mine, vec3(0.00001));
 				}
-				vec4 shine = texelFetch(lamps_info, ivec2(k, 1), 0);
-				vec3 gives = lamp_encoded(colour * shine.rgb * lamp_level(far / its.w, shine.w) * face * lamp_seen(k, d, far));
-				sum += gives;
-				most = max(most, gives);
 			}
-			vec3 share = others == 0 ? vec3(1.0) : lamp_linear(own * most / max(sum, vec3(0.00001))) / max(mine, vec3(0.00001));
 			vec3 light = LIGHT_COLOR / PI * amount * shadow * share;
 			DIFFUSE_LIGHT += light;
 			SPECULAR_LIGHT += light * ALBEDO * METALLIC;

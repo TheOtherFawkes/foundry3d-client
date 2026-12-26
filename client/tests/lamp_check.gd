@@ -4,6 +4,8 @@ extends "res://tests/ground_check.gd"
 
 var pictures := OS.get_environment("SHOTS")
 var cam: Camera3D
+var look := Vector3(0, 0, 0.5)
+var eye := Vector3(0, 11, 7.5)
 
 
 func _ready() -> void:
@@ -39,6 +41,38 @@ func _ready() -> void:
 		var l: Image = await _shot("", here.merged({"lights": [_light(-2, 0)]}))
 		var r: Image = await _shot("", here.merged({"lights": [_light(2, 0)]}))
 		_compare("a wall between them" + (" with a doorway" if open else ""), await _shot("rooms_open" if open else "rooms", here.merged({"lights": [_light(-2, 0), _light(2, 0)]})), [l, r])
+	# A room upstairs: the lamp below takes nothing from the one above, nor through the floor.
+	var tower := {"rooms": [{"p": [[-6, -4], [6, -4], [6, 4], [-6, 4]], "h": 2.0}, {"p": [[-6, -4], [6, -4], [6, 4], [-6, 4]], "h": 2.0, "y": 2.0}]}
+	var up := _light(1, 0)
+	up["y"] = 2.0
+	_compare("a lamp upstairs and one below it", await _shot("storeys", tower.merged({"lights": [_light(-1, 0), up]})),
+			[await _shot("", tower.merged({"lights": [_light(-1, 0)]})), await _shot("", tower.merged({"lights": [up]}))])
+	# A carried torch beside a campfire, and walking.
+	var walker := Node3D.new()
+	add_child(walker)
+	walker.position = Vector3(1, 0, 0)
+	v.fx.set_carried("t", walker, [2.0, 7.0, "ffb060"])
+	var torch: Image = await _shot("", {})
+	_compare("a campfire and a carried torch", await _shot("torch", {"lights": [fires[0]]}), [one, torch])
+	v.fx.set_carried("t", walker, null)
+	walker.queue_free()
+	# A carved cave: rock between the lamps.
+	var opts: Dictionary = load("res://dungeon_gen.gd").clean({"kind": "cave", "caves": "carved", "rooms": 4, "clutter": 0.0, "drip_density": 0.0, "climb": 0.0})
+	opts["seed"] = 3
+	var cave: Dictionary = load("res://dungeon_gen.gd").generate(opts)["scene"]
+	cave.erase("props")
+	var at_spawn: Array = cave["spawn"]
+	var l1 := _light(at_spawn[0], at_spawn[1])
+	var l2 := _light(at_spawn[0] + 3.0, at_spawn[1] + 1.0)
+	for l in [l1, l2]:
+		l["y"] = at_spawn[2] if at_spawn.size() > 2 else 0.0
+	look = Vector3(at_spawn[0], l1["y"], at_spawn[1])
+	eye = Vector3(-1.0, 1.0, 1.0)
+	var c1: Image = await _shot("cave_one", cave.merged({"lights": [l1]}, true))
+	var c2: Image = await _shot("", cave.merged({"lights": [l2]}, true))
+	_compare("two lamps in a carved cave", await _shot("cave", cave.merged({"lights": [l1, l2]}, true)), [c1, c2])
+	look = Vector3(0, 0, 0.5)
+	eye = Vector3(0, 11, 7.5)
 	# An object that casts no shadow: the ground behind it is as if it weren't there.
 	var pillar := ["pillar", 0, 0, 0, 1.0, -1, 0, -1, 0]
 	var lamp := {"lights": [_light(-2, 0)]}
@@ -73,10 +107,10 @@ func _light(x: float, z: float, c := "ffb060", b := 2.0, d := 7.0) -> Dictionary
 
 
 func _shot(file: String, scene: Dictionary) -> Image:
-	await dm.view.load_data(scene.merged({"format": 1, "lighting": {"on": 1, "amb": 0}, "sky": {"k": "dark"}}))
+	await dm.view.load_data(scene.merged({"format": 1, "lighting": {"on": 1, "amb": 0}, "sky": {"k": "dark"}}, true))
 	for i in 40:
 		cam.current = true
-		cam.global_transform = Transform3D(Basis(), Vector3(0, 11, 8)).looking_at(Vector3(0, 0, 0.5))
+		cam.global_transform = Transform3D(Basis(), look + eye).looking_at(look)
 		dm.view.fx._post.visible = false
 		await get_tree().process_frame
 	await RenderingServer.frame_post_draw
