@@ -25,6 +25,7 @@ rules-bot/config.json
 rules-bot/scenes/
 rules-bot/current-scene.json
 rules-bot/fights.json*
+rules-bot/music.json*
 rules-bot/import/
 *.log
 

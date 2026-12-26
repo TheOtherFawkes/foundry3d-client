@@ -288,8 +288,7 @@ async function install() {
 
   if (n !== visit) throw new Error("The connection to Foundry was lost again.");
   page = tab;
-  if (heardBefore) music.heard = heardBefore;
-  heardBefore = null;
+  music.state ??= musicKeep.read(worldId); // what played when the rules bot was last stopped
   await music.start(page);
   if (page !== tab) throw new Error("The connection to Foundry was lost again.");
   worldName = s.world;
@@ -544,7 +543,8 @@ function tellHidden(userId) {
 // The asset library players download from (library.js).
 const library = new Library(config.foundryUrl, (arg) => foundryLong(F.uploadLibraryFile, arg, 300000));
 
-// Music and ambience, from Foundry's playlists (music.js): everyone hears the mix, GMs see the playlists.
+// Music and ambience (music.js): everyone hears the mix, GMs see the playlists.
+const musicKeep = new Keep(path.join(__dirname, "music.json"));
 const mixMessage = (to, fades) => ({ to, type: "mix", ...music.mix(fades, soundScene(to)) });
 // Where groups are in different scenes, each hears its own (`w` of music.js).
 const soundScene = (user) => { const at = sceneSeen(user); return isLive(at) ? at : shownName(); };
@@ -553,20 +553,17 @@ const whereOf = (name) => ({ here: name, others: peopled().filter((n) => n !== n
 function sendMix(fades) {
   const heard = Object.fromEntries([...music.playing.values()].filter((e) => e.w).map((e) => [e.id, e.w]));
   const text = JSON.stringify(heard);
-  if (text !== heardKept) {
-    heardKept = text;
-    rememberCurrentScene();
-  }
   if (text === "{}" && !splitMix) return send(mixMessage("all", fades));
   splitMix = text !== "{}";
   for (const id of new Set([...dms.keys(), ...[...sessions.keys()].filter(isHere)])) send(mixMessage(id, fades));
 }
-let heardKept = "{}", splitMix = false; // (after a split everybody hears once more, each their own, what stopped)
+let splitMix = false; // (after a split everybody hears once more, each their own, what stopped)
 const music = new Music({
   foundry,
   onChange: (changed, gone) => { for (const id of dms.keys()) send({ to: id, type: "music-changed", list: changed, gone, fade: music.usual, combat: music.combat, lists: music.lists }); },
   onMix: sendMix,
   onLevels: () => send(levelsMessage("all")),
+  onState: (state) => musicKeep.write(worldId, state),
 });
 const levelsMessage = (to) => ({ to, type: "levels", ...music.levels }); // the GM's volumes for everyone
 
@@ -877,13 +874,11 @@ const currentScenePath = path.join(__dirname, "current-scene.json");
 // Players the GM sent to other scenes (sendPeople): character (actor id) -> scene name. Kept in the same file.
 let currentScene = null;
 let apart = {};
-let heardBefore = null; // which scenes hear what, when the bot was last stopped (music.js)
 try {
-  const { apart: a, heard, ...c } = JSON.parse(fs.readFileSync(currentScenePath, "utf8"));
+  const { apart: a, heard: _old, ...c } = JSON.parse(fs.readFileSync(currentScenePath, "utf8"));
   if (c && typeof c.name === "string" && typeof c.path === "string") {
     currentScene = c;
     if (isRecord(a)) apart = a;
-    if (isRecord(heard)) heardBefore = Object.entries(heard);
   }
 } catch {
   // no scene shown yet
@@ -1343,7 +1338,7 @@ async function openScene(name) {
 
 function rememberCurrentScene() {
   try {
-    if (currentScene) fs.writeFileSync(currentScenePath, JSON.stringify({ ...currentScene, apart, heard: JSON.parse(heardKept) }));
+    if (currentScene) fs.writeFileSync(currentScenePath, JSON.stringify({ ...currentScene, apart }));
   } catch (e) {
     console.warn("Could not remember the current scene: " + e.message);
   }

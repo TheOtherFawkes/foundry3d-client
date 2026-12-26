@@ -32,7 +32,8 @@ extends CanvasLayer
 #   reach_ring, reach_ring_width, reach_ring_color   the ring on the ground that shows how far
 #               one's weapon reaches: on or off, how wide its line is (cm), its colour (main.gd)
 #   vol_master, vol_music, vol_ambient, vol_effects   0-100 %: the master bus, music,
-#               ambience (with the scene's placed sounds) and trigger sounds (applied here; buses: sounds.gd)
+#               ambience (with the scene's placed sounds) and trigger sounds (applied here; buses: sounds.gd;
+#               how they go together with the GM's: volumes.gd)
 
 # Gameplay (only for the GM in a world): the rules for everybody, such as whether players may make a new character
 # while they play one. They aren't on this computer but in Foundry (rules-bot/new_characters.js); a change
@@ -43,6 +44,7 @@ signal changed(key: String)
 const InputActions := preload("res://input_actions.gd")
 const Textures := preload("res://textures.gd")
 const Sounds := preload("res://sounds.gd")
+const Volumes := preload("res://volumes.gd")
 const FILE := "user://settings.cfg"
 const QUALITY_NAMES := ["Low (weak PCs)", "Medium", "High"]
 const DOWNLOAD_NAMES := ["Small (512 pixels)", "Normal (1024 pixels)", "Large (2048 pixels)"]
@@ -140,8 +142,8 @@ func value(key: String) -> Variant:
 
 
 # The GM's volumes for everyone (0 to 1), on top of what is set here, which stays as it is.
-func set_everyone(music: float, ambience: float, effects: float) -> void:
-	everyone = {"vol_music": music, "vol_ambient": ambience, "vol_effects": effects}
+func set_everyone(master: float, music: float, ambience: float, effects: float) -> void:
+	everyone = {"vol_master": master, "vol_music": music, "vol_ambient": ambience, "vol_effects": effects}
 	for key in everyone:
 		_apply(key)
 
@@ -305,7 +307,7 @@ func _apply(key: String) -> void:
 			elif key == "vol_music":
 				bus = AudioServer.get_bus_index(Sounds.BUS_MUSIC)
 			if bus >= 0:
-				var lin := float(values[key]) / 100.0 * float(everyone.get(key, 1.0)) * float(in_scene.get(key, 1.0))
+				var lin := Volumes.bus(key, {key: float(values[key]) / 100.0}, everyone, in_scene)
 				AudioServer.set_bus_mute(bus, lin <= 0.0)
 				AudioServer.set_bus_volume_db(bus, linear_to_db(maxf(lin, 0.0001)))
 
@@ -373,7 +375,7 @@ func _build() -> void:
 	only.custom_minimum_size = Vector2(300, 0)
 	a.get_parent().add_child(only)
 	a.get_parent().move_child(only, 0)
-	_slider(a, "vol_master", "Master volume", 0.0, 100.0, 5.0, "%d%%", "Everything you hear.")
+	_slider(a, "vol_master", "Master volume", 0.0, 100.0, 5.0, "%d%%", "Everything you hear, on this computer only.")
 	_slider(a, "vol_music", "Music", 0.0, 100.0, 5.0, "%d%%", "The music the GM plays, as loud as you want it on this computer.")
 	_slider(a, "vol_ambient", "Ambience", 0.0, 100.0, 5.0, "%d%%", "Background sounds (wind, rain, a crowd) and the sounds placed in the scene, on this computer.")
 	_slider(a, "vol_effects", "Effects", 0.0, 100.0, 5.0, "%d%%", "Sounds that triggers play: bells, doors, alarms. On this computer.")

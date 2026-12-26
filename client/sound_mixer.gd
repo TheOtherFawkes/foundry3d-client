@@ -1,10 +1,10 @@
 extends Node
 # The Music window, as in other virtual tabletops: playlists on the left (▶, name, volume), the
-# picked one's tracks on the right, each with its volume. On top the global volumes, those of the scene,
+# picked one's tracks on the right, each with its volume. On top the volumes for everyone, those of the scene,
 # Stop all, and which playlists start when the scene is shown (scene_view.gd mix). The same in Scene and
-# Play mode; "this scene" is the one the GM is viewing (dm.loaded_scene), which the window names. Everybody hears: global x scene x playlist x track x their own Settings. What is rarely
+# Play mode; "this scene" is the one the GM is viewing (dm.loaded_scene), which the window names. What everybody hears of all these volumes: volumes.gd. What is rarely
 # needed is folded away under a "More" of the thing it belongs to: nothing else belongs in sight.
-# Any number of playlists play at the same time; they are Foundry's own (rules-bot/music.js).
+# Any number of playlists play at the same time; they are kept in Foundry, but the game plays them (rules-bot/music.js).
 # Files from this computer: asset_upload.gd sends them one after the other, on_file puts
 # each where it was meant to go. Picking from what is in Foundry: sound_picker.gd.
 
@@ -36,7 +36,7 @@ var _name_new := false          # the playlist that comes next was just made her
 
 var _hush_button: Button
 var picker: SoundPicker
-var _level_sliders := {}        # "music" / "ambience" / "effects" -> HSlider, for everyone
+var _level_sliders := {}        # "master" / "music" / "ambience" / "effects" -> HSlider, for everyone
 var _off_row: HBoxContainer     # this computer's own volume is at 0
 var _off_text: Label
 var _own_wait := 0.0
@@ -113,7 +113,7 @@ func build(owner_dm, top: VBoxContainer, box: VBoxContainer) -> void:
 
 	# The volumes for all sounds of a kind: everywhere, and in this scene
 	_level_sliders = _level_row(top, "Global", "How loud everybody hears %s, in every scene. The volumes of the scene, of playlists and of tracks, and what players set for themselves (Settings > Audio), count on top.",
-		func(kind: String, v: float): _volume("all", kind, v))
+		func(kind: String, v: float): _volume("all", kind, v), [["master", "Master", "everything"]])
 	_scene_sliders = _level_row(top, "This scene", "How loud %s is in the scene you are viewing. Saved with the scene, and heard at once by the players in it. All other volumes count on top.",
 		func(kind: String, v: float):
 			dm.view.set_vol(kind, v)
@@ -231,14 +231,14 @@ func _build_scene(box: VBoxContainer) -> void:
 	box.add_child(HSeparator.new())
 
 
-# A slider for music, ambience and effects each. change(kind, loudness).
-func _level_row(box: Node, title: String, tip: String, change: Callable) -> Dictionary:
+# A slider for music, ambience and effects each, after those in first. change(kind, loudness).
+func _level_row(box: Node, title: String, tip: String, change: Callable, first := []) -> Dictionary:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	box.add_child(row)
 	dm._label(row, title).custom_minimum_size.x = 80  # the sliders of both rows stand below each other
 	var out := {}
-	for l in [["music", "Music", "music"], ["ambience", "Ambience", "ambience (playlists, sounds placed in the scene, rain and wind)"],
+	for l in first + [["music", "Music", "music"], ["ambience", "Ambience", "ambience (playlists, sounds placed in the scene, rain and wind)"],
 			["effects", "Effects", "the sound of effects (what triggers play)"]]:
 		var kind: String = l[0]
 		var text := tip % l[2]
@@ -542,9 +542,10 @@ func _show_now() -> void:
 # ---------------------------------------------------------------- volumes
 
 # A slider moved: the rules bot passes it straight on to everybody, and to Foundry once it rests.
-# what: "track", "list" or "all" (id: "music", "ambience" or "effects").
-func _volume(what: String, id: String, v: float) -> void:
-	_out[what + " " + id] = [what, id, v]
+# what: "track", "list" or "all" (id: "master", "music", "ambience" or "effects"). here: only while that
+# track plays now, as the scene's mix has it; its own volume stays.
+func _volume(what: String, id: String, v: float, here := false) -> void:
+	_out[what + " " + id] = [what, id, v, here]
 	_held[what + " " + id] = Time.get_ticks_msec() + 1500
 	if what == "track" and entries.has(id):
 		entries[id]["v"] = v
@@ -1269,7 +1270,7 @@ func _scene_set(i: int, key: String, v) -> void:
 		# The players are on this scene and it plays: they hear the change at once.
 		var id := str(dm.view.mix[i].get("id", ""))  # (a whole playlist has none)
 		if key == "v" and dm.players_on(dm.loaded_scene) and entries.get(id, {}).get("playing", false):
-			_volume("track", id, v)
+			_volume("track", id, v, true)
 		if _listen == "mix":
 			_listen_to("mix")
 
@@ -1547,7 +1548,7 @@ func _process(delta: float) -> void:
 	if _out_wait <= 0.0 and not _out.is_empty():
 		_out_wait = SEND_EVERY
 		for o in _out.values():
-			dm.send.call({"type": "music-level", o[0]: o[1], "v": o[2]})
+			dm.send.call({"type": "music-level", o[0]: o[1], "v": o[2], "here": o[3]})
 		_out.clear()
 	_own_wait -= delta
 	if _own_wait <= 0.0:
