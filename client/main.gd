@@ -69,6 +69,8 @@ const JUMP_DEAF := 0.7         # the rules bot ignores our steps this long after
 const CATCH_UP_SAMPLES := 6    # replay faster when more than this many samples are queued
 const MAX_QUEUED_SAMPLES := 40 # drop the oldest samples beyond this (about 4 s)
 const BOT_TIMEOUT := 60.0      # seconds to wait for the rules bot to answer a join
+const BOT_ANSWER := 10.0       # the GM joins without starting one: this long if its user is in Foundry
+const BOT_ALONE := 2.0         # ... and if it isn't
 const JOIN_RESEND := 6.0       # ask again this often while waiting (a busy bot can miss the first ask)
 const ENEMY_SPEED := 4.0       # how fast enemies glide to where the DM put them
 const ATTACK_COOLDOWN := 1.0   # seconds between a player's attacks
@@ -288,6 +290,13 @@ var gm_password: LineEdit
 var gm_status: Label
 var gm_users: Array = []          # the Gamemaster users from Foundry
 var gm_target := {}               # the GM user we log in once the bot is up
+var gm_who := "both"              # who joins: "both", "bot" or "gm"
+var gm_who_buttons := {}          # those -> Button
+var gm_go: Button                 # starts it: nothing joins before it is clicked
+var gm_pressed := false           # it was clicked, and Foundry is asked who is logged in right now
+var gm_wait := BOT_TIMEOUT        # how long we wait for the bot's answer after logging in
+var gm_name := ""
+var gm_alone := false             # in the GM view without a rules bot so far
 var launch := ConfigFile.new()
 var settings: Settings         # the Settings screen and its saved values (settings.gd)
 var gm_fov := 0.0              # the camera's own field of view: the GM view keeps it
@@ -374,6 +383,8 @@ func _ready() -> void:
 	dm.mix_player = mix_player
 	dm.open_settings = func(): settings.open()
 	dm.leave = _ask_leave
+	dm.launch_bot = _launch_bot_later
+	dm.bot_missing = _bot_missing
 	dm.setting = func(k: String): return settings.value(k)  # the GM camera reads its Settings values
 	dm.set_setting = func(k: String, v): settings.set_value(k, v)  # the bottom line's Fog and Icons
 	pointer = Pointer.new()
@@ -544,10 +555,14 @@ func _ready() -> void:
 	add_child(dm)
 	bot = BotRunner.new()
 	add_child(bot)
-	bot.status.connect(func(t: String): gm_status.text = t)
+	bot.status.connect(func(t: String):
+		gm_status.text = t
+		if joined and not rejoin.is_empty():
+			_say_lost(t))
 	bot.ready_to_join.connect(_on_bot_ready)
 	bot.failed.connect(_on_bot_failed)
 	bot.starting_again.connect(func():
+		gm_status.text = "The rules bot stopped. Starting it again ..."
 		if joined:
 			_say_lost("The rules bot stopped. Starting it again ..."))
 	launch.load(LAUNCH_FILE)
@@ -779,10 +794,23 @@ func _build_ui() -> void:
 	connect_status = Opening.Status.new()
 	box.add_child(connect_status)
 
-	# GM screen: the rules bot's user and your own GM user. Filled in from Foundry's
-	# Gamemaster users; skipped next time once both passwords are remembered.
+	# GM screen: who joins, the rules bot's user and your own GM user. Filled in from Foundry's
+	# Gamemaster users and what is remembered; nothing joins before its button is clicked.
 	box = _opening_panel(layer)
 	gm_panel = _panel_of(box)
+	row = _add_row(box)
+	row.add_theme_constant_override("separation", 4)
+	var whos := ButtonGroup.new()
+	for w in [["both", "Bot and GM", "The rules bot is started, then you join."],
+			["bot", "Bot only", "Only the rules bot is started, so that players can play. You can join later."],
+			["gm", "GM only", "Only you join, with the rules bot that is in Foundry already, or without one: it can join later."]]:
+		var b := _add_button(row, w[1], _set_gm_who.bind(w[0]))
+		b.toggle_mode = true
+		b.button_group = whos
+		b.tooltip_text = w[2]
+		for style in ["pressed", "hover_pressed"]:
+			b.add_theme_stylebox_override(style, Opening.chosen())
+		gm_who_buttons[w[0]] = b
 	var sides := _add_row(box)
 	sides.add_theme_constant_override("separation", 28)
 	var side := _add_side(sides, "Your GM user")
@@ -802,8 +830,9 @@ func _build_ui() -> void:
 	side.add_child(gm_bot_password)
 	row = _add_row(box)
 	_add_button(row, "Back", _on_back_pressed)
-	Opening.main_button(_add_button(row, "Start bot and join", _on_gm_join_pressed)).tooltip_text = "Passwords are remembered on this computer."
-	_add_label(box, "Passwords are remembered on this computer.").horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	gm_go = Opening.main_button(_add_button(row, "Launch bot and join", _on_gm_join_pressed))
+	gm_go.tooltip_text = "Passwords are remembered on this computer."
+	box.add_theme_constant_override("separation", 6)  # (the picture's title has to stay in sight on a low screen)
 	gm_status = Opening.Status.new()
 	box.add_child(gm_status)
 
@@ -914,6 +943,13 @@ func _build_ui() -> void:
 	lost_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	lost_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lost_panel.visible = false
+	var solid := StyleBoxFlat.new()  # (it may lie over the GM's windows)
+	solid.bg_color = Color("1b1b20")
+	solid.border_color = Color("e0a030")
+	solid.set_border_width_all(1)
+	solid.set_corner_radius_all(4)
+	solid.set_content_margin_all(10)
+	lost_panel.add_theme_stylebox_override("panel", solid)
 	top.add_child(lost_panel)
 	lost_label = _add_label(lost_panel, "")
 	lost_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1023,6 +1059,9 @@ func _on_connect_pressed() -> void:
 
 
 func _on_back_pressed() -> void:
+	gm_target = {}  # (a rules bot that is starting goes on)
+	gm_pressed = false
+	waiting_for_bot = -1.0
 	link.close()
 	splash.reset()
 	connect_status.text = ""
@@ -1062,8 +1101,8 @@ func _launch_section() -> String:
 func _show_gm_login(list: Array) -> void:
 	gm_users = list.filter(func(u): return u.get("gm", false))
 	connect_status.text = ""
-	if gm_users.size() < 2:
-		connect_status.text = "Join as GM needs two Gamemaster users in Foundry: yours and one for the rules bot (e.g. RulesBot)."
+	if gm_users.is_empty():
+		connect_status.text = "Foundry has no Gamemaster user to join as."
 		_show_only(connect_panel)
 		return
 	var sec := _launch_section()
@@ -1081,6 +1120,16 @@ func _show_gm_login(list: Array) -> void:
 	for i in gm_users.size():
 		if i != bot_i and (gm_i < 0 or str(gm_users[i]["name"]) == saved_gm):
 			gm_i = i
+	_fill_gm_picks(bot_i, maxi(gm_i, 0))
+	gm_bot_password.text = str(launch.get_value(sec, "bot_password", ""))
+	gm_password.text = str(launch.get_value(sec, "gm_password", ""))
+	gm_status.text = "Passwords are remembered on this computer."
+	gm_who_buttons["both"].button_pressed = true
+	_set_gm_who("both")
+	_show_only(gm_panel)
+
+
+func _fill_gm_picks(bot_i: int, gm_i: int) -> void:
 	gm_bot_pick.clear()
 	gm_user_pick.clear()
 	for u in gm_users:
@@ -1089,63 +1138,150 @@ func _show_gm_login(list: Array) -> void:
 		gm_user_pick.add_item(label)
 	gm_bot_pick.select(bot_i)
 	gm_user_pick.select(gm_i)
-	var has_saved := launch.has_section_key(sec, "bot_password") and launch.has_section_key(sec, "gm_password")
-	gm_bot_password.text = str(launch.get_value(sec, "bot_password", ""))
-	gm_password.text = str(launch.get_value(sec, "gm_password", ""))
-	gm_status.text = ""
-	_show_only(gm_panel)
-	# Seen this server before with the same users: go straight in.
-	if has_saved and str(gm_users[bot_i]["name"]) == saved_bot and str(gm_users[gm_i]["name"]) == saved_gm:
-		_on_gm_join_pressed()
+
+
+# Who joins: the other one's user and password aren't needed.
+func _set_gm_who(who: String) -> void:
+	gm_who = who
+	gm_go.text = {"both": "Launch bot and join", "bot": "Launch bot", "gm": "Join"}[who]
+	gm_bot_pick.disabled = who == "gm"
+	gm_bot_password.editable = who != "gm"
+	gm_user_pick.disabled = who == "bot"
+	gm_password.editable = who != "bot"
 
 
 func _on_gm_join_pressed() -> void:
-	var b: Dictionary = gm_users[gm_bot_pick.selected]
-	var me: Dictionary = gm_users[gm_user_pick.selected]
-	if b == me:
-		gm_status.text = "The bot and you need different users."
+	if gm_pressed or waiting_for_bot >= 0.0:
+		return  # it is under way
+	# The window may have been open for long: who is logged in now?
+	gm_pressed = true
+	gm_status.text = "Connecting ..."
+	link.fetch_users(link.base_url)
+
+
+# The button was clicked, and this is who is in Foundry.
+func _gm_join(list: Array) -> void:
+	gm_pressed = false
+	var names := [str(gm_users[gm_bot_pick.selected]["name"]), str(gm_users[gm_user_pick.selected]["name"])]
+	var now := list.filter(func(u): return u.get("gm", false))
+	var at := names.map(func(n): return now.find_custom(func(u): return str(u["name"]) == n))
+	if -1 in at:
+		gm_status.text = "Foundry's users have changed. Go back and connect again."
 		return
-	if me["active"]:
+	gm_users = now
+	_fill_gm_picks(at[0], at[1])
+	var b: Dictionary = gm_users[at[0]]
+	var me: Dictionary = gm_users[at[1]]
+	if gm_who == "both" and b == me:
+		gm_status.text = "The bot and you need different users: the rules bot has a Gamemaster user of its own in Foundry (e.g. RulesBot)."
+		return
+	if gm_who != "bot" and me["active"]:
 		gm_status.text = str(me["name"]) + " is already logged in somewhere else."
 		return
 	var sec := _launch_section()
-	launch.set_value(sec, "bot_user", b["name"])
-	launch.set_value(sec, "bot_password", gm_bot_password.text)
-	launch.set_value(sec, "gm_user", me["name"])
-	launch.set_value(sec, "gm_password", gm_password.text)
+	if gm_who != "gm" or b != me:
+		launch.set_value(sec, "bot_user", b["name"])
+		launch.set_value(sec, "bot_password", gm_bot_password.text)
+	if gm_who != "bot" or b != me:
+		launch.set_value(sec, "gm_user", me["name"])
+		launch.set_value(sec, "gm_password", gm_password.text)
 	launch.save(LAUNCH_FILE)
-	gm_target = me
-	if b["active"] or bot.running():
-		# The bot is already in Foundry (started earlier, or by hand).
-		_on_bot_ready()
+	gm_target = me if gm_who != "bot" else {}
+	if gm_who == "gm":
+		_gm_log_in(BOT_ANSWER if b["active"] else BOT_ALONE)
+	elif b["active"]:
+		_on_bot_ready()  # it is in Foundry already (started earlier, or by hand)
 	else:
-		bot.start(link.base_url, str(b["name"]), gm_bot_password.text)
+		gm_status.text = "Starting the rules bot ..."
+		_launch_bot(str(b["name"]), gm_bot_password.text)
+
+
+# Unless that very one is on its way already.
+func _launch_bot(bot_user: String, password: String) -> void:
+	if not bot.busy_with(link.base_url, bot_user, password):
+		bot.start(link.base_url, bot_user, password)
+	elif bot.is_in():
+		_on_bot_ready()
+
+
+# File > Launch bot: the GM is in, and the rules bot isn't.
+func _launch_bot_later() -> void:
+	var sec := _launch_section()
+	if str(launch.get_value(sec, "bot_user", "")) in ["", gm_name]:
+		_say_lost("The rules bot needs a Gamemaster user of its own in Foundry. Pick it when you join.")
+		return
+	_launch_bot(str(launch.get_value(sec, "bot_user", "")), str(launch.get_value(sec, "bot_password", "")))
+
+
+func _bot_missing() -> bool:
+	return (not rejoin.is_empty() or quiet > QUIET) and not bot.busy()
 
 
 func _on_bot_ready() -> void:
 	if gm_target.is_empty():
+		gm_status.text = "The rules bot is in Foundry: players can join. A bot started here runs until you close this game."
 		return
-	gm_status.text = "Rules bot is in. Logging in as " + str(gm_target["name"]) + " ..."
-	user_status.text = ""
-	link.login(str(gm_target["id"]), str(gm_target["name"]), gm_password.text)
+	_gm_log_in(BOT_TIMEOUT)
+
+
+# wait = seconds until we go in without an answer from a rules bot.
+func _gm_log_in(wait: float) -> void:
+	gm_status.text = "Logging in as " + str(gm_target["name"]) + " ..."
+	gm_wait = wait
+	gm_name = str(gm_target["name"])
+	link.login(str(gm_target["id"]), gm_name, gm_password.text)
 	gm_target = {}
+
+
+# No rules bot answers: the GM goes in all the same, as after one that was lost. It is asked
+# again and again, and once there is one we join it (_back_in).
+func _enter_alone() -> void:
+	waiting_for_bot = -1.0
+	joined_boot = ""
+	gm_alone = true
+	_enter_gm(gm_name)
+	link.lost = true
+	rejoin = {"tries": 0, "in": true}
+	join_resend = JOIN_RESEND
+	_say_lost("There is no rules bot in Foundry yet. What needs it waits.\nFile > Launch bot starts it.")
+
+
+# The GM view: no character or token.
+func _enter_gm(gm: String) -> void:
+	is_dm = true
+	pictures.gm = true
+	joined = true
+	viewed_sent = ""
+	token.visible = false
+	_show_only(null)
+	panels.role = "dm"
+	view.fx.dm = true
+	view.fx.show_marks = bool(settings.value("show_fx_icons"))  # View > Show light/sound icons
+	if dm.loaded_scene == "":
+		view.set_sky({})  # nothing is open yet: the empty world has the open sky
+	view.fx.apply_env()
+	_dress_ui()
+	dm.activate(gm)
 
 
 func _on_bot_failed(message: String) -> void:
 	gm_target = {}
+	gm_status.text = message
 	if joined:
 		_say_lost(message)
 	elif hud.visible:
 		roll_label.text = message
-	else:
-		gm_status.text = message
-		_show_only(gm_panel)
+	elif connect_panel.visible:
+		connect_status.text = message
 
 
 # ---------------- Foundry link ----------------
 
 func _on_users_received(list: Array) -> void:
 	_note_server()
+	if gm_pressed:
+		_gm_join(list)
+		return
 	if join_role == "gm":
 		_show_gm_login(list)
 		return
@@ -1201,7 +1337,8 @@ func _on_logged_in(_user_id: String) -> void:
 	models.session = link.session
 	assets.setup(link.base_url, link.session)  # library lists; files come when a scene or look needs them
 	user_status.text = "Logged in. Waiting for the rules bot ..."
-	waiting_for_bot = BOT_TIMEOUT
+	gm_status.text = user_status.text
+	waiting_for_bot = gm_wait if gm_panel.visible else BOT_TIMEOUT
 	join_resend = JOIN_RESEND
 	_send({"type": "join"})
 
@@ -1211,6 +1348,7 @@ func _on_failed(message: String) -> void:
 		_rejoin_later()
 		return
 	waiting_for_bot = -1.0
+	gm_pressed = false
 	if gm_panel.visible:
 		gm_status.text = message
 	elif user_panel.visible:
@@ -1313,6 +1451,9 @@ func _back_in(msg: Dictionary) -> void:
 			_end_possession("")
 			dm.show_note("The connection was lost: you are back in the GM view.")
 		viewed_sent = ""  # so the bot says how things stand there
+		if gm_alone:
+			gm_alone = false
+			dm.content.refresh()  # nobody could answer it before
 		return
 	same_scene = load_state == ""
 	_on_playing(msg.merged({"again": true, "main": true, "tokenId": "", "enemy": false, "ownerId": "", "hotbar": str((msg.get("character", {}) as Dictionary).get("name", ""))}, true))
@@ -1343,6 +1484,7 @@ func _leave_game(message: String) -> void:
 	load_name = ""
 	load_accept.clear()
 	_end_rejoin()
+	gm_alone = false
 	same_scene = false
 	joined = false
 	making = false
@@ -1771,7 +1913,9 @@ func _on_module_message(msg: Dictionary) -> void:
 		"started":
 			if str(msg.get("boot", "")) == joined_boot:
 				return
-			if joined and rejoin.is_empty():
+			if rejoin.get("in", false):
+				join_resend = 0.0  # we were waiting for one
+			elif joined and rejoin.is_empty():
 				_join_anew()
 			elif making:
 				_send({"type": "join"})
@@ -1800,21 +1944,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			making = false
 			char_creator.end_first()
 			if str(msg.get("role", "")) == "dm":
-				# A Gamemaster user: no character or token, just the DM layer.
-				is_dm = true
-				pictures.gm = true
-				joined = true
-				viewed_sent = ""
-				token.visible = false
-				_show_only(null)
-				panels.role = "dm"
-				view.fx.dm = true
-				view.fx.show_marks = bool(settings.value("show_fx_icons"))  # View > Show light/sound icons
-				if dm.loaded_scene == "":
-					view.set_sky({})  # nothing is open yet: the empty world has the open sky
-				view.fx.apply_env()
-				_dress_ui()
-				dm.activate(str(msg.get("name", "")))
+				_enter_gm(str(msg.get("name", "")))
 				return
 			var fb = msg.get("fallbacks", [])
 			start_fallbacks = fb if fb is Array else []
@@ -2671,15 +2801,18 @@ func _process(delta: float) -> void:
 		_act_mine("")  # we walk away from it
 	if waiting_for_bot >= 0.0:
 		waiting_for_bot -= delta
-		if waiting_for_bot < 0.0:
+		if waiting_for_bot < 0.0 and gm_panel.visible:
+			_enter_alone()
+		elif waiting_for_bot < 0.0:
 			_leave_game("The rules bot didn't answer within a minute. Is it running, and is the foundry3d module enabled? (Try joining again.)")
 			return
 		join_resend -= delta
-		if join_resend <= 0.0:
+		if join_resend <= 0.0 and waiting_for_bot >= 0.0:
 			# The bot may still be starting up, or missed the first ask: ask again
 			# (it ignores repeats while one is on its way).
 			join_resend = JOIN_RESEND
 			user_status.text = "Logged in. Still waiting for the rules bot ..."
+			gm_status.text = user_status.text
 			_send({"type": "join"})
 
 	if making:

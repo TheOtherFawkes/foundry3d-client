@@ -40,6 +40,7 @@ const FILE_ITEMS := [
 	[8, "Rename...", "", "Give this scene another name. Its players, creatures, items, triggers and music stay with it, also in the middle of a game."],
 	[4, "Show to players", "", "Bring the players to the scene you are viewing. A scene without a name asks for one first."],
 	[5, "Log-in picture...", "", "The picture everybody sees behind the log-in screens."],
+	[9, "Launch bot", "", "Start the rules bot on this computer, with the user picked when joining. Grey while one is in Foundry or on its way."],
 	[7, "Leave game...", "", "Log out and go back to the start screen, where you can join again. The players stay in the game."],
 ]
 const SceneView := preload("res://scene_view.gd")
@@ -170,6 +171,7 @@ var tool_buttons := {}
 var file_menu: MenuButton       # the top bar's File menu
 var title_label: Label          # the top bar's title: the scene being edited ("Untitled" until saved)
 var scene_names: Array = []     # the saved scenes, from the rules bot's scene list
+var names_known := false        # it has come: not yet while the GM is in without a rules bot
 var open_dialog: ConfirmationDialog  # File > Open...: the saved scenes, search, Open and Delete
 var open_search: LineEdit
 var open_list: ItemList
@@ -190,6 +192,8 @@ var live_sent := {}             # the scene as sent with it
 var live_unstored := ""         # the last change that isn't in Foundry yet
 var live_after := 0             # msec: no new try before this (after an error)
 var leave := Callable()         # File > Leave game... (main.gd)
+var launch_bot := Callable()    # File > Launch bot (main.gd)
+var bot_missing := func(): return false  # whether there is none
 var live_action := Callable()   # runs once everything is stored (Open, Leave game, closing the window, ...)
 var live_left := 0.0            # seconds it waits for that
 const LIVE_WAIT := 20.0
@@ -621,6 +625,8 @@ func activate(dm_name: String) -> void:
 	logic_root.visible = true
 	view.show_roofs(roofs_button.button_pressed)  # the DM looks in from above
 	view.show_marks(true)  # removed, phantom, invisible walls and so on
+	scene_names = []
+	names_known = false
 	send.call({"type": "scene-list"})
 	send.call({"type": "enemy-types"})
 	send.call({"type": "texture-list"})
@@ -709,6 +715,9 @@ func on_message(msg: Dictionary) -> void:
 			scene_names = []
 			for n in msg.get("scenes", []):
 				scene_names.append(str(n))
+			if not names_known:
+				names_known = true
+				_save_waited()
 			if open_dialog != null and open_dialog.visible:
 				_fill_open_list()
 			join.fill()
@@ -2843,11 +2852,12 @@ func _build_top_bar() -> void:
 	file_menu.focus_mode = Control.FOCUS_NONE
 	var pop := file_menu.get_popup()
 	for it in FILE_ITEMS:
-		if it[0] in [4, 7]:
+		if it[0] in [4, 9]:
 			pop.add_separator()
 		pop.add_item(it[1], it[0])
 		pop.set_item_tooltip(pop.item_count - 1, it[3])
 	pop.id_pressed.connect(_on_file_menu)
+	file_menu.about_to_popup.connect(func(): pop.set_item_disabled(pop.get_item_index(9), not bot_missing.call()))
 	row.add_child(file_menu)
 	_file_texts()
 	InputActions.on_changed(_file_texts)  # key names follow rebinding and the keyboard layout
@@ -2905,6 +2915,8 @@ func _on_file_menu(id: int) -> void:
 			open_splash()
 		7:
 			leave.call()
+		9:
+			launch_bot.call()
 		6:
 			join.ask()
 
@@ -3401,7 +3413,8 @@ func reconnected() -> void:
 	scene_uploader.cancel_all()
 	uploader.restart()
 	if save_pending != "":
-		save_upload_id = scene_uploader.save(save_pending, JSON.stringify(save_pending_state))
+		if names_known:
+			save_upload_id = scene_uploader.save(save_pending, JSON.stringify(save_pending_state))
 	elif live_id != "" or live_unstored != "":
 		live_id = ""
 		live_base = ""  # all of it
@@ -3415,6 +3428,24 @@ func reconnected() -> void:
 		_send_show(show_pending)
 	for what in ["scene-list", "enemy-types", "texture-list", "music-list"]:
 		send.call({"type": what})
+
+
+# What was saved before there was a rules bot goes to Foundry now that we know the scenes
+# there: one with that name asks first, as Save as does.
+func _save_waited() -> void:
+	if save_pending == "":
+		return
+	if not scene_names.has(save_pending):
+		save_upload_id = scene_uploader.save(save_pending, JSON.stringify(save_pending_state))
+		return
+	var n := save_pending
+	save_pending = ""
+	save_upload_id = ""
+	save_new = false
+	save_then_show = show_after_save
+	show_after_save = false
+	_status("'%s' isn't saved yet: Foundry already has a scene of that name." % n)
+	_ask_replace(n)
 
 
 # Runs action once every change is stored: at once, or in a moment. If that takes
@@ -3585,16 +3616,23 @@ func _on_save_as(then_show := false, new_scene := false) -> void:
 		save_dialog.confirmed.connect(_on_save_as_confirmed)
 		save_dialog.canceled.connect(func(): after_save = Callable())  # cancelled: nothing waits for a save
 		ui.add_child(save_dialog)
+	save_dialog.title = "New scene" if save_new else "Save as"
+	save_dialog.ok_button_text = "Create" if save_new else "Save"
+	save_edit.text = "" if save_new else loaded_scene
+	save_dialog.popup_centered()
+
+
+func _ask_replace(n: String) -> void:
+	if replace_dialog == null:
 		replace_dialog = ConfirmationDialog.new()
 		replace_dialog.title = "Save as"
 		replace_dialog.ok_button_text = "Replace"
 		replace_dialog.confirmed.connect(func(): _save_as_named(str(replace_dialog.get_meta("scene"))))
 		replace_dialog.canceled.connect(func(): after_save = Callable())
 		ui.add_child(replace_dialog)
-	save_dialog.title = "New scene" if save_new else "Save as"
-	save_dialog.ok_button_text = "Create" if save_new else "Save"
-	save_edit.text = "" if save_new else loaded_scene
-	save_dialog.popup_centered()
+	replace_dialog.set_meta("scene", n)
+	replace_dialog.dialog_text = "'%s' already exists. Do you want to replace it?" % n
+	replace_dialog.popup_centered()
 
 
 # A name as the rules bot stores it (bot.js sceneFileName), so "my inn" asks before replacing "my-inn".
@@ -3699,9 +3737,7 @@ func _on_save_as_confirmed() -> void:
 		after_save = Callable()
 		return
 	if (save_new or n != loaded_scene) and scene_names.has(n):
-		replace_dialog.set_meta("scene", n)
-		replace_dialog.dialog_text = "'%s' already exists. Do you want to replace it?" % n
-		replace_dialog.popup_centered()
+		_ask_replace(n)
 		return
 	_save_as_named(n)
 

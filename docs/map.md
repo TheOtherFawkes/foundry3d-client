@@ -46,7 +46,7 @@ there. "Target" notes below say where a job moves a part.
   they are, what the rules module says is in them. `client/hotbar.gd` = the hotkey
   slots, `client/hud_editor.gd` = Edit HUD, `client/hud_skin.gd` + `client/skins/<name>/`
   = the look (Mörk Borg's pictures come from `tools/make_skin_morkborg.py`).
-- `client/main.gd`: the launch screens (server, role, user), mouse-look and the
+- `client/main.gd`: the launch screens (server, role, user; for the GM: bot, GM or both), mouse-look and the
   player's keys; fills the HUD.
   Also the black loading screen (progress, automatic retries, Retry / Continue):
   creatures and items are placed only once the scene is complete.
@@ -213,6 +213,7 @@ there. "Target" notes below say where a job moves a part.
 - `tools/check_status.js`: status effects in the real game, for the GM and two players, and what Mörk Borg's rules make of them.
 - `tools/check_animate.js` (`node tools/check_animate.js`): the Animate menu, macros and triggers have characters, creatures, objects and pictures move, as the GM and players see it.
 - `tools/check_moves.js` (`node tools/check_moves.js`): the GM drags and sends players' characters, the bot walks them, and the player's screen follows (`client/tests/move_check.gd`).
+- `tools/check_gm_join.js`: the GM and the rules bot come in together, or one after the other.
 - `tools/check_join.js` (`node tools/check_join.js`, also run by `build.sh`): players get the
   look of their screen (the skin) before they start, and the skin is complete.
 - `client/tests/ground_check.tscn`: drives the Floor, Room, Surfaces and Terrain tools with

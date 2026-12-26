@@ -42,6 +42,21 @@ func running() -> bool:
 	return _pid > 0 and OS.is_process_running(_pid)
 
 
+# It runs, is being started, or will be started again in a moment.
+func busy() -> bool:
+	return running() or not _steps.is_empty() or _again_at > 0
+
+
+# It has been in Foundry since it was started, and runs.
+func is_in() -> bool:
+	return running() and _bot_ready
+
+
+# Busy with this server and login.
+func busy_with(url: String, bot_user: String, bot_password: String) -> bool:
+	return busy() and _login == [url, bot_user, bot_password]
+
+
 # Finds Node and the bot, installs what is missing, then starts the bot with the
 # given server and login (passed in environment variables, not on the command line).
 func start(url: String, bot_user: String, bot_password: String) -> void:
